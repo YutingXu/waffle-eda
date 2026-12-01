@@ -5,7 +5,7 @@
 // Fixture: synthetic, built in the test.
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "library-panel", "footprint-wizard", "dynamic-symbol"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, DS = AtriumDynamicSymbol;
+const A = Waffle, DS = WaffleDynamicSymbol;
 const near = (a, b) => Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6;
 
 const p = A.project("Dynamic", []), sch = p.documents[0];
@@ -87,14 +87,14 @@ A.validate(p);
   assert.ok(r.def.dynamic.pins.length >= 2);
 }
 
-// 6. Freeze: a normal library symbol with the same pins, through AtriumLibrary.replaceDef.
+// 6. Freeze: a normal library symbol with the same pins, through WaffleLibrary.replaceDef.
 const frozen = DS.freeze(p, def.id);
 assert.equal(frozen.id, def.id);
 const lib = p.library.find(d => d.id === def.id);
 assert.equal(lib.dynamic, undefined);
 assert.equal(lib.name, "Connector 2 pins");
 assert.deepEqual(lib.symbol.pins.map(x => [x.number, x.name]), [["1", "CLK"], ["2", "SDA"]]);
-assert.equal(AtriumLibrary.validateDef(lib).ok, true, AtriumLibrary.validateDef(lib).errors.join("; "));
+assert.equal(WaffleLibrary.validateDef(lib).ok, true, WaffleLibrary.validateDef(lib).errors.join("; "));
 assert.equal(A.connectivity(sch, defs()).byPin.get(part.id + "/2"), "SDA", "connections survive the freeze");
 DS.settle(p, sch);
 assert.equal(lib.symbol.pins.length, 2, "a frozen symbol no longer grows");
@@ -128,8 +128,8 @@ require(require("../support/app-source-paths.cjs").appFile("edit-selection.js"))
   DS.settle(q, s);
   assert.equal(def.dynamic.pins.length, 1);
   const defs = new Map(q.library.map(d => [d.id, d]));
-  const clip = AtriumEditSelection.capture(s, defs, new Set([part.id]));
-  const plan=AtriumEditSelection.prepare(q,s,clip,defs);
+  const clip = WaffleEditSelection.capture(s, defs, new Set([part.id]));
+  const plan=WaffleEditSelection.prepare(q,s,clip,defs);
   assert.notEqual(plan.items[0].def,part.def);
   assert.ok(plan.defs.get(plan.items[0].def)?.dynamic);
   plan.commit([30,0]);
@@ -141,9 +141,9 @@ require(require("../support/app-source-paths.cjs").appFile("edit-selection.js"))
   const copiedDef=q.library.find(row=>row.id===copy.def);
   assert.equal(copiedDef.dynamic.pins.length,2);
   assert.equal(copiedDef.footprint.pads.length,2);
-  const current=new Map(q.library.map(d=>[d.id,d])), cut=AtriumEditSelection.capture(s,current,new Set([copy.id]),true);
+  const current=new Map(q.library.map(d=>[d.id,d])), cut=WaffleEditSelection.capture(s,current,new Set([copy.id]),true);
   s.items=s.items.filter(i=>i!==copy);
-  const restored=AtriumEditSelection.prepare(q,s,cut,current);
+  const restored=WaffleEditSelection.prepare(q,s,cut,current);
   assert.equal(restored.items[0].id,copy.id);
   assert.equal(restored.items[0].def,copy.def);
   restored.commit([copy.x,copy.y]);

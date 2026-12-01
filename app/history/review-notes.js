@@ -1,10 +1,10 @@
 "use strict";
-globalThis.AtriumReviewNotes=(()=>{
-  const G=globalThis,M=G.AtriumMarkup,W=G.AtriumSheetWidgets,R=G.AtriumReviewComments;
-  const el=(tag,text)=>AtriumNavCommon.el(tag, text);
+globalThis.WaffleReviewNotes=(()=>{
+  const G=globalThis,M=G.WaffleMarkup,W=G.WaffleSheetWidgets,R=G.WaffleReviewComments;
+  const el=(tag,text)=>WaffleNavCommon.el(tag, text);
   const names={sticky:"Sticky note",callout:"Callout",reviewChecklist:"Review checklist",inkStroke:"Sketch"};
   const pretty=s=>s[0].toUpperCase()+s.slice(1);
-  const fresh=()=>G.Atrium.id();
+  const fresh=()=>G.Waffle.id();
   let host,panel,contents,draft,armed,brush="pen",colour="blue",penWidth=.55,highWidth=2.4;
   try {
     const s=JSON.parse(G.localStorage?.getItem("waffle.notes.brush") || "{}");
@@ -17,7 +17,7 @@ globalThis.AtriumReviewNotes=(()=>{
   const selected=()=>host.doc().items.find(i=>host.selection().includes(i.id));
   function run(f){try{return f();}catch(e){host.info(e.message);if(panel)panel.querySelector('[role="status"]').textContent=e.message;}}
   function btn(parent,text,fn) {
-    const b=el("button",text);b.type="button";b.onclick=()=>run(fn);globalThis.AtriumUI?.button(b,"secondary");parent.append(b);return b;
+    const b=el("button",text);b.type="button";b.onclick=()=>run(fn);globalThis.WaffleUI?.button(b,"secondary");parent.append(b);return b;
   }
   function input(parent,title,value,change,{type="text",options,max,min,step}={}) {
     const l=el("label"),name=el("span",title),c=el(options?"select":type==="textarea"?"textarea":"input");
@@ -33,7 +33,7 @@ globalThis.AtriumReviewNotes=(()=>{
   function repaint(){const d=host.doc();host.invalidateDocument(d.id);host.redraw(true);}
   function local(fn){
     const d=host.doc(),state=M.localView(d);fn(state);M.saveView(d);
-    if(draft&&!M.policy(d).hit({kind:"inkStroke"}))G.AtriumCanvasInput.cancelSketch(armed.canvas);
+    if(draft&&!M.policy(d).hit({kind:"inkStroke"}))G.WaffleCanvasInput.cancelSketch(armed.canvas);
     repaint();refresh();
   }
   function editCurrent(id,label,fn,touchesReview=false) {
@@ -72,19 +72,19 @@ globalThis.AtriumReviewNotes=(()=>{
     if(preview)host.info("Sketch canceled.");
     if(erased)host?.redraw();else host?.redrawOverlay?.();
   }
-  function release(){if(armed){G.AtriumCanvasInput.setSketchActive(armed.canvas,false);armed=null;}cancelDraft();}
+  function release(){if(armed){G.WaffleCanvasInput.setSketchActive(armed.canvas,false);armed=null;}cancelDraft();}
   function syncTool(){if(armed && (host.tool()!=="sketch" || host.canvas()!==armed.canvas || host.doc().id!==armed.docId))release();}
   function arm() {
     if(host.doc().kind!=="schematic")return;
     if(!M.localView(host.doc()).visible)local(v=>{v.visible=true;});
     if(M.localView(host.doc()).hiddenKinds.has("inkStroke"))local(v=>{v.hiddenKinds.delete("inkStroke");});
-    release();host.setTool("sketch");armed={canvas:host.canvas(),docId:host.doc().id};G.AtriumCanvasInput.setSketchActive(armed.canvas,true);
+    release();host.setTool("sketch");armed={canvas:host.canvas(),docId:host.doc().id};G.WaffleCanvasInput.setSketchActive(armed.canvas,true);
     open();host.canvas().focus();host.info(brush==="eraser"?"Erase a whole stroke. Escape returns to Select.":"Draw on the sheet. Hold still at the end to snap a line, circle or rectangle. Escape returns to Select.");
   }
   function eraseSegment(a,b,doc) {
     const r=Math.max(penWidth,1.2),bounds=[Math.min(a[0],b[0])-r,Math.min(a[1],b[1])-r,Math.max(a[0],b[0])+r,Math.max(a[1],b[1])+r];
     const nearby=host.view().query?.(doc,host.defs(),bounds) || doc.items;
-    for(const i of nearby)if(i.ink&&!draft.erased.has(i.id) && G.AtriumSchNoteInk.hit(M.points(i),i.ink,a,b,r)){
+    for(const i of nearby)if(i.ink&&!draft.erased.has(i.id) && G.WaffleSchNoteInk.hit(M.points(i),i.ink,a,b,r)){
       draft.erased.add(i.id);draft.hidden.add(i);
       if(i.ink.gesture)for(const member of doc.items)if(member.ink?.gesture===i.ink.gesture)draft.hidden.add(member);
     }
@@ -116,8 +116,8 @@ globalThis.AtriumReviewNotes=(()=>{
     hold.timer=setTimeout(async()=>{
       hold.timer=null;
       if(!active())return;
-      let geometry=G.AtriumSketchShapes;
-      if(!geometry)try{geometry=await G.AtriumLazy.need("AtriumSketchShapes");}catch{
+      let geometry=G.WaffleSketchShapes;
+      if(!geometry)try{geometry=await G.WaffleLazy.need("WaffleSketchShapes");}catch{
         if(active())host.info("Shape recognition is unavailable. Continue drawing freehand.");return;
       }
       if(!active())return;
@@ -135,7 +135,7 @@ globalThis.AtriumReviewNotes=(()=>{
     if(e.phase==="start"){
       if(draft || !M.policy(host.doc()).hit({kind:"inkStroke"}))return;
       const erasing=e.eraser || brush==="eraser",width=brush==="highlighter"?highWidth:penWidth;
-      draft={id:e.pointerId,docId:e.docId,brush,colour,width,segments:[],capture:erasing?null:G.AtriumSchNoteInk.capture(e.pointerType,width),erased:new Set(),hidden:new Set(),previous:null};
+      draft={id:e.pointerId,docId:e.docId,brush,colour,width,segments:[],capture:erasing?null:G.WaffleSchNoteInk.capture(e.pointerType,width),erased:new Set(),hidden:new Set(),previous:null};
       if(!erasing){
         const scale=host.view().camera().scale;
         draft.hold={scale,start:e.world,anchor:e.world,spacing:.5/scale,trace:[],eligible:false,timer:null,shape:null,preview:null};
@@ -152,7 +152,7 @@ globalThis.AtriumReviewNotes=(()=>{
       draft.capture.append(samples);
       if(draft.capture.points.length>=M.maxVertices-100) {
         const chunk=draft.capture.finish(),last=chunk.at(-1);draft.segments.push(chunk);
-        draft.capture=G.AtriumSchNoteInk.capture(e.pointerType,draft.width);draft.capture.append([{world:last.slice(0,2),pressure:last[2]/255}]);
+        draft.capture=G.WaffleSchNoteInk.capture(e.pointerType,draft.width);draft.capture.append([{world:last.slice(0,2),pressure:last[2]/255}]);
       }
     }
     if(e.phase==="end"){
@@ -160,7 +160,7 @@ globalThis.AtriumReviewNotes=(()=>{
       if(done.capture){
         clearTimeout(done.hold.timer);
         const tail=done.capture.finish(samples),shape=done.hold.shape;
-        const all=shape?[G.AtriumSketchShapes.project(shape,tail,done.segments)]:[...done.segments,tail].filter(v=>v.length);
+        const all=shape?[G.WaffleSketchShapes.project(shape,tail,done.segments)]:[...done.segments,tail].filter(v=>v.length);
         const rows=[];
         // Browser input can coalesce many events in a single dispatch. Split any
         // oversized tail too, retaining its shared endpoints and one real Undo.
@@ -220,7 +220,7 @@ globalThis.AtriumReviewNotes=(()=>{
   }
   function editRich(i) {
     const h=host,id=i.id,d=host.doc();
-    G.AtriumLazy.need("AtriumRichText").then(async r=>{
+    G.WaffleLazy.need("WaffleRichText").then(async r=>{
       if(h.doc()!==d)return;
       const live=d.items.find(v=>v.id===id);
       if(live)await r.edit(live,h);
@@ -236,7 +236,7 @@ globalThis.AtriumReviewNotes=(()=>{
         if(done===null)s.append(el("span","Review thread missing"));
         if(row.threadId&&done!==null)btn(s,"Open in Comments",()=>R.focus(row.threadId,true));
       }
-      btn(s,"Edit checklist",()=>G.AtriumLazy.need("AtriumSheetWidgetEditor").then(ui=>ui.open(i.id)));return;
+      btn(s,"Edit checklist",()=>G.WaffleLazy.need("WaffleSheetWidgetEditor").then(ui=>ui.open(i.id)));return;
     }
     if(k==="inkStroke"){s.append(el("span",pretty(i.ink.brush)+" · "+i.ink.width+" mm"));return;}
     btn(s,"Edit note text",()=>editRich(i));
@@ -278,7 +278,7 @@ globalThis.AtriumReviewNotes=(()=>{
   function inspect(parent,i,h) {
     if(!M.kind(i))return false;
     const s=h.ui.section(parent,names[M.kind(i)]);btn(s,"Edit in Review Notes",()=>{open();contents.querySelector("textarea, input, select")?.focus();});
-    if(M.kind(i)==="reviewChecklist")btn(s,"Edit checklist",()=>G.AtriumLazy.need("AtriumSheetWidgetEditor").then(ui=>ui.open(i.id)));
+    if(M.kind(i)==="reviewChecklist")btn(s,"Edit checklist",()=>G.WaffleLazy.need("WaffleSheetWidgetEditor").then(ui=>ui.open(i.id)));
     return true;
   }
   function links(parent,{project,doc,item,row,input,edit,closeDialog,refresh:render}) {
@@ -317,15 +317,15 @@ globalThis.AtriumReviewNotes=(()=>{
       if(!draft.capture)return {hide:draft.hidden};
       const pen=draft;return {overlay(ctx){
         const style={brush:pen.brush,width:pen.width},pigment=M.paint(pen.colour,M.darkPaper()).line;
-        if(pen.hold.preview){G.AtriumSchNoteInk.draw(ctx,pen.hold.preview,style,pigment);return;}
+        if(pen.hold.preview){G.WaffleSchNoteInk.draw(ctx,pen.hold.preview,style,pigment);return;}
         const tail=pen.capture.tip,live=pen.capture.points;
-        G.AtriumSchNoteInk.drawPaths(ctx,[...pen.segments,tail?[...live,tail]:live],style,pigment);
+        G.WaffleSchNoteInk.drawPaths(ctx,[...pen.segments,tail?[...live,tail]:live],style,pigment);
       }};
     });
   }
-  if(typeof document!=="undefined"&&G.AtriumNavHost)attach(G.AtriumNavHost);
+  if(typeof document!=="undefined"&&G.WaffleNavHost)attach(G.WaffleNavHost);
   // A sketch stroke still under the pen when the project is left asks once (leave-project.js) and is dropped at the commit.
-  const LP=G.AtriumLeaveProject;
+  const LP=G.WaffleLeaveProject;
   LP?.draft("review-sketch",LP.order.notes,{state:()=>draft||null,message:"Discard the sketch stroke you are drawing?",discard:()=>release()});
   return Object.freeze({attach,place,open,close,inspect,links,hasPending:()=>!!draft});
 })();

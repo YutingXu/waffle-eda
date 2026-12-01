@@ -1,7 +1,7 @@
 "use strict";
 // A source belongs to one open native project. Only immutable blob pairs cross project boundaries.
-globalThis.AtriumProjectHistoryData = (() => {
-  const G = globalThis, S = G.AtriumHistorySummary;
+globalThis.WaffleProjectHistoryData = (() => {
+  const G = globalThis, S = G.WaffleHistorySummary;
   const build = G.document?.querySelector('meta[name="application-version"]')?.content || "dev";
   const workerURL = new URL("../workers/diff-worker.js", document.currentScript?.src || new URL("history/project-history-data.js", document.baseURI)).href;
   const memory = new Map();
@@ -55,14 +55,14 @@ globalThis.AtriumProjectHistoryData = (() => {
   const cancelled = () => Error("Project history request cancelled.");
   const COMMIT_CACHE_BYTES = 16 * 1024 * 1024, COMMIT_CACHE_COUNT = 3;
   function commitScope() {
-    const host = G.AtriumHost, grant = host?.folderGitGrant;
+    const host = G.WaffleHost, grant = host?.folderGitGrant;
     const generation = host?.projectGeneration, historyPath = host?.historyPath;
     if (!repository?.current()) {
       repository?.clear();
       const entries = new Map();
       repository = {
         entries, epoch:0,
-        current: () => !!grant && host === G.AtriumHost && grant === host.folderGitGrant &&
+        current: () => !!grant && host === G.WaffleHost && grant === host.folderGitGrant &&
           generation === host.projectGeneration && historyPath === host.historyPath,
         clear() {
           this.epoch++;
@@ -75,7 +75,7 @@ globalThis.AtriumProjectHistoryData = (() => {
   }
   // Each reader gets its own project. Compare validates it and Restore as Copy renames it.
   async function decodeCommit(bundle, revision, signal) {
-    const worker = G.AtriumWorkerPool.script(workerURL);
+    const worker = G.WaffleWorkerPool.script(workerURL);
     try {
       return await new Promise((done, fail) => {
         const abort = () => finish(cancelled());
@@ -163,12 +163,12 @@ globalThis.AtriumProjectHistoryData = (() => {
   G.addEventListener?.("atrium-git-binding", () => repository?.clear());
 
   function source(git) {
-    const blobs = new Map(), generation = G.AtriumHost?.projectGeneration, host = G.AtriumHost;
+    const blobs = new Map(), generation = G.WaffleHost?.projectGeneration, host = G.WaffleHost;
     const binding = () => host?.historyPath || host?.folderGitGrant;
     const path = binding(), foreign = !!host?.historyPath, folder = !foreign && !!host?.folderGitGrant;
     const query = (op, args) => foreign ? host.historyQuery(op, args) : git.q(op, args);
     let worker = null, idle, closed = false, epoch = 0, folderKnown = [];
-    const current = () => !closed && host === G.AtriumHost && generation === host?.projectGeneration && path === binding();
+    const current = () => !closed && host === G.WaffleHost && generation === host?.projectGeneration && path === binding();
     function check(signal) {
       if (!current() || signal?.aborted) throw Error("Project history request cancelled.");
     }
@@ -247,7 +247,7 @@ globalThis.AtriumProjectHistoryData = (() => {
     function compute(message, signal) {
       check(signal);
       clearTimeout(idle);
-      worker ??= G.AtriumWorkerPool.script(workerURL);
+      worker ??= G.WaffleWorkerPool.script(workerURL);
       return new Promise((done, fail) => {
         let watchdog;
         function finish(error, result) {

@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 require("../../app/core/model.js");
 require("../../app/schematic/sch-objects.js");
 require("../../app/editor/palette-actions.js");
-const actions = globalThis.AtriumPaletteActions;
+const actions = globalThis.WafflePaletteActions;
 
 async function main() {
   const sheet = {id:"sheet",kind:"schematic",items:[]}, panel = {id:"panel",kind:"panel",items:[]};
@@ -20,14 +20,14 @@ async function main() {
     edit() {edits++;},
     on(type, f) {assert.equal(type,"document"); listeners.add(f); return () => listeners.delete(f);}
   };
-  const available = ["AtriumNotebookImageUI","AtriumCalculationSheet"];
+  const available = ["WaffleNotebookImageUI","WaffleCalculationSheet"];
   const media = {canCamera:() => true, insert:async request => {calls.push(request); return gate ? gate : request.source;}};
   const calc = {compose:(h, item, context) => {calls.push({h,item,context}); return "composed";}};
-  globalThis.AtriumLazy = {modules:() => available, need:async key => {
+  globalThis.WaffleLazy = {modules:() => available, need:async key => {
     loads.push(key); if (release) await new Promise(resolve => {release.waiter = resolve;});
-    return key === "AtriumNotebookImageUI" ? media : calc;
+    return key === "WaffleNotebookImageUI" ? media : calc;
   }};
-  globalThis.AtriumHost = {folderPickAsset() {}, folderStageAsset() {}, notebookClip() {}, notebookTransfer() {}, notebookPaste() {}};
+  globalThis.WaffleHost = {folderPickAsset() {}, folderStageAsset() {}, notebookClip() {}, notebookTransfer() {}, notebookPaste() {}};
   const context = () => {
     const c = {point:Object.freeze([17.5,-4]),kind:active.kind,docId:active.id,selection:[],host};
     return Object.freeze({...c,...actions.context(host,c)});
@@ -57,13 +57,13 @@ async function main() {
   await assert.rejects(stale.run(request(initial)),/editable schematic/);
   session = folder; assert.equal(calls.length,count);
   assert.equal(edits,0,"denied media actions never enter the editor's Undo transaction");
-  delete globalThis.AtriumHost.notebookPaste; assert.ok(!rows().includes("clipboard"));
-  delete globalThis.AtriumHost.notebookClip; assert.ok(!rows().includes("pdf"));
-  globalThis.AtriumHost.notebookPaste = () => {}; globalThis.AtriumHost.notebookClip = () => {};
-  globalThis.AtriumNotebookImageUI = media;
+  delete globalThis.WaffleHost.notebookPaste; assert.ok(!rows().includes("clipboard"));
+  delete globalThis.WaffleHost.notebookClip; assert.ok(!rows().includes("pdf"));
+  globalThis.WaffleHost.notebookPaste = () => {}; globalThis.WaffleHost.notebookClip = () => {};
+  globalThis.WaffleNotebookImageUI = media;
   assert.ok(rows().includes("camera"));
   assert.equal(await one("media-camera",initial).run(request(initial)),"camera");
-  delete globalThis.AtriumNotebookImageUI;
+  delete globalThis.WaffleNotebookImageUI;
 
   release = {};
   const pending = stale.run(request(initial));

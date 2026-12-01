@@ -9,7 +9,7 @@ const {nativeCADCases}=require("../support/native-cad.cjs");
 const {publicPiDP}=require("../support/public-pidp.cjs");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "sch-objects", "hierarchy", "net-ties", "multichannel", "messages", "erc", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, E = AtriumERC, U = AtriumUndoStore, now = () => performance.now();
+const A = Waffle, E = WaffleERC, U = WaffleUndoStore, now = () => performance.now();
 let seed = 7;
 const rnd = n => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
 function synthetic(n = 8, parts = 24) {
@@ -78,13 +78,13 @@ U.reset();
 async function workerTopology() {
   for (const m of ["schematic-wire", "schematic-worker", "sheet-connections", "nets-panel"])
     require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-  const H = AtriumHierarchy, W = AtriumSchematicWire, worker = AtriumSchematicWorker;
+  const H = WaffleHierarchy, W = WaffleSchematicWire, worker = WaffleSchematicWorker;
   const project = synthetic(2, 2), [root, child] = project.documents;
-  const symbol = AtriumSchObjects.make("sheetsymbol", [80, 20], {name:"Repeat(CH,1,2)", sheet:child.id});
+  const symbol = WaffleSchObjects.make("sheetsymbol", [80, 20], {name:"Repeat(CH,1,2)", sheet:child.id});
   root.items.push(symbol);
   U.record(project);
   const fresh = E.run(project);
-  const N = AtriumNetsPanel, compile = H.compileCached, summary = N.summary;
+  const N = WaffleNetsPanel, compile = H.compileCached, summary = N.summary;
   let builds = 0, summaries = 0, wire;
   H.compileCached = (...args) => { builds++; return compile(...args); };
   N.summary = (...args) => { summaries++; return summary(...args); };

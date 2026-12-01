@@ -1,9 +1,9 @@
 "use strict";
 // An image is a schematic annotation. Its crop and marks use millionths of the
 // full oriented image, independent of placement size, PDF page units and zoom.
-globalThis.AtriumNotebookImages = (() => {
+globalThis.WaffleNotebookImages = (() => {
   const FULL = Object.freeze([0,0,1000000,1000000]);
-  const {MEDIA,valid,validMark,extentOK,regionOK,displayName,refOK} = Atrium.notebookImage;
+  const {MEDIA,valid,validMark,extentOK,regionOK,displayName,refOK} = Waffle.notebookImage;
   const sessions = new WeakMap();
   const caches = new Set();
   const preparedPixels = new WeakMap();
@@ -50,8 +50,8 @@ globalThis.AtriumNotebookImages = (() => {
     return box;
   }
   const intersects = (a,b)=>a[0]<=b[2] && b[0]<=a[2] && a[1]<=b[3] && b[1]<=a[3];
-  const need = name => globalThis[name] ? Promise.resolve(globalThis[name]) : globalThis.AtriumLazy?.need(name);
-  const session = () => globalThis.AtriumNavHost?.folderProject?.();
+  const need = name => globalThis[name] ? Promise.resolve(globalThis[name]) : globalThis.WaffleLazy?.need(name);
+  const session = () => globalThis.WaffleNavHost?.folderProject?.();
   const logicalKey=(ref,pixels)=>ref.sha256+":"+pixels;
   function scaleFor(i,scale) {
     const c=i.crop||FULL, ratio=Math.max(1000000/(c[2]-c[0]),1000000/(c[3]-c[1]));
@@ -63,7 +63,7 @@ globalThis.AtriumNotebookImages = (() => {
     if (!st || st.closed) {
       st={session:s,entries:new Map(),bytes:0,pending:0,queue:[],closed:false};
       sessions.set(s,st);caches.add(st);
-      st.stop=globalThis.AtriumNavHost?.on?.("replace",()=>clear(s));
+      st.stop=globalThis.WaffleNavHost?.on?.("replace",()=>clear(s));
     }
     return st;
   }
@@ -86,15 +86,15 @@ globalThis.AtriumNotebookImages = (() => {
     }
   }
   function refresh(docId) {
-    const host=globalThis.AtriumNavHost;
+    const host=globalThis.WaffleNavHost;
     if(host?.invalidateDocument)host.invalidateDocument(docId,true);else host?.redraw?.();
   }
   async function decode(owner,ref,pixels,purpose,resolveAsset,signal,assetSession) {
     if(signal?.aborted)throw new DOMException("Cancelled","AbortError");
-    const codec=await need("AtriumNotebookMedia");
+    const codec=await need("WaffleNotebookMedia");
     if(signal?.aborted)throw new DOMException("Cancelled","AbortError");
     if(!codec)throw Error("Image decoder unavailable");
-    const native=globalThis.AtriumHost;
+    const native=globalThis.WaffleHost;
     const derivatives=purpose==="display" && assetSession?.grant && native?.notebookDerivative;
     const scope={grant:assetSession?.grant,ownerId:owner,assetRef:ref,side:pixels};
     if(derivatives){
@@ -147,7 +147,7 @@ globalThis.AtriumNotebookImages = (() => {
         const boxes = windows instanceof Map ? windows.get(d.id) : windows?.[d.id];
         for(const i of d.items||[]) {
           if (i.widget?.state?.tableVersion === 1) {
-            const view = globalThis.AtriumTableVisual || await globalThis.AtriumLazy?.need?.("AtriumTableVisual");
+            const view = globalThis.WaffleTableVisual || await globalThis.WaffleLazy?.need?.("WaffleTableVisual");
             for (const entry of view?.imageRequests(project,d,i,boxes) || []) {
               const ref = entry.ref;
               if (!ref || !refOK(ref,MEDIA)) continue;
@@ -187,8 +187,8 @@ globalThis.AtriumNotebookImages = (() => {
     })();
   }
   function drawMark(ctx,mark,{doc,project}={}) {
-    globalThis.AtriumSchNoteMarkup?.draw(ctx,mark,{colour:mark.colour,drawText:(g,a)=>{
-      const label=typeof a.richText==="string"?a.richText:a.text || globalThis.AtriumNotebook?.bodyText?.(a.richText,project,doc)?.text || "";
+    globalThis.WaffleSchNoteMarkup?.draw(ctx,mark,{colour:mark.colour,drawText:(g,a)=>{
+      const label=typeof a.richText==="string"?a.richText:a.text || globalThis.WaffleNotebook?.bodyText?.(a.richText,project,doc)?.text || "";
       const w=Math.abs(a.to[0]-a.at[0]), h=Math.abs(a.to[1]-a.at[1]);
       g.font=Math.max(12000,h*.72)+"px sans-serif";g.textBaseline="top";
       g.fillText(label,Math.min(a.at[0],a.to[0]),Math.min(a.at[1],a.to[1]),Math.max(1,w));
@@ -201,7 +201,7 @@ globalThis.AtriumNotebookImages = (() => {
   }
   const markIndex=new WeakMap();
   function marksFor(doc,id) {
-    const revision=globalThis.AtriumUndoStore?.documentVersion?.(doc.id)??globalThis.AtriumNavHost?.revision?.();
+    const revision=globalThis.WaffleUndoStore?.documentVersion?.(doc.id)??globalThis.WaffleNavHost?.revision?.();
     const old=markIndex.get(doc);
     if(old && old.revision===revision && old.items===doc.items && old.count===doc.items.length)return old.map.get(id)||[];
     const map=new Map();

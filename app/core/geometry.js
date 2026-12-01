@@ -1,6 +1,6 @@
 "use strict";
 
-globalThis.AtriumGeometry = (() => {
+globalThis.WaffleGeometry = (() => {
   // The autorouter embeds this factory in its Blob Worker.
   function create() {
     // Even-odd crossings use a strict half-open edge test. Callers choose their
@@ -109,4 +109,4 @@ globalThis.AtriumGeometry = (() => {
   return {...create(), orient, strictCrossing, projectPointOnSegment, pointSegmentDistance, closestSegments, segmentDistance, create, createAffine3D, affine3D: createAffine3D()};
 })();
 
-if (typeof module === "object" && module.exports) module.exports = globalThis.AtriumGeometry;
+if (typeof module === "object" && module.exports) module.exports = globalThis.WaffleGeometry;

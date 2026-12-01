@@ -14,16 +14,16 @@
 // No hover pop-ups: every control says what it does in its label.
 //
 // DOM-free API (tests, MCP headless.js):
-//   AtriumPourManager.rows(doc, defs)               -> [{id, name, net, layer, priority, ..., area, islands, dead, state, reason, refill}]
-//   AtriumPourManager.setField(doc, id, key, value) -> mutates one polygon (validated); call inside edit()
-//   AtriumPourManager.reorder(doc, ids)             -> pour order follows ids (priority 1 first)
-//   AtriumPourManager.move(doc, ids, step)          -> moves those pours up (-1) or down (+1) in pour order
-//   AtriumPourManager.shelve(doc, ids, on)          -> shelves (strips copper) or restores; returns the changed ids
-//   AtriumPourManager.affected(doc, ids)            -> ids plus the poured pours after them on their layers
-//   AtriumPourManager.repour(doc, defs, ids|null, o)-> AtriumPolygonPour.apply result
-globalThis.AtriumPourManager = (() => {
+//   WafflePourManager.rows(doc, defs)               -> [{id, name, net, layer, priority, ..., area, islands, dead, state, reason, refill}]
+//   WafflePourManager.setField(doc, id, key, value) -> mutates one polygon (validated); call inside edit()
+//   WafflePourManager.reorder(doc, ids)             -> pour order follows ids (priority 1 first)
+//   WafflePourManager.move(doc, ids, step)          -> moves those pours up (-1) or down (+1) in pour order
+//   WafflePourManager.shelve(doc, ids, on)          -> shelves (strips copper) or restores; returns the changed ids
+//   WafflePourManager.affected(doc, ids)            -> ids plus the poured pours after them on their layers
+//   WafflePourManager.repour(doc, defs, ids|null, o)-> WafflePolygonPour.apply result
+globalThis.WafflePourManager = (() => {
   const G = globalThis;
-  const PP = () => G.AtriumPolygonPour || fail("The polygon pour engine (polygon-pour.js) is not loaded.");
+  const PP = () => G.WafflePolygonPour || fail("The polygon pour engine (polygon-pour.js) is not loaded.");
   const fail = m => { throw Error(m); };
   const STYLES = ["relief", "direct", "none", "auto"], FILLS = ["solid", "hatched", "outline"];
   // Editable fields: key -> [polygon field, kind]. "minWidth" is Altium's Min Prim Length;
@@ -121,7 +121,7 @@ globalThis.AtriumPourManager = (() => {
     return changed;
   }
   // The pours to repour with `ids`: each one and every poured pour after it in pour order on its
-  // layer (a cutout affects every pour on its layer). Mirrors AtriumPCBDraw.affectedPours.
+  // layer (a cutout affects every pour on its layer). Mirrors WafflePCBDraw.affectedPours.
   function affected(doc, ids) {
     const P = PP(), list = P.polygons(doc), poured = new Set((doc.pcbDrawing?.pours || []).map(r => r.polygon).filter(v => v != null)), out = new Set();
     for (const id of ids) {
@@ -160,7 +160,7 @@ globalThis.AtriumPourManager = (() => {
   }
 
   // ================================================================== panel (browser only)
-  const I18N = G.AtriumI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
+  const I18N = G.WaffleI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
   // ")" is ")" after a placeholder (scripts/i18n-extract.py ends a define() table at the first "})").
   const t = I18N.define({
     "pours.title": "Pours",
@@ -238,10 +238,10 @@ globalThis.AtriumPourManager = (() => {
   let host = null, panel = null, ui = null, timer = 0, busy = false, lastClick = null;
   const selected = new Set();
   let rowsNow = [];
-  function el(tag, text, cls, attrs) { return AtriumNavCommon.elWithAttributes(tag, text, cls, attrs, {booleanAttrs: true}); }
+  function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs, {booleanAttrs: true}); }
   const btn = (text, fn, cls) => { const b = el("button", text, cls || "pm-btn ui-button", {type: "button"}); b.onclick = fn; return b; };
   const boardDoc = () => { const d = host?.doc?.(); return d?.kind === "pcb" ? d : null; };
-  const U = () => G.Atrium?.units, unit = () => host?.units?.() === "mil" ? "mil" : "mm";
+  const U = () => G.Waffle?.units, unit = () => host?.units?.() === "mil" ? "mil" : "mm";
   const show = mm => mm == null ? "" : U() ? String(U().value(mm, unit())) : String(+(+mm).toFixed(4));
   const parse = text => U() ? U().parse(text, unit()) : parseFloat(text);
   const nameOf = r => r.name || ((r.net || t("pours.no_net")) + " on " + r.layer);
@@ -256,7 +256,7 @@ globalThis.AtriumPourManager = (() => {
     const sel = btn(t("pours.repour_selected"), () => doRepour([...selected])), shelveAll = btn(t("pours.shelve_all"), () => doShelve(null, true)), restoreAll = btn(t("pours.restore_all"), () => doShelve(null, false));
     const more = btn(t("pours.more"));
     more.setAttribute("aria-label", t("pours.more_bulk"));
-    bulk.append(all, G.AtriumNavCommon.actionMenu(more, [stale, sel, shelveAll, restoreAll]));
+    bulk.append(all, G.WaffleNavCommon.actionMenu(more, [stale, sel, shelveAll, restoreAll]));
     const list = el("div", null, "ui-list pm-options", {role: "listbox", "aria-label": t("pours.list"), "aria-multiselectable": "true", tabindex: "0"});
     const empty = el("p", "", "ui-empty pm-empty", {role: "status"}), scroll = el("div", null, "pm-list pane-scroll");
     scroll.append(list, empty);
@@ -267,7 +267,7 @@ globalThis.AtriumPourManager = (() => {
     ui = {count, list, empty, detail, status, all, stale, sel, shelveAll, restoreAll};
     list.addEventListener("keydown", keys);
     const spec = {id: "pours", title: t("pours.title"), element: panel, area: "right", alwaysTab: true, action: "pour-manager", scope: "pcb"};
-    if (G.AtriumDock?.register) G.AtriumDock.register(spec); else (G.AtriumDockPending ||= []).push(spec);
+    if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
     return true;
   }
   // One undo step per change; the panel repaints on the editor's change event.
@@ -415,7 +415,7 @@ globalThis.AtriumPourManager = (() => {
       select("net", t("pours.f.net"), [...nets].sort((a, b) => a.localeCompare(b, undefined, {numeric: true})).map(n => [n, n || t("pours.no_net")]), r.net);
     }
     let layers = ["Top", "Bottom"];
-    try { layers = host.copperLayers?.() || G.AtriumStackup?.copperLayers(doc, host.defs()) || layers; } catch { /* default */ }
+    try { layers = host.copperLayers?.() || G.WaffleStackup?.copperLayers(doc, host.defs()) || layers; } catch { /* default */ }
     if (!layers.includes(r.layer)) layers = [...layers, r.layer];
     select("layer", t("pours.f.layer"), layers.map(k => [k, k]), r.layer);
     if (!r.cutout) {
@@ -442,7 +442,7 @@ globalThis.AtriumPourManager = (() => {
       up.disabled = r.priority === 1; down.disabled = r.priority === rowsNow.filter(x => !x.cutout).length;
       const more = btn(t("pours.more"));
       more.setAttribute("aria-label", t("pours.more_selected", {name:nameOf(r)}));
-      actions.append(G.AtriumNavCommon.actionMenu(more, [up, down, properties]));
+      actions.append(G.WaffleNavCommon.actionMenu(more, [up, down, properties]));
     } else actions.append(properties);
     const headRow = el("div", null, "pm-detail-head"); headRow.append(el("h3", t("pours.selected") + ": " + nameOf(r)));
     ui.detail.replaceChildren(headRow, actions, form);
@@ -472,11 +472,11 @@ globalThis.AtriumPourManager = (() => {
     if (!panel && !build()) return false;
     const on = show ?? panel.hidden;
     panel.hidden = !on;
-    if (on && !G.AtriumDock) document.body.classList.remove("hide-right");
-    G.AtriumNavCommon?.setChecked?.("pour-manager", on);
+    if (on && !G.WaffleDock) document.body.classList.remove("hide-right");
+    G.WaffleNavCommon?.setChecked?.("pour-manager", on);
     if (on) {
       if (!boardDoc()) {
-        const p = host.project?.(), b = G.Atrium?.preferredDocument?.(p, "pcb", host.currentId?.()) || p?.documents?.find(x => x.kind === "pcb");
+        const p = host.project?.(), b = G.Waffle?.preferredDocument?.(p, "pcb", host.currentId?.()) || p?.documents?.find(x => x.kind === "pcb");
         if (b) host.selectDocument?.(b.id);
       }
       for (const id of host.selection?.() || []) if ((boardDoc()?.items || []).some(i => i.id === id && i.kind === "polygon")) selected.add(id);
@@ -491,7 +491,7 @@ globalThis.AtriumPourManager = (() => {
     for (const ev of ["change", "document"]) h.on?.(ev, schedule);
     h.on?.("selection", boardSelection);
   }
-  if (typeof document !== "undefined" && G.AtriumNavCommon?.ready) G.AtriumNavCommon.ready(attach);
+  if (typeof document !== "undefined" && G.WaffleNavCommon?.ready) G.WaffleNavCommon.ready(attach);
 
   return Object.freeze({rows, setField, reorder, move, shelve, affected, repour, area, bounds, thumbnail, FIELDS,
     toggle: (h, on) => { if (h) attach(h); return toggle(on); }, open: ctx => { if (ctx?.host) attach(ctx.host); return toggle(true); }, isOpen: () => !!panel && !panel.hidden, attach});

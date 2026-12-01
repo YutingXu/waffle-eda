@@ -8,13 +8,13 @@ const {watchResult} = require("../../../scripts/ci/interaction_trace.cjs");
 
 async function prepareProject(page) {
   return page.evaluate(async () => {
-    const h = AtriumNavHost;
-    await AtriumLazy.need("AtriumSchObjects");
+    const h = WaffleNavHost;
+    await WaffleLazy.need("WaffleSchObjects");
     const {project, stats} = makeAtriumSchBenchProject({sheets:12, cells:36});
     project.documents = project.documents.filter(d => d.kind === "schematic");
-    const notebook = Atrium.sheet("schematic", "Engineering notebook");
+    const notebook = Waffle.sheet("schematic", "Engineering notebook");
     notebook.id = "trace-notebook";
-    const D = await AtriumLazy.need("AtriumDrawing");
+    const D = await WaffleLazy.need("WaffleDrawing");
     const drawing = D.create(project, {name:"Signal flow drawing", preset:"empty"}), sheet = drawing.drawing.sheets[0].id;
     for (let i = 0; i < 120; i++) {
       const x = 15 + i % 10 * 38, y = 18 + Math.floor(i / 10) * 21;
@@ -25,9 +25,9 @@ async function prepareProject(page) {
     project.documents.push(notebook, drawing);
     await h.replaceProject(project, {force:true});
     h.selectDocument(project.documents[0].id);
-    globalThis.AtriumStartPage?.close();
-    await AtriumLazy.need("AtriumMessages");
-    await AtriumLazy.need("AtriumPerformanceDiagnostics", {measure:false});
+    globalThis.WaffleStartPage?.close();
+    await WaffleLazy.need("WaffleMessages");
+    await WaffleLazy.need("WafflePerformanceDiagnostics", {measure:false});
     const documents = h.project().documents.map(d => d.kind);
     if (documents.some(kind => kind !== "schematic" && kind !== "drawing")) throw Error("Unexpected document in interaction fixture");
     return {hierarchySheets:stats.sheets, schematicObjects:stats.items, largestSheet:stats.maxSheetItems,
@@ -37,16 +37,16 @@ async function prepareProject(page) {
 
 async function canvasInputs(page, cdp, measure, kind) {
   await page.evaluate(kind => {
-    const h = AtriumNavHost;
+    const h = WaffleNavHost;
     const docs = h.project().documents.filter(d => d.kind === kind);
     h.selectDocument(docs.reduce((a,b) => a.items.length > b.items.length ? a : b).id);
     h.setTool("select"); h.select([]); h.canvas().focus(); h.act("fit");
   }, kind);
   await wait(650);
-  const camera = () => page.evaluate(() => AtriumNavHost.view().camera());
+  const camera = () => page.evaluate(() => WaffleNavHost.view().camera());
   const test = (name, action) => measure(kind + "-" + name, action);
   const setup = await page.evaluate(() => {
-    const canvas = AtriumNavHost.canvas(), r = canvas.getBoundingClientRect();
+    const canvas = WaffleNavHost.canvas(), r = canvas.getBoundingClientRect();
     const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2);
     if (document.elementFromPoint(x, y) !== canvas) throw Error("The editor canvas is covered");
     return {x, y};
@@ -55,7 +55,7 @@ async function canvasInputs(page, cdp, measure, kind) {
   const fit = await camera();
   async function gesture(name, transform, action, magnification = 1) {
     await page.evaluate(({fit, magnification}) => {
-      const h = AtriumNavHost, view = h.view(), r = h.canvas().getBoundingClientRect();
+      const h = WaffleNavHost, view = h.view(), r = h.canvas().getBoundingClientRect();
       view.restoreCamera(fit);
       if (magnification !== 1) view.zoom(magnification, [r.width / 2, r.height / 2]);
       h.redraw(true);
@@ -70,10 +70,10 @@ async function canvasInputs(page, cdp, measure, kind) {
       assert.ok(Math.hypot(after.cx - before.cx, after.cy - before.cy) * after.scale > 1, kind + " " + name + " moved the camera");
     }
     assert.ok(await page.evaluate(() => {
-      const h = AtriumNavHost, v = h.view();
+      const h = WaffleNavHost, v = h.view();
       const view = v.worldViewport(), d = h.doc();
       if (d.kind === "schematic") return v.query(d, h.defs(), view).length > 0;
-      const [ox, oy] = AtriumDrawing.sheetOrigins(d.drawing)[0];
+      const [ox, oy] = WaffleDrawing.sheetOrigins(d.drawing)[0];
       return d.drawing.texts.some(t => t.x+ox >= view[0] && t.x+ox <= view[2] && t.y+oy >= view[1] && t.y+oy <= view[3]);
     }), kind + " " + name + " kept design objects in view");
   }
@@ -118,29 +118,29 @@ async function canvasInputs(page, cdp, measure, kind) {
   });
   // Pick an unobstructed object using the same hit test as the editor.
   await page.evaluate(fit => {
-    const h = AtriumNavHost, r = h.canvas().getBoundingClientRect();
+    const h = WaffleNavHost, r = h.canvas().getBoundingClientRect();
     h.view().restoreCamera(fit);
     h.view().zoom(4, [r.width / 2, r.height / 2]); h.redraw(true);
   }, fit);
   const target = await page.evaluate(kind => {
-    const h = AtriumNavHost, canvas = h.canvas(), r = canvas.getBoundingClientRect();
-    const doc = h.doc(), drawing = kind === "drawing", origin = drawing && AtriumDrawing.sheetOrigins(doc.drawing)[0];
+    const h = WaffleNavHost, canvas = h.canvas(), r = canvas.getBoundingClientRect();
+    const doc = h.doc(), drawing = kind === "drawing", origin = drawing && WaffleDrawing.sheetOrigins(doc.drawing)[0];
     const items = drawing ? doc.drawing.texts : doc.items.filter(item => item.kind === "part");
     for (const item of items) {
-      const box = drawing ? null : AtriumNavCommon.itemBox(doc, h.defs(), item);
+      const box = drawing ? null : WaffleNavCommon.itemBox(doc, h.defs(), item);
       const point = drawing ? [item.x+origin[0],item.y+origin[1]] : [(box[0]+box[2])/2, (box[1]+box[3])/2];
       const [sx, sy] = h.view().worldToScreen(point);
       const x = Math.round(r.left + sx), y = Math.round(r.top + sy);
       if (sx < 50 || sy < 50 || sx > r.width - 50 || sy > r.height - 50 || document.elementFromPoint(x,y) !== canvas) continue;
-      const hit = drawing ? AtriumDrawing.inputAt(h.view().screenToWorld([x-r.left,y-r.top]), h.view().scale()) : h.hit(canvas, x, y);
+      const hit = drawing ? WaffleDrawing.inputAt(h.view().screenToWorld([x-r.left,y-r.top]), h.view().scale()) : h.hit(canvas, x, y);
       if (hit?.item?.id === item.id) return {x, y, id:item.id};
     }
     throw Error("No visible " + kind + " object to select");
   }, kind);
   await test("select", () => page.mouse.click(target.x, target.y));
-  const selected = () => page.evaluate(id => (AtriumNavHost.doc().kind === "drawing" ? AtriumDrawing.selection() : AtriumNavHost.selection()).includes(id), target.id);
+  const selected = () => page.evaluate(id => (WaffleNavHost.doc().kind === "drawing" ? WaffleDrawing.selection() : WaffleNavHost.selection()).includes(id), target.id);
   assert.ok(await selected(), "click selected the hit object");
-  await page.evaluate(() => AtriumNavHost.doc().kind === "drawing" ? AtriumDrawing.selectIds(AtriumNavHost.doc(), []) : AtriumNavHost.select([]));
+  await page.evaluate(() => WaffleNavHost.doc().kind === "drawing" ? WaffleDrawing.selectIds(WaffleNavHost.doc(), []) : WaffleNavHost.select([]));
   await test("pen-tap", async () => {
     const press = (type, buttons) => cdp.send("Input.dispatchMouseEvent", {type, x:target.x, y:target.y,
       button:"left", buttons, pointerType:"pen", force:buttons ? .6 : 0, clickCount:1});
@@ -148,7 +148,7 @@ async function canvasInputs(page, cdp, measure, kind) {
   });
   assert.ok(await selected(), "pen selected the hit object");
   const position = () => page.evaluate(id => {
-    const doc = AtriumNavHost.doc(), item = (doc.drawing?.texts || doc.items).find(i => i.id === id);
+    const doc = WaffleNavHost.doc(), item = (doc.drawing?.texts || doc.items).find(i => i.id === id);
     return [item.x, item.y];
   }, target.id);
   const before = await position();
@@ -161,13 +161,13 @@ async function canvasInputs(page, cdp, measure, kind) {
   await test("undo-key", () => page.keyboard.press("ControlOrMeta+z"));
   assert.deepEqual(await position(), before, "keyboard Undo restored the object");
   if (kind === "schematic") {
-    await page.evaluate(id => AtriumNavHost.select([id]), target.id);
+    await page.evaluate(id => WaffleNavHost.select([id]), target.id);
     const designator = page.locator("#inspector").getByRole("textbox", {name:"Designator", exact:true});
     const original = await designator.inputValue();
     await designator.click(); await page.keyboard.press("ControlOrMeta+a");
     await test("properties-type", () => page.keyboard.type("U98765", {delay:24}));
     await test("properties-commit", () => page.keyboard.press("Tab"));
-    const ref = () => page.evaluate(id => AtriumNavHost.doc().items.find(i => i.id === id).ref, target.id);
+    const ref = () => page.evaluate(id => WaffleNavHost.doc().items.find(i => i.id === id).ref, target.id);
     assert.equal(await ref(), "U98765");
     await page.locator("#canvas").focus();
     await test("properties-undo", () => page.keyboard.press("ControlOrMeta+z"));
@@ -177,17 +177,17 @@ async function canvasInputs(page, cdp, measure, kind) {
 
 async function messageInputs(page, cdp, measure) {
   await page.evaluate(() => {
-    const h = AtriumNavHost, doc = h.project().documents.find(d => d.kind === "schematic"), parts = doc.items.filter(i => i.kind === "part");
+    const h = WaffleNavHost, doc = h.project().documents.find(d => d.kind === "schematic"), parts = doc.items.filter(i => i.kind === "part");
     h.selectDocument(doc.id);
     const messages = Array.from({length:5000}, (_, i) => {
       const p = parts[i % parts.length];
       return {class:i % 7 ? "Warning" : "Info", source:"Compiler", document:doc.name, objectId:p.id, point:[p.x,p.y],
         text:(i % 3 ? "Unconnected input at " : "Short between signals at ") + p.ref};
     });
-    AtriumMessages.show(h.messageContext(), {title:"Compile schematic", group:"Compiler", detail:true, messages});
+    WaffleMessages.show(h.messageContext(), {title:"Compile schematic", group:"Compiler", detail:true, messages});
   });
   await page.locator('.dock-tab[data-dock-tab="messages"]').waitFor();
-  await page.evaluate(() => AtriumDock.moveTo("messages", {area:"bottom", mode:"end"}));
+  await page.evaluate(() => WaffleDock.moveTo("messages", {area:"bottom", mode:"end"}));
   const grid = page.locator(".msg-grid"), search = page.getByRole("searchbox", {name:"Filter messages"});
   const summary = page.locator(".msg-foot [role=status]");
   assert.match(await summary.textContent(), /^5000 messages/);
@@ -236,7 +236,7 @@ async function messageInputs(page, cdp, measure) {
 }
 
 async function navigatorInputs(page, measure) {
-  await page.evaluate(() => AtriumMessages.close());
+  await page.evaluate(() => WaffleMessages.close());
   const menu = page.locator('.menubar [data-menu="window"]');
   await menu.locator(":scope > summary").click();
   await menu.locator("#sub-window-panels > .submenu-trigger").click();
@@ -252,7 +252,7 @@ async function navigatorInputs(page, measure) {
   for (let i = 0; i < 5; i++) {
     await measure("navigator-find-component", () => page.keyboard.type("R12", {delay:20}),
       () => count.filter({hasText:/^[1-9]\d* of /}).waitFor());
-    assert.ok(await page.evaluate(() => AtriumNavigatorPanel.rows().some(row => row.type === "part" && row.label === "R12")));
+    assert.ok(await page.evaluate(() => WaffleNavigatorPanel.rows().some(row => row.type === "part" && row.label === "R12")));
     await page.keyboard.press("ControlOrMeta+a");
     await measure("navigator-find-component", () => page.keyboard.press("Backspace"), () => count.filter({hasText:/^[1-9]\d*$/}).waitFor());
   }

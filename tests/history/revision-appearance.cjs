@@ -7,14 +7,14 @@ require("../../app/history/revision-review.js");
 require("../../app/history/revision-present.js");
 require("../../mcp/board-runner.js");
 
-const project = Atrium.project("Receiver");
+const project = Waffle.project("Receiver");
 const [sheet, board] = project.documents;
 sheet.sourceName = "Receiver.SchDoc";
 sheet.sourceSha256 = "a".repeat(64);
 board.sourceName = "Receiver.PcbDoc";
 board.sourceSha256 = "b".repeat(64);
 board.items.push({id:"feed",kind:"track",net:"RF",layer:"Top",width:.2,points:[[0,0],[4,3]]});
-const current = Atrium.clone(project);
+const current = Waffle.clone(project);
 const [sch, pcb] = current.documents;
 const cachedText = "SOURCE_ONLY_TEMPLATE_DRAWING";
 const page = {width:292,height:193,grid:1.27,frame:[{kind:"text",text:cachedText,x:1,y:1}]};
@@ -31,7 +31,7 @@ pcb.items[0].sourceRecord = "tracks6/data#7";
 pcb.sourceName = "Receiver B.PcbDoc";
 pcb.sourceSha256 = "d".repeat(64);
 
-const R = AtriumRevisionReview;
+const R = WaffleRevisionReview;
 const report = R.compare(project,current);
 const key = (...parts)=>JSON.stringify(parts);
 const fields = (result,k)=>[...R.fields(result,result.rows.find(r=>r.key===k))];
@@ -45,27 +45,27 @@ assert.deepEqual(fields(report,key("item","feed")).map(v=>v.after).sort(),["0.4 
 assert.ok(JSON.stringify(report.rows).length<8000);
 assert.equal(R.findRows(report,"","",sentinel).length,0);
 assert.equal(R.findRows(report,"","",cachedText).length,0);
-assert.match(AtriumRevisionPresent.row(report,report.rows.find(r=>r.key===appearanceKey)).detail,/2000 objects/);
-assert.match(AtriumRevisionPresent.row(report,report.rows.find(r=>r.locate==="feed")).detail,/tracks6\/data#7/);
-const refreshed = Atrium.clone(current);
+assert.match(WaffleRevisionPresent.row(report,report.rows.find(r=>r.key===appearanceKey)).detail,/2000 objects/);
+assert.match(WaffleRevisionPresent.row(report,report.rows.find(r=>r.locate==="feed")).detail,/tracks6\/data#7/);
+const refreshed = Waffle.clone(current);
 contours.writeDoubleLE(123,4);
 refreshed.documents[1].pcbDrawing.pours[0].data = contours.toString("base64");
 refreshed.documents[1].sourcePourSignature = "1".repeat(16);
 refreshed.documents[0].schRestored.items["0:item"].paint.ink = "#234567";
 assert.deepEqual(R.compare(current,refreshed).rows,[]);
-const modern = Atrium.clone(project);
+const modern = Waffle.clone(project);
 modern.documents[0].schDrawing = page;
-const modernEdit = Atrium.clone(modern);
+const modernEdit = Waffle.clone(modern);
 modernEdit.documents[0].schDrawing.width++;
 modernEdit.documents[0].schDrawing.frame[0].text += " edited";
 assert.deepEqual(fields(R.compare(modern,modernEdit),appearanceKey),[{label:"Sheet appearance · Width",before:"292 mm",after:"293 mm"}]);
 
-AtriumBoardReport(JSON.stringify({tool:"load_git_comparison"}),JSON.stringify(project),JSON.stringify(current));
+WaffleBoardReport(JSON.stringify({tool:"load_git_comparison"}),JSON.stringify(project),JSON.stringify(current));
 for(const k of [appearanceKey,boardKey,key("item","feed")]){
-  const response = AtriumBoardReport(JSON.stringify({tool:"compare_git_head",options:{section:"fields",key:k,offset:0,limit:20}}));
+  const response = WaffleBoardReport(JSON.stringify({tool:"compare_git_head",options:{section:"fields",key:k,offset:0,limit:20}}));
   assert.deepEqual(JSON.parse(response).items,fields(report,k));
 }
-AtriumBoardReport(JSON.stringify({tool:"clear_git_comparison"}));
+WaffleBoardReport(JSON.stringify({tool:"clear_git_comparison"}));
 
 console.log("PASS bounded source artwork summaries, restore/undo, source revision, editable track, sheet settings and MCP field pages");
 

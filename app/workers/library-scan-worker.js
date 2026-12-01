@@ -18,8 +18,8 @@
   const loadEagle = () => { importScripts("../formats/import-eagle.js"); };
   function providerOf(config) {
     if (!config) return null;
-    if (config.kind === "zip") return AtriumLibrarySources.providers.archiveProvider(config.blobs);
-    if (config.kind === "files") return AtriumLibrarySources.providers.fileList([], config.files);
+    if (config.kind === "zip") return WaffleLibrarySources.providers.archiveProvider(config.blobs);
+    if (config.kind === "files") return WaffleLibrarySources.providers.fileList([], config.files);
     return {
       async list() { const {entries, rootPath} = await ask("list"); this.rootPath = rootPath; return entries; },
       readBatch: paths => ask("read", paths)
@@ -75,7 +75,7 @@
       if (m.error) job.reject(Error(m.error)); else job.resolve(m.value);
     } else if (m.type === "scan") {
       try {
-        const r = await AtriumLibrarySources.refresh(m.folder, providerOf(m.provider), {worker: true, loadAltium, loadEagle, reuse: m.reuse, index: m.index, cache,
+        const r = await WaffleLibrarySources.refresh(m.folder, providerOf(m.provider), {worker: true, loadAltium, loadEagle, reuse: m.reuse, index: m.index, cache,
           progress: value => self.postMessage({type: "progress", value}), partial: lib => send("partial", lib)});
         send("done", r.library, r.stats, r.reuse, r.cachedOK);
       } catch (e) {

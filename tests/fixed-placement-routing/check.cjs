@@ -7,7 +7,7 @@ const {profiles} = require("./profiles.cjs");
 const {fit, choose, compare} = require("./learn.cjs");
 
 function board() {
-  const p = Atrium.project("Two nets"), d = Atrium.sheet("pcb","Placement");
+  const p = Waffle.project("Two nets"), d = Waffle.sheet("pcb","Placement");
   d.outline = [[0,0],[18,0],[18,18],[0,18]];
   p.documents = [d]; p.library = [];
   for (const [id,x,y,net] of [["a",2,9,"A"],["b",16,9,"A"],["c",9,2,"B"],["d",9,16,"B"]]) {
@@ -60,8 +60,8 @@ function quality() {
   land.documents[0].items.push({id:"unassigned",kind:"pad",number:"",net:"",x:7,y:9.6,layer:"Top",shape:"round",w:.8,h:.8,drill:0});
   assert(evaluate(land,[a],inspect(land)).raw.newIssues.unassignedPadClearance>0);
   const cut=structuredClone(s), doc=cut.documents[0];
-  doc.boardShape=AtriumBoardShape.fromPolygon(doc.outline);
-  doc.boardShape.cutouts=[AtriumBoardShape.fromPolygon([[7,8],[11,8],[11,10],[7,10]]).contour];
+  doc.boardShape=WaffleBoardShape.fromPolygon(doc.outline);
+  doc.boardShape.cutouts=[WaffleBoardShape.fromPolygon([[7,8],[11,8],[11,10],[7,10]]).contour];
   assert(evaluate(cut,[a],inspect(cut)).raw.newIssues.physicalBoundary>0);
   // A disappearing old violation cannot cancel a different newly introduced one of the same type.
   assert.equal(delta({keys:["new"],violations:[{type:"clearance"}]},{keys:["old"]}).length,1);

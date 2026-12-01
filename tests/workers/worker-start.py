@@ -3,7 +3,7 @@
 across engines.
 
 Runs tests/workers/worker-start-probe.js, which starts each worker the app has the way the app starts it
-(the file-script workers through AtriumWorkerPool.script(), the Blob workers from their in-page
+(the file-script workers through WaffleWorkerPool.script(), the Blob workers from their in-page
 source) and makes the "Generic fab + assembly" and "Everything" releases of the sample board with
 the Release page's worker pool, in:
   chrome   headless Chrome loading app/index.html from file:// (as the other browser tests)
@@ -88,7 +88,7 @@ def run_chrome(tmp, fault=None):
     page = Page(chrome, "file://" + page_path, tmp)
     try:
         for _ in range(300):
-            if page.eval("typeof atriumWorkerProbe==='function'&&!!globalThis.AtriumNavHost&&!!globalThis.AtriumLazy"): break
+            if page.eval("typeof atriumWorkerProbe==='function'&&!!globalThis.WaffleNavHost&&!!globalThis.WaffleLazy"): break
             time.sleep(.1)
         page.eval("for(const d of document.querySelectorAll('dialog[open]'))d.close();true")
         return json.loads(page.eval("atriumWorkerProbe(" + json.dumps({"fault": fault}) + ").then(r=>JSON.stringify(r))")), None
@@ -135,7 +135,7 @@ def got(_m, value):
 manager.connect("script-message-received::probe", got)
 def loaded(v, event):
     if event != WebKit2.LoadEvent.FINISHED: return
-    js = open(probe).read() + (";(async()=>{for(let i=0;i<300&&!(globalThis.AtriumNavHost&&globalThis.AtriumLazy);i++)await new Promise(r=>setTimeout(r,100));"
+    js = open(probe).read() + (";(async()=>{for(let i=0;i<300&&!(globalThis.WaffleNavHost&&globalThis.WaffleLazy);i++)await new Promise(r=>setTimeout(r,100));"
           "for(const d of document.querySelectorAll('dialog[open]'))d.close();"
           "let r;try{r=JSON.stringify(await atriumWorkerProbe())}catch(e){r=JSON.stringify({fatal:String(e&&e.stack||e)})}"
           "webkit.messageHandlers.probe.postMessage(r)})();true;")

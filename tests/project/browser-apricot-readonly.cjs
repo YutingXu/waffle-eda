@@ -46,17 +46,17 @@ async function run(){
   });
   await page.addInitScript(()=>{
     const entry={grant:"fixture",manifest:"Notebook.waffle",name:"Notebook"};
-    window.AtriumHost={platform:"mac",open:async()=>[{name:entry.manifest,folderProject:entry}],finishedOpening(){},markOpened(){},
+    window.WaffleHost={platform:"mac",open:async()=>[{name:entry.manifest,folderProject:entry}],finishedOpening(){},markOpened(){},
       folderReadLease:async()=>({lease:"frozen"}),folderRelease:async()=>{},folderClose:async()=>{},folderLocalState:async()=>({}),
       folderAdopt:async()=>true,clearProjectPath(){},setDirty(){},folderRead:q=>readMembers(q.paths),folderCommit:q=>saveMembers(q),folderReadAsset:q=>readImage(q)};
     window.previewDraws={math:[],rich:[],image:[],widget:[]};window.nativeEquationOpen=null;
     window.addEventListener("dblclick",event=>{
-      const host=window.AtriumNavHost;
+      const host=window.WaffleNavHost;
       if(!event.isTrusted || event.target!==host?.canvas?.())return;
       const hit=host.hit(event.target,event.clientX,event.clientY);
       if(hit?.item?.id==="math-note" && !window.nativeEquationOpen)window.nativeEquationOpen={event:event.type,at:performance.now()};
     },true);
-    for(const [name,key,method] of [["AtriumMath","math","drawItem"],["AtriumRichTextView","rich","draw"],["AtriumNotebookImages","image","draw"],["AtriumWidgetCatalogue","widget","paint"]]){
+    for(const [name,key,method] of [["WaffleMath","math","drawItem"],["WaffleRichTextView","rich","draw"],["WaffleNotebookImages","image","draw"],["WaffleWidgetCatalogue","widget","paint"]]){
       let module;
       Object.defineProperty(window,name,{configurable:true,get(){return module;},set(loaded){
         module={...loaded,[method](ctx,item,...opts){(previewDraws[key] ||= []).push(item?.id);return loaded[method](ctx,item,...opts);}};
@@ -67,21 +67,21 @@ async function run(){
   });
   }
   await grant(page);
-  const raw=()=>page.evaluate(()=>JSON.stringify(AtriumNavHost.doc().items.filter(Atrium.notebookItemKind)));
-  const state=()=>page.evaluate(()=>({history:AtriumNavHost.undoSteps().history.length,future:AtriumNavHost.undoSteps().future.length,dirty:AtriumNavHost.isDirty()}));
-  const select=(...ids)=>page.evaluate(ids=>{AtriumNavHost.select(ids);AtriumNavHost.canvas().focus();},ids);
-  const act=id=>page.evaluate(id=>AtriumNavHost.act(id),id);
+  const raw=()=>page.evaluate(()=>JSON.stringify(WaffleNavHost.doc().items.filter(Waffle.notebookItemKind)));
+  const state=()=>page.evaluate(()=>({history:WaffleNavHost.undoSteps().history.length,future:WaffleNavHost.undoSteps().future.length,dirty:WaffleNavHost.isDirty()}));
+  const select=(...ids)=>page.evaluate(ids=>{WaffleNavHost.select(ids);WaffleNavHost.canvas().focus();},ids);
+  const act=id=>page.evaluate(id=>WaffleNavHost.act(id),id);
   async function screenPoint(id,offset=[2.5,2.5]){
-    return page.evaluate(async({id,offset})=>{const h=AtriumNavHost,i=h.doc().items.find(x=>x.id===id),v=h.view(),c=h.canvas(),r=c.getBoundingClientRect();
+    return page.evaluate(async({id,offset})=>{const h=WaffleNavHost,i=h.doc().items.find(x=>x.id===id),v=h.view(),c=h.canvas(),r=c.getBoundingClientRect();
       v.restoreCamera({...v.camera(),cx:i.x+10,cy:i.y+5,scale:7});h.redraw(true);await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);const xy=v.worldToScreen([i.x+offset[0],i.y+offset[1]]);
       return [r.left+xy[0],r.top+xy[1]];},{id,offset});
   }
   try{
     await page.goto(pathToFileURL(path.join(root,"app/index.html")).href);
     await page.getByRole("button",{name:"Continue to editor",exact:true}).click();
-    await page.evaluate(()=>AtriumPower.setMode("always"));await act("open");
-    await page.waitForFunction(()=>AtriumNavHost.folderProject()?.hasPresented("notebook-sheet"));
-    await page.evaluate(()=>{const h=AtriumNavHost;h.view().fit(h.doc(),h.defs());h.redraw(true);});
+    await page.evaluate(()=>WafflePower.setMode("always"));await act("open");
+    await page.waitForFunction(()=>WaffleNavHost.folderProject()?.hasPresented("notebook-sheet"));
+    await page.evaluate(()=>{const h=WaffleNavHost;h.view().fit(h.doc(),h.defs());h.redraw(true);});
     await page.waitForFunction(()=>previewDraws.math.includes("math-note") && previewDraws.rich.includes("rich-note") &&
       previewDraws.image?.includes("photo") && previewDraws.widget?.includes("fallback-widget") && seenText.has("Lab") && [...seenText].some(s=>s.includes("☑ Confirm the rail")));
     for(const name of ["rich-text-editor.js","math-editor.js","sheet-widget-editor.js"]){
@@ -94,7 +94,7 @@ async function run(){
       await field.fill("SENSE_RENAMED");await field.press("Enter");edited=true;break;
     }
     assert.equal(edited,true);
-    await page.evaluate(()=>AtriumNavHost.saveAll());
+    await page.evaluate(()=>WaffleNavHost.saveAll());
     assert.equal(writes.length,1);assert.deepEqual(writes[0].map(i=>i.path),["Notebook.wsch"]);
     for(const [member,bytes] of original){
       if(member!=="Notebook.wsch"){assert.deepEqual(disk.get(member),bytes,member);continue;}
@@ -113,14 +113,14 @@ async function run(){
     const authored=await raw();assert.notEqual(authored,initial);
     await act("undo");assert.equal(await raw(),initial);
     // The folder worker compares the restored journal with the saved member asynchronously.
-    await page.waitForFunction(()=>!AtriumNavHost.isDirty());
+    await page.waitForFunction(()=>!WaffleNavHost.isDirty());
     await act("redo");assert.equal(await raw(),authored);
     await act("undo");assert.equal(await raw(),initial);
     assert.equal(writes.length,1,"Undo to saved content must not write to the folder");
     await select("rich-note");await page.mouse.dblclick(...await screenPoint("rich-note"));
     const editor=page.locator(".rn-editor[contenteditable]");await editor.waitFor();
     await editor.fill("Pending rich note");await editor.press("Control+Enter");await editor.waitFor({state:"detached"});
-    assert.equal(await page.evaluate(()=>AtriumNavHost.doc().items.find(i=>i.id==="rich-note").text),"Pending rich note");
+    assert.equal(await page.evaluate(()=>WaffleNavHost.doc().items.find(i=>i.id==="rich-note").text),"Pending rich note");
     await act("undo");assert.equal(await raw(),initial);
     await select("rich-note");await page.mouse.dblclick(...await screenPoint("rich-note"));await editor.waitFor();
     await editor.press("Escape");assert.equal(await raw(),initial);
@@ -133,12 +133,12 @@ async function run(){
       await cold.goto(pathToFileURL(path.join(root,"app/index.html")).href);
       await cold.getByRole("button",{name:"Continue to editor",exact:true}).click();
       pdfProof=await cold.evaluate(async()=>{
-        const h=AtriumNavHost;await AtriumLazy.need("AtriumFolderProjectUI");
-        const folder=await AtriumFolderProject.open({grant:"fixture",manifest:"Notebook.waffle",name:"Notebook"},{host:AtriumHost});
+        const h=WaffleNavHost;await WaffleLazy.need("WaffleFolderProjectUI");
+        const folder=await WaffleFolderProject.open({grant:"fixture",manifest:"Notebook.waffle",name:"Notebook"},{host:WaffleHost});
         try{
           await folder.ensureDocument("notebook-sheet",{purpose:"validation"});
-          if(h.currentId()==="notebook-sheet" || window.AtriumMath || window.AtriumNotebookImages)throw Error("Print fixture was already rendered");
-          const print=await AtriumLazy.need("AtriumPrint"),p=folder.project,id="notebook-sheet",doc=p.documents.find(d=>d.id===id);
+          if(h.currentId()==="notebook-sheet" || window.WaffleMath || window.WaffleNotebookImages)throw Error("Print fixture was already rendered");
+          const print=await WaffleLazy.need("WafflePrint"),p=folder.project,id="notebook-sheet",doc=p.documents.find(d=>d.id===id);
           const before=JSON.stringify(p),resolveAsset=q=>folder.readAsset(q);
           const bytes=await print.preparePDF(p,{documents:[id],compress:false,titleBlock:false,scale:"fit"},{resolveAsset});
           const proof={
@@ -147,10 +147,10 @@ async function run(){
             rich:previewDraws.rich.includes("rich-note"),
             hidden:!previewDraws.rich.includes("sticky-note") && !previewDraws.rich.includes("callout-note"),
             image:previewDraws.image?.includes("photo"),fallback:previewDraws.widget?.includes("fallback-widget"),
-            same:JSON.stringify(p)===before && !folder.dirty,editors:!!(window.AtriumRichTextEditor || window.AtriumMathEditor || window.AtriumSheetWidgetEditor)
+            same:JSON.stringify(p)===before && !folder.dirty,editors:!!(window.WaffleRichTextEditor || window.WaffleMathEditor || window.WaffleSheetWidgetEditor)
           };
           const orphan={...p,documents:[{...doc,items:doc.items.filter(i=>i.id==="fallback-widget")}]};
-          const isolated=await AtriumNotebookImages.prepareAssets(orphan,{documentIds:[id],resolveAsset});
+          const isolated=await WaffleNotebookImages.prepareAssets(orphan,{documentIds:[id],resolveAsset});
           try{proof.orphan=!!isolated.get(orphan.documents[0].items[0].widget.fallback.assetRef.sha256)?.bitmap;}finally{isolated.release();}
           let binary="";for(let n=0;n<bytes.length;n+=8192)binary+=String.fromCharCode(...bytes.subarray(n,n+8192));
           return {proof,data:btoa(binary)};

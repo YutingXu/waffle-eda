@@ -5,11 +5,11 @@ const app=name=>require(require("../support/app-source-paths.cjs").appFile(name+
 for(const name of ["model","parts","net-intent","signals","sch-objects","hierarchy","connectivity","stackup",
     "component-classes","altium-rules","pcb-import","io","query","rules"])app(name);
 globalThis.CFB=app("vendor/cfb.min");
-const X=AtriumQueryExchange, Q=AtriumQuery, D=AtriumDesignQuery;
+const X=WaffleQueryExchange, Q=WaffleQuery, D=WaffleDesignQuery;
 const name="PiDP11IOExpander.PcbDoc", bytes=fs.readFileSync(path.join(__dirname,"../fixtures/altium/pidp11-io-expander",name));
-const original=AtriumIO.read(name,bytes), doc=original.documents[0], project={documents:[doc],library:original.library};
+const original=WaffleIO.read(name,bytes), doc=original.documents[0], project={documents:[doc],library:original.library};
 const ctx=D.context(project,doc);
-const rows=doc.sourceRules.map(line=>AtriumAltiumRules.describe(line));
+const rows=doc.sourceRules.map(line=>WaffleAltiumRules.describe(line));
 const sides=rows.flatMap((row,index)=>[row.first,row.second].map((source,i)=>({record:index+1,side:i+1,source,...X.fromAltium(source)})));
 assert.equal(rows.length,41);assert.equal(sides.length,82);
 assert.equal(sides.filter(s=>s.ok).length,79);

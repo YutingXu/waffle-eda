@@ -5,7 +5,7 @@
 // Current Capacity design rule (positive and negative cases, PDN-driven currents).
 const assert = require("node:assert/strict");
 for (const m of ["model", "stackup", "pcb-pours", "pdn", "rules", "ipc2152"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const C = AtriumIPC2152, R = AtriumRules, S = AtriumStackup, P = AtriumPDN, MIL = .0254, UM2 = 1e6 * MIL * MIL;
+const C = WaffleIPC2152, R = WaffleRules, S = WaffleStackup, P = WafflePDN, MIL = .0254, UM2 = 1e6 * MIL * MIL;
 const rel = (a, b) => Math.abs(a - b) / Math.abs(b);
 const near = (a, b, tol, m) => assert.ok(rel(a, b) <= tol, (m || "") + ": " + a + " vs " + b + " (" + (rel(a, b) * 100).toFixed(3) + " %)");
 const log = s => globalThis.print ? print(s) : console.log(s);
@@ -91,7 +91,7 @@ const board = (width, extra = []) => ({kind: "pcb", id: "b", name: "B", outline:
   items: [{id: "t1", kind: "track", net: "VBUS", layer: "Top", width, points: [[10, 15], [50, 15]]}, part("j1", "J1", 10, 15, "VBUS"), part("u1", "U1", 50, 15, "VBUS"), ...extra]});
 const rules = (props, extra = {}) => {
   const set = R.create();
-  set.list.push({id: "cc1", type: "currentCapacity", name: "VBUS_3A", comment: "", enabled: true, priority: 1, scope: AtriumDesignQueryRecord.selector("net", "VBUS"),
+  set.list.push({id: "cc1", type: "currentCapacity", name: "VBUS_3A", comment: "", enabled: true, priority: 1, scope: WaffleDesignQueryRecord.selector("net", "VBUS"),
     current: 3, maxRise: 10, method: "ipc2152", source: "rule", checkVias: true, checkPads: true, plating: 25, ...props});
   return Object.assign(set, extra);
 };
@@ -101,7 +101,7 @@ const rules = (props, extra = {}) => {
   assert.equal(thin.length, 1, "a 0.25 mm track fails 3 A at 10 °C");
   assert.equal(thin[0].id, "t1"); assert.equal(thin[0].type, "currentCapacity");
   assert.ok(thin[0].current.rise > 10 && thin[0].current.allowed < 3 && /raises this 0.25 mm track/.test(thin[0].detail), thin[0].detail);
-  const narrowScope = AtriumDesignQueryRecord.create("track where width < 0.3mm");
+  const narrowScope = WaffleDesignQueryRecord.create("track where width < 0.3mm");
   assert.deepEqual(R.drc(board(.25), defs, rules({scope:narrowScope}), {types:["currentCapacity"]}).violations.map(v => v.id), ["t1"]);
   assert.deepEqual(R.drc(board(.6), defs, rules({scope:narrowScope}), {types:["currentCapacity"]}).violations, []);
   const wide = R.drc(board(2.5), defs, rules({}), {types: ["currentCapacity"]}).violations;
@@ -109,14 +109,14 @@ const rules = (props, extra = {}) => {
   // A neck: a 2.5 mm track into a 0.6 mm pad.
   defs.set("p2", {id: "p2", name: "p2", footprint: {pads: [pad(1, 0, 0, .6, 3)], shapes: []}});
   const neck = R.drc(board(2.5), defs, rules({}), {types: ["currentCapacity"]}).violations;
-  const placedPad = AtriumDesignQueryRecord.create('pad where pin.number = "1" and x > 40mm');
+  const placedPad = WaffleDesignQueryRecord.create('pad where pin.number = "1" and x > 40mm');
   assert.deepEqual(R.drc(board(2.5),defs,rules({scope:placedPad}),{types:["currentCapacity"]}).violations.map(v=>v.id),["u1"]);
   assert.equal(neck.length, 2, "both 0.6 mm pads are necks"); assert.ok(neck.every(v => /pad \(0.6 mm wide\)/.test(v.detail)));
   assert.equal(R.drc(board(2.5), defs, rules({checkPads: false}), {types: ["currentCapacity"]}).violations.length, 0, "pads off");
   defs.set("p2", {id: "p2", name: "p2", footprint: {pads: [pad(1, 0, 0, 3, 3)], shapes: []}});
   // A via in the path: 0.3 mm barrel cannot take 3 A at 10 °C; a 1 mm hole can.
   const via = d => ({id: "v1", kind: "via", net: "VBUS", x: 30, y: 15, diameter: d + .4, drill: d});
-  const smallHoles = AtriumDesignQueryRecord.create("via where hole < 0.4 mm");
+  const smallHoles = WaffleDesignQueryRecord.create("via where hole < 0.4 mm");
   assert.deepEqual(R.drc(board(2.5, [via(.3)]), defs, rules({scope:smallHoles}), {types:["currentCapacity"]}).violations.map(v=>v.id), ["v1"]);
   assert.equal(R.drc(board(2.5, [via(.3)]), defs, rules({}), {types: ["currentCapacity"]}).violations.map(v => v.id).join(), "v1", "small via fails");
   assert.equal(R.drc(board(2.5, [via(1.0)]), defs, rules({}), {types: ["currentCapacity"]}).violations.length, 0, "large via passes");
@@ -126,7 +126,7 @@ const rules = (props, extra = {}) => {
   const relaxed = C.conductor({width: .25, current: 3, thickness: .035, board: S.thickness(board(.25)), method: "ipc2152"}).rise;
   assert.equal(R.drc(board(.25), defs, rules({maxRise: Math.min(100, Math.ceil(relaxed) + 1)}), {types: ["currentCapacity"]}).violations.length, relaxed < 99 ? 0 : 1, "relaxed rise");
   // Other scopes are untouched.
-  assert.equal(R.drc(board(.25), defs, rules({scope: AtriumDesignQueryRecord.selector("net", "OTHER")}), {types: ["currentCapacity"]}).violations.length, 0, "scope");
+  assert.equal(R.drc(board(.25), defs, rules({scope: WaffleDesignQueryRecord.selector("net", "OTHER")}), {types: ["currentCapacity"]}).violations.length, 0, "scope");
   // The text summary and the editor field kind.
   assert.match(R.constraintText(rules({}).list.at(-1)), /Current=3A/);
   assert.throws(() => R.validate(rules({current: -1})), /current from 0 to 1000 A/);

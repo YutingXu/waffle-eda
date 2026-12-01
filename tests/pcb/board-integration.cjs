@@ -4,7 +4,7 @@
 // KiCad Edge.Cuts arcs, project validation and canvas even-odd board fill.
 const assert=require("node:assert/strict");
 for(const m of ["model","eco","source-file","io","pcb-pours","altium-rules","pcb-import","pcb-appearance","spatial","canvas","connectivity","kicad-export","parts","zip","fab-outputs","board-shape","board-shape-editing","dxf"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const A=Atrium,S=AtriumBoardShape,F=AtriumFabOutputs,K=AtriumKiCad;
+const A=Waffle,S=WaffleBoardShape,F=WaffleFabOutputs,K=WaffleKiCad;
 const close=(a,b,eps=1e-6,m)=>assert.ok(Math.abs(a-b)<=eps,(m?m+": ":"")+a+" differs from "+b);
 function props(text){const raw=Buffer.from("|"+text+"\0","latin1"),length=Buffer.alloc(4);length.writeUInt32LE(raw.length);return Buffer.concat([length,raw]);}
 
@@ -20,7 +20,7 @@ for(const reversed of [false,true]){
     v=out;
   }
   const text=v.map((x,i)=>"VX"+i+"="+x.p[0]+"mm|VY"+i+"="+x.p[1]+"mm|KIND"+i+"="+(x.arc?1:0)+(x.arc?"|CX"+i+"="+x.arc[0]+"mm|CY"+i+"="+x.arc[1]+"mm|SA"+i+"="+x.arc[2]+"|EA"+i+"="+x.arc[3]:"")).join("|");
-  const doc=AtriumPCB.read("Arc.PcbDoc",new Map([["board6/data",props(text)],["nets6/data",props("NAME=GND")]]),null,{}).documents[0];
+  const doc=WafflePCB.read("Arc.PcbDoc",new Map([["board6/data",props(text)],["nets6/data",props("NAME=GND")]]),null,{}).documents[0];
   assert.ok(doc.boardShape,"exact shape kept");assert.equal(doc.boardShape.sig,undefined);
   assert.equal(S.fresh(doc),doc.boardShape,"importer shape accepted without a signature");
   close(S.area(doc.boardShape),area,1e-6,"Board6 exact area");
@@ -84,7 +84,7 @@ A.validate(project);
 {
   const calls=[];
   const ctx=new Proxy({fill(...a){calls.push(["fill",...a]);},clip(...a){calls.push(["clip",...a]);},rect(...a){calls.push(["rect",...a]);},arc(...a){calls.push(["arc",...a]);}},{get:(o,k)=>o[k]??(()=>{})});
-  const view=AtriumCanvas.create({getContext:()=>ctx,getBoundingClientRect:()=>({width:800,height:600})});
+  const view=WaffleCanvas.create({getContext:()=>ctx,getBoundingClientRect:()=>({width:800,height:600})});
   view.fit(doc,new Map(),"board");
   view.render(doc,new Map(),{});
   assert.ok(calls.some(c=>c[0]==="fill"&&c[1]==="evenodd"),"board fill even-odd");

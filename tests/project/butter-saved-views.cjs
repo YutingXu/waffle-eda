@@ -7,7 +7,7 @@ for (const name of ["uuid-v7","model","source-file","format-2-codec","format-2-u
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 require("../../app/project/saved-view-commands.js");
 
-const {AtriumFormat2:F,AtriumFormat2Model:M,AtriumSavedViews:V,AtriumButter:B,AtriumProposal:P} = globalThis;
+const {WaffleFormat2:F,WaffleFormat2Model:M,WaffleSavedViews:V,WaffleButter:B,WaffleProposal:P} = globalThis;
 const dir = path.join(__dirname,"../fixtures/butter-acceptance/saved-views"), read = name => fs.readFileSync(path.join(dir,name));
 const manifest = M.parse(read("Saved-view study.waffle"));
 const {project,members} = M.manifest(manifest);
@@ -37,7 +37,7 @@ async function exportBatch() {
   const synthetic = {...project, savedViews:views, documents:[dense,drawing,unrelated]};
   const ids = views.map(view => view.id).reverse();
   let jobs, outputVariant;
-  globalThis.AtriumPrint = {prepareDocument(source, options, providers, consume) {
+  globalThis.WafflePrint = {prepareDocument(source, options, providers, consume) {
     assert.equal(options.color,"mono");
     assert.equal(options.attachments,false);
     outputVariant = source.activeVariant;
@@ -59,19 +59,19 @@ async function exportBatch() {
     const expected = ids.map(viewId=>V.resolve(synthetic,viewId));
     assert.deepEqual(jobs.map(({title,camera,uri,...job}) => ({...job, camera:V.camera(camera)})),expected);
     assert.deepEqual(jobs.slice(0,2).map(job=>job.selection),[[frame],[frame]]);
-    assert.equal(jobs[0].uri,AtriumLinkRecord.format({projectId:synthetic.id,objectId:id(25)}));
+    assert.equal(jobs[0].uri,WaffleLinkRecord.format({projectId:synthetic.id,objectId:id(25)}));
     assert.equal(outputVariant,synthetic.activeVariant);
     dense.items[dense.items.length - 1] = {id:"replacement"};
     await command("export-pdf",args,{...ctx,project:{...synthetic,activeVariant:"Assembly Lite"}});
     assert.deepEqual(jobs.at(-1).missingSelection,["item-999","removed-0"],"an export after an edit rechecks selections");
     assert.equal(outputVariant,"Assembly Lite","prepared Print sees the current variant on each export");
-  } finally { delete globalThis.AtriumPrint; }
+  } finally { delete globalThis.WafflePrint; }
 }
 
 async function main() {
   assert.equal(manifest.header.formatVersion,"2.1");
   assert.equal(manifest.header.requires, undefined);
-  assert.equal(AtriumUUID.isV7(copper.id),true);
+  assert.equal(WaffleUUID.isV7(copper.id),true);
   assert.deepEqual(copper.camera,{center:[5,4],flipped:true,referenceScale:40,rotationRadians:.125,scale:45});
   assert.deepEqual(V.camera(V.restore(copper.camera)),copper.camera);
   assert.deepEqual(V.resolve(project,copper.id).missingSelection,[]);
@@ -85,7 +85,7 @@ async function main() {
   assert.deepEqual(exact.result.camera,copper.camera);
   assert.equal(command("apply",{id:"018cc251-f400-7000-8000-000000000004"}).result.status,"missing-view");
 
-  const named = await AtriumQueryService.save({name:"Top copper",query:copper.filter.scope.source,scope:{documentId:"board"}},
+  const named = await WaffleQueryService.save({name:"Top copper",query:copper.filter.scope.source,scope:{documentId:"board"}},
     {project,enabled:true,revision:1,yieldTask:()=>Promise.resolve()});
   assert.equal(named.result.status,"complete");
   const namedProject = {...project,savedQueries:[named.result.record],savedViews:[{...copper,filter:{...copper.filter,
@@ -118,7 +118,7 @@ async function main() {
     viewport:copper.viewport, selection:["probe"]}});
   assert.equal(capture.ops[0].path[0],"savedViews");
   assert.equal(capture.ops.length,1);
-  assert.ok(AtriumUUID.isV7(capture.result.view.id));
+  assert.ok(WaffleUUID.isV7(capture.result.view.id));
   assert.notEqual(capture.result.view.id,copper.id);
   assert.equal(project.savedViews.length,2,"planning must keep the source unchanged");
   const target = JSON.parse(JSON.stringify(project));

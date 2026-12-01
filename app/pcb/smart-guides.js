@@ -1,9 +1,9 @@
 "use strict";
 // Smart guides (PowerPoint-style alignment while dragging) and Edit → Align commands.
 //
-//   const s = AtriumGuides.begin(doc, defs, movingIds, {viewport, margin});   // once per drag
+//   const s = WaffleGuides.begin(doc, defs, movingIds, {viewport, margin});   // once per drag
 //   const r = s.snap([dx, dy], {scale, threshold_px, grid, anchor, suspend});  // every pointer move
-//   AtriumGuides.draw(ctx, r, {scale, dpr, worldToScreen});                     // in render()
+//   WaffleGuides.draw(ctx, r, {scale, dpr, worldToScreen});                     // in render()
 //
 // begin() caches every reference coordinate once, in sorted typed arrays per axis and
 // class (box edges, box centres, pad/pin centres). snap() binary-searches them for each
@@ -13,8 +13,8 @@
 //
 // Align / distribute commands are pure: they return {moves:[{id,dx,dy}]} plans that
 // applyPlan() (or the caller) applies inside one undo step.
-globalThis.AtriumGuides = (() => {
-  const A = globalThis.Atrium;
+globalThis.WaffleGuides = (() => {
+  const A = globalThis.Waffle;
   const EPS = 1e-6;
   const localBoxes = new WeakMap();
   const geometry = (def, kind) => kind === "pcb" ? def?.footprint : def?.symbol;
@@ -338,7 +338,7 @@ globalThis.AtriumGuides = (() => {
     return out;
   }
   // plan.locked: ids of locked objects the plan moves. The editor asks before applying
-  // (AtriumPCBEdit guardLocked), as it does for drag, nudge and delete.
+  // (WafflePCBEdit guardLocked), as it does for drag, nudge and delete.
   const plan = (list, doc) => {
     const moves = list.filter(m => Math.abs(m.dx) > 1e-12 || Math.abs(m.dy) > 1e-12), ids = new Set(moves.map(m => m.id));
     return {moves, locked: doc ? doc.items.filter(i => i.locked === true && ids.has(i.id)).map(i => i.id) : []};

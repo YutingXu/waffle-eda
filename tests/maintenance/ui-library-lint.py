@@ -7,7 +7,7 @@ Fails when feature code adds an ad hoc control instead of using the library in a
             *-button, *-close, *-chip, *-badge, *-pill, *-tag, *-toggle, *-switch, *-segment, *-tab);
   elevation a drop shadow that is not --elev-1/2/3 (inset rings and focus shadows are fine);
   cursor    cursor:pointer or grab/grabbing on anything except a link (a[href], role=link, *-link);
-  select    a select opts out of AtriumSelectPopup ([data-native-select]) or a stylesheet restyles
+  select    a select opts out of WaffleSelectPopup ([data-native-select]) or a stylesheet restyles
             a select's appearance;
   listbox   a script builds its own option list or dropdown (role "listbox") outside ui/select-popup.js.
             The library contract passes: the listbox element is a .ui-list (with .ui-row options) or a
@@ -16,7 +16,7 @@ Fails when feature code adds an ad hoc control instead of using the library in a
             with .style.setProperty. A data colour (a net, layer, theme or authored colour) sets the --swatch
             custom property instead, and the stylesheet paints var(--swatch) (docs/ui-library.md › Data colours).
   menu      a script or index.html marks a button as opening a menu (aria-haspopup "menu" or "true") but does not
-            open it through the shared menu helpers, AtriumContextMenu.dropdown or AtriumNavCommon.actionMenu
+            open it through the shared menu helpers, WaffleContextMenu.dropdown or WaffleNavCommon.actionMenu
             (or, in index.html, a menu bar summary, a submenu trigger, the Projects menu buttons or an
             Active Bar tool group). The helpers make every menu button toggle: a second press closes the menu
             and it stays closed, in WebKit too (tests/editor/browser-menu-toggle.js). MENU_OK lists the few

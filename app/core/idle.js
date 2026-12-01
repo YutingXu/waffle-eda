@@ -1,8 +1,8 @@
 "use strict";
-// AtriumIdle: background work when the page is idle (undo recording, autosave, indexes, prefetch).
-//   AtriumIdle.idle(fn, {timeout}) → id    fn({didTimeout, timeRemaining()}), like requestIdleCallback
-//   AtriumIdle.cancel(id)
-//   AtriumIdle.afterFrame(fn)              fn in a task just after the frame already requested has
+// WaffleIdle: background work when the page is idle (undo recording, autosave, indexes, prefetch).
+//   WaffleIdle.idle(fn, {timeout}) → id    fn({didTimeout, timeRemaining()}), like requestIdleCallback
+//   WaffleIdle.cancel(id)
+//   WaffleIdle.afterFrame(fn)              fn in a task just after the frame already requested has
 //                                          been drawn (an edit's frame paints first), else next task
 // requestIdleCallback where the engine has one (Chrome, WebView2). WebKit (WKWebView, WebKitGTK) has
 // none, and a setTimeout stand-in runs the work before the frame of the edit that asked for it, or
@@ -12,9 +12,9 @@
 // means the page draws no frames (hidden, occluded) and does not count. `timeout` (default 2000 ms)
 // bounds the wait, as for requestIdleCallback.
 // Dev guard (globalThis.ATRIUM_DEV, set by the test shim and the harness): a callback that runs over
-// SLOW × SLICE ms is reported with console.warn and in AtriumIdle.slow ([{ms, owner}], the caller's
+// SLOW × SLICE ms is reported with console.warn and in WaffleIdle.slow ([{ms, owner}], the caller's
 // frame) so work that ignores timeRemaining() shows up in tests.
-globalThis.AtriumIdle = (() => {
+globalThis.WaffleIdle = (() => {
   const G = globalThis, QUIET = 50, SLICE = 50, STALE = 100;
   const now = () => G.performance?.now?.() ?? Date.now();
   const raf = G.requestAnimationFrame, caf = G.cancelAnimationFrame;
@@ -23,13 +23,13 @@ globalThis.AtriumIdle = (() => {
   const later = fn => setTimeout(fn, 0);
   const SLOW = 3, slow = [];
   const owner = fn => { const s = String(new Error().stack || "").split("\n").map(l => l.trim()).filter(l => l && !/idle\.js|\[native code\]|^Error|^(at )?(owner|timed|idle)\b/.test(l)); return (s[0] || "") + " " + (fn.name || String(fn).slice(0, 80).replace(/\s+/g, " ")); };
-  const guard = (fn, ms, who) => { if (ms <= SLOW * SLICE) return; const o = who || owner(fn); if (slow.length >= 50) slow.shift(); slow.push({ms: Math.round(ms), owner: o}); G.console?.warn?.("AtriumIdle: callback ran " + Math.round(ms) + " ms (slice " + SLICE + " ms): " + o); };
+  const guard = (fn, ms, who) => { if (ms <= SLOW * SLICE) return; const o = who || owner(fn); if (slow.length >= 50) slow.shift(); slow.push({ms: Math.round(ms), owner: o}); G.console?.warn?.("WaffleIdle: callback ran " + Math.round(ms) + " ms (slice " + SLICE + " ms): " + o); };
   const timed = fn => { if (!G.ATRIUM_DEV) return fn; const who = owner(fn); return d => { const t = now(); try { return fn(d); } finally { guard(fn, now() - t, who); } }; };
   if (typeof G.requestIdleCallback === "function") {
     let measured;
     function idle(fn, o) {
       const callback = timed(fn), options = {timeout: o?.timeout ?? 2000};
-      const span = G.AtriumDiagnostics?.performance?.queue("idle", "idle");
+      const span = G.WaffleDiagnostics?.performance?.queue("idle", "idle");
       if (!span) return G.requestIdleCallback(callback, options);
       const id = G.requestIdleCallback(deadline => {
         measured.delete(id);
@@ -82,7 +82,7 @@ globalThis.AtriumIdle = (() => {
   }
   function idle(fn, o) {
     const id = ++seq;
-    const span = G.AtriumDiagnostics?.performance?.queue("idle", "idle");
+    const span = G.WaffleDiagnostics?.performance?.queue("idle", "idle");
     queue.set(id, {fn, due: now() + (o?.timeout ?? 2000), who: G.ATRIUM_DEV ? owner(fn) : "", span});
     arm();
     return id;

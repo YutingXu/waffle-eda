@@ -1,8 +1,8 @@
 "use strict";
 // The editor adapts the existing undo journal to owner updates. This is loaded only by a folder
 // open, a folder conversion, or first save. Ordinary design and drawing code stays in the editor.
-globalThis.AtriumFolderProjectUI = (() => {
-  const t = AtriumI18n.define({
+globalThis.WaffleFolderProjectUI = (() => {
+  const t = WaffleI18n.define({
     "import_save.folder.changed_before_open": "The design changed before opening the saved folder.",
     "import_save.folder.prepare": "Preparing the new project folder…",
     "import_save.folder.changed_before_save": "The design changed during preparation. Save again to include those edits.",
@@ -52,14 +52,14 @@ globalThis.AtriumFolderProjectUI = (() => {
       if (doc) {
         const change = get(doc.id, doc.kind);
         if (n.path === "items" && r.t === "e") {
-          const store=globalThis.AtriumUndoStore,proof=store?.tableCellEdit?.(r,dir);
+          const store=globalThis.WaffleUndoStore,proof=store?.tableCellEdit?.(r,dir);
           const next=store?.tableItemSnapshot?.(r,dir)??(dir>0?r.after:r.before);
           add(change,r.ref.id,next,proof);
         } else if (n.path === "items" && r.t === "s") {
           const [removed, inserted] = dir > 0 ? [r.removed, r.inserted] : [r.inserted, r.removed];
           for (const [, item] of removed) if (item?.id) add(change, item.id, null);
           for(const [,item,saved] of inserted)if(item?.id){
-            const next=globalThis.AtriumUndoStore?.tableItemSnapshot?.(saved)??saved;
+            const next=globalThis.WaffleUndoStore?.tableItemSnapshot?.(saved)??saved;
             add(change,item.id,next);
           }
         } else if (n.path === "" && r.t === "k" && r.key === "items") {
@@ -161,7 +161,7 @@ globalThis.AtriumFolderProjectUI = (() => {
       for (const item of next.items || []) if (item.kind === "image" && item.asset) {
         const a = bundle.originals.find(a => a.ownerId === row.id && a.assetRef.sha256 === item.asset.sha256);
         if (!a || a.proof && !separate) continue;
-        item.src = "data:"+a.assetRef.mediaType+";base64,"+(a.data || globalThis.AtriumFolderDrafts.base64(a.bytes));
+        item.src = "data:"+a.assetRef.mediaType+";base64,"+(a.data || globalThis.WaffleFolderDrafts.base64(a.bytes));
         if (!a.proof) delete item.asset;
       }
       if (i < 0) list.push(next); else updateInPlace(list[i],next);
@@ -212,18 +212,18 @@ globalThis.AtriumFolderProjectUI = (() => {
   // reopening its own project from the folder it just wrote, the same project ("save-reopen"), so nobody is asked.
   async function open(folder, ctx, options = {}) {
     const reason = options.fromSave ? "save-reopen" : "switch";
-    const leave = ctx.leave?.({reason}) || globalThis.AtriumLeaveProject.begin(ctx.host(),{reason});
+    const leave = ctx.leave?.({reason}) || globalThis.WaffleLeaveProject.begin(ctx.host(),{reason});
     try { return await opening(folder, ctx, leave, options); } finally { leave.cancel(); }
   }
   async function opening(folder, ctx, leave, {signal, current, fromSave = false, expectedProjectId} = {}) {
-    const H = folder.host || globalThis.AtriumHost;
+    const H = folder.host || globalThis.WaffleHost;
     if (!await leave.ask()) {
-      globalThis.AtriumDiagnostics?.performance?.begin("project","load")?.end("cancelled");
+      globalThis.WaffleDiagnostics?.performance?.begin("project","load")?.end("cancelled");
       await H.folderClose?.({grant:folder.grant});
       return false;
     }
-    const timing = globalThis.AtriumDiagnostics?.performance?.begin("project","load");
-    const U = globalThis.AtriumUndoStore;
+    const timing = globalThis.WaffleDiagnostics?.performance?.begin("project","load");
+    const U = globalThis.WaffleUndoStore;
     let session, off, subscribed, outcome = "failed";
     function install({result,old,list,at,project,batch}) {
       const owner = old || result.owner, mutate = () => {
@@ -236,10 +236,10 @@ globalThis.AtriumFolderProjectUI = (() => {
     }
     function prepareOwner(owner) {
       if (folder.standalone && owner.kind === "drawing" && !owner.drawing)
-        return AtriumLazy.need("AtriumDrawing").then(drawing => { owner.drawing = drawing.normalize({}); });
+        return WaffleLazy.need("WaffleDrawing").then(drawing => { owner.drawing = drawing.normalize({}); });
       if (owner.kind !== "pcb") return;
-      const modules = globalThis.AtriumLazy?.boardRenderers({documents:[owner]});
-      if (modules?.length) return AtriumLazy.need(modules);
+      const modules = globalThis.WaffleLazy?.boardRenderers({documents:[owner]});
+      if (modules?.length) return WaffleLazy.need(modules);
     }
     try {
       if (folder.status?.state === "conflict" && !await reviewJournal(folder,ctx)) {
@@ -247,16 +247,16 @@ globalThis.AtriumFolderProjectUI = (() => {
         await H.folderClose?.({grant:folder.grant});
         return false;
       }
-      session = await globalThis.AtriumFolderProject.open(folder,{host:H,install,prepareOwner,signal,
+      session = await globalThis.WaffleFolderProject.open(folder,{host:H,install,prepareOwner,signal,
         restoreDraft:options => restoreDraft(ctx,options),
         installDefinitions(project,apply) {
           if (ctx.project() === project) U.reconcile(project,apply,{library:true}); else apply();
         },
-        ignoredStores:async () => (await AtriumLazy.need("AtriumImportSidecars")).ignoreText,
-        prepareSidecars:async options => (await AtriumLazy.need("AtriumProjectArchiveUI")).sidecarPlan({host:ctx.host(),...options})});
+        ignoredStores:async () => (await WaffleLazy.need("WaffleImportSidecars")).ignoreText,
+        prepareSidecars:async options => (await WaffleLazy.need("WaffleProjectArchiveUI")).sidecarPlan({host:ctx.host(),...options})});
       if (expectedProjectId && session.project.id !== expectedProjectId) throw Error("The selected project does not match this link.");
-      if (session.project.rules?.list?.length && !globalThis.AtriumDesignQueryRecord) await AtriumLazy.need("AtriumDesignQueryRecord");
-      await globalThis.AtriumLazy?.need?.(globalThis.AtriumLazy.validatorsFor(session.project));
+      if (session.project.rules?.list?.length && !globalThis.WaffleDesignQueryRecord) await WaffleLazy.need("WaffleDesignQueryRecord");
+      await globalThis.WaffleLazy?.need?.(globalThis.WaffleLazy.validatorsFor(session.project));
       const editor = ctx.host(), edited = editor.authoredRevision?.();
       await editor.prepareWorkbench?.(session.project,{starterView:false});
       // A Save's reopen holds only what it saved: an edit made since stops it. Any other open asks again instead.
@@ -304,7 +304,7 @@ globalThis.AtriumFolderProjectUI = (() => {
         offerDrafts(session,ctx).catch(error => { if (ctx.session() === session) ctx.info(label(error)); }).finally(() => {
           if (ctx.session() !== session) return;
           session.workspaceRecoveryReady = true;
-          if (globalThis.AtriumPrefs?.get("butter.windows") === true)
+          if (globalThis.WafflePrefs?.get("butter.windows") === true)
             globalThis.dispatchEvent?.(new Event("atrium-window-workspace-ready"));
         });
       };
@@ -333,11 +333,11 @@ globalThis.AtriumFolderProjectUI = (() => {
       let reports;
       session.ensureImportReports = () => {
         // Undo can restore an edit made before the first lazy import-report read.
-        if (ctx.session()!==session || !session.hasImportIndexes() || globalThis.AtriumImportReports?.capture()?.loadedRetained) return Promise.resolve();
+        if (ctx.session()!==session || !session.hasImportIndexes() || globalThis.WaffleImportReports?.capture()?.loadedRetained) return Promise.resolve();
         return reports ||= (async () => {
           const refs = session.importIndexes();
           const host = ctx.host(), fileSession = host.fileSession();
-          const archive = await AtriumLazy.need("AtriumProjectArchiveUI");
+          const archive = await WaffleLazy.need("WaffleProjectArchiveUI");
           const lease = await session.readLease({purpose:"import reports"});
           try { await archive.restoreSidecars({host,session:fileSession,refs,lease}); }
           finally { await lease.release(); }
@@ -403,7 +403,7 @@ globalThis.AtriumFolderProjectUI = (() => {
     }
   }
   async function confirm(message, name, options) {
-    const Shell = globalThis.AtriumShell;
+    const Shell = globalThis.WaffleShell;
     if (!Shell?.dialog) return globalThis.confirm?.(message) ? options[0]?.value : null;
     let value = null;
     const d = Shell.dialog({title:name, body:[message],
@@ -420,7 +420,7 @@ globalThis.AtriumFolderProjectUI = (() => {
         if (!choice) return;
         let bytes;
         if (choice === "locate") {
-          const file = await globalThis.AtriumHost?.pickFile?.([detail.path.match(/\.[^.]+$/)?.[0]]);
+          const file = await globalThis.WaffleHost?.pickFile?.([detail.path.match(/\.[^.]+$/)?.[0]]);
           if (!file) return;
           bytes = new Uint8Array(await file.arrayBuffer());
         }
@@ -437,7 +437,7 @@ globalThis.AtriumFolderProjectUI = (() => {
     const {grant} = folder;
     if (conflicts.has(grant)) return conflicts.get(grant);
     const inspect = async () => {
-      const H = globalThis.AtriumHost, info = await H.folderConflict({grant});
+      const H = globalThis.WaffleHost, info = await H.folderConflict({grant});
       const paths = new Set(info.paths), rows = [];
       const message = document.createElement("p");
       message.textContent = "Compare the saved transaction with the files on disk and choose a version for each path.";
@@ -481,7 +481,7 @@ globalThis.AtriumFolderProjectUI = (() => {
       }
       if (!rows.length) throw Error("The folder is awaiting recovery. Open it again when recovery completes.");
       let resolved = false;
-      const dialog = globalThis.AtriumShell.dialog({title:"Saved, external conflict",body:[message,...rows.map(r => r.row),feedback],
+      const dialog = globalThis.WaffleShell.dialog({title:"Saved, external conflict",body:[message,...rows.map(r => r.row),feedback],
         actions:[{label:"Cancel"},{label:"Apply Choices",primary:true,async run() {
           if (rows.some(r => !r.choose.value || r.choose.value === "merged" && !r.merged.value.trim())) {
             feedback.textContent = "Choose one version for each path."; return false;
@@ -491,7 +491,7 @@ globalThis.AtriumFolderProjectUI = (() => {
           try {
             const merges = choices.filter(choice => choice.use === "merged");
             if (merges.length) {
-              const worker = globalThis.AtriumFolderProject.workerIO();
+              const worker = globalThis.WaffleFolderProject.workerIO();
               try {for (const {path,text} of merges) await worker.run("validateMerged",{path,text});}
               finally {worker.close();}
             }
@@ -508,7 +508,7 @@ globalThis.AtriumFolderProjectUI = (() => {
     return job;
   }
   async function downloadSaved(session,ctx) {
-    const archive=await AtriumLazy.need("AtriumProjectArchiveUI");
+    const archive=await WaffleLazy.need("WaffleProjectArchiveUI");
     if(ctx.session()!==session)return false;
     return archive.save({host:ctx.host(),current:true});
   }
@@ -541,7 +541,7 @@ globalThis.AtriumFolderProjectUI = (() => {
     } catch (error) { ctx.info(label(error)); return false; }
   }
   function workflow(session, action, run, report) {
-    if (action==="rules" && session?.hasImportIndexes() && !globalThis.AtriumImportReports?.capture()?.loadedRetained) {
+    if (action==="rules" && session?.hasImportIndexes() && !globalThis.WaffleImportReports?.capture()?.loadedRetained) {
       session.ensureImportReports().then(run,error=>report(label(error)));
       return true;
     }
@@ -552,7 +552,7 @@ globalThis.AtriumFolderProjectUI = (() => {
     return true;
   }
   async function create(ctx, {name, source, entry, entries, entryDocument = ctx.current(), signal, download = true, firstSave = false} = {}) {
-    const native = globalThis.AtriumHost;
+    const native = globalThis.WaffleHost;
     ctx.flush?.();
     const host = ctx.host(), prior = ctx.session(), current = ctx.project(), session = host.fileSession();
     const revision = () => (firstSave ? host.authoredRevision?.() : null) ?? host.revision();
@@ -571,12 +571,12 @@ globalThis.AtriumFolderProjectUI = (() => {
     const hostName = stem + ".waffle";
     if (prior?.hasImportIndexes() && !source) await prior.verifySavedVersion({purpose:"save as",signal,localSources:true});
     const target = source ? {manifest:hostName} : native?.chooseProjectFolder ? await native.chooseProjectFolder({mode:"create",name:hostName}) :
-      (await AtriumLazy.need("AtriumBrowserProject")).create(hostName);
+      (await WaffleLazy.need("WaffleBrowserProject")).create(hostName);
     if (!target) {
-      globalThis.AtriumDiagnostics?.performance?.begin("save","save")?.end("cancelled");
+      globalThis.WaffleDiagnostics?.performance?.begin("save","save")?.end("cancelled");
       return false;
     }
-    let timing = globalThis.AtriumDiagnostics?.performance?.begin("save","save"), outcome = "cancelled";
+    let timing = globalThis.WaffleDiagnostics?.performance?.begin("save","save"), outcome = "cancelled";
     const H = target.host || native;
     let worker;
     const stop = () => worker?.close();
@@ -588,8 +588,8 @@ globalThis.AtriumFolderProjectUI = (() => {
       if (prior && !source) prepared = await prior.copyTo(target.manifest,signal);
       else {
         const project = current;
-        worker = await globalThis.AtriumFolderProject.conversionWorker(project);
-        const archive = await globalThis.AtriumLazy.need("AtriumProjectArchiveUI");
+        worker = await globalThis.WaffleFolderProject.conversionWorker(project);
+        const archive = await globalThis.WaffleLazy.need("WaffleProjectArchiveUI");
         for (;;) {
           checkAuthored();
           const projection = host.revision();
@@ -651,7 +651,7 @@ globalThis.AtriumFolderProjectUI = (() => {
     } finally { timing?.end(outcome); signal?.removeEventListener("abort",stop); stop(); }
   }
   function retainRecoveryFiles(project,files) {
-    recoveryFiles.set(project,new Map([...files].map(([path,bytes])=>[path,globalThis.AtriumFolderDrafts.base64(bytes)])));
+    recoveryFiles.set(project,new Map([...files].map(([path,bytes])=>[path,globalThis.WaffleFolderDrafts.base64(bytes)])));
   }
   return Object.freeze({open,save,create,retainRecoveryFiles,workflow,atomicEdit,mergeImported,present,ownerChanges,tabs,explorerDocuments,rememberView,restoreView,restoreSplit,revertOwner});
 })();

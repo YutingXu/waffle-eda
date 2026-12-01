@@ -1,7 +1,7 @@
 "use strict";
 
-globalThis.AtriumEditorFiles = (() => {
-  const t = AtriumI18n.define({
+globalThis.WaffleEditorFiles = (() => {
+  const t = WaffleI18n.define({
     "import_save.editor.changed_during_open": "The open project changed during import.",
     "import_save.editor.changed_session": "The project changed.",
     "import_save.editor.invalid_draft": "The imported design draft could not be verified.",
@@ -43,7 +43,7 @@ globalThis.AtriumEditorFiles = (() => {
     if (!form) actions.classList.add("ui-sticky-actions");
     (form || d).append(title, ...body, actions);
     if (form) d.append(form);
-    AtriumShell.adoptDialog(d, {title, body, actions, sheet:true, initialFocus});
+    WaffleShell.adoptDialog(d, {title, body, actions, sheet:true, initialFocus});
     document.body.append(d);
     return d;
   }
@@ -59,7 +59,7 @@ globalThis.AtriumEditorFiles = (() => {
   function promptValue(label, initial, submit, confirm = "Apply", numeric) {
     const title = element("h2",label), form = element("form"), input = element("input"), actions = element("div"), apply = button(confirm);
     form.method = "dialog"; input.className = "ui-field"; input.value = initial; input.setAttribute("aria-label",label); apply.type = "submit"; apply.dataset.variant = "primary";
-    if(numeric){input.inputMode="decimal";globalThis.AtriumLazy?.numericField?.(input,numeric);}
+    if(numeric){input.inputMode="decimal";globalThis.WaffleLazy?.numericField?.(input,numeric);}
     const value = element("div"); value.className = "ui-field-row"; value.append(input);
     actions.append(button("Cancel",() => d.close()),apply);
     const d = dialog({title, body:[value], actions, form, initialFocus:input});
@@ -94,9 +94,9 @@ globalThis.AtriumEditorFiles = (() => {
   }
   async function newProject({before,units,fab,show,info}) {
     promptValue("New project","Untitled",async name => {
-      const project = globalThis.Atrium.project(name,globalThis.AtriumParts.catalogue);
+      const project = globalThis.Waffle.project(name,globalThis.WaffleParts.catalogue);
       if (units() === "mil") project.units = "mil";
-      for (const doc of project.documents) globalThis.AtriumPrefs?.sheetDefaults?.(doc);
+      for (const doc of project.documents) globalThis.WafflePrefs?.sheetDefaults?.(doc);
       // The fab preset loads inside the leave, so the old project is left only once the new one is ready to show.
       let rules;
       if (!await before(async () => { rules = await fab(project); })) return;
@@ -127,13 +127,13 @@ globalThis.AtriumEditorFiles = (() => {
     while (names.has((base + " " + next).toLowerCase())) next++;
     promptValue(board ? "Add PCB layout" : "Add schematic sheet",base + " " + next,async name => {
       if (host.project() !== owner) return;
-      if (board && !globalThis.AtriumConnectivity) {
-        try { await globalThis.AtriumLazy.need("AtriumConnectivity"); }
+      if (board && !globalThis.WaffleConnectivity) {
+        try { await globalThis.WaffleLazy.need("WaffleConnectivity"); }
         catch (error) { if (host.project() === owner) host.info(error.message); return; }
       }
       if (host.project() !== owner || !validName(host,name,kind)) return;
-      const offered = globalThis.Atrium.sheet(kind,name);
-      globalThis.AtriumPrefs?.sheetDefaults?.(offered);
+      const offered = globalThis.Waffle.sheet(kind,name);
+      globalThis.WafflePrefs?.sheetDefaults?.(offered);
       accept(offered);
     },"Add");
   }
@@ -147,7 +147,7 @@ globalThis.AtriumEditorFiles = (() => {
     },"Rename");
   }
   const pending = host => host.fileSession().imported;
-  const native = () => globalThis.AtriumHost;
+  const native = () => globalThis.WaffleHost;
   const retains = file => !!file && native()?.canConvertSibling?.(file) === true;
   function importStatus(state,host) {
     if (!state) return null;
@@ -158,10 +158,10 @@ globalThis.AtriumEditorFiles = (() => {
   function syncImportHint(host) {
     const status = pending(host);
     if (!status || status.state === "exported" || status.state === "export-preferred") {
-      globalThis.AtriumImportSaveView?.clearHint();
+      globalThis.WaffleImportSaveView?.clearHint();
       return;
     }
-    AtriumLazy.need("AtriumImportSaveView").then(view => {
+    WaffleLazy.need("WaffleImportSaveView").then(view => {
       if (pending(host) === status && !status.exported)
         view.hint({formatLabel:status.formatLabel,onSave:anchor => host.saveProject({anchor})});
     },error => host.info(error.message));
@@ -171,9 +171,9 @@ globalThis.AtriumEditorFiles = (() => {
       current:() => host.fileSession() === anchor,revision:() => host.revision()};
   }
   async function draftService() {
-    const L = globalThis.AtriumLazy;
-    return globalThis.AtriumForeignDrafts ||
-      (L?.modules?.().includes("AtriumForeignDrafts") ? await L.need("AtriumForeignDrafts") : null);
+    const L = globalThis.WaffleLazy;
+    return globalThis.WaffleForeignDrafts ||
+      (L?.modules?.().includes("WaffleForeignDrafts") ? await L.need("WaffleForeignDrafts") : null);
   }
   async function prepareImported({read,reports,plan,format,names,signal},host) {
     const previous = host.fileSession(), revision = host.revision(), anchor = {};
@@ -181,7 +181,7 @@ globalThis.AtriumEditorFiles = (() => {
     const extension = f => /\.[^./\\]+$/.exec(f.name.toLowerCase())?.[0];
     const sourceFile = candidates.find(file => format.projectExtensions?.includes(extension(file))) || candidates[0];
     const entry = reports.remember(anchor,read,plan.ids,names);
-    const index = await AtriumLazy.need("AtriumImportSidecars");
+    const index = await WaffleLazy.need("WaffleImportSidecars");
     const inputs = (entry.provenance?.files || []).map(({name,path,sha256,byteLength,bytes}) =>
       ({name,path,sha256,byteLength:byteLength ?? bytes?.byteLength}));
     const nativeKey = native()?.importSaveKey?.(sourceFile) || null;
@@ -213,7 +213,7 @@ globalThis.AtriumEditorFiles = (() => {
     host.importSessionChanged();
   }
   async function restoreImported({pending:stored,model,entries},host) {
-    const [reports,registry] = await AtriumLazy.need(["AtriumImportReports","AtriumTranslatorRegistry"]);
+    const [reports,registry] = await WaffleLazy.need(["WaffleImportReports","WaffleTranslatorRegistry"]);
     const format = registry.get(stored?.translator), entry = entries?.find(entry => entry.scopeId === stored.id);
     if (format?.group !== "design" || !entry || typeof stored.sourceKey !== "string") throw Error(t("import_save.editor.invalid_draft"));
     const anchor = {};
@@ -255,10 +255,10 @@ globalThis.AtriumEditorFiles = (() => {
     }
     const operation = state.operation = {controller,promise:null};
     operation.promise = (async () => {
-      const view = await AtriumLazy.need("AtriumImportSaveView");
+      const view = await WaffleLazy.need("WaffleImportSaveView");
       let exporter, choice;
       if (state.canExport && !options.nativeOnly) {
-        exporter = await AtriumLazy.need("AtriumImportExport");
+        exporter = await WaffleLazy.need("WaffleImportExport");
         if (!options.as && await exporter.recall(state)) choice = "remembered";
       }
       check();
@@ -303,7 +303,7 @@ globalThis.AtriumEditorFiles = (() => {
       if (!native()?.chooseProjectFolder && !source && options.download !== false &&
           !await view.confirmPortable({name:host.project().name,anchor:options.anchor,signal})) return false;
       check();
-      const entries = globalThis.AtriumImportReports.retained();
+      const entries = globalThis.WaffleImportReports.retained();
       const entry = entries.find(current => current.scopeId === state.entry.scopeId);
       const ui = await folderUI();
       check();
@@ -383,7 +383,7 @@ globalThis.AtriumEditorFiles = (() => {
       return ui.open(folder,folderContext(),{expectedProjectId:options.expectedProjectId,signal:options.signal,
         current:options.current && (()=>{options.current();return true;})});
     };
-    const first = selection[0], native = globalThis.AtriumHost;
+    const first = selection[0], native = globalThis.WaffleHost;
     let progress;
     try {
       options.current?.();
@@ -393,10 +393,10 @@ globalThis.AtriumEditorFiles = (() => {
       if (first.folderProject || selection.length === 1 && /\.zip$/i.test(first.name) && !options.into) {
         if (options.into || selection.length !== 1) throw Error("Open one Waffle project folder with File › Open.");
         const opened = first.folderProject ? await openFolder(first.memberPath ? {...first.folderProject,memberPath:first.memberPath} : first.folderProject) :
-          await (await AtriumLazy.need("AtriumProjectArchiveUI")).open(first,{host,openFolder,signal:options.signal});
+          await (await WaffleLazy.need("WaffleProjectArchiveUI")).open(first,{host,openFolder,signal:options.signal});
         const session = first.memberPath && host.folderProject?.();
         if (opened && session?.openedMember?.kind === "library") {
-          const UI = await AtriumLazy.need("AtriumNativeMemberUI");
+          const UI = await WaffleLazy.need("WaffleNativeMemberUI");
           const component = await session.ensureDocument(session.openedMember.id);
           if (host.folderProject?.() === session) await UI.showLibrary(component,host);
         }
@@ -406,19 +406,19 @@ globalThis.AtriumEditorFiles = (() => {
       const manifests = selection.filter(file => /\.waffle$/i.test(file.name));
       if (manifests.length) {
         if (options.into || manifests.length !== 1) throw Error("Open one Waffle project folder with File › Open.");
-        const opened = await (await AtriumLazy.need("AtriumProjectArchiveUI")).openManifest(manifests[0],selection,{openFolder,signal:options.signal});
+        const opened = await (await WaffleLazy.need("WaffleProjectArchiveUI")).openManifest(manifests[0],selection,{openFolder,signal:options.signal});
         native?.finishedOpening?.(opened);
         return opened;
       }
       if (selection.some(file => nativeMemberName(file.name))) {
         if (selection.length !== 1) throw Error("Open or add one Waffle document or component file at a time.");
         const into = options.into || options.drop && !host.isStarter();
-        const UI = await AtriumLazy.need("AtriumNativeMemberUI");
+        const UI = await WaffleLazy.need("WaffleNativeMemberUI");
         const opened = await UI.open(first,{host,openFolder,into,current:options.current,beforeCommit:options.beforeCommit});
         native?.finishedOpening?.(opened);
         return opened;
       }
-      const reader = await AtriumLazy.need("AtriumDesignReader");
+      const reader = await WaffleLazy.need("WaffleDesignReader");
       return await reader.open(selection,options,host,{
         context:ctx.context,leave:ctx.leave,adopt:ctx.adopt,report,fitOpened:ctx.fitOpened,progress,
         prepareImported:input => prepareImported(input,host),activateImported

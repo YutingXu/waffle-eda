@@ -23,8 +23,8 @@ async function firstCanvas(browser, replace) {
           });
         }
       };
-      Object.defineProperty(window,"AtriumCanvas",{configurable:true,set(C) {
-        Object.defineProperty(window,"AtriumCanvas",{configurable:true,writable:true,value:C});
+      Object.defineProperty(window,"WaffleCanvas",{configurable:true,set(C) {
+        Object.defineProperty(window,"WaffleCanvas",{configurable:true,writable:true,value:C});
         const create=C.create;
         C.create=(canvas,...args)=>{
           const view=create(canvas,...args);
@@ -40,23 +40,23 @@ async function firstCanvas(browser, replace) {
       }});
     });
     await page.goto(pathToFileURL(path.join(__dirname,"../../app/index.html")).href);
-    await page.waitForFunction(()=>!!firstCanvas.notify&&globalThis.AtriumStartPage?.isOpen());
-    await page.evaluate(()=>{AtriumStartPage.close();firstCanvas.notify(true);});
+    await page.waitForFunction(()=>!!firstCanvas.notify&&globalThis.WaffleStartPage?.isOpen());
+    await page.evaluate(()=>{WaffleStartPage.close();firstCanvas.notify(true);});
     assert.deepEqual(await page.evaluate(()=>[firstCanvas.fits.length,firstCanvas.paints.length]),[0,0],"a zero-size starter canvas waits for a usable fit");
     if(replace){
       const name="Before first resize.kicad_pcb", buffer=await fs.readFile(path.join(__dirname,"../fixtures/import/demo.kicad_pcb"));
       await page.locator("#file-input").setInputFiles({name,mimeType:"application/octet-stream",buffer});
-      await page.waitForFunction(name=>AtriumNavHost.importSession()?.sourceLabel===name && AtriumNavHost.canvas().inert,name);
-    }else await page.evaluate(()=>AtriumPower.host({occluded:true}));
-    const before=await page.evaluate(()=>AtriumNavHost.view().camera());
+      await page.waitForFunction(name=>WaffleNavHost.importSession()?.sourceLabel===name && WaffleNavHost.canvas().inert,name);
+    }else await page.evaluate(()=>WafflePower.host({occluded:true}));
+    const before=await page.evaluate(()=>WaffleNavHost.view().camera());
     await page.evaluate(()=>{firstCanvas.released=true;firstCanvas.notify(false);});
     if(replace){
       const covered=await page.evaluate(async()=>{
-        const h=AtriumNavHost;
+        const h=WaffleNavHost;
         h.redraw();
         for(let i=0;i<2;i++)await new Promise(resolve=>requestAnimationFrame(resolve));
         return {doc:h.doc().id,camera:h.view().camera(),inert:h.canvas().inert,paints:firstCanvas.paints.length,
-          rendererRequested:!!globalThis.AtriumCanvasGPU || AtriumLazy.pending("AtriumCanvasGPU")};
+          rendererRequested:!!globalThis.WaffleCanvasGPU || WaffleLazy.pending("WaffleCanvasGPU")};
       });
       assert.equal(covered.inert,true,"the Import Report keeps the board inert");
       assert.deepEqual(covered.camera,before,"the deferred starter fit cannot change an opened project");
@@ -65,13 +65,13 @@ async function firstCanvas(browser, replace) {
       await page.locator('#document-tabs [data-tab="'+covered.doc+'"]').click();
     }else{
       assert.equal(await page.evaluate(()=>firstCanvas.paints.length),0,"the occluded canvas does not paint");
-      await page.evaluate(()=>AtriumPower.host({occluded:false}));
+      await page.evaluate(()=>WafflePower.host({occluded:false}));
     }
     await page.waitForFunction(()=>firstCanvas.paints.length>0);
     const result=await page.evaluate(()=>{
-      const h=AtriumNavHost, view=h.view(), d=h.doc(), first=firstCanvas.paints[0], actual=view.camera();
+      const h=WaffleNavHost, view=h.view(), d=h.doc(), first=firstCanvas.paints[0], actual=view.camera();
       const backing=[h.canvas().width,h.canvas().height];
-      const reference=AtriumCanvas.create(document.createElement("canvas"));
+      const reference=WaffleCanvas.create(document.createElement("canvas"));
       reference.fit(d,h.defs(),d.items.length?undefined:"document",first.viewport);
       return {doc:d.id,first,actual,expected:reference.camera(),backing};
     });
@@ -97,26 +97,26 @@ async function boardLayers(browser) {
     await page.goto(pathToFileURL(path.join(__dirname,"../../app/index.html")).href);
     assert.equal(requests.length, 0, "Home keeps the PCB layer bar cold");
     const [sheet, board] = await page.evaluate(async () => {
-      const host = AtriumNavHost, project = AtriumParts.example(), [sheet, board] = project.documents;
+      const host = WaffleNavHost, project = WaffleParts.example(), [sheet, board] = project.documents;
       await host.replaceProject({...project, documents:[sheet]}, {force:true,dirty:false});
       if (document.querySelector('script[src="pcb-layer-bar.js"]')) throw Error("a schematic requested the board layer bar");
       for (let n = 1; n <= 18; n++) board.items.push({id:"inner-" + n, kind:"track", net:"TEST",
         layer:"Inner " + n, width:0.25, points:[[n,1],[n,2]]});
       board.layerNames = {"Inner 16":"Clock return"};
       board.layerSets = [{name:"Clock", shown:["Top","Inner 16"]}];
-      AtriumPower.host({occluded:true});
+      WafflePower.host({occluded:true});
       await host.replaceProject(project, {force:true,dirty:false});
       if (document.querySelector('script[src="pcb-layer-bar.js"]')) throw Error("an occluded board requested the layer bar");
       return [sheet.id, board.id];
     });
     const requested = page.waitForRequest("**/pcb-layer-bar.js");
-    await page.evaluate(() => AtriumPower.host({occluded:false}));
+    await page.evaluate(() => WafflePower.host({occluded:false}));
     await requested;
-    await page.evaluate(id => AtriumNavHost.selectDocument(id), sheet);
+    await page.evaluate(id => WaffleNavHost.selectDocument(id), sheet);
     release();
-    await page.waitForFunction(() => !!globalThis.AtriumPCBLayerBar);
+    await page.waitForFunction(() => !!globalThis.WafflePCBLayerBar);
     assert.equal(await page.locator("#layer-tabs button").count(), 0, "a late board load leaves a sheet alone");
-    await page.evaluate(id => AtriumNavHost.selectDocument(id), board);
+    await page.evaluate(id => WaffleNavHost.selectDocument(id), board);
     const bar = page.locator("#layer-tabs"), opener = page.getByRole("button", {name:"All layers",exact:true});
     const menu = page.getByRole("menu", {name:"All layers",exact:true});
     const choose = async (group, item) => {
@@ -128,13 +128,13 @@ async function boardLayers(browser) {
     await choose("Copper tabs", "L17–L20");
     const inner = bar.getByRole("button", {name:"Clock return"});
     await inner.focus(); await page.keyboard.press("Enter");
-    assert.equal(await page.evaluate(() => AtriumNavHost.activeLayer()), "Inner 16");
+    assert.equal(await page.evaluate(() => WaffleNavHost.activeLayer()), "Inner 16");
     assert.equal(await inner.getAttribute("aria-pressed"), "true");
     await choose("Copper tabs", "Top and Bottom");
     assert.deepEqual(await bar.locator(".copper").evaluateAll(bs => bs.map(b => b.dataset.layer)), ["Top","Inner 16","Bottom"]);
     await choose("Visibility sets", "Clock");
-    await page.waitForFunction(() => AtriumNavHost.hiddenLayers().has("Bottom"));
-    assert.equal(await page.evaluate(() => AtriumNavHost.activeLayer()), "Inner 16");
+    await page.waitForFunction(() => WaffleNavHost.hiddenLayers().has("Bottom"));
+    assert.equal(await page.evaluate(() => WaffleNavHost.activeLayer()), "Inner 16");
     await opener.press("ArrowDown");
     const single = menu.getByRole("menuitemradio", {name:"Active layer only"});
     await single.focus(); await page.keyboard.press("Enter");
@@ -142,7 +142,7 @@ async function boardLayers(browser) {
     await opener.click(); await page.keyboard.press("Escape");
     assert.equal(await opener.getAttribute("aria-expanded"), "false");
     assert.equal(await opener.evaluate(node => node === document.activeElement), true);
-    await page.evaluate(() => AtriumNavHost.act("layer-controls"));
+    await page.evaluate(() => WaffleNavHost.act("layer-controls"));
     await page.waitForFunction(() => document.activeElement?.dataset.t === "Layers");
     assert.equal(requests.length, 1);
     assert.deepEqual(errors, []);
@@ -163,53 +163,53 @@ module.exports = async function componentDemand(browser) {
     await page.route("**/navigator.js", async route => { await listReady; await route.continue(); });
     await page.route("**/active-bar-menu.js", async route => { await flyoutReady; await route.continue(); });
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
-    await page.waitForFunction(() => !!globalThis.AtriumDock && !!globalThis.AtriumNavHost);
+    await page.waitForFunction(() => !!globalThis.WaffleDock && !!globalThis.WaffleNavHost);
     const components = {click:() => showPanel(page, "components")}, properties = {click:() => showPanel(page, "properties")};
     const list = page.getByRole("listbox", {name:"Components"}), rows = page.locator("#parts [data-part]");
     await components.click(); await list.getByText("No components placed").waitFor();
     assert.ok(!requests.includes("navigator.js"), "the accessible empty list needs no renderer");
     await properties.click();
-    const project = await page.evaluate(() => AtriumParts.example()); project.name = "Delayed components";
+    const project = await page.evaluate(() => WaffleParts.example()); project.name = "Delayed components";
     const board = project.documents.find(d => d.kind === "pcb"), sheet = project.documents.find(d => d.kind === "schematic" && d.items.filter(i => i.kind === "part").length >= 2);
     await openProjectZIP(page,await projectZIP(project,{entryDocument:board.id}));
-    await page.waitForFunction(name => AtriumNavHost.project().name === name && AtriumNavHost.folderProject()?.hasPresented(AtriumNavHost.currentId()),project.name);
+    await page.waitForFunction(name => WaffleNavHost.project().name === name && WaffleNavHost.folderProject()?.hasPresented(WaffleNavHost.currentId()),project.name);
     assert.ok(!requests.includes("navigator.js"), "an opened design keeps its closed Components panel cold");
     const parts = sheet.items.filter(i => i.kind === "part");
-    await page.evaluate(id => AtriumNavHost.selectDocument(id), board.id);
+    await page.evaluate(id => WaffleNavHost.selectDocument(id), board.id);
     const requested = page.waitForRequest("**/navigator.js");
     await components.click(); await requested;
     await page.evaluate(async ([doc, part]) => {
-      await AtriumNavHost.selectDocument(doc);
-      AtriumNavHost.select([part]);
+      await WaffleNavHost.selectDocument(doc);
+      WaffleNavHost.select([part]);
     }, [sheet.id, parts[1].id]);
     await properties.click(); releaseList();
-    await page.waitForFunction(() => !!globalThis.AtriumNavigator);
+    await page.waitForFunction(() => !!globalThis.WaffleNavigator);
     assert.equal(await rows.count(), 0, "a late load does not draw closed rows");
     await components.click();
     const selected = list.locator('[aria-selected="true"]'); await selected.waitFor();
     assert.equal(await selected.getAttribute("data-part"), parts[1].id);
     assert.equal(await page.locator("#part-count").textContent(), String(parts.length));
     await list.locator('[data-part="' + parts[0].id + '"]').click();
-    assert.deepEqual(await page.evaluate(() => AtriumNavHost.selection()), [parts[0].id]);
+    assert.deepEqual(await page.evaluate(() => WaffleNavHost.selection()), [parts[0].id]);
 
     const tool = page.locator('#tools .tool[data-action="select"]'), fly = page.locator(".nav-flyout");
     await tool.click(); assert.ok(!requests.includes("active-bar-menu.js"), "ordinary tool clicks keep flyouts cold");
     const loading = page.waitForRequest("**/active-bar-menu.js");
     await tool.press("Alt+ArrowDown"); await loading; await page.keyboard.press("Escape");
-    releaseFlyout(); await page.waitForFunction(() => !!globalThis.AtriumActiveBarMenu);
+    releaseFlyout(); await page.waitForFunction(() => !!globalThis.WaffleActiveBarMenu);
     assert.equal(await fly.count(), 0, "Escape cancels the first gesture while its menu is loading");
     await tool.click({button:"right"}); await fly.waitFor();
     await page.keyboard.press("End"); assert.equal(await fly.getByRole("menuitem").last().evaluate(b => b === document.activeElement), true);
     await page.keyboard.press("Escape"); assert.equal(await tool.evaluate(b => b === document.activeElement), true);
     await tool.hover(); await page.mouse.down(); await fly.waitFor(); await page.mouse.up();
     await fly.getByRole("menuitem", {name:/^Pan/}).click();
-    assert.equal(await page.evaluate(() => AtriumNavHost.tool()), "pan");
+    assert.equal(await page.evaluate(() => WaffleNavHost.tool()), "pan");
     await page.locator('#tools [data-action="label"]').press("ArrowDown");
     await fly.getByRole("menuitem", {name:"Power Port", exact:true}).waitFor();
     assert.equal(await fly.getByRole("menuitem", {name:"Via", exact:true}).count(), 0);
     await page.keyboard.press("Escape");
     await page.evaluate(async () => {
-      const H = AtriumNavHost, D = await AtriumLazy.need("AtriumDrawing");
+      const H = WaffleNavHost, D = await WaffleLazy.need("WaffleDrawing");
       const drawing = D.create(H.project(), {preset:"empty"});
       H.edit(() => H.project().documents.push(drawing), "Add drawing");
       await H.selectDocument(drawing.id);

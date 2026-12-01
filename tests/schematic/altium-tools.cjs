@@ -2,7 +2,7 @@
 // Altium selection, align and room tools (app/schematic/altium-tools.js), headless.
 const assert=require("node:assert/strict");
 require("../../app/core/model.js");require("../../app/library/parts.js");require("../../app/editor/nav-common.js");require("../../app/pcb/smart-guides.js");require("../../app/schematic/altium-tools.js");
-const T=AtriumAltiumTools,defs=new Map();
+const T=WaffleAltiumTools,defs=new Map();
 const pad=(id,x,y=0,net="N")=>({id,kind:"pad",x,y,w:1,h:1,net,layer:"Top"});
 const track=(id,pts,layer="Top",net="N")=>({id,kind:"track",points:pts,width:.25,layer,net});
 const via=(id,x,y,net="N")=>({id,kind:"via",x,y,diameter:.6,drill:.3,layer:"Multi",net});

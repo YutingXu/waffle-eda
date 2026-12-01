@@ -2,18 +2,18 @@
 
 // These bindings run inside the translator worker. The geometry, output options and file names
 // come from the same engines used by manufacturing jobs and MCAD exchange.
-globalThis.AtriumTranslatorManufacturing = (() => {
+globalThis.WaffleTranslatorManufacturing = (() => {
   const G = globalThis;
   const pathOf = f => f.path || f.name;
   const ref = (file, object) => object == null ? {file} : {file, object:String(object)};
   const textOf = file => new TextDecoder().decode(file.bytes);
   const notes = (sink, values) => { for (const text of values || []) sink.note(text); };
   function reference(files, mechanical) {
-    const model = G.Atrium.project(files[0].name);
+    const model = G.Waffle.project(files[0].name);
     model.documents = [];
     return {model, provenance: {version: 1, files: files.map(f => ({
       name: f.name, ...(f.path ? {path: f.path} : {}), bytes: f.bytes,
-      sha256: G.AtriumSourceFile.sha256(f.bytes), documents: [], library: []
+      sha256: G.WaffleSourceFile.sha256(f.bytes), documents: [], library: []
     })), mechanical}};
   }
   function one(files, limit) {
@@ -24,7 +24,7 @@ globalThis.AtriumTranslatorManufacturing = (() => {
   function designFor(model, opt, kind = "pcb") {
     // Restore source artwork metadata while retaining the rule inputs that
     // verified the native copper fill.
-    const project = G.AtriumTranslatorProvenance.toLegacy(model, opt.provenance, {keepSignals:true});
+    const project = G.WaffleTranslatorProvenance.toLegacy(model, opt.provenance, {keepSignals:true});
     return {project, doc:documentFor(project,opt,kind)};
   }
   function documentFor(project, opt, kind = "pcb") {
@@ -38,7 +38,7 @@ globalThis.AtriumTranslatorManufacturing = (() => {
     if (!Number.isFinite(date.getTime())) throw Error("Choose a valid output date.");
     return date;
   }
-  const variantName = p => p.variantApplied?.name ?? G.AtriumVariants?.find(p, p.activeVariant)?.name ?? null;
+  const variantName = p => p.variantApplied?.name ?? G.WaffleVariants?.find(p, p.activeVariant)?.name ?? null;
 
   // Resolve physical primitives to the native board object that the engine actually used.
   // A pooled footprint can appear many times. Each member address includes its placed owner.
@@ -98,15 +98,15 @@ globalThis.AtriumTranslatorManufacturing = (() => {
     const provenance = Array.isArray(opt.provenance) && !opt.provenance.length ? undefined : opt.provenance;
     let scope = byProvenance.get(provenance);
     if (!scope) {
-      const project = G.AtriumTranslatorProvenance.toLegacy(model, provenance, {keepSignals:true});
-      byProvenance.set(provenance,scope = {project,preparation:G.AtriumFabOutputs.createPreparation()});
+      const project = G.WaffleTranslatorProvenance.toLegacy(model, provenance, {keepSignals:true});
+      byProvenance.set(provenance,scope = {project,preparation:G.WaffleFabOutputs.createPreparation()});
     }
     return scope;
   }
   function boardModel(model, opt, prepared) {
     const scope = exportScope(model,opt,prepared);
     const {project,doc} = scope ? {project:scope.project,doc:documentFor(scope.project,opt)} : designFor(model,opt);
-    const physical = scope?.preparation || G.AtriumFabOutputs.createPreparation();
+    const physical = scope?.preparation || G.WaffleFabOutputs.createPreparation();
     const {fm,trace} = physical.board(project,doc,{variant:opt.variant,provenance:opt.provenance,
       strictLayers:opt.strictLayers === true, omitUnconnectedMidLayerPads:opt.omitUnconnectedMidLayerPads === true},fabSources);
     return {project,doc,fm,trace,scope};
@@ -132,13 +132,13 @@ globalThis.AtriumTranslatorManufacturing = (() => {
     const scope = panelScope(model,opt,prepared);
     const {project} = scope || designFor(model,opt);
     if (scope) documentFor(project,opt);
-    const physical = scope?.preparation || G.AtriumFabOutputs.createPreparation();
+    const physical = scope?.preparation || G.WaffleFabOutputs.createPreparation();
     const {fm,trace} = physical.panel(project,opt.panelId,{variant:opt.variant,provenance:opt.provenance,
       omitUnconnectedMidLayerPads:opt.omitUnconnectedMidLayerPads === true,date:opt.date},panelSources);
     return {fm,trace,scope};
   }
   function prepare(model, opt, sink, prepared) {
-    const F = G.AtriumFabOutputs;
+    const F = G.WaffleFabOutputs;
     const {fm,trace,scope} = opt.panelId ? panelModel(model,opt,prepared) : boardModel(model,opt,prepared);
     const out = recorder(fm.doc, trace, sink);
     notes(sink, F.warnings(fm));
@@ -193,7 +193,7 @@ globalThis.AtriumTranslatorManufacturing = (() => {
     const date = dateOf(opt.date);
     const {fm, doc, project, out} = prepare(model, {...opt,date}, sink, prepared);
     const o = {...opt, date, model:fm, plottedFeature:(f, kept, layer) => out.plot(f, kept, layer)};
-    const result = G.AtriumIPC2581.build(project, doc, o), check = G.AtriumIPC2581.check(result.content);
+    const result = G.WaffleIPC2581.build(project, doc, o), check = G.WaffleIPC2581.check(result.content);
     if (!check.ok) throw Error("The IPC-2581 structural check failed. " + check.errors.slice(0, 3).join(" "));
     out.flush();
     for (const p of fm.parts) sink.add("Component placement", "kept", ref(doc.name, p.item.id + (p.instance == null ? "" : "/instance/" + p.instance)));
@@ -208,7 +208,7 @@ globalThis.AtriumTranslatorManufacturing = (() => {
     const scope = board ? board.scope : panelScope(model,opt,prepared);
     const {project,doc} = board || (scope ? {project:scope.project,doc:documentFor(scope.project,opt,"panel")} : designFor(model,opt,"panel"));
     const out = recorder(doc,board?.trace || fabSources(doc,project.library),sink);
-    const result=G.AtriumODB.build(project,doc.id,{...opt, model:board?.fm, plottedFeature:(f,kept,layer)=>out.plot(f,kept,layer)},
+    const result=G.WaffleODB.build(project,doc.id,{...opt, model:board?.fm, plottedFeature:(f,kept,layer)=>out.plot(f,kept,layer)},
       {writers:scope?.preparation, panel:date=>panelPreparation(scope,opt,date)});
     out.flush();
     for (const [step,stats] of Object.entries(result.stats.steps)) {
@@ -222,7 +222,7 @@ globalThis.AtriumTranslatorManufacturing = (() => {
     return {files:[{name:result.name,bytes:result.bytes}],details:{document_id:doc.id,revision:"8.1",stats:result.stats,warnings:result.warnings}};
   }
   function stepImport(files, opt, sink) {
-    const S = G.AtriumSTEPImport, f = one(files, S.LIMITS.bytes);
+    const S = G.WaffleSTEPImport, f = one(files, S.LIMITS.bytes);
     const mesh = S.tessellate(textOf(f), {faceResult(id, surface) {
       const flat = surface === "faceted" || surface === "planar";
       const status = surface === "skipped" ? "dropped" : flat ? "kept" : "approximated";
@@ -235,20 +235,20 @@ globalThis.AtriumTranslatorManufacturing = (() => {
     sink.add("STEP reference file", "kept", {file:pathOf(f)}, "The original selected bytes are available in import data.");
     const mechanical = {mesh};
     if (opt.mode === "outline") {
-      mechanical.design = G.AtriumMCADStep.boardFromStep(mesh, {z:opt.z, maxHole:opt.maxHole});
+      mechanical.design = G.WaffleMCADStep.boardFromStep(mesh, {z:opt.z, maxHole:opt.maxHole});
       proposalRows(mechanical.design, pathOf(f), sink, undefined, true);
     }
     return reference(files, mechanical);
   }
   function stepExport(id, model, opt, sink) {
     let {project, doc} = designFor(model, opt);
-    project = G.AtriumVariants?.forOutput(project, opt.variant) || project;
+    project = G.WaffleVariants?.forOutput(project, opt.variant) || project;
     doc = project.documents.find(d => d.id === doc.id);
     const o = {...opt, format:id, ...(opt.date != null && !opt.timestamp ? {timestamp:dateOf(opt.date).toISOString().slice(0, 19)} : {})};
     if (opt.panelId) {
       const panel = project.documents.find(d => d.id === opt.panelId && d.kind === "panel");
       if (!panel) throw Error("Choose a valid panel document.");
-      const flat = G.AtriumPanel.flatten(project, panel, null, o);
+      const flat = G.WafflePanel.flatten(project, panel, null, o);
       doc = flat.doc;
       project = {...project, library:[...flat.defs.values()], documents:[...project.documents.filter(d => d.kind !== "panel"), doc]};
     }
@@ -256,9 +256,9 @@ globalThis.AtriumTranslatorManufacturing = (() => {
     o.holeResult = (item, owner, hit, reason) => holes.push({item, owner, hit, reason});
     let mesh;
     o.meshResult = result => { mesh = result; };
-    const scene = G.AtriumSTEP.model(project, doc.id, o);
-    const r = G.AtriumSTEP.buildModel(scene, o);
-    if (opt.panelId) r.name = r.name.replace(/^[^.]*/, G.AtriumFabOutputs.baseName(doc.name));
+    const scene = G.WaffleSTEP.model(project, doc.id, o);
+    const r = G.WaffleSTEP.buildModel(scene, o);
+    if (opt.panelId) r.name = r.name.replace(/^[^.]*/, G.WaffleFabOutputs.baseName(doc.name));
     notes(sink, r.notes);
     const approximate = id === "glb" || !(doc.outline?.length >= 3) || !!scene.board.folded;
     sink.add("Board body", approximate ? "approximated" : "kept", ref(doc.name, doc.id + "/outline"),
@@ -288,7 +288,7 @@ globalThis.AtriumTranslatorManufacturing = (() => {
       sink.add("Component body", "dropped", ref(doc.name, item.id), "No component body was included by the active options, variant and available geometry.");
     for (const l of scene.layers) sink.add("Artwork layer", "approximated", ref(doc.name, l.name), "Copper or legend artwork is represented by thin component solids.");
     return {files:[typeof r.data === "string" ? {name:r.name, text:r.data} : {name:r.name, bytes:r.data}],
-      details:{name:r.name, binary:id === "glb", stats:r.stats, notes:r.notes, variant:variantName(G.AtriumVariants?.forOutput(project, opt.variant) || project)}};
+      details:{name:r.name, binary:id === "glb", stats:r.stats, notes:r.notes, variant:variantName(G.WaffleVariants?.forOutput(project, opt.variant) || project)}};
   }
   function proposalRows(design, file, sink, approximations = new WeakMap(), fromMesh = false) {
     function add(kind, row, name) {
@@ -312,17 +312,17 @@ globalThis.AtriumTranslatorManufacturing = (() => {
       if (mains.length !== 1 || libs.length > 1) throw Error("Choose one IDF board and an optional companion package library.");
       primary = mains[0];
       library = libs[0];
-      design = G.AtriumIDF.read(textOf(primary), library && textOf(library), trace);
+      design = G.WaffleIDF.read(textOf(primary), library && textOf(library), trace);
       if (library) sink.add("IDF library source", "kept", {file:pathOf(library)}, "The original selected library bytes are available in import data.");
     } else {
       primary = one(files, 64 * 1048576);
-      design = G.AtriumIDX.read(textOf(primary), {trace});
+      design = G.WaffleIDX.read(textOf(primary), {trace});
     }
     proposalRows(design, pathOf(primary), sink, approximations);
     return reference(library ? [primary, library] : [primary], {design});
   }
   function exchangeExport(id, model, opt, sink) {
-    const {project, doc} = designFor(model, opt), o = {...opt, record:false}, MC = G.AtriumMCAD;
+    const {project, doc} = designFor(model, opt), o = {...opt, record:false}, MC = G.WaffleMCAD;
     const mode = opt.mode || "baseline";
     if (id === "idx" && !["baseline","changes","response"].includes(mode)) throw Error("Choose an IDX baseline, change set or response.");
     let snap;
@@ -336,7 +336,7 @@ globalThis.AtriumTranslatorManufacturing = (() => {
           !included ? "The selected exchange options exclude this pin or via hole." : undefined);
       };
     }
-    const result = id === "idf" ? G.AtriumIDF.write(project, doc, o) : G.AtriumIDX[mode](project, doc, o);
+    const result = id === "idf" ? G.WaffleIDF.write(project, doc, o) : G.WaffleIDX[mode](project, doc, o);
     const files = id === "idf" ? [result.emn, result.emp] : [{name:result.name, text:result.text}];
     if (id === "idf" || mode === "baseline") {
       sink.add("Mechanical board profile", "kept", ref(doc.name, doc.id + "/outline"));
@@ -361,7 +361,7 @@ globalThis.AtriumTranslatorManufacturing = (() => {
     return {files, details:{stats:result.stats, problems:result.problems || [], ...(baseline ? {baseline} : {})}};
   }
   function dxfImport(files, opt, sink) {
-    const f = one(files, 64 * 1048576), X = G.AtriumDXF, layers = opt.layers ? new Set(opt.layers) : null;
+    const f = one(files, 64 * 1048576), X = G.WaffleDXF, layers = opt.layers ? new Set(opt.layers) : null;
     const drawing = X.read(f.bytes, {entityResult(object, kind, status, layer) {
       const selected = !layers || layers.has(layer);
       sink.add("DXF " + kind, selected ? status : "dropped", ref(pathOf(f), object),
@@ -371,12 +371,12 @@ globalThis.AtriumTranslatorManufacturing = (() => {
     notes(sink, drawing.warnings);
     const result = reference(files, {drawing});
     if (!opt.mode || opt.mode === "inspect") return result;
-    const board = G.Atrium.sheet("pcb", f.name), S = G.AtriumBoardShape;
+    const board = G.Waffle.sheet("pcb", f.name), S = G.WaffleBoardShape;
     const choices = {layers:opt.layers, mm:opt.mm ?? drawing.units.mm, offset:opt.offset || [0, 0]};
     if (!(Number.isFinite(choices.mm) && choices.mm > 0) || !Array.isArray(choices.offset) ||
         choices.offset.length !== 2 || !choices.offset.every(Number.isFinite)) throw Error("Choose valid DXF units and origin.");
     if (opt.mode === "outline") {
-      const res = G.AtriumBoardShapeSources.fromSegments(X.segments(drawing, choices), {tolerance:opt.tolerance, source:"dxf"});
+      const res = G.WaffleBoardShapeSources.fromSegments(X.segments(drawing, choices), {tolerance:opt.tolerance, source:"dxf"});
       if (!res.shape) throw Error("The selected DXF entities do not form a closed board outline.");
       notes(sink, res.warnings);
       if (res.gaps.length) sink.add("Open DXF endpoint", "dropped", {file:pathOf(f)}, "Only closed loops form board contours.", res.gaps.length);
@@ -388,7 +388,7 @@ globalThis.AtriumTranslatorManufacturing = (() => {
       const width = opt.width ?? .1;
       if (!Number.isFinite(width) || width < 0) throw Error("The DXF line width must be a nonnegative number.");
       board.items = lines.filter(p => p.points.length >= 2).map(p => {
-        const id = G.Atrium.id();
+        const id = G.Waffle.id();
         sink.produced("pcb", "graphic", ref(pathOf(f), p.reference), id);
         return {id, kind:"graphic", layer:opt.target || "Mechanical 1", width, points:p.points,
           ...(p.arc ? {arc:p.arc} : {}), ...(p.closed ? {closed:true} : {})};
@@ -400,7 +400,7 @@ globalThis.AtriumTranslatorManufacturing = (() => {
   }
   function dxfExport(model, opt, sink) {
     const {project, doc} = designFor(model, opt), defs = new Map(project.library.map(d => [d.id, d]));
-    const r = G.AtriumDXF.exportBoard(doc, defs, {...opt, sourceEntity(kind, id, status) {
+    const r = G.WaffleDXF.exportBoard(doc, defs, {...opt, sourceEntity(kind, id, status) {
       sink.add(kind, status, ref(doc.name, id), status === "approximated" ?
         "The drawing carries the centreline or boundary without fill or stroke width." : undefined);
     }});

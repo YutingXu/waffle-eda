@@ -1,13 +1,13 @@
 "use strict";
-if (!globalThis.AtriumResolvedLand && typeof require === "function") require("./pcb-appearance.js");
+if (!globalThis.WaffleResolvedLand && typeof require === "function") require("./pcb-appearance.js");
 
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
-if (!globalThis.AtriumGeometryCurves && typeof require === "function") require("./resolved-geometry-curves.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("./resolved-geometry-curves.js");
 // Autorouter: a multi-layer fine-grid router with negotiated-congestion rip-up
 // and reroute (PathFinder), short-connection, completion, straighten, 45° recorner
 // and exact clearance verification passes. Altium's Situs is the model.
 //
-// The routing core (AtriumRouteCore) and its geometry are serialised into a
+// The routing core (WaffleRouteCore) and its geometry are serialised into a
 // Blob Worker without a build step, even from file://.
 // The main thread turns the board into a plain job (obstacles, nets, terminals)
 // and turns the result into one edit plan {add, remove} for a single ctx.edit.
@@ -19,7 +19,7 @@ if (!globalThis.AtriumGeometryCurves && typeof require === "function") require("
 // paths. Static copper is rasterised once with an analytic discretisation margin,
 // vias use a second exact 2D map, and wide nets and pad stubs are checked against
 // exact geometry. The final pass checks every new object exactly.
-function AtriumRouteCore(geometry = globalThis.AtriumGeometry) {
+function WaffleRouteCore(geometry = globalThis.WaffleGeometry) {
   const SQ2 = Math.SQRT2, INF = Infinity;
   const now = () => (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
 
@@ -1332,9 +1332,9 @@ function AtriumRouteCore(geometry = globalThis.AtriumGeometry) {
 
 
 // Worker entry: answers {type:"route", job} with progress and one result. It is
-// serialised into a Blob together with AtriumRouteCore, so it must not close
+// serialised into a Blob together with WaffleRouteCore, so it must not close
 // over anything.
-function AtriumRouteServe(scope, core) {
+function WaffleRouteServe(scope, core) {
   "use strict";
   scope.onmessage = event => {
     const msg = event.data || {};
@@ -1365,20 +1365,20 @@ function AtriumRouteServe(scope, core) {
   scope.postMessage({type: "ready"});
 }
 
-globalThis.AtriumAutorouter = (() => {
-  const core = AtriumRouteCore();
+globalThis.WaffleAutorouter = (() => {
+  const core = WaffleRouteCore();
   const G = core.geometry;
   const scriptURL = globalThis.document?.currentScript?.src || globalThis.document?.baseURI || globalThis.location?.href;
-  const A = () => globalThis.Atrium;
+  const A = () => globalThis.Waffle;
   const RULE_ALIASES = {Clearance: "clearance", Width: "width", RoutingVias: "viaStyle", FanoutControl: "fanoutControl",
     RoutingLayers: "routingLayers", RoutingCorners: "routingCorners", DiffPairsRouting: "diffPairsRouting", RoutingPriority: "routingPriority",
     MinimumAnnularRing: "annularRing", HoleToHoleClearance: "holeToHole"};
   // net-intent.js (isSupply) when loaded; this regex is the fallback for one release (docs/design/net-intent.md §15).
   const POWER_RE = /^(?:[AD]?GND|GND\w*|P?GND\w*|VSS\w*|VDD\w*|VCC\w*|VEE\w*|VBAT\w*|VBUS\w*|VIN|VSYS|VREF\w*|AVDD\w*|DVDD\w*|PWR\w*|\+?\d+V\d*\w*|\d+V\d+|V\d+(?:V\d+)?|[+-]\d+(?:\.\d+)?V)$/i;
-  const POWER = {test: n => { const N = globalThis.AtriumNetIntent; return N?.isSupply ? N.isSupply(String(n ?? "")) : POWER_RE.test(n); }};
+  const POWER = {test: n => { const N = globalThis.WaffleNetIntent; return N?.isSupply ? N.isSupply(String(n ?? "")) : POWER_RE.test(n); }};
 
   // ---------------------------------------------------------------- rules
-  // Rule access that works with the current AtriumRules and with versions that
+  // Rule access that works with the current WaffleRules and with versions that
   // take Altium rule names; every miss falls back to the caller's default.
   function queriedViaLimits(rules, net) {
     const subject = {net}, style = rules.query("viaStyle", subject);
@@ -1386,7 +1386,7 @@ globalThis.AtriumAutorouter = (() => {
       rules.query("holeSize", subject), rules.query("annularRing", subject));
   }
   function rulesFor(board, project) {
-    const R = globalThis.AtriumRules;
+    const R = globalThis.WaffleRules;
     let resolve = null;
     try { if (R?.resolver) resolve = R.resolver(board, {project}); } catch { resolve = null; }
     const cache = new Map();
@@ -1414,11 +1414,11 @@ globalThis.AtriumAutorouter = (() => {
   }
 
   // ---------------------------------------------------------------- layers
-  const copperIndex = name => globalThis.AtriumPCBAppearance.index(name);
+  const copperIndex = name => globalThis.WafflePCBAppearance.index(name);
   function boardLayers(doc, defs) {
     let list = null;
-    try { list = globalThis.AtriumStackup?.copperLayers?.(doc, defs); } catch { list = null; }
-    if (!list?.length) try { list = globalThis.AtriumCanvas?.routingLayers?.(doc, defs); } catch { list = null; }
+    try { list = globalThis.WaffleStackup?.copperLayers?.(doc, defs); } catch { list = null; }
+    if (!list?.length) try { list = globalThis.WaffleCanvas?.routingLayers?.(doc, defs); } catch { list = null; }
     if (!list?.length) {
       const s = new Set(["Top", "Bottom"]);
       for (const i of doc.items) for (const k of [i.layer, i.fromLayer, i.toLayer]) if (copperIndex(k) >= 0) s.add(k);
@@ -1429,7 +1429,7 @@ globalThis.AtriumAutorouter = (() => {
   // Copper layers the stackup marks as planes; the router leaves them to pours.
   function planeLayers(doc, defs) {
     try {
-      const st = globalThis.AtriumStackup?.get?.(doc, defs);
+      const st = globalThis.WaffleStackup?.get?.(doc, defs);
       return (st?.layers || []).filter(l => l.type === "Plane" && l.key).map(l => l.key);
     } catch { return []; }
   }
@@ -1438,7 +1438,7 @@ globalThis.AtriumAutorouter = (() => {
 
   // ---------------------------------------------------------------- shapes
   function padShape(p,parent,layer){
-    const L=AtriumResolvedLand,land=L.geometry(p,layer);
+    const L=WaffleResolvedLand,land=L.geometry(p,layer);
     if(!land||land.holeOnly)return null;
     const {at,angle,mirror}=L.place(land,parent),{core,r}=L.core(land,at,angle,mirror);
     return {k:core.length===1?0:core.length===2?1:2,c:core.flat(),r};
@@ -1452,8 +1452,8 @@ globalThis.AtriumAutorouter = (() => {
   // Copper and keep-out of a board as plain shapes. Callback per object:
   // fn({shape, layers:"all"|[names]|{from,to}, net, kind, id, item, parent, pad, hole})
   function eachCopper(doc, defs, fn) {
-    const At = A(), {padLayer,padPlanes} = globalThis.AtriumPCBAppearance;
-    const copper = () => globalThis.AtriumStackup?.copperLayers(doc,defs) || ["Top","Bottom"];
+    const At = A(), {padLayer,padPlanes} = globalThis.WafflePCBAppearance;
+    const copper = () => globalThis.WaffleStackup?.copperLayers(doc,defs) || ["Top","Bottom"];
     const isCopper = k => copperIndex(k) >= 0;
     const keep = k => k === "Keepout" || /keep.?out/i.test(k || "");
     function viaLayers(i) {
@@ -1461,7 +1461,7 @@ globalThis.AtriumAutorouter = (() => {
       return {from: i.fromLayer || "Top", to: i.toLayer || "Bottom"};
     }
     function emitVia(i, parent, net, id, slot) {
-      const VS = globalThis.AtriumViaStack;
+      const VS = globalThis.WaffleViaStack;
       if (VS && (i.backdrill || i.stackMode && i.stackMode !== "simple")) {
         const c = parent ? At.world([i.x, i.y], parent) : [i.x, i.y];
         for (const key of copper()) {
@@ -1503,7 +1503,7 @@ globalThis.AtriumAutorouter = (() => {
       const layer = s.layer || parent?.layer;
       const ko = keep(layer) || s.keepout === true && isCopper(layer);
       if (s.cutout || !ko && !isCopper(layer)) return;
-      const points = AtriumGeometryCurves.pathPoints(s, .001);
+      const points = WaffleGeometryCurves.pathPoints(s, .001);
       if (!points || points.length < 2) return;
       const pts = parent ? points.map(q => At.world(q, parent)) : points;
       const layers = keep(layer) ? "all" : [layer];
@@ -1560,7 +1560,7 @@ globalThis.AtriumAutorouter = (() => {
       const fallback={diameter:diameter??.6,drill:drill??.3,landGap:.3};
       const selected={...limits,diameter:diameter??limits.diameter,drill:drill??limits.drill};
       // Keep the stock fallback of boards opened without a design-rule module.
-      const via=!globalThis.AtriumRules && rules.available===false && rules.viaLimits
+      const via=!globalThis.WaffleRules && rules.available===false && rules.viaLimits
         ? A().viaSize([configured],fallback) : A().preferredViaSize([selected,configured],fallback);
       const lr = rules.query("routingLayers", {net: name});
       const excluded = Array.isArray(lr?.excluded) ? lr.excluded : [];
@@ -1578,7 +1578,7 @@ globalThis.AtriumAutorouter = (() => {
     if (span === "all") return allMask;
     if (Array.isArray(span)) return span.reduce((m, layer) => m | (layerBit.get(layer) || 0), 0);
     // Keep the conservative routing obstacle for incomplete, equal or unknown endpoints.
-    const [lo, hi] = globalThis.AtriumPCBAppearance.copperInterval(span.from, span.to);
+    const [lo, hi] = globalThis.WafflePCBAppearance.copperInterval(span.from, span.to);
     return layers.reduce((mask, layer, i) => {
       const n = copperIndex(layer);
       return n >= lo && n <= hi ? mask | (1 << i) : mask;
@@ -1639,7 +1639,7 @@ globalThis.AtriumAutorouter = (() => {
     });
 
     // connections from the ratsnest
-    const C = globalThis.AtriumConnectivity;
+    const C = globalThis.WaffleConnectivity;
     if (!C) throw Error("Connectivity is unavailable in this build.");
     const inspected = C.inspect(doc, defs);
     let airwires = inspected.airwires;
@@ -1723,7 +1723,7 @@ globalThis.AtriumAutorouter = (() => {
     const bounds = boundsOf(doc, defs, outline);
     const directions = options.directions?.length === layers.length ? options.directions : defaultDirections(layers);
     const job = {
-      layers, layerDir: directions, bounds, outline: outline ? outline.flat() : null, cutouts: (globalThis.AtriumBoardShape?.holes?.(doc) || []).filter(h => h.length >= 3).map(h => h.flat()),
+      layers, layerDir: directions, bounds, outline: outline ? outline.flat() : null, cutouts: (globalThis.WaffleBoardShape?.holes?.(doc) || []).filter(h => h.length >= 3).map(h => h.flat()),
       edgeClearance: num(options.edgeClearance, Math.max(baseClr, 0.25)), defaultClearance: baseClr,
       holes, holeGap: options.holeToHole === false ? 0 : num(rules.query("holeToHole", {})?.gap, rules.available ? 0.254 : 0),
       nets: nets.map(n => ({w: n.w, c: n.c, vd: n.vd, vh: n.vh, vias:n.vias, lm: n.lm, priority: n.priority, group: n.group})),
@@ -1814,8 +1814,8 @@ globalThis.AtriumAutorouter = (() => {
 
   // ---------------------------------------------------------------- execution
   function workerSource() {
-    return '"use strict";\n' + AtriumRouteCore.toString() + "\n" + AtriumRouteServe.toString() +
-      "\nAtriumRouteServe(self, AtriumRouteCore((" + globalThis.AtriumGeometry.create.toString() + ")()));\n";
+    return '"use strict";\n' + WaffleRouteCore.toString() + "\n" + WaffleRouteServe.toString() +
+      "\nWaffleRouteServe(self, WaffleRouteCore((" + globalThis.WaffleGeometry.create.toString() + ")()));\n";
   }
 
   let workerBroken = false;
@@ -1833,7 +1833,7 @@ globalThis.AtriumAutorouter = (() => {
   // Runs a job; returns {promise, cancel}. Uses a Worker when possible, otherwise
   // time-slices the generator on the UI thread.
   function run(job, {onProgress, foreground = false} = {}) {
-    const perf = globalThis.AtriumDiagnostics?.performance;
+    const perf = globalThis.WaffleDiagnostics?.performance;
     const span = perf?.queue("routing", "request");
     let settled = false, worker = null, timer = null, startupTimer = null, fallbackSpan, cancel;
     const promise = new Promise((resolve, reject) => {
@@ -1917,8 +1917,8 @@ globalThis.AtriumAutorouter = (() => {
       const gone = new Set(remove);
       work = {...doc, items: doc.items.filter(i => !gone.has(i.id))};
     }
-    if (options.fanout && globalThis.AtriumFanout) {
-      fan = AtriumFanout.plan(doc, defs, {...options.fanoutOptions, project: options.project, auto: true});
+    if (options.fanout && globalThis.WaffleFanout) {
+      fan = WaffleFanout.plan(doc, defs, {...options.fanoutOptions, project: options.project, auto: true});
       if (fan.add.length) work = {...doc, items: [...doc.items, ...fan.add]};
     }
     const prep = prepare(work, defs, options);
@@ -1950,7 +1950,7 @@ globalThis.AtriumAutorouter = (() => {
   }
 
   // ---------------------------------------------------------------- dialog
-  function el(tag, text, cls) { return AtriumNavCommon.el(tag, text, cls); }
+  function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
   function button(text, fn, cls) { const b = el("button", text, cls); if (!b.classList.contains("ui-tab") && !b.classList.contains("ui-row")) b.classList.add("ui-button"); b.type = "button"; if (fn) b.onclick = fn; return b; }
   const fmt = v => (Math.round(v * 1000) / 1000) + " mm";
   function rulesSummary(doc, defs, project, layers) {
@@ -1991,7 +1991,7 @@ globalThis.AtriumAutorouter = (() => {
     if (doc?.kind !== "pcb") { ctx.info?.("Open a PCB layout to autoroute."); return; }
     if (active?.isConnected) { active.showModal?.(); return active; }
     // Engine v2 loads in the background while the dialog is open.
-    const v2Ready = globalThis.AtriumAutorouterV2 ? Promise.resolve() : (globalThis.AtriumLazy?.need?.("AtriumAutorouterV2") || Promise.resolve()).catch(() => {});
+    const v2Ready = globalThis.WaffleAutorouterV2 ? Promise.resolve() : (globalThis.WaffleLazy?.need?.("WaffleAutorouterV2") || Promise.resolve()).catch(() => {});
     const preset = ctx.scope || ctx.autorouteScope || "all";
     const dlg = el("dialog", null, "ui-dialog work-dialog ar-dialog");
     dlg.setAttribute("aria-label", "Autorouter");
@@ -2023,7 +2023,7 @@ globalThis.AtriumAutorouter = (() => {
       const s = el("select", null, "ui-field");
       for (const [v, t] of [["0", "Horizontal"], ["1", "Vertical"], ["2", "Any direction"], ["off", "Not used"]]) s.add(new Option(t, v));
       s.value = signal.includes(l) ? String(dirs[i]) : "off";
-      lab.append(el("span", globalThis.AtriumPCBAppearance?.name?.(l) || l), s);
+      lab.append(el("span", globalThis.WafflePCBAppearance?.name?.(l) || l), s);
       dirBox.append(lab);
       dirSel.push(s);
     });
@@ -2039,7 +2039,7 @@ globalThis.AtriumAutorouter = (() => {
         const lab = el("label"), s = el("select", null, "ui-field");
         for (const [v, t] of [["0", "Horizontal"], ["1", "Vertical"], ["2", "Any direction"], ["off", "Not used"]]) s.add(new Option(t, v));
         s.value = planes.includes(l) && signal.length < layers.length ? "off" : String(d[i]);
-        lab.append(el("span", globalThis.AtriumPCBAppearance?.name?.(l) || l), s);
+        lab.append(el("span", globalThis.WafflePCBAppearance?.name?.(l) || l), s);
         dirBox.append(lab); dirSel.push(s);
       });
       addInner.hidden = layers.length > 2;
@@ -2105,7 +2105,7 @@ globalThis.AtriumAutorouter = (() => {
     const scopeBody = el("div", null, "ar-scope-body");
     const sel = fromSelection(doc, defs, selectionIds(ctx));
     let inspected = null;
-    try { inspected = globalThis.AtriumConnectivity?.inspect(doc, defs); } catch { inspected = null; }
+    try { inspected = globalThis.WaffleConnectivity?.inspect(doc, defs); } catch { inspected = null; }
     const airwires = inspected?.airwires || [];
     const unroutedNets = [...new Set(airwires.map(a => a.net))].sort((a, b) => a.localeCompare(b, undefined, {numeric: true}));
     const netSel = el("select"); netSel.multiple = true; netSel.size = 6;
@@ -2176,7 +2176,7 @@ globalThis.AtriumAutorouter = (() => {
     // Engine v2: route in the background with routes appearing on the board as they land, then
     // review the proposal on the board; Accept applies it as one undo step.
     let proposal = null;
-    const V2 = () => globalThis.AtriumAutorouterV2;
+    const V2 = () => globalThis.WaffleAutorouterV2;
     function endReview() { proposal = null; V2()?.preview.clear(); dlg.classList.remove("ar-reviewing"); reviewBar.hidden = true; }
     const reviewBar = el("div", null, "work-actions ui-dialog-actions ar-review");
     reviewBar.hidden = true;
@@ -2198,8 +2198,8 @@ globalThis.AtriumAutorouter = (() => {
     async function compareProposal() {
       if (!proposal) return;
       try {
-        await globalThis.AtriumLazy?.need?.("AtriumDiffView");
-        const DV = globalThis.AtriumDiffView;
+        await globalThis.WaffleLazy?.need?.("WaffleDiffView");
+        const DV = globalThis.WaffleDiffView;
         if (!DV?.start || !ctx.project) throw Error("The diff view is not available in this build.");
         const after = JSON.parse(JSON.stringify(ctx.project)), d = after.documents.find(x => x.id === ctx.doc.id);
         V2().applyPlan(d, JSON.parse(JSON.stringify(proposal.out)));
@@ -2268,9 +2268,9 @@ globalThis.AtriumAutorouter = (() => {
           remove = unlockedRoutes(doc, nets);
           if (remove.length) { const gone = new Set(remove); work = {...doc, items: doc.items.filter(i => !gone.has(i.id))}; message("Ripping up " + remove.length + " unlocked track and via objects."); }
         }
-        if (st.fanout && globalThis.AtriumFanout && used.length > 2) {
+        if (st.fanout && globalThis.WaffleFanout && used.length > 2) {
           message("Fanout: BGA and fine-pitch components.");
-          fan = AtriumFanout.plan(work, defs, {auto: strategy === "dense" ? "fine" : "bga", project: ctx.project, components: sc.components});
+          fan = WaffleFanout.plan(work, defs, {auto: strategy === "dense" ? "fine" : "bga", project: ctx.project, components: sc.components});
           if (fan.add.length) work = {...work, items: [...work.items, ...fan.add]};
           message("Fanout placed " + fan.report.vias + " vias.");
         }
@@ -2307,7 +2307,7 @@ globalThis.AtriumAutorouter = (() => {
       const q = r.quality;
       const rows = [["Connections", r.routed + " of " + r.total + " (" + pct + "%)"], ["Vias added", String(r.vias + (r.fanout?.vias || 0)) + (r.fanout?.vias ? " (" + r.fanout.vias + " fanout)" : "")], ["Track length", (Math.round(r.length * 10) / 10) + " mm"]];
       if (q) rows.push(["Quality", (Math.round(q.bendsPerConnection * 100) / 100) + " bends per connection · " + Math.round(q.oct45 * 100) + "% at 0/45/90° · " + q.acute + " acute corners"],
-        ["Per layer", Object.entries(q.layers).map(([k, v]) => (globalThis.AtriumPCBAppearance?.name?.(k) || k) + " " + v + " mm").join(" · ") || "–"]);
+        ["Per layer", Object.entries(q.layers).map(([k, v]) => (globalThis.WafflePCBAppearance?.name?.(k) || k) + " " + v + " mm").join(" · ") || "–"]);
       if (r.pairs?.length) rows.push(["Differential pairs", r.pairs.map(p => p.positive.replace(/_?P$/i, "") + " " + Math.round(p.coupled * 100) + "% coupled").join(" · ")]);
       if (r.tuning) rows.push(["Length tuning", r.tuning.nets + " nets tuned in " + r.tuning.groups + " group" + (r.tuning.groups === 1 ? "" : "s") + (r.tuning.failed ? ", " + r.tuning.failed + " not matched" : "")]);
       if (r.viaMinimize) rows.push(["Via minimisation", r.viaMinimize.saved + " vias removed"]);
@@ -2332,7 +2332,7 @@ globalThis.AtriumAutorouter = (() => {
     }
     dlg.onclose = () => { job?.cancel(); endReview(); dlg.remove(); if (active === dlg) active = null; };
     document.body.append(dlg);
-    globalThis.AtriumShell?.adoptDialog?.(dlg, {actions, defaultAction: false});
+    globalThis.WaffleShell?.adoptDialog?.(dlg, {actions, defaultAction: false});
     dlg.showModal();
     return dlg;
   }
@@ -2340,13 +2340,13 @@ globalThis.AtriumAutorouter = (() => {
   // Editor workflow entries, one per Route » Auto Route command (see the integration notes).
   const scoped = scope => ({open: ctx => open({...ctx, scope})});
   const workflows = {autoroute: {open}, "autoroute-all": scoped("all"), "autoroute-net": scoped("net"), "autoroute-connection": scoped("connection"),
-    "autoroute-component": scoped("component"), "autoroute-area": scoped("area"), fanout: {open: ctx => globalThis.AtriumFanout?.open(ctx)}};
+    "autoroute-component": scoped("component"), "autoroute-area": scoped("area"), fanout: {open: ctx => globalThis.WaffleFanout?.open(ctx)}};
 
-  return {core, AtriumRouteCore, AtriumRouteServe, workerSource, STRATEGIES, POWER, rulesFor, netStyle, outlineOf, open, workflows, fromSelection, unlockedRoutes, rulesSummary, planeLayers, boardLayers, padShape, eachCopper, copperMask, prepare, plan, apply, run, routeBoard, copperIndex, defaultDirections, engineDefault, DEFAULT_ENGINE, V2_PASSES};
+  return {core, WaffleRouteCore, WaffleRouteServe, workerSource, STRATEGIES, POWER, rulesFor, netStyle, outlineOf, open, workflows, fromSelection, unlockedRoutes, rulesSummary, planeLayers, boardLayers, padShape, eachCopper, copperMask, prepare, plan, apply, run, routeBoard, copperIndex, defaultDirections, engineDefault, DEFAULT_ENGINE, V2_PASSES};
 })();
 
 // Engine v2 (autorouter-v2.js) is its own lazy module, registered here so app/lazy.js (eager) does not grow.
-try { globalThis.AtriumLazy?.register?.("AtriumAutorouterV2", {scripts: ["pcb/autorouter-v2.js"], deps: ["AtriumAutorouter"]}); } catch { /* headless */ }
+try { globalThis.WaffleLazy?.register?.("WaffleAutorouterV2", {scripts: ["pcb/autorouter-v2.js"], deps: ["WaffleAutorouter"]}); } catch { /* headless */ }
 
 // Inside a dedicated worker started from autorouter-worker.js.
-if (typeof importScripts === "function" && typeof document === "undefined" && globalThis.AtriumAutorouterWorker === true) AtriumRouteServe(self, AtriumRouteCore());
+if (typeof importScripts === "function" && typeof document === "undefined" && globalThis.WaffleAutorouterWorker === true) WaffleRouteServe(self, WaffleRouteCore());

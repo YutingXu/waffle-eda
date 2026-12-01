@@ -20,13 +20,13 @@ function cases(page) {
   const modal = name => page.getByRole("dialog", {name, exact:true});
   const button = (root, name) => root.getByRole("button", {name, exact:true});
   const flags = names => page.evaluate(async names => {
-    for (const name of names) AtriumPrefs.set("butter." + name, true);
-    await AtriumLazy.need("AtriumButterEditor");
+    for (const name of names) WafflePrefs.set("butter." + name, true);
+    await WaffleLazy.need("WaffleButterEditor");
   }, names);
   const command = id => page.evaluate(async id => {
     const deadline = performance.now() + 4000;
-    while (!AtriumKeymap.command(id) && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
-    AtriumKeymap.command(id).run();
+    while (!WaffleKeymap.command(id) && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+    WaffleKeymap.command(id).run();
   }, id);
 
   const ask = page.locator(".panel-ask");
@@ -34,7 +34,7 @@ function cases(page) {
     await flags(["ai"]);
     await command("assist.ask-ai");
     await ask.waitFor();
-    await page.evaluate(async tab => { AtriumAskUI.setTab(tab); await AtriumAskUI.refresh(true); }, tab);
+    await page.evaluate(async tab => { WaffleAskUI.setTab(tab); await WaffleAskUI.refresh(true); }, tab);
   };
 
   const macros = page.locator(".panel-macros");
@@ -45,10 +45,10 @@ function cases(page) {
     await macros.waitFor();
     await page.evaluate(async macro => {
       if (!globalThis.geometryMacroSaved) {
-        await AtriumButterEditor.apply("butter.macros.save", {macro});
+        await WaffleButterEditor.apply("butter.macros.save", {macro});
         globalThis.geometryMacroSaved = true;
       }
-      AtriumMacrosUI.render();
+      WaffleMacrosUI.render();
     }, macro);
     await macroRow().waitFor();
   };
@@ -61,7 +61,7 @@ function cases(page) {
   const runMacro = async () => {
     await openMacros();
     await page.evaluate(() => {
-      const host = AtriumNavHost, ids = host.doc().items.filter(item => item.kind === "track" && !item.locked).slice(0, 2).map(item => item.id);
+      const host = WaffleNavHost, ids = host.doc().items.filter(item => item.kind === "track" && !item.locked).slice(0, 2).map(item => item.id);
       host.select(ids, ids[0]);
     });
     await macroRow().hover();
@@ -81,9 +81,9 @@ function cases(page) {
   const savedMenu = async item => {
     await openQuery();
     await page.evaluate(async name => {
-      if (!(AtriumNavHost.project().savedQueries ?? []).some(record => record.name === name))
-        await AtriumButterEditor.apply("butter.query.save-query", {name, source:"resistor where value < 100 kΩ", scope:{}});
-      AtriumQueryUI.setTab("saved");
+      if (!(WaffleNavHost.project().savedQueries ?? []).some(record => record.name === name))
+        await WaffleButterEditor.apply("butter.query.save-query", {name, source:"resistor where value < 100 kΩ", scope:{}});
+      WaffleQueryUI.setTab("saved");
     }, saved);
     const row = query.locator(".ui-row", {hasText:saved}).first();
     await row.hover();
@@ -96,11 +96,11 @@ function cases(page) {
       await installProvider(page);
       await openAsk("activity");
       await page.evaluate(() => {
-        const id = AtriumNavHost.project().id, rows = [];
+        const id = WaffleNavHost.project().id, rows = [];
         for (let i = 0; i < 3; i++) rows.push({provider:"waffle.local-ai-example:local", at:Date.now() - i * 60000,
           promptExcerpt:"Question " + (3 - i), promptCharacters:10, readTools:[{tool:"query", rows:3, fields:["id", "kind"]}], result:"answered"});
-        AtriumAIProvidersDesktop.local(id, "activity", rows.reverse());
-        AtriumAskUI.setTab("activity");
+        WaffleAIProvidersDesktop.local(id, "activity", rows.reverse());
+        WaffleAskUI.setTab("activity");
       });
       await button(ask, "Clear…").click();
       await button(modal("Clear AI activity?"), "Clear").waitFor();
@@ -108,16 +108,16 @@ function cases(page) {
     {name:"Forget a hosted AI provider key", async open() {
       await page.evaluate(async pkg => {
         // The browser build has no desktop host: lend one for the key, and take it back in finish.
-        if (!globalThis.AtriumHost) globalThis.geometryLentHost = globalThis.AtriumHost = {};
-        Object.assign(globalThis.AtriumHost, {
+        if (!globalThis.WaffleHost) globalThis.geometryLentHost = globalThis.WaffleHost = {};
+        Object.assign(globalThis.WaffleHost, {
           async aiCredential() { return {available:true, configured:true, maxBytes:4096}; },
         });
-        await AtriumLazy.need("AtriumExtensions");
-        const host = AtriumNavHost;
-        AtriumExtensions.attach({project:host.project, documentId:host.currentId, revision:host.revision,
+        await WaffleLazy.need("WaffleExtensions");
+        const host = WaffleNavHost;
+        WaffleExtensions.attach({project:host.project, documentId:host.currentId, revision:host.revision,
           selection:() => new Set(host.selection()), info:host.info},
         {consent:request => request.kind === "install" ? {"ai:provider":true, "network:provider.invalid":true} : true});
-        await AtriumExtensions.install(pkg);
+        await WaffleExtensions.install(pkg);
       }, hosted);
       await openAsk("access");
       const row = ask.locator(".ui-row", {hasText:"Hosted provider"});
@@ -126,10 +126,10 @@ function cases(page) {
       await button(modal("Forget this key?"), "Forget").waitFor();
     }, async finish() {
       await page.evaluate(async () => {
-        delete globalThis.AtriumHost?.aiCredential;
-        if (globalThis.geometryLentHost && globalThis.AtriumHost === globalThis.geometryLentHost) delete globalThis.AtriumHost;
+        delete globalThis.WaffleHost?.aiCredential;
+        if (globalThis.geometryLentHost && globalThis.WaffleHost === globalThis.geometryLentHost) delete globalThis.WaffleHost;
         delete globalThis.geometryLentHost;
-        await AtriumExtensions.uninstall("waffle.hosted-ai-example");
+        await WaffleExtensions.uninstall("waffle.hosted-ai-example");
       });
     }},
     {name:"Import a portable macro record", async open() {

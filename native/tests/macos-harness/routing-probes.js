@@ -10,7 +10,7 @@
 //     $I/WaffleHarness.app/Contents/MacOS/Waffle | grep -E "^(PASS|FAIL|NOTE|RESULT)"
 {
   const P = globalThis.__uiProbes, wait = ms => new Promise(r => setTimeout(r, ms));
-  const H = () => globalThis.AtriumNavHost, post = (op, a = {}) => webkit.messageHandlers.harness.postMessage({op, ...a});
+  const H = () => globalThis.WaffleNavHost, post = (op, a = {}) => webkit.messageHandlers.harness.postMessage({op, ...a});
   const scr = w => {const b = H().canvas().getBoundingClientRect(), s = H().view().worldToScreen(w); return [s[0] + b.left, s[1] + b.top];};
   const chip = () => document.getElementById("route-feel-chip")?.textContent || "";
   globalThis.__uiProbes = {...P, async run() {
@@ -19,18 +19,18 @@
     try {
       const tab = [...document.querySelectorAll("#document-tabs [data-tab]")].find(t => t.dataset.kind === "pcb"); tab?.click();
       await P.until(3000, () => H().doc().kind === "pcb");
-      await AtriumLazy.need("AtriumRouter");
-      log(!!globalThis.AtriumRouteFeel, "route-feel loads with the router");
+      await WaffleLazy.need("WaffleRouter");
+      log(!!globalThis.WaffleRouteFeel, "route-feel loads with the router");
       const defs = H().defs(), pads = [];
-      for (const i of H().doc().items) if (i.kind === "part") for (const p of Atrium.pins(i, defs.get(i.def), "pcb")) pads.push({ref: i.ref, net: i.pinNets?.[p.number] || "", at: p.at});
+      for (const i of H().doc().items) if (i.kind === "part") for (const p of Waffle.pins(i, defs.get(i.def), "pcb")) pads.push({ref: i.ref, net: i.pinNets?.[p.number] || "", at: p.at});
       const a = pads.find(p => p.ref === "J1" && p.net), mid = [a.at[0] + 4, a.at[1]];
       const v = H().view(); v.restoreCamera({...v.camera(), cx: mid[0], cy: mid[1], scale: 40}); H().redraw();
       H().canvas().focus(); H().act("route"); await wait(300);
       const A = scr(a.at);
-      await P.mouse(A[0] - 20, A[1] - 10, {kind: "move"}); await P.mouse(A[0] + 3, A[1] + 2, {kind: "move"}); await P.until(1500, () => AtriumRouteFeel.debug().snap.kind === "pad");
+      await P.mouse(A[0] - 20, A[1] - 10, {kind: "move"}); await P.mouse(A[0] + 3, A[1] + 2, {kind: "move"}); await P.until(1500, () => WaffleRouteFeel.debug().snap.kind === "pad");
       // AppKit delivers mouseMoved only to the key window; the harness window is not key, so hover
       // cannot be probed here (Chrome covers it: scripts/perf-route.py and the routing probes).
-      if (P.seen.some(e => e.type === "pointermove")) log(AtriumRouteFeel.debug().snap.kind === "pad", "hovering a pad snaps to its centre before the first click", AtriumRouteFeel.debug().snap);
+      if (P.seen.some(e => e.type === "pointermove")) log(WaffleRouteFeel.debug().snap.kind === "pad", "hovering a pad snaps to its centre before the first click", WaffleRouteFeel.debug().snap);
       else await post("note", {text: "hover not probed: mouseMoved does not reach a window that is not key"});
       await P.mouse(A[0] + 3, A[1] + 2); await wait(150);
       log(!!H().liveRoute(), "a real click on the pad starts a route", document.getElementById("status")?.textContent);

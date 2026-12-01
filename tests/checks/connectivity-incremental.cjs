@@ -13,7 +13,7 @@ globalThis.CFB = require(appFile("vendor/cfb.min.js"));
 for (const f of ["model", "parts", "net-ties", "sch-objects", "hierarchy", "board-shape", "stackup", "viastack", "polygon-pour", "component-classes", "query",
   "import-link", "source-file", "sch-import", "altium-rules", "pcb-pours", "pcb-import", "io", "engine-core", "connectivity", "connectivity-live", "undo-store", "rules", "router", "autorouter"]) require(appFile(f + ".js"));
 require("../pcb/dense-board.js");
-const C = AtriumConnectivity;
+const C = WaffleConnectivity;
 const clock = () => globalThis.performance?.now?.() ?? Date.now();
 const pick = r => JSON.stringify([r.nets, r.shorts, r.airwires, r.excluded, r.unassigned, r.stats.objects, r.stats.features]);
 function check(doc, defs, what, journal) {
@@ -30,7 +30,7 @@ const rnd = k => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed 
 
 // ---- dense board (smaller), nets on everything, random local edits -----------------------------------
 {
-  const {d, defs} = makeAtriumBenchmarkBoard(70);
+  const {d, defs} = makeWaffleBenchmarkBoard(70);
   let k = 0;
   for (const i of d.items) { if (i.kind === "part") i.pinNets = {"1": "N" + (k % 16), "2": "N" + ((k + 1) % 16)}; else i.net = "N" + (k % 16); k++; }
   check(d, defs, "first pass");
@@ -61,12 +61,12 @@ const rnd = k => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed 
 // A long island forces several sorted runs of contact edges. Direct and indirect
 // short witnesses must still match the sweep's ordering after every yield.
 for (const direct of [true,false]) {
-  const d=Atrium.sheet("pcb","Shorted island"), defs=new Map();
+  const d=Waffle.sheet("pcb","Shorted island"), defs=new Map();
   for(let k=0;k<4201;k++){
     const net=!direct&&k%2?"": ["VDD","GND","SIGNAL"][Math.floor(k/(direct?1:2))%3];
     d.items.push({id:"p"+(4200-k),kind:"pad",x:k*.35,y:0,w:.55,h:.55,shape:"round",layer:"Top",net});
   }
-  const full=C.inspectFull(d,defs), work=AtriumConnectivityLive.stages(d,defs);
+  const full=C.inspectFull(d,defs), work=WaffleConnectivityLive.stages(d,defs);
   assert.equal(full.shorts.length,1,"one shorted copper island");
   assert.equal(full.shorts[0].direct,direct,"exercise the intended witness path");
   let next=work.next(), slices=0;
@@ -77,12 +77,12 @@ for (const direct of [true,false]) {
 // Retained islands with fewer than two terminals cannot join any nodes. An
 // imported source fill still needs adoption, which can supply fresh links.
 {
-  const d=Atrium.sheet("pcb","Pour links"), defs=new Map(), PP=globalThis.AtriumPolygonPour;
+  const d=Waffle.sheet("pcb","Pour links"), defs=new Map(), PP=globalThis.WafflePolygonPour;
   d.items=[{id:"a",kind:"pad",w:1,h:1,x:0,y:0,layer:"Top",net:"N"},{id:"b",kind:"pad",w:1,h:1,x:4,y:0,layer:"Top",net:"N"}];
   const a=["a",0],b=["b",0];
   d.pcbDrawing={pours:[{links:[a]}]};
   let checks=0;
-  globalThis.AtriumPolygonPour={...PP,contactRegions(doc){
+  globalThis.WafflePolygonPour={...PP,contactRegions(doc){
     if(!doc.pcbDrawing.pours.some(r=>r.links?.length>1))return [];
     checks++;
     return doc.pcbDrawing.pours;
@@ -101,17 +101,17 @@ for (const direct of [true,false]) {
     assert.equal(C.inspect(d,defs).airwires.length,1,"connectivity does not adopt raw imported artwork");
     assert.equal(checks,2,"raw islands without terminal links skip copper verification");
     assert.ok(d.pcbDrawing.sourceFill);
-  } finally {globalThis.AtriumPolygonPour=PP;}
+  } finally {globalThis.WafflePolygonPour=PP;}
 }
 // One stored-island link union. Edit the smaller island, then Undo and Redo.
 // P5 is a one-link island and stays isolated while the smaller island changes.
 {
-  const U=AtriumUndoStore,defs=new Map(),d=Atrium.sheet("pcb","Stored islands"),history=[],future=[];
-  const PP=globalThis.AtriumPolygonPour;
+  const U=WaffleUndoStore,defs=new Map(),d=Waffle.sheet("pcb","Stored islands"),history=[],future=[];
+  const PP=globalThis.WafflePolygonPour;
   d.items=["P1","P2","P3","P4","P5","P6"].map((id,n)=>({id,kind:"pad",w:1,h:1,x:n*5,y:0,layer:"Top",net:"N"}));
   const link=id=>[id,0],pours=small=>[{links:["P1","P2","P3"].map(link)},{links:small.map(link)},{links:[link("P5")]}];
   d.pcbDrawing={pours:pours(["P4","P6"])};
-  globalThis.AtriumPolygonPour={...PP,contactRegions(doc){
+  globalThis.WafflePolygonPour={...PP,contactRegions(doc){
     const regions=doc.pcbDrawing?.pours;
     return regions?.some(r=>r.links?.length>1)?regions:[];
   }};
@@ -124,7 +124,7 @@ for (const direct of [true,false]) {
     d.pcbDrawing.pours=pours(["P4","P2"]);
     U.checkpoint(history,future,before,"Edit the smaller stored island");
     U.touch(project);
-    assert.ok(AtriumConnectivityLive.inspect(d,defs,U),"the incremental pass owns the stored-island edit");
+    assert.ok(WaffleConnectivityLive.inspect(d,defs,U),"the incremental pass owns the stored-island edit");
     const edited=C.inspectFull(d,defs);
     check(d,defs,"stored island edit",U);
     assert.equal(edited.nets.find(n=>n.name==="N").islands,3,"edit keeps the large island, the smaller island and isolated P5");
@@ -140,12 +140,12 @@ for (const direct of [true,false]) {
     const redone=C.inspectFull(d,defs);
     check(d,defs,"stored island redo",U);
     assert.deepEqual(wires(redone),wires(edited),"redo matches the edited full airwires");
-  }finally{globalThis.AtriumPolygonPour=PP;U.reset();}
+  }finally{globalThis.WafflePolygonPour=PP;U.reset();}
 }
 // ---- committed journal, including undo, redo and copper dependencies ---------------------------------
 {
-  const U = AtriumUndoStore, R = AtriumRules, AR = AtriumAutorouter, defs = new Map(), history = [], future = [];
-  const d = Atrium.sheet("pcb", "Curved contact");
+  const U = WaffleUndoStore, R = WaffleRules, AR = WaffleAutorouter, defs = new Map(), history = [], future = [];
+  const d = Waffle.sheet("pcb", "Curved contact");
   const track = {...F2.track, id:"curve", net:"TRACE", layer:"Top", arc:{...F2.track.arc}};
   const pad = ([x,y], id) => ({kind:"pad", id, net:id.toUpperCase(), x, y, w:.2, h:.2, shape:"round", layer:"Top"});
   d.outline = [[-8,-8],[8,-8],[8,8],[-8,8]];
@@ -153,7 +153,7 @@ for (const direct of [true,false]) {
   const project = {documents:[d], library:[]};
   function contact(curved) {
     const padId = curved ? "inside" : "outside";
-    const live = AtriumConnectivityLive.inspect(d,defs,U);
+    const live = WaffleConnectivityLive.inspect(d,defs,U);
     assert.deepEqual(live?.shorts.map(s => s.nets), [[padId.toUpperCase(),"TRACE"]]);
     assert.equal(pick(live),pick(C.inspectFull(d,defs)));
     const {violations} = R.drc(d,defs,R.create(),{types:["clearance"]});
@@ -162,7 +162,7 @@ for (const direct of [true,false]) {
     const {job:{obstacles}} = AR.prepare(routeDoc,defs);
     const occupied = at => obstacles.some(shape => AR.core.geometry.shapeDist({k:0,c:at,r:0},shape)<=0);
     assert.deepEqual([occupied(F2.inside),occupied(F2.outside)], [curved,!curved]);
-    const stops = (start, at) => AtriumRouter.begin(routeDoc,defs,{net:"ROUTE",start,layer:"Top",mode:"stop",width:.1}).move(at).status;
+    const stops = (start, at) => WaffleRouter.begin(routeDoc,defs,{net:"ROUTE",start,layer:"Top",mode:"stop",width:.1}).move(at).status;
     assert.deepEqual([stops([5,-5],F2.inside),stops([2.6,-2.6],F2.outside)],
       curved ? ["blocked","ok"] : ["ok","blocked"]);
   }
@@ -181,10 +181,10 @@ for (const direct of [true,false]) {
   U.reset();
 }
 {
-  const U = AtriumUndoStore, defs = new Map(), history = [], future = [];
-  const d = Atrium.sheet("pcb", "Via endpoint edits");
+  const U = WaffleUndoStore, defs = new Map(), history = [], future = [];
+  const d = Waffle.sheet("pcb", "Via endpoint edits");
   const planes = ["Top", "Inner 1", "Inner 2", "Bottom"];
-  d.stackup = AtriumStackup.build(planes.map(() => "Signal"));
+  d.stackup = WaffleStackup.build(planes.map(() => "Signal"));
   // The four tracks occupy the same board coordinates and each touches the annulus.
   // Their distinct nets identify which physical layers the via joins.
   d.items = planes.map(layer => ({id:layer, kind:"track", layer, net:layer, width:.2, points:[[.3,0],[2,0]]}));
@@ -192,9 +192,9 @@ for (const direct of [true,false]) {
     fromLayer:"Inner 1", toLayer:"Top"});
   const project = {documents:[d], library:[]};
   function contacts(expected) {
-    const live = AtriumConnectivityLive.inspect(d, defs, U);
+    const live = WaffleConnectivityLive.inspect(d, defs, U);
     assert.ok(live, "the live graph answers the edit");
-    const full = C.inspectFull(Atrium.clone(d), defs);
+    const full = C.inspectFull(Waffle.clone(d), defs);
     assert.equal(pick(live), pick(full));
     assert.deepEqual(live.shorts.map(short => short.nets.slice().sort()), [[...expected, "Via"].sort()]);
   }
@@ -214,7 +214,7 @@ for (const direct of [true,false]) {
   U.reset();
 }
 {
-  const {d,defs} = makeAtriumBenchmarkBoard(24), U = AtriumUndoStore;
+  const {d,defs} = makeWaffleBenchmarkBoard(24), U = WaffleUndoStore;
   const project = {documents:[d], library:[...defs.values()]}, history = [], future = [];
   const mark = () => U.mark(project, {current:d.id});
   const edit = (name, fn) => {const before = mark(); fn(); U.checkpoint(history, future, before, name); U.touch(project); check(d, defs, name, U);};
@@ -231,12 +231,12 @@ for (const direct of [true,false]) {
     U.jump(history, future, mark(), direction); U.touch(project);
     check(d, defs, direction < 0 ? "journal after undo" : "journal after redo", U);
   }
-  edit("journal gap", () => {project.documents.push(Atrium.sheet("schematic", "Another sheet"));});
+  edit("journal gap", () => {project.documents.push(Waffle.sheet("schematic", "Another sheet"));});
   d.items.find(i => i.kind === "via").y += .4; U.touch(project);
-  const oldWork = AtriumConnectivityLive.stages(d, defs, U);
+  const oldWork = WaffleConnectivityLive.stages(d, defs, U);
   assert.equal(oldWork.next().done, false, "the contact graph is prepared before returning the airwires");
   d.items.find(i => i.kind === "pad").x += .4; U.touch(project);
-  const latest = AtriumConnectivityLive.stages(d, defs, U);
+  const latest = WaffleConnectivityLive.stages(d, defs, U);
   assert.equal(latest.next().done, false);
   oldWork.return();
   let result = latest.next(); while (!result.done) result = latest.next();
@@ -245,8 +245,8 @@ for (const direct of [true,false]) {
 }
 // ---- unplated lands: one node per layer with the pad's net, one ratsnest terminal per pad ----------------
 {
-  const U = AtriumUndoStore, defs = new Map([["MH", {id:"MH", footprint:{pads:[{number:"1", x:0, y:0, w:6, h:6, shape:"round", layer:"Multi", drill:3.2, plated:false}], shapes:[]}}]]);
-  const d = {...Atrium.sheet("pcb", "Unplated"), items:[
+  const U = WaffleUndoStore, defs = new Map([["MH", {id:"MH", footprint:{pads:[{number:"1", x:0, y:0, w:6, h:6, shape:"round", layer:"Multi", drill:3.2, plated:false}], shapes:[]}}]]);
+  const d = {...Waffle.sheet("pcb", "Unplated"), items:[
     {id:"H1", kind:"part", def:"MH", ref:"H1", x:0, y:0, pinNets:{"1":"GND"}},
     {id:"mh", kind:"pad", number:"1", net:"GND", x:30, y:0, w:6, h:6, shape:"round", layer:"Multi", drill:3.2, plated:false},
     {id:"bare", kind:"pad", number:"1", net:"", x:60, y:0, w:6, h:6, shape:"round", layer:"Multi", drill:3.2, plated:false},
@@ -272,14 +272,14 @@ for (const direct of [true,false]) {
 }
 // ---- the 25.6k board: cost of a local edit ------------------------------------------------------------
 {
-  const {d, defs} = makeAtriumBenchmarkBoard(160);
+  const {d, defs} = makeWaffleBenchmarkBoard(160);
   let k = 0;
   for (const i of d.items) { if (i.kind === "part") i.pinNets = {"1": "N" + (k % 64), "2": "N" + ((k + 1) % 64)}; else if (i.kind !== "track") i.net = "N" + (k % 64); k++; }
   let t = clock(); C.inspect(d, defs); const first = clock() - t;
   t = clock(); C.inspectFull(d, defs); const full = clock() - t;
   const times = [], prepTimes = [], journalPrep = [];
   function measure(journal, total, prep) {
-    const work = AtriumConnectivityLive.stages(d, defs, journal), start = clock();
+    const work = WaffleConnectivityLive.stages(d, defs, journal), start = clock();
     let r = work.next(); prep.push(clock() - start);
     while (!r.done) r = work.next();
     total.push(clock() - start);
@@ -289,7 +289,7 @@ for (const direct of [true,false]) {
     measure(undefined, times, prepTimes);
   }
   times.sort((a, b) => a - b);
-  const U = AtriumUndoStore, p = {documents:[d], library:[...defs.values()]}, journalTimes = [];
+  const U = WaffleUndoStore, p = {documents:[d], library:[...defs.values()]}, journalTimes = [];
   U.reset(); U.mark(p); C.inspect(d, defs, U);
   for (let n = 0; n < 8; n++) {
     const v = d.items.filter(i => i.kind === "via")[n * 97]; v.x += .2;
@@ -305,16 +305,16 @@ for (const direct of [true,false]) {
 // ---- Altium fixture board with poured copper ------------------------------------------------------------
 {
   const DIR = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
-  const p = Atrium.project("PiDP-11 I/O Expander"); p.documents = []; p.library = [];
+  const p = Waffle.project("PiDP-11 I/O Expander"); p.documents = []; p.library = [];
   for (const name of ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"]) {
-    const r = AtriumIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
+    const r = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name))));
     p.documents.push(...(r.documents || [])); p.library.push(...(r.library || []));
   }
-  if (globalThis.AtriumImportLink) AtriumImportLink.reconcile(p, p.documents);
-  Atrium.validate(p);
+  if (globalThis.WaffleImportLink) WaffleImportLink.reconcile(p, p.documents);
+  Waffle.validate(p);
   const defs = new Map(p.library.map(x => [x.id, x])), board = p.documents.find(x => x.kind === "pcb");
-  if (board.pcbDrawing?.sourceFill) AtriumPolygonPour.adopt(board, defs);
-  const U = AtriumUndoStore;
+  if (board.pcbDrawing?.sourceFill) WafflePolygonPour.adopt(board, defs);
+  const U = WaffleUndoStore;
   U.reset(); U.mark(p); check(board, defs, "fixture", U);
   const tracks = board.items.filter(i => i.kind === "track");
   for (let n = 0; n < 12; n++) { const t = tracks[rnd(tracks.length)]; t.points = t.points.map(q => [q[0] + .05, q[1]]); U.touch(p); check(board, defs, "fixture edit " + n, U); }
@@ -332,7 +332,7 @@ for (const direct of [true,false]) {
 // ({...board, items: some}, new each time, as online DRC checks a neighbourhood) takes the full pass:
 // a cache built for it would test and keep every contact, only to be dropped.
 {
-  const d = Atrium.sheet("pcb", "Stacked"), defs = new Map(AtriumParts.catalogue.map(p => [p.id, p]));
+  const d = Waffle.sheet("pcb", "Stacked"), defs = new Map(WaffleParts.catalogue.map(p => [p.id, p]));
   for (let k = 0; k < 600; k++) d.items.push({id: "s" + k, kind: "part", def: "std-r", ref: "R" + (k + 1), value: "10k", x: 5, y: 5, angle: 0, pinNets: {"1": "N" + (k % 3), "2": "M"}});
   for (let k = 0; k < 40; k++) d.items.push({id: "t" + k, kind: "track", layer: "Top", width: .2, net: "M", points: [[k * 2, 20], [k * 2 + 1.5, 20]]});
   check(d, defs, "stacked");
@@ -348,11 +348,11 @@ for (const direct of [true,false]) {
   let t = clock(); r = C.inspect(view, defs); const viewMs = clock() - t;
   assert.equal(pick(r), pick(C.inspectFull(view, defs)), "a view equals the full pass over its items");
   assert.ok(r.shorts.length > 0, "the stacked pads short their nets");
-  assert.equal(globalThis.AtriumConnectivityLive.inspect(view, defs), null, "a view is left to the full pass");
+  assert.equal(globalThis.WaffleConnectivityLive.inspect(view, defs), null, "a view is left to the full pass");
   check(d, defs, "stacked board after a view");
   const fresh = {...d, id: "other", items: d.items.slice()};
   t = clock(); C.inspect(fresh, defs); const cacheMs = clock() - t;
-  assert.ok(globalThis.AtriumConnectivityLive.inspect(fresh, defs), "a document of its own (another id) keeps a cache");
+  assert.ok(globalThis.WaffleConnectivityLive.inspect(fresh, defs), "a document of its own (another id) keeps a cache");
   console.log("stacked 600 parts: a view " + viewMs.toFixed(1) + " ms (full pass); building an incremental cache for it would take " + cacheMs.toFixed(0) + " ms");
 }
 console.log("PASS incremental connectivity");

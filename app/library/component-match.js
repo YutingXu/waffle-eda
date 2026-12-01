@@ -2,7 +2,7 @@
 // Physical component correspondence for Update PCB and design comparison. Inputs are compact
 // records (see describe). Only equal coordinate spaces are compared: sheet mm are never PCB mm.
 // steps() yields during candidate scoring and assignment for cancellable idle/UI consumers.
-globalThis.AtriumComponentMatch = (() => {
+globalThis.WaffleComponentMatch = (() => {
   const norm = s => String(s ?? "").trim().toUpperCase();
   const order = (a, b) => a < b ? -1 : a > b ? 1 : 0;
   const group = (map, key, value) => {
@@ -34,7 +34,7 @@ globalThis.AtriumComponentMatch = (() => {
     const ref = norm(p.ref);
     const prefix = norm(def?.prefix || ref.match(/^[^\d?*]+/)?.[0]);
     const terminals = def?.symbol?.pins || def?.footprint?.pads || [];
-    const A = globalThis.Atrium;
+    const A = globalThis.Waffle;
     const pinCount = def?.pinMap && def?.symbol?.pins && A?.padsForPin
       ? new Set(def.symbol.pins.filter(t => t.number != null && t.number !== "").flatMap(t => A.padsForPin(def, t.number))).size
       : new Set(terminals.filter(t => !t.thermalVia && t.number != null && t.number !== "").map(t => String(t.number))).size;
@@ -770,7 +770,7 @@ globalThis.AtriumComponentMatch = (() => {
   }
   function finish(iter) {let s; do {s = iter.next();} while (!s.done); return s.value;}
   async function solve(matrix, active) {
-    const W = globalThis.AtriumWorkerPool;
+    const W = globalThis.WaffleWorkerPool;
     if (W?.canStart()) {
       // Send only numeric edge weights; the worker needs neither the project nor its library.
       const pool = W.get("component-matching", () => assign.toString() + "\n" + finish.toString() +

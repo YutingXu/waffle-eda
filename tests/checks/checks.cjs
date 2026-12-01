@@ -18,7 +18,7 @@ for (const m of ["model", "parts", "nav-common", "spatial", "sch-objects", "hier
   "pcb-draw", "component-classes", "rules", "signals", "viastack", "polygon-pour", "net-ties", "connectivity", "messages", "erc", "drc", "undo-store", "eco",
   "fab-presets", "fab-presets/jlcpcb", "pcb-text-rich", "pcb-text", "vectorize", "dfm", "insights", "insights-pcb", "insights-sch", "drc-fixes", "diagnostics", "checks", "drc-view"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
-const K = AtriumChecks, A = Atrium, U = AtriumUndoStore, E = AtriumERC, R = AtriumRules;
+const K = WaffleChecks, A = Waffle, U = WaffleUndoStore, E = WaffleERC, R = WaffleRules;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
 const defsOf = p => new Map(p.library.map(d => [d.id, d]));
@@ -28,12 +28,12 @@ test("the registry covers every engine under namespaced ids", () => {
   for (const type of Object.keys(R.types)) assert.ok(K.check("layout." + type), "rule type " + type);
   for (const c of E.CHECKS) assert.ok(K.check("schematic." + c.id), "ERC check " + c.id);
   assert.ok(K.check("schematic.pinMatrix"));
-  for (const c of AtriumDFM.CHECKS) assert.equal(K.check("layout.fab." + c.id)?.origin, "fab", "DFM check " + c.id);
-  for (const c of AtriumInsights.checks()) {
+  for (const c of WaffleDFM.CHECKS) assert.equal(K.check("layout.fab." + c.id)?.origin, "fab", "DFM check " + c.id);
+  for (const c of WaffleInsights.checks()) {
     const e = K.check((c.kind === "pcb" ? "layout" : "schematic") + ".hint." + c.id);
     assert.ok(e, "insight " + c.id); assert.deepEqual([...e.tiers], ["hint"]); assert.equal(e.incremental, c.scope);
   }
-  for (const k of Object.keys(AtriumDRCFixes.EXTRA)) assert.ok(K.check("layout." + k), "extra " + k);
+  for (const k of Object.keys(WaffleDRCFixes.EXTRA)) assert.ok(K.check("layout." + k), "extra " + k);
   assert.throws(() => K.register({id: "clearance"}), /namespaced/);
   assert.equal(K.title("layout.clearance"), R.types.clearance.title);
   assert.equal(K.title("schematic.floatingInputs"), "Floating input pins");
@@ -44,8 +44,8 @@ test("adapters keep every finding of every engine on the corpus, with stable pos
   for (const [label,design] of [...nativeCADCases(),["PiDP-11",publicPiDP()]]) {
     const p=A.validate(design), defs=defsOf(p);
     for (const d of p.documents.filter(x => x.kind === "pcb")) {
-      if (d.pcbDrawing?.sourceFill) AtriumPolygonPour.adopt(d, defs, {project: p});
-      const r = R.drc(d, defs, R.stored(d, p) || R.defaults(), {limit: 100000, connections: () => AtriumConnectivity.inspect(d, defs)});
+      if (d.pcbDrawing?.sourceFill) WafflePolygonPour.adopt(d, defs, {project: p});
+      const r = R.drc(d, defs, R.stored(d, p) || R.defaults(), {limit: 100000, connections: () => WaffleConnectivity.inspect(d, defs)});
       const vs = r.violations.map(v => K.fromDRC(v, d));
       assert.equal(vs.length, r.violations.length, label + ": every DRC violation converts");
       for (const [i, v] of vs.entries()) {
@@ -69,11 +69,11 @@ test("adapters keep every finding of every engine on the corpus, with stable pos
       const moved = K.fromDRC({...r.violations[0], at: [999, 999]}, d);
       if (vs[0]) assert.equal(moved.key, vs[0].key);
       total += vs.length;
-      const dfm = AtriumDFM.run(d, defs, AtriumFabPresets.limits("jlcpcb-2l"), {project: p});
+      const dfm = WaffleDFM.run(d, defs, WaffleFabPresets.limits("jlcpcb-2l"), {project: p});
       const fv = dfm.issues.map(i => K.fromDFM(i, d, "jlcpcb-2l"));
       assert.equal(fv.filter(Boolean).length, dfm.issues.length, label + ": every DFM issue converts");
       for (const v of fv) { assert.ok(v.check.startsWith("layout.fab.")); assert.equal(v.origin.kind, "fab"); assert.ok(K.check(v.check), v.check); }
-      const ins = AtriumInsights.analyze(p, d, defs).insights.map(K.fromInsight);
+      const ins = WaffleInsights.analyze(p, d, defs).insights.map(K.fromInsight);
       for (const v of ins) { assert.equal(v.severity, "hint"); assert.ok(K.check(v.check), v.check); }
     }
     const e = E.run(p), problems = e.messages.filter(m => ["Fatal", "Error", "Warning"].includes(m.class) && m.check);
@@ -177,7 +177,7 @@ test("waived board violations are neither problems nor counted, and are listed o
 test("the status and Problems share an incremental report across documents, sources and waivers", () => {
   K.clear();
   require("../../app/checks/waivers.js");
-  const W = AtriumWaivers, p = A.project("Two boards");
+  const W = WaffleWaivers, p = A.project("Two boards");
   const first = p.documents.find(doc => doc.kind === "pcb"), other = A.sheet("pcb", "Other board");
   p.documents.push(other);
   for (const board of [first, other]) board.items.push({id:A.id(), kind:"via", x:1, y:1, w:.4, drill:.2});
@@ -222,7 +222,7 @@ const powerFns = new Set();
 function harness(project, panes) {
   globalThis.setTimeout = (fn, delay) => { const id = ++serial; timers.set(id, {fn, delay}); return id; };
   globalThis.clearTimeout = id => timers.delete(id);
-  globalThis.AtriumPower = {visible: () => visible, efficient: () => false, onChange: fn => { powerFns.add(fn); return () => powerFns.delete(fn); }};
+  globalThis.WafflePower = {visible: () => visible, efficient: () => false, onChange: fn => { powerFns.add(fn); return () => powerFns.delete(fn); }};
   const host = {project: () => project.value, doc: () => panes.value[0], panes: () => panes.value.map(d => ({docId: d.id})), docById: id => project.value.documents.find(d => d.id === id),
     defs: () => defsOf(project.value), invalidate() {}, invalidateDocument() {}, registerAction() {}, addRenderer() {}, units: () => "mm", info() {},
     on(name, fn) { if (!listeners.has(name)) listeners.set(name, []); listeners.get(name).push(fn); },
@@ -238,7 +238,7 @@ function emitDocument() {
 }
 const timersOut = () => { for (const [id, t] of [...timers]) { timers.delete(id); t.fn(); } };
 test("the foreground estimate is shared and bounds wide pins and nested sheets", () => {
-  const size = AtriumHierarchy.canRefreshAfterFrame, sheet = A.sheet("schematic", "Root");
+  const size = WaffleHierarchy.canRefreshAfterFrame, sheet = A.sheet("schematic", "Root");
   const project = {library:[], documents:[sheet]}, defs = new Map();
   const host = {project:()=>project, doc:()=>sheet, defs:()=>defs, revision:()=>1};
   const small = {id:"small", kind:"part", def:"small", ref:"U1", x:0, y:0};
@@ -290,12 +290,12 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
     U.reset(); U.touch(project.value);
     K.scheduler.reset(); K.clear();
     const host = harness(project, panes);
-    const recording = AtriumDiagnostics.startPerformance();
+    const recording = WaffleDiagnostics.startPerformance();
     let first;
     try {
-      AtriumNavCommon.hostReady(host); // checks.js, drc-view.js and insights-ui.js attach as in the editor
+      WaffleNavCommon.hostReady(host); // checks.js, drc-view.js and insights-ui.js attach as in the editor
       first = drain();
-      const rows = AtriumDiagnostics.performanceSnapshot().rows;
+      const rows = WaffleDiagnostics.performanceSnapshot().rows;
       for (const component of ["drc", "erc", "insights"]) {
         const check = rows.find(row => row.component === component && row.operation === "check");
         const publish = rows.find(row => row.component === component && row.operation === "publish");
@@ -311,11 +311,11 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
 
     // An edit: layout rules in the rules phase, before the idle work. The first edit after opening is
     // incremental: the first check recorded the journal, so the board's versions are known.
-    const drc0 = AtriumRules.drc, whole = [];
-    AtriumRules.drc = (d, ...rest) => { whole.push(d === board); return drc0(d, ...rest); };
+    const drc0 = WaffleRules.drc, whole = [];
+    WaffleRules.drc = (d, ...rest) => { whole.push(d === board); return drc0(d, ...rest); };
     board.items[1].points = [[8.4, -.25], [8.4, .25]]; U.touch(project.value); U.sync(project.value); emit("change");
     let order;
-    try { order = drain(); } finally { AtriumRules.drc = drc0; }
+    try { order = drain(); } finally { WaffleRules.drc = drc0; }
     assert.ok(whole.length && !whole.includes(true), "the first edit after opening re-checks a sub-board, not the whole board: " + JSON.stringify(whole));
     assert.equal(order[0], "rules:online-drc:b", "the layout rules of an edit run first, right after its frame: " + order);
     assert.ok(order.includes("idle:insights:b"), "then the hints of the edit");
@@ -412,7 +412,7 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
     U.touch(project.value); U.sync(project.value); emit("change");
     drain();
 
-    AtriumPower.efficient = () => true;
+    WafflePower.efficient = () => true;
     for (const f of powerFns) f({visible:true, efficient:true});
     loaded.items[0].ref = "R101";
     U.record(project.value, {doc:loaded, items:loaded.items}); emit("change");
@@ -421,7 +421,7 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
     assert.equal(jobs.get("erc:live")?.phase, "idle");
     drain();
     assert.ok(K.violations({source:"erc"}).some(v => v.text.includes("R101")));
-    AtriumPower.efficient = () => false;
+    WafflePower.efficient = () => false;
     for (const f of powerFns) f({visible:true, efficient:false});
     panes.value = [sheet, board]; emit("panes"); drain();
 
@@ -452,8 +452,8 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
 
     // The real editor client must close its engine iterator when idle work is cancelled.
     // engine() is a view that adds the worker's results; the pass itself runs on the engine behind it.
-    const insightEngine = AtriumInsightsUI._engine(), update = insightEngine.update;
-    const publishedPass = AtriumInsightsUI.lastPass();
+    const insightEngine = WaffleInsightsUI._engine(), update = insightEngine.update;
+    const publishedPass = WaffleInsightsUI.lastPass();
     let clock = 0, advanced = 0, released = 0;
     try {
       globalThis.performance = {now: () => clock};
@@ -472,7 +472,7 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
       assert.ok(continuation);
       K.scheduler.cancel("insights");
       assert.equal(released, 1, "Insights cancellation forwards return to the engine");
-      assert.strictEqual(AtriumInsightsUI.lastPass(), publishedPass, "the cancelled pass did not publish");
+      assert.strictEqual(WaffleInsightsUI.lastPass(), publishedPass, "the cancelled pass did not publish");
       continuation.fn(() => true, {timeRemaining: () => 100});
       assert.equal(advanced, 1, "a stale idle callback cannot resume the closed pass");
     } finally {
@@ -482,7 +482,7 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
     }
   } finally {
     globalThis.performance = realPerformance;
-    K.scheduler.reset(); U.reset(); globalThis.setTimeout = setTimer; globalThis.clearTimeout = clearTimer; delete globalThis.AtriumPower;
+    K.scheduler.reset(); U.reset(); globalThis.setTimeout = setTimer; globalThis.clearTimeout = clearTimer; delete globalThis.WafflePower;
   }
 });
 
@@ -494,7 +494,7 @@ test("Efficiency mode: the delayed heavy pass continues across slices, runs only
   try {
     U.reset(); K.scheduler.reset(); K.clear(); timers.clear(); jobs.clear();
     const host = harness(project, panes);
-    globalThis.AtriumPower.efficient = () => true;
+    globalThis.WafflePower.efficient = () => true;
     K.scheduler.attach(host);
     globalThis.performance = {now: () => elapsed};
     // A pass of four 3 ms steps: one step per slice when the idle period has no time left (five slices).
@@ -526,7 +526,7 @@ test("Efficiency mode: the delayed heavy pass continues across slices, runs only
     assert.equal(starts, 4, "a heavy timer while a pass is queued replaces it: one start");
   } finally {
     globalThis.performance = realPerformance;
-    K.scheduler.reset(); U.reset(); globalThis.setTimeout = setTimer; globalThis.clearTimeout = clearTimer; delete globalThis.AtriumPower;
+    K.scheduler.reset(); U.reset(); globalThis.setTimeout = setTimer; globalThis.clearTimeout = clearTimer; delete globalThis.WafflePower;
   }
 });
 
@@ -581,7 +581,7 @@ test("a dispatching client starts in a microtask after the edit, unless it gives
     assert.equal(starts, before + 1);
   } finally {
     if (realMicrotask) globalThis.queueMicrotask = realMicrotask; else delete globalThis.queueMicrotask;
-    K.scheduler.reset(); U.reset(); globalThis.setTimeout = setTimer; globalThis.clearTimeout = clearTimer; delete globalThis.AtriumPower;
+    K.scheduler.reset(); U.reset(); globalThis.setTimeout = setTimer; globalThis.clearTimeout = clearTimer; delete globalThis.WafflePower;
   }
 });
 

@@ -7,17 +7,17 @@ const source=path.resolve(__dirname,"../.."),root=path.resolve(process.argv[2]||
   try{
     const page=await browser.newPage();
     await page.goto(pathToFileURL(path.join(root,"app/index.html")).href);
-    await page.waitForFunction(()=>globalThis.AtriumNavHost?.project?.());
-    const registered=await page.evaluate(()=>AtriumLazy.modules().includes("AtriumMarkup"));
-    if(registered)await page.evaluate(()=>AtriumLazy.need("AtriumMarkup"));
+    await page.waitForFunction(()=>globalThis.WaffleNavHost?.project?.());
+    const registered=await page.evaluate(()=>WaffleLazy.modules().includes("WaffleMarkup"));
+    if(registered)await page.evaluate(()=>WaffleLazy.need("WaffleMarkup"));
     else for(const name of ["sch-note-ink","review-notes-model"])await page.addScriptTag({path:path.join(source,"app",name+".js")});
     const r=await page.evaluate(async()=>{
-      await AtriumLazy.need(["AtriumImport","AtriumNotebookForeign"]);
-      const p=Atrium.project("Static ink"),d=Atrium.sheet("schematic","Sketch sheet");
+      await WaffleLazy.need(["WaffleImport","WaffleNotebookForeign"]);
+      const p=Waffle.project("Static ink"),d=Waffle.sheet("schematic","Sketch sheet");
       d.id="sheet";p.documents=[d];
-      const i=AtriumMarkup.stroke([[10,14,30],[30,34,110],[30,14,210],[10,34,255]],"highlighter","violet",2);
+      const i=WaffleMarkup.stroke([[10,14,30],[30,34,110],[30,14,210],[10,34,255]],"highlighter","violet",2);
       i.id="freehand";d.items=[i];
-      const [art]=await AtriumNotebookForeign.prepare(p,{scale:12});
+      const [art]=await WaffleNotebookForeign.prepare(p,{scale:12});
       const src="data:image/png;base64,"+art.data,img=new Image();img.src=src;await img.decode();
       const canvas=document.createElement("canvas");canvas.width=img.naturalWidth;canvas.height=img.naturalHeight;
       const g=canvas.getContext("2d");g.drawImage(img,0,0);
@@ -27,9 +27,9 @@ const source=path.resolve(__dirname,"../.."),root=path.resolve(process.argv[2]||
       for(const [id,options] of [["kicad",{documentId:d.id}],["altium",{scope:"project"}],["altium",{documentId:d.id}]]) {
         // Give the actual worker exporter the authored project. It prepares art,
         // chooses the target representation and constructs its own fidelity rows.
-        const out=await AtriumImport.export(id,p,options);
+        const out=await WaffleImport.export(id,p,options);
         const files=out.files.map(f=>({name:f.name,bytes:f.bytes||new TextEncoder().encode(f.text)}));
-        const back=await AtriumImport.import(files);
+        const back=await WaffleImport.import(files);
         const kept=back.model.documents[0].items[0];
         rows.push({id,scope:options.scope||"sheet",kind:kept.kind,extent:[kept.w,kept.h],same:kept.src===src,text:kept.text,
           fidelity:JSON.stringify(out.report).includes("sheet/freehand"),files:files.map(f=>f.name)});

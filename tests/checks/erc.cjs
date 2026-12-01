@@ -5,13 +5,13 @@ const assert = require("node:assert/strict");
 require("../../app/core/model.js"); require("../../app/library/parts.js"); require("../../app/checks/erc.js"); require("../../app/editor/messages.js");
 // ERC settings are the ERC rules of the project rule book (project-rules.js, with the rules engine).
 for (const m of ["component-classes", "altium-rules", "pcb-draw", "net-intent", "signals", "rules", "project-rules"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const ercRules = p => (p.rules?.list || []).filter(r => AtriumProjectRules.isErc(r.type));
-const A = Atrium, E = AtriumERC, M = AtriumMessages;
-const Scopes = AtriumDesignQueryRecord;
+const ercRules = p => (p.rules?.list || []).filter(r => WaffleProjectRules.isErc(r.type));
+const A = Waffle, E = WaffleERC, M = WaffleMessages;
+const Scopes = WaffleDesignQueryRecord;
 const defsFor = p => new Map(p.library.map(d => [d.id, d]));
 const of = (result, check) => result.messages.filter(m => m.check === check);
 const problems = result => result.messages.filter(m => m.class !== "Info");
-const R = AtriumParts.catalogue.find(d => d.id === "std-r");
+const R = WaffleParts.catalogue.find(d => d.id === "std-r");
 const u = 1.27;
 function place(project, doc, def, ref, x, y, extra = {}) {
   const part = {id:A.id(), kind:"part", def:def.id, ref, value:def.value, link:A.id(), x, y, angle:0, pinNets:{}, ...extra};
@@ -21,11 +21,11 @@ const wire = (doc, ...points) => {const w = {id:A.id(), kind:"wire", points}; do
 const label = (doc, text, x, y, type) => {const l = {id:A.id(), kind:"netlabel", text, x, y}; if (type) l.schPaint = {type}; doc.items.push(l); return l;};
 const pinAt = (part, def, n) => A.pins(part, def, "schematic").find(p => p.number === String(n)).at;
 function blank(name = "ERC") {
-  const p = A.project(name, AtriumParts.catalogue);
+  const p = A.project(name, WaffleParts.catalogue);
   return {p, sch:p.documents[0], pcb:p.documents[1]};
 }
 
-// 1. The graph matches Atrium.connectivity on the sample and on crafted sheets.
+// 1. The graph matches Waffle.connectivity on the sample and on crafted sheets.
 function sameNets(doc, defs) {
   const a = A.connectivity(doc, defs), b = E.graph(doc, defs);
   assert.deepEqual([...b.byPin].sort(), [...a.byPin].sort());
@@ -33,7 +33,7 @@ function sameNets(doc, defs) {
   assert.deepEqual(b.nets.map(n => [n.name, n.pins.length, n.wires.length, n.names.size > 1]),
     a.nets.map(n => [n.name, n.pins, n.wires, n.conflict]));
 }
-const sample = AtriumParts.example();
+const sample = WaffleParts.example();
 sameNets(sample.documents[0], defsFor(sample));
 
 // 2. The sample project compiles cleanly.
@@ -45,7 +45,7 @@ assert.match(result.summary, /Compiled 1 schematic sheet: no errors found/);
 
 // 3. Duplicate and un-designated parts.
 {
-  const p = AtriumParts.example(), sch = p.documents[0];
+  const p = WaffleParts.example(), sch = p.documents[0];
   sch.items.find(i => i.ref === "R2").ref = "R1";
   sch.items.find(i => i.ref === "C2").ref = "C?";
   result = E.run(p);
@@ -168,7 +168,7 @@ assert.match(result.summary, /Compiled 1 schematic sheet: no errors found/);
 
 // 7. Footprints and schematic ↔ board differences.
 {
-  const p = AtriumParts.example(), [sch, pcb] = p.documents;
+  const p = WaffleParts.example(), [sch, pcb] = p.documents;
   const bare = {id:"no-fp", name:"Bare symbol", prefix:"X", value:"X", symbol:{pins:[{number:"1", name:"1", x:0, y:0}], shapes:[]}};
   p.library.push(bare);
   place(p, sch, bare, "X1", 200, 200);
@@ -216,7 +216,7 @@ assert.match(result.summary, /Compiled 1 schematic sheet: no errors found/);
 
 // 9. Settings: defaults, overrides only, invalid values ignored, round trip through project JSON.
 {
-  const p = AtriumParts.example();
+  const p = WaffleParts.example();
   assert.deepEqual(E.settings(p), E.defaults());
   assert.equal(E.stored(E.defaults()), null);
   // Only values that differ from the defaults are kept; invalid values are ignored.
@@ -226,7 +226,7 @@ assert.match(result.summary, /Compiled 1 schematic sheet: no errors found/);
   E.save(p, s);
   const overrides = ercRules(p).map(rule => [rule.type, rule.id]);
   assert.deepEqual(overrides.map(([type]) => type), ["ercDuplicateDesignators", "ercPinMatrix"]);
-  assert.ok(overrides.every(([, id]) => AtriumUUID.isV7(id)));
+  assert.ok(overrides.every(([, id]) => WaffleUUID.isV7(id)));
   E.save(p, s);
   assert.deepEqual(ercRules(p).map(rule => [rule.type, rule.id]), overrides, "saving the same options preserves override identity");
   assert.deepEqual(E.stored(E.settings(p)), {version:1, checks:{duplicateDesignators:"Fatal"}, matrix:{"2,7":"No Report"}});
@@ -257,7 +257,7 @@ assert.match(result.summary, /Compiled 1 schematic sheet: no errors found/);
 
 // 11. Sheets imported without No ERC markers or buses say so.
 {
-  const p = AtriumParts.example();
+  const p = WaffleParts.example();
   p.documents[0].notes = ["Omitted 1 × template images, 8 × No ERC markers, 3 × bus connectivity.", "Curves use line segments."];
   const info = of(E.run(p), "importNotice");
   assert.deepEqual(info.map(m => [m.class, m.text]), [["Info", "Imported without 8 No ERC markers, 3 bus connectivity. Related pins and nets may be reported."]]);
@@ -285,7 +285,7 @@ assert.match(result.summary, /Compiled 1 schematic sheet: no errors found/);
   M.clear("DRC"); assert.deepEqual(M.messages().map(m => m.no), [1]);
   M.clear(); assert.equal(M.messages().length, 0);
   // ERC results feed the panel directly.
-  const bad = AtriumParts.example(); bad.documents[0].items.find(i => i.ref === "R2").ref = "R1";
+  const bad = WaffleParts.example(); bad.documents[0].items.find(i => i.ref === "R2").ref = "R1";
   M.show(null, {title:"Compile", group:"Compiler", messages:E.run(bad).messages});
   assert.equal(M.summarize(M.messages()).counts.Error, 2);
   // Locate switches documents through ctx.select and pans with ctx.locate.
@@ -303,7 +303,7 @@ assert.match(result.summary, /Compiled 1 schematic sheet: no errors found/);
 // A saved formula is an annotation. An active authored assertion uses the same
 // electrical findings and frozen evaluation in the synchronous host.
 {
-  const p = AtriumParts.example(), [sch] = p.documents, options = {time:new Date(0), revision:"frozen"};
+  const p = WaffleParts.example(), [sch] = p.documents, options = {time:new Date(0), revision:"frozen"};
   p.signals = {version:1, tags:[], signals:[{id:"assertion-rail", name:"48V", kind:"single", legs:[{nets:["48V"]}],
     intent:{confirmed:true, voltage:48}}]};
   const baseline = E.run(p, options).messages;
@@ -311,12 +311,12 @@ assert.match(result.summary, /Compiled 1 schematic sheet: no errors found/);
     calculation:{languageVersion:1, bindings:[], assertions:[]}};
   sch.items.push(block);
   assert.deepEqual(E.run(p, options).messages, baseline);
-  assert.equal(globalThis.AtriumCalculations, undefined);
+  assert.equal(globalThis.WaffleCalculations, undefined);
 
   const name = "net 48V.voltage", source = "assert " + name + " <= 24 V";
   const target = {scope:"signal", signalId:"assertion-rail", field:"voltage"};
   block.calculation.assertions.push({id:"limit", source, bindings:[{id:"rail-binding", name, span:[7, 7 + name.length], target}]});
-  const setOptions = (enabled, severity) => AtriumProjectRules.edit(p, book => {
+  const setOptions = (enabled, severity) => WaffleProjectRules.edit(p, book => {
     book.list = [...book.list.filter(r => r.id !== "formula-rule"), {id:"formula-rule", type:"ercCalculationAssertion", name:"Rail limit",
       enabled, severity, priority:1, scope:Scopes.selector("all"), where:"schematic", sheets:[sch.id],
       origin:{kind:"calculation", sheet:sch.id, object:block.id, assertion:"limit"}}];
@@ -325,10 +325,10 @@ assert.match(result.summary, /Compiled 1 schematic sheet: no errors found/);
   assert.deepEqual(E.run(p, options).messages, baseline);
   setOptions(true, "off");
   assert.deepEqual(E.run(p, options).messages, baseline);
-  assert.equal(globalThis.AtriumCalculationCore, undefined);
+  assert.equal(globalThis.WaffleCalculationCore, undefined);
 
   require("../../app/lazy.js");
-  for (const file of AtriumLazy.files("AtriumCalculationDesign")) require(require("../support/app-source-paths.cjs").appFile(file));
+  for (const file of WaffleLazy.files("WaffleCalculationDesign")) require(require("../support/app-source-paths.cjs").appFile(file));
   require("../../app/notebook/calculations.js");
   setOptions(true, "error");
   p.signals.signals[0].name = "Renamed rail";
@@ -341,19 +341,19 @@ assert.match(result.summary, /Compiled 1 schematic sheet: no errors found/);
   assert.deepEqual(finding.detail.span, [0, source.length]);
   assert.deepEqual(finding.detail.actual, {min:48, max:48});
   assert.deepEqual(finding.detail.inputs, [target]);
-  const calculationSnapshot = AtriumCalculations.evaluateSnapshot(reopened, {revision:options.revision});
+  const calculationSnapshot = WaffleCalculations.evaluateSnapshot(reopened, {revision:options.revision});
   assert.deepEqual(E.run(reopened, {...options, calculationSnapshot}).messages, checked.messages);
-  assert.equal(globalThis.AtriumWorkerPool, undefined);
+  assert.equal(globalThis.WaffleWorkerPool, undefined);
 }
 
 // Changing global Options retains the rules authored for a specific object or sheet.
 {
-  const p = AtriumParts.example(), [sch] = p.documents;
+  const p = WaffleParts.example(), [sch] = p.documents;
   sch.items.find(i => i.ref === "R2").ref = "R1";
   const onlyR1 = {id:"local-r1", type:"ercDuplicateDesignators", name:"R1", enabled:true, priority:1,
     scope:Scopes.selector("component", "R1"), severity:"warning", where:"schematic"};
   const sheetRule = {...onlyR1, id:"sheet-rule", type:"ercUnannotated", name:"Sheet only", scope:Scopes.selector("all"), sheets:[sch.id]};
-  AtriumProjectRules.edit(p, book => book.list.push(onlyR1, sheetRule));
+  WaffleProjectRules.edit(p, book => book.list.push(onlyR1, sheetRule));
   const override = E.defaults(); override.checks.duplicateDesignators = "Fatal";
   E.save(p, override);
   E.save(p, E.defaults());

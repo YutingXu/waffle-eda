@@ -24,7 +24,7 @@ globalThis.setInterval = (fn, ms) => { intervals.push(ms); return realInterval(f
 require("../../app/core/model.js");
 require("../../app/formats/format-2-codec.js");
 require("../../app/project/collab-crdt.js");
-const A = globalThis.Atrium, C = globalThis.AtriumCollabCRDT;
+const A = globalThis.Waffle, C = globalThis.WaffleCollabCRDT;
 
 // ---- a minimal editor host -------------------------------------------------------------------------
 const def = {id: "def-r", name: "Resistor", prefix: "R", symbol: {shapes: [], pins: [{x: -3, y: 0, number: "1"}, {x: 3, y: 0, number: "2"}]},
@@ -46,18 +46,18 @@ const host = {
   registerAction() {}, addRenderer: () => () => {}
 };
 require("../../app/editor/nav-common.js");
-Object.assign(globalThis.AtriumNavCommon, {ready: fn => fn(host), toast() {}});
+Object.assign(globalThis.WaffleNavCommon, {ready: fn => fn(host), toast() {}});
 const prefs = new Map([["collab.realtime", true]]), stored = new Map();
 globalThis.localStorage = {getItem: k => stored.has(k) ? stored.get(k) : null, setItem: (k, v) => stored.set(k, String(v)), removeItem: k => stored.delete(k)};
-globalThis.AtriumPref = {get: (k, d) => prefs.has(k) ? prefs.get(k) : d, set: (k, v) => prefs.set(k, v)};
-globalThis.AtriumCollabCursors = {create: () => ({refresh() {}, request() {}, sample() {}, stop() {}}), waypoints: () => ({move() {}, reset() {}})};
-globalThis.AtriumCollabObjectMotion = {create: () => ({change() {}, cancel() {}, localChange() {}, clear() {}, stop() {}}), limits: {items: 32, points: 2048}};
+globalThis.WafflePref = {get: (k, d) => prefs.has(k) ? prefs.get(k) : d, set: (k, v) => prefs.set(k, v)};
+globalThis.WaffleCollabCursors = {create: () => ({refresh() {}, request() {}, sample() {}, stop() {}}), waypoints: () => ({move() {}, reset() {}})};
+globalThis.WaffleCollabObjectMotion = {create: () => ({change() {}, cancel() {}, localChange() {}, clear() {}, stop() {}}), limits: {items: 32, points: 2048}};
 
 // ---- a scripted transport ----------------------------------------------------------------------------
 const HOST = "p" + "H".repeat(22), MAL = "p" + "M".repeat(22), ME = "p" + "G".repeat(22);
 let wire = null;
 const sent = [];
-globalThis.AtriumCollabTransport = {
+globalThis.WaffleCollabTransport = {
   constants: {MAX_BODY: 8 * 1024 * 1024, CHUNK: 256 * 1024, PROTOCOL: 3},
   newRoomKey: () => "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456", newSalt: () => "S".repeat(22),
   invitation: () => ({link: "", text: ""}),
@@ -68,7 +68,7 @@ globalThis.AtriumCollabTransport = {
   }
 };
 require("../../app/project/collab-presence.js");
-const Live = globalThis.AtriumCollabLive;
+const Live = globalThis.WaffleCollabLive;
 const tick = () => new Promise(r => setTimeout(r, 0));
 const say = (kind, body, from) => wire.onMessage(kind, body, from, {host: from === HOST});
 const item = id => project.documents.flatMap(d => d.items).find(i => i.id === id);
@@ -158,11 +158,11 @@ const edit = fn => { fn(project); for (const f of listeners.get("change") || [])
   host.historyGo = (n, tip) => jumps.push([n, tip]);
   require("../../app/history/history-panel.js");
   const dialogFor = () => [...document.querySelectorAll("dialog[open]")].find(d => d.textContent.includes("Leave the live session?"));
-  globalThis.AtriumHistoryPanel.openPrivately("tip-1", "Branch A");
+  globalThis.WaffleHistoryPanel.openPrivately("tip-1", "Branch A");
   const cancel = [...dialogFor().querySelectorAll("button")].find(b => b.textContent === "Cancel");
   cancel.onclick({stopPropagation() {}});
   assert.ok(Live.active() && !jumps.length, "Cancel stays in the session");
-  globalThis.AtriumHistoryPanel.openPrivately("tip-1", "Branch A");
+  globalThis.WaffleHistoryPanel.openPrivately("tip-1", "Branch A");
   const confirm = [...dialogFor().querySelectorAll("button")].find(b => b.textContent === "Leave and Open");
   confirm.onclick({stopPropagation() {}});
   assert.ok(!Live.active(), "confirming leaves the session first");
@@ -250,7 +250,7 @@ const edit = fn => { fn(project); for (const f of listeners.get("change") || [])
   assert.ok(sent.some(m => m.kind === "snapshot" && m.body.reset && m.body.to === MAL), "and a copy that came from someone else");
   // Versions: an older app version is a label; a newer minor format a single notice; a newer major
   // format a notice for the host, who stays.
-  const [major,minor]=AtriumFormat2.FORMAT.split(".").map(Number);
+  const [major,minor]=WaffleFormat2.FORMAT.split(".").map(Number);
   const nextMinor=major+"."+(minor+1), nextMajor=(major+1)+".0";
   say("hello", {name: "Newer", has: true, vv: {}, personalUndo: 2, joinRound: 1, app: "9.9.9", format: nextMinor, protocol: 3}, HOST.replace("H", "N"));
   assert.ok(notes.some(n => /Newer uses a newer Waffle\. Objects only it understands are kept/.test(n)), notes.join(" | "));
@@ -294,7 +294,7 @@ const edit = fn => { fn(project); for (const f of listeners.get("change") || [])
   Live.leave(true);
   // A private relay's host invitation, pasted into Share › Join: it sets up hosting, starts nothing.
   Live.leave(true);
-  globalThis.AtriumCollabLive.dialog({invite: "https://collab.example.org/host#atrium-host=1&r=x&t=y"});
+  globalThis.WaffleCollabLive.dialog({invite: "https://collab.example.org/host#atrium-host=1&r=x&t=y"});
   const joinButton = [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Join Session");
   await joinButton.onclick({stopPropagation() {}});
   assert.equal(prefs.get("collab.relay"), "wss://collab.example.org");
@@ -311,7 +311,7 @@ const edit = fn => { fn(project); for (const f of listeners.get("change") || [])
   assert.equal(R("atrium-reply.z.AAAA").kind, "reply");
   for (const a of ["192.168.1.20:48765", "ws://10.0.0.5:8765", "alice-mac.local", "[fe80::1]:48765"]) assert.equal(R(a).kind, "address", a);
   assert.equal(R("hello there").kind, null);
-  globalThis.AtriumCollabLive.dialog();
+  globalThis.WaffleCollabLive.dialog();
   const joinField = [...document.querySelectorAll("dialog[open] textarea")][0];
   joinField.value = "atrium-reply.z.AAAA"; joinField.dispatchEvent(new window.Event("input"));
   assert.match(document.querySelector("dialog[open] .collab-detected").textContent, /pairing reply/);
@@ -321,8 +321,8 @@ const edit = fn => { fn(project); for (const f of listeners.get("change") || [])
   // Shared on this network: the invitation names the host's best address, not whichever came first
   // (172.17.0.1 is Docker's bridge on Linux): the primary (default-route) address when the host gives
   // one, else 192.168/16, 10/8, 172.16/12 (172.17/16 last), IPv4 before IPv6 (in brackets).
-  const invites = [], invitation = globalThis.AtriumCollabTransport.invitation;
-  globalThis.AtriumCollabTransport.invitation = o => { invites.push(o); return invitation(o); };
+  const invites = [], invitation = globalThis.WaffleCollabTransport.invitation;
+  globalThis.WaffleCollabTransport.invitation = o => { invites.push(o); return invitation(o); };
   const lanInvite = async lan => {
     await Live.start("ws://127.0.0.1:48765", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456", {salt: "S".repeat(22), lan: {port: 48765, name: "Board", code: "ABCD", ...lan}});
     const relay = invites.at(-1)?.relay;
@@ -336,10 +336,10 @@ const edit = fn => { fn(project); for (const f of listeners.get("change") || [])
   assert.equal(await lanInvite({addresses: ["192.168.1.20"], primary: "172.17.0.1"}), "ws://192.168.1.20:48765", "a primary not among the addresses is ignored");
   assert.equal(await lanInvite({addresses: ["fd12::7"]}), "ws://[fd12::7]:48765");
   assert.equal(await lanInvite({addresses: []}), "ws://127.0.0.1:48765");
-  globalThis.AtriumCollabTransport.invitation = invitation;
+  globalThis.WaffleCollabTransport.invitation = invitation;
   // Exercise the real Undo journal, publication timer and soft-lock reconciliation together.
   require("../../app/history/undo-store.js");
-  const store = globalThis.AtriumUndoStore, originalDerive = host.derive, derives = [];
+  const store = globalThis.WaffleUndoStore, originalDerive = host.derive, derives = [];
   host.derive = (fn, {touched} = {}) => { fn(); derives.push(touched); store.record(project, touched); };
   project = clone(base); project.documents[0].items.push({id: "joint", kind: "junction", x: 1, y: 2});
   await Live.start("local", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456");
@@ -417,7 +417,7 @@ const edit = fn => { fn(project); for (const f of listeners.get("change") || [])
   }
   // A long move has a bounded incoming queue. Lower its byte budget to the size of one
   // normal edit so the next edit exercises cancellation and ordered catch-up.
-  const limits = globalThis.AtriumCollabTransport.constants, limit = limits.MAX_BODY;
+  const limits = globalThis.WaffleCollabTransport.constants, limit = limits.MAX_BODY;
   const y = joint.y, x = via.x, incoming = [1, 2].map(n => {
     const design = remote.project(); design.documents[0].items.find(i => i.id === joint.id).y = y + n;
     return clone(remote.commit(design));
@@ -449,8 +449,8 @@ const edit = fn => { fn(project); for (const f of listeners.get("change") || [])
 
   // Start on a table-free project. A peer introduces a table and the actual
   // publisher uses the Undo journal for its title, cell and locked cell edits.
-  const validators = {AtriumWidgetCatalogue: "widget-catalogue", AtriumTableData: "table-data", AtriumNotebook: "notebook"};
-  globalThis.AtriumLazy = {async need(names) {
+  const validators = {WaffleWidgetCatalogue: "widget-catalogue", WaffleTableData: "table-data", WaffleNotebook: "notebook"};
+  globalThis.WaffleLazy = {async need(names) {
     for (const name of names) if (validators[name]) require(require("../support/app-source-paths.cjs").appFile(validators[name] + ".js"));
   }};
   require("../../app/project/source-file.js");
@@ -458,7 +458,7 @@ const edit = fn => { fn(project); for (const f of listeners.get("change") || [])
   project = clone(base);
   await Live.start("local", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456");
   wire.onState("open", {peers: 1});
-  const tables = globalThis.AtriumTableData, hostTable = Live.session().r;
+  const tables = globalThis.WaffleTableData, hostTable = Live.session().r;
   const peerTable = C.create({replica: HOST, snapshot: clone(hostTable.snapshot())});
   say("hello", {name: "Editor", has: true, vv: {}, personalUndo: 2, joinRound: 1}, HOST);
   const tableSheet = project.documents[0], ids = ["table-row", "table-column"], tableState = tables.create(1,1,()=>ids.shift());

@@ -20,9 +20,9 @@
 //   revert(project, part)               -> back to the placeholder (from part.resolvedFrom)
 //   unresolved(project)                 -> [{ref, family, part, doc}]  (BOM status, Design Insights)
 // Never writes a manufacturer part number: candidates are only components the library already has.
-globalThis.AtriumPlaceholders = (() => {
-  const GP = () => globalThis.AtriumGenericParts, SW = () => globalThis.AtriumSymbolWizard, L = () => globalThis.AtriumLibrary;
-  const A = () => globalThis.Atrium, W = () => globalThis.AtriumFootprintWizard;
+globalThis.WafflePlaceholders = (() => {
+  const GP = () => globalThis.WaffleGenericParts, SW = () => globalThis.WaffleSymbolWizard, L = () => globalThis.WaffleLibrary;
+  const A = () => globalThis.Waffle, W = () => globalThis.WaffleFootprintWizard;
   const fail = m => { throw Error(m); };
   const obj = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const clone = v => JSON.parse(JSON.stringify(v));

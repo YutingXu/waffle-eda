@@ -317,7 +317,7 @@ class BoardRunnerTests(unittest.TestCase):
         project = {"format": "atrium", "version": 1, "name": "First saved board",
                    "documents": [self.doc], "library": []}
         result = json.loads(runner.call(
-            "AtriumProjectHistoryReport", ("project-history-summary",),
+            "WaffleProjectHistoryReport", ("project-history-summary",),
             {"before": None, "after": "first", "nativeFolder": True},
             b"", json.dumps(project).encode("utf-8"), timeout=5, retry=True))
         self.assertGreater(result["total"], 0)

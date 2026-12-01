@@ -21,10 +21,10 @@ async function run(browser, touch) {
     const panes = page.locator("#editor-panes"), split = page.locator('.editor-tabbar [data-action="split-toggle"]');
     const strip = k => page.locator(`.pane-tabs[data-pane="${k}"]`);
     const stacked = () => panes.evaluate(n => n.classList.contains("split-down"));
-    const count = () => page.evaluate(() => AtriumNavHost.panes().length);
+    const count = () => page.evaluate(() => WaffleNavHost.panes().length);
     for (const closing of [1, 0]) {
       await press(split);
-      await page.waitForFunction(() => AtriumNavHost.panes().length === 2);
+      await page.waitForFunction(() => WaffleNavHost.panes().length === 2);
       for (const k of [0, 1]) {
         await strip(k).locator(".pane-arrange").waitFor();
         await strip(k).locator(".pane-close").waitFor();
@@ -38,7 +38,7 @@ async function run(browser, touch) {
       await press(strip(1).locator(".pane-arrange"));
       await page.waitForFunction(() => !document.getElementById("editor-panes").classList.contains("split-down"));
       await press(strip(closing).locator(".pane-close"));
-      await page.waitForFunction(() => AtriumNavHost.panes().length === 1);
+      await page.waitForFunction(() => WaffleNavHost.panes().length === 1);
       await split.waitFor({state: "visible"});
     }
     // The retired Properties scenario measured the split close target at this viewport.
@@ -56,7 +56,7 @@ async function run(browser, touch) {
       assert.deepEqual(closeMetrics,[24,24,4,14,14],"the pane close target is centered with a dense glyph");
       await close.focus();
       await page.keyboard.press("Enter");
-      await page.waitForFunction(() => AtriumNavHost.panes().length === 1);
+      await page.waitForFunction(() => WaffleNavHost.panes().length === 1);
       await split.waitFor();
     }
     assert.deepEqual(errors, []);

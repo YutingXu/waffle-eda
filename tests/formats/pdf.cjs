@@ -1,10 +1,10 @@
 "use strict";
-// AtriumPDF writer: deflate round trip, file structure (xref offsets, trailer),
+// WafflePDF writer: deflate round trip, file structure (xref offsets, trailer),
 // fonts and encoding, links, bookmarks, images and determinism.
 const assert = require("node:assert/strict");
 require("../../app/core/path-record.js");
 require("../../app/formats/pdf.js");
-const P = AtriumPDF;
+const P = WafflePDF;
 
 // ---- a minimal inflate (stored and fixed-Huffman blocks) to check deflate ----
 const LB = [3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258];

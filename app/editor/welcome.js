@@ -1,24 +1,24 @@
 "use strict";
-// AtriumWelcome: the start page's "Get set up" walkthrough (start-page.js mounts it in its right column).
+// WaffleWelcome: the start page's "Get set up" walkthrough (start-page.js mounts it in its right column).
 // It opens by itself the first time the start page shows (no saved state yet), and again from the
 // start page's "Customise Waffle" link or Help › Customise Waffle. Each step is a card with live
 // controls and a preview; every choice applies at once through the module that owns the setting
-// (AtriumKeymap, AtriumTheme, AtriumPrefs, AtriumCamera, the renderer and efficiency modules) and is
+// (WaffleKeymap, WaffleTheme, WafflePrefs, WaffleCamera, the renderer and efficiency modules) and is
 // undone by choosing the old value again. Nothing changes until the user picks something.
 //
-//   AtriumWelcome.firstLaunch()      -> true while no walkthrough state is saved
-//   AtriumWelcome.state()            -> {v, seen, closed, done:{id:true}, skipped:{id:true}, from, open}
-//   AtriumWelcome.steps()            -> ids of the steps this build offers (feature-detected)
-//   AtriumWelcome.progress()         -> {done, total}
-//   AtriumWelcome.value(id)          -> the step's current setting (no writes)
-//   AtriumWelcome.choose(id, value, part?)   apply a choice and mark the step done
-//   AtriumWelcome.skip(id)           AtriumWelcome.close()   AtriumWelcome.reset()
-//   AtriumWelcome.mount(container, startPage) / unmount()    the panel (DOM only)
+//   WaffleWelcome.firstLaunch()      -> true while no walkthrough state is saved
+//   WaffleWelcome.state()            -> {v, seen, closed, done:{id:true}, skipped:{id:true}, from, open}
+//   WaffleWelcome.steps()            -> ids of the steps this build offers (feature-detected)
+//   WaffleWelcome.progress()         -> {done, total}
+//   WaffleWelcome.value(id)          -> the step's current setting (no writes)
+//   WaffleWelcome.choose(id, value, part?)   apply a choice and mark the step done
+//   WaffleWelcome.skip(id)           WaffleWelcome.close()   WaffleWelcome.reset()
+//   WaffleWelcome.mount(container, startPage) / unmount()    the panel (DOM only)
 //
 // State: "atrium.welcome.v1" in localStorage (registered as per-viewer state in prefs-storage.js,
 // so Reset all settings clears it and an export leaves it out). The default fab preset for new
 // projects is the preference "start.fabPreset" (File › New and the start page's blank project apply it; start-page.js withFab).
-globalThis.AtriumWelcome = (() => {
+globalThis.WaffleWelcome = (() => {
   const G = globalThis, doc = G.document, STORE = "atrium.welcome.v1";
   const ls = () => { try { return G.localStorage || null; } catch { return null; } };
   const obj = o => (o && typeof o === "object" && !Array.isArray(o) ? {...o} : {});
@@ -47,30 +47,30 @@ globalThis.AtriumWelcome = (() => {
   const reset = () => { try { ls()?.removeItem(STORE); } catch {} };
 
   // ------------------------------------------------------------------ settings, read through their owners
-  const P = () => G.AtriumPrefs, T = () => G.AtriumTheme, K = () => G.AtriumKeymap, L = () => G.AtriumLazy;
+  const P = () => G.WafflePrefs, T = () => G.WaffleTheme, K = () => G.WaffleKeymap, L = () => G.WaffleLazy;
   function pget(key, fallback) {
     let v;
-    try { v = P() ? P().get(key) : G.AtriumPref?.get?.(key, fallback); } catch {}
+    try { v = P() ? P().get(key) : G.WafflePref?.get?.(key, fallback); } catch {}
     return v === undefined || v === null ? fallback : v;
   }
   function pset(key, value) {
     if (P()) return P().set(key, value);
-    return G.AtriumPref?.set?.(key, value);
+    return G.WafflePref?.set?.(key, value);
   }
   // Mouse settings belong to camera.js (it validates them); before it loads they go to the store it reads.
-  const mouseSet = (key, value) => (G.AtriumCamera?.setPref ? G.AtriumCamera.setPref(key, value) : pset(key, value));
+  const mouseSet = (key, value) => (G.WaffleCamera?.setPref ? G.WaffleCamera.setPref(key, value) : pset(key, value));
   const lazyHas = name => { try { return !!L()?.modules?.().includes(name); } catch { return false; } };
 
   // Renderer (canvas-gpu-pref.js) and Efficiency (the power module): shown only when they exist.
   function renderer() {
-    const X = G.AtriumCanvasGPUPref;
+    const X = G.WaffleCanvasGPUPref;
     if (!X || typeof X.key !== "string") return null;
     const modes = Array.isArray(X.modes) && X.modes.length ? X.modes.map(String) : ["auto", "gpu", "2d"];
     return {key: X.key, modes, get: () => { const v = pget(X.key, modes[0]); return modes.includes(v) ? v : modes[0]; },
       set: v => pset(X.key, v), describe: () => { try { return String(X.describe?.() || ""); } catch { return ""; } }};
   }
   function efficiency() {
-    const X = G.AtriumPower;
+    const X = G.WafflePower;
     if (!X) return null;
     let modes = typeof X.modes === "function" ? X.modes() : X.modes ?? X.MODES;
     // power.js documents mode() / setMode("auto" | "always" | "off") without exporting the list.
@@ -93,7 +93,7 @@ globalThis.AtriumWelcome = (() => {
   // Locales other than the pseudo-locale (i18n-core.js; the eager shim knows only English).
   function languages() {
     let list = [];
-    try { list = (G.AtriumI18nCore?.available?.() || G.AtriumI18n?.available?.() || []).filter(l => !l.pseudo); } catch {}
+    try { list = (G.WaffleI18nCore?.available?.() || G.WaffleI18n?.available?.() || []).filter(l => !l.pseudo); } catch {}
     return list;
   }
 
@@ -115,7 +115,7 @@ globalThis.AtriumWelcome = (() => {
     {id: "mouse", available: () => true},
     {id: "motion", available: () => !!T()?.set},
     {id: "performance", available: () => !!(renderer() || efficiency())},
-    {id: "fab", available: () => !!(G.AtriumFabPresets || lazyHas("AtriumFabPresets"))},
+    {id: "fab", available: () => !!(G.WaffleFabPresets || lazyHas("WaffleFabPresets"))},
     {id: "ai", available: () => true},
     {id: "language", available: () => languages().length > 1}
   ];
@@ -157,7 +157,7 @@ globalThis.AtriumWelcome = (() => {
         if (part === "accent") { t.set({accent: v || ""}); break; }
         if (v === "system") t.set({followSystem: true});
         else if (t.PRESETS?.[v]) t.setPreset(v);
-        else if (G.AtriumThemes?.select) G.AtriumThemes.select(v);
+        else if (G.WaffleThemes?.select) G.WaffleThemes.select(v);
         else if (!t.run?.("theme-" + v)) throw Error("Unknown theme " + v + ".");
         break;
       }
@@ -180,8 +180,8 @@ globalThis.AtriumWelcome = (() => {
 
   // ------------------------------------------------------------------ DOM
   let ui = null;
-  function el(tag, cls, text) { return AtriumNavCommon.classedElement(doc, tag, cls, text); }
-  const button = (text, fn, cls, variant = "secondary", size) => AtriumUI.nativeButton(text, fn, cls, null, {variant, size});
+  function el(tag, cls, text) { return WaffleNavCommon.classedElement(doc, tag, cls, text); }
+  const button = (text, fn, cls, variant = "secondary", size) => WaffleUI.nativeButton(text, fn, cls, null, {variant, size});
   const mac = () => { try { return !!K()?.mac || /Mac/i.test(G.navigator?.platform || ""); } catch { return false; } };
   let uid = 0;
   const nextId = p => "wl-" + p + "-" + (++uid);
@@ -288,7 +288,7 @@ globalThis.AtriumWelcome = (() => {
     let tok = null;
     try {
       if (id === "system") { const sys = G.matchMedia?.("(prefers-color-scheme: light)")?.matches ? "light" : "dark"; tok = t.PRESETS[sys].tokens; }
-      else tok = t.PRESETS?.[id]?.tokens || G.AtriumThemes?.resolved?.(id)?.tokens || t.PRESETS?.[t.LIBRARY?.[id]?.[0] === "light" ? "light" : "dark"]?.tokens;
+      else tok = t.PRESETS?.[id]?.tokens || G.WaffleThemes?.resolved?.(id)?.tokens || t.PRESETS?.[t.LIBRARY?.[id]?.[0] === "light" ? "light" : "dark"]?.tokens;
     } catch {}
     if (!tok) return;
     for (const k of ["app", "panel", "accent", "ink"]) s.querySelector(".wl-swatch-" + k)?.style.setProperty("--swatch", tok[k] === "var(--app)" ? tok.app : tok[k]);
@@ -317,7 +317,7 @@ globalThis.AtriumWelcome = (() => {
     acc.append(el("span", "wl-label", "Accent"), radios("theme", "accent", "Accent colour", accents, "wl-row"));
     b.append(acc, preview("Preview of the theme", mock()));
     // Swatches for the library themes (theme-library.js, loaded only for this step).
-    if (!G.AtriumThemes && lazyHas("AtriumThemes")) L().need("AtriumThemes").then(() => { for (const s of b.querySelectorAll(".wl-swatch")) paint(s); }, () => {});
+    if (!G.WaffleThemes && lazyHas("WaffleThemes")) L().need("WaffleThemes").then(() => { for (const s of b.querySelectorAll(".wl-swatch")) paint(s); }, () => {});
   }
   const fmt = n => String(Math.round(n * 10000) / 10000);
   const gridText = (mm, units) => units === "mil" ? fmt(mm / .0254) + " mil" : fmt(mm) + " mm";
@@ -400,7 +400,7 @@ globalThis.AtriumWelcome = (() => {
     ui.syncs.push(update);
     system?.addEventListener?.("change", update);
     ui.offs.push(() => system?.removeEventListener?.("change", update));
-    if (G.AtriumPower?.onChange) ui.offs.push(G.AtriumPower.onChange(update));
+    if (G.WafflePower?.onChange) ui.offs.push(G.WafflePower.onChange(update));
     b.append(preview("Opening the Properties panel", stage, caption, toggle), el("span", "wl-label", "What moves at this level"), list);
   }
   const EFF_TEXT = {auto: "Automatic", always: "Always", on: "Always", off: "Off", never: "Off"};
@@ -428,7 +428,7 @@ globalThis.AtriumWelcome = (() => {
   }
   const val = x => (x && typeof x === "object" && "v" in x ? x.v : x);
   function bodyFab(b) {
-    const F = () => G.AtriumFabPresets;
+    const F = () => G.WaffleFabPresets;
     const list = () => [["", "Generic: Waffle's default rules"], ...(F()?.list?.() || []).map(p => [p.id, p.name, p.vendor])];
     b.append(select("fab", "", "Fab preset for new projects", list));
     const card = el("div", "wl-fab");
@@ -446,17 +446,17 @@ globalThis.AtriumWelcome = (() => {
     ui.syncs.push(fill); fill();
     b.append(preview("Fab preset details", card), el("p", "wl-note", "New projects (File › New, and the blank project on the start page) start with these rules, stack-up and order files. Templates keep their own. Check the fab's current capabilities before ordering."));
     if (!F()?.list?.().length) {
-      const need = ["AtriumFabPresets", "AtriumFabPresetsJLCPCB"].filter(n => lazyHas(n));
+      const need = ["WaffleFabPresets", "WaffleFabPresetsJLCPCB"].filter(n => lazyHas(n));
       if (need.length) L().need(need).then(() => sync(), () => {});
     }
   }
   function mcpPath() {
     let p = "/absolute/path/to/Waffle/mcp/server.py";
     try { if (G.location?.protocol === "file:") p = decodeURIComponent(new URL("../mcp/server.py", G.location.href).pathname); } catch {}
-    return G.AtriumHost?.mcpServerPath || p;
+    return G.WaffleHost?.mcpServerPath || p;
   }
   function bodyAI(b) {
-    const server = mcpPath(), project = G.AtriumHost?.projectPath || "/absolute/path/to/Design.waffle";
+    const server = mcpPath(), project = G.WaffleHost?.projectPath || "/absolute/path/to/Design.waffle";
     const q = a => (/^[\w@%+=:,./-]+$/.test(a) ? a : "'" + String(a).replace(/'/g, "'\\''") + "'");
     const texts = {cli: "claude mcp add waffle-eda -- " + ["python3", server, "--project", project].map(q).join(" "),
       json: JSON.stringify({mcpServers: {"waffle-eda": {command: "python3", args: [server, "--project", project]}}}, null, 2)};
@@ -491,7 +491,7 @@ globalThis.AtriumWelcome = (() => {
     mouse: ["Mouse and navigation", "Wheel, buttons and trackpad", bodyMouse, () => (value("mouse") === "altium" ? "Wheel scrolls" : "Wheel zooms")],
     motion: ["Animations", "How much moves on screen", bodyMotion, () => ({system: "System", full: "Full", reduce: "Reduced", off: "Off"})[value("motion")] || ""],
     performance: ["Performance and battery", "Renderer and energy use", bodyPerformance, () => [renderer() && (REN_TEXT[value("performance")]?.[0] || value("performance")), efficiency() && effTitle(efficiency(), value("performance", "efficiency"))].filter(Boolean).join(" · ")],
-    fab: ["Fab house", "Rules and outputs for new boards", bodyFab, () => (value("fab") ? G.AtriumFabPresets?.get?.(value("fab"))?.name || value("fab") : "Generic")],
+    fab: ["Fab house", "Rules and outputs for new boards", bodyFab, () => (value("fab") ? G.WaffleFabPresets?.get?.(value("fab"))?.name || value("fab") : "Generic")],
     ai: ["AI assistants (optional)", "Connect an MCP client", bodyAI, () => ""],
     language: ["Language", "The language of the interface", bodyLanguage, () => value("language") === "system" ? "System" : value("language")]
   };
@@ -604,7 +604,7 @@ globalThis.AtriumWelcome = (() => {
     ui = {syncs: [], sp, open: "", ...build(container)};
     ui.offs = listen();
     // Insert a late performance card without replacing the user's controls, scroll or focus.
-    const late = ["AtriumCanvasGPUPref", "AtriumPower"].filter(n => !G[n] && lazyHas(n));
+    const late = ["WaffleCanvasGPUPref", "WafflePower"].filter(n => !G[n] && lazyHas(n));
     const mounted = ui;
     if (late.length) Promise.allSettled(late.map(n => L().need(n))).then(() => {
       if (ui !== mounted) return;
@@ -629,9 +629,9 @@ globalThis.AtriumWelcome = (() => {
   let setupDialog;
   function reopen() {
     if (setupDialog?.open) { focus(); return setupDialog; }
-    G.AtriumStartPage?.close();
-    const container = el("div"), host = G.AtriumNavHost;
-    const dialog = G.AtriumShell.dialog({title:"Customise Waffle", body:[container], actions:[],
+    G.WaffleStartPage?.close();
+    const container = el("div"), host = G.WaffleNavHost;
+    const dialog = G.WaffleShell.dialog({title:"Customise Waffle", body:[container], actions:[],
       onClose:() => unmount(container)});
     setupDialog = dialog;
     mount(container, {
@@ -642,7 +642,7 @@ globalThis.AtriumWelcome = (() => {
     focus();
     return dialog;
   }
-  try { G.AtriumNavCommon?.ready?.(h => h.registerAction?.("customise-waffle", reopen)); } catch {}
+  try { G.WaffleNavCommon?.ready?.(h => h.registerAction?.("customise-waffle", reopen)); } catch {}
   return Object.freeze({STORE, FROM, firstLaunch, state, steps, progress, value, choose, skip, close, reset, mount, unmount, focus, renderer, efficiency,
     isMounted: container => !!ui?.panel.isConnected && (!container || container.contains(ui.panel))});
 })();

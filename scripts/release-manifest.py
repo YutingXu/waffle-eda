@@ -35,7 +35,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 DER_PREFIX = bytes.fromhex("302a300506032b6570032100")  # SubjectPublicKeyInfo for a raw Ed25519 key
-# Match AtriumUpdate.parseManifest before writing a manifest that will be signed.
+# Match WaffleUpdate.parseManifest before writing a manifest that will be signed.
 ASSET_BASENAME = re.compile(r"[A-Za-z0-9_.+-]{1,120}")
 MAX_ASSET_BYTES = 2_000_000_000
 

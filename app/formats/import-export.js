@@ -1,12 +1,12 @@
 "use strict";
 // Prepare one actual project export. The reviewed files are also the files committed by Save.
 // First-save state and destination grants stay outside the design and its import provenance.
-globalThis.AtriumImportExport = (() => {
+globalThis.WaffleImportExport = (() => {
   const G = globalThis, running = new WeakMap();
-  const load = name => G[name] || G.AtriumLazy.need(name);
+  const load = name => G[name] || G.WaffleLazy.need(name);
   // Command-line renderers use the same source messages without loading the editor language UI.
-  const AtriumI18n = G.AtriumI18n || {define:table => (id,args) => table[id].replace(/\{(\w+)\}/g,(token,key)=>args?.[key] ?? token)};
-  const t = AtriumI18n.define({
+  const WaffleI18n = G.WaffleI18n || {define:table => (id,args) => table[id].replace(/\{(\w+)\}/g,(token,key)=>args?.[key] ?? token)};
+  const t = WaffleI18n.define({
     "import_export.noWriter": "There is no installed project writer for this source format.",
     "import_export.sourceMissing": "Re-select the imported source files before exporting this design.",
     "import_export.rememberChanged": "The export preference changed in another tab.",
@@ -171,17 +171,17 @@ globalThis.AtriumImportExport = (() => {
     if (key) return t(key);
     if (kind.startsWith("Original EAGLE ")) return t("import_export.originalEagle",{record:kind.slice(15)});
     if (kind.startsWith("Board rule ")) {
-      const id = kind.slice(11), title = G.AtriumRules?.types[id]?.title || id;
+      const id = kind.slice(11), title = G.WaffleRules?.types[id]?.title || id;
       const known = {clearance:"import_feature.clearance",width:"import_feature.trackWidth",viaStyle:"import_feature.viaSize"}[id];
-      return t("import_feature.boardRule",{rule:known ? t(known) : G.AtriumI18n?.text?.(title,"rules") || title});
+      return t("import_feature.boardRule",{rule:known ? t(known) : G.WaffleI18n?.text?.(title,"rules") || title});
     }
     for (const [prefix,key] of [["Original ","import_feature.originalRecord"],["Symbol ","import_feature.symbolRecord"],["Document ","import_feature.documentRecord"]])
       if (kind.startsWith(prefix)) return t(key,{record:kind.slice(prefix.length)});
-    return t("import_export.reportKind",{kind:G.AtriumI18n?.text?.(kind,"translator") || kind});
+    return t("import_export.reportKind",{kind:G.WaffleI18n?.text?.(kind,"translator") || kind});
   }
   const sessionOriginals = new WeakMap();
   function descriptor(id) {
-    const row = G.AtriumTranslatorRegistry?.get(id);
+    const row = G.WaffleTranslatorRegistry?.get(id);
     if (id === "altium-source-copy") return row?.export ? row : null;
     return row?.group === "design" && row.import && row.export ? row : null;
   }
@@ -192,21 +192,21 @@ globalThis.AtriumImportExport = (() => {
     return descriptor(id)?.label || id;
   }
   function snapshot(project) {
-    const documents = project.documents.filter(d => !G.Atrium.pristineImportPlaceholder(d));
+    const documents = project.documents.filter(d => !G.Waffle.pristineImportPlaceholder(d));
     return documents.length === project.documents.length ? project : {...project,documents};
   }
   function singleKicadBoard(session, project) {
     if (session?.translator !== "kicad" || !project) return null;
     const sources = session.sourceFiles?.length ? session.sourceFiles : (session.sourceFile ? [session.sourceFile] : []);
     if (!sources.length || sources.some(f => /\.(?:kicad_pro|kicad_sch|zip)$/i.test(f?.name || ""))) return null;
-    const docs = project.documents.filter(d => (d.kind === "schematic" || d.kind === "pcb") && !G.Atrium.pristineImportPlaceholder(d));
+    const docs = project.documents.filter(d => (d.kind === "schematic" || d.kind === "pcb") && !G.Waffle.pristineImportPlaceholder(d));
     return docs.length === 1 && docs[0].kind === "pcb" ? docs[0] : null;
   }
   function binaryAltiumDocument(session, project, provenance) {
     if (session?.translator !== "altium" || !project) return null;
     const sources = session.sourceFiles?.length ? session.sourceFiles : (session.sourceFile ? [session.sourceFile] : []);
     if (sources.some(f => /\.prjpcb$/i.test(f?.name || ""))) return null;
-    const docs = project.documents.filter(d => (d.kind === "schematic" || d.kind === "pcb") && !G.Atrium.pristineImportPlaceholder(d));
+    const docs = project.documents.filter(d => (d.kind === "schematic" || d.kind === "pcb") && !G.Waffle.pristineImportPlaceholder(d));
     if (docs.length !== 1) return null;
     const doc = docs[0];
     if (doc.sourceEncoding === "ascii") return null;
@@ -237,8 +237,8 @@ globalThis.AtriumImportExport = (() => {
     const provGroups = Array.isArray(groups) ? groups : (groups ? [groups] : []);
     const shaMatches = fileBytes => {
       if (!fileBytes) return false;
-      if (!doc.sourceSha256 || !G.AtriumSourceFile?.sha256) return true;
-      return G.AtriumSourceFile.sha256(fileBytes) === doc.sourceSha256;
+      if (!doc.sourceSha256 || !G.WaffleSourceFile?.sha256) return true;
+      return G.WaffleSourceFile.sha256(fileBytes) === doc.sourceSha256;
     };
     for (const file of provGroups.flatMap(g => g?.files || [])) {
       if (!file?.documents?.includes(doc.id) || !String(file.name || "").toLowerCase().endsWith(ext)) continue;
@@ -260,11 +260,11 @@ globalThis.AtriumImportExport = (() => {
       }
     }
     signal?.throwIfAborted();
-    const picked = await G.AtriumIO?.pickFile?.([doc.kind === "pcb" ? ".PcbDoc" : ".SchDoc"]);
+    const picked = await G.WaffleIO?.pickFile?.([doc.kind === "pcb" ? ".PcbDoc" : ".SchDoc"]);
     if (!picked) return null;
     const raw = await readOriginalBytes(picked);
     if (!raw) throw Error("Could not read the selected binary original file.");
-    if (doc.sourceSha256 && G.AtriumSourceFile?.sha256 && G.AtriumSourceFile.sha256(raw) !== doc.sourceSha256)
+    if (doc.sourceSha256 && G.WaffleSourceFile?.sha256 && G.WaffleSourceFile.sha256(raw) !== doc.sourceSha256)
       throw Error("The selected file differs from the imported original (SHA-256 mismatch). Select the original revision.");
     const entry = {name: picked.name || doc.sourceName, bytes: raw};
     cache.set(doc.id, entry);
@@ -273,7 +273,7 @@ globalThis.AtriumImportExport = (() => {
   function reasonText(raw) {
     if (raw === "Disabled rules are omitted from the KiCad design.") return t("import_export.disabledRule");
     if (raw === "The exported project does not include this Waffle definition.") return t("import_export.missingDefinition");
-    return G.AtriumI18n?.text?.(raw,"translator") || raw;
+    return G.WaffleI18n?.text?.(raw,"translator") || raw;
   }
   function summary(report) {
     const result = {kept:[],converted:[],lost:[]};
@@ -293,7 +293,7 @@ globalThis.AtriumImportExport = (() => {
         const details = [...reasons].sort((a,b) => b[1] - a[1]).map(([reason,count]) => {
           const detail = reasonText(reason);
           if (count === row[status]) return detail;
-          return "×" + (G.AtriumI18n?.number?.(count) ?? String(count)) + " " + detail;
+          return "×" + (G.WaffleI18n?.number?.(count) ?? String(count)) + " " + detail;
         });
         result[category].push({label,count:row[status],...(details.length ? {detail:details.slice(0,2).join(" · ")} : {}),
           ...(details.length > 2 ? {additionalDetails:details.slice(2)} : {})});
@@ -309,7 +309,7 @@ globalThis.AtriumImportExport = (() => {
   async function prepare({format,project,provenance,edition,scope,documentId,primaryOnly,original,isolate,signal,translate}) {
     if (!descriptor(format)) throw Error(t("import_export.noWriter"));
     signal?.throwIfAborted();
-    const writer = translate || (await load("AtriumTranslatorClient")).export;
+    const writer = translate || (await load("WaffleTranslatorClient")).export;
     const options = {scope:scope || (documentId && !primaryOnly ? "document" : "project"),
       ...(documentId ? {documentId} : {}),...(primaryOnly ? {primaryOnly:true} : {}),
       ...(original ? {original} : {}),...(isolate ? {isolate:true} : {}),
@@ -328,7 +328,7 @@ globalThis.AtriumImportExport = (() => {
   function sourceEdition(session) {
     if (session.edition || session.translator!=="easyeda") return session.edition;
     const file = session.sourceFile, p = session.entry.provenance;
-    const name = G.AtriumTranslatorClient?.pathOf?.(file) || file.path || file.name;
+    const name = G.WaffleTranslatorClient?.pathOf?.(file) || file.path || file.name;
     const inputs = p?.files || [];
     let matches = inputs.filter(f=>(f.path || f.name)===(file.path || name));
     if (!matches.length) matches = inputs.filter(f=>f.name===file.name);
@@ -339,10 +339,10 @@ globalThis.AtriumImportExport = (() => {
     if (modes.size===1) return [...modes][0].slice(8);
   }
   async function targetService() {
-    const host = G.AtriumHost;
+    const host = G.WaffleHost;
     if (host?.writeImportExport) return host;
     if (host?.platform) return null;
-    return await load("AtriumBrowserImportExport");
+    return await load("WaffleBrowserImportExport");
   }
   function targetRequest(session) {
     return {file:session.sourceFile,sources:session.sourceFiles || [session.sourceFile],sourceKey:session.sourceKey};
@@ -375,8 +375,8 @@ globalThis.AtriumImportExport = (() => {
     if (!current()) return stale();
     if (choice !== "export" && !remembered) return {status:"unconfigured"};
     let activeProject = getProject?.() || project;
-    const pourPcb = activeProject?.documents?.find(d => d.kind === "pcb" && !G.Atrium.pristineImportPlaceholder(d));
-    const pendingPour = pourPcb && G.AtriumPolygonPour?.live?.pendingSave?.(pourPcb);
+    const pourPcb = activeProject?.documents?.find(d => d.kind === "pcb" && !G.Waffle.pristineImportPlaceholder(d));
+    const pendingPour = pourPcb && G.WafflePolygonPour?.live?.pendingSave?.(pourPcb);
     if (pendingPour) {
       onStatus?.(t("import_export.updatingPours"));
       await pendingPour;
@@ -384,7 +384,7 @@ globalThis.AtriumImportExport = (() => {
       activeProject = getProject?.() || project;
     }
     const revision = session.revision?.(), reviewed = () => current() && revision === session.revision?.();
-    let groups = G.AtriumImportReports?.provenance?.() ?? session.entry.provenance;
+    let groups = G.WaffleImportReports?.provenance?.() ?? session.entry.provenance;
     const binaryDoc = binaryAltiumDocument(session, activeProject, groups);
     const singleBoard = !binaryDoc ? singleKicadBoard(session, activeProject) : null;
     let plan;
@@ -395,8 +395,8 @@ globalThis.AtriumImportExport = (() => {
       plan = await prepare({project:activeProject,format:"altium-source-copy",scope:"document",documentId:binaryDoc.id,original,provenance:groups,signal});
       if (plan.details?.binding) {
         if (!reviewed()) return stale();
-        await G.AtriumImportReports?.bindSource?.(activeProject, binaryDoc, plan.details.binding);
-        groups = G.AtriumImportReports?.provenance?.() ?? session.entry.provenance;
+        await G.WaffleImportReports?.bindSource?.(activeProject, binaryDoc, plan.details.binding);
+        groups = G.WaffleImportReports?.provenance?.() ?? session.entry.provenance;
         activeProject = getProject?.() || activeProject;
         plan = await prepare({project:activeProject,format:"altium-source-copy",scope:"document",documentId:binaryDoc.id,original,provenance:groups,signal});
       }
@@ -408,7 +408,7 @@ globalThis.AtriumImportExport = (() => {
     if (!reviewed()) return stale();
     let remember = false;
     if (!remembered) {
-      const view = await load("AtriumImportSaveView");
+      const view = await load("WaffleImportSaveView");
       const answer = await view.report({name:activeProject.name || session.name,formatLabel:plan.formatLabel,...plan.summary,
         allowRemember:typeof service.rememberImportExport === "function" && service.canRemember?.(request) !== false,
         rememberScope:service.rememberScope?.(request),signal,anchor});
@@ -451,4 +451,4 @@ globalThis.AtriumImportExport = (() => {
   }
   return Object.freeze({message:t,prepare,summary,snapshot,descriptor,formatName,recall,forget,exportImported});
 })();
-globalThis.AtriumLazy?.register?.("AtriumBrowserImportExport",{scripts:["formats/import-export-browser.js"],deps:["AtriumZip"]});
+globalThis.WaffleLazy?.register?.("WaffleBrowserImportExport",{scripts:["formats/import-export-browser.js"],deps:["WaffleZip"]});

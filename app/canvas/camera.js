@@ -1,5 +1,5 @@
 "use strict";
-// AtriumCamera: mouse preferences and RTS-style camera controls for the 2D editors (lazy; loaded when
+// WaffleCamera: mouse preferences and RTS-style camera controls for the 2D editors (lazy; loaded when
 // the editor is first idle, or by any of its actions).
 //
 //   Wheel presets (Preferences › Mouse and Camera, "mouse.wheel"):
@@ -17,7 +17,7 @@
 //   that respects reduced motion and the "camera.animate" preference.
 //
 // Pure helpers (wheelAction, History, ease, significant) run headless; tests/camera.cjs covers them.
-globalThis.AtriumCamera = (() => {
+globalThis.WaffleCamera = (() => {
   const DEFAULTS = Object.freeze({
     "mouse.wheel": "zoom", "mouse.zoomSpeed": 1, "mouse.invertZoom": false, "mouse.zoomAt": "pointer",
     "camera.animate": true, "camera.momentum": true, "camera.rotate": false, "camera.panSpeed": 1, "camera.edgeScroll": "auto", "camera.minimap": false
@@ -32,18 +32,18 @@ globalThis.AtriumCamera = (() => {
     return CHOICES[key]?.includes(v) ? v : d;
   }
   function reload() {
-    const P = globalThis.AtriumPref;
+    const P = globalThis.WafflePref;
     for (const k of Object.keys(DEFAULTS)) { let v; try { v = P?.get?.(k, DEFAULTS[k]); } catch {} cfg[k] = clean(k, v ?? DEFAULTS[k]); }
   }
   let subscribed = false;
   function subscribe() {
-    const P = globalThis.AtriumPrefs;
+    const P = globalThis.WafflePrefs;
     if (subscribed || !P?.on) return;
     subscribed = true; P.on("mouse.", reload); P.on("camera.", () => { reload(); edgeSync(); });
   }
   function setPref(key, value) {
     value = clean(key, value);
-    try { globalThis.AtriumPref?.set?.(key, value); } catch {}
+    try { globalThis.WafflePref?.set?.(key, value); } catch {}
     cfg[key] = value; subscribe(); edgeSync();
     return value;
   }
@@ -144,7 +144,7 @@ globalThis.AtriumCamera = (() => {
         if (paint) redraw(!!motion.track, t === 1);
       }
     }
-    motion.track = globalThis.AtriumMotion.animate({ms:120,ease:"decelerate",camera:true,fromInput:true,step});
+    motion.track = globalThis.WaffleMotion.animate({ms:120,ease:"decelerate",camera:true,fromInput:true,step});
   }
   function wheel(e, view, at, canvas, redraw, action = wheelAction) {
     const deliveredAt = globalThis.__waffleFrameTrace && redraw && e.isTrusted && e.ctrlKey ? performance.now() : undefined;
@@ -168,7 +168,7 @@ globalThis.AtriumCamera = (() => {
         e.timeStamp < Math.max(wheelInterrupted, viewWheelInterrupted.get(view) ?? -Infinity)) return;
     const page = e.deltaMode === 2 || action !== wheelAction ? canvas?.clientHeight || 800 : undefined;
     const a = action(e, cfg, page, detent, pinch);
-    const glide = detent && a.zoom && redraw && view.zoomScale && globalThis.AtriumMotion?.animate && animate();
+    const glide = detent && a.zoom && redraw && view.zoomScale && globalThis.WaffleMotion?.animate && animate();
     if (!glide) {
       // Apply the accepted zoom before panning in screen pixels. One draw shows both changes.
       if (a.pan && !pinch && wheelMotion?.view === view && wheelMotion.canvas === canvas) wheelMotion.step(1, 1, false);
@@ -191,12 +191,12 @@ globalThis.AtriumCamera = (() => {
   const ease = t => 1 - Math.pow(1 - clamp(t, 0, 1), 3);              // ease-out cubic
   function animate() {
     if (!cfg["camera.animate"] || typeof requestAnimationFrame !== "function") return false;
-    if (globalThis.AtriumMotionUI) return globalThis.AtriumMotionUI.moves();
+    if (globalThis.WaffleMotionUI) return globalThis.WaffleMotionUI.moves();
     const m = globalThis.document?.documentElement?.getAttribute?.("data-motion");
     if (m === "reduce" || m === "off") return false;
     try {
       return !globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches &&
-        (globalThis.AtriumMotion?.moves() ?? true);
+        (globalThis.WaffleMotion?.moves() ?? true);
     } catch { return true; }
   }
   // Interpolate a camera: centre linearly, scale geometrically.
@@ -208,7 +208,7 @@ globalThis.AtriumCamera = (() => {
     mixed.cx = a.cx + (b.cx - a.cx) * t; mixed.cy = a.cy + (b.cy - a.cy) * t; mixed.scale = a.scale * Math.pow(b.scale / a.scale, t);
     return mixed;
   }
-  const host = () => globalThis.AtriumNavHost;
+  const host = () => globalThis.WaffleNavHost;
   const nudgeFrame = v => { host()?.redraw?.(); v?.moving?.(); };
   let fly = null;
   function stopFly(view) {
@@ -232,18 +232,18 @@ globalThis.AtriumCamera = (() => {
   function flightMs(a, b, canvas = host()?.canvas?.()) {
     const w = Math.max(canvas?.clientWidth || 800, canvas?.clientHeight || 600);
     const far = Math.abs(Math.log(b.scale / a.scale)) > Math.log(4) || Math.hypot(b.cx - a.cx, b.cy - a.cy) * Math.min(a.scale, b.scale) > w;
-    return globalThis.AtriumMotion?.duration(far ? "slow" : "base") ?? (far ? 320 : 200);
+    return globalThis.WaffleMotion?.duration(far ? "slow" : "base") ?? (far ? 320 : 200);
   }
   // Move the active view to `to` (a camera: cx, cy, scale), animated unless motion is reduced.
   function flyTo(to, {ms, view = host()?.view?.(), canvas, redraw = () => host()?.redraw?.()} = {}) {
     if (!view || !to) return;
     stopWheel();
-    globalThis.AtriumCanvasInput?.stopMotion(view);
-    globalThis.AtriumSplitFollow?.cancelGlide?.(view);
+    globalThis.WaffleCanvasInput?.stopMotion(view);
+    globalThis.WaffleSplitFollow?.cancelGlide?.(view);
     const from = view.camera(), target = {...from, ...to, scale: to.scale || from.scale};
     if (same(from, target) && !from.flipped === !target.flipped) { stopFly(); stopGlide(); return; }   // already there
     ms ??= flightMs(from, target, canvas);
-    const motion = globalThis.AtriumMotion;
+    const motion = globalThis.WaffleMotion;
     stopFly(); stopGlide();
     if (!motion?.animate || !animate() || ms <= 0) { view.restoreCamera(target); redraw(); return; }
     const flight = fly = {view, last: from, target};
@@ -267,8 +267,8 @@ globalThis.AtriumCamera = (() => {
   function stopGlide() { if (glide) { glide.track?.cancel(); glide = null; } }
   function takeCamera(view, keepWheel) {
     if (!keepWheel) stopWheel(view);
-    globalThis.AtriumCanvasInput?.stopMotion(view);
-    globalThis.AtriumSplitFollow?.cancelGlide?.(view);
+    globalThis.WaffleCanvasInput?.stopMotion(view);
+    globalThis.WaffleSplitFollow?.cancelGlide?.(view);
     stopFly(view);
     if (glide?.view === view) stopGlide();
     edgeStop();
@@ -279,7 +279,7 @@ globalThis.AtriumCamera = (() => {
     if (glide?.view === view) { dx += glide.x; dy += glide.y; }
     takeCamera(view);
     stopGlide();
-    const motion = globalThis.AtriumMotion;
+    const motion = globalThis.WaffleMotion;
     if (!animate() || !motion?.choreograph) { view.pan(dx,dy); nudgeFrame(view); return; }
     const pending = glide = {view,x:dx,y:dy};
     pending.track = motion.choreograph(view,"camera",{camera:true,ease:"decelerate",
@@ -346,7 +346,7 @@ globalThis.AtriumCamera = (() => {
   // History and saved views keep the view rotation; the board flip stays a separate view mode.
   const strip = c => ({cx: c.cx, cy: c.cy, scale: c.scale, rotation: c.rotation || 0});
   const location = (H, cam) => ({...strip(cam), docId:H.currentId(), selection:H.selection(),
-    occurrence:globalThis.AtriumConnectionPreview?.location?.()});
+    occurrence:globalThis.WaffleConnectionPreview?.location?.()});
   // Stay in the current document's ordinary view history until an explicit
   // cross-document jump. Back/Forward can then retrace sheets and cameras together.
   function jump(docId, move) {
@@ -375,7 +375,7 @@ globalThis.AtriumCamera = (() => {
       navigating = true;
       try {
         if (cam.docId !== H.currentId() && H.docById(cam.docId)) H.selectDocument(cam.docId);
-        globalThis.AtriumConnectionPreview?.restoreLocation?.(cam.occurrence);
+        globalThis.WaffleConnectionPreview?.restoreLocation?.(cam.occurrence);
         if (cam.selection) H.select(cam.selection);
       } finally { navigating = false; }
     }
@@ -403,14 +403,14 @@ globalThis.AtriumCamera = (() => {
     if (!finite(cam)) { H.info?.("No saved view " + n + " on this document. " + keyText("camera-store-" + n, "J, M, " + n) + " saves the current view."); return; }
     settle(); flyTo(cam); H.info?.("Saved view " + n + ".");
   }
-  function keyText(id, fallback) { try { return globalThis.AtriumKeymap?.hintFor?.(id, host()?.doc?.()?.kind) || fallback; } catch { return fallback; } }
+  function keyText(id, fallback) { try { return globalThis.WaffleKeymap?.hintFor?.(id, host()?.doc?.()?.kind) || fallback; } catch { return fallback; } }
 
   // ---------------------------------------------------------------- last alert
   // The newest DRC/ERC message with a place, or the last edit, whichever came later.
   let lastEdit = null;
   function noteEdit() {
     const H = host(); if (!H?.doc) return;
-    const d = H.doc(), sel = new Set(H.selection?.() || []), C = globalThis.AtriumNavCommon;
+    const d = H.doc(), sel = new Set(H.selection?.() || []), C = globalThis.WaffleNavCommon;
     let box = null;
     if (sel.size && C?.itemBox) for (const i of d.items) if (sel.has(i.id)) { const b = C.itemBox(d, H.defs(), i); if (b) box = box ? C.union(box, b) : b; }
     const p = H.pointer?.();
@@ -418,7 +418,7 @@ globalThis.AtriumCamera = (() => {
     if (box) lastEdit = {doc: d.id, box, time: Date.now()};
   }
   function alertTarget() {
-    const H = host(), list = globalThis.AtriumMessages?.messages?.() || [];
+    const H = host(), list = globalThis.WaffleMessages?.messages?.() || [];
     let best = null;
     for (const m of list) {
       if (m.class === "Info" || !(m.point || m.objectId)) continue;
@@ -430,7 +430,7 @@ globalThis.AtriumCamera = (() => {
     const m = best.message, project = H?.project?.();
     const owner = m.documentId || project?.documents?.find(d => d.items?.some?.(i => i.id === m.objectId))?.id || H?.currentId?.();
     const d = project?.documents?.find(x => x.id === owner), item = m.objectId && d?.items?.find(i => i.id === m.objectId);
-    const box = item && globalThis.AtriumNavCommon?.itemBox?.(d, H.defs(), item) || (m.point ? [m.point[0], m.point[1], m.point[0], m.point[1]] : null);
+    const box = item && globalThis.WaffleNavCommon?.itemBox?.(d, H.defs(), item) || (m.point ? [m.point[0], m.point[1], m.point[0], m.point[1]] : null);
     return box ? {kind: "message", doc: owner, box, message: m} : null;
   }
   function jumpAlert() {
@@ -442,7 +442,7 @@ globalThis.AtriumCamera = (() => {
     const v = H.view(), c = H.canvas(), cam = v.camera();
     const box = t.box, small = box[2] - box[0] < 1e-6 && box[3] - box[1] < 1e-6;
     const to = small ? {cx: box[0], cy: box[1], scale: Math.max(cam.scale, (cam.referenceScale || cam.scale) * 4)}
-      : globalThis.AtriumNavCommon.cameraFor(box, c.clientWidth || 800, c.clientHeight || 600, cam, {margin: .5, maxFactor: 16});
+      : globalThis.WaffleNavCommon.cameraFor(box, c.clientWidth || 800, c.clientHeight || 600, cam, {margin: .5, maxFactor: 16});
     flyTo(to);
     H.info?.(t.kind === "edit" ? "Last edit." : "Last alert: " + t.message.class + " · " + t.message.text);
   }
@@ -452,8 +452,8 @@ globalThis.AtriumCamera = (() => {
   // scrolls the view that way after 150 ms; speed grows towards the edge. No button may be held.
   const EDGE = 12;
   let edge = null, edgeOn = false;
-  const edgeWanted = () => cfg["camera.edgeScroll"] === "on" || cfg["camera.edgeScroll"] === "auto" && globalThis.AtriumKeymap?.preset?.() === "rts";
-  const edgeAllowed = () => edgeWanted() && !globalThis.AtriumPower?.idle?.();
+  const edgeWanted = () => cfg["camera.edgeScroll"] === "on" || cfg["camera.edgeScroll"] === "auto" && globalThis.WaffleKeymap?.preset?.() === "rts";
+  const edgeAllowed = () => edgeWanted() && !globalThis.WafflePower?.idle?.();
   function edgeMove(e) {
     const H = host(), c = H?.canvas?.(), view = H?.view?.();
     if (!edgeAllowed() || !c || !view || e.target !== c || e.buttons || e.pointerType === "touch") { edgeStop(); return; }
@@ -482,7 +482,7 @@ globalThis.AtriumCamera = (() => {
     cancelAnimationFrame(stopped.raf);
     if (stopped.moved) {
       stopped.view.settle?.();
-      if (globalThis.AtriumPower?.visible?.() !== false) host()?.redraw?.();
+      if (globalThis.WafflePower?.visible?.() !== false) host()?.redraw?.();
     }
   }
   function edgeSync() {
@@ -544,14 +544,14 @@ globalThis.AtriumCamera = (() => {
     range(cg, "camera.panSpeed", "Keyboard and edge pan speed");
     select(cg, "camera.edgeScroll", "Edge scrolling", [["auto", "With the RTS camera key preset"], ["on", "On"], ["off", "Off"]],
       "Pan when the pointer rests at a canvas edge.");
-    const K = globalThis.AtriumKeymap, rts = wrap(cg, "RTS camera keys WASD preset", "W A S D pan; Altium's W and A, S, D sequences move aside (E, G and E, S keep align and select)");
+    const K = globalThis.WaffleKeymap, rts = wrap(cg, "RTS camera keys WASD preset", "W A S D pan; Altium's W and A, S, D sequences move aside (E, G and E, S keep align and select)");
     rts.classList.add("prf-link");
     const rb = el("button", "ui-button prf-button"); rb.type = "button";
     const label = () => { rb.textContent = K?.preset?.() === "rts" ? "Use the Altium-style keys" : "Use the RTS camera keys (WASD)"; };
     rb.onclick = () => { try { K.setPreset(K.preset() === "rts" ? "altium" : "rts"); } catch {} label(); edgeSync(); };
     label();
     const rtsHelp = el("small", "prf-help");
-    rtsHelp.append(...AtriumNavCommon.shortcutParts(
+    rtsHelp.append(...WaffleNavCommon.shortcutParts(
       "{pan} pans. {align} aligns. {select} selects.",
       {pan:["W","A","S","D"], align:"E G", select:"E S"}));
     rts.append(rb, rtsHelp);
@@ -559,9 +559,9 @@ globalThis.AtriumCamera = (() => {
     const list = el("dl", "cam-keys"); list.dataset.search = "keys shortcuts saved views selection memory history";
     for (const [id, text] of CAMERA_KEYS) {
       const term = el("dt"), detail = el("dd"), binding = K?.hintKey(id, host()?.doc()?.kind);
-      if (binding && globalThis.AtriumShortcut) term.append(AtriumShortcut.render(binding));
+      if (binding && globalThis.WaffleShortcut) term.append(WaffleShortcut.render(binding));
       else term.textContent = "—";
-      detail.append(...AtriumNavCommon.shortcutParts(text,
+      detail.append(...WaffleNavCommon.shortcutParts(text,
         {fast:"Shift",recallFirst:"J 1",recallLast:"J 9",storeFirst:"J M 1",storeLast:"J M 9"}));
       list.append(term, detail);
     }
@@ -578,17 +578,17 @@ globalThis.AtriumCamera = (() => {
       H.registerAction(id,()=>{
         const view=H.view(), owner=H.doc();
         const keyboard=globalThis.document?.documentElement?.dataset?.motionInput==="keyboard";
-        if(globalThis.AtriumCanvasInput)run(keyboard);
-        else globalThis.AtriumLazy?.need("AtriumCanvasInput").then(()=>{
+        if(globalThis.WaffleCanvasInput)run(keyboard);
+        else globalThis.WaffleLazy?.need("WaffleCanvasInput").then(()=>{
           if(H.view()===view&&H.doc()===owner)run(keyboard);
         },e=>H.info(e.message));
       });
-      return globalThis.AtriumKeymap?.registerCommand?.({id:"camera:"+id,title,category:"View",action:id});
+      return globalThis.WaffleKeymap?.registerCommand?.({id:"camera:"+id,title,category:"View",action:id});
     };
     command("camera-zoom-selection","Zoom to selected object",keyboard=>{
       const id=H.selection()[0],item=H.doc().items.find(i=>i.id===id);
-      const box=item?globalThis.AtriumNavCommon?.itemBox(H.doc(),H.defs(),item):globalThis.AtriumCanvasInput?.documentHit(H.doc())?.box;
-      if(box) globalThis.AtriumCanvasInput?.zoomBox({view:H.view(),canvas:H.canvas()},box,()=>H.redraw(),{fly:!keyboard});
+      const box=item?globalThis.WaffleNavCommon?.itemBox(H.doc(),H.defs(),item):globalThis.WaffleCanvasInput?.documentHit(H.doc())?.box;
+      if(box) globalThis.WaffleCanvasInput?.zoomBox({view:H.view(),canvas:H.canvas()},box,()=>H.redraw(),{fly:!keyboard});
     });
     for(const [id,title,step] of [["left","Rotate view counterclockwise",-1],["right","Rotate view clockwise",1],["reset","Reset view rotation",0]]){
       command("camera-turn-"+id,title,()=>{const v=H.view();takeCamera(v);v.rotate(step?step*Math.PI/12:-(v.camera().rotation||0));H.redraw();});
@@ -602,24 +602,24 @@ globalThis.AtriumCamera = (() => {
     H.on("change", noteEdit);
     H.on("document", () => { stopFly(); stopGlide(); edgeStop(); seen = null; if (!navigating) itinerary = null; });
     H.on("replace", () => { edgeStop(); itinerary = null; });
-    globalThis.AtriumKeymap?.onChange?.(edgeSync);
-    globalThis.AtriumPower?.onChange?.(edgeSync);
+    globalThis.WaffleKeymap?.onChange?.(edgeSync);
+    globalThis.WafflePower?.onChange?.(edgeSync);
     edgeSync(); observe();
     // A minimap left open in an earlier session comes back.
-    if (cfg["camera.minimap"] && globalThis.AtriumLazy && !globalThis.AtriumMinimap) globalThis.AtriumLazy.need("AtriumMinimap").then(M => M.show?.(true), () => {});
+    if (cfg["camera.minimap"] && globalThis.WaffleLazy && !globalThis.WaffleMinimap) globalThis.WaffleLazy.need("WaffleMinimap").then(M => M.show?.(true), () => {});
   }
   const moved = new Set();
   function onMoved() { for (const f of moved) try { f(); } catch {} }
   for (const type of ["pointerdown", "keydown", "beforeinput"]) globalThis.addEventListener?.(type, () => stopWheel(), true);
-  if (globalThis.AtriumNavCommon?.ready && globalThis.document) globalThis.AtriumNavCommon.ready(attach);
+  if (globalThis.WaffleNavCommon?.ready && globalThis.document) globalThis.WaffleNavCommon.ready(attach);
   // Preferences › Mouse and Camera (prefs.js loads lazily too; whichever arrives second registers the page).
   function registerPrefs() {
-    const P = globalThis.AtriumPrefs; if (!P?.registerPage) return false;
+    const P = globalThis.WafflePrefs; if (!P?.registerPage) return false;
     P.registerPage({id: "mouse", title: "Mouse and Camera", order: 3.5, resetKeys: Object.keys(DEFAULTS), render: prefsPage,
       keywords: "mouse wheel scroll zoom pan right button drag side wheel tilt thumb back forward buttons camera fly animation rts wasd edge scroll minimap trackpad"});
     return true;
   }
-  if (!registerPrefs() && globalThis.document) globalThis.AtriumLazy?.need?.("AtriumPrefs").then(registerPrefs, () => {});
+  if (!registerPrefs() && globalThis.document) globalThis.WaffleLazy?.need?.("WafflePrefs").then(registerPrefs, () => {});
 
   return {DEFAULTS, wheelAction, wheel, wheelPacket, wheelPinch, stopWheel, ease, mix, significant, History, jump, step, storeView, recallView, flyTo, flightMs, land, glideTo, panBy, stopFly, takeCamera, animate, settle, prefsPage, setPref, cfg,
     clickMs: () => 250, historyFor, alertTarget, onMoved: f => { moved.add(f); return () => moved.delete(f); }, edgeWanted};

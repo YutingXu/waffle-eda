@@ -7,13 +7,13 @@
 // Allegro, KiCad 8+). Revision C (2020) adds DFx and BOM detail that importers
 // adopt more slowly; this writer emits B.
 //
-// The board geometry comes from AtriumFabOutputs.analyse, the same model the
+// The board geometry comes from WaffleFabOutputs.analyse, the same model the
 // Gerber and drill writers plot, so the XML and the Gerbers agree feature for
 // feature: every copper, mask and paste flash becomes a Pad, every track and
 // stroke a Line or Polyline, every pour and filled region a Contour (with
 // Cutouts for holes), and every drill hit a Hole on its span's drill layer.
 // The physical stack-up (materials, Dk/Df, thicknesses) comes from
-// AtriumStackup, drill layers from the via spans the fab model resolves.
+// WaffleStackup, drill layers from the via spans the fab model resolves.
 //
 // Element order and attribute names follow the IPC-2581B schema as far as it
 // could be reconstructed without the (paid) XSD, cross-checked against the
@@ -25,14 +25,14 @@
 // Coordinates: millimetres (or inches), Y up, from the same origin as the
 // fabrication outputs ("auto": the board origin, else the lower-left corner of
 // the outline). Angles are counter-clockwise degrees.
-globalThis.AtriumIPC2581 = (() => {
+globalThis.WaffleIPC2581 = (() => {
   const REVISION = "B", NS = "http://webstds.ipc.org/2581";
   const CHECK_NOTES = Object.freeze([
     "The IPC-2581B XSD is not freely available, so the file was not validated against it.",
     "check() enforces the elements, attributes, enumerations, child order and references this writer relies on, reconstructed from IPC-2581B and KiCad's exporter.",
     "Optional details whose exact schema spelling is least certain (impedance Spec, PhyNetPoint attributes) are kept to the common subset; impedance Specs are opt-in."
   ]);
-  const F = () => globalThis.AtriumFabOutputs || (() => { throw Error("IPC-2581 export needs the fabrication outputs module (fab-outputs.js)."); })();
+  const F = () => globalThis.WaffleFabOutputs || (() => { throw Error("IPC-2581 export needs the fabrication outputs module (fab-outputs.js)."); })();
 
   // ---------------------------------------------------------------- text helpers
   // Most values are numbers or plain names: one test, and the three replacements only when needed.
@@ -70,7 +70,7 @@ globalThis.AtriumIPC2581 = (() => {
     const layerName = new Map(), layerDefs = [];
     const addLayer = (key, name, fn, side, extra) => { layerName.set(key, name); layerDefs.push({key, name, fn, side, polarity: "POSITIVE", ...extra}); return name; };
     const copperName = key => key === "Top" ? "TOP" : key === "Bottom" ? "BOTTOM" : "INNER_" + (/\d+/.exec(key)?.[0] || key);
-    const ST = globalThis.AtriumStackup;
+    const ST = globalThis.WaffleStackup;
     let stack = null;
     try { stack = (!model.panel && model.physicalStack) || (ST ? ST.get(doc, defs) : null); } catch { stack = null; }
     const stackCopper = stack ? stack.layers.filter(l => l.type === "Signal" || l.type === "Plane") : [];
@@ -166,7 +166,7 @@ globalThis.AtriumIPC2581 = (() => {
     // preserve its end radii and the straight portion uses the Excellon centres.
     function slotOutline([a, b], diameter) {
       const cutter = {kind: "slot", centerline: [{kind: "line", a, b}], diameter};
-      const [{outer}] = globalThis.AtriumGeometryMaterial.cutterArea({cutter});
+      const [{outer}] = globalThis.WaffleGeometryMaterial.cutterArea({cutter});
       return tag("Outline", {}, shapeLoop(outer, "Polygon") + tag("LineDesc", {lineEnd: "ROUND", lineWidth: "0"}));
     }
     const feature = body => "<Features>" + tag("Location", {x: "0", y: "0"}) + body + "</Features>";
@@ -187,7 +187,7 @@ globalThis.AtriumIPC2581 = (() => {
       }).join("");
     }
     const shapeLoop = (c, el) => {
-      const S = globalThis.AtriumBoardShape;
+      const S = globalThis.WaffleBoardShape;
       if (!c.length) return "";
       const firstPt = c[0].kind === "arc" && c[0].sweep != null ? A.arcPoint({c: c[0].center, r: c[0].radius}, c[0].start) : S.head(c[0]);
       const first = xy(firstPt);
@@ -221,7 +221,7 @@ globalThis.AtriumIPC2581 = (() => {
     };
     function profile() {
       const shape = model.boardShape;
-      if (shape && globalThis.AtriumBoardShape) {
+      if (shape && globalThis.WaffleBoardShape) {
         const p = shapeLoop(shape.contour, "Polygon");
         if (p) return p + (shape.cutouts || []).map(c => shapeLoop(c, "Cutout")).join("");
       }
@@ -232,7 +232,7 @@ globalThis.AtriumIPC2581 = (() => {
     }
 
     // ---- packages and components
-    const A = globalThis.Atrium, packages = new Map(), pkgNames = new Set(), refNames = new Map();
+    const A = globalThis.Waffle, packages = new Map(), pkgNames = new Set(), refNames = new Map();
     function packageOf(part) {
       // A part's mirror flag reflects its footprint (pcb-appearance.js); the reflected footprint is its own package.
       const mirror = part.item.mirror === true, key = part.def.id + (mirror ? "/mirror" : "");
@@ -300,9 +300,9 @@ globalThis.AtriumIPC2581 = (() => {
     // ---- impedance specs (opt-in)
     const specs = [], impedance = new Map();
     let zOf = () => null;
-    if (options.impedance && globalThis.AtriumRules?.resolver) {
+    if (options.impedance && globalThis.WaffleRules?.resolver) {
       try {
-        const resolve = AtriumRules.resolver(doc, {project});
+        const resolve = WaffleRules.resolver(doc, {project});
         zOf = (net, layer) => { try { return resolve("width", {net, layer})?.impedance || null; } catch { return null; } };
       } catch { warnings.push("Design rules could not be read; impedance Specs were left out."); }
     }
@@ -469,14 +469,14 @@ globalThis.AtriumIPC2581 = (() => {
   }
 
   // ---------------------------------------------------------------- XML reader
-  // check() uses AtriumXML's bounded scanner. The IPC profile keeps source
+  // check() uses WaffleXML's bounded scanner. The IPC profile keeps source
   // element and attribute names and the line of each "<".
-  if (!globalThis.AtriumXML && typeof require === "function") {
+  if (!globalThis.WaffleXML && typeof require === "function") {
     // @ts-ignore: CommonJS side-effect load of a classic script.
     require("./mcad-xml.js");
   }
   function parse(text) {
-    const xml = globalThis.AtriumXML;
+    const xml = globalThis.WaffleXML;
     if (!xml) throw Error("IPC-2581 checking needs the shared XML reader (mcad-xml.js).");
     try { return xml.parse(String(text), {profile: "ipc"}); }
     catch (e) { if (xml.XMLError && e instanceof xml.XMLError) throw Error(e.message); throw e; }

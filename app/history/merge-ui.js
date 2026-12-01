@@ -1,6 +1,6 @@
 "use strict";
 // The visual three-way merge (Project › Git › Resolve Merge Conflicts…, Merge Three Files…; lazy).
-// AtriumMerge3 merges Base, Ours and Theirs object by object; this view lists
+// WaffleMerge3 merges Base, Ours and Theirs object by object; this view lists
 // what merged by itself and each true conflict (one object changed on both sides). Per conflict:
 // Take Ours, Take Theirs or Keep Both, with the three versions overlaid on a small drawing and field
 // by field, and Compare on the full canvas (the visual diff, Base → Ours and Base → Theirs).
@@ -8,12 +8,12 @@
 // user applies the result to the editor and saves it with File › Save; marking the file resolved
 // (git add) stays the user's own Git step.
 //
-//   AtriumMergeUI.openFromGit(host)          Base/Ours/Theirs from the index stages of a conflicted merge
-//   AtriumMergeUI.openFiles(host)            three .waffle files chosen by the user (also in the browser)
-//   AtriumMergeUI.open(host, {base, ours, theirs, labels})
-globalThis.AtriumMergeUI = (() => {
-  const G = globalThis, M = () => G.AtriumMerge3;
-  const el = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
+//   WaffleMergeUI.openFromGit(host)          Base/Ours/Theirs from the index stages of a conflicted merge
+//   WaffleMergeUI.openFiles(host)            three .waffle files chosen by the user (also in the browser)
+//   WaffleMergeUI.open(host, {base, ours, theirs, labels})
+globalThis.WaffleMergeUI = (() => {
+  const G = globalThis, M = () => G.WaffleMerge3;
+  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   const btn = (text, fn, cls, label) => {
     const b = el("button", text, cls); b.type = "button";
     b.classList.add("ui-button");
@@ -73,31 +73,31 @@ globalThis.AtriumMergeUI = (() => {
 
   // ------------------------------------------------------------------ live checks
   async function checks(project) {
-    const L = G.AtriumLazy, out = {drc: null, erc: null};
+    const L = G.WaffleLazy, out = {drc: null, erc: null};
     const boards = project.documents.filter(d => d.kind === "pcb");
-    const needed = ["AtriumRules", "AtriumERC"];
-    if (boards.length) needed.push("AtriumConnectivity");
+    const needed = ["WaffleRules", "WaffleERC"];
+    if (boards.length) needed.push("WaffleConnectivity");
     try {
       if (L) await L.need(needed);
-      // The optional modules the boards' rules are checked with (AtriumRules.modulesFor).
-      const rules = boards.flatMap(doc => G.AtriumRules?.modulesFor?.(G.AtriumRules.stored(doc, project) || G.AtriumRules.defaults()) || []);
+      // The optional modules the boards' rules are checked with (WaffleRules.modulesFor).
+      const rules = boards.flatMap(doc => G.WaffleRules?.modulesFor?.(G.WaffleRules.stored(doc, project) || G.WaffleRules.defaults()) || []);
       if (L && rules.length) await L.need([...new Set(rules)]);
     } catch { return out; }
     const defs = new Map((project.library || []).map(d => [d.id, d]));
     try {
-      if (G.AtriumRules?.drc) {
+      if (G.WaffleRules?.drc) {
         let n = 0;
         for (const doc of boards) {
-          const rules = G.AtriumRules.stored(doc, project) || G.AtriumRules.defaults();
-          n += (G.AtriumRules.drc(doc, defs, rules, {limit: 1000}).violations || []).length;
+          const rules = G.WaffleRules.stored(doc, project) || G.WaffleRules.defaults();
+          n += (G.WaffleRules.drc(doc, defs, rules, {limit: 1000}).violations || []).length;
           await new Promise(r => setTimeout(r, 0));
         }
         out.drc = n;
       }
     } catch { out.drc = null; }
     try {
-      if (G.AtriumERC && project.documents.some(d => d.kind === "schematic")) {
-        const r = await G.AtriumERC.runAsync(project);
+      if (G.WaffleERC && project.documents.some(d => d.kind === "schematic")) {
+        const r = await G.WaffleERC.runAsync(project);
         out.erc = r.counts.Error + r.counts.Fatal;
       }
     } catch { out.erc = null; }
@@ -138,7 +138,7 @@ globalThis.AtriumMergeUI = (() => {
     const apply = btn("Apply to Editor", applyResult, "is-primary", "Put the merged design in the editor; File › Save writes it");
     const cancel = btn("Cancel", () => d.close());
     const compareResult = btn("Compare Result with Ours", async () => {
-      try { await G.AtriumGit.compare({project: o.ours, label: labels.ours}, {project: resolved(), label: "Merge result"}); } catch (e) { host.info(e.message); }
+      try { await G.WaffleGit.compare({project: o.ours, label: labels.ours}, {project: resolved(), label: "Merge result"}); } catch (e) { host.info(e.message); }
     });
     const foot = el("div", null, "work-actions ui-dialog-actions mg-foot"); foot.append(checkLine, compareResult, cancel, apply);
     d.append(head, body, foot);
@@ -216,7 +216,7 @@ globalThis.AtriumMergeUI = (() => {
       detail.append(acts, where);
     }
     async function canvas(c, side) {
-      try { await G.AtriumGit.compare({project: o.base, label: labels.base}, {project: o[side], label: labels[side]}, {doc: c.docId, focus: c.objectId}); }
+      try { await G.WaffleGit.compare({project: o.base, label: labels.base}, {project: o[side], label: labels[side]}, {doc: c.docId, focus: c.objectId}); }
       catch (e) { host.info(e.message); }
     }
     function scheduleChecks() {
@@ -240,16 +240,16 @@ globalThis.AtriumMergeUI = (() => {
       if (o.active) {
         apply.disabled = true;
         try {
-          const P = await G.AtriumLazy.need("AtriumProposal");
+          const P = await G.WaffleLazy.need("WaffleProposal");
           await host.requireProjectClosure({purpose:"comparison",assets:false});
           await o.verifyStages();
           if (!o.active()) throw Error("The working design changed. Reopen merge review.");
           const {proposal} = P.build(o.ours, project, {allowV1:false});
           if (proposal) {
-            const edit = (fn, label, touched, scope) => G.AtriumFolderProjectUI.atomicEdit(o.folder, () =>
+            const edit = (fn, label, touched, scope) => G.WaffleFolderProjectUI.atomicEdit(o.folder, () =>
               host.edit(fn, "Resolve Git merge", touched, scope));
             // The merged design is the user's own: keep its designators as Git merged them.
-            const applied = P.applyChecked(host.project(), proposal, {validate:G.Atrium.validate, edit, designators:false});
+            const applied = P.applyChecked(host.project(), proposal, {validate:G.Waffle.validate, edit, designators:false});
             if (!applied) return;
           }
           d.close();
@@ -262,13 +262,13 @@ globalThis.AtriumMergeUI = (() => {
       if (await host.replaceProject(project, {dirty: true})) host.info("The merged design is in the editor. Check it, then save.");
     }
     apply.dataset.uiDefault = "false";
-    G.AtriumShell.openDialog(d, {title, body, actions: foot, initialFocus: () => result.conflicts.length ? conflictList : cancel, beforeRemove() { clearTimeout(checkTimer); checkTicket++; }});
+    G.WaffleShell.openDialog(d, {title, body, actions: foot, initialFocus: () => result.conflicts.length ? conflictList : cancel, beforeRemove() { clearTimeout(checkTimer); checkTicket++; }});
     repaint();
     return {dialog: d, result, choices, take: (id, side) => { const i = result.conflicts.findIndex(c => c.id === id); if (i >= 0) { selected = i; take(side); } }, resolved};
   }
 
   async function openFromGit(host) {
-    const GIT = G.AtriumGit;
+    const GIT = G.WaffleGit;
     const decode = data => Uint8Array.fromBase64 ? Uint8Array.fromBase64(data) : Uint8Array.from(atob(data), c => c.charCodeAt(0));
     const explain = (text, versions, verifyStages, resolveRemoved) => {
       const d = el("dialog", null, "work-dialog ui-dialog gp-confirm"); d.setAttribute("aria-label", "Resolve merge conflicts");
@@ -324,7 +324,7 @@ globalThis.AtriumMergeUI = (() => {
         body.append(list);
       }
       d.append(title, body, foot);
-      G.AtriumShell.openDialog(d, {title, body, actions: foot, initialFocus: close});
+      G.WaffleShell.openDialog(d, {title, body, actions: foot, initialFocus: close});
       return null;
     };
     if (!GIT?.available()) return explain("Merge conflicts are read from Git: open a project saved in a Git repository in the desktop app while a merge is in progress. Merge Three Files… merges any base, ours and theirs files.");
@@ -355,7 +355,7 @@ globalThis.AtriumMergeUI = (() => {
   async function openFiles(host) {
     const pick = async what => {
       host.info("Choose the " + what + " project ZIP…");
-      return (await G.AtriumLazy.need("AtriumProjectArchiveUI")).chooseReference();
+      return (await G.WaffleLazy.need("WaffleProjectArchiveUI")).chooseReference();
     };
     const base = await pick("base (common ancestor)"); if (!base) return null;
     const ours = await pick("ours"); if (!ours) return null;
@@ -367,6 +367,6 @@ globalThis.AtriumMergeUI = (() => {
     h.registerAction?.("merge-conflicts", run(h, openFromGit));
     h.registerAction?.("merge-files", run(h, openFiles));
   }
-  if (typeof document !== "undefined") G.AtriumNavCommon?.ready?.(attach);
+  if (typeof document !== "undefined") G.WaffleNavCommon?.ready?.(attach);
   return Object.freeze({open, openFromGit, openFiles, attach, checks});
 })();

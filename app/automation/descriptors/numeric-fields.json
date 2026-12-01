@@ -3,7 +3,7 @@
   "title": "Numeric fields",
   "mcpAdapter": true,
   "modules": {
-    "editor": ["AtriumNumericFields", "AtriumCalculations", "AtriumCalc", "AtriumRules", "AtriumViaStack"],
+    "editor": ["WaffleNumericFields", "WaffleCalculations", "WaffleCalc", "WaffleRules", "WaffleViaStack"],
     "mcp": ["numeric-fields"]
   },
   "commands": [

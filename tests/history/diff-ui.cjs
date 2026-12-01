@@ -1,5 +1,5 @@
 "use strict";
-// Visual design diff: diff-model.js over the one engine (AtriumDiff, diff.js):
+// Visual design diff: diff-model.js over the one engine (WaffleDiff, diff.js):
 // the adapter, filters, grouping electrical-first, geometry, cross-probe, links and screen-reader
 // text; diff-export.js text rows; the lazy registration. The DOM view runs
 // in Chrome (scripts/perf-diff.sh, scripts/click-through.sh); here we check it never writes HTML.
@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path");
 const APP = path.join(__dirname, "../../app");
 for (const m of ["model", "parts", "sch-objects", "hierarchy", "diff", "diff-model", "diff-export"]) require(require("../support/app-source-paths.cjs").appFileFrom(APP, m + ".js"));
-const M = AtriumDiffModel;
+const M = WaffleDiffModel;
 const clone = x => JSON.parse(JSON.stringify(x));
 const {nativeCAD} = require("../support/native-cad.cjs");
 const base = nativeCAD("design-diff");
@@ -158,10 +158,10 @@ pcb.items.find(i => i.kind === "label").text = "REV B";                   // cos
   assert.ok(Date.now() - t0 < 1500, "linked() uses the designator index");
 
   // ---- export rows (pure) and escaping
-  const L = AtriumDiffExport.lines({model: m});
+  const L = WaffleDiffExport.lines({model: m});
   assert.equal(L.rows.length, m.changes.length);
   assert.ok(M.SEVERITIES.includes(L.rows[0][0]) && L.rows[0][5] === 1, "numbered rows");
-  assert.equal(AtriumDiffExport.esc("<img src=x onerror='a'>&\""), "&lt;img src=x onerror=&#39;a&#39;&gt;&amp;&quot;");
+  assert.equal(WaffleDiffExport.esc("<img src=x onerror='a'>&\""), "&lt;img src=x onerror=&#39;a&#39;&gt;&amp;&quot;");
 
   // ---- the view and the report never build markup from design text
   for (const f of ["diff-view.js", "diff-export.js", "diff-model.js"]) {
@@ -172,10 +172,10 @@ pcb.items.find(i => i.kind === "label").text = "REV B";                   // cos
 
   // ---- Compare and Review Changes use the lazy comparison viewer.
   require(path.join(APP, "lazy.js"));
-  assert.deepEqual(AtriumLazy.forAction("diff-compare", "pcb"), ["AtriumDiffView"]);
-  assert.deepEqual(AtriumLazy.forAction("diff-compare-with", "schematic"), ["AtriumDiffView"]);
-  assert.deepEqual(AtriumLazy.forAction("review-changes", "pcb"), ["AtriumGitPicker"]);
-  const files = AtriumLazy.files();
+  assert.deepEqual(WaffleLazy.forAction("diff-compare", "pcb"), ["WaffleDiffView"]);
+  assert.deepEqual(WaffleLazy.forAction("diff-compare-with", "schematic"), ["WaffleDiffView"]);
+  assert.deepEqual(WaffleLazy.forAction("review-changes", "pcb"), ["WaffleGitPicker"]);
+  const files = WaffleLazy.files();
   for (const f of ["history/diff-model.js", "history/diff-view.js", "formats/diff-export.js"]) assert.ok(files.includes(f), f + " is registered lazily");
   assert.ok(files.indexOf("history/diff.js") < files.indexOf("history/diff-model.js") && files.indexOf("history/diff-model.js") < files.indexOf("history/diff-view.js"), "the engine loads first");
   assert.ok(!fs.existsSync(path.join(APP, "diff-core.js")) && !files.includes("diff-core.js"), "one diff engine");
@@ -183,8 +183,8 @@ pcb.items.find(i => i.kind === "label").text = "REV B";                   // cos
   assert.ok(files.indexOf("core/signals.js") >= 0 && files.indexOf("core/signals.js") < files.indexOf("history/diff.js"), "signals.js loads with the engine");
   assert.match(fs.readFileSync(path.join(APP, "workers/diff-worker.js"), "utf8"), /importScripts\([^)]*"\.\.\/core\/signals\.js"[^)]*"\.\.\/history\/diff\.js"\)/, "the worker compares signals too");
   assert.match(fs.readFileSync(path.join(__dirname, "../../mcp/commands.py"), "utf8"), /"diff": _mod\("history\/diff",[^)]*"signals"\)/, "and MCP diff_designs");
-  assert.equal(typeof AtriumDiff.warm, "function", "the view warms the worker while it paints");
-  assert.equal(AtriumDiff.warm(base, P1), false, "small designs compare in slices: no worker");
+  assert.equal(typeof WaffleDiff.warm, "function", "the view warms the worker while it paints");
+  assert.equal(WaffleDiff.warm(base, P1), false, "small designs compare in slices: no worker");
   const html = fs.readFileSync(path.join(APP, "index.html"), "utf8");
   assert.ok(!/<script src="(?:history\/diff-(?:model|view)|formats\/diff-export)\.js">/.test(html), "no diff code loads at startup");
   assert.ok(html.includes('data-action="diff-compare"'), "Project › Compare…");

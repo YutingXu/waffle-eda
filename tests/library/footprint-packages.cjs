@@ -13,7 +13,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text", "board-shape", "hierarchy", "component-classes", "query", "stackup", "rules", "viastack",
   "polygon-pour", "fab-presets", "fab-presets/jlcpcb", "dfm", "library-panel", "footprint-wizard", "footprint-packages", "generic-parts", "connector-gen"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const W = AtriumFootprintWizard, L = AtriumLibrary, D = AtriumDFM, LIM = AtriumFabPresets.limits("jlcpcb-2l");
+const W = WaffleFootprintWizard, L = WaffleLibrary, D = WaffleDFM, LIM = WaffleFabPresets.limits("jlcpcb-2l");
 const near = (a, b, t, msg) => assert.ok(Math.abs(a - b) <= t + 1e-9, (msg || "") + ": expected " + b + " ± " + t + ", got " + a);
 const padBox = p => { const a = Math.abs(Math.round((p.angle || 0) / 90)) % 2, w = a ? p.h : p.w, h = a ? p.w : p.h; return [p.x - w / 2, p.y - h / 2, p.x + w / 2, p.y + h / 2]; };
 // Distance from segment a-b to an axis-aligned box (0 when they meet).
@@ -222,7 +222,7 @@ const KICAD = [
   assert.ok(nt.netTie && nt.netTieGroups[0].length === 3 && nt.shapes.some(s => s.layer === "Top"));
   // Connectors come from connector-gen.js (generic parts), not a second copy of its geometry.
   const idc = W.generate({family: "connector", preset: "IDC box header 2×5 2.54"});
-  assert.equal(idc.footprint.name, AtriumConnectorGen.make(AtriumConnectorGen.normalise({family: "connector", type: "box", rows: 2, cols: 5, pitch: 2.54})).footprint.name);
+  assert.equal(idc.footprint.name, WaffleConnectorGen.make(WaffleConnectorGen.normalise({family: "connector", type: "box", rows: 2, cols: 5, pitch: 2.54})).footprint.name);
   // THT lands keep a 0.20 mm ring (JLCPCB minimum 0.18) even at 1.27 mm pitch (flagged).
   const h127 = W.generate({family: "header", preset: "2×10 1.27"}).footprint;
   assert.ok((h127.pads[0].w - h127.pads[0].drill) / 2 >= .2 - 1e-9 && h127.ipc.flagged.some(x => /allowance reduced/.test(x)));

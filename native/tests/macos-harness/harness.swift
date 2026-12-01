@@ -143,12 +143,12 @@ extension Desktop {
     // Use the shipping owner writer to stage independent, physically stored projects.
     // A Git fixture can use the same writer on several versions with identical object IDs.
     private let fixtureWriter = """
-        await AtriumLazy.need(['AtriumParts','AtriumFormat2Closure']);
+        await WaffleLazy.need(['WaffleParts','WaffleFormat2Closure']);
         const fixtureFiles = (project, manifest, entryDocument) => {
-            const {files,assets,models} = AtriumFormat2Model.fromEditor(project,{manifestPath:manifest,entryDocument});
+            const {files,assets,models} = WaffleFormat2Model.fromEditor(project,{manifestPath:manifest,entryDocument});
             if (assets.length || models.length) throw Error('The sample fixture should have no binary members');
             const utf8 = new TextDecoder();
-            return files.map(({path,file}) => ({path,text:utf8.decode(AtriumFormat2.serialize(file))}));
+            return files.map(({path,file}) => ({path,text:utf8.decode(WaffleFormat2.serialize(file))}));
         };
         """
 
@@ -170,7 +170,7 @@ extension Desktop {
 
     func prepareProject(_ manifest: URL, initialKind: String = "schematic") async throws {
         let fixture = await js(fixtureWriter + """
-            const p = AtriumParts.example();
+            const p = WaffleParts.example();
             p.name = name;
             return fixtureFiles(p, filename, p.documents.find(d => d.kind === kind).id);
             """, ["filename": manifest.lastPathComponent, "name": manifest.deletingPathExtension().lastPathComponent, "kind": initialKind])
@@ -223,20 +223,20 @@ extension Desktop {
     func bound(to manifest: URL) async -> Bool {
         guard d.web != nil, d.window.representedURL.map(canon) == canon(manifest) else { return false }
         return await truthy("""
-            const s = globalThis.AtriumNavHost?.folderProject();
-            return !!s && s.grant === AtriumHost.folderGitGrant;
+            const s = globalThis.WaffleNavHost?.folderProject();
+            return !!s && s.grant === WaffleHost.folderGitGrant;
             """)
     }
 
     func openFixture(_ manifest: URL) async -> Bool {
-        _ = await js("AtriumStartPage.close(); return true")
+        _ = await js("WaffleStartPage.close(); return true")
         d.application(NSApp, openFiles: [manifest.path])
         return await until(20) { await self.bound(to: manifest) }
     }
 
     func editName(_ name: String) async -> Bool {
         await truthy("""
-            const h = AtriumNavHost;
+            const h = WaffleNavHost;
             h.edit(() => { h.project().name = name; });
             return h.isDirty() && h.project().name === name;
             """, ["name": name])
@@ -245,7 +245,7 @@ extension Desktop {
     func writePrivateDraft(_ name: String) async -> Bool {
         guard await editName(name) else { return false }
         return await truthy("""
-            const s = AtriumNavHost.folderProject();
+            const s = WaffleNavHost.folderProject();
             await s.flushDrafts();
             return s.dirty && s.draftMetrics().writes > 0 && !s.draftMetrics().pending;
             """)
@@ -255,7 +255,7 @@ extension Desktop {
         await until(18) {
             guard await self.bound(to: manifest) else { return false }
             return await self.truthy("""
-                const h = AtriumNavHost;
+                const h = WaffleNavHost;
                 const dialog = [...document.querySelectorAll('dialog[open]')].find(d => d.querySelector('h2')?.textContent === 'Recover private draft');
                 return h.project().name === name && !h.isDirty() &&
                     !![...(dialog?.querySelectorAll('button') || [])].find(b => b.textContent.trim() === 'Restore Draft');
@@ -271,13 +271,13 @@ extension Desktop {
             restore.click(); return true;
             """) else { return false }
         return await until(15) { await self.truthy("""
-            return AtriumNavHost.isDirty() && AtriumNavHost.project().name === name;
+            return WaffleNavHost.isDirty() && WaffleNavHost.project().name === name;
             """, ["name": name]) }
     }
 
     func settled(_ manifest: URL) async -> Bool {
         guard !fm.fileExists(atPath: manifest.deletingLastPathComponent().appendingPathComponent(".waffle/journal/active").path) else { return false }
-        return await truthy("return (await AtriumHost.folderStatus({grant:AtriumHost.folderGitGrant})).state === 'settled'")
+        return await truthy("return (await WaffleHost.folderStatus({grant:WaffleHost.folderGitGrant})).state === 'settled'")
     }
 
     func pause(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
@@ -363,10 +363,10 @@ extension Desktop {
         catch { log(false, "prepared the native keyboard fixture", error); return }
         guard await openFixture(demo) else { log(false, "opened the native keyboard fixture"); return }
         let ready = await truthy("""
-            await AtriumLazy.need(['AtriumKeymapPresets','AtriumVSKeys','AtriumPalette']);
-            AtriumStartPage.close(); AtriumKeymap.setPreset('modern');
-            AtriumNavHost.canvas().focus();
-            return AtriumNavHost.doc().kind === 'pcb';
+            await WaffleLazy.need(['WaffleKeymapPresets','WaffleVSKeys','WafflePalette']);
+            WaffleStartPage.close(); WaffleKeymap.setPreset('modern');
+            WaffleNavHost.canvas().focus();
+            return WaffleNavHost.doc().kind === 'pcb';
             """)
         log(ready, "the native keyboard fixture opens a board")
         guard ready else { return }
@@ -375,9 +375,9 @@ extension Desktop {
         NSApp.activate(ignoringOtherApps: true)
         guard await expectFocus(d.window, "the keyboard test window has focus", wasActive: wasActive, timeout: 4, keyOnly: true) else { return }
         _ = d.window.makeFirstResponder(d.web)
-        _ = await js("AtriumNavHost.canvas().focus(); return true")
+        _ = await js("WaffleNavHost.canvas().focus(); return true")
         postKey("k", code: 40)
-        let palette = await until(3) { await self.truthy("return AtriumPalette.isOpen()") }
+        let palette = await until(3) { await self.truthy("return WafflePalette.isOpen()") }
         var keys = false
         if palette {
             postKey("s", code: 1)
@@ -385,48 +385,48 @@ extension Desktop {
         }
         log(palette && keys && d.window.attachedSheet == nil, "Modern Command+K Command+S continues through the native Save equivalent")
         if let sheet = d.window.attachedSheet { d.window.endSheet(sheet, returnCode: .cancel) }
-        _ = await js("AtriumPalette.close(); document.querySelector('dialog.keymap-dialog[open]')?.close(); AtriumNavHost.canvas().focus(); return true")
+        _ = await js("WafflePalette.close(); document.querySelector('dialog.keymap-dialog[open]')?.close(); WaffleNavHost.canvas().focus(); return true")
         _ = await js("""
-            window.__testUnits = AtriumNavHost.units();
-            AtriumKeymap.setBindings('toggle-units', ['Meta+C']);
+            window.__testUnits = WaffleNavHost.units();
+            WaffleKeymap.setBindings('toggle-units', ['Meta+C']);
             window.__testCopy = 0;
             document.addEventListener('copy', () => window.__testCopy++);
             return true;
             """)
         postKey("c", code: 8)
-        let remapped = await until(3) { await self.truthy("return AtriumNavHost.units() !== __testUnits && __testCopy === 0") }
+        let remapped = await until(3) { await self.truthy("return WaffleNavHost.units() !== __testUnits && __testCopy === 0") }
         log(remapped, "Command+C follows the custom canvas binding through the native Edit menu")
         _ = await js("""
-            window.__testUnits = AtriumNavHost.units();
-            AtriumKeymap.setBindings('toggle-units', ['Meta+Z']);
+            window.__testUnits = WaffleNavHost.units();
+            WaffleKeymap.setBindings('toggle-units', ['Meta+Z']);
             const text=document.createElement('input'); text.id='test-key-edit'; document.body.append(text); text.focus();
             return true;
             """)
         postKey("a", code: 0, modifiers: [])
         let typed = await until(3) { await self.truthy("return document.getElementById('test-key-edit').value === 'a'") }
         postKey("z", code: 6)
-        let nativeUndo = await until(3) { await self.truthy("return document.getElementById('test-key-edit').value === '' && AtriumNavHost.units() === __testUnits") }
+        let nativeUndo = await until(3) { await self.truthy("return document.getElementById('test-key-edit').value === '' && WaffleNavHost.units() === __testUnits") }
         log(typed && nativeUndo, "Command+Z keeps native undo in a focused text input")
-        _ = await js("document.getElementById('test-key-edit').remove(); AtriumKeymap.resetAll(); AtriumNavHost.canvas().focus(); return true")
+        _ = await js("document.getElementById('test-key-edit').remove(); WaffleKeymap.resetAll(); WaffleNavHost.canvas().focus(); return true")
         for profile in ["modern", "vscode"] {
             _ = await js("""
-                AtriumKeymap.setPreset(profile); AtriumNavHost.canvas().focus();
-                window.__testDoc = AtriumNavHost.currentId(); return true;
+                WaffleKeymap.setPreset(profile); WaffleNavHost.canvas().focus();
+                window.__testDoc = WaffleNavHost.currentId(); return true;
                 """, ["profile": profile])
             postKey("w", code: 13)
-            let tabClosed = await until(3) { await self.truthy("return AtriumNavHost.currentId() !== __testDoc && document.querySelector('[data-tab='+CSS.escape(__testDoc)+']').hidden") }
+            let tabClosed = await until(3) { await self.truthy("return WaffleNavHost.currentId() !== __testDoc && document.querySelector('[data-tab='+CSS.escape(__testDoc)+']').hidden") }
             log(tabClosed && d.window.isVisible, "\(profile) Command+W closes the document tab and keeps the editor window")
             if !tabClosed { return }
             postKey("T", code: 17, modifiers: [.command, .shift])
-            let reopened = await until(3) { await self.truthy("return AtriumNavHost.currentId() === __testDoc") }
+            let reopened = await until(3) { await self.truthy("return WaffleNavHost.currentId() === __testDoc") }
             log(reopened, "\(profile) Shift+Command+T reopens the document")
         }
-        _ = await js("AtriumKeymap.setPreset('altium'); AtriumNavHost.canvas().focus(); return true")
-        _ = await js("AtriumNavHost.selectDocument(AtriumNavHost.project().documents.find(d=>d.kind==='schematic').id); AtriumNavHost.canvas().focus(); return true")
+        _ = await js("WaffleKeymap.setPreset('altium'); WaffleNavHost.canvas().focus(); return true")
+        _ = await js("WaffleNavHost.selectDocument(WaffleNavHost.project().documents.find(d=>d.kind==='schematic').id); WaffleNavHost.canvas().focus(); return true")
         postKey("w", code: 13, modifiers: [.control])
-        let wire = await until(3) { await self.truthy("return AtriumNavHost.tool() === 'route'") }
+        let wire = await until(3) { await self.truthy("return WaffleNavHost.tool() === 'route'") }
         log(wire, "Altium Control+W starts a wire on the schematic")
-        _ = await js("AtriumNavHost.act('select'); return true")
+        _ = await js("WaffleNavHost.act('select'); return true")
         log(await editName("Keyboard edit"), "the keyboard close test has an authored folder edit")
         postKey("w", code: 13)
         let prompt = await sheet(3)
@@ -434,7 +434,7 @@ extension Desktop {
         if let prompt = prompt, let cancel = findButton("Cancel", in: prompt.contentView) { cancel.performClick(nil) }
         await pause(0.3)
         log(promptShown && d.window.isVisible && d.window.attachedSheet == nil, "Altium Command+W preserves the native dirty-window confirmation")
-        _ = await js("AtriumNavHost.act('undo'); return true")
+        _ = await js("WaffleNavHost.act('undo'); return true")
     }
 
     func editor(for file: URL) -> Desktop? {
@@ -445,7 +445,7 @@ extension Desktop {
 
     func overlappingProjectReads(_ manifest: URL) async {
         let result = await js("""
-            const H = AtriumHost, session = AtriumNavHost.folderProject(), adopted = H.folderGitGrant;
+            const H = WaffleHost, session = WaffleNavHost.folderProject(), adopted = H.folderGitGrant;
             const [selected] = await H.openRecent({path});
             const [background] = await H.openRecent({path});
             if (!selected?.folderProject || !background?.folderProject) return 'No project capability';
@@ -457,7 +457,7 @@ extension Desktop {
                 await H.folderClose({grant:second});
                 return new Set([first,second,adopted]).size === 3 && files.every(f => f.sha256.length === 64) &&
                     files.map(f => f.path).sort().join('/') === [manifest,owner].sort().join('/') &&
-                    H.folderGitGrant === adopted && session === AtriumNavHost.folderProject();
+                    H.folderGitGrant === adopted && session === WaffleNavHost.folderProject();
             } finally {
                 await H.folderClose({grant:first});
             }
@@ -483,7 +483,7 @@ extension Desktop {
         guard ready, let second = editor(for: other), second !== d else { log(false, "second project has its own editor window"); return }
         let probe = Harness(second)
         let secondReady = await probe.until(8) { await probe.bound(to: other) }
-        let kept = await truthy("return AtriumNavHost.project().name === 'First unsaved' && AtriumNavHost.isDirty()")
+        let kept = await truthy("return WaffleNavHost.project().name === 'First unsaved' && WaffleNavHost.isDirty()")
         let windows = NSApp.windows.filter { $0.isVisible && $0.delegate is Desktop }
         log(kept && secondReady && windows.count == 2, "repeated Finder opens use one new window and preserve the original edits and path",
             "kept=\(kept) ready=\(secondReady) windows=\(windows.count)")
@@ -494,7 +494,7 @@ extension Desktop {
             file.performActionForItem(at: save)
         }
         let saved = await probe.until(12) {
-            let clean = await probe.truthy("return !AtriumNavHost.isDirty()")
+            let clean = await probe.truthy("return !WaffleNavHost.isDirty()")
             let owner = other.deletingLastPathComponent().appendingPathComponent(demoSheet)
             return clean && (try? String(contentsOf: owner, encoding: .utf8))?.contains("Second saved") == true
         }
@@ -503,11 +503,11 @@ extension Desktop {
         let unchangedOwners = secondBytes?.filter { $0.key != demoSheet } == secondSaved.filter { $0.key != demoSheet }
         log(saved && idle && unchangedOwners && projectBytes(demo) == firstSaved,
             "the File menu saves only the active sheet in the active window",
-            await probe.js("return {dirty:AtriumNavHost.isDirty(),status:document.querySelector('#status')?.textContent}"))
+            await probe.js("return {dirty:WaffleNavHost.isDirty(),status:document.querySelector('#status')?.textContent}"))
         let activeBeforeReopen = NSApp.isActive
         d.application(NSApp, openFiles: [demo.path])
         await expectFocus(d.window, "Finder focuses the already edited project window", wasActive: activeBeforeReopen)
-        let intact = await truthy("return AtriumNavHost.project().name === 'First unsaved' && AtriumNavHost.isDirty()")
+        let intact = await truthy("return WaffleNavHost.project().name === 'First unsaved' && WaffleNavHost.isDirty()")
         log(intact && editor(for: demo) === d && NSApp.windows.filter { $0.isVisible && $0.delegate is Desktop }.count == 2,
             "opening an already edited file preserves its unsaved edits and window")
         _ = await js("window.dispatchEvent(new CustomEvent('atrium-command', {detail: 'start-page'})); return true")
@@ -517,9 +517,9 @@ extension Desktop {
             if (row?.querySelector('strong')?.textContent !== 'Other.waffle') return false;
             row.click(); return true
             """, ["p": canon(other)]) }
-        let homeClosed = await until(5) { await truthy("return !AtriumStartPage.isOpen()") }
+        let homeClosed = await until(5) { await truthy("return !WaffleStartPage.isOpen()") }
         await expectFocus(second.window, "Home focuses the existing recent-project window", wasActive: activeBeforeRecent, timeout: 4)
-        let stillEdited = await truthy("return AtriumNavHost.isDirty() && AtriumNavHost.project().name === 'First unsaved'")
+        let stillEdited = await truthy("return WaffleNavHost.isDirty() && WaffleNavHost.project().name === 'First unsaved'")
         log(clicked && homeClosed && editor(for: other) === second && editor(for: demo) === d && stillEdited &&
             NSApp.windows.filter { $0.isVisible && $0.delegate is Desktop }.count == 2,
             "Home activates the saved recent project while the other window keeps its private draft")
@@ -535,7 +535,7 @@ extension Desktop {
         let rejected = await until(10) {
             empty = NSApp.windows.compactMap { $0.delegate as? Desktop }.first { $0 !== self.d && $0 !== second }
             guard let empty = empty else { return false }
-            return await Harness(empty).truthy("return AtriumNavHost.isStarter() && [...document.querySelectorAll('dialog.ui-sheet[open] h2')].some(h => h.textContent === 'Couldn’t open this file')")
+            return await Harness(empty).truthy("return WaffleNavHost.isStarter() && [...document.querySelectorAll('dialog.ui-sheet[open] h2')].some(h => h.textContent === 'Couldn’t open this file')")
         }
         if rejected, let empty = empty {
             let blank = Harness(empty)
@@ -543,8 +543,8 @@ extension Desktop {
             let activeBeforeEmptyOpen = NSApp.isActive
             d.application(NSApp, openFiles: [demo.path])
             await expectFocus(d.window, "opening an existing file from an empty editor focuses its original window", wasActive: activeBeforeEmptyOpen)
-            let stayedEmpty = await blank.truthy("return !AtriumHost.folderGitGrant && AtriumNavHost.isStarter()")
-            let reveal = await blank.js("return !AtriumHost.canRevealProject && await AtriumHost.revealProject() === false")
+            let stayedEmpty = await blank.truthy("return !WaffleHost.folderGitGrant && WaffleNavHost.isStarter()")
+            let reveal = await blank.js("return !WaffleHost.canRevealProject && await WaffleHost.revealProject() === false")
             log(reveal as? Bool == true, "Reveal in Finder requires a saved project", reveal)
             log(stayedEmpty && editor(for: demo) === d && NSApp.windows.filter { $0.isVisible && $0.delegate is Desktop }.count == 3,
                 "opening an existing file from an empty editor keeps that editor empty")
@@ -592,13 +592,13 @@ extension Desktop {
         await pause(1)
         var ready = false
         if loaded, let w = opened {
-            ready = await until(60) { await Harness(w).truthy("return !!globalThis.AtriumNavHost && !AtriumNavHost.isStarter() && !document.querySelector('dialog:modal:not(.sp-dialog)')") }
+            ready = await until(60) { await Harness(w).truthy("return !!globalThis.WaffleNavHost && !WaffleNavHost.isStarter() && !document.querySelector('dialog:modal:not(.sp-dialog)')") }
         }
         guard ready, let w = opened else {
             var state: Any?
             if loaded, let editor = opened {
                 state = await Harness(editor).js("""
-                    const h = globalThis.AtriumNavHost;
+                    const h = globalThis.WaffleNavHost;
                     return {starter:h?.isStarter(),pending:h?.importSession?.(),status:document.querySelector('#status')?.textContent,
                         dialogs:[...document.querySelectorAll('dialog[open]')].map(d=>d.textContent.slice(0,240))};
                     """)
@@ -607,29 +607,29 @@ extension Desktop {
         }
         let probe = Harness(w)
         let state = await probe.js("""
-            const p = await AtriumNavHost.requireProjectClosure({purpose:'import verification'});
+            const p = await WaffleNavHost.requireProjectClosure({purpose:'import verification'});
             return {name:p.name, docs:p.documents.map(d => d.kind + ':' + d.items.length), dialogs:[...document.querySelectorAll('dialog[open]')].map(d => d.textContent.slice(0,80))};
             """) as? [String: Any]
         let docs = state?["docs"] as? [String] ?? []
         let schematic = docs.contains { $0.hasPrefix("schematic:") && $0 != "schematic:0" }, board = docs.contains { $0.hasPrefix("pcb:") && $0 != "pcb:0" }
         log(schematic && board && (state?["dialogs"] as? [String] ?? []).isEmpty, "Finder opens an Altium .PrjPcb with the documents it lists, no file prompt", state)
-        let kept = await truthy("return AtriumNavHost.project().name === 'First unsaved' && AtriumNavHost.isDirty()")
+        let kept = await truthy("return WaffleNavHost.project().name === 'First unsaved' && WaffleNavHost.isDirty()")
         let secondKept = await Harness(second).truthy("""
-            return AtriumNavHost.doc().items.some(i => i.kind === 'netlabel' && i.text === 'Second saved') && !AtriumNavHost.isDirty();
+            return WaffleNavHost.doc().items.some(i => i.kind === 'netlabel' && i.text === 'Second saved') && !WaffleNavHost.isDirty();
             """)
         log(kept && secondKept && w !== d && w !== second, "the Altium project opens alongside, in its own window; the open projects stay")
         let banner = await probe.until(10) { await probe.truthy("""
-            const h = AtriumNavHost, pending = h.importSession();
+            const h = WaffleNavHost, pending = h.importSession();
             const hint = document.querySelector('#editor-area > .editor-tabbar + .import-save-hint');
             return pending?.translator === 'altium' && pending.state === 'unsaved' &&
                 hint?.querySelector('.import-save-source')?.textContent === 'Imported from ' + pending.formatLabel &&
                 hint.querySelector('button')?.textContent === 'Save as Waffle Project…' &&
-                !h.folderProject() && !AtriumHost.folderGitGrant && !document.querySelector('dialog[open]');
+                !h.folderProject() && !WaffleHost.folderGitGrant && !document.querySelector('dialog[open]');
             """) }
         log(banner && w.window.representedURL == nil && noSiblingWrites(),
             "foreign Open shows an under-tabs Save link without a sibling folder or writes to the original files",
-            await probe.js("return AtriumNavHost.importSession?.()"))
-        guard banner, let format = await probe.js("return AtriumNavHost.importSession().formatLabel") as? String else { return }
+            await probe.js("return WaffleNavHost.importSession?.()"))
+        guard banner, let format = await probe.js("return WaffleNavHost.importSession().formatLabel") as? String else { return }
         guard await probe.editForeignLabel("HARNESS_FIRST_EXPORT") else {
             log(false, "the imported Altium sheet can be edited before choosing Save"); return
         }
@@ -653,7 +653,7 @@ extension Desktop {
         let cancelled = await probe.until(8) {
             guard w.window.attachedSheet == nil else { return false }
             return await probe.truthy("""
-                const h = AtriumNavHost;
+                const h = WaffleNavHost;
                 return h.importSession()?.state === 'unsaved' && !h.folderProject() && h.isDirty() &&
                     !!document.querySelector('.import-save-hint') && h.doc().items.some(i => i.text === 'HARNESS_FIRST_EXPORT');
                 """)
@@ -662,7 +662,7 @@ extension Desktop {
 
         let exported = await probe.exportAltium(exportChoice)
         log(exported && noSiblingWrites(), "export and the remembered repeat write only the separately chosen output")
-        _ = await probe.js("AtriumNavHost.act('save-as'); return true")
+        _ = await probe.js("WaffleNavHost.act('save-as'); return true")
         guard let changeChoice = await probe.sheet(), let saveNative = findButton(nativeChoice,in:changeChoice.contentView) else {
             log(false, "Save As lets the user choose native Save after remembering Export"); return
         }
@@ -691,7 +691,7 @@ extension Desktop {
         let projectRoot = adopted.map { real($0.deletingLastPathComponent().deletingLastPathComponent().path) }
         log(saved && projectRoot == real(folder.path) && nativeFiles?.keys.contains(where:{ $0.hasSuffix(".wpcb") }) == true &&
             edited == true && sourceUnchanged(), "explicit Waffle Save creates a sibling with the edited sheet and all other native owners", owners)
-        let cleared = await probe.truthy("return !AtriumNavHost.isDirty() && !AtriumNavHost.importSession() && !document.querySelector('.import-save-hint')")
+        let cleared = await probe.truthy("return !WaffleNavHost.isDirty() && !WaffleNavHost.importSession() && !document.querySelector('.import-save-hint')")
         log(cleared, "the first native Save retires the imported state and its banner")
         w.window.performClose(nil)
         await pause(0.3)
@@ -699,7 +699,7 @@ extension Desktop {
 
     func editForeignLabel(_ name: String) async -> Bool {
         await truthy("""
-            const h = AtriumNavHost;
+            const h = WaffleNavHost;
             const item = h.doc().items.find(x => x.kind === 'netlabel');
             if (!item || !h.importSession()) return false;
             h.edit(() => { item.text = name; });
@@ -709,7 +709,7 @@ extension Desktop {
 
     // Use the actual fidelity report, chooser and receipt-checked remembered destination.
     func exportAltium(_ exportChoice: String) async -> Bool {
-        _ = await js("AtriumNavHost.act('save'); return true")
+        _ = await js("WaffleNavHost.act('save'); return true")
         guard let choose = await sheet(), let export = findButton(exportChoice,in:choose.contentView) else {
             log(false,"first Save offers the source export after editing"); return false
         }
@@ -758,23 +758,23 @@ extension Desktop {
             let published = out.appendingPathComponent(name,isDirectory:true)
             guard bytesWithEdit("HARNESS_FIRST_EXPORT",at:published) != nil else { return false }
             destination = published
-            return await self.truthy("return AtriumNavHost.importSession()?.state === 'export-preferred' && !AtriumNavHost.isDirty()")
+            return await self.truthy("return WaffleNavHost.importSession()?.state === 'export-preferred' && !WaffleNavHost.isDirty()")
         }
         log(wrote, "the selected export contains the changed design and retains the remembered choice",
-            await js("return {status:document.querySelector('#status')?.textContent,state:AtriumNavHost.importSession()?.state}"))
+            await js("return {status:document.querySelector('#status')?.textContent,state:WaffleNavHost.importSession()?.state}"))
         guard wrote, let destination = destination, let first = bytesWithEdit("HARNESS_FIRST_EXPORT",at:destination),
               await editForeignLabel("HARNESS_REPEAT_EXPORT") else { return false }
-        _ = await js("AtriumNavHost.act('save'); return true")
+        _ = await js("WaffleNavHost.act('save'); return true")
         let repeated = await until(30) {
             guard self.d.window.attachedSheet == nil, let newer = bytesWithEdit("HARNESS_REPEAT_EXPORT",at:destination),
                   newer != first, newer.keys.sorted() == first.keys.sorted() else { return false }
             return await self.truthy("""
-                return AtriumNavHost.importSession()?.state === 'export-preferred' && !AtriumNavHost.isDirty() &&
+                return WaffleNavHost.importSession()?.state === 'export-preferred' && !WaffleNavHost.isDirty() &&
                     !document.querySelector('dialog.import-save-sheet[open]');
                 """)
         }
         log(repeated, "the next Save reuses the same export destination and preserves all member names",
-            await js("return {status:document.querySelector('#status')?.textContent,state:AtriumNavHost.importSession()?.state}"))
+            await js("return {status:document.querySelector('#status')?.textContent,state:WaffleNavHost.importSession()?.state}"))
         return repeated
     }
 
@@ -798,17 +798,17 @@ extension Desktop {
         guard let fixture = importedQuitFixture() else { log(false, "prepared the foreign Quit fixture"); return finish() }
         do { try fm.copyItem(at:fixture.root,to:privateImport) }
         catch { log(false, "copied the original foreign Quit fixture",error); return finish() }
-        _ = await js("AtriumStartPage.close(); return true")
+        _ = await js("WaffleStartPage.close(); return true")
         d.application(NSApp,openFiles:[fixture.selection.path])
         let opened = await until(30) { await truthy("""
-            const h = AtriumNavHost;
+            const h = WaffleNavHost;
             return h.importSession()?.translator === 'altium' && !h.folderProject();
             """) }
-        guard opened, let format = await js("return AtriumNavHost.importSession()?.formatLabel") as? String,
+        guard opened, let format = await js("return WaffleNavHost.importSession()?.formatLabel") as? String,
               await editForeignLabel("HARNESS_RECOVERED_IMPORT") else {
             log(false, "opened and edited a pending Altium project"); return finish()
         }
-        let binding = await js("return AtriumNavHost.importSession().id") as? String
+        let binding = await js("return WaffleNavHost.importSession().id") as? String
         do {
             guard let binding = binding, !binding.isEmpty else { throw CocoaError(.fileWriteUnknown) }
             try Data(binding.utf8).write(to:work.appendingPathComponent("out/foreign-recovery-id"))
@@ -829,7 +829,7 @@ extension Desktop {
         _ = await js("document.querySelector('dialog.foreign-import-close[open] [data-choice=cancel]').click(); return true")
         let stayed = await until(8) {
             guard cancelled == false && self.d.window.attachedSheet == nil else { return false }
-            return await self.truthy("return AtriumNavHost.isDirty() && !!AtriumNavHost.importSession()")
+            return await self.truthy("return WaffleNavHost.isDirty() && !!WaffleNavHost.importSession()")
         }
         log(stayed && importedSourceMatches(fixture.bytes,entries:fixture.entries), "Cancel preserves the unsaved import and its source files")
         guard failures == 0 else { return finish() }
@@ -851,14 +851,14 @@ extension Desktop {
         let offered = await until(25) { await truthy("""
             const d = document.querySelector('dialog.foreign-import-recovery[open]');
             return !!d?.querySelector('.foreign-import-draft [data-choice=restore]') &&
-                d.textContent.includes('Not saved yet (imported from') && AtriumNavHost.isStarter();
+                d.textContent.includes('Not saved yet (imported from') && WaffleNavHost.isStarter();
             """) }
         log(offered && importedSourceMatches(fixture.bytes,entries:fixture.entries),
             "the next launch offers the imported draft before opening it and the source directory is unchanged")
         guard offered else { return }
         _ = await js("document.querySelector('dialog.foreign-import-recovery[open] [data-choice=restore]').click(); return true")
         let restored = await until(25) { await truthy("""
-            const h = AtriumNavHost;
+            const h = WaffleNavHost;
             return h.importSession()?.id === id && h.isDirty() && !h.folderProject() &&
                 h.project().documents.some(d => d.items.some(i => i.text === 'HARNESS_RECOVERED_IMPORT'));
             """, ["id":binding]) }
@@ -868,7 +868,7 @@ extension Desktop {
 
     func editNetName(_ name: String) async -> Bool {
         await truthy("""
-            const h = AtriumNavHost;
+            const h = WaffleNavHost;
             const item = h.doc().items.find(i => i.kind === 'netlabel');
             if (!item) return false;
             h.edit(() => { item.text = name; });
@@ -879,13 +879,13 @@ extension Desktop {
     }
 
     func checkMemberSave(_ before: [String:Data], text: String) async -> [String:Data]? {
-        _ = await js("AtriumNavHost.act('save'); return true")
+        _ = await js("WaffleNavHost.act('save'); return true")
         let saved = await until(12) {
-            let clean = await self.truthy("return !AtriumNavHost.isDirty()")
+            let clean = await self.truthy("return !WaffleNavHost.isDirty()")
             if !clean { return false }
             return await self.settled(demo)
         }
-        let receipt = await js("return AtriumNavHost.folderProject().metrics().lastSave") as? [String:Any] ?? [:]
+        let receipt = await js("return WaffleNavHost.folderProject().metrics().lastSave") as? [String:Any] ?? [:]
         let after = projectBytes(demo)
         let changed = after?.filter { before[$0.key] != $0.value }.map(\.key)
         let member = after?[demoSheet].map { String(decoding: $0, as: UTF8.self) }
@@ -942,7 +942,7 @@ extension Desktop {
         let booted = await until(25) { await truthy("return !!document.querySelector(selector)", ["selector":launchDialog]) }
         log(booted, "app boots and the start page shows")
         if !booted {
-            let state = await js("return JSON.stringify({page:document.readyState, editor:!!globalThis.AtriumNavHost, starter:globalThis.AtriumNavHost?.isStarter(), start:!!globalThis.AtriumStartPage, status:document.getElementById('status')?.textContent, dialog:document.querySelector('dialog[open]')?.className, errors:await globalThis.AtriumDiagnostics?.entries()})")
+            let state = await js("return JSON.stringify({page:document.readyState, editor:!!globalThis.WaffleNavHost, starter:globalThis.WaffleNavHost?.isStarter(), start:!!globalThis.WaffleStartPage, status:document.getElementById('status')?.textContent, dialog:document.querySelector('dialog[open]')?.className, errors:await globalThis.WaffleDiagnostics?.entries()})")
             note("url=\(String(describing: d.web.url)) loading=\(d.web.isLoading) state=\(state ?? "nil")")
         }
         if suite == "memory" { await NativeMemorySoak(self).run(); return finish() }
@@ -971,17 +971,17 @@ extension Desktop {
         if suite == "close" { await closePrompts(); return }
         _ = await js("for (const d of document.querySelectorAll('dialog.recover-prompt[open]')) d.close(); return true")
         await shot("01-start-page")
-        let boot = await js("return {bridge: typeof AtriumHost, frozen: Object.isFrozen(AtriumHost), title: document.title, folder: typeof AtriumHost.folderAdopt}")
+        let boot = await js("return {bridge: typeof WaffleHost, frozen: Object.isFrozen(WaffleHost), title: document.title, folder: typeof WaffleHost.folderAdopt}")
         log((boot as? [String: Any])?["bridge"] as? String == "object", "native bridge injected", boot)
 
         _ = await js("document.querySelector('dialog.sp-dialog[open] [data-start-action=close]')?.click(); return true")
         let registered = await until(10) { await truthy("""
-            const X = globalThis.AtriumExtensions;
-            return !AtriumStartPage.isOpen() && X?.attached && X.list().some(e => e.id === 'waffle.calculators');
+            const X = globalThis.WaffleExtensions;
+            return !WaffleStartPage.isOpen() && X?.attached && X.list().some(e => e.id === 'waffle.calculators');
             """) }
         log(registered, "Continue to editor registers the calculator extension")
         let ext = await js("""
-            const X = globalThis.AtriumExtensions;
+            const X = globalThis.WaffleExtensions;
             if (!registered) return {error: 'Calculator extension registration timed out'};
             let result;
             try {
@@ -1000,20 +1000,20 @@ extension Desktop {
 
         // 3. Pause All Extensions with ⌘⇧Esc
         keyEquivalentPause()
-        var paused = await until(3) { await truthy("return AtriumExtensions.safeMode === true") }
+        var paused = await until(3) { await truthy("return WaffleExtensions.safeMode === true") }
         var how = "key event through NSApp.sendEvent"
         if !paused {
             if let ev = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .shift], timestamp: 0, windowNumber: d.window.windowNumber,
                                          context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) {
                 _ = NSApp.mainMenu?.performKeyEquivalent(with: ev)
             }
-            paused = await until(3) { await truthy("return AtriumExtensions.safeMode === true") }
+            paused = await until(3) { await truthy("return WaffleExtensions.safeMode === true") }
             how = "main menu key equivalent"
         }
-        let after = await js("return {safe: AtriumExtensions.safeMode, workers: AtriumExtensions.workers.length, status: AtriumExtensions.list().find(e => e.id === 'waffle.calculators')?.status}")
+        let after = await js("return {safe: WaffleExtensions.safeMode, workers: WaffleExtensions.workers.length, status: WaffleExtensions.list().find(e => e.id === 'waffle.calculators')?.status}")
         log(paused, "⌘⇧Esc pauses all extensions (" + how + ")", after)
         await shot("02-extensions-paused")
-        _ = await js("AtriumExtensions.setSafeMode(false); return true")
+        _ = await js("WaffleExtensions.setSafeMode(false); return true")
 
         if suite == "history" { await gitStep(); return finish(close: true) }
         do { try await prepareProject(demo) }
@@ -1026,14 +1026,14 @@ extension Desktop {
         log(stored.first?["path"] as? String == canon(demo), "recent-projects.json records the adopted manifest", stored)
 
         let recent = await js("""
-            const H = AtriumHost, list = await H.refreshRecentFiles(), out = {list};
+            const H = WaffleHost, list = await H.refreshRecentFiles(), out = {list};
             for (const [k, path] of [['etc', '/etc/hosts'], ['traversal', selectedPath.replace('/proj/', '/proj/../proj/')], ['number', 42], ['relative', 'proj/Demo.waffle']]) {
               try { await H.openRecent({path}); out[k] = 'OPENED'; } catch (e) { out[k] = e.message; }
             }
             const files = await H.openRecent(list[0]);
             out.files = files.filter(f => f.folderProject?.grant && f.folderProject.manifest === 'Demo.waffle').map(f => f.name);
             for (const f of files) if (f.folderProject?.grant) await H.folderClose({grant:f.folderProject.grant});
-            const palette = globalThis.AtriumPalette || await AtriumLazy.need('AtriumPalette');
+            const palette = globalThis.WafflePalette || await WaffleLazy.need('WafflePalette');
             out.palette = (palette.entries('') || []).map(e => e.key);
             return out;
             """, ["selectedPath": canon(demo)])
@@ -1053,7 +1053,7 @@ extension Desktop {
         log(await editNetName("Harness saved two"), "a new active sheet edit follows the extra reads")
         _ = await checkMemberSave(first, text: "Harness saved two")
         let draftsRetired = await truthy("""
-            const s = AtriumNavHost.folderProject();
+            const s = WaffleNavHost.folderProject();
             await s.flushDrafts(); return !s.dirty && (await s.listDrafts()).length === 0 && !s.draftMetrics().pending;
             """)
         log(draftsRetired, "the saved session settles its private draft")
@@ -1066,7 +1066,7 @@ extension Desktop {
             expected[other.lastPathComponent] = try interruptTransaction(other, saved: expected)
             guard let otherEditor = await openWindow(other) else { log(false, "Finder opens an interrupted native transaction"); return finish() }
             let otherHarness = Harness(otherEditor)
-            let reopened = await otherHarness.truthy("return AtriumNavHost.project().name === 'Recovered journal' && !AtriumNavHost.isDirty()")
+            let reopened = await otherHarness.truthy("return WaffleNavHost.project().name === 'Recovered journal' && !WaffleNavHost.isDirty()")
             let idle = await otherHarness.settled(other)
             log(reopened && idle && projectBytes(other) == expected,
                 "Finder replays the acknowledged native journal and leaves other members byte-identical")
@@ -1095,9 +1095,9 @@ extension Desktop {
         // 10. readFile for library sources
         let reads = await js("""
             const out = {};
-            const f = await AtriumHost.readFile(lib); out.ok = {name: f.name, path: f.path, text: await f.text()};
+            const f = await WaffleHost.readFile(lib); out.ok = {name: f.name, path: f.path, text: await f.text()};
             for (const [k, p] of [['secret', secret], ['symlink', linked], ['traversal', lib.replace('/libs/', '/libs/../libs/')], ['project', demo], ['relative', 'libs/parts.atrlib']]) {
-              try { await AtriumHost.readFile(p); out[k] = 'READ'; } catch (e) { out[k] = e.message; }
+              try { await WaffleHost.readFile(p); out[k] = 'READ'; } catch (e) { out[k] = e.message; }
             }
             return out;
             """, ["lib": canon(library), "secret": canon(secret), "linked": linked.path, "demo": canon(demo)])
@@ -1117,7 +1117,7 @@ extension Desktop {
         log(reloadButton && reloaded, "Library sources › Reload re-reads the .atrlib from disk")
         _ = await js("for (const d of document.querySelectorAll('dialog[open]')) d.close(); return true")
         // The library pick panel (the user's choice there is what allows readFile)
-        _ = await js("window.__picked = undefined; AtriumHost.pickFile(['.atrlib', '.json']).then(v => window.__picked = v ? v.name : null, e => window.__picked = 'ERR ' + e.message); return true")
+        _ = await js("window.__picked = undefined; WaffleHost.pickFile(['.atrlib', '.json']).then(v => window.__picked = v ? v.name : null, e => window.__picked = 'ERR ' + e.message); return true")
         if let panel = await sheet() as? NSOpenPanel {
             let types = panel.allowedContentTypes.compactMap { $0.preferredFilenameExtension }
             log(types.contains("atrlib") && types.contains("json"), "Open library file shows an open panel for .atrlib/.json", types)
@@ -1128,8 +1128,8 @@ extension Desktop {
         // 11. Print (PDFKit) and PDF export
         _ = await js("""
             window.__printed = undefined;
-            if (globalThis.AtriumLazy && !globalThis.AtriumPrint) await AtriumLazy.need('AtriumPrint');
-            AtriumPrint.print(AtriumNavHost.project(), {...AtriumPrint.DEFAULTS}, 'Harness.pdf').then(v => window.__printed = v, e => window.__printed = 'ERR ' + e.message);
+            if (globalThis.WaffleLazy && !globalThis.WafflePrint) await WaffleLazy.need('WafflePrint');
+            WafflePrint.print(WaffleNavHost.project(), {...WafflePrint.DEFAULTS}, 'Harness.pdf').then(v => window.__printed = v, e => window.__printed = 'ERR ' + e.message);
             return true
             """)
         if let printSheet = await sheet(15) {
@@ -1145,8 +1145,8 @@ extension Desktop {
         UserDefaults.standard.set(work.appendingPathComponent("out").path, forKey: "NSNavLastRootDirectory")
         _ = await js("""
             window.__pdf = undefined;
-            const bytes = AtriumPrint.build(AtriumNavHost.project(), {...AtriumPrint.DEFAULTS}).bytes();
-            AtriumHost.exportFile('Harness.pdf', bytes).then(v => window.__pdf = v, e => window.__pdf = 'ERR ' + e.message); return true
+            const bytes = WafflePrint.build(WaffleNavHost.project(), {...WafflePrint.DEFAULTS}).bytes();
+            WaffleHost.exportFile('Harness.pdf', bytes).then(v => window.__pdf = v, e => window.__pdf = 'ERR ' + e.message); return true
             """)
         if let panel = await sheet() as? NSSavePanel {
             panel.directoryURL = work.appendingPathComponent("out")
@@ -1194,7 +1194,7 @@ extension Desktop {
         let made = await js(fixtureWriter + """
             const copy = x => structuredClone(x);
             const pcb = p => p.documents.find(d => d.kind === 'pcb'), part = (p, r) => pcb(p).items.find(i => i.kind === 'part' && i.ref === r);
-            const v0 = AtriumParts.example();
+            const v0 = WaffleParts.example();
             v0.name = name;
             const v1 = copy(v0); part(v1, 'R1').x += 4;
             const v2 = copy(v1); part(v2, 'C1').value = '22 nF';
@@ -1204,7 +1204,7 @@ extension Desktop {
             const initial = fixtureFiles(v0, filename, pcb(v0).id);
             const owner = initial.find(row => row.path.endsWith('.wpcb'));
             if (!owner) throw Error('The initial history fixture needs its native PCB owner');
-            const M = AtriumFormat2Model, F = AtriumFormat2, utf8 = new TextDecoder();
+            const M = WaffleFormat2Model, F = WaffleFormat2, utf8 = new TextDecoder();
             const board = M.parse(new TextEncoder().encode(owner.text));
             const original = new Map(pcb(v0).items.map(item => [item.id, JSON.stringify(item)]));
             const versions = [v0, v1, v2, v3, v4, f1].map(project => {
@@ -1254,7 +1254,7 @@ extension Desktop {
             try writeFixture(versions[4], to: manifest)
             try run(["commit", "-qam", "Rotate R1 to shorten the feedback loop"], daysAgo:0.1)
         } catch { log(false, "created a real Git repository with branches and a tag", error); return }
-        _ = await js("AtriumStartPage.close(); return true")
+        _ = await js("WaffleStartPage.close(); return true")
         guard let editor = await openWindow(manifest) else { log(false, "Finder opens the current native Git head"); return }
         let probe = editor === d ? self : Harness(editor)
         await probe.verifyGit(manifest, r1:r1, boardId:boardId)
@@ -1266,7 +1266,7 @@ extension Desktop {
 
     func verifyGit(_ manifest: URL, r1: String, boardId: String) async {
         let q = await js("""
-            const H = AtriumHost, out = {};
+            const H = WaffleHost, out = {};
             try {
                 const refs = await H.gitQuery('refs');
                 out.branches = refs.refs.filter(r => r.kind === 'branch').map(r => r.short).sort();
@@ -1280,7 +1280,7 @@ extension Desktop {
                 }
                 const peek = (await H.gitQuery('folderRevisions',{revisions:[refs.head]})).revisions[0];
                 out.committed = !!peek.files[board] && !!peek.files[sheet];
-                const saved = await AtriumNavHost.requireProjectClosure({purpose:'history',saved:true});
+                const saved = await WaffleNavHost.requireProjectClosure({purpose:'history',saved:true});
                 const resistor = saved.project.documents.find(doc => doc.kind === 'pcb').items.find(i => i.ref === 'R1');
                 out.worktree = resistor.angle === 90 && Math.abs(resistor.x - 12.4) < 1e-6;
                 for (const [key, op, args] of [['push','push',{}],['exec','log',{exec:'x'}],
@@ -1298,7 +1298,7 @@ extension Desktop {
             "the native Git bridge refuses writes, unknown keys, option-like values and old single-file reads",
             q.filter { ["push","exec","bad","ref","legacy"].contains($0.key) })
         // Revision picker
-        _ = await js("AtriumLazy.need('AtriumGitPicker').then(() => AtriumGitPicker.pickPair({title: 'Compare revisions', after: {type: 'working'}})); return true")
+        _ = await js("WaffleLazy.need('WaffleGitPicker').then(() => WaffleGitPicker.pickPair({title: 'Compare revisions', after: {type: 'working'}})); return true")
         _ = await until(15) { await truthy("return document.querySelectorAll('dialog.gp-dialog[open] .gp-row').length === 7") }
         _ = await js("const r = document.querySelectorAll('dialog.gp-dialog[open] .gp-row')[1]; r?.click(); return true")
         await pause(0.4); await shot("20-git-picker")
@@ -1319,24 +1319,24 @@ extension Desktop {
         screen.setOcclusionDetection(false)
         d.window.orderOut(nil); d.window.orderFrontRegardless(); d.window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        _ = await js("AtriumPower.host({occluded:false}); return true")
+        _ = await js("WafflePower.host({occluded:false}); return true")
         // The native file-origin worker must produce real design summaries and previews.
-        _ = await js("AtriumNavHost.act('project-history'); return true")
+        _ = await js("WaffleNavHost.act('project-history'); return true")
         let visual = await until(20) { await truthy("""
             const row = document.querySelector('.hv-row[data-type=commit]');
             const changed = [...document.querySelectorAll('.hv-row[data-type=commit]')].find(r => r.querySelector('.ui-dot'));
-            if (row && changed && AtriumHistoryView.state().sel !== changed.dataset.key) changed.click();
+            if (row && changed && WaffleHistoryView.state().sel !== changed.dataset.key) changed.click();
             return !!document.querySelector('.hv-details .hv-headline') &&
               document.querySelectorAll('.hv-details .hv-tile').length === 2 &&
               !!document.querySelector('.hv-details .hv-tile .hv-changed') &&
               getComputedStyle(document.querySelector('.hv-view')).backgroundColor !== 'rgba(0, 0, 0, 0)';
             """) }
-        log(visual, "Project History renders first-parent design summaries in a file-origin worker", await js("return {power:AtriumPower.state(), hidden:document.hidden, height:document.querySelector('.hv-scroll')?.clientHeight, rows:document.querySelectorAll('.hv-row').length, line:document.querySelector('.hv-headline')?.textContent}"))
+        log(visual, "Project History renders first-parent design summaries in a file-origin worker", await js("return {power:WafflePower.state(), hidden:document.hidden, height:document.querySelector('.hv-scroll')?.clientHeight, rows:document.querySelectorAll('.hv-row').length, line:document.querySelector('.hv-headline')?.textContent}"))
         await shot("project-history")
-        _ = await js("AtriumHistoryView.close(); return true")
+        _ = await js("WaffleHistoryView.close(); return true")
         screen.setOcclusionDetection(true)
         // File history
-        _ = await js("AtriumNavHost.act('file-history'); return true")
+        _ = await js("WaffleNavHost.act('file-history'); return true")
         let fh = await until(15) { await truthy("""
             const actual = [...document.querySelectorAll('.hv-row[data-type=commit] .ui-row-title')].map(n => n.textContent);
             const expected = ['Rotate R1 to shorten the feedback loop','Widen the VIN track',
@@ -1346,10 +1346,10 @@ extension Desktop {
         await shot("21-git-file-history")
         log(fh, "file history lists the five commits on main that changed a native project member",
             await js("return [...document.querySelectorAll('.hv-row[data-type=commit] .ui-row-title')].map(n => n.textContent)"))
-        _ = await js("AtriumHistoryView.close(); return true")
+        _ = await js("WaffleHistoryView.close(); return true")
         // Blame line in Properties
         let selected = await truthy("""
-            const H = AtriumNavHost;
+            const H = WaffleNavHost;
             await H.selectDocument(p);
             H.select([r], r);
             if (document.body.classList.contains('hide-right')) H.act('toggle-right');
@@ -1368,19 +1368,19 @@ extension Desktop {
         _ = await js("for (const d of document.querySelectorAll('dialog[open]')) d.close(); return true")
         log(selected && blamed, "Properties shows who last changed the selected part", await js("return document.querySelector('#inspector .blame-line')?.textContent"))
         // Show History of This Object
-        _ = await js("AtriumNavHost.act('object-history'); return true")
-        let hist = await until(15) { await truthy("return AtriumHistoryView.state()?.query.object === 'R1' && AtriumHistoryView.state().objectHits >= 3") }
+        _ = await js("WaffleNavHost.act('object-history'); return true")
+        let hist = await until(15) { await truthy("return WaffleHistoryView.state()?.query.object === 'R1' && WaffleHistoryView.state().objectHits >= 3") }
         await shot("23-git-object-history")
         log(hist, "Show History of This Object lists every change to R1",
             await js("return [...document.querySelectorAll('.hv-row[data-type=commit] .ui-row-title')].map(n => n.textContent)"))
-        _ = await js("AtriumHistoryView.close(); return true")
+        _ = await js("WaffleHistoryView.close(); return true")
         // A conflicting merge (no driver: Git's text merge stops on R1) and the merge view.
         let root = manifest.deletingLastPathComponent()
         let merged = git(["merge", "--no-edit", "feature/connector"], in: root)
         let conflicts = git(["diff", "--name-only", "--diff-filter=U"], in: root).1
         log(merged.0 != 0 && conflicts.trimmingCharacters(in:.whitespacesAndNewlines) == demoBoard,
             "Git reports a real unmerged PCB owner on the feature branch", merged.1)
-        _ = await js("AtriumNavHost.act('merge-conflicts'); return true")
+        _ = await js("WaffleNavHost.act('merge-conflicts'); return true")
         let mg = await until(15) { await truthy("return document.querySelectorAll('dialog.mg-dialog[open] .mg-row').length === 1") }
         let checked = await until(15) { await truthy("""
             const check = document.querySelector('dialog.mg-dialog[open] .mg-checks')?.textContent || '';
@@ -1418,13 +1418,13 @@ extension Desktop {
         do { try await prepareProject(demo) }
         catch { log(false, "prepared the native recovery fixture", error); return }
         guard let saved = projectBytes(demo), await openFixture(demo),
-              let oldGrant = await js("return AtriumHost.folderGitGrant") as? String,
+              let oldGrant = await js("return WaffleHost.folderGitGrant") as? String,
               await writePrivateDraft("Private fixture draft") else {
             log(false, "a dirty private draft is durable before renderer termination"); return
         }
         let old = d.web!
         if let recorder = (old as? EditorWebView)?.inputLog {
-            _ = await js("return await AtriumHost.inputDiagnostics('start')")
+            _ = await js("return await WaffleHost.inputDiagnostics('start')")
             recorder.gesture("pinch")
             log((recorder.inspect("read")?["rows"] as? [[String: Any]])?.count == 1, "the active editor records requested input categories")
         }
@@ -1436,7 +1436,7 @@ extension Desktop {
             "WebContent termination clears the previous editor's input diagnostics")
         restart.performClick(nil)
         let prompt = await waitForDraft("Demo", of: demo)
-        let newGrant = await js("return AtriumHost.folderGitGrant") as? String
+        let newGrant = await js("return WaffleHost.folderGitGrant") as? String
         log(d.web !== old && prompt && newGrant != nil && newGrant != oldGrant,
             "a fresh renderer reopens the saved folder with a new grant and offers its private draft")
         log(projectBytes(demo) == saved, "offering the private draft leaves every saved member byte-identical")
@@ -1481,10 +1481,10 @@ extension Desktop {
             let exported = await until(5) { confirmed && (try? String(contentsOf: reportURL, encoding: .utf8)) == preview }
             log(exported, "Save report writes the exact preview through the native save panel")
         }
-        _ = await js("document.querySelector('dialog.diagnostics-dialog[open]')?.close(); AtriumNavHost.act('save-all'); return true")
+        _ = await js("document.querySelector('dialog.diagnostics-dialog[open]')?.close(); WaffleNavHost.act('save-all'); return true")
         let clean = await until(12) {
             let clean = await self.truthy("""
-                const s = AtriumNavHost.folderProject();
+                const s = WaffleNavHost.folderProject();
                 await s.flushDrafts();
                 return !s.dirty && (await s.listDrafts()).length === 0;
                 """)
@@ -1516,7 +1516,7 @@ extension Desktop {
         do { try await prepareProject(project) }
         catch { log(false, "prepared the native watchdog fixture", error); return }
         guard let saved = projectBytes(project), await openFixture(project),
-              let oldGrant = await js("return AtriumHost.folderGitGrant") as? String,
+              let oldGrant = await js("return WaffleHost.folderGitGrant") as? String,
               await writePrivateDraft("Hung editor draft") else {
             log(false, "a private draft is durable before the page hangs"); return
         }
@@ -1535,12 +1535,12 @@ extension Desktop {
         log(true, "a page that stops answering gets a Wait / Restart Editor sheet")
         restart.performClick(nil)
         let prompt = await waitForDraft("Hang", of: project)
-        let newGrant = await js("return AtriumHost.folderGitGrant") as? String
+        let newGrant = await js("return WaffleHost.folderGitGrant") as? String
         log(d.web !== old && prompt && newGrant != nil && newGrant != oldGrant && d.window.attachedSheet == nil,
             "Restart Editor reopens the saved folder and offers the draft without a second native question")
         let restored = await restoreDraft("Hung editor draft")
         log(restored && projectBytes(project) == saved, "only the explicit Restore changes the working copy")
-        let reasons = await js("return (await AtriumHost.crashHistory()).map(r => r.reason)") as? [String] ?? []
+        let reasons = await js("return (await WaffleHost.crashHistory()).map(r => r.reason)") as? [String] ?? []
         log(reasons.last == "unresponsive", "Crash Diagnostics records the unresponsive editor", reasons)
     }
 
@@ -1656,7 +1656,7 @@ extension Desktop {
     }
 
     func closePrompts() async {
-        _ = await js("AtriumStartPage.close(); return true")
+        _ = await js("WaffleStartPage.close(); return true")
         let files = ["Saved", "Discarded", "QuitA", "QuitB"].map(fixtureManifest)
         do { for file in files { try await prepareProject(file) } }
         catch { log(false, "prepared the separated native folders for close and quit", error); return finish() }
@@ -1666,25 +1666,25 @@ extension Desktop {
 
         // 1. An untitled project with unsaved changes: the sheet, then Cancel.
         let untitled = await truthy("""
-            await AtriumNavHost.replaceProject(AtriumParts.example(), {copy: true, dirty: false});
-            globalThis.AtriumStartPage?.close?.();
+            await WaffleNavHost.replaceProject(WaffleParts.example(), {copy: true, dirty: false});
+            globalThis.WaffleStartPage?.close?.();
             for (const d of document.querySelectorAll('dialog[open]')) d.close();
             await new Promise(r => setTimeout(r, 300));
-            globalThis.AtriumStartPage?.close?.();
+            globalThis.WaffleStartPage?.close?.();
             for (const d of document.querySelectorAll('dialog[open]')) d.close();
-            const board = AtriumNavHost.project().documents.find(d => d.kind === 'pcb');
-            if (board) AtriumNavHost.selectDocument(board.id);
-            AtriumNavHost.edit(() => { AtriumNavHost.project().name = 'Close Prompt Board'; });
+            const board = WaffleNavHost.project().documents.find(d => d.kind === 'pcb');
+            if (board) WaffleNavHost.selectDocument(board.id);
+            WaffleNavHost.edit(() => { WaffleNavHost.project().name = 'Close Prompt Board'; });
             await new Promise(r => setTimeout(r, 200));
-            try { AtriumNavHost.view().fit(AtriumNavHost.doc(), AtriumNavHost.defs()); AtriumNavHost.redraw(); } catch {}
+            try { WaffleNavHost.view().fit(WaffleNavHost.doc(), WaffleNavHost.defs()); WaffleNavHost.redraw(); } catch {}
             await new Promise(r => setTimeout(r, 400));
             await new Promise(r => setTimeout(r, 50));
-            return AtriumNavHost.isDirty() && !AtriumHost.folderGitGrant
+            return WaffleNavHost.isDirty() && !WaffleHost.folderGitGrant
             """)
         // Home may open again once the starter is replaced: close it so the picture shows the board.
         _ = await until(3) { await self.truthy("""
             document.querySelector('dialog.sp-dialog[open] [data-start-action=close]')?.click();
-            globalThis.AtriumStartPage?.close?.(); for (const d of document.querySelectorAll('dialog[open]')) d.close();
+            globalThis.WaffleStartPage?.close?.(); for (const d of document.querySelectorAll('dialog[open]')) d.close();
             await new Promise(r => setTimeout(r, 300));
             return !document.querySelector('dialog[open]')
             """) }
@@ -1708,7 +1708,7 @@ extension Desktop {
         await sheetShot("close-sheet")
         press("Cancel", first.sheet)
         await pause(0.6)
-        let keptDirty = await truthy("return AtriumNavHost.isDirty()")
+        let keptDirty = await truthy("return WaffleNavHost.isDirty()")
         log(d.window.isVisible && d.window.attachedSheet == nil && d.window.isDocumentEdited && keptDirty,
             "Cancel keeps the window and its unsaved changes")
 
@@ -1721,18 +1721,18 @@ extension Desktop {
         log(panel != nil, "Save on an untitled project opens the save panel")
         if let panel = panel { d.window.endSheet(panel, returnCode: .cancel) }
         await pause(1.2)
-        let stillDirty = await truthy("return AtriumNavHost.isDirty()")
+        let stillDirty = await truthy("return WaffleNavHost.isDirty()")
         log(d.window.isVisible && d.window.attachedSheet == nil && d.window.isDocumentEdited && stillDirty
             && !fm.fileExists(atPath: fresh.path), "a cancelled save panel keeps the window open, still unsaved")
         // A later ordinary save (the File menu's, or ⌘S) saves and leaves the window open.
-        _ = await js("window.__saved = undefined; AtriumNavHost.saveProject().then(v => window.__saved = v, e => window.__saved = 'ERR ' + e.message); return true")
+        _ = await js("window.__saved = undefined; WaffleNavHost.saveProject().then(v => window.__saved = v, e => window.__saved = 'ERR ' + e.message); return true")
         if let panel = await sheet() as? NSSavePanel {
             panel.directoryURL = destination
             panel.nameFieldStringValue = fresh.deletingPathExtension().lastPathComponent
             await pause(0.8)
             _ = await confirm(panel)
         } else { log(false, "the ordinary save opens the save panel") }
-        let savedLater = await until(10) { await truthy("return window.__saved === true && !AtriumNavHost.isDirty()") }
+        let savedLater = await until(10) { await truthy("return window.__saved === true && !WaffleNavHost.isDirty()") }
         await pause(1)
         let initialBinding = await bound(to: fresh)
         let written = projectBytes(fresh)

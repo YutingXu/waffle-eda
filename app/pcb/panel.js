@@ -1,6 +1,6 @@
 "use strict";
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
-if (!globalThis.AtriumBoardShape && typeof require === "function") require("./board-shape-core.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleBoardShape && typeof require === "function") require("./board-shape-core.js");
 // Panelization (Tools › Panelize…): a panel document that places boards in an
 // embedded array, in the manner of Altium's embedded board arrays and EasyEDA's
 // panel editor. The panel stores references and parameters only; every view,
@@ -39,10 +39,10 @@ if (!globalThis.AtriumBoardShape && typeof require === "function") require("./bo
 // parts a suffix: R1 of instance 3 is R1_3.
 //
 // ALL FAB LIMITS USED BY THE PANEL CHECK ARE APPROXIMATE.
-globalThis.AtriumPanel = (() => {
+globalThis.WafflePanel = (() => {
   const VERSION = 1;
-  const A = () => globalThis.Atrium;
-  const F = () => globalThis.AtriumFabOutputs;
+  const A = () => globalThis.Waffle;
+  const F = () => globalThis.WaffleFabOutputs;
   const APPROX = "Panel checks are approximate. Check the panel against the fab's current panelization rules before ordering.";
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const fin = v => typeof v === "number" && Number.isFinite(v);
@@ -216,15 +216,15 @@ globalThis.AtriumPanel = (() => {
     const outline = Array.isArray(board.outline) && board.outline.length >= 3 ? board.outline : null;
     const box = outline ? A().bounds(outline) : A().docBounds(board, defs) || [0, 0, 10, 10];
     const w = box[2] - box[0], h = box[3] - box[1];
-    const rect = !!outline && Math.abs(Math.abs(AtriumBoardShape.polyArea(outline)) - w * h) <= Math.max(1e-6, w * h * 1e-4);
-    const shape = globalThis.AtriumBoardShape?.fresh?.(board) || null;
+    const rect = !!outline && Math.abs(Math.abs(WaffleBoardShape.polyArea(outline)) - w * h) <= Math.max(1e-6, w * h * 1e-4);
+    const shape = globalThis.WaffleBoardShape?.fresh?.(board) || null;
     const poly = outline ? outline.filter((p, i, a) => !i || p[0] !== a[i - 1][0] || p[1] !== a[i - 1][1]) : [[box[0], box[1]], [box[2], box[1]], [box[2], box[3]], [box[0], box[3]]];
     return {board, box, w, h, rect: !outline || rect, outline: !!outline, poly, cutouts: shape?.cutouts || [], center: [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2]};
   }
 
   // ------------------------------------------------------------------ rectangles to profile
   // Boundary of a union of axis-aligned rectangles, on the compressed grid of their edges.
-  // Outer loops run counter-clockwise on screen (Y down), holes clockwise (AtriumBoardShape convention).
+  // Outer loops run counter-clockwise on screen (Y down), holes clockwise (WaffleBoardShape convention).
   function trace(rects) {
     const K = v => r6(v);
     const xs = [...new Set(rects.flatMap(r => [K(r[0]), K(r[2])]))].sort((a, b) => a - b);
@@ -277,7 +277,7 @@ globalThis.AtriumPanel = (() => {
       });
       if (clean.length >= 3) loops.push(clean);
     }
-    const {polyArea} = AtriumBoardShape;
+    const {polyArea} = WaffleBoardShape;
     const outer = loops.filter(l => polyArea(l) < 0).sort((a, b) => polyArea(a) - polyArea(b));
     const holes = loops.filter(l => polyArea(l) > 0);
     return {outer, holes};
@@ -314,7 +314,7 @@ globalThis.AtriumPanel = (() => {
   function routed(rects, polys) {
     const U = rects.length ? trace(rects) : {outer: [], holes: []};
     const inRects = p => rects.some(r => p[0] > r[0] + 1e-9 && p[0] < r[2] - 1e-9 && p[1] > r[1] + 1e-9 && p[1] < r[3] - 1e-9);
-    const inPolys = p => polys.some(q => AtriumGeometry.inRing(p, q));
+    const inPolys = p => polys.some(q => WaffleGeometry.inRing(p, q));
     const edges = [];
     for (const l of [...U.outer, ...U.holes]) for (let i = 0; i < l.length; i++) edges.push({a: l[i], b: l[(i + 1) % l.length], cuts: [], keep: inPolys, own: "r"});
     polys.forEach(q => { for (let i = 0; i < q.length; i++) edges.push({a: q[i], b: q[(i + 1) % q.length], cuts: [], keep: inRects, own: "p"}); });
@@ -349,10 +349,10 @@ globalThis.AtriumPanel = (() => {
       if (clean.length >= 3) loops.push(clean);
     }
     // Nesting depth decides outer (even) or hole (odd); then orient.
-    const {polyArea} = AtriumBoardShape, outer = [], holes = [];
+    const {polyArea} = WaffleBoardShape, outer = [], holes = [];
     for (const l of loops) {
       const mid = [(l[0][0] + l[1][0]) / 2, (l[0][1] + l[1][1]) / 2];
-      let depth = 0; for (const o of loops) if (o !== l && AtriumGeometry.inRing(mid, o)) depth++;
+      let depth = 0; for (const o of loops) if (o !== l && WaffleGeometry.inRing(mid, o)) depth++;
       const hole = depth % 2 === 1, a = polyArea(l);
       (hole ? holes : outer).push(hole ? (a > 0 ? l : l.slice().reverse()) : (a < 0 ? l : l.slice().reverse()));
     }
@@ -401,7 +401,7 @@ globalThis.AtriumPanel = (() => {
       const center = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2], bc = x.b.center, rot = x.rot;
       const mirror = x.mirror, sign = mirror ? -1 : 1;
       const at = p => { const q = A().rotate([sign * (p[0] - bc[0]), p[1] - bc[1]], rot); return [r6(q[0] + center[0]), r6(q[1] + center[1])]; };
-      const inner = mirror ? Math.max(0, globalThis.AtriumStackup.copperLayers(x.b.board, defs).length - 2) : 0;
+      const inner = mirror ? Math.max(0, globalThis.WaffleStackup.copperLayers(x.b.board, defs).length - 2) : 0;
       const angle = degrees => ((rot + sign * (degrees || 0)) % 360 + 360) % 360;
       const layer = name => mirror ? A().pcbMirror.layer(name, inner) : name;
       const transform = {at, turn: rot, mirror, layer, angle, inner};
@@ -529,7 +529,7 @@ globalThis.AtriumPanel = (() => {
     if (traced.outer.length > 1) blocking("pieces", "The panel falls apart into " + traced.outer.length + " pieces: add rails or tabs so every board is held.");
     const cutouts = [];
     for (const i of instances) for (const c of i.info.cutouts)
-      cutouts.push(AtriumBoardShape.placeContour(c, i.T, i.rotation, i.mirror));
+      cutouts.push(WaffleBoardShape.placeContour(c, i.T, i.rotation, i.mirror));
     return {params: P, W, H, instances, rails, tabs, bites, fiducials, tooling, texts, vlines, skipped, warnings, errors, thieving,
       profile: {outer: traced.outer, holes: traced.holes, cutouts, segs}, vscore: vs, spacing: g, spacingX: gx, spacingY: gy, railGap: rg, colX, rowY, colW, rowH};
   }
@@ -582,7 +582,7 @@ globalThis.AtriumPanel = (() => {
     for (const t of texts) {
       // The plotted strokes' bounds when the stroke font is loaded, else a generous estimate.
       let box = null;
-      try { const pts = AtriumPCBText.strokeText(t.value, t.at, t.angle, t.size).strokes.flat(); if (pts?.length) box = A().bounds(pts); } catch { box = null; }
+      try { const pts = WafflePCBText.strokeText(t.value, t.at, t.angle, t.size).strokes.flat(); if (pts?.length) box = A().bounds(pts); } catch { box = null; }
       if (!box) { const len = t.value.length * t.size * 1.2; box = t.angle === 0 ? [t.at[0], t.at[1] - t.size, t.at[0] + len, t.at[1]] : [t.at[0] - t.size, t.at[1] - len, t.at[0], t.at[1]]; }
       const w = Math.max(.12, t.size / 7) / 2 + c;
       boxes.push([box[0] - w, box[1] - w, box[2] + w, box[3] + w]);
@@ -629,13 +629,13 @@ globalThis.AtriumPanel = (() => {
     const outer = G.profile.outer[0];
     if (!outer) return null;
     const S = G.profile.segs;
-    if (S) return {version: 1, contour: S.outer[0], cutouts: [...S.holes, ...G.profile.cutouts], source: "panel", sig: globalThis.AtriumBoardShape?.signature?.(outer)};
+    if (S) return {version: 1, contour: S.outer[0], cutouts: [...S.holes, ...G.profile.cutouts], source: "panel", sig: globalThis.WaffleBoardShape?.signature?.(outer)};
     const cutouts = [...G.profile.holes.map(segsOf), ...G.profile.cutouts];
-    return {version: 1, contour: segsOf(outer), cutouts, source: "panel", sig: globalThis.AtriumBoardShape?.signature?.(outer)};
+    return {version: 1, contour: segsOf(outer), cutouts, source: "panel", sig: globalThis.WaffleBoardShape?.signature?.(outer)};
   }
   function textStrokes(G) {
     const out = [];
-    for (const t of G.texts) for (const s of AtriumPCBText.strokeText(t.value, t.at, t.angle, t.size).strokes) out.push(s);
+    for (const t of G.texts) for (const s of WafflePCBText.strokeText(t.value, t.at, t.angle, t.size).strokes) out.push(s);
     return out;
   }
 
@@ -657,8 +657,8 @@ globalThis.AtriumPanel = (() => {
     if (f.points) g.points = f.points.map(T);
     if (f.holes) g.holes = f.holes.map(h => h.map(T));
     if (f.bridged) g.bridged = f.bridged.map(T);
-    if (f.contour) g.contour = AtriumBoardShape.placeContour(f.contour,T,turn,mirror);
-    if (f.holeContours) g.holeContours = f.holeContours.map(c => AtriumBoardShape.placeContour(c,T,turn,mirror));
+    if (f.contour) g.contour = WaffleBoardShape.placeContour(f.contour,T,turn,mirror);
+    if (f.holeContours) g.holeContours = f.holeContours.map(c => WaffleBoardShape.placeContour(c,T,turn,mirror));
     if (f.rings) g.rings = f.rings.map(r => { const o = new Float64Array(r.length); for (let i = 0; i + 1 < r.length; i += 2) { const q = T([r[i], r[i + 1]]); o[i] = q[0]; o[i + 1] = q[1]; } return o; });
     if (f.pad) g.pad = {...f.pad, angle: angle(f.pad.angle),
       ...(mirror && f.pad.poly && {poly:f.pad.poly.map(([x,y]) => [-x,y])})};
@@ -692,7 +692,7 @@ globalThis.AtriumPanel = (() => {
     if (blockers.length) fail("The panel cannot be fabricated: " + blockers.map(e => e.message).join(" "));
     return {doc, layout: G, modelOf};
   }
-  // A model AtriumFabOutputs.plan/generate/gerber/drill/pickPlace accept, for the whole panel.
+  // A model WaffleFabOutputs.plan/generate/gerber/drill/pickPlace accept, for the whole panel.
   function analyse(project, ref, options = {}, prepared) {
     const {doc, layout: G, modelOf} = prepared || prepare(project, ref, options), Fo = F();
     const base = modelOf(G.instances[0].board), notes = new Map(), note = (m, n = 1) => notes.set(m, (notes.get(m) || 0) + n);
@@ -763,7 +763,7 @@ globalThis.AtriumPanel = (() => {
       const list = G.vlines.map(l => ({t: "stroke", points: [l.a, l.b], width: .1}));
       for (const l of G.vlines) {
         const at = l.axis === "x" ? [l.at + .4, 2.2] : [.6, l.at - .4];
-        for (const s of AtriumPCBText.strokeText("V-CUT", at, l.axis === "x" ? -90 : 0, 1).strokes) list.push({t: "stroke", points: s, width: .12});
+        for (const s of WafflePCBText.strokeText("V-CUT", at, l.axis === "x" ? -90 : 0, 1).strokes) list.push({t: "stroke", points: s, width: .12});
       }
       layers.set("vcut", list);
       extraLayers.push(vcut);
@@ -771,7 +771,7 @@ globalThis.AtriumPanel = (() => {
     }
     for (const w of G.warnings) note("Panel: " + w);
     const outer = G.profile.outer[0] || [[0, 0], [G.W, 0], [G.W, G.H], [0, G.H]];
-    const shape = globalThis.AtriumBoardShape ? shapeOf(G) : null;
+    const shape = globalThis.WaffleBoardShape ? shapeOf(G) : null;
     if (!shape) note("Panel profile: only the outer frame was plotted (board-shape.js is not loaded).");
     const pdoc = {...base.doc, id: doc.id, name: doc.name};
     delete pdoc.origin;
@@ -785,7 +785,7 @@ globalThis.AtriumPanel = (() => {
       ...(options.odbRepeat && {odbBoards:new Map(G.instances.map(i => [i.board.id, modelOf(i.board)]))})});
   }
   const baseName = s => (F()?.baseName ? F().baseName(s) : String(s || "Panel").replace(/[\\/:*?"<>|]/g, "-"));
-  // Like AtriumFabOutputs.build, for a panel: {name, files, warnings, model, options}.
+  // Like WaffleFabOutputs.build, for a panel: {name, files, warnings, model, options}.
   function build(project, ref, options = {}) {
     const Fo = F(), model = analyse(project, ref, options), p = Fo.plan(model, options);
     const files = p.files.map(f => ({name: f.name, kind: f.kind, title: f.title, ...Fo.generate(model, p, f)}));
@@ -933,7 +933,7 @@ globalThis.AtriumPanel = (() => {
 
   // ------------------------------------------------------------------ preview / STEP document
   function movePour(r, {at:T, layer}) {
-    const P = globalThis.AtriumPCBPours;
+    const P = globalThis.WafflePCBPours;
     const rings = P.contours(r).map(ring => Array.from({length: ring.length / 2}, (_, i) => T([ring[2 * i], ring[2 * i + 1]])));
     return P.region(rings, layer(r.layer), r.net, r.arcs && {arcs: placedRuns(r.arcs, T)});
   }
@@ -953,7 +953,7 @@ globalThis.AtriumPanel = (() => {
   // Keep the layout transform and generated tooling shared with the flattened view.
   // Occurrence identity is the authored row/column, independent of skipped cells.
   function resolvedPlacement(project, doc, defs) {
-    const layout = AtriumPanel.layout(project, doc, defs);
+    const layout = WafflePanel.layout(project, doc, defs);
     const first = layout.instances[0]?.board;
     const board = {id: doc.id, kind: "pcb", name: doc.name, items: panelItems(layout),
       outline: layout.profile.outer[0] || [], stackup: first?.stackup};
@@ -965,7 +965,7 @@ globalThis.AtriumPanel = (() => {
   const occurrenceId = (inst, id) => "P" + inst.index + ":" + id;
   function occurrenceItem(item, inst, originalDefs, mappedDefs) {
     const {at, layer, angle, inner, mirror, turn} = inst.transform, M = A().pcbMirror;
-    const PCB = globalThis.AtriumPCBAppearance, S = globalThis.AtriumBoardShape;
+    const PCB = globalThis.WafflePCBAppearance, S = globalThis.WaffleBoardShape;
     const pad = item.kind === "pad" || item.kind === "via";
     const out = {...(mirror && pad ? M.pad(item, inner) : item), id: occurrenceId(inst,item.id)};
     if (Array.isArray(item.points)) out.points = item.points.map(at);
@@ -1034,19 +1034,19 @@ globalThis.AtriumPanel = (() => {
         try { current = F()?.pourStatus?.(inst.board, defs, project) === "current"; } catch { /* unavailable copper */ }
         currentPours.set(inst.board, current);
       }
-      if (currentPours.get(inst.board) && globalThis.AtriumPCBPours) for (const r of inst.board.pcbDrawing.pours) { try { pours.push(movePour(r, inst.transform)); } catch { /* undecodable region */ } }
+      if (currentPours.get(inst.board) && globalThis.WafflePCBPours) for (const r of inst.board.pcbDrawing.pours) { try { pours.push(movePour(r, inst.transform)); } catch { /* undecodable region */ } }
     }
     items.push(...panelItems(G));
     const outer = G.profile.outer[0] || [[0, 0], [G.W, 0], [G.W, G.H], [0, G.H]];
     const flat = {id: doc.id + ":view", kind: "pcb", name: doc.name, grid: first?.grid || .25, items, outline: outer, notes: [], panelView: doc.id};
-    const shape = globalThis.AtriumBoardShape ? shapeOf(G) : null;
+    const shape = globalThis.WaffleBoardShape ? shapeOf(G) : null;
     if (shape) flat.boardShape = shape;
     if (first?.stackup) flat.stackup = first.stackup;
-    const rules = first && globalThis.AtriumRules?.stored?.(first, project);
+    const rules = first && globalThis.WaffleRules?.stored?.(first, project);
     if (rules) flat.rules = rules;  // the flattened panel is a board outside the project: it carries its rules
     if (pours.length) {
       flat.pcbDrawing = {annotations:{},pours};
-      flat.sourcePourSignature = globalThis.AtriumPCBPours.signature(flat, projectedDefs);
+      flat.sourcePourSignature = globalThis.WafflePCBPours.signature(flat, projectedDefs);
     }
     const result={doc:flat,layout:G,defs:projectedDefs};
     projections.set(flat,{doc:flat,defs:projectedDefs,root:doc,records,instances,mirrored:projectedDefs!==defs});
@@ -1068,7 +1068,7 @@ globalThis.AtriumPanel = (() => {
       const id=projectedItem(projection,owner), prior=projection.records.get(id);
       const inst=projection.instances.get(owner.instancePath[0]);
       if(!prior || !inst || !projection.project.documents.includes(inst.board))return false;
-      if(!boards.has(inst.board))boards.set(inst.board,globalThis.AtriumUndoStore.documentItems(inst.board,projection.project)?.byId);
+      if(!boards.has(inst.board))boards.set(inst.board,globalThis.WaffleUndoStore.documentItems(inst.board,projection.project)?.byId);
       const source=boards.get(inst.board)?.get(owner.id);
       if(!source)return false;
       updates.push([prior.item,occurrenceItem(source,inst,defs,nextDefs)]);
@@ -1087,15 +1087,15 @@ globalThis.AtriumPanel = (() => {
   const views = new WeakMap();
   function bindGeometry(doc,geometry) {
     const projected=views.get(doc);
-    if(projected && !projected.geometry && geometry?.revision.rootId===doc.id && projected.rev===globalThis.AtriumNavHost?.revision?.()){
-      projected.geometry=geometry;projected.revision=geometry.revision;projected.provider=globalThis.AtriumResolvedGeometry;
+    if(projected && !projected.geometry && geometry?.revision.rootId===doc.id && projected.rev===globalThis.WaffleNavHost?.revision?.()){
+      projected.geometry=geometry;projected.revision=geometry.revision;projected.provider=globalThis.WaffleResolvedGeometry;
     }
   }
   function view(doc, defs, project) {
-    const host=globalThis.AtriumNavHost;
+    const host=globalThis.WaffleNavHost;
     project ||= host?.project?.();
     if(!project)return null;
-    const rev=host?.revision?.(), prior=views.get(doc), provider=globalThis.AtriumResolvedGeometry;
+    const rev=host?.revision?.(), prior=views.get(doc), provider=globalThis.WaffleResolvedGeometry;
     const same=prior?.project===project && prior.parameters===doc.panel;
     defs ||= same ? prior.sourceDefs : new Map((project.library||[]).map(d=>[d.id,d]));
     const unchanged=same && prior.sourceDefs===defs && Number.isFinite(rev) && prior.rev===rev;
@@ -1116,7 +1116,7 @@ globalThis.AtriumPanel = (() => {
   }
   // STEP (or glTF) of the whole panel through step-export.js.
   function step(project, ref, options = {}) {
-    const S = globalThis.AtriumSTEP || fail("3D export (step-export.js) is not loaded.");
+    const S = globalThis.WaffleSTEP || fail("3D export (step-export.js) is not loaded.");
     const doc = panelOf(project, ref), {doc:flat, defs} = flatten(project, doc, null, options);
     const r = S.build({...project, library:[...defs.values()], documents: [...project.documents.filter(d => d.kind !== "panel"), flat]}, flat, options);
     return {...r, name: r.name.replace(/^[^.]*/, baseName(doc.name))};
@@ -1124,7 +1124,7 @@ globalThis.AtriumPanel = (() => {
 
   // ------------------------------------------------------------------ fab limits
   function profileFor(project, doc, id) {
-    const FP = globalThis.AtriumFabProfiles, P = normalize(doc.panel), b = boardById(project, P.board);
+    const FP = globalThis.WaffleFabProfiles, P = normalize(doc.panel), b = boardById(project, P.board);
     const pid = id || P.fabProfile || b?.fabProfile?.id || "jlcpcb-2l";
     let prof = null;
     try { prof = FP?.get?.(pid) || null; } catch { prof = null; }
@@ -1135,7 +1135,7 @@ globalThis.AtriumPanel = (() => {
   // ------------------------------------------------------------------ geometry helpers for checks
   // Panel checks use capsules along the shared centerlines and land outlines.
   function copperShapes(model) {
-    const C = AtriumGeometryCurves, L = AtriumResolvedLand, tolerance = .002;
+    const C = WaffleGeometryCurves, L = WaffleResolvedLand, tolerance = .002;
     const out = [], copper = new Set(model.stack);
     let sid = 0;
     for (const [layer, list] of model.layers) {
@@ -1289,7 +1289,7 @@ globalThis.AtriumPanel = (() => {
         for (const l of G.vlines) {
           let min = Infinity, at = null;
           for (const s of shapes) {
-            const d = AtriumGeometry.segmentDistance(s.a, s.b, l.a, l.b) - s.r;
+            const d = WaffleGeometry.segmentDistance(s.a, s.b, l.a, l.b) - s.r;
             if (d < min) { min = d; at = l.axis === "x" ? [l.at, s.a[1]] : [s.a[0], l.at]; }
           }
           if (min < rules.vScoreClearance - 1e-6) add("error", "vscore-copper", "Copper " + r4(Math.max(0, min)) + " mm from the V-score line at " + (l.axis === "x" ? "X " : "Y ") + r4(l.axis === "x" ? l.at : G.H - l.at) + " mm; keep " + rules.vScoreClearance + " mm (" + name + ").", at);
@@ -1327,7 +1327,7 @@ globalThis.AtriumPanel = (() => {
       if (a.net === b.net || a.sid === b.sid) continue;
       const k = i < j ? i * 4294967296 + j : j * 4294967296 + i;
       if (seen.has(k)) continue; seen.add(k);
-      const d = AtriumGeometry.segmentDistance(a.a, a.b, b.a, b.b) - a.r - b.r;
+      const d = WaffleGeometry.segmentDistance(a.a, a.b, b.a, b.b) - a.r - b.r;
       if (d <= 1e-6) touching++; else if (d < best) best = d;
     }
     return {min: Number.isFinite(best) ? best : null, touching};
@@ -1335,10 +1335,10 @@ globalThis.AtriumPanel = (() => {
   function facts(project, board, model) {
     const defs = model.defs, f = {board: board.name, layers: model.stack.length};
     const ext = model.extents; f.size = [r4(ext[2] - ext[0]), r4(ext[3] - ext[1])];
-    let t = null; try { t = globalThis.AtriumStackup?.stored?.(board) ? AtriumStackup.thickness(board, defs) : null; } catch { t = null; }
+    let t = null; try { t = globalThis.WaffleStackup?.stored?.(board) ? WaffleStackup.thickness(board, defs) : null; } catch { t = null; }
     f.thickness = t > 0 ? r4(t) : null;
     let copper = null;
-    try { const s = globalThis.AtriumStackup?.stored?.(board); const top = s?.layers?.find(l => l.key === "Top"); if (top?.thickness > 0) copper = r4(top.thickness / .035); } catch { copper = null; }
+    try { const s = globalThis.WaffleStackup?.stored?.(board); const top = s?.layers?.find(l => l.key === "Top"); if (top?.thickness > 0) copper = r4(top.thickness / .035); } catch { copper = null; }
     f.outerCopperOz = copper;
     const widths = board.items.filter(i => i.kind === "track" && i.width > 0 && model.stack.includes(i.layer)).map(i => i.width);
     f.minTrack = widths.length ? r4(Math.min(...widths)) : null;
@@ -1357,9 +1357,9 @@ globalThis.AtriumPanel = (() => {
     f.castellated = cast;
     let imp = false, profiles = 0;
     try {
-      const rules = globalThis.AtriumRules?.effective?.(board, project);
+      const rules = globalThis.WaffleRules?.effective?.(board, project);
       imp = !!rules?.list?.some(r => r.enabled !== false && r.impedanceProfile);
-      profiles = globalThis.AtriumStackup?.stored?.(board)?.impedanceProfiles?.length || 0;
+      profiles = globalThis.WaffleStackup?.stored?.(board)?.impedanceProfiles?.length || 0;
     } catch { imp = false; }
     f.impedance = imp; f.impedanceProfiles = profiles;
     f.bottomParts = model.parts.some(p => p.side === "Bottom");
@@ -1375,7 +1375,7 @@ globalThis.AtriumPanel = (() => {
     if (doc.kind === "panel") { panel = doc; board = boardById(project, normalize(doc.panel).board) || fail("The panel's board is not in the project."); }
     if (board.kind !== "pcb") fail("Choose a board layout or a panel.");
     const model = Fo.analyse(project, board.id, options.variant !== undefined ? {variant: options.variant} : undefined), f = facts(project, board, model);
-    const FP = globalThis.AtriumFabProfiles, vendor = options.vendor || FP?.get?.(options.fabProfile || board.fabProfile?.id || "")?.vendor || "";
+    const FP = globalThis.WaffleFabProfiles, vendor = options.vendor || FP?.get?.(options.fabProfile || board.fabProfile?.id || "")?.vendor || "";
     let prof = null; try { prof = FP?.get?.(options.fabProfile || board.fabProfile?.id || (vendor === "PCBWay" ? "pcbway-standard" : vendor === "JLCPCB" ? (f.layers > 2 ? "jlcpcb-4-6l" : "jlcpcb-2l") : "")) || null; } catch { prof = null; }
     const mm = v => v == null ? "n/a" : r4(v).toFixed(3) + " mm";
     const L = ["Order notes: " + board.name + (vendor ? " (" + vendor + ")" : ""), "Derived from the design by Waffle" + (options.date instanceof Date ? " on " + options.date.toISOString().slice(0, 10) : "") + ". Approximate: check every value against the order form.", ""];
@@ -1444,13 +1444,13 @@ globalThis.AtriumPanel = (() => {
 
   // ------------------------------------------------------------------ UI (panel-ui.js, loaded on first use)
   // The dialog, the canvas handles and the Properties panel live in panel-ui.js so headless runners
-  // (MCP, output jobs) never load them. AtriumLazy loads it with panel.css.
+  // (MCP, output jobs) never load them. WaffleLazy loads it with panel.css.
   const hasDOM = () => typeof document !== "undefined" && !!document.createElement;
   // The UI module's global, read by name so headless loaders (release worker, MCP) see no dependency on it.
-  const UI_GLOBAL = "AtriumPanel" + "UI", panelUI = () => globalThis[UI_GLOBAL] || null;
+  const UI_GLOBAL = "WafflePanel" + "UI", panelUI = () => globalThis[UI_GLOBAL] || null;
   function ui() {
     if (panelUI()) return Promise.resolve(panelUI());
-    const L = globalThis.AtriumLazy;
+    const L = globalThis.WaffleLazy;
     if (!L?.need) return Promise.reject(Error("The panel editor (panel-ui.js) did not load."));
     L.register?.(UI_GLOBAL, {scripts: ["pcb/panel-ui.js"], css: ["pcb/panel.css"]});
     return L.need(UI_GLOBAL).then(() => panelUI() || Promise.reject(Error("The panel editor (panel-ui.js) did not load.")));
@@ -1467,7 +1467,7 @@ globalThis.AtriumPanel = (() => {
   }
 
   function install() {
-    const N = globalThis.AtriumNavCommon;
+    const N = globalThis.WaffleNavCommon;
     N?.menuItem?.("tools", "panelize", "Panelize…", {after: "via-stubs"});
     N?.ready?.(host => {
       host.registerAction("panelize", () => open(host));

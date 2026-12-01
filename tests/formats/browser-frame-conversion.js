@@ -16,10 +16,10 @@ module.exports = async function checkFrameConversion(browser) {
       for (const [scope,choice,expected,scenario] of [["automatic","Switch","hierarchical"],["automatic","Keep Global","global"],
         ["flat",null,"flat"],["flat","Switch","hierarchical","repeat"],["automatic","Keep Global","global","unrelated"]]) {
         const before = await page.evaluate(async ({theme,scope,scenario}) => {
-          const A=Atrium,S=AtriumSchObjects,h=AtriumNavHost;
-          await AtriumLazy.need(["AtriumNetlist","AtriumRules","AtriumUndoStore","AtriumContextMenu"]);
-          AtriumTheme.setPreset(theme);
-          const R=AtriumParts.catalogue.find(d => d.id==="std-r"), p=A.project("Conversion",[R]),d=p.documents[0];
+          const A=Waffle,S=WaffleSchObjects,h=WaffleNavHost;
+          await WaffleLazy.need(["WaffleNetlist","WaffleRules","WaffleUndoStore","WaffleContextMenu"]);
+          WaffleTheme.setPreset(theme);
+          const R=WaffleParts.catalogue.find(d => d.id==="std-r"), p=A.project("Conversion",[R]),d=p.documents[0];
           const a=A.instantiate(p,R,[0,0]),b=A.instantiate(p,R,[35,0]);b.ref="R2";
           const one=A.pins(a,R,"schematic")[1].at,two=A.pins(b,R,"schematic")[0].at;
           const f=S.make("frame",[-12,-10],{w:24,h:20,text:"Filter"});
@@ -34,15 +34,15 @@ module.exports = async function checkFrameConversion(browser) {
             const [x,y]=A.pins(part,R,"schematic")[0].at;other.items.push(part,{id:A.id(),kind:"netlabel",x,y,text:"SHARED"});p.documents.push(other);
           }
           const sheet=d.id;
-          AtriumProjectRules.setNetScope(p,scope);
+          WaffleProjectRules.setNetScope(p,scope);
           await h.replaceProject(p,{force:true,copy:true,dirty:false});h.selectDocument(sheet);h.act("fit-objects");
-          AtriumUndoStore.sync(h.project());
-          return {docs:p.documents.length,sheet,frame:f.id,part:a.id,netlist:AtriumNetlist.extract(p,{source:"schematic"}).nets,
+          WaffleUndoStore.sync(h.project());
+          return {docs:p.documents.length,sheet,frame:f.id,part:a.id,netlist:WaffleNetlist.extract(p,{source:"schematic"}).nets,
             history:h.undoSteps().history.length,items:JSON.stringify(d.items),rules:JSON.stringify(p.rules)};
         },{theme,scope,scenario});
         const hit = await page.evaluate(async id => {
           await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-          const h=AtriumNavHost,b=h.canvas().getBoundingClientRect(),frame=h.doc().items.find(i=>i.id===id);
+          const h=WaffleNavHost,b=h.canvas().getBoundingClientRect(),frame=h.doc().items.find(i=>i.id===id);
           const [x,y]=h.view().worldToScreen([frame.x+2,frame.y+.35]);
           return {x:b.left+x,y:b.top+y};
         },before.frame);
@@ -51,7 +51,7 @@ module.exports = async function checkFrameConversion(browser) {
         const notice=page.locator("#project-scope-notice");
         if (choice) {
           await notice.getByRole("button",{name:choice,exact:true}).waitFor();
-          assert.equal(await page.evaluate(()=>AtriumNavHost.project().documents.length),before.docs,"choosing a scope is outside the journal");
+          assert.equal(await page.evaluate(()=>WaffleNavHost.project().documents.length),before.docs,"choosing a scope is outside the journal");
           if (scenario === "unrelated") assert.equal(await notice.getByRole("button",{name:"Switch",exact:true}).count(),0);
           if (scenario === "repeat") assert.equal(await notice.getByRole("button",{name:"Keep Flat",exact:true}).count(),0);
           await notice.getByRole("button",{name:choice,exact:true}).click();
@@ -60,20 +60,20 @@ module.exports = async function checkFrameConversion(browser) {
           await notice.getByRole("button",{name:"Dismiss"}).click();
         }
         const state=await page.evaluate(({frame,sheet,part})=>{
-          const h=AtriumNavHost,p=h.project(),symbol=h.docById(sheet).items.find(i=>i.id===frame);
-          Atrium.validate(p);
+          const h=WaffleNavHost,p=h.project(),symbol=h.docById(sheet).items.find(i=>i.id===frame);
+          Waffle.validate(p);
           return {child:symbol.sheet,contains:h.docById(symbol.sheet).items.some(i=>i.id===part),entries:symbol.entries,
-            netlist:AtriumNetlist.extract(p,{source:"schematic"}).nets,history:h.undoSteps().history.length,
-            scope:AtriumHierarchy.effectiveScope(p,AtriumHierarchy.scopeSetting(p)),data:JSON.stringify(p.documents)};
+            netlist:WaffleNetlist.extract(p,{source:"schematic"}).nets,history:h.undoSteps().history.length,
+            scope:WaffleHierarchy.effectiveScope(p,WaffleHierarchy.scopeSetting(p)),data:JSON.stringify(p.documents)};
         },before);
         assert.equal(state.scope,expected);assert.equal(state.contains,true);assert.equal(state.entries.length,1);
         assert.deepEqual(state.netlist,before.netlist);assert.equal(state.history,before.history+1);
         const undo=await page.evaluate(id=>{
-          const h=AtriumNavHost;h.act("undo");
+          const h=WaffleNavHost;h.act("undo");
           return {items:JSON.stringify(h.docById(id).items),rules:JSON.stringify(h.project().rules),docs:h.project().documents.length};
         },before.sheet);
         assert.equal(undo.docs,before.docs);assert.equal(undo.items,before.items);assert.equal(undo.rules,before.rules);
-        const redo=await page.evaluate(()=>{AtriumNavHost.act("redo");return JSON.stringify(AtriumNavHost.project().documents);});
+        const redo=await page.evaluate(()=>{WaffleNavHost.act("redo");return JSON.stringify(WaffleNavHost.project().documents);});
         assert.equal(redo,state.data,"Redo restores every generated ID and association");
       }
       assert.deepEqual(errors,[]);

@@ -1,7 +1,7 @@
 {
   "feature": "windows",
   "title": "Window",
-  "modules": {"editor": ["AtriumProjectWindowClient"], "mcp": ["window-workspace"]},
+  "modules": {"editor": ["WaffleProjectWindowClient"], "mcp": ["window-workspace"]},
   "commands": [
     {"id":"list-windows", "title":"List Windows", "kind":"read", "mcpAdapter":true, "properties":{}, "required":[]},
     {"id":"move-tab-to-new-window", "title":"Move Tab to New Window", "kind":"state", "mcpAdapter":true,

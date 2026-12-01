@@ -3,7 +3,7 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), path = re
 for (const file of ["model", "source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model",
   "format-2-closure", "folder-project-engine"]) require(require("../support/app-source-paths.cjs").appFile(file + ".js"));
 const {checkSchema} = require("../../integrations/vscode/lib/validate.js");
-const F = AtriumFormat2, M = AtriumFormat2Model, E = AtriumFolderProjectEngine, A = Atrium;
+const F = WaffleFormat2, M = WaffleFormat2Model, E = WaffleFolderProjectEngine, A = Waffle;
 const base = path.join(__dirname, "../fixtures/format-2/notebook");
 const read = name => new Uint8Array(fs.readFileSync(path.join(base, name)));
 const string = bytes => new TextDecoder().decode(bytes);
@@ -14,7 +14,7 @@ async function main() {
   const manifest = M.parse(manifestBytes), sheet = M.parse(sheetBytes);
   assert.equal(manifest.header.formatVersion, "2.0");
   assert.equal(sheet.header.formatVersion, "2.0");
-  const closure = await AtriumFormat2Closure.verify(manifest, read);
+  const closure = await WaffleFormat2Closure.verify(manifest, read);
   assert.equal(closure.sha256, "16b4469296e1bf5ee23059be39c24d00629f2e6ddc9e8d0fd95ce8ba1adcc421");
   assert.deepEqual(M.dependencies(sheet).filter(ref => ref.kind === "asset").map(ref => ref.mediaType).sort(), ["application/pdf", "image/png"]);
   assert.deepEqual(F.serialize(manifest), manifestBytes);
@@ -57,7 +57,7 @@ async function main() {
   const refs = [...manifest.records()].filter(row => row.kind === "document");
   assert.deepEqual(F.serialize(M.createManifest(content, {references: refs, entryDocument: owner.id, previous: manifest})), manifestBytes);
   const byId = new Map(owner.items.map(item => [item.id, item]));
-  for (const name of ["AtriumMath", "AtriumCalculations", "AtriumSheetWidgetRuntime", "AtriumReviewNotes", "AtriumNotebookImages"]) {
+  for (const name of ["WaffleMath", "WaffleCalculations", "WaffleSheetWidgetRuntime", "WaffleReviewNotes", "WaffleNotebookImages"]) {
     assert.equal(globalThis[name], undefined, "The required model does not load " + name);
   }
   for (const [id, kind] of Object.entries({"rich-note":"richtext", "math-note":"math", "rail-calc":"calculation",

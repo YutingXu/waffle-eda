@@ -1,6 +1,6 @@
 "use strict";
 // BOM optimiser: offline consolidation proposals, rule checks and opt-in
-// supplier pricing for the Bill of Materials (AtriumBOM).
+// supplier pricing for the Bill of Materials (WaffleBOM).
 //
 // Everything above `panel` is DOM-free and synchronous except `price`, so the
 // MCP server can run `analyse`/`apply` headlessly through JavaScriptCore.
@@ -12,15 +12,15 @@
 // Supplier keys live in localStorage under `atrium.suppliers`, never in the
 // project file. "Assign part numbers" writes only what a lookup returned (LCSC #,
 // Basic/Extended, empty MPNs); Waffle never makes up a part number.
-globalThis.AtriumBOMOptimiser = (() => {
+globalThis.WaffleBOMOptimiser = (() => {
   const clock = () => (globalThis.performance?.now ? performance.now() : Date.now());
   const clean = v => String(v ?? "").replace(/\s+/g, " ").trim();
   const upper = v => clean(v).toUpperCase();
   const paramKey = k => upper(k).replace(/[_\s]+/g, " ");
-  const plural = (n, one, many = one + "s") => globalThis.AtriumI18n?.plural?.(n, one, many) ?? n + " " + (n === 1 ? one : many);
-  const BOM = () => globalThis.AtriumBOM || (() => { throw Error("The Bill of Materials module is unavailable."); })();
-  const compress = refs => globalThis.AtriumBOM?.compress ? AtriumBOM.compress(refs) : [...refs].join(", ");
-  const naturalCompare = (a, b) => globalThis.AtriumBOM?.naturalCompare ? AtriumBOM.naturalCompare(a, b) : String(a).localeCompare(String(b));
+  const plural = (n, one, many = one + "s") => globalThis.WaffleI18n?.plural?.(n, one, many) ?? n + " " + (n === 1 ? one : many);
+  const BOM = () => globalThis.WaffleBOM || (() => { throw Error("The Bill of Materials module is unavailable."); })();
+  const compress = refs => globalThis.WaffleBOM?.compress ? WaffleBOM.compress(refs) : [...refs].join(", ");
+  const naturalCompare = (a, b) => globalThis.WaffleBOM?.naturalCompare ? WaffleBOM.naturalCompare(a, b) : String(a).localeCompare(String(b));
   function hash(s) { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(36); }
 
   // ================================================================ values
@@ -250,7 +250,7 @@ globalThis.AtriumBOMOptimiser = (() => {
     return null;
   }
 
-  // Everything known about one included BOM entry (an AtriumBOM.collect part).
+  // Everything known about one included BOM entry (an WaffleBOM.collect part).
   function specOf(e, memo) {
     const key = clean(e.comment);
     let t = memo?.get(key);
@@ -368,11 +368,11 @@ globalThis.AtriumBOMOptimiser = (() => {
       const pins = Object.keys(board.pinNets);
       return pins.length === 2 ? pins.map(k => board.pinNets[k] || "") : null;
     }
-    if (e.side !== "schematic" || !globalThis.Atrium?.connectivity) return null;
+    if (e.side !== "schematic" || !globalThis.Waffle?.connectivity) return null;
     let nets = sheetNets.get(e.docId);
     if (!nets) {
       const doc = project.documents.find(d => d.id === e.docId);
-      nets = doc ? Atrium.connectivity(doc, defs).byPin : new Map();
+      nets = doc ? Waffle.connectivity(doc, defs).byPin : new Map();
       sheetNets.set(e.docId, nets);
     }
     const pins = e.def?.symbol?.pins || [];
@@ -869,7 +869,7 @@ globalThis.AtriumBOMOptimiser = (() => {
       const s = ctx.settings;
       const token = await bearer(ctx, "nexar", "https://identity.nexar.com/connect/token", {grant_type: "client_credentials", client_id: s.clientId, client_secret: s.clientSecret});
       const field = q.mpn ? "supSearchMpn" : "supSearch";
-      const query = "query AtriumSearch($q: String!, $limit: Int!) { " + field + "(q: $q, limit: $limit) { results { " + NEXAR_PART + " } } }";
+      const query = "query WaffleSearch($q: String!, $limit: Int!) { " + field + "(q: $q, limit: $limit) { results { " + NEXAR_PART + " } } }";
       const json = await request(ctx, "https://api.nexar.com/graphql", {method: "POST",
         headers: {"Content-Type": "application/json", Accept: "application/json", Authorization: "Bearer " + token},
         body: JSON.stringify({query, variables: {q: q.mpn || q.lcsc || q.text, limit: 5}})});
@@ -1240,7 +1240,7 @@ globalThis.AtriumBOMOptimiser = (() => {
   }
 
   // ============================================================== report
-  // An AtriumBOM report object (for csv/xlsx/html) of the optimised BOM.
+  // An WaffleBOM report object (for csv/xlsx/html) of the optimised BOM.
   function report(project, analysis, options = {}) {
     const lines = optimisedLines(analysis, options.selected);
     const costing = options.costing || null;
@@ -1335,7 +1335,7 @@ globalThis.AtriumBOMOptimiser = (() => {
     if (project && typeof project === "object") analyses.set(project, {key, analysis});
     return analysis;
   }
-  // Dismissed hints, per project, in this viewer's localStorage (AtriumPrefsStorage "state";
+  // Dismissed hints, per project, in this viewer's localStorage (WafflePrefsStorage "state";
   // never in the project file). `project` is the project's path, else its name.
   const DISMISS_PREFIX = "atrium.bom.dismissed:", DISMISS_MAX = 500;
   function dismissals(project, storage = globalThis.localStorage) {
@@ -1359,7 +1359,7 @@ globalThis.AtriumBOMOptimiser = (() => {
 
   // ================================================================== UI
   function panel(ctx, host) {
-    const el = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
+    const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
     // A proposal's confidence is a library badge: safe in success, check in warning, advice neutral.
     const tagBadge = (text, kind) => { const b = el("span", text, "ui-badge bomopt-tag"); const tone = {safe: "success", check: "warning"}[kind]; if (tone) b.dataset.tone = tone; return b; };
     const button = (text, fn, cls) => {

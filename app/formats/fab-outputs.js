@@ -1,7 +1,7 @@
 "use strict";
-if (!globalThis.AtriumPCBText && typeof require === "function") require("../pcb/pcb-text.js");
-if (!globalThis.AtriumGeometryMaterial && typeof require === "function") require("../pcb/geometry-material.js");
-if (!globalThis.AtriumMaskOpenings && typeof require === "function") require("../pcb/mask-openings.js");
+if (!globalThis.WafflePCBText && typeof require === "function") require("../pcb/pcb-text.js");
+if (!globalThis.WaffleGeometryMaterial && typeof require === "function") require("../pcb/geometry-material.js");
+if (!globalThis.WaffleMaskOpenings && typeof require === "function") require("../pcb/mask-openings.js");
 
 // Fabrication and assembly outputs modelled on Altium's Output Job: Gerber
 // RS-274X with X2 attributes, Excellon NC drill, pick and place CSV and
@@ -16,13 +16,13 @@ if (!globalThis.AtriumMaskOpenings && typeof require === "function") require("..
 // coordinates for an imported PcbDoc. NC drill follows this origin unless
 // drillOrigin overrides it. A model angle a (clockwise on screen) becomes
 // the counter-clockwise output angle -a.
-globalThis.AtriumFabOutputs = (() => {
-  const A = Atrium, PCB = AtriumPCBAppearance, M = AtriumMaskOpenings, L = AtriumResolvedLand;
+globalThis.WaffleFabOutputs = (() => {
+  const A = Waffle, PCB = WafflePCBAppearance, M = WaffleMaskOpenings, L = WaffleResolvedLand;
   const VERSION = "1.0";
   const DEFAULT_PROFILE_WIDTH = .1;
 
-  const {glyphs} = globalThis.AtriumStrokeFont;
-  const {strokeText} = globalThis.AtriumPCBText;
+  const {glyphs} = globalThis.WaffleStrokeFont;
+  const {strokeText} = globalThis.WafflePCBText;
 
   // ---------------------------------------------------------------------------
   // Small helpers
@@ -80,7 +80,7 @@ globalThis.AtriumFabOutputs = (() => {
   // Polygon writers retain their established angular sampling and starting
   // edge. The exact land and the tessellator are shared with the physical view.
   function padOutline(g) {
-    const area=AtriumLandContours.aperture(g);
+    const area=WaffleLandContours.aperture(g);
     if(!area.length)return [];
     let {outer}=area[0];
     if(outer.every(edge=>edge.kind==="line"))return outer.map(edge=>edge.a);
@@ -95,7 +95,7 @@ globalThis.AtriumFabOutputs = (() => {
     const step=(full?2*Math.PI:Math.PI/2)/samples;
     // Supply the corresponding sagitta to the common error-bounded sampler.
     const tolerance=2*radius*Math.sin(step/4)**2*(1+1e-12);
-    const points=AtriumGeometryCurves.flatten(outer,tolerance).slice(0,-1);
+    const points=WaffleGeometryCurves.flatten(outer,tolerance).slice(0,-1);
     return points.filter((p,i)=>!sameXY(p,points[(i+points.length-1)%points.length]));
   }
   const placeOutline = (g, at) => padOutline(g).map(p => A.world(p, {x: at[0], y: at[1], angle: g.angle}));
@@ -138,7 +138,7 @@ globalThis.AtriumFabOutputs = (() => {
         x0=Math.min(x0,ring[i]); y0=Math.min(y0,ring[i+1]);
         x1=Math.max(x1,ring[i]); y1=Math.max(y1,ring[i+1]);
       }
-      const grid = globalThis.AtriumDRCPours?.edgeGrid;
+      const grid = globalThis.WaffleDRCPours?.edgeGrid;
       if (!grid) return null;
       const box = [x0,y0,x1,y1];
       let edges;
@@ -158,7 +158,7 @@ globalThis.AtriumFabOutputs = (() => {
     return null;
   }
   function omitIsolatedLands(layers, stack, candidates, note) {
-    const spatial = globalThis.AtriumSpatial;
+    const spatial = globalThis.WaffleSpatial;
     if (!spatial) {
       if (candidates.size) note("Inner-layer lands were retained because copper contact analysis is unavailable.");
       return;
@@ -190,10 +190,10 @@ globalThis.AtriumFabOutputs = (() => {
   function pourStatus(doc, defs, project) {
     const pours = doc.pcbDrawing?.pours;
     // The pour engine checks its own regions per polygon and imported ones by the board signature.
-    if (globalThis.AtriumPolygonPour?.inspectCopper) return AtriumPolygonPour.inspectCopper(doc, defs, {project}).state;
+    if (globalThis.WafflePolygonPour?.inspectCopper) return WafflePolygonPour.inspectCopper(doc, defs, {project}).state;
     if (!pours?.length) return "none";
-    if (!globalThis.AtriumPCBPours || pours.some(r => r.polygon != null)) return "unknown";
-    return AtriumPCBPours.matchesSignature(doc, defs, project) ? "current" : "stale";
+    if (!globalThis.WafflePCBPours || pours.some(r => r.polygon != null)) return "unknown";
+    return WafflePCBPours.matchesSignature(doc, defs, project) ? "current" : "stale";
   }
   // The copper pours the outputs plot (polygon-pour.js outputCopper): the stored copper when it is
   // the exact fill for the board, else the exact fill made for these outputs (the document is not
@@ -201,14 +201,14 @@ globalThis.AtriumFabOutputs = (() => {
   // pour (noneditable artwork) are plotted as stored and reported. defer: report the pours that need
   // the fill ("pending", no regions) instead of solving here (the dialog settles them in the editor).
   function copperFor(doc, defs, project, defer) {
-    const P = globalThis.AtriumPolygonPour, stored = doc.pcbDrawing?.pours || [];
+    const P = globalThis.WafflePolygonPour, stored = doc.pcbDrawing?.pours || [];
     // "stored": the poured copper the design holds, as the editor draws it (the 3D view). Never fills.
     if (defer === "stored") return {state: stored.length ? "current" : "none", regions: stored, filled: [], pending: [], imported: null};
     if (P?.outputCopper) return P.outputCopper(doc, defs, {project, solve: !defer});
-    const imported = n => n ? {count: n, fresh: !!globalThis.AtriumPCBPours?.matchesSignature?.(doc, defs, project)} : null;
+    const imported = n => n ? {count: n, fresh: !!globalThis.WafflePCBPours?.matchesSignature?.(doc, defs, project)} : null;
     const engine = stored.some(r => r.polygon != null) || (doc.items || []).some(i => i.kind === "polygon" && !i.shelved && !i.cutout);
     if (!stored.length && !engine) return {state: "none", regions: [], filled: [], pending: [], imported: null};
-    if (!globalThis.AtriumPCBPours || engine)
+    if (!globalThis.WafflePCBPours || engine)
       throw Error("The copper pours cannot be checked or filled because the pour engine (polygon-pour.js) is not loaded. No outputs were made.");
     return {state: stored.length ? "current" : "none", regions: stored, filled: [], pending: [], imported: imported(stored.filter(r => r.polygon == null).length)};
   }
@@ -228,9 +228,9 @@ globalThis.AtriumFabOutputs = (() => {
   }
   // Physical copper stack, top to bottom. The stored layer stack lists every
   // copper layer, used or not; without one the stack is Top, Inner 1 to the
-  // deepest inner layer used, and Bottom (AtriumStackup.derive).
+  // deepest inner layer used, and Bottom (WaffleStackup.derive).
   function copperStack(doc, defs, used) {
-    const S = globalThis.AtriumStackup;
+    const S = globalThis.WaffleStackup;
     if (S?.copperLayers) {
       try {
         const saved = S.stored(doc), resolved = saved || S.derive(doc, defs);
@@ -244,14 +244,14 @@ globalThis.AtriumFabOutputs = (() => {
   function drillPairsFor(doc, defs, stack) {
     const pairs = new Map();
     try {
-      for (const pair of globalThis.AtriumStackup?.drillPairs?.(doc, defs, stack) || [])
+      for (const pair of globalThis.WaffleStackup?.drillPairs?.(doc, defs, stack) || [])
         pairs.set(pair.from + "|" + pair.to, pair);
     } catch { pairs.clear(); }
     return pairs;
   }
   // Board parts marked do-not-populate, with the BOM's rules (item flags,
   // DNP/fitted parameters and comment marks, schematic mates) when loaded.
-  function dnpParts(project, doc, parts, collect = globalThis.AtriumBOM?.collect) {
+  function dnpParts(project, doc, parts, collect = globalThis.WaffleBOM?.collect) {
     const out = new Set();
     if (collect) {
       try {
@@ -297,7 +297,7 @@ globalThis.AtriumFabOutputs = (() => {
     return {t: "stroke", points, width, ...attrs};
   }
   function regionPlot({outer, holes}, placement, signed = false) {
-    const S = globalThis.AtriumBoardShape, C = globalThis.AtriumGeometryCurves;
+    const S = globalThis.WaffleBoardShape, C = globalThis.WaffleGeometryCurves;
     const path = loop => loop.map(edge => {
       const placed = C.placeEdge(edge, placement);
       return placed.kind === "arc" ? plotArc(placed, signed ? undefined : C.arcEndAngle(placed)) : placed;
@@ -309,7 +309,7 @@ globalThis.AtriumFabOutputs = (() => {
   }
   function* outlineStrokes({centerline, width}, placement, preservePhase = false) {
     // Round pens join adjacent native line and arc operations on the contour.
-    const C = AtriumGeometryCurves;
+    const C = WaffleGeometryCurves;
     for (const edge of centerline) {
       const placed = C.placeEdge(edge, placement);
       if (placed.kind === "arc") {
@@ -355,7 +355,7 @@ globalThis.AtriumFabOutputs = (() => {
     }
   }
   function stepArtwork(project, requested, options) {
-    const policy = settle(options), source = globalThis.AtriumVariants?.forOutput(project, options?.variant) || project;
+    const policy = settle(options), source = globalThis.WaffleVariants?.forOutput(project, options?.variant) || project;
     const doc = boardFor(source, source === project ? requested : requested.id);
     const defs = new Map(source.library.map(d => [d.id, d]));
     const copper = outputCopper(source, doc, defs, options);
@@ -364,22 +364,22 @@ globalThis.AtriumFabOutputs = (() => {
     const board = filled.size ? {...doc, items:doc.items.filter(item => !filled.has(item.sourcePour))} : doc;
     const exact = source.documents.includes(board) ? source :
       {...source, documents:[...source.documents.filter(d => d.id !== board.id), board]};
-    return {view:globalThis.AtriumGeometryReceipts.outputSnapshot(exact, board, policy, copper.regions || []), copper};
+    return {view:globalThis.WaffleGeometryReceipts.outputSnapshot(exact, board, policy, copper.regions || []), copper};
   }
   function analyse(project, requested, options) {
     // Assembly variants: the active variant, or options.variant (id or name; null or "" for the base
     // design). Not-fitted parts leave the pick and place file and are crossed out on assembly drawings.
-    if (globalThis.AtriumVariants) {
-      const v = AtriumVariants.forOutput(project, options?.variant);
+    if (globalThis.WaffleVariants) {
+      const v = WaffleVariants.forOutput(project, options?.variant);
       if (v !== project) { project = v; if (requested && typeof requested === "object") requested = requested.id; }
     }
     const doc = boardFor(project, requested), defs = new Map(project.library.map(d => [d.id, d]));
-    const film = options?.provenance && globalThis.AtriumTranslatorPrecision?.forExport(project, options.provenance, "gerber");
-    const retainedDrill = doc.sourceDrillDrawing && options?.provenance && globalThis.AtriumTranslatorProvenance?.drillDrawing(options.provenance,doc.id);
+    const film = options?.provenance && globalThis.WaffleTranslatorPrecision?.forExport(project, options.provenance, "gerber");
+    const retainedDrill = doc.sourceDrillDrawing && options?.provenance && globalThis.WaffleTranslatorProvenance?.drillDrawing(options.provenance,doc.id);
     const notes = new Map(), note = (m, n = 1) => notes.set(m, (notes.get(m) || 0) + n);
     const cu = outputCopper(project, doc, defs, options);
     const {physical, stack, pours, missing, layerIssues} = admitCopper(doc, defs, cu);
-    const material = globalThis.AtriumGeometryMaterial, stackIndex = new Map(stack.map((l, i) => [l, i]));
+    const material = globalThis.WaffleGeometryMaterial, stackIndex = new Map(stack.map((l, i) => [l, i]));
     let boreCopper;
     let pairInfo;
     const getDrillPairs = () => pairInfo ??= drillPairsFor(doc, defs, physical.resolved);
@@ -439,7 +439,7 @@ globalThis.AtriumFabOutputs = (() => {
       if (layer === "Drill drawing" && /^\.(?:legend|drilltable)$/i.test(String(s.text || "").trim())) { placedDrillTable = true; return; }
       if (s.keepout === true || s.cutout) return;  // keepouts and polygon cutouts never add film artwork
       // Expansion openings are independently positive operations on mask and paste.
-      const C = AtriumGeometryCurves, placement = frame && C.artworkFrame(frame);
+      const C = WaffleGeometryCurves, placement = frame && C.artworkFrame(frame);
       for (const opening of PCB.traceOpenings(s,layer))
         graphic(opening.layer,opening,frame,fallbackWidth,placement,false);
       graphic(layer,s,frame,fallbackWidth,placement,frame && C.artworkPolarity(s) === "clear");
@@ -453,7 +453,7 @@ globalThis.AtriumFabOutputs = (() => {
       }
       const cu = copper(layer), fn = cu ? (s.net ? "Conductor" : "NonConductor") : undefined, net = cu && s.net ? {net: s.net} : null;
       if (s.kind === "text" || s.kind === "label") {
-        const ink = AtriumPCBText.physicalInk(s, doc, project, {frame,layer});
+        const ink = WafflePCBText.physicalInk(s, doc, project, {frame,layer});
         if (ink.unsupported) note("Characters missing from the stroke font were plotted as \"?\".", ink.unsupported);
         if (ink.fallback) note(ink.fallback);
         for (const st of ink.strokes) add(layer, {t:"stroke",points:st.points,width:st.width,fn});
@@ -462,7 +462,7 @@ globalThis.AtriumFabOutputs = (() => {
         return;
       }
       const attributes = clear ? {polarity:"clear"} : {fn, ...net};
-      const C = AtriumGeometryCurves;
+      const C = WaffleGeometryCurves;
       const place = placement ? placement.at : point => point;
       const width = s.width > 0 ? s.width : fallbackWidth;
       C.artworkInk(s, width, (ink, kind, analytic) => {
@@ -505,7 +505,7 @@ globalThis.AtriumFabOutputs = (() => {
     try {
       ({mask:maskRules,paste:pasteRule}=M.rulesForView(doc,project));
     } catch { maskRules = pasteRule = null; note("Design rules could not be read. Mask and paste use the dialog expansions."); }
-    const VS = globalThis.AtriumViaStack, bigLands = [];
+    const VS = globalThis.WaffleViaStack, bigLands = [];
     const optionalLands = options?.omitUnconnectedMidLayerPads === true && stack.length > 2 ? new Set() : null;
     const isPlainThrough = (p, sp) => sp[0] === 0 && sp[1] === stack.length-1 &&
       ((!p.fromLayer && !p.toLayer) || p.fromLayer === "Top" && p.toLayer === "Bottom" ||
@@ -578,7 +578,7 @@ globalThis.AtriumFabOutputs = (() => {
       // plots it (pad.plotLand: Altium imports), so the copper films match that tool's.
       for (const l of cu) {
         if (d > 0 && planeLayers.has(l)) continue;
-        const land=AtriumLandContours.film(p,l,stack);
+        const land=WaffleLandContours.film(p,l,stack);
         if (land)
           landOn(l,{t:"flash",at:L.place(land,parent).at,pad:M.placedProfile(land,parent),fn:d>0?"ComponentPad":"SMDPad,CuDef",...meta},d,plain);
       }
@@ -606,18 +606,18 @@ globalThis.AtriumFabOutputs = (() => {
     }
     if (!outline.length) note("The board has no closed outline. Profile layers (GM1/GKO) are empty and the origin uses the design extents.");
     // Exact profile (arcs and cutouts) when the stored board shape matches the outline.
-    const boardShape = outline.length && globalThis.AtriumBoardShape ? AtriumBoardShape.fresh(doc) : null;
+    const boardShape = outline.length && globalThis.WaffleBoardShape ? WaffleBoardShape.fresh(doc) : null;
 
     const replacedTracks = new Set(cu.filled);
     let geometry;
     const physicalFeatures = item => {
       if (!geometry) {
-        const R = globalThis.AtriumResolvedGeometry || require("../pcb/resolved-geometry.js");
+        const R = globalThis.WaffleResolvedGeometry || require("../pcb/resolved-geometry.js");
         const revision = {projectId: project.id, rootId: doc.id, kind: "snapshot", generation: "fabrication"};
         const source = project.documents.includes(doc) ? project : {...project, documents: [...project.documents.filter(d => d.id !== doc.id), doc]};
         geometry = R.read({kind: "snapshot", project: source, root: doc, revision});
       }
-      return globalThis.AtriumGeometryReceipts.itemArtwork(geometry, item, doc.id);
+      return globalThis.WaffleGeometryReceipts.itemArtwork(geometry, item, doc.id);
     };
     for (const i of doc.items) {
       if (trace) { owner = i; member = null; }
@@ -645,10 +645,10 @@ globalThis.AtriumFabOutputs = (() => {
         if (i.dimension) {
           if (i.dimension.export === false) continue;
           if (!layers.has(i.layer)) { note("Dimensions on " + PCB.name(i.layer) + " have no Gerber layer and were not plotted. Use Mechanical 2 or later, or an overlay."); continue; }
-          if (globalThis.AtriumPCBDraw) for (const g of AtriumPCBDraw.dimensionPrimitives(i, {units: project.units})) authoredGraphic(g.layer, {...g, kind: "path"}, null, .18);
+          if (globalThis.WafflePCBDraw) for (const g of WafflePCBDraw.dimensionPrimitives(i, {units: project.units})) authoredGraphic(g.layer, {...g, kind: "path"}, null, .18);
           continue;
         }
-        if (AtriumGeometryCurves.artworkPolarity(i) === "clear") {
+        if (WaffleGeometryCurves.artworkPolarity(i) === "clear") {
           for (const feature of physicalFeatures(i).features) for (const plotted of graphicPlot(feature, i)) add(feature.key.layer, plotted);
         } else authoredGraphic(i.layer || "Top", {...i, kind: "path"}, null, .18);
       } else if (i.kind === "label") {
@@ -659,8 +659,8 @@ globalThis.AtriumFabOutputs = (() => {
     const dnp = dnpParts(project, doc, parts, options?.collectBOM);
     if (dnp.size) note("Do-not-populate components are left out of the pick and place file: " + parts.filter(x => dnp.has(x.item)).map(x => x.item.ref || "?")
       .sort((a, b) => a.localeCompare(b, "en", {numeric: true})).join(", ") + ".");
-    if (pours === "current" && bigLands.length && globalThis.AtriumPolygonPour?.protectStoredLands) {
-      const safe = AtriumPolygonPour.protectStoredLands(doc, cu.regions, bigLands, {project, defs});
+    if (pours === "current" && bigLands.length && globalThis.WafflePolygonPour?.protectStoredLands) {
+      const safe = WafflePolygonPour.protectStoredLands(doc, cu.regions, bigLands, {project, defs});
       if (safe !== cu.regions) {
         cu.regions = safe;
         note("Stored artwork was cleared around overlapping via-stack lands. Check the affected pour before fabrication.");
@@ -674,7 +674,7 @@ globalThis.AtriumFabOutputs = (() => {
       for (const {r} of ordered) {
         if (trace) { owner = r; member = null; }
         // arcs: polygon-pour.js true-arc runs [ring, first vertex, last vertex, cx, cy, ...].
-        try { add(r.layer, {t: "pour", rings: AtriumPCBPours.contours(r), arcs: Array.isArray(r.arcs) && r.arcs.length ? r.arcs : null, fn: "Conductor", net: r.net || ""}); pourRegions++; }
+        try { add(r.layer, {t: "pour", rings: WafflePCBPours.contours(r), arcs: Array.isArray(r.arcs) && r.arcs.length ? r.arcs : null, fn: "Conductor", net: r.net || ""}); pourRegions++; }
         catch { throw Error("A copper pour region could not be decoded, so no outputs were made. Repour All and try again."); }
       }
     }
@@ -694,7 +694,7 @@ globalThis.AtriumFabOutputs = (() => {
       " plotted as stored in the imported design, but the board has changed since import. Check their clearances with DRC, or replace them with polygon pours.");
     // Plated spans that are not a drill pair of a stored layer stack (Altium's
     // Layer Stack Manager › Drill Pairs): written to their own file, but flagged.
-    const S = globalThis.AtriumStackup;
+    const S = globalThis.WaffleStackup;
     if (physical.stored && S?.drillPairs) {
       const off = new Map();
       for (const h of drills) {
@@ -712,7 +712,7 @@ globalThis.AtriumFabOutputs = (() => {
     const extents = outline.length ? A.bounds(outline) : A.docBounds(doc, defs);
     // Rigid-flex (rigid-flex.js): coverlay and stiffener layers and the region drawing.
     let flex = null;
-    try { flex = globalThis.AtriumRigidFlex?.fabLayers?.(doc, defs) || null; } catch (e) { note("Rigid-flex layers were omitted: " + e.message); }
+    try { flex = globalThis.WaffleRigidFlex?.fabLayers?.(doc, defs) || null; } catch (e) { note("Rigid-flex layers were omitted: " + e.message); }
     if (flex) for (const L of flex.layers) {
       const features = [...L.features];
       for (const lb of L.labels || []) for (const pts of strokeText(lb.text, lb.at, lb.angle, lb.size, "center").strokes) features.push({t: "stroke", points: pts, width: lb.size * .12, fn: null});
@@ -720,14 +720,14 @@ globalThis.AtriumFabOutputs = (() => {
     }
     // HDI and via construction notes (viastack.js): [] for boards with through vias only.
     let hdi = [];
-    try { hdi = globalThis.AtriumViaStack?.hdi?.notes?.(doc, defs) || []; } catch (e) { note("HDI construction notes were omitted: " + e.message); }
+    try { hdi = globalThis.WaffleViaStack?.hdi?.notes?.(doc, defs) || []; } catch (e) { note("HDI construction notes were omitted: " + e.message); }
     // Poured copper against the Clearance rules (drc-pours.js), on the fill these outputs plot: outputs never
     // leave with a fill DRC has not seen. The Clearance check does not read poured copper, and the pour engine
     // trusts the polygon's own clearance, so this is the only check of what the fab will etch.
     let pourClearance = null;
-    if (pours === "current" && options?.pourCheck !== false && globalThis.AtriumDRCPours && globalThis.AtriumRules) {
+    if (pours === "current" && options?.pourCheck !== false && globalThis.WaffleDRCPours && globalThis.WaffleRules) {
       try {
-        pourClearance = AtriumDRCPours.verify(doc, defs, null, {project, regions: cu.regions}).violations;
+        pourClearance = WaffleDRCPours.verify(doc, defs, null, {project, regions: cu.regions}).violations;
         if (pourClearance.length) note("Poured copper is closer to other copper than the Clearance rules allow (" + pourClearance.length + " place" + (pourClearance.length === 1 ? "" : "s") + ", first: " +
           pourClearance[0].title + ", " + (Math.round(pourClearance[0].actual * 1e4) / 1e4) + " mm where " + pourClearance[0].required + " mm is required). Fix the pour's clearance or the copper, repour and check again.");
       } catch (e) { note("Poured copper could not be checked against the Clearance rules: " + e.message); }
@@ -739,11 +739,11 @@ globalThis.AtriumFabOutputs = (() => {
   // ---------------------------------------------------------------------------
   // Output layer catalogue (Altium extensions and X2 file functions).
   // TF.FileFunction (Gerber Layer Format Specification revision 2024.05,
-  // §5.6.3) comes from AtriumStackup.layerInfo, the layer stack's own view of
+  // §5.6.3) comes from WaffleStackup.layerInfo, the layer stack's own view of
   // each layer. Copper L numbers are physical positions in the master stack,
   // top = L1, so rigid-flex substacks that share master copper keep the
   // master numbering. Fixed values are the fallback without stackup.js.
-  const layerInfoOf = (model, key) => { try { return globalThis.AtriumStackup?.layerInfo?.(model.doc, key, model.defs, model.physicalStack) || null; } catch { return null; } };
+  const layerInfoOf = (model, key) => { try { return globalThis.WaffleStackup?.layerInfo?.(model.doc, key, model.defs, model.physicalStack) || null; } catch { return null; } };
   function gerberLayers(model) {
     const list = [];
     model.stack.forEach((l, i) => {
@@ -1017,12 +1017,12 @@ globalThis.AtriumFabOutputs = (() => {
   // horizontal bands at the top and bottom of every hole and at every point where two of its
   // rings meet; inside a band each hole spans the full height, so every piece of
   // (outline - holes) ∩ band is a simple polygon with no hole. The pieces come from the pour
-  // engine's integer overlay (AtriumPolygonPour.boolean) on output coordinates, so no new
+  // engine's integer overlay (WafflePolygonPour.boolean) on output coordinates, so no new
   // geometry code is needed. Returns null when the overlay is unavailable or a piece still has
   // a hole.
   function fracture(outer, holes) {
-    if (!globalThis.AtriumPolygonPour && typeof require === "function") { try { require("../pcb/polygon-pour.js"); } catch {} }
-    const P = globalThis.AtriumPolygonPour;
+    if (!globalThis.WafflePolygonPour && typeof require === "function") { try { require("../pcb/polygon-pour.js"); } catch {} }
+    const P = globalThis.WafflePolygonPour;
     if (!P?.boolean || !outer.length) return null;
     const area = r => { let a = 0; for (let i = 0, n = r.length; i < n; i++) { const p = r[i], q = r[(i + 1) % n]; a += p[0] * q[1] - q[0] * p[1]; } return a; };
     const key = p => p[0] + "," + p[1], ccw = r => area(r) < 0 ? r.slice().reverse() : r, cw = r => area(r) > 0 ? r.slice().reverse() : r;
@@ -1165,7 +1165,7 @@ globalThis.AtriumFabOutputs = (() => {
       const sweep = A.arcSweep(g);
       // A zero offset is invalid. Coincident quantised endpoints mean a complete turn in Gerber.
       if (sameXY(start, center) || sameXY(end, center) || sameXY(start, end) && Math.abs(sweep) < 180) {
-        const C = AtriumGeometryCurves;
+        const C = WaffleGeometryCurves;
         // Keep the six-degree replay used by old Drill Drawing at coarse plot grids.
         stroke(points ?? C.project([C.arcEdge(g, sweep)], 1 / (scale * mult),
           {minSegments: 2, minStep: 6, maxStep: 6, legacyDegrees: true}), width, fn);
@@ -1179,7 +1179,7 @@ globalThis.AtriumFabOutputs = (() => {
     // One exact contour of a stroked profile or a filled region.
     function drawContour(c) {
       if (!c.length) return;
-      const S = AtriumBoardShape;
+      const S = WaffleBoardShape;
       let cur = out(S.head(c[0])), linear = true;
       lines.push(xy(cur) + "D02*");
       for (const g of c) {
@@ -1201,7 +1201,7 @@ globalThis.AtriumFabOutputs = (() => {
     // Board profile with true arcs (G02/G03, G75 is set in the header) and cutouts.
     function profile(shape, width) {
       select(aperture("C," + val(width), "Profile"));
-      const contours = AtriumBoardShape.profileContours(shape);
+      const contours = WaffleBoardShape.profileContours(shape);
       for (const c of contours) drawContour(c);
       return contours.length;
     }
@@ -1273,7 +1273,7 @@ globalThis.AtriumFabOutputs = (() => {
       for (const f of features) {
         if (f.t !== "pour") continue;
         const startRegions = regions;
-        const rings = AtriumPCBPours.contourSegments(f, f.rings);
+        const rings = WafflePCBPours.contourSegments(f, f.rings);
         for (const [r, ring] of rings.entries()) {
           if (ring.length < 2) continue;
           setPolarity(r === 0 ? "D" : "C");
@@ -1297,7 +1297,7 @@ globalThis.AtriumFabOutputs = (() => {
         if (f.t === "region" || f.t === "stroke" || f.t === "circle" || f.t === "flash") objects(f);
         if (f.t === "region" && f.contour) {
           const holes = f.holeContours || (f.holes || []).map(r => r.map((a,i) => ({kind:"line",a,b:r[(i+1)%r.length]})));
-          const boundary = holes.length ? globalThis.AtriumBoardShapeSources.cutInContours(f.contour,holes) : f.contour;
+          const boundary = holes.length ? globalThis.WaffleBoardShapeSources.cutInContours(f.contour,holes) : f.contour;
           if (boundary) { regionAttr(f.fn); lines.push("G36*"); drawContour(boundary); lines.push("G37*"); regions++; plotted?.(f, true); continue; }
         }
         if (f.t === "region" && f.holes?.length) {
@@ -1354,7 +1354,7 @@ globalThis.AtriumFabOutputs = (() => {
   }
 
   // ---------------------------------------------------------------------------
-  // Excellon NC drill writer. One file per drill pair in use (AtriumStackup
+  // Excellon NC drill writer. One file per drill pair in use (WaffleStackup
   // drillPairs: through, blind and buried spans), with plated and non-plated
   // holes in separate files, microvias and back-drills in their own files.
   // Headers carry the X2 attributes as "; #@! " comments (Gerber Layer Format
@@ -1633,7 +1633,7 @@ globalThis.AtriumFabOutputs = (() => {
       if (h.endpoints) features.push({t: "stroke", points: h.endpoints, width: W});
     }
     if (model.boardShape) {
-      for (const c of AtriumBoardShape.profileContours(model.boardShape)) for (const g of c) {
+      for (const c of WaffleBoardShape.profileContours(model.boardShape)) for (const g of c) {
         features.push(g.kind === "arc" ? {t:"stroke", width:.1, arc:g} : {t:"stroke", width:.1, points:[g.a,g.b]});
       }
     } else if (model.outline.length) features.push({t: "stroke", points: [...model.outline, model.outline[0]], width: .1});
@@ -1666,7 +1666,7 @@ globalThis.AtriumFabOutputs = (() => {
   // and tools, the smallest hole and the aspect ratio from the layer stack.
   function drillReport(model, p, prepared) {
     const o = p.options, unit = o.drillUnits === "mm" ? "mm" : "in", rows = drillTable(model, o, prepared), last = model.stack.length - 1;
-    const S = globalThis.AtriumStackup;
+    const S = globalThis.WaffleStackup;
     let thickness = null;
     try { thickness = S?.thickness?.(model.doc, model.defs, model.physicalStack) ?? null; } catch { thickness = null; }
     const depth = g => {
@@ -1728,7 +1728,7 @@ globalThis.AtriumFabOutputs = (() => {
     const jlc = o.pnpStyle === "jlc", mil = !jlc && o.pnpUnits === "mil", unit = mil ? "mil" : "mm";
     const locate = projectCam(originFor(model, o), mm => mil ? fixed(mm * (1 / .0254), 2) : fixed(mm, 4) + (jlc ? "mm" : ""));
     const pad = n => String(n).padStart(2, "0"), d = o.date;
-    const alternateDescription = !jlc && globalThis.AtriumVariants?.appliedDescription(model.project, model.defs);
+    const alternateDescription = !jlc && globalThis.WaffleVariants?.appliedDescription(model.project, model.defs);
     // The JLC CPL uses the same footprint origin with mm suffixes and a shorter header.
     const lines = jlc ? ["Designator,Mid X,Mid Y,Layer,Rotation"] :
       ["Waffle Pick and Place Locations", csvCell(comment(model.doc.name)), "",
@@ -1766,7 +1766,7 @@ globalThis.AtriumFabOutputs = (() => {
       (model.project?.variantApplied ? " · Variant " + model.project.variantApplied.name : "");
     const headingSize = Math.min(2.2, (W - 2 * margin) / (Array.from(heading).length * .6));
     const X = x => bottom ? b[0] + b[2] - x : x;
-    const S = globalThis.AtriumBoardShape, place = p => [X(p[0]) - b[0] + margin, p[1] - b[1] + margin];
+    const S = globalThis.WaffleBoardShape, place = p => [X(p[0]) - b[0] + margin, p[1] - b[1] + margin];
     const pt = p => place(p).map(v => trim(v, 4)).join(",");
     const poly = (pts, closed) => (closed ? "<polygon" : "<polyline") + " points=\"" + pts.map(pt).join(" ") + "\"";
     function curvePath(contours, closed) {
@@ -1788,7 +1788,7 @@ globalThis.AtriumFabOutputs = (() => {
     for (const {item, fp, side: s} of model.parts) {
       if (s !== side) continue;
       count++;
-      const shapes = [], {at,turn,mirror} = AtriumGeometryCurves.artworkFrame(item);
+      const shapes = [], {at,turn,mirror} = WaffleGeometryCurves.artworkFrame(item);
       for (const sh of fp.shapes || []) {
         const l = PCB.shapeLayer(item, sh);
         if (sh.kind === "text" || sh.kind === "label") continue;
@@ -1851,7 +1851,7 @@ globalThis.AtriumFabOutputs = (() => {
     const boards = new WeakMap();
     let layout, flattened;
     const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
-    const variantOf = (project, variant) => globalThis.AtriumVariants ? AtriumVariants.current(project, variant)?.id : variant;
+    const variantOf = (project, variant) => globalThis.WaffleVariants ? WaffleVariants.current(project, variant)?.id : variant;
     const provenanceOf = ({provenance}) => Array.isArray(provenance) && !provenance.length ? undefined : provenance;
     const panelKey = (project, selected, {variant, date}) => typeof selected === "string" && (variant == null || typeof variant === "string") ?
       [project, selected, variantOf(project, variant), date.toISOString().slice(0, 10)] : null;
@@ -1859,7 +1859,7 @@ globalThis.AtriumFabOutputs = (() => {
       if (provenanceOf(options)) return;
       const key = panelKey(project, selected, options);
       if (!key) return;
-      if (!layout || !same(layout.key, key)) layout = {key, value: AtriumPanel.prepare(project, selected, {variant:options.variant,date:options.date})};
+      if (!layout || !same(layout.key, key)) layout = {key, value: WafflePanel.prepare(project, selected, {variant:options.variant,date:options.date})};
       return layout.value;
     }
     return {
@@ -1871,7 +1871,7 @@ globalThis.AtriumFabOutputs = (() => {
         const found = entries.find(entry => same(entry.key, key));
         if (found) return found.value;
         const trace = sourceOf?.(doc, project.library);
-        const fm = AtriumFabOutputs.analyse(project, doc, trace ? {...options,featureSource:trace.featureSource} : options);
+        const fm = WaffleFabOutputs.analyse(project, doc, trace ? {...options,featureSource:trace.featureSource} : options);
         const value = {fm, trace};
         entries.push({key, value});
         return value;
@@ -1880,7 +1880,7 @@ globalThis.AtriumFabOutputs = (() => {
       panel(project, selected, options, sourceOf) {
         const inputs = panelKey(project, selected, options), key = inputs && [...inputs, options.omitUnconnectedMidLayerPads === true, provenanceOf(options)];
         if (key && flattened && same(flattened.key, key)) return flattened.value;
-        const fm = AtriumPanel.analyse(project, selected, options, panelInputs(project, selected, options));
+        const fm = WafflePanel.analyse(project, selected, options, panelInputs(project, selected, options));
         const value = {fm, trace:sourceOf?.(fm)};
         if (key) flattened = {key, value};
         return value;
@@ -1986,8 +1986,8 @@ globalThis.AtriumFabOutputs = (() => {
     let r; do { r = steps.next(); } while (!r.done); return r.value;
   }
   function zip(result) {
-    if (!globalThis.AtriumZip) throw Error("ZIP support is unavailable in this build.");
-    return AtriumZip.create(result.files.map(f => ({name: f.name, data: f.content})), {date: result.options.date});
+    if (!globalThis.WaffleZip) throw Error("ZIP support is unavailable in this build.");
+    return WaffleZip.create(result.files.map(f => ({name: f.name, data: f.content})), {date: result.options.date});
   }
 
   // ---------------------------------------------------------------------------
@@ -1995,7 +1995,7 @@ globalThis.AtriumFabOutputs = (() => {
   const remembered = new WeakMap();
   const originChoices = doc => [["auto", userOrigin(doc) ? "Board origin (Edit > Origin)" : "Board origin, else lower-left corner"],
     ["outline", "Board lower-left corner"], ["absolute", "Design origin (absolute)"]];
-  function el(tag, text, cls) { return AtriumNavCommon.el(tag, text, cls); }
+  function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
   function button(text, fn, cls) { const b = el("button", text, cls); b.type = "button"; if (!b.matches(".ui-tab, .ui-segment")) b.classList.add("ui-button"); b.onclick = fn; return b; }
   function select(values, current, label) {
     const s = el("select", null, "ui-field"); s.setAttribute("aria-label", label);
@@ -2047,7 +2047,7 @@ globalThis.AtriumFabOutputs = (() => {
     const boardSelect = select(boards.map(b => [b.id, b.name]), doc.id, "Board");
     boardSelect.onchange = () => { choice++; settling?.abort(); settling = null; doc = boards.find(b => b.id === boardSelect.value) || doc; options = null; load(); };
     function version() {
-      const v = globalThis.AtriumUndoStore?.documentVersions?.(doc, ctx.project);
+      const v = globalThis.WaffleUndoStore?.documentVersions?.(doc, ctx.project);
       const rev = ctx.revision?.();
       return v || rev != null ? {rev, board: v && [v.floor, v.items, v.outer, v.pours, v.project, v.parameters, v.library, v.assembly].join("/")} : null;
     }
@@ -2075,7 +2075,7 @@ globalThis.AtriumFabOutputs = (() => {
     function ready() {
       if (model && model.pours !== "pending") return Promise.resolve(model);
       if (settling) return settling.promise;
-      const P = globalThis.AtriumPolygonPour, ac = new AbortController(), board = doc;
+      const P = globalThis.WafflePolygonPour, ac = new AbortController(), board = doc;
       status.textContent = "Filling copper pours before making outputs…";
       const progress = p => { if (settling?.ac === ac && p.total) status.textContent = "Filling copper pours: " + p.done + " of " + p.total + "…"; };
       const promise = (P?.settle ? P.settle(board, new Map(ctx.project.library.map(x => [x.id, x])), {project: ctx.project, signal: ac.signal, onProgress: progress}) : Promise.resolve())
@@ -2219,12 +2219,12 @@ globalThis.AtriumFabOutputs = (() => {
       p.append(list);
     }
     async function translated(fileName) {
-      const timing = globalThis.AtriumDiagnostics?.performance?.begin("manufacturing", "build");
+      const timing = globalThis.WaffleDiagnostics?.performance?.begin("manufacturing", "build");
       let outcome = "failed";
       try {
-        const client = await globalThis.AtriumLazy.need("AtriumTranslatorClient");
+        const client = await globalThis.WaffleLazy.need("WaffleTranslatorClient");
         const result = await client.export("fabrication", ctx.project, {...options, documentId:doc.id, fileName,
-          provenance:globalThis.AtriumImportReports?.provenance(), signal:download.signal});
+          provenance:globalThis.WaffleImportReports?.provenance(), signal:download.signal});
         outcome = "completed";
         return result;
       } catch (error) {
@@ -2262,13 +2262,13 @@ globalThis.AtriumFabOutputs = (() => {
         status.textContent = "Generating…";
         const {files, details} = await translated();
         check();
-        const bytes = globalThis.AtriumZip.create(files.map(f => ({name:f.name, data:f.text})), {date:new Date(details.options.date)});
+        const bytes = globalThis.WaffleZip.create(files.map(f => ({name:f.name, data:f.text})), {date:new Date(details.options.date)});
         status.textContent = "";
         if (await ctx.exportFile(details.packageName, bytes, {manufacturing:true})) { ctx.info?.("Exported " + details.packageName + " (" + files.length + " files)"); d.close(); }
       } catch (e) { if (e?.name !== "AbortError") status.textContent = e.message; }
       finally { busy = false; all.disabled = false; }
     });
-    const step3d = globalThis.AtriumSTEP ? [button("3D STEP…", () => { d.close(); AtriumSTEP.open({...ctx, doc}); })] : [];
+    const step3d = globalThis.WaffleSTEP ? [button("3D STEP…", () => { d.close(); WaffleSTEP.open({...ctx, doc}); })] : [];
     all.dataset.variant = "primary"; all.dataset.uiDefault = "false";
     foot.append(button("Close", () => d.close()), ...step3d, all);
     d.append(heading);
@@ -2276,7 +2276,7 @@ globalThis.AtriumFabOutputs = (() => {
     d.append(summary, warnList, tabs, panels, status, foot);
     show(current);
     load();
-    globalThis.AtriumShell.adoptDialog(d, {title: heading, body: panels, actions: foot, initialFocus: boards.length > 1 ? boardSelect : panel[current].tab});
+    globalThis.WaffleShell.adoptDialog(d, {title: heading, body: panels, actions: foot, initialFocus: boards.length > 1 ? boardSelect : panel[current].tab});
     d.showModal();
   }
 

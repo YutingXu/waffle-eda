@@ -1,14 +1,14 @@
 "use strict";
 
-if (globalThis.AtriumButter) {
-  const G = globalThis, service = G.AtriumQueryService;
+if (globalThis.WaffleButter) {
+  const G = globalThis, service = G.WaffleQueryService;
   function options(args, context) {
-    const host = context.source === "editor" ? G.AtriumNavHost : null;
+    const host = context.source === "editor" ? G.WaffleNavHost : null;
     const live = host?.project()?.id === context.project.id ? host.project() : null;
     return {
       project:live ?? context.project, revision:context.sourceRevision ?? context.revision, isCurrent:context.isCurrent, signal:context.signal,
       enabled:() => context.services.enabled("query"),
-      ...(live ? {store:G.AtriumUndoStore,getRevision:host.revision} : {}),
+      ...(live ? {store:G.WaffleUndoStore,getRevision:host.revision} : {}),
       ...(context.source === "mcp" || !G.document ? {yieldTask:() => Promise.resolve()} : {}),
       documentId:args.documentId, instanceId:args.instanceId, fields:args.fields, cursor:args.cursor, limit:args.limit,
       suggestions:args.suggestions,
@@ -17,7 +17,7 @@ if (globalThis.AtriumButter) {
   const query = a => (a.source == null) === (a.savedQueryId == null) ? null :
     a.source ?? {savedQueryId:a.savedQueryId};
   const run = method => (args,c) => service[method](query(args),options(args,c));
-  G.AtriumButter.register("query",{
+  G.WaffleButter.register("query",{
     async plan(args,c) {
       const result = await service.plan(query(args),options(args,c));
       if (!result.complete) return result;

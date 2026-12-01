@@ -1,7 +1,7 @@
 "use strict";
 
-globalThis.AtriumWireEdit = (() => {
-  const A=Atrium;
+globalThis.WaffleWireEdit = (() => {
+  const A=Waffle;
   // Same contact tolerance as the schematic connectivity model, in millimetres.
   const contact=0.00011;
   const copy=p=>p.slice();
@@ -44,7 +44,7 @@ globalThis.AtriumWireEdit = (() => {
           }
         }
       }else {
-        for(const [point] of globalThis.AtriumSchObjects?.netSources(item) || [])add(point);
+        for(const [point] of globalThis.WaffleSchObjects?.netSources(item) || [])add(point);
       }
     }
     return [...points.values()];

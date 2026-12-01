@@ -2035,7 +2035,7 @@ def merge_driver(base_path, ours_path, theirs_path, name=None):
     runner = BoardRunner()
     try:
         # U+001E cannot occur unescaped in canonical JSON. Keep large inputs out of the options JSON.
-        reply = runner.call("AtriumFormat2MergeDriver", ("format-2-git",), options, b"\x1e".join(inputs),
+        reply = runner.call("WaffleFormat2MergeDriver", ("format-2-git",), options, b"\x1e".join(inputs),
                             retry=True, timeout=120 if os.name != "nt" else None, memory=2 << 30)
     finally:
         runner.close()

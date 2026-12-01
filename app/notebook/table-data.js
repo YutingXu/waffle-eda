@@ -2,7 +2,7 @@
 
 // Sparse Butter tables. Axis IDs are authored once. A cell is identified by its
 // two axes, including when two collaborators fill the same empty cell offline.
-globalThis.AtriumTableData = (() => {
+globalThis.WaffleTableData = (() => {
   const G=globalThis, feature="notebook.table.v1", version="2.1";
   const limits=Object.freeze({rows:8192,columns:256,cells:32768,merges:1024,text:16384,range:8192});
   const indexes=new WeakMap(), axisIndexes=new WeakMap(), cellIndexes=new WeakMap(), mergeIndexes=new WeakMap();
@@ -26,7 +26,7 @@ globalThis.AtriumTableData = (() => {
   function cellId(rowId,columnId) {
     const key=JSON.stringify([rowId,columnId]);
     if (hashed.has(key)) return hashed.get(key);
-    const hash="v"+G.AtriumSourceFile.sha256(encoder.encode(key));
+    const hash="v"+G.WaffleSourceFile.sha256(encoder.encode(key));
     if (hashed.size>=32768) hashed.delete(hashed.keys().next().value);
     hashed.set(key,hash);return hash;
   }
@@ -169,9 +169,9 @@ globalThis.AtriumTableData = (() => {
       case "link": return short(v.label,2048) && (typeof v.url==="string" && /^(?:https?:\/\/|mailto:)/i.test(v.url) && short(v.url,4096) ||
         obj(v.target) && idOK(v.target.documentId) && idOK(v.target.itemId));
       case "rich": {
-        if (!G.AtriumNotebook && typeof importScripts==="function") importScripts("../notebook/notebook.js");
-        if (!G.AtriumNotebook && typeof require==="function") require("./notebook.js");
-        return !!G.AtriumNotebook?.validate(v.richText);
+        if (!G.WaffleNotebook && typeof importScripts==="function") importScripts("../notebook/notebook.js");
+        if (!G.WaffleNotebook && typeof require==="function") require("./notebook.js");
+        return !!G.WaffleNotebook?.validate(v.richText);
       }
       case "image": return refOK(v.assetRef)&&short(v.alt??"",2048);
       default: return false;
@@ -246,7 +246,7 @@ globalThis.AtriumTableData = (() => {
     return s;
   }
   const validateView=s=>validatedViews.has(s)?s:validate(s);
-  function create(rows=4,columns=3,makeId=()=>G.Atrium.id()){
+  function create(rows=4,columns=3,makeId=()=>G.Waffle.id()){
     if(!positive(rows,limits.rows)||!positive(columns,limits.columns))fail("Invalid table dimensions.");
     return {tableVersion:1,rows:Array.from({length:rows},()=>({id:makeId()})),
       columns:Array.from({length:columns},(_,n)=>({id:makeId(),title:letters(n)})),cells:[],merges:[],headerRows:0,headerColumns:0,banded:false};
@@ -256,8 +256,8 @@ globalThis.AtriumTableData = (() => {
     if(isItem(item))return item;
     const old=item.widget.state, next={tableVersion:1,rows:old.rows.map(r=>({id:r.id})),columns:old.columns.map(c=>({id:c.id,title:c.title})),
       cells:[],merges:[],headerRows:0,headerColumns:0,banded:false};
-    if(!next.rows.length)next.rows.push({id:G.Atrium.id()});
-    if(!next.columns.length)next.columns.push({id:G.Atrium.id(),title:"A"});
+    if(!next.rows.length)next.rows.push({id:G.Waffle.id()});
+    if(!next.columns.length)next.columns.push({id:G.Waffle.id(),title:"A"});
     for(const r of old.rows)for(const c of old.columns){
       const v=r["c_"+c.id.replace(/-/g,"")];
       if(v)next.cells.push({id:cellId(r.id,c.id),rowId:r.id,columnId:c.id,content:copy(v)});
@@ -360,7 +360,7 @@ globalThis.AtriumTableData = (() => {
     if(validatedViews.has(s))validatedViews.add(state);
     return state;
   }
-  function axis(s,kind,at,count,insert,makeId=()=>G.Atrium.id()) {
+  function axis(s,kind,at,count,insert,makeId=()=>G.Waffle.id()) {
     if(!["rows","columns"].includes(kind)||!Number.isInteger(at)||at<0||at>s[kind].length||!positive(count,limits[kind]))fail("Invalid table axis.");
     const items=s[kind].slice(),key=kind==="rows"?"rowId":"columnId";
     if(insert && items.length+count>limits[kind]||!insert&&(at+count>items.length||count===items.length))fail("The table needs at least one axis within its size limit.");
@@ -450,7 +450,7 @@ globalThis.AtriumTableData = (() => {
     });
     return [...front,...body.flat()];
   }
-  function join(s,start,end,makeId=()=>G.Atrium.id()){
+  function join(s,start,end,makeId=()=>G.Waffle.id()){
     const rect=range(s,start,end);
     return validate({...s,merges:[...s.merges,{id:makeId(),...rect}]});
   }
@@ -489,7 +489,7 @@ globalThis.AtriumTableData = (() => {
     if(!resolved)return null;
     const {item,rowId,columnId,content}=resolved,s=item.widget.state,axes=index(s),row=s.rows[axes.rows.get(rowId)];
     if(row.removed||row.queryEmpty||row.object&&s.query?.fields.some(f=>f.columnId===columnId)||content&&content.kind!=="literal")return null;
-    if(content){const raw=content.text.trim();if(raw && !(G.AtriumCalculationCore?.parseBoundValue(raw)?.ok ?? Number.isFinite(Number(raw))))return null;}
+    if(content){const raw=content.text.trim();if(raw && !(G.WaffleCalculationCore?.parseBoundValue(raw)?.ok ?? Number.isFinite(Number(raw))))return null;}
     return {...resolved,unit:s.columns[axes.columns.get(columnId)].unit||""};
   }
   function registerNumericFields(api) {
@@ -539,9 +539,9 @@ globalThis.AtriumTableData = (() => {
     if(retained.length)project.numericExpressions=retained;
     else delete project.numericExpressions;
   }
-  if(G.AtriumNumericFields?.registerTargetResolver)registerNumericFields(G.AtriumNumericFields);
+  if(G.WaffleNumericFields?.registerTargetResolver)registerNumericFields(G.WaffleNumericFields);
   return Object.freeze({feature,version,limits,is,isItem,create,upgrade,fallback,preview,validate,validateNativeCells,index,axisIndex,get,change,cellId,savedQueryScope,
     letters,label,range,merged,join,split,target,resolveTarget,readTarget,writeTarget,contentOK,styleOK,refOK,batch,axis,compareTables,presentationRows,equal,
     changedFrom,changedCells,recentCellEdit,cellTransition,cellUndoScope,replayCell,contentKinds,assertEditable,validateView,registerNumericFields,clearReplacedNumericTargets});
 })();
-if(typeof module!=="undefined")module.exports=globalThis.AtriumTableData;
+if(typeof module!=="undefined")module.exports=globalThis.WaffleTableData;

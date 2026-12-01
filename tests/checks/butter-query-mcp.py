@@ -70,7 +70,7 @@ def native_parity(path, target):
                                  x=10, y=10, w=20, h=10, entries=[]))
     project["parameters"] = {"Pitch": {"value": 12, "unit": "mil"}}
     analog["stackup"] = json.loads(evaluate("""JSON.stringify((() => {
-      const S=AtriumStackup, stack=S.preset("4");
+      const S=WaffleStackup, stack=S.preset("4");
       const copper=stack.layers.map((l,i)=>S.isCopper(l)?i:null).filter(i=>i!=null);
       const prepreg=stack.layers.slice(copper[0]+1,copper[1]);
       for (const l of prepreg) l.thickness=.05/prepreg.length;

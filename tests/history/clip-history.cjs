@@ -13,11 +13,11 @@ function store(init = {}) {
 function editor({local = store(), host} = {}) {
   const listeners = {}, document = {querySelector: () => null, addEventListener: (n, f) => listeners[n] = f};
   const timers = [];
-  const env = vm.createContext({document, window: {getSelection: () => ""}, crypto: webcrypto, __waffleUUIDSeed:globalThis.__waffleUUIDSeed, structuredClone, navigator: {}, AtriumHost: host, localStorage: local,
+  const env = vm.createContext({document, window: {getSelection: () => ""}, crypto: webcrypto, __waffleUUIDSeed:globalThis.__waffleUUIDSeed, structuredClone, navigator: {}, WaffleHost: host, localStorage: local,
     setTimeout: (f) => { timers.push(f); return timers.length; }, clearTimeout: () => {}, console});
   for (const name of ["uuid-v7", "model", "theme", "parts", "placement", "paste-plan", "edit-selection", "selection-clipboard", "clip-history"]) vm.runInContext(fs.readFileSync(require("../support/app-source-paths.cjs").appFile(name + ".js"), "utf8"), env);
-  const {Atrium: A, AtriumEditSelection: E, AtriumSelectionClipboard: C, AtriumClipHistory: H} = env;
-  const project = env.AtriumParts.example(), docs = {sch: project.documents[0], pcb: project.documents[1]};
+  const {Waffle: A, WaffleEditSelection: E, WaffleSelectionClipboard: C, WaffleClipHistory: H} = env;
+  const project = env.WaffleParts.example(), docs = {sch: project.documents[0], pcb: project.documents[1]};
   let current = docs.pcb, clip = null, rev = 0, ids = new Set();
   const reports = [], placed = [], info = [];
   const defs = () => new Map(project.library.map(d => [d.id, d]));

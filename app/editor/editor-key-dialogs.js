@@ -1,11 +1,11 @@
 "use strict";
 
 // The snap grid dialog is built on the command that opens it.
-globalThis.AtriumEditorKeyDialogs = (() => {
+globalThis.WaffleEditorKeyDialogs = (() => {
   // Presets follow the document's display unit. The custom entry accepts any length with
   // an optional suffix (10mil, 0.25mm, 0.01in); bare numbers use the display unit.
   function gridPicker(current,customFirst,apply,opt={}){
-    const U=globalThis.Atrium.units,unit=U.normal(opt.unit),kind=opt.kind||"pcb",board=kind==="pcb";
+    const U=globalThis.Waffle.units,unit=U.normal(opt.unit),kind=opt.kind||"pcb",board=kind==="pcb";
     const {min,max}=U.gridLimits(kind);
     const d=document.createElement("dialog"),form=document.createElement("form");
     const name=(board?"PCB":"Schematic")+" snap grid";
@@ -23,7 +23,7 @@ globalThis.AtriumEditorKeyDialogs = (() => {
     custom.dataset.unit=unit;custom.value=shown;custom.setAttribute("aria-label","Custom grid spacing ("+unit+")");
     custom.placeholder=unit==="mil"?"e.g. 5, 2.5mil or 0.1mm":"e.g. 0.1, 0.05mm or 5mil";
     let entry, typed=false;
-    globalThis.AtriumLazy?.numericField?.(custom,{unit,storageUnit:"mm",nanometres:true,min,max,target:opt.target,
+    globalThis.WaffleLazy?.numericField?.(custom,{unit,storageUnit:"mm",nanometres:true,min,max,target:opt.target,
       stage:value=>{entry=value;}});
     const note=document.createElement("p");note.className="keys-grid-note";note.setAttribute("role","alert");
     function mode(){custom.hidden=step.value!=="custom";custom.disabled=custom.hidden;note.textContent="";if(!custom.hidden){custom.focus();custom.select();}}
@@ -45,7 +45,7 @@ globalThis.AtriumEditorKeyDialogs = (() => {
     custom.oninput=()=>{typed=true;note.textContent="";};
     step.onchange=mode;
     step.onkeydown=e=>{if(e.key.toLowerCase()==="g"&&!e.ctrlKey&&!e.metaKey&&!e.altKey){e.preventDefault();step.value="custom";mode();}};
-    AtriumShell.openDialog(d,{title:heading,body:[step,custom,note],actions:foot,initialFocus:step});
+    WaffleShell.openDialog(d,{title:heading,body:[step,custom,note],actions:foot,initialFocus:step});
     mode();
   }
   return {gridPicker};

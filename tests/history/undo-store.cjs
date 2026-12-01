@@ -7,9 +7,9 @@
 // Runs under Node and JavaScriptCore (scripts/test-jsc.sh undo-store).
 const assert = require("node:assert/strict");
 let budgetMB = 64;
-globalThis.AtriumPref = {get: (k, d) => k === "history.undoBudgetMB" ? budgetMB : d};
+globalThis.WafflePref = {get: (k, d) => k === "history.undoBudgetMB" ? budgetMB : d};
 require(globalThis.UNDO_STORE_PATH || "../../app/history/undo-store.js");
-const U = AtriumUndoStore;
+const U = WaffleUndoStore;
 const json = x => JSON.stringify(x);
 const clock = () => globalThis.performance?.now?.() ?? Date.now();
 
@@ -451,7 +451,7 @@ const B = p => p.documents.find(d => d.id === "b1"), I = p => B(p).items;
 // fallback, including a second scope touching that same table by ID.
 {
   require("../../app/project/source-file.js");require("../../app/notebook/table-data.js");
-  const T=AtriumTableData,history=[],future=[];
+  const T=WaffleTableData,history=[],future=[];
   let serial=0,state=T.create(70,2,()=>"axis-"+(++serial));
   state=T.batch(state,state.rows.flatMap(row=>state.columns.map(column=>({
     rowId:row.id,columnId:column.id,content:{kind:"literal",text:'}, { ["a,b"] \\ '+row.id}

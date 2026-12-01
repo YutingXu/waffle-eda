@@ -6,7 +6,7 @@ const {pointSeg, segSeg} = require("../support/segment-distance.cjs");
 require("../../app/core/model.js");
 require("../../app/pcb/router.js");
 require("../../app/pcb/multi-route.js");
-const R = AtriumRouter, M = AtriumMultiRoute;
+const R = WaffleRouter, M = WaffleMultiRoute;
 
 // Edge-to-edge gap between two tracks.
 function trackGap(t, u) {

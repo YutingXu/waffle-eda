@@ -10,7 +10,7 @@ require("../../app/schematic/sch-objects.js");
 const app = process.argv.includes("--app") ? path.resolve(process.argv[process.argv.indexOf("--app") + 1]) : path.resolve(__dirname, "../../app");
 const editor = pathToFileURL(path.join(app, "index.html")).href;
 function fixture({shared = false, global = false} = {}) {
-  const A = Atrium, S = AtriumSchObjects;
+  const A = Waffle, S = WaffleSchObjects;
   const definition = {id:"terminal", name:"Terminal", symbol:{pins:[{number:"1", name:"1", x:0, y:0, electrical:4}], shapes:[]},
     footprint:{pads:[], shapes:[]}};
   const project = A.project("Schematic net navigation", [definition]);
@@ -20,7 +20,7 @@ function fixture({shared = false, global = false} = {}) {
   project.documents = shared ? [main, childA] : [main, childA, childB];
   project.rules = {format:"atrium-rules", version:3, units:"mm", list:[{
     id:"net-scope", type:"ercNetScope", name:"Net Identifier Scope", enabled:true, priority:1,
-    where:"schematic", scope:AtriumDesignQueryRecord.selector("all"), netScope:global ? "global" : "hierarchical"
+    where:"schematic", scope:WaffleDesignQueryRecord.selector("all"), netScope:global ? "global" : "hierarchical"
   }]};
   const part = (id, ref, x, y) => ({kind:"part", id, def:definition.id, ref, x, y, angle:0, value:""});
   const wire = (id, ...points) => ({kind:"wire", id, points});
@@ -38,7 +38,7 @@ function fixture({shared = false, global = false} = {}) {
       part("sense-" + suffix, "TP" + (i + 1), 0, 18), wire("sense-wire-" + suffix, [0, 18], [16, 18]),
       label("sense-label-" + suffix, "SENSE", 16, 18));
   }
-  return Atrium.validate(project);
+  return Waffle.validate(project);
 }
 
 async function openNavigator(browser, data, docId) {
@@ -46,22 +46,22 @@ async function openNavigator(browser, data, docId) {
   page.setDefaultTimeout(10000);
   await page.goto(editor);
   await openProjectZIP(page, await projectZIP(data, {entryDocument:docId}));
-  await page.waitForFunction(({docId, ids}) => AtriumNavHost.currentId() === docId && AtriumNavHost.defs().has("terminal") &&
-    ids.every(id => AtriumNavHost.project().documents.some(d => d.id === id && d.items?.length)), {docId, ids:data.documents.map(d => d.id)});
+  await page.waitForFunction(({docId, ids}) => WaffleNavHost.currentId() === docId && WaffleNavHost.defs().has("terminal") &&
+    ids.every(id => WaffleNavHost.project().documents.some(d => d.id === id && d.items?.length)), {docId, ids:data.documents.map(d => d.id)});
   await page.evaluate(async () => {
-    await AtriumLazy.need("AtriumConnectionPreview");
-    await AtriumLazy.need("AtriumNavigatorPanel");
-    await AtriumLazy.need("AtriumAltiumKeys");
-    AtriumNavHost.act("navigator-panel");
+    await WaffleLazy.need("WaffleConnectionPreview");
+    await WaffleLazy.need("WaffleNavigatorPanel");
+    await WaffleLazy.need("WaffleAltiumKeys");
+    WaffleNavHost.act("navigator-panel");
     // Record the flags used by the real canvas painters, independently of pane selection.
     const paint = globalThis.schematicNetPaint = {};
-    const label = AtriumSchAppearance.label;
-    AtriumSchAppearance.label = (ctx, item, scale, selected) => {
+    const label = WaffleSchAppearance.label;
+    WaffleSchAppearance.label = (ctx, item, scale, selected) => {
       if (item.kind === "netlabel") paint[item.id] = !!selected;
       return label(ctx, item, scale, selected);
     };
-    const draw = AtriumSchObjects.draw;
-    AtriumSchObjects.draw = (ctx, item, opts) => {
+    const draw = WaffleSchObjects.draw;
+    WaffleSchObjects.draw = (ctx, item, opts) => {
       if (item.kind === "port") paint[item.id] = !!opts.lit;
       return draw(ctx, item, opts);
     };
@@ -74,7 +74,7 @@ async function openNavigator(browser, data, docId) {
     CanvasRenderingContext2D.prototype.drawImage = function (source, ...args) {
       if (source instanceof HTMLCanvasElement && !source.isConnected &&
           source.width === this.canvas.width && source.height === this.canvas.height) {
-        const pane = AtriumNavHost.panes().find(p => p.canvas === this.canvas);
+        const pane = WaffleNavHost.panes().find(p => p.canvas === this.canvas);
         const mask = pane && source.getContext("2d");
         // The dimming bitmap is translucent away from the selected geometry.
         if (mask) {
@@ -97,7 +97,7 @@ async function snapshot(page, action, maskedPanes) {
   await page.evaluate(async observeAction => {
     resetSchematicNetPaint();
     if (observeAction) return;
-    AtriumNavHost.invalidate();
+    WaffleNavHost.invalidate();
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   }, !!action);
   if (action) {
@@ -106,8 +106,8 @@ async function snapshot(page, action, maskedPanes) {
   }
   return page.evaluate(() => {
     const seen = Object.keys(schematicNetPaint).sort();
-    return {doc:AtriumNavHost.currentId(), ids:AtriumNavHost.selection().sort(), highlight:AtriumNavHost.highlight(),
-      occurrence:AtriumConnectionPreview.location().occurrence?.instanceId ?? null, seen, lit:seen.filter(id => schematicNetPaint[id]), mask:{...schematicNetMaskAlpha}};
+    return {doc:WaffleNavHost.currentId(), ids:WaffleNavHost.selection().sort(), highlight:WaffleNavHost.highlight(),
+      occurrence:WaffleConnectionPreview.location().occurrence?.instanceId ?? null, seen, lit:seen.filter(id => schematicNetPaint[id]), mask:{...schematicNetMaskAlpha}};
   });
 }
 
@@ -117,7 +117,7 @@ async function choose(page, name, maskedPanes) {
   const row = panel.locator('.navp-row[data-type="net"]:visible').filter({has:page.getByText(name, {exact:true})});
   const click = async () => {
     await row.click();
-    await page.waitForFunction(name => AtriumNavHost.highlight() === name, name);
+    await page.waitForFunction(name => WaffleNavHost.highlight() === name, name);
   };
   if (maskedPanes) return snapshot(page, click, maskedPanes);
   await click();
@@ -162,9 +162,9 @@ async function importedMembership(browser) {
     await page.goto(editor);
     await page.getByRole("button", {name:"Continue to editor", exact:true}).click();
     await page.locator("#file-input").setInputFiles(altiumFixture());
-    await page.waitForFunction(() => AtriumNavHost.importSession()?.state === "unsaved");
+    await page.waitForFunction(() => WaffleNavHost.importSession()?.state === "unsaved");
     await page.evaluate(async () => {
-      const h = AtriumNavHost;
+      const h = WaffleNavHost;
       h.selectDocument(h.project().documents.find(d => d.name === "Local").id);
       await h.act("nets-panel");
     });
@@ -173,14 +173,14 @@ async function importedMembership(browser) {
     await netsRow(page,"SOLO",1);
     await netsRow(page,"DATA0",2);
     await netsRow(page,"DATA1",1);
-    assert.equal(await page.evaluate(() => AtriumNetsPanel.rows().some(r => r.name === "DATA[0..1]")),false,
+    assert.equal(await page.evaluate(() => WaffleNetsPanel.rows().some(r => r.name === "DATA[0..1]")),false,
       "a bus does not combine its separate scalar pin memberships into a net row");
     const other = await netsRow(page,"OTHER",1);
     await other.click();
-    await page.waitForFunction(() => AtriumNavHost.highlight() === "OTHER");
-    assert.equal(await page.evaluate(() => AtriumNavHost.highlight()), "OTHER");
+    await page.waitForFunction(() => WaffleNavHost.highlight() === "OTHER");
+    assert.equal(await page.evaluate(() => WaffleNavHost.highlight()), "OTHER");
 
-    await page.evaluate(() => AtriumNavHost.act("navigator-panel"));
+    await page.evaluate(() => WaffleNavHost.act("navigator-panel"));
     const tree = page.getByRole("tree",{name:"Compiled design"});
     await page.getByRole("searchbox",{name:"Search the Navigator"}).fill("SUPPLY");
     await tree.locator('.navp-row[data-type="net"]').filter({has:page.getByText("SUPPLY",{exact:true})}).locator('.navp-twisty').click();
@@ -188,12 +188,12 @@ async function importedMembership(browser) {
     assert.deepEqual(await tree.locator('.navp-row[data-type="pin"] .navp-label').allTextContents(), ["TP1-1","TP5-1","TP7-1"]);
     await tree.getByText("TP7-1",{exact:true}).click();
     await page.waitForFunction(() => {
-      const h = AtriumNavHost, doc = h.doc();
+      const h = WaffleNavHost, doc = h.doc();
       return doc.name === "Remote" && h.selection().some(id => doc.items.find(i => i.id === id)?.ref === "TP7");
     });
     const services = await page.evaluate(async () => {
-      const h = AtriumNavHost, project = h.project(), defs = h.defs(), doc = h.doc();
-      const [Q, N, E] = await Promise.all([AtriumLazy.need("AtriumQueryService"), AtriumLazy.need("AtriumNetlist"), AtriumLazy.need("AtriumERC")]);
+      const h = WaffleNavHost, project = h.project(), defs = h.defs(), doc = h.doc();
+      const [Q, N, E] = await Promise.all([WaffleLazy.need("WaffleQueryService"), WaffleLazy.need("WaffleNetlist"), WaffleLazy.need("WaffleERC")]);
       const ruleQuery = 'pin where net.name = "SUPPLY"';
       const query = await Q.search(ruleQuery,{project, enabled:true, documentId:doc.id, revision:h.revision()});
       const restricted = await Q.search(ruleQuery,{project, enabled:true, documentId:doc.id, revision:h.revision(),
@@ -226,13 +226,13 @@ async function run(browser, {observe = false} = {}) {
     check(feed.doc === "child-b" && feed.ids.includes("input-wire-b") && feed.ids.includes("port-b"), JSON.stringify(feed));
 
     if (!observe) {
-      await page.evaluate(() => AtriumNavHost.act("nets-panel"));
+      await page.evaluate(() => WaffleNavHost.act("nets-panel"));
       await netsRow(page, "FEED_B", 2);
       await netsRow(page, "SENSE_U_B", 1);
     }
     const masks = await page.evaluate(async () => {
-      const host = AtriumNavHost;
-      const raw = AtriumCrossProbe.targetAt(host.doc(), host.defs(), host.doc().items.find(i => i.id === "input-wire-b"))?.net;
+      const host = WaffleNavHost;
+      const raw = WaffleCrossProbe.targetAt(host.doc(), host.defs(), host.doc().items.find(i => i.id === "input-wire-b"))?.net;
       await host.openSplit("right", "child-a");
       host.select([]);
       return raw;
@@ -243,15 +243,15 @@ async function run(browser, {observe = false} = {}) {
     // a retained FEED_B layer cannot bypass the glyph probes. Observe the click's own paint.
     await page.evaluate(() => {
       resetSchematicNetPaint();
-      AtriumNavHost.clearHighlight();
+      WaffleNavHost.clearHighlight();
     });
     await page.waitForFunction(() => ["port-a", "port-b"].every(id => schematicNetPaint[id] === false));
     const compiledPaint = await choose(page, "FEED_B", ["child-a", "child-b"]);
     check(compiledPaint.seen.includes("port-a") && compiledPaint.lit.includes("port-b") && !compiledPaint.lit.includes("port-a"), JSON.stringify(compiledPaint));
     check(compiledPaint.mask["child-a"] > 100 && compiledPaint.mask["child-b"] < 10, "the inactive namesake stays dimmed: " + JSON.stringify(compiledPaint));
     await page.evaluate(() => {
-      const h = AtriumNavHost, doc = h.doc(), item = doc.items.find(i => i.id === "input-wire-b");
-      AtriumCrossProbe.highlightHit({doc, item});
+      const h = WaffleNavHost, doc = h.doc(), item = doc.items.find(i => i.id === "input-wire-b");
+      WaffleCrossProbe.highlightHit({doc, item});
     });
     const localPaint = await snapshot(page);
     check(localPaint.highlight === "VIN" && ["port-a", "port-b"].every(id => localPaint.lit.includes(id)), JSON.stringify(localPaint));
@@ -259,7 +259,7 @@ async function run(browser, {observe = false} = {}) {
     if (!observe) {
       const row = await netsRow(page,"SENSE_U_B",1);
       await row.click();
-      await page.waitForFunction(() => AtriumNavHost.highlight() === "SENSE_U_B");
+      await page.waitForFunction(() => WaffleNavHost.highlight() === "SENSE_U_B");
       await page.getByRole("grid",{name:"Nets",exact:true}).press("Shift+Enter");
       const exact = await snapshot(page);
       assert.ok(exact.lit.includes("sense-label-b") && !exact.lit.includes("sense-label-a"),
@@ -268,7 +268,7 @@ async function run(browser, {observe = false} = {}) {
 
     await page.getByRole("group", {name:"On click"}).getByRole("button", {name:"Select", exact:true}).click();
     await page.evaluate(() => {
-      const h = AtriumNavHost, item = h.doc().items.find(i => i.id === "input-wire-b");
+      const h = WaffleNavHost, item = h.doc().items.find(i => i.id === "input-wire-b");
       h.edit(() => {item.points = [[0, 0], [12, 0]];}, "Disconnect child port", [item]);
     });
     const changed = await choose(page, "FEED_B");
@@ -276,10 +276,10 @@ async function run(browser, {observe = false} = {}) {
     check(changed.doc === "child-b" && changed.ids.join() === "port-b" && changed.lit.includes("port-b"), JSON.stringify(changed));
     const disconnected = await choose(page, "Net-U2-1");
     check(disconnected.doc === "child-b" && disconnected.ids.join() === "input-wire-b" && !disconnected.lit.includes("port-b"), JSON.stringify(disconnected));
-    await page.evaluate(() => AtriumNavHost.act("undo"));
+    await page.evaluate(() => WaffleNavHost.act("undo"));
     const undone = await choose(page, "FEED_B");
     check(undone.doc === "child-b" && undone.ids.includes("input-wire-b"), JSON.stringify(undone));
-    await page.evaluate(() => AtriumNavHost.act("redo"));
+    await page.evaluate(() => WaffleNavHost.act("redo"));
     const redone = await choose(page, "FEED_B");
     check(redone.doc === "child-b" && redone.ids.join() === "port-b", JSON.stringify(redone));
     if (observe) console.log(JSON.stringify({wrongNamesake, nativeChild, feed, masks, compiledPaint, localPaint, changed, disconnected, undone, redone}));
@@ -288,30 +288,30 @@ async function run(browser, {observe = false} = {}) {
   const repeated = await openNavigator(browser, fixture({shared:true}), "child-a");
   try {
     const occurrences = await repeated.evaluate(() => {
-      const h = AtriumNavHost, {instances} = AtriumHierarchy.compileCached(h.project(), {defs:h.defs()});
+      const h = WaffleNavHost, {instances} = WaffleHierarchy.compileCached(h.project(), {defs:h.defs()});
       return Object.fromEntries(instances.filter(i => i.parent).map(i => [i.symbol.name, i.id]));
     });
     const initial = await choose(repeated, "FEED_A");
     const second = await choose(repeated, "FEED_B");
     check(initial.occurrence === occurrences.U_A && second.occurrence === occurrences.U_B, JSON.stringify({occurrences, initial, second}));
     check(second.doc === "child-a" && second.ids.includes("input-wire-a") && second.lit.includes("port-a"), JSON.stringify(second));
-    await repeated.evaluate(id => AtriumConnectionPreview.activateInstance("child-a", id), occurrences.U_A);
+    await repeated.evaluate(id => WaffleConnectionPreview.activateInstance("child-a", id), occurrences.U_A);
     const movedOccurrence = await snapshot(repeated);
     check(movedOccurrence.highlight === "FEED_B" && movedOccurrence.seen.includes("port-a") && !movedOccurrence.lit.includes("port-a"),
       JSON.stringify(movedOccurrence));
     if (observe) console.log(JSON.stringify({occurrences, initial, second, movedOccurrence}));
     else {
-      await repeated.evaluate(() => AtriumNavHost.act("nets-panel"));
+      await repeated.evaluate(() => WaffleNavHost.act("nets-panel"));
       await netsRow(repeated, "FEED_A", 2);
-      assert.equal(await repeated.evaluate(() => AtriumNetsPanel.rows().some(r => r.name === "FEED_B")), false);
-      await repeated.evaluate(id => AtriumConnectionPreview.activateInstance("child-a", id), occurrences.U_B);
+      assert.equal(await repeated.evaluate(() => WaffleNetsPanel.rows().some(r => r.name === "FEED_B")), false);
+      await repeated.evaluate(id => WaffleConnectionPreview.activateInstance("child-a", id), occurrences.U_B);
       await netsRow(repeated, "FEED_B", 2);
-      assert.equal(await repeated.evaluate(() => AtriumNetsPanel.rows().some(r => r.name === "FEED_A")), false);
+      assert.equal(await repeated.evaluate(() => WaffleNetsPanel.rows().some(r => r.name === "FEED_A")), false);
     }
   } finally { await repeated.close(); }
   const global = await openNavigator(browser, fixture({global:true}), "child-b");
   try {
-    await global.evaluate(() => AtriumNavHost.openSplit("right", "child-a"));
+    await global.evaluate(() => WaffleNavHost.openSplit("right", "child-a"));
     await global.getByRole("group", {name:"On click"}).getByRole("button", {name:"Select", exact:true}).click();
     const joined = await choose(global, "SENSE");
     check(["sense-label-a", "sense-label-b"].every(id => joined.lit.includes(id)), JSON.stringify(joined));

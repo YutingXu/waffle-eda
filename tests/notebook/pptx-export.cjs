@@ -443,11 +443,11 @@ const commandTests = (async () => {
   assert.match(pres43, /<p:sldSz cx="9144000" cy="6858000" type="screen4x3"\/>/);
 }
 
-// 5. TypedArray / ArrayBuffer memory safety via AtriumAPI.cleanBinaryPayload (loaded via appFile).
+// 5. TypedArray / ArrayBuffer memory safety via WaffleAPI.cleanBinaryPayload (loaded via appFile).
 {
   require(appFile("model.js"));
   require(appFile("atrium-api.js"));
-  const {cleanBinaryPayload} = globalThis.AtriumAPI;
+  const {cleanBinaryPayload} = globalThis.WaffleAPI;
 
   const sab = new SharedArrayBuffer(8);
   assert.throws(() => cleanBinaryPayload(sab, "test"), /SharedArrayBuffer/);
@@ -485,8 +485,8 @@ const commandTests = (async () => {
   require(appFile("extensions.js"));
   const {realmWorker, realms} = require("../extensions/extension-realm.js");
 
-  const project = globalThis.AtriumParts.example();
-  const denied = globalThis.AtriumAPI.headless(globalThis.Atrium.clone(project), {
+  const project = globalThis.WaffleParts.example();
+  const denied = globalThis.WaffleAPI.headless(globalThis.Waffle.clone(project), {
     extension: {id: "no.perms", permissions: {}}
   });
   assert.throws(() => denied.api.slides.list(), /read:project/);
@@ -494,7 +494,7 @@ const commandTests = (async () => {
   assert.throws(() => denied.api.files.export("out.pptx", new Uint8Array(4)), /outputs:write/);
 
   let exportedSize = 0;
-  const X = globalThis.AtriumExtensions;
+  const X = globalThis.WaffleExtensions;
   X.attach({
     project: () => project,
     documentId: () => project.documents[0].id,

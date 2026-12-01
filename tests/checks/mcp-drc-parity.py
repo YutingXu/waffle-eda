@@ -22,7 +22,7 @@ POUR_CHECK = {"domains": ["layout"], "checks": ["layout.pourClearance"], "hints"
 
 def fixture(body):
     return json.loads(evaluate("""JSON.stringify((() => {
-      const p = Atrium.project("Batch DRC parity"), d = p.documents[1];
+      const p = Waffle.project("Batch DRC parity"), d = p.documents[1];
       d.outline = [[0, 0], [30, 0], [30, 20], [0, 20]];
       """ + body + """
       return p;
@@ -98,10 +98,10 @@ class BatchDRC(unittest.TestCase):
     def test_source_selection_and_explicit_opt_in_follow_the_board(self):
         with tempfile.TemporaryDirectory() as out:
             model = fixture("""
-              d.items = [{id:Atrium.id(), kind:"track", net:"SIG", layer:"Top", width:.1, points:[[8, 10], [22, 10]]}];
+              d.items = [{id:Waffle.id(), kind:"track", net:"SIG", layer:"Top", width:.1, points:[[8, 10], [22, 10]]}];
               d.ruleCheckSelection = {batch:["width"], online:[]};
-              const second = Atrium.sheet("pcb", "Second board");
-              second.items = d.items.map(i=>({...i,id:Atrium.id()}));
+              const second = Waffle.sheet("pcb", "Second board");
+              second.items = d.items.map(i=>({...i,id:Waffle.id()}));
               p.documents.push(second);
             """)
             manifest = write_design(Path(out) / "Board.waffle", model)
@@ -124,12 +124,12 @@ class BatchDRC(unittest.TestCase):
         with tempfile.TemporaryDirectory() as out:
             model = fixture("""
               d.items = [
-                AtriumPolygonPour.make([[2, 2], [28, 2], [28, 18], [2, 18]], {
+                WafflePolygonPour.make([[2, 2], [28, 2], [28, 18], [2, 18]], {
                   net:"GND", layer:"Top", pourIndex:0, removeDeadCopper:false, clearance:.1}),
-                {id:Atrium.id(), kind:"track", net:"SIG", layer:"Top", width:.1, points:[[8, 10], [22, 10]]}
+                {id:Waffle.id(), kind:"track", net:"SIG", layer:"Top", width:.1, points:[[8, 10], [22, 10]]}
               ];
-              AtriumPolygonPour.apply(d, new Map(), {project:p});
-              const shop = AtriumRules.migrate();
+              WafflePolygonPour.apply(d, new Map(), {project:p});
+              const shop = WaffleRules.migrate();
               shop.list.find(r => r.type === "clearance").gap = .3;
               p.ruleSets = {version:1, sets:[{name:"Shop", rules:shop}]};
             """)
@@ -209,7 +209,7 @@ class BatchDRC(unittest.TestCase):
                 self.assertEqual(self.tool(client, empty, "check", POUR_CHECK)["total"], 0)
 
             model = fixture("""
-              p.rules = JSON.parse(JSON.stringify(AtriumProjectRules.book(p)));
+              p.rules = JSON.parse(JSON.stringify(WaffleProjectRules.book(p)));
               p.rules.list.find(r => r.type === "width").scope = {languageVersion:1, source:"track where width >"};
             """)
             incomplete = write_design(folder / "incomplete" / "Board.waffle", model)

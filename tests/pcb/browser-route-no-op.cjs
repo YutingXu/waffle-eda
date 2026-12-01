@@ -10,7 +10,7 @@ async function routeNoOp(browser) {
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     const point = await page.evaluate(async () => {
-      const h = AtriumNavHost, project = Atrium.project("Route edits", []), board = Atrium.sheet("pcb", "Board");
+      const h = WaffleNavHost, project = Waffle.project("Route edits", []), board = Waffle.sheet("pcb", "Board");
       board.outline = [[0, 0], [20, 0], [20, 14], [0, 14]];
       board.grid = .25;
       board.items.push(
@@ -20,9 +20,9 @@ async function routeNoOp(browser) {
       project.documents = [board];
       await h.replaceProject(project, {copy:true, force:true});
       await h.prepareLaunch();
-      await AtriumLazy.need(["AtriumUndoStore", "AtriumRouter"]);
-      AtriumKeymap.setPreset("altium");
-      AtriumPrefs.set("routing.suggest", false);
+      await WaffleLazy.need(["WaffleUndoStore", "WaffleRouter"]);
+      WaffleKeymap.setPreset("altium");
+      WafflePrefs.set("routing.suggest", false);
       h.setLayer("Top");
       h.view().fit(h.doc(), h.defs(), "board");
       h.redraw();
@@ -34,9 +34,9 @@ async function routeNoOp(browser) {
     await page.mouse.move(...point);
     await page.keyboard.press("Control+w");
     await page.mouse.click(...point);
-    await page.waitForFunction(() => AtriumNavHost.routeSessionNow()?.state.net === "SIG");
+    await page.waitForFunction(() => WaffleNavHost.routeSessionNow()?.state.net === "SIG");
     const before = await page.evaluate(() => {
-      const h = AtriumNavHost;
+      const h = WaffleNavHost;
       globalThis.firstRouteWorld = h.routeSessionNow().world;
       return {revision:h.authoredRevision(), items:JSON.stringify(h.doc().items)};
     });
@@ -46,23 +46,23 @@ async function routeNoOp(browser) {
     await page.mouse.click(...point);
     await page.keyboard.press("Escape");
     assert.deepEqual(await page.evaluate(() => {
-      const h = AtriumNavHost;
+      const h = WaffleNavHost;
       if (h.routeSessionNow()) throw Error("Escape left the route active");
       return {revision:h.authoredRevision(), items:JSON.stringify(h.doc().items)};
     }), before, "finishing a coincident route leaves the model and authored revision alone");
 
     await page.evaluate(() => {
-      const h = AtriumNavHost, track = h.doc().items.find(item => item.id === "other");
+      const h = WaffleNavHost, track = h.doc().items.find(item => item.id === "other");
       h.edit(() => { track.width = .5; }, undefined, [track]);
     });
     await page.mouse.click(...point);
-    await page.waitForFunction(() => AtriumNavHost.routeSessionNow()?.state.net === "SIG");
-    assert.equal(await page.evaluate(() => AtriumNavHost.routeSessionNow().world === firstRouteWorld), true,
+    await page.waitForFunction(() => WaffleNavHost.routeSessionNow()?.state.net === "SIG");
+    assert.equal(await page.evaluate(() => WaffleNavHost.routeSessionNow().world === firstRouteWorld), true,
       "the first copper-only edit updates the journal-backed obstacle index in place");
 
     await page.keyboard.press("Escape");
-    await page.evaluate(() => AtriumNavHost.act("undo"));
-    assert.equal(await page.evaluate(() => JSON.stringify(AtriumNavHost.doc().items)), before.items,
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    assert.equal(await page.evaluate(() => JSON.stringify(WaffleNavHost.doc().items)), before.items,
       "one Undo reverses the width edit");
     console.log("PASS a coincident Ctrl+W route leaves no undo entry, and the first copper edit reuses the obstacle index");
   } finally {

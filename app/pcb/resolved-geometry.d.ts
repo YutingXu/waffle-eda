@@ -1,6 +1,6 @@
 /** A1 rigid root board and panel occurrences. XY is millimetres, +X right and +Y down.
  * Z is millimetres from the bottom face of the lowest dielectric towards Top.
- * Circular angles follow Atrium.arcPoint in degrees. Ellipse parameter angles use both axis vectors. */
+ * Circular angles follow Waffle.arcPoint in degrees. Ellipse parameter angles use both axis vectors. */
 export type XY = readonly [x: number, y: number];
 export type Bounds = readonly [minX: number, minY: number, maxX: number, maxY: number];
 export type Edge =

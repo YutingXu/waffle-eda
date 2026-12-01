@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Unit tests for scripts/i18n-extract.py's parsing. Run: python3 tests/maintenance/i18n-extract.py
 
-  * DEFINE reads a whole AtriumI18n.define({...}) table: a "}" or "})" inside a string value, a
+  * DEFINE reads a whole WaffleI18n.define({...}) table: a "}" or "})" inside a string value, a
     comment, or an apostrophe-quoted string does not end the table early (it used to stop at the
     first "})", so "Filters ({count})" silently dropped every later key).
   * the key/value pairs come out with their placeholders intact.
@@ -38,19 +38,19 @@ def check(name, got, want):
 
 
 check("placeholder before a closing parenthesis",
-      table('const t = AtriumI18n.define({"a.filters": "Filters ({count})", "a.more": "{n} more"});'),
+      table('const t = WaffleI18n.define({"a.filters": "Filters ({count})", "a.more": "{n} more"});'),
       [("a.filters", "Filters ({count})"), ("a.more", "{n} more")])
 check("braces and parentheses inside values",
-      table('AtriumI18n?.define?.({\n  "b.one": "Use {x}) or })",\n  // a comment with "quotes" and })\n  "b.two": "Two"\n})'),
+      table('WaffleI18n?.define?.({\n  "b.one": "Use {x}) or })",\n  // a comment with "quotes" and })\n  "b.two": "Two"\n})'),
       [("b.one", "Use {x}) or })"), ("b.two", "Two")])
 check("escaped quotes and a block comment",
-      table('globalThis.AtriumI18n.define({"c.q": "Say \\"hi\\" ({who})", /* } */ "c.r": \'ignored}\', "c.s": "S"})'),
+      table('globalThis.WaffleI18n.define({"c.q": "Say \\"hi\\" ({who})", /* } */ "c.r": \'ignored}\', "c.s": "S"})'),
       [("c.q", 'Say \\"hi\\" ({who})'), ("c.s", "S")])
 check("two tables in one file stay separate",
-      table('AtriumI18n.define({"d.a": "A ({x})"}); f(); AtriumI18n.define({"d.b": "B"});'),
+      table('WaffleI18n.define({"d.a": "A ({x})"}); f(); WaffleI18n.define({"d.b": "B"});'),
       [("d.a", "A ({x})"), ("d.b", "B")])
 check("an unterminated table matches nothing",
-      table('AtriumI18n.define({"e.a": "A"'), [])
+      table('WaffleI18n.define({"e.a": "A"'), [])
 
 catalogue = X.Catalogue()
 X.harvest_keymap(catalogue)

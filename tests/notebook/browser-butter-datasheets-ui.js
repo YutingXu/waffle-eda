@@ -23,8 +23,8 @@ module.exports = async function datasheetsUI(browser) {
     await S.savedViewsProject(page);
 
     // 1. Graduated default-on: commands register automatically, reader scripts stay cold until opened.
-    await page.waitForFunction(() => AtriumKeymap.command("butter.datasheets.reader"));
-    assert.equal(await page.evaluate(() => AtriumPrefs.get("butter.datasheets")), true);
+    await page.waitForFunction(() => WaffleKeymap.command("butter.datasheets.reader"));
+    assert.equal(await page.evaluate(() => WafflePrefs.get("butter.datasheets")), true);
     const cmds = await S.commands(page, "butter.datasheets.");
     assert.ok(cmds.includes("butter.datasheets.reader") && cmds.includes("butter.datasheets.open-pdf"));
     assert.ok(!page.scripts.some(n => /^(datasheet-reader|datasheets|datasheet-worker-source)\.js$/.test(n)), "the reader stays cold until opened");
@@ -52,11 +52,11 @@ module.exports = async function datasheetsUI(browser) {
     await panel.locator(".ui-empty", {hasText:"No datasheets"}).waitFor();
 
     // 4. Open PDF…: becomes a project reference (1 Undo step) and opens at page 1.
-    const steps = await page.evaluate(() => AtriumNavHost.undoSteps().history.length);
+    const steps = await page.evaluate(() => WaffleNavHost.undoSteps().history.length);
     const [chooser] = await Promise.all([page.waitForEvent("filechooser"), panel.getByRole("button", {name:"Open PDF…"}).click()]);
     await chooser.setFiles({name:"LMV321 datasheet.pdf", mimeType:"application/pdf", buffer:fixture(24, {outline: true, multiMatch: true})});
     await panel.locator(".docs-page img").first().waitFor();
-    assert.equal(await page.evaluate(() => AtriumNavHost.undoSteps().history.length), steps + 1);
+    assert.equal(await page.evaluate(() => WaffleNavHost.undoSteps().history.length), steps + 1);
     assert.equal(await panel.locator(".docs-page").count(), 24);
     assert.ok(await panel.locator(".docs-page img").count() <= 8, "only pages near the view are drawn");
 
@@ -257,10 +257,10 @@ module.exports = async function datasheetsUI(browser) {
     assert.equal(await page.evaluate(() => document.getElementById("outside-escape-probe").dataset.escape), "reached");
     assert.equal(await snipBtn.getAttribute("aria-pressed"), "true", "Escape outside the reader leaves Snip armed");
     await page.evaluate(() => document.getElementById("outside-escape-probe").remove());
-    await page.evaluate(() => AtriumDock.reveal("properties"));
+    await page.evaluate(() => WaffleDock.reveal("properties"));
     await panel.waitFor({state:"hidden"});
     await page.waitForFunction(() => !document.querySelector(".panel-datasheet .docs-pages")?.dataset.snip);
-    await page.evaluate(() => AtriumDock.reveal("datasheet"));
+    await page.evaluate(() => WaffleDock.reveal("datasheet"));
     await panel.waitFor();
     await wideDock();
     // Back to the first page once the width relayout (which keeps the view's centre in place) has settled:
@@ -299,7 +299,7 @@ module.exports = async function datasheetsUI(browser) {
 
     // Place on sheet on a mocked editable folder-project schematic, then reopen source page N!
     await page.evaluate(async () => {
-      const h = AtriumNavHost, d = h.doc();
+      const h = WaffleNavHost, d = h.doc();
       const assets = new Map();
       let seq = 0;
       const sha = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), b => b.toString(16).padStart(2, "0")).join("");
@@ -314,8 +314,8 @@ module.exports = async function datasheetsUI(browser) {
       };
       h.folderProject = () => session;
       h.pickPoint = async () => [20, 20];
-      globalThis.AtriumHost = {
-        ...globalThis.AtriumHost,
+      globalThis.WaffleHost = {
+        ...globalThis.WaffleHost,
         async notebookTransfer({ownerId, file}) {
           const bytes = new Uint8Array(await file.arrayBuffer());
           const assetRef = {sha256: await sha(bytes), byteLength: bytes.length, mediaType: file.type || "application/pdf"};
@@ -325,7 +325,7 @@ module.exports = async function datasheetsUI(browser) {
         },
         async notebookClip({ownerId, assetRef, assetToken, page, region, side}) {
           const src = assets.get(assetToken).bytes;
-          const engine = await AtriumLazy.need("AtriumDatasheets");
+          const engine = await WaffleLazy.need("WaffleDatasheets");
           const reader = await engine.createReaderFromBytes(src);
           try {
             const r = await reader.snip({page, region, side});
@@ -342,10 +342,10 @@ module.exports = async function datasheetsUI(browser) {
     await page.waitForFunction(() => !document.querySelector(".docs-snip-card button.is-primary, .docs-snip-card button[data-variant=primary]")?.disabled);
     await card.getByRole("button", {name:"Place on sheet"}).click();
     await card.waitFor({state:"detached"});
-    await page.waitForFunction(() => AtriumNavHost.doc().items.some(i => i.kind === "image" && i.clip?.page === 1));
+    await page.waitForFunction(() => WaffleNavHost.doc().items.some(i => i.kind === "image" && i.clip?.page === 1));
     await page.evaluate(async () => {
-      const h = AtriumNavHost, img = h.doc().items.find(i => i.kind === "image" && i.clip);
-      const ui = await AtriumLazy.need("AtriumNotebookImageUI");
+      const h = WaffleNavHost, img = h.doc().items.find(i => i.kind === "image" && i.clip);
+      const ui = await WaffleLazy.need("WaffleNotebookImageUI");
       void ui.edit(img, h);
     });
     const openSrcBtn = page.locator("dialog[open]").getByRole("button", {name:"Open source page 1"});
@@ -355,7 +355,7 @@ module.exports = async function datasheetsUI(browser) {
 
     // 11. Part integration: #inspector shows Datasheet row, More… › Assign to part links it.
     const partInfo = await page.evaluate(() => {
-      const h = AtriumNavHost, d = h.doc(), part = d.items.find(i => i.kind === "part");
+      const h = WaffleNavHost, d = h.doc(), part = d.items.find(i => i.kind === "part");
       if (!part) return null;
       h.select([part.id], part.id);
       return {id: part.id, ref: part.ref};
@@ -370,8 +370,8 @@ module.exports = async function datasheetsUI(browser) {
     }
 
     // 12. Drop PDF onto .panel-datasheet and onto editable schematic references & opens it.
-    await page.evaluate(() => AtriumPrefs.set("butter.drop", true));
-    await page.waitForFunction(() => globalThis.AtriumDropEditor);
+    await page.evaluate(() => WafflePrefs.set("butter.drop", true));
+    await page.waitForFunction(() => globalThis.WaffleDropEditor);
     const cdp = await page.context().newCDPSession(page);
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "waffle-drop-pdf-"));
     try {
@@ -391,22 +391,22 @@ module.exports = async function datasheetsUI(browser) {
       await panel.getByRole("searchbox").fill("Datasheet page");
       await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-find .ui-search-count")?.textContent === "1 / 23");
       await dropAt(await panel.boundingBox(), pdfA, () => page.waitForFunction(() => document.querySelector(".panel-datasheet")?.dataset.drop === "over"));
-      await page.waitForFunction(() => AtriumDatasheetReader.current()?.pages === 4 &&
+      await page.waitForFunction(() => WaffleDatasheetReader.current()?.pages === 4 &&
         document.querySelector("#datasheet-heading")?.textContent === "DroppedReader");
       await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-find .ui-search-count")?.textContent === "1 / 3");
       assert.equal(await panel.getByRole("searchbox").inputValue(), "Datasheet page");
       await dropAt(await page.locator("#canvas").boundingBox(), pdfB);
-      await page.waitForFunction(() => AtriumDatasheetReader.current()?.pages === 5 &&
+      await page.waitForFunction(() => WaffleDatasheetReader.current()?.pages === 5 &&
         document.querySelector("#datasheet-heading")?.textContent === "DroppedSheet");
       await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-find .ui-search-count")?.textContent === "1 / 4", null, {timeout: 5000})
         .catch(async e => { throw Error("find did not re-run on the dropped sheet: " + await findCount() + "\n" + e.message); });
       await panel.getByRole("button", {name:"Find in datasheet"}).click();
       await panel.locator(".docs-find").waitFor({state: "hidden"});
     } finally { fs.rmSync(tmpDir, {recursive: true, force: true}); }
-    await page.evaluate(() => AtriumPrefs.set("butter.drop", false));
+    await page.evaluate(() => WafflePrefs.set("butter.drop", false));
 
     // 13. Project list & missing source.
-    await page.evaluate(() => AtriumNavHost.project().datasheets.push({id:"018cc251-f400-7000-8000-0000000000ee", sha256:"0".repeat(63) + "1",
+    await page.evaluate(() => WaffleNavHost.project().datasheets.push({id:"018cc251-f400-7000-8000-0000000000ee", sha256:"0".repeat(63) + "1",
       byteLength:4096, title:"TPS7A20 regulator", version:"C", sourceURL:"https://www.ti.com/lit/ds/symlink/tps7a20.pdf"}));
     await panel.getByRole("button", {name:"More…"}).click();
     await page.getByRole("menuitem", {name:"Show all datasheets"}).click();
@@ -427,23 +427,23 @@ module.exports = async function datasheetsUI(browser) {
     const railPressed = () => page.evaluate(() => document.querySelector('.panel-datasheet button[aria-label="Toggle pages and outline"]').getAttribute("aria-pressed"));
     await wideDock();
     assert.equal(await railPressed(), "true");
-    await page.evaluate(() => AtriumNavHost.act("butter.datasheets.reader"));
+    await page.evaluate(() => WaffleNavHost.act("butter.datasheets.reader"));
     await panel.waitFor({state:"hidden"});
-    await page.evaluate(() => AtriumNavHost.act("butter.datasheets.reader"));
+    await page.evaluate(() => WaffleNavHost.act("butter.datasheets.reader"));
     await panel.waitFor();
     await wideDock();
     assert.equal(await railPressed(), "true", "reopening keeps the wide rail open");
 
     // 14. Explicit false opt-out turns off datasheets cleanly.
-    await page.evaluate(() => AtriumPrefs.set("butter.datasheets", false));
+    await page.evaluate(() => WafflePrefs.set("butter.datasheets", false));
     await panel.waitFor({state:"hidden"});
     assert.equal(await page.locator('#sub-window-panels [data-dock-target="datasheet"]').count(), 0);
     assert.equal(await page.locator('#inspector [data-butter-datasheet]').count(), 0);
     assert.deepEqual(await S.commands(page, "butter.datasheets."), []);
 
     // 15. Opting back in restores Window › Panels › Datasheet, and clicking it opens the panel.
-    await page.evaluate(() => AtriumPrefs.set("butter.datasheets", true));
-    await page.waitForFunction(() => AtriumKeymap.command("butter.datasheets.reader"));
+    await page.evaluate(() => WafflePrefs.set("butter.datasheets", true));
+    await page.waitForFunction(() => WaffleKeymap.command("butter.datasheets.reader"));
     await windowMenu.locator(":scope > summary").click();
     await windowMenu.locator("#sub-window-panels > .submenu-trigger").hover();
     await panelMenuItem.waitFor();

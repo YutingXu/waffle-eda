@@ -3,7 +3,7 @@
 // parametric rectangles, wizard presets, vertex edits, offset and origin.
 const assert=require("node:assert/strict");
 for(const m of ["model","board-shape","board-shape-editing","board-shape-sources"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const S=AtriumBoardShape,A=Atrium;
+const S=WaffleBoardShape,A=Waffle;
 const close=(a,b,eps=1e-6,m)=>assert.ok(Math.abs(a-b)<=eps,(m?m+": ":"")+a+" differs from "+b);
 const D=Math.PI/180;
 
@@ -234,7 +234,7 @@ assert.throws(()=>S.validate({version:2,contour:[]}),/Invalid board shape/);
   const paths=require("../support/app-source-paths.cjs");
   require(paths.appFile("edit-selection.js"));
   require(paths.appFile("undo-store.js"));
-  const E=AtriumEditSelection,U=AtriumUndoStore;
+  const E=WaffleEditSelection,U=WaffleUndoStore;
   const outer=S.rect({x:0,y:16,width:30,height:16,corners:{tl:{style:"radius",size:6}}});
   const hole=S.rect({x:20,y:9,width:6,height:6});
   const points=S.flattenContour(outer.contour);

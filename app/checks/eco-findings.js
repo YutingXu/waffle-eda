@@ -1,6 +1,6 @@
 "use strict";
 // Project the same Update PCB changes into Problems for the editor and Check Design.
-globalThis.AtriumECOFindings = (() => {
+globalThis.WaffleECOFindings = (() => {
   const up = s => String(s ?? "").trim().toUpperCase();
   const NAMES = 8, list = a => a.slice(0, NAMES).join(", ") + (a.length > NAMES ? " and " + (a.length - NAMES) + " more" : "");
   const boards = p => p.documents.some(d => d.kind === "schematic" && d.items.some(i => i.kind === "part")) ?

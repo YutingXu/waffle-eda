@@ -1,12 +1,12 @@
 "use strict";
 
 // These sections are populated when their disclosure is first opened in Properties.
-globalThis.AtriumDocumentInspector = (() => {
-  const t=globalThis.AtriumI18n?.define({"props.hop_over_wire_crossings":"Hop-over wire crossings"});
+globalThis.WaffleDocumentInspector = (() => {
+  const t=globalThis.WaffleI18n?.define({"props.hop_over_wire_crossings":"Hop-over wire crossings"});
   function layers(s,{d,defs,view,hidden,availableCopper,btn,el,toggle}){
       const layers=new Set([...availableCopper(),"Silk","Mechanical"]);
       for(const i of d.items){if(i.layer&&i.layer!=="Multi")layers.add(i.layer);if(i.kind==="part"){const g=defs.get(i.def)?.footprint;for(const p of [...(g?.shapes||[]),...(g?.pads||[])])if(p.layer&&p.layer!=="Multi")layers.add(p.layer);}}
-      for(const k of layers){const b=btn(null,()=>toggle(k,true),"layer-row");b.setAttribute("aria-pressed",String(!hidden.has(k)));b.title=(hidden.has(k)?"Show ":"Hide ")+k;const sw=el("i",null,"layer-dot");sw.style.setProperty("--swatch", globalThis.AtriumPCBAppearance?.color(k)||"#888");b.append(sw,el("span",({Top:"Top copper",Bottom:"Bottom copper",Silk:"Silkscreen"})[k]||k),el("small",hidden.has(k)?"Hidden":"Visible"));s.append(b);}
+      for(const k of layers){const b=btn(null,()=>toggle(k,true),"layer-row");b.setAttribute("aria-pressed",String(!hidden.has(k)));b.title=(hidden.has(k)?"Show ":"Hide ")+k;const sw=el("i",null,"layer-dot");sw.style.setProperty("--swatch", globalThis.WafflePCBAppearance?.color(k)||"#888");b.append(sw,el("span",({Top:"Top copper",Bottom:"Bottom copper",Silk:"Silkscreen"})[k]||k),el("small",hidden.has(k)?"Hidden":"Visible"));s.append(b);}
       const state=view.pourState(d,defs);
       if(state!=="none"){
         const key="Source pours",visible=state==="source"&&!hidden.has(key);
@@ -21,15 +21,15 @@ globalThis.AtriumDocumentInspector = (() => {
       actions.append(btn("Inspect","connectivity"),toggle);s.append(actions);
   }
   function settings(s,{d,project,pcb,field,edit,unitLabel,btn,el,outlineDialog}){
-      const units=Atrium.units, {min}=units.gridLimits(d.kind);
+      const units=Waffle.units, {min}=units.gridLimits(d.kind);
       const minimum=pcb?units.format(min,"mm"):"1mil (0.0254mm)";
       field(s,"Name",d.name,v=>edit(()=>d.name=v));
       field(s,unitLabel("Grid"),d.grid,v=>edit(()=>d.grid=v),{length:true,min,minMessage:"The snap grid must be at least "+minimum+"."});
       if(pcb&&d.outline.length)s.append(btn("Edit perimeter",()=>outlineDialog(d)));
-      if(!pcb&&globalThis.AtriumSchAppearance?.sheetSettings)AtriumSchAppearance.sheetSettings(s,d,edit,project);
+      if(!pcb&&globalThis.WaffleSchAppearance?.sheetSettings)WaffleSchAppearance.sheetSettings(s,d,edit,project);
       if(!pcb){
         const name=t?t("props.hop_over_wire_crossings"):"Hop-over wire crossings";
-        AtriumNavCommon.appendSwitchRow(s,name,!!d.hopOvers,on=>edit(()=>{if(on)d.hopOvers=true;else delete d.hopOvers;}));
+        WaffleNavCommon.appendSwitchRow(s,name,!!d.hopOvers,on=>edit(()=>{if(on)d.hopOvers=true;else delete d.hopOvers;}));
       }
   }
   function netList(s,{d,pcb,nets,highlight,setHighlight,field,row}){

@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const {definitions} = require("./runtime.cjs");
 const copy = structuredClone;
 const pick = (o, keys) => Object.fromEntries(keys.filter(k => Object.hasOwn(o, k)).map(k => [k, copy(o[k])]));
-const copper = layer => layer === "Multi" || AtriumAutorouter.copperIndex(layer) >= 0;
+const copper = layer => layer === "Multi" || WaffleAutorouter.copperIndex(layer) >= 0;
 const obstacle = it => !!it.keepout || /keep.?out/i.test(it.layer || "") || !!it.cutout;
 const padKeys = ["id", "kind", "number", "x", "y", "w", "h", "drill", "slot", "holeShape", "holeLength", "holeAngle", "shape", "slotLength", "slotAngle", "backdrill", "ipc4761",
   "layer", "angle", "plated", "net", "stackMode", "padStack", "roundrectRadiusRatio", "roundRectRatio", "cornerRatio", "plotLand", "holeOnly", "tent", "maskExpansion", "pasteExpansion", "fabTestpoint"];
@@ -27,7 +27,7 @@ function inventory(p) {
     vias: count("via"), polygons: count("polygon"), fills: items.filter(i => i.kind === "graphic" && copper(i.layer) && !obstacle(i)).length,
     pouredRegions: d.pcbDrawing?.pours?.length || 0, embeddedVias, footprintCopper,
     keepouts: items.filter(obstacle).length + footprintKeepouts, cutouts: d.boardShape?.cutouts?.length || 0,
-    layers: AtriumAutorouter.boardLayers(d, defs), rules: AtriumRules.stored(d, p)?.list.length || 0};
+    layers: WaffleAutorouter.boardLayers(d, defs), rules: WaffleRules.stored(d, p)?.list.length || 0};
 }
 
 // Physical identity of every placed pad (including duplicates, unassigned lands and mechanical holes).
@@ -36,7 +36,7 @@ function placements(p) {
   return d.items.filter(i => i.kind === "part" || i.kind === "pad").map(i => {
     if (i.kind === "pad") return pick(i, padKeys);
     return [pick(i, partKeys), defs.get(i.def).footprint.pads.filter(p => p.kind !== "via").map(p =>
-      [pick(p, padKeys), Atrium.world([p.x, p.y], i)])];
+      [pick(p, padKeys), Waffle.world([p.x, p.y], i)])];
   });
 }
 
@@ -45,7 +45,7 @@ function strip(original) {
   assert(source && original.documents.filter(d => d.kind === "pcb").length === 1, "one board per public fixture");
   const p = pick(original, projectKeys), d = {...pick(source, boardKeys), notes: [], items: []};
   // Legacy files infer the stack from occupied layers; freeze the supported physical stack before removal.
-  if (!d.stackup) d.stackup = copy(AtriumStackup.get(source, definitions(original)));
+  if (!d.stackup) d.stackup = copy(WaffleStackup.get(source, definitions(original)));
   const used = new Set();
   for (const i of source.items) {
     if (i.kind === "part") { used.add(i.def); d.items.push(pick(i, partKeys)); }
@@ -70,8 +70,8 @@ function strip(original) {
     return clean;
   });
   assert.deepEqual(placements(p), placements(original), "changed a part transform, physical pad or assigned net");
-  assert.deepEqual(AtriumRules.stored(d, p), AtriumRules.stored(source, original), "changed applicable rules");
-  assert.deepEqual(AtriumAutorouter.boardLayers(d, definitions(p)), AtriumAutorouter.boardLayers(source, definitions(original)), "changed stack");
+  assert.deepEqual(WaffleRules.stored(d, p), WaffleRules.stored(source, original), "changed applicable rules");
+  assert.deepEqual(WaffleAutorouter.boardLayers(d, definitions(p)), WaffleAutorouter.boardLayers(source, definitions(original)), "changed stack");
   return p;
 }
 

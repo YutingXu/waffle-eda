@@ -5,7 +5,7 @@
 // (split-tabs.js) takes it as a tab. Each dragover is arithmetic on rectangles measured once per drag;
 // the preview follows in the next frame, and the drop's work runs after the native drag session ends.
 // The workbench installs this before exposing interactive document tabs.
-globalThis.AtriumTabDrop={install(E){
+globalThis.WaffleTabDrop={install(E){
   const $=id=>document.getElementById(id),{panes,docById,activatePane,selectDocument,openSplit,showInOther,info,el}=E;
 
     const tabs=$("document-tabs"),host=$("editor-panes"),mime="application/x-atrium-document",paneMime="application/x-atrium-pane",viewMime="application/x-atrium-document-view";
@@ -14,7 +14,7 @@ globalThis.AtriumTabDrop={install(E){
     const ours=e=>{const t=e.dataTransfer?.types;if(t)for(let i=0;i<t.length;i++)if(t[i]===mime||t[i]===viewMime)return true;return false;};
     tabs.addEventListener("dragstart",e=>{const t=e.target.closest?.("[data-tab]");if(!t||!e.dataTransfer)return;e.dataTransfer.setData(mime,t.dataset.tab);e.dataTransfer.effectAllowed="copyMove";});
     let rects=null,zone=null,shown="",paint=0,dragged=null;
-    const ST=()=>globalThis.AtriumSpatialMotion;
+    const ST=()=>globalThis.WaffleSpatialMotion;
     document.addEventListener("dragstart",e=>{dragged=e.target.closest?.("[data-tab]")?.dataset.tab||null;},true);
     // Split, the panes fill the editor area (its tab bar gives way to theirs), less the layer bar while a board is active.
     function measure(){
@@ -55,7 +55,7 @@ globalThis.AtriumTabDrop={install(E){
     host.addEventListener("dragleave",e=>{if(!ours(e))return;const b=rects?.host;if(!b||e.clientX<b.left||e.clientY<b.top||e.clientX>=b.right||e.clientY>=b.bottom)forget();});
     document.addEventListener("dragend",forget,true);
     async function dropView(id,z){
-      const views=globalThis.AtriumDocViews;
+      const views=globalThis.WaffleDocViews;
       if(!views?.isOpen(id))return;
       if(z.side!=="center"){
         const orientation=z.side==="top"||z.side==="bottom"?"down":"right";
@@ -65,7 +65,7 @@ globalThis.AtriumTabDrop={install(E){
     }
     function dropTab(id,z,from){
       if(!docById(id))return;
-      const T=globalThis.AtriumSplitTabs,name=docById(id).name;
+      const T=globalThis.WaffleSplitTabs,name=docById(id).name;
       if(z.side==="center"){
         if(panes[1]&&T)T.moveTab(from,z.k,id);else{activatePane(panes[z.k]||E.activePane());selectDocument(id);E.canvas().focus();}
         return;

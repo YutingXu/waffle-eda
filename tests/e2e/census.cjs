@@ -27,7 +27,7 @@
 //   FIXTURES                    [{id, files:[repository-relative paths], translator?}]
 //   census(files)               -> [{kind, id, fields:{name: value}}]   files: [{name, bytes}]
 //   account(entries, imported, files) -> [{id, pass, gating, metric, detail}]
-// where imported is AtriumTranslators.import's result ({model, report, provenance}). Row ids are
+// where imported is WaffleTranslators.import's result ({model, report, provenance}). Row ids are
 // "<kind>" for the objects of a kind and "<kind>.<field>" for one field of them, with metric
 // {source, held, reported, outside, lost, unmapped?, unplaced?} and the first failing ones in detail.
 // A row passes when lost and unmapped are both zero.
@@ -98,7 +98,7 @@ for (const format of FORMATS) {
     const files = fixture.absFiles.map(f => ({name:path.basename(f), bytes:new Uint8Array(fs.readFileSync(f))}));
     let rows;
     try {
-      const imported = AtriumTranslators.import(files, {name:fixture.id, source_rules:"use", ...(fixture.translator ? {translator:fixture.translator} : {})});
+      const imported = WaffleTranslators.import(files, {name:fixture.id, source_rules:"use", ...(fixture.translator ? {translator:fixture.translator} : {})});
       rows = Census.account(Census.census(files), imported, files);
     } catch (error) {
       rows = [{id:"census", pass:false, gating:true, metric:{error:String(error?.stack || error).split("\n").slice(0, 2).join(" | ").slice(0, 300)}, detail:[]}];

@@ -1,5 +1,5 @@
 "use strict";
-// AtriumDocTabs: closing document tabs, as Altium's document tab menu (lazy; prefetched when the editor is
+// WaffleDocTabs: closing document tabs, as Altium's document tab menu (lazy; prefetched when the editor is
 // idle, so each document's saved state is known from the start). Used by the tab context menu
 // (context-menu.js explorer) and by Close Document (Ctrl/⌘+F4, ⌘W in the Mac and VS Code presets).
 //
@@ -21,21 +21,21 @@
 // (or Escape) closes nothing. A document added since the last save has no saved state: Don't Save closes its
 // tab and the changes stay in the project, unsaved.
 //
-//   AtriumDocTabs.pick(cmd, id, ids, kindOf, saved) -> ids to close (pure)
-//   AtriumDocTabs.run(host, cmd, {id, pane}) -> Promise<boolean>: false when cancelled
-//   AtriumDocTabs.modified(id) -> boolean;  kindName(kind) -> "Schematic", "PCB", …
-globalThis.AtriumDocTabs = (() => {
+//   WaffleDocTabs.pick(cmd, id, ids, kindOf, saved) -> ids to close (pure)
+//   WaffleDocTabs.run(host, cmd, {id, pane}) -> Promise<boolean>: false when cancelled
+//   WaffleDocTabs.modified(id) -> boolean;  kindName(kind) -> "Schematic", "PCB", …
+globalThis.WaffleDocTabs = (() => {
   const KINDS = {schematic: "Schematic", pcb: "PCB", drawing: "Draftsman", panel: "Panel", library: "Library", schlib: "Schematic Library",
     pcblib: "PCB Library", rules: "Rules", compare: "Compare"};
   const kindName = k => KINDS[k] || (k ? k[0].toUpperCase() + k.slice(1) : "Other");
-  const D = () => globalThis.document, V = () => globalThis.AtriumVSKeys, ST = () => globalThis.AtriumSplitTabs;
-  globalThis.AtriumI18n?.define?.({"tabs.closed": "Closed {name}", "tabs.closed_n": "Closed {count} documents",
+  const D = () => globalThis.document, V = () => globalThis.WaffleVSKeys, ST = () => globalThis.WaffleSplitTabs;
+  globalThis.WaffleI18n?.define?.({"tabs.closed": "Closed {name}", "tabs.closed_n": "Closed {count} documents",
     "tabs.kept": "{name} has no saved copy to go back to: its changes stay in the project, unsaved.",
     "tabs.confirm_one": "Save changes to “{name}” before closing?", "tabs.confirm_n": "Save changes to {count} documents before closing?",
     "tabs.lost_one": "Your changes to “{name}” are lost if you close it without saving.",
     "tabs.lost_n": "These documents have unsaved changes. Untick a document to close it without saving.",
     "tabs.one_file": "Saving writes the project file, with the changes in every document.", "tabs.none_saved": "Every open document has unsaved changes."});
-  const t = (k, a) => globalThis.AtriumI18n?.t?.(k, a) ?? k;
+  const t = (k, a) => globalThis.WaffleI18n?.t?.(k, a) ?? k;
 
   function pick(cmd, id, ids, kindOf = () => "", saved = () => false) {
     const at = ids.indexOf(id);
@@ -59,7 +59,7 @@ globalThis.AtriumDocTabs = (() => {
     const p = host.project();
     base = new Map(p.documents.map(d => [d.id, JSON.stringify(d)])); baseFor = p;
   }
-  const later = () => { if (pending) return; const I = globalThis.AtriumIdle; pending = 1; if (I?.idle) I.idle(capture, {timeout: 500}); else setTimeout(capture, 0); };
+  const later = () => { if (pending) return; const I = globalThis.WaffleIdle; pending = 1; if (I?.idle) I.idle(capture, {timeout: 500}); else setTimeout(capture, 0); };
   const known = id => base && baseFor === host?.project() && base.has(id);
   function modified(id) {
     const folder = host?.folderProject?.();
@@ -89,7 +89,7 @@ globalThis.AtriumDocTabs = (() => {
   // ------------------------------------------------------------------ the unsaved dialog
   // -> {save: [ids], discard: [ids]} or null (cancelled)
   async function confirm(ids) {
-    const S = globalThis.AtriumShell, docs = ids.map(id => host.docById(id)).filter(Boolean);
+    const S = globalThis.WaffleShell, docs = ids.map(id => host.docById(id)).filter(Boolean);
     if (!docs.length) return {save: [], discard: []};
     const one = docs.length === 1, name = docs[0].name || "Untitled";
     if (!S?.dialog) return globalThis.confirm?.(t(one ? "tabs.confirm_one" : "tabs.confirm_n", {name, count: docs.length})) ? {save: ids, discard: []} : null;
@@ -122,7 +122,7 @@ globalThis.AtriumDocTabs = (() => {
     const folder = host.folderProject?.();
     if (folder) {
       const keep = [];
-      for (const id of ids) if (!await globalThis.AtriumFolderProjectUI.revertOwner(folder,id,host)) keep.push(id);
+      for (const id of ids) if (!await globalThis.WaffleFolderProjectUI.revertOwner(folder,id,host)) keep.push(id);
       return keep;
     }
     const back = ids.filter(known), none = ids.filter(id => !known(id));
@@ -141,9 +141,9 @@ globalThis.AtriumDocTabs = (() => {
     if (next) { host.selectDocument(next); return; }
     // The strip is empty: the Start Page, as Altium's Home; the shown document's tab returns when it closes.
     const back = () => { if (!mainTabs().length) K?.show?.(host.currentId()); };
-    const L = globalThis.AtriumLazy;
+    const L = globalThis.WaffleLazy;
     if (!L?.need) { back(); return; }
-    L.need("AtriumStartPage").then(S => { const d = S.open(); if (d?.addEventListener) d.addEventListener("close", back, {once: true}); else back(); }, back);
+    L.need("WaffleStartPage").then(S => { const d = S.open(); if (d?.addEventListener) d.addEventListener("close", back, {once: true}); else back(); }, back);
   }
   function closeIn(pane, ids) {
     const session = host.folderProject?.();
@@ -185,6 +185,6 @@ globalThis.AtriumDocTabs = (() => {
     h.on?.("replace", () => { base = null; if (!h.isDirty?.()) later(); });
     capture();
   }
-  if (globalThis.AtriumNavHost) attach(globalThis.AtriumNavHost); else globalThis.AtriumNavCommon?.ready?.(attach);
+  if (globalThis.WaffleNavHost) attach(globalThis.WaffleNavHost); else globalThis.WaffleNavCommon?.ready?.(attach);
   return Object.freeze({pick, run, modified, kindName, capture, attach});
 })();

@@ -3,19 +3,19 @@
 // Low-resolution crops of real sheet artwork. An open pane supplies its pixels
 // or spatial index. Other sheets are indexed only as visible thumbnails request
 // them, in cancellable slices. Neither path switches the editor's document.
-globalThis.AtriumConnectionThumbnails = (() => {
+globalThis.WaffleConnectionThumbnails = (() => {
   const G = globalThis, W = 96, H = 54, LIMIT = 96;
   let sheets = new WeakMap();
   const images = new Map(), jobs = new Set();
   let idle = 0;
   function bounds(t) {
-    if (t.entry) return G.AtriumSchObjects.entryBox(t.item, t.entry);
-    if (t.item.kind === "netlabel") return G.AtriumSchAppearance.labelBox(G.AtriumSchAppearance.displayItem(t.doc,t.item));
-    if (G.AtriumSchObjects.KINDS.has(t.item.kind)) return G.AtriumSchObjects.box(t.item);
-    return G.AtriumNavCommon.itemBox(t.doc, G.AtriumNavHost.defs(), t.item);
+    if (t.entry) return G.WaffleSchObjects.entryBox(t.item, t.entry);
+    if (t.item.kind === "netlabel") return G.WaffleSchAppearance.labelBox(G.WaffleSchAppearance.displayItem(t.doc,t.item));
+    if (G.WaffleSchObjects.KINDS.has(t.item.kind)) return G.WaffleSchObjects.box(t.item);
+    return G.WaffleNavCommon.itemBox(t.doc, G.WaffleNavHost.defs(), t.item);
   }
   function state(host, doc) {
-    const v = G.AtriumUndoStore?.documentVersions(doc, host.project());
+    const v = G.WaffleUndoStore?.documentVersions(doc, host.project());
     const stamp = v ? [v.floor,v.items,v.outer,v.library,v.parameters].join("/") : "r" + host.revision();
     let s = sheets.get(doc);
     if (!s || s.stamp !== stamp || s.items !== doc.items) {
@@ -28,7 +28,7 @@ globalThis.AtriumConnectionThumbnails = (() => {
     const scale = Math.min(W/Math.max(19,(b[2]-b[0])*1.55), H/Math.max(10,(b[3]-b[1])*1.85));
     const box = [cx-W/(2*scale),cy-H/(2*scale),cx+W/(2*scale),cy+H/(2*scale)];
     const canvas = document.createElement("canvas"); canvas.width=W; canvas.height=H;
-    const ctx = canvas.getContext("2d"), defs = host.defs(), art = G.AtriumCanvas.schematicArtwork;
+    const ctx = canvas.getContext("2d"), defs = host.defs(), art = G.WaffleCanvas.schematicArtwork;
     const pane = host.panes().find(p => p.docId === t.doc.id && p.view.internals().frame()?.[0] === t.doc);
     let copied = false;
     if (pane) {
@@ -46,7 +46,7 @@ globalThis.AtriumConnectionThumbnails = (() => {
       if (pane) items = pane.view.query(t.doc, defs, box);
       else {
         art.prepare();
-        s.index ??= G.AtriumSpatial.create([], item=>art.box(item,t.doc,defs),10);
+        s.index ??= G.WaffleSpatial.create([], item=>art.box(item,t.doc,defs),10);
         while (s.scanned < s.items.length) {
           const n=s.scanned++;
           s.index.insert(s.items[n], n);
@@ -54,9 +54,9 @@ globalThis.AtriumConnectionThumbnails = (() => {
         }
         items=s.index.query(box);
       }
-      ctx.fillStyle=G.AtriumSchAppearance.paper; ctx.fillRect(...box.slice(0,2),W/scale,H/scale);
+      ctx.fillStyle=G.WaffleSchAppearance.paper; ctx.fillRect(...box.slice(0,2),W/scale,H/scale);
       ctx.lineCap="round"; ctx.lineJoin="round";
-      const opts={wireHops:t.doc.hopOvers ? G.AtriumSchObjects.hops({...t.doc,items}) : null};
+      const opts={wireHops:t.doc.hopOvers ? G.WaffleSchObjects.hops({...t.doc,items}) : null};
       const layers=[[],[],[],[],[]];
       for (const i of items) layers[art.order(i)].push(i);
       let count=0;
@@ -65,7 +65,7 @@ globalThis.AtriumConnectionThumbnails = (() => {
         if (++count % 8 === 0) yield;
       }
     }
-    ctx.strokeStyle=G.AtriumSchAppearance.marquee; ctx.lineWidth=1.6/scale;
+    ctx.strokeStyle=G.WaffleSchAppearance.marquee; ctx.lineWidth=1.6/scale;
     const pad=2/scale;
     ctx.strokeRect(b[0]-pad,b[1]-pad,b[2]-b[0]+2*pad,b[3]-b[1]+2*pad);
     return canvas;
@@ -92,17 +92,17 @@ globalThis.AtriumConnectionThumbnails = (() => {
       }
       if (performance.now()>=until) break;
     }
-    if (jobs.size) idle = G.AtriumIdle.idle(run,{timeout:100});
+    if (jobs.size) idle = G.WaffleIdle.idle(run,{timeout:100});
   }
   function request(host, node, t, signal) {
     if (signal.aborted || !node.isConnected) return;
     const s=state(host,t.doc), key=t.entry || t.item, saved=images.get(key);
     if (saved?.state===s) {images.delete(key); images.set(key,saved); paint(node,saved.image); return;}
     jobs.add({node,t,key,state:s,signal,it:crop(host,t,s)});
-    if (!idle) idle=G.AtriumIdle.idle(run,{timeout:100});
+    if (!idle) idle=G.WaffleIdle.idle(run,{timeout:100});
   }
   function reset() {
-    if (idle) G.AtriumIdle.cancel(idle);
+    if (idle) G.WaffleIdle.cancel(idle);
     idle=0; jobs.clear(); images.clear(); sheets=new WeakMap();
   }
   return {bounds, request, reset};

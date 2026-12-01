@@ -6,7 +6,7 @@
 // step as a collaboration peer, an extension or a refill does, a paste, a delete, a library or rule
 // edit), and the engine reads the journal from its own cursor as the editor's client does
 // (insights-ui.js start()). After every step the incremental result must equal a from-scratch full
-// pass (AtriumInsights.analyze): the same insights, fields and order. Efficiency mode (skipHeavy, then
+// pass (WaffleInsights.analyze): the same insights, fields and order. Efficiency mode (skipHeavy, then
 // the delayed heavy pass) must equal it after each heavy pass.
 // Reports how each kind of edit reached the engine (incremental, or full and why).
 // Run: node tests/checks/insights-incremental.cjs [--quick]
@@ -17,7 +17,7 @@ for (const m of ["model", "parts", "spatial", "connectivity", "sch-objects", "pc
 require("../pcb/dense-board.js");
 const {publicPiDP} = require("../support/public-pidp.cjs");
 const {nativeCAD} = require("../support/native-cad.cjs");
-const A = Atrium, I = AtriumInsights, U = AtriumUndoStore;
+const A = Waffle, I = WaffleInsights, U = WaffleUndoStore;
 const quick = process.argv.includes("--quick");
 const clock = () => globalThis.performance?.now?.() ?? Date.now();
 let passed = 0;
@@ -158,10 +158,10 @@ test("Efficiency mode: after each delayed heavy pass the result equals a full pa
   for (const seed of [8, ...more(300)]) run("PiDP board (efficient)", pidp(), p => p.documents.find(d => d.kind === "pcb"), boardOps, {seed, steps, efficient: true});
 });
 test("25.6k benchmark board with nets and pours", () => {
-  const {d, defs} = makeAtriumBenchmarkBoard(quick ? 80 : 160);
+  const {d, defs} = makeWaffleBenchmarkBoard(quick ? 80 : 160);
   let n = 0;
   for (const i of d.items) if (i.kind === "track") i.net = "N" + (n++ % 400); else if (i.kind === "via") i.net = n % 3 ? "GND" : "N" + (n % 400); else if (i.kind === "part") i.pinNets = {"1": "N" + (n % 400), "2": "GND"};
-  d.stackup = {version: 1, layers: AtriumStackup.build(["Signal", "Plane", "Plane", "Signal"]).layers};
+  d.stackup = {version: 1, layers: WaffleStackup.build(["Signal", "Plane", "Plane", "Signal"]).layers};
   const w = d.outline[1][0], h = d.outline[2][1];
   d.items.push({id: "gnd", kind: "polygon", net: "GND", layer: "Inner 1", points: [[0, 0], [w, 0], [w, h], [0, h]]}, {id: "vcc", kind: "polygon", net: "VCC", layer: "Inner 2", points: [[0, 0], [w, 0], [w, h], [0, h]]});
   const p = A.project("Bench"); p.documents = [d]; p.library = [...defs.values()];

@@ -1,4 +1,4 @@
-/* Matched-length manager (AtriumLength.open). Builds on .work-dialog from workflows.css. */
+/* Matched-length manager (WaffleLength.open). Builds on .work-dialog from workflows.css. */
 .length-dialog {width:min(940px,calc(100vw - 40px));max-height:min(86vh,860px);display:flex;flex-direction:column;padding:16px 20px}
 .length-dialog[open] {display:flex}
 .length-head {display:flex;align-items:baseline;justify-content:space-between;gap:12px}

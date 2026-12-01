@@ -56,7 +56,7 @@ def main():
             const end = performance.now() + 30000;
             while (!test()) { if (performance.now() > end) throw Error("Editor did not reach the expected project state."); await new Promise(r => setTimeout(r,25)); }
           }
-          const H = AtriumNavHost;
+          const H = WaffleNavHost;
           await native("open");
           await until(() => H.folderProject?.()?.project?.name === "Forward sensor" && H.doc()?.items?.some(i => i.id === "n1"));
           await native("finishOpen");

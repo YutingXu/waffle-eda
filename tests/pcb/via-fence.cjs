@@ -6,7 +6,7 @@
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "spatial", "pcb-appearance", "pcb-pours", "polygon-pour", "connectivity", "stackup", "rules", "viastack", "router", "board-shape", "board-shape-editing", "via-fence"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("./dense-board.js");
-const F = globalThis.AtriumViaFence, PP = globalThis.AtriumPolygonPour;
+const F = globalThis.WaffleViaFence, PP = globalThis.WafflePolygonPour;
 const timer = typeof performance !== "undefined" ? () => performance.now() : typeof preciseTime === "function" ? () => preciseTime() * 1000 : () => Date.now();
 const cases = [];
 const test = (name, run) => cases.push({name, run});
@@ -14,9 +14,9 @@ const test = (name, run) => cases.push({name, run});
 const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 let nid = 0; const id = () => "t" + (++nid);
 const rules = (extra = []) => ({format:"atrium-rules", version:2, units:"mm", list:[
-  {id:"c", type:"clearance", name:"Clearance", enabled:true, priority:1, scope:AtriumDesignQueryRecord.selector("all"), scope2:AtriumDesignQueryRecord.selector("all"), gap:.2},
-  {id:"h", type:"holeToHole", name:"HoleToHole", enabled:true, priority:1, scope:AtriumDesignQueryRecord.selector("all"), gap:.254},
-  {id:"v", type:"viaStyle", name:"RoutingVias", enabled:true, priority:1, scope:AtriumDesignQueryRecord.selector("all"), diameterPreferred:.5, holePreferred:.25, holeMin:.2}, ...extra], defaults:{}, nets:{}});
+  {id:"c", type:"clearance", name:"Clearance", enabled:true, priority:1, scope:WaffleDesignQueryRecord.selector("all"), scope2:WaffleDesignQueryRecord.selector("all"), gap:.2},
+  {id:"h", type:"holeToHole", name:"HoleToHole", enabled:true, priority:1, scope:WaffleDesignQueryRecord.selector("all"), gap:.254},
+  {id:"v", type:"viaStyle", name:"RoutingVias", enabled:true, priority:1, scope:WaffleDesignQueryRecord.selector("all"), diameterPreferred:.5, holePreferred:.25, holeMin:.2}, ...extra], defaults:{}, nets:{}});
 function board(items, outline = rect(0, 0, 60, 40), extra = {}) { return {id:id(), kind:"pcb", name:"B", grid:.25, items, outline, notes:[], rules:rules(), ...extra}; }
 const track = (pts, net, width = .3, layer = "Top") => ({id:id(), kind:"track", points:pts, width, layer, net});
 const via = (x, y, net, d = .6, drill = .3) => ({id:id(), kind:"via", x, y, diameter:d, drill, layer:"Multi", net});
@@ -157,7 +157,7 @@ test("staleness, regenerate as one plan, remove", () => {
 
 // ---------------------------------------------------------------- edge
 test("board edge: inset rows follow arcs and cutouts", () => {
-  const BS = AtriumBoardShape;
+  const BS = WaffleBoardShape;
   const b = board([]);
   const R5 = {style:"radius", size:5}, shape = BS.rect({x:0, y:40, width:60, height:40, corners:{bl:R5, br:R5, tr:R5, tl:R5}});
   BS.apply(b, BS.addCutout(shape, BS.circle(8, [30, 20]).contour));
@@ -188,9 +188,9 @@ test("area stitching is pour-aware and joins the ground copper (connectivity)", 
   assert.ok(audit(b, p.add) >= -1e-6);
   F.applyPlan(b, p, {defs, repour:true});
   assert.equal(PP.state(b, defs), "source");
-  const net = AtriumConnectivity.inspect(b, defs).nets.find(n => n.name === "GND");
+  const net = WaffleConnectivity.inspect(b, defs).nets.find(n => n.name === "GND");
   assert.equal(net.islands, 1, "GND connected");
-  assert.equal(AtriumConnectivity.inspect(b, defs).shorts.length, 0);
+  assert.equal(WaffleConnectivity.inspect(b, defs).shorts.length, 0);
   // Stitch vias avoid other nets' pours
   const vcc = PP.make(rect(45, 25, 58, 38), {net:"VCC", layer:"Top", removeDeadCopper:false});
   const b2 = board([vcc]); PP.apply(b2, defs, {});
@@ -214,22 +214,22 @@ test("return-path check and fixer", () => {
   assert.ok(c.every(x => x.ok));
   // Same reference plane on both layers: no return via needed.
   const b2 = board([track([[10, 20], [30, 20]], "SIG", .2, "Top"), track([[30, 20], [50, 20]], "SIG", .2, "Inner 2"), via(30, 20, "SIG")]);
-  b2.stackup = AtriumStackup.build(["Signal", "Plane", "Signal", "Signal"]);
+  b2.stackup = WaffleStackup.build(["Signal", "Plane", "Signal", "Signal"]);
   assert.equal(F.returnPaths(b2, defs, {net:"GND"}).length, 0);
 });
 
 test("DRC: Return Path Vias rule (when rules.js carries the patch)", () => {
-  if (!AtriumRules.types.returnPathVia) { console.log("  (skipped: rules.js without the returnPathVia patch)"); return; }
+  if (!WaffleRules.types.returnPathVia) { console.log("  (skipped: rules.js without the returnPathVia patch)"); return; }
   const b = board([track([[10, 20], [30, 20]], "SIG", .2, "Top"), track([[30, 20], [50, 20]], "SIG", .2, "Bottom"), via(30, 20, "SIG"), via(40, 30, "GND"), track([[40, 30], [45, 30]], "GND")]);
-  const list = rules([{id:"rp", type:"returnPathVia", name:"ReturnPathVias", enabled:true, priority:1, scope:AtriumDesignQueryRecord.selector("all"), scope2:AtriumDesignQueryRecord.selector("net", "GND"), distance:1}]).list;
+  const list = rules([{id:"rp", type:"returnPathVia", name:"ReturnPathVias", enabled:true, priority:1, scope:WaffleDesignQueryRecord.selector("all"), scope2:WaffleDesignQueryRecord.selector("net", "GND"), distance:1}]).list;
   b.rules = {format:"atrium-rules", version:2, units:"mm", list, defaults:{}, nets:{}};
-  let out = AtriumRules.drc(b, defs, b.rules, {types:["returnPathVia"]});
+  let out = WaffleRules.drc(b, defs, b.rules, {types:["returnPathVia"]});
   assert.equal(out.total, 1); assert.equal(out.violations[0].type, "returnPathVia");
   F.applyPlan(b, F.plan(b, defs, {kind:"return", params:{net:"GND", distance:1}}));
-  out = AtriumRules.drc(b, defs, b.rules, {types:["returnPathVia"]});
+  out = WaffleRules.drc(b, defs, b.rules, {types:["returnPathVia"]});
   assert.equal(out.total, 0);
   // Not active by default: standard rule sets carry no Return Path Vias rule.
-  assert.equal(AtriumRules.migrate(AtriumRules.defaults()).list.filter(r => r.type === "returnPathVia").length, 0);
+  assert.equal(WaffleRules.migrate(WaffleRules.defaults()).list.filter(r => r.type === "returnPathVia").length, 0);
 });
 
 test("Return Path Vias selects physical signal vias and reference nets independently", () => {
@@ -238,35 +238,35 @@ test("Return Path Vias selects physical signal vias and reference nets independe
   for (const v of [large, small]) items.push(track([[10, v.y], [30, v.y]], "SIG", .2, "Top"), track([[30, v.y], [50, v.y]], "SIG", .2, "Bottom"));
   const b = board(items);
   const r = {id:"rp", type:"returnPathVia", name:"Reference", enabled:true, priority:1, distance:1,
-    scope:AtriumDesignQueryRecord.create("via where diameter >= 0.8 mm"), scope2:AtriumDesignQueryRecord.create('net where name = "RETURN"')};
-  const check = scope2 => AtriumRules.drc(b, defs, rules([{...r, scope2}]), {types:["returnPathVia"]}).violations;
+    scope:WaffleDesignQueryRecord.create("via where diameter >= 0.8 mm"), scope2:WaffleDesignQueryRecord.create('net where name = "RETURN"')};
+  const check = scope2 => WaffleRules.drc(b, defs, rules([{...r, scope2}]), {types:["returnPathVia"]}).violations;
   const failed = check(r.scope2);
   assert.deepEqual(failed.map(v => v.id), [large.id]);
   assert.equal(failed[0].actual, 3); assert.equal(failed[0].required, 1);
-  assert.deepEqual(check(AtriumDesignQueryRecord.selector("all")), [], "the nearby ground via meets the default reference");
+  assert.deepEqual(check(WaffleDesignQueryRecord.selector("all")), [], "the nearby ground via meets the default reference");
 });
 
 // ---------------------------------------------------------------- rigid-flex
-test("flex regions (AtriumStackup.regionsResolved) are avoided", () => {
-  const S = AtriumStackup;
+test("flex regions (WaffleStackup.regionsResolved) are avoided", () => {
+  const S = WaffleStackup;
   const b = board([track([[10, 20], [50, 20]], "RF")]);
   const flex = rect(25, 0, 35, 40);
-  globalThis.AtriumStackup = {...S, regionsResolved:() => ({regions:[{id:"r", flex:false, points:rect(0, 0, 25, 40)}, {id:"f", flex:true, points:flex}], bends:[{zone:rect(44, 0, 46, 40)}]})};
+  globalThis.WaffleStackup = {...S, regionsResolved:() => ({regions:[{id:"r", flex:false, points:rect(0, 0, 25, 40)}, {id:"f", flex:true, points:flex}], bends:[{zone:rect(44, 0, 46, 40)}]})};
   try {
     const p = F.plan(b, defs, {kind:"path", source:{net:"RF"}, params:{net:"GND", nudge:false}});
     assert.ok(p.add.length > 20 && p.add.every(v => (v.x < 25 - .2 || v.x > 35 + .2) && (v.x < 44 - 1.2 || v.x > 46 + 1.2)));
     assert.ok(p.stats.reasons.flex > 0);
-  } finally { globalThis.AtriumStackup = S; }
+  } finally { globalThis.WaffleStackup = S; }
 });
 
 // ---------------------------------------------------------------- performance
 test("dense board: fencing a 200 mm net at 1 mm pitch, both sides, < 50 ms", () => {
-  const {d, defs: dd} = makeAtriumBenchmarkBoard();
+  const {d, defs: dd} = makeWaffleBenchmarkBoard();
   let k = 0; for (const i of d.items) if (i.kind === "via" || i.kind === "track") i.net = "N" + (k++ % 400);
   // A 200 mm meandering net through the dense area.
   const pts = [[5, 30.1]]; for (let i = 1; i <= 8; i++) pts.push([5 + i * 20, i % 2 ? 30.1 : 60.3]);
   const rf = track(pts, "RF", .25); d.items.push(rf); d.rules = rules();
-  const t0 = timer(); AtriumRouter.world(d, dd, {revision:"bench"}); const build = timer() - t0;
+  const t0 = timer(); WaffleRouter.world(d, dd, {revision:"bench"}); const build = timer() - t0;
   const runs = [];
   let p;
   for (let i = 0; i < 5; i++) { const t = timer(); p = F.plan(d, dd, {kind:"path", source:{net:"RF"}, params:{net:"GND", pitch:1}}, {revision:"bench"}); runs.push(timer() - t); }

@@ -10,7 +10,7 @@
 // follow(handle, down, {move, end}) captures down's pointer on handle, calls move(e) for each move of
 // that pointer and end(e) once, where e.type says how it ended ("pointerup" commits; e is null when
 // the returned stop() ended it). Loaded eagerly: the editor's own sashes use it.
-globalThis.AtriumPointerDrag = (() => {
+globalThis.WafflePointerDrag = (() => {
   const G = globalThis;
   const ENDS = ["pointerup", "pointercancel", "lostpointercapture"];
   function follow(handle, down, {move, end} = {}) {

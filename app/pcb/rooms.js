@@ -5,17 +5,17 @@
 // Stored on the board document, outside doc.items so the item model is unchanged:
 //   doc.rooms = [{id, name, points:[[x,y],...] (>= 3, a rectangle has 4), channel?, sheet?,
 //                 members?:[part id], locked?:true, color?:"#rrggbb"}]
-//   channel  the hierarchy instance id of the channel (AtriumHierarchy.instances); a
+//   channel  the hierarchy instance id of the channel (WaffleHierarchy.instances); a
 //            board part belongs to the room when part.channel === room.channel
 //   sheet    the schematic document the channel instantiates; rooms of one sheet are the
 //            channels that Copy Room Formats can copy between
 //   members  explicit part ids, for rooms that are not channels
 //
 // Moving a room moves its parts and the copper wholly inside it. The Room Definition
-// check reports a part that is not wholly inside its room (AtriumRules.drc calls drc()).
+// check reports a part that is not wholly inside its room (WaffleRules.drc calls drc()).
 // Model functions are DOM-free; install(host) wires the canvas overlay and actions.
-globalThis.AtriumRooms = (() => {
-  const A = () => globalThis.Atrium;
+globalThis.WaffleRooms = (() => {
+  const A = () => globalThis.Waffle;
   const EPS = 1e-6;
   const finite = v => typeof v === "number" && Number.isFinite(v) && Math.abs(v) < 1e8;
   const point = p => Array.isArray(p) && p.length === 2 && p.every(finite);
@@ -79,8 +79,8 @@ globalThis.AtriumRooms = (() => {
   // room.componentClass: the parts of a component class (component-classes.js; room classes left out).
   function classMembers(doc, room) {
     if (!room.componentClass) return null;
-    const project = globalThis.AtriumSignals?.projectOf?.(doc) ?? globalThis.AtriumNavHost?.project?.();
-    return globalThis.AtriumComponentClasses?.map(doc, project, {rooms:false}).get(room.componentClass);
+    const project = globalThis.WaffleSignals?.projectOf?.(doc) ?? globalThis.WaffleNavHost?.project?.();
+    return globalThis.WaffleComponentClasses?.map(doc, project, {rooms:false}).get(room.componentClass);
   }
   function roomOf(doc, part) {
     const ch = channelOf(doc, part);
@@ -95,7 +95,7 @@ globalThis.AtriumRooms = (() => {
   // footprints of a multichannel sheet are packed into one block per channel, each with its
   // own room; any others get one room named after the sheet.
   function ecoRoom(board, {name, sheet, bounds, components = [], project} = {}) {
-    const M = globalThis.AtriumMultichannel;
+    const M = globalThis.WaffleMultichannel;
     const made = M && project ? M.ecoRooms(project, board, components, bounds, {name, sheet}) : null;
     if (made) return made;
     const ids = new Set(components), parts = board.items.filter(i => i.kind === "part" && ids.has(i.id));
@@ -168,7 +168,7 @@ globalThis.AtriumRooms = (() => {
   // Moved or copied pours are refilled when the pour engine is loaded; otherwise their old
   // copper regions are dropped so nothing stale is plotted (Repour All refills them).
   function repour(doc, defs, ids) {
-    const P = globalThis.AtriumPolygonPour;
+    const P = globalThis.WafflePolygonPour;
     if (P?.apply && defs) {try {P.apply(doc, defs, {only:ids}); return true;} catch {}}
     const pours = doc.pcbDrawing?.pours;
     if (Array.isArray(pours)) {
@@ -191,11 +191,11 @@ globalThis.AtriumRooms = (() => {
     return out;
   }
   function ensureRuleType() {
-    const T = globalThis.AtriumRules?.types;
+    const T = globalThis.WaffleRules?.types;
     if (T && !T.roomDefinition) T.roomDefinition = {category:"Placement", title:"Room Definition", altium:"RoomDefinition",
       help:"Components assigned to a room (a channel of a multichannel design) must lie inside it.", fields:[]};
   }
-  // Hook for AtriumRules.drc: flags room violations under a pseudo rule and returns its
+  // Hook for WaffleRules.drc: flags room violations under a pseudo rule and returns its
   // summary row (or null when the board has no rooms).
   function drc(doc, defs, flag, tallies) {
     if (!list(doc).length) return null;
@@ -311,19 +311,19 @@ globalThis.AtriumRooms = (() => {
   }
   function needBoard() {
     if (isPcb()) return true;
-    const p = H.project(), b = globalThis.Atrium?.preferredDocument?.(p, "pcb", H.currentId?.()) || p.documents.find(d => d.kind === "pcb");
+    const p = H.project(), b = globalThis.Waffle?.preferredDocument?.(p, "pcb", H.currentId?.()) || p.documents.find(d => d.kind === "pcb");
     if (!b) {H.info("Open a board layout first."); return false;}
     H.selectDocument(b.id); return isPcb();
   }
   function command(a) {
     if (!needBoard()) return;
     const doc = H.doc(), rooms = list(doc);
-    if (a === "rooms-show") {shown = !shown; globalThis.AtriumNavCommon?.setChecked?.("rooms-show", shown); H.info(shown ? "Rooms shown." : "Rooms hidden."); H.redraw(); return;}
+    if (a === "rooms-show") {shown = !shown; globalThis.WaffleNavCommon?.setChecked?.("rooms-show", shown); H.info(shown ? "Rooms shown." : "Rooms hidden."); H.redraw(); return;}
     if (!rooms.length) {H.info("This board has no rooms. Use Design → Update Board from Channels to create channel rooms."); return;}
     if (a === "room-move") {mode = true; shown = true; H.info("Click inside a room and drag it; its components and copper move with it. Esc cancels."); H.redraw(); return;}
     if (a === "rooms-fit") {
       const sel = new Set(H.selection()), picked = rooms.filter(r => members(doc, r).some(p => sel.has(p.id))).map(r => r.id);
-      const plan = fitPlan(doc, H.defs(), globalThis.AtriumMultichannel?.settings?.(H.project()).margin ?? 1, picked.length ? picked : null);
+      const plan = fitPlan(doc, H.defs(), globalThis.WaffleMultichannel?.settings?.(H.project()).margin ?? 1, picked.length ? picked : null);
       if (!plan.length) {H.info("No unlocked room has components to fit."); return;}
       H.edit(() => applyFit(doc, plan)); H.info("Fitted " + plan.length + " room" + (plan.length === 1 ? "" : "s") + " to their components."); return;
     }
@@ -343,7 +343,7 @@ globalThis.AtriumRooms = (() => {
     installed = true;
     host.addRenderer(render);
     host.on("document", () => {drag = null; mode = false;});
-    const NC = globalThis.AtriumNavCommon;
+    const NC = globalThis.WaffleNavCommon;
     if (NC?.menuItem) {
       NC.menuItem("design", "room-move", "Rooms: Move Room", {scope:"pcb"});
       NC.menuItem("design", "rooms-fit", "Rooms: Fit Rooms to Components", {after:"room-move", scope:"pcb"});
@@ -351,7 +351,7 @@ globalThis.AtriumRooms = (() => {
       NC.menuItem("design", "rooms-show", "Rooms: Show Rooms", {after:"rooms-lock", scope:"pcb", checkable:true});
       NC.setChecked?.("rooms-show", shown);
     }
-    const K = globalThis.AtriumKeymap;
+    const K = globalThis.WaffleKeymap;
     if (K?.registerCommand) for (const [id, title, key] of [["room-move", "Move room", "D M M"], ["rooms-fit", "Fit rooms to components", "D M F"],
       ["rooms-lock", "Lock or unlock rooms", null], ["rooms-show", "Show rooms", null]])
       try {K.registerCommand({id:"rooms:" + id, title, category:"Design", when:"pcb", action:id, defaultKeys:key ? [key] : []});} catch {}
@@ -362,8 +362,8 @@ globalThis.AtriumRooms = (() => {
       window.addEventListener("keydown", onKey, true);
     }
   }
-  const boot = () => globalThis.AtriumNavCommon?.ready?.(install);
-  if (globalThis.AtriumNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once:true});
+  const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
+  if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once:true});
 
   return {validate, list, make, rectPoints, bbox, origin, inside, channelOf, roomOf, members, ecoRoom, uniqueName, partPoints, itemPoints, within, copperIn, around,
     fitPlan, applyFit, movePlan, applyMove, repour, check, drc, roomAt, install, ensureRuleType};

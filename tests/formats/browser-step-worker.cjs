@@ -12,15 +12,15 @@ async function stepWorker(browser) {
   page.on("pageerror", e => errors.push(e.message));
   try {
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
-    await page.waitForFunction(() => globalThis.AtriumLazy);
+    await page.waitForFunction(() => globalThis.WaffleLazy);
     const text = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.step"), "utf8");
     const seen = await page.evaluate(async text => {
-      await AtriumLazy.need("AtriumSTEPImport");
+      await WaffleLazy.need("WaffleSTEPImport");
       const revoked = [], started = [], revoke = URL.revokeObjectURL, Native = Worker;
       URL.revokeObjectURL = url => { revoked.push(url); return revoke.call(URL, url); };
       globalThis.Worker = class extends Native { constructor(url, o) { super(url, o); started.push(String(url)); } };
       try {
-        const pending = AtriumSTEPImport.load(text);
+        const pending = WaffleSTEPImport.load(text);
         const early = started.filter(url => revoked.includes(url)).length;
         const result = await pending;
         return {started: started.length, early, ok: !result.error, parts: result.parts?.length || 0};

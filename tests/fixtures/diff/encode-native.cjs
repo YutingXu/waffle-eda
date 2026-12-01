@@ -12,14 +12,14 @@ if (process.argv[2] === "--base") {
     project.revisions = revisions;
     project.revisionStore = revisionStore;
     delete project.revision;
-    Atrium.withRevisionIds("8".repeat(64), () => AtriumRevisions.freeze(project, {
-      letter: AtriumRevisions.letterAt(index), date: "2026-01-01", time: index+1, notes: name
+    Waffle.withRevisionIds("8".repeat(64), () => WaffleRevisions.freeze(project, {
+      letter: WaffleRevisions.letterAt(index), date: "2026-01-01", time: index+1, notes: name
     }));
     project.revisions[project.revisions.length-1].id = "case-" + name;
     revisions = project.revisions;
     revisionStore = project.revisionStore;
   }
-  const snapshot = AtriumFormat2Model.fromEditor({...base, revisions, revisionStore}, {
+  const snapshot = WaffleFormat2Model.fromEditor({...base, revisions, revisionStore}, {
     projectId: "design-diff", manifestPath: "Project.waffle"
   });
   const directory = path.join(__dirname, "..", "cad-native", "design-diff");
@@ -28,6 +28,6 @@ if (process.argv[2] === "--base") {
     fs.mkdirSync(path.dirname(destination), {recursive:true});
     fs.writeFileSync(destination, bytes);
   }
-  for (const {path:file, file:record} of snapshot.files) write(file,AtriumFormat2.serialize(record));
+  for (const {path:file, file:record} of snapshot.files) write(file,WaffleFormat2.serialize(record));
   for (const asset of snapshot.assets) write(asset.path,asset.bytes);
 }

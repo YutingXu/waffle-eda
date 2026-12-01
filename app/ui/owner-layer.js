@@ -7,7 +7,7 @@
 // decoration joins its owner's own layer, never the body at a high z-index, so whatever is drawn over
 // its owner (a menu, a floating panel, a dialog) also covers the decoration, and its z-index only orders
 // it among its owner's neighbours. docs/design-system.md › Layers.
-globalThis.AtriumLayer = (() => {
+globalThis.WaffleLayer = (() => {
   const doc = globalThis.document;
   if (!doc) return Object.freeze({});
   const TOP = "dialog[open], :popover-open, .appbar";

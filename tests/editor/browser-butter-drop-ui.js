@@ -19,20 +19,20 @@ run("drop", async ({browser, profile, shot}) => {
   const shotArea = name => shot({page:() => page, screenshot:o => page.screenshot({...o, scale:"css"})}, name);
   try {
     await page.evaluate(async () => {
-      const H = AtriumNavHost;
+      const H = WaffleNavHost;
       await H.selectDocument(H.project().documents.find(doc => doc.kind === "schematic").id);
-      await AtriumLazy.need("AtriumSheetWidgets");
-      const table = AtriumSheetWidgets.make("table", [-12, -10]);
+      await WaffleLazy.need("WaffleSheetWidgets");
+      const table = WaffleSheetWidgets.make("table", [-12, -10]);
       H.edit(() => H.doc().items.push(table), "Create the receiving table", [table]);
       H.act("fit-document");
       window.dropUI = {id:table.id};
-      await AtriumLazy.need("AtriumDropEditor");
-      await AtriumLazy.need("AtriumDropUI");
-      await AtriumLazy.need("AtriumUIKit");
+      await WaffleLazy.need("WaffleDropEditor");
+      await WaffleLazy.need("WaffleDropUI");
+      await WaffleLazy.need("WaffleUIKit");
     });
     const dropPoint = async kind => (await page.waitForFunction(kind => {
-      const H = AtriumNavHost, c = H.canvas(), b = c.getBoundingClientRect(), doc = H.doc();
-      if (doc.kind !== (kind === "table" ? "schematic" : "pcb") || globalThis.AtriumMotion?.active()) return;
+      const H = WaffleNavHost, c = H.canvas(), b = c.getBoundingClientRect(), doc = H.doc();
+      if (doc.kind !== (kind === "table" ? "schematic" : "pcb") || globalThis.WaffleMotion?.active()) return;
       const table = doc.items.find(item => item.id === dropUI.id);
       const targets = kind === "table" ? [[12, 8], [10, 2], [1, 1], [28, 15]]
         .map(([x,y]) => ({id:table.id,x:table.x+x,y:table.y+y})) :
@@ -42,10 +42,10 @@ run("drop", async ({browser, profile, shot}) => {
         if (document.elementFromPoint(x,y) === c && H.hit(c,x,y)?.item?.id === item.id) return {x,y,name:item.ref};
       }
     },kind)).jsonValue();
-    const offTable = async () => (await page.evaluate(() => { const b = AtriumNavHost.canvas().getBoundingClientRect(); return {x:b.left + 24, y:b.top + 24}; }));
+    const offTable = async () => (await page.evaluate(() => { const b = WaffleNavHost.canvas().getBoundingClientRect(); return {x:b.left + 24, y:b.top + 24}; }));
     const drag = async (type, at, files) => client.send("Input.dispatchDragEvent", {type, ...at, data:{items:[], files, dragOperationsMask:1}});
     const csv = path.join(fixtures, "input.csv");
-    const rows = () => page.evaluate(() => { const s = AtriumNavHost.doc().items.find(i => i.id === dropUI.id).widget.state; return s.rows.filter(r => Object.keys(r).length > 1).length; });
+    const rows = () => page.evaluate(() => { const s = WaffleNavHost.doc().items.find(i => i.id === dropUI.id).widget.state; return s.rows.filter(r => Object.keys(r).length > 1).length; });
 
     // Ready and over: the pane under the pointer takes the library target face; the status says what happens.
     let at = await dropPoint("table");
@@ -94,7 +94,7 @@ run("drop", async ({browser, profile, shot}) => {
     await drag("dragOver", at, [csv]);
     await drag("drop", at, [csv]);
     await status.getByText(/^Reading/).waitFor();
-    await page.evaluate(() => AtriumNavHost.edit(() => { AtriumNavHost.doc().name += " "; }, "Rename"));
+    await page.evaluate(() => WaffleNavHost.edit(() => { WaffleNavHost.doc().name += " "; }, "Rename"));
     await status.getByText(/cancelled|changed/).waitFor();
     await shot(bar, "stale");
     await page.evaluate(() => { dropUI.stall = false; });
@@ -108,7 +108,7 @@ run("drop", async ({browser, profile, shot}) => {
 
     // Approval first: a STEP model replaces a footprint other parts share.
     await page.evaluate(async () => {
-      const H = AtriumNavHost;
+      const H = WaffleNavHost;
       await H.selectDocument(H.project().documents.find(doc => doc.kind === "pcb").id);
       H.act("fit-document");
     });

@@ -19,11 +19,11 @@
 //   label(part, def)            -> resolved world geometry for drawing / Gerber, or null
 //   paint(ctx, part, def, ink)  -> draws a designator on a world-transformed 2D context
 //
-// The optimiser behind plan() and relayout() is designator-plan.js (AtriumDesignatorPlan),
+// The optimiser behind plan() and relayout() is designator-plan.js (WaffleDesignatorPlan),
 // loaded on first use and prefetched once a board is open; label() and paint() stay here
 // because every board frame draws designators.
-globalThis.AtriumDesignators = (() => {
-  const A = globalThis.Atrium;
+globalThis.WaffleDesignators = (() => {
+  const A = globalThis.Waffle;
   const DEFAULTS = {height: .8, minHeight: .6, clearance: null, maskExpansion: null, silkGap: null, edgeClearance: .25,
     gap: .12, prefer: "top", orientation: "auto", inside: true, rounds: 3, vias: "soft"};
 
@@ -75,8 +75,8 @@ globalThis.AtriumDesignators = (() => {
   function paint(ctx, part, def, ink, weight = 600, scale = Infinity) {
     const l = label(part, def);
     if (!l) return null;
-    if(globalThis.AtriumPCBText){
-      AtriumPCBText.draw(ctx,textShape(l),scale,ink,{lod:0});return l;
+    if(globalThis.WafflePCBText){
+      WafflePCBText.draw(ctx,textShape(l),scale,ink,{lod:0});return l;
     }
     const size = l.height / .72, n = Array.from(l.text).length || 1;
     const sx = ((6 * n - 2) / 6 * l.height) / (n * .6 * size);
@@ -91,11 +91,11 @@ globalThis.AtriumDesignators = (() => {
 
   // plan() and relayout() run the optimiser in designator-plan.js. Before it has loaded,
   // relayout() (designators following a moved part) asks for it and changes nothing.
-  const optimiser = () => globalThis.AtriumDesignatorPlan;
+  const optimiser = () => globalThis.WaffleDesignatorPlan;
   function engineFor(what) {
     const P = optimiser();
     if (P) return P;
-    try { globalThis.AtriumLazy?.need?.("AtriumDesignatorPlan").catch(() => {}); } catch { /* no loader */ }
+    try { globalThis.WaffleLazy?.need?.("WaffleDesignatorPlan").catch(() => {}); } catch { /* no loader */ }
     if (what === "plan") throw Error("Designator placement is still loading. Try again in a moment.");
     return null;
   }

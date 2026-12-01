@@ -13,7 +13,7 @@ const EXAMPLES = ["bom-template", "unconnected-pins", "teardrop-audit", "silk-la
 async function scaffold(h) {
   const {assert, X} = h;
   require(ROOT + "app/extension-template.js"); require(ROOT + "app/extension-host/extension-dev.js");
-  const D = globalThis.AtriumExtensionDev;
+  const D = globalThis.WaffleExtensionDev;
   assert.throws(() => D.names("nodot"), /yourname\.my-extension/);
   assert.deepEqual(D.names("acme.net-length_report"), {__ID__: "acme.net-length_report", __NAME__: "Net Length Report", __PUBLISHER__: "acme", __PREFIX__: "netLengthReport"});
   // The in-app scaffold is a zip the Extensions manager can install as it is.
@@ -32,7 +32,7 @@ async function scaffold(h) {
   await mod.exports({...h, files: () => files}, "/scaffold");
   // The CLI's bundle is current (scripts/new-extension.py --bundle --check does the same in CI).
   const template = Object.fromEntries(["waffle-extension.json", "main.js", "test.cjs", "README.md"].map(n => [n, String(fs.readFileSync(ROOT + "extensions/template/" + n, "utf8"))]));
-  assert.deepEqual({...globalThis.AtriumExtensionTemplate.files}, template, "app/extension-template.js matches extensions/template/");
+  assert.deepEqual({...globalThis.WaffleExtensionTemplate.files}, template, "app/extension-template.js matches extensions/template/");
   await X.uninstall("acme.hello-nets");
 }
 
@@ -46,7 +46,7 @@ async function developer(h) {
     "main.js": main, "notes.md": "ignored", "lib/util.js": "exports.n = 2;"});
   const probe = n => `const u = require("./lib/util.js"); exports.activate = api => api.commands.register("probe.run", async () => {
     console.log("run", ${n});
-    return {n: ${n} * u.n, parts: await api.items.count({kind: "part"}), globals: [typeof document, typeof fetch, typeof localStorage, typeof Atrium, typeof AtriumHost]};
+    return {n: ${n} * u.n, parts: await api.items.count({kind: "part"}), globals: [typeof document, typeof fetch, typeof localStorage, typeof Waffle, typeof WaffleHost]};
   });`;
 
   h.developerMode = false;
@@ -125,7 +125,7 @@ async function reports(h) {
 // ------------------------------------------------------------ example console scripts
 async function scripts(h) {
   const {assert} = h;
-  const S = globalThis.AtriumScripting, read = n => String(fs.readFileSync(EX + "scripts/" + n, "utf8"));
+  const S = globalThis.WaffleScripting, read = n => String(fs.readFileSync(EX + "scripts/" + n, "utf8"));
   const base = h.project, board = base.documents.find(d => d.kind === "pcb"), sheet = base.documents.find(d => d.kind === "schematic");
   const ok = r => { assert.equal(r.ok, true, r.error && r.error.message); return r; };
 
@@ -200,8 +200,8 @@ async function publicWidening(h) {
   const edited = {...snapshot, tracks: snapshot.tracks.map(track => track.net === "GND" ? {...track, width: 0.5} : track)};
   const expected = {before: snapshot, edit: {widened: 1, applied: 1}, after: edited};
   const id = "test.public-api-v1", command = "publicApiV1.widen";
-  const originalProposal = globalThis.AtriumProposal, originalReview = h.answers.review, previews = [];
-  globalThis.AtriumProposal = {...originalProposal, inspect(proposal, project, limit) {
+  const originalProposal = globalThis.WaffleProposal, originalReview = h.answers.review, previews = [];
+  globalThis.WaffleProposal = {...originalProposal, inspect(proposal, project, limit) {
     const rows = originalProposal.inspect(proposal, project, limit);
     previews.push({limit, rows: rows.length});
     return rows;
@@ -258,12 +258,12 @@ async function publicWidening(h) {
     assert.equal(h.history.length, steps + 1);
     h.undo();
     assert.equal(live(), before);
-    const headless = await AtriumScripting.runHeadless(fixture, source);
+    const headless = await WaffleScripting.runHeadless(fixture, source);
     assert.equal(headless.ok, true, headless.error?.message);
     assert.deepEqual(headless.result, expected);
     assert.equal(headless.transactions, 1);
     assert.deepEqual(previews.splice(0), [], "console and headless direct commits have no review rows to render");
-    const proposalOnly = await AtriumScripting.runHeadless(fixture, source, {write: false, propose: true});
+    const proposalOnly = await WaffleScripting.runHeadless(fixture, source, {write: false, propose: true});
     assert.equal(proposalOnly.ok, true, proposalOnly.error?.message);
     assert.deepEqual(proposalOnly.result, {before: snapshot, edit: {widened: 1, applied: 0}, after: snapshot});
     assert.equal(proposalOnly.transactions, 0);
@@ -283,7 +283,7 @@ async function publicWidening(h) {
     assert.equal(live(), before);
   } finally {
     await X.uninstall(id);
-    globalThis.AtriumProposal = originalProposal;
+    globalThis.WaffleProposal = originalProposal;
     h.answers.review = originalReview;
     h.reset();
   }

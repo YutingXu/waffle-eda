@@ -4,7 +4,7 @@
 // setup normalisation and the speed of a 100 × 160 mm four-layer pour.
 const assert = require("node:assert/strict");
 for (const m of ["model", "stackup", "pcb-pours", "pdn"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const P = AtriumPDN, S = AtriumStackup;
+const P = WafflePDN, S = WaffleStackup;
 const now = () => globalThis.performance?.now?.() ?? Date.now();
 const rel = (a, b) => Math.abs(a - b) / Math.abs(b);
 const near = (a, b, tol, m) => assert.ok(rel(a, b) <= tol, (m || "") + ": " + a + " vs " + b + " (" + (rel(a, b) * 100).toFixed(3) + " %)");

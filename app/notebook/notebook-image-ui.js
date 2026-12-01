@@ -1,11 +1,11 @@
 "use strict";
 // All edits use the active schematic's ordinary undo and folder transaction. Files,
 // decoded previews and cancelled clip selections never become project properties.
-globalThis.AtriumNotebookImageUI = (() => {
-  const G=globalThis, Images=G.AtriumNotebookImages, Media=G.AtriumNotebookMedia;
+globalThis.WaffleNotebookImageUI = (() => {
+  const G=globalThis, Images=G.WaffleNotebookImages, Media=G.WaffleNotebookMedia;
   const types=["image/heic","image/jpeg","image/png","image/webp","image/svg+xml","application/pdf"];
   const fromName=name=>({heic:"image/heic",heif:"image/heic",jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",webp:"image/webp",svg:"image/svg+xml",pdf:"application/pdf"})[name?.split(".").pop().toLowerCase()];
-  const element=(tag,text,cls)=>AtriumNavCommon.el(tag, text, cls);
+  const element=(tag,text,cls)=>WaffleNavCommon.el(tag, text, cls);
   const button=(name,fn)=>{const b=element("button",name,"ui-button");b.type="button";b.onclick=fn;return b;};
   const nameOf=s=>String(s||"Image").split(/[\\/]/).pop().replace(/[\x00-\x1f]/g,"").slice(0,255)||"Image";
   function current(host,doc,session) {
@@ -23,7 +23,7 @@ globalThis.AtriumNotebookImageUI = (() => {
     submit.type="submit";msg.setAttribute("role","status");actions.append(cancel,submit);f.append(head,body,msg,actions);d.append(f);document.body.append(d);
     let resolve;
     const result=new Promise(r=>{resolve=r;});
-    globalThis.AtriumShell?.adoptDialog?.(d, {title:head, body:[body,msg], actions});
+    globalThis.WaffleShell?.adoptDialog?.(d, {title:head, body:[body,msg], actions});
     d.addEventListener("close",()=>{resolve(null);d.remove();},{once:true});
     f.onsubmit=e=>{e.preventDefault();};
     return {d,body,msg,submit,result,open:()=>d.showModal(),finish:v=>{resolve(v);d.close();},onSubmit(fn){
@@ -74,7 +74,7 @@ globalThis.AtriumNotebookImageUI = (() => {
       if(!tool || tool.value==="crop"){set(r);return;}
       const richText=text.value.trim();
       if(tool.value==="text"&&!richText)return;
-      marks.push({id:Atrium.id(),kind:"imageMarkup",imageId:context,shape:tool.value,at:a,to:b,width:7000,
+      marks.push({id:Waffle.id(),kind:"imageMarkup",imageId:context,shape:tool.value,at:a,to:b,width:7000,
         colour:tool.value==="highlight"?"#f2c53a":"#b13738",...(tool.value==="text"?{richText}:{})});
       paint();
     }
@@ -137,7 +137,7 @@ globalThis.AtriumNotebookImageUI = (() => {
     return (navigator.maxTouchPoints||0)>0 && "capture" in HTMLInputElement.prototype;
   }
   async function chooseAsset(doc,session,file,source,dropToken,check,approved) {
-    const native=G.AtriumHost, ownerId=doc.id, grant=session.grant;
+    const native=G.WaffleHost, ownerId=doc.id, grant=session.grant;
     let result;
     if(source==="camera"){if(!canCamera())throw Error("A touch camera is unavailable on this device.");file=await cameraFile();if(!file)return null;check();}
     if(dropToken){
@@ -183,7 +183,7 @@ globalThis.AtriumNotebookImageUI = (() => {
       place(staged,session);placed=true;return true;
     } finally {if(staged&&!placed)await session.releaseAsset?.({assetToken:staged.assetToken});}
   }
-  async function insertIntoSheet({host=G.AtriumNavHost,point,file,camera=false,source,dropToken,signal,approved,beforeCommit,clipSelection}={}) {
+  async function insertIntoSheet({host=G.WaffleNavHost,point,file,camera=false,source,dropToken,signal,approved,beforeCommit,clipSelection}={}) {
     const doc=host.doc(),session=host.folderProject?.(),temps=[],operation=new AbortController();
     const cancel=()=>operation.abort(),originalSignal=signal;
     const watch=()=>{if(host.doc()!==doc||host.folderProject?.()!==session)cancel();};
@@ -205,7 +205,7 @@ globalThis.AtriumNotebookImageUI = (() => {
           : await pickerPDF(read.bytes,picked.name,signal);
         if(!region)return false;
         check();
-        asset=await G.AtriumHost.notebookClip({grant:session.grant,ownerId:doc.id,assetRef:picked.assetRef,assetToken:picked.assetToken,...region,side:1600});
+        asset=await G.WaffleHost.notebookClip({grant:session.grant,ownerId:doc.id,assetRef:picked.assetRef,assetToken:picked.assetToken,...region,side:1600});
         if(asset?.assetToken)temps.push(asset);
         if(asset?.ownerId!==doc.id||asset?.assetRef?.mediaType!=="image/png")throw Error("The selected datasheet region could not be retained.");
         extent=[asset.width,asset.height];clip={source:{...picked.assetRef},name:picked.name,...region};
@@ -216,7 +216,7 @@ globalThis.AtriumNotebookImageUI = (() => {
       if(!at)return false;
       check();
       const w=Math.min(60,Math.max(18,extent[0]*25.4/300)),h=w*extent[1]/extent[0];
-      const row={id:Atrium.id(),kind:"image",x:at[0],y:at[1],w,h,asset:{...asset.assetRef},name:picked.name,extent,...(clip?{clip}:{})};
+      const row={id:Waffle.id(),kind:"image",x:at[0],y:at[1],w,h,asset:{...asset.assetRef},name:picked.name,extent,...(clip?{clip}:{})};
       if(!Images.valid(row))throw Error("The image could not be placed.");
       beforeCommit?.();
       host.edit(()=>{
@@ -225,15 +225,15 @@ globalThis.AtriumNotebookImageUI = (() => {
       },"Place image",[row]);
       if(!doc.items.includes(row))return false;
       temps.length=0;host.select?.([row.id],row.id);
-      if(G.AtriumLabs?.butterEnabled("visualHistory") && (source==="clipboard" || source==="paste")){
+      if(G.WaffleLabs?.butterEnabled("visualHistory") && (source==="clipboard" || source==="paste")){
         const provided=new Map([[picked.assetRef.sha256,read.bytes]]);
-        G.AtriumLazy?.need("AtriumClipHistory").then(history=>history.recordImage(row,doc,provided),()=>{});
+        G.WaffleLazy?.need("WaffleClipHistory").then(history=>history.recordImage(row,doc,provided),()=>{});
       }
       if(meta.omitted)host.info?.("Placed the supported SVG graphics. Unsupported elements were omitted.");
       return row;
     } finally {stopDoc?.();stopProject?.();originalSignal?.removeEventListener("abort",cancel);for(const t of temps)await Promise.resolve(session.releaseAsset?.({assetToken:t.assetToken})).catch(()=>{});}
   }
-  async function editOnSheet(row,host=G.AtriumNavHost) {
+  async function editOnSheet(row,host=G.WaffleNavHost) {
     const doc=host.doc(),session=host.folderProject?.();current(host,doc,session);
     const original=Images.marksFor(doc,row.id),marks=JSON.parse(JSON.stringify(original));
     const f=form("Edit image","Apply"),fields=element("div",null,"notebook-image-grid");f.body.append(fields);
@@ -249,8 +249,8 @@ globalThis.AtriumNotebookImageUI = (() => {
     if(row.clip)controls.append(button("Open source page "+row.clip.page,async()=>{
       try {
         const src=await session.readAsset({ownerId:doc.id,assetRef:row.clip.source,purpose:"source-page"});
-        if(G.AtriumPrefs?.get("butter.datasheets")===true){
-          const reader=await G.AtriumLazy.need("AtriumDatasheetReader");
+        if(G.WafflePrefs?.get("butter.datasheets")===true){
+          const reader=await G.WaffleLazy.need("WaffleDatasheetReader");
           f.finish(null);
           await reader.openSourceClip({source:{...row.clip.source},name:row.clip.name,page:row.clip.page,region:row.clip.region?.slice(),bytes:new Uint8Array(src.bytes)});
           return;
@@ -295,7 +295,7 @@ globalThis.AtriumNotebookImageUI = (() => {
   const insert=options=>withImageDraft(()=>insertIntoSheet(options));
   const edit=(...args)=>withImageDraft(()=>editOnSheet(...args));
   function dropCaptured(grant,dropToken,x,y,{signal}={}) {
-    const host=G.AtriumNavHost, canvas=host.canvas();
+    const host=G.WaffleNavHost, canvas=host.canvas();
     const session=host.folderProject?.(), doc=host.doc();
     if(signal?.aborted||!session||session.grant!==grant||session.readOnly||session.canEdit?.(doc.id)===false||doc.kind!=="schematic")return false;
     const box=canvas.getBoundingClientRect();
@@ -303,7 +303,7 @@ globalThis.AtriumNotebookImageUI = (() => {
     return insert({host,dropToken,point,signal});
   }
   // An image still being added or edited when the project is left asks once (leave-project.js); the switch cancels it.
-  const LP=G.AtriumLeaveProject;
+  const LP=G.WaffleLeaveProject;
   LP?.draft("notebook-image",LP.order.notebook,{state:()=>pending>0?"image":null,message:"Discard the image you are adding?"});
   return {insert,edit,pickCellImage,dropCaptured,pickerPDF,regionBetween,fromName,canCamera,hasPending:()=>pending>0};
 })();

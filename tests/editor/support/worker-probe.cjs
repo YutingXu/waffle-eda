@@ -43,7 +43,7 @@ function installProbe() {
     begin(name) { phase = name; performance.mark("waffle.start.worker-" + name); },
     end(name) { performance.mark("waffle.end.worker-" + name); phase = null; },
     hit(name, projectId) {
-      if (projectId ? window.AtriumNavHost?.project()?.id === projectId : phase) renderer.push({phase, name, projectId});
+      if (projectId ? window.WaffleNavHost?.project()?.id === projectId : phase) renderer.push({phase, name, projectId});
     },
     jobs, inputs, renderer
   };

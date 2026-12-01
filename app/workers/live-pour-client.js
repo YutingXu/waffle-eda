@@ -1,7 +1,7 @@
 "use strict";
 // DRC and live refill both mirror a board at its committed journal position. A cold read
 // sends bounded messages; an ordinary edit sends only changed rows, in document order.
-globalThis.AtriumLivePourClient = (() => {
+globalThis.WaffleLivePourClient = (() => {
   const ROWS = 64, SLICE_MS = 4, IDLE_MS = 30000, TIMEOUT_MS = 120000;
   // A DRC request waits behind any rule pass already running on the mirror, which cannot be
   // interrupted. A full Manual DRC of the largest boards takes seconds, so only a hung worker
@@ -15,14 +15,14 @@ globalThis.AtriumLivePourClient = (() => {
   });
 
   // keep (optional): while it returns true, an idle worker and its mirror are not retired.
-  function create(createWorker = () => AtriumWorkerPool.script("workers/live-pour-worker.js"), copy, keep) {
+  function create(createWorker = () => WaffleWorkerPool.script("workers/live-pour-worker.js"), copy, keep) {
     let worker, mirror, active, retire = 0, sequence = 0, generation = 0;
     // Command macros receive read-only proxies. Project those to plain records one bounded
     // message at a time; editor documents already support native structured cloning.
     const post = data => worker.postMessage(copy ? copy(data) : data);
     function ask(data, still, drive) {
       return new Promise((resolve, reject) => {
-        const span = globalThis.AtriumDiagnostics?.performance?.queue(data.type === "drc" ? "drc" : "pours", "request");
+        const span = globalThis.WaffleDiagnostics?.performance?.queue(data.type === "drc" ? "drc" : "pours", "request");
         const request = {id:++sequence, resolve, reject, rows:[], runs:new Map(), bytes:0, receive:0, span};
         active = request;
         const drc = data.type === "drc", limit = drc ? DRC_TIMEOUT_MS[data.operation] ?? DRC_TIMEOUT_MS.batch : TIMEOUT_MS;
@@ -131,7 +131,7 @@ globalThis.AtriumLivePourClient = (() => {
     function* batches(type, values, index, stats, ids) {
       let rows = [];
       for (const row of values) {
-        const huge = (row.points?.length || 0) > 4096 || (globalThis.AtriumPCBPours?.dataLength?.(row) ?? row.data?.length ?? 0) > 131072 ||
+        const huge = (row.points?.length || 0) > 4096 || (globalThis.WafflePCBPours?.dataLength?.(row) ?? row.data?.length ?? 0) > 131072 ||
           (row.links?.length || 0) > 4096 || (row.arcs?.length || 0) > 4096;
         if (!huge) rows.push(row);
         if (rows.length && (huge || rows.length === ROWS)) {
@@ -223,9 +223,9 @@ globalThis.AtriumLivePourClient = (() => {
       open();
       clearTimeout(retire); retire = 0;
       const versions = versionsFor(project, journal), v = versions.find(([d]) => d === doc)?.[1];
-      const drawing = doc.pcbDrawing, pours = drawing?.pours, signatures = drawing?.pourSignatures, unverified = globalThis.AtriumPourMarker?.read(drawing);
+      const drawing = doc.pcbDrawing, pours = drawing?.pours, signatures = drawing?.pourSignatures, unverified = globalThis.WafflePourMarker?.read(drawing);
       const previous = mirror, check = command.type === "drc";
-      const scoped = !check && AtriumPolygonPour._internal.scopedWorkerSnapshot(doc,project);
+      const scoped = !check && WafflePolygonPour._internal.scopedWorkerSnapshot(doc,project);
       const sameCopper = previous && previous.pours === pours && previous.signatures === signatures &&
         previous.unverified === unverified && previous.stamp === doc.sourcePourSignature && previous.pourVersion === v?.pours;
       const edits = !scoped && v && previous?.doc === doc && previous.project === project && (check ? checkEdits(previous, versions, doc, project, journal) :
@@ -277,7 +277,7 @@ globalThis.AtriumLivePourClient = (() => {
       // Invalidate a partial mirror until every message has been sent.
       mirror = null;
       const result = await ask({...command, incremental:!!edits, from:edits ? previous.seq : null,
-        variant:globalThis.AtriumEngine?.variant, length:!!globalThis.AtriumLength}, still, async id => {
+        variant:globalThis.WaffleEngine?.variant, length:!!globalThis.WaffleLength}, still, async id => {
         let item;
         do {
           if (!still() || active?.id !== id) throw moved();
@@ -309,7 +309,7 @@ globalThis.AtriumLivePourClient = (() => {
       const versions = versionsFor(project, journal);
       const version = versions.find(([d]) => d === doc)?.[1];
       Object.assign(mirror, {versions,seq:version?.seq,pourVersion:version?.pours,defs,
-        pours:doc.pcbDrawing?.pours,pourRows:doc.pcbDrawing?.pours?.slice(),signatures:doc.pcbDrawing?.pourSignatures,unverified:globalThis.AtriumPourMarker.read(doc.pcbDrawing),stamp:doc.sourcePourSignature});
+        pours:doc.pcbDrawing?.pours,pourRows:doc.pcbDrawing?.pours?.slice(),signatures:doc.pcbDrawing?.pourSignatures,unverified:globalThis.WafflePourMarker.read(doc.pcbDrawing),stamp:doc.sourcePourSignature});
     }
     const refill = (doc, defs, project, journal, known, failed, still) =>
       send(doc,defs,project,journal,still,{type:"refill",known:[...known],failed});
@@ -318,14 +318,14 @@ globalThis.AtriumLivePourClient = (() => {
     return {refill, check, accept, cancel, close, idle};
   }
   async function check(doc, defs, project, still, {copy,keep,...options}, session) {
-    if (!globalThis.AtriumDRCWorkerSource) await globalThis.AtriumLazy.need("AtriumDRCWorkerSource");
+    if (!globalThis.WaffleDRCWorkerSource) await globalThis.WaffleLazy.need("WaffleDRCWorkerSource");
     if (!still()) throw moved();
-    const client = session?.worker ?? create(() => AtriumWorkerPool.blobWorker(
-      '"use strict";\n' + (globalThis.AtriumEngine?.workerSource?.() || "") + "\n" + AtriumDRCWorkerSource),copy,keep);
+    const client = session?.worker ?? create(() => WaffleWorkerPool.blobWorker(
+      '"use strict";\n' + (globalThis.WaffleEngine?.workerSource?.() || "") + "\n" + WaffleDRCWorkerSource),copy,keep);
     if (session) session.worker = client;
-    const preferences = Object.fromEntries(Object.values(AtriumRules.OPT_IN).map(key =>
-      [key,globalThis.AtriumPref?.get?.(key,false) === true]));
-    try {return await client.check(doc,defs,project,globalThis.AtriumUndoStore,still,{...options,preferences});}
+    const preferences = Object.fromEntries(Object.values(WaffleRules.OPT_IN).map(key =>
+      [key,globalThis.WafflePref?.get?.(key,false) === true]));
+    try {return await client.check(doc,defs,project,globalThis.WaffleUndoStore,still,{...options,preferences});}
     finally {if (!session) client.close();}
   }
   return Object.freeze({create,check});

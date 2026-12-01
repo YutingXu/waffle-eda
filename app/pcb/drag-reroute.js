@@ -1,6 +1,6 @@
 "use strict";
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
-// Dynamic re-route on component drag (lazy: loads with AtriumRouter).
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+// Dynamic re-route on component drag (lazy: loads with WaffleRouter).
 //
 // While parts (or a selection of parts, vias and pads) are dragged, every routed track attached to a
 // moving pad is re-routed live from the pad's new position back to its first fixed anchor: the
@@ -22,13 +22,13 @@ if (!globalThis.AtriumGeometry && typeof require === "function") require("../cor
 // the re-routed pieces and returns one plan (one undo step). Cancel (Esc) leaves the board untouched:
 // nothing here writes to the model.
 //
-// API (the same shape as AtriumRouter.dragSession, which the editor falls back to):
-//   s = AtriumDragReroute.dragSession(board, defs, ids, {revision, project, mode, corner, enabled,
+// API (the same shape as WaffleRouter.dragSession, which the editor falls back to):
+//   s = WaffleDragReroute.dragSession(board, defs, ids, {revision, project, mode, corner, enabled,
 //         maxConnections | cap, depth, frameMs, shift, onUpdate(preview)})
 //   s.move([dx, dy]) -> preview   s.flush() -> preview (finish pending work now)   s.commit([dx,dy]) -> plan
 //   s.cancel()   s.setShift(bool)   s.setEnabled(bool)   s.setMaxConnections(n)   s.state   s.restart(board, defs)
-globalThis.AtriumDragReroute = (() => {
-  const {segmentDistance} = globalThis.AtriumGeometry;
+globalThis.WaffleDragReroute = (() => {
+  const {segmentDistance} = globalThis.WaffleGeometry;
   const now = typeof performance !== "undefined" && performance.now ? () => performance.now()
     : typeof preciseTime === "function" ? () => preciseTime() * 1000 : () => Date.now();
   const finite = v => typeof v === "number" && Number.isFinite(v);
@@ -39,7 +39,7 @@ globalThis.AtriumDragReroute = (() => {
   const TOL = 1e-4, MAXCHAIN = 120, SPLIT = 0.4, DROP_MS = 140;
 
   // ------------------------------------------------------------------ preferences
-  function pref(key) { try { const v = globalThis.AtriumPref?.get?.(key); return v === undefined ? null : v; } catch { return null; } }
+  function pref(key) { try { const v = globalThis.WafflePref?.get?.(key); return v === undefined ? null : v; } catch { return null; } }
   function settings(o = {}) {
     let mode = MODES.includes(o.dragMode) ? o.dragMode : pref("routing.dragReroute");
     if (!MODES.includes(mode)) mode = DEFAULTS.mode;
@@ -89,11 +89,11 @@ globalThis.AtriumDragReroute = (() => {
   function hasLengthRules(board) {
     const lt = board.lengthTuning;
     if (lt && typeof lt === "object" && Object.values(lt).some(v => Array.isArray(v) ? v.length : v && typeof v === "object" && Object.keys(v).length)) return true;
-    if (globalThis.AtriumSignals?.xsView?.(board).xSignals.length) return true;
-    const set = globalThis.AtriumRules?.stored?.(board), list = set?.list || set;
+    if (globalThis.WaffleSignals?.xsView?.(board).xSignals.length) return true;
+    const set = globalThis.WaffleRules?.stored?.(board), list = set?.list || set;
     return Array.isArray(list) && list.some(r => r && r.enabled !== false && /length/i.test(String(r.type || "")));
   }
-  // Diff pairs of a board (AtriumDiffPair.pairs scans every item): once per board revision.
+  // Diff pairs of a board (WaffleDiffPair.pairs scans every item): once per board revision.
   const pairCache = new WeakMap();
   function pairsCached(board, DP, revision) {
     const c = pairCache.get(board);
@@ -103,7 +103,7 @@ globalThis.AtriumDragReroute = (() => {
     return list;
   }
   function dragSession(board, defs, partIds, o = {}) {
-    const RT = globalThis.AtriumRouter, C = RT?.core;
+    const RT = globalThis.WaffleRouter, C = RT?.core;
     if (!C) throw Error("The router is not loaded.");
     if (!board || board.kind && board.kind !== "pcb") throw Error("Open a PCB layout to drag components.");
     if (partIds && !Array.isArray(partIds) && !(partIds instanceof Set) && typeof partIds === "object") { o = partIds; partIds = o.ids || []; }
@@ -211,7 +211,7 @@ globalThis.AtriumDragReroute = (() => {
     const lockedIds = new Set(board.items.filter(i => i.locked).map(i => i.id));
 
     // Diff pairs: both nets attached to moving pads on one layer route as one coupled ribbon.
-    const units = [], DP = globalThis.AtriumDiffPair, paired = new Set();
+    const units = [], DP = globalThis.WaffleDiffPair, paired = new Set();
     if (DP?.find) {
       const byNet = new Map(); for (const c of conns) if (c.netName) (byNet.get(c.netName) || byNet.set(c.netName, []).get(c.netName)).push(c);
       const pairOf = new Map();
@@ -257,7 +257,7 @@ globalThis.AtriumDragReroute = (() => {
       if (!rec.parent && Array.isArray(it.points)) trackFrom.set(it.id, it.points.map(p => [p[0], p[1]]));
     }
     // Bus ribbons (bus-route.js): its tracks re-route as a group through its API when it offers one.
-    const BR = globalThis.AtriumBusRoute, bus = {records:[], conns:new Set()};
+    const BR = globalThis.WaffleBusRoute, bus = {records:[], conns:new Set()};
     if (BR?.owns) {
       const seen = new Set();
       for (const c of conns) {
@@ -492,14 +492,14 @@ globalThis.AtriumDragReroute = (() => {
       if (!alive || typeof o.lengths === "boolean" && !o.lengths) return;
       // Only boards with length constraints pay for this (and never inside a frame: idle slices only).
       if (o.lengths !== true && !hasLengthRules(board)) return;
-      const L = globalThis.AtriumLength;
+      const L = globalThis.WaffleLength;
       const nets = [...new Set(conns.map(c => c.netName).filter(Boolean))];
       if (!nets.length) return;
       const cache = lengthCache.get(board), fresh = cache && o.revision != null && cache.revision === o.revision;
       if (fresh) { for (const n of nets) if (cache.map.has(n)) { const v = cache.map.get(n); if (v) lengthNets.set(n, v); } if (nets.every(n => cache.map.has(n))) return; }
       const store = fresh ? cache.map : new Map();
       if (o.revision != null) lengthCache.set(board, {revision:o.revision, map:store});
-      if (!L?.targetFor) { const p = globalThis.AtriumLazy?.need?.("AtriumLength"); if (p?.then) p.then(() => { if (alive) idle(lengthJob); }, () => {}); return; }
+      if (!L?.targetFor) { const p = globalThis.WaffleLazy?.need?.("WaffleLength"); if (p?.then) p.then(() => { if (alive) idle(lengthJob); }, () => {}); return; }
       let i = 0;
       const step = deadline => {
         while (alive && i < nets.length && deadline() > 1) {
@@ -828,11 +828,11 @@ globalThis.AtriumDragReroute = (() => {
     try {
       const cs = getComputedStyle(document.documentElement), v = (n, d) => cs.getPropertyValue(n).trim() || d;
       themeCache = {ok:v("--success", fb.ok), close:v("--warning", fb.close), out:v("--error", fb.out), panel:v("--overlay", fb.panel), ink:v("--text", fb.ink),
-        wire:globalThis.AtriumPCBAppearance?.system?.connection || fb.wire};
+        wire:globalThis.WafflePCBAppearance?.system?.connection || fb.wire};
     } catch { themeCache = fb; }
     themeT = t; return themeCache;
   }
-  const motionLevel = () => { try { return globalThis.AtriumMotion?.level?.() || {off: "off", reduce: "reduced", full: "full"}[globalThis.document?.documentElement?.getAttribute?.("data-motion")] || (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "reduced" : "full"); } catch { return "full"; } };
+  const motionLevel = () => { try { return globalThis.WaffleMotion?.level?.() || {off: "off", reduce: "reduced", full: "full"}[globalThis.document?.documentElement?.getAttribute?.("data-motion")] || (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "reduced" : "full"); } catch { return "full"; } };
   function draw(ctx, env, pv) {
     const T = theme(), scale = env.scale || 1;
     if (pv.airwires?.length) {
@@ -898,7 +898,7 @@ globalThis.AtriumDragReroute = (() => {
     // A pointer down or Move Selection is actual drag intent. Cancel the warm-up as
     // soon as the gesture, board, visibility or power mode changes.
     let ticket = null;
-    const power = globalThis.AtriumPower, idle = globalThis.AtriumIdle;
+    const power = globalThis.WafflePower, idle = globalThis.WaffleIdle;
     const active = () => power?.visible?.() !== false && !power?.efficient?.();
     function stop() {
       if (ticket == null) return;
@@ -914,13 +914,13 @@ globalThis.AtriumDragReroute = (() => {
       const run = () => {
         ticket = null;
         if (active() && h.doc?.() === d && h.revision?.() === rev && h.drag?.() === drag && !drag.before)
-          globalThis.AtriumRouter?.world(d,h.defs(),{revision:rev,project:h.project?.()});
+          globalThis.WaffleRouter?.world(d,h.defs(),{revision:rev,project:h.project?.()});
       };
       ticket = idle ? idle.idle(run,{timeout:600}) : globalThis.requestIdleCallback ? requestIdleCallback(run,{timeout:600}) : setTimeout(run,50);
     });
     for (const event of ["move-end","change","replace","document"]) h.on?.(event,stop);
     power?.onChange?.(() => { if (!active()) stop(); });
   }
-  globalThis.AtriumNavCommon?.ready?.(attach);
+  globalThis.WaffleNavCommon?.ready?.(attach);
   return Object.freeze({dragSession, settings, MODES:MODES.slice(), MODE_NAMES, DEFAULTS, draw, attach, get probe() { return probe; }, set probe(f) { probe = typeof f === "function" ? f : null; }});
 })();

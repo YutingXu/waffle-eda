@@ -904,7 +904,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         let insets = captionInsets()
         guard lastCaptionInsets != insets else { return }
         lastCaptionInsets = insets
-        web.evaluateJavaScript("window.__atriumSetCaptionInsets(\(insets.left), \(insets.right), \(insets.height))", completionHandler: nil)
+        web.evaluateJavaScript("window.__waffleSetCaptionInsets(\(insets.left), \(insets.right), \(insets.height))", completionHandler: nil)
     }
 
     func windowDidEnterFullScreen(_ notification: Notification) { updateCaptionInsets() }
@@ -916,14 +916,14 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
           let captionHeight = 0, updateArea;
           const setInsets = (left, right, height) => {
             const root = document.documentElement;
-            root.dataset.atriumNativeTitlebar = 'macos';
+            root.dataset.waffleNativeTitlebar = 'macos';
             root.style.setProperty('--macos-caption-inset', left + 'px');
             root.style.setProperty('--macos-caption-right-inset', right + 'px');
             root.style.setProperty('--macos-caption-height', height + 'px');
             captionHeight = height;
             updateArea?.();
           };
-          window.__atriumSetCaptionInsets = setInsets;
+          window.__waffleSetCaptionInsets = setInsets;
           setInsets(\(insets.left), \(insets.right), \(insets.height));
           document.addEventListener('DOMContentLoaded', () => {
             const drag = document.querySelector('.appbar-leading > [data-caption-drag]');
@@ -983,16 +983,16 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
           let recovery;
           let recovered = false;
           const noStartPage = () => {
-            if (document.readyState !== 'complete' || globalThis.__atriumOpeningProject ||
-                globalThis.AtriumPref?.get('general.startPage') !== 'never') return false;
+            if (document.readyState !== 'complete' || globalThis.__waffleOpeningProject ||
+                globalThis.WafflePref?.get('general.startPage') !== 'never') return false;
             // Recovery can still reopen a project even when Welcome is disabled.
-            recovery ??= Promise.resolve(globalThis.AtriumAutosave?.boot?.()).catch(() => {}).then(() => { recovered = true; check(); });
+            recovery ??= Promise.resolve(globalThis.WaffleAutosave?.boot?.()).catch(() => {}).then(() => { recovered = true; check(); });
             return recovered;
           };
           let done = false;
           const check = () => {
             if (done || document.readyState === 'loading') return false;
-            const editor = globalThis.AtriumNavHost, dialog = document.querySelector('dialog[open]');
+            const editor = globalThis.WaffleNavHost, dialog = document.querySelector('dialog[open]');
             if (!dialog && editor?.isStarter?.() !== false && !noStartPage()) return false;
             done = true; dialogs.disconnect();
             window.removeEventListener('atrium-recovery-restored', checkRestored);
@@ -1006,7 +1006,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
           };
           const checkRestored = () => {
             // The always-show preference still waits for Welcome itself.
-            if (globalThis.AtriumPref?.get('general.startPage') !== 'always') check();
+            if (globalThis.WafflePref?.get('general.startPage') !== 'always') check();
           };
           window.addEventListener('atrium-recovery-restored', checkRestored, {once: true});
           // The fallback also covers projects opened by the native file picker or Finder.
@@ -1034,7 +1034,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         }
         lastCaptionInsets = captionInsets()
         inject(installCaptionScript(lastCaptionInsets))
-        if !incoming.isEmpty || isWorkspacePeer { inject("window.__atriumOpeningProject = true") }
+        if !incoming.isEmpty || isWorkspacePeer { inject("window.__waffleOpeningProject = true") }
         if revealTimer != nil {
             if isWorkspacePeer {
                 inject("window.__waffleLaunchSettle = true; window.__waffleWorkspaceLaunch = true")
@@ -1045,9 +1045,9 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             var context: [String:String] = [:]
             context["session"] = recoveringSession
             let encoded = (try? JSONEncoder().encode(context)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
-            inject("window.__atriumRendererRestart = \(encoded); window.__atriumBridgeRequestBase = \(requestBase)")
+            inject("window.__waffleRendererRestart = \(encoded); window.__waffleBridgeRequestBase = \(requestBase)")
         }
-        inject("window.__atriumHostAccent = \(systemAccent())")
+        inject("window.__waffleHostAccent = \(systemAccent())")
         inject(EditorWebView.wheelNotchScript)
         inject(bridgeSource)
         let view = EditorWebView(frame: .zero, configuration: config)
@@ -1076,7 +1076,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         webProcessAvailable && id > requestBase && id <= requestBase + Self.requestPageSize
     }
 
-    // Energy: what the page cannot see itself. Window occlusion and Low Power Mode go to AtriumPower
+    // Energy: what the page cannot see itself. Window occlusion and Low Power Mode go to WafflePower
     // (app/core/power.js) as the "atrium-power" event. Automatic Efficiency mode follows Low Power Mode
     // only, so the power source (battery or mains) is not watched. A change in the project's folder
     // (someone's lock or presence file, a save, a Git checkout) goes as "waffle-project-folder",
@@ -1105,7 +1105,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         let state = ["occluded": !window.occlusionState.contains(.visible), "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled]
         if !force && state == lastPower { return }
         lastPower = state
-        web.callAsyncJavaScript("globalThis.__atriumPowerState = state; window.dispatchEvent(new CustomEvent('atrium-power', {detail: state}))",
+        web.callAsyncJavaScript("globalThis.__wafflePowerState = state; window.dispatchEvent(new CustomEvent('atrium-power', {detail: state}))",
                                 arguments: ["state": state], in: nil, in: .page, completionHandler: nil)
     }
 
@@ -1290,7 +1290,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
 
     @objc private func pauseExtensions(_ sender: NSMenuItem) {
         guard let editor = Self.frontEditor, editor.initialPageReady else { return }
-        editor.web.evaluateJavaScript("globalThis.AtriumExtensions?.pauseAll?.(); void 0", completionHandler: nil)
+        editor.web.evaluateJavaScript("globalThis.WaffleExtensions?.pauseAll?.(); void 0", completionHandler: nil)
     }
 
     // A keyboard equivalent follows the active keymap. Clicking a menu item still runs the action on its label.
@@ -1336,7 +1336,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         guard NSApp.keyWindow === window, window.attachedSheet == nil, initialPageReady else { normalEditing(); return }
         let script = """
         const el=document.activeElement;
-        const history = (action==='undo'||action==='redo') && globalThis.AtriumEditorKeys?.ownsHistory(el);
+        const history = (action==='undo'||action==='redo') && globalThis.WaffleEditorKeys?.ownsHistory(el);
         if(!history && (document.querySelector('dialog[open]') || el?.isContentEditable ||
             el?.closest('input,textarea,select,[role=textbox]') || window.getSelection()?.toString()))return false;
         window.dispatchEvent(new CustomEvent('atrium-command',{detail:action}));
@@ -1351,7 +1351,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     private func issue(_ action: String) {
         guard initialPageReady else { return }
         let script = """
-        if (openingFile) globalThis.__atriumOpeningProject = true;
+        if (openingFile) globalThis.__waffleOpeningProject = true;
         if (['undo','redo'].includes(action) && document.activeElement?.matches('input, textarea, [contenteditable=true]')) {
           document.execCommand(action);
         } else {
@@ -1558,7 +1558,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             return
         }
         let target = web, grant = visibleFolder?.grant
-        target?.callAsyncJavaScript("return window.AtriumNavHost?.project()?.id;",
+        target?.callAsyncJavaScript("return window.WaffleNavHost?.project()?.id;",
                                     arguments:[:],in:nil,in:.page) { [weak self] initial in
             guard case .success(let id) = initial, let project = id as? String else { return }
             DispatchQueue.global(qos:.userInitiated).async {
@@ -1569,14 +1569,14 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                     switch rows {
                     case .success(let files):
                         let script = """
-                        const host = window.AtriumNavHost;
+                        const host = window.WaffleNavHost;
                         if (!host || host.isStarter() || host.project()?.id !== project) return false;
                         return await window.__waffleCopyNativeDocuments(files);
                         """
                         let copies = self.copyDocumentPackets(files,grant:grant)
                         target?.callAsyncJavaScript(script,arguments:["files":copies,"project":project],in:nil,in:.page,completionHandler:nil)
                     case .failure(let error):
-                        target?.callAsyncJavaScript("window.AtriumNavHost?.info(error);",
+                        target?.callAsyncJavaScript("window.WaffleNavHost?.info(error);",
                                                     arguments:["error":error.localizedDescription],in:nil,in:.page,completionHandler:nil)
                     }
                 }
@@ -1592,7 +1592,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         guard web === webView, webProcessAvailable else { return }
         initialPageReady = true
         if let item = Self.documentFitMenuItem, item.isHidden {
-            webView.evaluateJavaScript("window.AtriumKeymap.documentFitRegistration()") { result, _ in
+            webView.evaluateJavaScript("window.WaffleKeymap.documentFitRegistration()") { result, _ in
                 guard let command = result as? [String: String],
                       let title = command["title"], let key = command["key"], let action = command["action"] else { return }
                 item.title = title
@@ -1796,7 +1796,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         if let id = foreignImportID {
             guard initialPageReady, let view = web else { done(false); return }
             closeSave = done
-            view.callAsyncJavaScript("return await window.__atriumReviewForeignClose(id,false,deferDiscard)",
+            view.callAsyncJavaScript("return await window.__waffleReviewForeignClose(id,false,deferDiscard)",
                                      arguments:["id":id,"deferDiscard":deferForeignDiscard], in:nil, in:.page) { [weak self] result in
                 guard let self = self, let pending = self.closeSave else { return }
                 self.closeSave = nil
@@ -1831,7 +1831,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     private func saveForClose(_ done: @escaping (Bool) -> Void) {
         guard webProcessAvailable, initialPageReady, let view = web else { done(false); return }
         closeSave = done
-        view.callAsyncJavaScript("return typeof window.__atriumSaveForClose === 'function' && await window.__atriumSaveForClose() === true",
+        view.callAsyncJavaScript("return typeof window.__waffleSaveForClose === 'function' && await window.__waffleSaveForClose() === true",
                                  arguments: [:], in: nil, in: .page) { [weak self] result in
             guard let self = self, let pending = self.closeSave else { return }
             self.closeSave = nil
@@ -1923,7 +1923,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         guard let view=editor.web, editor.webProcessAvailable else {
             finishForeign(remaining,commit:false) { _ in done(false) }; return
         }
-        view.callAsyncJavaScript("return await window.__atriumFinishForeignClose(id,commit)",
+        view.callAsyncJavaScript("return await window.__waffleFinishForeignClose(id,commit)",
                                  arguments:["id":id,"commit":commit],in:nil,in:.page) { result in
             let ok: Bool
             if case .success(let value)=result { ok=value as? Bool == true } else { ok=false }
@@ -1943,7 +1943,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
 
     private func reply(_ id: Int, _ value: Any = NSNull(), error: String? = nil, verifiedRead: Bool = false) {
         guard currentRequest(id) else { return }
-        let receiver = verifiedRead ? "window.__waffleReceiveVerifiedFolderRead(id, value, error)" : "window.__atriumReceive(id, value, error)"
+        let receiver = verifiedRead ? "window.__waffleReceiveVerifiedFolderRead(id, value, error)" : "window.__waffleReceive(id, value, error)"
         web?.callAsyncJavaScript(receiver, arguments: [
             "id":id, "value":value, "error":error as Any? ?? NSNull()
         ], in: nil, in: .page, completionHandler: nil)
@@ -2615,7 +2615,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         case "snapshot", "command":
             guard writer.initialPageReady, writer.webProcessAvailable else { reply(id,error:"The project writer is recovering."); return }
             let packet: [String:Any] = ["operation":operation, "from":member, "value":request["value"] ?? NSNull()]
-            writer.web.callAsyncJavaScript("return await globalThis.AtriumProjectWindowClient.serve(packet);",
+            writer.web.callAsyncJavaScript("return await globalThis.WaffleProjectWindowClient.serve(packet);",
                 arguments:["packet":packet],in:nil,in:.page) { [weak self] result in
                 guard let self = self, self.currentRequest(id), self.workspaceGroup === group else { return }
                 switch result {

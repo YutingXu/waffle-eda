@@ -10,15 +10,15 @@
 // MCP tools use (sch-author.js, eco.js, annotate.js, router.js, autorouter.js, polygon-pour.js,
 // rules.js, fab-outputs.js), inside one undo step.
 //
-//   AtriumTutorial.open(host)                 the coach card (intro, or the running tutorial)
-//   AtriumTutorial.create(host, {storage, ui}) -> controller (headless tests drive this)
+//   WaffleTutorial.open(host)                 the coach card (intro, or the running tutorial)
+//   WaffleTutorial.create(host, {storage, ui}) -> controller (headless tests drive this)
 //     controller.begin({track, resume}) / skip() / evaluate() / restart() / exit() / state()
-//   AtriumTutorial.progress(storage)          saved progress {index, total, finished, track} or null
-//   AtriumTutorial.STEPS, TRACKS, STRINGS, t(key, vars)
+//   WaffleTutorial.progress(storage)          saved progress {index, total, finished, track} or null
+//   WaffleTutorial.STEPS, TRACKS, STRINGS, t(key, vars)
 //
-// Strings live in one table (STRINGS) and go through t(): AtriumI18n.t when it exists.
-globalThis.AtriumTutorial = (() => {
-  const A = () => globalThis.Atrium;
+// Strings live in one table (STRINGS) and go through t(): WaffleI18n.t when it exists.
+globalThis.WaffleTutorial = (() => {
+  const A = () => globalThis.Waffle;
   const KEY = "atrium.tutorial.v1";   // start-page.js reads the same key for its Resume link
 
   // ------------------------------------------------------------------ strings
@@ -156,7 +156,7 @@ globalThis.AtriumTutorial = (() => {
     "menu.drc": "Tools › Run Design Rule Check", "menu.fab": "File › Fabrication Outputs…"
   };
   function t(key, vars) {
-    const I = globalThis.AtriumI18n;
+    const I = globalThis.WaffleI18n;
     let s = null;
     try { if (I?.t) { const r = I.t("tutorial." + key, vars); if (r && r !== "tutorial." + key) s = r; } } catch {}
     if (s == null) s = STRINGS[key] ?? key;
@@ -208,8 +208,8 @@ globalThis.AtriumTutorial = (() => {
       })); },
       get tracks() { return once("tracks", () => (f.pcb?.items || []).filter(i => i.kind === "track" && i.net).length); },
       get unrouted() { return once("unrouted", () => {
-        if (!f.pcb || !globalThis.AtriumConnectivity) return null;
-        try { return AtriumConnectivity.inspect(f.pcb, f.defs).airwires.length; } catch { return null; }
+        if (!f.pcb || !globalThis.WaffleConnectivity) return null;
+        try { return WaffleConnectivity.inspect(f.pcb, f.defs).airwires.length; } catch { return null; }
       }); },
       get pour() { return once("pour", () => (f.pcb?.items || []).some(i => i.kind === "polygon" && up(i.net) === "GND")); }
     };
@@ -246,13 +246,13 @@ globalThis.AtriumTutorial = (() => {
         const want = [[f.res, otherPin(f, f.res), "VCC"], [f.conn, "1", "VCC"], [f.led, cathode(f), "GND"], [f.conn, "2", "GND"]].filter(([part, pin, net]) => !has(part, pin, net));
         c.editSch(p => { for (const [part, pin, net] of want) c.author().addPowerPort(p, {sheet: f.sch.id, net, at: {designator: part.ref, pin}}); }); }},
     {id: "annotate", kind: "schematic", action: "annotate", done: (f, c) => f.annotated && (c.ran.annotate || c.seen.annotate || c.entry.annotated === false),
-      skip: async c => { const AN = await c.need("AtriumAnnotate"); c.edit(p => { const plan = AN.plan(p, {}); if (plan.changes.length) AN.apply(p, plan, {boards: "*"}); }); c.ran.annotate = true; }},
+      skip: async c => { const AN = await c.need("WaffleAnnotate"); c.edit(p => { const plan = AN.plan(p, {}); if (plan.changes.length) AN.apply(p, plan, {boards: "*"}); }); c.ran.annotate = true; }},
     {id: "erc", kind: "schematic", action: "compile", done: (f, c) => c.ran.erc?.errors === 0,
       wait: (f, c) => c.ran.erc?.errors ? t("step.erc.errors", {count: c.ran.erc.errors}) : null,
-      skip: async c => { const E = await c.need("AtriumERC"); const r = await E.runAsync(c.host.project());
+      skip: async c => { const E = await c.need("WaffleERC"); const r = await E.runAsync(c.host.project());
         c.ran.erc = {errors: (r.counts?.Error || 0) + (r.counts?.Fatal || 0), at: Date.now()}; c.show("compile"); }},
     {id: "eco", kind: "schematic", action: "eco", done: f => f.synced,
-      skip: async (c, f) => { const E = await c.need("AtriumECO");
+      skip: async (c, f) => { const E = await c.need("WaffleECO");
         c.edit(p => { const plan = E.plan(p, {board: f.pcb.id, scope: "*", direction: "pcb"}); const r = E.execute(p, plan, null); if (r.failed) throw Error(r.error || r.failed + " changes failed"); });
         c.view(f.pcb.id, "fit-document"); }},
     {id: "shape", kind: "pcb", action: "board-wizard", done: f => !!f.outline,
@@ -265,27 +265,27 @@ globalThis.AtriumTutorial = (() => {
         c.edit(p => { for (const [i, x, y, rotation] of slots) if (i) c.author().moveComponent(p, {board: f.pcb.id, component: i.id, x, y, rotation}); });
         c.view(f.pcb.id, "fit-document"); }},
     {id: "route", kind: "pcb", action: "route", menu: '[data-action="route"][data-scope="pcb"][data-hint], [data-action="route"][data-scope="pcb"]', done: f => f.tracks > 0,
-      skip: async (c, f) => { const R = await c.need("AtriumRouter"), [from, to] = firstConnection(f) || need(null, "Update the PCB and place the parts first.");
+      skip: async (c, f) => { const R = await c.need("WaffleRouter"), [from, to] = firstConnection(f) || need(null, "Update the PCB and place the parts first.");
         c.edit(() => { const r = R.route(f.pcb, f.defs, {from: from.at, to: to.at, net: from.net, layer: "Top", budgetMs: 2000}); if (!r.ok) throw Error("No route was found (" + (r.status || "blocked") + ")."); R.apply(f.pcb, r.plan); }); }},
     {id: "autoroute", kind: "pcb", action: "autoroute-all", done: f => f.synced && f.unrouted === 0,
       wait: f => f.unrouted ? t("step.autoroute.wait", {count: f.unrouted}) : null,
-      skip: async (c, f) => { const AR = await c.need("AtriumAutorouter"), st = AR.STRATEGIES.find(s => s.id === "default2") || AR.STRATEGIES[0];
+      skip: async (c, f) => { const AR = await c.need("WaffleAutorouter"), st = AR.STRATEGIES.find(s => s.id === "default2") || AR.STRATEGIES[0];
         c.edit(p => { const plan = AR.routeBoard(f.pcb, f.defs, {project: p, scope: {}, fanout: false, router: {...st.router, timeLimit: 20000}});
-          globalThis.AtriumRouter?.apply ? AtriumRouter.apply(f.pcb, plan) : (f.pcb.items.push(...(plan.add || []))); }); }},
+          globalThis.WaffleRouter?.apply ? WaffleRouter.apply(f.pcb, plan) : (f.pcb.items.push(...(plan.add || []))); }); }},
     {id: "pour", kind: "pcb", action: "polygon-pour", done: f => f.pour,
-      skip: async (c, f) => { const PP = await c.need("AtriumPolygonPour"); need(f.outline, "Give the board a shape first.");
+      skip: async (c, f) => { const PP = await c.need("WafflePolygonPour"); need(f.outline, "Give the board a shape first.");
         c.edit(() => { f.pcb.items.push(PP.make(f.outline.map(q => [...q]), {net: "GND", layer: "Top", name: "GND pour"})); PP.apply(f.pcb, f.defs, {}); }); }},
     {id: "drc", kind: "pcb", action: "drc", done: (f, c) => c.ran.drc?.errors === 0,
       wait: (f, c) => c.ran.drc?.errors ? t("step.drc.errors", {count: c.ran.drc.errors}) : null,
-      skip: async (c, f) => { const R = await c.need("AtriumRules"), defs = f.defs, p = c.host.project();
-        if (globalThis.AtriumLazy && !globalThis.AtriumDRC) await c.need("AtriumDRC").catch(() => null);
+      skip: async (c, f) => { const R = await c.need("WaffleRules"), defs = f.defs, p = c.host.project();
+        if (globalThis.WaffleLazy && !globalThis.WaffleDRC) await c.need("WaffleDRC").catch(() => null);
         // As run_drc does: the DRC module's headless entry when it is loaded, else the rule engine.
-        const rules = R.stored(f.pcb, p) || R.defaults(), D = globalThis.AtriumDRC, go = D?.headless || D?.run;
-        const opts = {connections: () => globalThis.AtriumConnectivity?.inspect(f.pcb, defs), project: p};
+        const rules = R.stored(f.pcb, p) || R.defaults(), D = globalThis.WaffleDRC, go = D?.headless || D?.run;
+        const opts = {connections: () => globalThis.WaffleConnectivity?.inspect(f.pcb, defs), project: p};
         const res = typeof go === "function" ? go(f.pcb, defs, rules, opts) : R.drc(f.pcb, defs, rules, opts);
         c.ran.drc = {errors: res.total, at: Date.now()}; c.show("drc"); }},
     {id: "fab", kind: "pcb", action: "fab", done: (f, c) => !!c.ran.fab,
-      skip: async (c, f, o) => { const F = await c.need("AtriumFabOutputs"), p = c.host.project();
+      skip: async (c, f, o) => { const F = await c.need("WaffleFabOutputs"), p = c.host.project();
         const result = F.build(p, f.pcb.id, {fileStem: F.defaultStem ? F.defaultStem(p, f.pcb) : f.pcb.name});
         if (!result.files.length) throw Error("No files were generated.");
         if (!o?.replay) { const saved = await c.host.exportFile?.(result.name, F.zip(result)); if (saved === false) return; c.host.info?.("Exported " + result.name + " (" + result.files.length + " files)"); }
@@ -320,8 +320,8 @@ globalThis.AtriumTutorial = (() => {
       done: new Set(), skipped: new Set(), last: null, returnTo: null};
     const emit = ev => { for (const fn of listeners) try { fn(ev, c); } catch (e) { globalThis.console?.error?.(e); } };
     c.on = fn => { listeners.add(fn); return () => listeners.delete(fn); };
-    c.author = () => globalThis.AtriumSchAuthor || need(null, "Design authoring (sch-author.js) is not loaded.");
-    c.need = names => { const L = globalThis.AtriumLazy, list = [].concat(names);
+    c.author = () => globalThis.WaffleSchAuthor || need(null, "Design authoring (sch-author.js) is not loaded.");
+    c.need = names => { const L = globalThis.WaffleLazy, list = [].concat(names);
       if (list.every(n => globalThis[n] != null)) return Promise.resolve(Array.isArray(names) ? list.map(n => globalThis[n]) : globalThis[names]);
       if (!L) return Promise.reject(Error(list.find(n => globalThis[n] == null) + " is not loaded."));
       return L.need(names); };
@@ -364,7 +364,7 @@ globalThis.AtriumTutorial = (() => {
     c.evaluate = evaluate;
     c.waitText = () => { const s = c.step(); if (!s) return ""; const f = c.facts(); try { return s.wait?.(f, c) || t("step." + s.id + ".wait"); } catch { return t("step." + s.id + ".wait"); } };
     async function build() {
-      const T = await c.need("AtriumTemplates"), P = globalThis.AtriumPrefs;
+      const T = await c.need("WaffleTemplates"), P = globalThis.WafflePrefs;
       return T.build("blank", {name: t("sandbox.name"), starter: true, prefs: P?.changed?.() || {}});
     }
     // Start (or resume) in a fresh practice project. resume: replay the skip actions of the
@@ -374,7 +374,7 @@ globalThis.AtriumTutorial = (() => {
       c.track = TRACKS.includes(opts.track) ? opts.track : saved?.track || c.track;
       const project = await build();
       const sch = project.documents.find(d => d.kind === "schematic"), pcb = project.documents.find(d => d.kind === "pcb");
-      if (!host.isStarter?.() && host.project?.() && !inSandbox()) c.returnTo = {project: JSON.parse(JSON.stringify(host.project())), dirty: !!host.isDirty?.(), path: globalThis.AtriumHost?.projectPath || null};
+      if (!host.isStarter?.() && host.project?.() && !inSandbox()) c.returnTo = {project: JSON.parse(JSON.stringify(host.project())), dirty: !!host.isDirty?.(), path: globalThis.WaffleHost?.projectPath || null};
       const ok = await host.replaceProject(project, {copy: true});
       if (ok === false) { c.returnTo = null; host.info?.(t("status.kept")); emit("kept"); return false; }
       c.ids = {sch: sch.id, pcb: pcb.id};
@@ -416,7 +416,7 @@ globalThis.AtriumTutorial = (() => {
     c.goBack = async () => {
       const r = c.returnTo; if (!r) return false;
       let ok = false;
-      if (r.path && !r.dirty && globalThis.AtriumHost?.openRecent) { try { await AtriumHost.openRecent(r.path); ok = true; } catch {} }
+      if (r.path && !r.dirty && globalThis.WaffleHost?.openRecent) { try { await WaffleHost.openRecent(r.path); ok = true; } catch {} }
       if (!ok) ok = await host.replaceProject(r.project, {force: true, ...(r.dirty ? {} : {dirty: false})}) !== false;
       if (ok) { c.returnTo = null; host.info?.(t("status.returned", {name: r.project.name})); }
       return ok;
@@ -459,7 +459,7 @@ globalThis.AtriumTutorial = (() => {
     if (cls === "tut-quiet") b.dataset.variant = "quiet";
     return b;
   }
-  const KM = () => globalThis.AtriumKeymap;
+  const KM = () => globalThis.WaffleKeymap;
   const kindNow = host => host.doc?.()?.kind || doc()?.body?.dataset.kind || "schematic";
   function menuItem(step, kind) {
     const sel = step.menu || '[data-action="' + step.action + '"]', d = doc();
@@ -470,7 +470,7 @@ globalThis.AtriumTutorial = (() => {
   function menuPath(step, kind) {
     const n = menuItem(step, kind);
     if (!n) return t(STRINGS["menu." + step.action + "." + step.kind] ? "menu." + step.action + "." + step.kind : "menu." + step.action);
-    const parts = [globalThis.AtriumNavCommon.menuLabel(n)];
+    const parts = [globalThis.WaffleNavCommon.menuLabel(n)];
     for (let p = n.parentElement; p; p = p.parentElement) {
       if (p.classList?.contains("submenu")) { const tr = p.querySelector(":scope > .submenu-trigger"); if (tr) parts.unshift(tr.textContent.trim()); }
       if (p.classList?.contains("work-menu")) { const s = p.querySelector(":scope > summary"); if (s) parts.unshift(s.textContent.trim()); break; }
@@ -541,7 +541,7 @@ globalThis.AtriumTutorial = (() => {
     const {c} = ui, d = doc(), s = c.step();
     if (c.status === "running" && s) {
       if (s.id === "annotate" && d.querySelector("dialog.annotate-dialog[open]")) c.seen.annotate = true;
-      const M = globalThis.AtriumMessages, group = {erc: "Compiler", drc: "DRC"}[s.id];
+      const M = globalThis.WaffleMessages, group = {erc: "Compiler", drc: "DRC"}[s.id];
       if (group && M?.messages) {
         const rows = M.messages().filter(m => m.group === group), when = Math.max(0, ...rows.map(m => +m.time || 0));
         if (rows.length && when >= c.stepStart - 1000 && (!c.ran[s.id] || when > c.ran[s.id].at)) {
@@ -639,7 +639,7 @@ globalThis.AtriumTutorial = (() => {
     if (ui.collapsed) { light(targets(s, host)); return; }
     const message = (part, cls) => {
       const node = el("p", cls), K = KM();
-      node.append(...AtriumNavCommon.shortcutParts(t("step." + s.id + "." + part), {
+      node.append(...WaffleNavCommon.shortcutParts(t("step." + s.id + "." + part), {
         escape:"Escape", enter:"Enter", rotate:K?.hintKey("rotate-ccw", kind) || "Space",
         routingMode:K?.hintKey("route-conflict", "pcb") || "Shift+R", layer:"*", kicadRoute:"X"
       }));
@@ -649,9 +649,9 @@ globalThis.AtriumTutorial = (() => {
     const how = el("p", "tut-how"), path = menuPath(s, kind), keys = keyFor(s, kind);
     const go = btn(path, () => { if (s.kind && kindNow(host) !== s.kind) c.view(s.kind === "pcb" ? c.ids.pcb : c.ids.sch); setTimeout(() => host.act?.(s.action), 0); }, "tut-link tut-path");
     go.dataset.tut = "run";
-    AtriumNavCommon.shortcutTitle(go, path, keys, " from the design canvas");
+    WaffleNavCommon.shortcutTitle(go, path, keys, " from the design canvas");
     how.append(el("span", null, t("card.how") + " "), go);
-    if (keys) how.append(el("span", null, " " + t("card.or") + " "), AtriumShortcut.render(keys));
+    if (keys) how.append(el("span", null, " " + t("card.or") + " "), WaffleShortcut.render(keys));
     body.append(how);
     if (c.track !== "standard") { const n = message(c.track, "ui-notice tut-note"); n.dataset.tone = "info"; body.append(n); }
     if (s.kind && s.kind !== kind) {
@@ -698,6 +698,6 @@ globalThis.AtriumTutorial = (() => {
     if (ui.c.status === "running" && ui.c.step()) announce(stepText(ui.c));
     return ui.card;
   }
-  globalThis.AtriumNavCommon?.ready?.(host => host.registerAction("tutorial", () => open(host)));
+  globalThis.WaffleNavCommon?.ready?.(host => host.registerAction("tutorial", () => open(host)));
   return Object.freeze({STEPS, TRACKS, STRINGS, KEY, t, create, open, progress, facts, menuPath, keyFor, controller: () => ui?.c || null});
 })();

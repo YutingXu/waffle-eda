@@ -25,23 +25,23 @@ function sourcePads(board, defs, visit) {
     if (item.kind === "pad") visit(item, 0xffff, [item.x, item.y]);
     if (item.kind !== "part") continue;
     const owner = Number(item.sourceRecord?.match(/^components6?\/data#(\d+)$/)?.[1]);
-    for (const pad of defs.get(item.def)?.footprint?.pads || []) visit(pad, owner, Atrium.world([pad.x, pad.y], item));
+    for (const pad of defs.get(item.def)?.footprint?.pads || []) visit(pad, owner, Waffle.world([pad.x, pad.y], item));
   }
 }
 
 function compare(project, original, streams, findings) {
-  const rules = AtriumRules.effective(original, project);
+  const rules = WaffleRules.effective(original, project);
   const sourceRules = rules.list.filter(r => r.type === "silkToMask" && r.enabled && typeof r.exposedCopper === "boolean");
   if (!sourceRules.length) return null;
   const ids = new Set(sourceRules.map(r => r.id));
   const authored = findings.filter(r => r.type === "silkToMask" && ids.has(r.id)).reduce((n,r) => n + r.count, 0);
   const sourceLimits = sourceRules.map(r => ({gapMm:r.gap, surface:r.exposedCopper ? "exposed pad copper" : "mask opening"}));
-  const measure = (pcb, defs, project) => AtriumRules.drc(pcb, defs, rules, {types:["silkToMask"], limit:Infinity, project});
+  const measure = (pcb, defs, project) => WaffleRules.drc(pcb, defs, rules, {types:["silkToMask"], limit:Infinity, project});
   const isText = violation => Array.isArray(violation.textAt);
   const originalResult = measure(original, new Map(project.library.map(d => [d.id, d])), project);
   const authoredRows = originalResult.violations.filter(v => ids.has(v.ruleId));
   assert.equal(authoredRows.length, authored, "authored silk findings must agree with batch counts");
-  const stock = AtriumRules.create().list.find(r => r.type === "silkToMask");
+  const stock = WaffleRules.create().list.find(r => r.type === "silkToMask");
   assert(stock && stock.gap === .1, "the historical stock silk rule changed");
   rules.list = rules.list.filter(r => r.type !== "silkToMask").concat(stock);
   const control = structuredClone(project), pcb = control.documents.find(d => d.id === original.id);

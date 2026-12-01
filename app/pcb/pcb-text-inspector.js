@@ -1,6 +1,6 @@
 "use strict";
 
-globalThis.AtriumPCBTextInspector = (() => {
+globalThis.WafflePCBTextInspector = (() => {
   // Inspector: Altium-style String properties.
   // inspector(container, item, apply, units, {layers:[[value, label]], info})
   // apply(fn) must run fn(item) inside an undoable edit.
@@ -10,10 +10,10 @@ globalThis.AtriumPCBTextInspector = (() => {
     ["Top mask", "Top Solder"], ["Bottom mask", "Bottom Solder"], ["Mechanical", "Mechanical 1"]];
   let familyList = null;
   function fill(root, item, apply, units, o) {
-    const {props, layoutItem, JUSTIFY} = globalThis.AtriumPCBText;
-    const doc = root.ownerDocument || document, U = globalThis.Atrium?.units;
+    const {props, layoutItem, JUSTIFY} = globalThis.WafflePCBText;
+    const doc = root.ownerDocument || document, U = globalThis.Waffle?.units;
     const unit = U ? U.normal(units) : "mm";
-    const el = (tag, text, cls) => AtriumNavCommon.elementIn(doc, tag, text, cls);
+    const el = (tag, text, cls) => WaffleNavCommon.elementIn(doc, tag, text, cls);
     const p = props(item, item.layer);
     const set = fn => apply(fn);
     const show = mm => U ? String(U.value(mm, unit)) : String(+mm.toFixed(4));
@@ -21,11 +21,11 @@ globalThis.AtriumPCBTextInspector = (() => {
     function row(label, control, unit, tag = "label") {
       const l = el(tag, null, "ui-prop-row");
       if (control.matches("input,select,textarea")) control.classList.add("ui-field");
-      l.append(el("span", label), unit ? AtriumNavCommon.measure(control, unit) : control); root.append(l); return control;
+      l.append(el("span", label), unit ? WaffleNavCommon.measure(control, unit) : control); root.append(l); return control;
     }
     function register(input,path,spec) {
-      const h=globalThis.AtriumNavHost;
-      globalThis.AtriumLazy?.numericField?.(input,{...spec,target:path && h?.currentId?.() ? {scope:"item",documentId:h.currentId(),itemId:item.id,path} : undefined});
+      const h=globalThis.WaffleNavHost;
+      globalThis.WaffleLazy?.numericField?.(input,{...spec,target:path && h?.currentId?.() ? {scope:"item",documentId:h.currentId(),itemId:item.id,path} : undefined});
     }
     function length(label, value, update, min = 0, path) {
       const i = el("input"); i.type = "text"; i.inputMode = "decimal"; i.autocomplete = "off"; i.spellcheck = false; i.dataset.unit = unit;
@@ -55,7 +55,7 @@ globalThis.AtriumPCBTextInspector = (() => {
       return row(label, s);
     }
     function check(label, value, update) {
-      return AtriumNavCommon.appendSwitchRow(root, label, !!value, on => set(it => update(it, on)));
+      return WaffleNavCommon.appendSwitchRow(root, label, !!value, on => set(it => update(it, on)));
     }
     // Text (multiline).
     const ta = el("textarea"); ta.rows = Math.min(5, Math.max(1, String(item.text).split("\n").length)); ta.value = item.text ?? "";
@@ -74,8 +74,8 @@ globalThis.AtriumPCBTextInspector = (() => {
     }
     row("Font type", kinds, "", "div");
     if (o.layers !== false) {
-      const layerName = v => globalThis.AtriumPCBAppearance?.name?.(v) || v;
-      const base = o.layers || DEFAULT_LAYERS.map(([v, t]) => [v, globalThis.AtriumPCBAppearance?.name?.(v) || t]);
+      const layerName = v => globalThis.WafflePCBAppearance?.name?.(v) || v;
+      const base = o.layers || DEFAULT_LAYERS.map(([v, t]) => [v, globalThis.WafflePCBAppearance?.name?.(v) || t]);
       const cur = item.layer || "Silk";
       const list = base.some(([v]) => v === cur) ? base : [...base, [cur, layerName(cur)]];
       select("Layer", list, cur, (it, v) => { it.layer = v; });
@@ -96,7 +96,7 @@ globalThis.AtriumPCBTextInspector = (() => {
       row("Font", f);
       if (typeof globalThis.queryLocalFonts === "function" && !familyList) {
         const more = el("button", "Load system font list", "pcbtext-font-load"); more.type = "button";
-        globalThis.AtriumUI?.button(more, "secondary");
+        globalThis.WaffleUI?.button(more, "secondary");
         more.onclick = async () => {
           try { const fonts = await globalThis.queryLocalFonts(); familyList = [...new Set(fonts.map(x => x.family))].sort();
             const dl = doc.getElementById(listId); dl.replaceChildren(...familyList.map(n => new Option(n, n))); more.remove(); }

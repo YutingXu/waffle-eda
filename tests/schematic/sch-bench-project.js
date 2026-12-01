@@ -14,7 +14,7 @@
 // signal harness object yet, so buses stand in for harnesses.
 // Works in a page (after model.js, parts.js, sch-objects.js) and under Node/JSC (require those first).
 globalThis.makeAtriumSchBenchProject = function makeAtriumSchBenchProject(opts = {}) {
-  const A = globalThis.Atrium, S = globalThis.AtriumSchObjects, P = globalThis.AtriumParts;
+  const A = globalThis.Waffle, S = globalThis.WaffleSchObjects, P = globalThis.WaffleParts;
   const SHEETS = Math.max(3, opts.sheets || 30), CELLS = opts.cells || 30, CHANNELS = opts.channels ?? 8;
   const lib = P.catalogue.filter(d => ["std-r", "std-c", "std-opamp", "std-j3", "std-j2"].includes(d.id));
   const project = A.project(opts.name || "Bench " + SHEETS + " sheets", lib);
@@ -115,7 +115,7 @@ globalThis.makeAtriumSchBenchProject = function makeAtriumSchBenchProject(opts =
   // project rule book's Net Identifier Scope rule (project-rules.js; project.erc is gone).
   const scopeRule = {id:"erc-scope", type:"ercNetScope", name:"NetIdentifierScope", enabled:true, priority:1,
     scope:{languageVersion:1,source:"object"}, where:"schematic", netScope:"automatic"};
-  const PR = globalThis.AtriumProjectRules;
+  const PR = globalThis.WaffleProjectRules;
   if (PR?.edit) PR.edit(project, b => PR.setErc(b, [...b.list.filter(r => PR.isErc(r.type) && r.type !== "ercNetScope"), scopeRule]));
   else project.rules = {format:"atrium-rules", version:3, units:"mm", list:[...(project.rules?.list || []).filter(r => r.type !== "ercNetScope"), scopeRule]};
   for (const [index, rule] of project.rules.list.entries()) rule.id = "sch-bench-rule-" + (index + 1);

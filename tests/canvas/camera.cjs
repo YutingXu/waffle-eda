@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const store = new Map(), storage = {getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k)};
 Object.defineProperty(globalThis, "localStorage", {value: storage, configurable: true, writable: true});
 for (const m of ["model", "theme", "keymap", "editor-keys", "nav-common", "pcb-appearance", "spatial", "connectivity", "canvas", "motion", "camera", "canvas-input", "selection-memory", "minimap"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const C = AtriumCamera, KM = AtriumKeymap;
+const C = WaffleCamera, KM = WaffleKeymap;
 
 function nativeWheelProbe() {
   const src = fs.readFileSync(__dirname + "/../../native/macos/main.swift", "utf8");
@@ -100,28 +100,28 @@ const nativeEvent = (timeStamp, deltaY, options={}) => ({isTrusted:true, timeSta
 
 // ---- wheel glide -------------------------------------------------------------------------------
 {
-  const restore = new Map(["performance", "requestAnimationFrame", "cancelAnimationFrame", "AtriumMotion", "AtriumPower", "__waffleIsWheelNotch", "__waffleWheelNotches", "__waffleFrameTrace"]
+  const restore = new Map(["performance", "requestAnimationFrame", "cancelAnimationFrame", "WaffleMotion", "WafflePower", "__waffleIsWheelNotch", "__waffleWheelNotches", "__waffleFrameTrace"]
     .map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   let now = 100, serial = 0, moves = true, efficient = false, draws = 0;
   const queue = new Map(), drawInFrame = [], traced = [];
-  const motionMoves = AtriumMotion.moves;
+  const motionMoves = WaffleMotion.moves;
   Object.assign(globalThis, {
-    performance: {now: () => now}, AtriumMotion: {...globalThis.AtriumMotion,moves: () => moves && motionMoves()},
-    AtriumPower: {visible: () => true, efficient: () => efficient},
+    performance: {now: () => now}, WaffleMotion: {...globalThis.WaffleMotion,moves: () => moves && motionMoves()},
+    WafflePower: {visible: () => true, efficient: () => efficient},
     requestAnimationFrame: step => { queue.set(++serial, step); return serial; },
     cancelAnimationFrame: id => queue.delete(id)
   });
   const tick = ms => { now += ms; const batch = [...queue.values()]; queue.clear(); for (const step of batch) step(now); };
   const canvas = {isConnected: true, clientWidth: 400, clientHeight: 300, getContext: () => ({}),
     getBoundingClientRect: () => ({left: 0, top: 0, width: 400, height: 300})};
-  const view = AtriumCanvas.create(canvas);
+  const view = WaffleCanvas.create(canvas);
   view.resized();
   const anchor = [83, 114], latest = [276, 62], close = (a, b) => Math.abs(a - b) < 1e-9;
   const notch = {deltaX: 0, deltaY: -100, deltaMode: 0, wheelDeltaY: 120}, factor = C.wheelAction(notch).zoom;
   const trackpad = {deltaX: 0, deltaY: -80, deltaMode: 0, wheelDeltaY: 240};
   const redraw = inFrame => { draws++; drawInFrame.push(inFrame); };
   const turn = (e, at = anchor) => C.wheel(e, view, at, canvas, redraw);
-  const pane = {canvas, view}, input = AtriumCanvasInput.create({frame: (_, inFrame) => redraw(inFrame)});
+  const pane = {canvas, view}, input = WaffleCanvasInput.create({frame: (_, inFrame) => redraw(inFrame)});
   try {
     const initial = view.scale(), world = view.screenToWorld(anchor);
     turn(notch);
@@ -130,7 +130,7 @@ const nativeEvent = (timeStamp, deltaY, options={}) => ({isTrusted:true, timeSta
     tick(0);
     tick(60);
     assert.equal(drawInFrame.at(-1), true, "the zoom draw joins the current animation frame");
-    assert.ok(close(view.scale(), initial * Math.pow(factor, AtriumMotion.ease("decelerate")(.5))));
+    assert.ok(close(view.scale(), initial * Math.pow(factor, WaffleMotion.ease("decelerate")(.5))));
     assert.ok(world.every((n, i) => close(n, view.screenToWorld(anchor)[i])));
     const visible = view.scale(), latestWorld = view.screenToWorld(latest);
     turn(notch, latest);
@@ -203,7 +203,7 @@ const nativeEvent = (timeStamp, deltaY, options={}) => ({isTrusted:true, timeSta
     }
     view.restoreCamera(beforePan);
     turn(notch);
-    const otherPanCanvas = {...canvas}, otherPanView = AtriumCanvas.create(otherPanCanvas);
+    const otherPanCanvas = {...canvas}, otherPanView = WaffleCanvas.create(otherPanCanvas);
     C.wheel(trackpad, otherPanView, latest, otherPanCanvas, redraw);
     assert.deepEqual(view.camera(), beforePan, "another pane's direct wheel does not land this pane's glide");
     assert.equal(queue.size, 1);
@@ -240,7 +240,7 @@ const nativeEvent = (timeStamp, deltaY, options={}) => ({isTrusted:true, timeSta
     tick(16); tick(120);
     assert.deepEqual(traced, [[canvas, earlier, earlierDelivered, "dom-event"]],
       "an out-of-order Control notch retains its own handler time with the earliest source stamp");
-    const otherCanvas = {...canvas}, otherView = AtriumCanvas.create(otherCanvas);
+    const otherCanvas = {...canvas}, otherView = WaffleCanvas.create(otherCanvas);
     const otherDelivery = now;
     C.wheel({...ctrl,timeStamp:otherDelivery}, otherView, anchor, otherCanvas, redraw);
     tick(120);
@@ -322,11 +322,11 @@ const nativeEvent = (timeStamp, deltaY, options={}) => ({isTrusted:true, timeSta
     C.setPref("mouse.zoomSpeed", 1);
     let detachedFrames = 0;
     const surface = {canvas,view,input:{frame:()=>detachedFrames++}};
-    const release = AtriumCanvasInput.registerView(surface);
+    const release = WaffleCanvasInput.registerView(surface);
     try {
       const event = {type:"wheel",deltaMode:1,deltaY:-1,clientX:anchor[0],clientY:anchor[1]};
       const from = view.scale();
-      assert.equal(input.handle(event,AtriumCanvasInput.surface(canvas)),true);
+      assert.equal(input.handle(event,WaffleCanvasInput.surface(canvas)),true);
       assert.ok(close(view.scale(),from*Math.exp(.128)) && detachedFrames===1,"registered surfaces keep the shared wheel dispatch");
       const preview = view.scale();
       C.wheel(event,view,anchor,canvas,redraw,()=>({zoom:1.1,at:"pointer"}));
@@ -364,7 +364,7 @@ const nativeEvent = (timeStamp, deltaY, options={}) => ({isTrusted:true, timeSta
     assert.equal(C.flightMs(from,distant,canvas),320,"large moves use the camera-only slow duration");
     C.flyTo(distant,{view,canvas,redraw:()=>draws++});
     tick(0);tick(160);
-    assert.ok(close(view.camera().cx,distant.cx*AtriumMotion.ease("standard")(.5)));
+    assert.ok(close(view.camera().cx,distant.cx*WaffleMotion.ease("standard")(.5)));
     tick(139);
     assert.ok(view.camera().cx<distant.cx,"the shared engine keeps the large camera duration");
     tick(21);
@@ -375,7 +375,7 @@ const nativeEvent = (timeStamp, deltaY, options={}) => ({isTrusted:true, timeSta
 
     let finishes = 0, paneId = "pcb";
     const commands = [], ends = [];
-    const touch = AtriumCanvasInput.create({frame: (_pane,inFrame,end) => {redraw(inFrame);ends.push(end===true);}, finish: () => finishes++,
+    const touch = WaffleCanvasInput.create({frame: (_pane,inFrame,end) => {redraw(inFrame);ends.push(end===true);}, finish: () => finishes++,
       docId: () => paneId, host: () => ({hit: () => null, tool: () => "pan", act: name => commands.push(name)}),
       active: () => false, activate() {}}, {now: () => now, later() {}, clear() {}});
     const web = (type, scale=1, x=130, y=160, rotation=0) =>
@@ -465,7 +465,7 @@ const nativeEvent = (timeStamp, deltaY, options={}) => ({isTrusted:true, timeSta
       assert.equal(queue.size,0,"the completed or overtaken coast stops");
       assert.equal(ends.slice(offset).filter(Boolean).length,natural?1:0,kind+": only natural inertia can mark a terminal paint");
       if(natural){
-        assert.equal(now-started>=AtriumMotion.duration("slow"),kind==="duration","both coast completion conditions are exercised");
+        assert.equal(now-started>=WaffleMotion.duration("slow"),kind==="duration","both coast completion conditions are exercised");
         assert.equal(ends.at(-1),true,"the last real pan sample carries the completion marker");
         assert.ok(view.camera().cx<atInterrupt.cx,"natural coast keeps covering its existing travel");
       } else if(kind==="other document")assert.deepEqual(view.camera(),atInterrupt);
@@ -508,10 +508,10 @@ const nativeEvent = (timeStamp, deltaY, options={}) => ({isTrusted:true, timeSta
 {
   const canvas = {isConnected: true, clientWidth: 400, clientHeight: 300, getContext: () => ({}), focus() {},
     getBoundingClientRect: () => ({left: 0, top: 0, width: 400, height: 300})};
-  const view = AtriumCanvas.create(canvas);
+  const view = WaffleCanvas.create(canvas);
   view.resized();
   let info = "";
-  globalThis.AtriumNavHost = {currentId: () => "rotated", docById: () => ({}), view: () => view, canvas: () => canvas,
+  globalThis.WaffleNavHost = {currentId: () => "rotated", docById: () => ({}), view: () => view, canvas: () => canvas,
     selection: () => [], info: t => { info = t; }, redraw() {}};
   const turn = () => view.camera().rotation || 0, close = (a, b) => Math.abs(a - b) < 1e-9;
   view.restoreCamera({cx: 0, cy: 0, scale: 10, referenceScale: 10});
@@ -529,7 +529,7 @@ const nativeEvent = (timeStamp, deltaY, options={}) => ({isTrusted:true, timeSta
   view.rotate(-Math.PI / 2);
   C.recallView(2);
   assert.ok(close(turn(), Math.PI / 2), "a saved view keeps its rotation");
-  delete globalThis.AtriumNavHost;
+  delete globalThis.WaffleNavHost;
 }
 
 // ---- keys ---------------------------------------------------------------------------------------
@@ -545,7 +545,7 @@ const nativeEvent = (timeStamp, deltaY, options={}) => ({isTrusted:true, timeSta
   ];
   for (const [k, s, id] of want) assert.equal(KM.resolve(k, s), id, k + " on " + s.kind + " (" + s.tool + ")");
   // Mod+Shift+1 types "!" on a US layout: it still reaches selection memory 1.
-  const ran = [], keys = AtriumEditorKeys.create(a => ran.push(a), () => {});
+  const ran = [], keys = WaffleEditorKeys.create(a => ran.push(a), () => {});
   const ev = (key, code, o) => ({key, code, repeat: false, isComposing: false, defaultPrevented: false, target: {tagName: "CANVAS"}, preventDefault() { this.defaultPrevented = true; }, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, ...o});
   keys.handle(ev("!", "Digit1", {ctrlKey: true, shiftKey: true}), {...P, canvas: true, documentId: "d"});
   keys.handle(ev("¡", "Digit2", {altKey: true}), {...P, canvas: true, documentId: "d"});
@@ -559,7 +559,7 @@ const nativeEvent = (timeStamp, deltaY, options={}) => ({isTrusted:true, timeSta
     ["E G L", {...P, ...sel}, "align-left"], ["E S I", P, "select-inside"], ["Ctrl+W", P, "route"], ["P T", P, "route"], ["Left", P, "camera-pan-left"], ["T D", P, "drc"]])
     assert.equal(KM.resolve(k, s), id, "RTS preset: " + k);
   assert.equal(KM.resolve("D R", P), null, "D is a single key in the RTS preset");
-  globalThis.AtriumPref.set("camera.edgeScroll", "auto"); C.setPref("camera.edgeScroll", "auto");
+  globalThis.WafflePref.set("camera.edgeScroll", "auto"); C.setPref("camera.edgeScroll", "auto");
   assert.equal(C.edgeWanted(), true, "edge scrolling follows the RTS preset");
   KM.setPreset("altium"); assert.equal(C.edgeWanted(), false);
   C.setPref("camera.edgeScroll", "on"); assert.equal(C.edgeWanted(), true); C.setPref("camera.edgeScroll", "auto");
@@ -569,9 +569,9 @@ const nativeEvent = (timeStamp, deltaY, options={}) => ({isTrusted:true, timeSta
 {
   const doc = {id: "b", kind: "pcb", items: [{id: "v1", kind: "via", x: 0, y: 0, diameter: .6}, {id: "v2", kind: "via", x: 10, y: 0, diameter: .6}, {id: "v3", kind: "via", x: 50, y: 50, diameter: .6}]};
   let selection = [], info = "", cam = {cx: 0, cy: 0, scale: 5, referenceScale: 5};
-  globalThis.AtriumNavHost = {currentId: () => "b", doc: () => doc, defs: () => new Map(), selection: () => selection.slice(), select: ids => { selection = ids.slice(); }, info: t => { info = t; },
+  globalThis.WaffleNavHost = {currentId: () => "b", doc: () => doc, defs: () => new Map(), selection: () => selection.slice(), select: ids => { selection = ids.slice(); }, info: t => { info = t; },
     canvas: () => ({clientWidth: 800, clientHeight: 600, focus() {}}), view: () => ({camera: () => cam, restoreCamera: c => { cam = c; }}), redraw() {}};
-  const M = AtriumSelectionMemory; M._reset();
+  const M = WaffleSelectionMemory; M._reset();
   selection = ["v1", "v2"]; M.store(1, false); assert.deepEqual(M.slot("b", 1), ["v1", "v2"]); assert.match(info, /Stored in selection memory 1: 2 objects/);
   selection = ["v3"]; M.store(1, true); assert.deepEqual(M.slot("b", 1), ["v1", "v2", "v3"], "Shift adds");
   selection = []; M.recall(1); assert.deepEqual(selection, ["v1", "v2", "v3"]); assert.match(info, /Again to fly/);
@@ -580,12 +580,12 @@ const nativeEvent = (timeStamp, deltaY, options={}) => ({isTrusted:true, timeSta
   M.recall(2); assert.match(info, /is empty/);
   selection = []; M.store(1, false); assert.deepEqual(M.slot("b", 1), [], "storing nothing clears");
   selection = ["v1"]; M.store(4, false); assert.deepEqual(JSON.parse(store.get("atrium.selmem.v1")), {b: {4: ["v1"]}}, "persisted");
-  delete globalThis.AtriumNavHost;
+  delete globalThis.WaffleNavHost;
 }
 
 // ---- minimap mapping ----------------------------------------------------------------------------
 {
-  const d = {kind: "pcb", outline: [[0, 0], [100, 0], [100, 50], [0, 50]], items: []}, m = AtriumMinimap.mapping(d);
+  const d = {kind: "pcb", outline: [[0, 0], [100, 0], [100, 50], [0, 50]], items: []}, m = WaffleMinimap.mapping(d);
   const a = m.to([0, 0]), b = m.to([100, 50]);
   assert.ok(a[0] >= 0 && b[0] <= 220 && a[1] >= 0 && b[1] <= 150, "the board fits the minimap");
   assert.deepEqual(m.from(m.to([30, 20])).map(x => +x.toFixed(9)), [30, 20]);
@@ -593,7 +593,7 @@ const nativeEvent = (timeStamp, deltaY, options={}) => ({isTrusted:true, timeSta
 
 // ---- per-layer opacity --------------------------------------------------------------------------
 {
-  const PCB = AtriumPCBAppearance;
+  const PCB = WafflePCBAppearance;
   assert.equal(PCB.layerAlpha("Top"), 1);
   assert.ok(PCB.setLayerOpacity("Top", .4)); assert.equal(PCB.layerAlpha("Top"), .4); assert.equal(PCB.layerOpacity.Top, .4);
   assert.ok(PCB.setOpacity("layer:Bottom", .25), "settings import path"); assert.equal(PCB.layerAlpha("Bottom"), .25);
@@ -605,7 +605,7 @@ const nativeEvent = (timeStamp, deltaY, options={}) => ({isTrusted:true, timeSta
   const target = {globalAlpha: 1, save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, arc() {}, rect() {}, ellipse() {}, fill() {}, fillRect() {}, fillText() {}, closePath() {}, clip() {},
     stroke() { alphas.push([this.strokeStyle, +this.globalAlpha.toFixed(3)]); }, measureText: () => ({width: 1}), setTransform() {}, translate() {}, rotate() {}, scale() {}, setLineDash() {}};
   const ctx = new Proxy(target, {get: (o, k) => o[k] ?? (() => {}), set: (o, k, v) => { o[k] = v; return true; }});
-  const view = AtriumCanvas.create({getContext: () => ctx, getBoundingClientRect: () => ({width: 400, height: 300}), width: 400, height: 300});
+  const view = WaffleCanvas.create({getContext: () => ctx, getBoundingClientRect: () => ({width: 400, height: 300}), width: 400, height: 300});
   const board = {id: "p", kind: "pcb", grid: .25, outline: [[0, 0], [20, 0], [20, 20], [0, 20]], items: [
     {id: "t1", kind: "track", layer: "Top", width: .3, points: [[2, 2], [10, 2]]}, {id: "t2", kind: "track", layer: "Bottom", width: .3, points: [[2, 6], [10, 6]]}]};
   view.fit(board, new Map(), "board"); view.render(board, new Map(), {layer: "Top"});

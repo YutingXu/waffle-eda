@@ -16,12 +16,12 @@ module.exports = async function messagesFilter(browser) {
   try {
     await page.goto(editor);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-    await page.waitForFunction(() => globalThis.AtriumNavHost?.doc()?.items.length);
-    await page.evaluate(() => AtriumLazy.need("AtriumMessages"));
+    await page.waitForFunction(() => globalThis.WaffleNavHost?.doc()?.items.length);
+    await page.evaluate(() => WaffleLazy.need("WaffleMessages"));
     const show = n => page.evaluate(n => {
       const rows = Array.from({length: n}, (_, i) => ({class: ["Error", "Warning", "Info"][i % 3], source: "Synthetic", document: "Sheet " + (i % 40),
         text: "Synthetic note " + i + (i % 7 ? " clearance between track and pad" : " unconnected pin")}));
-      AtriumMessages.show(AtriumNavHost.messageContext(), {title: "Synthetic", group: "Synthetic", messages: rows});
+      WaffleMessages.show(WaffleNavHost.messageContext(), {title: "Synthetic", group: "Synthetic", messages: rows});
       const search = document.querySelector(".msg-panel input[type=search]");
       search.value = ""; search.dispatchEvent(new Event("input", {bubbles: true}));
       return document.querySelectorAll(".msg-panel tbody tr[data-no]").length;

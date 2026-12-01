@@ -1,7 +1,7 @@
 "use strict";
-// Recovery drafts of a board whose poured copper the pour engine holds as runs (AtriumPCBPours):
+// Recovery drafts of a board whose poured copper the pour engine holds as runs (WafflePCBPours):
 // autosave writes an island's runs once and refers to them afterwards (save-cache.js records), and every
-// draft reads back as exactly the text of the project (AtriumECO.serialize). Also: a draft written as
+// draft reads back as exactly the text of the project (WaffleECO.serialize). Also: a draft written as
 // text chunks (every build before runs, and this one for regions held as text) still reads back.
 //   node tests/project/autosave-copper.cjs                 the checks
 //   node tests/project/autosave-copper.cjs --dump f.json   write a draft store (text chunks) to a file
@@ -13,7 +13,7 @@ const P = require("../support/app-source-paths.cjs");
 for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "board-shape", "stackup", "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals",
   "rules", "viastack", "polygon-pour", "eco", "save-cache", "autosave"]) require(P.appFile(m + ".js"));
 require("../pcb/dense-board.js");
-const A = Atrium, ECO = AtriumECO, SC = AtriumSaveCache, PP = AtriumPolygonPour, C = AtriumPCBPours;
+const A = Waffle, ECO = WaffleECO, SC = WaffleSaveCache, PP = WafflePolygonPour, C = WafflePCBPours;
 const arg = n => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : null; };
 
 // Structured clone as IndexedDB does it: typed arrays survive (the JavaScriptCore test shim's
@@ -52,7 +52,7 @@ function sameText(a, b, label) {
 }
 function lsFake() { const m = new Map(); return {getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k)}; }
 function board() {
-  const {d, defs} = makeAtriumBenchmarkBoard(40);
+  const {d, defs} = makeWaffleBenchmarkBoard(40);
   let k = 0;
   for (const i of d.items) { if (i.kind === "part") i.pinNets = {"1": "N" + (k % 64), "2": "N" + ((k + 1) % 64)}; else if (i.kind !== "track") i.net = "N" + (k % 64); k++; }
   const w = d.outline[1][0], h = d.outline[2][1], rect = (a, b, c, e) => [[a, b], [c, b], [c, e], [a, e]];
@@ -65,7 +65,7 @@ async function drafts(idb, p) {
   let clock = 1e12, rev = 1;
   const S = SC.create(), records = S.records;
   if (process.env.DEBUG_RECORDS) S.records = (...a) => { const r = records(...a); console.log("records", r.fresh.map(x => (x.text ? "text " + x.text.length + " " + x.text.slice(0, 1500).replace(/\s+/g, " ") : x.run ? "run " + x.run.bytes.byteLength : "copper " + x.runs.length)).join("\n  ")); return r; };
-  const Au = AtriumAutosave.create({indexedDB: idb, localStorage: lsFake(), now: () => clock, schedule: cb => cb(), serializer: S, locks: null});
+  const Au = WaffleAutosave.create({indexedDB: idb, localStorage: lsFake(), now: () => clock, schedule: cb => cb(), serializer: S, locks: null});
   const host = {p, project: () => host.p, isDirty: () => true, revision: () => rev, info() {}, registerAction() {}, async replaceProject(q) { host.p = q; return true; }};
   Au.attach(host); await Au.boot();
   return {Au, host, save: async () => { rev++; clock += 2 * 60000; const b = idb.bytes, m = await Au.save("auto", true); return {m, bytes: idb.bytes - b}; }};

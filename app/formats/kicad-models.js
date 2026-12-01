@@ -1,7 +1,7 @@
 "use strict";
 // Local mappings for KiCad's portable STEP references. Directory grants and cached model text
 // stay on this device; neither the chosen path nor its grant is written into a project.
-globalThis.AtriumKiCadModels = (() => {
+globalThis.WaffleKiCadModels = (() => {
   const KEY = "atrium.kicad-model-folders.v1", VARIABLE = /^KICAD[0-9]*_3DMODEL_DIR$/, DEFAULT = "*", MAX_BYTES = 32 << 20;
   const local = () => {
     try {
@@ -17,10 +17,10 @@ globalThis.AtriumKiCadModels = (() => {
     if (!m || !/\.(step|stp)$/i.test(m[2]) || /[\x00-\x1f:$]/.test(m[2]) || m[2].split("/").some(p => !p || p.startsWith("."))) return null;
     return {variable: m[1].toUpperCase(), path: m[2]};
   }
-  const supported = () => !!(globalThis.AtriumHost?.chooseLibraryFolder || globalThis.showDirectoryPicker);
+  const supported = () => !!(globalThis.WaffleHost?.chooseLibraryFolder || globalThis.showDirectoryPicker);
   async function db() {
-    if (!globalThis.AtriumLibrarySources) await globalThis.AtriumLazy?.need("AtriumLibrarySourcesUI");
-    return globalThis.AtriumLibrarySources?.db;
+    if (!globalThis.WaffleLibrarySources) await globalThis.WaffleLazy?.need("WaffleLibrarySourcesUI");
+    return globalThis.WaffleLibrarySources?.db;
   }
   function changed() {
     globalThis.localStorage?.setItem(KEY, JSON.stringify(mappings));
@@ -30,7 +30,7 @@ globalThis.AtriumKiCadModels = (() => {
   }
   async function choose(variable = DEFAULT) {
     if (variable !== DEFAULT && !VARIABLE.test(variable)) throw Error("Enter a KiCad 3D model variable such as KICAD10_3DMODEL_DIR.");
-    const native = globalThis.AtriumHost;
+    const native = globalThis.WaffleHost;
     let picked;
     if (native?.chooseLibraryFolder) {
       const folder = await native.chooseLibraryFolder("models");
@@ -48,7 +48,7 @@ globalThis.AtriumKiCadModels = (() => {
   }
   async function forgetUnused(removed) {
     if (removed?.grant && !Object.values(mappings).some(f => f.grant === removed.grant)) {
-      await globalThis.AtriumHost?.forgetLibraryFolder?.(removed.grant);
+      await globalThis.WaffleHost?.forgetLibraryFolder?.(removed.grant);
     }
   }
   async function remove(variable) {
@@ -64,7 +64,7 @@ globalThis.AtriumKiCadModels = (() => {
     if (!root) return null;
     let bytes;
     if (root.kind === "native") {
-      const [result] = await globalThis.AtriumHost.libraryFolderRead(root.grant, [ref.path]);
+      const [result] = await globalThis.WaffleHost.libraryFolderRead(root.grant, [ref.path]);
       if (!result?.data) return null;
       bytes = Uint8Array.from(atob(result.data), c => c.charCodeAt(0));
     } else {

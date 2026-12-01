@@ -1,9 +1,9 @@
 "use strict";
 
-globalThis.AtriumBlocks = (() => {
-  const A=Atrium;
-  if(!globalThis.AtriumPlacement && typeof require==="function")require("../pcb/placement.js");
-  const P=AtriumPlacement;
+globalThis.WaffleBlocks = (() => {
+  const A=Waffle;
+  if(!globalThis.WafflePlacement && typeof require==="function")require("../pcb/placement.js");
+  const P=WafflePlacement;
   const types=new Set(["part","track","via","pad","graphic","label"]);
   const rectangle=(a,b)=>[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])];
   const finitePoint=p=>Array.isArray(p)&&p.length===2&&p.every(n=>Number.isFinite(n)&&Math.abs(n)<1e8);
@@ -122,7 +122,7 @@ globalThis.AtriumBlocks = (() => {
   }
 
   function sizeLabel(size) {return size.map(n=>Number(n.toFixed(2))).join(" × ")+" mm";}
-  function element(tag,text,className) { return AtriumNavCommon.el(tag, text, className); }
+  function element(tag,text,className) { return WaffleNavCommon.el(tag, text, className); }
   function button(parent,label,fn) {
     const b=element("button",label);b.type="button";b.onclick=fn;parent.append(b);return b;
   }
@@ -138,7 +138,7 @@ globalThis.AtriumBlocks = (() => {
   function show(dlg, initialFocus) {
     const [title, ...body] = dlg.children;
     const actions = body.pop();
-    globalThis.AtriumShell?.adoptDialog?.(dlg, {title, body, actions, initialFocus});
+    globalThis.WaffleShell?.adoptDialog?.(dlg, {title, body, actions, initialFocus});
     dlg.showModal();
   }
   function primary(b) {b.classList.add("is-primary");return b;}

@@ -1,11 +1,11 @@
 "use strict";
-// AtriumExtensionDev: tools for extension authors (lazy; registered in app/lazy.js).
+// WaffleExtensionDev: tools for extension authors (lazy; registered in app/lazy.js).
 //
 //   Preferences › Extension Development   developer mode (off by default) and New Extension…
 //   New Extension…                         asks for an id and saves a scaffold .zip (manifest, main.js,
 //                                          test.cjs, README.md) through the system save dialog
 //   Load unpacked…                         developer mode only: pick a folder with the system folder
-//                                          picker; its files go to AtriumExtensions.installDev()
+//                                          picker; its files go to WaffleExtensions.installDev()
 //   Reload from folder                     re-reads the files the picker granted (or asks for the
 //                                          folder again) and loads them as a new, re-pinned load
 //   Console                                the extension's log, live, with its digest
@@ -16,18 +16,18 @@
 // pins each load to sha256(canonical [manifest, files]) with grants keyed id@sha256, re-checks the
 // digest at activation and refuses to run anything while developer mode is off. Files are read
 // only from what the user picks in the folder picker; the scaffold is only offered as a download.
-globalThis.AtriumExtensionDev = (() => {
+globalThis.WaffleExtensionDev = (() => {
   const PREF = "extensions.developerMode";
   const doc = globalThis.document?.createElement ? globalThis.document : null;
   const ID = /^[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)+$/i; // as validateManifest
   const sources = new Map(); // extension id -> the File list the folder picker granted
-  const lazy = name => globalThis[name] ? Promise.resolve(globalThis[name]) : globalThis.AtriumLazy ? AtriumLazy.need(name) : Promise.reject(Error(name + " is not available."));
-  const host = () => lazy("AtriumExtensions");
+  const lazy = name => globalThis[name] ? Promise.resolve(globalThis[name]) : globalThis.WaffleLazy ? WaffleLazy.need(name) : Promise.reject(Error(name + " is not available."));
+  const host = () => lazy("WaffleExtensions");
   // i18n (docs/translating.md): static text is extracted into "prefs" (the page is in Preferences);
   // the dialogs below share it. The stub keeps English where i18n.js is absent (tests).
-  const AtriumI18n = globalThis.AtriumI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s), scope() {}};
-  AtriumI18n.scope(".ext-dev-dialog, .ext-dev-console", ["prefs"]);
-  const t = AtriumI18n.define({
+  const WaffleI18n = globalThis.WaffleI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s), scope() {}};
+  WaffleI18n.scope(".ext-dev-dialog, .ext-dev-console", ["prefs"]);
+  const t = WaffleI18n.define({
     "extdev.console_title": "Console · {name} {version}",
     "extdev.no_output": "No output yet. console.log in the extension appears here." // i18n-ignore
   });
@@ -43,7 +43,7 @@ globalThis.AtriumExtensionDev = (() => {
   }
   // The scaffold's files. `atrium` is the path from the new folder to a Waffle checkout (for test.cjs).
   function scaffoldFiles(id, atrium = "../Waffle") {
-    const T = globalThis.AtriumExtensionTemplate;
+    const T = globalThis.WaffleExtensionTemplate;
     if (!T?.files) throw Error("The extension template is missing from this build.");
     const values = {...names(id), __WAFFLE__: atrium}, out = {};
     for (const [name, text] of Object.entries(T.files)) out[name] = Object.entries(values).reduce((s, [k, v]) => s.split(k).join(v), text);
@@ -55,10 +55,10 @@ globalThis.AtriumExtensionDev = (() => {
       "Waffle makes a folder with waffle-extension.json, main.js, a sandbox test and a README, and saves it as a .zip.");
     if (id == null) return null;
     const {folder, files} = scaffoldFiles(String(id).trim());
-    const Z = await lazy("AtriumZip");
+    const Z = await lazy("WaffleZip");
     const bytes = Z.create(Object.entries(files).map(([name, data]) => ({name: folder + "/" + name, data})));
     if (o.save !== false) {
-      const save = globalThis.AtriumIO?.exportFile;
+      const save = globalThis.WaffleIO?.exportFile;
       if (!save) throw Error("Saving files is unavailable here.");
       await save(folder + ".zip", bytes);
     }
@@ -108,7 +108,7 @@ globalThis.AtriumExtensionDev = (() => {
   }
 
   // ------------------------------------------------------------------ dialogs
-  function el(tag, text, cls) { return AtriumNavCommon.elementIn(doc, tag, text, cls); }
+  function el(tag, text, cls) { return WaffleNavCommon.elementIn(doc, tag, text, cls); }
   function devBadge() { const b = el("span", "Developer", "ui-badge ext-dev-badge"); b.dataset.tone = "warning"; return b; }
   function button(text, fn, cls) { const b = el("button", text, cls); b.type = "button"; b.onclick = fn; return b; }
   function ask(title, label, value, note) {
@@ -127,7 +127,7 @@ globalThis.AtriumExtensionDev = (() => {
       const body = [l, help, err].filter(Boolean);
       form.append(heading, ...body, actions);
       d.append(form);
-      AtriumShell.adoptDialog(d, {title:heading, body, actions, initialFocus:input});
+      WaffleShell.adoptDialog(d, {title:heading, body, actions, initialFocus:input});
       doc.body.append(d);
       d.addEventListener("close", () => { d.remove(); resolve(result); });
       d.showModal(); input.select();
@@ -157,7 +157,7 @@ globalThis.AtriumExtensionDev = (() => {
       button("Clear", () => { since = Date.now(); paint(); }), button("Close", () => d.close()));
     head.append(title, meta);
     d.append(head, out, foot);
-    AtriumShell.adoptDialog(d, {title, body:out, actions:foot, initialFocus:out, order:"provided"});
+    WaffleShell.adoptDialog(d, {title, body:out, actions:foot, initialFocus:out, order:"provided"});
     doc.body.append(d);
     const timer = setInterval(paint, 500);
     d.addEventListener("close", () => { clearInterval(timer); consoles.delete(id); d.remove(); });
@@ -167,12 +167,12 @@ globalThis.AtriumExtensionDev = (() => {
 
   // ------------------------------------------------------------------ preferences
   async function setMode(on) {
-    const P = await lazy("AtriumPrefs");
+    const P = await lazy("WafflePrefs");
     P.set(PREF, !!on);
   }
   // Turning developer mode off unloads every unpacked extension at once.
   function unloadAll() {
-    const X = globalThis.AtriumExtensions;
+    const X = globalThis.WaffleExtensions;
     if (!X?.unloadDev) return Promise.resolve();
     return Promise.all(X.list().filter(e => e.developer).map(e => X.unloadDev(e.id).catch(() => {})));
   }
@@ -195,8 +195,8 @@ globalThis.AtriumExtensionDev = (() => {
     }});
     P.on?.("extensions.", ({key, value}) => { if (key === PREF && value !== true) unloadAll(); });
   }
-  if (globalThis.AtriumPrefs?.registerPage) prefsPage(AtriumPrefs);
-  else if (doc) globalThis.AtriumLazy?.need?.("AtriumPrefs").then(prefsPage, () => {});
+  if (globalThis.WafflePrefs?.registerPage) prefsPage(WafflePrefs);
+  else if (doc) globalThis.WaffleLazy?.need?.("WafflePrefs").then(prefsPage, () => {});
 
   return Object.freeze({PREF, names, scaffoldFiles, scaffold, load, reload, console: openConsole, setMode, unloadAll});
 })();

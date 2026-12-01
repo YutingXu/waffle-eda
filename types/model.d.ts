@@ -1,7 +1,7 @@
 // Waffle's data model: the .waffle project file and the objects the editor keeps in memory.
 //
 // Derived from the validators, which stay the authority:
-//   Project, Document, Item, Definition   app/model.js validationSteps (Atrium.validate)
+//   Project, Document, Item, Definition   app/model.js validationSteps (Waffle.validate)
 //   schematic object kinds                 app/sch-objects.js validateItem
 //   Rules                                  app/rules.js validate (format "atrium-rules", v1 and v2)
 //   Stackup                                app/stackup.js normalize
@@ -467,9 +467,9 @@ interface Definition {
   mirrorOf?: string;
   [k: string]: unknown;
 }
-/** Placed-pin geometry returned by Atrium.pins(): the definition pin or pad, in world coordinates. */
+/** Placed-pin geometry returned by Waffle.pins(): the definition pin or pad, in world coordinates. */
 type PlacedPin = (PinDef | PadDef) & {at: Point};
-/** Symbol or footprint, whichever the document kind uses (Atrium.geometries). */
+/** Symbol or footprint, whichever the document kind uses (Waffle.geometries). */
 type Geometry = SymbolDef | FootprintDef;
 
 // ------------------------------------------------------------------ documents
@@ -531,7 +531,7 @@ interface PcbDocument extends DocumentBase, PcbBodyGeometry {
 interface PanelDocument extends DocumentBase { kind: "panel"; panel: Record<string, unknown>; }
 /** A fabrication or assembly drawing: no items, the drawing is in `drawing` (drawing.js). */
 interface DrawingDocument extends DocumentBase { kind: "drawing"; drawing: Record<string, unknown>; sheet?: unknown; }
-type AtriumDocument = SchematicDocument | PcbDocument | PanelDocument | DrawingDocument;
+type WaffleDocument = SchematicDocument | PcbDocument | PanelDocument | DrawingDocument;
 
 /** An .waffle project (format "atrium", version 1). */
 interface Project {
@@ -543,7 +543,7 @@ interface Project {
   /** Optional Library organisation. Each member names the exact definition for one package. */
   componentFamilies?: {id: string; name: string; members: {defId: string; part: string}[]; source?: {library: string; id: string}}[];
   /** At least one. */
-  documents: AtriumDocument[];
+  documents: WaffleDocument[];
   importNotes?: string[];
   rules?: ProjectRuleBook;
   sourceDrillPlots?: PcbSourceDrillPlot[];
@@ -567,7 +567,7 @@ interface OutputJobEntry {
 
 // ------------------------------------------------------------------ nets
 
-/** One net of a schematic sheet, as Atrium.connectivity() reports it. */
+/** One net of a schematic sheet, as Waffle.connectivity() reports it. */
 interface SheetNet { name: string; pins: number; wires: number; conflict: boolean; }
 interface SheetConnectivity {
   /** "<part id>/<pin number>" -> net name. */

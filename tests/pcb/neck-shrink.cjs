@@ -4,7 +4,7 @@
 // And the differential pair router's auto-shrink stops at the profile's warn window, not at its tolerance.
 const assert = require("node:assert/strict");
 for (const m of ["model", "rules", "impedance", "stackup", "rigid-flex", "router", "impedance-checks"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, R = AtriumRules, S = AtriumStackup, C = AtriumRouter.core;
+const A = Waffle, R = WaffleRules, S = WaffleStackup, C = WaffleRouter.core;
 const board = () => {
   const b = A.sheet("pcb", "Board"), st = S.preset(4); delete st.derived;
   b.outline = [[0, 0], [40, 0], [40, 20], [0, 20]];

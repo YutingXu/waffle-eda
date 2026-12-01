@@ -17,17 +17,17 @@ for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "s
   require(paths.appFile(f + ".js"));
 require("./dense-board.js");
 require("../../app/engine-core.js");
-const A = Atrium, PP = AtriumPolygonPour, core = PP._internal.core;
+const A = Waffle, PP = WafflePolygonPour, core = PP._internal.core;
 
-if (!AtriumEngine.components) {
-  console.log("pour-partition-pool: skipped (no WebAssembly component kernel: " + (AtriumEngine.failure || AtriumEngine.mode) + ")");
+if (!WaffleEngine.components) {
+  console.log("pour-partition-pool: skipped (no WebAssembly component kernel: " + (WaffleEngine.failure || WaffleEngine.mode) + ")");
   process.exit(0);
 }
 
 // The dense board with every object on a net and one GND pour over the whole outline (about
 // 535k input vertices on Top). `extra` adds pours: [layer, net, outline, priority].
 function board(extra = []) {
-  const {d, defs} = makeAtriumBenchmarkBoard(160), p = A.project("P");
+  const {d, defs} = makeWaffleBenchmarkBoard(160), p = A.project("P");
   p.documents = [d]; p.library = [...defs.values()];
   let k = 0;
   for (const i of d.items) { if (i.kind === "part") i.pinNets = {"1": "N" + (k % 16), "2": "N" + ((k + 1) % 16)}; else if (i.kind !== "track") i.net = "N" + (k % 16); k++; }

@@ -4,7 +4,7 @@
 //   scripts/test-jsc.sh security-mcad        or      node tests/formats/security-mcad.cjs
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "pcb-appearance", "pcb-pours", "stackup", "board-shape", "rigid-flex", "zip", "fab-outputs", "step-export", "pcb-edit", "mcad-xml", "mcad", "mcad-idx", "mcad-idf"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const X = AtriumIDX, F = AtriumIDF;
+const X = WaffleIDX, F = WaffleIDF;
 const now = () => Date.now();
 
 // P1 (Medium): an IDX arc through three nearly collinear points has a radius near 1e17 mm, so the

@@ -1,10 +1,10 @@
 "use strict";
 // Family membership and package choices operate on exact project definitions.
-globalThis.AtriumLibraryFamiliesUI = (() => {
-  const F = AtriumComponentFamilies, {el, dialog, show, button, label} = AtriumLibrary.ui;
+globalThis.WaffleLibraryFamiliesUI = (() => {
+  const F = WaffleComponentFamilies, {el, dialog, show, button, label} = WaffleLibrary.ui;
   const compare = new Intl.Collator(undefined, {numeric: true}).compare;
   const projectOf = ctx => ctx.currentProject ? ctx.currentProject() : ctx.project;
-  const packageOf = d => globalThis.AtriumCatalogue?.packageOf(d) || d.footprint?.name || "";
+  const packageOf = d => globalThis.WaffleCatalogue?.packageOf(d) || d.footprint?.name || "";
   const componentLabel = d => [d.name, packageOf(d) || (d.symbol ? "Symbol only" : "Footprint only")].filter((t, i, all) => all.indexOf(t) === i).join(" · ");
 
   function picker(defs, searchLabel, chooseLabel, onSelect) {
@@ -24,7 +24,7 @@ globalThis.AtriumLibraryFamiliesUI = (() => {
       return nameCounts.get(key) > 1 ? key + " · " + id : key;
     };
     const selected = () => byId.get(select.value);
-    const matches = (def, q) => !q || (globalThis.AtriumCatalogue?.matches(def, q) ?? AtriumLibrary.search([def], q).length > 0) || def.id === q;
+    const matches = (def, q) => !q || (globalThis.WaffleCatalogue?.matches(def, q) ?? WaffleLibrary.search([def], q).length > 0) || def.id === q;
     let eligible = () => true;
     function refresh(filter = eligible) {
       eligible = filter;
@@ -40,7 +40,7 @@ globalThis.AtriumLibraryFamiliesUI = (() => {
       onSelect(selected());
     }
     search.oninput = () => refresh(); select.onchange = () => onSelect(selected());
-    container.append(AtriumUI.searchField(search), label(chooseLabel, select));
+    container.append(WaffleUI.searchField(search), label(chooseLabel, select));
     return {container, search, selected, refresh, optionLabel};
   }
 
@@ -156,7 +156,7 @@ globalThis.AtriumLibraryFamiliesUI = (() => {
           result.missingPins.length ? "Missing pads for pins " + numbers(result.missingPins) + "." : "",
           result.extraPads.length ? "No matching pins for pads " + numbers(result.extraPads) + "." : ""
         ].filter(Boolean).join(" ") || "The symbol and footprint need numbered pins and pads.";
-        globalThis.AtriumCatalogue?.preview(preview, {...symbol, footprint: footprint.footprint}, {title: false, params: false});
+        globalThis.WaffleCatalogue?.preview(preview, {...symbol, footprint: footprint.footprint}, {title: false, params: false});
       }
       validity();
     }

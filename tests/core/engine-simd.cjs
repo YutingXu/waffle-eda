@@ -12,11 +12,11 @@
 const assert = require("node:assert/strict");
 const mode = globalThis.ATRIUM_ENGINE ?? process.env.ATRIUM_ENGINE;
 require("../../app/engine-core.js");
-const engine = AtriumEngine;
+const engine = WaffleEngine;
 if (mode === "wasm") assert.ok(engine.available, "Rust/WebAssembly kernels: " + engine.failure);
 for (const f of ["model", "parts", "spatial", "pcb-appearance", "pcb-pours", "board-shape", "polygon-pour"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 require("../pcb/dense-board.js");
-const PP = AtriumPolygonPour;
+const PP = WafflePolygonPour;
 if (!engine.available) {
   console.log("engine-simd: the Rust/WebAssembly kernels are not loaded (ATRIUM_ENGINE=" + (mode || "auto") + "); nothing to compare");
   return;
@@ -39,7 +39,7 @@ const engines = [["mvp", mvp]].concat(simd.available ? [["simd128", simd]] : [])
 const clean = r => JSON.stringify({islands: r.islands.map(i => ({ring: Array.from(i.ring), tags: Array.from(i.tags), links: i.links,
   holes: i.holes.map(h => ({ring: Array.from(h.ring), tags: Array.from(h.tags)}))})), stats: Object.fromEntries(Object.entries(r.stats).filter(([k]) => !/^t[A-Z]/.test(k)))});
 const core = PP._internal.PourCore();
-const jsSolve = task => { const saved = globalThis.AtriumEngine; globalThis.AtriumEngine = undefined; try { return core.solve(task); } finally { globalThis.AtriumEngine = saved; } };
+const jsSolve = task => { const saved = globalThis.WaffleEngine; globalThis.WaffleEngine = undefined; try { return core.solve(task); } finally { globalThis.WaffleEngine = saved; } };
 const time = {mvp: 0, simd128: 0};
 function same(task, name, withJs) {
   const out = engines.map(([kind, e]) => {
@@ -83,9 +83,9 @@ assert.ok(copper > 80, "the fuzz produces copper (" + copper + ")");
 
 // The dense board: its pour tasks, captured from the pour manager, through every engine.
 const tasks = [];
-globalThis.AtriumEngine = {pourSolve(t) { tasks.push(t); return null; }};
+globalThis.WaffleEngine = {pourSolve(t) { tasks.push(t); return null; }};
 try {
-  const {d, defs} = makeAtriumBenchmarkBoard(64);
+  const {d, defs} = makeWaffleBenchmarkBoard(64);
   let k = 0;
   for (const i of d.items) { if (i.kind === "part") i.pinNets = {"1": "N" + (k % 16), "2": "N" + ((k + 1) % 16)}; else if (i.kind !== "track") i.net = "N" + (k % 16); k++; }
   const rect = (a, b, c, e) => [[a, b], [c, b], [c, e], [a, e]], W = 64 * 2.3, H = 64 * 1.72;
@@ -93,7 +93,7 @@ try {
   for (let j = 0; j < 6; j++) polys.push([j % 2 ? "Top" : "Bottom", "N" + (j + 2), rect(3 + j * 20, 3, 18 + j * 20, 25)]);
   polys.forEach(([layer, net, o], j) => d.items.push(PP.make(o, {layer, net, pourIndex: j, removeDeadCopper: j % 3 === 0, connectStyle: j % 2 ? "relief" : "direct"})));
   PP.apply(d, defs, {});
-} finally { globalThis.AtriumEngine = engine; }
+} finally { globalThis.WaffleEngine = engine; }
 assert.ok(tasks.length >= 8, "the pour tasks (" + tasks.length + ")");
 time.mvp = time.simd128 = 0;
 tasks.forEach((task, n) => same(task, "dense board task " + n, true));

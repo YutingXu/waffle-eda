@@ -5,7 +5,7 @@ const {appFile}=require("../support/app-source-paths.cjs");
 globalThis.CFB=require(appFile("vendor/cfb.min.js"));
 for(const file of ["model","parts","sch-import","io","source-file","spatial","pcb-appearance","sch-appearance","canvas","sch-objects","sch-fields",
   "format-2-codec","format-2-units","format-2-values","format-2-model"])require(appFile(file+".js"));
-const A=Atrium,S=AtriumSchAppearance,F=AtriumSchFields,M=AtriumFormat2Model,F2=AtriumFormat2;
+const A=Waffle,S=WaffleSchAppearance,F=WaffleSchFields,M=WaffleFormat2Model,F2=WaffleFormat2;
 const close=(a,b,tol=1e-6,what="")=>assert.ok(Math.abs(a-b)<=tol,what+": expected "+a+" ≈ "+b);
 
 // A context that records where each string is painted: the anchor, the angle and the baseline offset.
@@ -27,7 +27,7 @@ function recorder(){
   const source=["|RECORD=31|FontIdCount=1|Size1=10|FontName1=Times New Roman|SystemFont=1",
     "|RECORD=1|LibReference=Probe|Location.X=100|Location.Y=100|PartCount=1|CurrentPartId=1",...pins,
     "|RECORD=2|OwnerIndex=1|OwnerPartId=1|PinConglomerate=24|PinLength=30|Location.X=700|Location.Y=300|Designator=9|Designator_CustomPosition_Margin=9"].join("\n");
-  const {documents:[sheet],library}=AtriumSCH.read("Pins.SchDoc",null,source);
+  const {documents:[sheet],library}=WaffleSCH.read("Pins.SchDoc",null,source);
   const part=sheet.items.find(i=>i.kind==="part"),def=library.find(d=>d.id===part.def)||{};
   assert.ok(def.schDrawing?.pinFont,"sheet font pins keep Altium geometry");
   for(const angle of [0,90,180,270]){
@@ -58,7 +58,7 @@ function recorder(){
 // ------------------------------------------------------------------ fields
 const def={id:"d",name:"R",symbol:{shapes:[{kind:"path",style:"body",points:[[-2,-1],[2,-1],[2,1],[-2,1]],closed:true}],pins:[]}};
 const defs=new Map([["d",def]]);
-const pos=part=>AtriumCanvas.referencePositions(part,def,"schematic");
+const pos=part=>WaffleCanvas.referencePositions(part,def,"schematic");
 function fieldAt(part,key){return F.list(part,def,pos(part)).find(f=>f.key===key);}
 {
   // A default Designator is centred above the part. Its first move gives it a left-aligned anchor at the same

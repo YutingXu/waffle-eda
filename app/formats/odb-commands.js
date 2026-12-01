@@ -7,7 +7,7 @@
     const {project,mode,source}=ctx;
     if (args.board!==undefined&&args.panel!==undefined) throw Error("Choose a PCB or a panel, rather than both.");
     if (args.date!==undefined&&!Number.isFinite(new Date(args.date).getTime())) throw Error("Choose a valid ODB++ creation date.");
-    const host=source==="editor" ? G.AtriumNavHost : null;
+    const host=source==="editor" ? G.WaffleNavHost : null;
     const documents=host?.documentRefs?.()||project.documents;
     const match=(d,id)=>d.id===id||d.name===id;
     const panel=args.panel===undefined?null:documents.find(d=>d.kind==="panel"&&match(d,args.panel));
@@ -18,8 +18,8 @@
       omitUnconnectedMidLayerPads:args.omitUnconnectedMidLayerPads,odbEnabled:true};
     if (mode!=="write") return {result};
     if (source==="mcp")
-      return {result:{...result,publication:{options,maxBytes:G.AtriumButter.fileByteLimit}}};
-    const worker=await G.AtriumLazy.need("AtriumTranslatorClient");
+      return {result:{...result,publication:{options,maxBytes:G.WaffleButter.fileByteLimit}}};
+    const worker=await G.WaffleLazy.need("WaffleTranslatorClient");
     const folder=host?.folderProject?.();
     const check=()=>{
       if (!ctx.isCurrent()) throw Object.assign(Error("The project changed before ODB++ output started."),{code:"stale_source"});
@@ -31,5 +31,5 @@
     check();
     return {result:{...result,...r.details,report:r.report},file:{name:file.name,data:new Uint8Array(file.bytes),binary:true}};
   }
-  G.AtriumButter.register("odb",{export:output});
+  G.WaffleButter.register("odb",{export:output});
 })();

@@ -6,7 +6,7 @@ globalThis.__uiProbes={run:async(_,input)=>{
     for(let n=0;n<160;n++){const value=test();if(value)return value;await wait(50);}
     throw Error(why);
   }
-  const h=AtriumNavHost,session=h.folderProject(),out={};
+  const h=WaffleNavHost,session=h.folderProject(),out={};
   const ensure=(ok,message)=>{if(!ok)throw Error(message);};
   try{
     if(input.reopen){
@@ -17,8 +17,8 @@ globalThis.__uiProbes={run:async(_,input)=>{
       const {bytes}=await session.readAsset({ownerId:child.id,assetRef:items[0].asset,purpose:"saved-photo"});
       out.reopenedItems=items.length;out.reopenedBytes=bytes.length;
       if(input.editMarks){
-        const beforeMarkup=Atrium.clone(h.project());
-        const ui=await AtriumLazy.need("AtriumNotebookImageUI");
+        const beforeMarkup=Waffle.clone(h.project());
+        const ui=await WaffleLazy.need("WaffleNotebookImageUI");
         const editing=ui.edit(items[0]), panel=await until(()=>document.querySelector(".notebook-image-dialog[open]"),"Missing image edit dialog.");
         const fields=new Map([...panel.querySelectorAll("label")].map(label=>[label.querySelector("span").textContent,label.querySelector("input,select")]));
         function change(key,value,event="input"){const control=fields.get(key);control.value=String(value);control.dispatchEvent(new Event(event));}
@@ -36,16 +36,16 @@ globalThis.__uiProbes={run:async(_,input)=>{
         ensure(marks.length===5 && marks[0].at[1]===marks[0].to[1],"The horizontal arrow or another mark was lost.");
         ensure(String(items[0].crop)==="100000,0,950000,1000000"&&items[0].angle===90&&items[0].caption==="Board photo"&&items[0].alt==="Two colour pads",
           "Adding a mark changed the placement crop or discarded a caption.");
-        const [notebook,diff,,print]=await AtriumLazy.need(["AtriumNotebook","AtriumDiff","AtriumProjectHistoryData","AtriumPrint"]);
+        const [notebook,diff,,print]=await WaffleLazy.need(["WaffleNotebook","WaffleDiff","WaffleProjectHistoryData","WafflePrint"]);
         const pin=marks.find(i=>i.shape==="text");
         h.select([pin.id],pin.id);
         const row=notebook.read(h.project(),{docId:child.id,itemId:h.selection()[0]}).rows[0];
         ensure(row?.type==="image-markup"&&row.text==="Test pin"&&!row.fields.length,"The selected annotation lost its accessible text.");
         const notes=diff.compare(beforeMarkup,h.project(),{validate:false}).changes.filter(c=>c.category==="notes");
         ensure(notes.some(change=>change.after?.text==="Test pin")&&
-          AtriumHistorySummary.fromProjects(beforeMarkup,h.project(),"all").regions.some(r=>r.group==="Notes"),
+          WaffleHistorySummary.fromProjects(beforeMarkup,h.project(),"all").regions.some(r=>r.group==="Notes"),
         "History lost the annotation text or its Notes region.");
-        const assets=await AtriumNotebookImages.prepareAssets(h.project(),{documentIds:[child.id]});
+        const assets=await WaffleNotebookImages.prepareAssets(h.project(),{documentIds:[child.id]});
         try{
           const pages=print.build(h.project(),{documents:[child.id],assets,includeNotes:true}).pages;
           ensure(pages.some(page=>page.list.some(op=>op.k==="t"&&op.u==="Test pin")),"The PDF omitted the attached annotation text.");
@@ -68,7 +68,7 @@ globalThis.__uiProbes={run:async(_,input)=>{
       field.value="New photo sheet";field.form.requestSubmit();
       const child=await until(()=>h.doc().kind==="schematic"&&h.doc().id!==cover.id&&h.doc(),"The new schematic was not selected.");
       ensure(!session.getDocumentRef(child.id),"The child was already on disk before its first save.");
-      const ui=await AtriumLazy.need("AtriumNotebookImageUI");
+      const ui=await WaffleLazy.need("WaffleNotebookImageUI");
       async function place(point){
         ensure(await harness({op:"notebook-fixture-clipboard",png:input.png}),"The private clipboard could not stage the synthetic PNG.");
         const item=await ui.insert({source:"clipboard",point});

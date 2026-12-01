@@ -1,11 +1,11 @@
 "use strict";
-// Placeholder components in the editor (lazy, with AtriumGenericPartsUI): Place › Placeholder…, the
+// Placeholder components in the editor (lazy, with WaffleGenericPartsUI): Place › Placeholder…, the
 // Placeholder section of the Properties panel and Resolve…, which browses family › chip › package
 // candidates and shows the placeholder's pins beside the real part's with lines joining matched pins.
 // The model work is in placeholder-parts.js.
-globalThis.AtriumPlaceholderUI = (() => {
-  const PH = () => globalThis.AtriumPlaceholders, GP = () => globalThis.AtriumGenericParts, GPUI = () => globalThis.AtriumGenericPartsUI, L = () => globalThis.AtriumLibrary;
-  const el = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
+globalThis.WafflePlaceholderUI = (() => {
+  const PH = () => globalThis.WafflePlaceholders, GP = () => globalThis.WaffleGenericParts, GPUI = () => globalThis.WaffleGenericPartsUI, L = () => globalThis.WaffleLibrary;
+  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   const button = (text, fn, cls) => { const b = el("button", text, cls); b.type = "button"; if (fn) b.onclick = fn; return b; };
   const select = (options, value, label) => { const s = el("select"); s.setAttribute("aria-label", label); for (const [v, t] of options) s.add(new Option(t, v)); if (value != null) s.value = String(value); return s; };
   const field = (parent, label, control, cls = "gp-field") => { const l = el("label", null, cls); l.append(el("span", label), control); parent.append(l); return control; };
@@ -78,7 +78,7 @@ globalThis.AtriumPlaceholderUI = (() => {
 
   // ------------------------------------------------------------------ Properties panel
   function inspect(section, part, def, ctx) {
-    const host = globalThis.AtriumNavHost, g = def.generic, F = PH().FAMILIES[g.family];
+    const host = globalThis.WaffleNavHost, g = def.generic, F = PH().FAMILIES[g.family];
     const box = el("div", null, "gp-inspector"); box.setAttribute("aria-label", "Placeholder");
     const head = el("p", null, "gp-inspector-head");
     head.append(el("strong", F ? F.title : g.family), el("span", " · placeholder" + (def.footprint ? " · provisional " + (g.package || def.footprint.name) : " · no footprint")));
@@ -94,17 +94,17 @@ globalThis.AtriumPlaceholderUI = (() => {
       }
     }
     const actions = el("div", null, "gp-actions");
-    actions.append(AtriumNavCommon.actionButton("Resolve…", () => resolveDialog(host, part)));
+    actions.append(WaffleNavCommon.actionButton("Resolve…", () => resolveDialog(host, part)));
     box.append(actions);
     section.append(box);
   }
   // A resolved part: where it came from, and the way back.
   function resolvedSection(section, part, def, ctx) {
-    const r = part.resolvedFrom, host = globalThis.AtriumNavHost;
+    const r = part.resolvedFrom, host = globalThis.WaffleNavHost;
     const box = el("div", null, "gp-inspector");
     box.append(el("p", "Resolved from a " + (PH().FAMILIES[r.family]?.label(r.params) || r.family) + " placeholder · " + Object.keys(r.map || {}).length + " pins mapped", "gp-note"));
     const actions = el("div", null, "gp-actions");
-    actions.append(AtriumNavCommon.actionButton("Revert to Placeholder", () => { try { ctx.edit(() => PH().revert(host.project(), part), "Revert " + part.ref + " to placeholder"); } catch (e) { ctx.info?.(e.message); } }));
+    actions.append(WaffleNavCommon.actionButton("Revert to Placeholder", () => { try { ctx.edit(() => PH().revert(host.project(), part), "Revert " + part.ref + " to placeholder"); } catch (e) { ctx.info?.(e.message); } }));
     box.append(actions); section.append(box);
   }
 
@@ -126,7 +126,7 @@ globalThis.AtriumPlaceholderUI = (() => {
     return s + "</svg>";
   }
   function resolveDialog(host, part) {
-    const ui = L().ui, F = globalThis.AtriumComponentFamilies;
+    const ui = L().ui, F = globalThis.WaffleComponentFamilies;
     const project = () => host.project();
     const ph = project().library.find(d => d.id === part?.def);
     if (!PH().isPlaceholder(ph)) { host.info?.("Select a placeholder part on the schematic."); return null; }
@@ -215,7 +215,7 @@ globalThis.AtriumPlaceholderUI = (() => {
     d.append(box, foot); ui.show(d);
     return d;
   }
-  const boot = () => globalThis.AtriumNavCommon?.ready?.(install);
-  if (globalThis.AtriumNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once: true});
+  const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
+  if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once: true});
   return Object.freeze({install, placeDialog, inspect, resolvedSection, resolveDialog, mapSVG});
 })();

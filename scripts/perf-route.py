@@ -70,13 +70,13 @@ class Page:
 
 SETUP = r"""(async()=>{
 for(const d of document.querySelectorAll('dialog[open]'))d.close();
-const H=AtriumNavHost;const {d}=makeAtriumBenchmarkBoard();H.edit(()=>{H.project().documents.push(d);});H.selectDocument(d.id);
-await AtriumLazy.need("AtriumRouter");await new Promise(r=>setTimeout(r,300));
+const H=WaffleNavHost;const {d}=makeWaffleBenchmarkBoard();H.edit(()=>{H.project().documents.push(d);});H.selectDocument(d.id);
+await WaffleLazy.need("WaffleRouter");await new Promise(r=>setTimeout(r,300));
 // A Top track whose vertical crossing makes the router shove it.
 let site=null;
 for(const tr of d.items.filter(i=>i.kind==="track"&&i.layer==="Top").slice(4000,4600)){
   const p1=tr.points[1],p2=tr.points[2],mx=(p1[0]+p2[0])/2,y=p1[1];
-  const s=AtriumRouter.begin(d,H.defs(),{net:"",layer:"Top",start:[mx,y-.9],mode:"push"});const r=s.move([mx,y+.1]);s.cancel();
+  const s=WaffleRouter.begin(d,H.defs(),{net:"",layer:"Top",start:[mx,y-.9],mode:"push"});const r=s.move([mx,y+.1]);s.cancel();
   if(r.status==="pushed"){site={s:[mx,y-.9],e:[mx,y+.1]};break;}
 }
 if(!site)throw Error("no push site on the benchmark board");
@@ -84,7 +84,7 @@ const c=H.canvas(),ctx=c.getContext("2d"),raf=window.requestAnimationFrame.bind(
 v.render=function(...a){rendered=true;return r0.apply(this,a);};
 window.__f=[];window.__ev=[];
 window.requestAnimationFrame=cb=>raf(ts=>{rendered=false;const t0=performance.now();cb(ts);if(!rendered)return;ctx.getImageData(0,0,1,1);const t1=performance.now();
-  const lr=H.liveRoute();if(lr)__f.push([t0,t1-t0,t1,lr.preview?.pushed?.length||0,globalThis.AtriumRouteFeel?.debug?.().anims||0]);});
+  const lr=H.liveRoute();if(lr)__f.push([t0,t1-t0,t1,lr.preview?.pushed?.length||0,globalThis.WaffleRouteFeel?.debug?.().anims||0]);});
 c.addEventListener("pointermove",e=>__ev.push(e.timeStamp),true);
 window.__vsync=await new Promise(done=>{const t=[];const tick=ts=>{t.push(ts);if(t.length<31)raf(tick);else{const g=t.slice(1).map((v,i)=>v-t[i]).sort((a,b)=>a-b);done(+g[g.length>>1].toFixed(2));}};raf(tick);});
 window.__site=site;return JSON.stringify(site);})()"""
@@ -93,7 +93,7 @@ RESULT = r"""(()=>{const f=__f,d=f.map(x=>x[1]).sort((a,b)=>a-b),q=(a,p)=>a.leng
 const fr=f.slice().sort((a,b)=>a[0]-b[0]),lat=[];let j=0;for(const e of __ev){while(j<fr.length&&fr[j][0]<e)j++;if(j<fr.length)lat.push(fr[j][2]-e);}lat.sort((a,b)=>a-b);
 const gaps=[];for(let k=1;k<fr.length;k++)if(fr[k][4]>0&&fr[k-1][4]>0)gaps.push(fr[k][0]-fr[k-1][0]);gaps.sort((a,b)=>a-b);
 return JSON.stringify({frames:d.length,easeGap:q(gaps,.5),vsync:window.__vsync,routeFrame:{p50:q(d,.5),p95:q(d,.95),max:q(d,1)},latency:{p50:q(lat,.5),p95:q(lat,.95)},pushFrames:f.filter(x=>x[3]>0).length,
-  animFrames:f.filter(x=>x[4]>0).length,events:__ev.length,mode:AtriumNavHost.routeTool?.()?.state?.().mode||null,errors:__errs});})()"""
+  animFrames:f.filter(x=>x[4]>0).length,events:__ev.length,mode:WaffleNavHost.routeTool?.()?.state?.().mode||null,errors:__errs});})()"""
 
 
 def run(scale, tmp):
@@ -105,24 +105,24 @@ def run(scale, tmp):
     p = Page("file://" + tmp + "/route.html", tmp)
     try:
         for _ in range(100):
-            if p.eval("!!globalThis.AtriumNavHost&&typeof makeAtriumBenchmarkBoard==='function'"): break
+            if p.eval("!!globalThis.WaffleNavHost&&typeof makeWaffleBenchmarkBoard==='function'"): break
             time.sleep(.1)
         time.sleep(1.5)
         site = json.loads(p.eval(SETUP))
         cx, cy = site["s"][0], (site["s"][1] + site["e"][1]) / 2
-        p.eval("(()=>{const H=AtriumNavHost,v=H.view();v.restoreCamera({...v.camera(),cx:%f,cy:%f,scale:%f});H.redraw();H.act('route');H.canvas().focus();})()" % (cx, cy, scale))
+        p.eval("(()=>{const H=WaffleNavHost,v=H.view();v.restoreCamera({...v.camera(),cx:%f,cy:%f,scale:%f});H.redraw();H.act('route');H.canvas().focus();})()" % (cx, cy, scale))
         for _ in range(100):
-            if p.eval("AtriumNavHost.tool()==='route'"): break
+            if p.eval("WaffleNavHost.tool()==='route'"): break
             time.sleep(.05)
         else: raise RuntimeError("The editor did not arm interactive routing.")
         # In a fresh profile, Shift+R before the first anchor selects Push.
         for kind in ("rawKeyDown", "keyUp"):
             p.call("Input.dispatchKeyEvent", type=kind, key="R", code="KeyR", modifiers=8, windowsVirtualKeyCode=82)
-        scr = lambda w: json.loads(p.eval("(()=>{const H=AtriumNavHost,b=H.canvas().getBoundingClientRect(),s=H.view().worldToScreen(%s);return JSON.stringify([s[0]+b.left,s[1]+b.top]);})()" % json.dumps(w)))
+        scr = lambda w: json.loads(p.eval("(()=>{const H=WaffleNavHost,b=H.canvas().getBoundingClientRect(),s=H.view().worldToScreen(%s);return JSON.stringify([s[0]+b.left,s[1]+b.top]);})()" % json.dumps(w)))
         S, D = scr(site["s"]), scr(site["e"])
         p.mouse("mouseMoved", S[0], S[1]); time.sleep(.1)
         p.mouse("mousePressed", S[0], S[1], "left", 1, 1); p.mouse("mouseReleased", S[0], S[1], "left", 0, 1); time.sleep(.3)
-        mode = p.eval("AtriumNavHost.routeTool?.()?.state().mode || 'no live route'")
+        mode = p.eval("WaffleNavHost.routeTool?.()?.state().mode || 'no live route'")
         if mode != "push": raise RuntimeError("The first routing anchor did not start in Push mode (%s)." % mode)
         p.eval("__f.length=0;__ev.length=0;0")
         pts = [S]

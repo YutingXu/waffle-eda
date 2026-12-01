@@ -7,7 +7,7 @@
 //   1. options.voltages {NET: volts} (the dialog's overrides; MCP `voltages`);
 //   2. a SPICE operating point: options.spice = {nodes: {NET: V}, devices: {REF: {id, ...}}}. In the
 //      editor the dialog asks the SPICE extension for it through its public command
-//      (AtriumExtensions.execute("spice.simulate", {analysis: "op"})): the solver keeps running in
+//      (WaffleExtensions.execute("spice.simulate", {analysis: "op"})): the solver keeps running in
 //      the extension's sandboxed worker with its own read:project permission; this module never
 //      loads or evaluates extension code. Headless (MCP) runs have no extension host and use 1 and 3;
 //   3. power-net and power-port names: GND/AGND/VSS/0V = 0 V; +3V3, 3V3, 3.3V, P5V0, VCC_1V8,
@@ -31,10 +31,10 @@
 //     known rail, I = (V1 − V2 − Vf)/R (Vf parameter, else by colour or type), or the SPICE
 //     device current; vs Current / If. Reverse voltage vs Vr / Voltage when both nets are known.
 //   * Temperature rating below the ambient.
-// API (DOM-free): AtriumStress.check(project, options) -> {rows, nets, variant, notes, stats};
+// API (DOM-free): WaffleStress.check(project, options) -> {rows, nets, variant, notes, stats};
 //   netVoltage(name) / parseValue(text, kind) / derate(...); headless(args, host) (MCP stress_check).
-globalThis.AtriumStress = (() => {
-  if (!globalThis.AtriumElectricalMaterial && typeof require === "function") require("./electrical-material.js");
+globalThis.WaffleStress = (() => {
+  if (!globalThis.WaffleElectricalMaterial && typeof require === "function") require("./electrical-material.js");
   const DEFAULTS = Object.freeze({ambient: 25, resistorMargin: 50, supplyMargin: 0, worstCase: true,
     derating: Object.freeze({class2: 50, class1: 80, tantalum: 50, electrolytic: 80, film: 70, other: 80}), knee: 70, tmax: 155});
   const PACKAGE_POWER = [["2512", 1], ["2010", .75], ["1218", 1], ["1210", .5], ["1206", .25], ["0805", .125], ["0603", .1], ["0402", .0625], ["0201", .05], ["01005", .03125]];
@@ -71,7 +71,7 @@ globalThis.AtriumStress = (() => {
   }
   // net-intent.js (isGround) when loaded; this regex is the fallback for one release (docs/design/net-intent.md §15).
   const GROUND_RE = /^(?:[ADPSC]?GND|GND[A-Z0-9_]*|[ADPSC]GND[A-Z0-9_]*|VSS[A-Z0-9_]*|0V|EARTH|CHASSIS|PE|SHIELD|GROUND|COM)$/i;
-  const GROUND = {test: n => { const N = globalThis.AtriumNetIntent; return N?.isGround ? N.isGround(String(n ?? "")) : GROUND_RE.test(n); }};
+  const GROUND = {test: n => { const N = globalThis.WaffleNetIntent; return N?.isGround ? N.isGround(String(n ?? "")) : GROUND_RE.test(n); }};
   // Voltage implied by a net name, or null: {v, how}.
   function netVoltage(name) {
     const n = clean(name).toUpperCase();
@@ -91,7 +91,7 @@ globalThis.AtriumStress = (() => {
   // Linear derating: full rating to `knee`, zero at `tmax`. An unordered range stays at rated power.
   function derate(rated, ambient, knee = 70, tmax = 155) {
     if (!(tmax > knee)) return rated;
-    return globalThis.AtriumElectricalMaterial.deratedPower(rated, ambient, knee, tmax);
+    return globalThis.WaffleElectricalMaterial.deratedPower(rated, ambient, knee, tmax);
   }
   const PARAMS = {
     voltage: ["VOLTAGE", "RATED VOLTAGE", "VOLTAGE RATING", "VRATED", "V RATED", "WORKING VOLTAGE", "MAX VOLTAGE", "VDC", "VOLTAGE DC", "VOLTAGE RATED"],
@@ -123,12 +123,12 @@ globalThis.AtriumStress = (() => {
   }
 
   // ------------------------------------------------------------------ design
-  // Parts and nets from the schematics (project-wide, AtriumHierarchy), else the first board.
+  // Parts and nets from the schematics (project-wide, WaffleHierarchy), else the first board.
   function design(project, options) {
-    const defs = new Map((project.library || []).map(d => [d.id, d])), A = globalThis.Atrium, notes = [];
+    const defs = new Map((project.library || []).map(d => [d.id, d])), A = globalThis.Waffle, notes = [];
     let resolved = null;
-    try { resolved = globalThis.AtriumVariants?.resolve?.(project, options.variant) || null; } catch (e) { if (options.variant != null && options.variant !== "") throw e; resolved = null; }
-    const variant = (() => { try { return globalThis.AtriumVariants?.current?.(project, options.variant) || null; } catch { return null; } })();
+    try { resolved = globalThis.WaffleVariants?.resolve?.(project, options.variant) || null; } catch (e) { if (options.variant != null && options.variant !== "") throw e; resolved = null; }
+    const variant = (() => { try { return globalThis.WaffleVariants?.current?.(project, options.variant) || null; } catch { return null; } })();
     const sheets = (project.documents || []).filter(d => d.kind === "schematic" && d.items.some(i => i.kind === "part"));
     const parts = new Map(), nets = new Map(), ports = new Set();
     const addPin = (net, part, number, name) => { if (!net) return; if (!nets.has(net)) nets.set(net, []); nets.get(net).push({part, number: String(number), name: clean(name)}); };
@@ -145,7 +145,7 @@ globalThis.AtriumStress = (() => {
     };
     if (sheets.length) {
       let compiled = null;
-      try { compiled = globalThis.AtriumHierarchy?.compile?.(project, {defs}) || null; } catch { compiled = null; }
+      try { compiled = globalThis.WaffleHierarchy?.compile?.(project, {defs}) || null; } catch { compiled = null; }
       if (compiled) {
         for (const n of compiled.nets) for (const p of n.pins) { const e = entryOf(p.part, p.doc); e.pins.set(String(p.pin.number), n.name); addPin(n.name, e, p.pin.number, p.pin.name); }
       } else for (const doc of sheets) {
@@ -310,8 +310,8 @@ globalThis.AtriumStress = (() => {
 
   // ------------------------------------------------------------------ dialog
   let H = null, dlg = null;
-  function el(tag, text, cls, attrs) { return AtriumNavCommon.elWithAttributes(tag, text, cls, attrs); }
-  const button = (text, act, cls, title) => globalThis.AtriumUI.nativeButton(text, act, cls, title);
+  function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
+  const button = (text, act, cls, title) => globalThis.WaffleUI.nativeButton(text, act, cls, title);
   const PREF = "atrium.stress.options";
   const loadPrefs = () => { try { return JSON.parse(globalThis.localStorage?.getItem(PREF) || "{}") || {}; } catch { return {}; } };
   const savePrefs = o => { try { globalThis.localStorage?.setItem(PREF, JSON.stringify(o)); } catch { /* private mode */ } };
@@ -342,7 +342,7 @@ globalThis.AtriumStress = (() => {
       num("MLCC X7R/X5R", "%", () => prefs.derating.class2, v => prefs.derating.class2 = v, "Capacitor voltage derating, class II ceramics"),
       num("C0G", "%", () => prefs.derating.class1, v => prefs.derating.class1 = v), num("Tantalum", "%", () => prefs.derating.tantalum, v => prefs.derating.tantalum = v),
       num("Electrolytic", "%", () => prefs.derating.electrolytic, v => prefs.derating.electrolytic = v));
-    const V = globalThis.AtriumVariants, variants = (() => { try { return V?.list?.(host.project()) || []; } catch { return []; } })();
+    const V = globalThis.WaffleVariants, variants = (() => { try { return V?.list?.(host.project()) || []; } catch { return []; } })();
     const varSel = el("select", null, "ui-field", {"aria-label": "Assembly variant"});
     varSel.append(new Option("Active variant", "__active"), new Option("Base design", ""));
     for (const v of variants) varSel.append(new Option(v.name, v.id));
@@ -355,7 +355,7 @@ globalThis.AtriumStress = (() => {
     flBox.onchange = () => { onlyIssues = flBox.checked; paint(); };
     fl.append(flBox, el("span", " Only issues"));
     const spiceBtn = button("Use SPICE operating point", async () => {
-      const E = globalThis.AtriumExtensions;
+      const E = globalThis.WaffleExtensions;
       if (!E?.attached) { summary.textContent = "The SPICE extension is not running (Tools › Extensions…). Using net-name voltages."; return; }
       summary.textContent = "Running the SPICE operating point…";
       try {
@@ -366,14 +366,14 @@ globalThis.AtriumStress = (() => {
       } catch (e) { spice = null; summary.textContent = "SPICE: " + e.message + " Using net-name voltages."; }
     }, "", "Ask the SPICE extension (in its sandbox) for node voltages and device currents");
     tools.append(varLab, wc, fl, spiceBtn);
-    const wrap = AtriumUIKit.analysisTable(["Part", "Value", "Check", "Applied", "Derated limit", "Rating", "Use", "Status", "Basis", "Detail", ""], null, null, {wrapClass: "stress-table-wrap", tableClass: "analysis-table stress-table"});
+    const wrap = WaffleUIKit.analysisTable(["Part", "Value", "Check", "Applied", "Derated limit", "Rating", "Use", "Status", "Basis", "Detail", ""], null, null, {wrapClass: "stress-table-wrap", tableClass: "analysis-table stress-table"});
     const tbody = wrap.querySelector("tbody");
     const netsBox = el("details", null, "stress-nets"), netsBody = el("div", null, "stress-nets-body");
     netsBox.append(el("summary", "Net voltages"), netsBody);
     const footer = el("div", null, "work-actions ui-dialog-actions");
     footer.append(button("Export CSV", () => {
       if (!rep) return;
-      // Same rule as AtriumBOM.csvCell: text a spreadsheet would evaluate as a formula gets a leading ' (numbers pass).
+      // Same rule as WaffleBOM.csvCell: text a spreadsheet would evaluate as a formula gets a leading ' (numbers pass).
       const q = v => { let s = String(v ?? ""); if (/^[=+\-@\t\r]/.test(s) && !/^[-+]?\d+(\.\d+)?(e[-+]?\d+)?$/i.test(s)) s = "'" + s; return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
       const lines = [["Ref", "Kind", "Value", "Check", "Applied", "Limit", "Rating", "Unit", "Use %", "Status", "Basis", "Nets", "Detail"].join(",")];
       for (const r of rep.rows) lines.push([r.ref, r.kind, r.value, r.check, r.applied, r.limit, r.rating, r.unit, Number.isFinite(r.usage) ? r.usage : "", r.status, r.basis, r.nets.join(" "), r.detail].map(q).join(","));
@@ -424,7 +424,7 @@ globalThis.AtriumStress = (() => {
       netsBody.append(list);
     }
     paint();
-    globalThis.AtriumShell.adoptDialog(d, {title, body: wrap, actions: footer, defaultAction: false});
+    globalThis.WaffleShell.adoptDialog(d, {title, body: wrap, actions: footer, defaultAction: false});
     document.body.append(d); d.showModal();
     return d;
   }
@@ -433,7 +433,7 @@ globalThis.AtriumStress = (() => {
     H = host;
     host.registerAction("component-stress", () => open(host));
   }
-  if (typeof document !== "undefined" && globalThis.AtriumNavCommon?.ready) AtriumNavCommon.ready(install);
+  if (typeof document !== "undefined" && globalThis.WaffleNavCommon?.ready) WaffleNavCommon.ready(install);
 
   return Object.freeze({DEFAULTS, check, netVoltage, parseValue, derate, capClass, headless, open, install});
 })();

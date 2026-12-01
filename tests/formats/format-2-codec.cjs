@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 for (const module of ["source-file", "format-2-codec", "format-2-units"]) require(require("../support/app-source-paths.cjs").appFile(module + ".js"));
-const F = AtriumFormat2, U = AtriumFormat2Units;
+const F = WaffleFormat2, U = WaffleFormat2Units;
 const encoder = new TextEncoder(), decoder = new TextDecoder();
 const text = file => decoder.decode(F.serialize(file));
 const fixture = name => fs.readFileSync(path.join(__dirname, "../fixtures/format-2/golden", name), "utf8");

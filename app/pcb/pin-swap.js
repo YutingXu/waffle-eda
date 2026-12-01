@@ -12,8 +12,8 @@
 // On the board a swap exchanges the pads' nets (part.pinNets). Copper on a swapped pad that
 // dead-ends there follows the pad to its new net; copper that leads on to other pads is
 // unrouted (removed) so no short is left behind. In the same undo step the schematic is
-// updated through AtriumECO (direction "sch", actions gateSwap and pinSwap, which this module
-// registers with AtriumECO.extendSch): gate swaps exchange the gates' units, pin swaps move the
+// updated through WaffleECO (direction "sch", actions gateSwap and pinSwap, which this module
+// registers with WaffleECO.extendSch): gate swaps exchange the gates' units, pin swaps move the
 // wire ends, labels and ports at the two pins, then check the result with the connectivity.
 //
 // The optimiser (Automatic Net/Pin Optimizer) proposes swaps that shorten the ratsnest and
@@ -22,9 +22,9 @@
 // Pure API (tests): info(def), peers(def, n), gatePairs(def, u1, u2), planPin, planGate,
 // applyBoard(board, defs, plan), optimise(board, defs, o), applyPlans(project, board, defs, plans),
 // ecoPlanner(cx, add, h), sch handlers SCH.pinSwap / SCH.gateSwap, register().
-globalThis.AtriumPinSwap = (() => {
-  const A = () => globalThis.Atrium;
-  const {copperSpan} = AtriumConnectivity;
+globalThis.WafflePinSwap = (() => {
+  const A = () => globalThis.Waffle;
+  const {copperSpan} = WaffleConnectivity;
   const TOL = 1e-6;
   const groupOf = p => { const g = p?.swapGroup ?? p?.pinGroup; return g == null || String(g).trim() === "" ? null : String(g).trim(); };
   const unitOf = p => p?.unit || p?.part || 1;
@@ -300,7 +300,7 @@ globalThis.AtriumPinSwap = (() => {
   // schematic. Give the swapped nets the schematic's names on the board too (pads and copper),
   // when every pad of the net agrees, so neither direction shows a difference afterwards.
   function harmonize(project, board, affected) {
-    const E = globalThis.AtriumECO, plan = E.plan(project, {direction: "pcb", board: board.id}), map = new Map(), bad = new Set();
+    const E = globalThis.WaffleECO, plan = E.plan(project, {direction: "pcb", board: board.id}), map = new Map(), bad = new Set();
     for (const c of plan.changes) if (c.action === "padNet" && affected.has(c.before) && c.after) {
       if (map.has(c.before) && map.get(c.before) !== c.after) bad.add(c.before); else map.set(c.before, c.after);
     }
@@ -315,7 +315,7 @@ globalThis.AtriumPinSwap = (() => {
     return map.size;
   }
   function backAnnotate(project, board, affected = null) {
-    const E = globalThis.AtriumECO;
+    const E = globalThis.WaffleECO;
     if (!project.documents.some(d => d.kind === "schematic")) return {applied: 0, failed: 0, messages: ["No schematic to update."]};
     if (!E?.update || !register()) return {applied: 0, failed: 0, messages: ["The ECO module is not loaded; use Design › Update Schematics to back-annotate."]};
     const r = E.update(project, {direction: "sch", board: board.id, only: ["gateSwap", "pinSwap"]});
@@ -427,7 +427,7 @@ globalThis.AtriumPinSwap = (() => {
   }
   let registered = false;
   function register() {
-    const E = globalThis.AtriumECO;
+    const E = globalThis.WaffleECO;
     if (registered) return true;
     if (!E?.extendSch) return false;
     E.extendSch("gateSwap", {group: "Swap Gates", label: "Swap gates", run: SCH.gateSwap, plan: ecoPlanner});
@@ -439,8 +439,8 @@ globalThis.AtriumPinSwap = (() => {
 
   // ------------------------------------------------------------------ interactive tool
   let host = null, tool = null, proposal = null;
-  const el = (t, x, c) => AtriumNavCommon.el(t, x, c);
-  function needECO() { return globalThis.AtriumECO ? Promise.resolve() : globalThis.AtriumLazy?.need?.("AtriumECO") || Promise.resolve(); }
+  const el = (t, x, c) => WaffleNavCommon.el(t, x, c);
+  function needECO() { return globalThis.WaffleECO ? Promise.resolve() : globalThis.WaffleLazy?.need?.("WaffleECO") || Promise.resolve(); }
   function board() { const d = host.doc(); return d?.kind === "pcb" ? d : null; }
   // The part pad under a client point of the active pane.
   function padAt(e) {
@@ -601,7 +601,7 @@ globalThis.AtriumPinSwap = (() => {
     dlg.append(head, scope, routedLabel, list, sum, foot);
     dlg.addEventListener("close", () => { proposal = null; dlg.remove(); host.redraw(); }, {once: true});
     dlg.addEventListener("keydown", e => { if (e.key === "Escape") { e.preventDefault(); close(); } });
-    document.body.append(dlg); globalThis.AtriumShell?.adoptDialog?.(dlg); dlg.show(); paint(); cancel.focus();
+    document.body.append(dlg); globalThis.WaffleShell?.adoptDialog?.(dlg); dlg.show(); paint(); cancel.focus();
   }
   // Diff-pair router hint: is swapping these two pins of a part allowed? (pin swap suggestion)
   function canSwap(board_, defs, partId, a, b) {
@@ -634,7 +634,7 @@ globalThis.AtriumPinSwap = (() => {
     btn.onclick = () => { chip.hidden = true; chipKey = ""; host.executeKey?.("escape"); swapNow(c.partId, c.pins[0], c.pins[1])?.then?.(() => host.info("Pins " + c.pins[0] + " ↔ " + c.pins[1] + " of " + (c.ref || "the part") + " swapped. Route the last section of the pair again: it now arrives uncrossed.")); };
     // The chip belongs to the active canvas: it joins that canvas's layer (ui/owner-layer.js), so menus,
     // floating panels and dialogs over the canvas cover it too.
-    const pane = host.panes().find(p => p.active), layer = globalThis.AtriumLayer;
+    const pane = host.panes().find(p => p.active), layer = globalThis.WaffleLayer;
     if (!pane) { chip.hidden = true; return; }
     layer.attach(chip, pane.canvas);
     const r = pane?.canvas.getBoundingClientRect();
@@ -655,7 +655,7 @@ globalThis.AtriumPinSwap = (() => {
     window.addEventListener("contextmenu", e => { if (tool) { e.preventDefault(); e.stopPropagation(); } }, true);
     window.addEventListener("keydown", e => { if (tool && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); stopTool("Swap ended."); } }, true);
   }
-  globalThis.AtriumNavCommon?.ready?.(attach);
+  globalThis.WaffleNavCommon?.ready?.(attach);
 
   return Object.freeze({info, peers, gatePairs, gateOf, planPin, planGate, applyBoard, optimise, applyPlans, backAnnotate, ecoPlanner, SCH, rewire, register,
     terminals, canSwap, swapNow, start: k => host && startTool(k === "gate" ? "gate" : "pin"), optimiser: () => host && openOptimiser(), attach});

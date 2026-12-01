@@ -7,7 +7,7 @@
 const assert=require("node:assert/strict");
 const {checkStepShell}=require("../support/step-shell.cjs");
 for(const m of ["model","parts","pcb-appearance","pcb-pours","stackup","board-shape","rigid-flex","zip","polygon-pour","fab-outputs","step-export"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const A=Atrium,S=AtriumSTEP;
+const A=Waffle,S=WaffleSTEP;
 const now=()=>globalThis.performance?.now?performance.now():Date.now();
 const log=(...a)=>(globalThis.console?.log||globalThis.print||(()=>{}))(...a);
 let seed=4242;const rnd=()=>(seed=(seed*1103515245+12345)%2147483648)/2147483648;
@@ -41,12 +41,12 @@ const byType=(E,t)=>[...E.values()].filter(e=>e.type===t);
 }
 
 // ---- Sample board --------------------------------------------------------------
-const project=AtriumParts.example(),pcb=project.documents.find(d=>d.kind==="pcb");
+const project=WaffleParts.example(),pcb=project.documents.find(d=>d.kind==="pcb");
 
 // Overlapping explicit holes, a pinched boundary, and line-cut islands in
 // surface artwork must keep the same filled area in the mesh and STEP.
 {
-  const p=AtriumParts.example(), d=p.documents.find(d=>d.kind==="pcb"), B=AtriumBoardShape;
+  const p=WaffleParts.example(), d=p.documents.find(d=>d.kind==="pcb"), B=WaffleBoardShape;
   const loop=points=>points.map((a,i)=>B.line(a,points[(i+1)%points.length]));
   function shape(id, layer, points, holes) {
     return {id, kind:"graphic", layer, points, fill:true, closed:true, regionShape:{
@@ -104,7 +104,7 @@ const project=AtriumParts.example(),pcb=project.documents.find(d=>d.kind==="pcb"
   const padHoles=pcb.items.filter(i=>i.kind==="part").reduce((s,i)=>s+(project.library.find(d=>d.id===i.def)?.footprint?.pads||[]).filter(p=>p.drill>0).length,0);
   assert.equal(m.board.holes.length,vias+padHoles,"every through hole is drilled");
   assert.equal(m.parts.length,pcb.items.filter(i=>i.kind==="part").length);
-  const stack=AtriumStackup.get(pcb,new Map(project.library.map(d=>[d.id,d]))).layers;
+  const stack=WaffleStackup.get(pcb,new Map(project.library.map(d=>[d.id,d]))).layers;
   const dielectric=stack.map((row,i)=>row.type==="Dielectric"?i:-1).filter(i=>i!==-1);
   const substrate=stack.slice(dielectric[0],dielectric.at(-1)+1).reduce((t,row)=>t+row.thickness,0);
   assert.ok(Math.abs(m.board.thickness-substrate)<1e-9);
@@ -140,9 +140,9 @@ const project=AtriumParts.example(),pcb=project.documents.find(d=>d.kind==="pcb"
 
 // ---- Exact board shape: arcs become circles and cylinders -----------------------
 {
-  const p=AtriumParts.example(),d=p.documents.find(x=>x.kind==="pcb");
-  AtriumBoardShape.apply(d,{...AtriumBoardShape.rect({x:0,y:22,width:36,height:22,corners:{bl:{style:"radius",size:2},br:{style:"radius",size:2},tr:{style:"radius",size:2},tl:{style:"radius",size:2}}}),
-    cutouts:[AtriumBoardShape.circle?AtriumBoardShape.circle(4,[18,4]).contour:[]].filter(c=>c.length)});
+  const p=WaffleParts.example(),d=p.documents.find(x=>x.kind==="pcb");
+  WaffleBoardShape.apply(d,{...WaffleBoardShape.rect({x:0,y:22,width:36,height:22,corners:{bl:{style:"radius",size:2},br:{style:"radius",size:2},tr:{style:"radius",size:2},tl:{style:"radius",size:2}}}),
+    cutouts:[WaffleBoardShape.circle?WaffleBoardShape.circle(4,[18,4]).contour:[]].filter(c=>c.length)});
   const m=S.model(p,d,{components:false});
   assert.equal(m.board.exact,true);
   const text=S.export(p,d,{components:false,deterministic:true});
@@ -154,7 +154,7 @@ const project=AtriumParts.example(),pcb=project.documents.find(d=>d.kind==="pcb"
 
 // ---- Bottom-side parts, height parameters, holes that must be dropped -------------
 {
-  const p=AtriumParts.example(),d=p.documents.find(x=>x.kind==="pcb"),part=d.items.find(i=>i.kind==="part"&&/^R/.test(i.ref));
+  const p=WaffleParts.example(),d=p.documents.find(x=>x.kind==="pcb"),part=d.items.find(i=>i.kind==="part"&&/^R/.test(i.ref));
   part.layer="Bottom";part.parameters={Height:"1.2mm"};part.angle=90;
   d.items.push({id:"vx",kind:"via",x:0.1,y:10,diameter:.8,drill:.4,layer:"Multi"});// crosses the left edge
   d.items.push({id:"vy",kind:"via",x:-5,y:5,diameter:.8,drill:.4,layer:"Multi"});// outside
@@ -171,7 +171,7 @@ const project=AtriumParts.example(),pcb=project.documents.find(d=>d.kind==="pcb"
 {
   const donor=A.project("Model",[]),dd=donor.documents.find(x=>x.kind==="pcb");dd.outline=[[0,0],[2,0],[2,1],[0,1]];
   const stepText=S.export(donor,dd,{deterministic:true,boardColor:[0.1,0.1,0.1]});
-  const p=AtriumParts.example(),d=p.documents.find(x=>x.kind==="pcb");
+  const p=WaffleParts.example(),d=p.documents.find(x=>x.kind==="pcb");
   const def=p.library.find(x=>x.id==="std-r");
   def.model3d={stepText,offset:[0,0,0.1],rotation:[0,0,90]};
   const m=S.model(p,d,{});
@@ -270,7 +270,7 @@ assert.match(S.export(project,pcb,{deterministic:true,components:false}).split("
 
 // ---- Rigid-flex: one flat body per region at its own substack height ---------------------
 {
-  const p=AtriumParts.example(),d=p.documents.find(x=>x.kind==="pcb"),defs=new Map(p.library.map(x=>[x.id,x])),RF=AtriumRigidFlex,ST=AtriumStackup;
+  const p=WaffleParts.example(),d=p.documents.find(x=>x.kind==="pcb"),defs=new Map(p.library.map(x=>[x.id,x])),RF=WaffleRigidFlex,ST=WaffleStackup;
   const r=RF.splitRegion(d,[[26,-1],[26,23]],{defs});assert.ok(r.ok,r.problem);
   const st=d.stackup,master=st.layers;
   const keys=master.filter(l=>ST.isCopper(l)).map(l=>l.key);
@@ -282,7 +282,7 @@ assert.match(S.export(project,pcb,{deterministic:true,components:false}).split("
   const flex=bodies.find(b=>b.flex),rigid=bodies.find(b=>!b.flex);
   assert.ok(flex.prism.z1-flex.prism.z0<rigid.prism.z1-rigid.prism.z0,"flex is thinner");
   // z follows rigid-flex.js: substacks line up on their shared copper layer (z measured down from the master top).
-  const R=AtriumStackup.regionsResolved(d,defs).regions.find(x=>x.flex),t=m.board.thickness;
+  const R=WaffleStackup.regionsResolved(d,defs).regions.find(x=>x.flex),t=m.board.thickness;
   assert.ok(Math.abs(flex.prism.z1-(t-R.zTop))<1e-9&&Math.abs(flex.prism.z0-(t-R.zBottom))<1e-9,"flex z range from the resolved substack");
   assert.equal(bodies.reduce((s,b)=>s+b.holes,0),m.board.holes.length,"every hole is in one region");
   const c=checkStepShell(S.parse(S.step(m,{deterministic:true})));assert.equal(c.solids,m.board.bodies.length);
@@ -296,7 +296,7 @@ assert.match(S.export(project,pcb,{deterministic:true,components:false}).split("
   const area=l=>l.reduce((s,q)=>s+(q.a[0]*q.b[1]-q.b[0]*q.a[1])/2,0);
   for(const holeSameWinding of [true,false]){
     const hole=holeSameWinding?sq(4,4,6,6):sq(4,4,6,6).reverse();
-    const pours=[AtriumPCBPours.region([sq(0,0,10,10),hole],"Top","GND")];
+    const pours=[WafflePCBPours.region([sq(0,0,10,10),hole],"Top","GND")];
     const doc={...pcb,items:[],pcbDrawing:{pours}};
     const m=S.model(project,doc,{copper:true,components:false,fab:{pourFill:"stored"}});
     const top=m.layers.find(l=>l.name==="Top copper");
@@ -313,22 +313,22 @@ assert.match(S.export(project,pcb,{deterministic:true,components:false}).split("
 {
   const p=A.project("Signed STEP",[]), doc=p.documents.find(d=>d.kind==="pcb");
   doc.outline=[[0,0],[25,0],[25,16],[0,16]];
-  doc.stackup=AtriumStackup.build(["Signal","Signal"]);
+  doc.stackup=WaffleStackup.build(["Signal","Signal"]);
   doc.stackup.layers.find(l=>l.type==="Dielectric").thickness=1.6;
   const rect=(id,x0,y0,x1,y1,polarity)=>({id,kind:"graphic",layer:"Top",fill:true,polarity,
     points:[[x0,y0],[x1,y0],[x1,y1],[x0,y1]]});
   doc.items=[rect("base",3,3,22,13,"add"),rect("clear",7,6,15,10,"clear"),rect("restore",10,7,12,9,"add")];
   const options={components:false,holes:false};
-  const F=AtriumFabOutputs;
+  const F=WaffleFabOutputs;
   let prepares=0;
-  globalThis.AtriumFabOutputs={...F,stepArtwork(...args){prepares++;return F.stepArtwork(...args);}};
+  globalThis.WaffleFabOutputs={...F,stepArtwork(...args){prepares++;return F.stepArtwork(...args);}};
   let exportData;
   try {
     S.build(p,doc,options);
     assert.equal(prepares,0,"a board-only export leaves artwork cold");
     exportData=S.build(p,doc,{...options,copper:true}).data;
     assert.equal(prepares,1,"a direct STEP request prepares one artwork view");
-  } finally { globalThis.AtriumFabOutputs=F; }
+  } finally { globalThis.WaffleFabOutputs=F; }
   const parsed=S.parse(exportData), roof=1.635;
   checkStepShell(parsed);
   const get=r=>parsed.entities.get(r.ref);

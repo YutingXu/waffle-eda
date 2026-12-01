@@ -13,8 +13,8 @@
 // the shape was flattened to; when another tool rewrites doc.outline the
 // stored shape is stale and the renderer falls back to the polygon.
 // Shape construction and editing extend this API on demand (board-shape.js).
-if (!globalThis.AtriumGeometryCurves && typeof require === "function") require("./resolved-geometry-curves.js");
-globalThis.AtriumBoardShape = (() => {
+if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("./resolved-geometry-curves.js");
+globalThis.WaffleBoardShape = (() => {
   const D2R = Math.PI / 180, TOL = 0.005, CHAIN_TOL = 0.01;
   const r6 = v => Math.round(v * 1e6) / 1e6 + 0;
   const P = p => [r6(p[0]), r6(p[1])];
@@ -57,7 +57,7 @@ globalThis.AtriumBoardShape = (() => {
     return out;
   }
   function arcPoints(s, tol = TOL) {
-    return AtriumGeometryCurves.flatten([AtriumGeometryCurves.arcEdge(s, sweep(s))], tol).map(P);
+    return WaffleGeometryCurves.flatten([WaffleGeometryCurves.arcEdge(s, sweep(s))], tol).map(P);
   }
 
   // ---------------------------------------------------------------------------
@@ -307,20 +307,20 @@ globalThis.AtriumBoardShape = (() => {
   }
 
   // ---------------------------------------------------------------------------
-  // User interface: board-shape-ui.js (AtriumBoardShapeUI) loads on first use through lazy.js.
-  const UI = () => globalThis.AtriumLazy?.pending?.("AtriumBoardShapeUI") ? null : globalThis.AtriumBoardShapeUI;
+  // User interface: board-shape-ui.js (WaffleBoardShapeUI) loads on first use through lazy.js.
+  const UI = () => globalThis.WaffleLazy?.pending?.("WaffleBoardShapeUI") ? null : globalThis.WaffleBoardShapeUI;
   function open(ctx, opts = {}) {
     const ui = UI();
     if (ui) return ui.open(ctx, opts);
-    if (!globalThis.AtriumLazy) throw Error("The board shape dialog is unavailable in this build.");
-    return AtriumLazy.need("AtriumBoardShapeUI").then(U => U.open(ctx, opts), e => { ctx.info?.(e.message); });
+    if (!globalThis.WaffleLazy) throw Error("The board shape dialog is unavailable in this build.");
+    return WaffleLazy.need("WaffleBoardShapeUI").then(U => U.open(ctx, opts), e => { ctx.info?.(e.message); });
   }
   // The inspector section: drawn once the interface has loaded, unless the panel was rebuilt.
   function properties(host, ctx, opt = {}) {
     const ui = UI();
     if (ui) return ui.properties(host, ctx, opt);
     host.replaceChildren();
-    globalThis.AtriumLazy?.need("AtriumBoardShapeUI").then(U => { if (host.isConnected !== false) U.properties(host, ctx, opt); }, e => { ctx.info?.(e.message); });
+    globalThis.WaffleLazy?.need("WaffleBoardShapeUI").then(U => { if (host.isConnected !== false) U.properties(host, ctx, opt); }, e => { ctx.info?.(e.message); });
   }
 
   return {
@@ -331,4 +331,4 @@ globalThis.AtriumBoardShape = (() => {
     toUser, fromUser, traceContour, open, properties
   };
 })();
-if (typeof module !== "undefined") module.exports = globalThis.AtriumBoardShape;
+if (typeof module !== "undefined") module.exports = globalThis.WaffleBoardShape;

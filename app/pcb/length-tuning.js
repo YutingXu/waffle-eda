@@ -1,7 +1,7 @@
 "use strict";
-if (!globalThis.AtriumResolvedLand && typeof require === "function") require("./pcb-appearance.js");
+if (!globalThis.WaffleResolvedLand && typeof require === "function") require("./pcb-appearance.js");
 
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
 // Length tuning and matched-length management.
 //
 //   Engine    netLength / lengths / xSignalLength: routed pad-to-pad length from the
@@ -19,20 +19,20 @@ if (!globalThis.AtriumGeometry && typeof require === "function") require("../cor
 // The model is millimetres. Edit plans are {add, remove, modify:[{id, set:{points}}], meanders?:{set, remove}}.
 // Board data lives in board.lengthTuning = {version:1, groups:[], targets:{}, meanders?:[]}; xSignals are the signal model's
 // (signals.js xsView).
-globalThis.AtriumLength = (() => {
+globalThis.WaffleLength = (() => {
   const C0 = 0.299792458; // speed of light, mm per ps
   const now = () => globalThis.performance?.now?.() ?? Date.now();
   const DEFAULT_DK = 4.2, DEFAULT_THICKNESS = 1.6, DEFAULT_H = 0.2;
 
   // ------------------------------------------------------------------ geometry
-  const {orientAt: orient, pointSegmentDistanceSquared: segPoint2, segmentDistanceSquared} = globalThis.AtriumGeometry;
+  const {orientAt: orient, pointSegmentDistanceSquared: segPoint2, segmentDistanceSquared} = globalThis.WaffleGeometry;
   function polyLength(pts) {
     let s = 0;
     for (let i = 1; i < pts.length; i++) s += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
     return s;
   }
   const round6 = v => Math.round(v * 1e6) / 1e6 + 0;
-  const {index: layerIndex} = globalThis.AtriumPCBAppearance;
+  const {index: layerIndex} = globalThis.WafflePCBAppearance;
   const layerName = i => i === 0 ? "Top" : i === 127 ? "Bottom" : "Inner " + i;
   const defOf = (defs, id) => defs?.get ? defs.get(id) : defs?.[id];
   function spanOf(layer) {
@@ -41,12 +41,12 @@ globalThis.AtriumLength = (() => {
   }
   function copperLookup(board, defs) {
     let layers;
-    return () => layers ??= globalThis.AtriumStackup?.copperLayers(board, defs) || ["Top", "Bottom"];
+    return () => layers ??= globalThis.WaffleStackup?.copperLayers(board, defs) || ["Top", "Bottom"];
   }
   function padRecord(p, part, net, index, copper) {
-    const PCB = AtriumPCBAppearance, layer = PCB.padLayer(part, p), span = spanOf(layer);
+    const PCB = WafflePCBAppearance, layer = PCB.padLayer(part, p), span = spanOf(layer);
     if (!span) return null;
-    const L = AtriumResolvedLand, nominal = L.geometry(p), {at} = L.place(p, part);
+    const L = WaffleResolvedLand, nominal = L.geometry(p), {at} = L.place(p, part);
     const unplated = p.drill > 0 && p.plated === false;
     const stacked = PCB.hasPadRows(p);
     if (!nominal && !stacked && !(p.drill > 0)) return null;
@@ -68,12 +68,12 @@ globalThis.AtriumLength = (() => {
   function touches(placed, x, y, tol) {
     const {at, land, angle, mirror, radius} = placed;
     return Math.hypot(x - at[0], y - at[1]) <= radius + tol &&
-      AtriumResolvedLand.distance(land, [x, y], at, angle, mirror) <= tol;
+      WaffleResolvedLand.distance(land, [x, y], at, angle, mirror) <= tol;
   }
 
   // ------------------------------------------------------------------ external modules (feature-detected)
   function ruleQuery(board, type, o) {
-    const R = globalThis.AtriumRules; if (!R?.query) return null;
+    const R = globalThis.WaffleRules; if (!R?.query) return null;
     const names = {length: ["length", "Length"], matchedLengths: ["matchedLengths", "MatchedLengths"],
       diffPairsRouting: ["diffPairsRouting", "DiffPairsRouting"], clearance: ["clearance", "Clearance"]}[type] || [type];
     for (const n of names) { try { const r = R.query(board, n, o); if (r !== undefined) return r; } catch { /* try the next spelling */ } }
@@ -97,25 +97,25 @@ globalThis.AtriumLength = (() => {
     return {gap: num(r.gapPreferred, r.gap, r.gapMin), width: num(r.widthPreferred, r.width, r.widthMin), maxUncoupled: num(r.maxUncoupled, r.maxUncoupledLength)};
   }
   function diffPairList(board) {
-    try { const list = globalThis.AtriumRules?.diffPairs?.(board); if (Array.isArray(list) && list.length) return list; } catch { /* no rules */ }
+    try { const list = globalThis.WaffleRules?.diffPairs?.(board); if (Array.isArray(list) && list.length) return list; } catch { /* no rules */ }
     return [];
   }
   function netClassList(board) {
     let c = null;
-    try { c = globalThis.AtriumRules?.netClasses?.(board); } catch { /* no rules */ }
+    try { c = globalThis.WaffleRules?.netClasses?.(board); } catch { /* no rules */ }
     c = c || board?.netClasses || null;
     if (!c) return [];
     if (Array.isArray(c)) return c.map(x => ({name: x.name, nets: [...(x.nets || x.members || [])]}));
     return Object.entries(c).map(([name, nets]) => ({name, nets: [...(Array.isArray(nets) ? nets : nets?.nets || [])]}));
   }
   function matchedRuleGroups(board, opts) {
-    try { const g = globalThis.AtriumRules?.matchedGroups?.(board, {project: opts?.project, boardNames: opts?.routingIndex?.groups.keys()}); if (Array.isArray(g)) return g; } catch { /* no rules */ }
+    try { const g = globalThis.WaffleRules?.matchedGroups?.(board, {project: opts?.project, boardNames: opts?.routingIndex?.groups.keys()}); if (Array.isArray(g)) return g; } catch { /* no rules */ }
     return [];
   }
 
   // net -> {gap, profile} for every member of a differential pair with a gap or impedance profile to time it by.
   function pairCoupling(board) {
-    const R = globalThis.AtriumRules, out = new Map();
+    const R = globalThis.WaffleRules, out = new Map();
     if (!R?.diffPairs || !R?.resolver) return out;
     let pairs, resolve;
     try { pairs = R.diffPairs(board); if (!pairs.length) return out; resolve = R.resolver(board); } catch { return out; }
@@ -130,7 +130,7 @@ globalThis.AtriumLength = (() => {
   }
   // Stackup: copper z for via barrels and per-layer propagation factors (ps/mm).
   function stackInfo(board, defs, usedLayers, index) {
-    const S = globalThis.AtriumStackup, z = new Map();
+    const S = globalThis.WaffleStackup, z = new Map();
     let thickness = null, source = "default";
     try {
       const stack = S?.get?.(board, defs, index), layers = stack?.layers;
@@ -159,11 +159,11 @@ globalThis.AtriumLength = (() => {
       const key = layer * 1e4 + Math.round(width * 1000) + (odd ? "|" + Math.round((odd.gap || 0) * 1e4) + "|" + (odd.profile || "") : "");
       let f = factors.get(key);
       if (f !== undefined) return f;
-      // Closed-form field solution of the layer (microstrip under mask, offset stripline; AtriumStackup.delay,
-      // which falls back to AtriumImpedance.delayFallback), else that fallback alone (no stack-up module).
+      // Closed-form field solution of the layer (microstrip under mask, offset stripline; WaffleStackup.delay,
+      // which falls back to WaffleImpedance.delayFallback), else that fallback alone (no stack-up module).
       let solved = null;
       try { solved = S?.delay?.(board, layer === 0 ? "Top" : layer === 127 ? "Bottom" : "Inner " + layer, width, defs, {gap: odd?.gap, profile: odd?.profile, index}); } catch { solved = null; }
-      if (!(solved > 0)) solved = globalThis.AtriumImpedance?.delayFallback({outer: layer === 0 || layer === 127, w: width, h: DEFAULT_H, er: DEFAULT_DK}).delay;
+      if (!(solved > 0)) solved = globalThis.WaffleImpedance?.delayFallback({outer: layer === 0 || layer === 127, w: width, h: DEFAULT_H, er: DEFAULT_DK}).delay;
       f = solved > 0 ? solved : Math.sqrt(DEFAULT_DK) / C0; // impedance.js not loaded: its inner-layer fallback
       factors.set(key, f); return f;
     }
@@ -175,7 +175,7 @@ globalThis.AtriumLength = (() => {
     const odd = pairCoupling(board);
     for (const [n, o] of odd) sig += "|" + n + ":" + o.gap + ":" + (o.profile || "");
     const out = {zOf, factor, odd, viaFactor: Math.sqrt(DEFAULT_DK) / C0, thickness, source, sig};
-    return globalThis.AtriumTiming?.wrapStack?.(board, defs, out, index) || out; // via delay model (timing-vision.js)
+    return globalThis.WaffleTiming?.wrapStack?.(board, defs, out, index) || out; // via delay model (timing-vision.js)
   }
 
   // ------------------------------------------------------------------ board index and net cache
@@ -252,7 +252,7 @@ globalThis.AtriumLength = (() => {
   // Build their shared source index on demand. Only previously requested nets have derived records.
   const routingIndexes = new WeakMap();
   function routingIndex(board, defs, opts = {}) {
-    const journal = globalThis.AtriumUndoStore, host = globalThis.AtriumNavHost;
+    const journal = globalThis.WaffleUndoStore, host = globalThis.WaffleNavHost;
     const local = host?.doc?.() === board, moving = local && !!host.drag?.()?.before;
     const v = !moving && journal?.documentVersions?.(board, opts.project || undefined, true);
     const rev = moving ? null : opts.revision ?? (local ? host.revision() : null);
@@ -700,7 +700,7 @@ globalThis.AtriumLength = (() => {
     return t;
   }
   // xSignals are the signal model's (signals.js); this is the board's view of them (shared, read only).
-  const xsList = board => globalThis.AtriumSignals?.xsView?.(board).xSignals || [];
+  const xsList = board => globalThis.WaffleSignals?.xsView?.(board).xSignals || [];
   function xSignals(board) { return xsList(board).map(x => ({...x})); }
   const SERIES = /^(R|L|FB|C|RN|RP|J?P)\d/i;
   function partsByRef(board) {
@@ -784,7 +784,7 @@ globalThis.AtriumLength = (() => {
   const SERIES_PART = /^(R|C|L|FB|JP|NT|Z|RN|RA|RP|RR)\d/i;
   // Rails and grounds: net-intent.js when loaded (isSupply), else this regex (one release).
   const POWER_RE = /^(?:[ADPS]?GND\w*|GND\w*|VSS\w*|VCC\w*|VDD\w*|VEE\w*|VBUS\w*|VBAT\w*|VIN\w*|VREF\w*|VTT\w*|VPP\w*|PWR\w*|[+-]?\d+V\d*\w*|[+-]?\d+(?:\.\d+)?V\w*|P\d+V\d*\w*|\+\w+)$/i;
-  const POWER_NET = {test: n => { const N = globalThis.AtriumNetIntent; return N?.isSupply ? N.isSupply(n) : POWER_RE.test(n); }};
+  const POWER_NET = {test: n => { const N = globalThis.WaffleNetIntent; return N?.isSupply ? N.isSupply(n) : POWER_RE.test(n); }};
   const pinCache = new WeakMap();
   // net -> [{ref, pin, part}] from the parts' pin nets; cached per items array and revision.
   function pinsOfNets(board, rev) {
@@ -800,7 +800,7 @@ globalThis.AtriumLength = (() => {
   // The pin across a series part. signals.js decides when loaded (designator, resistor networks, the
   // SeriesPins parameter and the store's series overrides); the rule below is its fallback.
   function seriesOther(part, pin, store, defs) {
-    const S = globalThis.AtriumSignals;
+    const S = globalThis.WaffleSignals;
     if (S?.series) { const pp = S.series(part, defs?.get ? defs.get(part.def) : defs?.[part.def] || null, store); for (const [a, b] of pp) { if (a === String(pin)) return b; if (b === String(pin)) return a; } return null; }
     if (!SERIES_PART.test(part.ref)) return null;
     const pins = Object.keys(part.pinNets || {}).filter(k => part.pinNets[k]);
@@ -813,7 +813,7 @@ globalThis.AtriumLength = (() => {
   }
   // The automatic xSignal through `net`, or null: {name, from, to, through, nets, auto:true}.
   function seriesXSignal(board, net, o = {}) {
-    const sigStore = globalThis.AtriumSignals?.projectOf?.(board)?.signals || null;
+    const sigStore = globalThis.WaffleSignals?.projectOf?.(board)?.signals || null;
     if (store(board)?.autoXSignals === false || !net || POWER_NET.test(net)) return null;
     const getPins = o.routingIndex ? o.routingIndex.pinsFor : n => pinsOfNets(board, o.revision).get(n), own = getPins(net);
     if (!own || own.length !== 2) return null;
@@ -881,7 +881,7 @@ globalThis.AtriumLength = (() => {
   }
   // New xSignals (by name) join the signal model (one edit); returns how many the board has.
   function addXSignals(board, list, project) {
-    const S = globalThis.AtriumSignals, v = S?.xsView?.(board, project);
+    const S = globalThis.WaffleSignals, v = S?.xsView?.(board, project);
     if (!v) throw Error("Signals are not loaded.");
     const all = JSON.parse(JSON.stringify(v.xSignals)), names = new Set(all.map(x => x.name));
     for (const x of list) if (x?.name && !names.has(x.name)) { all.push(JSON.parse(JSON.stringify(x))); names.add(x.name); }
@@ -894,7 +894,7 @@ globalThis.AtriumLength = (() => {
   // Copper of other nets (and of the tuned net, at the meander gap) near a region, indexed
   // on a uniform grid. check(ax,ay,bx,by,halfWidth) is the clearance callback for tune().
   function obstacles(board, defs, opts = {}) {
-    const rules = globalThis.AtriumRules?.resolver?.(board,{project:opts.project,defs}), kit = globalThis.AtriumRules?.kit;
+    const rules = globalThis.WaffleRules?.resolver?.(board,{project:opts.project,defs}), kit = globalThis.WaffleRules?.kit;
     const cell = opts.cell || 1, list = [], holes = [], cells = new Map(), byId = new Map(), copper = copperLookup(board, defs);
     const margin = rules?.clearanceMax || 0, box = opts.box?.map((v,k)=>v+(k<2?-margin:margin));
     const inBox = (x0,y0,x1,y1) => !box || !(x1 < box[0] || x0 > box[2] || y1 < box[1] || y0 > box[3]);
@@ -917,7 +917,7 @@ globalThis.AtriumLength = (() => {
       put({kind:0,net,id,seg,lo,hi,ax,ay,bx,by,r,subject,x0:Math.min(ax,bx)-r,y0:Math.min(ay,by)-r,x1:Math.max(ax,bx)+r,y1:Math.max(ay,by)+r});
     }
     function polygon(net,id,lo,hi,pts,r,subject) {
-      const b=globalThis.Atrium.bounds(pts);
+      const b=globalThis.Waffle.bounds(pts);
       put({kind:1,net,id,seg:-1,lo,hi,poly:pts,r,subject,x0:b[0]-r,y0:b[1]-r,x1:b[2]+r,y1:b[3]+r});
     }
     const subjectOf=(i,parent)=>rules?.typedClearance ? kit.copperSubject(i,parent) : null;
@@ -931,7 +931,7 @@ globalThis.AtriumLength = (() => {
       if(pad.drill>0&&(holeOnly||rules?.holeClearance))
         capsule(rec.net,rec.id,-1,rec.lo,rec.hi,x,y,x,y,pad.drill/2,{...subject,ck:"hole",mechanical:holeOnly});
       for(const {land,at,angle,mirror,lo,hi} of rec.lands){
-        const {core,r}=AtriumResolvedLand.core(land,at,angle,mirror);
+        const {core,r}=WaffleResolvedLand.core(land,at,angle,mirror);
         if(core.length>2)polygon(rec.net,rec.id,lo,hi,core,r,subject);
         else capsule(rec.net,rec.id,-1,lo,hi,...core[0],...core.at(-1),r,subject);
       }
@@ -941,7 +941,7 @@ globalThis.AtriumLength = (() => {
       if ((!all&&!i.keepout)||!i.points?.length)return;
       const lo=all?0:layerIndex(i.layer), hi=all?127:lo;
       if(lo<0)return;
-      const pts=parent?i.points.map(p=>globalThis.Atrium.world(p,parent)):i.points, r=(i.width||0)/2;
+      const pts=parent?i.points.map(p=>globalThis.Waffle.world(p,parent)):i.points, r=(i.width||0)/2;
       if(i.fill&&pts.length>2)polygon("\0keepout",parent?.id||i.id,lo,hi,pts,r);
       else for(let k=1;k<pts.length+(i.closed?1:0);k++)capsule("\0keepout",parent?.id||i.id,k-1,lo,hi,...pts[k-1],...pts[k%pts.length],r);
     }
@@ -969,7 +969,7 @@ globalThis.AtriumLength = (() => {
       const a = outline[k], b = outline[(k + 1) % outline.length];
       capsule("\u0000edge", "outline", k, 0, 127, a[0], a[1], b[0], b[1], 0);
     }
-    for(const poly of globalThis.AtriumBoardShape?.holes?.(board)||[]) if(poly.length>2)
+    for(const poly of globalThis.WaffleBoardShape?.holes?.(board)||[]) if(poly.length>2)
       polygon("\0edge","cutout",0,127,poly,0);
     let stamp = 1, seen = new Int32Array(list.length + 16);
     function visit(x0, y0, x1, y1, layer, fn) {
@@ -1466,7 +1466,7 @@ globalThis.AtriumLength = (() => {
   // ------------------------------------------------------------------ parametric meanders
   let meanderSerial = 0;
   function newMeanderId() {
-    const A = globalThis.Atrium;
+    const A = globalThis.Waffle;
     return A?.id ? A.id() : "md" + Date.now().toString(36) + (meanderSerial++).toString(36);
   }
   function hasher() {
@@ -2011,7 +2011,7 @@ globalThis.AtriumLength = (() => {
     const pairTracks = (board.items || []).filter(i => i.kind === "track" && (i.net === net || i.net === partner) && i.points?.length > 1);
     if (!pairTracks.some(t => t.net === partner && t.layer === layer)) throw Error("The partner net has no track on " + layer + ".");
     const rules = targetFor(board, defs, net, o);
-    { const T = globalThis.AtriumTiming, tr = (board.items || []).find(i => i.id === o.trackId); // phase tolerance in ps
+    { const T = globalThis.WaffleTiming, tr = (board.items || []).find(i => i.id === o.trackId); // phase tolerance in ps
       if (T && o.toleranceDelay != null && o.tolerance == null) o = {...o, tolerance: o.toleranceDelay / T.model(board, defs).factor(tr?.layer || "Top", tr?.width)}; }
     let tolerance = o.tolerance ?? Math.min(rules.pairTolerance ?? 0.05, 0.05), distance = o.distance ?? 5;
     const params = {rounding: roundingOf(o.rounding), corner: o.corner};
@@ -2084,7 +2084,7 @@ globalThis.AtriumLength = (() => {
     const hit = namePairCache.get(board);
     if (hit && hit.items === board.items && hit.n === (board.items || []).length) return hit.map;
     const nets = new Set(); for (const i of board.items || []) { if (i.net) nets.add(i.net); for (const n of Object.values(i.pinNets || {})) if (n) nets.add(n); }
-    const map = new Map(); for (const p of globalThis.AtriumRules.detectDiffPairs([...nets])) { map.set(p.positive, p); map.set(p.negative, p); }
+    const map = new Map(); for (const p of globalThis.WaffleRules.detectDiffPairs([...nets])) { map.set(p.positive, p); map.set(p.negative, p); }
     namePairCache.set(board, {items: board.items, n: (board.items || []).length, map});
     return map;
   }
@@ -2094,8 +2094,8 @@ globalThis.AtriumLength = (() => {
       if (p.negative === net) return {name: p.name, partner: p.positive};
     }
     // Name partner: the one recogniser (rules.js detectDiffPairs, net-intent.js) when loaded.
-    const R = globalThis.AtriumRules;
-    if (R?.detectDiffPairs && globalThis.AtriumNetIntent) {
+    const R = globalThis.WaffleRules;
+    if (R?.detectDiffPairs && globalThis.WaffleNetIntent) {
       const p = namePairs(board).get(net);
       return p ? {name: p.name, partner: p.positive === net ? p.negative : p.positive} : null;
     }
@@ -2148,7 +2148,7 @@ globalThis.AtriumLength = (() => {
       }
     }
     const partnerLen = partner ? netLength(board, defs, partner.net, o) : null;
-    const timed = globalThis.AtriumTiming?.sessionTarget?.(board, defs, {net, track, partner, base, partnerLen, mode, o});
+    const timed = globalThis.WaffleTiming?.sessionTarget?.(board, defs, {net, track, partner, base, partnerLen, mode, o});
     // Skew bumps go on the shorter net's longest segment that runs beside the partner.
     let skewTarget = null;
     if (mode === "skew") {
@@ -2421,7 +2421,7 @@ globalThis.AtriumLength = (() => {
       const key = "xsignals";
       out.push({key, kind: "custom", name: "xSignals", tolerance: opts.tolerance ?? 0.254, members: xsAll.map(x => ({name: x.name, kind: "xsignal", xs: x, nets: []})), pairs: [], explicit: targets[key] ?? null, rule: false});
     }
-    globalThis.AtriumTiming?.extraGroups?.(board, out, memberOf, opts); // Matched Delays rules
+    globalThis.WaffleTiming?.extraGroups?.(board, out, memberOf, opts); // Matched Delays rules
     // One member per automatic xSignal: the other net of the same series path is folded in.
     for (const g of out) {
       const covered = new Set(), autos = new Set();
@@ -2429,7 +2429,7 @@ globalThis.AtriumLength = (() => {
       g.members = g.members.filter(m => m.auto ? autos.has(m) : !covered.has(m.nets[0]));
     }
     // Matched Lengths / Delays rules scoped to xSignals (xsignals.js): one group per rule, measured per xSignal.
-    try { const X = globalThis.AtriumXSignals, RC = globalThis.AtriumRules?.compiled; if (X && RC && xsAll.length) out.push(...X.ruleGroups(board, RC(board,{project:opts.project}), opts.routingIndex?.parts)); } catch { /* no rules */ }
+    try { const X = globalThis.WaffleXSignals, RC = globalThis.WaffleRules?.compiled; if (X && RC && xsAll.length) out.push(...X.ruleGroups(board, RC(board,{project:opts.project}), opts.routingIndex?.parts)); } catch { /* no rules */ }
     return out;
   }
   function measure(board, defs, m, o) {
@@ -2466,7 +2466,7 @@ globalThis.AtriumLength = (() => {
         vias: r.vias ?? 0, transitions: r.transitions ?? 0, layers: r.layers || {}, mode: r.mode || "xsignal", status, note, skew, id: r.id, at: r.at, unrouted: !!r.unrouted};
     });
     const ev = {...g, target, longest, members, fails, spread: routed.length ? longest - routed.reduce((a, x) => Math.min(a, x.r.length), Infinity) : 0};
-    return globalThis.AtriumTiming?.groupInDelay?.(board, defs, g, ev) || ev; // delay-based groups
+    return globalThis.WaffleTiming?.groupInDelay?.(board, defs, g, ev) || ev; // delay-based groups
   }
   function evaluate(board, defs, o = {}) { return groups(board, defs, o).map(g => evaluateGroup(board, defs, g, o)); }
   // Set each group's stored target from its longest member (call inside ctx.edit).
@@ -2617,7 +2617,7 @@ globalThis.AtriumLength = (() => {
     if (ids?.length) { const s = new Set(ids); list = list.filter(m => s.has(m.id)); }
     if (opts.staleOnly) { const st = new Map(meanderStatus(board, defs, opts).map(s => [s.id, s.stale])); list = list.filter(m => st.get(m.id)); }
     if (!list.length) return {add: [], remove: [], modify: [], meanders: {set: [], remove: []}, fixed: [], failed: [], ms: 0};
-    const shadow = {...board, rules: globalThis.AtriumRules?.effective?.(board) ?? board.rules,
+    const shadow = {...board, rules: globalThis.WaffleRules?.effective?.(board) ?? board.rules,
       items: (board.items || []).map(i => i.kind === "track" ? {...i, points: i.points.map(p => [...p])} : i)};
     const byId = new Map(shadow.items.map(i => [i.id, i]));
     const index = obstacles(shadow, defs, {});
@@ -2657,7 +2657,7 @@ globalThis.AtriumLength = (() => {
     const trackers = {add: new Map(), remove: new Set(), modify: new Map(), meanderSet: new Map(), meanderRemove: new Set()};
     // Tune against a shadow copy whose tracks take each plan as it is made. A fixed revision
     // keeps the shadow's net cache: every net is tuned once and other nets do not change.
-    const shadow = {...board, rules: globalThis.AtriumRules?.effective?.(board) ?? board.rules,
+    const shadow = {...board, rules: globalThis.WaffleRules?.effective?.(board) ?? board.rules,
       items: (board.items || []).map(i => i.kind === "track" ? {...i, points: i.points.map(p => [...p])} : i)}, byId = new Map(shadow.items.map(i => [i.id, i]));
     const mergeMod = m => {
       if (trackers.add.has(m.id)) trackers.add.set(m.id, {...trackers.add.get(m.id), ...m.set});
@@ -2861,7 +2861,7 @@ globalThis.AtriumLength = (() => {
     return best;
   }
   function csv(evaluated) {
-    // Same rule as AtriumBOM.csvCell: text a spreadsheet would evaluate as a formula gets a leading ' (numbers pass).
+    // Same rule as WaffleBOM.csvCell: text a spreadsheet would evaluate as a formula gets a leading ' (numbers pass).
     const q = v => { let s = String(v ?? ""); if (/^[=+\-@\t\r]/.test(s) && !/^[-+]?\d+(\.\d+)?(e[-+]?\d+)?$/i.test(s)) s = "'" + s; return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
     const lines = [["Group", "Member", "Kind", "Length (mm)", "Target (mm)", "Delta (mm)", "Delay (ps)", "Vias", "Status", "Note", "Target (ps)", "Delta (ps)"].join(",")];
     for (const g of evaluated) for (const m of g.members) {
@@ -2873,9 +2873,9 @@ globalThis.AtriumLength = (() => {
   }
 
   // ------------------------------------------------------------------ manager dialog
-  function el(tag, text, cls) { return AtriumNavCommon.el(tag, text, cls); }
+  function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
   function button(text, fn, title) { const b = el("button", text); b.classList.add("ui-button"); b.type = "button"; b.onclick = fn; if (title) b.title = title; return b; }
-  globalThis.AtriumI18n?.scope?.(".length-dialog, .length-properties", ["tuning"]);
+  globalThis.WaffleI18n?.scope?.(".length-dialog, .length-properties", ["tuning"]);
   function miterInput(value) {
     const input = el("input"); input.type="number";input.dataset.numericUnit="%";input.min="0";input.max="100"; input.step = "any"; input.required = true;
     input.value = String(Math.round(100 * (value ?? .5))); return input;
@@ -2900,7 +2900,7 @@ globalThis.AtriumLength = (() => {
         control.value = String(value ?? (key === "sides" ? 1 : 0));
       } else if (key !== "miter") {
         control.dataset.unit = unit;
-        control.value = value == null ? "" : String(globalThis.Atrium.units.value(value, unit));
+        control.value = value == null ? "" : String(globalThis.Waffle.units.value(value, unit));
       }
       fields[key] = control; control.setAttribute("aria-label", label);
       row.append(el("span", label), control);
@@ -2910,7 +2910,7 @@ globalThis.AtriumLength = (() => {
     if (!options.phase) field("Sides", "sides", [{value: "1", label: "One-sided"}, {value: "2", label: "Two-sided"}]);
     const lengths = options.phase ? [["distance", "Compensation distance"], ["tolerance", "Tolerance"]] :
       [["target", "Target length"], ["tolerance", "Tolerance"], ["amplitude", "Amplitude"], ["gap", "Gap"]];
-    for (const [key, label] of lengths) field((globalThis.AtriumI18n?.text?.(label, ["tuning"]) || label) + " (" + unit + ")", key);
+    for (const [key, label] of lengths) field((globalThis.WaffleI18n?.text?.(label, ["tuning"]) || label) + " (" + unit + ")", key);
     if (!options.phase) field("Miter (%)", "miter");
     if (options.roundings) field("Sawtooth rounding", "rounding", options.roundings);
     const sync = () => {
@@ -2932,7 +2932,7 @@ globalThis.AtriumLength = (() => {
       for (const [key] of lengths) {
         const text = fields[key].value.trim();
         if (!text) continue;
-        const value = globalThis.Atrium.units.parse(text, unit);
+        const value = globalThis.Waffle.units.parse(text, unit);
         if (!Number.isFinite(value) || value < 0 || (!value && (options.phase || ["amplitude", "gap"].includes(key)))) {
           fields[key].setCustomValidity("Enter a positive length, such as 0.25 mm or 10 mil.");
           fields[key].reportValidity(); fields[key].oninput = () => fields[key].setCustomValidity(""); return;
@@ -2944,7 +2944,7 @@ globalThis.AtriumLength = (() => {
     };
     dialog.append(form); document.body.append(dialog);
     dialog.onclose = () => {dialog.remove(); closed();};
-    globalThis.AtriumShell?.adoptDialog?.(dialog, {initialFocus: fields.style, actions}); dialog.showModal(); fields.style.focus();
+    globalThis.WaffleShell?.adoptDialog?.(dialog, {initialFocus: fields.style, actions}); dialog.showModal(); fields.style.focus();
   }
   const STATUS = {pass: "Pass", short: "Short", long: "Long", unrouted: "Unrouted", length: "Length rule", skew: "Pair skew"};
   function open(ctx) {
@@ -2953,7 +2953,7 @@ globalThis.AtriumLength = (() => {
     const defs = ctx.defs;
     const d = el("dialog", null, "ui-dialog work-dialog length-dialog"); d.setAttribute("aria-label", "Length tuning");
     const opener = document.activeElement;
-    d.onclose = () => { d.remove(); (opener?.getClientRects?.().length && opener !== document.body ? opener : globalThis.AtriumNavHost?.canvas?.())?.focus?.(); };
+    d.onclose = () => { d.remove(); (opener?.getClientRects?.().length && opener !== document.body ? opener : globalThis.WaffleNavHost?.canvas?.())?.focus?.(); };
     const head = el("div", null, "length-head"); head.append(el("h2", "Matched lengths", "ui-dialog-title"));
     const summary = el("p", null, "length-summary"); summary.setAttribute("role", "status");
     const tools = el("div", null, "length-tools");
@@ -2973,7 +2973,7 @@ globalThis.AtriumLength = (() => {
     const phase = el("label", null, "length-check"); const phaseBox = el("input", null, "ui-checkbox"); phaseBox.type = "checkbox"; phase.append(phaseBox, el("span", "Phase match pairs"));
     phase.title = "Static phase matching: compensate each pair's skew near the bend that creates it";
     tools.append(labelled("Pattern", style), labelled("Sides", sided), labelled("Amplitude (mm)", amp), labelled("Gap (mm)", gap), labelled("Miter (%)", miter), labelled("Rounding", rounding));
-    const filters = el("div", null, "length-options"); filters.append(AtriumUI.searchField(search), vias, phase);
+    const filters = el("div", null, "length-options"); filters.append(WaffleUI.searchField(search), vias, phase);
     const list = el("div", null, "length-list ui-dialog-body");
     const report = el("div", null, "length-report"); report.setAttribute("aria-live", "polite");
     const foot = el("div", null, "work-actions ui-dialog-actions");
@@ -3030,7 +3030,7 @@ globalThis.AtriumLength = (() => {
       summary.textContent = visible + " group" + (visible === 1 ? "" : "s") + " · " + members + " members · " + (fails ? fails + " failing" : "all within tolerance");
     }
     async function runTune(keys) {
-      const fields=globalThis.AtriumNumericFields;
+      const fields=globalThis.WaffleNumericFields;
       if(fields?.pending(d) && !await fields.flush(d))return;
       for (const field of [amp, gap, miter]) if (!field.disabled && !field.reportValidity()) return;
       const res = autoTune(board, defs, {...opts(), keys, requireAll: !!keys, style: style.value, amplitude: +amp.value || undefined, gap: +gap.value || undefined,
@@ -3055,7 +3055,7 @@ globalThis.AtriumLength = (() => {
       done);
     search.oninput = paint; viaBox.onchange = paint;
     d.append(head, summary, tools, filters, list, report, foot); document.body.append(d);
-    paint(); globalThis.AtriumShell?.adoptDialog?.(d, {defaultAction: false}); d.showModal?.();
+    paint(); globalThis.WaffleShell?.adoptDialog?.(d, {defaultAction: false}); d.showModal?.();
     return d;
   }
 
@@ -3070,12 +3070,12 @@ globalThis.AtriumLength = (() => {
   }
 
   function inspector(panel, ctx) {
-    const ui = ctx.ui || globalThis.AtriumNavHost?.ui;
+    const ui = ctx.ui || globalThis.WaffleNavHost?.ui;
     if (!ui) return null;
     const doc = ctx.doc, id = ctx.meanderId, def = meanderById(doc, id);
     if (!def) return null;
     const st = meanderStatus(doc, ctx.defs, {project: ctx.project}).find(x => x.id === id);
-    const fmt = v => ctx.len ? ctx.len(v) : globalThis.Atrium?.units?.format ? Atrium.units.format(v, ctx.units || "mm") : (+v).toFixed(3) + " mm";
+    const fmt = v => ctx.len ? ctx.len(v) : globalThis.Waffle?.units?.format ? Waffle.units.format(v, ctx.units || "mm") : (+v).toFixed(3) + " mm";
     const touchedOf = p => {
       const ids = new Set([...(p.modify || []).map(m => m.id), ...(p.remove || [])]);
       return (doc.items || []).filter(i => ids.has(i.id));
@@ -3119,4 +3119,4 @@ globalThis.AtriumLength = (() => {
     meanders, meanderById, meanderOfItem, meanderOfSelection, meanderSignature, meanderStatus, retune, regenerate, removeMeanderPlan, inspector,
     seriesXSignal, matchLength, targetFor, groups, evaluate, evaluateGroup, setTargetFromLongest, csv, open, properties, offset, STYLES: STYLE_NAMES, layerIndex});
 })();
-if (typeof module !== "undefined") module.exports = globalThis.AtriumLength;
+if (typeof module !== "undefined") module.exports = globalThis.WaffleLength;

@@ -19,31 +19,31 @@
 //               address bus. apply(board, plan) writes them (one undo step in the UI).
 //   Rules       Rules scoped with InxSignal / InxSignalClass (query.js) are matched per xSignal, not
 //               per net: rules.js skips them in the net checks and calls drc() here, which measures
-//               each xSignal pad to pad through its series parts (AtriumLength.xSignalLength).
+//               each xSignal pad to pad through its series parts (WaffleLength.xSignalLength).
 //   Pin delays  importPinDelays(board, csv): package pin delay or length per component pin
 //               (Designator, Pin, Delay ps | Length mm/mil). length-tuning.js adds them to
 //               lengths and delays.
 //   MCP         headless(args, host) → the `xsignals` tool.
-globalThis.AtriumXSignals = (() => {
+globalThis.WaffleXSignals = (() => {
   const fail = m => { throw Error(m); };
   const clone = v => JSON.parse(JSON.stringify(v));
-  const L = () => globalThis.AtriumLength, Rl = () => globalThis.AtriumRules;
+  const L = () => globalThis.WaffleLength, Rl = () => globalThis.WaffleRules;
   // Rails and grounds: net-intent.js (isSupply) when loaded, else this regex (one release).
   const POWER_RE = /^(?:[ADPS]?GND\w*|GND\w*|VSS\w*|VCC\w*|VDD\w*|VEE\w*|VBUS\w*|VBAT\w*|VIN\w*|VREF\w*|VTT\w*|VPP\w*|PWR\w*|[+-]?\d+V\d*\w*|[+-]?\d+(?:\.\d+)?V\w*|P\d+V\d*\w*|\+\w+)$/i;
-  const POWER = {test: n => { const N = globalThis.AtriumNetIntent; return N?.isSupply ? N.isSupply(n) : POWER_RE.test(n); }};
+  const POWER = {test: n => { const N = globalThis.WaffleNetIntent; return N?.isSupply ? N.isSupply(n) : POWER_RE.test(n); }};
   const SERIES = /^(R|L|FB|C|RN|RA|RP|RR|Z)\d/i, NETWORK = /^(RN|RA|RP|RR)\d/i;
-  const classScope = name => globalThis.AtriumDesignQueryRecord.selector("xsignalclass", name);
+  const classScope = name => globalThis.WaffleDesignQueryRecord.selector("xsignalclass", name);
   const natural = (a, b) => String(a).localeCompare(String(b), undefined, {numeric: true, sensitivity: "base"});
 
   // ------------------------------------------------------------------ model
   // xSignals and their classes are the signal model's (signals.js: paths and xSignal-class tags). Reads take the
   // board's view; writes change a copy of it and hand it back to the model (one edit).
-  const S = () => globalThis.AtriumSignals || fail("Signals are not loaded.");
+  const S = () => globalThis.WaffleSignals || fail("Signals are not loaded.");
   const view = board => S().xsView(board);
   function write(board, project, fn) {
     const v = {xSignals: clone(view(board).xSignals), xSignalClasses: clone(view(board).xSignalClasses)}, out = fn(v);
     S().applyClasses(project || S().projectOf(board) || fail("Open the board in a project to change its xSignals."), board, v);
-    globalThis.AtriumLength?.invalidate?.(board);
+    globalThis.WaffleLength?.invalidate?.(board);
     return out;
   }
   function topologies(board) {
@@ -114,7 +114,7 @@ globalThis.AtriumXSignals = (() => {
   // signals.js decides when loaded (one definition of a series part: designators, resistor networks,
   // the SeriesPins parameter and the store's overrides); the rule below is its fallback.
   function across(part, pin, store, defs) {
-    const S = globalThis.AtriumSignals;
+    const S = globalThis.WaffleSignals;
     if (S?.series) { for (const [a, b] of S.series(part, defs?.get ? defs.get(part.def) : defs?.[part.def] || null, store)) { if (a === String(pin)) return b; if (b === String(pin)) return a; } return null; }
     const pins = Object.keys(part.pinNets || {}).filter(k => part.pinNets[k]);
     if (pins.length === 2 && SERIES.test(part.ref)) return pins.find(k => k !== String(pin)) ?? null;
@@ -131,7 +131,7 @@ globalThis.AtriumXSignals = (() => {
     if (!src) fail("No component " + fromRef + " on the board.");
     const targets = new Set((Array.isArray(toRefs) ? toRefs : [toRefs]).filter(Boolean));
     for (const r of targets) if (!parts.has(r)) fail("No component " + r + " on the board.");
-    const pins = pinIndex(board), depth = o.depth ?? 2, out = [], sigStore = globalThis.AtriumSignals?.projectOf?.(board)?.signals || null;
+    const pins = pinIndex(board), depth = o.depth ?? 2, out = [], sigStore = globalThis.WaffleSignals?.projectOf?.(board)?.signals || null;
     for (const [pin, net0] of Object.entries(src.pinNets || {}).sort((a, b) => natural(a[0], b[0]))) {
       if (!net0 || (!o.includePower && POWER.test(net0))) continue;
       // Breadth-first over nets; a state is (net, nets so far, parts crossed).
@@ -254,7 +254,7 @@ globalThis.AtriumXSignals = (() => {
     if (Object.keys(p.topologies || {}).length) Object.assign(topologies(board), clone(p.topologies));
     let rules = 0;
     if (o.rules !== false && p.rules.length && Rl()) rules = addRules(board, p.rules, o.project);
-    globalThis.AtriumLength?.invalidate?.(board);
+    globalThis.WaffleLength?.invalidate?.(board);
     return {...res, classes: Object.keys(p.classes).length, rules};
   }
   // Add (or replace by name) rules at the top priority of their type.
@@ -264,8 +264,8 @@ globalThis.AtriumXSignals = (() => {
     for (const spec of list) {
       const T = R.types[spec.type]; if (!T) continue;
       const i = set.list.findIndex(r => r.type === spec.type && r.name.toLowerCase() === spec.name.toLowerCase());
-      const r = {id: i >= 0 ? set.list[i].id : globalThis.Atrium.id(), type: spec.type, name: spec.name, comment: "xSignals wizard", enabled: true, priority: 0, scope: spec.scope};
-      if (T.two) r.scope2 = spec.scope2 || globalThis.AtriumDesignQueryRecord.selector("all");
+      const r = {id: i >= 0 ? set.list[i].id : globalThis.Waffle.id(), type: spec.type, name: spec.name, comment: "xSignals wizard", enabled: true, priority: 0, scope: spec.scope};
+      if (T.two) r.scope2 = spec.scope2 || globalThis.WaffleDesignQueryRecord.selector("all");
       for (const f of T.fields) { const d = f.def; r[f.key] = Array.isArray(d) ? [...d] : d && typeof d === "object" ? {...d} : d; if (f.omitNull && r[f.key] == null) delete r[f.key]; }
       for (const [k, v] of Object.entries(spec)) if (k !== "type" && k !== "scope" && k !== "scope2" && k !== "name" && T.fields.some(f => f.key === k)) r[k] = v;
       for (const f of T.fields) if (r[f.key] === undefined && f.optional) delete r[f.key];
@@ -389,7 +389,7 @@ globalThis.AtriumXSignals = (() => {
       if (!Number.isFinite(d) && !Number.isFinite(len)) { stats.skipped++; continue; }
       stats.pins++; stats.parts.add(ref);
     }
-    globalThis.AtriumLength?.invalidate?.(board);
+    globalThis.WaffleLength?.invalidate?.(board);
     return {pins: stats.pins, parts: [...stats.parts].sort(natural), unknown: [...stats.unknown].sort(natural), skipped: stats.skipped};
   }
 
@@ -434,7 +434,7 @@ globalThis.AtriumXSignals = (() => {
   }
 
   // ------------------------------------------------------------------ wizard dialog
-  function el(tag, text, cls) { return AtriumNavCommon.el(tag, text, cls); }
+  function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
   function button(text, fn, title, variant = "secondary", size = null) {
     const b = el("button", text, "ui-button");
     b.dataset.variant = variant;
@@ -591,7 +591,7 @@ globalThis.AtriumXSignals = (() => {
 
     const importBtn = button("Import pin delays…", async () => {
       try {
-        const f = await (host.pickFile || globalThis.AtriumIO?.pickFile)?.({accept: ".csv,.tsv,.txt"});
+        const f = await (host.pickFile || globalThis.WaffleIO?.pickFile)?.({accept: ".csv,.tsv,.txt"});
         const text = typeof f === "string" ? f : await f?.text?.();
         if (!text) return;
         let r = null; host.edit(() => { r = importPinDelays(board, text); });
@@ -666,7 +666,7 @@ globalThis.AtriumXSignals = (() => {
     foot.append(footStart, footRight);
     d.append(head, body, foot);
     d.addEventListener("close", () => { dlg = null; d.remove(); }, {once: true});
-    document.body.append(d); globalThis.AtriumShell?.adoptDialog?.(d, {initialFocus: preset, defaultAction: false, actions: footRight, order: "provided"}); d.showModal?.();
+    document.body.append(d); globalThis.WaffleShell?.adoptDialog?.(d, {initialFocus: preset, defaultAction: false, actions: footRight, order: "provided"}); d.showModal?.();
     preview();
     return d;
   }
@@ -676,7 +676,7 @@ globalThis.AtriumXSignals = (() => {
     H = host;
     host.registerAction("xsignal-wizard", () => open(host));
   }
-  if (typeof document !== "undefined" && globalThis.AtriumNavCommon?.ready) AtriumNavCommon.ready(install);
+  if (typeof document !== "undefined" && globalThis.WaffleNavCommon?.ready) WaffleNavCommon.ready(install);
 
   return Object.freeze({PRESETS, list, classes, netsOf, add, remove, setClass, discover, classify, plan, apply, addRules, isXsRule, members, ruleGroups, drc, importPinDelays, measure, headless, open, install});
 })();

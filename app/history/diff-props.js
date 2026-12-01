@@ -1,15 +1,15 @@
 "use strict";
-// AtriumDiffProps: the visual diff's property table and status glyphs (Property · Before · After,
+// WaffleDiffProps: the visual diff's property table and status glyphs (Property · Before · After,
 // changed rows struck through and highlighted), shared by the visual diff's inspector (diff-view.js)
 // and the extension proposal review (extensions.js). Styles: diff-props.css.
 //
 //   table(doc, rows, {labels, limit})  rows: [{label, before, after, changed, control?, title?}] -> <table>
 //   glyph(doc, status)                 status: added | removed | moved | modified | properties -> <i>
-//   proposalGroups(rows)               AtriumProposal.inspect rows grouped by the object they change (DOM-free)
+//   proposalGroups(rows)               WaffleProposal.inspect rows grouped by the object they change (DOM-free)
 //   valueText(v, max)                  a JSON value as short text for a cell (DOM-free)
-globalThis.AtriumDiffProps = (() => {
+globalThis.WaffleDiffProps = (() => {
   const GLYPH = Object.freeze({added: "+", removed: "−", moved: "→", modified: "~", properties: "i"});
-  const el = (doc, tag, text, cls) => AtriumNavCommon.elementIn(doc, tag, text, cls);
+  const el = (doc, tag, text, cls) => WaffleNavCommon.elementIn(doc, tag, text, cls);
   function glyph(doc, status) {
     const g = el(doc, "i", GLYPH[status] || "~", "dv-glyph dv-st-" + (GLYPH[status] ? status : "modified"));
     g.setAttribute("aria-hidden", "true");
@@ -39,7 +39,7 @@ globalThis.AtriumDiffProps = (() => {
     const s = typeof v === "string" ? v : JSON.stringify(v);
     return s.length > max ? s.slice(0, max - 1) + "…" : s;
   }
-  // Rows from AtriumProposal.inspect ({index, op, label, detail}) as the visual diff shows them: one
+  // Rows from WaffleProposal.inspect ({index, op, label, detail}) as the visual diff shows them: one
   // group per changed object (status added, removed or properties) with a row per field.
   function proposalGroups(rows) {
     const groups = new Map();

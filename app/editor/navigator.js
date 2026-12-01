@@ -1,5 +1,5 @@
 "use strict";
-globalThis.AtriumNavigator = (() => {
+globalThis.WaffleNavigator = (() => {
   const rowHeight=29, gap=2, pitch=rowHeight+gap, limit=96, overscan=6;
   const collator=new Intl.Collator(undefined,{numeric:true});
   let instance=0;

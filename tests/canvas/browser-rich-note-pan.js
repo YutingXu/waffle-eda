@@ -8,8 +8,8 @@ async function trace(cdp){const done=new Promise(r=>cdp.once("Tracing.tracingCom
   try {
     await page.goto(pathToFileURL(path.join(__dirname,"../../app/index.html")).href);await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();await page.locator("#doc-name").filter({hasText:"Sensor board"}).waitFor();
     await page.evaluate(async()=>{
-      const H=AtriumNavHost,A=Atrium,P=A.project("Notebook pan",[]),d=P.documents[0];
-      await AtriumLazy.need("AtriumPrefs");AtriumPrefs.set("checks.liveErc",false);
+      const H=WaffleNavHost,A=Waffle,P=A.project("Notebook pan",[]),d=P.documents[0];
+      await WaffleLazy.need("WafflePrefs");WafflePrefs.set("checks.liveErc",false);
       d.id="bench";P.documents=[d];P.parameters={Owner:"Analog team",Gain:"4k7",Temperature:"23 °C"};const size=2.2;
       for(let n=0;n<500;n++) {
         const key=n?"owner":"gain";
@@ -17,16 +17,16 @@ async function trace(cdp){const done=new Promise(r=>cdp.once("Tracing.tracingCom
           {style:"h2",runs:[{type:"text",text:"Measurement "+n}]},{style:"paragraph",runs:[{type:"text",text:"Probe at "},{type:"field",expression:"project."+key,binding:{scope:"project",field:key}},{type:"text",text:" before enabling output.",italic:true}]},
           {style:"check",checked:n%3===0,runs:[{type:"text",text:"Record DC offset",bold:true}]}]}});
       }
-      await H.replaceProject(P,{force:true,dirty:false});H.selectDocument(d.id);await AtriumLazy.need("AtriumRichText");await AtriumRichText.ready();
-      for(const item of d.items)AtriumRichText.layout(P,d,item);
-      window.benchNotes={n:d.items.length,initial:{...AtriumRichText.stats}};
+      await H.replaceProject(P,{force:true,dirty:false});H.selectDocument(d.id);await WaffleLazy.need("WaffleRichText");await WaffleRichText.ready();
+      for(const item of d.items)WaffleRichText.layout(P,d,item);
+      window.benchNotes={n:d.items.length,initial:{...WaffleRichText.stats}};
       H.edit(()=>{P.parameters.Gain="8k2";},"Change amplifier gain",[]);
-      for(const item of d.items)AtriumRichText.layout(P,d,item);
-      benchNotes.edited={...AtriumRichText.stats};
+      for(const item of d.items)WaffleRichText.layout(P,d,item);
+      benchNotes.edited={...WaffleRichText.stats};
     });
-    await page.waitForFunction(() => !!globalThis.benchNotes?.edited && !globalThis.AtriumMotion?.active());
+    await page.waitForFunction(() => !!globalThis.benchNotes?.edited && !globalThis.WaffleMotion?.active());
     const setup=await page.evaluate(async()=>{
-      const h=AtriumNavHost;h.view().restoreCamera({cx:635,cy:226,scale:2.6,referenceScale:1.5});h.redraw();
+      const h=WaffleNavHost;h.view().restoreCamera({cx:635,cy:226,scale:2.6,referenceScale:1.5});h.redraw();
       await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const b=h.canvas().getBoundingClientRect();
       return {cx:b.left+b.width/2,cy:b.top+b.height/2,revision:h.revision(),camera:h.view().camera(),bench:benchNotes};
     });
@@ -36,7 +36,7 @@ async function trace(cdp){const done=new Promise(r=>cdp.once("Tracing.tracingCom
     await page.evaluate(()=>{window.frames=[];window.recording=true;performance.mark("notes-start");requestAnimationFrame(function loop(t){if(recording){frames.push(t);performance.mark("notes-frame");requestAnimationFrame(loop);}});});
     for(let i=0;i<140;i++) {await page.mouse.move(setup.cx+150*Math.sin(i/16),setup.cy+75*Math.cos(i/19));await page.waitForTimeout(11);}
     await page.mouse.up({button:"middle"});
-    const out=await page.evaluate(()=>{window.recording=false;performance.mark("notes-end");return {frames:window.frames,stats:{...AtriumRichText.stats},cam:AtriumNavHost.view().camera()};});
+    const out=await page.evaluate(()=>{window.recording=false;performance.mark("notes-end");return {frames:window.frames,stats:{...WaffleRichText.stats},cam:WaffleNavHost.view().camera()};});
     assert.notEqual(out.cam.cx,setup.camera.cx,"trusted middle-button drag pans the live editor");
     const t=await trace(cdp),start=t.find(x=>x.name==="notes-start"),end=t.find(x=>x.name==="notes-end"),main=t.filter(e=>e.pid===start.pid&&e.tid===start.tid&&e.ts<=end.ts&&e.ts+(e.dur||0)>=start.ts);
     const marks=main.filter(e=>e.name==="notes-frame").sort((a,b)=>a.ts-b.ts),tasks=main.filter(e=>e.ph==="X"&&["RunTask","ThreadControllerImpl::RunTask"].includes(e.name)&&e.dur>0),wall=[],cpu=[];

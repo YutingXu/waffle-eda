@@ -1,24 +1,24 @@
 "use strict";
 (() => {
-  const A=Atrium, $=id=>document.getElementById(id);
+  const A=Waffle, $=id=>document.getElementById(id);
   // The active pane's canvas and view. Split view swaps these when another pane is activated.
-  let canvas=$("canvas"), view=AtriumCanvas.create(canvas);
+  let canvas=$("canvas"), view=WaffleCanvas.create(canvas);
   if(matchMedia("(max-width:620px)").matches)document.body.classList.add("hide-left","hide-right");
   const uid=A.id;
-  const {el, appendPropertyRow: row, measure, button: navButton, icon} = AtriumNavCommon;
+  const {el, appendPropertyRow: row, measure, button: navButton, icon} = WaffleNavCommon;
   function btn(text,act,cls) {const n=el("button",text,cls);n.type="button";if(typeof act==="function")n.onclick=act;else n.dataset.action=act;return n;}
-  function inspectorButton(text,act,cls) {const n=btn(text,act,cls);return globalThis.AtriumUI?.button(n,"secondary")??n;}
+  function inspectorButton(text,act,cls) {const n=btn(text,act,cls);return globalThis.WaffleUI?.button(n,"secondary")??n;}
   function info(text) {const node=$("status");if(node&&node.textContent!==text)node.textContent=text;}
   // i18n: the status text may be shown translated (i18n-dom.js); compare with both.
-  const loadingStatus=()=>{const t=$("status")?.textContent;return t==="Loading…"||t===globalThis.AtriumI18n?.text?.("Loading…","status");};
-  let project, current, defs, selected=null,tool="select",pending=null,ghostAngle=0,drag=null,chain=[],routeNet="",routeWidth=globalThis.AtriumPref?.get("pcb.trackWidth",.25)||.25,layer="Top",grid=true,highlight="",hidden=new Set(),refScale=1,showUnrouted=globalThis.AtriumPref?.get("pcb.showRatsnest",true)!==false,focusedPart=null,swapFootprint=null;
+  const loadingStatus=()=>{const t=$("status")?.textContent;return t==="Loading…"||t===globalThis.WaffleI18n?.text?.("Loading…","status");};
+  let project, current, defs, selected=null,tool="select",pending=null,ghostAngle=0,drag=null,chain=[],routeNet="",routeWidth=globalThis.WafflePref?.get("pcb.trackWidth",.25)||.25,layer="Top",grid=true,highlight="",hidden=new Set(),refScale=1,showUnrouted=globalThis.WafflePref?.get("pcb.showRatsnest",true)!==false,focusedPart=null,swapFootprint=null;
   let revision=0,authoredRevision=0,pointer=null,dirty=false,history=[],future=[],frame=0,openBusy=false,libraryTarget=null;
   let schematicNetHighlight=null;
   const emptyHighlightMembers={ids:new Set(),pins:[]};
   const dialog=$("library-dialog"), query=$("library-search");
   let selectedIds=new Set(),clipboard=null,paste=null,layerMode="all";
   let guideSession=null,guideResult=null,smartGuides=true,designatorFollow=false;
-  let pcbEdit=null; // AtriumPCBEdit controller (flip, lock, unions, multi-edit, Find Similar, snap, HUD)
+  let pcbEdit=null; // WafflePCBEdit controller (flip, lock, unions, multi-edit, Find Similar, snap, HUD)
   let layerCache=null,measureStart=null,measureEnd=null,selectionVersion=0,highlightSelectionVersion=-1;
   // Navigation modules (nav-common.js): events, render contributions and registered actions.
   const navListeners=new Map(),navRenderers=new Set(),navActions=new Map();let navVersion=0;
@@ -30,7 +30,7 @@
     const netChosen=keepHighlight&&highlightSelectionVersion===selectionVersion;
     selectedIds=new Set(ids);selectionVersion++;if(netChosen)highlightSelectionVersion=selectionVersion;fieldSel=null;
     selected=selectedIds.has(primary)?primary:selectedIds.values().next().value??null;
-    globalThis.AtriumExtensions?.notify("selectionChanged");navEmit("selection");
+    globalThis.WaffleExtensions?.notify("selectionChanged");navEmit("selection");
   }
   function single(id){assignSelection(id?[id]:[],id);}
   const documentViews=new Map();
@@ -57,7 +57,7 @@
     pendingInput=pendingInput.filter(q=>q.p!==p);
     for(const [id,owner] of coldContacts)if(owner===p)coldContacts.delete(id);
     canvasInput?.prune();
-    globalThis.AtriumCamera?.takeCamera?.(p.view);
+    globalThis.WaffleCamera?.takeCamera?.(p.view);
     p.view.pausePaint?.();
   }
   const splitKey="atrium-split-v1";
@@ -123,7 +123,7 @@
     resetTools();
     activePane=p;view=p.view;canvas=p.canvas;current=p.docId;
     ({refScale,hidden,layer,layerMode}=p.state);layerCache=null;
-    const d=doc();assignSelection(linkedIds(d,oldDoc,oldIds));globalThis.AtriumExtensions?.notify("activeDocumentChanged");
+    const d=doc();assignSelection(linkedIds(d,oldDoc,oldIds));globalThis.WaffleExtensions?.notify("activeDocumentChanged");
     p.stage.append($("tools"));
     refresh();navEmit("document");
   }
@@ -169,7 +169,7 @@
       // One layout per frame; the panes then redraw in that frame (paneObserver).
       const follow=ev=>{last={clientX:ev.clientX,clientY:ev.clientY};if(!raf)raf=requestAnimationFrame(apply);};
       // It ends with its capture (released, cancelled or taken), never on a later hover.
-      globalThis.AtriumPointerDrag.follow(sash,e,{move:follow,end:()=>{if(raf)cancelAnimationFrame(raf);apply();sash.classList.remove("is-dragging");saveSplit();}});
+      globalThis.WafflePointerDrag.follow(sash,e,{move:follow,end:()=>{if(raf)cancelAnimationFrame(raf);apply();sash.classList.remove("is-dragging");saveSplit();}});
     });
     sash.addEventListener("dblclick",()=>{splitState.ratio=.5;applySplitLayout();saveSplit();});
     sash.addEventListener("keydown",e=>{
@@ -198,7 +198,7 @@
     sash.setAttribute("aria-valuemin","10");sash.setAttribute("aria-valuemax","90");
     host.append(sash,stage);
     const saved=documentViews.get(id);
-    const p={canvas:c,stage,view:AtriumCanvas.create(c),docId:id,version:0,sig:"",
+    const p={canvas:c,stage,view:WaffleCanvas.create(c),docId:id,version:0,sig:"",
       state:saved?{refScale:saved.refScale,hidden:new Set(saved.hidden),layer:saved.layer,layerMode:saved.layerMode}:{refScale:1,hidden:new Set(),layer:"Top",layerMode:"all"}};
     panes.push(p);p.view.saveWritePending?.(folderPending||folderSaving);p.view.onRepaint?.(cameraMoving=>paneRepaint(p,cameraMoving));splitState={orientation,ratio:clampRatio(ratio)};applySplitLayout();
     bindCanvas(c);bindSash(sash);paneObserver.observe(c);
@@ -233,7 +233,7 @@
     let saved=null;try{saved=JSON.parse(globalThis.sessionStorage?.getItem(splitKey)||"null");}catch{}
     if(saved&&docById(saved.doc))openSplit(saved.orientation==="down"?"down":"right",saved.doc,{focus:false,ratio:saved.ratio});
   }
-  const shortcutBinding=(action,kind=doc()?.kind)=>globalThis.AtriumKeymap?.hintKey(action,kind);
+  const shortcutBinding=(action,kind=doc()?.kind)=>globalThis.WaffleKeymap?.hintKey(action,kind);
   function chromeAttribute(node,name,value){if(node.getAttribute(name)!==value)node.setAttribute(name,value);}
   function chromeFlag(node,name,value){if(node[name]!==value)node[name]=value;}
   const actionSelector=actions=>actions.map(action=>'[data-action="'+action+'"]').join(",");
@@ -242,7 +242,7 @@
     const isSplit=!!panes[1],kind=doc().kind;
     if(!force&&lastSplitTitleKind===kind&&lastSplitTitleState===isSplit)return;
     lastSplitTitleKind=kind;lastSplitTitleState=isSplit;
-    const C=globalThis.AtriumNavCommon;
+    const C=globalThis.WaffleNavCommon;
     const toggle=document.querySelector('.editor-tabbar [data-action="split-toggle"]');
     if(toggle){
       const label=isSplit?"Close split":"Split editor right";
@@ -250,7 +250,7 @@
       toggle.setAttribute("aria-label",label);
     }
     const counterpart=pcb()?"Split with Schematic":"Split with Board";
-    const label=globalThis.AtriumI18n?.text?.(counterpart,"menu")??counterpart;
+    const label=globalThis.WaffleI18n?.text?.(counterpart,"menu")??counterpart;
     for(const n of document.querySelectorAll('[data-action="split-counterpart"]')){
       if(n.getAttribute("role")==="menuitem"){
         if(n.textContent!==label)n.textContent=label;
@@ -282,30 +282,30 @@
       if(cap.title!==name)cap.title=name;
       if(p!==first())chromeAttribute(p.stage,"aria-label",(name||"Design")+" (second view)");
     }
-    /* chords-tabs */const T=globalThis.AtriumSplitTabs;if(T)T.sync();else if(second)globalThis.AtriumLazy?.need?.("AtriumSplitTabs").then(()=>syncSplit(),()=>{});
-    /* split-follow */const F=globalThis.AtriumSplitFollow;if(F)F.sync();else if(second)globalThis.AtriumLazy?.need?.("AtriumSplitFollow").then(()=>syncSplit(),()=>{});
+    /* chords-tabs */const T=globalThis.WaffleSplitTabs;if(T)T.sync();else if(second)globalThis.WaffleLazy?.need?.("WaffleSplitTabs").then(()=>syncSplit(),()=>{});
+    /* split-follow */const F=globalThis.WaffleSplitFollow;if(F)F.sync();else if(second)globalThis.WaffleLazy?.need?.("WaffleSplitFollow").then(()=>syncSplit(),()=>{});
   }
   const first=()=>panes[0];
   let tabDropInstalled=false;
   function installTabDrop(){
-    if(tabDropInstalled || !globalThis.AtriumTabDrop)return;
-    AtriumTabDrop.install({panes,docById,activatePane,selectDocument,openSplit,showInOther,info,el,
+    if(tabDropInstalled || !globalThis.WaffleTabDrop)return;
+    WaffleTabDrop.install({panes,docById,activatePane,selectDocument,openSplit,showInOther,info,el,
       splitState:()=>splitState,activePane:()=>activePane,current:()=>current,canvas:()=>canvas});
     tabDropInstalled=true;
   }
   let starter=true;
-  if(!project)project=A.project("Untitled",AtriumParts.catalogue);
+  if(!project)project=A.project("Untitled",WaffleParts.catalogue);
   current=starter?project.documents[0].id:A.preferredDocument(project,"pcb")?.id||project.documents[0].id;
   let lengthSession=null,lengthPointer=null,lengthPrefs={style:"accordion"};
-  // PCB interactive router (AtriumRouter / AtriumDiffPair). Schematic wires keep the chain code.
-  let fencePreview=null;   // AtriumViaFence preview overlay while the Via Fencing panel is open
+  // PCB interactive router (WaffleRouter / WaffleDiffPair). Schematic wires keep the chain code.
+  let fencePreview=null;   // WaffleViaFence preview overlay while the Via Fencing panel is open
   let routeFromNet=null,routeSession=null,routePreview=null,routePointer=null,routeArm=null,routeCornerOverride=null,routeModeOverride=null,routePrefs={},routeWidthSet=false,clickCtrl=false;
-  // Dynamic re-route on component drag (AtriumRouter.dragSession) and tabbed-routing defaults.
+  // Dynamic re-route on component drag (WaffleRouter.dragSession) and tabbed-routing defaults.
   let dragPreview=null,dragPrefs={enabled:true,maxConnections:32};
   // Part text (sch-fields.js): a sheet field (Designator, Comment, visible parameter) that is selected or under
   // the pointer, and a press on part text on a sheet or a board, which moves that text and not the part.
   var fieldSel=null,fieldHover=null;
-  const SF=()=>globalThis.AtriumSchFields;
+  const SF=()=>globalThis.WaffleSchFields;
   function fieldFocus(){
     const t=drag?.kind==="text"&&drag.t.key&&drag.t;
     return pcb()?null:t?{id:t.item.id,key:t.key,mode:"drag"}:fieldSel?{...fieldSel,mode:"selected"}:fieldHover&&tool==="select"&&!drag?{...fieldHover,mode:"hover"}:null;
@@ -313,15 +313,15 @@
   function textAt(p){
     const d=doc();
     if(d.kind!=="schematic"&&d.kind!=="pcb")return null;
-    if(!SF())globalThis.AtriumLazy?.need?.("AtriumSchFields").catch(()=>{});
+    if(!SF())globalThis.WaffleLazy?.need?.("WaffleSchFields").catch(()=>{});
     return tool==="select"?SF()?.pick(view,d,defs,p,{...lineOpts(),selectable:i=>selectable(i)}):null;
   }
   const routing=()=>tool==="route"||tool==="route-diffpair";
-  const useRouter=()=>pcb()&&routing()&&!!globalThis.AtriumRouter;
+  const useRouter=()=>pcb()&&routing()&&!!globalThis.WaffleRouter;
   let movingObject=null,keyboardPoint=false,routeStops=[],routeMode="",reverseBend=false,shortcutStatus="",wireAtCursor=false;
   const doc=()=>docById(current)||project.documents[0];
   const active=()=>selected==null?undefined:doc().items.find(i=>i.id===selected);
-  const documentItems=d=>globalThis.AtriumUndoStore?.documentItems?.(d,project);
+  const documentItems=d=>globalThis.WaffleUndoStore?.documentItems?.(d,project);
   const pcb=()=>doc().kind==="pcb";
   const screen=(e,c=canvas)=>{const b=c.getBoundingClientRect();return [e.clientX-b.left,e.clientY-b.top];};
   const round=n=>Number(n.toFixed(4));
@@ -329,14 +329,14 @@
   const U=A.units,unit=()=>U.normal(project.units),len=(mm,digits)=>U.format(mm,unit(),digits),unitLabel=name=>name+" ("+unit()+")";
   const coordX=$("coord-x"),coordY=$("coord-y"),coordinatePrecision={fixed:true};
   function showCoords(p){
-    if(p&&globalThis.AtriumBoardShape&&pcb())p=AtriumBoardShape.toUser(doc(),p);
+    if(p&&globalThis.WaffleBoardShape&&pcb())p=WaffleBoardShape.toUser(doc(),p);
     const u=unit(),mm=u==="mm",digits=mm?2:1,precision=mm?coordinatePrecision:undefined;
     const x=p?U.format(p[0],u,digits,precision):"—",y=p?U.format(p[1],u,digits,precision):"—";
     if(coordX&&coordX.textContent!==x)coordX.textContent=x;
     if(coordY&&coordY.textContent!==y)coordY.textContent=y;
   }
   function syncUnits(){
-    const label=$("unit-toggle-label"), I=globalThis.AtriumI18n;
+    const label=$("unit-toggle-label"), I=globalThis.WaffleI18n;
     if(label){
       const key=unit()==="mil"?"status.switch_to_mm":"status.switch_to_mil";
       const text=I?.t(key)??(unit()==="mil"?"Switch to mm":"Switch to mil");
@@ -351,15 +351,15 @@
   }
   const gridText=()=>"Snap grid "+len(doc().grid);
   const overview=()=>pcb()?"Board layout":"Schematic";
-  const propLabel={frame:"Frame",...(globalThis.AtriumSchObjects?.LABELS||{}),part:"Component",wire:"Wire",track:"Track",via:"Via",pad:"Pad",label:"Text",netlabel:"Net label",junction:"Junction",graphic:"Graphic"};
+  const propLabel={frame:"Frame",...(globalThis.WaffleSchObjects?.LABELS||{}),part:"Component",wire:"Wire",track:"Track",via:"Via",pad:"Pad",label:"Text",netlabel:"Net label",junction:"Junction",graphic:"Graphic"};
   const lineOpts=()=>({hidden,layer,layerMode,grid,selected,selectedIds,highlight,showUnrouted,transientGeometry:!!drag?.before,routing:routing()||tool==="via",width:routeWidth});
-  const blockOverlay=()=>globalThis.AtriumBlocks?.overlay(pointer)||null;
-  const touchFree=()=>globalThis.AtriumCanvasInput?.ignoreSnap() || globalThis.AtriumTouchPrecision?.free(canvas);
-  const snapAt=p=>touchFree()?p:useRouter()&&globalThis.AtriumRouteFeel?AtriumRouteFeel.snap(p):(pcbEdit&&pcb()&&pcbEdit.snap(p))||view.snapPoint(doc(),defs,p,{...lineOpts(),grid:pcbEdit&&pcb()?pcbEdit.snapPrefs.grid:true});
-  function nets(d=doc()){return A.sheetNets(project,d,defs,globalThis.AtriumNavHost);}
+  const blockOverlay=()=>globalThis.WaffleBlocks?.overlay(pointer)||null;
+  const touchFree=()=>globalThis.WaffleCanvasInput?.ignoreSnap() || globalThis.WaffleTouchPrecision?.free(canvas);
+  const snapAt=p=>touchFree()?p:useRouter()&&globalThis.WaffleRouteFeel?WaffleRouteFeel.snap(p):(pcbEdit&&pcb()&&pcbEdit.snap(p))||view.snapPoint(doc(),defs,p,{...lineOpts(),grid:pcbEdit&&pcb()?pcbEdit.snapPrefs.grid:true});
+  function nets(d=doc()){return A.sheetNets(project,d,defs,globalThis.WaffleNavHost);}
   function schematicHighlight(d){
     if(!schematicNetHighlight||d.kind!=="schematic")return;
-    const occurrences=schematicNetHighlight.get(d.id), instance=AtriumNavCommon.paletteInstance(navHost,d.id);
+    const occurrences=schematicNetHighlight.get(d.id), instance=WaffleNavCommon.paletteInstance(navHost,d.id);
     const members=instance?occurrences?.get(instance):occurrences?.values().next().value;
     return members||emptyHighlightMembers;
   }
@@ -373,29 +373,29 @@
     defsKey=key;defsOuter=outer;
   }
   function refreshDefs(force,libraryPossible=true){
-    const store=globalThis.AtriumUndoStore;
+    const store=globalThis.WaffleUndoStore;
     if(store&&store!==observedLibraryStore){
       observedLibraryStore=store;
       store.onLibraryChange?.(()=>{refreshDefs(true);if(viewportVisible)redraw(true);});
     }
-    layerCache=null;globalThis.AtriumCanvas?.edited?.(libraryPossible);syncDefinitionIndex(store,force);
+    layerCache=null;globalThis.WaffleCanvas?.edited?.(libraryPossible);syncDefinitionIndex(store,force);
   }
   // Related copies keep document IDs. A separate identity follows Undo across File › Open.
   let fileSession={}, folderDerived=false, folderPending=false, folderSaving=false, releaseSavedWork=null;
-  const folder=()=>fileSession.folder,FUI=()=>globalThis.AtriumFolderProjectUI;
-  const folderUI=()=>AtriumLazy.need("AtriumFolderProjectUI");
+  const folder=()=>fileSession.folder,FUI=()=>globalThis.WaffleFolderProjectUI;
+  const folderUI=()=>WaffleLazy.need("WaffleFolderProjectUI");
   function importSession(){
-    return globalThis.AtriumEditorFiles?.importStatus(fileSession.imported,navHost) || null;
+    return globalThis.WaffleEditorFiles?.importStatus(fileSession.imported,navHost) || null;
   }
   function importSessionChanged(){
     navEmit("import-session",importSession());
-    globalThis.AtriumEditorFiles?.syncImportHint(navHost);
+    globalThis.WaffleEditorFiles?.syncImportHint(navHost);
   }
   function setFileSession(next){
     if(next===fileSession)return;
     fileSession.imported?.operation?.controller.abort();
     fileSession=next;
-    if(!next.imported)globalThis.AtriumImportSaveView?.clearHint();
+    if(!next.imported)globalThis.WaffleImportSaveView?.clearHint();
   }
   function folderContext(documentId){
     return {project:()=>project,current:()=>documentId??current,host:()=>navHost,session:folder,derived:()=>folderDerived,leave,info,dirty:dirtyState,
@@ -404,7 +404,7 @@
       saving:setFolderSaving,
       updated(detail){refreshDefs();refresh();
         const schematic=detail?.kind==="schematic"||detail?.kind==="project"||detail?.kind==="library";
-        if(schematic)AtriumHierarchy.invalidatePublished(project);
+        if(schematic)WaffleHierarchy.invalidatePublished(project);
         // A board reloaded from disk can change the ECO without an editor edit or navigation.
         if(schematic||detail?.kind==="pcb"&&detail.purpose==="disk")navEmit("folder-owner",detail);
       },explorer:renderExplorer,
@@ -430,11 +430,11 @@
     }
   }
   function leaveFolder(){fileSession.close?.();setFolderPending(false);setFolderSaving(false);}
-  function dirtyState(v){if(dirty!==v)navEmit("dirty",v);/* doc-tabs: saved state */dirty=v;globalThis.AtriumHost?.setDirty?.(v,starter?null:project.name);document.title=starter?"Waffle":(dirty?"• ":"")+project.name+" — Waffle";
+  function dirtyState(v){if(dirty!==v)navEmit("dirty",v);/* doc-tabs: saved state */dirty=v;globalThis.WaffleHost?.setDirty?.(v,starter?null:project.name);document.title=starter?"Waffle":(dirty?"• ":"")+project.name+" — Waffle";
     // Status-bar marker for unsaved changes; click to save.
     let u=document.getElementById("unsaved");
     if(!u){const st=document.getElementById("status");if(st){
-      const chrome=globalThis.AtriumNavCommon;
+      const chrome=globalThis.WaffleNavCommon;
       u=chrome.elWithAttributes("button",null,"status-unsaved status-action",{id:"unsaved",type:"button","aria-label":"Save unsaved changes"});
       u.append(chrome.elWithAttributes("span","●","",{"aria-hidden":"true"}),chrome.el("span","Unsaved","status-unsaved-label"));
       u.onclick=()=>save();st.before(u);
@@ -442,13 +442,13 @@
     if(u){chromeFlag(u,"hidden",!dirty);syncUnsavedTitle();}}
   function syncUnsavedTitle(){
     const button=$("unsaved");
-    if(button)globalThis.AtriumNavCommon?.shortcutTitle(button,"Save unsaved changes",shortcutBinding("save",folder()?.document(current)?.kind));
+    if(button)globalThis.WaffleNavCommon?.shortcutTitle(button,"Save unsaved changes",shortcutBinding("save",folder()?.document(current)?.kind));
   }
-  function persist(){return folder()?.flushDrafts() ?? globalThis.AtriumAutosave?.flush();}
-  const mirrorWorkspace=()=>globalThis.AtriumProjectWindowClient?.isMirror() ? globalThis.AtriumProjectWindowClient : null;
+  function persist(){return folder()?.flushDrafts() ?? globalThis.WaffleAutosave?.flush();}
+  const mirrorWorkspace=()=>globalThis.WaffleProjectWindowClient?.isMirror() ? globalThis.WaffleProjectWindowClient : null;
   function forwardMirror(kind,data){return mirrorWorkspace().forward(kind,data).catch(e=>{info(e.message);return false;});}
   function change(options){
-    const span=globalThis.AtriumDiagnostics?.performance?.begin("editor","edit");
+    const span=globalThis.WaffleDiagnostics?.performance?.begin("editor","edit");
     return span ? span.run(applyChange,options) : applyChange(options);
   }
   function applyChange({undoRecorded=false,source,touched,persistDerived=false}={}){
@@ -460,7 +460,7 @@
         if(source!=="pours")r.mirror.submit(project,after,r.label).catch(e=>info(e.message));
         assignSelection(r.state.ids||[],r.state.selected);revision++;refreshDefs();refresh();return;
       }
-      if(r.project===project){project=revive(r.state);current=r.state.current;assignSelection(r.state.ids||[r.state.selected].filter(Boolean),r.state.selected);revision++;refreshDefs();refresh();globalThis.AtriumRevisions?.guard?.(project);return;}
+      if(r.project===project){project=revive(r.state);current=r.state.current;assignSelection(r.state.ids||[r.state.selected].filter(Boolean),r.state.selected);revision++;refreshDefs();refresh();globalThis.WaffleRevisions?.guard?.(project);return;}
       checkpoint0(r.state,r.label);
     }
     const trace=globalThis.__waffleFrameTrace,started=trace?performance.now():0;
@@ -470,7 +470,7 @@
     if(clearNet){highlight="";schematicNetHighlight=null;highlightSelectionVersion=-1;}
     if(source==="pours")editPipeline?.suspend();else editPipeline?.supersede();
     if(!undoRecorded){
-      const store=(UNDO||=globalThis.AtriumUndoStore);
+      const store=(UNDO||=globalThis.WaffleUndoStore);
       folderDerived=!!folder()&&source==="pours"&&!persistDerived;
       try{
         if(store?.record&&store.root()===project&&(folder()||source==="numeric-field"||source==="pours"&&touched||source==null&&(touched||visibleBoard()))&&source!=="undo")store.record(project,touched);
@@ -478,17 +478,17 @@
       }finally{folderDerived=false;}
     }
     const scopeStep = scopeCheckpoint ? history.at(-1) : null; scopeCheckpoint = false;
-    if (!source && globalThis.AtriumWorkbench?.reviewScope?.(project,revision,scopeStep)) {if(folder())UNDO?.record(project,[]);else UNDO?.touch(project,[]);}
+    if (!source && globalThis.WaffleWorkbench?.reviewScope?.(project,revision,scopeStep)) {if(folder())UNDO?.record(project,[]);else UNDO?.touch(project,[]);}
     dirtyState(folder()?folder().dirty:true);refreshDefs(false,source!=="pours");
-    if(!folder())globalThis.AtriumAutosave?.schedule();
-    refresh(!source);editPipeline?.resume();globalThis.AtriumExtensions?.notify("documentChanged");navEmit("change",{source});
+    if(!folder())globalThis.WaffleAutosave?.schedule();
+    refresh(!source);editPipeline?.resume();globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",{source});
     if(clearNet)navEmit("highlight");
     trace?.commit(started,performance.now());
   }
   // Keep JSON snapshots until the lazy undo store can lift them into shared history.
-  let UNDO=globalThis.AtriumUndoStore;const revive=(s,h)=>UNDO?UNDO.rollback(s,h):JSON.parse(s.project);
-  const snapshot=()=>{const meta={current,selected,ids:[...selectedIds],fileSession,imports:globalThis.AtriumImportReports?.capture()};
-    if(!(UNDO||=globalThis.AtriumUndoStore))return {project:JSON.stringify(project),...meta};
+  let UNDO=globalThis.WaffleUndoStore;const revive=(s,h)=>UNDO?UNDO.rollback(s,h):JSON.parse(s.project);
+  const snapshot=()=>{const meta={current,selected,ids:[...selectedIds],fileSession,imports:globalThis.WaffleImportReports?.capture()};
+    if(!(UNDO||=globalThis.WaffleUndoStore))return {project:JSON.stringify(project),...meta};
     const state=UNDO.mark(project,meta);
     // Align the index to the journal before a command caches geometry.
     if(defsOuter!==UNDO.outer?.())syncDefinitionIndex(UNDO);
@@ -496,20 +496,20 @@
   };
   // revisions: a released revision is read-only. Direct edits (drags, placement) that checkpoint are
   // reverted at their change(); a project replaced meanwhile (Open) keeps its undo step.
-  var lockRevert=null,scopeCheckpoint=false;function checkpoint(state=snapshot(),label,targets=[current]){const mirror=mirrorWorkspace();if(mirror||targets.some(id=>folder()?.canEdit(id)===false||globalThis.AtriumCollabLock?.guard(id))||globalThis.AtriumRevisions?.guard?.(project,true)){lockRevert={state,label,project,mirror};return;}return checkpoint0(state,label);}
-  function checkpoint0(state,label){scopeCheckpoint=true;if(UNDO)return UNDO.checkpoint(history,future,state,label);globalThis.AtriumLazy?.need?.("AtriumUndoStore");history.push(state);let size=state.project.length;for(let i=history.length-2;i>=0;i--){size+=history[i].project.length;if(size>16000000||history.length-i>45){history.splice(0,i+1);break;}}future=[];}
+  var lockRevert=null,scopeCheckpoint=false;function checkpoint(state=snapshot(),label,targets=[current]){const mirror=mirrorWorkspace();if(mirror||targets.some(id=>folder()?.canEdit(id)===false||globalThis.WaffleCollabLock?.guard(id))||globalThis.WaffleRevisions?.guard?.(project,true)){lockRevert={state,label,project,mirror};return;}return checkpoint0(state,label);}
+  function checkpoint0(state,label){scopeCheckpoint=true;if(UNDO)return UNDO.checkpoint(history,future,state,label);globalThis.WaffleLazy?.need?.("WaffleUndoStore");history.push(state);let size=state.project.length;for(let i=history.length-2;i>=0;i--){size+=history[i].project.length;if(size>16000000||history.length-i>45){history.splice(0,i+1);break;}}future=[];}
   function resetHistory(verifiedProject=null){
     history=[];future=[];lockRevert=null;scopeCheckpoint=false;
-    (UNDO||=globalThis.AtriumUndoStore)?.reset(verifiedProject);
+    (UNDO||=globalThis.WaffleUndoStore)?.reset(verifiedProject);
   }
   // n<0 undoes and n>0 redoes |n| steps in one restore (History panel jumps); tree switches to an alternate branch's state.
   function undo(redo=false,n=redo?1:-1,tree=null){
     if(mirrorWorkspace())return !starter&&forwardMirror(redo?"redo":"undo");
     if(drag)endDrag(true);
-    globalThis.AtriumCanvasInput?.cancelSketch?.(canvas);
+    globalThis.WaffleCanvasInput?.cancelSketch?.(canvas);
     if(routeSession){if(!redo&&!tree)executeKey("route-back");return;}
-    if(globalThis.AtriumCollabLock?.guard(current))return;
-    if(!tree&&globalThis.AtriumCollabLive?.undo(redo))return;
+    if(globalThis.WaffleCollabLock?.guard(current))return;
+    if(!tree&&globalThis.WaffleCollabLive?.undo(redo))return;
     if(tree)navEmit("replace",{sameProject:true,reason:"branch"});/* a private branch of this project */
     const source=n>0?future:history,target=n>0?history:future;
     if(!tree&&!source.length)return;
@@ -518,16 +518,16 @@
     const restored=UNDO?UNDO.root():JSON.parse(saved.project);
     if(units0)restored.units=units0;else delete restored.units;
     const newSession=saved.fileSession!==fileSession;
-    if(newSession){globalThis.AtriumHost?.clearProjectPath?.();setFileSession(saved.fileSession);}
-    const reports=globalThis.AtriumImportReports, imports=reports?.capture();
+    if(newSession){globalThis.WaffleHost?.clearProjectPath?.();setFileSession(saved.fileSession);}
+    const reports=globalThis.WaffleImportReports, imports=reports?.capture();
     reports?.restore(fileSession,saved.imports);
     if(imports!==saved.imports)folder()?.markSidecarsDirty();
     project=restored;current=saved.current;folder()?.focus(current);
     assignSelection(saved.ids||[saved.selected].filter(Boolean),saved.selected);resetTools();
     const needsFit=switching && !restoreDocumentView(false);
     change({source:"undo"});
-    if(newSession){if(fileSession.imported)globalThis.AtriumEditorFiles?.bindSource(fileSession.imported);importSessionChanged();}
-    if(needsFit)fit();globalThis.AtriumMotion?.undone?.(doc(),UNDO?.motion);
+    if(newSession){if(fileSession.imported)globalThis.WaffleEditorFiles?.bindSource(fileSession.imported);importSessionChanged();}
+    if(needsFit)fit();globalThis.WaffleMotion?.undone?.(doc(),UNDO?.motion);
     info(tree?"Switched to the other branch":Math.abs(n)>1&&UNDO?(n>0?"Redone ":"Undone ")+Math.abs(n)+" steps":redo?"Redone":"Undone");
   }
   function routePath(a,b){
@@ -543,8 +543,8 @@
   }
   // One animation frame renders every pane that needs it. draw() marks the active pane;
   // the inactive pane renders only when its own inputs change (see renderOther).
-  let activeDirty=false, viewportVisible=globalThis.AtriumPower?.visible?.()!==false, opening3D=null;
-  const editPipeline=globalThis.AtriumEditPipeline?.create(globalThis.AtriumIdle,()=>viewportVisible);
+  let activeDirty=false, viewportVisible=globalThis.WafflePower?.visible?.()!==false, opening3D=null;
+  const editPipeline=globalThis.WaffleEditPipeline?.create(globalThis.WaffleIdle,()=>viewportVisible);
   let rendererPref;
   function renderedBoard(pane){
     if(!pane.canvas?.isConnected||in3D(pane))return null;
@@ -555,10 +555,10 @@
   const visibleBoardForPaint=p=>!p.covered&&renderedBoard(p);
   const needsBoardRenderer=()=>viewportVisible&&panes.some(visibleBoardForPaint);
   function requestBoardRenderer(){
-    if(globalThis.AtriumCanvasGPU||!needsBoardRenderer())return;
-    const p=globalThis.AtriumCanvasGPUPref;
-    if(p&&globalThis.AtriumPrefs)p.request(needsBoardRenderer);
-    else rendererPref??=globalThis.AtriumLazy?.need?.(["AtriumPrefs","AtriumCanvasGPUPref"]).then(requestBoardRenderer,()=>{});
+    if(globalThis.WaffleCanvasGPU||!needsBoardRenderer())return;
+    const p=globalThis.WaffleCanvasGPUPref;
+    if(p&&globalThis.WafflePrefs)p.request(needsBoardRenderer);
+    else rendererPref??=globalThis.WaffleLazy?.need?.(["WafflePrefs","WaffleCanvasGPUPref"]).then(requestBoardRenderer,()=>{});
   }
   function draw(){activeDirty=true;prepareDraw();schedule();}
   function prepareDraw(){pointerOnly=false;for(const p of panes)p.view?.settle?.();}
@@ -566,7 +566,7 @@
   function redrawPourLOD(){
     const d=viewportVisible&&panes.length===1&&visibleBoardForPaint(activePane);
     // An already queued same-pane GPU settle also publishes the new display contours.
-    if(d?.kind!=="pcb"||!globalThis.AtriumCanvasGPU?.canDeferPourLODRedraw?.(view.internals(),d))redraw();
+    if(d?.kind!=="pcb"||!globalThis.WaffleCanvasGPU?.canDeferPourLODRedraw?.(view.internals(),d))redraw();
   }
   // perf1: a frame asked for only because the pointer moved (no other draw() before it) may reuse the board layer.
   var pointerOnly=false;
@@ -586,7 +586,7 @@
   function paintFrame(launch=false){
     frame=0;if((!viewportVisible&&!launch)||homeFit)return;
     const trace=globalThis.__waffleFrameTrace;
-    measurePanes();fitRevealed();globalThis.Atrium3D?.refresh?.();
+    measurePanes();fitRevealed();globalThis.Waffle3D?.refresh?.();
     if(activeDirty&&!activePane.covered){
       activeDirty=false;
       if(!in3D(activePane))renderActive(trace);
@@ -594,7 +594,7 @@
     if(!in3D(otherPane()))renderOther(trace);
     if(viewportVisible){requestBoardRenderer();navEmit("frame");}
   }
-  globalThis.AtriumPower?.onChange?.(({visible})=>{
+  globalThis.WafflePower?.onChange?.(({visible})=>{
     if(visible===viewportVisible)return;
     viewportVisible=visible;
     if(visible){syncLayerControl();redraw(true);editPipeline?.resume();renderComponents();if(inspectorDirty)inspectInBackground();}
@@ -609,10 +609,10 @@
     updateTuning(pointer);
     if(routeSession&&pointer&&pcb()&&pointer!==routePointer){routePointer=pointer;try{routePreview=routeSession.move(snapAt(pointer));routeStatus();}catch(e){info(e.message);}}
     if(chain.length&&pointer)route=[...chain,...routePath(chain.at(-1),snapAt(pointer)).slice(1)];
-    const ghost=tool==="label"&&!pcb()&&pointer&&globalThis.AtriumSchPlace?AtriumSchPlace.labelGhost(snapAt(pointer)):tool==="sch-place"&&pointer?globalThis.AtriumSchObjects?.preview(snapAt(pointer)):movingObject&&pointer?moveProjection(snapAt(pointer)):pending&&pointer?{kind:"part",id:"preview",def:pending.id,ref:focusedPart?.ref||pending.prefix+"?",value:pending.value||"",x:snapAt(pointer)[0],y:snapAt(pointer)[1],angle:ghostAngle,...(!pcb()&&!focusedPart&&globalThis.AtriumSchPlace?AtriumSchPlace.ghostPart(pending,project):{})}:null;
+    const ghost=tool==="label"&&!pcb()&&pointer&&globalThis.WaffleSchPlace?WaffleSchPlace.labelGhost(snapAt(pointer)):tool==="sch-place"&&pointer?globalThis.WaffleSchObjects?.preview(snapAt(pointer)):movingObject&&pointer?moveProjection(snapAt(pointer)):pending&&pointer?{kind:"part",id:"preview",def:pending.id,ref:focusedPart?.ref||pending.prefix+"?",value:pending.value||"",x:snapAt(pointer)[0],y:snapAt(pointer)[1],angle:ghostAngle,...(!pcb()&&!focusedPart&&globalThis.WaffleSchPlace?WaffleSchPlace.ghostPart(pending,project):{})}:null;
     const measureTo=measureEnd||(tool==="measure"&&measureStart&&pointer?snapAt(pointer):null);
     const measure=measureStart&&measureTo?{a:measureStart,b:measureTo,text:measureText(measureStart,measureTo)}:null;
-    const d=doc(),schematicHighlightIds=schematicHighlight(d)?.ids,drawDefs=pcbEdit&&ghost?pcbEdit.renderDefs(defs,ghost):defs,opts={...lineOpts(),measure,block:blockOverlay(),marquee:drag?.kind==="box"&&drag.moved?boxOf(drag.origin,pointer||drag.origin):pickFrom&&pointer?boxOf(pickFrom,pointer):null,paste:drag?.copy?.plan||paste,pasteAt:drag?.copy?.at||(paste&&pointer?pastePoint(pointer):null),route,routePreview:pcb()&&globalThis.AtriumRouteFeel?AtriumRouteFeel.frame(routeSession?routePreview:dragPreview,!!routeSession,!routeSession&&useRouter()&&pointer?snapAt(pointer):null):routeSession?routePreview:dragPreview,pointer,lengthTuning:lengthSession?.overlay?.(),viaFence:fencePreview,guides:drag?.kind==="move"?guideResult:null,fieldFocus:fieldFocus(),ghost,netByWire:!pcb()&&highlight&&!schematicHighlightIds?nets().byWire:undefined,schematicHighlightIds,snapAt:(chain.length||keyboardPoint)&&pointer?snapAt(pointer):null,...navRender(doc(),{active:true,ghost}),reuseBase:pointerOnly};
+    const d=doc(),schematicHighlightIds=schematicHighlight(d)?.ids,drawDefs=pcbEdit&&ghost?pcbEdit.renderDefs(defs,ghost):defs,opts={...lineOpts(),measure,block:blockOverlay(),marquee:drag?.kind==="box"&&drag.moved?boxOf(drag.origin,pointer||drag.origin):pickFrom&&pointer?boxOf(pickFrom,pointer):null,paste:drag?.copy?.plan||paste,pasteAt:drag?.copy?.at||(paste&&pointer?pastePoint(pointer):null),route,routePreview:pcb()&&globalThis.WaffleRouteFeel?WaffleRouteFeel.frame(routeSession?routePreview:dragPreview,!!routeSession,!routeSession&&useRouter()&&pointer?snapAt(pointer):null):routeSession?routePreview:dragPreview,pointer,lengthTuning:lengthSession?.overlay?.(),viaFence:fencePreview,guides:drag?.kind==="move"?guideResult:null,fieldFocus:fieldFocus(),ghost,netByWire:!pcb()&&highlight&&!schematicHighlightIds?nets().byWire:undefined,schematicHighlightIds,snapAt:(chain.length||keyboardPoint)&&pointer?snapAt(pointer):null,...navRender(doc(),{active:true,ghost}),reuseBase:pointerOnly};
     const started=trace?performance.now():0;
     const reused=view.render(d,drawDefs,opts,activePane.size);pointerOnly=false;
     if(renderedPane?.size?.width&&renderedPane.size.height)trace.draw(renderedPane.canvas,started,performance.now());
@@ -621,8 +621,8 @@
     if(zoom){const z=view.scale()/(96/25.4)*100,label=(z>=10?Math.round(z):+z.toFixed(1))+"%";if(zoom.textContent!==label)zoom.textContent=label;}
     return reused;
   }
-  const glide=(f,options)=>globalThis.AtriumCamera?.glideTo?AtriumCamera.glideTo(view,f,options):f();
-  function fit(measured){homeFit=openFit=null;const d=doc();/* draftsman: a drawing fits all its sheets (sheet 1 until drawing.js loads) */if(d.kind==="drawing"){const b=globalThis.AtriumDrawing?.fitBox?.(d),N=globalThis.AtriumNavCommon;if(b&&N?.cameraFor){view.restoreCamera(N.cameraFor(b,canvas.clientWidth||800,canvas.clientHeight||600,view.camera(),{margin:.06}));refScale=view.scale()||1;draw();return;}view.fit({...d,kind:"schematic"},defs,"document");refScale=view.scale()||1;draw();return;}/* newfix F3: nothing to fit -> the sheet frame (or the board outline) */view.fit(d,defs,d.kind!=="panel"&&!d.items.length?"document":undefined,measured);refScale=view.scale()||1;draw();}
+  const glide=(f,options)=>globalThis.WaffleCamera?.glideTo?WaffleCamera.glideTo(view,f,options):f();
+  function fit(measured){homeFit=openFit=null;const d=doc();/* draftsman: a drawing fits all its sheets (sheet 1 until drawing.js loads) */if(d.kind==="drawing"){const b=globalThis.WaffleDrawing?.fitBox?.(d),N=globalThis.WaffleNavCommon;if(b&&N?.cameraFor){view.restoreCamera(N.cameraFor(b,canvas.clientWidth||800,canvas.clientHeight||600,view.camera(),{margin:.06}));refScale=view.scale()||1;draw();return;}view.fit({...d,kind:"schematic"},defs,"document");refScale=view.scale()||1;draw();return;}/* newfix F3: nothing to fit -> the sheet frame (or the board outline) */view.fit(d,defs,d.kind!=="panel"&&!d.items.length?"document":undefined,measured);refScale=view.scale()||1;draw();}
   function fitLayout(){const rect=canvas.getBoundingClientRect();view.resized(rect);fit(rect);}
   // The import report can resize the pane when it opens and again when the design is revealed.
   function fitOpened(){fitLayout();if(activePane.covered)openFit={view,doc:doc()};}
@@ -631,8 +631,8 @@
     const target=openFit;openFit=null;
     if(target.view===view&&target.doc===doc())fitLayout();
   }
-  function resetTools(){globalThis.AtriumCamera?.stopWheel?.();if(drag)endDrag(true);paste?.cancel?.();lengthPointer=null;globalThis.AtriumSchPlace?.closePopover();schPlacementClicks=null;pickFrom=null;if(pickResolve){const r=pickResolve;pickResolve=null;r(null);}routeSession?.cancel?.();routeSession=null;routePreview=null;routeArm=null;routeFromNet=null;routeCornerOverride=null;routeModeOverride=null;lengthSession?.cancel?.();lengthSession=null;measureStart=null;measureEnd=null;globalThis.AtriumBlocks?.cancel();globalThis.AtriumSchObjects?.cancel();tool="select";paste=null;movingObject=null;keyboardPoint=false;pending=null;chain=[];routeStops=[];routeMode="";reverseBend=wireAtCursor=false;routeNet="";focusedPart=null;pointer=null;ghostAngle=0;drag=null;pcbEdit?.reset();}
-  function toolName(t){/* newfix F10 */if(t==="sch-place"){const m=globalThis.AtriumSchObjects?.floating?.()?.mode,l=m&&globalThis.AtriumSchObjects?.COMMANDS?.["sch-"+m];return l?"Place "+l.toLowerCase():"Place object";}if(t==="pcb-draw")return "Draw shape";return {select:"Select",pan:"Pan",paste:"Place copy",measure:"Measure distance",junction:"Place junction","split-wire":"Split wire",route:pcb()?"Route track":"Draw wire",place:"Place component","move-object":"Move object",label:pcb()?"Place text":"Place net label",via:"Place via","length-tune":"Interactive length tuning","route-diffpair":"Interactive differential pair routing","length-tune-pair":"Interactive diff pair length tuning","length-tune-skew":"Diff pair skew tuning","length-tune-phase":"Interactive phase tuning"}[t]||t;}
+  function resetTools(){globalThis.WaffleCamera?.stopWheel?.();if(drag)endDrag(true);paste?.cancel?.();lengthPointer=null;globalThis.WaffleSchPlace?.closePopover();schPlacementClicks=null;pickFrom=null;if(pickResolve){const r=pickResolve;pickResolve=null;r(null);}routeSession?.cancel?.();routeSession=null;routePreview=null;routeArm=null;routeFromNet=null;routeCornerOverride=null;routeModeOverride=null;lengthSession?.cancel?.();lengthSession=null;measureStart=null;measureEnd=null;globalThis.WaffleBlocks?.cancel();globalThis.WaffleSchObjects?.cancel();tool="select";paste=null;movingObject=null;keyboardPoint=false;pending=null;chain=[];routeStops=[];routeMode="";reverseBend=wireAtCursor=false;routeNet="";focusedPart=null;pointer=null;ghostAngle=0;drag=null;pcbEdit?.reset();}
+  function toolName(t){/* newfix F10 */if(t==="sch-place"){const m=globalThis.WaffleSchObjects?.floating?.()?.mode,l=m&&globalThis.WaffleSchObjects?.COMMANDS?.["sch-"+m];return l?"Place "+l.toLowerCase():"Place object";}if(t==="pcb-draw")return "Draw shape";return {select:"Select",pan:"Pan",paste:"Place copy",measure:"Measure distance",junction:"Place junction","split-wire":"Split wire",route:pcb()?"Route track":"Draw wire",place:"Place component","move-object":"Move object",label:pcb()?"Place text":"Place net label",via:"Place via","length-tune":"Interactive length tuning","route-diffpair":"Interactive differential pair routing","length-tune-pair":"Interactive diff pair length tuning","length-tune-skew":"Diff pair skew tuning","length-tune-phase":"Interactive phase tuning"}[t]||t;}
   // One-shot point pick for workflows (board origin). Resolves null on Escape or tool change.
   var pickResolve=null,pickFrom=null;
   // o.from draws a rectangle from that corner to the pointer while picking (area selections, Arrange).
@@ -648,7 +648,7 @@
   function setTool(t){if(doc().kind==="drawing"&&t!=="select"&&t!=="pan"){info("A drawing shows views of the board. Use Place › Drawing View… and the dimension tools, or the Properties panel.");return;}if(doc().kind==="panel"&&t!=="select"&&t!=="pan"){info("A panel shows its boards. Edit them in their own layout, or change the panel with Tools › Panelize….");return;}const at=pointer;resetTools();pointer=at;tool=t;if(t!=="select"&&t!=="pick-point")single(null);info(t==="route"?(pcb()?"Click to start routing. Space changes the corner direction.":"Click a pin to start a wire. Space changes the corner direction."):t==="move-object"?"Click the object to move.":t==="measure"?"Click the first measurement point.":t==="select"?"Ready":"Escape returns to Select.");syncTools();inspect();draw();}
   let lastToolTitleKind,lastToolTitle;
   function syncToolTitles(force=false){
-    const kind=doc().kind,C=globalThis.AtriumNavCommon;
+    const kind=doc().kind,C=globalThis.WaffleNavCommon;
     const newKind=force||kind!==lastToolTitleKind;
     if(newKind)for(const action of ["route","label"]){
       const button=$("tools")?.querySelector('[data-action="'+action+'"]');
@@ -666,7 +666,7 @@
     lastToolTitleKind=kind;lastToolTitle=tool;
   }
   function syncToolCursor(){canvas.style.cursor=tool==="pan"?"var(--ui-cursor-pan)":tool==="select"?"default":"crosshair";}
-  function syncTools(){pcbEdit?.sync?.();const h=globalThis.AtriumCollabLive?.historyAvailability?.();
+  function syncTools(){pcbEdit?.sync?.();const h=globalThis.WaffleCollabLive?.historyAvailability?.();
     selectComponent();syncLayerControl();
     toolControls??=actionSelector(["select","pan","route","via","label","junction","split-wire","measure","grid","library",
       "toggle-left","toggle-right","undo","redo","close-project","rotate","delete","layer-mode","copy","cut","duplicate","paste"]);
@@ -686,7 +686,7 @@
     }
     syncToolTitles();
     syncChecks();syncToolCursor();
-    if(globalThis.AtriumViewConfig){if(pcb())AtriumViewConfig.refresh();else AtriumViewConfig.close();}
+    if(globalThis.WaffleViewConfig){if(pcb())WaffleViewConfig.refresh();else WaffleViewConfig.close();}
   }
   function rememberDocumentView(){
     if(openFit?.view===view&&openFit.doc===doc())return;
@@ -708,7 +708,7 @@
     if(other&&other.docId===id&&current!==id){activatePane(other);return;}
     if(current===id||!project.documents.some(d=>d.id===id))return;
     rememberDocumentView();
-    resetTools();current=id;single(null);restoreDocumentView();globalThis.AtriumExtensions?.notify("activeDocumentChanged");
+    resetTools();current=id;single(null);restoreDocumentView();globalThis.WaffleExtensions?.notify("activeDocumentChanged");
     if(added)change();else {if(session)refreshDefs();refresh();}
     if(session){session.focus(current);FUI().rememberView(session,current,documentViews);}
     info("Ready");navEmit("document");
@@ -726,15 +726,15 @@
         if(note.textContent!=="No components placed")note.textContent="No components placed";
         partsList.removeAttribute("aria-busy");return;
       }
-      if(!globalThis.AtriumNavigator){
+      if(!globalThis.WaffleNavigator){
         if(componentsLoading)return;
         componentsLoading=true;partsList.setAttribute("aria-busy","true");partsList.firstElementChild.textContent="Loading components…";
-        globalThis.AtriumLazy.need("AtriumNavigator").then(()=>{
+        globalThis.WaffleLazy.need("WaffleNavigator").then(()=>{
           componentsLoading=false;partsList.removeAttribute("aria-busy");renderComponents();
         },e=>{componentsLoading=false;partsList.removeAttribute("aria-busy");partsList.firstElementChild.textContent=e.message;});
         return;
       }
-      componentNav=globalThis.AtriumNavigator.create(partsList,(id,activate)=>{choose(id,true);if(activate)canvas.focus();});
+      componentNav=globalThis.WaffleNavigator.create(partsList,(id,activate)=>{choose(id,true);if(activate)canvas.focus();});
     }
     const count=String(componentNav.refresh(d,defs,selected,revision,items));
     if(partCount.textContent!==count)partCount.textContent=count;
@@ -755,7 +755,7 @@
     focus();
   }
   function renderExplorer(){
-    globalThis.AtriumWorkbench?.syncExplorer(project,current,selectExplorerDocument,revision,folder()&&FUI().explorerDocuments(folder()));
+    globalThis.WaffleWorkbench?.syncExplorer(project,current,selectExplorerDocument,revision,folder()&&FUI().explorerDocuments(folder()));
   }
   function choose(id,center=false){single(id);const i=active();if(center&&i){
     const at=view.worldToScreen(i.points?i.points[0]:[i.x,i.y]);if(at[0]<30||at[1]<30||at[0]>canvas.clientWidth-30||at[1]>canvas.clientHeight-30)view.pan(canvas.clientWidth/2-at[0],canvas.clientHeight/2-at[1]);}
@@ -782,10 +782,10 @@
     if(opt.length || opt.number || opt.numericUnit) {
       const item=active(),d=doc(),u=opt.length?unit():opt.numericUnit || "";
       const target=opt.key && item ? {scope:"item",documentId:d.id,itemId:item.id,path:[opt.key]} : undefined;
-      globalThis.AtriumLazy?.numericField?.(inp,{unit:u,storageUnit:opt.length?"mm":u,nanometres:!!opt.length,
+      globalThis.WaffleLazy?.numericField?.(inp,{unit:u,storageUnit:opt.length?"mm":u,nanometres:!!opt.length,
         declaration:opt.valueUnit ? {kind:"part",item,definition:defs.get(item.def),field:"value",documentId:d.id}:undefined,
         min:opt.min,max:opt.length||opt.number?1e7:undefined,period:opt.period,optional:!!opt.allowEmpty,integer:opt.step===1,target,textValue:!!opt.valueUnit,allowText:!!opt.valueUnit,
-        locals:()=>globalThis.AtriumNumericFields.geometryLocals(item,d.id)});
+        locals:()=>globalThis.WaffleNumericFields.geometryLocals(item,d.id)});
     }
     inp.onchange=()=>{
       if(opt.length){
@@ -802,13 +802,13 @@
     l.append(u?measure(inp,u):inp);parent.append(l);return inp;
   }
   function amend(fn,label,touched,scope){
-    if(globalThis.AtriumRevisions?.guard?.(project))return false;
+    if(globalThis.WaffleRevisions?.guard?.(project))return false;
     return applyEdit(fn,label,touched,true,scope);
   }
   // A proposal supplies its exact write footprint before mutation. A checkpoint token is
   // issued to the host only and is valid for the current project, step and revision.
   function edit(fn,label,touched,scope){
-    if(globalThis.AtriumRevisions?.guard?.(project))return false;
+    if(globalThis.WaffleRevisions?.guard?.(project))return false;
     const prior=scope?.previous,amending=!!(prior&&prior.project===project&&prior.step===history.at(-1)&&prior.revision===revision&&!future.length);
     return applyEdit(fn,label,touched,amending,scope);
   }
@@ -822,16 +822,16 @@
     }
     const targets=scope?.documents?.length?scope.documents:[current];
     if(folder()&&targets.some(id=>!folder().canEdit(id))){info("This Waffle document is read-only.");return false;}
-    if(targets.some(id=>globalThis.AtriumCollabLock?.guard(id)))return false;
-    const live=globalThis.AtriumCollabLive;
+    if(targets.some(id=>globalThis.WaffleCollabLock?.guard(id)))return false;
+    const live=globalThis.WaffleCollabLive;
     if(scope&&live?.guardObjects?.(scope.items))return false;
     const before=snapshot(),d0=doc(),blocked={};let settle;
     const apply=()=>{
       fn();
-      globalThis.AtriumNumericFields?.capture(project);
+      globalThis.WaffleNumericFields?.capture(project);
       const docs=scope?targets.map(docById).filter(Boolean):[doc()];
       for(const d of docs){
-        const r=pcbEdit?.settle?.(d),n=globalThis.AtriumDynamicSymbol?.settle?.(project,d);
+        const r=pcbEdit?.settle?.(d),n=globalThis.WaffleDynamicSymbol?.settle?.(project,d);
         if(scope&&r?.teardrops?.length&&live?.guardObjects?.(r.teardrops))throw blocked;
         if(touched){
           const s=settled(r,n);
@@ -840,7 +840,7 @@
       }
     };
     try{if(UNDO?.duringEdit)UNDO.duringEdit(apply);else apply();}
-    catch(error){project=error===blocked && UNDO?UNDO.reject(before):revive(before);current=before.current;assignSelection(before.ids||[before.selected].filter(Boolean),before.selected);refreshDefs();refresh();if(error===blocked)return false;globalThis.AtriumDiagnostics?.failed(error);throw error;}
+    catch(error){project=error===blocked && UNDO?UNDO.reject(before):revive(before);current=before.current;assignSelection(before.ids||[before.selected].filter(Boolean),before.selected);refreshDefs();refresh();if(error===blocked)return false;globalThis.WaffleDiagnostics?.failed(error);throw error;}
     if(amending){if(UNDO)UNDO.fork(future);else future=[];}else checkpoint(before,label,targets);
     change({touched:hintOf(touched,d0,settle)});
     return scope?{checkpoint:{project,step:history.at(-1),revision},amended:amending}:true;
@@ -872,11 +872,11 @@
   // corrected. Held means dirty too, so a panel hidden before focus leaves still rebuilds when shown again.
   let backgroundInspect=false,inspectorHeld=false,heldPanel=null;
   function typingInInspector(panel){const a=document.activeElement;return !!a&&panel.contains(a)&&a.matches("textarea,[contenteditable=true],input:not([type=checkbox],[type=radio],[type=range],[type=button],[type=color])");}
-  function draftInInspector(panel){const N=globalThis.AtriumNumericFields;return typingInInspector(panel)||!!N?.draft&&[...panel.querySelectorAll("input")].some(i=>N.draft(i));}
+  function draftInInspector(panel){const N=globalThis.WaffleNumericFields;return typingInInspector(panel)||!!N?.draft&&[...panel.querySelectorAll("input")].some(i=>N.draft(i));}
   function holdInspector(panel){
     inspectorHeld=true;inspectorDirty=true;if(heldPanel===panel)return;heldPanel=panel;
     panel.addEventListener("focusout",e=>{if(!inspectorHeld||panel.contains(e.relatedTarget))return;
-      setTimeout(()=>Promise.resolve(globalThis.AtriumLazy?.finishNumericEdits?.(navHost)).catch(()=>true)
+      setTimeout(()=>Promise.resolve(globalThis.WaffleLazy?.finishNumericEdits?.(navHost)).catch(()=>true)
         .then(ok=>{if(ok!==false&&inspectorHeld&&!draftInInspector(panel))inspect();}),0);});
   }
   function inspectInBackground(reuseOverview=false,launch=false){
@@ -886,23 +886,23 @@
     inspectorDirty=!inspectorVisible||!viewportVisible&&!launch;if(inspectorDirty)return;
     if(backgroundInspect&&draftInInspector($("inspector"))){holdInspector($("inspector"));return;}
     inspectorHeld=false;
-    const panel=$("inspector"),d=doc(),overview=pcb()&&tool==="select"&&!selectedIds.size&&!globalThis.AtriumPCBDraw?.session;
-    inspectorStamp=overview&&globalThis.AtriumUndoStore?.trackOverview?.(d,project,inspectorStamp,
-      [defs,unit(),globalThis.AtriumBoardShape,globalThis.AtriumComponentClasses,globalThis.AtriumRooms,
-        pcbEdit,JSON.stringify(globalThis.AtriumPCBEdit?.filters?.pcb)],
+    const panel=$("inspector"),d=doc(),overview=pcb()&&tool==="select"&&!selectedIds.size&&!globalThis.WafflePCBDraw?.session;
+    inspectorStamp=overview&&globalThis.WaffleUndoStore?.trackOverview?.(d,project,inspectorStamp,
+      [defs,unit(),globalThis.WaffleBoardShape,globalThis.WaffleComponentClasses,globalThis.WaffleRooms,
+        pcbEdit,JSON.stringify(globalThis.WafflePCBEdit?.filters?.pcb)],
       // The Links section joins the built panel on its own and reads no board geometry: open, it holds nothing back.
       reuseOverview&&!panel.querySelector("details[open]:not(.intel-links)"));
     if(inspectorStamp?.keep)return;
     const focused=document.activeElement,filter=panel.contains(focused)&&focused.getAttribute("data-selection-kind");
-    inspectBody(panel);gitBlameLine();if(selected&&selectedIds.size===1&&!pcb())globalThis.AtriumConnectionPreview?.properties(panel,d,active());
+    inspectBody(panel);gitBlameLine();if(selected&&selectedIds.size===1&&!pcb())globalThis.WaffleConnectionPreview?.properties(panel,d,active());
     if(filter&&document.activeElement===document.body)panel.querySelector(`[data-selection-kind="${filter}"]`)?.focus({preventScroll:true});
   }
-  function gitBlameLine(){const H=globalThis.AtriumHost,L=globalThis.AtriumLazy;if(!(H?.gitQuery&&H.folderGitGrant||H?.historyQuery&&H.historyPath)||!L||selectedIds.size>1)return;const item=active(),panel=$("inspector");if(!item||!panel)return;
-    (globalThis.AtriumBlame?Promise.resolve():L.need("AtriumBlame")).then(()=>{if(active()===item&&panel.isConnected)globalThis.AtriumBlame?.inspector(panel,navHost,item);},()=>{});}
+  function gitBlameLine(){const H=globalThis.WaffleHost,L=globalThis.WaffleLazy;if(!(H?.gitQuery&&H.folderGitGrant||H?.historyQuery&&H.historyPath)||!L||selectedIds.size>1)return;const item=active(),panel=$("inspector");if(!item||!panel)return;
+    (globalThis.WaffleBlame?Promise.resolve():L.need("WaffleBlame")).then(()=>{if(active()===item&&panel.isConnected)globalThis.WaffleBlame?.inspector(panel,navHost,item);},()=>{});}
   function documentControls(panel,title,render){
     disclosure(panel,title,s=>{
-      if(globalThis.AtriumDocumentInspector)render(globalThis.AtriumDocumentInspector,s);
-      else globalThis.AtriumLazy?.appendOnLoad("AtriumDocumentInspector",s,render,info);
+      if(globalThis.WaffleDocumentInspector)render(globalThis.WaffleDocumentInspector,s);
+      else globalThis.WaffleLazy?.appendOnLoad("WaffleDocumentInspector",s,render,info);
     });
   }
   function inspectBody(panel){
@@ -912,19 +912,19 @@
       if(details.open)expanded.add(key);else expanded.delete(key);
       details.ontoggle=null;
     }
-    panel.replaceChildren();const item=active(), d=doc();if(d.kind==="panel"){globalThis.AtriumPanel?.inspect(panel,navHost);return;}if(d.kind==="drawing"&&globalThis.AtriumDrawing){AtriumDrawing.inspect(panel,navHost);return;}pcbEdit?.filterBar(panel);if(pcb()&&globalThis.AtriumPCBDraw?.inspectTool(panel))return;
+    panel.replaceChildren();const item=active(), d=doc();if(d.kind==="panel"){globalThis.WafflePanel?.inspect(panel,navHost);return;}if(d.kind==="drawing"&&globalThis.WaffleDrawing){WaffleDrawing.inspect(panel,navHost);return;}pcbEdit?.filterBar(panel);if(pcb()&&globalThis.WafflePCBDraw?.inspectTool(panel))return;
     if(fieldSel&&d.kind==="schematic"&&SF()?.inspect(panel,{doc,defs:()=>defs,edit:(fn,touched)=>edit(fn,undefined,touched),field,section,row,select:id=>{choose(id);inspect();syncTools();draw();}},fieldSel))return;
-    if(d.kind==="schematic" && selectedIds.size===1 && globalThis.AtriumReviewNotes?.inspect(panel,item,navHost))return;
+    if(d.kind==="schematic" && selectedIds.size===1 && globalThis.WaffleReviewNotes?.inspect(panel,item,navHost))return;
     const availableCopper=()=>currentLayers();
     if(selectedIds.size>1){
       const s=section(panel,selectedIds.size+" objects selected"),counts=new Map();
-      for(const obj of d.items)if(selectedIds.has(obj.id)){const k=globalThis.AtriumSchObjects?.isFrame(obj)?"frame":obj.kind;counts.set(k,(counts.get(k)||0)+1);}
+      for(const obj of d.items)if(selectedIds.has(obj.id)){const k=globalThis.WaffleSchObjects?.isFrame(obj)?"frame":obj.kind;counts.set(k,(counts.get(k)||0)+1);}
       for(const [kind,n] of counts)row(s,propLabel[kind]||kind,String(n));
       // A whole via fence is selected (clicking one fence via selects its group): fence properties.
-      const fenceId=pcb()&&globalThis.AtriumViaFence?AtriumViaFence.fenceOfSelection(d,selectedIds):null;
-      const meanderId=!fenceId&&pcb()&&d.lengthTuning?.meanders?.length&&globalThis.AtriumLength?AtriumLength.meanderOfSelection(d,selectedIds):null;
-      if(fenceId)AtriumViaFence.inspector(panel,{...fenceCtx(),fenceId});
-      else if(meanderId)AtriumLength.inspector(panel,{doc:d,defs,project,edit,info,len,units:unit(),select:ids=>{assignSelection(ids);inspect();syncTools();draw();},meanderId});
+      const fenceId=pcb()&&globalThis.WaffleViaFence?WaffleViaFence.fenceOfSelection(d,selectedIds):null;
+      const meanderId=!fenceId&&pcb()&&d.lengthTuning?.meanders?.length&&globalThis.WaffleLength?WaffleLength.meanderOfSelection(d,selectedIds):null;
+      if(fenceId)WaffleViaFence.inspector(panel,{...fenceCtx(),fenceId});
+      else if(meanderId)WaffleLength.inspector(panel,{doc:d,defs,project,edit,info,len,units:unit(),select:ids=>{assignSelection(ids);inspect();syncTools();draw();},meanderId});
       else pcbEdit?.inspectMulti(panel,s);
       return;
     }
@@ -937,7 +937,7 @@
       if(routing())field(s,unitLabel("Width"),routeWidth,v=>{routeWidth=v;routeWidthSet=true;routeSession?.setWidth?.(v);routePointer=null;draw();},{length:true,min:.001});
       field(s,"Net",routeNet,v=>{routeNet=v;},{allowEmpty:true});}
     if(item){
-      const def=defs.get(item.def),editItem=(fn,label,touched)=>edit(fn,label,touched??[item]),board=pcb()&&item.kind==="part";const s=section(panel,item.kind==="part"?item.ref:globalThis.AtriumSchObjects?.isFrame(item)?"Frame":item.calculation?"Calculation":propLabel[item.kind]||"Object");
+      const def=defs.get(item.def),editItem=(fn,label,touched)=>edit(fn,label,touched??[item]),board=pcb()&&item.kind==="part";const s=section(panel,item.kind==="part"?item.ref:globalThis.WaffleSchObjects?.isFrame(item)?"Frame":item.calculation?"Calculation":propLabel[item.kind]||"Object");
       // group(key): a named section in a fixed order, whoever asks first; another key is s. A module that
       // loads after shell.js has made the section collapsible gets its body, so its rows collapse too.
       const order=board?["Placement","Show on board","3D body","Parameters","Web links"]:item.kind==="part"?["Web links"]:pcb()&&item.kind==="track"?["Mask expansion"]:[],at={};
@@ -945,7 +945,7 @@
         return g.querySelector(":scope > .ui-collapse > .ui-collapse-content")||g;};
       let linkedParts=null;
       if(item.kind==="part"){
-        if(pcb()&&!globalThis.AtriumSupportPlace)globalThis.AtriumLazy?.need?.("AtriumSupportPlace").catch(()=>{});
+        if(pcb()&&!globalThis.WaffleSupportPlace)globalThis.WaffleLazy?.need?.("WaffleSupportPlace").catch(()=>{});
         const lib=board?["Footprint",def.footprint.name||def.name]:["Symbol",def.name];
         if(!board)row(s,...lib);
         field(s,"Designator",item.ref,v=>{if(doc().items.some(i=>i!==item&&i.kind==="part"&&i.ref===v)){info("This designator is already in use.");inspect();return;}editItem(()=>{item.ref=v;});});
@@ -957,8 +957,8 @@
         linkedParts=matches.map(([,y])=>y).filter(y=>y.kind==="part");
         const go=async()=>{
           const owner=doc(), version=selectionVersion;
-          let probe=globalThis.AtriumCrossProbe;
-          try{probe??=await globalThis.AtriumLazy?.need("AtriumCrossProbe");}catch{/* use the existing matched component */}
+          let probe=globalThis.WaffleCrossProbe;
+          try{probe??=await globalThis.WaffleLazy?.need("WaffleCrossProbe");}catch{/* use the existing matched component */}
           if(doc()!==owner||selectionVersion!==version||probe?.probeSelection())return;
           const [od,oi]=matches[0];selectDocument(od.id);choose(oi.id,true);
         };
@@ -966,21 +966,21 @@
         else if(matches.length)s.append(inspectorButton("Show on board",go));
         else if(!pcb()){s.append(inspectorButton("Place footprint on board",()=>{focusedPart=item;if(def.footprint)placeLinked(def);else {swapFootprint=item;showLibrary("pcb");}}));}
       }
-      if(globalThis.AtriumSchObjects){if(item.kind==="part")AtriumSchObjects.partParameters(panel,item,def,{...schCtx(editItem),linked:linkedParts,place:node=>group("Web links",node)});else if(!pcb()&&AtriumSchObjects.KINDS.has(item.kind))AtriumSchObjects.inspector(s,item,schCtx(editItem));}
-      if(item.kind==="label"&&pcb()&&globalThis.AtriumPCBText)AtriumPCBText.inspector(s,item,fn=>editItem(()=>fn(item)),unit(),{info});
+      if(globalThis.WaffleSchObjects){if(item.kind==="part")WaffleSchObjects.partParameters(panel,item,def,{...schCtx(editItem),linked:linkedParts,place:node=>group("Web links",node)});else if(!pcb()&&WaffleSchObjects.KINDS.has(item.kind))WaffleSchObjects.inspector(s,item,schCtx(editItem));}
+      if(item.kind==="label"&&pcb()&&globalThis.WafflePCBText)WafflePCBText.inspector(s,item,fn=>editItem(()=>fn(item)),unit(),{info});
       else if(item.kind==="label"||item.kind==="netlabel")field(s,"Text",item.text,v=>editItem(()=>{item.text=v;if(item.autoName)delete item.autoName;}));
-      if(!pcb())globalThis.AtriumSchObjects?.directives?.(s,item,schCtx(editItem));
+      if(!pcb())globalThis.WaffleSchObjects?.directives?.(s,item,schCtx(editItem));
       if("x" in item){
         const p=group("Placement");
-        for(const k of ["x","y"])field(p,unitLabel(k.toUpperCase()),item[k],v=>{if(pcbEdit&&!pcbEdit.guardLocked([item.id],"Move")){inspect();return;}item.kind==="part"?editTransform(item,{[k]:v}):globalThis.AtriumSchObjects?.isFrame(item)?nudgeSelection(k==="x"?v-item.x:0,k==="y"?v-item.y:0):editItem(()=>{item[k]=v;});},{length:true,key:k});
+        for(const k of ["x","y"])field(p,unitLabel(k.toUpperCase()),item[k],v=>{if(pcbEdit&&!pcbEdit.guardLocked([item.id],"Move")){inspect();return;}item.kind==="part"?editTransform(item,{[k]:v}):globalThis.WaffleSchObjects?.isFrame(item)?nudgeSelection(k==="x"?v-item.x:0,k==="y"?v-item.y:0):editItem(()=>{item[k]=v;});},{length:true,key:k});
         if(item.kind==="part")field(p,"Rotation (°)",item.angle||0,v=>{if(pcbEdit&&!pcbEdit.guardLocked([item.id],"Rotate")){inspect();return;}editTransform(item,{angle:v%360});},{number:true,numericUnit:"deg",key:"angle",period:360});
       }
-      if(pcb())globalThis.AtriumPCBDraw?.inspectItem(s,item);
+      if(pcb())globalThis.WafflePCBDraw?.inspectItem(s,item);
       pcbEdit?.inspectItem(s,item,group);
-      if(pcb()&&item.kind==="track"&&d.lengthTuning?.meanders?.length&&globalThis.AtriumLength){const meanderId=AtriumLength.meanderOfSelection(d,[item.id]);if(meanderId)AtriumLength.inspector(panel,{doc:d,defs,project,edit,info,len,units:unit(),select:ids=>{assignSelection(ids);inspect();syncTools();draw();},meanderId});}
+      if(pcb()&&item.kind==="track"&&d.lengthTuning?.meanders?.length&&globalThis.WaffleLength){const meanderId=WaffleLength.meanderOfSelection(d,[item.id]);if(meanderId)WaffleLength.inspector(panel,{doc:d,defs,project,edit,info,len,units:unit(),select:ids=>{assignSelection(ids);inspect();syncTools();draw();},meanderId});}
       if(item.kind==="part"){
         const extend=(inspector,target)=>inspector.extend(target,item,def,{pcb:pcb(),unit:unit(),edit:editItem,info,group});
-        if(globalThis.AtriumPartInspector)extend(AtriumPartInspector,s);else globalThis.AtriumLazy?.appendOnLoad("AtriumPartInspector",s,extend,info);
+        if(globalThis.WafflePartInspector)extend(WafflePartInspector,s);else globalThis.WaffleLazy?.appendOnLoad("WafflePartInspector",s,extend,info);
       }
       if(item.kind==="wire"&&nets().byWire.has(item.id))row(s,"Connected net",nets().byWire.get(item.id));
       if(item.points && ["wire","track"].includes(item.kind) && !A.pathArc(item)){
@@ -998,9 +998,9 @@
           :!d.items.length?["Empty sheet. Place a component to start, then wire it up.","Place Component (P, P)","library"]:null;
         if(next)s.append(el("p",next[0],"side-note empty-hint"),inspectorButton(next[1],next[2]));}
       if(pcb()&&!d.outline.length){/* newfix F17: the wizard once, typed coordinates as the alternative */if(!parts)s.append(inspectorButton("Define Board Shape…","board-wizard"));s.append(inspectorButton("Enter Coordinates…",()=>outlineDialog(d)));}
-      const parentSheet=!pcb()&&globalThis.AtriumHierarchy?.parentOf(project,d.id);if(parentSheet)s.append(inspectorButton("Up to "+parentSheet.doc.name+" · "+parentSheet.symbol.name,"sch-hierarchy-up"));
+      const parentSheet=!pcb()&&globalThis.WaffleHierarchy?.parentOf(project,d.id);if(parentSheet)s.append(inspectorButton("Up to "+parentSheet.doc.name+" · "+parentSheet.symbol.name,"sch-hierarchy-up"));
     }
-    if(!item&&pcb()&&globalThis.AtriumBoardShape&&d.outline.length)disclosure(panel,"Board Shape",s=>{s.classList.add("bsh-section");AtriumBoardShape.properties(s,{doc:d,project,edit:fn=>edit(fn,undefined,[]),info,pickPoint},{compact:true});});
+    if(!item&&pcb()&&globalThis.WaffleBoardShape&&d.outline.length)disclosure(panel,"Board Shape",s=>{s.classList.add("bsh-section");WaffleBoardShape.properties(s,{doc:d,project,edit:fn=>edit(fn,undefined,[]),info,pickPoint},{compact:true});});
     if(pcb())documentControls(panel,"Layers",(ui,s)=>ui.layers(s,{d,defs,view,hidden,availableCopper,btn,el,toggle(k,prune){
       if(hidden.has(k))hidden.delete(k);else hidden.add(k);
       if(prune){pruneSelection();syncTools();}inspect();draw();
@@ -1015,7 +1015,7 @@
       documentControls(panel,"Nets",(ui,s)=>ui.netList(s,{d,pcb:pcb(),nets,highlight,setHighlight,field,row}));
     }
   }
-  function refresh(reuseOverview=false,structure=true){globalThis.AtriumSchAppearance?.setProject?.(project);validatePanes();const tabs=folder()?FUI().tabs(folder(),current):project.documents;globalThis.AtriumWorkbench?.sync(globalThis.AtriumProjectWindowClient?.visibleTabs(tabs)??tabs,current,selectDocument,doc().grid,unit());syncUnits();
+  function refresh(reuseOverview=false,structure=true){globalThis.WaffleSchAppearance?.setProject?.(project);validatePanes();const tabs=folder()?FUI().tabs(folder(),current):project.documents;globalThis.WaffleWorkbench?.sync(globalThis.WaffleProjectWindowClient?.visibleTabs(tabs)??tabs,current,selectDocument,doc().grid,unit());syncUnits();
     const projectName=$("project-name"),kind=$("doc-kind"),kindLabel=overview();
     if(projectName&&projectName.textContent!==project.name)projectName.textContent=project.name;
     if(kind&&kind.textContent!==kindLabel)kind.textContent=kindLabel;
@@ -1023,12 +1023,12 @@
     renderComponents();inspect(reuseOverview);syncTools();if(structure)syncSplit();draw();}
   function placeLinked(def){const part=focusedPart||swapFootprint,board=A.preferredDocument(project,"pcb",current);if(!board){info("Add a board layout first.");return;}selectDocument(board.id);beginPlace(def,part);swapFootprint=null;}
   let schPlacementClicks=null;
-  const prepareSchPlacement=()=>globalThis.AtriumSchPlace?null:globalThis.AtriumLazy?.need("AtriumSchPlace");
+  const prepareSchPlacement=()=>globalThis.WaffleSchPlace?null:globalThis.WaffleLazy?.need("WaffleSchPlace");
   function beginPlace(def,other=null){
     resetTools();
     if(!pcb()){
       const ready=prepareSchPlacement();
-      if(!ready)globalThis.AtriumSchPlace?.beginPart(def);
+      if(!ready)globalThis.WaffleSchPlace?.beginPart(def);
       else {
         // On a cold dock placement the first canvas click can arrive before the script.
         const clicks=schPlacementClicks=[],sheet=doc(),owner=project;
@@ -1036,7 +1036,7 @@
           if(schPlacementClicks!==clicks)return;
           schPlacementClicks=null;
           if(doc()!==sheet||project!==owner){resetTools();syncTools();draw();return;}
-          globalThis.AtriumSchPlace?.beginPart(def);
+          globalThis.WaffleSchPlace?.beginPart(def);
           const angle=ghostAngle;
           for(const click of clicks){
             if(tool!=="place"||pending!==def)break;
@@ -1068,13 +1068,13 @@
     choose(id,true);
   }
   // New component: the symbol editor (schematic) or the IPC wizard (board); library-editor.js is the fallback.
-  function newComponent(){const L=globalThis.AtriumLazy,ready=globalThis.AtriumSymbolEditor&&globalThis.AtriumLibrary?Promise.resolve():L?.modules?.().includes("AtriumLibrary")?L.need("AtriumLibrary"):null;if(!ready)return false;const board=libraryTarget==="pcb";dialog.close();ready.then(()=>workflow(board?"footprint-wizard":"component-new"),e=>info(e.message));return true;}
+  function newComponent(){const L=globalThis.WaffleLazy,ready=globalThis.WaffleSymbolEditor&&globalThis.WaffleLibrary?Promise.resolve():L?.modules?.().includes("WaffleLibrary")?L.need("WaffleLibrary"):null;if(!ready)return false;const board=libraryTarget==="pcb";dialog.close();ready.then(()=>workflow(board?"footprint-wizard":"component-new"),e=>info(e.message));return true;}
   function showLibrary(kind=null){
     const session=folder();
     if(session && FUI().workflow(session,"library-catalogue",()=>{if(folder()===session)showLibrary(kind);},info))return;
     libraryTarget=kind||doc().kind;query.value="";
     if(libraryTarget==="schematic")prepareSchPlacement()?.catch(()=>{});
-    $("new-library-component").onclick=()=>newComponent()||(globalThis.AtriumLibraryEditor||!globalThis.AtriumLazy?Promise.resolve(globalThis.AtriumLibraryEditor):AtriumLazy.need("AtriumLibraryEditor")).then(E=>E.open({
+    $("new-library-component").onclick=()=>newComponent()||(globalThis.WaffleLibraryEditor||!globalThis.WaffleLazy?Promise.resolve(globalThis.WaffleLibraryEditor):WaffleLazy.need("WaffleLibraryEditor")).then(E=>E.open({
       library:project.library,target:libraryTarget,commit:(def,place)=>{
         edit(()=>project.library.push(def));query.value=def.name;renderLibrary();info(def.name+" added to the project library");
         return ()=>{
@@ -1083,14 +1083,14 @@
         };
       }
     }),e=>info(e.message));
-    globalThis.AtriumShell?.adoptDialog?.(dialog,{title:$("library-heading"),body:[$("library-list"),query.closest("label")],initialFocus:query});
+    globalThis.WaffleShell?.adoptDialog?.(dialog,{title:$("library-heading"),body:[$("library-list"),query.closest("label")],initialFocus:query});
     dialog.showModal();renderLibrary();query.focus();
   }
   function renderLibrary(){
-    const C=globalThis.AtriumCatalogue,list=$("library-list"),target=libraryTarget||doc().kind;
+    const C=globalThis.WaffleCatalogue,list=$("library-list"),target=libraryTarget||doc().kind;
     if(!C){
       list.replaceChildren(el("p","Loading component library…","side-note"));
-      globalThis.AtriumLazy?.need("AtriumCatalogue").then(()=>{if(dialog.open)renderLibrary();},()=>{
+      globalThis.WaffleLazy?.need("WaffleCatalogue").then(()=>{if(dialog.open)renderLibrary();},()=>{
         if(dialog.open)list.replaceChildren(el("p","The component library could not be loaded.","side-note"));
       });
       return;
@@ -1099,8 +1099,8 @@
     C.render(list,{owner:project,pool,query:query.value,target,ids:new Set(project.library.map(d=>d.id)),footprints:target==="pcb"&&!!swapFootprint,key:"dialog",onChange:renderLibrary,manage:{currentProject:()=>project,edit,info},
       onPick:choice=>{const def=defs.get(choice.id);if(!A.geometries(def,target)){renderLibrary();return;}dialog.close();if(swapFootprint)placeLinked(def);else beginPlace(def);}});
   }
-  const fileUI=()=>AtriumLazy.need("AtriumEditorFiles");
-  const fileDialog=(method,args)=>globalThis.AtriumEditorFiles?AtriumEditorFiles[method](...args):fileUI().then(ui=>ui[method](...args));
+  const fileUI=()=>WaffleLazy.need("WaffleEditorFiles");
+  const fileDialog=(method,args)=>globalThis.WaffleEditorFiles?WaffleEditorFiles[method](...args):fileUI().then(ui=>ui[method](...args));
   const report=(...args)=>fileDialog("report",args),promptValue=(...args)=>fileDialog("promptValue",args);
   function addDocument(kind){
     const owner=project;
@@ -1108,34 +1108,34 @@
       if(project!==owner)return;
       checkpoint();project.documents.push(added);selectDocument(added.id,true);canvas.focus();info(added.name+" added");
     });};
-    return globalThis.AtriumEditorFiles?open(AtriumEditorFiles):fileUI().then(open);
+    return globalThis.WaffleEditorFiles?open(WaffleEditorFiles):fileUI().then(open);
   }
   // load: the new project's own preparation (its fab preset), done before the last check so nothing closes while it runs.
   function newProject(){return fileDialog("newProject",[{async before(load){
     const t=leave();
     try{
       if(!await t.ask())return false;
-      await Promise.all([prepareWorkbench(project,{starterView:false}),AtriumLazy.need("AtriumConnectivity"),load?.()]);
+      await Promise.all([prepareWorkbench(project,{starterView:false}),WaffleLazy.need("WaffleConnectivity"),load?.()]);
       if(!await t.ready()||!t.current())return false;
-      if(drag)endDrag(true);checkpoint();leaveFolder();setFileSession({});globalThis.AtriumHost?.clearProjectPath?.();importSessionChanged();t.commit();return true;
+      if(drag)endDrag(true);checkpoint();leaveFolder();setFileSession({});globalThis.WaffleHost?.clearProjectPath?.();importSessionChanged();t.commit();return true;
     }finally{t.cancel();}
-  },units:()=>globalThis.AtriumPref?.get("general.units",project.units)||project.units,fab:newFab,show:showProject,info}]);}
+  },units:()=>globalThis.WafflePref?.get("general.units",project.units)||project.units,fab:newFab,show:showProject,info}]);}
   function outlineDialog(d){
     const show=ui=>{if(d===doc())ui.perimeter(d,{project,apply(points){if(d!==doc())return;edit(()=>{d.outline=points;delete d.boardShape;});fit();}});};
-    if(globalThis.AtriumBoardShapeUI)show(AtriumBoardShapeUI);
-    else globalThis.AtriumLazy?.need("AtriumBoardShapeUI").then(show,e=>info(e.message));
+    if(globalThis.WaffleBoardShapeUI)show(WaffleBoardShapeUI);
+    else globalThis.WaffleLazy?.need("WaffleBoardShapeUI").then(show,e=>info(e.message));
   }
   // Every switch to another project is one leave-project transaction (project/leave-project.js): editor tabs,
   // notes, notebook editors, foreign drafts, then this prompt, asked in order and again just before the commit.
   const projectPrompt=({dirty:d})=>fileUI().then(ui=>ui.confirmReplace({name:project.name||"Untitled",dirty:d,isDirty:()=>dirty,save:()=>save({all:true})}));
-  const leave=(o={})=>globalThis.AtriumLeaveProject.begin(navHost,{prompt:projectPrompt,...o});
+  const leave=(o={})=>globalThis.WaffleLeaveProject.begin(navHost,{prompt:projectPrompt,...o});
   // The commit of replaceProject, in one task after the transaction's last check. mirror: the same project again.
   function switchProject(p,o,mirror){
     if(drag)endDrag(true);if(!starter&&!o.workspaceMirror&&!o.closeProject)checkpoint();
-    const H=globalThis.AtriumHost;
+    const H=globalThis.WaffleHost;
     leaveFolder();
     if(o.copy||fileSession.imported||o.importFileSession)H?.clearProjectPath?.();
-    if(o.copy)globalThis.AtriumAutosave?.detach?.(p);
+    if(o.copy)globalThis.WaffleAutosave?.detach?.(p);
     if(o.copy||folder()||fileSession.imported||o.importFileSession)setFileSession(o.importFileSession||{});
     // Close Project: the closed project's Undo journal and layer tabs go with it.
     if(o.closeProject)resetHistory();
@@ -1148,7 +1148,7 @@
   function selectable(i){return view.selectable(i,doc(),lineOpts(),defs)&&(!pcbEdit||pcbEdit.selectable(i));}
   function pruneSelection(){assignSelection(doc().items.filter(i=>selectedIds.has(i.id)&&selectable(i)).map(i=>i.id),selected,true);}
   function makeTranslation(frameOnly=false){
-    return AtriumEditSelection.translation(doc(),defs,doc().items.filter(i=>selectedIds.has(i.id)),
+    return WaffleEditSelection.translation(doc(),defs,doc().items.filter(i=>selectedIds.has(i.id)),
       {frameOnly,query:b=>view.query(doc(),defs,b)});
   }
   function nudgeSelection(dx,dy){
@@ -1158,11 +1158,11 @@
   }
   // Re-place the designators of moved or rotated parts (and any they now cover). Call inside edit().
   function followDesignators(ids){
-    if(!designatorFollow||!pcb()||!ids.length||!globalThis.AtriumDesignators)return [];
-    return AtriumDesignators.apply(doc(),AtriumDesignators.relayout(doc(),defs,ids,{project}))||[];
+    if(!designatorFollow||!pcb()||!ids.length||!globalThis.WaffleDesignators)return [];
+    return WaffleDesignators.apply(doc(),WaffleDesignators.relayout(doc(),defs,ids,{project}))||[];
   }
   function alignCommand(a){
-    const guides=globalThis.AtriumGuides;
+    const guides=globalThis.WaffleGuides;
     if(!guides){info("This feature is unavailable in this build.");return;}
     guides.command(a,{doc,defs:()=>defs,selection:selectedIds,unit,info,promptValue,edit,
       guard:(ids,retry)=>!pcbEdit||pcbEdit.guardLocked(ids,"Move",retry),wires:part=>view.connectedWires(doc(),defs,part),followDesignators});
@@ -1173,7 +1173,7 @@
     const targets=doc().items.filter(i=>selectedIds.has(i.id));
     const ids=new Set(targets.map(i=>i.id)),left=[...selectedIds].filter(id=>!ids.has(id));
     const removedAssertions=targets.some(i=>i.calculation?.primaryAssertionId||i.calculation?.assertions?.length);
-    edit(()=>{doc().items=doc().items.filter(i=>!ids.has(i.id));if(removedAssertions)globalThis.AtriumCalculations?.syncRules(project);assignSelection(left);},undefined,[]);
+    edit(()=>{doc().items=doc().items.filter(i=>!ids.has(i.id));if(removedAssertions)globalThis.WaffleCalculations?.syncRules(project);assignSelection(left);},undefined,[]);
   }
   function storeSelection(copy,cut){
     if(!copy)return;
@@ -1191,23 +1191,23 @@
   }
   async function beginPaste(clip){
     if(!clip)return;
-    if(clip.items.some(i=>i.calculation)&&!globalThis.AtriumCalculations){
+    if(clip.items.some(i=>i.calculation)&&!globalThis.WaffleCalculations){
       const owner=project,sheet=doc(),rev=revision;
-      globalThis.AtriumLazy.need("AtriumCalculations").then(()=>{if(owner===project&&sheet===doc()&&rev===revision)beginPaste(clip);},e=>info(e.message));return;
+      globalThis.WaffleLazy.need("WaffleCalculations").then(()=>{if(owner===project&&sheet===doc()&&rev===revision)beginPaste(clip);},e=>info(e.message));return;
     }
     try{
-      const target=doc(), pending=AtriumEditSelection.demand(clip);
+      const target=doc(), pending=WaffleEditSelection.demand(clip);
       if(pending){await pending;if(doc()!==target)return;}
-      const plan=AtriumEditSelection.prepare(project,target,clip,defs);
+      const plan=WaffleEditSelection.prepare(project,target,clip,defs);
       placePlan(plan);
       info("Click to place "+plan.items.length+(plan.items.length===1?" object.":" objects."));
     }catch(error){info(error.message);}
   }
-  function currentLayers(){return layerCache??=AtriumCanvas.routingLayers(doc(),defs);}
+  function currentLayers(){return layerCache??=WaffleCanvas.routingLayers(doc(),defs);}
   // View Configuration (Ctrl+L) reads and drives the same hidden-layer state as the layer tabs.
   const viewConfigCtx={
     hidden:()=>hidden,layer:()=>layer,layerMode:()=>layerMode,
-    layers:()=>[...currentLayers(),...AtriumPCBLayerBar.otherLayers(navHost)],doc:()=>doc(),defs:()=>defs,
+    layers:()=>[...currentLayers(),...WafflePCBLayerBar.otherLayers(navHost)],doc:()=>doc(),defs:()=>defs,
     setLayerMode:m=>{layerMode=m;pruneSelection();inspect();syncTools();draw();},
     redraw:()=>{pruneSelection();syncTools();inspect();draw();}
   };
@@ -1215,7 +1215,7 @@
   // Theme and appearance changes repaint every pane, not just the active one.
   globalThis.addEventListener?.("atrium-theme",()=>{for(const p of panes)p.version++;draw();});
   let shortcutTitlesPending=false;
-  globalThis.AtriumKeymap?.onChange?.(()=>{
+  globalThis.WaffleKeymap?.onChange?.(()=>{
     if(shortcutTitlesPending)return;
     shortcutTitlesPending=true;
     queueMicrotask(()=>{
@@ -1223,7 +1223,7 @@
       syncSplitTitles(true);syncToolTitles(true);syncUnits();syncUnsavedTitle();pcbEdit?.sync?.();
     });
   });
-  const isCopperLayer=k=>AtriumPCBAppearance.index(k)>=0;
+  const isCopperLayer=k=>WafflePCBAppearance.index(k)>=0;
   const firstCopper=()=>currentLayers().find(k=>!hidden.has(k))||"";
   function ensureCopperLayer(){
     if(isCopperLayer(layer)&&!hidden.has(layer))return true;
@@ -1257,7 +1257,7 @@
   let loadingLayerBar=false;
   function syncLayerControl(){
     const bar=$("layer-tabs");if(!bar||!pcb())return;
-    const prev=layer,copper=currentLayers().filter(k=>!hidden.has(k)),ui=globalThis.AtriumPCBLayerBar;
+    const prev=layer,copper=currentLayers().filter(k=>!hidden.has(k)),ui=globalThis.WafflePCBLayerBar;
     if(ui&&viewportVisible){
       layer=ui.sync(bar,navHost,copper,layerMode,{refresh:syncLayerControl,setMode:viewConfigCtx.setLayerMode,visibilityChanged:viewConfigCtx.redraw});
     }else if(!copper.includes(layer)&&(isCopperLayer(layer)||hidden.has(layer))){
@@ -1272,9 +1272,9 @@
       if(then)dispatchAction(then);
     }
     if(ui&&viewportVisible)return;
-    if(viewportVisible&&!loadingLayerBar&&globalThis.AtriumLazy){
+    if(viewportVisible&&!loadingLayerBar&&globalThis.WaffleLazy){
       loadingLayerBar=true;
-      AtriumLazy.need("AtriumPCBLayerBar").then(()=>{loadingLayerBar=false;syncLayerControl();},e=>{loadingLayerBar=false;if(pcb()&&viewportVisible)info(e.message);});
+      WaffleLazy.need("WafflePCBLayerBar").then(()=>{loadingLayerBar=false;syncLayerControl();},e=>{loadingLayerBar=false;if(pcb()&&viewportVisible)info(e.message);});
     }
   }
   function measureText(a,b){
@@ -1286,11 +1286,11 @@
     const board=pcb(),opts=lineOpts();
     for(const i of view.query?.(doc(),defs,[p[0]-.001,p[1]-.001,p[0]+.001,p[1]+.001])||doc().items){
       if(i.kind==="part")for(const pin of A.pins(i,defs.get(i.def),doc().kind)){
-        if(!pin.hidden&&(!board||AtriumCanvas.canContact(pin,i,opts))&&A.same(pin.at,p))return {hit:true,net:board?(i.pinNets?.[pin.number]??pin.net??""):""};
+        if(!pin.hidden&&(!board||WaffleCanvas.canContact(pin,i,opts))&&A.same(pin.at,p))return {hit:true,net:board?(i.pinNets?.[pin.number]??pin.net??""):""};
       }
-      if(board&&!AtriumCanvas.canContact(i,null,opts))continue;
+      if(board&&!WaffleCanvas.canContact(i,null,opts))continue;
       if(["pad","via","junction","netlabel"].includes(i.kind)&&A.same([i.x,i.y],p))return {hit:true,net:i.net||i.text||""};
-      if(!board&&i.kind!=="bus"&&globalThis.AtriumSchObjects?.KINDS.has(i.kind)&&AtriumSchObjects.hotspots(i).some(q=>A.same(q,p)))return {hit:true,net:i.text||""};
+      if(!board&&i.kind!=="bus"&&globalThis.WaffleSchObjects?.KINDS.has(i.kind)&&WaffleSchObjects.hotspots(i).some(q=>A.same(q,p)))return {hit:true,net:i.text||""};
       if(["wire","track"].includes(i.kind)&&i.points.some((q,n)=>n&&A.nearSegment(p,i.points[n-1],q)<.00011))return {hit:true,net:i.net||""};}
     return {hit:false,net:""};
   }
@@ -1303,7 +1303,7 @@
     }
     checkpoint();
     doc().items.push(pcb()?{id:uid(),kind:"track",points:chain,width:routeWidth,layer,net:routeNet}:{id:uid(),kind:"wire",points:chain});
-    if(!pcb())globalThis.AtriumPrefs?.junctions?.(doc(),doc().items.at(-1));
+    if(!pcb())globalThis.WafflePrefs?.junctions?.(doc(),doc().items.at(-1));
     chain=[];routeNet="";
     if(wireAtCursor){const at=pointer;resetTools();pointer=at;}
     change();
@@ -1311,7 +1311,7 @@
   }
   function clickTool(p){
     if(tool==="pick-point"){const r=pickResolve;pickResolve=null;setTool("select");r?.(p);return;}
-    if(tool==="sch-place"){Promise.resolve(globalThis.AtriumSchObjects?.click(p)).catch(e=>info(e.message));return;}
+    if(tool==="sch-place"){Promise.resolve(globalThis.WaffleSchObjects?.click(p)).catch(e=>info(e.message));return;}
     if(tool.startsWith?.("length-tune")){lengthClick(p);return;}
     if(tool==="measure"){
       if(!measureStart || measureEnd){measureStart=p;measureEnd=null;info("Click the second measurement point.");}
@@ -1328,7 +1328,7 @@
       const item=movingObject.item,preview=moveProjection(p),delta=p.map((n,i)=>n-movingObject.anchor[i]);
       if(delta.some(n=>n!==0) || item.kind==="part"&&preview.angle!==(item.angle||0) || pcbEdit?.state.ghostFlip){
         if(item.kind==="part")editTransform(item,{x:preview.x,y:preview.y,angle:preview.angle},false,true);
-        else if(globalThis.AtriumSchObjects?.isFrame(item)){const move=makeTranslation(clickCtrl);edit(()=>{move.apply(...delta);move.finish();},undefined,()=>move.affected);}
+        else if(globalThis.WaffleSchObjects?.isFrame(item)){const move=makeTranslation(clickCtrl);edit(()=>{move.apply(...delta);move.finish();},undefined,()=>move.affected);}
         else edit(()=>A.moveItem(item,...delta),undefined,[item]);
       }
       setTool("select");choose(item.id);return;
@@ -1341,13 +1341,13 @@
       info(placed.items.length+" placed");return;
     }
     if(tool==="split-wire"||tool==="junction"){
-      const plan=AtriumWireEdit.place(doc(),tool,p,5/view.scale(),bounds=>view.query(doc(),defs,bounds));
+      const plan=WaffleWireEdit.place(doc(),tool,p,5/view.scale(),bounds=>view.query(doc(),defs,bounds));
       if(plan.changed)edit(()=>plan.apply());info(plan.message);return;
     }
     if(pcb()&&(routing()||tool==="via")&&!layer){info("Show a copper layer to route or place a via.");return;}
-    if(tool==="place"&&pending){if(schPlacementClicks){schPlacementClicks.push({at:p,angle:ghostAngle});return;}if(focusedPart&&doc().items.some(i=>i.kind==="part"&&i.ref===focusedPart.ref)){info(focusedPart.ref+" already exists on this board.");return;}checkpoint();const part=A.instantiate(project,pending,p,ghostAngle,focusedPart),repeat=!pcb()&&!focusedPart&&globalThis.AtriumSchPlace;if(repeat)AtriumSchPlace.decorate(part,pending,project);
-      if(pcb()&&focusedPart){const sd=project.documents.find(d=>d.items.includes(focusedPart));if(sd){const n=globalThis.AtriumHierarchy?AtriumHierarchy.sheetNets(project,sd,defs):A.connectivity(sd,defs);for(const pad of A.pins(part,pending,"pcb"))part.pinNets[pad.number]=n.byPin.get(focusedPart.id+"/"+pad.number)||"";}}
-      doc().items.push(part);pcbEdit?.commitGhost(part);if(repeat){change();info(part.ref+" placed. Click to place "+AtriumSchPlace.ghostPart(pending,project).ref+"; Tab edits, Escape or right-click ends.");return;}resetTools();single(part.id);change();info(part.ref+" placed");}
+    if(tool==="place"&&pending){if(schPlacementClicks){schPlacementClicks.push({at:p,angle:ghostAngle});return;}if(focusedPart&&doc().items.some(i=>i.kind==="part"&&i.ref===focusedPart.ref)){info(focusedPart.ref+" already exists on this board.");return;}checkpoint();const part=A.instantiate(project,pending,p,ghostAngle,focusedPart),repeat=!pcb()&&!focusedPart&&globalThis.WaffleSchPlace;if(repeat)WaffleSchPlace.decorate(part,pending,project);
+      if(pcb()&&focusedPart){const sd=project.documents.find(d=>d.items.includes(focusedPart));if(sd){const n=globalThis.WaffleHierarchy?WaffleHierarchy.sheetNets(project,sd,defs):A.connectivity(sd,defs);for(const pad of A.pins(part,pending,"pcb"))part.pinNets[pad.number]=n.byPin.get(focusedPart.id+"/"+pad.number)||"";}}
+      doc().items.push(part);pcbEdit?.commitGhost(part);if(repeat){change();info(part.ref+" placed. Click to place "+WaffleSchPlace.ghostPart(pending,project).ref+"; Tab edits, Escape or right-click ends.");return;}resetTools();single(part.id);change();info(part.ref+" placed");}
     else if(routeArm)routeArm.anchor??={point:pointer||p,revision,layer};
     else if(useRouter())routerClick(p);
     else if(tool==="route"){const n=netAt(p);if(chain.length){if(pcb()&&n.net&&routeNet&&routeNet!==n.net){info("This terminal belongs to "+n.net+".");return;}if(!routeNet&&pcb())routeNet=n.net;
@@ -1356,11 +1356,11 @@
     else if(tool==="via"){
       const net=netAt(p).net||routeNet, at={id:uid(),x:p[0],y:p[1],net};
       let via;
-      try { via=globalThis.AtriumViaStack?AtriumViaStack.place(doc(),at,{project,defs,obeyRules:true}):{...at,kind:"via",diameter:.84,drill:.4,layer:"Multi"}; }
+      try { via=globalThis.WaffleViaStack?WaffleViaStack.place(doc(),at,{project,defs,obeyRules:true}):{...at,kind:"via",diameter:.84,drill:.4,layer:"Multi"}; }
       catch(e){info(e.message);return;}
       edit(()=>doc().items.push(via),undefined,[]);
     }
-    else if(tool==="label"&&!pcb()&&globalThis.AtriumSchPlace)AtriumSchPlace.placeLabel(p,{edit,doc,info});
+    else if(tool==="label"&&!pcb()&&globalThis.WaffleSchPlace)WaffleSchPlace.placeLabel(p,{edit,doc,info});
     else if(tool==="label"){
       const target=doc(),owner=project,board=pcb();
       const prompt=()=>{
@@ -1371,21 +1371,21 @@
           if(project===owner&&doc()===target)edit(()=>target.items.push({id:uid(),kind:board?"label":"netlabel",x:p[0],y:p[1],text,...(board?{layer:textLayer,size:1}:{})}));
         });
       };
-      if(!board||!lazyRetry("place-board-text","AtriumPCBText",prompt))prompt();
+      if(!board||!lazyRetry("place-board-text","WafflePCBText",prompt))prompt();
     }
   }
   // Interactive routing on boards. First click starts a session on the net under the cursor;
   // each click anchors, Ctrl+click auto-completes, Escape or right-click commits as one undo step.
   function routerClick(p){
     if(!routeSession){
-      const at=routeStart(p),o={net:at.net,layer,start:at.point,revision,project,...routePrefs,...AtriumRouteFeel.routeOptions(routePrefs.corner,routePrefs.mode)};
+      const at=routeStart(p),o={net:at.net,layer,start:at.point,revision,project,...routePrefs,...WaffleRouteFeel.routeOptions(routePrefs.corner,routePrefs.mode)};
       if(routeFromNet&&!routeFromNet.includes(at.net)){info("Choose a pad or track of "+routeFromNet.join(" or ")+".");return;}
       if(routeCornerOverride)o.corner=routeCornerOverride;
       if(routeModeOverride)o.mode=routeModeOverride;
       if(routeWidthSet)o.width=routeWidth;
       try{
-        if(tool==="route-diffpair"){if(!globalThis.AtriumDiffPair)throw Error("Differential pair routing is unavailable in this build.");routeSession=AtriumDiffPair.begin(doc(),defs,o);}
-        else routeSession=AtriumRouter.begin(doc(),defs,o);
+        if(tool==="route-diffpair"){if(!globalThis.WaffleDiffPair)throw Error("Differential pair routing is unavailable in this build.");routeSession=WaffleDiffPair.begin(doc(),defs,o);}
+        else routeSession=WaffleRouter.begin(doc(),defs,o);
       }catch(e){routeSession=null;info(e.message);return;}
       routeCornerOverride=null;routeModeOverride=null;routePreview=routeSession.move(p);routeStatus();draw();return;
     }
@@ -1394,15 +1394,15 @@
     if(r?.done)finishRoute();else{routeStatus();draw();}
   }
   // Altium starts a route from the pad or track under the cursor (route-feel.js start).
-  function routeStart(p){return AtriumRouteFeel.start(p,{netAt,pointer,opts:lineOpts(),view,doc:doc(),defs});}
+  function routeStart(p){return WaffleRouteFeel.start(p,{netAt,pointer,opts:lineOpts(),view,doc:doc(),defs});}
   function finishRoute(){
     const s=routeSession;if(!s)return;const pre=routePreview;routeSession=null;routePreview=null;
     const st=s.state||{};if(st.mode)routePrefs.mode=st.mode;if(st.corner)routePrefs.corner=st.corner;
     const plan=s.commit();
     if(plan&&(plan.add?.length||plan.modify?.length||plan.remove?.length)){
       const touched=[];
-      if(!edit(()=>AtriumRouter.apply(doc(),plan,touched),undefined,touched))return;
-      globalThis.AtriumRouteFeel?.committed(plan,pre);
+      if(!edit(()=>WaffleRouter.apply(doc(),plan,touched),undefined,touched))return;
+      globalThis.WaffleRouteFeel?.committed(plan,pre);
       info((tool==="route-diffpair"?"Differential pair placed":"Track placed")+(plan.length?" · "+len(plan.length):""));
     }
     else draw();
@@ -1412,7 +1412,7 @@
     if(!r?.ok){info(r?.message||"Can't change layer here.");syncTools();return;}
     layer=v;routePointer=null;info(r.message||"Layer "+v);syncTools();inspect();draw();
   }
-  function routeStatus(){if(routePreview&&globalThis.AtriumRouteFeel)info(AtriumRouteFeel.status(routePreview,len));}
+  function routeStatus(){if(routePreview&&globalThis.WaffleRouteFeel)info(WaffleRouteFeel.status(routePreview,len));}
   // Track tools pick tracks only (view.hit kinds), so a track running inside a footprint's
   // courtyard is found rather than the footprint (round 3, bug 2).
   function trackHit(p){return view.hit(doc(),defs,p,{...lineOpts(),kinds:["track"]});}
@@ -1422,32 +1422,32 @@
     if(lengthSession){
       updateTuning(pointer||p);const s=lengthSession,plan=s.commit(),pr=s.properties();lengthSession=null;lengthPointer=null;
       for(const k of ["style","amplitude","gap","miter","sides","rounding"])if(pr[k]!=null&&!(pr.phase&&k==="style"))lengthPrefs[k]=pr[k];
-      if(plan&&(plan.add?.length||plan.remove?.length||plan.modify?.length))edit(()=>AtriumLength.applyPlan(doc(),plan),"Length tuning",planItems(plan));
+      if(plan&&(plan.add?.length||plan.remove?.length||plan.modify?.length))edit(()=>WaffleLength.applyPlan(doc(),plan),"Length tuning",planItems(plan));
       info("Click another track to tune, or Escape to finish.");draw();return;
     }
     const at=pointer||p,item=trackHit(at);
     if(!item){info("Click a track to tune.");return;}
-    try{lengthSession=AtriumLength.begin(doc(),defs,{trackId:item.id,at,pair:tool!=="length-tune",skew:tool==="length-tune-skew",phase:tool==="length-tune-phase",revision,project,...lengthPrefs});
+    try{lengthSession=WaffleLength.begin(doc(),defs,{trackId:item.id,at,pair:tool!=="length-tune",skew:tool==="length-tune-skew",phase:tool==="length-tune-phase",revision,project,...lengthPrefs});
       lengthPointer=null;updateTuning(at);draw();}
     catch(e){lengthSession=null;info(e.message);}
   }
   function lengthProperties(pr){
     const session=lengthSession;
-    AtriumLength.properties(pr,{unit:unit(),info,closed:()=>canvas.focus(),apply(values){
+    WaffleLength.properties(pr,{unit:unit(),info,closed:()=>canvas.focus(),apply(values){
       if(session!==lengthSession)return;updateTuning(pointer);const r=session.set(values);if(r?.gauge?.text)info(r.gauge.text);draw();
     }});
   }
   function prewarmRouter(){if(useRouter()){
-    globalThis.AtriumLazy?.need?.("AtriumRouteSuggest").catch(()=>{});
-    if(!globalThis.AtriumPower?.efficient?.())try{AtriumRouter.world(doc(),defs,{revision,project});}catch{}
+    globalThis.WaffleLazy?.need?.("WaffleRouteSuggest").catch(()=>{});
+    if(!globalThis.WafflePower?.efficient?.())try{WaffleRouter.world(doc(),defs,{revision,project});}catch{}
   }}
   // Arm the real tool immediately. Only its first anchor is retained if the JS is still loading.
   function armRouter(){
-    const L=globalThis.AtriumLazy;
-    if(!L||L.has("AtriumRouter")){prewarmRouter();return;}
+    const L=globalThis.WaffleLazy;
+    if(!L||L.has("WaffleRouter")){prewarmRouter();return;}
     const request=routeArm={anchor:null,steps:0},status=$("status").textContent;
     info("Loading…");
-    L.need("AtriumRouter").then(()=>{
+    L.need("WaffleRouter").then(()=>{
       if(routeArm!==request)return;
       routeArm=null;
       if(loadingStatus())info(status);
@@ -1464,13 +1464,13 @@
   }
   function cycleConflict(step){
     if(!useRouter())return;
-    const ms=AtriumRouter.modes;
+    const ms=WaffleRouter.modes;
     if(routeSession){routeSession.cycleMode(step);routePrefs.mode=routeSession.state?.mode;routePointer=null;}
     else {
-      const cur=routeModeOverride||AtriumRouteFeel.routeOptions(routePrefs.corner,routePrefs.mode).mode||ms[0];
+      const cur=routeModeOverride||WaffleRouteFeel.routeOptions(routePrefs.corner,routePrefs.mode).mode||ms[0];
       routeModeOverride=routePrefs.mode=ms[(ms.indexOf(cur)+step+ms.length)%ms.length];
     }
-    info(AtriumRouter.modeNames?.[routePrefs.mode]||routePrefs.mode);draw();
+    info(WaffleRouter.modeNames?.[routePrefs.mode]||routePrefs.mode);draw();
   }
   let webPicker;
   async function openWebFiles(input){
@@ -1485,7 +1485,7 @@
     if(openBusy||webPicker)return;
     const source=$("file-input"), input=extensions?document.createElement("input"):source;
     if(extensions){input.type="file";input.multiple=true;input.accept=extensions.join(",");input.onchange=()=>importFiles(input.files);}
-    if(globalThis.AtriumHost)AtriumHost.open(extensions||source.getAttribute("accept").split(",")).then(files=>importFiles(files)).catch(error=>info(error.message));
+    if(globalThis.WaffleHost)WaffleHost.open(extensions||source.getAttribute("accept").split(",")).then(files=>importFiles(files)).catch(error=>info(error.message));
     // The browser API rejects KiCad's underscore suffixes in a type filter. The
     // normal intake still validates selected formats after this multi-file chooser.
     else if(!extensions&&location.protocol!=="file:"&&globalThis.isSecureContext&&typeof showOpenFilePicker==="function")
@@ -1506,9 +1506,9 @@
         if(!board){info("Open a PCB document to import "+file.name+".");return false;}
         if(board.id!==current)selectDocument(board.id);
         const action=isStackup?"import-stackup":"import-rules";
-        const wf=globalThis.AtriumEditorWorkflows&&(isStackup?globalThis.AtriumAltiumStackup&&globalThis.AtriumStackup&&globalThis.AtriumImpedance&&globalThis.AtriumRigidFlex:globalThis.AtriumRules)
-          ? AtriumEditorWorkflows
-          : await AtriumLazy.need(isStackup?["AtriumEditorWorkflows","AtriumAltiumStackup","AtriumStackup","AtriumImpedance","AtriumRigidFlex"]:["AtriumEditorWorkflows","AtriumRules"]).then(()=>AtriumEditorWorkflows);
+        const wf=globalThis.WaffleEditorWorkflows&&(isStackup?globalThis.WaffleAltiumStackup&&globalThis.WaffleStackup&&globalThis.WaffleImpedance&&globalThis.WaffleRigidFlex:globalThis.WaffleRules)
+          ? WaffleEditorWorkflows
+          : await WaffleLazy.need(isStackup?["WaffleEditorWorkflows","WaffleAltiumStackup","WaffleStackup","WaffleImpedance","WaffleRigidFlex"]:["WaffleEditorWorkflows","WaffleRules"]).then(()=>WaffleEditorWorkflows);
         await (isStackup?wf.importStackup(workflowContext(action),file):wf.importRules(workflowContext(action),file));
         return true;
       }
@@ -1537,16 +1537,16 @@
   function showProject(p,id,deferFit=false,clean=false,same=false){
     const replacement=p!==project;
     if(replacement){
-      globalThis.AtriumPCBLayerBar?.release($("layer-tabs"));
-      for(const pane of panes){pane.view?.invalidate?.();if(pane.view)globalThis.AtriumCanvasGPU?.release?.(pane.view.internals());}
+      globalThis.WafflePCBLayerBar?.release($("layer-tabs"));
+      for(const pane of panes){pane.view?.invalidate?.();if(pane.view)globalThis.WaffleCanvasGPU?.release?.(pane.view.internals());}
     }
-    project=p;current=id;navEmit("replace",replacement&&!same?undefined:{sameProject:true});documentViews.clear();globalThis.AtriumMessages?.clear?.(null,{replacement});single(null);
+    project=p;current=id;navEmit("replace",replacement&&!same?undefined:{sameProject:true});documentViews.clear();globalThis.WaffleMessages?.clear?.(null,{replacement});single(null);
     hidden=new Set();highlight="";schematicNetHighlight=null;resetTools();
     if(clean){
       revision++;starter=false;dirtyState(false);refreshDefs(true);refresh();
-      globalThis.AtriumExtensions?.notify("documentChanged");
+      globalThis.WaffleExtensions?.notify("documentChanged");
     }else change();
-    globalThis.AtriumExtensions?.notify("activeDocumentChanged");
+    globalThis.WaffleExtensions?.notify("activeDocumentChanged");
     if(!deferFit)fit();
   }
   function save(o={}){
@@ -1556,19 +1556,19 @@
     const pending=session.imported;
     if(pending)o={...o,anchor:o.anchor||field};
     field?.blur?.();
-    const numeric=globalThis.AtriumNumericFields;
-    const commit=field?.waffleNumericWaiting ? AtriumLazy.need("AtriumNumericFields").then(ui=>ui.commitField(field)) :
+    const numeric=globalThis.WaffleNumericFields;
+    const commit=field?.waffleNumericWaiting ? WaffleLazy.need("WaffleNumericFields").then(ui=>ui.commitField(field)) :
       numeric?.draft?.(field) ? numeric.commitField(field) : null;
     const fail=error=>{info(error.message);return false;};
     const write=()=>afterWorkspaceGesture(()=>{
       if(fileSession!==session||mirror&&current!==documentId)return false;
       if(mirror)return forwardMirror("save",{all:o.all===true});
       const target=current===documentId?doc():docById(documentId)||doc(), whole=o.all||o.as||!folder(), owner=project;
-      const copper=globalThis.AtriumPolygonPour?.live?.pendingSave?.(whole||o.only?undefined:target,o.only);
+      const copper=globalThis.WafflePolygonPour?.live?.pendingSave?.(whole||o.only?undefined:target,o.only);
       if(copper){info("Updating copper pours…");return copper.then(()=>fileSession===session&&project===owner&&saveCommitted(o,pending,target.id),fail);}
       return saveCommitted(o,pending);
     });
-    const settle=()=>{const edits=globalThis.AtriumLazy?.finishNumericEdits?.(navHost);return edits?edits.then(ok=>ok&&write(),fail):write();};
+    const settle=()=>{const edits=globalThis.WaffleLazy?.finishNumericEdits?.(navHost);return edits?edits.then(ok=>ok&&write(),fail):write();};
     return commit?commit.then(ok=>ok&&settle(),fail):settle();
   }
   function saveCommitted(o,pending,documentId){
@@ -1592,7 +1592,7 @@
   function workflow(a){
     const session=folder();
     if(session&&FUI().workflow(session,a,()=>{if(folder()===session)workflow(a);},info))return;
-    if(lazyRetry(a,"AtriumEditorWorkflows",()=>workflow(a)))return;
+    if(lazyRetry(a,"WaffleEditorWorkflows",()=>workflow(a)))return;
     pcbEdit?.beforeOutput?.(a);
     const selectBoard=()=>{
       if(pcb())return true;
@@ -1600,18 +1600,18 @@
       if(!board){info("Open a board layout first.");return false;}
       selectDocument(board.id);return true;
     };
-    return globalThis.AtriumEditorWorkflows?.open(a,{selectBoard,info,context:()=>workflowContext(a),retry:name=>lazyRetry(a,name,()=>workflow(a))});
+    return globalThis.WaffleEditorWorkflows?.open(a,{selectBoard,info,context:()=>workflowContext(a),retry:name=>lazyRetry(a,name,()=>workflow(a))});
   }
   function workflowContext(action){
     document.querySelectorAll(".project-tools[open]").forEach(e=>e.open=false);
     resetTools();syncTools();
     const session=folder(), apply=session&&(action==="eco"||action==="eco-reverse")?(...args)=>FUI().atomicEdit(session,()=>edit(...args)):edit;
     return {project,doc:doc(),defs,edit:apply,info,refresh,revision:()=>revision,folderProject:session,
-      exportBinaryCopy:AtriumIO.exportBinaryCopy,
+      exportBinaryCopy:WaffleIO.exportBinaryCopy,
       onBinaryCopySaved:saved=>{
         const at=typeof saved==="number"?saved:saved?.revision;
         const docId=typeof saved==="object"?saved?.documentId:doc()?.id;
-        const durable=typeof saved==="object"?saved?.durable===true:!!globalThis.AtriumHost;
+        const durable=typeof saved==="object"?saved?.durable===true:!!globalThis.WaffleHost;
         if(at!==revision || folder() || !durable)return;
         const designDocs=project.documents.filter(d=>(d.kind==="schematic"||d.kind==="pcb")&&!A.pristineImportPlaceholder(d));
         if(designDocs.length!==1 || (docId && designDocs[0].id!==docId))return;
@@ -1628,7 +1628,7 @@
       showUnrouted:()=>showUnrouted,toggleUnrouted:()=>{showUnrouted=!showUnrouted;inspect();draw();navEmit("unrouted");},
       locate:(id,point)=>{choose(id);const at=view.worldToScreen(point);glide(()=>view.pan(canvas.clientWidth/2-at[0],canvas.clientHeight/2-at[1]));canvas.focus();draw();},
       select:locateDocumentItem,selection:()=>[...selectedIds],currentProject:()=>project,
-      showCatalogue:k=>{swapFootprint=null;showLibrary(k);},exportFile:AtriumIO.exportFile,pickFile:AtriumIO.pickFile,
+      showCatalogue:k=>{swapFootprint=null;showLibrary(k);},exportFile:WaffleIO.exportFile,pickFile:WaffleIO.pickFile,
       units:unit(),documentKind:()=>doc().kind,placeDef:(def,k)=>{placeDefinition(def,k,true);},
       place:items=>beginPaste({kind:"pcb",doc:current,cut:false,origin:[0,0],items,library:[]}),fit,pickPoint};
   }
@@ -1653,23 +1653,23 @@
   // "Loading…" and runs once it arrives; repeats are ignored while it loads.
   const lazyWaiting=new Map();
   // Lazy-dispatch audit: a handler whose module is not loaded yet (an action missing from
-  // lazy.js's map, or reached another way) awaits AtriumLazy.need and runs again, instead of
+  // lazy.js's map, or reached another way) awaits WaffleLazy.need and runs again, instead of
   // reporting the feature unavailable. True when a load started.
   function lazyRetry(a,name,run){
-    const L=globalThis.AtriumLazy;if(!name||!L||globalThis[name]!=null||!L.modules?.().includes(name))return false;
+    const L=globalThis.WaffleLazy;if(!name||!L||globalThis[name]!=null||!L.modules?.().includes(name))return false;
     if(lazyWaiting.has(a))return true;lazyWaiting.set(a,null);info("Loading…");
     L.need(name).then(()=>{lazyWaiting.delete(a);if(loadingStatus())info("Ready");attachExtensions();run();},e=>{lazyWaiting.delete(a);info(e.message);});
     return true;
   }
   // The fab preset for new projects (Get set up › Fab house, "start.fabPreset"), applied as the start page applies it to a blank project.
-  async function newFab(p){const id=globalThis.AtriumPref?.get("start.fabPreset","");if(!id)return null;try{const S=globalThis.AtriumStartPage||await globalThis.AtriumLazy.need("AtriumStartPage");return await S.withFab(p);}catch(e){info(e.message);return null;}}
+  async function newFab(p){const id=globalThis.WafflePref?.get("start.fabPreset","");if(!id)return null;try{const S=globalThis.WaffleStartPage||await globalThis.WaffleLazy.need("WaffleStartPage");return await S.withFab(p);}catch(e){info(e.message);return null;}}
   function cancel3DIntent(){opening3D?.release?.();opening3D=null;}
   function lazyGate(a,run,nextChord){
     if(a==="view-2d"||a==="escape")cancel3DIntent();
     if(a==="view-3d"&&!viewportVisible)return true;
-    if(AtriumNavCommon.openPaletteAction(a,nextChord))return true;
+    if(WaffleNavCommon.openPaletteAction(a,nextChord))return true;
     if(a==="route"&&pcb()||a==="route-diffpair")return false; // armRouter retains the first input while loading
-    const L=globalThis.AtriumLazy,names=L?.forAction(a,doc().kind);
+    const L=globalThis.WaffleLazy,names=L?.forAction(a,doc().kind);
     if(!names||L.has(names))return false;
     if(a==="view-3d"&&(!opening3D||opening3D.pane!==activePane||opening3D.board!==doc())){
       cancel3DIntent();opening3D={pane:activePane,board:doc(),release:editPipeline?.holdIdle(250)};
@@ -1687,40 +1687,40 @@
     return true;
   }
   let extensionHost=null;
-  function attachExtensions(){if(extensionHost&&globalThis.AtriumExtensions){const h=extensionHost;extensionHost=null;AtriumExtensions.attach(h);}}
+  function attachExtensions(){if(extensionHost&&globalThis.WaffleExtensions){const h=extensionHost;extensionHost=null;WaffleExtensions.attach(h);}}
   // Schematic place objects and the sheet hierarchy (sch-objects.js, hierarchy.js).
   function schCtx(change=edit){return {project:()=>project,doc,defs:()=>defs,edit:change,info,draw,setTool,selectDocument,canvas,view,unit,refresh,
-    choose:(id,center)=>choose(id,center),selected:()=>active(),pickFile:AtriumIO.pickFile};}
+    choose:(id,center)=>choose(id,center),selected:()=>active(),pickFile:WaffleIO.pickFile};}
   // Mirror X / Y, the Tab placement popover (sch-place.js) and checked toggle menu items.
   function placeCtx(){return {tool:()=>tool,pending:()=>pending,project:()=>project,doc,defs:()=>defs,draw,info,canvas};}
   function mirrorCommand(a){
-    const S=globalThis.AtriumSchPlace;
-    if(!S){if(lazyRetry(a,"AtriumSchPlace",()=>mirrorCommand(a)))return;info("This feature is unavailable in this build.");return;}
+    const S=globalThis.WaffleSchPlace;
+    if(!S){if(lazyRetry(a,"WaffleSchPlace",()=>mirrorCommand(a)))return;info("This feature is unavailable in this build.");return;}
     S.mirrorCommand(a,{doc,defs:()=>defs,pcb,tool,pending,paste,drag,movingObject,pointer,selection:selectedIds,ghostAngle,
       setGhostAngle:angle=>{ghostAngle=angle;},edit,invalidateViews,makeTranslation,draw,info});
   }
-  const prefOut=(k,v)=>{if(k)globalThis.AtriumPref?.set(k,v);}; // menu toggles -> Preferences
+  const prefOut=(k,v)=>{if(k)globalThis.WafflePref?.set(k,v);}; // menu toggles -> Preferences
   function syncChecks(){try{
-    const S=globalThis.AtriumSchPlace,auto=S?S.prefs().autoIncrement:globalThis.AtriumPref?.get("general.autoIncrement",true)!==false;
+    const S=globalThis.WaffleSchPlace,auto=S?S.prefs().autoIncrement:globalThis.WafflePref?.get("general.autoIncrement",true)!==false;
     const on={"drag-reroute-toggle":dragPrefs.enabled,"smart-guides":smartGuides,"designators-follow":designatorFollow,"sch-hop-overs":!!doc()?.hopOvers,
-      grid,"toggle-left":!document.body.classList.contains("hide-left"),"toggle-right":!document.body.classList.contains("hide-right"),messages:!!globalThis.AtriumMessages?.isOpen?.(),"library-panel":document.body.classList.contains("library-panel-open"),"scripting-console":document.querySelector('[data-action="scripting-console"]')?.getAttribute("aria-pressed")==="true",
-      "view-planning":pcb()&&!in3D(activePane)&&!!globalThis.AtriumStackup?.isPlanning?.(),"view-3d":pcb()&&in3D(activePane),"view-2d":pcb()&&!in3D(activePane)&&!globalThis.AtriumStackup?.isPlanning?.(),/* integ-checks */
-      hud:!!pcbEdit?.state?.hud,"snap-object":!!pcbEdit?.snapPrefs?.objects,unrouted:showUnrouted,"gerber-overlay":!!globalThis.AtriumGerberOverlay?.state?.()?.active,"sch-auto-increment":auto};
+      grid,"toggle-left":!document.body.classList.contains("hide-left"),"toggle-right":!document.body.classList.contains("hide-right"),messages:!!globalThis.WaffleMessages?.isOpen?.(),"library-panel":document.body.classList.contains("library-panel-open"),"scripting-console":document.querySelector('[data-action="scripting-console"]')?.getAttribute("aria-pressed")==="true",
+      "view-planning":pcb()&&!in3D(activePane)&&!!globalThis.WaffleStackup?.isPlanning?.(),"view-3d":pcb()&&in3D(activePane),"view-2d":pcb()&&!in3D(activePane)&&!globalThis.WaffleStackup?.isPlanning?.(),/* integ-checks */
+      hud:!!pcbEdit?.state?.hud,"snap-object":!!pcbEdit?.snapPrefs?.objects,unrouted:showUnrouted,"gerber-overlay":!!globalThis.WaffleGerberOverlay?.state?.()?.active,"sch-auto-increment":auto};
     checkedMenuControls??=".menu-items :is("+actionSelector(Object.keys(on))+")";
     for(const n of document.querySelectorAll(checkedMenuControls)){chromeAttribute(n,"role","menuitemcheckbox");chromeAttribute(n,"aria-checked",String(!!on[n.dataset.action]));}
   }catch{}}
-  function schObjects(a){const S=globalThis.AtriumSchObjects;if(!S){info("This feature is unavailable in this build.");return;}Promise.resolve(S.command(a,schCtx())).catch(e=>info(e.message));}
+  function schObjects(a){const S=globalThis.WaffleSchObjects;if(!S){info("This feature is unavailable in this build.");return;}Promise.resolve(S.command(a,schCtx())).catch(e=>info(e.message));}
   // A command that throws is rolled back unless it recorded a step (edit() rolls back its own).
   let acting=0;
   function act(a){
     // Opening diagnostics never edits the board. Taking an undo snapshot here
     // can synchronize the journal and invalidate the board's render cache.
-    if(globalThis.AtriumLazy?.isDiagnosticAction?.(a)){
+    if(globalThis.WaffleLazy?.isDiagnosticAction?.(a)){
       if(!lazyGate(a,act))navActions.get(a)?.();
       return;
     }
-    const perf=globalThis.AtriumDiagnostics?.performance;
-    const component=perf&&globalThis.AtriumLazy?.diagnosticAction?.(a,in3D(activePane)?"3d":doc()?.kind);
+    const perf=globalThis.WaffleDiagnostics?.performance;
+    const component=perf&&globalThis.WaffleLazy?.diagnosticAction?.(a,in3D(activePane)?"3d":doc()?.kind);
     const span=component&&perf.begin(component,"command");
     // Command spans measure dispatch only. Promises and queued work retain their owners.
     return span?span.run(dispatchAction,a):dispatchAction(a);
@@ -1728,55 +1728,55 @@
   function dispatchAction(a){
     if(drag?.finishing&&!/^(?:save|save-all|save-as)$/.test(a))return afterWorkspaceGesture(()=>dispatchAction(a));
     if(folder()&&(a==="save"||a==="save-all"||a==="save-as"))return save({all:a==="save-all",as:a==="save-as"});
-    if(acting||!(UNDO||=globalThis.AtriumUndoStore))return act0(a);
+    if(acting||!(UNDO||=globalThis.WaffleUndoStore))return act0(a);
     const before=snapshot(),n=history.length,top=history[n-1];
     acting=1;
     try{return act0(a);}
     catch(e){
       if(history.length===n&&history[n-1]===top){project=revive(before);current=before.current;assignSelection(before.ids||[],before.selected);refreshDefs();refresh();}
-      globalThis.AtriumDiagnostics?.failed(e);
+      globalThis.WaffleDiagnostics?.failed(e);
       throw e;
     }finally{acting=0;}
   }
-  function act0(a){globalThis.AtriumMotion?.action?.(a);(UNDO||=globalThis.AtriumUndoStore)?.action(a);if(in3D(activePane)&&Atrium3D.command(a,activePane.stage))return;
+  function act0(a){globalThis.WaffleMotion?.action?.(a);(UNDO||=globalThis.WaffleUndoStore)?.action(a);if(in3D(activePane)&&Waffle3D.command(a,activePane.stage))return;
     // Shift+C clears the Filter and the net highlight; Select Net picks a net when none is in scope.
     if(a==="query-clear")a="highlight-filter-clear";else if(a==="select-net")a="select-net-pick";
     if(a==="drc")return workflow(a);
     if(lazyGate(a,dispatchAction))return;installPCBEdit();const i=active();if(pcbEdit?.act(a)){if(a==="hud")prefOut("pcb.hud",!!pcbEdit.state?.hud);return;}switch(a){
     case "unrouted":showUnrouted=!showUnrouted;prefOut("pcb.showRatsnest",showUnrouted);inspect();draw();navEmit("unrouted");info(showUnrouted?"Unrouted connections shown":"Unrouted connections hidden");break;
-    case "extensions":globalThis.AtriumExtensions?.openManager();break;
-    case "scripting-console":globalThis.AtriumScripting?.toggle();break;
+    case "extensions":globalThis.WaffleExtensions?.openManager();break;
+    case "scripting-console":globalThis.WaffleScripting?.toggle();break;
     case "print":case "export-pdf":if(!printTarget(a))workflow(a);break;
     case "board-shape":case "board-dimensions":case "board-wizard":case "import-dxf":case "export-dxf":
     case "compare":case "connectivity":case "export":case "symbols":case "blocks":case "eco":case "eco-reverse":case "rules":case "import-rules":case "mcp":case "bom":case "annotate":case "fab":case "fab-outputs":case "output-jobs":case "step":case "logo":case "stackup":case "import-stackup":case "viaStack":case "viaTemplates":case "fabProfiles":case "rule-sets":case "via-stubs":case "compile":case "erc":case "messages":case "length":case "autoroute":case "autoroute-all":case "autoroute-net":case "autoroute-connection":case "autoroute-component":case "autoroute-area":case "fanout":workflow(a);break;
     case "phase-tune-static":
-      if(!globalThis.AtriumLength||!pcb()){info("Open a board layout to match pair phase.");break;}
-      AtriumLength.matchPhase(doc(),defs,{rounding:lengthPrefs.rounding,edit,info});break;
+      if(!globalThis.WaffleLength||!pcb()){info("Open a board layout to match pair phase.");break;}
+      WaffleLength.matchPhase(doc(),defs,{rounding:lengthPrefs.rounding,edit,info});break;
     case "diffpair-retrace":case "diffpair-gloss":case "route-tabs":case "route-tabs-trapezoid":
-      if(globalThis.AtriumRouteFeel)AtriumRouteFeel.editTracks(a,navHost,{trackHit,promptValue,len,transition:()=>routePrefs.transition});
+      if(globalThis.WaffleRouteFeel)WaffleRouteFeel.editTracks(a,navHost,{trackHit,promptValue,len,transition:()=>routePrefs.transition});
       else info("This feature is unavailable in this build.");break;
     case "drag-reroute-toggle":dragPrefs.enabled=!dragPrefs.enabled;prefOut("pcb.rerouteOnDrag",dragPrefs.enabled);info(dragPrefs.enabled?"Re-route on component drag: on (up to "+dragPrefs.maxConnections+" connections)":"Re-route on component drag: off");break;
     case "length-tune":case "length-tune-pair":case "length-tune-skew":case "length-tune-phase":
-      if(!globalThis.AtriumLength){if(lazyRetry(a,"AtriumLength",()=>dispatchAction(a)))break;info("This feature is unavailable in this build.");break;}
+      if(!globalThis.WaffleLength){if(lazyRetry(a,"WaffleLength",()=>dispatchAction(a)))break;info("This feature is unavailable in this build.");break;}
       if(!pcb()){const board=A.preferredDocument(project,"pcb",current);if(!board){info("Open a board layout first.");break;}selectDocument(board.id);}
       setTool(a);info(a==="length-tune-phase"?"Click a track of a differential pair: bumps keep it in phase up to the cursor. 1/2 distance, 3/4 tolerance, [/] rounding, Tab properties.":"Click a track to tune its length. 1/2 amplitude, 3/4 gap, ,/. miter, [/] sawtooth rounding, Tab properties.");break;
     case "layer-controls":if(!pcb()){info("Layer controls are for board layouts.");break;}executeKey(a);break;
     case "view-config":case "view-2d":case "view-3d":case "view-planning":case "grid-picker":case "grid-custom":case "grid-next":/* integ-grid */executeKey(a);break;
     case "polygon-pour":case "repour":
-      boardCommand(a,"AtriumPolygonPour",(p,ctx)=>p.command(a,ctx,active(),isCopperLayer(layer)?layer:firstCopper()||"Top"));break;
+      boardCommand(a,"WafflePolygonPour",(p,ctx)=>p.command(a,ctx,active(),isCopperLayer(layer)?layer:firstCopper()||"Top"));break;
     case "via-fence":case "fence-selected":case "fence-edge":case "fence-area":case "fence-return":case "fence-regenerate":case "fence-remove":
-      boardCommand(a,"AtriumViaFence",(f,ctx)=>f.command(a,{...ctx,revision:()=>revision,units:unit(),
+      boardCommand(a,"WaffleViaFence",(f,ctx)=>f.command(a,{...ctx,revision:()=>revision,units:unit(),
         selection:()=>[...selectedIds],preview:p=>{fencePreview=p;draw();}}));break;
-    case "about":globalThis.AtriumAbout?.about();break;case "licenses":globalThis.AtriumAbout?.licenses();break;
+    case "about":globalThis.WaffleAbout?.about();break;case "licenses":globalThis.WaffleAbout?.licenses();break;
     case "add-schematic":addDocument("schematic");break;case "add-pcb":addDocument("pcb");break;
     case "rename-document":fileDialog("renameDocument",[navHost]);break;
     case "new":newProject();break;
     case "save":save();break;case "save-all":save({all:true});break;case "save-as":save({as:true});break;case "open":openFilePicker();break;case "undo":undo();break;case "redo":undo(true);break;
-    case "save-project-zip":case "discard-import-data":AtriumLazy.need("AtriumProjectArchiveUI").then(ui=>ui[a==="save-project-zip"?"save":"discard"]({host:navHost})).catch(e=>info(e.message));break;
-    case "theme-preferences":case "theme-gallery":AtriumTheme.open();break;
-    case "keyboard-shortcuts":AtriumKeymap.open({kind:doc().kind,exportFile:AtriumIO.exportFile,pickFile:AtriumIO.pickFile});break;
+    case "save-project-zip":case "discard-import-data":WaffleLazy.need("WaffleProjectArchiveUI").then(ui=>ui[a==="save-project-zip"?"save":"discard"]({host:navHost})).catch(e=>info(e.message));break;
+    case "theme-preferences":case "theme-gallery":WaffleTheme.open();break;
+    case "keyboard-shortcuts":WaffleKeymap.open({kind:doc().kind,exportFile:WaffleIO.exportFile,pickFile:WaffleIO.pickFile});break;
     case "swap-components":case "swap-components-origin":case "swap-variant":case "swap-variant-back":case "swap-variant-pick":case "swap-library":
-      AtriumSwap.run(a,{project:()=>project,doc,defs:()=>defs,selection:()=>[...selectedIds],edit,info});break;
+      WaffleSwap.run(a,{project:()=>project,doc,defs:()=>defs,selection:()=>[...selectedIds],edit,info});break;
     case "move-object":setTool("move-object");canvas.focus();break;
     case "library-panel":case "library-sources":case "footprint-wizard":case "footprint-editor":case "symbol-editor":case "edit-footprint":case "edit-symbol":case "symbol-wizard":workflow(a);break;
     case "library":swapFootprint=null;workflow("library-place");break;case "library-catalogue":swapFootprint=null;showLibrary();break;case "close-dialog":dialog.close();swapFootprint=null;break;
@@ -1785,10 +1785,10 @@
     case "paste":designClipboard.paste();break;
     case "measure":setTool("measure");break;
     case "split-region":case "add-bend-line":
-      if(!pcb()||!globalThis.AtriumRigidFlex){info("Open a board layout first.");break;}
-      AtriumRigidFlex.pickPlanningLine(a,{doc,defs:()=>defs,edit,draw,info,pickPoint});break;
+      if(!pcb()||!globalThis.WaffleRigidFlex){info("Open a board layout first.");break;}
+      WaffleRigidFlex.pickPlanningLine(a,{doc,defs:()=>defs,edit,draw,info,pickPoint});break;
     case "fit-objects":case "fit-document":executeKey(a);break;
-    case "duplicate":beginPaste(AtriumEditSelection.capture(doc(),defs,selectedIds,false,project.blobs,project));break;
+    case "duplicate":beginPaste(WaffleEditSelection.capture(doc(),defs,selectedIds,false,project.blobs,project));break;
     case "select-all":assignSelection(doc().items.filter(item=>selectable(item)).map(i=>i.id));inspect();syncTools();draw();break;
     case "layer-mode":if(pcb()){layerMode=({all:"dim",dim:"single",single:"all"})[layerMode];pruneSelection();inspect();syncTools();draw();info(({all:"All layers",dim:"Other layers dimmed",single:"Active layer only"})[layerMode]);}break;
     case "junction":case "split-wire":if(!pcb())setTool(a);break;
@@ -1814,11 +1814,11 @@
     case "align-left":case "align-right":case "align-top":case "align-bottom":case "align-hcenter":case "align-vcenter":
     case "distribute-h":case "distribute-v":case "align-grid":case "make-row":case "make-column":alignCommand(a);break;
     case "designators-place":
-      if(!globalThis.AtriumDesignators){info("This feature is unavailable in this build.");break;}
+      if(!globalThis.WaffleDesignators){info("This feature is unavailable in this build.");break;}
       if(!pcb()){info("Open a board layout first.");break;}
-      AtriumDesignators.placeSelection(doc(),defs,{project,selection:selectedIds,edit,info});break;
+      WaffleDesignators.placeSelection(doc(),defs,{project,selection:selectedIds,edit,info});break;
     case "arrange-board":case "arrange-rect":
-      boardCommand(a,"AtriumArrange",(arrange,ctx)=>arrange.command(a,ctx).catch(e=>info(e.message)));break;
+      boardCommand(a,"WaffleArrange",(arrange,ctx)=>arrange.command(a,ctx).catch(e=>info(e.message)));break;
     case "designators-follow":designatorFollow=!designatorFollow;prefOut("pcb.designatorsFollow",designatorFollow);info(designatorFollow?"Designators follow moved and rotated parts.":"Designators stay where they are.");break;
     case "mirror-x":case "mirror-y":mirrorCommand(a);break;
     case "smart-guides":smartGuides=!smartGuides;prefOut("pcb.smartGuides",smartGuides);info(smartGuides?"Smart guides on. Hold Ctrl (⌘) while dragging to suspend them.":"Smart guides off.");break;
@@ -1826,7 +1826,7 @@
     case "sch-noerc":case "sch-text":case "sch-textframe":case "sch-frame":case "sch-note":case "sch-line":case "sch-rect":case "sch-arc":case "sch-polygon":
     case "sch-image":case "sch-hierarchy-up":case "sch-hierarchy-down":case "sch-sync-entries":schObjects(a);break;case "sch-hop-overs":schObjects(a);prefOut("schematic.hopOvers",!!doc()?.hopOvers);break;
     case "delete":deleteSelection();break;
-    case "sch-calculation":globalThis.AtriumCalculationSheet?.compose(navHost);break;
+    case "sch-calculation":globalThis.WaffleCalculationSheet?.compose(navHost);break;
     case "fit":glide(fit);break;case "zoom-in":case "zoom-out":glide(()=>view.zoom(a==="zoom-in"?1.25:0.8),{relative:true});draw();break;case "grid":grid=!grid;syncTools();draw();break;case "toggle-units":toggleUnits();break;
     case "split-toggle":if(panes[1])closeSplit();else openSplit("right");break;
     case "split-right":case "split-down":openSplit(a==="split-down"?"down":"right");break;
@@ -1852,7 +1852,7 @@
     }
     if(scope!==schematicNetHighlight)navVersion++;
     highlight=n;schematicNetHighlight=n?scope:null;highlightSelectionVersion=selectionVersion;inspect();draw();navEmit("highlight");
-    if(n&&globalThis.AtriumLazy&&!globalThis.AtriumAltiumKeys)AtriumLazy.need("AtriumAltiumKeys").then(()=>draw(),()=>{});
+    if(n&&globalThis.WaffleLazy&&!globalThis.WaffleAltiumKeys)WaffleLazy.need("WaffleAltiumKeys").then(()=>draw(),()=>{});
   }
   function clearHighlight(){const had=!!highlight;if(had)setHighlight("");return had;}
   const isRerouteTarget=it=>it&&(it.kind==="part"||it.kind==="via"||it.kind==="pad");
@@ -1872,8 +1872,8 @@
   }
   function attachReroute(d,firstMove=false){
     if(drag!==d||d.cancelled||d.reroute||!d.before||!needsDragReroute(d))return false;
-    const R=globalThis.AtriumDragReroute||globalThis.AtriumRouter;
-    if(!globalThis.AtriumRouter?.dragSession||!R?.dragSession)return false;
+    const R=globalThis.WaffleDragReroute||globalThis.WaffleRouter;
+    if(!globalThis.WaffleRouter?.dragSession||!R?.dragSession)return false;
     const delta=d.lastDelta,shifted=d.translation&&delta&&(delta[0]||delta[1]);
     if(shifted)d.translation.apply(0,0);
     try{
@@ -1883,7 +1883,7 @@
         mode:routePrefs.mode,corner:routePrefs.corner,shift:!!d.shift,
         onUpdate:p=>{if(drag===d&&d.reroute){dragPreview=p;if(p.statusText)info(p.statusText);drawPointer();}}
       };
-      if(firstMove)options.world=AtriumRouter.takeDragWorld(board,defs,options);
+      if(firstMove)options.world=WaffleRouter.takeDragWorld(board,defs,options);
       d.reroute=R.dragSession(board,defs,[...selectedIds],options);
     }catch{d.reroute=null;}
     finally{if(shifted)d.translation.apply(...delta);}
@@ -1894,12 +1894,12 @@
   function beginMoveDrag(next){
     drag=next;
     navEmit("move-intent",drag);
-    if(globalThis.AtriumRouter?.dragSession||!needsDragReroute(drag))return;
-    const L=globalThis.AtriumLazy;
+    if(globalThis.WaffleRouter?.dragSession||!needsDragReroute(drag))return;
+    const L=globalThis.WaffleLazy;
     if(!L?.need){drag.rerouteFailed=true;return;}
     const ownerDoc=doc(),ownerProject=project,d=drag;
     d.reroutePending=true;
-    d.rerouteLoad=L.need("AtriumRouter").then(()=>{
+    d.rerouteLoad=L.need("WaffleRouter").then(()=>{
       d.reroutePending=false;
       if(drag!==d||d.cancelled||doc()!==ownerDoc||project!==ownerProject)return false;
       if(d.finishing||!d.before||d.reroute)return true;
@@ -1914,9 +1914,9 @@
   // Move Selection / Drag (M S, M D, altium-keys.js): the objects follow the pointer until a click.
   function beginStickyMove(item,p){
     if(drag?.finishing)return;
-    globalThis.AtriumCollabLive?.flush?.();
-    const wire=item.kind==="wire"&&selectedIds.size===1,segment=wire?AtriumWireEdit.begin(doc(),item,defs,p,b=>view.query(doc(),defs,b)):null;
-    beginMoveDrag({kind:"move",item,start:view.worldToScreen(p),origin:p,anchor:AtriumEditSelection.originOf(item).slice(),segment,before:null,sticky:true,shift:false});draw();
+    globalThis.WaffleCollabLive?.flush?.();
+    const wire=item.kind==="wire"&&selectedIds.size===1,segment=wire?WaffleWireEdit.begin(doc(),item,defs,p,b=>view.query(doc(),defs,b)):null;
+    beginMoveDrag({kind:"move",item,start:view.worldToScreen(p),origin:p,anchor:WaffleEditSelection.originOf(item).slice(),segment,before:null,sticky:true,shift:false});draw();
   }
   function hitList(v,d,p,o,limit=8){return v.hits(d,defs,p,o,limit);}
   function pointerDown(e){
@@ -1925,18 +1925,18 @@
     if(e.button!==0&&e.button!==1)return;e.preventDefault();
     if(document.activeElement!==canvas)canvas.focus();
     const s=screen(e),p=view.screenToWorld(s);pointer=p;
-    if(!globalThis.AtriumCanvasInput?.isReplay(e))canvas.setPointerCapture(e.pointerId);
+    if(!globalThis.WaffleCanvasInput?.isReplay(e))canvas.setPointerCapture(e.pointerId);
     // Move Selection / Drag (M S, M D): the objects follow the pointer and this click places them.
     if(drag?.sticky){const moved=!!drag.before;endDrag(false);if(!drag?.finishing)info(moved?"Moved.":"Ready");return;}
     if(tool==="pan"||e.button===1||e.altKey&&e.pointerType!=="touch"||space){beginPan(e,false);return;}
     pcbEdit?.pointerDown(p);
-    if(globalThis.AtriumBlocks?.canvasClick(p.map(n=>A.snap(n,doc().grid)))){draw();return;}
+    if(globalThis.WaffleBlocks?.canvasClick(p.map(n=>A.snap(n,doc().grid)))){draw();return;}
     if(tool!=="select"){clickCtrl=e.ctrlKey||e.metaKey;clickTool(tool==="paste"?pastePoint(p):snapAt(p));clickCtrl=false;return;}
-    globalThis.AtriumCollabLive?.flush?.();
+    globalThis.WaffleCollabLive?.flush?.();
     // Altium: Ctrl+click (⌘+click on macOS) on copper highlights its net and dims the rest.
     if(pcb()&&e.pointerType!=="touch"&&(e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.button===0){act("net-click");return;}
     const gripRadius=6/view.scale(),selectedWire=!pcb()&&!e.shiftKey&&selectedIds.size===1?active():null;
-    const onGrip=AtriumWireEdit.endpointAt(selectedWire,p,gripRadius)!==null;
+    const onGrip=WaffleWireEdit.endpointAt(selectedWire,p,gripRadius)!==null;
     // Altium: a press on a part's Designator, Comment or visible parameter takes that text, not the part
     // (unless the part is one of several selected objects, which then move together).
     const t=!onGrip&&!e.shiftKey&&e.pointerType!=="touch"?textAt(p):null;
@@ -1954,11 +1954,11 @@
       drag={kind:"box",id:e.pointerId,origin:p,start:s,previous:e.shiftKey?previous:new Set(),moved:false};
       return;
     }
-    const frameOnly=(e.ctrlKey||e.metaKey)&&globalThis.AtriumSchObjects?.isFrame(hit);
+    const frameOnly=(e.ctrlKey||e.metaKey)&&globalThis.WaffleSchObjects?.isFrame(hit);
     if(frameOnly && selectedIds.size>1)choose(hit.id);
     // Schematic: a grip of the selected rectangle resizes it.
-    const resize=!pcb()&&selectedIds.size===1&&selectedIds.has(hit.id)&&globalThis.AtriumSchObjects?.resizeAt?.(hit,p,6/view.scale(),doc(),defs);
-    const copy=e.pointerType==="touch"&&e.ctrlKey&&globalThis.AtriumTouchPrecision;
+    const resize=!pcb()&&selectedIds.size===1&&selectedIds.has(hit.id)&&globalThis.WaffleSchObjects?.resizeAt?.(hit,p,6/view.scale(),doc(),defs);
+    const copy=e.pointerType==="touch"&&e.ctrlKey&&globalThis.WaffleTouchPrecision;
     if(resize&&!e.shiftKey&&!copy&&!frameOnly){drag={kind:"resize",id:e.pointerId,item:hit,start:s,resize,before:null};info("Drag to size. Escape cancels.");return;}
     if(e.shiftKey){
       const ids=new Set(selectedIds);if(ids.has(hit.id))ids.delete(hit.id);else ids.add(hit.id);
@@ -1971,16 +1971,16 @@
     else {selected=hit.id;syncTools();if(highlight&&highlightSelectionVersion===selectionVersion){highlightSelectionVersion=-1;navEmit("selection");}}
     if(copy){drag={kind:"copy",id:e.pointerId,start:s,copy:copy.duplicate(navHost,p)};return;}
     const wire=hit.kind==="wire" && selectedIds.size===1;
-    const segment=wire?AtriumWireEdit.begin(doc(),hit,defs,p,b=>view.query(doc(),defs,b),{
+    const segment=wire?WaffleWireEdit.begin(doc(),hit,defs,p,b=>view.query(doc(),defs,b),{
       tolerance:gripRadius,snap:at=>touchFree()?at:view.snapPoint(doc(),defs,at,{...lineOpts(),grid:true,exclude:hit.id})
     }):null;
     if(wire&&!segment){info("Edit this wire in Properties → Vertices.");return;}
-    beginMoveDrag({kind:"move",id:e.pointerId,item:hit,frameOnly,start:s,origin:p,anchor:AtriumEditSelection.originOf(hit).slice(),segment,before:null,shift:!!e.shiftKey});
+    beginMoveDrag({kind:"move",id:e.pointerId,item:hit,frameOnly,start:s,origin:p,anchor:WaffleEditSelection.originOf(hit).slice(),segment,before:null,shift:!!e.shiftKey});
   }
   // Delay the native context menu until release distinguishes a right click from a pan.
   let rightPress=null,rightReplay=false,rightDrop=null;
   function beginPan(e,right){
-    globalThis.AtriumCamera?.takeCamera?.(view);
+    globalThis.WaffleCamera?.takeCamera?.(view);
     drag={kind:"pan",id:e.pointerId,at:[e.clientX,e.clientY],right};
     if(!right)canvas.style.cursor="var(--ui-cursor-panning)";
   }
@@ -2005,7 +2005,7 @@
   addEventListener("pointerup",e=>{
     const r=rightPress;if(!r||r.id!==e.pointerId||e.button!==2)return;
     if(drag?.right)movePan(e);rightPress=null;
-    const click=!r.moved&&performance.now()-r.t<(globalThis.AtriumCamera?.clickMs?.()||250);
+    const click=!r.moved&&performance.now()-r.t<(globalThis.WaffleCamera?.clickMs?.()||250);
     if(!click)rightDrop={canvas,until:performance.now()+800};
     if(!r.held)return;
     // After the release has run (the pan ends), as if the menu had opened on mouse-up.
@@ -2031,7 +2031,7 @@
     if(drag?.kind==="pan"){movePan(e);return;}
     const s=screen(e);let p=view.screenToWorld(s);pointer=p;keyboardPoint=false;
     showCoords(p);
-    /* chords-corner */if(drag?.corner&&drag.kind==="move"&&globalThis.AtriumAltiumTools)p=AtriumAltiumTools.constrain(drag.corner,drag.origin,p);
+    /* chords-corner */if(drag?.corner&&drag.kind==="move"&&globalThis.WaffleAltiumTools)p=WaffleAltiumTools.constrain(drag.corner,drag.origin,p);
     if(drag?.kind==="box" && Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3)drag.moved=true;
     if(drag?.kind==="copy"&&(drag.copy.plan||Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3))drag.copy.move(p);
     if(drag?.kind==="resize"&&(drag.before||Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3)){
@@ -2061,7 +2061,7 @@
           drag.reroute=null;dragPreview=null;
           drag.translation=makeTranslation(drag.frameOnly ?? (e.ctrlKey||e.metaKey));
           attachReroute(drag,true);
-          guideSession=smartGuides&&globalThis.AtriumGuides?AtriumGuides.begin(doc(),defs,selectedIds,{viewport:boxOf(view.screenToWorld([0,0]),view.screenToWorld([canvas.clientWidth,canvas.clientHeight]))}):null;
+          guideSession=smartGuides&&globalThis.WaffleGuides?WaffleGuides.begin(doc(),defs,selectedIds,{viewport:boxOf(view.screenToWorld([0,0]),view.screenToWorld([canvas.clientWidth,canvas.clientHeight]))}):null;
         }
       }
       if(drag.segment){
@@ -2100,8 +2100,8 @@
   function sameCopperLayer(term,trackLayer){
     if(term.via){
       if(!term.via.fromLayer&&!term.via.toLayer)return true;
-      if(globalThis.AtriumPCBAppearance?.copperSpan){
-        const span=AtriumPCBAppearance.copperSpan(term.via),li=AtriumPCBAppearance.index(trackLayer);
+      if(globalThis.WafflePCBAppearance?.copperSpan){
+        const span=WafflePCBAppearance.copperSpan(term.via),li=WafflePCBAppearance.index(trackLayer);
         return !!(span&&li>=span[0]&&li<=span[1]);
       }
       return term.via.fromLayer===trackLayer||term.via.toLayer===trackLayer;
@@ -2150,12 +2150,12 @@
       try{
         const plan=d.reroute.commit();
         const touched=[];
-        if(plan.modify.length||plan.add.length||plan.remove.length)AtriumRouter.apply(doc(),plan,touched);
+        if(plan.modify.length||plan.add.length||plan.remove.length)WaffleRouter.apply(doc(),plan,touched);
         if(plan.message)info(plan.message);
         return touched;
       }catch(error){info(error.message);return false;}
     }
-    if(!globalThis.AtriumRouter?.dragSession&&needsDragReroute(d)){
+    if(!globalThis.WaffleRouter?.dragSession&&needsDragReroute(d)){
       const touched=stretchAttachedTracks(d);
       if(touched?.length){
         const message="Moved; tracks stretched (router unavailable)";
@@ -2253,16 +2253,16 @@
   let precisionLoad=null;
   // One contact recogniser for every profile. Taps select and cycle, drags pan or move the selection, and
   // a hold picks up the object or opens the context menu on release. Two fingers pan and pinch.
-  const createInput=()=>globalThis.AtriumCamera&&globalThis.AtriumCanvasInput?.create(inputOps);
+  const createInput=()=>globalThis.WaffleCamera&&globalThis.WaffleCanvasInput?.create(inputOps);
   function inputEvent(e){
-    if(globalThis.AtriumCanvasInput?.isReplay(e))return;
+    if(globalThis.WaffleCanvasInput?.isReplay(e))return;
     if(e.type==="pointerdown"&&e.pointerType==="touch"&&fieldHover){fieldHover=null;drawPointer();}
-    const p=inputOps.find(e.target)||globalThis.AtriumCanvasInput?.surface(e.target)||coldContacts.get(e.pointerId);
+    const p=inputOps.find(e.target)||globalThis.WaffleCanvasInput?.surface(e.target)||coldContacts.get(e.pointerId);
     if(p?.covered){e.preventDefault();e.stopImmediatePropagation();return;}
     if(!canvasInput&&!inputLoad)canvasInput=createInput();
-    const firstTouch=p?.view&&e.type==="pointerdown"&&e.pointerType==="touch"&&!globalThis.AtriumTouchPrecision&&(!canvasInput||canvasInput.needsTouchPrecision(p.canvas));
+    const firstTouch=p?.view&&e.type==="pointerdown"&&e.pointerType==="touch"&&!globalThis.WaffleTouchPrecision&&(!canvasInput||canvasInput.needsTouchPrecision(p.canvas));
     if(firstTouch) {
-      precisionLoad??=AtriumLazy.need("AtriumTouchPrecision").catch(error=>info(error.message)).finally(()=>{precisionLoad=null;});
+      precisionLoad??=WaffleLazy.need("WaffleTouchPrecision").catch(error=>info(error.message)).finally(()=>{precisionLoad=null;});
     }
     if(canvasInput&&!inputLoad&&!(firstTouch&&p?.view)){if(!canvasInput.handle(e,p))return;}
     else{
@@ -2280,7 +2280,7 @@
       if(pendingInput.length>=128&&e.type==="pointermove"&&last?.e.type===e.type&&last.e.pointerId===e.pointerId)last.e=e;
       else pendingInput.push({e,p,id:inputOps.docId(p)});
       if(!inputLoad){
-        const load=inputLoad=AtriumLazy.need(["AtriumCamera","AtriumCanvasInput"]).then(()=>precisionLoad).then(()=>{
+        const load=inputLoad=WaffleLazy.need(["WaffleCamera","WaffleCanvasInput"]).then(()=>precisionLoad).then(()=>{
           if(inputLoad!==load)return;
           canvasInput??=createInput();
           const waiting=pendingInput;pendingInput=[];coldContacts.clear();inputLoad=null;
@@ -2307,7 +2307,7 @@
       if(phase==="start"){
         hostTouches.delete(id);
         const hit=document.elementFromPoint(x,y);
-        if(!(hit instanceof HTMLCanvasElement)||!panes.some(p=>p.canvas===hit)&&!globalThis.AtriumCanvasInput?.surface(hit))continue;
+        if(!(hit instanceof HTMLCanvasElement)||!panes.some(p=>p.canvas===hit)&&!globalThis.WaffleCanvasInput?.surface(hit))continue;
         hostTouches.set(id,target=hit);
       }
       if(!target)continue;
@@ -2344,7 +2344,7 @@
       if(routeSession&&e.ctrlKey&&!e.metaKey&&e.button===0)return;
       if(routeSession)finishRoute();
       else if(chain.length)commitRoute();
-      else if(tool==="sch-place"&&globalThis.AtriumSchObjects?.finish())draw();
+      else if(tool==="sch-place"&&globalThis.WaffleSchObjects?.finish())draw();
       else if(tool!=="select"||drag||keyboardPoint||blockOverlay())setTool("select");
       else{
         // Opening a menu in Select still clears transient tools. The menu's own hit
@@ -2357,7 +2357,7 @@
     c.addEventListener("dblclick",e=>{if(!mine()||tool!=="select")return;const p=view.screenToWorld(screen(e));
       // Altium: double-click a board object to edit it in Properties (Ctrl/⌘+double-click cross-probes).
       if(e.ctrlKey||e.metaKey)return;
-      if(pcb()){if(view.hit(doc(),defs,p,lineOpts())){pointer=p;act("board-properties");e.preventDefault();}return;}if(globalThis.AtriumSchObjects?.dblclick(view.hit(doc(),defs,p,lineOpts()),p,schCtx()))e.preventDefault();});
+      if(pcb()){if(view.hit(doc(),defs,p,lineOpts())){pointer=p;act("board-properties");e.preventDefault();}return;}if(globalThis.WaffleSchObjects?.dblclick(view.hit(doc(),defs,p,lineOpts()),p,schCtx()))e.preventDefault();});
     c.addEventListener("focus",()=>{if(!mine())activatePane(pane());fitRevealed();});
   }
   let space=false;
@@ -2365,36 +2365,36 @@
     return pointer || view.screenToWorld([canvas.clientWidth/2,canvas.clientHeight/2]);
   }
   // 3D layout view: view3d.js loads on the first press of 3 and overlays the pane's stage.
-  function in3D(p){return !!(p&&globalThis.Atrium3D?.isOpen?.(p.stage));}
+  function in3D(p){return !!(p&&globalThis.Waffle3D?.isOpen?.(p.stage));}
   let load3DBusy=false;
   function load3D(then){
-    const L=globalThis.AtriumLazy;
-    if(L?.has("Atrium3D")){then();return;}
+    const L=globalThis.WaffleLazy;
+    if(L?.has("Waffle3D")){then();return;}
     if(load3DBusy)return;
     const fail=()=>{load3DBusy=false;info("The 3D view could not be loaded. Use File → Export 3D STEP… instead.");};
     if(!L){fail();return;}
     load3DBusy=true;info("Loading 3D view…");
-    L.need("Atrium3D").then(()=>{load3DBusy=false;then();},fail);
+    L.need("Waffle3D").then(()=>{load3DBusy=false;then();},fail);
   }
   function view3dCtx(){
     const p=activePane,paneDoc=()=>p===activePane?doc():panes.includes(p)?docById(p.docId):null;
     return {doc:doc(),defs,project,stage:p.stage||$("canvas-stage"),info,revision:()=>revision,document:()=>paneDoc()||null,currentProject:()=>project,
-      alive:()=>panes.includes(p),holdIdle:editPipeline?.holdIdle,view2d:()=>p.view?.camera(),folder,activate:()=>{if(p!==activePane&&panes.includes(p))activatePane(p);},closed:()=>draw(),exportFile:AtriumIO.exportFile,
+      alive:()=>panes.includes(p),holdIdle:editPipeline?.holdIdle,view2d:()=>p.view?.camera(),folder,activate:()=>{if(p!==activePane&&panes.includes(p))activatePane(p);},closed:()=>draw(),exportFile:WaffleIO.exportFile,
       selection:()=>{const d=paneDoc();return !d?[]:p===activePane?[...selectedIds]:linkedIds(d,doc(),selectedIds);},
       select:ids=>{if(p!==activePane&&panes.includes(p))activatePane(p);const have=new Set(doc().items.map(i=>i.id));assignSelection(ids.filter(id=>have.has(id)));inspect();syncTools();draw();}};
   }
   let keyEvent=null;
   function executeKey(action,param=undefined,nextChord=null){
     if(drag?.finishing&&action!=="escape")return afterWorkspaceGesture(()=>executeKey(action,param,nextChord));
-    if(keyEvent&&globalThis.AtriumRouteFeel&&useRouter())action=AtriumRouteFeel.spaceAction(action,keyEvent);
-    if(in3D(activePane)&&Atrium3D.command(action,activePane.stage,param))return;
+    if(keyEvent&&globalThis.WaffleRouteFeel&&useRouter())action=WaffleRouteFeel.spaceAction(action,keyEvent);
+    if(in3D(activePane)&&Waffle3D.command(action,activePane.stage,param))return;
     if(lazyGate(action,()=>executeKey(action,param,nextChord),nextChord))return;
     switch(action){
       case "escape":
         if(lengthSession){lengthSession.cancel();lengthSession=null;info("Length tuning cancelled.");draw();return;}
         if(routeSession){finishRoute();info("Click to start another route, or Escape to select.");return;}
         if(tool==="route"&&chain.length){commitRoute();if(tool==="route")info(pcb()?"Click to start another route, or Escape to select.":"Click a pin to start another wire, or Escape to select.");return;}
-        if(tool==="sch-place"&&globalThis.AtriumSchObjects?.finish()){info("Placed. Click to start another, or Escape to select.");return;}
+        if(tool==="sch-place"&&globalThis.WaffleSchObjects?.finish()){info("Placed. Click to start another, or Escape to select.");return;}
         endDrag(true);setTool("select");choose(null);return;
       case "deselect":setTool("select");choose(null);return;
       case "fit-document":case "fit-objects":{
@@ -2406,8 +2406,8 @@
         if(drag?.kind==="text"&&drag.t.key||fieldSel&&!drag){const ref=drag?{id:drag.item.id,key:drag.t.key}:fieldSel;
           if(drag?.session)drag.session.rotate(step);else edit(()=>SF().turn(doc(),defs,ref,step),undefined,[doc().items.find(i=>i.id===ref.id)]);
           invalidateViews(doc());inspect();draw();return;}
-        if(tool==="sch-place"&&globalThis.AtriumSchObjects?.rotate(step))draw();
-        else if(globalThis.AtriumSchObjects?.rotatable(active())&&tool==="select"){const item=active();edit(()=>AtriumSchObjects.rotateItem(item,step),undefined,[item]);}
+        if(tool==="sch-place"&&globalThis.WaffleSchObjects?.rotate(step))draw();
+        else if(globalThis.WaffleSchObjects?.rotatable(active())&&tool==="select"){const item=active();edit(()=>WaffleSchObjects.rotateItem(item,step),undefined,[item]);}
         else if(pending || movingObject){ghostAngle=(ghostAngle+step+360)%360;draw();}
         else if(active()?.kind==="part"){const item=active();if(pcbEdit&&!pcbEdit.guardLocked([item.id],"Rotate",()=>executeKey(action,param)))return;editTransform(item,{angle:((item.angle||0)+step+360)%360},true);}
         return;}
@@ -2418,27 +2418,27 @@
         edit(()=>{doc().grid=next;});info(gridText());return;}
       case "grid-picker":case "grid-custom":{
         const d=doc(),target={scope:"document",documentId:d.id,path:["grid"]};
-        AtriumEditorKeys.gridPicker(d.grid,action==="grid-custom",(value,entry)=>{
-          const fields=globalThis.AtriumNumericFields;
+        WaffleEditorKeys.gridPicker(d.grid,action==="grid-custom",(value,entry)=>{
+          const fields=globalThis.WaffleNumericFields;
           if(value!==d.grid || entry || fields?.stored(project,target))edit(()=>{d.grid=value;fields?.remember(project,target,entry);});
           info(gridText());
         },{unit:unit(),kind:d.kind,target});return;}
-      case "layer-controls":if(pcb()){AtriumPCBLayerBar.controls();syncTools();}return;
+      case "layer-controls":if(pcb()){WafflePCBLayerBar.controls();syncTools();}return;
       case "length-key":{if(!lengthSession)return;updateTuning(pointer);const r=lengthSession.key(param);if(r?.properties){lengthProperties(r.properties);return;}if(r?.gauge?.text)info(r.gauge.text);draw();return;}
-      case "view-2d":if(in3D(activePane))Atrium3D.close(activePane.stage);if(globalThis.AtriumStackup?.setPlanning)AtriumStackup.setPlanning(false);info("2D layout mode");draw();return;
-      case "view-3d":if(!pcb())return;load3D(()=>{if(pcb())Atrium3D.open(view3dCtx());});return;
-      case "view-planning":if(!pcb())return;if(in3D(activePane))Atrium3D.close(activePane.stage);if(globalThis.AtriumStackup?.setPlanning){if(AtriumStackup.setPlanning(true)===false)info("Rigid-flex support is not loaded.");else{info("Board planning mode: regions and bend lines");draw();}}else info("Board planning mode arrives with rigid-flex support.");return;
-      case "view-config":if(pcb()&&globalThis.AtriumViewConfig)AtriumViewConfig.toggle(viewConfigCtx);return;
+      case "view-2d":if(in3D(activePane))Waffle3D.close(activePane.stage);if(globalThis.WaffleStackup?.setPlanning)WaffleStackup.setPlanning(false);info("2D layout mode");draw();return;
+      case "view-3d":if(!pcb())return;load3D(()=>{if(pcb())Waffle3D.open(view3dCtx());});return;
+      case "view-planning":if(!pcb())return;if(in3D(activePane))Waffle3D.close(activePane.stage);if(globalThis.WaffleStackup?.setPlanning){if(WaffleStackup.setPlanning(true)===false)info("Rigid-flex support is not loaded.");else{info("Board planning mode: regions and bend lines");draw();}}else info("Board planning mode arrives with rigid-flex support.");return;
+      case "view-config":if(pcb()&&globalThis.WaffleViewConfig)WaffleViewConfig.toggle(viewConfigCtx);return;
       case "pan-hold":space=true;return;
       case "route-bend":if(routeSession){routeSession.toggleBend();routePointer=null;draw();return;}reverseBend=!reverseBend;draw();return;
       case "route-mode":{
-        if(useRouter()){const cs=AtriumRouter.corners;
+        if(useRouter()){const cs=WaffleRouter.corners;
           if(routeSession){routeSession.cycleCorner(1);routePrefs.corner=routeSession.state?.corner;routePointer=null;}
           else {
-            const corner=routeCornerOverride||AtriumRouteFeel.routeOptions(routePrefs.corner).corner||cs[0];
+            const corner=routeCornerOverride||WaffleRouteFeel.routeOptions(routePrefs.corner).corner||cs[0];
             routeCornerOverride=routePrefs.corner=cs[(cs.indexOf(corner)+1)%cs.length];
           }
-          info(AtriumRouter.cornerNames?.[routePrefs.corner]||routePrefs.corner);draw();return;}
+          info(WaffleRouter.cornerNames?.[routePrefs.corner]||routePrefs.corner);draw();return;}
         const modes=pcb()?["45","90","free"]:["90","45","free"];
         routeMode=modes[(modes.indexOf(routeMode||modes[0])+1)%modes.length];
         info(routeMode==="free"?"Free-angle routing":routeMode+"° routing");draw();return;}
@@ -2448,12 +2448,12 @@
         const k=ls.indexOf(layer),step=action==="route-layer-next"?1:-1;routerLayer(ls[(k+step+ls.length)%ls.length]);return;}
       case "route-via":if(routeSession?.addVia){const r=routeSession.addVia();if(r?.ok&&r.layer){layer=r.layer;syncTools();}if(r?.message)info(r.message);routePointer=null;draw();}return;
       case "route-autoshrink":if(routeSession?.toggleAutoShrink){routePrefs.autoShrink=routeSession.toggleAutoShrink();info("Diff pair auto-shrink "+(routePrefs.autoShrink?"on":"off"));routePointer=null;draw();}else{routePrefs.autoShrink=routePrefs.autoShrink===false;info("Diff pair auto-shrink "+(routePrefs.autoShrink?"on":"off"));}return;
-      case "route-transition":{const list=globalThis.AtriumDiffPair?.transitions||["mitered","rounded","step"];
+      case "route-transition":{const list=globalThis.WaffleDiffPair?.transitions||["mitered","rounded","step"];
         routePrefs.transition=routeSession?.cycleTransition?routeSession.cycleTransition(1):list[(list.indexOf(routePrefs.transition||list[0])+1)%list.length];
-        info(globalThis.AtriumDiffPair?.transitionNames?.[routePrefs.transition]||routePrefs.transition);routePointer=null;draw();return;}
+        info(globalThis.WaffleDiffPair?.transitionNames?.[routePrefs.transition]||routePrefs.transition);routePointer=null;draw();return;}
       case "route-width":if(routeSession?.nextWidth){routeSession.nextWidth(param===-1?-1:1);routePointer=null;draw();}return;
       case "route-via-size":if(routeSession?.nextVia){routeSession.nextVia(param===-1?-1:1);routePointer=null;draw();}return;
-      case "route-arc":if(routeSession&&globalThis.AtriumRouteFeel){info(AtriumRouteFeel.arcKey(routeSession,param));routePointer=null;draw();}return;
+      case "route-arc":if(routeSession&&globalThis.WaffleRouteFeel){info(WaffleRouteFeel.arcKey(routeSession,param));routePointer=null;draw();}return;
       case "route-back":
         if(routeSession){if(!routeSession.back()){routeSession.cancel();routeSession=null;routePreview=null;}routePointer=null;const bl=routeSession?.state?.layer;if(bl&&bl!==layer){layer=bl;syncTools();inspect();}draw();return;}
         if(routeStops.length){routeStops.pop();chain.length=routeStops.at(-1)||0;if(!chain.length)routeNet="";draw();}return;
@@ -2466,7 +2466,7 @@
         pointer=param??pointerHere();clickTool(tool==="paste"?pastePoint(pointer):snapAt(pointer));return;}
       case "select-at-pointer":choose(view.hit(doc(),defs,pointerHere(),lineOpts())?.id||null);return;
       case "tool-properties":{
-        if(!pcb()&&globalThis.AtriumSchPlace?.popover(placeCtx()))return;
+        if(!pcb()&&globalThis.WaffleSchPlace?.popover(placeCtx()))return;
         document.body.classList.remove("hide-right");syncTools();
         const field=$("inspector").querySelector('[aria-label^="Width ("],[aria-label="Net"]');
         field?.focus();field?.select?.();return;}
@@ -2484,19 +2484,19 @@
     const offProject=host.on("replace",()=>op.abort());
     return {doc,session,signal:op.signal,current,close(){offDoc();offProject();}};
   }
-  globalThis.AtriumNotebookImageDrop={capture:captureImageHost};
+  globalThis.WaffleNotebookImageDrop={capture:captureImageHost};
   function placeAttachment(file,point,source){
-    if(!file || !globalThis.AtriumNavHost?.folderProject?.() || doc().kind!=="schematic" ||
+    if(!file || !globalThis.WaffleNavHost?.folderProject?.() || doc().kind!=="schematic" ||
        !/^(image\/(heic|heif|png|jpeg|webp|svg\+xml)|application\/pdf)$/.test(file.type) && !/\.(heic|heif|png|jpe?g|webp|svg|pdf)$/i.test(file.name))return false;
     const scope=captureImageHost(navHost);
-    AtriumLazy.need("AtriumNotebookImageUI").then(ui=>scope.current()&&ui.insert({host:navHost,file,point,source,signal:scope.signal}))
+    WaffleLazy.need("WaffleNotebookImageUI").then(ui=>scope.current()&&ui.insert({host:navHost,file,point,source,signal:scope.signal}))
       .catch(e=>{if(!scope.signal.aborted)info(e.message);}).finally(scope.close);
     return true;
   }
-  const designClipboard=AtriumSelectionClipboard.install({capture:cut=>AtriumEditSelection.capture(doc(),defs,selectedIds,cut,project.blobs,project),
+  const designClipboard=WaffleSelectionClipboard.install({capture:cut=>WaffleEditSelection.capture(doc(),defs,selectedIds,cut,project.blobs,project),
     store:storeSelection,local:()=>clipboard,attachment:file=>placeAttachment(file,pointer,"paste"),memberFiles:rows=>globalThis.__waffleCopyNativeDocuments(rows),
     place:clip=>beginPaste(clip),report:info,context:()=>doc(),revision:()=>revision});
-  const shortcuts=AtriumEditorKeys.create(executeKey,text=>{
+  const shortcuts=WaffleEditorKeys.create(executeKey,text=>{
     if(text){shortcutStatus||=$("status")?.textContent||"Ready";info(text);}
     else if(shortcutStatus){info(shortcutStatus);shortcutStatus="";}
   },(event,command)=>!command.run&&designClipboard.nativeShortcut(event,command.action));
@@ -2509,12 +2509,12 @@
     return {kind:doc().kind,documentId:current,
       modal:!!(document.querySelector("dialog:modal, details.work-menu[open]")||e.target.closest?.("dialog[open]")),canvas:e.target===canvas,
       interactive:!["select","pan"].includes(tool),tool,selected:selectedIds.size>0,selectionCount:selectedIds.size,tuning:!!lengthSession,cursorAt:keyboardPoint,view3d:in3D(activePane),busRouting:!!routeSession?.bus,
-      get rotatable(){return !!pending || drag?.kind==="text"&&!!drag.t.key || !!fieldSel&&!drag || movingObject?.item.kind==="part" || tool==="sch-place" || tool==="select"&&!drag&&selectedIds.size===1&&(active()?.kind==="part"||!!globalThis.AtriumSchObjects?.rotatable(active()));},
+      get rotatable(){return !!pending || drag?.kind==="text"&&!!drag.t.key || !!fieldSel&&!drag || movingObject?.item.kind==="part" || tool==="sch-place" || tool==="select"&&!drag&&selectedIds.size===1&&(active()?.kind==="part"||!!globalThis.WaffleSchObjects?.rotatable(active()));},
       canProperties:pcb() && (routing() || tool==="via") || !pcb() && (tool==="place"&&!!pending || tool==="sch-place" || tool==="label"),dragging:drag?.kind==="move"&&!!drag.before,sticky:!!drag?.sticky};
   }
   // Save the first real key strokes until the selected profile can resolve them.
   function holdShortcut(e,ready){
-    const preset=AtriumKeymap.preset();
+    const preset=WaffleKeymap.preset();
     if(!heldShortcuts||heldShortcuts.preset!==preset){
       const waiting=heldShortcuts={doc:doc(),pane:activePane,preset,target:e.target,focus:document.activeElement,events:[]};
       ready.then(loaded=>{
@@ -2522,7 +2522,7 @@
         heldShortcuts=null;
         if(!loaded||waiting.focus!==document.activeElement||!waiting.target.isConnected)return;
         for(const event of waiting.events){
-          if(waiting.doc!==doc()||waiting.pane!==activePane||waiting.preset!==AtriumKeymap.preset())break;
+          if(waiting.doc!==doc()||waiting.pane!==activePane||waiting.preset!==WaffleKeymap.preset())break;
           // A lead shortcut can focus an input. Send the next stroke to the same target
           // it would have reached if the preset had already been loaded.
           const target=document.activeElement===waiting.focus?waiting.target:document.activeElement;
@@ -2540,7 +2540,7 @@
   });
   function handleShortcut(e){
     if(designClipboard.textShortcut(e)){shortcuts.clear();return;}
-    const state=keyState(e),ready=AtriumKeymap.pendingPreset();
+    const state=keyState(e),ready=WaffleKeymap.pendingPreset();
     if(ready){
       if(shortcuts.waitsForPreset(e,state))holdShortcut(e,ready);
       return;
@@ -2550,15 +2550,15 @@
     }finally{keyEvent=null;}
   }
   // A grid that owns design history resolves those bindings before its cell keys.
-  document.addEventListener("keydown",e=>{if(AtriumEditorKeys.ownsHistory(e.target))handleShortcut(e);},true);
-  document.addEventListener("keydown",e=>{if(!AtriumEditorKeys.ownsHistory(e.target))handleShortcut(e);});
+  document.addEventListener("keydown",e=>{if(WaffleEditorKeys.ownsHistory(e.target))handleShortcut(e);},true);
+  document.addEventListener("keydown",e=>{if(!WaffleEditorKeys.ownsHistory(e.target))handleShortcut(e);});
   window.addEventListener("atrium-command",e=>{act(e.detail);syncChecks();});
   window.addEventListener("dragover",e=>e.preventDefault());
   window.addEventListener("drop",e=>{
     e.preventDefault();
     if(dialog.open)return;
     const files=Array.from(e.dataTransfer.files);
-    const receiver=globalThis.AtriumDropEditor;
+    const receiver=globalThis.WaffleDropEditor;
     const token=e.isTrusted && receiver && e.dataTransfer.getData(receiver.type);
     if (token && e.target===canvas) {
       const b=canvas.getBoundingClientRect(),hit=navHost.hit(canvas,e.clientX,e.clientY);
@@ -2574,11 +2574,11 @@
         if(placeAttachment(files[0],view.screenToWorld([e.clientX-b.left,e.clientY-b.top])))return;}
       importFiles(files,{drop:true,directories});
     };
-    if(e.isTrusted && files.length && !directories.length && globalThis.AtriumPrefs?.get("butter.drop")===true){
+    if(e.isTrusted && files.length && !directories.length && globalThis.WafflePrefs?.get("butter.drop")===true){
       const target={isTrusted:e.isTrusted,target:e.target,clientX:e.clientX,clientY:e.clientY,files};
       const source=doc(), stamp=revision, start=drop=>doc()===source&&revision===stamp
         ? drop.handle(target,navHost,()=>true) : true;
-      (receiver ? Promise.resolve(start(receiver)) : AtriumLazy.need("AtriumDropEditor").then(start))
+      (receiver ? Promise.resolve(start(receiver)) : WaffleLazy.need("WaffleDropEditor").then(start))
         .then(handled=>{if(!handled)fallback();}).catch(error=>info(error.message));
     }else fallback();
   });
@@ -2589,14 +2589,14 @@
     selection:()=>selectedIds,primary:()=>selected,selectionVersion:()=>selectionVersion,
     select:(ids,primary)=>{assignSelection(ids,primary);inspect();syncTools();draw();},selectable,pruneSelection:()=>{pruneSelection();syncTools();draw();},
     edit,field,info,draw,syncChecks,inspect:()=>inspect(),refreshDefs:()=>refreshDefs(true),unit,len:mm=>len(mm),parseLength:t=>U.parse(t,unit()),unitValue:mm=>U.value(mm,unit()),
-    layers:()=>currentLayers(),hiddenLayers:()=>hidden,layerName:l=>AtriumPCBAppearance.name(l),revision:()=>revision,drag:()=>drag,hit:p=>view.hit(doc(),defs,p,lineOpts()),
+    layers:()=>currentLayers(),hiddenLayers:()=>hidden,layerName:l=>WafflePCBAppearance.name(l),revision:()=>revision,drag:()=>drag,hit:p=>view.hit(doc(),defs,p,lineOpts()),
     mode:()=>tool==="place"&&pending?"place":tool==="move-object"&&movingObject?"move-object":drag?.kind==="move"&&drag.before&&!drag.finishing?"drag":"select",
-    afterFlip:ids=>{const placed=doc().items.filter(i=>ids.includes(i.id)&&i.designator).map(i=>i.id);return placed.length&&globalThis.AtriumDesignators?AtriumDesignators.apply(doc(),AtriumDesignators.relayout(doc(),defs,placed,{project})):[];},
+    afterFlip:ids=>{const placed=doc().items.filter(i=>ids.includes(i.id)&&i.designator).map(i=>i.id);return placed.length&&globalThis.WaffleDesignators?WaffleDesignators.apply(doc(),WaffleDesignators.relayout(doc(),defs,placed,{project})):[];},
     onFlipBoard:f=>{const want=f?"Bottom":"Top";if(currentLayers().includes(want)&&!hidden.has(want))setActiveLayer(want);},
     zoomTo:ids=>{const s=new Set(ids),items=doc().items.filter(i=>s.has(i.id));if(items.length){glide(()=>view.fit({...doc(),outline:[],items},defs,"objects"));draw();}}};
   function installPCBEdit(){
-    if(pcbEdit || !globalThis.AtriumPCBEdit)return;
-    pcbEdit=AtriumPCBEdit.install(pcbEditContext);
+    if(pcbEdit || !globalThis.WafflePCBEdit)return;
+    pcbEdit=WafflePCBEdit.install(pcbEditContext);
     inspectInBackground();
   }
   // Navigation host for palette.js, crossprobe.js, drc-view.js, nets-panel.js and pcb-list.js.
@@ -2612,7 +2612,7 @@
   function showInOther(id){
     const p=otherPane();if(!p?.view||!docById(id))return false;
     if(p.docId!==id){
-      globalThis.AtriumCamera?.stopWheel?.(p.view);
+      globalThis.WaffleCamera?.stopWheel?.(p.view);
       if(p.state&&docById(p.docId))documentViews.set(p.docId,{view:p.view.camera(),...p.state});
       const saved=documentViews.get(id);p.docId=id;p.sig="";
       p.state=saved?{refScale:saved.refScale,hidden:new Set(saved.hidden),layer:saved.layer,layerMode:saved.layerMode}:{refScale:1,hidden:new Set(),layer:"Top",layerMode:"all"};
@@ -2622,14 +2622,14 @@
     p.version++;schedule();return true;
   }
   function prepareWorkbench(p=project,{starterView=starter}={}){
-    const modules=["AtriumPCBEdit","AtriumDock","AtriumWireEdit","AtriumTabDrop","AtriumTooltip","AtriumSurfaceMotion","AtriumExtensions"];
+    const modules=["WafflePCBEdit","WaffleDock","WaffleWireEdit","WaffleTabDrop","WaffleTooltip","WaffleSurfaceMotion","WaffleExtensions"];
     // A PCB can be activated synchronously from another document or a split pane.
-    if(p.documents.some(d=>d.kind==="pcb"))modules.push("AtriumConnectivity");
-    if(!starterView)modules.push("AtriumProjectTree");
-    if(p.documents.some(d=>d.items.some(i=>i.kind==="part")))modules.push("AtriumSchFields");
+    if(p.documents.some(d=>d.kind==="pcb"))modules.push("WaffleConnectivity");
+    if(!starterView)modules.push("WaffleProjectTree");
+    if(p.documents.some(d=>d.items.some(i=>i.kind==="part")))modules.push("WaffleSchFields");
     const install=()=>{installPCBEdit();installTabDrop();attachExtensions();};
-    if(globalThis.AtriumLazy?.has(modules)){install();return Promise.resolve();}
-    return AtriumLazy.need(modules).then(install);
+    if(globalThis.WaffleLazy?.has(modules)){install();return Promise.resolve();}
+    return WaffleLazy.need(modules).then(install);
   }
   const navHost={
     placing:()=>tool==="place"&&!!pending,
@@ -2645,11 +2645,11 @@
     },
     canvasGeometryRoots:()=>panes.map(visibleBoardForPaint).filter(Boolean),
     hasBoardArtwork:d=>d?.kind==="panel"||d?.kind==="pcb"&&!!(d.items?.length||d.outline?.length||d.boardShape||d.pcbDrawing?.pours?.length),
-    boardGeometry(root=doc(),defaults){return globalThis.AtriumResolvedGeometry?.readEditor(project,root,defaults)??null;},
+    boardGeometry(root=doc(),defaults){return globalThis.WaffleResolvedGeometry?.readEditor(project,root,defaults)??null;},
     async prepareBoardGeometry(root=doc(),defaults){
       if((root?.kind!=="pcb"&&root?.kind!=="panel")||!project.documents.includes(root))return null;
       const owner=project;
-      const geometry=await AtriumLazy.need("AtriumResolvedGeometry");
+      const geometry=await WaffleLazy.need("WaffleResolvedGeometry");
       return geometry.prepareEditor(navHost,owner,root,defaults);
     },
     project:()=>project,doc,docById,documentRefs:()=>folder()?.documents()||project.documents,currentId:()=>current,defs:()=>defs,revision:()=>revision,
@@ -2671,7 +2671,7 @@
     // DRC markers and Timing Vision: layer visibility, the selection filter and the live route or tuning session.
     hiddenLayers:()=>hidden,selectable:i=>selectable(i),liveRoute:()=>routeSession?{preview:routePreview,net:routeSession.state?.net??null}:null,
     liveTune:()=>lengthSession?{net:lengthSession.net,mode:lengthSession.mode,overlay:lengthSession.overlay?.()||null}:null,
-    exportFile:(name,text)=>AtriumIO.exportFile(name,text),
+    exportFile:(name,text)=>WaffleIO.exportFile(name,text),
     canvas:()=>canvas,view:()=>view,panes:()=>panes.filter(p=>p.view).map(paneInfo),paneCoverage,
     cameraPanSize(){const kind=doc().kind;return kind==="schematic"||kind==="drawing"?activePane.size:undefined;},
     viewportDiagnostics(){
@@ -2679,7 +2679,7 @@
       const node=kind==="3d"?activePane.stage:canvas;
       const presentation=starter?"not-applicable":activePane.covered?"covered":viewportVisible&&node?.isConnected?"foreground":"hidden";
       return {kind,presentation,width:node?.clientWidth,height:node?.clientHeight,
-        gpu:globalThis.AtriumCanvasGPU?.diagnosticState(view?.internals())??{
+        gpu:globalThis.WaffleCanvasGPU?.diagnosticState(view?.internals())??{
           state:viewportVisible?"2d":"paused",contexts:0,losses:0,activeBytes:0,parkedScenes:0,warmupPending:false}};
     },
     ownsPane:owner=>!!paneOwner(owner),activatePane(owner){const p=paneOwner(owner);if(!p)return false;activatePane(p);return true;},repaintPane(owner){const p=paneOwner(owner);if(p)paneRepaint(p);},
@@ -2735,9 +2735,9 @@
       if(all)return hitList(p.view,d,pt,o);
       return {doc:d,item:p.view.hit(d,defs,pt,o),point:pt,pane:paneInfo(p)};
     },
-    zoomTo(box,options){if(!box||!globalThis.AtriumNavCommon)return;glide(()=>view.restoreCamera(AtriumNavCommon.cameraFor(box,canvas.clientWidth||800,canvas.clientHeight||600,view.camera(),options)));draw();},
+    zoomTo(box,options){if(!box||!globalThis.WaffleNavCommon)return;glide(()=>view.restoreCamera(WaffleNavCommon.cameraFor(box,canvas.clientWidth||800,canvas.clientHeight||600,view.camera(),options)));draw();},
     centerOn(p){glide(()=>view.restoreCamera({...view.camera(),cx:p[0],cy:p[1]}));pointer=p;keyboardPoint=true;showCoords(p);canvas.focus();draw();},
-    messageContext:()=>({project,currentProject:()=>project,info,exportFile:AtriumIO.exportFile,
+    messageContext:()=>({project,currentProject:()=>project,info,exportFile:WaffleIO.exportFile,
       select:id=>{const owner=project.documents.find(d=>d.items.some(i=>i.id===id));if(owner&&owner.id!==current)selectDocument(owner.id);choose(id,true);},
       locate:(id,point)=>{choose(id);const at=view.worldToScreen(point);glide(()=>view.pan(canvas.clientWidth/2-at[0],canvas.clientHeight/2-at[1]));canvas.focus();draw();}}),
     redraw,redrawPourLOD,invalidate({overlay=false}={}){navVersion++;if(overlay)drawPointer();else draw();},
@@ -2756,7 +2756,7 @@
     routeSelectedNet(net){
       if(!pcb()||!net)return;
       if(!ensureCopperLayer())return;
-      const pair=globalThis.AtriumDiffPair?.find(doc(),net);
+      const pair=globalThis.WaffleDiffPair?.find(doc(),net);
       setTool(pair?"route-diffpair":"route");routeFromNet=pair?[pair.positive,pair.negative]:[net];
       setHighlight(net);armRouter();canvas.focus();info("Choose a pad or track of "+routeFromNet.join(" or ")+".");
     },
@@ -2769,9 +2769,9 @@
     undoSteps:()=>({history,future}),historyGo:(n,tree)=>undo(n>0,n,tree),
     fileSession:()=>fileSession,importSession,importSessionChanged,
     restoreImportSession:input=>fileUI().then(ui=>ui.restoreImported(input,navHost)),
-    showImportReport(result,ids,names,options){const s=fileSession;return AtriumLazy.need("AtriumImportReports").then(r=>s===fileSession&&r.show(r.remember(s,result,ids,names,options)));},
+    showImportReport(result,ids,names,options){const s=fileSession;return WaffleLazy.need("WaffleImportReports").then(r=>s===fileSession&&r.show(r.remember(s,result,ids,names,options)));},
     isDirty:()=>dirty,markUnsaved(){dirtyState(true);},openFiles:importFiles,openFilePicker,saveProject:save,
-    moduleLoaded(name){const lazy=!!name;refreshDefs(!lazy);backgroundInspect=lazy;try{refresh(lazy,!lazy||name==="AtriumMultichannel");}finally{backgroundInspect=false;}},
+    moduleLoaded(name){const lazy=!!name;refreshDefs(!lazy);backgroundInspect=lazy;try{refresh(lazy,!lazy||name==="WaffleMultichannel");}finally{backgroundInspect=false;}},
     // o.leave: a transaction the caller began and asked (Close Project); otherwise this replace asks its own.
     // o.force: the caller settled the project's own changes; tabs, notes and notebook editors still ask.
     // A forced or mirror replace asks nobody about the project, so an edit made while the destination loads stops it.
@@ -2781,9 +2781,9 @@
       const old=project, stamp=authoredRevision, unasked=t.settled||t.sameProject;
       try{
         if(!o.leave&&!await t.ask()||o.current&&!o.current())return false;
-        const L=globalThis.AtriumLazy, readers=L?.boardRenderers(p) || [];
+        const L=globalThis.WaffleLazy, readers=L?.boardRenderers(p) || [];
         // The first schematic refresh can resolve the project's net scope synchronously.
-        if(p.rules!=null&&!globalThis.AtriumDesignQueryRecord)readers.push("AtriumDesignQueryRecord");
+        if(p.rules!=null&&!globalThis.WaffleDesignQueryRecord)readers.push("WaffleDesignQueryRecord");
         await Promise.all([readers.length && L?.need(readers),prepareWorkbench(p,{starterView:!!o.starter})]);
         if(!t.current() || o.current&&!o.current() || !await t.ready() || o.current&&!o.current())return false;
         if(project!==old || unasked&&authoredRevision!==stamp)return false;
@@ -2797,42 +2797,42 @@
     // Paste Special / rubber stamp (paste-special.js): the clipboard and a ready paste plan on the cursor.
     clipboard:()=>clipboard,placePlan,activeLayer:()=>layer,copperLayers:()=>currentLayers(),pointer:()=>pointer,amend,inspect
   };
-  globalThis.AtriumNavHost=navHost;
+  globalThis.WaffleNavHost=navHost;
   globalThis.__waffleCopyNativeDocuments=rows=>fileUI().then(ui=>importFiles(ui.nativeFiles(rows),{into:true})).catch(error=>{info(error.message);return false;});
-  globalThis.__waffleFocusNativeMember=path=>AtriumLazy.need("AtriumNativeMemberUI").then(ui=>ui.focusMember(path,navHost)).catch(error=>{info(error.message);return false;});
+  globalThis.__waffleFocusNativeMember=path=>WaffleLazy.need("WaffleNativeMemberUI").then(ui=>ui.focusMember(path,navHost)).catch(error=>{info(error.message);return false;});
   // git-status: a project opened from disk: merge conflicts and "what changed since I last opened" (git-picker.js, lazy).
   let gitOpen = 0;
   function detectGitProject(event){
-    const host=globalThis.AtriumHost,grant=host?.folderGitGrant,request=++gitOpen;
-    if(event.detail?.fromSave||!grant||!host.gitQuery){globalThis.AtriumGit?.reset();return;}
-    const active=()=>request===gitOpen&&host===globalThis.AtriumHost&&grant===host.folderGitGrant;
-    globalThis.AtriumIdle?.afterFrame(()=>AtriumIdle.idle(async()=>{
+    const host=globalThis.WaffleHost,grant=host?.folderGitGrant,request=++gitOpen;
+    if(event.detail?.fromSave||!grant||!host.gitQuery){globalThis.WaffleGit?.reset();return;}
+    const active=()=>request===gitOpen&&host===globalThis.WaffleHost&&grant===host.folderGitGrant;
+    globalThis.WaffleIdle?.afterFrame(()=>WaffleIdle.idle(async()=>{
       if(!active()||!folder())return;
-      try{const picker=await AtriumLazy.need("AtriumGitPicker");if(active())await picker.onProjectOpened(navHost);}
+      try{const picker=await WaffleLazy.need("WaffleGitPicker");if(active())await picker.onProjectOpened(navHost);}
       catch{/* Git remains optional for an opened folder. */}
     }));
   }
   addEventListener("atrium-host-project",detectGitProject);
   addEventListener("atrium-git-binding",detectGitProject);
   // Layer Controls lost Ctrl+D to Duplicate (Altium): View › Layer Controls keeps it reachable.
-  globalThis.AtriumNavCommon?.menuItem("view","layer-controls","Layer Controls",{after:"view-config",scope:"pcb"});
-  globalThis.AtriumNavCommon?.hostReady(navHost);
+  globalThis.WaffleNavCommon?.menuItem("view","layer-controls","Layer Controls",{after:"view-config",scope:"pcb"});
+  globalThis.WaffleNavCommon?.hostReady(navHost);
   // The empty Home canvas can take its first fit from layout, before its first painted frame.
-  if(starter&&!globalThis.__atriumOpeningProject&&globalThis.AtriumPref?.get("general.startPage","auto")!=="never")homeFit=doc();
+  if(starter&&!globalThis.__waffleOpeningProject&&globalThis.WafflePref?.get("general.startPage","auto")!=="never")homeFit=doc();
   refreshDefs();refresh();if(!homeFit)fit();bindCanvas(canvas);paneObserver.observe(canvas);restoreSplit();
-  if(!homeFit&&!globalThis.__atriumOpeningProject)prepareWorkbench().then(()=>{inspectInBackground();syncTools();},e=>info(e.message));
+  if(!homeFit&&!globalThis.__waffleOpeningProject)prepareWorkbench().then(()=>{inspectInBackground();syncTools();},e=>info(e.message));
   extensionHost=({
     project:()=>project,documentId:()=>current,defs:()=>defs,revision:()=>revision,selection:()=>[...selectedIds],
     documentRefs:()=>folder()?.documents()||project.documents,folderProject:folder,
     select:ids=>{const have=new Set(doc().items.map(i=>i.id));assignSelection(ids.filter(id=>have.has(id)));inspect();syncTools();draw();},
     edit,amend,editInProgress:()=>!!drag,info,units:unit,activate:id=>selectDocument(id),
     locate:locateDocumentItem,
-    runAction:a=>executeKey(a),exportFile:AtriumIO.exportFile,pickFile:AtriumIO.pickFile
+    runAction:a=>executeKey(a),exportFile:WaffleIO.exportFile,pickFile:WaffleIO.pickFile
   });attachExtensions();
   // Installed extensions can declare startup activation or a command available on Home.
   // Built-in editor commands attach when the workbench is entered.
   let installedExtensions=false;
   try{installedExtensions=JSON.parse(localStorage.getItem("atrium.extensions.v1")||"[]").some(row=>row?.enabled!==false);}catch{}
-  if(extensionHost&&installedExtensions)AtriumLazy.need("AtriumExtensions").then(attachExtensions,e=>info(e.message));
-  globalThis.AtriumWorkbench?.onOpen?.(()=>syncChecks());
+  if(extensionHost&&installedExtensions)WaffleLazy.need("WaffleExtensions").then(attachExtensions,e=>info(e.message));
+  globalThis.WaffleWorkbench?.onOpen?.(()=>syncChecks());
 })();

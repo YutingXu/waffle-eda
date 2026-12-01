@@ -1,22 +1,22 @@
 "use strict";
 // @ts-ignore CommonJS entry point; native and browser hosts declare this dependency in their loaders.
-if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
 // @ts-ignore CommonJS entry point; native and browser hosts declare this dependency in their loaders.
-if (!globalThis.AtriumComponentMatch && typeof require === "function") require("../library/component-match.js");
+if (!globalThis.WaffleComponentMatch && typeof require === "function") require("../library/component-match.js");
 // @ts-ignore CommonJS consumers use the same perimeter validator as the browser and worker.
-if (!globalThis.AtriumBoardShape && typeof require === "function") require("../pcb/board-shape.js");
-// AtriumDiff: the one design-diff engine. Compare Revisions (revision-panel.js), Review Changes
+if (!globalThis.WaffleBoardShape && typeof require === "function") require("../pcb/board-shape.js");
+// WaffleDiff: the one design-diff engine. Compare Revisions (revision-panel.js), Review Changes
 // (diff-view.js), the MCP tool diff_designs and the CLI (mcp/diff_designs.py), bin/waffle-diff
 // (git difftool) and the VS Code extension (integrations/vscode/lib/diff.js) all call it.
 // DOM-free: it runs under JavaScriptCore, Node, a Web Worker (diff-worker.js) and the browser.
 //
-//   AtriumDiff.compare(before, after, opts)          -> change set (below)
-//   AtriumDiff.compareAsync(before, after, opts, active) -> Promise<change set|null> (slices; worker when large)
-//   AtriumDiff.session(before, opts).compare(after)  -> incremental: the baseline index is built once
-//   AtriumDiff.match(before, after, opts)            -> the object correspondence only
-//   AtriumDiff.remap(before, after, opts)            -> before with matched ids rewritten to after's ids
-//   AtriumDiff.toMarkdown / toHTML / toJSON(result, opts) -> reports (design text escaped)
+//   WaffleDiff.compare(before, after, opts)          -> change set (below)
+//   WaffleDiff.compareAsync(before, after, opts, active) -> Promise<change set|null> (slices; worker when large)
+//   WaffleDiff.session(before, opts).compare(after)  -> incremental: the baseline index is built once
+//   WaffleDiff.match(before, after, opts)            -> the object correspondence only
+//   WaffleDiff.remap(before, after, opts)            -> before with matched ids rewritten to after's ids
+//   WaffleDiff.toMarkdown / toHTML / toJSON(result, opts) -> reports (design text escaped)
 //
 // Change set: {summary, changes[], byObject, byNet, components[], stats}. Each change is
 //   {id, kind, category, severity, target, before, after, text, geometry, match, fields}
@@ -26,7 +26,7 @@ if (!globalThis.AtriumBoardShape && typeof require === "function") require("../p
 // retain the stable-ID, net/geometry signature and tolerant geometry stages.
 // Connectivity is compared as pin membership (R12.2 on GND), never as drawn wires, so a redrawn
 // wire with the same topology is cosmetic while a pin that changed nets is electrical.
-globalThis.AtriumDiff = (() => {
+globalThis.WaffleDiff = (() => {
   const VERSION = 1;
   const SEVERITIES = ["electrical", "mechanical", "cosmetic"];
   const RANK = {electrical: 0, mechanical: 1, cosmetic: 2};
@@ -56,7 +56,7 @@ globalThis.AtriumDiff = (() => {
   });
   // Part parameters are BOM data and electrical, except documentation-only ones.
   const COSMETIC_PARAMS = /^(description|desc|notes?|url|help ?url|datasheet( ?url)?|author|created|modified|date|revision|checked ?by|drawn ?by|approved ?by|keywords?|component ?link ?\d* ?(url|description)?|footprint ?path|library ?(path|ref(erence)?)|published|publisher)$/i;
-  // Generated net names (Net-R1-1, NetR1_1, KiCad Net-(R1-Pad1), …): the model's one anchored definition, Atrium.isAutoNetName.
+  // Generated net names (Net-R1-1, NetR1_1, KiCad Net-(R1-Pad1), …): the model's one anchored definition, Waffle.isAutoNetName.
   // nl: the netlist the name is from, so a name spelled as one of its own pins' generated names counts too.
   const autoNet = (name, nl) => A().isAutoNetName(name) || /^Net/.test(name) && A().isAutoNetName(name, [...(nl?.nets.get(name) || [])].map(k => [nl.pins.get(k)?.ref, nl.pins.get(k)?.number]));
   const PART_ELECTRICAL = new Set(["value", "mpn", "MPN", "manufacturer", "partNumber", "dnp", "unit", "part", "alt"]);
@@ -78,7 +78,7 @@ globalThis.AtriumDiff = (() => {
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const num = v => typeof v === "number" && Number.isFinite(v);
   const isPoint = p => Array.isArray(p) && p.length === 2 && num(p[0]) && num(p[1]);
-  const A = () => globalThis.Atrium;
+  const A = () => globalThis.Waffle;
   const now = () => (globalThis.performance?.now ? performance.now() : Date.now());
   const collator = typeof Intl !== "undefined" ? new Intl.Collator("en", {numeric: true}) : null;
   const natural = (a, b) => collator ? collator.compare(String(a), String(b)) : String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0;
@@ -86,7 +86,7 @@ globalThis.AtriumDiff = (() => {
   const fmt = (v, d = 4) => num(v) ? String(round(v, d)) : v == null ? "none" : typeof v === "string" ? (v === "" ? "empty" : v) : short(JSON.stringify(v));
   const signed = (v, d = 4) => (v > 0 ? "+" : v < 0 ? "−" : "") + String(Math.abs(round(v, d)));
   const short = (s, n = 60) => { s = String(s ?? ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
-  const plural = (n, w, p = w + "s") => globalThis.AtriumI18n?.plural?.(n, w, p) ?? n + " " + (n === 1 ? w : p);
+  const plural = (n, w, p = w + "s") => globalThis.WaffleI18n?.plural?.(n, w, p) ?? n + " " + (n === 1 ? w : p);
   const list = (names, max = 6) => names.length <= max ? names.join(", ") : names.slice(0, max).join(", ") + " and " + (names.length - max) + " more";
   const angleOf = v => num(v) ? ((v % 360) + 360) % 360 : 0;
   const angleKeys = new Set(["angle", "rotation", "hatchAngle", "reliefAngle"]);
@@ -241,7 +241,7 @@ globalThis.AtriumDiff = (() => {
 
   // ------------------------------------------------------------------ project index
   const noteOwner=i=>i?.kind==="image" || i?.kind==="imageMarkup" || i?.kind==="calculation" ||
-    i?.kind==="textframe" && i.role!=="frame" || globalThis.AtriumNotebook?.isNote(i);
+    i?.kind==="textframe" && i.role!=="frame" || globalThis.WaffleNotebook?.isNote(i);
   // Built once per project object; a session keeps the baseline's index between comparisons.
   function indexOf(p) {
     const docs = new Map(), defs = new Map(), items = new Map(), byDoc = new Map(), notes = new Set();
@@ -372,7 +372,7 @@ globalThis.AtriumDiff = (() => {
       anchors:placed.length, members:[], kinds:Object.create(null)};
   }
   function translatedShape(a, b, motion) {
-    const shape = a.boardShape, B = globalThis.AtriumBoardShape;
+    const shape = a.boardShape, B = globalThis.WaffleBoardShape;
     if (!motion || !shape || !B?.fresh(a) || !B.fresh(b)) return shape;
     const out = B.translate(shape, motion.dx, motion.dy);
     const preserve = (original,moved) => original.map((s,i)=>Object.assign({},s,moved[i]));
@@ -385,7 +385,7 @@ globalThis.AtriumDiff = (() => {
   // Contours can start on a different edge, run the other way, or appear in a different
   // cutout-list order. Keep each complete loop, including arc direction and curvature.
   function sameBoardShape(a, b, motion, o) {
-    const left = translatedShape(a,b,motion), right = b.boardShape, B = globalThis.AtriumBoardShape;
+    const left = translatedShape(a,b,motion), right = b.boardShape, B = globalThis.WaffleBoardShape;
     if (same(left,right,o)) return true;
     if (!o.ignoreOrder || !left || !right || !B?.fresh(a) || !B.fresh(b) ||
         fieldDiff(left,right,o,new Set(["contour","cutouts"])).length) return false;
@@ -442,12 +442,12 @@ globalThis.AtriumDiff = (() => {
     return ix.rawNets.list;
   }
   function componentRecords(ix, other, docId, defId, o) {
-    const C = globalThis.AtriumComponentMatch, out = [];
+    const C = globalThis.WaffleComponentMatch, out = [];
     // Reimporting can regenerate hierarchy IDs. Sheet symbol names and repeat indices still
     // identify the physical instance; compiled sheet pins include the complete instance path.
     const seats = new Map(), paths = new Map(), instances = new Map();
     const pathKey = path => JSON.stringify(path.map(([id, ch]) => [seats.get(id) || id,ch]));
-    if (globalThis.AtriumHierarchy && ix.p.documents.some(d => d.items.some(i => i.kind === "sheetsymbol"))) {
+    if (globalThis.WaffleHierarchy && ix.p.documents.some(d => d.items.some(i => i.kind === "sheetsymbol"))) {
       for (const doc of ix.docs.values()) {
         const siblings = new Map();
         for (const symbol of doc.items) if (symbol.kind === "sheetsymbol") {
@@ -466,7 +466,7 @@ globalThis.AtriumDiff = (() => {
           }
         }
       }
-      for (const inst of AtriumHierarchy.instances(ix.p).instances) {
+      for (const inst of WaffleHierarchy.instances(ix.p).instances) {
         const path = instancePath(inst);
         if (path) {
           const k = pathKey(path);
@@ -542,7 +542,7 @@ globalThis.AtriumDiff = (() => {
       }
     }
     // Later stages run per matched document pair on what is left.
-    const C = globalThis.AtriumComponentMatch, sameId = id => id;
+    const C = globalThis.WaffleComponentMatch, sameId = id => id;
     const left = componentRecords(IA, IB, id => docs.get(id) ?? "\u0001" + id, id => defs.get(id)?.id ?? id, o);
     const right = componentRecords(IB, IA, sameId, sameId, o);
     const motions = new Map();
@@ -742,7 +742,7 @@ globalThis.AtriumDiff = (() => {
         if (f.kind !== "textframe" || f.role !== "frame") continue;
         const entry = next.items.get(f.id), s = entry?.item, child = next.docs.get(s?.sheet);
         if (entry?.doc.id !== d.id || s?.kind !== "sheetsymbol" || !child || old.docs.has(child.id) ||
-            globalThis.AtriumSchObjects?.repeatOf(s) || !child.items.some(i => old.items.get(i.id)?.doc.id === d.id)) continue;
+            globalThis.WaffleSchObjects?.repeatOf(s) || !child.items.some(i => old.items.get(i.id)?.doc.id === d.id)) continue;
         const instances = [...next.docs.values()].reduce((n,doc) => n+doc.items.filter(i => i.kind === "sheetsymbol" && i.sheet === child.id).length,0);
         if (instances === 1) result.add(s.id);
       }
@@ -765,7 +765,7 @@ globalThis.AtriumDiff = (() => {
     const drawn = d => d.items.some(i => i.kind === "wire" || NAMING.has(i.kind) || i.kind === "sheetsymbol" && i.entries?.length || i.kind === "bus");
     const annotated = new Set(mode === "pinNets" ? sheets.map(d => d.id) : mode === "auto" ? sheets.filter(d => !drawn(d)).map(d => d.id) : []);
     if (mode !== "pinNets" && sheets.length) {
-      const H = globalThis.AtriumHierarchy;
+      const H = globalThis.WaffleHierarchy;
       try {
         if (H?.compile) {
           const r = H.compile(p, {defs: ix.defs}), insts = new Map((r.instances || []).map(x => [x.id, x]));
@@ -861,7 +861,7 @@ globalThis.AtriumDiff = (() => {
     }
     return {cell, grid, pours};
   }
-  const inRing = (p, ring) => globalThis.AtriumGeometry.inRing(p, ring);
+  const inRing = (p, ring) => globalThis.WaffleGeometry.inRing(p, ring);
   function attachment(index, info, o) {
     const pad = info.pad, at = info.at, own = info.net || "", out = {own: false, foreign: new Set(), ids: new Set()};
     if (!pad || !at) return out;
@@ -929,10 +929,10 @@ globalThis.AtriumDiff = (() => {
     if (regionRings.has(region)) return regionRings.get(region);
     let out = null;
     // The canvas's decoder caches the rings it paints (pcb-pours.js); the worker has none.
-    try { out = globalThis.AtriumPCBPours?.contours ? globalThis.AtriumPCBPours.contours(region) : null; } catch { out = null; }
+    try { out = globalThis.WafflePCBPours?.contours ? globalThis.WafflePCBPours.contours(region) : null; } catch { out = null; }
     if (out) { regionRings.set(region, out); return out; }
     try {
-      const bytes = globalThis.AtriumBase64.decode(region.data), v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), count = region.count;
+      const bytes = globalThis.WaffleBase64.decode(region.data), v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), count = region.count;
       if (!Number.isInteger(count) || count < 1) throw Error("count");
       out = [];
       let at = 0;
@@ -1098,11 +1098,11 @@ globalThis.AtriumDiff = (() => {
   function drawingRest(d) {
     if (!plain(d)) return d ?? null;
     const out = {};
-    if (!globalThis.AtriumPourMarker && (Object.hasOwn(d,"pourUnverified") || Object.hasOwn(d,"wafflePourUnverified"))) {
+    if (!globalThis.WafflePourMarker && (Object.hasOwn(d,"pourUnverified") || Object.hasOwn(d,"wafflePourUnverified"))) {
       if (typeof require === "function") require("../pcb/pour-marker.js");
       else if (typeof importScripts === "function") importScripts("../pcb/pour-marker.js");
     }
-    const marker = globalThis.AtriumPourMarker?.key(d);
+    const marker = globalThis.WafflePourMarker?.key(d);
     for (const k of Object.keys(d)) if (k !== marker && !POUR_DERIVED.has(k)) out[k] = d[k];
     return out;
   }
@@ -1117,12 +1117,12 @@ globalThis.AtriumDiff = (() => {
     if (cache && cache.before === before) cache.index = IA;
     const IB = indexOf(after);
     const hasNotes=IA.notes.size || IB.notes.size;
-    if(hasNotes && !globalThis.AtriumNotebook) {
+    if(hasNotes && !globalThis.WaffleNotebook) {
       // @ts-ignore The synchronous engine also runs in Node and in a dedicated worker.
       if(typeof require==="function") {require("../notebook/note-fields.js");require("../notebook/notebook.js");}
       else if(typeof importScripts==="function") importScripts("../notebook/note-fields.js","../notebook/notebook.js");
     }
-    const notebook=hasNotes && globalThis.AtriumNotebook;
+    const notebook=hasNotes && globalThis.WaffleNotebook;
     const noteA=notebook && notebook.prepare(before,opts?.notebookBefore),noteB=notebook && notebook.prepare(after,opts?.notebookAfter);
     const previously = {...IA.prepared};
     phase("index");
@@ -1374,7 +1374,7 @@ globalThis.AtriumDiff = (() => {
     for (const d of IA.docs.values()) if (!M.docs.has(d.id)) docPairs.push([d, null]);
     for (const d of IB.docs.values()) if (!matchedB.has(d.id)) docPairs.push([null, d]);
     // Poured copper and what derives from it are compared below by geometry, never field by field.
-    const docSkip = new Set(["id", "items", "outline", "rules", "stackup", "rooms", "componentClasses", "boardShape", ...POUR_DOC, ...(o.ignoreMetadata || o.ignorePourFill ? META_DOC : []), ...(globalThis.AtriumWaivers ? ["drcWaivers"] : [])]);
+    const docSkip = new Set(["id", "items", "outline", "rules", "stackup", "rooms", "componentClasses", "boardShape", ...POUR_DOC, ...(o.ignoreMetadata || o.ignorePourFill ? META_DOC : []), ...(globalThis.WaffleWaivers ? ["drcWaivers"] : [])]);
     const copperTol = num(o.copperTolerance) && o.copperTolerance > 0 ? o.copperTolerance : DEFAULTS.copperTolerance;
     for (const [a, b] of docPairs) {
       const d = b || a, area = d.kind === "pcb" ? "pcb" : "schematic", what = d.kind === "pcb" ? "Board" : d.kind === "schematic" ? "Sheet" : "Document";
@@ -1890,7 +1890,7 @@ globalThis.AtriumDiff = (() => {
       for (const [ida, m] of M.defs) {
         const before = IA.defs.get(ida), after = IB.defs.get(m.id); seen.add(m.id);
         if (before === after) continue;
-        const a = Atrium.definitionGeometry(before), b = Atrium.definitionGeometry(after);
+        const a = Waffle.definitionGeometry(before), b = Waffle.definitionGeometry(after);
         if (same(a, b, o)) continue;
         const refs = [...(users.get(b.id) || [])].sort(natural);
         const affects = refs.length ? "; affects " + list(refs, 8) : "; not placed";
@@ -1946,7 +1946,7 @@ globalThis.AtriumDiff = (() => {
     keyedDiff(before.ruleSets?.sets || (Array.isArray(before.ruleSets) ? before.ruleSets : null), after.ruleSets?.sets || (Array.isArray(after.ruleSets) ? after.ruleSets : null), "ruleSet", "Rule set", "rules", "mechanical", null, push, o);
     // The native reader's compatibility notice describes opaque owners. Git history
     // reports their byte changes independently of the modeled electrical diff.
-    const projectSkip = new Set(["documents", "library", "rules", "variants", "layoutBlocks", "ruleSets", ...(globalThis.AtriumSignals ? ["signals"] : []), ...(globalThis.AtriumWaivers ? ["waivers", "insights"] : []), "format", "version", "review", "blobs", "atriumCompat", ...(o.ignoreMetadata ? ["importNotes"] : [])]);
+    const projectSkip = new Set(["documents", "library", "rules", "variants", "layoutBlocks", "ruleSets", ...(globalThis.WaffleSignals ? ["signals"] : []), ...(globalThis.WaffleWaivers ? ["waivers", "insights"] : []), "format", "version", "review", "blobs", "atriumCompat", ...(o.ignoreMetadata ? ["importNotes"] : [])]);
     // 3D models stored once (project.blobs, keyed by SHA-256): one line per model, never the STEP text.
     {
       const ba = plain(before.blobs) ? before.blobs : {}, bb = plain(after.blobs) ? after.blobs : {};
@@ -1962,7 +1962,7 @@ globalThis.AtriumDiff = (() => {
         text: "Project " + f + " changed" + (typeof after[f] !== "object" ? ": " + fmt(before[f]) + " → " + fmt(after[f]) : ""), geometry: null, match: null, fields: [f]});
     }
     // Waivers (waivers.js) are design data: added, removed, changed and stale, each with its note and author.
-    if (globalThis.AtriumWaivers) waiversDiff(before, after, push);
+    if (globalThis.WaffleWaivers) waiversDiff(before, after, push);
     if (!o.ignoreComments && !same(before.review, after.review, o)) {
       const ra = before.review?.records || {}, rb = after.review?.records || {};
       const keys = new Set([...Object.keys(ra), ...Object.keys(rb)]);
@@ -1986,10 +1986,10 @@ globalThis.AtriumDiff = (() => {
     phase("project");
 
     // ---------------- DRC delta
-    if (o.drc && globalThis.AtriumRules?.check) {
+    if (o.drc && globalThis.WaffleRules?.check) {
       for (const [id, B] of boardsB) {
         const Aa = boardsA.get(id); if (!Aa?.doc) continue;
-        const run = (ix, d, p) => { try { return AtriumRules.check(d, ix.defs, AtriumRules.stored(d, p) || AtriumRules.defaults()).issues; } catch { return null; } };
+        const run = (ix, d, p) => { try { return WaffleRules.check(d, ix.defs, WaffleRules.stored(d, p) || WaffleRules.defaults()).issues; } catch { return null; } };
         const ia = run(IA, Aa.doc, before), ib = run(IB, B.doc, after);
         if (!ia || !ib) continue;
         const keyA = v => [v.rule, [canonA(v.id), v.otherId ? canonA(v.otherId) : ""].sort().join("+")].join("|");
@@ -2124,7 +2124,7 @@ globalThis.AtriumDiff = (() => {
     const where = doc ? " (" + doc.name + ")" : "";
     // With signals (format 1.4) a board without rules reads the defaults, which is what the mirror writes
     // when signals are first edited; the class and pair keys are the signal model's (signalsDiff).
-    if (signals && !a !== !b && globalThis.AtriumRules?.migrate) { a ||= AtriumRules.migrate(null); b ||= AtriumRules.migrate(null); }
+    if (signals && !a !== !b && globalThis.WaffleRules?.migrate) { a ||= WaffleRules.migrate(null); b ||= WaffleRules.migrate(null); }
     const ra = plain(a) ? a : {}, rb = plain(b) ? b : {};
     if (!a !== !b) {
       push({kind: "rules." + (a ? "removed" : "added"), category: "rules", severity: "mechanical", target: {type: "rules", id: doc?.id ?? null, doc: doc?.id ?? null, docName: doc?.name ?? ""},
@@ -2154,7 +2154,7 @@ globalThis.AtriumDiff = (() => {
     const SEV = {added: "electrical", stale: "mechanical", removed: "mechanical", changed: "cosmetic"};
     const VERB = {added: "Waiver added", removed: "Waiver removed", changed: "Waiver changed", stale: "Waiver to review (objects changed)"};
     const docName = id => (after.documents || []).find(d => d.id === id)?.name || (before.documents || []).find(d => d.id === id)?.name || "";
-    for (const c of globalThis.AtriumWaivers.diff(before, after)) {
+    for (const c of globalThis.WaffleWaivers.diff(before, after)) {
       const w = c.waiver, label = w.title || w.rule || w.check;
       push({kind: "waiver." + c.kind, category: "waivers", severity: SEV[c.kind], target: {type: "waiver", id: w.id, beforeId: c.kind === "added" ? null : w.id, afterId: c.kind === "removed" ? null : w.id,
         doc: w.doc, docName: docName(w.doc), name: w.check, rule: w.rule || null, objects: w.objects.map(x => x.id)},
@@ -2164,13 +2164,13 @@ globalThis.AtriumDiff = (() => {
     }
   }
   function signalsIn(a, b) {
-    const S = globalThis.AtriumSignals;
+    const S = globalThis.WaffleSignals;
     if (!S) return false;
     if (a?.signals || b?.signals) return true;
     try { return !!(S.directives(a).records.length || S.directives(b).records.length); } catch { return false; }
   }
   function signalsDiff(pa, pb, da, db, push, o) {
-    const S = globalThis.AtriumSignals, where = " (" + db.name + ")";
+    const S = globalThis.WaffleSignals, where = " (" + db.name + ")";
     let ma, mb;
     try { ma = S.model(pa, da); mb = S.model(pb, db); } catch { return; }
     const refOf = (M, id) => M.index?.parts.get(id)?.ref || id;
@@ -2296,7 +2296,7 @@ globalThis.AtriumDiff = (() => {
   try { workerUrl = typeof document !== "undefined" && document.currentScript?.src ? new URL("../workers/diff-worker.js", document.currentScript.src).href : null; } catch { workerUrl = null; }
   // One spare worker, started by warm() while the caller paints, so its scripts load in parallel.
   let spare = null;
-  const newWorker = () => globalThis.AtriumWorkerPool?.script ? globalThis.AtriumWorkerPool.script(workerUrl) : new Worker(workerUrl);
+  const newWorker = () => globalThis.WaffleWorkerPool?.script ? globalThis.WaffleWorkerPool.script(workerUrl) : new Worker(workerUrl);
   const wantsWorker = (before, after, o) => !!(o.worker && workerUrl && typeof Worker === "function" && sizeOf(before) + sizeOf(after) >= o.workerThreshold && !o.cache);
   // warm(before, after, opts?): when compareAsync would use the worker for this pair, start it now
   // (it loads model.js … diff.js) so the comparison posted a frame later starts at once. Returns
@@ -2309,27 +2309,27 @@ globalThis.AtriumDiff = (() => {
   function inWorker(before, after, opts, active) {
     return new Promise((resolve, reject) => {
       let w;
-      // AtriumWorkerPool.script (worker-pool.js, a lazy dependency): WKWebView and WebKitGTK never start a file:// URL worker.
+      // WaffleWorkerPool.script (worker-pool.js, a lazy dependency): WKWebView and WebKitGTK never start a file:// URL worker.
       if (spare) { w = spare; spare = null; }
       else try { w = newWorker(); } catch (e) { reject(e); return; }
       let timer = 0, dog = 0;
       // Watchdog: a worker silent for WORKER_MS is stopped and the comparison runs in slices instead.
       // diff-worker.js posts a {progress} heartbeat at least once a second while it compares, and each
       // one re-arms the timer: a long comparison keeps going, only a hung worker is stopped.
-      const arm = () => { clearTimeout(dog); dog = setTimeout(() => { done(); globalThis.AtriumDiagnostics?.record?.("hang", "diff"); reject(Error("The diff worker stopped responding.")); }, WORKER_MS); };
+      const arm = () => { clearTimeout(dog); dog = setTimeout(() => { done(); globalThis.WaffleDiagnostics?.record?.("hang", "diff"); reject(Error("The diff worker stopped responding.")); }, WORKER_MS); };
       const done = () => { clearTimeout(dog); clearInterval(timer); try { w.terminate(); } catch {} };
       arm();
       // A cancelled comparison (the view closed or another one started) stops the worker instead of
       // letting it finish a result nobody reads.
       if (typeof active === "function" && typeof setInterval === "function") timer = setInterval(() => { if (!active()) { done(); resolve(null); } }, 100);
       w.onmessage = e => { if (e.data?.progress) { arm(); return; } done(); if (e.data?.error) reject(Error(e.data.error)); else resolve(e.data.result); };
-      w.onerror = w.onmessageerror = e => { done(); e?.preventDefault?.(); globalThis.AtriumDiagnostics?.record?.("worker", "diff"); reject(Error(e?.message || "The diff worker failed.")); };
+      w.onerror = w.onmessageerror = e => { done(); e?.preventDefault?.(); globalThis.WaffleDiagnostics?.record?.("worker", "diff"); reject(Error(e?.message || "The diff worker failed.")); };
       w.postMessage({before, after, opts: {...(opts || {}), worker: false}});
     });
   }
   async function compareInBackground(before, after, opts, active) {
-    if(!globalThis.AtriumNotebook && globalThis.AtriumLazy && [before,after].some(p=>p?.documents?.some(d=>d.items?.some(noteOwner)))) await globalThis.AtriumLazy.need("AtriumNotebook");
-    if(globalThis.AtriumNotebook) await AtriumNotebook.demand([before,after]);
+    if(!globalThis.WaffleNotebook && globalThis.WaffleLazy && [before,after].some(p=>p?.documents?.some(d=>d.items?.some(noteOwner)))) await globalThis.WaffleLazy.need("WaffleNotebook");
+    if(globalThis.WaffleNotebook) await WaffleNotebook.demand([before,after]);
     const o = {...DEFAULTS, ...opts};
     if (wantsWorker(before, after, o)) {
       try { const r = await inWorker(before, after, opts, active); return active() ? r : null; } catch { /* fall back to slices */ }
@@ -2340,7 +2340,7 @@ globalThis.AtriumDiff = (() => {
     return runInSlices(compareSteps(before, after, opts, opts.cache || null), active);
   }
   function compareAsync(before, after, opts = {}, active = () => true) {
-    const timing = globalThis.AtriumDiagnostics?.performance?.begin("history", "compute");
+    const timing = globalThis.WaffleDiagnostics?.performance?.begin("history", "compute");
     const result = compareInBackground(before, after, opts, active);
     if (!timing) return result;
     return result.then(value => {
@@ -2507,4 +2507,4 @@ globalThis.AtriumDiff = (() => {
   return Object.freeze({VERSION, DEFAULTS, SEVERITIES, CATEGORIES, get AUTO_NET() { return A()?.AUTO_NET_NAME; }, compare, compareAsync, warm, compareSteps: (a, b, o) => compareSteps(a, b, o, null), session, match, remap,
     toMarkdown, toJSON, toHTML, filter: filterChanges, shapeOf, isMove, fieldDiff, same: (a, b, o) => same(a, b, o?.ignore ? o : options(o)), escapeMarkdown: mdEsc, escapeHTML: htmlEsc});
 })();
-if (typeof module === "object" && module && module.exports) module.exports = globalThis.AtriumDiff;
+if (typeof module === "object" && module && module.exports) module.exports = globalThis.WaffleDiff;

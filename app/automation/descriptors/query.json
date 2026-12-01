@@ -3,7 +3,7 @@
   "title": "Design Queries",
   "modules": {
     "editor": [
-      "AtriumQueryService"
+      "WaffleQueryService"
     ],
     "mcp": [
       "butter-query-service"
@@ -44,7 +44,7 @@
           "length"
         ],
         "editor": [
-          "AtriumRules"
+          "WaffleRules"
         ]
       }
     },
@@ -126,7 +126,7 @@
           "length"
         ],
         "editor": [
-          "AtriumRules"
+          "WaffleRules"
         ]
       }
     },
@@ -164,7 +164,7 @@
           "length"
         ],
         "editor": [
-          "AtriumRules"
+          "WaffleRules"
         ]
       }
     },
@@ -246,7 +246,7 @@
           "length"
         ],
         "editor": [
-          "AtriumRules"
+          "WaffleRules"
         ]
       }
     },
@@ -292,17 +292,17 @@
       ],
       "modules": {
         "editor": [
-          "AtriumDRC",
-          "AtriumERC",
-          "AtriumDFA",
-          "AtriumLength",
-          "AtriumViaStubs",
-          "AtriumCollision3D",
-          "AtriumTopology",
-          "AtriumParallelSegment",
-          "AtriumReturnPath",
-          "AtriumImpedanceChecks",
-          "AtriumIPC2152"
+          "WaffleDRC",
+          "WaffleERC",
+          "WaffleDFA",
+          "WaffleLength",
+          "WaffleViaStubs",
+          "WaffleCollision3D",
+          "WaffleTopology",
+          "WaffleParallelSegment",
+          "WaffleReturnPath",
+          "WaffleImpedanceChecks",
+          "WaffleIPC2152"
         ],
         "mcp": [
           "drc",

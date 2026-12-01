@@ -23,8 +23,8 @@
 //   props(project, doc, defs, item, {pin})            -> [{key, label, value}]
 //   find(project, doc, defs, item, criteria, o)       -> [{doc, id, pin?}]   o: {pin, within, selectable}
 //   open(ctx)                                         -> shows the dialog (ctx: pcb-edit's editor context)
-globalThis.AtriumSchSimilar = (() => {
-  const A = () => globalThis.Atrium;
+globalThis.WaffleSchSimilar = (() => {
+  const A = () => globalThis.Waffle;
   const LABELS = {part:"Components", pin:"Pins", wire:"Wires", bus:"Buses", netlabel:"Net labels", power:"Power ports", port:"Ports", offsheet:"Off-sheet connectors",
     junction:"Junctions", text:"Texts", label:"Texts", sheetsymbol:"Sheet symbols", busentry:"Bus entries", noerc:"No ERC markers", graphic:"Drawing objects"};
   const NAMED = new Set(["netlabel", "power", "port", "offsheet"]);
@@ -116,7 +116,7 @@ globalThis.AtriumSchSimilar = (() => {
       return {here, other};
     }
     const sheetName = id => project?.documents.find(x => x.id === id)?.name || id;
-    globalThis.AtriumFindSimilarDialog.open(ctx, {
+    globalThis.WaffleFindSimilarDialog.open(ctx, {
       shape: "sheet",
       kind: () => d.kind,
       item: () => item,
@@ -125,7 +125,7 @@ globalThis.AtriumSchSimilar = (() => {
         if (item.kind !== "part") return [];
         const pins = pinsOf(item, defs);
         if (!pins.length) return [];
-        const K = globalThis.AtriumUIKit;
+        const K = globalThis.WaffleUIKit;
         const sel = K.select([["", "This part"], ...pins.slice(0, 500).map(q => [String(q.number), "Pin " + q.number + (q.name && q.name !== String(q.number) ? " · " + q.name : "")])], {
           value: pin || "",
           label: "Match the part or one of its pins",

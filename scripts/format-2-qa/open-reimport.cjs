@@ -22,7 +22,7 @@ async function main() {
     const chooser = page.waitForEvent("filechooser");
     await page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Import from Altium or KiCad…", exact:true}).click();
     await (await chooser).setFiles(input.sources);
-    await page.waitForFunction(() => globalThis.AtriumNavHost?.importSession()?.state === "unsaved", null, {timeout:120000});
+    await page.waitForFunction(() => globalThis.WaffleNavHost?.importSession()?.state === "unsaved", null, {timeout:120000});
     phase = "opening first Save";
     const guidance = page.locator(".import-save-link");
     if (await guidance.isVisible()) await guidance.click();

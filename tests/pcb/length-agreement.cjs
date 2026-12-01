@@ -1,5 +1,5 @@
 "use strict";
-// One net-length engine (consolidation audit §6): Length DRC, the Length Manager (AtriumLength),
+// One net-length engine (consolidation audit §6): Length DRC, the Length Manager (WaffleLength),
 // Delay DRC / Timing, the Constraint Manager and MCP net_lengths / matched_length_report all
 // report the same length for the same net. Before the fix, Length DRC and MCP measured with
 // rules.netLengths (total copper, whole-stack via height including solder mask) while the
@@ -7,7 +7,7 @@
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "stackup", "impedance", "altium-rules", "net-intent", "signals", "rules", "timing-vision", "length-tuning", "dfa", "constraints"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../../mcp/headless.js");
-const R = AtriumRules, L = AtriumLength, K = AtriumConstraints, S = AtriumStackup;
+const R = WaffleRules, L = WaffleLength, K = WaffleConstraints, S = WaffleStackup;
 const close = (a, b, m) => assert.ok(Math.abs(a - b) < 1e-4, (m || "") + " " + a + " differs from " + b);
 
 const track = (id, net, layer, points, width = .2) => ({id, kind: "track", net, layer, width, points});
@@ -26,7 +26,7 @@ rules.netClasses = {Fast: ["CLK", "D0", "D1"]};
 rules.list.push({id: "len-1", type: "length", name: "Length_Fast", comment: "", enabled: true, priority: 1, scope: {kind: "netclass", value: "Fast"}, min: 0, max: 1},
   {id: "ml-1", type: "matchedLengths", name: "Match_Fast", comment: "", enabled: true, priority: 1, scope: {kind: "netclass", value: "Fast"}, tolerance: .5, withinPair: false, pairTolerance: .127});
 const project = {format: "atrium", version: 1, name: "P", library: [], documents: [doc]}, defs = new Map();
-AtriumSignals.attach(project);
+WaffleSignals.attach(project);
 R.store(doc, project, rules);  // the project rule book; the Fast net class goes to the signal model
 const nets = ["CLK", "D0", "D1"];
 
@@ -52,7 +52,7 @@ const short = out.violations.filter(x => x.type === "matchedLengths").map(x => x
 assert.deepEqual(short, ["CLK", "D1"], "matched against D0 (30 mm): CLK 21.545 and D1 28 are short");
 
 // Delay DRC / Timing reads the same length.
-for (const n of nets) close(AtriumTiming.netTiming(doc, defs, n).length, manager.get(n).length, n + " Timing = Length Manager");
+for (const n of nets) close(WaffleTiming.netTiming(doc, defs, n).length, manager.get(n).length, n + " Timing = Length Manager");
 
 // Constraint Manager: length and delay columns from the same measurement.
 const M = K.model(project, doc, defs), rows = M.rows("nets");
@@ -62,7 +62,7 @@ for (const n of nets) {
 }
 
 // MCP net_lengths and matched_length_report.
-const call = (op, args = {}, body) => JSON.parse(AtriumHeadless(JSON.stringify({op, args}), body).split("\n")[0]);
+const call = (op, args = {}, body) => JSON.parse(WaffleHeadless(JSON.stringify({op, args}), body).split("\n")[0]);
 call("load", {digest: "x"}, JSON.stringify(project));
 const mcp = call("net_lengths").items;
 for (const n of nets) close(mcp.find(r => r.net === n).length, manager.get(n).length, n + " MCP net_lengths");

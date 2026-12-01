@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.AtriumPDN && typeof require === "function") require("./pdn.js");
+if (!globalThis.WafflePDN && typeof require === "function") require("./pdn.js");
 // IPC-2152 conductor current capacity: the chart curve fits, the Brooks & Adam closed forms, IPC-2221
 // for comparison, plated-via capacity, and the "Current Capacity" design rule and check
 // (Tools › Thermal › Current Capacity Check, Design › Rules › Current Capacity, MCP current_capacity_check).
@@ -34,14 +34,14 @@ if (!globalThis.AtriumPDN && typeof require === "function") require("./pdn.js");
 // (enter the finished thickness in the stack-up).
 //
 // API (DOM-free):
-//   AtriumIPC2152.chartArea(I, dT) -> mil²     chartCurrent(A, dT)    chartRise(A, I)
-//   AtriumIPC2152.modifiers({oz, current, board, plane, k}) -> {copper, board, plane, conductivity, total, warnings}
-//   AtriumIPC2152.conductor({width?, current?, rise?, thickness, internal, board, plane, k, method}) -> solves the missing one
-//   AtriumIPC2152.via({drill, plating, current?, rise?, method}) -> {area, current, rise, ...}
-//   AtriumIPC2152.check(doc, defs, opts) -> {rows, violations, notes, summary}   (also MCP current_capacity_check)
-//   AtriumIPC2152.drc(doc, defs, ctx)    -> the rules.js hook for the currentCapacity rule
+//   WaffleIPC2152.chartArea(I, dT) -> mil²     chartCurrent(A, dT)    chartRise(A, I)
+//   WaffleIPC2152.modifiers({oz, current, board, plane, k}) -> {copper, board, plane, conductivity, total, warnings}
+//   WaffleIPC2152.conductor({width?, current?, rise?, thickness, internal, board, plane, k, method}) -> solves the missing one
+//   WaffleIPC2152.via({drill, plating, current?, rise?, method}) -> {area, current, rise, ...}
+//   WaffleIPC2152.check(doc, defs, opts) -> {rows, violations, notes, summary}   (also MCP current_capacity_check)
+//   WaffleIPC2152.drc(doc, defs, ctx)    -> the rules.js hook for the currentCapacity rule
 // Units: mm, A, °C, W/m·K unless a name says mil.
-globalThis.AtriumIPC2152 = (() => {
+globalThis.WaffleIPC2152 = (() => {
   const MIL = 0.0254, OZ_UM = 35;
   const METHODS = Object.freeze({ipc2152: "IPC-2152 chart with modifiers", brooksAdam: "IPC-2152 (Brooks & Adam fit)", ipc2221: "IPC-2221 (comparison)"});
   const RANGE = Object.freeze({oz: [0.5, 3], board: [0.72, 2.36], plane: [0.144, 2.40], k: [0.18, 0.34], current: 30, rise: 100});
@@ -108,11 +108,11 @@ globalThis.AtriumIPC2152 = (() => {
     width: (I, dT, thMil, internal) => { const k = baCoeff(internal, thMil); return Math.pow(dT / (k.K * Math.pow(I, k.a) * Math.pow(thMil, k.c)), 1 / k.b); },
     current: (wMil, dT, thMil, internal) => { const k = baCoeff(internal, thMil); return Math.pow(dT / (k.K * Math.pow(wMil, k.b) * Math.pow(thMil, k.c)), 1 / k.a); }
   });
-  // mil² current lives on AtriumPDN. Area and rise keep using that same k.
-  const kOf = internal => globalThis.AtriumPDN.ipc2221K(internal);
+  // mil² current lives on WafflePDN. Area and rise keep using that same k.
+  const kOf = internal => globalThis.WafflePDN.ipc2221K(internal);
   const ipc2221 = Object.freeze({
     area: (I, dT, internal) => Math.pow(I / (kOf(internal) * Math.pow(dT, 0.44)), 1 / 0.725),
-    current: (aMil2, dT, internal) => globalThis.AtriumPDN.ipc2221Current(aMil2, dT, internal),
+    current: (aMil2, dT, internal) => globalThis.WafflePDN.ipc2221Current(aMil2, dT, internal),
     rise: (aMil2, I, internal) => Math.pow(I / (kOf(internal) * Math.pow(aMil2, 0.725)), 1 / 0.44)
   });
 
@@ -153,7 +153,7 @@ globalThis.AtriumIPC2152 = (() => {
     for (const m of Object.keys(METHODS)) { try { out[m] = conductor({...o, method: m}); } catch (e) { out[m] = {error: e.message}; } }
     return out;
   }
-  const barrelArea = (drill, plating) => globalThis.AtriumPDN.core.platedBarrelArea(drill, plating);
+  const barrelArea = (drill, plating) => globalThis.WafflePDN.core.platedBarrelArea(drill, plating);
   // o: {drill (mm), plating (mm), current?, rise?, method}: capacity at the rise and/or the rise at the current.
   function via(o) {
     const d = +o.drill > 0 ? +o.drill : .3, t = +o.plating > 0 ? +o.plating : .025, A = barrelArea(d, t), aMil = A / (MIL * MIL);
@@ -167,10 +167,10 @@ globalThis.AtriumIPC2152 = (() => {
   // ---------------------------------------------------------------- board context
   const COPPER_KEY = /^(Top|Bottom|Inner (?:[1-9]\d?|1[01]\d|12[0-6]))$/;
   const own = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
-  const world = (p, parent) => globalThis.Atrium?.world ? Atrium.world(p, parent) : [p[0] + parent.x, p[1] + parent.y];
+  const world = (p, parent) => globalThis.Waffle?.world ? Waffle.world(p, parent) : [p[0] + parent.x, p[1] + parent.y];
   // Copper layers with z, thickness, internal flag, and the distance to the nearest plane.
   function layersOf(doc, defs) {
-    const S = globalThis.AtriumStackup, out = new Map();
+    const S = globalThis.WaffleStackup, out = new Map();
     let board = 1.6;
     try {
       if (S?.get) {
@@ -221,7 +221,7 @@ globalThis.AtriumIPC2152 = (() => {
     return h;
   }
   function pdnCurrents(doc, defs, opts = {}) {
-    const P = globalThis.AtriumPDN;
+    const P = globalThis.WafflePDN;
     const out = {tracks: new Map(), vias: new Map(), nets: new Set(), notes: [], ran: false};
     if (!P) { out.notes.push("PDN currents need the PDN Analyzer module (pdn.js)."); return out; }
     const fp = fingerprint(doc), hit = pdnCache.get(doc);
@@ -309,7 +309,7 @@ globalThis.AtriumIPC2152 = (() => {
     for (const it of doc.items || []) {
       if (it.kind !== "via" || !it.net || !Number.isFinite(it.x)) continue;
       const o = {id:it.id, item:it, kind:"via", net:it.net, layer:"Multi",
-        span:globalThis.AtriumRules?.kit.layerSpan(it) ?? [0,127], at:[it.x,it.y]};
+        span:globalThis.WaffleRules?.kit.layerSpan(it) ?? [0,127], at:[it.x,it.y]};
       const r = ruleFor(o);
       if (!r || r.checkVias === false) continue;
       const c = currentFor(r, it.net, "via", it.id);
@@ -373,7 +373,7 @@ globalThis.AtriumIPC2152 = (() => {
   // with a current.
   function check(doc, defs, opts = {}, project = null) {
     if (doc?.kind !== "pcb") throw Error("Open a PCB layout for the current capacity check.");
-    const R = globalThis.AtriumRules, notes = [];
+    const R = globalThis.WaffleRules, notes = [];
     let raw = null, set = null;
     try { raw = R?.effective ? R.effective(doc, project) : null; } catch { raw = R?.stored?.(doc, project) ?? null; }
     try { set = raw && R?.migrate ? R.migrate(raw) : raw; } catch { set = raw; }

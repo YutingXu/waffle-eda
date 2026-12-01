@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.AtriumLandContours && typeof require === "function") require("../pcb/land-contours.js");
+if (!globalThis.WaffleLandContours && typeof require === "function") require("../pcb/land-contours.js");
 // DRC violation markers on the board (loaded by drc-view.js).
 //
 // Quiet, click-driven feedback (Altium's hover pop-up over the board is what users found
@@ -24,11 +24,11 @@ if (!globalThis.AtriumLandContours && typeof require === "function") require("..
 // not drawn) and the selection filter (filtered-out objects draw dimmed and ignore the
 // pointer). View → DRC Markers hides them all. Choosing a violation in Messages zooms to it.
 
-globalThis.AtriumDRCMarkers = (() => {
-  const C = () => globalThis.AtriumNavCommon, A = () => globalThis.Atrium, R = () => globalThis.AtriumRules;
+globalThis.WaffleDRCMarkers = (() => {
+  const C = () => globalThis.WaffleNavCommon, A = () => globalThis.Waffle, R = () => globalThis.WaffleRules;
   // Canvas palette (problem-marks.js BOARD: the board canvas is dark in every theme). Severity first;
   // ring is the focus ring of the pinned violation, halo the dark edge that keeps glyphs readable on copper.
-  const P = globalThis.AtriumProblemMarks, B = P.BOARD, S = P.STROKE, planFor = P.register();
+  const P = globalThis.WaffleProblemMarks, B = P.BOARD, S = P.STROKE, planFor = P.register();
   const COLORS = Object.freeze({error: B.error, warning: B.warning, waived: B.waived, halo: B.halo, ring: B.ring, dim: B.dim,
     overlay: B.error, marker: B.error, detail: B.error});
   // error | warning | waived. Waived rows come from drc-view.js with a `waived` waiver attached.
@@ -144,7 +144,7 @@ globalThis.AtriumDRCMarkers = (() => {
   // replaces the per-list caches, including those belonging to inactive panes and waived rows.
   const boards = new WeakMap();
   function geometry(doc, defs, rev) {
-    const undo = rev != null && globalThis.AtriumUndoStore;
+    const undo = rev != null && globalThis.WaffleUndoStore;
     const version = undo?.documentVersions?.(doc);
     const store = (version || !undo?.documentVersions && undo?.root?.()?.documents?.includes(doc)) ? undo : null;
     const prior = rev != null && boards.get(doc), outer = version?.outer ?? store?.outer?.(), library = version?.library;
@@ -197,7 +197,7 @@ globalThis.AtriumDRCMarkers = (() => {
     return entry;
   }
   function context(host, doc, defs, frame) {
-    const opts = frame.options, edit = globalThis.AtriumPCBEdit, filter = edit?.filters?.pcb;
+    const opts = frame.options, edit = globalThis.WafflePCBEdit, filter = edit?.filters?.pcb;
     const drag = (!opts || opts.transientGeometry) && host?.drag?.();
     const affected = drag?.translation?.affected || (drag?.item ? [drag.item] : null);
     const preview = drag?.before ? (affected ? new Set(affected.map(i => i.id)) : true) : null;
@@ -213,16 +213,16 @@ globalThis.AtriumDRCMarkers = (() => {
 
   // ------------------------------------------------------------------ drawing
   function padPath(ctx,s,grow){
-    const L=AtriumResolvedLand,land=L.geometry(s),g=land&&AtriumLandContours.expand(land,grow);
+    const L=WaffleResolvedLand,land=L.geometry(s),g=land&&WaffleLandContours.expand(land,grow);
     ctx.beginPath();
     if(!g)return;
-    ctx.save();ctx.translate(s.at[0],s.at[1]);ctx.rotate(Atrium.rad(g.angle));
+    ctx.save();ctx.translate(s.at[0],s.at[1]);ctx.rotate(Waffle.rad(g.angle));
     if(g.shape==="circle")ctx.arc(0,0,g.w/2,0,Math.PI*2);
     else if(g.shape==="ellipse"&&ctx.ellipse)ctx.ellipse(0,0,g.w/2,g.h/2,0,0,Math.PI*2);
     else if(g.shape==="rect")ctx.rect(-g.w/2,-g.h/2,g.w,g.h);
     else if(g.r>0&&ctx.roundRect)ctx.roundRect(-g.w/2,-g.h/2,g.w,g.h,g.r);
     else{
-      const pts=AtriumLandContours.outline(g);
+      const pts=WaffleLandContours.outline(g);
       ctx.moveTo(...pts[0]);for(let i=1;i<pts.length;i++)ctx.lineTo(...pts[i]);ctx.closePath();
     }
     ctx.restore();
@@ -292,7 +292,7 @@ globalThis.AtriumDRCMarkers = (() => {
   }
   function markerPlan(doc, defs, list, o, frame) {
     if (o.host) o = {...o, ...context(o.host, doc, defs, frame)};
-    const v = globalThis.AtriumUndoStore?.documentVersions?.(doc);
+    const v = globalThis.WaffleUndoStore?.documentVersions?.(doc);
     const input = o.publication && v && !o.preview && (o.visual || !o.selectable) && !o.view ?
       [doc, o.publication, list, o.waived, defs, v.seq, v.floor, v.outer, v.library, v.pours,
         ...(o.visual || []), ...(o.hidden || [])] : null;
@@ -358,7 +358,7 @@ globalThis.AtriumDRCMarkers = (() => {
   const clock = () => globalThis.performance?.now?.() ?? Date.now();
   function retainedOverview(ctx, a, plan, o) {
     const target = ctx.canvas, m = typeof ctx.getTransform === "function" ? ctx.getTransform() : null;
-    if (a.area || !m || !target?.width || !target.height || typeof OffscreenCanvas !== "function" || globalThis.AtriumCanvasGPU?.overlays?.()) return false;
+    if (a.area || !m || !target?.width || !target.height || typeof OffscreenCanvas !== "function" || globalThis.WaffleCanvasGPU?.overlays?.()) return false;
     const {rows, waived} = plan.rowLists?.() || plan;
     const key = [target.width, target.height, m.a, m.b, m.c, m.d, m.e, m.f, a.scale, ctx.globalAlpha, o.focused, o.hover, waived.length];
     const items = [...waived, ...rows];
@@ -452,7 +452,7 @@ globalThis.AtriumDRCMarkers = (() => {
       const quiet = clock() - L.used;
       if (quiet < 250) { L.timer = setTimeout(check, 260 - quiet); return; }
       L.timer = 0; L.stale = true;
-      globalThis.AtriumNavHost?.redraw?.();
+      globalThis.WaffleNavHost?.redraw?.();
     };
     L.timer = setTimeout(check, 260);
   }
@@ -852,7 +852,7 @@ globalThis.AtriumDRCMarkers = (() => {
     const plan = markerPlan(doc, host.defs(), list || [], {host, rev: revOf(host), waived, publication, focused, hover}, frame);
     const mark = P.pick(plan, clientX - b.left, clientY - b.top);
     if (!mark) return null;
-    const rows = mark.members.filter(r => r.live), members = rows.map(r => r.v), K = globalThis.AtriumChecks;
+    const rows = mark.members.filter(r => r.live), members = rows.map(r => r.v), K = globalThis.WaffleChecks;
     return {v: mark.v, members, at: mark.at, reach: mark.reach,
       get boxes() { return rows.map(r => r.row.box).filter(Boolean); },
       get findings() { return K ? members.map(v => K.fromDRC(v, doc.id)) : []; }};
@@ -910,11 +910,11 @@ globalThis.AtriumDRCMarkers = (() => {
     return true;
   }
   // A click on the board away from any marker closes the inspector.
-  function clickedEmpty() { click++; globalThis.AtriumDRCInspector?.close?.({reason: "canvas"}); }
+  function clickedEmpty() { click++; globalThis.WaffleDRCInspector?.close?.({reason: "canvas"}); }
   function inspector(host) {
-    if (globalThis.AtriumDRCInspector) return Promise.resolve(AtriumDRCInspector);
-    const L = globalThis.AtriumLazy;
-    return L?.modules?.().includes("AtriumDRCInspector") ? L.need("AtriumDRCInspector").then(() => globalThis.AtriumDRCInspector) : Promise.resolve(null);
+    if (globalThis.WaffleDRCInspector) return Promise.resolve(WaffleDRCInspector);
+    const L = globalThis.WaffleLazy;
+    return L?.modules?.().includes("WaffleDRCInspector") ? L.need("WaffleDRCInspector").then(() => globalThis.WaffleDRCInspector) : Promise.resolve(null);
   }
   // Zoom the active view to a violation (Messages row chosen).
   function zoom(host, v) {
@@ -927,7 +927,7 @@ globalThis.AtriumDRCMarkers = (() => {
   }
 
   // Fly the camera to a violation (next / previous violation): at least `min` mm in view so the
-  // neighbourhood stays readable. Uses AtriumCamera (view history, animated fly-to) when loaded.
+  // neighbourhood stays readable. Uses WaffleCamera (view history, animated fly-to) when loaded.
   function fly(host, v, {min = 4} = {}) {
     const doc = host?.doc?.();
     if (!doc || doc.kind !== "pcb" || !v) return false;
@@ -936,8 +936,8 @@ globalThis.AtriumDRCMarkers = (() => {
     if (!b) return false;
     const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2, hw = Math.max((b[2] - b[0]) / 2 * 1.3, min / 2), hh = Math.max((b[3] - b[1]) / 2 * 1.3, min / 2);
     b = [cx - hw, cy - hh, cx + hw, cy + hh];
-    // AtriumCamera.flyTo takes a camera ({cx, cy, scale}); the view's own canvas gives the framing.
-    const Cam = globalThis.AtriumCamera, view = host.view?.(), canvas = host.canvas?.();
+    // WaffleCamera.flyTo takes a camera ({cx, cy, scale}); the view's own canvas gives the framing.
+    const Cam = globalThis.WaffleCamera, view = host.view?.(), canvas = host.canvas?.();
     if (typeof Cam?.flyTo === "function" && view?.camera && C()?.cameraFor) {
       try {
         const to = C().cameraFor(b, canvas?.clientWidth || 800, canvas?.clientHeight || 600, view.camera());
@@ -958,8 +958,8 @@ globalThis.AtriumDRCMarkers = (() => {
     host.registerAction("drc-markers", () => setVisible(!visible, host));
     C()?.setChecked("drc-markers", visible);
   }
-  globalThis.AtriumNavCommon?.ready?.(attach);
+  globalThis.WaffleNavCommon?.ready?.(attach);
 
-  return Object.freeze({overviewStats: () => ({...layerStats}), COLORS, glyph, severity, shapes, box, visibleList, overlay, renderFor, markerAt, groupAt, describe, statusText, shortObject, zoom, fly, pick:(...args) => globalThis.AtriumDRCView.pick(...args),
+  return Object.freeze({overviewStats: () => ({...layerStats}), COLORS, glyph, severity, shapes, box, visibleList, overlay, renderFor, markerAt, groupAt, describe, statusText, shortObject, zoom, fly, pick:(...args) => globalThis.WaffleDRCView.pick(...args),
     hovered, clicked, clickedEmpty, setLine, visible: () => visible, setVisible, attach});
 })();

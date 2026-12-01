@@ -14,22 +14,22 @@ function sample(){
   const owned=Buffer.from(track);owned.writeUInt16LE(0,7);
   return new Map([['board6/data',props('VX0=0mil|VY0=0mil')],['components6/data',props('NAME=R1|PATTERN=R_0603')],['tracks6/data',Buffer.concat([frame(4,owned),frame(4,track)])],['vias6/data',frame(3,via)],['nets6/data',Buffer.concat([props('NAME=Signal'),props('NAME=GND')])]]);
 }
-const read=m=>AtriumPCB.read('test.PcbDoc',m,null).documents[0];
+const read=m=>WafflePCB.read('test.PcbDoc',m,null).documents[0];
 const clone=v=>JSON.parse(JSON.stringify(v));
 function check(streams,real=false){
   const original=read(streams), tracks=original.items.filter(i=>i.kind==='track'&&i.sourceRecord.startsWith('tracks6/data#'));
   const track=tracks.find(i=>i.layer==='Top'),via=original.items.find(i=>i.kind==='via');
   assert.ok(track&&via);assert.equal(new Set(original.items.map(i=>i.sourceRecord)).size,original.items.length);
   if(!real)assert.equal(track.sourceRecord,'tracks6/data#1');
-  const nets=AtriumPCB.netNames(streams),other=nets.find(n=>n!==track.net);
+  const nets=WafflePCB.netNames(streams),other=nets.find(n=>n!==track.net);
   const afterTrack={...clone(track),points:track.points.map(([x,y],i)=>[x+(i?0:.075),y+(i?.05:0)]),net:other,layer:'Bottom',width:track.width+.075};
   const afterVia={...clone(via),x:via.x+.12,y:via.y-.09,net:'',diameter:via.diameter+.25,drill:via.drill+.05};
   const originalTrack=Buffer.from(streams.get('tracks6/data')), originalVia=Buffer.from(streams.get('vias6/data'));
-  const plan=AtriumPCBPatch.plan(streams,[{before:track,after:afterTrack},{before:via,after:afterVia}]);
+  const plan=WafflePCBPatch.plan(streams,[{before:track,after:afterTrack},{before:via,after:afterVia}]);
   assert.deepEqual(plan.records,[track.sourceRecord,via.sourceRecord]);
-  const small=AtriumPCBPatch.plan(streams,[{before:track,after:{...track,width:track.width+unit/100}}]);
+  const small=WafflePCBPatch.plan(streams,[{before:track,after:{...track,width:track.width+unit/100}}]);
   assert.deepEqual(small.records,[]);assert.equal(small.replacements.size,0);
-  const mixed=AtriumPCBPatch.plan(streams,[{before:via,after:{...via,x:via.x+unit/100}},{before:track,after:afterTrack}]);
+  const mixed=WafflePCBPatch.plan(streams,[{before:via,after:{...via,x:via.x+unit/100}},{before:track,after:afterTrack}]);
   assert.deepEqual(mixed.records,[track.sourceRecord]);assert.deepEqual([...mixed.replacements.keys()],['tracks6/data']);
   assert.deepEqual([...plan.replacements.keys()],['tracks6/data','vias6/data']);
   assert.deepEqual(Buffer.from(streams.get('tracks6/data')),originalTrack);assert.deepEqual(Buffer.from(streams.get('vias6/data')),originalVia);
@@ -44,24 +44,24 @@ function check(streams,real=false){
     if(item===track)assert.equal(target.readUInt32LE(pos+41),0x0100ffff);
     else for(let i=0;i<32;i++)assert.equal(target.readInt32LE(pos+75+i*4),Math.round(afterVia.diameter/unit));
   }
-  const reject=(before,patch,rx)=>assert.throws(()=>AtriumPCBPatch.plan(streams,[{before,after:{...clone(before),...patch}}]),rx);
+  const reject=(before,patch,rx)=>assert.throws(()=>WafflePCBPatch.plan(streams,[{before,after:{...clone(before),...patch}}]),rx);
   reject(track,{net:'NoSuchNet'},/existing unambiguous/);reject(track,{points:[...track.points,...track.points]},/exactly two/);reject(track,{points:[track.points[0],track.points[0]]},/distinct/);
   reject(track,{width:1e-12},/representable/);reject(track,{width:0},/representable/);reject(track,{width:NaN},/representable/);
   reject(track,{points:[[1e10,0],[0,1]]},/range/);reject(track,{layer:'Inner 7'},/source mapping/);reject(via,{drill:via.diameter+.1},/exceed/);
   reject(via,{fromLayer:'Inner 1'},/Unsupported source edit/);reject(track,{sourceRecord:via.sourceRecord},/source identity/);
   reject(original.items.find(i=>i.kind==='part'),{angle:12},/explicit X and Y in mil/);reject(original.items.find(i=>i.kind==='part'),{ref:'R99'},/Only X\/Y translation, quarter turns and board-side flips/);reject(original.items.find(i=>i.kind==='part'),{layer:'Inner 1'},/Top or Bottom/);
-  assert.throws(()=>AtriumPCBPatch.plan(streams,[{before:{...track,width:track.width*2},after:afterTrack}]),/fields differ/);
-  assert.equal(AtriumPCBPatch.plan(streams,[{before:track,after:clone(track)}]).replacements.size,0);
+  assert.throws(()=>WafflePCBPatch.plan(streams,[{before:{...track,width:track.width*2},after:afterTrack}]),/fields differ/);
+  assert.equal(WafflePCBPatch.plan(streams,[{before:track,after:clone(track)}]).replacements.size,0);
   if(!real){
-    const unsafe=(key,mutate,before,after,rx)=>{const m=new Map(streams),b=Buffer.from(m.get(key));mutate(b);m.set(key,b);assert.throws(()=>AtriumPCBPatch.plan(m,[{before,after}]),rx);};
+    const unsafe=(key,mutate,before,after,rx)=>{const m=new Map(streams),b=Buffer.from(m.get(key));mutate(b);m.set(key,b);assert.throws(()=>WafflePCBPatch.plan(m,[{before,after}]),rx);};
     const tv=5+49+5;
     // A locked source track is edited like any other (the editor asks first) and stays locked.
     {const m=new Map(streams),b=Buffer.from(m.get('tracks6/data'));b[tv+1]=0;m.set('tracks6/data',b);
-      assert.equal(AtriumPCBPatch.plan(m,[{before:track,after:afterTrack}]).replacements.get('tracks6/data')[tv+1],0);}
+      assert.equal(WafflePCBPatch.plan(m,[{before:track,after:afterTrack}]).replacements.get('tracks6/data')[tv+1],0);}
     unsafe('tracks6/data',b=>b.writeUInt16LE(0,tv+7),track,afterTrack,/Owned or polygon-generated/);unsafe('tracks6/data',b=>b[tv+2]=2,track,afterTrack,/keepout/);
     unsafe('vias6/data',b=>b[5+74]=1,via,afterVia,/per-layer/);unsafe('vias6/data',b=>b.writeInt32LE(20000,5+75+5*4),via,afterVia,/different per-layer/);
     const m=new Map(streams);m.set('nets6/data',Buffer.concat([props('NAME=Signal'),props('NAME=GND'),props('NAME=GND')]));
-    assert.throws(()=>AtriumPCBPatch.plan(m,[{before:track,after:afterTrack}]),/existing unambiguous/);
+    assert.throws(()=>WafflePCBPatch.plan(m,[{before:track,after:afterTrack}]),/existing unambiguous/);
     // Renumbering across two streams in one plan keeps ExtendedPrimitiveInformation/Header and PrimitiveGuids/Header accurate.
     {
       const count=n=>{const b=Buffer.alloc(4);b.writeUInt32LE(n,0);return b;};
@@ -84,7 +84,7 @@ function check(streams,real=false){
       const rmDoc=read(rm);
       const t0=rmDoc.items.find(i=>i.sourceRecord==='tracks6/data#0');
       const v0=rmDoc.items.find(i=>i.sourceRecord==='vias6/data#0');
-      const p=AtriumPCBPatch.plan(rm,[],{beforeDoc:rmDoc,afterDoc:rmDoc,removals:[t0,v0]});
+      const p=WafflePCBPatch.plan(rm,[],{beforeDoc:rmDoc,afterDoc:rmDoc,removals:[t0,v0]});
       assert.equal(Buffer.from(p.replacements.get('extendedprimitiveinformation/header')).readUInt32LE(0),2);
       assert.equal(Buffer.from(p.replacements.get('primitiveguids/header')).readUInt32LE(0),2);
       const outGuids=Buffer.from(p.replacements.get('primitiveguids/data'));
@@ -114,7 +114,7 @@ function check(streams,real=false){
       pm.set('shapebasedregions6/header',count(2));
       pm.set('primitiveguids/data',Buffer.concat([guidRow(0x1359,0,1),guidRow(0x1459,0,2),guidRow(0x1359,1,3),guidRow(0x1459,1,4)]));
       pm.set('primitiveguids/header',count(4));
-      const p=AtriumPCBPatch.plan(pm,[],{fill:[{index:0,regions:[[[[0,0],[200000,0],[200000,200000],[0,200000]]]]}]});
+      const p=WafflePCBPatch.plan(pm,[],{fill:[{index:0,regions:[[[[0,0],[200000,0],[200000,200000],[0,200000]]]]}]});
       assert.equal(Buffer.from(p.replacements.get('primitiveguids/header')).readUInt32LE(0),2);
       const outGuids=Buffer.from(p.replacements.get('primitiveguids/data'));
       assert.equal(outGuids.length,48);
@@ -128,12 +128,12 @@ function check(streams,real=false){
       const gDoc=read(gm),line=gDoc.items.find(i=>i.sourceRecord==='tracks6/data#0');
       assert.equal(line.kind,'graphic');
       const editedLine={...clone(line),width:line.width+.05,points:[[0,0],[5,0]]};
-      const ep=AtriumPCBPatch.plan(gm,[{before:line,after:editedLine}],{beforeDoc:gDoc,afterDoc:gDoc});
+      const ep=WafflePCBPatch.plan(gm,[{before:line,after:editedLine}],{beforeDoc:gDoc,afterDoc:gDoc});
       const eRead=read(new Map([...gm,...ep.replacements])).items.find(i=>i.sourceRecord==='tracks6/data#0');
       assert.ok(Math.abs(eRead.width-editedLine.width)<=unit*.51);
-      assert.throws(()=>AtriumPCBPatch.plan(gm,[{before:line,after:{...clone(line),layer:'Bottom'}}],{beforeDoc:gDoc,afterDoc:gDoc}),/Unsupported source edit/);
+      assert.throws(()=>WafflePCBPatch.plan(gm,[{before:line,after:{...clone(line),layer:'Bottom'}}],{beforeDoc:gDoc,afterDoc:gDoc}),/Unsupported source edit/);
       const newLine={...clone(line),id:'new-line',points:[[1,1],[4,1]]};delete newLine.sourceRecord;
-      const ap=AtriumPCBPatch.plan(gm,[],{beforeDoc:gDoc,afterDoc:{...gDoc,items:[...gDoc.items,newLine]},additions:[newLine]});
+      const ap=WafflePCBPatch.plan(gm,[],{beforeDoc:gDoc,afterDoc:{...gDoc,items:[...gDoc.items,newLine]},additions:[newLine]});
       const aRead=read(new Map([...gm,...ap.replacements])).items.filter(i=>i.kind==='graphic');
       assert.equal(aRead.length,2);
     }
@@ -146,14 +146,14 @@ function check(streams,real=false){
       fm.set('fills6/data',frame(6,fill));
       const fDoc=read(fm),part=fDoc.items.find(i=>i.kind==='part');
       for(const turn of [90,270]){
-        const p=AtriumPCBPatch.plan(fm,[{before:part,after:{...part,angle:turn}}],{beforeDoc:fDoc,afterDoc:fDoc});
-        const turnedMap=new Map([...fm,...p.replacements]),tRead=AtriumPCB.read('test.PcbDoc',turnedMap,null),tDoc=tRead.documents[0],tPart=tDoc.items.find(i=>i.kind==='part');
+        const p=WafflePCBPatch.plan(fm,[{before:part,after:{...part,angle:turn}}],{beforeDoc:fDoc,afterDoc:fDoc});
+        const turnedMap=new Map([...fm,...p.replacements]),tRead=WafflePCB.read('test.PcbDoc',turnedMap,null),tDoc=tRead.documents[0],tPart=tDoc.items.find(i=>i.kind==='part');
         assert.equal(((tPart.angle-turn)%360+360)%360,0);
         const shape=tRead.library.find(d=>d.id===tPart.def).footprint.shapes.find(s=>s.fill);
         const xs=shape.points.slice(0,4).map(q=>q[0]),ys=shape.points.slice(0,4).map(q=>q[1]);
         const spanX=Math.max(...xs)-Math.min(...xs),spanY=Math.max(...ys)-Math.min(...ys);
         assert.ok(Math.abs(spanX-100001*unit)<1e-6&&Math.abs(spanY-200000*unit)<1e-6,String(turn));
-        const back=AtriumPCBPatch.plan(turnedMap,[{before:tPart,after:{...tPart,angle:0}}],{beforeDoc:tDoc,afterDoc:tDoc});
+        const back=WafflePCBPatch.plan(turnedMap,[{before:tPart,after:{...tPart,angle:0}}],{beforeDoc:tDoc,afterDoc:tDoc});
         assert.deepEqual(Buffer.from(back.replacements.get('fills6/data')),frame(6,fill));
       }
     }
@@ -201,9 +201,9 @@ function check(streams,real=false){
       flipStreams.set('regions6/data',mkReg(flatC));flipStreams.set('regions6/header',count(1));
       flipStreams.set('shapebasedregions6/data',mkReg(shapeC));flipStreams.set('shapebasedregions6/header',count(1));
       flipStreams.set('componentbodies6/data',bodyRec);flipStreams.set('componentbodies6/header',count(1));
-      const f0=AtriumPCB.read('flip.PcbDoc',flipStreams,null),p0=f0.documents[0].items.find(i=>i.kind==='part');
-      const flip1=AtriumPCBPatch.plan(flipStreams,[{before:p0,after:{...clone(p0),layer:'Bottom',angle:-(p0.angle||0)}}],{beforeDoc:f0.documents[0],afterDoc:f0.documents[0]});
-      const flippedMap=new Map([...flipStreams,...flip1.replacements]),f1=AtriumPCB.read('flip.PcbDoc',flippedMap,null),p1=f1.documents[0].items.find(i=>i.kind==='part');
+      const f0=WafflePCB.read('flip.PcbDoc',flipStreams,null),p0=f0.documents[0].items.find(i=>i.kind==='part');
+      const flip1=WafflePCBPatch.plan(flipStreams,[{before:p0,after:{...clone(p0),layer:'Bottom',angle:-(p0.angle||0)}}],{beforeDoc:f0.documents[0],afterDoc:f0.documents[0]});
+      const flippedMap=new Map([...flipStreams,...flip1.replacements]),f1=WafflePCB.read('flip.PcbDoc',flippedMap,null),p1=f1.documents[0].items.find(i=>i.kind==='part');
       assert.equal(p1.layer,'Bottom');assert.equal(((p1.angle%360)+360)%360,90);
       assert.ok(Buffer.from(flippedMap.get('regions6/data')).toString('latin1').includes('BOTTOMSOLDER'));
       assert.ok(Buffer.from(flippedMap.get('componentbodies6/data')).toString('latin1').includes('BODYPROJECTION=1'));
@@ -211,7 +211,7 @@ function check(streams,real=false){
       const padOut=Buffer.from(flippedMap.get('pads6/data')),padGeom=26;
       assert.equal(padOut.readInt32LE(padGeom+21),80000);assert.equal(padOut.readInt32LE(padGeom+37),60000);
       assert.equal(padOut[padGeom+49],2);assert.equal(padOut[padGeom+51],1);
-      const flip2=AtriumPCBPatch.plan(flippedMap,[{before:p1,after:{...clone(p1),layer:'Top',angle:-(p1.angle||0)}}],{beforeDoc:f1.documents[0],afterDoc:f1.documents[0]});
+      const flip2=WafflePCBPatch.plan(flippedMap,[{before:p1,after:{...clone(p1),layer:'Top',angle:-(p1.angle||0)}}],{beforeDoc:f1.documents[0],afterDoc:f1.documents[0]});
       const backMap=new Map([...flippedMap,...flip2.replacements]);
       for(const k of ['components6/data','pads6/data','texts6/data','fills6/data','regions6/data','shapebasedregions6/data','componentbodies6/data']){
         assert.deepEqual(Buffer.from(backMap.get(k)),Buffer.from(flipStreams.get(k)),'roundtrip '+k);
@@ -220,7 +220,7 @@ function check(streams,real=false){
       const jg=Buffer.alloc(252,0);jg[0]=57;jg[1]=12;jg.writeUInt16LE(0xffff,3);jg.writeUInt16LE(0xffff,5);jg.writeUInt16LE(0,7);
       jg.writeInt32LE(40000,13);jg.writeInt32LE(20000,17);jg.writeInt32LE(50000,21);jg.writeUInt32LE(0,115);jg.writeUInt32LE(0x01030010,226);jg[240]=1;
       const jm=new Map(flipStreams);jm.set('texts6/data',Buffer.concat([Buffer.from([5]),mkSub(jg),mkSub(Buffer.from('\x02U1','latin1'))]));
-      assert.throws(()=>AtriumPCBPatch.plan(jm,[{before:p0,after:{...clone(p0),layer:'Bottom',angle:-(p0.angle||0)}}],{beforeDoc:f0.documents[0],afterDoc:f0.documents[0]}),/justified text on a non-paired layer/);
+      assert.throws(()=>WafflePCBPatch.plan(jm,[{before:p0,after:{...clone(p0),layer:'Bottom',angle:-(p0.angle||0)}}],{beforeDoc:f0.documents[0],afterDoc:f0.documents[0]}),/justified text on a non-paired layer/);
     }
     // Union member edits cover tracks, arcs, regions, components and polygons while refusing vias and SmartUnions.
     {
@@ -245,7 +245,7 @@ function check(streams,real=false){
       const uTrack=uDoc.items.find(i=>i.sourceRecord==='tracks6/data#0'),uArc=uDoc.items.find(i=>i.sourceRecord==='arcs6/data#0');
       const uPart=uDoc.items.find(i=>i.sourceRecord==='components6/data#0'),uPoly=uDoc.items.find(i=>i.sourceRecord==='polygons6/data#0');
       const uReg=uDoc.items.find(i=>i.sourceRecord==='regions6/data#0'||i.sourceRecord==='shapebasedregions6/data#0'),uVia=uDoc.items.find(i=>i.sourceRecord==='vias6/data#0');
-      const up=AtriumPCBPatch.plan(um,[
+      const up=WafflePCBPatch.plan(um,[
         {before:uTrack,after:{...clone(uTrack),unionId:'union-new'}},
         {before:uArc,after:{...clone(uArc),unionId:'union-new'}},
         {before:uPart,after:{...clone(uPart),unionId:undefined}},
@@ -257,13 +257,13 @@ function check(streams,real=false){
       assert.equal(uAfter.items.find(i=>i.sourceRecord==='components6/data#0').unionId,undefined);
       assert.equal(uAfter.items.find(i=>i.sourceRecord==='regions6/data#0'||i.sourceRecord==='shapebasedregions6/data#0').unionId,undefined);
       assert.equal(Buffer.from(uOut.get('unionnames/data')).readUInt32LE(0),1);
-      assert.throws(()=>AtriumPCBPatch.plan(um,[{before:uVia,after:{...clone(uVia),unionId:'union-new'}}],{beforeDoc:uDoc,afterDoc:uDoc}),/Adding a source object to a union/);
+      assert.throws(()=>WafflePCBPatch.plan(um,[{before:uVia,after:{...clone(uVia),unionId:'union-new'}}],{beforeDoc:uDoc,afterDoc:uDoc}),/Adding a source object to a union/);
       const sm=new Map(um);sm.set('tracks6/data',Buffer.from(freeTrack));sm.get('tracks6/data').writeUInt32LE(9,5+36);
-      assert.throws(()=>AtriumPCBPatch.plan(sm,[{before:{...uTrack,unionId:'u9'},after:{...clone(uTrack),unionId:undefined}}],{beforeDoc:uDoc,afterDoc:uDoc}),/SmartUnion/);
+      assert.throws(()=>WafflePCBPatch.plan(sm,[{before:{...uTrack,unionId:'u9'},after:{...clone(uTrack),unionId:undefined}}],{beforeDoc:uDoc,afterDoc:uDoc}),/SmartUnion/);
       // SmartUnions/Data records may repeat UNIONINDEX/FUNIONINDEX inside embedded sub-object property blocks.
       const suMulti=new Map(um);
       suMulti.set('smartunions/data',Buffer.concat([props('|UNIONINDEX=7|OBJECTKIND=LengthTuning|UNIONINDEX=42'),props('|FUNIONINDEX=99|UNIONINDEX=15')]));
-      const upMulti=AtriumPCBPatch.plan(suMulti,[{before:clone(uTrack),after:{...clone(uTrack),unionId:'new-u'}},{before:clone(uArc),after:{...clone(uArc),unionId:'new-u'}}],{beforeDoc:uDoc,afterDoc:uDoc});
+      const upMulti=WafflePCBPatch.plan(suMulti,[{before:clone(uTrack),after:{...clone(uTrack),unionId:'new-u'}},{before:clone(uArc),after:{...clone(uArc),unionId:'new-u'}}],{beforeDoc:uDoc,afterDoc:uDoc});
       const unMulti=Buffer.from(upMulti.replacements.get('unionnames/data'));
       assert.equal(unMulti.readUInt32LE(4),100);
     }
@@ -305,7 +305,7 @@ function check(streams,real=false){
       dm.set('waivedviolations/data',Buffer.concat([props('PRIM1KIND=Text|PRIM1INDEX=1|PRIM2KIND=Pad|PRIM2INDEX=0'),props('PRIM1KIND=Component|PRIM1INDEX=1|PRIM2KIND=Pad|PRIM2INDEX=1')]));
       dm.set('waivedviolations/header',count(2));
       const dDoc=read(dm),u1=dDoc.items.find(i=>i.kind==='part'&&i.ref==='U1');
-      const dp=AtriumPCBPatch.plan(dm,[],{beforeDoc:dDoc,afterDoc:{...dDoc,items:dDoc.items.filter(i=>i!==u1)},removals:[u1]});
+      const dp=WafflePCBPatch.plan(dm,[],{beforeDoc:dDoc,afterDoc:{...dDoc,items:dDoc.items.filter(i=>i!==u1)},removals:[u1]});
       const dOut=new Map([...dm,...dp.replacements]),dAfter=read(dOut);
       assert.equal(dAfter.items.filter(i=>i.kind==='part').length,1);
       assert.equal(dAfter.items.find(i=>i.kind==='part').ref,'U2');
@@ -330,26 +330,26 @@ function check(streams,real=false){
       assert.equal(Buffer.from(dOut.get('primitiveguids/header')).readUInt32LE(0),3);
       assert.equal(dp.renamed.get('components6/data#1'),'components6/data#0');
       const dmDim=new Map(dm);dmDim.set('widestrings6/data',Buffer.concat([ws(0,'U1'),ws(1,'U2'),ws(2,'DIM')]));dmDim.set('widestrings6/header',count(3));
-      assert.throws(()=>AtriumPCBPatch.plan(dmDim,[],{beforeDoc:dDoc,afterDoc:dDoc,removals:[u1]}),/WideStrings6 contains entries referenced outside Texts6/);
+      assert.throws(()=>WafflePCBPatch.plan(dmDim,[],{beforeDoc:dDoc,afterDoc:dDoc,removals:[u1]}),/WideStrings6 contains entries referenced outside Texts6/);
       const dmLinks=new Map(dm);dmLinks.set('padviacachelibrarylinkssection/data',Buffer.alloc(10,0));dmLinks.set('padviacachelibrarylinkssection/header',count(1));
-      assert.throws(()=>AtriumPCBPatch.plan(dmLinks,[],{beforeDoc:dDoc,afterDoc:{...dDoc,items:dDoc.items.filter(i=>i!==u1)},removals:[u1]}),/padviacachelibrarylinkssection/);
+      assert.throws(()=>WafflePCBPatch.plan(dmLinks,[],{beforeDoc:dDoc,afterDoc:{...dDoc,items:dDoc.items.filter(i=>i!==u1)},removals:[u1]}),/padviacachelibrarylinkssection/);
       const pvLinks=new Map(streams);pvLinks.set('padviacachelibrarylinkssection/data',Buffer.alloc(10,0));pvLinks.set('padviacachelibrarylinkssection/header',count(1));
-      assert.throws(()=>AtriumPCBPatch.plan(pvLinks,[],{beforeDoc:original,afterDoc:original,removals:[via]}),/padviacachelibrarylinkssection/);
+      assert.throws(()=>WafflePCBPatch.plan(pvLinks,[],{beforeDoc:original,afterDoc:original,removals:[via]}),/padviacachelibrarylinkssection/);
       const ufData=Buffer.concat([count(4),props('|DEADCOPPER=TRUE')]);
       const dpData=props('|SELECTION=FALSE|LAYER=TOP|LOCKED=FALSE|POLYGONOUTLINE=FALSE|USERROUTED=TRUE|KEEPOUT=FALSE|UNIONINDEX=0|POSITIVENETNAME=USB_P|NEGATIVENETNAME=USB_N|NAME=USB|GATHERCONTROL=FALSE|UNIQUEID=DP1');
       const dmMeta=new Map(dm);
       dmMeta.set('unionfeatures/data',ufData);dmMeta.set('unionfeatures/header',count(1));
       dmMeta.set('differentialpairs6/data',dpData);dmMeta.set('differentialpairs6/header',count(1));
-      const dmMove=AtriumPCBPatch.plan(dmMeta,[{before:u1,after:{...u1,x:u1.x+1}}],{beforeDoc:dDoc,afterDoc:dDoc});
+      const dmMove=WafflePCBPatch.plan(dmMeta,[{before:u1,after:{...u1,x:u1.x+1}}],{beforeDoc:dDoc,afterDoc:dDoc});
       assert.ok(dmMove.records.includes('components6/data#0'));
-      const dmDel=AtriumPCBPatch.plan(dmMeta,[],{beforeDoc:dDoc,afterDoc:{...dDoc,items:dDoc.items.filter(i=>i!==u1)},removals:[u1]});
+      const dmDel=WafflePCBPatch.plan(dmMeta,[],{beforeDoc:dDoc,afterDoc:{...dDoc,items:dDoc.items.filter(i=>i!==u1)},removals:[u1]});
       assert.equal(dmDel.replacements.has('unionfeatures/data'),false);
       assert.equal(dmDel.replacements.has('differentialpairs6/data'),false);
       assert.equal(dmDel.renamed.get('components6/data#1'),'components6/data#0');
       const pvMeta=new Map(streams);
       pvMeta.set('unionfeatures/data',ufData);pvMeta.set('unionfeatures/header',count(1));
       pvMeta.set('differentialpairs6/data',dpData);pvMeta.set('differentialpairs6/header',count(1));
-      const pvDel=AtriumPCBPatch.plan(pvMeta,[],{beforeDoc:original,afterDoc:original,removals:[via],additions:[{...tracks[0],id:'meta-t',sourceRecord:undefined,points:[[1,1],[2,1]]}]});
+      const pvDel=WafflePCBPatch.plan(pvMeta,[],{beforeDoc:original,afterDoc:original,removals:[via],additions:[{...tracks[0],id:'meta-t',sourceRecord:undefined,points:[[1,1],[2,1]]}]});
       assert.ok(pvDel.records.some(r=>r.startsWith('vias6/data#')));
       assert.ok(pvDel.records.some(r=>r.startsWith('tracks6/data#')));
       // 186-byte Pads6 geometry records (185-byte layout + trailing byte) support move, quarter turn, and board-side flip.
@@ -369,7 +369,7 @@ function check(streams,real=false){
       dm186.set('pads6/data',Buffer.concat([mkPad186(0),mkPad186(1)]));
       dm186.set('texts6/data',Buffer.concat([mkText186(0,0,'U1'),mkText186(1,1,'U2')]));
       const d186=read(dm186),p186=d186.items.find(i=>i.kind==='part'&&i.ref==='U1');
-      const moved186=AtriumPCBPatch.plan(dm186,[{before:p186,after:{...clone(p186),x:p186.x+.254,y:p186.y-.508,angle:((p186.angle||0)+90)%360,layer:'Bottom'}}],{beforeDoc:d186,afterDoc:d186});
+      const moved186=WafflePCBPatch.plan(dm186,[{before:p186,after:{...clone(p186),x:p186.x+.254,y:p186.y-.508,angle:((p186.angle||0)+90)%360,layer:'Bottom'}}],{beforeDoc:d186,afterDoc:d186});
       const out186=new Map([...dm186,...moved186.replacements]),r186=read(out186).items.find(i=>i.sourceRecord===p186.sourceRecord);
       assert.ok(Math.abs(r186.x-(p186.x+.254))<1e-6 && Math.abs(r186.y-(p186.y-.508))<1e-6);
       assert.equal(((r186.angle%360)+360)%360,90);
@@ -379,5 +379,5 @@ function check(streams,real=false){
   return {tracks:tracks.length,vias:original.items.filter(i=>i.kind==='via').length,changed:plan.changes.length};
 }
 check(sample());
-const idx=process.argv.indexOf('--fixtures');if(idx>=0){const bytes=fs.readFileSync(path.join(process.argv[idx+1],'qfsae-0.PcbDoc'));const out=check(AtriumIO.streams(bytes),true);assert.equal(out.tracks,501);assert.equal(out.vias,53);console.log('PDP V3:',out.tracks,'tracks,',out.vias,'vias;',out.changed,'fields verified.');}
+const idx=process.argv.indexOf('--fixtures');if(idx>=0){const bytes=fs.readFileSync(path.join(process.argv[idx+1],'qfsae-0.PcbDoc'));const out=check(WaffleIO.streams(bytes),true);assert.equal(out.tracks,501);assert.equal(out.vias,53);console.log('PDP V3:',out.tracks,'tracks,',out.vias,'vias;',out.changed,'fields verified.');}
 console.log('PASS native copper edits, existing nets, fixed-point precision, both layer IDs, simple via pad stacks, source boundaries and rejection cases.');

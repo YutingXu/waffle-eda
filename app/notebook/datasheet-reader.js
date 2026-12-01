@@ -2,9 +2,9 @@
 // Datasheet reader: a dock panel with the documents family's page
 // strip, outline tree, editable pager, true-scale zoom/pan, multi-match find, and snip card.
 // Lazy, behind butter.datasheets.
-globalThis.AtriumDatasheetReader = (() => {
-  const G = globalThis, D = () => G.AtriumDatasheets, F = () => G.AtriumDocsFamily;
-  const enabled = () => G.AtriumButter?.state("datasheets")?.enabled === true;
+globalThis.WaffleDatasheetReader = (() => {
+  const G = globalThis, D = () => G.WaffleDatasheets, F = () => G.WaffleDocsFamily;
+  const enabled = () => G.WaffleButter?.state("datasheets")?.enabled === true;
   const FULL = [0, 0, 1000000, 1000000];
   const ZOOMS = [["fit", "Fit width"], ["fit-page", "Fit page"], ["0.5", "50 %"], ["0.75", "75 %"], ["1", "100 %"], ["1.25", "125 %"], ["1.5", "150 %"], ["2", "200 %"]];
   const ZOOM_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2];
@@ -20,10 +20,10 @@ globalThis.AtriumDatasheetReader = (() => {
 
   async function ensure() {
     if (!enabled()) return false;
-    K = await G.AtriumLazy.need("AtriumUIKit");
-    host = G.AtriumNavHost;
+    K = await G.WaffleLazy.need("WaffleUIKit");
+    host = G.WaffleNavHost;
     if (!panel) build();
-    if (panel.hidden) panel.hidden = false; else G.AtriumDock?.reveal?.("datasheet");
+    if (panel.hidden) panel.hidden = false; else G.WaffleDock?.reveal?.("datasheet");
     return true;
   }
   async function toggle() { if (panel && !panel.hidden) close(); else { await ensure(); paint(); } }
@@ -60,7 +60,7 @@ globalThis.AtriumDatasheetReader = (() => {
     snip.dataset.tooltip = "Drag over a page to copy or place a region";
     const more = K.button("More…", {variant: "quiet", size: "sm"});
     more.setAttribute("aria-haspopup", "menu");
-    more.onclick = () => void G.AtriumLazy.need("AtriumContextMenu").then(M => M.dropdown(more, menuEntries().map(e => e === "-" ? e : {...e, enabled: e.enabled ?? true})));
+    more.onclick = () => void G.WaffleLazy.need("WaffleContextMenu").then(M => M.dropdown(more, menuEntries().map(e => e === "-" ? e : {...e, enabled: e.enabled ?? true})));
     const bar = K.toolbar([railBtn, zoomGroup, "->", find, snip, more], {label: "Datasheet"});
 
     const findRow = K.el("div", "docs-find");
@@ -110,7 +110,7 @@ globalThis.AtriumDatasheetReader = (() => {
     panel.append(head, pane);
     (document.getElementById("properties") || document.body).append(panel);
     const spec = {id: "datasheet", title: "Datasheet", element: panel, area: "right", action: "butter.datasheets.reader"};
-    if (G.AtriumDock?.register) G.AtriumDock.register(spec); else (G.AtriumDockPending ||= []).push(spec);
+    if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
 
     ui = {pane, bar, railBtn, zoomOut, zoom, zoomIn, zoomGroup, find, snip, more, findRow, search, matches, findListBtn, findList,
       notice, reader, rail, railTabs, strip, outlinePane, splitter, viewport, pages, library, pager, status};
@@ -405,7 +405,7 @@ globalThis.AtriumDatasheetReader = (() => {
         } else {
           const ref = await D().referenceBytes({bytes, name: file.name});
           await show(ref.id, 1);
-          G.AtriumToast?.show("Added “" + (ref.title || file.name) + "” to the project.");
+          G.WaffleToast?.show("Added “" + (ref.title || file.name) + "” to the project.");
         }
       } catch (error) { status(""); if (open_) failOpen(error); else setNotice({tone: "danger", title: "Not added.", text: error.message}); }
     };
@@ -425,7 +425,7 @@ globalThis.AtriumDatasheetReader = (() => {
   function confirmDownload(url) {
     return new Promise(resolve => {
       const host_ = new URL(url).host;
-      G.AtriumShell.dialog({title: "Download datasheet", body: [K.el("p", null, "Download the PDF from " + host_ + "? Waffle sends no cookies or referrer, and checks the file against this datasheet's recorded copy.")],
+      G.WaffleShell.dialog({title: "Download datasheet", body: [K.el("p", null, "Download the PDF from " + host_ + "? Waffle sends no cookies or referrer, and checks the file against this datasheet's recorded copy.")],
         actions: [{label: "Cancel", run: () => resolve(false)}, {label: "Download", primary: true, run: () => resolve(true)}], onClose: () => resolve(false)});
     });
   }
@@ -480,7 +480,7 @@ globalThis.AtriumDatasheetReader = (() => {
       suppressScroll = false;
       o.scrollTop = ui.pages.scrollTop;
     }
-    G.AtriumOverlayScroll?.show?.(ui.pages);
+    G.WaffleOverlayScroll?.show?.(ui.pages);
     return true;
   }
   function pageNodeAt(clientY) {
@@ -586,7 +586,7 @@ globalThis.AtriumDatasheetReader = (() => {
     selectPage(o, n);
     o.pending = sized() ? 0 : n;
     if (o.pending) return;
-    const behavior = manual && G.AtriumMotionUI?.moves() ? "smooth" : "instant";
+    const behavior = manual && G.WaffleMotionUI?.moves() ? "smooth" : "instant";
     pageNode(n)?.scrollIntoView({block: "start", behavior});
     o.scrollTop = ui.pages.scrollTop;
     schedule();
@@ -612,7 +612,7 @@ globalThis.AtriumDatasheetReader = (() => {
     if (v === "fit-page" && !anchor) goTo(o.page);
     else if (changed) {
       if (renderNow) schedule();
-      G.AtriumOverlayScroll?.show?.(ui.pages);
+      G.WaffleOverlayScroll?.show?.(ui.pages);
     }
   }
   function stepZoom(d) {
@@ -642,9 +642,9 @@ globalThis.AtriumDatasheetReader = (() => {
     e.preventDefault();
     el.focus({preventScroll: true});
     const sx = e.clientX, sy = e.clientY, sl = el.scrollLeft, st = el.scrollTop;
-    G.AtriumPointerDrag.follow(el, e, {
+    G.WafflePointerDrag.follow(el, e, {
       move: ev => { el.scrollLeft = sl - (ev.clientX - sx); el.scrollTop = st - (ev.clientY - sy); },
-      end: () => { G.AtriumOverlayScroll?.show?.(el); }
+      end: () => { G.WaffleOverlayScroll?.show?.(el); }
     });
   }
   function pageKeys(e) {
@@ -842,7 +842,7 @@ globalThis.AtriumDatasheetReader = (() => {
     const mark = K.el("div", "docs-snip-mark"); page.append(mark);
     const at = ev => [Math.max(0, Math.min(box.width, ev.clientX - box.left)), Math.max(0, Math.min(box.height, ev.clientY - box.top))];
     let last = [x0, y0], aborted = false;
-    const stopDrag = G.AtriumPointerDrag.follow(page, e, {
+    const stopDrag = G.WafflePointerDrag.follow(page, e, {
       move: ev => {
         const [x, y] = last = at(ev);
         Object.assign(mark.style, {left: Math.min(x, x0) + "px", top: Math.min(y, y0) + "px", width: Math.abs(x - x0) + "px", height: Math.abs(y - y0) + "px"});
@@ -954,17 +954,17 @@ globalThis.AtriumDatasheetReader = (() => {
       position();
 
       copy.onclick = async () => {
-        try { await navigator.clipboard.write([new ClipboardItem({"image/png": blob})]); G.AtriumToast?.show("Copied the snip. Paste it on a sheet to place it."); done({disarm: true}); }
-        catch { G.AtriumToast?.show("Couldn't copy the image.", {kind: "warn"}); }
+        try { await navigator.clipboard.write([new ClipboardItem({"image/png": blob})]); G.WaffleToast?.show("Copied the snip. Paste it on a sheet to place it."); done({disarm: true}); }
+        catch { G.WaffleToast?.show("Couldn't copy the image.", {kind: "warn"}); }
       };
       save.onclick = async () => {
-        try { await G.AtriumButterEditor.apply("butter.datasheets.snip", {id: o.ref.id, page, region}); done({disarm: true}); }
-        catch (error) { G.AtriumToast?.show(error.message, {kind: "error"}); }
+        try { await G.WaffleButterEditor.apply("butter.datasheets.snip", {id: o.ref.id, page, region}); done({disarm: true}); }
+        catch (error) { G.WaffleToast?.show(error.message, {kind: "error"}); }
       };
       place.onclick = async () => {
         try {
           const [imageUI, bytes] = await Promise.all([
-            G.AtriumLazy.need("AtriumNotebookImageUI"),
+            G.WaffleLazy.need("WaffleNotebookImageUI"),
             D().readBytes(o.ref, {load: D().loadFor(o.project.id)})
           ]);
           if (closed || open_ !== o || !enabled()) return;
@@ -972,18 +972,18 @@ globalThis.AtriumDatasheetReader = (() => {
           done({disarm: true});
           await imageUI.insert({host, file, clipSelection: {page, region}});
         } catch (error) {
-          if (error?.name !== "AbortError") G.AtriumToast?.show(error.message, {kind: "error"});
+          if (error?.name !== "AbortError") G.WaffleToast?.show(error.message, {kind: "error"});
         }
       };
       copyText.onclick = async () => {
         try {
           const res = await o.pagesReader.text({page, region});
           const text = joinFields(res?.fields || []);
-          if (!text) { G.AtriumToast?.show("No text in this snip.", {kind: "info"}); done({disarm: true}); return; }
+          if (!text) { G.WaffleToast?.show("No text in this snip.", {kind: "info"}); done({disarm: true}); return; }
           await navigator.clipboard.writeText(text);
-          G.AtriumToast?.show("Copied text from the snip.");
+          G.WaffleToast?.show("Copied text from the snip.");
           done({disarm: true});
-        } catch (error) { G.AtriumToast?.show(error.message, {kind: "warn"}); }
+        } catch (error) { G.WaffleToast?.show(error.message, {kind: "warn"}); }
       };
       extractPins.onclick = () => { done({disarm: true}); void pinTable(region, page); };
       (canPlace ? place : copy).focus();
@@ -1027,25 +1027,25 @@ globalThis.AtriumDatasheetReader = (() => {
   async function copyPageLink() {
     const o = open_; if (!o) return;
     try {
-      const r = (await G.AtriumButter.run("butter.datasheets.page-link", {id: o.ref.id, page: o.page}, {mode: "read"})).result;
-      await navigator.clipboard.writeText(r.url); G.AtriumToast?.show("Copied the link to page " + o.page + ".");
-    } catch (error) { G.AtriumToast?.show(error.message, {kind: "warn"}); }
+      const r = (await G.WaffleButter.run("butter.datasheets.page-link", {id: o.ref.id, page: o.page}, {mode: "read"})).result;
+      await navigator.clipboard.writeText(r.url); G.WaffleToast?.show("Copied the link to page " + o.page + ".");
+    } catch (error) { G.WaffleToast?.show(error.message, {kind: "warn"}); }
   }
   async function copyPageText() {
     const o = open_; if (!o) return;
     try {
       const res = await o.pagesReader.text({page: o.page, region: FULL});
       const text = joinFields(res?.fields || []);
-      if (!text) { G.AtriumToast?.show("No text on page " + o.page + ".", {kind: "info"}); return; }
+      if (!text) { G.WaffleToast?.show("No text on page " + o.page + ".", {kind: "info"}); return; }
       await navigator.clipboard.writeText(text);
-      G.AtriumToast?.show("Copied text from page " + o.page + ".");
-    } catch (error) { G.AtriumToast?.show(error.message, {kind: "warn"}); }
+      G.WaffleToast?.show("Copied text from page " + o.page + ".");
+    } catch (error) { G.WaffleToast?.show(error.message, {kind: "warn"}); }
   }
   async function pinTable(region = FULL, page = open_?.page) {
     const o = open_; if (!o || !page) return;
     status("Reading the pin table on page " + page + "…", true);
     try {
-      const r = (await G.AtriumButter.run("butter.datasheets.pin-table", {id: o.ref.id, page, region}, {mode: "read"})).result;
+      const r = (await G.WaffleButter.run("butter.datasheets.pin-table", {id: o.ref.id, page, region}, {mode: "read"})).result;
       if (open_ !== o || !enabled()) return;
       status(statusText());
       if (!r.rows?.length) { setNotice({tone: "info", title: "No table found.", text: "Page " + page + " has no table Waffle can read. Try the page with the pin list, or copy the rows by hand."}); return; }
@@ -1063,9 +1063,9 @@ globalThis.AtriumDatasheetReader = (() => {
     const o = open_, part = selectedPart();
     if (!o || !part?.def) return;
     try {
-      await G.AtriumButterEditor.apply("butter.datasheets.assign-part", {id: o.ref.id, definitionId: part.def});
-      G.AtriumToast?.show("Assigned “" + (o.ref.title || "datasheet") + "” to " + (part.ref || "part") + ".", {kind: "ok"});
-    } catch (error) { G.AtriumToast?.show(error.message, {kind: "error"}); }
+      await G.WaffleButterEditor.apply("butter.datasheets.assign-part", {id: o.ref.id, definitionId: part.def});
+      G.WaffleToast?.show("Assigned “" + (o.ref.title || "datasheet") + "” to " + (part.ref || "part") + ".", {kind: "ok"});
+    } catch (error) { G.WaffleToast?.show(error.message, {kind: "error"}); }
   }
   function waitFor(fn, ms = 3000) {
     return new Promise(resolve => { const t0 = performance.now(); const tick = () => { const v = fn(); if (v || performance.now() - t0 > ms) resolve(v); else requestAnimationFrame(tick); }; tick(); });
@@ -1073,10 +1073,10 @@ globalThis.AtriumDatasheetReader = (() => {
   async function embed() {
     const o = open_; if (!o) return;
     try {
-      const ref = await D().chooseEmbedded({expected: o.ref, confirm: () => new Promise(resolve => G.AtriumShell.dialog({title: "Embed datasheet",
+      const ref = await D().chooseEmbedded({expected: o.ref, confirm: () => new Promise(resolve => G.WaffleShell.dialog({title: "Embed datasheet",
         body: [K.el("p", null, "Copy this PDF into the project so everyone who opens it can read it offline. Embed only datasheets whose licence allows redistribution.")],
         actions: [{label: "Cancel", run: () => resolve(false)}, {label: "Choose PDF…", primary: true, run: () => resolve(true)}], onClose: () => resolve(false)}))});
-      if (ref) { G.AtriumToast?.show("Embedded “" + (ref.title || "datasheet") + "” in the project.", {kind: "ok"}); o.ref = ref; status(statusText()); }
+      if (ref) { G.WaffleToast?.show("Embedded “" + (ref.title || "datasheet") + "” in the project.", {kind: "ok"}); o.ref = ref; status(statusText()); }
     } catch (error) {
       const text = {source_changed: "The chosen PDF differs from this datasheet. Choose the exact original.", unsupported_surface: "Open the project as an editable folder to embed files."}[error.code] || error.message;
       setNotice({tone: "danger", title: "Not embedded.", text});
@@ -1141,7 +1141,7 @@ globalThis.AtriumDatasheetReader = (() => {
     }
   }
 
-  G.AtriumPrefs?.on?.("butter.datasheets", ({value}) => { if (value !== true) close(); });
+  G.WafflePrefs?.on?.("butter.datasheets", ({value}) => { if (value !== true) close(); });
   if (G.document) G.document.addEventListener("pointerdown", e => { if (panel && ui.pages?.contains(e.target)) snipStart(e); }, true);
   return Object.freeze({toggle, close, show, choose, openLink, openForSelection, openSourceClip, isOpen: () => !!panel && !panel.hidden,
     current: () => open_ && {id: open_.ref.id, page: open_.page, pages: open_.pages}});

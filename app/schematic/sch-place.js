@@ -14,8 +14,8 @@
 //   popover(ctx)                        Tab: the non-modal properties popover
 //   mirrorItems(doc, defs, ids, axis, pivot?)  mirror objects in place; returns the count
 // A part stores mirroring as `mirror: true` (a flip of the symbol's local X before its
-// rotation), which model.js honours in Atrium.world(), so pins, wires and nets follow.
-globalThis.AtriumSchPlace = (() => {
+// rotation), which model.js honours in Waffle.world(), so pins, wires and nets follow.
+globalThis.WaffleSchPlace = (() => {
   const KEY = "atrium-sch-place";
   let memory = {};
   function readPrefs() {
@@ -24,14 +24,14 @@ globalThis.AtriumSchPlace = (() => {
   }
   function prefs() {
     const p = readPrefs();
-    return {autoIncrement:(globalThis.AtriumPref ? AtriumPref.get("general.autoIncrement", p.autoIncrement !== false) : p.autoIncrement) !== false, step:Number.isInteger(p.step) && p.step !== 0 && Math.abs(p.step) < 1000 ? p.step : 1};
+    return {autoIncrement:(globalThis.WafflePref ? WafflePref.get("general.autoIncrement", p.autoIncrement !== false) : p.autoIncrement) !== false, step:Number.isInteger(p.step) && p.step !== 0 && Math.abs(p.step) < 1000 ? p.step : 1};
   }
   function setPrefs(change) {
     const next = {...readPrefs(), ...change}; memory = next;
     try {globalThis.localStorage?.setItem(KEY, JSON.stringify(next));} catch {}
     return prefs();
   }
-  const toggleAutoIncrement = () => { const v = !prefs().autoIncrement; if (!globalThis.AtriumPref) return setPrefs({autoIncrement:v}).autoIncrement; AtriumPref.set("general.autoIncrement", v); return prefs().autoIncrement; };
+  const toggleAutoIncrement = () => { const v = !prefs().autoIncrement; if (!globalThis.WafflePref) return setPrefs({autoIncrement:v}).autoIncrement; WafflePref.set("general.autoIncrement", v); return prefs().autoIncrement; };
 
   // ------------------------------------------------------------------ names
   // The trailing number steps: R1 -> R2, D0 -> D1, NET_A1 -> NET_A2, D09 -> D10. Names
@@ -60,7 +60,7 @@ globalThis.AtriumSchPlace = (() => {
     const used = refsIn(project);
     if (part.ref) return prefs().autoIncrement ? nextFree(part.ref, used, prefs().step) : part.ref;
     const prefix = def?.prefix || "U";
-    return prefs().autoIncrement ? (globalThis.Atrium?.nextRef ? Atrium.nextRef(project, prefix) : nextFree(prefix + "1", used)) : prefix + "?";
+    return prefs().autoIncrement ? (globalThis.Waffle?.nextRef ? Waffle.nextRef(project, prefix) : nextFree(prefix + "1", used)) : prefix + "?";
   }
   function ghostPart(def, project) {
     if (!sameDef(def)) beginPart(def);
@@ -116,7 +116,7 @@ globalThis.AtriumSchPlace = (() => {
   }
   function labelGhost(p) {return {id:"preview", kind:"netlabel", x:p[0], y:p[1], text:label};}
   function placeLabel(p, ctx) {
-    const item = {id:Atrium.id(), kind:"netlabel", x:p[0], y:p[1], text:label};
+    const item = {id:Waffle.id(), kind:"netlabel", x:p[0], y:p[1], text:label};
     ctx.edit(() => ctx.doc().items.push(item));
     const was = label;
     if (prefs().autoIncrement) label = increment(label, prefs().step);
@@ -134,17 +134,17 @@ globalThis.AtriumSchPlace = (() => {
   function pivotOf(doc, defs, items) {
     if (items.length === 1 && !items[0].points) return refPoint(items[0]).slice();
     const pts = [];
-    for (const i of items) {const b = Atrium.bounds(Atrium.itemPoints(i, defs.get?.(i.def), "schematic")); if (b) pts.push([b[0], b[1]], [b[2], b[3]]);}
-    const b = Atrium.bounds(pts) || [0, 0, 0, 0], g = (doc.grid || 1.27) / 2;
-    return [Atrium.snap((b[0] + b[2]) / 2, g), Atrium.snap((b[1] + b[3]) / 2, g)];
+    for (const i of items) {const b = Waffle.bounds(Waffle.itemPoints(i, defs.get?.(i.def), "schematic")); if (b) pts.push([b[0], b[1]], [b[2], b[3]]);}
+    const b = Waffle.bounds(pts) || [0, 0, 0, 0], g = (doc.grid || 1.27) / 2;
+    return [Waffle.snap((b[0] + b[2]) / 2, g), Waffle.snap((b[1] + b[3]) / 2, g)];
   }
   // Mirror the objects among `ids` about a vertical (axis "x") or horizontal ("y") line
   // through `pivot` (default: a single object's origin, or the selection's centre). Wires
   // that are not mirrored themselves keep their ends on the moved pins, and a power port, port
-  // or net label sitting on a pin alone (Atrium.pinTags) goes with it; avoidPinShorts: false
+  // or net label sitting on a pin alone (Waffle.pinTags) goes with it; avoidPinShorts: false
   // leaves both to the plain wire stretch.
   function mirrorItems(doc, defs, ids, axis, pivot, touched, {avoidPinShorts = true} = {}) {
-    const A = Atrium, set = ids instanceof Set ? ids : new Set(ids);
+    const A = Waffle, set = ids instanceof Set ? ids : new Set(ids);
     const items = doc.items.filter(i => set.has(i.id) && mirrorable(i, doc.kind || "schematic"));
     if (!items.length) return 0;
     if (touched) for (const item of items) touched.add(item);
@@ -179,7 +179,7 @@ globalThis.AtriumSchPlace = (() => {
         case "sheetsymbol": {
           // Wires that are not mirrored themselves keep their ends on the moved entries, unless
           // their new routes would join or split nets; then they stay where they were.
-          const follow = globalThis.AtriumSchObjects?.entryWires(doc, defs, i, set);
+          const follow = globalThis.WaffleSchObjects?.entryWires(doc, defs, i, set);
           const held = (follow?.affected || []).map(o => [o, o.points, o.x, o.y]);
           const nets = () => {const c = A.connectivity({kind:"schematic", items:doc.items}, defs); return held.map(([o]) => c.byWire.get(o.id) || "");};
           const before = held.length ? {nets:nets(), pins:A.pinGroups(doc.items, defs)} : null;
@@ -228,7 +228,7 @@ globalThis.AtriumSchPlace = (() => {
   // T-join before that, keeping the T-joins along it, and reconnected with a side step
   // (alternating sides, widening).
   function detour(doc, defs, part, def, old, attached, saved, before) {
-    const A = Atrium, now = A.pins(part, def, "schematic").map(q => q.at), g = Math.max(doc.grid || 1.27, 1.27) * 2;
+    const A = Waffle, now = A.pins(part, def, "schematic").map(q => q.at), g = Math.max(doc.grid || 1.27, 1.27) * 2;
     const moved = new Map(old.map((q, n) => [A.pointKey(q), now[n]]));
     const r6 = q => q.map(c => +c.toFixed(6)), moving = new Set([part.id]);
     const xs = [...now.map(q => q[0]), part.x], ys = [...now.map(q => q[1]), part.y];
@@ -318,7 +318,7 @@ globalThis.AtriumSchPlace = (() => {
   }
   // X / Y on a power port, port, off sheet connector or bus entry on the cursor.
   function mirrorFloating(axis) {
-    const s = globalThis.AtriumSchObjects?.floating?.(), fx = axis === "x";
+    const s = globalThis.WaffleSchObjects?.floating?.(), fx = axis === "x";
     if (!s) return false;
     if (s.mode === "power") {
       const d = s.direction ?? (["gnd", "signal", "earth"].includes(s.opts.style || "gnd") ? 3 : 1);
@@ -335,7 +335,7 @@ globalThis.AtriumSchPlace = (() => {
   // not on a sheet entry) on `doc`, limited to the parts in `ids` when given. Uses ERC's own
   // connectivity graph when erc.js is loaded, so the two always agree.
   function unusedPins(doc, defs, ids) {
-    const E = globalThis.AtriumERC, only = ids ? new Set(ids) : null, out = [];
+    const E = globalThis.WaffleERC, only = ids ? new Set(ids) : null, out = [];
     if (E?.graph) {
       const g = E.graph(doc, defs);
       for (const c of g.contacts) {
@@ -345,11 +345,11 @@ globalThis.AtriumSchPlace = (() => {
       }
       return out;
     }
-    const nets = Atrium.connectivity(doc, defs), marked = new Set(doc.items.filter(i => i.kind === "noerc").map(i => Atrium.pointKey([i.x, i.y])));
+    const nets = Waffle.connectivity(doc, defs), marked = new Set(doc.items.filter(i => i.kind === "noerc").map(i => Waffle.pointKey([i.x, i.y])));
     for (const i of doc.items) {
       if (i.kind !== "part" || (only && !only.has(i.id))) continue;
-      for (const q of Atrium.pins(i, defs.get(i.def), "schematic"))
-        if (!q.hidden && !q.noConnect && !nets.byPin.get(i.id + "/" + q.number) && !marked.has(Atrium.pointKey(q.at))) out.push({part:i, pin:q, at:q.at});
+      for (const q of Waffle.pins(i, defs.get(i.def), "schematic"))
+        if (!q.hidden && !q.noConnect && !nets.byPin.get(i.id + "/" + q.number) && !marked.has(Waffle.pointKey(q.at))) out.push({part:i, pin:q, at:q.at});
     }
     return out;
   }
@@ -357,9 +357,9 @@ globalThis.AtriumSchPlace = (() => {
   function noErcUnused(doc, defs, ids) {
     const seen = new Set(), items = [];
     for (const u of unusedPins(doc, defs, ids)) {
-      const k = Atrium.pointKey(u.at);
+      const k = Waffle.pointKey(u.at);
       if (seen.has(k)) continue;
-      seen.add(k); items.push({id:Atrium.id(), kind:"noerc", x:u.at[0], y:u.at[1]});
+      seen.add(k); items.push({id:Waffle.id(), kind:"noerc", x:u.at[0], y:u.at[1]});
     }
     doc.items.push(...items);
     return items;
@@ -380,10 +380,10 @@ globalThis.AtriumSchPlace = (() => {
 
   // ------------------------------------------------------------------ Tab popover
   let pop = null;
-  function el(tag, text, cls) { return AtriumNavCommon.el(tag, text, cls); }
+  function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
   function closePopover(ctx, focus = true, instant = false) {
     if (!pop) return;
-    const box = pop, surface = globalThis.AtriumSurfaceMotion;
+    const box = pop, surface = globalThis.WaffleSurfaceMotion;
     pop = null;
     if (surface && box.classList.contains("ui-popover")) surface.popover(box, false, {instant, done:() => box.remove()});
     else box.remove();
@@ -393,7 +393,7 @@ globalThis.AtriumSchPlace = (() => {
   function popover(ctx) {
     const switching = !!pop;
     closePopover(ctx, false, true);
-    const tool = ctx.tool(), floating = globalThis.AtriumSchObjects?.floating?.();
+    const tool = ctx.tool(), floating = globalThis.WaffleSchObjects?.floating?.();
     const kind = tool === "place" ? "part" : tool === "label" ? "label" : tool === "sch-place" ? floating?.mode : null;
     if (!kind) return false;
     const box = el("div", null, "sp-pop"); box.setAttribute("role", "dialog"); box.setAttribute("aria-label", "Placement properties");
@@ -408,7 +408,7 @@ globalThis.AtriumSchPlace = (() => {
       const s = el("select", null, "ui-field"); for (const [v, t] of options) s.add(new Option(t, v)); s.value = value; s.onchange = () => {set(s.value); redraw();}; return row(labelText, s);
     };
     const check = (labelText, value, set) => {const i = el("input", null, "ui-checkbox"); i.type = "checkbox"; i.checked = !!value; i.onchange = () => {set(i.checked); redraw();}; return row(labelText, i);};
-    const S = globalThis.AtriumSchObjects;
+    const S = globalThis.WaffleSchObjects;
     let title = "Placement";
     switch (kind) {
       case "part": {
@@ -446,7 +446,7 @@ globalThis.AtriumSchPlace = (() => {
       case "port": case "offsheet": {
         title = kind === "port" ? "Port" : "Off sheet connector";
         text("Name", floating.opts.text, v => {if (v.trim()) {floating.opts.text = v.trim(); names[kind] = v.trim();}});
-        select("I/O type", Atrium.offsheetIO(floating.opts.io), (S?.IO || ["unspecified"]).map(v => [v, v[0].toUpperCase() + v.slice(1)]), v => {floating.opts.io = v;});
+        select("I/O type", Waffle.offsheetIO(floating.opts.io), (S?.IO || ["unspecified"]).map(v => [v, v[0].toUpperCase() + v.slice(1)]), v => {floating.opts.io = v;});
         break;
       }
       case "text": title = "Text string"; text("Text", floating.opts.text, v => {if (v) floating.opts.text = v;}); break;
@@ -454,7 +454,7 @@ globalThis.AtriumSchPlace = (() => {
     }
     // Net names complete as they are typed, in the project's style: Tab takes the faint suggestion (naming.js).
     const named = {label:"netlabel", power:"power", port:"port", offsheet:"offsheet"}[kind], nameField = named && form.querySelector("input[type=text]");
-    if (nameField) globalThis.AtriumLazy?.need?.("AtriumNaming").then(N => N.attach(nameField, {kind:named, project:ctx.project}), () => {});
+    if (nameField) globalThis.WaffleLazy?.need?.("WaffleNaming").then(N => N.attach(nameField, {kind:named, project:ctx.project}), () => {});
     form.prepend(el("h3", title, "ui-dialog-title"));
     check("Auto-increment", prefs().autoIncrement, v => {setPrefs({autoIncrement:v});});
     const go = el("button", "Continue placing", "ui-button"); go.type = "submit"; go.dataset.variant = "primary";
@@ -468,18 +468,18 @@ globalThis.AtriumSchPlace = (() => {
     const pane = document.getElementById("inspector");
     if (pane) {
       box.classList.add("sp-docked", "inspect-section"); box.setAttribute("role", "region");
-      const D = globalThis.AtriumDock, at = D?.locate?.(D.current?.(), "properties");
+      const D = globalThis.WaffleDock, at = D?.locate?.(D.current?.(), "properties");
       if (at && (at.group.active !== "properties" || document.body.classList.contains("hide-" + at.where))) D.toggle?.("properties");
-      else if (!at && document.body.classList.contains("hide-right")) globalThis.AtriumNavHost?.act?.("toggle-right");
+      else if (!at && document.body.classList.contains("hide-right")) globalThis.WaffleNavHost?.act?.("toggle-right");
       // Settle deferred Properties before adding the temporary placement controls.
-      globalThis.AtriumNavHost?.revealInspector?.();
+      globalThis.WaffleNavHost?.revealInspector?.();
       pane.prepend(box); pane.scrollTop = 0;
     } else {
       const r = ctx.canvas?.getBoundingClientRect?.() || {left:0, top:0};
       box.classList.add("ui-popover");
       box.style.left = Math.round(r.left + 14) + "px"; box.style.top = Math.round(r.top + 14) + "px";
       document.body.append(box);
-      globalThis.AtriumSurfaceMotion?.popover(box, true, {instant:switching});
+      globalThis.WaffleSurfaceMotion?.popover(box, true, {instant:switching});
     }
     pop = box;
     // Placing again (a click on the canvas) closes the popover; the click still places.
@@ -496,7 +496,7 @@ globalThis.AtriumSchPlace = (() => {
     if (tool === "sch-place") {info(mirrorFloating(axis) ? "Mirrored " + word + "." : "This object does not mirror."); draw(); return;}
     if (tool === "paste" && paste) {
       mirrorItems({kind:"schematic",grid:doc().grid,items:paste.items},paste.defs,new Set(paste.items.map(item => item.id)),axis,[0,0]);
-      paste.bounds = Atrium.docBounds({...doc(),outline:[],items:paste.items},paste.defs);
+      paste.bounds = Waffle.docBounds({...doc(),outline:[],items:paste.items},paste.defs);
       draw();
       return;
     }
@@ -509,7 +509,7 @@ globalThis.AtriumSchPlace = (() => {
       invalidateViews(doc());
       drag.lastDelta = null;
       drag.translation = makeTranslation(drag.frameOnly);
-      if (pointer) drag.translation.apply(...drag.anchor.map((v,k) => Atrium.snap(v+pointer[k]-drag.origin[k],doc().grid)-v));
+      if (pointer) drag.translation.apply(...drag.anchor.map((v,k) => Waffle.snap(v+pointer[k]-drag.origin[k],doc().grid)-v));
       invalidateViews(doc());
       info("Mirrored " + word + ".");
       draw();
@@ -528,7 +528,7 @@ globalThis.AtriumSchPlace = (() => {
     mirrorItems, mirrorFloating, mirrorCommand, popover, closePopover:() => closePopover(null, false), isOpen:() => !!pop?.isConnected});
 })();
 // Edit › Auto-increment toggle, registered once the navigation host exists.
-globalThis.AtriumNavHost?.registerAction?.("sch-auto-increment", () => {
-  const on = AtriumSchPlace.toggleAutoIncrement();
-  AtriumNavHost.info("Auto-increment on placement " + (on ? "on: designators and labels step after each click." : "off: each copy keeps the same name."));
+globalThis.WaffleNavHost?.registerAction?.("sch-auto-increment", () => {
+  const on = WaffleSchPlace.toggleAutoIncrement();
+  WaffleNavHost.info("Auto-increment on placement " + (on ? "on: designators and labels step after each click." : "off: each copy keeps the same name."));
 });

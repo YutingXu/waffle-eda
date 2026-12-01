@@ -8,13 +8,13 @@
 //   scan(doc, defs, {rules, pick(a, b) -> rule|null, adjacent(l1, l2)}) -> [{a, b, length, gap, relation, at, rule}]
 //   drc(doc, defs, {R, rules, flag, notes}) -> candidate pairs examined (rules.js)
 // DOM-free; a uniform grid limits the pairs examined.
-globalThis.AtriumParallelSegment = (() => {
+globalThis.WaffleParallelSegment = (() => {
   const EPS = 1e-6, COS_MAX = Math.cos(2 * Math.PI / 180); // parallel within 2°
   const r4 = v => Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 + 0 : v;
   const copperRank = name => name === "Top" ? 0 : name === "Bottom" ? 10000 : (/^Inner (\d+)$/.exec(name || "") || [])[1] != null ? +/^Inner (\d+)$/.exec(name)[1] : null;
   function layerOrder(doc, defs) {
     try {
-      const S = globalThis.AtriumStackup, st = S?.get?.(doc, defs);
+      const S = globalThis.WaffleStackup, st = S?.get?.(doc, defs);
       const keys = st?.layers?.filter(l => S.isCopper ? S.isCopper(l) : l.type === "Signal" || l.type === "Plane").map(l => l.key).filter(Boolean);
       if (keys?.length) return new Map(keys.map((k, i) => [k, i]));
     } catch { /* fall back to names */ }

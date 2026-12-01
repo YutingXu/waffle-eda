@@ -57,7 +57,7 @@ function board(doc, defs) {
     if (item.kind === "part") {
       const fp = defs.get(item.def)?.footprint;
       for (const s of fp?.shapes || []) {
-        const layer = AtriumPCBAppearance.shapeLayer(item, s);
+        const layer = WafflePCBAppearance.shapeLayer(item, s);
         contour(s, layer, footprintArcs);
       }
       footprintVias += (fp?.pads || []).filter(p => p.kind === "via").length;
@@ -105,22 +105,22 @@ function pdfCurves(pages) {
 }
 
 function formats(project, doc, defs, fab, pdf) {
-  const layers = AtriumDXF.layersOf(doc, defs).map(l => l.name);
-  const dxf = AtriumDXF.exportBoard(doc, defs, {layers, mode:"primitives"});
-  const curves = AtriumDXF.read(dxf.text).entities.flatMap(e => e.segs).filter(g => g.kind === "arc").length;
-  const ipc = AtriumIPC2581.build(project, doc, {...fab.options, model:fab.model});
+  const layers = WaffleDXF.layersOf(doc, defs).map(l => l.name);
+  const dxf = WaffleDXF.exportBoard(doc, defs, {layers, mode:"primitives"});
+  const curves = WaffleDXF.read(dxf.text).entities.flatMap(e => e.segs).filter(g => g.kind === "arc").length;
+  const ipc = WaffleIPC2581.build(project, doc, {...fab.options, model:fab.model});
   const ipcArcs = (ipc.content.match(/<(?:Arc|PolyStepCurve)\b/g) || []).length;
   const sourceBodies = (doc.bodies3d?.length || 0) + doc.items.reduce((count, item) => count + (item.bodies3d?.length || 0), 0);
-  const defaultScene = AtriumSTEP.model(project, doc, {generated:false});
+  const defaultScene = WaffleSTEP.model(project, doc, {generated:false});
   const defaultStepBodies = defaultScene.parts.filter(p => p.bodyRecord).length;
   const scene = defaultStepBodies < sourceBodies ?
-    AtriumSTEP.model(project, doc, {generated:false, include:() => true}) : defaultScene;
+    WaffleSTEP.model(project, doc, {generated:false, include:() => true}) : defaultScene;
   const authored = scene.parts.filter(p => p.bodyRecord);
   const stepModels = authored.filter(p => p.source === "model").length;
   const stepExtrusions = authored.filter(p => p.source === "extruded").length;
   let stepAssemblyInstances = 0;
   if (authored.length) {
-    const step = AtriumSTEP.step(scene);
+    const step = WaffleSTEP.step(scene);
     stepAssemblyInstances = (step.match(/=\s*NEXT_ASSEMBLY_USAGE_OCCURRENCE\(/g) || []).length;
     assert(stepAssemblyInstances >= authored.length, "authored bodies missing from STEP assembly");
   }

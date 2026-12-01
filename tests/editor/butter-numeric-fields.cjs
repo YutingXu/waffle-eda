@@ -8,7 +8,7 @@ for (const module of ["model", "parts", "design-query-record", "rules", "project
 const descriptor = require("../../app/automation/descriptors/numeric-fields.json");
 
 async function main() {
-  const B = AtriumButter, A = Atrium;
+  const B = WaffleButter, A = Waffle;
   const resistor = {id:A.id(), name:"resistor",prefix:"R",symbol:{shapes:[],pins:[{x:0,y:0,number:"1"}]}};
   const project = A.project("Bench",[resistor]), doc = project.documents[0];
   const part = (ref,value) => ({id:A.id(),kind:"part",ref,def:resistor.id,value,x:1,y:0});
@@ -20,7 +20,7 @@ async function main() {
   const invoke = (id,args,options={}) => B.invoke("numericFields",descriptor.commands.find(c=>c.id===id),args,
     {source:"mcp",documentId:doc.id,project,scope:project,isCurrent:()=>current,...options},
     (reply,plan)=>({...reply,ops:plan.ops}));
-  const apply = reply => AtriumProposal.apply(project,B.proposal(project,reply.command,reply.ops));
+  const apply = reply => WaffleProposal.apply(project,B.proposal(project,reply.command,reply.ops));
   const unchanged = JSON.stringify(project);
   const direct = await invoke("evaluate",{source:"10mil + 0.1 mm",unit:"mil",storageUnit:"mm"});
   assert.equal(direct.result.value,.354);

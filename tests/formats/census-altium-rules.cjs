@@ -20,7 +20,7 @@ const C = require("../e2e/census-altium.cjs");
 function load(id) {
   const fixture = C.FIXTURES.find(f => f.id === id);
   const files = fixture.files.map(f => ({name:path.basename(f), bytes:new Uint8Array(fs.readFileSync(path.join(root, f)))}));
-  return {files, entries:C.census(files), imported:AtriumTranslators.import(files, {name:id, source_rules:"use"})};
+  return {files, entries:C.census(files), imported:WaffleTranslators.import(files, {name:id, source_rules:"use"})};
 }
 const boards = {pidp:load("altium-pidp11"), pairs:load("altium-pairs-xsignals")};
 const pcbOf = imported => imported.model.documents.find(d => d.kind === "pcb");
@@ -136,13 +136,13 @@ rejects(pidp, "PrimitiveParameters/PRIMITIVEID.APPURTENANCE", e => {
 // ---------------------------------------------------------------- 3. the importer
 // A component's Footprint parameter rows are not kept; the notes count them.
 {
-  const name = "PiDP11IOExpander.PcbDoc", streams = AtriumIO.streams(pidp.files[0].bytes), enc = new TextEncoder();
+  const name = "PiDP11IOExpander.PcbDoc", streams = WaffleIO.streams(pidp.files[0].bytes), enc = new TextEncoder();
   const frame = text => { const b = enc.encode(text + "\0"), out = new Uint8Array(4 + b.length); new DataView(out.buffer).setUint32(0, b.length, true); out.set(b, 4); return out; };
   const extra = [frame("|PRIMITIVEID=FPROW|ID=Component#0|APPURTENANCE=Footprint|VARIANTGUID=Footprint|COUNT=1"), frame("|NAME=Courtyard Clearance|VALUE=0.25mm")];
   const before = streams.get("primitiveparameters/data"), joined = new Uint8Array(before.length + extra.reduce((n, b) => n + b.length, 0));
   let at = 0; for (const b of [before, ...extra]) { joined.set(b, at); at += b.length; }
   streams.set("primitiveparameters/data", joined);
-  const read = AtriumPCB.read(name, streams), part = read.documents[0].items.find(i => i.sourceRecord === "components6/data#0");
+  const read = WafflePCB.read(name, streams), part = read.documents[0].items.find(i => i.sourceRecord === "components6/data#0");
   assert.ok(read.documents[0].notes.includes("Footprint parameters of components not kept (1)."), "the footprint parameter rows are counted");
   assert.ok(!Object.hasOwn(read.library.find(d => d.id === part.def).parameters, "Courtyard Clearance"), "and not taken for the component's own");
 }
@@ -150,11 +150,11 @@ rejects(pidp, "PrimitiveParameters/PRIMITIVEID.APPURTENANCE", e => {
 // no object changes its id. A footprint track's and a footprint arc's (u32 at 48) unions are counted in the notes. The u16 at
 // 45 of an arc is a polygon outline's sub-polygon index, not a union. (Every arc of this board belongs to a footprint.)
 {
-  const name = "PiDP11IOExpander.PcbDoc", plain = AtriumPCB.read(name, AtriumIO.streams(pidp.files[0].bytes)).documents[0];
+  const name = "PiDP11IOExpander.PcbDoc", plain = WafflePCB.read(name, WaffleIO.streams(pidp.files[0].bytes)).documents[0];
   const free = key => plain.items.filter(i => i.sourceRecord?.startsWith(key + "#")).map(i => +i.sourceRecord.split("#")[1]);
-  const all = key => { const d = AtriumIO.streams(pidp.files[0].bytes).get(key), v = new DataView(d.buffer, d.byteOffset, d.byteLength), out = [];
+  const all = key => { const d = WaffleIO.streams(pidp.files[0].bytes).get(key), v = new DataView(d.buffer, d.byteOffset, d.byteLength), out = [];
     for (let pos = 0; pos < d.length; pos += 5 + v.getUint32(pos + 1, true)) out.push(pos); return out; };   // [type][u32 length][record]
-  const streams = AtriumIO.streams(pidp.files[0].bytes), word = (key, at, records, value) => {
+  const streams = WaffleIO.streams(pidp.files[0].bytes), word = (key, at, records, value) => {
     const data = new Uint8Array(streams.get(key)), v = new DataView(data.buffer), starts = all(key);
     for (const n of records) v.setUint32(starts[n] + 5 + at, value, true);
     streams.set(key, data);
@@ -162,7 +162,7 @@ rejects(pidp, "PrimitiveParameters/PRIMITIVEID.APPURTENANCE", e => {
   const tracks = free("tracks6/data").slice(0, 2), owned = all("tracks6/data").map((_, n) => n).find(n => !free("tracks6/data").includes(n));
   assert.equal(tracks.length, 2); assert.ok(owned != null); assert.equal(free("arcs6/data").length, 0);
   word("tracks6/data", 36, [...tracks, owned], 3); word("arcs6/data", 48, [0], 3); word("arcs6/data", 45, [1], 5);
-  const doc = AtriumPCB.read(name, streams).documents[0], by = new Map();
+  const doc = WafflePCB.read(name, streams).documents[0], by = new Map();
   for (const i of doc.items) if (i.unionId) by.set(i.unionId, [...(by.get(i.unionId) || []), i.sourceRecord]);
   assert.equal(by.size, 2, "union 3 and union 8");
   assert.deepEqual([...by.values()].find(r => r.some(x => /^tracks6/.test(x))).sort(),
@@ -178,7 +178,7 @@ rejects(pidp, "PrimitiveParameters/PRIMITIVEID.APPURTENANCE", e => {
     "RECORD=Track|LAYER=MECHANICAL23|X1=1mm|Y1=1mm|X2=5mm|Y2=1mm|WIDTH=0.2mm",
     "RECORD=ComponentBody|COMPONENT=0|LAYER=MECHANICAL23|V7_LAYER=MECHANICAL23|BODYPROJECTION=0|IDENTIFIER=Box|MODELID=box|MODEL.MODELTYPE=0|MODEL.EXTRUDED.MINZ=0mm|MODEL.EXTRUDED.MAXZ=2mm" +
       "|VX0=8mm|VY0=8mm|VX1=12mm|VY1=8mm|VX2=12mm|VY2=12mm|VX3=8mm|VY3=12mm"].join("\r\n");
-  const doc = AtriumIO.read("m.PcbDoc", new TextEncoder().encode(source)).documents[0];
+  const doc = WaffleIO.read("m.PcbDoc", new TextEncoder().encode(source)).documents[0];
   const bodies = doc.items.flatMap(i => i.bodies3d || []);
   assert.deepEqual(bodies.map(b => b.layer), ["MECHANICAL23"]);
   assert.deepEqual(doc.items.filter(i => i.kind !== "part").map(i => i.layer), ["MECHANICAL23"]);
@@ -190,7 +190,7 @@ rejects(pidp, "PrimitiveParameters/PRIMITIVEID.APPURTENANCE", e => {
 // reported by that note, and lost without it.
 {
   const bytes = new Uint8Array(Buffer.from(Buffer.from(pidp.files[0].bytes).toString("latin1").replaceAll("V7_LAYER=MECHANICAL6|NAME= |", "V7_LAYER=MECHANICAL26|NAME=|"), "latin1"));
-  const files = [{name:pidp.files[0].name, bytes}], high = {files, entries:C.census(files), imported:AtriumTranslators.import(files, {name:"high", source_rules:"use"})};
+  const files = [{name:pidp.files[0].name, bytes}], high = {files, entries:C.census(files), imported:WaffleTranslators.import(files, {name:"high", source_rules:"use"})};
   const rows = census(high), bad = rows.filter(r => !r.pass);
   assert.deepEqual(bad.map(r => r.id), [], "every row is accounted for: " + bad.map(r => r.id + " " + (r.detail || [])[0]).join("; "));
   assert.equal(rowOf(rows, "ComponentBodies6.V7_LAYER").metric.reported, 23);

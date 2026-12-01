@@ -1,22 +1,22 @@
 "use strict";
 // Online DRC and pour-only changes (app/checks/drc-view.js, app/history/undo-store.js outer()): a live pour's repour
-// changes no board item, so the whole-board extra checks (AtriumDRCFixes.online: net antennae, missing
+// changes no board item, so the whole-board extra checks (WaffleDRCFixes.online: net antennae, missing
 // courtyards) are not run again; a real edit, a library edit or a layer-name edit still re-checks.
 // Node: node tests/checks/drc-repour.cjs   JSC: scripts/test-jsc.sh drc-repour
 const assert = require("node:assert/strict");
 for (const m of ["model", "nav-common", "spatial", "connectivity", "rules", "drc", "pcb-edit", "drc-view", "problem-marks", "drc-markers", "drc-fixes", "drc-pours", "diagnostics", "checks", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
-const V = AtriumDRCView, U = AtriumUndoStore, F0 = AtriumDRCFixes, scheduler = AtriumChecks.scheduler;
+const V = WaffleDRCView, U = WaffleUndoStore, F0 = WaffleDRCFixes, scheduler = WaffleChecks.scheduler;
 // Missing Courtyard is off by default; this board's user has turned it on (Preferences › Design Checks).
 let courtyardPref = true;
-globalThis.AtriumPref = {get: (key, fallback) => key === "checks.courtyard" ? courtyardPref : fallback};
+globalThis.WafflePref = {get: (key, fallback) => key === "checks.courtyard" ? courtyardPref : fallback};
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
 
 const fp = {id: "r2", name: "R", footprint: {name: "R0603", courtyard: [-1.5, -.8, 1.5, .8], shapes: [],
   pads: [{number: "1", x: -.75, y: 0, w: .8, h: .9, shape: "rect"}, {number: "2", x: .75, y: 0, w: .8, h: .9, shape: "rect"}]}};
 const track = (id, net, points) => ({kind: "track", id, net, points, width: .25, layer: "Top"});
-const region = (n, x = 25 + n / 100, y = 6) => AtriumPCBPours.region(
+const region = (n, x = 25 + n / 100, y = 6) => WafflePCBPours.region(
   [[[x,y],[x+2,y],[x+2,y+2],[x,y+2]]], "Top", "GND", {polygon:"poly1"});
 
 test("a pour-only repour reuses the extra checks; real edits re-check", () => {
@@ -46,7 +46,7 @@ test("a pour-only repour reuses the extra checks; real edits re-check", () => {
     return result;
   }
   let calls = 0, updates = 0;
-  globalThis.AtriumDRCFixes = {...F0,
+  globalThis.WaffleDRCFixes = {...F0,
     online(...args) {calls++; return F0.online(...args);},
     extras() {
       const engine = F0.extras();
@@ -62,11 +62,11 @@ test("a pour-only repour reuses the extra checks; real edits re-check", () => {
   const types = () => V.violations("b1").map(v => v.type).sort();
   V.attach(host);
   try {
-    const recording = AtriumDiagnostics.startPerformance();
+    const recording = WaffleDiagnostics.startPerformance();
     let n, r;
     try {
       [n, r] = count(() => check(true)); assert.equal(n, 1, "first check");
-      const rows = AtriumDiagnostics.performanceSnapshot().rows;
+      const rows = WaffleDiagnostics.performanceSnapshot().rows;
       const checks = rows.find(row => row.component === "drc" && row.operation === "check").counts;
       const publications = rows.find(row => row.component === "drc" && row.operation === "publish").counts;
       assert.ok(checks.queued >= 1 && checks.completed === checks.ready && checks.ready >= 1,
@@ -121,13 +121,13 @@ test("a pour-only repour reuses the extra checks; real edits re-check", () => {
     [n] = count(() => { derive(d => { d.pcbDrawing.pours = [region(10)]; }); return check(); });
     assert.equal(n, 0, "repour reuses again");
     // A rule change: full check.
-    [n, r] = count(() => { edit(d => { d.rules = globalThis.AtriumRules.defaults(); d.rules.defaults.clearance = .3; }); return check(); });
+    [n, r] = count(() => { edit(d => { d.rules = globalThis.WaffleRules.defaults(); d.rules.defaults.clearance = .3; }); return check(); });
     assert.equal(n, 1, "a rule change re-checks");
     // New copper near the track publishes an actual pour-clearance marker.
     [n] = count(() => { derive(d => { d.pcbDrawing.pours = [region(0,2,0)]; }); return check(true); });
     assert.equal(n,0,"pour clearance still reuses the extra checks");
     assert.ok(V.violations(doc.id).some(v => v.type === "pourClearance" && v.otherId === "t1"));
-  } finally { scheduler.reset(); U.reset(); globalThis.AtriumDRCFixes = F0; }
+  } finally { scheduler.reset(); U.reset(); globalThis.WaffleDRCFixes = F0; }
 });
 
 // Preferences › Design Checks › Missing Courtyard on or off: only that type's findings join or leave the
@@ -142,7 +142,7 @@ test("the courtyard preference adds or drops only Missing Courtyard, online and 
   const host = {doc: () => doc, docById: () => doc, defs: () => defs, project: () => project, units: () => "mm", info() {},
     registerAction() {}, addRenderer() {}, on() {}, invalidate() {redraws++;}, redraw() {}, act() {}, tool: () => "select",
     selectDocument() {}, currentId: () => doc.id, revision: () => 1, stageEdit() {return {cancel() {}};}};
-  globalThis.AtriumDRCFixes = {...F0, online(...args) {onlineCalls++; return F0.online(...args);}};
+  globalThis.WaffleDRCFixes = {...F0, online(...args) {onlineCalls++; return F0.online(...args);}};
   const types = () => V.violations(doc.id).map(v => v.type).sort();
   const others = () => V.violations(doc.id).filter(v => v.type !== "courtyard");
   courtyardPref = true;
@@ -177,7 +177,7 @@ test("the courtyard preference adds or drops only Missing Courtyard, online and 
       assert.equal(types().includes("courtyard"), on, "batch: Missing Courtyard follows the preference (" + on + ")");
       assert.deepEqual(others(), batch, "batch: the other findings stay with online DRC off");
     }
-  } finally { V.setEnabled(true); scheduler.reset(); U.reset(); globalThis.AtriumDRCFixes = F0; courtyardPref = true; }
+  } finally { V.setEnabled(true); scheduler.reset(); U.reset(); globalThis.WaffleDRCFixes = F0; courtyardPref = true; }
 });
 
 // A board with pours that is open when the view attaches (the view loads lazily after the board opens,

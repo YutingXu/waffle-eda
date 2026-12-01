@@ -1,7 +1,7 @@
 "use strict";
 // The native byte model uses physical units. The current editor still uses mm and degrees.
-globalThis.AtriumFormat2Values = (() => {
-  const U = globalThis.AtriumFormat2Units;
+globalThis.WaffleFormat2Values = (() => {
+  const U = globalThis.WaffleFormat2Units;
   const lengths = new Set([
     "x", "y", "z", "w", "h", "r", "grid", "width", "height", "size", "fontWidth", "radius", "diameter", "thickness",
     "drill", "drillX", "drillY", "slot", "slotLength", "pitch", "step", "offset", "spacing", "length",

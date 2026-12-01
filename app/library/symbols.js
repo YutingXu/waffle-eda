@@ -1,5 +1,5 @@
 "use strict";
-globalThis.AtriumSymbols = (() => {
+globalThis.WaffleSymbols = (() => {
   const families = new Set(["resistor", "capacitor"]);
   const choices = {
     resistor: [["source","Library drawing"],["iec","IEC rectangle"],["ansi","ANSI zigzag"]],
@@ -78,7 +78,7 @@ globalThis.AtriumSymbols = (() => {
   }
   function open(ctx) {
     const {project,edit,info}=ctx, prefs=preferences(project), mapped=new Map(prefs.mappings);
-    const node=(tag,text,cls)=>AtriumNavCommon.el(tag, text, cls);
+    const node=(tag,text,cls)=>WaffleNavCommon.el(tag, text, cls);
     function dropdown(values,value,label,update) {
       const s=node("select",null,"ui-field");s.setAttribute("aria-label",label);
       for(const [v,t] of values)s.add(new Option(t,v));
@@ -103,11 +103,11 @@ globalThis.AtriumSymbols = (() => {
     function redraw(){
       previews.replaceChildren();
       for(const [family,id] of [["resistor","std-r"],["capacitor","std-c"]]){
-        const base=globalThis.AtriumParts?.catalogue.find(d=>d.id===id);
-        if(!base||!globalThis.AtriumCanvas?.preview)continue;
+        const base=globalThis.WaffleParts?.catalogue.find(d=>d.id===id);
+        if(!base||!globalThis.WaffleCanvas?.preview)continue;
         const canvas=node("canvas");canvas.width=100;canvas.height=44;canvas.setAttribute("aria-label",family+" preview");
         const def=prefs[family]==="source"?base:{...base,symbol:{...base.symbol,shapes:drawing(base.symbol,prefs[family])}};
-        previews.append(canvas);AtriumCanvas.preview(canvas,def,"schematic");
+        previews.append(canvas);WaffleCanvas.preview(canvas,def,"schematic");
       }
     }
     const stylesGroup=node("section",null,"ui-settings-group");
@@ -122,8 +122,8 @@ globalThis.AtriumSymbols = (() => {
     const mapGroup=node("section",null,"ui-settings-group");
     const mapHead=node("div",null,"ui-settings-group-head");
     const search=node("input",null,"ui-field");search.type="search";search.placeholder="Find a symbol";search.setAttribute("aria-label","Find a library symbol");
-    const searchBox=globalThis.AtriumUI?.searchField?AtriumUI.searchField(search,{cls:"symbol-search"}):search;
-    globalThis.AtriumLazy?.need?.("AtriumUIKit")?.then(K=>dialog.isConnected&&K?.adoptSearch?.(search,{label:"Find a library symbol"}))?.catch(()=>{});
+    const searchBox=globalThis.WaffleUI?.searchField?WaffleUI.searchField(search,{cls:"symbol-search"}):search;
+    globalThis.WaffleLazy?.need?.("WaffleUIKit")?.then(K=>dialog.isConnected&&K?.adoptSearch?.(search,{label:"Find a library symbol"}))?.catch(()=>{});
     mapHead.append(node("h3","Library mappings","ui-settings-group-title"),searchBox);
     const rows=node("div",null,"symbol-mappings");
     function renderRows(){
@@ -146,7 +146,7 @@ globalThis.AtriumSymbols = (() => {
     mapGroup.append(mapHead,rows);
 
     const actions=node("div",null,"work-actions");
-    const mkBtn=(text,fn,cls,variant)=>globalThis.AtriumUI?.nativeButton?AtriumUI.nativeButton(text,fn,cls,null,{variant}):Object.assign(node("button",text,cls),{type:"button",onclick:fn});
+    const mkBtn=(text,fn,cls,variant)=>globalThis.WaffleUI?.nativeButton?WaffleUI.nativeButton(text,fn,cls,null,{variant}):Object.assign(node("button",text,cls),{type:"button",onclick:fn});
     const cancel=mkBtn("Cancel",()=>dialog.close()),apply=mkBtn("Apply to project",()=>{
       const settings={...prefs,mappings:[...mapped]};
       let report;edit(()=>{report=applyPreferences(project,settings);});
@@ -156,11 +156,11 @@ globalThis.AtriumSymbols = (() => {
       const ul=node("ul");for(const message of report.skipped)ul.append(node("li",message));dialog.append(ul);
       const footer=node("div",null,"work-actions"),done=mkBtn("Done",()=>dialog.close(),"is-primary","primary");
       footer.append(done);dialog.append(footer);
-      globalThis.AtriumShell?.adoptDialog?.(dialog, {title:heading, body:ul, actions:footer});
+      globalThis.WaffleShell?.adoptDialog?.(dialog, {title:heading, body:ul, actions:footer});
       done.focus();
     },"is-primary","primary");
     actions.append(cancel,apply);dialog.append(heading,explanation,stylesGroup,mapGroup,actions);document.body.append(dialog);
-    globalThis.AtriumShell?.adoptDialog?.(dialog, {title:heading, body:[explanation,stylesGroup,mapGroup], actions});
+    globalThis.WaffleShell?.adoptDialog?.(dialog, {title:heading, body:[explanation,stylesGroup,mapGroup], actions});
     dialog.addEventListener("close",()=>dialog.remove(),{once:true});dialog.showModal();redraw();
   }
   return {open,applyPreferences,preferences,keyFor};

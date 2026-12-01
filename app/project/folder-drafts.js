@@ -1,8 +1,8 @@
 "use strict";
-if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
 // Private to this WebView profile. A native grant's stable directory identity scopes independent
 // copies of a design. Each editor has its own key and can retire only the version it reviewed.
-globalThis.AtriumFolderDrafts = (() => {
+globalThis.WaffleFolderDrafts = (() => {
   const VERSION = 1, uuid = () => crypto.randomUUID();
   const message = error => error?.message || String(error);
   let dbPromise;
@@ -79,15 +79,15 @@ globalThis.AtriumFolderDrafts = (() => {
     const stop = () => { clearTimeout(timer); timer = undefined; first = null; };
     function schedule(immediate = false) {
       if (!enabled || disposed) return;
-      const now = Date.now(), constants = globalThis.AtriumAutosave?.constants || {};
+      const now = Date.now(), constants = globalThis.WaffleAutosave?.constants || {};
       first ??= now; clearTimeout(timer);
-      const debounce = constants.DEBOUNCE || 1500, quiet = globalThis.AtriumPower?.delay?.(debounce) ?? debounce;
+      const debounce = constants.DEBOUNCE || 1500, quiet = globalThis.WafflePower?.delay?.(debounce) ?? debounce;
       const firstDue = Math.min(now + quiet, first + (constants.MAX_WAIT || 20000));
       const nextDue = lastWrite === undefined ? firstDue : Math.max(lastWrite + interval, firstDue);
       timer = setTimeout(() => flush(false,!immediate).catch(() => {}), immediate ? 0 : Math.max(0,nextDue - now));
     }
     function configure() {
-      const prior = enabled, prefs = globalThis.AtriumPref;
+      const prior = enabled, prefs = globalThis.WafflePref;
       enabled = prefs?.get("general.autosave",true) !== false;
       const minutes = Number(prefs?.get("general.autosaveMinutes",5));
       interval = 60000 * Math.min(120,Math.max(1,Number.isFinite(minutes) ? minutes : 5));
@@ -157,7 +157,7 @@ globalThis.AtriumFolderDrafts = (() => {
           schedule();
           return;
         }
-        const timing = globalThis.AtriumDiagnostics?.performance?.begin("autosave","save");
+        const timing = globalThis.WaffleDiagnostics?.performance?.begin("autosave","save");
         let outcome = "failed";
         try {
           const stored = await saveVersion(capturing, required, timing) || required && await saveVersion(true, true, timing);
@@ -192,7 +192,7 @@ globalThis.AtriumFolderDrafts = (() => {
       if (choice === "keep") return;
       if (choice === "discard") return store.write(key,offer.head.writer,offer.head.stamp,null);
       if (offer.head.version !== VERSION) throw Error("This draft requires a newer Waffle version.");
-      const timing = globalThis.AtriumDiagnostics?.performance?.begin("project","load");
+      const timing = globalThis.WaffleDiagnostics?.performance?.begin("project","load");
       let outcome = "failed";
       try {
         const bundle = await store.read(offer.head), state = await classify(bundle.header);
@@ -212,6 +212,6 @@ globalThis.AtriumFolderDrafts = (() => {
     return {changed,configure,flush,checkpoint:() => flush(false,false,true),list,decide, async close() { stop(); try { await flush(); } finally { disposed=true; stop(); } },
       metrics:() => ({writes,pending:!!timer,error:failure})};
   }
-  const base64 = globalThis.AtriumBase64.encode;
+  const base64 = globalThis.WaffleBase64.encode;
   return Object.freeze({bind,storage,base64,version:VERSION,foreignScope:"foreign-import-v1"});
 })();

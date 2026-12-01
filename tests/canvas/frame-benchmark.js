@@ -1,5 +1,5 @@
 "use strict";
-globalThis.AtriumFrameBenchmark = (() => {
+globalThis.WaffleFrameBenchmark = (() => {
   const settings = {baselineMs:1500, warmupMs:1500, measurementMs:8000, workload:"dense-board-v1"};
   const round = n => Number(n.toFixed(4));
   function percentiles(values){
@@ -51,7 +51,7 @@ globalThis.AtriumFrameBenchmark = (() => {
 })();
 
 if(typeof document!=="undefined") {
-  const B=AtriumFrameBenchmark, $=id=>document.getElementById(id), canvas=$("surface");
+  const B=WaffleFrameBenchmark, $=id=>document.getElementById(id), canvas=$("surface");
   let controller=null,report=null;
   function update(phase,message){
     $("status").textContent=message;
@@ -90,9 +90,9 @@ if(typeof document!=="undefined") {
       update("baseline","Measuring idle refresh cadence…");
       await B.timeline(B.settings.baselineMs,api,(_,dt)=>{guard();if(dt!==null)baseline.push(dt);});
       update("warmup","Warming the renderer…");
-      const setupAt=performance.now(),{d,defs}=makeAtriumBenchmarkBoard(),view=AtriumCanvas.create(canvas);
+      const setupAt=performance.now(),{d,defs}=makeWaffleBenchmarkBoard(),view=WaffleCanvas.create(canvas);
       const opts={grid:true,layer:"Top",routing:true,hidden:new Set()};
-      const b=Atrium.bounds(d.outline),bw=b[2]-b[0],bh=b[3]-b[1];
+      const b=Waffle.bounds(d.outline),bw=b[2]-b[0],bh=b[3]-b[1];
       view.fit(d,defs);const fit=view.scale();view.query(d,defs,b);
       const setupMs=performance.now()-setupAt;
       function draw(t, sample){

@@ -78,7 +78,7 @@ def main():
             plistlib.dump(info, out)
         subprocess.run(["/usr/bin/xcrun", "swiftc", "-O", "-module-cache-path", work / "swift-cache",
                         HERE / "OpenInAltium.swift", "-o", executables / "OpenInAltium"], check=True)
-        with tempfile.TemporaryDirectory(prefix="AtriumPickerBuild-", dir=drive) as stage:
+        with tempfile.TemporaryDirectory(prefix="WafflePickerBuild-", dir=drive) as stage:
             src = HERE.parent.parent / "tests/altium-wine/RunDesigner.cs"
             shutil.copyfile(src, Path(stage) / src.name)
             subprocess.run([wine, r"C:\windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe",

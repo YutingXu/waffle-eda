@@ -1,8 +1,8 @@
 "use strict";
 // Shared deterministic workload for the CPU query benchmark and the device frame benchmark.
-globalThis.makeAtriumBenchmarkBoard = function(n=160){
-  const A=globalThis.Atrium;
-  const d=A.sheet("pcb","Dense signal board"),defs=new Map(AtriumParts.catalogue.map(p=>[p.id,p]));
+globalThis.makeWaffleBenchmarkBoard = function(n=160){
+  const A=globalThis.Waffle;
+  const d=A.sheet("pcb","Dense signal board"),defs=new Map(WaffleParts.catalogue.map(p=>[p.id,p]));
   let id=0;
   for(let row=0;row<n;row++)for(let col=0;col<n;col++){
     const x=2.3*col,y=1.72*row,base={id:"o"+(++id)};

@@ -27,18 +27,18 @@ async function dockBeta(browser) {
     await page.goto(pathToFileURL(path.resolve(__dirname, "../../app/index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.locator("#doc-name", {hasText: "Sensor board"}).waitFor();
-    await page.evaluate(() => AtriumLazy.need(["AtriumDock", "AtriumMessages", "AtriumContextMenu", "AtriumSplitTabs", "AtriumSpatialMotion"]));
+    await page.evaluate(() => WaffleLazy.need(["WaffleDock", "WaffleMessages", "WaffleContextMenu", "WaffleSplitTabs", "WaffleSpatialMotion"]));
 
-    const defaultLayout = await page.evaluate(() => AtriumDock.current());
+    const defaultLayout = await page.evaluate(() => WaffleDock.current());
     for (const [id, title] of [["messages","Messages"], ["components","Components"]]) {
       await page.evaluate(panel => {
-        const stacked = AtriumDock.current();
+        const stacked = WaffleDock.current();
         stacked.areas.right = [
           {panels: ["properties"], active: "properties"},
           {panels: [panel], active: panel},
         ];
         stacked.open = panel === "messages" ? ["messages"] : [];
-        AtriumDock.apply(stacked, {quiet: true});
+        WaffleDock.apply(stacked, {quiet: true});
       }, id);
       await page.locator("#properties .panel-properties").first().waitFor();
       await page.locator(`#properties [data-dock-panel="${id}"]`).waitFor();
@@ -48,14 +48,14 @@ async function dockBeta(browser) {
       });
       assert.deepEqual(divider, ["1px", "solid"], "a visible line separates stacked Properties and " + title);
     }
-    await page.evaluate(layout => AtriumDock.apply(layout, {quiet: true}), defaultLayout);
+    await page.evaluate(layout => WaffleDock.apply(layout, {quiet: true}), defaultLayout);
 
     // ---- 1. Messages in the right side dock (its default place), with an imported-rules prompt's actions
     await page.evaluate(() => {
       const messages = [];
       for (let i = 0; i < 40; i++) messages.push({class: ["Error", "Warning", "Info", "Fatal"][i % 4], document: "Sensor board.PcbDoc", source: "Imported rules",
         text: "Clearance between pad U1-" + i + " and the track on net GND is 0.12 mm; the rule asks for 0.15 mm"});
-      AtriumMessages.show(AtriumNavHost, {title: "Imported design rules", group: "Import", messages, rerun: () => {}, rerunLabel: "Recheck",
+      WaffleMessages.show(WaffleNavHost, {title: "Imported design rules", group: "Import", messages, rerun: () => {}, rerunLabel: "Recheck",
         actions: [{label: "Use the board's rules", run: () => { window.usedBoardRules = true; }}, {label: "Keep Waffle defaults", run: () => {}}, {label: "Review…", run: () => {}}]});
     });
     await frames(3);
@@ -103,7 +103,7 @@ async function dockBeta(browser) {
     await menu.locator("[role=menuitem]", {hasText: "Use the board's rules"}).click();
     assert.equal(await page.evaluate(() => window.usedBoardRules), true, "a ⋯ entry runs its action");
     // Wide again (the bottom dock): the table and the one-line header come back.
-    await page.evaluate(() => AtriumDock.moveTo("messages", {area: "bottom", mode: "end"}));
+    await page.evaluate(() => WaffleDock.moveTo("messages", {area: "bottom", mode: "end"}));
     await frames(3);
     const wide = await page.evaluate(() => {const p = document.querySelector(".msg-panel"); return {list: p.classList.contains("msg-list"), compact: p.classList.contains("msg-compact"), thead: !!p.querySelector("thead").getClientRects().length};});
     assert.deepEqual(wide, {list: false, compact: false, thead: true}, "Messages at full width is the table");
@@ -137,14 +137,14 @@ async function dockBeta(browser) {
       [["Class", "true", false], ["Document", "true", false], ["Source", "true", false], ["Message", "true", true], ["Time", "true", false], ["No.", "true", false]], "the header menu lists every column");
     await columnMenu.locator("[role=menuitemcheckbox]", {hasText: "Time"}).click(); await frames(2);
     const hiddenTime = await page.evaluate(() => ({head: [...document.querySelectorAll(".msg-grid thead th")].map(t => t.className), row: [...document.querySelector(".msg-grid tbody tr[data-no]").children].map(t => t.className),
-      pref: AtriumPref.get("messages.columns")}));
+      pref: WafflePref.get("messages.columns")}));
     assert.ok(!hiddenTime.head.includes("msg-col-time") && !hiddenTime.row.includes("msg-col-time"), "Time is hidden in the header and the rows: " + JSON.stringify(hiddenTime));
     assert.deepEqual(hiddenTime.pref.hidden, ["time"], "column visibility is a user preference");
     assert.equal(hiddenTime.pref.widths.document, Math.round(fitted.width), "column widths are a user preference");
     await page.locator(".msg-grid th.msg-col-text").click({button: "right"}); await columnMenu.waitFor();
     await columnMenu.locator("[role=menuitem]", {hasText: "Reset Columns"}).click(); await frames(2);
     assert.deepEqual(await widths(), before, "Reset Columns restores the defaults");
-    await page.evaluate(() => AtriumDock.moveTo("messages", {area: "right", mode: "tab", group: 0}));
+    await page.evaluate(() => WaffleDock.moveTo("messages", {area: "right", mode: "tab", group: 0}));
     await frames(2);
 
     // ---- 2. Drag the Messages tab to the bottom edge of the editor: preview == final panel rectangle
@@ -158,12 +158,12 @@ async function dockBeta(browser) {
     const preview = await rect(".dock-preview");
     await page.mouse.up(); await frames(3);
     const landed = await page.evaluate(() => {const r = document.querySelector("#dock-panel-messages").closest(".dock-group").getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round);});
-    assert.equal(await page.evaluate(() => AtriumDock.current().areas.bottom.some(g => g.panels.includes("messages"))), true, "Messages docked at the bottom");
+    assert.equal(await page.evaluate(() => WaffleDock.current().areas.bottom.some(g => g.panels.includes("messages"))), true, "Messages docked at the bottom");
     assert.deepEqual(preview, landed, "the bottom drop preview is the rectangle the panel takes");
     assert.equal(landed[2], 1400, "the bottom dock spans the window");
 
     // ---- 3. Resize sequences: each canvas follows its pane in the same frame
-    await page.evaluate(() => AtriumNavHost.act("split-right"));
+    await page.evaluate(() => WaffleNavHost.act("split-right"));
     await frames(4);
     await page.evaluate(() => {
       window.resizeFaults = []; window.resizeChecks = 0;
@@ -189,15 +189,15 @@ async function dockBeta(browser) {
               fault("GPU board layer at " + g.map(Math.round) + ", canvas at " + [r.left, r.top, r.width, r.height].map(Math.round));
           }
           // The schematic paints an opaque sheet: a cleared, undrawn bitmap reads transparent at its edge.
-          const x = c.getContext("2d"), doc = AtriumNavHost.panes().find(p => p.canvas === c);
-          if (x && doc && AtriumNavHost.project().documents.find(d => d.id === doc.docId)?.kind === "schematic" && c.width > 4 && c.height > 4) {
+          const x = c.getContext("2d"), doc = WaffleNavHost.panes().find(p => p.canvas === c);
+          if (x && doc && WaffleNavHost.project().documents.find(d => d.id === doc.docId)?.kind === "schematic" && c.width > 4 && c.height > 4) {
             if (x.getImageData(c.width - 2, c.height >> 1, 1, 1).data[3] !== 255) fault("schematic pane edge not drawn at " + c.width + "x" + c.height);
           }
         }
       });
-      for (const p of AtriumNavHost.panes()) check.observe(p.canvas);
+      for (const p of WaffleNavHost.panes()) check.observe(p.canvas);
       window.fillCheck = () => {
-        for (const p of AtriumNavHost.panes()) {
+        for (const p of WaffleNavHost.panes()) {
           const c = p.canvas.getBoundingClientRect(), s = p.canvas.parentElement.getBoundingClientRect();
           if (Math.abs(c.width - s.width) > .5 || Math.abs(c.bottom - s.bottom) > .5) fault("void: canvas " + Math.round(c.width) + " wide in a " + Math.round(s.width) + " px pane");
         }
@@ -227,15 +227,15 @@ async function dockBeta(browser) {
     const resize = await page.evaluate(() => ({faults: resizeFaults, checks: resizeChecks}));
     assert.deepEqual(resize.faults, [], "every pane redraws in the frame its size changes, inside its own bounds");
     assert.ok(resize.checks >= 40, "the resize sequence resized the canvases: " + resize.checks);
-    await page.evaluate(() => AtriumNavHost.act("split-close"));
+    await page.evaluate(() => WaffleNavHost.act("split-close"));
     await frames(3);
     const original = await page.evaluate(() => {
-      const host = AtriumNavHost, previous = host.currentId();
+      const host = WaffleNavHost, previous = host.currentId();
       host.selectDocument(host.project().documents.find(d => d.kind === "pcb").id);
       return previous;
     });
     await page.waitForFunction(() => {
-      const h = AtriumNavHost, c = h.canvas(), rect = c.getBoundingClientRect();
+      const h = WaffleNavHost, c = h.canvas(), rect = c.getBoundingClientRect();
       return h.doc().kind === "pcb" && h.panes().length === 1 && !document.body.classList.contains("dock-resizing") &&
         c.width === Math.round(rect.width * devicePixelRatio) && c.height === Math.round(rect.height * devicePixelRatio);
     });
@@ -245,17 +245,17 @@ async function dockBeta(browser) {
     // larger pane uncovers, at the pane's own size. Nothing is pinned or held, and the frame after the size
     // rests is exact. (Sash drags used to pin a costly pane's canvas at its old size until the release.)
     const paneState = () => page.evaluate(() => {
-      const c = AtriumNavHost.canvas(), dock = document.getElementById("navigator");
+      const c = WaffleNavHost.canvas(), dock = document.getElementById("navigator");
       const canvas = c.getBoundingClientRect(), pane = c.parentElement.getBoundingClientRect();
       return {position:c.style.position,width:canvas.width,height:canvas.height,paneWidth:pane.width,paneHeight:pane.height,
         leftGap:canvas.left-pane.left,rightGap:pane.right-canvas.right,bottomGap:pane.bottom-canvas.bottom,
         dockWidth:dock.getBoundingClientRect().width,backingWidth:c.width,backingHeight:c.height,dpr:devicePixelRatio,paints:window.sashPaints.length,last:window.sashPaints.at(-1)};
     });
     const tabs = await page.evaluate(async () => {
-      await AtriumLazy.need(["AtriumCanvasFast","AtriumPrefs"]);
-      const host = AtriumNavHost, view = host.view(), render = view.render, ctx = view.internals().ctx, fill = ctx.fillRect;
-      const renderer = AtriumPrefs.get("display.renderer");
-      AtriumPrefs.set("display.renderer","2d");
+      await WaffleLazy.need(["WaffleCanvasFast","WafflePrefs"]);
+      const host = WaffleNavHost, view = host.view(), render = view.render, ctx = view.internals().ctx, fill = ctx.fillRect;
+      const renderer = WafflePrefs.get("display.renderer");
+      WafflePrefs.set("display.renderer","2d");
       window.sashPaints = [];
       view.render = function(...args) {
         const started = performance.now(), reused = render.apply(this,args);
@@ -272,15 +272,15 @@ async function dockBeta(browser) {
         };
       };
       slowPaint();
-      window.restoreSashPaint = () => {view.render = render; ctx.fillRect = fill; AtriumPrefs.set("display.renderer",renderer || "auto");};
+      window.restoreSashPaint = () => {view.render = render; ctx.fillRect = fill; WafflePrefs.set("display.renderer",renderer || "auto");};
       view.pan(1,0); host.redraw();
       return {board:host.doc().id,sheet:host.project().documents.find(d => d.kind === "schematic").id};
     });
     await frames(3);
     assert.ok(await page.evaluate(id => sashPaints.some(p => p.id === id && !p.reused && p.ms >= 18),tabs.board),"the board had a costly full paint");
-    await page.evaluate(id => AtriumNavHost.selectDocument(id),tabs.sheet);
+    await page.evaluate(id => WaffleNavHost.selectDocument(id),tabs.sheet);
     await frames(2);
-    await page.evaluate(id => AtriumNavHost.selectDocument(id),tabs.board);
+    await page.evaluate(id => WaffleNavHost.selectDocument(id),tabs.board);
     await frames(2);
     const paints = await page.evaluate(() => sashPaints);
     const cached = paints.at(-1);
@@ -325,7 +325,7 @@ async function dockBeta(browser) {
     await savedWidth(released.dockWidth);
 
     // The Messages sash resizes the pane's height: the costly board follows it the same way.
-    await page.evaluate(() => {slowPaint(); AtriumNavHost.view().pan(1,0); AtriumNavHost.redraw();});
+    await page.evaluate(() => {slowPaint(); WaffleNavHost.view().pan(1,0); WaffleNavHost.redraw();});
     await frames(3);
     assert.ok(await page.evaluate(() => !sashPaints.at(-1).reused && sashPaints.at(-1).ms >= 18),"the bottom resize also starts with a costly board");
     const initial = await paneState();
@@ -367,22 +367,22 @@ async function dockBeta(browser) {
     assert.equal(cancelled.width,cancelled.paneWidth);
     assert.equal(await page.locator("body").evaluate(body => body.classList.contains("dock-resizing")),false);
     await savedWidth(cancelled.dockWidth);
-    const layout = await page.evaluate(() => {restoreSashPaint(); return AtriumDock.current();});
+    const layout = await page.evaluate(() => {restoreSashPaint(); return WaffleDock.current();});
 
     // The GPU board renderer: the WebGL board layer, whose backing a resizing pane keeps with room to spare,
     // shows its view exactly under the canvas that carries every overlay (DRC markers, DNP crosses,
     // selection) at each step of a drag, down to the dock's minimum, and after the release, when the backing
     // is trimmed to the view. Overlays drawn over a misplaced board slid off it.
     await page.evaluate(async () => {
-      const renderer = AtriumPrefs.get("display.renderer");
-      window.restoreGpuSash = () => AtriumPrefs.set("display.renderer",renderer || "auto");
-      AtriumPrefs.set("display.renderer","gpu");
-      await AtriumLazy.need(["AtriumCanvasGPU"]);
-      AtriumNavHost.redraw(true);
+      const renderer = WafflePrefs.get("display.renderer");
+      window.restoreGpuSash = () => WafflePrefs.set("display.renderer",renderer || "auto");
+      WafflePrefs.set("display.renderer","gpu");
+      await WaffleLazy.need(["WaffleCanvasGPU"]);
+      WaffleNavHost.redraw(true);
     });
     await frames(4);
     const layers = () => page.evaluate(() => {
-      const c = AtriumNavHost.canvas(), g = c.parentElement.querySelector(":scope > .atrium-gpu-board");
+      const c = WaffleNavHost.canvas(), g = c.parentElement.querySelector(":scope > .atrium-gpu-board");
       const box = n => {const r = n.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(v => Math.round(v * 2) / 2);};
       return {position:c.style.position, canvas:box(c), board:g && getComputedStyle(g).display !== "none" ? boardLayerBox(g).map(v => Math.round(v * 2) / 2) : null,
         backing:g ? [g.width, g.height] : null, view:[c.width, c.height]};
@@ -408,21 +408,21 @@ async function dockBeta(browser) {
       }
       assert.ok(slack,"a growing pane keeps a larger board layer backing while it resizes");
       await page.waitForFunction(() => {
-        const c = AtriumNavHost.canvas(), g = c.parentElement.querySelector(":scope > .atrium-gpu-board");
+        const c = WaffleNavHost.canvas(), g = c.parentElement.querySelector(":scope > .atrium-gpu-board");
         return g.width === c.width && g.height === c.height;
       },null,{timeout:3000});
       const settled = await layers();
       assert.notEqual(settled.position,"absolute");
       assert.deepEqual(settled.board,settled.canvas,"at rest the GPU board layer has the canvas's size and place");
     }
-    await page.evaluate(layout => {restoreGpuSash(); AtriumDock.apply(layout,{quiet:true});},layout);
+    await page.evaluate(layout => {restoreGpuSash(); WaffleDock.apply(layout,{quiet:true});},layout);
     await frames(3);
-    await page.evaluate(id => AtriumNavHost.selectDocument(id),original);
+    await page.evaluate(id => WaffleNavHost.selectDocument(id),original);
 
     // ---- 4. Document tabs: left, top and bottom edges split there, and the preview is the pane it fills
-    const names = () => page.evaluate(() => {const H = AtriumNavHost, docs = H.project().documents; return {down: document.getElementById("editor-panes").classList.contains("split-down"),
+    const names = () => page.evaluate(() => {const H = WaffleNavHost, docs = H.project().documents; return {down: document.getElementById("editor-panes").classList.contains("split-down"),
       docs: H.panes().map(p => docs.find(d => d.id === p.docId)?.name), rects: H.panes().map(p => {const r = p.canvas.parentElement.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round);})};});
-    const select = name => page.evaluate(name => AtriumNavHost.selectDocument(AtriumNavHost.project().documents.find(d => d.name === name).id), name);
+    const select = name => page.evaluate(name => WaffleNavHost.selectDocument(WaffleNavHost.project().documents.find(d => d.name === name).id), name);
     async function dragTab(name, fx, fy, scope = "") {
       const t = await page.locator(scope + " .document-tab[data-tab]:visible", {hasText: name}).first().boundingBox();
       const host = await page.locator("#editor-panes").boundingBox(), x = host.x + host.width * fx, y = host.y + host.height * fy;
@@ -445,7 +445,7 @@ async function dockBeta(browser) {
       assert.equal(after.docs[k], "Analog front end", side + " edge puts the tab in pane " + (k + 1) + ": " + JSON.stringify(after.docs));
       assert.equal(after.docs[1 - k], "Sensor board", side + " edge keeps the shown document beside it");
       assert.deepEqual(shown.rect, after.rects[k], side + " preview is the pane the document fills");
-      await page.evaluate(() => AtriumNavHost.act("split-close")); await frames(2);
+      await page.evaluate(() => WaffleNavHost.act("split-close")); await frames(2);
     }
     // Split: a pane's only tab dropped on the top edge turns the split and the panes trade places.
     await select("Sensor board");
@@ -453,11 +453,11 @@ async function dockBeta(browser) {
     const turned = await dragTab("Analog front end", .5, .12, '.pane-tabs[data-pane="1"]'), after = await names();
     assert.deepEqual([after.down, after.docs], [true, ["Analog front end", "Sensor board"]], "the split turns, the dragged pane on top: " + JSON.stringify(after));
     assert.deepEqual(turned.rect, after.rects[0], "the preview is the top pane");
-    await page.evaluate(() => AtriumNavHost.act("split-close")); await frames(2);
+    await page.evaluate(() => WaffleNavHost.act("split-close")); await frames(2);
 
     // dragover does arithmetic only: synthetic drags over the editor, timed per event.
     const cost = await page.evaluate(() => {
-      const host = document.getElementById("editor-panes"), canvas = AtriumNavHost.canvas(), b = host.getBoundingClientRect(), id = AtriumNavHost.project().documents[0].id;
+      const host = document.getElementById("editor-panes"), canvas = WaffleNavHost.canvas(), b = host.getBoundingClientRect(), id = WaffleNavHost.project().documents[0].id;
       const dt = new DataTransfer(); dt.setData("application/x-atrium-document", id);
       const times = [];
       for (let i = 0; i < 300; i++) {
@@ -472,7 +472,7 @@ async function dockBeta(browser) {
     });
     assert.ok(cost.median < 0.5 && cost.max < 4, "dragover stays cheap: " + JSON.stringify(cost));
 
-    await page.evaluate(() => AtriumMessages.show(AtriumNavHost.messageContext(), {
+    await page.evaluate(() => WaffleMessages.show(WaffleNavHost.messageContext(), {
       title:"Previous project report", group:"Import", messages:[{class:"Info",text:"Previous project result"}],
       rerun:() => {}, rerunLabel:"Recheck previous project", actions:[{label:"Use previous result",run:() => {}}],
     }));
@@ -480,7 +480,7 @@ async function dockBeta(browser) {
       .filter(button => !button.hidden && /Recheck previous project|Use previous result/.test(button.textContent)).map(button => button.textContent));
     const beforeSwitch = await previousActions();
     assert.equal(beforeSwitch.length,2,"the project report supplies both actions");
-    await page.evaluate(() => AtriumLazy.need("AtriumBoardShape"));
+    await page.evaluate(() => WaffleLazy.need("WaffleBoardShape"));
     await select("Analog front end");
     await select("Sensor board");
     await page.locator('#inspector details[data-disclosure-key$="/Board Shape"]').evaluate(shape => {shape.open = true;});
@@ -488,19 +488,19 @@ async function dockBeta(browser) {
     assert.deepEqual(await previousActions(),beforeSwitch,"switching tabs keeps the current project's report actions");
     await select("Sensor board");
     const retired = await page.evaluate(async () => {
-      const host = AtriumNavHost, id = host.doc().id;
+      const host = WaffleNavHost, id = host.doc().id;
       const shape = document.querySelector('#inspector details[data-disclosure-key$="/Board Shape"]');
       const row = document.querySelector(`#documents [data-doc="${CSS.escape(id)}"]`);
       const handlers = typeof shape?.ontoggle === "function" && typeof row?.onclick === "function";
       const expanded = shape?.open === true;
-      const replacement = Atrium.project("Replacement project", []);
+      const replacement = Waffle.project("Replacement project", []);
       await host.replaceProject(replacement,{force:true,dirty:false});
       return {handlers,expanded,connected:shape?.isConnected || row?.isConnected,
         released:shape?.ontoggle === null && row?.onclick === null};
     });
     assert.deepEqual(retired,{handlers:true,expanded:true,connected:false,released:true},"retired controls release handlers and live tab controls preserve expansion");
     assert.deepEqual(await previousActions(),[],"replacing the project drops its previous report actions");
-    assert.equal(await page.evaluate(() => AtriumMessages.messages().some(row => row.text === "Previous project result")),false);
+    assert.equal(await page.evaluate(() => WaffleMessages.messages().some(row => row.text === "Previous project result")),false);
     assert.deepEqual(errors, [], "no page errors");
     console.log("browser-dock-beta: ok (dragover median " + cost.median.toFixed(3) + " ms, max " + cost.max.toFixed(2) + " ms; " + resize.checks + " resize checks; sash widths " + [beforeDrag.dockWidth,...dragWidths,released.dockWidth,keyed.dockWidth,cancelled.dockWidth].join(" → ") + ")");
   } finally {

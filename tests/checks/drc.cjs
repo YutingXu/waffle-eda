@@ -1,17 +1,17 @@
 "use strict";
-// Design rule check engine (AtriumRules.drc) and the DRC report (AtriumDRC.report).
+// Design rule check engine (WaffleRules.drc) and the DRC report (WaffleDRC.report).
 const assert=require("node:assert/strict");
 require("../../app/core/model.js");require("../../app/pcb/pcb-appearance.js");require("../../app/checks/connectivity.js");require("../../app/core/geometry.js");
-const geometry = globalThis.AtriumGeometry;
+const geometry = globalThis.WaffleGeometry;
 let distanceCalls = null;
-globalThis.AtriumGeometry = {...geometry,closestSegments(...points) {
+globalThis.WaffleGeometry = {...geometry,closestSegments(...points) {
   if (distanceCalls != null) distanceCalls++;
   return geometry.closestSegments(...points);
 }};
 require("../../app/checks/rules.js");
-globalThis.AtriumGeometry = geometry;
+globalThis.WaffleGeometry = geometry;
 require("../../app/checks/drc.js");require("../../app/pcb/length-tuning.js");
-const R=AtriumRules, scope=AtriumDesignQueryRecord.selector, defs=new Map();
+const R=WaffleRules, scope=WaffleDesignQueryRecord.selector, defs=new Map();
 const base=R.create();
 const withRules=(f,set=base)=>{const c=JSON.parse(JSON.stringify(set));f(c);R.validate(c);return c;};
 const rule=(type,name,props)=>({id:"t-"+name,type,name,comment:"",enabled:true,priority:1,scope:scope("all"),...(R.types[type].two?{scope2:scope("all")} : {}),...props});
@@ -123,7 +123,7 @@ close(of(out,"holeToHole")[0].actual,.2);
   const outer=[[0,0],[10,0],[10,10],[0,10]], hole=[[8,2],[2,2],[2,8],[8,8]];
   const contour=points=>points.map((a,i)=>({kind:"line",a,b:points[(i+1)%points.length]}));
   const fill={id:"fill",kind:"graphic",net:"A",layer:"Top",fill:true,points:outer,
-    regionShape:{version:1,sig:AtriumBoardShape.signature(outer),contour:contour(outer),cutouts:[contour(hole)]}};
+    regionShape:{version:1,sig:WaffleBoardShape.signature(outer),contour:contour(outer),cutouts:[contour(hole)]}};
   const check=x=>run([fill,pad("in","B",x,5,.4,.4,"round")],base,{types:["clearance","short"]});
   assert.equal(of(check(5),"short").length,0);
   assert.equal(of(check(5),"clearance").length,0,"clearance is measured to the rim of the open cutout");
@@ -195,12 +195,12 @@ assert.deepEqual(of(out,"diffPairsRouting").map(v=>[v.what,v.required]),[["Pair 
     // Rule subjects differ by layer and substack. Repeated hits and misses share each lookup.
     assert.equal(lookups,4,"one differential-pair rule lookup per layer and substack");
   };
-  const oldFlex=globalThis.AtriumRigidFlex, oldStack=globalThis.AtriumStackup;
-  globalThis.AtriumRigidFlex={
+  const oldFlex=globalThis.WaffleRigidFlex, oldStack=globalThis.WaffleStackup;
+  globalThis.WaffleRigidFlex={
     regionsResolved:()=>({split:false}),
     piecesAlong:(_d,[a,b])=>[{a,b,stack:a[1]<2?"rigid":"flex"}]
   };
-  globalThis.AtriumStackup={profileValues:(_d,_profile,layer,_defs,stack)=>layer==="Top" ? {
+  globalThis.WaffleStackup={profileValues:(_d,_profile,layer,_defs,stack)=>layer==="Top" ? {
     width:.2,minWidth:.15,maxWidth:.25,gap:.2,minGap:stack==="flex"?.25:.15,maxGap:.3,
     result:{delay:1,eeff:2}
   }:null};
@@ -224,14 +224,14 @@ assert.deepEqual(of(out,"diffPairsRouting").map(v=>[v.what,v.required]),[["Pair 
       assert.ok(rows[4].actual>2,"uncoupled samples are still evaluated");
     });
     check(pairRules(c=>{
-      c.list.find(r=>r.type==="diffPairsRouting").scope=AtriumDesignQueryRecord.create('object where net.name = "unmatched"');
+      c.list.find(r=>r.type==="diffPairsRouting").scope=WaffleDesignQueryRecord.create('object where net.name = "unmatched"');
     }),result=>{
       assert.equal(result.complete,true);
       assert.deepEqual(result.violations,[],"a missing rule stays missing across the negative segments");
     });
   } finally {
-    globalThis.AtriumRigidFlex=oldFlex;
-    globalThis.AtriumStackup=oldStack;
+    globalThis.WaffleRigidFlex=oldFlex;
+    globalThis.WaffleStackup=oldStack;
   }
 }
 
@@ -283,7 +283,7 @@ const matched=of(out,"matchedLengths");
 assert.deepEqual(matched.map(v=>[v.ruleName,v.id,v.what]),[["ClockMatch","cp","Intra-pair skew"],["BusMatch","d2","Length"]].sort((a,b)=>matched.findIndex(v=>v.id===a[1])-matched.findIndex(v=>v.id===b[1])));
 assert.equal(matched.find(v=>v.id==="d2").target,10);close(matched.find(v=>v.what==="Intra-pair skew").actual,.3);
 assert.ok(out.notes.some(n=>/thickness is unknown/.test(n)));
-// One length engine (AtriumLength): a via barrel counts between the copper layers it connects (copper
+// One length engine (WaffleLength): a via barrel counts between the copper layers it connects (copper
 // centre to copper centre); a via with copper on one side only is a stub and adds nothing.
 const down=(id,net,x,y,len=.4)=>track(id,net,[[x,y],[x,y+len]],.2,"Bottom");
 out=run([...items,via("vx","D2",4,2,.6,.3),down("b1","D2",4,2)],hs,{},{thickness:1.6});
@@ -294,9 +294,9 @@ lengths=R.netLengths(board([...items,via("vx","D2",4,2)],{thickness:1.6}),defs);
 close(lengths.get("D2").length,4);close(lengths.get("D2").viaLength,0);assert.equal(lengths.get("D2").vias,1);
 lengths=R.netLengths(board([...items,via("vx","D2",4,2),down("b1","D2",4,2)],{thickness:1.6}),defs,{viaHeights:false});
 close(lengths.get("D2").length,4.4,"via_heights:false leaves the barrel out");
-globalThis.AtriumStackup={thickness:()=>2};
-close(R.netLengths(board([via("v","N",0,0),track("a","N",[[0,0],[1,0]]),down("b","N",0,0,1)],{thickness:1.6}),defs).get("N").length,4,"AtriumStackup.thickness wins over board.thickness");
-delete globalThis.AtriumStackup;
+globalThis.WaffleStackup={thickness:()=>2};
+close(R.netLengths(board([via("v","N",0,0),track("a","N",[[0,0],[1,0]]),down("b","N",0,0,1)],{thickness:1.6}),defs).get("N").length,4,"WaffleStackup.thickness wins over board.thickness");
+delete globalThis.WaffleStackup;
 const blind={...via("bv","N",0,0),fromLayer:"Top",toLayer:"Inner 1"};
 close(R.netLengths(board([blind,track("t","N",[[0,0],[1,0]]),track("u","N",[[0,0],[0,1]],.2,"Inner 1"),track("i","X",[[0,0],[1,0]],.2,"Inner 2")],{thickness:1.5}),defs).get("N").viaLength,.5,"blind via spans one of three layer gaps");
 
@@ -309,10 +309,10 @@ assert.throws(()=>R.drc({kind:"schematic",items:[]},defs,base),/PCB/);
 
 // Report export.
 out=run([track("a","A",[[0,0],[3,0]]),track("b","B",[[0,.35],[3,.35]]),track("thin","C",[[0,5],[1,5]],.1)]);
-const html=AtriumDRC.report(out,{board:"Main <board>",project:"P",unit:"mil",rules:base,date:new Date(0)});
+const html=WaffleDRC.report(out,{board:"Main <board>",project:"P",unit:"mil",rules:base,date:new Date(0)});
 assert.match(html,/^<!doctype html>/);assert.match(html,/Main &lt;board&gt;/);assert.match(html,/Rule violations: <b>2<\/b>/);
 assert.match(html,/Clearance Constraint \(Minimum clearance=7\.874mil\) \(All\),\(All\)/);assert.match(html,/5\.906mil &lt; 7\.874mil/);
-assert.equal(AtriumDRC.message(of(out,"width")[0],"mm"),"Width Constraint: (0.1mm < 0.15mm) Track (Top Layer) C");
+assert.equal(WaffleDRC.message(of(out,"width")[0],"mm"),"Width Constraint: (0.1mm < 0.15mm) Track (Top Layer) C");
 
 // Performance: a dense 25k-object board stays well under a few seconds.
 const dense=[];let seed=3;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;

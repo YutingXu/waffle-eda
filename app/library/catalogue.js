@@ -14,18 +14,18 @@
 //    field terms: value:10k tol:1% v:50 pkg:0603 pins:3 pins>8 mount:smd cat:diode has:footprint.
 //  * Index: one record per def, built lazily on first use and cached until the def changes.
 //
-//   AtriumCatalogue.find(query, {project, defs, limit, all}) -> [{id, name, category, value, package, …}]
-//   AtriumCatalogue.get(id, {project, defs})                 -> the def (hidden duplicates included)
-//   AtriumCatalogue.query(defs, query, {ids, state, keep, footprints}) -> {items, counts, hidden}
-//   AtriumCatalogue.render(list, o)        Place › Component: facets | tree | preview
-//   AtriumCatalogue.preview(host, def, o)  symbol + footprint side by side, plus parameters
-//   AtriumCatalogue.facetsUI(host, key, counts, onChange, o)
-//   AtriumCatalogue.tree(list, defs, row, o)
+//   WaffleCatalogue.find(query, {project, defs, limit, all}) -> [{id, name, category, value, package, …}]
+//   WaffleCatalogue.get(id, {project, defs})                 -> the def (hidden duplicates included)
+//   WaffleCatalogue.query(defs, query, {ids, state, keep, footprints}) -> {items, counts, hidden}
+//   WaffleCatalogue.render(list, o)        Place › Component: facets | tree | preview
+//   WaffleCatalogue.preview(host, def, o)  symbol + footprint side by side, plus parameters
+//   WaffleCatalogue.facetsUI(host, key, counts, onChange, o)
+//   WaffleCatalogue.tree(list, defs, row, o)
 // v1 names (pick, matches, facets, category, groupOf, hidden, uniqueFootprints, packageOf,
 // subtitle, fold, compact, GROUPS, SUPERSEDED) keep working.
-globalThis.AtriumCatalogue = (() => {
+globalThis.WaffleCatalogue = (() => {
   // ------------------------------------------------------------------ text
-  const fold = text => (globalThis.AtriumParts?.fold || (s => String(s ?? "").normalize("NFKC").toLowerCase().replace(/[‐-―−﹣－]/g, "-")))(text);
+  const fold = text => (globalThis.WaffleParts?.fold || (s => String(s ?? "").normalize("NFKC").toLowerCase().replace(/[‐-―−﹣－]/g, "-")))(text);
   const compact = text => fold(text).replace(/\s+/g, "");
   const collator = new Intl.Collator("en", {numeric: true, sensitivity: "base"});
   const natural = (a, b) => collator.compare(String(a), String(b));
@@ -117,7 +117,7 @@ globalThis.AtriumCatalogue = (() => {
   let built = 0; // records built so far (tests and the perf probe read it)
   function rec(def) {
     let r = recs.get(def);
-    const version = globalThis.AtriumUndoStore?.definitionVersion?.(def);
+    const version = globalThis.WaffleUndoStore?.definitionVersion?.(def);
     const height = +(def.footprint?.height || def.height || 0);
     if (r && version === r.version && r.descr === def.description && r.rawId === def.id && r.n === def.name && r.v === def.value && r.c === def.category && r.fp === def.footprint && r.sy === def.symbol && r.pa === def.parameters && r.pr === def.prefix && r.pkg === def.package && r.num.height === height) return r;
     built++;
@@ -210,7 +210,7 @@ globalThis.AtriumCatalogue = (() => {
     return searchCatalogue(queryRows, defs, q, o);
   }
   function searchCatalogue(run, ...args) {
-    const timing = globalThis.AtriumDiagnostics?.performance?.begin("library", "search");
+    const timing = globalThis.WaffleDiagnostics?.performance?.begin("library", "search");
     if (!timing) return run(...args);
     try {
       const result = run(...args);
@@ -543,8 +543,8 @@ globalThis.AtriumCatalogue = (() => {
     if (o.defs) return o.defs;
     const out = [...(o.project?.library || [])], have = new Set(out.flatMap(d => [d.id, templateId(d)]));
     let starter;
-    try { starter = globalThis.AtriumStarterLibrary?.templates(); } catch { /* not loaded */ }
-    for (const d of [...(starter || []), ...(globalThis.AtriumParts?.catalogue || [])]) if (!have.has(d.id)) { have.add(d.id); out.push(d); }
+    try { starter = globalThis.WaffleStarterLibrary?.templates(); } catch { /* not loaded */ }
+    for (const d of [...(starter || []), ...(globalThis.WaffleParts?.catalogue || [])]) if (!have.has(d.id)) { have.add(d.id); out.push(d); }
     return out;
   }
   function summary(d) {
@@ -558,18 +558,18 @@ globalThis.AtriumCatalogue = (() => {
   function find(q, o = {}) {
     const defs = pool(o), id = String(q ?? "").trim(), exact = defs.find(d => d.id === id);
     if (exact) return [summary(exact)];
-    const members = o.project ? globalThis.AtriumComponentFamilies?.memberships(o.project) : null;
+    const members = o.project ? globalThis.WaffleComponentFamilies?.memberships(o.project) : null;
     return query(defs, q, {all: !!o.all, members}).items.slice(0, Math.max(1, o.limit ?? 25)).map(summary);
   }
   const get = (id, o = {}) => pool(o).find(d => d.id === id || d.catalogueId === id) || null;
 
   // ------------------------------------------------------------------ UI
   const hasDOM = () => !!globalThis.document?.createElement;
-  const el = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
+  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   // "Clear" and "Show more" are small quiet library buttons in the accent ink.
   const quietButton = (text, cls) => { const b = el("button", text, "ui-button " + cls); b.type = "button"; b.dataset.variant = "quiet"; b.dataset.size = "sm"; return b; };
   function rowIcons(def, target) {
-    if (globalThis.AtriumLibraryRows?.presenceIcons) return AtriumLibraryRows.presenceIcons(def, target);
+    if (globalThis.WaffleLibraryRows?.presenceIcons) return WaffleLibraryRows.presenceIcons(def, target);
     const icons = el("span", null, "ui-row-icons");
     icons.setAttribute("aria-hidden", "true");
     for (const kind of target ? [target] : ["schematic", "pcb"]) {
@@ -638,7 +638,7 @@ globalThis.AtriumCatalogue = (() => {
       if (values.length > cap) { const more = quietButton("Show all " + values.length, "cat-more"); more.dataset.ref = "more|" + k; more.onclick = () => { st.more.add(k); onChange(); }; opts.append(more); }
       g.append(opts); body.append(g);
     }
-    if (!shown) body.append(globalThis.AtriumUIKit ? AtriumUIKit.empty({text: "No parameters to filter by."}) : el("p", "No parameters to filter by.", "ui-empty"));
+    if (!shown) body.append(globalThis.WaffleUIKit ? WaffleUIKit.empty({text: "No parameters to filter by."}) : el("p", "No parameters to filter by.", "ui-empty"));
     if (focus) [...host.querySelectorAll("[data-ref]")].find(n => n.dataset.ref === focus)?.focus();
     return nActive;
   }
@@ -687,7 +687,7 @@ globalThis.AtriumCatalogue = (() => {
     if (!openFamilies) { openFamilies = new Set(); familyDisclosures.set(scope, openFamilies); }
     const grouped = [], ordinary = [];
     for (const d of defs) (members.has(d.id) ? grouped : ordinary).push(d);
-    const families = AtriumComponentFamilies.browse(o.owner, grouped);
+    const families = WaffleComponentFamilies.browse(o.owner, grouped);
     function branch(host, name, count, key, type, reveal, fill) {
       const node = el("details", null, "cat-node " + type);
       const summary = el("summary", null, "ui-chrome-action ui-chrome-action-compact ui-disclosure-marker"); summary.append(el("span", name), el("small", count));
@@ -747,14 +747,14 @@ globalThis.AtriumCatalogue = (() => {
     return true;
   }
   const sourced = def => param(def, /^(lcsc ?#?|lcsc part|mpn|manufacturer part number|supplier part number|jlc ?#?)$/i);
-  // Symbol and footprint side by side (live renders through AtriumCanvas.preview), then the
+  // Symbol and footprint side by side (live renders through WaffleCanvas.preview), then the
   // parameters. o.params === false shows the pictures only (the Library panel has its own list).
   function preview(host, def, o = {}) {
     cancelPreview(host);
     const box = el("div", null, "cat-pv"); box.dataset.def = def?.id || "";
     if (!def) {
       const text = o.choosePackage ? "Choose a package." : "Choose a component to preview.";
-      box.append(globalThis.AtriumUIKit ? AtriumUIKit.empty({text}) : el("p", text, "ui-empty"));
+      box.append(globalThis.WaffleUIKit ? WaffleUIKit.empty({text}) : el("p", text, "ui-empty"));
       host.append(box); return box;
     }
     const r = rec(def);
@@ -765,7 +765,7 @@ globalThis.AtriumCatalogue = (() => {
       if (o.onPlace) {
         const head = el("div", null, "cat-pv-head"), place = el("button", "Place", "cat-place ui-button"); place.dataset.variant = "primary";
         place.type = "button"; place.onclick = () => o.onPlace(def);
-        globalThis.AtriumNavCommon?.shortcutTitle(place, "Place " + def.name, "Enter", " from the selected row");
+        globalThis.WaffleNavCommon?.shortcutTitle(place, "Place " + def.name, "Enter", " from the selected row");
         head.append(t, place); box.append(head);
       } else box.append(t);
     }
@@ -811,8 +811,8 @@ globalThis.AtriumCatalogue = (() => {
       const id = el("dd", def.id, "cat-id"); dl.append(el("dt", "Library id"), id);
       box.append(dl);
       const s = sourced(def);
-      if (globalThis.AtriumUIKit) {
-        box.append(AtriumUIKit.notice({tone: s ? "success" : "warning", text: s ? "Supplier part: " + s : "Generic part: needs sourcing before ordering (BOM › Optimise › Suppliers)."}));
+      if (globalThis.WaffleUIKit) {
+        box.append(WaffleUIKit.notice({tone: s ? "success" : "warning", text: s ? "Supplier part: " + s : "Generic part: needs sourcing before ordering (BOM › Optimise › Suppliers)."}));
       } else {
         box.append(el("p", s ? "Supplier part: " + s : "Generic part: needs sourcing before ordering (BOM › Optimise › Suppliers).", "ui-notice"));
       }
@@ -821,9 +821,9 @@ globalThis.AtriumCatalogue = (() => {
     host.append(box);
     if (drawings.length) previewFrames.set(host, requestAnimationFrame(() => {
       previewFrames.delete(host);
-      if (!box.isConnected || document.visibilityState === "hidden" || globalThis.AtriumPower?.visible?.() === false ||
+      if (!box.isConnected || document.visibilityState === "hidden" || globalThis.WafflePower?.visible?.() === false ||
           box.closest("[hidden], .dock-inactive, dialog:not([open])") || box.checkVisibility?.() === false) return;
-      for (const [canvas, kind] of drawings) try { (o.draw || globalThis.AtriumCanvas?.preview)?.(canvas, def, kind); } catch {}
+      for (const [canvas, kind] of drawings) try { (o.draw || globalThis.WaffleCanvas?.preview)?.(canvas, def, kind); } catch {}
     }));
     return box;
   }
@@ -838,7 +838,7 @@ globalThis.AtriumCatalogue = (() => {
       const dialog = list.closest("dialog"), search = dialog?.querySelector("#library-search");
       dialog?.classList.add("cat-wide");
       const close = dialog?.querySelector('[data-action="close-dialog"]');
-      if (close) globalThis.AtriumNavCommon?.shortcutTitle(close, "Close library", "Escape");
+      if (close) globalThis.WaffleNavCommon?.shortcutTitle(close, "Close library", "Escape");
       const closed = () => { cancelPreview(pv); stateOf(key).selected = null; stateOf(key).owner = null; };
       dialog?.addEventListener("beforetoggle", e => { if (e.newState === "closed") closed(); });
       dialog?.addEventListener("cancel", () => cancelPreview(pv));
@@ -874,7 +874,7 @@ globalThis.AtriumCatalogue = (() => {
     const key = o.key || "dialog", st = stateOf(key), target = o.target || "schematic", q = String(o.query || "");
     if (st.owner !== o.owner) { st.owner = o.owner; st.selected = null; }
     const t0 = globalThis.performance?.now?.() || 0;
-    const members = globalThis.AtriumComponentFamilies?.memberships(o.owner);
+    const members = globalThis.WaffleComponentFamilies?.memberships(o.owner);
     const res = query(o.pool, q, {ids: o.ids, state: st.facets, footprints: o.footprints, keep: o.keep, members});
     const sh = shell(list, key);
     const dialog = list.closest("dialog"), manage = dialog?.querySelector("#manage-library-families");
@@ -882,8 +882,8 @@ globalThis.AtriumCatalogue = (() => {
       manage.disabled = false;
       manage.onclick = async () => {
         try {
-          if (!globalThis.AtriumLibraryFamiliesUI) await AtriumLazy.need("AtriumLibrary");
-          if (dialog.open) AtriumLibraryFamiliesUI.manage(o.manage, {done: o.onChange});
+          if (!globalThis.WaffleLibraryFamiliesUI) await WaffleLazy.need("WaffleLibrary");
+          if (dialog.open) WaffleLibraryFamiliesUI.manage(o.manage, {done: o.onChange});
         } catch (e) { o.manage.info?.(e.message); }
       };
     }

@@ -1,40 +1,40 @@
 "use strict";
 // Design Rule Check panel (Tools › Design Rule Check). The rule engine lives in
-// rules.js (AtriumRules.drc) so the MCP runner can use it without the UI. This
+// rules.js (WaffleRules.drc) so the MCP runner can use it without the UI. This
 // panel lists violations grouped by rule, like Altium's Messages panel, locates
 // them on the board and exports an HTML report.
-globalThis.AtriumDRC = (() => {
-  const R=()=>globalThis.AtriumRules;
-  // AtriumDRC.run(board, defs, rules?, options?) — same as AtriumRules.drc.
+globalThis.WaffleDRC = (() => {
+  const R=()=>globalThis.WaffleRules;
+  // WaffleDRC.run(board, defs, rules?, options?) — same as WaffleRules.drc.
   const run=(doc,defs,rules,options)=>R().drc(doc,defs,rules,options);
 
   // The modules an editor-thread check of these rules needs: the rule query compiler and the
-  // optional rule modules (AtriumRules.modulesFor). Undefined when everything is loaded. An optional
+  // optional rule modules (WaffleRules.modulesFor). Undefined when everything is loaded. An optional
   // module that fails to load is not asked for again: its rules are checked without it and the
   // result notes the missing module, so a check never waits on it twice.
   const unavailable = new Set();
   function prepare(rules) {
-    const lazy = globalThis.AtriumLazy;
+    const lazy = globalThis.WaffleLazy;
     if (!lazy?.need) return;
-    const query = !globalThis.AtriumDesignQuery && lazy.needsRuleQuery?.(rules, "pcb") ? lazy.need("AtriumDesignQuery") : null;
+    const query = !globalThis.WaffleDesignQuery && lazy.needsRuleQuery?.(rules, "pcb") ? lazy.need("WaffleDesignQuery") : null;
     const optional = (R()?.modulesFor?.(rules) || []).filter(name => !unavailable.has(name)).map(name =>
       lazy.need(name).then(() => {if (!globalThis[name]) unavailable.add(name);}, () => {unavailable.add(name);}));
     if (query || optional.length) return Promise.all([query, ...optional]);
   }
 
   function batch(doc, defs, rules, options) {
-    const span = globalThis.AtriumDiagnostics?.performance?.begin("drc", "check");
+    const span = globalThis.WaffleDiagnostics?.performance?.begin("drc", "check");
     return span ? span.run(checkBoard, doc, defs, rules, options) : checkBoard(doc, defs, rules, options);
   }
   function checkBoard(doc, defs, rules, options = {}) {
     const result = run(doc, defs, rules, options);
-    if (!R().checkSelected(doc,"clearance",options) || !globalThis.AtriumDRCPours) {
+    if (!R().checkSelected(doc,"clearance",options) || !globalThis.WaffleDRCPours) {
       options.onPours?.([]);
       return result;
     }
     const cap = options.limit ?? 2000, pours = options.onPours ? [] : null;
     let byId, count = 0;
-    const checked = globalThis.AtriumDRCPours.verify(doc, defs, rules, {...options, onViolation(v) {
+    const checked = globalThis.WaffleDRCPours.verify(doc, defs, rules, {...options, onViolation(v) {
       byId ??= new Map(result.rules.map(rule => [rule.id, rule]));
       const rule = byId.get(v.ruleId);
       if (!rule) return;

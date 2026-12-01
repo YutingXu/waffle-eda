@@ -1,7 +1,7 @@
 "use strict";
 
 // Sheet symbols, sheet entries and free text open a form only when their placement needs input.
-globalThis.AtriumSchObjectForms = (() => {
+globalThis.WaffleSchObjectForms = (() => {
   // A small modal form. fields: [{key,label,value,options?,type?}]. Resolves values or null.
   function ask(ctx, title, fields, {quick = null, note = ""} = {}) {
     const {el, button} = ctx;
@@ -43,12 +43,12 @@ globalThis.AtriumSchObjectForms = (() => {
       };
       d.onclose = () => done(null);
       const initialFocus = Object.values(inputs)[0] || d.querySelector("button");
-      globalThis.AtriumShell?.adoptDialog?.(d, {title:form.firstElementChild, body:form, actions, initialFocus});
+      globalThis.WaffleShell?.adoptDialog?.(d, {title:form.firstElementChild, body:form, actions, initialFocus});
       d.showModal(); initialFocus?.focus();
     });
   }
   async function sheetSymbol(c, begin) {
-    const doc = c.doc(), project = c.project(), A = globalThis.Atrium;
+    const doc = c.doc(), project = c.project(), A = globalThis.Waffle;
     const others = project.documents.filter(d => d.kind === "schematic" && d.id !== doc.id);
     const r = await ask(c, "Place sheet symbol", [
       {key:"name", label:"Designator", value:"U_" + (others[0]?.name || "Sheet").replace(/\s+/g, "_")},
@@ -64,8 +64,8 @@ globalThis.AtriumSchObjectForms = (() => {
     begin("sheetsymbol", {name:r.name || "U_" + child.name, sheet:child.id}, "Click to place the sheet symbol for " + child.name + ".");
   }
   async function sheetEntry(ctx, p) {
-    const doc = ctx.doc(), A = globalThis.Atrium;
-    const {edgeAt, portsOf, IO, fitSymbol, entryPort} = globalThis.AtriumSchObjects;
+    const doc = ctx.doc(), A = globalThis.Waffle;
+    const {edgeAt, portsOf, IO, fitSymbol, entryPort} = globalThis.WaffleSchObjects;
     const tol = 6 / (ctx.view?.scale?.() || 4);
     const symbol = doc.items.filter(i => i.kind === "sheetsymbol").find(i => {const e = edgeAt(i, p); return e.distance <= Math.max(tol, .3) && p[0] >= i.x - tol && p[0] <= i.x + i.w + tol && p[1] >= i.y - tol && p[1] <= i.y + i.h + tol;});
     if (!symbol) {ctx.info("Click on the border of a sheet symbol."); return;}

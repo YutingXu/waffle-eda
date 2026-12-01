@@ -1,11 +1,11 @@
 "use strict";
 
-if (!globalThis.AtriumSHA256 && typeof require === "function") require("../core/sha256.js");
+if (!globalThis.WaffleSHA256 && typeof require === "function") require("../core/sha256.js");
 
 // MS-CFB versions 3 and 4. Keep the original directory, storage identities,
 // timestamps and unreferenced bytes. Growth appends sectors rather than reusing
 // the source file's unused sectors. A failed plan never writes to its input.
-globalThis.AtriumSourceFile = (() => {
+globalThis.WaffleSourceFile = (() => {
   const FREE=0xffffffff, END=0xfffffffe, FAT=0xfffffffd, DIF=0xfffffffc;
   const signature=[0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1];
   function bytesOf(value) {
@@ -200,7 +200,7 @@ globalThis.AtriumSourceFile = (() => {
     }
     return result;
   }
-  function sha256(input) { return globalThis.AtriumSHA256.bytes(bytesOf(input)); }
+  function sha256(input) { return globalThis.WaffleSHA256.bytes(bytesOf(input)); }
   // A source string cannot grant filesystem access. Only exact, unambiguous
   // names from the user's selected project members can supply model bytes.
   function* modelLinks(all, designs, files, pathOf = f => f.name) {

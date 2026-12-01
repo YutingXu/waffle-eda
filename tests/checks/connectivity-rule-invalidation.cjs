@@ -12,7 +12,7 @@ for (const name of ["model", "parts", "spatial", "sch-objects", "hierarchy", "bo
   "connectivity-live"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const {board} = require("../support/stitched-ground.cjs");
 
-const R = AtriumRules, L = AtriumConnectivityLive, C = AtriumConnectivity;
+const R = WaffleRules, L = WaffleConnectivityLive, C = WaffleConnectivity;
 const {project, doc, defs} = board();
 const gnd = r => r.nets.find(n => n.name === "GND").missing;
 const same = what => {
@@ -32,7 +32,7 @@ const items = doc.items, regions = doc.pcbDrawing.pours, before = JSON.stringify
 edit(r => {r.airGap = .6;});
 assert.equal(JSON.stringify(doc), before, "a project rule edit leaves the board itself unchanged");
 assert.ok(doc.items === items && doc.pcbDrawing.pours === regions);
-assert.equal(AtriumPolygonPour.state(doc, defs, {project}), "stale");
+assert.equal(WafflePolygonPour.state(doc, defs, {project}), "stale");
 assert.equal(same("inherited rule edited"), 1, "the stale pour no longer joins ground");
 edit(r => {r.airGap = .3;});
 assert.equal(same("rule restored"), 0, "restoring the rule restores the fresh copper");

@@ -10,7 +10,7 @@
 //
 // Measured, per transport:
 //   cost     main-thread cost of each local edit kind on the host while the session is live:
-//            the editor command, the publication (AtriumCollabLive.flush: Undo journal range,
+//            the editor command, the publication (WaffleCollabLive.flush: Undo journal range,
 //            CRDT commit, sealing and queueing), and the CRDT commit alone with whether the editor
 //            passed scoped `updates` and whether the full diff(next) ran; and on the guest the cost
 //            of applying it (receive, preparePatch with its project materialisation and validation,
@@ -33,7 +33,7 @@
 //            recorded the Undo journal with a full comparison (undo-store stats().full), how many
 //            items the journal range names for the board (the change set online DRC, redraw,
 //            minimap, pours and Design Insights read), and how many items online DRC passed to
-//            AtriumRules.drc (25,600 = the whole board).
+//            WaffleRules.drc (25,600 = the whole board).
 //   wire     messages and bytes the host sends: per edit kind (cost pass), and per second while the
 //            pointer travels with no edit, while an object is dragged before the drop, and for a
 //            burst of 20 nudges; plus the operation keys and bytes each edit kind publishes.
@@ -58,8 +58,8 @@ const log = (...a) => { if (!asJSON) console.error("perf-collab:", ...a); };
 
 async function design() {
   for (const file of ["app/core/model.js", "app/library/parts.js", "tests/pcb/dense-board.js"]) require(path.join(root, file));
-  const p = Atrium.project("Dense", AtriumParts.catalogue);
-  p.documents[1] = makeAtriumBenchmarkBoard().d;
+  const p = Waffle.project("Dense", WaffleParts.catalogue);
+  p.documents[1] = makeWaffleBenchmarkBoard().d;
   return JSON.stringify(p);
 }
 async function serve(project) {
@@ -110,7 +110,7 @@ function counters() {
   wrap(window.WebSocket?.prototype, "ws"); wrap(window.RTCDataChannel?.prototype, "dc"); wrap(window.BroadcastChannel?.prototype, "bc");
   // Name the edit pipeline's jobs (app/editor/edit-pipeline.js) among the wake-up sources.
   let pipeline;
-  Object.defineProperty(window, "AtriumEditPipeline", {configurable: true, get: () => pipeline, set(v) {
+  Object.defineProperty(window, "WaffleEditPipeline", {configurable: true, get: () => pipeline, set(v) {
     pipeline = v && typeof v.create === "function" ? Object.freeze({...v, create(...a) {
       const p = v.create(...a);
       return {...p, stage(phase, key, callback, o) {
@@ -122,7 +122,7 @@ function counters() {
 }
 // In-page instrumentation of the live session (installed after start or join; again after a replica swap).
 function instrument() {
-  const S = AtriumCollabLive.session(), r = S.r, H = AtriumNavHost, now = () => performance.timeOrigin + performance.now();
+  const S = WaffleCollabLive.session(), r = S.r, H = WaffleNavHost, now = () => performance.timeOrigin + performance.now();
   const pc = window.pc ||= {commits: [], receives: [], patches: [], frames: [], snapshots: []};
   if (r.pcWrapped) return Object.isFrozen(H);
   r.pcWrapped = true;
@@ -155,20 +155,20 @@ function instrument() {
 }
 // The guest's change-set reading after an edit: journal syncs (a full one compares every object),
 // the board's journal range (what online DRC, redraw, minimap, pours and Design Insights read), and
-// the items online DRC hands to AtriumRules.drc (wrapped once the rules module has loaded).
+// the items online DRC hands to WaffleRules.drc (wrapped once the rules module has loaded).
 function scopeMark() {
-  const R = globalThis.AtriumRules;
+  const R = globalThis.WaffleRules;
   if (R && !R.pcWrapped && !Object.isFrozen(R)) {
     const drc = R.drc;
     R.drc = function (doc, ...a) { pc.drc.calls++; pc.drc.items += doc?.items?.length || 0; return drc.call(this, doc, ...a); };
     R.pcWrapped = true;
   }
-  const U = AtriumUndoStore, board = AtriumNavHost.project().documents.find(d => d.kind === "pcb" && d.items.length > 1000);
+  const U = WaffleUndoStore, board = WaffleNavHost.project().documents.find(d => d.kind === "pcb" && d.items.length > 1000);
   const seq = U.changed(board, null).seq, st = U.stats();
-  return {full: st.full, scoped: st.scoped, seq, drcCalls: pc.drc.calls, drcItems: pc.drc.items, drcWrapped: !!globalThis.AtriumRules?.pcWrapped};
+  return {full: st.full, scoped: st.scoped, seq, drcCalls: pc.drc.calls, drcItems: pc.drc.items, drcWrapped: !!globalThis.WaffleRules?.pcWrapped};
 }
 function scopeSince(m) {
-  const U = AtriumUndoStore, board = AtriumNavHost.project().documents.find(d => d.kind === "pcb" && d.items.length > 1000);
+  const U = WaffleUndoStore, board = WaffleNavHost.project().documents.find(d => d.kind === "pcb" && d.items.length > 1000);
   const range = U.changed(board, m.seq), st = U.stats();
   return {fullSyncs: st.full - m.full, scopedSyncs: st.scoped - m.scoped, journalIds: range.ids ? range.ids.size : "unknown",
     drcCalls: pc.drc.calls - m.drcCalls, drcItems: pc.drc.items - m.drcItems, drcWrapped: m.drcWrapped};
@@ -194,13 +194,13 @@ async function session(browser, base, mode, relayInfo, {saveFirst = false} = {})
     await page.goto(base + "/app/index.html");
     // Design insights (app/checks/insights-ui.js) run a long idle pass on this board with or without a
     // session; they are off unless --insights, so that idle and cost numbers are the session's own.
-    await page.evaluate(insights => { AtriumPref.set("insights.enabled", insights); }, insightsOn);
+    await page.evaluate(insights => { WafflePref.set("insights.enabled", insights); }, insightsOn);
     await page.goto(base + "/app/index.html");
     await page.getByRole("button", {name:"Continue to editor"}).click();
     await page.evaluate(async relayOnly => {
-      AtriumNavHost.canvas().focus();
-      AtriumPref.set("collab.path", relayOnly ? "relay" : "auto");
-      await AtriumLazy.need("AtriumCollabPresence");
+      WaffleNavHost.canvas().focus();
+      WafflePref.set("collab.path", relayOnly ? "relay" : "auto");
+      await WaffleLazy.need("WaffleCollabPresence");
     }, mode === "relay-only");
   }
   const cdp = await Promise.all(pages.map(async p => { const c = await p.context().newCDPSession(p); await c.send("Performance.enable"); return c; }));
@@ -209,38 +209,38 @@ async function session(browser, base, mode, relayInfo, {saveFirst = false} = {})
   const key = "PERF-COLLAB-LOOPBACK-ROOM-KEY-" + Math.random().toString(36).slice(2, 10).toUpperCase();
   const invite = await host.evaluate(async ({url, key, saveFirst}) => {
     const p = await (await fetch("/bench.waffle")).json();
-    await AtriumNavHost.replaceProject(p, {force:true, copy:true, dirty:false});
+    await WaffleNavHost.replaceProject(p, {force:true, copy:true, dirty:false});
     if (saveFirst) {
-      AtriumNavHost.act("save");
-      for (let k = 0; k < 200 && !(AtriumNavHost.folderProject?.() && !AtriumNavHost.isDirty?.()); k++) await new Promise(r => setTimeout(r, 50));
-      if (!AtriumNavHost.folderProject?.()) throw Error("the first save did not make a folder project");
+      WaffleNavHost.act("save");
+      for (let k = 0; k < 200 && !(WaffleNavHost.folderProject?.() && !WaffleNavHost.isDirty?.()); k++) await new Promise(r => setTimeout(r, 50));
+      if (!WaffleNavHost.folderProject?.()) throw Error("the first save did not make a folder project");
     }
-    return AtriumCollabLive.start(url, key);
+    return WaffleCollabLive.start(url, key);
   }, {url, key, saveFirst});
   await host.evaluate(instrument);
   // ---- join ----
   const sentBefore = await host.evaluate(() => ({...pcBytes}));
   const joined = await guest.evaluate(async ({url, key, invite}) => {
     const t0 = performance.now();
-    await AtriumCollabLive.join(url, key, {host: invite.host, salt: invite.salt});
+    await WaffleCollabLive.join(url, key, {host: invite.host, salt: invite.salt});
     const deadline = t0 + 120000;
-    while (!(AtriumCollabLive.session()?.r && AtriumCollabLive.session().editProject === AtriumNavHost.project())) {
-      if (performance.now() > deadline) throw Error("join timed out: " + AtriumCollabLive.session()?.status);
+    while (!(WaffleCollabLive.session()?.r && WaffleCollabLive.session().editProject === WaffleNavHost.project())) {
+      if (performance.now() > deadline) throw Error("join timed out: " + WaffleCollabLive.session()?.status);
       await new Promise(r => setTimeout(r, 10));
     }
     const adopted = performance.now();
     await new Promise(r => requestAnimationFrame(() => r()));
-    return {joinMs: adopted - t0, firstFrameMs: performance.now() - t0, items: AtriumNavHost.project().documents.reduce((n, d) => n + d.items.length, 0)};
+    return {joinMs: adopted - t0, firstFrameMs: performance.now() - t0, items: WaffleNavHost.project().documents.reduce((n, d) => n + d.items.length, 0)};
   }, {url, key, invite});
   const join = {...joined, ...(await host.evaluate(before => {
-    const S = AtriumCollabLive.session(), snap = JSON.stringify(S.r.snapshot());
+    const S = WaffleCollabLive.session(), snap = JSON.stringify(S.r.snapshot());
     return {snapshotBytes: snap.length, hostSnapshotMs: pc.snapshots[0]?.ms ?? null,
       hostSentBytes: pcBytes.ws + pcBytes.dc + pcBytes.bc - (before.ws + before.dc + before.bc)};
   }, sentBefore))};
   await guest.evaluate(instrument);
   // The editors' paths once settled (WebRTC may need a moment on loopback).
   await sleep(mode === "relay" ? 3000 : 500);
-  const pathOf = async p => p.evaluate(() => { const S = AtriumCollabLive.session(); return [...(S.t.paths?.() || new Map()).values()].join(",") || S.url; });
+  const pathOf = async p => p.evaluate(() => { const S = WaffleCollabLive.session(); return [...(S.t.paths?.() || new Map()).values()].join(",") || S.url; });
   join.paths = {host: await pathOf(host), guest: await pathOf(guest)};
   return {host, guest, pages, contexts, cdp, cpu, errors, join, invite, url, key};
 }
@@ -248,7 +248,7 @@ async function session(browser, base, mode, relayInfo, {saveFirst = false} = {})
 // Host-side edit kinds. Each returns timings measured synchronously inside the page.
 async function setupKinds(page) {
   return page.evaluate(async () => {
-    const H = AtriumNavHost, board = H.project().documents.find(d => d.kind === "pcb" && d.items.length > 1000);
+    const H = WaffleNavHost, board = H.project().documents.find(d => d.kind === "pcb" && d.items.length > 1000);
     H.selectDocument(board.id);
     const part = board.items.find(i => i.kind === "part" && !i.locked), track = board.items.find(i => i.kind === "track" && !i.locked);
     const vias = board.items.filter(i => i.kind === "via" && !i.locked).slice(0, 32).map(i => i.id);
@@ -256,12 +256,12 @@ async function setupKinds(page) {
     // A table on the schematic sheet for the cell edit (as app/notebook/table-editor.js edits one).
     let table = null;
     try {
-      await AtriumLazy.need(["AtriumTableData"]);
-      const T = AtriumTableData, sch = H.project().documents.find(d => d.kind === "schematic");
+      await WaffleLazy.need(["WaffleTableData"]);
+      const T = WaffleTableData, sch = H.project().documents.find(d => d.kind === "schematic");
       let n = 0; const state = T.create(8, 6, () => "pc-t" + (++n));
       H.selectDocument(sch.id);
       H.edit(() => sch.items.push({kind:"textframe", id:"pc-table", x:0, y:0, w:40, h:25, text:"Input", widget:{type:"table", state, fallback:{type:"text", text:"Input"}}}), "Add table");
-      AtriumCollabLive.flush();
+      WaffleCollabLive.flush();
       const made = H.project().documents.find(d => d.id === sch.id)?.items.find(i => i.id === "pc-table");
       table = {doc: sch.id, rows: state.rows.map(r => r.id), cols: state.columns.map(c => c.id), ok: !!made?.widget, exists: !!made, keys: made ? Object.keys(made) : null};
       H.selectDocument(board.id);
@@ -274,7 +274,7 @@ async function setupKinds(page) {
 }
 // kind, i -> in-page action. flush: publish explicitly (cost pass) or leave the 16 ms timer (latency pass).
 function runKind({kind, i, flush}) {
-  const H = AtriumNavHost, L = AtriumCollabLive, T = window.pcTargets, now = () => performance.timeOrigin + performance.now();
+  const H = WaffleNavHost, L = WaffleCollabLive, T = window.pcTargets, now = () => performance.timeOrigin + performance.now();
   const docOf = id => H.project().documents.find(d => d.id === id);
   if (kind === "table") { if (H.currentId() !== T.table.doc) H.selectDocument(T.table.doc); }
   else if (H.currentId() !== T.board) H.selectDocument(T.board);
@@ -296,7 +296,7 @@ function runKind({kind, i, flush}) {
   else if (kind === "paste") { H.executeKey("place-at-pointer", [10 + i * 3, -20]); }
   else if (kind === "undo") H.act("undo");
   else if (kind === "table") {
-    const TD = AtriumTableData, doc = H.doc(), item = doc.items.find(x => x.id === "pc-table"), prev = item.widget.state;
+    const TD = WaffleTableData, doc = H.doc(), item = doc.items.find(x => x.id === "pc-table"), prev = item.widget.state;
     const next = TD.change(prev, T.table.rows[i % T.table.rows.length], T.table.cols[i % T.table.cols.length], {content:{kind:"literal", text:"v" + i}});
     H.edit(() => { item.widget = {...item.widget, state: next}; }, "Edit table cell", [TD.cellUndoScope(doc, item, prev, next)]);
   }
@@ -325,11 +325,11 @@ const KINDS = ["move", "vertex", "property", "add", "delete", "paste", "undo", "
 async function costPass(s) {
   const out = {};
   const fullDiff = [];
-  for (let k = 0; k < 3; k++) fullDiff.push(await s.host.evaluate(() => { const S = AtriumCollabLive.session(), t = performance.now(); const ops = S.r.pcDiff(AtriumNavHost.project()); return {ms: performance.now() - t, ops: ops.length}; }));
+  for (let k = 0; k < 3; k++) fullDiff.push(await s.host.evaluate(() => { const S = WaffleCollabLive.session(), t = performance.now(); const ops = S.r.pcDiff(WaffleNavHost.project()); return {ms: performance.now() - t, ops: ops.length}; }));
   out.fullDiffMs = stat(fullDiff.map(x => x.ms)); out.fullDiffOps = fullDiff[0].ops;
   const rows = Object.fromEntries(KINDS.map(k => [k, []]));
   // The guest looks at the board, so its online DRC and redraw follow the remote edits.
-  await s.guest.evaluate(() => { const H = AtriumNavHost, b = H.project().documents.find(d => d.kind === "pcb" && d.items.length > 1000); H.selectDocument(b.id); });
+  await s.guest.evaluate(() => { const H = WaffleNavHost, b = H.project().documents.find(d => d.kind === "pcb" && d.items.length > 1000); H.selectDocument(b.id); });
   await sleep(2000);
   // Order: two warm-ups (a structural edit sets verifyNextDiff, so the following scoped edit runs
   // the full diff too: recorded as "afterStructural"), then reps per kind.
@@ -370,7 +370,7 @@ async function costPass(s) {
     };
   }
   // Whole-project audits (they run only at save and before leaving) and the repairs they published.
-  const audits = page => page.evaluate(() => { const {audits, repairs, repairedOps, refreshed, rebuilt} = AtriumCollabLive.session().r.stats(); return {audits, repairs, repairedOps, refreshed, rebuilt}; });
+  const audits = page => page.evaluate(() => { const {audits, repairs, repairedOps, refreshed, rebuilt} = WaffleCollabLive.session().r.stats(); return {audits, repairs, repairedOps, refreshed, rebuilt}; });
   out.replicaStats = {host: await audits(s.host), guest: await audits(s.guest)};
   return out;
 }
@@ -395,7 +395,7 @@ function wireNow() { const m = pcMessages, b = pcBytes; return {messages: m.ws +
 async function wirePass(s, seconds = 3) {
   const out = {};
   const box = await s.host.evaluate(() => {
-    const H = AtriumNavHost, T = window.pcTargets, board = H.project().documents.find(d => d.id === T.board);
+    const H = WaffleNavHost, T = window.pcTargets, board = H.project().documents.find(d => d.id === T.board);
     if (H.currentId() !== T.board) H.selectDocument(T.board);
     H.select([]); H.setTool("select");
     const rect = H.canvas().getBoundingClientRect(), part = board.items.find(x => x.id === T.part);
@@ -433,12 +433,12 @@ async function wirePass(s, seconds = 3) {
   await sleep(500);
   await measure("nudgeBurst20", async () => {
     await s.host.evaluate(async () => {
-      const H = AtriumNavHost; H.select([window.pcTargets.part]);
+      const H = WaffleNavHost; H.select([window.pcTargets.part]);
       for (let k = 0; k < 20; k++) { H.executeKey("nudge", [k % 2 ? -1 : 1, 0]); await new Promise(r => setTimeout(r, 25)); }
     });
     await sleep(1000);
   });
-  await s.host.evaluate(() => AtriumNavHost.select([]));
+  await s.host.evaluate(() => WaffleNavHost.select([]));
   return out;
 }
 // Every wake-up on both pages: first until two seconds pass with none (at most 60 s, as
@@ -474,18 +474,18 @@ async function idlePass(s) {
   return out;
 }
 // joined: whether the relay connection is up (null on builds without t.joined: then "open" means it).
-const state = p => p.evaluate(() => { const S = AtriumCollabLive.session(); return {connection: S.connection, joined: S.t.joined?.() ?? null, stalls: S.t.stats?.stalls ?? null, vv: S.r.vv(), paths: [...(S.t.paths?.() || new Map()).values()]}; });
+const state = p => p.evaluate(() => { const S = WaffleCollabLive.session(); return {connection: S.connection, joined: S.t.joined?.() ?? null, stalls: S.t.stats?.stalls ?? null, vv: S.r.vv(), paths: [...(S.t.paths?.() || new Map()).values()]}; });
 const relayUp = s => s.connection === "open" && s.joined !== false;
 // One known value per object, so each edit can be checked on the other side.
 const mark = (page, which, field, value) => page.evaluate(({which, field, value}) => {
-  const H = AtriumNavHost, board = H.project().documents.find(d => d.kind === "pcb" && d.items.length > 1000);
+  const H = WaffleNavHost, board = H.project().documents.find(d => d.kind === "pcb" && d.items.length > 1000);
   if (H.currentId() !== board.id) H.selectDocument(board.id);
   const [kind, n] = which.split(":"), it = board.items.filter(i => i.kind === kind && !i.locked)[+n || 0];
   H.edit(() => { it[field] = value; }, "Mark", [it]);
-  AtriumCollabLive.flush();
+  WaffleCollabLive.flush();
   return it.id;
 }, {which, field, value});
-const read = (page, id, field) => page.evaluate(({id, field}) => { for (const d of AtriumNavHost.project().documents) { const it = d.items.find(i => i.id === id); if (it) return it[field]; } return null; }, {id, field});
+const read = (page, id, field) => page.evaluate(({id, field}) => { for (const d of WaffleNavHost.project().documents) { const it = d.items.find(i => i.id === id); if (it) return it[field]; } return null; }, {id, field});
 // Per check, by name (a check without one is keyed by its place, so no check can hide another).
 async function arrived(checks) { const out = {}; for (const [i, c] of checks.entries()) out[c.name ?? i] = await read(c.page, c.id, c.field) === c.value; return out; }
 // Both editors back on the relay (with data channels kept, the session may have stayed "open").
@@ -515,7 +515,7 @@ async function waitAll(checks, since, ms = 30000) {
 // ms after since; null when they never settled. Lost edits are counted only after this (or at its
 // deadline), so lateness on a loaded machine is not reported as a loss, and a real loss still is.
 const shared = p => p.evaluate(() => {
-  const S = AtriumCollabLive.session(), text = AtriumCollabCRDT.canon(S.r.project());
+  const S = WaffleCollabLive.session(), text = WaffleCollabCRDT.canon(S.r.project());
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
   return {vv: Object.entries(S.r.vv()).sort().join(), digest: (h >>> 0).toString(36) + ":" + text.length};
@@ -587,14 +587,14 @@ async function stallPass(s, relayRef, seconds = 25) {
 // drop is known; a failed reconnect attempt follows, which empties the transport's relay queue),
 // inFlight (written into a socket that still looks open, which then dies).
 async function trimPass(s, relayRef) {
-  const count = p => p.evaluate(() => AtriumNavHost.project().documents.reduce((n, d) => n + d.items.length, 0));
+  const count = p => p.evaluate(() => WaffleNavHost.project().documents.reduce((n, d) => n + d.items.length, 0));
   const bigDelete = (page, kind, from, trim) => page.evaluate(({kind, from, trim}) => {
-    const H = AtriumNavHost, board = H.project().documents.find(d => d.kind === "pcb" && d.items.length > 1000);
+    const H = WaffleNavHost, board = H.project().documents.find(d => d.kind === "pcb" && d.items.length > 1000);
     if (H.currentId() !== board.id) H.selectDocument(board.id);
     const ids = board.items.filter(i => i.kind === kind && !i.locked).slice(from, from + 4200).map(i => i.id);
-    H.select(ids); H.act("delete"); AtriumCollabLive.flush();
+    H.select(ids); H.act("delete"); WaffleCollabLive.flush();
     // The trim the session's heartbeat makes (earlier builds: the log's own trim(), as it called it).
-    const S = AtriumCollabLive.session(), r = S.r, before = r.stats().log;
+    const S = WaffleCollabLive.session(), r = S.r, before = r.stats().log;
     let trimmed = false;
     if (trim) { if (S.heartbeat) { S.heartbeat(); trimmed = r.stats().log < before; } else trimmed = r.trim(); }
     return {deleted: ids.length, logBefore: before, trimmed, logAfter: r.stats().log};
@@ -621,7 +621,7 @@ async function main() {
   const browser = await chromium.launch({headless: true, ...(process.env.CHROME ? {executablePath: process.env.CHROME} : {channel: "chrome"}),
     args: ["--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
       "--disable-features=WebRtcHideLocalIpsWithMdns", "--no-first-run"]});
-  const result = {chrome: browser.version(), board: "makeAtriumBenchmarkBoard() 25,600 objects + default project", reps, idleSeconds, insights: insightsOn, transports: {}};
+  const result = {chrome: browser.version(), board: "makeWaffleBenchmarkBoard() 25,600 objects + default project", reps, idleSeconds, insights: insightsOn, transports: {}};
   const relayRef = {current: null};
   try {
     for (const mode of transports) {
@@ -642,7 +642,7 @@ async function main() {
         if (!skip.has("trim") && mode === "relay-only") t.trim = await trimPass(s, relayRef);
       } catch (e) { t.error = e.stack?.split("\n").slice(0, 3).join(" | "); }
       t.pageErrors = s.errors.slice(0, 5);
-      for (const p of s.pages) await p.evaluate(() => AtriumCollabLive.leave()).catch(() => {});
+      for (const p of s.pages) await p.evaluate(() => WaffleCollabLive.leave()).catch(() => {});
       for (const c of s.contexts) await c.close();
     }
   } finally {

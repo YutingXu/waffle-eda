@@ -7,8 +7,8 @@
 // The global document strip hides while split and comes back when the split closes. Per-pane tab lists
 // live in sessionStorage next to the split itself (editor.js "atrium-split-v1").
 //
-// Pure helpers (headless): AtriumSplitTabs.plan(groups, docIds, shown, activeIndex) -> groups
-globalThis.AtriumSplitTabs = (() => {
+// Pure helpers (headless): WaffleSplitTabs.plan(groups, docIds, shown, activeIndex) -> groups
+globalThis.WaffleSplitTabs = (() => {
   const KEY = "atrium-split-tabs-v1", MIME = "application/x-atrium-document", PANE = "application/x-atrium-pane", VIEW = "application/x-atrium-document-view";
   let host = null, groups = null, strips = [];
   const closed = new Set(); // tabs closed while split; shown again when a pane shows the document
@@ -27,7 +27,7 @@ globalThis.AtriumSplitTabs = (() => {
 
   function panes() {return host?.panes?.() || [];}
   const stacked = () => !!D()?.getElementById("editor-panes")?.classList.contains("split-down");
-  function el(tag, text, cls) { return AtriumNavCommon.elementIn(D(), tag, text, cls); }
+  function el(tag, text, cls) { return WaffleNavCommon.elementIn(D(), tag, text, cls); }
 
   // Show document id in pane k (its canvas takes focus, which activates the pane).
   function show(k, id) {
@@ -73,13 +73,13 @@ globalThis.AtriumSplitTabs = (() => {
     const ps = panes();
     if (ps.length < 2) {
       ps[0]?.canvas.focus();
-      const hint = globalThis.AtriumKeymap?.hintFor("split-toggle", host.doc().kind);
+      const hint = globalThis.WaffleKeymap?.hintFor("split-toggle", host.doc().kind);
       host.info("There is one pane. " + (hint ? hint + " splits the editor." : "Use Window › Split Right to open a second pane."));
       return;
     }
     const k = Math.max(0, ps.findIndex(p => p.active)), n = wrap ? (k + step + ps.length) % ps.length : Math.max(0, Math.min(ps.length - 1, k + step));
     const canvas = ps[n].canvas;
-    if (canvas.inert && globalThis.AtriumDocViews?.focusPane) globalThis.AtriumDocViews.focusPane(canvas);
+    if (canvas.inert && globalThis.WaffleDocViews?.focusPane) globalThis.WaffleDocViews.focusPane(canvas);
     else canvas.focus();
     const d = host.docById(ps[n].docId); host.info("Pane " + (n + 1) + " · " + (d?.name || ""));
   }
@@ -113,7 +113,7 @@ globalThis.AtriumSplitTabs = (() => {
   function bindDrop(stage, k) {
     if (stage.dataset.tabDrop) return; stage.dataset.tabDrop = "1";
     const ours = e => [...(e.dataTransfer?.types || [])].some(type => type === MIME || type === VIEW);
-    const highlight = on => globalThis.AtriumSpatialMotion?.target(stage, on);
+    const highlight = on => globalThis.WaffleSpatialMotion?.target(stage, on);
     stage.addEventListener("dragover", e => {if (!ours(e) || !groups) return; e.preventDefault(); highlight(true);});
     stage.addEventListener("dragleave", e => {if (!stage.contains(e.relatedTarget)) highlight(false);});
     stage.addEventListener("drop", e => {
@@ -123,7 +123,7 @@ globalThis.AtriumSplitTabs = (() => {
       const id = e.dataTransfer.getData(MIME), raw = e.dataTransfer.getData(PANE), from = raw === "" ? null : +raw;
       const now = panes().findIndex(p => p.canvas.parentElement === stage);
       const target = now < 0 ? k : now, view = e.dataTransfer.getData(VIEW);
-      if (view) globalThis.AtriumDocViews?.move(view, target);
+      if (view) globalThis.WaffleDocViews?.move(view, target);
       else if (host.docById(id)) moveTab(from, target, id);
     });
   }
@@ -133,7 +133,7 @@ globalThis.AtriumSplitTabs = (() => {
     const area = d.getElementById("editor-area");
     if (ps.length < 2 || !groups) {
       for (const s of strips) s.remove(); strips = [];
-      area?.classList.remove("has-pane-tabs"); globalThis.AtriumDocViews?.decorate?.(); return;
+      area?.classList.remove("has-pane-tabs"); globalThis.WaffleDocViews?.decorate?.(); return;
     }
     area?.classList.add("has-pane-tabs");
     ps.forEach((p, k) => {
@@ -141,12 +141,12 @@ globalThis.AtriumSplitTabs = (() => {
       let s = strips[k];
       if (!s || s.parentElement !== stage) {s?.remove(); s = strips[k] = strip(k); stage.prepend(s);}
       bindDrop(stage, k);
-      globalThis.AtriumSpatialMotion?.tabs(s, order => {
-        groups[k] = order; save(); globalThis.AtriumDocViews?.rememberOrder(s); ownTabs(s);
+      globalThis.WaffleSpatialMotion?.tabs(s, order => {
+        groups[k] = order; save(); globalThis.WaffleDocViews?.rememberOrder(s); ownTabs(s);
       });
       s.classList.toggle("is-active", !!p.active);
       const want = groups[k], have = [...s.querySelectorAll(".pane-tab")];
-      const spatial = globalThis.AtriumSpatialMotion;
+      const spatial = globalThis.WaffleSpatialMotion;
       if (!spatial?.dragOrder(s) && have.map(t => t.dataset.tab).join("|") !== want.join("|")) {
         const rebuild = () => {
           const list = el("div", null, "pane-tab-list visually-hidden");
@@ -157,11 +157,11 @@ globalThis.AtriumSplitTabs = (() => {
             const t = el("button", null, "document-tab ui-document-tab pane-tab ui-tab editor-chrome-tab");
             t.type = "button"; t.id = "pane-tab-" + k + "-" + index; t.setAttribute("role", "tab");
             t.setAttribute("aria-controls", stage.id); t.setAttribute("aria-keyshortcuts", "Delete");
-            t.setAttribute("aria-description", "Press " + (globalThis.AtriumKeymap?.display("Delete", true) || "Delete") + " to close this tab.");
+            t.setAttribute("aria-description", "Press " + (globalThis.WaffleKeymap?.display("Delete", true) || "Delete") + " to close this tab.");
             t.dataset.tab = id; t.draggable = true;
             const close = el("span", null, "pane-tab-close document-tab-close ui-chrome-action ui-dismiss-glyph"); close.setAttribute("aria-hidden", "true");
-            globalThis.AtriumNavCommon?.shortcutTitle(close, "Close", "Delete");
-            t.append(AtriumNavCommon.icon(doc.kind === "pcb" ? "board" : "schematic"), el("span", doc.name), close);
+            globalThis.WaffleNavCommon?.shortcutTitle(close, "Close", "Delete");
+            t.append(WaffleNavCommon.icon(doc.kind === "pcb" ? "board" : "schematic"), el("span", doc.name), close);
             s.append(t);
           }
           // Each strip keeps a split control (beta: "split controls are gone once clicked"): it turns the split
@@ -171,7 +171,7 @@ globalThis.AtriumSplitTabs = (() => {
           svg.setAttribute("class", "icon"); svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true");
           for (const [a, v] of [["x", "3.5"], ["y", "4.5"], ["width", "17"], ["height", "15"], ["rx", "1.5"]]) frame.setAttribute(a, v);
           svg.append(frame, line); arrange.append(svg);
-          const x = el("button", null, "pane-close ui-chrome-action"); x.type = "button"; x.dataset.hover = "focus"; x.title = "Close Pane"; x.setAttribute("aria-label", "Close pane " + (k + 1)); x.append(AtriumNavCommon.icon("close"));
+          const x = el("button", null, "pane-close ui-chrome-action"); x.type = "button"; x.dataset.hover = "focus"; x.title = "Close Pane"; x.setAttribute("aria-label", "Close pane " + (k + 1)); x.append(WaffleNavCommon.icon("close"));
           // The trailing controls stay in view while the tabs scroll (ui/tab-overflow.js puts its ⋯ first here).
           const end = el("span", null, "ui-tab-strip-end"); end.append(arrange, x); s.append(end);
         };
@@ -188,15 +188,15 @@ globalThis.AtriumSplitTabs = (() => {
         const down = stacked(), label = down ? "Split right (side by side)" : "Split down (stacked)";
         if (arrange.getAttribute("aria-label") !== label) {
           arrange.setAttribute("aria-label", label);
-          globalThis.AtriumNavCommon?.shortcutTitle(arrange, label, globalThis.AtriumKeymap?.hintKey(down ? "split-right" : "split-down", host.doc().kind));
+          globalThis.WaffleNavCommon?.shortcutTitle(arrange, label, globalThis.WaffleKeymap?.hintKey(down ? "split-right" : "split-down", host.doc().kind));
           arrange.querySelector("path").setAttribute("d", down ? "M12 4.5v15" : "M3.5 12h17");
         }
       }
       ownTabs(s);
-      globalThis.AtriumSplitFollow?.decorate?.(s, p, k); // split-follow: the Follow eye on the inactive strip
-      globalThis.AtriumTabOverflow?.watch(s); // the overflow fades and ⋯ (also when the module loads later)
+      globalThis.WaffleSplitFollow?.decorate?.(s, p, k); // split-follow: the Follow eye on the inactive strip
+      globalThis.WaffleTabOverflow?.watch(s); // the overflow fades and ⋯ (also when the module loads later)
     });
-    globalThis.AtriumDocViews?.decorate?.(); // doc-views.js: view tabs (the rules editor) in their pane's strip
+    globalThis.WaffleDocViews?.decorate?.(); // doc-views.js: view tabs (the rules editor) in their pane's strip
   }
   function ownTabs(strip) {
     const list = strip.querySelector(":scope > .pane-tab-list");
@@ -226,6 +226,6 @@ globalThis.AtriumSplitTabs = (() => {
     host.registerAction("focus-pane-other", () => focusPane(1, true));
     sync();
   }
-  globalThis.AtriumNavCommon?.ready(attach);
+  globalThis.WaffleNavCommon?.ready(attach);
   return Object.freeze({plan, sync, ownTabs, show, closeTab, moveTab, swap, focusPane, get groups() {return groups && groups.map(g => [...g]);}});
 })();

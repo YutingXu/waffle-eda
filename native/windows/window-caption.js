@@ -24,7 +24,7 @@
   function apply() {
     const root = document.documentElement;
     if (!root) return false;
-    root.dataset.atriumNativeTitlebar = "windows";
+    root.dataset.waffleNativeTitlebar = "windows";
     root.toggleAttribute("data-window-maximized", !!state.maximized);
     root.toggleAttribute("data-window-inactive", !state.active);
     root.toggleAttribute("data-window-full-screen", !!state.fullScreen);

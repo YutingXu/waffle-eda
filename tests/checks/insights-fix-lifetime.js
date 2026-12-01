@@ -6,7 +6,7 @@ for (const file of ["model", "parts", "sch-objects", "hierarchy", "multichannel"
   "net-intent-index", "signals", "insights", "insights-sch", "insights-intent", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(file + ".js"));
 require("../schematic/sch-bench-project.js");
 
-const I = AtriumInsights, U = AtriumUndoStore, X = AtriumNetIntentIndex;
+const I = WaffleInsights, U = WaffleUndoStore, X = WaffleNetIntentIndex;
 const engine = I.engine(), checks = ["netTypo", "nameSuggestion", "retainProbe"];
 const {project} = makeAtriumSchBenchProject({sheets: 15, cells: 2, channels: 2});
 const sheets = project.documents.filter(d => d.kind === "schematic").slice(1, 13);

@@ -1,6 +1,6 @@
 "use strict";
 // Runs inside the shipping editor. Output contains numeric observations and aggregate counts only.
-const h = AtriumNavHost;
+const h = WaffleNavHost;
 const native = (op, detail = {}) => webkit.messageHandlers.formatBenchmark.postMessage({op, ...detail});
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
@@ -29,8 +29,8 @@ function reads(map, allowed = null) {
   return {opens, bytes, outsideOpens, outsideBytes};
 }
 await until(() => document.visibilityState === "visible", "No native rendering opportunity", 4000);
-AtriumPower.host({occluded: false});
-const start = await AtriumLazy.need("AtriumStartPage");
+WafflePower.host({occluded: false});
+const start = await WaffleLazy.need("WaffleStartPage");
 start.open({launch: true});
 document.querySelector("dialog.sp-dialog[open] [data-start-action=close]").click();
 await frame(); await frame();
@@ -77,7 +77,7 @@ try {
   throw Error(error.message + " · current editor status " + hint + " · " + JSON.stringify({
     adopted, renderCalls, frameCalls, rendered, requested, activeItems:h.doc?.()?.items?.length,
     session:!!folder, firstPresented:folder?.metrics().firstPresented, currentMatches:folder?.activeId === h.currentId(),
-    power:AtriumPower.state(), dialogs:document.querySelectorAll("dialog[open]").length, errors
+    power:WafflePower.state(), dialogs:document.querySelectorAll("dialog[open]").length, errors
   }));
 } finally {
   offModel(); offRender(); offFrame(); problems.disconnect();
@@ -89,7 +89,7 @@ const p = h.project();
 async function waitForApply() {
   const start = clock();
   while (clock() - start < 15000) {
-    const state = await AtriumHost.folderStatus({grant:session.grant});
+    const state = await WaffleHost.folderStatus({grant:session.grant});
     if (state.state === "settled") return;
     check(state.state === "applying" || state.state === "pending" || state.state === "saving" || state.state === "recoveryPending",
       "The saved project reported " + state.state);
@@ -161,7 +161,7 @@ Object.assign(out, {editMode:trial.edit ?? null, mode:trial.mode, fullMs, fullRS
   fullAtPresentation:initialComplete && !trial.models && !trial.assetBytes, ...checkedGeometry()});
 if (trial.mode === "open") return out;
 if (trial.mode === "draft-create" || trial.mode === "draft-reopen") {
-  const H = AtriumHost, child = trial.owner === "child";
+  const H = WaffleHost, child = trial.owner === "child";
   const existing = p.documents.find(d => d.kind === "schematic");
   const recovery = () => [...document.querySelectorAll('dialog[open]')].find(d=>d.textContent.includes("Recover private draft"));
   const rowFor = model => model.documents.flatMap(doc => doc.items.filter(i => i.kind === "image" && i.name === "QA selection").map(item=>({doc,item})))[0];
@@ -177,7 +177,7 @@ if (trial.mode === "draft-create" || trial.mode === "draft-reopen") {
     const doc = h.doc(), picked = await H.folderPickAsset({grant:session.grant,ownerId:doc.id,mediaTypes:["image/png"]});
     const stage = await H.folderStageAsset({grant:session.grant,ownerId:doc.id,sourceToken:picked.sourceToken,mediaType:"image/png"});
     check(stage?.assetToken && stage.ownerId === doc.id,"Native staging failed");
-    const row = {kind:"image",id:Atrium.id(),asset:stage.assetRef,x:7,y:9,w:2,h:1,extent:[2,1],name:"QA selection"};
+    const row = {kind:"image",id:Waffle.id(),asset:stage.assetRef,x:7,y:9,w:2,h:1,extent:[2,1],name:"QA selection"};
     const start = clock(), previous = session.draftMetrics().writes;
     h.edit(()=>{ session.stageAttachment(stage); doc.items.push(row); },"Place image for restart",[row]);
     await until(()=>session.draftMetrics().writes > previous && !session.draftMetrics().pending,"Normal edit did not reach the private recovery store",26000);
@@ -238,7 +238,7 @@ if (trial.mode === "draft-create" || trial.mode === "draft-reopen") {
   return response;
 }
 if (trial.mode === "attachment") {
-  const H = AtriumHost, imageUI = await AtriumLazy.need("AtriumNotebookImageUI");
+  const H = WaffleHost, imageUI = await WaffleLazy.need("WaffleNotebookImageUI");
   const other = p.documents.find(d => d.kind === "pcb");
   const label = other?.items.find(i => i.kind === "part" && Number.isFinite(i.x));
   const existing = p.documents.find(d => d.kind === "schematic");
@@ -320,13 +320,13 @@ if (trial.mode === "undo") {
   const original = item.text;
   const owner = session.getDocumentRef(doc.id).path;
   async function storedLabel() {
-    const lease = await AtriumHost.folderReadLease({grant:session.grant});
+    const lease = await WaffleHost.folderReadLease({grant:session.grant});
     try {
-      const result = await AtriumHost.folderRead({grant:session.grant, lease:lease.lease, paths:[owner]});
+      const result = await WaffleHost.folderRead({grant:session.grant, lease:lease.lease, paths:[owner]});
       const bytes = Uint8Array.from(atob(result.files[0].data), c => c.charCodeAt(0));
       const lines = new TextDecoder().decode(bytes).trimEnd().split("\n").map(s => JSON.parse(s));
       return lines.find(r => r.id === item.id).text;
-    } finally { await AtriumHost.folderRelease({grant:session.grant, lease:lease.lease}); }
+    } finally { await WaffleHost.folderRelease({grant:session.grant, lease:lease.lease}); }
   }
   check(await storedLabel() === original, "The fresh saved label differs");
   h.edit(() => { item.text += "_PENDING"; }, "Edit label during save", [item.id], {documents:[doc.id],items:[item.id]});
@@ -354,11 +354,11 @@ if (trial.mode === "idle") {
     h.selectDocument(originalId); await frame();
   } else if (trial.power === "hidden") {
     await native("formatWindow", {visible: false});
-    await until(() => !AtriumPower.visible(), "Native hide was not received");
+    await until(() => !WafflePower.visible(), "Native hide was not received");
   } else if (trial.power === "lowPower") {
-    AtriumPower.setMode("auto");
+    WafflePower.setMode("auto");
     window.dispatchEvent(new CustomEvent("atrium-power", {detail: {lowPower: true, occluded: false}}));
-    check(AtriumPower.efficient(), "The host low-power notification was not applied");
+    check(WafflePower.efficient(), "The host low-power notification was not applied");
   }
   // Drain the already scheduled tail of the foreground queue before the idle observation.
   const prelude = session.metrics();
@@ -380,7 +380,7 @@ if (trial.mode === "idle") {
     hydrationSlices:afterMetrics.hydrationSlices ?? null,
     idleCallbacks: Number.isFinite(afterMetrics.idleCallbacks) ? afterMetrics.idleCallbacks - beforeMetrics.idleCallbacks : null,
     loadedBefore: beforeMetrics.loaded.length, loadedAfter: afterMetrics.loaded.length, power: trial.power,
-    sameActive: h.currentId() === originalId, lowPower: AtriumPower.state().lowPower, visible: AtriumPower.visible()});
+    sameActive: h.currentId() === originalId, lowPower: WafflePower.state().lowPower, visible: WafflePower.visible()});
   return out;
 }
 function auditItems(project, active, selected) {
@@ -433,7 +433,7 @@ await h.selectDocument(target.doc.id);
 if (trial.verifySaves && !h.showUnrouted()) h.act("unrouted");
 await frame();
 if (trial.verifySaves) {
-  check(h.doc() === target.doc && target.doc.kind === "pcb" && h.showUnrouted() && AtriumPower.visible(),
+  check(h.doc() === target.doc && target.doc.kind === "pcb" && h.showUnrouted() && WafflePower.visible(),
     "The Save benchmark needs the active PCB and visible connectivity overlay");
 }
 if (trial.nativeSaveKey) h.canvas().focus({preventScroll:true});
@@ -453,7 +453,7 @@ for (let n = 1; n <= trial.saves; n++) {
   // Memory trials have their own process and start the sampler before the edit can schedule rendering.
   const beforeEditRSS = trial.saveRSS ? await native("formatBeginSaveRSS") : null;
   h.edit(() => {
-    if (trial.edit === "part") Atrium.transformPart(target.doc, item, def, {x: item.x + WaffleBaselineEdits.MOVE_MM});
+    if (trial.edit === "part") Waffle.transformPart(target.doc, item, def, {x: item.x + WaffleBaselineEdits.MOVE_MM});
     else if (trial.edit === "label") item.text += WaffleBaselineEdits.LABEL_SUFFIX;
     else target.doc.items.push(item);
   }, "Benchmark edit", [item.id], {documents:[target.doc.id], items:[item.id]});
@@ -551,9 +551,9 @@ for (let n = 1; n <= trial.saves; n++) {
 if (trial.finalOverlay) {
   const board = target.doc, view = h.view(), state = view.internals();
   // Check the overlay after the final physical checkpoint, outside all timed saves.
-  await AtriumLazy.need("AtriumConnectivityLive");
+  await WaffleLazy.need("WaffleConnectivityLive");
   await frame();
-  const inspect = defs => AtriumConnectivity.inspectFull(Atrium.clone(board),defs);
+  const inspect = defs => WaffleConnectivity.inspectFull(Waffle.clone(board),defs);
   const graph = defs => {
     const revision = state.sync(board,defs).rev, cached = state.connectivity;
     return cached?.doc === board && cached.rev === revision ? cached.result : null;
@@ -569,7 +569,7 @@ if (trial.finalOverlay) {
   // A board with no named copper can leave the live graph unset because it draws no wires.
   const empty = complete.nets.length === 0 && complete.airwires.length === 0;
   const rendered = live ?? (empty ? view.boardConnectivity(board,defs) : null);
-  out.finalOverlay = {current:!!live || empty,visible:h.showUnrouted() && AtriumPower.visible(),active:h.doc()===board,
+  out.finalOverlay = {current:!!live || empty,visible:h.showUnrouted() && WafflePower.visible(),active:h.doc()===board,
     airwires:rendered?.airwires.length ?? null,entities:rendered?.stats.objects ?? null,
     fullAirwires:complete.airwires.length,fullEntities:complete.stats.objects,
     exact:!!rendered && JSON.stringify(fields(rendered))===JSON.stringify(fields(complete))};

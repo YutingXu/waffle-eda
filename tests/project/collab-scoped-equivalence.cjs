@@ -2,7 +2,7 @@
 // Differential test of the live session's scoped paths (app/project/collab-crdt.js) against the
 // complete ones they replace, seeded and reproducible:
 //   * receive side: a replica that brings its view up to date for the touched objects only
-//     (refresh, Atrium.validate's scoped mode) and patches its editor with the scoped plan,
+//     (refresh, Waffle.validate's scoped mode) and patches its editor with the scoped plan,
 //     against a replica that materialises and validates the whole project on every change
 //     ({incremental: false}) and patches with the complete list synchronisation ({full: true}).
 //     Both receive the same batches, in a random order with duplicates: the valid edits of an
@@ -13,7 +13,7 @@
 //     bad ids, clocks, shapes). After every delivery they accept or reject alike (same error),
 //     hold the same project and set the same objects aside, and their editors are equal.
 //   * commit side: an editor whose edits are published from the Undo journal (in place and
-//     structural: AtriumUndoStore.itemEdits {updates, structure}) against a copy of its replica
+//     structural: WaffleUndoStore.itemEdits {updates, structure}) against a copy of its replica
 //     that publishes the same edit with the complete diff: the same project, and the same
 //     operations (stamps included) apart from moves, whose keys may differ.
 //     The editor is patched with each commit's `related`, as collab-presence.js does; a commit
@@ -25,7 +25,7 @@ require("../../app/core/model.js");
 require("../../app/formats/format-2-codec.js");
 require("../../app/history/undo-store.js");
 require("../../app/project/collab-crdt.js");
-const A = globalThis.Atrium, C = globalThis.AtriumCollabCRDT, U = globalThis.AtriumUndoStore;
+const A = globalThis.Waffle, C = globalThis.WaffleCollabCRDT, U = globalThis.WaffleUndoStore;
 
 const argv = process.argv.slice(2), arg = (name, d) => { const i = argv.indexOf("--" + name); return i >= 0 ? argv[i + 1] : d; };
 const seeds = arg("seeds", "1-60").split(",").flatMap(s => { const [a, b] = s.split("-").map(Number); return b ? Array.from({length: b - a + 1}, (_, i) => a + i) : [a]; });

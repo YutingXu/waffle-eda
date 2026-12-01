@@ -1,15 +1,15 @@
 "use strict";
 // Assertion pointers belong to the ordinary rule book. The calculation worker
 // never publishes a finding or mutates a rule.
-globalThis.AtriumCalculationChecks = (() => {
+globalThis.WaffleCalculationChecks = (() => {
   const G = globalThis, TYPE = "ercCalculationAssertion", CHECK = "calculationAssertion";
   const LEVEL = {fatal: "Fatal", error: "Error", warning: "Warning", hint: "Warning"};
   const typeLabels = [["resistor", "calculations.rules.resistor"], ["capacitor", "calculations.rules.capacitor"],
     ["inductor", "calculations.rules.inductor"]];
   const keyOf = (object, assertion) => JSON.stringify([object, assertion]);
   const sameScope = (r, docId) => r.origin.sheet === docId && r.sheets?.length === 1 && r.sheets[0] === docId;
-  const AtriumI18n = G.AtriumI18n || {define: literal => (key, a) => literal[key].replace(/\{(\w+)\}/g, (s, k) => a?.[k] ?? s)};
-  const t = AtriumI18n.define({
+  const WaffleI18n = G.WaffleI18n || {define: literal => (key, a) => literal[key].replace(/\{(\w+)\}/g, (s, k) => a?.[k] ?? s)};
+  const t = WaffleI18n.define({
     "calculations.rules.title": "Calculations",
     "calculations.rules.defaults": "Default part tolerances",
     "calculations.rules.defaults_help": "Used when a bound part has no tolerance. Leave a field blank to keep the tolerance unknown.",
@@ -44,8 +44,8 @@ globalThis.AtriumCalculationChecks = (() => {
     for (const doc of project?.documents || []) {
       if (doc.kind !== "schematic") continue;
       for (const item of doc.items || []) {
-        if (!G.AtriumCalculationRecords?.isBlock(item)) continue;
-        const block = G.AtriumCalculationRecords.read(item);
+        if (!G.WaffleCalculationRecords?.isBlock(item)) continue;
+        const block = G.WaffleCalculationRecords.read(item);
         for (const clause of block.assertions || []) list.push({doc, item, clause});
       }
     }
@@ -64,11 +64,11 @@ globalThis.AtriumCalculationChecks = (() => {
       const found = old.get(key);
       if (found && sameScope(found, doc.id)) { desired.set(key, found); continue; }
       const origin = {kind: "calculation", sheet: doc.id, object: item.id, assertion: clause.id};
-      const entry = found || {id: G.Atrium.id(), type: TYPE, name: t("calculations.rules.assertion"), enabled: true, severity: "error", priority: 1, scope: G.AtriumDesignQueryRecord.selector("all")};
+      const entry = found || {id: G.Waffle.id(), type: TYPE, name: t("calculations.rules.assertion"), enabled: true, severity: "error", priority: 1, scope: G.WaffleDesignQueryRecord.selector("all")};
       desired.set(key, {...entry, where: "schematic", sheets: [doc.id], origin});
     }
     if (desired.size === previous.length && previous.every(r => desired.get(keyOf(r.origin.object, r.origin.assertion)) === r)) return false;
-    const rules = G.AtriumProjectRules;
+    const rules = G.WaffleProjectRules;
     if (!rules) throw Error("Load the project rule book before editing calculation assertions.");
     rules.edit(project, book => { book.list = [...book.list.filter(r => r.type !== TYPE), ...desired.values()]; });
     return true;
@@ -76,7 +76,7 @@ globalThis.AtriumCalculationChecks = (() => {
 
   function quantity(value, dims, tag) {
     if (!Number.isFinite(value)) return "—";
-    return G.AtriumCalculationCore?.format?.({kind: "quantity", value, dimensions: dims, tag}) ?? String(value);
+    return G.WaffleCalculationCore?.format?.({kind: "quantity", value, dimensions: dims, tag}) ?? String(value);
   }
   function range(q, limits, operator) {
     if (!limits) return "—";
@@ -89,7 +89,7 @@ globalThis.AtriumCalculationChecks = (() => {
   }
 
   function scopeDiagnostic(rule) {
-    if (rule?.type !== TYPE || rule.enabled === false || rule.severity === "off" || !G.AtriumDesignQueryRecord?.isFuture(rule.scope)) return null;
+    if (rule?.type !== TYPE || rule.enabled === false || rule.severity === "off" || !G.WaffleDesignQueryRecord?.isFuture(rule.scope)) return null;
     return {code:"language-version", message:t("calculations.rules.scope_version",{version:rule.scope.languageVersion}),
       span:[0,rule.scope.source.length], side:"scope", ruleId:rule.id, documentId:rule.origin.sheet, objectId:rule.origin.object};
   }
@@ -118,7 +118,7 @@ globalThis.AtriumCalculationChecks = (() => {
           unit: scopeIssue ? undefined : result?.unit, warnings, inputs: scopeIssue ? [] : (inputs || []).map(p => p.target).filter(Boolean)};
         if (scopeIssue) detail.scopeDiagnostic = scopeIssue;
         const predicate = JSON.stringify([source.clause.source, (source.clause.bindings || []).map(b => [b.name, b.target])]);
-        const meaning = G.AtriumChecks?.hash?.(predicate);
+        const meaning = G.WaffleChecks?.hash?.(predicate);
         out.push({class: LEVEL[severity] || "Error", source: "Compiler", check: CHECK, severity, ruleId: r.id, ruleName: r.name,
           origin: r.origin, objectId: blockId, documentId, document: source.doc.name, point: [source.item.x, source.item.y],
           sig: JSON.stringify([r.id, blockId, id, instanceId]), meaning, detail, time,
@@ -129,11 +129,11 @@ globalThis.AtriumCalculationChecks = (() => {
   }
 
   async function focus(host, addr) {
-    const sheet = G.AtriumCalculationSheet || await G.AtriumLazy?.need("AtriumCalculationSheet");
+    const sheet = G.WaffleCalculationSheet || await G.WaffleLazy?.need("WaffleCalculationSheet");
     return sheet?.focusAssertion(host, addr);
   }
 
-  function node(tag, text, cls) { return AtriumNavCommon.el(tag, text, cls); }
+  function node(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
 
   function stepTolerance(input, direction) {
     if (input.disabled || input.readOnly) return;
@@ -158,10 +158,10 @@ globalThis.AtriumCalculationChecks = (() => {
     val.append(input, unit);
     box.append(val);
     for (const [dir, iconName, verb] of [[-1, "minus", "Decrease"], [1, "plus", "Increase"]]) {
-      const b = G.AtriumUI?.nativeButton
-        ? AtriumUI.nativeButton(null, () => stepTolerance(input, dir), "ui-stepper-button", null, {variant: "quiet", ariaLabel: verb + " " + ariaLabel})
+      const b = G.WaffleUI?.nativeButton
+        ? WaffleUI.nativeButton(null, () => stepTolerance(input, dir), "ui-stepper-button", null, {variant: "quiet", ariaLabel: verb + " " + ariaLabel})
         : (() => { const n = node("button", null, "ui-button ui-stepper-button"); n.type = "button"; n.dataset.variant = "quiet"; n.setAttribute("aria-label", verb + " " + ariaLabel); n.onclick = () => stepTolerance(input, dir); return n; })();
-      b.append(AtriumNavCommon.icon(iconName));
+      b.append(WaffleNavCommon.icon(iconName));
       box.append(b);
     }
     input.addEventListener("keydown", event => {
@@ -196,8 +196,8 @@ globalThis.AtriumCalculationChecks = (() => {
           caption.setAttribute("for", input.id);
           const ctrl = node("div", null, "ui-settings-control");
           ctrl.append(box);
-          const rst = G.AtriumUI?.nativeButton
-            ? AtriumUI.nativeButton("Reset", () => { delete defaults[kind]; input.value = ""; syncMod(); onChange?.(); }, "ui-settings-reset", null, {variant: "quiet", size: "sm", ariaLabel: "Reset " + cleanLabel})
+          const rst = G.WaffleUI?.nativeButton
+            ? WaffleUI.nativeButton("Reset", () => { delete defaults[kind]; input.value = ""; syncMod(); onChange?.(); }, "ui-settings-reset", null, {variant: "quiet", size: "sm", ariaLabel: "Reset " + cleanLabel})
             : (() => { const b = node("button", "Reset", "ui-button ui-settings-reset"); b.type = "button"; b.dataset.variant = "quiet"; b.dataset.size = "sm"; b.onclick = () => { delete defaults[kind]; input.value = ""; syncMod(); onChange?.(); }; return b; })();
           syncMod();
           row.append(caption, ctrl, rst);
@@ -246,8 +246,8 @@ globalThis.AtriumCalculationChecks = (() => {
       for (const r of entries) {
         const source = sources.get(keyOf(r.origin.object, r.origin.assertion)), predicate = source?.clause.source || t("calculations.rules.missing");
         const tr = node("tr"), enabled = node("input", null, "ui-checkbox"), level = node("select", null, "ui-field");
-        const edit = G.AtriumUI?.nativeButton
-          ? AtriumUI.nativeButton(t("calculations.rules.edit"), () => onEdit?.({documentId: doc.id, blockId: r.origin.object, assertionId: r.origin.assertion, edit: true}), null, null, {variant: "quiet", size: "sm", disabled: !source})
+        const edit = G.WaffleUI?.nativeButton
+          ? WaffleUI.nativeButton(t("calculations.rules.edit"), () => onEdit?.({documentId: doc.id, blockId: r.origin.object, assertionId: r.origin.assertion, edit: true}), null, null, {variant: "quiet", size: "sm", disabled: !source})
           : (() => { const b = node("button", t("calculations.rules.edit"), "ui-button"); b.type = "button"; b.dataset.variant = "quiet"; b.dataset.size = "sm"; b.disabled = !source; b.onclick = () => onEdit?.({documentId: doc.id, blockId: r.origin.object, assertionId: r.origin.assertion, edit: true}); return b; })();
         enabled.type = "checkbox"; enabled.checked = r.enabled !== false;
         enabled.setAttribute("aria-label", t("calculations.rules.enabled", {predicate}));
@@ -271,4 +271,4 @@ globalThis.AtriumCalculationChecks = (() => {
 
   return Object.freeze({TYPE, CHECK, syncRules, scopeDiagnostic, findings, focus, render, t});
 })();
-if (typeof module !== "undefined") module.exports = globalThis.AtriumCalculationChecks;
+if (typeof module !== "undefined") module.exports = globalThis.WaffleCalculationChecks;

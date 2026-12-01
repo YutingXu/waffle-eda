@@ -1,8 +1,8 @@
 "use strict";
 const assert = require("node:assert/strict");
 for (const name of ["model","review-comments","collab-crdt"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
-const C=AtriumCollabCRDT, R=AtriumReviewComments, copy=Atrium.clone;
-const source=Atrium.project("Review"); const sheet=source.documents[0].id;
+const C=WaffleCollabCRDT, R=WaffleReviewComments, copy=Waffle.clone;
+const source=Waffle.project("Review"); const sheet=source.documents[0].id;
 const initial={doc:sheet,text:"Review",anchor:{kind:"point",at:[1,2]},author:"Reviewer",now:"2026-01-01"};
 R.add(source,{...initial,id:"thread-a"}); R.add(source,{...initial,id:"thread-b"});
 const create=(replica,p=source)=>C.create({replica,project:p});

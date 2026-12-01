@@ -20,12 +20,12 @@ module.exports = async function calculationBindings(browser, {theme = "light", c
     }, theme);
     await page.goto(appURL || pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-    await page.waitForFunction(() => !!globalThis.AtriumNavHost?.doc());
+    await page.waitForFunction(() => !!globalThis.WaffleNavHost?.doc());
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.deepEqual(loaded, [], "the normal non-calculation workspace never requests a calculation script");
-    assert.equal(await page.evaluate(() => !!globalThis.AtriumCalculationCore || !!globalThis.AtriumCalculations), false);
+    assert.equal(await page.evaluate(() => !!globalThis.WaffleCalculationCore || !!globalThis.WaffleCalculations), false);
     await page.evaluate(async () => {
-      const erc = await AtriumLazy.need("AtriumERC"), p = Atrium.project("Formula annotation");
+      const erc = await WaffleLazy.need("WaffleERC"), p = Waffle.project("Formula annotation");
       p.documents[0].items.push({kind:"textframe", id:"formula", x:10, y:10, w:50, h:20, text:"2 V + 2 V",
         calculation:{languageVersion:1, bindings:[], assertions:[]}});
       if (!erc.run(p).passed) throw Error("A plain formula changed the electrical check.");
@@ -34,56 +34,56 @@ module.exports = async function calculationBindings(browser, {theme = "light", c
     const idleWorkers = workers.length;
 
     const pointer = await page.evaluate(async theme => {
-      const h = AtriumNavHost;
-      await AtriumLazy.need(["AtriumCalculations","AtriumRules","AtriumERC","AtriumCalculationSheet"]);
-      AtriumTheme.setPreset(theme);
-      const p = Atrium.project("Calculation assertion review", []), [logic] = p.documents;
+      const h = WaffleNavHost;
+      await WaffleLazy.need(["WaffleCalculations","WaffleRules","WaffleERC","WaffleCalculationSheet"]);
+      WaffleTheme.setPreset(theme);
+      const p = Waffle.project("Calculation assertion review", []), [logic] = p.documents;
       const power = {...logic, id:"power", name:"Power supply", items:[]};
       logic.name = "Logic control";
       p.documents.push(power);
       for (let i = 0; i < 50; i++) {
         const sheet = i < 30 ? logic : power, m = i === 0 ? "assert 3.36 V ± .02 V = 3.3 V ± 2%" : "assert 2 V < 3 V";
-        sheet.items.push(AtriumCalculationRecords.backing({id:"review-" + i, x:40, y:i ? 200 + 20 * i : 40, source:i ? "2 V" : "3.36 V",
+        sheet.items.push(WaffleCalculationRecords.backing({id:"review-" + i, x:40, y:i ? 200 + 20 * i : 40, source:i ? "2 V" : "3.36 V",
           assertions:[{id:"review-rule-" + i,source:m,bindings:[]}]}));
       }
-      AtriumCalculations.syncRules(p);
+      WaffleCalculations.syncRules(p);
       assertNoWorkerYet();
       await h.replaceProject(p, {force:true,dirty:false});
       h.selectDocument(logic.id);
       return {doc:logic.id, clause:logic.items[0].calculation.assertions[0].id};
       function assertNoWorkerYet() {
-        if (AtriumCalculations.stats().started !== 0) throw Error("Loading the calculation modules started an idle worker.");
+        if (WaffleCalculations.stats().started !== 0) throw Error("Loading the calculation modules started an idle worker.");
       }
     }, theme);
     await page.evaluate(async () => {
-      const h = AtriumNavHost;
-      await AtriumERC.compile({currentProject:h.project,doc:h.doc(),info:h.info,edit:h.edit});
+      const h = WaffleNavHost;
+      await WaffleERC.compile({currentProject:h.project,doc:h.doc(),info:h.info,edit:h.edit});
     });
     const panel = page.locator(".msg-panel:visible");
     const possible = panel.getByText(/May violate\. Measured/);
     await possible.waitFor();
     assert.equal(await possible.count(), 1);
-    const original = await page.evaluate(() => AtriumChecks.violations({}).find(v => v.check === "schematic.calculationAssertion"));
+    const original = await page.evaluate(() => WaffleChecks.violations({}).find(v => v.check === "schematic.calculationAssertion"));
     assert.equal(original.origin.object, "review-0");
     assert.equal(original.origin.assertion, pointer.clause);
     assert.equal(original.detail.status, "may-violate");
     assert.deepEqual(original.detail.span, [0, "assert 3.36 V ± .02 V = 3.3 V ± 2%".length]);
-    const beforePeer = await page.evaluate(() => AtriumCalculations.stats().jobs);
+    const beforePeer = await page.evaluate(() => WaffleCalculations.stats().jobs);
     await page.evaluate(async () => {
-      const h = AtriumNavHost, ours = Atrium.clone(h.project()), theirs = Atrium.clone(ours);
+      const h = WaffleNavHost, ours = Waffle.clone(h.project()), theirs = Waffle.clone(ours);
       theirs.documents[0].items.find(i => i.id === "review-0").calculation.assertions[0].source = "assert 3.3 V = 3.3 V ± 2%";
-      const merge = await AtriumLazy.need("AtriumMergeUI");
+      const merge = await WaffleLazy.need("WaffleMergeUI");
       merge.open(h, {base:ours, ours, theirs});
     });
     const merge = page.getByRole("dialog", {name:"Resolve merge conflicts"});
     await merge.getByRole("status").getByText(/ERC errors 0 \(-1 vs ours\)/).waitFor();
-    assert.ok(await page.evaluate(() => AtriumCalculations.stats().jobs) >= beforePeer + 2);
+    assert.ok(await page.evaluate(() => WaffleCalculations.stats().jobs) >= beforePeer + 2);
     await merge.getByRole("button", {name:"Cancel", exact:true}).click();
     await possible.click();
-    assert.equal(await page.evaluate(() => AtriumNavHost.selection().includes("review-0")), true);
+    assert.equal(await page.evaluate(() => WaffleNavHost.selection().includes("review-0")), true);
     if (capture) await capture(page, "problem");
 
-    await page.evaluate(() => AtriumNavHost.act("rules"));
+    await page.evaluate(() => WaffleNavHost.act("rules"));
     const rules = page.getByRole("dialog", {name:"Rules and Constraints Editor"});
     await rules.getByRole("treeitem", {name:/Calculations 50/}).click();
     await rules.getByLabel("Resistors (%)", {exact:true}).waitFor();
@@ -94,18 +94,18 @@ module.exports = async function calculationBindings(browser, {theme = "light", c
     assert.equal(await rules.getByRole("button", {name:"Edit predicate…", exact:true}).filter({visible:true}).count(), 0);
     await rules.getByLabel("Resistors (%)", {exact:true}).fill("1");
     await rules.getByRole("button", {name:"Apply", exact:true}).click();
-    await page.waitForFunction(() => AtriumNavHost.project().rules.calculationTolerances?.resistor === .01);
+    await page.waitForFunction(() => WaffleNavHost.project().rules.calculationTolerances?.resistor === .01);
     if (capture) await capture(page, "rules");
     await logic.click();
     assert.equal(await rules.getByRole("button", {name:"Edit predicate…", exact:true}).count(), 30);
     await rules.getByRole("button", {name:"Close", exact:true}).click();
-    await page.evaluate(() => AtriumNavHost.act("undo"));
-    await page.waitForFunction(() => AtriumNavHost.project().rules.calculationTolerances == null);
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    await page.waitForFunction(() => WaffleNavHost.project().rules.calculationTolerances == null);
 
     const perf = await page.evaluate(async () => {
-      const h = AtriumNavHost, C = AtriumCalculations, R = AtriumCalculationRecords;
+      const h = WaffleNavHost, C = WaffleCalculations, R = WaffleCalculationRecords;
       const def = {id:"r",name:"Resistor",category:"Resistors",prefix:"R",symbol:{shapes:[],pins:[]}};
-      const p = Atrium.project("Calculation worker bench", [def]), [a,pcb] = p.documents;
+      const p = Waffle.project("Calculation worker bench", [def]), [a,pcb] = p.documents;
       const b = {...a,id:"cross",name:"Other sheet",items:[]};
       p.documents.push(b);
       const r={id:"sensitivity",kind:"part",def:"r",ref:"R5",value:"10k",x:4,y:4};

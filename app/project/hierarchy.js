@@ -2,7 +2,7 @@
 // Project-level schematic connectivity across sheets and the sheet hierarchy.
 //
 // Sheet instances: every schematic sheet that no sheet symbol references is a root.
-// A sheet symbol (AtriumSchObjects, kind "sheetsymbol") instantiates its child sheet once,
+// A sheet symbol (WaffleSchObjects, kind "sheetsymbol") instantiates its child sheet once,
 // or once per channel when it repeats (designator Repeat(CH,1,4)). Parts on a repeated
 // sheet get channel designators R1_CH1, R1_CH2, ...
 //
@@ -21,9 +21,9 @@
 // connectors and sheet entries expand to their members, which meet the sheet's net labels
 // D0..D7. Two bus names on one drawn bus alias their members (vectors by index, groups by name).
 // A sheet entry Repeat(SIG) on a repeated symbol connects channel k to the parent's net SIG<k>.
-globalThis.AtriumHierarchy = (() => {
-  const A = Atrium;
-  const SO = () => globalThis.AtriumSchObjects;
+globalThis.WaffleHierarchy = (() => {
+  const A = Waffle;
+  const SO = () => globalThis.WaffleSchObjects;
   const SCOPES = ["automatic", "global", "flat", "hierarchical"];
   const isBus = t => SO()?.isBus(t) ?? /\[\d+\.\.\d+\]$/.test(String(t || ""));
   const members = t => SO()?.busMembers(t) ?? [t];
@@ -40,7 +40,7 @@ globalThis.AtriumHierarchy = (() => {
   }
 
   // ------------------------------------------------------------------ one sheet
-  // The same physical rules as Atrium.connectivity: wires join at terminals, junctions and
+  // The same physical rules as Waffle.connectivity: wires join at terminals, junctions and
   // where a segment passes through a connection point; identical names on a sheet join.
   function local(doc, defs) {
     const parent = new Map(), coords = new Map(), contacts = [], sources = [], wires = [], entries = [], buses = [];
@@ -139,18 +139,18 @@ globalThis.AtriumHierarchy = (() => {
     const roots = sheets.filter(d => !referenced.has(d.id)).map(d => visit(d, null, null, null, new Set([d.id])));
     // Sheets only reachable through a loop still compile, as roots.
     for (const d of sheets) if (!reached.has(d.id)) roots.push(visit(d, null, null, null, new Set([d.id])));
-    globalThis.AtriumMultichannel?.decorate(project, out); // channel suffixes, scopes and designators
+    globalThis.WaffleMultichannel?.decorate(project, out); // channel suffixes, scopes and designators
     return {instances:out, roots, issues};
   }
   // A navigation request needs the same occurrences as a compile, without solving the nets.
   // Only a committed editor journal can certify that the symbol paths still describe these sheets.
   const structures = new WeakMap();
   function instancesCached(project) {
-    const host = globalThis.AtriumNavHost;
+    const host = globalThis.WaffleNavHost;
     const preview = host?.project?.() === project && host.drag?.()?.before;
-    const stamp = preview ? null : globalThis.AtriumUndoStore?.hierarchyVersion?.(project);
+    const stamp = preview ? null : globalThis.WaffleUndoStore?.hierarchyVersion?.(project);
     if (stamp == null) return instances(project);
-    const docs = project.documents, old = structures.get(project), channels = globalThis.AtriumMultichannel;
+    const docs = project.documents, old = structures.get(project), channels = globalThis.WaffleMultichannel;
     const naming = JSON.stringify(project.multichannel || null);
     if (old?.stamp === stamp && old.channels === channels && old.naming === naming &&
         docs.length === old.docs.length && docs.every((d, i) => old.docs[i][0] === d && old.docs[i][1] === d.id && old.docs[i][2] === d.kind)) return old.structure;
@@ -168,7 +168,7 @@ globalThis.AtriumHierarchy = (() => {
     return entries ? "hierarchical" : hasPorts(project) ? "flat" : "global";
   }
   function foregroundSchematic(host) {
-    if (host.doc?.()?.kind !== "schematic" || globalThis.AtriumPower?.efficient?.() ||
+    if (host.doc?.()?.kind !== "schematic" || globalThis.WafflePower?.efficient?.() ||
         host.panes?.().some(pane => host.docById?.(pane.docId)?.kind === "pcb")) return false;
     const folder = host.folderProject?.();
     return !folder || folder.completeFor("schematic-connections");
@@ -178,7 +178,7 @@ globalThis.AtriumHierarchy = (() => {
   const liveSizes = new WeakMap();
   function canRefreshAfterFrame(host) {
     if (!foregroundSchematic(host)) return false;
-    const project = host.project(), defs = host.defs?.(), revision = host.revision?.(), journal = globalThis.AtriumUndoStore;
+    const project = host.project(), defs = host.defs?.(), revision = host.revision?.(), journal = globalThis.WaffleUndoStore;
     const key = [project, defs, revision, journal?.reconciledVersion?.()];
     const prior = liveSizes.get(host);
     if (revision != null && prior?.key.every((value, i) => value === key[i])) return prior.small;
@@ -213,10 +213,10 @@ globalThis.AtriumHierarchy = (() => {
     return true;
   }
   function allRuleObjects(scope) {
-    if (!globalThis.AtriumDesignQueryRecord && typeof importScripts === "function") importScripts("../checks/design-query-record.js");
+    if (!globalThis.WaffleDesignQueryRecord && typeof importScripts === "function") importScripts("../checks/design-query-record.js");
     // @ts-ignore Standalone CommonJS callers need just the scope record when a rule is present.
-    if (!globalThis.AtriumDesignQueryRecord && typeof require === "function") require("../checks/design-query-record.js");
-    return globalThis.AtriumDesignQueryRecord.isAll(scope);
+    if (!globalThis.WaffleDesignQueryRecord && typeof require === "function") require("../checks/design-query-record.js");
+    return globalThis.WaffleDesignQueryRecord.isAll(scope);
   }
   function scopeRule(book) {
     // The same enabled, project-wide rule and priority order used by ProjectRules.erc.
@@ -265,7 +265,7 @@ globalThis.AtriumHierarchy = (() => {
   }
   // ------------------------------------------------------------------ compile
   function compile(project, opts = {}) {
-    const span = globalThis.AtriumDiagnostics?.performance?.begin("schematic", "build");
+    const span = globalThis.WaffleDiagnostics?.performance?.begin("schematic", "build");
     return span ? span.run(compileInstances, project, opts) : compileInstances(project, opts);
   }
   function compileInstances(project, opts = {}) {
@@ -410,7 +410,7 @@ globalThis.AtriumHierarchy = (() => {
   // depends on sheet order, net scope and multichannel naming, even for a repeated child.
   const published = new WeakMap();
   function publish(project, result) {
-    const host = globalThis.AtriumNavHost;
+    const host = globalThis.WaffleNavHost;
     if (host?.project?.() === project && !host.drag?.()?.before && result.scope === scopeSetting(project)) {
       const rev = host.revision?.(), last = published.get(project);
       if (last?.result !== result || last.rev !== rev) {
@@ -430,7 +430,7 @@ globalThis.AtriumHierarchy = (() => {
     const docs = project.documents.filter(d => d.kind === "schematic");
     const entries = new Map(docs.map(d => [d, A.sheetEntry(project, d, defs)]));
     const certified = docs.length && docs.every(d => entries.get(d));
-    const channels = globalThis.AtriumMultichannel, tree = globalThis.AtriumUndoStore?.hierarchyVersion?.(project);
+    const channels = globalThis.WaffleMultichannel, tree = globalThis.WaffleUndoStore?.hierarchyVersion?.(project);
     const owner = entries.get(docs[0])?.projectCache, last = owner?.compiled;
     const naming = JSON.stringify(project.multichannel ?? null);
     if (certified && last?.scope === scope && last.channels === channels && last.tree === tree && last.naming === naming &&
@@ -447,7 +447,7 @@ globalThis.AtriumHierarchy = (() => {
     }
     // An explicit editor idle task can precede initial undo recording. Other
     // uncertified callers include transient gestures and in-transaction reads.
-    return opts.publish !== false && opts.editorRevision != null && opts.editorRevision === globalThis.AtriumNavHost?.revision?.() ?
+    return opts.publish !== false && opts.editorRevision != null && opts.editorRevision === globalThis.WaffleNavHost?.revision?.() ?
       publish(project,result) : result;
   }
   function isBusMember(name, entries) {

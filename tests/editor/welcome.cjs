@@ -9,19 +9,19 @@ const storage = {getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, 
   get length() { return store.size; }, key: i => [...store.keys()][i] ?? null};
 Object.defineProperty(globalThis, "localStorage", {value: storage, configurable: true, writable: true});
 for (const m of ["model", "theme", "prefs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const P = AtriumPrefs, T = AtriumTheme;
+const P = WafflePrefs, T = WaffleTheme;
 T.useStorage(storage);
 // A key map stand-in that records what is asked of it.
 const keyCalls = [];
 let preset = "altium";
-globalThis.AtriumKeymap = {preset: () => preset, setPreset: id => { keyCalls.push(id); preset = id; }, presets: () => ["altium", "classic", "kicad", "vscode", "allegro", "modern"].map(id => ({id, title: id})),
+globalThis.WaffleKeymap = {preset: () => preset, setPreset: id => { keyCalls.push(id); preset = id; }, presets: () => ["altium", "classic", "kicad", "vscode", "allegro", "modern"].map(id => ({id, title: id})),
   hintFor: () => "", onChange: () => () => {}, mac: false};
 
 const snapshot = () => JSON.stringify([...store]);
 const themeBefore = JSON.stringify(T.get()), prefsBefore = JSON.stringify(P.get()), storeBefore = snapshot();
 writes.length = 0;
 require("../../app/editor/welcome.js");
-const W = AtriumWelcome;
+const W = WaffleWelcome;
 
 // ---- loading and reading change nothing --------------------------------------------------------------
 assert.equal(W.firstLaunch(), true, "no state saved: a first launch");
@@ -88,44 +88,44 @@ assert.deepEqual(W.state().skipped, {}); assert.equal(W.state().from, "");
 W.reset(); assert.equal(W.firstLaunch(), true); assert.equal(store.has(W.STORE), false);
 // Prefs storage registration: per-viewer state (Reset all clears it; an export leaves it out).
 require("../../app/editor/prefs-storage.js");
-assert.equal(AtriumPrefsStorage.kind(W.STORE), "state");
+assert.equal(WafflePrefsStorage.kind(W.STORE), "state");
 
 // ---- feature detection ---------------------------------------------------------------------------------
-globalThis.AtriumCanvasGPUPref = {key: "display.renderer", modes: ["auto", "gpu", "2d"], describe: () => "2D: test"};
+globalThis.WaffleCanvasGPUPref = {key: "display.renderer", modes: ["auto", "gpu", "2d"], describe: () => "2D: test"};
 assert.ok(W.steps().includes("performance"), "Renderer appears with canvas-gpu-pref.js");
 assert.equal(W.value("performance"), "auto"); assert.equal(W.value("performance", "efficiency"), undefined);
 W.choose("performance", "2d"); assert.equal(P.get("display.renderer"), "2d");
 assert.throws(() => W.choose("performance", "auto", "efficiency"), /not available/);
-delete globalThis.AtriumCanvasGPUPref;
+delete globalThis.WaffleCanvasGPUPref;
 assert.ok(!W.steps().includes("performance"));
 const power = [];
-globalThis.AtriumPower = {key: "power.efficiency", modes: ["auto", "always", "off"], setMode: v => power.push(v), mode: () => "auto"};
+globalThis.WafflePower = {key: "power.efficiency", modes: ["auto", "always", "off"], setMode: v => power.push(v), mode: () => "auto"};
 assert.ok(W.steps().includes("performance"), "Efficiency alone shows the card");
 assert.equal(W.value("performance", "efficiency"), "auto");
 W.choose("performance", "always", "efficiency"); assert.deepEqual(power, ["always"], "the power module's own setter");
-globalThis.AtriumPower = {key: "power.mode", modes: [{id: "battery", title: "On battery"}, {id: "off"}]};
+globalThis.WafflePower = {key: "power.mode", modes: [{id: "battery", title: "On battery"}, {id: "off"}]};
 assert.deepEqual(W.efficiency().modes, ["battery", "off"]); assert.equal(W.efficiency().titles.battery, "On battery");
 W.choose("performance", "off", "efficiency"); assert.equal(P.get("power.mode"), "off", "without a setter: its preference key");
 let pm = "auto";
-globalThis.AtriumPower = {efficient: () => false, mode: () => pm, setMode: v => { pm = v; }};
+globalThis.WafflePower = {efficient: () => false, mode: () => pm, setMode: v => { pm = v; }};
 assert.deepEqual(W.efficiency().modes, ["auto", "always", "off"], "power.js: mode()/setMode() without a list");
 W.choose("performance", "always", "efficiency"); assert.equal(pm, "always");
 // Automatic's wording names the power-saving mode it follows (power.js saver()), never the battery.
 assert.equal(W.efficiency().saver(), null, "no saver(): the plain Automatic wording");
 for (const [s, want] of [["mac", "mac"], ["windows", "windows"], ["linux", "linux"], ["", ""]]) {
-  globalThis.AtriumPower = {efficient: () => false, mode: () => pm, setMode: v => { pm = v; }, saver: () => s};
+  globalThis.WafflePower = {efficient: () => false, mode: () => pm, setMode: v => { pm = v; }, saver: () => s};
   assert.equal(W.efficiency().saver(), want);
 }
-globalThis.AtriumPower = {efficient: () => false, mode: () => pm, setMode: v => { pm = v; }, saver: () => { throw Error("no host"); }};
+globalThis.WafflePower = {efficient: () => false, mode: () => pm, setMode: v => { pm = v; }, saver: () => { throw Error("no host"); }};
 assert.equal(W.efficiency().saver(), null, "a failing saver(): the plain wording");
-globalThis.AtriumPower = {efficient: () => false};
+globalThis.WafflePower = {efficient: () => false};
 assert.equal(W.efficiency(), null, "no modes: no card"); assert.ok(!W.steps().includes("performance"));
-delete globalThis.AtriumPower;
-globalThis.AtriumI18nCore = {available: () => [{id: "en", name: "English"}, {id: "en-XA", pseudo: true}]};
+delete globalThis.WafflePower;
+globalThis.WaffleI18nCore = {available: () => [{id: "en", name: "English"}, {id: "en-XA", pseudo: true}]};
 assert.ok(!W.steps().includes("language"), "English and the pseudo-locale only: no language step");
-globalThis.AtriumI18nCore = {available: () => [{id: "en", name: "English"}, {id: "de", name: "German", native: "Deutsch"}]};
+globalThis.WaffleI18nCore = {available: () => [{id: "en", name: "English"}, {id: "de", name: "German", native: "Deutsch"}]};
 assert.ok(W.steps().includes("language")); W.choose("language", "de"); assert.equal(P.get("general.language"), "de");
-P.set("general.language", "system"); delete globalThis.AtriumI18nCore;
+P.set("general.language", "system"); delete globalThis.WaffleI18nCore;
 
 // ---- fab preset for new projects (and the start page applying it) --------------------------------------
 for (const m of ["parts", "library-panel", "footprint-wizard", "starter-library", "impedance", "stackup", "viastack", "polygon-pour", "rules", "rigid-flex", "fab-presets", "fab-presets/jlcpcb", "fab-profiles", "templates", "start-page"])
@@ -133,15 +133,15 @@ for (const m of ["parts", "library-panel", "footprint-wizard", "starter-library"
 assert.ok(W.steps().includes("fab"), "fab presets present: the fab step");
 assert.equal(W.value("fab"), "", "Generic by default");
 const run = async () => {
-  const blank = await AtriumTemplates.build("blank", {name: "B"});
-  assert.equal(await AtriumStartPage.withFab(blank), null, "no preset chosen: the blank project is unchanged");
+  const blank = await WaffleTemplates.build("blank", {name: "B"});
+  assert.equal(await WaffleStartPage.withFab(blank), null, "no preset chosen: the blank project is unchanged");
   assert.equal(blank.documents[1].fabPreset, undefined);
   W.choose("fab", "jlcpcb-4l"); assert.equal(P.get("start.fabPreset"), "jlcpcb-4l");
-  const p = await AtriumTemplates.build("blank", {name: "F"});
-  assert.equal(await AtriumStartPage.withFab(p), AtriumFabPresets.get("jlcpcb-4l").name);
+  const p = await WaffleTemplates.build("blank", {name: "F"});
+  assert.equal(await WaffleStartPage.withFab(p), WaffleFabPresets.get("jlcpcb-4l").name);
   assert.equal(p.documents[1].fabPreset.id, "jlcpcb-4l");
-  assert.equal(p.documents[1].stackup.layers.filter(AtriumStackup.isCopper).length, 4);
-  Atrium.validate(JSON.parse(JSON.stringify(p)));
+  assert.equal(p.documents[1].stackup.layers.filter(WaffleStackup.isCopper).length, 4);
+  Waffle.validate(JSON.parse(JSON.stringify(p)));
   W.choose("fab", ""); assert.equal(P.get("start.fabPreset"), undefined, "Generic removes the preference");
   console.log("SHIM-OK welcome");
 };

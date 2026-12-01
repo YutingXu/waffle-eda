@@ -11,17 +11,17 @@
 //
 // Import is data only: the file is parsed as JSON (nothing is evaluated), every
 // key is checked against this schema, prototype keys are refused, and the rules
-// must pass AtriumRules.validate. A plain rules file (format "atrium-rules") is
+// must pass WaffleRules.validate. A plain rules file (format "atrium-rules") is
 // accepted too and named after the file.
 //
 // Starter sets come from the fab profiles (fab-profiles.js) and are marked
 // approximate, like the profiles they summarise.
-globalThis.AtriumRuleSets = (() => {
+globalThis.WaffleRuleSets = (() => {
   const FORMAT = "atrium-rule-set", VERSION = 1, MAX_TEXT = 8 * 1024 * 1024, MAX_SETS = 200;
   const plain = o => o !== null && typeof o === "object" && !Array.isArray(o);
   const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
   const fail = m => { throw Error(m); };
-  const R = () => globalThis.AtriumRules || fail("Design rules are unavailable in this build.");
+  const R = () => globalThis.WaffleRules || fail("Design rules are unavailable in this build.");
   const validName = s => typeof s === "string" && !!s.trim() && s === s.trim() && s.length <= 128 && !/[\u0000-\u001f]/.test(s);
   const clone = v => JSON.parse(JSON.stringify(v));
   const APPROX = "Approximate values derived from a fab profile. Verify with the fab's current capability page before ordering.";
@@ -71,7 +71,7 @@ globalThis.AtriumRuleSets = (() => {
     return store;
   }
   // Forward compatibility (app/compat.js): only for project.ruleSets in a file that claims a newer minor
-  // format. In place, takes out store and set keys this build doesn't know, and what AtriumRules.setAside
+  // format. In place, takes out store and set keys this build doesn't know, and what WaffleRules.setAside
   // takes out of each set's rules; returns {keys, order, sets: {lower-case name: {keys, order, rules}}} or null.
   function setAside(store) {
     if (!plain(store) || store.version !== VERSION) return null;
@@ -125,8 +125,8 @@ globalThis.AtriumRuleSets = (() => {
   // ---------------------------------------------------------------- starter sets
   let starterCache = null;
   function starters() {
-    const F = globalThis.AtriumFabProfiles;
-    if (!F || !globalThis.AtriumRules) return [];
+    const F = globalThis.WaffleFabProfiles;
+    if (!F || !globalThis.WaffleRules) return [];
     if (starterCache) return starterCache.map(clone);
     const out = [];
     for (const [name, id] of STARTERS) {
@@ -136,9 +136,9 @@ globalThis.AtriumRuleSets = (() => {
       const rules = res.rules;
       if (p.edgeClearance > 0 && R().types.boardOutlineClearance && !rules.list.some(r => r.type === "boardOutlineClearance"))
         rules.list.push({id: "fab-" + p.id + "-boardOutlineClearance", type: "boardOutlineClearance", name: ((p.short || p.name) + " – Board Outline Clearance").slice(0, 128),
-          comment: "From fab profile " + p.name + ". " + F.APPROX, enabled: true, priority: 1, scope: globalThis.AtriumDesignQueryRecord.selector("all"), gap: p.edgeClearance});
+          comment: "From fab profile " + p.name + ". " + F.APPROX, enabled: true, priority: 1, scope: globalThis.WaffleDesignQueryRecord.selector("all"), gap: p.edgeClearance});
       const dfa = R().types.dfaSpacing;
-      if (dfa) { const r = {id: "fab-" + p.id + "-dfaSpacing", type: "dfaSpacing", name: "DFA Spacing", comment: "Starter assembly spacing matrix (package type pairs).", enabled: true, priority: 1, scope: globalThis.AtriumDesignQueryRecord.selector("all")};
+      if (dfa) { const r = {id: "fab-" + p.id + "-dfaSpacing", type: "dfaSpacing", name: "DFA Spacing", comment: "Starter assembly spacing matrix (package type pairs).", enabled: true, priority: 1, scope: globalThis.WaffleDesignQueryRecord.selector("all")};
         for (const f of dfa.fields) r[f.key] = clone(f.def); rules.list.push(r); }
       for (const rule of rules.list) rule.presetKey ??= R().presetRuleKey(rule) ?? "ruleset-" + id + "-" + rule.id;
       out.push({name, description: p.name + ": " + APPROX, approximate: true, source: "fab-profile:" + p.id, rules: R().normalize(rules), builtin: true});
@@ -178,13 +178,13 @@ globalThis.AtriumRuleSets = (() => {
     const i = previous.findIndex(x => x.name.toLowerCase() === clean.name.toLowerCase());
     if (i < 0 && previous.length >= MAX_SETS) fail("A project holds at most " + MAX_SETS + " rule sets.");
     const prior = previous[i]?.rules, ids = new Set(prior?.list.map(r => r.id)), slots = rulesByPreset(prior);
-    const retain = r => ids.has(r.id) || globalThis.AtriumUUID.isV7(r.id);
+    const retain = r => ids.has(r.id) || globalThis.WaffleUUID.isV7(r.id);
     const used = new Set(clean.rules.list.filter(retain).map(r => r.id));
     for (const r of clean.rules.list) {
       if (retain(r)) continue;
       const key = templateKey(r);
       const old = slots.get(presetSlot(r, key))?.find(r => !used.has(r.id));
-      r.id = old?.id ?? globalThis.Atrium.id();
+      r.id = old?.id ?? globalThis.Waffle.id();
       r.presetKey = old ? old.presetKey : key;
       used.add(r.id);
     }
@@ -230,7 +230,7 @@ globalThis.AtriumRuleSets = (() => {
       const key = templateKey(r), sameId = ids.get(r.id);
       const old = sameId?.type === r.type && sameId.set === r.set && !used.has(sameId.id) ? sameId :
         slots.get(presetSlot(r, key))?.find(r => !used.has(r.id));
-      r.id = old?.id ?? globalThis.Atrium.id();
+      r.id = old?.id ?? globalThis.Waffle.id();
       r.presetKey = old && project.rules ? old.presetKey : key;
       used.add(r.id);
     }
@@ -263,7 +263,7 @@ globalThis.AtriumRuleSets = (() => {
   }
 
   // ---------------------------------------------------------------- dialog
-  function el(tag, text, cls, attrs) { return AtriumNavCommon.elWithAttributes(tag, text, cls, attrs); }
+  function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
   function button(text, act, cls, title) { const b = el("button", text, cls); b.classList.add("ui-button"); if (cls === "vs-danger") b.dataset.variant = "danger"; b.type = "button"; b.onclick = act; if (title) b.title = title; return b; }
   function formatConstraint(text) {
     const raw = String(text || "").trim();
@@ -292,7 +292,7 @@ globalThis.AtriumRuleSets = (() => {
     const closeX = el("button", "", "ui-close", {type: "button", "aria-label": "Close Design Rule Sets"}); closeX.onclick = () => d.close();
     head.append(headRow, closeX);
 
-    const hasGroups = !!globalThis.AtriumRuleGroups;
+    const hasGroups = !!globalThis.WaffleRuleGroups;
     let activeTab = hasGroups ? "board" : "library";
     const tabs = el("div", null, "ui-tabs rset-tabs", {"data-strip": "", role: "tablist", "aria-label": "Rule set views"});
     const boardCount = el("span", "0", "ui-count"), libCount = el("span", "0", "ui-count");
@@ -308,7 +308,7 @@ globalThis.AtriumRuleSets = (() => {
 
     // Board sets tab pane
     const boardPane = el("div", null, "rset-pane", {role: "tabpanel"});
-    const groups = hasGroups ? globalThis.AtriumRuleGroups.section({ctx, project, board, say, onCount: n => { boardCount.textContent = String(n); }, onChange: () => paint()}) : null;
+    const groups = hasGroups ? globalThis.WaffleRuleGroups.section({ctx, project, board, say, onCount: n => { boardCount.textContent = String(n); }, onChange: () => paint()}) : null;
     if (groups) boardPane.append(groups);
 
     // Library presets tab pane
@@ -317,7 +317,7 @@ globalThis.AtriumRuleSets = (() => {
     const libSide = el("div", null, "ui-manager-side");
     const libSideHd = el("div", null, "rset-side-hd");
     const libMore = el("button", null, "ui-icon-button", {type: "button", "data-size": "sm", "aria-label": "Library preset actions", title: "More actions", "data-menu-indicator": "custom"});
-    libMore.append(AtriumNavCommon.icon("more"));
+    libMore.append(WaffleNavCommon.icon("more"));
     libSideHd.append(el("span", "Presets"), libMore);
     const items = el("div", null, "ui-list ui-manager-side-list", {role: "listbox", "aria-label": "Rule sets"});
     const saveBtn = button("Save board rules…", safe(() => {
@@ -333,7 +333,7 @@ globalThis.AtriumRuleSets = (() => {
     libSplit.append(libSide, detail);
     libPane.append(libSplit);
 
-    AtriumNavCommon.actionMenu(libMore, () => {
+    WaffleNavCommon.actionMenu(libMore, () => {
       const s = get(project(), selected);
       return [
         {label: "Import…", run: safe(async () => {
@@ -365,7 +365,7 @@ globalThis.AtriumRuleSets = (() => {
       const s = selected && get(project(), selected);
       if (!s) return;
       let x = null;
-      ctx.edit(() => { x = AtriumRuleGroups.edit(board(), project(), r => AtriumRuleGroups.addSet(r, s)); });
+      ctx.edit(() => { x = WaffleRuleGroups.edit(board(), project(), r => WaffleRuleGroups.addSet(r, s)); });
       paint(); say(x.set.name + " added to the board as a rule set (" + x.rules + " rules).");
     }), "", "Add the selected set's rules to this board as a separate rule set") : null;
     const makeActive = button("Make active", safe(() => {
@@ -468,7 +468,7 @@ globalThis.AtriumRuleSets = (() => {
       const wrap = el("div", null, "ui-manager-table-wrap"); wrap.append(table); detail.append(wrap);
     }
     switchTab(activeTab);
-    document.body.append(d); paint(); globalThis.AtriumShell?.adoptDialog?.(d, {actions: footActs, order: "provided", initialFocus: () => d.querySelector('[role="option"][tabindex="0"]') || close, defaultAction: false}); d.showModal();
+    document.body.append(d); paint(); globalThis.WaffleShell?.adoptDialog?.(d, {actions: footActs, order: "provided", initialFocus: () => d.querySelector('[role="option"][tabindex="0"]') || close, defaultAction: false}); d.showModal();
     (d.querySelector('[role="option"][tabindex="0"]') || close)?.focus();
     return d;
   }

@@ -1,9 +1,9 @@
 "use strict";
 
 (() => {
-  const G = globalThis, S = G.AtriumSlides, V = G.AtriumSavedViews;
+  const G = globalThis, S = G.WaffleSlides, V = G.WaffleSavedViews;
   const fail = (code, message) => { throw Object.assign(Error(message), {code}); };
-  const editor = context => context.source === "editor" ? G.AtriumNavHost : undefined;
+  const editor = context => context.source === "editor" ? G.WaffleNavHost : undefined;
   const writing = context => context.mode === "write";
   const deckOf = context => context.services.state.get("deck");
   const setDeck = (context, deck) => context.services.state.set("deck", deck);
@@ -23,7 +23,7 @@
     const host = editor(context), project = host?.project();
     if (!host) return requested ? {status:"unavailable"} : undefined;
     if (!requested && presenterWindow?.project !== project) return;
-    if (G.AtriumPrefs.get("butter.windows") !== true || !host.folderProject()) return {status:"unavailable"};
+    if (G.WafflePrefs.get("butter.windows") !== true || !host.folderProject()) return {status:"unavailable"};
     const ticket = latest;
     let active = presenterWindow;
     try {
@@ -32,10 +32,10 @@
         active = undefined;
       }
       if (!active) {
-        const client = await G.AtriumLazy.need("AtriumProjectWindowClient");
-        if (latest !== ticket || host.project() !== project || !G.AtriumButter.state("slides").enabled) return {status:"cancelled"};
+        const client = await G.WaffleLazy.need("WaffleProjectWindowClient");
+        if (latest !== ticket || host.project() !== project || !G.WaffleButter.state("slides").enabled) return {status:"cancelled"};
         const handle = await client.openAuxiliary({kind:"presenter",documentId:snapshot.current.documentId,deckId:project.id});
-        if (latest !== ticket || host.project() !== project || !G.AtriumButter.state("slides").enabled) {
+        if (latest !== ticket || host.project() !== project || !G.WaffleButter.state("slides").enabled) {
           await handle.close();
           return {status:"cancelled"};
         }
@@ -151,7 +151,7 @@
     return V.publishPDF(context, {feature:"slides", presentation, color, title:project.name + " — Slides", links:true, notes, result:base});
   }
 
-  G.AtriumButter.register("slides", {
+  G.WaffleButter.register("slides", {
     list:(args, context) => S.describeMany(context.project, args, V.refs(context)),
     add:(args, context) => S.add(context.project, args, V.refs(context)),
     update:(args, context) => S.update(context.project, args, V.refs(context)),
@@ -165,5 +165,5 @@
     presenter:(_, context) => snapshotOf(context, deckOf(context)),
     "export-pdf":exportPdf
   });
-  G.AtriumPrefs?.on("butter.slides", ({value}) => { if (value !== true) void closePresenter().catch(() => {}); });
+  G.WafflePrefs?.on("butter.slides", ({value}) => { if (value !== true) void closePresenter().catch(() => {}); });
 })();

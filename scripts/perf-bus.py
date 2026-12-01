@@ -35,7 +35,7 @@ Page = _ns["Page"]
 
 SETUP = r"""(async()=>{
 for(const d of document.querySelectorAll('dialog[open]'))d.close();
-const H=AtriumNavHost;const {d}=makeAtriumBenchmarkBoard();
+const H=WaffleNavHost;const {d}=makeWaffleBenchmarkBoard();
 // A pocket for the bus start: eleven Top pads at 0.8 mm, nets B0..B10, in a cleared 6.5 x 13 mm pocket mid-board.
 const x0=180,y0=130,inBox=p=>p[0]>x0-3.5&&p[0]<x0+3&&p[1]>y0-2.5&&p[1]<y0+10.5,gone=new Set(d.items.filter(i=>(i.points||[[i.x,i.y]]).some(inBox)||inBox([i.x-1.5,i.y])||inBox([i.x+1.5,i.y])).map(i=>i.id));
 d.items=d.items.filter(i=>!gone.has(i.id));
@@ -44,9 +44,9 @@ for(let k=0;k<11;k++)d.items.push({id:"bus"+k,kind:"pad",x:x0,y:y0+k*.8,w:.4,h:.
 d.items.push({id:"dipA",kind:"track",net:"PA",layer:"Top",width:.15,points:[[x0+1.9,y0-2.2],[x0+2.4,y0+2.2],[x0+2.9,y0-2.2]]},
   {id:"dipB",kind:"track",net:"PB",layer:"Top",width:.15,points:[[x0+1.9,y0+10.2],[x0+2.4,y0+5.8],[x0+2.9,y0+10.2]]});
 H.edit(()=>{H.project().documents.push(d);});H.selectDocument(d.id);
-await AtriumLazy.need("AtriumMultiRoute");await new Promise(r=>setTimeout(r,300));
-const nets=[...Array(11).keys()].map(k=>"B"+k),members=AtriumBusRoute.membersNear(d,H.defs(),nets,[x0,y0+4]);
-const s=AtriumBusRoute.begin(d,H.defs(),{members,layer:"Top",mode:"push",project:H.project(),revision:H.revision()});
+await WaffleLazy.need("WaffleMultiRoute");await new Promise(r=>setTimeout(r,300));
+const nets=[...Array(11).keys()].map(k=>"B"+k),members=WaffleBusRoute.membersNear(d,H.defs(),nets,[x0,y0+4]);
+const s=WaffleBusRoute.begin(d,H.defs(),{members,layer:"Top",mode:"push",project:H.project(),revision:H.revision()});
 H.startRoute(s);
 const c=H.canvas(),ctx=c.getContext("2d"),raf=window.requestAnimationFrame.bind(window),v=H.view(),r0=v.render;let rendered=false;
 v.render=function(...a){rendered=true;return r0.apply(this,a);};
@@ -72,14 +72,14 @@ def run(scale, tmp):
     p = Page("file://" + tmp + "/bus.html", tmp)
     try:
         for _ in range(100):
-            if p.eval("!!globalThis.AtriumNavHost&&typeof makeAtriumBenchmarkBoard==='function'"): break
+            if p.eval("!!globalThis.WaffleNavHost&&typeof makeWaffleBenchmarkBoard==='function'"): break
             time.sleep(.1)
         time.sleep(1.5)
         site = json.loads(p.eval(SETUP))
         cx, cy = (site["start"][0] + site["end"][0]) / 2, site["start"][1]
-        p.eval("(()=>{const H=AtriumNavHost,v=H.view();v.restoreCamera({...v.camera(),cx:%f,cy:%f,scale:%f});H.redraw();return 1;})()" % (cx, cy, scale))
+        p.eval("(()=>{const H=WaffleNavHost,v=H.view();v.restoreCamera({...v.camera(),cx:%f,cy:%f,scale:%f});H.redraw();return 1;})()" % (cx, cy, scale))
         time.sleep(.5)
-        scr = lambda w: json.loads(p.eval("(()=>{const H=AtriumNavHost,b=H.canvas().getBoundingClientRect(),s=H.view().worldToScreen(%s);return JSON.stringify([s[0]+b.left,s[1]+b.top]);})()" % json.dumps(w)))
+        scr = lambda w: json.loads(p.eval("(()=>{const H=WaffleNavHost,b=H.canvas().getBoundingClientRect(),s=H.view().worldToScreen(%s);return JSON.stringify([s[0]+b.left,s[1]+b.top]);})()" % json.dumps(w)))
         S = scr(site["start"])
         p.mouse("mouseMoved", S[0], S[1]); time.sleep(.2)
         p.eval("__f.length=0;__ev.length=0;0")

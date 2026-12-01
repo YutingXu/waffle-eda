@@ -3,7 +3,7 @@
 const assert=require("node:assert/strict");
 async function observeFrames(page) {
   await page.evaluate(()=>{
-    const h=AtriumNavHost;
+    const h=WaffleNavHost;
     window.waffleRowVisible=row=>{
       if(!row)return false;
       const r=row.getBoundingClientRect();
@@ -44,7 +44,7 @@ async function shell({page,repeat,measure,workload}) {
       return focus?.getClientRects().length && focus.textContent;
     },null,()=>box.press("Enter"));
     await page.keyboard.press("Escape");
-    await page.evaluate(()=>AtriumNavHost.act("quick-open"));
+    await page.evaluate(()=>WaffleNavHost.act("quick-open"));
     const n=1+i%2, id="sheet-m"+n;
     await selectByTyping(page,measure,box,()=>palette.getByRole("option",{name:/module/i}).first().waitFor({state:"hidden"}),
       "quick-open-document-selectable","module "+n,selectable,"Module "+n);
@@ -56,7 +56,7 @@ async function shell({page,repeat,measure,workload}) {
 
 async function library({page,repeat,measure,workload}) {
   workload.typingDelayMs=24;
-  await page.evaluate(()=>AtriumNavHost.act("library"));
+  await page.evaluate(()=>WaffleNavHost.act("library"));
   await observeFrames(page);
   const panel=page.locator(".panel-library"),box=panel.getByRole("searchbox",{name:"Search the library"});
   for(let i=0;i<repeat;i++){
@@ -69,19 +69,19 @@ async function library({page,repeat,measure,workload}) {
     },null);
     const row=panel.locator('.lib-row[data-def="std-r"]');
     await row.focus();
-    await measure("library-enter-placement-ready",{type:"keydown",key:"Enter",canvasFrame:true},()=>()=>AtriumNavHost.placing() &&
+    await measure("library-enter-placement-ready",{type:"keydown",key:"Enter",canvasFrame:true},()=>()=>WaffleNavHost.placing() &&
       window.waffleFrame?.tool==="place" && "place",null,()=>page.keyboard.press("Enter"));
     // Exercise the placement to independently verify which definition Enter picked.
-    const before=await page.evaluate(()=>AtriumNavHost.doc().items.filter(i=>i.def==="std-r").length);
+    const before=await page.evaluate(()=>WaffleNavHost.doc().items.filter(i=>i.def==="std-r").length);
     await page.locator("#canvas").click({position:{x:70,y:90}});
-    assert.equal(await page.evaluate(()=>AtriumNavHost.doc().items.filter(i=>i.def==="std-r").length),before+1);
+    assert.equal(await page.evaluate(()=>WaffleNavHost.doc().items.filter(i=>i.def==="std-r").length),before+1);
     await page.keyboard.press("Escape");
   }
 }
 
 async function bom({page,repeat,measure,workload}) {
   const data=await page.evaluate(async()=>{
-    const h=AtriumNavHost,V=await AtriumLazy.need("AtriumVariants"),B=await AtriumLazy.need("AtriumBOM"),doc=h.doc();
+    const h=WaffleNavHost,V=await WaffleLazy.need("WaffleVariants"),B=await WaffleLazy.need("WaffleBOM"),doc=h.doc();
     const base=doc.items.find(i=>i.kind==="part" && i.ref.startsWith("R"));
     const parts=Array.from({length:12},(_,n)=>({...base,id:"trace-bank-"+n,ref:"RB"+(n+1),value:"TRACE-BANK A",x:20+n*10,y:190}));
     const adjacent=Array.from({length:96},(_,n)=>({...base,id:"trace-lot-"+n,ref:"RC"+(n+1),value:"TRACE-BANK lot "+Math.floor(n/4),x:20+n%12*10,y:205+Math.floor(n/12)*10}));
@@ -130,7 +130,7 @@ async function bom({page,repeat,measure,workload}) {
     await editor.fill(value);
     await measure("bom-filtered-group-edit",{type:"keydown",key:"Enter"},check,
       {quantity:12,total:data.baseParts,value,variant:false},()=>editor.press("Enter"));
-    assert.equal(await page.evaluate(v=>AtriumNavHost.doc().items.filter(p=>p.id.startsWith("trace-bank-")&&p.value===v).length,value),12);
+    assert.equal(await page.evaluate(v=>WaffleNavHost.doc().items.filter(p=>p.id.startsWith("trace-bank-")&&p.value===v).length,value),12);
     // Set up a transition in the opposite direction for the following pass.
     if(fitted) await variant.selectOption(data.variant);
   }

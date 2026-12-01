@@ -1,9 +1,9 @@
 "use strict";
-if (!globalThis.AtriumResolvedLand && typeof require === "function") require("../pcb/pcb-appearance.js");
-if (!globalThis.AtriumGeometryCurves && typeof require === "function") require("../pcb/resolved-geometry-curves.js");
+if (!globalThis.WaffleResolvedLand && typeof require === "function") require("../pcb/pcb-appearance.js");
+if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../pcb/resolved-geometry-curves.js");
 
-globalThis.AtriumConnectivity = (() => {
-  const A=Atrium, EPS=1e-6; // one nanometre, in model millimetres
+globalThis.WaffleConnectivity = (() => {
+  const A=Waffle, EPS=1e-6; // one nanometre, in model millimetres
   const cmp=(a,b)=>a<b?-1:a>b?1:0;
   const sub=(a,b)=>[a[0]-b[0],a[1]-b[1]];
   const dot=(a,b)=>a[0]*b[0]+a[1]*b[1];
@@ -17,8 +17,8 @@ globalThis.AtriumConnectivity = (() => {
     return {root,join};
   }
   /** @returns {[number, number] | null} */
-  function copperSpan(i,parent,layer=globalThis.AtriumPCBAppearance.padLayer(parent,i)){
-    const PCB=globalThis.AtriumPCBAppearance;
+  function copperSpan(i,parent,layer=globalThis.WafflePCBAppearance.padLayer(parent,i)){
+    const PCB=globalThis.WafflePCBAppearance;
     if(i.kind==="via"){
       if(!i.fromLayer&&!i.toLayer)return PCB.copperSpan(null);
       if(i.fromLayer!==i.toLayer)return PCB.copperSpan(i);
@@ -86,7 +86,7 @@ globalThis.AtriumConnectivity = (() => {
     if(!shape.ellipse)return shape.core.every(p=>A.nearSegment(p,a,b)+shape.radius<limit);
     const {a:rx,b:ry,c,s}=shape.ellipse;
     const tolerance=Math.max(EPS,Math.max(rx,ry)*1e-7);
-    const boundary=AtriumGeometryCurves.flatten([{kind:"ellipseArc",center:shape.center,
+    const boundary=WaffleGeometryCurves.flatten([{kind:"ellipseArc",center:shape.center,
       cosineAxis:[rx*c,rx*s],sineAxis:[-ry*s,ry*c],start:0,sweep:360}],tolerance);
     // The capsule is convex. Reserve the curve projection error at its boundary.
     return boundary.every(p=>A.nearSegment(p,a,b)<limit-tolerance);
@@ -102,7 +102,7 @@ globalThis.AtriumConnectivity = (() => {
     if(a.rim||b.rim){
       const [region,other]=a.rim?[a,b]:[b,a];
       if(region.rim.some(edge=>contact(edge,other)))return true;
-      const point=other.rim?other.core[0]:support(other,[1,0]),inside=AtriumBoardShape.polyContains;
+      const point=other.rim?other.core[0]:support(other,[1,0]),inside=WaffleBoardShape.polyContains;
       return inside(region.core,point)&&!region.cutouts.some(loop=>inside(loop,point));
     }
     if(!outerContact(a,b))return false;
@@ -129,7 +129,7 @@ globalThis.AtriumConnectivity = (() => {
     return triangles && A.mergeConvex(triangles,isConvex);
   }
   function padGeometry(p,parent,layer){
-    const L=AtriumResolvedLand,land=L.geometry(p,layer);
+    const L=WaffleResolvedLand,land=L.geometry(p,layer);
     if(!land||land.holeOnly)return null;
     const {at:center,angle,mirror}=L.place(land,parent),hole=(p.drill||0)/2;
     const bore={center,hole};
@@ -260,12 +260,12 @@ globalThis.AtriumConnectivity = (() => {
   // Copper -> entities and features (feature.node indexes b.entities; feature.e is it).
   function builder(doc,defs,cut){
     const b={entities:[],features:[],excluded:0,unassigned:0};
-    const {index,padLayer,hasPadRows,padPlanes}=globalThis.AtriumPCBAppearance;
+    const {index,padLayer,hasPadRows,padPlanes}=globalThis.WafflePCBAppearance;
     let copperKeys;
-    const copper=()=>copperKeys??=globalThis.AtriumStackup?.copperLayers(doc,defs)||["Top","Bottom"];
+    const copper=()=>copperKeys??=globalThis.WaffleStackup?.copperLayers(doc,defs)||["Top","Bottom"];
     // Drill-only pads have no copper that could take part in the connectivity check.
     const drillOnly = i => i.kind === "pad" && (i.holeOnly ||
-      !hasPadRows(i) && AtriumResolvedLand.geometry(i)?.holeOnly);
+      !hasPadRows(i) && WaffleResolvedLand.geometry(i)?.holeOnly);
     function addEntity(i,parent,slot,cutouts=[]){
       const declared=padLayer(parent,i);
       if(index(declared)<0&&declared!=="Multi")return;
@@ -301,18 +301,18 @@ globalThis.AtriumConnectivity = (() => {
         points.push(line[0]);
       }else if(i.kind==="track"){
         if(!(i.width>0)||!Array.isArray(i.points)||i.points.length<2){b.excluded++;return;}
-        const path=AtriumGeometryCurves.pathPoints(i,.001),line=parent?path.map(p=>A.world(p,parent)):path;
-        if(cut&&!parent&&!i.clipped){const runs=AtriumBoardShape.clipPolyline(doc,line);if(runs.length!==1||runs[0].length!==line.length){runs.forEach((pts,k)=>addEntity({...i,points:pts,arc:undefined,clipped:true},null,slot+"/"+k));if(!runs.length)b.excluded++;return;}}
+        const path=WaffleGeometryCurves.pathPoints(i,.001),line=parent?path.map(p=>A.world(p,parent)):path;
+        if(cut&&!parent&&!i.clipped){const runs=WaffleBoardShape.clipPolyline(doc,line);if(runs.length!==1||runs[0].length!==line.length){runs.forEach((pts,k)=>addEntity({...i,points:pts,arc:undefined,clipped:true},null,slot+"/"+k));if(!runs.length)b.excluded++;return;}}
         for(let j=1;j<line.length;j++)shapes.push({core:[line[j-1],line[j]],radius:i.width/2});
         if(i.closed&&!A.same(line[0],line.at(-1)))shapes.push({core:[line.at(-1),line[0]],radius:i.width/2});
         points.push(line[0]);if(!A.same(line[0],line.at(-1)))points.push(line.at(-1));
       }else{
-        // A back-drill removes the land and barrel beyond its stop layer (AtriumViaStack.padOn, as DRC).
+        // A back-drill removes the land and barrel beyond its stop layer (WaffleViaStack.padOn, as DRC).
         for(const key of i.kind==="via"&&i.backdrill?copper():padPlanes(i,declared,copper)){
           const plane=key==null?-1:index(key);
           if(plane>=0&&(plane<layers[0]||plane>layers[1]))continue;
           const geom=padGeometry(i,parent,key);
-          if(!geom||cut&&AtriumBoardShape.inCutout(doc,geom.center))continue;
+          if(!geom||cut&&WaffleBoardShape.inCutout(doc,geom.center))continue;
           shapes.push({...geom,layerSpan:plane<0?layers:[plane,plane]});
           if(!points.length)points.push(geom.center);
         }
@@ -344,8 +344,8 @@ globalThis.AtriumConnectivity = (() => {
     function graphic(s,parent,slot){
       if(index(s.layer)<0&&s.layer!=="Multi")return;
       if(s.keepout===true||s.cutout)return; // a keep-out on one copper layer is a rule, not copper (pcb-draw.js)
-      if(s.regionShape&&!globalThis.AtriumBoardShape&&typeof require==="function")require("../pcb/board-shape-core.js");
-      const C=AtriumGeometryCurves;
+      if(s.regionShape&&!globalThis.WaffleBoardShape&&typeof require==="function")require("../pcb/board-shape-core.js");
+      const C=WaffleGeometryCurves;
       let accepted=false;
       C.artworkInk(s,s.width||0,(ink,part)=>{
         if(ink.kind==="stroke"){
@@ -385,13 +385,13 @@ globalThis.AtriumConnectivity = (() => {
   // missing count and there are no airwires (the minimum spanning trees are most of a large board's pass).
   function inspectFull(doc,defs,o){
     if(doc.kind!=="pcb")throw Error("Choose a PCB layout to inspect connectivity.");
-    // Board cutouts (AtriumBoardShape.holes) remove copper: tracks are clipped, pads and vias inside are dropped.
-    const cut=!!globalThis.AtriumBoardShape?.holes?.(doc)?.length;
+    // Board cutouts (WaffleBoardShape.holes) remove copper: tracks are clipped, pads and vias inside are dropped.
+    const cut=!!globalThis.WaffleBoardShape?.holes?.(doc)?.length;
     const B=builder(doc,defs,cut);
     for(const i of doc.items)B.item(i);
     const {entities,features}=B,excluded=B.excluded,unassigned=B.unassigned;
     // Net ties (net-ties.js): contacts through a tie's own copper are resolved after the sweep.
-    const T=globalThis.AtriumNetTies?.prepare(doc,defs,entities)||null;
+    const T=globalThis.WaffleNetTies?.prepare(doc,defs,entities)||null;
     const union=sets(entities.length),witnesses=[],stats={objects:entities.length,features:features.length,candidates:0,contacts:0};
     if(features.length){
       // The board's extent over every box corner (as A.bounds of them, without building the list).
@@ -413,7 +413,7 @@ globalThis.AtriumConnectivity = (() => {
       });
     }
     // The stored current islands join the same-net copper they touch.
-    const copper=globalThis.AtriumPolygonPour?.contactRegions?.(doc,defs,o);
+    const copper=globalThis.WafflePolygonPour?.contactRegions?.(doc,defs,o);
     joinIslandLinks(union,entities,copper);
     const tied=T?T.resolve(union):null;
     const roots=new Map(),byNet=new Map(),pinned=new Set();
@@ -447,7 +447,7 @@ globalThis.AtriumConnectivity = (() => {
     // Airwires: Rust/WebAssembly (engine-core.js, lazy) for all nets at once, else airwireEdges.
     // Unplated lands: groups are the ratsnest's terminals (terminals()); the counts take every island.
     const air=o?.airwires!==false,nets=[],airwires=[],names=[...byNet.keys()].sort(cmp),all=names.map(n=>[...byNet.get(n).values()]),
-      groups=all.map((g,k)=>pinned.has(names[k])?terminals(g):g),batch=air?globalThis.AtriumEngine?.airwires?.(groups,names):null;
+      groups=all.map((g,k)=>pinned.has(names[k])?terminals(g):g),batch=air?globalThis.WaffleEngine?.airwires?.(groups,names):null;
     for(const [k,name] of names.entries()){
       const islands=groups[k], items=all[k].flat();
       const links=!air?null:batch?batch[k]:airwireEdges(islands,name);
@@ -458,6 +458,6 @@ globalThis.AtriumConnectivity = (() => {
     const sourceNotes=(doc.notes||[]).filter(note=>/polygon|pour|plane|region|pad.stack/i.test(note));
     return {nets,airwires,shorts,excluded,unassigned,stats,sourceNotes,...(tied?{ties:tied.allowed}:{})};
   }
-  const inspect=(doc,defs,journal,o)=>doc.kind==="pcb"&&o?.airwires!==false&&globalThis.AtriumConnectivityLive?.inspect(doc,defs,journal,o)||inspectFull(doc,defs,o);
+  const inspect=(doc,defs,journal,o)=>doc.kind==="pcb"&&o?.airwires!==false&&globalThis.WaffleConnectivityLive?.inspect(doc,defs,journal,o)||inspectFull(doc,defs,o);
   return {inspect,inspectFull,fillPieces,copperSpan,kit:{A,EPS,cmp,compareKey,sets,contact,builder,terminals,airwireEdges,joinIslandLinks}};
 })();

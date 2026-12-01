@@ -4,14 +4,14 @@ const assert=require("node:assert/strict");
 async function netProject({page,workload}) {
   Object.assign(workload,{schematicSheets:2,netPins:256,pinsPerSheet:128});
   await page.evaluate(async()=>{
-    const h=AtriumNavHost;
-    await AtriumLazy.need("AtriumDesignQueryRecord");
+    const h=WaffleNavHost;
+    await WaffleLazy.need("WaffleDesignQueryRecord");
     const def={id:"trace-terminal",name:"Terminal",symbol:{pins:[{number:"1",name:"1",x:0,y:0,electrical:4}],shapes:[]}};
-    const p=Atrium.project("Fanout navigation",[def]);
+    const p=Waffle.project("Fanout navigation",[def]);
     p.rules={format:"atrium-rules",version:3,units:"mm",list:[{id:"net-scope",type:"ercNetScope",name:"Net Identifier Scope",
-      enabled:true,priority:1,where:"schematic",scope:AtriumDesignQueryRecord.selector("all"),netScope:"global"}]};
+      enabled:true,priority:1,where:"schematic",scope:WaffleDesignQueryRecord.selector("all"),netScope:"global"}]};
     p.documents=["local","remote"].map((id,s)=>{
-      const d={...Atrium.sheet("schematic",id),id};
+      const d={...Waffle.sheet("schematic",id),id};
       for(let i=0;i<128;i++){
         const number=2*i+1+s,x=(i%16)*10,y=Math.floor(i/16)*10;
         d.items.push({kind:"part",id:"pin-"+number,ref:"TP"+number,def:def.id,x,y,angle:0,value:""});
@@ -20,8 +20,8 @@ async function netProject({page,workload}) {
       d.items.push({kind:"netlabel",id:id+"-label",text:"FANOUT_A",x:0,y:0});
       return d;
     });
-    await h.replaceProject(p,{force:true}); h.selectDocument("local"); globalThis.AtriumStartPage?.close();
-    await AtriumLazy.need("AtriumNavigatorPanel"); await AtriumLazy.need("AtriumConnectionPreview");
+    await h.replaceProject(p,{force:true}); h.selectDocument("local"); globalThis.WaffleStartPage?.close();
+    await WaffleLazy.need("WaffleNavigatorPanel"); await WaffleLazy.need("WaffleConnectionPreview");
     h.act("navigator-panel");
     h.on("frame",()=>{window.wafflePinFrame={doc:h.currentId(),net:h.highlight(),selection:h.selection()};});
   });
@@ -37,7 +37,7 @@ async function navigator(env) {
   const twist=net.locator(".navp-twisty");
   for(let i=0;i<repeat;i++){
     await measure("navigator-expand-256-pin-net",{type:"click",selector:".navp-twisty"},()=>()=>{
-      const row=document.querySelector('.navp-row[data-type=net][aria-expanded=true]'),pins=AtriumNavigatorPanel.rows().filter(r=>r.type==="pin");
+      const row=document.querySelector('.navp-row[data-type=net][aria-expanded=true]'),pins=WaffleNavigatorPanel.rows().filter(r=>r.type==="pin");
       return row?.querySelector(".navp-detail")?.textContent==="256 pins" && pins.length===256 &&
         document.querySelector('.navp-row[data-type=pin] .navp-label')?.textContent==="TP1-1" && pins.length;
     },null,()=>twist.click());
@@ -55,9 +55,9 @@ async function navigator(env) {
 async function rename(env) {
   await netProject(env);
   const {page,repeat,measure}=env;
-  await page.evaluate(async()=>{await AtriumLazy.need("AtriumChecks");await AtriumLazy.need("AtriumERC");AtriumChecks.scheduler.plan("erc",{now:true});});
-  await page.waitForFunction(()=>AtriumChecks.live().result?.hierarchy.nets.some(n=>n.name==="FANOUT_A" && n.pins.length===256));
-  await page.evaluate(()=>AtriumNavHost.act("find-replace"));
+  await page.evaluate(async()=>{await WaffleLazy.need("WaffleChecks");await WaffleLazy.need("WaffleERC");WaffleChecks.scheduler.plan("erc",{now:true});});
+  await page.waitForFunction(()=>WaffleChecks.live().result?.hierarchy.nets.some(n=>n.name==="FANOUT_A" && n.pins.length===256));
+  await page.evaluate(()=>WaffleNavHost.act("find-replace"));
   const dialog=page.locator(".fr-dialog"),find=dialog.locator(".fr-find"),replace=dialog.locator(".fr-replace");
   await dialog.getByLabel("Scope",{exact:true}).selectOption("project");
   for(let i=0;i<repeat;i++) {
@@ -71,7 +71,7 @@ async function rename(env) {
         const row=document.querySelector('.navp-row[data-type=net] .navp-label');
         const renamed=row?.textContent===after;
         if(navMs===undefined && renamed) navMs=performance.mark("waffle.navigator-row-ready").startTime-start;
-        const nets=AtriumChecks.live().result?.hierarchy.nets || [];
+        const nets=WaffleChecks.live().result?.hierarchy.nets || [];
         if(ercMs===undefined && nets.some(n=>n.name===after && n.pins.length===256) && !nets.some(n=>n.name===before)) ercMs=performance.now()-start;
         return renamed && ercMs!==undefined && (!visible || row.getClientRects().length) && {net:after,navMs,ercMs,pins:256};
       };
@@ -81,30 +81,30 @@ async function rename(env) {
 
 async function schematicPaste({page,repeat,measure,workload}) {
   const set=await page.evaluate(()=>{
-    const h=AtriumNavHost,source=h.project().documents.find(d=>d.id==="sheet-m1"),items=source.items.filter(i=>["part","wire","netlabel"].includes(i.kind)).slice(-24);
+    const h=WaffleNavHost,source=h.project().documents.find(d=>d.id==="sheet-m1"),items=source.items.filter(i=>["part","wire","netlabel"].includes(i.kind)).slice(-24);
     h.on("frame",()=>{window.wafflePasteFrame={doc:h.currentId(),tool:h.tool(),selection:h.selection(),revision:h.revision()};});
     return {source:source.id,target:"sheet-m2",ids:items.map(i=>i.id),kinds:items.map(i=>i.kind).sort()};
   });
   workload.copiedObjects=set.ids.length;
   const canvas=page.locator("#canvas");
   for(let i=0;i<repeat;i++){
-    await page.evaluate(({source,ids})=>{const h=AtriumNavHost;h.selectDocument(source);h.select(ids);h.canvas().focus();},set);
+    await page.evaluate(({source,ids})=>{const h=WaffleNavHost;h.selectDocument(source);h.select(ids);h.canvas().focus();},set);
     await page.keyboard.press("ControlOrMeta+c");
-    await page.evaluate(id=>{const h=AtriumNavHost;h.selectDocument(id);h.canvas().focus();},set.target);
+    await page.evaluate(id=>{const h=WaffleNavHost;h.selectDocument(id);h.canvas().focus();},set.target);
     const r=await canvas.boundingBox(),x=r.x+r.width*.45,y=r.y+r.height*.45;
     await page.mouse.move(x,y);
     await measure("schematic-cross-sheet-paste-preview",{type:"keydown",key:"v",canvasFrame:true},id=>()=>window.wafflePasteFrame?.doc===id &&
       window.wafflePasteFrame.tool==="paste" && id,set.target,()=>page.keyboard.press("ControlOrMeta+v"));
-    const before=await page.evaluate(()=>AtriumNavHost.doc().items.length);
+    const before=await page.evaluate(()=>WaffleNavHost.doc().items.length);
     await measure("schematic-cross-sheet-paste-commit",{type:"pointerdown",selector:"#canvas",canvasFrame:true},({before,set})=>()=>{
-      const f=window.wafflePasteFrame,h=AtriumNavHost;
+      const f=window.wafflePasteFrame,h=WaffleNavHost;
       if(f?.doc!==set.target || f.tool!=="select" || f.selection.length!==set.ids.length ||
         h.doc().items.length!==before+set.ids.length || f.selection.some(id=>set.ids.includes(id)))return;
       const ids=new Set(f.selection),kinds=h.doc().items.filter(o=>ids.has(o.id)).map(o=>o.kind).sort();
       return kinds.join()===set.kinds.join() && kinds.length;
     },{before,set},()=>page.mouse.click(x,y));
     await page.keyboard.press("ControlOrMeta+z");
-    assert.equal(await page.evaluate(()=>AtriumNavHost.doc().items.length),before);
+    assert.equal(await page.evaluate(()=>WaffleNavHost.doc().items.length),before);
   }
 }
 module.exports={navigator,rename,schematicPaste};

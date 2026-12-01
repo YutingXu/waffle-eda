@@ -1,6 +1,6 @@
 "use strict";
 // Native links carry record identities. A URL can never name a file or grant access.
-globalThis.AtriumLinkRecord = (() => {
+globalThis.WaffleLinkRecord = (() => {
   const G = globalThis;
   const token = "[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
   const uriPattern = new RegExp("^waffle://(" + token + ")/(" + token + ")(?:#(datasheet:page=[1-9][0-9]{0,15}))?$");
@@ -62,7 +62,7 @@ globalThis.AtriumLinkRecord = (() => {
     return anchor.kind === "pin" && typeof anchor.terminal === "string" && anchor.terminal.length > 0 &&
       anchor.terminal.length <= maxLabel && (!own(anchor, "terminalId") || terminalIdentity(anchor.terminalId));
   }
-  function authoredRecord(source, target, label, recordId = G.AtriumUUID.next()) {
+  function authoredRecord(source, target, label, recordId = G.WaffleUUID.next()) {
     const record = {id:recordId, source:{...source}, target:{...target}, ...(shortLabel(label) && {label:shortLabel(label)})};
     if (!validRecord(record)) throw Error("Choose valid source and target records.");
     return record;

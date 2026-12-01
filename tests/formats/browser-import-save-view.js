@@ -71,8 +71,8 @@ async function check(browser, theme, touch = false) {
     await page.locator("#doc-name",{hasText:"Sensor board"}).waitFor();
     assert.ok(!requests.some(url=>/import-save-view\.(js|css)/.test(url)));
     const loaded=await page.evaluate(async theme=>{
-      AtriumTheme.set({preset:theme,followSystem:false,motion:"off"},{persist:false});
-      const ui=await AtriumLazy.need("AtriumImportSaveView");
+      WaffleTheme.set({preset:theme,followSystem:false,motion:"off"},{persist:false});
+      const ui=await WaffleLazy.need("WaffleImportSaveView");
       const data={name:"Signal & Power",format:"kicad",formatLabel:"KiCad"};
       const launch=()=>{window.choice=ui.firstSave({...data,anchor:document.querySelector(".import-save-link")});};
       ui.hint({formatLabel:data.formatLabel,onSave:launch});
@@ -124,7 +124,7 @@ async function check(browser, theme, touch = false) {
     await pressLink();if(touch)await touchControl(page,exp);else await exp.click();assert.equal(await page.evaluate(()=>choice),"export");
 
     await page.evaluate(()=>{
-      window.result=AtriumImportSaveView.report({name:"Signal & Power",formatLabel:"KiCad",allowRemember:true,
+      window.result=WaffleImportSaveView.report({name:"Signal & Power",formatLabel:"KiCad",allowRemember:true,
         anchor:document.querySelector(".import-save-link"),kept:[{label:"Tracks",count:8}],
         converted:[],lost:[{label:"Rule",count:2,detail:"Clearance overrides for selected pads."}]});
     });
@@ -145,7 +145,7 @@ async function check(browser, theme, touch = false) {
     await report.getByRole("button",{name:"Export",exact:true}).click();
     assert.deepEqual(await page.evaluate(()=>result),{proceed:true,remember:true});
     for (const allowed of [true,false]) {
-      await page.evaluate(allowRemember=>{window.result=AtriumImportSaveView.report({
+      await page.evaluate(allowRemember=>{window.result=WaffleImportSaveView.report({
         name:"Signal & Power",formatLabel:"KiCad",converted:[{label:"Graphic",count:18,detail:"×12 Layer A · ×4 Layer B",
           additionalDetails:["×2 Layer C"]}],allowRemember,rememberScope:"session"
       });},allowed);
@@ -163,41 +163,41 @@ async function check(browser, theme, touch = false) {
     await page.evaluate(()=>{
       const opts={name:"Signal & Power",formatLabel:"EAGLE",canExport:false};
       window.scope=new AbortController();opts.signal=scope.signal;
-      window.inFlight=AtriumImportSaveView.firstSave(opts);
-      window.coalesced=inFlight===AtriumImportSaveView.firstSave(opts);
+      window.inFlight=WaffleImportSaveView.firstSave(opts);
+      window.coalesced=inFlight===WaffleImportSaveView.firstSave(opts);
     });
     assert.equal(await page.locator(".import-save-sheet[open]").count(),1);
     assert.equal(await page.locator(".import-save-sheet").getByRole("button",{name:/Export/}).count(),0);
     assert.ok(await page.evaluate(()=>coalesced));await page.evaluate(()=>scope.abort());assert.equal(await page.evaluate(()=>inFlight),"cancel");
-    await page.evaluate(()=>{window.zip=AtriumImportSaveView.confirmPortable({name:"Signal & Power"});});
+    await page.evaluate(()=>{window.zip=WaffleImportSaveView.confirmPortable({name:"Signal & Power"});});
     await page.getByRole("button",{name:"Download Format 2 ZIP",exact:true}).click();assert.ok(await page.evaluate(()=>zip));
 
     const native=await page.evaluate(async()=>{
-      const original=globalThis.AtriumHost, file=new File(["sample"],"board.kicad_pcb");
+      const original=globalThis.WaffleHost, file=new File(["sample"],"board.kicad_pcb");
       let given, release;
-      globalThis.AtriumHost={canConvertSibling:f=>f===file,importSaveChoice(args){given=args;return new Promise(done=>{release=done;});}};
+      globalThis.WaffleHost={canConvertSibling:f=>f===file,importSaveChoice(args){given=args;return new Promise(done=>{release=done;});}};
       try {
-        const result=AtriumImportSaveView.firstSave({file,name:"Board A",format:"kicad",formatLabel:"KiCad",canExport:false});
+        const result=WaffleImportSaveView.firstSave({file,name:"Board A",format:"kicad",formatLabel:"KiCad",canExport:false});
         const count=document.querySelectorAll(".import-save-sheet[open]").length;
         release("waffle");
         const first={choice:await result,count,same:given.file===file,format:given.format,labels:given.labels};
         const scope=new AbortController();
-        const recovery=AtriumImportSaveView.firstSave({id:"import-2",sourceKey:"retained-key",name:"Recovered board",
+        const recovery=WaffleImportSaveView.firstSave({id:"import-2",sourceKey:"retained-key",name:"Recovered board",
           format:"kicad",formatLabel:"KiCad",signal:scope.signal});
         const restored={id:given.id,sourceKey:given.sourceKey,hasFile:"file" in given,title:given.labels.title,
           duplicates:document.querySelectorAll(".import-save-sheet[open]").length};
         scope.abort();release("export");
         return {first,restored:{...restored,choice:await recovery}};
-      } finally {globalThis.AtriumHost=original;}
+      } finally {globalThis.WaffleHost=original;}
     });
     assert.deepEqual(native,{first:{choice:"waffle",count:0,same:true,format:"kicad",
       labels:{title:"Save “Board A” as a Waffle project?",detail:body("KiCad"),save:"Save as Waffle Project…",cancel:"Cancel"}},
       restored:{id:"import-2",sourceKey:"retained-key",hasFile:false,title:"Save “Recovered board” as a Waffle project?",duplicates:0,choice:"cancel"}});
     if (theme==="dark" && !touch) {
       const labels=await page.evaluate(async()=>{
-        await AtriumI18n.setLocale("en-XA");
-        return {source:AtriumI18n.t("import_save.source",{format:"KiCad"}),save:AtriumI18n.t("import_save.waffle"),
-          title:AtriumI18n.t("import_save.question",{name:"Signal & Power"}),detail:AtriumI18n.t("import_save.detail",{format:"KiCad"})};
+        await WaffleI18n.setLocale("en-XA");
+        return {source:WaffleI18n.t("import_save.source",{format:"KiCad"}),save:WaffleI18n.t("import_save.waffle"),
+          title:WaffleI18n.t("import_save.question",{name:"Signal & Power"}),detail:WaffleI18n.t("import_save.detail",{format:"KiCad"})};
       });
       assert.notEqual(labels.save,"Save as Waffle Project…");
       assert.notEqual(labels.detail,body("KiCad"));
@@ -205,12 +205,12 @@ async function check(browser, theme, touch = false) {
       await hint.getByRole("button",{name:labels.save}).click();
       await page.getByRole("dialog",{name:labels.title}).getByText(labels.detail,{exact:true}).waitFor();
       await page.keyboard.press("Escape");assert.equal(await page.evaluate(()=>choice),"cancel");
-      await page.evaluate(()=>AtriumI18n.setLocale("en"));
+      await page.evaluate(()=>WaffleI18n.setLocale("en"));
     }
     const closed=await page.evaluate(()=>{
-      AtriumImportSaveView.clearHint();
+      WaffleImportSaveView.clearHint();
       const surfaces=".import-save-hint,.import-save-sheet";
-      const canvas=AtriumNavHost.canvas(), {left,top,width,height}=canvas.getBoundingClientRect();
+      const canvas=WaffleNavHost.canvas(), {left,top,width,height}=canvas.getBoundingClientRect();
       const onCanvas=document.elementFromPoint(left+width/2,top+height/2);
       return {hint:!!document.querySelector(".import-save-hint"),
         open:!!document.querySelector(".import-save-sheet[open]"),
@@ -245,14 +245,14 @@ async function firstImport(browser, theme, touch=false) {
     const open=page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Import from Altium or KiCad…", exact:true});
     await open.waitFor();
     assert.ok(!requests.some(url=>/import-save-view\.(js|css)|import-export-browser\.js/.test(url)));
-    await page.evaluate(theme=>AtriumTheme.set({preset:theme,followSystem:false,motion:"off"},{persist:false}),theme);
+    await page.evaluate(theme=>WaffleTheme.set({preset:theme,followSystem:false,motion:"off"},{persist:false}),theme);
     const [picker]=await Promise.all([page.waitForEvent("filechooser"),click(open)]);
     await picker.setFiles(path.join(__dirname,"../fixtures/import/demo.kicad_pcb"));
     const hint=page.locator(".import-save-hint"), link=hint.getByRole("button",{name:"Save as Waffle Project…"});
     await hint.getByText("Imported from KiCad",{exact:true}).waitFor();
     assert.equal(await page.locator("dialog[open]").count(),0);
     await picture(page,theme,touch,"import-banner");
-    const name=await page.evaluate(()=>AtriumNavHost.project().name);
+    const name=await page.evaluate(()=>WaffleNavHost.project().name);
     const first=page.getByRole("dialog",{name:"Save “"+name+"” as a Waffle project?"});
     await click(link);await first.getByText(body("KiCad"),{exact:true}).waitFor();await picture(page,theme,touch,"import-first-save");
     await page.keyboard.press("Escape");
@@ -334,7 +334,7 @@ async function firstImport(browser, theme, touch=false) {
       assert.match(download.suggestedFilename(),/\.zip$/i);
       const bytes = await fs.readFile(await download.path());
       const header = await page.evaluate(async data => {
-        const archive = await AtriumLazy.need("AtriumProjectArchive");
+        const archive = await WaffleLazy.need("WaffleProjectArchive");
         const zip = archive.zipDirectory(Uint8Array.from(atob(data),value=>value.charCodeAt(0)));
         const projects = await zip.projects();
         if (projects.length !== 1) throw Error("Expected one portable Waffle project.");
@@ -344,7 +344,7 @@ async function firstImport(browser, theme, touch=false) {
       assert.equal(header.kind,"project");
       assert.equal(header.formatVersion,"2.0");
       await requireClosedSheets(page);
-      await page.waitForFunction(()=>AtriumNavHost.folderProject()?.temporary && !AtriumNavHost.importSession());
+      await page.waitForFunction(()=>WaffleNavHost.folderProject()?.temporary && !WaffleNavHost.importSession());
     }
     assert.deepEqual(errors,[]);
     console.log(theme+" "+(touch?"touch":"desktop")+" real KiCad picker, under-tab banner, Save, writer-derived report and portable choice");

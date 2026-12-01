@@ -93,7 +93,7 @@ try:
     if "error" in navigation or navigation.get("result", {}).get("errorText"):
         print("FAIL  gpu-pixels: could not open the pixel fixture:", navigation); sys.exit(2)
     for _ in range(150):
-        r = call("Runtime.evaluate", expression="typeof atriumGpuPixels==='function'&&!!globalThis.AtriumNavHost", returnByValue=True)
+        r = call("Runtime.evaluate", expression="typeof waffleGpuPixels==='function'&&!!globalThis.WaffleNavHost", returnByValue=True)
         if r.get("result", {}).get("result", {}).get("value"): break
         time.sleep(.1)
     time.sleep(1.5)
@@ -109,7 +109,7 @@ try:
             if float(dpr) == 1: opts["raster"] = thresholds.get("_raster", {}).get("chrome", {})
     if os.environ.get("CAPTURE_RASTER"): opts["captureRaster"] = os.environ["CAPTURE_RASTER"].split(",")
     if os.environ.get("FAULT"): opts["fault"] = os.environ["FAULT"]; opts["robust"] = False; opts["images"] = False
-    r = call("Runtime.evaluate", expression="atriumGpuPixels(%s).then(o=>JSON.stringify(o)).catch(e=>'ERR '+e.message+' '+e.stack)" % json.dumps(opts), awaitPromise=True, returnByValue=True)
+    r = call("Runtime.evaluate", expression="waffleGpuPixels(%s).then(o=>JSON.stringify(o)).catch(e=>'ERR '+e.message+' '+e.stack)" % json.dumps(opts), awaitPromise=True, returnByValue=True)
     v = r.get("result", {}).get("result", {}).get("value")
     errs = call("Runtime.evaluate", expression="JSON.stringify(window.__errs)", returnByValue=True)["result"]["result"]["value"]
     if not v or v.startswith("ERR"): print("FAIL  gpu-pixels: probe failed:", (v or str(r))[:2000]); sys.exit(2)

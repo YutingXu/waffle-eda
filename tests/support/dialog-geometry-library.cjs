@@ -22,16 +22,16 @@ function cases(page) {
 
   async function action(action) {
     await page.evaluate(async action => {
-      const host = AtriumNavHost;
-      const dependencies = AtriumLazy.forAction(action, host.doc().kind);
-      if (dependencies) await AtriumLazy.need(dependencies);
+      const host = WaffleNavHost;
+      const dependencies = WaffleLazy.forAction(action, host.doc().kind);
+      if (dependencies) await WaffleLazy.need(dependencies);
       host.act(action);
     }, action);
   }
 
   async function schematic() {
     const selected = await page.evaluate(async () => {
-      const host = AtriumNavHost, sheet = host.documentRefs().find(d => d.kind === "schematic");
+      const host = WaffleNavHost, sheet = host.documentRefs().find(d => d.kind === "schematic");
       await host.selectDocument(sheet.id);
       host.select([]);
       return host.doc().kind;
@@ -42,20 +42,20 @@ function cases(page) {
   async function placeFixture(kind) {
     await schematic();
     return page.evaluate(async kind => {
-      await AtriumLazy.need("AtriumGenericPartsUI");
-      const host = AtriumNavHost, project = host.project(), sheet = host.doc(), at = [76.2, 38.1];
+      await WaffleLazy.need("WaffleGenericPartsUI");
+      const host = WaffleNavHost, project = host.project(), sheet = host.doc(), at = [76.2, 38.1];
       let part;
       host.edit(() => {
-        if (kind === "dynamic") part = AtriumDynamicSymbol.place(project, sheet, at).part;
+        if (kind === "dynamic") part = WaffleDynamicSymbol.place(project, sheet, at).part;
         else {
-          const spec = kind === "connector" ? AtriumConnectorGen.defaults("header")
+          const spec = kind === "connector" ? WaffleConnectorGen.defaults("header")
             : kind === "placeholder" ? {family:"opamp"} : {family:"resistor", value:"10k"};
-          const placed = AtriumGenericParts.place(project, sheet, at, spec);
+          const placed = WaffleGenericParts.place(project, sheet, at, spec);
           part = placed.part;
           if (kind === "resistor") {
-            const exact = Atrium.clone(placed.def);
+            const exact = Waffle.clone(placed.def);
             delete exact.generic;
-            Object.assign(exact, {id:Atrium.id(), name:"Geometry resistor", value:part.value, parameters:{Manufacturer:"Fixture", MPN:"GEOMETRY-R"}});
+            Object.assign(exact, {id:Waffle.id(), name:"Geometry resistor", value:part.value, parameters:{Manufacturer:"Fixture", MPN:"GEOMETRY-R"}});
             project.library.push(exact);
           }
         }
@@ -81,41 +81,41 @@ function cases(page) {
 
   async function linkedComponent() {
     return page.evaluate(async () => {
-      await AtriumLazy.need("AtriumLibrary");
-      const host = AtriumNavHost, project = host.project();
-      const base = {...Atrium.clone(AtriumParts.catalogue.find(d => d.id === "std-r")),
+      await WaffleLazy.need("WaffleLibrary");
+      const host = WaffleNavHost, project = host.project();
+      const base = {...Waffle.clone(WaffleParts.catalogue.find(d => d.id === "std-r")),
         id:"geometry-source-resistor", name:"Geometry linked resistor", rev:1};
       const existing = project.library.find(def => def.libraryRef?.library === "geometry-source");
       if (existing) return {id:existing.id, name:existing.name};
       const lib = {id:"geometry-source", name:"Geometry library", path:"Geometry.atrlib", defs:[base]};
       let copy;
       host.edit(() => {
-        copy = AtriumLibrary.addFromLibrary(lib, base, project);
-        const older = AtriumLibrary.fromLibrary(lib, base, project);
+        copy = WaffleLibrary.addFromLibrary(lib, base, project);
+        const older = WaffleLibrary.fromLibrary(lib, base, project);
         older.name = "Earlier geometry resistor";
         project.library.push(older);
       }, "Add library revision fixtures");
       lib.defs = [{...base, rev:2, value:"22 kΩ", footprint:{...base.footprint,
         pads:base.footprint.pads.map(pad => ({...pad, w:pad.w + .1}))}}];
-      const sources = AtriumLibrary.sourceStore.list();
+      const sources = WaffleLibrary.sourceStore.list();
       sources.push(lib);
-      if (!AtriumLibrary.sourceStore.save(sources)) throw Error("Could not register the portable library.");
+      if (!WaffleLibrary.sourceStore.save(sources)) throw Error("Could not register the portable library.");
       return {id:copy.id, name:copy.name};
     });
   }
 
   async function group() {
     await page.evaluate(async () => {
-      await AtriumLazy.need("AtriumGroupLibraryUI");
+      await WaffleLazy.need("WaffleGroupLibraryUI");
       const id = "geometry-group";
-      await AtriumGroupLocal.restore();
-      if (AtriumGroupLocal.current(id)) return;
-      const host = AtriumNavHost, project = host.project(), author = await AtriumGroupLocal.member("Geometry reviewer");
+      await WaffleGroupLocal.restore();
+      if (WaffleGroupLocal.current(id)) return;
+      const host = WaffleNavHost, project = host.project(), author = await WaffleGroupLocal.member("Geometry reviewer");
       const def = project.library.find(d => d.id === "std-r");
-      host.edit(() => AtriumNetIntentIndex.setConventions(project, conventions => {
+      host.edit(() => WaffleNetIntentIndex.setConventions(project, conventions => {
         conventions.stems = {...conventions.stems, rail:["GEOMETRY_RAIL"]};
       }), "Set geometry naming convention");
-      await AtriumGroupLocal.edit({id, name:"Geometry group library"}, async group => {
+      await WaffleGroupLocal.edit({id, name:"Geometry group library"}, async group => {
         const revision = await group.propose(def, {author, project, note:"Review the geometry bench component"});
         await group.decide(group.preview(revision.key), "approved", author);
         await group.propose({...def, value:"15 kΩ"}, {author, project, parents:[revision.key], note:"Resistor value revision"});
@@ -188,7 +188,7 @@ function cases(page) {
     async open() {
       const {id} = await linkedComponent();
       const changes = await page.evaluate(id => {
-        const host = AtriumNavHost, project = host.project(), lib = AtriumLibrary;
+        const host = WaffleNavHost, project = host.project(), lib = WaffleLibrary;
         const before = project.library.find(def => def.id === id);
         const source = lib.sourceStore.sources().find(item => item.id === before.libraryRef.library);
         const after = source.defs.find(def => def.id === "geometry-source-resistor");
@@ -231,9 +231,9 @@ function cases(page) {
   });
   add("Check a folder library while its native entries load", async () => {
     const sourceId = await page.evaluate(async () => {
-      await AtriumLazy.need("AtriumLibrarySourcesUI");
-      const store = AtriumLibrarySources;
-      const definition = AtriumParts.catalogue.find(d => d.id === "std-r");
+      await WaffleLazy.need("WaffleLibrarySourcesUI");
+      const store = WaffleLibrarySources;
+      const definition = WaffleParts.catalogue.find(d => d.id === "std-r");
       const record = {id:"geometry-cold-library", name:"Geometry folder library", kind:"files"};
       const provider = store.providers.memory(new Map([["components/geometry.json",
         {data:JSON.stringify(definition), mtime:1}]]));
@@ -263,10 +263,10 @@ function cases(page) {
   });
   add("Attach a real footprint to an unpaired symbol", async () => {
     const {id, name} = await page.evaluate(() => {
-      const id = Atrium.id(), name = "Geometry unpaired symbol";
-      const def = {...Atrium.clone(AtriumParts.catalogue.find(d => d.id === "std-r")), id, name};
+      const id = Waffle.id(), name = "Geometry unpaired symbol";
+      const def = {...Waffle.clone(WaffleParts.catalogue.find(d => d.id === "std-r")), id, name};
       delete def.footprint;
-      const host = AtriumNavHost;
+      const host = WaffleNavHost;
       host.edit(() => host.project().library.push(def), "Add geometry loose symbol");
       return {id, name};
     });
@@ -334,7 +334,7 @@ function cases(page) {
   add("New component in the pin-mapped library editor", async () => {
     await schematic();
     await page.evaluate(async () => {
-      const editor = await AtriumLazy.need("AtriumLibraryEditor"), host = AtriumNavHost;
+      const editor = await WaffleLazy.need("WaffleLibraryEditor"), host = WaffleNavHost;
       editor.open({library:host.project().library, target:"schematic",
         commit:def => host.edit(() => host.project().library.push(def), "Add pin-mapped component")});
     });
@@ -362,7 +362,7 @@ function cases(page) {
     await workspace.getByRole("toolbar", {name:"Library tools", exact:true}).waitFor();
     return workspace;
   }
-  const closeLibraryTab = () => page.evaluate(() => AtriumLibraryView.close());
+  const closeLibraryTab = () => page.evaluate(() => WaffleLibraryView.close());
   outcomes.push({name:"Filter the Library tab by package", async open() {
     await button(await libraryTab(), "Package").click();
     await dialog("Package").locator("input,button").first().waitFor();

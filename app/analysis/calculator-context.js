@@ -1,7 +1,7 @@
 "use strict";
 // Selection facts for the Calculators panel. Model distances stay in mm. A view contains
 // only numbers, names and the identities needed to review an edit, never a live write handle.
-globalThis.AtriumCalculatorContext = (() => {
+globalThis.WaffleCalculatorContext = (() => {
   const G = globalThis;
   const round = x => Number(x.toPrecision(12));
   const positive = x => Number.isFinite(x) && x > 0;
@@ -10,15 +10,15 @@ globalThis.AtriumCalculatorContext = (() => {
   const electrical = new Set([...named, "part", "wire", "junction", "busentry", "bus", "sheetsymbol", "noerc"]);
   function boardFor(project, doc) {
     if (doc.kind === "pcb") return doc;
-    const boards = project.documents.filter(d => d.kind === "pcb" && !G.Atrium.pristineImportPlaceholder(d));
+    const boards = project.documents.filter(d => d.kind === "pcb" && !G.Waffle.pristineImportPlaceholder(d));
     return boards.length === 1 ? boards[0] : null;
   }
   function trackInputs(board, item, defs) {
     if (!positive(item.width) || !item.points || item.points.length < 2 || !item.points.every(p => p?.length === 2 && p.every(Number.isFinite))) return null;
-    const key = item.layer || "Top", S = G.AtriumStackup, layer = S.layerInfo(board, key, defs);
+    const key = item.layer || "Top", S = G.WaffleStackup, layer = S.layerInfo(board, key, defs);
     if (!layer?.copper) return null;
     // True arc primitives retain their physical length even when painted with chords.
-    const length = G.Atrium.pathLength ? G.Atrium.pathLength(item) :
+    const length = G.Waffle.pathLength ? G.Waffle.pathLength(item) :
       item.points.slice(1).reduce((sum,[x,y],n) => sum + Math.hypot(x-item.points[n][0],y-item.points[n][1]),0);
     const copper = round(layer.thickness / S.OZ), side = layer.side === "Inner" ? "internal" : "external";
     return {track_resistance: {width:item.width, length:round(length), copper, layer:side},
@@ -26,19 +26,19 @@ globalThis.AtriumCalculatorContext = (() => {
       track_width: {length:round(length), copper, layer:side}};
   }
   function ruleResolver(view, types) {
-    const {project,board} = view, rules = G.AtriumRules;
+    const {project,board} = view, rules = G.WaffleRules;
     if (!rules) return null;
-    if (!G.AtriumDesignQuery && G.AtriumLazy?.needsRuleQuery) {
+    if (!G.WaffleDesignQuery && G.WaffleLazy?.needsRuleQuery) {
       const book = rules.stored(board,project);
       const used = book?.list ? {...book,list:book.list.filter(rule=>types.includes(rule.type))} : book;
-      if (G.AtriumLazy.needsRuleQuery(used,"pcb")) view.needsRuleQuery = true;
+      if (G.WaffleLazy.needsRuleQuery(used,"pcb")) view.needsRuleQuery = true;
     }
     return rules.resolver(board,{project});
   }
   function viaInputs(view, item) {
     const {board,defs} = view;
     if (!positive(item.drill) || item.plated === false) return null;
-    const S = G.AtriumStackup, V = G.AtriumViaStack;
+    const S = G.WaffleStackup, V = G.WaffleViaStack;
     const sub = board.stackup?.regions?.length && S.stackAt(board,[item.x,item.y],defs);
     const stack = sub ? S.substacks(board,defs).find(s => s.id === sub) : S.get(board,defs);
     if (!stack) return null;
@@ -57,7 +57,7 @@ globalThis.AtriumCalculatorContext = (() => {
   function profileFor(view, net, layer, source, track) {
     const {project,board,defs} = view;
     if (!board?.stackup?.impedanceProfiles?.length || !net) return null;
-    const S = G.AtriumStackup, sigs = G.AtriumSignals.model(project, board, {defs});
+    const S = G.WaffleStackup, sigs = G.WaffleSignals.model(project, board, {defs});
     const pair = sigs.pairOf(net), opts = {net, layer, pairName:pair?.name, at:track?.points?.[0]};
     const query = ruleResolver(view,pair ? ["width","diffPairsRouting"] : ["width"]);
     const routing = pair && query?.("diffPairsRouting", opts)?.impedanceProfile || query?.("width", opts)?.impedanceProfile;
@@ -66,7 +66,7 @@ globalThis.AtriumCalculatorContext = (() => {
     if (!id) {
       const tagged = sigs.tagsOf(net), profiles = new Set();
       for (const tag of sigs.store.tags || []) if (tagged.has(tag.name.toLowerCase()) && tag.impedance?.profile) profiles.add(tag.impedance.profile);
-      for (const r of G.AtriumSignals.directives(project).records) if (r.net === net && r.impedance?.profile) profiles.add(r.impedance.profile);
+      for (const r of G.WaffleSignals.directives(project).records) if (r.net === net && r.impedance?.profile) profiles.add(r.impedance.profile);
       if (profiles.size === 1) [id] = profiles;
     }
     const p = id && S.impedanceProfiles(board, defs).find(p => p.id === id || p.name === id);
@@ -100,9 +100,9 @@ globalThis.AtriumCalculatorContext = (() => {
       const kind = /capacitor|polarised|electrolytic/i.test(family) || /^C\d/i.test(ref) ? "capacitor"
         : /resistor/i.test(family) || /^R\d/i.test(ref) ? "resistor" : null;
       if (!kind || /array|network|thermistor|varistor|potentiometer|trimmer/i.test(family)) continue;
-      const params = G.Atrium.partParameters.parameters(part, def), name = kind === "capacitor" ? "capacitance" : "resistance";
+      const params = G.Waffle.partParameters.parameters(part, def), name = kind === "capacitor" ? "capacitance" : "resistance";
       const prop = Object.keys(params).find(key => key.toLowerCase() === name);
-      const value = G.AtriumGenericParts.parseValue(prop ? params[prop] : part.value || def?.value, kind)?.value;
+      const value = G.WaffleGenericParts.parseValue(prop ? params[prop] : part.value || def?.value, kind)?.value;
       if (!positive(value)) continue;
       const leg = {part, kind, value, nets};
       for (const net of nets) {
@@ -114,7 +114,7 @@ globalThis.AtriumCalculatorContext = (() => {
     return byNet;
   }
   function circuit(project, doc, defs, selected, net) {
-    const facts = G.AtriumNetIntentIndex.localTerminals(project, doc, defs);
+    const facts = G.WaffleNetIntentIndex.localTerminals(project, doc, defs);
     const dividers = facts.dividers.filter(d => selected.length ? selected.every(i => i === d.top.pin.part || i === d.bottom.pin.part || i === d.regulator) : net === d.net);
     if (dividers.length === 1) {
       const d = dividers[0], top = d.top.pin.part, bottom = d.bottom.pin.part;
@@ -122,15 +122,15 @@ globalThis.AtriumCalculatorContext = (() => {
       if (d.vref) fields.vout = round(d.vref * (1 + d.top.v / d.bottom.v));
       // A displayed value can originate in a shared definition or explicit parameter.
       // Never replace a different field underneath that value.
-      const writable = (part, ohms) => !part.locked && !Object.keys(G.Atrium.partParameters.parameters(part,defs.get(part.def))).some(k => /^resistance(?:ohms?)?$/i.test(k.replace(/\s/g,""))) &&
-        G.AtriumGenericParts.parseValue(part.value,"resistor")?.value === ohms;
+      const writable = (part, ohms) => !part.locked && !Object.keys(G.Waffle.partParameters.parameters(part,defs.get(part.def))).some(k => /^resistance(?:ohms?)?$/i.test(k.replace(/\s/g,""))) &&
+        G.WaffleGenericParts.parseValue(part.value,"resistor")?.value === ohms;
       return {id:"divider", label:[d.regulator.ref, d.net, top.ref + " / " + bottom.ref].filter(Boolean).join(" · "), fields:{divider:fields},
         divider:{top:top.id, bottom:bottom.id, upper:top.ref, lower:bottom.ref, values:[top.value,bottom.value], writable:writable(top,d.top.v) && writable(bottom,d.bottom.v)}};
     }
     const byNet = passiveIndex(facts), matches = [];
     const candidates = selected.length ? facts.two.find(e => e.part === selected[0])?.nets || [] : [net];
     for (const n of candidates) {
-      if (!n || G.AtriumNetIntent.isSupply(n) || facts.names.get(n)?.power) continue;
+      if (!n || G.WaffleNetIntent.isSupply(n) || facts.names.get(n)?.power) continue;
       const legs = byNet.get(n) || [];
       if (legs.length !== 2 || !selected.every(i => legs.some(l => l.part === i))) continue;
       const r = legs.find(l => l.kind === "resistor"), c = legs.find(l => l.kind === "capacitor");
@@ -147,7 +147,7 @@ globalThis.AtriumCalculatorContext = (() => {
     if (selected.length !== ids.length && !(preferNet && highlight)) return view;
     const item = selected.length === 1 ? selected[0] : null, onBoard = doc.kind === "pcb";
     let net = !selected.length ? highlight : item?.net || (named.has(item?.kind) ? item.text : null);
-    if (item?.kind === "wire" && !onBoard) net = G.Atrium.sheetNets(project, doc, defs).byWire.get(item.id) || net;
+    if (item?.kind === "wire" && !onBoard) net = G.Waffle.sheetNets(project, doc, defs).byWire.get(item.id) || net;
     const track = onBoard && item?.kind === "track" && !item.fill && !item.keepout ? item : null;
     if (onBoard && item?.kind === "via") {
       const v = viaInputs(view, item);
@@ -162,7 +162,7 @@ globalThis.AtriumCalculatorContext = (() => {
     }
     if (onBoard && selected.length === 2 && board.stackup?.impedanceProfiles?.length &&
         selected.every(i => i.kind === "track" && !i.fill && !i.keepout) && selected[0].layer === selected[1].layer) {
-      const [a,b] = selected, pair = G.AtriumSignals.model(project,board,{defs}).pairOf(a.net);
+      const [a,b] = selected, pair = G.WaffleSignals.model(project,board,{defs}).pairOf(a.net);
       if (pair && a.net !== b.net && [pair.positive,pair.negative].includes(b.net)) {
         const p = profileFor(view,pair.positive,a.layer || "Top",null,null);
         if (p?.fields.mode === "differential" && p.fields.layer === (a.layer || "Top")) {
@@ -199,7 +199,7 @@ globalThis.AtriumCalculatorContext = (() => {
     let last = null, versions = new Map(), revision = null, unit = null;
     function read({fresh = false, preferNet = false} = {}) {
       const p = host.project(), d = host.doc(), ids = host.selection(), highlight = host.highlight?.() || "", layer = host.activeLayer?.() || "Top";
-      const selection = JSON.stringify([ids,highlight,layer,preferNet]), u = G.AtriumUndoStore;
+      const selection = JSON.stringify([ids,highlight,layer,preferNet]), u = G.WaffleUndoStore;
       const sameView = last?.project === p && last.doc === d && last.selection === selection;
       let needs = fresh || !sameView || unit !== host.units();
       if (!needs && revision === host.revision()) return last;
@@ -227,16 +227,16 @@ globalThis.AtriumCalculatorContext = (() => {
   }
   function plan(view, id, result) {
     const f = view.facts, item = f?.item, board = view.board, doc = view.doc, inputs = result.inputs, values = result.values;
-    const locks = G.AtriumCollabLock?.manager?.();
+    const locks = G.WaffleCollabLock?.manager?.();
     if (!f?.fields[id] || view.needsRuleQuery || !result.ok || item?.locked || view.project.atriumCompat?.readOnly ||
-        G.AtriumRevisions?.guard?.(view.project,true) || locks?.blocked(doc.id)) return null;
+        G.WaffleRevisions?.guard?.(view.project,true) || locks?.blocked(doc.id)) return null;
     const ops = [], field = (id,key,before,after) => ({op:"set",target:"item",document:doc.id,id,path:[key],before,after});
     let text, owner = doc;
-    const len = n => G.Atrium.units.format(n,view.project.units);
+    const len = n => G.Waffle.units.format(n,view.project.units);
     if (id === "divider" && inputs.solve === "resistors" && f.divider?.writable) {
       const d = f.divider;
-      for (const [n,k] of ["top","bottom"].entries()) if (values[k] !== f.fields.divider[k]) ops.push(field(d[k],"value",d.values[n],G.AtriumGenericParts.formatValue(values[k],"Ω")));
-      text = [d.upper+" "+G.AtriumCalc.format(values.top,"Ω"), d.lower+" "+G.AtriumCalc.format(values.bottom,"Ω")].join(", ");
+      for (const [n,k] of ["top","bottom"].entries()) if (values[k] !== f.fields.divider[k]) ops.push(field(d[k],"value",d.values[n],G.WaffleGenericParts.formatValue(values[k],"Ω")));
+      text = [d.upper+" "+G.WaffleCalc.format(values.top,"Ω"), d.lower+" "+G.WaffleCalc.format(values.bottom,"Ω")].join(", ");
     } else if (id === "via_current" && item && !Object.is(inputs.drill,item.drill)) {
       if (!positive(item.diameter) || inputs.drill >= item.diameter) return null;
       ops.push(field(item.id,"drill",item.drill,inputs.drill)); text = "Via drill " + len(item.drill) + " → " + len(inputs.drill);
@@ -251,7 +251,7 @@ globalThis.AtriumCalculatorContext = (() => {
       if (item && Math.abs(item.width-width) >= .00005) {
         ops.push(field(item.id,"width",item.width,width)); text = "Track width " + len(item.width) + " → " + len(width);
       } else if (!item && id === "impedance" && f.profile.fixed && Math.abs(width-f.profile.preferred) >= .00005) {
-        if (G.AtriumStackup.newerStack(board.stackup)) return null;
+        if (G.WaffleStackup.newerStack(board.stackup)) return null;
         const before = board.stackup.impedanceProfiles, layer = f.profile.fields.layer;
         const profile = before.find(p => p.id === f.profile.id || p.name === f.profile.name);
         if (!profile?.layers[layer]) return null;

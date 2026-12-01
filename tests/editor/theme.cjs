@@ -1,5 +1,5 @@
 "use strict";
-// AtriumTheme: validation, import/export, accent derivation, canvas palettes, and the
+// WaffleTheme: validation, import/export, accent derivation, canvas palettes, and the
 // agreement between theme.js presets, style.css (Dark) and theme.css (other themes).
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
 const store=new Map(),storage={getItem:k=>store.has(k)?store.get(k):null,setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k)};
@@ -8,7 +8,7 @@ require("../../app/core/model.js");
 require("../../app/editor/theme.js");
 require("../../app/pcb/pcb-appearance.js");
 require("../../app/schematic/sch-appearance.js");
-const T=AtriumTheme,C=T.color,PCB=AtriumPCBAppearance,SCH=AtriumSchAppearance;
+const T=WaffleTheme,C=T.color,PCB=WafflePCBAppearance,SCH=WaffleSchAppearance;
 const app=path.join(__dirname,"../../app");
 const read=f=>fs.readFileSync(require("../support/app-source-paths.cjs").appFileFrom(app, f),"utf8");
 
@@ -136,7 +136,7 @@ for (const preset of ["dark", "light"]) {
   if (preset === "dark") assert.equal(fallback.accent,"#0a84ff","the dark fallback retains exact system blue");
   assert.ok(C.contrast(fallback["accent-text"],fallback["panel-head"]) >= 4.5);
   if (preset === "dark") assert.equal(fallback["accent-text"],rootTokens["accent-text"],"prepaint accent text matches theme resolution");
-  globalThis.__atriumHostAccent = "#a13d78";
+  globalThis.__waffleHostAccent = "#a13d78";
   const system = T.tokensFor(settings);
   assert.equal(system.accent,T.derive("#a13d78",preset).control);
   assert.equal(system.primary,T.derive("#a13d78",preset).primary);
@@ -149,7 +149,7 @@ for (const preset of ["dark", "light"]) {
   assert.equal(system.warning,fallback.warning);
   assert.equal(system["canvas-bg"],fallback["canvas-bg"]);
   assert.equal(T.tokensFor({...settings,accent:"#005fbe"}).accent,T.derive("#005fbe",preset).control);
-  delete globalThis.__atriumHostAccent;
+  delete globalThis.__waffleHostAccent;
 }
 
 // Export → import round trip; import replaces (missing keys take defaults).
@@ -226,9 +226,9 @@ assert.equal(T.bootSnippet,undefined,"pre-paint is theme.js itself (load + apply
 
 // Theme Picker owns label translation. Theme Editor takes its own translator from that factory.
 require("../../app/editor/theme-picker.js");
-const pickerLabels = globalThis.AtriumThemePicker.labelTranslator;
+const pickerLabels = globalThis.WaffleThemePicker.labelTranslator;
 const editorLabels = [];
-globalThis.AtriumThemePicker = Object.assign({}, globalThis.AtriumThemePicker, {
+globalThis.WaffleThemePicker = Object.assign({}, globalThis.WaffleThemePicker, {
   labelTranslator() { const t = pickerLabels(); editorLabels.push(t); return t; },
 });
 require("../../app/editor/theme-editor.js");
@@ -239,7 +239,7 @@ for (const t of [pickerT, editorT]) {
   assert.equal(t("Saved {name}.", {name: "Ink"}), "Saved Ink.", "English fallback interpolation");
   assert.equal(t("themes.name_customised", {name: "Dark"}), "themes.name_customised", "missing catalogue returns the key");
 }
-globalThis.AtriumI18n = {
+globalThis.WaffleI18n = {
   catalogue(lang) {
     return lang === "en"
       ? {"themes.hex": "hex", "themes.name_customised": "{name} (customised)", "themes.same_a": "Same", "themes.same_b": "Same"}
@@ -261,7 +261,7 @@ for (const t of [pickerT, editorT]) {
   assert.equal(t("Same"), "same-a-fr", "first English catalogue string keeps the key");
 }
 const defined = [];
-globalThis.AtriumI18n = {
+globalThis.WaffleI18n = {
   catalogue() { return {}; },
   define(obj) { defined.push(JSON.parse(JSON.stringify(obj))); },
   t(key) { return key; },
@@ -273,6 +273,6 @@ assert.deepEqual(defined, [
   {"themes.filter_colours": "Filter colours"},
   {"themes.filter_colours": "Filter colours"},
 ], "each surface defines a label once");
-delete globalThis.AtriumI18n;
+delete globalThis.WaffleI18n;
 
 console.log("theme ok");

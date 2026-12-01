@@ -3,12 +3,12 @@
 // that point at it (with what would break if it were deleted) and, with nothing selected,
 // every stored link in the project with its health. A picker chooses a native record or an
 // explicit net or pin anchor. Broken links show their reason and rebind in one Undo step
-globalThis.AtriumLinksUI = (() => {
-  const G = globalThis, B = G.AtriumButter, U = G.AtriumIntelUI, K = G.AtriumUIKit;
-  const host = () => G.AtriumNavHost;
+globalThis.WaffleLinksUI = (() => {
+  const G = globalThis, B = G.WaffleButter, U = G.WaffleIntelUI, K = G.WaffleUIKit;
+  const host = () => G.WaffleNavHost;
   const P = "butter.links.";
   const read = async (id, args = {}) => (await B.run(P + id, args, {mode:"read"})).result;
-  const apply = (id, args) => G.AtriumButterEditor.apply(P + id, args);
+  const apply = (id, args) => G.WaffleButterEditor.apply(P + id, args);
   const PAGE = 20;
   const REASONS = {
     "missing-object":"The target was deleted or is not in this project.",
@@ -22,8 +22,8 @@ globalThis.AtriumLinksUI = (() => {
     partial:"Part of the project is still loading, so this link could not be checked.",
     "invalid-link":"The stored address is not a valid Waffle link."
   };
-  const kindName = kind => G.AtriumLinks.kindName(kind);
-  const id = value => G.AtriumLinkRecord?.id(value);
+  const kindName = kind => G.WaffleLinks.kindName(kind);
+  const id = value => G.WaffleLinkRecord?.id(value);
   let section = null, version = 0, includeGit = false, shown = PAGE;
 
   function label(target) {
@@ -36,7 +36,7 @@ globalThis.AtriumLinksUI = (() => {
   // A stored link or a referring object opens through the one link opener with its whole address.
   // Focus stays in Properties, as a cross-probe leaves it.
   const openAddress = ({projectId = host().project().id, objectId, fragment}) =>
-    U.probe({url:G.AtriumLinks.format({projectId, objectId, ...(fragment && {fragment})})}, {focus:false});
+    U.probe({url:G.WaffleLinks.format({projectId, objectId, ...(fragment && {fragment})})}, {focus:false});
 
   // ------------------------------------------------------------------ Properties section
   // The section matches the inspector's own disclosures and stays open unless the user closes it.
@@ -58,7 +58,7 @@ globalThis.AtriumLinksUI = (() => {
     inspector.querySelector(":scope > .intel-links")?.remove();
     inspector.append(details);
     const done = (...nodes) => { if (token !== version || !details.isConnected) return; body.append(...nodes.filter(Boolean)); body.removeAttribute("aria-busy"); };
-    if (!G.AtriumLinksDesktop) await G.AtriumLazy.need("AtriumLinksDesktop");
+    if (!G.WaffleLinksDesktop) await G.WaffleLazy.need("WaffleLinksDesktop");
     if (selection.length > 1) return done(K.empty({text:"Select one object to see its links."}));
     if (!id(project.id)) return done(K.empty({text:"Save the project to give its objects link addresses."}));
     if (subject && !id(subject)) return done(K.empty({text:"This object has no saved identity yet. It gets one when the project is saved."}));
@@ -94,7 +94,7 @@ globalThis.AtriumLinksUI = (() => {
       rows.length ? K.list(rows, {role:"list"}) : K.empty({text:"No stored links start here."}));
   }
   async function incoming(project, subject) {
-    const url = G.AtriumLinks.format({projectId:project.id, objectId:subject});
+    const url = G.WaffleLinks.format({projectId:project.id, objectId:subject});
     const page = await read("backlinks", {url, offset:0, limit:shown, ...(includeGit ? {includeGit:true} : {})});
     const groups = new Map();
     for (const edge of page.rows) {
@@ -119,7 +119,7 @@ globalThis.AtriumLinksUI = (() => {
     }
     if (page.total > page.rows.length) out.append(K.button("Show " + Math.min(PAGE, page.total - page.rows.length) + " more", {variant:"quiet", size:"sm",
       run:() => { shown += PAGE; refresh(); }}));
-    if (G.AtriumHost?.gitQuery) out.append(K.checkbox("Include Git commits", {checked:includeGit, onChange:on => { includeGit = on; refresh(); }}));
+    if (G.WaffleHost?.gitQuery) out.append(K.checkbox("Include Git commits", {checked:includeGit, onChange:on => { includeGit = on; refresh(); }}));
     if (includeGit && page.git?.status === "unavailable") out.append(K.el("p", "ui-section-note", "Git history is unavailable for this project."));
     return out;
   }
@@ -138,7 +138,7 @@ globalThis.AtriumLinksUI = (() => {
   }
 
   async function copyAddress(target) {
-    const links = G.AtriumLinksDesktop ?? await G.AtriumLazy.need("AtriumLinksDesktop");
+    const links = G.WaffleLinksDesktop ?? await G.WaffleLazy.need("WaffleLinksDesktop");
     await links.copyTarget({...target, projectId:host().project().id});
   }
 
@@ -196,7 +196,7 @@ globalThis.AtriumLinksUI = (() => {
     const message = K.el("div");
     const box = K.el("div", "intel-picker");
     box.append(search, list, message);
-    const dialog = G.AtriumShell.dialog({title, body:[box], actions:[{label:"Cancel"}, {label:"Choose", primary:true, run:async () => {
+    const dialog = G.WaffleShell.dialog({title, body:[box], actions:[{label:"Cancel"}, {label:"Choose", primary:true, run:async () => {
       const c = shownRows[active];
       if (!c || c.unavailable || c.duplicate) { message.replaceChildren(K.notice({tone:"warning", text:c?.duplicate ?
         "This identity is not unique, so a link to it would be ambiguous. Choose another target." : "Choose a loaded target."})); return false; }
@@ -204,7 +204,7 @@ globalThis.AtriumLinksUI = (() => {
         const receipt = await apply("anchor", c.anchor);
         if (receipt.result.status !== "found") { message.replaceChildren(K.notice({tone:"danger", text:REASONS[receipt.result.status] ?? "No anchor."})); return false; }
         chosen = {url:receipt.result.url, label:c.label};
-      } else chosen = {url:G.AtriumLinks.format({projectId:host().project().id, objectId:c.objectId}), label:c.label};
+      } else chosen = {url:G.WaffleLinks.format({projectId:host().project().id, objectId:c.objectId}), label:c.label};
     }}]});
     paint();
     search.input.focus();
@@ -226,12 +226,12 @@ globalThis.AtriumLinksUI = (() => {
     refresh();
   }
   async function removeLink(record) {
-    const d = G.AtriumShell.dialog({title:"Remove link?", body:[K.el("p", null, "The stored link to " + (record.label ?? label(record.target)) + " is removed. Undo restores it.")],
+    const d = G.WaffleShell.dialog({title:"Remove link?", body:[K.el("p", null, "The stored link to " + (record.label ?? label(record.target)) + " is removed. Undo restores it.")],
       actions:[{label:"Cancel", focus:true}, {label:"Remove", variant:"danger", default:false, run:async () => { await apply("remove", {recordId:record.id}); }}]});
     if (await d.done === "Remove") refresh();
   }
   async function inspectBroken(record, status) {
-    const address = K.el("code", "ui-code intel-link-address ui-selectable", G.AtriumLinks.format(record.target));
+    const address = K.el("code", "ui-code intel-link-address ui-selectable", G.WaffleLinks.format(record.target));
     const body = [K.propRow("Reason", REASONS[status.status] ?? status.status), K.propRow("Address", address, {stacked:true}),
       K.propRow("Last label", record.label ?? "None")];
     if (status.candidates?.length) body.push(K.section("Candidates", {quiet:true, level:4}, K.list(status.candidates.map(c =>
@@ -240,7 +240,7 @@ globalThis.AtriumLinksUI = (() => {
       "Choose a replacement to keep the link, or remove it. Either is one Undo step."));
     const actions = [{label:"Cancel"}, {label:"Remove link", variant:"danger", default:false}];
     if (status.status !== "missing-source") actions.push({label:"Choose replacement…", primary:true});
-    const d = G.AtriumShell.dialog({title:"Broken link", body, actions});
+    const d = G.WaffleShell.dialog({title:"Broken link", body, actions});
     const done = await d.done;
     if (done === "Remove link") { await apply("remove", {recordId:record.id}); refresh(); }
     else if (done === "Choose replacement…") rebind(record);
@@ -250,10 +250,10 @@ globalThis.AtriumLinksUI = (() => {
   async function openPrompt() {
     const field = K.field({label:"Waffle link", placeholder:"waffle://…"});
     const message = K.el("div");
-    const d = G.AtriumShell.dialog({title:"Open link", body:[K.propRow("Link", field), message], actions:[{label:"Cancel"}, {label:"Open", primary:true, run:async () => {
+    const d = G.WaffleShell.dialog({title:"Open link", body:[K.propRow("Link", field), message], actions:[{label:"Cancel"}, {label:"Open", primary:true, run:async () => {
       const result = await U.probe({url:field.value.trim()}, {focus:true});
       if (result.status === "found") return;
-      message.replaceChildren(K.notice({tone:result.status === "partial" ? "warning" : "danger", text:G.AtriumLinksDesktop.message(result.status)}));
+      message.replaceChildren(K.notice({tone:result.status === "partial" ? "warning" : "danger", text:G.WaffleLinksDesktop.message(result.status)}));
       return false;
     }}]});
     field.focus();

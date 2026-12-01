@@ -6,7 +6,7 @@ const {chromium}=require("../support/playwright.cjs");
 const app=path.resolve(__dirname,"../../app"),tables=path.resolve(process.argv[2] || app);
 // Find each table module wherever that app directory keeps it (app/notebook/ in this checkout).
 const tableFile=file=>path.join(tables,require("../support/app-source-paths.cjs").inventoryFrom(tables).get(file) || file);
-// table-formulas.js reads AtriumCalculationIntent when it loads, as the lazy registry in app/lazy.js declares.
+// table-formulas.js reads WaffleCalculationIntent when it loads, as the lazy registry in app/lazy.js declares.
 for(const name of ["source-file","calculation-intent"])require(require("../support/app-source-paths.cjs").appFile(name+".js"));
 const T=require(tableFile("table-data.js")),F=require(tableFile("table-formulas.js"));
 let id=0,state=T.create(3,4,()=>"axis"+(++id));
@@ -25,17 +25,17 @@ async function run() {
     page.on("pageerror",e=>errors.push(e.message));page.setDefaultTimeout(8000);
     page.on("request",r=>{if(r.url()===url("table-data.js"))tableRequests.push(r.url());});
     await page.goto(pathToFileURL(path.join(app,"index.html")).href);
-    assert.equal(await page.evaluate(()=>!!globalThis.AtriumTableData || !!globalThis.AtriumNumericFields),false);
+    assert.equal(await page.evaluate(()=>!!globalThis.WaffleTableData || !!globalThis.WaffleNumericFields),false);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-    await page.waitForFunction(()=>!!globalThis.AtriumNavHost?.doc());
+    await page.waitForFunction(()=>!!globalThis.WaffleNavHost?.doc());
     await page.evaluate(async({state,row,otherRow,columns,model,formulas})=>{
-      const H=AtriumNavHost;
+      const H=WaffleNavHost;
       // These are the real table modules. The paths can come from either feature branch.
-      AtriumLazy.register("AtriumTableData",{scripts:[model],deps:["AtriumSourceFile"]});
-      AtriumLazy.register("AtriumTableFormulas",{scripts:[formulas],deps:["AtriumCalculationIntent","AtriumCalculationDesign","AtriumTableData"]});
-      await AtriumLazy.need(["AtriumNumericFields","AtriumUndoStore"]);
+      WaffleLazy.register("WaffleTableData",{scripts:[model],deps:["WaffleSourceFile"]});
+      WaffleLazy.register("WaffleTableFormulas",{scripts:[formulas],deps:["WaffleCalculationIntent","WaffleCalculationDesign","WaffleTableData"]});
+      await WaffleLazy.need(["WaffleNumericFields","WaffleUndoStore"]);
       const resistor={id:"rdef",name:"Resistor",prefix:"R",symbol:{shapes:[],pins:[]}};
-      const p=Atrium.project("Sparse table numeric targets",[resistor]),d=Atrium.sheet("schematic","Values");
+      const p=Waffle.project("Sparse table numeric targets",[resistor]),d=Waffle.sheet("schematic","Values");
       p.documents.push(d);
       await H.replaceProject(p,{force:true,dirty:false});
       H.selectDocument(p.documents[0].id);
@@ -48,38 +48,38 @@ async function run() {
       document.body.append(container);
       const fixture=globalThis.tableFieldFixture={H,doc,item,row,otherRow,columns,target,
         address:(r,c)=>target(r,columns[c]),
-        read:(r,c)=>AtriumTableData.readTarget(H.project(),target(r,columns[c])),
+        read:(r,c)=>WaffleTableData.readTarget(H.project(),target(r,columns[c])),
         field(r,c,label,unit="Ω"){
           const input=document.createElement("input");input.type="text";input.setAttribute("aria-label",label);container.append(input);
-          AtriumNumericFields.attach(input,{target:target(r,columns[c]),unit:unit || "",optional:true,host:H});
+          WaffleNumericFields.attach(input,{target:target(r,columns[c]),unit:unit || "",optional:true,host:H});
           return input;
         },
         authored(label,change){
           const owner=item(),document=doc();
           H.edit(()=>{const before=owner.widget.state,next=change(before);
-            AtriumTableData.clearReplacedNumericTargets(H.project(),document.id,owner,before,next);
+            WaffleTableData.clearReplacedNumericTargets(H.project(),document.id,owner,before,next);
             owner.widget={...owner.widget,state:next};
           },label,[{doc:document,items:[owner]}],{documents:[document.id],items:[owner.id]});
         }};
       fixture.field(row,0,"Blank cell");fixture.field(row,1,"Populated cell");fixture.field(row,2,"Spreadsheet formula");
       fixture.field(otherRow,0,"Math content");fixture.field(otherRow,1,"Styled blank");
       const saved=target(otherRow,columns[3]);
-      H.edit(()=>AtriumNumericFields.remember(H.project(),saved,{version:1,target:saved,source:"0",unit:"",storageUnit:"",bindings:[],watches:[]}),"Restore saved expression");
-      AtriumNumericFields.attachHost(H);
+      H.edit(()=>WaffleNumericFields.remember(H.project(),saved,{version:1,target:saved,source:"0",unit:"",storageUnit:"",bindings:[],watches:[]}),"Restore saved expression");
+      WaffleNumericFields.attachHost(H);
     },{state,row,otherRow,columns,model:url("table-data.js"),formulas:url("table-formulas.js")});
     assert.equal(tableRequests.length,0);
-    await page.evaluate(async()=>{const r=await AtriumNumericFields.evaluate("1+1");if(r.value!==2)throw Error("Scalar control failed");});
+    await page.evaluate(async()=>{const r=await WaffleNumericFields.evaluate("1+1");if(r.value!==2)throw Error("Scalar control failed");});
     assert.equal(tableRequests.length,0);
-    assert.equal(await page.evaluate(()=>AtriumNumericFields.stats(tableFieldFixture.H).evaluations),0);
-    await page.evaluate(()=>{const f=tableFieldFixture;AtriumNumericFields.attachHost(f.H).inspect(f.address(f.otherRow,3));});
-    await page.waitForFunction(()=>globalThis.AtriumTableData && tableFieldFixture.read(tableFieldFixture.otherRow,3)?.value==="0");
+    assert.equal(await page.evaluate(()=>WaffleNumericFields.stats(tableFieldFixture.H).evaluations),0);
+    await page.evaluate(()=>{const f=tableFieldFixture;WaffleNumericFields.attachHost(f.H).inspect(f.address(f.otherRow,3));});
+    await page.waitForFunction(()=>globalThis.WaffleTableData && tableFieldFixture.read(tableFieldFixture.otherRow,3)?.value==="0");
     assert.equal(tableRequests.length,1);
-    assert.equal(await page.evaluate(()=>{const f=tableFieldFixture;return AtriumNumericFields.locate(null,f.address(f.row,0));}),null);
+    assert.equal(await page.evaluate(()=>{const f=tableFieldFixture;return WaffleNumericFields.locate(null,f.address(f.row,0));}),null);
     assert.equal(await page.evaluate(()=>tableFieldFixture.read(tableFieldFixture.row,0).cell),null);
     const type=async(label,text)=>{const input=page.getByRole("textbox",{name:label,exact:true});await input.fill(text);await input.press("Enter");return input;};
     const expectCell=async(column,text,source)=>page.waitForFunction(({column,text,source})=>{
-      const f=tableFieldFixture;if(!globalThis.AtriumTableData)return false;
-      const e=AtriumNumericFields.stored(f.H.project(),f.address(f.row,column));
+      const f=tableFieldFixture;if(!globalThis.WaffleTableData)return false;
+      const e=WaffleNumericFields.stored(f.H.project(),f.address(f.row,column));
       return f.read(f.row,column)?.value===text && (e?.source?.trim() || null)===source;
     },{column,text,source});
     await type("Blank cell","= 0");await expectCell(0,"0","0");assert.equal(tableRequests.length,1);
@@ -91,23 +91,23 @@ async function run() {
     await page.waitForFunction(()=>tableFieldFixture.read(tableFieldFixture.otherRow,1).value==="0");
     await type("Styled blank","");
     await page.waitForFunction(()=>{const f=tableFieldFixture,c=f.read(f.otherRow,1);
-      return c.value===null && c.cell.style.italic && !AtriumNumericFields.stored(f.H.project(),f.address(f.otherRow,1));});
+      return c.value===null && c.cell.style.italic && !WaffleNumericFields.stored(f.H.project(),f.address(f.otherRow,1));});
 
     await type("Populated cell","= R5.Value");await expectCell(1,"1000","R5.Value");
     assert.deepEqual(await page.evaluate(()=>tableFieldFixture.read(tableFieldFixture.row,1).cell.style),{bold:true});
     await page.evaluate(async()=>{
-      await AtriumLazy.need("AtriumTableFormulas");
+      await WaffleLazy.need("WaffleTableFormulas");
       const f=tableFieldFixture;
-      f.graph=AtriumTableFormulas.engine({project:f.H.project(),doc:f.doc(),item:f.item()});
+      f.graph=WaffleTableFormulas.engine({project:f.H.project(),doc:f.doc(),item:f.item()});
       f.result=()=>f.graph.compute(f.item().widget.state).value(f.row,f.columns[2]).value;
       const source=f.doc().items.find(i=>i.id==="r5");
       f.H.edit(()=>{source.value="2 kΩ";},"Change source",[{doc:f.doc(),items:[source]}],{documents:[f.doc().id],items:[source.id]});
     });
     await expectCell(1,"2000","R5.Value");
     assert.equal(await page.evaluate(()=>tableFieldFixture.result()),2000);
-    await page.evaluate(()=>{const f=tableFieldFixture;f.authored("Insert row",s=>AtriumTableData.axis(s,"rows",0,1,true,()=>"inserted"));});
+    await page.evaluate(()=>{const f=tableFieldFixture;f.authored("Insert row",s=>WaffleTableData.axis(s,"rows",0,1,true,()=>"inserted"));});
     assert.deepEqual(await page.evaluate(()=>{const f=tableFieldFixture,s=f.item().widget.state;
-      return [AtriumTableFormulas.spelling(s,f.read(f.row,2).content),f.result(),f.read(f.row,1).cell.style];
+      return [WaffleTableFormulas.spelling(s,f.read(f.row,2).content),f.result(),f.read(f.row,1).cell.style];
     }),["=SUM(A2:B2)",2000,{bold:true}]);
 
     for(const label of ["Spreadsheet formula","Math content"]){
@@ -115,7 +115,7 @@ async function run() {
     }
     const guarded=await page.evaluate(()=>{const f=tableFieldFixture;
       return {formula:f.read(f.row,2).content.kind,math:f.read(f.otherRow,0).content.kind,result:f.result(),populated:f.read(f.row,1).value,
-        binding:AtriumNumericFields.stored(f.H.project(),f.address(f.row,1))?.source.trim()};});
+        binding:WaffleNumericFields.stored(f.H.project(),f.address(f.row,1))?.source.trim()};});
     assert.deepEqual(guarded,{formula:"formula",math:"math",result:2000,populated:"2000",binding:"R5.Value"});
     assert.equal(await page.getByRole("textbox",{name:"Populated cell",exact:true}).inputValue(),"2000");
     await page.evaluate(()=>{const f=tableFieldFixture,owner=f.item();f.H.edit(()=>{owner.locked=true;},"Lock table",[{doc:f.doc(),items:[owner]}]);});
@@ -123,10 +123,10 @@ async function run() {
     await page.waitForFunction(el=>el.getAttribute("aria-invalid")==="true",await locked.elementHandle());await expectCell(0,"0","0");
     await page.evaluate(()=>{const f=tableFieldFixture,owner=f.item();f.H.edit(()=>{delete owner.locked;},"Unlock table",[{doc:f.doc(),items:[owner]}]);});
     await page.evaluate(()=>{const f=tableFieldFixture;
-      f.authored("Replace engineering source",s=>AtriumTableData.change(s,f.row,f.columns[1],{content:AtriumTableFormulas.scan(s,"=IF(1=1,A2+5 Ω,1/0)")}));
+      f.authored("Replace engineering source",s=>WaffleTableData.change(s,f.row,f.columns[1],{content:WaffleTableFormulas.scan(s,"=IF(1=1,A2+5 Ω,1/0)")}));
     });
     const formulaValue=await page.evaluate(()=>{const f=tableFieldFixture;
-      return [f.result(),f.read(f.row,1).content.kind,!!AtriumNumericFields.stored(f.H.project(),f.address(f.row,1))];
+      return [f.result(),f.read(f.row,1).content.kind,!!WaffleNumericFields.stored(f.H.project(),f.address(f.row,1))];
     });
     assert.deepEqual(formulaValue,[5,"formula",false]);
     await page.evaluate(()=>tableFieldFixture.H.act("undo"));await expectCell(1,"2000","R5.Value");
@@ -139,15 +139,15 @@ async function run() {
     await expectCell(1,"2000",null);
     await page.evaluate(()=>{const f=tableFieldFixture;f.field(f.row,1,"Voltage cell",null);});
     await type("Voltage cell","= 500 mV");await expectCell(1,"0.5","500 mV");
-    assert.deepEqual(await page.evaluate(()=>{const f=tableFieldFixture,b=AtriumNumericFields.stored(f.H.project(),f.address(f.row,1));
+    assert.deepEqual(await page.evaluate(()=>{const f=tableFieldFixture,b=WaffleNumericFields.stored(f.H.project(),f.address(f.row,1));
       return [b.unit,b.storageUnit,b.tableUnit,f.graph.compute(f.item().widget.state).value(f.row,f.columns[2]).diagnostic.code];
     }),["V","V","V","dimension"]);
     await page.evaluate(()=>{const f=tableFieldFixture;
-      f.stale=AtriumNumericFields.locate(f.H.project(),f.address(f.row,1));
-      f.authored("Remove addressed row",s=>AtriumTableData.axis(s,"rows",1,1,false));
+      f.stale=WaffleNumericFields.locate(f.H.project(),f.address(f.row,1));
+      f.authored("Remove addressed row",s=>WaffleTableData.axis(s,"rows",1,1,false));
     });
     assert.deepEqual(await page.evaluate(()=>{const f=tableFieldFixture;
-      return [AtriumNumericFields.locate(f.H.project(),f.address(f.row,1)),f.stale.write(9),f.item().widget.state.cells.some(c=>c.rowId===f.row)];
+      return [WaffleNumericFields.locate(f.H.project(),f.address(f.row,1)),f.stale.write(9),f.item().widget.state.cells.some(c=>c.rowId===f.row)];
     }),[null,false,false]);
     assert.deepEqual(errors,[]);await page.close();
     console.log("PASS actual table and numeric-field owners: sparse zero, one-step undo/redo, styled live value, stable reordered addresses, Excel formulas, protected content and removed rows.");

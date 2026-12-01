@@ -18,7 +18,7 @@ globalThis.setTimeout = (f, ms = 0) => { const t = {f, due: clock + ms}; timers.
 globalThis.clearTimeout = t => { const i = timers.indexOf(t); if (i >= 0) timers.splice(i, 1); };
 globalThis.getComputedStyle = () => ({getPropertyValue: () => "#f0a32e"});
 globalThis.document = {documentElement: {getAttribute: k => (k === "data-motion" ? attr : null)}};
-globalThis.AtriumPower = {efficient: () => efficient, frame: f => requestAnimationFrame(f)};
+globalThis.WafflePower = {efficient: () => efficient, frame: f => requestAnimationFrame(f)};
 // Advance `ms` at a time: due timers, then the frame queue, `n` steps.
 function step(ms = 16, n = 1) {
   for (let k = 0; k < n; k++) {
@@ -39,14 +39,14 @@ const board = {id: "pcb1", kind: "pcb", items: [
   {id: "b", kind: "polygon", points: [[20, 0], [30, 0], [30, 10], [20, 10]]},
   {id: "c", kind: "polygon", points: [[60, 0], [70, 0], [70, 10], [60, 10]]}],
   pcbDrawing: {pours: [oldA, oldB, other]}};
-globalThis.AtriumNavHost = {
+globalThis.WaffleNavHost = {
   addRenderer: f => { renderers.push(f); return () => {}; }, on: (t, f) => { (listeners[t] ||= []).push(f); return () => {}; },
   doc: () => board, defs: () => new Map(), view: () => ({pourState: () => "source"}),
   redraw: () => { redraws++; }, redrawOverlay: () => { overlays++; },
 };
 require("../../app/editor/editor-motion.js");
 require("../../app/pcb/pour-anim.js");
-const A = globalThis.AtriumPourAnim;
+const A = globalThis.WafflePourAnim;
 const ids = ["a", "b", "c"];
 const shown = () => A.display(board, board.pcbDrawing.pours);
 
@@ -178,7 +178,7 @@ const shown = () => A.display(board, board.pcbDrawing.pours);
 {
   globalThis.TextDecoder ??= class { decode() { return ""; } };
   require("../../app/pcb/pcb-pours.js");
-  const P = globalThis.AtriumPCBPours;
+  const P = globalThis.WafflePCBPours;
   // A circle of 400 vertices (r = 1 mm) and a 4-vertex square.
   const circle = new Float64Array(800);
   for (let i = 0; i < 400; i++) { circle[2 * i] = Math.cos(i / 400 * 2 * Math.PI); circle[2 * i + 1] = Math.sin(i / 400 * 2 * Math.PI); }

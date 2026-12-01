@@ -2,10 +2,10 @@
 // Ask AI: a dock panel with three views (Ask, Activity, Access). The provider engine,
 // consent, credential broker and redacted log are in butter-ai.js and ai-provider-desktop.js;
 // this view only reads and requests through the Butter commands.
-globalThis.AtriumAskUI = (() => {
-  const G = globalThis, B = G.AtriumButter, U = G.AtriumIntelUI, K = G.AtriumUIKit;
-  const host = () => G.AtriumNavHost;
-  const apply = (id, args) => G.AtriumButterEditor.apply(id, args);
+globalThis.WaffleAskUI = (() => {
+  const G = globalThis, B = G.WaffleButter, U = G.WaffleIntelUI, K = G.WaffleUIKit;
+  const host = () => G.WaffleNavHost;
+  const apply = (id, args) => G.WaffleButterEditor.apply(id, args);
   const read = async (id, args = {}) => (await B.run(id, args, {mode:"read"})).result;
   const TOOLS = [["query", "Design queries"], ["inspect_component", "Selected components"], ["run_erc", "ERC findings"],
     ["run_drc", "DRC findings"], ["evaluate_calculation", "Selected calculations"], ["compare_revisions", "Revision comparison"],
@@ -31,7 +31,7 @@ globalThis.AtriumAskUI = (() => {
   // ------------------------------------------------------------------ readiness
   // One state, most severe first: no provider, approval required, opted out, key missing, ready.
   async function readiness() {
-    const X = G.AtriumExtensions;
+    const X = G.WaffleExtensions;
     const [{providers}, policy] = await Promise.all([read("butter.ai.providers"), read("butter.ai.policy")]);
     const pending = (X?.list?.() ?? []).filter(e => {
       const perms = X.permissions?.(e.id);
@@ -68,7 +68,7 @@ globalThis.AtriumAskUI = (() => {
     const b = blocker();
     if (!b || b.code === "loading" || b.code === "none") return null;
     const go = (label, run, variant = "quiet") => K.button(label, {variant, size:"sm", run});
-    const manager = () => G.AtriumExtensions?.openManager?.();
+    const manager = () => G.WaffleExtensions?.openManager?.();
     return {
       approval:() => K.notice({tone:"warning", title:"Approval required.", text:state.pending.map(e => e.name).join(", ") +
         " asks to act as an AI provider.", actions:[go("Review…", manager)]}),
@@ -95,7 +95,7 @@ globalThis.AtriumAskUI = (() => {
     const b = blocker();
     if (b?.code === "loading") return [K.statusLine("Checking providers…", {busy:true})];
     if (b?.code === "none") return [K.empty({title:"No AI provider", text:"Providers come from extensions. Install one, then allow it for this project.",
-      actions:[K.button("Extensions…", {size:"sm", run:() => G.AtriumExtensions?.openManager?.()})], centred:true})];
+      actions:[K.button("Extensions…", {size:"sm", run:() => G.WaffleExtensions?.openManager?.()})], centred:true})];
     if (!turns.length) return [K.empty({text:"Ask about " + host().doc().name + ". Answers list the objects they used; select a source to find it on the canvas.",
       centred:true})];
     const transcript = K.el("div", "ui-transcript intel-transcript");
@@ -190,7 +190,7 @@ globalThis.AtriumAskUI = (() => {
     return K.section("Suggested change", {quiet:true, actions}, K.list([row], {role:"list"}), slot);
   }
   async function reviewProposal(turn) {
-    const AI = G.AtriumAI ?? await G.AtriumLazy.need("AtriumAI"), h = host(), project = h.project();
+    const AI = G.WaffleAI ?? await G.WaffleLazy.need("WaffleAI"), h = host(), project = h.project();
     const context = {project, folderProject:h.folderProject?.(), currentProject:h.project, defs:h.defs(), edit:h.edit};
     const outcome = await U.review({title:"Review suggested change",
       source:"From " + turn.providerLabel + " · revision " + turn.result.proposalRevision + " · " + h.doc().name,
@@ -265,7 +265,7 @@ globalThis.AtriumAskUI = (() => {
     return [head];
   }
   async function confirmClear() {
-    const d = G.AtriumShell.dialog({title:"Clear AI activity?", body:[K.el("p", null, "This removes the request log for this project on this computer.")],
+    const d = G.WaffleShell.dialog({title:"Clear AI activity?", body:[K.el("p", null, "This removes the request log for this project on this computer.")],
       actions:[{label:"Cancel", focus:true}, {label:"Clear", variant:"danger", default:false, run:async () => { await apply("butter.ai.clear-activity", {}); }}]});
     if (await d.done === "Clear") render();
   }
@@ -291,7 +291,7 @@ globalThis.AtriumAskUI = (() => {
     });
     for (const e of state.pending) providerRows.push(K.row({title:e.name, detail:"Waiting for approval in Extensions",
       meta:K.badge("Approval required", "warning"), actions:[K.button("Review…", {variant:"quiet", size:"sm",
-        run:() => G.AtriumExtensions?.openManager?.()})], reveal:false, role:"listitem"}));
+        run:() => G.WaffleExtensions?.openManager?.()})], reveal:false, role:"listitem"}));
     out.push(K.section("Providers", {}, providerRows.length ? K.list(providerRows, {role:"list"}) :
       K.empty({text:"No provider is installed. Providers come from extensions."})));
     const policy = next => apply("butter.ai.set-policy", next).then(() => refresh(), error => host().info(error.message));
@@ -318,7 +318,7 @@ globalThis.AtriumAskUI = (() => {
     render();
   }
   async function forget(provider) {
-    const d = G.AtriumShell.dialog({title:"Forget this key?", body:[K.el("p", null, "The key is removed from the system keychain. Requests to this provider stop until you add a key again.")],
+    const d = G.WaffleShell.dialog({title:"Forget this key?", body:[K.el("p", null, "The key is removed from the system keychain. Requests to this provider stop until you add a key again.")],
       actions:[{label:"Cancel", focus:true}, {label:"Forget", variant:"danger", default:false}]});
     if (await d.done !== "Forget") return;
     await credential(provider, "forget");
@@ -362,7 +362,7 @@ globalThis.AtriumAskUI = (() => {
   function build() {
     panel = U.dockPanel({id:"ask", title:"Ask AI"});
     const spec = {id:"ask", title:"Ask AI", element:panel.el, area:"right"};
-    if (G.AtriumDock?.register) G.AtriumDock.register(spec); else (G.AtriumDockPending ||= []).push(spec);
+    if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
     tabs = K.tabs([["ask", "Ask"], ["activity", "Activity"], ["access", "Access"]], {value:tab, strip:true, label:"Ask AI views", onChange:setTab});
     panel.strip.append(tabs); panel.strip.hidden = false;
     input = /** @type {HTMLTextAreaElement} */ (K.el("textarea", "ui-field intel-composer-input"));
@@ -381,7 +381,7 @@ globalThis.AtriumAskUI = (() => {
     panel.foot.append(input, row);
     const h = host();
     for (const event of ["selection", "document", "replace"]) h.on?.(event, () => { if (event === "replace") state = null; if (panel.open) event === "replace" ? refresh() : render(); });
-    G.AtriumPrefs?.on?.("butter.ai", () => refresh());
+    G.WafflePrefs?.on?.("butter.ai", () => refresh());
     for (const key of ["storage"]) G.addEventListener?.(key, event => { if (String(event.key).startsWith("atrium.ai.project.")) refresh(); });
   }
   async function open({prompt} = {}) {

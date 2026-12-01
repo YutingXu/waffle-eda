@@ -15,7 +15,7 @@ for (const m of ["model", "parts", "sch-objects", "hierarchy", "altium-rules", "
 globalThis.document = {currentScript: {src: "file:///atrium/app/history/diff.js"}};
 require("../../app/history/diff.js");
 delete globalThis.document;
-const D = AtriumDiff;
+const D = WaffleDiff;
 const workers = [];
 class FakeWorker {
   constructor(url) { this.url = url; this.sent = []; this.terminated = false; workers.push(this); }
@@ -125,11 +125,11 @@ moved.x += 2;
   }
   const cold = coldWorker("diff-worker.js");
   const clear = nativeCAD("design-diff");
-  clear.rules = Atrium.clone(AtriumProjectRules.book(clear));
+  clear.rules = Waffle.clone(WaffleProjectRules.book(clear));
   const clearance = clear.rules.list.find(rule => rule.type === "clearance");
-  clearance.scope = AtriumDesignQueryRecord.selector("net", "VIN");
+  clearance.scope = WaffleDesignQueryRecord.selector("net", "VIN");
   clearance.origin = {kind: "import", tool: "Altium", board: clear.documents[1].id};
-  const near = Atrium.clone(clear);
+  const near = Waffle.clone(clear);
   near.documents[1].items.find(item => item.id === "thin").points = [[3.8, 11.12], [9.1, 11.12]];
   const newViolations = result => JSON.parse(JSON.stringify(result.changes.filter(change => change.kind === "drc.new")));
   const expectedViolations = newViolations(D.compare(clear, near, {drc: true}));
@@ -151,14 +151,14 @@ moved.x += 2;
   const release = coldWorker("release-worker.js");
   let releaseReply;
   release.postMessage = reply => { releaseReply = reply; };
-  const core = ["AtriumUUID", "Atrium"];
-  await release.onmessage({data: {type: "init", globals: [...core, "AtriumDesignQueryContext", "AtriumDesignQueryIndex"]}});
-  assert.ok(releaseReply.globals.includes("AtriumDesignQueryIndex"), "Release can load the query index used by the editor");
+  const core = ["WaffleUUID", "Waffle"];
+  await release.onmessage({data: {type: "init", globals: [...core, "WaffleDesignQueryContext", "WaffleDesignQueryIndex"]}});
+  assert.ok(releaseReply.globals.includes("WaffleDesignQueryIndex"), "Release can load the query index used by the editor");
 
-  const queryModules = cold.AtriumDesignQueryWorkerModules;
+  const queryModules = cold.WaffleDesignQueryWorkerModules;
   assert.ok(queryModules?.length, "cold DRC loads the shared query modules");
   const names = Array.from(queryModules, ([name]) => name);
-  for (const scope of [route, release]) assert.equal(JSON.stringify(scope.AtriumDesignQueryWorkerModules), JSON.stringify(queryModules));
+  for (const scope of [route, release]) assert.equal(JSON.stringify(scope.WaffleDesignQueryWorkerModules), JSON.stringify(queryModules));
   assert.ok(names.every(name => cold[name] && route[name]), "DRC and route suggestions load every query global");
   await release.onmessage({data: {type: "init", globals: [...core, ...names]}});
   assert.deepEqual([...releaseReply.globals], [...core, ...names], "Release loads the same query modules in dependency order");
@@ -168,7 +168,7 @@ moved.x += 2;
   const files = {}, objects = {};
   for (const name of [manifest, "Power.wsch"]) {
     const bytes = fs.readFileSync(path.join(fixtures, "format-2", "golden", name));
-    files[name] = AtriumFormat2.sha256(bytes);
+    files[name] = WaffleFormat2.sha256(bytes);
     objects[files[name]] = bytes.toString("base64");
   }
   const native = {revision:"working", blob:"native-golden", manifest, files};

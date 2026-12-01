@@ -1,5 +1,5 @@
 "use strict";
-// AtriumPrefsStorage: tools' own localStorage keys in Settings sync and Reset all settings.
+// WafflePrefsStorage: tools' own localStorage keys in Settings sync and Reset all settings.
 //  - export → Reset all → import round-trips every registered "setting" key exactly;
 //  - Reset all clears every registered key ("state" too) and leaves user content alone;
 //  - every localStorage key in app/ is registered or deliberately left out (the list below).
@@ -12,7 +12,7 @@ Object.defineProperty(globalThis,"localStorage",{value:storage,configurable:true
 require("../../app/core/model.js");
 require("../../app/editor/prefs.js");
 require("../../app/editor/prefs-storage.js");
-const P=AtriumPrefs,S=AtriumPrefsStorage;
+const P=WafflePrefs,S=WafflePrefsStorage;
 
 // Kinds, prefixes and registration.
 assert.equal(S.kind("waffle.si.options"),"setting");
@@ -107,7 +107,7 @@ const LEFT_OUT={
   "atrium.ai.project.":"per-project AI permission policy, never exported","atrium.kicad-model-folders.v1":"this machine's folders",
   "atrium-diagnostics-v1":"legacy diagnostic migration","atrium-diagnostics-counts-v1":"legacy undated diagnostic counts",
   "atrium-diagnostics-counts-v2":"local rolling diagnostic counts","atrium-diagnostics-clear-v2":"diagnostic clear generation",
-  "atrium.":"review.author fallback before AtriumPref (eager) existed"};
+  "atrium.":"review.author fallback before WafflePref (eager) existed"};
 const app=path.join(__dirname,"../../app");
 // Every app module that touches localStorage, found by scanning, so a new tool cannot be missed.
 // The shared app inventory is the same walk under Node and JavaScriptCore, which cannot list a directory.

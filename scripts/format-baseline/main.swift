@@ -249,7 +249,7 @@ private struct Failure: LocalizedError {
             try await Task.sleep(nanoseconds: 160_000_000)
             web.configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "formatBenchmark")
             for _ in 0..<800 {
-                if (try? await js("return document.readyState === 'complete' && !!globalThis.AtriumNavHost")) as? Bool == true { break }
+                if (try? await js("return document.readyState === 'complete' && !!globalThis.WaffleNavHost")) as? Bool == true { break }
                 try await Task.sleep(nanoseconds: 25_000_000)
             }
             let input = try JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("trial.json")))

@@ -155,7 +155,7 @@ assert.equal(incomplete.status, 1);
 assert.equal(incomplete.stderr, "Incomplete design inspection request.");
 require("../../app/core/model.js");
 const boardRequestText = JSON.stringify({tool: "load_git_comparison", identical: true});
-const documentText = JSON.stringify(Atrium.project("Protocol fixture"));
+const documentText = JSON.stringify(Waffle.project("Protocol fixture"));
 const compacted = boardRequest(encode([boardRequestText, "", documentText]));
 assert.equal(compacted.status, 0, compacted.stderr);
 assert.deepEqual(JSON.parse(compacted.stdout), {result: null});

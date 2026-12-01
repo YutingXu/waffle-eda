@@ -1,8 +1,8 @@
 "use strict";
 
-// Input is the located anchor from AtriumReviewComments.locate. A leader is
+// Input is the located anchor from WaffleReviewComments.locate. A leader is
 // layout in sheet millimetres, derived again when either owner moves.
-globalThis.AtriumSchNoteLeader = (() => {
+globalThis.WaffleSchNoteLeader = (() => {
   const mid = (low, high) => low + (high - low) / 2;
 
   function route(card, anchor) {

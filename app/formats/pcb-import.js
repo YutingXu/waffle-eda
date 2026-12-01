@@ -1,10 +1,10 @@
 "use strict";
 
 // Altium PCB coordinates increase upward. Waffle uses screen-oriented millimetres.
-if (!globalThis.AtriumGeometryCurves && typeof require === "function") require("../pcb/resolved-geometry-curves.js");
-if (!globalThis.AtriumAltiumRecords) { if (typeof importScripts === "function" && !globalThis.AtriumEmbeddedTranslatorScripts) importScripts("../formats/altium-records.js"); else if (typeof require === "function") require("./altium-records.js"); }
-globalThis.AtriumPCB = (() => {
-  const A = Atrium;
+if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../pcb/resolved-geometry-curves.js");
+if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../formats/altium-records.js"); else if (typeof require === "function") require("./altium-records.js"); }
+globalThis.WafflePCB = (() => {
+  const A = Waffle;
   const unit = 0.00000254;
   // An integer Altium tick is exactly 127/50 nm. The integer product is exact for int32 input.
   const tickMM = ticks => ticks * 127 / 50000000;
@@ -115,7 +115,7 @@ globalThis.AtriumPCB = (() => {
     else evidence?.("dropped","Waffle has no "+objectsOf(kind)+" classes.");
   }
   // Per-sheet classes are settled after linking: import-link.js settleComponentClasses.
-  function props(s) { return AtriumAltiumRecords.properties(s, true, true); }
+  function props(s) { return WaffleAltiumRecords.properties(s, true, true); }
   // PCB ASCII contains a DXPRule and (in Designer's own Save As) a Protel
   // compatibility Rule with the same index. That copy can be disabled or have
   // a wider scope. Prefer the modern record regardless of their physical order.
@@ -159,7 +159,7 @@ globalThis.AtriumPCB = (() => {
   }
   function view(b) {return new DataView(b.buffer,b.byteOffset,b.byteLength);}
   function block(bytes, cursor) {
-    const found=AtriumAltiumRecords.frame(bytes,cursor.i,4,["Truncated PCB record header","Truncated PCB record payload"]);
+    const found=WaffleAltiumRecords.frame(bytes,cursor.i,4,["Truncated PCB record header","Truncated PCB record payload"]);
     cursor.i=found.end;return found.payload;
   }
   function records(bytes) {
@@ -168,7 +168,7 @@ globalThis.AtriumPCB = (() => {
     while(c.i<bytes.length){
       const b=block(bytes,c);
       if(!b.length)continue;
-      result.push(AtriumAltiumRecords.propertyRecord(b,true,true));
+      result.push(WaffleAltiumRecords.propertyRecord(b,true,true));
     }
     return result;
   }
@@ -243,8 +243,8 @@ globalThis.AtriumPCB = (() => {
     return {units,origin,format,layer:selected[0]===keepout?"Keepout":"Mechanical 1"};
   }
   function profileWidth(doc, layer, defs) {
-    const S=globalThis.AtriumBoardShape;
-    if(!S || !globalThis.AtriumBoardShapeSources || !(doc.outline?.length>=3)) return null;
+    const S=globalThis.WaffleBoardShape;
+    if(!S || !globalThis.WaffleBoardShapeSources || !(doc.outline?.length>=3)) return null;
     for(const item of doc.items){
       if(item.kind!=="part") continue;
       const fp=defs.get(item.def)?.footprint;
@@ -255,7 +255,7 @@ globalThis.AtriumPCB = (() => {
     const shape=doc.boardShape?S.fresh(doc):S.fromPolygon(doc.outline);
     if(!shape) return null;
     const expected=[shape.contour,...shape.cutouts].flat().filter(g=>S.segLength(g)>1e-9);
-    const actual=artwork.flatMap(i=>globalThis.AtriumBoardShapeSources.itemSegments(i).map(g=>g.seg));
+    const actual=artwork.flatMap(i=>globalThis.WaffleBoardShapeSources.itemSegments(i).map(g=>g.seg));
     if(!expected.length || expected.length!==actual.length) return null;
     // Require a unique match for every segment, allowing four native coordinate
     // units for Board6 rounding. An arc also has to match its center and sweep.
@@ -331,7 +331,7 @@ globalThis.AtriumPCB = (() => {
   // Board6 perimeter: VX/VY vertices; KIND1 makes the edge to the next vertex
   // an arc about CX/CY, counter-clockwise from SA to EA. Returns the polygon,
   // flattened to 0.005 mm chord error, and the exact shape when arcs are
-  // present (doc.boardShape, read by AtriumBoardShape; this module cannot
+  // present (doc.boardShape, read by WaffleBoardShape; this module cannot
   // load it in the import worker, so the shape carries no signature).
   function outline(p,legacy=false,explicitClose=false) {
     if(!p)return {points:[],shape:null};
@@ -361,7 +361,7 @@ globalThis.AtriumPCB = (() => {
       if(!arc){segs.push({kind:"line",a,b});continue;}
       arcs++;segs.push({kind:"arc",...arc});
       const w=arc.ccw?sweep(arc.start,arc.end):-sweep(arc.end,arc.start);
-      const C=AtriumGeometryCurves, points=C.project([C.arcEdge(arc,w)],.005,
+      const C=WaffleGeometryCurves, points=C.project([C.arcEdge(arc,w)],.005,
         {minSegments:2,maxSegments:3600,maxStep:arc.r>.005?360:90});
       result.push(...points.slice(1,-1));
     }
@@ -471,7 +471,7 @@ globalThis.AtriumPCB = (() => {
   // Use that extra allowance only for corresponding no-hole records with the
   // same properties and facets that follow each authored segment in order.
   function cutoutTwins(flat,shape){
-    const S=globalThis.AtriumBoardShape, anchors=[];
+    const S=globalThis.WaffleBoardShape, anchors=[];
     if(!S||flat.index!==shape.index||flat.holes||!shape.curved||regionKind(flat.p,flat.layer,flat.keep)!=="board cutout")return false;
     const keys=Object.keys(flat.p);
     if(keys.length!==Object.keys(shape.p).length||!keys.every(k=>flat.p[k]===shape.p[k])||
@@ -556,7 +556,7 @@ globalThis.AtriumPCB = (() => {
     }
     if(contour||rings.length>1){
       obj.regionShape={version:1,contour:contour||linesOf(rings[0]),cutouts:rings.slice(1).map(linesOf)};
-      if(globalThis.AtriumBoardShape)obj.regionShape.sig=AtriumBoardShape.signature(points);
+      if(globalThis.WaffleBoardShape)obj.regionShape.sig=WaffleBoardShape.signature(points);
     }
     return obj;
   }
@@ -596,14 +596,14 @@ globalThis.AtriumPCB = (() => {
   function addBoardCutout(doc,g){
     const o=doc.outline;
     if(o.length<3)throw Error("Board cutout needs a board perimeter.");
-    const S=globalThis.AtriumBoardShape,outer=g.contour||linesOf(g.rings[0]);
+    const S=globalThis.WaffleBoardShape,outer=g.contour||linesOf(g.rings[0]);
     const shape=doc.boardShape||={version:1,contour:linesOf(o),cutouts:[],source:"altium"};
     if(g.rings.length===1){shape.cutouts.push(S?S.orient(outer,false):outer);return;}
     // A hole in the negative region leaves material inside the cutout. A cut-in makes
     // that area available to existing containment and pour code as one even-odd loop.
     // Keep the disjoint machining contours as well, so the cut-in itself is never milled.
     const item=regionItem("region","Multi",g);
-    const path=globalThis.AtriumBoardShapeSources?.cutInContours(outer,g.rings.slice(1).map(linesOf))||linesOf(item.points),ring=S?S.orient(path,false):path,index=shape.cutouts.length;
+    const path=globalThis.WaffleBoardShapeSources?.cutInContours(outer,g.rings.slice(1).map(linesOf))||linesOf(item.points),ring=S?S.orient(path,false):path,index=shape.cutouts.length;
     shape.cutouts.push(ring);
     const cutout={...item.regionShape};
     if(S)cutout.sig=S.signature(S.flattenContour(ring));else delete cutout.sig;
@@ -667,7 +667,7 @@ globalThis.AtriumPCB = (() => {
         const cx=length(p["CX"+i]),cy=-length(p["CY"+i]),r=Math.hypot(a[0]-cx,a[1]-cy),sa=+p["SA"+i],ea=+p["EA"+i];
         if(!ok(sa+ea+r)||!r)continue;
         const edge={kind:"arc",center:[cx,cy],radius:r,start:sa,sweep:sweep(sa,ea)};
-        const arc=AtriumGeometryCurves.project([edge],.005,{minSegments:2,maxSegments:360,maxStep:5});
+        const arc=WaffleGeometryCurves.project([edge],.005,{minSegments:2,maxSegments:360,maxStep:5});
         const u=arc[0],v=arc.at(-1);
         if(Math.hypot(u[0]-a[0],u[1]-a[1])>Math.hypot(v[0]-a[0],v[1]-a[1]))arc.reverse();
         pts.push(...arc.slice(1,-1));
@@ -691,7 +691,7 @@ globalThis.AtriumPCB = (() => {
       if(shape){
         const last=shape.contour.at(-1);
         if(last.kind==="line"&&last.a[0]===last.b[0]&&last.a[1]===last.b[1])shape.contour.pop();
-        if(globalThis.AtriumBoardShape)shape.sig=AtriumBoardShape.signature(points);
+        if(globalThis.WaffleBoardShape)shape.sig=WaffleBoardShape.signature(points);
         fields.regionShape=shape;
       }
     }
@@ -713,7 +713,7 @@ globalThis.AtriumPCB = (() => {
     const hatch=String(p.HATCHSTYLE||"Solid").toLowerCase(),w=length(p.TRACKWIDTH),g=length(p.GRIDSIZE);
     if(w>0&&w<=100)fields.hatchWidth=w;
     if(g>0&&g<=100)fields.hatchPitch=g;
-    // None (Outlines Only): tracks of TRACKWIDTH round the fill's boundary (Atrium's outline fill).
+    // None (Outlines Only): tracks of TRACKWIDTH round the fill's boundary (Waffle's outline fill).
     if(hatch==="none")fields.fillMode="outline";
     else if(hatch!=="solid"){
       fields.fillMode="hatched";
@@ -838,7 +838,7 @@ globalThis.AtriumPCB = (() => {
     while(c.i<bytes.length){
       const src="smartunions/data#"+index++;
       const b=block(bytes,c);if(!b.length)continue;
-      const p=props(AtriumAltiumRecords.textLine(b,true));
+      const p=props(WaffleAltiumRecords.textLine(b,true));
       const uIdx=unionIndex({UNIONINDEX:p.UNIONINDEX??p.FUNIONINDEX});
       const uType=/^\d+$/.test(String(p.UNIONTYPE??"").trim())?Number(p.UNIONTYPE):null;
       if(!isAccordionSmartUnion(p)){
@@ -1257,7 +1257,7 @@ globalThis.AtriumPCB = (() => {
   // Texts6 string style: stroke width (36), stroke font (25: 1 Default, 2 Sans
   // Serif, 3 Serif), font type (43: 0 stroke, 1 TrueType, 2 barcode), bold (44),
   // italic (45), TrueType family (46, UTF-16, 32 characters), inverted (110).
-  // Only fields that differ from AtriumPCBText's defaults are set.
+  // Only fields that differ from WafflePCBText's defaults are set.
   function textStyle(geom,L,U,report){
     const st={},w=L(36);if(w>0&&w<10)st.width=w;
     if(geom[43]===1){
@@ -1465,7 +1465,7 @@ globalThis.AtriumPCB = (() => {
       const points=obj.points.map(p=>local(p,item));
       let regionShape=obj.regionShape;
       if(regionShape){
-        const tr=q=>local(q,item),S=globalThis.AtriumBoardShape;
+        const tr=q=>local(q,item),S=globalThis.WaffleBoardShape;
         const map=c=>S?S.placeContour(c,tr,-item.angle):c.map(s=>s.kind==="line"?{kind:"line",a:tr(s.a),b:tr(s.b)}:{...s,c:tr(s.c),start:s.start+item.angle,end:s.end+item.angle});
         const sig=S?.signature(points);
         regionShape={version:1,contour:map(regionShape.contour),cutouts:regionShape.cutouts.map(map),...(sig!==undefined?{sig}:{})};
@@ -1643,7 +1643,7 @@ globalThis.AtriumPCB = (() => {
     if(textPlacement && textPlacement!==1)textPlacement=2;
     const isLib=/\.pcblib$/i.test(name),doc=A.sheet("pcb",name.replace(/\.[^.]+$/,""));
     // Stable ids (altium-ids.js): UNIQUEIDs and primitive GUIDs, else content; libraries keep fresh ids.
-    const I=!isLib&&globalThis.AtriumAltiumIds,ids=I?I.scope(name):null,guids=I&&streams?I.primitiveGuids(streams.get("primitiveguids/data")):new Map(),padIds=I&&streams?I.padIds(streams.get("uniqueidprimitiveinformation/data")):new Map();
+    const I=!isLib&&globalThis.WaffleAltiumIds,ids=I?I.scope(name):null,guids=I&&streams?I.primitiveGuids(streams.get("primitiveguids/data")):new Map(),padIds=I&&streams?I.padIds(streams.get("uniqueidprimitiveinformation/data")):new Map();
     if(ids)doc.id=ids.doc();
     const stableId=(obj,src,uid)=>{
       const [section,index]=String(src||"").replace(/6?\/data#/,"#").split("#"),g=src&&guids.get(section+"#"+index);
@@ -1703,7 +1703,7 @@ globalThis.AtriumPCB = (() => {
         const g=guids.get("components#"+i);
         part.item.id=p.UNIQUEID?ids.durable("component",p.UNIQUEID):g?ids.durable("primitive",g):ids.content("part",{...part.item,def:part.def.name});
         part.item.def=part.def.id=ids.def("footprint\u0000"+part.def.name+"\u0000"+part.item.id);
-        const sourceId=globalThis.AtriumAltiumIds.sourceLink(p.SOURCEUNIQUEID);
+        const sourceId=globalThis.WaffleAltiumIds.sourceLink(p.SOURCEUNIQUEID);
         if(sourceId)part.item.link=part.item.altiumSourceId=sourceId;
         else part.item.link=ids.link("part:"+(p.UNIQUEID||part.item.id));
       }
@@ -1844,7 +1844,7 @@ globalThis.AtriumPCB = (() => {
         }
         else if(t==="region"){
           const l=layer(p.V7_LAYER||p.LAYER),kind=regionKind(p,l,truth(p.KEEPOUT));
-          if(owned&&(!zone||!appearance||!globalThis.AtriumPCBPours||kind!=="region"||zone.layer!==l||zone.shelved||zone.cutout||
+          if(owned&&(!zone||!appearance||!globalThis.WafflePCBPours||kind!=="region"||zone.layer!==l||zone.shelved||zone.cutout||
               zone.powerPlane||zone.fillMode==="hatched"||zone.fillMode==="outline"||p.COMPONENT!=null&&![-1,noOwner].includes(+p.COMPONENT))){
             if(zone)damaged.add(zone.id);
             report("Omitted unsupported polygon-owned region");
@@ -1859,7 +1859,7 @@ globalThis.AtriumPCB = (() => {
             if(owned){
               const si=Number(p.SUBPOLYINDEX);
               if(!Number.isInteger(si)||si<0)throw Error("Invalid polygon island index.");
-              const island=AtriumPCBPours.region(g.nativeRings||g.rings,l,zone.net,{polygon:zone.id,subPolygonIndex:si,source:"altium",links:[]},!!g.nativeRings);
+              const island=WafflePCBPours.region(g.nativeRings||g.rings,l,zone.net,{polygon:zone.id,subPolygonIndex:si,source:"altium",links:[]},!!g.nativeRings);
               stored.push(island);
               if(fillSources)fillSources.set(island,at(p));
             }else{
@@ -1896,9 +1896,9 @@ globalThis.AtriumPCB = (() => {
       }
       const ruleRoot=["rules6","rules"].find(root=>!streams.has(root+"/parameters")&&streams.has(root+"/data"));
       const ruleBytes=ruleRoot&&streams.get(ruleRoot+"/data");
-      if(ruleBytes?.length&&globalThis.AtriumAltiumRules){
+      if(ruleBytes?.length&&globalThis.WaffleAltiumRules){
         try{
-          doc.sourceRules=AtriumAltiumRules.binary(ruleBytes);
+          doc.sourceRules=WaffleAltiumRules.binary(ruleBytes);
           if(fidelity)ruleRefs=doc.sourceRules.map((_,i)=>ruleRoot+"/data#"+i);
         }catch(error){
           notes.push("Library design rules could not be read. "+error.message);
@@ -1950,7 +1950,7 @@ globalThis.AtriumPCB = (() => {
       // become that pour's current copper (tagged region.polygon), so the board
       // looks as Altium left it and connectivity counts it; the pour engine
       // links each island to the copper it touches when the board is first
-      // inspected (AtriumPolygonPour.adopt). A repour regenerates the fill.
+      // inspected (WafflePolygonPour.adopt). A repour regenerates the fill.
       const zones=get("polygons")?.length?records(get("polygons")):[];
       const artworkZones=new Map();
       let converted=0,hatched=0,necks=0;
@@ -2017,7 +2017,7 @@ globalThis.AtriumPCB = (() => {
           if(group!=null && row.obj.sourceTextBox)row.obj.sourceTextBox.letterSet=group;
           else if(drawing && textPlacement===2 && row?.obj.font==="truetype" && !row.obj.sourceTextBox){
             try{
-              if(typefaces===undefined)typefaces=globalThis.AtriumAltiumTypefaces?.open(streams.get("embeddedfonts6/data"),drawing,encodedLetters)||null;
+              if(typefaces===undefined)typefaces=globalThis.WaffleAltiumTypefaces?.open(streams.get("embeddedfonts6/data"),drawing,encodedLetters)||null;
               const text=row.obj.text,part=parts.get(row.owner)?.item;
               const value=part && /^\.(designator|comment)$/i.test(text)?(/^\.designator$/i.test(text)?part.ref:part.value):text;
               const box=typefaces?.(row.obj,value);
@@ -2060,9 +2060,9 @@ globalThis.AtriumPCB = (() => {
           const artwork=artworkZones.get(poly), overlay=artwork&&kind==="region"&&r.layer===artwork.film&&owner===noOwner&&net===noOwner&&
             /^\d+$/.test(p.SUBPOLYINDEX||"");
           if(poly!==noOwner&&!overlay){
-            if(kind==="region"&&drawing&&zones.length&&globalThis.AtriumPCBPours){
+            if(kind==="region"&&drawing&&zones.length&&globalThis.WafflePCBPours){
               try{
-                const {regions}=AtriumPCBPours.read(r.bytes.subarray(r.at,r.end),zones,nets,layer,props,zoneIds,r.extended);
+                const {regions}=WafflePCBPours.read(r.bytes.subarray(r.at,r.end),zones,nets,layer,props,zoneIds,r.extended);
                 if(regions.length){fillSources.push(ref);for(const island of regions){island.source="altium";stored.push(island);}continue;}
               }catch(error){complete=false;report("Unreadable stored polygon fill: "+error.message);evidence?.("Stored fill region",ref,"dropped",null,error.message);continue;}
             }
@@ -2113,14 +2113,14 @@ globalThis.AtriumPCB = (() => {
       }
       if(retainedArtwork)notes.push(retainedArtwork+" stored silkscreen polygon region(s) imported as artwork.");
       const ruleData=streams.get("rules6/data");
-      if(ruleData?.length && globalThis.AtriumAltiumRules){
+      if(ruleData?.length && globalThis.WaffleAltiumRules){
         try{
           const kinds=[];
-          doc.sourceRules=AtriumAltiumRules.binary(ruleData,kinds);mapped.add("rules");
+          doc.sourceRules=WaffleAltiumRules.binary(ruleData,kinds);mapped.add("rules");
           if(fidelity)ruleRefs=doc.sourceRules.map((_,i)=>"rules6/data#"+i);
           const checkStream="design rule checker options6/data", options=streams.get(checkStream);
           if(options?.length){
-            const decoded=AtriumAltiumRules.checkOptions(options,kinds,doc.sourceRules);
+            const decoded=WaffleAltiumRules.checkOptions(options,kinds,doc.sourceRules);
             if(decoded){doc.sourceRuleChecks=decoded;mapped.add("design rule checker options");}
             else notes.push("Altium batch and online check selections could not be read. Waffle uses its existing check settings.");
             evidence?.("Rule check settings",checkStream,decoded?"approximated":"dropped",null,decoded
@@ -2141,7 +2141,7 @@ globalThis.AtriumPCB = (() => {
         try{
           const c={i:0};let index=0;
           while(c.i<bytes.length){const src=stream+"#"+index++;const b=block(bytes,c);if(!b.length)continue;
-            const line=AtriumAltiumRecords.textLine(b,true);
+            const line=WaffleAltiumRecords.textLine(b,true);
             const p=props(line);
             // Every class record stays as source data, so rule conversion can tell a class that exists (a
             // superclass, or a pad, layer or polygon class with no native model yet) from one that matches nothing.
@@ -2217,10 +2217,10 @@ globalThis.AtriumPCB = (() => {
       }
     }
     // An Altium hatch can be stored entirely as source-owned tracks and arcs.
-    if(!isLib&&appearance&&globalThis.AtriumPCBPours&&doc.items.some(i=>i.sourcePour!=null)){
+    if(!isLib&&appearance&&globalThis.WafflePCBPours&&doc.items.some(i=>i.sourcePour!=null)){
       (doc.pcbDrawing||={annotations:{}}).sourceFill=true;
     }
-    if(doc.pcbDrawing?.pours||doc.pcbDrawing?.sourceFill)AtriumPCBPours.storeSignature(doc,new Map(library.map(d=>[d.id,d])));
+    if(doc.pcbDrawing?.pours||doc.pcbDrawing?.sourceFill)WafflePCBPours.storeSignature(doc,new Map(library.map(d=>[d.id,d])));
     if(isLib){
       const assets = new Map((doc.bodyModels || []).map(a => [a.id, a]));
       for(const {item, def} of parts.values()){

@@ -1,11 +1,11 @@
 "use strict";
-globalThis.AtriumEasyEDAProWriter = (() => {
+globalThis.WaffleEasyEDAProWriter = (() => {
   const basic={Top:1,Bottom:2,Silk:3,"Bottom silk":4,"Top mask":5,"Bottom mask":6,"Top paste":7,"Bottom paste":8,"Mechanical 13":9,"Mechanical 14":10,Outline:11,Multi:12,Mechanical:13};
   const titles={1:"TOP",2:"BOTTOM",3:"TOP_SILK",4:"BOTTOM_SILK",5:"TOP_SOLDER_MASK",6:"BOTTOM_SOLDER_MASK",7:"TOP_PASTE_MASK",8:"BOTTOM_PASTE_MASK",9:"TOP_ASSEMBLY",10:"BOTTOM_ASSEMBLY",11:"OUTLINE",12:"MULTI",13:"DOCUMENT"};
   const palette={1:"#ff0000",2:"#0000ff",3:"#ffcc00",4:"#33cc66",11:"#cc00cc"};
   const types={0:1,1:3,2:2,4:0,7:4}, loc=i=>[i.x,i.y];
   const encode=rows=>rows.map(r=>JSON.stringify(r)).join("\n")+"\n";
-  const uuid=key=>AtriumSourceFile.sha256(AtriumZip.utf8(key)).slice(0,32);
+  const uuid=key=>WaffleSourceFile.sha256(WaffleZip.utf8(key)).slice(0,32);
   const font=["FONTSTYLE","st2",null,null,null,7,null,null,null,null,0,0];
   const lineStyle=["LINESTYLE","st1",null,0,"",1];
   const attr=(id,parent,name,value,p=null,show=false)=>["ATTR",id,parent,name,String(value ?? ""),0,+show,p?.[0]??null,p?.[1]??null,0,"st2",0];
@@ -61,7 +61,7 @@ globalThis.AtriumEasyEDAProWriter = (() => {
           rows.push(["PIN",k,1,1,0,0,5,90,null,0,0],attr(id(),k,"NUMBER","1"),attr(id(),k,"NAME","NET"),["POLY",id(),[-3,5,3,5],0,"st1",0]);
           continue;
         }
-        const part=Atrium.gate(geo,{unit});
+        const part=Waffle.gate(geo,{unit});
         for(const sh of part.shapes || []){
           const k=id();let rec;
           if(sh.kind==="path" && sh.points?.length>=2)rec=["POLY",k,sh.points.flatMap(sp),+!!sh.closed,"st1",0];
@@ -81,7 +81,7 @@ globalThis.AtriumEasyEDAProWriter = (() => {
       const w=mil(p.w),h=mil(p.h),drill=p.drill?mil(p.drill):0;
       const custom=Array.isArray(p.poly) && p.poly.length>=3;
       const shape=custom?["POLY",[["L",...p.poly.flatMap(bp)]]] : p.shape==="round" || p.shape==="oval" ? ["ROUND",w,h] :
-        ["RECT",w,h,p.shape==="roundrect"?c.round(Math.min(w,h)*Atrium.padCornerRatio(p)):0];
+        ["RECT",w,h,p.shape==="roundrect"?c.round(Math.min(w,h)*Waffle.padCornerRatio(p)):0];
       if(!custom && !["round","oval","rect","roundrect"].includes(p.shape))add("Pad outline","approximated","Exported using the pad width and height.");
       const mask=Number.isFinite(p.maskExpansion)?mil(p.maskExpansion):null,paste=Number.isFinite(p.pasteExpansion)?mil(p.pasteExpansion):null;
       return ["PAD",id(),0,String(net || ""),l,String(p.number ?? ""),...bp(point),c.round(-angle),drill?["ROUND",p.slotLength>p.drill?mil(p.slotLength):drill,drill]:null,shape,[],0,0,-(p.slotAngle || 0),p.plated===false?0:1,0,mask,mask,paste,paste,0,null,null,null,null,[]];
@@ -96,7 +96,7 @@ globalThis.AtriumEasyEDAProWriter = (() => {
       }
       const ps=outlinePoints(sh);if(!ps)return false;
       const p=ps.map(v=>bp(point(v)));
-      if(sh.closed && !Atrium.same(p[0],p.at(-1)))p.push(p[0]);
+      if(sh.closed && !Waffle.same(p[0],p.at(-1)))p.push(p[0]);
       if(sh.fill)rows.push(["FILL",id(),0,String(sh.net || ""),layer,mil(sh.width || 0),0,[[...p[0],"L",...p.slice(1).flat()]],0]);
       else if(sh.kind==="track" || sh.kind==="path")for(let j=1;j<p.length;j++)rows.push(["LINE",id(),0,String(sh.net || ""),layer,...p[j-1],...p[j],mil(sh.width || .15),0]);
       else rows.push(["POLY",id(),0,String(sh.net || ""),layer,mil(sh.width || .15),[...p[0],"L",...p.slice(1).flat()],0]);
@@ -104,7 +104,7 @@ globalThis.AtriumEasyEDAProWriter = (() => {
     }
     function footprint(def,bottom=false,mirror=false) {
       // Pro board components have no mirror flag: a mirrored part uses its reflected footprint.
-      const fp=Atrium.pcbMirror.placed({mirror},def?.footprint).footprint;if(!fp)return null;
+      const fp=Waffle.pcbMirror.placed({mirror},def?.footprint).footprint;if(!fp)return null;
       const name=(fp.name || def.name || def.id)+(mirror?" (mirrored)":""), key=def.id+"/"+bottom+(mirror?"/mirror":"");
       if(fpIds.has(key))return fpIds.get(key);
       const fid=uuid("footprint/"+key), pads=new Map(), defaultNets=new Map();
@@ -138,8 +138,8 @@ globalThis.AtriumEasyEDAProWriter = (() => {
       const wires=d.items.filter(i=>i.kind==="wire" || i.kind==="bus"), wireIds=new Map(wires.map(w=>[w.id,id()]));
       const on=(p,a,b)=>Math.abs((b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]))<=1e-7 && (p[0]-a[0])*(p[0]-b[0])+(p[1]-a[1])*(p[1]-b[1])<=1e-7;
       const at=(p,kind="wire")=>wires.find(w=>w.kind===kind && w.points.some((b,n)=>n && on(p,w.points[n-1],b)));
-      const joints=d.items.filter(i=>i.kind==="junction").map(loc), jointKeys=new Set(joints.map(Atrium.pointKey));
-      const labelWires=new Map(),named=new Map(), circuit=Atrium.connectivity(d,c.defs);
+      const joints=d.items.filter(i=>i.kind==="junction").map(loc), jointKeys=new Set(joints.map(Waffle.pointKey));
+      const labelWires=new Map(),named=new Map(), circuit=Waffle.connectivity(d,c.defs);
       for(const i of d.items)if(i.kind==="netlabel"){
         const w=at(loc(i)) || at(loc(i),"bus");if(!w)continue;
         labelWires.set(i.id,w);if(!named.has(w.id))named.set(w.id,new Set());named.get(w.id).add(i.text);
@@ -150,11 +150,11 @@ globalThis.AtriumEasyEDAProWriter = (() => {
           const k=wireIds.get(i.id), segs=[];
           let current=[];
           for(let j=1;j<i.points.length;j++) {
-            const a=i.points[j-1],b=i.points[j],inner=joints.filter(p=>!Atrium.same(p,a)&&!Atrium.same(p,b)&&on(p,a,b)).sort((x,y)=>Math.hypot(x[0]-a[0],x[1]-a[1])-Math.hypot(y[0]-a[0],y[1]-a[1]));
+            const a=i.points[j-1],b=i.points[j],inner=joints.filter(p=>!Waffle.same(p,a)&&!Waffle.same(p,b)&&on(p,a,b)).sort((x,y)=>Math.hypot(x[0]-a[0],x[1]-a[1])-Math.hypot(y[0]-a[0],y[1]-a[1]));
             if(!current.length)current.push(...sp(a));
             for(const p of inner){current.push(...sp(p));segs.push(current);current=sp(p);}
             current.push(...sp(b));
-            if(j<i.points.length-1 && jointKeys.has(Atrium.pointKey(b))){segs.push(current);current=sp(b);}
+            if(j<i.points.length-1 && jointKeys.has(Waffle.pointKey(b))){segs.push(current);current=sp(b);}
           }
           if(current.length>=4)segs.push(current);
           if(!segs.length)ok=false;else rows.push([i.kind==="wire"?"WIRE":"BUS",k,segs,"st1",0]);
@@ -174,7 +174,7 @@ globalThis.AtriumEasyEDAProWriter = (() => {
             const placed=placement(i,def),k=id(),xy=sp(loc(i));
             const angle=i.mirror?(i.angle || 0):-(i.angle || 0);
             rows.push(["COMPONENT",k,placed.part,...xy,angle,+!!i.mirror,{},0],attr(id(),k,"Device",placed.did),attr(id(),k,"Symbol",placed.sid),attr(id(),k,"Unique ID",placed.key),
-              attr(id(),k,"Designator",i.ref,sp(Atrium.world(i.refAt || [-2.54,-2.54],i)),i.showRef!==false),attr(id(),k,"Value",i.value ?? def.value ?? "",sp(Atrium.world(i.valueAt || [-2.54,2.54],i)),i.showValue!==false));
+              attr(id(),k,"Designator",i.ref,sp(Waffle.world(i.refAt || [-2.54,-2.54],i)),i.showRef!==false),attr(id(),k,"Value",i.value ?? def.value ?? "",sp(Waffle.world(i.valueAt || [-2.54,2.54],i)),i.showValue!==false));
             for(const [key,v] of Object.entries(i.parameters || {}))if(!["Unique ID","Device","Symbol","Designator","Value"].includes(key))rows.push(attr(id(),k,key,v));
           }
         }else if(["power","port","offsheet","offsheetconnector"].includes(i.kind)){
@@ -208,7 +208,7 @@ globalThis.AtriumEasyEDAProWriter = (() => {
           else{
             const placed=placement(i,def,i.layer,i.mirror===true),fp=placed.fp,k=id(),silk=i.layer==="Bottom"?4:3;
             out.push(["COMPONENT",k,0,l,...bp(loc(i)),-(i.angle||0),{"Unique ID":placed.key},0,null],pcbAttr(k,"Device",placed.did),pcbAttr(k,"Footprint",fp.fid),
-              pcbAttr(k,"Designator",i.ref,silk,...bp(Atrium.world(i.refAt || [-2,-2],i)),i.showRef!==false),pcbAttr(k,"Value",i.value ?? def.value ?? "",silk,...bp(Atrium.world(i.valueAt || [-2,2],i)),i.showValue!==false));
+              pcbAttr(k,"Designator",i.ref,silk,...bp(Waffle.world(i.refAt || [-2,-2],i)),i.showRef!==false),pcbAttr(k,"Value",i.value ?? def.value ?? "",silk,...bp(Waffle.world(i.valueAt || [-2,2],i)),i.showValue!==false));
             for(const [number,pids] of fp.pads){const value=i.pinNets?.[number] || fp.defaultNets.get(number);if(value){nets.add(value);for(const pid of pids)out.push(["PAD_NET",k,number,String(value),pid]);}}
           }
         }else if(i.kind==="via")out.push(["VIA",id(),0,net,"",...bp(loc(i)),mil(i.drill),mil(i.diameter),0,Number.isFinite(i.maskExpansion)?mil(i.maskExpansion):null,Number.isFinite(i.maskExpansion)?mil(i.maskExpansion):null,0,[]]);
@@ -222,9 +222,9 @@ globalThis.AtriumEasyEDAProWriter = (() => {
         add(i.kind,ok?(why?"approximated":"kept"):"dropped",why || (ok?undefined:"No corresponding Pro board primitive or physical layer."));
       }
       owner=null;
-      const shape=globalThis.AtriumBoardShape?.current(d);
+      const shape=globalThis.WaffleBoardShape?.current(d);
       if(shape)for(const loop of [shape.contour,...shape.cutouts || []]){
-        const ps=AtriumBoardShape.flattenContour(loop).map(bp);if(ps.length<3)continue;
+        const ps=WaffleBoardShape.flattenContour(loop).map(bp);if(ps.length<3)continue;
         out.push(["POLY",id(),0,"",11,0,[...ps[0],"L",...ps.slice(1).flat(),...ps[0]],0]);add("Board outline",loop.some(s=>s.kind==="arc")?"approximated":"kept",loop.some(s=>s.kind==="arc")?"Curved segments exported as a closed polyline.":undefined);
       }
       const rows=[...header("PCB","1.8",{editorVersion:"2.2",importFlag:0}),["CANVAS",0,0,"mil",5,5,5,5,1,1,2,0,5]];
@@ -247,7 +247,7 @@ globalThis.AtriumEasyEDAProWriter = (() => {
     for(const schematic of groups)if(!claimedGroups.has(schematic))board("Board"+(boards.size+1),{schematic});
     meta.boards=Object.fromEntries(boards);
     files.unshift({name:"project.json",data:JSON.stringify(meta,null,2)});
-    return {name:stem+".epro",bytes:AtriumZip.create(files,{date:c.options.date})};
+    return {name:stem+".epro",bytes:WaffleZip.create(files,{date:c.options.date})};
   }
   function write(c) {
     return c.scope==="documents" ? c.docs.map(d=>packageFiles(c,[d],c.stems.get(d.id))) :

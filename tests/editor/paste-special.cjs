@@ -3,11 +3,11 @@
 // and boards: designator modes, label increment, keep-net-names and array spacing.
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "sch-objects", "edit-selection", "sch-place", "paste-special"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, ES = AtriumEditSelection, PS = AtriumPasteSpecial;
-const R = AtriumParts.catalogue.find(d => d.id === "std-r");
+const A = Waffle, ES = WaffleEditSelection, PS = WafflePasteSpecial;
+const R = WaffleParts.catalogue.find(d => d.id === "std-r");
 const defsFor = p => new Map(p.library.map(d => [d.id, d]));
 function setup() {
-  const p = A.project("PS", AtriumParts.catalogue), sch = p.documents[0], pcb = p.documents[1];
+  const p = A.project("PS", WaffleParts.catalogue), sch = p.documents[0], pcb = p.documents[1];
   const r = {...A.instantiate(p, R, [10, 10]), ref:"R1"}; sch.items.push(r);
   const w = {id:A.id(), kind:"wire", points:[[0, 0], [5, 0]]}; sch.items.push(w);
   const lab = {id:A.id(), kind:"netlabel", x:5, y:0, text:"D0"}; sch.items.push(lab);
@@ -52,7 +52,7 @@ const parts = doc => doc.items.filter(i => i.kind === "part").map(i => i.ref);
 
 // 3. Boards: keep net names (on by default) or clear them.
 {
-  const p = A.project("PCB", AtriumParts.catalogue), pcb = p.documents[1];
+  const p = A.project("PCB", WaffleParts.catalogue), pcb = p.documents[1];
   const t = {id:A.id(), kind:"track", points:[[0, 0], [5, 0]], width:.25, layer:"Top", net:"VCC"};
   const via = {id:A.id(), kind:"via", x:5, y:0, diameter:.6, drill:.3, layer:"Multi", net:"VCC"};
   pcb.items.push(t, via);
@@ -77,7 +77,7 @@ const parts = doc => doc.items.filter(i => i.kind === "part").map(i => i.ref);
 //    (no x/y to step), and a text markup's plain-string richText pastes with notebook features on.
 {
   for (const m of ["note-fields", "notebook"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-  const p = A.project("Images", AtriumParts.catalogue), sch = p.documents[0];
+  const p = A.project("Images", WaffleParts.catalogue), sch = p.documents[0];
   const photo = {id:"photo", kind:"image", x:6, y:9, w:8, h:5, src:"data:image/png;base64,iVBORw0KGgo="};
   const box = {id:"box", kind:"imageMarkup", imageId:"photo", shape:"box", at:[100000, 100000], to:[400000, 400000], width:4000, colour:"#aa3344"};
   const note = {...box, id:"note", shape:"text", richText:"Check the rail"};

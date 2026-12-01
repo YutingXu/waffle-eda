@@ -1,19 +1,19 @@
 "use strict";
 // Printing and PDF (app/formats/print.js): the recording context, page planning, layer
-// sets, colour modes, Smart PDF links and bookmarks, and AtriumPDF.export.
+// sets, colour modes, Smart PDF links and bookmarks, and WafflePDF.export.
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "spatial", "connectivity", "pcb-appearance", "pcb-pours", "stackup", "sch-appearance", "sch-objects", "hierarchy",
   "vectorize", "pcb-text-rich", "pcb-text", "canvas", "zip", "fab-outputs", "path-record", "pdf", "print"]) {
   try { require(require("../support/app-source-paths.cjs").appFile(m + ".js")); } catch (e) { if (!/sch-objects|hierarchy/.test(m)) throw e; }
 }
-const P = AtriumPDF, PR = AtriumPrint, MM = 72 / 25.4;
+const P = WafflePDF, PR = WafflePrint, MM = 72 / 25.4;
 const date = new Date(Date.UTC(2026, 10, 18));
 
 // Sheet and drawing frames both depend on project parameters. Check the live
 // render against a freshly loaded project for an edit, undo and redo.
 {
   require("../../app/history/undo-store.js");require("../../app/formats/drawing-views.js");
-  const u=AtriumUndoStore,p=Atrium.project("Title blocks",[]),history=[],future=[];
+  const u=WaffleUndoStore,p=Waffle.project("Title blocks",[]),history=[],future=[];
   p.parameters={CompanyName:"Atlas Devices"};
   const sch=p.documents[0];sch.sheet={size:"ANSI A",titleBlock:"ansi"};
   const drawing={name:"Assembly",kind:"drawing",id:"drawing-frame",items:[],drawing:{
@@ -21,8 +21,8 @@ const date = new Date(Date.UTC(2026, 10, 18));
   p.documents.push(drawing);
   function paint(pr){
     const schPage=P.recorder(1200,900),sheet=pr.documents[0],d=pr.documents[2],page=P.recorder(1200,900);
-    AtriumSchAppearance.page(schPage.ctx,sheet,10,null,null,pr);
-    AtriumDrawingViews.frameAndTitle(page.ctx,{project:pr,doc:d,drawing:d.drawing,date},d.drawing.sheets[0],0,{ink:"#000",paper:"#fff",px:0});
+    WaffleSchAppearance.page(schPage.ctx,sheet,10,null,null,pr);
+    WaffleDrawingViews.frameAndTitle(page.ctx,{project:pr,doc:d,drawing:d.drawing,date},d.drawing.sheets[0],0,{ink:"#000",paper:"#fff",px:0});
     return [schPage.list,page.list];
   }
   u.reset();u.record(p);
@@ -82,7 +82,7 @@ const date = new Date(Date.UTC(2026, 10, 18));
 }
 
 // ---- the example project ----
-const project = AtriumParts.example();
+const project = WaffleParts.example();
 const parse = bytes => { let s = ""; for (const b of bytes) s += String.fromCharCode(b); return s; };
 function xrefOK(bytes) {
   const s = parse(bytes), sx = +/startxref\n(\d+)\n%%EOF\n$/.exec(s)[1], head = /^xref\n0 (\d+)\n/.exec(s.slice(sx));
@@ -117,7 +117,7 @@ function xrefOK(bytes) {
 }
 // Negative coordinates, adjacent frames of different aspect ratios and an unframed label.
 {
-  const project = Atrium.project("Frame printing", []), doc = project.documents[0];
+  const project = Waffle.project("Frame printing", []), doc = project.documents[0];
   doc.sheet = {infinite: true};
   const frame = (id, text, x, y, w, h) => ({id, kind: "textframe", role: "frame", text, x, y, w, h});
   const label = (id, text, x, y) => ({id, kind: "netlabel", text, x, y});
@@ -173,7 +173,7 @@ function xrefOK(bytes) {
 // Track captions belong to the editor. Opening the board can load the module
 // but can't change the PDF's copper paths, authored text or searchable marks.
 {
-  const project = Atrium.project("PCB print captions", []), board = project.documents.find(doc => doc.kind === "pcb");
+  const project = Waffle.project("PCB print captions", []), board = project.documents.find(doc => doc.kind === "pcb");
   const track = {id:"wide-track",kind:"track",layer:"Top",width:1.4,points:[[2,8],[22,8]],net:"CLK_MAIN"};
   const pad = {id:"standalone-pad",kind:"pad",layer:"Top",x:8,y:3,w:1,h:1,net:"PAD_NET"};
   const front = {id:"front-text",kind:"label",layer:"Silk",x:4,y:4,size:1,width:.1,text:"Front"};
@@ -208,7 +208,7 @@ function xrefOK(bytes) {
     Math.abs(op.w - item.width * viewport.scale) < .01);
   assert(drawsText(front) && !drawsText(back), "the viewport draws authored text only on its visible overlay");
 
-  const rec = P.recorder(480,300), view = AtriumCanvas.create(rec.canvas), defs = new Map();
+  const rec = P.recorder(480,300), view = WaffleCanvas.create(rec.canvas), defs = new Map();
   view.restoreCamera({cx:12,cy:6,scale:40,referenceScale:40});
   view.render(board,defs,{layer:"Top",grid:false,origin:false,editorPane:true});
   assert(view.internals().netLabels().some(l => l.id === track.id), "zoomed editor paints the track caption");
@@ -223,14 +223,14 @@ function xrefOK(bytes) {
   const options = PR.settle({layerSets: ["inner"], documents: [board.id]});
   board.items.push({id: "t-in1", kind: "track", layer: "Inner 1", net: "GND", width: .3, points: [[2, 2], [8, 2]]});
   assert.deepEqual(PR.plan(p, options).map(j => j.set.active), ["Inner 1"], "legacy boards derive the occupied stack");
-  board.stackup = AtriumStackup.preset("4");
+  board.stackup = WaffleStackup.preset("4");
   assert.deepEqual(PR.plan(p, options).map(j => j.set.active), ["Inner 1", "Inner 2"], "the stored stack includes pad-only or empty faces");
 }
 // Finished copper has the cutters of its own depth, even over unrelated artwork.
 {
-  const p = Atrium.project("Printed drill depth", []), board = p.documents.find(d => d.kind === "pcb");
+  const p = Waffle.project("Printed drill depth", []), board = p.documents.find(d => d.kind === "pcb");
   board.outline = [[0,0],[20,0],[20,12],[0,12]];
-  board.stackup = AtriumStackup.preset("4");
+  board.stackup = WaffleStackup.preset("4");
   const stock = (layer, points) => ({id:layer,kind:"graphic",layer,points,closed:true,fill:true});
   const strip = [[2,4],[15,4],[15,8],[2,8]], marker = [[2,1],[3,1],[3,2],[2,2]];
   board.items = [
@@ -253,7 +253,7 @@ function xrefOK(bytes) {
     }
     return out;
   }
-  const hits = (path, [x,y]) => rings(path).filter(ring => AtriumGeometry.inRingAt(x,y,ring)).length % 2 === 1;
+  const hits = (path, [x,y]) => rings(path).filter(ring => WaffleGeometry.inRingAt(x,y,ring)).length % 2 === 1;
   const onLayer = (page, layer) => page.list.filter(op => op.layer?.name === board.name + " · " + layer);
   function fills(page, layer, at) {
     const point = page.map(at);
@@ -310,7 +310,7 @@ function xrefOK(bytes) {
   assert.match(s, /\/Title <feff004e006500740073>/i, "a Nets bookmark group");
   assert.match(s, /\/Title <feff0043006f006d0070006f006e0065006e00740073>/i, "a Components bookmark group for the board");
 }
-// AtriumPDF.export is the headless entry point (MCP export_pdf).
+// WafflePDF.export is the headless entry point (MCP export_pdf).
 {
   const bytes = P.export(project, {date, layerSets: ["top"], links: false, bookmarks: false});
   assert(bytes instanceof Uint8Array); const s = xrefOK(bytes);

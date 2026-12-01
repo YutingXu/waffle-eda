@@ -16,21 +16,21 @@ async function ownerLayers(browser) {
   try {
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-    await page.waitForFunction(() => globalThis.AtriumNavHost?.doc()?.kind === "pcb" && !!globalThis.AtriumDock?.current?.());
+    await page.waitForFunction(() => globalThis.WaffleNavHost?.doc()?.kind === "pcb" && !!globalThis.WaffleDock?.current?.());
     const top = (x, y) => page.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return e && (e.closest(".menu-items") ? "menu" : e.closest(".dock-float") ? "float" : e.className); }, [x, y]);
 
     // An open File menu draws above a floating panel under it.
-    await page.evaluate(() => AtriumNavHost.act("messages"));
+    await page.evaluate(() => WaffleNavHost.act("messages"));
     const id = await page.evaluate(() => document.getElementById("inspector").closest("[data-dock-panel]").dataset.dockPanel);
-    await page.evaluate(id => AtriumDock.moveTo(id, {area:"float", rect:{x:0, y:30, w:420, h:420}}), id);
+    await page.evaluate(id => WaffleDock.moveTo(id, {area:"float", rect:{x:0, y:30, w:420, h:420}}), id);
     await page.waitForFunction(() => document.getElementById("inspector").closest(".dock-float"));
     await page.locator(".appbar .work-menu > summary").first().click();
     const item = await page.locator(".appbar .work-menu[open] .menu-items button").first().boundingBox();
     assert.equal(await top(item.x + item.width / 2, item.y + item.height / 2), "menu", "an open menu draws above a floating panel");
     await page.keyboard.press("Escape");
     // A scroll thumb in a floating panel moves with the panel.
-    await page.evaluate(async () => { await AtriumLazy.need("AtriumOverlayScroll"); const i = document.getElementById("inspector");
-      i.append(Object.assign(document.createElement("div"), {id:"tall-probe", style:"height:2000px"})); i.scrollTop = 50; AtriumOverlayScroll.show(i); });
+    await page.evaluate(async () => { await WaffleLazy.need("WaffleOverlayScroll"); const i = document.getElementById("inspector");
+      i.append(Object.assign(document.createElement("div"), {id:"tall-probe", style:"height:2000px"})); i.scrollTop = 50; WaffleOverlayScroll.show(i); });
     await page.waitForFunction(() => document.querySelector(".dock-float .ui-scroll-thumb[data-axis=v]"));
     const offset = () => page.evaluate(() => { const t = document.querySelector(".dock-float .ui-scroll-thumb[data-axis=v]").getBoundingClientRect(),
       i = document.getElementById("inspector").getBoundingClientRect(); return [Math.round(i.right - t.right), Math.round(t.top - i.top)]; });
@@ -38,22 +38,22 @@ async function ownerLayers(browser) {
     await page.evaluate(() => { const f = document.querySelector(".dock-float"); f.style.left = parseFloat(getComputedStyle(f).left) + 150 + "px"; f.style.top = parseFloat(getComputedStyle(f).top) + 80 + "px"; });
     assert.deepEqual(await offset(), before, "a floating panel's scroll thumb moves with the panel");
     await page.evaluate(() => document.getElementById("tall-probe").remove());
-    await page.evaluate(id => AtriumDock.moveTo(id, {area:"right", mode:"end"}), id);
+    await page.evaluate(id => WaffleDock.moveTo(id, {area:"right", mode:"end"}), id);
     await page.waitForFunction(() => !document.getElementById("inspector").closest(".dock-float"));
 
     // Net-name completion over a field in Properties: in the field's layer (not the body), following the
     // panel as it scrolls and cut to what can be seen of the field.
     await page.setViewportSize({width:1400, height:460});
     await page.evaluate(async () => {
-      await AtriumLazy.need("AtriumNaming"); await AtriumLazy.need("AtriumSignals");
-      const p = Atrium.project("Naming", []), sch = p.documents[0];
+      await WaffleLazy.need("WaffleNaming"); await WaffleLazy.need("WaffleSignals");
+      const p = Waffle.project("Naming", []), sch = p.documents[0];
       ["USB_DP", "USB_DM", "SPI_MOSI"].forEach((n, k) => sch.items.push({id:"l" + k, kind:"netlabel", text:n, x:0, y:k * 5}));
-      AtriumSignals.attach(p);
+      WaffleSignals.attach(p);
       const inspector = document.getElementById("inspector");
       const pad = Object.assign(document.createElement("div"), {style:"height:900px"});
       const label = document.createElement("label"), input = Object.assign(document.createElement("input"), {id:"nm-probe"});
       label.append(input); inspector.append(pad, label);
-      AtriumNaming.attach(input, {kind:"netlabel", project:() => p});
+      WaffleNaming.attach(input, {kind:"netlabel", project:() => p});
       inspector.scrollTop = inspector.scrollHeight;
       input.focus(); input.value = "USB_D";
       input.dispatchEvent(Object.assign(new Event("input", {bubbles:true}), {inputType:"insertText"}));
@@ -81,36 +81,36 @@ async function ownerLayers(browser) {
     // A decoration leaves with its owner at once, with no pointer event after it: a select's option list
     // in the body goes when the select is removed while the list has focus (an inspector rebuilt).
     const list = await page.evaluate(async () => {
-      await AtriumLazy.need("AtriumSelectPopup");
+      await WaffleLazy.need("WaffleSelectPopup");
       const s = document.createElement("select"); s.id = "leave-probe";
       for (const n of ["One", "Two", "Three"]) s.append(new Option(n));
       document.getElementById("inspector").append(s);
-      AtriumSelectPopup.open(s);
-      const box = AtriumSelectPopup.element(), inBody = box?.parentElement === document.body;
+      WaffleSelectPopup.open(s);
+      const box = WaffleSelectPopup.element(), inBody = box?.parentElement === document.body;
       s.remove();
       await new Promise(r => setTimeout(r, 0));
-      return {inBody, open:AtriumSelectPopup.isOpen(), shown:!!box?.isConnected};
+      return {inBody, open:WaffleSelectPopup.isOpen(), shown:!!box?.isConnected};
     });
     assert.deepEqual(list, {inBody:true, open:false, shown:false}, "a select's list leaves with its select");
     // An open select popup consumes Delete/Backspace/Meta+Z without leaking them to the editor.
     const selectKeys = await page.evaluate(async () => {
-      await AtriumLazy.need("AtriumSelectPopup");
-      const h = AtriumNavHost, d = h.doc(), first = d.items[0];
+      await WaffleLazy.need("WaffleSelectPopup");
+      const h = WaffleNavHost, d = h.doc(), first = d.items[0];
       if (first) h.select?.([first.id], first.id);
       const countBefore = d.items.length;
       const s = document.createElement("select"); s.id = "key-probe";
       for (const n of ["One", "Two"]) s.append(new Option(n));
       document.getElementById("inspector").append(s);
-      AtriumSelectPopup.open(s);
-      return {countBefore, hadItem: !!first, open: AtriumSelectPopup.isOpen()};
+      WaffleSelectPopup.open(s);
+      return {countBefore, hadItem: !!first, open: WaffleSelectPopup.isOpen()};
     });
     assert.equal(selectKeys.open, true);
     await page.keyboard.press("Delete");
     await page.keyboard.press("Backspace");
     await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
     const afterKeys = await page.evaluate(() => {
-      const h = AtriumNavHost, count = h.doc().items.length;
-      AtriumSelectPopup.close(false);
+      const h = WaffleNavHost, count = h.doc().items.length;
+      WaffleSelectPopup.close(false);
       document.getElementById("key-probe")?.remove();
       return count;
     });
@@ -118,20 +118,20 @@ async function ownerLayers(browser) {
 
     // Context menu and Active Bar flyouts close when their anchor is removed asynchronously.
     const floating = await page.evaluate(async () => {
-      await AtriumLazy.need(["AtriumContextMenu", "AtriumActiveBarMenu"]);
+      await WaffleLazy.need(["WaffleContextMenu", "WaffleActiveBarMenu"]);
       const host = document.getElementById("inspector");
       const trigger = document.createElement("button"); trigger.textContent = "Menu"; host.append(trigger);
-      AtriumContextMenu.dropdown(trigger, [{label:"Item", enabled:true, run() {}}]);
-      const ctxOpen = AtriumContextMenu.isOpen();
+      WaffleContextMenu.dropdown(trigger, [{label:"Item", enabled:true, run() {}}]);
+      const ctxOpen = WaffleContextMenu.isOpen();
       trigger.remove();
       await new Promise(r => setTimeout(r, 0));
-      const ctxClosed = !AtriumContextMenu.isOpen();
+      const ctxClosed = !WaffleContextMenu.isOpen();
 
       const barBtn = document.createElement("button");
       barBtn.dataset.toolGroup = "select";
       barBtn.setAttribute("aria-label", "Probe");
       host.append(barBtn);
-      const fly = AtriumActiveBar.open(barBtn);
+      const fly = WaffleActiveBar.open(barBtn);
       await new Promise(r => setTimeout(r, 0));
       const flyOpen = !!fly?.isConnected;
       barBtn.remove();
@@ -144,26 +144,26 @@ async function ownerLayers(browser) {
 
     // Spatial-motion tab drag ends on window blur, capture dragend, or removed tab/strip.
     const tabDrag = await page.evaluate(async () => {
-      await AtriumLazy.need("AtriumSpatialMotion");
+      await WaffleLazy.need("WaffleSpatialMotion");
       const strip = document.createElement("div"); strip.style.display = "flex";
       const t1 = document.createElement("button"); t1.className = "document-tab"; t1.dataset.tab = "tab1"; t1.draggable = true;
       const t2 = document.createElement("button"); t2.className = "document-tab"; t2.dataset.tab = "tab2"; t2.draggable = true;
       strip.append(t1, t2); document.body.append(strip);
-      AtriumSpatialMotion.tabs(strip, () => {});
+      WaffleSpatialMotion.tabs(strip, () => {});
       const start = el => { const e = new DragEvent("dragstart", {bubbles:true, cancelable:true, dataTransfer:new DataTransfer()}); el.dispatchEvent(e); };
       start(t1);
-      const active1 = !!AtriumSpatialMotion.dragOrder(strip);
+      const active1 = !!WaffleSpatialMotion.dragOrder(strip);
       window.dispatchEvent(new Event("blur"));
-      const afterBlur = AtriumSpatialMotion.dragOrder(strip);
+      const afterBlur = WaffleSpatialMotion.dragOrder(strip);
       start(t1);
-      const active2 = !!AtriumSpatialMotion.dragOrder(strip);
+      const active2 = !!WaffleSpatialMotion.dragOrder(strip);
       document.dispatchEvent(new DragEvent("dragend", {bubbles:true}));
-      const afterDragEnd = AtriumSpatialMotion.dragOrder(strip);
+      const afterDragEnd = WaffleSpatialMotion.dragOrder(strip);
       start(t1);
-      const active3 = !!AtriumSpatialMotion.dragOrder(strip);
+      const active3 = !!WaffleSpatialMotion.dragOrder(strip);
       t1.remove();
       await new Promise(r => setTimeout(r, 0));
-      const afterRemove = AtriumSpatialMotion.dragOrder(strip);
+      const afterRemove = WaffleSpatialMotion.dragOrder(strip);
       strip.remove();
       return {active1, afterBlur, active2, afterDragEnd, active3, afterRemove};
     });
@@ -182,12 +182,12 @@ async function ownerLayers(browser) {
     await page.mouse.move(sash.x - 20, sash.y, {steps:2});
     await page.mouse.up();
     assert.equal(await page.evaluate(() => document.body.classList.contains("dock-resizing")), false, "a sash removed mid-drag leaves the body as it was");
-    await page.evaluate(() => AtriumDock.render());
+    await page.evaluate(() => WaffleDock.render());
 
     // Canvas decorations join the canvas's layer: the pin-swap chip and the timing readout.
     const layered = await page.evaluate(async () => {
-      const canvas = AtriumNavHost.canvas(), body = document.body;
-      const host = AtriumLayer.layer(canvas);
+      const canvas = WaffleNavHost.canvas(), body = document.body;
+      const host = WaffleLayer.layer(canvas);
       return {host:host === body ? "body" : host.id || host.className};
     });
     assert.notEqual(layered.host, "body", "a canvas's layer is inside the workbench, not the body");

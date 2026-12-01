@@ -2,9 +2,9 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 globalThis.CFB = require("../../app/vendor/cfb.min.js");
 for (const name of ["model","parts","board-shape","board-shape-sources","altium-ids","pcb-import","io","altium-export"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-const A = Atrium, S = AtriumBoardShape, X = AtriumAltiumExport;
+const A = Waffle, S = WaffleBoardShape, X = WaffleAltiumExport;
 const fixture = path.join(__dirname, "../fixtures/altium/pidp11-io-expander/designer-ascii-geometry.txt");
-const source = fs.readFileSync(fixture, "utf8"), read = s => AtriumIO.read("PiDP.PcbDoc", Buffer.from(s));
+const source = fs.readFileSync(fixture, "utf8"), read = s => WaffleIO.read("PiDP.PcbDoc", Buffer.from(s));
 const ticks = mil => { assert.match(mil, /mil$/); return Math.round(parseFloat(mil) * 10000); };
 const toTicks = p => [Math.round(p[0] / .00000254) || 0, Math.round(-p[1] / .00000254) || 0];
 const fields = s => s.trim().split(/\r\n|\r|\n/).map(line => Object.fromEntries(line.slice(1).split("|").map(f => f.split("="))));
@@ -76,7 +76,7 @@ assert.equal(A.arcSweep(last), A.arcSweep(edge));
 // edge must not become a second terminal row when that saved contour is written as native ASCII.
 const boardData = Buffer.from(curved.content.split("\r\n")[0] + "\0"), header = Buffer.alloc(4);
 header.writeUInt32LE(boardData.length);
-const compoundBoard = AtriumPCB.read("Edges.PcbDoc", new Map([["board6/data", Buffer.concat([header,boardData])]]), null).documents[0];
+const compoundBoard = WafflePCB.read("Edges.PcbDoc", new Map([["board6/data", Buffer.concat([header,boardData])]]), null).documents[0];
 assert.equal(compoundBoard.boardShape.contour.length,n+1);
 const recovered = fields(X.exportBoard(design,compoundBoard).content)[0];
 assert.equal(Object.keys(recovered).filter(k => /^VX\d+$/.test(k)).length,n+1);

@@ -18,7 +18,7 @@ const {references} = require("../e2e/census-report.cjs");
 function load(id) {
   const fixture = C.FIXTURES.find(f => f.id === id);
   const files = fixture.files.map(f => ({name:path.basename(f), bytes:new Uint8Array(fs.readFileSync(path.join(root, f)))}));
-  return {files, entries:C.census(files), imported:AtriumTranslators.import(files, {name:id, source_rules:"use"})};
+  return {files, entries:C.census(files), imported:WaffleTranslators.import(files, {name:id, source_rules:"use"})};
 }
 const pidp = load("altium-sch-pidp11");
 const clone = v => JSON.parse(JSON.stringify(v));
@@ -115,7 +115,7 @@ for (const [id, edit] of CASES) rejects(pidp, id, edit);
 
 // ---------------------------------------------------------------- 4. a truncated frame fails the census
 {
-  const file = AtriumSourceFile.open(pidp.files[0].bytes), fh = file.read("FileHeader");
+  const file = WaffleSourceFile.open(pidp.files[0].bytes), fh = file.read("FileHeader");
   const cut = fh.slice(0, fh.length - 7);  // the last record loses its end
   const files = [{name:pidp.files[0].name, bytes:new Uint8Array(file.write(new Map([["fileheader", cut]])))}];
   const entries = C.census(files), truncated = entries.filter(e => e.kind === "Truncated frame");

@@ -6,8 +6,8 @@ const {chromium}=require("../support/playwright.cjs"), app=path.resolve(__dirnam
 for(const name of ["model","source-file","format-2-codec","format-2-units","format-2-values","format-2-model"])
   require(require("../support/app-source-paths.cjs").appFileFrom(app, name+".js"));
 function input() {
-  const p=Atrium.project("Folder review",[]), [root,board]=p.documents;
-  const child=Atrium.sheet("schematic","Child"), spare=Atrium.sheet("schematic","Spare");
+  const p=Waffle.project("Folder review",[]), [root,board]=p.documents;
+  const child=Waffle.sheet("schematic","Child"), spare=Waffle.sheet("schematic","Spare");
   root.id="root";root.name="Parent";board.id="board";child.id="child";spare.id="spare";
   root.items.push({kind:"sheetsymbol",id:"symbol",name:"Receiver",sheet:child.id,x:36,y:-16,w:28,h:25,
     entries:[{id:"signal-entry",name:"SIG",side:"left",offset:5,io:"input"}]},
@@ -24,10 +24,10 @@ function input() {
   p.documents.push(child,spare);
   p.rules={version:3,list:[{id:"scope",type:"ercNetScope",name:"Connections",enabled:true,priority:1,
     where:"schematic",scope:{languageVersion:1,source:"object"},netScope:"hierarchical"}]};
-  const {files,manifestPath}=AtriumFormat2Model.fromEditor(p,{entryDocument:root.id});
+  const {files,manifestPath}=WaffleFormat2Model.fromEditor(p,{entryDocument:root.id});
   return {manifest:manifestPath,files:files.map(({path,file})=>{
-    const bytes=AtriumFormat2.serialize(file);
-    return {path,base64:Buffer.from(bytes).toString("base64"),sha256:AtriumFormat2.sha256(bytes)};
+    const bytes=WaffleFormat2.serialize(file);
+    return {path,base64:Buffer.from(bytes).toString("base64"),sha256:WaffleFormat2.sha256(bytes)};
   })};
 }
 (async()=>{
@@ -41,22 +41,22 @@ function input() {
   await context.addInitScript(payload=>{
     const files=new Map(payload.files.map(f=>[f.path,f]));
     globalThis.storedReads=[];globalThis.exportsMade=[];globalThis.firstBoardPaint=null;
-    Object.defineProperty(globalThis,"AtriumCanvas",{configurable:true,set(canvas){
-      Object.defineProperty(globalThis,"AtriumCanvas",{configurable:true,writable:true,value:canvas});
+    Object.defineProperty(globalThis,"WaffleCanvas",{configurable:true,set(canvas){
+      Object.defineProperty(globalThis,"WaffleCanvas",{configurable:true,writable:true,value:canvas});
       const create=canvas.create;
       canvas.create=(...args)=>{
         const view=create(...args), render=view.render;
         view.render=(doc,...options)=>{
           if(doc.id==="board" && firstBoardPaint===null) {
             const part=doc.items.find(i=>i.id==="board-part");
-            firstBoardPaint=!!globalThis.AtriumDesignators?.label(part);
+            firstBoardPaint=!!globalThis.WaffleDesignators?.label(part);
           }
           return render(doc,...options);
         };
         return view;
       };
     }});
-    globalThis.AtriumHost={
+    globalThis.WaffleHost={
       platform:"mac",async open(){return [{name:payload.manifest,folderProject:{grant:"root-grant",manifest:payload.manifest,name:"Folder review"}}];},
       async folderReadLease(){return {lease:"read-lease"};}, async folderRelease(){}, async folderAdopt(){return true;},
       async folderClose(){}, async folderLocalState(){return {};}, finishedOpening(){}, markOpened(){}, clearProjectPath(){}, setDirty(){},
@@ -70,8 +70,8 @@ function input() {
   },input());
   await page.goto(pathToFileURL(path.join(app,"index.html")).href);
   await page.getByRole("button",{name:"Continue to editor",exact:true}).click();
-  await page.evaluate(()=>{AtriumPower.setMode("always");AtriumNavHost.act("open");});
-  await page.waitForFunction(()=>AtriumNavHost.folderProject()?.hasPresented("root"),null,{timeout:15000});
+  await page.evaluate(()=>{WafflePower.setMode("always");WaffleNavHost.act("open");});
+  await page.waitForFunction(()=>WaffleNavHost.folderProject()?.hasPresented("root"),null,{timeout:15000});
   const reads=()=>page.evaluate(()=>storedReads.slice());
   const data=await reads();
   assert.deepEqual(data,["Folder review.waffle","Parent.wsch"]);
@@ -80,11 +80,11 @@ function input() {
   assert.equal(await child.getAttribute("aria-level"),"2");
   assert.deepEqual(await reads(),data);
   await child.click();
-  await page.waitForFunction(()=>AtriumNavHost.currentId()==="child");
+  await page.waitForFunction(()=>WaffleNavHost.currentId()==="child");
   assert.deepEqual(await reads(),[...data,"Child.wsch"]);
   const point=await page.evaluate(async()=>{
-    const h=AtriumNavHost;
-    await AtriumLazy.need("AtriumConnectionPreview");
+    const h=WaffleNavHost;
+    await WaffleLazy.need("WaffleConnectionPreview");
     h.select(["signal-child"]);
     const port=h.doc().items[0], canvas=h.canvas(), view=h.view();
     view.restoreCamera({...view.camera(),cx:port.x,cy:port.y,scale:15});
@@ -92,7 +92,7 @@ function input() {
     const r=canvas.getBoundingClientRect(), p=view.worldToScreen([port.x,port.y]);
     return [r.left+p[0],r.top+p[1]];
   });
-  await page.waitForFunction(()=>!!AtriumConnectionPreview.current());
+  await page.waitForFunction(()=>!!WaffleConnectionPreview.current());
   await page.mouse.move(5,5);
   await page.mouse.move(...point);
   const card=page.locator(".sheet-connection-card");
@@ -113,11 +113,11 @@ function input() {
   await box.getByText("3 sheets",{exact:true}).waitFor();
   assert.deepEqual(await reads(),[...data,"Child.wsch","Spare.wsch"]);
   await box.locator(".sheet-overview-connection").filter({hasText:"SIG"}).click();
-  await page.waitForFunction(()=>AtriumNavHost.currentId()==="root" && AtriumNavHost.selection().includes("symbol"));
+  await page.waitForFunction(()=>WaffleNavHost.currentId()==="root" && WaffleNavHost.selection().includes("symbol"));
   await clickMenu("view","view-back");
-  await page.waitForFunction(()=>AtriumNavHost.currentId()==="child");
+  await page.waitForFunction(()=>WaffleNavHost.currentId()==="child");
   await clickMenu("view","view-forward");
-  await page.waitForFunction(()=>AtriumNavHost.currentId()==="root");
+  await page.waitForFunction(()=>WaffleNavHost.currentId()==="root");
   console.log("PASS folder tree, hover on loaded sheets, explicit graph loading and View Back/Forward");
   await clickMenu("file","export",/^Export$/);
   const k=page.getByRole("dialog",{name:"Export Design",exact:true});
@@ -134,10 +134,10 @@ function input() {
   await page.waitForFunction(()=>firstBoardPaint!==null);
   assert.equal(await page.evaluate(()=>firstBoardPaint),true,"the first visible board paint uses the authored designator");
   await page.locator('#documents [data-doc="root"]').click();
-  await page.waitForFunction(()=>AtriumNavHost.currentId()==="root");
+  await page.waitForFunction(()=>WaffleNavHost.currentId()==="root");
   console.log("PASS scoped exports preserve loading boundaries and the first board paint renders the authored designator");
   const frame=await page.evaluate(()=>{
-    const h=AtriumNavHost, view=h.view(), canvas=h.canvas();
+    const h=WaffleNavHost, view=h.view(), canvas=h.canvas();
     view.restoreCamera({...view.camera(),cx:-22,cy:-15,scale:15});
     h.redraw(true);
     const p=view.worldToScreen([-35,-15]), r=canvas.getBoundingClientRect();
@@ -145,16 +145,16 @@ function input() {
   });
   await page.mouse.click(...frame,{button:"right"});
   await page.locator('[data-menu-action="sch-convert-frame"]').click();
-  await page.waitForFunction(()=>AtriumNavHost.doc().items.find(i=>i.id==="module")?.kind==="sheetsymbol");
+  await page.waitForFunction(()=>WaffleNavHost.doc().items.find(i=>i.id==="module")?.kind==="sheetsymbol");
   const grouped=await page.evaluate(async()=>{
-    const h=AtriumNavHost, child=h.docById(h.doc().items.find(i=>i.id==="module").sheet);
+    const h=WaffleNavHost, child=h.docById(h.doc().items.find(i=>i.id==="module").sheet);
     const saved=await h.folderProject().save({documentId:h.currentId()});
     return {child:child.items.some(i=>i.id==="module-wire"),needsSaveAll:saved.needsSaveAll};
   });
   assert.deepEqual(grouped,{child:true,needsSaveAll:true});
-  await page.evaluate(()=>AtriumNavHost.act("undo"));
-  await page.waitForFunction(()=>AtriumNavHost.doc().items.find(i=>i.id==="module")?.role==="frame" &&
-    AtriumNavHost.doc().items.some(i=>i.id==="module-wire"));
+  await page.evaluate(()=>WaffleNavHost.act("undo"));
+  await page.waitForFunction(()=>WaffleNavHost.doc().items.find(i=>i.id==="module")?.role==="frame" &&
+    WaffleNavHost.doc().items.some(i=>i.id==="module-wire"));
   assert.deepEqual(errors,[]);
   console.log("PASS frame conversion groups both folder owners and takes one Undo");
   const nets = await context.newPage();
@@ -162,15 +162,15 @@ function input() {
   try {
     await nets.goto(pathToFileURL(path.join(app,"index.html")).href);
     await nets.getByRole("button",{name:"Continue to editor",exact:true}).click();
-    await nets.evaluate(()=>{AtriumPower.setMode("always");AtriumNavHost.act("open");});
-    await nets.waitForFunction(()=>AtriumNavHost.folderProject()?.hasPresented("root"));
+    await nets.evaluate(()=>{WafflePower.setMode("always");WaffleNavHost.act("open");});
+    await nets.waitForFunction(()=>WaffleNavHost.folderProject()?.hasPresented("root"));
     assert.deepEqual(await nets.evaluate(()=>storedReads),data,"opening the active sheet does not read peers");
-    await nets.evaluate(()=>AtriumNavHost.act("nets-panel"));
+    await nets.evaluate(()=>WaffleNavHost.act("nets-panel"));
     await nets.getByRole("grid",{name:"Nets",exact:true}).getByText("LOCAL",{exact:true}).waitFor();
-    await nets.waitForFunction(()=>AtriumNavHost.folderProject().completeFor("schematic-connections"));
+    await nets.waitForFunction(()=>WaffleNavHost.folderProject().completeFor("schematic-connections"));
     assert.deepEqual(await nets.evaluate(()=>storedReads),[...data,"Child.wsch","Spare.wsch"],
       "the explicit Nets panel reads schematic owners through the folder grant without reading the board or its definitions");
-    await nets.evaluate(()=>AtriumNavHost.act("navigator-panel"));
+    await nets.evaluate(()=>WaffleNavHost.act("navigator-panel"));
     await nets.getByRole("searchbox",{name:"Search the Navigator"}).fill("OTHER");
     await nets.getByRole("tree",{name:"Compiled design"}).locator('.navp-row[data-type="net"]').getByText("OTHER",{exact:true}).waitFor();
     assert.deepEqual(await nets.evaluate(()=>storedReads),[...data,"Child.wsch","Spare.wsch"]);
@@ -179,7 +179,7 @@ function input() {
   } finally {await nets.close();}
  } catch(error) {
   const state=await page.evaluate(()=>({reads:storedReads,status:document.querySelector("#status")?.textContent,
-    document:globalThis.AtriumNavHost?.currentId()})).catch(()=>null);
+    document:globalThis.WaffleNavHost?.currentId()})).catch(()=>null);
   console.error(state);
   throw error;
  } finally{await browser.close();}

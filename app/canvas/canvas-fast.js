@@ -1,5 +1,5 @@
 "use strict";
-// AtriumCanvasFast: frame-time shortcuts for the board canvas (lazy; prefetched when the editor is
+// WaffleCanvasFast: frame-time shortcuts for the board canvas (lazy; prefetched when the editor is
 // first idle, so canvas.js stays small at startup). Every shortcut gives the pixels of a full repaint;
 // until this loads, canvas.js simply repaints everything.
 //
@@ -34,7 +34,7 @@
 //     frame forced style and layout after any DOM write (about 20 ms after a theme switch).
 //
 // canvas.js hands each view's internals over as `I` (paint, sync, ctx, camera, caches; see create()).
-globalThis.AtriumCanvasFast = (() => {
+globalThis.WaffleCanvasFast = (() => {
   const now = () => globalThis.performance?.now?.() ?? Date.now();
   const same = (x, v) => x === v || (x !== x && v !== v);
 
@@ -46,7 +46,7 @@ globalThis.AtriumCanvasFast = (() => {
   const POUR_MIN = 256, POUR_STALE = 1000;
   let pourJob = null, painted = 0;
   const pourStale = r => now() - (pourAsk.get(r) ?? -Infinity) > POUR_STALE;
-  const canIndexPours = () => !globalThis.document?.hidden && !globalThis.AtriumPower?.idle?.();
+  const canIndexPours = () => !globalThis.document?.hidden && !globalThis.WafflePower?.idle?.();
   function cancelPourWork() {
     pourJob?.cancel(); pourJob = null; pourQueue.clear();
   }
@@ -55,11 +55,11 @@ globalThis.AtriumCanvasFast = (() => {
     for (const r of previous || []) if (!keep.has(r)) { pourIdx.delete(r); pourAsk.delete(r); pourQueue.delete(r); }
     if (!pourQueue.size) cancelPourWork();
   }
-  globalThis.AtriumPower?.onChange?.(({visible, efficient}) => { if (!visible || efficient) cancelPourWork(); });
+  globalThis.WafflePower?.onChange?.(({visible, efficient}) => { if (!visible || efficient) cancelPourWork(); });
   // The rings and ring boxes come from the pour engine (pcb-pours.js), which keeps them by run: a new
   // version of a region that shares most of its runs with the one on screen is indexed at once.
   function pourIndexBuild(region) {
-    const P = globalThis.AtriumPCBPours;
+    const P = globalThis.WafflePCBPours;
     let rings, box; try { rings = P.contours(region); box = P.ringBoxes(region); } catch { rings = null; }
     if (!rings?.length) { pourIdx.set(region, {data: P.dataKey(region), count: region.count}); return; }
     const n = rings.length; let total = 0, X0 = Infinity, Y0 = Infinity, X1 = -Infinity, Y1 = -Infinity;
@@ -96,7 +96,7 @@ globalThis.AtriumCanvasFast = (() => {
       }
       schedulePourIndex();
     };
-    const idle = globalThis.AtriumIdle;
+    const idle = globalThis.WaffleIdle;
     if (!delay && idle) {
       const id = idle.idle(run, {timeout: POUR_STALE}); job.cancel = () => idle.cancel(id);
     } else if (!delay && typeof requestIdleCallback === "function") {
@@ -118,10 +118,10 @@ globalThis.AtriumCanvasFast = (() => {
     const b = region.bounds; painted = now();
     if (!(region.count >= POUR_MIN) || !b || v[0] <= b[0] && v[1] <= b[1] && v[2] >= b[2] && v[3] >= b[3]) return null;
     let ix = pourIdx.get(region);
-    if (!ix || ix.data !== globalThis.AtriumPCBPours?.dataKey?.(region) || ix.count !== region.count) {
+    if (!ix || ix.data !== globalThis.WafflePCBPours?.dataKey?.(region) || ix.count !== region.count) {
       if (ix) pourIdx.delete(region);
       // Rings the engine holds already (a repour's new version of a region on screen) index now.
-      if (!globalThis.AtriumPCBPours?.cached?.(region)) { pourIndexLater(region); return null; }
+      if (!globalThis.WafflePCBPours?.cached?.(region)) { pourIndexLater(region); return null; }
       pourIndexBuild(region); ix = pourIdx.get(region);
     }
     if (!ix.rings) return null;
@@ -144,7 +144,7 @@ globalThis.AtriumCanvasFast = (() => {
   // applies, with this fill.
   // A Repour All reveal (pour-anim.js) applies too: pcb-pours.js paintWith.
   function paintPour(ctx, region, viewport) {
-    const P = globalThis.AtriumPCBPours, alt = P?.lodRings?.(ctx, region);
+    const P = globalThis.WafflePCBPours, alt = P?.lodRings?.(ctx, region);
     const rings = pourRings(region, viewport, alt);
     if (!rings) return false;
     // A Path2D like the whole region's (points in model space, transformed when filled), so a ring
@@ -168,7 +168,7 @@ globalThis.AtriumCanvasFast = (() => {
   let looks = 0, watching = false;
   function watchLooks() {
     if (watching) return;
-    const P = globalThis.AtriumPCBAppearance;
+    const P = globalThis.WafflePCBAppearance;
     P?.onChange?.(() => { looks++; });
     // Animation settings (motion) do not change the picture; any other theme setting may.
     let settings;
@@ -193,17 +193,17 @@ globalThis.AtriumCanvasFast = (() => {
   const CAMERA = 11, SIZE = new Set([CAMERA + 4, CAMERA + 5, CAMERA + 7, CAMERA + 8]);
   function keyOf(I, doc, defs, opts, v = I.cam(), frame) {
     watchLooks();
-    const P = globalThis.AtriumPCBAppearance, d = globalThis.document, pcb = doc.kind === "pcb";
+    const P = globalThis.WafflePCBAppearance, d = globalThis.document, pcb = doc.kind === "pcb";
     const pours = pcb && !opts.hidden?.has("Source pours") && doc.pcbDrawing?.pours?.length ? frame?.state ?? I.pourState(doc, defs) : null;
     const airwires = pcb && opts.showUnrouted && !opts.transientGeometry ? I.connectivity : null;
-    const labels = pcb ? globalThis.AtriumNavHost?.units?.() : new Date().toDateString();
-    const lod = pcb ? globalThis.AtriumPCBPours?.lod : null, scale = v[2] * v[6];
+    const labels = pcb ? globalThis.WaffleNavHost?.units?.() : new Date().toDateString();
+    const lod = pcb ? globalThis.WafflePCBPours?.lod : null, scale = v[2] * v[6];
     // The camera-independent gesture key still needs the global epoch. For an unrotated
     // backing at a known camera, match the device-pixel scale of the pour painter's transform.
     const detail = lod && Number.isFinite(scale) && scale !== 0 ? lod.keyAt?.(Math.sqrt(scale * scale)) : undefined;
     const k = [doc, doc.items, defs, airwires, pours, labels, doc.pcbDrawing, doc.outline, doc.outline?.length, doc.grid, doc.origin,
-      ...v, I.canvas.width, I.canvas.height, P?.system, P?.opacity, looks, !!globalThis.AtriumStackup?.isPlanning?.(),
-      globalThis.AtriumPourAnim?.version, detail ?? lod?.version, d?.scripts?.length, d?.fonts?.status];
+      ...v, I.canvas.width, I.canvas.height, P?.system, P?.opacity, looks, !!globalThis.WaffleStackup?.isPlanning?.(),
+      globalThis.WafflePourAnim?.version, detail ?? lod?.version, d?.scripts?.length, d?.fonts?.status];
     for (const n of Object.keys(opts).sort()) { if (TOP.has(n) || SEL.has(n)) continue; k.push(n); flatInto(k, opts[n]); }
     k.push("routeHidden"); flatInto(k, opts.routePreview?.hidden || null);
     return k;
@@ -289,10 +289,10 @@ globalThis.AtriumCanvasFast = (() => {
   const sameSet = (a, b) => { if (a.size !== b.size) return false; for (const x of a) if (!b.has(x)) return false; return true; };
   // The poured copper a board frame shows, and the boxes where it changed since a copy (pcb-pours.js
   // view, viewDamage); null: repaint the whole frame.
-  const pourView = doc => doc.kind === "pcb" ? globalThis.AtriumPCBPours?.view?.(doc.pcbDrawing?.pours) ?? null : null;
+  const pourView = doc => doc.kind === "pcb" ? globalThis.WafflePCBPours?.view?.(doc.pcbDrawing?.pours) ?? null : null;
   function pourDamage(a, b, k) {
     if (!a && !b) return [];
-    return a && b ? globalThis.AtriumPCBPours.viewDamage(a, b, k) : null;
+    return a && b ? globalThis.WafflePCBPours.viewDamage(a, b, k) : null;
   }
   function restoreState(ctx, entry) {
     for (const n in entry.state) ctx[n] = entry.state[n];
@@ -338,7 +338,7 @@ globalThis.AtriumCanvasFast = (() => {
       // repainted with the copy's batches (lodForce), unbatched ones without.
       if (pending && (!I.canBatch || (entry.lod ? !I.canBatch(minCount, opts) : I.canBatch(maxCount, opts)))) return false;
       if (!order || !I.paintLayers || !I.layerRank) return false;
-      const visible = layer => globalThis.AtriumPCBAppearance.visible(layer, null, opts);
+      const visible = layer => globalThis.WafflePCBAppearance.visible(layer, null, opts);
       order = order.filter(visible);
       const layers = new Set(order);
       for (const id of ids) {
@@ -408,7 +408,7 @@ globalThis.AtriumCanvasFast = (() => {
     if (!g || x0 >= x1 || y0 >= y1) return false;
     freeUnder(entry);
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = "copy"; ctx.drawImage(entry.canvas, dx, dy); ctx.restore();
-    globalThis.AtriumCanvas.resizeBacking(entry.canvas, W, H);
+    globalThis.WaffleCanvas.resizeBacking(entry.canvas, W, H);
     g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = "copy"; g.drawImage(I.canvas, 0, 0); g.globalCompositeOperation = "source-over";
     const rects = [];
     if (y0 > 0) rects.push([0, 0, W, y0]);
@@ -493,7 +493,7 @@ globalThis.AtriumCanvasFast = (() => {
       if (c.rev === s.lastRev && sameKey(s.lastKey, key)) s.drag = 0;
       s.lastRev = c.rev; s.lastKey = key;
     }
-    if ((count < 300 && ms < (opts.reuseBase ? 1 : 6)) || s.drag >= 2 || globalThis.AtriumStackup?.isPlanning?.() || typeof I.ctx.drawImage !== "function") {
+    if ((count < 300 && ms < (opts.reuseBase ? 1 : 6)) || s.drag >= 2 || globalThis.WaffleStackup?.isPlanning?.() || typeof I.ctx.drawImage !== "function") {
       free(pending);
       if (old) { free(old); s.copies.delete(doc); }
       return;
@@ -502,7 +502,7 @@ globalThis.AtriumCanvasFast = (() => {
     const under = pending?.doc === doc && pending.under.width === W && pending.under.height === H ? pending.under : (free(pending), null);
     const g = copy?.getContext("2d"), ctx = I.ctx;
     if (!g) { free({under}); return; }
-    globalThis.AtriumCanvas.resizeBacking(copy,W,H);
+    globalThis.WaffleCanvas.resizeBacking(copy,W,H);
     g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = "copy"; g.drawImage(I.canvas, 0, 0); g.globalCompositeOperation = "source-over";
     const state = {}; for (const n of STATE) if (n in ctx) state[n] = ctx[n];
     s.copies.delete(doc);
@@ -596,7 +596,7 @@ globalThis.AtriumCanvasFast = (() => {
   // Build the airwire index once this view's frames have stopped for 250 ms.
   // Until then the airwires are scanned.
   function later(I, owner, box) {
-    const idle = globalThis.AtriumIdle, S = globalThis.AtriumSpatial;
+    const idle = globalThis.WaffleIdle, S = globalThis.WaffleSpatial;
     if (owner.indexing || !S) return;
     if (!idle?.idle) { owner.index = S.create(owner.result.airwires, box, 4); return; }
     const s = stateOf(I);

@@ -8,7 +8,7 @@ for (const m of ["model", "parts", "sch-objects", "hierarchy", "net-ties", "conn
   "query", "stackup", "viastack", "polygon-pour", "rooms", "rules", "pcb-edit", "eco", "sch-author", "annotate", "messages", "multichannel", "erc",
   "router", "diffpair", "autorouter", "library-panel", "footprint-wizard", "starter-library", "templates", "zip", "pcb-pours", "variants", "bom", "rigid-flex",
   "board-shape", "step-export", "fab-outputs", "impedance", "z-clearance", "flex-drc", "drc", "keymap", "tutorial"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const T = AtriumTutorial, A = Atrium;
+const T = WaffleTutorial, A = Waffle;
 
 // A minimal editor host: project, current document, edit() as one undo step, change events.
 function fakeHost(project) {
@@ -27,27 +27,27 @@ function fakeHost(project) {
   return host;
 }
 const memory = () => { const m = new Map(); return {getItem: k => m.has(k) ? m.get(k) : null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k), m}; };
-const userProject = () => { const p = AtriumParts.example(); p.name = "My own project"; return p; };
+const userProject = () => { const p = WaffleParts.example(); p.name = "My own project"; return p; };
 
 const run = async () => {
   // ---- strings: one table, every step has its texts in every track, t() fills {vars}
   assert.equal(T.STEPS.length, 15);
   for (const s of T.STEPS) for (const k of ["title", "body", "wait", "altium", "kicad"]) assert.ok(T.STRINGS["step." + s.id + "." + k], s.id + "." + k);
   assert.equal(T.t("card.step", {n: 3, total: 15}), "Step 3 of 15");
-  globalThis.AtriumI18n = {t: k => k === "tutorial.title" ? "Ma première carte" : k};
-  assert.equal(T.t("title"), "Ma première carte", "routes through AtriumI18n.t when present");
+  globalThis.WaffleI18n = {t: k => k === "tutorial.title" ? "Ma première carte" : k};
+  assert.equal(T.t("title"), "Ma première carte", "routes through WaffleI18n.t when present");
   assert.equal(T.t("intro.start"), "Start", "falls back to the table");
-  delete globalThis.AtriumI18n;
+  delete globalThis.WaffleI18n;
 
   // ---- keys come from the live key map and follow rebinding and presets
-  AtriumKeymap.useStorage(memory());
+  WaffleKeymap.useStorage(memory());
   const wire = T.STEPS.find(s => s.id === "wire");
   const before = T.keyFor(wire, "schematic");
   assert.ok(before, "the wire step names its key");
-  AtriumKeymap.setBindings("route", [{key: "Ctrl+Alt+W", when: ""}]);
+  WaffleKeymap.setBindings("route", [{key: "Ctrl+Alt+W", when: ""}]);
   assert.notEqual(T.keyFor(wire, "schematic"), before, "rebinding changes the instruction");
   assert.match(T.keyFor(wire, "schematic"), /W/);
-  AtriumKeymap.resetCommand("route");
+  WaffleKeymap.resetCommand("route");
   assert.equal(T.keyFor(wire, "schematic"), before);
   assert.equal(T.menuPath(wire, "schematic"), "Place › Wire", "menu path without menus comes from the table");
 
@@ -101,9 +101,9 @@ const run = async () => {
   await c2.begin({});
   const f2 = c2.facts(), sch = f2.sch;
   // The user places a resistor first (out of order), then the LED.
-  h2.edit(() => AtriumSchAuthor.placePart(h2.project(), {sheet: sch.id, def: "std-r", x: 100, y: 80}));
+  h2.edit(() => WaffleSchAuthor.placePart(h2.project(), {sheet: sch.id, def: "std-r", x: 100, y: 80}));
   assert.equal(c2.state().step, "led", "the resistor alone does not finish the LED step");
-  h2.edit(() => AtriumSchAuthor.placePart(h2.project(), {sheet: sch.id, def: "starter-led-0805", x: 130, y: 80}));
+  h2.edit(() => WaffleSchAuthor.placePart(h2.project(), {sheet: sch.id, def: "starter-led-0805", x: 130, y: 80}));
   assert.equal(c2.state().step, "connector", "LED done, and the resistor step completed in turn");
   // Annotate: designators are already numbered at placement, so the step waits for Annotate itself.
   await c2.skip(); await c2.skip(); await c2.skip();

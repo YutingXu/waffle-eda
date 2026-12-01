@@ -7,7 +7,7 @@
 // Run: scripts/test-jsc.sh update-check   (or node tests/editor/update-check.cjs)
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 require("../../app/formats/format-2-codec.js"); require("../../app/editor/update-check.js");
-const U = AtriumUpdate, REL = path.join(__dirname, "../fixtures/compat/release");
+const U = WaffleUpdate, REL = path.join(__dirname, "../fixtures/compat/release");
 const bytes = name => new Uint8Array(fs.readFileSync(path.join(REL, name)));
 const FEED = "https://github.com/example/waffle/releases/latest/download/waffle-release.json";
 const enc = s => new TextEncoder().encode(s), hexOf = b => Array.from(b, x => x.toString(16).padStart(2, "0")).join("");
@@ -188,9 +188,9 @@ globalThis.__testDone = (async () => {
   assert.equal(/const VERSION = "([^"]+)"/.exec(about)[1], U.APP_VERSION, "app/editor/update-check.js APP_VERSION matches app/editor/about.js");
   const page = fs.readFileSync(path.join(__dirname, "../../app/index.html"), "utf8");
   assert.equal(/name="application-version" content="([^"]+)"/.exec(page)[1], U.APP_VERSION, "the launch gate uses the installed version");
-  assert.equal(U.FORMATS.at(-1)[0], AtriumFormat2.FORMAT, "the format history names the current format");
+  assert.equal(U.FORMATS.at(-1)[0], WaffleFormat2.FORMAT, "the format history names the current format");
   const own = U.notes();
-  assert.equal(own[0], "Projects saved with Waffle " + U.APP_VERSION + " (format " + AtriumFormat2.FORMAT + ") open in Waffle 0.7.0 and later.");
+  assert.equal(own[0], "Projects saved with Waffle " + U.APP_VERSION + " (format " + WaffleFormat2.FORMAT + ") open in Waffle 0.7.0 and later.");
   assert.equal(own[1], "Extensions using apiVersion 1 still work.");
   const major = U.notes({...good, formats: {writes: "3.0"}, apiVersions: [2]});
   assert.ok(major.some(n => /need an update/.test(n)) && major.some(n => /format 3\.0\. This build uses format 2\.0\./.test(n)), major.join("\n"));

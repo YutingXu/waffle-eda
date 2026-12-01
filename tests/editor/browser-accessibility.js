@@ -182,7 +182,7 @@ async function preferences(page, audit, detailed) {
   await page.keyboard.press("Escape");
   await dlg.waitFor({state:"hidden"});
   // The palette was opened with / from the canvas (the app bar has no Search field since 2026-11-23).
-  assert.ok(await page.evaluate(() => document.activeElement === AtriumNavHost.canvas()), "closing modeless Preferences restores focus to the canvas the palette was opened from");
+  assert.ok(await page.evaluate(() => document.activeElement === WaffleNavHost.canvas()), "closing modeless Preferences restores focus to the canvas the palette was opened from");
 }
 
 async function editorPanels(page, audit, kind) {
@@ -225,8 +225,8 @@ async function editorPanels(page, audit, kind) {
   await pours.getByText(/no polygon pours/i).waitFor();
   await audit("Pours with no polygons");
   await page.evaluate(() => {
-    const h = AtriumNavHost;
-    h.edit(() => h.doc().items.push(AtriumPolygonPour.make([[3,3],[9,3],[9,9],[3,9]], {name:"Accessibility test plane", net:"GND", layer:"Top"})));
+    const h = WaffleNavHost;
+    h.edit(() => h.doc().items.push(WafflePolygonPour.make([[3,3],[9,3],[9,9],[3,9]], {name:"Accessibility test plane", net:"GND", layer:"Top"})));
   });
   const options = pours.getByRole("listbox");
   await options.waitFor();
@@ -245,7 +245,7 @@ async function editorPanels(page, audit, kind) {
   await page.keyboard.press("Delete");
   await pours.waitFor({state:"hidden"});
   await page.evaluate(() => {
-    const h = AtriumNavHost;
+    const h = WaffleNavHost;
     h.edit(() => {h.doc().items = h.doc().items.filter(item => item.name !== "Accessibility test plane");});
   });
 }
@@ -278,7 +278,7 @@ async function editorViews(page, audit, kind, theme, screenshotDir) {
   assert.equal(await page.getByRole("tablist", {name:"Design documents"}).getByRole("tab", {selected:true}).count(), 1);
   assert.equal(await tab.getAttribute("aria-selected"), "true");
   assert.equal(await tab.getAttribute("aria-controls"), await view.getAttribute("id"));
-  assert.ok(await page.evaluate(() => AtriumNavHost.canvas().inert), "covered canvas is outside the Tab order");
+  assert.ok(await page.evaluate(() => WaffleNavHost.canvas().inert), "covered canvas is outside the Tab order");
   const link = source.getByRole("link", {name:kind === "pcb" ? "Show net GND" : "Show pin R1.2", exact:true}).first();
   await link.waitFor();
   await audit("Netlist document");
@@ -288,7 +288,7 @@ async function editorViews(page, audit, kind, theme, screenshotDir) {
   await screenshot(page, screenshotDir, `${kind}-netlist-${theme}`);
   await page.keyboard.press("Enter");
   await view.waitFor({state:"hidden"});
-  assert.ok(await page.evaluate(() => AtriumNavHost.selection().length > 0 && document.activeElement === AtriumNavHost.canvas()));
+  assert.ok(await page.evaluate(() => WaffleNavHost.selection().length > 0 && document.activeElement === WaffleNavHost.canvas()));
   const activeTab = page.getByRole("tablist", {name:"Design documents"}).getByRole("tab", {selected:true});
   await activeTab.focus();
   for (let i = 0; i < 5 && !(await focused(tab)); i++) await page.keyboard.press("ArrowRight");
@@ -300,7 +300,7 @@ async function editorViews(page, audit, kind, theme, screenshotDir) {
 
 async function virtualNetlist(page, audit) {
   await page.evaluate(() => {
-    const host = AtriumNavHost, sheet = host.project().documents.find(d => d.kind === "schematic");
+    const host = WaffleNavHost, sheet = host.project().documents.find(d => d.kind === "schematic");
     const original = sheet.items.find(item => item.ref === "J1");
     const parts = Array.from({length:112}, (_, i) => ({
       ...structuredClone(original), id:"accessibility-netlist-" + i, ref:"A11Y" + String(i).padStart(3, "0"), x:120 + 20 * i
@@ -325,13 +325,13 @@ async function virtualNetlist(page, audit) {
   await audit("Netlist after keyboard scroll");
   await page.keyboard.press("Enter");
   await view.waitFor({state:"hidden"});
-  await page.waitForFunction(() => AtriumNavHost.selection().length > 0 && document.activeElement === AtriumNavHost.canvas());
+  await page.waitForFunction(() => WaffleNavHost.selection().length > 0 && document.activeElement === WaffleNavHost.canvas());
   const tab = page.getByRole("tab", {name:"Netlist", exact:true});
   await tab.focus();
   await page.keyboard.press("Delete");
   await tab.waitFor({state:"hidden"});
   await page.evaluate(() => {
-    const host = AtriumNavHost, sheet = host.project().documents.find(d => d.kind === "schematic");
+    const host = WaffleNavHost, sheet = host.project().documents.find(d => d.kind === "schematic");
     host.edit(() => {sheet.items = sheet.items.filter(item => !item.ref?.startsWith("A11Y"));});
   });
 }
@@ -358,19 +358,19 @@ module.exports = async function accessibility(browser, {screenshotDir} = {}) {
     await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
     await page.mouse.move(1, 1);
     const themes = await page.evaluate(async () => {
-      const library = await AtriumLazy.need("AtriumThemes");
-      return [...AtriumTheme.PRESET_IDS, ...library.BUILTIN_IDS];
+      const library = await WaffleLazy.need("WaffleThemes");
+      return [...WaffleTheme.PRESET_IDS, ...library.BUILTIN_IDS];
     });
     assert.equal(new Set(themes).size, 12, "every built-in theme is in the audit");
     const centre = page.locator("#canvas"); // / on the canvas opens the palette with no filter
     for (const theme of themes) for (const kind of ["pcb", "schematic"]) {
       context = theme + " " + kind;
       const detailed = theme === "dark" || theme === "light";
-      await page.evaluate(theme => AtriumTheme.set({preset:theme, followSystem:false, motion:"off"}, {persist:false}), theme);
+      await page.evaluate(theme => WaffleTheme.set({preset:theme, followSystem:false, motion:"off"}, {persist:false}), theme);
       await page.locator(`#document-tabs [data-kind="${kind}"]`).first().click();
       await page.mouse.move(1, 1);
       const name = kind === "pcb" ? "Sensor board" : "Analog front end";
-      await page.waitForFunction(name => AtriumNavHost.canvas().getAttribute("aria-label") === name + " design canvas", name);
+      await page.waitForFunction(name => WaffleNavHost.canvas().getAttribute("aria-label") === name + " design canvas", name);
       await audit("Workbench");
       if (detailed) {
         await inspectAX(cdp, "tree", /^Project documents$/);
@@ -445,7 +445,7 @@ module.exports = async function accessibility(browser, {screenshotDir} = {}) {
       await summary.getByText(selected, {exact:false}).waitFor();
       const canvas = await inspectAX(cdp, "Canvas", new RegExp(name + " design canvas"));
       assert.ok(canvas.description?.value.includes(selected), "Chromium exposes the Properties summary as a canvas description");
-      await page.waitForFunction(() => document.activeElement === AtriumNavHost.canvas());
+      await page.waitForFunction(() => document.activeElement === WaffleNavHost.canvas());
       await audit("Selected object Properties");
       await screenshot(page, screenshotDir, `${kind}-selection-${theme}`);
       await page.keyboard.press("Shift+F10");
@@ -454,7 +454,7 @@ module.exports = async function accessibility(browser, {screenshotDir} = {}) {
       await audit("Selected object context menu");
       await screenshot(page, screenshotDir, `${kind}-context-${theme}`);
       await page.keyboard.press("Escape");
-      await page.waitForFunction(() => document.activeElement === AtriumNavHost.canvas());
+      await page.waitForFunction(() => document.activeElement === WaffleNavHost.canvas());
       await chooseMenu(page, "edit", "Select", "select-all");
       await page.waitForFunction(() => /objects selected\. .*Component count/.test(document.getElementById("canvas-selection-summary").textContent));
       await page.keyboard.press("Escape");

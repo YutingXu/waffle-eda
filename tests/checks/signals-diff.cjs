@@ -5,7 +5,7 @@
 // and net-level tags are reported; merge3 merges two branches' keyed signal edits.
 const assert = require("node:assert/strict");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "altium-rules", "pcb-draw", "component-classes", "rules", "signals", "diff", "merge3"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
-const A = Atrium, S = AtriumSignals, D = AtriumDiff;
+const A = Waffle, S = WaffleSignals, D = WaffleDiff;
 const clone = v => JSON.parse(JSON.stringify(v));
 const kinds = r => r.changes.map(c => c.kind);
 const sig = r => r.changes.filter(c => /^(signal|tag|netTag|netClass|diffPair|rules)\b/.test(c.kind));
@@ -50,7 +50,7 @@ const load = name => A.validate(nativeCAD(name));
   const left = clone(base), right = clone(base);
   S.edit(left, st => { st.signals.find(s => s.name === "LINK").tags.push("Left"); });
   S.edit(right, st => { st.signals.find(s => s.name === "OUT").tags.push("Right"); });
-  const m = AtriumMerge3.merge(base, left, right), st = m.project.signals;
+  const m = WaffleMerge3.merge(base, left, right), st = m.project.signals;
   assert.ok(st.signals.find(s => s.name === "LINK").tags.includes("Left"));
   assert.ok(st.signals.find(s => s.name === "OUT").tags.includes("Right"));
   assert.ok(!m.conflicts.some(c => /signals\b.*signals\[/.test(JSON.stringify(c.path || ""))), "no conflict on the signal records");

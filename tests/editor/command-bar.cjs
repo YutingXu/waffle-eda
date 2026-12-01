@@ -3,7 +3,7 @@
 const assert=require("node:assert/strict");
 require("../../app/core/model.js");
 require("../../app/editor/command-bar.js");
-const B=globalThis.AtriumCommandBar;
+const B=globalThis.WaffleCommandBar;
 
 // Parsing: x X Y, bare X Y, ix, iy, ixy, units, Allegro command words, errors.
 assert.deepEqual(B.parse("x 10 20","mm"),{op:"x",v:[10,20]});
@@ -31,7 +31,7 @@ function fake(o={}){
       else if(a==="escape"){if(this.live>0){this.committed+=this.live;this.live=0;}else this.t="select";}
       else if(a==="cursor-step")this.ptr=[this.ptr[0]+p[0],this.ptr[1]+p[1]];
     }};
-  globalThis.AtriumNavHost=h;return h;
+  globalThis.WaffleNavHost=h;return h;
 }
 // F6 Done ends the current command and keeps the route.
 let h=fake({live:3});B.done();

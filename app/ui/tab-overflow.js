@@ -11,9 +11,9 @@
 // .ui-tab-strip-end, the group of trailing controls that stays in view while a pane strip scrolls.
 // Measured on resize, scroll and tab changes, at most once per frame; nothing runs while nothing changes.
 //
-//   AtriumTabOverflow.watch(strip)  start watching a strip (idempotent)
-//   AtriumTabOverflow.refresh(strip) / reveal(strip, tab)
-globalThis.AtriumTabOverflow = (() => {
+//   WaffleTabOverflow.watch(strip)  start watching a strip (idempotent)
+//   WaffleTabOverflow.refresh(strip) / reveal(strip, tab)
+globalThis.WaffleTabOverflow = (() => {
   const doc = globalThis.document;
   if (!doc) return Object.freeze({});
   const STRIPS = ".ui-editor-tab-strip:is([data-tab-strip=documents],[data-tab-strip=pane])";
@@ -54,10 +54,10 @@ globalThis.AtriumTabOverflow = (() => {
   function menu(strip, s) {
     const entries = tabsOf(strip).map(tab => ({label: label(tab), checked: tab.getAttribute("aria-selected") === "true", radio: true, enabled: true,
       run: () => {if (tab.isConnected) {tab.click(); reveal(strip, tab);}}}));
-    const L = globalThis.AtriumLazy;
+    const L = globalThis.WaffleLazy;
     const open = M => {if (s.button.isConnected) M.dropdown(s.button, entries);};
-    if (globalThis.AtriumContextMenu) open(globalThis.AtriumContextMenu);
-    else L?.need?.("AtriumContextMenu").then(open, e => globalThis.AtriumNavHost?.info?.(e.message));
+    if (globalThis.WaffleContextMenu) open(globalThis.WaffleContextMenu);
+    else L?.need?.("WaffleContextMenu").then(open, e => globalThis.WaffleNavHost?.info?.(e.message));
   }
 
   // Scroll so the tab shows whole, clear of the fades and the trailing group. Whole pixels only.

@@ -3,11 +3,11 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), path = re
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of ["model", "parts", "sch-objects", "sch-import", "source-file", "io", "spatial", "edit-selection"]) require(appFile(name + ".js"));
 
-const A = Atrium, name = "Terminal drag.SchDoc";
+const A = Waffle, name = "Terminal drag.SchDoc";
 const bytes = fs.readFileSync(path.join(__dirname, "../fixtures/altium/terminal-drag", name));
 const position = i => [i.x, i.y];
 function fixture() {
-  const {documents: [doc], library} = AtriumIO.read(name, bytes);
+  const {documents: [doc], library} = WaffleIO.read(name, bytes);
   const defs = new Map(library.map(d => [d.id, d])), part = doc.items.find(i => i.ref === "R1");
   const def = defs.get(part.def), [leaf, branch] = doc.items.filter(i => i.kind === "wire");
   const [leafDot, branchDot] = doc.items.filter(i => i.kind === "junction");
@@ -73,7 +73,7 @@ const expected = ["LEAF", "BRANCH"];
   assert.equal(doc.items.length, before, "landing on a stationary arm adds no redundant lead");
 }
 {
-  const def = AtriumParts.catalogue.find(d => d.id === "std-r");
+  const def = WaffleParts.catalogue.find(d => d.id === "std-r");
   const project = A.project("Rotation", [def]), doc = project.documents[0], defs = new Map([[def.id, def]]);
   const part = A.instantiate(project, def, [0, 0]);
   const [a, b] = A.pins(part, def, doc.kind).map(pin => pin.at);
@@ -100,12 +100,12 @@ const expected = ["LEAF", "BRANCH"];
 }
 {
   // A power port placed on a pin turns with it: a half turn puts pin 1 where GND sat.
-  const def = AtriumParts.catalogue.find(d => d.id === "std-r");
+  const def = WaffleParts.catalogue.find(d => d.id === "std-r");
   for (const lead of [[-10, 0], [0, -10]]) for (const angle of [90, 180, 270]) {
     const project = A.project("Rotation", [def]), doc = project.documents[0], defs = new Map([[def.id, def]]);
     const part = A.instantiate(project, def, [0, 0]);
     const [a, b] = A.pins(part, def, doc.kind).map(pin => pin.at), tail = [a[0] + lead[0], a[1] + lead[1]];
-    const gnd = AtriumSchObjects.make("power", b, {text: "GND"});
+    const gnd = WaffleSchObjects.make("power", b, {text: "GND"});
     doc.items.push(part, {id: "input", kind: "wire", points: [a, tail]}, gnd, {id: "IN", kind: "netlabel", x: tail[0], y: tail[1], text: "IN"});
     const moved = A.transformPart(doc, part, def, {angle}, undefined, {defs});
     const nets = A.connectivity(doc, defs), where = `${angle}° with the lead ${lead}`;
@@ -117,7 +117,7 @@ const expected = ["LEAF", "BRANCH"];
   // A port that also meets a wire stays, and a lead joins it to the moved pin.
   const project = A.project("Rotation", [def]), doc = project.documents[0], defs = new Map([[def.id, def]]);
   const part = A.instantiate(project, def, [0, 0]), b = A.pins(part, def, doc.kind)[1].at;
-  const gnd = AtriumSchObjects.make("power", b, {text: "GND"});
+  const gnd = WaffleSchObjects.make("power", b, {text: "GND"});
   doc.items.push(part, gnd, {id: "spur", kind: "wire", points: [b, [b[0], b[1] + 10]]});
   A.transformPart(doc, part, def, {angle: 90}, undefined, {defs});
   assert.deepEqual([gnd.x, gnd.y], b, "a shared port stays");
@@ -132,7 +132,7 @@ const expected = ["LEAF", "BRANCH"];
     return [...nets.values()].map(pins => pins.sort().join(" ")).sort();
   };
   for (const ref of ["R1", "R2"]) for (const angle of [90, 180, 270]) {
-    const project = AtriumParts.example(), doc = project.documents.find(d => d.kind === "schematic");
+    const project = WaffleParts.example(), doc = project.documents.find(d => d.kind === "schematic");
     const defs = new Map(project.library.map(d => [d.id, d])), part = doc.items.find(i => i.ref === ref), def = defs.get(part.def);
     const pins = new Set(A.pins(part, def, doc.kind).map(p => A.pointKey(p.at)));
     const copies = doc.items.filter(i => i.kind === "wire" && [i.points[0], i.points.at(-1)].some(p => pins.has(A.pointKey(p)))).map(i => ({...i}));
@@ -158,14 +158,14 @@ const expected = ["LEAF", "BRANCH"];
   }
   const farWires = Array.from({length: 6000}, (_, n) => wire([[n, 160], [n, 165]]));
   doc.items.push(...farWires);
-  const index = AtriumSpatial.create(doc.items, i => A.bounds(A.itemPoints(i, defs.get(i.def), doc.kind)));
+  const index = WaffleSpatial.create(doc.items, i => A.bounds(A.itemPoints(i, defs.get(i.def), doc.kind)));
   const before = doc.items.length;
   let queries = 0, scanned = 0;
   doc.items = new Proxy(doc.items, {get(items, key) {
     if (typeof key === "string" && /^\d+$/.test(key)) scanned++;
     return items[key];
   }});
-  const drag = AtriumEditSelection.translation(doc, defs, selected, {query(box) {queries++; return index.query(box);}});
+  const drag = WaffleEditSelection.translation(doc, defs, selected, {query(box) {queries++; return index.query(box);}});
   const captureQueries = queries;
   assert.ok(captureQueries > 0 && captureQueries <= count * 4, "capture uses a bounded number of spatial queries per pin and wire");
   assert.equal(scanned, 0, "spatial capture reads no objects by scanning the sheet");

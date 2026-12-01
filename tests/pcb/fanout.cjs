@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 const H = require("./autorouter.cjs");
 require("../../app/pcb/fanout.js");
-const A = globalThis.Atrium, F = globalThis.AtriumFanout, AR = globalThis.AtriumAutorouter, C = globalThis.AtriumConnectivity;
+const A = globalThis.Waffle, F = globalThis.WaffleFanout, AR = globalThis.WaffleAutorouter, C = globalThis.WaffleConnectivity;
 const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
 
 function applyAndCheck(d, defs, plan) {

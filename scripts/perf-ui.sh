@@ -60,13 +60,13 @@ def run_once():
         def call(method, **params):
             return wire.raw_reply(method, params, 1)
         for _ in range(150):
-            r = call("Runtime.evaluate", expression="typeof atriumUiProbe==='function'&&!!globalThis.AtriumNavHost&&document.readyState==='complete'", returnByValue=True)
+            r = call("Runtime.evaluate", expression="typeof waffleUiProbe==='function'&&!!globalThis.WaffleNavHost&&document.readyState==='complete'", returnByValue=True)
             if r.get("result", {}).get("result", {}).get("value"): break
             time.sleep(.1)
         if os.environ.get("VERBOSE"): print("  .. page ready", file=sys.stderr)
         time.sleep(1.0)
         # The probe runs detached; poll its progress so a stuck interaction is named, not a silent hang.
-        call("Runtime.evaluate", expression="window.__uiOut=null;atriumUiProbe({reps:%d,markers:%s}).then(o=>__uiOut=JSON.stringify(o)).catch(e=>__uiOut='ERR '+e.message+' '+e.stack)" % (reps, "true" if os.environ.get("MARKERS") == "1" else "false"))
+        call("Runtime.evaluate", expression="window.__uiOut=null;waffleUiProbe({reps:%d,markers:%s}).then(o=>__uiOut=JSON.stringify(o)).catch(e=>__uiOut='ERR '+e.message+' '+e.stack)" % (reps, "true" if os.environ.get("MARKERS") == "1" else "false"))
         t0, v, last = time.time(), None, None
         while time.time() - t0 < float(os.environ.get("PROBE_TIMEOUT", "420")):
             time.sleep(.5)

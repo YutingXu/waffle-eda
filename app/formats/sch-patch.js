@@ -1,9 +1,9 @@
 "use strict";
-if (!globalThis.AtriumAltiumRecords) { if (typeof importScripts === "function" && !globalThis.AtriumEmbeddedTranslatorScripts) importScripts("../formats/altium-records.js"); else if (typeof require === "function") require("./altium-records.js"); }
+if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../formats/altium-records.js"); else if (typeof require === "function") require("./altium-records.js"); }
 
 // SchDoc records are length-prefixed. Treat the payload as bytes, including its
 // original field casing, repeated separators, encodings and trailing NULs.
-globalThis.AtriumSchPatch = (() => {
+globalThis.WaffleSchPatch = (() => {
   const legacy=new TextDecoder("windows-1252"), utf8=new TextDecoder(), encoder=new TextEncoder();
   const bytesOf=string=>Uint8Array.from(string,c=>c.charCodeAt(0));
   function byteString(bytes){
@@ -105,7 +105,7 @@ globalThis.AtriumSchPatch = (() => {
     const records=[];
     let n=0,header;
     while(n<bytes.length){
-      const found=AtriumAltiumRecords.frame(bytes,n,4,["Truncated SchDoc record header.","Truncated SchDoc record."]);
+      const found=WaffleAltiumRecords.frame(bytes,n,4,["Truncated SchDoc record header.","Truncated SchDoc record."]);
       n=found.end;
       const record=new Record(found.payload,found.flag);
       if(!records.length && record.raw("HEADER")){
@@ -164,7 +164,7 @@ globalThis.AtriumSchPatch = (() => {
     }
     function uniqueID(id){
       for(let n=0;;n++){
-        const digest=AtriumSourceFile.sha256(encoder.encode("Waffle/SchDoc/"+id+"/"+n));
+        const digest=WaffleSourceFile.sha256(encoder.encode("Waffle/SchDoc/"+id+"/"+n));
         let text="";for(let i=0;i<16;i+=2)text+=String.fromCharCode(65+parseInt(digest.slice(i,i+2),16)%26);
         if(!uids.has(text)){uids.add(text);return text;}
       }
@@ -186,7 +186,7 @@ globalThis.AtriumSchPatch = (() => {
       }
       if(appended.has(item.id))throw Error("Two new schematic objects share an identity.");
       const record=records.length;appended.set(item.id,{record,role:item.kind});records.push(r);
-      const label=globalThis.AtriumPCBPatch?.describeItem?.(item)||item.kind;
+      const label=globalThis.WafflePCBPatch?.describeItem?.(item)||item.kind;
       changes.push({record,object:label,field:"Added "+item.kind,before:"—",after:w?item.points:[item.x,item.y]});
     }
     header.set("Weight",String(records.length));
@@ -240,7 +240,7 @@ globalThis.AtriumSchPatch = (() => {
       const port=role==="portLabel"&&type===18;
       const allow=part?["ref","value","x","y"]:wire?["points"]:point?(kind==="junction"?["x","y"]:["x","y","text"]):port?["text"]:[];
       const bad=fields.find(k=>!allow.includes(k));
-      const label=globalThis.AtriumPCBPatch?.describeItem?.(before)||(before.ref||kind);
+      const label=globalThis.WafflePCBPatch?.describeItem?.(before)||(before.ref||kind);
       if(bad)throw Error(label+" · "+bad+" cannot be transferred to this Altium schematic record. Undo this edit, or export as KiCad / Save as Waffle Project.");
       if(part&&(fields.includes("x")||fields.includes("y")))moveOwned(index,tickOf(after.x)-tickOf(before.x),tickOf(-after.y)-tickOf(-before.y));
       for(const field of fields){
@@ -269,7 +269,7 @@ globalThis.AtriumSchPatch = (() => {
         else if(wire&&field==="points"){
           setWirePoints(record,after.points);
         }
-        changes.push({record:target,object:globalThis.AtriumPCBPatch?.describeItem?.(after)||label,field,before:before[field],after:after[field]});
+        changes.push({record:target,object:globalThis.WafflePCBPatch?.describeItem?.(after)||label,field,before:before[field],after:after[field]});
       }
     }
     if(renamed.size){

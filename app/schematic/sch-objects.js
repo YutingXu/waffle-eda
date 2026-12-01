@@ -21,8 +21,8 @@
 //   image      {kind,x,y,w,h,src}                          src: data:image/... URL
 //   part.parameters {NAME:"value"} (read by the BOM), part.paramShow {NAME:true}
 //   document.hopOvers true draws hop-overs at unjoined wire crossings.
-globalThis.AtriumSchObjects = (() => {
-  const A = Atrium;
+globalThis.WaffleSchObjects = (() => {
+  const A = Waffle;
   const KINDS = new Set(["power", "port", "offsheet", "sheetsymbol", "bus", "busentry", "noerc", "textframe", "image"]);
   const POWER = {circle:0, arrow:1, bar:2, wave:3, gnd:4, signal:5, earth:6};
   const POWER_TITLES = {gnd:"Power ground", signal:"Signal ground", earth:"Earth", bar:"Bar", arrow:"Arrow", circle:"Circle", wave:"Wave"};
@@ -32,7 +32,7 @@ globalThis.AtriumSchObjects = (() => {
     sheet:"#800000", sheetFill:"#f4f1c8", entry:"#800000", entryFill:"#ffff80", noerc:"#ff0000", frame:"#000000",
     note:"#b39d00", noteFill:"#ffffd5", text:"#000080", select:"#00a000"};
   const FONT = '"Times New Roman", Times, serif', SIZE = 2.032, GRID = 2.54;
-  const SCH = () => globalThis.AtriumSchAppearance;
+  const SCH = () => globalThis.WaffleSchAppearance;
 
   // ------------------------------------------------------------------ names
   // Altium bus syntax D[0..7] (also D[7..0]); members D0..D7. KiCad bus groups
@@ -124,7 +124,7 @@ globalThis.AtriumSchObjects = (() => {
     }
   }
   // Electrical net identifiers: [point, name]; a blank name is an anonymous node (a sheet
-  // entry), so wires ending on it join and are not dangling. Used by Atrium.connectivity
+  // entry), so wires ending on it join and are not dangling. Used by Waffle.connectivity
   // and the ERC graph alike, so both see the same nets.
   function netSources(i) {
     if (i.kind === "power" || i.kind === "port" || i.kind === "offsheet") return i.text && !isBus(i.text) ? [[[i.x, i.y], i.text]] : [[[i.x, i.y], ""]];
@@ -194,7 +194,7 @@ globalThis.AtriumSchObjects = (() => {
       case "bus": {const b = A.bounds(i.points), r = (i.width || .6) / 2 + .2; return [b[0] - r, b[1] - r, b[2] + r, b[3] + r];}
       case "busentry": {const e = busEntryEnd(i); return [Math.min(i.x, e[0]) - .2, Math.min(i.y, e[1]) - .2, Math.max(i.x, e[0]) + .2, Math.max(i.y, e[1]) + .2];}
       case "noerc": return [i.x - .9, i.y - .9, i.x + .9, i.y + .9];
-      case "image": if (i.asset && globalThis.AtriumNotebookImages) return AtriumNotebookImages.bounds(i);
+      case "image": if (i.asset && globalThis.WaffleNotebookImages) return WaffleNotebookImages.bounds(i);
       // Earlier projects store upright images as inline data.
       case "textframe": return [Math.min(i.x, i.x + i.w), Math.min(i.y, i.y + i.h), Math.max(i.x, i.x + i.w), Math.max(i.y, i.y + i.h)];
       default: return [i.x - .5, i.y - .5, i.x + .5, i.y + .5];
@@ -225,7 +225,7 @@ globalThis.AtriumSchObjects = (() => {
         return Math.min(px-x, r-px, py-y, b-py);
       }
     }
-    if (i.asset && i.kind === "image" && globalThis.AtriumNotebookImages) return AtriumNotebookImages.hit(i,p);
+    if (i.asset && i.kind === "image" && globalThis.WaffleNotebookImages) return WaffleNotebookImages.hit(i,p);
     if (i.kind === "bus") {
       let d = Infinity;
       for (let n = 1; n < i.points.length; n++) d = Math.min(d, A.nearSegment(p, i.points[n - 1], i.points[n]));
@@ -278,7 +278,7 @@ globalThis.AtriumSchObjects = (() => {
   // Grips on a selected sheet symbol, text frame or image: corners and edge midpoints.
   const SIZED = new Set(["sheetsymbol", "textframe", "image"]);
   function grips(i) {
-    if (i?.asset && i.angle && globalThis.AtriumNotebookImages) return AtriumNotebookImages.grips(i);
+    if (i?.asset && i.angle && globalThis.WaffleNotebookImages) return WaffleNotebookImages.grips(i);
     if (i?.math === true || !SIZED.has(i?.kind) || !(i.w > 0 && i.h > 0)) return [];
     const out = [];
     for (const v of [0, .5, 1]) for (const u of [0, .5, 1]) if (u !== .5 || v !== .5) out.push({u, v, at:[i.x + u * i.w, i.y + v * i.h]});
@@ -308,7 +308,7 @@ globalThis.AtriumSchObjects = (() => {
   function resizeAt(i, p, tol, doc, defs) {
     const g = grips(i).find(q => Math.hypot(q.at[0] - p[0], q.at[1] - p[1]) <= tol);
     if (!g) return null;
-    if (i.asset && i.angle && globalThis.AtriumNotebookImages) return AtriumNotebookImages.resizeAt(i,g);
+    if (i.asset && i.angle && globalThis.WaffleNotebookImages) return WaffleNotebookImages.resizeAt(i,g);
     const was = {x:i.x, y:i.y, w:i.w, h:i.h, entries:(i.entries || []).map(e => ({...e}))};
     const fixed = [i.x + (1 - g.u) * i.w, i.y + (1 - g.v) * i.h], absolute = was.entries.map(e => entryPoint(was, e));
     const wires = entryWires(doc, defs, i);
@@ -319,8 +319,8 @@ globalThis.AtriumSchObjects = (() => {
       let x0 = was.x, x1 = was.x + was.w, y0 = was.y, y1 = was.y + was.h;
       if (g.u === 0) x0 = Math.min(snap(q[0]), fixed[0] - mw); else if (g.u === 1) x1 = Math.max(snap(q[0]), fixed[0] + mw);
       if (g.v === 0) y0 = Math.min(snap(q[1]), fixed[1] - mh); else if (g.v === 1) y1 = Math.max(snap(q[1]), fixed[1] + mh);
-      if (i.widget && globalThis.AtriumSheetWidgets) {
-        const [w,h]=AtriumSheetWidgets.size(i.widget.type,x1-x0,y1-y0);
+      if (i.widget && globalThis.WaffleSheetWidgets) {
+        const [w,h]=WaffleSheetWidgets.size(i.widget.type,x1-x0,y1-y0);
         if (g.u===0) x0=x1-w; else if (g.u===1) x1=x0+w;
         if (g.v===0) y0=y1-h; else if (g.v===1) y1=y0+h;
       }
@@ -343,9 +343,9 @@ globalThis.AtriumSchObjects = (() => {
   // side or image type is kept as written; drawing falls back (power style 2, io and side defaults).
   const DIRECTIVE_KINDS = new Set(["netlabel", "port", "power", "offsheet", "wire"]);
   function validateItem(i, invalid, lenient) {
-    if ((i.sticky != null || i.callout != null || i.ink != null) && globalThis.AtriumMarkup && !AtriumMarkup.valid(i)) invalid();
+    if ((i.sticky != null || i.callout != null || i.ink != null) && globalThis.WaffleMarkup && !WaffleMarkup.valid(i)) invalid();
     if (i.widget != null && (i.kind !== "textframe" || i.role != null || i.math != null || i.richText != null || i.calculation != null ||
-      globalThis.AtriumWidgetCatalogue && !AtriumWidgetCatalogue.valid(i))) invalid();
+      globalThis.WaffleWidgetCatalogue && !WaffleWidgetCatalogue.valid(i))) invalid();
     const one = (v, ok) => ok || lenient && str(v) && v.length <= 64;
     if (i.kind === "part") {
       if (i.mirror != null && typeof i.mirror !== "boolean") invalid();
@@ -385,7 +385,7 @@ globalThis.AtriumSchObjects = (() => {
       case "textframe":
         if (i.role !== undefined && !one(i.role, i.role === "frame")) invalid();
         if (isFrame(i) && (!(i.w > 0 && i.h > 0) || !str(i.text) || !i.text.trim() || i.text.length > 300)) invalid();
-        if(i.richText!=null && globalThis.AtriumNotebook && !AtriumNotebook.validate(i.richText)) invalid();
+        if(i.richText!=null && globalThis.WaffleNotebook && !WaffleNotebook.validate(i.richText)) invalid();
         if (i.math !== undefined && typeof i.math !== "boolean" || i.math === true && (i.role === "frame" || !str(i.text) || !i.text.trim() || i.text.length > 8192 || !(i.w > 0 && i.h > 0) || i.size !== undefined && !(num(i.size) && i.size > 0))) invalid();
         if (!num(i.w) || !num(i.h) || !str(i.text) || (i.note != null && typeof i.note !== "boolean") || (i.border != null && typeof i.border !== "boolean") ||
           (i.fill != null && !/^#[0-9a-f]{6}$/i.test(i.fill)) || (i.size != null && (!num(i.size) || i.size <= 0))) invalid();
@@ -411,7 +411,7 @@ globalThis.AtriumSchObjects = (() => {
     if (angle > 90 && angle <= 270) {angle -= 180; align = {left:"right", right:"left"}[align] || align;}
     if (angle) ctx.rotate(A.rad(angle));
     ctx.font = (o.bold ? "bold " : "") + size + "px " + FONT; ctx.textAlign = align; ctx.textBaseline = o.baseline || "middle";
-    // Negation overlines as on net labels and pins (AtriumSchAppearance.negation; the name stays raw).
+    // Negation overlines as on net labels and pins (WaffleSchAppearance.negation; the name stays raw).
     const neg = o.negate ? SCH()?.negation?.(s) : null; if (neg) s = neg.text;
     ctx.fillStyle = o.ink || INK.text; ctx.fillText(s, 0, 0);
     if (neg?.bars && s) {
@@ -446,7 +446,7 @@ globalThis.AtriumSchObjects = (() => {
   // A sheet that keeps its painted layer (a dense sheet, a slow paint) still shows the fallback drawn
   // before the module arrived: the open sheets are painted afresh, not from that layer.
   function repaintSheets() {
-    const host = globalThis.AtriumNavHost;
+    const host = globalThis.WaffleNavHost;
     let open = false;
     for (const {docId} of host?.panes?.() || []) {
       if (host.docById(docId)?.kind === "schematic") { host.invalidateDocument(docId,true); open = true; }
@@ -454,12 +454,12 @@ globalThis.AtriumSchObjects = (() => {
     if (!open) host?.redraw?.();
   }
   function redrawWhenLoaded(name, redraw = repaintSheets) {
-    const lazy = globalThis.AtriumLazy;
+    const lazy = globalThis.WaffleLazy;
     if (lazy && !lazy.pending(name)) lazy.need(name).then(redraw).catch(() => {});
   }
   const widgetLoads = new Set();
   function loadWidgetPainter(name) {
-    const lazy = globalThis.AtriumLazy;
+    const lazy = globalThis.WaffleLazy;
     if (!lazy || widgetLoads.has(name)) return;
     widgetLoads.add(name);
     // Another surface may have started this load. Both open sheets can still have fallback artwork.
@@ -534,26 +534,26 @@ globalThis.AtriumSchObjects = (() => {
           ctx.restore(); break;
         }
         if (i.widget) {
-          const widgets = globalThis.AtriumWidgetCatalogue;
+          const widgets = globalThis.WaffleWidgetCatalogue;
           if (widgets?.paint(ctx,i,o,loadWidgetPainter)) break;
-          if (!widgets && (!o.purpose || o.purpose === "screen")) loadWidgetPainter("AtriumWidgetCatalogue");
+          if (!widgets && (!o.purpose || o.purpose === "screen")) loadWidgetPainter("WaffleWidgetCatalogue");
         }
-        if (i.calculation && o.calculationRecords && globalThis.AtriumCalculationDisplay) {
-          AtriumCalculationDisplay.draw(ctx,i,o.calculationRecords.get(i.id),o);
+        if (i.calculation && o.calculationRecords && globalThis.WaffleCalculationDisplay) {
+          WaffleCalculationDisplay.draw(ctx,i,o.calculationRecords.get(i.id),o);
           break;
         }
-        if (i.calculation && globalThis.AtriumCalculationSheet) {
-          AtriumCalculationSheet.draw(ctx,i,{...o,frozen:o.calculationRecords!=null,evaluated:o.calculationRecords?.get(i.id)});
+        if (i.calculation && globalThis.WaffleCalculationSheet) {
+          WaffleCalculationSheet.draw(ctx,i,{...o,frozen:o.calculationRecords!=null,evaluated:o.calculationRecords?.get(i.id)});
           break;
         }
-        if (i.calculation && !o.calculationRecords) redrawWhenLoaded("AtriumCalculationSheet");
+        if (i.calculation && !o.calculationRecords) redrawWhenLoaded("WaffleCalculationSheet");
         if(i.richText) {
-          if(globalThis.AtriumRichText?.draw(ctx,i,o)) break;
-          redrawWhenLoaded("AtriumRichText");
+          if(globalThis.WaffleRichText?.draw(ctx,i,o)) break;
+          redrawWhenLoaded("WaffleRichText");
         }
         if (i.math === true) {
-          if (globalThis.AtriumMath) AtriumMath.drawItem(ctx, i, ink(INK.text));
-          else redrawWhenLoaded("AtriumMath",()=>dispatchEvent(new Event("atrium-theme")));
+          if (globalThis.WaffleMath) WaffleMath.drawItem(ctx, i, ink(INK.text));
+          else redrawWhenLoaded("WaffleMath",()=>dispatchEvent(new Event("atrium-theme")));
           break;
         }
         const b = box(i), w = b[2] - b[0], h = b[3] - b[1], size = i.size || SIZE, pad = .8;
@@ -572,9 +572,9 @@ globalThis.AtriumSchObjects = (() => {
       }
       case "image": {
         if (i.asset) {
-          const painter = globalThis.AtriumNotebookImages;
+          const painter = globalThis.WaffleNotebookImages;
           if (painter) painter.draw(ctx,i,o);
-          else redrawWhenLoaded("AtriumNotebookImages");
+          else redrawWhenLoaded("WaffleNotebookImages");
           if (hot) o.schBox?.(box(i));
           break;
         }
@@ -764,14 +764,14 @@ globalThis.AtriumSchObjects = (() => {
     "sch-hop-overs":"Hop-over wire crossings"
   };
   const handles = a => Object.hasOwn(COMMANDS, a);
-  const el=(...args)=>AtriumNavCommon.el(...args), button=(label,fn,cls)=>cls==="sch-entry-remove"?AtriumNavCommon.button(label,fn,cls+" ui-dismiss-glyph ui-dismiss-glyph-small"):AtriumNavCommon.actionButton(label,fn,cls);
+  const el=(...args)=>WaffleNavCommon.el(...args), button=(label,fn,cls)=>cls==="sch-entry-remove"?WaffleNavCommon.button(label,fn,cls+" ui-dismiss-glyph ui-dismiss-glyph-small"):WaffleNavCommon.actionButton(label,fn,cls);
   // A Place command loads its tools on demand. Focusing or pointing at the command may prepare them.
-  const T = () => globalThis.AtriumSchObjectTools;
+  const T = () => globalThis.WaffleSchObjectTools;
   function command(a, c, target) {
     if (T()) return T().command(a, c, target);
-    if (!globalThis.AtriumLazy) return Promise.reject(Error("This feature is unavailable in this build."));
+    if (!globalThis.WaffleLazy) return Promise.reject(Error("This feature is unavailable in this build."));
     const doc = target && c.doc();
-    return AtriumLazy.need("AtriumSchObjectTools").then(t => (!target || c.doc() === doc) && t.command(a, c, target));
+    return WaffleLazy.need("WaffleSchObjectTools").then(t => (!target || c.doc() === doc) && t.command(a, c, target));
   }
   const click = p => T()?.click(p), preview = p => T()?.preview(p) ?? null, finish = () => T()?.finish() ?? false;
   const rotate = step => T()?.rotate(step) ?? false, cancel = () => T()?.cancel(), active = () => !!T()?.active(), floating = () => T()?.floating() ?? null;
@@ -787,12 +787,12 @@ globalThis.AtriumSchObjects = (() => {
   function dblclick(item, p, c) {
     if (item?.kind==="image" && item.asset || item?.richText ||
         item?.kind==="textframe" && (item.widget || item.calculation || item.math===true)) {
-      if (T() || globalThis.AtriumLazy) command("edit-notebook-object",c,item).catch(e=>c.info(e.message));
+      if (T() || globalThis.WaffleLazy) command("edit-notebook-object",c,item).catch(e=>c.info(e.message));
       return true;
     }
     if (item?.kind === "sheetsymbol") {descend(item, entryAt(item, p, 1.5), c); return true;}
     if (item && (item.kind === "port" || item.kind === "netlabel" && item.schPaint?.type === "port")) {
-      const parent = globalThis.AtriumHierarchy?.parentOf(c.project(), c.doc().id);
+      const parent = globalThis.WaffleHierarchy?.parentOf(c.project(), c.doc().id);
       if (!parent) return false;
       command("sch-hierarchy-up", c, {parent, port:item});
       return true;
@@ -804,8 +804,8 @@ globalThis.AtriumSchObjects = (() => {
   const LABELS = {power:"Power port", port:"Port", offsheet:"Off sheet connector", sheetsymbol:"Sheet symbol", bus:"Bus", busentry:"Bus entry",
     noerc:"No ERC", textframe:"Text frame", image:"Image"};
   function addControls(parent, build, info) {
-    if (globalThis.AtriumSchObjectInspector) build(globalThis.AtriumSchObjectInspector, parent);
-    else globalThis.AtriumLazy?.appendOnLoad("AtriumSchObjectInspector", parent, build, info);
+    if (globalThis.WaffleSchObjectInspector) build(globalThis.WaffleSchObjectInspector, parent);
+    else globalThis.WaffleLazy?.appendOnLoad("WaffleSchObjectInspector", parent, build, info);
   }
   function inspector(s, item, c) {
     if (item.kind === "bus" || item.kind === "busentry" || item.kind === "noerc") return;
@@ -830,8 +830,8 @@ globalThis.AtriumSchObjects = (() => {
     partParameters, directives, toolHost, owns:i => KINDS.has(i?.kind)};
 })();
 globalThis.document && addEventListener("DOMContentLoaded", () => {
-  const N = globalThis.AtriumNavCommon, id = "sch-noerc-unused";
+  const N = globalThis.WaffleNavCommon, id = "sch-noerc-unused";
   N?.menuItem("place", id, "Directives » No ERC on Unused Pins", {after:"sch-noerc", scope:"schematic"});
-  try {globalThis.AtriumKeymap?.registerCommand?.({id, title:"Place No ERC on unused pins (selected parts or sheet)", category:"Place", action:id, when:"schematic", defaultKeys:[]});} catch {}
-  N?.ready(h => h.registerAction(id, () => (globalThis.AtriumLazy ? AtriumLazy.need(["AtriumSchPlace", "AtriumERC"]) : Promise.resolve()).then(() => AtriumSchPlace.noErcCommand(h), e => h.info(e.message))));
+  try {globalThis.WaffleKeymap?.registerCommand?.({id, title:"Place No ERC on unused pins (selected parts or sheet)", category:"Place", action:id, when:"schematic", defaultKeys:[]});} catch {}
+  N?.ready(h => h.registerAction(id, () => (globalThis.WaffleLazy ? WaffleLazy.need(["WaffleSchPlace", "WaffleERC"]) : Promise.resolve()).then(() => WaffleSchPlace.noErcCommand(h), e => h.info(e.message))));
 }, {once:true});

@@ -1,7 +1,7 @@
 "use strict";
 
 // ODB++ 8.1 product model stackup, EDA, CAD netlist and assembly metadata.
-globalThis.AtriumODBData = (() => {
+globalThis.WaffleODBData = (() => {
   const G=globalThis;
   const text=rows=>rows.join("\n")+"\n";
   const ascii=value=>String(value??"").replace(/[^\x20-\x7e]/g,"?");
@@ -59,7 +59,7 @@ globalThis.AtriumODBData = (() => {
   }
 
   function variants(project, requested) {
-    const V=G.AtriumVariants;
+    const V=G.WaffleVariants;
     if (!V || !project.variants?.length) return {project,rows:[],active:""};
     const applied=project.variantApplied;
     if (applied===null) {
@@ -78,7 +78,7 @@ globalThis.AtriumODBData = (() => {
   }
   function assembly(assemblyModel, components, files, root, board) {
     if (!components.length) return;
-    const B=G.AtriumBOM, {paramKey}=G.Atrium.partParameters;
+    const B=G.WaffleBOM, {paramKey}=G.Waffle.partParameters;
     for (const {variant,token} of assemblyModel.rows) {
       const bom=B.collect(assemblyModel.project,{source:"pcb",board:board.id,variant:variant.id});
       const included=new Map();
@@ -110,9 +110,9 @@ globalThis.AtriumODBData = (() => {
   }
 
   function electrical(model,schema,xy,assemblyModel,featureIds) {
-    const {Atrium:A,AtriumFabOutputs:F}=G;
+    const {Waffle:A,WaffleFabOutputs:F}=G;
     const {parameters,fieldOf}=A.partParameters;
-    const readParams=G.AtriumVariants?.appliedParameters(model.project,model.defs)||parameters;
+    const readParams=G.WaffleVariants?.appliedParameters(model.project,model.defs)||parameters;
     const cmps={T:[],B:[]}, packages=new Map(), packageNames=new Set(), toes=new Map(), nets=new Map();
     const surfacePads=new Map(), drilledPads=new Set(), holePoints=[];
     const openings=new Map(), maskFilms={T:[],D:[]};
@@ -182,7 +182,7 @@ globalThis.AtriumODBData = (() => {
       const items=cmps[boardSide], number=items.length, dnp=Boolean(model.dnp?.has(item));
       const {mpn}=fieldOf(readParams(item,def)), partNumber=field(mpn||item.value||def.name,"unassigned");
       const rotation=angle((item.angle||0)*(mirrored?-1:1)), orientation=mirrored?"M":"N";
-      const members=assemblyModel.rows.filter(({fits})=>fits[G.AtriumVariants.keyOf(item)]?.fitted).map(row=>row.token).join(":");
+      const members=assemblyModel.rows.filter(({fits})=>fits[G.WaffleVariants.keyOf(item)]?.fitted).map(row=>row.token).join(":");
       if (assemblyModel.rows.length&&!variantLists.has(members)) variantLists.set(members,variantLists.size);
       const attributes=[...(dnp?["0"]:[]),...(variantLists.has(members)?["1="+variantLists.get(members)]:[])];
       const component={item, pkg, ref, partNumber,dnp,

@@ -1,8 +1,8 @@
 "use strict";
 // EAGLE XML 6+ design exchange. Rebuild electrical and geometric records from the
 // selected project, using linked originals only for independently safe source data.
-globalThis.AtriumEagleExport = (() => {
-  const A = Atrium, libraryName = "Waffle";
+globalThis.WaffleEagleExport = (() => {
+  const A = Waffle, libraryName = "Waffle";
   const n = (value, fallback = 0) => String(+(Number.isFinite(value) ? value : fallback).toFixed(6));
   const rotation = (angle, mirror = false) => (mirror ? "MR" : "R") + n(((angle % 360) + 360) % 360);
   const pos = (x, y) => ({x:n(x),y:n(-y)});
@@ -145,7 +145,7 @@ globalThis.AtriumEagleExport = (() => {
     return bottom ? swaps[l] || l : l;
   };
   // Keep-outs: tRestrict and bRestrict keep everything off one side (as the import reads them),
-  // vRestrict keeps vias off the board. What the keep-out blocks is the model's (Atrium.keepoutBlocks).
+  // vRestrict keeps vias off the board. What the keep-out blocks is the model's (Waffle.keepoutBlocks).
   // {layers, exact}: exact when the EAGLE layers block what the keep-out blocks; null for a non-keep-out.
   const COPPER_KINDS = ["track","copper","smdPad","throughPad"];
   function restrictLayers(item) {
@@ -194,7 +194,7 @@ globalThis.AtriumEagleExport = (() => {
         quality(exact ? "kept" : "approximated",exact ? undefined : stacked ? "EAGLE writes one land size for every layer of a through pad." :
           "EAGLE through pads use fixed pad profiles and a round drill.");
       } else {
-        // Roundness is the corner radius as a percentage of half the shorter side; the corner is the model's (Atrium.padCornerRatio).
+        // Roundness is the corner radius as a percentage of half the shorter side; the corner is the model's (Waffle.padCornerRatio).
         const roundness = ["round","oval"].includes(pad.shape) ? 100 : pad.shape === "roundrect" ? Math.round(Math.min(100,Math.max(0,A.padCornerRatio(pad)*200))) : 0;
         // An SMD's opening is on its own side (the footprint frame; a mirrored part flips both).
         const tented = pad.mask === false || pad.tent?.[pad.layer === "Bottom" ? "bottom" : "top"] === true;
@@ -299,7 +299,7 @@ globalThis.AtriumEagleExport = (() => {
     });
   }
   function outline(doc,sink) {
-    const S = globalThis.AtriumBoardShape, shape = S.current(doc);
+    const S = globalThis.WaffleBoardShape, shape = S.current(doc);
     const result = [];
     if (!shape) return result;
     for (const [ringIndex,ring] of [shape.contour,...(shape.cutouts || [])].entries()) {
@@ -361,7 +361,7 @@ globalThis.AtriumEagleExport = (() => {
     return out;
   }
   function rules(doc,project,signalNames,layers,sink,restring = {}) {
-    const R = globalThis.AtriumRules, active = R?.stored(doc,project) || doc.rules;
+    const R = globalThis.WaffleRules, active = R?.stored(doc,project) || doc.rules;
     const author = active?.list && active.ruleSets?.some(set=>set.enabled === false) && R?.ruleActive ?
       R.normalize({...active,list:active.list.filter(rule=>R.ruleActive(active,rule))}) : active;
     const defaults = author?.defaults || {}, classes = [el("class",{number:0,name:"default",width:n(defaults.trackWidth),drill:n(defaults.viaDrill)})];
@@ -487,7 +487,7 @@ globalThis.AtriumEagleExport = (() => {
   const direction = ["in","io","out","oc","pas","hiz","pas","pwr"], POWER_GATE = "P";
   function pinSymbols(geo,pkg,gate,doc,id,sink,def) {
     const reserve = names(), groups = new Map(), byNumber = new Map(), nodes = [], connects = [];
-    const mapped = number => globalThis.Atrium?.padsForPin && def ? Atrium.padsForPin(def, number) : [number];
+    const mapped = number => globalThis.Waffle?.padsForPin && def ? Waffle.padsForPin(def, number) : [number];
     for (const pin of geo.pins || []) {
       const number = String(pin.number ?? ""), label = String(pin.name || number || "Pin");
       const key = JSON.stringify([label,pin.x,pin.y,pin.electrical]);
@@ -685,7 +685,7 @@ globalThis.AtriumEagleExport = (() => {
     for (const library of list(body(source?.drawing,"schematic","libraries"),"library")) for (const set of list(get(library,"devicesets"),"deviceset"))
       for (const gate of list(get(set,"gates"),"gate")) if (parseFloat(gate.attrs.x) || parseFloat(gate.attrs.y))
         say(sink,docs[0],{id:"source/"+gate.sourceOffset},"approximated","The gate's offset from its device origin (where EAGLE places it when the device is added) is written as 0, 0.","Original EAGLE gate offset");
-    const graphs = new Map(docs.map(doc=>[doc,AtriumERC.graph(doc,defs)]));
+    const graphs = new Map(docs.map(doc=>[doc,WaffleERC.graph(doc,defs)]));
     powerGates(placements,graphs);
     const sheetNodes = docs.map(doc=>sheet(doc,defs,sink,placements,source,graphs.get(doc)));
     return el("schematic",retained.crossReferences,[
@@ -713,7 +713,7 @@ globalThis.AtriumEagleExport = (() => {
       for (const place of group) place.host = host;
     }
   }
-  function sheet(doc,defs,sink,placements,source,graph = AtriumERC.graph(doc,defs)) {
+  function sheet(doc,defs,sink,placements,source,graph = WaffleERC.graph(doc,defs)) {
     const nets = new Map(), logical = new Set(graph.nets), sharedNet = new Map();
     const instances = [], plain = [], busses = [], busName = names();
     const add = (net,key,kind,node) => {
@@ -866,8 +866,8 @@ globalThis.AtriumEagleExport = (() => {
           !(source.bytes instanceof Uint8Array)) continue;
       const file = source.path || source.name;
       try {
-        if (!source.sha256 || AtriumSourceFile.sha256(source.bytes) !== source.sha256) throw Error("The retained bytes differ from the import digest.");
-        const tree = AtriumEagleImport.parseXML(new TextDecoder("utf-8",{fatal:true}).decode(source.bytes),{see(row,offset){row.sourceOffset=offset;}});
+        if (!source.sha256 || WaffleSourceFile.sha256(source.bytes) !== source.sha256) throw Error("The retained bytes differ from the import digest.");
+        const tree = WaffleEagleImport.parseXML(new TextDecoder("utf-8",{fatal:true}).decode(source.bytes),{see(row,offset){row.sourceOffset=offset;}});
         const drawing = body(tree,"eagle","drawing");
         if (!drawing) throw Error("The retained file is not an EAGLE XML drawing.");
         for (const id of source.documents) {
@@ -882,7 +882,7 @@ globalThis.AtriumEagleExport = (() => {
   }
   function reportRules(project,selected,sink) {
     if (!project.rules?.list?.length) return;
-    const R = globalThis.AtriumRules;
+    const R = globalThis.WaffleRules;
     const boards = selected.filter(doc=>doc.kind === "pcb").map(doc=>{
       const nets = new Set();
       for (const item of doc.items) {
@@ -898,7 +898,7 @@ globalThis.AtriumEagleExport = (() => {
       return Object.fromEntries(Object.keys(value).sort().map(key=>[key,normal(value[key])]));
     }
     const selector = scope => scope?.languageVersion === undefined ? scope || {kind:"all"} :
-      globalThis.AtriumDesignQueryRecord?.toSelector(scope);
+      globalThis.WaffleDesignQueryRecord?.toSelector(scope);
     // Rule-book adoption assigns a native ID and can bind the same stock template to each imported board.
     const signature = ({id,origin,priority,boards,exceptBoards,scope,scope2,...values}) =>
       JSON.stringify(normal({...values,scope:selector(scope) ?? scope,...(scope2 ? {scope2:selector(scope2) ?? scope2} : {})}));
@@ -924,7 +924,7 @@ globalThis.AtriumEagleExport = (() => {
     }
   }
   function prepare(model,options,sink) {
-    const project = globalThis.AtriumTranslatorProvenance?.toLegacy(model,options.provenance) || model;
+    const project = globalThis.WaffleTranslatorProvenance?.toLegacy(model,options.provenance) || model;
     const scope = options.scope || (options.documentId ? "document" : "project");
     if (!["project","document","documents"].includes(scope)) throw Error("Unknown EAGLE export scope.");
     const selected = scope === "document" ? project.documents.filter(doc=>doc.id === options.documentId) : project.documents;

@@ -72,8 +72,8 @@ own layer colours in the editor (it shows both ΔE figures live).
 | `type` | yes | `dark`, `light`, `hc-dark` or `hc-light`. It picks the derivation defaults, the CSS base block and `color-scheme` |
 | `extends` | no | A theme id to start from (`ember`, `user:…`, `ext:…/…`). Missing bases fall back to the type's defaults, with a warning |
 | `palette` | no | Base colours: `background`, `surface`, `foreground`, `accent`, `primary`, `selection`, `focus`, `border`, `error`, `warning`, `success`, `info`. Opaque hex |
-| `colors` | no | Any UI token from `AtriumTheme.TOKENS` (with or without `--`). Hex; `#rrggbbaa` is allowed for shadows and translucent fills |
-| `canvas.pcb.system` | no | PCB system colours (`AtriumPCBAppearance.defaultSystem` keys: workspace, board, grids, edge, holes, dim, selection, connection, origin, padText) |
+| `colors` | no | Any UI token from `WaffleTheme.TOKENS` (with or without `--`). Hex; `#rrggbbaa` is allowed for shadows and translucent fills |
+| `canvas.pcb.system` | no | PCB system colours (`WafflePCBAppearance.defaultSystem` keys: workspace, board, grids, edge, holes, dim, selection, connection, origin, padText) |
 | `canvas.pcb.layers` | no | Layer colours by Waffle layer name: `Top`, `Bottom`, `Inner 1`…`Inner 126` (Inner 13+ repeat 1–12), `Silk`, `Bottom silk`, `Multi`, masks, pastes, `Keepout`, `Mechanical`, `Mechanical 1`…`32`, `Drill guide`, `Drill drawing` |
 | `canvas.sch` | no | Schematic `workspace`, `paper` (must stay light) and `grid` |
 | `syntax` | no | Scripting-console colours: keyword, string, number, comment, function, type, variable, operator, constant, punctuation. Applied as `--syn-<name>` |
@@ -81,7 +81,7 @@ own layer colours in the editor (it shows both ΔE figures live).
 | `id`, `author`, `description` | no | Metadata |
 
 **Fallbacks.** Whatever a theme leaves out is derived. `palette` (or the type's defaults) gives every
-surface, line, ink, status and shadow token (`AtriumThemes.derive`). Explicit `colors` override the
+surface, line, ink, status and shadow token (`WaffleThemes.derive`). Explicit `colors` override the
 derived ones. Then every text pair is checked: a derived colour that falls short is nudged until it
 passes, and derived surfaces move away from the ink when a mid-grey base would leave no legible ink.
 A colour the theme sets itself is never changed. It is reported instead: the editor lists it, and
@@ -93,7 +93,7 @@ and are not themed. That is why the sheet must stay light.
 
 ## Untrusted input
 
-Theme files come from anywhere, so `AtriumThemes.validate` treats them as data:
+Theme files come from anywhere, so `WaffleThemes.validate` treats them as data:
 
 - Only the keys above are read. An unknown key is an error, and every problem is listed.
 - Every colour must be a hex literal. Named colours, `rgb()`, `var()`, `url()` and anything with
@@ -137,9 +137,9 @@ to Dark.
 ## VS Code themes
 
 Preferences › Appearance › Import VS Code theme… (or Import theme… in the gallery and editor) reads a VS Code
-theme's workbench colours, maps them onto Waffle's tokens and derives the rest. `AtriumVSCode.convert`
+theme's workbench colours, maps them onto Waffle's tokens and derives the rest. `WaffleVSCode.convert`
 checks contrast. Syntax colours become the scripting-console syntax. Optionally they can also become
-copper layer colours. The result is saved as one of your themes (`AtriumVSCode.toDocument`,
+copper layer colours. The result is saved as one of your themes (`WaffleVSCode.toDocument`,
 `importAsTheme`).
 
 ## No flash on start
@@ -156,7 +156,7 @@ applies the theme.
 | File | Loaded | Role |
 |---|---|---|
 | `app/theme.js` | eager | Settings, CSS presets, accent derivation, the pre-paint cache, `register(id, entry)`, `useResolver`, menus |
-| `app/theme-library.js` | lazy (`AtriumThemes`) | Schema, `validate`, `derive`, `resolve`, built-in themes, registry, user and extension themes, `importText`, `exportJSON`, `select`, `preview`, `layerReport` |
+| `app/theme-library.js` | lazy (`WaffleThemes`) | Schema, `validate`, `derive`, `resolve`, built-in themes, registry, user and extension themes, `importText`, `exportJSON`, `select`, `preview`, `layerReport` |
 | `app/theme-picker.js` + `theme-ui.css` | lazy (`theme-picker`) | Quick pick, Appearance gallery with thumbnails, standalone Appearance dialog |
 | `app/theme-editor.js` | lazy (`theme-editor`) | Theme editor |
 | `app/pcb-appearance.js` | eager | Theme layer colours (between Altium's defaults and View Configuration overrides), `withPalette` for thumbnails |

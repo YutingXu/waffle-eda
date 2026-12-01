@@ -3,17 +3,17 @@
 const assert = require("node:assert/strict");
 for (const name of ["model","source-file","format-2-codec","format-2-units","format-2-values","format-2-model"])
   require(require("../support/app-source-paths.cjs").appFile(name+".js"));
-const F = AtriumFormat2, M = AtriumFormat2Model, p = Atrium.project("Additive metadata",[]);
-const sheet = p.documents[0], row = name => ({id:Atrium.id(),name});
+const F = WaffleFormat2, M = WaffleFormat2Model, p = Waffle.project("Additive metadata",[]);
+const sheet = p.documents[0], row = name => ({id:Waffle.id(),name});
 const savedQuery = {...row("Sheet items"),scope:{documentId:sheet.id},query:{languageVersion:1,source:"object"},columns:["kind"]};
 const savedView = {...row("Review"),documentId:sheet.id,camera:{center:[1,2.5],scale:1.5,referenceScale:2,rotationRadians:0,flipped:false},
   viewport:{pixelWidth:1200,pixelHeight:800},selection:[],filter:{scope:{savedQueryId:savedQuery.id},mask:true,highlight:false}};
 const slide = {...row("Intro"),notes:"Review this slide.",aspect:"16:9",source:{kind:"savedView",savedViewId:savedView.id}};
-const link = {id:Atrium.id(),source:{objectId:sheet.id,documentId:sheet.id,kind:"schematic"},
+const link = {id:Waffle.id(),source:{objectId:sheet.id,documentId:sheet.id,kind:"schematic"},
   target:{projectId:p.id,objectId:savedQuery.id},label:"Open query"};
-const anchor = {id:Atrium.id(),kind:"pin",documentId:sheet.id,ownerId:Atrium.id(),terminal:"1"};
-const pdf = {id:Atrium.id(),sha256:"a".repeat(64),byteLength:128,title:"Bench datasheet",pageCount:2};
-const note = {id:Atrium.id(),datasheetId:pdf.id,page:2,region:[10,20,30,40],type:"note",text:"Confirm the rating"};
+const anchor = {id:Waffle.id(),kind:"pin",documentId:sheet.id,ownerId:Waffle.id(),terminal:"1"};
+const pdf = {id:Waffle.id(),sha256:"a".repeat(64),byteLength:128,title:"Bench datasheet",pageCount:2};
+const note = {id:Waffle.id(),datasheetId:pdf.id,page:2,region:[10,20,30,40],type:"note",text:"Confirm the rating"};
 const metadata = {savedQueries:[savedQuery],savedViews:[savedView],slides:[slide],links:{[link.id]:link},linkAnchors:{[anchor.id]:anchor},
   datasheets:[pdf],datasheetAnnotations:[note]};
 const original = M.fromEditor(p);
@@ -39,7 +39,7 @@ assert.throws(() => M.manifestEdits(original.manifest,duplicate),/saved query re
 const malformed = {...requested,datasheetAnnotations:[{...note,region:[40,20,30,50]}]};
 assert.throws(() => M.manifestEdits(original.manifest,malformed),/datasheetAnnotation record/i);
 const wrong = F.create({...original.manifest.header,formatVersion:"2.0"},[
-  ...original.manifest.records(),{kind:"projectSetting",id:Atrium.id(),key:"savedQueries",value:[savedQuery]},
+  ...original.manifest.records(),{kind:"projectSetting",id:Waffle.id(),key:"savedQueries",value:[savedQuery]},
 ],M.readOptions("project",p.id));
 assert.throws(() => M.manifest(wrong),/reserved native savedQueries/i);
 console.log("Seven optional metadata kinds preserve 2.0 owners and remain opaque to an older reader");

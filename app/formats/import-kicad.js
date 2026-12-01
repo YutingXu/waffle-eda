@@ -4,9 +4,9 @@
 // Coordinates are millimetres with Y down in both programs, so points carry over
 // unchanged. KiCad angles turn counter-clockwise on screen; Waffle's turn the other
 // way, so every angle is negated (the inverse of kicad-export.js).
-globalThis.AtriumKiCadImport = (() => {
-  const A = Atrium, {all, one, val, num, xy, flag} = AtriumSexpr;
-  const F = () => AtriumImportFormats, G = () => AtriumImportFormats.geom;
+globalThis.WaffleKiCadImport = (() => {
+  const A = Waffle, {all, one, val, num, xy, flag} = WaffleSexpr;
+  const F = () => WaffleImportFormats, G = () => WaffleImportFormats.geom;
   const isL = Array.isArray;
   const P = p => G().P(p);
   function requiredPoint(tuple) {
@@ -316,7 +316,7 @@ globalThis.AtriumKiCadImport = (() => {
     return set;
   }
   function applyBoardExpansions(doc, margins) {
-    const R = globalThis.AtriumRules;
+    const R = globalThis.WaffleRules;
     if (!R || (margins?.mask === undefined && margins?.paste === undefined)) return false;
     const rules = restoreRuleOrigins(R.migrate(doc.rules), doc.rules?.list);
     for (const rule of rules.list) {
@@ -333,13 +333,13 @@ globalThis.AtriumKiCadImport = (() => {
   const makeRule = (id,name,type,priority,scope,values) => ({id,name,type,priority,scope,enabled:true,...values});
   function classRuleList(set){
     // Keep Waffle's mechanical pad defaults off vias imported without constraints.
-    const pad=globalThis.AtriumDesignQueryRecord.create("pad"), R=globalThis.AtriumRules;
+    const pad=globalThis.WaffleDesignQueryRecord.create("pad"), R=globalThis.WaffleRules;
     return set.list.filter(r=>r.type!=="viaStyle"||r.id.startsWith("KiCadViaClass-")).map(r=>
       (r.type==="holeSize"||r.type==="annularRing")&&R.kit.allScope(r.scope) ?
         {...r, scope:pad, origin:{kind:"default",key:r.id}} : r);
   }
   function setClassRules(doc, defaults, overrides, classes, members, audit) {
-    const R=globalThis.AtriumRules, set=R.migrate(F().rulesFrom(defaults,overrides));
+    const R=globalThis.WaffleRules, set=R.migrate(F().rulesFrom(defaults,overrides));
     set.list=classRuleList(set);
     // A KiCad class describes new routing. Keep the named scope so re-export
     // can recover its sizes without guessing from a member's net rules.
@@ -364,7 +364,7 @@ globalThis.AtriumKiCadImport = (() => {
   const className = s => typeof s === "string" && s.length <= 128 && !!s && s === s.trim() && s !== "__proto__";
   // text: the file, or an already parsed tree (library-import-kicad.js wraps a .kicad_mod footprint).
   function readBoard(name, text, sink, libraryFootprint = false, audit = observations(sink, name)) {
-    const t = typeof text === "string" ? AtriumSexpr.parse(text) : text;
+    const t = typeof text === "string" ? WaffleSexpr.parse(text) : text;
     leadingLocks(t);
     if (t[0] !== "kicad_pcb") throw Error("This is not a KiCad board (kicad_pcb).");
     audit?.children(t);
@@ -655,7 +655,7 @@ globalThis.AtriumKiCadImport = (() => {
     const knownPads = doc.items.filter(i => i.kind === "part").length;
     notes.add("Imported " + knownPads + " footprints, " + doc.items.filter(i => i.kind === "track").length + " tracks, " +
       doc.items.filter(i => i.kind === "via").length + " vias and " + doc.items.filter(i => i.kind === "polygon").length + " zones");
-    if (doc.pcbDrawing?.pours?.length) doc.sourcePourSignature = AtriumPCBPours.signature(doc, new Map(defs.list.map(d => [d.id, d])));
+    if (doc.pcbDrawing?.pours?.length) doc.sourcePourSignature = WafflePCBPours.signature(doc, new Map(defs.list.map(d => [d.id, d])));
     doc.notes = notes.list();
     if (audit && !libraryFootprint) for (const n of doc.notes) if (!/^Imported \d+ footprints/.test(n)) audit.note(n);
     return {documents: [doc], library: defs.list, notes: doc.notes.slice()};
@@ -883,7 +883,7 @@ globalThis.AtriumKiCadImport = (() => {
     // Stored fill (filled_polygon, one fractured ring each; a single-layer zone
     // of KiCad 5 omits the layer): kept as the zone's current copper, linked
     // to the copper it touches when the board is first inspected
-    // (AtriumPolygonPour.adopt). Refilling (Repour) regenerates it.
+    // (WafflePolygonPour.adopt). Refilling (Repour) regenerates it.
     const fills = all(k, "filled_polygon").map(f => ({layer: L.layer(val(f, "layer") ?? layers[0]), ring: pts(f).map(P), ...(storedFills ? {source: f} : {})})).filter(f => f.ring.length >= 3);
     for (const ln of layers) {
       const l = L.layer(ln);
@@ -908,10 +908,10 @@ globalThis.AtriumKiCadImport = (() => {
       }
       doc.items.push(item);
       const own = fills.filter(f => f.layer === l);
-      if (own.length && globalThis.AtriumPCBPours?.region) {
+      if (own.length && globalThis.WafflePCBPours?.region) {
         const drawing = doc.pcbDrawing ||= {annotations: {}};
         (drawing.pours ||= []).push(...own.map(f => {
-          const region = AtriumPCBPours.region([f.ring], l, net, {polygon: item.id, links: []});
+          const region = WafflePCBPours.region([f.ring], l, net, {polygon: item.id, links: []});
           storedFills?.set(f.source, region);
           return region;
         }));
@@ -1062,7 +1062,7 @@ globalThis.AtriumKiCadImport = (() => {
   }
 
   function readSheet(name, text, sink) {
-    const t = AtriumSexpr.parse(text);
+    const t = WaffleSexpr.parse(text);
     if (t[0] !== "kicad_sch") throw Error("This is not a KiCad schematic (kicad_sch).");
     const audit = observations(sink, name);
     audit?.children(t);
@@ -1224,7 +1224,7 @@ globalThis.AtriumKiCadImport = (() => {
         if(!center || !(scale>0) || !encoded || encoded.length>7999900 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)){
           notes.add("Unsupported embedded image data or dimensions.");return;
         }
-        const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0)),meta=AtriumSexpr.pngInfo(bytes);
+        const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0)),meta=WaffleSexpr.pngInfo(bytes);
         if(!meta){notes.add("Unsupported embedded image encoding.");return;}
         const w=meta.width*25.4/meta.ppi*scale,h=meta.height*25.4/meta.ppi*scale;
         doc.items.push({id:A.id(),kind:"image",x:r4(center[0]-w/2),y:r4(center[1]-h/2),w:r4(w),h:r4(h),
@@ -1287,7 +1287,7 @@ globalThis.AtriumKiCadImport = (() => {
   // signals.js §7) on the wire or label there.
   function netClassDirectives(doc, list, defs, notes, audit) {
     const onWire = (p, i) => i.points.some((q, n) => n > 0 && A.nearSegment(p, i.points[n - 1], q) < .0001);
-    const label = i => ["netlabel", "offsheet", "port"].includes(i.kind) && !globalThis.AtriumSchObjects?.isBus?.(i.text);
+    const label = i => ["netlabel", "offsheet", "port"].includes(i.kind) && !globalThis.WaffleSchObjects?.isBus?.(i.text);
     for (const k of list) {
       const at = xy(k, "at"), p = at && P(at), fields = all(k, "property").map(f => [String(f[1] ?? ""), String(f[2] ?? "")]);
       const classes = fields.filter(([n, v]) => /^net ?class$/i.test(n) && v.trim()).flatMap(([, v]) => v.split(",").map(x => x.trim()).filter(Boolean));
@@ -1417,14 +1417,14 @@ globalThis.AtriumKiCadImport = (() => {
     return {scope:{kind,value},via};
   }
   function readCustomRules(name,text,sink) {
-    const tree=AtriumSexpr.parse("(custom-rules\n"+text+"\n)",{comments:true});
+    const tree=WaffleSexpr.parse("(custom-rules\n"+text+"\n)",{comments:true});
     if(val(tree,"version")!=="1")throw Error("Choose a KiCad version 1 custom rules file.");
     const audit=observations(sink,name), entries=all(tree,"rule");
     audit?.children(tree);
     return {documents:[],library:[],notes:[],kicadRules:{entries,audit}};
   }
   function applyCustomRules(board,source,minimumDiameter) {
-    const R=globalThis.AtriumRules, set=board&&R.migrate(board.rules), list=[], notes=F().notebook();
+    const R=globalThis.WaffleRules, set=board&&R.migrate(board.rules), list=[], notes=F().notebook();
     let priority=1;
     function add(type,scope,fields){
       const id="KiCadConstraint-"+priority;
@@ -1458,7 +1458,7 @@ globalThis.AtriumKiCadImport = (() => {
               if(floor!=null||max!=null)add("viaStyle",scope.scope,{diameterMin:floor,diameterMax:max});
               if(opt>0)add("viaStyle",scope.scope,{diameterPreferred:opt});
             }else{
-              const Q=globalThis.AtriumDesignQueryRecord;
+              const Q=globalThis.WaffleDesignQueryRecord;
               const holes=scope.via?Q.create(Q.fromSelector(scope.scope).source.replace(/^object/,"via")):scope.scope;
               if(min!=null||max!=null)add("holeSize",holes,{min:min??0,max:max??null});
               if(opt>0)add("viaStyle",scope.scope,{holePreferred:opt});
@@ -1615,7 +1615,7 @@ globalThis.AtriumKiCadImport = (() => {
       const shared = group.find(p => boardLinks.has(p.link))?.link || group[0].link;
       for (const p of group) p.link = shared;
     }
-    const pours = globalThis.AtriumPCBPours;
+    const pours = globalThis.WafflePCBPours;
     const checkedFills = new Set(), verifiedFills = new Map();
     let definitions;
     // The board parser signs the source fill before the selected rule files are linked.

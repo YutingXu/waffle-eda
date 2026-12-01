@@ -1,7 +1,7 @@
 "use strict";
 // Format-specific spelling only. Evaluation, units, case comparison, bindings and three-valued
-// logic belong to AtriumDesignQuery. The source map is transient and never enters a rule.
-globalThis.AtriumQueryExchange = (() => {
+// logic belong to WaffleDesignQuery. The source map is transient and never enters a rule.
+globalThis.WaffleQueryExchange = (() => {
   const MAX_LENGTH = 2000, MAX_TOKENS = 600, MAX_DEPTH = 40, MAX_STRING = 256, MAX_ARGS = 8;
 
   class QueryError extends Error {
@@ -254,7 +254,7 @@ globalThis.AtriumQueryExchange = (() => {
   const byValue = (dict,value) => Object.keys(dict).find(key => dict[key] === value);
   function issue(code,message,span) {return {code,message,span};}
   function refused(code,message,span) {return {ok:false,diagnostics:[issue(code,message,span)],map:[]};}
-  // Singular kinds match AtriumDesignQueryParser.kinds, which may not be loaded here; plurals keep the old spelling.
+  // Singular kinds match WaffleDesignQueryParser.kinds, which may not be loaded here; plurals keep the old spelling.
   const nativeKinds = new Set(("object part component resistor capacitor inductor led track arc via pad pin hole net layer wire bus busentry " +
     "netlabel port offsheet power powerport sheetsymbol junction polygon region fill text label graphic keepout room " +
     "signal tag rule document sheet library footprint drawing panel cell drawingview panelcell note calculation widget " +
@@ -265,7 +265,7 @@ globalThis.AtriumQueryExchange = (() => {
     const m = /^([A-Za-z]+)(?:\s+(?:where|in|on|near)\b|\s*$)/i.exec(s.trim());
     if (!m) return false;
     const head = m[1].toLowerCase();
-    return globalThis.AtriumDesignQueryParser?.kinds?.has(head) || nativeKinds.has(head);
+    return globalThis.WaffleDesignQueryParser?.kinds?.has(head) || nativeKinds.has(head);
   }
   function lower(input, foreign, options = {}) {
     if (typeof input !== "string") return refused("query-source","A scope must contain text.",[0,0]);
@@ -376,7 +376,7 @@ globalThis.AtriumQueryExchange = (() => {
   // Take only the public, checked native AST. An unsupported child invalidates the entire
   // emitted expression so that a foreign checker cannot silently widen a safety rule.
   function toAltium(scope, context, options={}) {
-    const design=globalThis.AtriumDesignQuery, quantities=globalThis.AtriumCalculationCore;
+    const design=globalThis.WaffleDesignQuery, quantities=globalThis.WaffleCalculationCore;
     if (!design) return refused("query-compiler-unavailable","The native query compiler is unavailable.",[0,scope?.source?.length||0]);
     const compiled=design.compile(scope,context);
     if (!compiled.ok || !compiled.plan) return {ok:false,diagnostics:compiled.diagnostics || [],map:[]};
@@ -456,4 +456,4 @@ globalThis.AtriumQueryExchange = (() => {
     toAltium,originalSpan,translateResult,nativeInput,kinds,fields,bools,relations,sourceFields,sourceKinds,sourceRelations,
     altiumText,byValue});
 })();
-if (typeof module !== "undefined") module.exports = globalThis.AtriumQueryExchange;
+if (typeof module !== "undefined") module.exports = globalThis.WaffleQueryExchange;

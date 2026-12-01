@@ -223,7 +223,7 @@ enum HostFiles {
     }()
 
     static func failure(_ message: String, code: Int = 1) -> NSError {
-        NSError(domain: "AtriumHost", code: code, userInfo: [NSLocalizedDescriptionKey: message])
+        NSError(domain: "WaffleHost", code: code, userInfo: [NSLocalizedDescriptionKey: message])
     }
 
     /// An absolute, canonical path from page input, or nil. Rejects relative paths, NUL bytes,

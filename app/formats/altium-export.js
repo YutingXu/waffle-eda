@@ -13,11 +13,11 @@
 // Lazy: app/lazy.js loads this file on the first use of the action; the editor's lazy gate runs
 // the action once it has registered. DOM-free except open().
 //
-//   AtriumAltiumExport.exportProject(project) -> {name, files:[{name, content, bytes}], bytes (zip),
+//   WaffleAltiumExport.exportProject(project) -> {name, files:[{name, content, bytes}], bytes (zip),
 //                                                 diagnostics, counts}
-//   AtriumAltiumExport.exportSchematic(project, doc) / exportBoard(project, doc) -> {name, content, bytes, diagnostics, counts}
-globalThis.AtriumAltiumExport = (() => {
-  const A = () => globalThis.Atrium;
+//   WaffleAltiumExport.exportSchematic(project, doc) / exportBoard(project, doc) -> {name, content, bytes, diagnostics, counts}
+globalThis.WaffleAltiumExport = (() => {
+  const A = () => globalThis.Waffle;
   const MIL = .0254, DXP = .254, FRAC = .00000254;
   const stepNotice = "Altium Designer can open ASCII STEP body references as plain extrusions, even with the STEP files beside the board. To restore a body in Altium, open its 3D Body properties, choose Embed Model and select its STEP file. Check the position and rotation.";
   const nativeBodyRoute = "For an imported binary PCB, choose File → Export → Export Design… → Altium source copy and select the original .PcbDoc to preserve embedded models with supported edits.";
@@ -115,11 +115,11 @@ globalThis.AtriumAltiumExport = (() => {
     const Atr = A(), doc = typeof requested === "string" ? project.documents.find(d => d.id === requested) : requested;
     if (doc?.kind !== "schematic") throw Error("Choose a schematic sheet to export.");
     const defs = new Map(project.library.map(d => [d.id, d])), notes = notebook(), report = observer ? observer.diagnostics(notes.add) : notes.add;
-    const notebookValues = globalThis.AtriumCalculationRecords, fidelity = [];
+    const notebookValues = globalThis.WaffleCalculationRecords, fidelity = [];
     const evaluations = snapshot || notebookValues?.frozen(project,doc);
     const counts = {components: 0, pins: 0, wires: 0, junctions: 0, labels: 0, graphics: 0, sheetSymbols: 0};
     for (const m of doc.notes || []) notes.add(m);
-    const box = Atr.docBounds(doc, defs) || [0, 0, 100, 100], layout = globalThis.AtriumSchematicOutput?.page(doc,defs,"altium");
+    const box = Atr.docBounds(doc, defs) || [0, 0, 100, 100], layout = globalThis.WaffleSchematicOutput?.page(doc,defs,"altium");
     // Shift so the drawing's lower left sits 1 inch inside the sheet, on a 100 mil grid.
     const step = 2.54, ox = layout ? -layout.left : Math.ceil((25.4 - box[0]) / step) * step, top = box[3];
     const height = Math.max(box[3] - box[1], 1), width = Math.max(box[2] - box[0], 1);
@@ -153,7 +153,7 @@ globalThis.AtriumAltiumExport = (() => {
     function curveRecords(owner, partId, s, world, ink) {
       const vec = (c, d) => { const p = world([c[0] + d[0], c[1] + d[1]]), q = world(c); return [p[0] - q[0], p[1] - q[1]]; };
       let c, a, b, sweep;
-      const C = globalThis.AtriumSchCurves, arc = Atr.pathArc(s), bezier = !arc && C?.bezier(s);
+      const C = globalThis.WaffleSchCurves, arc = Atr.pathArc(s), bezier = !arc && C?.bezier(s);
       if (bezier) return owned(owner, partId, [["RECORD", 5], ["LINEWIDTH", 1], ["COLOR", ink], ...pts(bezier.map(world))]);
       const sym = !arc && C?.arc(s), el = !arc && !sym && C?.ellipse(s);
       // Every curve as c + a·cos t + b·sin t over sweep degrees, in sheet coordinates.
@@ -209,7 +209,7 @@ globalThis.AtriumAltiumExport = (() => {
         const box=art?.box||[i.x,i.y,i.x+i.w,i.y+i.h];
         if(art?.type==="image" && !observer.primaryOnly){
           const data=Uint8Array.from(atob(art.data),c=>c.charCodeAt(0));
-          const leaf="notebook-"+globalThis.AtriumSourceFile.sha256(data)+".png";
+          const leaf="notebook-"+globalThis.WaffleSourceFile.sha256(data)+".png";
           push([["RECORD",30],...at("LOCATION",[box[0],box[3]]),...at("CORNER",[box[2],box[1]]),
             ["FILENAME",leaf],["EMBEDIMAGE","F"],["KEEPASPECT","T"],["UNIQUEID",uniqueId(i.id)]]);
           if(!imageCompanions.some(f=>f.name===leaf))imageCompanions.push({name:leaf,bytes:data,document:leaf});
@@ -312,7 +312,7 @@ globalThis.AtriumAltiumExport = (() => {
       } else if (i.kind === "graphic") {
         if (shapeRecords(-1, -1, {...i, kind: "path"}, p => p, 128) >= 0) counts.graphics++;
       } else if (i.kind === "busentry") {
-        const end = globalThis.AtriumSchObjects?.busEntryEnd ? AtriumSchObjects.busEntryEnd(i) : [i.x + (i.size || 2.54), i.y - (i.size || 2.54)];
+        const end = globalThis.WaffleSchObjects?.busEntryEnd ? WaffleSchObjects.busEntryEnd(i) : [i.x + (i.size || 2.54), i.y - (i.size || 2.54)];
         push([["RECORD", 37], ...at("LOCATION", [i.x, i.y]), ...at("CORNER", end), ["LINEWIDTH", 1], ["COLOR", 8388608]]); counts.graphics++;
       } else if (i.kind === "noerc") {
         push([["RECORD", 22], ...at("LOCATION", [i.x, i.y]), ["COLOR", 255], ["ISACTIVE", "T"]]); counts.graphics++;
@@ -334,7 +334,7 @@ globalThis.AtriumAltiumExport = (() => {
         push([["RECORD",4], ...at("LOCATION",[i.x+1.27,i.y+2.54]), ["COLOR",128], ["FONTID",1], ["TEXT",text(i.text)]]);
         counts.graphics += 2; report("Named frame written as an editable rectangle and title.");
       } else if (i.kind === "textframe" && i.math === true) {
-        const value = globalThis.AtriumMath?.layout(i.text, {display:true}).plain || i.text;
+        const value = globalThis.WaffleMath?.layout(i.text, {display:true}).plain || i.text;
         push([["RECORD", 4], ...at("LOCATION", [i.x, i.y]), ["COLOR", 8388608], ["FONTID", 1], ["TEXT", text(value)], ["UNIQUEID", uniqueId(i.id)]]);
         counts.graphics++; report("Equation " + i.id + " was converted to static text.");
       } else if (i.kind === "textframe") {
@@ -350,7 +350,7 @@ globalThis.AtriumAltiumExport = (() => {
           counts.graphics++; continue;
         }
         const rich=i.richText || i.math || i.widget || i.calculation || i.sticky || i.callout;
-        const note=rich && globalThis.AtriumNotebook?.describe(project,doc,i);
+        const note=rich && globalThis.WaffleNotebook?.describe(project,doc,i);
         const value=note?.text ?? i.text ?? "",x0=Math.min(i.x,i.x+i.w),x1=Math.max(i.x,i.x+i.w),y0=Math.min(i.y,i.y+i.h),y1=Math.max(i.y,i.y+i.h);
         push([["RECORD",28],...at("LOCATION",[x0,y1]),...at("CORNER",[x1,y0]),["FONTID",1],["WORDWRAP","T"],["CLIPTORECT","T"],
           ["SHOWBORDER",T(i.border!==false)],["ALIGNMENT",1],["TEXT",text(value.replace(/\r?\n/g,"~1"))]]);counts.graphics++;
@@ -384,7 +384,7 @@ globalThis.AtriumAltiumExport = (() => {
   // class it exports as; a signal is its nets.
   function altiumScope(scope, project, doc) {
     const q = v => "'" + String(v).replace(/'/g, "''") + "'";
-    const env = globalThis.AtriumSignals?.scopeEnv?.(doc, project), S = globalThis.AtriumSignals;
+    const env = globalThis.WaffleSignals?.scopeEnv?.(doc, project), S = globalThis.WaffleSignals;
     const nets = name => { const n = env ? [...env.netsOfSignal(name)].sort() : []; return n.length ? "(" + n.map(x => "InNet(" + q(x) + ")").join(" Or ") + ")" : "InDifferentialPair(" + q(name) + ")"; };
     // A tag is the class it exports as (its net class, else its pair class), else its nets.
     const tag = name => { const t = env?.model.store.tags?.find(x => x.name.toLowerCase() === String(name).toLowerCase()) || {name}, nc = S ? S.exportName(t, "net") : name, pc = S ? S.exportName(t, "pair") : null;
@@ -392,11 +392,11 @@ globalThis.AtriumAltiumExport = (() => {
       const n = env ? [...env.netsOfTag(name)].sort() : []; return n.length ? "(" + n.map(x => "InNet(" + q(x) + ")").join(" Or ") + ")" : "InNetClass(" + q(name) + ")"; };
     // Altium's InDifferentialPair is one pair: a diff signal of several stages is each stage's pair.
     const pair = name => { const st = env ? env.model.stages().filter(x => x.signal.toLowerCase() === String(name).toLowerCase()) : []; return st.length > 1 ? "(" + st.map(x => "InDifferentialPair(" + q(x.name) + ")").join(" Or ") + ")" : "InDifferentialPair(" + q(name) + ")"; };
-    const exchange=globalThis.AtriumQueryExchange, design=globalThis.AtriumDesignQuery;
+    const exchange=globalThis.WaffleQueryExchange, design=globalThis.WaffleDesignQuery;
     if (!exchange || !design) return {ok:false,diagnostics:[{message:"The Altium scope translator is unavailable."}]};
     let native=scope;
     if (!native?.languageVersion) {
-      try {native=scope?.kind==="query" ? exchange.fromClassic(scope.value).scope : globalThis.AtriumDesignQueryRecord.fromSelector(scope);}
+      try {native=scope?.kind==="query" ? exchange.fromClassic(scope.value).scope : globalThis.WaffleDesignQueryRecord.fromSelector(scope);}
       catch(e){return {ok:false,diagnostics:[{message:e.message}]};}
     }
     return exchange.toAltium(native,design.context(project,doc),{expand(family,name){
@@ -419,12 +419,12 @@ globalThis.AtriumAltiumExport = (() => {
   // Designer 26 reads DXPRule as the authoritative constraints. Its own ASCII
   // writer also emits a Protel legacy Rule that can disable a complex query.
   function writeBoardRules(doc, project, set, encode, write, skipped, report, observer, scopeProblems) {
-    const R = globalThis.AtriumRules, sources = doc.sourceRules || [], current = (set?.list || []).map(r => observer?.precision?.rule(doc,r) || r);
+    const R = globalThis.WaffleRules, sources = doc.sourceRules || [], current = (set?.list || []).map(r => observer?.precision?.rule(doc,r) || r);
     const records = sources.map(line => sourceRuleFields(line));
     const legacyRows = new Set(records.filter((fields,i)=>fields.has("SCOPE1COUNT") || /(?:^|\|)RECORD=Rule(?:\||$)/i.test(sources[i])));
     const writeSource = fields => write(fields,!fields.has("SCOPE1EXPRESSION") && legacyRows.has(fields));
-    if (records.length && (!set || !R?.replaceWithSource || !globalThis.AtriumAltiumRules ||
-          project.rules?.list && !globalThis.AtriumProjectRules?.originRecords)) {
+    if (records.length && (!set || !R?.replaceWithSource || !globalThis.WaffleAltiumRules ||
+          project.rules?.list && !globalThis.WaffleProjectRules?.originRecords)) {
       for (const [i,fields] of records.entries()) {
         writeSource(fields);
         observer?.observed(doc,"Rules record " + (i+1),"Source design rule","kept");
@@ -434,7 +434,7 @@ globalThis.AtriumAltiumExport = (() => {
     }
     const originals = new Map(), stock = new Map(), controlled = new Set(set ? doc.appliedSourceRuleRecords : []);
     const origins = new Map(), byName = new Map(), sourcePriorities = new Map();
-    const projectRules = globalThis.AtriumProjectRules;
+    const projectRules = globalThis.WaffleProjectRules;
     const owned = new Map((project.rules?.list || []).filter(rule => projectRules?.appliesToBoard(rule, doc.id)).map(rule => [rule.id, rule]));
     const stockByTypeAndName = new Map();
     const identity = f => (f.get("RULEKIND") || "").toLowerCase() + "\0" + (f.get("NAME") || "").toLowerCase();
@@ -442,7 +442,7 @@ globalThis.AtriumAltiumExport = (() => {
     const signature = ({id, ...fields}) => JSON.stringify(fields, (_, value) =>
       value && typeof value === "object" && !Array.isArray(value)
         ? Object.fromEntries(Object.keys(value).sort().map(key => [key,value[key]])) : value);
-    if (records.length && R?.replaceWithSource && globalThis.AtriumAltiumRules) {
+    if (records.length && R?.replaceWithSource && globalThis.WaffleAltiumRules) {
       const defaults = R.migrate(null);
       for (const rule of defaults.list) {stock.set(rule.id, rule); stockByTypeAndName.set(slot(rule), rule);}
       const baseline = R.replaceWithSource(defaults, sources, doc);
@@ -485,7 +485,7 @@ globalThis.AtriumAltiumExport = (() => {
       // Early UUID-based books have no default provenance. Recover an unchanged
       // template only if its complete rule still matches and the source owns that name.
       const older = record && !origin && !record.boards && !record.exceptBoards && !record.severity && !record.where &&
-        globalThis.AtriumUUID?.isV7(r.id) && stockByTypeAndName.get(slot(r));
+        globalThis.WaffleUUID?.isV7(r.id) && stockByTypeAndName.get(slot(r));
       const olderFields = older && encode(older);
       const inherited = proven?.type === r.type ? proven : olderFields && byName.get(identity(olderFields)) &&
         signature(older) === signature(local) ? older : null;
@@ -548,7 +548,7 @@ globalThis.AtriumAltiumExport = (() => {
   // pads, start pad, both pads of each series part in order, end pad. The GUID and pad UNIQUEIDs of an
   // imported xSignal are kept; a new one gets a GUID only.
   function pinPairFields(project, doc) {
-    const S = globalThis.AtriumSignals, src = globalThis.AtriumAltiumRules?.classes?.(doc.sourceClasses || []) || {ids: {}};
+    const S = globalThis.WaffleSignals, src = globalThis.WaffleAltiumRules?.classes?.(doc.sourceClasses || []) || {ids: {}};
     const raw = new Map((doc.sourceClasses || []).filter(l => /^RECORD=xSignal\|/i.test(l)).map(l => { const f = Object.fromEntries(l.split("|").map(x => [x.slice(0, x.indexOf("=")), x.slice(x.indexOf("=") + 1)])); return [f.NAME, f]; }));
     let list = [];
     try { list = S ? S.model(project, doc).xSignals() : []; } catch { list = []; }
@@ -589,7 +589,7 @@ globalThis.AtriumAltiumExport = (() => {
     const ext = Atr.docBounds?.(doc, defs) || Atr.bounds(doc.outline?.length ? doc.outline : [[0, 0]]) || [0, 0, 0, 0];
     const step = 2.54, sx = ext[0] < 0 ? Math.ceil((25.4 - ext[0]) / step) * step : 0, sy = -ext[3] < 0 ? Math.ceil((25.4 + ext[3]) / step) * step : 0;
     const X = v => mil(v + sx), Y = v => mil(sy - v), XY = (kx, ky, p) => [[kx, X(p[0])], [ky, Y(p[1])]];
-    const rot = a => globalThis.AtriumTranslatorPrecision?.angle(a) ?? n4(mod(-(a || 0), 360));
+    const rot = a => globalThis.WaffleTranslatorPrecision?.angle(a) ?? n4(mod(-(a || 0), 360));
     // A locked free object: every record written for it (its Polygon record, or each primitive it is
     // drawn with) carries LOCKED=TRUE. A component states its own lock; its primitives have none.
     let lockedObject = false;
@@ -615,7 +615,7 @@ globalThis.AtriumAltiumExport = (() => {
           ["SA" + k, arc ? g.ccw ? g.start : g.end : 0], ["EA" + k, arc ? g.ccw ? g.end : g.start : 0], ["R" + k, arc ? mil(g.r) : "0mil"]];
       });
     }
-    const perimeter = globalThis.AtriumBoardShape?.fresh(doc)?.contour;
+    const perimeter = globalThis.WaffleBoardShape?.fresh(doc)?.contour;
     if (outline.length >= 3) {
       // A Board uses consecutive vertex pairs. The last row terminates its last edge.
       const edges = perimeter ? perimeter.slice() : outline.map(a => ({kind:"line",a}));
@@ -642,7 +642,7 @@ globalThis.AtriumAltiumExport = (() => {
     const mark = l => { const m = /^Inner (\d+)$/.exec(l || ""); if (m) inner.add(+m[1]); };
     for (const i of doc.items) { mark(i.layer); mark(i.fromLayer); mark(i.toLayer); }
     let stack = null;
-    try { stack = doc.stackup ? globalThis.AtriumStackup?.get?.(doc, defs) || doc.stackup : null; } catch { stack = doc.stackup || null; }
+    try { stack = doc.stackup ? globalThis.WaffleStackup?.get?.(doc, defs) || doc.stackup : null; } catch { stack = doc.stackup || null; }
     const copper = (stack?.layers || []).filter(l => COPPER.test(l.key || ""));
     for (const l of copper) mark(l.key);
     const chain = ["Top", ...[...inner].sort((a, b) => a - b).filter(k => k <= 30).map(k => "Inner " + k), "Bottom"];
@@ -680,7 +680,7 @@ globalThis.AtriumAltiumExport = (() => {
     const tick = MIL / 10000;
     for (const zone of observer ? observer.items(doc,zones,() => counts.polygons) : zones) {
       const id = zoneRecords.get(zone.id), layer = zone.powerPlane?.sourceLayer || layerOf(zone.layer);
-      const exact = globalThis.AtriumBoardShape?.regionOf(zone)?.contour;
+      const exact = globalThis.WaffleBoardShape?.regionOf(zone)?.contour;
       const edges = exact ? exact.slice() : zone.points.map(a => ({kind:"line",a}));
       const first = edges[0].kind === "arc" ? Atr.arcPoint(edges[0],edges[0].start) : edges[0].a;
       if (exact || !Atr.same(first,edges.at(-1).a)) edges.push({kind:"line",a:first});
@@ -703,7 +703,7 @@ globalThis.AtriumAltiumExport = (() => {
       if (zone.connectStyle && zone.connectStyle !== "relief" || zone.clearance != null)
         report("Pour connect styles and clearances come from Altium's design rules. Per-pour overrides require review after repouring in Altium.");
     }
-    const drawing = doc.pcbDrawing, P = globalThis.AtriumPolygonPour, archive = globalThis.AtriumPCBPours;
+    const drawing = doc.pcbDrawing, P = globalThis.WafflePolygonPour, archive = globalThis.WafflePCBPours;
     let saved = drawing?.pours || [], replaced = new Set();
     if (saved.length || drawing?.sourceHatchSignature || Object.keys(drawing?.pourSignatures || {}).length || doc.items.some(i => i.sourcePour != null)) {
       if (P && archive) {
@@ -740,7 +740,7 @@ globalThis.AtriumAltiumExport = (() => {
       counts.fills++; return true;
     }
     function regionRecord(points, shape, layer, net, owner, kind, extra = [], raw = null, sub = -1) {
-      const S = globalThis.AtriumBoardShape;
+      const S = globalThis.WaffleBoardShape;
       // Straight native hole vertices are already precise. Display flattening
       // rounds to a nanometre, enough to push a tangential hole beyond its wall.
       const holes = raw ? raw.slice(1) : (shape?.cutouts || []).map(c =>
@@ -769,7 +769,7 @@ globalThis.AtriumAltiumExport = (() => {
       });
       push(fields); counts.regions++;
     }
-    const shapeAPI = globalThis.AtriumBoardShape, boardShape = shapeAPI?.fresh(doc);
+    const shapeAPI = globalThis.WaffleBoardShape, boardShape = shapeAPI?.fresh(doc);
     for (const [i, contour] of (boardShape?.cutouts || []).entries())
       regionRecord([], shapeAPI.cutoutRegion(boardShape,i) || {contour}, "MULTILAYER", "", null, "board cutout");
     const justifications=["top-left","middle-left","bottom-left","top-center","center","bottom-center","top-right","middle-right","bottom-right"];
@@ -786,10 +786,10 @@ globalThis.AtriumAltiumExport = (() => {
         let offset=null;
         if(matches && box.sourceJustify===justify && Array.isArray(box.writingOffset) && box.writingOffset.length===2 && box.writingOffset.every(Number.isFinite))
           offset=box.writingOffset;
-        else if(globalThis.AtriumPCBText){
+        else if(globalThis.WafflePCBText){
           // Changed lettering and earlier projects have no matching saved pen offset.
           // Align their actual ink to the same box in the native lower-left writing frame.
-          const T=globalThis.AtriumPCBText, item={...o,mirrored:false,justify};
+          const T=globalThis.WafflePCBText, item={...o,mirrored:false,justify};
           const placed=T.layoutItem(item,layer).box;
           const writing=T.layoutItem({...item,justify:"bottom-left",sourceTextBox:box?{...box,mode:"baseline"}:undefined},layer).box;
           offset=[placed[0]-writing[0],placed[1]-writing[1]];
@@ -831,7 +831,7 @@ globalThis.AtriumAltiumExport = (() => {
       if (!layer) { report("Graphics on layers Altium has no equivalent for (" + raw + ") omitted."); return; }
       const extra = keep ? [["KEEPOUT", "TRUE"], ["KEEPOUTRESTRICTIONS", o.keepoutRestrictions]] : [...pourParent(o), ...maskFields(o)];
       if (keep && o.keepout === true) report("Single-layer keep-outs are written as keep-out primitives on their copper layer (KEEPOUT=TRUE).");
-      if (o.dimension && globalThis.AtriumPCBDraw) { for (const p of AtriumPCBDraw.dimensionPrimitives(o)) graphic({...p, dimension: undefined}, owner, world, angle, partLayer); report("Dimensions export as lines and text (Altium dimension objects are not written)."); return; }
+      if (o.dimension && globalThis.WafflePCBDraw) { for (const p of WafflePCBDraw.dimensionPrimitives(o)) graphic({...p, dimension: undefined}, owner, world, angle, partLayer); report("Dimensions export as lines and text (Altium dimension objects are not written)."); return; }
       if (o.kind === "text" || o.kind === "label") {
         if (o.kind === "text" && !o.text) return;
         const t = o.text === ".Designator" || o.text === ".Comment" ? o.text : o.text;
@@ -967,7 +967,7 @@ globalThis.AtriumAltiumExport = (() => {
         const box = Atr.bounds(Atr.symbolPoints(fp)) || [0,0,0,0];
         for(const field of ["ref","value"]){
           const isRef=field==="ref", role=[[isRef?"DESIGNATOR":"COMMENT","TRUE"]];
-          const placed=isRef && i.designator && globalThis.AtriumDesignators?.label(i,def);
+          const placed=isRef && i.designator && globalThis.WaffleDesignators?.label(i,def);
           if(placed){
             textRecord({x:placed.anchor[0],y:placed.anchor[1],angle:placed.angle,size:placed.height,width:placed.stroke,
               mirrored:placed.mirror,justify:"bottom-center",text:placed.text},layerOf(placed.layer),id,role);
@@ -1040,7 +1040,7 @@ globalThis.AtriumAltiumExport = (() => {
       regionRecord([], null, layer, zone ? "" : r.net, null, "region", zone ? [["POLYGON",parent]] : [], archive.nativeContours(r), sub);
     }
     // Design rules: Waffle's rules as Altium rule records, scoped with Altium query expressions.
-    const R = globalThis.AtriumRules;
+    const R = globalThis.WaffleRules;
     const writeRule = (fields, legacy) => push([["RECORD", legacy ? "Rule" : "DXPRule"], ["INDEXFORSAVE", counts.rules++], ...fields]);
     if (R?.effective) {
       let set = null; try { set = R.effective(doc, project); } catch (e) { report("Design rules could not be read: " + e.message); }
@@ -1121,7 +1121,7 @@ globalThis.AtriumAltiumExport = (() => {
       // as Class (KIND 0 nets, 6 pairs, 10 xSignals) and DifferentialPair records; UNIQUEIDs from the import.
       // docs/design/altium-pairs-xsignals-format.md (Designer 26.12); xSignals go in the Board record (pinPairFields).
       if (set) {
-        const src = globalThis.AtriumAltiumRules?.classes?.(doc.sourceClasses || [])?.ids || {};
+        const src = globalThis.WaffleAltiumRules?.classes?.(doc.sourceClasses || [])?.ids || {};
         const cls = (kind, name, members) => { push([["RECORD", "Class"], ["NAME", text(name)], ["KIND", kind], ["SUPERCLASS", "FALSE"], ...members.map((m, k) => ["M" + k, text(m)]),
           ["UNIQUEID", src[kind + ":" + name] || uniqueId(doc.id + "/class/" + kind + "/" + name)]]); counts.classes = (counts.classes || 0) + 1; };
         const pairs = R.diffPairs(doc, {project}), pairClasses = {};
@@ -1130,7 +1130,7 @@ globalThis.AtriumAltiumExport = (() => {
         for (const p of pairs) { push([["RECORD", "DifferentialPair"], ["NAME", text(p.name)], ["POSITIVENETNAME", text(p.positive)], ["NEGATIVENETNAME", text(p.negative)],
           ["UNIQUEID", src["pair:" + p.name] || uniqueId(doc.id + "/pair/" + p.name)]]); counts.pairs = (counts.pairs || 0) + 1; }
         for (const [name, list] of Object.entries(pairClasses)) cls(6, name, list);
-        const S = globalThis.AtriumSignals, M = S ? S.model(project, doc) : null;
+        const S = globalThis.WaffleSignals, M = S ? S.model(project, doc) : null;
         for (const [name, list] of Object.entries(M ? M.xSignalClasses() : {})) cls(10, name, list);
         if (pairs.length) report("Differential pairs are written as DifferentialPair records; check them in Altium's PCB panel (Differential Pairs Editor).");
       }
@@ -1152,7 +1152,7 @@ globalThis.AtriumAltiumExport = (() => {
     const docs = project.documents.filter(d => (d.kind === "schematic" || d.kind === "pcb") && (d.items.length || d.outline?.length || d.sheet?.infinite === true));
     if (!docs.length) throw Error("This project has no schematic or board to export.");
     const files = [], diagnostics = [], counts = {sheets: 0, boards: 0}, taken = new Set();
-    const evaluated = globalThis.AtriumCalculationRecords?.frozenProject(project), fidelity = [];
+    const evaluated = globalThis.WaffleCalculationRecords?.frozenProject(project), fidelity = [];
     const sidecars = [], modelNames = new Map(), usedModelNames = new Set(), defs = new Map(project.library.map(d => [d.id,d]));
     let modelBytes = 0;
     for (const d of docs) {
@@ -1170,7 +1170,7 @@ globalThis.AtriumAltiumExport = (() => {
           if (!key) continue;
           if (!modelNames.has(key)) {
             try {
-              const bytes = globalThis.AtriumImportFormats?.stepBytes(actual);
+              const bytes = globalThis.WaffleImportFormats?.stepBytes(actual);
               if (!bytes) throw Error("The STEP decoder is unavailable.");
               const content = actual.stepText || new TextDecoder().decode(bytes);
               if (modelBytes + bytes.length > 128 * 1048576) throw Error("The project exceeds the 128 MB STEP output limit.");
@@ -1273,7 +1273,7 @@ globalThis.AtriumAltiumExport = (() => {
         );
       }
     }
-    const H = globalThis.AtriumHierarchy, scope = H?.scopeSetting(project) || "global";
+    const H = globalThis.WaffleHierarchy, scope = H?.scopeSetting(project) || "global";
     const sourceAutomatic = H?.sourceAutomatic(project);
     const retainAutomatic = sourceAutomatic && H.effectiveScope(project, "automatic") === scope;
     const mode = retainAutomatic ? 0 : {automatic:0, flat:1, hierarchical:2, global:3}[scope];
@@ -1287,14 +1287,14 @@ globalThis.AtriumAltiumExport = (() => {
     const prjBytes=/[^\x00-\x7f]/.test(prj)?new TextEncoder().encode("\ufeff"+prj):encode(prj);
     files.unshift({name:base+".PrjPcb",content:prj,bytes:prjBytes});
     diagnostics.unshift("Preview export. Extract the complete ZIP and open its .PrjPcb in Altium Designer. Review the exported sheets, board layers and output details.");
-    const bytes = !observer?.looseFiles && globalThis.AtriumZip?.create(files.map(f => ({name: base + "/" + f.name, data: f.bytes})));
+    const bytes = !observer?.looseFiles && globalThis.WaffleZip?.create(files.map(f => ({name: base + "/" + f.name, data: f.bytes})));
     return {name: base + "-altium-ascii.zip", files, diagnostics: [...new Set(diagnostics)], counts,
       ...(fidelity.length ? {fidelity} : {}), ...(bytes ? {bytes} : {})};
   }
 
-  function open(ctx = globalThis.AtriumNavHost) {
+  function open(ctx = globalThis.WaffleNavHost) {
     if (!globalThis.document?.createElement) return ctx?.project ? exportProject(ctx.project()) : null;
-    return globalThis.AtriumLazy.need("AtriumAltiumProjectExport").then(ui => ui.open(ctx));
+    return globalThis.WaffleLazy.need("WaffleAltiumProjectExport").then(ui => ui.open(ctx));
   }
   function attach(h) { h.registerAction("export-altium", () => open(h)); }
   return Object.freeze({exportProject, exportSchematic, exportBoard, open, attach, encode, uniqueId});

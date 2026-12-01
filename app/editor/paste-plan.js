@@ -1,10 +1,10 @@
 "use strict";
 // The placement transaction is built on paste or duplicate. A trusted Copy still
 // captures its clipboard bytes synchronously in edit-selection.js.
-globalThis.AtriumPastePlan = (() => {
-  const A=Atrium;
-  if(!globalThis.AtriumPlacement && typeof require==="function")require("../pcb/placement.js");
-  const P=AtriumPlacement;
+globalThis.WafflePastePlan = (() => {
+  const A=Waffle;
+  if(!globalThis.WafflePlacement && typeof require==="function")require("../pcb/placement.js");
+  const P=WafflePlacement;
   function prepare(project,doc,clip,defs){
     if(!clip || clip.kind!==doc.kind)throw Error("Paste into a "+(clip?.kind==="pcb"?"PCB layout":"schematic")+" document.");
     const cutIds=clip.cut && clip.doc===doc.id?new Set(clip.items.map(i=>i.id)):null;
@@ -12,7 +12,7 @@ globalThis.AtriumPastePlan = (() => {
     const restore=cutIds && !doc.items.some(i=>cutIds.has(i.id) || i.kind==="part"&&cutRefs.has(i.ref.toUpperCase()));
     const newDefs=[],mapping=new Map(),dynamic=new Map(),libraryKeys=new Map();
     let nextRef;
-    const PCB=doc.kind==="pcb" && globalThis.AtriumPCBAppearance;
+    const PCB=doc.kind==="pcb" && globalThis.WafflePCBAppearance;
     for(const source of clip.library){
       if(!restore&&source.dynamic){dynamic.set(source.id,source);continue;}
       let target=defs.get(source.id);
@@ -56,7 +56,7 @@ globalThis.AtriumPastePlan = (() => {
       if(!restore){
         P.newInstance(i,ids.get(src.id));
         if(i.kind==="textframe"&&i.calculation){
-          const R=globalThis.AtriumCalculationRecords;
+          const R=globalThis.WaffleCalculationRecords;
           if(!R)throw Error("Load calculations before pasting a calculation block.");
           R.copyBindings(i,ids,clip.calculationDoc||clip.doc,doc.id,clip.calculationProject!==R.projectToken(project));
         }
@@ -75,14 +75,14 @@ globalThis.AtriumPastePlan = (() => {
           i.ref=nextRef(prefix);
         }
       }
-      if(i.richText)globalThis.AtriumNotebook?.copyBindings(i,project,doc,clip,ids);
+      if(i.richText)globalThis.WaffleNotebook?.copyBindings(i,project,doc,clip,ids);
       if(i.kind==="imageMarkup"){
         if(!restore&&images.has(i.imageId))i.imageId=ids.get(i.imageId);
       }else A.moveItem(i,-clip.origin[0],-clip.origin[1]);
       return i;
     });
     const bounds=A.docBounds({...doc,outline:[],items},defsForPreview);
-    const media=globalThis.AtriumClipboardMedia,transfer=media?.binding(clip);
+    const media=globalThis.WaffleClipboardMedia,transfer=media?.binding(clip);
     return {items,defs:defsForPreview,bounds,cancel(){if(transfer)media.cancel(transfer);},commit(at){
       checkImages();
       if(transfer)media.commit(clip,doc,transfer);
@@ -93,7 +93,7 @@ globalThis.AtriumPastePlan = (() => {
         if(item.kind!=="imageMarkup")A.moveItem(item,at[0],at[1]);
         doc.items.push(item);
       }
-      if(items.some(i=>i.calculation?.primaryAssertionId||i.calculation?.assertions?.length))globalThis.AtriumCalculations.syncRules(project);
+      if(items.some(i=>i.calculation?.primaryAssertionId||i.calculation?.assertions?.length))globalThis.WaffleCalculations.syncRules(project);
       return items.map(i=>i.id);
     }};
   }

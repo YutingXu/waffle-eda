@@ -11,8 +11,8 @@ async function checkNativeSourceGrant() {
   class File { constructor(parts, name) { this.name = name; } }
   const vm = require("node:vm");
   vm.runInContext(bridge, vm.createContext({window, File, Uint8Array, atob: () => ""}));
-  const host = window.AtriumHost;
-  const reply = (result, packet=calls.at(-1)) => window.__atriumReceive(packet.id, result);
+  const host = window.WaffleHost;
+  const reply = (result, packet=calls.at(-1)) => window.__waffleReceive(packet.id, result);
   const revision = "1".repeat(40);
   const sourceOnly = [["sourceLog", {limit: 2}], ["sourceRevision", {revision}]];
   const deniedSource = /Open an Altium or KiCad design/;
@@ -85,14 +85,14 @@ async function checkNativeSourceGrant() {
 }
 async function run() {
   await checkNativeSourceGrant();
-  globalThis.AtriumHost = {historyPath: "review.PrjPcb", projectGeneration: 1};
+  globalThis.WaffleHost = {historyPath: "review.PrjPcb", projectGeneration: 1};
   const snapshot = {project: {documents: []}, blob: "abc", unavailableLibraries: 2};
   let signal;
-  globalThis.AtriumGit = {specLabel: () => "Test revision"};
-  globalThis.AtriumProjectHistoryData = {source: () => ({
+  globalThis.WaffleGit = {specLabel: () => "Test revision"};
+  globalThis.WaffleProjectHistoryData = {source: () => ({
     async project(revision, owner) { signal = owner; return snapshot; }, close() {}
   })};
-  const source = AtriumSourceHistory.open();
+  const source = WaffleSourceHistory.open();
   const side = await source.side({type: "commit", rev: "old"});
   assert.equal(side.unavailableLibraries, 2);
   assert.equal(side.blob, snapshot.blob);
@@ -101,7 +101,7 @@ async function run() {
   source.close();
   assert.ok(signal.aborted, "closing stops pending source reads");
   assert.ok(source.bound(), "dismissal for Compare retains ownership of the same open file");
-  AtriumHost.projectGeneration++;
+  WaffleHost.projectGeneration++;
   assert.equal(source.bound(), false, "a newly granted file with the same display name must cancel a cold Compare");
   console.log("PASS native source grants, source comparison warning and file ownership");
 }

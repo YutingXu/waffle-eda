@@ -37,10 +37,10 @@
 //
 // Arc tags are not kept (finish() finds no true arcs to fit). Like PourCore,
 // PourPreview refers to no outer binding, so a worker can be built from its
-// source text (AtriumPourPreview.source()); pass the core (a PourCore()
+// source text (WafflePourPreview.source()); pass the core (a PourCore()
 // instance, for its pour predicate and, for "reduce", its solve) as opts.core,
-// else globalThis.AtriumPolygonPour._internal.core is used.
-globalThis.AtriumPourPreview=(()=>{
+// else globalThis.WafflePolygonPour._internal.core is used.
+globalThis.WafflePourPreview=(()=>{
   function PourPreview(){
     const now=()=>globalThis.performance?.now?.()??Date.now();
     function boxOf(r,from=0,end=r.length){
@@ -223,8 +223,8 @@ globalThis.AtriumPourPreview=(()=>{
       const o=new Int32Array(r.length);for(let i=0;i<r.length;i++)o[i]=r[i]*g;return o;
     }
     function coreOf(opts){
-      const core=opts.core||globalThis.AtriumPolygonPour?._internal?.core;
-      if(!core||typeof core.solve!=="function")throw Error("AtriumPourPreview needs opts.core (a PourCore())");
+      const core=opts.core||globalThis.WafflePolygonPour?._internal?.core;
+      if(!core||typeof core.solve!=="function")throw Error("WafflePourPreview needs opts.core (a PourCore())");
       return core;
     }
     // Method "reduce": the reduced task solved by the exact core, scaled back.
@@ -382,7 +382,7 @@ globalThis.AtriumPourPreview=(()=>{
       // the staircase lands on screen pixel edges and neighbouring views agree.
       const ox=opts.origin?+opts.origin[0]||0:0,oy=opts.origin?+opts.origin[1]||0:0;
       const X0=ox+Math.floor((box[0]-ox)/px)*px,Y0=oy+Math.floor((box[1]-oy)/px)*px,W=Math.max(1,Math.ceil((box[2]-X0)/px)),H=Math.max(1,Math.ceil((box[3]-Y0)/px));
-      if(W*H>(opts.maxPixels||16e6))throw Error("AtriumPourPreview: "+W+" x "+H+" pixels; pass a coarser pixel or a view");
+      if(W*H>(opts.maxPixels||16e6))throw Error("WafflePourPreview: "+W+" x "+H+" pixels; pass a coarser pixel or a view");
       const img=rasterise(task,inside,X0,Y0,px,W,H,core),t1=now();
       const lab=label(img,W,H),t2=now();
       const traced=traceRings(img,W,H),t3=now();

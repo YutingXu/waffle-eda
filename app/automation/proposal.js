@@ -13,7 +13,7 @@
 // An absent `before` means the key did not exist. An absent `after` deletes it.
 // Item order changes without additions or removals are not represented.
 // No DOM access: the editor and the headless engine share this file.
-globalThis.AtriumProposal = (() => {
+globalThis.WaffleProposal = (() => {
   const FORBIDDEN = new Set(["__proto__", "constructor", "prototype"]);
   const TARGETS = new Set(["project", "document", "item", "library"]);
   // Fields that carry code the editor runs (project extensions, saved console scripts).
@@ -208,7 +208,7 @@ globalThis.AtriumProposal = (() => {
   }
   const unannotated = ref => typeof ref !== "string" || !ref.trim() || ref.includes("?");
   const gateCount = def => Number.isInteger(def?.symbol?.parts) && def.symbol.parts > 1 ? def.symbol.parts : 1;
-  const gateOf = i => i.unit || i.part || 1; // as Atrium.gate reads it
+  const gateOf = i => i.unit || i.part || 1; // as Waffle.gate reads it
   const inRange = (u, n) => Number.isInteger(u) && u >= 1 && u <= n;
   // Designators as ERC and the schematic author judge them, on the project the proposal leaves:
   // every schematic sheet shares one set of designators and each other document has its own,

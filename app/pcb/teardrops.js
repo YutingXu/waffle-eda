@@ -1,19 +1,19 @@
 "use strict";
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
 // Teardrops (Tools → Teardrops…). Adds a same-net copper region where a track meets a
 // pad or via (and optionally where a track ends on another track, a T junction). Each
 // teardrop is an ordinary filled board graphic on the track's copper layer:
 //   {kind:"graphic", points, closed:true, fill:true, width:0, layer, net, teardrop:true,
 //    groupId:"teardrop:<pad, via or track id>"}
 // so the canvas, Gerber (a Conductor region), DRC and connectivity read it as filled copper.
-// Clearance against other nets is checked with the router's world (AtriumRouter.world /
+// Clearance against other nets is checked with the router's world (WaffleRouter.world /
 // check) over the whole filled area, outline and interior, and violating teardrops are
 // skipped. Removal and regeneration find teardrops by their tag and leave locked ones.
-// A teardrop whose track or anchor later changes is stale (AtriumRules.staleTeardrops):
-// DRC reports it and AtriumPCBEdit.settle removes it after the edit. plan() is DOM-free;
+// A teardrop whose track or anchor later changes is stale (WaffleRules.staleTeardrops):
+// DRC reports it and WafflePCBEdit.settle removes it after the edit. plan() is DOM-free;
 // open() is the dialog.
-globalThis.AtriumTeardrops = (() => {
-  const A = () => globalThis.Atrium;
+globalThis.WaffleTeardrops = (() => {
+  const A = () => globalThis.Waffle;
   const DEFAULTS = {style: "curved", length: 100, width: 90, pads: true, vias: true, tjunctions: false, scope: "all", clearance: true};
   const isTeardrop = i => i?.teardrop === true || typeof i?.groupId === "string" && i.groupId.startsWith("teardrop:");
   const copper = l => l === "Top" || l === "Bottom" || /^Inner \d+$/.test(l || "");
@@ -21,7 +21,7 @@ globalThis.AtriumTeardrops = (() => {
   const layerNo = l => l === "Top" ? 0 : l === "Bottom" ? 127 : /^Inner \d+$/.test(l || "") ? +l.slice(6) : null;
   // Copper layers a via joins: through vias every layer, blind and buried vias their span.
   const viaSpan = v => { const a = layerNo(v.fromLayer), b = layerNo(v.toLayer); return a != null && b != null ? [Math.min(a, b), Math.max(a, b)] : [0, 127]; };
-  const inside = globalThis.AtriumGeometry.inRing;
+  const inside = globalThis.WaffleGeometry.inRing;
 
   // Copper anchors (pads and vias) with their centre, radius, net and layer.
   function anchors(doc, defs, o) {
@@ -84,7 +84,7 @@ globalThis.AtriumTeardrops = (() => {
     const kept = new Set(doc.items.filter(i => isTeardrop(i) && i.locked === true).map(i => i.teardropTrack + "|" + i.teardropAnchor));
     const add = [], skipped = [];
     let world = null, rules = null;
-    const R = globalThis.AtriumRouter;
+    const R = globalThis.WaffleRouter;
     if (o.clearance && R?.world && R?.check) {
       try { const gone = new Set(remove); const base = remove.length ? {...doc, items: doc.items.filter(i => !gone.has(i.id))} : doc; world = R.world(base, defs, {}); rules = R.core?.rulesFor ? R.core.rulesFor(base, {}, o.project || null) : null; } catch { world = null; }
     }
@@ -174,7 +174,7 @@ globalThis.AtriumTeardrops = (() => {
   function open(ctx) {
     if (ctx.doc.kind !== "pcb") { ctx.info?.("Open a PCB layout to add teardrops."); return; }
     document.querySelectorAll("dialog.teardrop-dialog").forEach(d => d.close());
-    const el = (t, x, c) => AtriumNavCommon.el(t, x, c);
+    const el = (t, x, c) => WaffleNavCommon.el(t, x, c);
     const d = el("dialog", null, "ui-dialog message-dialog teardrop-dialog"); d.setAttribute("aria-label", "Teardrops");
     const form = el("form"); form.method = "dialog";
     const body = el("div", null, "ui-dialog-body");
@@ -214,7 +214,7 @@ globalThis.AtriumTeardrops = (() => {
       }, "primary"));
     form.append(actions);
     d.append(form); document.body.append(d); d.addEventListener("close", () => d.remove(), {once: true});
-    globalThis.AtriumShell?.adoptDialog?.(d, {initialFocus: scope, actions, defaultAction: false});
+    globalThis.WaffleShell?.adoptDialog?.(d, {initialFocus: scope, actions, defaultAction: false});
     d.showModal();
   }
   return Object.freeze({DEFAULTS, isTeardrop, shape, plan, removePlan, apply, open});

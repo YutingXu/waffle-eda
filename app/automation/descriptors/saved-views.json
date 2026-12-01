@@ -2,11 +2,11 @@
   "feature": "savedViews",
   "title": "Saved Views",
   "editorActions": [
-    {"id":"panel","title":"Saved Views Panel","module":"AtriumViewsPanel"},
-    {"id":"capture-current","title":"Save Current View","module":"AtriumViewsPanel"}
+    {"id":"panel","title":"Saved Views Panel","module":"WaffleViewsPanel"},
+    {"id":"capture-current","title":"Save Current View","module":"WaffleViewsPanel"}
   ],
   "modules": {
-    "editor": ["AtriumSavedViews"],
+    "editor": ["WaffleSavedViews"],
     "mcp": ["saved-views"]
   },
   "commands": [
@@ -148,7 +148,7 @@
       "kind": "output",
       "outputKind": "saved-views",
       "modules": {
-        "editor": ["AtriumPrint", "AtriumDrawing", "AtriumPanel", "AtriumCanvasInput", "AtriumLinkRecord", "AtriumQuery"],
+        "editor": ["WafflePrint", "WaffleDrawing", "WafflePanel", "WaffleCanvasInput", "WaffleLinkRecord", "WaffleQuery"],
         "mcp": ["print", "drawing", "panel", "canvas-input", "link-record", "query", "butter-query-service"]
       },
       "properties": {

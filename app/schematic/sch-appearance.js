@@ -2,13 +2,13 @@
 
 // Sheet artwork is separate from electrical objects. An imported title block or port
 // outline cannot become a wire, net or placement target through decorative geometry.
-globalThis.AtriumSchAppearance = (() => {
-  const A=Atrium,G=globalThis;
+globalThis.WaffleSchAppearance = (() => {
+  const A=Waffle,G=globalThis;
   // Altium Designer's default schematic palette. Text uses Altium's default system
   // font, Times New Roman 10, which the importer maps to 2.032 mm.
   const wire="#000080",component="#800000",fillInk="#ffffb0",pinInk="#000000",border="#000000";
   const select="#00a000",system="Times New Roman",fontSize=2.032;
-  // Sheet, sheet grid and workspace follow the UI theme (AtriumTheme.canvasPalette
+  // Sheet, sheet grid and workspace follow the UI theme (WaffleTheme.canvasPalette
   // ("sch")): a white sheet in light themes; Altium's cream sheet otherwise. Wire, part
   // and selection inks never change, so the sheet must stay light (the theme ensures it).
   const STANDARD=Object.freeze({workspace:"#a3a3a3",paper:"#fffcf8",grid:"#e6e3dc",marquee:"#0a5fd0"});
@@ -22,7 +22,7 @@ globalThis.AtriumSchAppearance = (() => {
     }
     return moved;
   }
-  try{setTheme(G.AtriumTheme?.canvasPalette?.("sch"));}catch{}
+  try{setTheme(G.WaffleTheme?.canvasPalette?.("sch"));}catch{}
   const face={family:system,size:fontSize,ink:wire};
   const clamped=(v,min,max)=>Math.max(min,Math.min(max,v));
   // Native sheets keep the origin 12.7 mm inside the upper left corner at every size.
@@ -32,7 +32,7 @@ globalThis.AtriumSchAppearance = (() => {
   function drawingBounds(doc, defs, ink) {
     if (ink === undefined) {
       defs ??= new Map((context?.library || []).map(d => [d.id,d]));
-      ink = G.AtriumCanvas?.artBounds(doc, defs) || A.docBounds(doc, defs);
+      ink = G.WaffleCanvas?.artBounds(doc, defs) || A.docBounds(doc, defs);
     }
     const b = ink || [-24,-16,24,16], title = templates[sheetOf(doc).titleBlock];
     if (!isInfinite(doc) || !title) return b.slice();
@@ -74,8 +74,8 @@ globalThis.AtriumSchAppearance = (() => {
   // singleNegation(on, true) (the Preferences toggle) also redraws every pane and drops cached PCB text layouts.
   function singleNegation(v,redraw){
     if(v!==undefined)single=v!==false;
-    if(redraw){G.AtriumPCBText?.clearCache?.();G.AtriumNavHost?.redraw?.(true);}
-    return single??=G.AtriumPref?.get?.("schematic.singleNegation",true)!==false;
+    if(redraw){G.WafflePCBText?.clearCache?.();G.WaffleNavHost?.redraw?.(true);}
+    return single??=G.WafflePref?.get?.("schematic.singleNegation",true)!==false;
   }
   function negation(text,on=singleNegation()){
     text=String(text??"");
@@ -360,7 +360,7 @@ globalThis.AtriumSchAppearance = (() => {
     ctx.strokeStyle=line;ctx.lineWidth=Math.max(1/scale,p?.width||s.width||.254);
     if(s.kind==="circle"){
       ctx.beginPath();ctx.arc(s.x,s.y,s.r,0,Math.PI*2);
-    }else if(!G.AtriumSchCurves?.trace(ctx,s)&&!path(ctx,s.points,s.closed))return;
+    }else if(!G.WaffleSchCurves?.trace(ctx,s)&&!path(ctx,s.points,s.closed))return;
     if(s.fill){ctx.fillStyle=p?.fill||fillInk;ctx.fill();}
     ctx.stroke();
   }
@@ -518,15 +518,15 @@ globalThis.AtriumSchAppearance = (() => {
     if(project)setProject(project);
     if(!container||doc?.kind!=="schematic")return;
     const fill=(ui,target)=>ui.fill(target,doc,apply,project,{plain,count,inch:IN});
-    if(G.AtriumSheetInspector)fill(G.AtriumSheetInspector,container);
-    else G.AtriumLazy?.appendOnLoad("AtriumSheetInspector",container,fill,e=>G.AtriumNavHost?.info(e));
+    if(G.WaffleSheetInspector)fill(G.WaffleSheetInspector,container);
+    else G.WaffleLazy?.appendOnLoad("WaffleSheetInspector",container,fill,e=>G.WaffleNavHost?.info(e));
   }
   function eligible(doc,{source=doc,includeRestored=false}={}){
     return doc.kind==="schematic" && !doc.schDrawing && (includeRestored || !doc.schRestored) &&
       /\.schdoc$/i.test(source.sourceName||"") && /^[a-f0-9]{64}$/.test(source.sourceSha256||"");
   }
   function sourceKey(item){
-    if(G.AtriumTranslatorProvenance)return AtriumTranslatorProvenance.schematicSourceKey(item);
+    if(G.WaffleTranslatorProvenance)return WaffleTranslatorProvenance.schematicSourceKey(item);
     const k=item.schSource;
     return Number.isInteger(k?.record)&&typeof k.role==="string"?k.record+":"+k.role:null;
   }
@@ -542,7 +542,7 @@ globalThis.AtriumSchAppearance = (() => {
       if(!obj||typeof obj!=="object"||Array.isArray(obj))return obj;
       return Object.fromEntries(Object.keys(obj).sort().map(k=>[k,obj[k]]));
     });
-    value=AtriumSourceFile.sha256(new TextEncoder().encode(data));
+    value=WaffleSourceFile.sha256(new TextEncoder().encode(data));
     cache.set(symbol,value);return value;
   }
   function planRestore(doc,library,source){
@@ -617,7 +617,7 @@ globalThis.AtriumSchAppearance = (() => {
   async function restore(doc,project,ctx){
     const original=await ctx.pickFile([".SchDoc"]);
     if(!original || !ctx.current())return;
-    const source=await AtriumImport.read(doc.sourceName,new Uint8Array(await original.arrayBuffer()));
+    const source=await WaffleImport.read(doc.sourceName,new Uint8Array(await original.arrayBuffer()));
     if(!ctx.current())throw Error("The design changed while reading the SchDoc. Choose the original again.");
     const {appearance,matched,custom}=planRestore(doc,project.library,source);
     ctx.edit(()=>{doc.schRestored=appearance;});

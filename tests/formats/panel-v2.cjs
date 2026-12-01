@@ -9,10 +9,10 @@ if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "altium-rules", "rules", "connectivity", "drc", "messages", "erc", "spatial", "stackup", "pcb-pours", "pcb-appearance", "board-shape",
   "rigid-flex", "zip", "fab-outputs", "fab-presets", "fab-presets/jlcpcb", "fab-profiles", "bom", "panel"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const {check: gerberCheck} = require("./gerber-check.cjs");
-const A = Atrium, P = AtriumPanel;
+const A = Waffle, P = WafflePanel;
 const date = new Date(Date.UTC(2026, 10, 19, 12));
 const boardOf = p => p.documents.find(d => d.kind === "pcb");
-function withPanel(options = {}) { const p = AtriumParts.example(), b = boardOf(p), d = P.create(p, {board: b.id, ...options}); p.documents.push(d); return {p, b, d}; }
+function withPanel(options = {}) { const p = WaffleParts.example(), b = boardOf(p), d = P.create(p, {board: b.id, ...options}); p.documents.push(d); return {p, b, d}; }
 const rectangular = b => { b.outline = [[0, 0], [36, 0], [36, 22], [0, 22]]; delete b.boardShape; return b; };
 const gerbersClean = r => { for (const f of r.files.filter(f => f.kind === "gerber")) assert.deepEqual(gerberCheck(f.content).issues, [], f.name); };
 const codes = c => c.items.map(i => i.code);
@@ -118,7 +118,7 @@ function r4(v) { return Math.round(v * 1e4) / 1e4; }
   const r = P.build(p, d, {date});
   gerbersClean(r);
   assert.match(r.files.find(f => /\.GM1$/.test(f.name)).content, /G0[23]/);
-  assert.ok(AtriumBoardShape.fresh(P.flatten(p, d).doc), "the flat preview's shape is current");
+  assert.ok(WaffleBoardShape.fresh(P.flatten(p, d).doc), "the flat preview's shape is current");
   // A bit wider than the gap is an error.
   d.panel = P.normalize({...d.panel, mill: {radius: 1.5}});
   assert.ok(codes(P.check(p, d)).includes("mill-gap"));
@@ -210,7 +210,7 @@ function r4(v) { return Math.round(v * 1e4) / 1e4; }
 
 // ---- headless: panel_report / panel_setup ----------------------------------------------------
 {
-  const p = AtriumParts.example(), b = boardOf(p);
+  const p = WaffleParts.example(), b = boardOf(p);
   const r0 = P.headless(p, {op: "report"});
   assert.equal(r0.exists, false); assert.equal(r0.panel_id, null); assert.equal(p.documents.filter(d => d.kind === "panel").length, 0, "report adds nothing");
   assert.ok(r0.outputs.some(n => /-Panel-Drawing\.svg$/.test(n)));

@@ -1,8 +1,8 @@
 "use strict";
 // A foreign serializer may recover one physical scalar from an adopted import. Work on
 // the emitted primitive only: hit testing, cached copper and editable geometry stay native.
-globalThis.AtriumTranslatorPrecision = (() => {
-  const U = globalThis.AtriumFormat2Units, M = globalThis.AtriumFormat2Model;
+globalThis.WaffleTranslatorPrecision = (() => {
+  const U = globalThis.WaffleFormat2Units, M = globalThis.WaffleFormat2Model;
   const NM = 1000000, NDEG = 1000000000n;
   const coordinates = new Set(["part", "pad", "via", "label", "junction", "netlabel", "power", "port", "offsheet",
     "sheetsymbol", "noerc", "busentry"]);

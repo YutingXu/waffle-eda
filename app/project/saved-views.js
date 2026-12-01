@@ -2,8 +2,8 @@
 
 // Saved views store authored intent. Resolving a view plans the live camera,
 // visible layers, selection and filter against the current document revision.
-globalThis.AtriumSavedViews = (() => {
-  const G = globalThis, M = G.AtriumFormat2Model;
+globalThis.WaffleSavedViews = (() => {
+  const G = globalThis, M = G.WaffleFormat2Model;
   const copy = value => JSON.parse(JSON.stringify(value));
 
   function camera({cx, cy, scale, referenceScale, flipped = false, rotation = 0}) {
@@ -23,7 +23,7 @@ globalThis.AtriumSavedViews = (() => {
     if (list(project).length >= M.savedViewLimit) unavailable("saved_view_limit", "This project already has the maximum number of saved views.");
     const doc = document(project, documentId, refs);
     if (!doc) unavailable("missing_document", "Choose a document in this project.");
-    const record = {id:G.AtriumUUID.next(), name, documentId, camera, viewport, selection,
+    const record = {id:G.WaffleUUID.next(), name, documentId, camera, viewport, selection,
       ...(layers !== undefined ? {layers} : {}), ...(filter !== undefined ? {filter} : {}), ...(netHighlight ? {netHighlight} : {})};
     return copy(M.checkSavedView(record));
   }
@@ -49,7 +49,7 @@ globalThis.AtriumSavedViews = (() => {
       return {selection:kept, missingSelection:missing};
     }
     const missing = new Set(selection);
-    if (doc.kind === "drawing") return G.AtriumDrawing.retainSelection(doc, selection);
+    if (doc.kind === "drawing") return G.WaffleDrawing.retainSelection(doc, selection);
     if (missing.size) for (const item of doc.items) {
       missing.delete(item.id);
       if (!missing.size) break;
@@ -64,8 +64,8 @@ globalThis.AtriumSavedViews = (() => {
     doc = doc?.id === record.documentId ? doc : document(project, record.documentId, refs);
     const status = documentStatus(doc);
     if (status !== "ready") return {id, documentId:record.documentId, name:record.name, status};
-    if (doc.kind === "drawing" && record.selection.length && !G.AtriumDrawing && G.AtriumLazy)
-      return G.AtriumLazy.need("AtriumDrawing").then(() => resolve(project,id,{doc,refs,query,revision,itemIndex}));
+    if (doc.kind === "drawing" && record.selection.length && !G.WaffleDrawing && G.WaffleLazy)
+      return G.WaffleLazy.need("WaffleDrawing").then(() => resolve(project,id,{doc,refs,query,revision,itemIndex}));
     const selected = retainedSelection(doc, record.selection, itemIndex);
     const filter = record.filter && (query ? query(record.filter.scope, {project, documentId:doc.id, revision}) : {status:"unavailable"});
     const finish = matches => ({id, documentId:doc.id, name:record.name,
@@ -111,7 +111,7 @@ globalThis.AtriumSavedViews = (() => {
     return edit(project, list(project).filter(view => view.id !== id), {id});
   }
 
-  const editor = context => context.source === "editor" || context.source === "macro" ? G.AtriumNavHost : undefined;
+  const editor = context => context.source === "editor" || context.source === "macro" ? G.WaffleNavHost : undefined;
   const refs = context => editor(context)?.documentRefs() ?? [];
 
   async function loadDocument(context, id, purpose) {
@@ -131,7 +131,7 @@ globalThis.AtriumSavedViews = (() => {
     const wanted = new Set();
     for (const ids of requests) for (const id of ids) wanted.add(id);
     if (doc.kind === "drawing") {
-      const found = G.AtriumDrawing.retainSelection(doc, [...wanted]).selection;
+      const found = G.WaffleDrawing.retainSelection(doc, [...wanted]).selection;
       return new Map(found.map(id => [id, null]));
     }
     const found = new Map();
@@ -169,7 +169,7 @@ globalThis.AtriumSavedViews = (() => {
   }
 
   function pageSourceLink(project, id) {
-    const L = G.AtriumLinkRecord;
+    const L = G.WaffleLinkRecord;
     return L?.id(project.id) && L.id(id) ? L.format({projectId:project.id, objectId:id}) : undefined;
   }
 
@@ -184,24 +184,24 @@ globalThis.AtriumSavedViews = (() => {
 
   async function preparePDF(context, options, consume) {
     const host = editor(context);
-    if (!host) return G.AtriumPrint.prepareDocument(context.project, {...options,signal:context.signal},
+    if (!host) return G.WafflePrint.prepareDocument(context.project, {...options,signal:context.signal},
       {decodeAsset:context.services.native?.prepareImage,loadNotebookModules:context.services.native?.loadNotebookModules}, consume);
     const controller = new AbortController(), stop = () => {
       if (context.signal?.aborted) controller.abort();
     };
     const dispose = ["change","document","replace","selection"].map(event => host.on(event, stop));
     const feature = options.feature;
-    if (feature) dispose.push(G.AtriumPrefs.on("butter." + feature, stop));
+    if (feature) dispose.push(G.WafflePrefs.on("butter." + feature, stop));
     try {
       stop();
-      return await G.AtriumPrint.prepareDocument(host.project(),{...options, signal:controller.signal}, {}, consume);
+      return await G.WafflePrint.prepareDocument(host.project(),{...options, signal:controller.signal}, {}, consume);
     } finally { for (const off of dispose) off?.(); }
   }
 
   let transition = 0;
   async function navigate(context, documentId, resolve, {feature, code, current = () => true, preflight}) {
     const host = editor(context), project = host.project(), ticket = ++transition;
-    const viable = () => ticket === transition && host.project() === project && current() && G.AtriumButter.state(feature).enabled;
+    const viable = () => ticket === transition && host.project() === project && current() && G.WaffleButter.state(feature).enabled;
     const guard = () => {
       if (!viable()) unavailable(code, "The active project changed while opening the view.");
     };
@@ -233,19 +233,19 @@ globalThis.AtriumSavedViews = (() => {
     const host = editor(context), live = host?.captureViewState();
     if (!live || host.project().id !== context.project.id)
       unavailable("missing_viewport", "Use an open design canvas or supply the view state explicitly.");
-    const applied = G.AtriumQuery?.applied();
+    const applied = G.WaffleQuery?.applied();
     let scope;
     if (applied?.docId === live.documentId && (applied.scope || applied.text)) {
       const source = applied.scope ?? applied.text;
-      const converted = typeof source === "string" ? G.AtriumQueryExchange.fromClassic(source,{layer:G.AtriumQuery.layerKey}) : {ok:true, scope:source};
+      const converted = typeof source === "string" ? G.WaffleQueryExchange.fromClassic(source,{layer:G.WaffleQuery.layerKey}) : {ok:true, scope:source};
       if (converted.ok) scope = converted.scope;
       else if (!transient) unavailable("invalid_filter", "The current filter cannot be saved as a native query. " + converted.diagnostics[0]?.message);
     }
-    const selection = host.doc().kind === "drawing" ? G.AtriumDrawing.selection() : context.selection;
+    const selection = host.doc().kind === "drawing" ? G.WaffleDrawing.selection() : context.selection;
     const savedFilter = scope && {scope, mask:!!applied.modes.mask, highlight:!!applied.modes.highlight};
     return {...live, camera:camera(live.camera), selection, netHighlight:host.highlight(),
       ...(savedFilter ? {filter:savedFilter} : transient && applied?.docId === live.documentId ?
-        {liveMask:G.AtriumQuery.snapshotMask()} : {})};
+        {liveMask:G.WaffleQuery.snapshotMask()} : {})};
   }
 
   async function resolveReturn(prior, doc, revision, context) {
@@ -272,10 +272,10 @@ globalThis.AtriumSavedViews = (() => {
     return (scope, inputs) => {
       const host = context.source === "editor" ? editor(context) : undefined;
       const live = host?.project(), project = live?.id === inputs.project.id ? live : inputs.project;
-      const enabled = context.services.enabled?.("query") ?? G.AtriumButter.state("query").enabled;
+      const enabled = context.services.enabled?.("query") ?? G.WaffleButter.state("query").enabled;
       if (!enabled) {
         if (scope.savedQueryId) return {status:"disabled", diagnostic:{message:"This named filter uses design queries, which are turned off in this profile's settings."}};
-        if (!G.AtriumDesignQueryRecord.valid(scope, {allowUnknown:true})) return {status:"unavailable", diagnostic:{message:"This saved filter needs a newer reader."}};
+        if (!G.WaffleDesignQueryRecord.valid(scope, {allowUnknown:true})) return {status:"unavailable", diagnostic:{message:"This saved filter needs a newer reader."}};
         if (scope.bindings?.length) return {status:"disabled", diagnostic:{message:"This filter's bound references use design queries, which are turned off in this profile's settings."}};
         const classic = Q => {
           const doc = project.documents.find(d => d.id === inputs.documentId);
@@ -285,7 +285,7 @@ globalThis.AtriumSavedViews = (() => {
             return {scope, count, rows:rows.slice(0,50000), status:complete && rows.length <= 50000 ? "complete" : "partial", diagnostics};
           } catch (error) { return {status:"error",diagnostic:{message:error.message}}; }
         };
-        return G.AtriumQuery ? classic(G.AtriumQuery) : G.AtriumLazy.need("AtriumQuery").then(classic);
+        return G.WaffleQuery ? classic(G.WaffleQuery) : G.WaffleLazy.need("WaffleQuery").then(classic);
       }
       const search = async Q => {
         const options = {...inputs, project, enabled:true, signal:context.signal,
@@ -295,8 +295,8 @@ globalThis.AtriumSavedViews = (() => {
         const native = scope.savedQueryId ? Q.get(scope.savedQueryId,options).record?.query : scope;
         return {...result,scope:native,status:result.count > result.rows.length ? "partial" : "complete"};
       };
-      if (G.AtriumQueryService) return search(G.AtriumQueryService);
-      if (editor(context) && G.AtriumLazy.modules().includes("AtriumQueryService")) return G.AtriumLazy.need("AtriumQueryService").then(search);
+      if (G.WaffleQueryService) return search(G.WaffleQueryService);
+      if (editor(context) && G.WaffleLazy.modules().includes("WaffleQueryService")) return G.WaffleLazy.need("WaffleQueryService").then(search);
       return {status:"unavailable"};
     };
   }
@@ -311,7 +311,7 @@ globalThis.AtriumSavedViews = (() => {
       parts ??= new Map(doc.items.map(item => [item.id,item]));
       const part = parts.get(row.ownerId);
       if (!part) continue;
-      if (!pins.has(part.id)) pins.set(part.id, G.Atrium.pins(part,defs.get(part.def),doc.kind));
+      if (!pins.has(part.id)) pins.set(part.id, G.Waffle.pins(part,defs.get(part.def),doc.kind));
       const group = pins.get(part.id), id = row.id?.startsWith(part.id + "/") ? row.id.slice(part.id.length + 1) : row.id;
       const pin = group[row.padIndex] ?? (id ? group.find(p => p.id === id || p.nativeId === id) : undefined) ??
         group.find(p => String(p.number) === String(row.pin));
@@ -327,20 +327,20 @@ globalThis.AtriumSavedViews = (() => {
     if (!pane) unavailable("missing_viewport", "Open the two-dimensional design canvas first.");
     const ratio = Math.min(pane.viewport.pixelWidth / plan.viewport.pixelWidth, pane.viewport.pixelHeight / plan.viewport.pixelHeight);
     const savedCamera = restore(plan.camera, ratio);
-    if (savedCamera.rotation && !G.AtriumCanvasInput) await G.AtriumLazy.need("AtriumCanvasInput");
-    if ((plan.filter || plan.liveMask) && !G.AtriumQuery) await G.AtriumLazy.need("AtriumQuery");
+    if (savedCamera.rotation && !G.WaffleCanvasInput) await G.WaffleLazy.need("WaffleCanvasInput");
+    if ((plan.filter || plan.liveMask) && !G.WaffleQuery) await G.WaffleLazy.need("WaffleQuery");
     guard();
     if (!host.applyViewState({...plan, camera:savedCamera})) unavailable("busy_canvas", "The design canvas is unavailable.");
-    if (host.doc().kind === "drawing") G.AtriumDrawing.selectIds(host.doc(), plan.selection);
-    G.AtriumQuery?.clear(true);
+    if (host.doc().kind === "drawing") G.WaffleDrawing.selectIds(host.doc(), plan.selection);
+    G.WaffleQuery?.clear(true);
     if (plan.liveMask) {
       const {ids, subs, modes} = plan.liveMask;
-      G.AtriumQuery.applyIds(plan.documentId, ids, subs, modes);
+      G.WaffleQuery.applyIds(plan.documentId, ids, subs, modes);
     }
     if (plan.filter?.status === "complete") {
       const {ids, subitems} = highlightRecords(plan.filter, host.doc(), host.defs());
       const scope = plan.filter.authoredScope;
-      G.AtriumQuery.applyIds(plan.documentId, ids, subitems, {mask:plan.filter.mask, highlight:plan.filter.highlight},
+      G.WaffleQuery.applyIds(plan.documentId, ids, subitems, {mask:plan.filter.mask, highlight:plan.filter.highlight},
         {scope,text:scope?.bindings?.length ? "" : scope?.source});
     }
     return true;
@@ -349,4 +349,4 @@ globalThis.AtriumSavedViews = (() => {
   return Object.freeze({camera, restore, editor, refs, document, documentStatus, loadDocument, navigate, preparePDF, resolvePages, pageSourceLink, publishPDF,
     captureLive, queryResolver, highlightRecords, resolveReturn, applyPlan, capture, find, describeMany, resolve, sequence, step, edit, rename, remove});
 })();
-if (typeof module !== "undefined") module.exports = globalThis.AtriumSavedViews;
+if (typeof module !== "undefined") module.exports = globalThis.WaffleSavedViews;

@@ -1,8 +1,8 @@
 "use strict";
 // The table is created the first time the Nets panel opens. Its menu, shortcuts and board colours are available at startup.
-globalThis.AtriumNetsTable = (() => {
-  const C = globalThis.AtriumNavCommon, N = globalThis.AtriumNetsPanel;
-  const A = () => globalThis.Atrium, CP = globalThis.AtriumCrossProbe;
+globalThis.WaffleNetsTable = (() => {
+  const C = globalThis.WaffleNavCommon, N = globalThis.WaffleNetsPanel;
+  const A = () => globalThis.Waffle, CP = globalThis.WaffleCrossProbe;
   const {PALETTE, summary, filterRows, classColours, colors, setOverride} = N;
   let host, panel = null, ui = null, rows = [], view = [], active = -1, dirty = true, timer = 0;
   const state = {query:"", cls:"", sort:"name", dir:1};
@@ -25,7 +25,7 @@ globalThis.AtriumNetsTable = (() => {
     const request = schematicRequest = {controller:new AbortController(), promise:null};
     const current = () => schematicRequest === request && !panel.hidden && host.doc() === d &&
       host.project() === project && host.revision() === revision && C.paletteInstance(host, d.id) === instanceId;
-    request.promise = globalThis.AtriumDesignWorker.run(host, "schematic-nets", {docId:d.id, instanceId, filter:{...state}},
+    request.promise = globalThis.WaffleDesignWorker.run(host, "schematic-nets", {docId:d.id, instanceId, filter:{...state}},
       {signal:request.controller.signal, isCurrent:current}).then(result => {
       if (!current()) return;
       schematicRequest = null;
@@ -65,8 +65,8 @@ globalThis.AtriumNetsTable = (() => {
       return schematicRows(d, project);
     }
     if (d.kind === "pcb") {
-      try {lengths = globalThis.AtriumLength?.lengths ? AtriumLength.lengths(d, defs, {revision:host.revision()}) : globalThis.AtriumRules?.netLengths?.(d, defs) || null;} catch {lengths = null;}
-      try {classes = globalThis.AtriumRules?.netClasses?.(d, {project:host.project()}) || null;} catch {classes = null;}
+      try {lengths = globalThis.WaffleLength?.lengths ? WaffleLength.lengths(d, defs, {revision:host.revision()}) : globalThis.WaffleRules?.netLengths?.(d, defs) || null;} catch {lengths = null;}
+      try {classes = globalThis.WaffleRules?.netClasses?.(d, {project:host.project()}) || null;} catch {classes = null;}
     }
     schematicDoc = null;
     rows = summary(d, defs, {connections:d.kind === "pcb" ? host.connections() : null, lengths, classes, instanceId:C.paletteInstance(host, d.id)});
@@ -87,10 +87,10 @@ globalThis.AtriumNetsTable = (() => {
     const tools = C.el("div", null, "nets-tools");
     const search = C.el("input", null, "ui-field"); search.type = "search"; search.placeholder = "Filter nets"; search.setAttribute("aria-label", "Filter nets");
     search.oninput = () => {state.query = search.value; refilter();};
-    // The library search field: static .ui-search markup that AtriumUIKit adopts (clear button, count, Escape).
+    // The library search field: static .ui-search markup that WaffleUIKit adopts (clear button, count, Escape).
     // The net count lives in the field (.ui-search-count), not in the heading.
     const countNode = C.el("span", null, "ui-search-count");
-    const find = C.el("div", null, "ui-search nets-search"); find.dataset.size = "compact"; find.append(C.icon("search"), search, countNode); globalThis.AtriumUIKit?.adoptSearch(search);
+    const find = C.el("div", null, "ui-search nets-search"); find.dataset.size = "compact"; find.append(C.icon("search"), search, countNode); globalThis.WaffleUIKit?.adoptSearch(search);
     const clsPick = C.el("select", null, "ui-compact-field"); clsPick.setAttribute("aria-label", "Net class");
     clsPick.onchange = () => {state.cls = clsPick.value; refilter();};
     const byClass = C.button("Colour by class", colourByClass, "nets-small ui-button", "Give every net class its own colour (one undo step)");
@@ -118,9 +118,9 @@ globalThis.AtriumNetsTable = (() => {
     const picker = C.el("input"); picker.type = "color"; picker.className = "nets-picker"; picker.tabIndex = -1; picker.setAttribute("aria-hidden", "true");
     panel.append(head, tools, help, scroller, picker);
     nav.append(panel);
-    const grid = AtriumWindowedTable(scroller, tbody, () => hr.querySelectorAll("th:not([hidden])").length, paintRow, {rowHeight:22});
+    const grid = WaffleWindowedTable(scroller, tbody, () => hr.querySelectorAll("th:not([hidden])").length, paintRow, {rowHeight:22});
     ui = {countNode, find, search, clsPick, scroller, table, tbody, grid, sorters, picker, toggleBtn, route};
-    globalThis.AtriumKeymap?.onChange(overrideShortcut);
+    globalThis.WaffleKeymap?.onChange(overrideShortcut);
     tbody.addEventListener("click", e => {
       const tr = e.target.closest("tr[data-r]"); if (!tr) return;
       const r = Number(tr.dataset.r);
@@ -173,7 +173,7 @@ globalThis.AtriumNetsTable = (() => {
   }
   function overrideShortcut() {
     if (panel.hidden) return;
-    const K = globalThis.AtriumKeymap, key = K?.hintKey("net-colours", host.doc().kind);
+    const K = globalThis.WaffleKeymap, key = K?.hintKey("net-colours", host.doc().kind);
     if (key) {
       if (!ui.toggleBtn.firstElementChild) ui.toggleBtn.textContent = "";
       C.shortcutBadge(ui.toggleBtn, key);
@@ -214,7 +214,7 @@ globalThis.AtriumNetsTable = (() => {
   async function routeSelected(row) {
     const d=host.doc(); if(!row||d.kind!=="pcb")return;
     try{
-      await globalThis.AtriumLazy?.need?.("AtriumRouter");
+      await globalThis.WaffleLazy?.need?.("WaffleRouter");
       if(host.doc()===d && !panel.hidden && view[active]?.name===row.name)host.routeSelectedNet(row.name);
     }catch(error){host.info(error.message);}
   }
@@ -227,7 +227,7 @@ globalThis.AtriumNetsTable = (() => {
     if (!row) return;
     const doc = host.doc();
     if (doc.kind !== "schematic") {const current = currentRow(row); if (current) use(current); return;}
-    const project = host.project(), revision = host.revision(), service = globalThis.AtriumLiveSchematic;
+    const project = host.project(), revision = host.revision(), service = globalThis.WaffleLiveSchematic;
     const ticket = action = {};
     const current = () => action === ticket && !panel.hidden && host.doc() === doc && host.project() === project &&
       host.revision() === revision && !host.drag?.()?.before;
@@ -305,7 +305,7 @@ globalThis.AtriumNetsTable = (() => {
     if (!panel && !build()) return;
     const on = show ?? panel.hidden;
     panel.hidden = !on;
-    if (on && !globalThis.AtriumDock) document.body.classList.remove("hide-right");
+    if (on && !globalThis.WaffleDock) document.body.classList.remove("hide-right");
     C.setChecked("nets-panel", on);
     if (on) {dirty = true; paint(); ui.table.focus({preventScroll:true});}
     else {cancelRequest(); revealTarget = null; host.canvas()?.focus();}

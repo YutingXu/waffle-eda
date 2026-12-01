@@ -9,10 +9,10 @@ const serviceFile = name => flag < 0 ? appFileFrom(queryApp, name) : path.join(q
 require(serviceFile("design-query.js"));
 if (flag >= 0 || fs.existsSync(serviceFile("butter-query-service.js")))
   require(serviceFile("butter-query-service.js"));
-const T=AtriumTableData,Q=AtriumTableQuery,M=AtriumFormat2Model,F=AtriumFormat2;
+const T=WaffleTableData,Q=WaffleTableQuery,M=WaffleFormat2Model,F=WaffleFormat2;
 (async()=>{
   let counter=0,s=T.create(1,3,()=>String(++counter));
-  const p=Atrium.project("Parts"),src=Atrium.sheet("schematic","Sources"),dest=Atrium.sheet("schematic","Table");
+  const p=Waffle.project("Parts"),src=Waffle.sheet("schematic","Sources"),dest=Waffle.sheet("schematic","Table");
   p.documents=[src,dest];src.items=[
     {id:"first",kind:"part",ref:"R1",value:"10 kΩ",x:0,y:0},
     {id:"second",kind:"part",ref:"R2",value:"100 kΩ",x:10,y:0},
@@ -46,8 +46,8 @@ const T=AtriumTableData,Q=AtriumTableQuery,M=AtriumFormat2Model,F=AtriumFormat2;
   src.items.push({id:"second",kind:"part",ref:"R8",x:12,y:0});
   const back=await Q.refresh(reopened,{project:p,revision:4});assert.equal(back.removed,0);assert.equal(back.state.rows.find(r=>r.object.itemId==="second").id,second.id);
   console.log("Live table: approved index, two original matches, rename retained user column, one removed row survived reopen, reappearance restored its identity; denied access published no rows.");
-  if (globalThis.AtriumQueryService) {
-    const savedQueryId=Atrium.id(), scope={documentId:src.id}, fields=s.query.fields;
+  if (globalThis.WaffleQueryService) {
+    const savedQueryId=Waffle.id(), scope={documentId:src.id}, fields=s.query.fields;
     p.savedQueries=[{id:savedQueryId,name:"Resistors",scope,query:{languageVersion:1,source:'part where designator like "R*"'},columns:[]}];
     const saved=await Q.author(back.state,{project:p,documentId:src.id,savedQueryId,fields,queryEnabled:true,revision:5});
     assert.equal(saved.ok,true);
@@ -71,8 +71,8 @@ const T=AtriumTableData,Q=AtriumTableQuery,M=AtriumFormat2Model,F=AtriumFormat2;
 })().catch(e=>{console.error(e);process.exitCode=1;});
 
 async function mergeAndQuantities(){
-  const R=AtriumTableFormulas, project=Atrium.project("Live data"),
-    source=Atrium.sheet("schematic","Parts"),board=Atrium.sheet("pcb","Board");
+  const R=WaffleTableFormulas, project=Waffle.project("Live data"),
+    source=Waffle.sheet("schematic","Parts"),board=Waffle.sheet("pcb","Board");
   project.documents=[source,board];project.parameters={Pitch:{value:12,unit:"mil"}};
   const a={id:"part-a",kind:"part",ref:"C1",value:"470 nF",x:0,y:0};
   const b={id:"part-b",kind:"part",ref:"R1",value:"2 kΩ",x:1,y:0};
@@ -87,10 +87,10 @@ async function mergeAndQuantities(){
     const next=T.change(state,rowId,output,{content:formula});
     const result=R.engine().compute(next).value(rowId,output);
     assert.equal(result.ok,true,JSON.stringify(result));
-    assert.ok(Math.abs(AtriumCalculationCore.as(result,unit)-expected)<1e-12);
+    assert.ok(Math.abs(WaffleCalculationCore.as(result,unit)-expected)<1e-12);
   }
   const scopes=[{languageVersion:1,source:"part"}];
-  if(globalThis.AtriumQueryService){
+  if(globalThis.WaffleQueryService){
     project.savedQueries=[{id:"parts",name:"All parts",scope:{documentId:source.id},query:scopes[0],columns:[]}];
     scopes.push({savedQueryId:"parts"});
   }
@@ -125,9 +125,9 @@ async function mergeAndQuantities(){
   quantity(traces.state,row,width,output,.2,"mm");
 
   require("../../app/history/undo-store.js");
-  const store=AtriumUndoStore,host={project:()=>project,revision:()=>revision};
-  const prefs=globalThis.AtriumPrefs;
-  globalThis.AtriumPrefs={get:key=>key==="butter.query"};
+  const store=WaffleUndoStore,host={project:()=>project,revision:()=>revision};
+  const prefs=globalThis.WafflePrefs;
+  globalThis.WafflePrefs={get:key=>key==="butter.query"};
   store.reset(project);store.mark(project);
   try{
     for(const scope of scopes){
@@ -145,6 +145,6 @@ async function mergeAndQuantities(){
     }
   } finally {
     store.reset();
-    if(prefs===undefined)delete globalThis.AtriumPrefs;else globalThis.AtriumPrefs=prefs;
+    if(prefs===undefined)delete globalThis.WafflePrefs;else globalThis.WafflePrefs=prefs;
   }
 }

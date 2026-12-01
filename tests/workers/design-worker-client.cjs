@@ -4,7 +4,7 @@ const assert=require("node:assert/strict");
 const messages=[];
 let clock=0;
 Object.defineProperty(globalThis,"performance",{configurable:true,value:{now:()=>clock+=4}});
-globalThis.AtriumWorkerPool={script() {
+globalThis.WaffleWorkerPool={script() {
   return {postMessage(packet) {
     messages.push(packet);
     if (packet.type==="run") Promise.resolve().then(()=>this.onmessage({data:{
@@ -12,7 +12,7 @@ globalThis.AtriumWorkerPool={script() {
     }}));
   }};
 }};
-globalThis.AtriumUndoStore={projectDocumentVersions:project=>project.documents.map(()=>({floor:0,assembly:7,pours:2}))};
+globalThis.WaffleUndoStore={projectDocumentVersions:project=>project.documents.map(()=>({floor:0,assembly:7,pours:2}))};
 require("../../app/workers/design-worker-client.js");
 
 function host() {
@@ -20,7 +20,7 @@ function host() {
   return {revision:()=>1,project:()=>project};
 }
 const stopped=request=>request.then(()=>null,error=>error.name);
-const run=(h,controller)=>AtriumDesignWorker.run(h,"find-search",{}, {signal:controller?.signal});
+const run=(h,controller)=>WaffleDesignWorker.run(h,"find-search",{}, {signal:controller?.signal});
 
 globalThis.__testDone=(async()=>{
   const abandoned=host(), first=new AbortController();

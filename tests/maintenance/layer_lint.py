@@ -10,7 +10,7 @@ Fails when
   4. a known element-owned decoration (thumb, ghost, hint, readout, flash, note editor) is placed
      without ui/owner-layer.js.
   5. a pointer drag captures its pointer itself instead of through ui/pointer-drag.js
-     (AtriumPointerDrag.follow, which ends the drag on release, cancel or lost capture, even when the
+     (WafflePointerDrag.follow, which ends the drag on release, cancel or lost capture, even when the
      handle is removed mid-drag), unless it is a canvas tool below that shows how it ends.
 """
 import re
@@ -31,7 +31,7 @@ DECORATIONS = [("schematic/naming.js", "nm-ghost", "ghost"), ("pcb/pin-swap.js",
                ("notebook/rich-text-editor.js", "rn-editor", r"s\.(?:root|tools|list)"), ("ui/overlay-scroll.js", "ui-scroll-thumb", "t")]
 # Canvas tools that capture the pointer themselves. Each capture site is named by the element it captures
 # on (the expression before .setPointerCapture), with the code that ends that drag however its capture
-# ends. Any other site, in these files or elsewhere, is a handle and drags through AtriumPointerDrag.follow
+# ends. Any other site, in these files or elsewhere, is a handle and drags through WafflePointerDrag.follow
 # (splitters, sashes, grips, title bars, dividers): a sash added beside a listed canvas fails.
 DOC_LOST = ("the document's lostpointercapture cancels it", r'document\.addEventListener\("lostpointercapture"')
 WINDOW_UP = ("the window hears the release wherever it lands", r'window\.addEventListener\("pointerup", (?:onPointerUp|onUp), true\)')
@@ -110,11 +110,11 @@ def check(root, app):
         file = app / rel
         if not file.is_file() or f'"{name}"' not in (source := file.read_text(encoding="utf8")):
             continue
-        if "AtriumLayer" not in source:
-            problems.append(f"app/{rel}: {name} must join its owner's layer through AtriumLayer")
+        if "WaffleLayer" not in source:
+            problems.append(f"app/{rel}: {name} must join its owner's layer through WaffleLayer")
         if re.search(r"\b(?:document|doc|D)\.body\.(?:append|appendChild|prepend)\([^)]*\b" + var + r"\b", source):
             problems.append(f"app/{rel}: {name} is appended to the body; attach it to its owner's layer (ui/owner-layer.js)")
-    # A drag ends when its capture ends: handles go through AtriumPointerDrag.follow.
+    # A drag ends when its capture ends: handles go through WafflePointerDrag.follow.
     for file in sorted(app.rglob("*.js")):
         rel = file.relative_to(app).as_posix()
         if rel.startswith(("vendor/", "extensions/packages/")) or rel == "ui/pointer-drag.js":
@@ -127,7 +127,7 @@ def check(root, app):
             line = source[:match.start()].count("\n") + 1
             tool = tools.get(match[1])
             if not tool:
-                problems.append(f"app/{rel}:{line}: {match[1]} captures its pointer itself; use AtriumPointerDrag.follow (ui/pointer-drag.js) so the drag ends however its capture ends")
+                problems.append(f"app/{rel}:{line}: {match[1]} captures its pointer itself; use WafflePointerDrag.follow (ui/pointer-drag.js) so the drag ends however its capture ends")
             elif not re.search(tool[1], source):
                 problems.append(f"app/{rel}:{line}: the canvas tool capturing on {match[1]} must end however the capture ends ({tool[0]})")
     return problems
@@ -148,7 +148,7 @@ def self_test():
         for unexpected in ("z-index 5", ".dock-ghost {", "a.css:6"):
             assert unexpected not in found, (unexpected, found)
         (app / "grip.js").write_text("g.setPointerCapture(e.pointerId);\n")
-        (app / "ok.js").write_text("AtriumPointerDrag.follow(g, e, {move});\n")
+        (app / "ok.js").write_text("WafflePointerDrag.follow(g, e, {move});\n")
         # A listed canvas tool passes; a handle beside it that captures itself does not (the swipe
         # divider reverted to a pointerup-only drag), nor does the tool once its ending code goes.
         (app / "history").mkdir()

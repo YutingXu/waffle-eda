@@ -402,7 +402,7 @@ class ExtensionsAndWidgetsTests(Client, unittest.TestCase):
         rem = self.tool("notebook_widgets", {"action": "remove", "widget_id": lnk["widget_id"], "mode": "write"})
         self.assertTrue(rem["removed"])
 
-        # v1 Table widget via tableVersion: 1 resolves cleanly in list_notebook (AtriumTableVisual).
+        # v1 Table widget via tableVersion: 1 resolves cleanly in list_notebook (WaffleTableVisual).
         v1_state = {
             "tableVersion": 1,
             "columns": [{"id": "c1", "title": "Net", "widthNm": 14000000}, {"id": "c2", "title": "Max V", "widthNm": 14000000}],

@@ -41,14 +41,14 @@ run("odb", async ({browser, profile, shot}) => {
 
     // The progress line and each reason it cannot run, drawn on the live card.
     const draw = (row, busy) => page.evaluate(async ({row, busy}) => {
-      const C = await AtriumLazy.need("AtriumODBCard"), node = document.querySelector('article[data-kind="odb"]');
+      const C = await WaffleLazy.need("WaffleODBCard"), node = document.querySelector('article[data-kind="odb"]');
       const entry = {node, summary:node.querySelector(".rel-summary"), thumb:node.querySelector(".rel-thumb")};
       const chip = node.querySelector(".rel-state");
       if (busy) { chip.textContent = "Making…"; chip.className = "rel-state is-muted"; }
       else { chip.textContent = row.status === "skipped" ? "Skipped" : "Error"; chip.className = "rel-state is-" + (row.status === "skipped" ? "muted" : "bad"); }
       window.odbActs = [];
       if (busy) return C.busy(entry);
-      C.fill(entry, row, {project:row.noBoard ? {documents:[]} : AtriumNavHost.project(), act:a => odbActs.push(a), retry:() => odbActs.push("retry")});
+      C.fill(entry, row, {project:row.noBoard ? {documents:[]} : WaffleNavHost.project(), act:a => odbActs.push(a), retry:() => odbActs.push("retry")});
     }, {row, busy});
     await draw(null, true);
     await lines.getByRole("progressbar").waitFor();

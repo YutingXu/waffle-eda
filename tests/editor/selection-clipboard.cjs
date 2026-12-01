@@ -9,10 +9,10 @@ function desktop(){
 // Independent editors with no shared JS scope.
 function editor(host){
   const listeners={},doc={querySelector:()=>null,addEventListener:(name,fn)=>listeners[name]=fn};
-  const env=vm.createContext({document:doc,window:{getSelection:()=>""},crypto:webcrypto,__waffleUUIDSeed:globalThis.__waffleUUIDSeed,structuredClone,navigator:{},AtriumHost:host});
+  const env=vm.createContext({document:doc,window:{getSelection:()=>""},crypto:webcrypto,__waffleUUIDSeed:globalThis.__waffleUUIDSeed,structuredClone,navigator:{},WaffleHost:host});
   for(const name of ["uuid-v7","model","parts","placement","paste-plan","edit-selection","selection-clipboard"])vm.runInContext(fs.readFileSync(require("../support/app-source-paths.cjs").appFile(name+".js"),"utf8"),env);
-  const {Atrium:A,AtriumEditSelection:E,AtriumSelectionClipboard:C}=env;
-  let project=env.AtriumParts.example(),current=project.documents[1],clip=null,rev=0;
+  const {Waffle:A,WaffleEditSelection:E,WaffleSelectionClipboard:C}=env;
+  let project=env.WaffleParts.example(),current=project.documents[1],clip=null,rev=0;
   const item=current.items.find(i=>i.kind==="part"),wire=current.items.find(i=>i.kind==="track");
   const ids=new Set([item.id,wire.id]);let reports=[],placements=[],memberCopies=[],cuts=0;
   const defs=()=>new Map(project.library.map(d=>[d.id,d]));
@@ -80,7 +80,7 @@ async function run(){
   for(const i of right.current.items.filter(i=>right.placements.includes(i.id))) {
     assert.equal(i.kicadSourceId,undefined);assert.equal(i.kicadPath,undefined);
   }
-  right.env.Atrium.validate(right.project);
+  right.env.Waffle.validate(right.project);
   const valid=bus.packet,count=right.placements.length;
   const files=[{name:"Independent.wpcb",data:"AQID"}];
   bus.packet={files};await right.api.paste();

@@ -1,10 +1,10 @@
 "use strict";
-if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
 
 // Commands are data-only. Byte capabilities enter through admitted editor inputs
 // or the bound MCP workspace adapter, outside public command arguments.
 (() => {
-  const G = globalThis, R = G.AtriumDatasheetRecord, L = G.AtriumLinkRecord;
+  const G = globalThis, R = G.WaffleDatasheetRecord, L = G.WaffleLinkRecord;
   const fail = (code, message) => {throw Object.assign(Error(message), {code});};
   const copy = value => JSON.parse(JSON.stringify(value));
   const set = (path, before, after) => ({op:"set", target:"project", path, ...(before !== undefined && {before}), after});
@@ -21,7 +21,7 @@ if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/
   }
 
   function reference({grant,sourceURL,version,existingId,embed}, {project,source,services}) {
-    const supplied = source === "mcp" ? services.native?.reference : G.AtriumDatasheets.input(grant,project.id);
+    const supplied = source === "mcp" ? services.native?.reference : G.WaffleDatasheets.input(grant,project.id);
     if (!supplied) fail("datasheet_grant_required", "Choose and approve the PDF in this workspace first.");
     if (embed === true && !supplied.asset)
       fail("datasheet_grant_required","Approve an exact PDF copy and an editable project before embedding.");
@@ -40,7 +40,7 @@ if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/
     const prior = list(project).find(row => row.sha256 === info.sha256 && row.sourceURL === info.sourceURL &&
       row.version === info.version && !!row.asset === !!info.asset);
     if (prior) return {result:{reference:prior},ops:[]};
-    const next = {id:G.Atrium.id(),...info};
+    const next = {id:G.Waffle.id(),...info};
     return {result:{reference:next},ops:[set(["datasheets"],project.datasheets,[...list(project),next])]};
   }
 
@@ -71,7 +71,7 @@ if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/
     const {pages} = await extract("info",{id},context);
     if (!R.pageNumber(pages) || data.page>pages)
       fail("missing_fragment","Choose a page in the selected datasheet.");
-    const row = {id:G.Atrium.id(),...fields}, prior = project.datasheetAnnotations;
+    const row = {id:G.Waffle.id(),...fields}, prior = project.datasheetAnnotations;
     return {result:{annotation:row},ops:[set(["datasheetAnnotations"],prior,[...(prior??[]),row])]};
   }
   function annotationList({id,page,offset=0,limit=100},{project}) {
@@ -87,7 +87,7 @@ if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/
         fail("invalid_pdf", "The authorized PDF does not match this reference.");
       return copy(services.native.pdf);
     }
-    const reader = G.AtriumDatasheets.createReader(ref,{current:isCurrent,load:G.AtriumDatasheets.loadFor(project.id)});
+    const reader = G.WaffleDatasheets.createReader(ref,{current:isCurrent,load:G.WaffleDatasheets.loadFor(project.id)});
     try {return await reader[op](options);}
     finally {reader.close();}
   }
@@ -97,7 +97,7 @@ if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/
     return {rows,fields,partial:partial || wizard.partial,page,wizardInput:{table:wizard.table,delimiter:"csv"}};
   }
   const decode = value => {
-    try { return G.AtriumBase64.decode(value); }
+    try { return G.WaffleBase64.decode(value); }
     catch { fail("invalid_pdf", "The PDF raster surface returned invalid bytes."); }
   };
   async function snip(args, context) {
@@ -107,7 +107,7 @@ if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/
     return {result,file:context.mode==="write" && {name:"Datasheet page "+args.page+".png",binary:true,data:png||decode(base64)}};
   }
 
-  G.AtriumButter.register("datasheets",{
+  G.WaffleButter.register("datasheets",{
     reference, annotate, "assign-part":assign, "list-annotations":annotationList, "pin-table":pinTable, snip,
     list:({offset=0,limit=100},{project})=>({total:list(project).length,items:list(project).slice(offset,offset+limit)}),
     "page-link":({id,page},{project})=>fragment(project,id,page),

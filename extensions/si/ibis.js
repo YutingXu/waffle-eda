@@ -1,5 +1,5 @@
 "use strict";
-// AtriumIBIS: a clean-room IBIS reader (I/O Buffer Information Specification, versions 1.1 to 7.x)
+// WaffleIBIS: a clean-room IBIS reader (I/O Buffer Information Specification, versions 1.1 to 7.x)
 // for the Signal Integrity extension. It reads the core subset a reflection and crosstalk
 // simulation needs and treats every file as untrusted text:
 //   [IBIS Ver] [File Name] [File Rev] [Comment Char] [Component] [Manufacturer] [Package] [Pin]
@@ -515,5 +515,5 @@
 
   const api = {version: "1.0.0", LIMITS, MODEL_TYPES, DRIVERS, IbisError, num, parse, summary, component, pinModel, buffer, generic, table};
   if (typeof module === "object" && module && module.exports) module.exports = api;
-  if (typeof globalThis === "object" && globalThis) globalThis.AtriumIBIS = api;
+  if (typeof globalThis === "object" && globalThis) globalThis.WaffleIBIS = api;
 })();

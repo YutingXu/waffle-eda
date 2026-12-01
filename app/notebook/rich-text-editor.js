@@ -1,10 +1,10 @@
 "use strict";
 // The editing surface sits at the item's world rectangle. Native ranges preserve IME,
 // composition, clipboard selection, touch handles and screen-reader text navigation.
-globalThis.AtriumRichTextEditor = (() => {
-  const N=globalThis.AtriumNotebook,F=globalThis.AtriumNotebookFonts,Fields=globalThis.AtriumNoteFields;
+globalThis.WaffleRichTextEditor = (() => {
+  const N=globalThis.WaffleNotebook,F=globalThis.WaffleNotebookFonts,Fields=globalThis.WaffleNoteFields;
   const options={paragraph:"Text",h1:"Heading 1",h2:"Heading 2",h3:"Heading 3",bullet:"Bulleted list",number:"Numbered list",check:"Checklist"};
-  const {el, elWithAttributes, button} = AtriumNavCommon;
+  const {el, elWithAttributes, button} = WaffleNavCommon;
   const textMarks=["bold","italic","underline","strike","code"];
   let session=null;
   function paint(node,r) {
@@ -32,11 +32,11 @@ globalThis.AtriumRichTextEditor = (() => {
         canvas.style.width=layout.advance+"em";canvas.style.height=(layout.ascent+layout.descent)+"em";canvas.style.verticalAlign=(-layout.descent)+"em";
         m.draw(canvas.getContext("2d"),layout,{x:0,y:layout.ascent*em,size:em,ink:getComputedStyle(s.root).color});node.replaceChildren(canvas);
       }
-      if(globalThis.AtriumMath) render(globalThis.AtriumMath);
+      if(globalThis.WaffleMath) render(globalThis.WaffleMath);
       else {
         node.textContent=r.tex;
-        const lazy=globalThis.AtriumLazy;
-        if(lazy?.modules().includes("AtriumMath")) lazy.need("AtriumMath").then(render,e=>s.host.info(e.message));
+        const lazy=globalThis.WaffleLazy;
+        if(lazy?.modules().includes("WaffleMath")) lazy.need("WaffleMath").then(render,e=>s.host.info(e.message));
       }
     } else node.textContent=r.text || "";
     return node;
@@ -162,7 +162,7 @@ globalThis.AtriumRichTextEditor = (() => {
     if(!t || insideMath(t.before))return;
     const field=/\{([^{}\n]*)$/.exec(t.before), at=!field && /(?:^|[^\w@])@([\p{L}\p{N}._-]*)$/u.exec(t.before);
     if(!field && !at)return;
-    const rows=field ? Fields.complete(s.project,s.doc,field[1],8) : (globalThis.AtriumMentions?.complete(s.project,s.doc,at[1],{limit:10,host:s.host}) || []);
+    const rows=field ? Fields.complete(s.project,s.doc,field[1],8) : (globalThis.WaffleMentions?.complete(s.project,s.doc,at[1],{limit:10,host:s.host}) || []);
     const replaceLen=field ? field[0].length : at[1].length+1;
     function pick(i){const row=rows[i];if(!row)return;s.root.focus({preventScroll:true});const source=currentTextRange(s) || t;
       let node;
@@ -197,11 +197,11 @@ globalThis.AtriumRichTextEditor = (() => {
       const dx=sx>right-90?right-120-sx:sx<left?left+18-sx:0,dy=sy<ctop+55?ctop+58-sy:sy>bottom-105?bottom-150-sy:0;
       view.pan(dx,dy);s.host.redraw();sx+=dx;sy+=dy;
     }
-    const c=globalThis.AtriumRichText.colours();s.root.style.color=c.ink;s.root.style.setProperty("--swatch", i.fill || c.paper);
+    const c=globalThis.WaffleRichText.colours();s.root.style.color=c.ink;s.root.style.setProperty("--swatch", i.fill || c.paper);
     s.root.style.setProperty("--rn-field",c.field);s.root.style.setProperty("--rn-broken",c.broken);
     const w=Math.max(55,Math.abs(i.w)*scale),h=Math.max(40,Math.abs(i.h)*scale);
     // Viewport points, less the origin of the canvas layer the editor joined (ui/owner-layer.js).
-    const o=globalThis.AtriumLayer.origin(s.root.parentElement);
+    const o=globalThis.WaffleLayer.origin(s.root.parentElement);
     Object.assign(s.root.style,{left:sx-o.x+"px",top:sy-o.y+"px",width:w+"px",height:h+"px",maxHeight:Math.max(44,bottom-sy-7)+"px",padding:1.25*scale+"px",
       fontSize:(i.size||2.7)*scale+"px",fontFamily:'"'+F.familyName(s.font===i.richText.font?F.fontFor(i):s.font)+'"'});
     s.root.style.height=Math.max(h,s.root.scrollHeight)+"px";
@@ -250,7 +250,7 @@ globalThis.AtriumRichTextEditor = (() => {
     if(save && s.host.project()===s.project && s.host.doc()===s.doc && s.doc.items.includes(s.item)) {
       const body=readBody(s);
       if(!N.validate(body))return false;
-      if(JSON.stringify(body)!==s.initial && s.host.edit(()=>{s.item.richText=body;s.item.text=N.bodyText(body,null,null,{},true).text;const l=globalThis.AtriumRichText.layout(s.project,s.doc,s.item);s.item.h=Math.max(Math.abs(s.item.h),l.height);},"Edit engineering note",[s.item])===false)return false;
+      if(JSON.stringify(body)!==s.initial && s.host.edit(()=>{s.item.richText=body;s.item.text=N.bodyText(body,null,null,{},true).text;const l=globalThis.WaffleRichText.layout(s.project,s.doc,s.item);s.item.h=Math.max(Math.abs(s.item.h),l.height);},"Edit engineering note",[s.item])===false)return false;
     }
     session=null;s.abort.abort();s.unsub?.();s.root.remove();s.tools.remove();s.list.remove();s.host.redraw();s.host.canvas()?.focus?.({preventScroll:true});
   }
@@ -259,7 +259,7 @@ globalThis.AtriumRichTextEditor = (() => {
     if(session && close(true)===false)return false;
     const doc=host.doc(),project=host.project();
     if(!doc.items.includes(item) || !N.validate(item.richText))return false;
-    const [kit] = await Promise.all([globalThis.AtriumUIKit || AtriumLazy.need("AtriumUIKit"),F.ready(),F.prepareItem(item)]);
+    const [kit] = await Promise.all([globalThis.WaffleUIKit || WaffleLazy.need("WaffleUIKit"),F.ready(),F.prepareItem(item)]);
     if(host.doc()!==doc || !doc.items.includes(item))return false;
     const s={host,doc,project,item,font:item.richText.font||"sans",abort:new AbortController(),root:el("div",null,"rn-editor"),
       tools:kit.toolbar([],{label:"Note formatting",floating:"editing"}),list:elWithAttributes("div",null,"ui-select-list rn-field-list",{id:"rn-field-options",role:"listbox","aria-label":"Design fields","data-completion":"",hidden:""}),
@@ -270,7 +270,7 @@ globalThis.AtriumRichTextEditor = (() => {
     s.url.dataset.fieldFace="paper";s.url.hidden=s.bar.hidden=true;s.tools.classList.add("rn-tools");toolset(s,kit);
     // The editor, its tools and field list belong to the canvas: they join its layer, so menus, floating
     // panels and dialogs over the canvas cover them (ui/owner-layer.js).
-    for(const n of [s.root,s.tools,s.list])globalThis.AtriumLayer.attach(n,s.host.canvas());for(const b of item.richText.blocks)s.root.append(blockNode(b));s.initial=JSON.stringify(readBody(s));
+    for(const n of [s.root,s.tools,s.list])globalThis.WaffleLayer.attach(n,s.host.canvas());for(const b of item.richText.blocks)s.root.append(blockNode(b));s.initial=JSON.stringify(readBody(s));
     function input(e){if(e.isComposing)return;shortcuts(s);suggestions(s);position(s,false);}
     s.root.addEventListener("beforeinput",e=>{
       if(e.inputType!=="insertParagraph" || e.isComposing)return;
@@ -285,7 +285,7 @@ globalThis.AtriumRichTextEditor = (() => {
       const sel=globalThis.getSelection?.();sel.removeAllRanges();sel.addRange(r);s.range=r.cloneRange();position(s,false);
     },{signal});
     s.root.addEventListener("input",input,{signal});s.root.addEventListener("compositionend",input,{signal});
-    const rememberText=()=>{if(!globalThis.AtriumLabs?.butterEnabled("visualHistory"))return;const text=globalThis.getSelection?.()?.toString();if(text)globalThis.AtriumLazy?.need("AtriumClipHistory").then(h=>h.recordText(text,{source:s.doc?.name}),()=>{});};
+    const rememberText=()=>{if(!globalThis.WaffleLabs?.butterEnabled("visualHistory"))return;const text=globalThis.getSelection?.()?.toString();if(text)globalThis.WaffleLazy?.need("WaffleClipHistory").then(h=>h.recordText(text,{source:s.doc?.name}),()=>{});};
     s.root.addEventListener("copy",rememberText,{signal});s.root.addEventListener("cut",rememberText,{signal});
     s.root.addEventListener("paste",e=>{e.preventDefault();document.execCommand("insertText",false,e.clipboardData?.getData("text/plain") || "");},{signal});
     s.root.addEventListener("keydown",e=>{
@@ -313,7 +313,7 @@ globalThis.AtriumRichTextEditor = (() => {
     if(!s || !!(s.item.sticky || s.item.callout)!==review)return null;
     try{const body=JSON.stringify(readBody(s));return body!==s.initial?body:null;}catch{return null;}
   }
-  const LP=globalThis.AtriumLeaveProject;
+  const LP=globalThis.WaffleLeaveProject;
   LP?.draft("review-note",LP.order.notes,{state:()=>unfinished(true),message:"Discard the unfinished review note?",discard:()=>close(false)});
   LP?.draft("note-editor",LP.order.notebook,{state:()=>unfinished(false),message:"Discard the changes to this note?",discard:()=>close(false)});
   return Object.freeze({open,close,current:()=>session?.item || null});

@@ -2,7 +2,7 @@
 // Persist only bounded editor failure counts for the current and previous six UTC days.
 // Node and JavaScriptCore unit tests load the source directly. The browser loads the recorder on demand.
 if (typeof require === "function" && typeof module === "object") require("./performance-diagnostics.js");
-globalThis.AtriumDiagnostics = (() => {
+globalThis.WaffleDiagnostics = (() => {
   const G = globalThis, MAX = 32, DAY = 86400000, KEY = "atrium-diagnostics-counts-v2";
   const RESET_KEY = "atrium-diagnostics-clear-v2", LEGACY_KEY = "atrium-diagnostics-v1", UNDATED_KEY = "atrium-diagnostics-counts-v1";
   const emptyCounts = {javascriptErrors: 0, unhandledRejections: 0, scriptLoadFailures: 0, autosaveFailures: 0,
@@ -121,7 +121,7 @@ globalThis.AtriumDiagnostics = (() => {
   function notify(at = now()) {
     if (at - lastNotice < 30000) return;
     lastNotice = at;
-    try { G.AtriumNavHost?.info?.("Internal error. See Help › Troubleshooting › Crash Diagnostics."); }
+    try { G.WaffleNavHost?.info?.("Internal error. See Help › Troubleshooting › Crash Diagnostics."); }
     catch { /* the editor may be starting */ }
   }
   function noteError(error, handled = false) {
@@ -150,13 +150,13 @@ globalThis.AtriumDiagnostics = (() => {
   });
 
   return Object.freeze({
-    get performance() { return G.AtriumPerformanceDiagnostics?.performance ?? null; },
-    get startPerformance() { return G.AtriumPerformanceDiagnostics?.startPerformance; },
+    get performance() { return G.WafflePerformanceDiagnostics?.performance ?? null; },
+    get startPerformance() { return G.WafflePerformanceDiagnostics?.startPerformance; },
     performanceSnapshot(options) {
-      return G.AtriumPerformanceDiagnostics?.performanceSnapshot(options) ?? {version: 1, recording: false, rows: []};
+      return G.WafflePerformanceDiagnostics?.performanceSnapshot(options) ?? {version: 1, recording: false, rows: []};
     },
-    get durationBucket() { return G.AtriumPerformanceDiagnostics?.durationBucket; },
-    get countBucket() { return G.AtriumPerformanceDiagnostics?.countBucket; },
+    get durationBucket() { return G.WafflePerformanceDiagnostics?.durationBucket; },
+    get countBucket() { return G.WafflePerformanceDiagnostics?.countBucket; },
     failures,
     clearFailures,
     failed,

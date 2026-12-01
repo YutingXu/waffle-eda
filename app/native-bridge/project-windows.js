@@ -1,7 +1,7 @@
 "use strict";
 // A browser file picker supplies File objects, including on file:// where each page can
 // have an opaque origin. A private port lets two editor windows share only that selection.
-globalThis.AtriumProjectWindows = (() => {
+globalThis.WaffleProjectWindows = (() => {
   function receive(token) {
     const channel = new MessageChannel(), parent = window.opener;
     channel.port1.onmessage = async e => {
@@ -13,9 +13,9 @@ globalThis.AtriumProjectWindows = (() => {
           if (location.protocol !== "file:" && Array.isArray(handles) && typeof FileSystemFileHandle === "function")
             for (const [index,file] of files.entries()) if (handles[index] instanceof FileSystemFileHandle)
               Object.defineProperty(file,"fileHandle",{value:handles[index]});
-          await globalThis.AtriumNavHost.openFiles(files);
+          await globalThis.WaffleNavHost.openFiles(files);
         }
-      } finally { window.__atriumOpeningProject = false; }
+      } finally { window.__waffleOpeningProject = false; }
     };
     parent.postMessage({openProject:token}, location.protocol === "file:" ? "*" : location.origin, [channel.port2]);
     try { history.replaceState(null, "", location.href.split("#")[0]); } catch {}
@@ -71,7 +71,7 @@ globalThis.AtriumProjectWindows = (() => {
       if (dirty) here.title = "Review unsaved changes before replacing this project";
       button("Cancel", () => dialog.close());
       dialog.onclose = () => { stop(); dialog.remove(); resolve(dialog.returnValue || "cancel"); };
-      AtriumShell.adoptDialog(dialog, {title, body:detail, actions, sheet:true, initialFocus:open});
+      WaffleShell.adoptDialog(dialog, {title, body:detail, actions, sheet:true, initialFocus:open});
       document.body.append(dialog); dialog.showModal();
     });
   }

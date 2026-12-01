@@ -1,7 +1,7 @@
 "use strict";
-if (!globalThis.AtriumLandContours && typeof require === "function") require("../pcb/land-contours.js");
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
-if (!globalThis.AtriumGeometryCurves && typeof require === "function") require("../pcb/resolved-geometry-curves.js");
+if (!globalThis.WaffleLandContours && typeof require === "function") require("../pcb/land-contours.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../pcb/resolved-geometry-curves.js");
 // Design rules for PCB layouts: the stored rule set, the rule engine shared by
 // the Rules and Constraints Editor, the Design Rule Check panel (drc.js) and the
 // MCP board runner, a query API for routers and exporters, and the editor dialog.
@@ -15,7 +15,7 @@ if (!globalThis.AtriumGeometryCurves && typeof require === "function") require("
 //               defaults:{clearance?,trackWidth?,viaDrill?}, nets:{NET:{...}}}
 //   Width and Differential Pairs Routing rules may name an impedance profile
 //   (impedanceProfile, stored only when set): the stack-up profile then gives
-//   the per-layer min/preferred/max width and gap (AtriumStackup.profileValues).
+//   the per-layer min/preferred/max width and gap (WaffleStackup.profileValues).
 //   version 1  {format:"atrium-rules", version:1, units:"mm", defaults:{clearance,trackWidth,viaDrill}, nets:{...}}
 // Version 1 still validates, checks and imports exactly as before. It becomes
 // version 2 when the editor applies it. In version 2, `defaults` and `nets` are
@@ -25,17 +25,17 @@ if (!globalThis.AtriumGeometryCurves && typeof require === "function") require("
 // Priority: 1 is highest. For each object the first enabled rule of a type whose
 // scope matches applies. Two-object rules (Clearance, Short-Circuit) apply when
 // one object matches the first scope and the other matches the second.
-globalThis.AtriumRules = (() => {
+globalThis.WaffleRules = (() => {
   // EPS: 10 nm. Altium stores lengths in 1/10000 mil, so an imported 0.3 mm hole is 0.2999994 mm; size limits must not fail on that rounding.
   // Maximum route bounds can span the signed Altium coordinate range (1/10000 mil).
-  const A=globalThis.Atrium, EPS=1e-5, MIL=.0254, MAX_LENGTH=1000, MAX_ALTIUM_LENGTH=5454.609, DEFAULT_SOLDER=.1016;
+  const A=globalThis.Waffle, EPS=1e-5, MIL=.0254, MAX_LENGTH=1000, MAX_ALTIUM_LENGTH=5454.609, DEFAULT_SOLDER=.1016;
   const plain=o=>o!==null && typeof o==="object" && !Array.isArray(o);
   const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
   const cmp=(a,b)=>a<b?-1:a>b?1:0;
   const fail=message=>{throw Error(message);};
   const now=()=>globalThis.performance?.now?performance.now():Date.now();
   function setOwn(o,k,v){Object.defineProperty(o,k,{value:v,enumerable:true,writable:true,configurable:true});return v;}
-  const newId=()=>globalThis.Atrium.id();
+  const newId=()=>globalThis.Waffle.id();
 
   // ---------------------------------------------------------------- units
   const unitOf=u=>u==="mil"?"mil":"mm";
@@ -97,7 +97,7 @@ globalThis.AtriumRules = (() => {
   const WIDTH_LAYER_KEYS=Object.keys(WIDTH_LAYER_VALUES);
   const PAIR_KEYS=[...WIDTH_LAYER_KEYS,"gapMin","gapPreferred","gapMax"];
   // Polygon Connect Style. "polygon" defers to each polygon's own Connect Style;
-  // "auto" is the smart per-pad choice made by AtriumPolygonPour.
+  // "auto" is the smart per-pad choice made by WafflePolygonPour.
   const CONNECT=[["auto","Auto (smart)"],["relief","Relief Connect"],["direct","Direct Connect"],["none","No Connect"],["polygon","As set on the polygon"]];
   const CONNECT_KINDS=[["th","Through-hole pads"],["smd","SMD pads"],["via","Vias"]];
   const CONNECT_KEYS=["style","conductorWidth","entries","angle","airGap"];
@@ -214,7 +214,7 @@ globalThis.AtriumRules = (() => {
     holeSize:{category:"Manufacturing",title:"Hole Size",altium:"HoleSize",help:"Drill diameter limits for vias and pads.",
       fields:[L("min","Min hole size",.025),L("max","Max hole size",6.35,{optional:true})],ranges:[["min","max"]]},
     holeToHole:{category:"Manufacturing",title:"Hole To Hole Clearance",altium:"HoleToHoleClearance",help:"Edge-to-edge gap between drilled holes, whatever their nets.",fields:[L("gap","Hole to hole clearance",.254),{...B("allowStackedMicrovias","Allow stacked microvias",true),optional:true,omitNull:true,def:null}]},
-    // hdi-rules: drill pairs and HDI vias (viastack.js AtriumViaStack.hdi.drc; Design › HDI Via Setup…).
+    // hdi-rules: drill pairs and HDI vias (viastack.js WaffleViaStack.hdi.drc; Design › HDI Via Setup…).
     layerPairs:{category:"Manufacturing",title:"Layer Pairs",altium:"LayerPairs",help:"Via spans must be drill pairs of the layer stack (Layer Stack Manager › Via Types) and, with an HDI build-up, spans its lamination sequence can drill.",fields:[B("enforce","Enforce layer pairs settings",true)]},
     hdiVias:{category:"Manufacturing",title:"HDI Vias",altium:"HDIVias",help:"Aspect ratio of mechanical and laser vias from the layer stack, stacked microvia count, staggered microvia pitch, skip and controlled-depth vias, and via-in-pad filling (IPC-4761 Type V–VII).",
       fields:[C("maxAspect","Max aspect ratio",[[6,"6:1"],[8,"8:1"],[10,"10:1"],[12,"12:1"],[15,"15:1"],[20,"20:1"]],10),C("microviaAspect","Max microvia aspect ratio",[[.5,"0.5:1"],[.6,"0.6:1"],[.75,"0.75:1"],[.8,"0.8:1"],[1,"1:1"],[1.2,"1.2:1"]],1),
@@ -275,8 +275,8 @@ globalThis.AtriumRules = (() => {
     ["Fanout_SOIC","soic","inline","alternating","close"],["Fanout_Small","small","auto","outThenIn","close"],["Fanout_Default","default","auto","alternating","close"]];
 
   function make(type,name,props={}){
-    const t=TYPES[type],r={id:props.id??newId(),type,name:name||t.altium,comment:"",enabled:true,priority:1,scope:globalThis.AtriumDesignQueryRecord.selector("all")};
-    if(t.two)r.scope2=globalThis.AtriumDesignQueryRecord.selector("all");
+    const t=TYPES[type],r={id:props.id??newId(),type,name:name||t.altium,comment:"",enabled:true,priority:1,scope:globalThis.WaffleDesignQueryRecord.selector("all")};
+    if(t.two)r.scope2=globalThis.WaffleDesignQueryRecord.selector("all");
     for(const f of t.fields)r[f.key]=Array.isArray(f.def)?[...f.def]:plain(f.def)?{...f.def}:f.def;
     return Object.assign(r,props);
   }
@@ -290,7 +290,7 @@ globalThis.AtriumRules = (() => {
   // ---------------------------------------------------------------- version 2 validation
   const validName=(s,max=512)=>typeof s==="string" && !!s.trim() && s===s.trim() && s.length<=max;
   function validScope(s,options){
-    const records=globalThis.AtriumDesignQueryRecord;
+    const records=globalThis.WaffleDesignQueryRecord;
     return records.valid(s,options)||(options?.allowFuture&&records.isFuture(s));
   }
   function checkLength(f,v,where){
@@ -414,9 +414,9 @@ globalThis.AtriumRules = (() => {
     return rules;
   }
   // Forward compatibility (app/compat.js, docs/format-versioning.md). Only for rules in a file that claims a
-  // newer minor format: AtriumCompat.upgrade calls this before validation. In place, it takes out what this
+  // newer minor format: WaffleCompat.upgrade calls this before validation. In place, it takes out what this
   // build can't read, so validation, the editor and DRC never see it, and returns what it took (or null) for
-  // AtriumCompat.forSave to put back unchanged: unknown top-level settings {keys, order}; whole rules of an
+  // WaffleCompat.forSave to put back unchanged: unknown top-level settings {keys, order}; whole rules of an
   // unknown type, or that don't validate here once their unknown settings are taken out, as [index, rule];
   // unknown settings of the rules kept, by rule id {keys, order}; unknown keys of rule sets and differential
   // pairs, by name. In a file of this format or older, nothing is set aside: unknown data is still invalid.
@@ -453,14 +453,14 @@ globalThis.AtriumRules = (() => {
 
   // ---------------------------------------------------------------- normalise and migrate
   function scopeCopy(scope){
-    const records=globalThis.AtriumDesignQueryRecord;
+    const records=globalThis.WaffleDesignQueryRecord;
     if(!plain(scope))fail("A design rule requires a native query scope.");
     // Temporary simple pickers supply structured selectors. The stored rule always owns a v1 source.
     if(own(scope,"languageVersion"))return records.copy(scope);
     if(scope.kind!=="query")return records.fromSelector(scope);
     // @ts-ignore: CommonJS loads the Filter adapter only for a transient Filter input.
-    if(!globalThis.AtriumQueryExchange&&typeof require==="function")require("./query-exchange.js");
-    const lowered=globalThis.AtriumQueryExchange?.fromClassic(scope.value);
+    if(!globalThis.WaffleQueryExchange&&typeof require==="function")require("./query-exchange.js");
+    const lowered=globalThis.WaffleQueryExchange?.fromClassic(scope.value);
     if(lowered?.ok)return lowered.scope;
     const diagnostic=lowered?.diagnostics?.[0];
     const error=Error(diagnostic?.message||"This filter expression could not be translated into a native rule scope.");
@@ -485,7 +485,7 @@ globalThis.AtriumRules = (() => {
     for(const [type,key,field] of LEGACY){
       for(const r of list.filter(r=>r.type===type&&r.enabled).sort((a,b)=>a.priority-b.priority)){
         const v=r[field];
-        const records=globalThis.AtriumDesignQueryRecord;
+        const records=globalThis.WaffleDesignQueryRecord;
         if(typeof v!=="number"||!(v>0)||v>MAX_LENGTH||r.scope2&&!records.isAll(r.scope2))continue;
         const scope=records.toSelector(r.scope);
         if(scope?.kind==="all"){if(!own(summary,key))summary[key]=v;}
@@ -519,7 +519,7 @@ globalThis.AtriumRules = (() => {
     if(input.version!==1)return normalize(input);
     const d=input.defaults,nets=input.nets,list=[];
     const name=(net,base)=>labels?(net?net+" override":"Board default"):(net?base+"_"+net:base);
-    const scope=net=>globalThis.AtriumDesignQueryRecord.selector(net?"net":"all",net);
+    const scope=net=>globalThis.WaffleDesignQueryRecord.selector(net?"net":"all",net);
     const overrides=key=>Object.keys(nets).filter(n=>own(nets[n],key)).sort(cmp).map(net=>({net,v:nets[net][key]}));
     const label=(r,net)=>{if(labels)r.label=name(net);return r;};
     [{net:"",v:d.clearance},...overrides("clearance")].sort((a,b)=>b.v-a.v||(a.net?0:1)-(b.net?0:1)||cmp(a.net,b.net))
@@ -542,25 +542,25 @@ globalThis.AtriumRules = (() => {
   // impedance profile's neck.maxLength (stackup.js), else NECK_DEFAULT.
   function neckLength(board,rule){
     if(rule?.neckLength>0)return rule.neckLength;
-    if(rule?.impedanceProfile&&board){try{const p=(globalThis.AtriumStackup?.impedanceProfiles?.(board)||[]).find(x=>x.id===rule.impedanceProfile||x.name===rule.impedanceProfile);if(p?.neck?.maxLength>=0)return p.neck.maxLength;}catch{/* no stack-up */}}
+    if(rule?.impedanceProfile&&board){try{const p=(globalThis.WaffleStackup?.impedanceProfiles?.(board)||[]).find(x=>x.id===rule.impedanceProfile||x.name===rule.impedanceProfile);if(p?.neck?.maxLength>=0)return p.neck.maxLength;}catch{/* no stack-up */}}
     return NECK_DEFAULT;
   }
   // A board's rules: its view of the project rule book (project-rules.js; memoised, never edit it in place).
   // A board outside any project (a scratch copy, a panel's flattened board) reads the rules it carries.
-  const stored=(board,project)=>{const p=project??globalThis.AtriumSignals?.projectOf?.(board),P=globalThis.AtriumProjectRules;
+  const stored=(board,project)=>{const p=project??globalThis.WaffleSignals?.projectOf?.(board),P=globalThis.WaffleProjectRules;
     // A copy that carries rules of its own (a preview, a flattened panel board) reads them.
     if(board?.rules!=null&&!p?.documents?.includes(board))return board.rules;
     if(board?.kind==="pcb"&&P&&p?.documents?.some(d=>d===board||d.id===board.id))return P.forBoard(p,board);
     return board?.rules??null;};
   // A board's rules become `set` (one edit of the project rule book; class and pair keys go to the signal model).
-  function store(board,project,set,extras){const P=globalThis.AtriumProjectRules,p=project??globalThis.AtriumSignals?.projectOf?.(board);
+  function store(board,project,set,extras){const P=globalThis.WaffleProjectRules,p=project??globalThis.WaffleSignals?.projectOf?.(board);
     if(!P||!p)throw Error("Open the board in a project to change its rules.");
     // normalize() drops empty class maps; a set that emptied them (the last class removed) still says so.
     const next=validate(normalize(migrate(set)));for(const k of P.CLASS_KEYS)if(set[k]!==undefined)next[k]=set[k];P.store(p,board,next,extras);}
   // The board's rules with the class and pair keys of the signal model (signals.js; its current view: spans can
   // move between saves), so readers of effective() see what DRC sees and editors of classes edit the model's.
   function effective(board,project){
-    const set=migrate(stored(board,project)),S=globalThis.AtriumSignals,p=project??S?.projectOf?.(board);
+    const set=migrate(stored(board,project)),S=globalThis.WaffleSignals,p=project??S?.projectOf?.(board);
     if(!board||board.kind&&board.kind!=="pcb"||!S?.model||!p?.documents?.includes(board))return set;
     const L=S.model(p,board).legacy();
     for(const k of ["netClasses","diffPairs","diffPairClasses"]){const v=L[k];if(Array.isArray(v)?v.length:Object.keys(v).length)set[k]=JSON.parse(JSON.stringify(v));else delete set[k];}
@@ -569,9 +569,9 @@ globalThis.AtriumRules = (() => {
 
   // ---------------------------------------------------------------- layers, scopes and compiled rules
   const copperIndex=name=>{
-    const i=globalThis.AtriumPCBAppearance.index(name);return i<0?null:i;
+    const i=globalThis.WafflePCBAppearance.index(name);return i<0?null:i;
   };
-  const layerLabel=l=>globalThis.AtriumPCBAppearance?.name?.(l)||l;
+  const layerLabel=l=>globalThis.WafflePCBAppearance?.name?.(l)||l;
   function sideSpan(layer,physicalOnly=false){
     if(layer==null||layer==="Multi")return [0,127];
     const n=copperIndex(layer);if(n!=null)return [n,n];
@@ -591,7 +591,7 @@ globalThis.AtriumRules = (() => {
   // the signal model (spans, stages, tags) when the rules being compiled carry the board's current mirror;
   // a rules copy with other class keys (an editor's working copy) keeps its own.
   function signalEnv(set,cx){
-    const S=globalThis.AtriumSignals,doc=cx?.doc;
+    const S=globalThis.WaffleSignals,doc=cx?.doc;
     if(!S?.scopeEnv||!doc||doc.kind&&doc.kind!=="pcb")return null;
     let env=null;try{env=S.scopeEnv(doc,cx.project);}catch{env=null;}
     if(!env)return null;
@@ -604,7 +604,7 @@ globalThis.AtriumRules = (() => {
   }
   const netSubject = net => ({kind:"net",name:net,net});
   const NET_TIMING_RULES = new Set(["length","delay","matchedLengths","matchedDelays"]);
-  const allScope = s => !s || s.kind === "all" || globalThis.AtriumDesignQueryRecord?.isAll(s) === true;
+  const allScope = s => !s || s.kind === "all" || globalThis.WaffleDesignQueryRecord?.isAll(s) === true;
   // A board run or a sheet run owns one context. Both sides, coverage and every
   // candidate reuse its compiled closures; a Working Copy never shares its class
   // membership with another board or revision.
@@ -616,18 +616,18 @@ globalThis.AtriumRules = (() => {
       const key = JSON.stringify(scope);
       if (plans.has(key)) return plans.get(key);
       // @ts-ignore CommonJS entry point. Browser and worker loaders declare the compiler.
-      if (!globalThis.AtriumDesignQuery && typeof module !== "undefined" && typeof require === "function") require("./design-query.js");
-      const Q = globalThis.AtriumDesignQuery;
+      if (!globalThis.WaffleDesignQuery && typeof module !== "undefined" && typeof require === "function") require("./design-query.js");
+      const Q = globalThis.WaffleDesignQuery;
       let result, unavailable=false;
       if (scope.kind === "query") {
         // @ts-ignore CommonJS entry point. Browser and worker loaders declare the translator.
-        if (!globalThis.AtriumQueryExchange && typeof module !== "undefined" && typeof require === "function") require("./query-exchange.js");
-        const exchange = globalThis.AtriumQueryExchange;
+        if (!globalThis.WaffleQueryExchange && typeof module !== "undefined" && typeof require === "function") require("./query-exchange.js");
+        const exchange = globalThis.WaffleQueryExchange;
         const translated = exchange?.fromClassic(scope.value);
         unavailable = !exchange || (!!translated?.ok && !Q);
         result = translated?.ok && Q ? Q.compile(translated.scope, context ??= makeContext(Q)) : translated;
       } else {
-        const record = scope.languageVersion !== undefined ? scope : globalThis.AtriumDesignQueryRecord?.fromSelector(scope);
+        const record = scope.languageVersion !== undefined ? scope : globalThis.WaffleDesignQueryRecord?.fromSelector(scope);
         unavailable = !Q;
         if (Q && record) result = Q.compile(record, context ??= makeContext(Q));
       }
@@ -651,7 +651,7 @@ globalThis.AtriumRules = (() => {
     return {...diagnostic, ruleId:rule.id, ruleName:rule.name, type:rule.type, side,
       message:rule.name + " (" + (side === "scope2" ? "second scope" : "scope") + "): " + diagnostic.message};
   }
-  function compile(set,cx){const CC=globalThis.AtriumComponentClasses,ccMap=()=>cx?.doc&&CC?(cx.cc??=CC.map(cx.doc,cx.project)):new Map();
+  function compile(set,cx){const CC=globalThis.WaffleComponentClasses,ccMap=()=>cx?.doc&&CC?(cx.cc??=CC.map(cx.doc,cx.project)):new Map();
     set=designKeys(set,cx?.doc);
     const env=signalEnv(set,cx);
     const classes=env?env.classes:new Map(Object.entries(set.netClasses||{}).map(([k,v])=>[k,new Set(v)]));
@@ -661,7 +661,7 @@ globalThis.AtriumRules = (() => {
     const pairName=o=>o.pair||pairOfNet.get(o.net)?.name;
     // A diff signal's name covers all its stages (signals.js); a stage name only that stage.
     const pairOrSignal=(o,name)=>pairName(o)===name||!!env&&!!o.net&&env.signalOf(o.net)?.kind==="diff"&&env.signalOf(o.net).name===name;
-    const project = cx?.project ?? globalThis.AtriumSignals?.projectOf?.(cx?.doc);
+    const project = cx?.project ?? globalThis.WaffleSignals?.projectOf?.(cx?.doc);
     const profiles = new Map(), byType = {}, diagnostics = [], dependencies = new Set();
     let clearanceReady=true;
     for (const type of ORDER) byType[type] = [];
@@ -669,7 +669,7 @@ globalThis.AtriumRules = (() => {
     const plans = scopePlans(Q => Q.context(project, cx?.doc, {domain:"pcb", defs:cx?.defs,allowUnknown:true,
       // The public board-only rule API already has its document and library.
       // A project context supplies its own authority-partitioned geometry.
-      geometry:!project && cx?.doc ? globalThis.AtriumDesignQueryGeometry?.create({doc:cx.doc,defs:cx.defs,journal:globalThis.AtriumUndoStore}) : undefined,
+      geometry:!project && cx?.doc ? globalThis.WaffleDesignQueryGeometry?.create({doc:cx.doc,defs:cx.defs,journal:globalThis.WaffleUndoStore}) : undefined,
       resolveRef({family,name,binding}) {
         // A saved binding follows its stable ID, including through rename and
         // deletion. Only an ephemeral name may come from an unsaved rule set.
@@ -705,8 +705,8 @@ globalThis.AtriumRules = (() => {
         if (field !== "length" || o.kind !== "net") return undefined;
         if (Number.isFinite(o.length)) return o.length;
         // @ts-ignore CommonJS entry point. Browser and worker loaders declare the length engine.
-        if (!globalThis.AtriumLength && typeof module !== "undefined" && typeof require === "function") require("../pcb/length-tuning.js");
-        const L = globalThis.AtriumLength;
+        if (!globalThis.WaffleLength && typeof module !== "undefined" && typeof require === "function") require("../pcb/length-tuning.js");
+        const L = globalThis.WaffleLength;
         if (!L?.netLengths || !cx?.doc) return null;
         lengths ??= L.netLengths(cx.doc,cx.defs ?? new Map((project?.library||[]).map(d=>[d.id,d])));
         return lengths.get(o.net)?.length ?? null;
@@ -715,7 +715,7 @@ globalThis.AtriumRules = (() => {
         if(key !== "MinWidth") return undefined;
         const r = first("width",o);
         if (!r) return null;
-        const stack = o.stack ?? (o.at && globalThis.AtriumStackup?.stackAt?.(cx?.doc,o.at));
+        const stack = o.stack ?? (o.at && globalThis.WaffleStackup?.stackAt?.(cx?.doc,o.at));
         return profileAt(r,o.layer,cx?.doc,profiles,stack)?.minWidth ?? widthAt(r,o.layer).min;
       }
     }));
@@ -832,7 +832,7 @@ globalThis.AtriumRules = (() => {
     if(!r?.impedanceProfile||!board||copperIndex(layer)==null)return null;
     const k=r.impedanceProfile+"\u0001"+layer+"\u0001"+(stack||"");
     if(cache?.has(k))return cache.get(k);
-    let v=null;try{v=globalThis.AtriumStackup?.profileValues?.(board,r.impedanceProfile,layer,undefined,stack||undefined)||null;}catch{v=null;}
+    let v=null;try{v=globalThis.WaffleStackup?.profileValues?.(board,r.impedanceProfile,layer,undefined,stack||undefined)||null;}catch{v=null;}
     v=v&&!v.error&&v.width>0?v:null;cache?.set(k,v);
     return v;
   }
@@ -874,19 +874,19 @@ globalThis.AtriumRules = (() => {
     return compile(migrate(rules),{doc:board,defs:options.defs,project:options.project,explicit:rules!==source});
   }
   // The optional modules that check a rule type: without one, drc() notes "… need the … module".
-  // An editor-thread caller loads the ones its rules use (AtriumDRC.prepare); the worker has them all.
-  const RULE_MODULES={viaStub:"AtriumViaStubs",dfaSpacing:"AtriumDFA",length:"AtriumLength",matchedLengths:"AtriumLength",
-    delay:"AtriumTiming",matchedDelays:"AtriumTiming",componentClearance:"AtriumCollision3D",routingTopology:"AtriumTopology",
-    parallelSegment:"AtriumParallelSegment",returnPath:"AtriumReturnPath",currentCapacity:"AtriumIPC2152",returnPathVia:"AtriumViaFence",
-    zClearance:"AtriumZClearance",flexRouting:"AtriumFlexDRC",flexBuild:"AtriumFlexDRC",width:"AtriumImpedanceChecks",diffPairsRouting:"AtriumImpedanceChecks"};
+  // An editor-thread caller loads the ones its rules use (WaffleDRC.prepare); the worker has them all.
+  const RULE_MODULES={viaStub:"WaffleViaStubs",dfaSpacing:"WaffleDFA",length:"WaffleLength",matchedLengths:"WaffleLength",
+    delay:"WaffleTiming",matchedDelays:"WaffleTiming",componentClearance:"WaffleCollision3D",routingTopology:"WaffleTopology",
+    parallelSegment:"WaffleParallelSegment",returnPath:"WaffleReturnPath",currentCapacity:"WaffleIPC2152",returnPathVia:"WaffleViaFence",
+    zClearance:"WaffleZClearance",flexRouting:"WaffleFlexDRC",flexBuild:"WaffleFlexDRC",width:"WaffleImpedanceChecks",diffPairsRouting:"WaffleImpedanceChecks"};
   function modulesFor(rules){
-    const lazy=new Set(globalThis.AtriumLazy?.modules?.()||[]),out=new Set();
+    const lazy=new Set(globalThis.WaffleLazy?.modules?.()||[]),out=new Set();
     const add=name=>{if(!globalThis[name]&&lazy.has(name))out.add(name);};
     for(const r of rules?.list||[]){
       if(r.enabled===false)continue;
       if(own(RULE_MODULES,r.type))add(RULE_MODULES[r.type]);
       // An xSignal scope (XS_SCOPE) is checked by the xSignals module.
-      if(/xsignal/i.test(JSON.stringify([r.scope,r.scope2])))add("AtriumXSignals");
+      if(/xsignal/i.test(JSON.stringify([r.scope,r.scope2])))add("WaffleXSignals");
     }
     return [...out];
   }
@@ -896,9 +896,9 @@ globalThis.AtriumRules = (() => {
     const project=options.project,defs=new Map(project.library.map(d=>[d.id,d]));
     const rules=stored(doc,project)||defaults();
     const host=options.cache;let cached,conn=null;
-    if(globalThis.AtriumConnectivity)conn=()=>host?(host.connections||=AtriumConnectivity.inspect(doc,defs,undefined,{project})):(cached||=AtriumConnectivity.inspect(doc,defs,undefined,{project}));
-    const all=(globalThis.AtriumDRC?.run||drc)(doc,defs,rules,{connections:conn,project,limit:options.limit,checkMode:"all"});
-    const W=globalThis.AtriumDRCWaivers,hasWaivers=Array.isArray(doc.drcWaivers)&&doc.drcWaivers.length>0;
+    if(globalThis.WaffleConnectivity)conn=()=>host?(host.connections||=WaffleConnectivity.inspect(doc,defs,undefined,{project})):(cached||=WaffleConnectivity.inspect(doc,defs,undefined,{project}));
+    const all=(globalThis.WaffleDRC?.run||drc)(doc,defs,rules,{connections:conn,project,limit:options.limit,checkMode:"all"});
+    const W=globalThis.WaffleDRCWaivers,hasWaivers=Array.isArray(doc.drcWaivers)&&doc.drcWaivers.length>0;
     const split=hasWaivers&&W?.apply?W.apply(doc,all):null;
     const warnings=hasWaivers&&!W?.apply?["DRC waivers are not loaded: waived violations are counted."]:[];
     return {all,result:split?split.result:all,waived:split?.waived||[],warnings};
@@ -907,11 +907,11 @@ globalThis.AtriumRules = (() => {
     const R=options.compiled||compiledRules(board,options);
     const resolve=(type,o={})=>{
       if(!own(TYPES,type))fail("Unknown rule type "+type+".");
-      const a=objectFor(R,o),st=o.stack??(o.at?globalThis.AtriumStackup?.stackAt?.(board,o.at):null)??null;
+      const a=objectFor(R,o),st=o.stack??(o.at?globalThis.WaffleStackup?.stackAt?.(board,o.at):null)??null;
       // The tuner and Constraint Manager address a timing subject by its net name.
       if(a.net&&!a.kind&&!a.item&&NET_TIMING_RULES.has(type))Object.assign(a,netSubject(a.net));
       // A long-lived resolver drops cached profile values when the stack-up changes (edits mutate it in place).
-      if(globalThis.AtriumStackup?.signature){const sg=AtriumStackup.signature(board);if(R.profiles.sig!==sg){R.profiles.clear();R.profiles.sig=sg;}}
+      if(globalThis.WaffleStackup?.signature){const sg=WaffleStackup.signature(board);if(R.profiles.sig!==sg){R.profiles.clear();R.profiles.sig=sg;}}
       if(TYPES[type].two)return constraint(R.pair(type,a,objectFor(R,{...o,net:o.net2??"",pairName:undefined,pair:undefined})),o.layer,null,board,R.profiles,st);
       if(type==="viaStyle"){
         const {first,land,hole,diameter,drill}=R.viaStyle(a);
@@ -951,8 +951,8 @@ globalThis.AtriumRules = (() => {
   // The class and pair keys of a rule set, else (none stored) those of the board's imported class records
   // (doc.sourceClasses: Altium Classes6 / DifferentialPairs6, KiCad net classes; altium-rules.js classes()).
   function designKeys(set,board){
-    if(set.netClasses!==undefined||set.diffPairs!==undefined||set.diffPairClasses!==undefined||!Array.isArray(board?.sourceClasses)||!globalThis.AtriumAltiumRules?.classes)return set;
-    let c=null;try{c=AtriumAltiumRules.classes(board.sourceClasses);}catch{c=null;}
+    if(set.netClasses!==undefined||set.diffPairs!==undefined||set.diffPairClasses!==undefined||!Array.isArray(board?.sourceClasses)||!globalThis.WaffleAltiumRules?.classes)return set;
+    let c=null;try{c=WaffleAltiumRules.classes(board.sourceClasses);}catch{c=null;}
     if(!c)return set;
     const out={...set};
     if(Object.keys(c.netClasses).length)out.netClasses=c.netClasses;if(c.diffPairs.length)out.diffPairs=c.diffPairs;if(Object.keys(c.diffPairClasses).length)out.diffPairClasses=c.diffPairClasses;
@@ -994,12 +994,12 @@ globalThis.AtriumRules = (() => {
     for(const m of Object.values(set?.netClasses||{}))for(const n of m)names.add(n);
     return [...names].sort(cmp);
   }
-  // Candidate pairs from net names, as Altium's "Create from nets": net-intent.js (AtriumNetIntent.pairs)
+  // Candidate pairs from net names, as Altium's "Create from nets": net-intent.js (WaffleNetIntent.pairs)
   // when it is loaded, else the suffix table below (one release, for worker bundles and old runners).
   // Only {name, positive, negative} leaves here, so nothing else is written into rules.diffPairs.
   const SUFFIXES=[["_DP","_DN"],["_dp","_dn"],["_P","_N"],["_p","_n"],["+","-"],["P","N"],["p","n"]];
   function detectDiffPairs(nets,existing=[]){
-    const N=globalThis.AtriumNetIntent;
+    const N=globalThis.WaffleNetIntent;
     if(N?.pairs){try{return N.pairs(nets,existing).map(({name,positive,negative})=>({name,positive,negative}));}catch{/* the suffix table */}}
     return legacyDetect(nets,existing);
   }
@@ -1020,7 +1020,7 @@ globalThis.AtriumRules = (() => {
   }
 
   // ---------------------------------------------------------------- mask and paste expansion
-  // AtriumRules.expansion(board,"solder"|"paste",item,{parent,layer,project,rules}) -> mm.
+  // WaffleRules.expansion(board,"solder"|"paste",item,{parent,layer,project,rules}) -> mm.
   // item is a board pad or via, or a footprint pad with `parent` set to its part.
   // A numeric item.maskExpansion / item.pasteExpansion overrides the rules. With no
   // matching rule, solder mask is 0.1016 mm (4 mil) and paste is 0.
@@ -1046,7 +1046,7 @@ globalThis.AtriumRules = (() => {
   const expansion=(board,kind,item,options={})=>expansionResolver(board,kind,options)(item,options.parent||null,options.layer);
 
   // ---------------------------------------------------------------- geometry
-  const {closestSegments,inRing,orient,projectPointOnSegment:project}=globalThis.AtriumGeometry;
+  const {closestSegments,inRing,orient,projectPointOnSegment:project}=globalThis.WaffleGeometry;
   const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
   function containsConvex(p,poly) {
     if(poly.length<3)return false;
@@ -1122,8 +1122,8 @@ globalThis.AtriumRules = (() => {
     return {...base,core,edges:edges(core),radius,box:[b[0]-radius,b[1]-radius,b[2]+radius,b[3]+radius]};
   }
   function padCore(p,center,angle,expansion=0,mirror=false){
-    const L=AtriumResolvedLand, nominal=L.geometry(p);
-    const land=expansion&&nominal?AtriumLandContours.expand(nominal,expansion):nominal;
+    const L=WaffleResolvedLand, nominal=L.geometry(p);
+    const land=expansion&&nominal?WaffleLandContours.expand(nominal,expansion):nominal;
     if(!land)return null;
     const {core,r:radius}=L.core(land,center,angle,mirror);
     return {core,radius};
@@ -1132,7 +1132,7 @@ globalThis.AtriumRules = (() => {
     let ring=Infinity;
     for(const land of lands){
       if(land.holeOnly || !(land.w>0&&land.h>0))continue;
-      const {at,angle,mirror}=AtriumResolvedLand.place(land,parent);
+      const {at,angle,mirror}=WaffleResolvedLand.place(land,parent);
       const shape=padCore(land,at,angle,0,mirror);
       if(!shape)continue;
       const {core,radius}=shape;
@@ -1231,7 +1231,7 @@ globalThis.AtriumRules = (() => {
     return null;
   }
   function layerSpan(i,parent) {
-    const PCB=globalThis.AtriumPCBAppearance;
+    const PCB=globalThis.WafflePCBAppearance;
     return i.kind==="via" ? PCB.copperSpan(i) || [0,127] : sideSpan(PCB.padLayer(parent,i),true);
   }
   const copperNet=(i,parent)=>parent&&i.kind==="pad"&&parent.pinNets&&own(parent.pinNets,i.number)?parent.pinNets[i.number]:i.net||"";
@@ -1261,7 +1261,7 @@ globalThis.AtriumRules = (() => {
   function extract(doc,defs,options={}){
     const geo={copper:[],tracks:[],vias:[],holes:[],pads:[],testpoints:[],silk:[],unassigned:0,excluded:0,silkText:0,objects:0};
     const physical=options.physical===true, nettedCopperOnly=options.nettedCopperOnly===true, holesOnly=options.holesOnly===true;
-    const VS=globalThis.AtriumViaStack;let viaKeys=null;
+    const VS=globalThis.WaffleViaStack;let viaKeys=null;
     function stackLayers(kind){
       const read=()=>kind==="via"?VS.keysOf(doc,null,defs):boardLayers(doc);
       return options.stackKeys?(options.stackKeys[kind]??=read()):(viaKeys??=read());
@@ -1284,7 +1284,7 @@ globalThis.AtriumRules = (() => {
       const base={...subject,obj,label};
       if((physical||options.padSlots)&&i.kind==="pad"&&Number.isSafeInteger(slot))base.padIndex=slot;
       if(i.kind==="track"){
-        const points=AtriumGeometryCurves.pathPoints(i,.001),pts=parent?points.map(p=>A.world(p,parent)):points;
+        const points=WaffleGeometryCurves.pathPoints(i,.001),pts=parent?points.map(p=>A.world(p,parent)):points;
         if(!nettedCopperOnly&&!parent&&!slot)geo.tracks.push({...base,item:i,points:pts,width:i.width,at:pts.length>1?mid(pts[0],pts[1]):pts[0]});
         if(!net){geo.unassigned++;if(!physical)return;}
         if(!(i.width>0)||pts.length<2){geo.excluded++;return;}
@@ -1292,7 +1292,7 @@ globalThis.AtriumRules = (() => {
         if(i.closed&&!A.same(pts[0],pts.at(-1)))geo.copper.push(feature(base,[pts.at(-1),pts[0]],i.width/2));
         return;
       }
-      const PCB=globalThis.AtriumPCBAppearance;
+      const PCB=globalThis.WafflePCBAppearance;
       const center=PCB.padCenter(i,parent);base.at=center;
       if(!holesOnly&&options.planeHoles&&i.drill>0){
         base.planeHole=feature({},PCB.padDrillCore(i,parent,center),i.drill/2);
@@ -1323,7 +1323,7 @@ globalThis.AtriumRules = (() => {
       if(stackedPad(i)){
         const layers=sp[0]===sp[1]?[i.layer]:stackLayers("pad");
         lands=layers.map(layer=>{
-          return {...AtriumResolvedLand.effective(i,layer),layer};
+          return {...WaffleResolvedLand.effective(i,layer),layer};
         });
       }
       if(!nettedCopperOnly){
@@ -1351,11 +1351,11 @@ globalThis.AtriumRules = (() => {
           continue;
         }
         if(i.drill>=Math.min(land.w,land.h)-EPS)continue;
-        const {at,angle:turn,mirror}=AtriumResolvedLand.place(land,parent);
+        const {at,angle:turn,mirror}=WaffleResolvedLand.place(land,parent);
         const shape=padCore(land,at,turn,0,mirror);
         const pad={...face,at,parent,item:land};
         let f=shape&&feature(pad,shape.core,shape.radius);
-        if(f&&AtriumResolvedLand.shape(land.shape,land.w,land.h)==="custom"){
+        if(f&&WaffleResolvedLand.shape(land.shape,land.w,land.h)==="custom"){
           const pieces=fillPieces(shape.core);
           f=pieces?compound(pad,pieces.map(core=>feature(pad,core,0))):null;
         }
@@ -1365,8 +1365,8 @@ globalThis.AtriumRules = (() => {
       }
     }
     function silk(item,layer,owner,parent,label){
-      const C=AtriumGeometryCurves, width=Math.max(0,item.width||0), r=width/2;
-      const source=item.regionShape&&!globalThis.AtriumBoardShape?{...item,regionShape:null}:item;
+      const C=WaffleGeometryCurves, width=Math.max(0,item.width||0), r=width/2;
+      const source=item.regionShape&&!globalThis.WaffleBoardShape?{...item,regionShape:null}:item;
       C.artworkInk(source,width,(ink,kind)=>{
         if(kind==="outline")return;
         const obj=geo.objects++;
@@ -1387,7 +1387,7 @@ globalThis.AtriumRules = (() => {
     }
     function shape(s,parent,index){
       if(s.keepout||s.cutout)return;
-      const layer=AtriumPCBAppearance.shapeLayer(parent,s);
+      const layer=WafflePCBAppearance.shapeLayer(parent,s);
       if(SILK.has(layer)){
         if(s.kind==="text"){geo.silkText++;return;}
         silk(s,layer,parent.id,parent,"Overlay "+parent.ref+" ("+layerLabel(layer)+")");
@@ -1408,8 +1408,8 @@ globalThis.AtriumRules = (() => {
       const base={...subject,obj,label:(i.teardrop?"Teardrop":kind==="fill"?"Copper fill":"Copper region")+" ("+spanName(sp)+")"+(net?" "+net:""),region:true};
       if(!net){geo.unassigned++;if(!physical)return;}
       const r=Math.max(0,(i.width||0)/2);
-      if(i.regionShape&&!globalThis.AtriumBoardShape&&typeof require==="function")require("../pcb/board-shape-core.js");
-      const S=globalThis.AtriumBoardShape,exact=i.regionShape&&S?.regionOf(i);
+      if(i.regionShape&&!globalThis.WaffleBoardShape&&typeof require==="function")require("../pcb/board-shape-core.js");
+      const S=globalThis.WaffleBoardShape,exact=i.regionShape&&S?.regionOf(i);
       if(exact?.cutouts?.length){
         const project=loop=>{
           const points=S.flattenContour(loop,.001);
@@ -1438,12 +1438,12 @@ globalThis.AtriumRules = (() => {
       }
       else if(item.kind==="label"&&SILK.has(item.layer))geo.silkText++;
       else if(item.kind==="part") {
-        const view=globalThis.AtriumPCBAppearance;
+        const view=globalThis.WafflePCBAppearance;
         const fp=(view?.readDefinition?.(defs,item.def,doc)??defs.get(item.def))?.footprint;
         (fp?.pads||[]).forEach((p,n,pads)=>{if(!holesOnly||p.drill>0)copper({...p,kind:"pad"},item,n,pads.length);});
         if(holesOnly)continue;
         // Net-tie bridge copper (net-ties.js) carries the tie's first net, so other nets keep their clearance from it.
-        const tie=globalThis.AtriumNetTies?.bridgeNet(item,defs);
+        const tie=globalThis.WaffleNetTies?.bridgeNet(item,defs);
         (fp?.shapes||[]).forEach((s,j)=>shape(tie&&!s.net&&s.layer?{...s,net:tie}:s,item,j));
       }
     }
@@ -1452,8 +1452,8 @@ globalThis.AtriumRules = (() => {
   // Build physical legend ink per board primitive, keeping strokes and contours
   // together under one owner/slot. Layer and kind describe the ink, not the part.
   function legendInk(doc,defs,project,start=0,textOnly=false){
-    const PCB=globalThis.AtriumPCBAppearance,T=globalThis.AtriumPCBText,S=globalThis.AtriumBoardShape;
-    const {flatten,artworkInk,artworkFrame,placeEdge}=AtriumGeometryCurves;
+    const PCB=globalThis.WafflePCBAppearance,T=globalThis.WafflePCBText,S=globalThis.WaffleBoardShape;
+    const {flatten,artworkInk,artworkFrame,placeEdge}=WaffleGeometryCurves;
     const features=[];
     let unavailable=0;
     function collect(item,layer,owner,frame,slot){
@@ -1544,7 +1544,7 @@ globalThis.AtriumRules = (() => {
   // Authoring checks use the rules' mask expansion rather than output-job defaults.
   function legendMaskCheck(doc,defs,R,ink,flag,notes){
     if(!ink.length)return 0;
-    const M=globalThis.AtriumMaskOpenings,PCB=globalThis.AtriumPCBAppearance;
+    const M=globalThis.WaffleMaskOpenings,PCB=globalThis.WafflePCBAppearance;
     if(!M||!PCB){notes.push("Legend-to-mask clearance needs the solder mask openings module.");return 0;}
     const policy={maskExpansion:DEFAULT_SOLDER},openings=[];
     let maxExpansion=0;
@@ -1560,7 +1560,7 @@ globalThis.AtriumRules = (() => {
       const layer=PCB.padLayer(parent,pad),drill=pad.drill||0;
       for(const face of M.padFaces(layer,drill,PCB.index(layer)>=0)){
         const side=face==="Top"?0:127;
-        const effective=M.padLand(pad,face), land=M.placedProfile(effective,parent), place=AtriumResolvedLand.place(effective,parent);
+        const effective=M.padLand(pad,face), land=M.placedProfile(effective,parent), place=WaffleResolvedLand.place(effective,parent);
         const subject={...copperSubject(pad,parent,"pad",place.at),item:pad,part:parent,
           net:PCB.padNet(pad,parent)||"",layer,side,padIndex,
           label:"Pad "+(parent?parent.ref+"-":"")+(pad.number||"?")+" ("+layerLabel(face)+")"};
@@ -1615,7 +1615,7 @@ globalThis.AtriumRules = (() => {
     sample.sort((a,b)=>a-b);
     const size=Math.max(sample[Math.floor(sample.length*.75)]||0,reach,.05),OFF=1048576,SPAN=2097152;
     // The Rust/WebAssembly broad phase (engine-core.js) visits the same pairs in the same order.
-    const E=globalThis.AtriumEngine;
+    const E=globalThis.WaffleEngine;
     if(n>=512&&E?.gridPairs){
       const boxes=new Float64Array(4*n);
       for(let i=0;i<n;i++){const b=F[i].box;boxes[4*i]=b[0];boxes[4*i+1]=b[1];boxes[4*i+2]=b[2];boxes[4*i+3]=b[3];}
@@ -1644,14 +1644,14 @@ globalThis.AtriumRules = (() => {
 
   // ---------------------------------------------------------------- lengths
   function boardThickness(doc){
-    try{const t=globalThis.AtriumStackup?.thickness?.(doc);if(Number.isFinite(t)&&t>0)return t;}catch{/* fall back to the board record */}
+    try{const t=globalThis.WaffleStackup?.thickness?.(doc);if(Number.isFinite(t)&&t>0)return t;}catch{/* fall back to the board record */}
     return Number.isFinite(doc.thickness)&&doc.thickness>0?doc.thickness:null;
   }
-  // Routed length per net: AtriumLength.netLengths (length-tuning.js), the one length engine, so Length
+  // Routed length per net: WaffleLength.netLengths (length-tuning.js), the one length engine, so Length
   // DRC reads the numbers the Length Manager, Delay DRC, the Constraint Manager and MCP show: pad to pad
   // for two-pad nets, else the total copper; via barrels between the copper layers they connect; die length.
   function netLengths(doc,defs,options={}){
-    const L=globalThis.AtriumLength;if(!L?.netLengths)throw new Error("Net lengths need the length module (length-tuning.js).");
+    const L=globalThis.WaffleLength;if(!L?.netLengths)throw new Error("Net lengths need the length module (length-tuning.js).");
     return L.netLengths(doc,defs,options);
   }
 
@@ -1704,7 +1704,7 @@ globalThis.AtriumRules = (() => {
   function optedIn(type,options){
     const key=OPT_IN[type];
     if(!key||options.types?.includes(type))return true;
-    try{return globalThis.AtriumPref?.get?.(key,false)===true;}catch{return false;}
+    try{return globalThis.WafflePref?.get?.(key,false)===true;}catch{return false;}
   }
   function checkSelected(doc,type,options={}){
     const mode=checkMode(options);
@@ -1712,9 +1712,9 @@ globalThis.AtriumRules = (() => {
   }
 
   // ---------------------------------------------------------------- design rule check
-  // AtriumRules.drc(board, defs, rules?, {types, limit, connections, legacyLabels})
+  // WaffleRules.drc(board, defs, rules?, {types, limit, connections, legacyLabels})
   // types: rule types to run (default all). limit: violations kept per rule.
-  // connections: an AtriumConnectivity.inspect result, or a function returning one.
+  // connections: an WaffleConnectivity.inspect result, or a function returning one.
   function drc(doc,defs,rules,options={}){
     if(doc?.kind!=="pcb")throw Error("Open a PCB layout to check board rules.");
     const scopeDoc=options.scopeDoc??doc,source=options.compiled?null:stored(scopeDoc,options.project);
@@ -1742,7 +1742,7 @@ globalThis.AtriumRules = (() => {
       for(const t of Object.keys(xsBy))byType[t]=byType[t].filter(r=>!XS_SCOPE(r));
       R={...compiled,byType,first:(type,o)=>xsBy[type]?.length?byType[type].find(r=>r.m1(o))??null:compiled.first(type,o)};
     }
-    const ties=globalThis.AtriumNetTies?.drcTies(doc,defs)||null;
+    const ties=globalThis.WaffleNetTies?.drcTies(doc,defs)||null;
     const outlineInk=active("boardOutlineClearance")&&R.byType.boardOutlineClearance.some(r=>r.includeOverlay);
     const legend=outlineInk||active("silkToMask") ? legendInk(doc,defs,options.project,geo.objects,!outlineInk) : noLegend();
     // Scopes that match nothing (full runs only: online DRC checks a part of the board).
@@ -1779,19 +1779,19 @@ globalThis.AtriumRules = (() => {
       }
       if(CR.some(r=>r.objects&&Object.keys(r.objects).some(k=>/(^|-)(poly|text)(-|$)/.test(k))))notes.push("Clearance matrix cells for polygons and text are kept for Altium round trips; polygon pours use their own clearance and copper text is not checked.");
       // Keep-outs (pcb-draw.js): copper touching a keep-out on a shared layer.
-      if(globalThis.AtriumPCBDraw?.keepoutViolations)for(const v of AtriumPCBDraw.keepoutViolations(doc,defs,{limit:cap}))flag(R.byType.clearance[0],{...v,limit:"min"});
+      if(globalThis.WafflePCBDraw?.keepoutViolations)for(const v of WafflePCBDraw.keepoutViolations(doc,defs,{limit:cap}))flag(R.byType.clearance[0],{...v,limit:"min"});
       // Teardrops left behind by an edit to their track, pad or via.
       if(!options.legacyLabels)for(const t of staleTeardrops(doc,defs)){
         const r=R.clearanceRule({net:t.net,layer:t.layer,span:sideSpan(t.layer)},{net:"",layer:t.layer,span:sideSpan(t.layer)})||R.byType.clearance[0];
         flag(r,{id:t.id,title:"Stale teardrop ("+layerLabel(t.layer)+")"+(t.net?" "+t.net:""),what:"Stale teardrop",detail:"Stale teardrop: "+t.reason+". Add teardrops again (Tools → Teardrops) or delete it.",at:t.at,stale:true});
       }
     }
-    const IMP=globalThis.AtriumImpedance;
+    const IMP=globalThis.WaffleImpedance;
     const zText=(p,v)=>{const z=IMP?.solve?.({...p.geom,...v});return z?.ok?" · Z "+(v.s!=null?z.zdiff:z.z).toFixed(1)+" Ω (profile "+p.target+" Ω ±"+p.tolerance+" %)":"";};
     if(active("width"))for(const t of geo.tracks){
       const r=R.first("width",t);if(!r||!Number.isFinite(t.width))continue;
       // Rigid-flex: each substack the track runs through has its own profile values.
-      const parts=r.impedanceProfile&&globalThis.AtriumRigidFlex?.stacksAlong?.(doc,t.points)||[{stack:null}];
+      const parts=r.impedanceProfile&&globalThis.WaffleRigidFlex?.stacksAlong?.(doc,t.points)||[{stack:null}];
       let profiled=false;
       for(const part of parts){
         const p=profileAt(r,t.item.layer||"Top",doc,R.profiles,part.stack);
@@ -1832,7 +1832,7 @@ globalThis.AtriumRules = (() => {
       }
     }
     if(active("holeToHole")){
-      const reach=Math.max(...R.byType.holeToHole.map(r=>r.gap)),found=new Map(),stack=globalThis.AtriumViaStack;
+      const reach=Math.max(...R.byType.holeToHole.map(r=>r.gap)),found=new Map(),stack=globalThis.WaffleViaStack;
       let keys;const micro=h=>h.kind==="via"&&(stack?stack.isMicrovia(h.item,keys??=stack.keysOf(doc,null,defs)):h.item.microvia===true);
       stats.candidates+=pairs(geo.holes,reach,(a,b)=>{
         if(a.span[1]<b.span[0]||b.span[1]<a.span[0])return;
@@ -1856,7 +1856,7 @@ globalThis.AtriumRules = (() => {
           const idx=copperIndex(side),r=R.first("fabricationTestpoint",{...o,layer:side,span:[idx,idx]});if(!r)continue;
           const location={id:o.id,title:o.label+" · "+side+" fabrication testpoint",at:o.at};
           if(!r[side==="Top"?"allowTop":"allowBottom"])flag(r,{...location,detail:"Fabrication testpoint side is disallowed"});
-          const land=i.kind==="via"?globalThis.AtriumViaStack?.padOn(i,side)??{diameter:i.diameter,shape:i.shape||"round"}:null;
+          const land=i.kind==="via"?globalThis.WaffleViaStack?.padOn(i,side)??{diameter:i.diameter,shape:i.shape||"round"}:null;
           const size=land?(land.shape==="round"?land.diameter:null):i.shape==="round"&&Math.abs(i.w-i.h)<EPS?i.w:null;
           for(const [what,actual,min,max] of [["Land diameter",size,r.minSize,r.maxSize],["Drill",i.drill||0,r.minHole,r.maxHole]]){
             if(!Number.isFinite(actual))continue;
@@ -1879,7 +1879,7 @@ globalThis.AtriumRules = (() => {
     }
     let copperReport;
     if(active("modifiedPolygon")&&doc.items.some(i=>i.kind==="polygon"&&!i.cutout)){
-      const P=globalThis.AtriumPolygonPour;
+      const P=globalThis.WafflePolygonPour;
       if(!P)notes.push("Modified Polygon checks need the polygon pour module.");
       else{
         copperReport=P.inspectCopper(doc,defs,{project:options.project});
@@ -1942,7 +1942,7 @@ globalThis.AtriumRules = (() => {
     if(active("short")||active("unrouted")){
       let conn=null;
       // Without the un-routed check only shorts are read: no airwires (connectivity.js).
-      try{conn=typeof options.connections==="function"?options.connections():options.connections||globalThis.AtriumConnectivity?.inspect(doc,defs,undefined,{airwires:active("unrouted"),project:options.project})||null;}
+      try{conn=typeof options.connections==="function"?options.connections():options.connections||globalThis.WaffleConnectivity?.inspect(doc,defs,undefined,{airwires:active("unrouted"),project:options.project})||null;}
       catch(e){notes.push("Connectivity was unavailable: "+e.message);}
       if(!conn)notes.push("Short-circuit and un-routed net checks need the board connectivity module.");
       else{
@@ -1960,7 +1960,7 @@ globalThis.AtriumRules = (() => {
     }
     // Return path vias (via-fence.js): layer-changing signal vias need a reference via nearby.
     if(active("returnPathVia")){
-      const F=globalThis.AtriumViaFence;
+      const F=globalThis.WaffleViaFence;
       if(!F)notes.push("Return path via checks need the via fencing module.");
       else{const nets=F.boardNets(doc,defs),seen=new Set();
         for(const r of R.byType.returnPathVia){
@@ -1970,23 +1970,23 @@ globalThis.AtriumRules = (() => {
             if(seen.has(v.id))continue;seen.add(v.id);flag(r,v);}
         }}
     }
-    if(active("layerPairs")||active("hdiVias")){const VS=globalThis.AtriumViaStack;if(VS?.hdi)VS.hdi.drc(doc,defs,{first:(t,o)=>R.first(t,o),flag,notes,active});else notes.push("Layer pair and HDI via checks need the via stack module.");}/* hdi-drc */
-    if(active("viaStub")){const VS=globalThis.AtriumViaStubs;if(VS)VS.drc(doc,defs,{first:(t,o)=>R.first(t,o),flag,notes,project:options.project});else notes.push("Via stub checks need the via stub module.");}
-    if(active("zClearance")){const Z=globalThis.AtriumZClearance;if(Z)stats.candidates+=Z.drc(doc,defs,{geo,rules:R.byType.zClearance,first:(t,o)=>R.first(t,o),pairs,pieceGap,flag,notes,candidate:options.onRulePair})||0;else notes.push("Z-axis clearance checks need the Z-axis module (z-clearance.js).");}
-    if(active("currentCapacity")){const CC=globalThis.AtriumIPC2152;if(CC)stats.candidates+=CC.drc(doc,defs,{rules:R.byType.currentCapacity,first:(t,o)=>R.first(t,o),flag,notes,geo,set,project:options.project})||0;else notes.push("Current capacity checks need the IPC-2152 module (ipc2152.js).");}
-    if(active("creepage")){const K=globalThis.AtriumCreepage;if(K)stats.candidates+=K.drc(doc,defs,{geo,R,flag,notes,project:options.project})||0;else notes.push("Creepage checks need the creepage module (creepage.js).");}
-    if(active("dfaSpacing")){const D=globalThis.AtriumDFA;if(D)D.drc(doc,defs,{rules:R.byType.dfaSpacing,flag,notes,stats});else notes.push("DFA spacing checks need the DFA module (dfa.js).");}
-    if(active("componentClearance")){const C3=globalThis.AtriumCollision3D;if(C3)C3.drc(doc,defs,{rules:R.byType.componentClearance,flag,notes,stats,project:options.project});else notes.push("Component clearance checks need the 3D collision module (collision-3d.js).");}
+    if(active("layerPairs")||active("hdiVias")){const VS=globalThis.WaffleViaStack;if(VS?.hdi)VS.hdi.drc(doc,defs,{first:(t,o)=>R.first(t,o),flag,notes,active});else notes.push("Layer pair and HDI via checks need the via stack module.");}/* hdi-drc */
+    if(active("viaStub")){const VS=globalThis.WaffleViaStubs;if(VS)VS.drc(doc,defs,{first:(t,o)=>R.first(t,o),flag,notes,project:options.project});else notes.push("Via stub checks need the via stub module.");}
+    if(active("zClearance")){const Z=globalThis.WaffleZClearance;if(Z)stats.candidates+=Z.drc(doc,defs,{geo,rules:R.byType.zClearance,first:(t,o)=>R.first(t,o),pairs,pieceGap,flag,notes,candidate:options.onRulePair})||0;else notes.push("Z-axis clearance checks need the Z-axis module (z-clearance.js).");}
+    if(active("currentCapacity")){const CC=globalThis.WaffleIPC2152;if(CC)stats.candidates+=CC.drc(doc,defs,{rules:R.byType.currentCapacity,first:(t,o)=>R.first(t,o),flag,notes,geo,set,project:options.project})||0;else notes.push("Current capacity checks need the IPC-2152 module (ipc2152.js).");}
+    if(active("creepage")){const K=globalThis.WaffleCreepage;if(K)stats.candidates+=K.drc(doc,defs,{geo,R,flag,notes,project:options.project})||0;else notes.push("Creepage checks need the creepage module (creepage.js).");}
+    if(active("dfaSpacing")){const D=globalThis.WaffleDFA;if(D)D.drc(doc,defs,{rules:R.byType.dfaSpacing,flag,notes,stats});else notes.push("DFA spacing checks need the DFA module (dfa.js).");}
+    if(active("componentClearance")){const C3=globalThis.WaffleCollision3D;if(C3)C3.drc(doc,defs,{rules:R.byType.componentClearance,flag,notes,stats,project:options.project});else notes.push("Component clearance checks need the 3D collision module (collision-3d.js).");}
     if(active("diffPairsRouting")&&R.pairs.size)diffPairCheck(geo,R,flag,doc,zText);
-    if(active("width")||active("diffPairsRouting")){const IC=globalThis.AtriumImpedanceChecks;if(IC)IC.drc(doc,defs,{geo,R,flag,notes,sideSpan,project:options.project});}/* impedance checks: window, neck-down, reference (impedance-checks.js) */
+    if(active("width")||active("diffPairsRouting")){const IC=globalThis.WaffleImpedanceChecks;if(IC)IC.drc(doc,defs,{geo,R,flag,notes,sideSpan,project:options.project});}/* impedance checks: window, neck-down, reference (impedance-checks.js) */
     // Rigid-flex: regions, bends, stiffeners (rigid-flex.js).
     let flexBoard=false;
-    try{flexBoard=!!globalThis.AtriumRigidFlex?.regionsResolved(doc,defs).split;}catch(e){notes.push("Rigid-flex checks skipped: "+e.message);}
-    if(flexBoard&&[...RIGID_FLEX].some(active))AtriumRigidFlex.check(doc,defs,{geo,active:t=>active(t)&&RIGID_FLEX.has(t),first:(t,o)=>R.first(t,o),flag,notes});
-    if(flexBoard&&(active("flexRouting")||active("flexBuild"))){const FD=globalThis.AtriumFlexDRC;if(FD)FD.drc(doc,defs,{geo,active,first:(t,o)=>R.first(t,o),flag,notes});else notes.push("Flex routing and construction checks need the flex DRC module (flex-drc.js).");}
+    try{flexBoard=!!globalThis.WaffleRigidFlex?.regionsResolved(doc,defs).split;}catch(e){notes.push("Rigid-flex checks skipped: "+e.message);}
+    if(flexBoard&&[...RIGID_FLEX].some(active))WaffleRigidFlex.check(doc,defs,{geo,active:t=>active(t)&&RIGID_FLEX.has(t),first:(t,o)=>R.first(t,o),flag,notes});
+    if(flexBoard&&(active("flexRouting")||active("flexBuild"))){const FD=globalThis.WaffleFlexDRC;if(FD)FD.drc(doc,defs,{geo,active,first:(t,o)=>R.first(t,o),flag,notes});else notes.push("Flex routing and construction checks need the flex DRC module (flex-drc.js).");}
     // Starved thermals: obstacles that cut relief spokes below the rule minimum.
     if(active("polygonConnect")&&R.byType.polygonConnect.some(r=>r.minEntries>0)&&(doc.pcbDrawing?.pours||[]).some(r=>r.polygon!=null)){
-      const P=globalThis.AtriumPolygonPour;
+      const P=globalThis.WafflePolygonPour;
       if(!P)notes.push("Polygon connect checks need the polygon pour module.");
       else{
         // A caller's intervening callbacks can change the board or project.
@@ -2003,11 +2003,11 @@ globalThis.AtriumRules = (() => {
     }
     // All matched paths in this pass use the same per-net copper and pad graphs.
     const xsActive=Object.entries(xsBy).some(([type,rules])=>(!only||only.has(type))&&rules.length);
-    const L=globalThis.AtriumLength;
+    const L=globalThis.WaffleLength;
     const timing=xsActive||active("matchedLengths")||active("delay")||active("matchedDelays");
     const routingIndex=timing&&L ? L.routingIndex(doc,defs,{project:options.project}) : undefined;
     if(active("length")||active("matchedLengths")){
-      const lengths=globalThis.AtriumLength?.netLengths?netLengths(doc,defs,{viaHeights:options.viaHeights}):null;
+      const lengths=globalThis.WaffleLength?.netLengths?netLengths(doc,defs,{viaHeights:options.viaHeights}):null;
       if(!lengths)notes.push("Length checks need the length module (length-tuning.js).");
       else if(!boardThickness(doc))notes.push("Board thickness is unknown, so via heights use a 1.6 mm board.");
       if(lengths&&active("length"))for(const e of lengths.values()){
@@ -2016,8 +2016,8 @@ globalThis.AtriumRules = (() => {
         else if(r.max!=null&&e.length-EPS>r.max)flag(r,{id:e.id,title:"Net "+e.net,what:"Length",actual:e.length,required:r.max,limit:"max",at:e.first});
       }
       if(lengths&&active("matchedLengths"))for(const g of matchedGroups(doc,{compiled:R,nets:lengths.keys()})){
-        // hs-series: a net through a series part (or in a stored xSignal) is matched source pin → part → load pin (AtriumLength.matchLength).
-        const ML=globalThis.AtriumLength?.matchLength,xl=new Map(),mx=n=>{if(!ML)return null;if(!xl.has(n)){let x=null;try{x=ML(doc,defs,n,{routingIndex});}catch{x=null;}xl.set(n,x&&x.xSignal&&!x.unrouted?x:null);}return xl.get(n);};
+        // hs-series: a net through a series part (or in a stored xSignal) is matched source pin → part → load pin (WaffleLength.matchLength).
+        const ML=globalThis.WaffleLength?.matchLength,xl=new Map(),mx=n=>{if(!ML)return null;if(!xl.has(n)){let x=null;try{x=ML(doc,defs,n,{routingIndex});}catch{x=null;}xl.set(n,x&&x.xSignal&&!x.unrouted?x:null);}return xl.get(n);};
         const r=R.byType.matchedLengths.find(x=>x.id===g.ruleId),len=n=>(mx(n)?.length??lengths.get(n)?.length)||0,seenXs=new Set();
         const target=Math.max(...g.nets.map(len));
         for(const n of g.nets){const e=lengths.get(n),xs=mx(n);if(xs){if(seenXs.has(xs.xSignal))continue;seenXs.add(xs.xSignal);}if(target-len(n)>r.tolerance+EPS)
@@ -2028,19 +2028,19 @@ globalThis.AtriumRules = (() => {
       }
     }
     // Propagation Delay and Matched Delays (timing-vision.js): delays from the layer stack.
-    if(active("delay")||active("matchedDelays")){const T=globalThis.AtriumTiming;if(T)T.drc(doc,defs,{R,active,flag,notes,routingIndex});else notes.push("Delay checks need the timing module (timing-vision.js).");}
-    if(xsActive){const X=globalThis.AtriumXSignals;if(X)X.drc(doc,defs,{routingIndex,R:{...R,byType:{...R.byType,...xsBy}},active:t=>(!only||only.has(t))&&xsBy[t]?.length>0,flag,notes});else notes.push("xSignal rules need the xSignals module (xsignals.js).");}
+    if(active("delay")||active("matchedDelays")){const T=globalThis.WaffleTiming;if(T)T.drc(doc,defs,{R,active,flag,notes,routingIndex});else notes.push("Delay checks need the timing module (timing-vision.js).");}
+    if(xsActive){const X=globalThis.WaffleXSignals;if(X)X.drc(doc,defs,{routingIndex,R:{...R,byType:{...R.byType,...xsBy}},active:t=>(!only||only.has(t))&&xsBy[t]?.length>0,flag,notes});else notes.push("xSignal rules need the xSignals module (xsignals.js).");}
     // hs-rules: routing topology (topology.js), parallel segments (parallel-segment.js), return path (return-path.js).
-    if((!only||only.has("routingTopology"))&&R.byType.routingTopology.some(r=>TOPO_CHECKED.has(r.topology))){const T=globalThis.AtriumTopology;if(T)T.drc(doc,defs,{R,flag,notes,project:options.project});else notes.push("Routing topology checks need the topology module (topology.js).");}
-    if(active("parallelSegment")){const P=globalThis.AtriumParallelSegment;if(P)stats.candidates+=P.drc(doc,defs,{R,rules:R.byType.parallelSegment,flag,notes})||0;else notes.push("Parallel segment checks need the parallel segment module (parallel-segment.js).");}
-    if(active("returnPath")){const RP=globalThis.AtriumReturnPath;if(RP)RP.drc(doc,defs,{R,rules:R.byType.returnPath,flag,notes,project:options.project});else notes.push("Return path checks need the return path module (return-path.js).");}
+    if((!only||only.has("routingTopology"))&&R.byType.routingTopology.some(r=>TOPO_CHECKED.has(r.topology))){const T=globalThis.WaffleTopology;if(T)T.drc(doc,defs,{R,flag,notes,project:options.project});else notes.push("Routing topology checks need the topology module (topology.js).");}
+    if(active("parallelSegment")){const P=globalThis.WaffleParallelSegment;if(P)stats.candidates+=P.drc(doc,defs,{R,rules:R.byType.parallelSegment,flag,notes})||0;else notes.push("Parallel segment checks need the parallel segment module (parallel-segment.js).");}
+    if(active("returnPath")){const RP=globalThis.WaffleReturnPath;if(RP)RP.drc(doc,defs,{R,rules:R.byType.returnPath,flag,notes,project:options.project});else notes.push("Return path checks need the return path module (return-path.js).");}
     if(geo.unassigned&&active("clearance"))notes.push(geo.unassigned+" copper objects without a net were not checked for clearance.");
     if(geo.excluded)notes.push(geo.excluded+" copper objects with unsupported shapes were not checked.");
     if((doc.pcbDrawing?.pours||[]).some(p=>!p.polygon)||(doc.notes||[]).some(n=>/polygon|pour|region/i.test(n)))notes.push("Imported copper pours and regions are not checked; Waffle polygon pours are checked for clearance and starved thermals.");
     const diagnostics=R.diagnostics.concat([...R.measurementIssues.values()]).filter(d=>!only||only.has(d.type));
     for(const d of diagnostics)flag(set.list.find(r=>r.id===d.ruleId),{id:d.objectId,what:"Rule scope",title:d.message,detail:d.message,scopeDiagnostic:d});
     const summary=set.list.filter(r=>ruleActive(set,r)&&(tallies.has(r.id)||CHECKED.has(r.type)||r.type==="routingTopology"&&TOPO_CHECKED.has(r.topology)/* hs-topology */)&&(!only||only.has(r.type))&&(flexBoard||!RIGID_FLEX.has(r.type))).map(r=>({id:r.id,name:r.name,type:r.type,priority:r.priority,count:tallies.get(r.id)?.count||0,description:describe(r,"mm"),...(set.ruleSets?{ruleSet:ruleSetOf(r)}:null)}));
-    if(globalThis.AtriumRooms&&(!only||only.has("roomDefinition"))){const room=AtriumRooms.drc(doc,defs,flag,tallies);if(room)summary.push(room);}
+    if(globalThis.WaffleRooms&&(!only||only.has("roomDefinition"))){const room=WaffleRooms.drc(doc,defs,flag,tallies);if(room)summary.push(room);}
     const total=summary.reduce((n,r)=>n+r.count,0);
     return {violations,rules:summary,total,complete:!diagnostics.length,diagnostics,unassigned:geo.unassigned,excluded:geo.excluded,notes,emptyScopes:empty,
       stats:{...stats,objects:geo.objects,copper:geo.copper.length,silk:geo.silk.length,holes:geo.holes.length,ms:Math.round(now()-started)}};
@@ -2050,7 +2050,7 @@ globalThis.AtriumRules = (() => {
   function edgeCheck(doc,geo,legend,R,flag,notes,stats){
     const ol=Array.isArray(doc.outline)&&doc.outline.length>=3?doc.outline:null;
     if(!ol){notes.push("Board outline clearance needs a board outline.");return;}
-    let holes=[];try{holes=(globalThis.AtriumBoardShape?.holes?.(doc)||[]).filter(h=>h.length>=3);}catch{holes=[];}
+    let holes=[];try{holes=(globalThis.WaffleBoardShape?.holes?.(doc)||[]).filter(h=>h.length>=3);}catch{holes=[];}
     const E=[];
     [ol,...holes].forEach((ring,k)=>{for(let n=0;n<ring.length;n++)E.push(feature({obj:-1,id:null,net:"",span:[0,127],label:k?"Board cutout":"Board edge",role:1},[ring[n],ring[(n+1)%ring.length]],0));});
     const C=[...geo.copper,...geo.pads.filter(p=>!p.net)].map(f=>({...f,role:0}));
@@ -2069,7 +2069,7 @@ globalThis.AtriumRules = (() => {
     for(const {r,...v} of found.values())flag(r,v);
     if(!legend)return;
     if(legend.unavailable)notes.push(legend.unavailable+" overlay objects have unavailable or substituted artwork for board outline clearance.");
-    const S=globalThis.AtriumBoardShape,shape=S?.fresh(doc);
+    const S=globalThis.WaffleBoardShape,shape=S?.fresh(doc);
     const rings=shape?[shape.contour,...(shape.cutouts||[])].map(c=>S.flattenContour(c,EPS)):[ol,...holes];
     const [outline,...cutouts]=rings;
     const boundaries=rings.flatMap((ring,k)=>ring.map((pt,n)=>feature({label:k?"Board cutout":"Board edge"},[pt,ring[(n+1)%ring.length]],0)));
@@ -2098,12 +2098,12 @@ globalThis.AtriumRules = (() => {
     for(const {rule,...v} of worst.values())flag(rule,v);
   }
   function diffPairCheck(geo,R,flag,board,zText){
-    const byNet=new Map(),strictCrossing=globalThis.AtriumGeometry.strictCrossing;
+    const byNet=new Map(),strictCrossing=globalThis.WaffleGeometry.strictCrossing;
     // At this magnitude in mm, endpoint projection rounds by far less than EPS.
     const boundsLimitMm=1e6;
     const boundedSegment=({a,b,w})=>Math.max(w,Math.abs(a[0]),Math.abs(a[1]),Math.abs(b[0]),Math.abs(b[1]))<=boundsLimitMm;
     for(const t of geo.tracks){if(!R.pairOfNet.has(t.net)||!(t.width>0)||t.points.length<2)continue;
-      const list=byNet.get(t.net)||byNet.set(t.net,[]).get(t.net),cut=globalThis.AtriumRigidFlex?.piecesAlong;
+      const list=byNet.get(t.net)||byNet.set(t.net,[]).get(t.net),cut=globalThis.WaffleRigidFlex?.piecesAlong;
       for(let n=1;n<t.points.length;n++){const a=t.points[n-1],b=t.points[n],pieces=cut?cut(board,[a,b]):null;
         if(pieces)for(const q of pieces)list.push({t,a:q.a,b:q.b,w:t.width,layer:t.item.layer||"Top",stack:q.stack});
         else list.push({t,a,b,w:t.width,layer:t.item.layer||"Top",stack:null});}}
@@ -2226,7 +2226,7 @@ globalThis.AtriumRules = (() => {
   // Altium style: "Clearance Constraint (Min clearance=0.2mm) (All),(All)".
   function describe(r,unit="mm"){
     const t=TYPES[r.type];
-    const displayScope=s=>scopeQuery(globalThis.AtriumDesignQueryRecord?.toSelector(s)||s);
+    const displayScope=s=>scopeQuery(globalThis.WaffleDesignQueryRecord?.toSelector(s)||s);
     return t.title+" Constraint ("+constraintText(r,unit)+") ("+displayScope(r.scope)+")"+(t.two?",("+displayScope(r.scope2)+")":"");
   }
 
@@ -2271,11 +2271,11 @@ globalThis.AtriumRules = (() => {
   }
   function altiumScope(expr,layerMap){
     // @ts-ignore CommonJS entry point. Browser and worker loaders declare the translator.
-    if (!globalThis.AtriumQueryExchange && typeof module!=="undefined" && typeof require==="function") require("./query-exchange.js");
-    return globalThis.AtriumQueryExchange?.fromAltium(expr,{layer:name=>sourceLayer(name,layerMap)}) ||
+    if (!globalThis.WaffleQueryExchange && typeof module!=="undefined" && typeof require==="function") require("./query-exchange.js");
+    return globalThis.WaffleQueryExchange?.fromAltium(expr,{layer:name=>sourceLayer(name,layerMap)}) ||
       {ok:false,diagnostics:[{code:"query-reader-unavailable",message:"The Altium scope translator is unavailable.",span:[0,String(expr).length]}]};
   }
-  const sourceSelector=scope=>globalThis.AtriumDesignQueryRecord?.toSelector(scope);
+  const sourceSelector=scope=>globalThis.WaffleDesignQueryRecord?.toSelector(scope);
   const FROM_ALTIUM={
     clearance:{gap:"GAP"},width:{min:"MINLIMIT",preferred:["PREFEREDWIDTH","PREFERREDWIDTH"],max:"MAXLIMIT"},
     viaStyle:{diameterMin:"MINWIDTH",diameterPreferred:"WIDTH",diameterMax:"MAXWIDTH",holeMin:"MINHOLEWIDTH",holePreferred:"HOLEWIDTH",holeMax:"MAXHOLEWIDTH"},
@@ -2493,8 +2493,8 @@ globalThis.AtriumRules = (() => {
     return {rule:r,reason:null,priority:Number(row.priority)||0,...(warnings.length?{warning:warnings.join(" ")}:null)};
   }
   function fromAltium(line,board){
-    if(!globalThis.AtriumAltiumRules)return notMapped("Altium rule support is unavailable.");
-    return convertAltium(AtriumAltiumRules.describe(line),board);
+    if(!globalThis.WaffleAltiumRules)return notMapped("Altium rule support is unavailable.");
+    return convertAltium(WaffleAltiumRules.describe(line),board);
   }
   // The vendor uses one bitset entry per kind, independently of each rule's Enabled flag.
   function sourceCheckSelection(board){
@@ -2504,7 +2504,7 @@ globalThis.AtriumRules = (() => {
     types.set("netantennae","netAntennae");
     const byType=new Map();
     for(const [index,line] of lines.entries()){
-      const type=types.get(AtriumAltiumRules.describe(line).kind.toLowerCase());
+      const type=types.get(WaffleAltiumRules.describe(line).kind.toLowerCase());
       if(type)byType.set(type,source.kinds[index]);
     }
     const omitted=mode=>[...byType].filter(([,id])=>!source[mode].includes(id)).map(([type])=>type).sort();
@@ -2515,7 +2515,7 @@ globalThis.AtriumRules = (() => {
   function sourceConversions(sources,board){
     const layers=sourceLayerMap(board),selection=sources===board?.sourceRules&&!board?.sourceRulesReplaced?board?.sourceRuleChecks:null;
     const rows=(sources||[]).map((line,index)=>{
-      const row=AtriumAltiumRules.describe(line);
+      const row=WaffleAltiumRules.describe(line);
       const translated=[1,2].map(side=>altiumScope(altiumRuleScope(row,side),layers));
       const scopeDiagnostics=translated.flatMap((result,i)=>result.diagnostics.map(d=>({...d,side:i+1})));
       const id=selection?.kinds[index],checks=id!=null?{kindId:id,batch:selection.batch.includes(id),online:selection.online.includes(id)}:null;
@@ -2580,8 +2580,8 @@ globalThis.AtriumRules = (() => {
   // Accepting the complete original rule set preserves previously unedited source copper.
   // Both Messages and the Rules editor perform this within the same native undo step.
   function adoptSourcePours(doc,project,defs,commit){
-    globalThis.AtriumSignals?.attach?.(project);
-    const P=globalThis.AtriumPolygonPour;
+    globalThis.WaffleSignals?.attach?.(project);
+    const P=globalThis.WafflePolygonPour;
     if(defs&&P)return P.adoptRuleTransition(doc,defs,{project},commit);
     commit();
     return {kept:0,repoured:0};
@@ -2589,7 +2589,7 @@ globalThis.AtriumRules = (() => {
   const legacyCandidate={trackWidth:["width","min"],viaDrill:["viaStyle","holeMin"],clearance:["clearance","gap"]};
 
   // ---------------------------------------------------------------- editor dialog
-  function el(tag,text,cls){ return AtriumNavCommon.el(tag, text, cls); }
+  function el(tag,text,cls){ return WaffleNavCommon.el(tag, text, cls); }
   function button(text,click,cls){const b=el("button",text,cls);if(cls!=="ui-segment")b.classList.add("ui-button");b.type="button";b.onclick=click;return b;}
   function initialUnit(ctx){
     const u=typeof ctx?.units==="function"?ctx.units():ctx?.units??ctx?.project?.units;
@@ -2611,7 +2611,7 @@ globalThis.AtriumRules = (() => {
   function boardLayers(doc){
     const s=new Set(["Top","Bottom"]);
     try{
-      const st=globalThis.AtriumStackup,list=st?.copperLayers?.(doc)||st?.layers?.(doc);
+      const st=globalThis.WaffleStackup,list=st?.copperLayers?.(doc)||st?.layers?.(doc);
       if(Array.isArray(list))for(const x of list){const n=typeof x==="string"?x:x?.name||x?.layer;if(copperIndex(n)!=null)s.add(n);}
     }catch{/* the stackup module is optional */}
     for(const i of doc.items){for(const l of [i.layer,i.fromLayer,i.toLayer])if(copperIndex(l)!=null)s.add(l);}
@@ -2626,13 +2626,13 @@ globalThis.AtriumRules = (() => {
   // at a time. With project rules (project-rules.js) it edits the project's rule book: this board's rules,
   // their severity and boards, and the schematic (ERC) rules; Signals and Tags are the signal model's.
   function open(ctx) {
-    const lazy=globalThis.AtriumLazy;
-    if(!globalThis.AtriumQuery && lazy?.modules?.().includes("AtriumQuery"))return lazy.need("AtriumQuery").then(()=>open(ctx),e=>ctx.info?.(e.message));
-    const {project}=ctx,D=globalThis.AtriumAltiumRules,emptySources=[],P=globalThis.AtriumProjectRules,E=globalThis.AtriumERC;
+    const lazy=globalThis.WaffleLazy;
+    if(!globalThis.WaffleQuery && lazy?.modules?.().includes("WaffleQuery"))return lazy.need("WaffleQuery").then(()=>open(ctx),e=>ctx.info?.(e.message));
+    const {project}=ctx,D=globalThis.WaffleAltiumRules,emptySources=[],P=globalThis.WaffleProjectRules,E=globalThis.WaffleERC;
     const subject=nextSubject;nextSubject=null;
     const doc=ctx.doc?.kind==="pcb"?ctx.doc:project?.documents?.find(x=>x.kind==="pcb");
     if(!doc){if(E?.options)return E.options(ctx);ctx.info?.("Rules apply to a board layout; this project has none yet.");return null;}
-    const V=globalThis.AtriumDocViews;
+    const V=globalThis.WaffleDocViews;
     if(openEditor){
       if(openEditor.open)openEditor.close();
       // The native close event is queued. Release the old view before mounting its replacement.
@@ -2651,19 +2651,19 @@ globalThis.AtriumRules = (() => {
     // Rules a newer Waffle wrote (setAside): shown read-only, written back unchanged on save (compat.js).
     const newer=(project?.atriumCompat?.rules?.[""]?.rules||[]).map(([,r])=>r).filter(r=>plain(r)&&!P?.isErc(r.type)&&(!P||P.appliesToBoard(r,doc.id)));
     const sourceView=()=>{const s=P?.sourceDocument(doc)||doc;return doc.sourceRuleLayers&&s!==doc?Object.assign(Object.create(s),{sourceRuleLayers:doc.sourceRuleLayers}):s;};
-    const editorProject=globalThis.AtriumNavHost?.project?.()===project?()=>globalThis.AtriumNavHost.project():null;
+    const editorProject=globalThis.WaffleNavHost?.project?.()===project?()=>globalThis.WaffleNavHost.project():null;
     let openedSources=sourceView().sourceRules||emptySources, sources=openedSources, pickedRuleFile;
     let unit=initialUnit(ctx),sel=subject?{kind:"for"}:{kind:"root"},sourceQuery="",classChoice={net:null,pair:null},candidates=null;
     const components=[...new Set(doc.items.filter(i=>i.kind==="part"&&i.ref).map(i=>i.ref))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
-    const componentClassNames=globalThis.AtriumComponentClasses?[...AtriumComponentClasses.map(doc,project).keys()].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true})):[];
+    const componentClassNames=globalThis.WaffleComponentClasses?[...WaffleComponentClasses.map(doc,project).keys()].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true})):[];
     // Signal and tag names for the Signal and Tag scopes (signals.js; the legacy model without a store).
-    const signalNames=(()=>{try{const M=globalThis.AtriumSignals?.model(project,doc);if(!M)return {signals:[],tags:[]};const tags=new Set([...(M.store.tags||[]).map(t=>t.name)]);for(const s of M.signals)for(const t of s.tags)tags.add(t);
+    const signalNames=(()=>{try{const M=globalThis.WaffleSignals?.model(project,doc);if(!M)return {signals:[],tags:[]};const tags=new Set([...(M.store.tags||[]).map(t=>t.name)]);for(const s of M.signals)for(const t of s.tags)tags.add(t);
       return {signals:M.signals.map(s=>s.name).sort((a,b)=>a.localeCompare(b,undefined,{numeric:true})),tags:[...tags].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}))};}catch{return {signals:[],tags:[]};}})();
     const collapsed=new Set(),baseNets=boardNets(doc,null),copperLayers=boardLayers(doc),otherLayers=["Silk","Bottom silk","Top mask","Bottom mask","Top paste","Bottom paste"];
     const d=el("dialog",null,"ui-dialog work-dialog rules-editor rules-window");d.setAttribute("aria-label","Rules and Constraints Editor");openEditor=d;
     const head=el("div",null,"rules-head"),sub=el("span",null,"rules-sub");
     const units=unitToggle(()=>unit,u=>{unit=u;rememberUnit(u);paintPane();});
-    const act=a=>globalThis.AtriumNavHost?.act?.(a);
+    const act=a=>globalThis.WaffleNavHost?.act?.(a);
     const views=el("div",null,"rules-views");
     views.append(button("Constraint Manager…",()=>act("constraints"),"rules-view-link"),button("Rule Sets…",()=>act("rule-sets"),"rules-view-link"),button("Signals…",()=>act("signals-panel"),"rules-view-link"));
     const close=el("button","×","ui-close rules-close");close.type="button";close.onclick=()=>d.close();close.title="Close";close.setAttribute("aria-label","Close");
@@ -2673,7 +2673,7 @@ globalThis.AtriumRules = (() => {
     const treeSearch=el("input",null,"ui-field");treeSearch.type="search";treeSearch.placeholder="Filter rules…";treeSearch.setAttribute("aria-label","Filter rules");
     let treeQuery="";
     const treeFindWrap=el("div",null,"rules-tree-find");
-    const searchBox=globalThis.AtriumUI?.searchField?globalThis.AtriumUI.searchField(treeSearch,{cls:"rules-tree-search",type:true}):treeSearch;
+    const searchBox=globalThis.WaffleUI?.searchField?globalThis.WaffleUI.searchField(treeSearch,{cls:"rules-tree-search",type:true}):treeSearch;
     treeFindWrap.append(searchBox);
     tree.setAttribute("role","tree");tree.setAttribute("aria-label","Design rules");
     nav.append(treeFindWrap,tree);
@@ -2690,7 +2690,7 @@ globalThis.AtriumRules = (() => {
       if(e.button!==0)return;
       e.preventDefault();splitter.classList.add("is-dragging");
       const startX=e.clientX,startW=nav.getBoundingClientRect().width||treeW;
-      globalThis.AtriumPointerDrag?.follow(splitter,e,{
+      globalThis.WafflePointerDrag?.follow(splitter,e,{
         move:ev=>applyTreeW(startW+(ev.clientX-startX)),
         end:()=>{splitter.classList.remove("is-dragging");try{localStorage.setItem("atrium.rules.treeWidth",String(treeW));}catch{}}
       });
@@ -2721,7 +2721,7 @@ globalThis.AtriumRules = (() => {
     }
     function coverage(){
       invalidateCoverage();
-      const scopes=globalThis.AtriumDesignQueryRecord;
+      const scopes=globalThis.WaffleDesignQueryRecord;
       if(!working.list.some(r=>!scopes.isAll(r.scope)||r.scope2&&!scopes.isAll(r.scope2)))return coverageMap=new Map();
       const key=JSON.stringify([working.list.map(r=>[r.id,r.scope,r.scope2]),working.netClasses,working.diffPairs,working.diffPairClasses]);
       if(key===coverageKey)return coverageMap;
@@ -2872,10 +2872,10 @@ globalThis.AtriumRules = (() => {
     }
     function hintView(){
       pane.append(el("h3","Rule Hints"),el("p","Scope, priority and limit checks for the enabled rules on "+doc.name+". Select a rule to inspect its settings.","rules-help"));
-      const L=globalThis.AtriumRuleLint;
+      const L=globalThis.WaffleRuleLint;
       if(!L){
         const loading=el("p","Checking rules…","rules-help");pane.append(loading);
-        globalThis.AtriumLazy.need("AtriumRuleLint").then(()=>{if(loading.isConnected)paintPane();},report);return;
+        globalThis.WaffleLazy.need("WaffleRuleLint").then(()=>{if(loading.isConnected)paintPane();},report);return;
       }
       invalidateCoverage();
       const set={...working,list:working.list.filter(r=>extras.get(r.id)?.severity!=="off")};
@@ -2956,7 +2956,7 @@ globalThis.AtriumRules = (() => {
     function scopeEditor(r,key,legend){
       const fs=el("fieldset",null,"rules-scope"),kind=el("select"),value=el("select"),preview=el("code",scopeQuery(r[key]),"rules-query");
       fs.append(el("legend",legend));kind.setAttribute("aria-label",legend+": object kind");value.setAttribute("aria-label",legend+": value");
-      const records=globalThis.AtriumDesignQueryRecord, selected=()=>records.toSelector(r[key]);
+      const records=globalThis.WaffleDesignQueryRecord, selected=()=>records.toSelector(r[key]);
       for(const [k,label] of SCOPE_KINDS)kind.add(new Option(label,k));kind.value=selected()?.kind||"query";
       // "All Nets" and "All Components" are built-in classes, as in Altium.
       const builtin=(name,list)=>[name,...list.filter(n=>n.toLowerCase()!==name.toLowerCase())];
@@ -2976,14 +2976,14 @@ globalThis.AtriumRules = (() => {
         feedback.textContent="";fill();preview.textContent=scopeQuery(r[key]);
       };
       value.onchange=()=>{r[key]=records.selector(kind.value,value.value);preview.textContent=scopeQuery(r[key]);};
-      fill();const row=el("div",null,"rules-scope-row");row.append(kind,value);globalThis.AtriumQuery?.scopeField?.({row,kind,value,preview,rule:r,key,scopeQuery,project,doc,defs:ctx.defs});fs.append(row,el("span","Query","rules-field-label"),preview);return fs;
+      fill();const row=el("div",null,"rules-scope-row");row.append(kind,value);globalThis.WaffleQuery?.scopeField?.({row,kind,value,preview,rule:r,key,scopeQuery,project,doc,defs:ctx.defs});fs.append(row,el("span","Query","rules-field-label"),preview);return fs;
     }
     function numberField(input, r, path, options) {
       const target={scope:"rule",documentId:doc.id,ruleId:r.id,path};
-      globalThis.AtriumLazy?.numericField?.(input,{...options,target,project,rejectedScope:d,
+      globalThis.WaffleLazy?.numericField?.(input,{...options,target,project,rejectedScope:d,
         onRestoreError:m=>{if(m){if(!feedback.textContent)report(Error(m));}else feedback.textContent="";},
-        prior:()=>{const ui=globalThis.AtriumNumericFields, k=ui.key(target);return fieldDrafts.has(k)?fieldDrafts.get(k).entry:ui.stored(project,target);},
-        stage:entry=>{const ui=globalThis.AtriumNumericFields,k=ui.key(target);
+        prior:()=>{const ui=globalThis.WaffleNumericFields, k=ui.key(target);return fieldDrafts.has(k)?fieldDrafts.get(k).entry:ui.stored(project,target);},
+        stage:entry=>{const ui=globalThis.WaffleNumericFields,k=ui.key(target);
           if(entry || ui.stored(project,target))fieldDrafts.set(k,{target,entry});else fieldDrafts.delete(k);}
       });
     }
@@ -3104,7 +3104,7 @@ globalThis.AtriumRules = (() => {
     }
     function profileSelect(r,f){
       const s=el("select");s.setAttribute("aria-label",f.label);s.add(new Option("None (use the values below)",""));
-      let list=[];try{list=globalThis.AtriumStackup?.impedanceProfiles?.(doc,ctx.defs)||[];}catch{list=[];}
+      let list=[];try{list=globalThis.WaffleStackup?.impedanceProfiles?.(doc,ctx.defs)||[];}catch{list=[];}
       for(const p of list.filter(p=>f.profileTypes.includes(p.type)))s.add(new Option(p.name+" · "+p.target+" Ω "+(p.type.includes("diff")?"differential":"single-ended"),p.id));
       if(r.impedanceProfile&&!list.some(p=>p.id===r.impedanceProfile))s.add(new Option(r.impedanceProfile+" (not in the stack-up)",r.impedanceProfile));
       s.value=r.impedanceProfile||"";
@@ -3216,12 +3216,12 @@ globalThis.AtriumRules = (() => {
     }
 
     function usesPickerName(scope,kind,name){
-      const simple=globalThis.AtriumDesignQueryRecord.toSelector(scope);
+      const simple=globalThis.WaffleDesignQueryRecord.toSelector(scope);
       return simple?.kind===kind&&simple.value===name;
     }
     function renamePickerScope(kind,from,to){
       for(const rule of working.list)for(const key of ["scope","scope2"])
-        if(usesPickerName(rule[key],kind,from))rule[key]=globalThis.AtriumDesignQueryRecord.selector(kind,to);
+        if(usesPickerName(rule[key],kind,from))rule[key]=globalThis.WaffleDesignQueryRecord.selector(kind,to);
     }
     // Net classes and differential pair classes share one editor.
     function classesView(what){
@@ -3282,7 +3282,7 @@ globalThis.AtriumRules = (() => {
         const row=el("span",null,"rules-length");row.append(amps,el("span","A","rules-unit"));
         editor.append(field("Current per net",row,"Used by Polygon Connect Style Auto. A class named Power marks power nets."));
       }
-      editor.append(AtriumUI.searchField(search,{cls:"rules-find",type:true}),count,checks);paintMembers();
+      editor.append(WaffleUI.searchField(search,{cls:"rules-find",type:true}),count,checks);paintMembers();
       split.append(list,editor);pane.append(split);
     }
     function pairsView(){
@@ -3342,7 +3342,7 @@ globalThis.AtriumRules = (() => {
 
     // Altium source rules: browse, copy a minimum, or convert whole records.
     function useCandidate(c){
-      const records=globalThis.AtriumDesignQueryRecord, [type,key]=legacyCandidate[c.key];
+      const records=globalThis.WaffleDesignQueryRecord, [type,key]=legacyCandidate[c.key];
       const scope=records.selector(c.net?"net":"all",c.net);
       let r=rulesOf(type).find(x=>{const s=records.toSelector(x.scope);return (c.net?s?.kind==="net"&&s.value===c.net:s?.kind==="all")&&(!x.scope2||records.isAll(x.scope2));});
       if(!r){r=make(type,uniqueName(TYPES[type].altium+(c.net?"_"+c.net:"")),{scope});place(r,c.net?1:rulesOf(type).length+1);}
@@ -3366,7 +3366,7 @@ globalThis.AtriumRules = (() => {
       const conversions=sourceConversions(sources,sourceView()),search=el("input"),list=el("div",null,"work-list rules-sources");
       search.type="search";search.placeholder="Find by name, kind or scope";search.setAttribute("aria-label","Find Altium rules");search.value=sourceQuery;
       search.oninput=()=>{sourceQuery=search.value;paintSources();};
-      pane.append(tools,AtriumUI.searchField(search,{cls:"rules-find",type:true}),list);
+      pane.append(tools,WaffleUI.searchField(search,{cls:"rules-find",type:true}),list);
       function paintSources(){
         list.replaceChildren();const needle=sourceQuery.trim().toLowerCase();
         const rows=sources.map((line,i)=>({line,i,r:D.describe(line)})).filter(({r})=>[r.name,r.kind,r.first,r.second].join(" ").toLowerCase().includes(needle));
@@ -3413,10 +3413,10 @@ globalThis.AtriumRules = (() => {
       return positions;
     }
     async function store(){
-      const ui=globalThis.AtriumNumericFields;
+      const ui=globalThis.WaffleNumericFields;
       if(ui?.pending(d) && !await ui.flush(d))return false;
       // Accepting the source rules re-signs the stored copper under them: their scopes need the compiler.
-      if(sourceAdoption&&!globalThis.AtriumDesignQuery&&globalThis.AtriumLazy?.need)await AtriumLazy.need("AtriumDesignQuery");
+      if(sourceAdoption&&!globalThis.WaffleDesignQuery&&globalThis.WaffleLazy?.need)await WaffleLazy.need("WaffleDesignQuery");
       const invalidScope=d.querySelector(".rules-query-input:not([hidden]):invalid");
       if(invalidScope){invalidScope.focus();throw Error(invalidScope.validationMessage);}
       const data=normalize(working);validate(data);
@@ -3424,7 +3424,7 @@ globalThis.AtriumRules = (() => {
       const limitsChanged=json!==baseline||extrasNow!==extrasBase||ercNow!==ercBase,sourcesChanged=sources!==openedSources;
       if((editorProject&&editorProject()!==project)||(sourceView().sourceRules||emptySources)!==openedSources)
         throw Error("The board or its original rules have changed. Reopen the Rules editor to use the current source.");
-      if(sourcesChanged&&doc.sourceRules===undefined&&!globalThis.AtriumImportReports?.setSourceRules)
+      if(sourcesChanged&&doc.sourceRules===undefined&&!globalThis.WaffleImportReports?.setSourceRules)
         throw Error("The import report is unavailable. Reopen the Rules editor to import this rule file.");
       const calculationChanged=JSON.stringify([calcRules,calcDefaults])!==JSON.stringify([calcBase,calcDefaultsBase]);
       if(limitsChanged||sourcesChanged||calculationChanged||fieldDrafts.size)ctx.edit(()=>{
@@ -3441,12 +3441,12 @@ globalThis.AtriumRules = (() => {
           });
           else commit();
         }
-        for(const {target,entry} of fieldDrafts.values())globalThis.AtriumNumericFields.remember(project,target,entry);
+        for(const {target,entry} of fieldDrafts.values())globalThis.WaffleNumericFields.remember(project,target,entry);
         if(calculationChanged)P.edit(project,b=>P.setCalculationOptions(b,calcRules,calcBase,calcDefaults,calcDefaultsBase));
         if(adopted){
           if(sources.length!==openedSources.length||sources.some((line,i)=>line!==openedSources[i]))doc.sourceRulesReplaced=true;
           if(doc.sourceRules!==undefined)doc.sourceRules=sources.slice();
-          else globalThis.AtriumImportReports.setSourceRules(doc,sources,pickedRuleFile);
+          else globalThis.WaffleImportReports.setSourceRules(doc,sources,pickedRuleFile);
           pickedRuleFile=undefined;
           openedSources=sources=sourceView().sourceRules||emptySources;
           for(const r of project.rules?.list||[]){
@@ -3457,7 +3457,7 @@ globalThis.AtriumRules = (() => {
           else delete doc.appliedSourceRuleRecords;
         }
       });
-      if(fieldDrafts.size){fieldDrafts.clear();globalThis.AtriumNumericFields.attachHost(globalThis.AtriumNavHost);}
+      if(fieldDrafts.size){fieldDrafts.clear();globalThis.WaffleNumericFields.attachHost(globalThis.WaffleNavHost);}
       calcBase=copyRules(calcRules);calcDefaultsBase={...calcDefaults};
       baseline=json;extrasBase=extrasNow;ercBase=ercNow;sourceAdoption=null;return true;
     }
@@ -3496,7 +3496,7 @@ globalThis.AtriumRules = (() => {
     function signalsView(){
       pane.append(el("h3","Signals and Tags"),el("p","Net classes, differential pairs, their classes and xSignals are signals and tags. Rules scope to them with Signal and Tag (InSignal, HasTag); Net class, Differential pair and xSignal scopes read the same model. Edit them in the Signals panel.","rules-help"));
       pane.append(button("Open the Signals panel",()=>act("signals-panel")));
-      const S=globalThis.AtriumSignals;if(!S)return;
+      const S=globalThis.WaffleSignals;if(!S)return;
       let M=null;try{M=S.model(project,doc);}catch(e){pane.append(el("p",e.message,"rules-help"));return;}
       const table=el("table",null,"ui-table rules-table"),hr=el("tr"),tbody=el("tbody"),thead=el("thead");
       for(const h of ["Signal","Kind","Tags","Nets"])hr.append(el("th",h));thead.append(hr);table.append(thead,tbody);
@@ -3517,7 +3517,7 @@ globalThis.AtriumRules = (() => {
         const type=P.ercType(c.id),sev=el("select");sev.setAttribute("aria-label",c.name+" severity");
         for(const [v,label] of [["off","Off"],["warning","Warning"],["error","Error"],["fatal","Fatal"]])sev.add(new Option(label,v));
         sev.value=P.LEVEL_SEVERITY[levels[c.id]]||"warning";
-        const records=globalThis.AtriumDesignQueryRecord;
+        const records=globalThis.WaffleDesignQueryRecord;
         sev.onchange=()=>{ercWork=ercWork.filter(r=>!(r.type===type&&records.isAll(r.scope)));if(sev.value!==P.LEVEL_SEVERITY[c.level])ercWork.push({id:"erc-"+c.id,type,name:type.slice(3),enabled:true,priority:1,scope:records.selector("all"),severity:sev.value,where:"schematic"});paintTree();};
         const scoped=ercWork.filter(r=>r.type===type&&r.scope&&!records.isAll(r.scope)).map(r=>scopeQuery(r.scope)+" → "+(r.severity||"error")).join("; ");
         const tr=el("tr"),td=el("td");td.append(sev);tr.append(el("td",c.group),el("td",c.name),td,el("td",scoped||"—"));tbody.append(tr);
@@ -3526,9 +3526,9 @@ globalThis.AtriumRules = (() => {
       pane.append(wrap,button("Connection Matrix and Options…",()=>E.options(ctx),"rules-view-link"));
     }
     function calculationView(){
-      const C=globalThis.AtriumCalculationChecks,L=globalThis.AtriumLazy;
+      const C=globalThis.WaffleCalculationChecks,L=globalThis.WaffleLazy;
       if(!C){
-        if(!calcLoading&&L?.modules?.().includes("AtriumCalculationChecks"))calcLoading=L.need("AtriumCalculationChecks").then(()=>{
+        if(!calcLoading&&L?.modules?.().includes("WaffleCalculationChecks"))calcLoading=L.need("WaffleCalculationChecks").then(()=>{
           if(sel.kind==="calculations"||sel.kind==="calculation-sheet")paintPane();
         },report).finally(()=>{calcLoading=null;});
         return;
@@ -3536,16 +3536,16 @@ globalThis.AtriumRules = (() => {
       const documentId=sel.kind==="calculation-sheet"?sel.id:null;
       if(!documentId)pane.append(el("h2",C.t("calculations.rules.title")));
       C.render(pane,{project,rules:calcRules,defaults:calcDefaults,documentId,showDefaults:!documentId,
-        onEdit:safe(target=>C.focus(globalThis.AtriumNavHost,target))});
+        onEdit:safe(target=>C.focus(globalThis.WaffleNavHost,target))});
     }
     async function loadRuleFile(f){
       if(/\.rul$/i.test(f.name)){
-        if(doc.sourceRules===undefined&&!globalThis.AtriumImportReports?.setSourceRules&&globalThis.AtriumLazy)
-          await globalThis.AtriumLazy.need("AtriumImportReports");
+        if(doc.sourceRules===undefined&&!globalThis.WaffleImportReports?.setSourceRules&&globalThis.WaffleLazy)
+          await globalThis.WaffleLazy.need("WaffleImportReports");
         const bytes=typeof f.arrayBuffer==="function"?new Uint8Array(await f.arrayBuffer()):f.bytes instanceof Uint8Array?f.bytes:new Uint8Array(f.bytes||[]);
         const imported=D.read(bytes),positions=sourcePositions(imported);
         if(doc.sourceRules===undefined){
-          const sidecars=globalThis.AtriumImportSidecars || await globalThis.AtriumLazy?.need("AtriumImportSidecars");
+          const sidecars=globalThis.WaffleImportSidecars || await globalThis.WaffleLazy?.need("WaffleImportSidecars");
           if(!sidecars)throw Error("The original rule file could not be verified.");
           pickedRuleFile={file:f,bytes,sha256:await sidecars.sha(bytes)};
         }
@@ -3572,8 +3572,8 @@ globalThis.AtriumRules = (() => {
     })),button("Apply & run DRC",safe(async()=>{
       if(doc.kind!=="pcb")throw Error("Open a PCB layout to run checks on that board.");
       if(!await store())return;d.close();
-      if(globalThis.AtriumNavHost)await AtriumNavHost.act("drc");
-      else if(globalThis.AtriumEditorWorkflows)await AtriumEditorWorkflows.checkDRC(ctx);
+      if(globalThis.WaffleNavHost)await WaffleNavHost.act("drc");
+      else if(globalThis.WaffleEditorWorkflows)await WaffleEditorWorkflows.checkDRC(ctx);
       else ctx.info("Open a board in the editor to run Design Rule Check.");
     })),button("Apply",safe(async()=>{if(!await store())return;status.textContent="Rules applied.";ctx.info("Rules updated");})));
     const ok=button("OK",safe(async()=>{if(!await store())return;ctx.info("Rules updated");d.close();}));
@@ -3591,7 +3591,7 @@ globalThis.AtriumRules = (() => {
     },{once:true});
     if(tabbed)V.open("rules",{title:"Rules and Constraints",icon:"book",mount:box=>box.append(d),onClose:()=>{if(d.open)d.close();}});else document.body.append(d);
     if(ctx.section==="sources"&&sources.length)sel={kind:"sources"};/* import-rules.js: Review… */
-    globalThis.AtriumShell?.adoptDialog?.(d,{defaultAction:false});
+    globalThis.WaffleShell?.adoptDialog?.(d,{defaultAction:false});
     paintTree();paintPane();if(typeof d.show==="function")d.show();else d.setAttribute("open","");
     applyTreeW(treeW);
     if(ctx.importRulesFile)safe(loadRuleFile)(ctx.importRulesFile);
@@ -3599,7 +3599,7 @@ globalThis.AtriumRules = (() => {
     return d;
   }
 
-  // The DRC feature kit (as AtriumConnectivity.kit): feature extraction, the broad phase, exact gaps and
+  // The DRC feature kit (as WaffleConnectivity.kit): feature extraction, the broad phase, exact gaps and
   // rule resolution, for checks outside drc() (drc-pours.js, the certificate store) without source patches.
   const kit=Object.freeze({allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,EPS});
   return {kit,defaults,validate,setAside,check,open,rulesFor,scopeCopy,presetRuleKey,materializePresetRules,
@@ -3612,7 +3612,7 @@ globalThis.AtriumRules = (() => {
     units:{parse:parseLength,format:formatLength,value:lengthValue,initial:initialUnit,remember:rememberUnit}};
 })();
 // The project rule book (project-rules.js) is the store a board's rules come from, and the signal model
-// (signals.js) holds its classes and pairs; the browser loads them with this (lazy.js AtriumRules), CommonJS
+// (signals.js) holds its classes and pairs; the browser loads them with this (lazy.js WaffleRules), CommonJS
 // loaders (tests, tools) load them here.
 // @ts-ignore: CommonJS only
-if(typeof module!=="undefined"&&typeof require==="function")for(const [g,f] of [["AtriumDesignQueryRecord","./design-query-record.js"],["AtriumNetIntent","./net-intent.js"],["AtriumSignals","../core/signals.js"],["AtriumProjectRules","./project-rules.js"]])if(!globalThis[g])require(f);
+if(typeof module!=="undefined"&&typeof require==="function")for(const [g,f] of [["WaffleDesignQueryRecord","./design-query-record.js"],["WaffleNetIntent","./net-intent.js"],["WaffleSignals","../core/signals.js"],["WaffleProjectRules","./project-rules.js"]])if(!globalThis[g])require(f);

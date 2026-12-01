@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 for (const f of ["model","parts","sch-objects","hierarchy","multichannel","query","rules","erc","netlist","netlist-text"]) require(require("../support/app-source-paths.cjs").appFile(f+".js"));
-const A=Atrium,T=AtriumNetlistText, p=AtriumParts.example(), board=p.documents[1],sheet=p.documents[0];
+const A=Waffle,T=WaffleNetlistText, p=WaffleParts.example(), board=p.documents[1],sheet=p.documents[0];
 p.signals={version:1,signals:[{id:"src",name:"Filter path",kind:"single",legs:[{nets:["VIN"]}],span:false,tags:["Input"]},
   {id:"bank",name:"Inputs",kind:"bus",members:["src"]}],tags:[{name:"Input"},{name:"Spare tag"}],nets:{GND:{tags:["Power"]}}};
 const original=T.compile(p),result=T.validate(original.text),clone=x=>JSON.parse(JSON.stringify(x));
@@ -28,7 +28,7 @@ const otherBoard=T.compile(scoped,{board:b2.id});assert.match(otherBoard.text,/s
 assert.ok(!T.validate(otherBoard.text).diagnostics.some(d=>d.code==="unknown-signal"));
 assert.throws(()=>T.compile(pcbOnly,{board:"absent"}));
 const repeated=clone(p),top=A.sheet("schematic","Top");repeated.documents.unshift(top);
-top.items.push(AtriumSchObjects.make("sheetsymbol",[40,0],{name:"Repeat(CH,1,4)",sheet:sheet.id}));
+top.items.push(WaffleSchObjects.make("sheetsymbol",[40,0],{name:"Repeat(CH,1,4)",sheet:sheet.id}));
 const compiled=T.compile(repeated,{navigation:true});assert.equal(compiled.counts.parts,original.counts.parts*4);
 assert.match(compiled.text,/part R1_CH4 /);assert.equal(compiled.origins.get("R1_CH4")[0].part.ref,"R1");
 assert.ok(!T.validate(compiled.text).diagnostics.some(d=>d.code==="unknown-pin"||d.code==="unknown-part"));

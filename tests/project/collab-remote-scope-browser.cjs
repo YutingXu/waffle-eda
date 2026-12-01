@@ -6,8 +6,8 @@
 //   * the patch goes through host.derive({touched: scopes}): the Undo journal records it with a
 //     scoped comparison, never a full one (undo-store stats().full);
 //   * the board's journal range names only the changed items (what online DRC, the redraw, the
-//     minimap, live pours and Design Insights read through AtriumUndoStore.changed/recordedChanges);
-//   * online DRC hands AtriumRules.drc at most a neighbourhood (here 2,000 of 25,600 items).
+//     minimap, live pours and Design Insights read through WaffleUndoStore.changed/recordedChanges);
+//   * online DRC hands WaffleRules.drc at most a neighbourhood (here 2,000 of 25,600 items).
 // Then, on a saved (folder) project: no whole-project audit runs while both editors are idle; an
 // item changed without its Undo hint is not published until the host saves, when the audit
 // publishes and counts it (r.stats().repairs); a second one is published when the host leaves.
@@ -26,7 +26,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const s = await P.session(browser, base, "local", null);
     await s.host.evaluate(P.instrument); await s.guest.evaluate(P.instrument);
     await P.setupKinds(s.host);
-    await s.guest.evaluate(() => { const H = AtriumNavHost; H.selectDocument(H.project().documents.find(d => d.kind === "pcb" && d.items.length > 1000).id); });
+    await s.guest.evaluate(() => { const H = WaffleNavHost; H.selectDocument(H.project().documents.find(d => d.kind === "pcb" && d.items.length > 1000).id); });
     await sleep(3000);   // the guest's first (whole-board) online check
     for (const kind of ["move", "property", "add", "delete", "move"]) {
       const mark = await s.guest.evaluate(P.scopeMark);
@@ -43,7 +43,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       assert.ok(scope.drcItems <= P.BUDGETS.drcItems, kind + ": online DRC re-checked " + scope.drcItems + " items");
     }
     assert.deepEqual(s.errors, [], "no page errors");
-    for (const p of s.pages) await p.evaluate(() => AtriumCollabLive.leave()).catch(() => {});
+    for (const p of s.pages) await p.evaluate(() => WaffleCollabLive.leave()).catch(() => {});
     for (const c of s.contexts) await c.close();
     console.log("collab-remote-scope-browser: remote scope ok " + JSON.stringify(results));
 
@@ -58,12 +58,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     }
     await t.host.evaluate(P.instrument); await t.guest.evaluate(P.instrument);
     await P.setupKinds(t.host);
-    const stats = page => page.evaluate(() => { const {audits, repairs, repairedOps} = AtriumCollabLive.session().r.stats(); return {audits, repairs, repairedOps}; });
+    const stats = page => page.evaluate(() => { const {audits, repairs, repairedOps} = WaffleCollabLive.session().r.stats(); return {audits, repairs, repairedOps}; });
     const quiet = (id, value) => t.host.evaluate(({id, value}) => {
       // Changed in place with no edit call: no Undo hint, no change event (a missed hint).
-      for (const d of AtriumNavHost.project().documents) { const it = d.items.find(i => i.id === id); if (it) it.diameter = value; }
+      for (const d of WaffleNavHost.project().documents) { const it = d.items.find(i => i.id === id); if (it) it.diameter = value; }
     }, {id, value});
-    const guestValue = id => t.guest.evaluate(id => { for (const d of AtriumNavHost.project().documents) { const it = d.items.find(i => i.id === id); if (it) return it.diameter; } return null; }, id);
+    const guestValue = id => t.guest.evaluate(id => { for (const d of WaffleNavHost.project().documents) { const it = d.items.find(i => i.id === id); if (it) return it.diameter; } return null; }, id);
     const [v1, v2] = await t.host.evaluate(() => window.pcTargets.vias.slice(20, 22));
     await quiet(v1, 0.777);
     const r = await t.host.evaluate(P.runKind, {kind: "property", i: 7, flush: true});
@@ -77,15 +77,15 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     // Save (the current document, as Save does), and wait for the save itself to finish: the folder
     // project reports it ("saved"), or the project is replaced. The audit runs a task later.
     const saved = await t.host.evaluate(async () => {
-      const H = AtriumNavHost, t0 = performance.now(), events = [], at = () => Math.round(performance.now() - t0);
+      const H = WaffleNavHost, t0 = performance.now(), events = [], at = () => Math.round(performance.now() - t0);
       const wait = async done => { while (!done() && performance.now() - t0 < 180000) await new Promise(r => setTimeout(r, 50)); };
       H.on("dirty", v => events.push("dirty " + v + " @" + at())); H.on("replace", () => events.push("replace @" + at()));
       H.folderProject?.()?.on?.(kind => { if (kind === "saved" || kind.startsWith("write")) events.push("folder " + kind + " @" + at()); });
       H.markUnsaved(); H.act("save");
       await wait(() => events.some(e => e.startsWith("folder saved") || e.startsWith("replace")));
-      const audits = () => AtriumCollabLive.session()?.r.stats().audits || 0;
-      await wait(() => audits() > 0 || !AtriumCollabLive.session());
-      return {savedEvent: events.some(e => e.startsWith("folder saved")), folder: !!H.folderProject?.(), session: !!AtriumCollabLive.session(),
+      const audits = () => WaffleCollabLive.session()?.r.stats().audits || 0;
+      await wait(() => audits() > 0 || !WaffleCollabLive.session());
+      return {savedEvent: events.some(e => e.startsWith("folder saved")), folder: !!H.folderProject?.(), session: !!WaffleCollabLive.session(),
         audits: audits(), ms: at(), events, status: document.getElementById("status")?.textContent?.slice(0, 160)};
     });
     results.save = saved;
@@ -98,12 +98,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const atSave = await stats(t.host);
     assert.deepEqual(atSave, {audits: 1, repairs: 1, repairedOps: 1}, "the save audit is counted with its repair");
     await quiet(v2, 0.555);
-    await t.host.evaluate(() => AtriumCollabLive.leave());
+    await t.host.evaluate(() => WaffleCollabLive.leave());
     for (let k = 0; k < 40 && await guestValue(v2) !== 0.555; k++) await sleep(100);
     assert.equal(await guestValue(v2), 0.555, "the audit before leaving publishes the missed change");
     assert.deepEqual(t.errors, [], "no page errors");
     results.audit = {idle: idle1, atSave};
-    await t.guest.evaluate(() => AtriumCollabLive.leave()).catch(() => {});
+    await t.guest.evaluate(() => WaffleCollabLive.leave()).catch(() => {});
     console.log("collab-remote-scope-browser: audit ok " + JSON.stringify({audit: results.audit, save: results.save}));
   } finally { await browser.close(); server.close(); }
 })().catch(e => { console.error(e); process.exit(1); });

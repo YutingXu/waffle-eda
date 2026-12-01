@@ -1,9 +1,9 @@
 "use strict";
 // Validate and index declarations without loading widget rendering or starting an extension.
-globalThis.AtriumExtensionWidgetDeclarations = (() => {
+globalThis.WaffleExtensionWidgetDeclarations = (() => {
   const G=globalThis, owners=new Map(), definitions=new Map();
-  if (!G.AtriumWidgetFallback && typeof require === "function") require("../notebook/widget-fallback.js");
-  const {withinBytes,fallbackOK}=G.AtriumWidgetFallback;
+  if (!G.WaffleWidgetFallback && typeof require === "function") require("../notebook/widget-fallback.js");
+  const {withinBytes,fallbackOK}=G.WaffleWidgetFallback;
   const limits=Object.freeze({types:16,properties:24,inputs:16,rows:48,cells:8,points:256,bytes:32768,interval:250,timeout:160});
   const key=s=>typeof s==="string" && /^[A-Za-z_][A-Za-z0-9_-]{0,39}$/.test(s) && !["constructor","prototype","__proto__"].includes(s);
   const str=(s,n=256)=>typeof s==="string" && s.length<=n;
@@ -108,8 +108,8 @@ globalThis.AtriumExtensionWidgetDeclarations = (() => {
     if (!rec) return;
     owners.delete(owner);
     for (const k of rec.ids) definitions.delete(k);
-    G.AtriumPalette?.invalidateProvider?.("sheet-widgets");
-    G.AtriumSheetWidgetRuntime?.invalidate?.();
+    G.WafflePalette?.invalidateProvider?.("sheet-widgets");
+    G.WaffleSheetWidgetRuntime?.invalidate?.();
   }
   function install(record,bridge) {
     remove(record.id);
@@ -120,8 +120,8 @@ globalThis.AtriumExtensionWidgetDeclarations = (() => {
       rec.ids.push(type);definitions.set(type,{type,spec,rec});
     }
     owners.set(record.id,rec);
-    G.AtriumPalette?.invalidateProvider?.("sheet-widgets");
-    G.AtriumSheetWidgetRuntime?.invalidate?.();
+    G.WafflePalette?.invalidateProvider?.("sheet-widgets");
+    G.WaffleSheetWidgetRuntime?.invalidate?.();
   }
   const available=d=>d && d.rec.bridge.current(d.rec.record,"ui:widgets") && (!d.spec.inputs.length || d.rec.bridge.current(d.rec.record,"read:project"));
   const entries=()=>Array.from(definitions.values()).filter(available).map(({type,spec})=>({type,title:spec.name,size:safeCopy(spec.size),fallback:safeCopy(spec.fallback)}));

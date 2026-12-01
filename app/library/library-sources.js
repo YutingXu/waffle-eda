@@ -21,10 +21,10 @@
 //   refresh(folder, provider, {cache, progress, signal}) -> library (async driver over the above)
 //   providers: memory(map), archiveProvider(blobs), fileList(File[]), directoryHandle(handle), nativeFolder(grant)
 //   registry: folders(), addFolder(rec), removeFolder(id), library(id), libraries(), load(lib, id)
-globalThis.AtriumLibrarySources = (() => {
+globalThis.WaffleLibrarySources = (() => {
   const obj = v => v !== null && typeof v === "object" && !Array.isArray(v);
-  const Store = () => globalThis.AtriumLibraryStore, Lib = () => globalThis.AtriumLibrary;
-  const KI = () => globalThis.AtriumLibraryImportKiCad, SX = () => globalThis.AtriumSexpr;
+  const Store = () => globalThis.WaffleLibraryStore, Lib = () => globalThis.WaffleLibrary;
+  const KI = () => globalThis.WaffleLibraryImportKiCad, SX = () => globalThis.WaffleSexpr;
   const INDEX_VERSION = 3;
   const LIMITS = Object.freeze({files: 200000, depth: 24, component: 4 << 20, atrlib: 64 << 20, schlib: 64 << 20, pcblib: 64 << 20, intlib: 128 << 20, lbr: 64 << 20, "kicad-sym": 64 << 20, "kicad-mod": 8 << 20, "kicad-table": 4 << 20, "library-notice": 64 << 10, pins: 4096, pads: 8192});
   const sha = s => Store().sha256(s);
@@ -144,12 +144,12 @@ globalThis.AtriumLibrarySources = (() => {
     return p => aliases.get(libraryPath(p));
   }
   function altiumRows(kind, bytes, path) {
-    const IO = globalThis.AtriumIO;
+    const IO = globalThis.WaffleIO;
     if (!IO?.read) throw Error("Altium library reading is not loaded.");
     const lib = IO.read(base(path), bytes).library || [];
     if (kind === "schlib") return lib.filter(d => d.symbol).map(d => ({t: "sym", n: str(d.name), asset: Lib().defHash(d), params: d.parameters, fpn: str(d.footprintName), ref: str(d.prefix, 16), val: str(d.value), cat: str(d.category, 128), d: str(d.description, 1024),
       pins: pinRows(d.symbol.pins), parts: d.symbol.parts || 1, ...(d.symbol.alternate ? {alt: 1} : {}), ...(d.pinMap ? {pinMap: d.pinMap} : {})}));
-    const geo = globalThis.AtriumLibraryImportAltium?.geometry;
+    const geo = globalThis.WaffleLibraryImportAltium?.geometry;
     return lib.filter(d => d.footprint).map(d => {
       const fp = d.footprint;
       // Two libraries can expose the same pad pattern and different bodies. Hash large payloads
@@ -163,7 +163,7 @@ globalThis.AtriumLibrarySources = (() => {
         ...(fp.model3d || fp.bodies3d?.length ? {m3: 1} : {})};
     });
   }
-  function atriumRows(kind, bytes, path) {
+  function waffleRows(kind, bytes, path) {
     const text = decode(bytes);
     if (kind === "atrium-library") {
       const data = JSON.parse(text);
@@ -184,10 +184,10 @@ globalThis.AtriumLibrarySources = (() => {
   function integratedRows(kind, bytes, path) {
     let parsed;
     if (kind === "intlib") {
-      if (!globalThis.AtriumIO?.read) throw Error("Altium library reading is not loaded.");
-      parsed = AtriumIO.read(base(path), bytes);
+      if (!globalThis.WaffleIO?.read) throw Error("Altium library reading is not loaded.");
+      parsed = WaffleIO.read(base(path), bytes);
     } else {
-      const E = globalThis.AtriumEagleImport;
+      const E = globalThis.WaffleEagleImport;
       if (!E?.readLibrary) throw Error("Eagle library reading is not loaded.");
       parsed = E.readLibrary(base(path), bytes);
     }
@@ -202,7 +202,7 @@ globalThis.AtriumLibrarySources = (() => {
   }
   function rowsOf(kind, bytes, path) {
     if (bytes.length > (LIMITS[kind] || LIMITS.component)) throw Error(base(path) + " is too large for a library file.");
-    globalThis.AtriumImportFormats?.resetBudget?.();
+    globalThis.WaffleImportFormats?.resetBudget?.();
     if (kind === "library-notice") {
       const notice = decode(bytes);
       const official = /KiCad librar(?:y|ies)/i.test(notice) && /CC-BY-SA 4\.0|creativecommons\.org\/licenses\/by-sa\/4\.0/i.test(notice) &&
@@ -214,7 +214,7 @@ globalThis.AtriumLibrarySources = (() => {
     if (kind === "kicad-table") return tableRows(decode(bytes), path);
     if (kind === "schlib" || kind === "pcblib") return altiumRows(kind, bytes, path);
     if (kind === "intlib" || kind === "lbr") return integratedRows(kind, bytes, path);
-    return atriumRows(kind, bytes, path);
+    return waffleRows(kind, bytes, path);
   }
 
   // ------------------------------------------------------------------ index
@@ -235,7 +235,7 @@ globalThis.AtriumLibrarySources = (() => {
       seen.add(f.path);
       const old = Object.hasOwn(files, f.path) ? files[f.path] : null;
       const same = old && !old.temporary && old.size === f.size && (f.tag != null && old.tag != null ? old.tag === f.tag : old.mtime === f.mtime) &&
-        (!old.error || !/^(?:Cannot read properties of undefined \(reading 'difference'\)|undefined is not an object \(evaluating 'globalThis\.AtriumLibraryPairing\.difference'\)|(?:can't access property "difference", )?globalThis\.AtriumLibraryPairing is undefined)$/.test(old.error));
+        (!old.error || !/^(?:Cannot read properties of undefined \(reading 'difference'\)|undefined is not an object \(evaluating 'globalThis\.(?:Atrium|Waffle)LibraryPairing\.difference'\)|(?:can't access property "difference", )?globalThis\.(?:Atrium|Waffle)LibraryPairing is undefined)$/.test(old.error));
       if (same) unchanged++; else read.push(f.path);
     }
     const removed = Object.keys(files).filter(p => !seen.has(p));
@@ -311,7 +311,7 @@ globalThis.AtriumLibrarySources = (() => {
         if (r.t === "meta") meta = r;
         else if (r.t === "library-file") nested.set(path, r);
         else if (r.t === "def") {
-          const def = f.kind === "intlib" || f.kind === "lbr" ? integratedStub(r, path, f.kind) : atriumStub(r, path);
+          const def = f.kind === "intlib" || f.kind === "lbr" ? integratedStub(r, path, f.kind) : waffleStub(r, path);
           defs.push(def);
           if (nested.has(path)) nestedRefs.push([def, path, nested.get(path).scope]);
           if (f.kind === "intlib" || f.kind === "lbr") {
@@ -404,14 +404,14 @@ globalThis.AtriumLibrarySources = (() => {
     return {digests, ...(nestedFamilies.length ? {componentFamilies: nestedFamilies} : {}), id: libId, name: folder.name || meta?.n || "Library folder", description: meta?.d || "", path: folder.root || "", kind: "folder", folder: folder.id, readOnly: !folder.writable,
       defs, report, notices, installation: installationRoot(root)};
   }
-  function atriumStub(r, path) {
+  function waffleStub(r, path) {
     return {id: r.id, rev: r.rev, name: r.n, prefix: r.ref || "U", value: r.val, category: r.cat, description: r.d, parameters: r.params || {},
       ...(r.pkg ? {package: r.pkg} : {}), ...heightFields(r.height),
       ...(r.pins ? {symbol: stubSymbol(r.pins, r.parts, r.alt)} : {}), ...(r.pinMap ? {pinMap: r.pinMap} : {}), ...(r.pads ? {footprint: stubFootprint(r.fpn, r.pads, r.m3, r.fpHeight)} : {}),
       stub: {kind: "atrium", entry: r.id, files: [path], hash: r.hash}};
   }
   function integratedStub(r, path, kind) {
-    return {...atriumStub(r, path), state: "draft",
+    return {...waffleStub(r, path), state: "draft",
       stub: {kind, entry: r.entry || r.n, files: [path], hash: r.hash, ...(r.fpEntry ? {footprintEntry: r.fpEntry} : {})}};
   }
 
@@ -423,13 +423,13 @@ globalThis.AtriumLibrarySources = (() => {
     const kind = classify(path);
     let data;
     if (kind === "schlib" || kind === "pcblib") {
-      const defs = globalThis.AtriumIO.read(base(path), bytes).library || [];
+      const defs = globalThis.WaffleIO.read(base(path), bytes).library || [];
       data = new Map(defs.map(d => [kind === "pcblib" ? d.footprint?.name || d.name : d.name, d]));
     } else if (kind === "intlib") {
-      const defs = globalThis.AtriumIO.read(base(path), bytes).library || [];
+      const defs = globalThis.WaffleIO.read(base(path), bytes).library || [];
       data = new Map(defs.map((d, i) => [d.source?.entry || d.name || String(i), d]));
     } else if (kind === "lbr") {
-      const defs = globalThis.AtriumEagleImport.readLibrary(base(path), bytes).library || [];
+      const defs = globalThis.WaffleEagleImport.readLibrary(base(path), bytes).library || [];
       data = new Map(defs.map((d, i) => [d.source?.entry || d.name || String(i), d]));
     } else if (kind === "atrlib") {
       data = new Map(Lib().readLibraryFile(decode(bytes), base(path)).defs.map(d => [d.id, d]));
@@ -520,7 +520,7 @@ globalThis.AtriumLibrarySources = (() => {
         footprints: attribution.footprints || folderCredit(library, s.footprint, "footprints")
       });
     } else if (s.kind === "altium") {
-      const P = globalThis.AtriumLibraryImportAltium, IO = globalThis.AtriumIO;
+      const P = globalThis.WaffleLibraryImportAltium, IO = globalThis.WaffleIO;
       if (!P || !IO) throw Error("Altium library reading is not loaded.");
       const input = needs(stub).map(p => {
         const entry = get(p).get(p === s.footprint ? s.footprintEntry : s.entry);
@@ -597,7 +597,7 @@ globalThis.AtriumLibrarySources = (() => {
       const raw = await slice(e.source, start, start + e.csize);
       if (raw.length !== e.csize) throw Error("The ZIP entry " + path + " is damaged.");
       if (e.method === 0 && e.csize === e.size) return raw;
-      if (e.method === 8) return globalThis.AtriumImportFormats.inflate(raw, e.size, e.size);
+      if (e.method === 8) return globalThis.WaffleImportFormats.inflate(raw, e.size, e.size);
       throw Error("Unsupported ZIP compression in " + path + ".");
     }
     return {kind: "zip", workerData: {kind: "zip", blobs},
@@ -661,7 +661,7 @@ globalThis.AtriumLibrarySources = (() => {
       }};
   }
   function nativeFolder(grant, writable) {
-    const host = globalThis.AtriumHost;
+    const host = globalThis.WaffleHost;
     const readBatch = paths => host.libraryFolderRead(grant, paths);
     return {kind: "native", writable, async list() {
       const {root, entries} = await host.libraryFolderList(grant);
@@ -680,7 +680,7 @@ globalThis.AtriumLibrarySources = (() => {
   const stopped = () => Object.assign(Error("The library scan was stopped."), {name: "AbortError"});
   const check = signal => { if (signal?.aborted) throw stopped(); };
   const prepare = lib => {
-    if (globalThis.AtriumCatalogue) lib.search = AtriumCatalogue.prepare(lib.defs, globalThis.AtriumComponentFamilies?.memberships(lib));
+    if (globalThis.WaffleCatalogue) lib.search = WaffleCatalogue.prepare(lib.defs, globalThis.WaffleComponentFamilies?.memberships(lib));
     return lib;
   };
   async function refresh(folder, provider, o = {}) {
@@ -724,11 +724,11 @@ globalThis.AtriumLibrarySources = (() => {
     }
     if (p.read.some(x => /\.(schlib|pcblib|intlib)$/i.test(x))) {
       if (o.loadAltium) o.loadAltium();
-      else if (!globalThis.AtriumLibraryImportAltium && globalThis.AtriumLazy) await AtriumLazy.need("AtriumImport");
+      else if (!globalThis.WaffleLibraryImportAltium && globalThis.WaffleLazy) await WaffleLazy.need("WaffleImport");
     }
     if (p.read.some(x => /\.lbr$/i.test(x))) {
       if (o.loadEagle) o.loadEagle();
-      else if (!globalThis.AtriumEagleImport && globalThis.AtriumLazy) await AtriumLazy.need("AtriumImportFormats");
+      else if (!globalThis.WaffleEagleImport && globalThis.WaffleLazy) await WaffleLazy.need("WaffleImportFormats");
     }
     const total = p.read.length;
     o.progress?.({phase: "read", done: 0, total});
@@ -788,7 +788,7 @@ globalThis.AtriumLibrarySources = (() => {
     const cachedOK = o.cache && (upgrading || stats.read || stats.removed || stats.errors || metadataChanged)
       ? await o.cache.set(folder.id, index, upgrading ? saved : cached, p.read, p.removed, o.signal) : true;
     checkAbort();
-    if (cachedOK === false && index.sessionGeneration === cached.sessionGeneration) index.sessionGeneration = globalThis.Atrium.id();
+    if (cachedOK === false && index.sessionGeneration === cached.sessionGeneration) index.sessionGeneration = globalThis.Waffle.id();
     if (lib) lib.indexGeneration = indexGeneration(index);
     return {library: lib, index, stats, reuse, cachedOK};
   }
@@ -822,7 +822,7 @@ globalThis.AtriumLibrarySources = (() => {
     state.libraries.delete(id); state.providers.delete(id); state.indexes.delete(id);
     emit();
     await Promise.all([db.deleteIndex(id), db.del("handles", id), db.del("archives", id)]);
-    if (record?.grant) await globalThis.AtriumHost?.forgetLibraryFolder?.(record.grant);
+    if (record?.grant) await globalThis.WaffleHost?.forgetLibraryFolder?.(record.grant);
   }
   const libraries = () => folders().map(f => {
     if (!state.libraries.has(f.id)) state.libraries.set(f.id, {...placeholder(f), unopened: true});
@@ -894,7 +894,7 @@ globalThis.AtriumLibrarySources = (() => {
         signal?.addEventListener("abort", cancel, {once: true});
         const release = () => signal?.removeEventListener("abort", cancel);
         let conflict = false;
-        const generation = globalThis.Atrium.id();
+        const generation = globalThis.Waffle.id();
         head.onsuccess = () => {
           if (head.result?.version > INDEX_VERSION || head.result?.generation !== old.generation) { conflict = true; tx.abort(); return; }
           // A previous commit may have stayed in memory when disk space was full. Its
@@ -945,7 +945,7 @@ globalThis.AtriumLibrarySources = (() => {
       if (saved) state.indexes.delete(id);
       else {
         if (old.version === index.version) index.files = mergeFiles(old.files, index.files, removed);
-        index.sessionGeneration = globalThis.Atrium.id();
+        index.sessionGeneration = globalThis.Waffle.id();
         state.indexes.set(id, index);
       }
       return saved;
@@ -960,7 +960,7 @@ globalThis.AtriumLibrarySources = (() => {
     } else if (folder.kind === "zip") {
       const saved = await db.get("archives", folder.id);
       if (obj(saved)) p = archiveProvider(saved.blobs || saved);
-    } else if (folder.kind === "native" && folder.grant && globalThis.AtriumHost?.libraryFolderList) {
+    } else if (folder.kind === "native" && folder.grant && globalThis.WaffleHost?.libraryFolderList) {
       p = nativeFolder(folder.grant, folder.writable);
     }
     return p;
@@ -969,7 +969,7 @@ globalThis.AtriumLibrarySources = (() => {
   // directory provider that cannot travel to the worker supplies listings and batches on request.
   let workerStartFailed = false;
   function inWorker(folder, provider, o) {
-    const W = globalThis.AtriumWorkerPool;
+    const W = globalThis.WaffleWorkerPool;
     if (workerStartFailed || !W?.script || typeof globalThis.Worker !== "function") return null;
     return new Promise((resolve, reject) => {
       let w;
@@ -1192,8 +1192,8 @@ globalThis.AtriumLibrarySources = (() => {
       const provider = entry.provider || state.providers.get(lib.folder) || await providerFor(folders().find(f => f.id === lib.folder) || {});
       if (!provider) throw Error("Rescan " + lib.name + " to read its files again.");
       entry.provider = provider;
-      if ((stub.stub.kind === "altium" || stub.stub.kind === "intlib") && (!globalThis.AtriumLibraryImportAltium || !globalThis.AtriumIO?.read) && globalThis.AtriumLazy) await AtriumLazy.need("AtriumImport");
-      if (stub.stub.kind === "lbr" && !globalThis.AtriumEagleImport?.readLibrary && globalThis.AtriumLazy) await AtriumLazy.need("AtriumImportFormats");
+      if ((stub.stub.kind === "altium" || stub.stub.kind === "intlib") && (!globalThis.WaffleLibraryImportAltium || !globalThis.WaffleIO?.read) && globalThis.WaffleLazy) await WaffleLazy.need("WaffleImport");
+      if (stub.stub.kind === "lbr" && !globalThis.WaffleEagleImport?.readLibrary && globalThis.WaffleLazy) await WaffleLazy.need("WaffleImportFormats");
       const parsed = new Map();
       for (const path of needs(stub)) parsed.set(path, await fileFor(entry, lib, provider, path));
       const def = buildDefinition(stub, parsed, lib.attribution, lib);
@@ -1261,7 +1261,7 @@ globalThis.AtriumLibrarySources = (() => {
   //   (the server lists the folder and reads only the files whose size or time changed; the index stays on its disk).
   // library_import: body [{name, path, data}] (KiCad and Altium library files) -> draft components added to the
   //   project, paired inside these files only.
-  const b64 = s => globalThis.AtriumImportFormats?.base64 ? AtriumImportFormats.base64(s) : Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  const b64 = s => globalThis.WaffleImportFormats?.base64 ? WaffleImportFormats.base64(s) : Uint8Array.from(atob(s), c => c.charCodeAt(0));
   const rowOut = d => ({id: d.id, name: d.name, category: d.category || "", prefix: d.prefix || "", pins: d.symbol?.pins?.length || 0, pads: d.footprint?.pads?.length || 0,
     footprint: d.footprint?.name || d.footprintName || ""});
   function headless(op, a, body, host) {
@@ -1278,7 +1278,7 @@ globalThis.AtriumLibrarySources = (() => {
       stats.removed = removed.length;
       removeFiles(index.files, removed);
       const lib = assemble(folder, index, folder.root), r = lib.report, q = String(a.query || "").trim();
-      const matches = q ? globalThis.AtriumCatalogue.query(lib.defs, q, {members: globalThis.AtriumComponentFamilies?.memberships(lib)}).items : [];
+      const matches = q ? globalThis.WaffleCatalogue.query(lib.defs, q, {members: globalThis.WaffleComponentFamilies?.memberships(lib)}).items : [];
       const head = {id: lib.id, name: lib.name, components: lib.defs.length, paired: r.paired, symbol_only: r.symbolOnly, footprint_only: r.footprintOnly,
         files: r.files, unreadable_files: r.errors.length, unmatched_footprints: r.unmatched.length, power_symbols_skipped: r.power, scan: stats,
         ...(q ? {query: q, matches_total: matches.length, untrusted_design_text: {matches: matches.slice(0, a.limit || 50).map(rowOut), errors: r.errors.slice(0, 20)}} : {untrusted_design_text: {errors: r.errors.slice(0, 20)}})};
@@ -1297,14 +1297,14 @@ globalThis.AtriumLibrarySources = (() => {
           kicad.push({name, path: String(f.path || name), sha256: digest, text: decode(bytes)});
         }
         else if (/\.intlib$/i.test(name)) {
-          if (!globalThis.AtriumIO?.read) throw Error("Altium library reading is unavailable in this build.");
-          const r = AtriumIO.read(name, bytes, {existing: p.library});
+          if (!globalThis.WaffleIO?.read) throw Error("Altium library reading is unavailable in this build.");
+          const r = WaffleIO.read(name, bytes, {existing: p.library});
           direct.push({library: r.library || [], report: r.pairing || {paired: (r.library || []).filter(d => d.symbol && d.footprint).length,
             symbolOnly: (r.library || []).filter(d => d.symbol && !d.footprint).length, footprintOnly: (r.library || []).filter(d => !d.symbol && d.footprint).length,
             mismatches: [], unmatched: [], ambiguous: [], notes: r.notes || []}});
         }
         else if (/\.lbr$/i.test(name)) {
-          const E = globalThis.AtriumEagleImport;
+          const E = globalThis.WaffleEagleImport;
           if (!E?.readLibrary) throw Error("Eagle library reading is unavailable in this build.");
           const r = E.readLibrary(name, bytes, {sha256: sha(bytes)});
           const lib = r.library || [];
@@ -1313,13 +1313,13 @@ globalThis.AtriumLibrarySources = (() => {
             mismatches: [], unmatched: [], ambiguous: [], notes: r.notes || []}});
         }
         else if (/\.(schlib|pcblib)$/i.test(name)) {
-          if (!globalThis.AtriumIO?.read) throw Error("Altium library reading is unavailable in this build.");
-          altium.push({name, sha256: sha(bytes), library: AtriumIO.read(name, bytes).library || []});
+          if (!globalThis.WaffleIO?.read) throw Error("Altium library reading is unavailable in this build.");
+          altium.push({name, sha256: sha(bytes), library: WaffleIO.read(name, bytes).library || []});
         }
       }
       const reports = [], added = [];
       const want = Array.isArray(a.components) && a.components.length ? new Set(a.components.map(String)) : null;
-      for (const r of [kicad.length && KI().pair(kicad, {existing: p.library}), altium.length && globalThis.AtriumLibraryImportAltium.pair(altium, {existing: p.library}), ...direct].filter(Boolean)) {
+      for (const r of [kicad.length && KI().pair(kicad, {existing: p.library}), altium.length && globalThis.WaffleLibraryImportAltium.pair(altium, {existing: p.library}), ...direct].filter(Boolean)) {
         reports.push(r.report);
         const keptIds = new Set();
         for (const def of r.library) if (!want || want.has(def.name)) {
@@ -1329,10 +1329,10 @@ globalThis.AtriumLibrarySources = (() => {
           });
           p.library.push(def); Store()?.hoist(p, def); added.push(def); keptIds.add(def.id);
         }
-        if (r.componentFamilies?.length && globalThis.AtriumComponentFamilies) {
+        if (r.componentFamilies?.length && globalThis.WaffleComponentFamilies) {
           for (const fam of r.componentFamilies) {
             const members = fam.members.filter(m => keptIds.has(m.defId));
-            if (members.length > 1) AtriumComponentFamilies.create(p, fam.name, members);
+            if (members.length > 1) WaffleComponentFamilies.create(p, fam.name, members);
           }
         }
       }

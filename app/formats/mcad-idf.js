@@ -1,9 +1,9 @@
 "use strict";
 // IDF 3.0 (Intermediate Data Format) board (.emn) and library (.emp) files: the fallback for MCAD
-// tools without IDX. DOM-free; needs AtriumMCAD (and AtriumIDX for component body outlines).
+// tools without IDX. DOM-free; needs WaffleMCAD (and WaffleIDX for component body outlines).
 //
-//   AtriumIDF.write(project, doc, {date, pinHoles}) -> {emn: {name, text}, emp: {name, text}, stats}
-//   AtriumIDF.read(emn, emp?)                       -> design for AtriumMCAD.compare (full data set)
+//   WaffleIDF.write(project, doc, {date, pinHoles}) -> {emn: {name, text}, emp: {name, text}, stats}
+//   WaffleIDF.read(emn, emp?)                       -> design for WaffleMCAD.compare (full data set)
 //
 // The .emn has HEADER, BOARD_OUTLINE (thickness; loop 0 counter-clockwise, cutouts clockwise, each
 // loop closed by repeating its first point; an arc is the included angle on its end point, a
@@ -11,8 +11,8 @@
 // VIA_KEEPOUT / PLACE_REGION and PLACEMENT. Slotted holes are cutout loops (IDF 3.0 holes are round). Units are MM. Y is up (Waffle's Y negated). IDF has
 // no object identifiers: components match by designator, holes by position and diameter.
 // Imported text is untrusted: size, line and loop caps; nothing is evaluated or fetched.
-globalThis.AtriumIDF = (() => {
-  const G = globalThis, M = () => G.AtriumMCAD;
+globalThis.WaffleIDF = (() => {
+  const G = globalThis, M = () => G.WaffleMCAD;
   const LIMITS = Object.freeze({bytes: 32 * 1048576, lines: 2000000, points: 500000});
   const n6 = v => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? "0" : String(r); };
   const q = s => "\"" + String(s ?? "").replace(/"/g, "'").replace(/[\r\n]/g, " ") + "\"";
@@ -23,7 +23,7 @@ globalThis.AtriumIDF = (() => {
   // ---------------------------------------------------------------- writer
   // A loop as IDF point records (Y up). contour: Waffle segments (lines, arcs) or null; pts: polygon (Y down).
   function loopRecords(label, contour, pts, ccw) {
-    const B = G.AtriumBoardShape, out = [];
+    const B = G.WaffleBoardShape, out = [];
     if (contour?.length && B) {
       if (contour.length === 1 && contour[0].kind === "arc" && Math.abs(B.sweep(contour[0])) >= 359.999) {
         const s = contour[0];
@@ -50,7 +50,7 @@ globalThis.AtriumIDF = (() => {
     L.push(...loopRecords(0, b.contour, b.outline, true));
     const cuts = b.cutoutContours?.length ? b.cutoutContours : b.cutouts;
     cuts.forEach((c, i) => L.push(...loopRecords(i + 1, b.cutoutContours?.length ? c : null, b.cutoutContours?.length ? null : c, false)));
-    // IDF 3.0 drilled holes are round: a slot is a cutout loop on its outline (AtriumMCAD.compare reads it back as the hole).
+    // IDF 3.0 drilled holes are round: a slot is a cutout loop on its outline (WaffleMCAD.compare reads it back as the hole).
     const slots = snap.holes.filter(h => h.slot);
     slots.forEach((h, i) => L.push(...loopRecords(cuts.length + i + 1, MC.slotContour(h.slot[0], h.slot[1], h.d), null, false)));
     L.push(".END_BOARD_OUTLINE", ".DRILLED_HOLES");
@@ -75,7 +75,7 @@ globalThis.AtriumIDF = (() => {
     const packages = new Map();
     for (const p of snap.parts) {
       // A mirrored or bottom-side part has its own top-viewed package outline (IDF mirrors BOTTOM about Y).
-      const raw = G.AtriumIDX?.footprintOutline ? G.AtriumIDX.footprintOutline({defs}, p) : [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
+      const raw = G.WaffleIDX?.footprintOutline ? G.WaffleIDX.footprintOutline({defs}, p) : [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
       const fp = p.side === "Bottom" ? raw.map(([x, y]) => [-x, y]) : raw;
       const asym = p.side === "Bottom" && !MC.samePoly(raw, fp, 1e-4);
       const geom = p.package, part = p.def + (p.height ? "_" + n6(p.height) : "") + (asym ? "_bottom" : "") + (p.mirror ? "_mirrored" : "");

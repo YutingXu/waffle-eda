@@ -1,13 +1,13 @@
 "use strict";
-// The app-bar, slash and command shortcuts share one dialog and one AtriumSearchIndex.
+// The app-bar, slash and command shortcuts share one dialog and one WaffleSearchIndex.
 // An opening captures the placement, editor surface and selection before taking focus.
 // Prefixes >, @ and : select commands, objects and coordinates in either keyboard mode.
 // Project and library postings build in idle slices after the first open. Local rows
 // render from the current index immediately. Late sources append within that query.
 // Recent choices use stable keys and the existing local search.usage preference.
-globalThis.AtriumPalette = (() => {
-  const C = globalThis.AtriumNavCommon;
-  const t = globalThis.AtriumI18n?.define({
+globalThis.WafflePalette = (() => {
+  const C = globalThis.WaffleNavCommon;
+  const t = globalThis.WaffleI18n?.define({
     "palette.calculating":"Calculating…",
     "palette.no_answer":"No calculation result",
     "palette.answer_unavailable":"Calculation unavailable",
@@ -125,7 +125,7 @@ globalThis.AtriumPalette = (() => {
   }
   // ":12.5, 30" or ":12.5 30mil" → [x, y] in millimetres, or null.
   function parseLocation(text, unit = "mm") {
-    const U = globalThis.Atrium?.units;
+    const U = globalThis.Waffle?.units;
     const parts = String(text ?? "").trim().replace(/^:/, "").split(/\s*[,;]\s*|\s+(?=[-+\d.])/).filter(Boolean);
     if (parts.length !== 2 || !U) return null;
     const v = parts.map(p => U.parse(p, unit));
@@ -134,14 +134,14 @@ globalThis.AtriumPalette = (() => {
 
   // ------------------------------------------------------------------ vocabulary
   // Keywords per action id live in palette-words.js (lazy data, loaded when the palette opens).
-  const KEYWORDS = new Proxy({}, {get: (_, k) => globalThis.AtriumPaletteWords?.[k]});
+  const KEYWORDS = new Proxy({}, {get: (_, k) => globalThis.WafflePaletteWords?.[k]});
   try {
-    const L = globalThis.AtriumLazy;
-    L?.register?.("AtriumPaletteWords", {scripts:["editor/palette-words.js"]});
-    L?.register?.("AtriumSearchData", {scripts:["search-data.js"]});
-    L?.register?.("AtriumSearchIndex", {scripts:["editor/search-index.js"]});
-    L?.register?.("AtriumPaletteView", {scripts:["editor/palette-view.js"], css:["editor/search.css"], deps:["AtriumBase64"]});
-    L?.register?.("AtriumPaletteActions", {scripts:["library/generic-parts.js","editor/palette-actions.js"]});
+    const L = globalThis.WaffleLazy;
+    L?.register?.("WafflePaletteWords", {scripts:["editor/palette-words.js"]});
+    L?.register?.("WaffleSearchData", {scripts:["search-data.js"]});
+    L?.register?.("WaffleSearchIndex", {scripts:["editor/search-index.js"]});
+    L?.register?.("WafflePaletteView", {scripts:["editor/palette-view.js"], css:["editor/search.css"], deps:["WaffleBase64"]});
+    L?.register?.("WafflePaletteActions", {scripts:["library/generic-parts.js","editor/palette-actions.js"]});
   } catch {}
   // ------------------------------------------------------------------ search
   // entries: [{key, label, detail, hint, kind, run, keywords?, hay?, lower?}] — hay/lower/kw are filled lazily.
@@ -217,7 +217,7 @@ globalThis.AtriumPalette = (() => {
         } else if (i.net) nets.add(i.net);
         else if (i.kind === "netlabel" && i.text) nets.add(i.text);
       }
-      if (d.kind === "schematic") {try {for (const n of globalThis.Atrium.connectivity(d, defs).nets) nets.add(n.name);} catch {}}
+      if (d.kind === "schematic") {try {for (const n of globalThis.Waffle.connectivity(d, defs).nets) nets.add(n.name);} catch {}}
       for (const n of [...nets].sort()) {
         if (seenNets.has(n)) continue; seenNets.add(n);
         out.push({key:"net:" + n, kind:"object", label:n, detail:"Net · " + kind + " · " + d.name, boost:here ? 20 : 0, target:{type:"net", docId:d.id, net:n}});
@@ -241,19 +241,19 @@ globalThis.AtriumPalette = (() => {
     const keys = Object.keys(u);
     if (keys.length > USAGE_MAX) for (const k of keys.sort((a, b) => u[a][1] - u[b][1]).slice(0, keys.length - USAGE_MAX)) delete u[k];
     try {
-      const P = globalThis.AtriumPrefs || globalThis.AtriumPref;
+      const P = globalThis.WafflePrefs || globalThis.WafflePref;
       if (P?.set) P.set(USAGE_PREF, u);
       else globalThis.localStorage?.setItem(USAGE_PREF, JSON.stringify(u));
     } catch {}
   }
   // Frequency and recency of use per result key: {key: [count, last used ms]}, local to this
-  // user (AtriumPrefs, or localStorage before it loads); nothing leaves the machine.
+  // user (WafflePrefs, or localStorage before it loads); nothing leaves the machine.
   const USAGE_PREF = "search.usage", USAGE_MAX = 300, DAY = 864e5;
   let usageCache = null;
   function usageMap() {
     if (usageCache) return usageCache;
     let u = null;
-    try {u = (globalThis.AtriumPref || globalThis.AtriumPrefs)?.get?.(USAGE_PREF);} catch {}
+    try {u = (globalThis.WafflePref || globalThis.WafflePrefs)?.get?.(USAGE_PREF);} catch {}
     if (!u || typeof u !== "object") try {u = JSON.parse(globalThis.localStorage?.getItem(USAGE_PREF) || "null");} catch {}
     usageCache = u && typeof u === "object" ? u : {};
     return usageCache;
@@ -265,7 +265,7 @@ globalThis.AtriumPalette = (() => {
     return Math.min(50, 12 * Math.log2(1 + (u[0] || 0))) + 30 * Math.pow(.5, Math.max(0, age) / 3);
   }
   let commandCache = null;
-  globalThis.AtriumKeymap?.onChange?.(() => {
+  globalThis.WaffleKeymap?.onChange?.(() => {
     commandCache = null; legacyDirty = true;
     if (session && IX) queueMicrotask(() => {if (session && query) {refreshSources(); update(false);}});
   });
@@ -301,10 +301,10 @@ globalThis.AtriumPalette = (() => {
   function commandEntries() {
     const k = kind();
     if (commandCache && commandCache.kind === k) return commandCache.list;
-    const KM = globalThis.AtriumKeymap, menus = menuActions(), out = [], seen = new Set();
+    const KM = globalThis.WaffleKeymap, menus = menuActions(), out = [], seen = new Set();
     const state = {kind:k, tool:"select", interactive:false, selected:true, selectionCount:1, canvas:true, __assume:true};
     for (const cmd of KM?.commands?.() || []) {
-      if (/^(?:power|menu):/.test(cmd.id) || globalThis.AtriumExtensionPalette?.shortcutId?.(cmd.id) === cmd.id || HIDDEN.has(cmd.id) || HIDDEN.has(cmd.action) || cmd.category === "Cursor" || cmd.palette === false) continue;
+      if (/^(?:power|menu):/.test(cmd.id) || globalThis.WaffleExtensionPalette?.shortcutId?.(cmd.id) === cmd.id || HIDDEN.has(cmd.id) || HIDDEN.has(cmd.action) || cmd.category === "Cursor" || cmd.palette === false) continue;
       if (cmd.whenTest && !cmd.whenTest(state, true)) continue;
       const m = menus.get(cmd.action);
       // Keys that only act inside a routing or tuning session stay out of the palette.
@@ -347,7 +347,7 @@ globalThis.AtriumPalette = (() => {
     else globalThis.dispatchEvent?.(new CustomEvent("atrium-command", {detail:cmd.action}));
   }
   function settingEntries() {
-    const out = [], T = globalThis.AtriumTheme, d = host?.doc(), U = globalThis.Atrium?.units;
+    const out = [], T = globalThis.WaffleTheme, d = host?.doc(), U = globalThis.Waffle?.units;
     const add = (key, label, run, detail = "Settings") => out.push({key:"set:" + key, kind:"setting", label, detail, run});
     if (T) {
       for (const id of T.PRESET_IDS) add("theme-" + id, "Preferences: Color Theme: " + T.PRESETS[id].label, () => T.setPreset(id));
@@ -371,15 +371,15 @@ globalThis.AtriumPalette = (() => {
     return host.project().documents.map(d => ({key:"doc:" + d.id, kind:"document", label:d.name, detail:(d.kind === "pcb" ? "Board layout" : d.kind === "drawing" ? "Drawing" : "Schematic") + (d.id === cur ? " · open" : "") + (d.sourceName ? " · " + d.sourceName : ""),
       run:() => host.selectDocument(d.id)}));
   }
-  // Recent projects: the native host's recent files (AtriumHost.recentFiles(), a cached list of
+  // Recent projects: the native host's recent files (WaffleHost.recentFiles(), a cached list of
   // {name, path, openedAt}; openRecent(entry) -> Promise<File[]> opened like File › Open) and the
-  // projects autosaved in this browser (AtriumAutosave.recent(), IndexedDB), which reopen from
+  // projects autosaved in this browser (WaffleAutosave.recent(), IndexedDB), which reopen from
   // their newest snapshot.
   function fileEntries() {
-    const H = globalThis.AtriumHost, files = (typeof H?.recentFiles === "function" && H.recentFiles()) || [];
+    const H = globalThis.WaffleHost, files = (typeof H?.recentFiles === "function" && H.recentFiles()) || [];
     const out = files.slice(0, 20).map(f => ({key:"file:" + (f.path || f), kind:"file", label:String(f.name || f.path || f).split(/[\\/]/).pop(), detail:"Recent file · " + (f.path || f),
       run:() => Promise.resolve(H?.openRecent?.(f,{activate:true})).then(list => { if (list?.length) host?.openFiles?.(list); }).catch(e => host?.info?.(e.message))}));
-    const seen = new Set(files.map(f => f.path || f)), S = globalThis.AtriumAutosave;
+    const seen = new Set(files.map(f => f.path || f)), S = globalThis.WaffleAutosave;
     for (const r of (S?.recent?.() || []).slice(0, 20)) {
       if (r.path && seen.has(r.path)) continue;
       out.push({key:"recent:" + r.slot, kind:"file", label:r.name, detail:"Recent project · autosaved " + S.fmtTime(r.updated) + " · " + S.fmtSize(r.size) + (r.path ? " · " + r.path : "") + (r.dirty ? " · unsaved changes" : ""),
@@ -389,7 +389,7 @@ globalThis.AtriumPalette = (() => {
   }
   async function gotoObject(t, guard) {
     if (t.type === "doc") return Promise.resolve(host.selectDocument(t.docId)).then(() => {
-      if (host.currentId() === t.docId) globalThis.AtriumShell?.focusEditor();
+      if (host.currentId() === t.docId) globalThis.WaffleShell?.focusEditor();
     });
     const p = host.project(), defs = host.defs();
     if (t.type === "library") return placeLibrary(t.id);
@@ -402,7 +402,7 @@ globalThis.AtriumPalette = (() => {
     if (!doc) return;
     if (t.type === "netclass") {
       if (t.docId !== host.currentId()) host.selectDocument(t.docId);
-      const nets = t.nets || [], found = globalThis.AtriumCrossProbe?.netObjectsBatch(doc,defs,nets), ids = [];
+      const nets = t.nets || [], found = globalThis.WaffleCrossProbe?.netObjectsBatch(doc,defs,nets), ids = [];
       let box = null;
       for (const n of nets) {
         const row = found?.get(n);
@@ -412,17 +412,17 @@ globalThis.AtriumPalette = (() => {
       }
       if (ids.length) host.select(ids);
       if (box) host.zoomTo(box);
-      globalThis.AtriumShell?.focusEditor();
+      globalThis.WaffleShell?.focusEditor();
       host.info("Net class " + (t.nets?.length ? (t.nets.length + " nets · " + ids.length + " objects") : "with no nets"));
       return;
     }
     if (host.project() !== p || guard && !guard()) return;
-    let ui = globalThis.AtriumIntelUI;
+    let ui = globalThis.WaffleIntelUI;
     if (!ui) {
-      const lazy = globalThis.AtriumLazy;
-      if (lazy?.register && !lazy.modules().includes("AtriumIntelUI"))
-        lazy.register("AtriumIntelUI", {scripts:["editor/workspace-tools.js"], css:["editor/workspace-tools.css"], deps:["AtriumQueryPresentation"]});
-      ui = await lazy?.need?.("AtriumIntelUI");
+      const lazy = globalThis.WaffleLazy;
+      if (lazy?.register && !lazy.modules().includes("WaffleIntelUI"))
+        lazy.register("WaffleIntelUI", {scripts:["editor/workspace-tools.js"], css:["editor/workspace-tools.css"], deps:["WaffleQueryPresentation"]});
+      ui = await lazy?.need?.("WaffleIntelUI");
     }
     if (!ui || host.project() !== p || guard && !guard()) return;
     return ui.probe({type:t.type, docId:t.docId, id:t.id, ownerId:t.ownerId, pad:t.pad, padIndex:t.padIndex,
@@ -437,7 +437,7 @@ globalThis.AtriumPalette = (() => {
   // A library part: start placing it (the editor's placeDef), else show it in the Library panel.
   function placeLibrary(id) {
     const rec = IX?.get("lib:" + id);
-    const def = rec?.def || host.defs().get(id) || globalThis.AtriumCatalogue?.get?.(id, {project:host.project()});
+    const def = rec?.def || host.defs().get(id) || globalThis.WaffleCatalogue?.get?.(id, {project:host.project()});
     if (def && host.placeDef) {host.placeDef(def); return;}
     host.act?.("library-panel");
     host.info?.(def ? "Library: " + (def.name || id) : "Part " + id + " is not in the library.");
@@ -445,11 +445,11 @@ globalThis.AtriumPalette = (() => {
   function locationEntries(q, surface = null) {
     const unit = surface?.units || host?.units() || "mm", p = parseLocation(q, unit);
     if (!p) return [{key:"loc:?", kind:"location", label:q ? "Enter X, Y (for example 10, 20 or 400mil, 250mil)" : "Type a coordinate: X, Y in " + unit, detail:"Go to location", run:null}];
-    const U = globalThis.Atrium.units;
+    const U = globalThis.Waffle.units;
     return [{key:"loc:" + p.join(","), kind:"location", label:"Go to X " + U.format(p[0], unit) + ", Y " + U.format(p[1], unit), detail:"Centre the view on this point" + (!surface && host?.doc()?.origin ? " (board origin)" : ""),
       run:() => {
         if (surface) {surface.centerOn?.(p); return;}
-        const d = host.doc(), world = d.kind === "pcb" && globalThis.AtriumBoardShape?.fromUser ? AtriumBoardShape.fromUser(d, p) : p;
+        const d = host.doc(), world = d.kind === "pcb" && globalThis.WaffleBoardShape?.fromUser ? WaffleBoardShape.fromUser(d, p) : p;
         host.centerOn(world); host.info("Centred on " + U.format(p[0], unit) + ", " + U.format(p[1], unit));
       }}];
   }
@@ -472,7 +472,7 @@ globalThis.AtriumPalette = (() => {
   const providers = new Map(), streamGroups = new Set();
   let scope = "", scopedProvider = null, inline = new Map(), usage = new Map(), lastPartial = 0;
   function withAliases(e) {
-    const aliases = session && globalThis.AtriumPalettePersonal?.aliases?.(e.key);
+    const aliases = session && globalThis.WafflePalettePersonal?.aliases?.(e.key);
     return aliases?.length ? {...e,aliases,keywords:[...aliases,e.keywords || ""].join(" ")} : e;
   }
   const KINDS = {">":new Set(["command"]), "@":new Set(["component","net","netclass","port","pin","document"]),
@@ -524,7 +524,7 @@ globalThis.AtriumPalette = (() => {
     IX.setGroup("provider:" + id, list);
   }
   function snapshot(raw) {
-    const A = globalThis.AtriumPaletteActions, surface = raw.surface || A?.surface?.(raw.target);
+    const A = globalThis.WafflePaletteActions, surface = raw.surface || A?.surface?.(raw.target);
     const d = host.doc(), v = host.view?.(), c = host.canvas?.();
     const point = raw.point || surface?.point?.() || v?.screenToWorld?.([(c?.clientWidth || 0)/2, (c?.clientHeight || 0)/2]) || [0,0];
     const selection = Object.freeze([...(raw.selection || [])]);
@@ -534,12 +534,12 @@ globalThis.AtriumPalette = (() => {
     return Object.freeze({...context,...A?.context?.(host, context)});
   }
   // The insert rows of these groups, for a flyout the notebook provides to the Active Bar
-  // (AtriumWidgetCatalogue.toolGroups): the "/" palette's own rows and runs, with the palette's
+  // (WaffleWidgetCatalogue.toolGroups): the "/" palette's own rows and runs, with the palette's
   // request at the point Insert at pointer uses from the keyboard (the canvas centre). A promise: the
   // providers that list those rows (palette-actions.js) load first.
   async function toolGroup(groups) {
     if (!host?.doc?.()) return [];
-    await globalThis.AtriumLazy.need("AtriumPaletteActions");
+    await globalThis.WaffleLazy.need("WafflePaletteActions");
     if (!host?.doc?.()) return [];
     const context = snapshot({pointerType:"keyboard", source:"active-bar"}), out = [];
     for (const p of providers.values()) {
@@ -554,32 +554,32 @@ globalThis.AtriumPalette = (() => {
     if (!IX || !session) return;
     const surface = session.surface;
     const commands = surface ? surface.commands?.() || [] : commandEntries();
-    IX.setGroup("commands", globalThis.AtriumPalettePersonal ? commands.map(withAliases) : commands);
+    IX.setGroup("commands", globalThis.WafflePalettePersonal ? commands.map(withAliases) : commands);
     IX.setGroup("surface", surface?.objects?.() || []);
     IX.setGroup("files", surface ? [] : fileEntries());
     IX.setGroup("settings", surface ? [] : settingEntries());
     for (const id of providers.keys()) providerEntries(id);
   }
   function startIndex() {
-    if (!host || IX || !globalThis.AtriumSearchIndex) return;
-    IX = AtriumSearchIndex.create();
+    if (!host || IX || !globalThis.WaffleSearchIndex) return;
+    IX = WaffleSearchIndex.create();
     if (!session) IX.setGroup("commands", commandEntries());
     staticSources();
     requestIndex();
   }
   function syncProject() {
-    return IX.sync(host.project(),host.defs(),{journal:globalThis.AtriumUndoStore,notebook:true,documentRefs:() => host.documentRefs?.()});
+    return IX.sync(host.project(),host.defs(),{journal:globalThis.WaffleUndoStore,notebook:true,documentRefs:() => host.documentRefs?.()});
   }
   let loadingFamilies;
   function requestIndex() {
-    if (!IX || !dialog?.open || query?.designQuery || indexedAt === indexChanges || indexing || globalThis.AtriumPower?.visible?.() === false) return;
-    if (host.project()?.componentFamilies?.length && !globalThis.AtriumComponentFamilies && loadingFamilies !== null) {
+    if (!IX || !dialog?.open || query?.designQuery || indexedAt === indexChanges || indexing || globalThis.WafflePower?.visible?.() === false) return;
+    if (host.project()?.componentFamilies?.length && !globalThis.WaffleComponentFamilies && loadingFamilies !== null) {
       const resume = () => {loadingFamilies = null; indexChanges++; requestIndex();};
-      loadingFamilies ??= globalThis.AtriumLazy?.need("AtriumComponentFamilies").then(resume,resume);
+      loadingFamilies ??= globalThis.WaffleLazy?.need("WaffleComponentFamilies").then(resume,resume);
       if (loadingFamilies) return;
     }
     const at = indexChanges, t = now();
-    indexing = AtriumSearchIndex.runIdle(syncProject(), stats => {
+    indexing = WaffleSearchIndex.runIdle(syncProject(), stats => {
       indexedAt = at; indexing = null; indexStats = {...stats, ms:now() - t};
       refreshIndexedResults();
       if (indexChanges !== at) requestIndex();
@@ -593,37 +593,37 @@ globalThis.AtriumPalette = (() => {
     if (indexing) indexing.finish();
     if (indexedAt !== indexChanges) {
       const t = now();
-      const stats = AtriumSearchIndex.runNow(syncProject());
+      const stats = WaffleSearchIndex.runNow(syncProject());
       indexedAt = indexChanges; indexStats = {...stats, ms:now() - t};
     }
     return true;
   }
   function stopIndex() {indexing?.cancel(); indexing = null;}
   function staticSources() {
-    const D = globalThis.AtriumSearchData;
+    const D = globalThis.WaffleSearchData;
     if (!D || !IX) return;
     IX.setGroup("prefs", D.prefs.map(([key,label,help,page,title]) => ({key:"pref:" + key, kind:"setting", label, detail:"Preferences › " + title + (help ? " · " + help : ""), alias:key.replace(/[.]/g," "), run:() => openPref(page,key)})));
     IX.setGroup("help", D.help.map(([file,heading,anchor,title]) => ({key:"help:" + file + "#" + anchor, kind:"help", label:heading, detail:"Help › " + title, run:() => openHelp(file,anchor)})));
   }
   function openPref(page, key) {
-    Promise.resolve(globalThis.AtriumLazy?.need?.("AtriumPrefs")).then(() => {
-      globalThis.AtriumPrefs?.open?.(page);
+    Promise.resolve(globalThis.WaffleLazy?.need?.("WafflePrefs")).then(() => {
+      globalThis.WafflePrefs?.open?.(page);
       const n = document.getElementById("prf-" + key.replace(/\W/g, "-"));
       n?.scrollIntoView?.({block:"center"}); n?.focus?.();
     }).catch(e => host?.info?.(e.message));
   }
   function openHelp(file, anchor) {
     const url = "../" + file + (anchor ? "#" + anchor : "");
-    try {if (globalThis.AtriumHost?.openURL) return AtriumHost.openURL(new URL(url, location.href).href);} catch {}
+    try {if (globalThis.WaffleHost?.openURL) return WaffleHost.openURL(new URL(url, location.href).href);} catch {}
     globalThis.open?.(url, "_blank", "noopener");
   }
   function definition(rec) {
-    return rec.def?.stub && rec.library ? globalThis.AtriumLibrarySources?.load(rec.library, rec.def.id) : rec.def;
+    return rec.def?.stub && rec.library ? globalThis.WaffleLibrarySources?.load(rec.library, rec.def.id) : rec.def;
   }
   function buildObjectPreview(entry) {
     const target = entry?.target;
     if (!target || !host) return null;
-    const project = host.project(), defs = host.defs(), U = globalThis.Atrium?.units, unit = host.units?.() || "mm";
+    const project = host.project(), defs = host.defs(), U = globalThis.Waffle?.units, unit = host.units?.() || "mm";
     if (!project) return null;
     let docId = target.docId;
     if (target.type === "net" && !docId) {
@@ -652,7 +652,7 @@ globalThis.AtriumPalette = (() => {
       let pinMap = null;
       if (isSch) {
         try {
-          const conn = globalThis.Atrium.connectivity(doc, defs);
+          const conn = globalThis.Waffle.connectivity(doc, defs);
           if (conn?.byPin) pinMap = conn.byPin;
         } catch {}
       }
@@ -660,7 +660,7 @@ globalThis.AtriumPalette = (() => {
       if (item.pinNets) {
         for (const [num, net] of Object.entries(item.pinNets)) if (net) pins.push([num, net]);
       } else if (pinMap) {
-        const geom = globalThis.Atrium.pins(item, def, "schematic") || [];
+        const geom = globalThis.Waffle.pins(item, def, "schematic") || [];
         for (const p of geom) {
           const n = pinMap.get(item.id + "/" + p.number);
           if (n) pins.push([p.number, n]);
@@ -676,7 +676,7 @@ globalThis.AtriumPalette = (() => {
       }
     } else if (target.type === "net" && target.net) {
       badge = isPcb ? t("palette.badge_board_net") : t("palette.badge_schematic_net");
-      const found = globalThis.AtriumCrossProbe?.netObjects?.(doc, defs, target.net);
+      const found = globalThis.WaffleCrossProbe?.netObjects?.(doc, defs, target.net);
       rows.push({label:t("palette.meta_net"), value:target.net, swatch:netColor(target.net), dot:true});
       rows.push({label:t("palette.meta_document"), value:doc.name});
       if (found?.ids?.length) rows.push({label:t("palette.meta_objects"), value:String(found.ids.length)});
@@ -690,7 +690,7 @@ globalThis.AtriumPalette = (() => {
     }
     const actions = [];
     if (entry.run) actions.push({label:t("palette.goto_item", {name:entry.label}), primary:true, run:() => runEntry(entry)});
-    const X = globalThis.AtriumCrossProbe;
+    const X = globalThis.WaffleCrossProbe;
     const cpTarget = item ? X?.targetAt?.(doc, defs, item) : target.type === "net" ? {kind:"net", net:target.net, docId:doc.id} : null;
     if (cpTarget && X?.resolve?.(project, defs, doc.id, cpTarget)) {
       actions.push({label:t(isPcb ? "palette.show_in_schematic" : "palette.show_on_board"), run:() => {close(false); X.probe(cpTarget);}});
@@ -739,7 +739,7 @@ globalThis.AtriumPalette = (() => {
       e.run = async req => {
         const def = await definition(rec);
         if (!def || req.signal?.aborted || req.context.docId !== host.currentId()) return;
-        return globalThis.AtriumPaletteActions?.placeLibrary ? AtriumPaletteActions.placeLibrary(def,{...req,library:rec.library}) : placeLibrary(def.id);
+        return globalThis.WafflePaletteActions?.placeLibrary ? WafflePaletteActions.placeLibrary(def,{...req,library:rec.library}) : placeLibrary(def.id);
       };
     } else {
       e.run = () => gotoObject(rec.target);
@@ -795,7 +795,7 @@ globalThis.AtriumPalette = (() => {
   const netCommands = new Set(["cmd:route","cmd:length","cmd:tune-length","cmd:net-class","cmd:net-properties"]);
   function loadCatalogueForQuery() {
     const captured = query;
-    if (!globalThis.AtriumLazy || captured.catalogue === "failed") return false;
+    if (!globalThis.WaffleLazy || captured.catalogue === "failed") return false;
     if (captured.catalogue !== "loading") {
       captured.catalogue = "loading";
       const refresh = status => {
@@ -803,7 +803,7 @@ globalThis.AtriumPalette = (() => {
         captured.catalogue = status;
         update(false);
       };
-      AtriumLazy.need("AtriumCatalogue").then(() => refresh("ready"), () => refresh("failed"));
+      WaffleLazy.need("WaffleCatalogue").then(() => refresh("ready"), () => refresh("failed"));
     }
     return true;
   }
@@ -820,8 +820,8 @@ globalThis.AtriumPalette = (() => {
       inlineKey = inline.get(token); text = token; arg = firstSpace < 0 ? "" : prefix.slice(firstSpace).trimStart();
     }
     const qualified = !scope && !ctx?.surface && (!mode || mode === "@") && /^([^\s.:\-]+)[.:\-](\S*)$/.exec(prefix);
-    const pinRef = qualified && IX.byLabel(qualified[1]).some(r => r.kind === "component") && AtriumSearchIndex.norm(qualified[1]);
-    const pin = pinRef && AtriumSearchIndex.norm(qualified[2]);
+    const pinRef = qualified && IX.byLabel(qualified[1]).some(r => r.kind === "component") && WaffleSearchIndex.norm(qualified[1]);
+    const pin = pinRef && WaffleSearchIndex.norm(qualified[2]);
     if (pinRef) text = [pinRef,pin].filter(Boolean).join(" ");
     const narrow = !mode && !scope ? entryScope() : "";
     const kinds = pinRef ? new Set(["pin"]) : KINDS[mode] || (scope && scope !== "provider" ? new Set([scope]) : KINDS[narrow] || null);
@@ -830,12 +830,12 @@ globalThis.AtriumPalette = (() => {
     let facet = null;
     if (!mode && /(?:^|\s)(?:[a-z]+:\S|(?:pins|pads|height)[<>=])/i.test(text)) {
       const terms = text.split(/\s+/), tests = terms.filter(w => /[:<>=]/.test(w));
-      if (globalThis.AtriumCatalogue) {facet = tests.join(" "); text = terms.filter(w => !tests.includes(w)).join(" ");}
+      if (globalThis.WaffleCatalogue) {facet = tests.join(" "); text = terms.filter(w => !tests.includes(w)).join(" ");}
       else if (loadCatalogue && loadCatalogueForQuery()) return groupEntries([]);
     }
     const usageBoost = !ctx ? usageBonus : ctx.net ? key => (usage.get(key) || 0) + (netCommands.has(key) ? 75 : 0) :
       usage.size ? key => usage.get(key) || 0 : null;
-    const exactText = ctx && !mode ? AtriumSearchIndex.norm(text) : "";
+    const exactText = ctx && !mode ? WaffleSearchIndex.norm(text) : "";
     const exactKind = ctx?.mode === "insert" ? "Insert" : ctx?.mode === "command" ? "Commands" : null;
     const libraryView = !facet && scope !== "provider" && !ctx?.surface ?
       !ctx ? 3 : ctx.kind === "pcb" ? 2 : ctx.kind === "schematic" ? 1 : 0 : 0;
@@ -846,7 +846,7 @@ globalThis.AtriumPalette = (() => {
     const hits = IX.search(text,{kinds,families:true,usage:usageBoost,currentDoc:ctx?.docId || host.currentId(),limit:mode || narrow === "library" || narrow === "insert" ? LIMIT : 24,
       libraryView,libraryRanking,
       group:localGroup,bonus:r => pinRef && (r.pinNumber === pin || r.pinName === pin) ? 500 : exactKind && r.ln === exactText && section(r) === exactKind ? 35 : 0,
-      filter:r => scope !== "provider" && (!pinRef || r.pinRef === pinRef && (r.pinNumber.startsWith(pin) || r.pinName.startsWith(pin))) && recordAllowed(r,ctx) && (!facet || r.kind === "library" && AtriumCatalogue.matches(r.def,facet)),
+      filter:r => scope !== "provider" && (!pinRef || r.pinRef === pinRef && (r.pinNumber.startsWith(pin) || r.pinName.startsWith(pin))) && recordAllowed(r,ctx) && (!facet || r.kind === "library" && WaffleCatalogue.matches(r.def,facet)),
       browse:!text,recent:ctx ? usage.keys() : Object.keys(usageMap()).concat(recent)});
     const rows = [], seen = new Map();
     for (const h of hits) {
@@ -1125,7 +1125,7 @@ globalThis.AtriumPalette = (() => {
       };
       Promise.resolve().then(() => {
         if (!valid()) return;
-        timing = globalThis.AtriumDiagnostics?.performance?.begin("search", "request");
+        timing = globalThis.WaffleDiagnostics?.performance?.begin("search", "request");
         if (timing) request.signal.addEventListener("abort",cancel,{once:true});
         return provider.stream(request,batch => emit(id,batch));
       }).then(batch => {
@@ -1145,13 +1145,13 @@ globalThis.AtriumPalette = (() => {
     let revision;
     const current = () => query === captured && !signal.aborted && host.project() === project &&
       (revision == null || host.revision?.() === revision);
-    const timing = globalThis.AtriumDiagnostics?.performance?.begin("search", "search");
+    const timing = globalThis.WaffleDiagnostics?.performance?.begin("search", "search");
     let outcome = "cancelled";
     try {
-      const service = await globalThis.AtriumLabs.designQueryService(source);
+      const service = await globalThis.WaffleLabs.designQueryService(source);
       if (!current()) return;
       if (!service) { update(true,false); return; }
-      const spatial = spatialQuery(globalThis.AtriumDesignQuery.parse(source).ast);
+      const spatial = spatialQuery(globalThis.WaffleDesignQuery.parse(source).ast);
       if ((!spatial || instanceId) && host.folderProject?.() && !host.folderProject().completeFor("project")) {
         captured.hydrating = true;
         try { await host.requireProjectClosure({purpose:"project",signal}); }
@@ -1175,11 +1175,11 @@ globalThis.AtriumPalette = (() => {
               return gotoObject(target, () => host.project() === project && host.revision?.() === revision);
             }};
         });
-        const more = result.complete ? globalThis.AtriumIntelUI?.queryRows(source,result,queryScope) ?? [] : [];
+        const more = result.complete ? globalThis.WaffleIntelUI?.queryRows(source,result,queryScope) ?? [] : [];
         results = groupEntries(more.length ? [["Objects",entries],["Query",more]] : [["Objects",entries]],null,result.count ?? result.lowerBound);
       }
       const result = await service.search(source,{project,revision,signal,isCurrent:current,
-        enabled:() => globalThis.AtriumLabs.butterEnabled("query"),limit:mode === "@" ? LIMIT : 24,
+        enabled:() => globalThis.WaffleLabs.butterEnabled("query"),limit:mode === "@" ? LIMIT : 24,
         fields:["designator","name","text","net.name","layer"],...queryScope,onPage:page => {
           if (!current() || page.status !== "counting" || !page.rows.length) return;
           publish(page); render();
@@ -1211,7 +1211,7 @@ globalThis.AtriumPalette = (() => {
     }
     if (!newQuery && query.designQuery) return;
     if (newQuery && allowDesign && (!mode || mode === "@") && !scope && !session.surface &&
-        (mode === "@" || session.mode !== "insert") && globalThis.AtriumLabs?.designQueryIntent(q)) {
+        (mode === "@" || session.mode !== "insert") && globalThis.WaffleLabs?.designQueryIntent(q)) {
       stopIndex();
       query.designQuery = "loading";
       results = groupEntries([]);
@@ -1220,7 +1220,7 @@ globalThis.AtriumPalette = (() => {
       return;
     }
     query.sourceVersion = indexChanges;
-    const timing = globalThis.AtriumDiagnostics?.performance?.begin("search", "search");
+    const timing = globalThis.WaffleDiagnostics?.performance?.begin("search", "search");
     const narrow = entryScope();
     // Opened at a dangling wire end, inside a note or on a net, the ranked list leads with what fits that spot
     // (Port, Net Label, a note block…); Recent and Suggested are for a search opened with no such context.
@@ -1243,8 +1243,8 @@ globalThis.AtriumPalette = (() => {
       for (const p of providers.values()) if (p.fallback) fallback.push(...(p.fallback(requestOf()) || []));
       if (fallback.length) {next.push(...fallback); next.total = next.length; next.groups.push({name:"Actions",start:0,count:next.length,total:next.length});}
     }
-    const calc = globalThis.AtriumCalculationIntent || globalThis.AtriumCalculations;
-    if (newQuery && !mode && !scope && (calculationAvailable || globalThis.AtriumCalculations) && calc?.acceptsPaletteText?.(input.value,session)) {
+    const calc = globalThis.WaffleCalculationIntent || globalThis.WaffleCalculations;
+    if (newQuery && !mode && !scope && (calculationAvailable || globalThis.WaffleCalculations) && calc?.acceptsPaletteText?.(input.value,session)) {
       next.unshift(pendingAnswer(input.value));
       for (const g of next.groups) g.start++;
       next.groups.unshift({name:"Answer",start:0,count:1,total:1}); next.total++;
@@ -1278,7 +1278,7 @@ globalThis.AtriumPalette = (() => {
       render();
     }
     // The service owns the parser, units, live fields, formatting and edit eligibility.
-    const service = globalThis.AtriumCalculations || globalThis.AtriumLazy?.need("AtriumCalculations");
+    const service = globalThis.WaffleCalculations || globalThis.WaffleLazy?.need("WaffleCalculations");
     Promise.resolve(service).then(calc => current() && calc?.answer(req,{signal})).then(answer => {
       if (answer && (answer.queryId !== captured.id || answer.projectRevision !== revision)) return;
       display(answer,t("palette.no_answer"));
@@ -1286,7 +1286,7 @@ globalThis.AtriumPalette = (() => {
   }
   function actionList(i) {
     const e = results[i]; if (!e) return [];
-    const req = requestOf(e), list = [], label = globalThis.AtriumPaletteView.resultTitle(e);
+    const req = requestOf(e), list = [], label = globalThis.WafflePaletteView.resultTitle(e);
     if (e.answer?.state === "ready") {
       const names = {copy:t("palette.copy_result"),insert:t("palette.insert_calculation"),apply:t("palette.apply_calculation")};
       for (const action of e.answer.actions || []) if (names[action] && (action === "copy" || !session.surface && session.kind === "schematic")) {
@@ -1297,8 +1297,8 @@ globalThis.AtriumPalette = (() => {
       const verb = section(e) === "Insert" ? "palette.insert_item" : e.kind === "command" ? "palette.run_item" : "palette.open_item";
       list.push({id:"primary",label:t(verb,{name:label}),hint:"Enter",keepOpen:true,run:() => run(i)});
     }
-    list.push(...globalThis.AtriumPaletteActions?.actions?.(e,req) || [],
-      ...e.actions || [], ...globalThis.AtriumPalettePersonal?.actions?.(e,req) || []);
+    list.push(...globalThis.WafflePaletteActions?.actions?.(e,req) || [],
+      ...e.actions || [], ...globalThis.WafflePalettePersonal?.actions?.(e,req) || []);
     const rec = e.kind === "library" && IX?.get(e.key);
     if (rec?.def) list.push({id:"show-in-library-tab",label:t("palette.open_library_tab"),hint:"Mod+L",run:() => libraryTab(rec)});
     if (e.options?.length) list.push({id:"options",label:t("palette.edit_options"),keepOpen:true,run:() => options(i)});
@@ -1310,7 +1310,7 @@ globalThis.AtriumPalette = (() => {
     }}));
   }
   // Mod+L or the action: show a library hit in the Library tab.
-  const libraryTab = rec => AtriumLazy.need("AtriumLibrary").then(() => AtriumLazy.need("AtriumLibraryView")).then(v => v.reveal(rec.def,rec.library));
+  const libraryTab = rec => WaffleLazy.need("WaffleLibrary").then(() => WaffleLazy.need("WaffleLibraryView")).then(v => v.reveal(rec.def,rec.library));
   function actions(i) {return !!session && view?.actions(i,actionList(i));}
   function options(i) { if (results[i]?.options?.length) view?.options(i,requestOf(results[i])); else actions(i); }
   function report(error,signal) {if (!signal?.aborted) host?.info?.(error?.message || String(error));}
@@ -1319,7 +1319,7 @@ globalThis.AtriumPalette = (() => {
     if (!e?.run || e.disabled) return;
     const req = requestOf(e,values), apply = modifier && e.answer;
     if (e.answer) {
-      const liveInstance = host.instanceId || globalThis.AtriumConnectionPreview ? C.paletteInstance(host,session.docId) : session.instanceId;
+      const liveInstance = host.instanceId || globalThis.WaffleConnectionPreview ? C.paletteInstance(host,session.docId) : session.instanceId;
       const selected = host.selection?.() || session.selection;
       if (liveInstance !== session.instanceId || selected.length !== session.selection.length || selected.some(id => !session.selection.includes(id))) {
         session = Object.freeze({...session,instanceId:liveInstance,selection:Object.freeze([...selected])});
@@ -1329,7 +1329,7 @@ globalThis.AtriumPalette = (() => {
     }
     if (apply && (session.surface || session.kind !== "schematic" || !e.answer.actions?.includes(modifier))) return;
     const actionSignal = e.keepOpen ? req.signal : undefined;
-    const invoke = apply ? () => globalThis.AtriumCalculations?.applyPaletteAnswer(e.answer,modifier,req.context) : () => e.run({...req,signal:actionSignal});
+    const invoke = apply ? () => globalThis.WaffleCalculations?.applyPaletteAnswer(e.answer,modifier,req.context) : () => e.run({...req,signal:actionSignal});
     remember(e.key);
     // Declarative extension commands can open their own view in this same dialog.
     if (!e.keepOpen) close(false);
@@ -1342,7 +1342,7 @@ globalThis.AtriumPalette = (() => {
     if (e.key === "Backspace" && !input.value && (commandScope() || entryScope() || session?.mode === "insert")) {
       e.preventDefault(); nextChord = null; setCommandScope(false); update(); return;
     }
-    if (nextChord?.(e,rec => {close(); globalThis.AtriumKeymap.invoke(rec,(a,p) => host?.executeKey?.(a,p));})) {e.stopPropagation(); return;}
+    if (nextChord?.(e,rec => {close(); globalThis.WaffleKeymap.invoke(rec,(a,p) => host?.executeKey?.(a,p));})) {e.stopPropagation(); return;}
     if (view?.actionsKey(e)) {e.preventDefault(); actions(active); return;}
     const step = {ArrowDown:1,ArrowUp:-1,PageDown:10,PageUp:-10}[e.key];
     if (step && results.length) {e.preventDefault(); setActive(Math.abs(step) === 1 ? (active+step+results.length)%results.length : Math.max(0,Math.min(results.length-1,active+step)),true,e); return;}
@@ -1386,7 +1386,7 @@ globalThis.AtriumPalette = (() => {
     const openedAt = Date.now();
     usage = new Map(Object.keys(usageMap()).map(key => [key,usageBonus(key,openedAt)]));
     recent.forEach((key,i) => {if (!usage.has(key)) usage.set(key,20-i);});
-    if (!view) view = globalThis.AtriumPaletteView.create(dialog,{choose:setActive,run,close,options,actions,request:i => requestOf(results[i])});
+    if (!view) view = globalThis.WafflePaletteView.create(dialog,{choose:setActive,run,close,options,actions,request:i => requestOf(results[i])});
     view.open(session); absorbPrefix(); update();
     if (raw.entryKey?.startsWith("command:ext:")) {
       const initialQuery = query;
@@ -1396,7 +1396,7 @@ globalThis.AtriumPalette = (() => {
         runEntry(e);
         return true;
       };
-      if (!shortcut()) Promise.resolve(globalThis.AtriumExtensions?.readyNotebook?.()).then(() => globalThis.AtriumExtensionPalette?.ready()).then(() => {
+      if (!shortcut()) Promise.resolve(globalThis.WaffleExtensions?.readyNotebook?.()).then(() => globalThis.WaffleExtensionPalette?.ready()).then(() => {
         if (dialog?.open && dialog.paletteRequest === raw && session === ctx && query === initialQuery) shortcut();
       });
     }
@@ -1410,8 +1410,8 @@ globalThis.AtriumPalette = (() => {
         IX.setGroup("files",next);
         if (currentSearch().mode !== ">") scheduleRefresh();
       };
-      Promise.resolve(globalThis.AtriumHost?.refreshRecentFiles?.()).then(refresh,() => {});
-      Promise.resolve(globalThis.AtriumAutosave?.refreshRecent?.()).then(refresh,() => {});
+      Promise.resolve(globalThis.WaffleHost?.refreshRecentFiles?.()).then(refresh,() => {});
+      Promise.resolve(globalThis.WaffleAutosave?.refreshRecent?.()).then(refresh,() => {});
     }
   }
   function collectInline() {
@@ -1428,15 +1428,15 @@ globalThis.AtriumPalette = (() => {
     }
   }
   function restoreLibrarySources() {
-    const L = globalThis.AtriumLazy;
+    const L = globalThis.WaffleLazy;
     if (!librariesRequested.has("sources")) {
       librariesRequested.add("sources");
       globalThis.addEventListener?.("waffle-library-sources",() => {indexChanges++; requestIndex();});
     }
     const setups = [
-      ["atrium.library-folders.v1","AtriumLibrarySourcesUI",() => globalThis.AtriumLibrarySources],
-      ["atrium.group-library.v1","AtriumGroupLibraryUI",() => globalThis.AtriumGroupLocal],
-      ["atrium.libraries.v1","AtriumLibrary",() => null]
+      ["atrium.library-folders.v1","WaffleLibrarySourcesUI",() => globalThis.WaffleLibrarySources],
+      ["atrium.group-library.v1","WaffleGroupLibraryUI",() => globalThis.WaffleGroupLocal],
+      ["atrium.libraries.v1","WaffleLibrary",() => null]
     ];
     for (const [key,name,source] of setups) {
       observeLibrary(source());
@@ -1445,8 +1445,8 @@ globalThis.AtriumPalette = (() => {
       librariesRequested.add(name);
       L.need(name).then(module => {
         const service = source(); observeLibrary(service);
-        if (name === "AtriumLibrarySourcesUI") module.restore();
-        else if (name === "AtriumGroupLibraryUI") service?.restore?.();
+        if (name === "WaffleLibrarySourcesUI") module.restore();
+        else if (name === "WaffleGroupLibraryUI") service?.restore?.();
         indexChanges++; requestIndex();
       },() => librariesRequested.delete(name));
     }
@@ -1454,31 +1454,31 @@ globalThis.AtriumPalette = (() => {
   const librariesRequested = new Set();
   function loadSupport(raw) {
     raw.supportDeferred = false;
-    const L = globalThis.AtriumLazy;
-    if (!globalThis.AtriumPalettePersonal && L.modules().includes("AtriumPalettePersonal"))
-      L.need("AtriumPalettePersonal").catch(() => {});
-    if (!globalThis.AtriumSearchData)
-      L.need("AtriumSearchData").then(() => {staticSources(); refreshIndexedResults();},() => {});
+    const L = globalThis.WaffleLazy;
+    if (!globalThis.WafflePalettePersonal && L.modules().includes("WafflePalettePersonal"))
+      L.need("WafflePalettePersonal").catch(() => {});
+    if (!globalThis.WaffleSearchData)
+      L.need("WaffleSearchData").then(() => {staticSources(); refreshIndexedResults();},() => {});
   }
   function resume(d, raw) {
     if (!dialog) build(d);
-    globalThis.AtriumExtensionPalette?.connect();
+    globalThis.WaffleExtensionPalette?.connect();
     previous = raw.previous; nextChord = raw.continuation; scope = ""; scopedProvider = null;
     stopQuery(); session = null; results = []; active = 0;
     const begin = () => {
       if (!d.open || d.paletteRequest !== raw) return;
       if (raw.docId && raw.docId !== host.currentId()) {close(false); return;}
       activate(raw);
-      if (raw.supportDeferred) globalThis.AtriumIdle.afterFrame(() => {
+      if (raw.supportDeferred) globalThis.WaffleIdle.afterFrame(() => {
         if (d.open && d.paletteRequest === raw && raw.supportDeferred) loadSupport(raw);
       });
     };
-    const L = globalThis.AtriumLazy;
+    const L = globalThis.WaffleLazy;
     const modules = L.modules();
-    calculationAvailable = !!globalThis.AtriumCalculations || modules.includes("AtriumCalculations");
-    const needed = ["AtriumSearchIndex","AtriumPaletteWords","AtriumWidgetCatalogue","AtriumPaletteActions"];
-    if (calculationAvailable && modules.includes("AtriumCalculationIntent")) needed.push("AtriumCalculationIntent");
-    needed.push("AtriumPaletteView");
+    calculationAvailable = !!globalThis.WaffleCalculations || modules.includes("WaffleCalculations");
+    const needed = ["WaffleSearchIndex","WafflePaletteWords","WaffleWidgetCatalogue","WafflePaletteActions"];
+    if (calculationAvailable && modules.includes("WaffleCalculationIntent")) needed.push("WaffleCalculationIntent");
+    needed.push("WafflePaletteView");
     // A cold, empty Insert view can show its local choices before loading
     // personalization and help. A typed query immediately demands both sources.
     raw.supportDeferred = !IX && d.dataset.mode === "insert" && !input.value;
@@ -1486,7 +1486,7 @@ globalThis.AtriumPalette = (() => {
     else {
       // The command index is independent of the cold result view. Keep the existing request
       // and document checks while the view is still loading.
-      if (!IX && !raw.surface) L.need(["AtriumSearchIndex","AtriumPaletteWords"]).then(() => {
+      if (!IX && !raw.surface) L.need(["WaffleSearchIndex","WafflePaletteWords"]).then(() => {
         if (d.open && d.paletteRequest === raw &&
             (!raw.docId || raw.docId === host.currentId()) && !session && !IX) startIndex();
       }, () => {});
@@ -1527,8 +1527,8 @@ globalThis.AtriumPalette = (() => {
       if (query?.answer) quickAnswer();
       if (query?.designQuery && !query.hydrating) update();
     });
-    globalThis.AtriumPrefs?.on("butter.query", () => { if (dialog?.open && query?.designQuery) update(); });
-    globalThis.AtriumPower?.onChange?.(({visible}) => {if (visible) requestIndex(); else stopIndex();});
+    globalThis.WafflePrefs?.on("butter.query", () => { if (dialog?.open && query?.designQuery) update(); });
+    globalThis.WafflePower?.onChange?.(({visible}) => {if (visible) requestIndex(); else stopIndex();});
   }
   C?.ready(attach);
   if (typeof window !== "undefined") queueMicrotask(() => globalThis.dispatchEvent(new CustomEvent("waffle-palette-ready")));
@@ -1542,7 +1542,7 @@ globalThis.AtriumPalette = (() => {
     },
     // For Preferences › Toolbars and the Active Bar (bars.js): the command index with its vocabulary,
     // and the palette's icon per action (palette-view.js), each loaded on first use.
-    loadIndex:() => globalThis.AtriumLazy.need(["AtriumSearchIndex","AtriumPaletteWords"]).then(() => {startIndex(); return IX;}),
-    actionIcons:() => globalThis.AtriumLazy.need("AtriumPaletteView").then(V => V.actionIcons || {}),
+    loadIndex:() => globalThis.WaffleLazy.need(["WaffleSearchIndex","WafflePaletteWords"]).then(() => {startIndex(); return IX;}),
+    actionIcons:() => globalThis.WaffleLazy.need("WafflePaletteView").then(V => V.actionIcons || {}),
     index:() => IX,startIndex,readyIndex,indexStats:() => indexStats && {...indexStats,...IX?.stats()},lastSearch:() => lastSearch,usageBonus};
 })();

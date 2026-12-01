@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 for (const m of ["model", "design-query-record", "project-rules", "rules", "viastack", "dfm", "insights", "insights-pcb", "checks", "waivers", "undo-store"])
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const R = AtriumRules, Q = AtriumDesignQueryRecord, K = AtriumChecks, U = AtriumUndoStore, W = AtriumWaivers;
+const R = WaffleRules, Q = WaffleDesignQueryRecord, K = WaffleChecks, U = WaffleUndoStore, W = WaffleWaivers;
 const check = "layout.annularRing";
 const ringRule = (min, scope = Q.selector("all")) => ({id: "ring", type: "annularRing", name: "Design ring", enabled: true, priority: 1, scope, min});
 const limits = {viaRing: .05, pthRing: .1, preset: "test-fab"};
@@ -19,8 +19,8 @@ const part = () => ({kind: "part", id: "u", ref: "U1", def: "f", layer: "Top", x
 function findings(p, fab = limits) {
   const d = p.documents[0], defs = new Map(p.library.map(f => [f.id, f]));
   const drc = R.drc(d, defs, R.stored(d, p), {project: p, types: ["annularRing"]}).violations;
-  const dfm = AtriumDFM.run(d, defs, fab, {project: p, checks: ["ring"]}).issues;
-  const hints = AtriumInsights.analyze(p, d, defs, {prefs: false, checks: ["ringMin"]}).insights;
+  const dfm = WaffleDFM.run(d, defs, fab, {project: p, checks: ["ring"]}).issues;
+  const hints = WaffleInsights.analyze(p, d, defs, {prefs: false, checks: ["ringMin"]}).insights;
   K.clear();
   K.publish(d.id, "drc", drc, x => K.fromDRC(x, d));
   K.publish(d.id, "dfm", dfm, x => K.fromDFM(x, d, fab.preset));
@@ -141,14 +141,14 @@ test("new waivers target one drill, and saved component-wide waivers still apply
 
   // The raw DRC waiver adapter also runs in processes where checks.js is absent.
   try {
-    delete globalThis.AtriumChecks;
+    delete globalThis.WaffleChecks;
     const saved = W.waive(p, drc[0], {doc, holds: "always"});
     assert.equal(saved.key, single.key);
     assert.deepEqual(W.match(p, drc, {doc}).active, [drc[1]]);
     assert.equal(W.remove(p, saved.id), 1);
     assert.equal(W.waive(p, legacy, {doc, holds: "always"}).key, broad.key);
     assert.equal(W.match(p, drc, {doc}).active.length, 0);
-  } finally { globalThis.AtriumChecks = K; }
+  } finally { globalThis.WaffleChecks = K; }
 });
 
 test("a fallback pad waiver goes stale on reorder and survives first native identity assignment", () => {

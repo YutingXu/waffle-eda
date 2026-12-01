@@ -16,7 +16,7 @@ require("../../app/pcb/route-planner.js");
 require("../../app/pcb/plane-planner.js");
 require("../../app/automation/proposal.js");
 require("../../app/core/atrium-api.js");
-const A = globalThis.Atrium, P = globalThis.AtriumAutoplace, D = globalThis.AtriumDFA;
+const A = globalThis.Waffle, P = globalThis.WaffleAutoplace, D = globalThis.WaffleDFA;
 const {checkThroughput} = require("../analysis/timing-check.js");
 
 // ------------------------------------------------------------------ fixtures
@@ -264,9 +264,9 @@ test("needs a board outline", () => {
   assert.throws(() => P.propose(project, doc, defs, {}), /board outline/);
 });
 
-test("AtriumAPI (AI Assistant): dryRun reports, propose:edits hands back a guarded proposal, write:edits applies", async () => {
+test("WaffleAPI (AI Assistant): dryRun reports, propose:edits hands back a guarded proposal, write:edits applies", async () => {
   const {project} = design({ics: 2});
-  const API = globalThis.AtriumAPI, doc = project.documents[0];
+  const API = globalThis.WaffleAPI, doc = project.documents[0];
   const ro = API.headless(JSON.parse(JSON.stringify(project)), {extension: {id: "ro", permissions: {"read:project": true}}}).api;
   assert.throws(() => ro.autoplace({}), /propose:edits or write:edits/);
   const ph = API.headless(JSON.parse(JSON.stringify(project)), {extension: {id: "p", permissions: {"read:project": true, "propose:edits": true}}});

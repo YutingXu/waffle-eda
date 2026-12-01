@@ -27,7 +27,7 @@ for (const name of [
   "lazy"
 ])
   app(name);
-const M = AtriumMath;
+const M = WaffleMath;
 const formula = String.raw`Z=\sqrt[3]{\frac{1}{j\omega C}}\,\mathrm{k\Omega}`;
 const l = M.layout(formula, { display: true });
 assert.ok(l.commands.length > 10 && l.errors.length === 0 && l.commands.some(c => c.kind === "rule"));
@@ -47,12 +47,12 @@ for (const invalid of [nested, "x".repeat(10000), "\\unknown", "x^2^3", "\\left[
   assert.ok(M.layout(invalid).errors.length, invalid.slice(0, 24));
 assert.equal(M.layout("𝑥+\\bad").errors[0].start, 3);
 assert.equal(M.layout("\\left( x").errors[0].start, 8);
-const p = AtriumParts.example(),
+const p = WaffleParts.example(),
   doc = p.documents.find(d => d.kind === "schematic");
 const electrical = () =>
   JSON.stringify([
-    AtriumNetlist.extract(p, { source: "schematic" }),
-    AtriumERC.run(p).messages.map(({ time, ...row }) => row)
+    WaffleNetlist.extract(p, { source: "schematic" }),
+    WaffleERC.run(p).messages.map(({ time, ...row }) => row)
   ]);
 const before = electrical(),
   size = 3.5,
@@ -69,13 +69,13 @@ const note = {
   text: formula
 };
 doc.items.push(note);
-Atrium.validate(p);
-const wrong = Atrium.project("Wrong document", []);
+Waffle.validate(p);
+const wrong = Waffle.project("Wrong document", []);
 wrong.documents.find(d => d.kind === "pcb").items.push({ ...note });
-assert.throws(() => Atrium.validate(wrong));
+assert.throws(() => Waffle.validate(wrong));
 assert.deepEqual(electrical(), before);
-assert.deepEqual(AtriumSchObjects.hotspots(note), []);
-assert.deepEqual(AtriumSchObjects.grips(note), []);
+assert.deepEqual(WaffleSchObjects.hotspots(note), []);
+assert.deepEqual(WaffleSchObjects.grips(note), []);
 for (const patch of [
   { math: null },
   { math: "true" },
@@ -88,27 +88,27 @@ for (const patch of [
 ])
   assert.throws(
     () =>
-      AtriumSchObjects.validateItem({ ...note, ...patch }, () => {
+      WaffleSchObjects.validateItem({ ...note, ...patch }, () => {
         throw Error("invalid");
       }),
     /invalid/
   );
-assert.ok(AtriumLazy.validatorsFor(p).includes("AtriumMath"));
-assert.ok(!AtriumLazy.validatorsFor(AtriumParts.example()).includes("AtriumMath"));
-for (const result of [AtriumKiCadSchematic.exportSheet(p, doc), AtriumAltiumExport.exportSchematic(p, doc)]) {
+assert.ok(WaffleLazy.validatorsFor(p).includes("WaffleMath"));
+assert.ok(!WaffleLazy.validatorsFor(WaffleParts.example()).includes("WaffleMath"));
+for (const result of [WaffleKiCadSchematic.exportSheet(p, doc), WaffleAltiumExport.exportSchematic(p, doc)]) {
   assert.ok(
     result.diagnostics.some(d => JSON.stringify(d).includes(note.id) && JSON.stringify(d).includes("static text"))
   );
   assert.ok(result.content.includes(l.plain) || result.content.includes("root[3]"), l.plain);
 }
 {
-  const formula = Atrium.project("Native equations");
+  const formula = Waffle.project("Native equations");
   formula.documents[0].items.push(note);
   const reopened = nativeRoundTrip(formula).documents[0].items[0];
-  const U = AtriumFormat2Units, inNativeUnits = value => U.mm(U.length(value).value);
+  const U = WaffleFormat2Units, inNativeUnits = value => U.mm(U.length(value).value);
   assert.deepEqual(reopened, {...note, w:inNativeUnits(note.w), h:inNativeUnits(note.h)},
     "source and font size stay exact, and the displayed extents return on the native nanometre grid");
-  assert.deepEqual(AtriumMath.layout(reopened.text,{display:true}), AtriumMath.layout(note.text,{display:true}));
+  assert.deepEqual(WaffleMath.layout(reopened.text,{display:true}), WaffleMath.layout(note.text,{display:true}));
 }
 const fixture = path.join(__dirname, "../fixtures/math");
 const refs = JSON.parse(fs.readFileSync(path.join(fixture, "reference/layout.json"), "utf8")).cases;

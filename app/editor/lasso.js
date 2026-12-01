@@ -9,11 +9,11 @@
 // Works on schematics and boards. The live outline is drawn by a canvas overlay: dashed
 // while open, with the objects that would be selected highlighted.
 //
-// Pure helpers (tests): AtriumLasso.contains(poly, p), AtriumLasso.inside(poly, points),
-// AtriumLasso.pick(doc, defs, poly, {selectable, query}) → ids, AtriumLasso.combine(current, ids, mode).
-globalThis.AtriumLasso = (() => {
-  const A = () => globalThis.Atrium;
-  const G = () => globalThis.AtriumGeometry;
+// Pure helpers (tests): WaffleLasso.contains(poly, p), WaffleLasso.inside(poly, points),
+// WaffleLasso.pick(doc, defs, poly, {selectable, query}) → ids, WaffleLasso.combine(current, ids, mode).
+globalThis.WaffleLasso = (() => {
+  const A = () => globalThis.Waffle;
+  const G = () => globalThis.WaffleGeometry;
   // Even-odd point in polygon.
   function contains(poly, p) { return G().inRing(p, poly); }
   // Every point inside, and (for polylines) no segment leaves through an edge of a concave outline.
@@ -180,6 +180,6 @@ globalThis.AtriumLasso = (() => {
     window.addEventListener("contextmenu", e => { if (session) { e.preventDefault(); e.stopPropagation(); stop(false); } }, true);
     window.addEventListener("keydown", onKey, true);
   }
-  globalThis.AtriumNavCommon?.ready?.(attach);
+  globalThis.WaffleNavCommon?.ready?.(attach);
   return Object.freeze({contains, inside, pick, combine, start: () => host && start(), cancel: () => stop(false), active: () => !!session, attach});
 })();

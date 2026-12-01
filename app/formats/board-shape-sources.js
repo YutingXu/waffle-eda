@@ -1,8 +1,8 @@
 "use strict";
 // Build a new board outline from drawing primitives. The canvas and connectivity
 // use board-shape-core.js. Import and Board Shape actions request this module.
-globalThis.AtriumBoardShapeSources = (() => {
-  const shape = globalThis.AtriumBoardShape;
+globalThis.WaffleBoardShapeSources = (() => {
+  const shape = globalThis.WaffleBoardShape;
   const {CHAIN_TOL, validSegment, roundPoint, pointAt, ends, line, arc, reverse, sweep,
     weld, signedArea, contains, crossings, normalize, polySegments, bounds,
     contourBounds, boundsOf, rect, orient, head, tail, within, angleOf} = shape;
@@ -139,7 +139,7 @@ globalThis.AtriumBoardShapeSources = (() => {
   }
   function itemSegments(item, opt = {}) {
     if (!item || !Array.isArray(item.points) || item.points.length < 2 || !PATH_KINDS.has(item.kind)) return [];
-    const g = globalThis.Atrium?.pathArc(item);
+    const g = globalThis.Waffle?.pathArc(item);
     return g ? [{seg:g, id:item.id}] : segmentsOf(item.points, !!item.closed, item.id, opt);
   }
   function fromSegments(input, opt = {}) {
@@ -178,7 +178,7 @@ globalThis.AtriumBoardShapeSources = (() => {
   const COURTYARD = l => /court|crtyd/i.test(l || "") || /^mechanical\s*15$/i.test(l || "");
   const BODY = (l, s) => /body|3d|assembly|package|fab/i.test(l || "") || /^mechanical\s*13$/i.test(l || "") || s?.style === "package";
   function fromComponent(doc, defs, partId, opt = {}) {
-    const A = globalThis.Atrium, part = doc.items.find(i => i.id === partId && i.kind === "part");
+    const A = globalThis.Waffle, part = doc.items.find(i => i.id === partId && i.kind === "part");
     if (!part) throw Error("Select a component.");
     const fp = (defs.get ? defs.get(part.def) : defs[part.def])?.footprint;
     if (!fp) throw Error("The component has no footprint.");

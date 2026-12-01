@@ -1,5 +1,5 @@
 "use strict";
-globalThis.AtriumPourMarker = (() => {
+globalThis.WafflePourMarker = (() => {
   // Native 2.0 could retain arbitrary optional drawing metadata under these names.
   // Keep an older owner's value and use a versioned free slot only after a real failure.
   const pourMarker = "wafflePourUnverified", pourMarkerFormat = "waffle.pour-unverified/1";
@@ -36,4 +36,4 @@ globalThis.AtriumPourMarker = (() => {
   }
   return Object.freeze({isKey:pourMarkerKey,key:pourUnverifiedKey,read:pourUnverified,write:setPourUnverified});
 })();
-if (typeof module !== "undefined") module.exports = globalThis.AtriumPourMarker;
+if (typeof module !== "undefined") module.exports = globalThis.WafflePourMarker;

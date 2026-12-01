@@ -1,11 +1,11 @@
 "use strict";
 // Keyboard shortcuts editor (Preferences › Keyboard Shortcuts), loaded on first use by
-// AtriumKeymap.open() in keymap.js. open(api, internals, ctx): api is AtriumKeymap; internals are
+// WaffleKeymap.open() in keymap.js. open(api, internals, ctx): api is WaffleKeymap; internals are
 // the key map's preset name and title, user-binding count, effective(id) and the open-dialog slot.
 // A searchable, category-filtered table of every command. Defaults to Bound shortcuts so the
 // dialog opens populated; searching automatically widens across all commands. Click a key chip
 // to record a chord or sequence (Enter or a pause finishes, Esc cancels).
-globalThis.AtriumKeymapEditor = (() => {
+globalThis.WaffleKeymapEditor = (() => {
   const WHEN_WORDS={pcb:"on boards","!pcb":"not on boards",schematic:"on schematics","!schematic":"not on schematics",
     routing:"while routing","!routing":"not routing",placing:"while placing","!placing":"not placing",interactive:"while a tool is active","!interactive":"no tool active",
     moving:"while moving","!moving":"not moving",selection:"something selected","!selection":"nothing selected",canvas:"canvas focused","!canvas":"outside the canvas",
@@ -42,7 +42,7 @@ globalThis.AtriumKeymapEditor = (() => {
   }
 
   function open(api,I,ctx={}){
-    const doc=globalThis.document,el=(tag,text,cls)=>AtriumNavCommon.elementIn(doc, tag, text, cls);
+    const doc=globalThis.document,el=(tag,text,cls)=>WaffleNavCommon.elementIn(doc, tag, text, cls);
     const button=(text,fn,cls,label)=>{const n=el("button",text,cls);n.type="button";n.onclick=fn;if(label){n.title=label;n.setAttribute("aria-label",label);}return n;};
     const d=el("dialog",null,"work-dialog keymap-dialog");d.setAttribute("aria-label","Keyboard shortcuts editor");I.setOpen(d);
     const presetPick=el("select",null,"ui-field");presetPick.setAttribute("aria-label","Key map preset");
@@ -53,13 +53,13 @@ globalThis.AtriumKeymapEditor = (() => {
     const exportBtn=button("Export…",exportKeys,"ui-button");exportBtn.dataset.size="sm";
     const resetAllBtn=button("Reset all",async()=>{
       if(!I.userCount())return;
-      if(globalThis.AtriumShell?.confirm&&!await globalThis.AtriumShell.confirm("Remove all of your key bindings and return to the preset?",{title:"Reset key bindings",confirmLabel:"Reset all",danger:true}))return;
+      if(globalThis.WaffleShell?.confirm&&!await globalThis.WaffleShell.confirm("Remove all of your key bindings and return to the preset?",{title:"Reset key bindings",confirmLabel:"Reset all",danger:true}))return;
       api.resetAll();status("All bindings reset to the preset.");
     },"ui-button");resetAllBtn.dataset.size="sm";
     head.append(title,presetPick,importBtn,exportBtn,resetAllBtn);
 
     const search=el("input",null,"ui-field");search.type="search";search.placeholder="Search by command, key, or context…";search.setAttribute("aria-label","Search shortcuts");
-    const searchWrap=AtriumUI.searchField(search,{cls:"km-find",type:true});
+    const searchWrap=WaffleUI.searchField(search,{cls:"km-find",type:true});
 
     let mode="bound",activeCat="__all__";
     const seg=el("div",null,"ui-segmented km-mode");seg.setAttribute("role","group");seg.setAttribute("aria-label","Filter bindings");
@@ -118,7 +118,7 @@ globalThis.AtriumKeymapEditor = (() => {
       if(e.button!==0)return;
       const startX=e.clientX,startW=railW;
       splitter.dataset.dragging="";
-      globalThis.AtriumPointerDrag?.follow(splitter,e,{
+      globalThis.WafflePointerDrag?.follow(splitter,e,{
         move:ev=>setRailW(startW+(ev.clientX-startX),false),
         end:()=>{delete splitter.dataset.dragging;saveRailWidth(railW);}
       });
@@ -139,7 +139,7 @@ globalThis.AtriumKeymapEditor = (() => {
     const foot=el("footer",null,"ui-dialog-actions km-foot");foot.append(footMeta,done);
 
     d.append(head,tools,pane,foot);
-    AtriumShell.adoptDialog(d,{title,body:[tools,pane],actions:foot,defaultAction:false,initialFocus:search});
+    WaffleShell.adoptDialog(d,{title,body:[tools,pane],actions:foot,defaultAction:false,initialFocus:search});
     function status(t){note.textContent=t||"";}
     let recording=null;
     function issues(){
@@ -263,7 +263,7 @@ globalThis.AtriumKeymapEditor = (() => {
         const chip=el("span",null,"ui-chip ui-shortcut-chip"),keys=el("button",null,"ui-shortcut-edit");keys.type="button";
         keys.dataset.binding=String(rec.index);
         const spoken=api.display(rec.key,true);
-        keys.append(AtriumShortcut.render(rec.key, {variant:"inline"}));
+        keys.append(WaffleShortcut.render(rec.key, {variant:"inline"}));
         keys.setAttribute("aria-label","Change "+spoken+" for "+title+(words?", "+words:""));
         keys.title=(words||"Always")+(expr?" ("+expr+")":"")+"\nClick to record a new key.";
         keys.onclick=()=>record(tr,keyCell,cmd,rec.index,rec);
@@ -291,7 +291,7 @@ globalThis.AtriumKeymapEditor = (() => {
       whenCell.append(whenWrap);
       const act=el("td",null,"km-actions");
       if(src==="user"){const b=el("span","User","ui-badge km-user-badge");b.dataset.tone="accent";act.append(b);}
-      const K=globalThis.AtriumUIKit,add=K.iconButton("plus","Add a key for "+title,{size:"sm",run:()=>record(tr,keyCell,cmd,-1,null)});
+      const K=globalThis.WaffleUIKit,add=K.iconButton("plus","Add a key for "+title,{size:"sm",run:()=>record(tr,keyCell,cmd,-1,null)});
       add.classList.add("km-add");act.append(add);
       if(src==="user")act.append(K.iconButton("undo","Reset "+title,{size:"sm",run:()=>{api.resetCommand(cmd.id);status(title+" reset.");}}));
       tr.append(name,keyCell,whenCell,act);return tr;
@@ -300,7 +300,7 @@ globalThis.AtriumKeymapEditor = (() => {
       stopRecording();
       const chords=[],box=el("span",null,"ui-shortcut-recorder"),keysOut=el("span"),help=el("small");
       const title=cmd.titles?.[scope.value]||cmd.title,prevState=tr.dataset.state||"";
-      help.append("Press keys · ",AtriumShortcut.render("Enter",{variant:"inline"})," · ",AtriumShortcut.render("Escape",{variant:"inline"}));
+      help.append("Press keys · ",WaffleShortcut.render("Enter",{variant:"inline"})," · ",WaffleShortcut.render("Escape",{variant:"inline"}));
       help.id="km-recording-help";
       box.setAttribute("role","group");box.setAttribute("aria-label","Recording a shortcut for "+title);box.setAttribute("aria-describedby",help.id);
       box.title="Press keys, Enter to finish, Escape to cancel";
@@ -328,7 +328,7 @@ globalThis.AtriumKeymapEditor = (() => {
         if(e.key==="Enter"&&chords.length&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey){finish();return;}
         if(e.repeat)return;
         const c=api.chordFromEvent(e);if(!c)return;
-        chords.push(c);keysOut.replaceChildren(AtriumShortcut.render(chords.join(" ")));
+        chords.push(c);keysOut.replaceChildren(WaffleShortcut.render(chords.join(" ")));
         clearTimeout(timer);
         // A chord with Ctrl/Cmd/Alt usually stands alone; plain keys wait for more of a sequence.
         timer=setTimeout(finish,chords.length>=4?0:/^(Mod|Ctrl|Alt|Meta)\+/.test(c)&&chords.length===1?900:1300);

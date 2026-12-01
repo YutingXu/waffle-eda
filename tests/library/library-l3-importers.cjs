@@ -48,7 +48,7 @@ for (const rel of [
   try { require("../../app/" + rel); } catch { /* already loaded */ }
 }
 
-const A = globalThis.Atrium;
+const A = globalThis.Waffle;
 const enc = s => new TextEncoder().encode(s);
 
 function altiumBinary(streamsList) {
@@ -102,7 +102,7 @@ function zlib02(bytes) {
   return Buffer.concat([Buffer.from([2]), z]);
 }
 function zipFiles(entries) {
-  return globalThis.AtriumZip.create(entries.map(([name, data]) => ({name, data})));
+  return globalThis.WaffleZip.create(entries.map(([name, data]) => ({name, data})));
 }
 
 async function run() {
@@ -157,7 +157,7 @@ async function run() {
       ["Sim/amp.ckt", zlib02(enc(ckt))]
     ]);
 
-    const res = AtriumAltiumIO.read("Synth.IntLib", intlibBytes);
+    const res = WaffleAltiumIO.read("Synth.IntLib", intlibBytes);
     assert.equal(res.library.length, 1);
     const def = res.library[0];
     assert.equal(def.source.kind, "altium-intlib");
@@ -172,20 +172,20 @@ async function run() {
     assert.deepEqual(def.models[0].parameters, {GAIN: "100"}, "Available Preview Images excluded");
     assert.ok(def.models[0].text.includes(".SUBCKT AMP_SPICE"), "embedded .ckt attached to SIM model");
     assert.equal(res.spiceModels.length, 1);
-    const health = AtriumLibraryStore.health([def]);
+    const health = WaffleLibraryStore.health([def]);
     assert.ok(!health.issues.some(i => ["unmapped-pin", "unmapped-pad", "count"].includes(i.code)), JSON.stringify(health.issues));
-    assert.equal(AtriumLibrary.validateDef(def).ok, true);
+    assert.equal(WaffleLibrary.validateDef(def).ok, true);
 
     // Translator registry + folder scan / materialise
-    const tr = AtriumTranslators.import([{name: "Synth.IntLib", bytes: intlibBytes}]);
+    const tr = WaffleTranslators.import([{name: "Synth.IntLib", bytes: intlibBytes}]);
     assert.equal(tr.model.library.length, 1);
     assert.deepEqual(tr.model.library[0].pinMap, {"1": ["2"], GND: ["3", "4"]});
     const map = new Map([["Synth.IntLib", {data: intlibBytes, mtime: 10}]]);
-    const scan = await AtriumLibrarySources.refresh({id: "int-f", name: "IntFolder"}, AtriumLibrarySources.providers.memory(map), {});
+    const scan = await WaffleLibrarySources.refresh({id: "int-f", name: "IntFolder"}, WaffleLibrarySources.providers.memory(map), {});
     assert.equal(scan.library.defs.length, 1);
-    const mat = await AtriumLibrarySources.materialise(scan.library.defs[0], new Map([["Synth.IntLib", intlibBytes]]), {}, scan.library);
+    const mat = await WaffleLibrarySources.materialise(scan.library.defs[0], new Map([["Synth.IntLib", intlibBytes]]), {}, scan.library);
     assert.deepEqual(mat.pinMap, {"1": ["2"], GND: ["3", "4"]});
-    assert.ok(AtriumLibrarySources.matchesProvenance(scan.library, def, scan.library.defs[0]));
+    assert.ok(WaffleLibrarySources.matchesProvenance(scan.library, def, scan.library.defs[0]));
     console.log("PASS 1: Altium .IntLib unpacking, Record 45/46/47/48 pinMap + SIM model, .ckt SPICE stream, folder indexing");
   }
 
@@ -193,7 +193,7 @@ async function run() {
   // 2. Altium .DbLib / .SVNDbLib (CSV & XLSX + translators)
   // ------------------------------------------------------------------
   {
-    const D = AtriumLibraryImportDbLib;
+    const D = WaffleLibraryImportDbLib;
     const dblibIni = [
       "[DatabaseLinks]",
       "DatabaseType=Microsoft Excel",
@@ -282,7 +282,7 @@ async function run() {
     const xlsxParsed = D.parseXlsx(xlsxBytes);
     assert.equal(xlsxParsed.sheetName, "Resistors");
     assert.deepEqual(xlsxParsed.rows, [{"Part Number": "RC0603-4K7", SymRef: "RES_BASE", FpRef: "R0603", Val: "4700"}]);
-    const trDb = AtriumTranslators.import([
+    const trDb = WaffleTranslators.import([
       {name: "Parts.DbLib", bytes: enc(dblibIni)},
       {name: "Parts.xlsx", bytes: xlsxBytes},
       ...srcFiles
@@ -356,7 +356,7 @@ async function run() {
 </devicesets>
 </library></drawing></eagle>`;
 
-    const res = AtriumEagleImport.readLibrary("Parts.lbr", enc(lbrXml));
+    const res = WaffleEagleImport.readLibrary("Parts.lbr", enc(lbrXml));
     assert.equal(res.library.length, 3, "2 variants + 1 unused footprint");
     assert.equal(res.componentFamilies.length, 1, "deviceset variants grouped into componentFamily");
     assert.equal(res.componentFamilies[0].members.length, 2);
@@ -366,9 +366,9 @@ async function run() {
     assert.deepEqual(soic.pinMap, {"2": ["2", "3", "4"]}, "space-separated connects stored as string[] in def.pinMap");
     assert.equal(soic.source.kind, "eagle-lbr");
     assert.equal(soic.parameters.GAIN, "100");
-    assert.equal(AtriumLibraryStore.health([soic]).issues.filter(x => x.level === "error").length, 0);
+    assert.equal(WaffleLibraryStore.health([soic]).issues.filter(x => x.level === "error").length, 0);
     assert.ok(res.library.some(d => d.name === "UNUSED_FID" && !d.symbol && d.footprint.pads[0].noPaste));
-    const viaRead = AtriumEagleImport.read("Parts.lbr", enc(lbrXml), {utf8: b => new TextDecoder().decode(b)});
+    const viaRead = WaffleEagleImport.read("Parts.lbr", enc(lbrXml), {utf8: b => new TextDecoder().decode(b)});
     assert.equal(viaRead.library.length, 3);
 
     // Eagle export round-trips pinMap -> space-separated <connect pad="2 3 4"/>
@@ -376,16 +376,16 @@ async function run() {
     const sch = A.sheet("schematic", "S");
     sch.items.push(A.instantiate(proj, soic, [0, 0]));
     proj.documents = [sch];
-    const ex = AtriumEagleExport.export(proj, {file: "out.sch"}, {add() {}, note() {}});
+    const ex = WaffleEagleExport.export(proj, {file: "out.sch"}, {add() {}, note() {}});
     const xmlOut = ex.files.find(f => f.name.endsWith(".sch")).text;
     assert.ok(/pad="2 3 4"/.test(xmlOut), "exported Eagle schematic preserves space-separated multi-pad connect");
 
     // Folder indexing for .lbr
     const fMap = new Map([["Parts.lbr", {data: lbrXml, mtime: 5}]]);
-    const scan = await AtriumLibrarySources.refresh({id: "eag-f", name: "EagleLib"}, AtriumLibrarySources.providers.memory(fMap), {});
+    const scan = await WaffleLibrarySources.refresh({id: "eag-f", name: "EagleLib"}, WaffleLibrarySources.providers.memory(fMap), {});
     assert.equal(scan.library.defs.length, 3);
     assert.equal(scan.library.componentFamilies.length, 1);
-    const mat = await AtriumLibrarySources.materialise(scan.library.defs.find(d => d.name === "AMP100-S"), new Map([["Parts.lbr", enc(lbrXml)]]), {}, scan.library);
+    const mat = await WaffleLibrarySources.materialise(scan.library.defs.find(d => d.name === "AMP100-S"), new Map([["Parts.lbr", enc(lbrXml)]]), {}, scan.library);
     assert.deepEqual(mat.pinMap, {"2": ["2", "3", "4"]});
     console.log("PASS 3: EAGLE .lbr import, packageFootprint, connect->pinMap, componentFamilies, Eagle export round-trip");
   }
@@ -412,7 +412,7 @@ async function run() {
         "|RECORD=14|OWNERPARTID=1|OWNERPARTDISPLAYMODE=1|LOCATION.X=-20|LOCATION.Y=0|CORNER.X=20|CORNER.Y=40"
       ])]
     ]);
-    const libRes = AtriumAltiumIO.read("DeMorgan.SchLib", dmLib);
+    const libRes = WaffleAltiumIO.read("DeMorgan.SchLib", dmLib);
     const sameSym = libRes.library.find(d => d.name === "GATE_SAME");
     assert.equal(sameSym.symbol.alternate, true);
     assert.equal(sameSym.symbol.pins.length, 1, "identical alt pin deduplicated even when dm=1 appears first");
@@ -428,9 +428,9 @@ async function run() {
     assert.equal(A.gate(movedSym.symbol, {alt: false}).pins.length, 1);
     assert.equal(A.gate(movedSym.symbol, {alt: true}).pins.length, 1);
     assert.notDeepEqual(A.gate(movedSym.symbol, {alt: false}).pins[0].y, A.gate(movedSym.symbol, {alt: true}).pins[0].y);
-    assert.ok(!AtriumLibraryStore.health([movedSym]).issues.some(i => i.code === "duplicate-pin"), "De Morgan moved pins do not trigger duplicate-pin");
-    assert.ok(AtriumLibrary.validateDef(movedSym).ok, "validateDef accepts De Morgan moved pins");
-    const rebuilt = AtriumLibrary.buildSymbol(AtriumLibrary.symbolModel(movedSym.symbol));
+    assert.ok(!WaffleLibraryStore.health([movedSym]).issues.some(i => i.code === "duplicate-pin"), "De Morgan moved pins do not trigger duplicate-pin");
+    assert.ok(WaffleLibrary.validateDef(movedSym).ok, "validateDef accepts De Morgan moved pins");
+    const rebuilt = WaffleLibrary.buildSymbol(WaffleLibrary.symbolModel(movedSym.symbol));
     assert.equal(rebuilt.symbol.pins.filter(p => p.alt === true).length, 1, "symbolModel/buildSymbol round-trips pin.alt");
 
     // SchDoc placed instance with DISPLAYMODE=1
@@ -443,7 +443,7 @@ async function run() {
       "|RECORD=14|OWNERINDEX=1|OWNERPARTID=1|OWNERPARTDISPLAYMODE=0|LOCATION.X=80|LOCATION.Y=80|CORNER.X=120|CORNER.Y=120",
       "|RECORD=14|OWNERINDEX=1|OWNERPARTID=1|OWNERPARTDISPLAYMODE=1|LOCATION.X=80|LOCATION.Y=90|CORNER.X=120|CORNER.Y=110"
     ].join("\r\n");
-    const docRes = AtriumAltiumIO.read("Sheet.SchDoc", enc(schDoc));
+    const docRes = WaffleAltiumIO.read("Sheet.SchDoc", enc(schDoc));
     const placed = docRes.documents[0].items.find(i => i.kind === "part");
     assert.equal(placed.alt, true, "DISPLAYMODE=1 sets item.alt=true");
     console.log("PASS 4: Altium De Morgan normal+alt graphics, dm=1 first dedup, moved pins in gate(), DISPLAYMODE=1, health/editor round-trip");
@@ -486,8 +486,8 @@ async function run() {
     assert.equal(A.pinForPad(withNc, "99"), null);
 
     // Health + pairing + component families (addPackage preserves pinMap)
-    assert.equal(AtriumLibraryStore.health([withNc]).issues.filter(i => i.level === "error").length, 0);
-    assert.equal(AtriumComponentFamilies.pairing(withNc, withNc).ok, true);
+    assert.equal(WaffleLibraryStore.health([withNc]).issues.filter(i => i.level === "error").length, 0);
+    assert.equal(WaffleComponentFamilies.pairing(withNc, withNc).ok, true);
     const altFpDef = {
       id: "def-alt-fp",
       name: "SOD_3PAD_ALT",
@@ -502,16 +502,16 @@ async function run() {
       }
     };
     const famProj = A.project("FamProj", [withNc, altFpDef]);
-    const pkgVariant = AtriumComponentFamilies.addPackage(famProj, withNc.id, altFpDef.id, {part: "PWR_DIODE"});
+    const pkgVariant = WaffleComponentFamilies.addPackage(famProj, withNc.id, altFpDef.id, {part: "PWR_DIODE"});
     assert.deepEqual(pkgVariant.pinMap, {K: ["1", "2"], NC: []}, "addPackage preserves pinMap");
 
     // Library diff + impact
     const nextDef = JSON.parse(JSON.stringify(withNc));
     nextDef.pinMap = {K: ["1"], NC: ["2"]};
-    assert.ok(AtriumLibraryDiff.compare(withNc, nextDef).fields.some(f => f.key === "Pin map"));
+    assert.ok(WaffleLibraryDiff.compare(withNc, nextDef).fields.some(f => f.key === "Pin map"));
 
     // ComponentMatch.describe
-    const desc = AtriumComponentMatch.describe({id: "p1", def: withNc.id, ref: "D1", value: "PWR", x: 0, y: 0}, withNc);
+    const desc = WaffleComponentMatch.describe({id: "p1", def: withNc.id, ref: "D1", value: "PWR", x: 0, y: 0}, withNc);
     assert.equal(desc.pinCount, 3, "pinCount follows mapped pads");
 
     // ECO v1 + ECO v2 end-to-end (boardPart.pinNets stays keyed by PCB pad number)
@@ -529,18 +529,18 @@ async function run() {
     pcb.items.push(bItem);
     proj.documents = [sch, pcb];
 
-    const eco1 = AtriumECO.preview(proj, sch.id, pcb.id);
+    const eco1 = WaffleECO.preview(proj, sch.id, pcb.id);
     assert.equal(eco1.issues.length, 0, JSON.stringify(eco1.issues));
-    AtriumECO.apply(proj, eco1.eco);
+    WaffleECO.apply(proj, eco1.eco);
     assert.deepEqual(bItem.pinNets, {"1": "VCC_3V3", "2": "VCC_3V3", A: "GND"}, "v1 ECO sets mapped PCB pads 1 and 2");
 
     // Reset board nets and test v2 ECO
     bItem.pinNets = {};
-    const eco2 = AtriumECO.plan(proj, {direction: "pcb", board: pcb.id});
+    const eco2 = WaffleECO.plan(proj, {direction: "pcb", board: pcb.id});
     assert.equal(eco2.issues.length, 0, JSON.stringify(eco2.issues));
-    AtriumECO.update(proj, {plan: eco2});
+    WaffleECO.update(proj, {plan: eco2});
     assert.deepEqual(bItem.pinNets, {"1": "VCC_3V3", "2": "VCC_3V3", A: "GND"}, "v2 ECO sets mapped PCB pads 1 and 2");
-    const eco2Clean = AtriumECO.plan(proj, {direction: "pcb", board: pcb.id});
+    const eco2Clean = WaffleECO.plan(proj, {direction: "pcb", board: pcb.id});
     assert.equal(eco2Clean.changes.filter(c => c.action === "padNet").length, 0, "second ECO run reports zero changes");
 
     // PinSwap end-to-end with 1:1 remapped pins + back-annotation
@@ -577,16 +577,16 @@ async function run() {
       {id: A.id(), kind: "wire", points: [in2At, [in2At[0] - 5, in2At[1]]], net: "SIG_B"});
     sPcb.items.push(bU);
     sProj.documents = [sSch, sPcb];
-    assert.deepEqual(AtriumPinSwap.peers(swapDef, "3"), ["4"]);
-    const sp = AtriumPinSwap.planPin(sPcb, new Map([[swapDef.id, swapDef]]), bU.id, "3", "4");
-    const swRes = AtriumPinSwap.applyPlans(sProj, sPcb, new Map([[swapDef.id, swapDef]]), [sp]);
+    assert.deepEqual(WafflePinSwap.peers(swapDef, "3"), ["4"]);
+    const sp = WafflePinSwap.planPin(sPcb, new Map([[swapDef.id, swapDef]]), bU.id, "3", "4");
+    const swRes = WafflePinSwap.applyPlans(sProj, sPcb, new Map([[swapDef.id, swapDef]]), [sp]);
     assert.equal(bU.pinNets["3"], "SIG_B");
     assert.equal(bU.pinNets["4"], "SIG_A");
     assert.equal(swRes.back.applied, 1, "back-annotated pinSwap to schematic");
 
     // Fab outputs Gerber X2 .P attribute resolution via pinForPad/padsForPin
     pcb.outline = [[0, 0], [30, 0], [30, 20], [0, 20]];
-    const fab = AtriumFabOutputs.build(proj, pcb, {x2: true});
+    const fab = WaffleFabOutputs.build(proj, pcb, {x2: true});
     const topGerber = fab.files.find(f => /gtl|Top/i.test(f.name) && f.content);
     assert.ok(topGerber, "generated top copper Gerber");
     assert.ok(topGerber.content.includes("KATHODE"), "Gerber X2 pin attribute resolves mapped pad 1 & 2 to KATHODE");
@@ -597,7 +597,7 @@ async function run() {
   // 6. P1/P2 fixes: lazy load, folder stubs, XLSX rels, File>Open, De Morgan render/box/KiCad, PCB netlist pinMap, safety caps
   // ------------------------------------------------------------------
   {
-    const S = AtriumLibrarySources, D = AtriumLibraryImportDbLib;
+    const S = WaffleLibrarySources, D = WaffleLibraryImportDbLib;
 
     // 6a. Browser folder load() lazy-load for .intlib and .lbr stubs
     const schLibInt = altiumBinary([
@@ -616,37 +616,37 @@ async function run() {
       const intStub = scanRes.library.defs.find(d => d.stub?.kind === "intlib");
       const lbrStub = scanRes.library.defs.find(d => d.stub?.kind === "lbr");
       assert.ok(intStub && lbrStub);
-      const savedAltium = globalThis.AtriumLibraryImportAltium, savedIORead = globalThis.AtriumIO.read;
-      const savedEagle = globalThis.AtriumEagleImport, savedLazy = globalThis.AtriumLazy;
+      const savedAltium = globalThis.WaffleLibraryImportAltium, savedIORead = globalThis.WaffleIO.read;
+      const savedEagle = globalThis.WaffleEagleImport, savedLazy = globalThis.WaffleLazy;
       const lazyCalls = [];
       try {
-        globalThis.AtriumLibraryImportAltium = undefined;
-        globalThis.AtriumIO.read = undefined;
-        globalThis.AtriumEagleImport = undefined;
-        globalThis.AtriumLazy = {
+        globalThis.WaffleLibraryImportAltium = undefined;
+        globalThis.WaffleIO.read = undefined;
+        globalThis.WaffleEagleImport = undefined;
+        globalThis.WaffleLazy = {
           async need(name) {
             lazyCalls.push(name);
-            if (name === "AtriumImport") { globalThis.AtriumLibraryImportAltium = savedAltium; globalThis.AtriumIO.read = savedIORead; return savedAltium; }
-            if (name === "AtriumImportFormats") { globalThis.AtriumEagleImport = savedEagle; return globalThis.AtriumImportFormats; }
+            if (name === "WaffleImport") { globalThis.WaffleLibraryImportAltium = savedAltium; globalThis.WaffleIO.read = savedIORead; return savedAltium; }
+            if (name === "WaffleImportFormats") { globalThis.WaffleEagleImport = savedEagle; return globalThis.WaffleImportFormats; }
             throw Error("Unexpected lazy request: " + name);
           }
         };
         const intLoaded = await S.load(scanRes.library, intStub.id);
         const lbrLoaded = await S.load(scanRes.library, lbrStub.id);
-        assert.deepEqual(lazyCalls, ["AtriumImport", "AtriumImportFormats"]);
+        assert.deepEqual(lazyCalls, ["WaffleImport", "WaffleImportFormats"]);
         assert.ok(intLoaded.symbol.shapes.length > 0);
         assert.ok(lbrLoaded.footprint.pads.length === 1);
       } finally {
-        globalThis.AtriumLibraryImportAltium = savedAltium;
-        globalThis.AtriumIO.read = savedIORead;
-        globalThis.AtriumEagleImport = savedEagle;
-        globalThis.AtriumLazy = savedLazy;
+        globalThis.WaffleLibraryImportAltium = savedAltium;
+        globalThis.WaffleIO.read = savedIORead;
+        globalThis.WaffleEagleImport = savedEagle;
+        globalThis.WaffleLazy = savedLazy;
       }
     } finally {
       await S.removeFolder("lazy-test-folder");
     }
 
-    // 6b. DbLib folder-stub materialization via AtriumLibrarySources.load()
+    // 6b. DbLib folder-stub materialization via WaffleLibrarySources.load()
     const schText = [
       "|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0|WEIGHT=4",
       "|RECORD=1|LIBREFERENCE=STUB_RES|PARTCOUNT=2|DISPLAYMODECOUNT=1|OWNERPARTID=-1|CURRENTPARTID=1",
@@ -696,17 +696,17 @@ async function run() {
     assert.deepEqual(D.parseXlsx(xlsxRelBytes, {sheet: "RootRel"}).rows, [{"Part Number": "ROOT_OK"}]);
     assert.deepEqual(D.parseXlsx(xlsxRelBytes, {sheet: "UpRel"}).rows, [{"Part Number": "UP_OK"}]);
 
-    // 6d. File > Open selection (AtriumDesignReader.read + AtriumTranslatorRegistry.detect)
+    // 6d. File > Open selection (WaffleDesignReader.read + WaffleTranslatorRegistry.detect)
     const makeFile = (name, bytes) => ({
       name, size: bytes.length,
       slice: (start = 0, end = bytes.length) => ({async arrayBuffer() { return bytes.slice(start, end).buffer; }}),
       async arrayBuffer() { return bytes.slice().buffer; }
     });
-    const prevClient = globalThis.AtriumTranslatorClient;
-    globalThis.AtriumTranslatorClient = {
+    const prevClient = globalThis.WaffleTranslatorClient;
+    globalThis.WaffleTranslatorClient = {
       pathOf: f => f.name,
-      detect: async (name, bytes) => AtriumTranslatorRegistry.detect(name, bytes),
-      import: async (input, opts) => AtriumTranslators.import(input, opts)
+      detect: async (name, bytes) => WaffleTranslatorRegistry.detect(name, bytes),
+      import: async (input, opts) => WaffleTranslators.import(input, opts)
     };
     try {
       const work = {check() {}, cancelled: false};
@@ -723,17 +723,17 @@ async function run() {
       ]);
       const xlsxFile = makeFile("Parts.xlsx", xlsxOpen);
 
-      const resCsv = await AtriumDesignReader.read([csvFile, dbFile, schFile, pcbFile], work, () => {});
+      const resCsv = await WaffleDesignReader.read([csvFile, dbFile, schFile, pcbFile], work, () => {});
       assert.equal(resCsv.model.library[0].name, "R_OPEN");
-      const resXlsx = await AtriumDesignReader.read([xlsxFile, dbFile, schFile, pcbFile], work, () => {});
+      const resXlsx = await WaffleDesignReader.read([xlsxFile, dbFile, schFile, pcbFile], work, () => {});
       assert.equal(resXlsx.model.library[0].name, "R_XLSX");
-      const resTsv = await AtriumDesignReader.read([tsvFile, dbFile, schFile, pcbFile], work, () => {});
+      const resTsv = await WaffleDesignReader.read([tsvFile, dbFile, schFile, pcbFile], work, () => {});
       assert.equal(resTsv.model.library[0].name, "R_TSV");
-      assert.equal(AtriumTranslatorRegistry.detect("Parts.xlsx", xlsxOpen)?.id, "altium-dblib");
-      assert.equal(AtriumTranslatorRegistry.detect("bad.xlsx", enc("not-a-zip")), null);
-      await assert.rejects(AtriumDesignReader.read([makeFile("rates.csv", enc("Date,Rate\n2026-01-01,1\n"))], work, () => {}), /Choose a Waffle project/);
+      assert.equal(WaffleTranslatorRegistry.detect("Parts.xlsx", xlsxOpen)?.id, "altium-dblib");
+      assert.equal(WaffleTranslatorRegistry.detect("bad.xlsx", enc("not-a-zip")), null);
+      await assert.rejects(WaffleDesignReader.read([makeFile("rates.csv", enc("Date,Rate\n2026-01-01,1\n"))], work, () => {}), /Choose a Waffle project/);
     } finally {
-      globalThis.AtriumTranslatorClient = prevClient;
+      globalThis.WaffleTranslatorClient = prevClient;
     }
 
     // 6e. De Morgan pin.alt filtering in pinText(), canvas objectBox(), and KiCad schematic export
@@ -747,7 +747,7 @@ async function run() {
         "|RECORD=14|OWNERPARTID=1|OWNERPARTDISPLAYMODE=1|LOCATION.X=-20|LOCATION.Y=180|CORNER.X=20|CORNER.Y=220"
       ])]
     ]);
-    const dmDef = AtriumAltiumIO.read("DM_Moved.SchLib", dmMovedLib).library[0];
+    const dmDef = WaffleAltiumIO.read("DM_Moved.SchLib", dmMovedLib).library[0];
     const dmProj = A.project("DMRender", [dmDef]);
     const dmSch = A.sheet("schematic", "Main");
     const normItem = {...A.instantiate(dmProj, dmDef, [0, 0]), alt: false};
@@ -759,24 +759,24 @@ async function run() {
       beginPath() {}, moveTo() {}, lineTo() {}, arc() {}, stroke() {}, fill() {},
       fillText(t) { drawnText.push(t); }, strokeStyle: "", fillStyle: "", lineWidth: 1, font: "", textAlign: "left", textBaseline: "bottom"
     };
-    AtriumSchAppearance.pinText(mockCtx, normItem, dmDef, 4, false);
+    WaffleSchAppearance.pinText(mockCtx, normItem, dmDef, 4, false);
     assert.ok(drawnText.includes("PIN_N") && !drawnText.includes("PIN_ALT"), "normal view draws only normal pin text: " + drawnText);
     drawnText.length = 0;
-    AtriumSchAppearance.pinText(mockCtx, altItem, dmDef, 4, false);
+    WaffleSchAppearance.pinText(mockCtx, altItem, dmDef, 4, false);
     assert.ok(drawnText.includes("PIN_ALT") && !drawnText.includes("PIN_N"), "De Morgan view draws only alt pin text: " + drawnText);
     const defsMap = new Map([[dmDef.id, dmDef]]);
-    const normBox = AtriumCanvas.schematicArtwork.box(normItem, dmSch, defsMap);
-    const altBox = AtriumCanvas.schematicArtwork.box(altItem, dmSch, defsMap);
+    const normBox = WaffleCanvas.schematicArtwork.box(normItem, dmSch, defsMap);
+    const altBox = WaffleCanvas.schematicArtwork.box(altItem, dmSch, defsMap);
     assert.ok(normBox[1] > -30 && normBox[3] < 25, "normal objectBox does not expand to moved alt pin (normBox=" + JSON.stringify(normBox) + ")");
     assert.ok(altBox[1] < -50 && normBox[1] > altBox[1] + 25, "alt objectBox covers moved alt pin (altBox=" + JSON.stringify(altBox) + ")");
-    const kSchText = AtriumKiCadSchematic.exportSheet({...dmProj, documents: [dmSch]}, dmSch).content;
+    const kSchText = WaffleKiCadSchematic.exportSheet({...dmProj, documents: [dmSch]}, dmSch).content;
     assert.ok(/_0_1/.test(kSchText) && /_0_2/.test(kSchText), "KiCad symbol splits moved pin.alt into _1 and _2 body styles");
     assert.match(kSchText, /\(convert 2\)/, "placed De Morgan instance emits (convert 2)");
     const c2At = kSchText.indexOf("(convert 2)");
     const altSymBlock = kSchText.slice(c2At, kSchText.indexOf("(instances", c2At));
     assert.equal((altSymBlock.match(/\(pin "1"/g) || []).length, 1, "placed De Morgan instance emits one pin entry per active view");
 
-    // 6f. PCB AtriumNetlist.extract resolves pinMap via A.pinForPad
+    // 6f. PCB WaffleNetlist.extract resolves pinMap via A.pinForPad
     const netDef = {
       id: "def-net-map",
       name: "MAPPED_DIODE",
@@ -805,7 +805,7 @@ async function run() {
     const netPart = A.instantiate(netProj, netDef, [0, 0]);
     netPart.pinNets = {"1": "VCC", "2": "VCC", A: "GND"};
     netPcb.items.push(netPart);
-    const extracted = AtriumNetlist.extract(netProj, {source: "pcb"});
+    const extracted = WaffleNetlist.extract(netProj, {source: "pcb"});
     assert.deepEqual(extracted.components[0].pins, [
       {number: "1", name: "KATHODE", type: "output", net: "VCC"},
       {number: "2", name: "KATHODE", type: "output", net: "VCC"},
@@ -822,7 +822,7 @@ async function run() {
       "|RECORD=46|OWNERINDEX=4",
       "|RECORD=47|OWNERINDEX=5|DESINTF=1|DESIMPCOUNT=1000000000|DESIMP0=2"
     ].join("\r\n");
-    const cappedRes = AtriumAltiumIO.read("Capped.SchLib", enc(cappedSchLib));
+    const cappedRes = WaffleAltiumIO.read("Capped.SchLib", enc(cappedSchLib));
     assert.deepEqual(cappedRes.library[0].pinMap, {"1": ["2"]});
 
     console.log("PASS 6: P1/P2 fixes (lazy-load, folder stubs, XLSX rels, File>Open, De Morgan render/box/KiCad, PCB netlist pinMap, DESIMPCOUNT cap)");

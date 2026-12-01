@@ -2,11 +2,11 @@
 // Query: a dock panel with three views. Search edits a native query with completions and
 // located diagnostics and previews its matches as they are counted; Saved lists the
 // project's saved smart groups; Rules previews what a rule applies to. Every row
-// cross-probes through AtriumIntelUI.probe.
-globalThis.AtriumQueryUI = (() => {
-  const G = globalThis, L = G.AtriumLazy, U = G.AtriumIntelUI, K = G.AtriumUIKit;
-  const host = () => G.AtriumNavHost;
-  const enabled = () => G.AtriumButter.state("query").enabled;
+// cross-probes through WaffleIntelUI.probe.
+globalThis.WaffleQueryUI = (() => {
+  const G = globalThis, L = G.WaffleLazy, U = G.WaffleIntelUI, K = G.WaffleUIKit;
+  const host = () => G.WaffleNavHost;
+  const enabled = () => G.WaffleButter.state("query").enabled;
   let PAGE = 50;
   const COLUMNS = ["designator", "name", "text", "value", "layer", "net.name"];
   const EXAMPLES = ["resistor where value < 1 kΩ", "track where width < 0.2 mm", "capacitor where value >= 100 nF"];
@@ -14,10 +14,10 @@ globalThis.AtriumQueryUI = (() => {
   let panel, tabs, tab = "search", input, list, completion, scopeControl, actions, selectButton, saveButton, editor, results, scope = "project";
   let state = {kind:"empty"}, rows = [], paintedRows = [], cursor = null, active = -1, saved = null, request, scopedInstance, openTicket=0;
   let renderFrame = 0, paintedRequest, hydration, completeFolder, auxiliary, subscriptions = [], fieldHints = null, fieldHintsLoading = false;
-  const needWorker = async () => G.AtriumDesignWorker ?? L.need("AtriumDesignWorker");
+  const needWorker = async () => G.WaffleDesignWorker ?? L.need("WaffleDesignWorker");
   async function compute(h,operation,args,options) {
     try {
-      const worker = G.AtriumDesignWorker ?? await needWorker();
+      const worker = G.WaffleDesignWorker ?? await needWorker();
       return options.isCurrent() ? await worker.run(h,operation,args,options) : null;
     } catch (error) {
       if (!options.isCurrent()) return null;
@@ -35,7 +35,7 @@ globalThis.AtriumQueryUI = (() => {
     const previous = /(\S+)\s*$/.exec(before)?.[1]?.toLowerCase();
     let options;
     if (!before) {
-      const P = G.AtriumDesignQueryParser ?? await L.need("AtriumDesignQueryParser").catch(() => null);
+      const P = G.WaffleDesignQueryParser ?? await L.need("WaffleDesignQueryParser").catch(() => null);
       options = [...(P?.kinds ?? [])].map(k => ({label:k, insert:k + " "}));
     } else if (["where", "and", "or", "not", "("].includes(previous)) {
       const kind = /^\s*([a-z]+)/i.exec(input.value)?.[1];
@@ -257,9 +257,9 @@ globalThis.AtriumQueryUI = (() => {
   const queryKind = () => /^\s*([a-z]+)/i.exec(input?.value || "")?.[1] || "object";
   const declareHints = (s = state) => s.kind === "empty" ? [] : (s.hints ?? []).filter(h => h.code === "declare-unit");
   function attachFieldHints() {
-    if (fieldHints || !input || !G.AtriumQueryFieldUI) return;
+    if (fieldHints || !input || !G.WaffleQueryFieldUI) return;
     const h = host();
-    fieldHints = G.AtriumQueryFieldUI.attach(input, {
+    fieldHints = G.WaffleQueryFieldUI.attach(input, {
       project: () => h.project(), host: h, changed: () => run(),
       context: () => ({kind: queryKind(), definitions: h.project()?.library}),
       result: () => ({hints: declareHints()})
@@ -267,10 +267,10 @@ globalThis.AtriumQueryUI = (() => {
   }
   function syncFieldHints(hints) {
     if (!hints.length) { fieldHints?.update({hints: []}, {}); return; }
-    if (!G.AtriumQueryFieldUI) {
+    if (!G.WaffleQueryFieldUI) {
       if (!fieldHintsLoading) {
         fieldHintsLoading = true;
-        L.need("AtriumQueryFieldUI").then(() => {
+        L.need("WaffleQueryFieldUI").then(() => {
           fieldHintsLoading = false;
           if (!panel?.open || tab !== "search" || !enabled()) return;
           attachFieldHints();
@@ -287,7 +287,7 @@ globalThis.AtriumQueryUI = (() => {
     if (s.kind === "diagnostic" && !(offer && s.source === input.value.trim())) {
       const d = s.result?.diagnostic;
       const title = {unit:"Unit mismatch", stale:"The design changed", missing:"Missing reference", scope:"Scope conflict"}[d?.code];
-      out.push(...located(s.source, d?.span, (title ? title + ". " : "") + (d?.message || G.AtriumDesignQuery?.unavailable() || "The query is unavailable.")));
+      out.push(...located(s.source, d?.span, (title ? title + ". " : "") + (d?.message || G.WaffleDesignQuery?.unavailable() || "The query is unavailable.")));
     }
     const units = (s.hints ?? []).filter(h => h.code === "inferred-unit" && h.unit)
       .map(h => (typeof h.field === "object" ? h.field.id : h.field) + " in " + h.unit);
@@ -377,13 +377,13 @@ globalThis.AtriumQueryUI = (() => {
       message.hidden = true;
     });
     const body = [nameRow, ...(existing ? [] : [K.propRow("Scope", where), K.propRow("Query", K.el("code", "ui-code", input.value.trim()))])];
-    const d = G.AtriumShell.dialog({title:existing ? "Rename saved group" : "Save query", body, actions:[{label:"Cancel"},
+    const d = G.WaffleShell.dialog({title:existing ? "Rename saved group" : "Save query", body, actions:[{label:"Cancel"},
       {label:existing ? "Rename" : "Save", primary:true, run:async () => {
         const value = name.value.trim();
         if (!value) { showError("Enter a name."); return false; }
         const chosenScope = where.querySelector("[aria-pressed=true]")?.value === "document" ? {documentId:h.currentId()} : {};
         try {
-          const receipt = await G.AtriumButterEditor.apply("butter.query.save-query", existing ? {id:existing.id, name:value} :
+          const receipt = await G.WaffleButterEditor.apply("butter.query.save-query", existing ? {id:existing.id, name:value} :
             {name:value, source:input.value.trim(), scope:chosenScope});
           if (receipt.result.complete === false) throw Error(receipt.result.diagnostic?.message ?? "Not saved.");
         } catch (error) { showError(error.message); return false; }
@@ -393,10 +393,10 @@ globalThis.AtriumQueryUI = (() => {
     if (done === "Save" || done === "Rename") { h.info(existing ? "Renamed" : "Saved to this project · Undo reverts it"); if (tab === "saved") render(); }
   }
   async function deleteSaved(record) {
-    const d = G.AtriumShell.dialog({title:"Delete " + record.name + "?", body:[K.el("p", null,
+    const d = G.WaffleShell.dialog({title:"Delete " + record.name + "?", body:[K.el("p", null,
       "Views, tables and macros that use this group keep their reference and show it as missing. Undo restores it.")],
     actions:[{label:"Cancel", focus:true}, {label:"Delete", variant:"danger", default:false, run:async () => {
-      await G.AtriumButterEditor.apply("butter.query.delete-saved", {id:record.id});
+      await G.WaffleButterEditor.apply("butter.query.delete-saved", {id:record.id});
     }}]});
     if (await d.done === "Delete") render();
   }
@@ -406,17 +406,17 @@ globalThis.AtriumQueryUI = (() => {
   const expanded = new Set();
   async function renderRules() {
     const h = host(), doc = h.doc(), project = h.project();
-    await L.need("AtriumRules").catch(() => null);
-    const R = G.AtriumRules, defs = new Map(project.library.map(d => [d.id, d]));
+    await L.need("WaffleRules").catch(() => null);
+    const R = G.WaffleRules, defs = new Map(project.library.map(d => [d.id, d]));
     const drc = doc.kind === "pcb" ? R?.compiled?.(doc, {project, defs})?.set.list ?? [] : [];
-    const erc = doc.kind === "schematic" ? (project.rules?.list ?? []).filter(r => G.AtriumProjectRules?.isErc(r.type)) : [];
+    const erc = doc.kind === "schematic" ? (project.rules?.list ?? []).filter(r => G.WaffleProjectRules?.isErc(r.type)) : [];
     const rules = [...drc, ...erc];
     if (!rules.length) return [K.empty({text:"This document has no rules to preview. Open a board or a schematic with rules."})];
     if (!rules.some(r => r.id === ruleId)) ruleId = rules[0].id;
     const pick = K.select(rules.map(r => [r.id, r.name + (r.enabled === false ? " (off)" : "")]), {value:ruleId, label:"Rule",
       onChange:value => { ruleId = value; render(); }});
     const out = [K.propRow("Rule", pick)];
-    const S = G.AtriumQueryService ?? await L.need("AtriumQueryService");
+    const S = G.WaffleQueryService ?? await L.need("WaffleQueryService");
     const result = await S.applicability(ruleId, {project, revision:h.revision(), enabled, documentId:doc.id, limit:100});
     if (result.status !== "complete" && result.status !== "partial") return [...out, K.notice({tone:"danger", title:"Unavailable.", text:result.diagnostic?.message})];
     const coverage = {"check-candidates":"Every check candidate", "scope-only":"Scope only", "reported-check-subjects":"Reported findings only", none:"No preview"}[result.coverage];
@@ -486,7 +486,7 @@ globalThis.AtriumQueryUI = (() => {
   function build() {
     panel = U.dockPanel({id:"design-query", title:"Query", onHide:stopSearch});
     const spec = {id:"design-query", title:"Query", element:panel.el, area:"right", action:"design-query-panel"};
-    if (G.AtriumDock?.register) G.AtriumDock.register(spec); else (G.AtriumDockPending ||= []).push(spec);
+    if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
     tabs = K.tabs([["search", "Search"], ["saved", "Saved"], ["rules", "Rules"]], {value:tab, strip:true, label:"Query views", onChange:id => setTab(id)});
     panel.strip.append(tabs); panel.strip.hidden = false;
     input = /** @type {HTMLTextAreaElement} */ (K.el("textarea", "ui-field intel-query-source"));
@@ -574,7 +574,7 @@ globalThis.AtriumQueryUI = (() => {
     if (!panel) build();
     const livePanel=panel, h=host(), project=h.project(), ticket=++openTicket;
     needWorker().catch(() => {});
-    L.need("AtriumDesignQueryParser").catch(() => {});
+    L.need("WaffleDesignQueryParser").catch(() => {});
     livePanel.show();
     if (source != null) {
       stopSearch(); dismissCompletion();

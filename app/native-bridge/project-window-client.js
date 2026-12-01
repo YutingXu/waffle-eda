@@ -2,8 +2,8 @@
 
 // A detached native WebView is a project view. Only the adopted folder's
 // authoritative editor has the capability that can write project members.
-globalThis.AtriumProjectWindowClient = (() => {
-  const G = globalThis, localKey = "projectWindows", W = G.AtriumWindowWorkspace;
+globalThis.WaffleProjectWindowClient = (() => {
+  const G = globalThis, localKey = "projectWindows", W = G.WaffleWindowWorkspace;
   let identity, ownerSession, record, viewedTab, viewedRevision, applying = false, snapshotQueue = Promise.resolve(), isWatching = false;
   let writerEpoch, viewedEpoch, refreshing = false, refreshRequests = 0, installed = false;
   const auxiliaries = new Map();
@@ -17,10 +17,10 @@ globalThis.AtriumProjectWindowClient = (() => {
     Object.assign(status, change);
     G.dispatchEvent?.(new G.CustomEvent("atrium-window-workspace-status"));
   }
-  G.AtriumLazy?.register?.("AtriumWindowsUI", {scripts:["native-bridge/window-commands-ui.js"]});
-  const host = () => G.AtriumNavHost;
-  const enabled = () => G.AtriumPrefs?.get("butter.windows") === true;
-  const native = payload => G.AtriumHost?.workspaceWindow?.(payload) ?? Promise.reject(Error("Project windows need a native editor host."));
+  G.WaffleLazy?.register?.("WaffleWindowsUI", {scripts:["native-bridge/window-commands-ui.js"]});
+  const host = () => G.WaffleNavHost;
+  const enabled = () => G.WafflePrefs?.get("butter.windows") === true;
+  const native = payload => G.WaffleHost?.workspaceWindow?.(payload) ?? Promise.reject(Error("Project windows need a native editor host."));
   const isMirror = () => identity?.writer === false;
   const diagnostic = error => host()?.info(error?.message || String(error));
   const copy = data => JSON.parse(JSON.stringify(data));
@@ -110,7 +110,7 @@ globalThis.AtriumProjectWindowClient = (() => {
   async function layoutCommand(command, args, mode, from) {
     await describe();
     if (isMirror()) return forward("layout", {command, args, mode});
-    const editor = host(), model = G.AtriumWorkspaceCommands;
+    const editor = host(), model = G.WaffleWorkspaceCommands;
     if (!model) throw Error("The window command catalogue is unavailable.");
     const preferred = command === "merge-all-windows" ? identity.window : from || identity.window;
     let current = record && {...record, current:{...record.current, focused:preferred,
@@ -150,7 +150,7 @@ globalThis.AtriumProjectWindowClient = (() => {
         viewedRevision = packet.revision;
         viewedEpoch = packet.epoch;
         if (packet.auxiliary) auxiliarySnapshot = packet.auxiliary;
-        G.AtriumStartPage?.close?.();
+        G.WaffleStartPage?.close?.();
         return true;
       } finally { applying = false; }
     });
@@ -211,7 +211,7 @@ globalThis.AtriumProjectWindowClient = (() => {
       else if (event.type === "auxiliary" && isMirror() && event.window === identity.window) auxiliarySnapshot = event.value;
       else if (event.type === "probe" && isMirror() && viewedTab === event.value?.docId) {
         applying = true;
-        try { (await G.AtriumLazy.need("AtriumCrossProbe")).go(event.value, event.keyboard); }
+        try { (await G.WaffleLazy.need("WaffleCrossProbe")).go(event.value, event.keyboard); }
         finally { applying = false; }
       }
       else if (event.type === "closed" && identity?.writer && auxiliaries.has(event.window)) auxiliaries.delete(event.window);
@@ -272,7 +272,7 @@ globalThis.AtriumProjectWindowClient = (() => {
   function submit(before, after, label) {
     const revision = viewedRevision, document = viewedTab, epoch = viewedEpoch, original = copy(before);
     return submitEdit(async () => {
-      const P = await G.AtriumLazy.need("AtriumProposal"), ops = P.diff(original, after);
+      const P = await G.WaffleLazy.need("WaffleProposal"), ops = P.diff(original, after);
       if (!ops.length) return false;
       return send("edit", {document, revision, epoch, id:G.crypto.randomUUID(), label, ops});
     });
@@ -309,7 +309,7 @@ globalThis.AtriumProjectWindowClient = (() => {
   }
 
   async function applyGuarded(session, data, replay) {
-    const editor = host(), P = await G.AtriumLazy.need("AtriumProposal");
+    const editor = host(), P = await G.WaffleLazy.need("WaffleProposal");
     await session.requireClosure({purpose:"project"});
     await editor.afterWorkspaceGesture(() => {
       checkWriter(session);
@@ -332,7 +332,7 @@ globalThis.AtriumProjectWindowClient = (() => {
         if (original.length) P.inspect({...proposal, ops:original}, project, undefined, 0, replayed);
         return;
       }
-      const accepted = P.applyChecked(project, proposal, {...replayed, validate:p => G.Atrium.validate(p, {normalize:false}),
+      const accepted = P.applyChecked(project, proposal, {...replayed, validate:p => G.Waffle.validate(p, {normalize:false}),
         edit:(change, _, touched, scope) => editor.edit(change, typeof data.label === "string" ? data.label.slice(0,120) : "Edit in another window", touched, scope)});
       if (!accepted) throw Error("The project writer declined this edit.");
     });
@@ -408,7 +408,7 @@ globalThis.AtriumProjectWindowClient = (() => {
       if (kind === "selection") return shareSelection(data);
       if (kind === "edit") return guardedEdit(session, data, packet.from);
       if (kind === "probe") {
-        const C = await G.AtriumLazy.need("AtriumCrossProbe");
+        const C = await G.WaffleLazy.need("WaffleCrossProbe");
         await session.requireClosure({purpose:"project"});
         const result = C.resolve(editor.project(), editor.defs(), data.document, data.target);
         return !!result && C.go(result, !!data.keyboard);
@@ -439,7 +439,7 @@ globalThis.AtriumProjectWindowClient = (() => {
   async function restore() {
     const owner = host()?.folderProject();
     if (!enabled() || !owner?.workspaceRecoveryReady || !owner.localState?.[localKey]) return;
-    await G.AtriumLazy.need("AtriumButterEditor");
+    await G.WaffleLazy.need("WaffleButterEditor");
     await describe();
     const pending = ownerSession.localState.workspacePending;
     if (pending) {
@@ -493,29 +493,29 @@ globalThis.AtriumProjectWindowClient = (() => {
   }
 
   function install() {
-    if (installed || !G.AtriumHost?.workspaceWindow) return;
+    if (installed || !G.WaffleHost?.workspaceWindow) return;
     installed = true;
     const actions = [["list-windows","List Windows"], ["move-tab-to-new-window","Move Tab to New Window"], ["merge-all-windows","Merge All Windows"]];
     const buttons = [];
     for (const [command,label] of actions) {
       const action = "butter.windows." + command;
-      const button = G.AtriumNavCommon.menuItem("window",action,label);
+      const button = G.WaffleNavCommon.menuItem("window",action,label);
       if (button) buttons.push(button);
       host().registerAction(action, async () => {
         if (!enabled()) return;
         try {
-          const B = await G.AtriumLazy.need("AtriumButterEditor");
-          if (command === "list-windows") (await G.AtriumLazy.need("AtriumWindowsUI")).open();
+          const B = await G.WaffleLazy.need("WaffleButterEditor");
+          if (command === "list-windows") (await G.WaffleLazy.need("WaffleWindowsUI")).open();
           else await B.apply(action, {});
         } catch (error) { diagnostic(error); }
       });
     }
-    G.AtriumPrefs.on("butter.windows", () => {
+    G.WafflePrefs.on("butter.windows", () => {
       for (const button of buttons) button.hidden = !enabled();
     });
     G.addEventListener("atrium-window-workspace-ready", () => serial(restore).catch(diagnostic));
     serial(restore).catch(diagnostic);
-    G.AtriumLazy.need("AtriumWindowsUI").then(ui => ui.installTabs(), diagnostic);
+    G.WaffleLazy.need("WaffleWindowsUI").then(ui => ui.installTabs(), diagnostic);
   }
 
   return Object.freeze({receive, serve, isMirror, visibleTabs, forward, submit, copyProject:copy, probeHere, routeProbe, install,

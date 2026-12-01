@@ -8,13 +8,13 @@ module.exports = async function visualHistoryUI(browser) {
   try {
     await S.savedViewsProject(page);
     await page.evaluate(() => {
-      const h = AtriumNavHost;
-      for (let i = 0; i < 5; i++) { const n = {id:Atrium.id(), kind:"netlabel", x:10 + i * 5, y:16, text:"N" + i}; h.edit(() => h.doc().items.push(n), "Place net label N" + i, new Set([n.id])); }
+      const h = WaffleNavHost;
+      for (let i = 0; i < 5; i++) { const n = {id:Waffle.id(), kind:"netlabel", x:10 + i * 5, y:16, text:"N" + i}; h.edit(() => h.doc().items.push(n), "Place net label N" + i, new Set([n.id])); }
       h.act("undo"); h.act("undo");
     });
     await page.evaluate(async () => {
-      (await AtriumLazy.need("AtriumPrefs")).set("butter.visualHistory", false);
-      AtriumNavHost.act("history-panel");
+      (await WaffleLazy.need("WafflePrefs")).set("butter.visualHistory", false);
+      WaffleNavHost.act("history-panel");
     });
     const panel = page.locator('.ui-dock-panel[data-dock="history"]');
     const pager = panel.locator(".hist-scrub .ui-pager");
@@ -45,11 +45,11 @@ module.exports = async function visualHistoryUI(browser) {
     assert.equal(await panel.locator(".hist-position").textContent(), "Current design");
 
     // Restore applies as one more undoable edit.
-    const before = await page.evaluate(() => AtriumNavHost.undoSteps().history.length);
+    const before = await page.evaluate(() => WaffleNavHost.undoSteps().history.length);
     await panel.locator('.hist-row[data-index="1"]').click();
     await panel.locator(".hist-design-preview[data-ready=true]").waitFor();
     await panel.getByRole("button", {name:"Restore", exact:true}).click();
-    await page.waitForFunction(n => AtriumNavHost.undoSteps().history.length !== n, before);
+    await page.waitForFunction(n => WaffleNavHost.undoSteps().history.length !== n, before);
     assert.deepEqual(page.errors, []);
     console.log("PASS the History dock: pager with slider, library rows with tiles, preview actions, pager and key stepping, restore");
   } finally { await page.close(); }

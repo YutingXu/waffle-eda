@@ -1,6 +1,6 @@
 "use strict";
-globalThis.AtriumCalculatorPanel = (() => {
-  const G = globalThis, C = G.AtriumCalc, Context = G.AtriumCalculatorContext, U = G.Atrium.units;
+globalThis.WaffleCalculatorPanel = (() => {
+  const G = globalThis, C = G.WaffleCalc, Context = G.WaffleCalculatorContext, U = G.Waffle.units;
   const specs = new Map(C.list().map(c => [c.id,c])), calculations = new Map();
   // Secondary inputs tucked into a collapsible hairline disclosure to keep primary inputs scannable.
   const SECONDARY = {
@@ -21,7 +21,7 @@ globalThis.AtriumCalculatorPanel = (() => {
     if (prefs.values && typeof prefs.values === "object") manual = prefs.values;
   } catch { /* Optional workspace preferences. */ }
   function save() { try { localStorage.setItem("atrium-calculators",JSON.stringify({current,values:manual})); } catch {} }
-  function el(tag, text, cls, attrs = {}) { return AtriumNavCommon.elWithAttributes(tag, text, cls, attrs); }
+  function el(tag, text, cls, attrs = {}) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
   function notice(cls,tone,text,actions) {
     const n = el("div",null,"ui-notice " + cls,{"data-tone":tone});
     const body = el("span",text,"ui-notice-text");
@@ -96,7 +96,7 @@ globalThis.AtriumCalculatorPanel = (() => {
     reader = Context.createReader(host);
     const subscribe = (type,fn) => listeners.push(host.on(type,fn));
     for (const type of ["selection","highlight","change","replace","document"]) subscribe(type,queue);
-    if (G.AtriumCollabLock?.on) listeners.push(G.AtriumCollabLock.on(event => {
+    if (G.WaffleCollabLock?.on) listeners.push(G.WaffleCollabLock.on(event => {
       if (active() && shown && (!event?.doc || event.doc === shown.doc.id || event.doc === shown.board?.id)) compute();
     }));
     refresh(true);
@@ -113,8 +113,8 @@ globalThis.AtriumCalculatorPanel = (() => {
     shown = pinned ? held : live;
     if (!pinned && !manualPick && shown.facts?.id && (changed || follow || !shown.facts.fields[current])) current = shown.facts.id;
     render();
-    if (shown.needsRuleQuery && !G.AtriumDesignQuery && !ruleLoad) {
-      ruleLoad = G.AtriumLazy.need("AtriumDesignQuery").then(() => {
+    if (shown.needsRuleQuery && !G.WaffleDesignQuery && !ruleLoad) {
+      ruleLoad = G.WaffleLazy.need("WaffleDesignQuery").then(() => {
         if (active()) refresh(true,true);
       },error => {if (active()) host.info(error.message);}).finally(() => {ruleLoad=null;});
     }
@@ -122,7 +122,7 @@ globalThis.AtriumCalculatorPanel = (() => {
   function boardCtx(view) {
     if (!view.board) return {};
     if (boardRead?.view !== view) {
-      const stack = G.AtriumStackup.get(view.board,view.defs);
+      const stack = G.WaffleStackup.get(view.board,view.defs);
       boardRead = {view,ctx:{doc:view.board,defs:view.defs,stack,signature:JSON.stringify(stack.layers)}};
     }
     return boardRead.ctx;
@@ -184,7 +184,7 @@ globalThis.AtriumCalculatorPanel = (() => {
       input.placeholder = inputText(f,f.default,unit);
       const physical = f.key === "rise" && f.unit === "°C" ? "Δ°C" : f.unit === "oz" ? "oz/ft²" : f.unit === "W/m·K" ? "W/m/K" : f.unit;
       const display = physical === "mm" ? unit : physical;
-      G.AtriumLazy?.numericField?.(input,{unit:display,storageUnit:physical,nanometres:physical === "mm",
+      G.WaffleLazy?.numericField?.(input,{unit:display,storageUnit:physical,nanometres:physical === "mm",
         min:f.min,max:f.max,optional:true,
         // This panel updates its calculator immediately on plain native edits.
         nativeInput:raw => !raw.trim() || Number.isFinite(Number(raw)) || f.unit === "mm" && Number.isFinite(U.parse(raw.replace(",","."),unit))});
@@ -250,7 +250,7 @@ globalThis.AtriumCalculatorPanel = (() => {
   function render() {
     if (!shown) return;
     const c = specs.get(current), ctx = c.group === "PCB" ? boardCtx(shown) : {}, unit = host.units(), fields = inputsFor(shown);
-    const layers = ctx.stack?.layers.filter(G.AtriumStackup.isCopper) || [];
+    const layers = ctx.stack?.layers.filter(G.WaffleStackup.isCopper) || [];
     const key = JSON.stringify([current,unit,layers.map(l => [l.key,l.name])]);
     controls.picker.value = current;
     if (key !== formKey) { formKey = key; paintFields(c,layers,unit); }
@@ -385,8 +385,8 @@ globalThis.AtriumCalculatorPanel = (() => {
       const now = reader.read({fresh:true,preferNet:host.highlightSelected()});
       if (!sameTarget(now,shown) || JSON.stringify(now.facts) !== JSON.stringify(shown.facts)) throw Error("The selection or design changed. Review the updated result.");
       const next = Context.plan(now,current,evaluate(now));
-      if (!next || !G.AtriumProposal.equal(next,offered)) throw Error("The design changed. Review the updated result.");
-      const count = G.AtriumProposal.applyChecked(now.project,offered.proposal,{validate:G.Atrium.validate,
+      if (!next || !G.WaffleProposal.equal(next,offered)) throw Error("The design changed. Review the updated result.");
+      const count = G.WaffleProposal.applyChecked(now.project,offered.proposal,{validate:G.Waffle.validate,
         edit:(fn,_label,touched,scope) => host.edit(fn,"Apply calculator result",() => {
           const scopes = touched();
           return scopes?.length ? scopes : [{doc:host.docById(offered.owner)}];
@@ -401,7 +401,7 @@ globalThis.AtriumCalculatorPanel = (() => {
     root.hidden = !on;
     if (on) {
       if (!root.isConnected) (document.getElementById("properties") || document.body).append(root);
-      if (G.AtriumDock) G.AtriumDock.reveal("calculators"); else document.body.classList.remove("hide-right");
+      if (G.WaffleDock) G.WaffleDock.reveal("calculators"); else document.body.classList.remove("hide-right");
       if (!observer) {
         observer = new MutationObserver(visibility);
         observer.observe(root,{attributes:true,attributeFilter:["class","hidden"]});
@@ -414,7 +414,7 @@ globalThis.AtriumCalculatorPanel = (() => {
       document.removeEventListener("visibilitychange",visibility); host.canvas()?.focus();
       live = shown = held = formTarget = null; edits = {}; calculations.clear();
     }
-    G.AtriumNavCommon?.setChecked("calculators",on);
+    G.WaffleNavCommon?.setChecked("calculators",on);
     return on;
   }
   function open(id) {
@@ -422,6 +422,6 @@ globalThis.AtriumCalculatorPanel = (() => {
     if (specs.has(id)) { current = id; manualPick = true; render(); }
     return root;
   }
-  G.AtriumNavCommon?.ready(h => { host = h; h.registerAction("calculators",() => toggle()); });
+  G.WaffleNavCommon?.ready(h => { host = h; h.registerAction("calculators",() => toggle()); });
   return {open,toggle};
 })();

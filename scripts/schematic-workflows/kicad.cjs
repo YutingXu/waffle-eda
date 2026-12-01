@@ -29,7 +29,7 @@ function readSource(id, cache) {
 
 async function openSource(page, files) {
   require(path.join(root, "app/formats/sexpr.js"));
-  const parser = globalThis.AtriumSexpr;
+  const parser = globalThis.WaffleSexpr;
   const expected = files.filter(f => f.name.endsWith(".kicad_sch")).map(f => {
     const tree = parser.parse(f.buffer.toString("utf8"));
     const paper = parser.val(tree, "paper"), axes = size[paper];
@@ -43,13 +43,13 @@ async function openSource(page, files) {
   });
   await page.locator("#file-input").setInputFiles(files);
   await page.waitForFunction(n => {
-    const p = AtriumNavHost.project();
+    const p = WaffleNavHost.project();
     return p.documents.length === n && p.documents.every(d =>
-      (globalThis.AtriumImportReports?.sourceDocument(d) || d).sourceName?.includes(".kicad_"));
+      (globalThis.WaffleImportReports?.sourceDocument(d) || d).sourceName?.includes(".kicad_"));
   }, files.length - 1, {timeout: 30000});
-  const actual = await page.evaluate(() => AtriumNavHost.project().documents.filter(d => d.kind === "schematic").map(d => {
-    const [l, t, r, b] = AtriumSchAppearance.pageBounds(d);
-    const src = globalThis.AtriumImportReports?.sourceDocument(d) || d;
+  const actual = await page.evaluate(() => WaffleNavHost.project().documents.filter(d => d.kind === "schematic").map(d => {
+    const [l, t, r, b] = WaffleSchAppearance.pageBounds(d);
+    const src = globalThis.WaffleImportReports?.sourceDocument(d) || d;
     return {name: src.sourceName.split("/").at(-1), origin: [l, t], axes: [r - l, b - t].sort((a, b) => a - b),
       labels: d.items.filter(i => i.kind === "offsheet").map(i => [i.text, i.x, i.y, i.io])};
   }));
@@ -73,7 +73,7 @@ function reopen(page, id, cache) {
 async function prepareSofle(page, cache) {
   const files = readSource(sofleVariant, cache);
   const imported = await openSource(page, files);
-  const bytes = Buffer.from(await page.evaluate(() => JSON.stringify(AtriumNavHost.project())));
+  const bytes = Buffer.from(await page.evaluate(() => JSON.stringify(WaffleNavHost.project())));
   return {bytes, design: JSON.parse(bytes), imported, verify() {
     readSource(sofleVariant, cache).forEach((file, index) => {
       assert.ok(file.buffer.equals(files[index].buffer), "A pinned source blob changed during verification.");

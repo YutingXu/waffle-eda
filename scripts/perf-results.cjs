@@ -16,7 +16,7 @@ const suites = {...require("../tests/editor/support/result-search.cjs"),
 
 function arm({ready, event, name, observationMs}) {
   const state = window.waffleResult = {name, input:null, outcome:null};
-  const sampleFrame = window.AtriumIdle?.sampleFrame ?? requestAnimationFrame.bind(window);
+  const sampleFrame = window.WaffleIdle?.sampleFrame ?? requestAnimationFrame.bind(window);
   let start, lastKey, stopFrame, results, stopChecks, matched;
   function key(e) { if (e.isTrusted) lastKey = e.timeStamp; }
   function markResult(source) {
@@ -64,11 +64,11 @@ function arm({ready, event, name, observationMs}) {
     if (event.resultRoot) {
       results = new MutationObserver(() => { if (ready(false)) markResult("mutation"); });
       results.observe(document.querySelector(event.resultRoot), {childList:true, characterData:true, subtree:true});
-      if (event.checks) stopChecks = AtriumChecks.on(() => { if (ready(false)) markResult("checks"); });
+      if (event.checks) stopChecks = WaffleChecks.on(() => { if (ready(false)) markResult("checks"); });
     }
     // A callback registered during input capture can run ahead of the editor's draw
     // in the same frame. Canvas probes verify the scene as that draw finishes.
-    if (event.canvasFrame) stopFrame = AtriumNavHost.on("frame", sample);
+    if (event.canvasFrame) stopFrame = WaffleNavHost.on("frame", sample);
     else sampleFrame(sample);
   }
   if (event.keyOrigin) window.addEventListener("keydown", key, true);
@@ -88,7 +88,7 @@ async function record(browser, url, name, out, repeat, trace) {
       localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs",version:1,values:{"butter.query":true,"butter.datasheets":true,"butter.tables":true}}));
     });
     await page.goto(url);
-    await page.waitForFunction(() => globalThis.AtriumNavHost && document.readyState === "complete");
+    await page.waitForFunction(() => globalThis.WaffleNavHost && document.readyState === "complete");
     await page.addScriptTag({path:path.resolve(__dirname,"../tests/schematic/sch-bench-project.js")});
     if (!["navigator","rename"].includes(name)) Object.assign(workload, await prepareProject(page));
     const cdp = await page.context().newCDPSession(page);

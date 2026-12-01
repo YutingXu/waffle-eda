@@ -1,21 +1,21 @@
 "use strict";
-if (!globalThis.AtriumLandContours && typeof require === "function") require("./land-contours.js");
+if (!globalThis.WaffleLandContours && typeof require === "function") require("./land-contours.js");
 
-if (!globalThis.AtriumPCBAppearance && typeof require === "function") require("./pcb-appearance.js");
+if (!globalThis.WafflePCBAppearance && typeof require === "function") require("./pcb-appearance.js");
 
 // Solder-mask openings have a physical face and an authored policy. DFM and
 // plotters can settle that policy against different defaults.
-globalThis.AtriumMaskOpenings = (() => {
+globalThis.WaffleMaskOpenings = (() => {
   const FACES = Object.freeze(["Top", "Bottom"]);
   const DEFAULTS = Object.freeze({maskExpansion:.1016,pasteExpansion:0,tentVias:true,overrideExpansions:false});
 
-  const PCB = globalThis.AtriumPCBAppearance, L = globalThis.AtriumResolvedLand;
+  const PCB = globalThis.WafflePCBAppearance, L = globalThis.WaffleResolvedLand;
   const padFaces = (layer, drill, copper) => FACES.includes(layer) ? [layer] :
     layer === "Multi" || drill > 0 && !copper ? FACES : [];
   const padLand = (item, face) => L.geometry(item, face) ??
     {...L.profile("circle",0,0,item.angle), x:item.x, y:item.y};
 
-  const C=AtriumLandContours, expandPad=C.expand;
+  const C=WaffleLandContours, expandPad=C.expand;
   const own = (item, field) => Number.isFinite(item?.[field]) ? item[field] : undefined;
   const sideOf = face => face === "Top" ? "top" : "bottom";
   function paste(item, parent, face, land, rule) {
@@ -23,7 +23,7 @@ globalThis.AtriumMaskOpenings = (() => {
     const {at,angle,mirror} = L.place(land,parent);
     const windows = Array.isArray(item.pasteApertures) ? item.pasteApertures.filter(q => q?.w > 0 && q.h > 0 && Number.isFinite(q.x) && Number.isFinite(q.y)) : [];
     if(windows.length)return windows.map(q=>({
-      at:Atrium.world([q.x,q.y],{x:at[0],y:at[1],angle,mirror}), pad:L.profile("rect",q.w,q.h,angle),
+      at:Waffle.world([q.x,q.y],{x:at[0],y:at[1],angle,mirror}), pad:L.profile("rect",q.w,q.h,angle),
       expand:"paste",expandBy:0
     }));
     let ruleExpand;
@@ -36,7 +36,7 @@ globalThis.AtriumMaskOpenings = (() => {
     return {...g,angle,...(mirror&&g.poly?{poly:g.poly.map(([x,y])=>[-x,y])}:null)};
   }
   function rulesFor(board, project) {
-    const R = globalThis.AtriumRules;
+    const R = globalThis.WaffleRules;
     if (!R?.maskRuleResolver) return null;
     const stored = project?.rules || board?.rules ? R.stored(board, project) : null;
     // The rule engine synthesizes its generic mask default for a v1 or
@@ -64,7 +64,7 @@ globalThis.AtriumMaskOpenings = (() => {
 
   function via(item, parent, face, rules, span) {
     const side = sideOf(face);
-    const VS = globalThis.AtriumViaStack, diameter = item.diameter || item.w;
+    const VS = globalThis.WaffleViaStack, diameter = item.diameter || item.w;
     if (!(diameter > 0)) return null;
     const [from, to] = span || VS?.spanOf(item) || [item.fromLayer || "Top", item.toLayer || "Bottom"];
     if (from !== face && to !== face) return null;
@@ -105,7 +105,7 @@ globalThis.AtriumMaskOpenings = (() => {
   }
 
   function rulesForView(doc,project){
-    return {mask:rulesFor(doc,project),paste:globalThis.AtriumRules?.expansionResolver?.(doc,"paste",{project})};
+    return {mask:rulesFor(doc,project),paste:globalThis.WaffleRules?.expansionResolver?.(doc,"paste",{project})};
   }
 
   function collect({item,doc,project,defs,defaults,layers,landRules,emit,nominal}){

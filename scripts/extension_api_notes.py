@@ -170,7 +170,7 @@ NOTES = {
         example='if (draft.handle) await api.proposals.review(draft.handle);'),
     "proposals.discard": dict(summary="Release a retained draft belonging to this context.", params=[("handle", "string", "A handle returned by proposals.draft.")],
         returns="True when the draft was present.", example='await api.proposals.discard(draft.handle);'),
-    "proposals.submit": dict(summary="Submit an AtriumProposal v2 you built yourself, guarded by the values you read.",
+    "proposals.submit": dict(summary="Submit an WaffleProposal v2 you built yourself, guarded by the values you read.",
         params=[("proposal", "object", '`{format: "atrium-ai", version: 2, project: name, ops: [{op: "set", target: "item" | "document" | "project" | "library", document, id, path: [...], before, after} | {op: "add" | "remove", …}]}`. Omit `before` for a field that is absent; omit `after` to delete.'),
                 ("label", "string", "Undo label.")],
         returns="`{applied}`, or `{applied: 0, declined: true}`.", limits=["MAX_OPS_PROPOSAL"],
@@ -346,7 +346,7 @@ NOTES = {
     # ---------------------------------------------------------------- logging
     "log": dict(local=True, sig="log(...values)", summary="Write to the extension's log (the same as `console.log`).", params=[("values", "...any", "")], returns="`undefined`",
         limits=["logsPerSecond"], example='api.log("checked", n, "pads");'),
-    "version": dict(local=True, value=True, sig="version", summary="The API version (`1`).", params=[], returns="`1`", example='if (api.version !== 1) throw Error("Needs AtriumAPI v1");'),
+    "version": dict(local=True, value=True, sig="version", summary="The API version (`1`).", params=[], returns="`1`", example='if (api.version !== 1) throw Error("Needs WaffleAPI v1");'),
 }
 
 GLOBALS = [

@@ -1,9 +1,9 @@
 "use strict";
 // Editor-owned insert and secondary actions for the shared palette and search index.
 // Capture nearby geometry once per invocation. Every placement rechecks its original document.
-globalThis.AtriumPaletteActions = (() => {
-  const G = globalThis, model = () => G.Atrium, sch = () => G.AtriumSchObjects;
-  const need = name => G[name] ? Promise.resolve(G[name]) : G.AtriumLazy.need(name);
+globalThis.WafflePaletteActions = (() => {
+  const G = globalThis, model = () => G.Waffle, sch = () => G.WaffleSchObjects;
+  const need = name => G[name] ? Promise.resolve(G[name]) : G.WaffleLazy.need(name);
   const named = (id, label, value) => ({id, label, type:"text", value});
   const choices = (id, label, value, choices) => ({id, label, type:"select", value, choices});
   const widths = (w, h) => [{id:"w", label:"Width (mm)", type:"number", value:w}, {id:"h", label:"Height (mm)", type:"number", value:h}];
@@ -45,13 +45,13 @@ globalThis.AtriumPaletteActions = (() => {
     const around = view.query(doc, host.defs(), [point[0] - radius, point[1] - radius, point[0] + radius, point[1] + radius]);
     if (doc.kind === "pcb") {
       const hit = host.hitAt(point), at = host.snapAt(point);
-      const target = hit && G.AtriumCrossProbe?.targetAt(doc, host.defs(), hit, point);
+      const target = hit && G.WaffleCrossProbe?.targetAt(doc, host.defs(), hit, point);
       const primary = ctx.selection?.[0], selected = primary && doc.items.find(i => i.id === primary);
       return {documentToken:documentToken(doc), net:target?.net || host.netAt?.(at)?.net || hit?.net || selected?.net || host.highlight() || "",
         track:around.some(i => i.kind === "track" && i.points.some((p, k) => k && model().nearSegment(point, i.points[k - 1], p) <= radius))};
     }
     const inside = around.filter(i => {
-      if (i.kind !== "textframe" && !G.AtriumNotebook?.isNote?.(i)) return false;
+      if (i.kind !== "textframe" && !G.WaffleNotebook?.isNote?.(i)) return false;
       return point[0] >= i.x && point[0] <= i.x + i.w && point[1] >= i.y && point[1] <= i.y + i.h;
     }).sort((a, b) => a.w * a.h - b.w * b.h || String(a.id).localeCompare(String(b.id)));
     const end = danglingEnd(host, around, point, radius);
@@ -78,8 +78,8 @@ globalThis.AtriumPaletteActions = (() => {
   }
   async function placeLibrary(def, request, value) {
     const ctx = request.context, {host} = ctx, source = request.library;
-    const [library, placement] = await Promise.all([source ? need("AtriumLibrary") : null,
-      ctx.kind === "schematic" ? need("AtriumSchPlace") : null]);
+    const [library, placement] = await Promise.all([source ? need("WaffleLibrary") : null,
+      ctx.kind === "schematic" ? need("WaffleSchPlace") : null]);
     // The library panel's source-aware copy operation preserves attribution and family membership.
     const doc = owner(ctx), project = host.project();
     if (!["schematic", "pcb"].includes(doc.kind) || !model().geometries(def, doc.kind)) throw Error("This part has no geometry for the active editor.");
@@ -113,7 +113,7 @@ globalThis.AtriumPaletteActions = (() => {
   const nonempty = (v, fallback) => String(v ?? "").trim() || fallback;
   const characteristic = (v, d) => Number.isFinite(+v) && +v > 0 && +v <= 100000 ? +v : d;
   async function arm(request, id, start = false) {
-    const ctx = request.context, {host} = ctx, lazy = G.AtriumLazy;
+    const ctx = request.context, {host} = ctx, lazy = G.WaffleLazy;
     const names = lazy?.forAction(id, ctx.kind);
     if (names) await lazy.need(names);
     owner(ctx); host.act(id);
@@ -122,14 +122,14 @@ globalThis.AtriumPaletteActions = (() => {
   const projected = (ctx, family) => ctx.kind === "pcb" ? family.footprint : family.symbol;
   function basicResistor(ctx) {
     const known = ctx.host.defs().get("std-r") || ctx.host.project().library.find(d => d.catalogueId === "std-r");
-    const starter = G.AtriumParts?.catalogue?.find(d => d.id === "std-r");
+    const starter = G.WaffleParts?.catalogue?.find(d => d.id === "std-r");
     return [known, starter].find(def => def && projected(ctx, def));
   }
   function resistor(ctx) {
     const def = basicResistor(ctx);
     if (!def) return null;
     const raw = r => nonempty(r.values?.value, r.argument || def.value || "10k");
-    const valueOf = r => G.AtriumGenericParts?.parseValue(raw(r), "resistor")?.text;
+    const valueOf = r => G.WaffleGenericParts?.parseValue(raw(r), "resistor")?.text;
     return row("resistor", "Resistor", def.footprint?.name || "Library component", "res resistance ohm component part footprint passive", r => {
       const value = valueOf(r);
       if (!value) throw Error("Enter a resistance such as 10k, 4k7 or 220 Ω.");
@@ -153,7 +153,7 @@ globalThis.AtriumPaletteActions = (() => {
     }
     try {
       if (!valid()) return;
-      const media = await need("AtriumNotebookImageUI");
+      const media = await need("WaffleNotebookImageUI");
       if (!valid() || source === "camera" && !media.canCamera()) return;
       return await media.insert({host, point:ctx.point, source, signal:operation.signal});
     } finally {
@@ -161,8 +161,8 @@ globalThis.AtriumPaletteActions = (() => {
     }
   }
   function mediaEntries(ctx, modules) {
-    const backend = G.AtriumNotebookImageUI, host = G.AtriumHost, session = ctx.host.folderProject?.();
-    if (!(backend?.insert || modules.includes("AtriumNotebookImageUI")) || !session || session.readOnly || !session.canEdit?.(ctx.docId)) return [];
+    const backend = G.WaffleNotebookImageUI, host = G.WaffleHost, session = ctx.host.folderProject?.();
+    if (!(backend?.insert || modules.includes("WaffleNotebookImageUI")) || !session || session.readOnly || !session.canEdit?.(ctx.docId)) return [];
     const pick = !!(host?.folderPickAsset && host.folderStageAsset), camera = !!host?.notebookTransfer &&
       (backend?.canCamera?.() ?? ((G.navigator?.maxTouchPoints || 0) > 0 && !!G.HTMLInputElement && "capture" in G.HTMLInputElement.prototype));
     return [
@@ -175,13 +175,13 @@ globalThis.AtriumPaletteActions = (() => {
         {group:"Notes", icon:source === "pdf" ? "book" : "dview", boost:ctx.notebook ? 150 : 0}));
   }
   function noteEntries(ctx) {
-    const modules = G.AtriumLazy?.modules?.() || [], out = mediaEntries(ctx, modules);
-    if (G.AtriumRichText?.insert || modules.includes("AtriumRichText")) {
+    const modules = G.WaffleLazy?.modules?.() || [], out = mediaEntries(ctx, modules);
+    if (G.WaffleRichText?.insert || modules.includes("WaffleRichText")) {
       const levels = ["h1","h2","h3"].map((value,i) => ({value,label:"Heading " + (i+1)}));
       for (const [id, label, style, keywords] of [["rich-text","Rich Text","paragraph","formatted note annotation paragraph"],
         ["heading","Heading","h1","title heading notebook"], ["checklist","Checklist","check","todo task check list"]]) {
         out.push(row(id, label, "Schematic notes", keywords, async request => {
-          const notes = await need("AtriumRichText"); owner(request.context);
+          const notes = await need("WaffleRichText"); owner(request.context);
           const heading = request.values?.level;
           return notes.insert(request, style === "h1" && levels.some(option => option.value === heading) ? heading : style);
         }, {group:"Notes", boost:ctx.notebook ? 160 : 0, icon:style === "check" ? "dtable" : "dtext",
@@ -190,20 +190,20 @@ globalThis.AtriumPaletteActions = (() => {
             preview:r => ({kind:"text", title:label, text:r.argument || "Checklist"})} : {})}));
       }
     }
-    if (G.AtriumCalculationSheet?.compose || modules.includes("AtriumCalculationSheet")) {
+    if (G.WaffleCalculationSheet?.compose || modules.includes("WaffleCalculationSheet")) {
       out.push(row("calculation", "Calculation", "Schematic notes", "expression formula engineering units assertion block", async request => {
         const {context:c, argument, signal} = request;
         if (signal?.aborted) return;
-        const sheet = await need("AtriumCalculationSheet"); owner(c);
+        const sheet = await need("WaffleCalculationSheet"); owner(c);
         if (!signal?.aborted) return sheet.compose(c.host, null, {...c, source:argument || ""});
       }, {group:"Notes", icon:"measure", inline:["calc"], boost:ctx.notebook ? 160 : 0}));
     }
-    if (G.AtriumMathEditor?.open || modules.includes("AtriumMathEditor")) {
+    if (G.WaffleMathEditor?.open || modules.includes("WaffleMathEditor")) {
       out.push(row("math", "Equation", "Schematic notes", "math latex formula equation", async request => {
-        const editor = await need("AtriumMathEditor"); owner(request.context); return editor.open(request);
+        const editor = await need("WaffleMathEditor"); owner(request.context); return editor.open(request);
       }, {group:"Notes", icon:"measure", inline:["math"], boost:ctx.notebook ? 160 : 0,
         preview:async request => {
-          await need("AtriumMathEditor");
+          await need("WaffleMathEditor");
           return {kind:"equation", tex:request.argument || ""};
         }}));
     }
@@ -224,7 +224,7 @@ globalThis.AtriumPaletteActions = (() => {
         const at = anchor(c, true), text = nonempty(values?.name, name), direction = S.IO.includes(values?.io) ? values.io : "unspecified";
         return add(c, "Place " + title, () => kind === "netlabel"
           ? {id:model().id(), kind, x:at[0], y:at[1], text}
-          : S.make(kind, at, {text, io:direction, ...(kind === "power" ? {style:G.AtriumSchPlace?.powerStyleFor(text) || (/^(?:GND|VSS)$/i.test(text) ? "gnd" : "bar")} : {})}));
+          : S.make(kind, at, {text, io:direction, ...(kind === "power" ? {style:G.WaffleSchPlace?.powerStyleFor(text) || (/^(?:GND|VSS)$/i.test(text) ? "gnd" : "bar")} : {})}));
       }, {boost:endpoint, options:opts}));
     }
     const sheets = ctx.host.project().documents.filter(d => d.kind === "schematic" && d.id !== ctx.docId);
@@ -250,7 +250,7 @@ globalThis.AtriumPaletteActions = (() => {
     for (const [kind,title,words] of [["sticky","Sticky note","annotation rich text"],["callout","Callout","anchor target pin leader annotation"],
       ["reviewChecklist","Review checklist","linked comments tasks"],["sketch","Sketch","draw pen ink highlighter eraser"]]) {
       out.push(row("notes-"+kind,title,"Schematic notes",words,async ({context:c,values,argument})=>{
-        const ui=await need("AtriumReviewNotes"),at=anchor(c);
+        const ui=await need("WaffleReviewNotes"),at=anchor(c);
         return ui.place(kind,at,argument || values?.text);
       },{group:"Notes",boost:note,...(kind==="sketch"?{}:{options:[named("text","Text",kind==="reviewChecklist"?"Review item":title)]})}));
     }
@@ -262,7 +262,7 @@ globalThis.AtriumPaletteActions = (() => {
     const boost = ctx.net ? 130 : 0;
     out.push(row("pcb-track", "Route Track", ctx.net || "Start routing at this point", "track wire route interactive routing", r => arm(r, "route", true), {boost}));
     out.push(row("pcb-via", "Via", "Board layout", "place via drill plated through hole", async ({context:c}) => {
-      const V = await need("AtriumViaStack"), p = anchor(c);
+      const V = await need("WaffleViaStack"), p = anchor(c);
       return add(c, "Place Via", (doc, project) => V.place(doc, {id:model().id(), x:p[0], y:p[1], net:c.net || ""}, {project}));
     }));
     out.push(row("pcb-text", "Board Text", "Top overlay", "silk legend label text", ({context:c, values:v}) => {
@@ -272,11 +272,11 @@ globalThis.AtriumPaletteActions = (() => {
     for (const [id, title, detail] of [
       ["pcb-polygon", "Polygon Pour", "Start the copper boundary"], ["pcb-keepout-region", "Keepout Region", "Start the keepout boundary"],
       ["pcb-dim-linear", "Linear Dimension", "Place the first dimension point"]
-    ]) out.push(row(id, title, detail, "board " + id.replace(/-/g, " "), async ({context:c}) => {const D = await need("AtriumPCBDraw"); owner(c); D.startAt(id, c.point, c.net);}));
+    ]) out.push(row(id, title, detail, "board " + id.replace(/-/g, " "), async ({context:c}) => {const D = await need("WafflePCBDraw"); owner(c); D.startAt(id, c.point, c.net);}));
     // These commands use the track or net captured when the palette opened.
     out.push(row("pcb-tune", "Tune Track Length", ctx.net || "Interactive length tuning", "track delay length tuning routing", r => arm(r, "length-tune", ctx.track), {kind:"command", boost}));
     out.push(row("pcb-class", "Edit Net Class", ctx.net || "Signals and tags", "net class tag membership rules", async ({context:c}) => {
-      const S = await need("AtriumSignalsPanel"); owner(c); return S.show(c.host, c.net || "");
+      const S = await need("WaffleSignalsPanel"); owner(c); return S.show(c.host, c.net || "");
     }, {kind:"command", boost}));
     return out;
   }
@@ -286,7 +286,7 @@ globalThis.AtriumPaletteActions = (() => {
     if (ctx.kind === "ipc") return s.families().map(f => row("ipc-" + f.id, f.title, "IPC Footprint Wizard", [f.id, f.group, f.keywords, ...f.presets].filter(Boolean).join(" "), ({values}) => s.chooseFamily(f.id, values?.preset), {
       icon:"chip", options:f.presets.length ? [choices("preset", "Package", f.presets[0], f.presets.map(v => ({label:v, value:v})))] : [],
       preview:({values}) => {
-        try {return {kind:"footprint", def:G.AtriumFootprintWizard.generate(G.AtriumFootprintWizard.defaults(f.id, values?.preset || f.presets[0]))};}
+        try {return {kind:"footprint", def:G.WaffleFootprintWizard.generate(G.WaffleFootprintWizard.defaults(f.id, values?.preset || f.presets[0]))};}
         catch {return {kind:"text", title:f.title, text:[f.group, ...f.presets.slice(0,5)].join(" · ")};}
       }
     }));
@@ -300,7 +300,7 @@ globalThis.AtriumPaletteActions = (() => {
     const out = [row("drawing-sheet", "Drawing Sheet", "Add a page to this drawing", "page sheet fabrication", r => arm(r,"drawing-sheet"))];
     for (const [id, label, detail] of [["board","Board Fabrication View","Board outline and holes"], ["assembly","Assembly View","Board components"], ["bom","Bill of Materials Table","Live board parts table"], ["text","Drawing Text","Sheet annotation"], ["line","Drawing Line","Start the line at this point"]]) {
       out.push(row("drawing-" + id, label, detail, "draft manufacturing drawing " + id, async ({context:c, values}) => {
-        const D = await need("AtriumDrawing"); owner(c);
+        const D = await need("WaffleDrawing"); owner(c);
         const op = id === "line" ? "drawing-line" : id === "text" ? {op:"add_text", text:nonempty(values?.text,"Text")} : {op:"add_view", type:id};
         return D.placeAt(id === "text" || id === "line" ? id : "view", op, c.point);
       }, id === "text" ? {options:[named("text","Text","Text")]} : {}));
@@ -312,7 +312,7 @@ globalThis.AtriumPaletteActions = (() => {
     for (const [key, label] of [["rows","Add Board Row"], ["cols","Add Board Column"]]) {
       if ((ctx.host.doc().panel?.[key] || 2) >= 30) continue;
       out.push(row("panel-" + key, label, "Panel board array", "repeat board instance " + key, async ({context:c}) => {
-        const P = await need("AtriumPanel"), d = owner(c);
+        const P = await need("WafflePanel"), d = owner(c);
         const old = P.normalize(d.panel);
         if (old[key] >= 30) return;
         c.host.edit(() => {d.panel = P.normalize({...old, [key]:old[key] + 1});}, label);
@@ -327,7 +327,7 @@ globalThis.AtriumPaletteActions = (() => {
     const providers = {schematic, pcb, drawing:drawings, panel:panels};
     const out = providers[ctx.kind]?.(ctx) || [];
     if (ctx.kind === "schematic" || ctx.kind === "pcb") {const r = resistor(ctx); if (r) out.push(r);}
-    if (ctx.selection?.length && G.AtriumMacros) for (const macro of G.AtriumMacros.selectionCommands()) {
+    if (ctx.selection?.length && G.WaffleMacros) for (const macro of G.WaffleMacros.selectionCommands()) {
       out.push(row("macro-" + macro.id, macro.name, "Run on selection", "macro " + macro.alias, ({context}) => {
         owner(context);
         const selected = context.host.selection();
@@ -349,7 +349,7 @@ globalThis.AtriumPaletteActions = (() => {
   function actions(entry, request) {
     const ctx = request?.context, h = ctx?.host, t = entry?.target;
     if (!h || !t || ctx.surface || !["part", "library", "net"].includes(t.type)) return [];
-    const project = h.project(), defs = h.defs(), index = G.AtriumPalette.index?.(), out = [];
+    const project = h.project(), defs = h.defs(), index = G.WafflePalette.index?.(), out = [];
     const include = (id, label, fn) => out.push({id, label, run:() => {
       if (h.project() !== project) throw Error("The project changed. Search again.");
       return fn();
@@ -361,14 +361,14 @@ globalThis.AtriumPaletteActions = (() => {
       function activate() {if (h.currentId() !== d.id) h.selectDocument(d.id);}
       include("highlight", "Highlight Net", () => {activate(); h.setHighlight(t.net);});
       include("select", "Select All on Net", async () => {
-        const tools = await need("AtriumAltiumKeys"); if (h.project() !== project) return;
+        const tools = await need("WaffleAltiumKeys"); if (h.project() !== project) return;
         activate(); tools.selectNet(t.net);
       });
       const board = d.kind === "pcb" ? d : project.documents.find(x => x.kind === "pcb" && docs?.has(x.id));
       if (board) {
-        include("class", "Edit Net Class", async () => {const S = await need("AtriumSignalsPanel"); if (h.project() !== project) return; h.selectDocument(board.id); S.show(h, t.net);});
+        include("class", "Edit Net Class", async () => {const S = await need("WaffleSignalsPanel"); if (h.project() !== project) return; h.selectDocument(board.id); S.show(h, t.net);});
         include("length", "Show Routed Length", async () => {
-          const L = await need("AtriumLength");
+          const L = await need("WaffleLength");
           if (h.project() !== project) return;
           const m = L.netLength(board, h.defs(), t.net, {project, revision:h.revision()});
           h.info(t.net + " · " + model().units.format(m.length, h.units()) + " routed" + (m.unrouted ? " · incomplete" : ""));
@@ -378,24 +378,24 @@ globalThis.AtriumPaletteActions = (() => {
     }
     const doc = t.docId && h.docById(t.docId), item = doc?.items.find(i => i.id === t.id && i.kind === "part");
     const rec = t.type === "library" ? index?.get(entry.key) : null;
-    const def = item ? defs.get(item.def) : rec?.def || defs.get(t.id) || G.AtriumCatalogue?.get?.(t.id, {project});
+    const def = item ? defs.get(item.def) : rec?.def || defs.get(t.id) || G.WaffleCatalogue?.get?.(t.id, {project});
     if (!def) return [];
     if ((ctx.kind === "pcb" || ctx.kind === "schematic") && (projected(ctx, def) || projected(ctx, def.stub || {})))
       include("place", ctx.kind === "pcb" ? "Place Footprint" : "Place Component", async () => {
-        const loaded = def.stub && rec?.library ? await (await need("AtriumLibrarySources")).load(rec.library, def.id) : def;
+        const loaded = def.stub && rec?.library ? await (await need("WaffleLibrarySources")).load(rec.library, def.id) : def;
         return placeLibrary(loaded, {...request, library:rec?.library, part:item}, item?.value);
       });
     const P = model().partParameters, parameters = P.parameters(item, def);
     const url = datasheetOf(item, def, parameters);
-    if (url && (G.AtriumHost?.openURL || !G.AtriumHost && G.open)) include("datasheet", "Open Datasheet", () => {
-      if (G.AtriumHost?.openURL) return G.AtriumHost.openURL(url);
+    if (url && (G.WaffleHost?.openURL || !G.WaffleHost && G.open)) include("datasheet", "Open Datasheet", () => {
+      if (G.WaffleHost?.openURL) return G.WaffleHost.openURL(url);
       G.open(url, "_blank", "noopener,noreferrer");
     });
     if (rec?.library || defs.has(def.id)) include("library", "Show in Library", async () => {
-      await G.AtriumLazy.need(["AtriumLibrary", "AtriumEditorWorkflows"]); if (h.project() !== project) return;
-      h.act("library"); G.AtriumLibrary.reveal(def, rec?.library);
+      await G.WaffleLazy.need(["WaffleLibrary", "WaffleEditorWorkflows"]); if (h.project() !== project) return;
+      h.act("library"); G.WaffleLibrary.reveal(def, rec?.library);
     });
-    const X = G.AtriumCrossProbe, target = item && X?.targetAt(doc, defs, item);
+    const X = G.WaffleCrossProbe, target = item && X?.targetAt(doc, defs, item);
     if (target && X.resolve(project, defs, doc.id, target)) include("crossprobe", doc.kind === "pcb" ? "Show in Schematic" : "Show on Board", () => X.probe(target));
     const mpn = P.fieldOf(parameters).mpn || item?.mpn || def.mpn;
     if (mpn && G.navigator?.clipboard?.writeText) include("mpn", "Copy MPN", async () => {await G.navigator.clipboard.writeText(mpn); h.info("Copied " + mpn);});
@@ -403,4 +403,4 @@ globalThis.AtriumPaletteActions = (() => {
   }
   return {context, entries, placeLibrary, surface, actions};
 })();
-globalThis.AtriumPalette?.registerProvider?.("builtin", AtriumPaletteActions.entries);
+globalThis.WafflePalette?.registerProvider?.("builtin", WafflePaletteActions.entries);

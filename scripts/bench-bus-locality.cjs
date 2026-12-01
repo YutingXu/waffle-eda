@@ -28,7 +28,7 @@ const compareEnd = "function consider(e, order) {";
 globalThis.busBenchEnd = () => { if (region) region.endpointComparisons++; };
 if (bus.includes(compareEnd)) bus = bus.replace(compareEnd,compareEnd+" globalThis.busBenchEnd();");
 vm.runInThisContext(bus,{filename:path.join(app,"pcb/bus-route.js")});
-const project = AtriumIO.read("MainBoard_6_layers.PcbDoc",new Uint8Array(bytes));
+const project = WaffleIO.read("MainBoard_6_layers.PcbDoc",new Uint8Array(bytes));
 const board = project.documents.find(d => d.kind === "pcb"), defs = new Map(project.library.map(d => [d.id,d]));
 const nets = [...new Set(board.items.filter(t => t.kind === "track" && t.net).map(t => t.net))].slice(0,11);
 let reads = 0;
@@ -36,7 +36,7 @@ board.items = new Proxy(board.items,{get(target,key,receiver) {
   if (typeof key === "string" && /^\d+$/.test(key)) reads++;
   return Reflect.get(target,key,receiver);
 }});
-const U = AtriumUndoStore, B = AtriumBusRoute, opts = {project,revision:1,halos:false}, phases = [];
+const U = WaffleUndoStore, B = WaffleBusRoute, opts = {project,revision:1,halos:false}, phases = [];
 U.touch(project); U.sync(project);
 function measure(phase, run) {
   reads = 0; region = {endpointComparisons:0,queries:0,candidates:0,exact:0,unique:new Set(),exactUnique:new Set()};
@@ -45,7 +45,7 @@ function measure(phase, run) {
   phases.push({phase,sourceSlots:reads,ms,...bus.includes(compareEnd) ? {endpointComparisons} : {},queries,candidates,uniqueCandidates:unique.size,distances:exact,uniqueDistances:exactUnique.size,...value?.status ? {status:value.status} : {}});
   return value;
 }
-const W = measure("cold obstacle index",()=>AtriumRouter.world(board,defs,opts));
+const W = measure("cold obstacle index",()=>WaffleRouter.world(board,defs,opts));
 function session(label) {
   const members = measure(label+" source pick",()=>B.membersNear(board,defs,nets,[12,1],opts));
   const s = measure(label+" begin",()=>B.begin(board,defs,{...opts,members}));
@@ -53,7 +53,7 @@ function session(label) {
   measure(label+" changed point",()=>s.move([61,30])); s.cancel();
 }
 session("cold"); session("repeated");
-const index = globalThis.AtriumLength.routingIndex?.(board,defs,opts);
+const index = globalThis.WaffleLength.routingIndex?.(board,defs,opts);
 const selected = index ? nets.map(net=>({net,sourceRows:index.itemsFor(net).length,endpoints:index.groups.get(net)?.endpoints?.length || 0})) : null;
 const undo = [], redo = [];
 function edit(fn) { const mark=U.mark(project,{}); fn(); U.checkpoint(undo,redo,mark); U.touch(project); U.sync(project); opts.revision++; }

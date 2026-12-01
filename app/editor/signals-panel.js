@@ -4,24 +4,24 @@
 // store, from schematic directives, or the legacy classes and pairs read as signals), their legs, nets and
 // the series parts they cross; tags with their members; name-based suggestions (net-intent.js) to accept or
 // decline; and the issues the model reports (span conflicts, unpaired stages, assumed polarity).
-// Every change is one undo step through AtriumSignals.edit. Signals from schematic directives are read-only
+// Every change is one undo step through WaffleSignals.edit. Signals from schematic directives are read-only
 // here: Go to directive, or Detach (makes it a stored signal; the directive is removed in the same step).
 //
-//   AtriumSignalsPanel.rows(project, board, {query, filter}) -> view model rows (headless; tests)
-//   AtriumSignalsPanel.actions: newSignal, makeDiff, flip, tag, untag, rename, split, merge, remove, accept,
+//   WaffleSignalsPanel.rows(project, board, {query, filter}) -> view model rows (headless; tests)
+//   WaffleSignalsPanel.actions: newSignal, makeDiff, flip, tag, untag, rename, split, merge, remove, accept,
 //     decline, detach, createFromNets: (project, board, ...) -> message (DOM-free; called inside host.edit)
 //   Create from nets… (Altium's Create From Nets): an inline chooser (no pop-up) of the board's nets, checked
 //     from the selection; makes a differential pair, a bus or a tagged group with a preview, in one undo step.
-//   AtriumSignalsPanel.toggle(host, show), install(host)
-// Lazy (app/lazy.js "AtriumSignalsPanel", action "signals-panel").
-globalThis.AtriumSignalsPanel = (() => {
-  const G = globalThis, S = () => G.AtriumSignals || fail("Signals are not loaded.");
+//   WaffleSignalsPanel.toggle(host, show), install(host)
+// Lazy (app/lazy.js "WaffleSignalsPanel", action "signals-panel").
+globalThis.WaffleSignalsPanel = (() => {
+  const G = globalThis, S = () => G.WaffleSignals || fail("Signals are not loaded.");
   const fail = m => { throw Error(m); };
   const lower = s => String(s).toLowerCase();
   const natural = (a, b) => String(a).localeCompare(String(b), undefined, {numeric: true, sensitivity: "base"});
   const KIND = {single: "Single-ended", diff: "Differential", bus: "Bus"};
   const boardOf = (project, doc) => doc?.kind === "pcb" ? doc : project?.documents?.find(d => d.kind === "pcb") || null;
-  const uid = () => G.Atrium.id();
+  const uid = () => G.Waffle.id();
 
   // ------------------------------------------------------------------ view model (DOM-free)
   const declared = project => project?.signals?.declined || {};
@@ -31,7 +31,7 @@ globalThis.AtriumSignalsPanel = (() => {
   // by itself.
   const CHOKE = /^(L|FL|T|CMC|TR)\d/i;
   function chokeSuggestions(project, M, declinedKeys) {
-    const N = G.AtriumNetIntent, out = [], store = project?.signals;
+    const N = G.WaffleNetIntent, out = [], store = project?.signals;
     if (!N?.pairs) return out;
     for (const sig of M.signals) {
       if (sig.kind !== "diff") continue;
@@ -57,9 +57,9 @@ globalThis.AtriumSignalsPanel = (() => {
   }
   function suggestions(project, board, M) {
     // Pairs, buses, rails and grounds from the project's names and pins (net-intent-index.js, docs/design/net-intent.md P1).
-    const X = G.AtriumNetIntentIndex;
+    const X = G.WaffleNetIntentIndex;
     if (X?.suggest) return [...X.suggest(project, {used: new Set(M.byNet.keys())}), ...chokeSuggestions(project, M, declared(project))];
-    const N = G.AtriumNetIntent, out = [];
+    const N = G.WaffleNetIntent, out = [];
     if (!N?.pairs) return out;
     const used = new Set(); for (const s of M.signals) for (const l of s.legs || []) for (const n of l.nets) used.add(n);
     const nets = new Set(); for (const i of board.items || []) { if (i.net) nets.add(i.net); for (const n of Object.values(i.pinNets || {})) if (n) nets.add(n); }
@@ -108,7 +108,7 @@ globalThis.AtriumSignalsPanel = (() => {
       return S().edit(project, st => {
         if (kind === "diff") {
           if (nets.length !== 2) fail("A differential signal needs two nets.");
-          const o = G.AtriumNetIntent?.orient?.(nets) || {positive: nets[0], negative: nets[1]};
+          const o = G.WaffleNetIntent?.orient?.(nets) || {positive: nets[0], negative: nets[1]};
           st.signals.push({id: uid(), name: nameFree(st, name || o.positive.replace(/[_+-]?(?:P|DP|N|DM)$/i, "") || nets[0]), kind: "diff", legs: [{polarity: 1, nets: [o.positive]}, {polarity: -1, nets: [o.negative]}], ...(tags?.length ? {tags} : {}), origin: "user"});
         } else st.signals.push({id: uid(), name: nameFree(st, name || nets[0]), kind: "single", legs: [{nets: [...new Set(nets)]}], ...(tags?.length ? {tags} : {}), origin: "user"});
         return "Signal " + st.signals.at(-1).name + " declared";
@@ -122,7 +122,7 @@ globalThis.AtriumSignalsPanel = (() => {
         let pair = nets ? [...nets] : null, keep = null;
         if (ids?.length === 2) { const [a, b] = ids.map(id => signalIn(st, id)); if (a.kind !== "single" || b.kind !== "single") fail("Choose two single-ended signals."); pair = [a.legs[0].nets[0], b.legs[0].nets[0]]; keep = a; st.signals.splice(st.signals.indexOf(b), 1); }
         if (pair?.length !== 2) fail("Choose two nets or two signals.");
-        const o = G.AtriumNetIntent?.orient?.(pair) || {positive: pair[0], negative: pair[1]};
+        const o = G.WaffleNetIntent?.orient?.(pair) || {positive: pair[0], negative: pair[1]};
         const rec = keep || {id: uid(), origin: "user"};
         Object.assign(rec, {name: nameFree(st, name || keep?.name || o.positive, rec.id), kind: "diff", legs: [{polarity: 1, nets: [o.positive]}, {polarity: -1, nets: [o.negative]}]});
         if (!keep) st.signals.push(rec);
@@ -184,7 +184,7 @@ globalThis.AtriumSignalsPanel = (() => {
         st.series = {...(st.series || {}), [g.part]: g.pins.map(x => [String(x[0]), String(x[1])])};
         return g.ref + " carries " + g.signal + " (pins " + g.pins.map(x => x.join("–")).join(", ") + ")";
       });
-      if (g.members && G.AtriumNetIntentIndex) return G.AtriumNetIntentIndex.accept(project, g);
+      if (g.members && G.WaffleNetIntentIndex) return G.WaffleNetIntentIndex.accept(project, g);
       return S().edit(project, st => {
         st.signals.push({id: uid(), name: nameFree(st, g.name), kind: "diff", legs: [{polarity: 1, nets: [g.positive]}, {polarity: -1, nets: [g.negative]}], intent: {role: "pairMember", source: "name"}, origin: "suggestion"});
         return "Differential signal " + g.name + " declared";
@@ -193,11 +193,11 @@ globalThis.AtriumSignalsPanel = (() => {
     // Create from nets (Altium's Create From Nets): the chosen nets become a pair (or every name pair among
     // them), a bus or a tagged group, as accepting the matching suggestion does (net-intent-index.js).
     /** @param {any} project @param {any} board @param {{kind?: string, nets?: string[], name?: string, tag?: string}} o */
-    createFromNets(project, board, o) { return (G.AtriumNetIntentIndex || fail("Net intent is not loaded.")).createFrom(project, o); },
+    createFromNets(project, board, o) { return (G.WaffleNetIntentIndex || fail("Net intent is not loaded.")).createFrom(project, o); },
     // Every suggestion of one kind (the group's Accept all), as one step.
-    acceptAll(project, board, {suggestions: list}) { return G.AtriumNetIntentIndex.acceptAll(project, list); },
+    acceptAll(project, board, {suggestions: list}) { return G.WaffleNetIntentIndex.acceptAll(project, list); },
     decline(project, board, {suggestion: g}) {
-      if (g.members && G.AtriumNetIntentIndex) return G.AtriumNetIntentIndex.decline(project, g);
+      if (g.members && G.WaffleNetIntentIndex) return G.WaffleNetIntentIndex.decline(project, g);
       return S().edit(project, st => { st.declined = {...(st.declined || {}), [g.key]: {date: new Date().toISOString().slice(0, 10), kind: g.kind}}; return "Suggestion " + g.name + " declined"; });
     },
     // A directive-derived signal becomes a stored one; its directive fields are removed from the sheet.
@@ -228,7 +228,7 @@ globalThis.AtriumSignalsPanel = (() => {
     if (action === "list") return {document_id: board.id, ...H.page(rows(p, board, {query: a.filter, filter: a.kind || "all"}), a)};
     if (action === "get") { const r = rows(p, board, {filter: "all"}).find(x => x.type === "signal" && lower(x.name) === lower(a.name || "")) || fail("No signal is named " + a.name + "."); const m = M(); return {document_id: board.id, signal: r, stages: m.stages().filter(x => x.id === r.id), paths: m.paths().filter(x => x.id === r.id).map(x => ({name: x.name, auto: x.auto, nets: x.nets || null}))}; }
     if (action === "suggest") return {document_id: board.id, suggestions: suggestions(p, board, M())};
-    if ((action === "conventions" || action === "complete") && G.AtriumNetIntentIndex) return {document_id: board.id, ...G.AtriumNetIntentIndex.headless(a, H)};
+    if ((action === "conventions" || action === "complete") && G.WaffleNetIntentIndex) return {document_id: board.id, ...G.WaffleNetIntentIndex.headless(a, H)};
     if (action === "legacy") return {document_id: board.id, ...M().legacy()};
     if (action === "create_from_nets") {
       const kind = a.kind || "diff", nets = a.nets || [];
@@ -236,7 +236,7 @@ globalThis.AtriumSignalsPanel = (() => {
       const known = new Set(boardNets(board)), missing = nets.filter(n => !known.has(n));
       if (missing.length) fail("Nets not found on the selected PCB: " + missing.join(", ") + ".");
       const opts = {kind, nets, name: a.name, tag: a.tag};
-      return preview ? {document_id: board.id, plan: G.AtriumNetIntentIndex.checkedCreate(opts)} :
+      return preview ? {document_id: board.id, plan: G.WaffleNetIntentIndex.checkedCreate(opts)} :
         done(actions.createFromNets(p, board, opts));
     }
     if (action === "declare") {
@@ -275,12 +275,12 @@ globalThis.AtriumSignalsPanel = (() => {
   // ------------------------------------------------------------------ panel (DOM)
   let host = null, panel = null, ui = null, timer = 0, sel = null;
   const state = {query: "", filter: "all", open: new Set(), input: null, view: "signals"};
-  const C = () => G.AtriumNavCommon;
-  const el = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
+  const C = () => G.WaffleNavCommon;
+  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   function btn(text, fn, title, cls = "sig-btn", variant = "secondary") {
     const b = el("button", text, cls);
     b.type = "button"; b.onclick = fn; if (title) b.title = title;
-    return cls === "sig-btn" ? (G.AtriumUI?.button(b, variant, "sm") ?? b) : b;
+    return cls === "sig-btn" ? (G.WaffleUI?.button(b, variant, "sm") ?? b) : b;
   }
   const ctx = () => { const project = host.project(), board = boardOf(project, host.doc()); return {project, board}; };
   function run(fn) {
@@ -314,7 +314,7 @@ globalThis.AtriumSignalsPanel = (() => {
     const filter = el("select", null, "ui-field"); filter.setAttribute("aria-label", "Show");
     for (const [v, t] of [["all", "All"], ["single", "Single-ended"], ["diff", "Differential"], ["bus", "Buses"], ["tags", "Tags"], ["suggestions", "Advice"], ["issues", "Issues"]]) { const o = el("option", t); o.value = v; filter.append(o); }
     filter.onchange = () => { state.filter = filter.value; paint(); };
-    const find = AtriumUI.searchField(search, {cls: "sig-find", type: true, accessory: count});
+    const find = WaffleUI.searchField(search, {cls: "sig-find", type: true, accessory: count});
     tools.append(find, filter);
     const actionsBar = el("div", null, "sig-actions");
     const moreBtn = el("button", null, "ui-icon-button sig-more-btn");
@@ -331,8 +331,8 @@ globalThis.AtriumSignalsPanel = (() => {
         {label: "Remove", enabled: isSig && !sel.derived, run: () => isSig && run((p, b) => actions.remove(p, b, {id: sel.id}))}
       ];
     };
-    if (G.AtriumNavCommon?.actionMenu) G.AtriumNavCommon.actionMenu(moreBtn, moreEntries);
-    else moreBtn.onclick = () => G.AtriumContextMenu?.dropdown?.(moreBtn, moreEntries());
+    if (G.WaffleNavCommon?.actionMenu) G.WaffleNavCommon.actionMenu(moreBtn, moreEntries);
+    else moreBtn.onclick = () => G.WaffleContextMenu?.dropdown?.(moreBtn, moreEntries());
     const flipBtn = btn("Flip", () => sel?.type === "signal" && run((p, b) => actions.flip(p, b, {id: sel.id})), "Swap the polarity of the selected differential signal");
     flipBtn.hidden = true;
     actionsBar.append(
@@ -348,7 +348,7 @@ globalThis.AtriumSignalsPanel = (() => {
     ui = {count, find, search, filter, list, input, second: null, tabs, tools, actionsBar, flipBtn, naming, create};
     list.addEventListener("keydown", keys);
     const spec = {id: "signals", title: "Signals", element: panel, area: "right", action: "signals-panel"};
-    if (G.AtriumDock?.register) G.AtriumDock.register(spec); else (G.AtriumDockPending ||= []).push(spec);
+    if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
     return true;
   }
   // An inline field (no pop-up): Enter applies, Escape cancels.
@@ -424,7 +424,7 @@ globalThis.AtriumSignalsPanel = (() => {
       if (e.ctrlKey || e.metaKey) { ui.second = r.id || null; host.info(r.name ? r.name + " marked as the second signal" : ""); return; }
       sel = r; ui.second = null; const net = r.nets?.[0] || r.positive || r.net; if (net) host.setHighlight?.(net); paint();
     };
-    li.ondblclick = () => { const net = r.nets?.[0] || r.positive; const d = host.doc(); const found = net && G.AtriumCrossProbe?.netObjects?.(d, host.defs(), net); if (found?.box) host.zoomTo(found.box); };
+    li.ondblclick = () => { const net = r.nets?.[0] || r.positive; const d = host.doc(); const found = net && G.WaffleCrossProbe?.netObjects?.(d, host.defs(), net); if (found?.box) host.zoomTo(found.box); };
     return li;
   }
   // ------------------------------------------------------------------ Create from nets (inline)
@@ -444,7 +444,7 @@ globalThis.AtriumSignalsPanel = (() => {
     const box = ui.create;
     box.hidden = !make.open || state.view === "naming";
     if (box.hidden) { box.replaceChildren(); return; }
-    const {project, board} = ctx(), X = G.AtriumNetIntentIndex, out = [];
+    const {project, board} = ctx(), X = G.WaffleNetIntentIndex, out = [];
     const kinds = el("div", null, "sig-create-row");
     kinds.setAttribute("role", "radiogroup"); kinds.setAttribute("aria-label", "Create");
     for (const [v, text] of KINDS) {
@@ -473,7 +473,7 @@ globalThis.AtriumSignalsPanel = (() => {
       if (!shown.length) list.append(el("p", all.length ? "No net matches." : "This board has no named nets.", "ui-empty sig-empty"));
     };
     filter.oninput = () => { make.query = filter.value; paintNets(); };
-    out.push(AtriumUI.searchField(filter, {cls: "sig-find", type: true}), list);
+    out.push(WaffleUI.searchField(filter, {cls: "sig-find", type: true}), list);
     const preview = el("div", null, "sig-create-preview");
     preview.setAttribute("aria-live", "polite");
     const createBtn = btn("Create", () => run((p, b) => { const msg = actions.createFromNets(p, b, {kind: make.kind, nets: [...make.nets], name: make.name, tag: make.name}); make.open = false; paintCreate(); return msg; }), null, "sig-btn", "primary");
@@ -492,13 +492,13 @@ globalThis.AtriumSignalsPanel = (() => {
     paintNets(); paintPreview();
   }
   function paintNaming() {
-    const L = G.AtriumLazy, go = N => { if (state.view === "naming" && !panel.hidden) N.render(ui.naming, host); };
-    if (G.AtriumNaming) go(G.AtriumNaming);
-    else if (L?.need) L.need("AtriumNaming").then(go, e => ui.naming.replaceChildren(el("p", e.message, "ui-empty sig-empty")));
+    const L = G.WaffleLazy, go = N => { if (state.view === "naming" && !panel.hidden) N.render(ui.naming, host); };
+    if (G.WaffleNaming) go(G.WaffleNaming);
+    else if (L?.need) L.need("WaffleNaming").then(go, e => ui.naming.replaceChildren(el("p", e.message, "ui-empty sig-empty")));
   }
   // Signals, tags, Advice (suggestions) and issues, each under a clean section header.
   function withGroups(list) {
-    const out = [], X = G.AtriumNetIntentIndex, {project} = ctx();
+    const out = [], X = G.WaffleNetIntentIndex, {project} = ctx();
     for (const o of X?.offers?.(project) || []) {
       const r = el("div", null, "sig-offer"), what = o.value ? o.value + " " + ({diff: "pair", bus: "bus"}[o.kind] || o.kind) : o.kind;
       r.append(el("span", "You declined " + o.declined + " " + what + " suggestions and accepted none."),
@@ -567,7 +567,7 @@ globalThis.AtriumSignalsPanel = (() => {
     if (!panel && !build()) return false;
     const on = show ?? panel.hidden;
     panel.hidden = !on;
-    if (on && !G.AtriumDock) document.body.classList.remove("hide-right");
+    if (on && !G.WaffleDock) document.body.classList.remove("hide-right");
     C()?.setChecked?.("signals-panel", on);
     if (on) { paint(); ui.list.focus({preventScroll: true}); } else host.canvas?.()?.focus?.();
     return on;
@@ -578,7 +578,7 @@ globalThis.AtriumSignalsPanel = (() => {
     h.registerAction?.("signals-panel", () => toggle());
     for (const ev of ["change", "document"]) h.on?.(ev, schedule);
   }
-  if (typeof document !== "undefined") G.AtriumNavCommon?.ready?.(install);
+  if (typeof document !== "undefined") G.WaffleNavCommon?.ready?.(install);
 
   // The panel open on `query` (a signal or net name): the board's context menu and route bar.
   function show(h, query) {

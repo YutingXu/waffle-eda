@@ -1,10 +1,10 @@
 "use strict";
-if (!globalThis.AtriumResolvedLand && typeof require === "function") require("./pcb-appearance.js");
+if (!globalThis.WaffleResolvedLand && typeof require === "function") require("./pcb-appearance.js");
 // Interactive Bus Routing (Route › Interactive Bus Routing, P M; MCP route_bus). Lazy: app/lazy.js loads it with the
 // router on the first use of "route-bus" (or the older "route-multi"). A whole memory byte lane or address/command group
 // is routed as one ribbon that follows the cursor like a single track. See docs/bus-routing.md.
 //
-//   AtriumBusRoute.begin(board, defs, o) -> session, the same shape as AtriumRouter.begin (editor routeSession):
+//   WaffleBusRoute.begin(board, defs, o) -> session, the same shape as WaffleRouter.begin (editor routeSession):
 //     move(p) click() back() cancel() commit() switchLayer(layer) addVia() complete(p) cycleCorner() cycleMode()
 //     setMode() setCorner() toggleBend() setWidth() setArcRadius() presets() state
 //     bus-only: toggleNeck() cycleViaPattern() reverse() setOrder(nets) key(k) readout()
@@ -12,11 +12,11 @@ if (!globalThis.AtriumResolvedLand && typeof require === "function") require("./
 //     o.nets + o.near  every net starts from its copper end nearest `near`
 //     o.layer, o.mode (walkaround|push|hug|stop|ignore), o.corner (45|45arc|90|90arc|any), o.width, o.gap, o.order (nets),
 //     o.viaPattern (inline|staggered), o.target/o.tolerance (else the matched-length group of the nets), o.rules, o.project
-//   AtriumBusRoute.route(board, defs, o) -> headless: o.waypoints [[x,y],...], o.layers [{after:i, layer, pattern}],
+//   WaffleBusRoute.route(board, defs, o) -> headless: o.waypoints [[x,y],...], o.layers [{after:i, layer, pattern}],
 //     o.finish {to:[x,y]} (connect to the destination pads, swapping pins where allowed), o.tune -> {ok, plan, members, ...}
-//   AtriumBusRoute.tuneGroup(board, defs, nets, o) -> {plan, before, after, fixed, failed}: accordion/trombone patterns
+//   WaffleBusRoute.tuneGroup(board, defs, nets, o) -> {plan, before, after, fixed, failed}: accordion/trombone patterns
 //     from length-tuning.js bring every member within the tolerance of the group target (or the longest member).
-//   AtriumBusRoute.groups(board, defs, project), busNets(board, defs, spec), gather(...), offsetPath(...)
+//   WaffleBusRoute.groups(board, defs, project), busNets(board, defs, spec), gather(...), offsetPath(...)
 //
 // How it works. The ribbon has a centreline (the spine). Each member is a parallel offset of the spine at its lane offset:
 // lanes sit at width + gap from the rules (the clearance between neighbouring nets, the diff-pair gap inside a pair), so
@@ -29,12 +29,12 @@ if (!globalThis.AtriumResolvedLand && typeof require === "function") require("./
 // cross or come closer than the clearance ("gather"); the same construction, run backwards, spreads the ribbon to a via
 // array or to the destination pads. A layer change drops a via array (in-line or staggered, at the via-to-via clearance)
 // and continues on the new layer. Nothing in router.js changes.
-globalThis.AtriumBusRoute = (() => {
+globalThis.WaffleBusRoute = (() => {
   const fail = m => { throw Error(m); };
   const finite = v => typeof v === "number" && Number.isFinite(v);
   const r6 = v => Math.round(v * 1e6) / 1e6 + 0;
   const now = typeof performance !== "undefined" && performance.now ? () => performance.now() : () => Date.now();
-  const RT = () => globalThis.AtriumRouter || fail("Bus routing needs the router (router.js).");
+  const RT = () => globalThis.WaffleRouter || fail("Bus routing needs the router (router.js).");
   const MAX = 64, EPS = 1e-6, SQ2 = Math.SQRT2, SLACK = 5e-5;   // SLACK: lanes sit this far outside the exact gap (survives rounding)
   const dist = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
   const plen = pts => { let s = 0; for (let i = 1; i < pts.length; i++) s += dist(pts[i - 1], pts[i]); return s; };
@@ -46,7 +46,7 @@ globalThis.AtriumBusRoute = (() => {
   function pairsOf(board, nets) {
     const out = new Map(), have = new Set(nets);
     let list = [];
-    try { list = globalThis.AtriumRules?.diffPairs?.(board) || []; } catch { list = []; }
+    try { list = globalThis.WaffleRules?.diffPairs?.(board) || []; } catch { list = []; }
     for (const p of list) if (have.has(p.positive) && have.has(p.negative)) { const x = {name: p.name, positive: p.positive, negative: p.negative}; out.set(p.positive, x); out.set(p.negative, x); }
     for (const n of nets) {
       if (out.has(n)) continue;
@@ -61,16 +61,16 @@ globalThis.AtriumBusRoute = (() => {
   }
   // Groups a bus can be picked from: net classes, matched-length groups (incl. xSignals and timing groups), pair classes.
   function groups(board, defs, project) {
-    const out = [], seen = new Set(), L = globalThis.AtriumLength;
+    const out = [], seen = new Set(), L = globalThis.WaffleLength;
     const routingIndex = L?.routingIndex?.(board,defs,{project});
     const add = (name, kind, nets) => { nets = [...new Set(nets)].filter(Boolean); const k = kind + ":" + name; if (nets.length < 2 || seen.has(k)) return; seen.add(k); out.push({name, kind, nets}); };
-    try { for (const [name, nets] of Object.entries(globalThis.AtriumRules?.netClasses?.(board, project ? {project} : {}) || {})) add(name, "class", nets); } catch { /* no rules */ }
+    try { for (const [name, nets] of Object.entries(globalThis.WaffleRules?.netClasses?.(board, project ? {project} : {}) || {})) add(name, "class", nets); } catch { /* no rules */ }
     try {
       for (const g of L?.groups?.(board, defs, {project,routingIndex}) || []) add(g.name, g.kind === "class" ? "class" : "matched", g.members.flatMap(m => m.nets?.length ? m.nets : m.xs?.nets || []));
     } catch { /* no length module */ }
     // xSignal classes (xsignals.js): the nets of their xSignals that leave the class's source.
     try {
-      const X = globalThis.AtriumXSignals;
+      const X = globalThis.WaffleXSignals;
       if (X?.classes) { const all = X.list(board, routingIndex?.parts), byName = new Map(all.map(x => [x.name, x])); for (const [name, xs] of Object.entries(X.classes(board))) add(name, "xsignal", xs.map(n => byName.get(n)?.nets?.[0])); }
     } catch { /* no xSignals */ }
     return out;
@@ -89,7 +89,7 @@ globalThis.AtriumBusRoute = (() => {
     if (q) {
       const m = /^In(?:NetClass|xSignalClass)\(\s*['"](.+?)['"]\s*\)$/i.exec(q);
       if (m) return busNets(board, defs, {netClass: m[1]}, project);
-      const Q = globalThis.AtriumQuery;
+      const Q = globalThis.WaffleQuery;
       if (!Q?.run) fail("The query engine is not loaded; give the nets or a net class.");
       const r = Q.run(project || {documents: [board], library: []}, board, q, {defs});
       const ids = new Set(r.ids || []), nets = new Set();
@@ -102,7 +102,7 @@ globalThis.AtriumBusRoute = (() => {
   }
   // Copper ends of a net: pads (footprints and free pads), vias and dangling track ends.
   function endpoints(board, defs, net) {
-    const L = AtriumResolvedLand, out = [], pads = new Map();
+    const L = WaffleResolvedLand, out = [], pads = new Map();
     const defOf = id => defs?.get ? defs.get(id) : defs?.[id];
     function addPad(p, part, pin) {
       // Preserve the lead radius used to space candidate bus starts.
@@ -140,7 +140,7 @@ globalThis.AtriumBusRoute = (() => {
     for (const e of out) {
       const source = pads.get(e);
       if (!source) { cover(e); continue; }
-      const {p, part} = source, declared = AtriumPCBAppearance.padLayer(part, p);
+      const {p, part} = source, declared = WafflePCBAppearance.padLayer(part, p);
       if (p.drill > 0 && p.plated === false) continue;
       for (const layer of layers) {
         if (declared !== "Multi" && declared !== layer) continue;
@@ -174,7 +174,7 @@ globalThis.AtriumBusRoute = (() => {
   // One pass over the board serves all ribbon lanes. The session holds this read-only
   // inventory until it ends; a new command sees the then-current board and definitions.
   function laneInventory(board, defs, nets, opts = {}) {
-    const index = globalThis.AtriumLength?.routingIndex?.(board, defs, opts);
+    const index = globalThis.WaffleLength?.routingIndex?.(board, defs, opts);
     if (index) {
       const ends = new Map(), groups = new Map();
       for (const net of nets) {
@@ -200,7 +200,7 @@ globalThis.AtriumBusRoute = (() => {
     if (!layer) return true;
     if (end.layer) return end.layer === layer;
     if (!end.via) return true;
-    const stack = globalThis.AtriumViaStack;
+    const stack = globalThis.WaffleViaStack;
     if (stack) return stack.padOn(end.via, layer).diameter > 0;
     if (!end.via.fromLayer || !end.via.toLayer) return true;
     const li = RT().core.layerIndex, from = li(end.via.fromLayer), to = li(end.via.toLayer), k = li(layer);
@@ -252,7 +252,7 @@ globalThis.AtriumBusRoute = (() => {
   }
   // Starts from selected tracks and vias (Interactive Multi-Routing's selection), one per net.
   function membersFromSelection(board, ids, target) {
-    const M = globalThis.AtriumMultiRoute;
+    const M = globalThis.WaffleMultiRoute;
     const list = M?.startsFrom ? M.startsFrom(board, ids, target) : [];
     return list.map(s => {
       const it = board.items.find(i => i.net === s.net && (i.kind === "via" ? dist([i.x, i.y], s.at) < 1e-6 : i.kind === "track" && (dist(i.points[0], s.at) < 1e-6 || dist(i.points[i.points.length - 1], s.at) < 1e-6)));
@@ -371,7 +371,7 @@ globalThis.AtriumBusRoute = (() => {
     let target = finite(o.target) ? o.target : null, tolerance = finite(o.tolerance) ? o.tolerance : null, name = null;
     // targetFor (high-speed suite): the tolerance that applies to the net, xSignal and delay groups included.
     try {
-      const L = globalThis.AtriumLength;
+      const L = globalThis.WaffleLength;
       const groups = L?.groups?.(board, defs, o) || [];
       if (tolerance == null) {
         const t = L?.targetFor?.(board, defs, nets[0], {...o, groups});
@@ -621,7 +621,7 @@ globalThis.AtriumBusRoute = (() => {
       return out;
     }
     function compute(p, pendingJoin = false) {
-      const span = globalThis.AtriumDiagnostics?.performance?.begin("routing", "compute");
+      const span = globalThis.WaffleDiagnostics?.performance?.begin("routing", "compute");
       return span ? span.run(computeHead, p, pendingJoin) : computeHead(p, pendingJoin);
     }
     function computeHead(p, pendingJoin = false) {
@@ -700,8 +700,8 @@ globalThis.AtriumBusRoute = (() => {
       return {L, cfg, bend, side:res.sp.side, spine: res.sp.spine, anchoredLen: res.sp.anchoredLen, lines: res.lines, status, pushed, ms: now() - t0, cursor: p};
     }
     // Length of member k so far: earlier legs, this leg and the copper it started from.
-    const preLen = members.map(m => m.kind === "track" || m.kind === "via" ? inventory.groups.get(m.net).filter(i => i.kind === "track" && i.points?.length > 1).reduce((s, t) => s + (globalThis.Atrium?.pathLength?.(t) ?? plen(t.points)), 0) : 0);
-    const lengthEngine = globalThis.AtriumLength, timing = globalThis.AtriumTiming?.model?.(board, defs, o.routingIndex);
+    const preLen = members.map(m => m.kind === "track" || m.kind === "via" ? inventory.groups.get(m.net).filter(i => i.kind === "track" && i.points?.length > 1).reduce((s, t) => s + (globalThis.Waffle?.pathLength?.(t) ?? plen(t.points)), 0) : 0);
+    const lengthEngine = globalThis.WaffleLength, timing = globalThis.WaffleTiming?.model?.(board, defs, o.routingIndex);
     const rates = lengthEngine?.delayRates?.(board, defs, o) || ((net, layer, width) => timing?.factor(layer, width) || (layer === "Top" || layer === "Bottom" ? 5.9 : 6.9));
     const preDelay = nets.map((net, k) => preLen[k] * rates(net, layer, rules.width(net, layer).preferred));
     for (let k = 0; k < nets.length; k++) {
@@ -788,7 +788,7 @@ globalThis.AtriumBusRoute = (() => {
       L.lines = r.lines.map(m => ({k: m.k, net: m.net, pts: m.pts, width: m.width, layer: m.layer, pre: m.pre}));
     }
     // Destination copper per member: pads of the member's net nearest `near`, not its start.
-    // Fly-by: the loads in order (AtriumTopology.specFor: custom source and order, terminator last), else every part
+    // Fly-by: the loads in order (WaffleTopology.specFor: custom source and order, terminator last), else every part
     // other than the source that has pads of most members, nearest first. Visited loads drop out.
     const sourceParts = new Set(members.map(m => m.part).filter(Boolean));
     // Cached per number of visited loads: the readout asks on every move, and a scan of every pad is not free on big boards.
@@ -797,7 +797,7 @@ globalThis.AtriumBusRoute = (() => {
       if (loadsKey === st.visited.length && loadsVal) return loadsVal;
       loadsVal = loads0(); loadsKey = st.visited.length; return loadsVal;
     }
-    const topologyOrder = globalThis.AtriumTopology?.specFor?.(board, nets[0], inventory.parts)?.order;
+    const topologyOrder = globalThis.WaffleTopology?.specFor?.(board, nets[0], inventory.parts)?.order;
     function loads0() {
       const order = topologyOrder;
       let ids;
@@ -826,7 +826,7 @@ globalThis.AtriumBusRoute = (() => {
     }
     // Pin swaps that make the destination order follow the ribbon order, where the part allows it (pin-swap.js).
     function swapPlans(dest, wantOrderPads) {
-      const PS = globalThis.AtriumPinSwap;
+      const PS = globalThis.WafflePinSwap;
       if (!PS?.peers) return null;
       const parts = new Set(dest.map(d => d.part));
       if (parts.size !== 1 || dest.some(d => !d.part)) return null;
@@ -1093,7 +1093,7 @@ globalThis.AtriumBusRoute = (() => {
       // Returns {add, remove, modify, length, swaps, message}. Pass {head:true} to include the unanchored head.
       commit(opt = {}) {
         if (opt.head && st.last && st.last.spine && st.last.spine.length > 1 && !st.done) api.click();
-        const add = [], idOf = opt.makeId || (() => globalThis.Atrium?.id?.() || "b" + Math.random().toString(36).slice(2));
+        const add = [], idOf = opt.makeId || (() => globalThis.Waffle?.id?.() || "b" + Math.random().toString(36).slice(2));
         const hops = [];
         for (const L of st.legs) for (const m of L.lines || []) for (const part of m.pre ? [m.pre, m] : [m]) {
           const pts = C.simplify(part.pts).map(q => [r6(q[0]), r6(q[1])]);
@@ -1118,7 +1118,7 @@ globalThis.AtriumBusRoute = (() => {
         const plan = {add, remove: [], modify, length: longest, swaps: st.swaps.slice(), nets: nets.slice(), done: st.done, hops: hops.filter(Boolean), loads: st.visited.map(id => inventory.byId.get(id)?.ref).filter(Boolean),
           message: add.length ? "Bus placed: " + nets.length + " nets" + (st.vias.length ? ", " + st.vias.length + " vias" : "") + (st.swaps.length ? ", " + st.swaps.length + " pin swaps" : "") + (st.done ? "" : " (unfinished)") + ". Route › Tune Bus Group matches the lengths." : ""};
         // The editor applies pin swaps (pin-swap.js, with back-annotation) in the same undo step, before the copper.
-        if (st.swaps.length) plan.beforeApply = (project, doc, defs2) => { const PS = globalThis.AtriumPinSwap; if (PS?.applyPlans) PS.applyPlans(project, doc, defs2, st.swaps); else applySwapsToBoard(doc, st.swaps); };
+        if (st.swaps.length) plan.beforeApply = (project, doc, defs2) => { const PS = globalThis.WafflePinSwap; if (PS?.applyPlans) PS.applyPlans(project, doc, defs2, st.swaps); else applySwapsToBoard(doc, st.swaps); };
         return plan;
       },
       cancel() { unswapWorld(); W.scene.reset(); st.last = null; st.legs.length = 1; Object.assign(st.legs[0], {frozen: false, spine: [], lines: null, tails: null}); st.vias.length = 0; st.base = new Map(); st.undo.length = 0; st.done = false; st.swaps = []; },
@@ -1147,7 +1147,7 @@ globalThis.AtriumBusRoute = (() => {
   // engine (length-tuning.js autoTune). Returns a plan in the router's format (modify: [{id, points}]).
   function trackLength(board, net) { return board.items.filter(i => i.kind === "track" && i.net === net && i.points?.length > 1).reduce((s, t) => s + plen(t.points), 0); }
   function measureNets(board, defs, nets) {
-    const L = globalThis.AtriumLength;
+    const L = globalThis.WaffleLength;
     return nets.map(n => {
       // matchLength: the whole xSignal path through series parts (high-speed suite); netLength on older builds.
       const f = L?.matchLength || L?.netLength;
@@ -1323,7 +1323,7 @@ globalThis.AtriumBusRoute = (() => {
     return result;
   }
   function tuneGroup(board, defs, nets, o = {}) {
-    const t0 = now(), R = RT(), C = R.core, Lm = globalThis.AtriumLength;
+    const t0 = now(), R = RT(), C = R.core, Lm = globalThis.WaffleLength;
     const grp = groupTarget(board, defs, nets, o);
     const before = measureNets(board, defs, nets);
     const longest = Math.max(...before.map(x => x.length));
@@ -1451,7 +1451,7 @@ globalThis.AtriumBusRoute = (() => {
       const copy = JSON.parse(JSON.stringify(board));
       if (plan.swaps?.length) applySwapsToBoard(copy, plan.swaps);
       RT().apply(copy, plan);
-      globalThis.AtriumLength?.invalidate?.(copy);
+      globalThis.WaffleLength?.invalidate?.(copy);
       tune = tuneGroup(copy, defs, plan.nets, {...o, hops: plan.hops});
       const byId = new Map(plan.add.map(i => [i.id, i]));
       for (const m of tune.plan.modify) { const t = byId.get(m.id); if (t) t.points = m.points; else plan.modify.push(m); }
@@ -1466,7 +1466,7 @@ globalThis.AtriumBusRoute = (() => {
   let host = null, lastNets = null, tunePreview = null, offRenderer = null, hintShown = false;
   const HINT_KEY = "atrium.busRoute.hint";
   function busShortcut(action) {
-    const K = globalThis.AtriumKeymap, id = "bus:" + action;
+    const K = globalThis.WaffleKeymap, id = "bus:" + action;
     const state = {kind: host.doc().kind, tool: host.tool(), canvas: true, interactive: true,
       busRouting: !!host.routeSessionNow?.()?.bus || !!host.liveRoute?.()?.preview?.bus, canProperties: true};
     return K?.bindingsFor(id).find(binding => K.resolve(binding.key, state) === id)?.key;
@@ -1477,7 +1477,7 @@ globalThis.AtriumBusRoute = (() => {
     try { if (globalThis.localStorage?.getItem(HINT_KEY)) return; globalThis.localStorage?.setItem(HINT_KEY, "shown"); } catch { /* private mode */ }
     const anchor = document.getElementById("status"); if (!anchor) return;
     const box = document.createElement("span"); box.className = "ui-notice bus-route-hint"; box.dataset.tone = "info"; box.setAttribute("role", "status");
-    const hint = binding => AtriumShortcut.render(binding, {variant:"inline"});
+    const hint = binding => WaffleShortcut.render(binding, {variant:"inline"});
     box.append("Bus routing: the ribbon follows the cursor. Click anchors · ", hint("Backspace"), " undoes · ", hint("+"), " / ", hint("-"), " change layer with a via array");
     for (const [action, label] of [["neck", " necks down"], ["via-pattern", " changes the via pattern"], ["reverse", " reverses the order"]]) {
       const key = busShortcut(action);
@@ -1562,7 +1562,7 @@ globalThis.AtriumBusRoute = (() => {
   // editor needs no bus-specific code: pin swaps join the plan as pad-net changes (same undo step), the schematic is
   // back-annotated right after, the status line gets the bus's own message, and the bus is remembered for Re-route Bus.
   let current = null;
-  const copperActive = () => { const l = host.activeLayer?.(); return !globalThis.AtriumPCBAppearance?.index || AtriumPCBAppearance.index(l) >= 0 ? l : undefined; };
+  const copperActive = () => { const l = host.activeLayer?.(); return !globalThis.WafflePCBAppearance?.index || WafflePCBAppearance.index(l) >= 0 ? l : undefined; };
   function startSession(d, members, o = {}) {
     const defs = host.defs();
     const s = begin(d, defs, {members, layer: copperActive() || o.layer || members.find(m => m.layer)?.layer, project: host.project(), revision: host.revision?.(), ...o.opts});
@@ -1584,7 +1584,7 @@ globalThis.AtriumBusRoute = (() => {
       for (const [id, pinNets] of byPart) plan.modify.push({id, pinNets});
       remember(d, rec, plan);
       setTimeout(() => {
-        const P = host.project(), PS = globalThis.AtriumPinSwap;
+        const P = host.project(), PS = globalThis.WafflePinSwap;
         // derive: part of the route's undo step (one undo restores board and schematic together), and only once the
         // editor has applied the swaps (a refused edit leaves the board as it was).
         const swapped = [...byPart].some(([id, pn]) => { const part = d.items.find(i => i.id === id); return part && Object.keys(pn).every(k => part.pinNets?.[k] === pn[k]); });
@@ -1625,7 +1625,7 @@ globalThis.AtriumBusRoute = (() => {
     sec.className = "inspect-section bus-route-props";
     const h = document.createElement("h3"); h.textContent = "Bus · " + b.nets.length + " nets"; sec.append(h);
     // Property rows (docs/ui-library.md › Property rows): the unit sits inside its field; the label stays the field's name.
-    const C = globalThis.AtriumNavCommon;
+    const C = globalThis.WaffleNavCommon;
     const field = (label, input, unit) => { const l = C.el("label", null, "ui-prop-row"); input.classList.add("ui-field"); input.setAttribute("aria-label", label);
       l.append(C.el("span", unit ? label.slice(0, -unit.length - 3) : label), unit ? C.measure(input, unit) : input); sec.append(l); return input; };
     const num = (label, value, fn, disabled) => { const i = document.createElement("input"); i.type = "number"; i.step = "0.005"; i.min = "0"; i.dataset.numericUnit = "mm"; i.value = String(+value.toFixed(3)); i.disabled = !!disabled;
@@ -1633,7 +1633,7 @@ globalThis.AtriumBusRoute = (() => {
     const fixed = b.orderFixed;
     const neckKey = busShortcut("neck");
     const withKey = (input, label, key) => {
-      if (key) {const badge = AtriumShortcut.render(key, {variant:"inline"});badge.setAttribute("aria-hidden", "true");input.closest(".ui-prop-row").firstElementChild.append(" ", badge);}
+      if (key) {const badge = WaffleShortcut.render(key, {variant:"inline"});badge.setAttribute("aria-hidden", "true");input.closest(".ui-prop-row").firstElementChild.append(" ", badge);}
       C.shortcutTitle(input, label, key);
     };
     const width = num("Member width (mm)", b.width, v => s.setWidth(v), fixed);
@@ -1661,7 +1661,7 @@ globalThis.AtriumBusRoute = (() => {
     const rev = document.createElement("button"); rev.type = "button"; rev.textContent = "Reverse order"; rev.disabled = !can; rev.onclick = () => busKey("reverse");
     const reverseKey = busShortcut("reverse");
     if (reverseKey) {
-      const badge = AtriumShortcut.render(reverseKey, {variant:"inline"}); badge.setAttribute("aria-hidden", "true");
+      const badge = WaffleShortcut.render(reverseKey, {variant:"inline"}); badge.setAttribute("aria-hidden", "true");
       rev.append(" ", badge);
     }
     C.shortcutTitle(rev, "Reverse order", reverseKey);
@@ -1726,7 +1726,7 @@ globalThis.AtriumBusRoute = (() => {
     const d = host?.doc?.(), list = d && routes.get(d);
     if (!list?.length || typeof document === "undefined") return;
     const project = host.project?.();
-    const byId = globalThis.AtriumUndoStore?.documentItems?.(d, project)?.byId ?? new Set(d.items.map(i => i.id));
+    const byId = globalThis.WaffleUndoStore?.documentItems?.(d, project)?.byId ?? new Set(d.items.map(i => i.id));
     // An undone route can be restored with Redo. Keep its record and check it on later edits.
     const present = list.filter(rec => rec.ids.some(id => byId.has(id)));
     if (!present.length) return;
@@ -1749,12 +1749,12 @@ globalThis.AtriumBusRoute = (() => {
   // Route › Interactive Bus Routing: from selected tracks/vias, else a bus picked from a group or query.
   async function interactive() {
     if (!host) return;
-    await globalThis.AtriumLazy?.need?.(["AtriumLength", "AtriumPinSwap", "AtriumQuery"]).catch(() => null);
+    await globalThis.WaffleLazy?.need?.(["WaffleLength", "WafflePinSwap", "WaffleQuery"]).catch(() => null);
     const d = host.doc?.();
     if (d?.kind !== "pcb") { host.info("Open a board layout to route a bus."); return; }
     const ids = host.selection?.() || [];
     const options = {project: host.project(), revision: host.revision?.()};
-    const index = ids.length ? globalThis.AtriumLength?.routingIndex?.(d, host.defs(), options) : null;
+    const index = ids.length ? globalThis.WaffleLength?.routingIndex?.(d, host.defs(), options) : null;
     const selected = !ids.length ? [] : index ? ids.map(id => index.byId.get(id)).filter(Boolean) : d.items.filter(i => ids.includes(i.id));
     const selNets = new Set(selected.filter(i => i.net && (i.kind === "track" || i.kind === "via")).map(i => i.net));
     if (selNets.size >= 2) {
@@ -1763,7 +1763,7 @@ globalThis.AtriumBusRoute = (() => {
       const members = membersFromSelection({items: selected}, ids, c);
       if (members.length >= 2 && host.startRoute) { startSession(d, members, {at: c}); return; }
       // Older editor without startRoute: Interactive Multi-Routing's click-to-end flow.
-      return globalThis.AtriumMultiRoute?.legacy?.();
+      return globalThis.WaffleMultiRoute?.legacy?.();
     }
     const pick = await chooseBus(d);
     if (!pick) return;
@@ -1821,7 +1821,7 @@ globalThis.AtriumBusRoute = (() => {
       dlg.append(h, sel, q, ol, msg, row);
       document.body.append(dlg);
       refresh();
-      globalThis.AtriumShell?.adoptDialog?.(dlg, {initialFocus: list.length ? sel : q});
+      globalThis.WaffleShell?.adoptDialog?.(dlg, {initialFocus: list.length ? sel : q});
       dlg.showModal();
     });
   }
@@ -1836,7 +1836,7 @@ globalThis.AtriumBusRoute = (() => {
   // Route › Tune Bus Group: the selected tracks' nets, or the last bus; previewed, then accepted as one undo step.
   async function tuneInteractive() {
     if (!host) return;
-    await globalThis.AtriumLazy?.need?.(["AtriumLength"]).catch(() => null);
+    await globalThis.WaffleLazy?.need?.(["WaffleLength"]).catch(() => null);
     const d = host.doc?.();
     if (d?.kind !== "pcb") { host.info("Open a board layout first."); return; }
     const ids = host.selection?.() || [];
@@ -1874,13 +1874,13 @@ globalThis.AtriumBusRoute = (() => {
     const reAction = "bus-reroute";
     h.registerAction(reAction, () => reroute((h.selection?.() || [])[0]));
     h.on?.("change", () => { try { watchMoves(); } catch { /* never block an edit */ } });
-    globalThis.AtriumKeymap?.onChange(() => { if (panelShown) panelSync(true); });
+    globalThis.WaffleKeymap?.onChange(() => { if (panelShown) panelSync(true); });
   }
   // Keys inside a bus session (editor action bus-key), and the menu commands if lazy.js has not stubbed them.
   const KEYS = [["bus-neck", "Bus routing: neck down / spread out", "N", "neck"], ["bus-via-pattern", "Bus routing: cycle via array pattern (in-line, staggered)", "B", "pattern"],
     ["bus-reverse", "Bus routing: reverse the member order", "Alt+/", "reverse"]];
   function registerKeys() {
-    const K = globalThis.AtriumKeymap;
+    const K = globalThis.WaffleKeymap;
     if (!K?.registerCommand) return;
     const when = "pcb && busRouting";
     for (const [action, title, key] of KEYS) try { const id = "bus:" + action.slice(4); if (!K.command?.(id)) K.registerCommand({id, title, category: "Routing", action, when, defaultKeys: [{key, when}]}); } catch { /* registered */ }
@@ -1889,7 +1889,7 @@ globalThis.AtriumBusRoute = (() => {
       try { if (!K.command?.(id)) K.registerCommand({id, title, category, action, when: "pcb", defaultKeys: key ? [key] : []}); } catch { /* registered */ }
   }
   registerKeys();
-  globalThis.AtriumNavCommon?.ready?.(attach);
+  globalThis.WaffleNavCommon?.ready?.(attach);
   return Object.freeze({begin, route, tuneGroup, owns, recordOf, reroutePlan, zones, zoneGeometry, applySwaps: applySwapsToBoard, groups, busNets, endpoints, membersNear, membersFromSelection, gather, offsetPath, pairsOf, octant, restart, interactive,
     PATTERNS: PATTERNS.slice(), PATTERN_NAMES, attach});
 })();

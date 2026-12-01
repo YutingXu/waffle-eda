@@ -1,5 +1,5 @@
 "use strict";
-globalThis.AtriumPerformanceDiagnostics = (() => {
+globalThis.WafflePerformanceDiagnostics = (() => {
   const G = globalThis;
   // Performance recording is opt-in. Durations are elapsed wall times on the monotonic
   // clock. Concurrent operations may overlap, and their durations should not be summed as CPU time.

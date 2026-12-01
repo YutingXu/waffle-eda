@@ -1,15 +1,15 @@
 "use strict";
 // Widget commands execute in the owning worker. The sheet receives bounded text, states and points.
-globalThis.AtriumExtensionWidgets = (() => {
+globalThis.WaffleExtensionWidgets = (() => {
   const G=globalThis, busy=new Map();
-  if (!G.AtriumExtensionWidgetDeclarations && typeof require === "function") require("./extension-widget-declarations.js");
-  const D=G.AtriumExtensionWidgetDeclarations, {current,bounded,stateOK,projectState,mergeState,limits,key,str,obj,safeCopy}=D;
+  if (!G.WaffleExtensionWidgetDeclarations && typeof require === "function") require("./extension-widget-declarations.js");
+  const D=G.WaffleExtensionWidgetDeclarations, {current,bounded,stateOK,projectState,mergeState,limits,key,str,obj,safeCopy}=D;
   const text=s=>({text:String(s)});
   function make(type,at) {
     const d=current(type);
     if (!d) throw Error("Widget permission unavailable.");
     const s=Object.fromEntries(Object.entries(d.spec.state).map(([k,v])=>[k,v.type==="list"?[]:v.default]));
-    return G.AtriumSheetWidgets.make(type,at,{title:d.spec.name,w:d.spec.size.preferred[0],h:d.spec.size.preferred[1],state:s,fallback:safeCopy(d.spec.fallback)});
+    return G.WaffleSheetWidgets.make(type,at,{title:d.spec.name,w:d.spec.size.preferred[0],h:d.spec.size.preferred[1],state:s,fallback:safeCopy(d.spec.fallback)});
   }
   function cleanView(raw,item,def) {
     if (!bounded(raw) || !obj(raw) || !str(raw.title,80) || !Array.isArray(raw.rows) || raw.rows.length>limits.rows) throw Error("Widget returned an invalid view.");
@@ -39,7 +39,7 @@ globalThis.AtriumExtensionWidgets = (() => {
     busy.set(owner,b); b.active=true;b.next=now+limits.interval;
     let release;b.finished=new Promise(resolve=>{release=resolve;});
     const inputs=Object.fromEntries(d.spec.inputs.map(input=>{
-      const c=G.AtriumSheetWidgets.resolveCell(project,doc,input,ctx);
+      const c=G.WaffleSheetWidgets.resolveCell(project,doc,input,ctx);
       return [input.key,{text:c.text,broken:c.token==="broken",...(c.quantity?.ok?{value:c.quantity.value,dimensions:c.quantity.dimensions,unit:c.quantity.unit}:{})}];
     }));
     const size=[item.w,item.h].map((n,i)=>Math.min(d.spec.size.max[i],Math.max(d.spec.size.min[i],n)));

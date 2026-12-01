@@ -1,7 +1,7 @@
 "use strict";
 // The notebook, calculator and export readers share the same authored value and persistent
 // address. Resolving a saved address never consults its former designator or display label.
-globalThis.AtriumNoteFields = (() => {
+globalThis.WaffleNoteFields = (() => {
   const lower = s => String(s ?? "").trim().toLowerCase();
   const scalar = v => typeof v === "string" || typeof v === "number" && Number.isFinite(v);
   const own = (o,k) => !!o && Object.hasOwn(o,k);
@@ -40,7 +40,7 @@ globalThis.AtriumNoteFields = (() => {
     index.byId.delete(id);
   }
   function sheetIndex(project,doc) {
-    const store=globalThis.AtriumUndoStore, v=store?.documentVersions?.(doc,project);
+    const store=globalThis.WaffleUndoStore, v=store?.documentVersions?.(doc,project);
     let ix=v && sheets.get(doc);
     if (ix?.rev===v?.items && ix) return ix;
     if (ix) {
@@ -59,7 +59,7 @@ globalThis.AtriumNoteFields = (() => {
   }
   function definition(project,doc,id) {
     if (!id) return null;
-    const v=globalThis.AtriumUndoStore?.documentVersions?.(doc,project);
+    const v=globalThis.WaffleUndoStore?.documentVersions?.(doc,project);
     if (!v) return project.library?.find(d=>d.id===id);
     let entry=libraries.get(project);
     if (!entry || entry.version!==v.library) {
@@ -68,11 +68,11 @@ globalThis.AtriumNoteFields = (() => {
     return entry.defs.get(id);
   }
   function occurrences(project,doc,opts) {
-    const H=/** @type {any} */ (globalThis.AtriumHierarchy);
+    const H=/** @type {any} */ (globalThis.WaffleHierarchy);
     const prepared=opts.instances || H?.peek?.(project)?.instances;
     if (prepared) return prepared.filter(i=>i.doc.id===doc.id);
     if (!H) return [];
-    const v=globalThis.AtriumUndoStore?.hierarchyVersion?.(project);
+    const v=globalThis.WaffleUndoStore?.hierarchyVersion?.(project);
     let cached=v!=null && trees.get(project);
     if (!cached || cached.version!==v) {
       const hierarchical=docsOf(project).some(d=>d.kind==="schematic" && d.items?.some(i=>i.kind==="sheetsymbol"));
@@ -149,7 +149,7 @@ globalThis.AtriumNoteFields = (() => {
         const def=definition(project,scope,item.def); owner=nameOf(item);
         if (field==="pin") {
           const pinRef=String(b.pin ?? "").trim();
-          const pins=pinRef && (globalThis.Atrium?.pins?.(item,def,scope.kind) || def?.symbol?.pins || def?.footprint?.pads || []) || [];
+          const pins=pinRef && (globalThis.Waffle?.pins?.(item,def,scope.kind) || def?.symbol?.pins || def?.footprint?.pads || []) || [];
           const pin=pins.find(p=>String(p.number)===pinRef) || pins.find(p=>lower(p.name)===lower(pinRef));
           if (pin) {
             const ref=item.ref || owner, num=pin.number ?? pinRef;
@@ -225,12 +225,12 @@ globalThis.AtriumNoteFields = (() => {
   function resolve(project,doc,expression,prior,opts={}) {
     const q=parse(expression);
     if (prior) return read(project,doc,prior,q.text,opts);
-    if ((q.text.startsWith("@") || q.head.startsWith("@")) && globalThis.AtriumMentions?.resolveTarget) {
+    if ((q.text.startsWith("@") || q.head.startsWith("@")) && globalThis.WaffleMentions?.resolveTarget) {
       const targetDoc=q.sheet ? docsOf(project).find(d=>d.id===q.sheet || lower(d.name)===lower(q.sheet)) : doc;
       if (q.sheet && !targetDoc) return {text:"⟦"+q.text+"⟧",broken:true,code:"missing",binding:null,sourceId:"",label:q.text,raw:null,kind:"parameter",authoredUnit:"",defaultUnit:"",tolerance:null,toleranceSource:null,provenance:null,field:q.field,candidates:[]};
       const dotPart=/\.[^.]+$/.exec(q.text)?.[0] || "";
       const token=q.sheet ? q.head+dotPart : q.text;
-      const hit=globalThis.AtriumMentions.resolveTarget(project,targetDoc,token);
+      const hit=globalThis.WaffleMentions.resolveTarget(project,targetDoc,token);
       if (hit?.binding && (!q.sheet || !hit.docId || hit.docId===targetDoc.id)) {
         if (!q.sheet && (hit.kind==="part" || hit.kind==="pin") && hit.ref) {
           const refKey=lower(hit.ref), all=[];
@@ -305,15 +305,15 @@ globalThis.AtriumNoteFields = (() => {
     if (!doc) return false;
     const move=()=>{
       if(host.currentId?.()!==doc.id) host.selectDocument?.(doc.id);
-      if(result.instanceId) globalThis.AtriumConnectionPreview?.activateInstance?.(doc.id,result.instanceId);
-      const nav=globalThis.AtriumNavCommon,view=host.view?.(),canvas=host.canvas?.(),camera=/** @type {any} */ (globalThis.AtriumCamera),defs=host.defs?.();
+      if(result.instanceId) globalThis.WaffleConnectionPreview?.activateInstance?.(doc.id,result.instanceId);
+      const nav=globalThis.WaffleNavCommon,view=host.view?.(),canvas=host.canvas?.(),camera=/** @type {any} */ (globalThis.WaffleCamera),defs=host.defs?.();
       let pulseBox=null;
       if(result.itemId) {
         host.select?.([result.itemId]);
         const item=doc.items.find(i=>i.id===result.itemId);
         if (item && (result.field==="pin" || result.binding?.field==="pin") && result.binding?.pin!=null) {
           const pinRef=String(result.binding.pin);
-          const pins=globalThis.Atrium?.pins?.(item,defs?.get?.(item.def),doc.kind) || [];
+          const pins=globalThis.Waffle?.pins?.(item,defs?.get?.(item.def),doc.kind) || [];
           const pin=pins.find(p=>String(p.number)===pinRef) || pins.find(p=>lower(p.name)===lower(pinRef));
           if (pin) {
             const r=Math.max(Number(pin.w)||0,Number(pin.h)||0,1.2)*1.5;
@@ -323,9 +323,9 @@ globalThis.AtriumNoteFields = (() => {
         pulseBox ||= item && nav?.itemBox?.(doc,defs,item);
       } else if (netHighlight) {
         const netItem=doc.items?.find(i=>i.net===netHighlight || i.text===netHighlight || i.name===netHighlight);
-        pulseBox=globalThis.AtriumCrossProbe?.netObjects?.(doc,defs,netHighlight)?.box || (netItem && nav?.itemBox?.(doc,defs,netItem));
+        pulseBox=globalThis.WaffleCrossProbe?.netObjects?.(doc,defs,netHighlight)?.box || (netItem && nav?.itemBox?.(doc,defs,netItem));
       } else {
-        pulseBox=globalThis.Atrium?.docBounds?.(doc,defs);
+        pulseBox=globalThis.Waffle?.docBounds?.(doc,defs);
       }
       if (netHighlight) host.setHighlight?.(netHighlight);
       if(pulseBox && view && canvas && nav) {
@@ -334,9 +334,9 @@ globalThis.AtriumNoteFields = (() => {
         if (camera?.flyTo) camera.flyTo(target,{view,canvas}); else view.restoreCamera(target);
       }
       host.redraw?.();
-      if (pulseBox) globalThis.AtriumMentions?.pulse?.(host,doc.id,pulseBox);
+      if (pulseBox) globalThis.WaffleMentions?.pulse?.(host,doc.id,pulseBox);
     };
-    const camera=/** @type {any} */ (globalThis.AtriumCamera);
+    const camera=/** @type {any} */ (globalThis.WaffleCamera);
     if(camera?.jump) camera.jump(doc.id,move);else move();
     return true;
   }

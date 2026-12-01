@@ -5,11 +5,11 @@ for (const name of ["uuid-v7","model","parts","spatial","connectivity","pcb-pour
   "stackup","rigid-flex","rules","viastack","board-shape","polygon-pour","bom","netlist","variants",
   "fab-outputs","vendor/zipjs-deflate","odb-eda","odb"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 
-const G = globalThis, A = G.Atrium, V = G.AtriumVariants;
-const project = A.project("CADNET and assembly", G.AtriumParts.catalogue);
+const G = globalThis, A = G.Waffle, V = G.WaffleVariants;
+const project = A.project("CADNET and assembly", G.WaffleParts.catalogue);
 const board = project.documents.find(doc => doc.kind === "pcb");
 board.outline = [[0,0],[22,0],[22,17],[0,17]];
-board.stackup = {version:1,layers:G.AtriumStackup.preset("4").layers};
+board.stackup = {version:1,layers:G.WaffleStackup.preset("4").layers};
 const small = project.library.find(def => def.id === "std-r");
 project.library.push({...small,id:"test-r0805",footprint:{...small.footprint,name:"R_0805",
   pads:small.footprint.pads.map(pad => ({...pad,x:pad.x*1.4,w:pad.w*1.3,h:pad.h*1.3}))}});
@@ -50,9 +50,9 @@ V.setActive(project,diagnostic.id);
 
 // Capture the actual file contents just before packaging so the same checks can
 // run under JavaScriptCore and the host's Node-based archive validator.
-const data = G.AtriumODBData;
+const data = G.WaffleODBData;
 let files;
-G.AtriumODBData = {...data,electrical(...args) {
+G.WaffleODBData = {...data,electrical(...args) {
   const writer = data.electrical(...args);
   return {...writer, write(out,root) {
     const stats = writer.write(out,root);
@@ -60,7 +60,7 @@ G.AtriumODBData = {...data,electrical(...args) {
     return stats;
   }};
 }};
-G.AtriumODB.build(project,board.id,{origin:"absolute"});
+G.WaffleODB.build(project,board.id,{origin:"absolute"});
 const step = "steps/pcb/", records = path => files.get(step + path).trimEnd().split("\n");
 const cad = records("netlists/cadnet/netlist"), eda = records("eda/data");
 assert.deepEqual(cad.slice(0,2),["UNITS=MM","H optimize n"]);
@@ -145,7 +145,7 @@ assert.ok(records("attrlist").includes(".current_variant=v2_diagnostic"));
     {number: "1", x: -3, y: 1, w: 1, h: 1, shape: "rect", layer: "Bottom"}], shapes: []}};
   mp.library.push(orig, copy);
   mb.items.push({id: "u1", kind: "part", def: "copy", ref: "U1", value: "V", x: 15, y: 10, angle: 30, layer: "Bottom", mirror: true, showRef: false});
-  G.AtriumODB.build(mp, mb.id, {origin: "absolute"});
+  G.WaffleODB.build(mp, mb.id, {origin: "absolute"});
   const botRows = files.get(step + "layers/comp_+_bot/components").trimEnd().split("\n");
   const cmp = botRows.find(r => r.startsWith("CMP "));
   assert.match(cmp, /^CMP 0 15 -10 30 N U1 /);
@@ -173,7 +173,7 @@ assert.ok(records("attrlist").includes(".current_variant=v2_diagnostic"));
   });
   tb.items.push({id: "u1", kind: "part", def: "qfn-ep", ref: "U1", value: "QFN", x: 15, y: 10, angle: 0, layer: "Top", showRef: false,
     pinNets: {"1": "SIG", "$NONE$": "AUX", "": "GND"}});
-  G.AtriumODB.build(tp, tb.id, {origin: "absolute"});
+  G.WaffleODB.build(tp, tb.id, {origin: "absolute"});
   const edaRows = records("eda/data"), topRows = records("layers/comp_+_top/components"), cadRows = records("netlists/cadnet/netlist");
   assert.deepEqual(edaRows.filter(r => r.startsWith("PIN ")).map(r => r.split(" ")[1]), ["1", "%24NONE%24", "$NONE$"]);
   const topPins = topRows.filter(r => r.startsWith("TOP ")).map(r => r.split(" "));
@@ -184,7 +184,7 @@ assert.ok(records("attrlist").includes(".current_variant=v2_diagnostic"));
   assert.equal(sntVia.length, 2, "Both thermalVia:true and kind:'via' footprint pads become SNT VIA subnets");
   assert.ok(!edaRows.some(r => r === "SNT TRC"), "No copper flash leaks to SNT TRC");
 
-  const refNet = G.AtriumNetlist.extract(tp, {source: "pcb", board: tb.id});
+  const refNet = G.WaffleNetlist.extract(tp, {source: "pcb", board: tb.id});
   const expected = refNet.nets.filter(n => n.nodes.length).map(n => n.nodes.map(x => [x.ref, x.pin]).sort()).sort();
   const netNames = new Map(cadRows.filter(r => r.startsWith("$")).map(r => r.slice(1).split(" ")));
   const cadPts = cadRows.slice(cadRows.indexOf("# Netlist points") + 1).map(r => {

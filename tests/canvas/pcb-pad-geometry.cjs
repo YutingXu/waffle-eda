@@ -7,7 +7,7 @@ const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of ["model","spatial","pcb-appearance","stackup","viastack","pcb-edit","pcb-pours","board-shape",
   "path-record","canvas","canvas-board-batches","pdf","print"]) require(appFile(name+".js"));
 
-const PCB=AtriumPCBAppearance, A=Atrium;
+const PCB=WafflePCBAppearance, A=Waffle;
 const top=PCB.color("Top"), bottom=PCB.color("Bottom");
 const rgb=hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255).join();
 const rounded=n=>Math.round(n*1e6)/1e6 || 0;
@@ -18,7 +18,7 @@ doc.outline=[[-20,-15],[20,-15],[20,15],[-20,15]];
 const defs=new Map();
 
 function paint({layer="Top",mode="single",batch=false,scale=20,flipped=false,netNames=true,center=[0,0]}={}) {
-  const rec=AtriumPDF.recorder(800,600), view=AtriumCanvas.create(rec.canvas);
+  const rec=WafflePDF.recorder(800,600), view=WaffleCanvas.create(rec.canvas);
   view.restoreCamera({cx:center[0],cy:center[1],scale,referenceScale:scale,flipped});
   view.internals().lodForce=batch;
   view.render(doc,defs,{layer,layerMode:mode,noReuse:true,grid:false,origin:false,hidden:new Set(["Board"]),showUnrouted:false,netNames});
@@ -39,7 +39,7 @@ function paint({layer="Top",mode="single",batch=false,scale=20,flipped=false,net
     hit:at=>view.hit(doc,defs,at,{layer,layerMode:mode})};
 }
 function model(options={}) {
-  return AtriumSTEP.model(project,doc,{components:false,copper:true,holes:true,
+  return WaffleSTEP.model(project,doc,{components:false,copper:true,holes:true,
     fab:{pourFill:"stored",pourCheck:false},...options});
 }
 const copper=(scene,side)=>scene.layers.find(l=>l.kind==="copper" && l.side===side)?.prisms || [];
@@ -60,18 +60,18 @@ const outline=prism=>prism.loops[0].map(seg=>[seg.a[0],-seg.a[1]]);
 {
   const ellipse={id:"cold-ellipse",kind:"pad",layer:"Top",x:0,y:0,w:F5.w,h:F5.h,shape:"ellipse"};
   doc.items=[ellipse];
-  const curves=globalThis.AtriumGeometryCurves;
-  delete globalThis.AtriumGeometryCurves;
+  const curves=globalThis.WaffleGeometryCurves;
+  delete globalThis.WaffleGeometryCurves;
   try{
     const view=paint({scale:200});
     assert.equal(view.hit([0,0]),ellipse);
     assert.equal(view.hit(F5.witness),null);
     const a=F5.w/2,b=F5.h/2,k=Math.SQRT1_2,normal=Math.hypot(a,b);
     const point=[a*k+.004*b/normal,b*k+.004*a/normal];
-    const land=AtriumResolvedLand.geometry(ellipse);
-    assert.ok(Math.abs(AtriumResolvedLand.distance(land,point,[0,0])-.004)<1e-9,"outside ellipse distance follows its normal");
-    assert.equal(globalThis.AtriumLandContours,undefined,"Canvas draws and hits before physical output loads");
-  }finally{globalThis.AtriumGeometryCurves=curves;}
+    const land=WaffleResolvedLand.geometry(ellipse);
+    assert.ok(Math.abs(WaffleResolvedLand.distance(land,point,[0,0])-.004)<1e-9,"outside ellipse distance follows its normal");
+    assert.equal(globalThis.WaffleLandContours,undefined,"Canvas draws and hits before physical output loads");
+  }finally{globalThis.WaffleGeometryCurves=curves;}
 }
 for(const name of ["fab-outputs","step-export","view3d","router"])require(appFile(name+".js"));
 
@@ -93,14 +93,14 @@ for(const name of ["fab-outputs","step-export","view3d","router"])require(appFil
   assert.deepEqual(paint({scale:10}).labels,[]);
   assert.deepEqual(points(paint({flipped:true}).paths(top).flat()),initial);
   assert.deepEqual(points(outline(copper(model(),"Top")[0])),initial,"STEP must preserve the custom land vertices");
-  const flip=()=>AtriumPCBEdit.applyFlip(doc,project,AtriumPCBEdit.flipPlan(doc,defs,[part.id]),defs);
+  const flip=()=>WafflePCBEdit.applyFlip(doc,project,WafflePCBEdit.flipPlan(doc,defs,[part.id]),defs);
   flip();
   const reflected=points(initial.map(s=>s.split(",").map(Number)).map(([x,y])=>[2*part.x-x,y]));
   assert.deepEqual(points(paint({layer:"Bottom"}).paths(bottom).flat()),reflected);
   assert.deepEqual(points(outline(copper(model(),"Bottom")[0])),reflected,"STEP uses the physical reflection");
   assert.equal(copper(model(),"Top").length,0);
   require("../support/3d-geometry.cjs");
-  const viewer=Atrium3D.meshFor(project,doc,1,true);
+  const viewer=Waffle3D.meshFor(project,doc,1,true);
   assert.ok(viewer.layers.some(part=>part.kind==="copper"),"the 3D viewer builds the STEP land");
   flip();
   assert.deepEqual(points(paint().paths(top).flat()),initial);
@@ -114,7 +114,7 @@ for(const name of ["fab-outputs","step-export","view3d","router"])require(appFil
   const via={id:"blind-via",kind:"via",layer:"Multi",x:5,y:0,diameter:.8,drill:.3,fromLayer:"Top",toLayer:"Inner 1",
     stackMode:"tmb",padStack:{Top:{diameter:.8},Mid:{diameter:.65},Bottom:{diameter:.55}}};
   doc.items=[pad,via];
-  doc.stackup=AtriumStackup.build(Array(4).fill("Signal"));
+  doc.stackup=WaffleStackup.build(Array(4).fill("Signal"));
   assert.equal(PCB.padGeometry(pad,"Top").holeOnly,true);
   assert.deepEqual([PCB.padGeometry(pad,"Inner 1").w,PCB.padGeometry(pad,"Inner 2").w],[1.2,1.5]);
   assert.equal(PCB.padGeometry(via,"Inner 1").w,.55);
@@ -129,20 +129,20 @@ for(const name of ["fab-outputs","step-export","view3d","router"])require(appFil
   assert.deepEqual(scene.board.holes.filter(h=>h.bore.from==="Top" && h.bore.to==="Bottom").map(h=>[h.x,h.y||0,h.d]),[[-6,0,.5]]);
   assert.equal(copper(scene,"Top").length,1);
   assert.equal(copper(scene,"Bottom").length,1);
-  assert.deepEqual(AtriumPCBEdit.mirrorPad(pad,2).padStack,{
+  assert.deepEqual(WafflePCBEdit.mirrorPad(pad,2).padStack,{
     Bottom:{w:0,h:0},Mid:{w:1.5,h:1},"Inner 2":{w:1.3,h:.7,shape:"roundrect"},Top:{w:2,h:1.1}
   });
 }
 
 // Real plotting and hit testing, sampled independently of the shared aperture builder.
-const film = ext => AtriumFabOutputs.build(project,doc,{origin:"absolute",overrideExpansions:true,maskExpansion:0})
+const film = ext => WaffleFabOutputs.build(project,doc,{origin:"absolute",overrideExpansions:true,maskExpansion:0})
   .files.find(f=>f.name.endsWith(ext)).content;
 const filled = (art,[x,y]) => !!rasterize(art.shapes,{x0:x-.0005,y0:-y-.0005,w:1,h:1,s:.001})[0];
 {
   const p={...F4.pad,number:"1",layer:"Multi",stackMode:"full",padStack:A.clone(F4.stack)};
   const part={...F4.part,kind:"part",id:"F4",def:"f4",ref:"U4",showRef:false,pinNets:{1:"F4"}};
   const def={id:"f4",name:"Stacked land",footprint:{pads:[p],shapes:[]}};
-  doc.stackup=AtriumStackup.build(Array(4).fill("Signal"));
+  doc.stackup=WaffleStackup.build(Array(4).fill("Signal"));
   project.library=[def];defs.set(def.id,def);doc.items=[part];
   const a=F4.clockwiseDegrees*Math.PI/180, at=([x,y])=>[F4.center[0]+x*Math.cos(a)-y*Math.sin(a),F4.center[1]+x*Math.sin(a)+y*Math.cos(a)];
   const corners=[[-.55,-.7],[.55,-.7],[.55,.7],[-.55,.7]].map(at);
@@ -177,7 +177,7 @@ const filled = (art,[x,y]) => !!rasterize(art.shapes,{x0:x-.0005,y0:-y-.0005,w:1
 }
 {
   const p={id:"F5",kind:"pad",layer:"Top",x:0,y:0,w:F5.w,h:F5.h,net:"F5"};
-  const rec=AtriumPDF.recorder(1000,1000),view=AtriumCanvas.create(rec.canvas);
+  const rec=WafflePDF.recorder(1000,1000),view=WaffleCanvas.create(rec.canvas);
   const opts={grid:false,layer:"Top",noReuse:true};
   for(const shape of [...F5.aliases,"ellipse","roundrect","roundedrectangle"]){
     const obj={...p,shape,roundrectRadiusRatio:F5.radiusRatio};
@@ -191,7 +191,7 @@ const filled = (art,[x,y]) => !!rasterize(art.shapes,{x0:x-.0005,y0:-y-.0005,w:1
     assert.deepEqual(points(paint({batch:true}).paths(top).flat()),exact,shape+" batched Canvas geometry");
     if(shape==="roundrect"||shape==="roundedrectangle")
       assert.ok(exact.includes(rounded(F5.w/2-F5.cornerRadius)+","+(-F5.h/2)),shape+" authored corner radius");
-    const R=AtriumRouter, rules=R.core.rulesFor(doc,{clearance:.005}), W=R.core.buildWorld(doc,defs,false);
+    const R=WaffleRouter, rules=R.core.rulesFor(doc,{clearance:.005}), W=R.core.buildWorld(doc,defs,false);
     const [x,y]=F5.witness;
     assert.equal(R.check(W,rules,{layer:"Top",points:[[x,y],[x+.001,y]],width:.005,net:"probe"}).ok,!expected,shape+" router occupancy");
   }
@@ -205,7 +205,7 @@ const filled = (art,[x,y]) => !!rasterize(art.shapes,{x0:x-.0005,y0:-y-.0005,w:1
     doc.items=[part];project.library=[def];
     defs.clear();defs.set(def.id,def);
     def.footprint.pads=[{...F4.pad,number:"1",layer:"Bottom",drill:0,...pad}];
-    AtriumPCBEdit.applyFlip(doc,project,AtriumPCBEdit.flipPlan(doc,defs,[part.id]),defs);
+    WafflePCBEdit.applyFlip(doc,project,WafflePCBEdit.flipPlan(doc,defs,[part.id]),defs);
     return part;
   }
   function probe(pad,local,row,inside,label){
@@ -218,7 +218,7 @@ const filled = (art,[x,y]) => !!rasterize(art.shapes,{x0:x-.0005,y0:-y-.0005,w:1
     // top wins, and with one layer shown active-layer copper wins over a footprint pad (hit-kinds.cjs).
     assert.equal(paint({layer:"Bottom",mode:"all",scale:250,center:target}).hit(target),inside?part:path,label+" selectable copper");
     doc.items=[part];
-    const router=AtriumRouter.begin(doc,defs,{net:"PROBE",layer:"Top",mode:"stop",corner:"any",start:cursor,
+    const router=WaffleRouter.begin(doc,defs,{net:"PROBE",layer:"Top",mode:"stop",corner:"any",start:cursor,
       width:.004,rules:{clearance:.005,trackWidth:.004},moveBudgetMs:25});
     const moved=router.move(target), end=moved.end;
     assert.equal(moved.status,inside?"blocked":"ok",label+" interactive route");

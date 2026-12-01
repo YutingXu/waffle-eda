@@ -7,13 +7,13 @@
 // change shared definitions ask first in a compact dialog that shows only the file metadata.
 // Settled drop faces keep their look: the document tab strip, the split zones and the dock.
 // Lazy: drop-editor.js loads it when butter.drop is on.
-globalThis.AtriumDropUI = (() => {
-  const G = globalThis, L = G.AtriumLazy, MiB = 1024 * 1024;
+globalThis.WaffleDropUI = (() => {
+  const G = globalThis, L = G.WaffleLazy, MiB = 1024 * 1024;
   const WAFFLE = "application/x-waffle-drop", CLIP = "application/x-atrium-clip";
   const CONSENT_BYTES = 16 * MiB, SHOW_AFTER = 300, LINGER = 4000;
   let installed = false, K = null, item = null, lit = null, dropped = null, transfer = null, mixed = null;
-  const enabled = () => G.AtriumPrefs?.get("butter.drop") === true;
-  const host = () => G.AtriumNavHost;
+  const enabled = () => G.WafflePrefs?.get("butter.drop") === true;
+  const host = () => G.WaffleNavHost;
   const size = bytes => bytes == null ? "" : bytes >= MiB ? (bytes / MiB).toFixed(bytes >= 100 * MiB ? 0 : 1) + " MB"
     : bytes >= 1024 ? Math.round(bytes / 1024) + " KB" : bytes + " bytes";
   const plural = (n, one, many = one + "s") => n + " " + (n === 1 ? one : many);
@@ -87,7 +87,7 @@ globalThis.AtriumDropUI = (() => {
     }
     if (offer.clip) return onCanvas ? {state:"over", text:"Drop to paste here"} : {state:"ready", text:"Drop on the canvas to paste"};
     if (offer.count > 1) return {state:onCanvas ? "over" : "ready", text:"Drop to open " + plural(offer.count, "file")};
-    const k = fileKind(offer.mimes[0] ?? ""), datasheets = G.AtriumPrefs?.get("butter.datasheets") === true;
+    const k = fileKind(offer.mimes[0] ?? ""), datasheets = G.WafflePrefs?.get("butter.datasheets") === true;
     if (k === "pdf" && datasheets && event.target?.closest?.(".panel-datasheet"))
       return {state:"over", text:"Drop to open in Datasheet Reader"};
     if (!onCanvas) return {state:"ready", text:k === "other" ? "Drop to open the file" : "Drop on the canvas to use the file"};
@@ -115,7 +115,7 @@ globalThis.AtriumDropUI = (() => {
   function install() {
     if (installed) return;
     installed = true;
-    L.need("AtriumUIKit").then(kit => { K = kit; }, () => {});
+    L.need("WaffleUIKit").then(kit => { K = kit; }, () => {});
     let offer = null;
     document.addEventListener("dragenter", event => {
       if (!enabled() || transfer?.busy) return;
@@ -126,7 +126,7 @@ globalThis.AtriumDropUI = (() => {
       offer ??= offerOf(event.dataTransfer);
       if (!offer) return;
       const p = preview(offer, event),
-        onReader = offer.files && offer.count === 1 && fileKind(offer.mimes?.[0] ?? "") === "pdf" && G.AtriumPrefs?.get("butter.datasheets") === true,
+        onReader = offer.files && offer.count === 1 && fileKind(offer.mimes?.[0] ?? "") === "pdf" && G.WafflePrefs?.get("butter.datasheets") === true,
         stage = event.target?.closest?.(onReader ? "#editor-panes .split-pane, .panel-datasheet" : "#editor-panes .split-pane") ?? null;
       light(stage, stage ? p.state : null);
       if (p.state === "denied") { event.preventDefault(); event.dataTransfer.dropEffect = "none"; }
@@ -160,14 +160,14 @@ globalThis.AtriumDropUI = (() => {
     return bytes >= CONSENT_BYTES || p.route === "attach-model";
   }
   async function consent(p, signal) {
-    if (!K) K = await L.need("AtriumUIKit");
+    if (!K) K = await L.need("WaffleUIKit");
     const [verb] = VERBS[p.route] ?? ["Continue"], file = p.files?.[0];
     const doc = host()?.doc(), part = p.target.id && doc?.items.find(i => i.id === p.target.id);
     const shared = part && doc.items.filter(i => i.def === part.def).length;
     const body = (p.files ?? []).map(f => K.propRow(p.files.length > 1 ? "" : "File", [f.name, f.kind.toUpperCase(), size(f.size)].filter(Boolean).join(" · ")));
     body.push(K.propRow("Destination", targetName(p) + (shared > 1 ? " · footprint shared by " + plural(shared, "part") : "")));
     body.push(K.statusLine("Waffle reads the file after you choose " + verb + "."));
-    const dialog = G.AtriumShell.dialog({title:verb + " " + (file ? file.kind === "step" ? "STEP model" : "file" : "item") + "?",
+    const dialog = G.WaffleShell.dialog({title:verb + " " + (file ? file.kind === "step" ? "STEP model" : "file" : "item") + "?",
       label:"Approve drop", className:"drop-consent", body,
       actions:[{label:"Cancel"}, {label:verb, primary:true, default:true, focus:true}]});
     const abort = () => dialog.close();

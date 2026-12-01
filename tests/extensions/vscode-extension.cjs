@@ -210,7 +210,7 @@ if (process.versions.node) {
   assert.equal(rs.documents.find(x => x.status === "removed").parts.removed.length, 7);
   // Waivers (waivers.js loads with the engine): their own section, not a raw "drcWaivers" field.
   const wa = board(), wb = board(), wpcb = wb.documents.find(x => x.kind === "pcb"), track = wpcb.items.find(i => i.kind === "track");
-  wpcb.drcWaivers = [{id: "w1", type: "width", rule: "Width", objects: [track.id], geometry: {[track.id]: globalThis.AtriumWaivers.signature(track)}, note: "fab ok", created: "2026-11-20T00:00:00Z",
+  wpcb.drcWaivers = [{id: "w1", type: "width", rule: "Width", objects: [track.id], geometry: {[track.id]: globalThis.WaffleWaivers.signature(track)}, note: "fab ok", created: "2026-11-20T00:00:00Z",
     title: "Track", key: "layout.width:x", check: "layout.width", holds: "while-not-worse"}];
   const ws = D.summarize(wa, wb);
   assert.equal(ws.identical, false); assert.deepEqual(ws.totals.waivers, {added: 1, removed: 0, changed: 0, stale: 0}); assert.deepEqual(ws.projectFields, []);

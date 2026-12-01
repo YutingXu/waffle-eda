@@ -1,5 +1,5 @@
 "use strict";
-// AtriumPower (app/core/power.js): page visibility and the host's occlusion and power-saving
+// WafflePower (app/core/power.js): page visibility and the host's occlusion and power-saving
 // (lowPower) reports, Efficiency mode (Automatic / Always / Off, stored as general.efficiency),
 // change events, <html data-efficient>, delay() and frame(); and the modules that follow it: motion
 // (no canvas effects), collaboration polling backoff, the worker pool cap, autosave's debounce.
@@ -21,7 +21,7 @@ setNavigator({platform: "MacIntel", userAgent: "Mozilla/5.0 (Macintosh)",
   getBattery: () => { batteryAsked++; return Promise.resolve({charging: false, addEventListener() {}}); }});
 require("../../app/editor/theme.js");
 require("../../app/core/power.js");
-const P = AtriumPower;
+const P = WafflePower;
 
 // ---- defaults: visible, not efficient, Automatic -------------------------------------------------
 assert.equal(P.visible(), true);
@@ -66,7 +66,7 @@ fire(winListeners, "atrium-power", {detail: {lowPower: false, battery: true}});
 assert.equal(P.efficient(), false, "low power off, still on battery"); assert.ok(!attrs.has("data-efficient"));
 fire(winListeners, "atrium-power", {detail: {lowPower: false}});
 assert.equal(P.efficient(), false); assert.ok(!attrs.has("data-efficient"));
-// The host's initial report (globalThis.__atriumPowerState) is read at load: see the fresh copies below.
+// The host's initial report (globalThis.__wafflePowerState) is read at load: see the fresh copies below.
 
 // ---- Always / Off, stored in atrium.prefs ----------------------------------------------------------
 // The list and the key the welcome walkthrough reads (welcome.js efficiency()).
@@ -87,17 +87,17 @@ off();
 const m = seen.length; P.setMode("always"); assert.equal(seen.length, m, "off() unsubscribes");
 
 // ---- a fresh page: the host's report at load wins over the engine's battery ------------------------
-// Each copy is a new AtriumPower over the same page; the shared one (P) is restored afterwards.
+// Each copy is a new WafflePower over the same page; the shared one (P) is restored afterwards.
 {
   const fresh = (pre, nav) => {
-    const saved = {G: globalThis.AtriumPower, nav: globalThis.navigator, pre: globalThis.__atriumPowerState};
+    const saved = {G: globalThis.WafflePower, nav: globalThis.navigator, pre: globalThis.__wafflePowerState};
     if (nav) setNavigator(nav);
-    if (pre === undefined) delete globalThis.__atriumPowerState; else globalThis.__atriumPowerState = pre;
+    if (pre === undefined) delete globalThis.__wafflePowerState; else globalThis.__wafflePowerState = pre;
     const path = require.resolve("../../app/core/power.js");
     delete require.cache[path]; require(path);
-    const X = globalThis.AtriumPower;
-    globalThis.AtriumPower = saved.G; setNavigator(saved.nav);
-    if (saved.pre === undefined) delete globalThis.__atriumPowerState; else globalThis.__atriumPowerState = saved.pre;
+    const X = globalThis.WafflePower;
+    globalThis.WafflePower = saved.G; setNavigator(saved.nav);
+    if (saved.pre === undefined) delete globalThis.__wafflePowerState; else globalThis.__wafflePowerState = saved.pre;
     return X;
   };
   const asked = batteryAsked;
@@ -109,11 +109,11 @@ const m = seen.length; P.setMode("always"); assert.equal(seen.length, m, "off() 
   assert.equal(fresh(undefined).efficient(), false, "no host, getBattery discharging: not efficient");
   assert.equal(batteryAsked, asked, "no copy asks for the battery");
   // The help text and the welcome card name the mode Automatic follows on each platform.
-  // saver() reads the page's navigator and AtriumHost when the help is shown.
+  // saver() reads the page's navigator and WaffleHost when the help is shown.
   const saverOn = (host, nav) => {
     const was = globalThis.navigator; setNavigator(nav);
-    if (host) globalThis.AtriumHost = {};
-    try { return P.saver(); } finally { delete globalThis.AtriumHost; setNavigator(was); }
+    if (host) globalThis.WaffleHost = {};
+    try { return P.saver(); } finally { delete globalThis.WaffleHost; setNavigator(was); }
   };
   const hosted = ua => saverOn(true, {platform: "", userAgent: ua});
   assert.equal(hosted("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15"), "mac");
@@ -139,9 +139,9 @@ const m = seen.length; P.setMode("always"); assert.equal(seen.length, m, "off() 
 {
   require("../../app/editor/editor-motion.js");
   P.setMode("always");
-  assert.equal(AtriumMotion.level(), "off");
+  assert.equal(WaffleMotion.level(), "off");
   P.setMode("off");
-  assert.equal(AtriumMotion.level(), "full");
+  assert.equal(WaffleMotion.level(), "full");
 }
 
 // ---- collaboration: the poll backs off while nothing changes and nobody else is here -------------
@@ -154,10 +154,10 @@ const m = seen.length; P.setMode("always"); assert.equal(seen.length, m, "off() 
   globalThis.setTimeout = (f, ms) => { delays.push(ms); return 1; };
   globalThis.clearTimeout = () => {};
   P.setMode("off");
-  const mgr = AtriumCollabLock.create({host, now: () => t, name: () => "Me", open: () => [], docName: () => "", changed: () => false, current: () => null});
+  const mgr = WaffleCollabLock.create({host, now: () => t, name: () => "Me", open: () => [], docName: () => "", changed: () => false, current: () => null});
   await mgr.start();
   await new Promise(r => st(r, 0));
-  const C = AtriumCollabLock.constants;
+  const C = WaffleCollabLock.constants;
   assert.equal(delays.length, 1, "one timer, no interval");
   assert.ok(delays[0] <= C.HEARTBEAT, "never longer than the heartbeat");
   globalThis.setTimeout = st; globalThis.clearTimeout = ct;

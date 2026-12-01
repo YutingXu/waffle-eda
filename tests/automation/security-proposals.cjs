@@ -1,13 +1,13 @@
 "use strict";
 // AI and agent proposals are untrusted input. Every path that
-// applies one (the AI review dialog in ai.js, AtriumAPI.settle for extensions and agents) goes
-// through AtriumProposal.applyChecked: code-bearing fields are refused, every guard is re-checked
+// applies one (the AI review dialog in ai.js, WaffleAPI.settle for extensions and agents) goes
+// through WaffleProposal.applyChecked: code-bearing fields are refused, every guard is re-checked
 // against the live project, and a proposal that would leave an invalid project changes nothing.
 //   scripts/test-jsc.sh security-proposals        or      node tests/automation/security-proposals.cjs
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "spatial", "altium-rules", "rules", "connectivity", "zip", "bom", "length-tuning", "proposal", "atrium-api", "ai"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, P = AtriumProposal;
-const base = AtriumParts.example(), board = base.documents.find(d => d.kind === "pcb"), sheet = base.documents.find(d => d.kind === "schematic");
+const A = Waffle, P = WaffleProposal;
+const base = WaffleParts.example(), board = base.documents.find(d => d.kind === "pcb"), sheet = base.documents.find(d => d.kind === "schematic");
 const track = board.items.find(i => i.kind === "track"), part = sheet.items.find(i => i.kind === "part");
 
 // An editor-like context: edit() takes one undo snapshot; ai.js applies through it.
@@ -23,10 +23,10 @@ for (const field of P.CODE_FIELDS) {
     {op: "set", target: "document", id: sheet.id, path: [field], after: "alert(1)"},
     {op: "add", target: "document", after_id: null, value: {id: "evil", kind: "schematic", name: "Evil", items: [], [field]: ["alert(1)"]}}]) {
     const c = ctx(A.clone(base)), before = JSON.stringify(c.project);
-    assert.throws(() => AtriumAI.apply(c, v2([op])), /code/, "AI apply refuses " + field + " (" + op.op + " " + op.target + ")");
+    assert.throws(() => WaffleAI.apply(c, v2([op])), /code/, "AI apply refuses " + field + " (" + op.op + " " + op.target + ")");
     assert.equal(JSON.stringify(c.project), before);
     assert.equal(c.undo.length, 0, "a refused proposal takes no undo step");
-    const h = AtriumAPI.headless(A.clone(base));
+    const h = WaffleAPI.headless(A.clone(base));
     assert.throws(() => h.api.proposals.submit(v2([op])), /code/, "agent submit refuses " + field);
     assert.equal(h.steps.length, 0);
   }
@@ -40,10 +40,10 @@ assert.throws(() => P.applyChecked(A.clone(base), v2([{op: "set", target: "proje
   draft.documents.find(d => d.id === board.id).items.find(i => i.id === track.id).points = [[0, 0]];
   const {proposal} = P.build(base, draft, {allowV1: false});
   const c = ctx(A.clone(base)), before = JSON.stringify(c.project);
-  assert.throws(() => AtriumAI.apply(c, proposal), /invalid/, "AI apply validates on a copy first");
+  assert.throws(() => WaffleAI.apply(c, proposal), /invalid/, "AI apply validates on a copy first");
   assert.equal(JSON.stringify(c.project), before);
   assert.equal(c.undo.length, 0);
-  const h = AtriumAPI.headless(A.clone(base));
+  const h = WaffleAPI.headless(A.clone(base));
   assert.throws(() => h.api.proposals.submit(proposal), /invalid/, "agent submit validates");
   assert.equal(h.steps.length, 0);
 }
@@ -57,13 +57,13 @@ assert.throws(() => P.applyChecked(A.clone(base), v2([{op: "set", target: "proje
   const live = A.clone(base);
   live.documents.find(d => d.id === board.id).items.find(i => i.id === track.id).width = .3; // the user edited meanwhile
   const c = ctx(live), before = JSON.stringify(live);
-  assert.throws(() => AtriumAI.apply(c, proposal), /changed since/);
+  assert.throws(() => WaffleAI.apply(c, proposal), /changed since/);
   assert.equal(JSON.stringify(c.project), before);
-  const h = AtriumAPI.headless(A.clone(live));
+  const h = WaffleAPI.headless(A.clone(live));
   assert.throws(() => h.api.proposals.submit(proposal), /changed since/);
   // The same proposal applies cleanly on the project it was drafted from, as one undo step.
   const ok = ctx(A.clone(base));
-  AtriumAI.apply(ok, proposal);
+  WaffleAI.apply(ok, proposal);
   assert.equal(ok.undo.length, 1);
   assert.equal(ok.project.documents.find(d => d.id === board.id).items.find(i => i.id === track.id).width, .9);
 }
@@ -90,35 +90,35 @@ assert.throws(() => P.applyChecked(A.clone(base), v2([{op: "set", target: "proje
   assert.equal(changed.width, .9);
 }
 
-// 4. Version 1: one field list (AtriumProposal.V1_FIELDS), the same answer on every path.
+// 4. Version 1: one field list (WaffleProposal.V1_FIELDS), the same answer on every path.
 {
   assert.deepEqual([...P.V1_FIELDS], ["value", "ref", "x", "y", "angle"]);
   const row = (field, after) => ({format: "atrium-ai", version: 1, project: base.name, changes: [{document: sheet.id, id: part.id, ref: part.ref, field, before: part[field] ?? 0, after}]});
   for (const field of ["value", "ref"]) {
     const c = ctx(A.clone(base)), proposal = row(field, "R99");
     assert.deepEqual(P.memberOwners(proposal), [sheet.id]);
-    assert.equal(AtriumAI.inspect(proposal, c.project).length, 1);
-    AtriumAI.apply(c, proposal);
+    assert.equal(WaffleAI.inspect(proposal, c.project).length, 1);
+    WaffleAI.apply(c, proposal);
     assert.equal(c.undo.length, 1);
     assert.deepEqual(JSON.parse(c.undo[0]), base);
     assert.equal(c.project.documents.find(d => d.id === sheet.id).items.find(i => i.id === part.id)[field], "R99");
   }
   {
     const c = ctx(A.clone(base));
-    AtriumAI.apply(c, row("x", part.x + sheet.grid));
+    WaffleAI.apply(c, row("x", part.x + sheet.grid));
     assert.equal(c.project.documents.find(d => d.id === sheet.id).items.find(i => i.id === part.id).x, part.x + sheet.grid, "a v1 proposal with x is accepted");
   }
   for (const bad of [row("extensions", "alert(1)"), row("def", "other"), row("__proto__", "x"), row("net", "GND"), row("x", "1"), row("x", 1e9), row("ref", " ")]) {
     const c = ctx(A.clone(base)), before = JSON.stringify(c.project);
-    assert.throws(() => AtriumAI.apply(c, bad), "v1 refuses " + bad.changes[0].field + "=" + bad.changes[0].after);
+    assert.throws(() => WaffleAI.apply(c, bad), "v1 refuses " + bad.changes[0].field + "=" + bad.changes[0].after);
     assert.throws(() => P.applyChecked(c.project, bad, {validate: A.validate}));
     assert.equal(JSON.stringify(c.project), before);
   }
   // Agents submit version 2 only: a v1 proposal is never a back door around the v2 checks.
-  assert.throws(() => AtriumAPI.headless(A.clone(base)).api.proposals.submit(row("x", 1)), /version 2/);
+  assert.throws(() => WaffleAPI.headless(A.clone(base)).api.proposals.submit(row("x", 1)), /version 2/);
   // A duplicate designator is refused.
   const other = sheet.items.find(i => i.kind === "part" && i.id !== part.id);
-  assert.throws(() => AtriumAI.apply(ctx(A.clone(base)), row("ref", other.ref)), /already used/);
+  assert.throws(() => WaffleAI.apply(ctx(A.clone(base)), row("ref", other.ref)), /already used/);
 }
 // An invalid list traversal must fail before the earlier field edit is written.
 {
@@ -170,15 +170,15 @@ assert.throws(() => P.applyChecked(A.clone(base), v2([{op: "set", target: "proje
     const proposal = P.guarded(base, "test.ref", ops);
     assert.throws(() => P.inspect(proposal, A.clone(base)), re, JSON.stringify(ops[0]));
     const c = ctx(A.clone(base)), before = JSON.stringify(c.project);
-    assert.throws(() => AtriumAI.apply(c, proposal), re);
+    assert.throws(() => WaffleAI.apply(c, proposal), re);
     assert.equal(JSON.stringify(c.project), before);
-    const h = AtriumAPI.headless(A.clone(base));
+    const h = WaffleAPI.headless(A.clone(base));
     assert.throws(() => h.api.proposals.submit(proposal), re);
     assert.equal(h.steps.length, 0);
   }
   // The final designators decide: a swap, or reusing the designator of a removed part, is fine.
   const swap = ctx(A.clone(base));
-  AtriumAI.apply(swap, P.guarded(base, "test.swap", [setRef(a, b.ref), setRef(b, a.ref)]));
+  WaffleAI.apply(swap, P.guarded(base, "test.swap", [setRef(a, b.ref), setRef(b, a.ref)]));
   assert.deepEqual(swap.project.documents.find(d => d.id === sheet.id).items.filter(i => i.kind === "part").slice(0, 2).map(i => i.ref), [b.ref, a.ref]);
   const reuse = P.guarded(base, "test.reuse", [{op: "remove", target: "item", document: sheet.id, id: b.id, before: b}, setRef(a, b.ref)]);
   assert.equal(P.apply(A.clone(base), reuse), 2);
@@ -241,9 +241,9 @@ assert.throws(() => P.applyChecked(A.clone(base), v2([{op: "set", target: "proje
     tryIt("prepare", () => { const q = A.clone(fx); P.prepare(q, proposal, A.validate).apply(fn => { fn(); return true; }); });
     tryIt("staged sets", () => { if (P.stageSets(A.clone(fx), proposal) === null) throw Error("n/a"); });
     if (outcome["staged sets"] === "error: n/a") delete outcome["staged sets"];
-    tryIt("AI apply", () => AtriumAI.apply(ctx(A.clone(fx)), proposal));
-    tryIt("headless submit", () => AtriumAPI.headless(A.clone(fx)).api.proposals.submit(proposal));
-    tryIt("script transaction", () => AtriumAPI.headless(A.clone(fx)).api.transaction("matrix", tx => {
+    tryIt("AI apply", () => WaffleAI.apply(ctx(A.clone(fx)), proposal));
+    tryIt("headless submit", () => WaffleAPI.headless(A.clone(fx)).api.proposals.submit(proposal));
+    tryIt("script transaction", () => WaffleAPI.headless(A.clone(fx)).api.transaction("matrix", tx => {
       const sets = new Map();
       for (const o of ops) if (o.op === "add") tx.add(o.value, {doc: o.document});
       else sets.set(o.id, {...sets.get(o.id), [o.path[0]]: o.after});
@@ -257,7 +257,7 @@ assert.throws(() => P.applyChecked(A.clone(base), v2([{op: "set", target: "proje
     const tryV1 = (path, fn) => { try { fn(); outcome1[path] = true; } catch (e) { outcome1[path] = /already used|Invalid proposed text/.test(e.message) ? false : "error: " + e.message; } };
     tryV1("v1 inspect", () => P.inspectV1(v1, A.clone(fx)));
     tryV1("v1 checked apply", () => P.applyChecked(A.clone(fx), v1, {validate: A.validate}));
-    tryV1("v1 AI apply", () => AtriumAI.apply(ctx(A.clone(fx)), v1));
+    tryV1("v1 AI apply", () => WaffleAI.apply(ctx(A.clone(fx)), v1));
     for (const [path, got] of Object.entries(outcome1)) assert.equal(got, ok1, name + " · " + path);
   }
   // Replaying the user's own editor edits (a detached tab, a reviewed Git merge) skips only the

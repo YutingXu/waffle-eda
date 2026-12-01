@@ -1,14 +1,14 @@
 "use strict";
 
-globalThis.AtriumConnectionPreview = (() => {
-  const G=globalThis, H=G.AtriumHierarchy, C=G.AtriumNavCommon, S=G.AtriumSheetConnections, T=G.AtriumConnectionThumbnails;
-  const hover=G.AtriumCanvasHover;
+globalThis.WaffleConnectionPreview = (() => {
+  const G=globalThis, H=G.WaffleHierarchy, C=G.WaffleNavCommon, S=G.WaffleSheetConnections, T=G.WaffleConnectionThumbnails;
+  const hover=G.WaffleCanvasHover;
   const DWELL=300, LEAVE=180, PAGE=8, POWER=3, LARGE=60000;
   let host, prepared, preparation;
   let card, pinned, focusEntry=null, occurrence=null, pendingProbe=null, flash, pendingHover;
   let chooser=false;
-  const visible=()=>document.visibilityState!=="hidden" && G.AtriumPower?.visible?.()!==false;
-  const efficient=()=>!!G.AtriumPower?.efficient?.();
+  const visible=()=>document.visibilityState!=="hidden" && G.WafflePower?.visible?.()!==false;
+  const efficient=()=>!!G.WafflePower?.efficient?.();
   const sameGeneration=p=>p && p.project===host.project() && p.rev===host.revision();
   const current=()=>sameGeneration(prepared) && !host.drag?.()?.before ? prepared : null;
   // A hover that dwells on a connector asks for its connections, in Efficiency mode too; only a very
@@ -32,7 +32,7 @@ globalThis.AtriumConnectionPreview = (() => {
     const project=host.project(), controller=new AbortController(), {signal}=controller;
     const request=preparation={project,rev:host.revision(),controller,promise:null};
     const isCurrent=()=>preparation===request && sameGeneration(request) && visible() && !host.drag?.()?.before;
-    const worker=G.AtriumDesignWorker || G.AtriumLazy.need("AtriumDesignWorker");
+    const worker=G.WaffleDesignWorker || G.WaffleLazy.need("WaffleDesignWorker");
     request.promise=Promise.resolve(worker).then(service=>service.run(host,"schematic-connections",{},{signal,isCurrent})).then(ready=>{
       if (!ready || !isCurrent()) return null;
       const partial=host.folderProject?.()?.completeFor("schematic-connections")===false;
@@ -51,7 +51,7 @@ globalThis.AtriumConnectionPreview = (() => {
   async function read(args, signal) {
     const generation=current() || await prepare(true);
     if (!generation || generation!==current() || signal?.aborted) return null;
-    return G.AtriumDesignWorker.run(host,"schematic-connections",args,{signal,isCurrent:()=>generation===current()});
+    return G.WaffleDesignWorker.run(host,"schematic-connections",args,{signal,isCurrent:()=>generation===current()});
   }
   function bind(targets) {return targets.map(t=>S.bindTarget(host,t)).filter(Boolean);}
   async function connectionsFor(net, docId) {
@@ -66,7 +66,7 @@ globalThis.AtriumConnectionPreview = (() => {
   function setOccurrence(next) {
     const changed = occurrence?.docId !== next?.docId || occurrence?.instanceId !== next?.instanceId;
     occurrence = next;
-    if (changed) G.AtriumNetsTable?.schedule();
+    if (changed) G.WaffleNetsTable?.schedule();
     return changed;
   }
   function activateInstance(docId,instanceId) {
@@ -88,7 +88,7 @@ globalThis.AtriumConnectionPreview = (() => {
   function sourceOf(hit) {
     if (hit?.doc.kind!=="schematic" || !hit.item) return null;
     const item=hit.item;
-    const entry=item.kind==="sheetsymbol" ? G.AtriumSchObjects.entryAt(item,hit.point,5/hit.pane.view.scale()) : null;
+    const entry=item.kind==="sheetsymbol" ? G.WaffleSchObjects.entryAt(item,hit.point,5/hit.pane.view.scale()) : null;
     const kind=entry ? "entry" : H.sourceType(item);
     return kind ? {doc:hit.doc,item,entry,kind,name:entry?.name ?? item.text,io:S.direction(entry || item),pane:hit.pane} : null;
   }
@@ -138,7 +138,7 @@ globalThis.AtriumConnectionPreview = (() => {
     const [x,y,right,bottom]=screenBox(flash.target,pane);
     // The flash belongs to its pane's canvas: it joins that canvas's layer and is cut to the canvas, so it
     // never draws over panels beside it or menus over it (ui/owner-layer.js).
-    const layer=G.AtriumLayer;layer.attach(flash.node,pane.canvas);
+    const layer=G.WaffleLayer;layer.attach(flash.node,pane.canvas);
     Object.assign(flash.node.style,{width:(right-x+8)+"px",height:(bottom-y+8)+"px"});
     layer.at(flash.node,x-4,y-4);layer.clip(flash.node,pane.canvas);
   }
@@ -150,7 +150,7 @@ globalThis.AtriumConnectionPreview = (() => {
   function jump(t) {
     if (!host || host.docById(t.doc.id)!==t.doc || !t.doc.items.includes(t.item)) return false;
     close();
-    return G.AtriumCamera.jump(t.doc.id,()=>{
+    return G.WaffleCamera.jump(t.doc.id,()=>{
       setTarget(t); host.select([t.item.id]); host.zoomTo(C.grow(T.bounds(t),3));
       host.canvas().focus({preventScroll:true}); flashTarget(t);
     });
@@ -163,7 +163,7 @@ globalThis.AtriumConnectionPreview = (() => {
     if (!pane || pane.active) {
       const ok=jump(t); if (ok) host.setHighlight(net); return ok;
     }
-    const ok=G.AtriumCrossProbe?.go({docId:t.doc.id,ids:[t.item.id],net,box:C.grow(T.bounds(t),3),label:describe(t),kind:"net"},keyboard) ?? false;
+    const ok=G.WaffleCrossProbe?.go({docId:t.doc.id,ids:[t.item.id],net,box:C.grow(T.bounds(t),3),label:describe(t),kind:"net"},keyboard) ?? false;
     if (ok) {pendingProbe=t; flashTarget(t);}
     return ok;
   }
@@ -401,7 +401,7 @@ globalThis.AtriumConnectionPreview = (() => {
     G.addEventListener("blur",close);
     G.addEventListener("atrium-theme",()=>{T.reset();updateLists();});
     document.addEventListener("visibilitychange",()=>{if (visible()) prepare(); else {close();cancelPreparation();}});
-    G.AtriumPower?.onChange?.(()=>{if (efficient()) cancelPreparation(); if (visible()) prepare();});
+    G.WafflePower?.onChange?.(()=>{if (efficient()) cancelPreparation(); if (visible()) prepare();});
     refreshProperties(); prepare();
   }
   if (G.document?.createElement) C.ready(attach);

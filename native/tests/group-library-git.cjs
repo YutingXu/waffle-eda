@@ -8,7 +8,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "atrium-group-git-"));
 const git = (...args) => execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false",
   "-c", "core.hooksPath=" + os.devNull, ...args], {cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"]});
 async function run() {
-  const Core = AtriumGroupLibrary, info = {id: "group-fixture", name: "Group fixture"}, author = {...await Core.newSigningKey(), name: "Fixture"};
+  const Core = WaffleGroupLibrary, info = {id: "group-fixture", name: "Group fixture"}, author = {...await Core.newSigningKey(), name: "Fixture"};
   const source = {kind: "fixture", attribution: {credit: "Fixture contributors", licence: "CC0-1.0", sourceUrl: "https://example.invalid/fixture"}};
   const def = {id: "D", name: "Test diode", prefix: "D", source, symbol: {pins: [{number: "1", x: 0, y: 0}], shapes: []}};
   git("init", "--quiet", "-b", "fixture");

@@ -1,18 +1,18 @@
 "use strict";
 // Board shape user interface: the Design › Board Shape dialog (define, dimensions, wizard, DXF
-// import and export tabs) and the board inspector section. The geometry is AtriumBoardShape,
+// import and export tabs) and the board inspector section. The geometry is WaffleBoardShape,
 // whose open() and properties() load this file and its editing dependencies on first use through
 // lazy.js when a board-shape control is opened.
-globalThis.AtriumBoardShapeUI = (() => {
-  const Shape = globalThis.AtriumBoardShape;
+globalThis.WaffleBoardShapeUI = (() => {
+  const Shape = globalThis.WaffleBoardShape;
   const {CHAIN_TOL, apply, area, pointAt:at, bounds, contourBounds, current, fromUser, head, holes, line, originPoint, setOrigin, svgPath, toUser} = Shape;
-  const editing = () => globalThis.AtriumBoardShapeEditing;
+  const editing = () => globalThis.WaffleBoardShapeEditing;
   const SVGNS = "http://www.w3.org/2000/svg";
-  function el(tag, text, cls, attrs) { return AtriumNavCommon.elWithAttributes(tag, text, cls, attrs, {booleanAttrs: true}); }
+  function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs, {booleanAttrs: true}); }
   function sv(tag, attrs) { const n = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v); return n; }
-  const button = (text, act, cls, title) => AtriumUI.nativeButton(text, act, cls, title);
+  const button = (text, act, cls, title) => WaffleUI.nativeButton(text, act, cls, title);
   function unitsOf(ctx) {
-    const U = globalThis.Atrium?.units, unit = U ? U.normal(ctx.project?.units) : "mm";
+    const U = globalThis.Waffle?.units, unit = U ? U.normal(ctx.project?.units) : "mm";
     return {unit, show: mm => U ? String(U.value(mm, unit)) : String(+(+mm).toFixed(4)), parse: t => U ? U.parse(t, unit) : parseFloat(t),
       fmt: mm => U ? U.format(mm, unit) : +(+mm).toFixed(4) + "mm",
       area: mm2 => unit === "mil" ? +(mm2 / 645.16).toFixed(4) + " in²" : +mm2.toFixed(3) + " mm²"};
@@ -21,7 +21,7 @@ globalThis.AtriumBoardShapeUI = (() => {
     const wrap = el("label", null, "bsh-field" + (opt.cls ? " " + opt.cls : "")), box = el("span", null, "ui-field-measure");
     const input = el("input", null, "bsh-num ui-field ui-field-number", {type: "text", inputmode: "decimal", spellcheck: "false", "aria-label": (opt.aria || label) + " (" + u.unit + ")"});
     input.value = value == null || !Number.isFinite(value) ? "" : u.show(value);
-    globalThis.AtriumLazy?.numericField?.(input,{unit:u.unit,storageUnit:"mm",nanometres:true,min:opt.positive?1e-6:opt.min,max:1e6});
+    globalThis.WaffleLazy?.numericField?.(input,{unit:u.unit,storageUnit:"mm",nanometres:true,min:opt.positive?1e-6:opt.min,max:1e6});
     if (opt.disabled) input.disabled = true;
     box.append(input, el("small", u.unit, "ui-field-unit"));
     wrap.append(el("span", label), box);
@@ -173,14 +173,14 @@ globalThis.AtriumBoardShapeUI = (() => {
     if (first?.kind !== "pcb") { ctx.info?.("Open a board layout to edit its shape."); return null; }
     // Undo replaces the editor's project, so look the document up on each use.
     const live = () => ctx.currentProject?.()?.documents?.find(x => x.id === first.id) || first;
-    const u = unitsOf(ctx), DXF = globalThis.AtriumDXF;
+    const u = unitsOf(ctx), DXF = globalThis.WaffleDXF;
     for (const old of document.querySelectorAll("dialog.bsh-dialog")) { old.close(); old.remove(); }
     const d = el("dialog", null, "ui-dialog ui-split-dialog bsh-dialog", {"aria-label": "Board Shape"});
     const head = el("header", null, "ui-split-head"), headRow = el("div", null, "ui-split-head-main"), status = el("span", null, "bsh-doc");
     headRow.append(el("h2", "Board Shape", "ui-dialog-title"), status);
     const headActs = el("div", null, "ui-split-head-actions");
     const dockBtn = el("button", null, "ui-icon-button", {type: "button", "aria-label": "Dock to side", "aria-pressed": "false", title: "Dock to side"});
-    dockBtn.append(AtriumNavCommon.icon("right"));
+    dockBtn.append(WaffleNavCommon.icon("right"));
     let docked = false;
     dockBtn.onclick = () => {
       docked = !docked;
@@ -217,8 +217,8 @@ globalThis.AtriumBoardShapeUI = (() => {
     const def = (id, label, action, build) => { T[id] = {label, action, build, built: false}; };
     function select(id) {
       const request = ++pendingTab;
-      if ((id === "define" || id === "import") && !globalThis.AtriumBoardShapeSources) {
-        const pending = globalThis.AtriumLazy?.need("AtriumBoardShapeSources");
+      if ((id === "define" || id === "import") && !globalThis.WaffleBoardShapeSources) {
+        const pending = globalThis.WaffleLazy?.need("WaffleBoardShapeSources");
         if (!pending) { say("The board outline tools are unavailable.", "error"); return; }
         primary.disabled = true;
         say("Loading board outline tools…");
@@ -233,7 +233,7 @@ globalThis.AtriumBoardShapeUI = (() => {
       primary.textContent = T[id].action; primary.hidden = !T[id].action; syncPrimary(); say("");
     }
     const syncPrimary = () => { primary.disabled = !!T[tab]?.api?.disabled?.(); };
-    async function run() { try { const ui=globalThis.AtriumNumericFields;if(ui?.pending(panels[tab]) && !await ui.flush(panels[tab]))return;await T[tab].api.run?.(); } catch (e) { say(e.message, "error"); } syncPrimary(); refreshHead(); }
+    async function run() { try { const ui=globalThis.WaffleNumericFields;if(ui?.pending(panels[tab]) && !await ui.flush(panels[tab]))return;await T[tab].api.run?.(); } catch (e) { say(e.message, "error"); } syncPrimary(); refreshHead(); }
     const split = panel => { const s = el("div", null, "ui-split-workspace"), form = el("div", null, "ui-workspace-controls bsh-form"), view = el("div", null, "ui-workspace-stage bsh-preview"); s.append(form, view); panel.append(s); return {form, view}; };
     const done = text => { refreshHead(); ctx.refresh?.(); ctx.fit?.(); say(text); };
 
@@ -280,10 +280,10 @@ globalThis.AtriumBoardShapeUI = (() => {
           if (st.source === "component") {
             const part = live().items.find(i => i.kind === "part" && ids.includes(i.id));
             if (!part) { showCurrentOutline("Select a component on the board to derive its outline. Current shape is shown on the right."); syncPrimary(); return; }
-            st.result = AtriumBoardShapeSources.fromComponent(live(), ctx.defs, part.id, {from: st.from, tolerance: st.tol});
+            st.result = WaffleBoardShapeSources.fromComponent(live(), ctx.defs, part.id, {from: st.from, tolerance: st.tol});
           } else {
             if (!ids.length) { showCurrentOutline("Select lines or arcs on the board canvas to preview a new outline. Current shape is shown on the right."); syncPrimary(); return; }
-            st.result = AtriumBoardShapeSources.fromItems(live(), ids, {tolerance: st.tol, fitArcs: st.fit, closeGaps: st.closeGaps});
+            st.result = WaffleBoardShapeSources.fromItems(live(), ids, {tolerance: st.tol, fitArcs: st.fit, closeGaps: st.closeGaps});
           }
         } catch (e) { result.append(el("p", e.message, "ui-notice bsh-warn", {"data-tone": "danger"})); preview(view, {shape: current(live()), u, badge: "Current outline", empty: "Select objects to preview the board shape."}); syncPrimary(); return; }
         const r = st.result, dl = el("dl", null, "bsh-facts");
@@ -328,7 +328,7 @@ globalThis.AtriumBoardShapeUI = (() => {
         syncPrimary();
       }
       function publishGaps(list) {
-        globalThis.AtriumMessages?.show?.(ctx, {title: "Board Shape", group: "Board Shape", messages: list.map(g => ({class: "Warning", source: "Board Shape", document: live().name, documentId: live().id,
+        globalThis.WaffleMessages?.show?.(ctx, {title: "Board Shape", group: "Board Shape", messages: list.map(g => ({class: "Warning", source: "Board Shape", document: live().name, documentId: live().id,
           objectId: g.ids[0], point: g.at, text: (Number.isFinite(g.distance) ? "Outline gap of " + u.fmt(g.distance) : "Open outline end") + " at " + u.show(toUser(live(), g.at)[0]) + ", " + u.show(toUser(live(), g.at)[1])}))});
       }
       analyse();
@@ -427,7 +427,7 @@ globalThis.AtriumBoardShapeUI = (() => {
       async function load(name, input, translated) {
         try {
           st.file = translated?.provenance.files[0] || {name, bytes:typeof input === "string" ? new TextEncoder().encode(input) : new Uint8Array(input)};
-          const r = translated || await (await globalThis.AtriumLazy.need("AtriumTranslatorClient")).import([st.file], {translator:"dxf"});
+          const r = translated || await (await globalThis.WaffleLazy.need("WaffleTranslatorClient")).import([st.file], {translator:"dxf"});
           st.result = r.provenance.mechanical.drawing;
         } catch (e) { st.result = null; body.replaceChildren(); say(e.message, "error"); preview(view, {empty: "No drawing loaded."}); syncPrimary(); return; }
         st.name = name;
@@ -484,7 +484,7 @@ globalThis.AtriumBoardShapeUI = (() => {
         if (!b) { preview(view, {empty: "The chosen layers are empty."}); syncPrimary(); return; }
         const o = fromUser(live(), [st.x, st.y]), offset = st.toOrigin ? [o[0] - b[0] * k, o[1] - b[3] * k] : o;
         if (st.as === "shape") {
-          const res = AtriumBoardShapeSources.fromSegments(DXF.segments(r, {layers: [...st.layers], mm: k, offset}), {tolerance: st.tol, source: "dxf"});
+          const res = WaffleBoardShapeSources.fromSegments(DXF.segments(r, {layers: [...st.layers], mm: k, offset}), {tolerance: st.tol, source: "dxf"});
           plan = {kind: "shape", res, offset, k};
           const dl = el("dl", null, "bsh-facts");
           dl.append(el("dt", "Closed loops"), el("dd", String(res.loops)));
@@ -511,19 +511,19 @@ globalThis.AtriumBoardShapeUI = (() => {
         async run() {
           if (!plan) throw Error("Choose a DXF file and layers.");
           const target = live(), project = ctx.currentProject?.() || ctx.project, kind = plan.kind;
-          const client = await globalThis.AtriumLazy.need("AtriumTranslatorClient");
+          const client = await globalThis.WaffleLazy.need("WaffleTranslatorClient");
           const r = await client.import([st.file], {translator:"dxf", mode:kind === "shape" ? "outline" : "graphics",
             layers:[...st.layers], mm:plan.k, offset:plan.offset, tolerance:st.tol, target:st.target, width:st.width});
           if (ctx.currentProject && ctx.currentProject() !== project || live() !== target) throw Error("The target board changed. Import the drawing again.");
           const added = r.model.documents[0];
           if (kind === "shape") {
-            ctx.edit(() => apply(target, globalThis.AtriumBoardShape.fresh(added), "dxf"));
+            ctx.edit(() => apply(target, globalThis.WaffleBoardShape.fresh(added), "dxf"));
             done("Board shape imported from " + st.name + ". " + summaryText(current(target), u) + ".");
           } else {
             ctx.edit(() => { for (const item of added.items) target.items.push(item); });
             done("Imported " + added.items.length + " graphics onto " + st.target + ".");
           }
-          await globalThis.AtriumNavHost.showImportReport(r, [target.id], [st.name]);
+          await globalThis.WaffleNavHost.showImportReport(r, [target.id], [st.name]);
         }
       };
     });
@@ -559,10 +559,10 @@ globalThis.AtriumBoardShapeUI = (() => {
         show: draw,
         disabled: () => !st.outline && !st.holes && !st.layers.size,
         async run() {
-          const client = await globalThis.AtriumLazy.need("AtriumTranslatorClient");
+          const client = await globalThis.WaffleLazy.need("WaffleTranslatorClient");
           const r = await client.export("dxf", ctx.currentProject?.() || ctx.project, {documentId:live().id,
             units:st.units, origin:st.origin, mode:st.mode, outline:st.outline, holes:st.holes, layers:[...st.layers],
-            provenance:globalThis.AtriumImportReports?.provenance()});
+            provenance:globalThis.WaffleImportReports?.provenance()});
           if (!r.details.entities) throw Error("Nothing to export.");
           const {name, text} = r.files[0], ok = await ctx.exportFile(name, text);
           if (ok !== false) say("Exported " + r.details.entities + " entit" + (r.details.entities === 1 ? "y" : "ies") + " to " + name + ".");
@@ -594,7 +594,7 @@ globalThis.AtriumBoardShapeUI = (() => {
     d.addEventListener("close", () => { document.removeEventListener("pointerup", follow, true); document.removeEventListener("keyup", follow, true); clearTimeout(pending); d.remove(); });
     document.body.append(d);
     refreshHead();
-    globalThis.AtriumShell?.adoptDialog?.(d, {actions, modeless: true, order: "provided", defaultAction: false}); d.show();
+    globalThis.WaffleShell?.adoptDialog?.(d, {actions, modeless: true, order: "provided", defaultAction: false}); d.show();
     const initial = T[opts.tab] ? opts.tab : (ctx.selection?.() || []).length ? "define" : current(live()) ? "dims" : "wizard";
     select(initial);
     return d;
@@ -617,7 +617,7 @@ globalThis.AtriumBoardShapeUI = (() => {
     const apply = () => {
       const outline = field.value.trim().split(/\n/).map(line =>
         line.trim().replace(/(\d)\s+(?=[a-z"µμ])/gi, "$1").split(/[,\s]+/).map(u.parse));
-      if (outline.length < 3 || outline.some(p => p.length !== 2 || p.some(v => !Number.isFinite(v) || Math.abs(v) > 1e7)) || !globalThis.Atrium.validOutline(outline)) {
+      if (outline.length < 3 || outline.some(p => p.length !== 2 || p.some(v => !Number.isFinite(v) || Math.abs(v) > 1e7)) || !globalThis.Waffle.validOutline(outline)) {
         error.textContent = "Enter at least three coordinate pairs enclosing a nonzero area.";
         return;
       }
@@ -632,7 +632,7 @@ globalThis.AtriumBoardShapeUI = (() => {
     dialog.append(title, body, actions);
     document.body.append(dialog);
     dialog.onclose = () => dialog.remove();
-    globalThis.AtriumShell?.adoptDialog?.(dialog, {initialFocus: field}); dialog.showModal();
+    globalThis.WaffleShell?.adoptDialog?.(dialog, {initialFocus: field}); dialog.showModal();
   }
   return {open, properties, preview, perimeter};
 })();

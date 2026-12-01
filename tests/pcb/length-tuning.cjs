@@ -10,7 +10,7 @@ require("../../app/library/parts.js");
 require("../../app/checks/net-intent.js");
 require("../../app/core/signals.js");
 require("../../app/pcb/length-tuning.js");
-const L = globalThis.AtriumLength, A = globalThis.Atrium;
+const L = globalThis.WaffleLength, A = globalThis.Waffle;
 const bench = (globalThis.process?.argv || []).includes("--bench");
 const now = () => globalThis.performance.now();
 const close = (a, b, eps, msg) => assert.ok(Math.abs(a - b) <= eps, (msg || "") + " " + a + " vs " + b);
@@ -43,7 +43,7 @@ const via = (net, x, y) => ({id: id(), kind: "via", net, x, y, diameter: .6, dri
 function board(items) { const d = A.sheet("pcb", "Test"); d.items.push(...items); return d; }
 
 test("net length on the sample board matches a hand calculation", () => {
-  const p = AtriumParts.example(), pcb = p.documents[1], lib = new Map(p.library.map(d => [d.id, d]));
+  const p = WaffleParts.example(), pcb = p.documents[1], lib = new Map(p.library.map(d => [d.id, d]));
   const tracks = net => pcb.items.filter(i => i.kind === "track" && i.net === net);
   const vout = L.netLength(pcb, lib, "VOUT");
   assert.equal(vout.mode, "path");
@@ -499,13 +499,13 @@ if (bench) {
 }
 test("a differential pair's members are timed in odd mode (its gap and profile)", () => {
   require("../../app/checks/rules.js"); require("../../app/pcb/stackup.js"); require("../../app/analysis/impedance.js");
-  const p = A.project("Odd", AtriumParts.catalogue), b = p.documents.find(d => d.kind === "pcb"), D = new Map(p.library.map(d => [d.id, d]));
+  const p = A.project("Odd", WaffleParts.catalogue), b = p.documents.find(d => d.kind === "pcb"), D = new Map(p.library.map(d => [d.id, d]));
   const tr = (id, net, y) => ({id, kind: "track", net, layer: "Top", width: .15, points: [[0, y], [20, y]]});
   b.items = [tr("a", "D_P", 0), tr("b", "D_N", .3), tr("c", "X", 5)]; A.validate(p);
   const se = L.netLength(b, D, "X").delay;
   close(L.netLength(b, D, "D_P").delay, se, 1e-9, "not a pair yet: single-ended");
-  globalThis.AtriumSignals.edit(p, st => { st.signals.push({id: "d", name: "D", kind: "diff", legs: [{polarity: 1, nets: ["D_P"]}, {polarity: -1, nets: ["D_N"]}]}); });
-  const gap = g => { const set = JSON.parse(JSON.stringify(AtriumRules.stored(b, p))), r = set.list.find(x => x.type === "diffPairsRouting"); r.gapPreferred = r.gapMin = g; if (r.gapMax != null && r.gapMax < g) r.gapMax = g; AtriumRules.store(b, p, set); };
+  globalThis.WaffleSignals.edit(p, st => { st.signals.push({id: "d", name: "D", kind: "diff", legs: [{polarity: 1, nets: ["D_P"]}, {polarity: -1, nets: ["D_N"]}]}); });
+  const gap = g => { const set = JSON.parse(JSON.stringify(WaffleRules.stored(b, p))), r = set.list.find(x => x.type === "diffPairsRouting"); r.gapPreferred = r.gapMin = g; if (r.gapMax != null && r.gapMax < g) r.gapMax = g; WaffleRules.store(b, p, set); };
   gap(.15);
   const odd = L.netLength(b, D, "D_P").delay;
   assert.ok(odd < se - 1, "odd mode is faster on a microstrip: " + odd + " < " + se);
@@ -524,7 +524,7 @@ test("tuning uses a placed copper row for contact and clearance", () => {
     const target=mirroredLandPoint(local,row), anchor=mirroredLandPoint([local[0]+.7,local[1]+.5],row);
     localDef.footprint.pads=[{...F4.pad,number:"1",layer:"Top",drill:0,...pad}];
     const d=board([source,{...end,layer},track("T",layer,[target,[-8,-5]],.04),track("T",layer,tail,.04)]);
-    d.stackup=AtriumStackup.build(Array(4).fill("Signal"));
+    d.stackup=WaffleStackup.build(Array(4).fill("Signal"));
     const result=L.netLength(d,lib,"T");
     assert.equal(result.mode,connected?"path":"total",label+" electrical contact");
     assert.equal(result.unrouted,!connected,label+" pad-to-pad path");

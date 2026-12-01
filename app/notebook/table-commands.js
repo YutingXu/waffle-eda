@@ -1,12 +1,12 @@
 "use strict";
 
 (() => {
-  const G = globalThis, T = G.AtriumTableData;
+  const G = globalThis, T = G.WaffleTableData;
   const own = (value, key) => Object.hasOwn(value, key);
   const fail = (message, code = "invalid_arguments") => {
     throw Object.assign(Error(message), {code});
   };
-  const id = () => G.Atrium.id();
+  const id = () => G.Waffle.id();
 
   function sheet(project, documentId, edit = false) {
     const doc = project.documents.find(candidate => candidate.id === documentId);
@@ -59,7 +59,7 @@
   }
 
   function results(hit, context) {
-    return G.AtriumTableVisual.values(hit.project, hit.doc, hit.item, {revision:context.revision,
+    return G.WaffleTableVisual.values(hit.project, hit.doc, hit.item, {revision:context.revision,
       formulaReport:()=>context.services.tableFormulas(hit.doc.id,hit.item.id)});
   }
 
@@ -75,7 +75,7 @@
       case "literal": return {kind:"literal", text:value.text};
       case "formula": return bind(value.source);
       case "field": {
-        const field = G.AtriumNoteFields.resolve(hit.project, hit.doc, value.expression);
+        const field = G.WaffleNoteFields.resolve(hit.project, hit.doc, value.expression);
         return {kind:"field", expression:value.expression, ...(field.binding ? {binding:field.binding} : {})};
       }
       case "calculation": return {kind:"calculation", documentId:value.documentId, blockId:value.blockId,
@@ -116,14 +116,14 @@
     const next = {...values[at]};
     for (const [key, value] of Object.entries(attributes)) {
       if (!allowed.includes(key) || key === "title" && value === null) fail("The attribute is unavailable on this axis.");
-      if (key === "unit" && value && !G.AtriumCalculationCore.units(value)) fail("Choose a known quantity unit.");
+      if (key === "unit" && value && !G.WaffleCalculationCore.units(value)) fail("Choose a known quantity unit.");
       if (value === null) delete next[key]; else next[key] = value;
     }
     return {...state, [axis]:values.map((value,i) => i === at ? next : value)};
   }
 
   async function queryResult(hit,context,state) {
-    const outcome = await G.AtriumTableQuery.refresh(state, {project:hit.project, revision:context.revision,
+    const outcome = await G.WaffleTableQuery.refresh(state, {project:hit.project, revision:context.revision,
       signal:context.signal, isCurrent:context.isCurrent,queryEnabled:() => context.services.enabled("query")});
     if (context.isCurrent?.() === false) fail("The project changed while reading the query.", "stale_source");
     return outcome;
@@ -135,14 +135,14 @@
   }
 
   function input(args, context) {
-    const X = G.AtriumTableExchange;
+    const X = G.WaffleTableExchange;
     if (args.format !== "html") return X.tsv(args.data, args.format === "csv" ? "," : "\t");
     const projection = context.services.native?.tableImport ?? X.html(args.data);
     if (!projection) fail("Choose an HTML document containing a table.");
     return projection;
   }
 
-  G.AtriumButter.register("tables", {
+  G.WaffleButter.register("tables", {
     list(args, context) {
       const doc = sheet(context.project,args.documentId);
       return {tables:doc.items.filter(item => item.kind === "textframe" && item.widget?.type === "table")
@@ -165,7 +165,7 @@
     },
     create(args, context) {
       const doc = sheet(context.project,args.documentId,true);
-      const item = G.AtriumSheetWidgets.make("table",[args.x,args.y]);
+      const item = G.WaffleSheetWidgets.make("table",[args.x,args.y]);
       item.widget.state = T.create(args.rows,args.columns,id);
       if (args.title) item.text = args.title;
       item.widget.fallback = T.fallback(item.text);
@@ -210,7 +210,7 @@
     fill(args, context) {
       const hit = table(args,context,true), range = select(hit.state,args);
       if (range.rows.length < 2) fail("Include the source row and one or more rows below it.");
-      return commit(hit,G.AtriumTableFormulas.fillDown(hit.state,range),{cells:(range.rows.length-1)*range.columns.length});
+      return commit(hit,G.WaffleTableFormulas.fillDown(hit.state,range),{cells:(range.rows.length-1)*range.columns.length});
     },
     evaluate(args, context) {
       const hit = table(args,context), area = select(hit.state,args);
@@ -222,7 +222,7 @@
     async "bind-query"(args, context) {
       const hit = table(args,context,true);
       if (!!args.source === !!args.savedQueryId) fail("Choose an authored query or a saved query ID.");
-      const result = await G.AtriumTableQuery.author(hit.state,{project:hit.project,documentId:args.queryDocumentId,
+      const result = await G.WaffleTableQuery.author(hit.state,{project:hit.project,documentId:args.queryDocumentId,
         source:args.source,savedQueryId:args.savedQueryId,fields:args.fields,revision:context.revision,
         signal:context.signal,isCurrent:context.isCurrent,queryEnabled:() => context.services.enabled("query")});
       if (!result.ok) return {result:{complete:false, diagnostic:result.diagnostics[0]},ops:[]};
@@ -237,7 +237,7 @@
       const hit = table(args,context,true);
       const outcome=hit.state.query && await queryResult(hit,context,hit.state);
       const state=outcome?.complete ? outcome.state : hit.state;
-      const cleared=G.AtriumTableQuery.clearRemoved(state);
+      const cleared=G.WaffleTableQuery.clearRemoved(state);
       return commit(hit,cleared===state?hit.state:cleared);
     },
     "unbind-query"(args, context) {
@@ -248,7 +248,7 @@
     },
     import(args, context) {
       const hit = table(args,context,true), area = select(hit.state,args), parsed = input(args,context);
-      const next = G.AtriumTableExchange.paste(hit.state,area.start,parsed,id);
+      const next = G.WaffleTableExchange.paste(hit.state,area.start,parsed,id);
       return commit(hit,next,{rows:parsed.rows.length,notice:parsed.notice});
     },
     export(args, context) {
@@ -256,7 +256,7 @@
       if (!!args.rowId !== !!args.columnId) fail("Supply both axes for a selected range.");
       if (!area && hit.state.rows.length * hit.state.columns.length > T.limits.range)
         fail("Choose a smaller export range.", "resource_limit");
-      const rendered = G.AtriumTableExchange.render(hit.state,area,results(hit,context),{csvOnly:args.format === "csv"});
+      const rendered = G.WaffleTableExchange.render(hit.state,area,results(hit,context),{csvOnly:args.format === "csv"});
       const data = args.format === "csv" ? rendered : args.format === "html" ? rendered.html : rendered.text;
       if (new TextEncoder().encode(data).length > 2 * 1024 * 1024) fail("Choose a smaller export range.", "resource_limit");
       return {format:args.format,data};

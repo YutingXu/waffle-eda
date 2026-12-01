@@ -1,7 +1,7 @@
 "use strict";
-if (!globalThis.AtriumElectricalMaterial && typeof require === "function") require("./electrical-material.js");
-if (!globalThis.AtriumLandContours && typeof require === "function") require("../pcb/land-contours.js");
-if (!globalThis.AtriumWorkerPool && typeof require === "function") require("../workers/worker-pool.js");
+if (!globalThis.WaffleElectricalMaterial && typeof require === "function") require("./electrical-material.js");
+if (!globalThis.WaffleLandContours && typeof require === "function") require("../pcb/land-contours.js");
+if (!globalThis.WaffleWorkerPool && typeof require === "function") require("../workers/worker-pool.js");
 // PDN Analyzer (Tools › PDN Analyzer…): DC voltage drop and current density on power nets.
 //
 // Model (a 2D sheet model; read "Accuracy" before trusting a number)
@@ -40,21 +40,21 @@ if (!globalThis.AtriumWorkerPool && typeof require === "function") require("../w
 //    small pad or via is resolved only to the grid pitch.
 //
 // API (DOM-free; the panel is pdn-view.js):
-//   AtriumPDN.normalize(raw)                 -> saved setup {version, temperature, plating, ..., nets:[...]}
-//   AtriumPDN.read(doc) / AtriumPDN.write(doc, setup)    doc.pdn, saved with the board
-//   AtriumPDN.guess(doc, defs, net?)         -> a net setup with a likely source, loads and return net
-//   AtriumPDN.job(doc, defs, netSetup, setup, "supply"|"return") -> worker job (plain + typed arrays)
-//   AtriumPDN.solve(job)                     -> raw result (synchronous; AtriumPDNCore)
-//   AtriumPDN.run(job, {onProgress})         -> {promise, cancel} (Web Worker; without one, on the UI thread)
-//   AtriumPDN.analyze(doc, defs, netSetup, setup) -> report (both solves, synchronous)
-//   AtriumPDN.report(...)                    -> loads, densities, vias, violations, notes
-//   AtriumPDN.headless(args, host)           -> MCP pdn_analyze
+//   WafflePDN.normalize(raw)                 -> saved setup {version, temperature, plating, ..., nets:[...]}
+//   WafflePDN.read(doc) / WafflePDN.write(doc, setup)    doc.pdn, saved with the board
+//   WafflePDN.guess(doc, defs, net?)         -> a net setup with a likely source, loads and return net
+//   WafflePDN.job(doc, defs, netSetup, setup, "supply"|"return") -> worker job (plain + typed arrays)
+//   WafflePDN.solve(job)                     -> raw result (synchronous; WafflePDNCore)
+//   WafflePDN.run(job, {onProgress})         -> {promise, cancel} (Web Worker; without one, on the UI thread)
+//   WafflePDN.analyze(doc, defs, netSetup, setup) -> report (both solves, synchronous)
+//   WafflePDN.report(...)                    -> loads, densities, vias, violations, notes
+//   WafflePDN.headless(args, host)           -> MCP pdn_analyze
 // Units: mm, V, A, A/mm², °C.
 
 // The solver core is one self-contained function so it can be serialised into a Blob worker
 // without a build step, even from file:// (the autorouter's pattern). It must not close over
 // anything outside itself.
-function AtriumPDNCore() {
+function WafflePDNCore() {
   "use strict";
   const SUB = 4;                 // sub-rows per cell row for coverage
   const COPPER = 0.02;           // a cell with less coverage is not copper
@@ -670,8 +670,8 @@ function AtriumPDNCore() {
 }
 
 // Worker entry: answers {type:"solve", id, job} with progress and one result. It is serialised
-// into a Blob together with AtriumPDNCore, so it must not close over anything.
-function AtriumPDNServe(scope, core) {
+// into a Blob together with WafflePDNCore, so it must not close over anything.
+function WafflePDNServe(scope, core) {
   "use strict";
   scope.onmessage = event => {
     const msg = event.data || {};
@@ -688,8 +688,8 @@ function AtriumPDNServe(scope, core) {
 }
 
 // One worker or one foreground solve, with a single terminal transition.
-function AtriumSolverClient(job, {onProgress, foreground = false} = {}, adapt) {
-  const perf = globalThis.AtriumDiagnostics?.performance;
+function WaffleSolverClient(job, {onProgress, foreground = false} = {}, adapt) {
+  const perf = globalThis.WaffleDiagnostics?.performance;
   const span = perf?.queue("analysis", "compute");
   let cancel, timer, worker, fallbackSpan, settled = false;
   const meta = job.meta;
@@ -773,21 +773,21 @@ function AtriumSolverClient(job, {onProgress, foreground = false} = {}, adapt) {
   return {promise, cancel};
 }
 
-globalThis.AtriumPDN = (() => {
+globalThis.WafflePDN = (() => {
   const VERSION = 1;
-  const {RHO20, ALPHA, rhoAt} = globalThis.AtriumElectricalMaterial;
+  const {RHO20, ALPHA, rhoAt} = globalThis.WaffleElectricalMaterial;
   const MIL = 0.0254;
   const COPPER = /^(Top|Bottom|Inner (?:[1-9]\d?|1[01]\d|12[0-6]))$/;
   // net-intent.js (isGround) when loaded; this regex is the fallback for one release (docs/design/net-intent.md §15).
   const GROUND_RE = /^(?:[ADPSC]?GND\w*|GND\w*|VSS\w*|0V|EARTH\w*|CHASSIS\w*)$/i;
-  const GROUND = {test: n => { const N = globalThis.AtriumNetIntent; return N?.isGround ? N.isGround(String(n ?? "")) : GROUND_RE.test(n); }};
+  const GROUND = {test: n => { const N = globalThis.WaffleNetIntent; return N?.isGround ? N.isGround(String(n ?? "")) : GROUND_RE.test(n); }};
   // net-intent.js (isRail) when loaded; this regex is the fallback for one release (docs/design/net-intent.md §15).
   const SUPPLY_RE = /^(?:VDD\w*|VCC\w*|VEE\w*|VBAT\w*|VBUS\w*|VIN\w*|VSYS|VREF\w*|AVDD\w*|DVDD\w*|PWR\w*|\+?\d+V\d*\w*|\d+V\d+|V\d+(?:V\d+)?|[+-]\d+(?:\.\d+)?V\w*|P\d+V\d*\w*)$/i;
-  const SUPPLY = {test: n => { const N = globalThis.AtriumNetIntent; return N?.isRail ? N.isRail(String(n ?? "")) : SUPPLY_RE.test(n); }};
+  const SUPPLY = {test: n => { const N = globalThis.WaffleNetIntent; return N?.isRail ? N.isRail(String(n ?? "")) : SUPPLY_RE.test(n); }};
   const SOURCE_REF = /^(?:J|P|CN|X|BT|PS|VR|REG|CON|U)\d/i;
   const DEFAULTS = Object.freeze({temperature: 25, plating: .025, minPitch: .05, maxCells: 4e6, pitch: null, viaRise: 10});
   const NET_DEFAULTS = Object.freeze({voltage: 3.3, maxDropPct: 5, maxDensity: 100, viaCurrent: null});
-  const core = AtriumPDNCore();
+  const core = WafflePDNCore();
   const fail = m => { throw Error(m); };
   const fin = v => typeof v === "number" && Number.isFinite(v);
   const num = (v, lo, hi, d) => { const x = +v; return v !== null && v !== "" && Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : d; };
@@ -823,10 +823,10 @@ globalThis.AtriumPDN = (() => {
   function write(doc, setup) { doc.pdn = normalize(setup); return doc.pdn; }
 
   // ---------------------------------------------------------------- board queries
-  const world = (p, parent) => globalThis.Atrium?.world ? Atrium.world(p, parent) : [p[0] + parent.x, p[1] + parent.y];
+  const world = (p, parent) => globalThis.Waffle?.world ? Waffle.world(p, parent) : [p[0] + parent.x, p[1] + parent.y];
   const padLayer = (parent, p) => p.layer || (p.kind === "via" || p.drill > 0 ? "Multi" : parent?.layer || "Top");
   function copperStack(doc, defs) {
-    const St = globalThis.AtriumStackup;
+    const St = globalThis.WaffleStackup;
     if (St?.get) {
       try {
         const out = St.layerDepths(St.get(doc, defs)).filter(({row}) => St.isCopper(row) && row.key)
@@ -845,10 +845,10 @@ globalThis.AtriumPDN = (() => {
   }
   // Pad polygon in world coordinates (flat ring).
   function padRing(p,parent,layer){
-    const L=AtriumResolvedLand,g=L.geometry(p,layer);
+    const L=WaffleResolvedLand,g=L.geometry(p,layer);
     if(!g||g.holeOnly)return new Float64Array();
     const {at,angle,mirror}=L.place(g,parent),frame={x:at[0],y:at[1],angle,mirror};
-    return Float64Array.from(AtriumLandContours.outline(g).flatMap(q=>Atrium.world(q,frame)));
+    return Float64Array.from(WaffleLandContours.outline(g).flatMap(q=>Waffle.world(q,frame)));
   }
   function pinNet(part, p) { return part.pinNets && Object.prototype.hasOwnProperty.call(part.pinNets, p.number) ? part.pinNets[p.number] : ""; }
   // Nets with copper or pads on the board, sorted: supplies first, then grounds, then the rest.
@@ -875,7 +875,7 @@ globalThis.AtriumPDN = (() => {
   const isGround = n => GROUND.test(n || ""), isSupply = n => !!n && !isGround(n) && SUPPLY.test(n);
   // Voltage from a net name: 3V3 → 3.3, +5V → 5, 1V8 → 1.8, 12V → 12, VCC_3.3 → 3.3.
   function voltageOf(name) {
-    const s = String(name || ""), N = globalThis.AtriumNetIntent;
+    const s = String(name || ""), N = globalThis.WaffleNetIntent;
     // net-intent.js reads the voltage (3V3, +5V, 1V8, 3,3V; a rail's nominal, VBUS → 5); the parse below is its fallback.
     if (N?.voltage) { const v = N.voltage(s) ?? N.read?.(s)?.nominal ?? null; if (v != null) return v; }
     let m = /(\d+)V(\d+)/i.exec(s);
@@ -891,7 +891,7 @@ globalThis.AtriumPDN = (() => {
     const parts = partsOn(doc, defs, net), ground = all.find(isGround) || "";
     const src = parts.find(p => /^(?:J|P|CN|X|BT|PS)\d/i.test(p.ref)) || parts.find(p => /^(?:VR|REG|U)\d/i.test(p.ref)) || parts[0];
     const loads = parts.filter(p => p !== src && /^(?:U|IC|Q|D|LED|M)\d/i.test(p.ref));
-    const rules = globalThis.AtriumRules?.stored?.(doc, opts.project) ?? null, total = fin(rules?.netCurrents?.[net]) ? rules.netCurrents[net] : null;
+    const rules = globalThis.WaffleRules?.stored?.(doc, opts.project) ?? null, total = fin(rules?.netCurrents?.[net]) ? rules.netCurrents[net] : null;
     const each = total && loads.length ? total / loads.length : .1;
     return normalizeNet({id: "pdn-" + net.replace(/[^\w.+-]/g, "_"), net, voltage: voltageOf(net) ?? NET_DEFAULTS.voltage, source: {ref: src?.ref || "", pins: []},
       loads: loads.map(p => ({ref: p.ref, pins: [], current: r4(each), mode: "total"})), returnNet: ground});
@@ -910,7 +910,7 @@ globalThis.AtriumPDN = (() => {
     const shapes = [], tracks = [], pads = [], ids = {tracks: [], pads: []};
     const pours = (doc.pcbDrawing?.pours || []).filter(r => r.net === net && index.has(r.layer));
     const poured = new Set(pours.map(r => r.polygon).filter(v => v != null)), pourKey = new Set(pours.filter(r => r.polygon == null).map(r => r.layer));
-    const P = globalThis.AtriumPCBPours;
+    const P = globalThis.WafflePCBPours;
     if (pours.length && !P?.contours) notes.push("Poured copper could not be read in this build; polygons are assumed solid.");
     for (const r of pours) { if (!P?.contours) break; try { const rings = P.contours(r).map(x => Float64Array.from(x)); if (rings.length) shapes.push({layer: index.get(r.layer), rings}); } catch { notes.push("A pour region on " + r.layer + " could not be read."); } }
     let assumed = 0, hatched = 0;
@@ -995,8 +995,8 @@ globalThis.AtriumPDN = (() => {
     if (workerBroken || typeof Worker !== "function") return null;
     try {
       if (typeof Blob === "function" && typeof URL?.createObjectURL === "function") {
-        const src = '"use strict";\n' + AtriumPDNCore.toString() + "\n" + AtriumPDNServe.toString() + "\nAtriumPDNServe(self, AtriumPDNCore());\n";
-        const worker = AtriumWorkerPool.blobWorker(src);
+        const src = '"use strict";\n' + WafflePDNCore.toString() + "\n" + WafflePDNServe.toString() + "\nWafflePDNServe(self, WafflePDNCore());\n";
+        const worker = WaffleWorkerPool.blobWorker(src);
         if (worker) return worker;
       }
     } catch { /* blob workers may be blocked */ }
@@ -1006,7 +1006,7 @@ globalThis.AtriumPDN = (() => {
   // Solves a job off the UI thread: {promise, cancel}. Without workers the generator is
   // time-sliced on the UI thread.
   function run(j, options) {
-    return AtriumSolverClient(j, options, {
+    return WaffleSolverClient(j, options, {
       compute: (job, onProgress) => core.compute(job, onProgress),
       makeWorker, markBroken() { workerBroken = true; },
       failed: "The PDN worker failed."});
@@ -1139,5 +1139,5 @@ globalThis.AtriumPDN = (() => {
 
   return Object.freeze({VERSION, DEFAULTS, NET_DEFAULTS, RHO20, ALPHA, rhoAt, ipc2221K, ipc2221Current, ipc2221, normalize, normalizeNet, read, write, nets, partsOn, guess, voltageOf, isGround, isSupply,
     copperStack, padRing, job: (...a) => decorate(job(...a)), solve, run, analyze, report, violations, headless, paletteRamp, ramp, rgb, gradient, core,
-    coreFactory: AtriumPDNCore, serve: AtriumPDNServe, runSolver: AtriumSolverClient});
+    coreFactory: WafflePDNCore, serve: WafflePDNServe, runSolver: WaffleSolverClient});
 })();

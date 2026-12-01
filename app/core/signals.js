@@ -15,18 +15,18 @@
 //   fromLegacy (pure) from each board's imported class records (doc.sourceClasses); the first edit through
 //   edit() or applyClasses() writes it.
 //
-//   AtriumSignals.validate(store, invalid?, lenient?)    schema check (throws or calls invalid())
-//   AtriumSignals.model(project, board, {defs, revision}) -> M (memoised; see model())
-//   AtriumSignals.scopeEnv(board, project)               the rule/query scope seam, or null without a store
-//   AtriumSignals.series(part, def, store)               pin pairs a signal may cross ([] if none)
-//   AtriumSignals.fromLegacy(project) / toLegacy(project, board)
-//   AtriumSignals.edit(project, fn)                      adopt + fn(store) + validate (one undo step)
-//   AtriumSignals.applyClasses(project, board, keys)     classes, pairs, pair classes, xSignals, xSignal classes
+//   WaffleSignals.validate(store, invalid?, lenient?)    schema check (throws or calls invalid())
+//   WaffleSignals.model(project, board, {defs, revision}) -> M (memoised; see model())
+//   WaffleSignals.scopeEnv(board, project)               the rule/query scope seam, or null without a store
+//   WaffleSignals.series(part, def, store)               pin pairs a signal may cross ([] if none)
+//   WaffleSignals.fromLegacy(project) / toLegacy(project, board)
+//   WaffleSignals.edit(project, fn)                      adopt + fn(store) + validate (one undo step)
+//   WaffleSignals.applyClasses(project, board, keys)     classes, pairs, pair classes, xSignals, xSignal classes
 //                                                        from a class-shaped view (importers, editors, wizards)
-//   AtriumSignals.xsView(board, project?)                a board's {xSignals, xSignalClasses} (shared: read only)
-//   AtriumSignals.projectOf(board), attach(project)
-// DOM-free. Lazy (app/lazy.js "AtriumSignals").
-globalThis.AtriumSignals = (() => {
+//   WaffleSignals.xsView(board, project?)                a board's {xSignals, xSignalClasses} (shared: read only)
+//   WaffleSignals.projectOf(board), attach(project)
+// DOM-free. Lazy (app/lazy.js "WaffleSignals").
+globalThis.WaffleSignals = (() => {
   const G = globalThis, VERSION = 1;
   const plain = o => o !== null && typeof o === "object" && !Array.isArray(o);
   const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
@@ -42,7 +42,7 @@ globalThis.AtriumSignals = (() => {
   // Two-pin series parts and resistor networks: the union of xsignals.js and length-tuning.js before this module.
   const SERIES2 = /^(R|C|L|FB|JP|NT|Z|RN|RA|RP|RR)\d/i, NETWORK = /^(RN|RA|RP|RR)\d/i;
   const POWER = /^(?:[ADPS]?GND\w*|GND\w*|VSS\w*|VCC\w*|VDD\w*|VEE\w*|VBUS\w*|VBAT\w*|VIN\w*|VREF\w*|VTT\w*|VPP\w*|PWR\w*|[+-]?\d+V\d*\w*|[+-]?\d+(?:\.\d+)?V\w*|P\d+V\d*\w*|\+\w+)$/i;
-  const supply = net => { const I = G.AtriumNetIntent; if (I?.isSupply) { try { return !!I.isSupply(net); } catch { /* fallback */ } } return POWER.test(net); };
+  const supply = net => { const I = G.WaffleNetIntent; if (I?.isSupply) { try { return !!I.isSupply(net); } catch { /* fallback */ } } return POWER.test(net); };
 
   // ------------------------------------------------------------------ hashing
   // FNV-1a over the canonical JSON (two lanes): ids and memo keys.
@@ -143,7 +143,7 @@ globalThis.AtriumSignals = (() => {
     if (!board) return null;
     const p = owners.get(board);
     if (p && p.documents?.includes(board)) return p;
-    try { const h = G.AtriumNavHost?.project?.(); if (h?.documents?.includes(board)) { owners.set(board, h); return h; } } catch { /* no editor */ }
+    try { const h = G.WaffleNavHost?.project?.(); if (h?.documents?.includes(board)) { owners.set(board, h); return h; } } catch { /* no editor */ }
     return null;
   }
   const boardsOf = project => (project?.documents || []).filter(d => d?.kind === "pcb");
@@ -189,7 +189,7 @@ globalThis.AtriumSignals = (() => {
   // version (or items identity and o.revision without one); patched from the change journal.
   const indexes = new WeakMap();
   function versionKey(board, project, o) {
-    const U = G.AtriumUndoStore;
+    const U = G.WaffleUndoStore;
     let v = null;
     try { v = project && U?.documentVersions ? U.documentVersions(board, project) : null; } catch { v = null; }
     return v ? {seq: v.seq, floor: v.floor, library: v.library, key: "u:" + v.items + ":" + v.library} :
@@ -227,7 +227,7 @@ globalThis.AtriumSignals = (() => {
       // designator, definition or SeriesPins changed.
       if (vk.seq != null && prev.seq != null && prev.seq >= vk.floor) {
         let ch = null;
-        try { ch = G.AtriumUndoStore.changed(board, prev.seq); } catch { ch = null; }
+        try { ch = G.WaffleUndoStore.changed(board, prev.seq); } catch { ch = null; }
         if (ch?.ids) {
           let changed = false;
           for (const id of ch.ids) if (patchPart(prev, id, ch.items.get(id))) changed = true;
@@ -302,9 +302,9 @@ globalThis.AtriumSignals = (() => {
   const sourceCache = new WeakMap();
   function sourceClasses(board) {
     const lines = board?.sourceClasses;
-    if (!Array.isArray(lines) || !lines.length || !G.AtriumAltiumRules?.classes) return null;
+    if (!Array.isArray(lines) || !lines.length || !G.WaffleAltiumRules?.classes) return null;
     const hit = sourceCache.get(lines); if (hit) return hit;
-    let c = null; try { c = G.AtriumAltiumRules.classes(lines); } catch { c = null; }
+    let c = null; try { c = G.WaffleAltiumRules.classes(lines); } catch { c = null; }
     if (c) sourceCache.set(lines, c);
     return c;
   }
@@ -568,7 +568,7 @@ globalThis.AtriumSignals = (() => {
     const records = [], issues = [];
     if (!project?.documents) return EMPTY_DIRECTIVES;
     let defs = null, hier;
-    const hierarchy = G.AtriumHierarchy;
+    const hierarchy = G.WaffleHierarchy;
     // A wire's name can come from another sheet. Share the hierarchy's
     // certified electrical graph only when a directive needs its wire map.
     function wireGraph(version) {
@@ -593,7 +593,7 @@ globalThis.AtriumSignals = (() => {
         if (i.kind === "wire") {
           if (!byWire) {
             let g = graph?.byDoc?.get(sheet.id) || null;
-            if (!g) try { g = G.Atrium?.connectivity?.(sheet, defs) || null; } catch { g = null; }
+            if (!g) try { g = G.Waffle?.connectivity?.(sheet, defs) || null; } catch { g = null; }
             byWire = g?.byWire || new Map();
           }
           net = byWire.get(i.id) || "";
@@ -651,7 +651,7 @@ globalThis.AtriumSignals = (() => {
       const pol = nets.map(n => g.nets.get(n));
       if (pol[0] === 1 || pol[1] === -1) [pos, neg] = nets; else if (pol[0] === -1 || pol[1] === 1) [neg, pos] = nets;
       else {
-        let o = null; try { o = G.AtriumNetIntent?.orient?.(nets) || null; } catch { o = null; }
+        let o = null; try { o = G.WaffleNetIntent?.orient?.(nets) || null; } catch { o = null; }
         if (o) { pos = o.positive; neg = o.negative; assumed = o.known === false; }
         else { [pos, neg] = [...nets].sort(natural); assumed = true; }
       }
@@ -692,7 +692,7 @@ globalThis.AtriumSignals = (() => {
     if (project) owners.set(board, project);
     // Replay can keep the store reference. Compare its content when the committed project inputs advance.
     const native = project && effective(project), base = native || fromLegacy(project || soloOf(board));
-    const undo = G.AtriumUndoStore, recorded = project && undo?.documentVersions?.(board, project);
+    const undo = G.WaffleUndoStore, recorded = project && undo?.documentVersions?.(board, project);
     const input = native ? storeInput(base, undo, recorded ? undo.outer() : null) : base;
     const libraryVersion = recorded ? recorded.library : null;
     const dirs = directives(project), I = index(board, project, o), defs = o.defs || defsOf(project, libraryVersion);
@@ -884,7 +884,7 @@ globalThis.AtriumSignals = (() => {
     const ids = new Map();
     for (const signal of store.signals || []) if (pending(signal.id)) {
       const old = signal.id;
-      signal.id = globalThis.AtriumUUID.next();
+      signal.id = globalThis.WaffleUUID.next();
       ids.set(old, signal.id);
     }
     if (ids.size) for (const signal of store.signals || []) if (signal.kind === "bus") {
@@ -947,4 +947,4 @@ globalThis.AtriumSignals = (() => {
   return Object.freeze({VERSION, KINDS, validate, attach, projectOf, series, parsePins, model, scopeEnv, fromLegacy, toLegacy, canonicalLegacy, legacyOf, effective,
     edit, applyClasses, xsView, renameNet, hash, exportName, supply, directives});
 })();
-if (typeof module !== "undefined") module.exports = globalThis.AtriumSignals;
+if (typeof module !== "undefined") module.exports = globalThis.WaffleSignals;

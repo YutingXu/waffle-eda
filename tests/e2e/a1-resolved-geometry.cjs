@@ -68,10 +68,10 @@ async function checkResolvedGeometry(browser,{app=resolve(__dirname,"../../app")
       }));
     });
     await page.goto(pathToFileURL(resolve(app,"index.html")).href);
-    await page.waitForFunction(() => globalThis.AtriumNavHost);
-    assert.ok(await page.evaluate(() => typeof AtriumNavHost.prepareBoardGeometry==="function"),
+    await page.waitForFunction(() => globalThis.WaffleNavHost);
+    assert.ok(await page.evaluate(() => typeof WaffleNavHost.prepareBoardGeometry==="function"),
       "The normal editor exposes board geometry preparation");
-    await page.evaluate(() => AtriumLazy.need(["AtriumPanel","AtriumPCBNetLabels"]));
+    await page.evaluate(() => WaffleLazy.need(["WafflePanel","WafflePCBNetLabels"]));
     const results = await page.evaluate(exerciseResolvedView,{cases});
     for (const result of results) {
       if (result.pass && result.name==="C2") {

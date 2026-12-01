@@ -2,16 +2,16 @@
 
 // Import reports and source bytes belong to the open file session. Undo can return to a
 // previous session with the same document IDs. Closing a report tab only closes its view.
-globalThis.AtriumImportReports = (() => {
-  const t=globalThis.AtriumI18n?.define({
+globalThis.WaffleImportReports = (() => {
+  const t=globalThis.WaffleI18n?.define({
     "import_report.compare_with_original": "Compare with original",
     "import_report.reimport_original": "Re-import original…"
   });
-  globalThis.AtriumI18n?.scope(".import-report-actions","import_report");
+  globalThis.WaffleI18n?.scope(".import-report-actions","import_report");
   const sessions = new WeakMap(), visible = new Map(), sourceRows = new WeakMap();
   let next = 0, host, cachedSnapshot;
   const fileGrants = new WeakMap();
-  const views = () => globalThis.AtriumDocViews;
+  const views = () => globalThis.WaffleDocViews;
   const state = () => sessions.get(host?.fileSession?.());
   const records = () => state()?.all || [];
   const empty = () => ({all:[], byDocument:new Map(), ruleRows:new Map(), ruleOwners:new Map()});
@@ -19,7 +19,7 @@ globalThis.AtriumImportReports = (() => {
     if (value) sessions.set(session, value);
     else sessions.delete(session);
   }
-  const node = (tag, text) => AtriumNavCommon.el(tag, text);
+  const node = (tag, text) => WaffleNavCommon.el(tag, text);
   const label = name => String(name || "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[-_]/g, " ").replace(/^./, x => x.toUpperCase());
   const term = kind => ({part: "Component", parts: "Components", netlabel: "Net label", sheetsymbol: "Sheet symbol", pad: "Pad", via: "Via", track: "Track"}[kind] || label(kind));
   const statuses = ["kept", "approximated", "dropped"];
@@ -45,7 +45,7 @@ globalThis.AtriumImportReports = (() => {
     for (const [i, f] of (result.provenance?.files || []).entries()) {
       if (originalFiles[i]?.name === f.name) fileGrants.set(f, originalFiles[i]);
     }
-    const entry = {id: "import-report-" + ++next, scopeId:globalThis.AtriumUUID.next(), documents: [...new Set(documents)], names,
+    const entry = {id: "import-report-" + ++next, scopeId:globalThis.WaffleUUID.next(), documents: [...new Set(documents)], names,
       report: result.report, provenance: result.provenance, adopted:options.adopt !== false};
     indexDocuments(byDocument,entry);
     sessions.set(session, {...old, all:[...old.all, entry], byDocument});
@@ -60,7 +60,7 @@ globalThis.AtriumImportReports = (() => {
   function appendBatch(parent, entries, format, size = 40) {
     const list = node("ul"), more = node("button", "Show more");
     more.type = "button";
-    globalThis.AtriumUI?.button(more, "secondary");
+    globalThis.WaffleUI?.button(more, "secondary");
     const iterator = entries[Symbol.iterator]();
     let next = iterator.next();
     const append = () => {
@@ -82,14 +82,14 @@ globalThis.AtriumImportReports = (() => {
     const content = node("article");
     content.tabIndex = 0;
     content.setAttribute("aria-label", "Import fidelity report");
-    const heading = node("h2", "Import Report"), format = globalThis.AtriumTranslatorRegistry.get(report.translator);
+    const heading = node("h2", "Import Report"), format = globalThis.WaffleTranslatorRegistry.get(report.translator);
     content.append(heading, node("p", [format?.label || label(report.translator), names.join(", ")].filter(Boolean).join(" · ")));
     if (entry.adopted && ["altium","kicad"].includes(report.translator) && entry.provenance?.files?.length) {
       const actions=node("div"); actions.className="import-report-actions";
       for (const [id,title] of [["compare",t("import_report.compare_with_original")],["open",t("import_report.reimport_original")]]) {
-        const button=node("button",title);button.type="button";globalThis.AtriumUI?.button(button,"secondary");
+        const button=node("button",title);button.type="button";globalThis.WaffleUI?.button(button,"secondary");
         button.onclick=async()=>{button.disabled=true;try{
-          const archive=await globalThis.AtriumLazy.need("AtriumProjectArchiveUI");await archive.useOriginal(entry,id,{host});
+          const archive=await globalThis.WaffleLazy.need("WaffleProjectArchiveUI");await archive.useOriginal(entry,id,{host});
         }catch(e){host.info(e.message);}finally{button.disabled=false;}};
         actions.append(button);
       }content.append(actions);
@@ -127,7 +127,7 @@ globalThis.AtriumImportReports = (() => {
         summary.setAttribute("aria-controls", cell.id);
         details.append(summary);
         details.ontoggle = () => {
-          if (details.open && !cell.childElementCount) appendBatch(cell, globalThis.AtriumTranslatorRegistry.references(group), referenceText);
+          if (details.open && !cell.childElementCount) appendBatch(cell, globalThis.WaffleTranslatorRegistry.references(group), referenceText);
           expansion.hidden = !details.open;
         };
         refs.append(details); expansion.append(cell); body.append(expansion);
@@ -186,7 +186,7 @@ globalThis.AtriumImportReports = (() => {
     const store = state();
     if (!store) return [];
     const groups = store.all.filter(r=>r.adopted).flatMap(r=>{
-      const source=globalThis.AtriumImportSidecars?.exportProvenance(r) ?? r.provenance;
+      const source=globalThis.WaffleImportSidecars?.exportProvenance(r) ?? r.provenance;
       return r.binding?[r.binding,source]:[source];
     });
     if (store.ruleRows.size) groups.unshift({fields:[...store.ruleRows].map(([id, sourceRules]) => ({type:"document", id, values:{sourceRules}}))});
@@ -262,7 +262,7 @@ globalThis.AtriumImportReports = (() => {
   async function withOriginals(groups, signal, documentId) {
     const rows=retained().filter(e=>e.index && (!documentId||e.documents.includes(documentId)));
     if(!rows.length)return groups;
-    const archive=await globalThis.AtriumLazy.need("AtriumProjectArchiveUI"), mapped=new Map();
+    const archive=await globalThis.WaffleLazy.need("WaffleProjectArchiveUI"), mapped=new Map();
     for(const e of rows) {
       const group=groups.find(g=>g===e.provenance||g.precision?.scopeId===e.scopeId);
       if(!group)continue;
@@ -278,10 +278,10 @@ globalThis.AtriumImportReports = (() => {
     const current = state(), revision = host.revision();
     const previous = cachedSnapshot?.model === model && cachedSnapshot.state === current ? cachedSnapshot : null;
     if (previous?.revision === revision) return previous.copy;
-    const groups = provenance(), projection = await globalThis.AtriumLazy.need("AtriumTranslatorProvenance");
+    const groups = provenance(), projection = await globalThis.WaffleLazy.need("WaffleTranslatorProvenance");
     // The edit journal certifies each unchanged document. A recovery write projects only
     // the other documents and gives the existing incremental writer stable immutable items.
-    const journal = globalThis.AtriumUndoStore, documents = new Map(), changed = [];
+    const journal = globalThis.WaffleUndoStore, documents = new Map(), changed = [];
     let libraryVersion;
     for (const doc of model.documents) {
       const version = journal?.documentVersions(doc, model), old = previous?.documents.get(doc);
@@ -333,13 +333,13 @@ globalThis.AtriumImportReports = (() => {
   async function comparison(model) {
     if (!records().length || model === host.project() || !model?.documents?.some(d => d.sourceName || d.sourceRules || d.kicadUuid) &&
         !model?.library?.some(d => d.sourceName || d.source)) return model;
-    const [projection] = await globalThis.AtriumLazy.need(["AtriumTranslatorProvenance", "AtriumSignals"]);
-    return projection.separate(Atrium.clone(model), {});
+    const [projection] = await globalThis.WaffleLazy.need(["WaffleTranslatorProvenance", "WaffleSignals"]);
+    return projection.separate(Waffle.clone(model), {});
   }
   async function restoreAppearance(project, doc, ctx) {
     const original = await ctx.pickFile([".SchDoc"]);
     if (!original || !ctx.current()) return;
-    const [client, projection, appearance] = await globalThis.AtriumLazy.need(["AtriumTranslatorClient", "AtriumTranslatorProvenance", "AtriumSchAppearance"]);
+    const [client, projection, appearance] = await globalThis.WaffleLazy.need(["WaffleTranslatorClient", "WaffleTranslatorProvenance", "WaffleSchAppearance"]);
     const imported = await client.import([{name:original.name, bytes:new Uint8Array(await original.arrayBuffer())}], {translator:"altium"});
     if (!ctx.current()) throw Error("The design changed while reading the SchDoc. Choose the original again.");
     const current = projection.toLegacy(project, provenance()), sheet = current.documents.find(d => d.id === doc.id);
@@ -356,7 +356,7 @@ globalThis.AtriumImportReports = (() => {
   async function bindSource(project, doc, binding) {
     const entry = recent(doc.id), revision = host.revision();
     if (!entry) throw Error("Reopen the imported project before linking its source.");
-    const [projection, copy] = await globalThis.AtriumLazy.need(["AtriumTranslatorProvenance", "AtriumSourceCopy"]);
+    const [projection, copy] = await globalThis.WaffleLazy.need(["WaffleTranslatorProvenance", "WaffleSourceCopy"]);
     if (host.project() !== project || host.revision() !== revision) throw Error("The source review is stale. Choose the original again.");
     const check = projection.toLegacy(project, provenance()).documents.find(d => d.id === doc.id);
     copy.applyBinding(check, binding);
@@ -395,7 +395,7 @@ globalThis.AtriumImportReports = (() => {
     const extras = details(project, doc, entry);
     const messages = [...new Set(project.importNotes?.length ? project.importNotes : doc?.notes || [])];
     if (!messages.length && !extras.length) { host.info("This document has no import report."); return null; }
-    const files = await globalThis.AtriumLazy.need("AtriumEditorFiles");
+    const files = await globalThis.WaffleLazy.need("WaffleEditorFiles");
     files.report(messages, "Import details", extras);
     return null;
   }
@@ -406,11 +406,11 @@ globalThis.AtriumImportReports = (() => {
   }
   function details(project, doc, entry, tab) {
     const out = [], boards = project.documents.filter(b => b.kind === "pcb").map(b => sourceDocument(b)).filter(b => b.sourceRules?.length);
-    for (const b of boards) out.push(ruleSection(b, globalThis.AtriumRules));
-    const source = doc?.kind === "schematic" && sourceDocument(doc), appearance = globalThis.AtriumSchAppearance;
+    for (const b of boards) out.push(ruleSection(b, globalThis.WaffleRules));
+    const source = doc?.kind === "schematic" && sourceDocument(doc), appearance = globalThis.WaffleSchAppearance;
     if (source && appearance?.eligible(doc, {source, includeRestored:!!tab})) {
       const documentId = doc.id, origin = {source:{sourceName:source.sourceName, sourceSha256:source.sourceSha256}};
-      const restore = node("button", "Restore source appearance…"); restore.type = "button"; globalThis.AtriumUI?.button(restore, "secondary");
+      const restore = node("button", "Restore source appearance…"); restore.type = "button"; globalThis.WaffleUI?.button(restore, "secondary");
       const target = () => {
         const live = host.doc();
         return live?.id === documentId && appearance.eligible(live, origin) ? live : null;
@@ -419,10 +419,10 @@ globalThis.AtriumImportReports = (() => {
         const live = target();
         if (!live) return;
         const at = host.revision(); restore.disabled = true;
-        const ctx = {pickFile:globalThis.AtriumIO.pickFile, current:() => host.doc() === live && host.revision() === at, edit:fn => host.edit(fn, undefined, []), info:text => host.info(text)};
+        const ctx = {pickFile:globalThis.WaffleIO.pickFile, current:() => host.doc() === live && host.revision() === at, edit:fn => host.edit(fn, undefined, []), info:text => host.info(text)};
         try {
           if (entry) await restoreAppearance(host.project(), live, ctx);
-          else { await globalThis.AtriumLazy.need("AtriumImport"); await appearance.restore(live, host.project(), ctx); }
+          else { await globalThis.WaffleLazy.need("WaffleImport"); await appearance.restore(live, host.project(), ctx); }
         } catch (error) { host.info(error.message); } finally { restore.disabled = false; }
       };
       const row = node("div"); row.className = "import-report-actions"; row.append(restore); out.push(row);
@@ -443,13 +443,13 @@ globalThis.AtriumImportReports = (() => {
     section.append(text("summary",board.name+" · "+board.sourceRules.length+" Altium design rules"));
     const populate=()=>{
       if(!section.open||section.childElementCount>1)return;
-      if(!rules){AtriumLazy.need("AtriumRules").then(r=>{rules=r;populate();});return;}
+      if(!rules){WaffleLazy.need("WaffleRules").then(r=>{rules=r;populate();});return;}
       const rows=rules.sourceReport(board.sourceRules,board),limited=rows.filter(r=>r.status!=="supported");
       const partial=limited.filter(r=>r.status==="partial").length;
       section.append(text("p",(rows.length-limited.length)+" supported · "+partial+" partially supported · "+(limited.length-partial)+" source only"));
       let cursor=0;
       const more=text("button","Show more rules");more.type="button";
-      globalThis.AtriumUI?.button(more,"secondary");
+      globalThis.WaffleUI?.button(more,"secondary");
       function next(){
         more.remove();
         const end=Math.min(cursor+40,limited.length);
@@ -487,6 +487,6 @@ globalThis.AtriumImportReports = (() => {
     h.on("document", sync);
     h.registerAction("import-report", () => openDocument());
   }
-  globalThis.AtriumNavCommon?.ready?.(attach);
+  globalThis.WaffleNavCommon?.ready?.(attach);
   return Object.freeze({remember, show, recent, available, retained, installRetained, discard, withOriginals, selectedFile:f=>fileGrants.get(f), capture:state, restore, setSourceRules, needsProjection, snapshot, storageVersion, openDocument, sourceDocument, comparison, restoreAppearance, bindSource, provenance, kicadHistoryScope, attach});
 })();

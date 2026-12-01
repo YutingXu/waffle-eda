@@ -1,7 +1,7 @@
 "use strict";
 // Coarser grids store objects spanning many fine cells, such as an imported
 // perimeter or a long bus. Order always follows the document's item sequence.
-globalThis.AtriumSpatial = (() => {
+globalThis.WaffleSpatial = (() => {
   const overlaps=(b,q)=>b[0]<=q[2] && b[2]>=q[0] && b[1]<=q[3] && b[3]>=q[1];
   const encloses=(a,b)=>a[0]<=b[0] && a[1]<=b[1] && a[2]>=b[2] && a[3]>=b[3];
   const key=(x,y)=>x+","+y;

@@ -160,7 +160,7 @@ new key, so a rollback still finds its data.
 
 ## Updates
 
-`app/update-check.js` (lazy `AtriumUpdate`, prefetched when idle) shows What's New after an update
+`app/update-check.js` (lazy `WaffleUpdate`, prefetched when idle) shows What's New after an update
 and runs the opt-in update check (docs/upgrading.md). Release side:
 
 ```sh

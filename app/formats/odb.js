@@ -2,7 +2,7 @@
 
 // Siemens ODB++Design 8.1 update 4, Product Model, Step, Layer and Symbols chapters.
 // https://odbplusplus.com/wp-content/uploads/sites/2/2024/08/odb_spec_user.pdf
-globalThis.AtriumODB = (() => {
+globalThis.WaffleODB = (() => {
   const G = globalThis;
   const encoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
   const digits = value => String(Math.round(value * 1e6) / 1e6);
@@ -24,7 +24,7 @@ globalThis.AtriumODB = (() => {
     for (let code=33;code<=126;code++) {
       const character=String.fromCharCode(code);
       rows.push("CHAR "+character);
-      for (const points of G.AtriumFabOutputs.glyphs.get(character)) {
+      for (const points of G.WaffleFabOutputs.glyphs.get(character)) {
         for (let i=1;i<points.length;i++) {
           const [x1,y1]=points[i-1], [x2,y2]=points[i];
           rows.push("LINE "+[x1/10,(y1+2)/10,x2/10,(y2+2)/10].map(digits).join(" ")+" P R 0.03");
@@ -41,7 +41,7 @@ globalThis.AtriumODB = (() => {
   function tgz(root, files) {
     const directories = new Set([root]), entries = [];
     const padded = length => Math.ceil(length / 512) * 512;
-    const encode = value => encoder ? encoder.encode(value) : G.AtriumZip.utf8(value);
+    const encode = value => encoder ? encoder.encode(value) : G.WaffleZip.utf8(value);
     function byteLength(value) {
       if (!/[^\x00-\x7f]/.test(value)) return value.length;
       let size = 0;
@@ -70,12 +70,12 @@ globalThis.AtriumODB = (() => {
 
     // Preserve the same 1 MiB compressor input boundaries regardless of member
     // alignment or the UTF-8 encoding slices used to fill the tar block.
-    const deflate = new G.AtriumZipDeflate({level:6}), chunks = [];
+    const deflate = new G.WaffleZipDeflate({level:6}), chunks = [];
     const tar = new Uint8Array(Math.min(size,1024*1024)), entry = new Uint8Array(512), zero = new Uint8Array(1024);
     let used = 0, crc = 0;
     function flushBlock() {
       const bytes = tar.subarray(0,used);
-      crc = G.AtriumZip.crc32(bytes,crc);
+      crc = G.WaffleZip.crc32(bytes,crc);
       chunks.push(deflate.append(bytes));
       used = 0;
     }
@@ -150,7 +150,7 @@ globalThis.AtriumODB = (() => {
   }
 
   function coordinates(model, options) {
-    const F = G.AtriumFabOutputs, mm = F.projectCam(F.originFor(model,options));
+    const F = G.WaffleFabOutputs, mm = F.projectCam(F.originFor(model,options));
     const scale = options.units === "in" ? 1/25.4 : 1;
     const position = options.units === "in" ? "INCH" : "MM";
     const plot = ([x,y]) => {
@@ -196,7 +196,7 @@ globalThis.AtriumODB = (() => {
     t.add("A "+pos(start)+" "+pos(end)+" "+pos(center)+" "+aperture+" "+polarity+" 0 "+direction(a)+attributes);
   }
   function arcBetween(t,arc,start,end,center,aperture,xy,attributes,polarity) {
-    const A=G.Atrium;
+    const A=G.Waffle;
     const sweep=A.arcSweep(arc);
     if (same(start,end) && Math.abs(sweep)<360) {
       const mid=xy.raw(A.arcPoint(arc,arc.start+sweep/2));
@@ -205,13 +205,13 @@ globalThis.AtriumODB = (() => {
     } else encodedArc(t,arc,start,end,center,aperture,attributes,polarity);
   }
   function arcStroke(t,arc,points,width,xy,polarity) {
-    const A=G.Atrium;
+    const A=G.Waffle;
     const start=xy.raw(A.arcPoint(arc,arc.start)), end=xy.raw(A.arcPoint(arc,arc.end)), center=xy.raw(arc.c);
     if (same(start,center) || same(start,end) && Math.abs(A.arcSweep(arc))<180) {stroke(points,width,t,xy,0,"",polarity);return;}
     arcBetween(t,arc,start,end,center,t.symbol("r"+xy.aperture(width)),xy,"",polarity);
   }
   function profileStroke(t,rings,width,xy) {
-    const S=G.AtriumBoardShape, aperture=t.symbol("r"+xy.aperture(width));
+    const S=G.WaffleBoardShape, aperture=t.symbol("r"+xy.aperture(width));
     const drill=t.attr(".drill"), chain=t.attr(".rout_chain");
     for (const [i,ring] of rings.entries()) {
       if (!ring.length) continue;
@@ -220,7 +220,7 @@ globalThis.AtriumODB = (() => {
       for (const segment of ring) {
         const end=xy.raw(S.tail(segment)), center=segment.kind==="arc" ? xy.raw(segment.c) : null;
         // A contour joint is the preceding plotted endpoint, including tiny source stitch lines.
-        if (center && !same(start,center) && (!same(start,end)||Math.abs(G.Atrium.arcSweep(segment))>=180))
+        if (center && !same(start,center) && (!same(start,end)||Math.abs(G.Waffle.arcSweep(segment))>=180))
           arcBetween(t,segment,start,end,center,aperture,xy,attributes);
         else if (!same(start,end)) t.add("L "+pos(start)+" "+pos(end)+" "+aperture+" P 0"+attributes);
         start=end;
@@ -229,17 +229,17 @@ globalThis.AtriumODB = (() => {
   }
   function contour(segments,map,type="I") {
     if (!segments.length) return [];
-    const S=G.AtriumBoardShape, first=map(S.head(segments[0]));
+    const S=G.WaffleBoardShape, first=map(S.head(segments[0]));
     const rows=["OB "+pos(first)+" "+type];
     let prev=first;
     for (const segment of segments) {
       const end=map(S.tail(segment));
       if (segment.kind==="arc") {
         const center=map(segment.c);
-        if (!same(center,prev) && (!same(prev,end)||Math.abs(G.Atrium.arcSweep(segment))>=180)) {
+        if (!same(center,prev) && (!same(prev,end)||Math.abs(G.Waffle.arcSweep(segment))>=180)) {
           const draw = p => rows.push("OC "+pos(p)+" "+pos(center)+" "+direction(segment));
-          if (same(prev,end) && Math.abs(G.Atrium.arcSweep(segment))<360)
-            draw(map(G.Atrium.arcPoint(segment,segment.start+G.Atrium.arcSweep(segment)/2)));
+          if (same(prev,end) && Math.abs(G.Waffle.arcSweep(segment))<360)
+            draw(map(G.Waffle.arcPoint(segment,segment.start+G.Waffle.arcSweep(segment)/2)));
           draw(end);
         } else if (!same(prev,end)) rows.push("OS "+pos(end));
       } else if (!same(prev,end)) rows.push("OS "+pos(end));
@@ -249,7 +249,7 @@ globalThis.AtriumODB = (() => {
     return rows.length>1 ? [...rows,"OE"] : [];
   }
   function inspectProfileRings(profile,xy) {
-    const S=G.AtriumBoardShape, {orient}=G.AtriumGeometry;
+    const S=G.WaffleBoardShape, {orient}=G.WaffleGeometry;
     const edges=[], outlineCutouts=new Set(), routeOnly=new Set(), intersecting=new Set();
     let outlineSelfCross=false;
     const pair=(i,j)=>Math.min(i,j)+":"+Math.max(i,j);
@@ -283,13 +283,13 @@ globalThis.AtriumODB = (() => {
     return {outlineSelfCross,outlineCutouts,routeOnly,intersecting:(i,j)=>intersecting.has(pair(i,j))};
   }
   function profileEncloses(rings) {
-    const S=G.AtriumBoardShape, bounds=rings.map(ring=>S.contourBounds(ring));
+    const S=G.WaffleBoardShape, bounds=rings.map(ring=>S.contourBounds(ring));
     return (i,j)=>bounds[i][0]<=bounds[j][0] && bounds[i][1]<=bounds[j][1] &&
       bounds[i][2]>=bounds[j][2] && bounds[i][3]>=bounds[j][3] &&
       rings[j].length>0 && S.crossings(rings[i],S.head(rings[j][0]));
   }
   function cleanProfileRing(points,xy) {
-    const {orient}=G.AtriumGeometry;
+    const {orient}=G.WaffleGeometry;
     const dedup=[];
     for (const p of points) if (!dedup.length || !same(xy.raw(dedup[dedup.length-1]),xy.raw(p))) dedup.push(p);
     if (dedup.length>1 && same(xy.raw(dedup[dedup.length-1]),xy.raw(dedup[0]))) dedup.pop();
@@ -320,7 +320,7 @@ globalThis.AtriumODB = (() => {
     }
   }
   function normalizeStepProfile(profile,xy,info,encloses,islandError) {
-    const S=G.AtriumBoardShape, P=G.AtriumPolygonPour;
+    const S=G.WaffleBoardShape, P=G.WafflePolygonPour;
     const selfCrossError="The ODB++ board outline crosses or touches itself. Check the board shape.";
     const meetError="An ODB++ profile cutout meets the board outline. Incorporate that cut into the outline before exporting.";
     const outsideError="An ODB++ profile cutout must be inside the board outline. Check the board shape.";
@@ -394,7 +394,7 @@ globalThis.AtriumODB = (() => {
     throw Error(meetError);
   }
   function emitProfileRings(t,rings,xy,info,encloses,islandError) {
-    const S=G.AtriumBoardShape;
+    const S=G.WaffleBoardShape;
     const polygons=rings.flatMap((ring,i)=>{
       if (i && !encloses(0,i)) throw Error("An ODB++ profile cutout must be inside the board outline. Check the board shape.");
       // A step profile permits only one material island (ODB++ Design 8.1, p. 138).
@@ -418,7 +418,7 @@ globalThis.AtriumODB = (() => {
     surface(t,polygons[0],polygons.slice(1));
   }
   function stepProfile(t,model,xy) {
-    const S=G.AtriumBoardShape;
+    const S=G.WaffleBoardShape;
     const profile=model.boardShape ? S.profileContours(model.boardShape) : [linear(model.outline)];
     if (!profile[0].length) throw Error("Define a closed board shape before exporting ODB++.");
     const islandError="The board shape contains a material island inside a cutout. Export Gerber for this shape, or revise the board to have one connected outline for ODB++.";
@@ -449,11 +449,11 @@ globalThis.AtriumODB = (() => {
     if (island.length) t.add(text(["S "+polarity+" 0",...island,...holes.flat(),"SE"]).trimEnd());
   }
   function plotRegion(t,f,xy,polarity) {
-    const F=G.AtriumFabOutputs, identity=p=>p;
+    const F=G.WaffleFabOutputs, identity=p=>p;
     const simple=(points,type)=>pointRing(F.tidy(points),identity,type);
     if (f.contour) {
       const holes=f.holeContours||(f.holes||[]).map(linear);
-      if (polarity==="N" || !holes.length || G.AtriumBoardShapeSources.cutInContours(f.contour,holes)) {
+      if (polarity==="N" || !holes.length || G.WaffleBoardShapeSources.cutInContours(f.contour,holes)) {
         surface(t,contour(f.contour,xy.raw),holes.map(h=>contour(h,xy.raw,"H")),polarity);
         return;
       }
@@ -481,11 +481,11 @@ globalThis.AtriumODB = (() => {
           primitives.push({name:"rect"+xy.aperture(width)+"x"+xy.aperture(height),at:[0,0],orient:angle(g.angle)});
       }
       for (const at of [[cx,cy],[-cx,cy],[-cx,-cy],[cx,-cy]])
-        primitives.push({name:"r"+xy.aperture(2*r),at:xy.macroPoint(G.Atrium.rotate(at,g.angle)),orient:"0"});
+        primitives.push({name:"r"+xy.aperture(2*r),at:xy.macroPoint(G.Waffle.rotate(at,g.angle)),orient:"0"});
       return customSymbol(library,{primitives},"0");
     }
     if (g.shape!=="custom" && g.shape!=="ellipse") return standard(box);
-    const polygon=pointRing(G.AtriumFabOutputs.padOutline(g),xy.local);
+    const polygon=pointRing(G.WaffleFabOutputs.padOutline(g),xy.local);
     return customSymbol(library,{polygon},angle(g.angle));
   }
   function customSymbol(library,content,orient) {
@@ -494,7 +494,7 @@ globalThis.AtriumODB = (() => {
     return {name:library.get(key).name,orient};
   }
   function plotFeature(t,f,xy,options,symbols) {
-    const F=G.AtriumFabOutputs;
+    const F=G.WaffleFabOutputs;
     const polarity=f.polarity==="clear" ? "N" : "P";
     if (f.t==="flash") {
       const shape=F.plotPad(f,options);
@@ -510,7 +510,7 @@ globalThis.AtriumODB = (() => {
       encodedArc(t,{ccw:true},at,at,xy.raw(f.c),t.symbol("r"+xy.aperture(f.width)),"",polarity);
     } else if (f.t==="region") plotRegion(t,f,xy,polarity);
     else if (f.t==="pour") {
-      G.AtriumPCBPours.contourSegments(f, f.rings).forEach((ring,i)=>{
+      G.WafflePCBPours.contourSegments(f, f.rings).forEach((ring,i)=>{
         const rows = ring.some(g => g.kind === "arc") ? contour(ring,xy.raw) : pointRing(ring.map(g => g.a),xy.raw);
         surface(t,rows,[],i?"N":"P");
       });
@@ -537,7 +537,7 @@ globalThis.AtriumODB = (() => {
   }
 
   function physicalStack(model) {
-    const S=G.AtriumStackup, name=model.doc.name;
+    const S=G.WaffleStackup, name=model.doc.name;
     const stored=model.physicalStack ? model.stackStored && model.physicalStack : S.stored(model.doc);
     if (model.doc.stackup!=null && !stored) throw Error("ODB++ cannot export "+name+" because its saved physical stack could not be read.");
     const stack=model.physicalStack||stored||S.derive(model.doc,model.defs);
@@ -555,7 +555,7 @@ globalThis.AtriumODB = (() => {
   }
 
   function productLayers(models, prepared) {
-    const F=G.AtriumFabOutputs, S=G.AtriumStackup, model=models[0];
+    const F=G.WaffleFabOutputs, S=G.WaffleStackup, model=models[0];
     const keys=new Map(), drills=new Map(), films=new Map(), materials=[], copper=new Map(), names=new Set();
     const stack=physicalStack(model), expected=stackMaterials(stack);
     for (const other of models.slice(1)) {
@@ -669,7 +669,7 @@ globalThis.AtriumODB = (() => {
   }
 
   function step(files,name,model,schema,settings,symbols,options,assembly,children,index) {
-    const F=G.AtriumFabOutputs, xy=coordinates(model,settings), root="steps/"+name+"/";
+    const F=G.WaffleFabOutputs, xy=coordinates(model,settings), root="steps/"+name+"/";
     const stats={features:0,arcs:0,drills:0,components:0,nets:0};
     const shape=tape(xy.units);
     const {profile,routedCutouts}=stepProfile(shape,model,xy);
@@ -677,7 +677,7 @@ globalThis.AtriumODB = (() => {
     files.set(root+"profile",shape.output());
     const featureIds=new Map(schema.layers.filter(l=>l.type!=="DIELECTRIC" && l.type!=="COMPONENT")
       .map(l=>[l,schema.layers.length*(index+1)+l.uid]));
-    const fids=G.AtriumODBData.electrical(model,schema,xy,assembly,featureIds);
+    const fids=G.WaffleODBData.electrical(model,schema,xy,assembly,featureIds);
     const repeats=(model.panel?.instances||[]).filter(inst=>!inst.mirror).map(inst=>{
       const child=children.get(inst.board.id);
       const datum=F.originFor(child.model,settings), at=xy.raw(inst.T(datum));
@@ -690,7 +690,7 @@ globalThis.AtriumODB = (() => {
     const groups=new Map(schema.drills.get(model).map(({row,group})=>[row,group]));
     const films=schema.films.get(model);
     const coverlay=schema.layers.some(l=>l.subtype==="COVERLAY") ?
-      G.AtriumRigidFlex?.fabLayers(model.doc,model.defs,{coverlayOnly:true})?.layers : [];
+      G.WaffleRigidFlex?.fabLayers(model.doc,model.defs,{coverlayOnly:true})?.layers : [];
     for (const layer of schema.layers) {
       if (layer.type==="COMPONENT") continue;
       const path=root+"layers/"+layer.name+"/", attributes=[];
@@ -716,7 +716,7 @@ globalThis.AtriumODB = (() => {
         if (!film) throw Error("ODB++ cannot resolve "+layer.key.toLowerCase()+" openings for "+model.doc.name+".");
         // Write the shared film's pad openings as clockwise clearance islands.
         for (const opening of film.openings) {
-          const points=G.AtriumBoardShape.polyArea(opening.poly)<0 ? opening.poly.slice().reverse() : opening.poly;
+          const points=G.WaffleBoardShape.polyArea(opening.poly)<0 ? opening.poly.slice().reverse() : opening.poly;
           const before=t.rows.length;
           surface(t,pointRing(points,xy.raw));
           fids.graphic({t:"flash",at:opening.at},layer,before,t.rows.length);
@@ -740,15 +740,15 @@ globalThis.AtriumODB = (() => {
     return stats;
   }
   function build(project,requested,options={},prepared) {
-    const F=G.AtriumFabOutputs, date=options.date==null?new Date(0):new Date(options.date);
+    const F=G.WaffleFabOutputs, date=options.date==null?new Date(0):new Date(options.date);
     if (!Number.isFinite(date.getTime())) throw Error("Choose a valid ODB++ creation date.");
     const settings=F.settle({...options,date,units:options.units==="in"?"in":"mm"});
-    const panel=options.panelId&&G.AtriumPanel.analyse(project,options.panelId,{...options,date,odbRepeat:true},prepared?.panel?.(date));
+    const panel=options.panelId&&G.WafflePanel.analyse(project,options.panelId,{...options,date,odbRepeat:true},prepared?.panel?.(date));
     const boards=panel ? [...panel.odbBoards.values()] : [options.model||
       F.analyse(project,requested,{variant:options.variant,strictLayers:options.strictLayers,provenance:options.provenance,
         omitUnconnectedMidLayerPads:options.omitUnconnectedMidLayerPads})];
     const board=boards[0], models=panel?[...boards,panel]:boards, schema=productLayers(models,prepared?.writers);
-    const assembly=G.AtriumODBData.variants(project,options.variant);
+    const assembly=G.WaffleODBData.variants(project,options.variant);
     const title=panel?.doc.name||board.doc.name, root="waffle_"+nameOf(options.fileStem||title,"board");
     const files=new Map(), symbols=new Map(), stats={steps:{}};
     const steps=boards.map((_,i)=>i?"pcb_"+(i+1):"pcb");
@@ -765,7 +765,7 @@ globalThis.AtriumODB = (() => {
         START_NAME:l.start||"",END_NAME:l.end||"",OLD_NAME:"",ADD_TYPE:l.subtype||"",
         ...(l.dielectricType?{DIELECTRIC_TYPE:l.dielectricType,DIELECTRIC_NAME:l.material,FORM:l.form}:{}),
         ...(l.ref?{REF:schema.copper.get(l.ref).uid}:{})})).join("\n"));
-    files.set("matrix/stackup.xml",G.AtriumODBData.stackup(schema));
+    files.set("matrix/stackup.xml",G.WaffleODBData.stackup(schema));
     for (const [i,model] of models.entries()) stats.steps[steps[i]]=step(files,steps[i],model,schema,settings,symbols,options,assembly,children,i);
     for (const {name,polygon,primitives} of symbols.values()) {
       const t=tape(coordinates(board,settings).units);

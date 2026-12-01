@@ -1,14 +1,14 @@
 "use strict";
-if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
 
 // Regions6 stores the already tessellated result of the last Altium pour.
 // Its holes and disconnected islands are actual artwork; polygon boundaries
 // alone cannot reconstruct those clearances.
-globalThis.AtriumPCBPours=(()=>{
+globalThis.WafflePCBPours=(()=>{
   const unit=.00000254,none=0xffff,decoder=new TextDecoder("windows-1252");
   const yes=s=>/^(true|1)$/i.test(s||"");
-  const encode=bytes=>globalThis.AtriumBase64.encode(bytes);
-  const decode=text=>globalThis.AtriumBase64.decode(text);
+  const encode=bytes=>globalThis.WaffleBase64.encode(bytes);
+  const decode=text=>globalThis.WaffleBase64.decode(text);
   function walk(bytes,count,visit){
     const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
     if(!Number.isInteger(count)||count<1||count>bytes.length/52)throw Error("Invalid pour hole count.");
@@ -49,7 +49,7 @@ globalThis.AtriumPCBPours=(()=>{
       const net=zone.NET===undefined?view.getUint16(base+3,true):Number(zone.NET);
       let island;
       if(extended){
-        const {rings}=AtriumPCB.regionGeometry(bytes,start,end,count-1,true);
+        const {rings}=WafflePCB.regionGeometry(bytes,start,end,count-1,true);
         island=region(rings,layer,nets.get(net));
       }else{
         walk(contours,count,(ring,i,n,x,y)=>{
@@ -57,7 +57,7 @@ globalThis.AtriumPCBPours=(()=>{
         });
         island={layer,net:nets.get(net)||"",bounds,count,data:encode(contours)};
       }
-      // links:[] until AtriumPolygonPour.adopt() finds the copper the island touches.
+      // links:[] until WafflePolygonPour.adopt() finds the copper the island touches.
       if(ids?.[poly]){island.polygon=ids[poly];island.links=[];island.subPolygonIndex=Number(p.SUBPOLYINDEX);}
       regions.push(island);
     }
@@ -163,7 +163,7 @@ globalThis.AtriumPCBPours=(()=>{
   // signatureSteps yields every `chunk` items (live pours hash in idle slices); signature drains it.
   // Signals by name, whether stored natively or derived from imported classes.
   function signalScope(doc,p){
-    const S=globalThis.AtriumSignals;
+    const S=globalThis.WaffleSignals;
     try{if(S?.toLegacy&&S.canonicalLegacy)return S.canonicalLegacy(S.toLegacy(p||null,doc));}catch{/* raw store below */}
     return p?.signals??null;
   }
@@ -184,15 +184,15 @@ globalThis.AtriumPCBPours=(()=>{
         text("{");for(const k of Object.keys(v).sort())if(k!=="sourceDrillTool"){value(k);value(v[k]);}text("}");
       }else if(typeof v==="number"){
         let token=numberText.get(v);
-        if(token===undefined){token=String(globalThis.Atrium?.projectNumber?Atrium.projectNumber(v):v)+",";numberText.set(v,token);}
+        if(token===undefined){token=String(globalThis.Waffle?.projectNumber?Waffle.projectNumber(v):v)+",";numberText.set(v,token);}
         text(token);
       }
       else if(typeof v==="string"){text("s"+v.length+":");text(v);}
       else text(String(v)+",");
     }
-    const simpleScope=s=>["all","net","layer"].includes(globalThis.AtriumDesignQueryRecord?.toSelector(s)?.kind);
+    const simpleScope=s=>["all","net","layer"].includes(globalThis.WaffleDesignQueryRecord?.toSelector(s)?.kind);
     const used=new Map();
-    const G=globalThis,p=doc.rules&&!ruleBook?null:project??[G.AtriumSignals?.projectOf?.(doc),G.AtriumNavHost?.project?.()].find(x=>x?.documents?.includes(doc)),b=p?.rules,rules=ruleBook??doc.rules??(b&&{...b,list:b.list.filter(r=>!/^erc[A-Z]/.test(r.type)&&(!r.boards||r.boards.includes(doc.id)))})??null;
+    const G=globalThis,p=doc.rules&&!ruleBook?null:project??[G.WaffleSignals?.projectOf?.(doc),G.WaffleNavHost?.project?.()].find(x=>x?.documents?.includes(doc)),b=p?.rules,rules=ruleBook??doc.rules??(b&&{...b,list:b.list.filter(r=>!/^erc[A-Z]/.test(r.type)&&(!r.boards||r.boards.includes(doc.id)))})??null;
     value(doc.outline);value(rules);if(rules?.list?.some(r=>[r.scope,r.scope2].some(s=>s&&!simpleScope(s))))value(signalScope(doc,p));
     const variable=((doc.items||[]).some(i=>i.kind==="polygon"&&(i.connectStyle==="auto"||i.viaConnectStyle==="auto"))||
       rules?.list?.some(r=>r.type==="polygonConnect"&&r.enabled!==false&&(r.style&&r.style!=="polygon"||Object.values(r.kinds||{}).some(k=>k.style&&k.style!=="polygon"))));
@@ -201,18 +201,18 @@ globalThis.AtriumPCBPours=(()=>{
     const scoped=rules?.list?.some(r=>r.type==="clearance"&&[r.scope,r.scope2].some(s=>s&&!simpleScope(s)));
     if(scoped){text("copper scopes");value(doc.componentClasses);value(doc.rooms);value(signalScope(doc,p));}
     if(doc.pcbDrawing?.sourceFill===true){
-      const engine=G.AtriumPolygonPour;
+      const engine=G.WafflePolygonPour;
       const custom=engine?.needsScopeTrace?engine.needsScopeTrace(rules):rules?.list?.some(r=>r.enabled!==false&&
-        (r.type==="clearance"||r.type==="polygonConnect")&&[r.scope,r.scope2].some(s=>s?.languageVersion===1&&!G.AtriumDesignQueryRecord?.toSelector(s)));
+        (r.type==="clearance"||r.type==="polygonConnect")&&[r.scope,r.scope2].some(s=>s?.languageVersion===1&&!G.WaffleDesignQueryRecord?.toSelector(s)));
       if(custom){
-        if(verify&&!G.AtriumDesignQuery)return null;
+        if(verify&&!G.WaffleDesignQuery)return null;
         // Only the source's authored inputs can establish the first contour basis.
         // The input-only pass excludes all stored regions, including the artwork being verified.
         // Both stamps have the same item stream. The source stamp alone
         // includes this prefix. Feed the common suffix to both in one walk.
         const before=publication&&[hash1,hash2];
         text("scoped source copper");
-        if(engine?.polygonSignatureSteps&&G.AtriumRules?.kit){
+        if(engine?.polygonSignatureSteps&&G.WaffleRules?.kit){
           value(yield* engine.polygonSignatureSteps(doc,defs,{rules,project:project||p||undefined,sourceInputs:true,keepItemHashes:publication?.keepItemHashes},chunk));
         }else if(verify)return null;
         else text("unverified");
@@ -759,7 +759,7 @@ globalThis.AtriumPCBPours=(()=>{
   // How a region paints, given its fill (canvas-fast.js passes the rings in view): a Repour All reveal
   // (pour-anim.js: an alpha and a sweep clip, while a run shows), then the live pour tile patches.
   function paintWith(ctx,region,fillIt){
-    const a=globalThis.AtriumPourAnim?.of?.(region);
+    const a=globalThis.WafflePourAnim?.of?.(region);
     if(!a){if(!api.paintHook?.(ctx,region,fillIt))fillIt();return;}
     if(!(a.alpha>0))return;
     ctx.save();ctx.globalAlpha*=a.alpha;
@@ -858,14 +858,14 @@ globalThis.AtriumPCBPours=(()=>{
   function lodRings(ctx,region){return lodAt(lodLevel(ctx),region)?.rings||null;}
   function lodSchedule(){
     if(lodScheduled)return;lodScheduled=true;
-    const I=globalThis.AtriumIdle,run=d=>{lodScheduled=false;lodWork(d);};
+    const I=globalThis.WaffleIdle,run=d=>{lodScheduled=false;lodWork(d);};
     if(I?.idle)I.idle(run,{timeout:1000});
     else if(typeof requestIdleCallback==="function")requestIdleCallback(run,{timeout:1000});
     else setTimeout(run,50);
   }
   // Build queued levels for the idle period, 3 to 6 ms; a big run resumes ring by ring.
   function lodWork(deadline){
-    if(globalThis.AtriumPower?.visible?.()===false)return;
+    if(globalThis.WafflePower?.visible?.()===false)return;
     const clock=()=>globalThis.performance?.now?.()??Date.now(),p0=clock();
     const idleMs=deadline&&typeof deadline.timeRemaining==="function"&&!deadline.didTimeout?deadline.timeRemaining():6;
     const budget=Math.max(3,Math.min(6,idleMs)),left=()=>budget-(clock()-p0);
@@ -895,7 +895,7 @@ globalThis.AtriumPCBPours=(()=>{
     lodTrim();
     if(finished&&!lodQueue.length){
       LOD.version++;
-      const host=globalThis.AtriumNavHost;
+      const host=globalThis.WaffleNavHost;
       try{if(host?.redrawPourLOD)host.redrawPourLOD();else host?.redraw?.();}catch{/* no editor */}
     }
     if(lodQueue.length)lodSchedule();
@@ -1109,4 +1109,4 @@ globalThis.AtriumPCBPours=(()=>{
     copperOf,withCopper,isCopper,heldField,heldFields,dataKey,sameData,dataLength,hasData,fieldsOf,runLookup,runIds,fromRuns,runRecord,copperRuns,copperArcs,copperBytes,copperRunSizes,copperDelta,copperText,arcsText,runStats:()=>({runs:runCache.size,vertices:runVertices,pathVertices:runPathVertices,lodVertices,regionPaths:paths.size})};
   return api;
 })();
-if (typeof module !== "undefined") module.exports = globalThis.AtriumPCBPours;
+if (typeof module !== "undefined") module.exports = globalThis.WafflePCBPours;

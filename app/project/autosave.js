@@ -1,7 +1,7 @@
 "use strict";
-// AtriumAutosave: autosave and crash recovery (v2). Its design notes and API are at the top of
+// WaffleAutosave: autosave and crash recovery (v2). Its design notes and API are at the top of
 // recover.js (lazy), which keeps them out of the eager startup bytes.
-globalThis.AtriumAutosave = (() => {
+globalThis.WaffleAutosave = (() => {
   const DBNAME = "waffle-editor-drafts", INDEX = "waffle-editor-drafts-v1", LSDATA = INDEX + ":";
   const MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR;
   const KEEP = 5, MAX_PER_SLOT = 20, MAX_SLOTS = 30, HEAD_MS = MIN, DEBOUNCE = 1500, MAX_WAIT = 20000, LS_MAX = 1500000, BEAT = 15000;
@@ -84,13 +84,13 @@ globalThis.AtriumAutosave = (() => {
 
   function create(env = {}) {
     const G = globalThis, now = env.now || (() => Date.now()), perf = () => G.performance?.now?.() ?? Date.now();
-    const pref = (k, d) => (env.prefs || G.AtriumPref)?.get?.(k, d) ?? d; // Preferences: general.autosave, general.autosaveMinutes
-    const idle = env.schedule || (cb => (G.AtriumIdle ? G.AtriumIdle.idle(cb, {timeout: 2000}) : G.requestIdleCallback ? G.requestIdleCallback(cb, {timeout: 2000}) : setTimeout(cb, 1)));
+    const pref = (k, d) => (env.prefs || G.WafflePref)?.get?.(k, d) ?? d; // Preferences: general.autosave, general.autosaveMinutes
+    const idle = env.schedule || (cb => (G.WaffleIdle ? G.WaffleIdle.idle(cb, {timeout: 2000}) : G.requestIdleCallback ? G.requestIdleCallback(cb, {timeout: 2000}) : setTimeout(cb, 1)));
     const ls = "localStorage" in env ? env.localStorage : (() => { try { return G.localStorage || null; } catch { return null; } })();
     const idbFactory = "indexedDB" in env ? env.indexedDB : (() => { try { return G.indexedDB || null; } catch { return null; } })();
     const SESSION = now().toString(36) + Math.random().toString(36).slice(2, 7);
-    const openingFileAtLaunch = !!G.__atriumOpeningProject;
-    const restart = G.__atriumRendererRestart || null;
+    const openingFileAtLaunch = !!G.__waffleOpeningProject;
+    const restart = G.__waffleRendererRestart || null;
     let writing = null, writingKeys = new Set(), chunked = null, urgentFollowup = null, host = null, timer = 0, firstChange = 0, slot = null, anchor = null, head = null, saving = null, again = false, warned = "";
     let detachedCount = 0, saves = 0;
     let recentCache = [], backend = idbFactory ? "indexeddb" : ls ? "localStorage" : "none";
@@ -98,8 +98,8 @@ globalThis.AtriumAutosave = (() => {
     // The incremental serialiser (save-cache.js), or null: the JSON.stringify path below.
     async function serializer() {
       if ("serializer" in env) return env.serializer;
-      if (G.AtriumSaveCache) return G.AtriumSaveCache;
-      try { return G.AtriumIO?.serializer ? await G.AtriumIO.serializer() : null; } catch { return null; }
+      if (G.WaffleSaveCache) return G.WaffleSaveCache;
+      try { return G.WaffleIO?.serializer ? await G.WaffleIO.serializer() : null; } catch { return null; }
     }
 
     // ---- session index (small, synchronous) -------------------------------------------------
@@ -243,7 +243,7 @@ globalThis.AtriumAutosave = (() => {
       stats.error = text;
       if (warned === kind) return;
       warned = kind;
-      G.AtriumDiagnostics?.autosaveFailure(kind);
+      G.WaffleDiagnostics?.autosaveFailure(kind);
       host?.info?.(text);
       G.document && showWarning(text);
     }
@@ -332,7 +332,7 @@ globalThis.AtriumAutosave = (() => {
       if (automatic && !pref("general.autosave", true)) return null;
       const folder = host.folderProject?.();
       if (folder) return folder.flushDrafts();
-      if (host.importSession?.()) return G.AtriumForeignDrafts?.flush(host);
+      if (host.importSession?.()) return G.WaffleForeignDrafts?.flush(host);
       if (host.isStarter?.()) return null;
       if (saving) {
         if (!urgent) { again = true; return saving; }
@@ -345,7 +345,7 @@ globalThis.AtriumAutosave = (() => {
         return urgentFollowup;
       }
       clearTimeout(timer); timer = 0; firstChange = 0;
-      let timing = G.AtriumDiagnostics?.performance?.begin("autosave","save"), outcome = "failed";
+      let timing = G.WaffleDiagnostics?.performance?.begin("autosave","save"), outcome = "failed";
       const run = (async () => {
         const cost = {serialize: 0, write: 0, slice: 0, written: 0};
         let parts = null, p = null, s = null, generation, revision, dirty, name, imported;
@@ -357,22 +357,22 @@ globalThis.AtriumAutosave = (() => {
           const adopted = host.folderProject?.();
           if (adopted || host.importSession?.()) {
             timing?.end("cancelled"); timing = null;
-            return adopted ? adopted.flushDrafts() : G.AtriumForeignDrafts?.flush(host);
+            return adopted ? adopted.flushDrafts() : G.WaffleForeignDrafts?.flush(host);
           }
           p = host.project(); s = slotFor(p);
-          generation = G.AtriumHost?.projectGeneration;
+          generation = G.WaffleHost?.projectGeneration;
           revision = host.revision?.() ?? null; dirty = !!host.isDirty?.(); name = String(p.name || "Untitled");
           try {
-            imported = G.AtriumImportReports?.needsProjection();
-            const data = imported ? await G.AtriumImportReports.snapshot(p) : p;
+            imported = G.WaffleImportReports?.needsProjection();
+            const data = imported ? await G.WaffleImportReports.snapshot(p) : p;
             if (imported && (host.project() !== p || (host.revision?.() ?? null) !== revision)) continue;
-            parts = S ? await produceChunks(S, data, urgent || attempt >= 2, cost, s, imported && G.AtriumImportReports.storageVersion) : await produce(data, urgent || attempt >= 2, cost);
+            parts = S ? await produceChunks(S, data, urgent || attempt >= 2, cost, s, imported && G.WaffleImportReports.storageVersion) : await produce(data, urgent || attempt >= 2, cost);
           }
           catch (e) { warn("serialize", "Autosave couldn't serialise the project: " + e.message); return null; }
         }
         const keyed = !Array.isArray(parts), size = keyed ? parts.size : parts.reduce((n, x) => n + x.length, 0), ts = now();
         const reuse = head && head.slot === s && head.reason === "auto" && reason === "auto" && ts - head.created < HEAD_MS;
-        const active = () => !host.folderProject?.() && host.project() === p && G.AtriumHost?.projectGeneration === generation;
+        const active = () => !host.folderProject?.() && host.project() === p && G.WaffleHost?.projectGeneration === generation;
         const kind = p.documents.length === 1 ? p.documents[0].kind : "project";
         const meta = {id: reuse ? head.id : s + "@" + ts + "-" + SESSION + "-" + ++saves, slot: s, ts, name, size, dirty,
           reason, revision, session: SESSION, kind, docs: p.documents.length, items: p.documents.reduce((n, d) => n + (d.items?.length || 0), 0), ...extra};
@@ -408,7 +408,7 @@ globalThis.AtriumAutosave = (() => {
       finally { timing?.end(outcome); saving = null; if (again) { again = false; schedule(); } }
     }
     function schedule() {
-      if (host?.importSession?.()) { G.AtriumForeignDrafts?.schedule(host); return; }
+      if (host?.importSession?.()) { G.WaffleForeignDrafts?.schedule(host); return; }
       const p = host?.project?.(), before = slot;
       if (p?.documents && slotFor(p) !== before) touch({slot});
       if (pref("general.autosave", true) === false) return;
@@ -416,7 +416,7 @@ globalThis.AtriumAutosave = (() => {
       firstChange ||= t;
       clearTimeout(timer);
       // Efficiency mode (power.js) doubles the debounce: fewer snapshots in a burst of edits, MAX_WAIT unchanged.
-      const quiet = G.AtriumPower?.delay?.(DEBOUNCE) ?? DEBOUNCE;
+      const quiet = G.WafflePower?.delay?.(DEBOUNCE) ?? DEBOUNCE;
       timer = setTimeout(() => { timer = 0; idle(() => save("auto")); }, Math.max(0, Math.min(quiet, firstChange + MAX_WAIT - t)));
     }
     const flush = (reason = host?.isDirty?.() ? "exit" : "saved") => save(reason, true);
@@ -428,19 +428,19 @@ globalThis.AtriumAutosave = (() => {
       let p;
       try { p = JSON.parse(json); } catch { throw invalid(); }
       if (!Array.isArray(p?.documents) || !p.documents.length || p.documents.some(d => !d || typeof d !== "object")) throw invalid();
-      const L = G.AtriumLazy;
+      const L = G.WaffleLazy;
       if (L) await L.need(L.validatorsFor(p));
-      try { return G.Atrium?.validate ? G.Atrium.validate(p) : p; } catch { throw invalid(); }
+      try { return G.Waffle?.validate ? G.Waffle.validate(p) : p; } catch { throw invalid(); }
     }
     function detach(p) { slot = "copy:" + SESSION + "-" + (++detachedCount); anchor = p.documents[0]?.id || null; head = null; }
     async function restore(id, {copy = false, force = false, atLaunch = false, current} = {}) {
-      const timing = G.AtriumDiagnostics?.performance?.begin("project","load");
+      const timing = G.WaffleDiagnostics?.performance?.begin("project","load");
       let outcome = "failed";
       try {
         const {meta, json} = await readData(id), p = await projectFrom(json);
         if (copy) p.name = String(p.name || "Untitled") + " (recovered)";
         if (!host?.replaceProject) throw Error("This editor build can't restore projects.");
-        if (atLaunch && (G.__atriumOpeningProject || host.isStarter?.() === false) ||
+        if (atLaunch && (G.__waffleOpeningProject || host.isStarter?.() === false) ||
             !await host.replaceProject(p, {copy, force, dirty: copy || meta.dirty, current})) {
           outcome = "cancelled";
           return false;
@@ -475,7 +475,7 @@ globalThis.AtriumAutosave = (() => {
     let startup;
     function boot() { return startup ||= recoverAtLaunch(); }
     function launchHome(open) {
-      const current = () => G.document?.body && !G.__atriumOpeningProject && pref("general.startPage", "auto") !== "never" &&
+      const current = () => G.document?.body && !G.__waffleOpeningProject && pref("general.startPage", "auto") !== "never" &&
         (pref("general.startPage", "auto") !== "auto" || host?.isStarter?.() !== false);
       if (!current()) return;
       const show = plan => {
@@ -487,13 +487,13 @@ globalThis.AtriumAutosave = (() => {
       boot().then(show, () => show());
     }
     async function recoverAtLaunch() {
-      const explicitOpen = () => openingFileAtLaunch || G.__atriumOpeningProject;
+      const explicitOpen = () => openingFileAtLaunch || G.__waffleOpeningProject;
       const loadingFile = {action: "none", slot: null, unclean: false, snapshots: [], openingFile: true};
       if (explicitOpen()) return loadingFile;
       if (G.document && host?.isStarter?.() !== false) {
         const heads=await foreignHeads();
-        if (heads.length && !G.__atriumOpeningProject && host?.isStarter?.()!==false) {
-          G.AtriumForeignDraftUI.prompt(heads,host);
+        if (heads.length && !G.__waffleOpeningProject && host?.isStarter?.()!==false) {
+          G.WaffleForeignDraftUI.prompt(heads,host);
           return {action:"foreign-drafts",snapshots:[],slot:null};
         }
       }
@@ -510,7 +510,7 @@ globalThis.AtriumAutosave = (() => {
         const plan = decideRestart(previous, all, restart.session);
         const v = readIndex();
         if (restart.session && v.sessions?.[restart.session]) { delete v.sessions[restart.session]; writeIndex(v); }
-        if (host?.isStarter?.() !== false && !G.__atriumOpeningProject) {
+        if (host?.isStarter?.() !== false && !G.__waffleOpeningProject) {
           if (plan.action === "prompt") await openRecovery(plan);
           else if (!plan.dismissed) await openBrowser();
         }
@@ -536,7 +536,7 @@ globalThis.AtriumAutosave = (() => {
     }
 
     // ---- user interface (recover.js, loaded on first use) -------------------------------------
-    const ui = options => G.AtriumRecover ? Promise.resolve(G.AtriumRecover) : G.AtriumLazy ? G.AtriumLazy.need("AtriumRecover",options) : Promise.reject(Error("The recovery dialogs are not loaded."));
+    const ui = options => G.WaffleRecover ? Promise.resolve(G.WaffleRecover) : G.WaffleLazy ? G.WaffleLazy.need("WaffleRecover",options) : Promise.reject(Error("The recovery dialogs are not loaded."));
     const shown = p => p.catch(e => { host?.info?.(e.message); return null; });
     const openRecovery = plan => G.document ? shown(ui().then(U => plan ? U.prompt(self, host, plan) : U.browser(self, host))) : Promise.resolve(null);
     function foreignHint() {
@@ -544,23 +544,23 @@ globalThis.AtriumAutosave = (() => {
       catch { return true; }
     }
     async function foreignHeads() {
-      if (!idbFactory || !G.AtriumLazy) return [];
+      if (!idbFactory || !G.WaffleLazy) return [];
       // Local storage can be cleared without removing IndexedDB. Inspect only its small
       // header index. Cold profiles never load the foreign converter or open source bodies.
       if (!foreignHint() && typeof idbFactory.databases==="function") {
         try { if (!(await idbFactory.databases()).some(db=>db.name==="waffle-folder-drafts")) return []; }
         catch { /* Some profiles can open their own databases but cannot enumerate them. */ }
       }
-      const store=G.AtriumFolderDrafts || await G.AtriumLazy.need("AtriumFolderDrafts");
+      const store=G.WaffleFolderDrafts || await G.WaffleLazy.need("WaffleFolderDrafts");
       const rows=await store.storage.list(store.foreignScope);
       if (!rows.length) return [];
-      const manager=G.AtriumForeignDrafts || await G.AtriumLazy.need("AtriumForeignDrafts");
+      const manager=G.WaffleForeignDrafts || await G.WaffleLazy.need("WaffleForeignDrafts");
       return manager.available(host,rows);
     }
     const openBrowser = () => G.document ? shown(ui().then(U => U.browser(self, host))) : Promise.resolve(null);
     const openDiagnostics = () => G.document ? shown(ui({measure:false}).then(U => U.diagnostics(self, host))) : Promise.resolve(null);
     const showWarning = text => { if (G.document?.body) ui().then(U => U.warning(self, host, text), () => {}); };
-    const hideWarning = () => G.AtriumRecover?.hideWarning();
+    const hideWarning = () => G.WaffleRecover?.hideWarning();
     function dismiss(id) {
       const v = readIndex();
       v.dismissedSnapshots = [...dismissals(v).filter(other => other !== id), id].slice(-32);
@@ -572,7 +572,7 @@ globalThis.AtriumAutosave = (() => {
       if (host) return;
       host = h;
       touch({clean: false});
-      G.AtriumHost?.startRecoverySession?.(SESSION);
+      G.WaffleHost?.startRecoverySession?.(SESSION);
       try { locks?.request?.(LOCK + SESSION, () => new Promise(() => {})).catch?.(() => {}); } catch { /* no Web Locks */ }
       // The heartbeat tells other windows this session runs. With Web Locks (the held session lock,
       // decide()) it is not needed for that: the beat is refreshed when the window is hidden
@@ -584,10 +584,10 @@ globalThis.AtriumAutosave = (() => {
       G.document?.addEventListener?.("visibilitychange", () => { if (G.document.visibilityState !== "hidden") return; if (lockLive) touch({}); if (timer || host.importSession?.()) save("hidden", true).catch(e=>host.info?.(e.message)); });
       h.registerAction?.("recover", () => { openBrowser(); });
       h.registerAction?.("crash-diagnostics", () => { openDiagnostics(); });
-      G.AtriumNavCommon?.menuItem?.("file", "save-as", "Save As…", {after: "save"});
-      G.AtriumNavCommon?.menuItem?.("file", "recover", "Recover…", {after: "save-as"});
+      G.WaffleNavCommon?.menuItem?.("file", "save-as", "Save As…", {after: "save"});
+      G.WaffleNavCommon?.menuItem?.("file", "recover", "Recover…", {after: "save-as"});
       // After first paint; the deadline keeps busy pages from postponing the prompt.
-      const later = env.schedule || (cb => (G.AtriumIdle ? G.AtriumIdle.idle(cb, {timeout: 400}) : G.requestIdleCallback ? G.requestIdleCallback(cb, {timeout: 400}) : setTimeout(cb, 1)));
+      const later = env.schedule || (cb => (G.WaffleIdle ? G.WaffleIdle.idle(cb, {timeout: 400}) : G.requestIdleCallback ? G.requestIdleCallback(cb, {timeout: 400}) : setTimeout(cb, 1)));
       later(() => boot().catch(e => host.info?.("Recovery storage: " + e.message)));
     }
     const self = {
@@ -610,6 +610,6 @@ globalThis.AtriumAutosave = (() => {
   }
 
   const api = create();
-  if (globalThis.document) globalThis.AtriumNavCommon?.ready?.(h => api.attach(h));
+  if (globalThis.document) globalThis.WaffleNavCommon?.ready?.(h => api.attach(h));
   return Object.freeze({...api, create, recoverySnapshots, constants: {KEEP, MAX_PER_SLOT, MAX_SLOTS, DEBOUNCE, MAX_WAIT, LS_MAX, HEAD_MS, TIERS, CHUNK, SLICE_MS, PART}});
 })();

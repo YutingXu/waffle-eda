@@ -8,11 +8,11 @@
 //   Pre-flight  DRC, ERC, BOM completeness, variants, saved/committed: Fix jumps to the problem,
 //               Override… records a reason in the release.
 //   Releases    past releases (project.releases); pick two to compare.
-// AtriumReleaseUI.open(ctx, {tab}) -> the dialog. ctx is the editor's workflow context.
-globalThis.AtriumReleaseUI = (() => {
-  const J = () => AtriumOutputJobs, R = () => AtriumRelease, P = () => AtriumReleasePreview;
+// WaffleReleaseUI.open(ctx, {tab}) -> the dialog. ctx is the editor's workflow context.
+globalThis.WaffleReleaseUI = (() => {
+  const J = () => WaffleOutputJobs, R = () => WaffleRelease, P = () => WaffleReleasePreview;
   const clone = v => JSON.parse(JSON.stringify(v));
-  const plural = (n, w, ws) => globalThis.AtriumI18n?.plural?.(n, w, ws || w + "s") ?? n + " " + (n === 1 ? w : ws || w + "s");
+  const plural = (n, w, ws) => globalThis.WaffleI18n?.plural?.(n, w, ws || w + "s") ?? n + " " + (n === 1 ? w : ws || w + "s");
   const sizeText = n => n == null ? "" : n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : (n / 1048576).toFixed(2) + " MB";
   const INSP_MIN = 320, INSP_MAX = 560, INSP_DEFAULT = 440, INSP_KEY = "atrium-rel-insp-w";
   const loadInspW = () => { try { const v = Number(globalThis.localStorage?.getItem(INSP_KEY)); return Number.isFinite(v) && v >= INSP_MIN && v <= INSP_MAX ? v : INSP_DEFAULT; } catch { return INSP_DEFAULT; } };
@@ -20,12 +20,12 @@ globalThis.AtriumReleaseUI = (() => {
   // Kept for the session: the draft being edited, the preview cache and design snapshots per release.
   const memory = {draft: null, tab: "outputs", cache: null, snapshots: new Map(), overrides: [], notes: ""};
   // The ODB++ card's progress, problem, fidelity and receipt lines (butter.odb, release-odb.js).
-  globalThis.AtriumLazy?.register("AtriumODBCard", {scripts: ["formats/release-odb.js"], css: ["formats/release-odb.css"]});
-  const odbCard = run => globalThis.AtriumLazy.need("AtriumODBCard").then(run, () => {});
-  function el(tag, text, cls, attrs) { return AtriumNavCommon.elWithAttributes(tag, text, cls, attrs, {omitNull:true}); }
+  globalThis.WaffleLazy?.register("WaffleODBCard", {scripts: ["formats/release-odb.js"], css: ["formats/release-odb.css"]});
+  const odbCard = run => globalThis.WaffleLazy.need("WaffleODBCard").then(run, () => {});
+  function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs, {omitNull:true}); }
   // A release state is a library badge (docs/ui-library.md › Badges); tone accent by default.
   function badge(text, tone = "accent") { return el("span", text, "ui-badge rel-chip", {"data-tone": tone}); }
-  const button = (text, fn, cls, title, opts) => globalThis.AtriumUI.nativeButton(text, fn, cls, title, title ? {ariaLabel: title, ...opts} : opts);
+  const button = (text, fn, cls, title, opts) => globalThis.WaffleUI.nativeButton(text, fn, cls, title, title ? {ariaLabel: title, ...opts} : opts);
   const STATE_TONE = {ok: "success", warn: "warning", bad: "danger", muted: null};
   function applyStateBadge(node, text, cls) {
     if (!node) return;
@@ -36,9 +36,9 @@ globalThis.AtriumReleaseUI = (() => {
   }
 
   async function gitState(project) {
-    const H = globalThis.AtriumHost, editor = globalThis.AtriumNavHost, folder = editor?.folderProject?.();
+    const H = globalThis.WaffleHost, editor = globalThis.WaffleNavHost, folder = editor?.folderProject?.();
     const grant = folder?.grant, generation = H?.projectGeneration;
-    const current = () => H === globalThis.AtriumHost && grant === H.folderGitGrant && generation === H.projectGeneration &&
+    const current = () => H === globalThis.WaffleHost && grant === H.folderGitGrant && generation === H.projectGeneration &&
       editor.folderProject() === folder && editor.project() === project;
     if (!H?.gitQuery || !grant || folder.temporary || !current())
       return {available:false, reason:"Open a saved Waffle folder in a Git working copy to record its commit."};
@@ -53,7 +53,7 @@ globalThis.AtriumReleaseUI = (() => {
   }
 
   function open(ctx, options = {}) {
-    document.querySelectorAll("dialog.rel-dialog").forEach(x => { x.close(); x.atriumTeardown?.(); });
+    document.querySelectorAll("dialog.rel-dialog").forEach(x => { x.close(); x.waffleTeardown?.(); });
     const live = () => ctx.currentProject?.() || ctx.project;
     memory.cache ||= R().createCache(400);
     const pool = R().workerPool();
@@ -67,7 +67,7 @@ globalThis.AtriumReleaseUI = (() => {
     // Teardown runs once, on the close event or before a jump elsewhere (Fix), whichever comes first.
     let torn = false;
     const teardown = () => { if (torn) return; torn = true; stopRun(); pool.close(); P().revokeAll(); memory.tab = tab; if (current) memory.draft = current; d.remove(); };
-    d.atriumTeardown = teardown;
+    d.waffleTeardown = teardown;
     d.addEventListener("close", teardown, {once: true});
     d.addEventListener("cancel", ev => { if (busy) ev.preventDefault(); });
 
@@ -103,7 +103,7 @@ globalThis.AtriumReleaseUI = (() => {
     }
     async function deleteSet() {
       const name = current.original;
-      if (globalThis.AtriumShell?.confirm && !await globalThis.AtriumShell.confirm("Delete the job set " + name + "? Releases made with it stay in the history.", {title: "Delete job set", confirmLabel: "Delete", danger: true})) return;
+      if (globalThis.WaffleShell?.confirm && !await globalThis.WaffleShell.confirm("Delete the job set " + name + "? Releases made with it stay in the history.", {title: "Delete job set", confirmLabel: "Delete", danger: true})) return;
       const write = () => J().remove(live(), name);
       if (typeof ctx.edit === "function") ctx.edit(write); else write();
       say("Deleted " + name + ".");
@@ -128,7 +128,7 @@ globalThis.AtriumReleaseUI = (() => {
         jobs.value = current.preset ? "p:" + pi : "j:" + ji;
         if (s.description) jobs.title = s.description;
         jobs.onchange = async () => {
-          if (current.dirty && globalThis.AtriumShell?.confirm && !await globalThis.AtriumShell.confirm("Discard the changes to " + current.set.name + "?", {title: "Discard changes", confirmLabel: "Discard", danger: true})) { jobs.value = current.preset ? "p:" + pi : "j:" + ji; return; }
+          if (current.dirty && globalThis.WaffleShell?.confirm && !await globalThis.WaffleShell.confirm("Discard the changes to " + current.set.name + "?", {title: "Discard changes", confirmLabel: "Discard", danger: true})) { jobs.value = current.preset ? "p:" + pi : "j:" + ji; return; }
           const [k, i] = jobs.value.split(":");
           if (k === "p") pick(J().presets()[+i], true); else pick(J().normalise(mine[+i]), false);
         };
@@ -196,7 +196,7 @@ globalThis.AtriumReleaseUI = (() => {
         pkg.append(v);
       }
 
-      const vs = el("select", null, "ui-field rel-variant-select", {"aria-label": "Variant", id: "rel-variant"}), variants = globalThis.AtriumVariants?.list(p) || [];
+      const vs = el("select", null, "ui-field rel-variant-select", {"aria-label": "Variant", id: "rel-variant"}), variants = globalThis.WaffleVariants?.list(p) || [];
       const active = variants.find(v => v.id === p.activeVariant);
       vs.add(new Option(variants.length ? "Active (" + (active?.name || "base design") + ")" : "Base design", "active"));
       if (variants.length) { vs.add(new Option("Base design", "base")); for (const v of variants) vs.add(new Option(v.name, "v:" + v.name)); vs.add(new Option("All variants (" + (variants.length + 1) + ")", "all")); }
@@ -219,7 +219,7 @@ globalThis.AtriumReleaseUI = (() => {
       const p = live(), s = current.set;
       let t;
       try { t = R().targets(p, s); } catch (e) { return e.message; }
-      const named = (globalThis.AtriumVariants?.list(p) || []).length > 0, ext = s.package?.mode === "zip" ? ".zip" : "/";
+      const named = (globalThis.WaffleVariants?.list(p) || []).length > 0, ext = s.package?.mode === "zip" ? ".zip" : "/";
       const one = v => R().packageName(p, s, {variant: named ? v : ""}) + ext;
       return t.length > 1 ? one("{variant}") + "  ×" + t.length : one(t[0].name);
     }
@@ -271,7 +271,7 @@ globalThis.AtriumReleaseUI = (() => {
         if (e.button !== 0) return;
         const startX = e.clientX, startW = inspW;
         splitter.dataset.dragging = "";
-        globalThis.AtriumPointerDrag?.follow(splitter, e, {
+        globalThis.WafflePointerDrag?.follow(splitter, e, {
           move: ev => setInspW(startW - (ev.clientX - startX), false),
           end: () => { delete splitter.dataset.dragging; saveInspW(inspW); }
         });
@@ -291,20 +291,20 @@ globalThis.AtriumReleaseUI = (() => {
         const h = el("div", null, "ui-section-head rel-group-head");
         const countEl = el("span", outs.filter(([o]) => o.enabled).length + " of " + outs.length + " on", "rel-hint rel-on");
         groupCountEls.set(g.id, countEl);
-        const addableKinds = () => g.kinds.filter(k => (k !== "odb" || globalThis.AtriumPrefs?.get("butter.odb") === true)
+        const addableKinds = () => g.kinds.filter(k => (k !== "odb" || globalThis.WafflePrefs?.get("butter.odb") === true)
           && (k !== "readme" || !current.set.outputs.some(o => o.kind === "readme")));
         const addMenu = () => addableKinds().map(k => ({
           label: J().KINDS[k].label,
           run: () => {
-            const added = {id: globalThis.Atrium.id(), kind: k, enabled: true, options: J().defaultsOf(k)};
+            const added = {id: globalThis.Waffle.id(), kind: k, enabled: true, options: J().defaultsOf(k)};
             current.set.outputs.push(added);
             selectedId = added.id;
             touch(true);
           }
         }));
         const addBtn = button(null, null, "rel-group-add", "Add an output to " + g.label, {variant: "quiet", size: "sm"});
-        addBtn.append(AtriumNavCommon.icon("plus"), el("span", "Add"));
-        if (globalThis.AtriumNavCommon?.actionMenu) AtriumNavCommon.actionMenu(addBtn, addMenu);
+        addBtn.append(WaffleNavCommon.icon("plus"), el("span", "Add"));
+        if (globalThis.WaffleNavCommon?.actionMenu) WaffleNavCommon.actionMenu(addBtn, addMenu);
         else addBtn.onclick = () => { const items = addMenu(); if (items.length) items[0].run(); };
         addBtn.disabled = !addableKinds().length;
         const acts = el("div", null, "ui-section-actions");
@@ -404,7 +404,7 @@ globalThis.AtriumReleaseUI = (() => {
       const tools = el("div", null, "rel-insp-tools");
       tools.append(
         button("Duplicate", () => {
-          const c = clone(out); c.id = globalThis.Atrium.id(); c.label = label + " (2)";
+          const c = clone(out); c.id = globalThis.Waffle.id(); c.label = label + " (2)";
           current.set.outputs.splice(index + 1, 0, c); selectedId = c.id; touch(true);
         }, null, "Duplicate " + label, {variant: "quiet", size: "sm"}),
         button("Remove", () => {
@@ -418,7 +418,7 @@ globalThis.AtriumReleaseUI = (() => {
       const thumb = el("div", null, "rel-thumb", {"aria-hidden": "false"});
       thumb.append(el("div", out.enabled ? "Preparing preview…" : "Switched off.", "rp-note"));
 
-      // Keep summary as a direct child of <article> so AtriumODBCard inserts :scope > .odb-lines right after it.
+      // Keep summary as a direct child of <article> so WaffleODBCard inserts :scope > .odb-lines right after it.
       const summary = el("p", out.enabled ? "" : "Switched off.", "rel-summary");
 
       const filesSec = el("section", null, "ui-section rel-insp-files");
@@ -502,13 +502,13 @@ globalThis.AtriumReleaseUI = (() => {
             const proj = live();
             const board = proj?.documents?.find(doc => doc.kind === "pcb") || null;
             d.close();
-            const mod = await globalThis.AtriumLazy?.need?.(modName);
+            const mod = await globalThis.WaffleLazy?.need?.(modName);
             fn(mod, proj, board);
           };
           entry.filesActions.replaceChildren(
-            button("Inspect in Viewer…", () => void launch("AtriumGerberViewer", (v, project, doc) => v.open({files: camFiles, project, doc, title: out.label || "Gerber Output"})), null, "Open generated CAM layers in the Gerber Viewer", {size: "sm"}),
-            button("Overlay on PCB", () => void launch("AtriumGerberOverlay", (ov, project, doc) => ov.open({files: camFiles, project, doc})), null, "Overlay generated CAM layers over the live PCB layout", {size: "sm"}),
-            button("Diff vs PCB…", () => void launch("AtriumGerberDiff", (df, project, doc) => df.open({afterFiles: camFiles, afterLabel: out.label || "Output Job", vsPcb: true, project, doc})), null, "Visual diff between output files and live PCB", {size: "sm"})
+            button("Inspect in Viewer…", () => void launch("WaffleGerberViewer", (v, project, doc) => v.open({files: camFiles, project, doc, title: out.label || "Gerber Output"})), null, "Open generated CAM layers in the Gerber Viewer", {size: "sm"}),
+            button("Overlay on PCB", () => void launch("WaffleGerberOverlay", (ov, project, doc) => ov.open({files: camFiles, project, doc})), null, "Overlay generated CAM layers over the live PCB layout", {size: "sm"}),
+            button("Diff vs PCB…", () => void launch("WaffleGerberDiff", (df, project, doc) => df.open({afterFiles: camFiles, afterLabel: out.label || "Output Job", vsPcb: true, project, doc})), null, "Visual diff between output files and live PCB", {size: "sm"})
           );
         } else {
           entry.filesActions.replaceChildren();
@@ -536,7 +536,7 @@ globalThis.AtriumReleaseUI = (() => {
       if (out.kind === "odb") odbCard(C => {
         if (inspEntry !== entry) return;
         C.fill(entry, row, {project: live(), retry: schedule,
-          act: action => { d.close(); globalThis.AtriumNavHost?.act(action); }});
+          act: action => { d.close(); globalThis.WaffleNavHost?.act(action); }});
       });
     }
     function fill(out, row, files) {
@@ -595,7 +595,7 @@ globalThis.AtriumReleaseUI = (() => {
         }, label);
         else if (type === "number") c = input(v ?? "", x => set(x === "" ? undefined : Number(x)), {type: "number", step: "0.01", "aria-label": label, placeholder: String(values), ...attributes});
         else if (type === "count") c = input(v == null ? "" : String(v), x => { if (x === "") out.options[key] = null; else if (Number.isInteger(+x) && +x >= 0) out.options[key] = +x; }, {type: "number", min: "0", step: "1", "aria-label": label});
-        else if (type === "view") { const views = globalThis.AtriumBOM?.views(live()) || []; c = choose([["", "Default columns"], ...views.map(w => [w.name, w.name])], v || "", x => set(x || undefined), label); }
+        else if (type === "view") { const views = globalThis.WaffleBOM?.views(live()) || []; c = choose([["", "Default columns"], ...views.map(w => [w.name, w.name])], v || "", x => set(x || undefined), label); }
         else c = input(v ?? "", x => set(x || undefined), {"aria-label": label, placeholder: String(values || "")});
         const row = field(label, c, hint);
         if (key === "infiniteScale") { tileScaleRow = row; row.hidden = out.options.infiniteLayout !== "tile"; }
@@ -639,7 +639,7 @@ globalThis.AtriumReleaseUI = (() => {
       say("Making previews…");
       try {
         const variant = Array.isArray(set.variants) && set.variants.length ? set.variants[0] : set.variants === "base" || set.variants === "all" ? null : undefined;
-        const res = await R().generate(live(), set, {cache: memory.cache, worker: pool, signal: ac.signal, provenance:globalThis.AtriumImportReports?.provenance(), variant, progress: e => {
+        const res = await R().generate(live(), set, {cache: memory.cache, worker: pool, signal: ac.signal, provenance:globalThis.WaffleImportReports?.provenance(), variant, progress: e => {
           if (run !== me) return;
           if (e.phase === "pours") { say(poursText(e)); return; }
           const r = rows.get(e.id), out = set.outputs.find(x => x.id === e.id);
@@ -666,11 +666,11 @@ globalThis.AtriumReleaseUI = (() => {
     }
     // PDF and drawing outputs draw with print.js / drawing.js, which load on demand.
     async function needModules(set) {
-      const L = globalThis.AtriumLazy;
+      const L = globalThis.WaffleLazy;
       if (!L) return;
       const want = [];
-      if (!globalThis.AtriumPrint && set.outputs.some(x => x.kind === "pdf" && x.enabled)) want.push("AtriumPrint");
-      if (!globalThis.AtriumDrawing && set.outputs.some(x => x.kind === "drawing" && x.enabled)) want.push("AtriumDrawing");
+      if (!globalThis.WafflePrint && set.outputs.some(x => x.kind === "pdf" && x.enabled)) want.push("WafflePrint");
+      if (!globalThis.WaffleDrawing && set.outputs.some(x => x.kind === "drawing" && x.enabled)) want.push("WaffleDrawing");
       for (const m of want) { try { await L.need(m); } catch { /* reported as skipped */ } }
     }
 
@@ -683,7 +683,7 @@ globalThis.AtriumReleaseUI = (() => {
       busy = true; paintActions();
       await new Promise(r => setTimeout(r, 0));
       try {
-        const git = await gitState(project), unsaved = !!(globalThis.AtriumNavHost?.isDirty?.());
+        const git = await gitState(project), unsaved = !!(globalThis.WaffleNavHost?.isDirty?.());
         const checked = await R().preflightAsync(project, current.set, {git, unsaved});
         if (project !== live()) throw Error("The active project changed. Run the release checks again.");
         pre = {...checked, git, unsaved};
@@ -745,7 +745,7 @@ globalThis.AtriumReleaseUI = (() => {
       if (c.fix?.action === "save" && !t?.id) {
         globalThis.dispatchEvent?.(new CustomEvent("atrium-command", {detail: "save"}));
         let n = 0;
-        const wait = () => { if (!d.open) return; if (!globalThis.AtriumNavHost?.isDirty?.() || ++n > 60) { check(); return; } setTimeout(wait, 300); };
+        const wait = () => { if (!d.open) return; if (!globalThis.WaffleNavHost?.isDirty?.() || ++n > 60) { check(); return; } setTimeout(wait, 300); };
         setTimeout(wait, 300);
         return;
       }
@@ -769,7 +769,7 @@ globalThis.AtriumReleaseUI = (() => {
       const set = clone(current.set);
       await needModules(set);
       try {
-        const res = await R().release(live(), set, {preflight: pre, overrides: memory.overrides, notes: memory.notes, git: pre.git, unsaved: pre.unsaved, cache: memory.cache, worker: pool, signal: ac.signal, provenance:globalThis.AtriumImportReports?.provenance(),
+        const res = await R().release(live(), set, {preflight: pre, overrides: memory.overrides, notes: memory.notes, git: pre.git, unsaved: pre.unsaved, cache: memory.cache, worker: pool, signal: ac.signal, provenance:globalThis.WaffleImportReports?.provenance(),
           progress: e => { if (e.phase === "pours") say(poursText(e)); if (e.phase === "start") say("Releasing: " + (e.variant ? e.variant + ", " : "") + (e.index + 1) + " of " + e.total + ": " + e.label + "…"); }});
         const snap = clone(live());
         delete snap.releases;
@@ -802,7 +802,7 @@ globalThis.AtriumReleaseUI = (() => {
     }
     async function savePackage(pkg, files) {
       try {
-        const data = files.length === 1 ? files[0].data : AtriumZip.create(files.map(f => ({name: f.name, data: f.data})), {date: new Date(pkg.manifest.date)});
+        const data = files.length === 1 ? files[0].data : WaffleZip.create(files.map(f => ({name: f.name, data: f.data})), {date: new Date(pkg.manifest.date)});
         const name = files.length === 1 ? files[0].name : pkg.name + ".zip";
         if (await ctx.exportFile(name, data, {manufacturing:true})) ctx.info?.("Saved " + name);
       } catch (e) { say(e.message, true); }
@@ -831,7 +831,7 @@ globalThis.AtriumReleaseUI = (() => {
       const cmp = button("Compare A → B", compareNow, "is-primary"); cmp.disabled = !pickA || !pickB || pickA === pickB;
       const del = button("Remove record", async () => {
         const id = pickB || pickA; if (!id) return;
-        if (globalThis.AtriumShell?.confirm && !await globalThis.AtriumShell.confirm("Remove this release from the history? Its files are not touched.", {title: "Remove release record", confirmLabel: "Remove", danger: true})) return;
+        if (globalThis.WaffleShell?.confirm && !await globalThis.WaffleShell.confirm("Remove this release from the history? Its files are not touched.", {title: "Remove release record", confirmLabel: "Remove", danger: true})) return;
         const write = () => R().remove(live(), id);
         if (typeof ctx.edit === "function") ctx.edit(write); else write();
         if (pickA === id) pickA = null; if (pickB === id) pickB = null; compareOut = null; paint();
@@ -857,7 +857,7 @@ globalThis.AtriumReleaseUI = (() => {
       say("Comparing…");
       try {
         const [before, after] = await Promise.all([designOf(a), designOf(b)]);
-        if (before && after && !globalThis.AtriumDiff && globalThis.AtriumLazy) { try { await AtriumLazy.need("AtriumDiff"); } catch { /* file-level only */ } }
+        if (before && after && !globalThis.WaffleDiff && globalThis.WaffleLazy) { try { await WaffleLazy.need("WaffleDiff"); } catch { /* file-level only */ } }
         compareOut = R().compare(a, b, {before, after});
         say("Compared " + a.name + " with " + b.name + ".");
       } catch (e) { say(e.message, true); }
@@ -908,7 +908,7 @@ globalThis.AtriumReleaseUI = (() => {
         rel.disabled = busy || !current || !current.set.outputs.some(o => o.enabled);
         foot.append(again, chk, rel);
       }
-      globalThis.AtriumShell.adoptDialog(d, {title: heading, body, actions: foot});
+      globalThis.WaffleShell.adoptDialog(d, {title: heading, body, actions: foot});
     }
     function paint() {
       paintHead(); paintBar();

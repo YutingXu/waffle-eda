@@ -1,7 +1,7 @@
 "use strict";
 
-globalThis.AtriumPlacement = (() => {
-  const A = Atrium;
+globalThis.WafflePlacement = (() => {
+  const A = Waffle;
 
   function newInstance(item, id = A.id()) {
     item.id = id;
@@ -63,4 +63,4 @@ globalThis.AtriumPlacement = (() => {
 
   return Object.freeze({newInstance, refAllocator, definitionKey, matchingDefinition});
 })();
-if (typeof module !== "undefined") module.exports = globalThis.AtriumPlacement;
+if (typeof module !== "undefined") module.exports = globalThis.WafflePlacement;

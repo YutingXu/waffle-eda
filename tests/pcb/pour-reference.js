@@ -20,7 +20,7 @@
 //     every hole inside its island's outer ring and assigned to the smallest outer containing it;
 //   * keep(): links (anchors an island touches, closed sets, brute force), dead copper, minimum
 //     area (exact BigInt area) and minimum size, from the unfiltered islands.
-globalThis.AtriumPourReference = (() => {
+globalThis.WafflePourReference = (() => {
   // Edges of rings: {x1, y1, x2, y2, c (class), w (winding change crossing upward)}.
   function edgesOf(shapes) {
     const out = [];

@@ -28,16 +28,16 @@ function createFixtures(dir, dimension) {
   load(currentApp);
   require("../pcb/dense-board.js");
   require(path.join(currentApp, "schematic/eco.js"));
-  const { d } = makeAtriumBenchmarkBoard(dimension);
+  const { d } = makeWaffleBenchmarkBoard(dimension);
   d.id = "pcb-perf";
-  const project = Atrium.project("Dense signal board", AtriumParts.catalogue);
+  const project = Waffle.project("Dense signal board", WaffleParts.catalogue);
   project.documents = [d];
   const firstTrack = d.items.find(i => i.kind === "track");
   const firstVia = d.items.find(i => i.kind === "via");
   const finalPart = d.items.slice().reverse().find(i => i.kind === "part");
   const counts = {};
   for (const i of d.items) counts[i.kind] = (counts[i.kind] || 0) + 1;
-  const save = name => fs.writeFileSync(path.join(dir, name + ".json"), AtriumECO.serialize(project));
+  const save = name => fs.writeFileSync(path.join(dir, name + ".json"), WaffleECO.serialize(project));
   save("before");
   firstTrack.width = 0.35;
   firstVia.drill = 0.2286;
@@ -97,7 +97,7 @@ async function interactiveCase(app, dir, dom, fixture) {
   const project = JSON.parse(fs.readFileSync(path.join(dir,"dense.json"),"utf8"));
   global.gc();
   const head = async() => ({revision:"0123456789abcdef",text:await fs.promises.readFile(path.join(dir,"before.json"),"utf8")});
-  AtriumRevisionReview.open({project,gitHead:head});
+  WaffleRevisionReview.open({project,gitHead:head});
   const dialog=document.querySelector("dialog"), buttons=()=>[...dialog.querySelectorAll("button")];
   const compare=buttons().find(b=>b.textContent.includes("HEAD"));
   assert.ok(compare);
@@ -126,7 +126,7 @@ async function interactiveCase(app, dir, dom, fixture) {
 
 async function runCase(app, dir, scenario, fixture) {
   load(app);
-  const review = AtriumRevisionReview, read = name => JSON.parse(fs.readFileSync(path.join(dir,name+".json"),"utf8"));
+  const review = WaffleRevisionReview, read = name => JSON.parse(fs.readFileSync(path.join(dir,name+".json"),"utf8"));
   const baseline = read("before");
   const current = read(scenario);
   assert.notEqual(baseline.documents[0].items[0],current.documents[0].items[0]);

@@ -5,7 +5,7 @@
 // This module draws one thin thumb over the edge of whatever scrolls: while it scrolls, and while a mouse
 // or pen nears that edge, when the thumb widens and can be dragged. It fades out after a pause.
 // Loaded at idle and on the first scroll (lazy.js); nothing here runs until something scrolls.
-globalThis.AtriumOverlayScroll = (() => {
+globalThis.WaffleOverlayScroll = (() => {
   const doc = globalThis.document;
   if (!doc) return Object.freeze({});
   const HIDE_MS = 900, EDGE = 14, MIN = 24, INSET = 2;
@@ -41,7 +41,7 @@ globalThis.AtriumOverlayScroll = (() => {
   // The thumb joins its scroller's own layer (ui/owner-layer.js): the nearest ancestor that stacks, in
   // the scroller's dialog, popover or app bar, else the body; a scrolling dialog or popover hosts its own
   // thumb. Whatever draws over the scroller (a menu, a floating panel) then also covers the thumb.
-  const L = () => globalThis.AtriumLayer;
+  const L = () => globalThis.WaffleLayer;
   // In that layer the thumb only has to clear what its scroller draws at that edge: its sticky headers
   // and pinned columns. It takes one more than the highest of their z-indexes, so everything else in the
   // layer at a higher z-index still covers it. A scroller that is itself a layer shares its z-index, and
@@ -183,7 +183,7 @@ globalThis.AtriumOverlayScroll = (() => {
     // The drag ends however its capture ends (ui/pointer-drag.js), and drop() ends it at once when its
     // scroller leaves or hides: a thumb removed mid-drag (Escape closed its dialog) hears no release.
     const state = drag = {el, thumb:t, end:null};
-    state.end = globalThis.AtriumPointerDrag.follow(t, e, {
+    state.end = globalThis.WafflePointerDrag.follow(t, e, {
       move: ev => { el[v ? "scrollTop" : "scrollLeft"] = start + ((v ? ev.clientY : ev.clientX) - from) * ratio; },
       end: () => { if (drag !== state) return; drag = null; if (el.isConnected) schedule(el); }});
     schedule(el);

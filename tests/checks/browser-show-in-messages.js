@@ -1,5 +1,5 @@
 "use strict";
-// Show in Messages (problem hover card, the DRC marker's context menu, AtriumMessages.reveal) reveals the
+// Show in Messages (problem hover card, the DRC marker's context menu, WaffleMessages.reveal) reveals the
 // exact message: the Messages tab in front of its dock, on the right view (Problems or Log), with a chip,
 // class toggle or filter text that hid it cleared and said so, scrolled into view, selected with the
 // panel's selection style and holding the keyboard focus, which the arrow keys then move row by row.
@@ -16,36 +16,36 @@ async function open(browser) {
   page.setDefaultTimeout(8000);
   await page.goto(editor);
   await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-  await page.waitForFunction(() => globalThis.AtriumNavHost?.doc()?.items.length);
+  await page.waitForFunction(() => globalThis.WaffleNavHost?.doc()?.items.length);
   // Real problems on the demo board: a track dropped across another net (clearance, short).
   await page.evaluate(async () => {
-    const h = AtriumNavHost, p = h.project();
-    await AtriumLazy.need(["AtriumChecks", "AtriumDRCView", "AtriumDRCMarkers", "AtriumMessages"]);
+    const h = WaffleNavHost, p = h.project();
+    await WaffleLazy.need(["WaffleChecks", "WaffleDRCView", "WaffleDRCMarkers", "WaffleMessages"]);
     const pcb = p.documents.find(d => d.kind === "pcb");
     h.selectDocument(pcb.id);
     const tracks = pcb.items.filter(i => i.kind === "track"), t = tracks[0], other = tracks.find(x => x.net !== t.net);
     h.edit(() => { const dx = other.points[0][0] - t.points[0][0], dy = other.points[0][1] - t.points[0][1] + .15; t.points = t.points.map(q => [q[0] + dx, q[1] + dy]); });
-    await AtriumChecks.checkDesign(h, {});
+    await WaffleChecks.checkDesign(h, {});
   });
-  await page.waitForFunction(() => AtriumDRCView.violations(AtriumNavHost.doc().id).length, null, {timeout: 15000});
+  await page.waitForFunction(() => WaffleDRCView.violations(WaffleNavHost.doc().id).length, null, {timeout: 15000});
   return {context, page, errors};
 }
 
 // A DRC marker on screen (fitted board) and the violation the hover card names for it.
 async function marker(page) {
   await page.evaluate(async () => {
-    const h = AtriumNavHost, d = h.doc();
-    h.zoomTo(d.items.map(i => AtriumNavCommon.itemBox(d, h.defs(), i)).filter(Boolean).reduce(AtriumNavCommon.union));
+    const h = WaffleNavHost, d = h.doc();
+    h.zoomTo(d.items.map(i => WaffleNavCommon.itemBox(d, h.defs(), i)).filter(Boolean).reduce(WaffleNavCommon.union));
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   });
-  await page.waitForFunction(() => !globalThis.AtriumMotion?.active());
+  await page.waitForFunction(() => !globalThis.WaffleMotion?.active());
   const m = await page.evaluate(() => {
-    const h = AtriumNavHost, d = h.doc(), pane = h.panes().find(p => p.active), rect = pane.canvas.getBoundingClientRect();
-    for (const v of AtriumDRCView.violations(d.id)) {
+    const h = WaffleNavHost, d = h.doc(), pane = h.panes().find(p => p.active), rect = pane.canvas.getBoundingClientRect();
+    for (const v of WaffleDRCView.violations(d.id)) {
       const at = v.at || v.otherAt; if (!at) continue;
       const s = pane.view.worldToScreen(at), x = rect.left + s[0], y = rect.top + s[1];
       if (x < rect.left + 60 || y < rect.top + 60 || x > rect.right - 60 || y > rect.bottom - 60) continue;
-      const hit = AtriumProblemHover._find(pane, x, y);
+      const hit = WaffleProblemHover._find(pane, x, y);
       if (hit?.entries[0].kind !== "drc") continue;
       const c = pane.view.worldToScreen(hit.at);
       globalThis.__wanted = hit.entries[0].raw;
@@ -65,9 +65,9 @@ const shown = page => page.evaluate(() => {
   const selected = [...(panel?.querySelectorAll("tbody tr[aria-selected=true]") || [])];
   const tr = selected[0], g = grid?.getBoundingClientRect(), head = grid?.querySelector("thead")?.getBoundingClientRect();
   const r = tr?.getBoundingClientRect(), top = Math.max(g?.top ?? 0, head && head.height ? head.bottom : 0);
-  const no = tr ? Number(tr.dataset.no) : null, row = AtriumMessages.view() === "problems" ? AtriumMessages.problems().find(m => m.no === no) : AtriumMessages.messages().find(m => m.no === no);
+  const no = tr ? Number(tr.dataset.no) : null, row = WaffleMessages.view() === "problems" ? WaffleMessages.problems().find(m => m.no === no) : WaffleMessages.messages().find(m => m.no === no);
   const wanted = globalThis.__wanted;
-  return {visible: !!panel && !panel.hidden && panel.getClientRects().length > 0 && grid.clientHeight > 0, view: AtriumMessages.view(),
+  return {visible: !!panel && !panel.hidden && panel.getClientRects().length > 0 && grid.clientHeight > 0, view: WaffleMessages.view(),
     tab: panel?.querySelector(".msg-tab[aria-selected=true]")?.textContent, count: selected.length, text: tr?.textContent || "",
     isWanted: !!row && !!wanted && (row.drc === wanted || row.problem === wanted || row.problem?.raw === wanted || row.text === wanted),
     inView: !!r && r.top >= top - .5 && r.bottom <= g.bottom + .5 && r.height > 0,
@@ -91,7 +91,7 @@ module.exports = async function showInMessages(browser) {
     await page.mouse.move(m.x + 1, m.y + 1, {steps: 4});
     await page.locator("#waffle-problem-card:not([hidden])").waitFor({state: "visible", timeout: 1500});
     await page.locator("#waffle-problem-card .ui-tooltip-actions button", {hasText: "Show in Messages"}).click();
-    await page.waitForFunction(() => document.querySelector(".msg-panel tbody tr[aria-selected=true]") && !globalThis.AtriumMotion?.active());
+    await page.waitForFunction(() => document.querySelector(".msg-panel tbody tr[aria-selected=true]") && !globalThis.WaffleMotion?.active());
     let s = await shown(page);
     revealed(s, "hover card");
     assert.equal(s.tab, "Problems");
@@ -104,18 +104,18 @@ module.exports = async function showInMessages(browser) {
     await page.evaluate(() => {
       const panel = document.querySelector(".msg-panel"), search = panel.querySelector("input[type=search]");
       search.value = "no message says this"; search.dispatchEvent(new Event("input", {bubbles: true}));
-      const cls = AtriumMessages.problems().find(r => r.drc === globalThis.__wanted)?.class || "Error";
+      const cls = WaffleMessages.problems().find(r => r.drc === globalThis.__wanted)?.class || "Error";
       [...panel.querySelectorAll(".msg-filter")].find(b => (b.getAttribute("aria-label") || "").toLowerCase().includes(cls === "Error" ? "errors" : cls === "Warning" ? "warnings" : cls.toLowerCase()))?.click();
       [...panel.querySelectorAll(".msg-chip")].find(b => b.textContent === "Schematic").click();
     });
-    await page.evaluate(() => AtriumNavHost.canvas().focus());
+    await page.evaluate(() => WaffleNavHost.canvas().focus());
     const props = page.locator(".dock-tab", {hasText: /^Properties$/});
     if (await props.count()) await props.first().click();
     m = await marker(page);
     await page.mouse.click(m.x, m.y, {button: "right"});
     await page.getByRole("menuitem", {name: "Show in Messages"}).click();
     await page.waitForFunction(() => document.activeElement?.matches?.(".msg-panel tr[aria-selected=true]"));
-    await page.waitForFunction(() => !globalThis.AtriumMotion?.active());
+    await page.waitForFunction(() => !globalThis.WaffleMotion?.active());
     s = await shown(page);
     revealed(s, "context menu with the filters hiding it");
     assert.equal(s.query, "", "the filter text that hid it is cleared");
@@ -125,32 +125,32 @@ module.exports = async function showInMessages(browser) {
     // ---- a Log message far down a long list
     await page.evaluate(() => {
       const rows = Array.from({length: 600}, (_, n) => ({class: n % 5 ? "Info" : "Warning", source: "Import", text: "Synthetic import note " + n}));
-      AtriumMessages.show(AtriumNavHost.messageContext(), {title: "Import", group: "Synthetic import", messages: rows, focus: false});
-      AtriumMessages.setView("problems");
+      WaffleMessages.show(WaffleNavHost.messageContext(), {title: "Import", group: "Synthetic import", messages: rows, focus: false});
+      WaffleMessages.setView("problems");
       globalThis.__wanted = "Synthetic import note 517";
-      AtriumNavHost.canvas().focus();
+      WaffleNavHost.canvas().focus();
     });
-    assert.equal(await page.evaluate(() => AtriumMessages.reveal(m => m.text === "Synthetic import note 517")), true);
+    assert.equal(await page.evaluate(() => WaffleMessages.reveal(m => m.text === "Synthetic import note 517")), true);
     await page.waitForFunction(() => document.activeElement?.matches?.(".msg-panel tr[aria-selected=true]"));
     s = await shown(page);
     revealed(s, "a Log message far down the list");
     assert.equal(s.tab, "Log", "Show in Messages switches to the Log tab");
-    assert.equal(await page.evaluate(() => AtriumMessages.reveal(() => false)), false, "no match: false, and nothing changes");
+    assert.equal(await page.evaluate(() => WaffleMessages.reveal(() => false)), false, "no match: false, and nothing changes");
 
     // ---- the Fix buttons of Problems rows belong to those rows (not to the Log row with the same number)
     const fixes = await page.evaluate(async () => {
-      await AtriumLazy.need("AtriumDRCFixes");
-      AtriumMessages.clear();
-      AtriumMessages.show(AtriumNavHost.messageContext(), {title: "Synthetic", group: "Synthetic shift", focus: false,
+      await WaffleLazy.need("WaffleDRCFixes");
+      WaffleMessages.clear();
+      WaffleMessages.show(WaffleNavHost.messageContext(), {title: "Synthetic", group: "Synthetic shift", focus: false,
         messages: [1, 2, 3].map(n => ({class: "Info", source: "Import", text: "Synthetic shift " + n}))});
-      await AtriumChecks.checkDesign(AtriumNavHost, {});
-      AtriumMessages.open(AtriumNavHost.messageContext(), {view: "problems", domain: null, fab: false, waived: false});
-      AtriumDRCFixes.decorate();
+      await WaffleChecks.checkDesign(WaffleNavHost, {});
+      WaffleMessages.open(WaffleNavHost.messageContext(), {view: "problems", domain: null, fab: false, waived: false});
+      WaffleDRCFixes.decorate();
       await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
       const rows = [...document.querySelectorAll(".msg-panel tbody tr[data-no]")];
       return rows.map(tr => {
-        const m = AtriumMessages.problems().find(p => p.no === Number(tr.dataset.no));
-        return {no: tr.dataset.no, button: !!tr.querySelector(".drc-fix-row"), fixable: !!m?.drc && AtriumDRCFixes.hasFix(m.drc)};
+        const m = WaffleMessages.problems().find(p => p.no === Number(tr.dataset.no));
+        return {no: tr.dataset.no, button: !!tr.querySelector(".drc-fix-row"), fixable: !!m?.drc && WaffleDRCFixes.hasFix(m.drc)};
       });
     });
     assert.ok(fixes.some(r => r.fixable), "the board has a fixable violation");

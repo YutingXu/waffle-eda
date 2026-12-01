@@ -250,7 +250,7 @@ begin
         Rule := PCBServer.PCBRuleFactory(eRule_MatchedLengths);
         Rule.Name := 'PCIE_TX_MatchedLength';
         Rule.Scope1Expression := 'InxSignalClass(''PCIE_TX_XSIGNALS'')';
-        Rule.Comment := 'Atrium fixture: matched length within xSignal class';
+        Rule.Comment := 'Waffle fixture: matched length within xSignal class';
         try Rule.Tolerance := Mil(10); except Note('rule matched-length: no Tolerance'); end;
         Board.AddPCBObject(Rule);
         Note('rule matched-length: ok');

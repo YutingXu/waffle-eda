@@ -6,12 +6,12 @@ const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "zip", "vectorize", "pcb-text-rich", "pcb-text", "stackup", "impedance", "altium-rules", "rules", "viastack",
   "board-shape", "board-shape-editing", "rigid-flex", "polygon-pour", "bom", "fab-outputs", "ipc2581"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, F = AtriumFabOutputs, X = AtriumIPC2581, S = AtriumBoardShape, date = new Date(2026, 10, 18, 10, 30, 0);
+const A = Waffle, F = WaffleFabOutputs, X = WaffleIPC2581, S = WaffleBoardShape, date = new Date(2026, 10, 18, 10, 30, 0);
 const all = (node, name, out = []) => { if (node.name === name) out.push(node); for (const c of node.children) all(c, name, out); return out; };
 const child = (node, name) => node.children.find(c => c.name === name);
 
 // ---- Sample board: round trip against the Gerber and drill files -------------
-const project = AtriumParts.example(), doc = project.documents.find(d => d.kind === "pcb"), frozen = JSON.stringify(project);
+const project = WaffleParts.example(), doc = project.documents.find(d => d.kind === "pcb"), frozen = JSON.stringify(project);
 const r = X.build(project, doc, {date});
 assert.equal(JSON.stringify(project), frozen, "export never modifies the design");
 assert.equal(r.name, "Sensor board.ipc2581.xml");
@@ -66,11 +66,11 @@ assert.equal(r.content.match(/<[A-Za-z]/g).length, all(tree, "IPC-2581").length 
 
 // ---- 4-layer board: inner planes, blind via, back-drill, arcs, escaping ---------
 {
-  const p = A.project("Four & <more>", AtriumParts.catalogue), pcb = p.documents.find(d => d.kind === "pcb");
+  const p = A.project("Four & <more>", WaffleParts.catalogue), pcb = p.documents.find(d => d.kind === "pcb");
   pcb.name = "Board \"4L\" & co";
   const shape = S.addCutout(S.rect({x: 0, y: 0, width: 50, height: 30, corners: {bl: {style: "radius", size: 3}, br: {style: "radius", size: 3}, tr: {style: "radius", size: 3}, tl: {style: "radius", size: 3}}}), S.circle(3, [20, -15]).contour);
   S.apply(pcb, shape);
-  pcb.stackup = {version: 1, layers: AtriumStackup.preset("4").layers};
+  pcb.stackup = {version: 1, layers: WaffleStackup.preset("4").layers};
   pcb.items.push({id: "v1", kind: "via", x: 5, y: -5, diameter: .6, drill: .3, layer: "Multi", net: "GND"},
     {id: "v2", kind: "via", x: 8, y: -5, diameter: .5, drill: .2, net: "SIG", fromLayer: "Top", toLayer: "Inner 1"},
     {id: "v3", kind: "via", x: 11, y: -5, diameter: .6, drill: .3, net: "CLK", backdrill: {from: "bottom", toLayer: "Inner 1", stubMax: .15, diameter: .5}},
@@ -99,7 +99,7 @@ assert.equal(r.content.match(/<[A-Za-z]/g).length, all(tree, "IPC-2581").length 
   assert.match(inch.content, /<Hole name="H1" diameter="0.011811[0-9]*"/);
   // Impedance specs (opt-in): controlled tracks reference an Impedance Spec.
   pcb.stackup.impedanceProfiles = [{id: "se50", name: "SE 50", type: "single", target: 50, tolerance: 10, layers: {"Inner 2": {enabled: true}}}];
-  const rules = AtriumRules.create(); rules.list.find(x => x.type === "width").impedanceProfile = "se50"; AtriumRules.store(pcb, p, rules);
+  const rules = WaffleRules.create(); rules.list.find(x => x.type === "width").impedanceProfile = "se50"; WaffleRules.store(pcb, p, rules);
   const z = X.build(p, pcb, {date, impedance: true}), zt = X.parse(z.content);
   assert.ok(X.check(z.content).ok, X.check(z.content).errors.join("\n"));
   const spec = all(zt, "Spec").find(s => /^IMPEDANCE_se50_50_/.test(s.attrs.name));
@@ -143,7 +143,7 @@ assert.match(mutate("<LogisticHeader>", "<LogisticHeader><Bogus/>").errors.join(
 
 // ---- Speed: a dense board ---------------------------------------------------------
 {
-  const p = A.project("Dense", AtriumParts.catalogue), pcb = p.documents.find(d => d.kind === "pcb");
+  const p = A.project("Dense", WaffleParts.catalogue), pcb = p.documents.find(d => d.kind === "pcb");
   pcb.outline = [[0, 0], [200, 0], [200, 200], [0, 200]];
   for (let i = 0; i < 4000; i++) pcb.items.push({id: "v" + i, kind: "via", x: 1 + (i % 100) * 2, y: 1 + Math.floor(i / 100) * 2, diameter: .5, drill: .25, layer: "Multi", net: "N" + (i % 40)});
   for (let i = 0; i < 6000; i++) pcb.items.push({id: "t" + i, kind: "track", layer: i % 2 ? "Top" : "Bottom", width: .15, net: "N" + (i % 40), points: [[1 + (i % 100) * 2, 1.5 + Math.floor(i / 100) * 2], [2 + (i % 100) * 2, 1.5 + Math.floor(i / 100) * 2]]});

@@ -1,7 +1,7 @@
 "use strict";
 
-globalThis.AtriumSurfaceMotion = (() => {
-  const doc = globalThis.document, motion = globalThis.AtriumMotionUI;
+globalThis.WaffleSurfaceMotion = (() => {
+  const doc = globalThis.document, motion = globalThis.WaffleMotionUI;
   const dialogSelector = "dialog.ui-dialog:not(#palette)";
   const pending = new WeakMap(), dialogExits = new WeakMap(), departures = new WeakMap(), shown = new WeakSet();
 

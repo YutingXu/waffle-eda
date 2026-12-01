@@ -7,7 +7,7 @@
 //
 // Every check is check(inputs, opts) -> violations[]. Shared inputs:
 //   tracks   [{id, net, layer, width, points:[[x,y]...], profile?}]  copper of profiled signals
-//   values   track -> profile values on its layer (AtriumStackup.profileValues: width, minWidth,
+//   values   track -> profile values on its layer (WaffleStackup.profileValues: width, minWidth,
 //            maxWidth, warnMinWidth, warnMaxWidth, geometry {refTop, refBottom, h | h1, h2, ...}),
 //            null where the profile has no row for the layer
 // A violation: {check, severity:"error"|"warning", id, net, layer, at:[x,y], message, ...numbers}.
@@ -25,7 +25,7 @@
 //                                                    (different nets) within d (default 3h)
 //   untargetedLayerCheck({tracks, values})           a profiled signal on a layer the profile has
 //                                                    no row for
-globalThis.AtriumImpedanceChecks = (() => {
+globalThis.WaffleImpedanceChecks = (() => {
   const EPS = 1e-6, NECK_DEFAULT = 2.5;
   const r3 = v => Math.round(v * 1000) / 1000 + 0;
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -244,7 +244,7 @@ globalThis.AtriumImpedanceChecks = (() => {
   // the profile, with `what` naming the check; warnings carry severity "warning".
   const WHAT = {impedanceWindow: "Impedance window", neckBudget: "Neck-down budget", missingReference: "Missing reference", referenceChange: "Reference change", untargetedLayer: "Untargeted layer"};
   function drc(doc, defs, env) {
-    const {geo, R, flag, notes} = env, S = globalThis.AtriumStackup;
+    const {geo, R, flag, notes} = env, S = globalThis.WaffleStackup;
     if (!S || !R || !geo) return 0;
     const named = t => (R.byType[t] || []).some(r => r.impedanceProfile);
     if (!named("width") && !named("diffPairsRouting")) return 0;
@@ -271,13 +271,13 @@ globalThis.AtriumImpedanceChecks = (() => {
     const ends = geo.pads.filter(p => profiledNets.has(p.net)).map(p => ({id: p.id, net: p.net, at: p.at, r: p.radius || 0, layer: p.layer, label: p.label}));
     const byId = new Map(tracks.map(t => [t.id, t]));
     // The one neck-down length per end (rules.js neckLength: the rule's, else its profile's, else 2.5 mm).
-    const NL = globalThis.AtriumRules?.neckLength;
+    const NL = globalThis.WaffleRules?.neckLength;
     const budget = e => { const t = tracks.find(x => x.net === e.net && x.rule) || tracks.find(x => x.net === e.net);
       return NL && t?.rule ? NL(doc, t.rule) : t?.rule?.neckLength ?? t?.neck ?? NECK_DEFAULT; };
     const necks = neckCheck.necks({tracks, ends, values, budget});
     const found = [...untargetedLayerCheck({tracks, values}), ...neckCheck({tracks, ends, values, budget}), ...windowCheck({tracks, values}, {skip: necks})];
     // Reference copper: si.js's copper index of each layer (pours, polygons, Plane layers).
-    const SI = globalThis.AtriumSI;
+    const SI = globalThis.WaffleSI;
     if (SI?.copperIndex) {
       const stack = S.get(doc, defs), typeOf = new Map(stack.layers.filter(S.isCopper).map(l => [l.key, l.type])), idx = new Map(), local = new Set();
       const layerIdx = k => { if (!idx.has(k)) idx.set(k, SI.copperIndex(doc, defs, k, typeOf.get(k), local)); return idx.get(k); };

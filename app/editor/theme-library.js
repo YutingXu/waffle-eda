@@ -1,24 +1,24 @@
 "use strict";
-// AtriumThemes: colour themes as single JSON documents (format "atrium-theme" v1), the built-in
+// WaffleThemes: colour themes as single JSON documents (format "atrium-theme" v1), the built-in
 // themes, and the registry the theme picker, gallery and editor read (docs/themes.md).
-// Loaded lazily (lazy.js); AtriumTheme (theme.js, eager) only keeps the resolved colours of the
+// Loaded lazily (lazy.js); WaffleTheme (theme.js, eager) only keeps the resolved colours of the
 // themes in use, cached so the saved theme paints before the first frame.
 //
-//   AtriumThemes.validate(doc)       -> {ok, errors, warnings, doc}   (sanitised copy: known keys, hex colours)
-//   AtriumThemes.resolve(doc)        -> {tokens, canvas:{pcb:{system, layers}, sch}, syntax, report}
-//   AtriumThemes.list({family})      -> [{id, name, type, family, source}]
-//   AtriumThemes.get(id) / document(id) / exportJSON(id) / select(id)
-//   AtriumThemes.saveUser(doc, id?) / removeUser(id)            the theme editor's themes
-//   AtriumThemes.registerExtension(extId, themes) / unregisterExtension(extId)
-//   AtriumThemes.importText(text)    -> Promise<{id, doc, report}>  Waffle or VS Code theme JSON
-//   AtriumThemes.layerReport(layers) -> {minDeltaE, minDeltaEDeuteranopia, pairs}
+//   WaffleThemes.validate(doc)       -> {ok, errors, warnings, doc}   (sanitised copy: known keys, hex colours)
+//   WaffleThemes.resolve(doc)        -> {tokens, canvas:{pcb:{system, layers}, sch}, syntax, report}
+//   WaffleThemes.list({family})      -> [{id, name, type, family, source}]
+//   WaffleThemes.get(id) / document(id) / exportJSON(id) / select(id)
+//   WaffleThemes.saveUser(doc, id?) / removeUser(id)            the theme editor's themes
+//   WaffleThemes.registerExtension(extId, themes) / unregisterExtension(extId)
+//   WaffleThemes.importText(text)    -> Promise<{id, doc, report}>  Waffle or VS Code theme JSON
+//   WaffleThemes.layerReport(layers) -> {minDeltaE, minDeltaEDeuteranopia, pairs}
 //
 // A theme file is untrusted input. Only the keys below are read; every colour must be a hex
 // literal (#rgb, #rrggbb, or #rrggbbaa where translucency makes sense) and is applied with
 // style.setProperty("--token", value) after validation. No CSS text, selector, url() or name
 // from a file ever reaches a stylesheet.
-globalThis.AtriumThemes = (() => {
-  const T = globalThis.AtriumTheme, C = T.color;
+globalThis.WaffleThemes = (() => {
+  const T = globalThis.WaffleTheme, C = T.color;
   const FORMAT = 1, MAX_TEXT = 512 * 1024, MAX_USER = 50;
   const TYPES = Object.freeze(["dark", "light", "hc-dark", "hc-light"]);
   // The CSS preset block a theme sits on (data-theme): its colour-scheme and the scoped tokens.
@@ -410,7 +410,7 @@ globalThis.AtriumThemes = (() => {
     if (!resolved.has(id)) { const d = docOf(id); if (!d) return null; resolved.set(id, resolve(d)); }
     return resolved.get(id);
   }
-  // The colours AtriumTheme applies and caches for a theme id (legacy presets use their CSS blocks).
+  // The colours WaffleTheme applies and caches for a theme id (legacy presets use their CSS blocks).
   function entryFor(id) {
     if (T.PRESETS[id]) return null;
     const r = resolvedOf(id); if (!r) return null;
@@ -491,7 +491,7 @@ globalThis.AtriumThemes = (() => {
     return n;
   }
   function vscodeDoc(json, label) {
-    const V = globalThis.AtriumVSCode;
+    const V = globalThis.WaffleVSCode;
     if (!V?.toDocument) throw Error("VS Code themes need the importer; reload the extension.");
     return V.toDocument(json, {name: label}).doc;
   }
@@ -549,7 +549,7 @@ globalThis.AtriumThemes = (() => {
       return {id, doc: v.doc, report: resolvedOf(id).report, warnings: v.warnings};
     }
     if (data && typeof data === "object" && data["atrium-theme"] != null) { T.importJSON(text); return {settings: true}; }
-    const L = globalThis.AtriumLazy, V = globalThis.AtriumVSCode || (L ? await L.need("AtriumVSCode") : null);
+    const L = globalThis.WaffleLazy, V = globalThis.WaffleVSCode || (L ? await L.need("WaffleVSCode") : null);
     if (!V) throw Error("The VS Code importer is not available.");
     const r = V.toDocument(text);
     const id = saveUser(r.doc);
@@ -571,7 +571,7 @@ globalThis.AtriumThemes = (() => {
   // ------------------------------------------------------------------ boot
   loadUser();
   T.useResolver?.(entryFor);
-  // Themes the settings name are registered with AtriumTheme (and cached for the next start).
+  // Themes the settings name are registered with WaffleTheme (and cached for the next start).
   try { const s = T.get(); for (const id of new Set([T.effectivePreset(), s.preset, s.systemLight, s.systemDark])) { const e = entryFor(id); if (e) T.register(id, e); } T.apply(); } catch {}
 
   return Object.freeze({FORMAT, TYPES, PALETTE, SYNTAX, SYSTEM, NAMED_LAYERS, COPPER, TEXT: CONTRAST, BUILTIN_IDS, validate, derive, resolve, layerReport, deltaE, deuteranopia, lab,

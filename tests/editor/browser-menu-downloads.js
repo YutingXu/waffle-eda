@@ -36,7 +36,7 @@ module.exports = async function menuDownloads(browser, {
     await page.getByRole("button",{name:"Try the Demo",exact:true}).click();
     await page.getByRole("tab",{name:"Sensor board",exact:true}).click();
     const board = await page.evaluate(() => {
-      const {name,items,outline} = AtriumNavHost.doc();
+      const {name,items,outline} = WaffleNavHost.doc();
       const parts = items.filter(item => item.kind === "part").map(({ref,x,y,pinNets}) => ({ref,x,y,pinNets}));
       return {name,parts,outline};
     });
@@ -62,7 +62,7 @@ module.exports = async function menuDownloads(browser, {
     for (const [format,label,suffix] of [["kicad","KiCad Netlist…",".net"],
       ["protel","Protel Netlist…","-protel.net"],["csv","Netlist CSV…",".csv"]]) {
       const [actual] = await capture(() => menu(page,label,true),suffix);
-      const parsed = AtriumNetlist.parse(actual.bytes.toString("utf8"));
+      const parsed = WaffleNetlist.parse(actual.bytes.toString("utf8"));
       assert.equal(parsed.format,format);
       assert.deepEqual(parsed.issues,[]);
       assert.deepEqual(sortRows(parsed.nets.flatMap(n => n.nodes.map(p => [n.name,p.ref,p.pin]))),pins);
@@ -72,18 +72,18 @@ module.exports = async function menuDownloads(browser, {
 
     const [idx] = await capture(() => menu(page,"IDX Baseline…",true),"-baseline.idx");
     const baseline = idx.bytes.toString("utf8");
-    assert.deepEqual(AtriumIDX.validate(baseline),[]);
-    const mechanical = AtriumIDX.read(baseline);
+    assert.deepEqual(WaffleIDX.validate(baseline),[]);
+    const mechanical = WaffleIDX.read(baseline);
     assert.equal(mechanical.kind,"baseline");
     assert.ok(mechanical.board.outline.length > 2);
     assert.deepEqual(bounds(mechanical.board.outline),bounds(board.outline));
     assert.deepEqual(coordinates(mechanical.parts),coordinates(board.parts));
-    await page.waitForFunction(() => !!AtriumNavHost.doc().mcad?.baseline);
+    await page.waitForFunction(() => !!WaffleNavHost.doc().mcad?.baseline);
     const [emn,emp] = await capture(() => menu(page,"IDF 3.0 (.emn, .emp)…",true),".emn",".emp");
     const library = emp.bytes.toString("utf8");
     assert.match(library,/^\.HEADER\nLIBRARY_FILE 3\.0 /);
     assert.match(library,/\n\.ELECTRICAL\n/);
-    const idf = AtriumIDF.read(emn.bytes.toString("utf8"),library);
+    const idf = WaffleIDF.read(emn.bytes.toString("utf8"),library);
     assert.ok(idf.board.outline.length > 2);
     assert.deepEqual(bounds(idf.board.outline),bounds(board.outline));
     assert.deepEqual(coordinates(idf.parts),coordinates(board.parts));
@@ -95,11 +95,11 @@ module.exports = async function menuDownloads(browser, {
     const [zip] = await capture(() => save.getByRole("button",{name:"Save project…",exact:true}).click(),".zip");
     const zipped = await readProjectZIP(zip.bytes);
     assert.equal(zipped.manifest.header.formatVersion,"2.0");
-    const {members} = AtriumFormat2Model.manifest(zipped.manifest);
+    const {members} = WaffleFormat2Model.manifest(zipped.manifest);
     const pcb = members.find(member => member.kind === "pcb");
     assert.ok(pcb);
     assert.ok(members.some(member => member.kind === "schematic"));
-    const reopened = AtriumFormat2Model.document(AtriumFormat2Model.parse(zipped.files.get(pcb.path)),{name:pcb.name});
+    const reopened = WaffleFormat2Model.document(WaffleFormat2Model.parse(zipped.files.get(pcb.path)),{name:pcb.name});
     assert.equal(reopened.name,board.name);
     assert.deepEqual(coordinates(reopened.items.filter(i => i.kind === "part")),coordinates(board.parts));
     evidence.push(zip);
@@ -117,15 +117,15 @@ module.exports = async function menuDownloads(browser, {
           const name = "Blank mechanical board";
           await dialog.getByRole("textbox",{name:"New project",exact:true}).fill(name);
           await dialog.getByRole("button",{name:"Apply",exact:true}).click();
-          await blank.waitForFunction(name => AtriumNavHost.project().name === name,name);
+          await blank.waitForFunction(name => WaffleNavHost.project().name === name,name);
           await blank.getByRole("tab",{name:"Board layout",exact:true}).click();
           assert.deepEqual(await blank.evaluate(() => {
-            const {kind,outline} = AtriumNavHost.doc();
+            const {kind,outline} = WaffleNavHost.doc();
             return {kind,outline};
           }),{kind:"pcb",outline:[]});
           await menu(blank,label,true);
           await blank.locator("#status").filter({hasText:/^Define a closed board outline before exporting to MCAD\.$/}).waitFor();
-          assert.equal(await blank.evaluate(() => AtriumNavHost.doc().mcad?.baseline),undefined);
+          assert.equal(await blank.evaluate(() => WaffleNavHost.doc().mcad?.baseline),undefined);
         } finally {
           await blank.close();
         }

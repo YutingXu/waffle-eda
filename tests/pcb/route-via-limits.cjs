@@ -1,10 +1,10 @@
 "use strict";
 const assert = require("node:assert/strict");
 for(const mod of ["model","parts","stackup","viastack","query","rules","connectivity","router","diffpair","length-tuning","multi-route","bus-route","autorouter"]) require(require("../support/app-source-paths.cjs").appFile(mod+".js"));
-const A=Atrium, R=AtriumRouter, Q=AtriumRules, batch=AtriumAutorouter, defs=new Map();
+const A=Waffle, R=WaffleRouter, Q=WaffleRules, batch=WaffleAutorouter, defs=new Map();
 const d=A.sheet("pcb","Opposite copper layers"), rules=Q.create();
 const annulus=rules.list.find(r=>r.type==="annularRing");
-Object.assign(annulus,{min:.1,scope:AtriumDesignQueryRecord.create('via')});
+Object.assign(annulus,{min:.1,scope:WaffleDesignQueryRecord.create('via')});
 const style=rules.list.find(r=>r.type==="viaStyle");
 Object.assign(style,{diameterMin:.35,diameterPreferred:.45,diameterMax:.55,holeMin:.22,holePreferred:.30,holeMax:.35});
 d.rules=rules;
@@ -38,20 +38,20 @@ assert.equal(legacyStyle.vd,.5);assert.equal(legacyStyle.vh,.3);
   assert.deepEqual([explicit.vd,explicit.vh],[.51,.27]);
   const impossible={query:type=>type==="annularRing"?{min:.3}:provider.query(type)};
   assert.equal(batch.netStyle(impossible,planes)("SIG").vias,false);
-  const previous=globalThis.AtriumRules;
+  const previous=globalThis.WaffleRules;
   try {
-    globalThis.AtriumRules={query:(_,type)=>provider.query(type)};
+    globalThis.WaffleRules={query:(_,type)=>provider.query(type)};
     expectStock(batch.netStyle(batch.rulesFor(d),planes)("SIG"));
-    delete globalThis.AtriumRules;
+    delete globalThis.WaffleRules;
     expectStock(batch.netStyle(provider,planes)("SIG"));
     assert.equal(batch.netStyle(batch.rulesFor(d),planes,{viaDrill:.5})("SIG").vd,.6);
-  } finally { globalThis.AtriumRules=previous; }
+  } finally { globalThis.WaffleRules=previous; }
 }
 const legacy={id:"old",kind:"via",net:"SIG",layer:"Multi",x:8,y:3,diameter:.45,drill:.30};
 assert.ok(Math.abs(check({add:[legacy]})[0].actual-.075)<1e-8);
 const fresh=plan(d);
 assert.equal(fresh.report.routed,1);verify(fresh);
-const manual=AtriumViaStack.place(d,{id:"manual",x:10,y:8,net:"SIG"},{obeyRules:true,defs});
+const manual=WaffleViaStack.place(d,{id:"manual",x:10,y:8,net:"SIG"},{obeyRules:true,defs});
 verify({add:[manual]});
 const prep=batch.prepare(d,defs,{layers:["Top","Bottom"]}), stale=batch.core.runSync(prep.job);
 assert.ok(stale.vias.length);
@@ -71,11 +71,11 @@ assert.equal(impossible.report.routed,0);
 assert.equal(impossible.add.length,0);
 const board={...d,rules:JSON.parse(JSON.stringify(rules))};
 const sig=JSON.stringify(board.items);
-assert.throws(()=>AtriumViaStack.place(board,{id:"refused",x:10,y:8,net:"SIG"},{obeyRules:true,defs}),/via/i);
+assert.throws(()=>WaffleViaStack.place(board,{id:"refused",x:10,y:8,net:"SIG"},{obeyRules:true,defs}),/via/i);
 const sessions=[
  R.begin(board,defs,{net:"SIG",layer:"Top",start:[3,3]}),
- AtriumDiffPair.begin(board,defs,{pair:{name:"CLK",positive:"CLK_P",negative:"CLK_N"},startP:[3,6],startN:[3,6.6],layer:"Top"}),
- AtriumBusRoute.begin(board,defs,{members:[{net:"A",at:[3,8]},{net:"B",at:[3,8.6]}],layer:"Top"})
+ WaffleDiffPair.begin(board,defs,{pair:{name:"CLK",positive:"CLK_P",negative:"CLK_N"},startP:[3,6],startN:[3,6.6],layer:"Top"}),
+ WaffleBusRoute.begin(board,defs,{members:[{net:"A",at:[3,8]},{net:"B",at:[3,8.6]}],layer:"Top"})
 ];
 for(const session of sessions) {
  session.move([12,6]);

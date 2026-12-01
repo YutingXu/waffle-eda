@@ -1,7 +1,7 @@
 "use strict";
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
-// Designator placement optimiser (AtriumDesignatorPlan), loaded on first use: the engine
-// behind AtriumDesignators.plan() and relayout() in designator-place.js, which keeps the
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+// Designator placement optimiser (WaffleDesignatorPlan), loaded on first use: the engine
+// behind WaffleDesignators.plan() and relayout() in designator-place.js, which keeps the
 // model, label geometry and drawing.
 //
 // Optimiser: candidate boxes around (and for large parts inside) each body; static cost
@@ -9,8 +9,8 @@ if (!globalThis.AtriumGeometry && typeof require === "function") require("../cor
 // and soft ones (other bodies, vias, board silk, ambiguity, orientation, preference);
 // greedy by difficulty, then local-improvement rounds, one-level ejection for the
 // leftovers and an optional smaller-text pass.
-globalThis.AtriumDesignatorPlan = (() => {
-  const A = globalThis.Atrium, D = globalThis.AtriumDesignators;
+globalThis.WaffleDesignatorPlan = (() => {
+  const A = globalThis.Waffle, D = globalThis.WaffleDesignators;
   const now = () => globalThis.performance?.now?.() ?? Date.now();
   const HARD = Infinity;
   const DEFAULTS = D.defaults, metrics = D.metrics, label = D.label, isBottom = D.isBottom;
@@ -68,7 +68,7 @@ globalThis.AtriumDesignatorPlan = (() => {
     };
     return clip(-dx, ax - b[0]) && clip(dx, b[2] - ax) && clip(-dy, ay - b[1]) && clip(dy, b[3] - ay) && t0 <= t1;
   }
-  const insidePolygon = globalThis.AtriumGeometry.inRingAt;
+  const insidePolygon = globalThis.WaffleGeometry.inRingAt;
 
   // ------------------------------------------------------------ uniform grid
   function grid(bounds, cell, capacity) {
@@ -110,7 +110,7 @@ globalThis.AtriumDesignatorPlan = (() => {
 
   // ------------------------------------------------------------ rules
   function ruleDefaults(doc, o) {
-    const R = globalThis.AtriumRules;
+    const R = globalThis.WaffleRules;
     let clearance = o.clearance, silkGap = o.silkGap, expansion = null;
     try { if (clearance == null && R?.query) clearance = R.query(doc, "silkToMask", {layer: "Silk"}, {project: o.project})?.gap; } catch {}
     try { if (silkGap == null && R?.query) silkGap = R.query(doc, "silkToSilk", {layer: "Silk"}, {project: o.project})?.gap; } catch {}

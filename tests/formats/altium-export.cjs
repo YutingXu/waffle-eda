@@ -13,17 +13,17 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), path = re
 globalThis.CFB = require("../../app/vendor/cfb.min.js");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "query", "viastack", "rooms", "component-classes", "pcb-pours", "polygon-pour",
   "net-intent", "signals", "rules", "project-rules", "import-rules", "pcb-text-rich", "pcb-text", "pcb-draw", "zip", "import-link", "source-file", "sch-import", "altium-rules", "pcb-import", "sexpr", "io", "altium-export"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
-const A = Atrium, X = AtriumAltiumExport, R = AtriumRules;
+const A = Waffle, X = WaffleAltiumExport, R = WaffleRules;
 const near = (a, b, tol = 2e-4) => Math.abs(a - b) <= tol;
 const nearP = (p, q, tol = 2e-4) => near(p[0], q[0], tol) && near(p[1], q[1], tol);
 const defsOf = p => new Map(p.library.map(d => [d.id, d]));
 
 function reimport(out) {
-  const read = out.files.map(f => ({name: f.name, r: AtriumIO.read(f.name, f.bytes)}));
+  const read = out.files.map(f => ({name: f.name, r: WaffleIO.read(f.name, f.bytes)}));
   const manifest = read.find(x => x.r.manifest)?.r.manifest;
   const p = A.project("Imported"); p.documents = []; p.library = [];
   for (const {r} of read) { p.documents.push(...(r.documents || [])); p.library.push(...(r.library || [])); }
-  if (globalThis.AtriumImportLink?.reconcile) AtriumImportLink.reconcile(p, p.documents);
+  if (globalThis.WaffleImportLink?.reconcile) WaffleImportLink.reconcile(p, p.documents);
   A.validate(p);
   return {project: p, manifest};
 }
@@ -228,8 +228,8 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
 
 // ------------------------------------------------------------------ 1. the example project
 {
-  const project = AtriumParts.example(), sheet = project.documents.find(d => d.kind === "schematic"), board = project.documents.find(d => d.kind === "pcb");
-  const PP = AtriumPolygonPour;
+  const project = WaffleParts.example(), sheet = project.documents.find(d => d.kind === "schematic"), board = project.documents.find(d => d.kind === "pcb");
+  const PP = WafflePolygonPour;
   board.items.push(PP.make(board.outline.map(p => [...p]), {net: "GND", layer: "Bottom", name: "GND plane"}));
   board.items.push(PP.make([[20, 12], [34, 12], [34, 20], [20, 20]], {net: "VDD", layer: "Top", fillMode: "hatched", hatchPitch: .8, hatchWidth: .25, hatchAngle: 45, removeDeadCopper: false, pourIndex: 1}));
   board.items.push(PP.make([[5, 15], [9, 15], [9, 19], [5, 19]], {layer: "Bottom", cutout: true}));
@@ -238,7 +238,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   const rules = R.create();
   rules.netClasses = {Power: ["VIN", "VDD", "GND"]};
   const width = rules.list.find(r => r.type === "width");
-  rules.list.push({...width, id: "w-power", name: "PowerWidth", priority: 1, scope: AtriumDesignQueryRecord.selector("netclass","Power"), min: .4, preferred: .5, max: 2});
+  rules.list.push({...width, id: "w-power", name: "PowerWidth", priority: 1, scope: WaffleDesignQueryRecord.selector("netclass","Power"), min: .4, preferred: .5, max: 2});
   width.priority = 2;
   R.store(board, project, rules);
   const frozen = JSON.stringify(project);
@@ -266,7 +266,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   const converted = b2.sourceRules.map(R.fromAltium).filter(x => x.rule).map(x => x.rule);
   const pw = converted.find(r => r.name === "PowerWidth");
   // Lengths travel in mil to 1/10000 mil (Altium's resolution), so they come back within 2.54 nm.
-  assert.deepEqual(pw.scope, AtriumDesignQueryRecord.selector("netclass","Power"));
+  assert.deepEqual(pw.scope, WaffleDesignQueryRecord.selector("netclass","Power"));
   for (const [k, v] of [["min", .4], ["preferred", .5], ["max", 2]]) assert.ok(near(pw[k], v, 3e-6), "PowerWidth " + k);
   const clr = converted.find(r => r.type === "clearance");
   assert.ok(near(clr.gap, R.effective(board, project).list.find(r => r.type === "clearance").gap, 3e-6), "clearance gap");
@@ -278,10 +278,10 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
 {
   const DIR = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
   const FILES = ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"];
-  const read = FILES.map(name => AtriumIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name)))));
+  const read = FILES.map(name => WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(DIR, name)))));
   const p = A.project("PiDP-11 I/O Expander"); p.documents = []; p.library = [];
   for (const r of read) { p.documents.push(...(r.documents || [])); p.library.push(...(r.library || [])); }
-  if (globalThis.AtriumImportLink?.reconcile) AtriumImportLink.reconcile(p, p.documents);
+  if (globalThis.WaffleImportLink?.reconcile) WaffleImportLink.reconcile(p, p.documents);
   A.validate(p);
   const out = X.exportProject(p), {project: p2} = reimport(out), d1 = defsOf(p), d2 = defsOf(p2);
   const sch = p.documents.find(d => d.kind === "schematic"), pcb = p.documents.find(d => d.kind === "pcb");
@@ -307,24 +307,24 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   const header = schFile.content.slice(0, firstLine).replace(/\|WEIGHT=\d+/, "|WEIGHT=0");
   const oldBytes = new Uint8Array(header.length + schFile.bytes.length - firstLine);
   oldBytes.set(new TextEncoder().encode(header)); oldBytes.set(schFile.bytes.subarray(firstLine), header.length);
-  const legacy = AtriumIO.read(schFile.name, oldBytes);
+  const legacy = WaffleIO.read(schFile.name, oldBytes);
   assert.equal(legacy.documents[0].items.filter(i => i.kind === "part").length, 23, "previous zero-weight Waffle files remain readable");
   const rules = p2.documents.find(d => d.kind === "pcb").sourceRules || [];
-  const D = AtriumAltiumRules, P = AtriumProjectRules;
+  const D = WaffleAltiumRules, P = WaffleProjectRules;
   const properties = records => records.map(line => D.describe(line).fields);
-  const recordsOf = board => AtriumPCB.asciiRuleRecords(new TextDecoder("windows-1252").decode(board.bytes));
+  const recordsOf = board => WafflePCB.asciiRuleRecords(new TextDecoder("windows-1252").decode(board.bytes));
   const original = properties(pcb.sourceRules);
   assert.equal(original.length, 41);
   assert.deepEqual(properties(rules),original,"keeping local checks preserves every original source rule field");
   assert.deepEqual([...pcbOut.content.matchAll(/^\|RECORD=DXPRule\|INDEXFORSAVE=(\d+)\|/gm)].map(m=>+m[1]),Array.from({length:41},(_,i)=>i));
   assert.doesNotMatch(pcbOut.content,/^\|RECORD=Rule\|/m);
-  const adopted = AtriumImportRules.apply(pcb,p,d1);
+  const adopted = WaffleImportRules.apply(pcb,p,d1);
   assert.ok(adopted.converted>0 && adopted.converted<original.length);
   assert.equal(pcb.appliedSourceRuleRecords.length,adopted.converted);
   const reopened=A.validate(JSON.parse(JSON.stringify(p))),saved=reopened.documents.find(d=>d.kind==="pcb");
   assert.deepEqual(properties(recordsOf(X.exportBoard(reopened,saved))),original,"adopt, save, reopen, export preserves all original properties and their order");
   const stockFanout = reopened.rules.list.find(r => r.type === "fanoutControl" && r.name === "Fanout_BGA" && r.origin?.kind === "default");
-  assert.ok(stockFanout && AtriumUUID.isV7(stockFanout.id), "adoption gives untouched default rules durable identities and provenance");
+  assert.ok(stockFanout && WaffleUUID.isV7(stockFanout.id), "adoption gives untouched default rules durable identities and provenance");
   const earlier = A.clone(reopened), earlierBoard = earlier.documents.find(d => d.id === saved.id);
   for (const r of earlier.rules.list) if (r.origin?.kind === "default") delete r.origin;
   assert.deepEqual(properties(recordsOf(X.exportBoard(earlier,earlierBoard))),original,"earlier UUID rule books retain unchanged originals without stock annotations");
@@ -339,9 +339,9 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   P.edit(reopened,book=>{
     const width=book.list.find(r=>sourceName(r)==="Width_1A"),other=book.list.find(r=>sourceName(r)==="Width");
     [width.priority,other.priority]=[other.priority,width.priority];
-    Object.assign(width,{name:"Fine power",min:.3048,scope: AtriumDesignQueryRecord.selector("net","GND"),enabled:false});
+    Object.assign(width,{name:"Fine power",min:.3048,scope: WaffleDesignQueryRecord.selector("net","GND"),enabled:false});
     book.list=book.list.filter(r=>sourceName(r)!=="SolderMaskExpansion_Via");
-    book.list.push({id:"new-bus-width",type:"width",name:"New bus width",enabled:true,priority:3,scope: AtriumDesignQueryRecord.selector("net","BUS"),min:.2,preferred:.3,max:.4});
+    book.list.push({id:"new-bus-width",type:"width",name:"New bus width",enabled:true,priority:3,scope: WaffleDesignQueryRecord.selector("net","BUS"),min:.2,preferred:.3,max:.4});
   });
   const edited=properties(recordsOf(X.exportBoard(reopened,saved)));
   const changed=edited.find(f=>f.UNIQUEID===rawWidth.UNIQUEID),fresh=edited.find(f=>f.NAME==="New bus width");
@@ -369,12 +369,12 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
     common+"|NAME=General width|PRIORITY=7|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All",
     "RULEKIND=RoomDefinition|NAME=Legacy room|ENABLED=FALSE|PRIORITY=1|SCOPE1COUNT=2|SCOPE1_0_KIND=CustomV4Selector"
   ];
-  const read=()=>AtriumPCB.asciiRuleRecords(X.exportBoard(p,board).content).map(AtriumAltiumRules.describe);
-  assert.equal(AtriumImportRules.apply(board,p).converted,2);
+  const read=()=>WafflePCB.asciiRuleRecords(X.exportBoard(p,board).content).map(WaffleAltiumRules.describe);
+  assert.equal(WaffleImportRules.apply(board,p).converted,2);
   assert.equal(read()[0].fields.SCOPE1COUNT,"1");
-  AtriumProjectRules.edit(p,b=>{
+  WaffleProjectRules.edit(p,b=>{
     const [old,general]=[1,2].map(n=>b.list.find(r=>r.origin?.record===n));
-    [old.priority,general.priority]=[general.priority,old.priority];old.scope=AtriumDesignQueryRecord.selector("net","AUX");
+    [old.priority,general.priority]=[general.priority,old.priority];old.scope=WaffleDesignQueryRecord.selector("net","AUX");
   });
   const after=read();
   assert.deepEqual(after.map(x=>x.priority),["7","2","1"]);
@@ -384,7 +384,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   // Older Waffle projects had board provenance but no per-rule source index.
   for(const r of p.rules.list)if(r.origin)delete r.origin.record;
   delete board.appliedSourceRuleRecords;
-  AtriumProjectRules.edit(p,b=>{
+  WaffleProjectRules.edit(p,b=>{
     b.list=b.list.filter(r=>r.name!=="General width");
     b.list.find(r=>r.name==="Old width").name="Edited old width";
   });
@@ -397,15 +397,15 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   const p=A.project("Layer widths"),board=p.documents.find(d=>d.kind==="pcb");
   board.stackup={version:1,layers:["Top","Inner 1","Bottom"].map(key=>({key,type:"Signal",name:key,material:"Copper",thickness:.035})),drillPairs:[]};
   board.items.push({kind:"track",id:A.id(),layer:"Inner 1",net:"DATA",width:.15,points:[[0,0],[4,0]]});
-  const scope=AtriumDesignQueryRecord.selector("net","DATA"),set=AtriumRules.create();
+  const scope=WaffleDesignQueryRecord.selector("net","DATA"),set=WaffleRules.create();
   const rule=set.list.find(r=>r.type==="width");
   Object.assign(rule,{scope,min:.127,preferred:.1524,max:.254,layers:{Top:{widthMin:.1524},"Inner 1":{widthMax:.1778}}});
-  AtriumRules.store(board,p,set);
-  const file=X.exportBoard(p,board),decoded=AtriumIO.read(file.name,file.bytes).documents[0];
-  const width=decoded.sourceRules.find(line=>AtriumAltiumRules.describe(line).kind==="Width");
+  WaffleRules.store(board,p,set);
+  const file=X.exportBoard(p,board),decoded=WaffleIO.read(file.name,file.bytes).documents[0];
+  const width=decoded.sourceRules.find(line=>WaffleAltiumRules.describe(line).kind==="Width");
   assert.match(width,/TOPLAYER_MINWIDTH=6mil/);
   assert.match(width,/MIDLAYER1_MAXWIDTH=7mil/);
-  const imported=AtriumRules.fromAltium(width,decoded).rule;
+  const imported=WaffleRules.fromAltium(width,decoded).rule;
   assert.deepEqual(imported.layers,rule.layers);
   assert.match(imported.scope.source,/DATA/);
 }
@@ -450,7 +450,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   }
   const {project: back} = reimport(exported);
   compareSheet(sheet, defsOf(p), schOut, back.documents.find(d => d.kind === "schematic"), defsOf(back), "swapGroup round trip");
-  const direct = AtriumSCH.read("Swap.SchDoc", null, schOut.content);
+  const direct = WaffleSCH.read("Swap.SchDoc", null, schOut.content);
   for (const pins of [back.library[0].symbol.pins, direct.library[0].symbol.pins]) {
     const byNum = Object.fromEntries(pins.map(pin => [pin.number, pin]));
     assert.equal(byNum["1"].swapGroup, "DQ");
@@ -470,7 +470,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
     "|RECORD=2|OWNERINDEX=1|OWNERPARTID=1|OWNERPARTDISPLAYMODE=0|ELECTRICAL=4|PINCONGLOMERATE=24|PINLENGTH=10|LOCATION.X=100|LOCATION.Y=100|NAME=VIN|DESIGNATOR=1|SWAPIDPIN=0",
     "|RECORD=2|OWNERINDEX=1|OWNERPARTID=1|OWNERPARTDISPLAYMODE=0|ELECTRICAL=7|PINCONGLOMERATE=24|PINLENGTH=10|LOCATION.X=100|LOCATION.Y=80|NAME=GND|DESIGNATOR=2|SWAPIDPIN=0"
   ].join("\r\n");
-  const zeroRead = AtriumSCH.read("ZeroSwap.SchDoc", null, zeroDoc);
+  const zeroRead = WaffleSCH.read("ZeroSwap.SchDoc", null, zeroDoc);
   assert.ok(zeroRead.library[0].symbol.pins.every(pin => pin.swapGroup === undefined), "SWAPIDPIN=0 imports without swapGroup");
   const zeroProj = A.project("ZeroSwap"); zeroProj.documents = zeroRead.documents; zeroProj.library = zeroRead.library;
   const zeroOut = X.exportSchematic(zeroProj, zeroRead.documents[0]);

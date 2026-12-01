@@ -11,10 +11,10 @@ for (const name of ["model","source-file","format-2-codec","format-2-units","for
   require(appFile(name + ".js"));
 const descriptor = require(appFile("butter-tables.json"));
 const commands = new Map(descriptor.commands.map(spec => [spec.id,spec]));
-const T = AtriumTableData, F = AtriumFormat2, M = AtriumFormat2Model;
-const project = Atrium.project("Table command fixtures"), doc = Atrium.sheet("schematic","Table sheet");
-const definition = {id:Atrium.id(),name:"Resistor",symbol:{shapes:[],pins:[{x:0,y:0,number:"1",name:"Pin",electrical:0}]}};
-const old = AtriumSheetWidgets.make("table",[0,0]), part = {kind:"part",id:Atrium.id(),def:definition.id,ref:"R5",value:"2",x:0,y:10};
+const T = WaffleTableData, F = WaffleFormat2, M = WaffleFormat2Model;
+const project = Waffle.project("Table command fixtures"), doc = Waffle.sheet("schematic","Table sheet");
+const definition = {id:Waffle.id(),name:"Resistor",symbol:{shapes:[],pins:[{x:0,y:0,number:"1",name:"Pin",electrical:0}]}};
+const old = WaffleSheetWidgets.make("table",[0,0]), part = {kind:"part",id:Waffle.id(),def:definition.id,ref:"R5",value:"2",x:0,y:10};
 project.documents = [doc];
 project.library = [definition];
 doc.items = [old,part];
@@ -51,7 +51,7 @@ if (["--fixture","--storage-fixture"].includes(process.argv[2])) {
 } else main().catch(error => {console.error(error); process.exitCode = 1;});
 
 function request(op,args,body) {
-  return JSON.parse(AtriumHeadless(JSON.stringify({op,args}),body).split("\n")[0]);
+  return JSON.parse(WaffleHeadless(JSON.stringify({op,args}),body).split("\n")[0]);
 }
 
 async function main() {
@@ -87,20 +87,20 @@ async function main() {
     cell(row1,c,{kind:"formula",source:"=A1*B1"},{bold:true,fill:"#aaa"})]});
   // A profile with Tables turned off draws the filled table's authored cells read-only. The saved
   // fallback, for an older Waffle, only names the table, so a cell edit stays one saved record.
-  const exported = JSON.parse(AtriumHeadless(JSON.stringify({op:"export"})).split("\n")[1]);
+  const exported = JSON.parse(WaffleHeadless(JSON.stringify({op:"export"})).split("\n")[1]);
   const exportedSheet = exported.documents.find(d => d.id === doc.id), filled = exportedSheet.items.find(i => i.id === creation);
   assert.deepEqual(filled.widget.fallback,T.fallback());
   assert.match(T.upgrade({...old,text:"Pin budget"}).widget.fallback.text,/^Pin budget: .*newer Waffle/);
   require(appFile("sheet-widget-runtime.js"));
-  globalThis.AtriumPrefs = {get:key => key === "butter.tables" ? false : undefined};
+  globalThis.WafflePrefs = {get:key => key === "butter.tables" ? false : undefined};
   try {
-    const optedOut = await AtriumSheetWidgetRuntime.prepare(exported,exportedSheet,filled);
+    const optedOut = await WaffleSheetWidgetRuntime.prepare(exported,exportedSheet,filled);
     assert.equal(optedOut.useFallback,true);
     assert.deepEqual(optedOut.rows.map(r => r.cells.map(cell => cell.text)),[["2","3","=A1*B1"],["5","7",""]]);
     assert.equal(optedOut.fallback.text,"2\t3\t=A1*B1\n5\t7");
-    const empty = await AtriumSheetWidgetRuntime.prepare(exported,exportedSheet,T.upgrade(old));
+    const empty = await WaffleSheetWidgetRuntime.prepare(exported,exportedSheet,T.upgrade(old));
     assert.deepEqual([empty.title,empty.rows],["Table",[]]);
-  } finally { delete globalThis.AtriumPrefs; }
+  } finally { delete globalThis.WafflePrefs; }
   await run("fill",{...full,rowId:row1,columnId:c,endRowId:row2});
   const results = (await run("evaluate",{...full,rowId:row1,columnId:c,endRowId:row2})).result;
   assert.deepEqual(results.cells.map(row => row.value.value),[6,35]);

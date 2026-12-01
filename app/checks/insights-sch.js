@@ -1,6 +1,6 @@
 "use strict";
 // Design Insights for schematics (insights.js is the engine). Nets are read per sheet with
-// Atrium.connectivity and joined across sheets by name (the default global net scope), so a
+// Waffle.connectivity and joined across sheets by name (the default global net scope), so a
 // check sees the whole project; each insight is placed on the sheet that holds its object.
 // Compile (ERC) reports some of the same conditions as errors when it runs; these are live hints.
 //
@@ -11,9 +11,9 @@
 //   wireNearPin   a wire end that stops just short of a pin (looks connected, is not); fix: snap it
 //   singlePin     a named net that reaches only one pin in the project
 //   floatingInput an input pin connected to nothing
-globalThis.AtriumInsightsSch = (() => {
-  const G = globalThis, I = () => G.AtriumInsights, A = () => G.Atrium;
-  const I18N = G.AtriumI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
+globalThis.WaffleInsightsSch = (() => {
+  const G = globalThis, I = () => G.WaffleInsights, A = () => G.Waffle;
+  const I18N = G.WaffleI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
   // ")" is ")" after a placeholder (scripts/i18n-extract.py ends a define() table at the first "})").
   const t = I18N.define({
     "insights.typo.title": "Net name looks like a typo",
@@ -66,7 +66,7 @@ globalThis.AtriumInsightsSch = (() => {
     if (entry?.insights) return entry.insights;
     const conn = entry ? (entry.names ??= A().connectivity(sheet, defs)) : A().connectivity(sheet, defs);
     const pins = [], labels = [];
-    const S = G.AtriumSchObjects;
+    const S = G.WaffleSchObjects;
     for (const i of sheet.items) {
       if (i.kind === "part") {
         const def = defs.get(i.def);
@@ -170,15 +170,15 @@ globalThis.AtriumInsightsSch = (() => {
   }
   function openFix(type, id, label) {
     return {label, command:{type, id}, open(host) {
-      if (type === "checklist") return G.AtriumLazy?.need("AtriumSheetWidgetEditor").then(ui => ui.open(id, host));
+      if (type === "checklist") return G.WaffleLazy?.need("WaffleSheetWidgetEditor").then(ui => ui.open(id, host));
       const sheet = host.doc();
       const resolve = () => {
         if (host.doc() !== sheet) return;
         const item = sheet.items.find(i => i.id === id);
-        if (item?.kind === "part") return G.AtriumPlaceholderUI?.resolveDialog?.(host, item);
+        if (item?.kind === "part") return G.WafflePlaceholderUI?.resolveDialog?.(host, item);
       };
-      if (G.AtriumPlaceholderUI) return resolve();
-      return G.AtriumLazy?.need("AtriumGenericPartsUI").then(resolve, error => host.info?.(error.message));
+      if (G.WafflePlaceholderUI) return resolve();
+      return G.WaffleLazy?.need("WaffleGenericPartsUI").then(resolve, error => host.info?.(error.message));
     }};
   }
   function typoCheck(ctx) {
@@ -252,7 +252,7 @@ globalThis.AtriumInsightsSch = (() => {
   // ---------------------------------------------------------------- wire ends, single pins, floating inputs
   const key = p => Math.round(p[0] * 1000) + "," + Math.round(p[1] * 1000);
   function nearCheck(ctx) {
-    const s = ctx.settings, doc = ctx.doc, out = [], P = project(ctx).here, S = G.AtriumSchObjects;
+    const s = ctx.settings, doc = ctx.doc, out = [], P = project(ctx).here, S = G.WaffleSchObjects;
     const points = new Map(), bump = p => points.set(key(p), (points.get(key(p)) || 0) + 1);
     const segs = [];
     for (const i of doc.items) {
@@ -292,7 +292,7 @@ globalThis.AtriumInsightsSch = (() => {
     return out;
   }
   function floatCheck(ctx) {
-    const P = project(ctx).here, out = [], ERC = G.AtriumERC;
+    const P = project(ctx).here, out = [], ERC = G.WaffleERC;
     const noErc = new Set(ctx.doc.items.filter(i => /^no-?erc$/i.test(i.kind || "")).map(i => key([i.x, i.y])));
     for (const p of P.pins) {
       const type = ERC?.pinType ? ERC.pinType(p.pin) : p.pin.electrical === 0 || /^(?:in|input)$/i.test(String(p.pin.electrical ?? "")) ? 0 : undefined;
@@ -310,7 +310,7 @@ globalThis.AtriumInsightsSch = (() => {
       const def = i.kind === "part" ? ctx.defs.get(i.def) : null;
       if (def?.generic?.role !== "placeholder" || seen.has(i.ref)) continue;
       seen.add(i.ref);
-      const what = G.AtriumPlaceholders?.FAMILIES?.[def.generic.family]?.label?.(def.generic.params) || def.generic.family;
+      const what = G.WafflePlaceholders?.FAMILIES?.[def.generic.family]?.label?.(def.generic.params) || def.generic.family;
       const id = i.id;
       out.push({objects: [id], at: [i.x, i.y], message: t("insights.placeholder.message", {ref: i.ref, what}), sig: ["placeholder", def.generic.family].join("|"),
         fix: openFix("placeholder", id, t("insights.placeholder.fix"))});

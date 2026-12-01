@@ -17,11 +17,11 @@ function measure(run) {
 }
 
 function boardChecks(doc, defs) {
-  const rules = AtriumRules.create();
-  const [batch, checked] = measure(() => AtriumRules.drc(doc, defs, rules, {limit:5000}));
-  const [clearance] = measure(() => AtriumRules.drc(doc, defs, rules, {types:["clearance"], limit:5000}));
+  const rules = WaffleRules.create();
+  const [batch, checked] = measure(() => WaffleRules.drc(doc, defs, rules, {limit:5000}));
+  const [clearance] = measure(() => WaffleRules.drc(doc, defs, rules, {types:["clearance"], limit:5000}));
   const [onlineOpen, online] = measure(() => {
-    const engine = AtriumDRCView.online();
+    const engine = WaffleDRCView.online();
     const check = engine.update(doc, defs, rules, {to:0});
     return {engine, check};
   });
@@ -34,18 +34,18 @@ function boardChecks(doc, defs) {
   });
   assert.equal(edited.mode, "incremental", edited.why);
   const ids = result => result.violations.filter(v => v.type === "clearance").map(v => [v.id, v.otherId].join("/")).sort();
-  assert.deepEqual(ids(edited), ids(AtriumRules.drc(doc, defs, rules, {types:["clearance"], limit:5000})));
+  assert.deepEqual(ids(edited), ids(WaffleRules.drc(doc, defs, rules, {types:["clearance"], limit:5000})));
   return {items:doc.items.length, violations:checked.violations.length, timings:{batch, clearance, onlineOpen, onlineEdit}};
 }
 
 function drc() {
   require("../tests/pcb/dense-board.js");
-  const {d, defs} = makeAtriumBenchmarkBoard();
+  const {d, defs} = makeWaffleBenchmarkBoard();
   for (const [i, item] of d.items.entries()) {
     if (item.kind === "part") item.pinNets = {1:"N" + i % 64, 2:"GND"};
     else item.net = "N" + i % 64;
   }
-  const demo = AtriumParts.example();
+  const demo = WaffleParts.example();
   return {demo:boardChecks(demo.documents.find(doc => doc.kind === "pcb"), new Map(demo.library.map(def => [def.id, def]))),
     "dense-netted":boardChecks(d, defs)};
 }
@@ -53,10 +53,10 @@ function drc() {
 function erc() {
   require("../tests/schematic/sch-bench-project.js");
   const {project, stats} = makeAtriumSchBenchProject({sheets:100});
-  const [full, result] = measure(() => AtriumERC.run(project));
-  const [connectivity] = measure(() => AtriumHierarchy.compile(project));
-  const [netlistWrite, netlist] = measure(() => AtriumNetlistText.compile(project));
-  const [netlistParse, parsed] = measure(() => AtriumNetlistText.validate(netlist.text));
+  const [full, result] = measure(() => WaffleERC.run(project));
+  const [connectivity] = measure(() => WaffleHierarchy.compile(project));
+  const [netlistWrite, netlist] = measure(() => WaffleNetlistText.compile(project));
+  const [netlistParse, parsed] = measure(() => WaffleNetlistText.validate(netlist.text));
   assert.equal(parsed.valid, true);
   assert.equal(stats.sheets, 100);
   return {sheets:stats.sheets, items:project.documents.reduce((n, doc) => n + doc.items.length, 0),
@@ -65,5 +65,5 @@ function erc() {
 
 const suite = process.argv[2];
 assert.ok(suite === "drc" || suite === "erc", "Choose drc or erc.");
-for (const file of AtriumLazy.files(suite === "drc" ? ["AtriumDRC", "AtriumDRCView", "AtriumResolvedGeometry"] : ["AtriumNetlistText"])) require(appFile(file));
+for (const file of WaffleLazy.files(suite === "drc" ? ["WaffleDRC", "WaffleDRCView", "WaffleResolvedGeometry"] : ["WaffleNetlistText"])) require(appFile(file));
 console.log(JSON.stringify(suite === "drc" ? drc() : erc()));

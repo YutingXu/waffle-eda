@@ -15,15 +15,15 @@ const until = async (test, what) => { for (let i = 0; i < 200 && !test(); i++) a
 
 (async () => {
   await setup();
-  const H = globalThis.AtriumNavHost;
-  await globalThis.AtriumLazy.need(["AtriumCollabCRDT", "AtriumCollabTransport", "AtriumCollabCursors", "AtriumCollabObjectMotion"]);
+  const H = globalThis.WaffleNavHost;
+  await globalThis.WaffleLazy.need(["WaffleCollabCRDT", "WaffleCollabTransport", "WaffleCollabCursors", "WaffleCollabObjectMotion"]);
   const sent = [], PEER = "p" + "H".repeat(22);
-  globalThis.AtriumCollabTransport = {...globalThis.AtriumCollabTransport,
+  globalThis.WaffleCollabTransport = {...globalThis.WaffleCollabTransport,
     async connect() { return {peer: PEER, room: "r", state: "open", rtc: true, send(kind, body) { sent.push({kind, body}); return Promise.resolve(); }, paths: () => new Map(), close() {}}; }};
-  const Live = globalThis.AtriumCollabLive;
+  const Live = globalThis.WaffleCollabLive;
   await Live.start("wss://relay.test");
   await until(() => Live.session()?.r, "hosting a live session");
-  const peer = globalThis.AtriumCollabCRDT.create({replica: "recipient", snapshot: Live.session().r.snapshot()});
+  const peer = globalThis.WaffleCollabCRDT.create({replica: "recipient", snapshot: Live.session().r.snapshot()});
 
   let replaced = 0;
   H.on("replace", () => replaced++);
@@ -33,7 +33,7 @@ const until = async (test, what) => { for (let i = 0; i < 200 && !test(); i++) a
   H.view().restoreCamera({...cam, cx: cam.cx + 12.5, cy: cam.cy - 4, scale: cam.scale * 1.75});
   const moved = H.view().camera();
   H.hiddenLayers().add("Bottom Overlay");
-  globalThis.AtriumMessages.set("Compiler", [{class: "Warning", text: "Keep this message", document: "Board"}]);
+  globalThis.WaffleMessages.set("Compiler", [{class: "Warning", text: "Keep this message", document: "Board"}]);
   sent.length = 0;
 
   const text = fs.readFileSync(path.join(__dirname, "../fixtures/import/child.kicad_sch"), "utf8");
@@ -49,7 +49,7 @@ const until = async (test, what) => { for (let i = 0; i < 200 && !test(); i++) a
   for (const b of batches) peer.receive(b, {author:PEER});
   assert.deepEqual(peer.project().documents.find(d => d.id === added.id), structuredClone(added), "the recipient reconstructs the imported document");
   assert.deepEqual(peer.vv(), Live.session().r.vv());
-  assert.ok(globalThis.AtriumMessages.messages().some(m => m.text === "Keep this message"), "messages stay");
+  assert.ok(globalThis.WaffleMessages.messages().some(m => m.text === "Keep this message"), "messages stay");
 
   H.selectDocument(first);
   assert.equal(H.currentId(), first);

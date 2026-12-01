@@ -9,11 +9,11 @@ const src = fs.readFileSync(path.join(__dirname, "../../app/canvas/canvas-gpu-pr
 
 function page({renderer = "Apple M2", caveat = false, webgl2 = true, prefs = {}, visible = true, idle = null, lost = false, queryError = false} = {}) {
   const values = {...prefs}, listeners = [], power = [], pages = [], need = [], requests = [];
-  globalThis.AtriumPrefs = {get: k => values[k], set: (k, v) => { values[k] = v; for (const f of listeners) f({key: k, value: v}); }, reset: ks => { for (const k of ks) delete values[k]; },
+  globalThis.WafflePrefs = {get: k => values[k], set: (k, v) => { values[k] = v; for (const f of listeners) f({key: k, value: v}); }, reset: ks => { for (const k of ks) delete values[k]; },
     on: (k, f) => listeners.push(f), registerPage: p => pages.push(p)};
-  globalThis.AtriumLazy = {need: name => { need.push(name); return Promise.resolve(); }};
-  globalThis.AtriumPower = {visible: () => visible, onChange: f => power.push(f)};
-  globalThis.AtriumIdle = idle;
+  globalThis.WaffleLazy = {need: name => { need.push(name); return Promise.resolve(); }};
+  globalThis.WafflePower = {visible: () => visible, onChange: f => power.push(f)};
+  globalThis.WaffleIdle = idle;
   globalThis.WebGL2RenderingContext = webgl2 ? function () {} : undefined;
   const contexts = [];
   globalThis.document = {createElement: () => ({getContext(kind, o) {
@@ -23,10 +23,10 @@ function page({renderer = "Apple M2", caveat = false, webgl2 = true, prefs = {},
       getParameter(p) { if (queryError) throw Error("renderer query failed"); return p === 2 ? (typeof renderer === "function" ? renderer(o?.powerPreference) : renderer) : "WebKit WebGL"; }};
     contexts.push(gl); return gl;
   }})};
-  delete globalThis.AtriumCanvasGPU;
+  delete globalThis.WaffleCanvasGPU;
   new Function(src)();
   const show = next => { visible = next; for (const f of power) f({visible: next}); };
-  return {P: globalThis.AtriumCanvasGPUPref, values, pages, need, contexts, requests, show};
+  return {P: globalThis.WaffleCanvasGPUPref, values, pages, need, contexts, requests, show};
 }
 
 // Hardware WebGL2: Automatic decides by AUTO_GPU; GPU uses it; 2D does not; the probe context is let go.
@@ -41,14 +41,14 @@ function page({renderer = "Apple M2", caveat = false, webgl2 = true, prefs = {},
   assert.equal(d.mode, "auto"); assert.equal(d.software, false); assert.equal(d.device, "Apple M2");
   assert.equal(d.powerPreference, "low-power"); assert.equal(requests[0].powerPreference, "low-power");
   assert.deepEqual(requests[0], {powerPreference:"low-power",failIfMajorPerformanceCaveat:true,width:1,height:1});
-  assert.equal(d.use, P.autoGPU); assert.equal(need.includes("AtriumCanvasGPU"), P.autoGPU, "canvas-gpu.js loads only when it is used");
+  assert.equal(d.use, P.autoGPU); assert.equal(need.includes("WaffleCanvasGPU"), P.autoGPU, "canvas-gpu.js loads only when it is used");
   assert.ok(contexts.every(g => g.lost), "the probe context is released");
   assert.deepEqual(pages.map(p => p.id), ["display"]);
-  globalThis.AtriumPrefs.set("display.renderer", "gpu");
+  globalThis.WafflePrefs.set("display.renderer", "gpu");
   P.request(() => true);
-  assert.equal(P.decision().use, true); assert.ok(need.includes("AtriumCanvasGPU"));
+  assert.equal(P.decision().use, true); assert.ok(need.includes("WaffleCanvasGPU"));
   assert.equal(P.decision().powerPreference, "high-performance"); assert.equal(requests[1].powerPreference, "high-performance");
-  globalThis.AtriumPrefs.set("display.renderer", "2d");
+  globalThis.WafflePrefs.set("display.renderer", "2d");
   assert.equal(P.decision().use, false); assert.match(P.decision().reason, /set to 2D/);
   assert.match(P.describe(), /^2D: /);
 }
@@ -61,7 +61,7 @@ function page({renderer = "Apple M2", caveat = false, webgl2 = true, prefs = {},
   P.request(() => true);
   assert.deepEqual(requests, []); assert.deepEqual(need, []);
   show(false);
-  globalThis.AtriumPrefs.set("display.renderer", "auto");
+  globalThis.WafflePrefs.set("display.renderer", "auto");
   P.request(() => true);
   assert.match(P.decision().reason, /window is hidden/);
   assert.deepEqual(requests, []); assert.deepEqual(need, []);
@@ -91,16 +91,16 @@ function page({renderer = "Apple M2", caveat = false, webgl2 = true, prefs = {},
   board = true;
   P.request(() => board);
   const retry = jobs.get(id); jobs.delete(id); retry();
-  assert.equal(need.includes("AtriumCanvasGPU"), P.autoGPU);
+  assert.equal(need.includes("WaffleCanvasGPU"), P.autoGPU);
 }
 // On a machine with two adapters, the Automatic eligibility and the explicit override use
 // their own context requests and device names.
 {
   const {P, need} = page({renderer: power => power === "low-power" ? "llvmpipe" : "Metal GPU"});
   assert.equal(P.decision(true).use, false); assert.deepEqual(need, []);
-  globalThis.AtriumPrefs.set("display.renderer", "gpu");
+  globalThis.WafflePrefs.set("display.renderer", "gpu");
   assert.equal(P.decision(true).device, "Metal GPU"); assert.equal(P.decision().use, true);
-  globalThis.AtriumPrefs.set("display.renderer", "auto");
+  globalThis.WafflePrefs.set("display.renderer", "auto");
   assert.equal(P.decision().device, "llvmpipe"); assert.equal(P.decision().use, false);
 }
 // Software rasterizers: by name, or by failIfMajorPerformanceCaveat.
@@ -109,8 +109,8 @@ for (const renderer of ["Google SwiftShader", "ANGLE (Google, Vulkan 1.3.0 (Swif
   const {P, need} = page({renderer});
   const d = P.decision(true);
   assert.equal(d.software, true, renderer); assert.equal(d.use, false, renderer); assert.match(d.reason, /not hardware-accelerated/);
-  assert.ok(!need.includes("AtriumCanvasGPU"), renderer + ": canvas-gpu.js is not loaded");
-  globalThis.AtriumPrefs.set("display.renderer", "gpu");
+  assert.ok(!need.includes("WaffleCanvasGPU"), renderer + ": canvas-gpu.js is not loaded");
+  globalThis.WafflePrefs.set("display.renderer", "gpu");
   assert.equal(P.decision(true).use, true, renderer + ": Renderer GPU still uses it");
 }
 {
@@ -141,22 +141,22 @@ for (const failure of [{lost:true},{queryError:true}]) {
 {
   const {requests} = page();
   const gpuSource = fs.readFileSync(path.join(__dirname, "../../app/canvas/canvas-gpu.js"), "utf8");
-  globalThis.AtriumPCBAppearance = {};
+  globalThis.WafflePCBAppearance = {};
   new Function(gpuSource)();
-  const gpu = globalThis.AtriumCanvasGPU;
+  const gpu = globalThis.WaffleCanvasGPU;
   gpu.status();
-  globalThis.AtriumPrefs.set("display.renderer", "gpu");
+  globalThis.WafflePrefs.set("display.renderer", "gpu");
   assert.equal(gpu.render({}, {kind:"schematic"}, new Map(), {editorPane:true}), false);
   assert.equal(gpu.render({}, {kind:"pcb"}, new Map(), {print:true}), false);
   assert.deepEqual(requests, []);
-  delete globalThis.AtriumCanvasGPU;
-  delete globalThis.AtriumPCBAppearance;
+  delete globalThis.WaffleCanvasGPU;
+  delete globalThis.WafflePCBAppearance;
 }
 // Without a page nothing is probed and the board stays 2D.
 {
-  delete globalThis.document; delete globalThis.AtriumPrefs; delete globalThis.AtriumLazy; delete globalThis.AtriumPower; delete globalThis.AtriumCanvasGPUPref;
+  delete globalThis.document; delete globalThis.WafflePrefs; delete globalThis.WaffleLazy; delete globalThis.WafflePower; delete globalThis.WaffleCanvasGPUPref;
   new Function(src)();
-  const d = globalThis.AtriumCanvasGPUPref.decision();
+  const d = globalThis.WaffleCanvasGPUPref.decision();
   assert.equal(d.use, false);
 }
 console.log("SHIM-OK gpu-pref");

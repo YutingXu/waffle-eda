@@ -1,24 +1,24 @@
 "use strict";
-if (!globalThis.AtriumLandContours && typeof require === "function") require("./land-contours.js");
-if (!globalThis.AtriumResolvedLand && typeof require === "function") require("./pcb-appearance.js");
+if (!globalThis.WaffleLandContours && typeof require === "function") require("./land-contours.js");
+if (!globalThis.WaffleResolvedLand && typeof require === "function") require("./pcb-appearance.js");
 
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
-if (!globalThis.AtriumGeometryCurves && typeof require === "function") require("./resolved-geometry-curves.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("./resolved-geometry-curves.js");
 // Interactive and headless copper router. Pure model code: no DOM, no globals
-// other than AtriumRouter. Coordinates are millimetres, as in the model.
+// other than WaffleRouter. Coordinates are millimetres, as in the model.
 //
 // Obstacles live in a "world": flat typed arrays of convex features (a capsule
 // = segment + radius, or a convex polygon + radius) indexed by a uniform grid
 // in CSR form. Routing walks octilinear k-DOP hulls of the obstacles (PNS
 // style), shoves other-net tracks and vias with a bounded budget, and smooths
 // the result with exact clearance checks. Arcs are emitted as polylines.
-globalThis.AtriumRouter = (() => {
+globalThis.WaffleRouter = (() => {
   const PAD = 2e-4;   // walk this far (mm) outside the exact clearance boundary
   const TOL = 1e-7;   // a gap this much short of the limit is a violation
   const now = typeof performance !== "undefined" && performance.now ? () => performance.now()
     : typeof preciseTime === "function" ? () => preciseTime() * 1000 : () => Date.now();
   const finite = v => typeof v === "number" && Number.isFinite(v);
-  const newId = () => (globalThis.Atrium?.id ? globalThis.Atrium.id() : "r" + Math.random().toString(36).slice(2));
+  const newId = () => (globalThis.Waffle?.id ? globalThis.Waffle.id() : "r" + Math.random().toString(36).slice(2));
   const MODES = ["walkaround", "push", "hug", "stop", "ignore"];
   const MODE_NAMES = {walkaround:"Walkaround obstacles", push:"Push obstacles", hug:"Hug and push obstacles", stop:"Stop at first obstacle", ignore:"Ignore obstacles"};
   const CORNERS = ["45", "45arc", "90", "90arc", "any"];
@@ -28,11 +28,11 @@ globalThis.AtriumRouter = (() => {
   const SIDE_SLACK = 0.9;   // walkaround side hysteresis, in (track width + clearance)
 
   // ---------------------------------------------------------------- layers
-  const {index: layerIndex, copperInterval, padPlanes} = globalThis.AtriumPCBAppearance;
+  const {index: layerIndex, copperInterval, padPlanes} = globalThis.WafflePCBAppearance;
   const layerName = i => i === 0 ? "Top" : i === 127 ? "Bottom" : "Inner " + i;
   const layerDenial = layer => "Layer " + layer + " is not allowed for routing.";
   function copperLayers(board, defs) {
-    const S = globalThis.AtriumStackup;
+    const S = globalThis.WaffleStackup;
     if (S && typeof S.copperLayers === "function") {
       try {
         const list = (S.copperLayers(board) || []).map(l => typeof l === "string" ? l : l && (l.name || l.layer)).filter(n => layerIndex(n) >= 0);
@@ -50,9 +50,9 @@ globalThis.AtriumRouter = (() => {
   // The smallest drill pair spanning both layers, or a through via.
   function viaSpan(board, from, to) {
     // hdi-route: with an HDI build-up (doc.hdi) viastack.js picks the span or a stacked chain (parts) and microvia fields (extra).
-    if (board?.hdi) { try { const h = globalThis.AtriumViaStack?.hdi?.routeSpan(board, from, to); if (h) return h; } catch { /* keep the drill-pair choice */ } }
+    if (board?.hdi) { try { const h = globalThis.WaffleViaStack?.hdi?.routeSpan(board, from, to); if (h) return h; } catch { /* keep the drill-pair choice */ } }
     const [lo, hi] = copperInterval(from, to);
-    const S = globalThis.AtriumStackup;
+    const S = globalThis.WaffleStackup;
     if (S && typeof S.drillPairs === "function" && !(lo === 0 && hi === 127)) {
       try {
         let best = null;
@@ -87,7 +87,7 @@ globalThis.AtriumRouter = (() => {
   }
 
   // ---------------------------------------------------------------- rules
-  // Feature-detects AtriumRules.query(board, type, {net, net2, layer, pairName}),
+  // Feature-detects WaffleRules.query(board, type, {net, net2, layer, pairName}),
   // then the version-1 board.rules file, then built-in defaults.
   function pick(v, keys) {
     if (finite(v)) return v;
@@ -103,15 +103,15 @@ globalThis.AtriumRouter = (() => {
   const ruleCache = new WeakMap();
   function rulesFor(board, user = {}, project = null, defs) {
     if (!user || typeof user !== "object") user = {};
-    const custom = Object.keys(user).length > 0, versions = globalThis.AtriumUndoStore?.documentVersions?.(board), stored = (globalThis.AtriumRules?.stored ? AtriumRules.stored(board, project) : board?.rules) || null;
-    const stackSig = globalThis.AtriumStackup?.signature ? AtriumStackup.signature(board) : "";
+    const custom = Object.keys(user).length > 0, versions = globalThis.WaffleUndoStore?.documentVersions?.(board), stored = (globalThis.WaffleRules?.stored ? WaffleRules.stored(board, project) : board?.rules) || null;
+    const stackSig = globalThis.WaffleStackup?.signature ? WaffleStackup.signature(board) : "";
     if (!custom && versions) {
       const c = ruleCache.get(board);
       if (c && c.rules === stored && c.stackSig === stackSig && c.project === project && c.defs === defs &&
           c.versions.seq === versions.seq && c.versions.outer === versions.outer &&
           c.versions.library === versions.library && c.versions.project === versions.project) return c.api;
     }
-    const R = globalThis.AtriumRules;
+    const R = globalThis.WaffleRules;
     // A resolver compiles the rule set once; query() would recompile per call.
     let q = null;
     try {
@@ -164,7 +164,7 @@ globalThis.AtriumRouter = (() => {
       let min = pick(r, ["min", "minimum", "minWidth"]), pref = pick(r, ["preferred", "pref", "preferredWidth", "value", "width"]), max = pick(r, ["max", "maximum", "maxWidth"]);
       const ruled = min !== undefined;
       if (min === undefined) min = legacyValue("trackWidth", net);
-      if (pref === undefined) pref = Math.max(min ?? 0, globalThis.AtriumPref?.get?.("pcb.trackWidth", 0.25) ?? 0.25);
+      if (pref === undefined) pref = Math.max(min ?? 0, globalThis.WafflePref?.get?.("pcb.trackWidth", 0.25) ?? 0.25);
       if (min === undefined) min = Math.min(pref, 0.1);
       if (max === undefined) max = Math.max(pref, 10);
       // ruled: the minimum comes from a Width rule (neck-down may go down to it). neck: the one neck-down length
@@ -176,10 +176,10 @@ globalThis.AtriumRouter = (() => {
     function via(nets, requested, at, span) {
       const explicit = requested || user.via;
       const limits = q?.viaLimits ? (Array.isArray(nets)?nets:[nets]).map(net=>q.viaLimits(net,explicit,at,span)) : [];
-      const drill = globalThis.AtriumPref?.get?.("pcb.viaDrill",.3) ?? .3;
-      const diameter = globalThis.AtriumPref?.get?.("pcb.viaDiameter",.6) ?? .6;
+      const drill = globalThis.WafflePref?.get?.("pcb.viaDrill",.3) ?? .3;
+      const diameter = globalThis.WafflePref?.get?.("pcb.viaDiameter",.6) ?? .6;
       const fallback={diameter,drill,landGap:Math.max(.05,diameter-drill)};
-      return R?.sizeVia ? R.sizeVia(limits,fallback,explicit) : globalThis.Atrium.viaSize([],explicit??fallback,!!explicit);
+      return R?.sizeVia ? R.sizeVia(limits,fallback,explicit) : globalThis.Waffle.viaSize([],explicit??fallback,!!explicit);
     }
     function diffPair(p, n, pairName, layer, at) {
       const r = ask(["diffPairsRouting", "diffPair", "differentialPair"], {net:p, net2:n, pairName, layer, at});
@@ -194,7 +194,7 @@ globalThis.AtriumRouter = (() => {
       const rMinW = pick(r, ["widthMin", "minWidth"]), rMinG = pick(r, ["gapMin", "minGap"]);
       let wFloor = 0, gFloor = 0;
       if (r && typeof r === "object" && r.impedanceProfile && layer) {
-        try { const v = globalThis.AtriumStackup?.profileValues?.(board, r.impedanceProfile, layer); if (v?.warnMinWidth > 0) wFloor = v.warnMinWidth; if (v?.warnMinGap > 0) gFloor = v.warnMinGap; } catch { /* no stack-up */ }
+        try { const v = globalThis.WaffleStackup?.profileValues?.(board, r.impedanceProfile, layer); if (v?.warnMinWidth > 0) wFloor = v.warnMinWidth; if (v?.warnMinGap > 0) gFloor = v.warnMinGap; } catch { /* no stack-up */ }
       }
       return {gap:g, width:wd,
         minGap:finite(user.gap) ? Math.min(g, rMinG ?? g) : Math.min(g, Math.max(rMinG ?? g, gFloor)), maxGap:pick(r, ["gapMax", "maxGap"]) ?? gap ?? Infinity,
@@ -233,7 +233,7 @@ globalThis.AtriumRouter = (() => {
   }
 
   // ---------------------------------------------------------------- geometry
-  const {inRingAt, orientAt: orient, pointSegmentDistanceSquared: pt2, segmentDistanceSquared: segSeg2} = globalThis.AtriumGeometry;
+  const {inRingAt, orientAt: orient, pointSegmentDistanceSquared: pt2, segmentDistanceSquared: segSeg2} = globalThis.WaffleGeometry;
   function inConvex(pv, o, m, x, y) {
     let pos = false, neg = false;
     for (let i = 0; i < m; i++) {
@@ -330,7 +330,7 @@ globalThis.AtriumRouter = (() => {
   // `ok(points)` may veto an arc, which is then retried at half radius.
   function fillet(pts, R, ok, tol = 0.002) {
     if (!(R > 0) || pts.length < 3) return pts;
-    const {project} = AtriumGeometryCurves, limits = {legacyRadians: true, maxStep: 180};
+    const {project} = WaffleGeometryCurves, limits = {legacyRadians: true, maxStep: 180};
     const out = [pts[0]];
     for (let i = 1; i < pts.length - 1; i++) {
       const P = pts[i], prev = out[out.length - 1], next = pts[i + 1];
@@ -452,8 +452,8 @@ globalThis.AtriumRouter = (() => {
     } else addCapsule(W, o, x, y, x, y, diameter / 2, lo, hi, net);
     if (W.holes && rec.item.drill > 0) {
       addCapsule(W, o, x, y, x, y, rec.item.drill / 2, lo, hi, HOLE);
-      if (rec.item.backdrill && globalThis.AtriumViaStack) {
-        for (const op of AtriumViaStack.drillSpans(rec.item, W.board, W.defs)) {
+      if (rec.item.backdrill && globalThis.WaffleViaStack) {
+        for (const op of WaffleViaStack.drillSpans(rec.item, W.board, W.defs)) {
           if (op.role !== "backdrill" || !(op.drill > 0)) continue;
           const blo = layerIndex(op.from), bhi = layerIndex(op.to);
           if (blo >= 0 && bhi >= 0) addCapsule(W, o, x, y, x, y, op.drill / 2, Math.min(blo, bhi), Math.max(blo, bhi), HOLE);
@@ -474,11 +474,11 @@ globalThis.AtriumRouter = (() => {
       if (keep && it.keepoutRestrictions != null && it.keepoutRestrictions !== 31) W.restrictedKeepouts = true;
       if (!Array.isArray(it.points) || it.points.length < 1) return finish();
       const lo = all ? 0 : li, hi = all ? 127 : li, net = keep ? KEEPOUT : W.nid(netName), r = Math.max(0, (it.width || 0) / 2);
-      const points = AtriumGeometryCurves.pathPoints(it, .001), pts = parent ? points.map(p => Atrium.world(p, parent)) : points;
+      const points = WaffleGeometryCurves.pathPoints(it, .001), pts = parent ? points.map(p => Waffle.world(p, parent)) : points;
       rec.net = net; rec.kind = keep ? "keepout" : it.kind === "track" && !parent ? "track" : "graphic";
       rec.movable = rec.kind === "track" && !it.locked;
       if (it.fill && pts.length >= 3) {
-        for (const piece of convex(pts) ? [pts] : globalThis.Atrium.triangulateRing(pts)) addPolygon(W, o, piece, r, lo, hi, net);
+        for (const piece of convex(pts) ? [pts] : globalThis.Waffle.triangulateRing(pts)) addPolygon(W, o, piece, r, lo, hi, net);
       } else if (r > 0 || keep) {
         if (pts.length === 1) addCapsule(W, o, pts[0][0], pts[0][1], pts[0][0], pts[0][1], r, lo, hi, net);
         for (let i = 1; i < pts.length; i++) addCapsule(W, o, pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1], r, lo, hi, net);
@@ -487,17 +487,17 @@ globalThis.AtriumRouter = (() => {
       return finish();
     }
     if (it.kind === "via") {
-      const physicalSpan = AtriumPCBAppearance.copperSpan(it, layerIndex);
+      const physicalSpan = WafflePCBAppearance.copperSpan(it, layerIndex);
       let span = physicalSpan;
       if (!span) {
         // Collision protection for legacy edits keeps a known single layer or guards the whole stack.
         const from = layerIndex(it.fromLayer);
         span = from >= 0 && from === layerIndex(it.toLayer) ? [from, from] : [0, 127];
       }
-      const c = AtriumPCBAppearance.padCenter(it,parent), diameter = finite(it.diameter) ? it.diameter : .6;
+      const c = WafflePCBAppearance.padCenter(it,parent), diameter = finite(it.diameter) ? it.diameter : .6;
       rec.net = W.nid(netName); rec.movable = !parent && !it.locked;
       if (physicalSpan && (it.backdrill || it.stackMode === "full" || it.stackMode === "tmb" || it.shape && it.shape !== "round")) {
-        const C = AtriumLandContours, L = AtriumResolvedLand;
+        const C = WaffleLandContours, L = WaffleResolvedLand;
         const copper = W.contactCopper ??= C.copperLookup(W.board, W.defs);
         rec.viaSpan = span; rec.shoveRadius = diameter / 2;
         rec.viaLands = C.placedCopper(it, parent, copper).map(q => {
@@ -510,10 +510,10 @@ globalThis.AtriumRouter = (() => {
       return finish();
     }
     if (it.kind === "pad") {
-      const declared = AtriumPCBAppearance.padLayer(parent, it);
+      const declared = WafflePCBAppearance.padLayer(parent, it);
       let lo, hi;
       if (declared === "Multi") { lo = 0; hi = 127; } else { const li = layerIndex(declared); if (li < 0) return finish(); lo = hi = li; }
-      const L=AtriumResolvedLand, c=AtriumPCBAppearance.padCenter(it,parent), nominal=L.geometry(it);
+      const L=WaffleResolvedLand, c=WafflePCBAppearance.padCenter(it,parent), nominal=L.geometry(it);
       const npth=it.drill>0&&(it.plated===false||it.holeOnly||nominal&&nominal.holeOnly);
       rec.net=W.nid(netName);
       if(npth){addCapsule(W,o,...c,...c,it.drill/2,0,127,HOLE);rec.kind="hole";return finish();}
@@ -523,7 +523,7 @@ globalThis.AtriumRouter = (() => {
         const {at,angle,mirror}=L.place(land,parent),{core,r}=L.core(land,at,angle,mirror);
         const first=layer==null?lo:layerIndex(layer),last=layer==null?hi:first;
         if(core.length<=2)addCapsule(W,o,...core[0],...core.at(-1),r,first,last,rec.net);
-        else for(const ring of land.shape==="custom"&&!convex(core)?globalThis.Atrium.triangulateRing(core):[core])
+        else for(const ring of land.shape==="custom"&&!convex(core)?globalThis.Waffle.triangulateRing(core):[core])
           addPolygon(W,o,ring,r,first,last,rec.net);
       }
       if(W.holes&&it.drill>0)addCapsule(W,o,...c,...c,it.drill/2,lo,hi,HOLE);
@@ -599,7 +599,7 @@ globalThis.AtriumRouter = (() => {
   function buildWorld(board, defs, holes) {
     const t0 = now(), W = createWorld();
     W.board = board; W.defs = defs; W.holes = holes;
-    W.padCopper = () => W.copperKeys ??= globalThis.AtriumStackup?.copperLayers(W.board,W.defs) || ["Top","Bottom"];
+    W.padCopper = () => W.copperKeys ??= globalThis.WaffleStackup?.copperLayers(W.board,W.defs) || ["Top","Bottom"];
     for (const it of board.items || []) addBoardItem(W, it, defs);
     const ol = board.outline;
     if (Array.isArray(ol) && ol.length >= 3) {
@@ -609,7 +609,7 @@ globalThis.AtriumRouter = (() => {
       W.outline = ol.map(p => [p[0], p[1]]);
     }
     // Board cutouts: their edges are outline obstacles and their inside is off the board.
-    for (const h of globalThis.AtriumBoardShape?.holes?.(board) || []) {
+    for (const h of globalThis.WaffleBoardShape?.holes?.(board) || []) {
       if (h.length < 3) continue;
       const o = W.owners.length; W.owners.push({item:null, kind:"outline", first:W.n, count:0, movable:false, net:OUTLINE});
       for (let i = 0; i < h.length; i++) { const a = h[i], b = h[(i + 1) % h.length]; addCapsule(W, o, a[0], a[1], b[0], b[1], 0, 0, 127, OUTLINE); } // route-suggest: edges on every layer (cutouts)
@@ -681,7 +681,7 @@ globalThis.AtriumRouter = (() => {
       let kept = 0;
       for (let i = 0; i < m; i++) {
         const f = qb[i];
-        if (W.net[f] !== KEEPOUT || globalThis.Atrium.keepoutBlocks(W.owners[W.own[f]].item, target)) qb[kept++] = f;
+        if (W.net[f] !== KEEPOUT || globalThis.Waffle.keepoutBlocks(W.owners[W.own[f]].item, target)) qb[kept++] = f;
       }
       m = kept;
     }
@@ -728,7 +728,7 @@ globalThis.AtriumRouter = (() => {
     S.geometry = o => {
       if (S.mods.has(o)) return S.mods.get(o);
       const rec = W.owners[o], it = rec.item;
-      if (rec.kind === "track") return {kind:"track", points:AtriumGeometryCurves.pathPoints(it,.001), width:it.width, layer:it.layer, net:rec.net};
+      if (rec.kind === "track") return {kind:"track", points:WaffleGeometryCurves.pathPoints(it,.001), width:it.width, layer:it.layer, net:rec.net};
       if (rec.kind === "via") return {kind:"via", x:it.x, y:it.y, diameter:finite(it.diameter) ? it.diameter : .6,
         lo:rec.viaSpan?.[0] ?? W.lo[rec.first], hi:rec.viaSpan?.[1] ?? W.hi[rec.first], net:rec.net, shoveRadius:rec.shoveRadius};
       return null;
@@ -784,20 +784,20 @@ globalThis.AtriumRouter = (() => {
   }
   function querySegment(ctx, ax, ay, bx, by) {
     if (!ctx.rules.spatial) return;
-    const geometry = globalThis.AtriumRules.kit.feature({},[[ax,ay],[bx,by]],ctx.hw);
+    const geometry = globalThis.WaffleRules.kit.feature({},[[ax,ay],[bx,by]],ctx.hw);
     Object.assign(ctx.subject,geometry);
     if (ctx.partner) Object.assign(ctx.partner,geometry);
   }
   function featureSubject(W, f, spatial) {
     const rec = W.owners[W.own[f]], item = rec?.item, hole = W.net[f] === HOLE;
-    const s = item ? globalThis.AtriumRules.kit.copperSubject(item,rec.parent) :
+    const s = item ? globalThis.WaffleRules.kit.copperSubject(item,rec.parent) :
       {kind:W.lo[f] === W.hi[f] ? "track" : "via", ck:W.lo[f] === W.hi[f] ? "track" : "via"};
     s.span = [W.lo[f],W.hi[f]]; s.net = W.netName(hole ? rec?.net : W.net[f]);
     s.box = [W.x0[f],W.y0[f],W.x1[f],W.y1[f]];
     if (spatial) {
       const core = W.kind[f] === 0 ? [[W.ax[f],W.ay[f]],[W.bx[f],W.by[f]]] :
         Array.from({length:W.plen[f]},(_,i)=>[W.pv[W.poff[f]+2*i],W.pv[W.poff[f]+2*i+1]]);
-      Object.assign(s,globalThis.AtriumRules.kit.feature({},core,W.r[f]));
+      Object.assign(s,globalThis.WaffleRules.kit.feature({},core,W.r[f]));
     }
     if (hole) s.ck = "hole";
     return s;
@@ -1249,12 +1249,12 @@ globalThis.AtriumRouter = (() => {
     // pull a flank away from the pusher it hugs.
     return shortcut(pts, isOctilinear(pts, 1e-6) ? "45" : "any", 60, deadline, clear, (2 * hw + maxClr) * (2 * hw + maxClr) * 0.5);
   }
-  // Differential pairs on the world's board, by net id (AtriumDiffPair, when loaded): net -> partner.
+  // Differential pairs on the world's board, by net id (WaffleDiffPair, when loaded): net -> partner.
   function pairsOf(W) {
     if (W.pairs !== undefined) return W.pairs;
     let m = null;
     try {
-      for (const p of globalThis.AtriumDiffPair?.pairs?.(W.board || {items:[]}) || []) {
+      for (const p of globalThis.WaffleDiffPair?.pairs?.(W.board || {items:[]}) || []) {
         const a = W.netIds.get(p.positive), b = W.netIds.get(p.negative);
         if (a === undefined || b === undefined) continue;
         m ||= new Map();
@@ -1473,14 +1473,14 @@ globalThis.AtriumRouter = (() => {
     const c = worlds.get(board);
     // A patched world may enumerate contacts in a different order from a fresh one.
     if (!c?.v || c.defs !== defs || c.items !== board.items || c.count !== board.items.length || c.revision !== o.revision || c.W.hullEpoch || c.W.scene.dirty) return;
-    const v = globalThis.AtriumUndoStore?.documentVersions?.(board, o.project, true);
+    const v = globalThis.WaffleUndoStore?.documentVersions?.(board, o.project, true);
     if (!sameWorldDependencies(c.v, v) || c.v.items !== v.items || c.W.holes !== !!rulesFor(board, o.rules, o.project, defs).holes) return;
     worlds.delete(board);
     return c.W;
   }
   function worldFor(board, defs, o = {}) {
     if (o.world) return o.world;
-    const journal = globalThis.AtriumUndoStore, host = globalThis.AtriumNavHost, holes = !!rulesFor(board, o.rules, o.project, defs).holes;
+    const journal = globalThis.WaffleUndoStore, host = globalThis.WaffleNavHost, holes = !!rulesFor(board, o.rules, o.project, defs).holes;
     if (host?.doc?.() === board && host.drag?.()?.before) return buildWorld(board, defs, holes);
     const v = journal?.documentVersions?.(board, o.project || undefined, true), c = worlds.get(board);
     if (c && c.defs === defs && c.W.holes === holes && c.items === board.items) {
@@ -1600,7 +1600,7 @@ globalThis.AtriumRouter = (() => {
     const st = {
       mode:MODES.includes(o.mode) ? o.mode : "walkaround",
       corner,
-      // interactive: an editor session (AtriumRouteFeel.routeOptions). It starts 45° routes
+      // interactive: an editor session (WaffleRouteFeel.routeOptions). It starts 45° routes
       // straight-first, continues each leg's posture after a click and glosses weakly. Headless
       // callers (route(), autorouter-v2, route suggestions) keep diagonal-first and strong gloss.
       interactive:!!o.interactive,
@@ -1714,7 +1714,7 @@ globalThis.AtriumRouter = (() => {
     const sticky = a => slack && st.side && st.sideAt === a ? {side:st.side, slack:slack * (st.width + context().clr[NONET + NET0])} : {};
     const keepSide = (a, r) => { if (r.ok && r.side) { st.side = r.side; st.sideAt = a; } };
     function compute(p) {
-      const span = globalThis.AtriumDiagnostics?.performance?.begin("routing", "compute");
+      const span = globalThis.WaffleDiagnostics?.performance?.begin("routing", "compute");
       return span ? span.run(computeHead, p) : computeHead(p);
     }
     function computeHead(p) {
@@ -2265,7 +2265,7 @@ globalThis.AtriumRouter = (() => {
   }
 
   function gridRoute(W, rules, o) {
-    const span = globalThis.AtriumDiagnostics?.performance?.begin("routing", "build");
+    const span = globalThis.WaffleDiagnostics?.performance?.begin("routing", "build");
     return span ? span.run(searchGrid, W, rules, o) : searchGrid(W, rules, o);
   }
   function searchGrid(W, rules, o) {
@@ -2582,7 +2582,7 @@ globalThis.AtriumRouter = (() => {
       if (!alive) throw Error("This drag session has ended.");
       const dx = finite(delta?.[0]) ? delta[0] : 0, dy = finite(delta?.[1]) ? delta[1] : 0;
       if (last && last.dx === dx && last.dy === dy) return last.out;
-      const span = globalThis.AtriumDiagnostics?.performance?.begin("routing", "compute");
+      const span = globalThis.WaffleDiagnostics?.performance?.begin("routing", "compute");
       return span ? span.run(computeDrag, dx, dy) : computeDrag(dx, dy);
     }
     function computeDrag(dx, dy) {
@@ -2704,7 +2704,7 @@ globalThis.AtriumRouter = (() => {
           const layer = pad.layer || (pad.drill > 0 ? "Multi" : part.layer || "Top");
           if (layer !== "Multi" && layer !== c.layer) continue;
           const pts = c.item.points.map(p => [p[0], p[1]]);
-          pts[c.reversed ? pts.length - 1 : 0] = globalThis.Atrium.world([pad.x, pad.y], part);
+          pts[c.reversed ? pts.length - 1 : 0] = globalThis.Waffle.world([pad.x, pad.y], part);
           put(c.item, "points", pts);
         }
         finish(); last = null;
@@ -2738,7 +2738,7 @@ globalThis.AtriumRouter = (() => {
     // A pair partner for inner/outer sides: the nearest other-net selected track on the layer.
     const partnerOf = t => {
       let best = null, bd = Infinity;
-      const DP = globalThis.AtriumDiffPair, pr = DP && t.net ? (() => { try { return DP.find(board, t.net); } catch { return null; } })() : null;
+      const DP = globalThis.WaffleDiffPair, pr = DP && t.net ? (() => { try { return DP.find(board, t.net); } catch { return null; } })() : null;
       const want = pr ? (pr.positive === t.net ? pr.negative : pr.positive) : null;
       for (const u of (board.items || [])) {
         if (u.kind !== "track" || u === t || u.layer !== t.layer || !u.points || u.net === t.net) continue;

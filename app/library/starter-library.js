@@ -2,14 +2,14 @@
 // Starter library: about forty generic parts with symbols and footprints, so a new project
 // can be drawn and laid out without importing anything first.
 //
-//   AtriumStarterLibrary.defs()          -> fresh copies of every definition
-//   AtriumStarterLibrary.templates()     -> shared read-only definitions for lookup and preview
-//   AtriumStarterLibrary.ids()           -> their ids (stable: "starter-…")
-//   AtriumStarterLibrary.addTo(project)  -> number of definitions added (ids already present are skipped)
+//   WaffleStarterLibrary.defs()          -> fresh copies of every definition
+//   WaffleStarterLibrary.templates()     -> shared read-only definitions for lookup and preview
+//   WaffleStarterLibrary.ids()           -> their ids (stable: "starter-…")
+//   WaffleStarterLibrary.addTo(project)  -> number of definitions added (ids already present are skipped)
 //
 // Clean-room. Every part is generic, with no manufacturer part numbers. The symbols are drawn
 // here. Footprints are generated when the library loads, either from IPC-7351B wizard specs
-// (AtriumFootprintWizard) or, for parts the wizard has no family for (crystal, switch, USB-C,
+// (WaffleFootprintWizard) or, for parts the wizard has no family for (crystal, switch, USB-C,
 // holes, fiducial, net tie), from a few lines of geometry below. No pads are stored, which keeps
 // the file small. Parameters are Value, Tolerance, Voltage and Power, plus an "LCSC #" left blank
 // for the user to fill in. Pinouts follow common generic conventions; check the datasheet of the
@@ -19,10 +19,10 @@
 // "LCSC #" by hand, or let the BOM optimiser's opt-in supplier lookup (Reports › Bill of Materials
 // › Optimise › Suppliers: an imported JLC parts CSV, or a network supplier you enable) assign the
 // part it found ("Assign part numbers"). The JLC BOM output job warns about every line without one.
-globalThis.AtriumStarterLibrary = (() => {
+globalThis.WaffleStarterLibrary = (() => {
   const G = 2.54, r6 = v => Math.round(v * 1e6) / 1e6 + 0;
   const clone = v => JSON.parse(JSON.stringify(v));
-  const L = () => globalThis.AtriumLibrary, W = () => globalThis.AtriumFootprintWizard;
+  const L = () => globalThis.WaffleLibrary, W = () => globalThis.WaffleFootprintWizard;
 
   // ---------------------------------------------------------------- symbol helpers
   const line = (pts, extra) => ({kind: "path", style: "body", points: pts.map(p => p.map(r6)), ...extra});

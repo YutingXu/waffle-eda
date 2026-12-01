@@ -10,10 +10,10 @@ for (const name of ["model", "source-file", "format-2-codec", "format-2-units", 
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 
 function fixture(dir) {
-  const project = Atrium.project("Fab identity", []), board = project.documents[1];
+  const project = Waffle.project("Fab identity", []), board = project.documents[1];
   board.outline = [[0, 0], [80, 0], [80, 60], [0, 60]];
-  const data = AtriumFormat2Model.fromEditor(project, {entryDocument: board.id});
-  for (const {path: name, file} of data.files) fs.writeFileSync(path.join(dir, name), AtriumFormat2.serialize(file));
+  const data = WaffleFormat2Model.fromEditor(project, {entryDocument: board.id});
+  for (const {path: name, file} of data.files) fs.writeFileSync(path.join(dir, name), WaffleFormat2.serialize(file));
   return {dir, manifest: data.manifestPath, boardId: board.id};
 }
 
@@ -27,7 +27,7 @@ async function menu(page, group, action) {
   await menu.locator(":scope > summary").click();
   await menu.locator('[data-action="' + action + '"]').click();
 }
-const current = page => page.evaluate(() => (AtriumNavHost.project().rules?.list ?? [])
+const current = page => page.evaluate(() => (WaffleNavHost.project().rules?.list ?? [])
   .map(({id, presetKey}) => [id, presetKey ?? null]));
 
 async function run() {
@@ -51,7 +51,7 @@ async function run() {
       });
       await page.addInitScript(manifest => {
         const entry = {grant: "fab-identity", manifest, name: "Fab identity"};
-        window.AtriumHost = {platform: "mac", open: async () => [{name: manifest, folderProject: entry}],
+        window.WaffleHost = {platform: "mac", open: async () => [{name: manifest, folderProject: entry}],
           finishedOpening() {}, markOpened() {}, clearProjectPath() {}, setDirty() {},
           folderReadLease: async () => ({lease: "project-files"}), folderAdopt: async () => true,
           folderRelease: async () => {}, folderClose: async () => {}, folderLocalState: async () => ({}),
@@ -60,19 +60,19 @@ async function run() {
       await page.goto(pathToFileURL(path.join(root, "app/index.html")).href);
       await page.getByRole("button", {name: "Continue to editor", exact: true}).click();
       await menu(page, "file", "open");
-      await page.waitForFunction(id => AtriumNavHost.currentId() === id && AtriumNavHost.folderProject()?.hasPresented(id), boardId);
+      await page.waitForFunction(id => WaffleNavHost.currentId() === id && WaffleNavHost.folderProject()?.hasPresented(id), boardId);
       return page;
     }
 
     const assertIds = rules => {
       assert.ok(rules.length > 10);
       assert.equal(new Set(rules.map(([id]) => id)).size, rules.length);
-      assert.ok(rules.every(([id]) => AtriumUUID.isV7(id)), JSON.stringify(rules));
+      assert.ok(rules.every(([id]) => WaffleUUID.isV7(id)), JSON.stringify(rules));
     };
     const save = async (page, rules) => {
       const before = commits.length;
       await menu(page, "file", "save-all");
-      await page.waitForFunction(() => !AtriumNavHost.folderProject().dirty);
+      await page.waitForFunction(() => !WaffleNavHost.folderProject().dirty);
       assert.equal(commits.length, before + 1);
       assert.ok(commits.at(-1).includes(manifest));
       const rows = fs.readFileSync(path.join(dir, manifest), "utf8").trimEnd().split("\n")

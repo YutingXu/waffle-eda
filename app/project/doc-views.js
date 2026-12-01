@@ -13,17 +13,17 @@
 // ({sameProject:true}: an undo-tree branch switch, a workspace window's mirror refresh), and the views stay.
 // showCanvas() hides the views over the active pane's canvas.
 //
-//   AtriumDocViews.open(id, {title, icon?, mount(el), onClose?, canClose?, mayDiscard?, keep?}) -> the view's element (mount runs once)
-//   AtriumDocViews.show(id) / hide(id) / close(id) / isOpen(id) / decorate() / showCanvas() / mayDiscard() -> false keeps the project / keep()
-globalThis.AtriumDocViews = (() => {
+//   WaffleDocViews.open(id, {title, icon?, mount(el), onClose?, canClose?, mayDiscard?, keep?}) -> the view's element (mount runs once)
+//   WaffleDocViews.show(id) / hide(id) / close(id) / isOpen(id) / decorate() / showCanvas() / mayDiscard() -> false keeps the project / keep()
+globalThis.WaffleDocViews = (() => {
   const G = globalThis, views = new Map(), MIME = "application/x-atrium-document-view";
   const D = () => G.document;
-  const host = () => G.AtriumNavHost || null;
+  const host = () => G.WaffleNavHost || null;
   const panes = () => host()?.panes?.() || [];
   const split = () => panes().length > 1;
   const activeIndex = () => Math.max(0, panes().findIndex(p => p.active));
   const stageOf = k => panes()[k]?.canvas?.parentElement || D()?.getElementById("canvas-stage") || null;
-  function el(tag, text, cls) { return AtriumNavCommon.elementIn(D(), tag, text, cls); }
+  function el(tag, text, cls) { return WaffleNavCommon.elementIn(D(), tag, text, cls); }
 
   function open(id, o = {}) {
     let v = views.get(id);
@@ -60,7 +60,7 @@ globalThis.AtriumDocViews = (() => {
     const doc = D(), focused = doc.activeElement;
     const restoreFocus = !focused || focused === doc.body || v.el.contains(focused) || v.tab?.contains(focused);
     views.delete(id); v.el.remove();
-    const strip = v.tab?.parentElement, motion = G.AtriumSpatialMotion;
+    const strip = v.tab?.parentElement, motion = G.WaffleSpatialMotion;
     if (strip && motion) motion.tabLayout(strip, () => v.tab.remove()); else v.tab?.remove();
     decorate();
     try { v.onClose?.(); } catch { /* the view's own clean-up */ }
@@ -89,7 +89,7 @@ globalThis.AtriumDocViews = (() => {
     const t = el("button", null, "document-tab ui-document-tab view-tab ui-tab");
     t.type = "button"; t.id = "doc-view-tab-" + v.id; t.setAttribute("role", "tab");
     t.setAttribute("aria-controls", v.el.id); t.setAttribute("aria-keyshortcuts", "Delete");
-    t.setAttribute("aria-description", "Press " + (G.AtriumKeymap?.display("Delete", true) || "Delete") + " to close this tab.");
+    t.setAttribute("aria-description", "Press " + (G.WaffleKeymap?.display("Delete", true) || "Delete") + " to close this tab.");
     t.dataset.view = v.id; t.title = v.tip; t.draggable = true;
     t.addEventListener("dragstart", event => {
       if (!event.dataTransfer) return;
@@ -98,8 +98,8 @@ globalThis.AtriumDocViews = (() => {
     });
     const x = el("span", null, "view-tab-close ui-chrome-action ui-chrome-action-compact");
     x.setAttribute("aria-hidden", "true");
-    G.AtriumNavCommon?.shortcutTitle?.(x, "Close", "Delete");
-    t.append(G.AtriumNavCommon.icon(v.icon), el("span", v.title), x);
+    G.WaffleNavCommon?.shortcutTitle?.(x, "Close", "Delete");
+    t.append(G.WaffleNavCommon.icon(v.icon), el("span", v.title), x);
     t.addEventListener("click", e => { e.stopPropagation(); if (e.target.closest(".view-tab-close")) ask(v); else show(v.id); });
     t.addEventListener("auxclick", e => { if (e.button === 1) { e.preventDefault(); ask(v); } });
     t.addEventListener("keydown", e => { if (e.key === "Delete") { e.preventDefault(); e.stopPropagation(); ask(v); } });
@@ -142,13 +142,13 @@ globalThis.AtriumDocViews = (() => {
       let next = t.nextElementSibling;
       while (next?.dataset.view) next = next.nextElementSibling;
       if (t.parentElement !== strip || next !== before) {
-        const insert = () => strip.insertBefore(t, before || null), motion = G.AtriumSpatialMotion;
+        const insert = () => strip.insertBefore(t, before || null), motion = G.WaffleSpatialMotion;
         if (motion) motion.tabLayout(strip,insert); else insert();
       }
       const on = !v.el.hidden;
       t.setAttribute("aria-selected", String(on)); t.tabIndex = on ? 0 : -1; t.classList.toggle("is-shown", on);
     }
-    for (const strip of d.querySelectorAll(".pane-tabs")) G.AtriumSplitTabs?.ownTabs(strip);
+    for (const strip of d.querySelectorAll(".pane-tabs")) G.WaffleSplitTabs?.ownTabs(strip);
   }
   function rememberOrder(strip) {
     let before;
@@ -174,13 +174,13 @@ globalThis.AtriumDocViews = (() => {
   }
   if (typeof document !== "undefined") {
     document.addEventListener("click", documentChosen, true);
-    G.AtriumNavCommon?.ready?.(h => {
+    G.WaffleNavCommon?.ready?.(h => {
       h.on?.("document", () => { showCanvas(); decorate(); });
       h.on?.("panes", decorate);
       h.on?.("replace", detail => { if (!detail?.sameProject) for (const id of [...views.keys()]) close(id); });
     });
   }
   // The first participant of every project switch (project/leave-project.js); a same-project replace keeps the views.
-  G.AtriumLeaveProject?.register("editor-tabs", {order: G.AtriumLeaveProject.order.tabs, ask: t => t.sameProject || mayDiscard(), keep});
+  G.WaffleLeaveProject?.register("editor-tabs", {order: G.WaffleLeaveProject.order.tabs, ask: t => t.sameProject || mayDiscard(), keep});
   return Object.freeze({open, show, hide, close, decorate, showCanvas, mayDiscard, keep, focusPane, rememberOrder, move, isOpen: id => views.has(id), isShown: id => !!views.get(id) && !views.get(id).el.hidden});
 })();

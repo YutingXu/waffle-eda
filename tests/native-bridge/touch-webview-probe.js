@@ -2,11 +2,11 @@
 // Evaluate this expression in the desktop WebView after opening a scratch project.
 // All inputs below are synthetic. The returned capabilities describe this WebView and display.
 (async () => {
-  const h=AtriumNavHost, p=Atrium.project("Touch capability probe"), d=p.documents[0];
+  const h=WaffleNavHost, p=Waffle.project("Touch capability probe"), d=p.documents[0];
   d.grid=1; d.items=[{id:"lead",kind:"wire",points:[[-10,0],[10,0]]}];
   await h.replaceProject(p,{force:true,dirty:false});h.selectDocument(d.id);
-  await AtriumLazy.need(["AtriumCamera","AtriumTouchPrecision"]);
-  const c=h.canvas(),v=h.view();AtriumCamera.takeCamera(v);h.select(["lead"]);
+  await WaffleLazy.need(["WaffleCamera","WaffleTouchPrecision"]);
+  const c=h.canvas(),v=h.view();WaffleCamera.takeCamera(v);h.select(["lead"]);
   v.restoreCamera({...v.camera(),cx:0,cy:0,scale:10});h.redraw();
   const frame=()=>new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(ok)));
   await frame();

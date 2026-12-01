@@ -1,6 +1,6 @@
 "use strict";
-if (!globalThis.AtriumWorkerPool && typeof require === "function") require("../workers/worker-pool.js");
-// AtriumFieldSolver: 2D quasi-static (quasi-TEM) transmission-line field solver.
+if (!globalThis.WaffleWorkerPool && typeof require === "function") require("../workers/worker-pool.js");
+// WaffleFieldSolver: 2D quasi-static (quasi-TEM) transmission-line field solver.
 // Clean-room implementation from textbook physics (no third-party solver code).
 //
 // Method
@@ -48,38 +48,38 @@ if (!globalThis.AtriumWorkerPool && typeof require === "function") require("../w
 // Units: lengths mm; f GHz; Z ohm; C pF/mm, L nH/mm, R ohm/mm, G S/mm; delay ps/mm;
 // alpha dB/mm; roughness parameters um (Huray tile area um^2); sigma S/m.
 //
-// Geometry keys (same as AtriumImpedance.solve): structure "microstrip" | "stripline" |
+// Geometry keys (same as WaffleImpedance.solve): structure "microstrip" | "stripline" |
 // "cpwg" | "coupled-microstrip" | "coupled-stripline" | "cpwg-diff" (or "microstrip" /
-// "stripline" with s > 0 for a pair and g > 0 for coplanar ground, as AtriumImpedance),
+// "stripline" with s > 0 for a pair and g > 0 for coplanar ground, as WaffleImpedance),
 // w (bottom width), s (pair gap), g (coplanar gap), gw (side-ground width, default
 // max(10 h, 3 w, 6 g)), h (microstrip substrate), h1 / h2 (stripline dielectric above /
 // below the strip; er1 / er2 optional), t, er, tanD (default 0.02), cover {t, er, tanD}
 // (conformal solder mask / coverlay over the substrate and the traces), etch (IPC etch
 // factor E = t / undercut per side, as stackup.js draws it: top width = w - 2 t / E;
-// AtriumImpedance's closed forms use the mean width w - t / E, which is the same
-// trapezoid), freq (GHz) and rough (rms, mm) as AtriumImpedance.
+// WaffleImpedance's closed forms use the mean width w - t / E, which is the same
+// trapezoid), freq (GHz) and rough (rms, mm) as WaffleImpedance.
 // Generic form: {conductors:[{x0, x1, y, t, role:"signal"|"ground", wt? | xt0?, xt1? | etch?}],
 //   dielectrics:[{y0, y1, er, tanD, x0?, x1?}] (later entries paint over earlier ones),
 //   coats:[{t, er, tanD, ySurf}], groundPlanes:[y, ...]} (y up, x across).
 //
 // API (DOM-free; plain and typed arrays only, so the core can move to Rust/WASM):
-//   AtriumFieldSolver.solve(geom, {quality:"fast"|"normal"|"fine", fGHz, sigma,
+//   WaffleFieldSolver.solve(geom, {quality:"fast"|"normal"|"fine", fGHz, sigma,
 //       roughness:{model:"hammerstad"|"groisse"|"huray", rq | radius, N, Ahex, ratio, sr},
 //       dispersion:"djordjevic-sarkar", fRef})
 //     -> {ok, z, z0, eeff, delay, zodd, zeven, zdiff, zcommon, eeffOdd, eeffEven, kb, kf,
 //         kfPsPerMm, matrices:{C, L, G, R, C0}, loss:{alpha_c, alpha_d, total,
 //         roughnessFactor}, alpha_c, alpha_d, mesh:{nx, ny, nodes, iterations}, ms, warnings}
-//     z is Zdiff for pairs (as AtriumImpedance), else Z0. For pairs eeff/delay are the
+//     z is Zdiff for pairs (as WaffleImpedance), else Z0. For pairs eeff/delay are the
 //     odd mode and z0 = sqrt(Zodd Zeven).
-//   AtriumFieldSolver.async(geom, opts)  -> Promise of solve(): Blob worker, then
+//   WaffleFieldSolver.async(geom, opts)  -> Promise of solve(): Blob worker, then
 //     field-solver-worker.js, then synchronous on a later tick (no Worker, e.g. JSC).
-//   AtriumFieldSolver.compare(geom, opts) -> {solver, closedForm, deltaPct}
-//   AtriumFieldSolver.synthesize(geom, {target, vary:"w"|"s"|"g"|..., min, max, quality})
+//   WaffleFieldSolver.compare(geom, opts) -> {solver, closedForm, deltaPct}
+//   WaffleFieldSolver.synthesize(geom, {target, vary:"w"|"s"|"g"|..., min, max, quality})
 //     -> {ok, [vary], solves, result}: safeguarded secant on ln Z vs ln x.
-//   AtriumFieldSolver.mesh(geom, {quality:"fast"}) -> {xs, ys, nx, ny, er (cells), owner
+//   WaffleFieldSolver.mesh(geom, {quality:"fast"}) -> {xs, ys, nx, ny, er (cells), owner
 //     (nodes: -1 free, 0 ground, k+1 signal k), potential (Float32, signal 0 at 1 V), box, z}
-//   AtriumFieldSolver.roughness.{hammerstad, groisse, huray}(fGHz, params) -> K >= 1
-//   AtriumFieldSolver.dielectric.djordjevicSarkar({er, tanD, fRef GHz, f1 = 1e3 Hz,
+//   WaffleFieldSolver.roughness.{hammerstad, groisse, huray}(fGHz, params) -> K >= 1
+//   WaffleFieldSolver.dielectric.djordjevicSarkar({er, tanD, fRef GHz, f1 = 1e3 Hz,
 //     f2 = 1e12 Hz}) -> fGHz => {er, tanD}
 //
 // Accuracy at quality "normal" (tests/field-solver.cjs checks these with the stated
@@ -134,7 +134,7 @@ if (!globalThis.AtriumWorkerPool && typeof require === "function") require("../w
 //   fine       210 ms     120 ms    330 ms   780 ms      480 ms     1030 ms
 //   (t = 35 um copper; meshes of 36k-86k nodes at normal.)
 
-function AtriumFieldSolverFactory() {
+function WaffleFieldSolverFactory() {
   "use strict";
   const PI = Math.PI, ETA0 = 376.730313668, C_MM_NS = 299.792458, MU0 = 4e-7 * PI, EPS0 = 8.8541878128e-12;
   const PS_PER_MM = 1000 / C_MM_NS, SIGMA_CU = 5.8e7, NP_DB = 8.685889638;
@@ -697,7 +697,7 @@ function AtriumFieldSolverFactory() {
   }
   function compare(geom, opts = {}) {
     const solver = solve(geom, opts);
-    const I = globalThis.AtriumImpedance;
+    const I = globalThis.WaffleImpedance;
     if (!I || !solver.ok) return {solver, closedForm: null, deltaPct: null};
     const closedForm = I.solve(geom);
     const pct = (a, b) => fin(a) && fin(b) && b ? 100 * (a - b) / b : null;
@@ -713,7 +713,7 @@ function AtriumFieldSolverFactory() {
     const zAt = v => {const r = solve({...geom, [key]: v}, {quality}); return r.ok ? r.z : NaN;};
     let lo = min > 0 ? min : (geom[key] > 0 ? geom[key] / 8 : 0.01), hi = max > lo ? max : (geom[key] > 0 ? geom[key] * 8 : 10);
     let x0 = geom[key] > 0 ? Math.min(hi, Math.max(lo, +geom[key])) : Math.sqrt(lo * hi);
-    const I = globalThis.AtriumImpedance;
+    const I = globalThis.WaffleImpedance;
     if (I && (key === "w" || key === "s")) {try {const s = I.synthesize(geom, {target, vary: key, min: lo, max: hi}); if (s.ok && s[key] > 0) x0 = s[key];} catch (e) { /* closed form unavailable */ }}
     let a = Math.log(lo), b = Math.log(hi), fa = Math.log(zAt(lo) / target), fb = Math.log(zAt(hi) / target);
     if (!fin(fa) || !fin(fb)) return {ok: false, error: "The solver failed at the limits."};
@@ -736,9 +736,9 @@ function AtriumFieldSolverFactory() {
   function makeWorker() {
     if (workerBroken || typeof Worker !== "function") return null;
     try {
-      if (typeof Blob === "function" && typeof URL !== "undefined" && typeof URL.createObjectURL === "function" && typeof AtriumFieldSolverFactory === "function") {
-        const src = '"use strict";\n' + AtriumFieldSolverFactory.toString() + "\n" + AtriumFieldSolverServe.toString() + "\nAtriumFieldSolverServe(self, AtriumFieldSolverFactory());\n";
-        const worker = AtriumWorkerPool.blobWorker(src);
+      if (typeof Blob === "function" && typeof URL !== "undefined" && typeof URL.createObjectURL === "function" && typeof WaffleFieldSolverFactory === "function") {
+        const src = '"use strict";\n' + WaffleFieldSolverFactory.toString() + "\n" + WaffleFieldSolverServe.toString() + "\nWaffleFieldSolverServe(self, WaffleFieldSolverFactory());\n";
+        const worker = WaffleWorkerPool.blobWorker(src);
         if (worker) return worker;
       }
     } catch (e) { /* Blob workers may be blocked */ }
@@ -803,7 +803,7 @@ function AtriumFieldSolverFactory() {
   // Promise of solve(geom, opts) computed off the UI thread when a worker is
   // available, else synchronously on a later tick.
   function solveAsync(geom, opts = {}) {
-    const perf = globalThis.AtriumDiagnostics?.performance;
+    const perf = globalThis.WaffleDiagnostics?.performance;
     const span = perf?.queue("analysis", "request");
     return new Promise((resolve, reject) => {
       function finish(result) {
@@ -833,8 +833,8 @@ function AtriumFieldSolverFactory() {
 }
 
 // Worker entry: answers {type:"solve", id, geom, opts} with {id, result}. Serialised
-// into a Blob with AtriumFieldSolverFactory, so it must not close over anything.
-function AtriumFieldSolverServe(scope, api) {
+// into a Blob with WaffleFieldSolverFactory, so it must not close over anything.
+function WaffleFieldSolverServe(scope, api) {
   "use strict";
   scope.onmessage = event => {
     const msg = event.data || {};
@@ -845,4 +845,4 @@ function AtriumFieldSolverServe(scope, api) {
   };
 }
 
-globalThis.AtriumFieldSolver = AtriumFieldSolverFactory();
+globalThis.WaffleFieldSolver = WaffleFieldSolverFactory();

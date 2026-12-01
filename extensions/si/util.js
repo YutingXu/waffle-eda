@@ -54,5 +54,5 @@
   }
   const api = {sha256, utf8, eng, parseEng};
   if (typeof module === "object" && module && module.exports) module.exports = api;
-  if (typeof globalThis === "object" && globalThis) globalThis.AtriumSIUtil = api;
+  if (typeof globalThis === "object" && globalThis) globalThis.WaffleSIUtil = api;
 })();

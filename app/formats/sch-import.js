@@ -1,7 +1,7 @@
 "use strict";
-if (!globalThis.AtriumAltiumRecords) { if (typeof importScripts === "function" && !globalThis.AtriumEmbeddedTranslatorScripts) importScripts("../formats/altium-records.js"); else if (typeof require === "function") require("./altium-records.js"); }
-globalThis.AtriumSCH = (() => {
-  const A = Atrium;
+if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../formats/altium-records.js"); else if (typeof require === "function") require("./altium-records.js"); }
+globalThis.WaffleSCH = (() => {
+  const A = Waffle;
   const legacy = new TextDecoder("windows-1252");
   const numeric = (v, fallback=0) => Number.isFinite(Number(v)) ? Number(v) : fallback;
   const isTrue = v => /^(T|true|1)$/i.test(v || "");
@@ -20,7 +20,7 @@ globalThis.AtriumSCH = (() => {
   const KINDS=[null,"mechanical","graphical","netTie","netTieNoBom","standardNoBom","jumper"];
   const KIND_NAMES={mechanical:"mechanical",graphical:"graphical",netTie:"net tie",netTieNoBom:"net tie (no BOM)",standardNoBom:"standard (no BOM)",jumper:"jumper"};
   const recordNames={3:"IEEE symbols",5:"Bézier curves",7:"polygons",9:"pie charts",10:"rounded rectangles",11:"elliptical arcs",15:"hierarchical sheet symbols",16:"sheet entries",18:"ports",22:"No ERC markers",26:"buses",28:"text frames",30:"embedded images",32:"sheet names",33:"sheet filenames",37:"bus entries",39:"sheet templates",43:"parameter sets",45:"models",209:"notes",211:"compile masks",215:"harness connectors",216:"harness entries",217:"harness types",218:"signal harnesses",225:"blankets"};
-  function properties(text) { return AtriumAltiumRecords.properties(text, true, false); }
+  function properties(text) { return WaffleAltiumRecords.properties(text, true, false); }
   function binaryPin(bytes) {
     const d=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
     const fail=()=>{throw Error("Invalid binary pin record.");};
@@ -41,14 +41,14 @@ globalThis.AtriumSCH = (() => {
   function decodeBinary(bytes) {
     const records=[];
     for(let off=0;off<bytes.length;){
-      const found=AtriumAltiumRecords.frame(bytes,off,4,["Incomplete schematic record header.","Schematic record extends beyond the input stream."]);
+      const found=WaffleAltiumRecords.frame(bytes,off,4,["Incomplete schematic record header.","Schematic record extends beyond the input stream."]);
       off=found.end;
       let record;
       if(found.flag!==0){
         // The frame is intact, so a damaged pin is omitted and the records after it are still read.
         try{record=found.payload.length>=4 && found.payload[0]===2 ? binaryPin(found.payload) : {RECORD:"binary"};}
         catch{record={RECORD:"damaged binary pin"};}
-      }else record=AtriumAltiumRecords.propertyRecord(found.payload,true,false);
+      }else record=WaffleAltiumRecords.propertyRecord(found.payload,true,false);
       if(record.HEADER && !records.length)continue;
       records.push(record);
     }
@@ -109,7 +109,7 @@ globalThis.AtriumSCH = (() => {
       ellipse:{a:[rx*Math.cos(s),-ry*Math.sin(s)],b:[-rx*Math.sin(s),-ry*Math.cos(s)],sweep:span}};
   }
   // Bézier curves (5): cubic segments p0 c1 c2 p1 c3 c4 p2 …, sampled evenly per segment as
-  // AtriumSchCurves.bezierPoints does (sch-curves.js reads the curve back from the same samples).
+  // WaffleSchCurves.bezierPoints does (sch-curves.js reads the curve back from the same samples).
   function bezier(r) {
     const controls=vertices(r);
     if(controls.length<4||(controls.length-1)%3)return {points:controls};
@@ -178,7 +178,7 @@ globalThis.AtriumSCH = (() => {
     const lib=/\.schlib$/i.test(name);
     const doc=lib?null:A.sheet("schematic",name.replace(/\.schdoc$/i,""));
     // Stable ids (altium-ids.js): record UniqueIDs, else content; libraries keep fresh ids.
-    const ids=doc&&globalThis.AtriumAltiumIds?AtriumAltiumIds.scope(name):null;let recs=[];
+    const ids=doc&&globalThis.WaffleAltiumIds?WaffleAltiumIds.scope(name):null;let recs=[];
     if(ids)doc.id=ids.doc();
     if(doc){doc.sourceName=name;if(appearance)doc.schDrawing=sheetSettings({});documents.push(doc);}
     function liveString(text) {
@@ -244,8 +244,8 @@ globalThis.AtriumSCH = (() => {
           return null;
         };
         const onWire=(p,i)=>i.points.some((q,k)=>k>0&&A.nearSegment(p,i.points[k-1],q)<.0001);
-        const label=i=>i.kind==="netlabel"&&!globalThis.AtriumSchObjects?.isBus?.(i.text);
-        const NI=globalThis.AtriumNetIntent,key=q=>q.name.toUpperCase();
+        const label=i=>i.kind==="netlabel"&&!globalThis.WaffleSchObjects?.isBus?.(i.text);
+        const NI=globalThis.WaffleNetIntent,key=q=>q.name.toUpperCase();
         // The pair is the net name without its polarity suffix (CAN_P → CAN), as Altium names it.
         const legOf=net=>{
           if(NI?.polarity){const p=NI.polarity(net);return p&&{base:String(p.stem||"").replace(/^.*\//,"")||net,polarity:p.known===false?0:p.polarity};}
@@ -705,7 +705,7 @@ globalThis.AtriumSCH = (() => {
           const item={id:A.id(),kind:"part",def:matched.id,ref:c.ref||c.prefix+"?",value,link:ids&&records[c.index]?.UNIQUEID?ids.link("part:"+records[c.index].UNIQUEID):A.id(),pinNets:{},...xy(c.origin),angle:c.angle};
           if(c.mirror)item.mirror=true;
           if(c.mode>0)item.alt=true;
-          const sourceId=ids&&globalThis.AtriumAltiumIds.sourceLink(records[c.index]?.UNIQUEID);
+          const sourceId=ids&&globalThis.WaffleAltiumIds.sourceLink(records[c.index]?.UNIQUEID);
           if(sourceId)item.link=item.altiumSourceId=sourceId;
           if(appearance && (c.refPaint||c.valuePaint))item.schPaint={...(c.refPaint?{ref:c.refPaint}:{}),...(c.valuePaint?{value:c.valuePaint}:{})};
           // Altium reserves part zero for common graphics. Its designator stores the base

@@ -8,10 +8,10 @@ if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "nav-common", "spatial", "board-shape", "stackup", "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals",
   "rules", "viastack", "polygon-pour", "connectivity", "drc", "checks", "drc-view", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
-const V = AtriumDRCView, PP = AtriumPolygonPour, R = AtriumRules;
-const defs = new Map(AtriumParts.catalogue.map(p => [p.id, p]));
+const V = WaffleDRCView, PP = WafflePolygonPour, R = WaffleRules;
+const defs = new Map(WaffleParts.catalogue.map(p => [p.id, p]));
 const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
-const doc = Atrium.sheet("pcb", "Scope");
+const doc = Waffle.sheet("pcb", "Scope");
 doc.outline = rect(0, 0, 30, 20);
 doc.items = [
   {...PP.make(rect(1, 1, 29, 19), {net: "GND", layer: "Top", pourIndex: 0}), id: "poly"},

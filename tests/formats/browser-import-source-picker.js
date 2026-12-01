@@ -9,7 +9,7 @@ const ROOT = path.resolve(__dirname, "../.."), p = name => path.join(ROOT,"tests
 const pickerButton = page => page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Open…", exact:true});
 const saveButton = page => page.getByRole("button",{name:"Save",exact:true});
 const firstSave = page => page.locator("dialog.import-save-sheet").filter({has:page.locator("h2",{hasText:/as a Waffle project/})});
-const editorSource = page => page.evaluate(()=>AtriumNavHost.fileSession().imported.sourceFile.name);
+const editorSource = page => page.evaluate(()=>WaffleNavHost.fileSession().imported.sourceFile.name);
 
 async function run(browser) {
   const app = createStaticServer({
@@ -96,8 +96,8 @@ async function run(browser) {
     await page.goto(url);
     return page;
   }
-  const settle = page => page.waitForFunction(()=>globalThis.AtriumNavHost?.importSession()?.state==="unsaved");
-  const saved = page => page.waitForFunction(()=>AtriumNavHost.importSession()?.state==="export-preferred"&&!AtriumNavHost.isDirty());
+  const settle = page => page.waitForFunction(()=>globalThis.WaffleNavHost?.importSession()?.state==="unsaved");
+  const saved = page => page.waitForFunction(()=>WaffleNavHost.importSession()?.state==="export-preferred"&&!WaffleNavHost.isDirty());
   const outputHash = async (page,file) => digest(Buffer.from(await page.evaluate(file=>proof.read(file),file)));
   async function remember(page) {
     await saveButton(page).click();
@@ -110,7 +110,7 @@ async function run(browser) {
   }
   async function saveAgain(page,delta) {
     await page.evaluate(delta=>{
-      const h=AtriumNavHost, trace=h.doc().items.find(item=>item.kind==="track");
+      const h=WaffleNavHost, trace=h.doc().items.find(item=>item.kind==="track");
       h.edit(()=>{trace.width+=delta;},"Change routed track width");
     },delta);
     await saveButton(page).click();
@@ -123,7 +123,7 @@ async function run(browser) {
     await firstSave(page).getByRole("button",{name:"Save as Waffle Project…",exact:true}).click();
     const [archive]=await Promise.all([page.waitForEvent("download"),
       page.getByRole("button",{name:"Download Format 2 ZIP",exact:true}).click()]);
-    await page.waitForFunction(()=>AtriumNavHost.folderProject()?.temporary && !AtriumNavHost.importSession());
+    await page.waitForFunction(()=>WaffleNavHost.folderProject()?.temporary && !WaffleNavHost.importSession());
     return fs.readFile(await archive.path());
   }
   try {
@@ -139,7 +139,7 @@ async function run(browser) {
     assert.deepEqual(await initial.evaluate(()=>openCalls),[{multiple:true}]);
     assert.deepEqual(await initial.evaluate(()=>fileReads),["Board.kicad_pcb"]);
     assert.equal(await editorSource(initial),"Board.kicad_pcb");
-    const sourceKey=await initial.evaluate(()=>AtriumNavHost.importSession().sourceKey);
+    const sourceKey=await initial.evaluate(()=>WaffleNavHost.importSession().sourceKey);
     await remember(initial);
     const first=await outputHash(initial,output);
     await initial.close();
@@ -158,12 +158,12 @@ async function run(browser) {
     assert.deepEqual(childOpening.events,[false],"the transferred selection announces the child's project open once");
     assert.match(childOpening.progress[0],/^Opening Board…/,"the new editor window shows opening progress");
     assert.equal(childOpening.welcome,false,"the explicit project window skips Welcome");
-    assert.equal(await otherWindow.evaluate(()=>AtriumNavHost.fileSession().imported.sourceFile.fileHandle instanceof FileSystemFileHandle),true);
+    assert.equal(await otherWindow.evaluate(()=>WaffleNavHost.fileSession().imported.sourceFile.fileHandle instanceof FileSystemFileHandle),true);
     await reopened.close();
 
     const separate=await open([b],undefined,otherOutput);
     await pickerButton(separate).click();await settle(separate);
-    assert.equal(await separate.evaluate(()=>AtriumNavHost.importSession().sourceKey),sourceKey,"copies share identical source bytes");
+    assert.equal(await separate.evaluate(()=>WaffleNavHost.importSession().sourceKey),sourceKey,"copies share identical source bytes");
     await saveButton(separate).click();
     await firstSave(separate).waitFor();
     await separate.keyboard.press("Escape");
@@ -196,8 +196,8 @@ async function run(browser) {
 
     const multi=await open(["source-a/root.kicad_sch","source-a/child.kicad_sch"]);
     await pickerButton(multi).click();await settle(multi);
-    assert.equal(await multi.evaluate(()=>AtriumNavHost.fileSession().imported.sourceFiles.length),2);
-    assert.equal(await multi.evaluate(()=>AtriumNavHost.fileSession().imported.sourceFiles.every(f=>f.fileHandle instanceof FileSystemFileHandle)),true);
+    assert.equal(await multi.evaluate(()=>WaffleNavHost.fileSession().imported.sourceFiles.length),2);
+    assert.equal(await multi.evaluate(()=>WaffleNavHost.fileSession().imported.sourceFiles.every(f=>f.fileHandle instanceof FileSystemFileHandle)),true);
     const portable="saved/Project.zip", archiveBytes=await downloadWaffle(multi);
     await multi.evaluate(({portable,bytes})=>proof.write(portable,bytes),{portable,bytes:archiveBytes.toString("base64")});
     await multi.close();
@@ -205,7 +205,7 @@ async function run(browser) {
     const fromZip=await open([portable]);
     await pickerButton(fromZip).click();
     await fromZip.getByRole("dialog",{name:"Open project ZIP"}).getByRole("button",{name:"Open project",exact:true}).click();
-    await fromZip.waitForFunction(()=>AtriumNavHost.folderProject()?.temporary && !AtriumNavHost.importSession());
+    await fromZip.waitForFunction(()=>WaffleNavHost.folderProject()?.temporary && !WaffleNavHost.importSession());
     await fromZip.close();
 
     const nativeFolder=path.join(ROOT,"mcp/examples/sensor-interface"), manifest=await fs.readFile(path.join(nativeFolder,"Board.waffle"));
@@ -215,7 +215,7 @@ async function run(browser) {
     const [folder]=await Promise.all([fromManifest.waitForEvent("filechooser"),
       fromManifest.getByRole("dialog",{name:"Open project folder"}).getByRole("button",{name:"Choose folder…"}).click()]);
     await folder.setFiles(nativeFolder);
-    await fromManifest.waitForFunction(()=>AtriumNavHost.folderProject()?.temporary && !AtriumNavHost.importSession());
+    await fromManifest.waitForFunction(()=>WaffleNavHost.folderProject()?.temporary && !WaffleNavHost.importSession());
     await fromManifest.close();
 
     const cancel=await open([],"cancel");
@@ -224,19 +224,19 @@ async function run(browser) {
     // A cancelled pick leaves the modal Welcome open, so Open… is tried again from there.
     await pickerButton(cancel).click();
     await cancel.waitForFunction(()=>openCalls.length===2);
-    assert.deepEqual(await cancel.evaluate(()=>[openCalls.length,htmlFallback,AtriumNavHost.isStarter()]),[2,0,true]);
+    assert.deepEqual(await cancel.evaluate(()=>[openCalls.length,htmlFallback,WaffleNavHost.isStarter()]),[2,0,true]);
     await cancel.close();
 
     const oversized=await open([a],"oversize");
     await pickerButton(oversized).click();
     await oversized.getByRole("dialog",{name:"Couldn’t open this file"}).getByText(/size or file count limit/).waitFor();
-    assert.deepEqual(await oversized.evaluate(()=>[fileReads,headerReads,fullReads,AtriumNavHost.isStarter()]),[["Board.kicad_pcb"],[],0,true]);
+    assert.deepEqual(await oversized.evaluate(()=>[fileReads,headerReads,fullReads,WaffleNavHost.isStarter()]),[["Board.kicad_pcb"],[],0,true]);
     await oversized.close();
 
     const unrelated=await open([a,"source-a/unrecognised.txt"]);
     await pickerButton(unrelated).click();
     await unrelated.getByRole("dialog",{name:"Couldn’t open this file"}).getByText(/Unrecognised input/).waitFor();
-    const discovery=await unrelated.evaluate(()=>({headers:headerReads,full:fullReads,starter:AtriumNavHost.isStarter()}));
+    const discovery=await unrelated.evaluate(()=>({headers:headerReads,full:fullReads,starter:WaffleNavHost.isStarter()}));
     assert.equal(discovery.headers.length,2);
     assert.ok(discovery.headers.every(size=>size<=65536));
     assert.deepEqual([discovery.full,discovery.starter],[0,true]);
@@ -249,14 +249,14 @@ async function run(browser) {
     const html=await open([],"unavailable");
     const [fallback]=await Promise.all([html.waitForEvent("filechooser"),pickerButton(html).click()]);
     await fallback.setFiles(p("demo.kicad_pcb"));await settle(html);
-    assert.equal(await html.evaluate(()=>AtriumNavHost.fileSession().imported.sourceFile.fileHandle),undefined);
+    assert.equal(await html.evaluate(()=>WaffleNavHost.fileSession().imported.sourceFile.fileHandle),undefined);
 
     const abandoned=await open([b]);
     await pickerButton(abandoned).click();await settle(abandoned);
     const beforeRecovery=await abandoned.evaluate(async()=>{
-      const host=AtriumNavHost, track=host.doc().items.find(item=>item.kind==="track");
+      const host=WaffleNavHost, track=host.doc().items.find(item=>item.kind==="track");
       host.edit(()=>{track.width=.79;},"Change routed track width");
-      await AtriumForeignDrafts.flush(host);
+      await WaffleForeignDrafts.flush(host);
       return {id:host.importSession().id,track:track.id};
     });
     await abandoned.close();
@@ -265,13 +265,13 @@ async function run(browser) {
       .getByRole("button",{name:"Restore Draft",exact:true}).click();
     await settle(recovery);
     const restored=await recovery.evaluate(id=>{
-      const host=AtriumNavHost;
+      const host=WaffleNavHost;
       return {id:host.importSession().id,width:host.doc().items.find(item=>item.id===id).width,
         handle:!!host.fileSession().imported.sourceFile.fileHandle,dirty:host.isDirty()};
     },beforeRecovery.track);
     assert.deepEqual(restored,{id:beforeRecovery.id,width:.79,handle:false,dirty:true});
     assert.ok((await downloadWaffle(recovery)).length>0);
-    await recovery.waitForFunction(async id=>!(await AtriumFolderDrafts.storage.list("foreign-import-v1")).some(draft=>draft.writer===id),beforeRecovery.id);
+    await recovery.waitForFunction(async id=>!(await WaffleFolderDrafts.storage.list("foreign-import-v1")).some(draft=>draft.writer===id),beforeRecovery.id);
     assert.equal(await recovery.evaluate(()=>saveCalls),0);
     assert.equal(await outputHash(recovery,otherOutput),otherSecond);
     console.log("PASS actual Open, multi-select, cross-window handle, current manifest and ZIP, cancel, bounded discovery, renamed inputs, HTML fallback, independent remembered destinations for byte-identical copies, and ordinary recovered draft");

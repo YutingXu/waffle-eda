@@ -11,9 +11,9 @@
   if (!channel) return;
   window.__waffleSystemAccent = color => {
     const accent = /^#[a-f0-9]{6}$/i.test(color || "") ? color : null;
-    if (accent === window.__atriumHostAccent) return;
-    window.__atriumHostAccent = accent;
-    globalThis.AtriumTheme?.apply();
+    if (accent === window.__waffleHostAccent) return;
+    window.__waffleHostAccent = accent;
+    globalThis.WaffleTheme?.apply();
   };
   const send = channel.postMessage.bind(channel), stringify = JSON.stringify;
   let settleWorkspaceLaunch;
@@ -41,7 +41,7 @@
     }
     if (window.__waffleWorkspaceLaunch) {
       settleWorkspaceLaunch = () => {
-        const host = globalThis.AtriumNavHost;
+        const host = globalThis.WaffleNavHost;
         if (host?.isStarter?.() === false) present(host);
         else send('{"action":"workspaceLaunchFailed"}');
       };
@@ -52,7 +52,7 @@
       let checks = 0, recovery, recovered = false;
       function check() {
         if (ready || d.readyState === "loading") return;
-        const host = globalThis.AtriumNavHost;
+        const host = globalThis.WaffleNavHost;
         const projectOpen = host?.isStarter?.() === false;
         const dialog = d.querySelector("dialog[open]");
         if (!dialog && !projectOpen && !welcomeDisabled()) return;
@@ -60,10 +60,10 @@
         present(dialog?.matches?.(".sp-dialog.sp-launch") ? null : host);
       }
       function welcomeDisabled() {
-        if (d.readyState !== "complete" || window.__atriumOpeningProject ||
-            globalThis.AtriumPref?.get("general.startPage") !== "never") return false;
+        if (d.readyState !== "complete" || window.__waffleOpeningProject ||
+            globalThis.WafflePref?.get("general.startPage") !== "never") return false;
         // Recovery may still reopen a project when Welcome is disabled.
-        recovery ??= Promise.resolve(globalThis.AtriumAutosave?.boot?.()).catch(() => {}).then(() => { recovered = true; check(); });
+        recovery ??= Promise.resolve(globalThis.WaffleAutosave?.boot?.()).catch(() => {}).then(() => { recovered = true; check(); });
         return recovered;
       }
       const dialogs = new MutationObserver(check);
@@ -83,11 +83,11 @@
   const dialogRequests = new Set(["open", "pick", "chooseProjectFolder", "chooseLibraryFolder", "externalToolChoose",
     "folderPickAsset", "folderResolve", "nativeMemberExportCopy", "installProjectArchive", "folderConvertSibling",
     "reselectImportSave", "importSaveChoice", "writeImportExport", "export", "exportBinaryCopy", "printPDF"]);
-  let next = window.__atriumBridgeRequestBase || 0;
+  let next = window.__waffleBridgeRequestBase || 0;
   function request(action, payload = {}, verificationNonce, measure = true) {
     const id = ++next;
     // Elapsed round-trip time includes the host, IPC and any system picker.
-    const timing = measure && !untimedRequests.has(action) ? globalThis.AtriumDiagnostics?.performance?.begin("native", "request") : null;
+    const timing = measure && !untimedRequests.has(action) ? globalThis.WaffleDiagnostics?.performance?.begin("native", "request") : null;
     return new Promise((resolve, reject) => {
       setPending(id,{resolve,reject,verificationNonce,verificationLease:verificationNonce && payload.lease,
         timing,dialog:!!timing && dialogRequests.has(action)});
@@ -220,7 +220,7 @@
     return {badge, intent};
   }
   const macPresenter = () => macShortcuts ??= macShortcutPresenter();
-  window.__atriumReceive = (id,result,error)=>receive(id,result,error,false);
+  window.__waffleReceive = (id,result,error)=>receive(id,result,error,false);
   if (random) Object.defineProperty(window,"__waffleReceiveVerifiedFolderRead",{
     value:(id,result,error)=>receive(id,result,error,true)
   });
@@ -240,34 +240,34 @@
   // cancelled panel or a failed save is false and the window stays open. With report, the outcome
   // also goes to the host as {action:"saveForClose", saved} (WebKitGTK and WebView2 cannot await a
   // script's promise); the page's "dirty" report always comes first.
-  window.__atriumSaveForClose = async report => {
+  window.__waffleSaveForClose = async report => {
     let saved = false;
     try {
-      const editor = globalThis.AtriumNavHost;
+      const editor = globalThis.WaffleNavHost;
       saved = typeof editor?.saveProject === "function" && await (editor.saveAll?.() ?? editor.saveProject()) !== false && !editor.isDirty();
     } catch { saved = false; }
     if (report) channel.postMessage(JSON.stringify({action: "saveForClose", saved}));
     return saved;
   };
-  window.__atriumReviewForeignClose = async (id, report, deferDiscard = false) => {
-    const host=globalThis.AtriumNavHost;
+  window.__waffleReviewForeignClose = async (id, report, deferDiscard = false) => {
+    const host=globalThis.WaffleNavHost;
     let approved=false;
     try {
       if (id && host?.importSession?.()?.id===id)
-        approved=await globalThis.AtriumForeignDrafts.review(host,deferDiscard);
+        approved=await globalThis.WaffleForeignDrafts.review(host,deferDiscard);
     } catch (e) { host?.info?.(e.message); }
     if (report) channel.postMessage(JSON.stringify({action:"foreignCloseReviewed",importId:id,approved:approved===true}));
     return approved===true;
   };
-  window.__atriumFinishForeignClose = (id,commit) =>
-    globalThis.AtriumForeignDrafts.finishReview(globalThis.AtriumNavHost,id,commit);
+  window.__waffleFinishForeignClose = (id,commit) =>
+    globalThis.WaffleForeignDrafts.finishReview(globalThis.WaffleNavHost,id,commit);
   let dropInput, dropIntent = 0;
   function watchDropTarget(grant) {
     if (!webview) return;
     const intent = ++dropIntent;
     if (!grant) { dropInput?.watch(null); return; }
     if (dropInput) { dropInput.watch(grant); return; }
-    globalThis.AtriumLazy?.need("AtriumNotebookNativeInput").then(module => {
+    globalThis.WaffleLazy?.need("WaffleNotebookNativeInput").then(module => {
       if (dropIntent !== intent) return;
       dropInput = module.create({
         target: options => request("notebookDropTarget",options),
@@ -278,13 +278,13 @@
     }, () => {});
   }
   window.__waffleOpenLink = async url => {
-    const lazy = globalThis.AtriumLazy;
+    const lazy = globalThis.WaffleLazy;
     if (!lazy || typeof url !== "string" || url.length > 114 || !url.startsWith("waffle://")) return false;
     try {
-      const prefs = await lazy.need("AtriumPrefs");
+      const prefs = await lazy.need("WafflePrefs");
       if (prefs.get("butter.links") !== true) return false;
-      return (await lazy.need("AtriumLinksDesktop")).receive(url);
-    } catch (error) {globalThis.AtriumNavHost?.info(error.message); return false;}
+      return (await lazy.need("WaffleLinksDesktop")).receive(url);
+    } catch (error) {globalThis.WaffleNavHost?.info(error.message); return false;}
   };
   // WebView2 replies arrive as host messages: {id,result,error} or {command}.
   webview?.addEventListener("message", event => {
@@ -306,20 +306,20 @@
     if (message.type === "workspaceWindow") return window.__waffleWorkspaceEvent(message.event);
     if (message.type === "lanSocket") return lanSocketEvent(message);
     if (message.type === "copyNativeDocuments") {
-      if (typeof message.error === "string") return globalThis.AtriumNavHost?.info(message.error);
+      if (typeof message.error === "string") return globalThis.WaffleNavHost?.info(message.error);
       if (Array.isArray(message.files)) return window.__waffleCopyNativeDocuments?.(message.files);
       return;
     }
-    if (typeof message.id === "number") window.__atriumReceive(message.id, message.result ?? null, message.error ?? null);
-    else if (message.command === "pause-extensions") globalThis.AtriumExtensions?.pauseAll?.();
-    else if (message.command === "review-foreign-close") window.__atriumReviewForeignClose(message.importId,true);
-    else if (message.command === "save-for-close") window.__atriumSaveForClose(true);
+    if (typeof message.id === "number") window.__waffleReceive(message.id, message.result ?? null, message.error ?? null);
+    else if (message.command === "pause-extensions") globalThis.WaffleExtensions?.pauseAll?.();
+    else if (message.command === "review-foreign-close") window.__waffleReviewForeignClose(message.importId,true);
+    else if (message.command === "save-for-close") window.__waffleSaveForClose(true);
     else if (typeof message.command === "string") window.dispatchEvent(new CustomEvent("atrium-command",{detail:message.command}));
   });
   // Same-network WebSockets through the Windows host (LanSockets.cs): a secure page cannot open ws://
   // to this computer or the local network itself (mixed content, local network access checks). The
   // host connects only to ws:// on loopback or a private address. lanOpen(url) gives the socket shape
-  // AtriumCollabPair.socketClass wraps as a WebSocket, or null when nothing answered.
+  // WaffleCollabPair.socketClass wraps as a WebSocket, or null when nothing answered.
   const lanSockets = new Map();
   async function lanOpen(url) {
     const opened = await request("lanConnect", {url: String(url)}).catch(() => null);
@@ -385,7 +385,7 @@
   const cancelTypedDrop = token => send(stringify({action:"butterDropCancel",token}));
   const finishTypedDrop = (token,handled) => send(stringify({action:"butterDropFinish",token,handled:handled===true}));
   window.__waffleNativeDropOffer = async (token, x, y, file) => {
-    const host = globalThis.AtriumNavHost, prefs = globalThis.AtriumPrefs;
+    const host = globalThis.WaffleNavHost, prefs = globalThis.WafflePrefs;
     const canvas = host?.canvas(), doc = host?.doc(), project = host?.project(), revision = host?.revision();
     const clientX = x * window.innerWidth, clientY = y * window.innerHeight;
     if (!file || prefs?.get("butter.drop") !== true || !canvas || document.elementFromPoint(clientX,clientY) !== canvas ||
@@ -409,7 +409,7 @@
       try {transfer = await request("butterDropTake",{token});}
       finally {readSignal?.removeEventListener("abort",cancel);}
       if (signal.aborted || readSignal?.aborted || !transfer) throw new DOMException("Drop cancelled","AbortError");
-      const {data,name,mime} = transfer, D = globalThis.AtriumDrop;
+      const {data,name,mime} = transfer, D = globalThis.WaffleDrop;
       const metadata = D.fileMetadata(selected,true);
       const actual = D.fileMetadata({name,mime,size:null},true);
       if (actual.kind !== metadata.kind || actual.mime !== metadata.mime || !selected.virtual && metadata.name !== name ||
@@ -426,7 +426,7 @@
       return bytes;
     }
     try {
-      const Drop = await globalThis.AtriumLazy.need("AtriumDropEditor");
+      const Drop = await globalThis.WaffleLazy.need("WaffleDropEditor");
       if (signal.aborted || host.doc() !== doc || host.project() !== project || host.revision() !== revision) return true;
       return await Drop.handle({isTrusted:true,target:canvas,clientX,clientY,files:[file]},host,
         () => true,{load,signal});
@@ -501,11 +501,11 @@
   }
   window.__waffleWorkspaceEvent = async event => {
     try {
-      const client = await globalThis.AtriumLazy?.need("AtriumProjectWindowClient");
+      const client = await globalThis.WaffleLazy?.need("WaffleProjectWindowClient");
       return await client?.receive(event);
     } finally {
       if (event.type === "arrival") {
-        window.__atriumOpeningProject = false;
+        window.__waffleOpeningProject = false;
         settleWorkspaceLaunch?.();
       }
     }
@@ -557,7 +557,7 @@
     nativeMemberCommit(options){return request("nativeMemberCommit",options);},
     nativeMemberExportCopy(options){return request("nativeMemberExportCopy",options);},
     nativeMemberClose(options){return request("nativeMemberClose",typeof options === "string" ? {grant:options} : options);},
-    finishedOpening(success){window.__atriumOpeningProject=false;channel.postMessage(JSON.stringify({action:"finishedOpening",success:success===true}));},
+    finishedOpening(success){window.__waffleOpeningProject=false;channel.postMessage(JSON.stringify({action:"finishedOpening",success:success===true}));},
     acceptHistorySource(files) {
       const selected = files.map(f => historyFiles.get(f)).filter(Boolean);
       this.clearProjectPath();
@@ -639,7 +639,7 @@
       const size=approved?.size ?? file.size;
       if(!origin || size<1 || size>128*1048576)throw Error("Choose, paste or drop an image first.");
       mediaTransfers.delete(file);
-      const bytes=approved ? globalThis.AtriumDrop.consumeMedia(approved,file) : new Uint8Array(await file.arrayBuffer());
+      const bytes=approved ? globalThis.WaffleDrop.consumeMedia(approved,file) : new Uint8Array(await file.arrayBuffer());
       return request("notebookTransfer",{grant,ownerId,origin,mediaType,name:file.name,data:encodeBytes(bytes)});
     },
     importSaveKey(file) {return importKeys.get(file) || null;},
@@ -717,8 +717,8 @@
     lanStop(){return request("lanStop");},
     lanBrowse(){return request("lanBrowse");},
     // The WebSocket class for ws:// on this network (Windows): the editor's own look-alike over the host's socket.
-    ...(webview ? {async lanSocket(){return (globalThis.AtriumCollabPair || await globalThis.AtriumLazy.need("AtriumCollabPair")).socketClass(lanOpen);}} : {}),
-    setDirty(dirty, projectName){const host=globalThis.AtriumNavHost;const id=globalThis.AtriumForeignDrafts?.needsReview(host) && host.importSession?.()?.id;channel.postMessage(JSON.stringify({action:"dirty",dirty:!!dirty,projectName:typeof projectName === "string" ? projectName : null,...(typeof id==="string" ? {importId:id} : {})}));},
+    ...(webview ? {async lanSocket(){return (globalThis.WaffleCollabPair || await globalThis.WaffleLazy.need("WaffleCollabPair")).socketClass(lanOpen);}} : {}),
+    setDirty(dirty, projectName){const host=globalThis.WaffleNavHost;const id=globalThis.WaffleForeignDrafts?.needsReview(host) && host.importSession?.()?.id;channel.postMessage(JSON.stringify({action:"dirty",dirty:!!dirty,projectName:typeof projectName === "string" ? projectName : null,...(typeof id==="string" ? {importId:id} : {})}));},
     crashHistory(){return request("crashHistory");},
     async supportDiagnostics(){
       const info = await request("supportDiagnostics").catch(() => null);
@@ -737,7 +737,7 @@
       return Object.keys(counts).length ? {...facts, rendererTerminations:counts} : facts;
     },
     startRecoverySession(session){channel.postMessage(JSON.stringify({action:"recoverySession",session}));},
-    ...(globalThis.document?.documentElement?.dataset?.atriumNativeTitlebar === "macos" ? {
+    ...(globalThis.document?.documentElement?.dataset?.waffleNativeTitlebar === "macos" ? {
       macShortcutGlyphs,
       // Help › Troubleshooting › Input Diagnostics: collection belongs to the open inspector.
       inputDiagnostics(operation = "read"){
@@ -748,7 +748,7 @@
       macShortcutBadge(node, visual, spoken){macPresenter().badge(node, visual, spoken);}
     } : {}),
     // Recent projects for the command palette: a cached list, fetched on first use.
-    recentFiles(){if(!recentAsked){recentAsked=true;window.AtriumHost.refreshRecentFiles();}return recent;},
+    recentFiles(){if(!recentAsked){recentAsked=true;window.WaffleHost.refreshRecentFiles();}return recent;},
     refreshRecentFiles({metadataOnly=false}={}){
       if(metadataOnly)return request("recentFiles",{metadataOnly:true}).then(list=>Array.isArray(list)?list:[],()=>recent);
       return request("recentFiles").then(list=>{recent=Array.isArray(list)?list:[];return recent;},()=>recent);
@@ -791,7 +791,7 @@
       return file;
     }
   });
-  if (random) Object.defineProperty(window,"AtriumHost",{value:host});
-  else window.AtriumHost = host;
+  if (random) Object.defineProperty(window,"WaffleHost",{value:host});
+  else window.WaffleHost = host;
   let recent=[],recentAsked=false;
 })();

@@ -9,10 +9,10 @@ for (const m of ["model", "impedance", "stackup", "altium-stackup", "altium-reco
   require(appFile(m + ".js"));
 }
 
-const P = AtriumAltiumStackup;
-const S = AtriumStackup;
-const R = AtriumRules;
-const D = AtriumAltiumRules;
+const P = WaffleAltiumStackup;
+const S = WaffleStackup;
+const R = WaffleRules;
+const D = WaffleAltiumRules;
 const close = (a, b, eps = 1e-5, msg) => assert.ok(Math.abs(a - b) <= eps, (msg ? msg + ": " : "") + a + " != " + b);
 
 // 1. 6-layer V8 stackup with planes, prepregs, cores, via spans, and impedance profiles.
@@ -192,7 +192,7 @@ const sample6L = [
   close(d90.layers.Top.gap, 5 * 0.0254, 1e-6);
 
   // End-to-end .stackup + .RUL impedance GUID linking & mid-layer rule resolution.
-  const board = Atrium.sheet("pcb", "Board");
+  const board = Waffle.sheet("pcb", "Board");
   board.stackup = st;
   board.sourceRuleLayers = rU8.ruleLayers;
   const rulBytes = Buffer.from([
@@ -245,7 +245,7 @@ const sample6L = [
   assert.deepEqual(parsed4.stackup.layers.map(l => l.type), ["Signal", "Dielectric", "Signal", "Dielectric", "Signal", "Dielectric", "Signal"]);
   assert.equal(parsed4.stackup.layers[1].dielectric, "Prepreg");
   assert.equal(parsed4.stackup.layers[3].dielectric, "Core");
-  const b4 = Atrium.sheet("pcb", "Sig4");
+  const b4 = Waffle.sheet("pcb", "Sig4");
   b4.stackup = parsed4.stackup;
   const r4 = R.replaceWithSource(R.migrate(R.defaults()), D.read(Buffer.from(
     "RULEKIND=Width|NAME=W4|ENABLED=TRUE|NETSCOPE=AnyNet|LAYERKIND=SameLayer|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|PRIORITY=1|MINLIMIT=5mil|MAXLIMIT=10mil|MIDLAYER1_MAXWIDTH=6mil"

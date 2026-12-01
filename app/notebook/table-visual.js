@@ -1,6 +1,6 @@
 "use strict";
-globalThis.AtriumTableVisual = (() => {
-  const G=globalThis,T=G.AtriumTableData,X=G.AtriumTableExchange;
+globalThis.WaffleTableVisual = (() => {
+  const G=globalThis,T=G.WaffleTableData,X=G.WaffleTableExchange;
   const positions=new WeakMap();
   function offsets(axis,key,fallback) {
     let out=positions.get(axis);if(out)return out;
@@ -36,14 +36,14 @@ globalThis.AtriumTableVisual = (() => {
   function values(project,doc,item,context={}) {
     const s=item.widget.state;
     let report;
-    if(T.contentKinds(s).has("formula") && G.AtriumTableFormulas)
-      report=context.formulaReport?.() ?? G.AtriumTableFormulas.report(project,doc,item,context);
+    if(T.contentKinds(s).has("formula") && G.WaffleTableFormulas)
+      report=context.formulaReport?.() ?? G.WaffleTableFormulas.report(project,doc,item,context);
     const value=(rowId,columnId)=>{
       const content=T.get(s,rowId,columnId)?.content;
       if(!content)return "";
       if(content.kind==="formula"){const v=report?.value(rowId,columnId);return v?.ok?v.display:v?.diagnostic?.message || "Formula unavailable";}
-      if(content.kind==="field"||content.kind==="calculation")return G.AtriumSheetWidgets.resolveCell(project,doc,content,context).text;
-      if(content.kind==="rich")return G.AtriumNotebook?.bodyText(content.richText,project,doc,context)?.text ?? X.plain(content);
+      if(content.kind==="field"||content.kind==="calculation")return G.WaffleSheetWidgets.resolveCell(project,doc,content,context).text;
+      if(content.kind==="rich")return G.WaffleNotebook?.bodyText(content.richText,project,doc,context)?.text ?? X.plain(content);
       return X.plain(content);
     };
     value.formulaReport=report;
@@ -98,11 +98,11 @@ globalThis.AtriumTableVisual = (() => {
         ctx.strokeStyle=ink(colour);ctx.lineWidth=.3;ctx.beginPath();ctx.moveTo(line[0],line[1]);ctx.lineTo(line[2],line[3]);ctx.stroke();
       }
       const rect={x:bx+pad,y:by+pad,w:bw-2*pad,h:bh-2*pad,size:1.85};
-      const bitmap=content?.kind==="image" && (assets ? assets.get?.(content.assetRef.sha256) : G.AtriumNotebookImages?.visibleAsset(doc.id,content.assetRef,bw,bh,scale));
+      const bitmap=content?.kind==="image" && (assets ? assets.get?.(content.assetRef.sha256) : G.WaffleNotebookImages?.visibleAsset(doc.id,content.assetRef,bw,bh,scale));
       if(bitmap?.surface||bitmap?.bitmap){
         const ratio=Math.min(rect.w/bitmap.width,rect.h/bitmap.height);ctx.drawImage(bitmap.surface||bitmap.bitmap,rect.x,rect.y,bitmap.width*ratio,bitmap.height*ratio);
-      } else if(content?.kind==="math"&&G.AtriumMath)G.AtriumMath.drawItem(ctx,{...rect,text:content.tex,math:true},ink(st.color||"text"));
-      else if(content?.kind==="rich"&&G.AtriumRichText)G.AtriumRichText.draw(ctx,{...rect,richText:content.richText},{project,doc,scale,print:context.print===true || context.purpose==="print"});
+      } else if(content?.kind==="math"&&G.WaffleMath)G.WaffleMath.drawItem(ctx,{...rect,text:content.tex,math:true},ink(st.color||"text"));
+      else if(content?.kind==="rich"&&G.WaffleRichText)G.WaffleRichText.draw(ctx,{...rect,richText:content.richText},{project,doc,scale,print:context.print===true || context.purpose==="print"});
       else{
         ctx.font=(st.italic?"italic ":"")+(header||st.bold?"bold ":"")+"1.85px system-ui";ctx.fillStyle=ink(st.color||(row.removed?"muted":"text"));
         ctx.textAlign=st.align||"left";ctx.textBaseline=st.vertical==="top"?"top":st.vertical==="bottom"?"bottom":"middle";
@@ -144,7 +144,7 @@ globalThis.AtriumTableVisual = (() => {
       return raster({box,alt:v.fallback.text||"Table",scale},ctx=>draw(ctx,v,{x:item.x,y:item.y,w:item.w,h:item.h,assets,scale}));
     });
   }
-  if(G.AtriumNotebookForeign)registerForeign(G.AtriumNotebookForeign);
+  if(G.WaffleNotebookForeign)registerForeign(G.WaffleNotebookForeign);
   return Object.freeze({layout,projectedCell,view,values,draw,imageRequests,registerForeign});
 })();
-if(typeof module!=="undefined")module.exports=globalThis.AtriumTableVisual;
+if(typeof module!=="undefined")module.exports=globalThis.WaffleTableVisual;

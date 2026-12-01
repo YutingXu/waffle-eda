@@ -1,6 +1,6 @@
 "use strict";
 // An Altium-style Messages panel. Features feed it groups of messages:
-//   AtriumMessages.show(ctx, {title, group, messages:[{class, source, text, document, documentId, objectId, point, time, activate}]})
+//   WaffleMessages.show(ctx, {title, group, messages:[{class, source, text, document, documentId, objectId, point, time, activate}]})
 // Showing a group replaces that group's earlier messages and keeps the others.
 // The panel is a docked region, not a <dialog>, so editor shortcuts keep working.
 //
@@ -13,9 +13,9 @@
 // Showing one of the check groups (DRC, Compiler, DFM, Insights) opens Problems, filtered to its
 // domain, so Compile (C C) and Design Rule Check (T D R) are filtered views of Check Design. The
 // groups' rows stay readable through messages() for scripts and tests.
-globalThis.AtriumMessages = (() => {
-  const AtriumI18n = globalThis.AtriumI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
-  const t = AtriumI18n.define({
+globalThis.WaffleMessages = (() => {
+  const WaffleI18n = globalThis.WaffleI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
+  const t = WaffleI18n.define({
     "messages.net_pair": "{a} ↔ {b}",
     "messages.net_pair.show": "Show all ({count})",
     "messages.net_pair.hide": "Collapse",
@@ -33,7 +33,7 @@ globalThis.AtriumMessages = (() => {
     view:"log", domain:null, fab:false, waived:false, expandedPairs:new Set(), selectedPair:null};
   // The check groups Problems replaces, and the domain each one filters Problems to.
   const PROBLEM_GROUPS = {DRC:"layout", Compiler:"schematic", DFM:"layout", Insights:null};
-  const K = () => globalThis.AtriumChecks;
+  const K = () => globalThis.WaffleChecks;
   const isProblemGroup = g => Object.hasOwn(PROBLEM_GROUPS, g) && !!K();
 
   // ---- Data -----------------------------------------------------------------
@@ -141,11 +141,11 @@ globalThis.AtriumMessages = (() => {
   // ---- Problems (the check store) ------------------------------------------------------
   const SEV_CLASS = {fatal:"Fatal", error:"Error", warning:"Warning", hint:"Info"};
   let problemCache = {key:null, rows:[]};
-  function unitOf() {try {return state.ctx?.units?.() || globalThis.AtriumNavHost?.units?.() || "mm";} catch {return "mm";}}
+  function unitOf() {try {return state.ctx?.units?.() || globalThis.WaffleNavHost?.units?.() || "mm";} catch {return "mm";}}
   function problemText(v, unit) {
-    if (v.source !== "drc" || !v.raw || !globalThis.AtriumDRC?.message) return v.text;
+    if (v.source !== "drc" || !v.raw || !globalThis.WaffleDRC?.message) return v.text;
     try {
-      const message = AtriumDRC.message(v.raw, unit), original = v.member?.text;
+      const message = WaffleDRC.message(v.raw, unit), original = v.member?.text;
       // Keep the limit attribution added by the merge while formatting the rule's measurements in the user's units.
       return original && v.text.startsWith(original) ? message + v.text.slice(original.length) : message;
     } catch {return v.text;}
@@ -267,7 +267,7 @@ globalThis.AtriumMessages = (() => {
     else s.append(svg("circle", {cx:6, cy:6, r:5.5, class:"msg-shape"}), svg("path", {d:"M6 5.3v3.6M6 3.2v.2", class:"msg-glyph"}));
     return s;
   }
-  function el(tag, text, cls) { return AtriumNavCommon.el(tag, text, cls); }
+  function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
   // perf-ui: one icon per class, cloned per row.
   const ICONS = {};
   const iconFor = cls => (ICONS[cls] || (ICONS[cls] = icon(cls))).cloneNode(true);
@@ -310,8 +310,8 @@ globalThis.AtriumMessages = (() => {
     }
     const search = el("input", null, "ui-field"); search.type = "search"; search.placeholder = "Filter"; search.setAttribute("aria-label", "Filter messages");
     search.oninput = () => {state.query = search.value; filterSoon();};
-    // The library search field: static .ui-search markup that AtriumUIKit adopts (clear button, count, Escape).
-    const find = el("div", null, "ui-search msg-search"); find.dataset.size = "compact"; find.append(AtriumNavCommon.icon("search"), search); globalThis.AtriumUIKit?.adoptSearch(search);
+    // The library search field: static .ui-search markup that WaffleUIKit adopts (clear button, count, Escape).
+    const find = el("div", null, "ui-search msg-search"); find.dataset.size = "compact"; find.append(WaffleNavCommon.icon("search"), search); globalThis.WaffleUIKit?.adoptSearch(search);
     const locateButton = button("Locate", () => state.view === "problems" ? goTo(selectedMessage()) : locate(selectedMessage()), null, "Show the selected object (double-click a row)");
     const rerun = button("Recompile", () => state.rerun?.(), null, "Compile the project again");
     const options = button("Options…", () => state.options?.(), null, "Error reporting options");
@@ -328,9 +328,9 @@ globalThis.AtriumMessages = (() => {
       const top = below + height + gap <= viewport.clientHeight ? below : Math.max(gap, anchor.top - height - gap);
       exportItems.style.left = left + "px";
       exportItems.style.top = top + "px";
-      const menu = globalThis.AtriumContextMenu;
+      const menu = globalThis.WaffleContextMenu;
       if (menu) menu.fitMenu(exportItems);
-      else globalThis.AtriumLazy?.need("AtriumContextMenu").then(menu => {
+      else globalThis.WaffleLazy?.need("WaffleContextMenu").then(menu => {
         if (exportMenu.open) menu.fitMenu(exportItems);
       }, error => state.ctx?.info?.(error.message));
     });
@@ -388,7 +388,7 @@ globalThis.AtriumMessages = (() => {
     grip.onpointerdown = e => {
       e.preventDefault();
       const start = e.clientY, height = panel.getBoundingClientRect().height;
-      globalThis.AtriumPointerDrag.follow(grip, e, {move: m => {panel.style.height = Math.max(120, Math.min(innerHeight * .8, height + start - m.clientY)) + "px";}});
+      globalThis.WafflePointerDrag.follow(grip, e, {move: m => {panel.style.height = Math.max(120, Math.min(innerHeight * .8, height + start - m.clientY)) + "px";}});
     };
     document.body.append(panel);
   }
@@ -397,7 +397,7 @@ globalThis.AtriumMessages = (() => {
   // hide columns. Message always shows and takes the width the others leave.
   const COLUMN_PREF = "messages.columns", WIDTH = {class:118, document:150, source:86, time:68, no:52}, MIN_COL = 40, MIN_TEXT = 200;
   function columnPrefs() {
-    let p = null; try {p = globalThis.AtriumPref?.get(COLUMN_PREF);} catch {}
+    let p = null; try {p = globalThis.WafflePref?.get(COLUMN_PREF);} catch {}
     const hidden = new Set(Array.isArray(p?.hidden) ? p.hidden.filter(k => k !== "text" && Object.hasOwn(WIDTH, k)) : []), widths = {};
     for (const k in WIDTH) widths[k] = Number.isFinite(p?.widths?.[k]) ? Math.max(MIN_COL, Math.round(p.widths[k])) : WIDTH[k];
     return {hidden, widths};
@@ -407,7 +407,7 @@ globalThis.AtriumMessages = (() => {
   function saveColumns() {
     const {hidden, widths} = columnState(), changed = {};
     for (const k in WIDTH) if (widths[k] !== WIDTH[k]) changed[k] = widths[k];
-    try {globalThis.AtriumPref?.set(COLUMN_PREF, {hidden:[...hidden], widths:changed});} catch {}
+    try {globalThis.WafflePref?.set(COLUMN_PREF, {hidden:[...hidden], widths:changed});} catch {}
   }
   const shownColumns = () => COLUMNS.filter(([k]) => !columnState().hidden.has(k));
   // The header row and <colgroup> for the shown columns; the last shown column has no divider.
@@ -439,7 +439,7 @@ globalThis.AtriumMessages = (() => {
     };
     g.classList.add("is-dragging");
     // It ends with its capture (released, cancelled or taken), never on a later hover.
-    globalThis.AtriumPointerDrag.follow(g, e, {move: m => {x = m.clientX; if (!frame) frame = requestAnimationFrame(apply);},
+    globalThis.WafflePointerDrag.follow(g, e, {move: m => {x = m.clientX; if (!frame) frame = requestAnimationFrame(apply);},
       end: () => {if (frame) cancelAnimationFrame(frame); apply(); g.classList.remove("is-dragging"); saveColumns(); fit();}});
   }
   // Double-click a divider: the column fits its header and the rows in view.
@@ -466,7 +466,7 @@ globalThis.AtriumMessages = (() => {
     const entries = COLUMNS.map(([k, label]) => ({label, checked:!hidden.has(k), enabled:k !== "text", run:() => setColumn(k, hidden.has(k))}));
     entries.push("-", {label:"Reset Columns", enabled:true, run:() => {colPrefs = {hidden:new Set(), widths:{...WIDTH}}; saveColumns(); layoutColumns(); paintRows(true); fit();}});
     th.setAttribute("aria-label", "Columns");
-    globalThis.AtriumLazy?.need?.("AtriumContextMenu").then(menu => {if (th.isConnected) menu.dropdown(th, entries, {host:globalThis.AtriumNavHost || {info:() => {}}}); th.removeAttribute("aria-label");},
+    globalThis.WaffleLazy?.need?.("WaffleContextMenu").then(menu => {if (th.isConnected) menu.dropdown(th, entries, {host:globalThis.WaffleNavHost || {info:() => {}}}); th.removeAttribute("aria-label");},
       e => state.ctx?.info?.(e.message));
   }
 
@@ -502,7 +502,7 @@ globalThis.AtriumMessages = (() => {
         run:() => {state.sort = {key, dir:state.sort.key === key ? -state.sort.dir : 1}; render();}}));
       entries.push(sep, {sub:"Sort By", items:by});
     }
-    globalThis.AtriumLazy?.need?.("AtriumContextMenu").then(menu => {if (trigger.isConnected) menu.dropdown(trigger, entries, {host:globalThis.AtriumNavHost || {info:() => {}}});},
+    globalThis.WaffleLazy?.need?.("WaffleContextMenu").then(menu => {if (trigger.isConnected) menu.dropdown(trigger, entries, {host:globalThis.WaffleNavHost || {info:() => {}}});},
       e => state.ctx?.info?.(e.message));
   }
   function keys(e) {
@@ -530,7 +530,7 @@ globalThis.AtriumMessages = (() => {
       }
     }
     // Keep single-key editor shortcuts out of the panel; Ctrl/Cmd commands and browser shortcuts still reach the editor/shell.
-    if (!e.ctrlKey && !e.metaKey && !globalThis.AtriumShell?.browserShortcut?.(e)) e.stopPropagation();
+    if (!e.ctrlKey && !e.metaKey && !globalThis.WaffleShell?.browserShortcut?.(e)) e.stopPropagation();
   }
   const selectedMessage = () => state.selected == null ? undefined : ui?.rows.find(m => m.no === state.selected);
   function syncActions(selected = selectedMessage()) {
@@ -541,7 +541,7 @@ globalThis.AtriumMessages = (() => {
   function goTo(m) {
     if (!m) return;
     if (m.netGroup) {togglePair(m.netGroup.key); return;}
-    const host = globalThis.AtriumNavHost;
+    const host = globalThis.WaffleNavHost;
     if (m.problem && K()?.focus && host) {K().focus(host, m.problem); return;}
     if (m.objectId) locate(m, true);
   }
@@ -651,7 +651,7 @@ globalThis.AtriumMessages = (() => {
     // Only rows in view (plus OVERSCAN) are in the DOM, between two spacer rows.
     // Animate explicit list changes while the grid is visible and unfiltered.
     ui.rows = display;
-    const motion = animate && !panel.hidden && !state.query && globalThis.AtriumSpatialMotion;
+    const motion = animate && !panel.hidden && !state.query && globalThis.WaffleSpatialMotion;
     const paint = () => paintRows(true);
     if (motion) motion.layout(ui.tbody, ":scope > tr[data-motion-key]", row => row.dataset.motionKey, paint, {viewport:ui.grid});
     else paint();
@@ -709,10 +709,10 @@ globalThis.AtriumMessages = (() => {
   }
   function displayedStatus() {
     if (state.view !== "problems") {
-      if (state.detail === "DRC" && state.status === "Run DRC to check this revision." && globalThis.AtriumDRCView?.status?.() === "Checking…") return "Checking…";
+      if (state.detail === "DRC" && state.status === "Run DRC to check this revision." && globalThis.WaffleDRCView?.status?.() === "Checking…") return "Checking…";
       return state.status;
     }
-    return state.domain !== "schematic" && !state.fab ? globalThis.AtriumDRCView?.status?.() || null : null;
+    return state.domain !== "schematic" && !state.fab ? globalThis.WaffleDRCView?.status?.() || null : null;
   }
   function paintRows(force) {
     if (!panel || !ui?.rows) return;
@@ -765,16 +765,16 @@ globalThis.AtriumMessages = (() => {
     const ctx = state.ctx, list = visibleRows(viewList());
     const base = (project()?.name || "Project").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").trim() || "Project";
     try {
-      const R = globalThis.AtriumPrintReport || await globalThis.AtriumLazy?.need("AtriumPrintReport");
+      const R = globalThis.WafflePrintReport || await globalThis.WaffleLazy?.need("WafflePrintReport");
       if (!R) throw Error("Printing is unavailable in this build.");
-      R.open({...ctx, exportFile:ctx?.exportFile || globalThis.AtriumIO?.exportFile}, {mode, title:state.title || "Messages", report:toReport(list, {title:state.title || "Messages", project:base})});
+      R.open({...ctx, exportFile:ctx?.exportFile || globalThis.WaffleIO?.exportFile}, {mode, title:state.title || "Messages", report:toReport(list, {title:state.title || "Messages", project:base})});
     } catch (error) {ctx?.info?.(error.message || String(error));}
   }
   async function save(format) {
     const ctx = state.ctx, list = visibleRows(viewList());
     const base = (project()?.name || "Project").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").trim() || "Project";
     const name = base + " messages." + format, text = format === "csv" ? toCSV(list) : toHTML(list, {title:(state.title || "Messages") + " · " + base});
-    try {if (await (ctx?.exportFile || globalThis.AtriumIO?.exportFile)?.(name, text)) ctx?.info?.("Exported " + name);}
+    try {if (await (ctx?.exportFile || globalThis.WaffleIO?.exportFile)?.(name, text)) ctx?.info?.("Exported " + name);}
     catch (error) {ctx?.info?.(error.message);}
   }
   function show(ctx, {title, group = "Messages", messages:list = [], rerun = null, options = null, rerunLabel = "Recompile", rerunTitle = "Compile the project again",
@@ -800,13 +800,13 @@ globalThis.AtriumMessages = (() => {
       const focusList = () => {if (!panel.hidden) ui.grid.focus({preventScroll:true});};
       focusList();
       // A registered tab can be open behind another panel or in a collapsed dock.
-      if (document.activeElement !== ui.grid && globalThis.AtriumDock?.reveal("messages")) queueMicrotask(focusList);
+      if (document.activeElement !== ui.grid && globalThis.WaffleDock?.reveal("messages")) queueMicrotask(focusList);
     }
     return store;
   }
   // Replace one group's rows and repaint, keeping the title, buttons, filters and focus.
   function update(group, list, {animate = true} = {}) {
-    const reuseKeys = animate && panel && !panel.hidden && !state.query && globalThis.AtriumMotionUI?.enabled();
+    const reuseKeys = animate && panel && !panel.hidden && !state.query && globalThis.WaffleMotionUI?.enabled();
     set(group, list, undefined, reuseKeys);
     if (state.selected != null && !viewList().some(m => m.no === state.selected)) state.selected = null;
     render(animate);
@@ -859,7 +859,7 @@ globalThis.AtriumMessages = (() => {
       if (pair) state.expandedPairs.add(pair.key);
     }
     panel.hidden = false;
-    globalThis.AtriumDock?.reveal?.("messages");
+    globalThis.WaffleDock?.reveal?.("messages");
     render();
     const settle = () => {
       if (!m) {if (focus) ui.grid.focus({preventScroll:true}); return;}
@@ -870,7 +870,7 @@ globalThis.AtriumMessages = (() => {
     settle();
     // A tab brought to the front of its dock is laid out by the dock's next render: place the row again then.
     if (m && !ui.grid.clientHeight) queueMicrotask(() => requestAnimationFrame(settle));
-    if (cleared.length) (state.ctx?.info || globalThis.AtriumNavHost?.info)?.("Messages: cleared " + cleared.join(", ") + " to show this " + (view === "problems" ? "problem." : "message."));
+    if (cleared.length) (state.ctx?.info || globalThis.WaffleNavHost?.info)?.("Messages: cleared " + cleared.join(", ") + " to show this " + (view === "problems" ? "problem." : "message."));
     return true;
   }
   const focusWhere = (test, o) => reveal(test, o);
@@ -902,7 +902,7 @@ globalThis.AtriumMessages = (() => {
   }
   function hide() {
     if (!panel) return;
-    if (panel.contains(document.activeElement)) {document.activeElement.blur(); globalThis.AtriumNavHost?.canvas?.()?.focus();}
+    if (panel.contains(document.activeElement)) {document.activeElement.blur(); globalThis.WaffleNavHost?.canvas?.()?.focus();}
     panel.hidden = true;
   }
   const isOpen = () => !!panel && !panel.hidden;

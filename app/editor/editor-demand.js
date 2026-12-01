@@ -2,12 +2,12 @@
 
 // A live editor view brings its rendering, editing and status services online once.
 // Home can open Preferences and the library independently of these services.
-globalThis.AtriumEditorDemand = (() => {
+globalThis.WaffleEditorDemand = (() => {
   function attach(host, loader) {
     const d = globalThis.document, requested = new Set();
-    const boardModules = [...loader.board(), "AtriumCanvasFast", "AtriumConnectivityLive", "AtriumDRCView"];
+    const boardModules = [...loader.board(), "WaffleCanvasFast", "WaffleConnectivityLive", "WaffleDRCView"];
     let boardRequested = false;
-    const visible = () => d.visibilityState !== "hidden" && globalThis.AtriumPower?.visible?.() !== false;
+    const visible = () => d.visibilityState !== "hidden" && globalThis.WafflePower?.visible?.() !== false;
     const demand = name => {
       if (requested.has(name)) return;
       requested.add(name);
@@ -17,13 +17,13 @@ globalThis.AtriumEditorDemand = (() => {
       });
     };
     // Generated menu commands may have a user binding even before Search opens.
-    const keys = globalThis.AtriumKeymap;
+    const keys = globalThis.WaffleKeymap;
     let restoringShortcuts = false;
     const menuShortcuts = () => {
       if (restoringShortcuts ||
           !keys?.unregisteredBindings?.().some(id => /^(?:menu|power):/.test(id))) return;
       restoringShortcuts = true;
-      loader.need("AtriumPalettePersonal").then(P => P.restoreShortcuts())
+      loader.need("WafflePalettePersonal").then(P => P.restoreShortcuts())
         .catch(() => {}).finally(() => {restoringShortcuts = false;});
     };
     keys?.onChange(menuShortcuts);
@@ -31,7 +31,7 @@ globalThis.AtriumEditorDemand = (() => {
     let lastDoc, lastProject, stopHint;
     const geometry = new WeakMap();
     function prepareCanvasGeometry(project) {
-      const idle = globalThis.AtriumIdle;
+      const idle = globalThis.WaffleIdle;
       if (!idle || !host.prepareBoardGeometry) return;
       for (const root of host.canvasGeometryRoots?.() || []) {
         if (!host.hasBoardArtwork(root) || geometry.get(root) === project) continue;
@@ -43,7 +43,7 @@ globalThis.AtriumEditorDemand = (() => {
           try {
             const view = active() && await host.prepareBoardGeometry(root);
             if (view && active()) {
-              if (root.kind === "panel") globalThis.AtriumPanel?.bindGeometry?.(root, view);
+              if (root.kind === "panel") globalThis.WafflePanel?.bindGeometry?.(root, view);
               host.redraw(true);
               return;
             }
@@ -57,36 +57,36 @@ globalThis.AtriumEditorDemand = (() => {
       const p = host.project(), view = host.doc();
       if (!view || !p) return;
       prepareCanvasGeometry(p);
-      if (p.multichannel) demand("AtriumMultichannel");
-      if (!requested.has("AtriumSyncStatus") && p.documents.some(x => x.kind === "pcb") && p.documents.some(x => x.kind === "schematic"))
-        demand("AtriumSyncStatus");
+      if (p.multichannel) demand("WaffleMultichannel");
+      if (!requested.has("WaffleSyncStatus") && p.documents.some(x => x.kind === "pcb") && p.documents.some(x => x.kind === "schematic"))
+        demand("WaffleSyncStatus");
       const visibleKind = kind => view.kind === kind || host.panes?.().some(pane => host.docById?.(pane.docId)?.kind === kind);
-      if (!requested.has("AtriumCanvasBoardBatches") && visibleKind("pcb") && p.documents.some(d => globalThis.AtriumCanvas?.needsBoardBatches(d))) demand("AtriumCanvasBoardBatches");
+      if (!requested.has("WaffleCanvasBoardBatches") && visibleKind("pcb") && p.documents.some(d => globalThis.WaffleCanvas?.needsBoardBatches(d))) demand("WaffleCanvasBoardBatches");
       if (!boardRequested && visibleKind("pcb")) {
         boardRequested = true;
         for (const name of boardModules) demand(name);
       }
       // Schematic sheets use the same retained artwork (selection and edit frames repaint only the
       // damaged boxes), so a project opened straight onto a sheet does not repaint whole sheets.
-      if (!requested.has("AtriumCanvasFast") && visibleKind("schematic")) demand("AtriumCanvasFast");
-      if (visibleKind("schematic")) demand("AtriumConnectionPreview");
-      if (!requested.has("AtriumDrawing") && visibleKind("drawing")) demand("AtriumDrawing");
+      if (!requested.has("WaffleCanvasFast") && visibleKind("schematic")) demand("WaffleCanvasFast");
+      if (visibleKind("schematic")) demand("WaffleConnectionPreview");
+      if (!requested.has("WaffleDrawing") && visibleKind("drawing")) demand("WaffleDrawing");
       if (view === lastDoc && p === lastProject) return;
-      if (p !== lastProject && !requested.has("AtriumMultichannel") && p.documents.some(s => s.kind === "schematic" && s.items?.some(i => i.kind === "sheetsymbol")))
-        demand("AtriumMultichannel");
+      if (p !== lastProject && !requested.has("WaffleMultichannel") && p.documents.some(s => s.kind === "schematic" && s.items?.some(i => i.kind === "sheetsymbol")))
+        demand("WaffleMultichannel");
       lastDoc = view;
       lastProject = p;
-      for (const name of ["AtriumUndoStore", "AtriumCamera", "AtriumMotion", "AtriumVSKeys", "AtriumDocTabs", "AtriumTabOverflow", "AtriumGuides", "AtriumInsightsUI"]) demand(name);
+      for (const name of ["WaffleUndoStore", "WaffleCamera", "WaffleMotion", "WaffleVSKeys", "WaffleDocTabs", "WaffleTabOverflow", "WaffleGuides", "WaffleInsightsUI"]) demand(name);
     }
     function hint(event) {
       const control = event.target?.closest?.("[data-action]");
       if (!control || (event.relatedTarget?.nodeType && control.contains(event.relatedTarget))) return;
       stopHint?.();
-      if (event.type === "pointerout" || event.type === "focusout" || !visible() || globalThis.AtriumPower?.efficient?.()) return;
+      if (event.type === "pointerout" || event.type === "focusout" || !visible() || globalThis.WafflePower?.efficient?.()) return;
       const action = control.dataset.action;
       if (["bom", "library-panel", "footprint-wizard", "symbol-wizard", "command-palette"].includes(action))
         stopHint = loader.prefetch(loader.forAction(action, host.doc()?.kind) || []);
-      else if (globalThis.AtriumSchObjects?.handles(action)) stopHint = loader.prefetch("AtriumSchObjectTools");
+      else if (globalThis.WaffleSchObjects?.handles(action)) stopHint = loader.prefetch("WaffleSchObjectTools");
     }
     for (const type of ["pointerover", "pointerout", "focusin", "focusout"]) d.addEventListener(type, hint);
     const change = () => { loader.cancelPrefetch(); currentView(); };
@@ -95,7 +95,7 @@ globalThis.AtriumEditorDemand = (() => {
     host.on?.("document", change);
     host.on?.("panes", change);
     host.on?.("pane-revealed", () => prepareCanvasGeometry(host.project()));
-    globalThis.AtriumPower?.onChange?.(currentView);
+    globalThis.WafflePower?.onChange?.(currentView);
     d.addEventListener("visibilitychange", currentView);
     currentView();
   }

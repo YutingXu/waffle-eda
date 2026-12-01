@@ -2,12 +2,12 @@
 
 // PDF and SVG consume the same positioned glyphs and rule rectangles as the notebook canvas.
 // This bridge loads with the maths feature. Only a PDF containing glyphs parses its font for embedding.
-globalThis.AtriumMathPDF = (() => {
+globalThis.WaffleMathPDF = (() => {
   const num = v => Number(v.toFixed(6));
   const matrix = m => m.map(num).join(" ");
   let parsed;
   function font() {
-    if (!parsed) parsed = AtriumPDFFonts.parse(AtriumMathFont.bytes());
+    if (!parsed) parsed = WafflePDFFonts.parse(WaffleMathFont.bytes());
     return parsed;
   }
 
@@ -48,11 +48,11 @@ globalThis.AtriumMathPDF = (() => {
   }
 
   function svg(op, defs, seen, fill, alpha, escape) {
-    const shapes = AtriumMathFont.svgShapes(op.layout, gid => {
+    const shapes = WaffleMathFont.svgShapes(op.layout, gid => {
       const id = "math-g" + gid;
       if (!seen.has(gid)) {
         seen.add(gid);
-        defs.push('<path id="' + id + '" d="' + AtriumMathFont.path(gid) + '"/>');
+        defs.push('<path id="' + id + '" d="' + WaffleMathFont.path(gid) + '"/>');
       }
       return id;
     });

@@ -2,8 +2,8 @@
 
 // Butter uses Apricot's compiler, projections and committed edit journal. The
 // service adds bounded, permission-scoped requests and saved query authoring.
-globalThis.AtriumQueryService = (() => {
-  const G = globalThis, Q = G.AtriumDesignQuery, I = G.AtriumDesignQueryIndex, R = G.AtriumDesignQueryRecord;
+globalThis.WaffleQueryService = (() => {
+  const G = globalThis, Q = G.WaffleDesignQuery, I = G.WaffleDesignQueryIndex, R = G.WaffleDesignQueryRecord;
   const contexts = new WeakMap();
   const stamp = a => a?.version ?? a?.revision;
   const now = () => G.performance?.now?.() ?? Date.now();
@@ -12,7 +12,7 @@ globalThis.AtriumQueryService = (() => {
   const member = (set, id) => !set || (set.has?.(id) ?? set.includes?.(id));
   const textKey = key => typeof key === "string" && key.length > 0 && key.length <= 512 && !key.includes("\0");
   const readDoc = (a,id) => member(a?.documentIds,id) && (a?.canReadDocument?.(id) ?? true);
-  const readField = (a,key) => G.AtriumDesignQueryContext.fieldAllowed(a,key);
+  const readField = (a,key) => G.WaffleDesignQueryContext.fieldAllowed(a,key);
   const denial = () => failure("denied","The requested design scope is unavailable.");
   function failure(code,message,span = [0,0]) {
     const status = ["disabled","denied","cancelled","stale","missing","budget"].includes(code) ? code : "error";
@@ -68,7 +68,7 @@ globalThis.AtriumQueryService = (() => {
     if (where.documentId != null && !document) return denial();
     const docs = document ? [document] : all.slice();
     if (authority && docs.some(doc => !readDoc(authority,doc.id))) return denial();
-    const occurrence = where.instanceId == null ? undefined : G.AtriumDesignQueryContext.instance(project,docs[0],where.instanceId);
+    const occurrence = where.instanceId == null ? undefined : G.WaffleDesignQueryContext.instance(project,docs[0],where.instanceId);
     if (where.instanceId != null && !occurrence)
       return failure("instance","The requested document occurrence is unavailable.");
     for (let ancestor = occurrence; authority && ancestor?.parent; ancestor = ancestor.parent) {
@@ -81,7 +81,7 @@ globalThis.AtriumQueryService = (() => {
     return {query,docs:document ? docs : docs.sort((a,b) => I.order(a.id,b.id)),fields,instanceId:where.instanceId,occurrence};
   }
   function contextFor(doc, selected, options) {
-    const {project,authority,revision} = options, store = options.store ?? G.AtriumUndoStore;
+    const {project,authority,revision} = options, store = options.store ?? G.WaffleUndoStore;
     const {instanceId,occurrence} = selected;
     const make = () => Q.context(project,doc,{authority,revision,store,instanceId,occurrence,
       defs:authority ? undefined : options.definitions()});
@@ -107,7 +107,7 @@ globalThis.AtriumQueryService = (() => {
     if (compiled.kind === "net" && !netAllowed) return true;
     if (fields?.some(f => !readField(a,f)) ||
         compiled.dependencies.some(dep => dep.startsWith("field:") && !readField(a,dep.slice(6)))) return true;
-    if (!netAllowed && (fields?.some(G.AtriumDesignQueryContext.signalField) ||
+    if (!netAllowed && (fields?.some(G.WaffleDesignQueryContext.signalField) ||
         compiled.dependencies.some(dep => /^(?:derived:signals|field:(?:signal|paired|polarity)|relation:(?:net|netclass|signal|diffpair|diffpairclass|xsignal|xsignalclass|tag)$)/.test(dep))))
       return true;
     if (compiled.dependencies.some(dep => dep.startsWith("rule:")) &&
@@ -116,7 +116,7 @@ globalThis.AtriumQueryService = (() => {
     // Connectivity, signal classes and winning physical rules can aggregate
     // inputs from other owners. A partial grant cannot use that derived data.
     const schematicNet = field => doc.kind === "schematic" && /^(?:net|net\.name|hasnet)$/i.test(field);
-    return compiled.kind === "net" || fields?.some(field=>schematicNet(field) || G.AtriumDesignQueryContext.signalField(field)) || compiled.dependencies.some(dep =>
+    return compiled.kind === "net" || fields?.some(field=>schematicNet(field) || G.WaffleDesignQueryContext.signalField(field)) || compiled.dependencies.some(dep =>
       dep.startsWith("field:") && schematicNet(dep.slice(6)) ||
       /^(?:derived:signals|measurement:|rule:|geometry:|relation:(?!layer$|component$|sheet$)|field:(?:length|signal|paired|polarity))/.test(dep));
   }
@@ -152,7 +152,7 @@ globalThis.AtriumQueryService = (() => {
   const wireRow = ({docId,...row}) => ({documentId:docId,...row});
   function cursorKey(query,selected,options) {
     const authority = options.authority;
-    const hash = G.AtriumSHA256?.bytes ?? G.AtriumFormat2?.sha256;
+    const hash = G.WaffleSHA256?.bytes ?? G.WaffleFormat2?.sha256;
     if (options.revision == null || authority && (!authority.id || stamp(authority) == null) || !hash) return null;
     const state = [options.project.id,options.revision,query,selected.docs.map(d => d.id),selected.instanceId,selected.fields,
       authority?.id,stamp(authority)];
@@ -307,20 +307,20 @@ globalThis.AtriumQueryService = (() => {
         if (!ready.compiled) return {result:ready,ops:[]};
         if (ready.compiled.references.length) {
           if (selection.docs.length !== 1) return {result:failure("scope","Choose a document to save stable query bindings."),ops:[]};
-          const rebound = Q.bind(selection.query,ready.context,{newId:() => G.AtriumUUID.next()});
+          const rebound = Q.bind(selection.query,ready.context,{newId:() => G.WaffleUUID.next()});
           if (!rebound.ok) return {result:diagnosed(rebound.diagnostics[0]),ops:[]};
           bound = rebound.record;
         }
       }
     }
-    const id = existing?.id ?? G.AtriumUUID.next(), record = {id,name:input.name ?? existing?.name,query:bound,scope,
+    const id = existing?.id ?? G.WaffleUUID.next(), record = {id,name:input.name ?? existing?.name,query:bound,scope,
       ...((input.columns ?? existing?.columns) ? {columns:input.columns ?? existing.columns} : {})};
     if (!R.validSaved(record)) return {result:failure("record","Invalid saved query name, scope or column list."),ops:[]};
     const after = copy(existing ? previous.map(row => row === existing ? record : row) : [...previous,record]);
     const result = {status:"complete",complete:true,record:copy(record)};
     const stopped = options.check();
     if (stopped) return {result:stopped,ops:[]};
-    if (existing && (G.AtriumProposal?.equal(existing,record) ?? G.AtriumFormat2.canonical(existing) === G.AtriumFormat2.canonical(record)))
+    if (existing && (G.WaffleProposal?.equal(existing,record) ?? G.WaffleFormat2.canonical(existing) === G.WaffleFormat2.canonical(record)))
       return {result,ops:[]};
     return change(project,previous,after,result);
   }
@@ -344,7 +344,7 @@ globalThis.AtriumQueryService = (() => {
   function applicability(id, opts = {}) {
     const options = request(opts), bad = options.check();
     if (bad) return bad;
-    const {project,authority,documentId} = options, Rules = G.AtriumRules, ERC = G.AtriumERC, P = G.AtriumProjectRules;
+    const {project,authority,documentId} = options, Rules = G.WaffleRules, ERC = G.WaffleERC, P = G.WaffleProjectRules;
     if (authority && (authority.canReadItem || authority.canReadField || authority.fields || authority.allowedFields ||
         project.documents.some(doc => !readDoc(authority,doc.id)))) return denial();
     const limit = opts.limit ?? 100;
@@ -382,7 +382,7 @@ globalThis.AtriumQueryService = (() => {
     function children(parent) {
       if (terminalIds.has(parent)) return terminalIds.get(parent);
       const occurrences = new Map();
-      const ids = G.Atrium.pins(parent,defs.get(parent.def),doc.kind).map(pin => {
+      const ids = G.Waffle.pins(parent,defs.get(parent.def),doc.kind).map(pin => {
         const number = String(pin.number ?? ""), seen = occurrences.get(number) || 0;
         occurrences.set(number,seen+1);
         return I.terminalId(parent.id,pin,number,seen);

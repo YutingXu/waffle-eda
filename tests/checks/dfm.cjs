@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const {cpuNow: now, retryTiming} = require("../analysis/timing-check.js");
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text", "designator-place", "board-shape", "hierarchy", "component-classes", "query", "stackup", "rules", "viastack",
   "polygon-pour", "fab-presets", "fab-presets/jlcpcb", "diagnostics", "dfm"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const D = AtriumDFM, FP = AtriumFabPresets, PP = AtriumPolygonPour;
+const D = WaffleDFM, FP = WaffleFabPresets, PP = WafflePolygonPour;
 const L = FP.limits("jlcpcb-2l");
 const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 const board = (items, extra = {}) => ({id: "b", kind: "pcb", name: "DFM", items, outline: rect(0, 0, 50, 40), grid: .25, notes: [], ...extra});
@@ -34,10 +34,10 @@ pair("acid", [track("t", [[5, 5], [15, 5], [7, 10]])], [track("t", [[5, 5], [15,
 pair("acid", [track("a", [[5, 20], [25, 20]]), track("b", [[15, 20], [25, 30]], "A")], [track("a", [[5, 20], [25, 20]]), track("b", [[15, 20], [15, 30]], "A")]);
 // 2. copper slivers: a 0.05 mm copper line.
 {
-  const recording = AtriumDiagnostics.startPerformance();
+  const recording = WaffleDiagnostics.startPerformance();
   try {
     pair("sliver", [track("t", [[5, 5], [15, 5]], "A", .05)], [track("t", [[5, 5], [15, 5]], "A", .2)]);
-    const row = AtriumDiagnostics.performanceSnapshot().rows.find(row => row.component === "dfm" && row.operation === "check");
+    const row = WaffleDiagnostics.performanceSnapshot().rows.find(row => row.component === "dfm" && row.operation === "check");
     assert.equal(row.counts.started, 2);
     assert.equal(row.counts.completed, 2, "a real finding is still a successfully run check");
     assert.ok(Number.isFinite(row.runP95));
@@ -52,7 +52,7 @@ assert.equal(ring[0].level, "error");
   const p=tht("stack",10,10,1.8,.8);
   p.stackMode="full";p.padStack={Top:{w:1.02}};
   assert.equal(run([p],"ring").length,0,"good nominal fabrication ring");
-  const holes=AtriumRules.kit.extract(board([p]),new Map(),{physical:true}).holes;
+  const holes=WaffleRules.kit.extract(board([p]),new Map(),{physical:true}).holes;
   assert.ok(Math.abs(holes[0].ring-.11)<1e-9,"actual copper ring takes the narrower Top row");
 }
 //    at drill tolerance: ring 0.12 meets no minimum here but breaks out at +0.13 / ±0.075.
@@ -64,14 +64,14 @@ assert.ok(tol.length);
   const slot = {...tht("s", 10, 10, 2, .8), shape: "rect", slotLength: 2.2};
   const bad = run([slot], "ring");
   assert.equal(bad[0]?.actual, 0, "the slot breaks out of the land");
-  assert.equal(AtriumRules.drc(board([slot]), new Map(), AtriumRules.create(), {types: ["annularRing"]}).violations[0].actual, 0, "as the DRC");
+  assert.equal(WaffleRules.drc(board([slot]), new Map(), WaffleRules.create(), {types: ["annularRing"]}).violations[0].actual, 0, "as the DRC");
   assert.equal(run([{...slot, slotLength: 1.4}], "ring").length, 0);
 }
 // 4. silkscreen over a pad, and silk far from it.
 const silk = (id, pts) => ({id, kind: "graphic", layer: "Silk", points: pts, width: .2});
 pair("silkPad", [smd("p", 10, 10), silk("s", [[9, 10], [11, 10]])], [smd("p", 10, 10), silk("s", [[9, 12], [11, 12]])]);
 {
-  const S=AtriumBoardShape, outer=rect(8,8,14,14), hole=rect(10,10,12,12);
+  const S=WaffleBoardShape, outer=rect(8,8,14,14), hole=rect(10,10,12,12);
   const legend={...silk("fill",outer),fill:true,width:0,
     regionShape:{version:1,contour:S.fromPolygon(outer).contour,cutouts:[S.fromPolygon(hole).contour],sig:S.signature(outer)}};
   const findings=run([legend,smd("ink",9,11),smd("counter",11,11)],"silkPad");
@@ -104,9 +104,9 @@ assert.equal(run([via("v", 10, 10), track("t", [[10, 10], [20, 10]], "A")], "dri
   assert.match(run([slotted, track("t", [[11, 9], [11, 11]], "B", .2)], "drillCopper")[0]?.text || "", /: 0 mm/);
   assert.equal(run([via("v", 10, 10, 2, 1.4), smd("p", 10, 10, .2, .2, "B")], "drillCopper").length, 0, "inside a round hole");
 }
-//    a back-drilled via has no land beyond its stop layer (AtriumViaStack.padOn, as the DRC).
+//    a back-drilled via has no land beyond its stop layer (WaffleViaStack.padOn, as the DRC).
 {
-  const four = {stackup: {version: 1, layers: AtriumStackup.preset("4").layers}};
+  const four = {stackup: {version: 1, layers: WaffleStackup.preset("4").layers}};
   const drilled = {...via("v", 10, 10, .6, .3), fromLayer: "Top", toLayer: "Bottom", backdrill: {from: "bottom", toLayer: "Inner 1", stubMax: .1}};
   const blind = {...via("b", 10.55, 10, .2, .2, "B"), fromLayer: "Inner 2", toLayer: "Bottom"};
   assert.equal(run([drilled, blind], "drillCopper", four).length, 0, "no land left on Inner 2 or Bottom");
@@ -129,7 +129,7 @@ pair("holeToHole", [tht("p1", 10, 10, 1.2, .8), {...tht("p2", 11.1, 10, 1.2, .8)
 pair("minHole", [tht("n", 10, 10, .4, .4, "", false)], [tht("n", 10, 10, .6, .6, "", false)]);
 pair("minHole", [via("v", 10, 10, .4, .1)], [via("v", 10, 10, .45, .2)]);
 // 8. unplated slot: a 0.6 mm wide routed cutout (< 1.0 mm).
-const BS = AtriumBoardShape, withCutout = w => { const o = rect(0, 0, 50, 40), s = BS.fromPolygon(o); s.cutouts = [BS.fromPolygon(rect(20, 10, 20 + w, 30)).contour]; return {outline: o, boardShape: s}; };
+const BS = WaffleBoardShape, withCutout = w => { const o = rect(0, 0, 50, 40), s = BS.fromPolygon(o); s.cutouts = [BS.fromPolygon(rect(20, 10, 20 + w, 30)).contour]; return {outline: o, boardShape: s}; };
 assert.equal(BS.holes(board([], withCutout(.6))).length, 1, "the cutout is read");
 {
   const p = D.run(board([], withCutout(.6)), new Map(), L, {checks: ["slot"]}).issues, n = D.run(board([], withCutout(3)), new Map(), L, {checks: ["slot"]}).issues;
@@ -141,7 +141,7 @@ assert.equal(BS.holes(board([], withCutout(.6))).length, 1, "the cutout is read"
     const tp = {id: "tp", kind: "pad", number: "1", x: 20, y: 20, w: 1.6, h: 1.6, drill: .9, shape: "round", layer: "Multi", net: "GND"};
     const cuts = cut ? [[[16, 19.0], [24, 19.0]], [[16, 21.0], [24, 21.0]], [[21.0, 16], [21.0, 24]]].map((p, i) => track("c" + i, p, "SIG" + i, .2)) : [];
     const poly = PP.make(rect(2, 2, 48, 38), {net: "GND", connectStyle: "relief", removeDeadCopper: false});
-    const doc = board([tp, ...cuts, via("va", 10, 10, .6, .3, "GND"), poly], {rules: AtriumRules.create()});
+    const doc = board([tp, ...cuts, via("va", 10, 10, .6, .3, "GND"), poly], {rules: WaffleRules.create()});
     PP.apply(doc, new Map());
     return doc;
   };

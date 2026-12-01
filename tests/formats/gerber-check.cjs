@@ -229,7 +229,7 @@ if (require.main === module) {
   const assert = require("node:assert/strict");
   if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
   for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "zip", "vectorize", "pcb-text-rich", "pcb-text", "stackup", "rules", "viastack", "board-shape", "polygon-pour", "bom", "fab-outputs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-  const A = Atrium, F = AtriumFabOutputs, date = new Date(2026, 10, 18, 10, 30, 0);
+  const A = Waffle, F = WaffleFabOutputs, date = new Date(2026, 10, 18, 10, 30, 0);
   const all = (result, label) => {
     let n = 0;
     for (const f of result.files.filter(f => f.kind === "gerber" || f.kind === "drillmap")) {
@@ -267,13 +267,13 @@ if (require.main === module) {
   assert.ok(check(head + "M02*\n", {x2: true}).issues.some(m => /missing TF.FileFunction/.test(m)));
 
   // Sample board.
-  const project = AtriumParts.example(), doc = project.documents[1];
+  const project = WaffleParts.example(), doc = project.documents[1];
   all(F.build(project, doc, {date}), "sample");
   // 4-layer board: stored stack, knockout and TrueType-style text with holes,
   // a pour, a via stack with an oversized top land.
-  const p = A.project("Four", AtriumParts.catalogue), pcb = p.documents.find(d => d.kind === "pcb");
+  const p = A.project("Four", WaffleParts.catalogue), pcb = p.documents.find(d => d.kind === "pcb");
   pcb.name = "Four"; pcb.outline = [[0, 0], [50, 0], [50, 40], [0, 40]];
-  pcb.stackup = {version: 1, layers: AtriumStackup.preset("4").layers};
+  pcb.stackup = {version: 1, layers: WaffleStackup.preset("4").layers};
   pcb.rules = {format: "atrium-rules", version: 1, units: "mm", defaults: {clearance: .2, trackWidth: .15, viaDrill: .3}, nets: {}};
   pcb.items.push(
     {id: "k1", kind: "label", text: "OAB8 PCB 08", x: 5, y: 8, size: 2, inverted: true, margin: .4, layer: "Silk"},
@@ -282,8 +282,8 @@ if (require.main === module) {
     {id: "t", kind: "track", layer: "Inner 1", net: "SIG", width: .25, points: [[20, 30], [40, 30]]},
     {id: "v1", kind: "via", x: 40, y: 30, diameter: .6, drill: .3, layer: "Multi", net: "SIG", stackMode: "tmb", padStack: {Top: {diameter: 1.2}, Mid: {diameter: .6}, Bottom: {diameter: .6}}},
     {id: "v2", kind: "via", x: 45, y: 35, diameter: .6, drill: .3, layer: "Multi", net: "GND"},
-    AtriumPolygonPour.make([[30, 25], [50, 25], [50, 40], [30, 40]], {net: "GND", layer: "Top"}));
-  AtriumPolygonPour.apply(pcb, new Map(p.library.map(d => [d.id, d])));
+    WafflePolygonPour.make([[30, 25], [50, 25], [50, 40], [30, 40]], {net: "GND", layer: "Top"}));
+  WafflePolygonPour.apply(pcb, new Map(p.library.map(d => [d.id, d])));
   const four = F.build(p, pcb, {date});
   assert.ok(four.files.some(f => f.name === "Four.G1") && four.files.some(f => f.name === "Four.G2"));
   assert.ok(all(four, "4-layer") >= 10, "knockout text uses cut-ins");

@@ -8,10 +8,10 @@ function publicPiDP(app = path.join(__dirname, "..", "..", "app")) {
     require(require("./app-source-paths.cjs").appFileFrom(app, module + ".js"));
   }
   const directory = path.join(__dirname, "..", "fixtures", "altium", "pidp11-io-expander");
-  const project = Atrium.project("PiDP-11 I/O Expander");
+  const project = Waffle.project("PiDP-11 I/O Expander");
   project.documents = [];
   for (const name of ["PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"]) {
-    const imported = AtriumIO.read(name, new Uint8Array(fs.readFileSync(path.join(directory,name))));
+    const imported = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(directory,name))));
     project.documents.push(...imported.documents);
     project.library.push(...imported.library);
   }

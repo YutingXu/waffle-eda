@@ -15,10 +15,10 @@ async function coldEditorSearch(browser, url) {
   })));
   try {
     await page.goto(url, {waitUntil:"domcontentloaded"});
-    await page.evaluate(() => AtriumNavHost.act("keyboard-shortcuts"));
+    await page.evaluate(() => WaffleNavHost.act("keyboard-shortcuts"));
     const editor = page.getByRole("dialog", {name:"Keyboard shortcuts editor"});
     const search = editor.getByRole("searchbox", {name:"Search shortcuts"});
-    await page.waitForFunction(() => AtriumLazy.pending("AtriumKeymapEditor") && AtriumLazy.pending("AtriumUIKit") ||
+    await page.waitForFunction(() => WaffleLazy.pending("WaffleKeymapEditor") && WaffleLazy.pending("WaffleUIKit") ||
       document.querySelector(".keymap-dialog[open]"));
     assert.equal(await editor.isVisible(), false, "The cold dialog waits for its search field behaviour");
     release();
@@ -74,16 +74,16 @@ module.exports = async function coldKeymap(browser, app = path.join(__dirname, "
       const boot = page.goto(url, {waitUntil: "domcontentloaded"});
       await Promise.all([fetching, boot]);
       await page.evaluate(() => {
-        const host = AtriumNavHost;
+        const host = WaffleNavHost;
         host.selectDocument(host.project().documents.find(doc => doc.kind === "schematic").id);
         host.canvas().focus();
         window.keyRuns = [];
         window.physicalKeys = [];
         document.addEventListener("keydown", event => {
-          if (event.isTrusted && AtriumKeymap.eventKey(event) >= 0) physicalKeys.push(event.timeStamp);
+          if (event.isTrusted && WaffleKeymap.eventKey(event) >= 0) physicalKeys.push(event.timeStamp);
         }, {capture:true});
-        const invoke = AtriumKeymap.invoke;
-        AtriumKeymap.invoke = (record, run) => {
+        const invoke = WaffleKeymap.invoke;
+        WaffleKeymap.invoke = (record, run) => {
           keyRuns.push({action:record.command.action, at:performance.now()});
           return invoke(record, run);
         };
@@ -91,10 +91,10 @@ module.exports = async function coldKeymap(browser, app = path.join(__dirname, "
       for (const key of keys) await page.keyboard.press(key);
       if (deferred) {
         const early = await page.evaluate(() => ({
-          preset: AtriumKeymap.preset(),
-          unloaded: !globalThis.AtriumKeymapPresets,
-          tool: AtriumNavHost.tool(),
-          binding: AtriumKeymap.hintKey("route", "schematic"),
+          preset: WaffleKeymap.preset(),
+          unloaded: !globalThis.WaffleKeymapPresets,
+          tool: WaffleNavHost.tool(),
+          binding: WaffleKeymap.hintKey("route", "schematic"),
           runs: keyRuns
         }));
         assert.deepEqual(early, {preset, unloaded:true, tool:"select", binding:"", runs:[]},
@@ -115,14 +115,14 @@ module.exports = async function coldKeymap(browser, app = path.join(__dirname, "
         await place.locator(':scope > summary').press("Enter");
         assert.equal(await wire.getAttribute("data-hint"), null);
         await wire.press("Enter");
-        await page.waitForFunction(() => AtriumNavHost.tool() === "route");
+        await page.waitForFunction(() => WaffleNavHost.tool() === "route");
       }
       const releasedAt = await page.evaluate(() => performance.now());
       release();
       if (scenario === "new-focus") {
-        await page.waitForFunction(() => !!globalThis.AtriumKeymapPresets);
+        await page.waitForFunction(() => !!globalThis.WaffleKeymapPresets);
         assert.equal(await page.locator("#cold-keymap-test-field").inputValue(), "input");
-        const actual = await page.evaluate(() => [AtriumNavHost.tool(), keyRuns.length]);
+        const actual = await page.evaluate(() => [WaffleNavHost.tool(), keyRuns.length]);
         assert.deepEqual(actual, ["select", 0]);
         assert.deepEqual(errors, []);
         console.log("PASS changing focus cancels a held canvas shortcut and keeps native text input.");
@@ -136,22 +136,22 @@ module.exports = async function coldKeymap(browser, app = path.join(__dirname, "
         console.log("PASS saved Modern on macOS: both physical strokes of ⌘K, ⌘U replay before the palette module loads.");
         continue;
       }
-      await page.waitForFunction(() => AtriumNavHost.tool() === "route");
+      await page.waitForFunction(() => WaffleNavHost.tool() === "route");
       await place.locator(':scope > summary').click();
       await page.waitForFunction(binding => {
         const node = document.querySelector('.work-menu[data-menu="place"] [data-action="route"][data-scope="schematic"]');
-        return node.dataset.hint === AtriumKeymap.display(binding);
+        return node.dataset.hint === WaffleKeymap.display(binding);
       }, binding);
       const actual = await page.evaluate(() => {
         const node = document.querySelector('.work-menu[data-menu="place"] [data-action="route"][data-scope="schematic"]');
-        return {tool:AtriumNavHost.tool(), actions:keyRuns.map(run => run.action), dispatchAt:keyRuns[0]?.at,
+        return {tool:WaffleNavHost.tool(), actions:keyRuns.map(run => run.action), dispatchAt:keyRuns[0]?.at,
           lastPhysical:physicalKeys.at(-1),
-          binding:AtriumKeymap.hintKey("route","schematic"), hint:node?.dataset.hint,
-          saved:AtriumKeymap.hintFor("save","schematic"), spoken:AtriumKeymap.display(AtriumKeymap.hintKey("save","schematic"),true)};
+          binding:WaffleKeymap.hintKey("route","schematic"), hint:node?.dataset.hint,
+          saved:WaffleKeymap.hintFor("save","schematic"), spoken:WaffleKeymap.display(WaffleKeymap.hintKey("save","schematic"),true)};
       });
       assert.equal(actual.tool,"route",preset);
       assert.equal(actual.binding,binding,preset);
-      const visual = await page.evaluate(binding => AtriumKeymap.display(binding), binding);
+      const visual = await page.evaluate(binding => WaffleKeymap.display(binding), binding);
       assert.equal(actual.hint,visual,preset);
       assert.deepEqual(actual.actions,scenario === "menu" ? [] : ["route"],preset);
       assert.equal(actual.saved,"⌥⌘F7",preset);
@@ -167,12 +167,12 @@ module.exports = async function coldKeymap(browser, app = path.join(__dirname, "
       if (preset === "modern") {
         await page.keyboard.press("Escape"); // close Place
         const canvas = await page.locator("#canvas").boundingBox();
-        const before = await page.evaluate(() => AtriumNavHost.doc().items.filter(item => item.kind === "wire").length);
+        const before = await page.evaluate(() => WaffleNavHost.doc().items.filter(item => item.kind === "wire").length);
         const x = canvas.x + canvas.width * .7, y = canvas.y + canvas.height * .7;
         await page.mouse.click(x, y);
         await page.mouse.click(x + 30, y);
         await page.keyboard.press("Escape"); // commit the new wire
-        await page.waitForFunction(count => AtriumNavHost.doc().items.filter(item => item.kind === "wire").length === count + 1, before);
+        await page.waitForFunction(count => WaffleNavHost.doc().items.filter(item => item.kind === "wire").length === count + 1, before);
         assert.deepEqual(errors, []);
         console.log("PASS the first cold Modern shortcut places a wire on the schematic with real pointer input.");
       }

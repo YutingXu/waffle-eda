@@ -1,6 +1,6 @@
 "use strict";
 // Projects panel options, and the non-modal choice shared by schematic edits and frame conversion.
-globalThis.AtriumProjectConnections = (() => {
+globalThis.WaffleProjectConnections = (() => {
   const name = value => value.charAt(0).toUpperCase() + value.slice(1);
   const descriptions = {
     automatic:"Sheet entries select Hierarchical. Without entries, a port selects Flat. Otherwise connections are Global.",
@@ -8,9 +8,9 @@ globalThis.AtriumProjectConnections = (() => {
     flat:"Ports and off-sheet connectors connect by name across sheets. Net labels stay on their sheet and sheet entries are ignored.",
     hierarchical:"Ports connect to matching entries on their parent sheet symbol. Off-sheet connectors join siblings. Net labels stay on their sheet."
   };
-  const H = () => globalThis.AtriumHierarchy, P = () => globalThis.AtriumProjectRules;
+  const H = () => globalThis.WaffleHierarchy, P = () => globalThis.WaffleProjectRules;
   let finishNotice, deciding = false;
-  function node(tag, text) { return AtriumNavCommon.el(tag, text); }
+  function node(tag, text) { return WaffleNavCommon.el(tag, text); }
   async function open(host) {
     const project = host.project();
     try { await host.folderProject?.()?.ensureImportReports?.(); } catch (error) { host.info(error.message); }
@@ -24,7 +24,7 @@ globalThis.AtriumProjectConnections = (() => {
     }
     select.value = setting;
     const source = H().sourceAutomatic(project) ? node("p", "Altium selected Automatic. This working copy keeps " + name(setting) + " as you edit. Select Automatic to follow future changes.") : null;
-    const dialog = globalThis.AtriumShell.dialog({
+    const dialog = globalThis.WaffleShell.dialog({
       title:"Cross-sheet connections", className:"project-connections-dialog",
       body:[label, select, source, description, node("p", "Power ports connect globally in every mode.")],
       actions:[{label:"Cancel"}, {label:"Apply", primary:true, run() {
@@ -84,7 +84,7 @@ globalThis.AtriumProjectConnections = (() => {
   }
   async function convert(host, {from, to, apply, keep = true, switch:canSwitch = true, reason = "", label = "Convert Frame to Sheet"}) {
     const project = host.project(), revision = host.revision(), setting = H().scopeSetting(project);
-    if (!P()) await globalThis.AtriumLazy.need("AtriumRules");
+    if (!P()) await globalThis.WaffleLazy.need("WaffleRules");
     if (host.project() !== project || host.revision() !== revision) return false;
     const changed = from !== to;
     function commit(mode) {

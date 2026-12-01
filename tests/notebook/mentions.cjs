@@ -30,17 +30,17 @@ for (const file of [
   "collab-presence.js"
 ]) require(appFile(file));
 
-const A = globalThis.Atrium;
-const M = globalThis.AtriumMentions;
-const NF = globalThis.AtriumNoteFields;
-const RC = globalThis.AtriumReviewComments;
-const W = globalThis.AtriumSheetWidgets;
-const AN = globalThis.AtriumAnnotate;
-const Links = globalThis.AtriumLinks;
+const A = globalThis.Waffle;
+const M = globalThis.WaffleMentions;
+const NF = globalThis.WaffleNoteFields;
+const RC = globalThis.WaffleReviewComments;
+const W = globalThis.WaffleSheetWidgets;
+const AN = globalThis.WaffleAnnotate;
+const Links = globalThis.WaffleLinks;
 
 function makeProject() {
-  const resDef = AtriumParts.catalogue.find(d => d.prefix === "R");
-  const icDef = AtriumParts.catalogue.find(d => d.prefix === "U");
+  const resDef = WaffleParts.catalogue.find(d => d.prefix === "R");
+  const icDef = WaffleParts.catalogue.find(d => d.prefix === "U");
   const project = A.project("Mentions Test", [resDef, icDef]);
   const schMain = A.sheet("schematic", "PowerStage");
   const schSub = A.sheet("schematic", "Sensors");
@@ -97,10 +97,10 @@ function makeProject() {
 // 1. Collab presence people() + completion ranking
 {
   const { project, schMain, schSub } = makeProject();
-  globalThis.AtriumPref = { get: (k, d) => (k === "collab.displayName" ? "Dana" : d) };
-  globalThis.AtriumCollabLive = { peers: () => [{ displayName: "Zoe" }, { name: "Alice" }] };
-  globalThis.AtriumCollabLock = { manager: () => ({ people: () => [{ name: "Carol" }] }) };
-  const ppl = globalThis.AtriumCollabPresence.people().map(p => p.name);
+  globalThis.WafflePref = { get: (k, d) => (k === "collab.displayName" ? "Dana" : d) };
+  globalThis.WaffleCollabLive = { peers: () => [{ displayName: "Zoe" }, { name: "Alice" }] };
+  globalThis.WaffleCollabLock = { manager: () => ({ people: () => [{ name: "Carol" }] }) };
+  const ppl = globalThis.WaffleCollabPresence.people().map(p => p.name);
   for (const expected of ["Carol", "Dana"]) assert.ok(ppl.includes(expected), "people missing " + expected);
 
   const all = M.complete(project, schMain, "", { limit: 30 });

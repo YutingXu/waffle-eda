@@ -67,7 +67,7 @@ def open_selection(files):
             else:
                 raise ValueError("Designer is still starting or waiting for a dialog. Try again when it is ready.")
 
-        with tempfile.TemporaryDirectory(prefix="AtriumMacOpen-", dir=drive) as request:
+        with tempfile.TemporaryDirectory(prefix="WaffleMacOpen-", dir=drive) as request:
             stage = Path(request)
             guest = PureWindowsPath("C:/", stage.name)
             (stage / "files.txt").write_bytes(("\r\n".join(paths) + "\r\n").encode("utf-16"))

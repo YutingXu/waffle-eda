@@ -1,7 +1,7 @@
 "use strict";
 // One preview freezes the fields that the user is about to restore. Applying it later checks
 // each original value again. Newer writes, deleted owners and peer-owned fields survive.
-globalThis.AtriumHistoryEdits = (() => {
+globalThis.WaffleHistoryEdits = (() => {
   const own = (o,k) => o != null && Object.hasOwn(o,k);
   const object = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const clone = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
@@ -10,7 +10,7 @@ globalThis.AtriumHistoryEdits = (() => {
   const keyed = a => Array.isArray(a) && a.every(x => object(x) && typeof x.id === "string") && new Set(a.map(x => x.id)).size === a.length;
   const id = value => ({id:value});
   const prefix = (a,b) => a.length <= b.length && a.every((s,i) => typeof s === "string" ? s === b[i] : s.id === b[i]?.id);
-  const tableData = () => globalThis.AtriumTableData;
+  const tableData = () => globalThis.WaffleTableData;
   const tableStatePath = path => path[0] === "documents" && path[2] === "items" &&
     path[4] === "widget" && path[5] === "state";
   const cellAddress = cell => ({id:cell.id,rowId:cell.rowId,columnId:cell.columnId});
@@ -90,7 +90,7 @@ globalThis.AtriumHistoryEdits = (() => {
       else if (r.t === "s") {
         for (const [,item] of [...r.removed,...r.inserted]) paths.push(item?.id ? [...path,id(item.id)] : path);
       } else if (r.t === "e" && r.ref?.id) {
-        const edit=globalThis.AtriumUndoStore?.tableCellEdit?.(r), owner=[...path,id(r.ref.id)];
+        const edit=globalThis.WaffleUndoStore?.tableCellEdit?.(r), owner=[...path,id(r.ref.id)];
         if (edit?.before || edit?.after) {
           const before=edit.before ?? undefined, after=edit.after ?? undefined;
           walk(before,after,[...owner,"widget","state","cells",cellAddress(after||before)],p=>paths.push(p));
@@ -254,7 +254,7 @@ globalThis.AtriumHistoryEdits = (() => {
   }
   function requiredDefinitions(project, trial, refs) {
     const before=byId(project.library), after=byId(trial.library), keep=new Set();
-    const {geometries}=globalThis.Atrium;
+    const {geometries}=globalThis.Waffle;
     for (const doc of trial.documents) for (const item of doc.items) {
       if (item.kind !== "part") continue;
       const live=before.get(item.def), proposed=after.get(item.def);
@@ -295,7 +295,7 @@ globalThis.AtriumHistoryEdits = (() => {
           trial=apply(clone(p),ops);
         }
       }
-      if (!cells) globalThis.Atrium.validate(trial,{normalize:false});
+      if (!cells) globalThis.Waffle.validate(trial,{normalize:false});
     } catch (error) { throw Error("Restoring this history step would leave the design invalid. "+error.message); }
 
     const itemScopes=new Map();
@@ -317,7 +317,7 @@ globalThis.AtriumHistoryEdits = (() => {
   }
   // One reviewed restore. Later records and the retained branch stay in the undo store.
   function reviewedRestore(host,undo,request){
-    const live=globalThis.AtriumCollabLive;
+    const live=globalThis.WaffleCollabLive;
     if(live?.active())live.flush?.();
     const capture=()=>request.keep&&{history:host.undoSteps().history.slice(),here:undo.mark(request.project,request.mark)};
     const prior=request.markFirst?capture():null;

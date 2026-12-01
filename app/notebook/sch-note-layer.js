@@ -2,7 +2,7 @@
 
 // Resolve once per sheet/view/output. The caller supplies its Notes projection;
 // this module never enumerates electrical objects or mutates a project/profile.
-globalThis.AtriumSchNoteLayer = (() => {
+globalThis.WaffleSchNoteLayer = (() => {
   function policy(purpose, {layer, view = {}, includeNotes} = {}) {
     if (!["screen", "print", "foreign"].includes(purpose)) throw Error("Unknown Notes output.");
     const screen = purpose === "screen";

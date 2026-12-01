@@ -1,11 +1,11 @@
 "use strict";
-// AtriumMerge3: the semantic three-way merge of projected Waffle designs for the visual merge view.
+// WaffleMerge3: the semantic three-way merge of projected Waffle designs for the visual merge view.
 // Native Git review also supplies the atomic conflicts detected by format-2-git.js.
 //
-//   AtriumMerge3.merge(base, ours, theirs, opts) -> {project, conflicts[], changes[], renames, stats}
-//   AtriumMerge3.resolve(result, choices)        -> project with each conflict resolved ("ours" | "theirs" | "both")
-//   AtriumMerge3.serialize(project)              -> the project file text (keys sorted, one object per line)
-//   AtriumMergeDriver(header, "base\x1eours\x1etheirs") -> JSON {text, conflicts[{id,label}], changes}
+//   WaffleMerge3.merge(base, ours, theirs, opts) -> {project, conflicts[], changes[], renames, stats}
+//   WaffleMerge3.resolve(result, choices)        -> project with each conflict resolved ("ours" | "theirs" | "both")
+//   WaffleMerge3.serialize(project)              -> the project file text (keys sorted, one object per line)
+//   WaffleMergeDriver(header, "base\x1eours\x1etheirs") -> JSON {text, conflicts[{id,label}], changes}
 //
 // Objects are matched by id: documents, the items on each document, library entries, review threads
 // and any other array whose entries all carry a string id. For each object:
@@ -32,7 +32,7 @@
 // R7s. Their part is renumbered to the next free designator of the same prefix, on every document
 // it was added to (schematic and board stay in step), and listed in `renumbered` and `changes`.
 // Gates of one part (U5 A and U5 B) and annotations still to do (R?) are left alone.
-globalThis.AtriumMerge3 = (() => {
+globalThis.WaffleMerge3 = (() => {
   const isObj = v => v !== null && typeof v === "object" && !Array.isArray(v);
   function sorted(v) {
     if (Array.isArray(v)) return v.map(sorted);
@@ -499,7 +499,7 @@ globalThis.AtriumMerge3 = (() => {
         if (!at) continue;
         let id = copyIds.get(c.id);
         if (!id) {
-          id = globalThis.Atrium.id();
+          id = globalThis.Waffle.id();
           copyIds.set(c.id, id);
         }
         put(project, path, clone(c.ours), copyOf(c.theirs, Array.isArray(at.parent) ? at.parent : [], id));
@@ -530,7 +530,7 @@ globalThis.AtriumMerge3 = (() => {
     put(project, ["documents", {id: doc.id}, "items", {id: c.objectId}], clone(value));
     if (choice !== "both" || !c.both) return;
     let id = copyIds.get(c.id);
-    if (!id) { id = globalThis.Atrium.id(); copyIds.set(c.id, id); }
+    if (!id) { id = globalThis.Waffle.id(); copyIds.set(c.id, id); }
     const other = home("theirs");
     if (!other) return;
     const copy = copyOf(c.theirs, other.items, id);
@@ -560,7 +560,7 @@ globalThis.AtriumMerge3 = (() => {
     const keys = Object.keys(v).filter(k => !skip(v[k]));
     return keys.length ? "{\n" + inner + keys.map(k => JSON.stringify(k) + ": " + layout(v[k], d + 1)).join(",\n" + inner) + "\n" + outer + "}" : "{}";
   }
-  const serialize = p => globalThis.AtriumECO?.serialize ? globalThis.AtriumECO.serialize(p) : layout(canonical(p), 0) + "\n";
+  const serialize = p => globalThis.WaffleECO?.serialize ? globalThis.WaffleECO.serialize(p) : layout(canonical(p), 0) + "\n";
 
   function parse(text, side) {
     let p;
@@ -573,8 +573,8 @@ globalThis.AtriumMerge3 = (() => {
 
 // Entry point of the Git merge driver (native/git_head.py --merge-driver through mcp/board_runner.py).
 // One part: the three files joined by U+001E, which valid JSON text never contains unescaped.
-globalThis.AtriumMergeDriver = function(header, joined) {
-  const M = globalThis.AtriumMerge3, parts = String(joined).split("\u001e");
+globalThis.WaffleMergeDriver = function(header, joined) {
+  const M = globalThis.WaffleMerge3, parts = String(joined).split("\u001e");
   if (parts.length !== 3) throw Error("The merge driver needs the base, ours and theirs files.");
   const [base, ours, theirs] = parts.map((t, i) => M.parse(t, ["base", "ours", "theirs"][i]));
   const r = M.merge(base, ours, theirs);

@@ -1,10 +1,10 @@
 "use strict";
 
-globalThis.AtriumShortcut = (() => {
+globalThis.WaffleShortcut = (() => {
   // Menu-style text uses "inline". Running prose can use "inline-keycap"
   // to keep each physical key separate on the same text baseline.
   function render(binding, {variant = "keycap", node = document.createElement("kbd")} = {}) {
-    const K = globalThis.AtriumKeymap, D = node.ownerDocument;
+    const K = globalThis.WaffleKeymap, D = node.ownerDocument;
     node.classList.add("ui-shortcut");
     node.dataset.variant = variant;
     if (!binding) { node.replaceChildren(); return node; }
@@ -25,7 +25,7 @@ globalThis.AtriumShortcut = (() => {
         glyph.append(visual);
         cap.append(glyph);
         chord.append(cap);
-        if (K.mac) globalThis.AtriumHost?.macShortcutBadge?.(cap, visual, (inline ? words[index] : names[index][keyIndex]));
+        if (K.mac) globalThis.WaffleHost?.macShortcutBadge?.(cap, visual, (inline ? words[index] : names[index][keyIndex]));
       }
       return chord;
     });

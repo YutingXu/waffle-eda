@@ -22,7 +22,7 @@ async function boot(browser, viewport = {width:1400, height:900}) {
   const demo = page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Try the Demo", exact:true});
   await demo.click();
   await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
-  await page.waitForFunction(() => !!globalThis.AtriumDock?.current?.() && !!globalThis.AtriumNavHost);
+  await page.waitForFunction(() => !!globalThis.WaffleDock?.current?.() && !!globalThis.WaffleNavHost);
   return {page, errors};
 }
 
@@ -67,11 +67,11 @@ async function headers(browser) {
     const actions = await page.evaluate(() => [...document.querySelectorAll("#sub-window-panels [data-action]")].map(n => n.dataset.action));
     const seen = new Map();
     for (const action of actions) {
-      await page.evaluate(a => AtriumNavHost.act(a), action);
+      await page.evaluate(a => WaffleNavHost.act(a), action);
       // The editor runs a lazy action after its modules load, so wait for the panel the action opens, not only its code.
       await page.waitForFunction(a => {
-        if (!AtriumLazy.has(AtriumLazy.forAction(a, AtriumNavHost.doc().kind) || [])) return false;
-        const id = AtriumDock.KNOWN.find(k => k.action === a)?.id;
+        if (!WaffleLazy.has(WaffleLazy.forAction(a, WaffleNavHost.doc().kind) || [])) return false;
+        const id = WaffleDock.KNOWN.find(k => k.action === a)?.id;
         const panel = id && document.querySelector('[data-dock-panel="' + id + '"]');
         return !id || !!panel?.getClientRects().length && !panel.classList.contains("dock-inactive");
       }, action);
@@ -89,8 +89,8 @@ async function closeControls(browser) {
   const {page, errors} = await boot(browser);
   try {
     await page.evaluate(async () => {
-      await AtriumNavHost.act("comments-panel");
-      AtriumDock.moveTo("comments", {area:"right", mode:"tab", group:0});
+      await WaffleNavHost.act("comments-panel");
+      WaffleDock.moveTo("comments", {area:"right", mode:"tab", group:0});
     });
     const comments = page.locator('[data-dock-panel="comments"]');
     const close = page.getByRole("button", {name:"Close Comments", exact:true});
@@ -103,8 +103,8 @@ async function closeControls(browser) {
     await comments.waitFor({state:"hidden"});
 
     await page.evaluate(async () => {
-      await AtriumNavHost.act("comments-panel");
-      AtriumDock.moveTo("comments", {area:"right", mode:"end"});
+      await WaffleNavHost.act("comments-panel");
+      WaffleDock.moveTo("comments", {area:"right", mode:"end"});
     });
     await comments.waitFor();
     await comments.getByRole("button", {name:"Close Comments", exact:true}).click();
@@ -137,7 +137,7 @@ async function scrollbars(browser) {
     const {page, errors} = await boot(classic, {width:1400, height:1200});
     const fieldWidth = () => page.evaluate(() => document.querySelector("#inspector .ui-prop-row .ui-field")?.getBoundingClientRect().width);
     const overflowing = () => page.evaluate(() => { const i = document.getElementById("inspector"); return i.scrollHeight > i.clientHeight; });
-    await page.evaluate(() => { const h = AtriumNavHost; h.select([h.doc().items.find(i => i.kind === "via").id]); });
+    await page.evaluate(() => { const h = WaffleNavHost; h.select([h.doc().items.find(i => i.kind === "via").id]); });
     await page.locator("#inspector .ui-prop-row .ui-field").first().waitFor();
     assert.equal(await overflowing(), false, "Properties fits a tall window");
     const before = await fieldWidth();
@@ -145,8 +145,8 @@ async function scrollbars(browser) {
     await page.waitForFunction(() => { const i = document.getElementById("inspector"); return i.scrollHeight > i.clientHeight; });
     assert.equal(await fieldWidth(), before, "Properties keeps its width when its content starts to scroll");
     // Other scrolling surfaces: Messages, the Library and Preferences.
-    for (const a of ["messages", "library-panel"]) await page.evaluate(a => AtriumNavHost.act(a), a);
-    await page.evaluate(async () => { await AtriumLazy.need("AtriumPrefs"); AtriumPrefs.open("general"); });
+    for (const a of ["messages", "library-panel"]) await page.evaluate(a => WaffleNavHost.act(a), a);
+    await page.evaluate(async () => { await WaffleLazy.need("WafflePrefs"); WafflePrefs.open("general"); });
     await page.getByRole("dialog", {name:"Preferences", exact:true}).waitFor();
     for (const id of ["messages", "library"]) await page.locator(`[data-dock-panel="${id}"]`).waitFor({state:"attached"});
     assert.deepEqual(await page.evaluate(gutters), [], "no scroll container gives width to a scrollbar");
@@ -197,7 +197,7 @@ async function scrollbars(browser) {
       const box = Object.assign(document.createElement("div"), {style:"position:absolute;left:40px;top:40px;width:200px;height:150px;overflow:auto"});
       box.innerHTML = "<div style='position:sticky;top:0;z-index:4;height:60px;background:red'></div><div style='height:600px'></div>";
       document.body.append(box); box.scrollTop = 30; await new Promise(r => setTimeout(r, 100));
-      const t = AtriumOverlayScroll.thumbs().find(t => t.style.position === "fixed" && Math.abs(parseFloat(t.style.top) - 42) < 2);
+      const t = WaffleOverlayScroll.thumbs().find(t => t.style.position === "fixed" && Math.abs(parseFloat(t.style.top) - 42) < 2);
       t.style.pointerEvents = "auto"; const r = t.getBoundingClientRect();
       const ok = document.elementFromPoint(r.left + r.width / 2, r.top + 2) === t; t.style.pointerEvents = ""; box.remove(); return ok;
     }), "a z-indexed sticky header does not cover the thumb");
@@ -207,14 +207,14 @@ async function scrollbars(browser) {
       const list = Object.assign(document.createElement("div"), {popover:"manual", style:"overflow:auto;height:120px;width:160px;margin:0;inset:auto;left:60px;top:60px;position:fixed"});
       list.innerHTML = "<div style='height:600px'></div>"; card.append(list); document.body.append(card); list.showPopover();
       list.scrollTop = 40; await new Promise(r => setTimeout(r, 100));
-      const t = AtriumOverlayScroll.thumbs().find(t => t.parentElement === list || t.parentElement === card);
+      const t = WaffleOverlayScroll.thumbs().find(t => t.parentElement === list || t.parentElement === card);
       const ok = t?.parentElement === list; card.remove(); return ok;
     }), "a scrolling popover's thumb stays in the popover");
     // In a floating panel the thumb still draws over that panel's own content.
     await page.evaluate(() => { for (const d of document.querySelectorAll("dialog[open]")) d.close(); });
     await page.setViewportSize({width:1400, height:1000});
     const id = await page.evaluate(() => document.getElementById("inspector").closest("[data-dock-panel]").dataset.dockPanel);
-    await page.evaluate(id => AtriumDock.moveTo(id, {area:"float", rect:{x:400, y:200, w:320, h:220}}), id);
+    await page.evaluate(id => WaffleDock.moveTo(id, {area:"float", rect:{x:400, y:200, w:320, h:220}}), id);
     await page.waitForFunction(() => document.getElementById("inspector").closest(".dock-float"));
     await page.waitForFunction(() => { const i = document.getElementById("inspector"); return i.scrollHeight > i.clientHeight; });
     const fbox = await page.locator("#inspector").boundingBox();
@@ -234,7 +234,7 @@ async function importReport(browser) {
   const {page, errors} = await boot(browser);
   try {
     await page.evaluate(() => {
-      const h = AtriumNavHost, p = h.project(), d = h.doc();
+      const h = WaffleNavHost, p = h.project(), d = h.doc();
       h.edit(() => { p.importNotes = ["Imported 3 polygons as outlines."]; d.sourceName = "Sensor.PcbDoc"; });
       h.select([]);
     });

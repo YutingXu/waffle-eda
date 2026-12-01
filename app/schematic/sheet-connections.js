@@ -2,8 +2,8 @@
 
 // A projection of the compiler's actual unions. Names alone are never sufficient
 // to establish connectivity. Keep instance identities for repeated sheet symbols.
-globalThis.AtriumSheetConnections = (() => {
-  const H = globalThis.AtriumHierarchy, S = globalThis.AtriumSchObjects;
+globalThis.WaffleSheetConnections = (() => {
+  const H = globalThis.WaffleHierarchy, S = globalThis.WaffleSchObjects;
   const indexes = new WeakMap(), positions = new WeakMap();
   const labels = {port:"Port", offsheet:"Off-sheet connector", entry:"Sheet entry", label:"Net label", power:"Power port"};
   function direction(obj) {return obj.io === "bidi" ? "bidirectional" : obj.io || "unspecified";}

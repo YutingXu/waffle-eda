@@ -1,7 +1,7 @@
 "use strict";
 // The WebView2 drop lease belongs to one currently editable schematic. The
 // bridge supplies only the three drop operations, never general host access.
-globalThis.AtriumNotebookNativeInput = Object.freeze({create(protocol) {
+globalThis.WaffleNotebookNativeInput = Object.freeze({create(protocol) {
     let dropWatch = null, dropEpoch = 0, activeDrop = null;
     function releaseDrop(grant, dropToken) {
       protocol.cancel({grant, dropToken}).catch(()=>{});
@@ -9,7 +9,7 @@ globalThis.AtriumNotebookNativeInput = Object.freeze({create(protocol) {
     function watchDropTarget(grant) {
       dropWatch?.close();
       dropWatch = null;
-      const host = globalThis.AtriumNavHost;
+      const host = globalThis.WaffleNavHost;
       if (!grant || !host?.on) return;
       const watch = dropWatch = {grant, host, epoch:0, ownerId:null};
       function changed(event) {
@@ -34,11 +34,11 @@ globalThis.AtriumNotebookNativeInput = Object.freeze({create(protocol) {
     async function receiveDrop(message) {
       const {grant, ownerId, epoch, dropToken, x, y} = message, watch = dropWatch;
       if (!watch || watch.grant !== grant || watch.ownerId !== ownerId || watch.epoch !== epoch ||
-          !document.hasFocus() || !globalThis.AtriumNotebookImageDrop) {
+          !document.hasFocus() || !globalThis.WaffleNotebookImageDrop) {
         releaseDrop(grant, dropToken); return;
       }
       activeDrop?.close();
-      const scope = globalThis.AtriumNotebookImageDrop.capture(watch.host), operation = new AbortController();
+      const scope = globalThis.WaffleNotebookImageDrop.capture(watch.host), operation = new AbortController();
       const current = () => !operation.signal.aborted && scope.current() && scope.doc?.id === ownerId &&
         scope.session?.grant === grant && !scope.session.readOnly && scope.session.canEdit?.(ownerId) !== false;
       const drop = activeDrop = {dropToken, close() {
@@ -51,7 +51,7 @@ globalThis.AtriumNotebookNativeInput = Object.freeze({create(protocol) {
       scope.signal.addEventListener("abort", drop.close, {once:true});
       try {
         if (!current() || !await protocol.accept({grant, ownerId, epoch, dropToken}) || !current()) return;
-        const ui = await globalThis.AtriumLazy.need("AtriumNotebookImageUI");
+        const ui = await globalThis.WaffleLazy.need("WaffleNotebookImageUI");
         if (current()) await ui.dropCaptured(grant, dropToken, x * innerWidth, y * innerHeight, {signal:operation.signal});
       } catch (error) { if (current()) watch.host.info(error.message); }
       finally { drop.close(); }

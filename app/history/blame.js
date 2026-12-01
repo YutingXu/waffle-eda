@@ -1,12 +1,12 @@
 "use strict";
 // "Who changed this object": semantic blame over the project's Git history (lazy).
 //
-//   AtriumBlame.engine        DOM-free: scan(lines), reverse(lines, hunks), Walk (the per-object history walk)
-//   AtriumBlame.inspector(panel, host, item)   Read the last committed change to a selected object
+//   WaffleBlame.engine        DOM-free: scan(lines), reverse(lines, hunks), Walk (the per-object history walk)
+//   WaffleBlame.inspector(panel, host, item)   Read the last committed change to a selected object
 //
 // Native folder history uses verified, immutable Git snapshots, shared with Compare and History.
 // The pure line walker also supports synthetic single-file fixtures for semantic comparison tests.
-globalThis.AtriumBlame = (() => {
+globalThis.WaffleBlame = (() => {
   const G = globalThis;
   const LOG_LIMIT = 400;
 
@@ -271,9 +271,9 @@ globalThis.AtriumBlame = (() => {
   }
 
   // ------------------------------------------------------------------ UI
-  const el = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
+  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   const btn = (text, fn, cls) => { const b = el("button", text, cls); b.type = "button"; b.onclick = fn; return b; };
-  const ago = d => G.AtriumGit?.ago?.(d) || String(d || "").slice(0, 10);
+  const ago = d => G.WaffleGit?.ago?.(d) || String(d || "").slice(0, 10);
   const short = id => String(id || "").slice(0, 7);
   function targetOf(host, item) {
     const doc = host.doc();
@@ -334,7 +334,7 @@ globalThis.AtriumBlame = (() => {
       return {value: sourceValue(project, {...target, sourceId: item.kicadSourceId, item}, true, doc.kind),
         sourceId: item.kicadSourceId, kind: doc.kind};
     }
-    const scope = G.AtriumImportReports?.kicadHistoryScope(session, path);
+    const scope = G.WaffleImportReports?.kicadHistoryScope(session, path);
     const source = scope?.documents.has(doc.id) && scope.items.get(item.id), sourceId = source?.kicadSourceId;
     if (typeof sourceId !== "string" || !sourceId) throw Error(unsure);
     const repeated = scope.repeated.get(sourceId);
@@ -351,7 +351,7 @@ globalThis.AtriumBlame = (() => {
   async function sourceHistory(reader, host, target, full, progress) {
     const samples = new Map(), entries = [];
     let working = [], checked = 0, newest = true, more = false;
-    const path = G.AtriumHost?.historyPath || "", kicad = /\.kicad_(pcb|sch|pro)$/i.test(path);
+    const path = G.WaffleHost?.historyPath || "", kicad = /\.kicad_(pcb|sch|pro)$/i.test(path);
     const workingItem = kicad && !target.net ? workingKiCadItem(host, target, path) : null;
     const sourceTarget = workingItem ? {...target, sourceId: workingItem.sourceId} : target;
     const selected = project => sourceValue(project, sourceTarget, kicad, workingItem?.kind);
@@ -416,12 +416,12 @@ globalThis.AtriumBlame = (() => {
     const observer = new MutationObserver(cancel);
     observer.observe(line.parentNode, {childList: true});
     try {
-      const module = await G.AtriumLazy.need("AtriumSourceHistory");
+      const module = await G.WaffleLazy.need("WaffleSourceHistory");
       if (!line.isConnected) return;
       reader = module.open();
       const r = await sourceHistory(reader, host, target, false);
       if (!line.isConnected) return;
-      const open = () => G.AtriumLazy.need("AtriumHistoryEntry")
+      const open = () => G.WaffleLazy.need("WaffleHistoryEntry")
         .then(entry => { if (line.isConnected) return entry.open({target}); })
         .catch(error => host.info?.(error.message));
       if (r.working.length) pendingCredit(line, r.working, open);
@@ -438,7 +438,7 @@ globalThis.AtriumBlame = (() => {
   const NO_MS = 15000;
   let repository = null;
   function inRepository() {
-    const H = G.AtriumHost, binding = H?.historyPath || H?.folderGitGrant || null;
+    const H = G.WaffleHost, binding = H?.historyPath || H?.folderGitGrant || null;
     if (!binding) return {known: true, yes: false, ready: Promise.resolve(false)};
     const key = H.projectGeneration + "|" + binding;
     if (repository?.key === key && !(repository.known && !repository.yes && Date.now() - repository.at > NO_MS)) return repository;
@@ -459,18 +459,18 @@ globalThis.AtriumBlame = (() => {
   // shown only for an object of a project in a Git repository. Pressing it reads the last commit
   // that changed the object and puts the credit line in its place.
   function inspector(panel, host, item) {
-    if (!item || !G.AtriumHost?.historyPath && !G.AtriumGit?.available?.()) return;
+    if (!item || !G.WaffleHost?.historyPath && !G.WaffleGit?.available?.()) return;
     panel.querySelector(":scope > .blame-line")?.remove();
     const repo = inRepository();
     if (repo.known && !repo.yes) return;
     const target = targetOf(host, item);
     const line = el("div", null, "blame-line");
     line.setAttribute("role", "status");
-    const show = G.AtriumUI?.nativeButton ? G.AtriumUI.nativeButton(null, null, "blame-show", null, {variant: "quiet", size: "sm"}) :
+    const show = G.WaffleUI?.nativeButton ? G.WaffleUI.nativeButton(null, null, "blame-show", null, {variant: "quiet", size: "sm"}) :
       Object.assign(el("button", null, "ui-button blame-show"), {type: "button"});
     show.dataset.variant = "quiet"; show.dataset.size = "sm";
     show.title = "The last commit that changed this object";
-    show.append(G.AtriumNavCommon.icon("history"), el("span", "Show history"));
+    show.append(G.WaffleNavCommon.icon("history"), el("span", "Show history"));
     show.onclick = () => {
       line.textContent = "Reading the history of this object…";
       sourceInspector(line, host, target);

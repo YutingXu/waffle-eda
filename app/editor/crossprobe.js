@@ -2,10 +2,10 @@
 // Cross-probing between schematic and board (Altium: Ctrl+double-click, Cross Select Mode).
 //
 // Headless API (pure):
-//   AtriumCrossProbe.targetAt(doc, defs, item, point)          → {kind:"part"|"pin"|"net", ...} | null
-//   AtriumCrossProbe.resolve(project, defs, fromDocId, target)  → {docId, ids, net, box, label} | null
-//   AtriumCrossProbe.mirror(project, defs, fromDocId, ids, toDocId) → ids in the other document
-//   AtriumCrossProbe.netOf(doc, defs, item)                     → net name of a wire/track/via/pad/label
+//   WaffleCrossProbe.targetAt(doc, defs, item, point)          → {kind:"part"|"pin"|"net", ...} | null
+//   WaffleCrossProbe.resolve(project, defs, fromDocId, target)  → {docId, ids, net, box, label} | null
+//   WaffleCrossProbe.mirror(project, defs, fromDocId, ids, toDocId) → ids in the other document
+//   WaffleCrossProbe.netOf(doc, defs, item)                     → net name of a wire/track/via/pad/label
 // Parts match by `part.link` (set by import-link.js and placement), then by designator.
 // Nets match by name: board nets come from the schematic's net names.
 //
@@ -15,9 +15,9 @@
 // With the split view open the other pane eases to the object (split-follow.js) without taking
 // focus; otherwise the editor switches to the other document. Tools → Cross Select Mode
 // mirrors every selection change into the other document, live in a split view.
-globalThis.AtriumCrossProbe = (() => {
-  const C = globalThis.AtriumNavCommon;
-  const A = () => globalThis.Atrium;
+globalThis.WaffleCrossProbe = (() => {
+  const C = globalThis.WaffleNavCommon;
+  const A = () => globalThis.Waffle;
   const upper = s => String(s || "").trim().toUpperCase();
 
   // ------------------------------------------------------------------ net naming
@@ -83,7 +83,7 @@ globalThis.AtriumCrossProbe = (() => {
   function counterparts(project, from) {
     const kind = from.kind === "pcb" ? "schematic" : "pcb";
     const docs = project.documents.filter(d => d.kind === kind);
-    const pref = globalThis.Atrium?.preferredDocument?.(project, kind, null);
+    const pref = globalThis.Waffle?.preferredDocument?.(project, kind, null);
     return pref ? [pref, ...docs.filter(d => d !== pref)] : docs;
   }
   function findPart(project, from, t) {
@@ -139,7 +139,7 @@ globalThis.AtriumCrossProbe = (() => {
           addPartPins(i,pin=>i.pinNets?.[pin.number] ?? pin.net,pin=>Math.max(pin.w || 0,pin.h || 0,.4)/2);
       }
     } else {
-      const occurrence=instanceId && project && globalThis.AtriumHierarchy?.compileCached?.(project,{defs,publish:false})?.byInstance.get(instanceId);
+      const occurrence=instanceId && project && globalThis.WaffleHierarchy?.compileCached?.(project,{defs,publish:false})?.byInstance.get(instanceId);
       const n = occurrence || A().sheetNets(project,doc,defs,host);
       for (const i of doc.items) {
         if (i.kind === "wire" || ["netlabel","power","port","offsheet"].includes(i.kind)) {
@@ -153,10 +153,10 @@ globalThis.AtriumCrossProbe = (() => {
   function rememberedNets(doc,defs) {
     if (host?.defs?.() !== defs || host?.drag?.()?.before) return null;
     const project = host?.project?.(), revision = host?.revision?.();
-    const version = globalThis.AtriumUndoStore?.documentVersions?.(doc,project);
+    const version = globalThis.WaffleUndoStore?.documentVersions?.(doc,project);
     if (!project || revision == null || !version) return null;
     const key = [project,revision,defs,doc.kind,doc.items,doc.items.length,doc.sourceName,version.floor,version.items,version.outer,
-      version.library,globalThis.AtriumSchObjects,globalThis.AtriumPCBDraw];
+      version.library,globalThis.WaffleSchObjects,globalThis.WafflePCBDraw];
     const old = netMemo.get(doc);
     if (old?.key.every((value,i) => value === key[i])) return old.rows;
     const rows = new Map(); netMemo.set(doc,{key,rows}); return rows;
@@ -272,10 +272,10 @@ globalThis.AtriumCrossProbe = (() => {
   const keyboardProbe = () => globalThis.document?.documentElement?.dataset?.motionInput === "keyboard";
   function zoomPane(pane, box, other, keyboard) {
     if (!pane?.view || !box) return;
-    const F = globalThis.AtriumSplitFollow;
+    const F = globalThis.WaffleSplitFollow;
     if (other && F?.glide) {F.glide(pane, box, {kind:host?.docById(pane.docId)?.kind, force:true, level:keyboard?"off":null}); return;}
     const w = pane.canvas.clientWidth || 800, h = pane.canvas.clientHeight || 600, cam = pane.view.camera();
-    const target = {...cam, ...C.cameraFor(box, w, h, cam)}, camera = globalThis.AtriumCamera;
+    const target = {...cam, ...C.cameraFor(box, w, h, cam)}, camera = globalThis.WaffleCamera;
     if (!other && camera?.flyTo) camera.flyTo(target,{view:pane.view,canvas:pane.canvas,ms:keyboard?0:undefined});
     else pane.view.restoreCamera(target);
   }
@@ -283,7 +283,7 @@ globalThis.AtriumCrossProbe = (() => {
   // Carry out a resolved probe. Never steals focus from the active pane in split view.
   function go(res, keyboard = keyboardProbe()) {
     if (!host || !res) return false;
-    if (globalThis.AtriumProjectWindowClient?.routeProbe(res, keyboard)) return true;
+    if (globalThis.WaffleProjectWindowClient?.routeProbe(res, keyboard)) return true;
     const panes = host.panes(), active = panes.find(p => p.active), other = panes.find(p => !p.active);
     if (res.net) host.setHighlight(res.net);
     if (active && active.docId === res.docId) {
@@ -303,7 +303,7 @@ globalThis.AtriumCrossProbe = (() => {
     if (!host) return false;
     const request = probeRequest = {};
     if (!target) {host.info("Select a component, pin or net to cross-probe."); return false;}
-    if (globalThis.AtriumProjectWindowClient?.probeHere(target, keyboard)) return true;
+    if (globalThis.WaffleProjectWindowClient?.probeHere(target, keyboard)) return true;
     const p = host.project(), fromId = target.docId || host.currentId();
     const from = host.docById?.(fromId), active = host.currentId(), revision = host.revision?.();
     const current = () => probeRequest === request && host.project() === p && host.docById?.(fromId) === from &&
@@ -318,9 +318,9 @@ globalThis.AtriumCrossProbe = (() => {
       return go(res,keyboard);
     };
     if (target.kind === "net" && from?.kind === "pcb" && globalThis.document?.createElement) {
-      const preview = globalThis.AtriumConnectionPreview;
-      if (preview || globalThis.AtriumLazy) {
-        Promise.resolve(preview || globalThis.AtriumLazy.need("AtriumConnectionPreview")).then(async api => {
+      const preview = globalThis.WaffleConnectionPreview;
+      if (preview || globalThis.WaffleLazy) {
+        Promise.resolve(preview || globalThis.WaffleLazy.need("WaffleConnectionPreview")).then(async api => {
           if (!current()) return;
           const schematic = host.panes().find(pane => host.docById(pane.docId)?.kind === "schematic");
           const targets = await api.connectionsFor(target.net, schematic?.docId);
@@ -338,11 +338,11 @@ globalThis.AtriumCrossProbe = (() => {
   function doubleClick(hit) {
     const item = hit?.item;
     const hierarchy = host.tool() === "select" && item && hit.doc.kind === "schematic" &&
-      (globalThis.AtriumHierarchy.sourceType(item) ||
-        item.kind === "sheetsymbol" && globalThis.AtriumSchObjects.entryAt(item, hit.point, 5 / hit.pane.view.scale()));
+      (globalThis.WaffleHierarchy.sourceType(item) ||
+        item.kind === "sheetsymbol" && globalThis.WaffleSchObjects.entryAt(item, hit.point, 5 / hit.pane.view.scale()));
     if (hierarchy) {
-      if (globalThis.AtriumConnectionPreview) globalThis.AtriumConnectionPreview.direct(hit);
-      else globalThis.AtriumLazy.need("AtriumConnectionPreview").then(ui => {
+      if (globalThis.WaffleConnectionPreview) globalThis.WaffleConnectionPreview.direct(hit);
+      else globalThis.WaffleLazy.need("WaffleConnectionPreview").then(ui => {
         if (host.docById(hit.doc.id) === hit.doc) ui.direct(hit);
       }, err => host.info(err.message));
       return;
@@ -356,7 +356,7 @@ globalThis.AtriumCrossProbe = (() => {
     const t = targetAt(hit.doc, host.defs(), hit.item, hit.point), net = t?.net || "";
     if (!net) {host.info((t?.ref || "This object") + (t?.kind === "pin" ? "-" + t.pin : "") + " is not on a net."); return false;}
     host.setHighlight(net);
-    const clear = globalThis.AtriumKeymap?.hintFor("query-clear", hit.doc.kind);
+    const clear = globalThis.WaffleKeymap?.hintFor("query-clear", hit.doc.kind);
     host.info("Net " + net + " highlighted. " + (clear ? clear + " or a click" : "A click") + " on empty canvas clears it.");
     return true;
   }
@@ -390,7 +390,7 @@ globalThis.AtriumCrossProbe = (() => {
   // ---- context menu (right-click on the canvas, Shift+F10 or the Menu key)
   let menu = null, menuReturn = null;
   function closeMenu(refocus = true) {
-    globalThis.AtriumContextMenu?.close?.(refocus); // integ-ctx
+    globalThis.WaffleContextMenu?.close?.(refocus); // integ-ctx
     if (!menu) return;
     const m = menu; menu = null; m.remove();
     if (refocus) (menuReturn || host?.canvas())?.focus?.();
@@ -400,35 +400,35 @@ globalThis.AtriumCrossProbe = (() => {
     closeMenu(false);
     if (!host) return null;
     // Per-object menus (context-menu.js, lazy): loaded on the first right-click.
-    const CM = globalThis.AtriumContextMenu, L = globalThis.AtriumLazy;
+    const CM = globalThis.WaffleContextMenu, L = globalThis.WaffleLazy;
     if (CM) return CM.open(host, x, y, opts);
-    if (!opts.fallback && L?.modules?.().includes("AtriumContextMenu")) {L.need("AtriumContextMenu").then(() => openMenu(x, y, opts), () => openMenu(x, y, {...opts, fallback:true})); return null;}
+    if (!opts.fallback && L?.modules?.().includes("WaffleContextMenu")) {L.need("WaffleContextMenu").then(() => openMenu(x, y, opts), () => openMenu(x, y, {...opts, fallback:true})); return null;}
     const d = host.doc(), defs = host.defs(), sel = host.selection(), target = opts.target || targetForSelection(d, defs, sel, "");
     const net = target?.net || (target?.kind === "net" ? target.net : "") || "";
     const entries = [];
     const add = (label, run, {hint = "", disabled = false} = {}) => entries.push({label, run, hint, disabled});
     const sep = () => entries.push(null);
-    const K = globalThis.AtriumKeymap, hint = id => K?.hintKey(id, d.kind) || "";
+    const K = globalThis.WaffleKeymap, hint = id => K?.hintKey(id, d.kind) || "";
     add(d.kind === "pcb" ? "Show in Schematic" : "Show on Board", () => probe(target), {hint:hint("cross-probe"), disabled:!target});
     if (net) {
       add("Highlight Net " + net, () => host.setHighlight(net));
-      if (globalThis.AtriumNetsPanel) add("Show Net in Nets Panel", () => AtriumNetsPanel.reveal(net));
+      if (globalThis.WaffleNetsPanel) add("Show Net in Nets Panel", () => WaffleNetsPanel.reveal(net));
     }
     if (host.highlight()) add("Clear Net Highlight", () => host.setHighlight(""));
-    add(d.kind === "pcb" ? "Show in PCB List" : "Show in SCH List", () => globalThis.AtriumPCBList ? AtriumPCBList.open({scope:"selection"}) : host.act("pcb-list"), {hint:hint("pcb-list"), disabled:!sel.length});
+    add(d.kind === "pcb" ? "Show in PCB List" : "Show in SCH List", () => globalThis.WafflePCBList ? WafflePCBList.open({scope:"selection"}) : host.act("pcb-list"), {hint:hint("pcb-list"), disabled:!sel.length});
     sep();
     for (const [id, label] of [["copy", "Copy"], ["cut", "Cut"], ["duplicate", "Duplicate"], ["rotate", "Rotate"], ["delete", "Delete"]])
       add(label, () => host.act(id), {hint:hint(id), disabled:!sel.length});
     sep();
     add("Cross Select Mode", () => setCrossSelect(!crossSelect), {hint:crossSelect ? "On" : "Off"});
     add("Properties", () => {if (document.body.classList.contains("hide-right")) host.act("toggle-right");}, {hint:hint("toggle-right")});
-    menu = C.el("div", null, "nav-menu"); globalThis.AtriumWorkbench?.wholePixels(menu); menu.setAttribute("role", "menu"); menu.setAttribute("aria-label", "Object actions");
+    menu = C.el("div", null, "nav-menu"); globalThis.WaffleWorkbench?.wholePixels(menu); menu.setAttribute("role", "menu"); menu.setAttribute("aria-label", "Object actions");
     const items = [];
     for (const e of entries) {
       if (!e) {if (menu.lastChild && menu.lastChild.tagName !== "HR") menu.append(C.el("hr")); continue;}
       const b = C.el("button", null, "nav-menu-item"); b.type = "button"; b.setAttribute("role", "menuitem"); b.disabled = e.disabled;
       b.append(C.el("span", e.label));
-      if (e.hint) b.append(e.hint === "On" || e.hint === "Off" ? C.el("span", e.hint) : AtriumShortcut.render(e.hint, {variant:"inline"}));
+      if (e.hint) b.append(e.hint === "On" || e.hint === "Off" ? C.el("span", e.hint) : WaffleShortcut.render(e.hint, {variant:"inline"}));
       b.onclick = () => {closeMenu(); e.run();};
       menu.append(b); items.push(b);
     }

@@ -7,7 +7,7 @@ const fs = require("node:fs"), path = require("node:path"), vm = require("node:v
 let workerCount = 0n;
 module.exports = function installImportWorker({client = false, configureWorker} = {}) {
   const keys = ["Worker", "URL", "location"];
-  if (client) keys.push("AtriumLazy");
+  if (client) keys.push("WaffleLazy");
   const originals = new Map(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
   const app = path.resolve(__dirname, "../../app");
   const worker = path.join(app, "workers/import-worker.js");
@@ -34,9 +34,9 @@ module.exports = function installImportWorker({client = false, configureWorker} 
   };
   if (client) {
     for (const name of ["translator-table", "translator-registry", "import-worker-client"]) require(require("./app-source-paths.cjs").appFile(name + ".js"));
-    const lazy = globalThis.AtriumLazy;
-    globalThis.AtriumLazy = {...lazy, async need(name) {
-      if (name === "AtriumTranslatorClient") return globalThis.AtriumTranslatorClient;
+    const lazy = globalThis.WaffleLazy;
+    globalThis.WaffleLazy = {...lazy, async need(name) {
+      if (name === "WaffleTranslatorClient") return globalThis.WaffleTranslatorClient;
       if (lazy?.need) return lazy.need(name);
       throw Error("No loader for " + name);
     }};

@@ -1,7 +1,7 @@
 "use strict";
 // A contact belongs to one canvas and document until release. Mouse and hovering pen events use
 // the editor's ordinary dispatch. Direct contacts are committed only after their intent is known.
-globalThis.AtriumCanvasInput = (() => {
+globalThis.WaffleCanvasInput = (() => {
   // The touch scheme (docs/design-system.md, Touch). It depends only on the gesture and on whether the
   // touched object is already selected, never on how dense the design is or how large its hit target is.
   // slop: px a contact may wander and still be a tap or a press; hold: ms of a still finger before a pick-up;
@@ -27,7 +27,7 @@ globalThis.AtriumCanvasInput = (() => {
   }
   function setModifiers(next = {}) { for (const key of Object.keys(keys)) keys[key] = !!next[key]; }
   const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-  const cameraPref = key => !!globalThis.AtriumCamera?.cfg[key];
+  const cameraPref = key => !!globalThis.WaffleCamera?.cfg[key];
   const client = e => [e.clientX, e.clientY];
   function local(c, at) { const r = c.getBoundingClientRect(); return [at[0] - r.left, at[1] - r.top]; }
   function dispatch(c, type, detail) {
@@ -91,10 +91,10 @@ globalThis.AtriumCanvasInput = (() => {
   }
   function registerView(pane) {
     surfaces.set(pane.canvas,pane);
-    return ()=>{globalThis.AtriumCamera?.stopWheel?.(pane.view);pane.input.dispose?.();surfaces.delete(pane.canvas);};
+    return ()=>{globalThis.WaffleCamera?.stopWheel?.(pane.view);pane.input.dispose?.();surfaces.delete(pane.canvas);};
   }
   function documentHit(doc,point,scale) {
-    const editor=doc?.kind==="drawing"?globalThis.AtriumDrawing:doc?.kind==="panel"?globalThis.AtriumPanelUI:null;
+    const editor=doc?.kind==="drawing"?globalThis.WaffleDrawing:doc?.kind==="panel"?globalThis.WafflePanelUI:null;
     return editor?.inputAt?.(point,scale);
   }
   function library(canvas,stage,options={}) {
@@ -107,7 +107,7 @@ globalThis.AtriumCanvasInput = (() => {
     pane.input={host:h,precision:options.precision,selected:options.selected,frame:()=>stage.schedule(),point, screen:p=>stage.toScreen(p),active:()=>canvas.isConnected,
       hold(detail){
         // Object-context actions and insertion both belong to the open library editor's palette.
-        const request={...detail,docId:globalThis.AtriumNavHost?.currentId?.()||detail.docId,surfaceDocId:detail.docId,
+        const request={...detail,docId:globalThis.WaffleNavHost?.currentId?.()||detail.docId,surfaceDocId:detail.docId,
           target:palette()?.hitAt?.(detail.point)||detail.item};
         if(dispatch(canvas,"waffle-insert-request",request)) return true;
         if(detail.item && options.inspect) options.inspect(detail.item);
@@ -124,17 +124,17 @@ globalThis.AtriumCanvasInput = (() => {
     const c=pane.canvas,v=pane.view,cam=v.camera(),rot=orientation(cam.rotation||0);
     const cx=(box[0]+box[2])/2,cy=(box[1]+box[3])/2;
     let w=box[2]-box[0],h=box[3]-box[1]; if(rot) [w,h]=rot.span(w,h);
-    const b=[cx-w/2,cy-h/2,cx+w/2,cy+h/2],N=globalThis.AtriumNavCommon;
+    const b=[cx-w/2,cy-h/2,cx+w/2,cy+h/2],N=globalThis.WaffleNavCommon;
     if(!N?.cameraFor) return;
     const next={...cam,...N.cameraFor(b,c.clientWidth,c.clientHeight,cam)};
-    const camera=globalThis.AtriumCamera;
+    const camera=globalThis.WaffleCamera;
     if(fly&&camera?.flyTo)camera.flyTo(next,{view:v,canvas:c,redraw:()=>frame(pane)});
     else {v.restoreCamera(next);frame(pane);}
   }
   function create(ops, time = clock) {
     const states = new Map(), owners = new Map(), palms = new Set(), pens = new Set(), shadows = new Set(), mouseShadows=new Set(), legacy = new Map();
     let coast = null, entering = null;
-    const C = () => globalThis.AtriumCamera;
+    const C = () => globalThis.WaffleCamera;
     const host = s => s.pane.input?.host || ops.host();
     const active = s => s.pane.input?.active() ?? ops.active(s.pane);
     const docId = p => p.input?.host.currentId() || ops.docId(p);
@@ -231,7 +231,7 @@ globalThis.AtriumCanvasInput = (() => {
       el.className="touch-lift"; el.setAttribute("aria-hidden","true");
       let box=null;
       if (item && !s.pane.input && !s.hit.pick) {
-        const h=host(s), w=globalThis.AtriumNavCommon?.itemBox(s.hit.doc||h.doc(),h.defs(),item), v=s.pane.view;
+        const h=host(s), w=globalThis.WaffleNavCommon?.itemBox(s.hit.doc||h.doc(),h.defs(),item), v=s.pane.view;
         if (w) {
           const q=[[w[0],w[1]],[w[2],w[1]],[w[2],w[3]],[w[0],w[3]]].map(p=>v.worldToScreen(p));
           box=[Math.min(...q.map(p=>p[0])),Math.min(...q.map(p=>p[1])),Math.max(...q.map(p=>p[0])),Math.max(...q.map(p=>p[1]))];
@@ -248,7 +248,7 @@ globalThis.AtriumCanvasInput = (() => {
           "border:1.5px dashed var(--accent);background:color-mix(in srgb,var(--accent) 16%,transparent);");
       (c.closest?.("dialog[open]")||d.body).append(el);
       s.cue=el;
-      const level=globalThis.AtriumMotion?.level?.()||"full";
+      const level=globalThis.WaffleMotion?.level?.()||"full";
       if (typeof el.animate!=="function" || level==="off") return;
       if (level==="full") el.animate([{transform:"scale(.94)",opacity:.4},{transform:"scale(1.05)",opacity:1,offset:.55},{transform:"scale(1)",opacity:1}],
         {duration:180,easing:"cubic-bezier(.2,.8,.2,1)"});
@@ -271,9 +271,9 @@ globalThis.AtriumCanvasInput = (() => {
       const open = m => { if (valid(s) && active(s) && h.currentId() === d.docId) m.open(h,d.clientX,d.clientY,{hit,returnFocus:d.canvas,pointer:true}); };
       // After the release has run, as a right-click menu opens after its mouse-up.
       time.later(() => {
-        const loader = globalThis.AtriumLazy, context = globalThis.AtriumContextMenu;
-        if (context && (!loader || globalThis.AtriumCrossProbe)) open(context);
-        else loader?.need(["AtriumContextMenu", "AtriumCrossProbe"]).then(([m]) => open(m), h.info);
+        const loader = globalThis.WaffleLazy, context = globalThis.WaffleContextMenu;
+        if (context && (!loader || globalThis.WaffleCrossProbe)) open(context);
+        else loader?.need(["WaffleContextMenu", "WaffleCrossProbe"]).then(([m]) => open(m), h.info);
       },0);
     }
     // The undo or redo step a gesture is about to run, for its status line.
@@ -282,8 +282,8 @@ globalThis.AtriumCanvasInput = (() => {
       if (!list) return "";
       if (!list.length) return null;
       // The live state carries the act that produced it (undo-store.js); a redo step carries its own.
-      const act=(redo?list.at(-1)?.act:globalThis.AtriumUndoStore?.live?.().act)||{};
-      const named=act.label && !/^edit$/i.test(act.label) ? act.label : globalThis.AtriumKeymap?.command?.(act.action)?.title;
+      const act=(redo?list.at(-1)?.act:globalThis.WaffleUndoStore?.live?.().act)||{};
+      const named=act.label && !/^edit$/i.test(act.label) ? act.label : globalThis.WaffleKeymap?.command?.(act.action)?.title;
       return named ? String(named).replace(/…$|\.\.\.$/,"") : "";
     }
     function command(s, gesture) {
@@ -354,7 +354,7 @@ globalThis.AtriumCanvasInput = (() => {
       if (globalThis.document?.hidden || !v || !s.multi || time.now()-v.t>85 || !cameraPref("camera.momentum") || !C().animate()) return;
       const m=Math.hypot(v.x,v.y);
       if (m<.12) return;
-      const motion=globalThis.AtriumMotion;
+      const motion=globalThis.WaffleMotion;
       if (!motion?.choreograph) return;
       stopMotion();
       const k=Math.min(1,2.2/m), ms=motion.duration("slow");
@@ -432,7 +432,7 @@ globalThis.AtriumCanvasInput = (() => {
       // A checkbox or field claims its own hit rectangle. Keep tool placement and modifier edits on the ordinary path.
       const modified=e.shiftKey||e.ctrlKey||e.metaKey||e.altKey||e.pointerType==="touch"&&Object.values(keys).some(Boolean);
       if(id && s.tool==="select" && active(s) && !s.pane.input && !modified &&
-        (item.kind==="textframe" || item.kind==="reviewItem" || globalThis.AtriumNotebook?.isNote?.(item))) {
+        (item.kind==="textframe" || item.kind==="reviewItem" || globalThis.WaffleNotebook?.isNote?.(item))) {
         if(dispatch(s.pane.canvas,"waffle-canvas-tap",{...detail(s,e),source:"tap"})) return;
       }
       if(cycle(s,e,at,modified)) return;
@@ -504,7 +504,7 @@ globalThis.AtriumCanvasInput = (() => {
       if(!s.pane.input && ops.busy?.() && !s.points.size) { palms.add(id); pens.delete(id); return true; }
       if(s.points.has(id)) return true;
       // Direct touch is consumed before the document's hover listeners see it.
-      if(e.pointerType==="touch") globalThis.AtriumCanvasHover?.dismiss();
+      if(e.pointerType==="touch") globalThis.WaffleCanvasHover?.dismiss();
       owners.set(id,s); const at=client(e); s.points.set(id,{start:at,at});
       try { s.pane.canvas.setPointerCapture(id); } catch {} // Includes a contact released during lazy loading.
       if(s.points.size===1) { if(s.web)s.web.direct=true; s.down=e; start(s,e); }
@@ -588,7 +588,7 @@ globalThis.AtriumCanvasInput = (() => {
         if(dupMice.has(e.pointerId)){if(end)dupMice.delete(e.pointerId);return true;}
         if(type==="pointerdown"){
           if(owned){dupMice.add(e.pointerId);return true;}
-          if((e.isTrusted||globalThis.AtriumLazy?.isReplay?.(e))&&e.button===0&&pane)recentMouse={e,pane,t,selection:ops.host?.()?.selection?.()};
+          if((e.isTrusted||globalThis.WaffleLazy?.isReplay?.(e))&&e.button===0&&pane)recentMouse={e,pane,t,selection:ops.host?.()?.selection?.()};
           return null;
         }
         if(end&&recentMouse?.e.pointerId===e.pointerId)recentMouse=null;

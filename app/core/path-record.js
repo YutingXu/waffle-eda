@@ -1,12 +1,12 @@
 "use strict";
-// AtriumPathRecord: Path2D recording for printing and PDF output. Path2D is opaque in browsers,
+// WafflePathRecord: Path2D recording for printing and PDF output. Path2D is opaque in browsers,
 // so its constructor is wrapped once, before any drawing, to keep each path's commands; native
 // drawing is unchanged. It stays eager so that every cached Path2D is recorded from the first
-// frame. pdf.js (the writer, AtriumPDF.paths) and print.js (the replaying context) load on
+// frame. pdf.js (the writer, WafflePDF.paths) and print.js (the replaying context) load on
 // first use through lazy.js and read the records from here.
-//   AtriumPathRecord.REC     WeakMap Path2D -> [op, args..., op, args...]
-//   AtriumPathRecord.NAMES   op index -> method name; NARGS: op index -> argument count
-globalThis.AtriumPathRecord = (() => {
+//   WafflePathRecord.REC     WeakMap Path2D -> [op, args..., op, args...]
+//   WafflePathRecord.NAMES   op index -> method name; NARGS: op index -> argument count
+globalThis.WafflePathRecord = (() => {
   const NAMES = ["moveTo", "lineTo", "bezierCurveTo", "closePath", "quadraticCurveTo", "arc", "ellipse", "rect", "roundRect", "arcTo"];
   const NARGS = [2, 2, 6, 0, 4, 6, 8, 4, 5, 5];
   const REC = new WeakMap();
@@ -29,11 +29,11 @@ globalThis.AtriumPathRecord = (() => {
   }
   (() => {
     const N = globalThis.Path2D;
-    if (N?.atriumRecorded) return;
+    if (N?.waffleRecorded) return;
     const P = typeof N === "function" ? class extends N { constructor(a) { super(a); if (a && REC.has(a)) REC.set(this, REC.get(a).slice()); } }
       : class { constructor(a) { if (a && REC.has(a)) REC.set(this, REC.get(a).slice()); } };
     instrument(P, typeof N === "function");
-    P.atriumRecorded = true; globalThis.Path2D = P;
+    P.waffleRecorded = true; globalThis.Path2D = P;
   })();
   return Object.freeze({REC, NAMES, NARGS, radius});
 })();

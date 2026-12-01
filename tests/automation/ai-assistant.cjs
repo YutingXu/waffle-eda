@@ -12,7 +12,7 @@ require("../../app/core/atrium-api.js"); require("../../app/workers/extension-ho
 require("../../app/extensions/manifests.js"); require("../../app/automation/ai.js");
 const agent = require("../../extensions/ai-assistant/agent.js");
 const tools = require("../../extensions/ai-assistant/tools.js");
-const X = AtriumExtensions;
+const X = WaffleExtensions;
 
 // ------------------------------------------------------------------ fixtures
 const sse = list => list.map(([event, data]) => (event ? "event: " + event + "\n" : "") + "data: " + (typeof data === "string" ? data : JSON.stringify(data)) + "\n\n").join("");
@@ -216,18 +216,18 @@ const done = (async () => {
 
   // The same concrete feature stays in the editor from the first card to the commit.
   {
-    const p=AtriumParts.example(), sheet=p.documents.find(d=>d.kind==="schematic"), part=sheet.items.find(i=>i.ref==="R1");
+    const p=WaffleParts.example(), sheet=p.documents.find(d=>d.kind==="schematic"), part=sheet.items.find(i=>i.ref==="R1");
     part.ref="R?";
     const perms={"read:project":true,"propose:edits":true};
     let plans=0, decisions=0, choose=()=>true;
-    const module=AtriumAnnotate; globalThis.AtriumAnnotate={...module,plan(...args){plans++;return module.plan(...args);}};
-    const h=AtriumAPI.headless(p,{extension:{id:"tester",permissions:perms},approve:r=>{decisions++;return choose(r);}});
+    const module=WaffleAnnotate; globalThis.WaffleAnnotate={...module,plan(...args){plans++;return module.plan(...args);}};
+    const h=WaffleAPI.headless(p,{extension:{id:"tester",permissions:perms},approve:r=>{decisions++;return choose(r);}});
     const cards={proposals:new Map(),nextId:()=>String(cards.proposals.size+1)};
     const annotate=()=>tools.execute(h.api,"annotate",{mode:"proposal",action:"update"},cards);
     try{
       const first=await annotate();
       assert.equal(plans,1);assert.match(first.data.changes[0],/R1/);assert.equal(h.steps.length,0);
-      const api2=AtriumAPI.create(h.host).api;
+      const api2=WaffleAPI.create(h.host).api;
       api2.transaction("Place another resistor",tx=>tx.add({...part,id:"new-r1",ref:"R1"},{doc:sheet.id}));
       assert.equal((await tools.review(h.api,cards.proposals.get(first.proposal))).status,"stale");
       assert.equal(part.ref,"R?");assert.equal(plans,1);assert.equal(decisions,0);
@@ -244,12 +244,12 @@ const done = (async () => {
       choose=()=>{perms["propose:edits"]=false;return [0];};
       assert.equal(h.api.proposals.review(pending.handle).revoked,true);
       assert.notEqual(part.value,"draft");
-    }finally{globalThis.AtriumAnnotate=module;}
+    }finally{globalThis.WaffleAnnotate=module;}
   }
 
   // ------------------------------------------------------------ one-click MCP setup texts
   for (const os of ["mac", "windows", "linux"]) {
-    const list = AtriumAI.clients({serverPath: "/Apps/Waffle/mcp/server.py", projectPath: "/Users/me/My Board/board.atrium", os});
+    const list = WaffleAI.clients({serverPath: "/Apps/Waffle/mcp/server.py", projectPath: "/Users/me/My Board/board.atrium", os});
     assert.deepEqual(list.map(c => c.id), ["claude-desktop", "claude-code", "cursor", "vscode", "codex", "chatgpt"]);
     const by = Object.fromEntries(list.map(c => [c.id, c]));
     const args = ["/Apps/Waffle/mcp/server.py", "--project", "/Users/me/My Board/board.atrium"];
@@ -262,7 +262,7 @@ const done = (async () => {
     assert.equal(by.codex.text, '[mcp_servers.waffle-eda]\ncommand = "python3"\nargs = ["/Apps/Waffle/mcp/server.py", "--project", "/Users/me/My Board/board.atrium"]\n');
     assert.match(by.chatgpt.note, /Uncertain/);
   }
-  assert.match(AtriumAI.clients({serverPath: "/s.py", projectPath: "/a/it's.waffle", os: "mac"})[1].text, /'\/a\/it'\\''s\.waffle'$/, "shell quoting");
+  assert.match(WaffleAI.clients({serverPath: "/s.py", projectPath: "/a/it's.waffle", os: "mac"})[1].text, /'\/a\/it'\\''s\.waffle'$/, "shell quoting");
 
   // ================================================================ the extension in the host
   // Binary-safe JSON across the realm boundary (the host streams response bodies as ArrayBuffers).
@@ -317,7 +317,7 @@ const __dec = (k, v) => v && typeof v === "object" && Array.isArray(v.$ab) ? (b 
     return outer;
   }
   // The sample passes DRC; put U1's pin-1 dot back over pad 1's mask opening so "Run DRC" has one violation to report.
-  let project = AtriumParts.example(), current = project.documents.find(d => d.kind === "pcb").id, selection = new Set(), revision = 0;
+  let project = WaffleParts.example(), current = project.documents.find(d => d.kind === "pcb").id, selection = new Set(), revision = 0;
   project.library.find(d => d.footprint?.name === "SOT-23-5").footprint.shapes.find(s => s.kind === "circle").x = -0.44;
   const history = [], messages = [], prompts = [];
   const host = {
@@ -333,7 +333,7 @@ const __dec = (k, v) => v && typeof v === "object" && Array.isArray(v.$ab) ? (b 
   assert.ok(info && info.origin === "builtin" && info.enabled && info.status === "inactive", "the assistant ships as a built-in, inactive until used");
   assert.deepEqual(X.permissions(ID).network, [], "network hosts stay off until the user turns them on");
   assert.ok(X.commands().some(c => c.id === "ai.askSelection"), "Ask AI about Selection is a command");
-  assert.deepEqual(AtriumKeymap.bindingsFor("ai.askSelection").map(b => b.key).length, 1, "…with a default shortcut in the keymap");
+  assert.deepEqual(WaffleKeymap.bindingsFor("ai.askSelection").map(b => b.key).length, 1, "…with a default shortcut in the keymap");
   const until = async (f, ms = 3000) => { const t = Date.now(); while (Date.now() - t < ms) { if (f()) return true; await new Promise(r => setTimeout(r, 5)); } return false; };
   const texts = () => { const out = []; const walk = v => { if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === "object") { if (v.text) out.push(v.text); if (v.label) out.push(v.label); walk(v.children); walk(v.items); } }; walk(X._panel(ID, PANEL)); return out.join("\n"); };
   const buttons = () => { const out = []; const walk = v => { if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === "object") { if (v.command) out.push(v); walk(v.children); walk(v.items); } }; walk(X._panel(ID, PANEL)); return out; };

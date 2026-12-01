@@ -14,7 +14,7 @@
 // Everything works on typed arrays: a 2000 x 2000 image needs the field and a
 // one-byte mask and visited flag per pixel (about 12 MB) and no per-pixel
 // objects. Output rings are arrays of [x, y] in pixel units with Y down.
-globalThis.AtriumVectorize = (() => {
+globalThis.WaffleVectorize = (() => {
   const clamp = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
 
   // ---------------------------------------------------------------------------

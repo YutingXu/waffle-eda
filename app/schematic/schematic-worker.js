@@ -1,6 +1,6 @@
 "use strict";
 // Navigator, connection previews and ERC all use the same compiled mirror.
-globalThis.AtriumSchematicWorker = (() => {
+globalThis.WaffleSchematicWorker = (() => {
   const G = globalThis, projectCaches = new WeakMap();
   let titles;
   function stateFor({project, generation}) {
@@ -30,24 +30,24 @@ globalThis.AtriumSchematicWorker = (() => {
     }
   }
   function check(project, state, topology, args, signal) {
-    const store = G.AtriumUndoStore;
+    const store = G.WaffleUndoStore;
     const v0 = project.documents[0] && store?.documentVersions?.(project.documents[0], project);
     const stamp = v0 ? v0.floor + "/" + v0.library + "/" + v0.project : null;
-    return drain(G.AtriumERC.steps(project, {cache:state.erc, defs:state.defs, stamp, calculationSnapshot:args.calculationSnapshot,
+    return drain(G.WaffleERC.steps(project, {cache:state.erc, defs:state.defs, stamp, calculationSnapshot:args.calculationSnapshot,
       compileHierarchy: options => topology(options.scope)}), signal);
   }
   async function insights(args, {project, store, signal}, state) {
     const doc = project.documents[store.documentIndex(args.docId)];
     if (doc?.kind !== "schematic") throw Error("The schematic is no longer loaded.");
-    const I = G.AtriumI18n;
+    const I = G.WaffleI18n;
     if (args.locale !== I.locale()) {
       if (args.catalogue) I.add(args.locale, args.catalogue);
       await I.setLocale(args.locale);
       checkCancelled(signal);
-      G.AtriumInsightsSch.install();
-      G.AtriumInsightsIntent.install();
+      G.WaffleInsightsSch.install();
+      G.WaffleInsightsIntent.install();
     }
-    const engine = state.insights ??= G.AtriumInsights.engine(), since = engine.state(doc.id)?.at;
+    const engine = state.insights ??= G.WaffleInsights.engine(), since = engine.state(doc.id)?.at;
     const changed = store.recordedChanges(doc, since);
     const version = store.documentVersions(doc, project);
     const boards = project.documents.filter(d => d.kind === "pcb").map(d => [d.id, store.documentVersions(d, project)?.items]);
@@ -64,7 +64,7 @@ globalThis.AtriumSchematicWorker = (() => {
   }
   async function run(operation, args, context) {
     const {project, signal} = context;
-    const H = G.AtriumHierarchy, W = G.AtriumSchematicWire, state = stateFor(context);
+    const H = G.WaffleHierarchy, W = G.WaffleSchematicWire, state = stateFor(context);
     const topology = (scope = H.scopeSetting(project)) => {
       if (!state.topology.has(scope)) state.topology.set(scope, H.compileCached(project, {defs:state.defs, scope, publish:false}));
       return state.topology.get(scope);
@@ -73,12 +73,12 @@ globalThis.AtriumSchematicWorker = (() => {
     if (operation === "schematic-insights") return insights(args, context, state);
     if (operation === "schematic-navigator") {
       const compiled = args.schematicsReady === false ? null : topology();
-      return G.AtriumNavigatorPanel.workerView(project, state.defs, compiled, args, state.navigator, state.generation);
+      return G.WaffleNavigatorPanel.workerView(project, state.defs, compiled, args, state.navigator, state.generation);
     }
     if (operation === "schematic-nets") {
       const doc = project.documents[context.store.documentIndex(args.docId)];
       if (doc?.kind !== "schematic") return {rows:[], total:0, classes:[]};
-      const N = G.AtriumNetsPanel, key = JSON.stringify([doc.id, args.instanceId]);
+      const N = G.WaffleNetsPanel, key = JSON.stringify([doc.id, args.instanceId]);
       let entry = state.netRows.get(key);
       if (!entry) {
         const rows = N.summary(doc, state.defs, {hierarchy:topology(), instanceId:args.instanceId})
@@ -90,7 +90,7 @@ globalThis.AtriumSchematicWorker = (() => {
       return {rows:N.filterRows(entry.rows, filter), total:entry.rows.length, classes:entry.classes};
     }
     if (operation === "schematic-connections") {
-      return G.AtriumSheetConnections.workerLookup(topology(), args);
+      return G.WaffleSheetConnections.workerLookup(topology(), args);
     }
     if (operation === "schematic-live") {
       const compiled = args.hierarchy === false ? null : topology();
@@ -103,7 +103,7 @@ globalThis.AtriumSchematicWorker = (() => {
       const result = args.check ? await check(project, state, topology, args, signal) : null;
       checkCancelled(signal);
       if (!result) return {hierarchy, result:null};
-      titles ??= Object.fromEntries(G.AtriumERC.CHECKS.map(({id,name}) => [id,name]));
+      titles ??= Object.fromEntries(G.WaffleERC.CHECKS.map(({id,name}) => [id,name]));
       return {hierarchy, result:{...W.erc(result), titles}};
     }
     throw Error("Unknown schematic worker operation.");

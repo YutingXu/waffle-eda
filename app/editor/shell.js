@@ -3,7 +3,7 @@
 // Shell behaviour that sits outside the editor: collapsible Properties sections
 // and dock panels (remembered per title), and a brief cue when the status text
 // changes. Everything here is presentation-only; the editor never depends on it.
-globalThis.AtriumShell = (() => {
+globalThis.WaffleShell = (() => {
   const doc = globalThis.document;
   if (!doc?.getElementById) return {};
   const child = (parent, test) => Array.from(parent?.children || []).filter(test);
@@ -61,7 +61,7 @@ globalThis.AtriumShell = (() => {
   selectionSummary.setAttribute("role", "status");
   inspector?.before(selectionSummary);
   function describeCanvas() {
-    const host = globalThis.AtriumNavHost;
+    const host = globalThis.WaffleNavHost;
     if (!host || !inspector) return;
     const design = host.doc(), ids = host.selection(), selected = ids.length === 1 ? design.items.find(i => i.id === ids[0]) : null;
     let summary = "No objects selected.";
@@ -74,12 +74,12 @@ globalThis.AtriumShell = (() => {
       summary = ids.length + " objects selected." + (breakdown ? " " + breakdown : "");
     } else if (selected) {
       const title = selected.kind === "part" ? (design.kind === "pcb" ? "Footprint" : "Symbol")
-        : globalThis.AtriumSchObjects?.isFrame(selected) ? "Frame" : globalThis.AtriumSchObjects?.LABELS?.[selected.kind] || ({netlabel:"Net label", label:"Text", track:"Track", via:"Via", pad:"Pad"})[selected.kind]
+        : globalThis.WaffleSchObjects?.isFrame(selected) ? "Frame" : globalThis.WaffleSchObjects?.LABELS?.[selected.kind] || ({netlabel:"Net label", label:"Text", track:"Track", via:"Via", pad:"Pad"})[selected.kind]
           || selected.kind.replace(/([a-z])([A-Z])/g, "$1 $2");
       const name = selected.ref || selected.name || selected.text;
       const net = selected.net || (selected.kind === "wire"
         ? [...inspector.querySelectorAll(".ui-prop-row")].find(n => n.firstElementChild?.textContent === "Connected net")?.lastElementChild?.textContent : "");
-      const layer = selected.layer && (globalThis.AtriumPCBAppearance?.name?.(selected.layer) || selected.layer);
+      const layer = selected.layer && (globalThis.WafflePCBAppearance?.name?.(selected.layer) || selected.layer);
       summary = title + (name ? " " + name : "") + " selected." +
         (selected.value ? " " + selected.value + "." : "") + (net ? " Net " + net + "." : "") + (layer ? " Layer " + layer + "." : "");
     }
@@ -112,7 +112,7 @@ globalThis.AtriumShell = (() => {
     }
     describeCanvas();
   }
-  globalThis.AtriumNavHost?.on("panes", describeCanvas);
+  globalThis.WaffleNavHost?.on("panes", describeCanvas);
   if (inspector && typeof MutationObserver !== "undefined") {
     new MutationObserver(decorateInspector).observe(inspector, { childList: true });
     decorateInspector();
@@ -148,7 +148,7 @@ globalThis.AtriumShell = (() => {
     const details = summary.parentElement, body = details.querySelector(":scope > .ui-collapse");
     if (!body) return;
     event.preventDefault();
-    const motion = globalThis.AtriumMotionUI;
+    const motion = globalThis.WaffleMotionUI;
     if (motion?.disclosure) {
       motion.disclosure(details, summary, body, event);
       return;
@@ -159,11 +159,11 @@ globalThis.AtriumShell = (() => {
     body.inert = !details.open;
   });
 
-  const {FIELD, visible, available, focusableFromMarkup, dialog, confirm, adoptDialog, openDialog, setupDialogs} = AtriumUI;
+  const {FIELD, visible, available, focusableFromMarkup, dialog, confirm, adoptDialog, openDialog, setupDialogs} = WaffleUI;
   function focusEditor() {
-    if (globalThis.AtriumStartPage?.isOpen?.()) return;
-    const canvas = globalThis.AtriumNavHost?.canvas?.();
-    if (canvas?.inert && globalThis.AtriumDocViews?.focusPane) { globalThis.AtriumDocViews.focusPane(canvas); return; }
+    if (globalThis.WaffleStartPage?.isOpen?.()) return;
+    const canvas = globalThis.WaffleNavHost?.canvas?.();
+    if (canvas?.inert && globalThis.WaffleDocViews?.focusPane) { globalThis.WaffleDocViews.focusPane(canvas); return; }
     const viewer = canvas?.parentElement?.querySelector(":scope > .v3d:has(> .v3d-bar) > canvas");
     const surface = available(viewer) ? viewer : canvas;
     if (available(surface)) surface.focus({preventScroll:true});
@@ -325,8 +325,8 @@ globalThis.AtriumShell = (() => {
     if (!/^https?:$/.test(url.protocol)) return;
     event.preventDefault();
     if (url.username || url.password) return;
-    if (G.AtriumHost?.openURL) G.AtriumHost.openURL(url.href)?.catch?.(() => {});
-    else if (!G.AtriumHost) G.open?.(url.href, "_blank", "noopener,noreferrer");
+    if (G.WaffleHost?.openURL) G.WaffleHost.openURL(url.href)?.catch?.(() => {});
+    else if (!G.WaffleHost) G.open?.(url.href, "_blank", "noopener,noreferrer");
   }
   doc.addEventListener("click", openExternal);
   doc.addEventListener("auxclick", openExternal);

@@ -1,5 +1,5 @@
 "use strict";
-// AtriumDiffView: the visual design diff (Project › Compare…, Compare With… on a document, Review
+// WaffleDiffView: the visual design diff (Project › Compare…, Compare With… on a document, Review
 // Changes, the History panel and the revision dialog all open it). Lazy; nothing here runs at startup.
 //
 // Layout: a diff editor over the editor area. Header: the two revisions (swap, change), the summary
@@ -11,16 +11,16 @@
 // opacity), 3 swipe (draggable divider), 4 blink, 5 changes only (unchanged objects dimmed to 15 %).
 // Keys inside the view: J / F7 next change, K / Shift+F7 previous, Enter zoom, F fit, X swap sides,
 // [ ] onion or swipe, Space blink, / search, C comment, L copy link, G linked change on the other
-// document, PageUp / PageDown document, Esc close. Each pane has a base canvas (AtriumCanvas, the
+// document, PageUp / PageDown document, Esc close. Each pane has a base canvas (WaffleCanvas, the
 // real renderer), an ink canvas (highlights, ghosts, dimming) and a cross canvas (crosshair, pointer).
 //
 // Colours are the status tokens: added --success, removed --danger, moved / modified --warning,
 // properties --info, lifted or darkened against the canvas so they read in every theme. Shape cues
 // carry the same meaning without colour: solid + "+" added, dashed + "−" removed, ghost + arrow
 // moved, double outline + "~" modified, dotted + "i" properties; every outline has a halo.
-globalThis.AtriumDiffView = (() => {
+globalThis.WaffleDiffView = (() => {
   const G = globalThis;
-  const M = () => G.AtriumDiffModel;
+  const M = () => G.WaffleDiffModel;
   const MODES = [["side", "Side by side", "1"], ["overlay", "Overlay", "2"], ["swipe", "Swipe", "3"], ["blink", "Blink", "4"], ["changes", "Changes only", "5"]];
   const STATUS_TOKEN = {added: "--success", removed: "--danger", moved: "--warning", modified: "--warning", properties: "--info"};
   const STATUS_FALLBACK = {added: "#4ec27a", removed: "#f0706a", moved: "#e5b84b", modified: "#e5b84b", properties: "#4aa3df"};
@@ -28,7 +28,7 @@ globalThis.AtriumDiffView = (() => {
   const SEV_TONE = {electrical: "danger", layout: "warning", cosmetic: "info"};
   const GLYPH = {added: "+", removed: "−", moved: "→", modified: "~", properties: "i"};
   const RECENT_KEY = "atrium.diff.recent.v1", PREF_KEY = "atrium.diff.prefs.v1";
-  const el = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
+  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   const btn = (text, fn, cls, label) => { const b = el("button", text, cls); b.type = "button";
     // Severity and change-type filters are library chips; the other small actions are library buttons.
     if (b.matches(".dv-filter")) b.classList.add("ui-chip");
@@ -47,8 +47,8 @@ globalThis.AtriumDiffView = (() => {
   // rendered (the scope below); text with values goes through T(), model labels through tx().
   // Headless tests run without i18n.js: the stand-in formats the English table itself.
   // "\u0029" is ")": scripts/i18n-extract.py reads the table up to the first "})".
-  const AtriumI18n = G.AtriumI18n || {define: o => (k, a) => o[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
-  const T = AtriumI18n.define({
+  const WaffleI18n = G.WaffleI18n || {define: o => (k, a) => o[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
+  const T = WaffleI18n.define({
     "diff.view.tag": "Tag {name}",
     "diff.view.branch": "Branch {name}",
     "diff.view.branch_current": "Branch {name} (current)",
@@ -136,13 +136,13 @@ globalThis.AtriumDiffView = (() => {
     "diff.view.doc_count": "{name}, {count} changes",
     "diff.view.read_failed": "Could not read the last saved copy: {error}"
   });
-  const tx = s => G.AtriumI18n?.text ? G.AtriumI18n.text(s, "diff") : s;
+  const tx = s => G.WaffleI18n?.text ? G.WaffleI18n.text(s, "diff") : s;
   // A group label such as "Electrical · Nets", part by part.
   const txs = s => String(s ?? "").split(" · ").map(tx).join(" · ");
   // Text that is design data (document and layer names) stays as written.
   const data = n => { n.translate = false; return n; };
   const SUM = {electrical: "diff.view.sum_electrical", layout: "diff.view.sum_layout", cosmetic: "diff.view.sum_cosmetic"};
-  G.AtriumI18n?.scope?.(".dv, .dv-picker, .dv-outdated", ["diff"]);
+  G.WaffleI18n?.scope?.(".dv, .dv-picker, .dv-outdated", ["diff"]);
 
   // ------------------------------------------------------------------ colours
   let probe = null;
@@ -183,7 +183,7 @@ globalThis.AtriumDiffView = (() => {
   const SPARE = [[255, 79, 216], [63, 224, 255], [190, 140, 255], [255, 255, 255], [20, 20, 20]];
   function copperColours(kind) {
     if (kind !== "pcb") return [];
-    const P = G.AtriumPCBAppearance, out = [];
+    const P = G.WafflePCBAppearance, out = [];
     for (const l of ["Top", "Bottom"]) { try { const c = rgbOf(P?.color?.(l)); if (c) out.push(c); } catch { /* no appearance */ } } // i18n-ignore
     return out;
   }
@@ -207,16 +207,16 @@ globalThis.AtriumDiffView = (() => {
     return out;
   }
   function motion() {
-    const C = G.AtriumCamera;
+    const C = G.WaffleCamera;
     if (typeof C?.animate === "function") { try { return C.animate(); } catch { /* fall through */ } }
-    if (typeof G.AtriumMotion?.level === "function") return G.AtriumMotion.level() === "full";
+    if (typeof G.WaffleMotion?.level === "function") return G.WaffleMotion.level() === "full";
     const m = document.documentElement.getAttribute("data-motion");
     if (m === "reduce" || m === "off") return false;
     try { return !G.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches; } catch { return true; }
   }
 
   // ------------------------------------------------------------------ revisions
-  const git = () => !!G.AtriumHost?.folderGitGrant;
+  const git = () => !!G.WaffleHost?.folderGitGrant;
   // A side: {type:"working"} | {type:"head"} | {type:"commit", rev, label} | {type:"ref", kind, name, rev} | {type:"file", name}
   function specLabel(s) {
     if (!s) return "";
@@ -229,8 +229,8 @@ globalThis.AtriumDiffView = (() => {
   }
   async function readSpec(s, side, say, active) {
     if (s.type === "file" && !s.project) say?.(T(side === "before" ? "diff.view.choose_before" : "diff.view.choose_after"));
-    if (!G.AtriumGit) await G.AtriumLazy.need("AtriumGitPicker");
-    return G.AtriumGit.readSpec(s, host, undefined, active);
+    if (!G.WaffleGit) await G.WaffleLazy.need("WaffleGitPicker");
+    return G.WaffleGit.readSpec(s, host, undefined, active);
   }
   function remember(b, a) {
     const key = x => JSON.stringify([x.type, x.rev || "", x.name || ""]);
@@ -246,10 +246,10 @@ globalThis.AtriumDiffView = (() => {
   let pendingDoc = null;
   function open(o = {}) {
     if (!host) return null;
-    const L = G.AtriumLazy, hasGit = !!G.AtriumGitPicker || !!L?.modules?.().includes?.("AtriumGitPicker");
+    const L = G.WaffleLazy, hasGit = !!G.WaffleGitPicker || !!L?.modules?.().includes?.("WaffleGitPicker");
     if (hasGit && !o.fallback) {
       pendingDoc = o.doc || null;
-      (G.AtriumGitPicker ? Promise.resolve(G.AtriumGitPicker) : L.need("AtriumGitPicker"))
+      (G.WaffleGitPicker ? Promise.resolve(G.WaffleGitPicker) : L.need("WaffleGitPicker"))
         .then(P => P.comparePick({before: o.before, after: o.after, title: o.doc ? T("diff.view.compare_doc", {name: host.docById?.(o.doc)?.name || "document"}) : T("diff.view.choose_revisions")}))
         .catch(e => { pendingDoc = null; say(e.message); });
       return null;
@@ -318,7 +318,7 @@ globalThis.AtriumDiffView = (() => {
     const active = () => alive && host.project() === opened && host.fileSession?.() === file;
     if (git()) {
       status.textContent = "Reading the Git history…";
-      Promise.all([G.AtriumHost.gitRefs ? G.AtriumHost.gitRefs().catch(() => null) : null, G.AtriumHost.gitHistory ? G.AtriumHost.gitHistory().catch(e => ({error: e})) : null]).then(([refs, hist]) => {
+      Promise.all([G.WaffleHost.gitRefs ? G.WaffleHost.gitRefs().catch(() => null) : null, G.WaffleHost.gitHistory ? G.WaffleHost.gitHistory().catch(e => ({error: e})) : null]).then(([refs, hist]) => {
         if (!alive) return;
         const commits = Array.isArray(hist?.commits) ? hist.commits.slice(0, 200) : [];
         fill(sides.b, refs, commits); fill(sides.a, refs, commits); preset();
@@ -342,7 +342,7 @@ globalThis.AtriumDiffView = (() => {
     const foot = el("div", null, "work-actions ui-dialog-actions"); foot.append(status, btn("Cancel", () => d.close()), run);
     body.append(grid, docRow, recents);
     d.append(title, body, foot);
-    G.AtriumShell.openDialog(d, {title, body, actions: foot, initialFocus: sides.b, beforeRemove() { alive = false; }});
+    G.WaffleShell.openDialog(d, {title, body, actions: foot, initialFocus: sides.b, beforeRemove() { alive = false; }});
     return d;
   }
 
@@ -352,7 +352,7 @@ globalThis.AtriumDiffView = (() => {
     if (!host) throw Error("The editor is not ready.");
     if (!b?.project || !a?.project) throw Error("Both revisions are needed.");
     if (o.active?.() === false) return null;
-    if (a.working && G.AtriumImportReports) b = {...b, project:await G.AtriumImportReports.comparison(b.project)};
+    if (a.working && G.WaffleImportReports) b = {...b, project:await G.WaffleImportReports.comparison(b.project)};
     if (o.active?.() === false) return null;
     if (!o.doc && pendingDoc) o = {...o, doc: pendingDoc};
     pendingDoc = null;
@@ -366,7 +366,7 @@ globalThis.AtriumDiffView = (() => {
       groupBy: prefs.groupBy === "severity" ? "severity" : "document", expanded: new Set(), sideW: Number.isFinite(prefs.sideW) ? prefs.sideW : 340,
       returnFocus: document.activeElement, metrics: {start: t0}, token: {}, defs: [defsOf(b.project), defsOf(a.project)], wanted: o.doc || null, focusKey: o.focus || null, focusItem: o.focusItem || null};
     // A large pair compares in a worker: start it now so its scripts load while both revisions paint.
-    try { G.AtriumDiff?.warm?.(b.project, a.project); } catch { /* the comparison starts it */ }
+    try { G.WaffleDiff?.warm?.(b.project, a.project); } catch { /* the comparison starts it */ }
     build(o.reviewAction);
     // First paint: both revisions of the chosen (or first) document, before any comparison.
     const docs = docList();
@@ -393,7 +393,7 @@ globalThis.AtriumDiffView = (() => {
     await new Promise(r => raf(() => setTimeout(r, 0)));
     if (S?.token !== token) return null;
     // The one engine (diff.js); lazy.js lists it as a dependency, so this only covers an unusual load order.
-    if (typeof G.AtriumDiff?.compare !== "function" && G.AtriumLazy?.need) { try { await G.AtriumLazy.need("AtriumDiff"); } catch { /* fallback core */ } }
+    if (typeof G.WaffleDiff?.compare !== "function" && G.WaffleLazy?.need) { try { await G.WaffleLazy.need("WaffleDiff"); } catch { /* fallback core */ } }
     if (S?.token !== token) return null;
     try {
       await model.run({active: () => S?.token === token, onPartial: () => { S.metrics.firstChanges ??= now() - t0; soon(); }, onProgress: p => progress(p)});
@@ -465,7 +465,7 @@ globalThis.AtriumDiffView = (() => {
     const foot = el("div", null, "work-actions ui-dialog-actions");
     foot.append(btn("Close", () => d.close()), refresh); d.append(title, foot);
     outdated = d;
-    G.AtriumShell.openDialog(d, {title, actions: foot, initialFocus: refresh, beforeRemove() { if (outdated === d) outdated = null; }});
+    G.WaffleShell.openDialog(d, {title, actions: foot, initialFocus: refresh, beforeRemove() { if (outdated === d) outdated = null; }});
   }
   function say(t) { if (S?.live) S.live.textContent = t; host?.info?.(t); }
   function announce(t) { if (S?.live) { S.live.textContent = ""; setTimeout(() => { if (S?.live) S.live.textContent = t; }, 30); } }
@@ -493,7 +493,7 @@ globalThis.AtriumDiffView = (() => {
     for (const [cls, a] of [["hide-left", "toggle-left"], ["hide-right", "toggle-right"]])
       if (!document.body.classList.contains(cls) && host.act) { try { host.act(a); S.folded.push(a); } catch { /* keep the panes */ } }
     // The Messages panel under the editor (an import's notes, check results) folds too; it returns on close.
-    try { if (G.AtriumMessages?.isOpen?.() && host.act) { G.AtriumMessages.close(); S.folded.push("messages"); } } catch { /* it stays */ }
+    try { if (G.WaffleMessages?.isOpen?.() && host.act) { G.WaffleMessages.close(); S.folded.push("messages"); } } catch { /* it stays */ }
     const root = el("section", null, "dv mode-" + S.mode); root.setAttribute("aria-label", "Design comparison"); root.tabIndex = -1;
     S.root = root;
     // Header
@@ -518,8 +518,8 @@ globalThis.AtriumDiffView = (() => {
     S.modeBtns = new Map();
     for (const [id, label, key] of MODES) {
       const b = btn(label, () => setMode(id), "dv-mode ui-segment");
-      AtriumNavCommon.shortcutTitle(b, tx(label), key);
-      b.setAttribute("role", "radio"); b.dataset.mode = id; b.append(AtriumShortcut.render(key, {variant:"inline"}));
+      WaffleNavCommon.shortcutTitle(b, tx(label), key);
+      b.setAttribute("role", "radio"); b.dataset.mode = id; b.append(WaffleShortcut.render(key, {variant:"inline"}));
       modes.append(b); S.modeBtns.set(id, b);
     }
     // One tab stop for the group; arrows move between views (radio group pattern).
@@ -547,7 +547,7 @@ globalThis.AtriumDiffView = (() => {
     acts.append(btn("Export…", e => exportMenu(e.currentTarget), "dv-export ui-button", "Export the comparison as a PDF or HTML review report"), btn("Close", () => close(), "dv-close ui-button", "Close the comparison (Esc)"));
     const viewbar = el("div", null, "dv-viewbar");
     const keys = el("span", null, "dv-keys");
-    keys.append(...AtriumNavCommon.shortcutParts(T("diff.view.keys"), {
+    keys.append(...WaffleNavCommon.shortcutParts(T("diff.view.keys"), {
       change:["J", "K"], kind:["Shift+J", "Shift+K"], electrical:"E", zoom:["PageUp", "PageDown"],
       document:["Mod+PageUp", "Mod+PageDown"], fit:"F", swap:"X", search:"/", escape:"Escape"
     }));
@@ -567,7 +567,7 @@ globalThis.AtriumDiffView = (() => {
       const empty = el("div", null, "dv-pane-empty"); empty.hidden = true;
       p.append(base, ink, cross, cap, empty);
       panes.append(p);
-      return {side, node: p, cap, base, ink, cross, empty, view: G.AtriumCanvas.create(base), bg: null, pal: null};
+      return {side, node: p, cap, base, ink, cross, empty, view: G.WaffleCanvas.create(base), bg: null, pal: null};
     });
     const handle = el("div", null, "dv-handle"); handle.setAttribute("role", "slider"); handle.tabIndex = 0;
     handle.setAttribute("aria-label", "Swipe divider: before on the left, after on the right"); handle.setAttribute("aria-valuemin", "0"); handle.setAttribute("aria-valuemax", "100");
@@ -607,7 +607,7 @@ globalThis.AtriumDiffView = (() => {
     const top = el("div", null, "dv-filter-top"), fold = el("details", null, "dv-filter-more"), sum = el("summary", "Filters");
     S.filterSummary = sum;
     fold.append(sum, st, more);
-    top.append(S.searchWrap = AtriumUI.searchField(search), sev);
+    top.append(S.searchWrap = WaffleUI.searchField(search), sev);
     filters.append(top, fold);
     const list = el("div", null, "ui-list dv-list"); list.dataset.layout = "flush"; list.setAttribute("role", "listbox"); list.setAttribute("aria-label", "Changes"); list.tabIndex = 0; S.listNode = list;
     const insp = el("section", null, "dv-inspect"); insp.setAttribute("aria-label", "Selected change"); S.inspNode = insp;
@@ -620,7 +620,7 @@ globalThis.AtriumDiffView = (() => {
     sash.addEventListener("pointerdown", e => {
       e.preventDefault();
       const r = root.getBoundingClientRect();
-      globalThis.AtriumPointerDrag.follow(sash, e, {move: ev => { setW(r.right - ev.clientX); for (const p of S.panes) p.view.resized?.(); renderSoon(); }, end: savePrefs});
+      globalThis.WafflePointerDrag.follow(sash, e, {move: ev => { setW(r.right - ev.clientX); for (const p of S.panes) p.view.resized?.(); renderSoon(); }, end: savePrefs});
     });
     sash.addEventListener("keydown", e => { const d = {ArrowLeft: 20, ArrowRight: -20}[e.key]; if (!d) return; e.preventDefault(); e.stopPropagation(); setW(S.sideW + d); savePrefs(); renderSoon(); });
     side.prepend(sash);
@@ -630,12 +630,12 @@ globalThis.AtriumDiffView = (() => {
     root.append(head, body, live, pop);
     area.append(root);
     bindStage(); bindKeys(); bindList();
-    S.powerOff = G.AtriumPower?.onChange?.(syncBlink);
+    S.powerOff = G.WafflePower?.onChange?.(syncBlink);
     applyMode();
     S.ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => { for (const p of S?.panes || []) p.view.resized?.(); renderSoon(); }) : null;
     S.ro?.observe(panes);
     // A theme change repaints with the new layer and status colours.
-    S.themeOff = G.AtriumTheme?.onChange?.(() => { if (!S) return; for (const p of S.panes) { p.bg = null; p.pal = null; } renderSoon(); }) || null;
+    S.themeOff = G.WaffleTheme?.onChange?.(() => { if (!S) return; for (const p of S.panes) { p.bg = null; p.pal = null; } renderSoon(); }) || null;
     list.focus();
   }
   function icon(d) {
@@ -677,9 +677,9 @@ globalThis.AtriumDiffView = (() => {
     const state = S;
     if (!state) return;
     const blink = state.blink;
-    if (state.mode !== "blink" || !blink.auto || G.AtriumPower?.efficient?.()) { stopBlink(state); return; }
+    if (state.mode !== "blink" || !blink.auto || G.WafflePower?.efficient?.()) { stopBlink(state); return; }
     if (blink.delay) return;
-    blink.delay = G.AtriumMotion?.afterVisible?.(650, () => {
+    blink.delay = G.WaffleMotion?.afterVisible?.(650, () => {
       blink.delay = null;
       if (S !== state) return;
       blink.on = !blink.on;
@@ -769,11 +769,11 @@ globalThis.AtriumDiffView = (() => {
       const g = S.model.geometry(c), b = g.span || g.box;
       if (b) box = box ? [Math.min(box[0], b[0]), Math.min(box[1], b[1]), Math.max(box[2], b[2]), Math.max(box[3], b[3])] : b.slice();
     }
-    if (!box || !G.AtriumNavCommon) return;
+    if (!box || !G.WaffleNavCommon) return;
     const kind = docPair().d?.kind, min = (kind === "pcb" ? 12 : 30) / 2, cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2;
     const hw = Math.max((box[2] - box[0]) / 2 * 1.15, min), hh = Math.max((box[3] - box[1]) / 2 * 1.15, min);
     const p = S.panes[1].node.hidden ? S.panes[0] : S.panes[1], r = p.base.getBoundingClientRect();
-    const cam = G.AtriumNavCommon.cameraFor([cx - hw, cy - hh, cx + hw, cy + hh], r.width || 800, r.height || 600, S.cam, {margin: .12, maxFactor: 40});
+    const cam = G.WaffleNavCommon.cameraFor([cx - hw, cy - hh, cx + hw, cy + hh], r.width || 800, r.height || 600, S.cam, {margin: .12, maxFactor: 40});
     // Never zoom out past the document fit.
     S.cam = {...S.cam, cx: cam.cx, cy: cam.cy, scale: Math.max(cam.scale, S.cam.scale)};
   }
@@ -1054,7 +1054,7 @@ globalThis.AtriumDiffView = (() => {
     for (const p of S.panes) {
       const c = p.cross;
       const point=(x,y)=>{const r=c.getBoundingClientRect();return p.view.screenToWorld([x-r.left,y-r.top]);};
-      p.releaseInput=G.AtriumCanvasInput?.registerView({canvas:c,view:p.view,input:{
+      p.releaseInput=G.WaffleCanvasInput?.registerView({canvas:c,view:p.view,input:{
         navigation:true,active:()=>!!S&&!p.node.hidden,point,screen:q=>p.view.worldToScreen(q),
         host:{currentId:()=>S?.doc,tool:()=>"select",hit(_,x,y){
           const at=point(x,y);return {doc:{id:S.doc,kind:"review"},point:at,item:hitChange(p,at)};
@@ -1106,7 +1106,7 @@ globalThis.AtriumDiffView = (() => {
         const r = c.getBoundingClientRect(), at = [e.clientX - r.left, e.clientY - r.top];
         p.view.restoreCamera(S.cam);
         // The user's wheel preferences (Preferences › Mouse) through the editor's own helper.
-        const C = G.AtriumCamera;
+        const C = G.WaffleCamera;
         let done = false;
         if (typeof C?.wheel === "function") { try { done = C.wheel(e, p.view, at, p.cross) !== false; } catch { done = false; } }
         if (!done) {
@@ -1120,7 +1120,7 @@ globalThis.AtriumDiffView = (() => {
     const h = S.handle;
     h.addEventListener("pointerdown", e => {
       e.preventDefault();
-      globalThis.AtriumPointerDrag.follow(h, e, {move: ev => { const r = S.panesNode.getBoundingClientRect(); S.swipe = Math.min(1, Math.max(0, (ev.clientX - r.left) / Math.max(1, r.width))); applySwipe(); }});
+      globalThis.WafflePointerDrag.follow(h, e, {move: ev => { const r = S.panesNode.getBoundingClientRect(); S.swipe = Math.min(1, Math.max(0, (ev.clientX - r.left) / Math.max(1, r.width))); applySwipe(); }});
     });
     h.addEventListener("keydown", e => {
       const step = {ArrowLeft: -.02, ArrowRight: .02, PageDown: -.1, PageUp: .1}[e.key];
@@ -1149,7 +1149,7 @@ globalThis.AtriumDiffView = (() => {
   function stopFly() { if (fly) { fly.stop = true; fly = null; } }
   function flyTo(box) {
     const p = S.panes[1].node.hidden ? S.panes[0] : S.panes[1], r = p.base.getBoundingClientRect();
-    const NC = G.AtriumNavCommon, w = Math.max(2, box[2] - box[0]), h = Math.max(2, box[3] - box[1]);
+    const NC = G.WaffleNavCommon, w = Math.max(2, box[2] - box[0]), h = Math.max(2, box[3] - box[1]);
     // Enough surroundings to recognise the place: at least 12 mm across on boards, 30 mm on sheets.
     const min = (docPair().d?.kind === "pcb" ? 12 : 30) / 2, cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2;
     const hw = Math.max(w * .9, min), hh = Math.max(h * .9, min), b = [cx - hw, cy - hh, cx + hw, cy + hh];
@@ -1245,7 +1245,7 @@ globalThis.AtriumDiffView = (() => {
   }
   function layerNames(doc0, doc1) {
     const names = new Set();
-    try { for (const n of G.AtriumCanvas.routingLayers(doc1 || doc0, doc1 ? S.defs[1] : S.defs[0])) names.add(n); } catch { /* no stack */ }
+    try { for (const n of G.WaffleCanvas.routingLayers(doc1 || doc0, doc1 ? S.defs[1] : S.defs[0])) names.add(n); } catch { /* no stack */ }
     for (const d of [doc0, doc1]) for (const i of d?.items || []) if (i?.layer && i.kind !== "part") names.add(i.layer);
     for (const c of S.model.changes) if (c.doc === S.doc && c.layer) names.add(c.layer);
     return [...names];
@@ -1409,7 +1409,7 @@ globalThis.AtriumDiffView = (() => {
     node.classList.toggle("is-empty", !c);
     if (!c) {
       const hint = el("p", null, "ui-empty dv-empty");
-      hint.append("No change selected · ", ...AtriumNavCommon.shortcutParts("{keys} step through them", {keys:["J","K"]}));
+      hint.append("No change selected · ", ...WaffleNavCommon.shortcutParts("{keys} step through them", {keys:["J","K"]}));
       node.append(hint); return;
     }
     const h = el("div", null, "dv-insp-head");
@@ -1447,7 +1447,7 @@ globalThis.AtriumDiffView = (() => {
     const fields = (c.fields || []).filter(f => f.key !== "id"), shown = fields.filter(f => !f.hidden), more = fields.filter(f => f.hidden);
     // The shared property table (diff-props.js). An added or removed object has one side only: its
     // properties are listed without change marks.
-    const table = rows => globalThis.AtriumDiffProps.table(document, rows.map(f => {
+    const table = rows => globalThis.WaffleDiffProps.table(document, rows.map(f => {
       const marked = !!f.changed && c.status !== "added" && c.status !== "removed";
       return {label: f.label, before: f.before, after: f.after, changed: marked,
         title: marked ? T("diff.view.field_changed", {field: f.label, before: f.before || T("diff.view.nothing"), after: f.after || T("diff.view.nothing")}) : null};
@@ -1610,7 +1610,7 @@ globalThis.AtriumDiffView = (() => {
     const go = async () => {
       if (S?.token !== token) return;
       try {
-        if (G.AtriumLazy) await G.AtriumLazy.need(["AtriumRules", "AtriumConnectivity"]);
+        if (G.WaffleLazy) await G.WaffleLazy.need(["WaffleRules", "WaffleConnectivity"]);
         if (S?.token !== token) return;
         m.drc = await m.drcDelta({active: () => S?.token === token});
       } catch { m.drc = null; }
@@ -1632,9 +1632,9 @@ globalThis.AtriumDiffView = (() => {
     if (!c) { announce("Choose a change first (J)."); return; }
     const session = S, doc = c.doc && host.docById?.(c.doc);
     if (!doc) { say("The working design has no document for this change, so it cannot hold a comment."); return; }
-    try { if (!G.AtriumReviewComments && G.AtriumLazy) await G.AtriumLazy.need("AtriumReviewComments"); } catch { /* reported below */ }
+    try { if (!G.WaffleReviewComments && G.WaffleLazy) await G.WaffleLazy.need("WaffleReviewComments"); } catch { /* reported below */ }
     if (S !== session || host.docById?.(c.doc) !== doc) return;
-    const C = G.AtriumReviewComments;
+    const C = G.WaffleReviewComments;
     if (!C?.compose) { say("Review comments are unavailable in this build."); return; }
     const g = session.model.geometry(c), box = g.box || [0, 0, 1, 1], at = [(box[0] + box[2]) / 2, box[1]];
     const live = session.a.working && c.item != null && c.status !== "removed" && doc.items.some(i => i.id === c.item);
@@ -1667,8 +1667,8 @@ globalThis.AtriumDiffView = (() => {
       const printing = kind === "print";
       hidePop(); say(printing ? T("diff.view.printing") : T("diff.view.writing", {kind: kind.toUpperCase()}));
       try {
-        if (!G.AtriumDiffExport) await G.AtriumLazy.need("AtriumDiffExport");
-        const name = await G.AtriumDiffExport[kind](S, host);
+        if (!G.WaffleDiffExport) await G.WaffleLazy.need("WaffleDiffExport");
+        const name = await G.WaffleDiffExport[kind](S, host);
         if (name) say(T(printing ? "diff.view.printed" : "diff.view.exported", {file: name}));
       } catch (e) { say(T(printing ? "diff.view.print_failed" : "diff.view.export_failed", {error: e.message})); }
     };
@@ -1679,13 +1679,13 @@ globalThis.AtriumDiffView = (() => {
     pop.querySelector("button").focus();
   }
   function setPop(open, instant = false) {
-    const surface = G.AtriumSurfaceMotion;
+    const surface = G.WaffleSurfaceMotion;
     if (surface) surface.popover(S.pop, open, {instant});
     else S.pop.hidden = !open;
     if (open) fitPop();
   }
   // Keep the placed popover inside the window (the shared menu fit). Its left comes fresh from the anchor.
-  function fitPop() { delete S.pop.dataset.fitX; G.AtriumWorkbench?.fitMenu?.(S.pop); }
+  function fitPop() { delete S.pop.dataset.fitX; G.WaffleWorkbench?.fitMenu?.(S.pop); }
   function hidePop() {
     setPop(false);
     S.popAnchor?.focus({preventScroll: true});
@@ -1790,7 +1790,7 @@ globalThis.AtriumDiffView = (() => {
       } catch (e) { if (active()) say(T("diff.view.read_failed", {error: e.message})); return null; }
     }
     const working = {project: host.project(), label: "Working design", working: true, spec: {type: "working"}};
-    const A = G.AtriumAutosave;
+    const A = G.WaffleAutosave;
     host.info?.("Changes Since Last Save: looking for the last saved copy…");
     let metas = [];
     // The local history lives in IndexedDB; never wait on it for more than 2 s.
@@ -1817,6 +1817,6 @@ globalThis.AtriumDiffView = (() => {
     h.registerAction("diff-compare", () => open());
     h.registerAction("diff-compare-with", () => open({doc: h.currentId?.()}));
   }
-  G.AtriumNavCommon?.ready(attach);
+  G.WaffleNavCommon?.ready(attach);
   return Object.freeze({open, start, sinceSave, close, step, select, setMode, refresh, paint: () => renderNow(), quick, openLink, attach, session: () => S, MODES, paletteFor, inkFor});
 })();

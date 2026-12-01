@@ -2,7 +2,7 @@
 
 // Plan against the exact original file. A Waffle project stores the source digest and
 // record identities, so unknown Altium data need never be reconstructed from the editor.
-globalThis.AtriumSourceCopy = (() => {
+globalThis.WaffleSourceCopy = (() => {
   const tickTolerance = 0.00000131; // Half an Altium coordinate tick, in millimetres, plus round-off.
   // Net identifier scope comes from the project manifest, outside the binary sheet or board.
   // The lock stamp says the source was read with its locks; the locks themselves are compared on every item,
@@ -16,11 +16,11 @@ globalThis.AtriumSourceCopy = (() => {
 
   function equal(a, b, tolerance=0) {
     if (a===b) return true;
-    if (typeof a==="number" && typeof b==="number") return Math.abs(a-b)<=tolerance || a===Atrium.projectNumber(b) || b===Atrium.projectNumber(a);
+    if (typeof a==="number" && typeof b==="number") return Math.abs(a-b)<=tolerance || a===Waffle.projectNumber(b) || b===Waffle.projectNumber(a);
     if (!a || !b || typeof a!=="object" || typeof b!=="object" || Array.isArray(a)!==Array.isArray(b)) return false;
     // Project geometry is the circular primitive. A saved projection and a regenerated
     // projection can use different chord counts or differ by a native coordinate tick.
-    const arcs=a.arc?.kind==="arc" && b.arc?.kind==="arc" && Atrium.pathArc(a) && Atrium.pathArc(b);
+    const arcs=a.arc?.kind==="arc" && b.arc?.kind==="arc" && Waffle.pathArc(a) && Waffle.pathArc(b);
     const rect=(a.kind==="path"||a.kind==="graphic") && a.kind===b.kind && a.closed && b.closed && a.fill && b.fill && !a.arc && !b.arc &&
       Array.isArray(a.points) && Array.isArray(b.points) && a.points.length===5 && b.points.length===5 &&
       equal(a.points[0],a.points[4],tolerance) && equal(b.points[0],b.points[4],tolerance);
@@ -69,7 +69,7 @@ globalThis.AtriumSourceCopy = (() => {
   }
 
   function sameProofs(rows, retained, owners) {
-    const M = globalThis.AtriumFormat2Model;
+    const M = globalThis.WaffleFormat2Model;
     const key = row => JSON.stringify([row.owner,row.id,row.recordKind,row.property]);
     const proofs = new Map();
     for (const row of retained || []) {
@@ -92,7 +92,7 @@ globalThis.AtriumSourceCopy = (() => {
     if (!candidates.length) return {doc:target,library};
     const review = !target.sourceSha256;
     if (candidates.length !== 1 || !review && target.sourceSha256 !== digest) throw Error("The original has no unique retained binding for this document.");
-    const group = candidates[0], M = globalThis.AtriumFormat2Model, P = globalThis.AtriumTranslatorProvenance;
+    const group = candidates[0], M = globalThis.WaffleFormat2Model, P = globalThis.WaffleTranslatorProvenance;
     const originals = group.files.filter(file=>file.sha256 === digest && file.documents?.includes(target.id));
     if (originals.length !== 1) throw Error("The original has no unique retained binding for this document.");
     const libraryIds = new Set(originals[0].library || []);
@@ -150,13 +150,13 @@ globalThis.AtriumSourceCopy = (() => {
     if ([...definitions.values()].some(id=>!libraryIds.has(id))) throw Error("The source library binding changed. Restore the original component definition, or export as KiCad / Save as Waffle Project.");
     const original = {...alignedBase,id:target.id,items};
     const defs = [...base.defs.values()].filter(def=>definitions.has(def.id)).map(def=>({...def,id:definitions.get(def.id)}));
-    const source = {...Atrium.project("Source",defs),documents:[original],signals:{signals:[],tags:[]}};
-    const provenance = {version:1}, separated = P.separate(Atrium.clone(source),provenance);
+    const source = {...Waffle.project("Source",defs),documents:[original],signals:{signals:[],tags:[]}};
+    const provenance = {version:1}, separated = P.separate(Waffle.clone(source),provenance);
     const native = M.fromEditor({model:separated,provenance},{encodeModel:raw=>raw});
     // The writer adopted the verified source fill (links, signatures). Unchanged fields restore that adopted original.
-    if (original.pcbDrawing?.sourceFill && globalThis.AtriumPolygonPour) {
-      original.pcbDrawing = Atrium.clone(original.pcbDrawing);
-      AtriumPolygonPour.adoptSourceCopper(source);
+    if (original.pcbDrawing?.sourceFill && globalThis.WafflePolygonPour) {
+      original.pcbDrawing = Waffle.clone(original.pcbDrawing);
+      WafflePolygonPour.adoptSourceCopper(source);
       // Signatures are not stored natively: keep them only where the working copy has them.
       for (const key of ["pourSignatures","pourSignatureVersion"]) if (!Object.hasOwn(target.pcbDrawing || {},key)) delete original.pcbDrawing[key];
     }
@@ -170,7 +170,7 @@ globalThis.AtriumSourceCopy = (() => {
     const files = new Map(native.files.map(row=>[row.path,row.file]));
     for (const ref of members) {
       const file = files.get(ref.path);
-      if (ref.kind === "library") project.library.push(Atrium.definitionGeometry(M.library(file)));
+      if (ref.kind === "library") project.library.push(Waffle.definitionGeometry(M.library(file)));
       else project.documents.push(M.document(file,{name:ref.name,nativeAssets:true}));
     }
     const stored = P.toLegacy(project,review ? group : provenance), currentDefs = refs(library), originalDefs=refs(defs), restoredDefs = new Map();
@@ -202,7 +202,7 @@ globalThis.AtriumSourceCopy = (() => {
       const storedBase = stored.library.find(d=>d.id===mirrorDef.mirrorOf), origBase = originalDefs.get(mirrorDef.mirrorOf);
       if (!storedBase?.footprint || !origBase?.footprint || !mirrorDef.footprint) continue;
       const mirOf = (d) => ({...d, id: mirrorDef.id, mirrorOf: d.id, ...(Object.hasOwn(mirrorDef,"mirrorSig") && {mirrorSig: mirrorDef.mirrorSig}),
-        footprint: Atrium.pcbMirror.footprint(d.footprint, inner)});
+        footprint: Waffle.pcbMirror.footprint(d.footprint, inner)});
       const sMir = mirOf(storedBase), oMir = mirOf(origBase);
       for (const k of ["sourceName", "source"]) if (!Object.hasOwn(mirrorDef, k)) delete sMir[k];
       resolved(sMir.footprint, mirrorDef.footprint);
@@ -280,7 +280,7 @@ globalThis.AtriumSourceCopy = (() => {
   const refs = defs => new Map(defs.map(d=>[d.id,d]));
   // A footprint owns designator and comment texts. Adding or duplicating one requires inventing Texts6 box
   // metrics, LettersGeometry glyphs, and unique primitive IDs/GUIDs that are not in the source.
-  const describe = i => globalThis.AtriumPCBPatch?.describeItem?.(i) || i?.ref || ((i?.kind ? i.kind[0].toUpperCase() + i.kind.slice(1) : "Object") + (i?.net ? " (" + i.net + ")" : ""));
+  const describe = i => globalThis.WafflePCBPatch?.describeItem?.(i) || i?.ref || ((i?.kind ? i.kind[0].toUpperCase() + i.kind.slice(1) : "Object") + (i?.net ? " (" + i.net + ")" : ""));
   const footprintChange = (how,i) => (how==="added" ?
     "The document contains a new or unlinked footprint "+(i.ref||describe(i))+" (placed or duplicated in Waffle)." :
     "Footprint "+(i.ref||describe(i))+" was removed.")+
@@ -288,7 +288,7 @@ globalThis.AtriumSourceCopy = (() => {
   const flippedFootprint = i => "Footprint "+(i.ref||describe(i))+" was flipped to the other board side. Its records would have to be mirrored onto the paired layers, with its 3D body's side; this cannot be written to this Altium source format yet. Flip it back, or export as KiCad / Save as Waffle Project.";
   function innerCount(doc, defs) {
     try {
-      const l = globalThis.AtriumStackup?.copperLayers?.(doc, defs);
+      const l = globalThis.WaffleStackup?.copperLayers?.(doc, defs);
       if (Array.isArray(l) && l.length >= 2) return l.filter(k => /^Inner \d+$/.test(typeof k === "string" ? k : k?.name || k?.key || "")).length;
     } catch {}
     let n = doc.stackup?.layers?.filter(l => /^Inner \d+$/.test(l?.key || "")).length || 0;
@@ -393,14 +393,14 @@ globalThis.AtriumSourceCopy = (() => {
   }
   function cloneDefs(defs) {
     const out=new Map();
-    for(const [k,v] of defs)out.set(k,Atrium.clone(v));
+    for(const [k,v] of defs)out.set(k,Waffle.clone(v));
     return out;
   }
   function readSource(name,doc,bytes,{cache = false,digest = null,renamed = null} = {}) {
     const opts=readOptions(doc), kind=opts.kind;
     let entry=null, cacheKey=null;
     if(cache){
-      const keyHash=digest||AtriumSourceFile.sha256(bytes);
+      const keyHash=digest||WaffleSourceFile.sha256(bytes);
       cacheKey=JSON.stringify([keyHash,name,opts]);
       entry=baseCache.get(cacheKey);
       if(entry){
@@ -410,9 +410,9 @@ globalThis.AtriumSourceCopy = (() => {
     }
     if(!entry){
       const rawBytes=cache?new Uint8Array(bytes):bytes;
-      const file=AtriumSourceFile.open(rawBytes), streams=new Map();
+      const file=WaffleSourceFile.open(rawBytes), streams=new Map();
       for (const path of file.paths()) streams.set(path.toLowerCase(),file.read(path));
-      const result=(kind==="pcb"?AtriumPCB:AtriumSCH).read(name,streams,null,opts);
+      const result=(kind==="pcb"?WafflePCB:WaffleSCH).read(name,streams,null,opts);
       if (result.documents.length!==1) throw Error("The selected file does not contain one supported Altium document.");
       const source=result.documents[0];
       // Earlier Waffle saves had no imported origin. An absent override leaves
@@ -424,7 +424,7 @@ globalThis.AtriumSourceCopy = (() => {
         if(baseCache.size>MAX_BASE_CACHE)baseCache.delete(baseCache.keys().next().value);
       }
     }
-    let source=cache?Atrium.clone(entry.doc):entry.doc;
+    let source=cache?Waffle.clone(entry.doc):entry.doc;
     const defs=cache?cloneDefs(entry.defs):entry.defs;
     const streams=cache?new Map(entry.streams):entry.streams;
     const legacyRecords=kind==="pcb"?alignPolygons(source,doc):null;
@@ -432,10 +432,10 @@ globalThis.AtriumSourceCopy = (() => {
     return {file:entry.file, streams, doc:source, defs, legacyRecords};
   }
   function verifiedNativeRepours(project, id) {
-    const doc=project?.documents.find(d=>d.id===id), drawing=doc?.pcbDrawing, engine=globalThis.AtriumPolygonPour;
+    const doc=project?.documents.find(d=>d.id===id), drawing=doc?.pcbDrawing, engine=globalThis.WafflePolygonPour;
     if (!drawing || drawing.sourceFill || drawing.pourSignatures || !engine) return new Set();
     const retained=new Set((drawing.pours || []).filter(r=>Object.hasOwn(r,"source")).map(r=>r.polygon));
-    const unverified=new Set(globalThis.AtriumPourMarker?.read(drawing));
+    const unverified=new Set(globalThis.WafflePourMarker?.read(drawing));
     const owners=doc.items.filter(p=>p.kind==="polygon" && !p.cutout && !p.shelved && p.copperBasis && !retained.has(p.id) && !unverified.has(p.id));
     if (!owners.length) return new Set();
     const inputs=engine.polygonSignatures(doc,refs(project.library),{project});
@@ -487,7 +487,7 @@ globalThis.AtriumSourceCopy = (() => {
       Object.hasOwn(signatures,i.id) && typeof signatures[i.id]==="string" && !retained.has(i.id)).map(i=>i.id));
   }
   function sourceDrawing(drawing, hatch, repoured) {
-    const marker=globalThis.AtriumPourMarker?.key(drawing);
+    const marker=globalThis.WafflePourMarker?.key(drawing);
     if(marker)drawing=without(drawing,new Set([marker]));
     const islands=drawing?.pours?.some(r=>r.polygon!=null && r.source==="altium");
     if(!drawing||!hatch&&!islands&&!repoured.size)return drawing;
@@ -522,7 +522,7 @@ globalThis.AtriumSourceCopy = (() => {
   }
   const mirrorTextRows = rows => rows.map(a => {
     const v = ((Math.round((-(a.angle || 0)) * 1e6) / 1e6) % 360 + 360) % 360;
-    return {...a, at: [-a.at[0], a.at[1]], angle: v === 0 ? 0 : v, layer: Atrium.pcbMirror.layer(a.layer), mirrored: !a.mirrored};
+    return {...a, at: [-a.at[0], a.at[1]], angle: v === 0 ? 0 : v, layer: Waffle.pcbMirror.layer(a.layer), mirrored: !a.mirrored};
   });
   function projectAnnotations(drawing, flippedParts, renamed, removedParts) {
     if (!drawing?.annotations || (!flippedParts?.size && !renamed?.size && !removedParts?.size)) return drawing;
@@ -535,11 +535,11 @@ globalThis.AtriumSourceCopy = (() => {
     return {...drawing, annotations};
   }
   function equalComponentClasses(before,after,doc,project) {
-    if(!project||!globalThis.AtriumComponentClasses?.list)return equal(before,after);
+    if(!project||!globalThis.WaffleComponentClasses?.list)return equal(before,after);
     const b=before||{},a=after||{};
     for(const [name,members] of Object.entries(a))if(!Object.hasOwn(b,name)||!equal(b[name],members))return false;
     const sheet=new Map();
-    for(const g of globalThis.AtriumComponentClasses.list(doc,project,{order:false}))if(g.source==="sheet")sheet.set(g.name,g.members);
+    for(const g of globalThis.WaffleComponentClasses.list(doc,project,{order:false}))if(g.source==="sheet")sheet.set(g.name,g.members);
     for(const [name,members] of Object.entries(b)){
       if(Object.hasOwn(a,name))continue;
       const synth=sheet.get(name);
@@ -592,7 +592,7 @@ globalThis.AtriumSourceCopy = (() => {
     }
     if (!flipped) return out;
     const refl = p => [-p[0], p[1]];
-    const flipContour = c => c.map(g => g.kind === "arc" ? Atrium.transformArc(g, refl, 0, true) : {kind: "line", a: refl(g.a), b: refl(g.b)});
+    const flipContour = c => c.map(g => g.kind === "arc" ? Waffle.transformArc(g, refl, 0, true) : {kind: "line", a: refl(g.a), b: refl(g.b)});
     const norm = a => ((a % 360) + 360) % 360;
     return {...out, side: out.side === "Bottom" ? "Top" : "Bottom", ownerSide: out.ownerSide === "Bottom" ? "Top" : "Bottom",
       rings: out.rings.map(r => r.map(refl)), ...(out.contour && {contour: flipContour(out.contour)}), at: refl(out.at), angle: norm(180 - out.angle)};
@@ -673,11 +673,11 @@ globalThis.AtriumSourceCopy = (() => {
     }
   }
   // After an edit, the pour engine's fill for each polygon whose stored islands it no longer matches
-  // (AtriumPolygonPour.outputCopper, as the KiCad writer saves it). The board adapter writes those
+  // (WafflePolygonPour.outputCopper, as the KiCad writer saves it). The board adapter writes those
   // islands in place of the stored ones; a polygon it cannot write keeps its stored fill, named here.
   // poured: the document as the editor holds it, whose fill the outputs plot; doc: its source projection.
   function refills(base,poured,doc,defs,project) {
-    const engine=globalThis.AtriumPolygonPour, archive=globalThis.AtriumPCBPours, none={fill:[],owners:new Set(),stale:[]};
+    const engine=globalThis.WafflePolygonPour, archive=globalThis.WafflePCBPours, none={fill:[],owners:new Set(),stale:[]};
     if(doc.kind!=="pcb" || !base.doc.pcbDrawing?.pours?.some(r=>r.polygon!=null))return none;
     if(!engine || !archive)return {...none,stale:["the pour engine is not loaded"]};
     // Without the project the engine cannot read the board's rules, so its fill would not be the outputs' fill.
@@ -716,7 +716,7 @@ globalThis.AtriumSourceCopy = (() => {
   function bindingFingerprint(doc) {
     // Bind the reviewed state, including geometry and IDs. A dialog or a worker
     // can yield to another edit between planning and committing the link.
-    return AtriumSourceFile.sha256(new TextEncoder().encode(JSON.stringify(doc)));
+    return WaffleSourceFile.sha256(new TextEncoder().encode(JSON.stringify(doc)));
   }
   function bindLegacy(doc,defs,base,digest) {
     const original=base.doc;
@@ -765,7 +765,7 @@ globalThis.AtriumSourceCopy = (() => {
     const ensureDef = (defId, baseDefId, overwrite = false) => {
       const src = base.defs.get(baseDefId);
       if (!src) return;
-      if (overwrite || !nextDefs.has(defId)) nextDefs.set(defId, Atrium.definitionGeometry({...Atrium.clone(src), id: defId}));
+      if (overwrite || !nextDefs.has(defId)) nextDefs.set(defId, Waffle.definitionGeometry({...Waffle.clone(src), id: defId}));
     };
     for (const [defId, baseDefId] of defReverts) ensureDef(defId, baseDefId, true);
     const items = [];
@@ -779,7 +779,7 @@ globalThis.AtriumSourceCopy = (() => {
       }
       if (!nextDrawing) return;
       if (Object.hasOwn(base.doc.pcbDrawing.annotations, key)) {
-        nextDrawing.annotations[key] = Atrium.clone(base.doc.pcbDrawing.annotations[key]);
+        nextDrawing.annotations[key] = Waffle.clone(base.doc.pcbDrawing.annotations[key]);
       } else {
         delete nextDrawing.annotations[key];
       }
@@ -791,7 +791,7 @@ globalThis.AtriumSourceCopy = (() => {
         const defId = rev.restoreDefId || rev.original.def;
         if (rev.original.kind === "part") ensureDef(defId, rev.original.def);
         restoreAnnotation(rev.original);
-        const restored = {...Atrium.clone(rev.original), id: item.id, ...(rev.original.kind === "part" ? {def: defId} : {})};
+        const restored = {...Waffle.clone(rev.original), id: item.id, ...(rev.original.kind === "part" ? {def: defId} : {})};
         items.push(restored);
         usedIds.add(item.id);
       } else {
@@ -807,7 +807,7 @@ globalThis.AtriumSourceCopy = (() => {
       const defId = r.restoreDefId || r.original.def;
       if (r.original.kind === "part") ensureDef(defId, r.original.def);
       restoreAnnotation(r.original);
-      items.push({...Atrium.clone(r.original), id, ...(r.original.kind === "part" ? {def: defId} : {})});
+      items.push({...Waffle.clone(r.original), id, ...(r.original.kind === "part" ? {def: defId} : {})});
     }
     return {doc: {...doc, items, ...(nextDrawing !== undefined ? {pcbDrawing: nextDrawing} : {})}, library: [...nextDefs.values()]};
   }
@@ -821,10 +821,10 @@ globalThis.AtriumSourceCopy = (() => {
   function prepare(doc,library,originalBytes,{provenance = undefined,project = undefined,isolate = false} = {}) {
     const ext=doc.kind==="pcb"?"PcbDoc":"SchDoc", fileName=doc.sourceName;
     if(!fileName || !fileName.toLowerCase().endsWith("."+ext.toLowerCase()))throw Error("Select a document imported from an Altium binary source.");
-    const digest=AtriumSourceFile.sha256(originalBytes);
+    const digest=WaffleSourceFile.sha256(originalBytes);
     if(doc.sourceSha256 && digest!==doc.sourceSha256)throw Error("The selected file differs from the imported original (SHA-256 mismatch). Select the original revision.");
     const base=readSource(fileName,doc,originalBytes,{cache:true,digest});
-    const normalizedLib = library.map(Atrium.definitionGeometry);
+    const normalizedLib = library.map(Waffle.definitionGeometry);
     const storedRepours=doc.sourceSha256===digest ? verifiedNativeRepours(project,doc.id) : new Set();
     if(!doc.sourceSha256){
       let legacyDoc = doc, legacyLib = normalizedLib;
@@ -849,12 +849,12 @@ globalThis.AtriumSourceCopy = (() => {
       if(base.legacyRecords?.size)activeDoc={...activeDoc,items:activeDoc.items.map(i=>base.legacyRecords.has(i.id)?{...i,sourceRecord:base.legacyRecords.get(i.id)}:i)};
       const beforeDoc = activeDoc.kind==="pcb" ? alignMeanders(base.doc,activeDoc) : base.doc;
       const before=index(beforeDoc), diagnostics=[];
-      if(activeDoc.kind==="schematic" && activeDoc.items.some(i=>Atrium.isOffsheet(i) && i.io!==undefined || i.kind==="offsheet" && i.schPaint?.offSheet)){
+      if(activeDoc.kind==="schematic" && activeDoc.items.some(i=>Waffle.isOffsheet(i) && i.io!==undefined || i.kind==="offsheet" && i.schPaint?.offSheet)){
         // A direction edit can promote an older painted net label. Project only this
         // field back to its verified source representation; compare all other fields.
         activeDoc={...activeDoc,items:activeDoc.items.map(i=>{
           const raw=before.get(sourceKey(i));
-          if(!Atrium.isOffsheet(i) || !raw || !Atrium.isOffsheet(raw))return i;
+          if(!Waffle.isOffsheet(i) || !raw || !Waffle.isOffsheet(raw))return i;
           const {io,...copy}=i;
           if(io!=null && io!=="unspecified")diagnostics.push("Off-sheet connector "+i.text+" ("+i.id+") lost its "+io+" direction in the Altium copy.");
           return {...copy,kind:raw.kind};
@@ -895,7 +895,7 @@ globalThis.AtriumSourceCopy = (() => {
           try {
             if(flipped){
               if(!baseDef?.footprint||!afterDef?.footprint)throw Error("The library definition for "+describe(after)+" differs from the source. Restore its source symbol or footprint, or export as KiCad.");
-              const mirrored={...baseDef,footprint:Atrium.pcbMirror.footprint(sourceFootprint(baseDef.footprint,afterDef.footprint),inner)};
+              const mirrored={...baseDef,footprint:Waffle.pcbMirror.footprint(sourceFootprint(baseDef.footprint,afterDef.footprint),inner)};
               assertDefinition(mirrored,afterDef,describe(after));
               flippedParts.add(key);
             }else{
@@ -914,7 +914,7 @@ globalThis.AtriumSourceCopy = (() => {
         }
       }
       const written=edits.length+additions.length+removals.length;
-      const adapter=activeDoc.kind==="pcb"?AtriumPCBPatch:AtriumSchPatch;
+      const adapter=activeDoc.kind==="pcb"?WafflePCBPatch:WaffleSchPatch;
       const refill=written&&!blockers.length?refills(base,targetDoc,activeDoc,refs(targetLib),project):{fill:[],owners:new Set(),stale:[]};
       const context={beforeDoc:base.doc,afterDoc:activeDoc,beforeDefs:base.defs,afterDefs:currentDefs,additions,removals,fill:refill.fill};
       let plan={replacements:new Map(),changes:[],records:[]};
@@ -983,7 +983,7 @@ globalThis.AtriumSourceCopy = (() => {
       const reverted=revertBlockers(candDoc, candLib, base, pass===0 ? first.blockers : finalRes.blockers);
       if (!reverted) break;
       candDoc=reverted.doc;
-      candLib=reverted.library.map(Atrium.definitionGeometry);
+      candLib=reverted.library.map(Waffle.definitionGeometry);
       try {
         finalRes=executeOnce(candDoc, candLib, true);
       } catch (err) {

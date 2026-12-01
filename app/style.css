@@ -468,7 +468,7 @@ body > .statusbar {order:2}
 
 /* Motion (docs/design-system.md › Motion): calm, fast and purposeful; it explains a spatial change and
    never makes anyone wait. Animate transform (translate, scale) and opacity only; durations and curves
-   follow the shared motion contract (tests/motion.cjs). AtriumMotion (motion.js) mirrors these tokens
+   follow the shared motion contract (tests/motion.cjs). WaffleMotion (motion.js) mirrors these tokens
    for canvas animation. data-motion on the root (Preferences › Appearance › Motion): absent follows
    the system, "full", "reduce" (fades only: --motion-move is 0, so keyframes lose their travel and
    transitions keep opacity and colour) or "off" (nothing animates). */

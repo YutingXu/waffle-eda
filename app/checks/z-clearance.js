@@ -1,8 +1,8 @@
 "use strict";
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
 // Z-axis clearance (rigid-flex and HDI): copper of different nets on two copper layers must be
 // at least the rule's distance apart in 3D, through the dielectric between them. The vertical
-// gap is the dielectric thickness from the layer stack (AtriumStackup: bottom of the upper
+// gap is the dielectric thickness from the layer stack (WaffleStackup: bottom of the upper
 // copper to the top of the lower one); the lateral gap is the 2D edge-to-edge distance the
 // clearance check uses. Distance = hypot(lateral, dielectric), so copper that overlaps in plan
 // is exactly the dielectric thickness apart.
@@ -15,17 +15,17 @@ if (!globalThis.AtriumGeometry && typeof require === "function") require("../cor
 // the other layer only by rules with `pours` on (off by default: a plane over signals is
 // usually the stack's intent, so older boards report what they did).
 //
-//   AtriumZClearance.dielectric(doc, defs)        -> {gap(layerA, layerB), adjacent(a, b), layers}
-//   AtriumZClearance.drc(doc, defs, ctx)           -> called by AtriumRules.drc
-//   AtriumZClearance.check(doc, defs, rules?)      -> zClearance violations only
-//   AtriumZClearance.overlay(doc, defs, list)      -> canvas overlay painter
-globalThis.AtriumZClearance = (() => {
+//   WaffleZClearance.dielectric(doc, defs)        -> {gap(layerA, layerB), adjacent(a, b), layers}
+//   WaffleZClearance.drc(doc, defs, ctx)           -> called by WaffleRules.drc
+//   WaffleZClearance.check(doc, defs, rules?)      -> zClearance violations only
+//   WaffleZClearance.overlay(doc, defs, list)      -> canvas overlay painter
+globalThis.WaffleZClearance = (() => {
   const EPS = 1e-6;
   const keyOf = i => i === 0 ? "Top" : i === 127 ? "Bottom" : "Inner " + i;
-  const name = l => globalThis.AtriumPCBAppearance?.name?.(l) || l;
+  const name = l => globalThis.WafflePCBAppearance?.name?.(l) || l;
   // Dielectric between copper layers, from the stored or derived layer stack.
   function dielectric(doc, defs) {
-    const S = globalThis.AtriumStackup, info = new Map();
+    const S = globalThis.WaffleStackup, info = new Map();
     let keys = [];
     try { keys = S?.copperLayers?.(doc, defs) || []; } catch { keys = []; }
     for (const k of keys) { try { const l = S.layerInfo(doc, k, defs); if (l?.copper) info.set(k, {z: l.z, t: l.thickness || 0, n: l.number}); } catch { /* unknown layer */ } }
@@ -78,7 +78,7 @@ globalThis.AtriumZClearance = (() => {
   // Distance from a copper feature (core points, edges, radius) to a poured region on another
   // layer: 0 where the feature sits over the copper, else edge to edge in plan.
   function pourRegions(doc) {
-    const C = globalThis.AtriumPCBPours?.contours || globalThis.AtriumPolygonPour?.rings, out = [];
+    const C = globalThis.WafflePCBPours?.contours || globalThis.WafflePolygonPour?.rings, out = [];
     if (!C) return out;
     for (const reg of doc.pcbDrawing?.pours || []) {
       if (!reg?.layer || !reg.net) continue;
@@ -117,7 +117,7 @@ globalThis.AtriumZClearance = (() => {
             if (seen.has(e)) continue; seen.add(e);
             const p1 = [X1[e], Y1[e]], p2 = [X2[e], Y2[e]];
             for (const [a, b] of f.edges || [[f.core[0], f.core[0]]]) {
-              const g = globalThis.AtriumGeometry.closestSegments(a, b, p1, p2);
+              const g = globalThis.WaffleGeometry.closestSegments(a, b, p1, p2);
               if (!best || g.d < best.d) best = g;
             }
           }
@@ -132,7 +132,7 @@ globalThis.AtriumZClearance = (() => {
     const regions = pourRegions(doc);
     if (!regions.length) return 0;
     let owners, count = 0, n = 0;
-    const kit = globalThis.AtriumRules.kit;
+    const kit = globalThis.WaffleRules.kit;
     for (const P of regions) {
       n++;
       const id = P.reg.polygon;
@@ -174,7 +174,7 @@ globalThis.AtriumZClearance = (() => {
     return count;
   }
   function check(doc, defs, rules) {
-    const R = globalThis.AtriumRules;
+    const R = globalThis.WaffleRules;
     if (!R?.drc) throw Error("Z-axis clearance needs the rules module (rules.js).");
     return R.drc(doc, defs, rules ?? R.stored(doc) ?? R.defaults(), {types: ["zClearance"], limit: 5000}).violations.filter(v => v.type === "zClearance");
   }
@@ -203,7 +203,7 @@ globalThis.AtriumZClearance = (() => {
     if (cache && cache.doc === d && cache.rev === rev) return cache.list;
     let out = [];
     try {
-      const R = globalThis.AtriumRules, rules = R?.stored?.(d, host?.project?.()) ?? null, set = R?.migrate ? R.migrate(rules ?? R.defaults()) : null;
+      const R = globalThis.WaffleRules, rules = R?.stored?.(d, host?.project?.()) ?? null, set = R?.migrate ? R.migrate(rules ?? R.defaults()) : null;
       out = (set?.list || []).some(r => r.type === "zClearance" && r.enabled !== false) ? check(d, host.defs(), rules ?? undefined) : [];
     } catch { out = []; }
     cache = {doc: d, rev, list: out};
@@ -213,7 +213,7 @@ globalThis.AtriumZClearance = (() => {
     host = h;
     h.registerAction?.("z-clearance-overlay", () => {
       enabled = !enabled; cache = null;
-      globalThis.AtriumNavCommon?.setChecked?.("z-clearance-overlay", enabled);
+      globalThis.WaffleNavCommon?.setChecked?.("z-clearance-overlay", enabled);
       const d = h.doc(), n = enabled && d?.kind === "pcb" ? list(d).length : 0;
       h.info?.(enabled ? (n ? n + " Z-axis clearance violation" + (n === 1 ? "" : "s") + " shown." : "Z-axis clearance overlay on: no violations (add a Z-Axis Clearance rule in Design → Rules).") : "Z-axis clearance overlay off.");
       h.invalidate?.();
@@ -223,8 +223,8 @@ globalThis.AtriumZClearance = (() => {
       const l = list(d);
       return l.length ? {overlay: overlay(d, h.defs(), l)} : null;
     });
-    try { globalThis.AtriumNavCommon?.menuItem?.("view", "z-clearance-overlay", "Z-Axis Clearance Overlay", {after: "drc-markers", scope: "pcb", checkable: true}); } catch { /* no menu */ }
+    try { globalThis.WaffleNavCommon?.menuItem?.("view", "z-clearance-overlay", "Z-Axis Clearance Overlay", {after: "drc-markers", scope: "pcb", checkable: true}); } catch { /* no menu */ }
   }
-  globalThis.AtriumNavCommon?.ready?.(attach);
+  globalThis.WaffleNavCommon?.ready?.(attach);
   return Object.freeze({dielectric, drc, check, overlay, attach, get enabled() { return enabled; }});
 })();

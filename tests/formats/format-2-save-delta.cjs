@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 for (const name of ["model", "source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "folder-project-engine"])
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 
-const F = AtriumFormat2, M = AtriumFormat2Model, E = AtriumFolderProjectEngine;
+const F = WaffleFormat2, M = WaffleFormat2Model, E = WaffleFolderProjectEngine;
 const utf8 = new TextEncoder(), decoder = new TextDecoder();
 const fileBytes = file => F.serialize(file);
 const asText = file => decoder.decode(fileBytes(file));
@@ -26,7 +26,7 @@ function splice(bytes, edits) {
 }
 
 function owner(kind, name, count) {
-  const doc = {...Atrium.sheet(kind, name), id: "owner-" + kind};
+  const doc = {...Waffle.sheet(kind, name), id: "owner-" + kind};
   if (kind === "drawing") doc.drawing = {views:[{id:"drawing-view", at:[3.81,5.08]}]};
   if (kind === "panel") doc.panel = {cells:[{id:"panel-cell", x:3.81, y:5.08}]};
   doc.items = Array.from({length:count}, (_, i) => kind === "pcb"
@@ -39,10 +39,10 @@ async function sharedDocumentSettings() {
   for (const name of ["proposal","collab-crdt","widget-fallback","widget-catalogue","sheet-widgets","table-data","table-format"])
     require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
   require("../../mcp/folder-save.js");
-  const T = AtriumTableData, P = AtriumProposal, S = AtriumMCPFolderSave;
-  const design = Atrium.project("Shared settings");
+  const T = WaffleTableData, P = WaffleProposal, S = WaffleMCPFolderSave;
+  const design = Waffle.project("Shared settings");
   const sheet = owner("schematic","Shared sheet",1), sibling = owner("pcb","Untouched board",0);
-  const table = T.upgrade(AtriumSheetWidgets.make("table",[1,2])), state = table.widget.state;
+  const table = T.upgrade(WaffleSheetWidgets.make("table",[1,2])), state = table.widget.state;
   const {id:row} = state.rows[0], {id:column} = state.columns[0];
   table.widget.state = T.change(state,row,column,{content:{kind:"literal",text:"Before cell"}});
   sheet.sheet = {size:"A4",titleBlock:"ansi"};
@@ -122,7 +122,7 @@ globalThis.__testDone = (async () => {
   const definition = {id:"definition", name:"Library",
     footprint:{name:"Fixture", pads:[{id:"pad-a", number:"1", x:1.2, y:0, w:1, h:1, shape:"rect"},
       {id:"pad-b", number:"2", x:2.4, y:0, w:1, h:1, shape:"rect"}]}};
-  const design = Atrium.project("Deltas", [definition]);
+  const design = Waffle.project("Deltas", [definition]);
   const counts = [512, 2048, 12, 12];
   design.documents = ["schematic", "pcb", "drawing", "panel"].map((kind, i) => owner(kind, kind[0].toUpperCase() + kind.slice(1), counts[i]));
   const {manifest, files} = M.fromEditor(design);
@@ -137,7 +137,7 @@ globalThis.__testDone = (async () => {
   }
   for (const [kind, {projected, physical, file}] of baseline) {
     const existingLines = new Set(Array.from(F.lines(file), text => text.trimEnd()));
-    const moved = Atrium.clone(projected.owner), change = {id:moved.id, kind, put:[], remove:[]};
+    const moved = Waffle.clone(projected.owner), change = {id:moved.id, kind, put:[], remove:[]};
     const oldPhysicalText = decoder.decode(physical.bytes);
     let full;
     if (kind === "library") {

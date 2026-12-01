@@ -2,7 +2,7 @@
 // DRC waivers: violations a reviewer has accepted, saved with the board (doc.drcWaivers).
 //
 // Since the unified checks (docs/design/unified-rules-and-checks.md §2.5) this is the board-side alias
-// of app/waivers.js (AtriumWaivers), which holds the model; the API below is unchanged.
+// of app/waivers.js (WaffleWaivers), which holds the model; the API below is unchanged.
 // Context menu on a DRC marker › Waive… stores a waiver: the rule (type and name), the IDs of the
 // objects, an optional note, a signature of each object and, for a measured violation, the value
 // waived. It holds while the value is no worse ("while-not-worse"; one of an unmeasured violation holds
@@ -21,8 +21,8 @@
 //   stale(doc, violations?)       -> waivers that no longer hold; prune(doc, violations?) removes them (explicitly)
 //   canWaive(violation)           -> true when the violation names an object
 //   reportSection(waived, unit)   -> HTML section for a DRC report
-globalThis.AtriumDRCWaivers = (() => {
-  const W = () => globalThis.AtriumWaivers, NOTE = 500;
+globalThis.WaffleDRCWaivers = (() => {
+  const W = () => globalThis.WaffleWaivers, NOTE = 500;
   const ids = v => [...new Set([v?.id, v?.otherId].filter(x => typeof x === "string" && x))].sort();
   const signature = item => W().signature(item, "pcb");
   function canWaive(v) {return !!v && !!v.type && ids(v).length > 0;}
@@ -88,12 +88,12 @@ globalThis.AtriumDRCWaivers = (() => {
   }
 
   // ------------------------------------------------------------------ UI (editor only)
-  const el = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
+  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   // Waive… on a marker: a note, then one undoable edit.
   function waiveDialog(host, v, done) {
     const doc = host.doc();
     if (!canWaive(v)) {host.info("This violation names no object, so it cannot be waived. Ignore Until Next Check hides it for this session."); return null;}
-    const S = globalThis.AtriumShell, R = globalThis.AtriumRules;
+    const S = globalThis.WaffleShell, R = globalThis.WaffleRules;
     const rule = (v.ruleName || R?.types?.[v.type]?.title || v.type);
     const commit = note => {
       try {host.edit(() => add(doc, v, {note}));} catch (e) {host.info(e.message); return false;}
@@ -112,7 +112,7 @@ globalThis.AtriumDRCWaivers = (() => {
   }
   // DRC Waivers…: every waiver on the board with its state; Keep (re-baseline) for a stale one, Remove, Remove Stale.
   function manage(host, done) {
-    const doc = host.doc(), S = globalThis.AtriumShell, V = globalThis.AtriumDRCView;
+    const doc = host.doc(), S = globalThis.WaffleShell, V = globalThis.WaffleDRCView;
     if (doc.kind !== "pcb") {host.info("Open a PCB layout to see its DRC waivers."); return null;}
     const shownNow = (V?.violations?.(doc.id) || []).concat((V?.waived?.(doc.id) || []));
     const rows = list(doc, shownNow), staleRows = rows.filter(w => w.state === "stale");
@@ -123,12 +123,12 @@ globalThis.AtriumDRCWaivers = (() => {
     else {
       const ul = el("ul", null, "drc-waiver-list");
       for (const w of rows) {
-        const li = el("li", null, "drc-waiver"), text = el("span", (w.rule || globalThis.AtriumChecks?.title?.(w.check) || w.check) + " · " + (w.title || w.objects.join(", ")) + (w.note ? " · " + w.note : "") + " (" + STATE[w.state] + ")");
+        const li = el("li", null, "drc-waiver"), text = el("span", (w.rule || globalThis.WaffleChecks?.title?.(w.check) || w.check) + " · " + (w.title || w.objects.join(", ")) + (w.note ? " · " + w.note : "") + " (" + STATE[w.state] + ")");
         li.dataset.state = w.state;
         if (w.state === "stale") {
           const k = el("button", "Keep"); k.type = "button"; k.title = "Waive it again at today's value";
           k.onclick = () => {
-            const v = shownNow.find(x => { const u = globalThis.AtriumChecks?.fromDRC?.(x, doc.id); return !!u && (u.key === w.key || u.keys?.includes(w.key)); });
+            const v = shownNow.find(x => { const u = globalThis.WaffleChecks?.fromDRC?.(x, doc.id); return !!u && (u.key === w.key || u.keys?.includes(w.key)); });
             try {host.edit(() => W().keep(scope(doc), w.id, v));} catch (e) {host.info(e.message); return;}
             li.dataset.state = "holds"; k.remove(); done?.(); host.info("Waiver kept at today's value.");
           };

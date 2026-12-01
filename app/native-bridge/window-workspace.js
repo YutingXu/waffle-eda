@@ -1,6 +1,6 @@
 "use strict";
 // Versioned, local project layout. It stores document identities, never paths or grants.
-globalThis.AtriumWindowWorkspace = (() => {
+globalThis.WaffleWindowWorkspace = (() => {
   const version = 1;
   const windowId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
   const orientations = new Set(["right", "down"]);

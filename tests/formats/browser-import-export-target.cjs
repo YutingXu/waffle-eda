@@ -19,7 +19,7 @@ const {chromium}=require('../support/playwright.cjs');
     const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(url);
     async function init() {
       window.testRoot=await navigator.storage.getDirectory();
-      window.service=AtriumBrowserImportExport;
+      window.service=WaffleBrowserImportExport;
       window.create=async function(name,text){const h=await testRoot.getFileHandle(name,{create:true});const w=await h.createWritable();await w.write(text);await w.close();return h;};
       window.makeSource=async h=>Object.assign(await h.getFile(),{handle:h});
       window.read=async h=>(await h.getFile()).text();
@@ -145,7 +145,7 @@ const {chromium}=require('../support/playwright.cjs');
       const limited=service.rememberScope(unsafe);
       const lookalike=service.rememberScope({sources:[{name:'copy.sch',handle:{kind:'file',isSameEntry:async()=>true}}]});
       window.showSaveFilePicker=undefined;let fileName;
-      globalThis.AtriumIO={exportFile:async n=>{fileName=n;return true;}};
+      globalThis.WaffleIO={exportFile:async n=>{fileName=n;return true;}};
       const download=await service.writeImportExport({...unsafe,name:'original.sch',bytes:b('ordinary draft')},check);
       return {open,freshOpen,limited,lookalike,download,fileName,canRemember:service.canRemember(),original:await read(sourceHandle)};
     });

@@ -1,7 +1,7 @@
 {
   "feature": "tables",
   "title": "Tables",
-  "modules": {"editor": ["AtriumTableData"], "mcp": ["table-data"]},
+  "modules": {"editor": ["WaffleTableData"], "mcp": ["table-data"]},
   "commands": [
     {
       "id": "list",
@@ -24,7 +24,7 @@
         "visible": {"type": "boolean"}
       },
       "required": ["documentId", "itemId"],
-      "modules": {"editor": ["AtriumTableVisual", "AtriumNotebook"], "mcp": ["table-visual", "notebook"]}
+      "modules": {"editor": ["WaffleTableVisual", "WaffleNotebook"], "mcp": ["table-visual", "notebook"]}
     },
     {
       "id": "create",
@@ -39,7 +39,7 @@
         "title": {"type": "string", "minLength": 1, "maxLength": 512}
       },
       "required": ["documentId", "x", "y"],
-      "modules": {"editor": ["AtriumSheetWidgets"], "mcp": ["sheet-widgets"]}
+      "modules": {"editor": ["WaffleSheetWidgets"], "mcp": ["sheet-widgets"]}
     },
     {
       "id": "upgrade",
@@ -140,7 +140,7 @@
       },
       "required": ["documentId", "itemId", "cells"],
       "modules": {
-        "editor": ["AtriumTableFormulas", "AtriumSheetWidgets", "AtriumNotebook"],
+        "editor": ["WaffleTableFormulas", "WaffleSheetWidgets", "WaffleNotebook"],
         "mcp": ["table-formulas", "table-visual", "notebook"]
       }
     },
@@ -171,7 +171,7 @@
         }
       },
       "required": ["documentId", "itemId", "axis", "action"],
-      "modules": {"editor": ["AtriumCalculationCore"], "mcp": ["calculation-core"]}
+      "modules": {"editor": ["WaffleCalculationCore"], "mcp": ["calculation-core"]}
     },
     {
       "id": "configure",
@@ -215,7 +215,7 @@
       },
       "required": ["documentId", "itemId", "rowId", "columnId", "endRowId"],
       "modules": {
-        "editor": ["AtriumTableFormulas", "AtriumSheetWidgets", "AtriumNotebook"],
+        "editor": ["WaffleTableFormulas", "WaffleSheetWidgets", "WaffleNotebook"],
         "mcp": ["table-formulas", "table-visual", "notebook"]
       }
     },
@@ -233,7 +233,7 @@
       },
       "required": ["documentId", "itemId", "rowId", "columnId"],
       "modules": {
-        "editor": ["AtriumTableFormulas", "AtriumSheetWidgets", "AtriumNotebook"],
+        "editor": ["WaffleTableFormulas", "WaffleSheetWidgets", "WaffleNotebook"],
         "mcp": ["table-formulas", "table-visual", "notebook"]
       }
     },
@@ -263,7 +263,7 @@
         }
       },
       "required": ["documentId", "itemId", "queryDocumentId", "fields"],
-      "modules": {"editor": ["AtriumTableQuery"], "mcp": ["table-query"]},
+      "modules": {"editor": ["WaffleTableQuery"], "mcp": ["table-query"]},
       "mcpAdapter": true
     },
     {
@@ -275,7 +275,7 @@
         "itemId": {"type": "string", "minLength": 1, "maxLength": 128}
       },
       "required": ["documentId", "itemId"],
-      "modules": {"editor": ["AtriumTableQuery"], "mcp": ["table-query"]},
+      "modules": {"editor": ["WaffleTableQuery"], "mcp": ["table-query"]},
       "mcpAdapter": true
     },
     {
@@ -287,7 +287,7 @@
         "itemId": {"type": "string", "minLength": 1, "maxLength": 128}
       },
       "required": ["documentId", "itemId"],
-      "modules": {"editor": ["AtriumTableQuery"], "mcp": ["table-query"]}
+      "modules": {"editor": ["WaffleTableQuery"], "mcp": ["table-query"]}
     },
     {
       "id": "unbind-query",
@@ -312,7 +312,7 @@
         "data": {"type": "string", "minLength": 1, "maxLength": 2097152}
       },
       "required": ["documentId", "itemId", "rowId", "columnId", "format", "data"],
-      "modules": {"editor": ["AtriumTableExchange"], "mcp": ["table-exchange"]},
+      "modules": {"editor": ["WaffleTableExchange"], "mcp": ["table-exchange"]},
       "mcpAdapter": true,
       "mcpMacro": {"format": ["csv", "tsv"]}
     },
@@ -330,7 +330,7 @@
         "format": {"type": "string", "enum": ["csv", "tsv", "html"]}
       },
       "required": ["documentId", "itemId", "format"],
-      "modules": {"editor": ["AtriumTableVisual", "AtriumNotebook"], "mcp": ["table-visual", "notebook"]}
+      "modules": {"editor": ["WaffleTableVisual", "WaffleNotebook"], "mcp": ["table-visual", "notebook"]}
     },
     {
       "id": "compare",

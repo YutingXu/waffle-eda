@@ -1,7 +1,7 @@
 "use strict";
 
 // Native records and page addressing require neither a cache nor the parser.
-globalThis.AtriumDatasheetRecord = (() => {
+globalThis.WaffleDatasheetRecord = (() => {
   const hash = /^[0-9a-f]{64}$/;
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
   const object = value => value !== null && typeof value === "object" && !Array.isArray(value);

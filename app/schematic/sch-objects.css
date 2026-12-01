@@ -1,4 +1,4 @@
-/* Schematic place objects (AtriumSchObjects): placement dialogs, sheet symbol entries,
+/* Schematic place objects (WaffleSchObjects): placement dialogs, sheet symbol entries,
    the part Parameters grid, and the hierarchy indent in the Projects panel. */
 .sch-ask {min-width:min(380px,92vw)}
 .sch-ask .field-row {display:flex;align-items:center;gap:8px;margin:6px 0}

@@ -22,7 +22,7 @@ if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text", "stackup", "rules", "viastack", "board-shape", "polygon-pour"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 try { require("../../app/engine-core.js"); } catch { /* the JS core alone */ }
 require("./pour-reference.js");
-const PP = AtriumPolygonPour, REF = AtriumPourReference, engine = globalThis.AtriumEngine;
+const PP = WafflePolygonPour, REF = WafflePourReference, engine = globalThis.WaffleEngine;
 const core = PP._internal.PourCore();
 
 // The cores every task runs on: JS, then each WebAssembly build that loads here.
@@ -31,7 +31,7 @@ if (engine?.available && env("ATRIUM_ENGINE") !== "js") {
   for (const kind of engine.candidates || []) { try { const k = engine.create(kind); if (k.available) kernels.push([kind, k]); } catch { /* not here */ } }
   if (!kernels.length) kernels.push([engine.variant, engine]);
 }
-const withEngine = (on, f) => { const e = globalThis.AtriumEngine; globalThis.AtriumEngine = on || undefined; try { return f(); } finally { globalThis.AtriumEngine = e; } };
+const withEngine = (on, f) => { const e = globalThis.WaffleEngine; globalThis.WaffleEngine = on || undefined; try { return f(); } finally { globalThis.WaffleEngine = e; } };
 const jsSolve = task => withEngine(null, () => core.solve(task));
 const clean = r => r && r.islands.map(i => ({ring: Array.from(i.ring), tags: Array.from(i.tags), links: Array.from(i.links),
   holes: i.holes.map(h => ({ring: Array.from(h.ring), tags: Array.from(h.tags)}))}));

@@ -6,7 +6,7 @@ these tokens. `tests/maintenance/css-tokens.py` checks authored stylesheets and 
 
 **Components.** The [UI library](ui-library.md) documents every control and pattern built from these tokens. It covers when to use each one, its markup or builder, its states and a composition guide. Its [living gallery](ui-library.md#using-the-library) renders each one. Build UI from the library, and do not add your own controls (`tests/maintenance/ui-library-lint.py`).
 
-- **Colour tokens.** `app/theme.js` (`AtriumTheme.PRESETS`) is the source of truth. Dark
+- **Colour tokens.** `app/theme.js` (`WaffleTheme.PRESETS`) is the source of truth. Dark
   is the `:root` block in `app/style.css`; Light, High Contrast and Classic are the blocks
   in `app/editor/theme.css`. `tests/editor/theme.cjs` checks that the three files agree.
   `app/vscode-theme.js` maps VS Code workbench colours onto the same tokens (its `MAP`,
@@ -14,7 +14,7 @@ these tokens. `tests/maintenance/css-tokens.py` checks authored stylesheets and 
   Clearview, Soldermask, Haze, Vellum, High Contrast Light), user themes and extension
   themes are `atrium-theme` documents in `app/theme-library.js`. They are applied as inline
   custom properties over the nearest CSS block; see `docs/themes.md`. A new token must
-  also get a rule in `AtriumThemes.derive()`.
+  also get a rule in `WaffleThemes.derive()`.
 - **Scales and aliases.** Spacing, type, radii, elevation, layers, control heights and
   focus live in the same `:root` block in `style.css`. They are not theme dependent.
 - **Audit.** `python3 scripts/css-audit.py [app] [--json]` inventories literal colours,
@@ -74,15 +74,15 @@ layer.
 
 A decoration that belongs to one element (a scroll thumb, the net-name completion over a field, the
 pin-swap hint, the timing readout, the connection flash and the note editor over a canvas) joins its
-owner's layer through `ui/owner-layer.js` (`AtriumLayer.attach`, `at`, `clip`). It is never
+owner's layer through `ui/owner-layer.js` (`WaffleLayer.attach`, `at`, `clip`). It is never
 appended to the body at a high z-index: whatever is drawn over its owner then covers it too, and it is
 cut to the part of its owner that can be seen. Its own z-index only orders it among its owner's
 neighbours. The layer can outlive the owner (a menu in a body portal closes, a row is replaced), so a
-decoration that must go with its owner says so (`AtriumLayer.watch(node, owner, leave)`, or `attach`
+decoration that must go with its owner says so (`WaffleLayer.watch(node, owner, leave)`, or `attach`
 with `{leave}`): `leave` runs as soon as the owner leaves the document or is hidden (a closed
 `<details>`, dialog or popover, `hidden`, `display: none`), not on a later pointer event.
 A pointer drag ends when its capture ends (`pointerup`, `pointercancel` or `lostpointercapture`), even
-when its handle is removed mid-drag: every handle drags through `AtriumPointerDrag.follow`
+when its handle is removed mid-drag: every handle drags through `WafflePointerDrag.follow`
 (`ui/pointer-drag.js`), and the few canvas tools that capture the pointer themselves are listed in
 `layer_lint.py` with the code that ends them.
 
@@ -95,12 +95,12 @@ keyboard focus).
 
 The [UI library](ui-library.md) is the full component reference. The notes below record the older shared patterns that it builds on.
 
-- **Dialogs and sheets.** Use `AtriumShell.dialog({title, body, actions, sheet})` for a
-  new prompt or `AtriumShell.adoptDialog(dialog, {title, body, actions, initialFocus})`
+- **Dialogs and sheets.** Use `WaffleShell.dialog({title, body, actions, sheet})` for a
+  new prompt or `WaffleShell.adoptDialog(dialog, {title, body, actions, initialFocus})`
   to add the shell to existing markup. Use `modeless: true` with `show()` for a modeless dialog inside the window safe area. `body` contains DOM elements and `actions` in
   the builder is a list of action descriptors. For an existing dialog, pass the action
   row element to adoption and keep the feature’s existing `showModal()` or `show()`.
-  For a custom modal built once per opening, `AtriumShell.openDialog(dialog, options)`
+  For a custom modal built once per opening, `WaffleShell.openDialog(dialog, options)`
   adopts and shows it, removes the closed element, and calls an optional `onClose`
   cleanup. Its shell options match `adoptDialog`. Keep reusable and modeless surfaces
   on their existing lifecycle.
@@ -116,7 +116,7 @@ The [UI library](ui-library.md) is the full component reference. The notes below
   action on existing markup use `data-ui-default` on the button. Give destructive
   choices a separate safe initial focus and set `data-ui-default="false"` when needed.
   Native form submission, Escape and modal focus containment remain available.
-- **Buttons and fields.** Use `AtriumUI.button(node, variant, size)` for an ordinary
+- **Buttons and fields.** Use `WaffleUI.button(node, variant, size)` for an ordinary
   action. Properties sections can use `host.ui.button(text, action)`. Both use the
   Button rules in `app/ui/controls.css`. Feature styles handle placement and grouping.
   Static markup uses `.ui-button` with `data-variant="primary"`, `"secondary"`,
@@ -169,7 +169,7 @@ The [UI library](ui-library.md) is the full component reference. The notes below
   Run `node tests/editor/browser-dialog-geometry.cjs` for dialogs and Preferences, and
   `node tests/integration-browser.cjs` for dock and editor surfaces.
 - **Shortcuts.** Pass the binding from the keyboard map to
-  `AtriumShortcut.render(binding, {variant:"inline"})` for a plain hint or use
+  `WaffleShortcut.render(binding, {variant:"inline"})` for a plain hint or use
   `variant:"keycap"` for individual keys with a 20 px minimum size and 4 px
   spacing within a chord. Both forms use 8 px between sequence steps and the
   same 11 px system font and spoken labels. The macOS host supplies AppKit
@@ -293,7 +293,7 @@ Loading indicators are the one looping exception to the 300 ms limit (approved 2
 library spinner turns and the indeterminate bar sweeps until the wait ends. Reduced holds them still,
 Off stops them, and `tests/editor/motion.cjs` rejects a loop anywhere else.
 
-`AtriumMotion` in `app/motion.js` mirrors the core timing and easing tokens.
+`WaffleMotion` in `app/motion.js` mirrors the core timing and easing tokens.
 `duration(name)` and `cssEase(name)` return the matching time and CSS curve. Canvas effects share
 one animation frame loop through `animate({duration, ease, step, done})`, which returns a cancellable
 handle. `tests/editor/motion.cjs` checks the shared values, CSS rules, motion levels, and canvas effects.
@@ -360,7 +360,7 @@ component; extend the policy or add an exception here. `tests/editor/browser-no-
 | Cursors | The arrow everywhere, as on macOS: buttons, rows and tabs never use the pointing hand. Only text links (`a[href]`, underlined link buttons) use it. Fields and selectable text show the I-beam; static text never does. Resize, move and crosshair cursors are unchanged. | `style.css` and module CSS |
 | Fields | Single-line fields never check spelling, autocorrect or autocapitalise (identifiers, numbers, net names, queries, paths) unless they set `spellcheck="true"`. Multi-line and rich text are prose and keep spelling unless they set `spellcheck="false"` (code, CSV, JSON, pin lists). macOS also turns off smart quotes, smart dashes, text replacement and link detection in every field. Inputs without an `autocomplete` attribute get `autocomplete="off"`, and autofill and password saving are off in the hosts. | `shell.js`, hosts |
 | Tooltips | `title` never shows the native tooltip: `ui/tooltip.js` moves it to the app's tooltip, which stays hidden while the control's own label is fully visible. | `ui/tooltip.js` |
-| Links | External http(s) links open in the system browser through `AtriumHost.openURL` (macOS, Linux); the window never navigates and no host shows a link status bubble or a force-click link preview. | `shell.js`, `bridge.js`, hosts |
+| Links | External http(s) links open in the system browser through `WaffleHost.openURL` (macOS, Linux); the window never navigates and no host shows a link status bubble or a force-click link preview. | `shell.js`, `bridge.js`, hosts |
 | Touch and paint | No tap highlight, no touch callout outside text, no text-size adjustment. The macOS window paints the theme background until the page's first frame, so there is no white flash. | `style.css`, macOS host |
 
 ## Contributing

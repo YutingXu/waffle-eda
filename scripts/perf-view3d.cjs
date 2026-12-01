@@ -36,7 +36,7 @@ function setup(){
   const probe=globalThis.w3dProbe={stage:"setup", trace:false, frames:[], events:[], rafRequests:0, rafCallbacks:0, uploaded:0, updates:0, stats:{}};
   let liveFrame=null;
   function mark(name,t) { if(probe.trace) performance.mark(name, t===undefined ? undefined : {startTime:t}); }
-  const viewer=()=>globalThis.Atrium3D?.viewers.values().next().value;
+  const viewer=()=>globalThis.Waffle3D?.viewers.values().next().value;
   const is3d=e=>e?.classList?.contains("v3d-canvas");
   const GL=WebGL2RenderingContext.prototype, own=fn=>GL[fn];
   const clear=own("clear"), draw=own("drawElementsInstanced"), upload=own("bufferData"), update=own("bufferSubData");
@@ -73,7 +73,7 @@ function setup(){
     probe.events.push({stage,type,t,time:e.timeStamp, trusted:e.isTrusted});
   },true);
   probe.read=()=>({rafRequests:probe.rafRequests,rafCallbacks:probe.rafCallbacks,frames:probe.frames.length,
-    uploaded:probe.uploaded,updates:probe.updates,visible:globalThis.AtriumPower?.visible(),document:document.visibilityState});
+    uploaded:probe.uploaded,updates:probe.updates,visible:globalThis.WafflePower?.visible(),document:document.visibilityState});
 }
 function stat(xs, limit) {
   if(!xs.length)return null;
@@ -91,7 +91,7 @@ async function readTrace(cdp) {
 // Measure the loaded viewport’s draw commands. Read completed queries on
 // later animation frames.
 async function sampleGpuDraws() {
-  const viewer=Atrium3D.viewers.values().next().value, gl=viewer.R.gl;
+  const viewer=Waffle3D.viewers.values().next().value, gl=viewer.R.gl;
   const ext=gl.getExtension("EXT_disjoint_timer_query_webgl2");
   if(!ext) return {available:false};
   const nextFrame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
@@ -129,9 +129,9 @@ async function testBoard(browser,id) {
     await page.locator("#document-tabs [data-kind=pcb]").first().waitFor({timeout:30000});
     await wait(900);
     await page.locator("#document-tabs [data-kind=pcb]").first().click();
-    await page.waitForFunction(()=>AtriumNavHost.doc().kind==="pcb");
+    await page.waitForFunction(()=>WaffleNavHost.doc().kind==="pcb");
     await page.locator("#canvas").focus();
-    assert(await page.evaluate(()=>AtriumNavHost.doc().kind==="pcb"));
+    assert(await page.evaluate(()=>WaffleNavHost.doc().kind==="pcb"));
     const stage=(name)=>page.evaluate(name=>{w3dProbe.stage=name;},name);
     const trace=!runGpuTimer&&process.env.WAFFLE_BENCH_TRACE==="1";
     if(trace) {
@@ -153,12 +153,12 @@ async function testBoard(browser,id) {
       return;
     }
     await page.waitForFunction(n=>{
-      const s=globalThis.Atrium3D?.viewers.values().next().value?.scene();
+      const s=globalThis.Waffle3D?.viewers.values().next().value?.scene();
       return s?.hasLayers && s.parts.filter(p=>p.bodyRecord&&!p.boundsOnly).length>=n;
     },expected[id],{timeout:35000});
     await wait(220);
     const scene=await page.evaluate(()=>{
-      const v=Atrium3D.viewers.values().next().value, c=v.canvas, s=v.scene(), d=AtriumNavHost.doc();
+      const v=Waffle3D.viewers.values().next().value, c=v.canvas, s=v.scene(), d=WaffleNavHost.doc();
       const gl=v.R.gl, ext=gl.getExtension("WEBGL_debug_renderer_info");
       const stats=v.stats();
       return {stats, layerBuildMs:stats.layerBuildMs, bodyBuildMs:stats.bodyBuildMs, boardItems:d.items.length, cpuBytes:s.cpuBytes, heap:performance.memory?.usedJSHeapSize,
@@ -185,10 +185,10 @@ async function testBoard(browser,id) {
     let initial=await page.evaluate(()=>w3dProbe.read());
     await wait(500);
     const idle=await page.evaluate(()=>w3dProbe.read());
-    await page.evaluate(()=>AtriumPower.host({occluded:true}));
+    await page.evaluate(()=>WafflePower.host({occluded:true}));
     await wait(500);
     const hidden=await page.evaluate(()=>w3dProbe.read());
-    await page.evaluate(()=>AtriumPower.host({occluded:false}));
+    await page.evaluate(()=>WafflePower.host({occluded:false}));
     assert.equal(idle.frames,initial.frames);
     assert.equal(idle.rafRequests,initial.rafRequests);
     assert.equal(hidden.frames,idle.frames);
@@ -207,17 +207,17 @@ async function testBoard(browser,id) {
       // Cover the visibility cancellation path with an animation already queued.
       await stage("hidden-animation");
       await top.click();
-      const suspended=await page.evaluate(()=>{AtriumPower.host({occluded:true});return w3dProbe.read();});
+      const suspended=await page.evaluate(()=>{WafflePower.host({occluded:true});return w3dProbe.read();});
       await wait(320);
       const quiet=await page.evaluate(()=>w3dProbe.read());
       hiddenAnimation={draws:quiet.frames-suspended.frames,raf:quiet.rafRequests-suspended.rafRequests};
       assert.deepEqual(hiddenAnimation,{draws:0,raf:0});
-      await page.evaluate(()=>AtriumPower.host({occluded:false}));
+      await page.evaluate(()=>WafflePower.host({occluded:false}));
       await wait(50);
     }
     const reset=async () => {
       await stage("setup");
-      await page.evaluate(cam=>Atrium3D.viewers.values().next().value.camera(cam),scene.camera);
+      await page.evaluate(cam=>Waffle3D.viewers.values().next().value.camera(cam),scene.camera);
       await wait(180);
     };
     const warmStart=await page.evaluate(()=>w3dProbe.read());
@@ -244,7 +244,7 @@ async function testBoard(browser,id) {
     }
     await reset();
     const focus=await page.evaluate(()=>{
-      const v=Atrium3D.viewers.values().next().value, r=v.canvas.getBoundingClientRect(), s=v.scene(), M=Atrium3D.math;
+      const v=Waffle3D.viewers.values().next().value, r=v.canvas.getBoundingClientRect(), s=v.scene(), M=Waffle3D.math;
       const mat=M.matrices(v.camera(),r.width/r.height,s.sphere);
       const parts=s.parts.slice().sort((a,b)=>b.batch.indices.length-a.batch.indices.length);
       for(const q of parts){
@@ -266,7 +266,7 @@ async function testBoard(browser,id) {
     await stage("reopen");
     await page.keyboard.press("3");
     await page.waitForFunction(n=>{
-      const s=globalThis.Atrium3D?.viewers.values().next().value?.scene();
+      const s=globalThis.Waffle3D?.viewers.values().next().value?.scene();
       return s?.hasLayers && s.parts.filter(p=>p.bodyRecord&&!p.boundsOnly).length>=n;
     },expected[id],{timeout:35000});
     await wait(250);

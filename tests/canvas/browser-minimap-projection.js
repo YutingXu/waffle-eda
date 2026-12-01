@@ -16,24 +16,24 @@ async function run() {
     await page.clock.install();
     await page.goto(pathToFileURL(path.join(__dirname,"../../app/index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-    await page.waitForFunction(() => globalThis.AtriumNavHost?.doc());
+    await page.waitForFunction(() => globalThis.WaffleNavHost?.doc());
     await page.evaluate(async power => {
-      const host = AtriumNavHost;
-      await AtriumLazy.need(["AtriumMinimap","AtriumUndoStore"]);
+      const host = WaffleNavHost;
+      await WaffleLazy.need(["WaffleMinimap","WaffleUndoStore"]);
       const board = host.project().documents.find(d => d.kind==="pcb" && d.items.some(i => i.kind==="part"));
       if (!board) throw Error("The demo must have a populated PCB.");
       await host.selectDocument(board.id);
       if (host.doc()!==board) throw Error("The demo PCB must be active.");
-      AtriumPower.setMode(power);
+      WafflePower.setMode(power);
       const part = board.items.find(i => i.kind==="part");
       if (!host.edit(() => { part.value="Before the comment edit"; },"Set up the minimap probe",[part]) ||
-          !AtriumUndoStore.documentVersions(board,host.project())) throw Error("The probe needs a committed journal cursor.");
-      AtriumMinimap.show(true);
-      AtriumMinimap.repaint();
+          !WaffleUndoStore.documentVersions(board,host.project())) throw Error("The probe needs a committed journal cursor.");
+      WaffleMinimap.show(true);
+      WaffleMinimap.repaint();
       const bitmap = () => document.querySelector(".cam-minimap-base").toDataURL();
-      const idle = AtriumIdle;
+      const idle = WaffleIdle;
       const stats = {queued:0, delivered:0};
-      globalThis.AtriumIdle = {...idle,idle(callback,options) {
+      globalThis.WaffleIdle = {...idle,idle(callback,options) {
         if (!String(callback).includes("paintBase()")) return idle.idle(callback,options);
         stats.queued++;
         return idle.idle(deadline => { stats.delivered++; callback(deadline); },options);
@@ -46,9 +46,9 @@ async function run() {
         report() { return {...stats,pixelsUnchanged:this.before===bitmap()}; },
         fullAgrees() {
           const incremental=bitmap();
-          AtriumMinimap.show(false);
-          AtriumMinimap.show(true);
-          AtriumMinimap.repaint();
+          WaffleMinimap.show(false);
+          WaffleMinimap.show(true);
+          WaffleMinimap.repaint();
           return incremental===bitmap();
         },
         movedX:part.x+5

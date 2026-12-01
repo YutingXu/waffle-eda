@@ -1,7 +1,7 @@
 "use strict";
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
 // Return Path rule: reference plane continuity under high-speed tracks, as DRC violations that
-// are navigable on the board, each with a suggested fix. The analysis is si.js (AtriumSI):
+// are navigable on the board, each with a suggested fix. The analysis is si.js (WaffleSI):
 // copper on the reference layers under the centre line and both edges of every track piece, and
 // the references on each side of every layer-changing via.
 //
@@ -17,14 +17,14 @@ if (!globalThis.AtriumGeometry && typeof require === "function") require("../cor
 // apply(doc, fix) adds the via (one undo step in the UI).
 //
 //   drc(doc, defs, {R, rules, flag, notes, project}) (rules.js) · suggest(ctx, row) · apply(doc, fix)
-globalThis.AtriumReturnPath = (() => {
+globalThis.WaffleReturnPath = (() => {
   const EPS = 1e-6;
   const r3 = v => Math.round(v * 1000) / 1000 + 0;
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   // net-intent.js (isSupply) when loaded; this regex is the fallback for one release (docs/design/net-intent.md §15).
   const POWER_RE = /^(?:[ADPS]?GND\w*|GND\w*|VSS\w*|VCC\w*|VDD\w*|VEE\w*|VBUS\w*|VBAT\w*|VIN\w*|PWR\w*|[+-]?\d+V\d*\w*|[+-]?\d+(?:\.\d+)?V\w*|P\d+V\d*\w*|\+\w+)$/i;
-  const POWER = {test: n => { const N = globalThis.AtriumNetIntent; return N?.isSupply ? N.isSupply(String(n ?? "")) : POWER_RE.test(n); }};
-  const segDist = globalThis.AtriumGeometry.pointSegmentDistance;
+  const POWER = {test: n => { const N = globalThis.WaffleNetIntent; return N?.isSupply ? N.isSupply(String(n ?? "")) : POWER_RE.test(n); }};
+  const segDist = globalThis.WaffleGeometry.pointSegmentDistance;
   // A stitching via site near `at`: free of other nets' tracks and holes by `clear`.
   function suggest(ctx, row, o = {}) {
     const via = ctx.vias.find(v => v.id === row.via), r = via?.r ?? .3, size = o.viaDiameter ?? .6, clear = o.clearance ?? .2;
@@ -42,17 +42,17 @@ globalThis.AtriumReturnPath = (() => {
     }
     return null;
   }
-  const inside = globalThis.AtriumGeometry.inRing;
+  const inside = globalThis.WaffleGeometry.inRing;
   // Add the suggested through via (the caller wraps this in an undo step).
   function apply(doc, fix, o = {}) {
     if (!fix || fix.kind !== "via") throw Error("No stitching via to add.");
-    const id = (globalThis.Atrium?.id?.() ?? "via-" + Math.random().toString(36).slice(2, 10));
+    const id = (globalThis.Waffle?.id?.() ?? "via-" + Math.random().toString(36).slice(2, 10));
     const v = {id, kind: "via", net: fix.net, x: fix.at[0], y: fix.at[1], diameter: fix.diameter || .6, drill: o.drill ?? Math.max(.2, (fix.diameter || .6) / 2)};
     doc.items.push(v);
     return v;
   }
   function drc(doc, defs, {rules, flag, notes, project}) {
-    const SI = globalThis.AtriumSI;
+    const SI = globalThis.WaffleSI;
     if (!SI) { notes.push("Return path checks need the signal integrity module (si.js)."); return; }
     const nets = new Set();
     for (const i of doc.items || []) if (i.kind === "track" && i.net && !POWER.test(i.net)) nets.add(i.net);

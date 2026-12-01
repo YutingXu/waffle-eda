@@ -744,7 +744,7 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
   padding-inline-end:max(var(--ui-bar-inset,var(--s-8)),var(--windows-caption-right-inset));
   min-block-size:max(var(--ui-bar-height,var(--chrome-tab-height)),var(--window-caption-height))}
 
-/* ---- Toast: brief feedback after an action (AtriumToast.show, nav-common.js) ---------------------
+/* ---- Toast: brief feedback after an action (WaffleToast.show, nav-common.js) ---------------------
    One at a time, never focused. Its kind shows as a status dot, the same way a notice shows its tone. */
 :is(.ui-toast) {
   --ui-tone:var(--info);

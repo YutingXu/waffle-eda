@@ -1,7 +1,7 @@
 {
   "feature": "motion",
   "title": "Motion",
-  "modules": {"editor": ["AtriumMotion"], "mcp": ["motion"]},
+  "modules": {"editor": ["WaffleMotion"], "mcp": ["motion"]},
   "commands": [
     {
       "id": "policy",

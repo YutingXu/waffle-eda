@@ -44,7 +44,7 @@ PERFORMANCE_PROJECTIONS = ("shareable", "exact")
 STRING = {"type": "string"}
 BOOL = {"type": "boolean"}
 PAGES = {"offset": {"type": "integer", "minimum": 0}, "limit": {"type": "integer", "minimum": 1, "maximum": 200}}
-# Mirrors AtriumProposal.V1_FIELDS (app/automation/proposal.js); tests/automation/security-proposals.py checks they match.
+# Mirrors WaffleProposal.V1_FIELDS (app/automation/proposal.js); tests/automation/security-proposals.py checks they match.
 EDIT_FIELDS = {"value", "ref", "x", "y", "angle"}
 REVIEW_AREAS = ["PCB", "Schematic", "Library", "Rules", "Blocks", "Project"]
 REVIEW_STATUSES = ["Added", "Changed", "Removed"]

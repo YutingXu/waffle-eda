@@ -13,7 +13,7 @@ module.exports = async function tooltips(browser) {
     await page.clock.install();
     await page.goto(url);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-    await page.waitForFunction(() => AtriumNavHost.doc().items.length);
+    await page.waitForFunction(() => WaffleNavHost.doc().items.length);
     const tip = page.locator("#waffle-tooltip");
     const share = page.locator("#collab-share");
     await share.hover();
@@ -31,7 +31,7 @@ module.exports = async function tooltips(browser) {
         '<button id="leave-hint">Other action</button><span id="always-description" hidden>Saved description</span>' +
         '<svg width="24" height="24"><title>Artwork name</title><circle r="8" cx="12" cy="12"/></svg>';
       document.body.append(dialog);
-      AtriumNavCommon.shortcutTitle(dialog.querySelector("#keyboard-hint"),"Explain the action","Mod+Shift+P");
+      WaffleNavCommon.shortcutTitle(dialog.querySelector("#keyboard-hint"),"Explain the action","Mod+Shift+P");
       dialog.showModal();
       dialog.querySelector("#leave-hint").focus();
     });
@@ -47,7 +47,7 @@ module.exports = async function tooltips(browser) {
     assert.equal(await first.getAttribute("aria-describedby"),"always-description waffle-tooltip");
     await page.evaluate(() => {
       const control = document.querySelector("#keyboard-hint");
-      AtriumNavCommon.shortcutTitle(control,"Updated action","Mod+P");
+      WaffleNavCommon.shortcutTitle(control,"Updated action","Mod+P");
     });
     await tip.getByText("Updated action",{exact:false}).waitFor();
     await disabled.hover({force:true});
@@ -76,7 +76,7 @@ module.exports = async function tooltips(browser) {
 
     await page.emulateMedia({reducedMotion:"reduce"});
     const target = await page.evaluate(() => {
-      const nav = AtriumNavHost;
+      const nav = WaffleNavHost;
       const d = nav.project().documents.find(row=>row.kind === "pcb");
       nav.selectDocument(d.id);
       nav.setTool("select");
@@ -94,7 +94,7 @@ module.exports = async function tooltips(browser) {
       window.tooltipHits = 0;
       nav.hit = (...args) => {window.tooltipHits++; return original(...args);};
       function bounds(row) {
-        const [l,t,r,bottom] = AtriumCanvas.schematicArtwork.box(row,d,nav.defs());
+        const [l,t,r,bottom] = WaffleCanvas.schematicArtwork.box(row,d,nav.defs());
         const [left,top] = view.worldToScreen([l,t]), [right,end] = view.worldToScreen([r,bottom]);
         return {left:left+canvas.left,top:top+canvas.top,right:right+canvas.left,bottom:end+canvas.top};
       }
@@ -127,11 +127,11 @@ module.exports = async function tooltips(browser) {
     // returns only after the pointer moves and rests again: a pan (touch, right-drag, GPU and 2D all move the
     // view), then a wheel zoom at the resting pointer.
     const card = page.locator(".ui-tooltip.is-card");
-    await page.evaluate(() => { const nav = AtriumNavHost; nav.view().pan(40,0); nav.redraw(); });
+    await page.evaluate(() => { const nav = WaffleNavHost; nav.view().pan(40,0); nav.redraw(); });
     await card.waitFor({state:"hidden",timeout:1000});
     await page.clock.runFor(600);
     assert.equal(await card.isVisible(),false,"a panned-away card does not come back while the pointer rests");
-    await page.evaluate(() => { const nav = AtriumNavHost; nav.view().pan(-40,0); nav.redraw(); });
+    await page.evaluate(() => { const nav = WaffleNavHost; nav.view().pan(-40,0); nav.redraw(); });
     await page.mouse.move(target.x+12,target.y); await page.mouse.move(target.x,target.y);
     await card.waitFor({state:"visible"});
     await page.mouse.wheel(0,-120);
@@ -139,11 +139,11 @@ module.exports = async function tooltips(browser) {
     await page.clock.runFor(600);
     assert.equal(await card.isVisible(),false,"a zoomed-away card does not come back while the pointer rests");
     const camera = await page.evaluate(async () => {
-      await AtriumLazy.need("AtriumCanvasInput");
-      return AtriumNavHost.view().camera();
+      await WaffleLazy.need("WaffleCanvasInput");
+      return WaffleNavHost.view().camera();
     });
     const setCamera = camera => page.evaluate(camera => {
-      const nav = AtriumNavHost; nav.view().restoreCamera(camera); nav.redraw();
+      const nav = WaffleNavHost; nav.view().restoreCamera(camera); nav.redraw();
     },camera);
     await page.mouse.move(3,3);
     await page.mouse.move(target.x,target.y);

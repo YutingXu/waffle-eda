@@ -4,7 +4,7 @@
   "mcpAdapter": true,
   "modules": {
     "editor": [
-      "AtriumHistorySession"
+      "WaffleHistorySession"
     ],
     "mcp": [
       "butter-visual-history"

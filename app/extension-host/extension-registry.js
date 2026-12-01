@@ -1,8 +1,8 @@
 "use strict";
-if (!globalThis.AtriumSHA256 && typeof require === "function") require("../core/sha256.js");
+if (!globalThis.WaffleSHA256 && typeof require === "function") require("../core/sha256.js");
 // Browse Extensions: reads a Waffle extension index (docs/extension-registry.md), shows each
 // extension's permissions before anything is downloaded, verifies the package's SHA-256
-// against the index, and installs through AtriumExtensions.install, which shows the usual
+// against the index, and installs through WaffleExtensions.install, which shows the usual
 // permission prompt. Lazy: opened from Tools › Extensions… › Browse….
 //
 // Off by default. Until the user sets a registry URL (or opens an index file), this module
@@ -12,7 +12,7 @@ if (!globalThis.AtriumSHA256 && typeof require === "function") require("../core/
 //
 // It does not touch the extension sandbox: installed code runs exactly like any other
 // user-installed extension (own worker, CSP default-src 'none', permission grants).
-globalThis.AtriumExtensionRegistry = (() => {
+globalThis.WaffleExtensionRegistry = (() => {
   const CONFIG = "atrium.extensions.registry", PROVENANCE = "atrium.extensions.registry.installed";
   const FORMAT = "atrium-extension-index", VERSION = 1;
   const MAX_INDEX = 4e6, MAX_PACKAGE = 32e6, MAX_ENTRIES = 5000, MAX_PERMISSIONS = 32;
@@ -26,7 +26,7 @@ globalThis.AtriumExtensionRegistry = (() => {
       get(k, fallback) { try { const v = globalThis.localStorage?.getItem(k); return v == null ? fallback : JSON.parse(v); } catch { return fallback; } },
       set(k, v) { try { globalThis.localStorage?.setItem(k, JSON.stringify(v)); } catch {} }
     },
-    extensions: () => globalThis.AtriumExtensions,
+    extensions: () => globalThis.WaffleExtensions,
     document: () => globalThis.document
   };
   let state = {index: null, origin: null, error: null}; // origin: the index URL, or "file" for a local index
@@ -90,10 +90,10 @@ globalThis.AtriumExtensionRegistry = (() => {
       if (!str(x.name, 120) || !x.name.trim()) fail(at + ".name is required.");
       if (!str(x.version, 64) || !SEMVER.test(x.version)) fail(at + ".version must be semantic, e.g. 1.0.0.");
       if (!str(x.publisher, 120) || !x.publisher.trim()) fail(at + ".publisher is required.");
-      if (x.apiVersion !== AtriumAPI.VERSION) fail(at + ".apiVersion must be " + AtriumAPI.VERSION + ".");
+      if (x.apiVersion !== WaffleAPI.VERSION) fail(at + ".apiVersion must be " + WaffleAPI.VERSION + ".");
       if (seen.has(x.id + "@" + x.version)) fail(at + " repeats " + x.id + " " + x.version + ".");
       seen.add(x.id + "@" + x.version);
-      if (!Array.isArray(x.permissions) || x.permissions.length > MAX_PERMISSIONS || !x.permissions.every(AtriumAPI.isManifestPermission) ||
+      if (!Array.isArray(x.permissions) || x.permissions.length > MAX_PERMISSIONS || !x.permissions.every(WaffleAPI.isManifestPermission) ||
           new Set(x.permissions).size !== x.permissions.length) fail(at + ".permissions must list Waffle permissions, each once.");
       if (typeof x.sha256 !== "string" || !HEX64.test(x.sha256)) fail(at + ".sha256 must be 64 lowercase hex digits.");
       if (!str(x.download, 2000)) fail(at + ".download is required.");
@@ -165,8 +165,8 @@ globalThis.AtriumExtensionRegistry = (() => {
   }
 
   // ------------------------------------------------------------------ verification
-  // SHA-256 of raw bytes via AtriumSHA256 (works without a secure context, in workers and tests).
-  const sha256 = bytes => globalThis.AtriumSHA256.bytes(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+  // SHA-256 of raw bytes via WaffleSHA256 (works without a secure context, in workers and tests).
+  const sha256 = bytes => globalThis.WaffleSHA256.bytes(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
   // Bytes -> extension files, refusing anything that is not exactly what the index describes.
   // The digest is checked before the package is parsed at all.
   async function verify(entry, bytes) {
@@ -214,7 +214,7 @@ globalThis.AtriumExtensionRegistry = (() => {
     if (!doc) return null;
     if (view?.dialog.isConnected) { view.dialog.showModal?.(); return view; }
     const X = deps.extensions();
-    const el = (tag, text, cls) => AtriumNavCommon.elementIn(doc, tag, text, cls);
+    const el = (tag, text, cls) => WaffleNavCommon.elementIn(doc, tag, text, cls);
     const button = (text, fn, variant = "secondary") => {
       const b = el("button", text, "ui-button"); b.type = "button"; b.onclick = fn; b.dataset.variant = variant; return b;
     };
@@ -298,7 +298,7 @@ globalThis.AtriumExtensionRegistry = (() => {
     const head = el("header", null, "ext-registry-header"), heading = el("h2", "Browse Extensions");
     head.append(heading, button("Close", () => d.close()));
     d.append(head, settings, note, status, list, indexInput, pkgInput);
-    globalThis.AtriumShell?.adoptDialog(d, {title:heading, body:[settings, note, status, list]});
+    globalThis.WaffleShell?.adoptDialog(d, {title:heading, body:[settings, note, status, list]});
     doc.body.append(d);
     d.addEventListener("close", () => { view = null; d.remove(); });
     view = {dialog: d, render};

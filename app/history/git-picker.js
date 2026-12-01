@@ -1,9 +1,9 @@
 "use strict";
 // Git for designs: the revision picker and the Git commands of Project › Git (lazy).
 //
-//   AtriumGit            the data layer over AtriumHost.gitQuery (native/git_head.py): refs, log, file log,
+//   WaffleGit            the data layer over WaffleHost.gitQuery (native/git_head.py): refs, log, file log,
 //                        status, read a revision, merge base, commit-graph lanes, compare two revisions.
-//   AtriumGitPicker      pick(o) -> one revision spec; pickPair(o) -> {before, after}; the Compare, Compare
+//   WaffleGitPicker      pick(o) -> one revision spec; pickPair(o) -> {before, after}; the Compare, Compare
 //                        Branches, Changes Since Last Opened and merge-driver commands; onProjectOpened.
 //
 // A revision spec is plain data:
@@ -23,9 +23,9 @@
 // The page sends allowlisted operations that the native host and git_head.py validate again.
 // History reads use read-only plumbing. Commit and merge setup require an explicit action.
 // Commit messages, author names and ref names are untrusted text and only ever set textContent.
-globalThis.AtriumGit = (() => {
+globalThis.WaffleGit = (() => {
   const G = globalThis;
-  const H = () => G.AtriumHost;
+  const H = () => G.WaffleHost;
   const folder = () => !!H()?.folderGitGrant;
   const binding = () => H()?.folderGitGrant || null;
   const available = () => !!(H()?.gitQuery && binding());
@@ -64,7 +64,7 @@ globalThis.AtriumGit = (() => {
   const mergeBase = (a, b) => q("mergeBase", {a, b}).then(r => r.base || null);
   function clean(o, keys) { const out = {}; for (const k of keys) if (o[k] != null && o[k] !== "") out[k] = o[k]; return out; }
   async function chooseReference() {
-    const reference = await (await G.AtriumLazy.need("AtriumProjectArchiveUI")).chooseReference();
+    const reference = await (await G.WaffleLazy.need("WaffleProjectArchiveUI")).chooseReference();
     return reference && {type:"file", ...reference};
   }
   async function folderProject(revision, pinned, active = bound()) {
@@ -75,9 +75,9 @@ globalThis.AtriumGit = (() => {
     return readFolder({bundle, project:revision}, active);
   }
   async function diffRequest(request, message, signal) {
-    if (!G.AtriumWorkerPool) await G.AtriumLazy.need("AtriumWorkerPool");
+    if (!G.WaffleWorkerPool) await G.WaffleLazy.need("WaffleWorkerPool");
     if (signal?.aborted) throw signal.reason;
-    const worker = G.AtriumWorkerPool.script(workerURL);
+    const worker = G.WaffleWorkerPool.script(workerURL);
     let abort;
     try {
       return await new Promise((resolve, reject) => {
@@ -104,7 +104,7 @@ globalThis.AtriumGit = (() => {
     try { return await diffRequest({gitGraph:request}, "The worker could not lay out the Git graph.", signal); }
     catch {
       if (signal?.aborted) throw signal.reason;
-      const CG = G.AtriumCommitGraph || await G.AtriumLazy.need("AtriumCommitGraph");
+      const CG = G.WaffleCommitGraph || await G.WaffleLazy.need("WaffleCommitGraph");
       if (signal?.aborted) throw signal.reason;
       return CG.revisionPage(request);
     }
@@ -135,7 +135,7 @@ globalThis.AtriumGit = (() => {
     project.name = String(project.name || "Untitled") + " (" + short(revision) + ")";
     return host.replaceProject(project, {copy: true, dirty: true, current});
   }
-  // {project, label, spec}. host: AtriumNavHost (for the working design).
+  // {project, label, spec}. host: WaffleNavHost (for the working design).
   async function readSpec(s, host, pinned, active) {
     if (!s) throw Error("Choose a revision.");
     const opened = host.project?.(), session = host.fileSession?.(), current = readBound(host, active);
@@ -154,7 +154,7 @@ globalThis.AtriumGit = (() => {
     if (s.type === "undo") {
       const mark = s.mark;
       if (!mark || mark.fileSession && mark.fileSession !== session) throw Error("This history step belongs to another file.");
-      const U = G.AtriumUndoStore || await G.AtriumLazy.need("AtriumUndoStore");
+      const U = G.WaffleUndoStore || await G.WaffleLazy.need("WaffleUndoStore");
       check();
       if (s.reviewed ? !U.sinceReview(mark) : !U.timeline(host).has(mark)) throw Error("This undo state has expired.");
       const project = U.project(mark);
@@ -162,13 +162,13 @@ globalThis.AtriumGit = (() => {
       return {project, label:s.label};
     }
     if (s.type === "snapshot") {
-      const saved = await G.AtriumAutosave.read(s.id);
+      const saved = await G.WaffleAutosave.read(s.id);
       check();
       if (s.slot && saved.meta?.slot !== s.slot) throw Error("This snapshot belongs to another project.");
       return {project:JSON.parse(typeof saved === "string" ? saved : saved.text ?? saved.json), label:s.label, spec:s};
     }
     if (s.type === "revision") {
-      const R = G.AtriumRevisions || await G.AtriumLazy.need("AtriumRevisions");
+      const R = G.WaffleRevisions || await G.WaffleLazy.need("WaffleRevisions");
       check();
       return {project:R.designOf(opened, s.id), label:s.label, spec:s};
     }
@@ -185,8 +185,8 @@ globalThis.AtriumGit = (() => {
     if (!folder()) throw Error("Open a Waffle project folder to compare its Git history.");
     let result;
     if (!pinned && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(revision)) {
-      const history = G.AtriumProjectHistoryData || await G.AtriumLazy.need("AtriumProjectHistoryData");
-      result = await history.readCommit(G.AtriumGit, revision, {active:authorized});
+      const history = G.WaffleProjectHistoryData || await G.WaffleLazy.need("WaffleProjectHistoryData");
+      result = await history.readCommit(G.WaffleGit, revision, {active:authorized});
       if (!result.project) throw Error("This project is unavailable in the selected revision.");
     } else result = await folderProject(revision, pinned, authorized);
     return {...result, label: s.type === "head" ? "HEAD · " + short(revision) : specLabel(s), spec: {...s, rev: revision}};
@@ -221,7 +221,7 @@ globalThis.AtriumGit = (() => {
     try {
       while (current()) {
         try {
-          const viewer = await G.AtriumLazy?.need("AtriumDiffView") || G.AtriumDiffView;
+          const viewer = await G.WaffleLazy?.need("WaffleDiffView") || G.WaffleDiffView;
           if (!viewer) throw Error("The comparison viewer could not load.");
           if (!current()) break;
           const result = await open(viewer, current);
@@ -229,10 +229,10 @@ globalThis.AtriumGit = (() => {
           break;
         } catch (error) {
           if (!current()) break;
-          if (!G.AtriumShell?.dialog) throw error;
-          request.notice = G.AtriumShell.dialog({
+          if (!G.WaffleShell?.dialog) throw error;
+          request.notice = G.WaffleShell.dialog({
             title: "Could not open comparison",
-            body: [G.AtriumNavCommon.el("p", "Retry to open the same comparison.")],
+            body: [G.WaffleNavCommon.el("p", "Retry to open the same comparison.")],
             actions: [{label: "Cancel", focus: true}, {label: "Retry", primary: true, default: false}]
           });
           if (await request.notice.done !== "Retry") return null;
@@ -247,7 +247,7 @@ globalThis.AtriumGit = (() => {
   }
   function compare(b, a, options = {}) {
     return openComparison((viewer, active) => viewer.start(b, a, {...options, active}),
-      comparisonScope(G.AtriumNavHost, options.active));
+      comparisonScope(G.WaffleNavHost, options.active));
   }
   function reviewChanges(host) {
     return openComparison((viewer, active) => viewer.sinceSave(active), comparisonScope(host));
@@ -266,9 +266,9 @@ globalThis.AtriumGit = (() => {
   return Object.freeze({available, bound, q, refs, log, status, mergeBase, chooseReference, specLabel, readSpec, readStages, planRemovedOwner, compare, reviewChanges, readBound, openPrivateCopy, graph, ago, short, reset});
 })();
 
-globalThis.AtriumGitPicker = (() => {
-  const G = globalThis, GIT = G.AtriumGit;
-  const el = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
+globalThis.WaffleGitPicker = (() => {
+  const G = globalThis, GIT = G.WaffleGit;
+  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   // A ref label is a library badge: branches in the accent tone, tags in info, HEAD in warning, remotes neutral.
   const REF_TONES = {branch: "accent", tag: "info", head: "warning"};
   const refBadge = (text, kind, current) => {
@@ -335,8 +335,8 @@ globalThis.AtriumGitPicker = (() => {
   // Resolves to a spec (single), {before, after, mergeBase} (pair) or null.
   function open(o = {}) {
     const pair = o.mode === "pair", git = GIT.available();
-    const active = GIT.readBound(G.AtriumNavHost || {});
-    const parallelReads = G.AtriumHost?.parallelGitReads;
+    const active = GIT.readBound(G.WaffleNavHost || {});
+    const parallelReads = G.WaffleHost?.parallelGitReads;
     const parallel = parallelReads === true;
     return new Promise(resolve => {
       const d = el("dialog", null, "work-dialog ui-dialog gp-dialog"); d.setAttribute("aria-label", o.title || "Choose a revision");
@@ -366,7 +366,7 @@ globalThis.AtriumGitPicker = (() => {
       const onlyFile = el("label", null, "gp-only");
       const onlyBox = el("input", null, "ui-checkbox"); onlyBox.type = "checkbox"; onlyBox.checked = !!o.onlyFile;
       onlyFile.append(onlyBox, el("span", "Only commits that changed this file"));
-      const tools = el("div", null, "gp-tools"); tools.append(AtriumUI.searchField(search), onlyFile);
+      const tools = el("div", null, "gp-tools"); tools.append(WaffleUI.searchField(search), onlyFile);
       onlyFile.hidden = !git;
       const side = el("nav", null, "gp-side"); side.setAttribute("aria-label", "Revision groups");
       const list = el("div", null, "ui-list gp-list"); list.dataset.layout = "flush"; list.setAttribute("role", "listbox"); list.setAttribute("aria-label", "Revisions"); list.tabIndex = 0;
@@ -667,7 +667,7 @@ globalThis.AtriumGitPicker = (() => {
         if (e.key === "Escape") return;
         if (e.target === d && e.key.length === 1 && !e.metaKey && !e.ctrlKey) search.focus();
       });
-      G.AtriumShell.openDialog(d, {title, body, actions: foot, initialFocus: git ? search : list,
+      G.WaffleShell.openDialog(d, {title, body, actions: foot, initialFocus: git ? search : list,
         beforeRemove() {
           page?.graphAbort?.abort();
           cancelAnimationFrame(frame);
@@ -701,7 +701,7 @@ globalThis.AtriumGitPicker = (() => {
         });
         // Start the default log once the picker can take input. A committed
         // search entered during its first frame can take the native read slot.
-        G.AtriumIdle.afterFrame(() => { if (!query) queueSearch("immediate"); });
+        G.WaffleIdle.afterFrame(() => { if (!query) queueSearch("immediate"); });
       } else status.textContent = "Without Git, compare the working design with saved project ZIPs.";
     });
   }
@@ -761,7 +761,7 @@ globalThis.AtriumGitPicker = (() => {
     return all[key] || null;
   }
   async function onProjectOpened(h) {
-    host = h || host || G.AtriumNavHost;
+    host = h || host || G.WaffleNavHost;
     GIT.reset();
     if (!observed?.active()) lastSeen = conflictNote = null;
     if (!GIT.available()) return null;
@@ -773,7 +773,7 @@ globalThis.AtriumGitPicker = (() => {
     conflictNote = st.conflicted ? st : null;
     if (st.conflicted) {
       const text = "This project has Git merge conflicts" + (st.mergeHead ? " (merging " + GIT.short(st.mergeHead) + ")" : "") + ". Project › Git › Resolve Merge Conflicts… shows Base, Ours and Theirs.";
-      try { G.AtriumMessages?.update?.("Git", [{class: "Warning", source: "Git", text}]); } catch { /* the toast still says it */ }
+      try { G.WaffleMessages?.update?.("Git", [{class: "Warning", source: "Git", text}]); } catch { /* the toast still says it */ }
       say(text);
     }
     return st;
@@ -828,7 +828,7 @@ globalThis.AtriumGitPicker = (() => {
     const foot = el("div", null, "work-actions ui-dialog-actions"); foot.append(status, cancel, ok);
     body.append(ul); d.append(title, body, foot);
     ok.dataset.uiDefault = "false";
-    G.AtriumShell.openDialog(d, {title, body, actions: foot, initialFocus: cancel});
+    G.WaffleShell.openDialog(d, {title, body, actions: foot, initialFocus: cancel});
   }
   async function commitProject() {
     const active = GIT.bound();
@@ -868,7 +868,7 @@ globalThis.AtriumGitPicker = (() => {
         return false;
       }
     }};
-    const dialog = G.AtriumShell.dialog({title: "Commit staged project files", body: [branch, description, list, label, status],
+    const dialog = G.WaffleShell.dialog({title: "Commit staged project files", body: [branch, description, list, label, status],
       actions: [{label: "Cancel", focus: true}, commit]});
     const button = /** @type {HTMLButtonElement} */ (dialog.querySelector('button[data-variant="primary"]'));
     const update = () => {
@@ -891,7 +891,7 @@ globalThis.AtriumGitPicker = (() => {
     h.registerAction?.("git-merge-driver", run(setupMergeDriver));
     h.registerAction?.("git-commit", run(commitProject));
   }
-  if (typeof document !== "undefined") G.AtriumNavCommon?.ready?.(attach);
+  if (typeof document !== "undefined") G.WaffleNavCommon?.ready?.(attach);
   return Object.freeze({open, pick, pickPair, graphCell, comparePick, compareSpecs, compareBranches, changesSinceOpened, setupMergeDriver, onProjectOpened, attach,
     lastSeen: () => observed?.active() ? lastSeen : null, conflicts: () => observed?.active() ? conflictNote : null});
 })();

@@ -7,7 +7,7 @@ const {setup} = require("../integration/integration.cjs");
 
 async function run() {
   const {document} = await setup();
-  const H = AtriumNavHost, GP = AtriumGenericParts, SW = AtriumSymbolWizard;
+  const H = WaffleNavHost, GP = WaffleGenericParts, SW = WaffleSymbolWizard;
   const open = label => { const d = [...document.querySelectorAll("dialog[open]")].find(x => (x.getAttribute("aria-label") || "").startsWith(label)); assert.ok(d, "dialog " + label); return d; };
   const button = (d, text) => { const b = [...d.querySelectorAll("button")].find(x => x.textContent.trim() === text); assert.ok(b, "button " + text + " in " + d.getAttribute("aria-label")); return b; };
   const tick = () => new Promise(r => setTimeout(r, 10));
@@ -25,7 +25,7 @@ async function run() {
   const table = SW.detect("Pin\tName\tType\tGate\n1\tOUTA\toutput\tA\n2\t-INA\tinput\tA\n3\t+INA\tinput\tA\n4\tV-\tpower\t\n5\t+INB\tinput\tB\n6\t-INB\tinput\tB\n7\tOUTB\toutput\tB\n8\tV+\tpower\t");
   const real = {...SW.build(SW.pinsOf(table).pins, {layout: "gates", name: "OPA2333", prefix: "U"}).def, id: "opa2333-ui", name: "OPA2333"};
   H.edit(() => { p.library.push(real); }, "Add part");
-  AtriumPlaceholderUI.resolveDialog(H, part); await tick();
+  WafflePlaceholderUI.resolveDialog(H, part); await tick();
   const res = open("Resolve U77");
   const row = [...res.querySelectorAll(".ph-row")].find(r => /OPA2333/.test(r.textContent));
   assert.ok(row, "candidates listed: " + [...res.querySelectorAll(".ph-row")].map(r => r.textContent).join(" | "));
@@ -41,7 +41,7 @@ async function run() {
   const q = H.project(), def = q.library.find(d => d.id === live.def);
   const lib = {id: "lab-ui", name: "Lab", defs: [{...JSON.parse(JSON.stringify(def)), id: "lab-opa", rev: 2, value: "OPA2333A"}]};
   const ctx = {currentProject: () => H.project(), edit: (fn, label) => H.edit(fn, label), info() {}};
-  AtriumLibraryDiff.review(ctx, [{def, lib, src: lib.defs[0]}]); await tick();
+  WaffleLibraryDiff.review(ctx, [{def, lib, src: lib.defs[0]}]); await tick();
   const rev = open("Update OPA2333 from Lab");
   assert.ok(rev.querySelector("svg.ld-svg"), "the overlay is drawn");
   assert.match(rev.textContent, /U77/);
@@ -49,15 +49,15 @@ async function run() {
   assert.equal(H.project().library.find(d => d.id === def.id).value, "OPA2333A");
 
   // Library › Check….
-  AtriumLibrary.checkLibrary(ctx); await tick();
+  WaffleLibrary.checkLibrary(ctx); await tick();
   const chk = open("Check project library");
   assert.match(chk.textContent, /error\(s\)/);
   button(chk, "Close").click();
 
   // Inspector pin table distinguishes De Morgan pin.alt views while keeping ordinary parts unchanged.
-  const stdPinsTbl = AtriumLibraryInspector.buildPinsTable({symbol: {pins: [{id: "1", number: "1", name: "IN", type: "input"}]}});
+  const stdPinsTbl = WaffleLibraryInspector.buildPinsTable({symbol: {pins: [{id: "1", number: "1", name: "IN", type: "input"}]}});
   assert.deepEqual([...stdPinsTbl.querySelectorAll("th")].map(th => th.textContent.trim()), ["#", "Name", "Type"]);
-  const altPinsTbl = AtriumLibraryInspector.buildPinsTable({
+  const altPinsTbl = WaffleLibraryInspector.buildPinsTable({
     symbol: {
       alternate: true,
       pins: [
@@ -71,8 +71,8 @@ async function run() {
   assert.deepEqual([...altPinsTbl.querySelectorAll("tbody tr td:last-child")].map(td => td.textContent.trim()), ["Both", "Normal", "De Morgan"]);
 
   // Altium DbLib wizard: UI layout rules, malformed file notice (no unhandled rejection), and folder-stub materialization.
-  const DbLib = await AtriumLazy.need("AtriumLibraryImportDbLib");
-  const S = AtriumLibrarySources;
+  const DbLib = await WaffleLazy.need("WaffleLibraryImportDbLib");
+  const S = WaffleLibrarySources;
   const kicadSym = fs.readFileSync(__dirname + "/../fixtures/kicad/Lab_Amp.kicad_sym", "utf8");
   const kicadMod = fs.readFileSync(__dirname + "/../fixtures/kicad/Lab_Package.pretty/SOIC-8_Test.kicad_mod", "utf8");
   const dblibFolder = {id: "f-dblib-ui", name: "DbLib KiCad", kind: "memory", root: "DbLib KiCad"};

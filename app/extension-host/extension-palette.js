@@ -1,9 +1,9 @@
 "use strict";
 // Data-only contributions shared by the extension host and the single command palette.
 // Executable callbacks are built here and always carry the supplying extension's identity.
-globalThis.AtriumExtensionPalette = (() => {
-  if (!globalThis.AtriumExtensionPaletteDeclarations && typeof require === "function") require("./extension-palette-declarations.js");
-  const {id,plain,bounded,keys,declared,validate} = globalThis.AtriumExtensionPaletteDeclarations;
+globalThis.WaffleExtensionPalette = (() => {
+  if (!globalThis.WaffleExtensionPaletteDeclarations && typeof require === "function") require("./extension-palette-declarations.js");
+  const {id,plain,bounded,keys,declared,validate} = globalThis.WaffleExtensionPaletteDeclarations;
   const records = new Map(), mathListeners = new Set(), shortcuts = new Map(), surfacePrefixes = new WeakMap();
   let host, palette, views, loading, mathStamp = "";
 
@@ -12,16 +12,16 @@ globalThis.AtriumExtensionPalette = (() => {
   }
   function demandViews() {
     if (views) return views;
-    if (!globalThis.AtriumExtensionPaletteView && !globalThis.document && typeof require === "function")
+    if (!globalThis.WaffleExtensionPaletteView && !globalThis.document && typeof require === "function")
       require("./extension-palette-view.js");
-    const module = globalThis.AtriumExtensionPaletteView;
+    const module = globalThis.WaffleExtensionPaletteView;
     if (module) return views=makeViews(module);
-    const lazy = globalThis.AtriumLazy;
+    const lazy = globalThis.WaffleLazy;
     if (!palette?.isOpen?.() || !lazy) return null;
     const eligible = [...records.values()].some(e => host.available(e,true) &&
       keys.some(k => k !== "mathFunctions" && e.manifest.contributes[k]?.length));
     if (!eligible) return null;
-    return loading ??= lazy.need("AtriumExtensionPaletteView").then(module => {
+    return loading ??= lazy.need("WaffleExtensionPaletteView").then(module => {
       views=makeViews(module);
       loading=null;
       palette?.invalidateProvider?.("extensions");
@@ -29,7 +29,7 @@ globalThis.AtriumExtensionPalette = (() => {
     }, () => {loading=null;return null;});
   }
   function connect() {
-    const p = globalThis.AtriumPalette;
+    const p = globalThis.WafflePalette;
     if (!host || !p?.registerProvider) return;
     if (p !== palette) {
       palette=p;
@@ -57,11 +57,11 @@ globalThis.AtriumExtensionPalette = (() => {
   // another provider can never be replaced or removed by installing an extension.
   function shortcutId(key) {
     const known = shortcuts.get(key);
-    return known && globalThis.AtriumKeymap?.command(key) === known.command ? key : null;
+    return known && globalThis.WaffleKeymap?.command(key) === known.command ? key : null;
   }
   function openShortcut(key, target) {
     const source = shortcuts.get(key)?.e;
-    if (shortcutId(key) && host.available(source, true)) globalThis.AtriumNavCommon?.openPalette?.("command", null,
+    if (shortcutId(key) && host.available(source, true)) globalThis.WaffleNavCommon?.openPalette?.("command", null,
       {source: "shortcut", entryKey: key, ...(target ? {target} : {})});
   }
   // Library editors own modal canvases. Use the same compiled Keymap table and its
@@ -69,7 +69,7 @@ globalThis.AtriumExtensionPalette = (() => {
   function surfaceShortcut(event, surface) {
     if (!shortcuts.size || !surface?.canvas || event.defaultPrevented || event.isComposing || event.key === "Process" ||
         event.target?.closest?.("input,textarea,select,[contenteditable=true],[role=textbox]")) return false;
-    const km = globalThis.AtriumKeymap, key = km.eventKey(event), table = km.table(), prefix = surfacePrefixes.get(surface);
+    const km = globalThis.WaffleKeymap, key = km.eventKey(event), table = km.table(), prefix = surfacePrefixes.get(surface);
     if (key < 0 || key === km.MODIFIER) return false;
     surfacePrefixes.delete(surface);
     const chord = key * 16 + km.eventMask(event, key), ctx = {kind: surface.kind, canvas: true, tool: "select"};
@@ -86,7 +86,7 @@ globalThis.AtriumExtensionPalette = (() => {
     event.preventDefault(); event.stopPropagation(); return true;
   }
   function syncShortcuts() {
-    const km = globalThis.AtriumKeymap;
+    const km = globalThis.WaffleKeymap;
     if (!km?.registerCommand) return;
     const desired = new Map();
     for (const e of records.values()) if (host.available(e, true)) for (const def of e.manifest.contributes.paletteCommands || []) {
@@ -141,9 +141,9 @@ globalThis.AtriumExtensionPalette = (() => {
     return out;
   }
   async function calculations() {
-    if (globalThis.AtriumCalculations) return globalThis.AtriumCalculations;
-    const lazy = globalThis.AtriumLazy;
-    return lazy?.modules?.().includes("AtriumCalculations") ? lazy.need("AtriumCalculations") : null;
+    if (globalThis.WaffleCalculations) return globalThis.WaffleCalculations;
+    const lazy = globalThis.WaffleLazy;
+    return lazy?.modules?.().includes("WaffleCalculations") ? lazy.need("WaffleCalculations") : null;
   }
   async function validateMathPackage(e) {
     if (!e.manifest.contributes?.mathFunctions?.length) return;
@@ -182,7 +182,7 @@ globalThis.AtriumExtensionPalette = (() => {
     if (!Number.isFinite(result?.value) || result.dimension !== def.returns) throw Error("The calculation returned an invalid quantity.");
     return {value: result.value, dimension: result.dimension, ...(bounded(result.display, 160) ? {display: result.display} : {})};
   }
-  globalThis.AtriumLazy?.register("AtriumExtensionPaletteView", {scripts:["extension-host/extension-palette-view.js"], deps:["AtriumBase64"]});
+  globalThis.WaffleLazy?.register("WaffleExtensionPaletteView", {scripts:["extension-host/extension-palette-view.js"], deps:["WaffleBase64"]});
   globalThis.addEventListener?.("waffle-palette-ready", connect);
   return Object.freeze({connect, ready:demandViews, validate, declared, validateMathPackage, add, remove, invalidate, shortcutId, surfaceShortcut, mathFunctions, onMathFunctionsChanged, evaluateMath, attach(h) { host = h; connect(); }});
 })();

@@ -3,7 +3,7 @@
 // newcomers, and KiCad, Eagle or EasyEDA users, type for an action, by action id. The palette
 // searches these words like the title, so "gerber" finds Fabrication Outputs and "zone" finds
 // Polygon Pour. Altium's own wording stays the title.
-globalThis.AtriumPaletteWords = Object.freeze({
+globalThis.WafflePaletteWords = Object.freeze({
     "compile": "erc electrical rules check validate compile errors unconnected pins",
     "erc": "erc electrical rules check error reporting severity matrix connection matrix",
     "drc": "drc design rules check clearance violations verify board",

@@ -2,17 +2,17 @@
 // Multichannel design and rooms (multichannel.js, rooms.js): channel instances and naming,
 // per-channel nets, ERC/BOM/ECO/netlist over expanded channels, board sync with rooms,
 // the Room Definition check, room moves and Copy Room Formats (replicate layout).
-// Fixture: synthetic, built from the built-in example (AtriumParts.example) — the analog
+// Fixture: synthetic, built from the built-in example (WaffleParts.example) — the analog
 // front end sheet repeated four times by one sheet symbol, Repeat(CH,1,4).
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "sch-objects", "hierarchy", "rules", "messages", "erc", "eco", "bom", "annotate", "multichannel", "rooms"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, S = AtriumSchObjects, H = AtriumHierarchy, M = AtriumMultichannel, RM = AtriumRooms;
+const A = Waffle, S = WaffleSchObjects, H = WaffleHierarchy, M = WaffleMultichannel, RM = WaffleRooms;
 // The integration patch (multichannel-integration.py) wires these modules into the shared
 // files; without it only the module-level checks run.
-const integrated = /AtriumMultichannel/.test(H.instances.toString());
+const integrated = /WaffleMultichannel/.test(H.instances.toString());
 
 function fourChannels() {
-  const p = AtriumParts.example(), child = p.documents[0], board = p.documents[1];
+  const p = WaffleParts.example(), child = p.documents[0], board = p.documents[1];
   const top = A.sheet("schematic", "Top"); p.documents.unshift(top);
   top.items.push(S.make("sheetsymbol", [40, 0], {name:"Repeat(CH,1,4)", sheet:child.id}));
   return {p, top, child, board, defs:new Map(p.library.map(d => [d.id, d]))};
@@ -36,12 +36,12 @@ const byRef = (d, ref) => parts(d).find(i => i.ref === ref);
   assert.throws(() => M.validate({naming:"custom", template:"no tokens"}));
   assert.equal(M.designator(M.settings(p), "R?", {suffix:"_CH1", ordinal:1}), "R?_CH1", "unannotated parts keep a suffix");
   // Several sheet symbols on one child: one channel each, named by the symbol.
-  const q = AtriumParts.example(), qc = q.documents[0], qt = A.sheet("schematic", "Top"); q.documents.unshift(qt);
+  const q = WaffleParts.example(), qc = q.documents[0], qt = A.sheet("schematic", "Top"); q.documents.unshift(qt);
   qt.items.push(S.make("sheetsymbol", [0, 0], {name:"U_Left", sheet:qc.id}), S.make("sheetsymbol", [40, 0], {name:"U_Right", sheet:qc.id}));
   assert.deepEqual(M.channels(q).map(c => c.label), ["U_Left", "U_Right"]);
   assert.deepEqual(M.sheetParts(q, qc).filter(v => v.mcSource.ref === "R1").map(v => v.ref), ["R1_U_Left", "R1_U_Right"]);
   // A sheet that is not a channel keeps its own parts.
-  assert.equal(M.sheetParts(AtriumParts.example(), AtriumParts.example().documents[0]), null);
+  assert.equal(M.sheetParts(WaffleParts.example(), WaffleParts.example().documents[0]), null);
 }
 
 // 2. Per-channel nets: labels are local to a channel, power ports stay shared.
@@ -53,9 +53,9 @@ if (integrated) {
   assert.ok(net("GND").pins.length > 4 * 3, "GND joins every channel");
   assert.deepEqual(net("VIN_CH2").pins.map(x => x.ref).sort(), ["J1_CH2", "R1_CH2"]);
   // ERC sees 28 distinct components, BOM counts all four channels, the netlist lists them.
-  const erc = AtriumERC.run(p);
+  const erc = WaffleERC.run(p);
   assert.ok(!erc.messages.some(m => m.check === "duplicateDesignators"), "channel designators are unique");
-  const bom = AtriumBOM.collect(p, {source:"schematic"});
+  const bom = WaffleBOM.collect(p, {source:"schematic"});
   assert.equal(bom.parts.filter(e => /^R1_CH\d$/.test(e.ref)).length, 4);
   assert.equal(bom.parts.length, 28);
   const nl = M.netlist(p);
@@ -94,14 +94,14 @@ var world = fourChannels();
   assert.ok(parts(board).filter(i => !/_CH1$/.test(i.ref)).every(i => i.x > outline[2]));
   if (integrated) {
     // ECO compares every channel and sees nothing left to do.
-    const pre = AtriumECO.preview(p, "*", board.id);
+    const pre = WaffleECO.preview(p, "*", board.id);
     assert.equal(pre.eco.rows.length, 0, JSON.stringify(pre.eco.rows.slice(0, 3)));
     assert.ok(!pre.issues.some(i => /first channel/.test(i)));
-    if (AtriumECO.plan) {
-      const v2 = AtriumECO.plan(p, {board:board.id});
+    if (WaffleECO.plan) {
+      const v2 = WaffleECO.plan(p, {board:board.id});
       assert.equal(v2.changes.filter(c => c.action === "addComponent" || c.action === "removeComponent").length, 0);
     }
-    const erc = AtriumERC.run(p);
+    const erc = WaffleERC.run(p);
     assert.ok(!erc.messages.some(m => m.check === "boardMismatch"), erc.messages.filter(m => m.check === "boardMismatch").map(m => m.text).join("; "));
   }
 }
@@ -115,11 +115,11 @@ var world = fourChannels();
   assert.equal(v.length, 1);
   assert.match(v[0].title, /C2_CH2 is outside room CH2/);
   if (integrated) {
-    const drc = AtriumRules.drc(board, defs);
+    const drc = WaffleRules.drc(board, defs);
     const room = drc.rules.find(r => r.type === "roomDefinition");
     assert.equal(room.count, 1);
     assert.ok(drc.violations.some(x => x.type === "roomDefinition" && x.id === c2.id));
-    assert.equal(AtriumRules.types.roomDefinition.title, "Room Definition");
+    assert.equal(WaffleRules.types.roomDefinition.title, "Room Definition");
   }
   [c2.x, c2.y] = was;
 }
@@ -195,9 +195,9 @@ var world = fourChannels();
   assert.ok(byRef(board, "R9_CH2") && byRef(board, "R9_CH4") && !byRef(board, "R1_CH2"));
   if (integrated) {
     r1.ref = "R?";
-    const plan = AtriumAnnotate.plan(p, {action:"annotate"});
+    const plan = WaffleAnnotate.plan(p, {action:"annotate"});
     assert.equal(plan.changes.length, 1);
-    AtriumAnnotate.apply(p, plan, {boards:"*"});
+    WaffleAnnotate.apply(p, plan, {boards:"*"});
     const fresh = r1.ref, names = parts(board).map(i => i.ref);
     assert.ok(/^R\d+$/.test(fresh) && byRef(board, fresh + "_CH4"), fresh + ": " + names.join(","));
     assert.equal(new Set(names).size, names.length);

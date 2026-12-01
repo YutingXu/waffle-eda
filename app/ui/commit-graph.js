@@ -1,5 +1,5 @@
 "use strict";
-// AtriumCommitGraph (proposed component, 2026-11-23; docs/ui-library.md › Commit graph). Lanes for a
+// WaffleCommitGraph (proposed component, 2026-11-23; docs/ui-library.md › Commit graph). Lanes for a
 // topologically ordered history, painted on one canvas beside a virtual list: only the rows in view are
 // drawn, so the cost does not grow with the length of the history. Lazy; History (history-view.js) and
 // the gallery load it.
@@ -18,7 +18,7 @@
 // Colours: lane 0 (the current line of work) is --accent; other lanes cycle through the identity hues the
 // avatars use (success, insight, info) and --muted. A lane is a branch identity, not a status, so the
 // warning and danger tones are never used for lanes.
-globalThis.AtriumCommitGraph = (() => {
+globalThis.WaffleCommitGraph = (() => {
   const LANE = 12;
   function lanes(commits, tail = {open: [], dash: []}) {
     const {open, dash} = tail;

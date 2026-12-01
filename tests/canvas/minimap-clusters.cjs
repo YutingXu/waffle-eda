@@ -1,5 +1,5 @@
 "use strict";
-// Headless unit tests for AtriumSchClusters (app/schematic/sch-clusters.js).
+// Headless unit tests for WaffleSchClusters (app/schematic/sch-clusters.js).
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 
@@ -7,9 +7,9 @@ for (const name of ["model", "spatial", "sch-appearance", "sch-objects", "sch-cl
   require(appFile(name + ".js"));
 }
 
-const A = Atrium;
-const S = AtriumSchObjects;
-const C = AtriumSchClusters;
+const A = Waffle;
+const S = WaffleSchObjects;
+const C = WaffleSchClusters;
 
 const twoPinDef = {
   id: "res",

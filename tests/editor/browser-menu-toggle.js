@@ -95,7 +95,7 @@ async function frames(page, n) {
 async function settleClosed(page, {keys = true} = {}) {
   // In a dialog, Escape would close the dialog too: close the menus directly.
   if (keys) for (let i = 0; i < 3; i++) await page.keyboard.press("Escape");
-  await page.evaluate(() => { globalThis.AtriumContextMenu?.close?.(false, true); globalThis.AtriumSelectPopup?.close?.(false); });
+  await page.evaluate(() => { globalThis.WaffleContextMenu?.close?.(false, true); globalThis.WaffleSelectPopup?.close?.(false); });
   const menus = ".work-menu[open] > .menu-items, .nav-menu, .ui-select-list";
   await page.locator(`:is(${menus}):not([inert], [inert] *):visible`).first().waitFor({state:"hidden"});
 }
@@ -130,7 +130,7 @@ async function fileMenuFocus(browser) {
       const press = () => touch ? file.tap() : file.click();
       await press();
       assert.equal(await file.getAttribute("aria-expanded"), "true");
-      assert.equal(await page.evaluate(() => !!globalThis.AtriumContextMenu), false, "the lazy menu module is still held");
+      assert.equal(await page.evaluate(() => !!globalThis.WaffleContextMenu), false, "the lazy menu module is still held");
       await page.keyboard.press("Escape");
       assert.equal(await file.getAttribute("aria-expanded"), "false", "Escape closes File on its first open");
       assert.ok(await file.evaluate(node => node === document.activeElement), "Escape gives focus back to File");
@@ -210,9 +210,9 @@ async function profileRun(browser, profile) {
     // The board editor with the docked panels that carry header menus.
     await sweep(page, profile, null, seen, failures, stats);
     for (const [action, id] of [["messages", "messages"], ["nets-panel", "nets"], ["library-panel", "library"], ["comments-panel", "comments"]]) {
-      const wasOpen = await page.evaluate(id => !!globalThis.AtriumDock?.panels().find(p => p.id === id)?.open, id);
-      await page.evaluate(a => globalThis.AtriumNavHost.act(a), action);
-      await page.waitForFunction(({id, wasOpen}) => !!globalThis.AtriumDock?.panels().find(p => p.id === id)?.open !== wasOpen, {id, wasOpen});
+      const wasOpen = await page.evaluate(id => !!globalThis.WaffleDock?.panels().find(p => p.id === id)?.open, id);
+      await page.evaluate(a => globalThis.WaffleNavHost.act(a), action);
+      await page.waitForFunction(({id, wasOpen}) => !!globalThis.WaffleDock?.panels().find(p => p.id === id)?.open !== wasOpen, {id, wasOpen});
       if (!wasOpen) await page.locator(`[data-dock-panel="${id}"]`).waitFor();
       await sweep(page, profile, null, seen, failures, stats);
     }
@@ -221,7 +221,7 @@ async function profileRun(browser, profile) {
     await page.locator("#doc-name", {hasText:"Analog front end"}).waitFor();
     await sweep(page, profile, null, seen, failures, stats);
     // Dialogs: Preferences and Release.
-    for (const open of [async () => { await AtriumLazy.need("AtriumPrefs"); AtriumPrefs.open("general"); }, () => AtriumNavHost.act("output-jobs")]) {
+    for (const open of [async () => { await WaffleLazy.need("WafflePrefs"); WafflePrefs.open("general"); }, () => WaffleNavHost.act("output-jobs")]) {
       await page.evaluate(open);
       const dialog = page.locator("dialog[open]").last();
       await dialog.locator("button:enabled").first().click({trial:true});
@@ -267,22 +267,22 @@ async function details(browser) {
       await settleClosed(page);
     }
     // Panel toggles: each Window › Panels command and the Problems count close an open panel for good.
-    const isOpen = id => page.evaluate(id => !!globalThis.AtriumDock.panels().find(p => p.id === id)?.open, id);
+    const isOpen = id => page.evaluate(id => !!globalThis.WaffleDock.panels().find(p => p.id === id)?.open, id);
     for (const [action, id] of [["messages", "messages"], ["nets-panel", "nets"], ["library-panel", "library"], ["pcb-list", "pcb-list"],
       ["navigator-panel", "navigator"], ["query-panel", "filter"], ["calculators", "calculators"], ["scripting-console", "scripting"]]) {
-      if (await isOpen(id)) await page.evaluate(a => globalThis.AtriumNavHost.act(a), action);
-      await page.evaluate(a => globalThis.AtriumNavHost.act(a), action);
-      await page.waitForFunction(id => globalThis.AtriumDock.panels().find(p => p.id === id)?.open, id);
-      await page.evaluate(a => globalThis.AtriumNavHost.act(a), action);
+      if (await isOpen(id)) await page.evaluate(a => globalThis.WaffleNavHost.act(a), action);
+      await page.evaluate(a => globalThis.WaffleNavHost.act(a), action);
+      await page.waitForFunction(id => globalThis.WaffleDock.panels().find(p => p.id === id)?.open, id);
+      await page.evaluate(a => globalThis.WaffleNavHost.act(a), action);
       for (let k = 0; k < 5; k++) { await frames(page, 2); assert.equal(await isOpen(id), false, action + " closes its open panel and it stays closed"); }
     }
     const problems = page.locator("#status-problems");
     await problems.click();
-    await page.waitForFunction(() => globalThis.AtriumMessages?.isOpen?.());
+    await page.waitForFunction(() => globalThis.WaffleMessages?.isOpen?.());
     await problems.click();
     for (let k = 0; k < 5; k++) { await frames(page, 2); assert.equal(await isOpen("messages"), false, "a second press on the Problems count closes Messages"); }
     await problems.click();
-    await page.waitForFunction(() => globalThis.AtriumMessages?.isOpen?.());
+    await page.waitForFunction(() => globalThis.WaffleMessages?.isOpen?.());
     assert.deepEqual(failures, [], "Escape closes each menu and returns focus to its button");
     assert.deepEqual(errors, [], "no page errors");
   } finally {
@@ -294,9 +294,9 @@ async function keyboardThenPointer(browser) {
   const {context, page, errors} = await boot(browser, {name:"keyboard then mouse"});
   try {
     await page.evaluate(async () => {
-      await AtriumLazy.need("AtriumPolygonPour");
-      const host = AtriumNavHost, board = host.doc();
-      const pour = AtriumPolygonPour.make([[4,4],[8,4],[8,8],[4,8]], {layer:"Top", net:"GND"});
+      await WaffleLazy.need("WafflePolygonPour");
+      const host = WaffleNavHost, board = host.doc();
+      const pour = WafflePolygonPour.make([[4,4],[8,4],[8,8],[4,8]], {layer:"Top", net:"GND"});
       host.edit(() => board.items.push(pour));
       await host.act("pour-manager");
     });

@@ -7,7 +7,7 @@
 //
 //   pinsOf(def) / padsOf(footprint) -> designators in first-seen order
 //   difference(pins, pads)          -> {noPad, noPin}
-globalThis.AtriumLibraryPairing = (() => {
+globalThis.WaffleLibraryPairing = (() => {
   const pinsOf = def => [...new Set((def.symbol?.pins || []).map(p => String(p.number)).filter(Boolean))];
   const padsOf = fp => [...new Set((fp?.pads || []).filter(p => !p.thermalVia).map(p => String(p.number ?? "")).filter(Boolean))];
   function difference(pins, pads, pinMap) {

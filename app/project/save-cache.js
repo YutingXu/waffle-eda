@@ -1,7 +1,7 @@
 "use strict";
-// AtriumSaveCache: incremental encoding of private editor snapshots.
+// WaffleSaveCache: incremental encoding of private editor snapshots.
 //
-// The snapshot text follows AtriumECO.serialize(p) (eco.js, "layout 2"): keys sorted at every level;
+// The snapshot text follows WaffleECO.serialize(p) (eco.js, "layout 2"): keys sorted at every level;
 // the project and its containers down to depth 3 one entry per line (two-space indent); each
 // deeper value one minified line unless longer than LINE; non-integer numbers below 1e9 to 12
 // significant digits. This module produces exactly that text as a list of segments,
@@ -21,20 +21,20 @@
 // (prefix/suffix trim, then index-aligned or Myers alignment of the segments), so a one-object
 // edit on a 25k-object board becomes a patch of a few hundred bytes.
 //
-//   AtriumSaveCache.state(p)            -> state (urgent, one go)
-//   AtriumSaveCache.job(p, {journal})   -> {step(ms) -> done, result()} (sliced, for autosave)
-//   AtriumSaveCache.text(state)         -> canonical text;  serialize(p) -> text
-//   AtriumSaveCache.diff(a, b)          -> {size, length, hunks: [[at, del, text]], bytes}
-//   AtriumSaveCache.create()            -> an independent instance (tests)
-globalThis.AtriumSaveCache = (() => {
+//   WaffleSaveCache.state(p)            -> state (urgent, one go)
+//   WaffleSaveCache.job(p, {journal})   -> {step(ms) -> done, result()} (sliced, for autosave)
+//   WaffleSaveCache.text(state)         -> canonical text;  serialize(p) -> text
+//   WaffleSaveCache.diff(a, b)          -> {size, length, hunks: [[at, del, text]], bytes}
+//   WaffleSaveCache.create()            -> an independent instance (tests)
+globalThis.WaffleSaveCache = (() => {
   const FRONTIER = 4, LINE = 1024, MAX_D = 64, MERGE_GAP = 256, BIG_KEY = 8192;
   const NONASCII = /[^\x00-\x7f]/;
   const NEEDS_QUOTING = /["\\\x00-\x1f\ud800-\udfff]/;
   const PADS = [];
   const pad = n => PADS[n] ??= " ".repeat(n);
   const skip = x => x === undefined || typeof x === "function" || typeof x === "symbol";
-  // The same transforms AtriumECO.serialize uses (eco.js num(), sorted(), layout()).
-  const num = Atrium.projectNumber;
+  // The same transforms WaffleECO.serialize uses (eco.js num(), sorted(), layout()).
+  const num = Waffle.projectNumber;
   const prim = v => JSON.stringify(typeof v === "number" ? num(v) : v);
   function sorted(v) {
     if (typeof v === "number") return num(v);
@@ -72,13 +72,13 @@ globalThis.AtriumSaveCache = (() => {
   function create(env = {}) {
     const G = globalThis;
     let ids = new WeakMap(), byText = new Map(), held = 0;
-    // Journal-certified documents (AtriumUndoStore.documentVersions): the item versions of each
+    // Journal-certified documents (WaffleUndoStore.documentVersions): the item versions of each
     // document when a whole pass last read it. While the undo journal reports the same versions,
     // none of that document's items changed (the store compares every item's JSON itself), so a
     // later pass takes each item's cached entry by identity without stringifying it again. A
     // project the store does not track, or an edit it has not recorded yet, reads every item.
     let certified = new WeakMap();
-    const journal = () => G.AtriumUndoStore?.documentVersions ? G.AtriumUndoStore : null;
+    const journal = () => G.WaffleUndoStore?.documentVersions ? G.WaffleUndoStore : null;
     const sameVersion = (a, b) => !!a && !!b && a.floor === b.floor && a.items === b.items;
     const largeEntries = new Set();
     const stats = {passes: 0, nodes: 0, made: 0, reused: 0, ms: 0};
@@ -117,12 +117,12 @@ globalThis.AtriumSaveCache = (() => {
       return e;
     }
     // Lays out containers above FRONTIER; frontier nodes become placeholders (filled by fill()).
-    // The arcs of a region whose copper holds them (AtriumPCBPours.copperArcs): a segment whose text is
+    // The arcs of a region whose copper holds them (WafflePCBPours.copperArcs): a segment whose text is
     // the node text the arcs array would have here (layoutValue at depth d), made when asked (String()).
     // One per copper and depth, so an island that did not change keeps its segment and its chunk.
     class ArcsText {
       constructor(copper, d) { this.copper = copper; this.d = d; this.chars = this.toString().length; }
-      toString() { return layoutValue(sorted(G.AtriumPCBPours.copperArcs(this.copper)), this.d); }
+      toString() { return layoutValue(sorted(G.WafflePCBPours.copperArcs(this.copper)), this.d); }
     }
     const arcsSegments = new WeakMap();
     function arcsSegment(copper, d) {
@@ -136,11 +136,11 @@ globalThis.AtriumSaveCache = (() => {
       const itemsOf = new Map();
       if (Array.isArray(root?.documents)) for (const d of root.documents) if (d && Array.isArray(d.items)) itemsOf.set(d.items, d);
       let s = "", owner = null;
-      // A region the pour engine holds as runs: each field its copper holds (AtriumPCBPours.heldFields,
-      // asked once per object) is a segment of its own, made from the copper (AtriumPCBPours.copperOf)
+      // A region the pour engine holds as runs: each field its copper holds (WafflePCBPours.heldFields,
+      // asked once per object) is a segment of its own, made from the copper (WafflePCBPours.copperOf)
       // and joined only if a text is wanted: the data text (role "text", String(copper)), or the true
       // arcs (role "arcs", arcsSegment).
-      const copperOf = r => G.AtriumPCBPours?.copperOf?.(r) || null, heldOf = r => G.AtriumPCBPours?.heldFields?.(r) || null;
+      const copperOf = r => G.WafflePCBPours?.copperOf?.(r) || null, heldOf = r => G.WafflePCBPours?.heldFields?.(r) || null;
       const largeRegion = r => {
         const c = copperOf(r);
         if (c) return c.chars > LINE;
@@ -364,11 +364,11 @@ globalThis.AtriumSaveCache = (() => {
     // The records a recovery snapshot writes (autosave.js) for chunks(): each chunk without a key gets
     // one (newKey()) and is written, {id, text}, except a chunk that is one region's poured copper
     // (chunkCopper), written as its run keys {id, runs: ["r~" + key, ...]}. Each run of copper is a
-    // record of its own {id: "r~" + key, run} (AtriumPCBPours.runRecord), written once: a run the
+    // record of its own {id: "r~" + key, run} (WafflePCBPours.runRecord), written once: a run the
     // previous snapshot of the slot refers to (its list.runs) is not written again. list.runs (also
     // returned as runs): the run records this snapshot refers to; written: the bytes of the records.
     function records(st, list, newKey) {
-      const C = G.AtriumPCBPours, stored = new Set(list.prevRuns || []), fresh = [], runs = new Set();
+      const C = G.WafflePCBPours, stored = new Set(list.prevRuns || []), fresh = [], runs = new Set();
       for (const c of list.list) {
         const seg = C?.copperRuns ? chunkCopper(st, c) : null, arcs = seg instanceof ArcsText, copper = arcs ? seg.copper : seg;
         const ids = copper ? C.copperRuns(copper).map(run => "r~" + run.id) : null;
@@ -389,7 +389,7 @@ globalThis.AtriumSaveCache = (() => {
     // run records (run(id) -> {run}) by the pour engine, a copper's arcs laid out as they were (depth
     // d); null where a record is missing.
     async function texts(list, run) {
-      const C = list.some(x => Array.isArray(x?.runs || x?.arcs)) ? G.AtriumPCBPours || await G.AtriumLazy?.need?.("AtriumPCBPours") : null;
+      const C = list.some(x => Array.isArray(x?.runs || x?.arcs)) ? G.WafflePCBPours || await G.WaffleLazy?.need?.("WafflePCBPours") : null;
       return list.map(x => {
         if (typeof x?.text === "string") return x.text;
         const runs = Array.isArray(x?.runs || x?.arcs) && C ? (x.runs || x.arcs).map(id => run(id)?.run) : null;

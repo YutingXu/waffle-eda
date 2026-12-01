@@ -5,11 +5,11 @@ if (typeof module !== "undefined" && typeof require === "function") {
   for (const name of ["checks/design-query-record","notebook/calculation-intent","notebook/calculation-core","notebook/note-fields","checks/query-fields",
     "checks/design-query-parser","checks/design-query-geometry","checks/design-query-context","checks/design-query-index"]) require("../" + name + ".js");
 }
-globalThis.AtriumDesignQuery = (() => {
-  const G = globalThis, R = G.AtriumDesignQueryRecord, parser = G.AtriumDesignQueryParser;
-  const t = G.AtriumI18n?.define?.({"common.query_unavailable":"The query is unavailable."});
+globalThis.WaffleDesignQuery = (() => {
+  const G = globalThis, R = G.WaffleDesignQueryRecord, parser = G.WaffleDesignQueryParser;
+  const t = G.WaffleI18n?.define?.({"common.query_unavailable":"The query is unavailable."});
   const unavailable = () => t ? t("common.query_unavailable") : "The query is unavailable.";
-  const core = () => G.AtriumCalculationCore;
+  const core = () => G.WaffleCalculationCore;
   const fail = (code,message,span) => parser.fail(code,message,span);
   const info = (e,offset,span) => ({...e,span:e.span ? [e.span[0]+offset,e.span[1]+offset] : span});
   const fold = text => Array.from(String(text),c => c === "\u0131" ? c : c.toUpperCase().toLowerCase()).join("");
@@ -64,7 +64,7 @@ globalThis.AtriumDesignQuery = (() => {
     return v;
   }
   function scopeContext(input) {
-    return G.AtriumDesignQueryContext.context(input.project,input.doc,input);
+    return G.WaffleDesignQueryContext.context(input.project,input.doc,input);
   }
   const syntaxCache = new Map(), plansByContext=new WeakMap();
   function freezeSyntax(node) {
@@ -134,7 +134,7 @@ globalThis.AtriumDesignQuery = (() => {
       if (d.kinds && kind !== "object" && !d.kinds.some(k => k.toLowerCase() === kind) &&
           !(["resistor","capacitor","inductor","led"].includes(kind) && d.kinds.includes("part"))) fail("field","This field does not apply to " + kind + ".",span);
       deps.add("field:" + (d.id || key));
-      if (G.AtriumDesignQueryContext.signalField(d.id || key)) deps.add("derived:signals");
+      if (G.WaffleDesignQueryContext.signalField(d.id || key)) deps.add("derived:signals");
       return d;
     }
     function get(row,key,d,options) { return valueOf(ctx.fieldValue(row,key,d,options)); }
@@ -185,8 +185,8 @@ globalThis.AtriumDesignQuery = (() => {
           resolving = true;
           try {
             let v = ctx.ruleValue?.(row,key);
-            if (v === undefined && ctx.doc?.kind === "pcb" && G.AtriumRules?.resolver) {
-              const rules = G.AtriumRules, item = row.item;
+            if (v === undefined && ctx.doc?.kind === "pcb" && G.WaffleRules?.resolver) {
+              const rules = G.WaffleRules, item = row.item;
               resolve ||= rules.resolver(ctx.doc,{project:ctx.project,defs:ctx.defs});
               if (item?.kind === "track") {
                 const [a,b] = item.points ?? [];
@@ -422,7 +422,7 @@ globalThis.AtriumDesignQuery = (() => {
           }
           out.fields=values;
         }
-        if (presentation && G.AtriumQueryPresentation?.describe) out.presentation=G.AtriumQueryPresentation.describe(out,ctx.doc,row.part ?? row.item);
+        if (presentation && G.WaffleQueryPresentation?.describe) out.presentation=G.WaffleQueryPresentation.describe(out,ctx.doc,row.part ?? row.item);
         return out;
       }
       plan.projectRow=(row,fields)=>projectRow(row,fields);
@@ -430,7 +430,7 @@ globalThis.AtriumDesignQuery = (() => {
         const declarations=!ctx.authority && !ctx.customFieldProjection && fields?.map(key=>ctx.describeField(kind,key));
         return row=>projectRow(row,fields,declarations,presentation);
       };
-      plan.run = (index,options={}) => G.AtriumDesignQueryIndex.run(plan,index,{project:ctx.project,doc:ctx.doc,
+      plan.run = (index,options={}) => G.WaffleDesignQueryIndex.run(plan,index,{project:ctx.project,doc:ctx.doc,
         revision:ctx.revision,authority:ctx.authority,signal:ctx.signal,...options});
       for(const a of [references,comparisons,measurements,terms,plan.dependencies,hints])Object.freeze(a);
       const result=Object.freeze({ok:true,diagnostics:Object.freeze([]),hints,plan:Object.freeze(plan)});
@@ -444,7 +444,7 @@ globalThis.AtriumDesignQuery = (() => {
       return {ok:false,diagnostics:[e.diagnostic],hints};
     }
   }
-  function context(project,doc,options = {}) { return G.AtriumDesignQueryContext.context(project,doc,options); }
+  function context(project,doc,options = {}) { return G.WaffleDesignQueryContext.context(project,doc,options); }
   async function prepare(scope,context={}) {
     const ctx=context.__nativeContext ? context : scopeContext(context);
     const source=typeof scope==="string" ? scope : scope?.source;
@@ -456,11 +456,11 @@ globalThis.AtriumDesignQuery = (() => {
     function inspect(node) {
       if(!node)return;
       if(node.type==="near" && !ctx.hasGeometryProvider) {
-        if(!G.AtriumRules) modules.set("AtriumRules",["checks/rules"]);
-        if(!G.AtriumDFA) modules.set("AtriumDFA",["checks/rules","checks/dfa"]);
+        if(!G.WaffleRules) modules.set("WaffleRules",["checks/rules"]);
+        if(!G.WaffleDFA) modules.set("WaffleDFA",["checks/rules","checks/dfa"]);
       }
-      if(parsed.kind==="net" && node.type==="compare" && node.field?.toLowerCase()==="length" && ctx.canReadField("length") && !G.AtriumLength)
-        modules.set("AtriumLength",["pcb/length-tuning"]);
+      if(parsed.kind==="net" && node.type==="compare" && node.field?.toLowerCase()==="length" && ctx.canReadField("length") && !G.WaffleLength)
+        modules.set("WaffleLength",["pcb/length-tuning"]);
       if(node.arg)inspect(node.arg);
       for(const child of node.args || [])inspect(child);
     }
@@ -468,7 +468,7 @@ globalThis.AtriumDesignQuery = (() => {
     try {
       for(const [name,files] of modules) {
         if(ctx.signal?.aborted)break;
-        if(G.AtriumLazy?.need)await G.AtriumLazy.need(name);
+        if(G.WaffleLazy?.need)await G.WaffleLazy.need(name);
         // @ts-ignore CommonJS uses the same geometry and measurement implementations.
         else if(typeof require==="function")for(const file of files)require("../"+file+".js");
       }
@@ -476,7 +476,7 @@ globalThis.AtriumDesignQuery = (() => {
     if(ctx.signal?.aborted)return {ok:false,hints:[],diagnostics:[{code:"cancelled",message:"The query was cancelled.",span:[0,source.length]}]};
     return compile(scope,ctx);
   }
-  function count(source,options) { return G.AtriumDesignQueryIndex.count(source,options); }
+  function count(source,options) { return G.WaffleDesignQueryIndex.count(source,options); }
   // Explicit authoring freezes identities. Normal reads and ephemeral filters never author bindings.
   function bind(input,ctx={},options={}) {
     const compiled=compile(input,ctx);
@@ -522,6 +522,6 @@ globalThis.AtriumDesignQuery = (() => {
     }
     return plan.authorized() ? [...found.values()].slice(0,4) : [];
   }
-  return Object.freeze({parse,compile,prepare,bind,context,count,countSnapshot:(source,o)=>G.AtriumDesignQueryIndex.countSnapshot(source,o),
+  return Object.freeze({parse,compile,prepare,bind,context,count,countSnapshot:(source,o)=>G.WaffleDesignQueryIndex.countSnapshot(source,o),
     glob,fold,caseSuggestions,unavailable,scope:R.create,validScope:R.valid});
 })();

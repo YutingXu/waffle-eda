@@ -1,15 +1,15 @@
 "use strict";
 
-if (!globalThis.AtriumResolvedLand && typeof require === "function") require("./pcb-appearance.js");
-if (!globalThis.AtriumGeometryCurves && typeof require === "function") require("./resolved-geometry-curves.js");
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
-if (!globalThis.AtriumPCBPours && typeof require === "function") require("./pcb-pours.js");
-if (!globalThis.AtriumRuleScopeDemand && typeof require === "function") require("../checks/rule-scope-demand.js");
-if (!globalThis.AtriumPourMarker && typeof require === "function") require("./pour-marker.js");
-if (!globalThis.AtriumPourMarker && typeof importScripts === "function") importScripts("../pcb/pour-marker.js");
+if (!globalThis.WaffleResolvedLand && typeof require === "function") require("./pcb-appearance.js");
+if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("./resolved-geometry-curves.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WafflePCBPours && typeof require === "function") require("./pcb-pours.js");
+if (!globalThis.WaffleRuleScopeDemand && typeof require === "function") require("../checks/rule-scope-demand.js");
+if (!globalThis.WafflePourMarker && typeof require === "function") require("./pour-marker.js");
+if (!globalThis.WafflePourMarker && typeof importScripts === "function") importScripts("../pcb/pour-marker.js");
 
 // Altium-style polygon pours. A polygon is an editable board item; pouring it
-// produces copper regions in the AtriumPCBPours format (one outline plus its
+// produces copper regions in the WafflePCBPours format (one outline plus its
 // holes, float64 contours in Altium units, base64), so the board renderer and
 // the Gerber writer treat poured and imported copper identically.
 //
@@ -18,7 +18,7 @@ if (!globalThis.AtriumPourMarker && typeof importScripts === "function") importS
 // classified by the winding numbers on its two sides, and the edges where the
 // pour predicate changes are linked into rings. Coordinates are integers of at
 // most 2^24, so every orientation product is exact in a double.
-globalThis.AtriumPolygonPour=(()=>{
+globalThis.WafflePolygonPour=(()=>{
   const ALTIUM_UNIT=.00000254,TAU=Math.PI*2,LIMIT=1.6e7,SAFE=2e-5,TRACK_CHORD_ERROR=.001;
   const ARC_STAMP="resolved arc centerline";
   const COPPER=/^(?:Top|Bottom|Inner (?:[1-9]\d?|1[01]\d|12[0-6]))$/;
@@ -27,14 +27,14 @@ globalThis.AtriumPolygonPour=(()=>{
   const finite=Number.isFinite;
 
   // ---------------------------------------------------------------- layers
-  const appearance=()=>globalThis.AtriumPCBAppearance;
-  // Same transform as Atrium.world: rotate about the origin, then translate.
+  const appearance=()=>globalThis.WafflePCBAppearance;
+  // Same transform as Waffle.world: rotate about the origin, then translate.
   function world(x,y,frame){
     if(!frame)return [x,y];
-    const q=frame.angle?Atrium.rotate([x,y],frame.angle):[x,y];return [q[0]+frame.x,q[1]+frame.y];
+    const q=frame.angle?Waffle.rotate([x,y],frame.angle):[x,y];return [q[0]+frame.x,q[1]+frame.y];
   }
-  const curves=AtriumGeometryCurves;
-  const pathArc=item=>!item.fill&&Atrium.pathArc(item);
+  const curves=WaffleGeometryCurves;
+  const pathArc=item=>!item.fill&&Waffle.pathArc(item);
   const placedArc=(edge,part)=>part?curves.placeEdge(edge,{at:([x,y])=>world(x,y,part),turn:part.angle||0,mirror:false}):edge;
   function* pathRuns(item,parent,arc,box){
     const edge=arc&&curves.arcEdge(arc),runs=edge?curves.arcRuns(placedArc(edge,parent),TRACK_CHORD_ERROR,box,edge):[item.points||[]];
@@ -86,7 +86,7 @@ globalThis.AtriumPolygonPour=(()=>{
   // other editable path items, so moving, bounds, hit testing, vertex handles
   // and the pcb-pours geometry fingerprint all work without special cases.
   function make(outline,fields={}){
-    const id=globalThis.Atrium?.id?.()||("p"+Date.now().toString(36)+Math.random().toString(36).slice(2));
+    const id=globalThis.Waffle?.id?.()||("p"+Date.now().toString(36)+Math.random().toString(36).slice(2));
     const item={id,kind:"polygon"};
     for(const k of SETTINGS){
       if(k==="clearance"||k==="boardClearance"||k==="cutout"||k==="shelved")continue;
@@ -812,7 +812,7 @@ globalThis.AtriumPolygonPour=(()=>{
     // Whole rings travel together. No cell side clips copper or introduces a vertex.
     const PARALLEL_EDGES=262144;
     function* partitionSteps(task,workers,local=false) {
-      if(!globalThis.AtriumEngine?.components || task.shapes.length<2 || !Number.isInteger(task.K) || task.K<6 || task.K>4096)return null;
+      if(!globalThis.WaffleEngine?.components || task.shapes.length<2 || !Number.isInteger(task.K) || task.K<6 || task.K>4096)return null;
       const shapes=task.shapes,n=shapes.reduce((v,s)=>v+s.ring.length/2,0);
       // A revisited tile can reuse entire boundaries locally. A cold parallel
       // solve also has to earn back packing, dispatch and the global trace.
@@ -908,7 +908,7 @@ globalThis.AtriumPolygonPour=(()=>{
     }
     // The most words of component records the engine reassembles (bridge.js componentWords). A
     // partitioned solve that passes it stops at once; the whole task then solves in one call.
-    const componentWords=()=>globalThis.AtriumEngine?.componentWords||Infinity;
+    const componentWords=()=>globalThis.WaffleEngine?.componentWords||Infinity;
     // A batch first tests the ordinary split. Once any group witnesses a
     // crossing, all groups must use the same snap round, including earlier ones.
     function componentBatch(task,cache){
@@ -927,7 +927,7 @@ globalThis.AtriumPolygonPour=(()=>{
       });
       const run=(i,snap)=>{
         const part=parts[i],exterior=groups[i].base;
-        const solve=()=>globalThis.AtriumEngine?.pourSolve(part,snap?2:1,exterior);
+        const solve=()=>globalThis.WaffleEngine?.pourSolve(part,snap?2:1,exterior);
         if(!cache)return solve();
         // Tile inputs are immutable. A component can move in the global edge
         // order while its own inputs and surrounding winding stay identical.
@@ -967,7 +967,7 @@ globalThis.AtriumPolygonPour=(()=>{
       return {edges:out,metrics};
     }
     function solvePiece(task){
-      return task.groups?componentBatch(task):globalThis.AtriumEngine?.pourSolve(task,3,task.componentData);
+      return task.groups?componentBatch(task):globalThis.WaffleEngine?.pourSolve(task,3,task.componentData);
     }
     function nativeSolve(task,cache){
       const plan=partitionSteps(task,1,!!cache);let planned=plan.next();
@@ -978,7 +978,7 @@ globalThis.AtriumPolygonPour=(()=>{
         while(!r.done)r=steps.next(r.value.map(t=>t.groups?componentBatch(t,cache):solvePiece(t)));
         if(r.value)return r.value;
       }
-      return globalThis.AtriumEngine?.pourSolve?.(task);
+      return globalThis.WaffleEngine?.pourSolve?.(task);
     }
     function* componentSteps(task,batches){
       const start=now(),first=batches[0].first?yield [batches[0]]:[],cap=componentWords();
@@ -1029,7 +1029,7 @@ globalThis.AtriumPolygonPour=(()=>{
       // Small worker solves can go straight to WebAssembly in their wire format.
       const direct=task.unpartitioned||task.packed&&task.data.length<2*PARALLEL_EDGES;
       if(task.packed&&!direct)task=unpack(task);
-      const fast=direct?globalThis.AtriumEngine?.pourSolve?.(task):nativeSolve(task,cache?.next?cache:null);
+      const fast=direct?globalThis.WaffleEngine?.pourSolve?.(task):nativeSolve(task,cache?.next?cache:null);
       if(fast)return fast;
       if(task.packed)task=unpack(task);
       const stats={},t0=now();
@@ -1041,7 +1041,7 @@ globalThis.AtriumPolygonPour=(()=>{
     // The result is solve()'s.
     function* solveSteps(task){
       if(task.packed)task=unpack(task);
-      if(globalThis.AtriumEngine?.pourSolve){yield "atomic";const fast=task.unpartitioned?globalThis.AtriumEngine?.pourSolve?.(task):nativeSolve(task);if(fast)return fast;}
+      if(globalThis.WaffleEngine?.pourSolve){yield "atomic";const fast=task.unpartitioned?globalThis.WaffleEngine?.pourSolve?.(task):nativeSolve(task);if(fast)return fast;}
       const stats={},t0=now(),K=task.K,inside=pourInside(K,task.hasBoard);
       let t=now();const E=planarize(edgeList(task.shapes),stats);stats.edges=E.X1.length;stats.tPlanar=now()-t;yield;
       t=now();const M=merge(E,K);stats.merged=M.X1.length;stats.tMerge=now()-t;yield;
@@ -1591,7 +1591,7 @@ globalThis.AtriumPolygonPour=(()=>{
   // With `sink` (a flat [cx,cy,R,...] list) the outer arc vertices are
   // registered: out.av[i] is the arc id of vertex i (or -1), so edges between
   // two vertices of one arc can be carried through the overlay as true arcs.
-  const {step: roundStep, envelope: roundEnvelope} = AtriumGeometryCurves.roundProjection;
+  const {step: roundStep, envelope: roundEnvelope} = WaffleGeometryCurves.roundProjection;
   /** @typedef {number[] & {av?: number[]}} TaggedRing */
   function rounded(core,r,tol,mode,sink){
     const n=core.length;
@@ -1623,11 +1623,11 @@ globalThis.AtriumPolygonPour=(()=>{
     return out;
   }
   function padOnLayer(p,parent,layer){
-    const L=AtriumResolvedLand,source=L.geometry(p,layer),via=p.kind==="via";
+    const L=WaffleResolvedLand,source=L.geometry(p,layer),via=p.kind==="via";
     const nominal=p.drill>0?L.place(p,parent):null;
     let land=source;
     if(!land){
-      const drill=via?globalThis.AtriumViaStack?.drillSpans(p).find(d=>d.role==="backdrill")?.drill:p.drill;
+      const drill=via?globalThis.WaffleViaStack?.drillSpans(p).find(d=>d.role==="backdrill")?.drill:p.drill;
       if(!(drill>0))return null;
       land={...L.profile("circle",drill,drill,p.angle),x:p.x,y:p.y,drill};
     }
@@ -1639,7 +1639,7 @@ globalThis.AtriumPolygonPour=(()=>{
   function drilledShape(p,pc,expansion=0){
     const drill=pc.drill,length=Math.max(drill,+p.slotLength||0),center=pc.nominal?.at??pc.center;
     const angle=(pc.nominal?.angle??pc.angle)+(pc.nominal?.mirror?-1:1)*(+p.slotAngle||0);
-    const core=Atrium.drillCore({...p,drill,slotAngle:0},center,angle);
+    const core=Waffle.drillCore({...p,drill,slotAngle:0},center,angle);
     return {...pc,center,core,radius:drill/2+expansion,w:length+2*expansion,h:drill+2*expansion,angle,slot:core.length>1};
   }
   function signedArea(flat){let s=0;const n=flat.length>>1;for(let i=0,j=n-1;i<n;j=i++)s+=flat[2*j]*flat[2*i+1]-flat[2*i]*flat[2*j+1];return s/2;}
@@ -1707,7 +1707,7 @@ globalThis.AtriumPolygonPour=(()=>{
   }
   function pourRules(doc,options){
     const project=copperProject(doc,options);
-    return options?.rules??(globalThis.AtriumRules?.stored?AtriumRules.stored(doc,project):doc.rules)??null;
+    return options?.rules??(globalThis.WaffleRules?.stored?WaffleRules.stored(doc,project):doc.rules)??null;
   }
   function scopeDependencies(hash,doc,rules,options){
     const G=globalThis,selected=new Map();
@@ -1715,7 +1715,7 @@ globalThis.AtriumPolygonPour=(()=>{
       if(rule.type!=="clearance"||rule.enabled===false)continue;
       for(const scope of [rule.scope,rule.scope2]){
         if(!scope)continue;
-        const selector=G.AtriumDesignQueryRecord?.toSelector(scope);
+        const selector=G.WaffleDesignQueryRecord?.toSelector(scope);
         if(!["all","net","layer","component"].includes(selector?.kind))
           selected.set(selector?selector.kind+"\u0000"+selector.value:"",selector);
       }
@@ -1723,8 +1723,8 @@ globalThis.AtriumPolygonPour=(()=>{
     if(!selected.size)return;
     const scopes=[...selected.values()];
     hash.value(doc.componentClasses);hash.value(doc.rooms);
-    const p=options.project||G.AtriumSignals?.projectOf?.(doc);
-    const legacy=AtriumPCBPours.signalScope(doc,p);
+    const p=options.project||G.WaffleSignals?.projectOf?.(doc);
+    const legacy=WafflePCBPours.signalScope(doc,p);
     hash.value(legacy);
     // A simple selector does not need a shape trace; sign the derived part
     // of its membership that the stored board records do not describe.
@@ -1732,10 +1732,10 @@ globalThis.AtriumPolygonPour=(()=>{
     // Older class-scoped stamps cannot prove that an empty membership was empty
     // when the retained copper was filled.
     if(classes.size)hash.value("component class memberships");
-    if(classes.size&&G.AtriumComponentClasses){
+    if(classes.size&&G.WaffleComponentClasses){
       const rooms=new Set((doc.rooms||[]).filter(r=>r.componentClass||r.channel).map(r=>r.name));
       const derived=new Map();
-      for(const group of G.AtriumComponentClasses.list(doc,p,{order:false})){
+      for(const group of G.WaffleComponentClasses.list(doc,p,{order:false})){
         if(!classes.has(group.name)||group.source==="user"||group.source==="room"&&!rooms.has(group.name))continue;
         let members=derived.get(group.name);
         if(!members)derived.set(group.name,members=new Set());
@@ -1751,7 +1751,7 @@ globalThis.AtriumPolygonPour=(()=>{
     // the legacy signal mirror, but can still select a clearance rule.
     const signalScopes=scopes.filter(s=>s?.kind==="signal"||s?.kind==="tag");
     let env;
-    if(signalScopes.length)try{env=G.AtriumSignals?.scopeEnv?.(doc,p);}catch{/* unavailable signal declarations */}
+    if(signalScopes.length)try{env=G.WaffleSignals?.scopeEnv?.(doc,p);}catch{/* unavailable signal declarations */}
     if(env)for(const {kind,value} of signalScopes){
       const members=kind==="tag"?env.netsOfTag(value):env.netsOfSignal(value);
       const mirrored=kind==="tag"?legacy?.netClasses?.[value]:null;
@@ -1762,7 +1762,7 @@ globalThis.AtriumPolygonPour=(()=>{
   function needsScopeTrace(rules, type) {
     return rules?.list?.some(rule => {
       if(rule.enabled===false || (type ? rule.type!==type : rule.type!=="clearance"&&rule.type!=="polygonConnect"))return false;
-      return [rule.scope,rule.scope2].some(s=>s?.languageVersion===1&&!globalThis.AtriumDesignQueryRecord?.toSelector(s));
+      return [rule.scope,rule.scope2].some(s=>s?.languageVersion===1&&!globalThis.WaffleDesignQueryRecord?.toSelector(s));
     });
   }
   function scopedBoardView(doc,defs,options){
@@ -1805,7 +1805,7 @@ globalThis.AtriumPolygonPour=(()=>{
   const noHoleCell=()=>null;
   function holeCellFor(doc,poly,options){
     if(finite(options.clearance)||typeof options.clearanceFor==="function")return noHoleCell;
-    const rules=pourRules(doc,options),R=globalThis.AtriumRules,K=R?.kit,native=Array.isArray(rules?.list);
+    const rules=pourRules(doc,options),R=globalThis.WaffleRules,K=R?.kit,native=Array.isArray(rules?.list);
     if(!K?.clearanceLimit)return noHoleCell;
     // A polygon with its own clearance reads the rules the connect context compiled, if any.
     const compiled=options.connect?.compiled||(poly.clearance==null&&(!rules||rules.version===1||native)&&R.compiled(doc,{rules,defs:options.defs,project:options.project}));
@@ -1824,7 +1824,7 @@ globalThis.AtriumPolygonPour=(()=>{
     if(poly.clearance!=null)return ()=>poly.clearance;
     if(typeof options.clearanceFor==="function")return (net,kind)=>{const v=options.clearanceFor(net,poly.net,poly,kind);return finite(v)?v:.2;};
     const rules=pourRules(doc,options);
-    const R=globalThis.AtriumRules,K=R?.kit,native=Array.isArray(rules?.list);
+    const R=globalThis.WaffleRules,K=R?.kit,native=Array.isArray(rules?.list);
     const compiled=options.connect?.compiled||(K&&(!rules||rules.version===1||native)&&R.compiled(doc,{rules,defs:options.defs,project:options.project}));
     if(!compiled?.clearanceReady&&!native){
       const base=ruleValue(rules,poly.net)??.2;
@@ -1856,10 +1856,10 @@ globalThis.AtriumPolygonPour=(()=>{
   // actual land from that one foreign-net island on the manufacturing copy.
   function protectStoredLands(doc,regions,lands,options={}){
     if(!lands.length)return regions;
-    const K=globalThis.AtriumRules?.kit,D=globalThis.AtriumDRCPours;
+    const K=globalThis.WaffleRules?.kit,D=globalThis.WaffleDRCPours;
     if(!K||!D)return regions;
     const owners=new Map(polygons(doc).map(p=>[p.id,p])),out=[];
-    const compiled=globalThis.AtriumRules.compiled(doc,{rules:pourRules(doc,options),defs:options.defs,project:options.project});
+    const compiled=globalThis.WaffleRules.compiled(doc,{rules:pourRules(doc,options),defs:options.defs,project:options.project});
     let changed=false;
     for(const r of regions){
       if(r.polygon!=null&&!r.source){out.push(r);continue;}
@@ -1887,22 +1887,22 @@ globalThis.AtriumPolygonPour=(()=>{
   }
 
   // --------------------------------------------------------------- regions
-  const {contours:rings,region:encode,regionLike:encodeLike,regionAgain,dataKey}=AtriumPCBPours;
+  const {contours:rings,region:encode,regionLike:encodeLike,regionAgain,dataKey}=WafflePCBPours;
 
   // ------------------------------------------------------------------ pour
   // ------------------------------------------------- smart connect styles
   // Per pad and via of the polygon's own net, decide relief, direct or no
   // connect and explain why. Order: a per-pad override stored on the polygon
   // (connectOverrides {"partId:pad"|"itemId": style}), then the highest
-  // priority Polygon Connect Style rule (AtriumRules.query "polygonConnect"),
+  // priority Polygon Connect Style rule (WaffleRules.query "polygonConnect"),
   // then the polygon's Connect Style. "auto" runs the smart classifier.
   // net-intent.js rails when loaded (isRail), plus the output and generic supply names this hint always took
   // (VOUT, VDC, VS, VSUPPLY; anchored, so DAC_VOUT stays a signal); the regex is the fallback for one release.
   const POWER_NAME_RE=/^(?:\+?\d+V\d*|\d+V\d+|[+-]\d+(?:\.\d+)?V\w*|V(?:CC|DD|IN|BUS|BAT|SYS|MAIN|PP|DC|CORE|IO|OUT|SUPPLY|S)\w*|\w*_(?:VCC|VDD|PWR|POWER|VIN|VBUS)\w*|PWR\w*|POWER\w*|\+\w+)$/i,POWER_EXTRA=/^V(?:OUT|DC|S|SUPPLY)(?:\d\w*|_\w*)?$/i;
-  const POWER_NAME={test:n=>{const N=globalThis.AtriumNetIntent;return N?.isRail?N.isRail(String(n??""))||POWER_EXTRA.test(n):POWER_NAME_RE.test(n);}};
+  const POWER_NAME={test:n=>{const N=globalThis.WaffleNetIntent;return N?.isRail?N.isRail(String(n??""))||POWER_EXTRA.test(n):POWER_NAME_RE.test(n);}};
   // net-intent.js (isGround) when loaded; this regex is the fallback for one release (docs/design/net-intent.md §15).
   const GROUND_NAME_RE = /^(?:[ADPSCE]?GND\w*|\w*_GND\w*|VSS\w*|0V|GROUND\w*|EARTH|CHASSIS)$/i;
-  const GROUND_NAME = {test: n => { const N = globalThis.AtriumNetIntent; return N?.isGround ? N.isGround(String(n ?? "")) : GROUND_NAME_RE.test(n); }};
+  const GROUND_NAME = {test: n => { const N = globalThis.WaffleNetIntent; return N?.isGround ? N.isGround(String(n ?? "")) : GROUND_NAME_RE.test(n); }};
   const EXPOSED_NAME=/^(?:EP\d*|EPAD|E-PAD|PAD|TAB|THERMAL\w*|EXP\w*|GND_?PAD|SLUG)$/i;
   const SMALL=new Set(["0201","0402","0603","0805"]);
   const POWER_PARTS={L:"inductor",F:"fuse",Q:"transistor",FB:null};
@@ -1925,7 +1925,7 @@ globalThis.AtriumPolygonPour=(()=>{
     return span<1.1?"0201":span<1.9?"0402":span<2.75?"0603":span<3.5?"0805":span<4.8?"1206":"large";
   }
   function connectContext(doc,defs,options={}){
-    const RU=globalThis.AtriumRules;let set=null,resolve=null,compiled=null;
+    const RU=globalThis.WaffleRules;let set=null,resolve=null,compiled=null;
     try{if(RU?.compiled){compiled=RU.compiled(doc,{rules:pourRules(doc,options),defs,project:options.project});set=compiled.set;resolve=RU.resolver(doc,{compiled});}}catch{set=null;resolve=null;}
     const classes=Object.entries(set?.netClasses||{}),netCurrents=set?.netCurrents||{},classCurrents=set?.classCurrents||{};
     const fpInfo=new Map(),partInfo=new Map(),netPower=new Map(),onNet=new Map(),thick=new Map();
@@ -1982,7 +1982,7 @@ globalThis.AtriumPolygonPour=(()=>{
       const out={power:!!why,reason:why,ground};netPower.set(net,out);return out;
     }
     function thickness(layer){
-      if(!thick.has(layer)){let t=.035;try{const info=globalThis.AtriumStackup?.layerInfo?.(doc,layer,defs);if(info?.thickness>0)t=info.thickness;}catch{/* default 1 oz */}thick.set(layer,t);}
+      if(!thick.has(layer)){let t=.035;try{const info=globalThis.WaffleStackup?.layerInfo?.(doc,layer,defs);if(info?.thickness>0)t=info.thickness;}catch{/* default 1 oz */}thick.set(layer,t);}
       return thick.get(layer);
     }
     function smart(o,f){
@@ -2166,7 +2166,7 @@ globalThis.AtriumPolygonPour=(()=>{
 
   const CLS={A:0,B:1,O:2,R:3,S:4,N:5};
   const HATCH_MAX=60000,HATCH_SCAN=2000000;
-  // pour(doc, defs, polygon, options) -> regions in AtriumPCBPours format,
+  // pour(doc, defs, polygon, options) -> regions in WafflePCBPours format,
   // each tagged with `polygon` (the source item id) and `links` (the
   // connectivity keys [id, slot] of same-net copper the island touches).
   // options: {poured:[regions of polygons poured before this one], rules,
@@ -2196,7 +2196,7 @@ globalThis.AtriumPolygonPour=(()=>{
   function areaPreparationKey(doc,P,options,connect){
     if(!options.area?.sessions||options.keyed||options.items||options.frame||options.traceClearance||
       typeof options.clearanceFor==="function")return null;
-    const rules=pourRules(doc,options),K=globalThis.AtriumRules?.kit;
+    const rules=pourRules(doc,options),K=globalThis.WaffleRules?.kit;
     if(P.clearance==null&&!finite(options.clearance)){
       const scoped=(connect?.compiled?.byType.clearance||rules?.list||[]).some(r=>
         (r.type==null||r.type==="clearance")&&r.enabled!==false&&(!K?.allScope(r.scope)||!K?.allScope(r.scope2)));
@@ -2331,7 +2331,7 @@ globalThis.AtriumPolygonPour=(()=>{
       const gap=core=>item?.planeVoid?0:clearance(keepout?"":itemNet||"",kind,item,parent,core[0],core,w/2);
       const reach=arc?(radius+safe+TOUCH+Math.max(0,finite(maxRule)?maxRule:gap(item.points)))/Math.cos(Math.PI/256)+tol+TRACK_CHORD_ERROR:w+maxRule*2+1;
       for(const pts of pathRuns(item,parent,arc,clipBox(work,reach))){
-        if(!arc&&!near(clipBox(Atrium.bounds(pts),reach)))continue;
+        if(!arc&&!near(clipBox(Waffle.bounds(pts),reach)))continue;
         const close=closed&&pts.length>2,filled=fill&&close,avoid=!same||!P.pourOverSameNet,cls=same?CLS.N:CLS.O;
         const c=filled&&avoid?gap(pts):0;
         if(trace&&filled)continue; // A filled path made its one clearance decision above.
@@ -2377,7 +2377,7 @@ globalThis.AtriumPolygonPour=(()=>{
       // landed: a spoke is in the one overlay, so the land itself is an anchor.
       let landed=!deferSpokes,land=null;
       for(let k=0;k<4;k+=d.entries===2?2:1){
-        const angle=base+k*90,dir=angle?Atrium.rotate([1,0],angle):[1,0],origin=spokeOrigin(pc,dir);
+        const angle=base+k*90,dir=angle?Waffle.rotate([1,0],angle):[1,0],origin=spokeOrigin(pc,dir);
         const frame={x:origin[0],y:origin[1],angle},far=P.powerPlane?null:spokeReach(gap,origin,dir,cw);
         const reach=far==null?fallback:hatched?Math.max(far+.001,fallback):far+.001;
         const spoke=[[0,-cw],[reach,-cw],[reach,cw],[0,cw]].flatMap(q=>world(q[0],q[1],frame));
@@ -2469,7 +2469,7 @@ globalThis.AtriumPolygonPour=(()=>{
       const shapeStart=shapes.length,anchorStart=anchors.length,spokeStart=spokes.length;
       switch(i.kind){
         case "track":case "graphic":{
-          if(i.sourcePour!=null&&i.sourcePour===P.id||((i.keepout||isKeepout(i.layer))&&!Atrium.keepoutBlocks(i,"copper")))break;
+          if(i.sourcePour!=null&&i.sourcePour===P.id||((i.keepout||isKeepout(i.layer))&&!Waffle.keepoutBlocks(i,"copper")))break;
           if(i.layer===layer)path(i,i.net||"",[id,0],!!i.keepout);
           else if(isKeepout(i.layer))path(i,"",null,true);
           break;
@@ -2494,7 +2494,7 @@ globalThis.AtriumPolygonPour=(()=>{
               if(s.points?.length>=3)add(CLS.O,s.points.flatMap(p=>world(p[0],p[1],i)));
               return;
             }
-            if(keep&&!Atrium.keepoutBlocks(s,"copper"))return;
+            if(keep&&!Waffle.keepoutBlocks(s,"copper"))return;
             const link=[id,"shape"+j],sNet=keep?"":s.net||"";
             if(s.kind==="path")path(s,sNet,link,keep,i);
             else if(s.kind==="circle"){
@@ -2564,8 +2564,8 @@ globalThis.AtriumPolygonPour=(()=>{
       const n=board.length>>1;
       for(let i=0;i<n;i++){const j=(i+1)%n;obstacle([[board[2*i],board[2*i+1]],[board[2*j],board[2*j+1]]],0,P.boardClearance);}
     }
-    // Board cutouts (AtriumBoardShape.holes) are removed from the pour, with the board clearance around them.
-    for(const h of globals?(()=>{try{return globalThis.AtriumBoardShape?.holes?.(doc)||[];}catch{return [];}})():[]){
+    // Board cutouts (WaffleBoardShape.holes) are removed from the pour, with the board clearance around them.
+    for(const h of globals?(()=>{try{return globalThis.WaffleBoardShape?.holes?.(doc)||[];}catch{return [];}})():[]){
       if(h.length<3)continue;const flat=h.flatMap(p=>[+p[0],+p[1]]);if(!near(boxOf(flat)))continue;add(CLS.O,flat);
       if(P.boardClearance>0)for(let i=0;i<h.length;i++)obstacle([h[i],h[(i+1)%h.length]],0,P.boardClearance);
     }
@@ -4012,7 +4012,7 @@ globalThis.AtriumPolygonPour=(()=>{
     let h1=seed?seed[0]:2166136261,h2=seed?seed[1]:5381;
     const mix=x=>{h1=Math.imul(h1^x,16777619);h2=(Math.imul(h2,33)^x)|0;};
     function value(v){
-      if(typeof v==="number"){F64[0]=projectPrecision&&globalThis.Atrium?.projectNumber?(Atrium.projectNumber(v)||0):v;mix(U32[0]);mix(U32[1]);}
+      if(typeof v==="number"){F64[0]=projectPrecision&&globalThis.Waffle?.projectNumber?(Waffle.projectNumber(v)||0):v;mix(U32[0]);mix(U32[1]);}
       else if(typeof v==="string"){mix(0x73000000|v.length);for(let i=0;i<v.length;i++)mix(v.charCodeAt(i));}
       else if(Array.isArray(v)){mix(0x5b5b5b5b);for(const x of v)value(x);mix(0x5d5d5d5d);}
       else if(v!==null&&typeof v==="object"){mix(0x7b7b7b7b);for(const k of Object.keys(v).sort())if(k!=="sourceDrillTool"){value(k);value(v[k]);}mix(0x7d7d7d7d);}
@@ -4028,7 +4028,7 @@ globalThis.AtriumPolygonPour=(()=>{
   }
   function pathBox(item,points,margin,parent){
     const arc=pathArc(item);
-    if(!arc){const b=Atrium.bounds(parent?points.map(([x,y])=>world(+x||0,+y||0,parent)):points);return b&&clipBox(b,margin);}
+    if(!arc){const b=Waffle.bounds(parent?points.map(([x,y])=>world(+x||0,+y||0,parent)):points);return b&&clipBox(b,margin);}
     const b=[Infinity,Infinity,-Infinity,-Infinity];
     curves.edgeBounds(placedArc(curves.arcEdge(arc),parent),b);
     return clipBox(b,margin+TRACK_CHORD_ERROR);
@@ -4067,7 +4067,7 @@ globalThis.AtriumPolygonPour=(()=>{
   function journalCovers(doc){
     const J=journalOf();
     if(!J?.documentVersions?.(doc))return false;
-    const H=live.host||globalThis.AtriumNavHost;
+    const H=live.host||globalThis.WaffleNavHost;
     try{if(H?.drag?.()?.before)return false;}catch{return false;}
     return true;
   }
@@ -4077,11 +4077,11 @@ globalThis.AtriumPolygonPour=(()=>{
       const q = fastHasher(projectPrecision);
       // Native row identities are for record links and do not change copper geometry.
       const pads = g?.pads || [];
-      const geometry = globalThis.Atrium?.terminalGeometry;
+      const geometry = globalThis.Waffle?.terminalGeometry;
       q.value(geometry ? pads.map(geometry) : pads);
 
       q.value(g?.shapes || []);
-      if(g?.shapes?.some(s=>s.kind==="path"&&!s.fill&&s.arc?.kind==="arc"&&Atrium.pathArc(s)))q.value(ARC_STAMP);
+      if(g?.shapes?.some(s=>s.kind==="path"&&!s.fill&&s.arc?.kind==="arc"&&Waffle.pathArc(s)))q.value(ARC_STAMP);
       fps.set(g,q.words());
     }
     return fps.get(g);
@@ -4200,7 +4200,7 @@ globalThis.AtriumPolygonPour=(()=>{
           const layer=(i.kind==="track"||i.kind==="graphic"||i.kind==="label")&&!i.keepout&&COPPER.test(i.layer||"")?i.layer:null;
           const h=fastHasher(projectPrecision);
           for(const f of geometryFields)if(i[f]!==undefined){h.value(f);h.value(i[f]);}
-          if(!i.fill&&i.arc?.kind==="arc"&&Atrium.pathArc(i))h.value(ARC_STAMP);
+          if(!i.fill&&i.arc?.kind==="arc"&&Waffle.pathArc(i))h.value(ARC_STAMP);
           if(fpw){h.mix(fpw[0]);h.mix(fpw[1]);}
           const w=h.words();
           if(mirrored){entry={box,layer,w0:w[0],w1:w[1]};mirrored.set(i,entry);}
@@ -4213,7 +4213,7 @@ globalThis.AtriumPolygonPour=(()=>{
     const paged=list.length>=8&&items.length>=128,pageSize=paged?16:items.length;
     const pages=paged?yield* signaturePages(boxes,items.length,pageSize,chunk):null;
     const rules=pourRules(doc,options);
-    const base=fastHasher(projectPrecision);base.value(doc.outline||null);{const ch=globalThis.AtriumBoardShape?.holes?.(doc);if(ch?.length)base.value(ch);}base.value(rules);
+    const base=fastHasher(projectPrecision);base.value(doc.outline||null);{const ch=globalThis.WaffleBoardShape?.holes?.(doc);if(ch?.length)base.value(ch);}base.value(rules);
     const reach=ruleReach(rules,options);
     if(reach.override!=null)base.value(["clearance",reach.override]);
     scopeDependencies(base,doc,rules,options);
@@ -4221,7 +4221,7 @@ globalThis.AtriumPolygonPour=(()=>{
     const common=base.words(),connectRules=projectPrecision&&hasConnectRules(rules);
     // Older fills could use a native rule list's serialized mirror after a scoped miss.
     // Only invalidate inherited fills whose old fallback could differ from the normal gap.
-    const R=globalThis.AtriumRules;
+    const R=globalThis.WaffleRules;
     const changedFallback=R&&Array.isArray(rules?.list)&&
       [rules.defaults?.clearance,...Object.values(rules.nets||{}).map(r=>r?.clearance)].some(gap=>finite(gap)&&gap!==.2)&&
       !rules.list.some(r=>r.type==="clearance"&&R.kit.allScope(r.scope)&&R.kit.allScope(r.scope2)&&R.ruleActive(rules,r));
@@ -4322,14 +4322,14 @@ globalThis.AtriumPolygonPour=(()=>{
     for(const [id,ref] of REUSE.book){const e=ref.deref();if(e)yield e;else REUSE.book.delete(id);}
   }
   function clearReuse(){REUSE.book.clear();REUSE.byDocument=new WeakMap();}
-  const journalOf=()=>REUSE.journal||globalThis.AtriumUndoStore||null;
+  const journalOf=()=>REUSE.journal||globalThis.WaffleUndoStore||null;
   function reuseRun(doc,defs,options,connect){
     if(!REUSE.on||options.reuse===false||options.keyed||options.items||typeof options.clearanceFor==="function")return null;
     const J=journalOf();let seq=null,outer=null;
     try{if(J?.changed){seq=J.changed(doc).seq;outer=J.outer?.()??null;}}catch{seq=null;}
     const h=fastHasher();
     h.value(doc.outline||null);
-    try{const ch=globalThis.AtriumBoardShape?.holes?.(doc);h.value(ch?.length?ch:null);}catch{h.value("holes?");}
+    try{const ch=globalThis.WaffleBoardShape?.holes?.(doc);h.value(ch?.length?ch:null);}catch{h.value("holes?");}
     const rules=pourRules(doc,options);h.value(rules);scopeDependencies(h,doc,rules,options);
     // A changed query operand can live outside this polygon's item journal.
     // The prepared task still proves exact reuse after evaluating the rule.
@@ -4343,7 +4343,7 @@ globalThis.AtriumPolygonPour=(()=>{
     h.mix(rc.common[0]);h.mix(rc.common[1]);h.value(rest);
     if(P.net&&rc.connect){
       try{h.value(rc.connect.power(P.net));h.value(rc.connect.currentOf(P.net));}catch{h.value("power?");}
-      try{h.value(globalThis.AtriumStackup?.layerInfo?.(rc.doc,P.layer,rc.defs)?.thickness??null);}catch{h.value("stack?");}
+      try{h.value(globalThis.WaffleStackup?.layerInfo?.(rc.doc,P.layer,rc.defs)?.thickness??null);}catch{h.value("stack?");}
     }
     return h.hex();
   }
@@ -4619,7 +4619,7 @@ globalThis.AtriumPolygonPour=(()=>{
     }
     catch(e){
       const id=ctx.list[j].id,reason=failureText(e);
-      try{globalThis.AtriumDiagnostics?.record?.("pour-failed",reason);}catch{/* no log */}
+      try{globalThis.WaffleDiagnostics?.record?.("pour-failed",reason);}catch{/* no log */}
       ctx.unavailable[j]=1;
       return {regions:ctx.previous.filter(r=>r.polygon===id),stats:{polygon:id,failed:reason},failed:reason};
     }
@@ -4630,7 +4630,7 @@ globalThis.AtriumPolygonPour=(()=>{
     options={...options,connect,ruleReach:ruleReach(pourRules(doc,options),options)};
     for(const k of ["active","onProgress","concurrency","onSolving","onDone"])delete options[k];
     const rc=list.length&&!options.area?.sessions?reuseRun(doc,defs,options,connect):null;
-    const unavailable=new Uint8Array(list.length),previous=doc.pcbDrawing?.pours||[],unverified=globalThis.AtriumPourMarker.read(doc.pcbDrawing);
+    const unavailable=new Uint8Array(list.length),previous=doc.pcbDrawing?.pours||[],unverified=globalThis.WafflePourMarker.read(doc.pcbDrawing);
     // A repoured island identical to one the pour has now keeps that region (finishSteps).
     options.priorCopper=previous;
     if(options.only&&unverified?.length){
@@ -4707,7 +4707,7 @@ globalThis.AtriumPolygonPour=(()=>{
   // The pour worker gets the Rust/WebAssembly core too when engine-core.js has loaded (else the JS core).
   // A task with previewOpts (Repour All with the progress display) first posts the display-only
   // preview (pour-preview.js, when it was loaded before the workers started) as a progress message.
-  const solveSource=()=>'"use strict";'+(globalThis.AtriumEngine?.workerSource?.()||"")+(globalThis.AtriumPourPreview?.source?.()||"")+'const PourCore='+PourCore.toString()+';const C=PourCore();\n'+
+  const solveSource=()=>'"use strict";'+(globalThis.WaffleEngine?.workerSource?.()||"")+(globalThis.WafflePourPreview?.source?.()||"")+'const PourCore='+PourCore.toString()+';const C=PourCore();\n'+
     'const bufs=r=>{const tr=[];for(const i of r.islands){tr.push(i.ring.buffer,i.tags.buffer);for(const h of i.holes)tr.push(h.ring.buffer,h.tags.buffer);}return tr;};\n'+
     'onmessage=e=>{const id=e.data.id;try{const task=e.data.task;'+
     'if(task.groups||task.componentMode){const r=C.solvePiece(task);postMessage({id,result:r},!r?[]:r.edges?[r.edges.buffer]:bufs(r));return;}'+
@@ -4716,18 +4716,18 @@ globalThis.AtriumPolygonPour=(()=>{
   // POOL_WORKERS workers (POOL_SIZE.n when set: poolSize() for measurements). With two stages every
   // pour's stage 1 solves at once, so more than the two single-stage chains of the 25.6k board pay
   // off. worker-pool.js caps it at 2 while
-  // AtriumPower.efficient() (Efficiency mode: Always, or Automatic in the system power-saving mode).
+  // WafflePower.efficient() (Efficiency mode: Always, or Automatic in the system power-saving mode).
   const POOL_WORKERS=4,POOL_SIZE={n:0};
   // A solve's time budget on a worker (repourParallel options.budgetMs), and the pool's watchdog
   // behind it (worker-pool.js watchdogMs, where the pool has one: a worker that posts nothing).
   const POUR_BUDGET_MS=60000,FAIL=Symbol("failed");
-  const solveVersion=()=>(globalThis.AtriumEngine?.variant||"js")+(globalThis.AtriumPourPreview?.source?":preview":":plain");
+  const solveVersion=()=>(globalThis.WaffleEngine?.variant||"js")+(globalThis.WafflePourPreview?.source?":preview":":plain");
   // Partitioned solves in progress on each pool (repourParallel run): planning is sliced, so the
   // pool looks idle until its first pieces are posted. One large pour partitions at a time.
   const PARTITIONING=new WeakMap();
   // A crashed solve is retried once in a fresh worker, then fails (the pour keeps its copper); only
   // where no worker can start does a solve run here, in idle time with its budget (mainSolve).
-  const solvePool=()=>{const n=POOL_SIZE.n||POOL_WORKERS;return globalThis.AtriumWorkerPool?.get?.(n===POOL_WORKERS?"pour-solve":"pour-solve-"+n,solveSource,{size:n,reserveCores:0,local:t=>t.groups||t.componentMode||t.previewOnly?null:mainSolve(t),crash:"fail",sourceVersion:solveVersion,watchdogMs:2*POUR_BUDGET_MS})||null;};
+  const solvePool=()=>{const n=POOL_SIZE.n||POOL_WORKERS;return globalThis.WaffleWorkerPool?.get?.(n===POOL_WORKERS?"pour-solve":"pour-solve-"+n,solveSource,{size:n,reserveCores:0,local:t=>t.groups||t.componentMode||t.previewOnly?null:mainSolve(t),crash:"fail",sourceVersion:solveVersion,watchdogMs:2*POUR_BUDGET_MS})||null;};
   // ---- a pour solve on the editor's thread (no worker can run it)
   // It runs only in idle time, through the cooperative check scheduler (checks.js, client "pour-solve")
   // when that is attached, else through idle callbacks of its own: the JS core in steps (one per
@@ -4746,7 +4746,7 @@ globalThis.AtriumPolygonPour=(()=>{
   }
   // A drag (the editor's, or any pointer held down) or typing (a key in the last 800 ms).
   function interacting(){
-    const H=live.host||globalThis.AtriumNavHost;
+    const H=live.host||globalThis.WaffleNavHost;
     try{if(H?.drag?.())return true;}catch{/* no editor */}
     const st=MAIN.input;return !!st&&(st.down||now()-st.key<800);
   }
@@ -4758,7 +4758,7 @@ globalThis.AtriumPolygonPour=(()=>{
     const budget=o.budgetMs??POUR_BUDGET_MS,busy=o.interacting||interacting,edges=taskEdges(task);
     inputWatch();
     let cancelled=false,reject=null;
-    const S=globalThis.AtriumChecks?.scheduler,useScheduler=!o.own&&!!S?.host?.()&&typeof S.queue==="function";
+    const S=globalThis.WaffleChecks?.scheduler,useScheduler=!o.own&&!!S?.host?.()&&typeof S.queue==="function";
     const WAITV=useScheduler&&S.WAIT||MAIN;
     const promise=new Promise((ok,no)=>{
       reject=no;
@@ -4785,8 +4785,8 @@ globalThis.AtriumPolygonPour=(()=>{
         S.queue("pour-solve",{id:"pour-solve",kind:"pcb",key:"pour-solve:"+(++MAIN.seq),run:driver},"idle");
         return;
       }
-      // Without the scheduler: idle callbacks (AtriumIdle, requestIdleCallback, else timers).
-      const it=driver(),I=globalThis.AtriumIdle;
+      // Without the scheduler: idle callbacks (WaffleIdle, requestIdleCallback, else timers).
+      const it=driver(),I=globalThis.WaffleIdle;
       const later=(fn,wait)=>wait||!(I?.idle||globalThis.requestIdleCallback)?setTimeout(()=>fn(null),wait?50:0):I?.idle?I.idle(fn,{timeout:3000}):globalThis.requestIdleCallback(fn,{timeout:3000});
       const pump=dl=>{
         const t0=now(),cap=Math.max(4,Math.min(8,dl?.timeRemaining?.()??8));
@@ -4801,9 +4801,9 @@ globalThis.AtriumPolygonPour=(()=>{
     }});
   }
   // The pool module is small and lazy: fetched once this module loads, so Repour All finds it.
-  try{if(!globalThis.AtriumWorkerPool&&typeof Worker==="function")globalThis.AtriumLazy?.need?.("AtriumWorkerPool")?.catch?.(()=>{});}catch{/* serial repour */}
+  try{if(!globalThis.WaffleWorkerPool&&typeof Worker==="function")globalThis.WaffleLazy?.need?.("WaffleWorkerPool")?.catch?.(()=>{});}catch{/* serial repour */}
   // The Repour All progress display and its display-only preview (worker source reads the preview: fetched before the first worker starts).
-  try{if(typeof Worker==="function"){if(!globalThis.AtriumPourAnim)globalThis.AtriumLazy?.need?.("AtriumPourAnim")?.catch?.(()=>{});if(!globalThis.AtriumPourPreview)globalThis.AtriumLazy?.need?.("AtriumPourPreview")?.catch?.(()=>{});}}catch{/* no animation */}
+  try{if(typeof Worker==="function"){if(!globalThis.WafflePourAnim)globalThis.WaffleLazy?.need?.("WafflePourAnim")?.catch?.(()=>{});if(!globalThis.WafflePourPreview)globalThis.WaffleLazy?.need?.("WafflePourPreview")?.catch?.(()=>{});}}catch{/* no animation */}
   // One forward pass over pourDependencies' ordered list. A pour closes when any earlier prerequisite is already closed.
   function forwardMarkPrerequisites(list,deps,accept,prerequisiteMarked,mark){
     list.forEach((p,j)=>{if(accept(p,j)&&deps[j].some(prerequisiteMarked))mark(p,j);});
@@ -5041,7 +5041,7 @@ globalThis.AtriumPolygonPour=(()=>{
   // frame rate meanwhile, and editing goes on: an edit that lands meanwhile starts the run again on
   // the new board, where the pours it did not reach are handed back by the reuse book (and solves
   // still in flight are joined), so only the affected pours pour again.
-  // While it runs, AtriumPourAnim (pour-anim.js, when loaded) shows progress on the pours' outlines
+  // While it runs, WafflePourAnim (pour-anim.js, when loaded) shows progress on the pours' outlines
   // and reveals each pour's copper as it is done; the commit stores exactly that copper.
   let pooled=null;
   // Expected wall time of a Repour All: the last run's, else the pours' last solve times.
@@ -5053,15 +5053,15 @@ globalThis.AtriumPolygonPour=(()=>{
   // The fast, approximate copper of a pour (pour-preview.js: the pour predicate sampled on the screen's
   // pixel grid, under a pixel off at the current zoom) for the progress display only: the worker
   // posts it before the exact solve of the same task (no second copy of the task). It is stage 1's
-  // copper (earlier pours not yet cleared), encoded here and handed to AtriumPourAnim.preview; it
+  // copper (earlier pours not yet cleared), encoded here and handed to WafflePourAnim.preview; it
   // never reaches the document, Gerber, DRC, connectivity or a save, and the exact copper replaces it.
   // Only while the animation shows (its begin() said so) and when the preview is worth it (worthIt).
   function previewFor(A,showing,doc,id,job,task,token){
-    const PV=globalThis.AtriumPourPreview;
+    const PV=globalThis.WafflePourPreview;
     if(!showing||!PV?.worthIt||typeof A?.preview!=="function"||A.needsPreview?.(token,id)===false)return null;
     const mine=VIEW.box&&viewIs(doc),px=mine&&VIEW.px>0?VIEW.px:4,pixel=job.S/px;
     const view=mine?[(VIEW.box[0]-job.ox)*job.S,(VIEW.box[1]-job.oy)*job.S,(VIEW.box[2]-job.ox)*job.S,(VIEW.box[3]-job.oy)*job.S]:undefined;
-    let w;try{w=PV.worthIt(task,{pixel,view,engine:globalThis.AtriumEngine?"wasm":"js"});}catch{return null;}
+    let w;try{w=PV.worthIt(task,{pixel,view,engine:globalThis.WaffleEngine?"wasm":"js"});}catch{return null;}
     if(!w.worth)return null;
     return {opts:{pixel,view},done:pv=>{
       try{
@@ -5088,7 +5088,7 @@ globalThis.AtriumPolygonPour=(()=>{
   // solves. A revision change discards the whole plan. New copper contributes
   // only the earlier-region suffix once the workers have finished.
   function planAhead(doc,defs,options,basis){
-    const P=globalThis.AtriumPCBPours,list=polygons(doc),out={sig:null,basis},queue=[];
+    const P=globalThis.WafflePCBPours,list=polygons(doc),out={sig:null,basis},queue=[];
     const base=(function*(){
       const drawing=doc.pcbDrawing,project=copperProject(doc,options);
       let itemHashes;
@@ -5133,7 +5133,7 @@ globalThis.AtriumPolygonPour=(()=>{
       step:ms=>{const t=now();g=g||rest();let x;do x=g.next();while(!x.done&&now()-t<ms);if(x.done){g=null;return queue.length>0;}return true;}};
   }
   async function repourPooled(doc,defs,options,edit,info,pool){
-    const H=live.host,A=globalThis.AtriumPourAnim,token={};
+    const H=live.host,A=globalThis.WafflePourAnim,token={};
     // options.signal (settle(): fabrication outputs waiting for the fill): an abort stops the run, nothing is committed.
     const signal=options.signal,stop=()=>stopRun(token.control);
     let rev=H.revision();const still=()=>H.doc?.()===doc&&H.revision()===rev&&!signal?.aborted;
@@ -5206,14 +5206,14 @@ globalThis.AtriumPolygonPour=(()=>{
   function specWaste(e){e.spec=false;SPEC.stats.wasted++;SPEC.stats.wastedMs+=e.stats?.ms||0;}
   function specMode(){
     if(SPEC.mode)return SPEC.mode;
-    let v=null;try{v=(globalThis.AtriumPref||globalThis.AtriumPrefs)?.get?.("pcb.speculativeRepour");}catch{v=null;}
+    let v=null;try{v=(globalThis.WafflePref||globalThis.WafflePrefs)?.get?.("pcb.speculativeRepour");}catch{v=null;}
     return v==="off"||v==="always"?v:"auto";
   }
   function specAllowed(){
     const m=specMode();if(m==="off")return false;
     if(liveMode()==="live")return false;
     if(!editorVisible())return false;
-    if(globalThis.AtriumPower?.efficient?.()){SPEC.stats.skippedPower++;return false;}
+    if(globalThis.WafflePower?.efficient?.()){SPEC.stats.skippedPower++;return false;}
     return true;
   }
   // Only clear intent starts work.
@@ -5230,7 +5230,7 @@ globalThis.AtriumPolygonPour=(()=>{
     if(!doc||SPEC.run||pooled!=null||doc.pcbDrawing?.sourceFill||(doc.pcbDrawing?.pours||[]).some(r=>r.polygon==null)||!specAllowed())return false;
     const defs=H.defs(),rev=H.revision(),pool=solvePool();
     const run={doc,rev,reason};SPEC.run=run;
-    const still=()=>!run.stopped&&editorVisible()&&!globalThis.AtriumPower?.efficient?.()&&H.doc?.()===doc&&H.revision()===rev&&pooled==null;
+    const still=()=>!run.stopped&&editorVisible()&&!globalThis.WafflePower?.efficient?.()&&H.doc?.()===doc&&H.revision()===rev&&pooled==null;
     try{
       await yieldTurn();
       if(!still()){SPEC.stats.stopped++;return false;}
@@ -5303,7 +5303,7 @@ globalThis.AtriumPolygonPour=(()=>{
     let kept=[];
     if(imported.length){
       const base={...doc,items:(doc.items||[]).filter(i=>i.kind!=="polygon")};
-      const stamp=drawing.importedPourSignature??doc.sourcePourSignature,baseSig=AtriumPCBPours.signature(base,defs,copperProject(doc,options),false,options.rules);
+      const stamp=drawing.importedPourSignature??doc.sourcePourSignature,baseSig=WafflePCBPours.signature(base,defs,copperProject(doc,options),false,options.rules);
       const owned=new Set(polygons(doc).map(p=>p.layer+"\u0000"+(p.net||"")));
       if(stamp&&baseSig===stamp){
         kept=imported.filter(r=>!owned.has(r.layer+"\u0000"+(r.net||"")));
@@ -5317,7 +5317,7 @@ globalThis.AtriumPolygonPour=(()=>{
     // Failed and skipped dependent pours keep their old copper and stamps for display and undo.
     for(const f of result.failed||[])repoured.delete(f.id);
     for(const id of result.blocked||[])repoured.delete(id);
-    if(result.unverified)globalThis.AtriumPourMarker.write(drawing,result.unverified);
+    if(result.unverified)globalThis.WafflePourMarker.write(drawing,result.unverified);
     if((doc.items||[]).some(i=>i.sourcePour!=null&&repoured.has(i.sourcePour))){
       let w=0;for(const i of doc.items)if(!(i.sourcePour!=null&&repoured.has(i.sourcePour)))doc.items[w++]=i;
       result.removedTracks=doc.items.length-w;doc.items.length=w;
@@ -5330,7 +5330,7 @@ globalThis.AtriumPolygonPour=(()=>{
     const plan=options.plan&&options.plan.result===result&&!imported.length&&!result.removedTracks?options.plan:null;
     if(all.length){
       drawing.pours=all;
-      const sig=plan?plan.sig:(!result.removedTracks&&publication.sig)||AtriumPCBPours.signature(doc,defs,copperProject(doc,options),false,options.rules);
+      const sig=plan?plan.sig:(!result.removedTracks&&publication.sig)||WafflePCBPours.signature(doc,defs,copperProject(doc,options),false,options.rules);
       if(sig)doc.sourcePourSignature=sig;
     }else{
       delete drawing.pours;delete doc.sourcePourSignature;
@@ -5354,7 +5354,7 @@ globalThis.AtriumPolygonPour=(()=>{
     }
     // options.detached (outputCopper): a copy for outputs; the document's regions keep their canvas caches.
     if(!options.detached){noteFailures(doc,result);noteRefills(doc,result,repoured);}
-    if(!options.detached){globalThis.AtriumPCBPours?.release?.(previous,all);globalThis.AtriumCanvasFast?.releasePours?.(previous,all);}
+    if(!options.detached){globalThis.WafflePCBPours?.release?.(previous,all);globalThis.WaffleCanvasFast?.releasePours?.(previous,all);}
     return result;
   }
   // What apply(doc, defs, {...options, result}) will store, computed without touching the
@@ -5374,7 +5374,7 @@ globalThis.AtriumPolygonPour=(()=>{
     const signatures=basis?yield* regionSignatureSteps(basis,d.pours,chunk):
       yield* polygonSignatureSteps(view,defs,scopedBoardView(doc,defs,{...options,rules:pourRules(doc,options)}),chunk);
     // options.boardSig: P.signatureSteps of this board, computed ahead (it reads no pour).
-    const sig=options.boardSig??(yield* AtriumPCBPours.signatureSteps(view,defs,chunk,copperProject(doc,options),false,options.rules));
+    const sig=options.boardSig??(yield* WafflePCBPours.signatureSteps(view,defs,chunk,copperProject(doc,options),false,options.rules));
     return {result,signatures,sig};
   }
   // A stored contour is authored by a verified import or a committed repour. Bind its
@@ -5469,7 +5469,7 @@ globalThis.AtriumPolygonPour=(()=>{
   function staleFromSignatures(doc,now){
     const d=doc.pcbDrawing,stored=storedInputs(doc,now);
     if(d?.pourSignatures&&d.pourSignatureVersion!==SIGNATURE_VERSION)return Object.keys(now);
-    const owners=globalThis.AtriumPourMarker.read(d),unverified=owners?.length?new Set(owners):null;
+    const owners=globalThis.WafflePourMarker.read(d),unverified=owners?.length?new Set(owners):null;
     return Object.keys(now).filter(id=>stored[id]!==now[id]||unverified?.has(id));
   }
   function current(doc,defs,options){
@@ -5497,9 +5497,9 @@ globalThis.AtriumPolygonPour=(()=>{
         const pool=solvePool();
         return repourPooled(doc,H.defs?.()||defs,{...options,project:H.project?.()||options.project},edit,info,pool?.available?pool:null);
       };
-      if(!globalThis.AtriumWorkerPool&&typeof Worker==="function"&&globalThis.AtriumLazy?.need){
+      if(!globalThis.WaffleWorkerPool&&typeof Worker==="function"&&globalThis.WaffleLazy?.need){
         info("Repouring polygon pours…");
-        return AtriumLazy.need("AtriumWorkerPool").then(start,start);
+        return WaffleLazy.need("WaffleWorkerPool").then(start,start);
       }
       return start();
     }
@@ -5516,21 +5516,21 @@ globalThis.AtriumPolygonPour=(()=>{
   let stateMemo=null;
   const ruleLoads=new Map(),ruleLoadFailures=new Set();
   function copperProject(doc,options){
-    const G=globalThis,H=live.host,active=H?.doc?.()===doc?H.project?.():G.AtriumNavHost?.project?.();
-    return options?.project??G.AtriumSignals?.projectOf?.(doc)??(active?.documents?.includes(doc)?active:undefined);
+    const G=globalThis,H=live.host,active=H?.doc?.()===doc?H.project?.():G.WaffleNavHost?.project?.();
+    return options?.project??G.WaffleSignals?.projectOf?.(doc)??(active?.documents?.includes(doc)?active:undefined);
   }
   function ruleDependency(doc,options){
     const G=globalThis,project=copperProject(doc,options);
-    if((!G.AtriumRules?.stored||!G.AtriumProjectRules)&&(project?.rules!=null||options?.rules?.list||doc.rules?.list))
-      return "AtriumRules";
-    if(G.AtriumDesignQuery)return null;
-    const book=pourRules(doc,{...options,project}),lazy=G.AtriumLazy?.needsRuleQuery;
-    const needs=lazy || G.AtriumRuleScopeDemand;
+    if((!G.WaffleRules?.stored||!G.WaffleProjectRules)&&(project?.rules!=null||options?.rules?.list||doc.rules?.list))
+      return "WaffleRules";
+    if(G.WaffleDesignQuery)return null;
+    const book=pourRules(doc,{...options,project}),lazy=G.WaffleLazy?.needsRuleQuery;
+    const needs=lazy || G.WaffleRuleScopeDemand;
     const copper=book?.version===1?book:book?.list?{...book,list:book.list.filter(r=>copperRuleTypes.has(r.type))}:null;
-    return copper && needs(copper,"pcb",{detached:!lazy})?"AtriumDesignQuery":null;
+    return copper && needs(copper,"pcb",{detached:!lazy})?"WaffleDesignQuery":null;
   }
   function loadRuleDependency(name){
-    const L=globalThis.AtriumLazy;
+    const L=globalThis.WaffleLazy;
     if(typeof L?.need!=="function")return null;
     let load=ruleLoads.get(name);
     if(!load){
@@ -5547,8 +5547,8 @@ globalThis.AtriumPolygonPour=(()=>{
   }
   function queryPending(doc,options){return !!ruleDependency(doc,options);}
   function loadCommonJSRules(name){
-    if(typeof globalThis.AtriumLazy?.need==="function"||typeof module==="undefined"||typeof require!=="function")return false;
-    if(name==="AtriumRules")require("../checks/rules.js");
+    if(typeof globalThis.WaffleLazy?.need==="function"||typeof module==="undefined"||typeof require!=="function")return false;
+    if(name==="WaffleRules")require("../checks/rules.js");
     else require("../checks/design-query.js");
     return !!globalThis[name];
   }
@@ -5588,7 +5588,7 @@ globalThis.AtriumPolygonPour=(()=>{
   // The optional length provider can affect a cached verdict only for a
   // compiled scope that reads a measured net length. Query plans declare it.
   function readsNetLength(doc,defs,options){
-    const R=globalThis.AtriumRules;
+    const R=globalThis.WaffleRules;
     if(!R?.compiled)return true;
     try{
       const c=R.compiled(doc,{defs,project:copperProject(doc,options),rules:pourRules(doc,options)});
@@ -5598,16 +5598,16 @@ globalThis.AtriumPolygonPour=(()=>{
   }
   function inspectCopper(doc,defs,options={},cachedOnly=false){
     const G=globalThis,H=live.host,project=copperProject(doc,options);
-    const d=doc.pcbDrawing,pours=d?.pours,unverified=G.AtriumPourMarker.read(d);
+    const d=doc.pcbDrawing,pours=d?.pours,unverified=G.WafflePourMarker.read(d);
     const rev=project&&H?.doc?.()===doc&&H.project?.()===project&&
       Object.keys(options).every(k=>k==="project")&&!H.drag?.()?.before?H.revision?.():null;
-    const undo=G.AtriumUndoStore,tracked=rev!=null&&undo?.root?.()===project;
+    const undo=G.WaffleUndoStore,tracked=rev!=null&&undo?.root?.()===project;
     const version=tracked?undo.documentVersions?.(doc,project,true):null;
     const outer=version?undo.outer():null;
-    const environment=rev!=null&&(!tracked||version)?[H,project,undo,G.AtriumLazy,G.AtriumPCBPours,G.AtriumBoardShape,
-      G.AtriumStackup,G.AtriumRules,G.AtriumProjectRules,G.AtriumSignals,G.AtriumDesignQueryRecord,
-      G.AtriumDesignQuery,G.AtriumQuery,G.AtriumHierarchy,G.AtriumAltiumRules,G.AtriumPCBAppearance,
-      G.AtriumComponentClasses,G.AtriumRooms,G.AtriumDFA,G.AtriumLength]:null;
+    const environment=rev!=null&&(!tracked||version)?[H,project,undo,G.WaffleLazy,G.WafflePCBPours,G.WaffleBoardShape,
+      G.WaffleStackup,G.WaffleRules,G.WaffleProjectRules,G.WaffleSignals,G.WaffleDesignQueryRecord,
+      G.WaffleDesignQuery,G.WaffleQuery,G.WaffleHierarchy,G.WaffleAltiumRules,G.WafflePCBAppearance,
+      G.WaffleComponentClasses,G.WaffleRooms,G.WaffleDFA,G.WaffleLength]:null;
     const m=stateMemo;
     // The rule set the board reads (rules.js stored: a new object whenever the project rule book
     // changes). A rule edit need not move the editor's revision or the board's undo version, and
@@ -5623,7 +5623,7 @@ globalThis.AtriumPolygonPour=(()=>{
       sameInputs=!readsNetLength(doc,defs,options);
       if(sameInputs)m.environment[lengthModule]=environment[lengthModule];
     }
-    if(sameInputs&&(m.rev===rev||version&&H===G.AtriumNavHost&&H.defs?.()===defs))return m.report;
+    if(sameInputs&&(m.rev===rev||version&&H===G.WaffleNavHost&&H.defs?.()===defs))return m.report;
 
     if(cachedOnly)return null;
     const context=project===options.project?options:{...options,project};
@@ -5635,7 +5635,7 @@ globalThis.AtriumPolygonPour=(()=>{
     const imported=report.regions.filter(r=>r.polygon==null).length;
     const dependency=evaluated.size||unpoured.length||imported||source?ruleDependency(doc,context):null;
     if(dependency){
-      report.state=typeof G.AtriumLazy?.need==="function"&&!ruleLoadFailures.has(dependency)?"pending":"unknown";
+      report.state=typeof G.WaffleLazy?.need==="function"&&!ruleLoadFailures.has(dependency)?"pending":"unknown";
       report.reason=dependency;
     }else if((evaluated.size||source)&&H?.project?.()===project&&folderPourDependencies(H,doc,project)){
       report.state="pending";
@@ -5648,7 +5648,7 @@ globalThis.AtriumPolygonPour=(()=>{
       // The status read already walks the source items and, when stale, signs
       // the effective polygon inputs. Keep both results for this editor revision.
       const check=source&&environment&&version?{drawing:d,saved:doc.sourcePourSignature??d.sourceHatchSignature,revision:rev}:null;
-      const boardMatch=()=>matched??=!!G.AtriumPCBPours?.matchesSignature?.(doc,defs,project,options.rules,check||undefined);
+      const boardMatch=()=>matched??=!!G.WafflePCBPours?.matchesSignature?.(doc,defs,project,options.rules,check||undefined);
       if(imported)report.imported={count:imported,fresh:importedFresh(doc,defs,context,boardMatch)};
       const rawVerified=source&&boardMatch();
       if(check){check.verified=!!rawVerified;sourceChecks.set(report,check);}
@@ -5702,8 +5702,8 @@ globalThis.AtriumPolygonPour=(()=>{
     for(const p of doc.items||[])if(set.has(p.id)&&p.copperBasis)delete p.copperBasis;
     if(d.pours)d.pours=d.pours.filter(r=>!set.has(r.polygon));
     if(d.pourSignatures)for(const id of set)delete d.pourSignatures[id];
-    const unverified=globalThis.AtriumPourMarker.read(d);
-    if(unverified)globalThis.AtriumPourMarker.write(d,unverified.filter(id=>!set.has(id)));
+    const unverified=globalThis.WafflePourMarker.read(d);
+    if(unverified)globalThis.WafflePourMarker.write(d,unverified.filter(id=>!set.has(id)));
     if(!d.pours?.length){delete d.pours;delete doc.sourcePourSignature;}
     if(!Object.keys(d.pourSignatures||{}).length){delete d.pourSignatures;delete d.pourSignatureVersion;}
   }
@@ -5768,7 +5768,7 @@ globalThis.AtriumPolygonPour=(()=>{
   // (as a pour would) and records the polygons' signatures, so the stored
   // copper counts for connectivity until the board changes near it.
   const TOUCH=.002;
-  const {pointSegmentDistanceSquared: segDist2, segmentDistanceSquared} = globalThis.AtriumGeometry;
+  const {pointSegmentDistanceSquared: segDist2, segmentDistanceSquared} = globalThis.WaffleGeometry;
   // Distance from a core (point, segment or convex land) to stored copper.
   function touchesStoredCopper({inside,band,edges:E,lists},center,core,limit,box){
     if(inside(center[0],center[1]))return true;
@@ -5791,10 +5791,10 @@ globalThis.AtriumPolygonPour=(()=>{
     const groups=new Map(),index=new Map(),links=new Map(regions.map(r=>[r,new Map()]));
     for(const r of regions){if(!r.net||!COPPER.test(r.layer||""))continue;const k=r.layer+"\u0000"+r.net;let l=groups.get(k);if(!l)groups.set(k,l=[]);l.push(r);}
     function visit(list,core,radius,center,link){
-      const m=radius+TOUCH,box=clipBox(Atrium.bounds(core),m);
+      const m=radius+TOUCH,box=clipBox(Waffle.bounds(core),m);
       for(const r of list){
         if(!areaOverlaps(box,r.bounds))continue;
-        let x=index.get(r);if(!x)index.set(r,x=AtriumPCBPours.edgeBands(rings(r),null,r.bounds));
+        let x=index.get(r);if(!x)index.set(r,x=WafflePCBPours.edgeBands(rings(r),null,r.bounds));
         if(touchesStoredCopper(x,center,core,m,box))links.get(r).set(link.join("\u0000"),link);
       }
     }
@@ -5833,7 +5833,7 @@ globalThis.AtriumPolygonPour=(()=>{
   // A first board inspection can finish importing stored copper after the project opened.
   // Include those derived fields in the next checkpoint, even if the user edits a different sheet.
   function noteAdoption(doc,hint){
-    const undo=globalThis.AtriumUndoStore,project=undo?.root?.();
+    const undo=globalThis.WaffleUndoStore,project=undo?.root?.();
     if(project?.documents?.includes(doc))undo.touch(project,hint);
   }
   function adopt(doc,defs,options={},repair=true,publication){
@@ -5841,7 +5841,7 @@ globalThis.AtriumPolygonPour=(()=>{
     if(!source||!rulesReadyForEdit(doc,options))return false;
     const mode=doc.pcbDrawing.sourceFill;
     if(source==="legacy"){
-      if(!globalThis.AtriumPCBPours?.matchesSignature?.(doc,defs,copperProject(doc,options),options.rules,publication))return false;
+      if(!globalThis.WafflePCBPours?.matchesSignature?.(doc,defs,copperProject(doc,options),options.rules,publication))return false;
       doc.pcbDrawing.sourceFill=true;
       delete doc.pcbDrawing.pourSignatures;
       delete doc.pcbDrawing.pourSignatureVersion;
@@ -5868,7 +5868,7 @@ globalThis.AtriumPolygonPour=(()=>{
     // for the normal live queue or Repour All, and never publish ambiguous imported copper.
     const saved=doc.sourcePourSignature??d.sourceHatchSignature;
     const verified=verifiedArchive||(publication?.drawing===d&&publication.saved===saved?publication.verified:
-      globalThis.AtriumPCBPours?.matchesSignature?.(doc,defs,copperProject(doc,options),options.rules,publication));
+      globalThis.WafflePCBPours?.matchesSignature?.(doc,defs,copperProject(doc,options),options.rules,publication));
     if(!verified){
       const ids=repair?unverifiedZones(doc):[];
       if(!ids.length)return false;
@@ -5881,11 +5881,11 @@ globalThis.AtriumPolygonPour=(()=>{
     for(const i of doc.items)if(i.sourcePour!=null&&signed[i.sourcePour]==null)ids.add(i.sourcePour);
     if(regions.length)try{linkStored(doc,defs,regions);}catch(e){
       if(!(e instanceof RangeError)||e.message!=="Curve point budget exceeded.")throw e;
-      globalThis.AtriumDiagnostics?.record?.("pour-failed",failureText(e));return false;
+      globalThis.WaffleDiagnostics?.record?.("pour-failed",failureText(e));return false;
     }
     delete d.sourceFill;
     delete d.sourceHatchSignature;
-    if(d.pours?.length&&needsScopeTrace(pourRules(doc,options)))doc.sourcePourSignature=publication?.sig||AtriumPCBPours.signature(doc,defs,copperProject(doc,options),false,options.rules);
+    if(d.pours?.length&&needsScopeTrace(pourRules(doc,options)))doc.sourcePourSignature=publication?.sig||WafflePCBPours.signature(doc,defs,copperProject(doc,options),false,options.rules);
     if(!ids.size)return false;
     const sigs=polygonSignatures(doc,defs,options),old=d.pourSignatureVersion===SIGNATURE_VERSION?d.pourSignatures||{}:{},next={...old};
     for(const id of ids)if(sigs[id]!=null)next[id]=sigs[id];
@@ -5903,8 +5903,8 @@ globalThis.AtriumPolygonPour=(()=>{
     // These checks bracket an authored edit, so never reuse the host's prior revision.
     const before=hasPours?inspectCopper(doc,defs,{...options,rules:pourRules(doc,options)}):null;
     const base=()=>({...doc,items:doc.items.filter(i=>i.kind!=="polygon")});
-    const boardStamp=hasPours?AtriumPCBPours.signature(doc,defs,project):null;
-    const importStamp=drawing?.importedPourSignature?AtriumPCBPours.signature(base(),defs,project):null;
+    const boardStamp=hasPours?WafflePCBPours.signature(doc,defs,project):null;
+    const importStamp=drawing?.importedPourSignature?WafflePCBPours.signature(base(),defs,project):null;
     commit();
     if(!before||!rulesReadyForEdit(doc,options))return {kept:0,repoured:0};
 
@@ -5917,8 +5917,8 @@ globalThis.AtriumPolygonPour=(()=>{
       const signatures=polygonSignatures(doc,defs,options),next={...(drawing.pourSignatures||{})};
       for(const id of keep)if(signatures[id]!=null)next[id]=signatures[id];
       drawing.pourSignatures=next;
-      if(boardStamp&&doc.sourcePourSignature===boardStamp)doc.sourcePourSignature=AtriumPCBPours.signature(doc,defs,project);
-      if(importStamp&&drawing.importedPourSignature===importStamp)drawing.importedPourSignature=AtriumPCBPours.signature(base(),defs,project);
+      if(boardStamp&&doc.sourcePourSignature===boardStamp)doc.sourcePourSignature=WafflePCBPours.signature(doc,defs,project);
+      if(importStamp&&drawing.importedPourSignature===importStamp)drawing.importedPourSignature=WafflePCBPours.signature(base(),defs,project);
     }
     let repoured=0;
     if(rest.length){
@@ -5987,8 +5987,8 @@ globalThis.AtriumPolygonPour=(()=>{
   /** @param {{toLayer?: (layer: string) => LayerName, netName?: (index: number) => string}} [options] */
   function fromAltium(p,options={}){
     const {toLayer,netName}=options;
-    // The conversion lives in pcb-import.js (AtriumPCB), which the import worker also loads.
-    const q=globalThis.AtriumPCB?.polygon?.({POLYGONTYPE:"Polygon",...p},{toLayer,netName});
+    // The conversion lives in pcb-import.js (WafflePCB), which the import worker also loads.
+    const q=globalThis.WafflePCB?.polygon?.({POLYGONTYPE:"Polygon",...p},{toLayer,netName});
     if(!q)throw Error("Unsupported Altium polygon record.");
     const {points,kind,closed,...fields}=q;
     return make(points,fields);
@@ -6017,7 +6017,7 @@ globalThis.AtriumPolygonPour=(()=>{
   function noteKnown(){for(const d of live.host?.project?.()?.documents||[])if(d.kind==="pcb"&&!known.has(d.id))known.set(d.id,new Set((d.items||[]).filter(i=>i.kind==="polygon").map(i=>i.id)));}
   const added=(doc,id)=>{const k=known.get(doc.id);if(!k||k.has(id))return false;const i=(doc.items||[]).find(x=>x.id===id);return !!i&&!i.shelved&&!i.cutout;}; // known pours first: no item scan per pour
   function evaluatedPours(doc){
-    const d=doc.pcbDrawing,ids=new Set([...Object.keys(d?.pourSignatures||{}),...(globalThis.AtriumPourMarker.read(d)||[])]);
+    const d=doc.pcbDrawing,ids=new Set([...Object.keys(d?.pourSignatures||{}),...(globalThis.WafflePourMarker.read(d)||[])]);
     if(d)for(const p of doc.items||[])if(p.kind==="polygon"&&p.copperBasis)ids.add(p.id);
     for(const r of d?.pours||[])if(r.polygon!=null)ids.add(r.polygon);
     return ids;
@@ -6039,14 +6039,14 @@ globalThis.AtriumPolygonPour=(()=>{
   }
   const live={mode:null,host:null,timer:null,running:null,again:false,failed:null,last:null,cache:null,worker:null,workerBroken:false,seq:0,waiters:new Map()};
   const canMirror=()=>!live.remoteDisabled&&live.remoteEnabled!==false&&typeof Worker==="function"&&
-    !!globalThis.document?.baseURI&&!!(globalThis.AtriumLivePourClient||globalThis.AtriumLazy?.need);
-  function editorVisible(){return globalThis.AtriumPower?.visible?.()!==false;}
+    !!globalThis.document?.baseURI&&!!(globalThis.WaffleLivePourClient||globalThis.WaffleLazy?.need);
+  function editorVisible(){return globalThis.WafflePower?.visible?.()!==false;}
   const copperRuleTypes=new Set(["clearance","polygonConnect","width"]);
   function copperRuleScopes(doc,project){
     return (pourRules(doc,{project})?.list||[]).filter(r=>r.enabled!==false&&copperRuleTypes.has(r.type))
       .flatMap(r=>[r.scope,r.scope2]).filter(Boolean);
   }
-  const scopeSelector=scope=>globalThis.AtriumDesignQueryRecord?.toSelector?.(scope)||scope;
+  const scopeSelector=scope=>globalThis.WaffleDesignQueryRecord?.toSelector?.(scope)||scope;
   function scopedWorkerSnapshot(doc,project){
     // A fresh project identity invalidates the spatial and scalar scope indexes.
     return copperRuleScopes(doc,project).some(scope=>scope.kind==="query"||
@@ -6074,7 +6074,7 @@ globalThis.AtriumPolygonPour=(()=>{
       }
       const selector=scopeSelector(scope);
       if(selector.kind==="query"||!selector.kind){
-        const parsed=globalThis.AtriumDesignQueryParser?.parse?.(scope.source);
+        const parsed=globalThis.WaffleDesignQueryParser?.parse?.(scope.source);
         if(!parsed?.ok||scopeUsesSheets(parsed.ast))needsSheets=true;
       }else if(!boardScopeFamilies.has(selector.kind))needsSheets=true;
     }
@@ -6118,7 +6118,7 @@ globalThis.AtriumPolygonPour=(()=>{
     if(!ids.length)return {ids,all,next:[]};
 
     const result=yield* repourSteps(doc,defs,{...options,only:ids});
-    const boardSig=yield* pauses(AtriumPCBPours.signatureSteps(doc,defs,SLICE_CHUNK,project));
+    const boardSig=yield* pauses(WafflePCBPours.signatureSteps(doc,defs,SLICE_CHUNK,project));
     const plan=yield* pauses(commitPlanSteps(doc,defs,{...options,only:ids,result,boardSig},SLICE_CHUNK,basis));
     const view={...doc,pcbDrawing:{...(drawing||{annotations:{}})}};
     apply(view,defs,{...scopedBoardView(doc,defs,options),only:ids,plan,result,detached:true,derived:true});
@@ -6138,16 +6138,16 @@ globalThis.AtriumPolygonPour=(()=>{
   const SLICE_MS=8,SLICE_MAX=40,SLICE_CHUNK=1500;
   const slot=fn=>globalThis.requestIdleCallback?globalThis.requestIdleCallback(fn,{timeout:50}):setTimeout(fn,0);
   // Without requestIdleCallback (WebKit) the repour starts after the edit's frame is drawn (idle.js).
-  const idle=fn=>globalThis.requestIdleCallback?globalThis.requestIdleCallback(fn,{timeout:150}):globalThis.AtriumIdle?.afterFrame?AtriumIdle.afterFrame(fn):setTimeout(fn,0);
+  const idle=fn=>globalThis.requestIdleCallback?globalThis.requestIdleCallback(fn,{timeout:150}):globalThis.WaffleIdle?.afterFrame?WaffleIdle.afterFrame(fn):setTimeout(fn,0);
   function liveMode(){
     if(live.mode)return live.mode;
-    let v=null;try{v=(globalThis.AtriumPref||globalThis.AtriumPrefs)?.get?.("pcb.livePours");}catch{v=null;}
+    let v=null;try{v=(globalThis.WafflePref||globalThis.WafflePrefs)?.get?.("pcb.livePours");}catch{v=null;}
     return v==="manual"?"manual":"live";
   }
   function setLiveMode(mode){
     live.mode=mode==="manual"?"manual":"live";
-    try{globalThis.AtriumPrefs?.set?.("pcb.livePours",live.mode);}catch{/* not stored */}
-    try{globalThis.AtriumNavCommon?.setChecked?.("pour-live",live.mode==="live");}catch{/* no menu */}
+    try{globalThis.WafflePrefs?.set?.("pcb.livePours",live.mode);}catch{/* not stored */}
+    try{globalThis.WaffleNavCommon?.setChecked?.("pour-live",live.mode==="live");}catch{/* no menu */}
     stateMemo=null;live.cache=null;live.host?.invalidate?.();
     if(live.mode==="live")schedule();
     else{live.client?.close();cancelExact();stopRun(live.running?.control);live.deferred=false;forgetTilePreview();}
@@ -6263,7 +6263,7 @@ globalThis.AtriumPolygonPour=(()=>{
     if(!error&&!marked.length)return true;
     if(marked.length)H.derive(()=>{
       const drawing=doc.pcbDrawing||={annotations:{}};
-      globalThis.AtriumPourMarker.write(drawing,marked);
+      globalThis.WafflePourMarker.write(drawing,marked);
       if(error){
         // Keep failed inputs dormant. An ordinary pause can retry on resume.
         const eligible=new Set(marked);
@@ -6280,7 +6280,7 @@ globalThis.AtriumPolygonPour=(()=>{
     return true;
   }
   function publishLiveCopper(host,doc,commit){
-    const span=globalThis.AtriumDiagnostics?.performance?.begin("pours","publish");
+    const span=globalThis.WaffleDiagnostics?.performance?.begin("pours","publish");
     try{host.derive(commit,{source:"pours",touched:hintFor(doc)});span?.end("completed");}
     catch(error){span?.end("failed");throw error;}
   }
@@ -6307,7 +6307,7 @@ globalThis.AtriumPolygonPour=(()=>{
     // Both live refill paths wait for the compiler to interpret scoped rules.
     const dependency=ruleDependency(doc,{project});
     if(dependency){
-      if(!ruleLoadFailures.has(dependency))loadRuleDependency(dependency)?.catch(error=>globalThis.AtriumDiagnostics?.failed?.(error));
+      if(!ruleLoadFailures.has(dependency))loadRuleDependency(dependency)?.catch(error=>globalThis.WaffleDiagnostics?.failed?.(error));
       return;
     }
     if(doc?.kind==="pcb"&&folderPourDependencies(H,doc,project)){waitForFolder(H,doc,project);wakeSettle();return;}
@@ -6321,11 +6321,11 @@ globalThis.AtriumPolygonPour=(()=>{
     live.running=request;live.again=false;
     let fallback=false,again=false;
     try{
-      const lazy=globalThis.AtriumLazy;
-      const C=globalThis.AtriumLivePourClient||await lazy.need("AtriumLivePourClient");
+      const lazy=globalThis.WaffleLazy;
+      const C=globalThis.WaffleLivePourClient||await lazy.need("WaffleLivePourClient");
       // Body-distance scopes need the same measured outlines in the editor's
       // direct inspections and in the worker. Demand their reader on first use.
-      if(scopedWorkerSnapshot(doc,project)&&!globalThis.AtriumDFA&&lazy?.need)await lazy.need("AtriumDFA");
+      if(scopedWorkerSnapshot(doc,project)&&!globalThis.WaffleDFA&&lazy?.need)await lazy.need("WaffleDFA");
       if(!still())return;
       const client=live.client??=C.create();
       const r=await client.refill(doc,defs,project,journal,known.get(doc.id)||new Set(),failures(doc),still);
@@ -6342,8 +6342,8 @@ globalThis.AtriumPolygonPour=(()=>{
         // buffers can continue to use them. All new regions arrive encoded.
         const previous=doc.pcbDrawing?.pours||[];
         // A region held as runs comes as its fields and run keys; its runs are the ones sent with it or
-        // the ones the regions here already hold (AtriumPCBPours.fromRuns, runLookup).
-        const C=AtriumPCBPours,lookup=r.rows.some(row=>row?.fields)?C.runLookup(previous):null;
+        // the ones the regions here already hold (WafflePCBPours.fromRuns, runLookup).
+        const C=WafflePCBPours,lookup=r.rows.some(row=>row?.fields)?C.runLookup(previous):null;
         const regions=r.rows.map(row=>typeof row==="number"?previous[row]:row?.fields?C.fromRuns(row.fields,row.runs,r.runs,lookup):row);
         if(regions.some(region=>!region||!C.hasData(region)))throw Error("The live pour worker returned incomplete copper.");
         await new Promise(resolve=>slot(resolve));
@@ -6355,12 +6355,12 @@ globalThis.AtriumPolygonPour=(()=>{
           for(const key of ["importedPourSignature","sourceHatchSignature","pourSignatures","pourSignatureVersion"]){
             if(own(r.drawing,key))drawing[key]=r.drawing[key];else delete drawing[key];
           }
-          globalThis.AtriumPourMarker.write(drawing,r.unverified);
+          globalThis.WafflePourMarker.write(drawing,r.unverified);
           if(r.hasPours)drawing.pours=regions;else delete drawing.pours;
           if(r.stamp)doc.sourcePourSignature=r.stamp;else delete doc.sourcePourSignature;
           noteFailures(doc,r);noteRefills(doc,r,new Set(r.ids));
-          globalThis.AtriumPCBPours?.release?.(previous,regions);
-          globalThis.AtriumCanvasFast?.releasePours?.(previous,regions);
+          globalThis.WafflePCBPours?.release?.(previous,regions);
+          globalThis.WaffleCanvasFast?.releasePours?.(previous,regions);
         });
         client.accept(r,doc,H.defs(),project,journal);
         commit=now()-start;
@@ -6418,7 +6418,7 @@ globalThis.AtriumPolygonPour=(()=>{
       }
     };
     live.running={doc,rev,ids:[],control};
-    const span=globalThis.AtriumDiagnostics?.performance?.begin("pours",fallback?"fallback":"build");
+    const span=globalThis.WaffleDiagnostics?.performance?.begin("pours",fallback?"fallback":"build");
     let outcome="cancelled";
     try{
       const ids=await drive(liveStaleSteps(doc,defs,SLICE_CHUNK),"stale");
@@ -6427,13 +6427,13 @@ globalThis.AtriumPolygonPour=(()=>{
       let result;
       // With a worker pool: the two-stage scheduler of Repour All (repourParallel: every stale pour's
       // stage 1 at once, stage 2 as the pours it reads are done, main-thread steps in short slices),
-      // at most LIVE_WORKERS solves at once, one in Efficiency mode (AtriumPower.efficient()). Else
+      // at most LIVE_WORKERS solves at once, one in Efficiency mode (WafflePower.efficient()). Else
       // one worker, one solve at a time. Both give the same copper. The pour pool may use every
       // core for Repour All; live pours run beside a drag, so they leave the page one core
       // (worker-pool.js cores(): its default reserve) and on two cores do not partition.
       const pool=livePool();
       if(pool){
-        const limit=()=>globalThis.AtriumPower?.efficient?.()?1:Math.min(LIVE_WORKERS,globalThis.AtriumWorkerPool?.cores?.()??LIVE_WORKERS);
+        const limit=()=>globalThis.WafflePower?.efficient?.()?1:Math.min(LIVE_WORKERS,globalThis.WaffleWorkerPool?.cores?.()??LIVE_WORKERS);
         result=await repourParallel(doc,defs,{project:H.project(),only:ids,active:()=>!moved(),control,limit,beforeSlice:()=>waitingReader(doc),onProgress:p=>fillProgress(doc,p)},pool);
         if(!result||moved())throw "moved";
         main+=result.stats.main;steps=Math.max(steps,result.stats.longest);slices.push(["pool",+result.stats.main.toFixed(2)]);
@@ -6459,9 +6459,9 @@ globalThis.AtriumPolygonPour=(()=>{
       const basis=rev!=null&&check?.doc===doc&&check.rev===rev&&check.defs===defs?check.basis:null;
       const plan=await drive(commitPlanSteps(doc,defs,{project:H.project(),only:ids,result},SLICE_CHUNK,basis),"signatures");
       // Paths in batches of about 8 ms (one large region is one step).
-      if(globalThis.AtriumPCBPours?.warm)for(let k=0;k<result.regions.length;){
+      if(globalThis.WafflePCBPours?.warm)for(let k=0;k<result.regions.length;){
         await pause();if(moved())throw "moved";
-        const t=now(),b=budget;timed(()=>{do AtriumPCBPours.warm(result.regions[k++]);while(k<result.regions.length&&now()-t<b);},"paths");
+        const t=now(),b=budget;timed(()=>{do WafflePCBPours.warm(result.regions[k++]);while(k<result.regions.length&&now()-t<b);},"paths");
       }
       await pause();if(moved())throw "moved";
       span?.ready();
@@ -6527,7 +6527,7 @@ globalThis.AtriumPolygonPour=(()=>{
     });
     live.offPower?.();
     let wasVisible=editorVisible();
-    live.offPower=globalThis.AtriumPower?.onChange?.(state=>{
+    live.offPower=globalThis.WafflePower?.onChange?.(state=>{
       if(!state.visible||state.efficient){
         specOnChange();
       }
@@ -6568,13 +6568,13 @@ globalThis.AtriumPolygonPour=(()=>{
     try{globalThis.document?.addEventListener?.("pointermove",dragWatch,{capture:true,passive:true});}catch{/* no DOM */}
     // Preferences › PCB › Interactive editing (prefs.js): repour after edits, and while dragging.
     try{
-      globalThis.AtriumPrefs?.on?.("pcb.livePours",e=>{if((e.value==="manual"?"manual":"live")!==liveMode())setLiveMode(e.value);});
-      globalThis.AtriumPrefs?.on?.("pcb.livePourDrag",e=>{tiles.pref=e.value==="drop"||e.value==="off"?e.value:"live";host.redraw?.();});
+      globalThis.WafflePrefs?.on?.("pcb.livePours",e=>{if((e.value==="manual"?"manual":"live")!==liveMode())setLiveMode(e.value);});
+      globalThis.WafflePrefs?.on?.("pcb.livePourDrag",e=>{tiles.pref=e.value==="drop"||e.value==="off"?e.value:"live";host.redraw?.();});
     }catch{/* no preferences */}
     try{
-      globalThis.AtriumNavCommon?.menuItem?.("tools","repour-selected","Polygon Pours → Repour Selected",{after:"repour",scope:"pcb"});
-      globalThis.AtriumNavCommon?.menuItem?.("tools","pour-live","Polygon Pours → Live Pours",{after:"repour-selected",scope:"pcb",checkable:true});
-      globalThis.AtriumNavCommon?.setChecked?.("pour-live",liveMode()==="live");
+      globalThis.WaffleNavCommon?.menuItem?.("tools","repour-selected","Polygon Pours → Repour Selected",{after:"repour",scope:"pcb"});
+      globalThis.WaffleNavCommon?.menuItem?.("tools","pour-live","Polygon Pours → Live Pours",{after:"repour-selected",scope:"pcb",checkable:true});
+      globalThis.WaffleNavCommon?.setChecked?.("pour-live",liveMode()==="live");
     }catch{/* no menu */}
   }
   // What the canvas should show. In live mode, stale engine pours are about
@@ -6601,7 +6601,7 @@ globalThis.AtriumPolygonPour=(()=>{
   let sourcePreparation=new WeakMap();
   function prepareLiveCopper(doc,defs){
     const H=live.host,project=H?.project?.(),revision=H?.revision?.();
-    if(H?.doc?.()!==doc||H.drag?.()?.before||!globalThis.AtriumLazy?.need)return null;
+    if(H?.doc?.()!==doc||H.drag?.()?.before||!globalThis.WaffleLazy?.need)return null;
     const options={project}, dependency=ruleDependency(doc,options), source=sourceMode(doc);
     if(!dependency&&!source&&!folderPourDependencies(H,doc,project))return null;
     const previous=sourcePreparation.get(doc);
@@ -6614,7 +6614,7 @@ globalThis.AtriumPolygonPour=(()=>{
       if(folderPourDependencies(H,doc,project)){waitForFolder(H,doc,project);return;}
       if(sourceMode(doc)!=="fill")adopt(doc,H.defs?.()||defs,options,false);
       schedule();
-    }).catch(error=>globalThis.AtriumDiagnostics?.failed?.(error)).finally(()=>{
+    }).catch(error=>globalThis.WaffleDiagnostics?.failed?.(error)).finally(()=>{
       preparation.promise=null;
       if(still()){H.invalidate?.();H.redraw?.();}
       else if(sourcePreparation.get(doc)===preparation)sourcePreparation.delete(doc);
@@ -6669,7 +6669,7 @@ globalThis.AtriumPolygonPour=(()=>{
       if(options.solve===false)return pending(requested(active.map(p=>p.id)));
       throw Error("The copper rules need unavailable project members. No outputs were made.");
     }
-    if(report.reason==="AtriumRules"||report.reason==="AtriumDesignQuery"){
+    if(report.reason==="WaffleRules"||report.reason==="WaffleDesignQuery"){
       if(options.solve===false)return pending(requested(active.map(p=>p.id)));
       throw Error(report.state==="pending"?"The design rules' scopes are still loading. Try the outputs again in a moment.":
         "The design rules' scopes cannot be verified. No outputs were made.");
@@ -6710,7 +6710,7 @@ globalThis.AtriumPolygonPour=(()=>{
     const stamp=doc.pcbDrawing?.importedPourSignature??doc.sourcePourSignature;
     if(!stamp)return false;
     const base={...doc,items:doc.items.filter(i=>i.kind!=="polygon")};
-    return AtriumPCBPours.signature(base,defs,context.project,false,context.rules)===stamp;
+    return WafflePCBPours.signature(base,defs,context.project,false,context.rules)===stamp;
   }
   // Editor: resolves once the stored copper of `doc` is the exact fill (outputCopper "current" or "none"),
   // waiting for the live repour or a Repour All in flight, else starting Repour All itself (its progress
@@ -6738,8 +6738,8 @@ globalThis.AtriumPolygonPour=(()=>{
           await queryReady(doc,o);
           if(signal?.aborted)throw abort();
         }
-        if(H?.doc?.()===doc&&scopedWorkerSnapshot(doc,H.project?.())&&!globalThis.AtriumDFA){
-          await globalThis.AtriumLazy?.need?.("AtriumDFA");
+        if(H?.doc?.()===doc&&scopedWorkerSnapshot(doc,H.project?.())&&!globalThis.WaffleDFA){
+          await globalThis.WaffleLazy?.need?.("WaffleDFA");
           if(signal?.aborted)throw abort();
         }
         const project=H?.project?.(), owned=!!H?.folderProject?.()&&project?.documents?.includes(doc);
@@ -6884,7 +6884,7 @@ globalThis.AtriumPolygonPour=(()=>{
   function makeTileWorker(){
     if(tiles.broken||typeof Worker!=="function"||typeof Blob!=="function"||typeof globalThis.URL?.createObjectURL!=="function")return null;
     try{
-      const src='"use strict";const TAU=Math.PI*2;const {step:roundStep,envelope:roundEnvelope}='+AtriumGeometryCurves.roundProjectionSource()+';'+(globalThis.AtriumEngine?.workerSource?.()||"")+'const PourCore='+PourCore.toString()+';const offsetRing='+offsetRing.toString()+
+      const src='"use strict";const TAU=Math.PI*2;const {step:roundStep,envelope:roundEnvelope}='+WaffleGeometryCurves.roundProjectionSource()+';'+(globalThis.WaffleEngine?.workerSource?.()||"")+'const PourCore='+PourCore.toString()+';const offsetRing='+offsetRing.toString()+
         ';const PourTiles='+PourTiles.toString()+';const tileMessage='+tileMessage.toString()+';const T=PourTiles(PourCore(),offsetRing);\n'+
         'const reply=r=>postMessage(r.msg,r.transfer);onmessage=e=>{try{reply(tileMessage(T,e.data,reply));}catch(err){postMessage({id:e.data.id,error:String(err&&err.stack||err)});}};';
       const url=URL.createObjectURL(new Blob([src],{type:"text/javascript"})),w=new Worker(url);
@@ -7005,7 +7005,7 @@ globalThis.AtriumPolygonPour=(()=>{
     let smart=false;
     for(const p of polygons(doc)){const {outline,...s}=settings(p);h.value(p.id);h.value(s);h.value(outline);smart||=variableConnections(s,connectRules);}
     h.value(doc.outline||null);
-    {const ch=(()=>{try{return globalThis.AtriumBoardShape?.holes?.(doc)||null;}catch{return null;}})();if(ch?.length)h.value(ch);}
+    {const ch=(()=>{try{return globalThis.WaffleBoardShape?.holes?.(doc)||null;}catch{return null;}})();if(ch?.length)h.value(ch);}
     h.value(rules);
     if(smart)h.value(doc.stackup||null);
     return h.hex();
@@ -7164,9 +7164,9 @@ globalThis.AtriumPolygonPour=(()=>{
   // already shown (`shown`), they snap in: hiding them for a frame would flash older copper.
   const FADE_MAX_MS=8;
   function fadePatches(out,doc,shown,staged){
-    const M=globalThis.AtriumMotion;if(!M?.animate||M.level?.()==="off")return;
+    const M=globalThis.WaffleMotion;if(!M?.animate||M.level?.()==="off")return;
     tiles.fade?.cancel?.(true);
-    if(M.level?.()!=="full"||(globalThis.AtriumCanvasFast?.lastBoardMs?.()||0)>FADE_MAX_MS||pourVertices(doc)>DRAG_DRAW_MAX){
+    if(M.level?.()!=="full"||(globalThis.WaffleCanvasFast?.lastBoardMs?.()||0)>FADE_MAX_MS||pourVertices(doc)>DRAG_DRAW_MAX){
       // A journal edit already owns a geometry redraw. Let that frame show its
       // tile if the worker won the race, or show it on the next redraw.
       if(!shown&&!staged)holdPatches();
@@ -7194,7 +7194,7 @@ globalThis.AtriumPolygonPour=(()=>{
     if(gone.length)bumpTiles(gone);
     return gone.length>0;
   }
-  // What the tile patches change on screen, for the canvas's retained board (AtriumPCBPours.view and
+  // What the tile patches change on screen, for the canvas's retained board (WafflePCBPours.view and
   // viewDamage): every display version records the clip rectangles of the patches it shows, hides,
   // fades or replaces (null: unknown). A patch draws only inside its rectangles (paintPatch), and so
   // does the clipping out of the stored copper under it.
@@ -7232,7 +7232,7 @@ globalThis.AtriumPolygonPour=(()=>{
   // The pours the canvas paints: the stored regions plus a patch region per pour with tiles
   // shown. Stored regions of a patched pour are clipped out of its patch (pcb-pours.js paint).
   // What the canvas paints: displayTiles, through the Repour All progress display (pour-anim.js) when loaded.
-  function displayPours(doc){const l=displayTiles(doc),A=globalThis.AtriumPourAnim;return A?.display?A.display(doc,l):l;}
+  function displayPours(doc){const l=displayTiles(doc),A=globalThis.WafflePourAnim;return A?.display?A.display(doc,l):l;}
   function displayTiles(doc){
     const pours=doc?.pcbDrawing?.pours;
     if(!tiles.patches.size||tiles.hold||!Array.isArray(pours)||!currentTilePreview(doc))return pours;
@@ -7275,18 +7275,18 @@ globalThis.AtriumPolygonPour=(()=>{
     }
     return true;
   }
-  if(globalThis.AtriumPCBPours&&Object.isExtensible?.(globalThis.AtriumPCBPours)!==false)try{
-    globalThis.AtriumPCBPours.paintHook=paintPatch;
-    globalThis.AtriumPCBPours.displayHook={version:tileView,damage:tileViewDamage};
+  if(globalThis.WafflePCBPours&&Object.isExtensible?.(globalThis.WafflePCBPours)!==false)try{
+    globalThis.WafflePCBPours.paintHook=paintPatch;
+    globalThis.WafflePCBPours.displayHook={version:tileView,damage:tileViewDamage};
   }catch{/* frozen */}
   function tileReset(){tiles.state=null;tiles.patches.clear();bumpTiles(null);tiles.busy=false;tiles.again=false;tiles.full=false;tiles.quick=false;tiles.only=null;tiles.recorded=null;tiles.building=null;tiles.warm=null;tiles.fullTimer=0;tiles.hold=false;tiles.settle=null;tiles.staged=null;releaseAfterTiles();}
   // ---- the fast path: diff, tile worker, patch
   function tilePref(){
     if(tiles.pref)return tiles.pref;
-    let v=null;try{v=(globalThis.AtriumPref||globalThis.AtriumPrefs)?.get?.("pcb.livePourDrag");}catch{v=null;}
+    let v=null;try{v=(globalThis.WafflePref||globalThis.WafflePrefs)?.get?.("pcb.livePourDrag");}catch{v=null;}
     v=v==="drop"||v==="off"||v==="always"?v:"live";
     // Efficiency mode (power.js): pours repaint on the drop, not every drag frame (the same copper after it).
-    try{if(v!=="off"&&globalThis.AtriumPower?.efficient?.())return "drop";}catch{/* no power module */}
+    try{if(v!=="off"&&globalThis.WafflePower?.efficient?.())return "drop";}catch{/* no power module */}
     return v;
   }
   // Following a drag repaints the pours every frame. That costs about 5 ms a frame on the 25.6k
@@ -7296,7 +7296,7 @@ globalThis.AtriumPolygonPour=(()=>{
   function pourVertices(doc){
     const pours=doc?.pcbDrawing?.pours;if(!Array.isArray(pours))return 0;
     let n=vertexCount.get(pours);
-    if(n===undefined){n=0;for(const r of pours)n+=Math.max(0,(AtriumPCBPours.dataLength(r)*3/4-4*(r.count||1))/16);vertexCount.set(pours,n);}
+    if(n===undefined){n=0;for(const r of pours)n+=Math.max(0,(WafflePCBPours.dataLength(r)*3/4-4*(r.count||1))/16);vertexCount.set(pours,n);}
     return n;
   }
   // Start (or restart) the sessions for the host's board.
@@ -7371,11 +7371,11 @@ globalThis.AtriumPolygonPour=(()=>{
     if(clearPatches())live.host?.redraw?.();
   }
   function mirrorTileBoard(doc,project){
-    if(tiles.off||globalThis.AtriumPower?.efficient?.()||!canMirrorBoard(doc,project))return false;
+    if(tiles.off||globalThis.WafflePower?.efficient?.()||!canMirrorBoard(doc,project))return false;
     const drawing=doc.pcbDrawing;
     return !!drawing?.pours?.length&&!drawing.pours.some(r=>r.source!=null)&&
-      !globalThis.AtriumPourMarker.read(drawing)?.length&&!queryPending(doc,{project})&&
-      !copperRuleScopes(doc,project).some(s=>!globalThis.AtriumRules?.kit?.allScope(s));
+      !globalThis.WafflePourMarker.read(drawing)?.length&&!queryPending(doc,{project})&&
+      !copperRuleScopes(doc,project).some(s=>!globalThis.WaffleRules?.kit?.allScope(s));
   }
   // Prepare once in idle time after an accepted fill of the visible board.
   function warmMirrorTiles(H){
@@ -7539,7 +7539,7 @@ globalThis.AtriumPolygonPour=(()=>{
   // a reply that never comes holds nothing back).
   function afterTiles(fn){let done=false;const once=()=>{if(!done){done=true;fn();}};(tiles.after||(tiles.after=[])).push(once);setTimeout(once,250);}
   function releaseAfterTiles(){tiles.releaseRules?.();tiles.releaseRules=null;const l=tiles.after;tiles.after=null;for(const f of l||[])setTimeout(f,0);}
-  const afterFrame=fn=>globalThis.AtriumIdle?.afterFrame?AtriumIdle.afterFrame(fn):setTimeout(fn,0);
+  const afterFrame=fn=>globalThis.WaffleIdle?.afterFrame?WaffleIdle.afterFrame(fn):setTimeout(fn,0);
   // The stored copper is exact for this revision: the patches show the same copper, drop them.
   function tileSettled(doc,rev){
     const H=live.host;if(!H)return;
@@ -7594,7 +7594,7 @@ globalThis.AtriumPolygonPour=(()=>{
     const p=tilePref();
     return !tiles.off&&liveMode()==="live"&&(p==="always"||p==="live"&&pourVertices(doc)<=DRAG_DRAW_MAX)&&!!tiles.state&&tiles.state.doc===doc;
   }
-  globalThis.AtriumNavCommon?.ready?.(attachLive);
+  globalThis.WaffleNavCommon?.ready?.(attachLive);
 
   // ----------------------------------------------------------- SVG preview
   function svgPath(regions){
@@ -7652,7 +7652,7 @@ globalThis.AtriumPolygonPour=(()=>{
   //   unit?:"mm"|"mil", select?(id)}. With `polygon` it edits that item;
   // with `outline` (from a Place » Polygon Pour tool) it creates one.
   function open(ctx){
-    const {doc,defs}=ctx,A=globalThis.Atrium,unit=ctx.unit==="mil"?"mil":"mm";
+    const {doc,defs}=ctx,A=globalThis.Waffle,unit=ctx.unit==="mil"?"mil":"mm";
     const existing=ctx.polygon||null;
     // A new pour starts on ground (or the busiest net) rather than No Net; the dialog says so.
     const autoNet=!existing&&!ctx.net?defaultNet(doc,defs):"";
@@ -7897,7 +7897,7 @@ globalThis.AtriumPolygonPour=(()=>{
     dlg.addEventListener("close",()=>dlg.remove(),{once:true});
     document.body.append(dlg);
     refresh();
-    globalThis.AtriumShell?.adoptDialog?.(dlg, {defaultAction:false}); dlg.showModal();
+    globalThis.WaffleShell?.adoptDialog?.(dlg, {defaultAction:false}); dlg.showModal();
     return dlg;
   }
 
@@ -7905,7 +7905,7 @@ globalThis.AtriumPolygonPour=(()=>{
   function command(action, {doc, defs, project, edit, info}, selected, layer) {
     if (action === "repour") return repour(doc, defs, {project}, edit, info);
     const base = {doc, defs, unit: project.units || "mm", edit, info, layer: layer || "Top", options: {project}};
-    const draw = globalThis.AtriumPCBDraw;
+    const draw = globalThis.WafflePCBDraw;
     if (selected?.kind === "polygon" && !draw?.drawPour) { open({...base, polygon: selected}); return; }
     if (draw?.drawPour(base)) return;
     if (!doc.outline?.length) { info("Set the board perimeter first."); return; }
@@ -7918,7 +7918,7 @@ globalThis.AtriumPolygonPour=(()=>{
       get version(){return tiles.version;},get corrections(){return tiles.corrections||0;},get state(){return tiles.state;},get last(){return tiles.last;},get history(){return tiles.history||[];},get patches(){return tiles.patches;},get busy(){return tiles.busy||!!tiles.building||!!tiles.quick||!!tiles.full;},get pending(){return tiles.busy||!!tiles.quick||!!tiles.only;},
       // A tile preview of the last edit is staged, or holds the rules phase until its patch paints.
       get previewing(){return !!(tiles.state&&tiles.staged?.current?.()||tiles.releaseRules);},
-      setPref(v){tiles.pref=v==="drop"||v==="off"||v==="always"?v:"live";if(tiles.pref!=="always")try{globalThis.AtriumPrefs?.set?.("pcb.livePourDrag",tiles.pref);}catch{/* not stored */}return tiles.pref;},
+      setPref(v){tiles.pref=v==="drop"||v==="off"||v==="always"?v:"live";if(tiles.pref!=="always")try{globalThis.WafflePrefs?.set?.("pcb.livePourDrag",tiles.pref);}catch{/* not stored */}return tiles.pref;},
       useWorker(v){tiles.useWorker=v;},enable(v){tiles.off=!v;if(!v){live.deferred=false;forgetTilePreview();}},reset:tileReset}),
     displayPours,noteView,poolSize(n){POOL_SIZE.n=Math.max(0,Math.floor(+n||0));return POOL_SIZE.n||POOL_WORKERS;},
     live:Object.freeze({attach:attachLive,prepare:prepareLiveCopper,readStored,mode:liveMode,setMode:setLiveMode,schedule,run,get running(){return live.running;},get busy(){return !!(live.timer||live.running||live.deferred);},get last(){return live.last;},usePool(v){if(v!=null)LIVE.pool=!!v;return LIVE.pool;},
@@ -7931,7 +7931,7 @@ globalThis.AtriumPolygonPour=(()=>{
       intent,run:speculate,get running(){return SPEC.run;},get stats(){const p=[...reuseEntries()].filter(e=>e.spec).length;return {...SPEC.stats,intents:{...SPEC.stats.intents},pending:p};},
       reset(){specOnChange();SPEC.run=null;SPEC.stats={intents:{},started:0,completed:0,stopped:0,skippedPower:0,skippedFresh:0,poursSolved:0,used:0,wasted:0,cpuMs:0,usedMs:0,wastedMs:0};}}),
     connections,thermals,connectContext,ipcWidth,
-    signature: (doc,defs,project,rules) => AtriumPCBPours.signature(doc,defs,project,false,rules),
+    signature: (doc,defs,project,rules) => WafflePCBPours.signature(doc,defs,project,false,rules),
     copperBases,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,
     boolean:booleanMm,union,difference,intersection,open,defaultNet,
     mainSolve,_internal:{forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,pool:solvePool,discTemplate,morphOf,rounded,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});

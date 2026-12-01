@@ -1,12 +1,12 @@
 "use strict";
 // Mounted by existing field editors and query inputs. A suggestion never changes the
 // editor's text automatically. One explicit parameter edit goes through normal Undo.
-globalThis.AtriumQueryFieldUI=(()=>{
-  const G=globalThis,F=G.AtriumQueryFields;
+globalThis.WaffleQueryFieldUI=(()=>{
+  const G=globalThis,F=G.WaffleQueryFields;
   const states=new WeakMap();
   let serial=0,activeClose=null;
   function uiButton(doc,label,{variant="secondary",size="sm",ariaLabel,run}={}) {
-    if(G.AtriumUI?.nativeButton)return G.AtriumUI.nativeButton(label,null,null,null,{variant,size,ariaLabel,run});
+    if(G.WaffleUI?.nativeButton)return G.WaffleUI.nativeButton(label,null,null,null,{variant,size,ariaLabel,run});
     const b=doc.createElement("button");
     b.type="button";b.className="ui-button";b.textContent=label;
     if(variant)b.dataset.variant=variant;
@@ -26,7 +26,7 @@ globalThis.AtriumQueryFieldUI=(()=>{
     panel.style.left=Math.round(left)+"px";
     panel.style.top=Math.round(top)+"px";
   }
-  function editor(node,field,{project,host=G.AtriumNavHost,changed,edit}={}) {
+  function editor(node,field,{project,host=G.WaffleNavHost,changed,edit}={}) {
     activeClose?.(false);
     const d=node.ownerDocument,owner=typeof project==="function"?project():project;
     const panel=d.createElement("div"),row=d.createElement("label"),caption=d.createElement("span"),
@@ -56,7 +56,7 @@ globalThis.AtriumQueryFieldUI=(()=>{
         if(typeof project==="function" && project()!==owner || host?.project && host.project()!==owner)throw Error("This project has changed.");
         if(owner?.readOnly || owner?.atriumCompat?.readOnly)throw Error("This parameter is read-only.");
         const unit=input.value.trim();
-        if(!unit || !G.AtriumCalculationCore.units(unit==="m"?"metre":unit))throw Error("Enter a recognized unit.");
+        if(!unit || !G.WaffleCalculationCore.units(unit==="m"?"metre":unit))throw Error("Enter a recognized unit.");
         if(!edit && !host?.edit)throw Error("Open an editable project to declare this unit.");
         const write=()=>F.declare(owner,field,unit);
         const accepted=edit?edit(write,"Declare parameter unit"):host.edit(write,"Declare parameter unit");

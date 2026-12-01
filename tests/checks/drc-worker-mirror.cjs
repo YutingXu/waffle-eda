@@ -14,9 +14,9 @@ const flush = () => new Promise(r => setImmediate(r));
 // The worker's message loop, with the rule engines replaced by a recorder.
 async function queue() {
   const G = globalThis, posted = [], calls = [], gates = new Map();
-  const saved = {postMessage:G.postMessage, onmessage:G.onmessage, AtriumDRCWorker:G.AtriumDRCWorker};
+  const saved = {postMessage:G.postMessage, onmessage:G.onmessage, WaffleDRCWorker:G.WaffleDRCWorker};
   G.postMessage = m => posted.push(m);
-  G.AtriumDRCWorker = {async check(project, doc, defs, request, changes, stopped) {
+  G.WaffleDRCWorker = {async check(project, doc, defs, request, changes, stopped) {
     calls.push({id:request.id, from:request.from, ids:[...changes.ids].sort(), order:doc.items.map(i => i.id).join("")});
     if (request.hold) await new Promise(r => gates.set(request.id, r));
     return {stopped:stopped()};
@@ -85,7 +85,7 @@ async function client() {
   };
   try {
     let keep = true;
-    const c = AtriumLivePourClient.create(factory, null, () => keep);
+    const c = WaffleLivePourClient.create(factory, null, () => keep);
     const check = operation => c.check(doc, new Map(), project, {}, () => true, {operation});
     // A reply arms the idle timer; an owner that keeps the worker survives it.
     let p = check("online");
@@ -122,7 +122,7 @@ async function client() {
     keep = false;
     assert.ok(fire(30000)); assert.equal(workers[1].terminated, 1, "an idle worker nobody keeps is retired");
     // A worker that cannot start is reported as unavailable, for the editor-thread path.
-    const none = AtriumLivePourClient.create(() => null);
+    const none = WaffleLivePourClient.create(() => null);
     await assert.rejects(none.check(doc, new Map(), project, {}, () => true, {operation:"online"}), e => e.unavailable === true);
     console.log("client: superseded and cancelled checks keep the worker, kept worker survives idle, hung worker times out, unavailable worker reported");
   } finally {G.setTimeout = realSet; G.clearTimeout = realClear;}

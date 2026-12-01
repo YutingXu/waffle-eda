@@ -5,12 +5,12 @@ for(const name of ["note-fields","calculation-helpers","calculation-intent","cal
   "calculation-records","calculation-design","calculation-graph","calculation-checks","calculations"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
 
 const p=nativeCAD("calculation"), doc=p.documents[0], block=doc.items.find(i=>i.calculation);
-const {read,manifest}=nativeRecords("calculation"), member=AtriumFormat2Model.manifest(manifest).members.find(m=>m.id===doc.id);
-const row=AtriumFormat2Model.parse(read(member.path)).get(block.id);
+const {read,manifest}=nativeRecords("calculation"), member=WaffleFormat2Model.manifest(manifest).members.find(m=>m.id===doc.id);
+const row=WaffleFormat2Model.parse(read(member.path)).get(block.id);
 assert.equal(row.kind,"calculation");
 assert.equal(row.text,"f_c = 1/(2π·R5·C3)");
 assert.deepEqual(row.calculation.bindings.map(b=>b.target.itemId),["r5","c3"]);
-const evaluate=project=>AtriumCalculations.evaluateSnapshot(project,{documentId:doc.id}).records.find(r=>r.blockId===block.id).result;
+const evaluate=project=>WaffleCalculations.evaluateSnapshot(project,{documentId:doc.id}).records.find(r=>r.blockId===block.id).result;
 const first=evaluate(p);
 assert.equal(first.display,"15.92 kHz");
 doc.items.find(i=>i.id==="r5").value="20k";

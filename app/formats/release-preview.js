@@ -3,12 +3,12 @@
 // Card thumbnails for the Release page (release-ui.js): each shows the real output, not an icon.
 //   gerberSVG(text, {outline})  -> SVG markup of one Gerber layer (DOM-free; numbers and fixed tags only)
 //   csvRows(text, max)          -> [[cells]] of a CSV file (DOM-free)
-//   storedZip(bytes)            -> [{name, data}] of a store-only ZIP (AtriumZip writes those)
+//   storedZip(bytes)            -> [{name, data}] of a store-only ZIP (WaffleZip writes those)
 //   thumb(kind, files, row, env) -> an element for the card: a Gerber render, a BOM table snippet,
 //                                  a placement plot, the assembly drawing, the first PDF page, a count
 // env: {project, out (the output definition), date}. Never throws: a thumbnail that cannot be drawn
 // becomes a short text.
-globalThis.AtriumReleasePreview = (() => {
+globalThis.WaffleReleasePreview = (() => {
   const str = v => typeof v === "string";
   const text = d => str(d) ? d : d instanceof Uint8Array ? new TextDecoder().decode(d) : String(d ?? "");
   const num = v => Math.round(v * 1000) / 1000;
@@ -124,7 +124,7 @@ globalThis.AtriumReleasePreview = (() => {
     if ((cell || row.length) && rows.length < max) { row.push(cell); rows.push(row); }
     return rows;
   }
-  // Stored entries only. ZIP limits as AtriumSexpr.unzip (sexpr.js): at most 10000 entries and
+  // Stored entries only. ZIP limits as WaffleSexpr.unzip (sexpr.js): at most 10000 entries and
   // 512 MB in all, each inside the file; a damaged or oversized archive previews nothing more.
   function storedZip(bytes) {
     const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(0), v = new DataView(b.buffer, b.byteOffset, b.byteLength), out = [], floor = Math.max(0, b.length - 65557);
@@ -144,7 +144,7 @@ globalThis.AtriumReleasePreview = (() => {
   }
 
   // ---------------------------------------------------------------- thumbnails (DOM)
-  function el(tag, txt, cls, attrs) { return AtriumNavCommon.elWithAttributes(tag, txt, cls, attrs); }
+  function el(tag, txt, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, txt, cls, attrs); }
   const svgNode = (markup, cls, label) => {
     const box = el("div", null, "rp-svg " + (cls || ""), {role: "img", "aria-label": label});
     // The markup is built above from numbers and fixed tags only (gerberSVG / plot): no design text.
@@ -199,16 +199,16 @@ globalThis.AtriumReleasePreview = (() => {
   }
   // The first page of a PDF output, drawn again through the print/drawing modules' page lists.
   function pdfPage(kind, env) {
-    const P = globalThis.AtriumPDF;
+    const P = globalThis.WafflePDF;
     if (!P?.svg) return null;
     try {
       let page = null;
-      if (kind === "drawing" && globalThis.AtriumDrawing) {
+      if (kind === "drawing" && globalThis.WaffleDrawing) {
         const d = env.project.documents.find(x => x.kind === "drawing");
-        if (d) page = AtriumDrawing.build(env.project, {documents: [d.id]}).pages[0];
-      } else if (kind === "pdf" && globalThis.AtriumPrint) {
+        if (d) page = WaffleDrawing.build(env.project, {documents: [d.id]}).pages[0];
+      } else if (kind === "pdf" && globalThis.WafflePrint) {
         const d = env.project.documents.find(x => x.kind === "schematic") || env.project.documents.find(x => x.kind === "pcb");
-        if (d) page = AtriumPrint.build(env.project, {...(env.out?.options || {}), documents: [d.id], title: env.project.name}).pages[0];
+        if (d) page = WafflePrint.build(env.project, {...(env.out?.options || {}), documents: [d.id], title: env.project.name}).pages[0];
       }
       return page ? P.svg(page.w, page.h, page.list) : null;
     } catch { return null; }
@@ -228,8 +228,8 @@ globalThis.AtriumReleasePreview = (() => {
       if (kind === "bom" || kind === "bomcost") {
         const f = all.find(x => /\.csv$/i.test(x.name));
         if (f) return table(csvRows(f.data, 40), "First BOM lines");
-        if (kind === "bom" && globalThis.AtriumBOM && env.project) {
-          const r = AtriumBOM.report(env.project, env.out?.options?.view ? {view: env.out.options.view} : {});
+        if (kind === "bom" && globalThis.WaffleBOM && env.project) {
+          const r = WaffleBOM.report(env.project, env.out?.options?.view ? {view: env.out.options.view} : {});
           return table([r.columns.map(c => c.label), ...r.rows.map(x => x.map(String))], "First BOM lines");
         }
         return snippet(all);

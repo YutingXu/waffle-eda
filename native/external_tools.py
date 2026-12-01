@@ -148,7 +148,7 @@ def probe(paths):
 
 
 def check_run(run):
-    """Validate a run request from the page (AtriumAPI.cleanExternalRun already checked it there)."""
+    """Validate a run request from the page (WaffleAPI.cleanExternalRun already checked it there)."""
     if not isinstance(run, dict):
         raise ToolError("Invalid external tool request.")
     tool_id = _text(run.get("tool"), 64)

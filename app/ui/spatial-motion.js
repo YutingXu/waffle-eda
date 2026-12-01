@@ -1,8 +1,8 @@
 "use strict";
 // UI relayouts use visible, keyed elements. Scrolling, cursor motion and the
 // canvas input pipeline do not enter this module.
-globalThis.AtriumSpatialMotion = (() => {
-  const M = () => globalThis.AtriumMotionUI;
+globalThis.WaffleSpatialMotion = (() => {
+  const M = () => globalThis.WaffleMotionUI;
   const TABS = ":scope > .document-tab[data-tab]", ALL_TABS = ":scope > .document-tab";
   const DOCUMENT = "application/x-atrium-document";
   const TAB_SCALE = "scaleX(.97)", ROW_TRAVEL = "translateY(12%)";

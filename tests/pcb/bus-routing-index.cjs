@@ -4,8 +4,8 @@
 const assert = require("node:assert/strict");
 for (const m of ["model","parts","undo-store","stackup","viastack","query","net-intent","signals","rules","xsignals","impedance","timing-vision","connectivity","topology","length-tuning","router","multi-route","bus-route"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("./dense-board.js");
-const U = AtriumUndoStore, B = AtriumBusRoute, R = AtriumRouter, L = AtriumLength;
-const {d: board, defs} = makeAtriumBenchmarkBoard();
+const U = WaffleUndoStore, B = WaffleBusRoute, R = WaffleRouter, L = WaffleLength;
+const {d: board, defs} = makeWaffleBenchmarkBoard();
 const project = {format: "atrium", version: 1, name: "Sixteen lanes", library: [...defs.values()], documents: [board]};
 board.outline[0][0] = board.outline[3][0] = -60;
 const nets = Array.from({length: 16}, (_, k) => "BYTE" + k);
@@ -50,8 +50,8 @@ function compare(label, expectedReads, click=true) {
 const initial=compare("cold",2*board.items.length);
 compare("warm",0);
 const copper={...board,items:[...board.items,...initial.add]};
-assert.deepEqual(AtriumRules.drc(copper,defs,undefined,{types:["clearance"],scopes:false}).violations,[]);
-assert.equal(AtriumConnectivity.inspect(copper,defs).airwires.filter(a=>nets.includes(a.net)).length,0);
+assert.deepEqual(WaffleRules.drc(copper,defs,undefined,{types:["clearance"],scopes:false}).violations,[]);
+assert.equal(WaffleConnectivity.inspect(copper,defs).airwires.filter(a=>nets.includes(a.net)).length,0);
 // Compare bounded nearest queries with a linear oracle, including equal-distance source-order
 // ties, several contacts at one X, explicit IDs, blocked layers and excluded starts.
 const syntheticEnds=Array.from({length:180},(_,i)=>({id:"e"+i,at:[(i*7)%23,(i*29)%31],layer:i%4?"Top":"Bottom",kind:"pad",r:.1}));
@@ -97,7 +97,7 @@ assert.equal(JSON.stringify(board.items),before);
 const otherDefs = new Map(defs), other = JSON.parse(JSON.stringify(defs.get("std-r")));
 other.footprint.pads[0].layer = "Inner 7"; otherDefs.set("std-r",other);
 const otherIndex = L.routingIndex(board,otherDefs,options());
-assert.deepEqual(AtriumStackup.get(board,otherDefs,otherIndex),AtriumStackup.get(board,otherDefs));
-assert.notDeepEqual(AtriumStackup.get(board,otherDefs,otherIndex),AtriumStackup.get(board,defs));
+assert.deepEqual(WaffleStackup.get(board,otherDefs,otherIndex),WaffleStackup.get(board,otherDefs));
+assert.notDeepEqual(WaffleStackup.get(board,otherDefs,otherIndex),WaffleStackup.get(board,defs));
 assert.deepEqual(L.routingIndex(board,defs,options()).defs,defs);
 console.log("PASS 16 indexed lanes on 25,600 objects, cold/warm, changed pad, unrelated metadata, near copper, reordered items, Undo, DRC, connectivity and refused crossing");

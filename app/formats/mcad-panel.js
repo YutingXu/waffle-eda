@@ -1,5 +1,5 @@
 "use strict";
-// The MCAD panel and menu actions (docs/mcad.md). Lazy (AtriumLazy "AtriumMCADPanel"); the
+// The MCAD panel and menu actions (docs/mcad.md). Lazy (WaffleLazy "WaffleMCADPanel"); the
 // exchange itself is DOM-free in mcad.js, mcad-idx.js, mcad-idf.js and mcad-step.js.
 //
 // Actions (File › Import / Export, Window › Panels › MCAD):
@@ -14,14 +14,14 @@
 //                         preview on hover, Review in the diff view, the enclosure and its clearance
 // Imported files are untrusted: size caps before reading, the safe XML reader, the bounded STEP
 // reader; referenced 3D models are never fetched.
-globalThis.AtriumMCADPanel = (() => {
-  const G = globalThis, MC = () => G.AtriumMCAD, ST = () => G.AtriumMCADStep;
-  const t = G.AtriumI18n?.define({ "mcad.export.closed_outline": "Define a closed board outline before exporting to MCAD." }); // i18n-ignore: explicit key
+globalThis.WaffleMCADPanel = (() => {
+  const G = globalThis, MC = () => G.WaffleMCAD, ST = () => G.WaffleMCADStep;
+  const t = G.WaffleI18n?.define({ "mcad.export.closed_outline": "Define a closed board outline before exporting to MCAD." }); // i18n-ignore: explicit key
   const MAX_XML = 64 * 1048576, MAX_STEP = 32 * 1048576, EMBED = 2 * 1048576;
   let host = null, panel = null, ui = null, hover = null, clear = null, paintTimer = 0;
   const hasDOM = () => !!G.document?.createElement;
-  G.AtriumI18n?.scope?.(".panel-mcad", ["mcad"]); // scripts/i18n-extract.py extracts this file's literals under "mcad"
-  const el = (tag, cls, text) => AtriumNavCommon.classedElement(document, tag, cls, text);
+  G.WaffleI18n?.scope?.(".panel-mcad", ["mcad"]); // scripts/i18n-extract.py extracts this file's literals under "mcad"
+  const el = (tag, cls, text) => WaffleNavCommon.classedElement(document, tag, cls, text);
   const btn = (text, cls, fn, title) => {
     const b = el("button", cls, text); b.type = "button";
     if (b.classList.contains("mcad-btn")) { b.classList.add("ui-button"); b.dataset.size = "sm"; if (b.classList.contains("mcad-accept")) b.dataset.variant = "primary"; } if (title) b.title = title;
@@ -32,16 +32,16 @@ globalThis.AtriumMCADPanel = (() => {
   const board = () => {
     const p = host.project(), d = host.doc?.();
     if (d?.kind === "pcb") return d;
-    const b = G.Atrium?.preferredDocument?.(p, "pcb", host.currentId?.()) || p.documents.find(x => x.kind === "pcb");
+    const b = G.Waffle?.preferredDocument?.(p, "pcb", host.currentId?.()) || p.documents.find(x => x.kind === "pcb");
     if (!b) throw Error("Open a board layout first.");
     host.selectDocument?.(b.id);
     return b;
   };
   const nowISO = () => new Date().toISOString().slice(0, 19);
-  const plural = (n, w) => globalThis.AtriumI18n?.plural?.(n, w) ?? n + " " + (n === 1 ? w : w + "s");
-  const motion = () => G.AtriumMotion;
+  const plural = (n, w) => globalThis.WaffleI18n?.plural?.(n, w) ?? n + " " + (n === 1 ? w : w + "s");
+  const motion = () => G.WaffleMotion;
   async function readFile(exts, cap, what) {
-    const pick = G.AtriumIO?.pickFile;
+    const pick = G.WaffleIO?.pickFile;
     if (!pick) throw Error("This needs a file chooser. From MCP, use import_mcad_changes.");
     const f = await pick(exts);
     if (!f) return null;
@@ -64,12 +64,12 @@ globalThis.AtriumMCADPanel = (() => {
     const heading = el("h2", null, title), body = el("div");
     body.append(el("p", "fab-hint", text));
     d.append(heading, body, foot);
-    G.AtriumShell.openDialog(d, {title: heading, body, actions: foot, initialFocus: close});
+    G.WaffleShell.openDialog(d, {title: heading, body, actions: foot, initialFocus: close});
     return d;
   }
-  const translator = () => G.AtriumLazy.need("AtriumTranslatorClient");
+  const translator = () => G.WaffleLazy.need("WaffleTranslatorClient");
   async function exchange(id, p, d, options) {
-    const provenance = G.AtriumImportReports?.provenance();
+    const provenance = G.WaffleImportReports?.provenance();
     const r = await (await translator()).export(id, p, {documentId:d.id, ...options, provenance});
     return {...r.files[0], ...r.details, files:r.files};
   }
@@ -142,7 +142,7 @@ globalThis.AtriumMCADPanel = (() => {
     const e = MC().peek(d)?.enclosure;
     if (!e) return null;
     if (e.text) return {name:e.name, bytes:new TextEncoder().encode(e.text)};
-    const entry = (G.AtriumImportReports?.provenance() || []).findLast(p => p.enclosure?.documentId === d.id && p.enclosure.digest === e.digest);
+    const entry = (G.WaffleImportReports?.provenance() || []).findLast(p => p.enclosure?.documentId === d.id && p.enclosure.digest === e.digest);
     return entry?.files?.find(f => (f.path || f.name) === entry.enclosure.file) || null;
   }
   async function adoptTranslation(result, files, options = {}) {
@@ -167,7 +167,7 @@ globalThis.AtriumMCADPanel = (() => {
       say("Enclosure " + name + " · " + plural(enc.triangles, "triangle") + (enc.bytes > EMBED ? " · select the source again after reopening" : "") + ".");
       value = enc;
     } else throw Error("The translation contains no mechanical reference or proposals.");
-    if (!options.fromStore) await G.AtriumNavHost.showImportReport(result, [d.id], result.provenance.files.map(f => f.name));
+    if (!options.fromStore) await G.WaffleNavHost.showImportReport(result, [d.id], result.provenance.files.map(f => f.name));
     return value;
   }
   async function importEnclosure(fromStore) {
@@ -193,7 +193,7 @@ globalThis.AtriumMCADPanel = (() => {
   }
   const flagged = new Set();
   function refresh3D(colorsOnly) {
-    for (const v of G.Atrium3D?.viewers?.values?.() || []) { if (v.closed) continue; if (colorsOnly) v.recolor?.(); else v.refold?.(); }
+    for (const v of G.Waffle3D?.viewers?.values?.() || []) { if (v.closed) continue; if (colorsOnly) v.recolor?.(); else v.refold?.(); }
   }
 
   // ---------------------------------------------------------------- decisions
@@ -219,15 +219,15 @@ globalThis.AtriumMCADPanel = (() => {
   }
   async function review() {
     const p = host.project(), d = board(), revision = host.revision?.(), pv = MC().preview(p, d);
-    if (!G.AtriumGit) await G.AtriumLazy.need("AtriumGitPicker");
-    await G.AtriumGit.compare({project: p, label: "Working design"}, {project: pv.project, label: "With MCAD proposals"}, {
+    if (!G.WaffleGit) await G.WaffleLazy.need("WaffleGitPicker");
+    await G.WaffleGit.compare({project: p, label: "Working design"}, {project: pv.project, label: "With MCAD proposals"}, {
       doc: d.id, active: () => host.project() === p && p.documents.includes(d) && host.revision?.() === revision
     });
   }
 
   // ---------------------------------------------------------------- canvas preview
   function colour(name, fb) { try { return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fb; } catch { return fb; } }
-  function boxOf(d, id) { try { const it = d.items.find(i => i.id === id); return it ? G.AtriumNavCommon?.itemBox?.(d, host.defs?.(), it) : null; } catch { return null; } }
+  function boxOf(d, id) { try { const it = d.items.find(i => i.id === id); return it ? G.WaffleNavCommon?.itemBox?.(d, host.defs?.(), it) : null; } catch { return null; } }
   function render(d) {
     if (!d || d.kind !== "pcb") return null;
     const list = hover ? [hover] : [];
@@ -250,7 +250,7 @@ globalThis.AtriumMCADPanel = (() => {
           ctx.strokeStyle = acc; poly(a.outline); ctx.stroke(); for (const c of a.cutouts || []) { poly(c); ctx.stroke(); }
         } else if ((x.kind === "hole-add" || x.kind === "hole-change") && a) {
           ctx.strokeStyle = x.kind === "hole-add" ? ok : acc;
-          if (a.slot) poly(G.AtriumBoardShape.flattenContour(M().slotContour(a.slot[0], a.slot[1], a.d), .01));
+          if (a.slot) poly(G.WaffleBoardShape.flattenContour(M().slotContour(a.slot[0], a.slot[1], a.d), .01));
           else { ctx.beginPath(); ctx.arc(a.x, a.y, a.d / 2, 0, 2 * Math.PI); }
           ctx.stroke();
         } else if ((x.kind === "keepout-add" || x.kind === "keepout-change") && a) {
@@ -258,7 +258,7 @@ globalThis.AtriumMCADPanel = (() => {
         } else if (b && (x.kind === "hole-remove" || x.kind === "keepout-remove")) {
           ctx.strokeStyle = bad;
           if (b.points) poly(b.points);
-          else if (b.slot) poly(G.AtriumBoardShape.flattenContour(M().slotContour(b.slot[0], b.slot[1], b.d), .01));
+          else if (b.slot) poly(G.WaffleBoardShape.flattenContour(M().slotContour(b.slot[0], b.slot[1], b.d), .01));
           else { ctx.beginPath(); ctx.arc(b.x, b.y, b.d / 2, 0, 2 * Math.PI); }
           ctx.stroke();
         }
@@ -298,7 +298,7 @@ globalThis.AtriumMCADPanel = (() => {
     side.append(panel);
     ui = {status, list, bulk, decided, decidedList, encBox};
     const spec = {id: "mcad", title: "MCAD", element: panel, area: "right", action: "mcad-panel"};
-    if (G.AtriumDock?.register) G.AtriumDock.register(spec); else (G.AtriumDockPending ||= []).push(spec);
+    if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
     return true;
   }
   const KIND = {place: "Component", outline: "Board", "hole-add": "Hole", "hole-change": "Hole", "hole-remove": "Hole", "keepout-add": "Keep-out", "keepout-change": "Keep-out", "keepout-remove": "Keep-out", info: "Note"};
@@ -395,7 +395,7 @@ globalThis.AtriumMCADPanel = (() => {
     const on = show ?? panel.hidden;
     panel.hidden = !on;
     if (on) document.body.classList.remove("hide-right");
-    G.AtriumNavCommon?.setChecked?.("mcad-panel", on);
+    G.WaffleNavCommon?.setChecked?.("mcad-panel", on);
     if (on) paint(); else { hover = null; host?.invalidate?.(); }
     // A stored enclosure loads with the panel.
     if (on) { try { const d = board(); if (!ST()?.current(d) && storedEnclosure(d)) run(() => importEnclosure(true)); } catch { /* no board */ } }
@@ -414,6 +414,6 @@ globalThis.AtriumMCADPanel = (() => {
     h.addRenderer?.(render);
     h.on?.("change", schedule); h.on?.("document", schedule);
   }
-  if (hasDOM()) G.AtriumNavCommon?.ready?.(attach);
+  if (hasDOM()) G.WaffleNavCommon?.ready?.(attach);
   return Object.freeze({attach, toggle, isOpen: () => !!panel && !panel.hidden, flagged: id => flagged.has(id), runClearance, receive, adoptTranslation, importEnclosure, clearance: () => clear});
 })();

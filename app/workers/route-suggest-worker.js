@@ -1,6 +1,6 @@
 "use strict";
 // Web Worker for Route Suggestions (route-suggest.js starts it). It loads the DOM-free model,
-// rules, stack-up, via stacks and router, and runs AtriumRouteSuggestEngine on the board window
+// rules, stack-up, via stacks and router, and runs WaffleRouteSuggestEngine on the board window
 // the page posts, so no suggestion search ever runs on the main thread.
 //
 // Latest wins: messages are queued and only the newest query runs; an older one still waiting is
@@ -8,13 +8,13 @@
 // ({partial:true}), then the full result with the alternatives. A search is bounded by its budget;
 // the page terminates and restarts the worker when a newer query waits too long.
 // In:  {type:"suggest", id, board, defs:[...], query, options}   Out: {type:"result", id, result, partial?} | {type:"error", id, message}
-globalThis.AtriumRouteSuggestWorker = (() => {
+globalThis.WaffleRouteSuggestWorker = (() => {
   let loaded = false;
   function load() {
     if (loaded) return;
     importScripts("../workers/design-query-worker-modules.js");
     importScripts("../core/uuid-v7.js", "../core/model.js", "../pcb/resolved-geometry-curves.js", "../pcb/pcb-appearance.js", "../pcb/land-contours.js", "../pcb/stackup.js", "../pcb/viastack.js", "../checks/altium-rules.js", "../core/geometry.js", "../pcb/pcb-draw.js", "../pcb/component-classes.js", "../checks/net-intent.js",
-      ...globalThis.AtriumDesignQueryWorkerModules.map(([, file]) => file),
+      ...globalThis.WaffleDesignQueryWorkerModules.map(([, file]) => file),
       "../checks/rules.js", "../pcb/router.js", "../pcb/route-suggest-engine.js");
     loaded = true;
   }
@@ -28,7 +28,7 @@ globalThis.AtriumRouteSuggestWorker = (() => {
       load();
       for (const d of msg.defs || []) defsCache.set(d.id, d);
       const defs = new Map(); for (const id of msg.defIds || []) if (defsCache.has(id)) defs.set(id, defsCache.get(id));
-      const E = globalThis.AtriumRouteSuggestEngine, q = msg.query;
+      const E = globalThis.WaffleRouteSuggestEngine, q = msg.query;
       const result = E.suggest(msg.board, defs, q, {...(msg.options || {}), onFirst: r => self.postMessage({type: "result", id: msg.id, result: r, partial: true})});
       self.postMessage({type: "result", id: msg.id, result});
       busy = false; run();

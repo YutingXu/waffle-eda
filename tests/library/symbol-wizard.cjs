@@ -5,7 +5,7 @@
 // made-up parts written for Waffle in the style of an MCU, an op amp and an LDO datasheet.
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "library-panel", "footprint-wizard", "footprint-editor", "symbol-editor", "sexpr", "symbol-wizard"]) require(require("../support/app-source-paths.cjs").appFile(m));
-const W = AtriumSymbolWizard, L = AtriumLibrary, A = Atrium, G = 2.54;
+const W = WaffleSymbolWizard, L = WaffleLibrary, A = Waffle, G = 2.54;
 const run = (text, o = {}) => { const t = W.detect(text, o); const r = W.pinsOf(t, o); return {t, pins: r.pins, notes: r.notes, issues: W.check(r.pins, o)}; };
 const by = (pins, n) => pins.find(p => p.number === n);
 const onGrid = v => Math.abs(v / G - Math.round(v / G)) < 1e-6;
@@ -113,7 +113,7 @@ const onGrid = v => Math.abs(v / G - Math.round(v / G)) < 1e-6;
   assert.equal(run("10 XYZ weird thing").pins[0].description, "weird thing");
   const smartOff = run("Pin\tName\tType\n1\tVDD\tpower\n5\tVDD\tinput", {smart: false});
   assert.ok(smartOff.issues.some(x => x.code === "mixed-type"));
-  const fp = AtriumFootprintWizard.generate({family: "gullwing", preset: "SOIC-8"}).footprint;
+  const fp = WaffleFootprintWizard.generate({family: "gullwing", preset: "SOIC-8"}).footprint;
   const mis = W.check(W.pinsOf(W.detect("1 A I\n2 B I\n9 C I")).pins, {footprint: fp}).map(x => x.code);
   assert.ok(mis.includes("no-pad") && mis.includes("no-pin"));
   // Edits from the preview grid override detection; excluded rows leave the symbol.
@@ -181,7 +181,7 @@ const onGrid = v => Math.abs(v / G - Math.round(v / G)) < 1e-6;
   globalThis.CFB = require("../../app/vendor/cfb.min.js");
   for (const f of ["sch-objects", "hierarchy", "import-link", "source-file", "sch-import", "io"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
   const file = path.join(__dirname, "../fixtures/altium/pidp11-io-expander/PiDP11IOExpander.SchDoc");
-  const lib = AtriumIO.read("PiDP11IOExpander.SchDoc", new Uint8Array(fs.readFileSync(file))).library.filter(d => d.symbol?.pins?.length >= 8);
+  const lib = WaffleIO.read("PiDP11IOExpander.SchDoc", new Uint8Array(fs.readFileSync(file))).library.filter(d => d.symbol?.pins?.length >= 8);
   assert.ok(lib.length > 0, "a component with 8 or more pins");
   for (const d of lib) {
     const pins = run(W.tableFromDef(d)).pins, numbers = p => p.map(x => String(x.number)).sort();
@@ -192,8 +192,8 @@ const onGrid = v => Math.abs(v / G - Math.round(v / G)) < 1e-6;
 }
 {
   // Headless (MCP): a library edit on the working copy, pin names marked untrusted.
-  let project = A.project("Bench", AtriumParts.catalogue), touched = 0;
-  const fpDef = {id: "fp-sot23-6", name: "SOT-23-6 part", footprint: AtriumFootprintWizard.generate({family: "sot23", preset: "SOT-23-6"}).footprint};
+  let project = A.project("Bench", WaffleParts.catalogue), touched = 0;
+  const fpDef = {id: "fp-sot23-6", name: "SOT-23-6 part", footprint: WaffleFootprintWizard.generate({family: "sot23", preset: "SOT-23-6"}).footprint};
   project.library.push(fpDef);
   const ctx = {mutable: () => project, touched: () => touched++};
   const r = W.headless({table: W.SAMPLES.ldo.text, name: "LDO 1150", footprint_def_id: "fp-sot23-6"}, ctx);

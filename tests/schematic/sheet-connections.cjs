@@ -1,14 +1,14 @@
 "use strict";
 const assert = require("node:assert/strict");
 for (const m of ["model","sch-objects","hierarchy","sheet-connections","undo-store"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, H = AtriumHierarchy, C = AtriumSheetConnections, S = AtriumSchObjects, U = AtriumUndoStore;
+const A = Waffle, H = WaffleHierarchy, C = WaffleSheetConnections, S = WaffleSchObjects, U = WaffleUndoStore;
 let project = A.project("Inter-sheet connections", []);
 const top = project.documents[0], child = A.sheet("schematic","Sensor"), peer = A.sheet("schematic","Control"), other = A.sheet("schematic","Elsewhere");
 project.documents = [top,child,peer,other];
 project.rules = {list:[{type:"ercNetScope",netScope:"hierarchical",scope:{languageVersion:1,source:"object"}}]};
 assert.equal(H.scopeSetting(project),"hierarchical");
 assert.equal(H.scopeRule({list:[{...project.rules.list[0],scope:{kind:"all"}}]}),undefined);
-assert.equal(globalThis.AtriumDesignQuery,undefined);
+assert.equal(globalThis.WaffleDesignQuery,undefined);
 const put = (doc, item) => (doc.items.push(item), item);
 const port = (doc, name, kind="port") => put(doc, S.make(kind,[0,doc.items.length*15],{text:name,io:"input"}));
 const symbol = (doc, entries, name) => put(top, S.make("sheetsymbol",[20,top.items.length*40],{sheet:doc.id,name,entries:entries.map((name,n)=>({id:"e"+n,name,io:"input",side:"left",offset:2.54*(n+1)}))}));

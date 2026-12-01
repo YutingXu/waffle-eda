@@ -1,6 +1,6 @@
 "use strict";
 // Canonical Format 2.0 bytes and immutable, byte-indexed owner rows.
-globalThis.AtriumFormat2 = (() => {
+globalThis.WaffleFormat2 = (() => {
   const FORMAT = "2.0";
   const tableFeature = "notebook.table.v1";
   const tableKinds = new Set(["notebookTable","tableRow","tableColumn","tableCell","tableMerge"]);
@@ -742,7 +742,7 @@ globalThis.AtriumFormat2 = (() => {
     if (tables && !hasTable) invalid("The table project needs a declared schematic owner.");
     return result;
   }
-  function sha256(input) { return globalThis.AtriumSourceFile.sha256(input); }
+  function sha256(input) { return globalThis.WaffleSourceFile.sha256(input); }
   function checkDigest(digest) {
     if (typeof digest !== "string" || !digestRE.test(digest)) invalid("Expected a lowercase SHA-256 digest.");
     return digest;

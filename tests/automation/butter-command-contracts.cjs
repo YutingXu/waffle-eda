@@ -4,8 +4,8 @@
 const assert = require("node:assert/strict");
 require("../../app/automation/command-broker.js");
 require("../../app/automation/command-catalog.js");
-const broker = globalThis.AtriumButter;
-const catalogue = globalThis.AtriumButterCatalog;
+const broker = globalThis.WaffleButter;
+const catalogue = globalThis.WaffleButterCatalog;
 const sources = ["editor", "extension", "macro", "mcp", "mcp-macro"];
 const modes = [undefined, "read", "plan", "proposal", "write"];
 const argsCases = require("../fixtures/butter-command-arguments.json");

@@ -2,7 +2,7 @@
 // Physical curve projection in board XY. The resolved board view will use
 // this kernel once it is installed. Standalone profile and format code can
 // already share it without depending on editor, journal or document state.
-globalThis.AtriumGeometryCurves = (function createGeometryCurves() {
+globalThis.WaffleGeometryCurves = (function createGeometryCurves() {
   const D = Math.PI / 180, MAX_POINTS = 20001, CHAIN_TOL = 0.01;
   const point = p => p?.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]);
   const same = (a, b) => a[0] === b[0] && a[1] === b[1];
@@ -14,7 +14,7 @@ globalThis.AtriumGeometryCurves = (function createGeometryCurves() {
   const arc = (center, radius, start, sweep) => ({kind: /** @type {const} */ ("arc"), center, radius, start, sweep});
   const circlePoint = ([x, y], r, a) => [x + r * Math.cos(a * D), y - r * Math.sin(a * D)];
   const angle = (a, b) => Math.atan2(a[1] - b[1], b[0] - a[0]) / D;
-  const arcEdge = (g, sweep = globalThis.Atrium.arcSweep(g)) => arc(g.c, g.r, g.start, sweep);
+  const arcEdge = (g, sweep = globalThis.Waffle.arcSweep(g)) => arc(g.c, g.r, g.start, sweep);
   const phase = (start, sweep, a) => ((a - start) * Math.sign(sweep) % 360 + 360) % 360;
   // Native encoders quantize evaluated endpoints. Keep the authored angle so
   // equivalent phases (e.g. 0 and 360 degrees) tie-break the same way as before.
@@ -26,11 +26,11 @@ globalThis.AtriumGeometryCurves = (function createGeometryCurves() {
   }
   const arcEndAngle = edge => authoredEnds.get(edge) ?? edge.start + edge.sweep;
   function pathEdges(item) {
-    const curve = globalThis.Atrium.pathArc(item);
+    const curve = globalThis.Waffle.pathArc(item);
     return curve ? [arcEdge(curve)] : lineEdges(item.points);
   }
   function pathPoints(item, tolerance) {
-    const curve = !item.fill && globalThis.Atrium.pathArc(item);
+    const curve = !item.fill && globalThis.Waffle.pathArc(item);
     return curve ? flatten([arcEdge(curve)], tolerance) : item.points;
   }
   /** @param {readonly import("./resolved-geometry").XY[]} points */
@@ -39,7 +39,7 @@ globalThis.AtriumGeometryCurves = (function createGeometryCurves() {
     return points.slice(1).map((p, i) => line(points[i], p));
   }
   function artworkFrame(part) {
-    const {at,mirror}=globalThis.Atrium.placement(part);
+    const {at,mirror}=globalThis.Waffle.placement(part);
     return {at,turn:part.angle||0,mirror};
   }
   function flashFrame({at: [x, y], clockwiseDegrees: angle, mirrorLocalX: mirror}) {
@@ -57,7 +57,7 @@ globalThis.AtriumGeometryCurves = (function createGeometryCurves() {
       if (end !== undefined) authoredEnds.set(placed, angleAt(end));
       return placed;
     }
-    const vector = p => globalThis.Atrium.rotate(mirror ? [-p[0], p[1]] : p, turn);
+    const vector = p => globalThis.Waffle.rotate(mirror ? [-p[0], p[1]] : p, turn);
     return {...edge, center: at(edge.center), cosineAxis: vector(edge.cosineAxis), sineAxis: vector(edge.sineAxis)};
   }
   function placeArea(area, frame) {
@@ -131,7 +131,7 @@ globalThis.AtriumGeometryCurves = (function createGeometryCurves() {
       return true;
     }
     if (!shape.points?.length) return false;
-    const exact = shape.fill && shape.points.length >= 3 && shape.regionShape && globalThis.AtriumBoardShape.regionOf(shape);
+    const exact = shape.fill && shape.points.length >= 3 && shape.regionShape && globalThis.WaffleBoardShape.regionOf(shape);
     if (exact) {
       const edges = loop => loop.map(edge => edge.kind === "arc" ? artworkArc(edge) : edge);
       const outer = edges(exact.contour);
@@ -139,7 +139,7 @@ globalThis.AtriumGeometryCurves = (function createGeometryCurves() {
       if (shape.strokeOutline && shape.width > 0) emit(stroke(outer), "outline", true);
       return true;
     }
-    const path = !shape.fill && globalThis.Atrium.pathArc(shape);
+    const path = !shape.fill && globalThis.Waffle.pathArc(shape);
     if (path) {
       emit(stroke([artworkArc(path)]), "arc", true);
       return true;
@@ -305,7 +305,7 @@ globalThis.AtriumGeometryCurves = (function createGeometryCurves() {
     if (pieces.length < 2) return pieces;
     // Adjacent round caps overlap. Unite their ink before returning rings
     // so an even-odd fill gets the same physical area.
-    if (!globalThis.AtriumPolygonPour && typeof require === "function") require("./polygon-pour.js");
+    if (!globalThis.WafflePolygonPour && typeof require === "function") require("./polygon-pour.js");
     let count = 0;
     const rings = pieces.flatMap(({outer, holes}) => [outer, ...holes]).map(loop => {
       const points = project(loop, toleranceMm / 4, {closed: true});
@@ -313,7 +313,7 @@ globalThis.AtriumGeometryCurves = (function createGeometryCurves() {
       return points.slice(0, -1);
     });
     const loopOf = points => points.map((a, i) => line(a, points[(i + 1) % points.length]));
-    return AtriumPolygonPour.boolean([rings], ([winding]) => winding !== 0, Math.max(1e6, 8 / toleranceMm), 4 / toleranceMm)
+    return WafflePolygonPour.boolean([rings], ([winding]) => winding !== 0, Math.max(1e6, 8 / toleranceMm), 4 / toleranceMm)
       .map(({outline, holes}) => ({outer: loopOf(outline), holes: holes.map(loopOf)}));
   }
 

@@ -1,6 +1,6 @@
 "use strict";
 
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
 // Altium chords that need a tool of their own (lazy: lazy.js loads it on first use).
 //
 //   S T                  Select Touching Line: click two points; everything the line crosses is selected.
@@ -17,18 +17,18 @@ if (!globalThis.AtriumGeometry && typeof require === "function") require("../cor
 //                        and open Properties on the object being moved.
 //
 // Headless API (pure, DOM-free):
-//   AtriumAltiumTools.touching(doc, defs, a, b, {tol, filter}) -> [ids crossed by segment a–b]
-//   AtriumAltiumTools.connection(doc, defs, seedIds, {physical}) -> [copper ids]
-//   AtriumAltiumTools.alignPlan(doc, defs, ids, {h, v, hGap, vGap}) -> {moves:[{id,dx,dy}], locked}
-//   AtriumAltiumTools.roomParts(doc, defs, room) -> [part ids]
-//   AtriumAltiumTools.constrain(mode, origin, p) -> p constrained to 90° or 45° from origin
-//   AtriumAltiumTools.layerCycle(copper, others, current, step) -> next layer name
-globalThis.AtriumAltiumTools = (() => {
-  const A = () => globalThis.Atrium;
+//   WaffleAltiumTools.touching(doc, defs, a, b, {tol, filter}) -> [ids crossed by segment a–b]
+//   WaffleAltiumTools.connection(doc, defs, seedIds, {physical}) -> [copper ids]
+//   WaffleAltiumTools.alignPlan(doc, defs, ids, {h, v, hGap, vGap}) -> {moves:[{id,dx,dy}], locked}
+//   WaffleAltiumTools.roomParts(doc, defs, room) -> [part ids]
+//   WaffleAltiumTools.constrain(mode, origin, p) -> p constrained to 90° or 45° from origin
+//   WaffleAltiumTools.layerCycle(copper, others, current, step) -> next layer name
+globalThis.WaffleAltiumTools = (() => {
+  const A = () => globalThis.Waffle;
   const EPS = 1e-6;
 
   // ------------------------------------------------------------------ geometry
-  const {pointSegmentDistance: ptSeg, segmentDistance: segSeg, inRing: inPoly} = globalThis.AtriumGeometry;
+  const {pointSegmentDistance: ptSeg, segmentDistance: segSeg, inRing: inPoly} = globalThis.WaffleGeometry;
   const boxPts = b => [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
   const CLOSED = new Set(["polygon", "region", "fill", "pour", "zone", "cutout", "keepout-region"]);
   // The outline a line has to touch to "touch" an item: a stroked path, a filled outline or a circle.
@@ -65,7 +65,7 @@ globalThis.AtriumAltiumTools = (() => {
   }
 
   // ------------------------------------------------------------------ connection / physical connection
-  const isCopper = l => !globalThis.AtriumPCBAppearance?.index || AtriumPCBAppearance.index(l) >= 0;
+  const isCopper = l => !globalThis.WafflePCBAppearance?.index || WafflePCBAppearance.index(l) >= 0;
   const copperItem = i => !i.keepout && (i.kind === "via" || i.kind === "track" && Array.isArray(i.points) && i.points.length > 1 && isCopper(i.layer));
   const ends = i => i.kind === "via" ? [[i.x, i.y]] : [i.points[0], i.points[i.points.length - 1]];
   const pathOf = i => i.kind === "via" ? [[i.x, i.y]] : i.points;
@@ -133,7 +133,7 @@ globalThis.AtriumAltiumTools = (() => {
   // ------------------------------------------------------------------ align plan (Align… dialog)
   // h: none | left | hcenter | right | distribute | gap ; v: none | top | vcenter | bottom | distribute | gap.
   function alignPlan(doc, defs, ids, o = {}) {
-    const G = globalThis.AtriumGuides; if (!G) throw Error("Alignment is not loaded.");
+    const G = globalThis.WaffleGuides; if (!G) throw Error("Alignment is not loaded.");
     const one = (mode, axis, gap) => mode === "none" || !mode ? {moves:[]} : mode === "distribute" ? G.distribute(doc, defs, ids, axis)
       : mode === "gap" ? G.distribute(doc, defs, ids, axis, {gap:Number(gap) || 0}) : G.align(doc, defs, ids, mode);
     const h = one(o.h, "x", o.hGap), v = one(o.v, "y", o.vGap), m = new Map();
@@ -144,7 +144,7 @@ globalThis.AtriumAltiumTools = (() => {
   }
   // Average gap between neighbours along an axis (Increase / Decrease Spacing steps it by one grid).
   function currentGap(doc, defs, ids, axis) {
-    const G = globalThis.AtriumGuides, a = axis === "y" ? 1 : 0, boxes = ids.map(id => doc.items.find(i => i.id === id)).filter(Boolean).map(i => G.itemBox(i, defs, doc.kind)).filter(Boolean);
+    const G = globalThis.WaffleGuides, a = axis === "y" ? 1 : 0, boxes = ids.map(id => doc.items.find(i => i.id === id)).filter(Boolean).map(i => G.itemBox(i, defs, doc.kind)).filter(Boolean);
     if (boxes.length < 2) return null;
     boxes.sort((p, q) => p[a] + p[a + 2] - q[a] - q[a + 2]);
     let s = 0; for (let k = 1; k < boxes.length; k++) s += boxes[k][a] - boxes[k - 1][a + 2];
@@ -154,7 +154,7 @@ globalThis.AtriumAltiumTools = (() => {
   // ------------------------------------------------------------------ rooms, corner modes, layer cycle
   function roomParts(doc, defs, room) {
     const ids = new Set();
-    for (const p of globalThis.AtriumRooms?.members?.(doc, room) || []) ids.add(p.id);
+    for (const p of globalThis.WaffleRooms?.members?.(doc, room) || []) ids.add(p.id);
     for (const i of doc.items) if (i.kind === "part" && inPoly([i.x, i.y], room.points)) ids.add(i.id);
     return [...ids];
   }
@@ -185,7 +185,7 @@ globalThis.AtriumAltiumTools = (() => {
   // ------------------------------------------------------------------ editor wiring
   let host = null, linePick = null;
   const info = t => host.info(t);
-  const plural = (n, w) => globalThis.AtriumI18n?.plural?.(n, w) ?? n + " " + w + (n === 1 ? "" : "s");
+  const plural = (n, w) => globalThis.WaffleI18n?.plural?.(n, w) ?? n + " " + w + (n === 1 ? "" : "s");
   const raw = p => host.pointer?.() || p;
   const tolerance = () => 4 / (host.view?.()?.scale?.() || 1);
 
@@ -220,10 +220,10 @@ globalThis.AtriumAltiumTools = (() => {
   // Align… : one dialog for both axes, applied as one undo step.
   let alignPrefs = {h:"none", v:"none", hGap:null, vGap:null, grid:false};
   async function alignDialog() {
-    const L = globalThis.AtriumLazy; if (!globalThis.AtriumGuides && L) await L.need("AtriumGuides");
+    const L = globalThis.WaffleLazy; if (!globalThis.WaffleGuides && L) await L.need("WaffleGuides");
     const d = host.doc(), ids = host.selection();
     if (ids.length < 2) {info("Select two or more objects to align."); return;}
-    const C = globalThis.AtriumNavCommon, el = C.el, U = A().units, unit = host.units();
+    const C = globalThis.WaffleNavCommon, el = C.el, U = A().units, unit = host.units();
     const group = (title, name, rows, gapKey) => {
       const f = el("fieldset", null, "align-group"), g = el("input"); f.append(el("legend", title));
       for (const [v, label] of rows) {
@@ -240,7 +240,7 @@ globalThis.AtriumAltiumTools = (() => {
     const cols = el("div", null, "align-cols"); cols.append(hf, vf);
     const note = el("p", plural(ids.length, "object") + " selected. Distribute keeps the first and last in place.", "align-note");
     const pick = f => f.querySelector("input[type=radio]:checked")?.value || "none";
-    const dlg = globalThis.AtriumShell.dialog({title:"Align Objects", body:[cols, grid, note], className:"align-dialog", actions:[{label:"Cancel"}, {label:"OK", primary:true, run:() => {
+    const dlg = globalThis.WaffleShell.dialog({title:"Align Objects", body:[cols, grid, note], className:"align-dialog", actions:[{label:"Cancel"}, {label:"OK", primary:true, run:() => {
       const o = {h:pick(hf), v:pick(vf), hGap:U.parse(hf.gap.value, unit), vGap:U.parse(vf.gap.value, unit), grid:gb.checked};
       if ((o.h === "gap" && !Number.isFinite(o.hGap)) || (o.v === "gap" && !Number.isFinite(o.vGap))) {note.textContent = "Enter a spacing such as 1mm or 50mil."; return false;}
       alignPrefs = {...o, hGap:Number.isFinite(o.hGap) ? o.hGap : alignPrefs.hGap, vGap:Number.isFinite(o.vGap) ? o.vGap : alignPrefs.vGap};
@@ -249,7 +249,7 @@ globalThis.AtriumAltiumTools = (() => {
     return dlg;
   }
   function applyPlan(plan, label, grid) {
-    const d = host.doc(), defs = host.defs(), G = globalThis.AtriumGuides, locked = new Set(plan.locked || []);
+    const d = host.doc(), defs = host.defs(), G = globalThis.WaffleGuides, locked = new Set(plan.locked || []);
     const moves = plan.moves.filter(m => !locked.has(m.id));
     if (!moves.length && !grid) {info(locked.size ? "Locked objects were kept in place." : "Nothing to move."); return 0;}
     const v = host.view(), wires = d.kind === "schematic" && v?.connectedWires ? part => v.connectedWires(d, defs, part) : undefined;
@@ -266,7 +266,7 @@ globalThis.AtriumAltiumTools = (() => {
     applyPlan(plan, "Align", o.grid);
   }
   async function spacing(axis, sign) {
-    const L = globalThis.AtriumLazy; if (!globalThis.AtriumGuides && L) await L.need("AtriumGuides");
+    const L = globalThis.WaffleLazy; if (!globalThis.WaffleGuides && L) await L.need("WaffleGuides");
     const d = host.doc(), ids = host.selection();
     if (ids.length < 2) {info("Select two or more objects."); return;}
     const gap = currentGap(d, host.defs(), ids, axis); if (gap == null) return;
@@ -282,7 +282,7 @@ globalThis.AtriumAltiumTools = (() => {
     let room = roomAt(d, host.defs(), host.selection(), null);
     if (!room) {const p = await host.pickPoint("Auto Route Room: click inside a room. Escape cancels."); if (!p) return; room = roomAt(host.doc(), host.defs(), [], raw(p));}
     if (!room) {info("Click inside a room."); return;}
-    const L = globalThis.AtriumLazy; if (!globalThis.AtriumRooms && L) await L.need("AtriumRooms").catch(() => {});
+    const L = globalThis.WaffleLazy; if (!globalThis.WaffleRooms && L) await L.need("WaffleRooms").catch(() => {});
     const parts = roomParts(host.doc(), host.defs(), room);
     if (!parts.length) {info("Room " + (room.name || "") + " has no components."); return;}
     host.select(parts);
@@ -296,11 +296,11 @@ globalThis.AtriumAltiumTools = (() => {
       const dom = [...document.querySelectorAll("#layer-tabs .layer-tab:not(.copper)[aria-pressed=true]")].map(b => b.dataset.layer).filter(l => l && l !== "Multi");
       if (dom.length) return dom;
     }
-    return (globalThis.AtriumPCBLayerBar?.otherLayers?.(host) || []).filter(l => l && l !== "Multi");
+    return (globalThis.WafflePCBLayerBar?.otherLayers?.(host) || []).filter(l => l && l !== "Multi");
   }
   function stepLayer(action) {
     const d = host.doc(); if (d.kind !== "pcb") return;
-    const hidden = host.hiddenLayers(), name = l => globalThis.AtriumPCBAppearance?.name?.(l) || l;
+    const hidden = host.hiddenLayers(), name = l => globalThis.WafflePCBAppearance?.name?.(l) || l;
     const copper = host.copperLayers().filter(l => !hidden.has(l)), others = host.liveRoute() ? [] : shownOthers().filter(l => !hidden.has(l));
     const cur = host.activeLayer();
     const next = layerCycle(copper, others, cur, action === "layer-prev" ? -1 : 1);
@@ -359,7 +359,7 @@ globalThis.AtriumAltiumTools = (() => {
     host.registerAction("move-corner-mode", cornerMode);
     host.registerAction("move-properties", moveProperties);
   }
-  globalThis.AtriumNavCommon?.ready(attach);
+  globalThis.WaffleNavCommon?.ready(attach);
 
   return Object.freeze({touching, connection, alignPlan, currentGap, roomParts, roomAt, constrain, layerCycle, CORNERS, attach});
 })();

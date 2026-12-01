@@ -1,5 +1,5 @@
 "use strict";
-// AtriumVSKeys: the workbench side of the VS Code keys (docs/shortcuts.md "VS Code keys"). Lazy;
+// WaffleVSKeys: the workbench side of the VS Code keys (docs/shortcuts.md "VS Code keys"). Lazy;
 // prefetched once the editor is idle so the document history is recorded from the start.
 //
 //   quick-open        Ctrl/⌘+P (VS Code preset), the palette's search-everything mode
@@ -9,32 +9,32 @@
 //   focus-projects    Ctrl/⌘+Shift+E
 //   rename-object     F2: the selection's Designator, label text or Net field in Properties
 //   cheatsheet        Ctrl/⌘+? : a cheat sheet overlay built from the live key map and preset
-globalThis.AtriumVSKeys = (() => {
-  const doc = globalThis.document, KM = () => globalThis.AtriumKeymap;
+globalThis.WaffleVSKeys = (() => {
+  const doc = globalThis.document, KM = () => globalThis.WaffleKeymap;
   // Translatable text (docs/translating.md): each English string is defined once under "keys.<slug>".
   const defined = new Set();
   // i18n-inv: a "keys.*" key is looked up as is; in another locale the English catalogue is loaded, and
   // an English string uses the key it was extracted under.
   let inv = null;
   function t(s, a) {
-    if (/^keys\.\w+$/.test(s)) return globalThis.AtriumI18n?.t?.(s, a) ?? s;
-    const E = globalThis.AtriumI18n?.catalogue?.("en");
+    if (/^keys\.\w+$/.test(s)) return globalThis.WaffleI18n?.t?.(s, a) ?? s;
+    const E = globalThis.WaffleI18n?.catalogue?.("en");
     if (E && !inv) { inv = new Map(); for (const k in E) if (k.startsWith("keys.") && !inv.has(E[k])) inv.set(E[k], k); }
-    if (inv?.has(s)) return globalThis.AtriumI18n.t(inv.get(s), a);
-    const I = globalThis.AtriumI18n;
+    if (inv?.has(s)) return globalThis.WaffleI18n.t(inv.get(s), a);
+    const I = globalThis.WaffleI18n;
     if (!I?.define) return a ? s.replace(/\{(\w+)\}/g, (m, n) => a[n] ?? m) : s;
     const k = "keys." + s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60);
     if (!defined.has(k)) { defined.add(k); I.define({[k]: s}); }
     return I.t(k, a);
   }
   // i18n-defs: messages with placeholders, and lower-case ones (docs/translating.md).
-  globalThis.AtriumI18n?.define?.({"keys.after_keys": "After {keys}",
+  globalThis.WaffleI18n?.define?.({"keys.after_keys": "After {keys}",
     "keys.closed_document": "Closed {name}. It stays in the project; reopen it from Projects or with Reopen Closed Document.",
     "keys.cheatsheet_foot": "{escape} or {key} closes · the list follows your key map and preset",
     "keys.cheatsheet_close": "{escape} closes · the list follows your key map and preset", "keys.more": "more…"});
   // Rendered text in these roots is matched against the catalogue, so a live language switch updates it.
-  globalThis.AtriumI18n?.scope?.(".vsk-switch, .kcs-dialog", ["keys"]);
-  function el(tag, cls, text) { return AtriumNavCommon.classedElement(doc, tag, cls, text); }
+  globalThis.WaffleI18n?.scope?.(".vsk-switch, .kcs-dialog", ["keys"]);
+  function el(tag, cls, text) { return WaffleNavCommon.classedElement(doc, tag, cls, text); }
   let host = null;
   const info = m => { try { host?.info?.(m); } catch {} };
   const docs = () => host?.project?.()?.documents || [];
@@ -85,7 +85,7 @@ globalThis.AtriumVSKeys = (() => {
       box.addEventListener("pointerdown", e => { const li = e.target.closest?.("[data-doc]"); if (li) { e.preventDefault(); sw.at = sw.list.indexOf(li.dataset.doc); finish(true); } });
       for (const id of list) {
         const d = docs().find(x => x.id === id), li = el("li", "ui-row"); li.dataset.doc = id; li.setAttribute("role", "option");
-        const svg = AtriumNavCommon.icon(d.kind === "pcb" ? "board" : "schematic");
+        const svg = WaffleNavCommon.icon(d.kind === "pcb" ? "board" : "schematic");
         li.append(svg, el("span", null, d.name), el("small", "ui-row-meta", d.kind === "pcb" ? t("Board") : t("Schematic"))); ul.append(li);
       }
       // A quick tap and release switches without the list flashing up.
@@ -108,17 +108,17 @@ globalThis.AtriumVSKeys = (() => {
   // Close Document goes through the tab closer (doc-tabs.js): unsaved changes ask first, a split closes the
   // active pane's tab, and the last tab opens the Start Page.
   function closeDocument() {
-    return globalThis.AtriumLazy.need("AtriumDocTabs").then(T => T.run(host, "close", {id: host.currentId()}), e => info(e.message));
+    return globalThis.WaffleLazy.need("WaffleDocTabs").then(T => T.run(host, "close", {id: host.currentId()}), e => info(e.message));
   }
   // The document strip's tabs hide (closed, most recent first) and show again; the documents stay in the project.
   function hide(ids) {
     const apply = () => { for (const id of ids) { const tab = tabOf(id); if (tab) tab.hidden = true; } };
-    const motion = globalThis.AtriumSpatialMotion;
+    const motion = globalThis.WaffleSpatialMotion;
     if (motion) motion.tabLayout(doc.getElementById("document-tabs"),apply); else apply();
     closed = [...ids.slice().reverse(), ...closed.filter(x => !ids.includes(x))].slice(0, 20);
   }
   function show(id) {
-    const tab = tabOf(id), motion = globalThis.AtriumSpatialMotion;
+    const tab = tabOf(id), motion = globalThis.WaffleSpatialMotion;
     if (tab?.hidden) {
       const apply = () => { tab.hidden = false; };
       if (motion) motion.tabLayout(tab.parentElement,apply); else apply();
@@ -212,17 +212,17 @@ globalThis.AtriumVSKeys = (() => {
     const head = el("header", "kcs-head"), h = el("h2", null, t("Keyboard shortcuts")); h.id = "kcs-title";
     const preset = K.presets().find(p => p.id === K.preset())?.title || K.preset();
     const filter = el("input", "kcs-filter ui-field"); filter.type = "search"; filter.placeholder = t("Filter by command or key"); filter.setAttribute("aria-label", t("Filter shortcuts"));
-    const scope = AtriumUIKit.select([["schematic", t("Schematic")], ["pcb", t("PCB layout")]], {
+    const scope = WaffleUIKit.select([["schematic", t("Schematic")], ["pcb", t("PCB layout")]], {
       label: t("Shortcut scope"), value: host?.doc?.()?.kind === "pcb" ? "pcb" : "schematic", onChange: render
     });
-    const edit = AtriumUIKit.button(t("Customise…"), {variant: "quiet", size: "sm", run: () => {
+    const edit = WaffleUIKit.button(t("Customise…"), {variant: "quiet", size: "sm", run: () => {
       closeSheet(true);
-      const {exportFile, pickFile} = globalThis.AtriumIO || {};
+      const {exportFile, pickFile} = globalThis.WaffleIO || {};
       K.open({kind: scope.value, exportFile, pickFile});
     }});
     const presetBadge = el("span", "ui-badge kcs-preset", preset); presetBadge.dataset.tone = "accent";
-    head.append(h, presetBadge, scope, AtriumUI.searchField(filter), edit,
-      AtriumUIKit.closeButton(() => closeSheet(), t("Close keyboard shortcuts")));
+    head.append(h, presetBadge, scope, WaffleUI.searchField(filter), edit,
+      WaffleUIKit.closeButton(() => closeSheet(), t("Close keyboard shortcuts")));
     const body = el("div", "kcs-body"), foot = el("p", "kcs-foot");
     function filterRows() {
       const q = filter.value.trim().toLowerCase();
@@ -236,23 +236,23 @@ globalThis.AtriumVSKeys = (() => {
       groups.forEach((g, i) => {
         const col = el("section", "kcs-group" + (g.pending ? " is-pending" : "")); col.style.setProperty("--i", String(i));
         const heading = el("h3");
-        heading.append(...(g.pending ? AtriumNavCommon.shortcutParts(g.group, {keys:pend.prefix}) : [t(g.group)]));
+        heading.append(...(g.pending ? WaffleNavCommon.shortcutParts(g.group, {keys:pend.prefix}) : [t(g.group)]));
         col.append(heading);
         const dl = el("dl");
         for (const r of g.rows) {
           const dt = el("dt", null, r.title), dd = el("dd");
-          for (const key of r.keys) { const kb = el("span", "kcs-keys"); kb.append(AtriumShortcut.render(key)); dd.append(kb); }
+          for (const key of r.keys) { const kb = el("span", "kcs-keys"); kb.append(WaffleShortcut.render(key)); dd.append(kb); }
           const wrap = el("div", "kcs-row"); wrap.dataset.q = [r.title, r.id, ...r.keys.flatMap(k => [k, K.display(k), K.display(k, true)])].join(" ").toLowerCase(); wrap.append(dt, dd); dl.append(wrap);
         }
         col.append(dl); body.append(col);
       });
       const key = K.hintKey("cheatsheet", kind);
-      foot.replaceChildren(...AtriumNavCommon.shortcutParts(t(key ? "keys.cheatsheet_foot" : "keys.cheatsheet_close"), {escape:"Escape", key}));
+      foot.replaceChildren(...WaffleNavCommon.shortcutParts(t(key ? "keys.cheatsheet_foot" : "keys.cheatsheet_close"), {escape:"Escape", key}));
       filterRows();
     }
     render();
     d.append(head, body, foot);
-    AtriumShell.adoptDialog(d, {title:h, body});
+    WaffleShell.adoptDialog(d, {title:h, body});
     filter.addEventListener("input", () => {
       d.classList.add("is-filtered"); // columns shown again by the filter do not replay their entrance
       filterRows();
@@ -280,7 +280,7 @@ globalThis.AtriumVSKeys = (() => {
   function peekDown(e) {
     clearTimeout(peekTimer);
     if (!(e.key === "Control" || e.key === "Meta") || e.repeat || cs || doc.querySelector("dialog[open]:not(.doc-view dialog)")) return;
-    if (!globalThis.AtriumPref?.get?.(PEEK, false)) return;
+    if (!globalThis.WafflePref?.get?.(PEEK, false)) return;
     peekTimer = setTimeout(() => cheatsheet({peek: true, previous: doc.activeElement}), 600);
   }
   function peekUp(e) {
@@ -290,7 +290,7 @@ globalThis.AtriumVSKeys = (() => {
 
   // ------------------------------------------------------------------ boot
   function quickOpen() {
-    globalThis.AtriumNavCommon?.openPalette("files");
+    globalThis.WaffleNavCommon?.openPalette("files");
   }
   function attach(h) {
     host = h;
@@ -303,9 +303,9 @@ globalThis.AtriumVSKeys = (() => {
     h.on?.("document", noteDocument); noteDocument();
     addEventListener("keydown", e => { track(e); noteKey(e); peekDown(e); }, true);
     addEventListener("keyup", e => { track(e); peekUp(e); }, true);
-    const C = globalThis.AtriumNavCommon;
+    const C = globalThis.WaffleNavCommon;
     C?.menuItem?.("edit", "rename-object", "Rename Designator or Net", {after: "goto-location"});
   }
-  if (doc) { if (globalThis.AtriumNavHost) attach(globalThis.AtriumNavHost); else globalThis.AtriumNavCommon?.ready?.(attach); }
+  if (doc) { if (globalThis.WaffleNavHost) attach(globalThis.WaffleNavHost); else globalThis.WaffleNavCommon?.ready?.(attach); }
   return Object.freeze({sheet, switcher, closeDocument, reopenDocument, hide, show, cheatsheet, close: closeSheet, order: () => order(), pending: () => pending(), isOpen: () => !!cs});
 })();

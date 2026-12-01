@@ -2,7 +2,7 @@
 // Physical paper and document projection at the foreign export boundary. Drawing coordinates are
 // mm, Y down. Altium's custom SchDoc workspace is 65 inches square (Altium Document Options);
 // Eeschema's custom sheets span 1–120 inches on each axis (KiCad PAGE_INFO).
-globalThis.AtriumSchematicOutput = (() => {
+globalThis.WaffleSchematicOutput = (() => {
   const limits = {altium: {min: .254, max: 1651, step: .254, name: "Altium"}, kicad: {min: 25.4, max: 3048, step: .0001, name: "KiCad"}};
   const isFrame = i => i.kind === "textframe" && i.role === "frame";
   const fmt = v => +v.toFixed(4);
@@ -15,11 +15,11 @@ globalThis.AtriumSchematicOutput = (() => {
     return [fmt(start), fmt(Math.ceil(extent / target.step - 1e-8) * target.step)];
   }
   function measure(doc, defs, format) {
-    const target = limits[format], appearance = globalThis.AtriumSchAppearance;
+    const target = limits[format], appearance = globalThis.WaffleSchAppearance;
     const infinite = doc.sheet?.infinite === true;
     let left, top, width, height, fits;
     if (infinite) {
-      const box = appearance?.drawingBounds?.(doc, defs) || Atrium.docBounds(doc, defs);
+      const box = appearance?.drawingBounds?.(doc, defs) || Waffle.docBounds(doc, defs);
       [left,width] = axis(box[0], box[2], target);
       [top,height] = axis(box[1], box[3], target);
       fits = box[2] - box[0] <= target.max + 1e-7 && box[3] - box[1] <= target.max + 1e-7;
@@ -57,7 +57,7 @@ globalThis.AtriumSchematicOutput = (() => {
   // Compact only empty coordinate bands on the transient overview. A monotone map on each axis
   // preserves contacts and crossings, including diagonal wires split at changes of slope.
   function compact(doc, defs, symbols) {
-    const intervals = [[],[]], SO = globalThis.AtriumSchObjects;
+    const intervals = [[],[]], SO = globalThis.WaffleSchObjects;
     const protect = (p,q = p) => { for (let k=0;k<2;k++) intervals[k].push([Math.min(p[k],q[k]),Math.max(p[k],q[k])]); };
     for (const i of doc.items) {
       if (i.kind === "wire" || i.kind === "bus") { for (const p of i.points) protect(p); }
@@ -66,7 +66,7 @@ globalThis.AtriumSchematicOutput = (() => {
         protect([i.x+i.w,i.y+i.h]);
         for (const e of i.entries || []) { const [x,y] = SO.entryPoint(i,e); protect([x-1.27,y-1.27],[x+1.27,y+1.27]); }
       } else {
-        const box = Atrium.bounds(Atrium.itemPoints(i,defs.get(i.def),"schematic"));
+        const box = Waffle.bounds(Waffle.itemPoints(i,defs.get(i.def),"schematic"));
         if (box) protect(box.slice(0,2),box.slice(2));
       }
     }
@@ -122,11 +122,11 @@ globalThis.AtriumSchematicOutput = (() => {
     const large = oversized(original,format,options.documentId), choices = [];
     if (!large.length) return {project:original,choices};
     if (options.pageMode !== "frames") throw Error(problem(large[0],format));
-    const conversion = globalThis.AtriumFrameConversion, hierarchy = globalThis.AtriumHierarchy;
+    const conversion = globalThis.WaffleFrameConversion, hierarchy = globalThis.WaffleHierarchy;
     if (!conversion || !hierarchy) throw Error("Frame conversion is required to build the export hierarchy.");
     // Conversion may also relink channel footprints and references to moved schematic objects.
     // Take the complete transient project only after the user chose to split an oversized sheet.
-    const project = Atrium.clone(original), defs = definitions(project);
+    const project = Waffle.clone(original), defs = definitions(project);
     const before = hierarchy.compile(original), scope = before.effective;
     if (before.scope === "automatic") {
       const rule = project.rules?.list?.find(r => r.type === "ercNetScope" && r.enabled !== false);

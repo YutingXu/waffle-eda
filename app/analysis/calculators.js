@@ -5,46 +5,46 @@
 // attenuator pads. KiCad's PCB Calculator, driven by the active board's stack-up.
 //
 // The math (the first half of this file) is DOM-free and runs headlessly: MCP `calculate`
-// {calculator, inputs} calls AtriumCalc.calculate(id, inputs, {doc, defs}). Every calculator
+// {calculator, inputs} calls WaffleCalc.calculate(id, inputs, {doc, defs}). Every calculator
 // returns its values, display rows, the formula it used, its assumptions and its sources.
 //
-//   AtriumCalc.list()                         -> [{id, title, group, inputs, formula, assumptions, sources}]
-//   AtriumCalc.calculate(id, inputs, ctx?)    -> {ok, calculator, values, rows, formula, assumptions, sources, warnings, inputs}
-//   AtriumCalc.eseries(name)                  -> [1.0, 1.1, ...] (one decade)
-//   AtriumCalc.nearest(x, name)               -> {value, error}
-//   AtriumCalc.open(ctx?) / toggle()          -> the panel (browser only)
+//   WaffleCalc.list()                         -> [{id, title, group, inputs, formula, assumptions, sources}]
+//   WaffleCalc.calculate(id, inputs, ctx?)    -> {ok, calculator, values, rows, formula, assumptions, sources, warnings, inputs}
+//   WaffleCalc.eseries(name)                  -> [1.0, 1.1, ...] (one decade)
+//   WaffleCalc.nearest(x, name)               -> {value, error}
+//   WaffleCalc.open(ctx?) / toggle()          -> the panel (browser only)
 //
 // Units: lengths in mm, copper weight in oz/ft², temperatures in °C, currents in A, resistances
 // in Ω, capacitance in F, inductance in H, frequency in Hz unless an input says otherwise.
-globalThis.AtriumCalc = (() => {
+globalThis.WaffleCalc = (() => {
   const PI = Math.PI, finite = Number.isFinite;
   const MIL = 0.0254;            // mm per mil
-  const OZ_UM = 35;              // nominal 1 oz/ft² copper, µm (IPC-4562 nominal; matches AtriumStackup.OZ)
+  const OZ_UM = 35;              // nominal 1 oz/ft² copper, µm (IPC-4562 nominal; matches WaffleStackup.OZ)
   const K_CU = 385;              // W/(m·K), copper thermal conductivity
   const fail = m => { throw Error(m); };
 
-  if (!globalThis.AtriumPreferredValues && typeof require === "function") require("../notebook/preferred-values.js");
-  if (!globalThis.AtriumElectricalMaterial && typeof require === "function") require("./electrical-material.js");
-  const {eseries, nearest, range, SERIES} = globalThis.AtriumPreferredValues;
+  if (!globalThis.WafflePreferredValues && typeof require === "function") require("../notebook/preferred-values.js");
+  if (!globalThis.WaffleElectricalMaterial && typeof require === "function") require("./electrical-material.js");
+  const {eseries, nearest, range, SERIES} = globalThis.WafflePreferredValues;
   const near2 = (x, name) => { const n = nearest(x, name).value, s = eseries(name), d = Math.floor(Math.log10(n)), m = Math.pow(10, d), k = s.findIndex(v => Math.abs(v * m - n) < 1e-9 * n);
     const up = k < 0 ? n : +(k + 1 < s.length ? s[k + 1] * m : 10 * m).toPrecision(3), dn = k < 0 ? n : +(k > 0 ? s[k - 1] * m : s.at(-1) * m / 10).toPrecision(3);
     return [n, up, dn]; };
 
   // ------------------------------------------------------------------ current capacity
-  // Track width and via current come from AtriumIPC2152 (ipc2152.js, loaded with the calculators):
+  // Track width and via current come from WaffleIPC2152 (ipc2152.js, loaded with the calculators):
   // the IPC-2152 chart fits with their modifier clamping and warnings, the Brooks & Adam fit and
   // IPC-2221, the same numbers as the Current Capacity rule and check.
-  const IPC = () => globalThis.AtriumIPC2152 || fail("The IPC-2152 module (ipc2152.js) is not loaded.");
+  const IPC = () => globalThis.WaffleIPC2152 || fail("The IPC-2152 module (ipc2152.js) is not loaded.");
   // Copper resistance (Ω) of a conductor of length L mm and cross-section A mm² at T °C.
   const rho = T => {
-    const material = globalThis.AtriumElectricalMaterial;
+    const material = globalThis.WaffleElectricalMaterial;
     return material.rhoAt(T, material.RHO20 / 1e3) * 1e3; // retain the calculator's Ω·m intermediate
   };
   const resistance = (L, A, T) => rho(T) * L / A;
 
   // ------------------------------------------------------------------ board context
   function stack(ctx) {
-    const S = globalThis.AtriumStackup, doc = ctx?.doc;
+    const S = globalThis.WaffleStackup, doc = ctx?.doc;
     if (!S || doc?.kind !== "pcb") return null;
     try { return {S, st: ctx.stack || S.get(doc, ctx.defs), doc, defs: ctx.defs}; } catch { return null; }
   }
@@ -178,14 +178,14 @@ globalThis.AtriumCalc = (() => {
     formula: ["Microstrip: Hammerstad & Jensen (1980) with Kirschning–Jansen dispersion; coated by a filling-factor model",
       "Stripline: Cohn (1954) exact at t = 0, Wheeler (1978) for thick strips; offset stripline as two parallel halves",
       "Edge-coupled: Kirschning & Jansen (1984) microstrip; Cohn (1955) stripline with a 2D-solver calibration",
-      "Z_diff = 2·Z_odd;  delay = 3.336 ps/mm · √ε_eff;  target width by bisection (AtriumImpedance.synthesize)"],
+      "Z_diff = 2·Z_odd;  delay = 3.336 ps/mm · √ε_eff;  target width by bisection (WaffleImpedance.synthesize)"],
     assumptions: ["Quasi-TEM, smooth copper, rectangular cross-section unless an etch factor is supplied.",
       "Heights and Dk come from the active board's stack-up for the chosen layer unless typed in.",
       "Accuracy as stated in impedance.js: within about 1 % for the main models, 2–5 % for offset or coated lines."],
-    sources: ["AtriumImpedance (app/impedance.js) and its references: Hammerstad & Jensen 1980, Cohn 1954/1955, Wheeler 1978, Kirschning & Jansen 1982/1984.",
+    sources: ["WaffleImpedance (app/impedance.js) and its references: Hammerstad & Jensen 1980, Cohn 1954/1955, Wheeler 1978, Kirschning & Jansen 1982/1984.",
       "Pozar, Microwave Engineering 4th ed., Examples 3.5 and 3.7 (checked in tests)."],
     run(v, ctx, given) {
-      const I = globalThis.AtriumImpedance || fail("The impedance solver (impedance.js) is not loaded.");
+      const I = globalThis.WaffleImpedance || fail("The impedance solver (impedance.js) is not loaded.");
       const warnings = [];
       let structure = v.structure, cover = v.mask > 0 ? {t: v.mask, er: v.mask_er} : null, h = v.height, h1 = v.h1, h2 = v.h2, er = v.er, t = v.thickness, from = null;
       const b = stack(ctx);
@@ -405,7 +405,7 @@ globalThis.AtriumCalc = (() => {
     sources: ["Vishay CRCW e3 datasheet, derating curve (70 °C / 155 °C).", "NASA EEE-INST-002, resistor derating."],
     run(v) {
       if (!(v.tmax > v.knee)) fail("The zero-power temperature must be above the knee.");
-      const allowed = globalThis.AtriumElectricalMaterial.deratedPower(v.rated, v.ambient, v.knee, v.tmax);
+      const allowed = globalThis.WaffleElectricalMaterial.deratedPower(v.rated, v.ambient, v.knee, v.tmax);
       const limit = allowed * v.margin / 100, warnings = [];
       if (v.power > allowed) warnings.push("Over the derated rating.");
       else if (v.power > limit) warnings.push("Within the rating but above the " + v.margin + " % design margin.");
@@ -447,12 +447,12 @@ globalThis.AtriumCalc = (() => {
   }
   function numberInput(c,f,raw) {
     if (typeof raw === "number") return raw;
-    if (c.id === "eseries" && f.key === "value" && globalThis.AtriumGenericParts) {
+    if (c.id === "eseries" && f.key === "value" && globalThis.WaffleGenericParts) {
       const text = String(raw).trim(), family = /F$/.test(text) ? "capacitor" : /H$/.test(text) ? "inductor" : "resistor";
-      return AtriumGenericParts.parseValue(text,family)?.value;
+      return WaffleGenericParts.parseValue(text,family)?.value;
     }
     const text = String(raw).trim().replace(",", ".");
-    if (f.unit === "mm" && globalThis.Atrium?.units && /[^0-9eE.+-]/.test(text)) return Atrium.units.parse(text,"mm");
+    if (f.unit === "mm" && globalThis.Waffle?.units && /[^0-9eE.+-]/.test(text)) return Waffle.units.parse(text,"mm");
     return Number(f.unit && text.endsWith(f.unit) ? text.slice(0,-f.unit.length).trim() : text);
   }
   // inputs: {key: number | numeric string | option}. Unknown keys are refused; missing ones take defaults.
@@ -502,7 +502,7 @@ globalThis.AtriumCalc = (() => {
   }
 
   // Browser UI is loaded with the math module only when someone opens the tool.
-  const panel = () => globalThis.AtriumCalculatorPanel;
+  const panel = () => globalThis.WaffleCalculatorPanel;
   return Object.freeze({list, calculate, headless, eseries, nearest, range, format:fmt, SERIES,
     open:id => panel()?.open(id), toggle:show => panel()?.toggle(show), _internal:{resistance}});
 })();

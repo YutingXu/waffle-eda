@@ -15,54 +15,54 @@ async function openFixture(browser) {
   const chooser = page.waitForEvent("filechooser");
   await page.locator('dialog.sp-dialog[open] [data-start-action="import"]').click();
   await (await chooser).setFiles(path.join(__dirname, "../fixtures/altium/pidp11-io-expander/PiDP11IOExpander.SchDoc"));
-  await page.waitForFunction(() => AtriumNavHost.project().documents.some(d => d.kind === "schematic" && d.items.length > 10));
+  await page.waitForFunction(() => WaffleNavHost.project().documents.some(d => d.kind === "schematic" && d.items.length > 10));
   await page.locator("button.document-tab", {hasText: "PiDP11IOExpander"}).first().click();
-  await page.waitForFunction(() => AtriumNavHost.doc().kind === "schematic" && !!globalThis.AtriumSchFields);
+  await page.waitForFunction(() => WaffleNavHost.doc().kind === "schematic" && !!globalThis.WaffleSchFields);
   return {page, errors};
 }
 // The screen point at the middle of a field's glyph box.
 function fieldPoint(page, ref, key) {
   return page.evaluate(([ref, key]) => {
-    const H = AtriumNavHost, d = H.doc(), part = d.items.find(i => i.kind === "part" && i.ref === ref);
-    const f = AtriumSchFields.find(d, H.defs(), {id: part.id, key}), q = AtriumSchFields.quad(f);
+    const H = WaffleNavHost, d = H.doc(), part = d.items.find(i => i.kind === "part" && i.ref === ref);
+    const f = WaffleSchFields.find(d, H.defs(), {id: part.id, key}), q = WaffleSchFields.quad(f);
     const c = [(q[0][0] + q[2][0]) / 2, (q[0][1] + q[2][1]) / 2], s = H.view().worldToScreen(c), r = H.canvas().getBoundingClientRect();
     return {x: s[0] + r.left, y: s[1] + r.top, id: part.id, anchor: f.at, px: H.view().scale(), grid: d.grid};
   }, [ref, key]);
 }
 const partState = (page, id) => page.evaluate(id => {
-  const p = AtriumNavHost.doc().items.find(i => i.id === id);
+  const p = WaffleNavHost.doc().items.find(i => i.id === id);
   return JSON.parse(JSON.stringify({x: p.x, y: p.y, angle: p.angle || 0, refAt: p.refAt, ref: p.schPaint?.ref, parameters: p.schPaint?.parameters}));
 }, id);
 
 async function designatorDrag(page) {
-  const box = await page.evaluate(() => {const u = AtriumNavHost.doc().items.find(i => i.ref === "U1"); return [u.x - 18, u.y - 14, u.x + 26, u.y + 22];});
-  await page.evaluate(b => AtriumNavHost.zoomTo(b, {margin: .02}), box);
-  await page.waitForFunction(() => !globalThis.AtriumMotion?.active());
+  const box = await page.evaluate(() => {const u = WaffleNavHost.doc().items.find(i => i.ref === "U1"); return [u.x - 18, u.y - 14, u.x + 26, u.y + 22];});
+  await page.evaluate(b => WaffleNavHost.zoomTo(b, {margin: .02}), box);
+  await page.waitForFunction(() => !globalThis.WaffleMotion?.active());
   const at = await fieldPoint(page, "U1", "ref"), before = await partState(page, at.id);
   // Hovering the Designator outlines U1 without selecting it.
   await page.mouse.move(at.x, at.y);
-  assert.deepEqual(await page.evaluate(() => AtriumNavHost.fieldFocus()), {id: at.id, key: "ref", mode: "hover"});
-  assert.deepEqual(await page.evaluate(() => AtriumNavHost.selection()), []);
+  assert.deepEqual(await page.evaluate(() => WaffleNavHost.fieldFocus()), {id: at.id, key: "ref", mode: "hover"});
+  assert.deepEqual(await page.evaluate(() => WaffleNavHost.selection()), []);
   // Two grid steps right and one up, in small moves.
   const dx = 2 * at.grid * at.px, dy = -at.grid * at.px;
   await page.mouse.down();
   for (let k = 1; k <= 8; k++) await page.mouse.move(at.x + dx * k / 8, at.y + dy * k / 8);
-  assert.deepEqual(await page.evaluate(() => AtriumNavHost.fieldFocus()), {id: at.id, key: "ref", mode: "drag"}, "the owner is outlined while its text moves");
+  assert.deepEqual(await page.evaluate(() => WaffleNavHost.fieldFocus()), {id: at.id, key: "ref", mode: "drag"}, "the owner is outlined while its text moves");
   const tinted = await page.locator("#canvas").screenshot();
   await page.mouse.up();
   const after = await partState(page, at.id);
   assert.deepEqual([after.x, after.y, after.angle], [before.x, before.y, before.angle], "the component stays where it was");
   assert.notDeepEqual(after.refAt, before.refAt, "the Designator offset changed");
-  const moved = await page.evaluate(id => {const H = AtriumNavHost, d = H.doc(), p = d.items.find(i => i.id === id); return AtriumSchFields.find(d, H.defs(), {id, key: "ref"}).at;}, at.id);
+  const moved = await page.evaluate(id => {const H = WaffleNavHost, d = H.doc(), p = d.items.find(i => i.id === id); return WaffleSchFields.find(d, H.defs(), {id, key: "ref"}).at;}, at.id);
   const snapped = at.anchor.map((v, k) => Math.round((v + [2 * at.grid, -at.grid][k]) / at.grid) * at.grid);
   for (let k = 0; k < 2; k++) assert.ok(Math.abs(moved[k] - snapped[k]) < 1e-6, "the Designator anchor snaps to the grid: " + moved + " vs " + snapped);
-  assert.deepEqual(await page.evaluate(() => AtriumNavHost.selection()), [], "the part is not selected");
-  assert.deepEqual(await page.evaluate(() => AtriumNavHost.fieldFocus()), {id: at.id, key: "ref", mode: "selected"});
+  assert.deepEqual(await page.evaluate(() => WaffleNavHost.selection()), [], "the part is not selected");
+  assert.deepEqual(await page.evaluate(() => WaffleNavHost.fieldFocus()), {id: at.id, key: "ref", mode: "selected"});
   assert.match(await page.locator("#inspector").innerText(), /Designator · U1/, "Properties shows the Designator");
   // One undo step restores the offset; redo moves it again.
-  await page.evaluate(() => AtriumNavHost.act("undo"));
+  await page.evaluate(() => WaffleNavHost.act("undo"));
   assert.deepEqual(await partState(page, at.id), before, "one undo restores the Designator");
-  await page.evaluate(() => AtriumNavHost.act("redo"));
+  await page.evaluate(() => WaffleNavHost.act("redo"));
   assert.deepEqual((await partState(page, at.id)).refAt, after.refAt);
   // Space while dragging turns the text a quarter anticlockwise; the part does not turn.
   const again = await fieldPoint(page, "U1", "ref");
@@ -80,16 +80,16 @@ async function designatorDrag(page) {
 
 async function parameterDrag(page) {
   const target = await page.evaluate(() => {
-    const H = AtriumNavHost, d = H.doc();
+    const H = WaffleNavHost, d = H.doc();
     for (const p of d.items.filter(i => i.kind === "part")) {
-      const name = AtriumSchObjects.shownParams(p).find(k => p.schPaint?.parameters?.[k]);
+      const name = WaffleSchObjects.shownParams(p).find(k => p.schPaint?.parameters?.[k]);
       if (name) return {ref: p.ref, key: "param:" + name, name, box: [p.x - 12, p.y - 12, p.x + 12, p.y + 12]};
     }
     return null;
   });
   assert.ok(target, "the fixture shows an imported parameter");
-  await page.evaluate(b => AtriumNavHost.zoomTo(b, {margin: .02}), target.box);
-  await page.waitForFunction(() => !globalThis.AtriumMotion?.active());
+  await page.evaluate(b => WaffleNavHost.zoomTo(b, {margin: .02}), target.box);
+  await page.waitForFunction(() => !globalThis.WaffleMotion?.active());
   const at = await fieldPoint(page, target.ref, target.key), before = await partState(page, at.id);
   await page.mouse.move(at.x, at.y);
   await page.mouse.down();
@@ -99,7 +99,7 @@ async function parameterDrag(page) {
   assert.deepEqual([after.x, after.y, after.angle], [before.x, before.y, before.angle]);
   assert.notDeepEqual(after.parameters[target.name].at, before.parameters[target.name].at, "the parameter moved relative to its part");
   assert.deepEqual(after.refAt, before.refAt, "only the pressed text moved");
-  await page.evaluate(() => AtriumNavHost.act("undo"));
+  await page.evaluate(() => WaffleNavHost.act("undo"));
   assert.deepEqual(await partState(page, at.id), before);
 }
 
@@ -108,7 +108,7 @@ async function parameterDrag(page) {
 // 10 pt pin number: 82 mil from the body, digits 0.47 mm above the pin's centre line.
 function pinNumberInk(page) {
   return page.evaluate(() => {
-    const S = AtriumSchAppearance, k = 40, out = [];
+    const S = WaffleSchAppearance, k = 40, out = [];
     for (const direction of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const c = document.createElement("canvas"); c.width = c.height = 600; const ctx = c.getContext("2d");
       ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, 600, 600); ctx.setTransform(k, 0, 0, k, 300, 300);
@@ -130,38 +130,38 @@ async function boardLabelDrag(browser) {
     const dir = path.join(__dirname, "../fixtures/altium/pidp11-io-expander"), chooser = page.waitForEvent("filechooser");
     await page.locator('dialog.sp-dialog[open] [data-start-action="import"]').click();
     await (await chooser).setFiles(["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"].map(n => path.join(dir, n)));
-    await page.waitForFunction(() => AtriumNavHost.project().documents.some(d => d.kind === "pcb" && d.items.length > 10));
-    await page.evaluate(() => AtriumNavHost.selectDocument(AtriumNavHost.project().documents.find(d => d.kind === "pcb").id));
-    await page.waitForFunction(() => AtriumNavHost.doc().kind === "pcb");
-    await page.evaluate(() => AtriumLazy.need("AtriumSchFields"));
-    const u = await page.evaluate(() => {const u = AtriumNavHost.doc().items.find(i => i.kind === "part" && i.ref === "U1"); return {x: u.x, y: u.y};});
-    await page.evaluate(u => AtriumNavHost.zoomTo([u.x - 8, u.y - 8, u.x + 8, u.y + 8], {margin: .02}), u);
-    await page.waitForFunction(() => !globalThis.AtriumMotion?.active());
+    await page.waitForFunction(() => WaffleNavHost.project().documents.some(d => d.kind === "pcb" && d.items.length > 10));
+    await page.evaluate(() => WaffleNavHost.selectDocument(WaffleNavHost.project().documents.find(d => d.kind === "pcb").id));
+    await page.waitForFunction(() => WaffleNavHost.doc().kind === "pcb");
+    await page.evaluate(() => WaffleLazy.need("WaffleSchFields"));
+    const u = await page.evaluate(() => {const u = WaffleNavHost.doc().items.find(i => i.kind === "part" && i.ref === "U1"); return {x: u.x, y: u.y};});
+    await page.evaluate(u => WaffleNavHost.zoomTo([u.x - 8, u.y - 8, u.x + 8, u.y + 8], {margin: .02}), u);
+    await page.waitForFunction(() => !globalThis.WaffleMotion?.active());
     // A point on U1's imported Designator glyphs. U1 imports locked, and a locked component's
     // labels stay put, so nothing is picked until it is unlocked.
     const labelAt = () => page.evaluate(() => {
-      const H = AtriumNavHost, d = H.doc(), v = H.view(), u = d.items.find(i => i.kind === "part" && i.ref === "U1"), r = H.canvas().getBoundingClientRect();
+      const H = WaffleNavHost, d = H.doc(), v = H.view(), u = d.items.find(i => i.kind === "part" && i.ref === "U1"), r = H.canvas().getBoundingClientRect();
       for (let x = u.x - 8; x < u.x + 8; x += .1) for (let y = u.y - 8; y < u.y + 8; y += .1) {
-        const l = AtriumSchFields.pick(v, d, H.defs(), [x, y], {hidden: H.hiddenLayers(), layer: "Top"});
+        const l = WaffleSchFields.pick(v, d, H.defs(), [x, y], {hidden: H.hiddenLayers(), layer: "Top"});
         if (l?.item === u) {const s = v.worldToScreen([x, y]); return {x: s[0] + r.left, y: s[1] + r.top, kind: l.label.kind, at: u.boardLabels?.[l.label.index]?.at};}
       }
       return null;
     });
-    assert.equal(await page.evaluate(() => AtriumNavHost.doc().items.find(i => i.kind === "part" && i.ref === "U1").locked), true, "U1 imports locked");
+    assert.equal(await page.evaluate(() => WaffleNavHost.doc().items.find(i => i.kind === "part" && i.ref === "U1").locked), true, "U1 imports locked");
     assert.equal(await labelAt(), null, "a locked component's label is not picked");
-    await page.evaluate(() => {const H = AtriumNavHost; H.select([H.doc().items.find(i => i.kind === "part" && i.ref === "U1").id]); H.act("unlock"); H.select([]);});
-    await page.waitForFunction(() => !AtriumNavHost.doc().items.find(i => i.kind === "part" && i.ref === "U1").locked);
+    await page.evaluate(() => {const H = WaffleNavHost; H.select([H.doc().items.find(i => i.kind === "part" && i.ref === "U1").id]); H.act("unlock"); H.select([]);});
+    await page.waitForFunction(() => !WaffleNavHost.doc().items.find(i => i.kind === "part" && i.ref === "U1").locked);
     const at = await labelAt();
     assert.equal(at?.kind, "annotation", "U1's imported Designator is found under the pointer");
     await page.mouse.move(at.x, at.y);
     await page.mouse.down();
     for (let k = 1; k <= 8; k++) await page.mouse.move(at.x + k * 8, at.y + k * 5);
     await page.mouse.up();
-    const after = await page.evaluate(() => {const u = AtriumNavHost.doc().items.find(i => i.kind === "part" && i.ref === "U1"); return {x: u.x, y: u.y, at: u.boardLabels[0].at};});
+    const after = await page.evaluate(() => {const u = WaffleNavHost.doc().items.find(i => i.kind === "part" && i.ref === "U1"); return {x: u.x, y: u.y, at: u.boardLabels[0].at};});
     assert.deepEqual([after.x, after.y], [u.x, u.y], "the component stays where it was");
     assert.notDeepEqual(after.at, at.at, "the Designator moved");
-    await page.evaluate(() => AtriumNavHost.act("undo"));
-    assert.deepEqual(await page.evaluate(() => AtriumNavHost.doc().items.find(i => i.kind === "part" && i.ref === "U1").boardLabels[0].at), at.at, "one undo");
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    assert.deepEqual(await page.evaluate(() => WaffleNavHost.doc().items.find(i => i.kind === "part" && i.ref === "U1").boardLabels[0].at), at.at, "one undo");
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 }
@@ -172,11 +172,11 @@ async function boardLabelDrag(browser) {
 // line do not count. The median over every pin leg with a wire on its tip is compared.
 async function penWidths(page) {
   return page.evaluate(() => {
-    const H = AtriumNavHost, doc = H.doc(), defs = H.defs(), scale = 8, W = 600, Hgt = 400;
+    const H = WaffleNavHost, doc = H.doc(), defs = H.defs(), scale = 8, W = 600, Hgt = 400;
     const canvas = document.createElement("canvas");
     canvas.style.cssText = `position:fixed;left:0;top:0;width:${W}px;height:${Hgt}px`;
     document.body.append(canvas);
-    const view = AtriumCanvas.create(canvas), hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+    const view = WaffleCanvas.create(canvas), hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
     const near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < .01, median = v => v.sort((a, b) => a - b)[v.length >> 1];
     const wires = doc.items.filter(i => i.kind === "wire"), rows = {pin: [], wire: [], body: []};
     function coverage(a, b, ink, from = .2, to = .8) {
@@ -200,7 +200,7 @@ async function penWidths(page) {
       for (const s of def?.symbol?.shapes || []) {
         const leg = s.schPaint?.ink === "#000000"; // pin legs are drawn in Altium's black pin colour, whatever their stored pen
         if (s.kind !== "path" || s.points.length !== 2 || !leg && s.schPaint?.width !== .254) continue;
-        const [a, b] = s.points.map(q => Atrium.world(q, part));
+        const [a, b] = s.points.map(q => Waffle.world(q, part));
         const wire = leg && wires.find(w => w.points.some(q => near(q, a) || near(q, b)));
         view.restoreCamera({cx: a[0], cy: a[1], scale, referenceScale: scale});
         view.render(doc, defs, {});

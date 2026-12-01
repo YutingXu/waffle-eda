@@ -1,8 +1,8 @@
 "use strict";
 // Logical hints for the Rules document. A proof is an empty intersection over all possible
 // objects. Board enumeration supplies examples and coverage, never a proof of priority.
-globalThis.AtriumRuleLint = (() => {
-  const R = () => globalThis.AtriumRules;
+globalThis.WaffleRuleLint = (() => {
+  const R = () => globalThis.WaffleRules;
   const all = (...xs) => ({and:xs}), any = (...xs) => ({or:xs}), not = x => ({not:x});
   const yes = all(), no = any(), equal = (key, value) => ({key, value});
   const flag = key => equal(key, true);
@@ -153,7 +153,7 @@ globalThis.AtriumRuleLint = (() => {
       if (!tested.has(plan)) {
         let groups = lists;
         if (xSignal(plan)) {
-          paths ??= globalThis.AtriumSignals?.model(project, board)?.paths();
+          paths ??= globalThis.WaffleSignals?.model(project, board)?.paths();
           if (!paths) { tested.set(plan, false); continue; }
           groups = [...lists, paths.map(x => ({xSignal:x.name,net:x.nets?.[0]}))];
         }
@@ -170,7 +170,7 @@ globalThis.AtriumRuleLint = (() => {
   }
   function schematicProofs(set, rows, project, add, budget) {
     if (!project || !rows.length) return;
-    const scoped = globalThis.AtriumERC?.scopedRules(project, {...set,list:rows});
+    const scoped = globalThis.WaffleERC?.scopedRules(project, {...set,list:rows});
     if (!scoped) return;
     const incomplete = new Set(scoped.diagnostics.map(d => d.ruleId));
     const byId = new Map(rows.map(r => [r.id,r]));
@@ -184,7 +184,7 @@ globalThis.AtriumRuleLint = (() => {
     }
   }
   function analyze(set, {board, project, defs = new Map(), geometry} = {}) {
-    const rules = R(), projectRules = globalThis.AtriumProjectRules, hints = [];
+    const rules = R(), projectRules = globalThis.WaffleProjectRules, hints = [];
     const active = set.list.filter(r => rules.ruleActive(set, r));
     const layout = [], schematic = [];
     for (const r of active) {

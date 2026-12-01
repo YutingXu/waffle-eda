@@ -1,7 +1,7 @@
 "use strict";
 // DRC in the docked Messages panel, violation markers on the board, and online DRC.
 //
-// Tools → Run Design Rule Check runs every rule (AtriumRules.drc) and lists the result in
+// Tools → Run Design Rule Check runs every rule (WaffleRules.drc) and lists the result in
 // Messages (grouped "DRC", one row per violation plus a rule summary) with Run DRC,
 // Rules… and Report… buttons. The board shows each violation Altium-style: the
 // offending primitives outlined plus a marker glyph at `at` (drc-markers.js). Hovering a
@@ -15,31 +15,31 @@
 // Every visible board's result is published to the check store (Problems, F8, MCP check).
 //
 // Headless API (pure):
-//   AtriumDRCView.toMessages(result, {doc, unit})     → Messages rows
-//   AtriumDRCView.online({budget})                    → {update(doc, defs, rules, hint?) → {violations, mode, ms, dirty}}
+//   WaffleDRCView.toMessages(result, {doc, unit})     → Messages rows
+//   WaffleDRCView.online({budget})                    → {update(doc, defs, rules, hint?) → {violations, mode, ms, dirty}}
 //     An editor hint includes the current resolved board view. Standalone callers use the
 //     same physical owner bounds in a synchronous board scan.
-//   AtriumDRCView.signature(item)                     → change signature of an object
-//   AtriumDRCView.retype(type)                        → add or drop one extra check's findings after its preference changes
+//   WaffleDRCView.signature(item)                     → change signature of an object
+//   WaffleDRCView.retype(type)                        → add or drop one extra check's findings after its preference changes
 //
 // Waivers (drc-waivers.js, lazy): violations waived with the board (doc.drcWaivers) leave the
 // markers and counts; Messages lists them in a collapsible "Waived (N)" group, reports keep them.
-if (!globalThis.AtriumDRCOnline && typeof require === "function") require("./drc-online.js");
-globalThis.AtriumDRCView = (() => {
-  const C = globalThis.AtriumNavCommon;
-  const R = () => globalThis.AtriumRules;
-  const A = () => globalThis.Atrium;
+if (!globalThis.WaffleDRCOnline && typeof require === "function") require("./drc-online.js");
+globalThis.WaffleDRCView = (() => {
+  const C = globalThis.WaffleNavCommon;
+  const R = () => globalThis.WaffleRules;
+  const A = () => globalThis.Waffle;
   const onlineMode = {checkMode:"online"};
   const nativeExtras = ["netAntennae", "courtyard"];
   const extrasSelected = d => nativeExtras.some(type => R()?.checkSelected(d, type, onlineMode));
-  const extrasFor = d => extrasSelected(d) ? globalThis.AtriumDRCFixes : undefined;
-  const homeOpen = () => globalThis.AtriumStartPage?.isOpen?.() === true;
-  const {create:online,signature,reachOf,pick,NET_WIDE} = globalThis.AtriumDRCOnline;
+  const extrasFor = d => extrasSelected(d) ? globalThis.WaffleDRCFixes : undefined;
+  const homeOpen = () => globalThis.WaffleStartPage?.isOpen?.() === true;
+  const {create:online,signature,reachOf,pick,NET_WIDE} = globalThis.WaffleDRCOnline;
   const rulesOf = (doc, project) => R().stored(doc, project) || R().defaults();
 
   // ------------------------------------------------------------------ messages
   function measure(v, unit) {
-    try {return globalThis.AtriumDRC?.message ? AtriumDRC.message(v, unit) : (R().types[v.type]?.title || v.type) + ": " + v.title;}
+    try {return globalThis.WaffleDRC?.message ? WaffleDRC.message(v, unit) : (R().types[v.type]?.title || v.type) + ": " + v.title;}
     catch {return v.title || v.type;}
   }
   // Plain words first for the most common newcomer message, then the Altium-style detail.
@@ -50,7 +50,7 @@ globalThis.AtriumDRCView = (() => {
   // Rules that passed collapse into one Info row; choosing it lists them (expanded: true).
   // Waived violations (doc.drcWaivers) collapse into a "Waived (N)" row; waivedOpen lists them.
   function toMessages(result, {doc, unit = "mm", expanded = false, waivedOpen = false} = {}) {
-    const rows = [], time = new Date(), split = waivers(doc) ? AtriumDRCWaivers.apply(doc, result) : null, waived = split?.waived || [];
+    const rows = [], time = new Date(), split = waivers(doc) ? WaffleDRCWaivers.apply(doc, result) : null, waived = split?.waived || [];
     if (split) result = split.result;
     for (const v of result.violations) rows.push({class:v.type === "unrouted" || v.warning ? "Warning" : "Error", source:(v.ruleSet ? v.ruleSet + " › " : "") + (v.ruleName || v.source || v.type), text:plain(v) + measure(v, unit),
       document:doc?.name || "", documentId:doc?.id, objectId:v.id || v.otherId || null, point:v.at || v.otherAt || null, time, drc:v});
@@ -75,18 +75,18 @@ globalThis.AtriumDRCView = (() => {
   }
 
   let waiverLoad = null;
-  const waivers = doc => !!doc?.drcWaivers?.length && !!globalThis.AtriumDRCWaivers;
-  // Length and Matched Lengths rules measure with AtriumLength (lazy): load it when the rules need it,
+  const waivers = doc => !!doc?.drcWaivers?.length && !!globalThis.WaffleDRCWaivers;
+  // Length and Matched Lengths rules measure with WaffleLength (lazy): load it when the rules need it,
   // then check again from scratch so those results appear without a batch DRC first.
   let lengthLoad = null;
   function lengthModule(rules, scopeReadsLength, failed) {
-    const L = globalThis.AtriumLazy;
-    if (globalThis.AtriumLength || !L?.modules?.().includes("AtriumLength") ||
+    const L = globalThis.WaffleLazy;
+    if (globalThis.WaffleLength || !L?.modules?.().includes("WaffleLength") ||
         !scopeReadsLength && !(rules?.list || []).some(r => r.type === "length" || r.type === "matchedLengths")) return false;
-    lengthLoad ??= L.need("AtriumLength").then(() => {resetCheckDependencies(); schedule();}, failed).finally(() => {lengthLoad = null;});
+    lengthLoad ??= L.need("WaffleLength").then(() => {resetCheckDependencies(); schedule();}, failed).finally(() => {lengthLoad = null;});
     return true;
   }
-  const unwaived = (doc, list) => waivers(doc) ? AtriumDRCWaivers.split(doc, list).active : list;
+  const unwaived = (doc, list) => waivers(doc) ? WaffleDRCWaivers.split(doc, list).active : list;
   // Markers for a board: active violations, plus its waived ones (drawn as quiet dashed markers).
   function show(d, list, batch = false) {
     const state = stateFor(d), key = stamp(d), held = holdsBatch(state, key);
@@ -105,7 +105,7 @@ globalThis.AtriumDRCView = (() => {
     state.pendingAt = state.errorAt = null;
     // Poured copper verified against the Clearance rules (drc-pours.js), kept until the next verification.
     if (state.pours?.length && R().checkSelected(d,"clearance",onlineMode)) list = list.concat(state.pours);
-    const split = waivers(d) ? AtriumDRCWaivers.split(d, list) : null;
+    const split = waivers(d) ? WaffleDRCWaivers.split(d, list) : null;
     shown.set(d.id, split ? split.active : list);
     if (split?.waived.length) waivedShown.set(d.id, split.waived.map(x => ({...x.violation, waived:x.waiver}))); else waivedShown.delete(d.id);
     const id = d.id, publication = () => markerPublications.get(id) === publication && current(d);
@@ -115,7 +115,7 @@ globalThis.AtriumDRCView = (() => {
     publish(d);
     offerFixes(shown.get(id));
     if (replacesBatch && host.doc() === d) {
-      const inspector = globalThis.AtriumDRCInspector, inspected = inspector?.current();
+      const inspector = globalThis.WaffleDRCInspector, inspected = inspector?.current();
       if (inspected && inspected === focused) {
         const pool = inspected.waived ? waivedShown.get(id) || EMPTY : shown.get(id);
         const replacement = inspector.relocate(inspected, pool);
@@ -128,9 +128,9 @@ globalThis.AtriumDRCView = (() => {
   // Its other half offers the fixes (the Fix button of a Messages row, the hover card), so it is loaded
   // here, without holding up the check, once there is a finding to fix.
   function offerFixes(list) {
-    const L = globalThis.AtriumLazy;
-    if (!list.length || globalThis.AtriumDRCFixes || !hosted() || !L?.modules?.().includes("AtriumDRCFixes")) return;
-    L.need("AtriumDRCFixes").catch(() => {});
+    const L = globalThis.WaffleLazy;
+    if (!list.length || globalThis.WaffleDRCFixes || !hosted() || !L?.modules?.().includes("WaffleDRCFixes")) return;
+    L.need("WaffleDRCFixes").catch(() => {});
   }
   // The check store (checks.js): this board's active and waived online results, and the net-wide
   // ones from the last batch run. Conversion to the shared violation shape is lazy there.
@@ -149,10 +149,10 @@ globalThis.AtriumDRCView = (() => {
     return out;
   }
   function clearPublished(id) {
-    for (const source of ["drc", "drc-waived", "drc-net"]) globalThis.AtriumChecks?.clear?.(id, source);
+    for (const source of ["drc", "drc-waived", "drc-net"]) globalThis.WaffleChecks?.clear?.(id, source);
   }
   function publish(d, pending = false, unavailable = null) {
-    const K = globalThis.AtriumChecks;
+    const K = globalThis.WaffleChecks;
     if (!K) return;
     let a = adapters.get(d.id);
     // An incremental check keeps the violation objects it did not re-check: their shared form is kept too,
@@ -223,11 +223,11 @@ globalThis.AtriumDRCView = (() => {
     const still = () => state.job === job && checkedProject === project && checks.get(d) === state &&
       project.documents.includes(d) && key === stamp(d) && eligible();
     const run = async () => {
-      const modules = ["AtriumLivePourClient","AtriumRules",
-        ...(d.drcWaivers?.length ? ["AtriumDRCWaivers"] : [])].filter(name => !globalThis[name]);
-      if (modules.length) await AtriumLazy.need(modules);
+      const modules = ["WaffleLivePourClient","WaffleRules",
+        ...(d.drcWaivers?.length ? ["WaffleDRCWaivers"] : [])].filter(name => !globalThis[name]);
+      if (modules.length) await WaffleLazy.need(modules);
       const version = boardVersion(d), session = sessionFor(d);
-      return AtriumLivePourClient.check(d,host.defs(),project,still,
+      return WaffleLivePourClient.check(d,host.defs(),project,still,
         {operation,version,outer:boardOuter(version,key),budget,keep:session.keep,...options},session);
     };
     return job.promise = run().finally(() => {if (state.job === job) state.job = null;});
@@ -261,8 +261,8 @@ globalThis.AtriumDRCView = (() => {
   function redrawBoard(d) {
     if (host.invalidateDocument) host.invalidateDocument(d.id); else host.invalidate();
   }
-  const boardVersion = d => globalThis.AtriumUndoStore?.documentVersions?.(d, host.project(), true) ??
-    globalThis.AtriumUndoStore?.verifiedDocumentVersions?.(d, host.project());
+  const boardVersion = d => globalThis.WaffleUndoStore?.documentVersions?.(d, host.project(), true) ??
+    globalThis.WaffleUndoStore?.verifiedDocumentVersions?.(d, host.project());
   const boardOuter = (v, fallback) => v ? [v.floor, v.outer, v.project, v.parameters, v.library].join("/") : fallback;
   function stamp(d) {
     const v = boardVersion(d);
@@ -304,7 +304,7 @@ globalThis.AtriumDRCView = (() => {
     const active = shown.get(d.id) || EMPTY, waived = waivedShown.get(d.id) || EMPTY;
     if (active.includes(focused) || waived.includes(focused)) focused = null;
     if (active.includes(hover) || waived.includes(hover)) hover = null;
-    if (host.doc() === d && (active.length || waived.length)) globalThis.AtriumDRCMarkers?.clickedEmpty?.(host);
+    if (host.doc() === d && (active.length || waived.length)) globalThis.WaffleDRCMarkers?.clickedEmpty?.(host);
     return active.length || waived.length;
   }
   function withdraw(d) {
@@ -342,8 +342,8 @@ globalThis.AtriumDRCView = (() => {
     // A batch that omitted an online check leaves the engine unseeded at the same document version.
     return s.engine.at() == null || !a || !b || a.seq < b.floor || a.seq > b.seq || a.items !== b.items || a.outer !== b.outer ||
       a.project !== b.project || a.parameters !== b.parameters || a.library !== b.library || a.pours !== b.pours || s.engine.pending() ||
-      s.extra?.F !== extrasFor(d) || s.waivers !== globalThis.AtriumDRCWaivers ||
-      s.polygons !== globalThis.AtriumPolygonPour || s.paths !== globalThis.AtriumReturnPath;
+      s.extra?.F !== extrasFor(d) || s.waivers !== globalThis.WaffleDRCWaivers ||
+      s.polygons !== globalThis.WafflePolygonPour || s.paths !== globalThis.WaffleReturnPath;
   }
   function save() {try {globalThis.localStorage?.setItem("atrium-online-drc", JSON.stringify({enabled, budget}));} catch {}}
 
@@ -352,8 +352,8 @@ globalThis.AtriumDRCView = (() => {
   // run for this authored board revision can seed the live engine or Messages.
   function run(ctx = {}) {
     const owner = host;
-    if (!owner) return globalThis.AtriumNavHost ? ctx.info?.("Design Rule Check is unavailable.") :
-      globalThis.AtriumEditorWorkflows?.checkDRC(ctx);
+    if (!owner) return globalThis.WaffleNavHost ? ctx.info?.("Design Rule Check is unavailable.") :
+      globalThis.WaffleEditorWorkflows?.checkDRC(ctx);
     bindProject();
     const project = owner.project();
     let d = owner.doc();
@@ -368,10 +368,10 @@ globalThis.AtriumDRCView = (() => {
     stopJob(d);
     const request = manual = {doc:d, stays};
     const active = () => manual === request && stays();
-    const panel = () => globalThis.AtriumMessages;
+    const panel = () => globalThis.WaffleMessages;
     const showPanel = (messages, status, actions, focus = false, onActivate) => panel()?.show(
       {...owner.messageContext?.(), info:owner.info}, {title:"Design Rule Check · " + d.name +
-        ((name) => name ? " · rule set " + name : "")(globalThis.AtriumRuleSets?.label(project, d)),
+        ((name) => name ? " · rule set " + name : "")(globalThis.WaffleRuleSets?.label(project, d)),
         group:"DRC", detail:true, messages, status, focus, preserve:!focus,
         rerun:() => run(ctx), rerunLabel:"Run DRC", rerunTitle:"Run the design rule check again",
         options:() => owner.act("rules"), optionsLabel:"Rules…", optionsTitle:"Open the design rules", actions, onActivate});
@@ -394,16 +394,16 @@ globalThis.AtriumDRCView = (() => {
     pending(d);
     owner.info(checkingText);
     showPanel([], checkingText, [], true);
-    const L = globalThis.AtriumLazy;
+    const L = globalThis.WaffleLazy;
     const later = (wait, resume) => Promise.resolve(wait).then(() => active() ? resume() : finish(), finish);
     const options = {checkMode:ctx.checkMode, project};
     // The editor-thread engine needs the rule modules the worker carries.
-    const editorModules = () => ["AtriumViaStubs","AtriumDRCFixes"].filter(n => !globalThis[n] && L?.modules?.().includes(n));
+    const editorModules = () => ["WaffleViaStubs","WaffleDRCFixes"].filter(n => !globalThis[n] && L?.modules?.().includes(n));
     function complete() {
       if (!active()) return finish();
       // Record a just-opened or just-edited board first, as the check scheduler does: its stamp then
       // keeps one form for the whole run instead of changing from the editor revision to the journal version.
-      const U = globalThis.AtriumUndoStore;
+      const U = globalThis.WaffleUndoStore;
       if (!boardVersion(d)) U?.sync?.();
       const versionAtStart = stamp(d), state = stateFor(d), v = boardVersion(d);
       if (hosted()) {
@@ -415,13 +415,13 @@ globalThis.AtriumDRCView = (() => {
           return modules.length ? later(L.need(modules), complete) : complete();
         });
       }
-      const rules = rulesOf(d, project), api = globalThis.AtriumDRC, prepared = api.prepare(rules);
+      const rules = rulesOf(d, project), api = globalThis.WaffleDRC, prepared = api.prepare(rules);
       if (prepared) return later(prepared, complete);
       const entry = U?.changed?.(d), defs = owner.defs();
       try {
         let pours;
         const result = api.batch(d,defs,rules,{...options,connections:() => owner.connections(),onPours:rows => {pours=rows;}});
-        globalThis.AtriumDRCFixes?.augment?.(result,d,defs,options);
+        globalThis.WaffleDRCFixes?.augment?.(result,d,defs,options);
         const local = state.engine.seed(d, defs, rules, result.violations, entry?.seq,
           boardOuter(v, entry && U.outer?.()), v?.library, v?.pours, project, {...options,seedOnline:enabled}, owner.boardGeometry?.(d), v?.floor);
         return publishResult({result,pours,list:extraChecks(d,local),seeded:state.engine.seeded()});
@@ -442,8 +442,8 @@ globalThis.AtriumDRCView = (() => {
         state.poursAt = R().checkSelected(d,"clearance",options) ? stamp(d) : null;
         state.onlineAt = seeded ? versionAtStart : null;
         state.wantsStore = wantsStore;
-        state.version = v; state.waivers = globalThis.AtriumDRCWaivers;
-        state.polygons = globalThis.AtriumPolygonPour; state.paths = globalThis.AtriumReturnPath;
+        state.version = v; state.waivers = globalThis.WaffleDRCWaivers;
+        state.polygons = globalThis.WafflePolygonPour; state.paths = globalThis.WaffleReturnPath;
         state.heldBatch = result.complete !== false && !seeded ? list : null;
         show(d, list, true);
         if (result.complete === false) unavailable(d, Error("Design Rule Check is incomplete."));
@@ -468,30 +468,30 @@ globalThis.AtriumDRCView = (() => {
         ], false, activate);
         last.view = view;
         if (panel()?.detail() === "DRC") view();
-        const total = waivers(d) ? AtriumDRCWaivers.apply(d, result).result.total : result.total;
+        const total = waivers(d) ? WaffleDRCWaivers.apply(d, result).result.total : result.total;
         if (result.complete === false) owner.info(d.name + ": Design Rule Check is incomplete.");
         else {
           owner.info(d.name + ": " + (total ? total + " rule violation" + (total === 1 ? "" : "s") : "no rule violations") + " · " + result.stats.ms + " ms");
           C.toast(total ? "DRC: " + total + " violation" + (total === 1 ? "" : "s") : "DRC passed · 0 violations", {kind:total ? "warn" : "ok"});
         }
-        globalThis.AtriumMacros?.recordCurrent("butter.macros.check-design-rules", {}, {total, complete:result.complete}, "read");
+        globalThis.WaffleMacros?.recordCurrent("butter.macros.check-design-rules", {}, {total, complete:result.complete}, "read");
         return result;
       }
     }
     function prepare() {
-      const copper = globalThis.AtriumPolygonPour?.live?.prepare?.(d, owner.defs());
+      const copper = globalThis.WafflePolygonPour?.live?.prepare?.(d, owner.defs());
       return copper ? later(copper, complete) : complete();
     }
-    const read = () => hosted() && globalThis.AtriumPolygonPour?.live?.readStored ? AtriumPolygonPour.live.readStored(d,prepare) : prepare();
-    const missing = ["AtriumMessages", "AtriumDRC", "AtriumRuleSets", ...(d.drcWaivers?.length ? ["AtriumDRCWaivers"] : [])]
+    const read = () => hosted() && globalThis.WafflePolygonPour?.live?.readStored ? WafflePolygonPour.live.readStored(d,prepare) : prepare();
+    const missing = ["WaffleMessages", "WaffleDRC", "WaffleRuleSets", ...(d.drcWaivers?.length ? ["WaffleDRCWaivers"] : [])]
       .filter(n => !globalThis[n] && L?.modules?.().includes(n)).concat(hosted() ? [] : editorModules());
     return missing.length ? later(L.need(missing), () => {showPanel([], checkingText, [], true); return read();}) : read();
   }
   async function report(d, result, unit) {
     // Waived violations stay in the report, in their own section marked waived.
-    const split = waivers(d) ? AtriumDRCWaivers.apply(d, result) : null;
-    let html = AtriumDRC.report(split ? split.result : result, {board:d.name, project:host.project().name, unit, rules:R().effective?.(d, host.project()), ruleSet:globalThis.AtriumRuleSets?.label(host.project(), d) || ""});
-    if (split?.waived.length) html = html.replace("</body></html>", AtriumDRCWaivers.reportSection(split.waived, unit) + "</body></html>");
+    const split = waivers(d) ? WaffleDRCWaivers.apply(d, result) : null;
+    let html = WaffleDRC.report(split ? split.result : result, {board:d.name, project:host.project().name, unit, rules:R().effective?.(d, host.project()), ruleSet:globalThis.WaffleRuleSets?.label(host.project(), d) || ""});
+    if (split?.waived.length) html = html.replace("</body></html>", WaffleDRCWaivers.reportSection(split.waived, unit) + "</body></html>");
     try {const saved = await host.exportFile((d.name || "Board").replace(/[\\/:*?"<>|]/g, "-") + " DRC.html", html); if (saved !== false) host.info("Design rule check report exported");}
     catch (e) {host.info(e.message);}
   }
@@ -499,24 +499,24 @@ globalThis.AtriumDRCView = (() => {
 
   // Online DRC after edits: a client of the one check scheduler (checks.js). A large edit's check
   // continues in idle slices (engine.update mode "partial"), and a newer edit abandons it.
-  const S = () => globalThis.AtriumChecks?.scheduler;
+  const S = () => globalThis.WaffleChecks?.scheduler;
   function schedule() {S()?.plan?.("drc");}
   function cancelChecks() {
     for (const d of checkedProject?.documents || []) if (manual?.doc !== d) stopJob(d);
     fixesLoad?.clear(); S()?.cancel?.("drc");
   }
   function client(h) {
-    globalThis.AtriumChecks?.attach?.(h);
+    globalThis.WaffleChecks?.attach?.(h);
     // The first check of a board records the journal first (unrecorded "sync"): checked against the
     // journal's versions, the first edit after opening is incremental (unrecorded, it was a full check).
     S()?.client?.({id:"drc", key:d => "online-drc:" + d.id, unrecorded:"sync",
       // A cold board waits for idle. A committed journal edit can reach the worker before the next paint.
-      dispatch:phase => hosted() && phase === "rules" && !globalThis.AtriumUndoStore?.unrecorded?.(),
+      dispatch:phase => hosted() && phase === "rules" && !globalThis.WaffleUndoStore?.unrecorded?.(),
       // The edit's live pour preview goes first. Receiving a check reply (a copy of every finding, then the
       // markers) takes editor time, so the request leaves in the rules phase, after the tile patch painted.
-      yields:() => !!globalThis.AtriumPolygonPour?.tiles?.previewing,
+      yields:() => !!globalThis.WafflePolygonPour?.tiles?.previewing,
       phase:d => (hosted() ? stateFor(d).onlineAt : stateFor(d).engine.at()) == null ? "idle" : "rules",
-      delay:() => globalThis.AtriumPower?.efficient?.() ? (globalThis.AtriumPower.delay?.(150) ?? 300) : 0,
+      delay:() => globalThis.WafflePower?.efficient?.() ? (globalThis.WafflePower.delay?.(150) ?? 300) : 0,
       enabled:() => enabled, docs:() => visibleBoards(), due:d => needsCheck(d),
       onDocument:bindProject,
       *start(d, slice) {
@@ -539,13 +539,13 @@ globalThis.AtriumDRCView = (() => {
   // The board worker checks it with the online rules; the editor thread checks it on its own.
   function pourClient() {
     S()?.client?.({id:"pour-drc", key:d => "pour-drc:" + d.id, phase:() => "idle", unrecorded:"sync",
-      delay:() => globalThis.AtriumPower?.efficient?.() ? 2000 : 300,
+      delay:() => globalThis.WafflePower?.efficient?.() ? 2000 : 300,
       enabled:() => enabled, docs:() => visibleBoards(),
       due:d => {
         if (!d.pcbDrawing?.pours?.length && !d.items.some(i => i.kind === "polygon")) return false;
-        if (!globalThis.AtriumDRCPours || !R()) {
-          const L = globalThis.AtriumLazy;
-          if (!poursLoad && L?.modules?.().includes("AtriumRules")) poursLoad = L.need("AtriumRules").then(() => S()?.plan?.("pour-drc", {now:true}), () => {});
+        if (!globalThis.WaffleDRCPours || !R()) {
+          const L = globalThis.WaffleLazy;
+          if (!poursLoad && L?.modules?.().includes("WaffleRules")) poursLoad = L.need("WaffleRules").then(() => S()?.plan?.("pour-drc", {now:true}), () => {});
           return false;
         }
         return needsPourCheck(d) && stateFor(d).poursAt !== stamp(d);
@@ -553,10 +553,10 @@ globalThis.AtriumDRCView = (() => {
       start(d) {
         // One session per board (drc-pours.js session()): from the undo journal's changed items since
         // its last completed run, it re-checks what the edit and the refill changed.
-        const revision = stamp(d), project = host.project(), first = stateFor(d), U = globalThis.AtriumUndoStore, v = boardVersion(d);
-        const session = AtriumDRCPours.session ? (first.poursSession ??= AtriumDRCPours.session()) : null;
+        const revision = stamp(d), project = host.project(), first = stateFor(d), U = globalThis.WaffleUndoStore, v = boardVersion(d);
+        const session = WaffleDRCPours.session ? (first.poursSession ??= WaffleDRCPours.session()) : null;
         const from = session?.since(), changes = session && v && U?.changed?.(d,from);
-        const it = AtriumDRCOnline.pourSteps(session,d,host.defs(),rulesOf(d,project),project,v,from,changes);
+        const it = WaffleDRCOnline.pourSteps(session,d,host.defs(),rulesOf(d,project),project,v,from,changes);
         return (function* () {
           let r = it.next();
           while (!r.done) {yield; r = it.next();}
@@ -573,7 +573,7 @@ globalThis.AtriumDRCView = (() => {
   // and again after anything that dropped it (a full check, a rule change beyond its band).
   function certsClient() {
     S()?.client?.({id:"drc-certs", key:d => "drc-certs:" + d.id, phase:() => "idle", unrecorded:"sync",
-      delay:() => globalThis.AtriumPower?.efficient?.() ? 3000 : 400,
+      delay:() => globalThis.WafflePower?.efficient?.() ? 3000 : 400,
       enabled:() => enabled, docs:() => visibleBoards(), due:d => hosted() ? current(d) && stateFor(d).wantsStore && !stateFor(d).job && !manual : stateFor(d).engine.wantsStore(),
       *start(d) {
         const state = stateFor(d);
@@ -590,7 +590,7 @@ globalThis.AtriumDRCView = (() => {
   // Diagnostics are owned by the online check. The marker renderer can remain cold, even if the
   // board has no other findings. Resume only the checks that still belong to the displayed project.
   function waitForNativeExtras(d, lazy) {
-    if (globalThis.AtriumDRCFixes || !extrasSelected(d) || !lazy?.modules?.().includes("AtriumDRCFixes")) return false;
+    if (globalThis.WaffleDRCFixes || !extrasSelected(d) || !lazy?.modules?.().includes("WaffleDRCFixes")) return false;
     if (!fixesLoad) {
       const waiting = fixesLoad = new Map();
       const finish = error => {
@@ -603,7 +603,7 @@ globalThis.AtriumDRCView = (() => {
           if (needsCheck(board)) S()?.queue?.("drc", board, "idle");
         }
       };
-      lazy.need("AtriumDRCFixes").then(() => finish(), finish);
+      lazy.need("WaffleDRCFixes").then(() => finish(), finish);
     }
     fixesLoad.set(d, {host, project:host.project(), stamp:stamp(d)});
     return true;
@@ -659,8 +659,8 @@ globalThis.AtriumDRCView = (() => {
       });
     }
     if (!R()) {
-      if (!rulesLoad && globalThis.AtriumLazy?.need) {
-        rulesLoad = AtriumLazy.need("AtriumRules").then(() => { rulesLoad = null; if (R()) schedule(); }, e => {rulesLoad = null; reportFailure(e);});
+      if (!rulesLoad && globalThis.WaffleLazy?.need) {
+        rulesLoad = WaffleLazy.need("WaffleRules").then(() => { rulesLoad = null; if (R()) schedule(); }, e => {rulesLoad = null; reportFailure(e);});
       }
       return null;
     }
@@ -669,19 +669,19 @@ globalThis.AtriumDRCView = (() => {
     const pruned = false;
     let r;
     // The items changed since the last check, from the undo store's journal (else every object is re-signed).
-    const U = globalThis.AtriumUndoStore, from = engine.at();
+    const U = globalThis.WaffleUndoStore, from = engine.at();
     const ch = deadline && U?.recordedChanges ? U.recordedChanges(d, from, 8192) : U?.changed?.(d, from, 8192);
     const version = boardVersion(d);
     const outer = boardOuter(version, ch?.seq != null ? U.outer?.() : undefined);
     const rules = rulesOf(d, host.project());
-    const L=globalThis.AtriumLazy;
-    if (!globalThis.AtriumDesignQuery && L?.needsRuleQuery?.(rules,"pcb")) {
-      if (!rulesLoad) rulesLoad=L.need("AtriumDesignQuery").then(()=>{rulesLoad=null;schedule();},e=>{rulesLoad=null;reportFailure(e);});
+    const L=globalThis.WaffleLazy;
+    if (!globalThis.WaffleDesignQuery && L?.needsRuleQuery?.(rules,"pcb")) {
+      if (!rulesLoad) rulesLoad=L.need("WaffleDesignQuery").then(()=>{rulesLoad=null;schedule();},e=>{rulesLoad=null;reportFailure(e);});
       return null;
     }
     // The optional modules these rules are checked with (the board worker has them all).
     if (rulesLoad) return null;
-    const ruleModules = globalThis.AtriumDRC?.prepare?.(rules);
+    const ruleModules = globalThis.WaffleDRC?.prepare?.(rules);
     if (ruleModules) {
       rulesLoad = ruleModules.then(() => {rulesLoad = null; resetCheckDependencies(); schedule();}, e => {rulesLoad = null; reportFailure(e);});
       return null;
@@ -691,15 +691,15 @@ globalThis.AtriumDRCView = (() => {
     const wantsLegend = readsGeometry && (!rules.list || rules.list.some(r => r.enabled !== false &&
       (r.type === "silkToMask" || r.type === "boardOutlineClearance" && r.includeOverlay)));
     if (wantsLegend && L?.need) {
-      const modules = ["AtriumMaskOpenings", "AtriumPCBTextRich", "AtriumDesignators"].filter(n => !globalThis[n]);
+      const modules = ["WaffleMaskOpenings", "WafflePCBTextRich", "WaffleDesignators"].filter(n => !globalThis[n]);
       if (modules.length) {
         if (!rulesLoad) rulesLoad = L.need(modules).then(() => {rulesLoad = null; resetCheckDependencies(); schedule();},
           e => {rulesLoad = null; reportFailure(e);});
         return null;
       }
     }
-    if (d.drcWaivers?.length && !globalThis.AtriumDRCWaivers && L?.modules?.().includes("AtriumDRCWaivers")) {
-      if (!waiverLoad) waiverLoad = L.need("AtriumDRCWaivers").then(() => {waiverLoad = null; schedule();},
+    if (d.drcWaivers?.length && !globalThis.WaffleDRCWaivers && L?.modules?.().includes("WaffleDRCWaivers")) {
+      if (!waiverLoad) waiverLoad = L.need("WaffleDRCWaivers").then(() => {waiverLoad = null; schedule();},
         error => {waiverLoad = null; reportFailure(error);});
       return null;
     }
@@ -710,7 +710,7 @@ globalThis.AtriumDRCView = (() => {
       if (readsGeometry && host.boardGeometry && !geometry) {prepareGeometry(d); return null;}
       const shared={from,to:ch?.seq,ids:ch?.ids,items:ch?.items,outer,library:version?.library,pours:version?.pours,
         floor:version?.floor,project:host.project(),journal:version?U:null,geometry};
-      const defs = host.defs(), live = globalThis.AtriumConnectivityLive;
+      const defs = host.defs(), live = globalThis.WaffleConnectivityLive;
       if (work?.key != null && work.key !== key) return null;
       // A cold board may reach Online DRC before the ratsnest has a finished graph. Let the
       // scheduler advance that graph independently, without drawing it or blocking the rules pass.
@@ -762,8 +762,8 @@ globalThis.AtriumDRCView = (() => {
       list = x.list === r.violations ? x.out : r.violations.concat(x.out.filter(v => nativeExtras.includes(v.type)));
     } else list = extraChecks(d, r.violations, hint);
     state.extra = outer != null ? {list:r.violations, outer, F, out:list} : null;
-    state.version = version; state.waivers = globalThis.AtriumDRCWaivers;
-    state.polygons = globalThis.AtriumPolygonPour; state.paths = globalThis.AtriumReturnPath;
+    state.version = version; state.waivers = globalThis.WaffleDRCWaivers;
+    state.polygons = globalThis.WafflePolygonPour; state.paths = globalThis.WaffleReturnPath;
     if (r.complete !== false || !holdsBatch(state, key)) show(d, list);
     if (r.complete === false) unavailable(d, Error("Online Design Rule Check is incomplete."));
     if (r.mode !== "none" || !reuse) {redrawBoard(d); refreshMessages(d);}
@@ -775,14 +775,14 @@ globalThis.AtriumDRCView = (() => {
   // report follow. A check still on its way reads the preference itself.
   function retype(type) {
     if (!host || !nativeExtras.includes(type)) return;
-    const F = globalThis.AtriumDRCFixes, L = globalThis.AtriumLazy;
+    const F = globalThis.WaffleDRCFixes, L = globalThis.WaffleLazy;
     const boards = host.project().documents.filter(d => d?.kind === "pcb" && (checks.get(d)?.published || checks.get(d)?.job || batchCurrent(d)));
     if (!boards.length) return;
     if (!F) {
-      if (L?.modules?.().includes("AtriumDRCFixes")) L.need("AtriumDRCFixes").then(() => retype(type), () => {});
+      if (L?.modules?.().includes("WaffleDRCFixes")) L.need("WaffleDRCFixes").then(() => retype(type), () => {});
       return;
     }
-    const defs = host.defs(), inspector = globalThis.AtriumDRCInspector;
+    const defs = host.defs(), inspector = globalThis.WaffleDRCInspector;
     function apply(d, found) {
       const findings = () => found ??= F.checks(d, defs, [type]);
       const swap = (list, on) => {
@@ -833,7 +833,7 @@ globalThis.AtriumDRCView = (() => {
     host.invalidate?.();
   }
   function refreshMessages(d) {
-    const M = globalThis.AtriumMessages;
+    const M = globalThis.WaffleMessages;
     if (!M?.isOpen() || M.detail() !== "DRC" || last?.doc !== d) return;
     if (batchCurrent(d)) last.view?.();
   }
@@ -860,7 +860,7 @@ globalThis.AtriumDRCView = (() => {
     if (superseded) {manual.cancel?.(); manual = null; if (enabled) schedule();}
     for (const d of boards.values()) settle(d);
     if (stale) last = null;
-    const M = globalThis.AtriumMessages;
+    const M = globalThis.WaffleMessages;
     if ((superseded || stale) && M?.detail() === "DRC" && !manual) M.show(host.messageContext(), {group:"DRC", detail:true, focus:false, preserve:true,
       status:"Run DRC to check this revision.", rerun:() => host.act("drc"), rerunLabel:"Run DRC"});
   }
@@ -871,7 +871,7 @@ globalThis.AtriumDRCView = (() => {
       const state = stateFor(d);
       if (!current(d)) continue;
       show(d, state.published);
-      state.waivers = globalThis.AtriumDRCWaivers;
+      state.waivers = globalThis.WaffleDRCWaivers;
       refreshMessages(d);
     }
     host.invalidate();
@@ -904,11 +904,11 @@ globalThis.AtriumDRCView = (() => {
   let markerLoad = null;
   const markerAttempts = new WeakSet();
   function markerModule(d) {
-    if (globalThis.AtriumDRCMarkers) return AtriumDRCMarkers;
-    const L = globalThis.AtriumLazy, publication = markerPublications.get(d.id), owner = host;
-    if (!homeOpen() && publication && !markerAttempts.has(publication) && !markerLoad && L?.modules?.().includes("AtriumDRCMarkers")) {
+    if (globalThis.WaffleDRCMarkers) return WaffleDRCMarkers;
+    const L = globalThis.WaffleLazy, publication = markerPublications.get(d.id), owner = host;
+    if (!homeOpen() && publication && !markerAttempts.has(publication) && !markerLoad && L?.modules?.().includes("WaffleDRCMarkers")) {
       markerAttempts.add(publication);
-      markerLoad = L.need("AtriumDRCMarkers").then(() => {
+      markerLoad = L.need("WaffleDRCMarkers").then(() => {
         if (host === owner && !homeOpen()) for (const board of visibleBoards())
           if (current(board) && markerPublications.has(board.id)) redrawBoard(board);
       }, error => {
@@ -919,10 +919,10 @@ globalThis.AtriumDRCView = (() => {
   }
   function groupAt(pane, clientX, clientY) {
     const publication = markerPublications.get(pane.docId);
-    if (!publication || !globalThis.AtriumDRCMarkers) return null;
+    if (!publication || !globalThis.WaffleDRCMarkers) return null;
     const d = host?.docById?.(pane.docId) || host?.doc();
     if (d?.id !== pane.docId || !current(d)) return null;
-    return AtriumDRCMarkers.groupAt(host, pane, shown.get(d.id), clientX, clientY, waivedShown.get(d.id), publication, focused, hover) || null;
+    return WaffleDRCMarkers.groupAt(host, pane, shown.get(d.id), clientX, clientY, waivedShown.get(d.id), publication, focused, hover) || null;
   }
   const markerAt = (pane, x, y) => groupAt(pane, x, y)?.v || null;
 
@@ -935,11 +935,11 @@ globalThis.AtriumDRCView = (() => {
     host.registerAction("drc-clear", () => {
       manual?.cancel?.();
       cancelChecks(); shown.clear(); waivedShown.clear(); markerPublications.clear(); last = manual = focused = hover = null;
-      checks = new WeakMap(); host.invalidate(); clearPublished(null); globalThis.AtriumMessages?.clear?.("DRC");
+      checks = new WeakMap(); host.invalidate(); clearPublished(null); globalThis.WaffleMessages?.clear?.("DRC");
     });
     host.registerAction("drc-waivers", async () => {
-      if (!globalThis.AtriumDRCWaivers) {try {await globalThis.AtriumLazy?.need?.("AtriumDRCWaivers");} catch (e) {host.info(e.message); return;}}
-      globalThis.AtriumDRCWaivers?.manage(host, refresh);
+      if (!globalThis.WaffleDRCWaivers) {try {await globalThis.WaffleLazy?.need?.("WaffleDRCWaivers");} catch (e) {host.info(e.message); return;}}
+      globalThis.WaffleDRCWaivers?.manage(host, refresh);
     });
     host.addRenderer(d => {
       if (d.kind !== "pcb") return null;
@@ -959,7 +959,7 @@ globalThis.AtriumDRCView = (() => {
     C.setChecked("drc-online", enabled);
     // Hover and click on markers in any pane: drc-markers.js writes the status-bar line and opens
     // the Violation inspector on a click (or, with the Altium-style preference, the popover).
-    const paneOf = c => host.panes().find(p => p.canvas === c), M = () => globalThis.AtriumDRCMarkers;
+    const paneOf = c => host.panes().find(p => p.canvas === c), M = () => globalThis.WaffleDRCMarkers;
     document.addEventListener("pointermove", e => {
       const p = e.target?.tagName === "CANVAS" && !e.buttons ? paneOf(e.target) : null, v = p ? markerAt(p, e.clientX, e.clientY) : null;
       if (v !== hover) {hover = v; host.invalidate();}

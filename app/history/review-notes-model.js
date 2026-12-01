@@ -2,7 +2,7 @@
 
 // The native projection is an ordinary, movable schematic text frame. All live
 // geometry, field values, local preferences and resolved Review state stay derived.
-globalThis.AtriumMarkup = (() => {
+globalThis.WaffleMarkup = (() => {
   const G = globalThis;
   const colours = Object.freeze(["ink", "blue", "green", "amber", "red", "violet"]);
   const pigments = {
@@ -19,7 +19,7 @@ globalThis.AtriumMarkup = (() => {
   function valid(i) {
     const k=kind(i),pressure=v=>Number.isInteger(v)&&v>=0&&v<=255,token=v=>typeof v==="string"&&v.length>0&&v.length<=2048;
     if(!k || ![i.x,i.y,i.w,i.h].every(Number.isFinite) || i.w<=0 || i.h<=0)return false;
-    if(k==="reviewChecklist")return G.AtriumSheetWidgets.valid(i);
+    if(k==="reviewChecklist")return G.WaffleSheetWidgets.valid(i);
     if(k==="inkStroke"){
       const a=i.ink;
       if(!["pen","highlighter"].includes(a.brush)||!colours.includes(a.colour)||!Number.isFinite(a.width)||a.width<=0||a.width>20||
@@ -30,7 +30,7 @@ globalThis.AtriumMarkup = (() => {
         if(!Number.isFinite(a.path[n])||!Number.isFinite(a.path[n+1])||!Number.isFinite(x)||!Number.isFinite(y)||!pressure(a.path[n+2]))return false;}
       return true;
     }
-    if(!colours.includes(i[k].colour)||!G.AtriumNotebook.validate(i.richText))return false;
+    if(!colours.includes(i[k].colour)||!G.WaffleNotebook.validate(i.richText))return false;
     const a=i.callout?.anchor;
     return k==="sticky"||a && finitePoint(a.at) && token(a.docId) && [a.itemId,a.instanceId,a.pin].every(v=>v==null||token(v));
   }
@@ -41,27 +41,27 @@ globalThis.AtriumMarkup = (() => {
   function darkPaper(opts={}) {
     if(typeof opts.notesDark==="boolean")return opts.notesDark;
     if(opts.print || opts.notesPurpose && opts.notesPurpose!=="screen" || opts.purpose && opts.purpose!=="screen")return false;
-    const paper=G.AtriumTheme?.canvasPalette?.("sch")?.paper || G.AtriumRichText?.colours?.().paper;
+    const paper=G.WaffleTheme?.canvasPalette?.("sch")?.paper || G.WaffleRichText?.colours?.().paper;
     const hex=/^#([0-9a-f]{6})$/i.exec(paper || "");
     if(hex){const rgb=[0,2,4].map(n=>parseInt(hex[1].slice(n,n+2),16));return .213*rgb[0]+.715*rgb[1]+.072*rgb[2]<120;}
     return G.document?.documentElement?.getAttribute("data-theme")==="dark";
   }
   function body(text,project,doc) {
-    const result=G.AtriumNotebook.textBody(text);
-    for (const b of result.blocks) b.runs=G.AtriumNotebook.parseInline(b.runs[0]?.text || "",project,doc);
+    const result=G.WaffleNotebook.textBody(text);
+    for (const b of result.blocks) b.runs=G.WaffleNotebook.parseInline(b.runs[0]?.text || "",project,doc);
     return result;
   }
   function card(type,at,text,colour,project,doc,anchor) {
     if (!["sticky","callout"].includes(type) || !colours.includes(colour)) throw Error("Choose a note type and colour.");
-    const note=G.AtriumSchObjects.make("textframe",at,{w:34,h:17,text,note:true});
+    const note=G.WaffleSchObjects.make("textframe",at,{w:34,h:17,text,note:true});
     note[type]={colour,...(type==="callout"?{anchor}: {})};
     note.richText=body(text,project,doc);return note;
   }
   function stroke(points,brush,colour,width) {
     if (!points.length || points.length>maxVertices || !["pen","highlighter"].includes(brush) ||
         !colours.includes(colour) || !(width>0 && width<=20)) throw Error("Invalid sketch stroke.");
-    const box=G.AtriumSchNoteInk.bounds(points,{brush,width});
-    const i=G.AtriumSchObjects.make("textframe",box,{w:box[2]-box[0],h:box[3]-box[1],text:brush==="pen"?"Pen stroke":"Highlight",note:true});
+    const box=G.WaffleSchNoteInk.bounds(points,{brush,width});
+    const i=G.WaffleSchObjects.make("textframe",box,{w:box[2]-box[0],h:box[3]-box[1],text:brush==="pen"?"Pen stroke":"Highlight",note:true});
     const [x,y,p]=points[0], path=[];
     for (let n=1;n<points.length;n++) path.push(points[n][0]-points[n-1][0],points[n][1]-points[n-1][1],points[n][2]);
     i.ink={brush,colour,width,at:[x-i.x,y-i.y],p,path};return i;
@@ -77,7 +77,7 @@ globalThis.AtriumMarkup = (() => {
   const sheetIndexes=new WeakMap();
   function sheetIndex(project,doc,frame) {
     if(frame?.has(doc))return frame.get(doc);
-    const v=G.AtriumUndoStore?.documentVersions?.(doc,project);
+    const v=G.WaffleUndoStore?.documentVersions?.(doc,project);
     let idx=v && sheetIndexes.get(doc);
     function put(i){
       idx.items.set(i.id,i);if(i.callout)idx.callouts.set(i.id,i);
@@ -88,7 +88,7 @@ globalThis.AtriumMarkup = (() => {
       }
     }
     if(!idx || idx.revision!==v.items) {
-      const delta=idx && G.AtriumUndoStore.recordedChanges(doc,idx.seq);
+      const delta=idx && G.WaffleUndoStore.recordedChanges(doc,idx.seq);
       if(delta?.ids) {
         for(const id of delta.ids){idx.items.delete(id);idx.callouts.delete(id);
           const g=idx.gestures.get(id);if(g){const group=idx.groups.get(g);group?.delete(id);if(!group?.size)idx.groups.delete(g);idx.gestures.delete(id);}
@@ -112,11 +112,11 @@ globalThis.AtriumMarkup = (() => {
     }
     if(!target) return gone;
     if(a.instanceId) {
-      const instances=G.AtriumHierarchy?.peek?.(project)?.instances || G.AtriumHierarchy?.instances?.(project)?.instances;
+      const instances=G.WaffleHierarchy?.peek?.(project)?.instances || G.WaffleHierarchy?.instances?.(project)?.instances;
       if(!instances?.some(i=>i.id===a.instanceId && i.doc?.id===a.docId)) return gone;
     }
     const dmap=defs || new Map((project.library || []).map(d=>[d.id,d]));
-    const hit=G.AtriumReviewComments.locate(target,dmap,{anchor:{kind:a.pin!=null?"pin":"item",id:a.itemId,pin:a.pin,at:gone.at}},sheetIndex(project,target,frame).items);
+    const hit=G.WaffleReviewComments.locate(target,dmap,{anchor:{kind:a.pin!=null?"pin":"item",id:a.itemId,pin:a.pin,at:gone.at}},sheetIndex(project,target,frame).items);
     return {...hit,docId:target.id,...(doc.id!==target.id&&hit.live?{remote:target.name}:{})};
   }
   function reference(project,doc,item,pin,instanceId,defs) {
@@ -140,22 +140,22 @@ globalThis.AtriumMarkup = (() => {
     if(options.notesPolicy)return options.notesPolicy;
     const purpose=options.notesPurpose || options.purpose || "screen";
     const screen=purpose==="screen";
-    const view=screen?{...localView(doc),routing:["route","sch-wire","bus"].includes(options.tool ?? G.AtriumNavHost?.tool?.())}:{};
-    return G.AtriumSchNoteLayer.policy(screen?"screen":purpose==="foreign"?"foreign":"print",{layer:doc.notesLayer,view,includeNotes:options.includeNotes});
+    const view=screen?{...localView(doc),routing:["route","sch-wire","bus"].includes(options.tool ?? G.WaffleNavHost?.tool?.())}:{};
+    return G.WaffleSchNoteLayer.policy(screen?"screen":purpose==="foreign"?"foreign":"print",{layer:doc.notesLayer,view,includeNotes:options.includeNotes});
   }
   function projectFor(doc,opts) {
     if(opts.project) return opts.project;
-    const live=G.AtriumNavHost?.project?.();
+    const live=G.WaffleNavHost?.project?.();
     return live?.documents?.includes(doc)?live:{documents:[doc],library:[]};
   }
   function read(project,doc,i,opts={}) {
     const k=kind(i),description={label:names[k],text:i.text || "",fields:[]};
     if(k==="inkStroke") return {...description,brush:i.ink.brush,vertices:i.ink.path.length/3+1};
     if(k==="reviewChecklist") {
-      const view=G.AtriumSheetWidgets.view(project,doc,i,opts);
+      const view=G.WaffleSheetWidgets.view(project,doc,i,opts);
       return {...description,text:view.fallback.text};
     }
-    Object.assign(description,G.AtriumNotebook.bodyText(i.richText,project,doc,opts));
+    Object.assign(description,G.WaffleNotebook.bodyText(i.richText,project,doc,opts));
     if(k==="callout") {
       const a=i.callout.anchor,hit=locate(project,doc,a,opts.defs,opts.noteIndexes);
       description.anchor={...a,docId:hit.docId||a?.docId,live:hit.live,at:hit.at,...(hit.remote?{sheet:hit.remote}:{})};
@@ -180,12 +180,12 @@ globalThis.AtriumMarkup = (() => {
   function hit(i,doc,p,tol,opts={}) {
     const row={id:i.id,kind:kind(i)},v=policy(doc,opts);
     if(!v.hit(row))return Infinity;
-    if(row.kind==="inkStroke") return G.AtriumSchNoteInk.hit(points(i),i.ink,p,p,tol)?0:Infinity;
+    if(row.kind==="inkStroke") return G.WaffleSchNoteInk.hit(points(i),i.ink,p,p,tol)?0:Infinity;
     if(v.minimized(row)) return Math.hypot(p[0]-i.x-1.5,p[1]-i.y-1.5)-1.5;
-    return G.AtriumSchObjects.hit(i,p,tol);
+    return G.WaffleSchObjects.hit(i,p,tol);
   }
   function drawLeader(ctx,i,loc,palette) {
-    const r=G.AtriumSchNoteLeader.route(rect(i),loc);
+    const r=G.WaffleSchNoteLeader.route(rect(i),loc);
     if(!r.points.length)return;
     ctx.strokeStyle=palette.line;ctx.lineWidth=.35;ctx.setLineDash(r.broken?[1.2,.8]:[]);
     ctx.beginPath();ctx.moveTo(...r.points[0]);for(const p of r.points.slice(1))ctx.lineTo(...p);ctx.stroke();ctx.setLineDash([]);
@@ -228,13 +228,13 @@ globalThis.AtriumMarkup = (() => {
             if(opts.drawnGestures.has(gesture))return;
             opts.drawnGestures.add(gesture);
             const group=sheetIndex(project,doc,opts.noteIndexes).groups.get(gesture);
-            G.AtriumSchNoteInk.drawPaths(ctx,[...(group?.values() || [i])].map(points),i.ink,palette.line);
-          }else G.AtriumSchNoteInk.draw(ctx,points(i),i.ink,palette.line);
+            G.WaffleSchNoteInk.drawPaths(ctx,[...(group?.values() || [i])].map(points),i.ink,palette.line);
+          }else G.WaffleSchNoteInk.draw(ctx,points(i),i.ink,palette.line);
           return;
         }
         if(k==="reviewChecklist") {
-          const view=opts.widgetViews?.get(i.id) || G.AtriumSheetWidgets.view(project,doc,i,opts);
-          G.AtriumSheetWidgets.draw(ctx,view,{...i,theme:palette});return;
+          const view=opts.widgetViews?.get(i.id) || G.WaffleSheetWidgets.view(project,doc,i,opts);
+          G.WaffleSheetWidgets.draw(ctx,view,{...i,theme:palette});return;
         }
         const anchor=k==="callout" && locate(project,doc,i.callout.anchor,defs,opts.noteIndexes);
         if(anchor && !opts.leaderDrawn && !anchor.remote) drawLeader(ctx,i,anchor,palette);
@@ -242,12 +242,12 @@ globalThis.AtriumMarkup = (() => {
         if(v.minimized(row)) {ctx.beginPath();ctx.arc(i.x+1.5,i.y+1.5,1.35,0,2*Math.PI);ctx.fill();ctx.stroke();return;}
         ctx.fillRect(i.x,i.y,i.w,i.h);ctx.strokeRect(i.x,i.y,i.w,i.h);
         ctx.fillStyle=palette.line;ctx.fillRect(i.x,i.y,.8,i.h);
-        if(G.AtriumRichText?.draw) {
+        if(G.WaffleRichText?.draw) {
           if(anchor && (!anchor.live || anchor.remote)) {
             ctx.font="600 1.7px system-ui";ctx.fillStyle=palette.line;ctx.textAlign="left";ctx.textBaseline="bottom";
             ctx.fillText(anchor.remote || "Target missing",i.x+.6,i.y-.45);
           }
-          G.AtriumRichText.draw(ctx,i,{...opts,project,doc,print:!screen,scale:opts.scale || 1});return;
+          G.WaffleRichText.draw(ctx,i,{...opts,project,doc,print:!screen,scale:opts.scale || 1});return;
         }
         ctx.beginPath();ctx.rect(i.x+1,i.y+.3,i.w-1.3,i.h-.6);ctx.clip();
         ctx.textAlign="left";ctx.textBaseline="top";ctx.font="600 1.65px system-ui";ctx.fillStyle=palette.line;
@@ -276,7 +276,7 @@ globalThis.AtriumMarkup = (() => {
       const rows=doc.items.filter(i=>kind(i));
       if(rows.length)sheets.set(doc.id,{doc,rows});
     }
-    if(sheets.size && G.AtriumRichText?.ready)await G.AtriumRichText.ready();
+    if(sheets.size && G.WaffleRichText?.ready)await G.WaffleRichText.ready();
     if(signal?.aborted)throw signal.reason || Error("Print cancelled.");
     return {
       sheetNotes({sheetId,clip,purpose="print",includeNotes}) {
@@ -312,17 +312,17 @@ globalThis.AtriumMarkup = (() => {
     if(signal?.aborted)throw signal.reason || Error("Export cancelled.");
     const valid=style && ["pen","highlighter"].includes(style.brush) && colours.includes(style.colour) && Number.isFinite(style.width) && style.width>0 &&
       vertices?.length>0 && vertices.length<=maxVertices && vertices.every(p=>Number.isFinite(p[0])&&Number.isFinite(p[1])&&Number.isInteger(p[2])&&p[2]>=0&&p[2]<=255);
-    const box=valid?G.AtriumSchNoteInk.bounds(vertices,style):[item.x||0,item.y||0,(item.x||0)+(item.w||16),(item.y||0)+(item.h||4)];
+    const box=valid?G.WaffleSchNoteInk.bounds(vertices,style):[item.x||0,item.y||0,(item.x||0)+(item.w||16),(item.y||0)+(item.h||4)];
     const alt=valid?(style.brush==="highlighter"?"Highlighter":"Pen")+" stroke, "+style.colour+", "+Number(style.width.toFixed(4))+" mm":item.text || "Sketch";
     if(!valid || typeof raster!=="function")return {type:"text",text:alt,box,reason:valid?"Static text describes the stroke because the image renderer is unavailable.":"Static text represents unavailable stroke geometry."};
-    return raster({box,alt,scale},ctx=>G.AtriumSchNoteInk.draw(ctx,vertices,style,paint(style.colour).line));
+    return raster({box,alt,scale},ctx=>G.WaffleSchNoteInk.draw(ctx,vertices,style,paint(style.colour).line));
   }
   const foreignRegistries=new WeakSet();
   function registerForeign(api) {
     if(!api?.register || foreignRegistries.has(api))return;
     api.register("inkStroke",foreignStroke);foreignRegistries.add(api);
   }
-  registerNotebook(G.AtriumNotebook);
-  registerForeign(G.AtriumNotebookForeign);
+  registerNotebook(G.WaffleNotebook);
+  registerForeign(G.WaffleNotebookForeign);
   return Object.freeze({kind,valid,colours,paint,darkPaper,body,card,stroke,points,maxVertices,rect,reference,locate,localView,saveView,policy,read,draw,drawLeaders,hit,registerNotebook,notebookScene,registerForeign});
 })();

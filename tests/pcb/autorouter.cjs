@@ -12,8 +12,8 @@ require("../../app/checks/rules.js");
 require("../../app/pcb/autorouter.js");
 try { require("../../app/pcb/fanout.js"); } catch { /* fanout is optional for the core tests */ }
 require("./autorouter-bench-boards.js");
-const A = globalThis.Atrium, AR = globalThis.AtriumAutorouter;
-const {denseFootprints: footprints, fineRules, lib} = globalThis.AtriumBenchBoards;
+const A = globalThis.Waffle, AR = globalThis.WaffleAutorouter;
+const {denseFootprints: footprints, fineRules, lib} = globalThis.WaffleBenchBoards;
 const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
 const argv = typeof process !== "undefined" ? process.argv : [];
 
@@ -176,7 +176,7 @@ function clearanceViolations(doc, defs, ids, project) {
   const objs = copperOf(doc, defs, ids), cache = new Map();
   const clr = (a, b) => {
     const k = a < b ? a + "\u0000" + b : b + "\u0000" + a;
-    if (!cache.has(k)) cache.set(k, AtriumRules.query(doc, "clearance", {net: a, net2: b, project})?.gap ?? 0.2);
+    if (!cache.has(k)) cache.set(k, WaffleRules.query(doc, "clearance", {net: a, net2: b, project})?.gap ?? 0.2);
     return cache.get(k);
   };
   const S = 2, grid = new Map(), out = [];
@@ -235,7 +235,7 @@ function render(doc, defs, {violations = [], title = ""} = {}) {
     out.push(`<polyline points="${t.points.map(p => p.map(v => v * s).join(",")).join(" ")}" fill="none" stroke="${col[L] || "#999"}" stroke-width="${t.width * s}" stroke-linecap="round" stroke-linejoin="round" opacity=".8"/>`);
   for (const v of doc.items) if (v.kind === "via") out.push(`<circle cx="${v.x * s}" cy="${v.y * s}" r="${v.diameter / 2 * s}" fill="#ddd"/><circle cx="${v.x * s}" cy="${v.y * s}" r="${v.drill / 2 * s}" fill="#222"/>`);
   try {
-    for (const w of AtriumConnectivity.inspect(doc, defs).airwires) out.push(`<line x1="${w.from[0] * s}" y1="${w.from[1] * s}" x2="${w.to[0] * s}" y2="${w.to[1] * s}" stroke="#fff" stroke-width="1" stroke-dasharray="4 3"/>`);
+    for (const w of WaffleConnectivity.inspect(doc, defs).airwires) out.push(`<line x1="${w.from[0] * s}" y1="${w.from[1] * s}" x2="${w.to[0] * s}" y2="${w.to[1] * s}" stroke="#fff" stroke-width="1" stroke-dasharray="4 3"/>`);
   } catch { /* render without airwires */ }
   for (const v of violations) out.push(`<circle cx="${v.at[0] * s}" cy="${v.at[1] * s}" r="${8}" fill="none" stroke="#f0f" stroke-width="3"/>`);
   out.push(`<text x="${b[0] * s}" y="${(b[3] + 3) * s}" fill="#ccc" font-size="${2 * s}" font-family="sans-serif">${title}</text></svg>`);
@@ -253,7 +253,7 @@ function routeAndCheck(doc, defs, options = {}, project) {
   const tc = now();
   const violations = clearanceViolations(doc, defs, fresh, project);
   const outside = outsideOutline(doc, fresh, 0.2);
-  const conn = AtriumConnectivity.inspect(doc, defs);
+  const conn = WaffleConnectivity.inspect(doc, defs);
   return {plan, ms, checkMs: now() - tc, violations, outside, shorts: conn.shorts, airwires: conn.airwires.length, fresh};
 }
 
@@ -274,9 +274,9 @@ test("the dense and benchmark fixture inputs retain their separate geometry and 
   assert.equal(digest([benchmark, ...rules]), 1989801602, "benchmark fixture");
 });
 test("routes the sample board completely with no clearance violations or shorts", () => {
-  const p = AtriumParts.example(), b = p.documents[1], defs = new Map(p.library.map(d => [d.id, d]));
+  const p = WaffleParts.example(), b = p.documents[1], defs = new Map(p.library.map(d => [d.id, d]));
   stripRoutes(b);
-  const total = AtriumConnectivity.inspect(b, defs).airwires.length;
+  const total = WaffleConnectivity.inspect(b, defs).airwires.length;
   const r = routeAndCheck(b, defs, {}, p);
   assert.equal(r.plan.report.total, total);
   assert.equal(r.plan.report.routed, total);
@@ -286,7 +286,7 @@ test("routes the sample board completely with no clearance violations or shorts"
   assert.deepEqual(r.outside, []);
 });
 test("plans are plain edit plans and leave existing copper untouched", () => {
-  const p = AtriumParts.example(), b = p.documents[1], defs = new Map(p.library.map(d => [d.id, d]));
+  const p = WaffleParts.example(), b = p.documents[1], defs = new Map(p.library.map(d => [d.id, d]));
   const keep = b.items.filter(i => i.kind === "track" && i.net === "VIN");
   b.items = b.items.filter(i => !(i.kind === "track" || i.kind === "via") || i.net === "VIN");
   const before = JSON.stringify(keep);
@@ -300,7 +300,7 @@ test("plans are plain edit plans and leave existing copper untouched", () => {
   A.validate(p);
 });
 test("route net, component and area scopes only route what they name", () => {
-  const p = AtriumParts.example(), b = p.documents[1], defs = new Map(p.library.map(d => [d.id, d]));
+  const p = WaffleParts.example(), b = p.documents[1], defs = new Map(p.library.map(d => [d.id, d]));
   stripRoutes(b);
   const n = AR.routeBoard(b, defs, {project: p, scope: {nets: ["GND"]}});
   assert.ok(n.add.length && n.add.every(i => i.net === "GND"));
@@ -311,7 +311,7 @@ test("route net, component and area scopes only route what they name", () => {
   assert.ok(a.report.total < c.report.total + 12);
 });
 test("respects routing layer rules and keep-outs", () => {
-  const p = AtriumParts.example(), b = p.documents[1], defs = new Map(p.library.map(d => [d.id, d]));
+  const p = WaffleParts.example(), b = p.documents[1], defs = new Map(p.library.map(d => [d.id, d]));
   stripRoutes(b);
   b.items.push({id: "ko", kind: "track", layer: "Keepout", width: 0.1, net: "", points: [[11, 0.5], [11, 21.5]]});
   b.items.push({id: "ko2", kind: "track", layer: "Keepout", width: 0.1, net: "", points: [[11.5, 0.5], [11.5, 21.5]]});
@@ -324,7 +324,7 @@ test("respects routing layer rules and keep-outs", () => {
 });
 test("dense 4-layer board: high completion, zero violations, no shorts, seconds", () => {
   const {d, defs} = routingBoard({seed: 11});
-  const total = AtriumConnectivity.inspect(d, defs).airwires.length;
+  const total = WaffleConnectivity.inspect(d, defs).airwires.length;
   const r = routeAndCheck(d, defs, {layers: ["Top", "Inner 1", "Inner 2", "Bottom"]});
   const rep = r.plan.report;
   console.log("    dense 4L: " + rep.routed + "/" + rep.total + " (" + total + " airwires) in " + r.ms.toFixed(0) + " ms, vias " + rep.vias + ", length " + rep.length.toFixed(0) + " mm, violations " + r.violations.length);
@@ -363,7 +363,7 @@ test("differential pairs are routed as coupled pairs at the pair width", () => {
   assert.ok(!loose.plan.report.pairs.length);
 });
 test("unlocked pre-routes are ripped up only when pre-routes are not locked", () => {
-  const p = AtriumParts.example(), b = p.documents[1], defs = new Map(p.library.map(d => [d.id, d]));
+  const p = WaffleParts.example(), b = p.documents[1], defs = new Map(p.library.map(d => [d.id, d]));
   const locked = b.items.find(i => i.kind === "track" && i.net === "VIN");
   locked.locked = true;
   const kept = AR.routeBoard(b, defs, {project: p});
@@ -372,13 +372,13 @@ test("unlocked pre-routes are ripped up only when pre-routes are not locked", ()
   assert.ok(redo.remove.length > 0 && !redo.remove.includes(locked.id));
   AR.apply(b, redo);
   assert.ok(b.items.includes(locked));
-  const after = AtriumConnectivity.inspect(b, defs);
+  const after = WaffleConnectivity.inspect(b, defs);
   assert.equal(after.shorts.length, 0);
   assert.equal(after.airwires.length, 0);
   assert.deepEqual(clearanceViolations(b, defs, new Set(redo.add.map(i => i.id)), p), []);
 });
 test("the Blob and file workers route without page globals", () => {
-  const p = AtriumParts.example(), b = p.documents[1], defs = new Map(p.library.map(d => [d.id, d]));
+  const p = WaffleParts.example(), b = p.documents[1], defs = new Map(p.library.map(d => [d.id, d]));
   stripRoutes(b);
   const prep = AR.prepare(b, defs, {project: p});
 
@@ -442,7 +442,7 @@ function bench() {
       gridMB: (rep.grid.bytes / 1048576).toFixed(1), pitch: rep.grid.pitch.toFixed(3), iterations: rep.iterations, expansions: rep.expansions});
     write(name.replace(/[^a-z0-9]+/gi, "-") + ".svg", render(d, defs, {violations: r.violations, title: name + " " + rep.routed + "/" + rep.total}));
   }
-  const sample = () => { const p = AtriumParts.example(), b = p.documents[1]; stripRoutes(b); return {d: b, defs: new Map(p.library.map(x => [x.id, x])), project: p}; };
+  const sample = () => { const p = WaffleParts.example(), b = p.documents[1]; stripRoutes(b); return {d: b, defs: new Map(p.library.map(x => [x.id, x])), project: p}; };
   one("Sensor board", sample, {});
   const L4 = ["Top", "Inner 1", "Inner 2", "Bottom"];
   for (const seed of [11, 12, 13, 14, 15]) one("Dense 4L seed " + seed, () => routingBoard({seed}), {layers: L4});

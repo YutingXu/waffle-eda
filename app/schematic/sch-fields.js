@@ -26,8 +26,8 @@
 //   pick(view, doc, defs, p, opts)          -> a sheet field {item, key} or a board label {item, label} under p
 //   session(doc, defs, picked)              -> its drag {anchor, move(world), rotate?(step)}
 //   turn(doc, defs, {id, key}, step)        -> Space on a selected field
-globalThis.AtriumSchFields = (() => {
-  const A = () => globalThis.Atrium, SCH = () => globalThis.AtriumSchAppearance;
+globalThis.WaffleSchFields = (() => {
+  const A = () => globalThis.Waffle, SCH = () => globalThis.WaffleSchAppearance;
   const SIZE = 2.032, FAMILY = "Times New Roman", INK = "#000080";
   const LABELS = {ref:"Designator", value:"Comment"};
   const OFFSET = {ref:"refAt", value:"valueAt"}, SHOW = {ref:"showRef", value:"showValue"};
@@ -44,7 +44,7 @@ globalThis.AtriumSchFields = (() => {
   const face = align => ({family:FAMILY, size:SCH()?.fontSize || SIZE, ink:SCH()?.wire || INK, align, baseline:"alphabetic"});
 
   // ------------------------------------------------------------------ the fields a part shows
-  // The same positions and paints as AtriumSchAppearance.refs and AtriumSchObjects.drawParams.
+  // The same positions and paints as WaffleSchAppearance.refs and WaffleSchObjects.drawParams.
   function list(part, def, pos) {
     const out = [], lab = A().gateLabel ? A().gateLabel(part, def) : part;
     for (const key of ["ref", "value"]) {
@@ -55,7 +55,7 @@ globalThis.AtriumSchFields = (() => {
       const src = part.schPaint?.[key];
       out.push({key, label:label(key), text:String(text), at, paint:src ? {...src, angle:(src.angle || 0) + (part.angle || 0)} : face(offset ? "left" : pos.align)});
     }
-    const S = globalThis.AtriumSchObjects, keys = S?.shownParams ? S.shownParams(part) : [];
+    const S = globalThis.WaffleSchObjects, keys = S?.shownParams ? S.shownParams(part) : [];
     const base = part.valueAt ? A().world(part.valueAt, part) : pos?.value || [part.x, part.y];
     let stacked = 0;
     for (const k of keys) {
@@ -90,7 +90,7 @@ globalThis.AtriumSchFields = (() => {
     metricsCtx.font = "100px " + font;
     return metricsCtx.measureText(text).width / 100;
   }
-  // The box AtriumSchAppearance.glyph paints, in the text's own frame (em units of size), then in world.
+  // The box WaffleSchAppearance.glyph paints, in the text's own frame (em units of size), then in world.
   function quad(f) {
     const S = SCH(), p = f.paint, size = p.size || SIZE;
     const style = (p.italic ? "italic " : "") + (p.bold ? "bold " : ""), font = style + (S?.fontStack ? S.fontStack(p.family) : '"' + (p.family || FAMILY) + '"');
@@ -110,7 +110,7 @@ globalThis.AtriumSchFields = (() => {
     }
     return hit;
   }
-  const C = () => globalThis.AtriumCanvas;
+  const C = () => globalThis.WaffleCanvas;
   const defOf = (defs, part) => defs?.get ? defs.get(part.def) : defs?.[part.def];
   const posOf = (part, def) => C()?.referencePositions ? C().referencePositions(part, def, "schematic") : null;
 
@@ -201,10 +201,10 @@ globalThis.AtriumSchFields = (() => {
 
   // ------------------------------------------------------------------ board labels
   // A component's own silkscreen label on a board: its placed designator (part.designator), an
-  // imported Altium Designator / Comment (AtriumPCBAppearance.sourceLabels) or the plain reference
+  // imported Altium Designator / Comment (WafflePCBAppearance.sourceLabels) or the plain reference
   // (part.refAt). Altium lets these be dragged without the component. -> {item, label:{kind, index}}
   function boardLabelAt(view, doc, defs, p, opts) {
-    const PCB = globalThis.AtriumPCBAppearance, scale = view.scale(), tol = 2 / scale;
+    const PCB = globalThis.WafflePCBAppearance, scale = view.scale(), tol = 2 / scale;
     const nearby = view.query(doc, defs, [p[0] - tol, p[1] - tol, p[0] + tol, p[1] + tol]);
     for (let n = nearby.length - 1; n >= 0; n--) {
       const i = nearby[n];
@@ -221,7 +221,7 @@ globalThis.AtriumSchFields = (() => {
     return null;
   }
   function boardSession(doc, defs, i, l) {
-    const PCB = globalThis.AtriumPCBAppearance;
+    const PCB = globalThis.WafflePCBAppearance;
     const row=Array.from(PCB.partText(doc,i,PCB.readDefinition(defs,i.def,doc)))
       .find(row=>row.kind===l.kind && row.index===l.index);
     if(!row)return null;
@@ -229,7 +229,7 @@ globalThis.AtriumSchFields = (() => {
     let anchor=row.center||[text.x,text.y];
     if(l.kind==="reference" && !i.refAt){
       // A new explicit anchor is left-aligned.
-      const box=globalThis.AtriumPCBText?.paintBox(text);
+      const box=globalThis.WafflePCBText?.paintBox(text);
       if(box)anchor=[box[0],text.y];
     }
     const hiddenIndex=row.row?i.hiddenBoardLabels?.indexOf(row.row)??-1:-1;
@@ -292,7 +292,7 @@ globalThis.AtriumSchFields = (() => {
   // ------------------------------------------------------------------ Properties panel
   // ctx: {doc, defs, edit(fn, touched), field(parent, label, value, update, opt), section(parent, title),
   //       row(parent, label, value), select(id)}
-  const check = (parent, text, on, update) => AtriumNavCommon.appendSwitchRow(parent, text, on, update);
+  const check = (parent, text, on, update) => WaffleNavCommon.appendSwitchRow(parent, text, on, update);
   function inspect(panel, ctx, ref) {
     const f = find(ctx.doc(), ctx.defs(), ref);
     if (!f) return false;
@@ -316,7 +316,7 @@ globalThis.AtriumSchFields = (() => {
     ctx.row(s, "Owner", part.ref || part.def);
     const go = document.createElement("button"); go.type = "button"; go.textContent = "Select " + (part.ref || "part");
     go.title = "Select the part this text belongs to"; go.onclick = () => ctx.select(part.id);
-    s.append(globalThis.AtriumUI?.button(go, "secondary") ?? go);
+    s.append(globalThis.WaffleUI?.button(go, "secondary") ?? go);
     return true;
   }
 

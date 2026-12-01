@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.AtriumLibraryPairing && typeof require === "function") require("./library-pairing.js");
+if (!globalThis.WaffleLibraryPairing && typeof require === "function") require("./library-pairing.js");
 // Symbol Wizard: a schematic symbol from a datasheet pin table, in one dialog.
 //
 // Paste a pin table (tab, comma or semicolon separated, PDF text with column gaps, or plain
@@ -22,8 +22,8 @@ if (!globalThis.AtriumLibraryPairing && typeof require === "function") require("
 //   tableFromDef(def), kicadSymbols(text) -> [{name, text}]  (existing symbols as pin tables)
 //   headless(args, {mutable, touched})    -> MCP result (a library edit on the working copy)
 //   open(ctx), workflows["symbol-wizard"]
-globalThis.AtriumSymbolWizard = (() => {
-  const Lib = () => globalThis.AtriumLibrary;
+globalThis.WaffleSymbolWizard = (() => {
+  const Lib = () => globalThis.WaffleLibrary;
   const G = 2.54;
   const r6 = v => Math.round(v * 1e6) / 1e6 + 0;
   const MAX_TEXT = 200000, MAX_ROWS = 4096;
@@ -343,7 +343,7 @@ globalThis.AtriumSymbolWizard = (() => {
     const fp = o.footprint;
     if (fp?.pads) {
       const pads = new Set(fp.pads.filter(p => !p.thermalVia).map(p => String(p.number).toUpperCase())), nums = new Set(byNumber.keys());
-      const {noPad, noPin} = globalThis.AtriumLibraryPairing.difference(nums, pads);
+      const {noPad, noPin} = globalThis.WaffleLibraryPairing.difference(nums, pads);
       if (noPad.length) {
         const unmatched = new Set(noPad);
         out.push({level: "warning", code: "no-pad", message: "Pins without a pad in " + (fp.name || "the footprint") + ": " + noPad.slice(0, 12).join(", ") + (noPad.length > 12 ? " …" : "."), keys: pins.filter(p => unmatched.has(p.number.toUpperCase())).map(p => p.key)});
@@ -533,7 +533,7 @@ globalThis.AtriumSymbolWizard = (() => {
     return schDrawing ? {symbol, schDrawing} : {symbol};
   }
   function definition(drawing, o) {
-    const A = globalThis.Atrium;
+    const A = globalThis.Waffle;
     const def = {id: o.id || A.id(), name: String(o.name || "New component").trim() || "New component", prefix: o.prefix || "U", value: o.value ?? "", category: o.category || "Project components", ...drawing};
     if (o.description) def.description = String(o.description);
     if (o.footprint) def.footprint = JSON.parse(JSON.stringify(o.footprint));
@@ -560,7 +560,7 @@ globalThis.AtriumSymbolWizard = (() => {
     power_in: "Power", power_out: "Power", open_collector: "Open Collector", open_emitter: "Open Emitter", no_connect: "NC"};
   // KiCad 6–9 .kicad_sym (publicly documented S-expression format) -> [{name, text, pins}].
   function kicadSymbols(text) {
-    const S = globalThis.AtriumSexpr || (() => { throw Error("The KiCad reader is not loaded."); })();
+    const S = globalThis.WaffleSexpr || (() => { throw Error("The KiCad reader is not loaded."); })();
     const t = S.parse(String(text));
     if (t[0] !== "kicad_symbol_lib") throw Error("This is not a KiCad symbol library (kicad_symbol_lib).");
     const out = [];
@@ -599,12 +599,12 @@ globalThis.AtriumSymbolWizard = (() => {
     const bytes = async () => file.arrayBuffer ? new Uint8Array(await file.arrayBuffer()) : new TextEncoder().encode(await file.text());
     const text = async () => file.text ? file.text() : new TextDecoder().decode(await bytes());
     if (lower.endsWith(".kicad_sym")) {
-      if (!globalThis.AtriumSexpr && globalThis.AtriumLazy) await AtriumLazy.need("AtriumImportFormats");
+      if (!globalThis.WaffleSexpr && globalThis.WaffleLazy) await WaffleLazy.need("WaffleImportFormats");
       return {kind: "library", symbols: kicadSymbols(await text())};
     }
     if (lower.endsWith(".schlib") || lower.endsWith(".schdoc")) {
-      if (globalThis.AtriumLazy && (!globalThis.AtriumSCH || !globalThis.AtriumIO?.read)) await AtriumLazy.need("AtriumImport");
-      const r = AtriumIO.read(name, await bytes());
+      if (globalThis.WaffleLazy && (!globalThis.WaffleSCH || !globalThis.WaffleIO?.read)) await WaffleLazy.need("WaffleImport");
+      const r = WaffleIO.read(name, await bytes());
       return {kind: "library", symbols: (r.library || []).filter(d => d.symbol?.pins?.length).map(d => ({name: d.name, text: tableFromDef(d), pins: d.symbol.pins.length}))};
     }
     if (/\.(xlsx?|ods|numbers)$/.test(lower)) throw Error("Save the sheet as CSV (File › Export or Save As › CSV) and import the .csv.");
@@ -674,10 +674,10 @@ globalThis.AtriumSymbolWizard = (() => {
 
   // ------------------------------------------------------------------ dialog
   function footprintChoices(library) {
-    const C = globalThis.AtriumCatalogue, ids = new Set(library.map(d => d.id));
+    const C = globalThis.WaffleCatalogue, ids = new Set(library.map(d => d.id));
     let defs = library.filter(d => d.footprint && !d.mirrorOf && !(C && C.hidden(d, ids)));
     if (C) defs = C.uniqueFootprints(defs);
-    else { const seen = new Set(); defs = defs.filter(d => { const k = (d.footprint.name || d.name) + "|" + JSON.stringify((d.footprint.pads || []).map(Atrium.terminalGeometry)); if (seen.has(k)) return false; seen.add(k); return true; }); }
+    else { const seen = new Set(); defs = defs.filter(d => { const k = (d.footprint.name || d.name) + "|" + JSON.stringify((d.footprint.pads || []).map(Waffle.terminalGeometry)); if (seen.has(k)) return false; seen.add(k); return true; }); }
     const out = defs.map(d => ({id: d.id, footprint: d.footprint, name: d.footprint.name || d.name, pads: new Set((d.footprint.pads || []).filter(p => !p.thermalVia).map(p => String(p.number))).size, part: d.name}));
     const byName = new Map(); for (const o of out) byName.set(o.name, (byName.get(o.name) || 0) + 1);
     for (const o of out) { const n = o.pads + (o.pads === 1 ? " pad" : " pads"); o.label = byName.get(o.name) > 1 ? o.name + " (" + n + ", " + o.part + ")" : o.name + " · " + n; }
@@ -687,7 +687,7 @@ globalThis.AtriumSymbolWizard = (() => {
 
   function open(ctx = {}) {
     const L = Lib(), ui = L.ui, el = ui.el;
-    if (!globalThis.AtriumCatalogue) globalThis.AtriumLazy?.need?.("AtriumCatalogue")?.catch?.(() => {});
+    if (!globalThis.WaffleCatalogue) globalThis.WaffleLazy?.need?.("WaffleCatalogue")?.catch?.(() => {});
     const project = () => ctx.currentProject ? ctx.currentProject() : ctx.project;
     const library = () => ctx.library || project()?.library || [];
     const applying = typeof ctx.apply === "function";
@@ -738,7 +738,7 @@ globalThis.AtriumSymbolWizard = (() => {
     }
     dlg.addEventListener("close", cancelSource, {once: true});
     async function importFile() {
-      const pick = ctx.pickFile || globalThis.AtriumIO?.pickFile;
+      const pick = ctx.pickFile || globalThis.WaffleIO?.pickFile;
       if (!pick) { error = "This build has no file chooser."; renderIssues(); return; }
       const request = ++fileRequest;
       const current = () => dlg.open && request === fileRequest;
@@ -844,7 +844,7 @@ globalThis.AtriumSymbolWizard = (() => {
     const add = ui.button("Add to library", () => finish(false));
     footer.append(status, ui.button("Cancel", () => dlg.close()), ...(applying ? [] : [add]), primary);
     dlg.append(body, footer);
-    const FG = globalThis.AtriumSymbolEditor?.filterGate || (s => s);
+    const FG = globalThis.WaffleSymbolEditor?.filterGate || (s => s);
     const stage = ui.stage(canvas, {kind: "schematic", def: () => preview, item: () => ({part: st.gate, alt: false})});
 
     // ---- recompute
@@ -933,7 +933,7 @@ globalThis.AtriumSymbolWizard = (() => {
     for (const [value, label] of [["auto", "Auto"], ["left", "Left"], ["right", "Right"], ["top", "Top"], ["bottom", "Bottom"]])
       sideOptions.add(new Option(label, value));
     const columns = ["include", "number", "name", "low", "type", "alternates", "side", "part"];
-    const pinGrid = AtriumWindowedTable(gridWrap, tbody, () => columns.length, renderPin, {editable: true, rowHeight: 26});
+    const pinGrid = WaffleWindowedTable(gridWrap, tbody, () => columns.length, renderPin, {editable: true, rowHeight: 26});
     dlg.addEventListener("close", pinGrid.dispose, {once: true});
     function makePinControls(tr) {
       const include = el("input"), number = el("input", null, "sw-num"), name = el("input"), low = el("input");
@@ -1067,7 +1067,7 @@ globalThis.AtriumSymbolWizard = (() => {
     function renderFootprints() {
       if (applying) return;
       const n = new Set(result.pins.filter(p => p.include).map(p => p.number)).size, source = library();
-      const catalogue = globalThis.AtriumCatalogue;
+      const catalogue = globalThis.WaffleCatalogue;
       const changed = source !== fpSource || source.length !== fpSize || catalogue !== fpCatalogue;
       if (changed) {
         fpChoices = footprintChoices(source);
@@ -1094,7 +1094,7 @@ globalThis.AtriumSymbolWizard = (() => {
     let draftId;
     function makeDef() {
       if (!drawing) return null;
-      draftId ||= globalThis.Atrium.id();
+      draftId ||= globalThis.Waffle.id();
       return definition(drawing, {...st, id: draftId, footprint: selectedFootprint()?.footprint});
     }
     function finish(edit) {
@@ -1107,7 +1107,7 @@ globalThis.AtriumSymbolWizard = (() => {
       const v = L.validateDef(def, {footprintWarnings: false});
       if (!v.ok) { error = v.errors[0]; renderIssues(); return; }
       dlg.close();
-      if (edit) { if (L.openSymbolEditor) L.openSymbolEditor(ctx, def); else globalThis.AtriumSymbolEditor?.open({def, library: library(), info: ctx.info, commit: d => L.commitDef(ctx, d)}); }
+      if (edit) { if (L.openSymbolEditor) L.openSymbolEditor(ctx, def); else globalThis.WaffleSymbolEditor?.open({def, library: library(), info: ctx.info, commit: d => L.commitDef(ctx, d)}); }
       else L.commitDef(ctx, def);
     }
     dlg.addEventListener("keydown", e => { if (!e.isComposing && (e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); finish(true); } });

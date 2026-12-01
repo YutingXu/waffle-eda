@@ -1,6 +1,6 @@
 "use strict";
 // Project > Sheet Overview. The diagram uses the compiler's instances and electrical groups.
-globalThis.AtriumSheetOverviewModel = (() => {
+globalThis.WaffleSheetOverviewModel = (() => {
   const width = 184, height = 74, column = 314, row = 138, pad = 36;
 
   function sheets(compiled) {
@@ -27,7 +27,7 @@ globalThis.AtriumSheetOverviewModel = (() => {
 
   function links(compiled, nets, byInstance) {
     const named = new Map(compiled.nets.map(n => [n.key, n])), links = new Map();
-    const isBus = globalThis.AtriumSchObjects.isBus;
+    const isBus = globalThis.WaffleSchObjects.isBus;
     const priority = {entry:0, port:1, offsheet:2, label:3, power:4, wire:5};
     const better = (target, old) => !old || (priority[target.kind] ?? 6) < (priority[old.kind] ?? 6);
     function connect(netKey, targets, net) {

@@ -1,4 +1,4 @@
-"""diff_designs: compare two Waffle designs with the one diff engine (app/history/diff.js, AtriumDiff).
+"""diff_designs: compare two Waffle designs with the one diff engine (app/history/diff.js, WaffleDiff).
 
 Sides are Git refs of the bound project ("HEAD", "HEAD~2", a branch, a tag or a commit), the saved
 project ("saved"), or another .waffle file inside the project folder or its Git worktree. The tool
@@ -176,7 +176,7 @@ def run(runner, before, after, request, timeout=120, memory=4 << 30):
                    for d in data.get("documents", []) for i in d.get("items", [])):
                 modules += (module,)
                 break
-    text = runner.call("AtriumDiffReport", modules, request, before, after, timeout=timeout, retry=True, memory=memory)
+    text = runner.call("WaffleDiffReport", modules, request, before, after, timeout=timeout, retry=True, memory=memory)
     return json.loads(text)
 
 

@@ -25,11 +25,11 @@ function run(ms = 16, max = 200) {
   return n;
 }
 
-// ---- a stand-in editor host (AtriumNavHost) ------------------------------------------------------
+// ---- a stand-in editor host (WaffleNavHost) ------------------------------------------------------
 const listeners = {}, renderers = [];
 let overlayFrames = 0, selection = [];
 const box = (d, defs, i) => (Number.isFinite(i.x) ? [i.x, i.y, i.x + 2, i.y + 1] : null);
-globalThis.AtriumNavCommon = {itemBox: box, union: (a, b) => (!a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])])};
+globalThis.WaffleNavCommon = {itemBox: box, union: (a, b) => (!a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])])};
 const board = {id: "pcb1", kind: "pcb", items: [{id: "a", kind: "track", x: 0, y: 0}, {id: "b", kind: "part", x: 5, y: 5}]};
 let current = board;
 const host = {
@@ -38,11 +38,11 @@ const host = {
   doc: () => current, defs: () => new Map(), selection: () => selection, drag: () => null, liveRoute: () => null,
   canvas: () => null, view: () => ({camera: () => ({cx: 0, cy: 0, scale: 1})}), redrawOverlay: () => { overlayFrames++; },
 };
-globalThis.AtriumNavHost = host;
+globalThis.WaffleNavHost = host;
 const emit = (t, detail) => { for (const f of listeners[t] || []) f(detail); };
 
 require("../../app/editor/editor-motion.js");
-const M = globalThis.AtriumMotion;
+const M = globalThis.WaffleMotion;
 
 const cssArg = process.argv.indexOf("--css-files");
 const styles = readStyles(path.join(__dirname, "../../app"), cssArg < 0 ? undefined : process.argv.slice(cssArg + 1));
@@ -64,8 +64,8 @@ assert.ok(styles.has("style.css") && styles.has("ui/controls.css"), "scan includ
   for (const [name, target] of Object.entries(curves)) assert.deepEqual(numbers(token("ease-" + name)), target, "--ease-" + name);
   for (const name of ["accelerate", "spring"]) assert.equal(token("ease-" + name), "var(--ease-decelerate)", "--ease-" + name + " aliases ease-out");
   for (const [name, target] of Object.entries({...curves, accelerate:curves.decelerate, spring:curves.decelerate})) {
-    assert.deepEqual([...M.EASES[name]], target, "AtriumMotion.EASES." + name);
-    assert.deepEqual(numbers(M.cssEase(name)), target, "AtriumMotion.cssEase(" + name + ")");
+    assert.deepEqual([...M.EASES[name]], target, "WaffleMotion.EASES." + name);
+    assert.deepEqual(numbers(M.cssEase(name)), target, "WaffleMotion.cssEase(" + name + ")");
   }
   assert.deepEqual(roots.map(rule => rule.property).filter(name => name.startsWith("--ease-")).sort(),
     ["--ease-accelerate", "--ease-decelerate", "--ease-drawer", "--ease-spring", "--ease-standard"], "one set of shared curves");
@@ -310,7 +310,7 @@ assert.ok(styles.has("style.css") && styles.has("ui/controls.css"), "scan includ
 // ---- the optional guide retargets its visible rectangle and immediate placement cancels it -------
 {
   assert.equal(M.butterEnabled(),false);
-  globalThis.AtriumLabs = {butterEnabled: feature => feature === "motion"};
+  globalThis.WaffleLabs = {butterEnabled: feature => feature === "motion"};
   assert.equal(M.butterEnabled(),true);
   const element = {style:{transformOrigin:"center"}}, box = left => ({left,top:0,width:120,height:30});
   const left = () => parseFloat(element.style.left) + Number(/translate\(([-\d.]+)px/.exec(element.style.transform)?.[1] ?? 0);
@@ -327,7 +327,7 @@ assert.ok(styles.has("style.css") && styles.has("ui/controls.css"), "scan includ
   assert.equal(frames.length,0);
   M.placeBox(element,null);
   assert.equal(element.style.transformOrigin,"center");
-  delete globalThis.AtriumLabs;
+  delete globalThis.WaffleLabs;
 }
 
 // ---- theme cross-fade leaves the fallback synchronous ---------------------------------------------
@@ -388,7 +388,7 @@ assert.ok(styles.has("style.css") && styles.has("ui/controls.css"), "scan includ
   host.canvas = () => canvas;
   globalThis.document.createElement = () => ({width: 0, height: 0, getContext: () => ({clearRect() {}, drawImage() {}})});
   const patches = new Map();
-  globalThis.AtriumPolygonPour = {tiles: {patches}};
+  globalThis.WafflePolygonPour = {tiles: {patches}};
   for (const k in fx) fx[k] = null;
   current = {id: "pcb1", kind: "pcb", items: board.items, pcbDrawing: {pours: [{polygon: "p"}]}};
   emit("document"); run(16, 60); for (const k in fx) fx[k] = null;
@@ -400,20 +400,20 @@ assert.ok(styles.has("style.css") && styles.has("ui/controls.css"), "scan includ
   assert.ok(fx.fade, "without tile patches the new copper cross-fades");
   run(16, 1);
   const before = overlayFrames;
-  globalThis.AtriumPower = {efficient: () => true};
+  globalThis.WafflePower = {efficient: () => true};
   M.syncPolicy();
   assert.equal(fx.fade, null, "Efficiency removes the painted snapshot");
   assert.equal(overlayFrames, before + 1, "clearing effects requests one final overlay repaint");
   assert.equal(frames.length, 0, "Efficiency leaves no animation callbacks pending");
   M.syncPolicy();
   assert.equal(overlayFrames, before + 1, "repeating the setting needs no repaint");
-  delete globalThis.AtriumPower;
+  delete globalThis.WafflePower;
   assert.ok(M.reveal(), "the canvas can start a later effect after leaving Efficiency");
   fx.fade.start = clock;   // its first frame has drawn
   current.items = [...current.items]; emit("change", {source: "edit"});
   assert.equal(fx.fade, null, "an edit ends the cross-fade in flight");
   run(16, 60);
-  delete globalThis.AtriumPolygonPour;
+  delete globalThis.WafflePolygonPour;
 }
 
 console.log("motion: ok");

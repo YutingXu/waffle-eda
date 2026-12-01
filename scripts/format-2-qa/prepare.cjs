@@ -25,14 +25,14 @@ try {
     for (const mod of ["core/zip", "vendor/zipjs-deflate", "formats/format-2-models"]) require(path.resolve(product, "app", mod + ".js"));
   }
   const frozen = fs.readFileSync(snapshot);
-  const input = AtriumIO.read("project.waffle", frozen).project;
+  const input = WaffleIO.read("project.waffle", frozen).project;
   const originalId = input.documents[0].id;
-  const formatted = AtriumFormat2Model.fromLegacy(input, {entryDocument:originalId, manifestPath:"project.waffle"});
+  const formatted = WaffleFormat2Model.fromLegacy(input, {entryDocument:originalId, manifestPath:"project.waffle"});
   fs.mkdirSync(target, {mode:0o700});
   const byID = new Map(formatted.files.map(member => [member.file.header.id, member]));
   const first = byID.get(originalId);
   if (!first) throw Error("Format conversion lost the first document");
-  const dependencies = AtriumFormat2Model.documentDependencies(first.file);
+  const dependencies = WaffleFormat2Model.documentDependencies(first.file);
   const visiblePaths = new Set([formatted.manifestPath, first.path]);
   for (const id of dependencies.libraries) {
     if (!byID.has(id)) throw Error("The active document refers to a missing definition");
@@ -41,7 +41,7 @@ try {
   for (const asset of dependencies.assets) visiblePaths.add(asset.path);
   let textBytes = 0, assetBytes = 0, modelBytes = 0, compressedBytes = 0;
   for (const {file, path: name} of formatted.files) {
-    const bytes = AtriumFormat2.serialize(file);
+    const bytes = WaffleFormat2.serialize(file);
     put(name, bytes);
     textBytes += bytes.byteLength;
   }
@@ -62,7 +62,7 @@ try {
       const gzip = spawnSync("python3", [path.join(__dirname, "refgzip.py"), inputFile, outputFile], {timeout:45000});
       if (gzip.status !== 0) throw Error("The 1.2.12 reference encoder failed");
       const oracle = fs.readFileSync(outputFile);
-      const packed = globalThis.AtriumFormat2Models ? Buffer.from(AtriumFormat2Models.encode(raw)) : oracle;
+      const packed = globalThis.WaffleFormat2Models ? Buffer.from(WaffleFormat2Models.encode(raw)) : oracle;
       if (!packed.equals(oracle)) throw Error("The production model encoder differs from the pinned reference");
       put(name, packed);
       modelBytes += raw.byteLength;
@@ -73,7 +73,7 @@ try {
     visiblePaths: [...visiblePaths], sourceBytes:frozen.length, textBytes, assetBytes, modelBytes, compressedBytes,
     coreBytes:textBytes + assetBytes + compressedBytes, models:formatted.models.length,
     members:formatted.files.length + formatted.assets.length + formatted.models.length,
-    productionModelCodec:!!globalThis.AtriumFormat2Models,
+    productionModelCodec:!!globalThis.WaffleFormat2Models,
     frozenVerified: digest(fs.readFileSync(snapshot)) === digest(frozen)};
   if (!receipts.frozenVerified) throw Error("Frozen source changed during conversion");
   fs.writeFileSync(meta, JSON.stringify(receipts) + "\n", {flag:"wx", mode:0o600});
