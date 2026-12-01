@@ -12,10 +12,10 @@ if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text", "stackup", "rules", "viastack", "board-shape", "polygon-pour", "insights", "insights-pcb"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 try { require("../../app/engine-core.js"); } catch { /* JS core */ }
 require("./dense-board.js");
-const PP = AtriumPolygonPour, A = Atrium, CORE = PP._internal.core;
+const PP = WafflePolygonPour, A = Waffle, CORE = PP._internal.core;
 
 function board() {
-  const {d, defs} = makeAtriumBenchmarkBoard(14), p = A.project("Robust"); p.documents = [d]; p.library = [...defs.values()];
+  const {d, defs} = makeWaffleBenchmarkBoard(14), p = A.project("Robust"); p.documents = [d]; p.library = [...defs.values()];
   let k = 0;
   for (const i of d.items) { if (i.kind === "part") i.pinNets = {"1": "N" + (k % 4), "2": "N" + ((k + 1) % 4)}; else if (i.kind !== "track") i.net = "N" + (k % 4); k++; }
   const b = A.bounds(d.outline), w = b[2] - b[0], h = b[3] - b[1];
@@ -26,7 +26,7 @@ function board() {
 }
 const copperOf = (d, id) => JSON.stringify((d.pcbDrawing?.pours || []).filter(r => r.polygon === id).map(r => r.data));
 const vias = d => d.items.filter(i => i.kind === "via");
-const insightsOf = (p, d, defs) => AtriumInsights.analyze(p, d, defs).insights.filter(x => x.check === "pourFailed" || x.id?.startsWith?.("pourFailed"));
+const insightsOf = (p, d, defs) => WaffleInsights.analyze(p, d, defs).insights.filter(x => x.check === "pourFailed" || x.id?.startsWith?.("pourFailed"));
 
 globalThis.__testDone = (async () => {
   // ---- serial: the core throws for the second pour's stage 1

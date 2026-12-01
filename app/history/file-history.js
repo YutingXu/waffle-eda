@@ -1,8 +1,8 @@
 "use strict";
 // File history in the History dock’s Git tab.
-globalThis.AtriumFileHistory = (() => {
-  const G = globalThis, GIT = () => G.AtriumGit;
-  const el = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
+globalThis.WaffleFileHistory = (() => {
+  const G = globalThis, GIT = () => G.WaffleGit;
+  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   const btn = (text, fn, cls, label) => {
     const b = el("button", text, cls); b.type = "button";
     b.classList.add("ui-button");
@@ -26,7 +26,7 @@ globalThis.AtriumFileHistory = (() => {
       try { await fn(); } catch (e) { if (alive) say(what + ": " + e.message); } finally { acting = false; }
     };
     async function revisions() {
-      const module = await G.AtriumLazy.need("AtriumSourceHistory");
+      const module = await G.WaffleLazy.need("WaffleSourceHistory");
       if (!alive) throw Error("File history closed.");
       return reader ??= module.open();
     }
@@ -47,7 +47,7 @@ globalThis.AtriumFileHistory = (() => {
       return li;
     }
     async function load(append) {
-      const foreign = !!G.AtriumHost?.historyPath;
+      const foreign = !!G.WaffleHost?.historyPath;
       if (!foreign && !GIT()?.available()) {
         list.replaceChildren();
         status.textContent = "File history lists the Git commits that changed this project. Save the project inside a Git repository and open it in the desktop app.";
@@ -77,7 +77,7 @@ globalThis.AtriumFileHistory = (() => {
       } catch (e) {
         if (!alive || id !== ticket) return;
         status.textContent = "";
-        const K = G.AtriumUIKit;
+        const K = G.WaffleUIKit;
         failure.replaceChildren(K.notice({tone:"danger", title:"File history unavailable.", text:e.message, live:true,
           actions:[K.button("Try again", {size:"sm", run:() => load(false)})]}));
       }

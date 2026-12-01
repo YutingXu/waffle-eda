@@ -1,6 +1,6 @@
 "use strict";
 
-globalThis.AtriumRevisionReview = (() => {
+globalThis.WaffleRevisionReview = (() => {
   const missing = Symbol("absent");
   const none = new Set();
   const kinds = {part:"Component", track:"Track", wire:"Wire", via:"Via", pad:"Pad", netlabel:"Net label", label:"Text", junction:"Junction", graphic:"Graphic"};
@@ -44,7 +44,7 @@ globalThis.AtriumRevisionReview = (() => {
   function same(a,b) {
     if(a===b)return true;
     // Working geometry can retain more digits than its canonical .waffle file.
-    if(typeof a==="number" && typeof b==="number")return Atrium.projectNumber(a)===Atrium.projectNumber(b);
+    if(typeof a==="number" && typeof b==="number")return Waffle.projectNumber(a)===Waffle.projectNumber(b);
     if(Array.isArray(a)){
       if(!Array.isArray(b)||a.length!==b.length)return false;
       for(let i=0;i<a.length;i++)if(!same(a[i],b[i]))return false;
@@ -133,13 +133,13 @@ globalThis.AtriumRevisionReview = (() => {
     return {...entry,data};
   }
   function *compareSteps(baseline,current,options={}){/*diff-engine*/
-    yield* Atrium.validationSteps(baseline);
+    yield* Waffle.validationSteps(baseline);
     const rows=[],oldDefs=new Map(),newDefs=new Map(),result={rows,oldDefs,newDefs};
     if(baseline===current)return result;
-    yield* Atrium.validationSteps(current);
+    yield* Waffle.validationSteps(current);
     // With options.match the engine's matching (id, designator, net + geometry, geometry) rewrites the
     // baseline's ids to the current ones, so re-imported or copied objects pair up row by row.
-    if(options.match&&globalThis.AtriumDiff)baseline=AtriumDiff.remap(baseline,current,{matching:options.matching});
+    if(options.match&&globalThis.WaffleDiff)baseline=WaffleDiff.remap(baseline,current,{matching:options.matching});
     const oldDocs=new Map(baseline.documents.map(d=>[d.id,d])),newDocs=new Map(current.documents.map(d=>[d.id,d]));
     if(!current.documents.some(d=>oldDocs.has(d.id)))throw Error("These projects share no document IDs. Choose a saved revision of this design.");
     const repeatedNames=new Map();
@@ -182,8 +182,8 @@ globalThis.AtriumRevisionReview = (() => {
       if(!bDoc && !aDoc){
         if(left===right)return;
         // Native terminal row identities can differ between equivalent library files.
-        left=Atrium.definitionGeometry(left);
-        right=Atrium.definitionGeometry(right);
+        left=Waffle.definitionGeometry(left);
+        right=Waffle.definitionGeometry(right);
       }
       if(left && right && bDoc?.id===aDoc?.id && same(left,right))return;
       const row=emit(left?new Member(left,bDoc):null,right?new Member(right,aDoc):null);
@@ -282,7 +282,7 @@ globalThis.AtriumRevisionReview = (() => {
       }
       if(used.size)for(let i=0;i<rows.length;i++){
         const e=rows[i][side];
-        if(e?.doc && e.data.kind==="part")e.geometry=Atrium.geometries(used.get(e.data.def),e.area==="PCB"?"pcb":"schematic");
+        if(e?.doc && e.data.kind==="part")e.geometry=Waffle.geometries(used.get(e.data.def),e.area==="PCB"?"pcb":"schematic");
         if(i%128===0)yield;
       }
     }
@@ -411,6 +411,6 @@ globalThis.AtriumRevisionReview = (() => {
   }
   const compareAsync=(baseline,current,active=()=>true,options)=>runInSlices(compareSteps(baseline,current,options),active);
   const findRowsAsync=(result,area,status,query,active=()=>true,documentId="")=>runInSlices(filterSteps(result,area,status,query,documentId),active);
-  const open=ctx=>AtriumRevisionPanel.open(ctx);
+  const open=ctx=>WaffleRevisionPanel.open(ctx);
   return {compare,compareAsync,fields,findRows,findRowsAsync,open};
 })();

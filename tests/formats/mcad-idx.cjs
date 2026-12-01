@@ -7,7 +7,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 for (const m of ["model", "parts", "pcb-appearance", "pcb-pours", "stackup", "board-shape", "rigid-flex", "zip", "fab-outputs", "step-export", "pcb-edit", "mcad-xml", "mcad", "mcad-idx"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("./mcad-board.js");
-const X = AtriumXML, MC = AtriumMCAD, I = AtriumIDX, A = Atrium;
+const X = WaffleXML, MC = WaffleMCAD, I = WaffleIDX, A = Waffle;
 // An instant, not local wall time: the header writes UTC, so a zone-less string would move with the host's TZ.
 const DATE = "2026-11-19T12:00:00Z";
 const near = (a, b, e, m) => assert.ok(Math.abs(a - b) <= e, (m ? m + ": " : "") + a + " vs " + b);
@@ -246,7 +246,7 @@ let saved;
   for (const pr of props) MC.apply(p, d, pr);
   const pad1 = d.items.find(i => i.id === "s1"), pad2 = d.items.find(i => i.id === "s2"), pad3 = d.items.find(i => i.id === props[2].created);
   near(pad1.slotLength, 5.8, 1e-4, "slot length updated");
-  near(Atrium.drillCore(pad2, [pad2.x, pad2.y], pad2.angle)[0][0], 50, 1e-4, "slot rotated to 90 deg");
+  near(Waffle.drillCore(pad2, [pad2.x, pad2.y], pad2.angle)[0][0], 50, 1e-4, "slot rotated to 90 deg");
   near(pad3.slotLength, 5.0, 1e-4, "new slot imported as slot");
   assert.equal(pad3.shape, "oval");
   assert.deepEqual(MC.compare(p, d, I.read(I.baseline(p, d, {date: DATE, record: false}).text)), []);

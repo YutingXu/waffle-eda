@@ -1,7 +1,7 @@
 "use strict";
 
 // One print path in real Chrome: BOM Print…, Messages › Export › Print…, the comparison's
-// Export › Print… and File › Print… each end in exactly one AtriumHost.printPDF call (the
+// Export › Print… and File › Print… each end in exactly one WaffleHost.printPDF call (the
 // macOS/Linux host's system print panel) with valid PDF bytes and a sensible job name. Mod+P
 // over the BOM prints the BOM, not the document. Nothing prints through a hidden iframe.
 // SHOTS=dir also saves the report Print dialog.
@@ -15,7 +15,7 @@ async function stubHost(page) {
   await page.evaluate(() => {
     window.__printJobs = [];
     // Only printPDF: the rest of the app keeps its browser behaviour.
-    window.AtriumHost = {printPDF: async (name, bytes) => {
+    window.WaffleHost = {printPDF: async (name, bytes) => {
       let text = ""; for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
       window.__printJobs.push({name, head: text.slice(0, 5), eof: /%%EOF\s*$/.test(text.slice(-32)), pages: (text.match(/\/Type\s*\/Page(?![s\w])/g) || []).length,
         iframes: document.querySelectorAll("iframe").length});
@@ -46,7 +46,7 @@ async function reportDialog(page) {
 }
 
 async function bom(page) {
-  await page.evaluate(() => AtriumNavHost.act("bom"));
+  await page.evaluate(() => WaffleNavHost.act("bom"));
   const b = page.locator("dialog.bom-dialog[open]");
   await b.locator(".ui-sheet-grid tbody tr.bom-line").first().waitFor();
   const opener = b.locator(".bom-actions").getByRole("button", {name: "Print…", exact: true});
@@ -78,7 +78,7 @@ async function bom(page) {
 
 async function messages(page) {
   await page.evaluate(async () => {
-    const M = await AtriumLazy.need("AtriumMessages");
+    const M = await WaffleLazy.need("WaffleMessages");
     M.show({info() {}}, {title: "Compile", group: "Compile", messages: [
       {class: "Error", document: "Sheet1", source: "ERC", text: "Net VCC has no driver"},
       {class: "Warning", document: "Sheet1", source: "ERC", text: "Unconnected pin U1-4"}]});
@@ -98,27 +98,27 @@ async function messages(page) {
   const d = await reportDialog(page);
   await d.locator(".ui-dialog-actions").getByRole("button", {name: "Print…", exact: true}).click();
   await onePrintJob(page, / messages\.pdf$/, "Messages Print…");
-  await page.evaluate(() => { for (const x of document.querySelectorAll("dialog[open]")) x.close(); AtriumMessages.close(); });
+  await page.evaluate(() => { for (const x of document.querySelectorAll("dialog[open]")) x.close(); WaffleMessages.close(); });
   console.log("PASS Messages › Export › Print… prints through printPDF");
 }
 
 async function comparison(page) {
   await page.evaluate(async () => {
-    await AtriumLazy.need("AtriumDiffView");
-    const after = AtriumNavHost.project(), before = Atrium.clone(after);
+    await WaffleLazy.need("WaffleDiffView");
+    const after = WaffleNavHost.project(), before = Waffle.clone(after);
     const part = before.documents[0].items.find(i => i.ref);
     part.ref = part.ref + "9";
-    await AtriumDiffView.start({project: before, label: "Before"}, {project: after, label: "After"});
+    await WaffleDiffView.start({project: before, label: "Before"}, {project: after, label: "After"});
   });
   await page.locator("button.dv-export").click();
   await page.locator('.dv-pop[aria-label="Export review report"]').locator("button.dv-pop-item", {hasText: /^Print…$/}).click();
   await onePrintJob(page, / compare .*\.pdf$/, "comparison Print…", 20000);
-  await page.evaluate(() => AtriumDiffView.close());
+  await page.evaluate(() => WaffleDiffView.close());
   console.log("PASS comparison Export › Print… prints through printPDF");
 }
 
 async function filePrint(page) {
-  await page.evaluate(() => AtriumNavHost.act("print"));
+  await page.evaluate(() => WaffleNavHost.act("print"));
   const d = page.locator("dialog.print-dialog[open]");
   await d.waitFor();
   await d.locator(".print-thumb img").first().waitFor();
@@ -146,10 +146,10 @@ module.exports = async function printUnify(browser) {
     await page.clock.install();
     await page.goto(appUrl);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-    await page.waitForFunction(() => globalThis.AtriumNavHost?.project()?.documents?.length);
+    await page.waitForFunction(() => globalThis.WaffleNavHost?.project()?.documents?.length);
     await stubHost(page);
     // Mod+P is Quick open since 2026-11-23; a user binding for Print keeps the context print (reports, dialogs).
-    await page.evaluate(() => AtriumKeymap.setBindings("print", ["Mod+Alt+P"]));
+    await page.evaluate(() => WaffleKeymap.setBindings("print", ["Mod+Alt+P"]));
     await bom(page);
     await messages(page);
     await comparison(page);

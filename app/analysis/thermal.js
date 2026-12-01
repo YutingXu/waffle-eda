@@ -34,18 +34,18 @@
 // smeared over its cells. Treat results as a screening estimate (expect ±30 % on the rise).
 //
 // API (DOM-free; the panel is thermal-view.js):
-//   AtriumThermal.normalize(raw) / read(doc) / write(doc, setup)     doc.thermal, saved with the board
-//   AtriumThermal.powers(doc, defs, project, setup) -> [{ref, id, power, source}]
-//   AtriumThermal.job(doc, defs, setup, {project, pdn:[pdnResults]})  -> solver job (typed arrays)
-//   AtriumThermal.solve(job) / run(job, {onProgress}) -> raw result; worker in the editor
-//   AtriumThermal.report(doc, defs, job, result, opts) -> {summary, layers, hotspots, parts, notes, assumptions}
-//   AtriumThermal.analyze(doc, defs, setup, {project, pdn}) -> {job, result, report}   (synchronous)
-//   AtriumThermal.headless(args, host)                -> MCP thermal_map
+//   WaffleThermal.normalize(raw) / read(doc) / write(doc, setup)     doc.thermal, saved with the board
+//   WaffleThermal.powers(doc, defs, project, setup) -> [{ref, id, power, source}]
+//   WaffleThermal.job(doc, defs, setup, {project, pdn:[pdnResults]})  -> solver job (typed arrays)
+//   WaffleThermal.solve(job) / run(job, {onProgress}) -> raw result; worker in the editor
+//   WaffleThermal.report(doc, defs, job, result, opts) -> {summary, layers, hotspots, parts, notes, assumptions}
+//   WaffleThermal.analyze(doc, defs, setup, {project, pdn}) -> {job, result, report}   (synchronous)
+//   WaffleThermal.headless(args, host)                -> MCP thermal_map
 // Units: mm, W, °C (rise above ambient), W/m·K, W/m²·K.
 
-// Solver core: self-contained (serialised into a Blob worker next to AtriumPDNCore, whose raster
+// Solver core: self-contained (serialised into a Blob worker next to WafflePDNCore, whose raster
 // and MIC(0)-PCG kernels it reuses). It must not close over anything outside itself.
-function AtriumThermalCore(pdn) {
+function WaffleThermalCore(pdn) {
   "use strict";
   const now = () => (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());
   // job: {x0, y0, nx, ny, h, outline:[rings], kCu, plating,
@@ -218,7 +218,7 @@ function AtriumThermalCore(pdn) {
   return {compute, solve: compute, transfers};
 }
 
-globalThis.AtriumThermal = (() => {
+globalThis.WaffleThermal = (() => {
   const VERSION = 1;
   const K_CU = 385;
   // h presets (W/m²·K, convection plus linearised radiation at ε ≈ 0.9).
@@ -231,9 +231,9 @@ globalThis.AtriumThermal = (() => {
   const r2 = v => fin(v) ? Math.round(v * 100) / 100 + 0 : v;
   const r4 = v => fin(v) ? Math.round(v * 1e4) / 1e4 + 0 : v;
   const own = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
-  const pdnCore = () => globalThis.AtriumPDN?.core || (globalThis.AtriumPDNCore ? AtriumPDNCore() : null);
+  const pdnCore = () => globalThis.WafflePDN?.core || (globalThis.WafflePDNCore ? WafflePDNCore() : null);
   let coreInst = null;
-  const core = () => coreInst || (coreInst = AtriumThermalCore(pdnCore() || (() => { throw Error("The thermal solver needs the PDN Analyzer module (pdn.js)."); })()));
+  const core = () => coreInst || (coreInst = WaffleThermalCore(pdnCore() || (() => { throw Error("The thermal solver needs the PDN Analyzer module (pdn.js)."); })()));
 
   // ---------------------------------------------------------------- setup (doc.thermal)
   function normSink(s, i) {
@@ -274,11 +274,11 @@ globalThis.AtriumThermal = (() => {
   }
   // Copper layers and the dielectric between them, from the stack-up.
   function stack(doc, defs, setup) {
-    const S = globalThis.AtriumStackup;
+    const S = globalThis.WaffleStackup;
     let list = null;
     try { list = S?.get ? S.get(doc, defs).layers : null; } catch { list = null; }
     if (!list) {
-      const cu = (globalThis.AtriumPDN?.copperStack?.(doc, defs)) || [{key: "Top", t: .035}, {key: "Bottom", t: .035}];
+      const cu = (globalThis.WafflePDN?.copperStack?.(doc, defs)) || [{key: "Top", t: .035}, {key: "Bottom", t: .035}];
       list = [];
       cu.forEach((l, i) => { if (i) list.push({type: "Dielectric", material: "FR-4", thickness: 1.5 / (cu.length - 1)}); list.push({type: "Signal", key: l.key, thickness: l.t}); });
     }
@@ -322,7 +322,7 @@ globalThis.AtriumThermal = (() => {
   function powers(doc, defs, project, setup) {
     const S = normalize(setup ?? read(doc)), out = [], ignored = [];
     let resolved = null;
-    try { resolved = project && globalThis.AtriumVariants?.resolve ? AtriumVariants.resolve(project) : null; } catch { resolved = null; }
+    try { resolved = project && globalThis.WaffleVariants?.resolve ? WaffleVariants.resolve(project) : null; } catch { resolved = null; }
     const sch = new Map();
     for (const d of project?.documents || []) if (d.kind === "schematic") for (const i of d.items || []) if (i.kind === "part" && i.link) sch.set(i.link, i);
     for (const i of doc.items || []) {
@@ -361,7 +361,7 @@ globalThis.AtriumThermal = (() => {
       o = [[b[0] - 2, b[1] - 2], [b[2] + 2, b[1] - 2], [b[2] + 2, b[3] + 2], [b[0] - 2, b[3] + 2]];
     }
     let holes = [];
-    try { holes = globalThis.AtriumBoardShape?.holes?.(doc) || []; } catch { holes = []; }
+    try { holes = globalThis.WaffleBoardShape?.holes?.(doc) || []; } catch { holes = []; }
     return {outer: o, holes};
   }
   // Spread W over the cells overlapping box [x0, y0, x1, y1] by overlap area.
@@ -391,7 +391,7 @@ globalThis.AtriumThermal = (() => {
     const x0 = bx[0] - h, y0 = bx[1] - h, nx = Math.ceil(W / h) + 3, ny = Math.ceil(H / h) + 3, n = nx * ny, G = {x0, y0, nx, ny, h};
     if (n * nl > S.maxNodes * 2.5) throw Error("The grid needs " + n * nl + " nodes; raise the pitch.");
     // Copper of every net.
-    const P = globalThis.AtriumPDN, Pours = globalThis.AtriumPCBPours;
+    const P = globalThis.WafflePDN, Pours = globalThis.WafflePCBPours;
     const pours = (doc.pcbDrawing?.pours || []).filter(r => index.has(r.layer));
     const poured = new Set(pours.map(r => r.polygon).filter(v => v != null)), pourLayer = new Set(pours.filter(r => r.polygon == null).map(r => r.layer));
     for (const r of pours) { if (!Pours?.contours) break; try { const rings = Pours.contours(r).map(x => Float64Array.from(x)); if (rings.length) L[index.get(r.layer)].shapes.push(rings); } catch { notes.push("A pour region on " + r.layer + " could not be read."); } }
@@ -399,7 +399,7 @@ globalThis.AtriumThermal = (() => {
     let assumed = 0;
     const vias = [];
     const padRing = (p, parent) => P?.padRing ? P.padRing(p, parent) : null;
-    const world = (p, parent) => globalThis.Atrium?.world ? Atrium.world(p, parent) : [p[0] + parent.x, p[1] + parent.y];
+    const world = (p, parent) => globalThis.Waffle?.world ? Waffle.world(p, parent) : [p[0] + parent.x, p[1] + parent.y];
     const span = (a, b) => { const i = index.get(a), j = index.get(b); return i == null || j == null ? [0, nl - 1] : [Math.min(i, j), Math.max(i, j)]; };
     const partPads = new Map();   // part id -> [{layer, box, area}]
     const addPad = (p, parent) => {
@@ -463,7 +463,7 @@ globalThis.AtriumThermal = (() => {
   }
   // PDN result -> I²R per thermal cell; scaled so the total equals the PDN's power. Returns W.
   function depositPDN(res, q, G, index, doc, defs) {
-    const P = globalThis.AtriumPDN, rho = res.rho ?? P?.rhoAt?.(res.meta?.temperature ?? 25) ?? globalThis.AtriumElectricalMaterial.RHO20;
+    const P = globalThis.WafflePDN, rho = res.rho ?? P?.rhoAt?.(res.meta?.temperature ?? 25) ?? globalThis.WaffleElectricalMaterial.RHO20;
     const cu = P?.copperStack ? P.copperStack(doc, defs) : [];
     const tOf = k => cu.find(l => l.key === k)?.t || .035;
     const tmp = new Map(), {x0, y0, nx, ny, h} = G;
@@ -502,12 +502,12 @@ globalThis.AtriumThermal = (() => {
   try { scriptURL = globalThis.document?.currentScript?.src || null; } catch { scriptURL = null; }
   let workerBroken = false;
   function makeWorker() {
-    const pdn = globalThis.AtriumPDN;
+    const pdn = globalThis.WafflePDN;
     if (workerBroken || typeof Worker !== "function" || !pdn) return null;
     try {
       if (typeof Blob === "function" && typeof URL?.createObjectURL === "function") {
-        const src = '"use strict";\n' + pdn.coreFactory.toString() + "\n" + AtriumThermalCore.toString() + "\n" + pdn.serve.toString() + "\nAtriumPDNServe(self, AtriumThermalCore(AtriumPDNCore()));\n";
-        const worker = AtriumWorkerPool.blobWorker(src);
+        const src = '"use strict";\n' + pdn.coreFactory.toString() + "\n" + WaffleThermalCore.toString() + "\n" + pdn.serve.toString() + "\nWafflePDNServe(self, WaffleThermalCore(WafflePDNCore()));\n";
+        const worker = WaffleWorkerPool.blobWorker(src);
         if (worker) return worker;
       }
     } catch { /* blob workers may be blocked */ }
@@ -516,7 +516,7 @@ globalThis.AtriumThermal = (() => {
   }
   // Off the UI thread: {promise, cancel}. Without a worker, one solve after the current frame.
   function run(j, options) {
-    return globalThis.AtriumPDN.runSolver(j, options, {
+    return globalThis.WafflePDN.runSolver(j, options, {
       compute: (job, onProgress) => core().compute(job, onProgress),
       makeWorker, markBroken() { workerBroken = true; },
       transfers(plain) { return plain.q.map(a => a.buffer); },
@@ -588,7 +588,7 @@ globalThis.AtriumThermal = (() => {
   }
   // Synchronous: PDN (when asked and saved), job, solve, report.
   function pdnResults(doc, defs, setup, project) {
-    const P = globalThis.AtriumPDN, out = [], notes = [];
+    const P = globalThis.WafflePDN, out = [], notes = [];
     if (!P) return {out, notes: ["PDN losses need the PDN Analyzer module."]};
     const saved = P.read(doc);
     for (const n of saved.nets.filter(x => x.enabled)) {
@@ -628,8 +628,8 @@ globalThis.AtriumThermal = (() => {
   const RAMP_LIGHT = [[253, 236, 222], [252, 214, 186], [249, 186, 145], [244, 155, 103], [235, 122, 65], [216, 92, 36], [184, 69, 22], [147, 52, 15], [110, 38, 10]];
   const RAMP_DARK = [[70, 30, 12], [104, 42, 14], [140, 55, 17], [178, 70, 22], [214, 92, 36], [236, 124, 66], [246, 160, 110], [251, 197, 160], [254, 230, 210]];
   // Same interpolation and legend as PDN. A missing dark argument stays on the dark theme; a provided falsy value selects light.
-  const lightRamp = globalThis.AtriumPDN.paletteRamp(RAMP_LIGHT);
-  const darkRamp = globalThis.AtriumPDN.paletteRamp(RAMP_DARK);
+  const lightRamp = globalThis.WafflePDN.paletteRamp(RAMP_LIGHT);
+  const darkRamp = globalThis.WafflePDN.paletteRamp(RAMP_DARK);
   const palette = (dark = true) => dark ? darkRamp : lightRamp;
   const ramp = (t, dark) => palette(dark).ramp(t);
   const rgb = (t, dark) => palette(dark).rgb(t);

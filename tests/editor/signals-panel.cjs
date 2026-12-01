@@ -5,7 +5,7 @@
 // detach a schematic directive.
 const assert = require("node:assert/strict");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "net-intent", "altium-rules", "query", "signals", "rules", "signals-panel"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
-const S = AtriumSignals, P = AtriumSignalsPanel, R = AtriumRules;
+const S = WaffleSignals, P = WaffleSignalsPanel, R = WaffleRules;
 const part = (ref, pinNets) => ({id: "p-" + ref, kind: "part", ref, def: "d", value: "", x: 0, y: 0, pinNets});
 const ic = (ref, nets) => part(ref, Object.fromEntries(nets.map((n, i) => [String(i + 1), n])));
 const b = {id: "b1", kind: "pcb", name: "Board", grid: 1, outline: [], notes: [], items: [
@@ -53,7 +53,7 @@ R.validate(R.effective(b, p));
 assert.equal(S.effective(p), p.signals);
 {
   // Detach a schematic directive: the signal becomes stored and the directive fields go.
-  const q = AtriumParts.example(), sch = q.documents.find(d => d.kind === "schematic"), pcb = q.documents.find(d => d.kind === "pcb");
+  const q = WaffleParts.example(), sch = q.documents.find(d => d.kind === "schematic"), pcb = q.documents.find(d => d.kind === "pcb");
   const label = sch.items.find(i => i.kind === "netlabel" && i.text === "BUF");
   label.signal = "OUT"; label.tags = ["Analog"];
   const row = P.rows(q, pcb, {filter: "single"}).find(r => r.name === "OUT");

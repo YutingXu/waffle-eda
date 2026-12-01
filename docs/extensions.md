@@ -1,6 +1,6 @@
 # Writing a Waffle EDA extension
 
-Extensions add commands, menus, panels and design automation in plain JavaScript against **AtriumAPI v1**. The same API runs in the Scripting Console and headlessly over MCP (`run_script`). This guide walks through a first extension. Every call, with its permission, parameters, return value, limits and an example, is in the generated [API reference](extension-api.md). The manifest reference and threat model are in [extensions/README.md](../extensions/README.md); console scripts are in [scripting.md](scripting.md).
+Extensions add commands, menus, panels and design automation in plain JavaScript against **WaffleAPI v1**. The same API runs in the Scripting Console and headlessly over MCP (`run_script`). This guide walks through a first extension. Every call, with its permission, parameters, return value, limits and an example, is in the generated [API reference](extension-api.md). The manifest reference and threat model are in [extensions/README.md](../extensions/README.md); console scripts are in [scripting.md](scripting.md).
 
 **The 15-minute path:**
 
@@ -14,7 +14,7 @@ Extensions add commands, menus, panels and design automation in plain JavaScript
 
 - Each extension runs in its **own Web Worker**, inside a hidden sandboxed iframe with an opaque origin and the CSP `default-src 'none'`. It has no `document`, `window`, storage, editor globals or native bridge, and it cannot load or send anything over the network by itself.
 - Every API call is a message that the editor checks against the permissions **you granted** that extension, on every call.
-- Reads return copies. Writes become a guarded proposal (`AtriumProposal` v2) applied as **one undo step**. If the objects changed since the extension read them, the proposal is refused.
+- Reads return copies. Writes become a guarded proposal (`WaffleProposal` v2) applied as **one undo step**. If the objects changed since the extension read them, the proposal is refused.
 - Commands time out after 5 s by default. Idle CPU, message rate (2,000 calls/s), message size (16 MB; a binary file export up to 128 MB) and dialogs are all capped. **Esc three times** while extension work is running, **Ctrl/⌘+Shift+Esc** at any time, **Pause all** in the manager or the status bar stops everything.
 - Only the manifest is read at startup. Code loads when an activation event fires, so an idle extension costs nothing.
 
@@ -226,7 +226,7 @@ HTML view type: extension text is always shown as text.
 
 - Every scaffold and example has a `test.cjs` that runs in the sandbox harness, `extensions/examples/harness.cjs`: your code runs in a separate JS realm joined to the host only by JSON messages, with the real permission checks, proposals and limits, against an in-memory example project. `h.answers` answers the permission and review prompts. Run one with `jsc tests/jsc-shim.js -- "$PWD/<folder>/test.cjs"` on macOS (no Node needed) or `node <folder>/test.cjs`; `scripts/test-jsc.sh extension-examples` runs all the examples.
 - `tests/extensions/extensions.cjs` and `tests/core/atrium-api.cjs` cover the host itself: sandbox escapes, permissions, limits.
-- Headless: `AtriumScripting.runHeadless(project, code, {timeoutMs})`, or the MCP `run_script` tool, runs the same API without the editor.
+- Headless: `WaffleScripting.runHeadless(project, code, {timeoutMs})`, or the MCP `run_script` tool, runs the same API without the editor.
 
 ## Checklist before publishing
 

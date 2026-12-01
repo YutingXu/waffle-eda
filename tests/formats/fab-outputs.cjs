@@ -4,11 +4,11 @@ const assert=require("node:assert/strict");
 const {parseGerber,parseExcellon}=require("./gerber-compare.cjs");
 const {check:checkGerber}=require("./gerber-check.cjs");
 for(const m of ["model","parts","pcb-pours","pcb-appearance","zip","fab-outputs"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const A=Atrium,F=AtriumFabOutputs,Z=AtriumZip;
+const A=Waffle,F=WaffleFabOutputs,Z=WaffleZip;
 const date=new Date(2026,10,18,10,30,0);
 
 // Direct fabrication loads the same stroke font as the board editor.
-assert.strictEqual(F.strokeText,AtriumPCBText.strokeText);
+assert.strictEqual(F.strokeText,WafflePCBText.strokeText);
 assert.equal(F.glyphs.size,95);
 assert.equal(Z.crc32(Z.utf8(JSON.stringify([...F.glyphs]))),0xeb75de52);
 assert.deepEqual(F.strokeText("L",[10,20],0,6,"center",true),{strokes:[[[12,14],[12,20],[8,20]]],unsupported:0});
@@ -67,7 +67,7 @@ function readDrill(text){
 }
 
 // ---- Sample board -----------------------------------------------------------
-const project=AtriumParts.example(),doc=project.documents[1],defs=new Map(project.library.map(d=>[d.id,d]));
+const project=WaffleParts.example(),doc=project.documents[1],defs=new Map(project.library.map(d=>[d.id,d]));
 const frozen=JSON.stringify(project),result=F.build(project,doc,{date});
 assert.equal(JSON.stringify(project),frozen,"outputs never modify the design");
 assert.deepEqual(result.files.map(f=>f.name),["Sensor board.GTL","Sensor board.GBL","Sensor board.GTO","Sensor board.GTS","Sensor board.GBS","Sensor board.GTP","Sensor board.GM1",
@@ -123,7 +123,7 @@ assert.match(file("-Plated.TXT"),/TF\.FileFunction,Plated,1,2,PTH/);assert.match
 // Drill Drawing keeps the exact profile wherever the plot grid can encode it.
 {
   require(require("../support/app-source-paths.cjs").appFile("board-shape.js"));
-  const S=AtriumBoardShape, p=A.project("Drill profile",[]), board=p.documents.find(d=>d.kind==="pcb");
+  const S=WaffleBoardShape, p=A.project("Drill profile",[]), board=p.documents.find(d=>d.kind==="pcb");
   const shape=S.rect({x:0,y:10,width:10,height:10,corners:{bl:{style:"radius",size:1}}});
   // The full circle starts on a rounding tie. The second cutout reaches a
   // different grid coordinate between its coincident quantized endpoints.
@@ -198,7 +198,7 @@ board.items.push({id:"t",kind:"track",layer:"Inner 1",net:"A",width:.25,points:[
 board.items.push({id:"v1",kind:"via",x:25,y:4,diameter:.6,drill:.3,net:"A",fromLayer:"Top",toLayer:"Inner 1"});
 board.items.push({id:"v2",kind:"via",x:25,y:6,diameter:.6,drill:.3,net:"A",fromLayer:"Inner 1",toLayer:"Inner 2"});
 board.items.push({id:"l",kind:"label",text:"漢1",x:24,y:14,size:1,layer:"Silk"});
-const sdefs=new Map(s.library.map(d=>[d.id,d]));board.sourcePourSignature=AtriumPCBPours.signature(board,sdefs);
+const sdefs=new Map(s.library.map(d=>[d.id,d]));board.sourcePourSignature=WafflePCBPours.signature(board,sdefs);
 assert.equal(F.pourStatus(board,sdefs),"current");
 const out=F.build(s,board,{date}),get=suffix=>out.files.find(f=>f.name.endsWith(suffix))?.content;
 assert.deepEqual(out.files.filter(f=>f.kind==="gerber").map(f=>f.name.split(".").pop()),["GTL","G1","G2","GBL","GTO","GBO","GTS","GBS","GTP","GBP","GM1"]);

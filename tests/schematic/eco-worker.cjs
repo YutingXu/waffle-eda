@@ -4,19 +4,19 @@
 const assert = require("node:assert/strict");
 
 const plans = [];
-globalThis.AtriumECO = {
+globalThis.WaffleECO = {
   planAsync(project, opts, active) {
     let resolve;
     const result = new Promise(done => { resolve = done; });
-    // As AtriumComponentMatch.inSlices: a slice that finds no active user returns null.
+    // As WaffleComponentMatch.inSlices: a slice that finds no active user returns null.
     plans.push({opts, finish: () => resolve(active() ? {changes:[{action:"addNet", object:"N" + plans.length}]} : null)});
     return result;
   },
   comparisonSummary: plan => ({count:plan.changes.length})
 };
-globalThis.AtriumECOFindings = {forBoard: (project, board, plan) => plan.changes.map(c => ({text:c.object}))};
+globalThis.WaffleECOFindings = {forBoard: (project, board, plan) => plan.changes.map(c => ({text:c.object}))};
 require("../../app/schematic/eco-worker.js");
-const W = globalThis.AtriumECOWorker;
+const W = globalThis.WaffleECOWorker;
 
 const board = {id:"pcb", kind:"pcb", items:[]}, project = {documents:[board]};
 const store = {documentIndex: id => id === "pcb" ? 0 : undefined, itemPositions: () => null};

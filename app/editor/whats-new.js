@@ -1,7 +1,7 @@
 "use strict";
 // Help › What's New: recent features, each with where to find it and a button that runs it.
 // Lazy (index.html registers it for the "whats-new" action); the start page's Learn list links here.
-globalThis.AtriumWhatsNew = (() => {
+globalThis.WaffleWhatsNew = (() => {
   // [title, what it does, where, action]
   const ITEMS = [
     ["Links to Waffle", "Copy a waffle:// link to any saved object and paste it into a note, a commit message or a chat. Opening the link brings you back to that object.", "Properties › Links", null],
@@ -19,7 +19,7 @@ globalThis.AtriumWhatsNew = (() => {
     ["Quick Search", "Every command, document, setting and object in one search box.", "View › Quick Search…", "search"]
   ];
   function open(host) {
-    const NC = globalThis.AtriumNavCommon, S = globalThis.AtriumShell, el = NC.el, KM = globalThis.AtriumKeymap, kind = host?.doc?.()?.kind || "pcb";
+    const NC = globalThis.WaffleNavCommon, S = globalThis.WaffleShell, el = NC.el, KM = globalThis.WaffleKeymap, kind = host?.doc?.()?.kind || "pcb";
     const list = el("ul", null, "whats-new-list");
     for (const [title, text, where, action, shortcut = action] of ITEMS) {
       const li = el("li"), hint = shortcut && KM?.hintKey?.(shortcut, kind);
@@ -30,7 +30,7 @@ globalThis.AtriumWhatsNew = (() => {
         go.onclick = () => { go.closest("dialog")?.close(); setTimeout(() => host?.act?.(action), 0); };
         li.append(go, el("span", hint ? " · " : ""));
       } else li.append(el("span", where + (hint ? " · " : "")));
-      if (hint) li.append(AtriumShortcut.render(hint, {variant:"inline"}));
+      if (hint) li.append(WaffleShortcut.render(hint, {variant:"inline"}));
       list.append(li);
     }
     const intro = el("p", "Recent features and where to find them. Every command is also in Quick Search.", "side-note");
@@ -39,6 +39,6 @@ globalThis.AtriumWhatsNew = (() => {
       {label:"Keyboard Shortcuts", run:() => {host?.act?.("shortcuts");}},
       {label:"Close", primary:true}]});
   }
-  globalThis.AtriumNavCommon?.ready?.(host => host.registerAction("whats-new", () => open(host)));
+  globalThis.WaffleNavCommon?.ready?.(host => host.registerAction("whats-new", () => open(host)));
   return Object.freeze({ITEMS, open});
 })();

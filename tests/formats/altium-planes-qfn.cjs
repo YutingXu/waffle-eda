@@ -7,15 +7,15 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 for (const name of ["model", "parts", "spatial", "pcb-appearance", "pcb-pours", "pcb-text-rich", "pcb-text", "vectorize",
   "stackup", "net-intent", "signals", "query", "rules", "project-rules", "viastack", "board-shape", "pcb-import", "polygon-pour", "io"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-const P = AtriumPolygonPour, L = AtriumPCBPours;
+const P = WafflePolygonPour, L = WafflePCBPours;
 const text = fs.readFileSync(path.join(__dirname, "../fixtures/altium/planes-qfn/PlanesQfn.PcbDoc"), "utf8");
-const read = AtriumPCB.read("PlanesQfn.PcbDoc", null, text), board = read.documents[0];
+const read = WafflePCB.read("PlanesQfn.PcbDoc", null, text), board = read.documents[0];
 const area = xy => { let a = 0; for (let i = 0; i < xy.length; i += 2) { const j = (i + 2) % xy.length; a += xy[i] * xy[j + 1] - xy[j] * xy[i + 1]; } return Math.abs(a) / 2; };
 (async () => {
   assert.deepEqual(board.stackup.layers.filter(l => /Signal|Plane/.test(l.type)).map(l => l.type), ["Signal", "Signal", "Plane", "Signal"]);
   const plane = board.items.find(i => i.powerPlane), pour = board.items.find(i => i.kind === "polygon" && i.layer === "Inner 1");
   assert.equal(plane.layer, "Inner 2"); assert.ok(pour);
-  const project = Atrium.project("Planes"); project.documents[project.documents.findIndex(d => d.kind === "pcb")] = board; project.library = [...project.library, ...(read.library || [])];
+  const project = Waffle.project("Planes"); project.documents[project.documents.findIndex(d => d.kind === "pcb")] = board; project.library = [...project.library, ...(read.library || [])];
   const defs = new Map(project.library.map(x => [x.id, x]));
   const part = board.items.find(i => i.kind === "part"), fp = defs.get(part.def).footprint;
   assert.equal(fp.pads.length, 33);

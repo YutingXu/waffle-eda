@@ -20,7 +20,7 @@
 //  - clearance is not checked between the tie's own pads and bridge.
 // Each net keeps its own ratsnest: the tie never makes net A count as routed
 // through net B.
-globalThis.AtriumNetTies = (() => {
+globalThis.WaffleNetTies = (() => {
   const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
   const COPPER = /^(Top|Bottom|Multi|Inner (?:[1-9]\d?|1[01]\d|12[0-6]))$/;
 
@@ -321,7 +321,7 @@ globalThis.AtriumNetTies = (() => {
   // group whose pins share one net ties the net to itself, and a schematic net
   // carrying two of the tied names is a short outside the tie.
   function erc({defs, graphs, report}) {
-    const A = globalThis.Atrium;
+    const A = globalThis.Waffle;
     for (const g of graphs || []) {
       const doc = g.doc;
       for (const item of doc.items) {

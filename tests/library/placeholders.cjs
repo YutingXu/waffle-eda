@@ -4,7 +4,7 @@
 // Revert, the BOM status and the Design Insight; a build without the placeholder module keeps them.
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "component-families", "library-store", "library-panel", "footprint-wizard", "symbol-wizard", "generic-parts", "placeholder-parts"]) require(require("../support/app-source-paths.cjs").appFile(m));
-const A = Atrium, GP = AtriumGenericParts, PH = AtriumPlaceholders, L = AtriumLibrary, SW = AtriumSymbolWizard;
+const A = Waffle, GP = WaffleGenericParts, PH = WafflePlaceholders, L = WaffleLibrary, SW = WaffleSymbolWizard;
 const clone = v => JSON.parse(JSON.stringify(v));
 
 {
@@ -92,9 +92,9 @@ p.library.push(real);
   const before = nets(), snapshot = clone(p);
   const r = PH.resolve(p, ua, "opa2333");
   assert.ok(!r.refused, r.message); assert.equal(ua.def, "opa2333"); assert.equal(ub.def, "opa2333");
-  // AtriumDiff: one semantic library.resolved change per placed unit, not "symbol changed".
+  // WaffleDiff: one semantic library.resolved change per placed unit, not "symbol changed".
   for (const m of ["sch-objects", "hierarchy", "altium-rules", "pcb-draw", "component-classes", "rules", "diff"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-  const diff = AtriumDiff.compare(snapshot, clone(p)), kinds = diff.changes.map(c => c.kind);
+  const diff = WaffleDiff.compare(snapshot, clone(p)), kinds = diff.changes.map(c => c.kind);
   assert.ok(kinds.filter(k => k === "library.resolved").length >= 2, kinds.join(", "));
   assert.ok(!kinds.includes("part.symbol") && !kinds.includes("part.footprint"), kinds.join(", "));
   assert.match(diff.changes.find(c => c.kind === "library.resolved").text, /U1 opamp placeholder → OPA2333 · SOIC-8, \d+ pins mapped/);
@@ -116,12 +116,12 @@ p.library.push(real);
 {
   // BOM status and the Design Insight list unresolved placeholders.
   for (const m of ["variants", "multichannel", "zip", "bom"]) require(require("../support/app-source-paths.cjs").appFile(m));
-  const rows = AtriumBOM.build(AtriumBOM.collect(p, {}), {});
+  const rows = WaffleBOM.build(WaffleBOM.collect(p, {}), {});
   const line = rows.find(r => r.refs.includes("U1"));
   assert.ok(line.status.includes("placeholder") && !line.status.includes("missing-mpn"), JSON.stringify(line.status));
   assert.match(line.values.status, /Placeholder/);
   for (const m of ["sch-objects", "erc", "insights", "insights-sch"]) require(require("../support/app-source-paths.cjs").appFile(m));
-  const ins = AtriumInsights.analyze(p, sch);
+  const ins = WaffleInsights.analyze(p, sch);
   const hit = (ins.insights || ins).filter(x => x.check === "placeholder");
   assert.equal(hit.length, 1, JSON.stringify((ins.insights || ins).map(x => x.check)));
   assert.match(hit[0].message, /U1/);
@@ -131,15 +131,15 @@ p.library.push(real);
   // A build without the placeholder module (the 1.3 generic-parts code) keeps the definitions: check()
   // reports them as unknown instead of throwing, prune keeps them while placed, the file validates.
   const saved = JSON.parse(JSON.stringify(p));
-  delete globalThis.AtriumGenericParts; delete require.cache[require.resolve("../../app/library/generic-parts.js")];
+  delete globalThis.WaffleGenericParts; delete require.cache[require.resolve("../../app/library/generic-parts.js")];
   require("../../app/library/generic-parts.js");
-  const old = globalThis.AtriumGenericParts;
+  const old = globalThis.WaffleGenericParts;
   assert.notEqual(old, GP);
   const states = old.check(saved).map(x => x.state);
   assert.ok(states.every(s => s === "unknown" || s === "customised"), states.join(","));
   assert.equal(old.prune(saved), 0);
   A.validate(clone(saved));
-  globalThis.AtriumGenericParts = GP;
+  globalThis.WaffleGenericParts = GP;
   console.log("PASS older generic-parts code keeps placeholders (unknown family: no throw, not pruned)");
 }
 {
@@ -148,7 +148,7 @@ p.library.push(real);
   if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
   for (const m of ["altium-rules", "rules", "connectivity", "drc", "messages", "spatial", "pcb-appearance", "pcb-pours", "stackup", "board-shape", "rigid-flex", "fab-outputs", "fab-presets",
     "fab-presets/jlcpcb", "fab-profiles", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel", "waivers", "drc-waivers", "output-jobs", "release"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-  const gate = (proj, set) => AtriumRelease.preflight(proj, set).checks.find(c => c.id === "placeholders");
+  const gate = (proj, set) => WaffleRelease.preflight(proj, set).checks.find(c => c.id === "placeholders");
   assert.equal(gate(p, "Generic fab + assembly").status, "warn", "a provisional footprint only warns");
   assert.equal(gate(p, "Release (placeholders resolved)").status, "fail", "the release set blocks");
   const bare = clone(p), s = bare.documents.find(d => d.kind === "schematic");

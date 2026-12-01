@@ -34,20 +34,20 @@ async function editor(browser, profile = "light") {
   return page;
 }
 async function savedViewsProject(page) {
-  const {IGNORE, ignoreText} = globalThis.AtriumImportSidecars;
-  const bytes = globalThis.AtriumZip.create([...await entries(path.join(FIXTURES, "saved-views")), {name:IGNORE, data:ignoreText}]);
+  const {IGNORE, ignoreText} = globalThis.WaffleImportSidecars;
+  const bytes = globalThis.WaffleZip.create([...await entries(path.join(FIXTURES, "saved-views")), {name:IGNORE, data:ignoreText}]);
   await page.locator("#file-input").setInputFiles({name:"Study.zip", mimeType:"application/zip", buffer:Buffer.from(bytes)});
   await page.getByRole("dialog", {name:"Open project ZIP", exact:true}).getByRole("button", {name:"Open project", exact:true}).click();
-  await page.waitForFunction(() => AtriumNavHost.project().name === "Saved-view study");
+  await page.waitForFunction(() => WaffleNavHost.project().name === "Saved-view study");
 }
 async function slidesProject(page) {
   const dir = path.join(FIXTURES, "slides");
   const files = Object.fromEntries(["Slide study.waffle", "Top.wsch", "Sensor.wsch"].map(n => [n, fs.readFileSync(path.join(dir, n), "utf8")]));
-  await page.waitForFunction(() => globalThis.AtriumNavHost?.captureViewState?.());
+  await page.waitForFunction(() => globalThis.WaffleNavHost?.captureViewState?.());
   await page.evaluate(async fixture => {
-    const G = globalThis, host = G.AtriumNavHost;
-    await G.AtriumLazy.need("AtriumFormat2Closure");
-    const M = G.AtriumFormat2Model, bytes = n => new TextEncoder().encode(fixture[n]);
+    const G = globalThis, host = G.WaffleNavHost;
+    await G.WaffleLazy.need("WaffleFormat2Closure");
+    const M = G.WaffleFormat2Model, bytes = n => new TextEncoder().encode(fixture[n]);
     const {project, members} = M.manifest(M.parse(bytes("Slide study.waffle")));
     for (const m of members) project.documents.push(M.document(M.parse(bytes(m.path)), {name:m.name}));
     await host.replaceProject(project, {force:true, dirty:false});
@@ -55,14 +55,14 @@ async function slidesProject(page) {
 }
 async function enable(page, features) {
   await page.evaluate(async list => {
-    const prefs = await AtriumLazy.need("AtriumPrefs");
+    const prefs = await WaffleLazy.need("WafflePrefs");
     for (const f of list) prefs.set("butter." + f, true);
-    await AtriumLazy.need("AtriumButterEditor");
+    await WaffleLazy.need("WaffleButterEditor");
   }, features);
-  await page.waitForFunction(() => globalThis.AtriumButterEditor);
+  await page.waitForFunction(() => globalThis.WaffleButterEditor);
 }
-const commands = (page, prefix) => page.evaluate(p => AtriumKeymap.commands().filter(c => c.id.startsWith(p)).map(c => c.id), prefix);
+const commands = (page, prefix) => page.evaluate(p => WaffleKeymap.commands().filter(c => c.id.startsWith(p)).map(c => c.id), prefix);
 async function run(page, id) {
-  await page.evaluate(id => AtriumKeymap.commands().find(c => c.id === id).run(), id);
+  await page.evaluate(id => WaffleKeymap.commands().find(c => c.id === id).run(), id);
 }
 module.exports = {editor, savedViewsProject, slidesProject, enable, commands, run, PROFILES, APP};

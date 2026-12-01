@@ -3,18 +3,18 @@
 // The checks of tilde fields and the Pro owner graph inspect the target documents directly.
 const assert=require("node:assert/strict"), fs=require("node:fs"), path=require("node:path");
 for(const n of ["model","sch-objects","hierarchy","board-shape","board-shape-sources","net-intent","signals","altium-rules","pcb-draw","component-classes","query","rules","project-rules","pcb-pours","stackup","polygon-pour","altium-ids","source-file","pcb-import","sexpr","import-easyeda","import-link","io","import-rules","translator-table","translator-registry","translator-provenance","translator-adapters","translators","zip","export-easyeda","export-easyeda-standard","export-easyeda-pro"])require(require("../support/app-source-paths.cjs").appFile(n+".js"));
-const enc=txt=>AtriumZip.utf8(txt), txt=b=>AtriumImportFormats.utf8(b), fixture=n=>({name:n,bytes:new Uint8Array(fs.readFileSync(path.join(__dirname,"../fixtures/import",n)))}),
-  open=files=>AtriumTranslators.import(files.map(f=>({name:f.name,bytes:f.bytes || enc(f.text)})),{source_rules:"use"}),
+const enc=txt=>WaffleZip.utf8(txt), txt=b=>WaffleImportFormats.utf8(b), fixture=n=>({name:n,bytes:new Uint8Array(fs.readFileSync(path.join(__dirname,"../fixtures/import",n)))}),
+  open=files=>WaffleTranslators.import(files.map(f=>({name:f.name,bytes:f.bytes || enc(f.text)})),{source_rules:"use"}),
   copy=v=>JSON.parse(JSON.stringify(v)), close=(a,b)=>assert.ok(Math.abs(a-b)<.0002,a+" must equal "+b);
 function save(src,options={}) {
-  const report=[], out=AtriumEasyEDAExport.export(src.model,{provenance:src.provenance,...options},{add(kind,status,ref,reason,count=1){assert.ok(ref.file && ref.object && count>=1);if(status!=="kept")assert.ok(reason);report.push({kind,status,ref,reason,count});}});
+  const report=[], out=WaffleEasyEDAExport.export(src.model,{provenance:src.provenance,...options},{add(kind,status,ref,reason,count=1){assert.ok(ref.file && ref.object && count>=1);if(status!=="kept")assert.ok(reason);report.push({kind,status,ref,reason,count});}});
   return {...out,report};
 }
 const item=(doc,k)=>doc.items.find(i=>i.kind===k);
 const board=p=>p.documents.find(d=>d.kind==="pcb"), sheet=p=>p.documents.find(d=>d.kind==="schematic");
 function pins(p,d,ref){
   const i=d.items.find(i=>i.kind==="part" && i.ref===ref);
-  return Atrium.pins(i,p.library.find(def=>def.id===i.def),d.kind).map(q=>[String(q.number),q.at]).sort((a,b)=>a[0].localeCompare(b[0]));
+  return Waffle.pins(i,p.library.find(def=>def.id===i.def),d.kind).map(q=>[String(q.number),q.at]).sort((a,b)=>a[0].localeCompare(b[0]));
 }
 function equalPins(expected,actual){assert.equal(expected.length,actual.length);for(let j=0;j<expected.length;j++){assert.equal(expected[j][0],actual[j][0]);close(expected[j][1][0],actual[j][1][0]);close(expected[j][1][1],actual[j][1][1]);}}
 const stdNames=["demo-easyeda-sch.json","demo-easyeda-pcb.json"],sources=stdNames.map(fixture);
@@ -27,7 +27,7 @@ const stroke=item(b,"track");stroke.width=.32;stroke.points[0][1]+=.508;
 const w=item(sch,"wire");w.points[0][0]-=.762;
 sch.items.find(i=>i.ref==="R1").value="22kΩ";
 b.items=b.items.filter(i=>!(i.kind==="label" && i.text==="EASYEDA"));
-b.items.push({id:Atrium.id(),kind:"pad",number:"S1",x:-3.81,y:2.54,w:2,h:1,angle:30,layer:"Multi",drill:.3,slotLength:1.2,slotAngle:45,maskExpansion:.0508,pasteExpansion:-.0254,net:"USB_Ω",shape:"rect",plated:false});
+b.items.push({id:Waffle.id(),kind:"pad",number:"S1",x:-3.81,y:2.54,w:2,h:1,angle:30,layer:"Multi",drill:.3,slotLength:1.2,slotAngle:45,maskExpansion:.0508,pasteExpansion:-.0254,net:"USB_Ω",shape:"rect",plated:false});
 const expectedPins=pins(standard.model,b,"J1"), sf=save(standard), a=sf.files.find(f=>f.name===stdNames[1]), pcb=JSON.parse(a.text);
 assert.equal(sf.details.edition,"standard");assert.equal(sf.files.length,2);
 assert.equal(pcb.head.docType,"3");assert.equal(pcb.canvas,orig.canvas);assert.ok(pcb.shape.includes(arc));
@@ -40,11 +40,11 @@ const via=pcb.shape.find(s=>s.startsWith("VIA~")).split("~"),origin=pcb.canvas.s
 close((via[1]-origin[0])*.254,v.x);close((via[2]-origin[1])*.254,v.y);close(+via[5]*2*.254,.33);assert.equal(via[4],"USB_Ω");
 const rawSheet=JSON.parse(sf.files.find(f=>f.name===stdNames[0]).text);
 assert.ok(rawSheet.shape.some(t=>t.includes("22kΩ") && t.includes("#@$P~")));
-const sb=open(sf.files).model,reloaded=board(sb);Atrium.validate(sb);
+const sb=open(sf.files).model,reloaded=board(sb);Waffle.validate(sb);
 equalPins(expectedPins,pins(sb,reloaded,"J1"));close(item(reloaded,"track").width,.32);close(item(sheet(sb),"wire").points[0][0],w.points[0][0]);
 const slot=reloaded.items.find(i=>i.number==="S1");close(slot.slotLength,1.2);close(slot.slotAngle,45);close(slot.maskExpansion,.0508);close(slot.pasteExpansion,-.0254);assert.equal(slot.plated,false);
-const zipped=AtriumZip.create(sf.files.map(f=>({name:f.name,data:f.text})));
-const zipIn=AtriumImportFormats.readSet([{name:"board-easyeda.zip",bytes:zipped}],{formatFor:()=>"easyeda"})[0];
+const zipped=WaffleZip.create(sf.files.map(f=>({name:f.name,data:f.text})));
+const zipIn=WaffleImportFormats.readSet([{name:"board-easyeda.zip",bytes:zipped}],{formatFor:()=>"easyeda"})[0];
 assert.equal(zipIn.documents.length,2);assert.equal(zipIn.documents.find(d=>d.kind==="pcb").items.length,reloaded.items.length);
 const tampered={...standard.provenance,files:standard.provenance.files.map(f=>({...f,sha256:"f".repeat(64)}))};
 const regenerated=save(standard,{provenance:tampered});
@@ -58,7 +58,7 @@ let checks=0;assert.throws(()=>save(standard,{signal:{get aborted(){return ++che
 console.log("PASS edited Standard PCB/schematic, pin positions, origin/drill/slot/rule units, retained original, deleted feature, source loss, source authentication, scoped output, project ZIP and cancellation");
 
 function proGraph(bytes) {
-  const files=AtriumImportFormats.unzip(bytes), manifest=JSON.parse(txt(files.get("project.json")));
+  const files=WaffleImportFormats.unzip(bytes), manifest=JSON.parse(txt(files.get("project.json")));
   const rows=n=>txt(files.get(n)).trim().split(/\r?\n/).map(s=>JSON.parse(s));
   for(const [id,s] of Object.entries(manifest.schematics))for(const page of s.sheets)assert.equal(rows("SHEET/"+id+"/"+page.id+".esch")[0][1],"SCH");
   for(const id of Object.keys(manifest.pcbs))assert.equal(rows("PCB/"+id+".epcb")[0][1],"PCB");
@@ -76,9 +76,9 @@ pv.y+=2.54;pv.diameter+=.127;pv.net="RADIO_Ω";placement.x-=3.81;placement.layer
 sym.mirror=true;sym.angle=90;sym.value="changed Ω";sym.parameters={Tolerance:"2%"};sym.showValue=false;
 track.width=.305;track.points[1][0]+=.127;
 const pw=item(ps,"wire");pw.points[0][0]+=1.27;pw.net="CONNECT_1";
-ps.items.push({id:Atrium.id(),kind:"netlabel",x:pw.points[0][0],y:pw.points[0][1],text:pw.net});
-ps.items.push({id:Atrium.id(),kind:"bus",points:[[5.08,-2.54],[10.16,-2.54]],net:"A[0..3]"});
-ps.items.push({id:Atrium.id(),kind:"label",x:-5.08,y:5.08,text:"Edited 電",size:1.778});
+ps.items.push({id:Waffle.id(),kind:"netlabel",x:pw.points[0][0],y:pw.points[0][1],text:pw.net});
+ps.items.push({id:Waffle.id(),kind:"bus",points:[[5.08,-2.54],[10.16,-2.54]],net:"A[0..3]"});
+ps.items.push({id:Waffle.id(),kind:"label",x:-5.08,y:5.08,text:"Edited 電",size:1.778});
 const pexp=save(pro), graph=proGraph(pexp.files[0].bytes);
 assert.equal(pexp.files.length,1);assert.equal(pexp.details.edition,"pro");assert.ok(pexp.files[0].name.endsWith(".epro"));
 const rawP=graph.boardFiles[0].find(r=>r[0]==="COMPONENT"), devP=graph.boardFiles[0].find(r=>r[0]==="ATTR" && r[3]===rawP[1] && r[7]==="Device");
@@ -90,14 +90,14 @@ assert.ok(graph.rows("SYMBOL/"+sAttrs.Symbol+".esym").some(r=>r[0]==="PART" && r
 const rawVia=graph.boardFiles[0].find(r=>r[0]==="VIA" && r[3]===pv.net);
 close(rawVia[5]*.0254,pv.x);close(-rawVia[6]*.0254,pv.y);close(rawVia[8]*.0254,pv.diameter);
 assert.ok(graph.sheetFiles[0].some(r=>r[0]==="WIRE" && r[2][0][0]===pw.points[0][0]/.254));
-const pr=open(pexp.files).model;Atrium.validate(pr);
+const pr=open(pexp.files).model;Waffle.validate(pr);
 const revivedB=board(pr),revivedS=sheet(pr),rp=revivedB.items.find(i=>i.ref===placement.ref),rs=revivedS.items.find(i=>i.ref===sym.ref);
 assert.equal(rp.layer,"Bottom");assert.equal(rp.pinNets["1"],"EDITED");assert.equal(rs.value,"changed Ω");assert.equal(rs.parameters.Tolerance,"2%");assert.equal(rs.showValue,false);
 equalPins(pins(pro.model,pb,placement.ref),pins(pr,revivedB,placement.ref));equalPins(pins(pro.model,ps,sym.ref),pins(pr,revivedS,sym.ref));
 assert.ok(revivedS.items.some(i=>i.kind==="netlabel" && i.text===pw.net));assert.ok(revivedS.items.some(i=>i.kind==="bus" && i.net==="A[0..3]"));assert.ok(revivedS.items.some(i=>i.kind==="label" && i.text==="Edited 電"));
 const mixed=copy(standard.model);
 mixed.documents.push(copy(ps));
-const legacy=AtriumTranslatorProvenance.toLegacy(mixed,[standard.provenance,pro.provenance]);
+const legacy=WaffleTranslatorProvenance.toLegacy(mixed,[standard.provenance,pro.provenance]);
 legacy.documents.at(-1).sourceEncoding="easyeda-pro";legacy.documents[0].sourceEncoding="easyeda-standard";
 assert.throws(()=>save({model:legacy}),/both editions/);
 const converted=save({model:legacy},{edition:"standard"});assert.equal(converted.report.filter(x=>x.kind==="EasyEDA document edition" && x.status==="approximated").length,1);
@@ -108,7 +108,7 @@ const one=save(pro,{scope:"document",documentId:ps.id}),selfContained=proGraph(o
 assert.ok(Object.keys(selfContained.manifest.symbols).length>0);
 console.log("PASS edited Pro project and selected sheet, package owners, linked devices and footprint-pad-net references, mil/inch axes, named wires/buses, Unicode, mirrored symbol pins and bottom footprints");
 {
-  const p=Atrium.project("EasyEDAOracles"), sDoc=sheet(p), bDoc=board(p);
+  const p=Waffle.project("EasyEDAOracles"), sDoc=sheet(p), bDoc=board(p);
   p.library.push({
     id:"dual",name:"DUAL_OP",prefix:"U",value:"LM358",
     symbol:{parts:2,shapes:[],pins:[
@@ -161,9 +161,9 @@ console.log("PASS edited Pro project and selected sheet, package owners, linked 
   const stdRe=open(std.files).model, stdReSch=sheet(stdRe), stdRePcb=board(stdRe);
   assert.equal(stdReSch.items.filter(i=>i.kind==="part").length,2);
   assert.ok(stdReSch.items.some(i=>i.kind==="part" && i.unit===2));
-  assert.ok(Atrium.pins(stdReSch.items.find(i=>i.unit===2),stdRe.library.find(d=>d.id===stdReSch.items.find(x=>x.unit===2).def),"schematic").some(q=>q.number==="7"));
-  assert.ok(stdReSch.items.every(i=>Atrium.pins(i,stdRe.library.find(d=>d.id===i.def),"schematic").find(q=>q.number==="8").electrical===7));
-  assert.ok(stdReSch.items.every(i=>Atrium.pins(i,stdRe.library.find(d=>d.id===i.def),"schematic").find(q=>q.number==="9").electrical===4),"EasyEDA Undefined imports as passive, not power");
+  assert.ok(Waffle.pins(stdReSch.items.find(i=>i.unit===2),stdRe.library.find(d=>d.id===stdReSch.items.find(x=>x.unit===2).def),"schematic").some(q=>q.number==="7"));
+  assert.ok(stdReSch.items.every(i=>Waffle.pins(i,stdRe.library.find(d=>d.id===i.def),"schematic").find(q=>q.number==="8").electrical===7));
+  assert.ok(stdReSch.items.every(i=>Waffle.pins(i,stdRe.library.find(d=>d.id===i.def),"schematic").find(q=>q.number==="9").electrical===4),"EasyEDA Undefined imports as passive, not power");
   const stdAgain=save({model:stdRe},{edition:"standard"}), againSch=JSON.parse(stdAgain.files.find(f=>JSON.parse(f.text).head.docType==="1").text);
   const againLibs=againSch.shape.filter(s=>s.startsWith("LIB~"));
   assert.ok(againLibs.length && againLibs.every(s=>s.includes("P~show~0~9~") && s.includes("P~show~4~8~")),"Undefined stays Undefined and Power stays Power over a second round trip");
@@ -186,8 +186,8 @@ console.log("PASS edited Pro project and selected sheet, package owners, linked 
   const proRe=open(proOut.files).model, proReSch=sheet(proRe);
   assert.equal(proReSch.items.filter(i=>i.kind==="part").length,2);
   assert.ok(proReSch.items.some(i=>i.kind==="part" && i.unit===2));
-  assert.ok(Atrium.pins(proReSch.items.find(i=>i.unit===2),proRe.library.find(d=>d.id===proReSch.items.find(x=>x.unit===2).def),"schematic").some(q=>q.number==="7"));
-  const proPin=n=>Atrium.pins(proReSch.items[0],proRe.library.find(d=>d.id===proReSch.items.find(i=>i.kind==="part").def),"schematic").find(q=>q.number===n).electrical;
+  assert.ok(Waffle.pins(proReSch.items.find(i=>i.unit===2),proRe.library.find(d=>d.id===proReSch.items.find(x=>x.unit===2).def),"schematic").some(q=>q.number==="7"));
+  const proPin=n=>Waffle.pins(proReSch.items[0],proRe.library.find(d=>d.id===proReSch.items.find(i=>i.kind==="part").def),"schematic").find(q=>q.number===n).electrical;
   assert.deepEqual([proPin("8"),proPin("9")],[7,4],"Pro Power and Undefined pins import as power and passive");
   console.log("PASS EasyEDA power pins (type 4), item.part multi-unit gates, and keepout cutouts/drops in Standard & Pro");
 }
@@ -195,14 +195,14 @@ console.log("PASS edited Pro project and selected sheet, package owners, linked 
 async function usedRulesInFirstSave() {
   for(const n of ["i18n","i18n-core","import-export","design-query-record","format-2-codec","format-2-units","format-2-values","format-2-model","import-sidecars"])require(require("../support/app-source-paths.cjs").appFile(n+".js"));
   const cleanup=require("../support/import-worker.cjs")({client:true});
-  const C=AtriumTranslatorClient, E=AtriumImportExport, M=AtriumFormat2Model;
+  const C=WaffleTranslatorClient, E=WaffleImportExport, M=WaffleFormat2Model;
   const prepare=(src,edition="standard",provenance=src.provenance)=>E.prepare({format:"easyeda",edition,project:src.model,provenance});
   const features=plan=>plan.report.kinds.filter(k=>k.kind.startsWith("Board rule "));
   const table=plan=>JSON.parse(plan.files[0].text).DRCRULE?.Default || {};
   function projected(src){
     const storage=M.fromEditor(src.model),project=M.manifest(storage.manifest).project;
     for(const {file} of storage.files){
-      const read=M.parse(AtriumFormat2.serialize(file));
+      const read=M.parse(WaffleFormat2.serialize(file));
       if(read.header.kind==="library")project.library.push(M.library(read));
       if(["schematic","pcb"].includes(read.header.kind))project.documents.push(M.document(read));
     }
@@ -219,12 +219,12 @@ async function usedRulesInFirstSave() {
     const hostProvenance=copy(src.provenance);
     hostProvenance.files.forEach((f,i)=>{f.bytes=new Uint8Array(src.provenance.files[i].bytes);});
     const entry={scopeId:"easyeda-rule-check",adopted:true,names:[source.name],documents:Array.from(src.model.documents,d=>d.id),report:copy(src.report),provenance:hostProvenance};
-    const sidecars=await AtriumImportSidecars.prepare([entry]),ref=sidecars.refs[0];
-    const restored=AtriumImportSidecars.restore(AtriumImportSidecars.parse(sidecars.files.get(ref.path),ref)).provenance;
+    const sidecars=await WaffleImportSidecars.prepare([entry]),ref=sidecars.refs[0];
+    const restored=WaffleImportSidecars.restore(WaffleImportSidecars.parse(sidecars.files.get(ref.path),ref)).provenance;
     assert.deepEqual(copy(restored.classRuleDefaults),copy(observations));
     const reopened=projected(src);
     const importedClearance=reopened.model.rules.list.find(r=>r.type==="clearance");
-    assert.ok(AtriumUUID.isV7(importedClearance.id));
+    assert.ok(WaffleUUID.isV7(importedClearance.id));
     assert.deepEqual(copy(importedClearance.origin),{kind:"default",key:"clearance-1"});
     const importedWidth=reopened.model.rules.list.find(r=>r.type==="width");
     assert.equal(importedWidth.scope.source,"object");close(importedWidth.min,.25);

@@ -1,8 +1,8 @@
 "use strict";
 // Partition a real sheet on a transient project, compile both circuits, then install the
 // verified document pair in one editor edit. No model state or undo entries are made by plan().
-globalThis.AtriumFrameConversion = (() => {
-  const A = Atrium, S = AtriumSchObjects, H = AtriumHierarchy;
+globalThis.WaffleFrameConversion = (() => {
+  const A = Waffle, S = WaffleSchObjects, H = WaffleHierarchy;
   const point = i => [i.x, i.y], equal = (a, b) => A.pointKey(a) === A.pointKey(b);
   const tolerance = .00011; // hierarchy.local's segment-contact tolerance, in mm
   const inside = ([x,y], [l,t,r,b]) => x >= l && x <= r && y >= t && y <= b;
@@ -44,7 +44,7 @@ globalThis.AtriumFrameConversion = (() => {
   }
 
   function direction(pins, otherPins) {
-    const roles = list => new Set(list.map(c => globalThis.AtriumERC?.pinType(c.pin) ?? c.pin.electrical).map(t =>
+    const roles = list => new Set(list.map(c => globalThis.WaffleERC?.pinType(c.pin) ?? c.pin.electrical).map(t =>
       [2,3,6].includes(t) ? "output" : t === 0 ? "input" : t === 1 ? "bidirectional" : t === 4 ? "passive" : "unknown"));
     const own = roles(pins), outside = roles(otherPins);
     own.delete("passive");
@@ -139,7 +139,7 @@ globalThis.AtriumFrameConversion = (() => {
     child.grid = doc.grid;
     if (doc.hopOvers) child.hopOvers = true;
     if (doc.sheet) child.sheet = A.clone(doc.sheet);
-    const page = globalThis.AtriumSchAppearance?.pageBounds?.(child);
+    const page = globalThis.WaffleSchAppearance?.pageBounds?.(child);
     if (doc.sheet?.infinite || !page || !inside(box.slice(0,2),page) || !inside(box.slice(2),page) || doc.schRestored)
       child.sheet = {...child.sheet,infinite:true,titleBlock:"none"};
     const symbol = S.make("sheetsymbol",box.slice(0,2),{name:child.name,sheet:child.id,w:box[2]-box[0],h:box[3]-box[1]});
@@ -423,7 +423,7 @@ globalThis.AtriumFrameConversion = (() => {
         if (current !== doc || current.items.length !== itemOrder.length || itemOrder.some((item,k) => current.items[k] !== item) ||
             [frame.x,frame.y,frame.w,frame.h,frame.text].some((v,k) => geometry[k] !== v) || target.documents.some(d => d.id === child.id))
           throw Error("The frame changed. Open its context menu again.");
-        const needs=notebookNeeds(target), notebook=globalThis.AtriumNotebook, calculations=globalThis.AtriumCalculations;
+        const needs=notebookNeeds(target), notebook=globalThis.WaffleNotebook, calculations=globalThis.WaffleCalculations;
         if (needs.notes && !notebook?.moveBindings || needs.calculations && !calculations?.syncRules)
           throw Error("Load notebook bindings before converting a frame containing design references.");
         const idx = target.documents.indexOf(current);
@@ -481,7 +481,7 @@ globalThis.AtriumFrameConversion = (() => {
       if (prior.channelScope && prior.channelScope !== instance.channelScope) channels.set(prior.channelScope,instance.channelScope);
       if (prior.id === instance.id && prior.doc.id === instance.doc.id) continue;
       for (const part of instance.doc.items) if (part.kind === "part" && part.link) {
-        const physical = i => globalThis.AtriumMultichannel?.chLink(part.link,i) ?? part.link;
+        const physical = i => globalThis.WaffleMultichannel?.chLink(part.link,i) ?? part.link;
         links.set(physical(prior), {link:physical(instance),sheet:instance.doc.id,instance:instance.suffix ? instance.id : "",channel:instance.channelScope});
       }
     }
@@ -497,11 +497,11 @@ globalThis.AtriumFrameConversion = (() => {
       if (i.richText) notes=true;
     }
     notes=notes || widgets || calculations;
-    return {notes,calculations,widgets,modules:notes?["AtriumNotebook",...(calculations?["AtriumCalculations"]:[]),...(widgets?["AtriumSheetWidgets"]:[])]:[]};
+    return {notes,calculations,widgets,modules:notes?["WaffleNotebook",...(calculations?["WaffleCalculations"]:[]),...(widgets?["WaffleSheetWidgets"]:[])]:[]};
   }
   async function prepareNotes(project) {
     if (!notebookNeeds(project).notes) return;
-    const n=globalThis.AtriumNotebook || (globalThis.AtriumLazy?.modules?.().includes("AtriumNotebook") ? await AtriumLazy.need("AtriumNotebook") : null);
+    const n=globalThis.WaffleNotebook || (globalThis.WaffleLazy?.modules?.().includes("WaffleNotebook") ? await WaffleLazy.need("WaffleNotebook") : null);
     await n?.demand?.([project]);
   }
   function moveReferences(project,from,to,moved,{links,channels}) {
@@ -550,7 +550,7 @@ globalThis.AtriumFrameConversion = (() => {
       host.info("Loading schematic sheets…");
       await session.requireClosure({purpose});
     }
-    const [notice] = await Promise.all([AtriumLazy.need("AtriumProjectConnections"),prepareNotes(project)]);
+    const [notice] = await Promise.all([WaffleLazy.need("WaffleProjectConnections"),prepareNotes(project)]);
     if (host.project() !== project || host.revision() !== revision || host.currentId() !== docId) return false;
     const data = prepare(project,docId,frameId);
     const setting = H.scopeSetting(project), from = data.before.effective;

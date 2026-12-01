@@ -4,14 +4,14 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 require("../support/native-cad.cjs");
 for (const file of ["parts","sch-objects","rules","project-rules","signals","output-jobs"]) require(require("../support/app-source-paths.cjs").appFile(file+".js"));
-const F = AtriumFormat2, M = AtriumFormat2Model;
+const F = WaffleFormat2, M = WaffleFormat2Model;
 const dir = path.join(__dirname,"../fixtures/format-2/future");
 const text = input => new TextDecoder().decode(input);
 const bytes = name => new Uint8Array(fs.readFileSync(path.join(dir,name)));
 const read = name => M.parse(bytes(name));
 const ref = (n,unit) => ({limits:[0,null,{exact:[n,unit]}],mode:"μ"});
 function editRow(file,id,change) {
-  const original = file.get(id), amended = change(Atrium.clone(original));
+  const original = file.get(id), amended = change(Waffle.clone(original));
   const edited = F.applyDelta(file,{put:[amended]});
   assert.equal(edited.changedRows,1);
   assert.deepEqual(file.get(id),original);

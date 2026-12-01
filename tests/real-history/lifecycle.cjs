@@ -8,11 +8,11 @@ const signal = () => new AbortController();
 const pause = () => new Promise(resolve=>setTimeout(resolve,0));
 
 (async()=>{
-  const data = AtriumProjectHistoryData;
+  const data = WaffleProjectHistoryData;
   const waiting = [];
   const call = (op,args)=>new Promise(yes=>waiting.push(()=>yes({blobs:Object.fromEntries(args.revisions.map(r=>[r,r]))})));
-  globalThis.AtriumHost={historyPath:"Board.kicad_pcb",projectGeneration:1,historyQuery:call};
-  const source=data.source(AtriumGit), first=signal(), second=signal(), third=signal();
+  globalThis.WaffleHost={historyPath:"Board.kicad_pcb",projectGeneration:1,historyQuery:call};
+  const source=data.source(WaffleGit), first=signal(), second=signal(), third=signal();
   const a="a".repeat(40), b="b".repeat(40), c="c".repeat(40);
   const p=source.resolve(null,a,first.signal);await pause();
   first.abort();await assert.rejects(p,/cancelled/);
@@ -30,16 +30,16 @@ const pause = () => new Promise(resolve=>setTimeout(resolve,0));
   source.close();
 
   let finish, mounted=0, active=true;
-  globalThis.AtriumLazy={modules:()=>["AtriumDiffView"],need:()=>new Promise(yes=>{finish=yes;})};
-  const compare=AtriumGit.compare({}, {}, {active:()=>active});
-  active=false;globalThis.AtriumDiffView={start:()=>mounted++};finish();
+  globalThis.WaffleLazy={modules:()=>["WaffleDiffView"],need:()=>new Promise(yes=>{finish=yes;})};
+  const compare=WaffleGit.compare({}, {}, {active:()=>active});
+  active=false;globalThis.WaffleDiffView={start:()=>mounted++};finish();
   await assert.rejects(compare,/active project changed/);
   assert.equal(mounted,0,"A cold Compare cannot open its former project after cancellation");
   // A failed visual load keeps the same sides and shared-review action for Retry.
   const before = {project:{}, label:"Shared project now"}, after = {project:{}, label:"Checkpoint"};
   const reviewAction = {label:"Restore for everyone…", run() {}}, calls = [], notices = [];
-  globalThis.AtriumNavCommon = {el: (_, text) => text};
-  globalThis.AtriumShell = {dialog(spec) {
+  globalThis.WaffleNavCommon = {el: (_, text) => text};
+  globalThis.WaffleShell = {dialog(spec) {
     let choose;
     const done = new Promise(resolve => { choose = resolve; });
     notices.push({spec, choose});
@@ -50,12 +50,12 @@ const pause = () => new Promise(resolve=>setTimeout(resolve,0));
     sinceSave(active) { assert.ok(active()); return "Working design"; }
   };
   let fail = true;
-  globalThis.AtriumLazy = {async need(name) {
-    assert.equal(name, "AtriumDiffView");
+  globalThis.WaffleLazy = {async need(name) {
+    assert.equal(name, "WaffleDiffView");
     if (fail) throw Error("Load failed");
     return viewer;
   }};
-  const compareShared = AtriumGit.compare(before, after, {reviewAction}); await pause();
+  const compareShared = WaffleGit.compare(before, after, {reviewAction}); await pause();
   assert.deepEqual(notices[0].spec.actions.map(action => action.label), ["Cancel", "Retry"]);
   assert.equal(calls.length, 0);
   fail = false; notices[0].choose("Retry");
@@ -65,22 +65,22 @@ const pause = () => new Promise(resolve=>setTimeout(resolve,0));
   assert.equal(options.reviewAction, reviewAction);
 
   fail = true;
-  const cancel = AtriumGit.compare(before, after); await pause();
+  const cancel = WaffleGit.compare(before, after); await pause();
   notices[1].choose(null);
   assert.equal(await cancel, null);
   assert.equal(calls.length, 1, "dismissing the notice leaves the viewer closed");
 
   let revision = 1;
-  globalThis.AtriumNavHost = {project: () => before.project, revision: () => revision};
-  const expired = AtriumGit.compare(before, after); await pause();
+  globalThis.WaffleNavHost = {project: () => before.project, revision: () => revision};
+  const expired = WaffleGit.compare(before, after); await pause();
   revision++;
   notices[2].choose("Retry");
   await assert.rejects(expired, /active project changed/);
   assert.equal(calls.length, 1, "a retry cannot open a stale comparison");
 
-  const superseded = AtriumGit.compare(before, after); await pause();
+  const superseded = WaffleGit.compare(before, after); await pause();
   fail = false;
-  assert.equal(await AtriumGit.reviewChanges(globalThis.AtriumNavHost), "Working design");
+  assert.equal(await WaffleGit.reviewChanges(globalThis.WaffleNavHost), "Working design");
   assert.equal(await superseded, null, "the new Review Changes request closes an older retry");
 
   console.log("PASS bounded reads, pending cancellation, refreshed rename aliases and comparison retry ownership");

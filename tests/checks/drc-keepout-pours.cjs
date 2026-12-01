@@ -12,13 +12,13 @@ for (const m of ["model", "nav-common", "spatial", "connectivity", "rules", "drc
   "pcb/geometry-material", "pcb/resolved-geometry", "parts", "drc-pours"])
   require(appFile(m + ".js"));
 require(resolve(root, "tests/pcb/dense-board.js"));
-const P = AtriumPolygonPour, U = AtriumUndoStore, R = AtriumRules, V = AtriumDRCView;
+const P = WafflePolygonPour, U = WaffleUndoStore, R = WaffleRules, V = WaffleDRCView;
 const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
-const p = Atrium.project("Keep-out pours"), doc = p.documents.find(d => d.kind === "pcb");
+const p = Waffle.project("Keep-out pours"), doc = p.documents.find(d => d.kind === "pcb");
 const defs = new Map(p.library.map(d => [d.id, d]));
 doc.outline = rect(0, 0, 40, 30);
 const NETS = ["GND", "SIG", "A", "B", "C"];
-const {d: bench, defs: benchDefs} = makeAtriumBenchmarkBoard(14);
+const {d: bench, defs: benchDefs} = makeWaffleBenchmarkBoard(14);
 for (const [id, def] of benchDefs) if (!defs.has(id)) {defs.set(id, def); p.library.push(def);}
 let k = 0;
 for (const i of bench.items) {
@@ -32,7 +32,7 @@ for (let n = 0; n < 2; n++) doc.items.push({id: "ko" + n, kind: "track", layer: 
 doc.items.push(P.make(rect(1, 1, 39, 29), {id: "top", net: "GND", layer: "Top"}));
 doc.items.push(P.make(rect(3, 2, 20, 24), {id: "second", net: "SIG", layer: "Top", pourIndex: 1}));
 doc.items.push(P.make(rect(1, 1, 39, 29), {id: "bottom", net: "GND", layer: "Bottom"}));
-AtriumSignals.attach(p);
+WaffleSignals.attach(p);
 P.apply(doc, defs, {project: p, reuse: false});
 U.reset(); U.touch(p); U.sync(p);
 const rules = () => R.stored(doc, p) || R.defaults();
@@ -40,7 +40,7 @@ function hint(engine) {
   const from = engine.at(), changes = U.recordedChanges(doc, from, 8192), v = U.documentVersions(doc, p, true);
   return {from, to: changes?.seq, ids: changes?.ids, items: changes?.items, outer: [v.floor, v.outer, v.project, v.parameters, v.library].join("/"),
     library: v.library, pours: v.pours, floor: v.floor, project: p, journal: U,
-    geometry: AtriumResolvedGeometry.read({kind: "editor", project: p, root: doc})};
+    geometry: WaffleResolvedGeometry.read({kind: "editor", project: p, root: doc})};
 }
 const keepouts = list => list.filter(v => v.what === "Keep-out").map(v => [v.id, v.otherId, v.at.join(",")].join(" ")).sort();
 const polygons = new Set(["top", "second", "bottom"]);

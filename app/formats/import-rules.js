@@ -8,7 +8,7 @@
 //   This board has 41 design rules from Altium. Use them?
 //   [Use the board's rules] [Keep Waffle defaults] [Review…]
 //
-// Use runs Rules › Altium Source Rules › Replace with supported rules (AtriumRules.replaceWithSource)
+// Use runs Rules › Altium Source Rules › Replace with supported rules (WaffleRules.replaceWithSource)
 // as one undoable edit; Review… opens the rules editor on Altium Source Rules. The preference
 // pcb.importRules (Preferences › PCB › Imported boards) answers for the user: "use" (default: the
 // board is checked and poured under its own rules, as in its source tool), "ask" or "keep". KiCad, Eagle and EasyEDA boards are never asked: their importers convert the
@@ -16,19 +16,19 @@
 // Rules converted from a board's source records carry origin {kind: "import", tool, board}: a board with
 // source records and no such rule is pending.
 //
-//   AtriumImportRules.pending(project)        -> [{doc, count, tool}] boards with unconverted source rules
-//   AtriumImportRules.apply(doc, project, defs?) -> {converted, total, types, repoured, kept}; the board's rules in the
+//   WaffleImportRules.pending(project)        -> [{doc, count, tool}] boards with unconverted source rules
+//   WaffleImportRules.apply(doc, project, defs?) -> {converted, total, types, repoured, kept}; the board's rules in the
 //                                                project rule book (headless).
 //                                                With defs, Altium's stored pour fill is kept (it was poured under
 //                                                these rules; `kept` pours); pours edited since import are repoured.
-//   AtriumImportRules.offer(host)             -> "ask" | "use" | "keep" | null, after an import (editor.js)
-globalThis.AtriumImportRules = (() => {
-  const R = () => globalThis.AtriumRules;
-  const source = d => { const s = globalThis.AtriumProjectRules?.sourceDocument?.(d) || d; return d?.sourceRuleLayers && s !== d ? Object.assign(Object.create(s), {sourceRuleLayers: d.sourceRuleLayers}) : s; };
+//   WaffleImportRules.offer(host)             -> "ask" | "use" | "keep" | null, after an import (editor.js)
+globalThis.WaffleImportRules = (() => {
+  const R = () => globalThis.WaffleRules;
+  const source = d => { const s = globalThis.WaffleProjectRules?.sourceDocument?.(d) || d; return d?.sourceRuleLayers && s !== d ? Object.assign(Object.create(s), {sourceRuleLayers: d.sourceRuleLayers}) : s; };
   const MODES = ["ask", "use", "keep"];
-  const plural = (n, one, many = one + "s") => globalThis.AtriumI18n?.plural?.(n, one, many) ?? n + " " + (n === 1 ? one : many);
+  const plural = (n, one, many = one + "s") => globalThis.WaffleI18n?.plural?.(n, one, many) ?? n + " " + (n === 1 ? one : many);
 
-  const converted = (project, d) => !!d.ruleCheckSelection || !!d.appliedSourceRuleRecords?.length || !!globalThis.AtriumProjectRules?.book(project).list.some(r => r.origin?.kind === "import" && r.origin.board === d.id);
+  const converted = (project, d) => !!d.ruleCheckSelection || !!d.appliedSourceRuleRecords?.length || !!globalThis.WaffleProjectRules?.book(project).list.some(r => r.origin?.kind === "import" && r.origin.board === d.id);
   function pending(project, documentIds) {
     const selected = documentIds && new Set(documentIds), list = [];
     for (const doc of project?.documents || []) {
@@ -41,7 +41,7 @@ globalThis.AtriumImportRules = (() => {
   // The rules editor's Replace with supported rules, applied to the board's stored rules.
   function apply(doc, project, defs = null, original = source(doc)) {
     const RR = R();
-    globalThis.AtriumSignals?.attach?.(project); // pour signatures read the board's project (pcb-pours.js)
+    globalThis.WaffleSignals?.attach?.(project); // pour signatures read the board's project (pcb-pours.js)
     if (!RR?.replaceWithSource) throw Error("The design rule engine is not loaded.");
     const before = RR.migrate(RR.stored(doc, project)), r = RR.replaceWithSource(before, original.sourceRules || [], original);
     const selection=RR.sourceCheckSelection(original);
@@ -61,14 +61,14 @@ globalThis.AtriumImportRules = (() => {
 
   async function mode() {
     try {
-      const P = globalThis.AtriumPrefs || (globalThis.AtriumLazy?.modules?.().includes("AtriumPrefs") ? await AtriumLazy.need("AtriumPrefs") : null);
+      const P = globalThis.WafflePrefs || (globalThis.WaffleLazy?.modules?.().includes("WafflePrefs") ? await WaffleLazy.need("WafflePrefs") : null);
       const m = P?.get?.("pcb.importRules");
       return MODES.includes(m) ? m : "use";
     } catch {return "ask";}
   }
   async function messages() {
-    if (globalThis.AtriumMessages) return AtriumMessages;
-    return globalThis.AtriumLazy?.modules?.().includes("AtriumMessages") ? AtriumLazy.need("AtriumMessages") : null;
+    if (globalThis.WaffleMessages) return WaffleMessages;
+    return globalThis.WaffleLazy?.modules?.().includes("WaffleMessages") ? WaffleLazy.need("WaffleMessages") : null;
   }
   const GROUP = "Imported rules";
   const row = (host, project, list, cls, text) => list.map(x => ({
@@ -78,9 +78,9 @@ globalThis.AtriumImportRules = (() => {
 
   // The rule compiler must be ready before converted scopes can sign stored copper.
   async function prepareUse() {
-    if (!globalThis.AtriumDesignQuery && globalThis.AtriumLazy?.need) {
-      await AtriumLazy.need("AtriumDesignQuery");
-      if (!globalThis.AtriumDesignQuery) throw Error("The scoped-rule compiler is not loaded.");
+    if (!globalThis.WaffleDesignQuery && globalThis.WaffleLazy?.need) {
+      await WaffleLazy.need("WaffleDesignQuery");
+      if (!globalThis.WaffleDesignQuery) throw Error("The scoped-rule compiler is not loaded.");
     }
   }
 
@@ -97,12 +97,12 @@ globalThis.AtriumImportRules = (() => {
   async function review(host, x, project) {
     if (host.project() !== project) return;
     try {
-      await AtriumLazy.need("AtriumQuery");
+      await WaffleLazy.need("WaffleQuery");
       if (host.project() !== project) return;
       if (host.currentId() !== x.doc.id) await host.selectDocument(x.doc.id);
       if (host.project() !== project || host.currentId() !== x.doc.id) return;
       R().open({project, doc:host.doc(), defs:host.defs(), edit:host.edit, info:host.info, units:host.units?.(),
-        exportFile:host.exportFile, pickFile:globalThis.AtriumIO?.pickFile, connections:() => host.connections?.(), section:"sources"});
+        exportFile:host.exportFile, pickFile:globalThis.WaffleIO?.pickFile, connections:() => host.connections?.(), section:"sources"});
     } catch (error) {host.info(error.message);}
   }
 

@@ -4,8 +4,8 @@
 // dielectric of the layer stack, and its canvas overlay.
 const assert=require("node:assert/strict");
 for(const m of ["model","pcb-appearance","pcb-pours","stackup","connectivity","rules","z-clearance"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const R=AtriumRules,Z=AtriumZClearance,S=AtriumStackup;
-const rule=(props={})=>({id:"z-"+(props.name||"1"),type:"zClearance",name:props.name||"ZAxis",comment:"",enabled:true,priority:1,scope:AtriumDesignQueryRecord.selector("all"),gap:.1,adjacentOnly:true,...props});
+const R=WaffleRules,Z=WaffleZClearance,S=WaffleStackup;
+const rule=(props={})=>({id:"z-"+(props.name||"1"),type:"zClearance",name:props.name||"ZAxis",comment:"",enabled:true,priority:1,scope:WaffleDesignQueryRecord.selector("all"),gap:.1,adjacentOnly:true,...props});
 const rulesWith=(...rs)=>{const c=R.create();c.list.push(...rs);R.validate(c);return c;};
 const track=(id,net,points,layer,width=.1)=>({kind:"track",id,net,points,width,layer});
 function hdi(){
@@ -54,14 +54,14 @@ const rules=rulesWith(rule());
   const all=rulesWith(rule({adjacentOnly:false,gap:2}));
   assert.ok(of(R.drc(board(items,all),new Map(),all)).some(x=>[x.id,x.otherId].sort().join("-")==="k-m"),"non-adjacent pair with adjacentOnly off");
   // Net scope.
-  const scoped=rulesWith(rule({scope:AtriumDesignQueryRecord.selector("net", "E")}));
+  const scoped=rulesWith(rule({scope:WaffleDesignQueryRecord.selector("net", "E")}));
   assert.deepEqual(of(R.drc(board(items,scoped),new Map(),scoped)).map(x=>[x.id,x.otherId].sort().join("-")),["e-f"]);
   // Z.check runs only this rule.
   assert.equal(Z.check(board(items,rules),new Map()).length,2);
 }
 // Only the wide trace matches even when its narrower neighbour has the same net and layer.
 {
-  const scoped=rulesWith(rule({scope:AtriumDesignQueryRecord.create("track where width >= 0.2 mm")}));
+  const scoped=rulesWith(rule({scope:WaffleDesignQueryRecord.create("track where width >= 0.2 mm")}));
   const items=[track("wide","SIG",[[2,3],[12,3]],"Top",.2),track("narrow","SIG",[[2,8],[12,8]],"Top",.1),
     track("return","GND",[[7,2],[7,9]],"Inner 1")];
   const hit=Z.check(board(items,scoped),new Map());
@@ -73,7 +73,7 @@ const rules=rulesWith(rule());
 {
   const defs=new Map([["foot",{footprint:{pads:[{number:"1",x:0,y:0,w:.4,h:.4,shape:"rect"}]}}]]);
   const part=(id,ref,y)=>({kind:"part",id,ref,def:"foot",layer:"Top",x:7,y,angle:0,pinNets:{"1":"SIG"}});
-  const scoped=rulesWith(rule({scope:AtriumDesignQueryRecord.create('pad where component.designator = "U2" and pin.number = "1"')}));
+  const scoped=rulesWith(rule({scope:WaffleDesignQueryRecord.create('pad where component.designator = "U2" and pin.number = "1"')}));
   const d=board([part("u1","U1",3),part("u2","U2",8),track("ground","GND",[[7,2],[7,9]],"Inner 1")],scoped);
   const hit=Z.check(d,defs);
   assert.deepEqual(hit.map(v=>[v.id,v.otherId].sort()),[["ground","u2"]]);
@@ -85,15 +85,15 @@ const rules=rulesWith(rule());
   const polygon=(id,name,y)=>({kind:"polygon",id,name,layer:"Inner 1",net:"GND",points:[[2,y],[12,y],[12,y+2],[2,y+2]]});
   const guard=polygon("guard","Guard",3), spare=polygon("spare","Spare",8);
   const items=[guard,spare,track("sig","SIG",[[7,2],[7,11]],"Top")];
-  const scoped=rulesWith(rule({pours:true,scope:AtriumDesignQueryRecord.create('polygon where name = "Guard"')}));
+  const scoped=rulesWith(rule({pours:true,scope:WaffleDesignQueryRecord.create('polygon where name = "Guard"')}));
   const d=board(items,scoped);
-  d.pcbDrawing={pours:[guard,spare].map(p=>AtriumPCBPours.region([p.points],p.layer,p.net,{polygon:p.id}))};
+  d.pcbDrawing={pours:[guard,spare].map(p=>WafflePCBPours.region([p.points],p.layer,p.net,{polygon:p.id}))};
   const hit=Z.check(d,new Map());
   assert.deepEqual(hit.map(v=>[v.id,v.otherId]),[["sig","guard"]]);
   assert.equal(hit[0].pour,true); close(hit[0].actual,.05);
   // Imported artwork can lack an editable polygon or name.
-  const imported=board([items[2]],rulesWith(rule({pours:true,scope:AtriumDesignQueryRecord.create('polygon where net.name = "GND"')})));
-  imported.pcbDrawing={pours:[AtriumPCBPours.region([guard.points],guard.layer,guard.net),AtriumPCBPours.region([spare.points],"Silk",spare.net)]};
+  const imported=board([items[2]],rulesWith(rule({pours:true,scope:WaffleDesignQueryRecord.create('polygon where net.name = "GND"')})));
+  imported.pcbDrawing={pours:[WafflePCBPours.region([guard.points],guard.layer,guard.net),WafflePCBPours.region([spare.points],"Silk",spare.net)]};
   const stored=Z.check(imported,new Map());
   assert.deepEqual(stored.map(v=>[v.id,v.otherId]),[["sig",null]]);
   close(stored[0].actual,.05);

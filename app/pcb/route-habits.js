@@ -21,7 +21,7 @@
 //   exit                       {long, short} first segment along the pad's long or short axis
 //   fanout                     {out, in} vias placed away from / towards the part's centre
 //   spacing                    {samples, extra} mean clearance beyond the rule (from the audit)
-globalThis.AtriumRouteHabits = (() => {
+globalThis.WaffleRouteHabits = (() => {
   const FORMAT = "atrium-routing-habits", VERSION = 1, KEY = "atrium.routing.habits";
   const finite = v => typeof v === "number" && Number.isFinite(v);
   const r3 = v => Math.round(v * 1000) / 1000;
@@ -45,7 +45,7 @@ globalThis.AtriumRouteHabits = (() => {
   }
 
   // ------------------------------------------------------------------ storage
-  const pref = (k, d) => { try { const v = (globalThis.AtriumPref || globalThis.AtriumPrefs)?.get?.(k); return v === undefined || v === null ? d : v; } catch { return d; } };
+  const pref = (k, d) => { try { const v = (globalThis.WafflePref || globalThis.WafflePrefs)?.get?.(k); return v === undefined || v === null ? d : v; } catch { return d; } };
   const enabled = () => pref("routing.habits", false) === true;
   const scope = () => pref("routing.habitsScope", "user");
   function keyFor(project) { return scope() === "project" && project?.name ? KEY + "@" + String(project.name).slice(0, 120) : KEY; }
@@ -72,7 +72,7 @@ globalThis.AtriumRouteHabits = (() => {
   // ------------------------------------------------------------------ learning
   function classOf(board, net, project) {
     try {
-      const classes = globalThis.AtriumRules?.netClasses?.(board, {project}) || {};
+      const classes = globalThis.WaffleRules?.netClasses?.(board, {project}) || {};
       for (const [k, list] of Object.entries(classes)) if (k !== "All Nets" && Array.isArray(list) && list.includes(net)) return k;
     } catch { /* rules optional */ }
     return "Default";
@@ -80,7 +80,7 @@ globalThis.AtriumRouteHabits = (() => {
   const dirOf = (a, b) => { const dx = Math.abs(b[0] - a[0]), dy = Math.abs(b[1] - a[1]); return dy < 0.2 * dx ? "h" : dx < 0.2 * dy ? "v" : "d"; };
   // Pads at a point (centre within the pad), with the part they belong to.
   function padAt(board, defs, p) {
-    const A = globalThis.Atrium;
+    const A = globalThis.Waffle;
     for (const it of board.items) {
       if (it.kind !== "part") continue;
       const fp = defs?.get?.(it.def)?.footprint; if (!fp) continue;
@@ -154,7 +154,7 @@ globalThis.AtriumRouteHabits = (() => {
   // The app's hook: an accepted suggestion or a hand-routed track (editor finishRoute).
   function observe(plan, board, defs, o = {}) {
     if (!enabled() || !plan || !board) return false;
-    const project = o.project || globalThis.AtriumNavHost?.project?.();
+    const project = o.project || globalThis.WaffleNavHost?.project?.();
     const p = load(project);
     if (!observeInto(p, board, defs, plan, {...o, project})) return false;
     save(project, p); return true;
@@ -275,9 +275,9 @@ globalThis.AtriumRouteHabits = (() => {
       if (help) {
         const h = el("small", "prf-help", help); h.id = id + "-help"; input.setAttribute("aria-describedby", h.id); wrap.append(h);
         if (key === "routing.suggestTab") {
-          const K = globalThis.AtriumKeymap;
+          const K = globalThis.WaffleKeymap;
           const extra = K?.bindingsFor("route-suggest-accept").find(binding => binding.key !== "Tab" && !binding.when)?.key;
-          if (extra) h.append(" ", AtriumShortcut.render(extra, {variant:"inline"}));
+          if (extra) h.append(" ", WaffleShortcut.render(extra, {variant:"inline"}));
         }
       }
       g.append(wrap);
@@ -287,7 +287,7 @@ globalThis.AtriumRouteHabits = (() => {
   }
   function renderProfile(container, o = {}) {
     const d = globalThis.document; if (!d || !container) return;
-    const project = globalThis.AtriumNavHost?.project?.();
+    const project = globalThis.WaffleNavHost?.project?.();
     const box = d.createElement("div"); box.className = "rs-habits"; box.dataset.search = "habits learned profile reset export import privacy";
     const list = d.createElement("ul"); list.className = "rs-habits-list"; list.setAttribute("role", "list");
     const fill = () => { list.textContent = ""; for (const line of describe(load(project))) { const li = d.createElement("li"); li.textContent = line; list.append(li); } };
@@ -295,9 +295,9 @@ globalThis.AtriumRouteHabits = (() => {
     const bar = d.createElement("div"); bar.className = "prf-inline-actions";
     const btn = (text, fn, title) => { const b = d.createElement("button"); b.type = "button"; b.className = "ui-button"; b.textContent = text; if (title) b.title = title; b.onclick = fn; bar.append(b); return b; };
     btn("Reset habits", () => { reset(project); fill(); o.status?.("Routing habits reset to the defaults."); }, "Forget everything learned; suggestions go back to the rule defaults.");
-    btn("Export…", () => { (globalThis.AtriumIO?.exportFile || (() => {}))("routing-habits.json", exportText(load(project))); }, "Save the profile as a JSON file (it is not part of the project).");
+    btn("Export…", () => { (globalThis.WaffleIO?.exportFile || (() => {}))("routing-habits.json", exportText(load(project))); }, "Save the profile as a JSON file (it is not part of the project).");
     btn("Import…", async () => {
-      try { const f = await globalThis.AtriumIO?.pickFile?.(".json"); const text = f?.text ? await f.text() : typeof f === "string" ? f : null; if (!text) return; save(project, importText(text)); fill(); o.status?.("Routing habits imported."); }
+      try { const f = await globalThis.WaffleIO?.pickFile?.(".json"); const text = f?.text ? await f.text() : typeof f === "string" ? f : null; if (!text) return; save(project, importText(text)); fill(); o.status?.("Routing habits imported."); }
       catch (e) { o.status?.(e.message, true); }
     }, "Load a profile exported earlier.");
     const note = d.createElement("p"); note.className = "prf-note";
@@ -306,7 +306,7 @@ globalThis.AtriumRouteHabits = (() => {
     onChange(fill);
   }
   function registerPage() {
-    const P = globalThis.AtriumPrefs; if (!P?.registerPage || !globalThis.document) return null;
+    const P = globalThis.WafflePrefs; if (!P?.registerPage || !globalThis.document) return null;
     return P.registerPage({id: "route-suggestions", title: "Route Suggestions", order: 2.6, keywords: "route suggestion suggestions ghost autocomplete tab accept habits learn profile privacy", render: (c, api) => renderPage(c, P, api)});
   }
   function onChange(f) { listeners.add(f); return () => listeners.delete(f); }

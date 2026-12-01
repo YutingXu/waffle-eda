@@ -17,13 +17,13 @@ const R0603 = {id:"fp-test", name:"R0603", prefix:"R", footprint:{name:"R0603", 
 // Each opener returns the selector of the dialog it opened.
 const dialogs = [
   ["Footprint Editor", async page => { await page.evaluate(async def => {
-    await AtriumLazy.need("AtriumLibrary"); globalThis.__fe = AtriumFootprintEditor.open({def}); }, R0603); return "dialog.fe-dialog[open]"; }],
+    await WaffleLazy.need("WaffleLibrary"); globalThis.__fe = WaffleFootprintEditor.open({def}); }, R0603); return "dialog.fe-dialog[open]"; }],
   ["Symbol Editor", async page => { await page.evaluate(async () => {
-    await AtriumLazy.need("AtriumLibrary"); AtriumSymbolEditor.open({}); }); return "dialog.se-dialog[open]"; }],
-  ["Preferences", async page => { await page.evaluate(async () => { await AtriumLazy.need("AtriumPrefs"); AtriumPrefs.open(); }); return ".prf-dialog[open]"; }],
+    await WaffleLazy.need("WaffleLibrary"); WaffleSymbolEditor.open({}); }); return "dialog.se-dialog[open]"; }],
+  ["Preferences", async page => { await page.evaluate(async () => { await WaffleLazy.need("WafflePrefs"); WafflePrefs.open(); }); return ".prf-dialog[open]"; }],
   ["Release", async page => { await act(page, "output-jobs"); return "dialog.rel-dialog[open]"; }],
   ["Print", async page => {
-    await page.evaluate(async () => (await AtriumLazy.need("AtriumStartPage")).open());
+    await page.evaluate(async () => (await WaffleLazy.need("WaffleStartPage")).open());
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.locator("#doc-name", {hasText: "Sensor board"}).waitFor();
     await act(page, "print");
@@ -37,9 +37,9 @@ const tabs = [
 
 async function act(page, action) {
   await page.evaluate(async action => {
-    const need = AtriumLazy.forAction(action, AtriumNavHost.doc()?.kind);
-    if (need) await AtriumLazy.need(need);
-    AtriumNavHost.act(action);
+    const need = WaffleLazy.forAction(action, WaffleNavHost.doc()?.kind);
+    if (need) await WaffleLazy.need(need);
+    WaffleNavHost.act(action);
   }, action);
 }
 
@@ -53,10 +53,10 @@ async function start(browser, viewport, native) {
   page.on("dialog", dialog => dialog.accept());
   // The macOS host sets these from its window (native/macos/main.swift installCaptionScript).
   await page.goto(pathToFileURL(path.join(root, "app/index.html")).href);
-  await page.waitForFunction(() => globalThis.AtriumNavHost && globalThis.AtriumLazy);
+  await page.waitForFunction(() => globalThis.WaffleNavHost && globalThis.WaffleLazy);
   if (native) await page.evaluate(height => {
     const root = document.documentElement;
-    root.dataset.atriumNativeTitlebar = "macos";
+    root.dataset.waffleNativeTitlebar = "macos";
     root.style.setProperty("--macos-caption-inset", "78px");
     root.style.setProperty("--macos-caption-height", height + "px");
   }, native);

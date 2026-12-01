@@ -10,7 +10,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "kicad-export", "kicad-schematic", "import-link", "pcb-pours", "polygon-pour", "sexpr", "import-kicad", "net-intent", "signals", "rules"])
   require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
-const A = Atrium, K = AtriumKiCad, I = AtriumImportFormats, enc = new TextEncoder();
+const A = Waffle, K = WaffleKiCad, I = WaffleImportFormats, enc = new TextEncoder();
 const fixture = n => fs.readFileSync(path.join(__dirname, "../fixtures/import", n), "utf8");
 const file = (name, text) => ({name, bytes: enc.encode(text)});
 {
@@ -62,7 +62,7 @@ const file = (name, text) => ({name, bytes: enc.encode(text)});
       (pin unspecified line (at -2.54 0 0) (length 2.54) (name "IO") (number "1"))
       (pin power_in line (at 0 2.54 270) (length 2.54) (name "VCC") (number "2"))
       (pin future_type line (at 2.54 0 180) (length 2.54) (name "X") (number "3"))))`;
-  const library=AtriumLibraryImportKiCad.readSymbols(`(kicad_symbol_lib (version 20231120) ${symbol})`,{file:"device.kicad_sym"});
+  const library=WaffleLibraryImportKiCad.readSymbols(`(kicad_symbol_lib (version 20231120) ${symbol})`,{file:"device.kicad_sym"});
   const [sheet]=I.readSet([file("typed.kicad_sch",`(kicad_sch (version 20231120)
     (lib_symbols ${symbol})
     (symbol (lib_id "Test:Device") (at 10 10 0) (unit 1) (uuid "aaaaaaaa-aaaa-4000-8000-000000000011")
@@ -94,7 +94,7 @@ function projectOf(results) {
   const p = A.project("Imported");
   p.documents = results.flatMap(r => r.documents);
   p.library = results.flatMap(r => r.library);
-  AtriumImportLink.reconcile(p, p.documents);  // as the app assembles an import: board rules join the project rule book
+  WaffleImportLink.reconcile(p, p.documents);  // as the app assembles an import: board rules join the project rule book
   return p;
 }
 const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number, at: p.at, w: p.w, h: p.h, drill: p.drill || 0}));
@@ -119,7 +119,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
 
   require("../../app/pcb/pcb-appearance.js");
   require("../../app/formats/fab-outputs.js");
-  const model = AtriumFabOutputs.analyse(imported, board);
+  const model = WaffleFabOutputs.analyse(imported, board);
   const [first, second] = model.drills;
   const cos30 = Math.sqrt(3) / 2, sine30 = .5, x = 10 + 3 * cos30, y = 10 - 3 * sine30;
   assert.deepEqual(model.drills.map(hole => [hole.d, hole.plated, !!hole.endpoints]), [[.6, true, true], [.8, false, true], [.6, true, false], [.6, true, false]]);
@@ -141,9 +141,9 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
       (pad "4" smd rect (at 5 0) (size .8 .6) (layers "B.Mask") (solder_mask_margin .12) (net 1 "ApertureNet"))))`;
   const settings = JSON.stringify({net_settings: {classes: [{name: "Default", clearance: .21}]}});
   const imported = projectOf(I.readSet([file("Stencil.kicad_pro", settings), file("Stencil.kicad_pcb", source)]));
-  const [board] = imported.documents, fab = AtriumFabOutputs, model = fab.analyse(imported, board);
+  const [board] = imported.documents, fab = WaffleFabOutputs, model = fab.analyse(imported, board);
   const openings = layer => model.layers.get(layer).filter(f => f.pad).map(f => [f.at[0], fab.plotPad(f, fab.defaults()).w]);
-  assert.equal(AtriumRules.stored(board, imported).defaults.clearance, .21);
+  assert.equal(WaffleRules.stored(board, imported).defaults.clearance, .21);
   assert.ok(imported.rules.list.some(rule => rule.origin?.key === "clearance-1" && rule.gap === .21));
   assert.ok(imported.rules.list.some(rule => rule.origin?.key === "solderMask-1" && rule.expansion === .05));
   assert.ok(imported.rules.list.some(rule => rule.origin?.key === "pasteMask-1" && rule.expansion === -.025));
@@ -184,18 +184,18 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
 // A datasheet parameter in any spelling (an Altium or Eagle import keeps "Datasheet" as written)
 // fills KiCad's Datasheet field, in the embedded library symbol and on the placed symbol.
 {
-  const project = AtriumParts.example(), sheet = project.documents.find(d => d.kind === "schematic");
+  const project = WaffleParts.example(), sheet = project.documents.find(d => d.kind === "schematic");
   const part = sheet.items.find(i => i.kind === "part"), def = project.library.find(d => d.id === part.def);
   def.parameters = {...def.parameters, "Data Sheet": "https://example.com/part.pdf"};
   delete def.parameters.DATASHEET;
-  const text = AtriumKiCadSchematic.exportSheet(project, sheet).content;
+  const text = WaffleKiCadSchematic.exportSheet(project, sheet).content;
   assert.equal(text.split('(property "Datasheet" "https://example.com/part.pdf"').length - 1, 1 + sheet.items.filter(i => i.def === def.id).length);
 }
 
 // ------------------------------------------------------------------ 1. round trip
 {
-  const project = AtriumParts.example(), board = project.documents.find(d => d.kind === "pcb"), sheet = project.documents.find(d => d.kind === "schematic");
-  const pcb = K.exportBoard(project, board), sch = AtriumKiCadSchematic.exportSheet(project, sheet);
+  const project = WaffleParts.example(), board = project.documents.find(d => d.kind === "pcb"), sheet = project.documents.find(d => d.kind === "schematic");
+  const pcb = K.exportBoard(project, board), sch = WaffleKiCadSchematic.exportSheet(project, sheet);
   const results = I.readSet([file("example.kicad_pcb", pcb.content), file("example.kicad_sch", sch.content)]);
   const imported = projectOf(results);
   A.validate(imported);
@@ -314,7 +314,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   const pour = board.items.find(i => i.kind === "polygon");
   assert.deepEqual([pour.layer, pour.net, pour.clearance, pour.pourIndex, pour.removeDeadCopper, pour.reliefAirGap, pour.reliefConductorWidth],
     ["Bottom", "GND", .3, -2, false, .4, .45], "KiCad priority 2 fills before priority 0: pour index -2");
-  if (globalThis.AtriumPolygonPour) AtriumPolygonPour.validate(pour);
+  if (globalThis.WafflePolygonPour) WafflePolygonPour.validate(pour);
   // The stored fill (filled_polygon) is the pour's current copper until a repour.
   const fill = board.pcbDrawing?.pours || [];
   assert.deepEqual(fill.map(r => [r.layer, r.net, r.polygon === pour.id, r.count, r.bounds]), [["Bottom", "GND", true, 1, [1, 1, 39, 34]]]);
@@ -335,23 +335,23 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   // Outline: true arc and the circular cutout.
   assert.equal(board.boardShape.cutouts.length, 1);
   assert.ok(board.boardShape.contour.some(s => s.kind === "arc"));
-  assert.ok(AtriumBoardShape.fresh(board), "outline is the flattening of the board shape");
+  assert.ok(WaffleBoardShape.fresh(board), "outline is the flattening of the board shape");
   const box = A.bounds(board.outline);
   assert.ok(nearP(box.slice(0, 2), [0, 0]) && nearP(box.slice(2), [40, 35]));
   // Stackup and net classes.
-  const stack = AtriumStackup.stored(board);
+  const stack = WaffleStackup.stored(board);
   assert.ok(stack, "stackup stored");
   assert.deepEqual(stack.layers.filter(l => l.key).map(l => [l.key, l.type]), [["Top", "Signal"], ["Inner 1", "Plane"], ["Inner 2", "Signal"], ["Bottom", "Signal"]]);
   assert.equal(board.thickness, 1.6);
-  const rules = AtriumRules.stored(board, project);
+  const rules = WaffleRules.stored(board, project);
   assert.deepEqual(rules.defaults, {clearance: .2, trackWidth: .25});
   assert.deepEqual(rules.nets, {GND: {clearance: .3, trackWidth: .5}, VCC: {clearance: .3, trackWidth: .5}});
-  const limits = AtriumRules.resolver(board,{project}).viaLimits;
+  const limits = WaffleRules.resolver(board,{project}).viaLimits;
   assert.deepEqual([limits("GND").diameter,limits("GND").drill,limits("GND").minDrill],[.8,.4,0]);
-  assert.equal(board.sourcePourSignature, AtriumPCBPours.signature(board, defs), "project net classes retain a verified source pour");
-  assert.equal(AtriumPolygonPour.inspectCopper(board,defs,{project}).source,"adopt");
-  assert.ok(AtriumPolygonPour.adopt(board,defs,{project},false));
-  assert.equal(AtriumPolygonPour.state(board, defs, {project}), "source");
+  assert.equal(board.sourcePourSignature, WafflePCBPours.signature(board, defs), "project net classes retain a verified source pour");
+  assert.equal(WafflePolygonPour.inspectCopper(board,defs,{project}).source,"adopt");
+  assert.ok(WafflePolygonPour.adopt(board,defs,{project},false));
+  assert.equal(WafflePolygonPour.state(board, defs, {project}), "source");
   assert.equal(board.pcbDrawing.pours[0], fill[0], "inspection keeps the native KiCad fill geometry");
 
   // Applying the project rules must not certify a fill whose board already changed.
@@ -359,12 +359,12 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   const originalSignature = editedBoard.sourcePourSignature;
   editedBoard.items.find(i => i.kind === "track").points[0][0] += 1;
   const custom = file("demo.kicad_dru", '(version 1) (rule "Via" (constraint via_diameter (min 0.7mm)))');
-  AtriumKiCadImport.link([AtriumKiCadImport.readProject(files[0].name, fixture(files[0].name)), edited,
-    AtriumKiCadImport.read(custom.name, custom.bytes, I)], [files[0], files[3], custom]);
+  WaffleKiCadImport.link([WaffleKiCadImport.readProject(files[0].name, fixture(files[0].name)), edited,
+    WaffleKiCadImport.read(custom.name, custom.bytes, I)], [files[0], files[3], custom]);
   assert.ok(editedBoard.rules.list.some(rule => rule.diameterMin === .7));
   const editedDefs = new Map(edited.library.map(d => [d.id, d]));
   assert.equal(editedBoard.sourcePourSignature, originalSignature);
-  assert.notEqual(editedBoard.sourcePourSignature, AtriumPCBPours.signature(editedBoard, editedDefs));
+  assert.notEqual(editedBoard.sourcePourSignature, WafflePCBPours.signature(editedBoard, editedDefs));
 
   // Schematic: parts, power, labels, hierarchy, mirror, multi-unit.
   const parts = root.items.filter(i => i.kind === "part");
@@ -414,15 +414,15 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   assert.equal(net("R1", "2"), "SIG"); assert.equal(net("R2", "1"), "SIG");
   assert.equal(net("U1", "2"), "GND"); assert.equal(net("U1", "1"), "OUT"); assert.equal(net("R1", "1"), "+3V3");
   assert.equal(net("R2", "2"), net("U1", "3"));
-  if (globalThis.AtriumHierarchy?.project) {
-    const h = AtriumHierarchy.project(project);
+  if (globalThis.WaffleHierarchy?.project) {
+    const h = WaffleHierarchy.project(project);
     assert.ok(h, "hierarchy resolves");
   }
   assert.equal(net("U1", "8"), "VCC");
   // Gates survive the gate-aware KiCad schematic export and a second import.
   // (Power ports are left out: their export is checked by importers-followups.py's fix.)
   const plainRoot = {...root, items: root.items.filter(i => i.kind !== "power")}, gp = {...project, documents: project.documents.map(d => d === root ? plainRoot : d)};
-  const again = AtriumKiCadSchematic.exportSheet(gp, plainRoot), [back] = I.readSet([file("again.kicad_sch", again.content)]);
+  const again = WaffleKiCadSchematic.exportSheet(gp, plainRoot), [back] = I.readSet([file("again.kicad_sch", again.content)]);
   const bd = new Map(back.library.map(d => [d.id, d])), us = back.documents[0].items.filter(i => i.kind === "part" && i.ref === "U1");
   // kicad-schematic bakes a mirrored placement into its own library symbol, so the two
   // units may arrive as two gated definitions; each keeps both gates.
@@ -450,9 +450,9 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   assert.throws(() => I.read("old.sch", enc.encode("EESchema Schematic File Version 4\n")), /Legacy KiCad/);
   assert.equal(I.handles("x.kicad_pcb") && I.handles("x.brd") && I.handles("x.json") && !I.handles("x.PcbDoc"), true);
   // Every fixture parses as S-expressions with balanced parentheses and quoted strings.
-  const t = AtriumSexpr.parse('(a "b \\"q\\" (x)" (c 1.5 -2) (d (hide yes)) hide)');
+  const t = WaffleSexpr.parse('(a "b \\"q\\" (x)" (c 1.5 -2) (d (hide yes)) hide)');
   assert.deepEqual(t, ["a", 'b "q" (x)', ["c", "1.5", "-2"], ["d", ["hide", "yes"]], "hide"]);
-  assert.ok(AtriumSexpr.flag(t, "hide") && AtriumSexpr.flag(t[3], "hide"));
+  assert.ok(WaffleSexpr.flag(t, "hide") && WaffleSexpr.flag(t[3], "hide"));
   console.log("PASS KiCad 6 symbol_instances, error reporting and the S-expression reader");
 }
 
@@ -546,7 +546,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   }
   // Custom polygon pads and power symbols survive a KiCad export and re-import.
   const project = projectOf(I.readSet(files)), board = project.documents.find(d => d.kind === "pcb");
-  const k = AtriumKiCad.exportBoard(project, board);
+  const k = WaffleKiCad.exportBoard(project, board);
   if (!/primitives \(gr_poly/.test(k.content.split("PadShapes")[1] || "")) console.log("SKIP custom pad export (apply importers-followups.py)");
   else {
     const [b] = I.readSet([file("again.kicad_pcb", k.content)]), d2 = new Map(b.library.map(d => [d.id, d]));
@@ -555,9 +555,9 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
     assert.deepEqual(pads.find(p => p.number === "1").poly, [[-.6, -.3], [-.3, -.6], [.6, -.6], [.6, .6], [-.6, .6]]);
     console.log("PASS custom polygon pads round-trip through KiCad");
   }
-  const root = project.documents.find(d => d.sourceName === "root.kicad_sch"), sch = AtriumKiCadSchematic.exportSheet(project, root);
+  const root = project.documents.find(d => d.sourceName === "root.kicad_sch"), sch = WaffleKiCadSchematic.exportSheet(project, root);
   let parsed = null;
-  try { parsed = AtriumSexpr.parse(sch.content); } catch { /* unbalanced power symbols before the fix */ }
+  try { parsed = WaffleSexpr.parse(sch.content); } catch { /* unbalanced power symbols before the fix */ }
   if (!parsed) console.log("SKIP power symbol export (apply importers-followups.py)");
   else {
     const [r] = I.readSet([file("power.kicad_sch", sch.content)]);
@@ -584,7 +584,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   const p=projectOf(I.readSet([file("Silks.kicad_pcb",source)])), [board]=p.documents;
   A.validate(p);
   const [top,bottom]=board.items.filter(i=>i.kind==="part");
-  const P=AtriumPCBAppearance, T=AtriumPCBText, V=AtriumFormat2Values;
+  const P=WafflePCBAppearance, T=WafflePCBText, V=WaffleFormat2Values;
   const [front]=P.sourceLabels(board,top), [back,value]=P.sourceLabels(board,bottom);
   assert.deepEqual(front,{field:"ref",at:[2,-3],angle:0,layer:"Silk",size:.8,justify:"center",mirrored:false,upright:true,fontWidth:1.2,width:.1,strokeFont:"kicad"});
   assert.equal(top.showValue,false);
@@ -618,7 +618,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   assert.notDeepEqual(T.layout("R10",topText).strokes,T.layout("R10",{...topText,strokeFont:undefined}).strokes);
   assert.match(T.layout("RΩ",topText).fallback,/bundled KiCad glyphs/);
   const trace=[];
-  AtriumFabOutputs.analyse(p,board.id,{featureSource(feature,owner,member,layer){
+  WaffleFabOutputs.analyse(p,board.id,{featureSource(feature,owner,member,layer){
     if(owner?.kind==="part" && feature.t==="stroke")trace.push({owner,layer,points:feature.points,width:feature.width});
   }});
   for(const [part,label] of [[top,front],[bottom,back],[bottom,value]]) {
@@ -656,10 +656,10 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   const placed = board.items.find(i => i.kind === "part");
   placed.mirror = true;
   const shapes = p.library.find(def => def.id === placed.def).footprint.shapes;
-  const V = AtriumFormat2Values;
+  const V = WaffleFormat2Values;
   assert.equal(V.decode(V.encode(shapes[0])).strokeOutline,true);
   assert.equal(shapes[1].strokeOutline,undefined);
-  const model = AtriumFabOutputs.analyse(p,board.id);
+  const model = WaffleFabOutputs.analyse(p,board.id);
   const outline = layer => model.layers.get(layer).filter(f => f.t === "stroke");
   const regions = layer => model.layers.get(layer).filter(f => f.t === "region");
   assert.equal(outline("Silk").length,1);
@@ -744,7 +744,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   // G: the oval drill is a slot along the pad's Y axis (KiCad X 0.6, Y 1.2).
   assert.deepEqual([u1("4").drill, u1("4").slotLength, u1("4").slotAngle], [.6, 1.2, 90]);
   // Outputs: films and drill file as KiCad plots them.
-  const result = AtriumFabOutputs.build(project, board.id, {date: new Date("2025-01-01T00:00:00Z")});
+  const result = WaffleFabOutputs.build(project, board.id, {date: new Date("2025-01-01T00:00:00Z")});
   const out = suffix => result.files.find(f => f.name.endsWith(suffix)).content;
   const flashes = suffix => C.parseGerber(out(suffix)).flashes;
   assert.equal(flashes(".GTL").length, 6, "the paste aperture plots no copper");
@@ -817,8 +817,8 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
     assert.deepEqual(fps.map(f => f.link).sort(), syms.map(x => r.link + "@" + root.id + "/" + x.id).sort());
     assert.ok(fps.every(f => f.sourceLink === r.link && f.channel === f.link.split("@")[1]));
     assert.ok(root.notes.some(n => /used more than once.*channels/.test(n)));
-    if (globalThis.AtriumMultichannel && globalThis.AtriumHierarchy) {
-      const ch = AtriumMultichannel.channels(p);
+    if (globalThis.WaffleMultichannel && globalThis.WaffleHierarchy) {
+      const ch = WaffleMultichannel.channels(p);
       assert.equal(ch.length, 2); assert.deepEqual(ch.map(c => c.id).sort(), fps.map(f => f.channel).sort());
     }
     status.push(4);
@@ -827,7 +827,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   // 5 (Medium) one bad value skips that object, not the import; Altium results are scrubbed too.
   for (const n of ["kicad-width-huge.kicad_pcb", "kicad-width-negative.kicad_pcb", "m01988-demo-eagle.brd", "m01313-demo-eagle.sch", "eagle-smd-zero.brd", "eagle-textsize-huge.brd", "eagle-bad-charref.brd"])
     valid(I.readSet([{name: n, bytes: bin(n)}]));
-  if (globalThis.AtriumSCH && globalThis.AtriumIO) valid(I.readSet([{name: "altium-ascii-1e308.SchDoc", bytes: bin("altium-ascii-1e308.SchDoc")}]));
+  if (globalThis.WaffleSCH && globalThis.WaffleIO) valid(I.readSet([{name: "altium-ascii-1e308.SchDoc", bytes: bin("altium-ascii-1e308.SchDoc")}]));
   status.push(5);
 
   // 6 (Medium) the outline fallback is linear: 20,000 shuffled edges with a gap.
@@ -879,7 +879,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   }
 
   // 11 (Low) damaged Altium compound files give a readable error.
-  if (globalThis.AtriumIO && globalThis.CFB) {
+  if (globalThis.WaffleIO && globalThis.CFB) {
     assert.throws(() => I.readSet([{name: "altium-cfb-recursion.PcbDoc", bytes: bin("altium-cfb-recursion.PcbDoc")}]), e => /damaged/.test(e.message) && !/evaluating|stack size/.test(e.message));
     status.push(11);
   }
@@ -922,8 +922,8 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
     const saved = {Worker: g.Worker, document: g.document, URL: g.URL};
     g.Worker = FakeWorker; g.document = {currentScript: {src: "file:///app/workers/import-worker-client.js"}}; g.URL ??= class { constructor(u, b) { this.href = b + "/../" + u; } };
     const realReadSet = I.readSet; I.readSet = (...a) => { fallbackCalls++; return realReadSet(...a); };
-    delete g.AtriumImport; new Function(clientSrc)();
-    const Imp = g.AtriumImport, f1 = [file("demo.kicad_pcb", fixture("demo.kicad_pcb"))];
+    delete g.WaffleImport; new Function(clientSrc)();
+    const Imp = g.WaffleImport, f1 = [file("demo.kicad_pcb", fixture("demo.kicad_pcb"))];
     g.__testDone = (async () => {
       try {
         await assert.rejects(Imp.readSet(f1), /out of memory/); assert.equal(fallbackCalls, 0, "no editor-thread retry");

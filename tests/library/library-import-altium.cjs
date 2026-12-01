@@ -5,9 +5,9 @@
 // re-import of the same files is nothing new. Fixtures: tests/fixtures/library (ASCII SchLib/PcbLib).
 const assert = require("node:assert/strict"), fs = require("node:fs");
 for (const m of ["vendor/cfb.min", "model", "parts", "sch-import", "altium-rules", "pcb-pours", "pcb-import", "source-file", "io", "library-import-altium", "library-store", "library-panel"]) require(require("../support/app-source-paths.cjs").appFile(m));
-const A = Atrium, P = AtriumLibraryImportAltium, S = AtriumLibraryStore;
+const A = Waffle, P = WaffleLibraryImportAltium, S = WaffleLibraryStore;
 const dir = __dirname + "/../fixtures/library/";
-const read = names => names.map(n => { const bytes = new Uint8Array(fs.readFileSync(dir + n)); return {name: n, sha256: AtriumSourceFile.sha256(bytes), library: AtriumIO.read(n, bytes).library}; });
+const read = names => names.map(n => { const bytes = new Uint8Array(fs.readFileSync(dir + n)); return {name: n, sha256: WaffleSourceFile.sha256(bytes), library: WaffleIO.read(n, bytes).library}; });
 
 {
   const files = read(["Lab.SchLib", "Lab.PcbLib"]);
@@ -76,7 +76,7 @@ const read = names => names.map(n => { const bytes = new Uint8Array(fs.readFileS
   assert.equal(A.gate(sym.symbol, {unit: 1, alt: true}).shapes.filter(s => s.kind === "path" && s.closed && s.alt).length, 1, "De Morgan view shows alternate shape");
   assert.equal(A.gate(sym.symbol, {unit: 1, alt: true}).pins.filter(q => (q.part || 0) === 1 || !q.part).length, 5, "shared pins remain active in De Morgan view");
   assert.ok((sym.schDrawing?.pins || []).every(t => t.part === undefined || t.part === 1 || t.part === 2));
-  assert.ok(AtriumLibrary.validateDef(sym).ok, AtriumLibrary.validateDef(sym).errors.join("; "));
+  assert.ok(WaffleLibrary.validateDef(sym).ok, WaffleLibrary.validateDef(sym).errors.join("; "));
   assert.equal(A.gate(sym.symbol, {unit: 2}).pins.filter(q => q.part === 2).length, 3);
   assert.ok(!A.gate(sym.symbol, {unit: 2}).pins.some(q => q.part === 1), "gate B shows only its own pins and the shared ones");
   const {library, report} = P.pair(files);
@@ -90,6 +90,6 @@ const read = names => names.map(n => { const bytes = new Uint8Array(fs.readFileS
   const files = read(["Lab.SchLib", "Lab.PcbLib", "Extra.PcbLib"]);
   const hit = files.find(f => f.name === "Extra.PcbLib").library.find(d => d.footprint?.name === "SOT23-5");
   hit.footprint.bodies3d = [{type: "extruded", minZ: 0, maxZ: 2, rings: [[[0,0],[2,0],[0,2]]]}];
-  const result = AtriumLibraryImportAltium.pair(files);
+  const result = WaffleLibraryImportAltium.pair(files);
   assert.ok(result.report.ambiguous.some(r => r.footprint === "SOT23-5"));
 }

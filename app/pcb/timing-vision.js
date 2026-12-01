@@ -3,13 +3,13 @@
 // time-domain tuning).
 //
 //   Delay model   model(board, defs): propagation delay per copper layer (ps/mm, εeff from the
-//                 stack-up via AtriumStackup.delay, else Hammerstad microstrip / stripline), and
+//                 stack-up via WaffleStackup.delay, else Hammerstad microstrip / stripline), and
 //                 a via model: barrel length × √εr of the dielectric it crosses, plus the lumped
 //                 pad capacitance term Z0·C/2 with C = 1.41·εr·T·D1/(D2−D1) pF (T, D in inches;
 //                 Howard Johnson). netTiming(board, defs, net) → {length, delay, ...}.
 //   Targets       targets(board, defs) → Map net → status against the same constraints the
 //                 Constraint Manager and DRC use: Matched Lengths / Matched Delays groups and
-//                 stored length-tuning groups (AtriumLength.evaluate), Length rules and
+//                 stored length-tuning groups (WaffleLength.evaluate), Length rules and
 //                 Propagation Delay rules. Status short | ok | long, with the tolerance band.
 //   Delay groups  groupInDelay(...) turns a matched group into a time-domain group: target in ps,
 //                 tolerance in ps, pair phase (intra-pair skew) in ps, and a per-member length
@@ -21,12 +21,12 @@
 //   UI            View → Timing Vision colours constrained tracks blue (short), green (ok),
 //                 red (long) while routing and tuning, or always; a HUD near the cursor shows
 //                 the length or delay against the target with the tolerance band.
-globalThis.AtriumTiming = (() => {
+globalThis.WaffleTiming = (() => {
   const C0 = 0.299792458;            // mm per ps
   const DK = 4.2, Z0 = 50, IN = 25.4, ANTIPAD = 0.25;
   const EPS = 1e-6;
   const COLORS = Object.freeze({short: "#3d8bff", ok: "#2fbf71", long: "#ff4d4d", band: "rgba(47,191,113,.28)"});
-  const S = () => globalThis.AtriumStackup, Rl = () => globalThis.AtriumRules, L = () => globalThis.AtriumLength;
+  const S = () => globalThis.WaffleStackup, Rl = () => globalThis.WaffleRules, L = () => globalThis.WaffleLength;
   const num = v => typeof v === "number" && Number.isFinite(v);
   const layerKey = l => typeof l === "number" ? (l === 0 ? "Top" : l === 127 ? "Bottom" : "Inner " + l) : l;
   const copperIndex = k => k === "Top" ? 0 : k === "Bottom" ? 127 : (m => m ? +m[1] : null)(/^Inner (\d+)$/.exec(k || ""));
@@ -84,9 +84,9 @@ globalThis.AtriumTiming = (() => {
       let f = factors.get(k);
       if (f !== undefined) return f;
       try { f = S()?.delay?.(board, key, w, defs) || null; } catch { f = null; }
-      if (!(f > 0)) { // no stack-up module: AtriumImpedance's one fallback (impedance.js not loaded: its inner-layer value)
+      if (!(f > 0)) { // no stack-up module: WaffleImpedance's one fallback (impedance.js not loaded: its inner-layer value)
         const outer = key === "Top" || key === "Bottom", er = outer ? erBetween(zOf(key), key === "Top" ? zOf(key) + 0.2 : zOf(key) - 0.2) : DK;
-        f = globalThis.AtriumImpedance?.delayFallback({outer, w, h: 0.2, er}).delay || Math.sqrt(DK) / C0;
+        f = globalThis.WaffleImpedance?.delayFallback({outer, w, h: 0.2, er}).delay || Math.sqrt(DK) / C0;
       }
       factors.set(k, f);
       return f;
@@ -515,7 +515,7 @@ globalThis.AtriumTiming = (() => {
     }
     // The readout belongs to the canvas under the pointer: it joins that canvas's layer
     // (ui/owner-layer.js), so a context menu or floating panel opened over the canvas covers it.
-    const layer = globalThis.AtriumLayer, canvas = host?.canvas?.();
+    const layer = globalThis.WaffleLayer, canvas = host?.canvas?.();
     if (!canvas) { hud.hidden = true; return; }
     layer.attach(hud, canvas);
     hud.dataset.state = m.state;
@@ -540,15 +540,15 @@ globalThis.AtriumTiming = (() => {
       const rec = statusFor(d).get(hoverNet);
       if (rec) st = {net: hoverNet, kind: "hover", value: rec.value, length: rec.length ?? (rec.unit === "mm" ? rec.value : null), delay: rec.delay ?? netTiming(d, host.defs(), hoverNet).delay, rec, state: rec.state};
     }
-    const RF = globalThis.AtriumRouteFeel;
+    const RF = globalThis.WaffleRouteFeel;
     if (RF?.timing) RF.timing(st?.kind === "route" ? hudModel(st) : null);
     if (st?.kind === "route" && RF?.timing) { paintHud(null); return; }
     paintHud(st, lastPointer[0], lastPointer[1]);
   }
   const later = () => { if (!raf) raf = (globalThis.requestAnimationFrame || (f => setTimeout(f, 16)))(refreshHud); };
 
-  function setAlways(v) { always = !!v; save(); globalThis.AtriumNavCommon?.setChecked("timing-vision", always); host?.invalidate(); later(); host?.info?.(always ? "Timing Vision on: constrained tracks are coloured short (blue), OK (green) and long (red)." : "Timing Vision shows only while routing and tuning" + (live ? "." : " (off)."));}
-  function setLive(v) { live = !!v; save(); globalThis.AtriumNavCommon?.setChecked("timing-vision-live", live); host?.invalidate(); later(); }
+  function setAlways(v) { always = !!v; save(); globalThis.WaffleNavCommon?.setChecked("timing-vision", always); host?.invalidate(); later(); host?.info?.(always ? "Timing Vision on: constrained tracks are coloured short (blue), OK (green) and long (red)." : "Timing Vision shows only while routing and tuning" + (live ? "." : " (off)."));}
+  function setLive(v) { live = !!v; save(); globalThis.WaffleNavCommon?.setChecked("timing-vision-live", live); host?.invalidate(); later(); }
 
   function attach(h) {
     host = h;
@@ -563,7 +563,7 @@ globalThis.AtriumTiming = (() => {
     });
     host.on("change", later);
     host.on("document", later);
-    const C = globalThis.AtriumNavCommon;
+    const C = globalThis.WaffleNavCommon;
     C?.setChecked("timing-vision", always); C?.setChecked("timing-vision-live", live);
     if (typeof document === "undefined") return;
     C?.menuItem("view", "timing-vision-live", "Timing Vision While Routing", {after: "timing-vision", scope: "pcb", checkable: true});
@@ -581,7 +581,7 @@ globalThis.AtriumTiming = (() => {
     document.addEventListener("pointerleave", () => { lastPointer = null; later(); }, true);
     document.addEventListener("keyup", () => later(), true);
   }
-  globalThis.AtriumNavCommon?.ready?.(attach);
+  globalThis.WaffleNavCommon?.ready?.(attach);
 
   return Object.freeze({C0, COLORS, model, wrapStack, netTiming, netDelay, speedOf, lengthFor, extraGroups, groupInDelay, sessionTarget, targets, judge, drc,
     hudModel, liveState: d => host ? liveState(d) : null, settings, attach,

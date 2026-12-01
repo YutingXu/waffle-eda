@@ -1,5 +1,5 @@
 "use strict";
-// The Rust/WebAssembly polygon pour core (engine/src/pour.rs, AtriumEngine.pourSolve) against the
+// The Rust/WebAssembly polygon pour core (engine/src/pour.rs, WaffleEngine.pourSolve) against the
 // JS core (polygon-pour.js PourCore().solve), which stays the fallback:
 //   * fuzz: random integer tasks full of crossings, T-junctions, coincident and collinear edges,
 //     arc tags, anchors and earlier-pour classes give identical islands and stats;
@@ -11,14 +11,14 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 const mode = globalThis.ATRIUM_ENGINE ?? process.env.ATRIUM_ENGINE;
 require("../../app/engine-core.js");
-const engine = AtriumEngine;
+const engine = WaffleEngine;
 if (mode === "wasm") assert.ok(engine.available, "Rust/WebAssembly kernels: " + engine.failure);
 globalThis.CFB = require("../../app/vendor/cfb.min.js");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "viastack", "pcb-appearance", "pcb-pours", "polygon-pour",
   "component-classes", "query", "net-ties", "connectivity", "altium-rules", "rules", "signals", "import-link", "source-file", "sch-import", "pcb-import", "io",
   "sexpr", "import-kicad", "import-eagle", "import-easyeda"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 require("./dense-board.js");
-const PP = AtriumPolygonPour, enc = new TextEncoder();
+const PP = WafflePolygonPour, enc = new TextEncoder();
 
 if (!engine.available) {
   console.log("engine-pour: the Rust/WebAssembly kernels are not loaded (ATRIUM_ENGINE=" + (mode || "auto") + "); nothing to compare");
@@ -31,14 +31,14 @@ async function testTrappedEngineMemory(root) {
   const file = part => path.join(root, part);
   let payload;
   vm.runInNewContext(fs.readFileSync(file("app/engine-mvp.js"), "utf8"), {
-    AtriumEngine: {install(kind, bytes) { assert.equal(kind, "mvp"); payload = bytes; }}
+    WaffleEngine: {install(kind, bytes) { assert.equal(kind, "mvp"); payload = bytes; }}
   });
   const trap = new WebAssembly.Module(Uint8Array.of(
     0,97,115,109,1,0,0,0,1,4,1,96,0,0,2,13,1,1,101,6,109,101,109,111,114,121,2,0,0,
     3,2,1,0,7,8,1,4,116,114,97,112,0,0,10,5,1,3,0,0,11
   ));
   require(file("app/pcb/polygon-pour.js"));
-  const core = AtriumPolygonPour._internal.core;
+  const core = WafflePolygonPour._internal.core;
   const task = {shapes:[{cls:0,ring:Int32Array.of(0,0,20,0,20,20,0,20),sign:1,tags:null}],
     K:6,hasBoard:false,anchors:[],removeDead:false,minArea:0,minSize:0};
   const exact = core.solve(task).islands;
@@ -58,7 +58,7 @@ async function testTrappedEngineMemory(root) {
         return {instance:wrap(instance,module), module};
       }}
     });
-    return new Function("WebAssembly", source + "\nreturn createAtriumEngine;")(wasm);
+    return new Function("WebAssembly", source + "\nreturn createWaffleEngine;")(wasm);
   }
   async function collect() {
     for (let i = 0; i < 12; i++) {
@@ -80,7 +80,7 @@ async function testTrappedEngineMemory(root) {
   assert.deepEqual(bridge.pourSolve(task).islands, exact);
   buffer = new WeakRef(memory.deref().buffer);
   trapNext = true;
-  globalThis.AtriumEngine = bridge;
+  globalThis.WaffleEngine = bridge;
   assert.deepEqual(core.solve(task).islands, exact);
   assert.deepEqual(core.solve(task).islands, exact);
   assert.equal(calls, 2);
@@ -89,7 +89,7 @@ async function testTrappedEngineMemory(root) {
   assert.equal(bridge.stats.fallbacks, 1);
   assert.match(bridge.failure, /unreachable/);
   await collect();
-  assert.equal(globalThis.AtriumEngine, bridge);
+  assert.equal(globalThis.WaffleEngine, bridge);
   assert.equal(memory.deref(), undefined, "the trapped engine must release its linear memory");
   assert.equal(buffer.deref(), undefined, "the trapped engine must release its ArrayBuffer");
   assert.match(bridge.failure, /unreachable/);
@@ -113,7 +113,7 @@ async function testTrappedEngineMemory(root) {
   }, () => shouldFailRestart)("mvp", payload, "wasm", true);
   await retry.ready;
   assert(retry.available);
-  globalThis.AtriumEngine = retry;
+  globalThis.WaffleEngine = retry;
   action = "solve";
   assert.deepEqual(retry.pourSolve(task).islands, exact);
   assert.equal(instances.length, 1, "small status 0 reuses its instance");
@@ -172,7 +172,7 @@ if (process.versions?.node) {
   assert.equal(child.status, 0, child.stderr || child.error?.message);
 }
 
-const withEngine = (on, f) => { globalThis.AtriumEngine = on ? engine : undefined; try { return f(); } finally { globalThis.AtriumEngine = engine; } };
+const withEngine = (on, f) => { globalThis.WaffleEngine = on ? engine : undefined; try { return f(); } finally { globalThis.WaffleEngine = engine; } };
 const timing = s => Object.fromEntries(Object.entries(s).filter(([k]) => !/^t[A-Z]/.test(k)));
 const clean = r => ({islands: r.islands.map(i => ({ring: Array.from(i.ring), tags: Array.from(i.tags), links: i.links,
   holes: i.holes.map(h => ({ring: Array.from(h.ring), tags: Array.from(h.tags)}))})), stats: timing(r.stats)});
@@ -280,7 +280,7 @@ assert.deepEqual(clean(withEngine(false, () => core.solve(packed))), clean(engin
 // ---------------------------------------------------------------- 2. boards
 function area(doc) {
   let total = 0;
-  for (const r of doc.pcbDrawing?.pours || []) for (const ring of AtriumPCBPours.contours(r)) {
+  for (const r of doc.pcbDrawing?.pours || []) for (const ring of WafflePCBPours.contours(r)) {
     let s = 0; const n = ring.length >> 1;
     for (let i = 0, j = n - 1; i < n; j = i++) s += ring[2 * j] * ring[2 * i + 1] - ring[2 * i] * ring[2 * j + 1];
     total += s / 2;
@@ -291,13 +291,13 @@ function compare(name, load) {
   const source = withEngine(false, load);
   const run = on => withEngine(on, () => {
     // Both engine runs start with the same authored IDs, rules and signals.
-    const project = source.project && AtriumSignals.attach(Atrium.clone(source.project));
-    const doc = project ? project.documents.find(d => d.id === source.doc.id) : Atrium.clone(source.doc);
+    const project = source.project && WaffleSignals.attach(Waffle.clone(source.project));
+    const doc = project ? project.documents.find(d => d.id === source.doc.id) : Waffle.clone(source.doc);
     const defs = project ? new Map(project.library.map(d => [d.id, d])) : source.defs;
     const t = Date.now();
     if (doc.pcbDrawing?.sourceFill) PP.adopt(doc, defs);
     PP.apply(doc, defs, {});
-    return {pours: JSON.stringify(doc.pcbDrawing?.pours || []), area: area(doc), ms: Date.now() - t, conn: AtriumConnectivity.inspect(doc, defs), n: (doc.pcbDrawing?.pours || []).length};
+    return {pours: JSON.stringify(doc.pcbDrawing?.pours || []), area: area(doc), ms: Date.now() - t, conn: WaffleConnectivity.inspect(doc, defs), n: (doc.pcbDrawing?.pours || []).length};
   });
   const before = engine.stats.fallbacks, js = run(false), rust = run(true);
   assert.equal(engine.stats.fallbacks, before, name + ": no pour task was refused");
@@ -308,12 +308,12 @@ function compare(name, load) {
 }
 const fromFile = (file, bytes) => () => {
   if (/\.pcbdoc$/i.test(file)) {
-    const r = AtriumIO.read(path.basename(file), new Uint8Array(bytes)), p = Atrium.project("Board");
-    p.documents = r.documents || []; p.library = r.library || []; AtriumImportLink.reconcile(p, p.documents); Atrium.validate(p);
+    const r = WaffleIO.read(path.basename(file), new Uint8Array(bytes)), p = Waffle.project("Board");
+    p.documents = r.documents || []; p.library = r.library || []; WaffleImportLink.reconcile(p, p.documents); Waffle.validate(p);
     return {project: p, doc: p.documents.find(d => d.kind === "pcb")};
   }
-  const [r] = AtriumImportFormats.readSet([{name: path.basename(file), bytes: new Uint8Array(bytes)}]);
-  const p = Atrium.project("Board"); p.documents = r.documents; p.library = r.library; AtriumImportLink.reconcile(p, p.documents); Atrium.validate(p);
+  const [r] = WaffleImportFormats.readSet([{name: path.basename(file), bytes: new Uint8Array(bytes)}]);
+  const p = Waffle.project("Board"); p.documents = r.documents; p.library = r.library; WaffleImportLink.reconcile(p, p.documents); Waffle.validate(p);
   return {project: p, doc: p.documents.find(d => d.kind === "pcb")};
 };
 const FIX = path.join(__dirname, "../fixtures");
@@ -322,7 +322,7 @@ compare("Eagle demo", fromFile("demo-eagle.brd", fs.readFileSync(path.join(FIX, 
 compare("KiCad demo", fromFile("demo.kicad_pcb", fs.readFileSync(path.join(FIX, "import", "demo.kicad_pcb"))));
 compare("Altium fixture", fromFile("PiDP11IOExpander.PcbDoc", fs.readFileSync(path.join(FIX, "altium", "pidp11-io-expander", "PiDP11IOExpander.PcbDoc"))));
 compare("dense board, ten pours", () => {
-  const {d, defs} = makeAtriumBenchmarkBoard(48);
+  const {d, defs} = makeWaffleBenchmarkBoard(48);
   let k = 0;
   for (const i of d.items) { if (i.kind === "part") i.pinNets = {"1": "N" + (k % 16), "2": "N" + ((k + 1) % 16)}; else if (i.kind !== "track") i.net = "N" + (k % 16); k++; }
   const rect = (a, b, c, e) => [[a, b], [c, b], [c, e], [a, e]], W = 48 * 2.3, H = 48 * 1.72;

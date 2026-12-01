@@ -3,19 +3,19 @@
 // selects the pinned public Corne board, hierarchy and libraries from a local Git cache.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 const app = path.join(__dirname, "../../app");
-if (!globalThis.AtriumTranslators && fs.existsSync(path.join(app, "translator-worker-modules.js"))) {
+if (!globalThis.WaffleTranslators && fs.existsSync(path.join(app, "translator-worker-modules.js"))) {
   require("../../app/translator-worker-modules.js");
-  for (const name of AtriumTranslatorWorkerModules["import-formats"]) {
+  for (const name of WaffleTranslatorWorkerModules["import-formats"]) {
     if (name === "vendor/cfb.min.js") globalThis.CFB = require(require("../support/app-source-paths.cjs").appFileFrom(app, name));
     else require(require("../support/app-source-paths.cjs").appFileFrom(app, name));
   }
   for (const name of ["translator-table", "translator-registry", "translator-provenance", "translator-adapters", "translators"])
     require(require("../support/app-source-paths.cjs").appFileFrom(app, name + ".js"));
 }
-if (!globalThis.AtriumKiCadImport) for (const name of ["model", "rules", "board-shape","board-shape-sources", "sch-objects", "source-file", "pcb-pours", "sexpr", "import-kicad", "library-import-kicad"])
+if (!globalThis.WaffleKiCadImport) for (const name of ["model", "rules", "board-shape","board-shape-sources", "sch-objects", "source-file", "pcb-pours", "sexpr", "import-kicad", "library-import-kicad"])
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-const K = AtriumKiCadImport, L = AtriumLibraryImportKiCad, F = AtriumImportFormats;
-const fixed = run => Atrium.withRevisionIds("b".repeat(64), run);
+const K = WaffleKiCadImport, L = WaffleLibraryImportKiCad, F = WaffleImportFormats;
+const fixed = run => Waffle.withRevisionIds("b".repeat(64), run);
 const file = (name, content, relative = name) => ({name, path: relative, bytes: new TextEncoder().encode(content)});
 function recorder() {
   const rows = [], outputs = [], notes = [], rejected = new WeakSet();
@@ -129,7 +129,7 @@ const project = file("main.kicad_pro", JSON.stringify({net_settings: {classes: [
   assert.deepEqual(statuses(sink, "model3d"), ["approximated", "dropped", "approximated", "dropped"]);
   assert.equal(ofKind(sink, "pin").length, 1, "inheriting a body does not duplicate its source pin");
   assert.deepEqual(s.footprint.pads.map(p => p.w), [1]);
-  assert.equal(s.source.footprint.sha256, AtriumSourceFile.sha256(selected[1].bytes));
+  assert.equal(s.source.footprint.sha256, WaffleSourceFile.sha256(selected[1].bytes));
   assert.deepEqual(origins.get(inherited.id).map(f => f.path), ["L.kicad_sym", "One.pretty/Common.kicad_mod"]);
   assert.ok(ofKind(sink, "pad").every(r => r.source.file.endsWith(".pretty/Common.kicad_mod")));
   const unchanged = read(selected, recorder(), {existing:lib});
@@ -173,7 +173,7 @@ const project = file("main.kicad_pro", JSON.stringify({net_settings: {classes: [
     (net 1 "POWER") (net_class Power "" (via_dia 1.1) (via_drill .45) (add_net "POWER"))
     (via (at 4 5) (size .76) (drill .4) (layers "F.Cu" "B.Cu") (net 1)))`);
   const legacy=read([source],audit)[0].documents[0];
-  const limits=AtriumRules.resolver(legacy).viaLimits;
+  const limits=WaffleRules.resolver(legacy).viaLimits;
   assert.deepEqual([limits("POWER").diameter,limits("POWER").drill,limits("POWER").minDrill,limits("POWER").ring],[1.1,.45,0,0]);
   assert.deepEqual(statuses(audit,"netclass"),["kept"]);
   const custom=file("legacy.kicad_dru",`# native KiCad comments
@@ -183,20 +183,20 @@ const project = file("main.kicad_pro", JSON.stringify({net_settings: {classes: [
   (constraint via_diameter (min 0.8mm)) (constraint hole_size (min .42mm)))
 (rule "Unsupported conditional hole" (condition "A.intersectsArea('Dense')") (constraint hole_size (min .7mm)))`);
   const sink=recorder(), linked=read([custom,source],sink)[1].documents[0];
-  const via=AtriumRules.resolver(linked).viaLimits("POWER");
+  const via=WaffleRules.resolver(linked).viaLimits("POWER");
   assert.deepEqual([via.minDiameter,via.minDrill],[.8,.42],"later via-only bore rule overrides a generic hole constraint");
   assert.deepEqual(statuses(sink,"custom constraint"),["dropped","kept","kept","kept"]);
   assert.match(ofKind(sink,"custom constraint")[0].reason,/Unsupported custom rule condition/);
   assert.throws(()=>F.readSet([custom]),/matching .kicad_pcb/);
 }
-if (globalThis.AtriumTranslators) {
+if (globalThis.WaffleTranslators) {
   const rejected = file("scrub.kicad_pcb", `(kicad_pcb (version 20240108)
     (segment (start 1 1) (end 2 2) (layer F.Cu) (width .25) (uuid aa01))
     (segment (start 0 0) (end 2000000 0) (layer F.Cu) (width .25) (uuid aa02))
     (footprint "F" (at 0 0) (layer F.Cu) (uuid aa03)
       (pad 1 smd rect (at 1 1) (size 1 1) (layers F.Cu))
       (pad 2 smd rect (at 1 1) (size -3 1) (layers F.Cu))))`);
-  const {model, report} = fixed(() => AtriumTranslators.import([rejected]));
+  const {model, report} = fixed(() => WaffleTranslators.import([rejected]));
   const track = report.kinds.find(r => r.kind === "track"), pad = report.kinds.find(r => r.kind === "pad");
   assert.equal(track.kept, 1); assert.equal(track.dropped, 1);
   assert.ok(track.references.some(r => r.status === "dropped" && /aa02/.test(r.source.object)));
@@ -259,7 +259,7 @@ if (globalThis.AtriumTranslators) {
   assert.ok(!sink.rows.some(r => r.kind === "footprint-setting" && /locked/.test(r.source.object)), "a footprint's own lock is not a dropped setting");
   const childRows = sink.rows.filter(r => /inside a footprint has no lock/.test(r.reason || ""));
   assert.deepEqual(childRows.map(r => [r.kind, r.status]), [["pad", "approximated"], ["graphic", "approximated"]]);
-  assert.ok(Atrium.validate({...Atrium.project("Locks"), documents: [doc], library: result.library}), "the model accepts every kept lock");
+  assert.ok(Waffle.validate({...Waffle.project("Locks"), documents: [doc], library: result.library}), "the model accepts every kept lock");
 }
 console.log("PASS KiCad source identities, hierarchical links, project rules, real conversion branches and paired library origins");
 
@@ -268,20 +268,20 @@ console.log("PASS KiCad source identities, hierarchical links, project rules, re
 for (const name of ["parts","hierarchy","stackup","net-intent","signals","altium-rules","query","component-classes","pcb-appearance","pcb-text-rich","pcb-text","pcb-draw","designator-place","zip","schematic-output","kicad-export","kicad-schematic","altium-export","translator-provenance","translator-exports"])
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 {
-  const model = Atrium.project("Board"), doc = model.documents.find(d => d.kind === "pcb");
+  const model = Waffle.project("Board"), doc = model.documents.find(d => d.kind === "pcb");
   doc.name = "board"; doc.outline = [[0,0],[20,0],[20,10],[0,10]];
   const poly = {id:"P1",kind:"track",layer:"Top",net:"N1",width:.25,points:[[1,1],[6,1],[6,4],[9,4]]};
   doc.items = [poly];
   doc.bodyModels = [{id:"step",file:"board.step",stepText:"ISO-10303-21;\nEND-ISO-10303-21;\n"}];
-  const sibling = Atrium.project("Sibling"), other = sibling.documents.find(d => d.kind === "pcb");
+  const sibling = Waffle.project("Sibling"), other = sibling.documents.find(d => d.kind === "pcb");
   other.name = "sibling"; other.outline = [[0,0],[8,0],[8,8],[0,8]];
   other.items = [{id:"P2",kind:"track",layer:"Top",net:"N2",width:.2,points:[[1,1],[3,2]]}];
   const run = (id, value, options, bare) => {
     const rows = [], fidelity = {add:(kind,status,source,reason,count=1) => rows.push({kind,status,source,reason,count}), note(){}};
-    const saved = globalThis.AtriumRules;
-    if (bare) globalThis.AtriumRules = undefined;
-    try { return {rows, out:AtriumTranslatorExports[id].export(value, options, fidelity)}; }
-    finally { globalThis.AtriumRules = saved; }
+    const saved = globalThis.WaffleRules;
+    if (bare) globalThis.WaffleRules = undefined;
+    try { return {rows, out:WaffleTranslatorExports[id].export(value, options, fidelity)}; }
+    finally { globalThis.WaffleRules = saved; }
   };
   const board = run("kicad", model, {scope:"document", documentId:doc.id, primaryOnly:true});
   const project = run("kicad", model, {scope:"project"});
@@ -306,7 +306,7 @@ for (const name of ["parts","hierarchy","stackup","net-intent","signals","altium
   const textOf = result => result.out.files.find(f => f.name.endsWith(".kicad_pcb")).text;
   const emitted = [];
   for (let i = 1; i < poly.points.length; i++) {
-    const stamp = AtriumKiCad.uid(doc.id + "\u001fP1/segment/" + i);
+    const stamp = WaffleKiCad.uid(doc.id + "\u001fP1/segment/" + i);
     assert.ok(textOf(board).includes(stamp) && textOf(project).includes(stamp));
     emitted.push({id:"T" + i, sourcePolyline:"P1"});
   }
@@ -355,15 +355,15 @@ print(json.dumps([{'path': p, 'bytes': base64.b64encode(reader.bytes(tree[p])).d
       assert.equal(ofKind(evidence, "symbol-definition").length, 13);
       assert.equal(ofKind(evidence, "model3d").length, 18);
     }
-    if (globalThis.AtriumTranslators) {
-      const {model, report, provenance} = fixed(() => AtriumTranslators.import(files));
+    if (globalThis.WaffleTranslators) {
+      const {model, report, provenance} = fixed(() => WaffleTranslators.import(files));
       const actual = new Map();
       for (const d of model.documents) for (const i of d.items) {
         const key = d.kind + "/" + i.kind;
         actual.set(key, (actual.get(key) || 0) + 1);
       }
       assert.deepEqual(new Map(report.modelObjects.map(r => [r.documentKind + "/" + r.kind, r.count])), actual);
-      assert.deepEqual(provenance.files.map(f => f.sha256), files.map(f => AtriumSourceFile.sha256(f.bytes)));
+      assert.deepEqual(provenance.files.map(f => f.sha256), files.map(f => WaffleSourceFile.sha256(f.bytes)));
     }
     console.log("PASS pinned Corne " + label + " (" + files.length + " original files, " + evidence.rows.length + " observed source records)");
   }

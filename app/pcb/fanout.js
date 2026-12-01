@@ -4,8 +4,8 @@
 // fanout with an escape analysis that leaves the outer rings that can escape on
 // the top layer without vias and assigns the inner rings to escape layers.
 // The result is an edit plan {add, remove, report} for one ctx.edit.
-globalThis.AtriumFanout = (() => {
-  const A = () => globalThis.Atrium, AR = () => globalThis.AtriumAutorouter;
+globalThis.WaffleFanout = (() => {
+  const A = () => globalThis.Waffle, AR = () => globalThis.WaffleAutorouter;
   const STYLES = [["auto", "Auto"], ["inline", "Inline Rows"], ["staggeredIn", "Staggered In"], ["staggeredOut", "Staggered Out"], ["bga", "BGA (dog-bone)"], ["underPads", "Under Pads"]];
   const DIRECTIONS = [["disable", "Disable"], ["in", "In Only"], ["out", "Out Only"], ["inThenOut", "In Then Out"], ["outThenIn", "Out Then In"], ["alternating", "Alternating In and Out"]];
   const PLACEMENTS = [["close", "Close To Pad (Follow Rules)"], ["centered", "Centered Between Pads"]];
@@ -91,7 +91,7 @@ globalThis.AtriumFanout = (() => {
     const outline = AU.outlineOf(doc, defs);
     const edge = Number.isFinite(options.edgeClearance) ? options.edgeClearance : Math.max(style.baseClr, 0.25);
     const edges = outline ? outline.map((p, i) => ({k: 1, c: [...p, ...outline[(i + 1) % outline.length]], r: 0})) : [];
-    const cuts = (globalThis.AtriumBoardShape?.holes?.(doc) || []).filter(h => h.length >= 3).map(h => h.flat());
+    const cuts = (globalThis.WaffleBoardShape?.holes?.(doc) || []).filter(h => h.length >= 3).map(h => h.flat());
     for (const f of cuts) for (let i = 0, n = f.length >> 1; i < n; i++) { const j = (i + 1) % n; edges.push({k: 1, c: [f[2 * i], f[2 * i + 1], f[2 * j], f[2 * j + 1]], r: 0}); }
     const flat = outline ? outline.flat() : null;
     // Does a new shape of `net` on layers `lm` keep clearance from everything?
@@ -317,7 +317,7 @@ globalThis.AtriumFanout = (() => {
     const routing = (options.layers?.length ? options.layers : ctx.layers).filter(l => ctx.bit.has(l));
     // HDI: via-in-pad and microvias from the board's build-up.
     let hdi = null;
-    try { hdi = globalThis.AtriumViaStack?.hdi?.config?.(doc, defs) || null; } catch { hdi = null; }
+    try { hdi = globalThis.WaffleViaStack?.hdi?.config?.(doc, defs) || null; } catch { hdi = null; }
     const viaInPad = options.viaInPad ?? !!hdi;
     const micro = options.microvia !== false && hdi && hdi.top >= 1 && ctx.layers.length > 2 ? {diameter: hdi.microvia.diameter, drill: hdi.microvia.drill, from: ctx.layers[0], to: ctx.layers[1], ipc: hdi.microvia.ipc4761} : null;
     // Hole-to-hole gap between drilled holes (any net).
@@ -338,8 +338,8 @@ globalThis.AtriumFanout = (() => {
       const a = AU.copperIndex(from), b = AU.copperIndex(to), lo = Math.min(a, b), hi = Math.max(a, b);
       return ctx.layers.reduce((m, l, i) => { const c = AU.copperIndex(l); return c >= lo && c <= hi ? m | (1 << i) : m; }, 0);
     };
-    // HDI microvia chains (AtriumViaStack.hdi.chain): Top to `layer` through laser spans only.
-    const HH = globalThis.AtriumViaStack?.hdi;
+    // HDI microvia chains (WaffleViaStack.hdi.chain): Top to `layer` through laser spans only.
+    const HH = globalThis.WaffleViaStack?.hdi;
     const hdiRule = ctx.rules.query("hdiVias", {}) || {};
     const maxStacked = Number.isInteger(hdiRule.maxStacked) ? hdiRule.maxStacked : 2, stagger = Number.isFinite(hdiRule.minStagger) && hdiRule.minStagger > 0 ? hdiRule.minStagger : 0.25;
     const stackingOK = n => hdi?.stacking !== "staggered" && n <= maxStacked;
@@ -551,7 +551,7 @@ globalThis.AtriumFanout = (() => {
   }
 
   // ---------------------------------------------------------------- dialog
-  function el(tag, text, cls) { return AtriumNavCommon.el(tag, text, cls); }
+  function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
   function select(options, value) { const s = el("select", null, "ui-field"); for (const [v, t] of options) s.add(new Option(t, v)); s.value = value; return s; }
   function check(label, on) { const l = el("label", null, "ar-check"), c = el("input", null, "ui-checkbox"); c.type = "checkbox"; c.checked = on; l.append(c, el("span", label)); return [l, c]; }
   function selectedIds(ctx) {
@@ -605,8 +605,8 @@ globalThis.AtriumFanout = (() => {
     const body = el("div", null, "ui-dialog-body");
     body.append(summary, grid, opts, out);
     dlg.append(body, actions);
-    const PV = () => globalThis.AtriumAutorouterV2?.preview;
-    if (!globalThis.AtriumAutorouterV2) globalThis.AtriumLazy?.need?.("AtriumAutorouterV2")?.catch?.(() => {});
+    const PV = () => globalThis.WaffleAutorouterV2?.preview;
+    if (!globalThis.WaffleAutorouterV2) globalThis.WaffleLazy?.need?.("WaffleAutorouterV2")?.catch?.(() => {});
     close.onclick = () => dlg.close();
     dlg.onclose = () => { PV()?.clear(); dlg.remove(); };
     let last = null;
@@ -653,7 +653,7 @@ globalThis.AtriumFanout = (() => {
       } catch (error) { out.replaceChildren(el("p", error.message, "ar-warn")); }
     };
     document.body.append(dlg);
-    globalThis.AtriumShell?.adoptDialog?.(dlg, {initialFocus: scope, defaultAction: false}); dlg.showModal();
+    globalThis.WaffleShell?.adoptDialog?.(dlg, {initialFocus: scope, defaultAction: false}); dlg.showModal();
     return dlg;
   }
   return {plan, planV2, open, classify, partPads, STYLES, DIRECTIONS, PLACEMENTS};

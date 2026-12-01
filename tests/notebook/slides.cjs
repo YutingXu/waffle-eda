@@ -6,7 +6,7 @@ for (const mod of ["uuid-v7","model","source-file","format-2-codec","format-2-un
   "design-query-record","format-2-model","link-record","sch-objects","saved-views","slides","butter","proposal","undo-store"])
   require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
 require("../../app/notebook/slide-commands.js");
-const {AtriumFormat2:F,AtriumFormat2Model:M,AtriumSlides:S,AtriumSavedViews:V,AtriumButter:B,AtriumProposal:P,AtriumUndoStore:U} = globalThis;
+const {WaffleFormat2:F,WaffleFormat2Model:M,WaffleSlides:S,WaffleSavedViews:V,WaffleButter:B,WaffleProposal:P,WaffleUndoStore:U} = globalThis;
 const fixture = path.join(__dirname, "../fixtures/butter-acceptance/slides");
 const spec = Object.fromEntries(require("../../app/automation/descriptors/slides.json").commands.map(value => [value.id, value]));
 const id = n => "018cc251-f400-7001-8000-" + String(n).padStart(12, "0");
@@ -71,11 +71,11 @@ async function exportBatch() {
     project:synthetic, scope:synthetic, source:"mcp", mode:"write", allowWrite:true, enabled:()=>false, ...context
   }, ({result},{file}) => ({result,file}));
   let jobs, publications = 0, abort = false, queries = 0;
-  globalThis.AtriumQuery = {run(_project,doc) {
+  globalThis.WaffleQuery = {run(_project,doc) {
     queries++;
     return {ids:[doc.id + "-different-query-match"],subs:[],count:1,complete:true,diagnostics:[]};
   }};
-  globalThis.AtriumPrint = {prepareDocument(_project, {presentation,links}, _providers, consume) {
+  globalThis.WafflePrint = {prepareDocument(_project, {presentation,links}, _providers, consume) {
     assert.equal(links,true);
     publications++;
     jobs = presentation;
@@ -95,7 +95,7 @@ async function exportBatch() {
       [[false,sensor.id + "-different-query-match"],[undefined,undefined],[true,top.id + "-different-query-match"],[undefined,undefined]]);
     assert.deepEqual(jobs[0].selection,["item-499",selected]);
     assert.deepEqual(jobs[0].missingSelection,["missing-1"]);
-    assert.equal(jobs[0].uri,AtriumLinkRecord.format({projectId:project.id,objectId:ids[0]}));
+    assert.equal(jobs[0].uri,WaffleLinkRecord.format({projectId:project.id,objectId:ids[0]}));
 
     const hostProject = {...synthetic,documents:docs.map(({items,...doc})=>doc)};
     const folderProject = {ensureDocument(docId) {
@@ -103,7 +103,7 @@ async function exportBatch() {
       opens[index]++;
       return Promise.resolve(docs[index]);
     }};
-    globalThis.AtriumNavHost = {project:()=>hostProject,documentRefs:()=>hostProject.documents,folderProject:()=>folderProject};
+    globalThis.WaffleNavHost = {project:()=>hostProject,documentRefs:()=>hostProject.documents,folderProject:()=>folderProject};
     const planned = await invoke({ids},{source:"editor",project:hostProject,mode:"plan"});
     assert.deepEqual(opens,[1,1],"a planned slide export validates each cold source once");
     assert.deepEqual(planned.result.slideIds,ids);
@@ -117,9 +117,9 @@ async function exportBatch() {
     await assert.rejects(invoke({ids},{isCurrent:()=>!abort,enabled:()=>{abort = true;return false;}}), {code:"stale_slide"});
     assert.equal(publications,1,"broken and stale source plans publish nothing");
   } finally {
-    delete globalThis.AtriumPrint;
-    delete globalThis.AtriumQuery;
-    delete globalThis.AtriumNavHost;
+    delete globalThis.WafflePrint;
+    delete globalThis.WaffleQuery;
+    delete globalThis.WaffleNavHost;
   }
 }
 
@@ -169,7 +169,7 @@ async function test() {
 
   U.reset(project); U.record(project);
   const undo = [], redo = [], before = U.mark(project), proposal = B.proposal(project, "butter.slides.update", nativePatch.ops);
-  P.applyChecked(project, proposal, {validate:p => Atrium.validate(p, {normalize:false}), trial:false});
+  P.applyChecked(project, proposal, {validate:p => Waffle.validate(p, {normalize:false}), trial:false});
   U.checkpoint(undo,redo,before,"Update Slide");
   U.record(project);
   assert.equal(undo.length, 1);

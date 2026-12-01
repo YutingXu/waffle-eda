@@ -1,11 +1,11 @@
 "use strict";
 // Parametric connectors and headers for generic parts (generic-parts.js family "connector").
 //
-//   AtriumConnectorGen.defaults(type)         -> a ready spec for header, socket, box, jst, terminal, cardedge
-//   AtriumConnectorGen.normalise(spec)        -> checked spec (throws with a plain message)
-//   AtriumConnectorGen.make(spec)             -> library def: symbol, footprint (IPC-style lands, courtyard,
+//   WaffleConnectorGen.defaults(type)         -> a ready spec for header, socket, box, jst, terminal, cardedge
+//   WaffleConnectorGen.normalise(spec)        -> checked spec (throws with a plain message)
+//   WaffleConnectorGen.make(spec)             -> library def: symbol, footprint (IPC-style lands, courtyard,
 //                                               silk pin-1 marker, assembly outline) and 3D height
-//   AtriumConnectorGen.layout(spec)           -> [{number, row, col, x, y}] pad positions in number order
+//   WaffleConnectorGen.layout(spec)           -> [{number, row, col, x, y}] pad positions in number order
 //
 // Spec: {type, pitch (mm), rows, cols (pins per row), numbering, gender, orientation, mount,
 // shrouded, key, pegs, split}. Numbering schemes:
@@ -19,10 +19,10 @@
 // collision checks; check them against the drawing of the part you buy.
 //
 // Placed connectors are generic parts: changing a parameter regenerates the definition (a new
-// deterministic id), and AtriumGenericParts.edit keeps the connections of every pin that still
+// deterministic id), and WaffleGenericParts.edit keeps the connections of every pin that still
 // exists (by pin number), refusing (unless forced) when connected pins would disappear.
-globalThis.AtriumConnectorGen = (() => {
-  const GP = () => globalThis.AtriumGenericParts, L = () => globalThis.AtriumLibrary;
+globalThis.WaffleConnectorGen = (() => {
+  const GP = () => globalThis.WaffleGenericParts, L = () => globalThis.WaffleLibrary;
   const G = 2.54, r6 = v => Math.round(v * 1e6) / 1e6 + 0;
   const fail = m => { throw Error(m); };
   const PITCHES = [1, 1.27, 2, 2.54, 3.5, 3.81, 5, 5.08];
@@ -271,6 +271,6 @@ globalThis.AtriumConnectorGen = (() => {
     fields: () => [], summary: def => ({type: def.generic.type, pitch: def.generic.pitch, rows: def.generic.rows, cols: def.generic.cols, numbering: def.generic.numbering,
       gender: def.generic.gender, orientation: def.generic.orientation, mount: def.generic.mount, gates: def.symbol?.parts || 1})
   };
-  if (globalThis.AtriumGenericParts) AtriumGenericParts.registerFamily("connector", impl);
+  if (globalThis.WaffleGenericParts) WaffleGenericParts.registerFamily("connector", impl);
   return Object.freeze({TYPES, PITCHES, NUMBERING, SHAPE_KEYS, defaults, normalise, layout, footprint, symbol, make, height, lead, impl});
 })();

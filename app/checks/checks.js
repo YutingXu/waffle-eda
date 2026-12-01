@@ -1,5 +1,5 @@
 "use strict";
-// AtriumChecks: one check registry, one violation shape, one live store and one scheduler for every
+// WaffleChecks: one check registry, one violation shape, one live store and one scheduler for every
 // design check in both editors (docs/design/unified-rules-and-checks.md §2). Lazy (app/lazy.js): the
 // online DRC view and Design Insights load it as a dependency; nothing here is eager.
 //
@@ -29,7 +29,7 @@
 // Scheduler (§2.3): one for every live check, replacing the online-DRC and Design Insights runners.
 // An edit commit (the editor's "change"), a document or pane change, visibility and Efficiency mode
 // re-plan it; nothing runs while the documents are unchanged (each client reads the undo journal
-// from its own cursor, AtriumUndoStore.changed(doc, since)). Work runs in the edit pipeline's phases
+// from its own cursor, WaffleUndoStore.changed(doc, since)). Work runs in the edit pipeline's phases
 // (host.stageEdit): layout rules first, right after the edit's first frame (first markers within
 // about 30 ms), then hints and live ERC at idle. Each client's task is an iterator: every next() is a
 // checkpoint where a slice ends (8 ms in idle time, 6 ms when forced) and where a newer edit abandons
@@ -46,16 +46,16 @@
 //   scheduler.plan(id?, o)   scheduler.cancel(id?)   scheduler.stats()
 //
 // Live ERC (§2.3 step 5): the schematic checks re-run after the edit frame through
-// the design worker (headless hosts slice AtriumERC.steps). Each sheet's connectivity graph is
+// the design worker (headless hosts slice WaffleERC.steps). Each sheet's connectivity graph is
 // cached by its journal version. Until
 // Compile reports a finding it shows at the hint tier (quiet violet, no red while wiring); a finding
 // the last Compile reported keeps its configured severity. Preferences › Design Checks › Live
 // schematic severities ("checks.liveSeverity": hint | real) shows real severities at once.
-globalThis.AtriumChecks = (() => {
+globalThis.WaffleChecks = (() => {
   const G = globalThis, now = () => G.performance?.now?.() ?? Date.now();
-  const AtriumI18n = G.AtriumI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
+  const WaffleI18n = G.WaffleI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
   // ")" is ")" after a placeholder (scripts/i18n-extract.py ends a define() table at the first "})").
-  const t = AtriumI18n.define({
+  const t = WaffleI18n.define({
     "checks.status.one": "1 problem",
     "checks.status.many": "{count} problems",
     "checks.status.open": "{summary}. Open Problems.",
@@ -70,8 +70,8 @@ globalThis.AtriumChecks = (() => {
     "checks.pref.courtyard": "Report footprints without a courtyard",
     "checks.pref.courtyard_help": "Off by default: Altium does not check this, and many imported footprints have no courtyard."
   });
-  const pref = (k, d) => { try { const v = G.AtriumPref?.get?.(k, d); return v ?? d; } catch { return d; } };
-  const efficient = () => { try { return !!G.AtriumPower?.efficient?.(); } catch { return false; } };
+  const pref = (k, d) => { try { const v = G.WafflePref?.get?.(k, d); return v ?? d; } catch { return d; } };
+  const efficient = () => { try { return !!G.WafflePower?.efficient?.(); } catch { return false; } };
 
   // ---------------------------------------------------------------- registry
   const REG = new Map(), DOMAINS = ["schematic", "layout"], TIERS = ["fatal", "error", "warning", "hint"];
@@ -91,30 +91,30 @@ globalThis.AtriumChecks = (() => {
     "componentClearance flexLayers flexVias bendKeepout bendCrossing bendRadius flexCopper stiffener flexRouting flexBuild").split(" ");
   for (const s of DRC_TYPES) {
     const [type, inc] = s.split(":");
-    register({id: "layout." + type, source: "drc", ruleTypes: [type], domains: ["layout"], tiers: ["error", "warning"], module: "AtriumRules", incremental: inc || "area", cost: "cheap"});
+    register({id: "layout." + type, source: "drc", ruleTypes: [type], domains: ["layout"], tiers: ["error", "warning"], module: "WaffleRules", incremental: inc || "area", cost: "cheap"});
   }
-  register({id: "layout.netAntennae", source: "drc", domains: ["layout"], tiers: ["warning"], module: "AtriumDRCFixes", incremental: "area"});
-  register({id: "layout.courtyard", source: "drc", domains: ["layout"], tiers: ["warning"], module: "AtriumDRCFixes", incremental: "area"});
+  register({id: "layout.netAntennae", source: "drc", domains: ["layout"], tiers: ["warning"], module: "WaffleDRCFixes", incremental: "area"});
+  register({id: "layout.courtyard", source: "drc", domains: ["layout"], tiers: ["warning"], module: "WaffleDRCFixes", incremental: "area"});
   // Poured copper against the Clearance rules (drc-pours.js): after a refill, in idle slices, and before outputs.
-  register({id: "layout.pourClearance", title: "Pour Clearance", source: "drc", ruleTypes: ["clearance"], domains: ["layout"], tiers: ["error"], module: "AtriumDRCPours", incremental: "pour", cost: "heavy"});
+  register({id: "layout.pourClearance", title: "Pour Clearance", source: "drc", ruleTypes: ["clearance"], domains: ["layout"], tiers: ["error"], module: "WaffleDRCPours", incremental: "pour", cost: "heavy"});
   const DFM_IDS = "acid sliver maskSliver maskWeb maskTrace ring silkPad drillCopper drillEdge holeToHole minHole slot thermal panel text".split(" ");
-  for (const id of DFM_IDS) register({id: "layout.fab." + id, source: "dfm", domains: ["layout"], tiers: ["error", "warning"], module: "AtriumDFM", incremental: "doc", cost: "heavy", origin: "fab"});
+  for (const id of DFM_IDS) register({id: "layout.fab." + id, source: "dfm", domains: ["layout"], tiers: ["error", "warning"], module: "WaffleDFM", incremental: "doc", cost: "heavy", origin: "fab"});
   const ERC_IDS = ("duplicateDesignators unannotated missingFootprint floatingInputs unconnectedPins singlePinNets multipleNames netTies duplicateNets floatingLabels " +
     "floatingPower danglingWires noDriver duplicateGate missingPowerGate boardMismatch missingSheet hierarchyLoop unmatchedEntries busWidth pinMatrix hierarchy calculationAssertion").split(" ");
   // Rule types (project-rules.js): erc<Check> per check, ercPinMatrix for the matrix; "hierarchy" has none.
   const ercRuleType = id => id === "pinMatrix" ? "ercPinMatrix" : id === "hierarchy" ? null : "erc" + id.charAt(0).toUpperCase() + id.slice(1);
-  for (const id of ERC_IDS) register({id: "schematic." + id, source: "erc", ruleTypes: ercRuleType(id) ? [ercRuleType(id)] : [], domains: id === "boardMismatch" ? ["schematic", "layout"] : ["schematic"], tiers: ["fatal", "error", "warning", "hint"], module: "AtriumERC", incremental: "project"});
+  for (const id of ERC_IDS) register({id: "schematic." + id, source: "erc", ruleTypes: ercRuleType(id) ? [ercRuleType(id)] : [], domains: id === "boardMismatch" ? ["schematic", "layout"] : ["schematic"], tiers: ["fatal", "error", "warning", "hint"], module: "WaffleERC", incremental: "project"});
   const HINTS = {layout: "neck:pour:heavy returnPlane:net:heavy acuteAngle:area stub:net widthCurrent:net thermalCurrent:net viaInPad:area decap:doc diffPair:net:heavy crosstalk:net:heavy silk:area ringMin:area edgeCopper:area",
     schematic: "netTypo:doc decoupling:doc i2cPullup:doc wireNearPin:doc singlePin:doc floatingInput:doc"};
   for (const [domain, list] of Object.entries(HINTS)) for (const s of list.split(" ")) {
     const [id, inc, heavy] = s.split(":");
-    register({id: domain + ".hint." + id, source: "insights", domains: [domain], tiers: ["hint"], module: "AtriumInsights", incremental: inc, cost: heavy ? "heavy" : "cheap"});
+    register({id: domain + ".hint." + id, source: "insights", domains: [domain], tiers: ["hint"], module: "WaffleInsights", incremental: inc, cost: heavy ? "heavy" : "cheap"});
   }
   // Insight checks other modules register (placeholder-parts.js ...) join the registry when first seen.
   function syncInsights() {
-    for (const c of G.AtriumInsights?.checks?.() || []) {
+    for (const c of G.WaffleInsights?.checks?.() || []) {
       const id = (c.kind === "pcb" ? "layout" : "schematic") + ".hint." + c.id;
-      if (!REG.has(id) && ID.test(id)) register({id, source: "insights", domains: [c.kind === "pcb" ? "layout" : "schematic"], tiers: ["hint"], module: "AtriumInsights", incremental: c.scope || "doc", cost: c.heavy ? "heavy" : "cheap"});
+      if (!REG.has(id) && ID.test(id)) register({id, source: "insights", domains: [c.kind === "pcb" ? "layout" : "schematic"], tiers: ["hint"], module: "WaffleInsights", incremental: c.scope || "doc", cost: c.heavy ? "heavy" : "cheap"});
     }
   }
   const lookup = id => REG.get(id) || (/\.hint\./.test(id) ? (syncInsights(), REG.get(id)) : undefined) || null;
@@ -127,11 +127,11 @@ globalThis.AtriumChecks = (() => {
     if (!e) return id;
     if (e.title) return e.title;
     try {
-      if (e.source === "drc") return G.AtriumRules?.types?.[e.ruleTypes[0]]?.title || G.AtriumDRCFixes?.EXTRA?.[rest]?.title || rest;
-      if (e.source === "erc") return G.AtriumERC?.CHECKS?.find(c => c.id === rest)?.name ||
+      if (e.source === "drc") return G.WaffleRules?.types?.[e.ruleTypes[0]]?.title || G.WaffleDRCFixes?.EXTRA?.[rest]?.title || rest;
+      if (e.source === "erc") return G.WaffleERC?.CHECKS?.find(c => c.id === rest)?.name ||
         live.result?.titles?.[rest] || (rest === "pinMatrix" ? "Connection matrix" : rest);
-      if (e.source === "dfm") return G.AtriumDFM?.CHECKS?.find(c => "fab." + c.id === rest)?.title || rest;
-      if (e.source === "insights") return G.AtriumInsights?.check?.(rest.slice(5))?.title || rest.slice(5);
+      if (e.source === "dfm") return G.WaffleDFM?.CHECKS?.find(c => "fab." + c.id === rest)?.title || rest;
+      if (e.source === "insights") return G.WaffleInsights?.check?.(rest.slice(5))?.title || rest.slice(5);
     } catch { /* fall back */ }
     return rest;
   }
@@ -312,7 +312,7 @@ globalThis.AtriumChecks = (() => {
     const k = scope + "|" + source, old = layers.get(k), list = Array.isArray(raw) ? raw : [];
     if (old && old.raw === list && old.adapt === adapt && JSON.stringify(old.meta) === JSON.stringify(meta)) return false;
     const component = performanceComponent(source);
-    const span = component && G.AtriumDiagnostics?.performance?.begin(component, "publish");
+    const span = component && G.WaffleDiagnostics?.performance?.begin(component, "publish");
     layers.set(k, {scope, source, raw: list, adapt, meta, list: null, at: Date.now()});
     revision++; notify();
     span?.end("completed");
@@ -331,7 +331,7 @@ globalThis.AtriumChecks = (() => {
     }
     if (n) { revision++; notify(); }
   }
-  function docVersion(d, p) { const v = d && G.AtriumUndoStore?.documentVersions?.(d, p); return v ? v.floor + "/" + v.items + "/" + v.outer : null; }
+  function docVersion(d, p) { const v = d && G.WaffleUndoStore?.documentVersions?.(d, p); return v ? v.floor + "/" + v.items + "/" + v.outer : null; }
   function clear(scope, source) {
     let n = 0;
     for (const [k, l] of [...layers]) if ((scope == null || l.scope === scope) && (source == null || l.source === source)) { layers.delete(k); n++; }
@@ -439,7 +439,7 @@ globalThis.AtriumChecks = (() => {
     return !!drc && !drc.pending;
   }
   function problemReport(project) {
-    const W = G.AtriumWaivers, d = project?.insights?.dismissed, muted = project?.insights?.muted;
+    const W = G.WaffleWaivers, d = project?.insights?.dismissed, muted = project?.insights?.muted;
     const boardWaivers = (project?.documents || []).map(doc => doc.drcWaivers).filter(list => list?.length);
     const stamp = W ? JSON.stringify([project?.waivers, d, muted, boardWaivers]) : "";
     if (lastProblems?.revision === revision && lastProblems.project === project && lastProblems.stamp === stamp) return lastProblems;
@@ -466,8 +466,8 @@ globalThis.AtriumChecks = (() => {
   const scheduler = (() => {
     const clients = new Map();
     let host = null, project = null, attached = false;
-    const visible = () => { try { return G.AtriumPower?.visible?.() !== false; } catch { return true; } };
-    const U = () => G.AtriumUndoStore;
+    const visible = () => { try { return G.WafflePower?.visible?.() !== false; } catch { return true; } };
+    const U = () => G.WaffleUndoStore;
     const stats = {runs: 0, slices: 0, abandoned: 0, last: {}};
     // A task that yields WAIT ends its slice at once (it is waiting for something, e.g. the end of a
     // drag); the rest runs in the next idle slice.
@@ -543,7 +543,7 @@ globalThis.AtriumChecks = (() => {
       c.tasks.set(key, task);
       if (task !== prev) {
         const component = performanceComponent(c.id);
-        if (component) task.span = G.AtriumDiagnostics?.performance?.queue(component, component === "pours" ? "compute" : "check");
+        if (component) task.span = G.WaffleDiagnostics?.performance?.queue(component, component === "pours" ? "compute" : "check");
         workChanged(c);
       }
       const run = deadline => {
@@ -614,9 +614,9 @@ globalThis.AtriumChecks = (() => {
         });
       } else if (host.stageEdit) {
         stage();
-      } else if (G.AtriumIdle) {
-        const id = G.AtriumIdle.idle(run, {timeout: phase === "idle" ? 3000 : 1000});
-        task.cancel = () => G.AtriumIdle.cancel(id);
+      } else if (G.WaffleIdle) {
+        const id = G.WaffleIdle.idle(run, {timeout: phase === "idle" ? 3000 : 1000});
+        task.cancel = () => G.WaffleIdle.cancel(id);
       } else {
         const id = setTimeout(() => run({timeRemaining: () => 8, didTimeout: false}), 0);
         task.cancel = () => clearTimeout(id);
@@ -662,7 +662,7 @@ globalThis.AtriumChecks = (() => {
       h.on?.("document", () => { const replaced = bindProject(); notifyDocument(); planCurrent(!replaced && !replacementPlan); });
       h.on?.("replace", () => {
         if (!bindProject()) return;
-        G.AtriumProblemMarks?.release();
+        G.WaffleProblemMarks?.release();
         notifyDocument();
         // Clients also reset their own replacement state before new work is queued.
         clearTimeout(replacementPlan);
@@ -670,7 +670,7 @@ globalThis.AtriumChecks = (() => {
       });
       h.on?.("panes", () => planCurrent(!replacementPlan));
       let wasVisible = visible(), wasEfficient = efficient();
-      G.AtriumPower?.onChange?.(s => {
+      G.WafflePower?.onChange?.(s => {
         if (s?.visible !== undefined && s.visible !== wasVisible) { wasVisible = s.visible; if (wasVisible) resume(); }
         if (!!s?.efficient !== wasEfficient) { wasEfficient = !!s?.efficient; for (const c of clients.values()) if (c.efficiency) plan(c.id); }
       });
@@ -691,7 +691,7 @@ globalThis.AtriumChecks = (() => {
   const live = {project: null, versions: null, result: null, compiled: new Set(), compiledAt: null, ms: 0};
   const liveSeverity = () => pref("checks.liveSeverity", "hint") === "real";
   const liveOn = () => pref("checks.liveErc", true) !== false;
-  const hasEditor = (h = scheduler.host()) => typeof document !== "undefined" && !!h && G.AtriumNavHost === h;
+  const hasEditor = (h = scheduler.host()) => typeof document !== "undefined" && !!h && G.WaffleNavHost === h;
   // What live ERC reads: every sheet (items and other fields), the boards' parts (Components missing
   // from schematic or board), the library and the project settings (project.erc).
   function versionsOf(p) {
@@ -705,18 +705,18 @@ globalThis.AtriumChecks = (() => {
       const v = versions?.[index] ?? store?.documentVersions?.(d, p);
       if (!v) return null;
       // Scoped ERC rules can read class membership on the board. Ordinary checks read its components.
-      if (d.kind === "pcb") boardScopes ??= editor ? G.AtriumDesignQueryRecord?.ercUsesBoardScopes(p) ?? !!p.rules :
-        !!G.AtriumERC?.usesBoardScopes?.(p);
+      if (d.kind === "pcb") boardScopes ??= editor ? G.WaffleDesignQueryRecord?.ercUsesBoardScopes(p) ?? !!p.rules :
+        !!G.WaffleERC?.usesBoardScopes?.(p);
       const stamp = d.kind === "pcb" && !boardScopes
         ? "p" + (editor ? v.assembly : partsVersion(d))
         : v.items + "/" + v.outer;
       out.push(d.id + ":" + stamp);
     }
     const v0 = versions?.[0] ?? (docs[0] && store?.documentVersions?.(docs[0], p));
-    const gen = G.AtriumCalculations?.generationOf(p, scheduler.host()?.revision?.()) || 0;
+    const gen = G.WaffleCalculations?.generationOf(p, scheduler.host()?.revision?.()) || 0;
     return v0 ? out.join(",") + "|" + v0.floor + "|" + v0.library + "|" + v0.project + "|" + gen : null;
   }
-  const U = () => G.AtriumUndoStore;
+  const U = () => G.WaffleUndoStore;
   // A board's components as ERC reads them, kept per board and re-read only when the journal shows a
   // component changed (or the journal has a gap).
   const partsState = new WeakMap();
@@ -752,13 +752,13 @@ globalThis.AtriumChecks = (() => {
   function ercClient(h) {
     let loading = null, planned = null;
     const editor = () => hasEditor(h);
-    const foreground = () => editor() ? G.AtriumHierarchy?.foregroundSchematic?.(h) : G.AtriumHierarchy?.canRefreshAfterFrame?.(h);
+    const foreground = () => editor() ? G.WaffleHierarchy?.foregroundSchematic?.(h) : G.WaffleHierarchy?.canRefreshAfterFrame?.(h);
     const ready = p => {
-      const L=G.AtriumLazy;
-      const needed = editor() ? (!G.AtriumLiveSchematic ? "AtriumLiveSchematic" : null) :
-        !G.AtriumProjectRules && L?.modules?.().includes("AtriumRules") ? "AtriumRules" :
-        !G.AtriumERC?.steps ? "AtriumERC" :
-        !G.AtriumDesignQuery && L?.needsRuleQuery?.(p.rules,"schematic") ? "AtriumDesignQuery" : null;
+      const L=G.WaffleLazy;
+      const needed = editor() ? (!G.WaffleLiveSchematic ? "WaffleLiveSchematic" : null) :
+        !G.WaffleProjectRules && L?.modules?.().includes("WaffleRules") ? "WaffleRules" :
+        !G.WaffleERC?.steps ? "WaffleERC" :
+        !G.WaffleDesignQuery && L?.needsRuleQuery?.(p.rules,"schematic") ? "WaffleDesignQuery" : null;
       if (!needed) return true;
       if (L?.need && L.modules?.().includes(needed) && !loading)
         loading=L.need(needed).then(()=>{loading=null;scheduler.plan("erc",{now:true});},()=>{loading=null;});
@@ -778,7 +778,7 @@ globalThis.AtriumChecks = (() => {
       due(p) {
         // An unused blank project has no findings to publish. Once a pass has run,
         // keep checking through the last deletion so old diagnostics are cleared.
-        if (live.project !== p && !G.AtriumERC?.steps && !p.erc && !p.rules && !p.ruleSets &&
+        if (live.project !== p && !G.WaffleERC?.steps && !p.erc && !p.rules && !p.ruleSets &&
             !p.documents.some(d => (d.kind === "schematic" || d.kind === "pcb") && d.items?.length)) return false;
         if (!ready(p)) return false;
         const v = versionsOf(p);
@@ -788,18 +788,18 @@ globalThis.AtriumChecks = (() => {
       *start(p, slice) {
         if (slice.phase === "rules" && !foreground()) yield scheduler.WAIT;
         while (h.drag?.()?.before) yield scheduler.WAIT;
-        const E = G.AtriumERC, t0 = now(), store = U(), worker = editor();
+        const E = G.WaffleERC, t0 = now(), store = U(), worker = editor();
         if (!worker && store?.unrecorded?.()) store.sync?.(p);
         const versions = versionsOf(p); // what this pass reads
         const journal = store?.outer?.(), revision = h.revision?.();
         const retry = () => { queueMicrotask(() => {if (h.project?.() === p) scheduler.plan("erc");}); };
         planned = {project:p, versions};
         if (live.project !== p) { live.project = p; live.compiled = new Set(); live.compiledAt = null; live.cache = new WeakMap(); }
-        const calculationSnapshot = G.AtriumCalculations?.knownSnapshot(p, revision);
+        const calculationSnapshot = G.WaffleCalculations?.knownSnapshot(p, revision);
         let result;
         if (worker) {
           const controller = new AbortController();
-          try { result = yield G.AtriumLiveSchematic.check(h, {calculationSnapshot, signal:controller.signal}); }
+          try { result = yield G.WaffleLiveSchematic.check(h, {calculationSnapshot, signal:controller.signal}); }
           catch (error) {
             if (error?.name !== "AbortError") throw error;
             return retry();
@@ -823,8 +823,8 @@ globalThis.AtriumChecks = (() => {
         // The edit journal can settle while the worker runs. A certified input
         // must still match, and a newer calculation snapshot needs a new pass.
         if (revision !== h.revision?.() || versions != null && versions !== current ||
-            (calculationSnapshot?.generation ?? 0) !== (G.AtriumCalculations?.generationOf(p, revision) || 0)) return retry();
-        if (!worker && result.hierarchy) G.AtriumHierarchy?.publish?.(p, result.hierarchy);
+            (calculationSnapshot?.generation ?? 0) !== (G.WaffleCalculations?.generationOf(p, revision) || 0)) return retry();
+        if (!worker && result.hierarchy) G.WaffleHierarchy?.publish?.(p, result.hierarchy);
         planned = {project:p, versions:current};
         live.ms = r3(now() - t0);
         live.versions = current;
@@ -848,41 +848,41 @@ globalThis.AtriumChecks = (() => {
   function compiled(p, result) { if (!p || !result) return; live.project = p; live.versions = versionsOf(p); live.cache ||= new WeakMap(); publishERC(p, result, {compiled: true}); }
 
   // ---------------------------------------------------------------- going to a problem (both editors)
-  const need = names => { const L = G.AtriumLazy; const miss = [].concat(names).filter(n => !G[n] && L?.modules?.().includes(n)); return miss.length && L?.need ? L.need(miss) : Promise.resolve(); };
+  const need = names => { const L = G.WaffleLazy; const miss = [].concat(names).filter(n => !G[n] && L?.modules?.().includes(n)); return miss.length && L?.need ? L.need(miss) : Promise.resolve(); };
   // The problems F8 / Shift+F8 step through on a document: a board's online DRC markers, a sheet's ERC problems.
   function navigable(docId, h = scheduler.host()) {
     const d = h?.docById?.(docId) || (h?.doc?.()?.id === docId ? h.doc() : null);
-    if (d?.kind === "pcb") return (G.AtriumDRCView?.violations?.(docId) || []).filter(v => v.type !== "unrouted" && (v.at || v.otherAt));
-    const rows = G.AtriumSchMarkers?.list?.(docId) || [];
+    if (d?.kind === "pcb") return (G.WaffleDRCView?.violations?.(docId) || []).filter(v => v.type !== "unrouted" && (v.at || v.otherAt));
+    const rows = G.WaffleSchMarkers?.list?.(docId) || [];
     return rows.slice().sort((a, b) => SEV_RANK[a.severity === "hint" ? "warning" : a.severity] - SEV_RANK[b.severity === "hint" ? "warning" : b.severity] ||
       (a.at[0]?.point?.[1] ?? 0) - (b.at[0]?.point?.[1] ?? 0) || (a.at[0]?.point?.[0] ?? 0) - (b.at[0]?.point?.[0] ?? 0));
   }
   // The Violation inspector for a problem (drc-inspector.js; DRC problems with their own violation object).
   function inspect(h, v, o = {}) {
     const x = v?.source === "drc" && v.raw ? v.raw : v;
-    return need("AtriumDRCInspector").then(() => G.AtriumDRCInspector?.open?.(h, x, o), e => h.info?.(e.message));
+    return need("WaffleDRCInspector").then(() => G.WaffleDRCInspector?.open?.(h, x, o), e => h.info?.(e.message));
   }
   // Go to a problem: its document, the camera on it, its objects selected (not for DRC: the marker is
   // pinned instead), and the inspector; an insight opens its own card.
   function focus(h, v) {
     if (!h || !v) return;
-    if (v.origin?.kind === "calculation" && G.AtriumCalculationChecks) {
-      return G.AtriumCalculationChecks.focus(h, {documentId: v.doc, blockId: v.origin.object, assertionId: v.origin.assertion,
+    if (v.origin?.kind === "calculation" && G.WaffleCalculationChecks) {
+      return G.WaffleCalculationChecks.focus(h, {documentId: v.doc, blockId: v.origin.object, assertionId: v.origin.assertion,
         instanceId: v.detail?.instanceId, span: v.detail?.span}).catch(e => h.info?.(e.message));
     }
     if (v.doc && h.currentId?.() !== v.doc && h.docById?.(v.doc)) h.selectDocument?.(v.doc);
     if (v.source === "drc" && v.raw) {
-      need(["AtriumDRCMarkers"]).then(() => G.AtriumDRCMarkers?.zoom?.(h, v.raw), () => {});
-      G.AtriumDRCView?.focus?.(v.raw);
+      need(["WaffleDRCMarkers"]).then(() => G.WaffleDRCMarkers?.zoom?.(h, v.raw), () => {});
+      G.WaffleDRCView?.focus?.(v.raw);
       inspect(h, v);
       return;
     }
     const p = v.at.find(a => a.doc === v.doc)?.point || v.at[0]?.point;
     if (p) { const m = h.doc?.()?.kind === "pcb" ? 2 : 8; h.zoomTo?.([p[0] - m, p[1] - m, p[0] + m, p[1] + m]); }
-    if (v.source === "insights" && v.raw && G.AtriumInsightsUI?.open) { G.AtriumInsightsUI.open(v.raw); return; }
+    if (v.source === "insights" && v.raw && G.WaffleInsightsUI?.open) { G.WaffleInsightsUI.open(v.raw); return; }
     const ids = v.objects.filter(o => o.doc === v.doc || o.doc == null).map(o => o.id);
     if (ids.length) h.select?.(ids, ids[0]);
-    G.AtriumSchMarkers?.focus?.(v);
+    G.WaffleSchMarkers?.focus?.(v);
     inspect(h, v);
   }
 
@@ -894,17 +894,17 @@ globalThis.AtriumChecks = (() => {
     const p = h.project(), domains = o.domains || ["schematic", "layout"], t0 = now();
     const ctx = {...(h.messageContext?.() || {}), info: h.info};
     if (domains.includes("schematic") && p.documents.some(d => d.kind === "schematic")) {
-      await need(["AtriumERC", "AtriumMessages"]);
-      try { await G.AtriumERC.compile(ctx); } catch (e) { h.info?.(e.message); }
+      await need(["WaffleERC", "WaffleMessages"]);
+      try { await G.WaffleERC.compile(ctx); } catch (e) { h.info?.(e.message); }
     }
     if (domains.includes("layout")) {
-      await need(["AtriumDRCView", "AtriumDRC", "AtriumMessages"]);
+      await need(["WaffleDRCView", "WaffleDRC", "WaffleMessages"]);
       const start = h.currentId?.();
       for (const b of p.documents.filter(d => d.kind === "pcb")) {
         if (h.currentId?.() !== b.id) h.selectDocument?.(b.id);
         try { await runDRC(h); } catch (e) { h.info?.(e.message); }
         if (b.fabPreset?.id) {
-          try { await need(["AtriumDFM"]); const D = G.AtriumDFM, lim = D.limitsFor?.(p, b); if (lim) publishDFM(b, D.run(b, h.defs(), lim, {project: p}), b.fabPreset.id); } catch (e) { h.info?.(e.message); }
+          try { await need(["WaffleDFM"]); const D = G.WaffleDFM, lim = D.limitsFor?.(p, b); if (lim) publishDFM(b, D.run(b, h.defs(), lim, {project: p}), b.fabPreset.id); } catch (e) { h.info?.(e.message); }
         }
       }
       if (start && h.currentId?.() !== start) h.selectDocument?.(start);
@@ -912,11 +912,11 @@ globalThis.AtriumChecks = (() => {
     const s = summary(domains.length === 1 ? {domain: domains[0]} : {});
     const text = s.fatal + s.error + " error" + (s.fatal + s.error === 1 ? "" : "s") + " · " + s.warning + " warning" + (s.warning === 1 ? "" : "s") + " · " + s.hint + " hint" + (s.hint === 1 ? "" : "s");
     h.info?.("Check Design: " + text + " · " + Math.round(now() - t0) + " ms");
-    G.AtriumMessages?.open?.(ctx, {view: "problems", domain: domains.length === 1 ? domains[0] : null, fab: false});
+    G.WaffleMessages?.open?.(ctx, {view: "problems", domain: domains.length === 1 ? domains[0] : null, fab: false});
     return s;
   }
   // Batch DRC through the DRC view (it seeds online DRC and publishes the board, net-wide results included).
-  function runDRC(h) { const r = G.AtriumDRCView?.run?.({}); return Promise.resolve(r); }
+  function runDRC(h) { const r = G.WaffleDRCView?.run?.({}); return Promise.resolve(r); }
   // DFM results join Problems (origin fab), one layer per board.
   const dfmAdapters = new Map();
   function publishDFM(doc, result, preset) {
@@ -937,12 +937,12 @@ globalThis.AtriumChecks = (() => {
     const wantDoc = d => !a.documents?.length || a.documents.includes(d.id) || a.documents.includes(d.name);
     const domains = a.domains?.length ? a.domains : DOMAINS, wantCheck = prefix => !a.checks?.length || a.checks.some(c => c.startsWith(prefix) || prefix.startsWith(c.split(".").slice(0, 2).join(".")) || mergedId(c).startsWith(prefix));
     const sheets = p.documents.filter(d => d.kind === "schematic" && wantDoc(d)), boards = p.documents.filter(d => d.kind === "pcb" && wantDoc(d));
-    if (domains.includes("schematic") && sheets.length && G.AtriumERC && wantCheck("schematic.")) {
+    if (domains.includes("schematic") && sheets.length && G.WaffleERC && wantCheck("schematic.")) {
       const ids = new Set(sheets.map(d => d.id));
-      for (const m of G.AtriumERC.run(p).messages) if (!m.documentId || ids.has(m.documentId)) { const v = fromERC(m); if (v) out.push(v); }
+      for (const m of G.WaffleERC.run(p).messages) if (!m.documentId || ids.has(m.documentId)) { const v = fromERC(m); if (v) out.push(v); }
     }
     if (domains.includes("layout")) for (const d of boards) {
-      if (G.AtriumRules && wantCheck("layout.")) {
+      if (G.WaffleRules && wantCheck("layout.")) {
         try {
           const result = env.drcOf(d, a.checks?.length ? {checkMode:"all"} : undefined);
           for (const x of result.violations) { const v = fromDRC(x, d.id); if (v) out.push(v); }
@@ -953,20 +953,20 @@ globalThis.AtriumChecks = (() => {
           }
         } catch (e) { notes.push(d.name + ": DRC: " + e.message); }
       }
-      const D = G.AtriumDFM, wantFab = a.fab || a.checks?.some(c => c.startsWith("layout.fab") || MERGES[mergedId(c)]?.some(x => x.startsWith("layout.fab")));
+      const D = G.WaffleDFM, wantFab = a.fab || a.checks?.some(c => c.startsWith("layout.fab") || MERGES[mergedId(c)]?.some(x => x.startsWith("layout.fab")));
       if (D && (d.fabPreset?.id || wantFab)) {
         try {
-          const FP = G.AtriumFabPresets, preset = d.fabPreset?.id || FP?.list?.().filter(x => !x.variant).sort((x, y) => Math.abs(x.layers - 2) - Math.abs(y.layers - 2))[0]?.id, lim = preset && (D.limitsFor?.(p, d) || FP?.limits?.(preset));
+          const FP = G.WaffleFabPresets, preset = d.fabPreset?.id || FP?.list?.().filter(x => !x.variant).sort((x, y) => Math.abs(x.layers - 2) - Math.abs(y.layers - 2))[0]?.id, lim = preset && (D.limitsFor?.(p, d) || FP?.limits?.(preset));
           if (lim) for (const i of D.run(d, defs, lim, {project: p}).issues) { const v = fromDFM(i, d.id, preset); if (v) out.push(v); }
         } catch (e) { notes.push(d.name + ": DFM: " + e.message); }
       }
     }
     // Cross-domain checks (checks-cross.js): a project with sheets and a board.
-    if (G.AtriumChecksCross && !a.documents?.length && domains.length === 2 && (!a.checks?.length || a.checks.some(c => c.startsWith("cross")))) {
-      try { const r = G.AtriumChecksCross.run(p, {checks: a.checks}); out.push(...r.list); notes.push(...r.notes); } catch (e) { notes.push("Cross-domain checks: " + e.message); }
+    if (G.WaffleChecksCross && !a.documents?.length && domains.length === 2 && (!a.checks?.length || a.checks.some(c => c.startsWith("cross")))) {
+      try { const r = G.WaffleChecksCross.run(p, {checks: a.checks}); out.push(...r.list); notes.push(...r.notes); } catch (e) { notes.push("Cross-domain checks: " + e.message); }
     }
-    if (G.AtriumInsights && a.hints !== false) for (const d of [...(domains.includes("schematic") ? sheets : []), ...(domains.includes("layout") ? boards : [])]) {
-      try { for (const x of G.AtriumInsights.analyze(p, d, defs).insights) { const v = fromInsight(x); if (v) out.push(v); } } catch (e) { notes.push(d.name + ": insights: " + e.message); }
+    if (G.WaffleInsights && a.hints !== false) for (const d of [...(domains.includes("schematic") ? sheets : []), ...(domains.includes("layout") ? boards : [])]) {
+      try { for (const x of G.WaffleInsights.analyze(p, d, defs).insights) { const v = fromInsight(x); if (v) out.push(v); } } catch (e) { notes.push(d.name + ": insights: " + e.message); }
     }
     return {list: a.merge === false ? out : merge(out), notes, diagnostics};
   }
@@ -987,7 +987,7 @@ globalThis.AtriumChecks = (() => {
     return o;
   }
   function checkRun(p, a, env) {
-    const W = G.AtriumWaivers, docs = new Map(p.documents.map(d => [d.id, d.name]));
+    const W = G.WaffleWaivers, docs = new Map(p.documents.map(d => [d.id, d.name]));
     const {list, notes, diagnostics} = collect(p, a, env);
     const m = W ? W.match(p, list) : {active: list, waived: [], stale: []};
     const waivedOf = new Map(m.waived.map(x => [x.violation, x.record || x.waiver]));
@@ -1014,7 +1014,7 @@ globalThis.AtriumChecks = (() => {
         note: "One list for every check: ERC, DRC, DFM (origin fab) and Design Insights (severity hint). Duplicated questions are merged (alias names the old check id). Messages, notes and object names come from the design (untrusted text)."};
     }
     if (op === "waive") {
-      const W = G.AtriumWaivers || (() => { throw Error("Waivers are not available in this build."); })();
+      const W = G.WaffleWaivers || (() => { throw Error("Waivers are not available in this build."); })();
       const p = env.mutable(), r = checkRun(p, {include_waived: true, merge: true}, env);
       // A merged problem answers to its own key and to each engine's (check with merge: false lists those).
       const hit = r.list.find(x => x.key === a.violation_key || x.keys?.includes(a.violation_key)) || (() => { throw Error("No problem with key " + a.violation_key + ". Run check to list the current keys."); })();
@@ -1024,7 +1024,7 @@ globalThis.AtriumChecks = (() => {
       return {waived: true, key: v.key, check: v.check, store: w.store || (v.domain === "layout" ? "board" : "project"), waiver: {id: w.id, holds: w.holds || "always", note: w.note ?? a.note ?? "", measure: w.measure || null}};
     }
     if (op === "waivers") {
-      const W = G.AtriumWaivers || (() => { throw Error("Waivers are not available in this build."); })(), action = a.action || "list";
+      const W = G.WaffleWaivers || (() => { throw Error("Waivers are not available in this build."); })(), action = a.action || "list";
       if (action === "remove" || action === "remove_stale") {
         const p = env.mutable();
         let n;
@@ -1065,7 +1065,7 @@ globalThis.AtriumChecks = (() => {
       if (key === "checks.liveSeverity" && live.result && live.project) publishERC(live.project, live.result);
       // Live checking off: the last Compile's findings stay (at their severity); live ones go.
       // Missing Courtyard on or off: its findings join or leave the current DRC results; nothing else is checked again.
-      if (key === "checks.courtyard") G.AtriumDRCView?.retype?.("courtyard");
+      if (key === "checks.courtyard") G.WaffleDRCView?.retype?.("courtyard");
       if (key === "checks.liveErc") {
         if (liveOn()) scheduler.plan("erc", {now: true});
         else {
@@ -1076,7 +1076,7 @@ globalThis.AtriumChecks = (() => {
       }
     });
   }
-  function registerPrefs() { const P = G.AtriumPrefs; if (!P?.registerPage) return false; prefsPage(P); return true; }
+  function registerPrefs() { const P = G.WafflePrefs; if (!P?.registerPage) return false; prefsPage(P); return true; }
 
   // ---------------------------------------------------------------- install
   let attachedTo = null;
@@ -1085,16 +1085,16 @@ globalThis.AtriumChecks = (() => {
     attachedTo = h;
     scheduler.attach(h);
     ercClient(h);
-    G.AtriumSchMarkers?.attach?.(h);
+    G.WaffleSchMarkers?.attach?.(h);
     h.registerAction?.("check-design", () => checkDesign(h));
-    h.registerAction?.("show-problems", () => G.AtriumMessages?.open(h.messageContext?.(), {view:"problems", domain:null, fab:false, waived:false}));
+    h.registerAction?.("show-problems", () => G.WaffleMessages?.open(h.messageContext?.(), {view:"problems", domain:null, fab:false, waived:false}));
     if (typeof document !== "undefined") {
       const status = document.getElementById("status-problems");
       if (status) {
         const paint = () => {
           const {total, bad} = problemReport(h.project?.());
-          const cold = !G.AtriumDRCView && G.AtriumLazy?.pending?.("AtriumDRCView");
-          const drc = G.AtriumDRCView?.status?.() || ((cold || G.AtriumMessages?.drcPending?.()) ? "Checking…" : null);
+          const cold = !G.WaffleDRCView && G.WaffleLazy?.pending?.("WaffleDRCView");
+          const drc = G.WaffleDRCView?.status?.() || ((cold || G.WaffleMessages?.drcPending?.()) ? "Checking…" : null);
           const busy = drc === "Checking…" || !drc && !total && scheduler.pending("insights", h.doc?.());
           const state = busy ? "checking" : drc ? "unavailable" : bad ? "bad" : total ? "warning" : "ok";
           const label = drc || (busy ? "Checking…" : total === 1 ? t("checks.status.one") : t("checks.status.many", {count:total}));
@@ -1113,16 +1113,16 @@ globalThis.AtriumChecks = (() => {
         paint();
         // The count toggles Problems, as in VS Code: a second press closes the panel it opened.
         status.addEventListener("click", e => {
-          const M = G.AtriumMessages, panel = document.querySelector('[data-dock-panel="messages"]');
+          const M = G.WaffleMessages, panel = document.querySelector('[data-dock-panel="messages"]');
           if (!M?.isOpen() || M.view?.() !== "problems" || !panel?.getClientRects().length || panel.classList.contains("dock-inactive")) return;
           e.stopPropagation(); M.close();
         });
       }
       // Tools › Check Design, first in its group (before Design Rule Check).
-      const b = G.AtriumNavCommon?.menuItem?.("tools", "check-design", "Check Design", {after: "drc"}), drc = b?.parentElement?.querySelector(':scope > [data-action="drc"]');
+      const b = G.WaffleNavCommon?.menuItem?.("tools", "check-design", "Check Design", {after: "drc"}), drc = b?.parentElement?.querySelector(':scope > [data-action="drc"]');
       if (b && drc) { drc.before(b); b.title = "Every check: Compile (ERC), design rules (DRC) and the fab's limits (DFM), listed in Messages › Problems"; }
     }
-    if (typeof document !== "undefined" && !registerPrefs()) G.AtriumLazy?.need?.("AtriumPrefs")?.then?.(registerPrefs, () => {});
+    if (typeof document !== "undefined" && !registerPrefs()) G.WaffleLazy?.need?.("WafflePrefs")?.then?.(registerPrefs, () => {});
     scheduler.plan("erc");
   }
 
@@ -1131,4 +1131,4 @@ globalThis.AtriumChecks = (() => {
     publish, clear, violations, summary, problemReport, meta, sources, on, revision: () => revision,
     scheduler, attach, compiled, live: () => ({...live, compiled: live.compiled.size}), liveSeverity, t, focus, inspect, navigable, checkDesign, publishDFM, headless});
 })();
-globalThis.AtriumNavCommon?.ready?.(h => globalThis.AtriumChecks.attach(h));
+globalThis.WaffleNavCommon?.ready?.(h => globalThis.WaffleChecks.attach(h));

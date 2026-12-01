@@ -8,7 +8,7 @@ const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "net-ties", "parts", "spatial", "board-shape", "stackup", "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals",
   "design-query-record", "rules", "project-rules", "viastack", "polygon-pour", "zip", "vectorize", "pcb-text-rich", "pcb-text", "designator-place", "fab-outputs", "diagnostics", "drc-pours", "drc"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, P = AtriumDRCPours, PP = AtriumPolygonPour, R = AtriumRules;
+const A = Waffle, P = WaffleDRCPours, PP = WafflePolygonPour, R = WaffleRules;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
 const rules = gap => ({...R.defaults(), defaults: {...R.defaults().defaults, clearance: gap}});
@@ -41,11 +41,11 @@ test("a polygon poured with its own clearance below the rule is reported, settin
 });
 
 test("only rule scopes read by pour clearance invalidate its incremental index", () => {
-  const scope = AtriumDesignQueryRecord.selector("componentclass", "All Components");
+  const scope = WaffleDesignQueryRecord.selector("componentclass", "All Components");
   for (const [type, expected] of [["matchedLengths", "incremental"], ["clearance", "full"]]) {
     const doc = pour(board(.1), .2), defs = new Map(), book = R.migrate(rules(.2));
     book.list.push({id:"class-scope",name:"Components",type,enabled:true,priority:1,scope,
-      ...(type === "clearance" ? {scope2:AtriumDesignQueryRecord.selector("all"),gap:.5} : {tolerance:.5})});
+      ...(type === "clearance" ? {scope2:WaffleDesignQueryRecord.selector("all"),gap:.5} : {tolerance:.5})});
     const track = doc.items.find(item => item.id === "sig"), session = P.session();
     for (let seq = 0; seq < 3; seq++) {
       track.width += .02;
@@ -60,17 +60,17 @@ test("only rule scopes read by pour clearance invalidate its incremental index",
 });
 
 test("batch tallies regular and poured copper under the same rule and cap", () => {
-  const d = pour(board(.1), .2), D = AtriumDRC, defs = new Map(), book = rules(.2);
+  const d = pour(board(.1), .2), D = WaffleDRC, defs = new Map(), book = rules(.2);
   d.items.push({id: "late", kind: "via", net: "SIG", layer: "Multi", x: 15, y: 5, diameter: .6, drill: .3},
     {id: "sig2", kind: "track", net: "OTHER", layer: "Top", width: .25, points: [[8, 10.3], [22, 10.3]]});
   const types = ["clearance"], base = D.run(d, defs, book, {types}), pours = P.verify(d, defs, book).violations;
   assert.ok(base.violations.length && pours.length > 1);
   let reported;
-  const recording = AtriumDiagnostics.startPerformance();
+  const recording = WaffleDiagnostics.startPerformance();
   let full;
   try {
     full = D.batch(d, defs, book, {types, onPours: v => reported = v});
-    const rows = AtriumDiagnostics.performanceSnapshot().rows;
+    const rows = WaffleDiagnostics.performanceSnapshot().rows;
     assert.equal(rows.length,1,"manual DRC records the combined clearance check once");
     assert.equal(rows[0].component,"drc");
     assert.equal(rows[0].operation,"check");
@@ -98,7 +98,7 @@ test("stale fill under other copper is reported", () => {
 
 test("a pour keeps the DRC's gap to an unplated land of another net, and clear of its own net's", () => {
   // The land keeps its pad's net (connectivity.js, rules.js extract): the pour clears it by the rule for that net.
-  const set = R.create(), scope = AtriumDesignQueryRecord.selector;
+  const set = R.create(), scope = WaffleDesignQueryRecord.selector;
   set.list.unshift({id: "mh-gap", type: "clearance", name: "MH", comment: "", enabled: true, priority: 1, scope: scope("net", "MH"), scope2: scope("all"), gap: .6});
   R.validate(set);
   const mh = net => ({id: "mh", kind: "pad", number: "1", net, x: 15, y: 15, w: 4, h: 4, shape: "round", layer: "Multi", drill: 2, plated: false});
@@ -109,12 +109,12 @@ test("a pour keeps the DRC's gap to an unplated land of another net, and clear o
   d = make("GND");
   assert.deepEqual(P.verify(d, new Map(), set).violations, []);
   require(require("../support/app-source-paths.cjs").appFile("connectivity.js"));
-  const C = AtriumConnectivity.inspect(d, new Map());
+  const C = WaffleConnectivity.inspect(d, new Map());
   assert.deepEqual([C.shorts.length, C.airwires.length], [0, 0], "the pour keeps clear of its own net's land, which the ratsnest does not ask for");
 });
 
 test("pour extraction matches full DRC for persisted footprint nets, ties, and stack order", () => {
-  const d = pour(board(), .2), tie = AtriumParts.catalogue.find(def => def.id === "std-nettie-2");
+  const d = pour(board(), .2), tie = WaffleParts.catalogue.find(def => def.id === "std-nettie-2");
   const land = {x:0, y:0, w:.9, h:.9, shape:"round", layer:"Multi", drill:.25};
   const footprint = {id:"footprint-definition", footprint:{pads:[
     {...land, number:"1", net:"Footprint net"}, {...land, number:"2", x:1.2, net:"Overridden net"}, {...land, number:"3", x:2.4},
@@ -164,18 +164,18 @@ test("pour extraction matches full DRC for persisted footprint nets, ties, and s
 test("outputs verify poured copper before they are made", () => {
   const d = pour(board(.1), .2), project = {format: "atrium", version: 1, formatVersion: "1.4", name: "P", library: [], documents: [d]};
   d.rules = rules(.2);
-  const model = AtriumFabOutputs.analyse(project, d);
+  const model = WaffleFabOutputs.analyse(project, d);
   assert.ok(model.pourClearance?.length >= 1, "the model carries the violations");
   assert.ok([...model.notes.keys()].some(m => /Poured copper is closer to other copper than the Clearance rules allow/.test(m)), "the outputs warn");
 });
 
 function observePourWork(d, rules, options = {}) {
-  const source = AtriumPCBPours;
+  const source = WafflePCBPours;
   const counts = {extract:0,contours:0,edgeBands:0};
-  globalThis.AtriumRules = {...R,kit:{...R.kit,extract(...args){
+  globalThis.WaffleRules = {...R,kit:{...R.kit,extract(...args){
     counts.extract++;return R.kit.extract(...args);
   }}};
-  globalThis.AtriumPCBPours = {...source,contours(...args){
+  globalThis.WafflePCBPours = {...source,contours(...args){
     counts.contours++;return source.contours(...args);
   },edgeBands(...args){
     counts.edgeBands++;return source.edgeBands(...args);
@@ -187,7 +187,7 @@ function observePourWork(d, rules, options = {}) {
       if (result.value.region && !result.value.part) checked.push(result.value.region);
     }
     return {counts,checked,result:result.value};
-  } finally {globalThis.AtriumPCBPours=source;globalThis.AtriumRules=R;}
+  } finally {globalThis.WafflePCBPours=source;globalThis.WaffleRules=R;}
 }
 
 test("zero clearance skips spatial work while counting only readable scoped copper regions", () => {
@@ -200,26 +200,26 @@ test("zero clearance skips spatial work while counting only readable scoped copp
   assert.deepEqual(q.result.violations,[]);
   assert.deepEqual(q.counts,{extract:0,contours:2,edgeBands:0},"proved zero must skip copper extraction and both spatial indexes");
   const prior = PP.queryPending;
-  globalThis.AtriumPolygonPour={...PP,queryPending:()=>true};
+  globalThis.WafflePolygonPour={...PP,queryPending:()=>true};
   try {
     const pending=observePourWork(d,rules(0),options);
     assert.deepEqual(pending.result,{violations:[],checked:0,ms:0,pending:true});
     assert.deepEqual(pending.counts,{extract:0,contours:0,edgeBands:0});
-  } finally {globalThis.AtriumPolygonPour=PP;}
-  assert.equal(AtriumPolygonPour.queryPending,prior);
+  } finally {globalThis.WafflePolygonPour=PP;}
+  assert.equal(WafflePolygonPour.queryPending,prior);
 });
 
 test("zero pour clearance keeps actual copper contact and batch Short Circuit diagnostics", () => {
   require(require("../support/app-source-paths.cjs").appFile("connectivity.js"));
   const d = pour(board(), 0), defs = new Map();
   d.items.push({id:"crossing",kind:"track",net:"OTHER",layer:"Top",width:.2,points:[[15,8],[15,12]]});
-  const conn = AtriumConnectivity.inspect(d,defs);
+  const conn = WaffleConnectivity.inspect(d,defs);
   assert.ok(conn.shorts.length>0,"the physical copper contact remains a short");
   let onPours;
   const book=R.create();
   book.list.find(r=>r.type==="clearance").gap=0;
   d.rules=book;
-  const batch=AtriumDRC.batch(d,defs,book,{types:["clearance","short"],connections:()=>conn,onPours:v=>{onPours=v;}});
+  const batch=WaffleDRC.batch(d,defs,book,{types:["clearance","short"],connections:()=>conn,onPours:v=>{onPours=v;}});
   assert.ok(batch.violations.some(v=>v.type==="short"));
   assert.deepEqual(onPours,[]);
   assert.ok(!batch.notes.some(note=>note.startsWith("Poured copper checked")));
@@ -228,7 +228,7 @@ test("zero pour clearance keeps actual copper contact and batch Short Circuit di
 test("positive object cells and scoped polygon rules still use the normal clearance path", () => {
   const template=R.create(), clear=template.list.find(r=>r.type==="clearance");
   const defaultRule={...clear,gap:0,priority:9};
-  const symbolic=AtriumDesignQueryRecord.selector;
+  const symbolic=WaffleDesignQueryRecord.selector;
   const cases=[
     [{...defaultRule,objects:{"track-poly":.2}}],
     [{...defaultRule,id:"pour-selective",name:"Ground pour",priority:1,
@@ -251,7 +251,7 @@ test("an internal plane checks its barrel clearance beyond a zero or smaller glo
   plane.powerPlane = {sourceLayer:"PLANE1"};
   const via = (id, x) => ({id, x, y:7, kind:"via", net:"SIG", layer:"Multi", diameter:.6, drill:.4});
   d.items = [plane, via("contact",20), via("near-edge",28.55), via("clear-edge",28.95)];
-  const region = AtriumPCBPours.region([plane.points], plane.layer, plane.net, {polygon:plane.id});
+  const region = WafflePCBPours.region([plane.points], plane.layer, plane.net, {polygon:plane.id});
   for (const global of [0,.1]) {
     const book = rules(global);
     const result = P.verify(d, new Map(), book, {regions:[region]});
@@ -309,7 +309,7 @@ test("invalid matrix entries and measured zero scopes stay on the existing pair 
     "design-query-index","design-query"]) require(appFile(name+".js"));
   const set=R.create(), measured=set.list.find(r=>r.type==="clearance");
   measured.gap=0;
-  measured.scope=AtriumDesignQueryRecord.create("track where width < rule(MinWidth)");
+  measured.scope=WaffleDesignQueryRecord.create("track where width < rule(MinWidth)");
   set.list=[measured];
   const compiled=R.compiled(d,{rules:set,defs});
   assert.ok(compiled.byType.clearance[0]?.measured,"the query really uses a geometric rule measurement");
@@ -326,7 +326,7 @@ test("the banded inside test gives the full scan's answer, on vertices and edges
   const d = pour(board(), .2);
   d.items.push({id: "v2", kind: "via", net: "SIG", layer: "Multi", x: 15, y: 5, diameter: .6, drill: .3});
   const regions = PP.repourAll(d, new Map(), {reuse: false}).regions.filter(r => r.count);
-  const sets = regions.map(r => AtriumPCBPours.contours(r)).filter(r => r?.length);
+  const sets = regions.map(r => WafflePCBPours.contours(r)).filter(r => r?.length);
   sets.push([[0, 0, 4, 0, 4, 2, 2, 2, 2, 4, 0, 4], [1, 1, 1.5, 1, 1.5, 1.5, 1, 1.5]]);
   let seed = 7; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
   let checked = 0;

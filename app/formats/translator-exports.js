@@ -1,8 +1,8 @@
 "use strict";
 // Worker-local design and portable library/netlist translators. The writers own the
 // formats. Only their detached results, names and review data cross this boundary.
-globalThis.AtriumTranslatorExports = (() => {
-  const P = () => globalThis.AtriumTranslatorProvenance;
+globalThis.WaffleTranslatorExports = (() => {
+  const P = () => globalThis.WaffleTranslatorProvenance;
   const leaf = name => String(name || "").split(/[\\/]/).pop();
   const safe = name => String(name || "Waffle").replace(/[\\/:*?"<>|\x00-\x1f]/g, "-").trim() || "Waffle";
   const isDesign = d => d.kind === "pcb" || d.kind === "schematic";
@@ -25,7 +25,7 @@ globalThis.AtriumTranslatorExports = (() => {
     for (const message of list) fidelity.note(message);
   }
   function altiumDirectionLoss(fidelity, doc, item, source = null) {
-    if (!Atrium.isOffsheet(item) || item.io == null || item.io === "unspecified") return;
+    if (!Waffle.isOffsheet(item) || item.io == null || item.io === "unspecified") return;
     const reason = "The " + item.io + " direction on " + item.text + " was dropped. Altium off-sheet connectors have no I/O type.";
     fidelity.add("Off-sheet connector direction","dropped",source || sourceOf(doc,item),reason);
     return reason;
@@ -35,7 +35,7 @@ globalThis.AtriumTranslatorExports = (() => {
   }
   function pagesFor(model, options, fidelity, format) {
     const legacy=P().toLegacy(model,options.provenance), selection=select(legacy,options);
-    const prepared=globalThis.AtriumSchematicOutput?.prepare(legacy,format,{
+    const prepared=globalThis.WaffleSchematicOutput?.prepare(legacy,format,{
       pageMode:options.pageMode, documentId:selection.scope === "document" ? selection.doc?.id : null
     }) || {project:legacy,choices:[]};
     const movedSources=new Map();
@@ -108,7 +108,7 @@ globalThis.AtriumTranslatorExports = (() => {
   // Capture its diagnostic in the same item scope. Whole-document notes (including
   // imported notes) are deliberately excluded from an individual object's status.
   function designObserver(format, fidelity, options, precision, project, provenance) {
-    const isUsedRule = options?.usedFeatures && AtriumTranslatorProvenance.usedRule(project,provenance);
+    const isUsedRule = options?.usedFeatures && WaffleTranslatorProvenance.usedRule(project,provenance);
     const art=new Map();
     for(const v of options?.notebookProjection || []){
       if(!v || typeof v.documentId!=="string" || typeof v.itemId!=="string")continue;
@@ -121,7 +121,7 @@ globalThis.AtriumTranslatorExports = (() => {
       if (doc.kind === "pcb" && (item.kind === "graphic" || item.kind === "label") &&
           (format === "KiCad" || !item.planeVoid) && (item.keepout === true || /^keep-?out/i.test(item.layer || "")))
         return "keepout";
-      return item.role === "frame" ? "frame" : globalThis.Atrium.notebookItemKind(item);
+      return item.role === "frame" ? "frame" : globalThis.Waffle.notebookItemKind(item);
     }
     const observer = {
       looseFiles:true,
@@ -188,7 +188,7 @@ globalThis.AtriumTranslatorExports = (() => {
     observer.flush(doc,defs);
   }
   function kicadDocument(p, doc, fidelity, defs, observer) {
-    const r = doc.kind === "pcb" ? AtriumKiCad.exportBoard(p,doc,observer) : AtriumKiCadSchematic.exportSheet(p,doc,observer);
+    const r = doc.kind === "pcb" ? WaffleKiCad.exportBoard(p,doc,observer) : WaffleKiCadSchematic.exportSheet(p,doc,observer);
     pageSource(fidelity,doc,r.page);
     completedDocument(observer,r,doc,fidelity,"KiCad",defs);
     const companions = r.files || [], omitted = observer.primaryOnly ? companions : [];
@@ -202,9 +202,9 @@ globalThis.AtriumTranslatorExports = (() => {
   }
   function documentStems(docs) {
     const key = (d,s) => d.kind + "/" + s.normalize("NFC").toLowerCase();
-    const reserved = new Set(docs.map(d => key(d,AtriumKiCad.nameFor(d.name,"")))), used = new Set(), stems = new Map();
+    const reserved = new Set(docs.map(d => key(d,WaffleKiCad.nameFor(d.name,"")))), used = new Set(), stems = new Map();
     for (const d of docs) {
-      const base = AtriumKiCad.nameFor(d.name,"");
+      const base = WaffleKiCad.nameFor(d.name,"");
       let name = base, n = 1;
       if (used.has(key(d,name))) {
         do { name = base + "-" + ++n; } while (used.has(key(d,name)) || reserved.has(key(d,name)));
@@ -217,7 +217,7 @@ globalThis.AtriumTranslatorExports = (() => {
   function kicad(model, options, fidelity) {
     const {p,scope,doc,projection,movedSources} = pagesFor(model,options,fidelity,"kicad");
     const defs = new Map(p.library.map(d => [d.id,d]));
-    const observer = designObserver("KiCad",fidelity,{notebookProjection:projection,usedFeatures:options.usedFeatures,movedSources},globalThis.AtriumTranslatorPrecision?.forExport(p,options.provenance,"kicad"),p,options.provenance);
+    const observer = designObserver("KiCad",fidelity,{notebookProjection:projection,usedFeatures:options.usedFeatures,movedSources},globalThis.WaffleTranslatorPrecision?.forExport(p,options.provenance,"kicad"),p,options.provenance);
     const singlePrimary = scope === "project" && options.primaryOnly === true && !!doc;
     if (scope !== "project" || singlePrimary) {
       const docs = (scope === "document" || singlePrimary) ? [doc] : p.documents.filter(isDesign);
@@ -236,7 +236,7 @@ globalThis.AtriumTranslatorExports = (() => {
       exportNotes(fidelity,notes);
       return {files,details:{...(details || {name:safe(p.name),counts:{documents:docs.length},diagnostics:notes}),outputs}};
     }
-    const r = AtriumKiCad.exportProject(p,doc,observer), outputs = [];
+    const r = WaffleKiCad.exportProject(p,doc,observer), outputs = [];
     const byName = new Map();
     for (const [d,part] of observer.documents) {
       byName.set(part.name,d);
@@ -254,17 +254,17 @@ globalThis.AtriumTranslatorExports = (() => {
   function altium(model, options, fidelity) {
     const {p,scope,doc,projection,movedSources} = pagesFor(model,options,fidelity,"altium");
     const defs = new Map(p.library.map(d => [d.id,d]));
-    const project = scope === "document" ? {...p,documents:[doc]} : p, observer = designObserver("Altium",fidelity,{notebookProjection:projection,usedFeatures:options.usedFeatures,movedSources},globalThis.AtriumTranslatorPrecision?.forExport(p,options.provenance,"altium"),p,options.provenance);
+    const project = scope === "document" ? {...p,documents:[doc]} : p, observer = designObserver("Altium",fidelity,{notebookProjection:projection,usedFeatures:options.usedFeatures,movedSources},globalThis.WaffleTranslatorPrecision?.forExport(p,options.provenance,"altium"),p,options.provenance);
     // The project writer resolves, deduplicates and names body model sidecars.
     // Keep it on the selected-board path too, so the PcbDoc references real files.
     let result, files;
     if (scope === "document" && doc.kind === "schematic") {
       observer.primaryOnly=true;
-      result = AtriumAltiumExport.exportSchematic(p,doc,observer);
+      result = WaffleAltiumExport.exportSchematic(p,doc,observer);
       pageSource(fidelity,doc,result.page);
       files = [{...result,document:doc.id}];
     } else {
-      result = AtriumAltiumExport.exportProject(project,observer);
+      result = WaffleAltiumExport.exportProject(project,observer);
       files = scope === "document" ? result.files.filter(f => !/\.PrjPcb$/i.test(f.name)) : result.files;
     }
     const docs = new Map(project.documents.filter(isDesign).map(d => [d.id,d])), written = new Set(), outputs = [];
@@ -293,11 +293,11 @@ globalThis.AtriumTranslatorExports = (() => {
     const entries = (Array.isArray(options.provenance) ? options.provenance : [options.provenance]).flatMap(g => g?.files || []);
     const linked = entries.filter(f => f.documents?.includes(doc.id) && leaf(f.name).toLowerCase().endsWith(ext));
     if (linked.length) {
-      const digest = AtriumSourceFile.sha256(original.bytes);
+      const digest = WaffleSourceFile.sha256(original.bytes);
       if (!linked.some(f => f.sha256 === digest)) throw Error("The selected source differs from this document's recorded import digest.");
     }
     // The pour engine reads the board's rules from the editor project, as the KiCad writer's does.
-    const r = AtriumSourceCopy.prepare(doc,p.library,original.bytes,{provenance:options.provenance,project:p,isolate:!!options.isolate});
+    const r = WaffleSourceCopy.prepare(doc,p.library,original.bytes,{provenance:options.provenance,project:p,isolate:!!options.isolate});
     if (r.binding) {
       fidelity.note("Review the verified original and link the older document before creating a copy.");
       return {files:[],details:{binding:r.binding}};
@@ -322,7 +322,7 @@ globalThis.AtriumTranslatorExports = (() => {
   }
   function provenanceOf(f, model) {
     const library = model.library.map(d => d.id), documents = model.documents.map(d => d.id);
-    return {version:1,files:[{name:f.name,...(f.path ? {path:f.path} : {}),bytes:f.bytes,sha256:AtriumSourceFile.sha256(f.bytes),documents,library}]};
+    return {version:1,files:[{name:f.name,...(f.path ? {path:f.path} : {}),bytes:f.bytes,sha256:WaffleSourceFile.sha256(f.bytes),documents,library}]};
   }
   function libraryFeatures(fidelity, file, defs) {
     for (const d of defs) {
@@ -334,11 +334,11 @@ globalThis.AtriumTranslatorExports = (() => {
   }
   function importLibrary(files, options, fidelity) {
     const f = oneFile(files), file = f.path || f.name, text = new TextDecoder().decode(f.bytes);
-    const read = AtriumLibrary.readLibraryFile(text,f.name,(index,d,ok,reason) => {
+    const read = WaffleLibrary.readLibraryFile(text,f.name,(index,d,ok,reason) => {
       if (!ok) fidelity.add("Library component","dropped",{file,object:"defs[" + index + "] " + (d?.id || "")},reason);
     });
     const {defs,componentFamilies,warnings,...metadata} = read;
-    const p = Atrium.project(read.name);
+    const p = Waffle.project(read.name);
     p.documents = []; p.library = defs;
     if (componentFamilies) p.componentFamilies = componentFamilies;
     const prov = provenanceOf(f,p);
@@ -353,7 +353,7 @@ globalThis.AtriumTranslatorExports = (() => {
     const envelope = options.library || options.provenance?.portableLibrary || {};
     const name = envelope.name || p.name || "Library", file = safe(leaf(envelope.fileName || name).replace(/\.atrlib$/i,"")) + ".atrlib";
     const defs = p.library;
-    const r = AtriumLibrary.libraryFile({...envelope,name,defs,componentFamilies:p.componentFamilies},p);
+    const r = WaffleLibrary.libraryFile({...envelope,name,defs,componentFamilies:p.componentFamilies},p);
     libraryFeatures(fidelity,file,defs.filter(d => !d.mirrorOf));
     for (const d of defs.filter(d => d.mirrorOf)) fidelity.add("Library component","dropped",{file,object:d.id},"A generated mirror is excluded from portable libraries.");
     for (const key of r.removed) fidelity.add("Credential-like field","dropped",{file,object:key},"The portable library writer excludes these fields.");
@@ -363,20 +363,20 @@ globalThis.AtriumTranslatorExports = (() => {
     return {
       import(files, options, fidelity) {
         const f = oneFile(files), file = f.path || f.name;
-        const parsed = AtriumNetlist.parse(new TextDecoder().decode(f.bytes),{format,decision(kind,status,object,reason) {
+        const parsed = WaffleNetlist.parse(new TextDecoder().decode(f.bytes),{format,decision(kind,status,object,reason) {
           fidelity.add(kind,status,{file,object},reason);
         }});
         if (!parsed.components.length) throw Error("The netlist lists no components.");
-        const p = options.project ? P().toLegacy(options.project,options.provenance) : Atrium.project(options.name || leaf(f.name).replace(/\.[^.]+$/,""));
+        const p = options.project ? P().toLegacy(options.project,options.provenance) : Waffle.project(options.name || leaf(f.name).replace(/\.[^.]+$/,""));
         if (!options.project) p.documents = [];
         const oldDefs = new Set(p.library.map(d => d.id)), oldDocs = new Set(p.documents.map(d => d.id));
-        const r = AtriumNetlist.importInto(p,parsed,{board:options.documentId,sheet_name:options.sheetName || options.sheet_name,starter:options.starter,
+        const r = WaffleNetlist.importInto(p,parsed,{board:options.documentId,sheet_name:options.sheetName || options.sheet_name,starter:options.starter,
           onDefinition(c,how) {
             if (how === "generic") fidelity.add("Symbol geometry","approximated",{file,object:c.ref},"A generic box symbol represents this unmatched component.");
             if (how === "starter") fidelity.add("Library match","approximated",{file,object:c.ref},"A starter component matched by package, designator prefix and pins.");
           }});
         const generated = p.documents.find(d => d.id === r.sheet_id), refs = new Map(generated.items.filter(i => i.kind === "part").map(i => [i.ref.toUpperCase(),i]));
-        const actual = AtriumNetlist.extract({...p,documents:[generated]},{source:"schematic"});
+        const actual = WaffleNetlist.extract({...p,documents:[generated]},{source:"schematic"});
         const nets = new Map(actual.nets.map(n => [n.name,new Set(n.nodes.map(v => v.ref.toUpperCase() + "/" + v.pin))]));
         for (const c of parsed.components) fidelity.add("Component",refs.has(c.ref.toUpperCase()) ? "kept" : "dropped",{file,object:c.ref},
           refs.has(c.ref.toUpperCase()) ? "Placed on the generated netlist sheet." : "Designator already exists.");
@@ -407,11 +407,11 @@ globalThis.AtriumTranslatorExports = (() => {
         const source = options.source || (d ? d.kind : "auto");
         if (!["auto","pcb","schematic"].includes(source)) throw Error("Choose schematic, PCB or automatic netlist extraction.");
         const refSources = new Map(), represented = new Set();
-        const n = AtriumNetlist.extract(p,{source,board:d?.kind === "pcb" ? d.id : options.board,onPart(ref,doc,item) {
+        const n = WaffleNetlist.extract(p,{source,board:d?.kind === "pcb" ? d.id : options.board,onPart(ref,doc,item) {
           refSources.set(ref,sourceOf(doc,item)); represented.add(item);
         }});
         const name = safe(p.name) + (format === "protel" ? "-protel.net" : format === "csv" ? (options.nameStyle === "command" ? "-netlist.csv" : ".csv") : ".net");
-        const text = AtriumNetlist[format](n,{name:p.name,date:options.date});
+        const text = WaffleNetlist[format](n,{name:p.name,date:options.date});
         const sourceName = d?.sourceName || d?.name || p.name || "Waffle";
         const subjects = p.documents.filter(doc => n.source === "schematic" ? doc.kind === "schematic" : doc.id === n.document);
         for (const subject of subjects) for (const item of subject.items) if (item.kind === "part" && !represented.has(item)) {
@@ -461,7 +461,7 @@ globalThis.AtriumTranslatorExports = (() => {
     }};
   }
   return Object.freeze({kicad:projectWriter(kicad),altium:projectWriter(altium,{keepsVariants:true}),
-    eagle:projectWriter((...args) => globalThis.AtriumEagleExport.export(...args)),
-    easyeda:projectWriter((...args) => globalThis.AtriumEasyEDAExport.export(...args)),"altium-source-copy":{export:sourceCopy},
+    eagle:projectWriter((...args) => globalThis.WaffleEagleExport.export(...args)),
+    easyeda:projectWriter((...args) => globalThis.WaffleEasyEDAExport.export(...args)),"altium-source-copy":{export:sourceCopy},
     "waffle-library":{import:importLibrary,export:exportLibrary},"netlist-kicad":netlist("kicad"),"netlist-protel":netlist("protel"),"netlist-csv":netlist("csv")});
 })();

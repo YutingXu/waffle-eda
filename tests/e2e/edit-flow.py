@@ -549,7 +549,7 @@ class Flow:
             if export_error:
                 metric["exportError"] = export_error[:200]
         self.results.append(row("sidecar.local-data-removable", error is None and metric.get("sameRevision") and metric.get("sameSave", True), metric))
-        # Edit in place asks for more (Atrium task 66, rule 3): delete the whole folder and the project still opens.
+        # Edit in place asks for more (Waffle task 66, rule 3): delete the whole folder and the project still opens.
         # A native project keeps its retained sources there as members, so today this is reported, not gated.
         shutil.rmtree(bare / ".waffle")
         _, error = self.call(manifest, "project_summary", flags=("--read-only",))

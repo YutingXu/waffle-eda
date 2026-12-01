@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),cp=require("node:child_process");
 for(const module of ["model","parts","kicad-export","kicad-schematic"])require(require("../support/app-source-paths.cjs").appFile(module+".js"));
-const A=Atrium,K=AtriumKiCadSchematic;
+const A=Waffle,K=WaffleKiCadSchematic;
 const child=(node,key)=>node.find(i=>Array.isArray(i)&&i[0]===key);
 const children=(node,key)=>node.filter(i=>Array.isArray(i)&&i[0]===key);
 const key=p=>p.map(v=>Math.round(v*10000)).join(",");
@@ -67,7 +67,7 @@ function verify(project,doc,dir){
   const actual=[],wanted=[],expected={counts:out.counts,symbols:{}};
   const wantWorld=p=>p.map((v,i)=>Math.round((v+out.offset[i])*10000)/10000);
   for(const item of doc.items.filter(i=>i.kind==="part"&&defMap.get(i.def)?.symbol)){
-    const uuid=AtriumKiCad.symbolUuid(doc,item),instance=byUuid.get(uuid);assert.ok(instance);
+    const uuid=WaffleKiCad.symbolUuid(doc,item),instance=byUuid.get(uuid);assert.ok(instance);
     const id=child(instance,"lib_id")[1],lib=symbolDefs.get(id);assert.ok(lib);
     const props=Object.fromEntries(children(instance,"property").map(([_,k,v])=>[k,v]));assert.equal(props.Reference,item.ref);assert.equal(props.Value,item.value);
     const [x,y,angle]=at(instance),a=angle*Math.PI/180;
@@ -100,15 +100,15 @@ function verify(project,doc,dir){
 }
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),"atrium-sch-"));
 try{
-  const demo=AtriumParts.example(),doc=demo.documents[0],{out}=verify(demo,doc,dir);
+  const demo=WaffleParts.example(),doc=demo.documents[0],{out}=verify(demo,doc,dir);
   assert.deepEqual(out.counts,{symbols:7,pins:18,wires:17,junctions:2,labels:11,graphics:0,librarySymbols:5});
-  const board=parse(AtriumKiCad.exportBoard(demo,demo.documents[1]).content);
+  const board=parse(WaffleKiCad.exportBoard(demo,demo.documents[1]).content);
   const footprints=children(board,"footprint");
   for(const item of doc.items.filter(i=>i.kind==="part")){
     const footprint=footprints.find(f=>children(f,"fp_text").some(t=>t[1]==="reference"&&t[2]===item.ref));
-    assert.equal(child(footprint,"path")[1],"/"+AtriumKiCad.symbolUuid(doc,item));
+    assert.equal(child(footprint,"path")[1],"/"+WaffleKiCad.symbolUuid(doc,item));
   }
-  const p=A.project('Rotated "project"',AtriumParts.catalogue),s=p.documents[0];s.name="Geometry";
+  const p=A.project('Rotated "project"',WaffleParts.catalogue),s=p.documents[0];s.name="Geometry";
   const add=(id,kind,props)=>s.items.push({id,kind,...props});
   for(const [j,angle] of [0,90,180,270,37].entries()){
     const part={id:"p"+j,kind:"part",def:"std-c",ref:"C"+(j+1),value:"test",angle,x:-40+j*10.000067,y:-17.000037,refAt:[-2,-3],showValue:false};
@@ -163,7 +163,7 @@ try{
   const fx=process.argv.indexOf("--fixtures");
   if(fx>=0){
     global.CFB=require("../../app/vendor/cfb.min.js");require("../../app/formats/sch-import.js");require("../../app/formats/io.js");
-    const name="Level.Shifter.SchDoc",real=AtriumIO.read(name,fs.readFileSync(path.join(process.argv[fx+1],name)));
+    const name="Level.Shifter.SchDoc",real=WaffleIO.read(name,fs.readFileSync(path.join(process.argv[fx+1],name)));
     const result=verify(real,real.documents[0],dir).out;
     assert.deepEqual([result.counts.symbols,result.counts.pins,result.counts.wires,result.counts.junctions,result.counts.labels],[5,20,34,7,13]);
     console.log("PASS real Level.Shifter.SchDoc, 20 electrical endpoints and complete pin-net partitions");

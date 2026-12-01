@@ -1,10 +1,10 @@
 "use strict";
 
 // The active board's copper tabs, layer visibility and named sets.
-globalThis.AtriumPCBLayerBar = (() => {
+globalThis.WafflePCBLayerBar = (() => {
   const groupSize = 16;
   let group = "auto", cachedLayers, renderedDoc, menuTrigger;
-  globalThis.AtriumI18n?.define({
+  globalThis.WaffleI18n?.define({
     "pcb_layers.display": "Layer display · {mode}",
     "pcb_layers.all": "All layers",
     "pcb_layers.dim": "Dim other layers",
@@ -23,11 +23,11 @@ globalThis.AtriumPCBLayerBar = (() => {
     "pcb_layers.show_layer": "Show {layer}",
     "pcb_layers.hide_layer": "Hide {layer}"
   });
-  const t = (key, params) => globalThis.AtriumI18n.t(key, params);
+  const t = (key, params) => globalThis.WaffleI18n.t(key, params);
   const modes = () => [[t("pcb_layers.all"), "all"], [t("pcb_layers.dim"), "dim"], [t("pcb_layers.single"), "single"]];
   function nameOf(doc, key) {
     const name = doc.layerNames?.[key];
-    return typeof name === "string" && name ? name : AtriumPCBAppearance.name(key);
+    return typeof name === "string" && name ? name : WafflePCBAppearance.name(key);
   }
 
   function otherLayers(host) {
@@ -35,7 +35,7 @@ globalThis.AtriumPCBLayerBar = (() => {
     if (cachedLayers?.items === doc.items && cachedLayers.length === doc.items.length &&
         cachedLayers.defs === defs && cachedLayers.revision === revision) return cachedLayers.names;
     const names = new Set(["Silk", "Multi", "Mechanical", "Keepout"]), footprints = new Set();
-    const add = layer => { if (layer && AtriumPCBAppearance.index(layer) < 0) names.add(layer); };
+    const add = layer => { if (layer && WafflePCBAppearance.index(layer) < 0) names.add(layer); };
     for (const item of doc.items) {
       add(item.layer);
       if (item.kind === "part") footprints.add(defs.get(item.def)?.footprint);
@@ -85,7 +85,7 @@ globalThis.AtriumPCBLayerBar = (() => {
       const doc = host.doc();
       loading = true;
       try {
-        const [menu, manager] = await AtriumLazy.need(["AtriumContextMenu", "AtriumLayerSets"]);
+        const [menu, manager] = await WaffleLazy.need(["WaffleContextMenu", "WaffleLayerSets"]);
         if (host.doc() !== doc || !trigger.isConnected) return;
         const mode = bar.closest(".layer-bar").dataset.mode, copper = host.copperLayers();
         const activeSet = manager.active(doc.id), hidden = host.hiddenLayers();
@@ -124,7 +124,7 @@ globalThis.AtriumPCBLayerBar = (() => {
       if (trigger.getAttribute("aria-expanded") === "true") event.preventDefault();
     });
     host.on?.("document", () => {
-      if (trigger.getAttribute("aria-expanded") === "true") globalThis.AtriumContextMenu?.close(false, true);
+      if (trigger.getAttribute("aria-expanded") === "true") globalThis.WaffleContextMenu?.close(false, true);
     });
   }
 
@@ -132,9 +132,9 @@ globalThis.AtriumPCBLayerBar = (() => {
     const display = bar?.querySelector(".layer-menu-button");
     if (!display) return;
     const label = modes().find(([, value]) => value === bar.dataset.mode)?.[0];
-    if (label) AtriumNavCommon.shortcutTitle(display, t("pcb_layers.display", {mode:label}), globalThis.AtriumKeymap?.hintKey("layer-mode", "pcb"));
+    if (label) WaffleNavCommon.shortcutTitle(display, t("pcb_layers.display", {mode:label}), globalThis.WaffleKeymap?.hintKey("layer-mode", "pcb"));
   }
-  globalThis.AtriumKeymap?.onChange(() => layerModeShortcut(globalThis.document?.querySelector(".layer-bar")));
+  globalThis.WaffleKeymap?.onChange(() => layerModeShortcut(globalThis.document?.querySelector(".layer-bar")));
 
   function sync(bar, host, copper, mode, actions) {
     const doc = host.doc(), active = host.activeLayer();
@@ -142,7 +142,7 @@ globalThis.AtriumPCBLayerBar = (() => {
     const layer = tabs.includes(active) || (others.includes(active) && !hidden.has(active))
       ? active : tabs[0] || others.find(k => !hidden.has(k)) || "";
     const signature = group + "#" + tabs.join("|") + "/" + others.join("|") + "/" + JSON.stringify(doc.layerNames || null);
-    const appearance = AtriumPCBAppearance, ui = AtriumNavCommon;
+    const appearance = WafflePCBAppearance, ui = WaffleNavCommon;
     if (doc !== renderedDoc || bar.dataset.layers !== signature) {
       renderedDoc = doc;
       bar.replaceChildren();
@@ -163,7 +163,7 @@ globalThis.AtriumPCBLayerBar = (() => {
           event.stopPropagation();
           const currentDoc = host.doc();
           try {
-            const menu = await AtriumLazy.need("AtriumContextMenu");
+            const menu = await WaffleLazy.need("WaffleContextMenu");
             if (host.doc() !== currentDoc || !button.isConnected) return;
             const hiddenSet = host.hiddenLayers(), shown = !hiddenSet.has(key), label = nameOf(currentDoc, key);
             const entries = [];
@@ -240,7 +240,7 @@ globalThis.AtriumPCBLayerBar = (() => {
   }
   function release(bar) {
     cachedLayers = renderedDoc = undefined;
-    if (menuTrigger?.getAttribute("aria-expanded") === "true") globalThis.AtriumContextMenu?.close(false, true);
+    if (menuTrigger?.getAttribute("aria-expanded") === "true") globalThis.WaffleContextMenu?.close(false, true);
     if (bar) {
       bar.replaceChildren();
       delete bar.dataset.layers;

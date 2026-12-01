@@ -27,7 +27,7 @@ def ours():
     js = JavaScriptCore(lib, ())
     try:
         js.evaluate((ROOT / "extensions" / "si" / "solver.js").read_text())
-        script = """(() => { const S = AtriumSISolver, c = new S.Circuit(), a = c.node("a"), b = c.node("b");
+        script = """(() => { const S = WaffleSISolver, c = new S.Circuit(), a = c.node("a"), b = c.node("b");
           c.V(a, 10, t => Math.min(1, Math.max(0, (t - 0.1e-9) / 100e-12))); c.T(a, b, 50, 1e-9); c.R(b, -1, 200); c.C(b, -1, 2e-12);
           const r = S.simulate(c, {dt: 1e-12, tstop: 10e-9, probes: [b]});
           return JSON.stringify(%s.map(t => S.at(r.t, r.v[0], t))); })()""" % json.dumps(TIMES)

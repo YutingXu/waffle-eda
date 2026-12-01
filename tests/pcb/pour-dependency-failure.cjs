@@ -11,7 +11,7 @@ const {appFileFrom} = require("../support/app-source-paths.cjs");
 const {nativeRoundTrip} = require(resolve(root, "tests/support/native-cad.cjs"));
 for (const name of ["spatial", "pcb-appearance", "pcb-pours", "rules", "stackup", "viastack", "board-shape", "polygon-pour"])
   require(appFileFrom(app, name + ".js"));
-const P = AtriumPolygonPour, core = P._internal.core, defs = new Map();
+const P = WafflePolygonPour, core = P._internal.core, defs = new Map();
 const rect = (x, y, X, Y) => [[x,y],[X,y],[X,Y],[x,Y]];
 const get = (d, id) => d.items.find(p => p.id === id);
 const unpack = r => [r.polygon, r.layer, r.net, r.data, r.count, r.arcs || null];
@@ -20,7 +20,7 @@ const copper = (d, id) => rows(d).filter(r => r.polygon === id).map(unpack);
 const affected = ["early", "direct", "tail"];
 
 function board() {
-  const project = Atrium.project("Failed dependency");
+  const project = Waffle.project("Failed dependency");
   const doc = project.documents.find(d => d.kind === "pcb");
   doc.outline = rect(0,0,92,40);
   const pad = (id, net, x, y, w) => ({id, kind:"pad", net, layer:"Top", shape:"rect", x, y, w, h:w});
@@ -36,7 +36,7 @@ function board() {
   return {doc, project};
 }
 function coldOf(project, doc) {
-  const ref = Atrium.clone(project), cold = ref.documents.find(d => d.id === doc.id);
+  const ref = Waffle.clone(project), cold = ref.documents.find(d => d.id === doc.id);
   delete cold.pcbDrawing;
   for (const i of cold.items) delete i.copperBasis;
   const r = P.apply(cold, defs, {project:ref, reuse:false});
@@ -67,7 +67,7 @@ async function main() {
   const initialOptions = {reuse:false};
   const {doc, project} = board();
   initial(doc, project);
-  const F = AtriumFormat2, M = AtriumFormat2Model;
+  const F = WaffleFormat2, M = WaffleFormat2Model;
   const originalNative = M.fromEditor(project).files.find(member => member.file.header.id === doc.id).file;
   const unknownMetadata = {note:"An unrelated extension owns this record field"};
   const originalRecord = {...originalNative.get("direct"), "x-qaCopperNote":unknownMetadata};
@@ -106,7 +106,7 @@ async function main() {
   assert.equal(itemOnly.get("direct").copperBasis, undefined, "a later item-only save cannot restore the stale certificate");
   assert.deepEqual(M.document(itemOnly).pcbDrawing.pourUnverified, affected);
   assert.deepEqual(itemOnly.get("direct")["x-qaCopperNote"], unknownMetadata);
-  const uncertifiedLegacy = Atrium.clone(saved.doc);
+  const uncertifiedLegacy = Waffle.clone(saved.doc);
   delete uncertifiedLegacy.pcbDrawing.pourUnverified;
   assert.deepEqual(P.stale(uncertifiedLegacy,defs,{project:saved.project}),affected,"packed copper stays stale in readers that ignore the marker");
   assert.deepEqual(P.outputCopper(saved.doc, defs, {project:saved.project,solve:false}).pending, affected);
@@ -202,7 +202,7 @@ async function main() {
   assert.deepEqual(oldAndFailed.doc.items.filter(i => i.copperBasis).map(i => i.id), ["independent"]);
   initial(opaque.doc,opaque.project);
   assert.deepEqual(P.stale(opaque.doc,defs,{project:opaque.project}), []);
-  assert.equal(globalThis.AtriumPourMarker.read(opaque.doc.pcbDrawing),undefined);
+  assert.equal(globalThis.WafflePourMarker.read(opaque.doc.pcbDrawing),undefined);
   assert.deepEqual(opaque.doc.pcbDrawing.pourUnverified,oldValue);
   assert.deepEqual(opaque.doc.pcbDrawing.wafflePourUnverified,oldFallback);
   console.log("old optional drawing metadata survives ordinary saves, actual failure and recovery");

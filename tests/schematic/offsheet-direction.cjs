@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "sch-objects", "sch-object-inspector", "undo-store", "hierarchy", "erc",
   "sch-import", "kicad-export", "kicad-schematic", "sexpr", "import-kicad", "zip", "altium-export"]) require(require("../support/app-source-paths.cjs").appFile(m));
-const A = Atrium, S = AtriumSchObjects, E = AtriumERC;
+const A = Waffle, S = WaffleSchObjects, E = WaffleERC;
 const p = A.project("Connector directions"), [a] = p.documents, b = A.sheet("schematic", "Child");
 p.documents = [a, b];
 const off = (doc, io, name = "DATA", at = [12.3456, -2.54]) => {
@@ -46,7 +46,7 @@ for (const io of S.IO) {
 assert.equal(seen.size, 4);
 assert.deepEqual(render(quiet), render({...quiet, io:"unspecified"}));
 assert.deepEqual(["bidi","I/O","in","out"].map(A.offsheetIO), ["bidirectional","bidirectional","input","output"]);
-const u = AtriumUndoStore, cache = new WeakMap();
+const u = WaffleUndoStore, cache = new WeakMap();
 u.reset(); u.touch(p); u.sync(p);
 const cached = () => matrix(E.run(p,{cache})).map(m => [m.text,m.class,m.sig]);
 assert.deepEqual(cached(), cached());
@@ -69,11 +69,11 @@ p.library = [{id:"D",name:"Driver",symbol:{shapes:[],pins:[{number:"1",x:0,y:0,e
 b.items.push({id:"u1",kind:"part",def:"D",ref:"U1",value:"Driver",x:b1.x,y:b1.y,angle:0,pinNets:{}});
 findings = matrix(E.run(p)); assert.equal(findings.length, 1);
 assert.match(findings[0].text, /Output pin U1-1/);
-assert.equal(AtriumHierarchy.compile(p).nets.find(n => n.name === "DATA").pins.length, 1);
+assert.equal(WaffleHierarchy.compile(p).nets.find(n => n.name === "DATA").pins.length, 1);
 // The imported IsCrossSheetConnector flag distinguishes this terminal from a
 // floating power port. The imported and native untyped forms act identically.
 const raw = "|RECORD=31\n|RECORD=17|ISCROSSSHEETCONNECTOR=T|TEXT=SDA|SHOWNETNAME=T|LOCATION.X=100|LOCATION.Y=50\n|RECORD=17|TEXT=VOUT|LOCATION.X=20|LOCATION.Y=90";
-const old = AtriumSCH.read("Crossing.SchDoc", null, raw).documents[0];
+const old = WaffleSCH.read("Crossing.SchDoc", null, raw).documents[0];
 const [sda] = old.items; assert.equal(sda.kind, "netlabel"); assert.ok(A.isOffsheet(sda));
 const legacy = A.project("Crossing"); legacy.documents = [old];
 const frozen = JSON.stringify(legacy);
@@ -82,31 +82,31 @@ assert.deepEqual(power.map(m => m.text), ["Floating power object VOUT"]);
 E.run(legacy); assert.equal(JSON.stringify(legacy), frozen);
 const panel = {append() {}}, fields = new Map(), tools = {el:() => ({}), field:(s,label,v,change) => fields.set(label,{v, change})};
 const host = {project:() => legacy, doc:() => old, unit:() => "mm", edit:fn => fn()};
-AtriumSchObjectInspector.directives(panel,sda,host,tools);
+WaffleSchObjectInspector.directives(panel,sda,host,tools);
 assert.equal(fields.get("I/O type").v, "unspecified");
 fields.get("I/O type").change("output"); assert.equal(sda.kind, "offsheet"); assert.equal(sda.io, "output");
 assert.equal(sda.schPaint.offSheet, true);
-AtriumSchObjectInspector.inspector(panel,sda,host,tools);
+WaffleSchObjectInspector.inspector(panel,sda,host,tools);
 fields.get("I/O type").change("unspecified"); assert.ok(!Object.hasOwn(sda,"io"));
 // Distinguish every KiCad shape on import; explicitly report lossy mappings.
 const shapes = ["input","output","bidirectional","tri_state","passive","future",null];
 const label = (shape, n) => '(global_label "S' + n + '" ' + (shape ? "(shape " + shape + ")" : "") + ' (at '+(10+n)+' 20 90))';
-const drawing = AtriumKiCadImport.readSheet("Shapes.kicad_sch","(kicad_sch (version 20250114) "+shapes.map(label).join(" ")+")");
+const drawing = WaffleKiCadImport.readSheet("Shapes.kicad_sch","(kicad_sch (version 20250114) "+shapes.map(label).join(" ")+")");
 const imported = drawing.documents[0];
 assert.deepEqual(imported.items.map(i=>i.io), ["input","output","bidirectional","bidirectional",undefined,undefined,undefined]);
 assert.ok(imported.items.slice(4).every(i=>!Object.hasOwn(i,"io")));
 assert.match(drawing.notes.join(" "), /[Tt]ri-state/); assert.match(drawing.notes.join(" "), /unknown global-label shape/i);
 const exchange = A.project("Shapes"); exchange.documents = [imported];
 const before = JSON.stringify(exchange);
-const ki = AtriumKiCadSchematic.exportSheet(exchange,imported);
-const kiAgain = AtriumKiCadImport.readSheet(ki.name,ki.content).documents[0];
+const ki = WaffleKiCadSchematic.exportSheet(exchange,imported);
+const kiAgain = WaffleKiCadImport.readSheet(ki.name,ki.content).documents[0];
 assert.deepEqual(kiAgain.items.map(i => i.io), imported.items.map(i => i.io));
 assert.ok(kiAgain.items.every(i => i.angle === -90), "all anchors retain their orientation");
-const al = AtriumAltiumExport.exportSchematic(exchange,imported);
+const al = WaffleAltiumExport.exportSchematic(exchange,imported);
 const records = al.content.split(/\r?\n/).filter(x => x.includes("ISCROSSSHEETCONNECTOR=T"));
 assert.equal(records.length, shapes.length);
 assert.ok(records.every(x => x.includes("RECORD=17") && !x.includes("IOTYPE")));
-assert.deepEqual(AtriumSCH.read(al.name,null,al.content).documents[0].items.filter(A.isOffsheet).map(i=>i.text), imported.items.map(i=>i.text));
+assert.deepEqual(WaffleSCH.read(al.name,null,al.content).documents[0].items.filter(A.isOffsheet).map(i=>i.text), imported.items.map(i=>i.text));
 assert.match(al.diagnostics.join(" "),/direction output was dropped/);
 assert.equal(JSON.stringify(exchange), before);
 console.log("offsheet-direction: four outlines, direction matrix, No ERC, cached edits, legacy projection and translator round-trips passed");

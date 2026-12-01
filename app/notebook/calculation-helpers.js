@@ -1,7 +1,7 @@
 "use strict";
 // Pure catalogue for the notebook evaluator. The parser, physical units, formatter and
 // uncertainty sources belong to the evaluator. Only the worker/read-only calculation path loads this.
-globalThis.AtriumCalculationHelpers = (() => {
+globalThis.WaffleCalculationHelpers = (() => {
   const specs = new Map();
   function define(name, args, result, domain, tolerance, call) {
     const optional = args.findIndex(s => s.startsWith("?"));
@@ -92,7 +92,7 @@ globalThis.AtriumCalculationHelpers = (() => {
       const at = value => {
         const inTarget = target ? api.as({...q, value}, target) : value;
         let selected;
-        try { selected = globalThis.AtriumPreferredValues.nearest(inTarget, name); }
+        try { selected = globalThis.WafflePreferredValues.nearest(inTarget, name); }
         catch (e) { fail(api, e.message); }
         return {value: target ? api.quantity(selected.value, target).value : selected.value, error: selected.error};
       };

@@ -1,12 +1,12 @@
 "use strict";
 // Query, Find and schematic connectivity share one committed design mirror.
-globalThis.AtriumDesignWorker = (() => {
+globalThis.WaffleDesignWorker = (() => {
   const G = globalThis, clients = new WeakMap();
   const batchSize = 64, sliceMs = 3, timeoutMs = 60000;
   const abort = () => Object.assign(Error("The design request was cancelled."), {name:"AbortError"});
   const tick = () => new Promise(resolve => setTimeout(resolve,0));
   const now = () => G.performance?.now?.() ?? Date.now();
-  const journal = () => G.AtriumUndoStore;
+  const journal = () => G.WaffleUndoStore;
   // A journal record committed without an editor revision (Undo store sync, disk or peer) moves the mirror too.
   function position(host, epoch) {
     const store = journal();
@@ -74,7 +74,7 @@ globalThis.AtriumDesignWorker = (() => {
 
   function client(host) {
     let worker=null, mirror=null, filling=null, epoch=0, generation=0, sequence=0;
-    const embedded=G.location?.protocol==="file:" && !G.AtriumHost;
+    const embedded=G.location?.protocol==="file:" && !G.WaffleHost;
     const jobs=new Map();
     const current = where => same(where,position(host,epoch)) && !host.drag?.()?.before;
     function finish(job,error,result) {
@@ -96,8 +96,8 @@ globalThis.AtriumDesignWorker = (() => {
     }
     function open() {
       if (worker) return worker;
-      const opened = embedded ? G.AtriumWorkerPool.blobWorker(G.AtriumDesignWorkerSource) :
-        G.AtriumWorkerPool.script("workers/design-worker.js");
+      const opened = embedded ? G.WaffleWorkerPool.blobWorker(G.WaffleDesignWorkerSource) :
+        G.WaffleWorkerPool.script("workers/design-worker.js");
       if (!opened) throw Error("The design worker could not start.");
       worker=opened;
       const failed = event => {
@@ -135,7 +135,7 @@ globalThis.AtriumDesignWorker = (() => {
       next.promise=(async()=>{
         let opened;
         try {
-          if (embedded && !G.AtriumDesignWorkerSource) await G.AtriumLazy.need("AtriumDesignWorkerSource");
+          if (embedded && !G.WaffleDesignWorkerSource) await G.WaffleLazy.need("WaffleDesignWorkerSource");
           if (!wanted()) throw abort();
           opened=open();
           let row;
@@ -171,7 +171,7 @@ globalThis.AtriumDesignWorker = (() => {
       const where=position(host,epoch);
       if (!where.project || !current(where) || signal?.aborted || isCurrent?.()===false) return Promise.reject(abort());
       return new Promise((resolve,reject)=>{
-        const id=++sequence, span=G.AtriumDiagnostics?.performance?.queue("workers",operation);
+        const id=++sequence, span=G.WaffleDiagnostics?.performance?.queue("workers",operation);
         const job={id,where,resolve,reject,signal,isCurrent,onProgress,span,abort:()=>cancel(job)};
         jobs.set(id,job);
         signal?.addEventListener("abort",job.abort,{once:true});

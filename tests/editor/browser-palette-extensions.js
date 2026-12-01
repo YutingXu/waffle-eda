@@ -14,14 +14,14 @@ const output = argument("--screenshots"), key = "command:ext:example.divider:div
 async function install(page, name) {
   const folder = path.join(root, "extensions/examples", name);
   const files = Object.fromEntries(fs.readdirSync(folder).filter(f => /\.(json|js)$/.test(f)).map(f => [f, fs.readFileSync(path.join(folder, f), "utf8")]));
-  const installing = page.evaluate(data => AtriumExtensions.install(data).then(record => record.id), files);
+  const installing = page.evaluate(data => WaffleExtensions.install(data).then(record => record.id), files);
   const prompt = page.locator("dialog.ext-prompt[open]"); await prompt.waitFor();
   if (name === "palette-distributor") assert.equal(await prompt.getByLabel(/Contact https:\/\/catalog\.example/).isChecked(), false);
   await prompt.getByRole("button", {name: "Install", exact: true}).click();
   return installing;
 }
 async function search(page, query) {
-  await page.evaluate(() => globalThis.AtriumPalette?.close(false));
+  await page.evaluate(() => globalThis.WafflePalette?.close(false));
   await page.keyboard.press("/");
   const input = page.locator("#palette[open] [role=combobox]"); await input.fill(query); return input;
 }
@@ -32,7 +32,7 @@ async function capture(page, theme, name) {
   return crypto.createHash("sha256").update(image).digest("hex");
 }
 async function setupShortcut(page) {
-  await page.evaluate(() => AtriumPalette.close(false));
+  await page.evaluate(() => WafflePalette.close(false));
   const file = page.locator(".menubar [data-menu=file]"); await file.locator(":scope > summary").click();
   await file.locator("[data-action=preferences]:visible").first().click();
   const prefs = page.getByRole("dialog", {name: "Preferences"}); await prefs.getByRole("button", {name: "Keyboard", exact: true}).click();
@@ -54,42 +54,42 @@ async function checkShortcuts(page) {
   await row(page, "Calculate voltage divider").click(); await form.waitFor();
   const editors = [];
   for (const kind of ["pcb", "schematic"]) {
-    await page.evaluate(kind => { AtriumPalette.close(false); AtriumNavHost.selectDocument(AtriumNavHost.project().documents.find(d => d.kind === kind).id); AtriumNavHost.canvas().focus(); }, kind);
-    await page.keyboard.press(chord); await form.waitFor(); editors.push(await page.evaluate(() => AtriumPalette.context().kind));
+    await page.evaluate(kind => { WafflePalette.close(false); WaffleNavHost.selectDocument(WaffleNavHost.project().documents.find(d => d.kind === kind).id); WaffleNavHost.canvas().focus(); }, kind);
+    await page.keyboard.press(chord); await form.waitFor(); editors.push(await page.evaluate(() => WafflePalette.context().kind));
   }
   await page.evaluate(async () => {
-    AtriumPalette.close(false); await AtriumLazy.need("AtriumLibrary"); await AtriumLazy.need("AtriumSymbolEditor");
-    const library = AtriumNavHost.project().library; AtriumSymbolEditor.open({def: library[0], library});
+    WafflePalette.close(false); await WaffleLazy.need("WaffleLibrary"); await WaffleLazy.need("WaffleSymbolEditor");
+    const library = WaffleNavHost.project().library; WaffleSymbolEditor.open({def: library[0], library});
   });
   await page.waitForFunction(() => [...document.querySelectorAll("dialog[open]")].some(d => d.paletteSurface?.kind === "symbol"));
   await page.evaluate(() => [...document.querySelectorAll("dialog[open]")].find(d => d.paletteSurface?.kind === "symbol").paletteSurface.canvas.focus());
-  await page.keyboard.press(chord); await form.waitFor(); editors.push(await page.evaluate(() => AtriumPalette.context().kind));
+  await page.keyboard.press(chord); await form.waitFor(); editors.push(await page.evaluate(() => WafflePalette.context().kind));
   assert.deepEqual(editors, ["pcb", "schematic", "symbol"]);
-  await page.evaluate(() => { AtriumPalette.close(false); [...document.querySelectorAll("dialog[open]")].find(d => d.paletteSurface?.kind === "symbol").close(); });
-  await page.evaluate(async () => { await AtriumExtensions.setEnabled("example.divider", false); AtriumNavHost.canvas().focus(); });
+  await page.evaluate(() => { WafflePalette.close(false); [...document.querySelectorAll("dialog[open]")].find(d => d.paletteSurface?.kind === "symbol").close(); });
+  await page.evaluate(async () => { await WaffleExtensions.setEnabled("example.divider", false); WaffleNavHost.canvas().focus(); });
   await page.keyboard.press(chord); assert.equal(await page.locator("#palette[open]").count(), 0);
-  await page.evaluate(async () => { await AtriumExtensions.setEnabled("example.divider", true); AtriumNavHost.canvas().focus(); });
+  await page.evaluate(async () => { await WaffleExtensions.setEnabled("example.divider", true); WaffleNavHost.canvas().focus(); });
   await page.keyboard.press(chord); await form.waitFor();
   const shortcutState = await page.evaluate(key => {
-    const K = AtriumKeymap, h = K.registerCommand({id: "local-conflict-proof", title: "Local conflict proof", run() {}});
+    const K = WaffleKeymap, h = K.registerCommand({id: "local-conflict-proof", title: "Local conflict proof", run() {}});
     K.setBindings("local-conflict-proof", K.bindingsFor(key).map(b => b.key));
     const conflict = K.conflicts().some(c => [c.a.command, c.b.command].includes(key) && [c.a.command, c.b.command].includes("local-conflict-proof"));
     h.dispose(); return {conflict, commands: K.commands().filter(c => c.id === key).length, bindings: K.bindingsFor(key).filter(b => b.source === "user").length};
   }, key);
   assert.deepEqual(shortcutState, {conflict: true, commands: 1, bindings: 1});
-  await page.evaluate(async () => { AtriumPalette.close(false); await AtriumExtensions.uninstall("example.divider"); AtriumNavHost.canvas().focus(); });
+  await page.evaluate(async () => { WafflePalette.close(false); await WaffleExtensions.uninstall("example.divider"); WaffleNavHost.canvas().focus(); });
   await page.keyboard.press(chord); assert.equal(await page.locator("#palette[open]").count(), 0);
   return {editors, ...shortcutState};
 }
 async function sharedMath(page) {
   const measured = await page.evaluate(async () => {
-    const C = AtriumCalculations, host = AtriumNavHost, fn = "example.divider.vout", source = fn + "(5V,1kΩ,2kΩ)";
+    const C = WaffleCalculations, host = WaffleNavHost, fn = "example.divider.vout", source = fn + "(5V,1kΩ,2kΩ)";
     const project = structuredClone(host.project()), sheet = project.documents.find(d => d.kind === "schematic");
-    sheet.items.push(AtriumCalculationRecords.backing({id: "divider-proof", x: 4, y: 6, source, functions: {[fn]: "1.0.0"}}));
+    sheet.items.push(WaffleCalculationRecords.backing({id: "divider-proof", x: 4, y: 6, source, functions: {[fn]: "1.0.0"}}));
     const snapshot = await C.evaluate(project, {documentId: sheet.id, blockId: "divider-proof", revision: "private-proof"});
     const answer = await C.answer({queryId: 113, text: source, projectRevision: host.revision(), documentId: host.currentId()}, {project: host.project(), host});
     const args = [{value: 5, dimension: "voltage"}, {value: 1000, dimension: "resistance"}, {value: 0, dimension: "resistance"}];
-    let diagnostic; try { await AtriumExtensionPalette.evaluateMath(fn, "1.0.0", args); } catch (e) { diagnostic = e.message; }
+    let diagnostic; try { await WaffleExtensionPalette.evaluateMath(fn, "1.0.0", args); } catch (e) { diagnostic = e.message; }
     return {sheet: snapshot.records[0]?.result?.display, answer: answer?.display, pinnedVersion: answer?.functions?.[fn], diagnostic, worker: C.stats()};
   });
   assert.equal(measured.sheet, "3.333 V"); assert.equal(measured.answer, "3.333 V"); assert.equal(measured.pinnedVersion, "1.0.0");
@@ -122,7 +122,7 @@ async function liveEquationTheme(page, theme) {
     };
     const set = next => new Promise(resolve => {
       addEventListener("atrium-theme", () => requestAnimationFrame(resolve), {once:true});
-      AtriumTheme.setPreset(next);
+      WaffleTheme.setPreset(next);
     });
     const start = color(); await set(theme === "light" ? "dark" : "light"); const changed = color();
     await set(theme); return [start, changed, color()];
@@ -130,7 +130,7 @@ async function liveEquationTheme(page, theme) {
 }
 async function detailFallback(page, detail) {
   const expression = "\\unlistednotation{x}";
-  const presented = await page.evaluate(tex => AtriumPalette.present({kind:"detail",title:"Notes",blocks:[
+  const presented = await page.evaluate(tex => WafflePalette.present({kind:"detail",title:"Notes",blocks:[
     {kind:"math",text:tex}, {kind:"richText",body:{blocks:[
       {style:"h2",runs:[{type:"text",text:"Reading"}]}, {style:"bullet",runs:[{type:"text",text:"<b>cost</b>",code:true,href:"https://example.invalid"}]},
       {style:"paragraph",runs:[{type:"math",tex:"x^2"},{type:"field",expression:"project.title"}]}]}}
@@ -153,12 +153,12 @@ async function themeRun(browser, theme) {
   page.on("pageerror", e => errors.push(e.message)); page.on("request", r => { if (!/^(file|data|blob):/.test(r.url())) external.push(r.url()); });
   try {
     await page.goto(pathToFileURL(path.join(root, "app/index.html")).href);
-    await page.waitForFunction(() => !!globalThis.AtriumNavHost && globalThis.AtriumExtensions?.attached);
-    const mathAtStartup = await page.evaluate(() => !!globalThis.AtriumMath);
+    await page.waitForFunction(() => !!globalThis.WaffleNavHost && globalThis.WaffleExtensions?.attached);
+    const mathAtStartup = await page.evaluate(() => !!globalThis.WaffleMath);
     assert.equal(mathAtStartup, false, "equation fonts and parser stay off the native startup path");
-    await page.evaluate(async theme => { const h = AtriumNavHost, p = AtriumParts.example(); await h.replaceProject(p, {force: true, dirty: false}); h.selectDocument(p.documents.find(d => d.kind === "pcb").id); h.setTool("select"); AtriumTheme.setPreset(theme); }, theme);
+    await page.evaluate(async theme => { const h = WaffleNavHost, p = WaffleParts.example(); await h.replaceProject(p, {force: true, dirty: false}); h.selectDocument(p.documents.find(d => d.kind === "pcb").id); h.setTool("select"); WaffleTheme.setPreset(theme); }, theme);
     for (const name of ["palette-distributor", "palette-footprints", "palette-calculator"]) await install(page, name);
-    const before = await page.evaluate(() => AtriumNavHost.doc().items.length), detail = page.locator("#palette .nav-palette-screen");
+    const before = await page.evaluate(() => WaffleNavHost.doc().items.length), detail = page.locator("#palette .nav-palette-screen");
     await search(page, "0603"); const stock = row(page, "RC0603 · 10 kΩ"); await stock.waitFor();
     await row(page, "CC0603 · 100 nF").waitFor(); const labels = await page.locator("#palette .nav-palette-label").allTextContents();
     assert.deepEqual(labels.slice(-2), ["RC0603 · 10 kΩ", "CC0603 · 100 nF"]); assert.ok(labels.length > 2);
@@ -172,8 +172,8 @@ async function themeRun(browser, theme) {
     await page.waitForFunction(() => { const imgs = [...document.querySelectorAll(".nav-palette-screen img")]; return imgs.length >= 5 && imgs.every(i => i.complete && i.naturalWidth === 96 && i.naturalHeight === 64); });
     const thumbnails = await grid.locator("img").count(); pictures.footprints = await capture(page, theme, "footprints"); await grid.getByRole("button").first().click();
     await detail.getByRole("button", {name: "Place footprint"}).click(); await page.locator("dialog.ext-prompt[open]").getByRole("button", {name: "Apply selected"}).click();
-    await page.waitForFunction(n => AtriumNavHost.doc().items.length === n, before + 1);
-    await page.evaluate(() => { AtriumPalette.close(false); AtriumNavHost.executeKey("undo"); }); await page.waitForFunction(n => AtriumNavHost.doc().items.length === n, before);
+    await page.waitForFunction(n => WaffleNavHost.doc().items.length === n, before + 1);
+    await page.evaluate(() => { WafflePalette.close(false); WaffleNavHost.executeKey("undo"); }); await page.waitForFunction(n => WaffleNavHost.doc().items.length === n, before);
     await search(page, "Calculate voltage divider"); await row(page, "Calculate voltage divider").click(); const form = detail.locator("form"); await form.waitFor(); pictures.form = await capture(page, theme, "form");
     const upper = form.getByLabel("Upper resistor (Ω)"), submit = form.getByRole("button", {name: "Calculate"});
     // Number fields take expressions (the host's numeric fields turn them into text entries, lazy.js ›
@@ -182,7 +182,7 @@ async function themeRun(browser, theme) {
     await upper.fill("-1"); await submit.click();
     await page.waitForFunction(() => document.activeElement?.getAttribute("aria-invalid") === "true");
     assert.deepEqual(await upper.evaluate(el => ({focused: document.activeElement === el, invalid: el.getAttribute("aria-invalid"), min: el.min})), {focused: true, invalid: "true", min: "0"});
-    assert.equal(await page.evaluate(() => !!globalThis.AtriumMath), false, "search and form controls do not demand equation typesetting");
+    assert.equal(await page.evaluate(() => !!globalThis.WaffleMath), false, "search and form controls do not demand equation typesetting");
     await upper.fill("1000"); await submit.click(); await detail.getByText("3.333 V", {exact: true}).waitFor();
     const equation = await renderedDetail(page, detail);
     pictures.answer = await capture(page, theme, "answer");

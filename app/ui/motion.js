@@ -1,7 +1,7 @@
 "use strict";
 // Visual transitions for visibility and layout changes. The caller owns the
 // underlying UI state and focus. DOM animations use the compositor, not a JS loop.
-globalThis.AtriumMotionUI = (() => {
+globalThis.WaffleMotionUI = (() => {
   const G = globalThis, active = new Map(), properties = ["transform", "opacity"];
   const disabledListeners = new Map();
   const hidden = Object.freeze({transform: "scale(.97)", opacity: 0});
@@ -21,9 +21,9 @@ globalThis.AtriumMotionUI = (() => {
   function eligible(input) {
     const root = G.document?.documentElement;
     return intentOf(input) !== "keyboard" && root?.getAttribute?.("data-motion") !== "off" &&
-      !root?.hasAttribute?.("data-efficient") && !G.AtriumPower?.efficient?.();
+      !root?.hasAttribute?.("data-efficient") && !G.WafflePower?.efficient?.();
   }
-  const visible = () => G.document?.visibilityState !== "hidden" && G.AtriumPower?.visible?.() !== false;
+  const visible = () => G.document?.visibilityState !== "hidden" && G.WafflePower?.visible?.() !== false;
   const enabled = input => eligible(input) && visible();
   const allowTravel = () => G.document?.documentElement?.getAttribute?.("data-motion") !== "reduce" && !systemMotion()?.matches;
   const moves = input => enabled(input) && allowTravel();
@@ -64,7 +64,7 @@ globalThis.AtriumMotionUI = (() => {
     observer?.observe(root, {attributes:true, attributeFilter:["data-motion", "data-motion-input", "data-efficient"]});
     media?.addEventListener?.("change", refresh);
     doc?.addEventListener?.("visibilitychange", refresh);
-    const unpower = G.AtriumPower?.onChange?.(refresh);
+    const unpower = G.WafflePower?.onChange?.(refresh);
     stopWatching = () => {
       observer?.disconnect();
       media?.removeEventListener?.("change", refresh);

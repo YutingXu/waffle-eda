@@ -1,7 +1,7 @@
 "use strict";
-if (!globalThis.AtriumPCBAppearance && typeof require === "function") require("../pcb/pcb-appearance.js");
-globalThis.AtriumKiCad = (() => {
-  const A=Atrium, enc=new TextEncoder();
+if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb/pcb-appearance.js");
+globalThis.WaffleKiCad = (() => {
+  const A=Waffle, enc=new TextEncoder();
   const namespace=Uint8Array.from([0x27,0x77,0xf2,0x22,0x74,0x9b,0x46,0x85,0xa1,0xd8,0x49,0x96,0xd0,0xfa,0x58,0x21]);
   // UUID v5 gives a stable KiCad identity to every editable object and child
   // primitive even when an unrelated reference, net, or coordinate changes.
@@ -39,7 +39,7 @@ globalThis.AtriumKiCad = (() => {
     return String(+x.toFixed(6));
   }
   const point=p=>n(p[0])+" "+n(p[1]);
-  const angle=a=>globalThis.AtriumTranslatorPrecision?.angle(a) ?? n((-(a||0)%360+360)%360);
+  const angle=a=>globalThis.WaffleTranslatorPrecision?.angle(a) ?? n((-(a||0)%360+360)%360);
   const at=(p,a=0,exact)=>"(at "+point(p)+(a||exact&&exact!=="0"?" "+(exact??angle(a)):"")+")";
   const nameFor=(s,ext)=>(String(s).replace(/[\\/:*?"<>|\x00-\x1f]/g,"-").trim()||"Board")+ext;
   const docFor=(p,d)=>typeof d==="string"?p.documents.find(v=>v.id===d):d;
@@ -121,14 +121,14 @@ globalThis.AtriumKiCad = (() => {
   // (components, component classes, Altium queries) are left out with a note.
   const mm=v=>n(v)+"mm";
   function designRules(doc,project,netNames,base,observer){
-    const R=globalThis.AtriumRules,notes=[],out={setup:"(pad_to_mask_clearance 0)",files:[],notes};
+    const R=globalThis.WaffleRules,notes=[],out={setup:"(pad_to_mask_clearance 0)",files:[],notes};
     if(!R?.effective)return out;
     let set;try{set=R.effective(doc,project);}catch(e){notes.push("Design rules could not be read ("+e.message+"); none were transferred.");return out;}
     if (observer?.usedFeatures) for (const r of set.list) if (r.enabled===false)
       observer.observed(doc,r,"Design rule","dropped","Disabled rules are omitted from the KiCad design.");
     const list=set.list.filter(r=>r.enabled!==false).map(r=>observer?.precision?.rule(doc,r)||r),classes=set.netClasses||{},pairs=set.diffPairs||[],pairClasses=set.diffPairClasses||{};
     const byType=t=>list.filter(r=>r.type===t).sort((a,b)=>a.priority-b.priority);
-    const scopes=globalThis.AtriumDesignQueryRecord;
+    const scopes=globalThis.WaffleDesignQueryRecord;
     const allOf=t=>byType(t).find(r=>scopes.isAll(r.scope)&&(!r.scope2||scopes.isAll(r.scope2)));
     const sq=s=>/['"\\]/.test(s)?null:"'"+s+"'";
     const pairNets=name=>{const p=pairs.find(x=>x.name===name);return p?[p.positive,p.negative]:[];};
@@ -304,7 +304,7 @@ globalThis.AtriumKiCad = (() => {
     for(const r of doc.pcbDrawing?.pours||[])if(r.net)nets.add(r.net);
     const names=["",...[...nets].sort()],netId=new Map(names.map((s,i)=>[s,i]));
     // A stored layer stack sets the copper count, plane layers, thickness and (setup (stackup)).
-    const stack=doc.stackup!=null&&globalThis.AtriumStackup?.stored(doc)?AtriumStackup.kicad(doc,defs):null;
+    const stack=doc.stackup!=null&&globalThis.WaffleStackup?.stored(doc)?WaffleStackup.kicad(doc,defs):null;
     const stackInner=stack?stack.copper.length-2:0,maxInner=inner.size?Math.max(...inner):0;
     const innerWanted=2*Math.ceil(Math.max(stackInner,maxInner)/2),innerCount=Math.min(30,innerWanted),useStack=!!stack?.stackup&&innerCount===stackInner;
     if(innerWanted>30)addNote("KiCad supports at most 32 copper layers: this board has "+(innerWanted+2)+"; In31.Cu and deeper were left out, so objects on Inner 31 and below are missing.");
@@ -372,13 +372,13 @@ globalThis.AtriumKiCad = (() => {
       boardObjects.push("(via"+(blind?" blind":"")+lock(o)+" "+at(p)+" (size "+n(o.diameter)+") (drill "+n(o.drill)+") (layers "+q(a)+" "+q(b)+") (net "+(netId.get(o.net)||0)+") "+stamp(key)+")");counts.vias++;
     }
     // ---- zones: polygon pours, cut-outs, net-assigned copper fills and teardrops ----
-    const R=globalThis.AtriumRules,ruleOf=(()=>{try{return R?.resolver?R.resolver(doc,{project}):null;}catch{return null;}})();
+    const R=globalThis.WaffleRules,ruleOf=(()=>{try{return R?.resolver?R.resolver(doc,{project}):null;}catch{return null;}})();
     const rule=(type,o)=>{try{return ruleOf?.(type,o)||null;}catch{return null;}};
     // The copper a zone is saved with is what the fabrication outputs plot (polygon-pour.js
     // outputCopper), as the Altium writer saves it: the stored fill when it is the exact fill for the
     // board as it stands, else that fill made on a copy. A zone never poured stays unfilled.
     const pours=(()=>{
-      const drawing=doc.pcbDrawing,stored=drawing?.pours||[],engine=globalThis.AtriumPolygonPour,archive=globalThis.AtriumPCBPours;
+      const drawing=doc.pcbDrawing,stored=drawing?.pours||[],engine=globalThis.WafflePolygonPour,archive=globalThis.WafflePCBPours;
       if(!stored.length&&!drawing?.sourceHatchSignature&&!Object.keys(drawing?.pourSignatures||{}).length&&!doc.items.some(i=>i.sourcePour!=null))return stored;
       if(engine&&archive)return engine.outputCopper(doc,defs,{project,evaluatedOnly:true}).regions;
       if(archive?.matchesSignature(doc,defs,project))return stored;
@@ -389,7 +389,7 @@ globalThis.AtriumKiCad = (() => {
     // A pour region keeps its true arcs as runs over sparse vertices (pcb-pours.js contourEdges), and the
     // Gerber plots them as arcs. A filled_polygon holds points only, so each arc is written as chords within
     // half a micrometre of it (the pour engine allows a track arc's chords 1 um, TRACK_CHORD_ERROR).
-    const FILL_CHORD=.0005,curves=globalThis.AtriumGeometryCurves;
+    const FILL_CHORD=.0005,curves=globalThis.WaffleGeometryCurves;
     // A ring whose arcs cannot be followed (the curve engine's point budget, or any other refusal) keeps its stored vertices.
     const fillRing=(edges,stored,chorded)=>{
       try{const r=curves.project(edges,FILL_CHORD,{closed:true});if(r.length>1&&A.same(r[0],r.at(-1)))r.pop();return r;}
@@ -398,11 +398,11 @@ globalThis.AtriumKiCad = (() => {
     const pourName=region=>{const p=doc.items.find(i=>i.id===region.polygon);return p?.name||((p?.net||region.net||"No Net")+" on "+(p?.layer||region.layer||"?"));};
     function storedFill(region){
       try{
-        const stored=AtriumPCBPours.contours(region).map(xy=>{const r=[];for(let i=0;i<xy.length;i+=2)r.push([xy[i],xy[i+1]]);return r;});
+        const stored=WafflePCBPours.contours(region).map(xy=>{const r=[];for(let i=0;i<xy.length;i+=2)r.push([xy[i],xy[i+1]]);return r;});
         let rings=stored;
         if(region.arcs?.length&&curves){
           const chorded={value:false};
-          try{rings=AtriumPCBPours.contourEdges(region).map((edges,i)=>fillRing(edges,stored[i],chorded));}catch{rings=stored;chorded.value=true;}
+          try{rings=WafflePCBPours.contourEdges(region).map((edges,i)=>fillRing(edges,stored[i],chorded));}catch{rings=stored;chorded.value=true;}
           if(chorded.value)addNote("The arcs of pour "+pourName(region)+" were saved as the chords between their stored points: along them the saved copper differs from the outputs' by the gap between each chord and its arc.");
         }
         const one=rings.length===1?rings[0]:fracture(rings);
@@ -477,7 +477,7 @@ globalThis.AtriumKiCad = (() => {
     // (live values, measured from their two points). Radial and angular dimensions have no
     // KiCad 6 equivalent and export as their drawn lines, arrows and text.
     function dimension(o,key){
-      const d=o.dimension,D=globalThis.AtriumPCBDraw,l=standardLayer(o.layer);
+      const d=o.dimension,D=globalThis.WafflePCBDraw,l=standardLayer(o.layer);
       if(!D||!l)return null;
       if((d.type==="linear"||d.type==="aligned")&&!isCu(l)&&o.points?.length>=2){
         const g=D.dimensionGeometry(o),th=d.textHeight||1,units={in:0,mil:1,mm:2}[d.units]??3;
@@ -506,7 +506,7 @@ globalThis.AtriumKiCad = (() => {
     function graphic(o,parent,key,exactText=false){
       // Keep-outs (pcb-draw.js): KiCad keep-out rule areas on their copper layer, or on all copper layers.
       if(!parent&&(o.keepout===true||/^keep-?out/i.test(o.layer||""))){
-        const all=o.keepout!==true,outlines=globalThis.AtriumPCBDraw?.keepoutOutlines?.(o)||(o.fill&&o.points?.length>2?[o.points]:[]);
+        const all=o.keepout!==true,outlines=globalThis.WafflePCBDraw?.keepoutOutlines?.(o)||(o.fill&&o.points?.length>2?[o.points]:[]);
         if(!all&&!isCu(standardLayer(o.layer))){addNote("Keep-outs on layers KiCad cannot map omitted.");return [];}
         addNote(outlines.length?"Keepout objects became KiCad keep-out rule areas.":"Keepout tracks and arcs need pcb-draw.js to export as rule areas; omitted.");
         outlines.forEach((poly,i)=>{counts.graphics++;counts.keepouts++;zone({key:key+"/keepout/"+i,layers:[all?"*.Cu":standardLayer(o.layer)],outline:poly,clearance:0,locked:o.locked,
@@ -533,12 +533,12 @@ globalThis.AtriumKiCad = (() => {
         return [];
       }
       const common="(layer "+q(l)+") (width "+n(o.width??.12)+")";
-      if((o.kind==="text"||o.kind==="label")&&globalThis.AtriumPCBText){
+      if((o.kind==="text"||o.kind==="label")&&globalThis.WafflePCBText){
         // Stroke text stays editable KiCad text; TrueType, barcode, framed and
         // knockout text become filled polygons identical to the Gerber regions.
-        o=AtriumPCBText.withLetters(o,doc);
+        o=WafflePCBText.withLetters(o,doc);
         const textLayer={layer:parent?o.layer:o.layer||"Silk"};
-        const k=exactText?{mode:"poly",...AtriumPCBText.toPrimitives(o,textLayer)}:AtriumPCBText.kicad(o,textLayer);
+        const k=exactText?{mode:"poly",...WafflePCBText.toPrimitives(o,textLayer)}:WafflePCBText.kicad(o,textLayer);
         if(k.mode==="poly"){
           const out=[];
           k.regions.forEach((r,i)=>{counts.graphics++;out.push("("+stem+"poly"+locked+" (pts "+r.map(p=>"(xy "+point(p)+")").join(" ")+") (layer "+q(l)+") (width 0) (fill solid) "+stamp(key+"/poly/"+i)+")");});
@@ -624,7 +624,7 @@ globalThis.AtriumKiCad = (() => {
       // The land engine names the shape (pcb-appearance.js padShape): a round pad with unequal sides is
       // a capsule, which is KiCad's oval. A true ellipse and an octagon have no KiCad pad, and neither
       // has a capsule whose slot is at an angle to it: that pad turns with its slot.
-      const land=AtriumResolvedLand.shape(s,w,Math.abs(w-h)<.000001?w:h,true),outline=land==="custom"&&Array.isArray(o.poly)&&o.poly.length>2?o.poly:null;
+      const land=WaffleResolvedLand.shape(s,w,Math.abs(w-h)<.000001?w:h,true),outline=land==="custom"&&Array.isArray(o.poly)&&o.poly.length>2?o.poly:null;
       const native=outline&&!turn?parametricPad(outline):null;
       let shape,extra="",size=[w,h];
       if(land==="rect")shape="rect";
@@ -688,8 +688,8 @@ globalThis.AtriumKiCad = (() => {
         if(attr.length)lines.push("  (attr "+attr.join(" ")+")");
         if(item.dnp===true)addNote("Do-not-populate marks are not written: KiCad 6 boards have no such footprint attribute.");
       }
-      const appearance=globalThis.AtriumPCBAppearance, native=appearance?.sourceLabels(doc,item);
-      const placer=globalThis.AtriumDesignators,placed=item.designator && placer?.label(item,defs.get(item.def));
+      const appearance=globalThis.WafflePCBAppearance, native=appearance?.sourceLabels(doc,item);
+      const placer=globalThis.WaffleDesignators,placed=item.designator && placer?.label(item,defs.get(item.def));
       const fields=new Map([...(item.boardLabels||[]),...(item.hiddenBoardLabels||[])]
         .filter(a=>typeof a.upright==="boolean").map(a=>[a.field,a]));
       function componentField(field, which, local, layer, size, hide, show) {
@@ -732,10 +732,10 @@ globalThis.AtriumKiCad = (() => {
       }
       lines.push(")");rows.push(lines.join("\n  "));counts.footprints++;if(wrapper)counts.standalonePads++;else counts.components++;
     }
-    const exact=doc.outline?.length>=3&&globalThis.AtriumBoardShape?AtriumBoardShape.fresh(doc):null;
+    const exact=doc.outline?.length>=3&&globalThis.WaffleBoardShape?WaffleBoardShape.fresh(doc):null;
     if(exact){
       // Exact board shape: Edge.Cuts lines, arcs (start/mid/end) and circles, cutouts included.
-      const S=AtriumBoardShape;
+      const S=WaffleBoardShape;
       [exact.contour,...(exact.cutouts||[])].forEach((c,ci)=>c.forEach((g,i)=>{
         const tail=' (layer "Edge.Cuts") (width 0.05) '+stamp("outline/"+ci+"/"+i)+")";
         if(g.kind==="arc"){
@@ -771,7 +771,7 @@ globalThis.AtriumKiCad = (() => {
     pours.forEach((r,i)=>{
       if(r.polygon!=null&&doc.items.some(x=>x.id===r.polygon))return;
       const l=standardLayer(r.layer);if(!isCu(l))return;
-      let rings;try{rings=AtriumPCBPours.contours(r).map(xy=>{const o=[];for(let k=0;k<xy.length;k+=2)o.push([xy[k],xy[k+1]]);return o;});}catch{return;}
+      let rings;try{rings=WafflePCBPours.contours(r).map(xy=>{const o=[];for(let k=0;k<xy.length;k+=2)o.push([xy[k],xy[k+1]]);return o;});}catch{return;}
       const sizes=rings.map(x=>Math.abs(signedArea(x)));let big=0;for(let k=1;k<rings.length;k++)if(sizes[k]>sizes[big])big=k;
       const outer=rings[big]||[],f=storedFill(r);
       if(outer.length<3||!f)return;
@@ -781,7 +781,7 @@ globalThis.AtriumKiCad = (() => {
     const base=observer?.fileStem?.(doc)||nameFor(doc.name,"");
     const design=designRules(doc,project,names.slice(1),base,observer);
     for(const m of design.notes)addNote(m);
-    const defaultThickness=(()=>{try{const t=globalThis.AtriumStackup?.thickness?.(doc,defs);return t>0?t:1.6;}catch{return 1.6;}})();
+    const defaultThickness=(()=>{try{const t=globalThis.WaffleStackup?.thickness?.(doc,defs);return t>0?t:1.6;}catch{return 1.6;}})();
     const header=['(kicad_pcb (version 20211014) (generator waffle)','  (general (thickness '+n(stack?stack.thickness:doc.thickness??defaultThickness)+'))','  (paper "A4")','  (title_block (title '+q(doc.name)+') (comment 1 "Editable Waffle interchange. Verify stackup and design rules before fabrication."))','  (layers',
       ...layerList.map(([id,l,t])=>"    ("+id+" "+q(l)+" "+t+")"),"  )",...(useStack?["  (setup",...stack.stackup.map(l=>"    "+l),"    "+design.setup,"  )"]:["  (setup "+design.setup+")"]),
       ...names.map((name,i)=>"  (net "+i+" "+q(name)+")")];
@@ -800,7 +800,7 @@ globalThis.AtriumKiCad = (() => {
     return {name:base+".kicad_pcb",content,diagnostics,counts,files:design.files.map(f=>({name:base+f.ext,content:f.content}))};
   }
   function exportBOM(project,requested){
-    const variants=globalThis.AtriumVariants;
+    const variants=globalThis.WaffleVariants;
     const view=variants?.forOutput(project) || project;
     const d=docFor(view,view===project ? requested : requested?.id || requested);
     if(!d)throw Error("Choose a schematic or board to export.");
@@ -834,7 +834,7 @@ globalThis.AtriumKiCad = (() => {
   // A whole KiCad project: the board (or the first board) with its .kicad_pro and .kicad_dru,
   // and every schematic sheet. The root sheet is named after the project, as KiCad expects.
   // Returns {name, files:[{name,content}], diagnostics, counts, bytes?} (bytes: a store-only zip
-  // when AtriumZip is loaded).
+  // when WaffleZip is loaded).
   // KiCad resolves a child placement by the root file UUID followed by the sheet-symbol
   // UUIDs along its path. An individual document still opens by itself without this context.
   function sheetHierarchy(sheets, root, name) {
@@ -865,11 +865,11 @@ globalThis.AtriumKiCad = (() => {
       diagnostics.push(...r.diagnostics.map(m=>board.name+": "+m));Object.assign(counts,r.counts);
       if(!r.files.some(f=>f.name.endsWith(".kicad_pro")))files.push({name:base+".kicad_pro",content:JSON.stringify({meta:{filename:base+".kicad_pro",version:1},sheets:[],text_variables:{}},null,2)+"\n"});
     }else files.push({name:base+".kicad_pro",content:JSON.stringify({meta:{filename:base+".kicad_pro",version:1},sheets:[],text_variables:{}},null,2)+"\n"});
-    const S=globalThis.AtriumKiCadSchematic,children=new Set(sheets.flatMap(d=>d.items.filter(i=>i.kind==="sheetsymbol"&&i.sheet).map(i=>i.sheet)));
+    const S=globalThis.WaffleKiCadSchematic,children=new Set(sheets.flatMap(d=>d.items.filter(i=>i.kind==="sheetsymbol"&&i.sheet).map(i=>i.sheet)));
     const root=sheets.find(d=>!children.has(d.id)), hierarchy=sheetHierarchy(sheets,root,base);
     if(sheets.length&&!S)diagnostics.push("Schematic sheets were not exported: the KiCad schematic writer is not loaded.");
     counts.sheets=0;
-    const evaluated=globalThis.AtriumCalculationRecords?.frozenProject(project),fidelity=[];
+    const evaluated=globalThis.WaffleCalculationRecords?.frozenProject(project),fidelity=[];
     for(const sheet of S?sheets:[]){
       const r=S.exportSheet(project,sheet,observer,hierarchy.get(sheet.id),evaluated),name=sheet===root?base+".kicad_sch":r.name;
       if(files.some(f=>f.name===name)){diagnostics.push(sheet.name+": a sheet with the same file name was already exported; skipped.");continue;}
@@ -878,7 +878,7 @@ globalThis.AtriumKiCad = (() => {
       diagnostics.push(...r.diagnostics.filter(m=>!/^Only the selected sheet is exported/.test(m)).map(m=>sheet.name+": "+m));
     }
     const out={name:base+"-kicad.zip",files,diagnostics:[...new Set(diagnostics)],counts};
-    if(!observer?.looseFiles&&globalThis.AtriumZip?.create)out.bytes=AtriumZip.create(files.map(f=>({name:base+"/"+f.name,data:f.content})));
+    if(!observer?.looseFiles&&globalThis.WaffleZip?.create)out.bytes=WaffleZip.create(files.map(f=>({name:base+"/"+f.name,data:f.content})));
     if (fidelity.length) out.fidelity=fidelity;
     return out;
   }

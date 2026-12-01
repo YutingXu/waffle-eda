@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 require("../../app/core/model.js");
 require("../../app/library/parts.js");
 require("../../app/pcb/designator-place.js");require("../../app/pcb/designator-plan.js");
-const D = globalThis.AtriumDesignators, A = globalThis.Atrium;
+const D = globalThis.WaffleDesignators, A = globalThis.Waffle;
 const now = () => globalThis.performance.now();
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -14,7 +14,7 @@ const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
 // The starter library has courtyards (so the sample passes DRC). These cases were written for the
 // pads-and-body boxes, so they use the parts without their courtyard outlines.
 const bare = d => { const c = JSON.parse(JSON.stringify(d)); if (c.footprint) { delete c.footprint.courtyard; c.footprint.shapes = (c.footprint.shapes || []).filter(s => s.style !== "courtyard"); } return c; };
-const catalogue = new Map(AtriumParts.catalogue.map(d => [d.id, bare(d)]));
+const catalogue = new Map(WaffleParts.catalogue.map(d => [d.id, bare(d)]));
 let n = 0;
 const part = (def, x, y, angle = 0, extra = {}) => ({id: "p" + (++n), kind: "part", def, ref: (extra.prefix || "C") + n, value: "", x, y, angle, pinNets: {}, ...extra});
 
@@ -71,7 +71,7 @@ test("readable angles and the part-relative model", () => {
 
 test("Gerber stroke text drawn at label() stays inside the designator box", () => {
   for (const m of ["pcb-pours", "pcb-appearance", "zip", "fab-outputs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-  const F = globalThis.AtriumFabOutputs, def = catalogue.get("std-c");
+  const F = globalThis.WaffleFabOutputs, def = catalogue.get("std-c");
   for (const [angle, layer, rel, ref] of [[0, "Top", 0, "C12"], [90, "Top", 0, "U7"], [30, "Top", 90, "Jg1"], [90, "Bottom", 0, "R100"], [180, "Bottom", 90, "C3"]]) {
     const p = part("std-c", 3, 4, angle, {ref, layer, designator: {x: .4, y: -1.3, angle: rel, height: .9}});
     const l = D.label(p, def), t = F.strokeText(l.text, l.anchor, l.angle, l.height, "center", l.mirror);
@@ -180,7 +180,7 @@ test("relayout keeps a moved part's clean designator and re-places one it now co
 });
 
 test("sample board: every designator placed, legal and readable", () => {
-  const proj = AtriumParts.example(), doc = proj.documents.find(d => d.kind === "pcb"), defs = new Map(proj.library.map(d => [d.id, d]));
+  const proj = WaffleParts.example(), doc = proj.documents.find(d => d.kind === "pcb"), defs = new Map(proj.library.map(d => [d.id, d]));
   const r = D.plan(doc, defs, {project: proj});
   D.apply(doc, r);
   const labels = verify(doc, defs);

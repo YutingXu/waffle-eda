@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 require("../../app/core/model.js");
 require("../../app/pcb/arrange.js");
-const R = AtriumArrange;
+const R = WaffleArrange;
 const box = (w, h, pads) => ({pads: pads.map(([x, y], n) => ({number: String(n + 1), x, y, w: .6, h: .6, shape: "rect"})), shapes: [],
   courtyard: [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]]});
 const defs = new Map([
@@ -11,7 +11,7 @@ const defs = new Map([
   ["r", {id: "r", footprint: box(2, 1, [[-.5, 0], [.5, 0]])}],
   ["j", {id: "j", footprint: box(3, 6, [[0, -2], [0, 2]])}]]);
 function board(outline) {
-  const d = Atrium.sheet("pcb", "B");
+  const d = Waffle.sheet("pcb", "B");
   d.outline = outline;
   // ECO-style grid beside the board, outside the outline.
   d.items.push({id: "u1", kind: "part", def: "ic", ref: "U1", x: 80, y: 0, angle: 0, pinNets: {1: "SDA", 2: "SCL", 3: "GND", 4: "NRST"}});
@@ -83,7 +83,7 @@ function checkInside(d, ids, region, margin) {
   assert.equal(d.items.find(i => i.id === "r5").x, 95, "unselected parts stay");
 }
 { // Larger set stays fast: 300 parts on a 100 x 80 board.
-  const d = Atrium.sheet("pcb", "Big"); d.outline = [[0, 0], [100, 0], [100, 80], [0, 80]];
+  const d = Waffle.sheet("pcb", "Big"); d.outline = [[0, 0], [100, 0], [100, 80], [0, 80]];
   for (let n = 0; n < 300; n++) d.items.push({id: "p" + n, kind: "part", def: "r", ref: "R" + n, x: 200 + n, y: 0, angle: 0, pinNets: {1: "N" + (n >> 1), 2: "M" + (n % 50)}});
   const t0 = Date.now(), r = R.arrange(d, defs, {region: "board"});
   assert.equal(r.failed.length, 0); assert.ok(Date.now() - t0 < 8000, "300 parts in " + (Date.now() - t0) + " ms");
@@ -91,26 +91,26 @@ function checkInside(d, ids, region, margin) {
 // Wiring: lazy module, menu items, editor command, ECO option, preference.
 const {appFile} = require("../support/app-source-paths.cjs");
 const fs = require("fs"), read = f => fs.readFileSync(appFile(f), "utf8");
-assert.ok(/AtriumArrange: \{scripts: \["pcb\/arrange\.js"\], deps: \["AtriumGeometry"\]\}/.test(read("lazy.js")));
-assert.ok(/on\(\["AtriumArrange"\], "arrange-board", "arrange-rect"\)/.test(read("lazy.js")));
+assert.ok(/WaffleArrange: \{scripts: \["pcb\/arrange\.js"\], deps: \["WaffleGeometry"\]\}/.test(read("lazy.js")));
+assert.ok(/on\(\["WaffleArrange"\], "arrange-board", "arrange-rect"\)/.test(read("lazy.js")));
 assert.ok(read("index.html").includes('data-action="arrange-board"') && read("index.html").includes('data-action="arrange-rect"'));
-assert.match(read("editor.js"), /case "arrange-board":case "arrange-rect":\s*boardCommand\(a,"AtriumArrange",\(arrange,ctx\)=>arrange\.command\(a,ctx\)/);
+assert.match(read("editor.js"), /case "arrange-board":case "arrange-rect":\s*boardCommand\(a,"WaffleArrange",\(arrange,ctx\)=>arrange\.command\(a,ctx\)/);
 const eco = read("eco.js");
 if (eco.includes("Arrange new components inside the board")) assert.ok(eco.includes("AR.arrange(bd,null,{project:proj(),ids,region:\"board\"})"));
 else console.log("eco.js arrange option not integrated yet");
 {
   require("../../app/pcb/pcb-edit.js");
   const original = {id:"asymmetric",name:"Asymmetric",footprint:{pads:[{number:"1",x:4,y:0,w:1,h:1,shape:"rect",layer:"Top"}],shapes:[]}};
-  const project = Atrium.project("Bottom arrange",[original]);
+  const project = Waffle.project("Bottom arrange",[original]);
   const part = {id: "ub", kind: "part", def: original.id, ref: "UB", x: 10, y: 10, angle:30, pinNets: {}};
-  const doc = Atrium.sheet("pcb", "Bottom arrange");
+  const doc = Waffle.sheet("pcb", "Bottom arrange");
   doc.outline = [[0, 0], [40, 0], [40, 20], [0, 20]];
   doc.items = [part];
   project.documents = [doc];
-  AtriumPCBEdit.flip(doc, project, [part.id]);
+  WafflePCBEdit.flip(doc, project, [part.id]);
   const defsB = new Map(project.library.map(d => [d.id,d])), def=defsB.get(part.def), fp=def.footprint;
   assert.equal(part.layer,"Bottom");
-  const padAt = () => Atrium.world([fp.pads[0].x, fp.pads[0].y], part);
+  const padAt = () => Waffle.world([fp.pads[0].x, fp.pads[0].y], part);
   const box = R.worldBox(part, def), pad = padAt();
   assert.ok(pad[0] >= box[0] - 1e-6 && pad[0] <= box[2] + 1e-6 && pad[1] >= box[1] - 1e-6 && pad[1] <= box[3] + 1e-6, "box contains the bottom pad: " + box + " vs " + pad);
   const region = [0, 0, 30, 20];
@@ -118,7 +118,7 @@ else console.log("eco.js arrange option not integrated yet");
   assert.equal(plan.failed.length, 0);
   R.apply(doc, defsB, plan.moves);
   for (const [x,y] of [[-.5,-.5],[.5,-.5],[.5,.5],[-.5,.5]]) {
-    const at=Atrium.world([fp.pads[0].x+x,fp.pads[0].y+y],part);
+    const at=Waffle.world([fp.pads[0].x+x,fp.pads[0].y+y],part);
     assert.ok(at[0]>=region[0]-1e-6 && at[0]<=region[2]+1e-6 && at[1]>=region[1]-1e-6 && at[1]<=region[3]+1e-6,
       "arranged bottom pad stays in the rectangle: " + at);
   }

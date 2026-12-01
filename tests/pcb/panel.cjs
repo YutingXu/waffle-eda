@@ -9,10 +9,10 @@ const mem=new Map();globalThis.localStorage??={getItem:k=>mem.has(k)?mem.get(k):
 for(const m of ["model","parts","altium-rules","rules","connectivity","drc","messages","erc","spatial","stackup","pcb-pours","pcb-appearance","board-shape","rigid-flex","zip",
   "fab-outputs","fab-presets","fab-presets/jlcpcb","fab-profiles","bom","step-export","kicad-export","kicad-schematic","ipc2581","panel","output-jobs"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const {check:gerberCheck}=require("../formats/gerber-check.cjs");
-const A=Atrium,P=AtriumPanel,F=AtriumFabOutputs,J=AtriumOutputJobs;
+const A=Waffle,P=WafflePanel,F=WaffleFabOutputs,J=WaffleOutputJobs;
 const date=new Date(Date.UTC(2026,10,18,12,0,0));
 const boardOf=p=>p.documents.find(d=>d.kind==="pcb");
-function withPanel(options={}){const p=AtriumParts.example(),b=boardOf(p),d=P.create(p,{board:b.id,...options});p.documents.push(d);return {p,b,d};}
+function withPanel(options={}){const p=WaffleParts.example(),b=boardOf(p),d=P.create(p,{board:b.id,...options});p.documents.push(d);return {p,b,d};}
 const file=(r,re)=>r.files.find(f=>re.test(f.name));
 const hits=t=>t.split("\n").filter(l=>/^X-?[\d.]+Y-?[\d.]+$/.test(l)).length;
 const text=d=>typeof d==="string"?d:new TextDecoder().decode(d);
@@ -87,8 +87,8 @@ const vertices=t=>[...t.matchAll(/X(-?\d+)Y(-?\d+)D0[12]/g)].map(m=>[+m[1]/1e6,+
   const flat=P.flatten(p,d).doc;
   assert.equal(flat.kind,"pcb");assert.equal(flat.items.filter(i=>/^P\d+:/.test(i.id)).length,6*b.items.length);
   assert.equal(flat.items.filter(i=>i.id.startsWith("panel:")&&i.kind==="pad"&&i.drill).length,G.bites.length+G.tooling.length);
-  assert.ok(AtriumBoardShape.fresh(flat),"the panel profile is a current board shape");
-  assert.equal(AtriumBoardShape.holes(flat).length,G.profile.holes.length);
+  assert.ok(WaffleBoardShape.fresh(flat),"the panel profile is a current board shape");
+  assert.equal(WaffleBoardShape.holes(flat).length,G.profile.holes.length);
   // Web too thin between holes is an error; tabs that do not fit are reported.
   d.panel.tabs={...d.panel.tabs,hole:.8,pitch:.9,width:3};
   assert.ok(P.check(p,d).items.some(i=>i.code==="bite-web"&&i.level==="error"));
@@ -223,10 +223,10 @@ const vertices=t=>[...t.matchAll(/X(-?\d+)Y(-?\d+)D0[12]/g)].map(m=>[+m[1]/1e6,+
 }
 // H3: rigid-flex boards are refused in the check, the build and an output job.
 {
-  const St=AtriumStackup,p=A.project("Flex"),doc=A.sheet("pcb","Flex");doc.outline=[[0,0],[60,0],[60,20],[0,20]];
+  const St=WaffleStackup,p=A.project("Flex"),doc=A.sheet("pcb","Flex");doc.outline=[[0,0],[60,0],[60,20],[0,20]];
   const st=St.preset(4);delete st.derived;const cu=st.layers.filter(St.isCopper);
   st.substacks=[{id:"flex",name:"Flex",flex:true,layers:St.flexLayers(["Top","Bottom"],cu)}];doc.stackup=JSON.parse(JSON.stringify(st));
-  St.splitRegion(doc,{a:[20,-1],b:[20,21]});const fr=AtriumRigidFlex.regions(doc).find(g=>AtriumRigidFlex.geometry.inside([40,10],g.points));St.assignStack(doc,fr.id,"flex");
+  St.splitRegion(doc,{a:[20,-1],b:[20,21]});const fr=WaffleRigidFlex.regions(doc).find(g=>WaffleRigidFlex.geometry.inside([40,10],g.points));St.assignStack(doc,fr.id,"flex");
   doc.items.push({id:"t1",kind:"track",layer:"Top",net:"A",width:.2,points:[[5,5],[50,5]]});p.documents.push(doc);
   const d=P.create(p,{board:doc.id});p.documents.push(d);
   assert.ok(P.check(p,d).items.some(i=>i.code==="rigid-flex"&&i.level==="error"));

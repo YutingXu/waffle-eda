@@ -44,14 +44,14 @@ INVENTORY = load("headless_inventory", ROOT / "scripts" / "headless-inventory.py
 def worker_contract():
     script = """
         (() => {
-            const worker = globalThis.AtriumCommandsHeadless;
+            const worker = globalThis.WaffleCommandsHeadless;
             // These arguments select the edit path of both conditional commands.
             const editArgs = {replacement:"", action:"remove"};
             return JSON.stringify({
                 kinds: Object.fromEntries(worker.names().map(name => [name, worker.kind(name, editArgs)])),
                 unknown: ["constructor", "insert-palette"].map(name => worker.kind(name, {})),
                 inspections: [worker.kind("find_replace", {}), worker.kind("via_fence", {action:"status"})],
-                revision: globalThis.AtriumLegacyCommandContract.allowsLockedRevision
+                revision: globalThis.WaffleLegacyCommandContract.allowsLockedRevision
             });
         })()
     """

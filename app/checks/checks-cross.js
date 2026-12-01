@@ -2,19 +2,19 @@
 // Cross-domain checks and projection (docs/design/unified-rules-and-checks.md §2.4). Loaded with checks.js.
 //
 // Checks (domains schematic and layout, one Problems row with a location in each document):
-//   cross.sync           every difference Update PCB would apply (AtriumECO.plan, as the sync status bar):
+//   cross.sync           every difference Update PCB would apply (WaffleECO.plan, as the sync status bar):
 //                        "Board out of sync: R12 footprint 0603 → 0805"; Fix opens the ECO.
 //   cross.pinMatrix      the ERC connection matrix on the board's own nets (pad nets and the symbol pins'
 //                        electrical types): a board-only net edit that shorts two outputs. Pins the
 //                        schematic already joins are left to ERC.
-//   cross.intent         intent the layout cannot meet: a differential or bus signal (AtriumSignals) whose
+//   cross.intent         intent the layout cannot meet: a differential or bus signal (WaffleSignals) whose
 //                        nets are missing on a board that has its parts, and every finding of the
 //                        impedance checks module through the adapter seam below.
 //   cross.footprintPins  a footprint pad no symbol pin maps to, and the reverse, per placed component.
 //
 // Adapter seam for intent checks from other modules (app/impedance-checks.js and later ones):
-//   AtriumChecksCross.intentSource({id, run(project, board, env) → findings})
-//   or a module global AtriumImpedanceChecks with check(project, board, env) → findings, read when present.
+//   WaffleChecksCross.intentSource({id, run(project, board, env) → findings})
+//   or a module global WaffleImpedanceChecks with check(project, board, env) → findings, read when present.
 //   A finding: {check?: "cross.intent.<what>", severity?: error|warning|hint, text, signal?, net?, objects?:
 //   [{doc, id}], at?: [{doc, point}], measure?: {actual, required, limit, unit}, sig?}. env: {scopeEnv,
 //   model, defs}. Keys follow checks.js: check + objects + sig (no positions).
@@ -25,10 +25,10 @@
 // at its footprint. A badge is the severity glyph drawn hollow with an arrow out, and the count when
 // there are several (problem-marks.js). PCB overviews group nearby projected components. A click goes
 // to a problem of the component whose badge is drawn.
-globalThis.AtriumChecksCross = (() => {
-  const G = globalThis, K = () => G.AtriumChecks;
-  for (const [id, module, tiers] of [["cross.sync", "AtriumECO", ["warning"]], ["cross.pinMatrix", "AtriumERC", ["error", "warning"]],
-    ["cross.intent", "AtriumSignals", ["error", "warning", "hint"]], ["cross.footprintPins", "AtriumChecks", ["warning"]]])
+globalThis.WaffleChecksCross = (() => {
+  const G = globalThis, K = () => G.WaffleChecks;
+  for (const [id, module, tiers] of [["cross.sync", "WaffleECO", ["warning"]], ["cross.pinMatrix", "WaffleERC", ["error", "warning"]],
+    ["cross.intent", "WaffleSignals", ["error", "warning", "hint"]], ["cross.footprintPins", "WaffleChecks", ["warning"]]])
     K().register({id, source: "cross", domains: ["schematic", "layout"], tiers, module, incremental: "project", cost: id === "cross.sync" ? "heavy" : "cheap"});
   const r3 = v => Math.round(v * 1000) / 1000 + 0;
   const pt = p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]) ? [r3(p[0]), r3(p[1])] : null;
@@ -56,7 +56,7 @@ globalThis.AtriumChecksCross = (() => {
   // copper on a net affects whether a change is reported, so routing on existing nets compares nothing.
   const plans = new WeakMap(), PLAN = {scope: "*", direction: "pcb", layout: false};
   function stampOf(p, b) {
-    const U = G.AtriumUndoStore, parts = [], copper = new Set();
+    const U = G.WaffleUndoStore, parts = [], copper = new Set();
     let stamp = "";
     for (const d of p.documents) {
       if (d.kind !== "schematic") continue;
@@ -86,7 +86,7 @@ globalThis.AtriumChecksCross = (() => {
     return plan;
   }
   function sync(p, out, notes) {
-    const E = G.AtriumECO, F = G.AtriumECOFindings;
+    const E = G.WaffleECO, F = G.WaffleECOFindings;
     if (!E?.plan || !F?.boards) return;
     for (const b of F.boards(p)) {
       try { for (const row of F.forBoard(p, b, planOf(E, p, b))) out.push(row); }
@@ -100,7 +100,7 @@ globalThis.AtriumChecksCross = (() => {
     return out;
   }
   function pinMatrix(p, out) {
-    const E = G.AtriumERC;
+    const E = G.WaffleERC;
     if (!E?.settings) return;
     const cfg = E.settings(p), defs = defsOf(p), sch = schematicNets(p), schDefs = new Map();
     for (const s of p.documents.filter(d => d.kind === "schematic")) for (const i of partsOf(s)) if (defs.get(i.def)?.symbol) schDefs.set(up(i.ref), defs.get(i.def));
@@ -141,7 +141,7 @@ globalThis.AtriumChecksCross = (() => {
     for (const s of sheets) for (const i of partsOf(s)) if (!schByRef.has(up(i.ref))) schByRef.set(up(i.ref), {i, s});
     for (const b of p.documents.filter(d => d.kind === "pcb")) for (const part of partsOf(b)) {
       const fd = defs.get(part.def), sc = schByRef.get(up(part.ref)), sd = defs.get(sc?.i.def);
-      if (!fd?.footprint || !sd?.symbol || G.AtriumSchObjects?.notElectrical?.(sc.i, sd)) continue;
+      if (!fd?.footprint || !sd?.symbol || G.WaffleSchObjects?.notElectrical?.(sc.i, sd)) continue;
       const k = sd.id + "|" + fd.id;
       if (seen.has(k)) continue;
       seen.add(k);
@@ -158,7 +158,7 @@ globalThis.AtriumChecksCross = (() => {
   const intentSources = new Map();
   function intentSource(spec) { if (!spec?.id || typeof spec.run !== "function") throw Error("An intent source needs id and run."); intentSources.set(spec.id, spec); }
   function intent(p, out, notes) {
-    const S = G.AtriumSignals, defs = defsOf(p);
+    const S = G.WaffleSignals, defs = defsOf(p);
     for (const b of p.documents.filter(d => d.kind === "pcb")) {
       let M = null, env = null;
       try { M = S?.model?.(p, b, {defs}) || null; env = S?.scopeEnv?.(b, p) || null; } catch (e) { notes.push(b.name + ": signals: " + e.message); }
@@ -173,7 +173,7 @@ globalThis.AtriumChecksCross = (() => {
       }
       // Other modules' intent checks (impedance targets and the like).
       const sources = [...intentSources.values()];
-      if (G.AtriumImpedanceChecks?.check && !intentSources.has("impedance")) sources.push({id: "impedance", run: (pp, bb, e) => G.AtriumImpedanceChecks.check(pp, bb, e)});
+      if (G.WaffleImpedanceChecks?.check && !intentSources.has("impedance")) sources.push({id: "impedance", run: (pp, bb, e) => G.WaffleImpedanceChecks.check(pp, bb, e)});
       for (const src of sources) {
         let got = [];
         try { got = src.run(p, b, {scopeEnv: env, model: M, defs}) || []; } catch (e) { notes.push(b.name + ": " + src.id + ": " + e.message); }
@@ -197,17 +197,17 @@ globalThis.AtriumChecksCross = (() => {
   // ---------------------------------------------------------------- live
   let state = {project: null, versions: null, disk: null};
   function versionsOf(p) {
-    const U = G.AtriumUndoStore, parts = [];
+    const U = G.WaffleUndoStore, parts = [];
     for (const d of p?.documents || []) { const v = U?.documentVersions?.(d, p); if (!v) return null; parts.push(d.id + ":" + v.floor + "/" + v.items + "/" + v.outer); }
     const v0 = p?.documents?.[0] && U?.documentVersions?.(p.documents[0], p);
     return v0 ? parts.join(",") + "|" + v0.library + "|" + v0.project + "|" + v0.parameters : null;
   }
   function client(h) {
     const S = K().scheduler;
-    const diskVersion = () => G.AtriumUndoStore?.reconciledVersion?.();
-    const worker = () => typeof Worker === "function" && G.AtriumNavHost === h;
+    const diskVersion = () => G.WaffleUndoStore?.reconciledVersion?.();
+    const worker = () => typeof Worker === "function" && G.WaffleNavHost === h;
     S.client({id: "cross", key: () => "cross:live", phase: () => "idle", unrecorded: () => worker() ? "idle" : "sync", efficiency: true,
-      delay: () => (G.AtriumPower?.efficient?.() ? 3000 : 800),
+      delay: () => (G.WafflePower?.efficient?.() ? 3000 : 800),
       docs: () => { const p = h.project?.(); return p?.documents?.some(d => d.kind === "pcb") && p.documents.some(d => d.kind === "schematic") ? [p] : []; },
       due(p) {
         return state.project !== p || state.versions == null || state.versions !== versionsOf(p) || state.disk !== diskVersion();
@@ -217,20 +217,20 @@ globalThis.AtriumChecksCross = (() => {
         const revision = h.revision?.(), versions = versionsOf(p), disk = diskVersion();
         const current = () => h.project?.() === p && h.revision?.() === revision && diskVersion() === disk && !h.drag?.()?.before;
         const retry = () => queueMicrotask(() => { if (h.project?.() === p) S.plan("cross"); });
-        const F = G.AtriumECOFindings, findings = [], notes = [], fresh = [], controller = new AbortController();
+        const F = G.WaffleECOFindings, findings = [], notes = [], fresh = [], controller = new AbortController();
         try {
           for (const b of F?.boards ? F.boards(p) : []) {
             const stamp = stampOf(p, b), hit = remembered(p, b, stamp);
             let result = hit && {findings:hit.findings || F.forBoard(p, b, hit.plan)};
             if (!result && worker()) {
               try {
-                const W = G.AtriumDesignWorker || (yield G.AtriumLazy?.need?.("AtriumDesignWorker"));
+                const W = G.WaffleDesignWorker || (yield G.WaffleLazy?.need?.("WaffleDesignWorker"));
                 if (W && current()) result = yield W.run(h, "eco-compare", {boardId:b.id}, {signal:controller.signal, isCurrent:current});
               } catch (e) { if (e?.name === "AbortError") return retry(); }
             }
             if (!current()) return retry();
             if (!result) try {
-              const E = G.AtriumECO || (yield G.AtriumLazy?.need?.("AtriumECO"));
+              const E = G.WaffleECO || (yield G.WaffleLazy?.need?.("WaffleECO"));
               if (!current()) return retry();
               const plan = E?.planAsync ? (yield E.planAsync(p, {...PLAN, board:b.id}, () => current() && !controller.signal.aborted)) : E?.plan && planOf(E, p, b);
               if (plan && current()) result = {findings:F.forBoard(p, b, plan), plan};
@@ -270,7 +270,7 @@ globalThis.AtriumChecksCross = (() => {
   // A component's badge sits at its top-right corner, off the body a press selects and drags.
   function corner(h, d, it) {
     let b = null;
-    try { b = G.AtriumNavCommon?.itemBox?.(d, h.defs?.(), it); } catch { b = null; }
+    try { b = G.WaffleNavCommon?.itemBox?.(d, h.defs?.(), it); } catch { b = null; }
     return b ? [b[2], b[1]] : [it.x, it.y];
   }
   // Badges to draw on document d: {at, count, text, problems, severity}.
@@ -342,7 +342,7 @@ globalThis.AtriumChecksCross = (() => {
   const badgeReaches = ({screen:[x,y], radius}, [left,top,right,bottom]) =>
     x + radius >= left && x - radius <= right && y + radius >= top && y - radius <= bottom;
   function boardBadgePlan(d, frame, list) {
-    const P = G.AtriumProblemMarks;
+    const P = G.WaffleProblemMarks;
     const cell = P.pcbCell(frame);
     if (!cell || list.length < 2) return null;
     return (planFor ||= P.register())(d, frame, [list], () => {
@@ -385,12 +385,12 @@ globalThis.AtriumChecksCross = (() => {
       const plan = boardBadgePlan(d, a, list);
       const areas = a.damageRects?.length ? a.damageRects : a.area ? [a.area] : null;
       const badges = !plan ? list : !areas ? plan.badges : plan.marks.filter(m => areas.some(box => badgeReaches(m,box))).map(m => m.badge);
-      const M = G.AtriumProblemMarks;
+      const M = G.WaffleProblemMarks;
       M.paintBadges(ctx, a, badges, "pcb", M.BOARD);
     };
     if (list.length > 1) overlay.panDamage = (a, dx, dy) => {
       const plan = boardBadgePlan(d, a, list);
-      return plan ? G.AtriumProblemMarks.groupPanDamage(plan.groups, a, plan.center, badgeScore, plan.radius, dx, dy) : [];
+      return plan ? G.WaffleProblemMarks.groupPanDamage(plan.groups, a, plan.center, badgeScore, plan.radius, dx, dy) : [];
     };
     return {overlay};
   }
@@ -401,7 +401,7 @@ globalThis.AtriumChecksCross = (() => {
     if (!list.length && d.kind === "schematic") return null;
     const b = pane.canvas.getBoundingClientRect();
     const x = cx - b.left, y = cy - b.top;
-    const P = G.AtriumProblemMarks;
+    const P = G.WaffleProblemMarks;
     const plan = d.kind === "pcb" && boardBadgePlan(d, P.paneFrame(pane, b), list);
     if (!plan) return P.badgeUnder(pane, list, d.kind === "pcb" ? "pcb" : "schematic", x, y);
     const hit = P.pick(plan, x, y);
@@ -425,6 +425,6 @@ globalThis.AtriumChecksCross = (() => {
       K().focus(h, b.problems[0]); // cross-probe to the problem in its own document
     }, true);
   }
-  G.AtriumNavCommon?.ready?.(h => { if (K()) attach(h); });
+  G.WaffleNavCommon?.ready?.(h => { if (K()) attach(h); });
   return Object.freeze({run, fromCross, intentSource, projected, badgeAt, attach, versionsOf});
 })();

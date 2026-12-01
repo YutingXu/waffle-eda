@@ -1,6 +1,6 @@
 "use strict";
 
-globalThis.AtriumImport = (() => {
+globalThis.WaffleImport = (() => {
   const pageURL = globalThis.document?.baseURI || globalThis.location?.href;
   let scriptURL = globalThis.document?.currentScript?.src;
   if (!scriptURL && pageURL) {
@@ -75,13 +75,13 @@ globalThis.AtriumImport = (() => {
     }
     // The embedded worker also works on opaque desktop file origins. Load its source only
     // when a translator actually runs; listing formats and opening the picker stay cheap.
-    if (typeof globalThis.AtriumImportWorkerSource !== "string" && globalThis.AtriumLazy) {
-      try { await AtriumLazy.need("AtriumImportWorkerSource"); } catch { /* static worker below */ }
+    if (typeof globalThis.WaffleImportWorkerSource !== "string" && globalThis.WaffleLazy) {
+      try { await WaffleLazy.need("WaffleImportWorkerSource"); } catch { /* static worker below */ }
     }
-    if (typeof globalThis.AtriumImportWorkerSource === "string" && typeof globalThis.URL?.createObjectURL === "function") {
+    if (typeof globalThis.WaffleImportWorkerSource === "string" && typeof globalThis.URL?.createObjectURL === "function") {
       let url;
       try {
-        url = URL.createObjectURL(new Blob([globalThis.AtriumImportWorkerSource], {type: "text/javascript"}));
+        url = URL.createObjectURL(new Blob([globalThis.WaffleImportWorkerSource], {type: "text/javascript"}));
         return await start(url);
       } catch { /* an origin may permit only a static worker */ }
       finally { if (url) URL.revokeObjectURL(url); }
@@ -127,7 +127,7 @@ globalThis.AtriumImport = (() => {
     } finally { jobsInFlight--; options.signal?.removeEventListener("abort", abort); }
   }
   function translatedRequest(component, makePayload, options) {
-    const timing = globalThis.AtriumDiagnostics?.performance?.begin(component, "request");
+    const timing = globalThis.WaffleDiagnostics?.performance?.begin(component, "request");
     if (!timing) return run(makePayload, options);
     const epoch = cancelEpoch;
     return run(makePayload, options).then(result => {
@@ -139,7 +139,7 @@ globalThis.AtriumImport = (() => {
     });
   }
   function filePayload(files, options) {
-    const limits = globalThis.AtriumTranslatorRegistry?.limits || {files: 500, fileBytes: 256 * 1048576, totalBytes: 1024 * 1048576};
+    const limits = globalThis.WaffleTranslatorRegistry?.limits || {files: 500, fileBytes: 256 * 1048576, totalBytes: 1024 * 1048576};
     if (!Array.isArray(files) || !files.length || files.length > limits.files) throw Error("Choose between one and " + limits.files + " files to translate.");
     let total = 0;
     for (const file of files) {
@@ -155,7 +155,7 @@ globalThis.AtriumImport = (() => {
   // Copy only the same bounded header inspected by the real worker detector.
   function detect(name, input, options = {}) {
     return run(() => {
-      const bytes = byteView(input), sample = new Uint8Array(bytes.subarray(0,globalThis.AtriumTranslatorRegistry.limits.sniffBytes));
+      const bytes = byteView(input), sample = new Uint8Array(bytes.subarray(0,globalThis.WaffleTranslatorRegistry.limits.sniffBytes));
       return [{operation: "detect", name, buffer: sample.buffer}, [sample.buffer]];
     }, options);
   }
@@ -209,18 +209,18 @@ globalThis.AtriumImport = (() => {
     const sourceJob = options.panelId ? null : job;
     if (session?.closed) throw Error("The output job has closed.");
     if (id === "odb") {
-      if (globalThis.AtriumPrefs?.get("butter.odb") !== true)
+      if (globalThis.WafflePrefs?.get("butter.odb") !== true)
         throw Object.assign(Error("Enable ODB++ output in Experimental features to export this product model."), {code:"butter_disabled"});
       options = {...options, odbEnabled:true};
     }
-    const host = globalThis.AtriumNavHost;
+    const host = globalThis.WaffleNavHost;
     const folder = host?.project?.() === model ? host.folderProject?.() : null;
     const scope = options.scope || (options.documentId ? "document" : "project");
     const documentIds = scope === "document" && options.documentId ? [options.documentId] : options.documentIds;
     if ((id==="kicad" || id==="altium") && !options.notebookProjection &&
         model.documents?.some(d=>(!documentIds || documentIds.includes(d.id)) && d.items?.some(i=>
           i.asset && i.kind==="image" || i.ink || i.kind==="imageMarkup" || i.kind==="inkStroke"))) {
-      const notes=globalThis.AtriumNotebookForeign || await globalThis.AtriumLazy?.need("AtriumNotebookForeign");
+      const notes=globalThis.WaffleNotebookForeign || await globalThis.WaffleLazy?.need("WaffleNotebookForeign");
       if(notes){
         const resolveAsset=options.resolveAsset || (request=>folder?.readAsset(request));
         const notebookProjection=await notes.prepare(model,{...options,documentIds,resolveAsset});
@@ -235,14 +235,14 @@ globalThis.AtriumImport = (() => {
           await folder.ensureImportReports?.();
           options.signal?.throwIfAborted();
           if(folder!==host.folderProject())throw Error("The project changed during export.");
-          retained = globalThis.AtriumImportReports?.provenance() || [];
+          retained = globalThis.WaffleImportReports?.provenance() || [];
           sourceJob?.retained.set(folder,retained);
         }
         options={...options,provenance:retained};
       }
       const source = exportSource(options.provenance);
       if (film && source) {
-        const sidecars = globalThis.AtriumImportSidecars || await globalThis.AtriumLazy.need("AtriumImportSidecars");
+        const sidecars = globalThis.WaffleImportSidecars || await globalThis.WaffleLazy.need("WaffleImportSidecars");
         const documentId = options.panelId ? null : options.documentId;
         let byBoard = sourceJob?.reduced.get(source);
         if (sourceJob && !byBoard) sourceJob.reduced.set(source,byBoard = new Map());
@@ -252,8 +252,8 @@ globalThis.AtriumImport = (() => {
           byBoard?.set(documentId,reduced);
         }
         options = {...options,provenance:reduced};
-      } else if(!film && Array.isArray(options.provenance) && globalThis.AtriumImportReports?.withOriginals){
-        options={...options,provenance:await AtriumImportReports.withOriginals(options.provenance,options.signal,options.scope==="project"?null:options.documentId)};
+      } else if(!film && Array.isArray(options.provenance) && globalThis.WaffleImportReports?.withOriginals){
+        options={...options,provenance:await WaffleImportReports.withOriginals(options.provenance,options.signal,options.scope==="project"?null:options.documentId)};
       }
     }
     const snapshot = options.panelId && exportSource(options.provenance) ? null : job;
@@ -289,10 +289,10 @@ globalThis.AtriumImport = (() => {
   async function attachBodyModels(all, designs, files, work) {
     const companions = files.filter(stepFile);
     if (!companions.length) return;
-    if (!globalThis.AtriumSourceFile) await globalThis.AtriumLazy.need("AtriumSourceFile");
+    if (!globalThis.WaffleSourceFile) await globalThis.WaffleLazy.need("WaffleSourceFile");
     const loaded = new Map(), changed = new Map();
     let total = 0;
-    for (const {f, asset, parsed} of AtriumIO.modelLinks(all, designs, companions, pathOf)) {
+    for (const {f, asset, parsed} of WaffleIO.modelLinks(all, designs, companions, pathOf)) {
       if (!loaded.has(f)) {
         work.check();
         let text = null;
@@ -307,7 +307,7 @@ globalThis.AtriumImport = (() => {
       }
       if (loaded.get(f)) { asset.stepText = loaded.get(f); changed.set(parsed, (changed.get(parsed) || 0) + 1); }
     }
-    for (const [parsed, count] of changed) AtriumIO.modelNotes(parsed, count);
+    for (const [parsed, count] of changed) WaffleIO.modelNotes(parsed, count);
   }
   const pathKey = path => {
     const parts = [];
@@ -350,12 +350,12 @@ globalThis.AtriumImport = (() => {
       const input = document.createElement("input"), choose = document.createElement("button"), cancel = document.createElement("button");
       const actions = document.createElement("div");
       title.textContent = "Open Altium project";
-      const native = globalThis.AtriumHost?.open, directory = Reflect.has(input, "webkitdirectory");
+      const native = globalThis.WaffleHost?.open, directory = Reflect.has(input, "webkitdirectory");
       note.textContent = native ? "Choose " + name + " in the system file picker to open its referenced documents." :
         directory ? "Choose the folder containing " + name + " so the browser can read the documents listed in the project." :
         "Choose the schematic, board and library files listed in " + name + ".";
       input.type = "file"; input.multiple = true; input.hidden = true;
-      if (directory) input.webkitdirectory = true; else input.accept = [...AtriumTranslatorRegistry.get("altium").extensions, ...AtriumTranslatorRegistry.get("step").extensions].join(",");
+      if (directory) input.webkitdirectory = true; else input.accept = [...WaffleTranslatorRegistry.get("altium").extensions, ...WaffleTranslatorRegistry.get("step").extensions].join(",");
       choose.textContent = native ? "Choose project…" : directory ? "Choose folder…" : "Choose documents…";
       choose.type = cancel.type = "button"; choose.dataset.variant = "primary";
       cancel.textContent = "Cancel"; cancel.onclick = () => d.close();
@@ -368,13 +368,13 @@ globalThis.AtriumImport = (() => {
       };
       d.onclose = () => { d.remove(); resolve(picked); };
       actions.append(cancel, choose); d.append(title, note, input, actions);
-      AtriumShell.adoptDialog(d, {title, body:note, actions, initialFocus:choose});
+      WaffleShell.adoptDialog(d, {title, body:note, actions, initialFocus:choose});
       document.body.append(d); d.showModal();
     });
   }
 
   async function inspectMember(file, operation) {
-    const max = globalThis.AtriumTranslatorRegistry?.limits.fileBytes || 256 * 1048576;
+    const max = globalThis.WaffleTranslatorRegistry?.limits.fileBytes || 256 * 1048576;
     if (file.size > max) throw Error("The project manifest exceeds the translator size limit.");
     const bytes = byteView(await file.arrayBuffer());
     if (bytes.byteLength > max) throw Error("The project manifest exceeds the translator size limit.");
@@ -410,8 +410,8 @@ globalThis.AtriumImport = (() => {
   // into (Projects panel › Add Existing to Project…): the documents join a copy of the open project.
   // -> {after, newDoc, openLib, libraryTarget}
   function assemble(all, files, project, current, into = false) {
-    const A = Atrium, L = AtriumImportLink;
-    if (globalThis.AtriumAltiumIds) all = AtriumAltiumIds.distinct(all); // two files of one name: distinct stable ids
+    const A = Waffle, L = WaffleImportLink;
+    if (globalThis.WaffleAltiumIds) all = WaffleAltiumIds.distinct(all); // two files of one name: distinct stable ids
     const manifestIndex = all.findIndex(x => x.manifest);
     const manifest = manifestIndex < 0 ? null : L.manifestScope(all[manifestIndex], files[manifestIndex]?.bytes).manifest;
     const docs = all.flatMap(x => x.documents), libs = all.flatMap(x => x.library);
@@ -425,7 +425,7 @@ globalThis.AtriumImport = (() => {
     const key = d => d.kind + ":" + (d.sourceName || d.id).toLowerCase();
     const have = into ? new Set(project.documents.map(key)) : null, again = have && docs.find(d => have.has(key(d)));
     if (again) throw Error((again.name || "This document") + " is already in the project.");
-    const own = docs.length && !into, after = own ? A.project(manifest?.name || files[0].name.replace(/\.[^.]+$/, ""), AtriumParts.catalogue) : A.clone(project);
+    const own = docs.length && !into, after = own ? A.project(manifest?.name || files[0].name.replace(/\.[^.]+$/, ""), WaffleParts.catalogue) : A.clone(project);
     if (own) after.documents = [];
     after.documents.push(...docs); after.library.push(...libs);
     if (manifest) for (const d of docs) d.sourceProject = manifest.name;
@@ -438,11 +438,11 @@ globalThis.AtriumImport = (() => {
     if (own && !after.documents.some(d => d.kind === "pcb")) after.documents.push(L.placeholder("pcb", "Board layout"));
     if (own && !after.documents.some(d => d.kind === "schematic")) after.documents.push(L.placeholder("schematic", "Schematic"));
     after.importNotes = [...new Set([...(after.importNotes || []), ...links.notes, ...(appliedVariants?.notes || []), ...all.flatMap((v, i) => v.notes.map(n => files[i].name + " — " + n)), ...settled])];
-    if (own) globalThis.AtriumPCB?.addProfileJobs?.(after, manifest);
+    if (own) globalThis.WafflePCB?.addProfileJobs?.(after, manifest);
     return {after, newDoc: docs[0]?.id || current, openLib: !docs.length, libraryTarget: libs.some(l => l.symbol) ? "schematic" : "pcb"};
   }
   return Object.freeze({detect, import: translateImport, export: translateExport, exportSession, read, readSet, cancel, prepareSource, projectFiles, pathOf, attachBodyModels, assemble,
     get mode() {return connection ? "worker" : unavailable ? "unavailable" : "idle";}});
 })();
 
-globalThis.AtriumTranslatorClient = globalThis.AtriumImport;
+globalThis.WaffleTranslatorClient = globalThis.WaffleImport;

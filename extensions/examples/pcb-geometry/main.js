@@ -1,4 +1,4 @@
-// Teardrops and via stitching: geometry commands built only on AtriumAPI reads,
+// Teardrops and via stitching: geometry commands built only on WaffleAPI reads,
 // one spatial query per row, and a single transaction each (one undo step).
 const EPS = 1e-3;
 

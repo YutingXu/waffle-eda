@@ -1,14 +1,14 @@
 "use strict";
 // Session history and the clipboard draw through the editor's own canvas. One reusable surface
 // holds the renderer. Visible DOM targets are the only source of scheduled work.
-globalThis.AtriumHistoryArtwork = (() => {
+globalThis.WaffleHistoryArtwork = (() => {
   const G=globalThis;
   let stage, view, draws=0, scheduled=0, peak=0;
   function render(doc,defs,{w,h,stage:factor=1.4},bounds,assets) {
-    if (!doc || !G.AtriumCanvas?.create) return null;
+    if (!doc || !G.WaffleCanvas?.create) return null;
     if (!stage) {
       stage=document.createElement("canvas"); stage.className="history-art-stage";stage.setAttribute("aria-hidden","true");
-      document.body.append(stage); view=G.AtriumCanvas.create(stage);
+      document.body.append(stage); view=G.WaffleCanvas.create(stage);
     }
     stage.style.width=w*factor+"px";stage.style.height=h*factor+"px";
     const rect={width:w*factor,height:h*factor};view.resized(rect);
@@ -31,7 +31,7 @@ globalThis.AtriumHistoryArtwork = (() => {
   function watch(root) {
     const jobs=new Map(), visible=new Set();
     let frame=0, current=null;
-    const active=()=>!document.hidden && G.AtriumPower?.visible?.()!==false && root.isConnected && !root.closest("[hidden]");
+    const active=()=>!document.hidden && G.WafflePower?.visible?.()!==false && root.isConnected && !root.closest("[hidden]");
     function stopFrame() {
       if (frame) { cancelAnimationFrame(frame); frame=0; scheduled--; }
     }
@@ -73,7 +73,7 @@ globalThis.AtriumHistoryArtwork = (() => {
       }
       pump();
     },{root}):null;
-    const off=G.AtriumPower?.onChange?.(pump);
+    const off=G.WafflePower?.onChange?.(pump);
     document.addEventListener("visibilitychange",pump);
     function reset(){stopFrame();abortCurrent();observer?.disconnect();visible.clear();jobs.clear();releaseSurface();}
     return {

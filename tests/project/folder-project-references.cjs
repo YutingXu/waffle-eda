@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 for (const name of ["source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "folder-project-engine"])
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-const F = AtriumFormat2, M = AtriumFormat2Model, E = AtriumFolderProjectEngine;
+const F = WaffleFormat2, M = WaffleFormat2Model, E = WaffleFolderProjectEngine;
 const board = {id:"board",kind:"pcb",name:"Signal board",path:"Signal board.wpcb"};
 const docIds = ["sheet-a", "sheet-b", "sheet-c", "sheet-d"];
 const library = {kind:"library",id:"device",path:"libraries/device.wlib"};

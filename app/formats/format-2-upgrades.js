@@ -1,8 +1,8 @@
 "use strict";
 // Released minor upgrades transform native owner values. Calling the registry does
 // not replace the saved byte cursor or grant permission to publish its result.
-globalThis.AtriumFormat2Upgrades = (() => {
-  const F = globalThis.AtriumFormat2;
+globalThis.WaffleFormat2Upgrades = (() => {
+  const F = globalThis.WaffleFormat2;
   const copy = data => JSON.parse(JSON.stringify(data));
 
   function create(current, steps = []) {

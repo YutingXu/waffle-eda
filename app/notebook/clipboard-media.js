@@ -1,7 +1,7 @@
 "use strict";
 // Transfer the original verified attachment bytes with a local clipboard entry. User-pinned
 // bytes use the browser's per-user database. Placement uses the ordinary native asset grant.
-globalThis.AtriumClipboardMedia=(()=>{
+globalThis.WaffleClipboardMedia=(()=>{
   const G=globalThis, memory=new Map(),pending=new WeakMap();
   const MAX=48*1024*1024;
   let opening,total=0,armed=null;
@@ -45,7 +45,7 @@ globalThis.AtriumClipboardMedia=(()=>{
     const files=await new Promise(resolve=>{const q=d.transaction("entries").objectStore("entries").get(id);
       q.onsuccess=()=>resolve(q.result);q.onerror=()=>resolve(null);});
     if(memory.has(id))return memory.get(id).files;
-    if(sizeOf(files)===null || G.AtriumClipHistory?.contains(id)===false)return null;
+    if(sizeOf(files)===null || G.WaffleClipHistory?.contains(id)===false)return null;
     remember(id,files,true);
     return files;
   }
@@ -107,10 +107,10 @@ globalThis.AtriumClipboardMedia=(()=>{
       totalBytes+=size;
       files.push({ref,bytes:typeof Blob==="function"?new Blob([bytes],{type:ref.mediaType}):bytes});
     }
-    if(!files.length||!G.AtriumClipHistory?.contains(entry.id))return;
+    if(!files.length||!G.WaffleClipHistory?.contains(entry.id))return;
     const cost=remember(entry.id,files);
     if(cost===null)throw Error("The clipboard has reached its 48 MiB limit for original images.");
-    G.AtriumClipHistory.setMediaSize?.(entry.id,cost);
+    G.WaffleClipHistory.setMediaSize?.(entry.id,cost);
   }
   async function release(transfer){if(!transfer)return;for(const t of transfer.temps.splice(0))await Promise.resolve(transfer.session.releaseAsset?.({assetToken:t.assetToken})).catch(()=>{});}
   function cancel(which=armed){
@@ -136,7 +136,7 @@ globalThis.AtriumClipboardMedia=(()=>{
         const r=files?.find(f=>f.ref.sha256===ref.sha256);
         if(!r){await session.readAsset({ownerId:doc.id,assetRef:ref,purpose:"preview"});continue;}
         const file=new File([r.bytes],"clipboard",{type:ref.mediaType});
-        const staged=await G.AtriumHost.notebookTransfer({grant:session.grant,ownerId:doc.id,file,mediaType:ref.mediaType});
+        const staged=await G.WaffleHost.notebookTransfer({grant:session.grant,ownerId:doc.id,file,mediaType:ref.mediaType});
         if(staged?.assetToken)x.temps.push(staged);
         if(!staged?.assetToken||staged.ownerId!==doc.id||staged.assetRef?.sha256!==ref.sha256||staged.assetRef?.mediaType!==ref.mediaType||staged.assetRef?.byteLength!==ref.byteLength||!current())throw Error("The original clipboard attachment could not be verified.");
       }
@@ -154,13 +154,13 @@ globalThis.AtriumClipboardMedia=(()=>{
     const needed=refs(items).filter(r=>r.mediaType?.startsWith("image/"));
     if(!needed.length)return null;
     const files=await get(id);if(!files)return null;
-    await G.AtriumLazy.need(["AtriumNotebookMedia","AtriumNotebookImages"]);
+    await G.WaffleLazy.need(["WaffleNotebookMedia","WaffleNotebookImages"]);
     const assets=new Map();
     try{for(const ref of needed){
       const f=files.find(x=>x.ref.sha256===ref.sha256);if(!f)continue;
       if(signal?.aborted)throw new DOMException("Cancelled","AbortError");
       const raw=f.bytes.arrayBuffer?await f.bytes.arrayBuffer():f.bytes;
-      assets.set(ref.sha256,await G.AtriumNotebookMedia.decode(raw,ref,{pixels,signal}));
+      assets.set(ref.sha256,await G.WaffleNotebookMedia.decode(raw,ref,{pixels,signal}));
     }return assets;}catch(e){close(assets);throw e;}
   }
   function close(assets){for(const asset of assets?.values()||[])asset.close?.();}

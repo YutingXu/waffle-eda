@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict");
 require("../../app/notebook/sketch-shapes.js");
 require("../../app/notebook/sch-note-ink.js");
-const S=AtriumSketchShapes,{capture}=AtriumSchNoteInk,TAU=Math.PI*2,scale=5,width=.55;
+const S=WaffleSketchShapes,{capture}=WaffleSchNoteInk,TAU=Math.PI*2,scale=5,width=.55;
 const ring=(rx,ry,n=64,start=.42,turn=TAU)=>Array.from({length:n+1},(_,j)=>{
   const a=start+turn*j/n;return [12+rx*Math.cos(a),-8+ry*Math.sin(a),Math.round(25+200*j/n)];
 });

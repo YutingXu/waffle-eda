@@ -4,8 +4,8 @@ for (const name of ["model", "parts", "board-shape", "net-ties", "undo-store", "
   "connectivity", "connectivity-live", "pcb-appearance", "canvas", "edit-pipeline"])
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 
-const A = Atrium, B = AtriumBoardShape, C = AtriumConnectivity, L = AtriumConnectivityLive;
-const U = AtriumUndoStore, defs = new Map();
+const A = Waffle, B = WaffleBoardShape, C = WaffleConnectivity, L = WaffleConnectivityLive;
+const U = WaffleUndoStore, defs = new Map();
 const fields = r => [r.nets, r.shorts, r.airwires, r.excluded, r.unassigned, r.stats.objects, r.stats.features, r.sourceNotes];
 const oracle = d => C.inspectFull(A.clone(d), defs);
 const via = (id, x, y, net = "") => ({id, kind: "via", x, y, net, diameter: .8, drill: .3, layer: "Multi"});
@@ -104,7 +104,7 @@ function drain(work) {
   const {d} = board();
   d.pcbDrawing = {pours: [{links: [["a",0],["b",0]]}]};
   let signatures = 0;
-  globalThis.AtriumPolygonPour = {contactRegions() { signatures++; return []; }};
+  globalThis.WafflePolygonPour = {contactRegions() { signatures++; return []; }};
   try {
     const started = L.quick(d, defs, undefined, Infinity);
     assert.ok(started.work && !started.result);
@@ -112,7 +112,7 @@ function drain(work) {
     assert.deepEqual(fields(drain(started.work).result), fields(oracle(d)));
     assert.equal(signatures, 2, "both projections check the same artwork");
   } finally {
-    delete globalThis.AtriumPolygonPour;
+    delete globalThis.WafflePolygonPour;
   }
 }
 
@@ -125,17 +125,17 @@ function drain(work) {
     const {d, moving} = board(), project = {documents: [d], library: []}, tasks = [];
     d.pcbDrawing = {pours: [{links: []}]};
     let poured = "source", shownPour, pourChecks = 0;
-    globalThis.AtriumPCBPours = {};
-    globalThis.AtriumPolygonPour = {state: () => { pourChecks++; return poured; }};
-    const pipeline = AtriumEditPipeline.create({afterFrame: fn => tasks.push(fn)}, () => true, fn => tasks.push(fn));
-    globalThis.AtriumNavHost = {stageEdit: pipeline.stage};
+    globalThis.WafflePCBPours = {};
+    globalThis.WafflePolygonPour = {state: () => { pourChecks++; return poured; }};
+    const pipeline = WaffleEditPipeline.create({afterFrame: fn => tasks.push(fn)}, () => true, fn => tasks.push(fn));
+    globalThis.WaffleNavHost = {stageEdit: pipeline.stage};
     let painted, repaints = 0;
-    globalThis.AtriumCanvasGPU = {render(I, doc, defs, opts) {
+    globalThis.WaffleCanvasGPU = {render(I, doc, defs, opts) {
       if (opts.showUnrouted) painted = I.airwireConnectivity(doc, defs);
       if (!opts.hidden?.has("Source pours")) shownPour = I.pourState(doc, defs);
       return true;
     }};
-    const makeView = () => AtriumCanvas.create({getContext: () => ({}), getBoundingClientRect: () => ({width: 300, height: 200})});
+    const makeView = () => WaffleCanvas.create({getContext: () => ({}), getBoundingClientRect: () => ({width: 300, height: 200})});
     const view = makeView();
     view.onRepaint(() => { repaints++; });
     U.mark(project);
@@ -151,7 +151,7 @@ function drain(work) {
     function move(x) {
       moving.x = x;
       U.record(project, {doc: d, items: [moving]});
-      AtriumCanvas.edited(false);
+      WaffleCanvas.edited(false);
     }
     paint();
     assert.ok(tasks.length, "cold overlay queued work through the edit pipeline");
@@ -166,7 +166,7 @@ function drain(work) {
 
     cutouts(d, 12);
     U.record(project);
-    AtriumCanvas.edited(false);
+    WaffleCanvas.edited(false);
     paint();
     assert.ok(tasks.length, "the cutout edit queues a replacement");
     view.saveWritePending(true);
@@ -200,12 +200,12 @@ function drain(work) {
     assert.equal(view.internals().cache.boxes.get(moving)[0], oldBox[0] + 2, "the moved geometry is shown in that frame");
     d.items = d.items.slice();
     U.record(project);
-    AtriumCanvas.edited(false);
+    WaffleCanvas.edited(false);
     paint();
     assert.equal(pourChecks, checkBefore, "rebuilding the canvas cache reuses unchanged artwork");
     U.jump(history, future, U.mark(project), -1);
     U.record(project);
-    AtriumCanvas.edited(false);
+    WaffleCanvas.edited(false);
     paint();
     assert.deepEqual(view.internals().cache.boxes.get(moving), oldBox, "Undo immediately restores the displayed geometry");
     const failedSave = repaints;
@@ -219,7 +219,7 @@ function drain(work) {
     const beforeArtworkChange = pourChecks;
     d.pcbDrawing.pours = [{links: [], data: "explicitly replaced artwork"}];
     U.record(project);
-    AtriumCanvas.edited(false);
+    WaffleCanvas.edited(false);
     paint();
     assert.ok(pourChecks > beforeArtworkChange, "changed artwork gets its own display state");
     view.saveWritePending(false);
@@ -229,7 +229,7 @@ function drain(work) {
 
     cutouts(d, 4);
     U.record(project);
-    AtriumCanvas.edited(false);
+    WaffleCanvas.edited(false);
     paint();
     assert.ok(tasks.length);
     move(9.25);
@@ -249,10 +249,10 @@ function drain(work) {
     assert.equal(repaints, beforeHideAck, "an overlay hidden during the write creates no work at acknowledgement");
     view.onRepaint(null);
   } finally {
-    delete globalThis.AtriumCanvasGPU;
-    delete globalThis.AtriumNavHost;
-    delete globalThis.AtriumPCBPours;
-    delete globalThis.AtriumPolygonPour;
+    delete globalThis.WaffleCanvasGPU;
+    delete globalThis.WaffleNavHost;
+    delete globalThis.WafflePCBPours;
+    delete globalThis.WafflePolygonPour;
     globalThis.performance = original;
     U.reset();
   }

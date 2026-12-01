@@ -1,6 +1,6 @@
 "use strict";
-if (!globalThis.AtriumPCBAppearance && typeof require === "function") require("./pcb-appearance.js");
-if (!globalThis.AtriumStrokeFont && typeof require === "function") require("../canvas/stroke-font.js");
+if (!globalThis.WafflePCBAppearance && typeof require === "function") require("./pcb-appearance.js");
+if (!globalThis.WaffleStrokeFont && typeof require === "function") require("../canvas/stroke-font.js");
 
 // PCB text, modelled on Altium's String object. One layout engine feeds the
 // canvas, Gerber (fab-outputs) and KiCad export, so what is drawn is what is
@@ -26,21 +26,21 @@ if (!globalThis.AtriumStrokeFont && typeof require === "function") require("../c
 // Local coordinates are millimetres relative to the anchor, Y down, before
 // rotation. layout() returns stroke polylines and polygons with holes;
 // toPrimitives() returns world-space Gerber strokes and bridged regions.
-globalThis.AtriumPCBText = (() => {
-  const A = () => globalThis.Atrium;
-  const PCB = globalThis.AtriumPCBAppearance;
-  // TrueType, barcodes and knockout (pcb-text-rich.js, lazy): requested on first use; AtriumLazy
+globalThis.WafflePCBText = (() => {
+  const A = () => globalThis.Waffle;
+  const PCB = globalThis.WafflePCBAppearance;
+  // TrueType, barcodes and knockout (pcb-text-rich.js, lazy): requested on first use; WaffleLazy
   // has the editor redraw once it arrives. must: throw when it is not loaded.
   let richRequested = false;
   function richText(must = false) {
-    const R = globalThis.AtriumPCBTextRich;
+    const R = globalThis.WafflePCBTextRich;
     if (R) return R;
     if (must) throw Error("pcb-text-rich.js is not loaded.");
-    if (!richRequested && globalThis.AtriumLazy) { richRequested = true; AtriumLazy.need("AtriumPCBTextRich").catch(() => { richRequested = false; }); }
+    if (!richRequested && globalThis.WaffleLazy) { richRequested = true; WaffleLazy.need("WafflePCBTextRich").catch(() => { richRequested = false; }); }
     return null;
   }
 
-  const {CAP, ADVANCE, GLYPH, textUnits, glyphSource, parse, glyphs: asciiGlyphs} = globalThis.AtriumStrokeFont;
+  const {CAP, ADVANCE, GLYPH, textUnits, glyphSource, parse, glyphs: asciiGlyphs} = globalThis.WaffleStrokeFont;
 
   // Symbols common on boards. Superscripts sit between 3.6 and 6.5.
   const extraSource = {
@@ -365,9 +365,9 @@ globalThis.AtriumPCBText = (() => {
       } : null
     };
   }
-  const negate = () => globalThis.AtriumSchAppearance?.negation || null;
+  const negate = () => globalThis.WaffleSchAppearance?.negation || null;
   function signature(text, p) {
-    return [text, text.includes("\\") && negate() ? +globalThis.AtriumSchAppearance.singleNegation() : "", p.font, p.height, p.fontWidth, p.width, p.strokeFont, p.family, p.bold, p.italic, p.justify, p.mirrored, p.lineSpacing,
+    return [text, text.includes("\\") && negate() ? +globalThis.WaffleSchAppearance.singleNegation() : "", p.font, p.height, p.fontWidth, p.width, p.strokeFont, p.family, p.bold, p.italic, p.justify, p.mirrored, p.lineSpacing,
       p.inverted, p.frame, p.margin, p.barcode ? JSON.stringify(p.barcode) : "",
       p.sourceMode,p.projectGrid,p.letters?letterKeys.get(p.letters):"",p.letterSize,p.sourceBox ? [p.sourceBox.width,p.sourceBox.height,p.sourceBox.size].join(",") : "",
       p.sourceFrame ? [p.sourceFrame.width,p.sourceFrame.height,p.sourceFrame.margin || 0].join(",") : ""].join("\u0001");
@@ -438,7 +438,7 @@ globalThis.AtriumPCBText = (() => {
       });
     } else {
       const slant = p.italic ? Math.tan(12 * Math.PI / 180) : 0, dy0 = vShift();
-      // Negation (AtriumSchAppearance.negation, as on schematics): drawn without the backslashes, with an overline
+      // Negation (WaffleSchAppearance.negation, as on schematics): drawn without the backslashes, with an overline
       // over the negated characters, on the canvas and on silk alike. Recorded Altium boxes keep their source text.
       const neg = !p.sourceBox && !p.sourceMode && negate();
       lines.forEach((line, li) => {
@@ -613,7 +613,7 @@ globalThis.AtriumPCBText = (() => {
     const place = q => world(q, f);
     const strokes = l.strokes.map(s => ({points: s.points.map(place), width: s.width ?? l.width}));
     const metadata = {unsupported: l.unsupported, fallback: l.fallback, width: l.width};
-    const bridge = poly => globalThis.AtriumVectorize.bridge(poly).map(place);
+    const bridge = poly => globalThis.WaffleVectorize.bridge(poly).map(place);
     if (o.keepHoles) {
       const polygons = l.polygons.map(poly => {
         const holes = (poly.holes || []).filter(h => h.length >= 3);
@@ -868,8 +868,8 @@ globalThis.AtriumPCBText = (() => {
     root.className = "pcbtext-inspector";
     container.append(root);
     const fill = (ui, target) => ui.fill(target, item, apply, units, o);
-    if (globalThis.AtriumPCBTextInspector) fill(globalThis.AtriumPCBTextInspector, root);
-    else globalThis.AtriumLazy?.appendOnLoad("AtriumPCBTextInspector", root, fill, o.info);
+    if (globalThis.WafflePCBTextInspector) fill(globalThis.WafflePCBTextInspector, root);
+    else globalThis.WaffleLazy?.appendOnLoad("WafflePCBTextInspector", root, fill, o.info);
     return root;
   }
 

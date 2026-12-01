@@ -1,9 +1,9 @@
 "use strict";
 
-if (!globalThis.AtriumResolvedLand && typeof require === "function") require("./pcb-appearance.js");
+if (!globalThis.WaffleResolvedLand && typeof require === "function") require("./pcb-appearance.js");
 
 // Exact physical aperture and process offsets, loaded for measurement and output.
-globalThis.AtriumLandContours=(()=>{
+globalThis.WaffleLandContours=(()=>{
   const line=(a,b)=>({kind:"line",a,b});
   const arc=(center,radius,start,sweep)=>({kind:"arc",center,radius,start,sweep});
   function aperture(g){
@@ -11,7 +11,7 @@ globalThis.AtriumLandContours=(()=>{
     const x=g.w/2,y=g.h/2,r=g.r;
     let outer;
     if(g.shape==="circle")outer=[arc([0,0],x,90,-360)];
-    else if(g.shape==="ellipse")outer=[AtriumResolvedLand.ellipse(g)];
+    else if(g.shape==="ellipse")outer=[WaffleResolvedLand.ellipse(g)];
     else if(r>0){
       const a=x-r,b=y-r,corners=[[a,-b], [a,b], [-a,b], [-a,-b]];
       outer=[];
@@ -24,7 +24,7 @@ globalThis.AtriumLandContours=(()=>{
         }
       }
     }else{
-      const poly=AtriumPCBAppearance.padPolygon(g);
+      const poly=WafflePCBAppearance.padPolygon(g);
       outer=poly.map((pt,i)=>line(pt,poly[(i+1)%poly.length]));
     }
     return [{outer,holes:[]}];
@@ -34,7 +34,7 @@ globalThis.AtriumLandContours=(()=>{
     if(!area.length)return [];
     const edges=area[0].outer;
     if(edges.every(edge=>edge.kind==="line"))return edges.map(edge=>edge.a);
-    const curves=globalThis.AtriumGeometryCurves;
+    const curves=globalThis.WaffleGeometryCurves;
     return curves.flatten(edges,tolerance).slice(0,-1);
   }
   // Outward (e > 0) or inward offset of a simple polygon with mitred corners; null when a
@@ -58,13 +58,13 @@ globalThis.AtriumLandContours=(()=>{
       return poly ? {...g, poly, w, h, min} : null;
     }
     const clamp = v => Math.max(0, Math.min(min / 2, v));
-    const shape = g.shape === "circle" || g.shape === "obround" ? AtriumResolvedLand.shape("round",w,h) : g.shape;
+    const shape = g.shape === "circle" || g.shape === "obround" ? WaffleResolvedLand.shape("round",w,h) : g.shape;
     const r = shape === "circle" || shape === "obround" ? min/2 : shape === "roundrect" ? clamp(g.r + e) : 0;
     return {...g, shape, w, h, min, r, t: shape === "octagon" ? clamp(g.t + e * (2 - Math.SQRT2)) : 0};
   }
   // Contact records keep the copper layer, placed contour, and a conservative search radius.
   function placedCopper(p, part, copper) {
-    const L = AtriumResolvedLand, PCB = AtriumPCBAppearance, layer = PCB.padLayer(part, p);
+    const L = WaffleResolvedLand, PCB = WafflePCBAppearance, layer = PCB.padLayer(part, p);
     const via = p.kind === "via", all = layer === "Multi";
     if (!all && PCB.index(layer) < 0) return [];
     if (via && !PCB.copperSpan(p)) return [];
@@ -80,7 +80,7 @@ globalThis.AtriumLandContours=(()=>{
     return out;
   }
   function ellipseSegment({land,at,angle,mirror}, a, b) {
-    const A = Atrium, L = AtriumResolvedLand, G = AtriumGeometry;
+    const A = Waffle, L = WaffleResolvedLand, G = WaffleGeometry;
     const rx = land.w / 2, ry = land.h / 2;
     const local = ([x,y]) => {
       const [u,v] = A.rotate([x-at[0], y-at[1]], -angle);
@@ -109,9 +109,9 @@ globalThis.AtriumLandContours=(()=>{
   }
   // Distance to filled copper and a witness on the queried segment.
   function segmentDistance(placed, a, b) {
-    const {land,at,angle,mirror} = placed, G = AtriumGeometry;
+    const {land,at,angle,mirror} = placed, G = WaffleGeometry;
     if (land.shape === "ellipse") return ellipseSegment(placed,a,b);
-    const {core,r} = AtriumResolvedLand.core(land,at,angle,mirror);
+    const {core,r} = WaffleResolvedLand.core(land,at,angle,mirror);
     if (core.length <= 2) {
       const c = G.closestSegments(a,b,core[0],core.at(-1));
       return {d:Math.max(0,c.d-r),at:c.pa};
@@ -136,9 +136,9 @@ globalThis.AtriumLandContours=(()=>{
   }
   function copperLookup(doc, defs) {
     let keys;
-    return () => keys ??= globalThis.AtriumStackup?.copperLayers?.(doc, defs) ||
-      doc.stackup?.layers?.map(l => l.key).filter(k => AtriumPCBAppearance.index(k) >= 0) || ["Top", "Bottom"];
+    return () => keys ??= globalThis.WaffleStackup?.copperLayers?.(doc, defs) ||
+      doc.stackup?.layers?.map(l => l.key).filter(k => WafflePCBAppearance.index(k) >= 0) || ["Top", "Bottom"];
   }
   const contactBox = ({at:[x,y],radius:r}) => [x-r,y-r,x+r,y+r];
-  return Object.freeze({aperture,outline,film:AtriumResolvedLand.film,expand:expandPad,placedCopper,contactBox,copperLookup,segmentDistance,strokeContact});
+  return Object.freeze({aperture,outline,film:WaffleResolvedLand.film,expand:expandPad,placedCopper,contactBox,copperLookup,segmentDistance,strokeContact});
 })();

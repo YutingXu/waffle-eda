@@ -7,10 +7,10 @@
 // outlines, pour outline and pour clearance edits, a collaboration peer's edit, Undo and Redo. After each
 // edit the stale pours are repoured as a live refill does (a derived change, no undo step), then:
 //   - online DRC reads the journal from its own cursor (engine.update, as drc-view.js check() does) and
-//     must equal a full check of the same types (AtriumRules.drc), every field (shorts as in
+//     must equal a full check of the same types (WaffleRules.drc), every field (shorts as in
 //     drc-certs-online.cjs: per sub-board);
 //   - the pour-clearance session reads the journal from its own cursor (as the pour-drc client does)
-//     and must equal AtriumDRCPours.verify(): the same violations, every field, in the same order.
+//     and must equal WaffleDRCPours.verify(): the same violations, every field, in the same order.
 // Reports how each kind of edit reached the engines. SEEDS=n adds seeds; --quick runs fewer steps.
 // Run: node tests/checks/drc-copper-incremental.cjs [--quick]
 const assert = require("node:assert/strict");
@@ -20,7 +20,7 @@ for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "board-s
   "rules", "viastack", "polygon-pour", "connectivity", "drc", "drc-pours", "checks", "drc-view", "undo-store"]) require(P.appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
 require("../pcb/dense-board.js");
-const A = Atrium, R = AtriumRules, V = AtriumDRCView, U = AtriumUndoStore, PP = AtriumPolygonPour, DP = AtriumDRCPours;
+const A = Waffle, R = WaffleRules, V = WaffleDRCView, U = WaffleUndoStore, PP = WafflePolygonPour, DP = WaffleDRCPours;
 const quick = process.argv.includes("--quick");
 const clock = () => performance.now();
 let passed = 0;
@@ -47,7 +47,7 @@ function editor(project) {
 // The board: dense-board.js with 64 nets and the ten polygons of tests/editor/perf-interact.js, scaled
 // to the board; two of them pour with a clearance below the rule (0.1 mm against 0.2 mm).
 function board(n) {
-  const {d, defs} = makeAtriumBenchmarkBoard(n);
+  const {d, defs} = makeWaffleBenchmarkBoard(n);
   let k = 0;
   for (const i of d.items) { if (i.kind === "part") i.pinNets = {"1": "N" + (k % 64), "2": "N" + ((k + 1) % 64)}; else if (i.kind !== "track") i.net = "N" + (k % 64); else if (k % 3 === 0) i.net = "N" + (k % 64); k++; }
   const w = d.outline[1][0], h = d.outline[2][1], rect = (a, b, c, e) => [[a, b], [c, b], [c, e], [a, e]];

@@ -8,9 +8,9 @@
 // Each result names the object it is about by id; the problem is placed on that object's
 // "id" in the native member text. Findings without an object fall back to the owning document.
 (function (factory) {
-  const api = factory(typeof require === "function" ? require("./jsonpos.js") : globalThis.AtriumJsonPos);
+  const api = factory(typeof require === "function" ? require("./jsonpos.js") : globalThis.WaffleJsonPos);
   if (typeof module === "object" && module.exports) module.exports = api;
-  else globalThis.AtriumProblems = api;
+  else globalThis.WaffleProblems = api;
 })(function (J) {
   const num = v => (typeof v === "number" && Number.isFinite(v) ? String(Math.round(v * 1e4) / 1e4) : null);
   const where = at => (Array.isArray(at) && at.length === 2 && num(at[0]) != null ? " at (" + num(at[0]) + ", " + num(at[1]) + ") mm" : "");

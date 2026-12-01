@@ -2,7 +2,7 @@
 // Scripting: an Altium-style console in the editor, and the same script text run
 // headlessly (JavaScriptCore or Node) for MCP.
 //
-// A script is the body of an async function. It receives `api` (AtriumAPI v1),
+// A script is the body of an async function. It receives `api` (WaffleAPI v1),
 // `console` and `args`, may `await`, and its `return` value is the result.
 //
 //   const parts = await api.items.list({kind: "part", fields: ["id", "ref", "x"]});
@@ -11,7 +11,7 @@
 //
 // In the editor the script runs in a worker; adjacent transactions from that run share an undo
 // step. Headless, it runs on a private copy of the project and returns that copy.
-globalThis.AtriumScripting = (() => {
+globalThis.WaffleScripting = (() => {
   const doc = globalThis.document?.createElement ? globalThis.document : null;
 
   // ------------------------------------------------------------- headless
@@ -24,7 +24,7 @@ globalThis.AtriumScripting = (() => {
     "fetch", "XMLHttpRequest", "WebSocket", "importScripts", "Worker", "localStorage", "sessionStorage", "indexedDB", "$262", "setTimeout", "setInterval"];
   function hiddenNames() {
     const names = new Set(HIDDEN);
-    for (const k of Object.getOwnPropertyNames(globalThis)) if (/^Atrium/.test(k)) names.add(k);
+    for (const k of Object.getOwnPropertyNames(globalThis)) if (/^Waffle/.test(k)) names.add(k);
     for (const k of ["api", "console", "args"]) names.delete(k);
     return [...names].filter(n => /^[A-Za-z_$][\w$]*$/.test(n));
   }
@@ -33,7 +33,7 @@ globalThis.AtriumScripting = (() => {
       if (typeof a === "string" || typeof a === "bigint") return String(a);
       if (a instanceof Error) return a.message;
       // A log line keeps 4000 characters, so a value too large to write is shown by its type.
-      try { const s = JSON.stringify(globalThis.AtriumAPI?.toPlain ? AtriumAPI.toPlain(a, true, {values: 1e6, text: 4e6, deadline}) : a); return s === undefined ? String(a) : s; } catch { return String(a); }
+      try { const s = JSON.stringify(globalThis.WaffleAPI?.toPlain ? WaffleAPI.toPlain(a, true, {values: 1e6, text: 4e6, deadline}) : a); return s === undefined ? String(a) : s; } catch { return String(a); }
     }).join(" ").slice(0, 4000);
   }
   /**
@@ -44,14 +44,14 @@ globalThis.AtriumScripting = (() => {
    */
   function runHeadless(project, code, options = {}) {
     // Never evaluate script text in the editor's realm: there, scripts run in the sandbox worker.
-    if (globalThis.document && globalThis.window === globalThis) return Promise.reject(Error("runHeadless is for headless hosts. In the editor, scripts run in the sandboxed worker (AtriumExtensions.runScript)."));
+    if (globalThis.document && globalThis.window === globalThis) return Promise.reject(Error("runHeadless is for headless hosts. In the editor, scripts run in the sandboxed worker (WaffleExtensions.runScript)."));
     const started = Date.now(), timeoutMs = Math.max(1, options.timeoutMs ?? 5000), log = [];
     const push = (level, args) => { if (log.length < 2000) log.push({level, text: format(args, started + timeoutMs)}); };
     const out = extra => ({ms: Date.now() - started, log, ...extra});
     let h;
     try {
       const copy = typeof project === "string" ? JSON.parse(project) : JSON.parse(JSON.stringify(project));
-      h = AtriumAPI.headless(copy, {documentId: options.documentId, selection: options.selection, deadline: started + timeoutMs,
+      h = WaffleAPI.headless(copy, {documentId: options.documentId, selection: options.selection, deadline: started + timeoutMs,
         extension: {id: "script", permissions: {"read:project": true, ...(options.write === false ? {} : {"write:edits": true}), ...(options.propose ? {"propose:edits": true} : {})}},
         storage: new Map(Object.entries(options.storage || {})), log: push, info: text => push("status", [text])});
     } catch (e) {
@@ -70,7 +70,7 @@ globalThis.AtriumScripting = (() => {
       if (Date.now() - started > timeoutMs) throw Error("The script exceeded its " + timeoutMs + " ms time limit.");
       // Preparing the result counts toward the time limit and is bounded in size.
       let result;
-      try { result = AtriumAPI.toPlain(value, true, {values: 5e6, text: 1e8, deadline: started + timeoutMs, late: "The script exceeded its " + timeoutMs + " ms time limit while preparing its result."}) ?? null; }
+      try { result = WaffleAPI.toPlain(value, true, {values: 5e6, text: 1e8, deadline: started + timeoutMs, late: "The script exceeded its " + timeoutMs + " ms time limit while preparing its result."}) ?? null; }
       catch (e) { return failed({message: e.message}); }
       return out({ok: true, project: h.project, result, error: null, transactions: h.steps.length, steps: h.steps});
     }, failed);
@@ -176,7 +176,7 @@ return parts.length + " rows";`}
     set(k, v) { try { globalThis.localStorage?.setItem(k, JSON.stringify(v)); } catch {} }
   };
   let panel = null, running = false;
-  function el(tag, text, cls) { return AtriumNavCommon.elementIn(doc, tag, text, cls); }
+  function el(tag, text, cls) { return WaffleNavCommon.elementIn(doc, tag, text, cls); }
   function button(text, fn, cls, title) { const b = el("button", text, cls); b.type = "button"; b.onclick = fn; if (title) { b.title = title; b.setAttribute("aria-label", title); } return b; }
   const mac = () => /Mac|iPhone|iPad/i.test(globalThis.navigator?.platform || "");
 
@@ -188,9 +188,9 @@ return parts.length + " rows";`}
     bar.setAttribute("role", "toolbar"); bar.setAttribute("aria-label", "Script controls");
     const title = el("h2", "Scripting Console");
     const runB = button("Run", () => runCurrent(), "script-run ui-button", "Run script");
-    AtriumNavCommon.shortcutTitle(runB, "Run script", "Mod+Enter");
+    WaffleNavCommon.shortcutTitle(runB, "Run script", "Mod+Enter");
     runB.dataset.variant = "primary";
-    const stopB = button("Stop", () => { globalThis.AtriumExtensions?.stopScripts(); }, "script-stop ui-button", "Stop the running script");
+    const stopB = button("Stop", () => { globalThis.WaffleExtensions?.stopScripts(); }, "script-stop ui-button", "Stop the running script");
     stopB.disabled = true;
     const snippets = el("select", null, "ui-field"); snippets.setAttribute("aria-label", "Insert snippet");
     snippets.add(new Option("Snippets…", ""));
@@ -262,7 +262,7 @@ return parts.length + " rows";`}
     sash.addEventListener("pointerdown", e => {
       e.preventDefault();
       const y0 = e.clientY, h0 = root.offsetHeight;
-      globalThis.AtriumPointerDrag.follow(sash, e, {move: ev => { root.style.height = Math.max(140, Math.min(globalThis.innerHeight * .85, h0 + y0 - ev.clientY)) + "px"; },
+      globalThis.WafflePointerDrag.follow(sash, e, {move: ev => { root.style.height = Math.max(140, Math.min(globalThis.innerHeight * .85, h0 + y0 - ev.clientY)) + "px"; },
         end: () => ls.set(HEIGHT, root.offsetHeight)});
     });
     sash.addEventListener("keydown", e => {
@@ -282,7 +282,7 @@ return parts.length + " rows";`}
       return line;
     }
     function savedList() {
-      const p = globalThis.AtriumExtensions?.attached ? hostProject()?.scripts : null;
+      const p = globalThis.WaffleExtensions?.attached ? hostProject()?.scripts : null;
       return {user: ls.get(SAVED, []), project: Array.isArray(p) ? p.filter(s => s && typeof s.name === "string" && typeof s.code === "string") : []};
     }
     function fillScripts() {
@@ -308,7 +308,7 @@ return parts.length + " rows";`}
       actions.append(button("Cancel", () => d.close()), ok);
       fields.append(name, where);
       form.append(heading, fields, actions); d.append(form);
-      AtriumShell.adoptDialog(d, {title:heading, body:fields, actions, initialFocus:name});
+      WaffleShell.adoptDialog(d, {title:heading, body:fields, actions, initialFocus:name});
       doc.body.append(d);
       form.onsubmit = ev => {
         ev.preventDefault();
@@ -327,7 +327,7 @@ return parts.length + " rows";`}
       if (running) return;
       const code = area.value;
       if (!code.trim()) return;
-      const ext = globalThis.AtriumExtensions;
+      const ext = globalThis.WaffleExtensions;
       if (!ext?.attached) { write("error", "The scripting host is not connected to the editor."); return; }
       const history = ls.get(HISTORY, []).filter(c => c !== code); history.unshift(code); ls.set(HISTORY, history.slice(0, 30)); fillScripts();
       running = true; runB.disabled = true; runB.textContent = "Running…"; stopB.disabled = false;
@@ -339,7 +339,7 @@ return parts.length + " rows";`}
         let text;
         if (r.value === undefined || r.value === null) text = "Done";
         else if (typeof r.value === "string") text = r.value;
-        else { try { text = JSON.stringify(globalThis.AtriumAPI?.toPlain ? AtriumAPI.toPlain(r.value, true) : r.value, null, 2); } catch { text = String(r.value); } }
+        else { try { text = JSON.stringify(globalThis.WaffleAPI?.toPlain ? WaffleAPI.toPlain(r.value, true) : r.value, null, 2); } catch { text = String(r.value); } }
         if (text.length > 20000) text = text.slice(0, 20000) + "\n… (truncated)";
         write("result", text).append(el("small", meta));
       } else write("error", (r.error?.message || "Script failed") + meta);
@@ -351,10 +351,10 @@ return parts.length + " rows";`}
   }
   function hostProject() {
     // The extension host owns the editor binding; ask it through the API.
-    return globalThis.AtriumScripting._project?.() ?? null;
+    return globalThis.WaffleScripting._project?.() ?? null;
   }
   function editProject(fn) {
-    const edit = globalThis.AtriumScripting._edit;
+    const edit = globalThis.WaffleScripting._edit;
     if (!edit) throw Error("Saving into the project needs the editor.");
     edit(fn);
   }

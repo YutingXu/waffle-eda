@@ -14,13 +14,13 @@ const via = [10.14, 10.14], pad = [15.14, 15.14];
 async function openBoard(page) {
   await page.goto(editor);
   await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-  await page.waitForFunction(() => globalThis.AtriumNavHost?.doc()?.kind === "pcb");
+  await page.waitForFunction(() => globalThis.WaffleNavHost?.doc()?.kind === "pcb");
   await page.evaluate(async ({via, pad}) => {
-    const host = AtriumNavHost, project = Atrium.project("Object Snap test"), board = project.documents.find(d => d.kind === "pcb");
+    const host = WaffleNavHost, project = Waffle.project("Object Snap test"), board = project.documents.find(d => d.kind === "pcb");
     board.outline = [[0, 0], [25, 0], [25, 25], [0, 25]];
     board.items = [
-      {id:Atrium.id(), kind:"via", x:via[0], y:via[1], diameter:.6, drill:.3, layer:"Multi"},
-      {id:Atrium.id(), kind:"pad", x:pad[0], y:pad[1], w:1, h:1, shape:"round", layer:"Top", number:"1"}
+      {id:Waffle.id(), kind:"via", x:via[0], y:via[1], diameter:.6, drill:.3, layer:"Multi"},
+      {id:Waffle.id(), kind:"pad", x:pad[0], y:pad[1], w:1, h:1, shape:"round", layer:"Top", number:"1"}
     ];
     await host.replaceProject(project, {force:true, dirty:false});
     host.view().restoreCamera({...host.view().camera(), scale:20});
@@ -29,13 +29,13 @@ async function openBoard(page) {
 
 async function state(page, label) {
   return page.evaluate(({via, pad, label}) => {
-    const host = AtriumNavHost, menu = document.querySelector('.menubar [data-action="snap-object"]'),
-      status = document.querySelector('.statusbar [data-action="snap-options"]'), prefs = AtriumPCBEdit.snapPrefs;
+    const host = WaffleNavHost, menu = document.querySelector('.menubar [data-action="snap-object"]'),
+      status = document.querySelector('.statusbar [data-action="snap-options"]'), prefs = WafflePCBEdit.snapPrefs;
     // The canvas independently finds contacts within nine pixels. Sample beyond that distance.
     const sample = ([x, y], pixels) => host.snapAt([x + pixels / host.view().scale(), y]);
     return {label, objects:prefs.objects, grid:prefs.grid, radius:prefs.radius, pads:prefs.pads,
-      preference:AtriumPref.get("pcb.snapObjects", true), gridPreference:AtriumPref.get("pcb.snapGrid", true),
-      distancePreference:AtriumPref.get("pcb.snapRadius", 8),
+      preference:WafflePref.get("pcb.snapObjects", true), gridPreference:WafflePref.get("pcb.snapGrid", true),
+      distancePreference:WafflePref.get("pcb.snapRadius", 8),
       menu:menu.getAttribute("aria-checked"), status:status.getAttribute("aria-pressed"),
       checkmark:getComputedStyle(menu, "::before").content.includes("✓"), dot:getComputedStyle(status, "::before").backgroundColor,
       viaSnap:sample(via, 9.5), padSnap:sample(pad, 9.5), farViaSnap:sample(via, 11)};

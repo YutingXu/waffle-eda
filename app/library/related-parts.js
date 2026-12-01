@@ -6,7 +6,7 @@
 //   def.related = [{kind:"alternate"|"associated", def?, mpn?, manufacturer?, qty?, note?}]
 // An entry names a library part (def, by id) or an orderable part (mpn). qty is per placed part
 // (associated hardware only). Older builds keep the field unchanged (unknown part fields stay).
-globalThis.AtriumRelated = (() => {
+globalThis.WaffleRelated = (() => {
   const KINDS = ["alternate", "associated"], MAX = 50;
   const KIND_NAMES = {alternate: "Alternate", associated: "Associated hardware"};
   const fail = m => { throw Error(m); };
@@ -82,7 +82,7 @@ globalThis.AtriumRelated = (() => {
   }
 
   // ---------------------------------------------------------------- dialog
-  function el(tag, text, cls, attrs) { return AtriumNavCommon.elWithAttributes(tag, text, cls, attrs); }
+  function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
   function button(text, act, variant, title) { const b = el("button", text, "ui-button"); b.type = "button"; b.onclick = act; if (variant) b.dataset.variant = variant; if (title) b.title = title; return b; }
   function open(host) {
     const p = host.project(), doc = host.doc(), sel = new Set(host.selection?.() || []);
@@ -144,11 +144,11 @@ globalThis.AtriumRelated = (() => {
     const foot = el("div", null, "work-actions"); foot.append(button("Close", () => d.close()));
     d.append(head, field("Library part",pick), el("p", "Alternates can replace this part; associated hardware is fitted with it (heatsinks, sockets, screws, mating connectors).", "rel-help"), rows, back, form, status, foot);
     d.addEventListener("close", () => d.remove(), {once: true});
-    globalThis.AtriumShell?.adoptDialog?.(d, {title:head, body:[rows,back,form,status], actions:foot, initialFocus:pick});
+    globalThis.WaffleShell?.adoptDialog?.(d, {title:head, body:[rows,back,form,status], actions:foot, initialFocus:pick});
     document.body.append(d); paint(); d.showModal(); pick.focus();
     return d;
   }
   function install(host) { host.registerAction?.("related-components", () => open(host)); }
-  if (typeof document !== "undefined" && globalThis.AtriumNavCommon?.ready) AtriumNavCommon.ready(install);
+  if (typeof document !== "undefined" && globalThis.WaffleNavCommon?.ready) WaffleNavCommon.ready(install);
   return Object.freeze({KINDS, validate, list, set, add, remove, usedBy, hardware, headless, open});
 })();

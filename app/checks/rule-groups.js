@@ -16,20 +16,20 @@
 // ({format:"atrium-rule-set", version:1, name, rules}), so one export can be imported either
 // as a board set or as a library set.
 //
-//   AtriumRuleGroups.list(rules)                       -> [{name, enabled, description, count, isDefault}]
+//   WaffleRuleGroups.list(rules)                       -> [{name, enabled, description, count, isDefault}]
 //   create / duplicate / setEnabled / rename / remove / assign / addSet / importText / exportText
-//   AtriumRuleGroups.edit(doc, project, fn)            -> runs fn(rules) on the board rules, stores them normalised
-//   AtriumRuleGroups.headless(project, doc, a)         -> MCP command board_rule_sets
-//   AtriumRuleGroups.section(o)                        -> the "Sets on this board" part of Design › Rule Sets…
-globalThis.AtriumRuleGroups = (() => {
+//   WaffleRuleGroups.edit(doc, project, fn)            -> runs fn(rules) on the board rules, stores them normalised
+//   WaffleRuleGroups.headless(project, doc, a)         -> MCP command board_rule_sets
+//   WaffleRuleGroups.section(o)                        -> the "Sets on this board" part of Design › Rule Sets…
+globalThis.WaffleRuleGroups = (() => {
   const DEFAULT = "Default", MAX = 200;
   const fail = m => { throw Error(m); };
-  const R = () => globalThis.AtriumRules || fail("Design rules are unavailable in this build.");
+  const R = () => globalThis.WaffleRules || fail("Design rules are unavailable in this build.");
   const lower = s => String(s || "").toLowerCase();
   const setOf = r => r?.set || DEFAULT;
   const clone = v => JSON.parse(JSON.stringify(v));
   const validName = s => typeof s === "string" && !!s.trim() && s === s.trim() && s.length <= 128 && !/[\u0000-\u001f]/.test(s);
-  const newId = () => globalThis.Atrium.id();
+  const newId = () => globalThis.Waffle.id();
 
   function ensure(rules) {
     if (!Array.isArray(rules.ruleSets) || !rules.ruleSets.length) rules.ruleSets = [{name: DEFAULT, enabled: true}];
@@ -143,7 +143,7 @@ globalThis.AtriumRuleGroups = (() => {
     return {set: s, rules: added.length};
   }
   function importText(rules, text, fileName = "", o = {}) {
-    const RS = globalThis.AtriumRuleSets || fail("Rule set files need rule-sets.js.");
+    const RS = globalThis.WaffleRuleSets || fail("Rule set files need rule-sets.js.");
     return RS.importText(text, fileName).map(set => addSet(rules, set, o));
   }
   // One set (its rules, with the classes their scopes name) in the rule-set file format.
@@ -155,7 +155,7 @@ globalThis.AtriumRuleGroups = (() => {
     return {name: s.name, ...(s.description ? {description: s.description} : {}), source: "board-rule-set", rules: R().normalize(out)};
   }
   function exportText(rules, names) {
-    const RS = globalThis.AtriumRuleSets || fail("Rule set files need rule-sets.js.");
+    const RS = globalThis.WaffleRuleSets || fail("Rule set files need rule-sets.js.");
     return RS.exportText((Array.isArray(names) ? names : [names]).map(n => exportSet(rules, n)));
   }
   // Run fn on a working copy of the board rules; store the result normalised and checked.
@@ -187,7 +187,7 @@ globalThis.AtriumRuleGroups = (() => {
         case "assign": return {moved: assign(r, a.rules || [], a.name), to: a.name};
         case "import": return {imported: importText(r, a.text, a.file_name || "", {enabled: a.enabled}).map(x => ({name: x.set.name, rules: x.rules}))};
         case "add_library": {
-          const RS = globalThis.AtriumRuleSets || fail("Library rule sets need rule-sets.js."), set = RS.get(project, a.name) || fail("No library rule set is named " + a.name + ".");
+          const RS = globalThis.WaffleRuleSets || fail("Library rule sets need rule-sets.js."), set = RS.get(project, a.name) || fail("No library rule set is named " + a.name + ".");
           const x = addSet(r, set, {name: a.new_name, enabled: a.enabled}); return {added: x.set.name, rules: x.rules};
         }
         default: fail("Unknown operation " + op + ".");
@@ -198,7 +198,7 @@ globalThis.AtriumRuleGroups = (() => {
   }
 
   // ---------------------------------------------------------------- dialog section
-  function el(tag, text, cls, attrs) { return AtriumNavCommon.elWithAttributes(tag, text, cls, attrs); }
+  function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
   function formatConstraint(text) {
     const raw = String(text || "").trim();
     if (!raw || raw === "No attributes") return el("span", raw === "No attributes" ? "All nets routed" : "—", "rset-type");
@@ -220,7 +220,7 @@ globalThis.AtriumRuleGroups = (() => {
     const sideHd = el("div", null, "rset-side-hd");
     const sideActs = el("div", null, "rset-side-acts");
     const moreBtn = el("button", null, "ui-icon-button", {type: "button", "data-size": "sm", "aria-label": "Board set actions", title: "More actions", "data-menu-indicator": "custom"});
-    moreBtn.append(AtriumNavCommon.icon("more"));
+    moreBtn.append(WaffleNavCommon.icon("more"));
     sideActs.append(moreBtn);
     sideHd.append(el("span", "Sets on board"), sideActs);
     const items = el("div", null, "ui-list ui-manager-side-list", {role: "listbox", "aria-label": "Board rule sets"});
@@ -246,7 +246,7 @@ globalThis.AtriumRuleGroups = (() => {
     };
     nameIn.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); newBtn.click(); } };
 
-    AtriumNavCommon.actionMenu(moreBtn, () => {
+    WaffleNavCommon.actionMenu(moreBtn, () => {
       const s = list(rules()).find(x => lower(x.name) === lower(selected));
       return [
         {label: "Duplicate", enabled: !!s, run: () => s && run(r => duplicate(r, s.name, typed() || undefined).name, x => { selected = x; nameIn.value = ""; return "Duplicated as " + x + " (disabled; enable it to use it)."; })},
@@ -312,8 +312,8 @@ globalThis.AtriumRuleGroups = (() => {
       const right = el("div", null, "rset-detail-right");
       const searchIn = el("input", null, "ui-field", {type: "search", placeholder: "Filter rules…", "aria-label": "Filter rules"});
       searchIn.value = filterQuery;
-      const searchWrap = globalThis.AtriumUI?.searchField ? AtriumUI.searchField(searchIn) : (() => { const w = el("label", null, "ui-search"); w.append(AtriumNavCommon.icon("search"), searchIn); return w; })();
-      globalThis.AtriumUIKit?.adoptSearch?.(searchIn);
+      const searchWrap = globalThis.WaffleUI?.searchField ? WaffleUI.searchField(searchIn) : (() => { const w = el("label", null, "ui-search"); w.append(WaffleNavCommon.icon("search"), searchIn); return w; })();
+      globalThis.WaffleUIKit?.adoptSearch?.(searchIn);
       const move = el("select", null, "ui-field rgrp-move", {"aria-label": "Move selected rules to"});
       move.add(new Option("Move selected…", ""));
       for (const t of sets) if (t.name !== s.name) move.add(new Option(t.name, t.name));

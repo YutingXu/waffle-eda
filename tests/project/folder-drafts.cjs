@@ -3,8 +3,8 @@ const assert = require("node:assert/strict");
 // The command-line JavaScriptCore runner has no Web Crypto global. This test needs unique window
 // identities only; the signed WebKit acceptance exercises real random IDs and native receipts.
 if (!globalThis.crypto) { let id=0; globalThis.crypto={randomUUID:() => "test-window-"+(++id)}; }
-if (!globalThis.AtriumFolderDrafts) require("../../app/project/folder-drafts.js");
-const D = globalThis.AtriumFolderDrafts;
+if (!globalThis.WaffleFolderDrafts) require("../../app/project/folder-drafts.js");
+const D = globalThis.WaffleFolderDrafts;
 function shelf() {
   const data = new Map();
   let fail;
@@ -30,18 +30,18 @@ function shelf() {
 async function restoreLayoutBlocks() {
   for (const m of ["i18n","model","source-file","format-2-codec","format-2-units","format-2-values","format-2-model","leave-project","folder-project-ui"])
     require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-  const A=Atrium, saved=A.project("Draft layout"), previous=globalThis.AtriumFolderProject;
+  const A=Waffle, saved=A.project("Draft layout"), previous=globalThis.WaffleFolderProject;
   const block=(name)=>({id:A.id(),format:"atrium-block",version:1,name,size:[3,2],library:[],items:[
     {id:"track",kind:"track",points:[[.5,1],[2.5,1]],width:.2,layer:"Top",net:"SIG"}]});
   const a=block("Saved block"), b=block("Saved owner");
   saved.layoutBlocks=[a,b];
   const bare=A.clone(saved), session={project:saved};
   let restore, replaced;
-  globalThis.AtriumFolderProject={async open(_folder,opts){restore=opts.restoreDraft;throw Error("Captured draft callback");}};
+  globalThis.WaffleFolderProject={async open(_folder,opts){restore=opts.restoreDraft;throw Error("Captured draft callback");}};
   const host={edit:fn=>fn(),replaceProject:async copy=>{replaced=copy;return true;},markUnsaved(){}};
   try {
-    await assert.rejects(AtriumFolderProjectUI.open({host:{}},{session:()=>session,host:()=>host}),/Captured draft callback/);
-  } finally {globalThis.AtriumFolderProject=previous;}
+    await assert.rejects(WaffleFolderProjectUI.open({host:{}},{session:()=>session,host:()=>host}),/Captured draft callback/);
+  } finally {globalThis.WaffleFolderProject=previous;}
   const {documents,library,blobs,...settings}=saved;
   const bundle={header:{settings:{value:{...settings,notes:"From draft",layoutBlocks:[{...a,name:"Edited block"},b]}}},
     rows:[{id:b.id,kind:"block",owner:{...b,name:"Edited owner"}}],originals:[]};
@@ -52,16 +52,16 @@ async function restoreLayoutBlocks() {
   assert.equal(await restore({separate:true,session,bundle:A.clone(bundle),copy:{project:bare,binary:new Map()}}),null);
   assert.deepEqual(names(replaced),["Edited block","Edited owner"]);
   for(const result of [saved,replaced]){
-    const layout=AtriumFormat2Model.fromEditor(result).files.find(row=>row.path.endsWith("Edited block.wblock"));
+    const layout=WaffleFormat2Model.fromEditor(result).files.find(row=>row.path.endsWith("Edited block.wblock"));
     assert.ok(layout,"saving the recovered project writes the block as an owner file");
-    const reopened=AtriumFormat2Model.parse(AtriumFormat2.serialize(layout.file),{kind:"block"});
-    assert.equal(AtriumFormat2Model.block(reopened).name,"Edited block");
+    const reopened=WaffleFormat2Model.parse(WaffleFormat2.serialize(layout.file),{kind:"block"});
+    assert.equal(WaffleFormat2Model.block(reopened).name,"Edited block");
   }
 }
 async function main() {
   require("../../app/checks/diagnostics.js");
-  const recording = AtriumDiagnostics.startPerformance();
-  const counts = component => AtriumDiagnostics.performanceSnapshot().rows.find(row => row.component === component)?.counts;
+  const recording = WaffleDiagnostics.startPerformance();
+  const counts = component => WaffleDiagnostics.performanceSnapshot().rows.find(row => row.component === component)?.counts;
   const store = shelf(), disk = new Map([["s1","original"]]), diagnostics = [];
   let seq = 0;
   function window(scope="physical folder one") {
@@ -123,9 +123,9 @@ async function main() {
   assert.equal(b.editor.metrics().pending,false);
   b.saved("s2");await b.editor.flush();assert.deepEqual([...store.data.values()][0].head.rows.map(r=>r.id),["s1"]);
   await Promise.all([a.editor.close(),b.editor.close(),afterCrash.editor.close(),copy.editor.close()]);
-  const prefs = globalThis.AtriumPref;
+  const prefs = globalThis.WafflePref;
   try {
-    globalThis.AtriumPref = {get:(name,fallback)=>name === "general.autosave" ? false : fallback};
+    globalThis.WafflePref = {get:(name,fallback)=>name === "general.autosave" ? false : fallback};
     const writer = window("detached recovery"), reopened = window("detached recovery");
     const before = disk.get("s1");
     writer.put("s1", "acknowledged detached edit");
@@ -142,21 +142,21 @@ async function main() {
     assert.deepEqual(await reopened.editor.list(),[]);
     assert.equal(writer.editor.metrics().writes,2);
     await Promise.all([writer.editor.close(),reopened.editor.close()]);
-  } finally {globalThis.AtriumPref = prefs;}
+  } finally {globalThis.WafflePref = prefs;}
   let now=0;
-  const timers=[],set=globalThis.setTimeout,clear=globalThis.clearTimeout,clock=Date.now,power=globalThis.AtriumPower;
+  const timers=[],set=globalThis.setTimeout,clear=globalThis.clearTimeout,clock=Date.now,power=globalThis.WafflePower;
   const quiet=window("efficiency");
   try {
     globalThis.setTimeout=(f,ms)=>{timers.push(ms);return timers.length;};
     globalThis.clearTimeout=()=>{};
-    globalThis.AtriumPower={delay:ms=>ms*2}; Date.now=()=>now;
+    globalThis.WafflePower={delay:ms=>ms*2}; Date.now=()=>now;
     assert.equal(timers.length,0);
     quiet.put("s3","one");assert.equal(timers.at(-1),3000);
     now=19500;quiet.put("s3","two");assert.equal(timers.at(-1),500,"continuous edits still reach the 20-second maximum");
     await quiet.editor.flush();assert.equal(quiet.editor.metrics().pending,false);
     assert.deepEqual(timers,[3000,500],"clean and idle windows schedule no polling");
   } finally {
-    globalThis.setTimeout=set;globalThis.clearTimeout=clear;Date.now=clock;globalThis.AtriumPower=power;
+    globalThis.setTimeout=set;globalThis.clearTimeout=clear;Date.now=clock;globalThis.WafflePower=power;
     await quiet.editor.close();
   }
   recording.stop();

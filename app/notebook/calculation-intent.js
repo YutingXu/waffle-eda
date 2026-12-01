@@ -102,5 +102,5 @@
     return (first.value === "π" || first.value === "pi") && second.kind === "end";
   }
   // Table formulas bind the same net-field spelling as design references.
-  globalThis.AtriumCalculationIntent = Object.freeze({lex, acceptsPaletteText, limits, error, netField: netField.source});
+  globalThis.WaffleCalculationIntent = Object.freeze({lex, acceptsPaletteText, limits, error, netField: netField.source});
 })(globalThis);

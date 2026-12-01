@@ -13,14 +13,14 @@
 // name with the canonical prefix for that URI (opts.prefixes), so a file that spells
 // "foundation:" as "f:" reads the same.
 //
-//   AtriumXML.parse(text, {limits, prefixes}) -> root {name, local, ns, q, attrs:{q: value}, children:[node], text}
-//   AtriumXML.parse(text, {profile: "ipc"})   -> {name, attrs, children, line}; source names, for IPC-2581 check().
+//   WaffleXML.parse(text, {limits, prefixes}) -> root {name, local, ns, q, attrs:{q: value}, children:[node], text}
+//   WaffleXML.parse(text, {profile: "ipc"})   -> {name, attrs, children, line}; source names, for IPC-2581 check().
 //     IDX keeps opts.prefixes and LIMITS. The IPC profile does not change that default.
-//   AtriumXML.el(q, attrs, ...children)        -> a node for write() (children: nodes, strings, numbers)
-//   AtriumXML.write(root, {decl, namespaces})  -> deterministic, indented text
-//   AtriumXML.validate(root, schema)           -> [{path, message}] (structural check; see mcad-idx.js)
-//   AtriumXML.text(node), child(node, q), children(node, q), num(node)
-globalThis.AtriumXML = (() => {
+//   WaffleXML.el(q, attrs, ...children)        -> a node for write() (children: nodes, strings, numbers)
+//   WaffleXML.write(root, {decl, namespaces})  -> deterministic, indented text
+//   WaffleXML.validate(root, schema)           -> [{path, message}] (structural check; see mcad-idx.js)
+//   WaffleXML.text(node), child(node, q), children(node, q), num(node)
+globalThis.WaffleXML = (() => {
   const LIMITS = Object.freeze({bytes: 64 * 1048576, elements: 2000000, depth: 128, attributes: 64, name: 256, text: 4 * 1048576});
   const XML_NS = "http://www.w3.org/XML/1998/namespace", XMLNS = "http://www.w3.org/2000/xmlns/";
   const PREDEFINED = {lt: "<", gt: ">", amp: "&", quot: "\"", apos: "'"};

@@ -14,7 +14,7 @@ globalThis.queueMicrotask = cb => { micro.push(cb); };
 globalThis.setTimeout = (cb, ms) => { micro.push(cb); return 1; };
 require("../../app/core/model.js");
 require("../../app/pcb/route-feel.js");
-const F = globalThis.AtriumRouteFeel;
+const F = globalThis.WaffleRouteFeel;
 let failed = 0;
 const test = (name, run) => { try { run(); console.log("PASS " + name); } catch (e) { failed++; console.log("FAIL " + name + "\n  " + (e && e.message || e)); } };
 const onGrid = (v, g) => Math.abs(v / g - Math.round(v / g)) < 1e-9;
@@ -29,14 +29,14 @@ const board = {kind: "pcb", grid: .25, items: [
   {id: "v1", kind: "via", x: 30, y: 30, diameter: .6, drill: .3, net: "A"},
   {id: "v2", kind: "via", x: 32.05, y: 30, diameter: .6, drill: .3, net: "A"}]};
 let scale = 10, routeNet = "A", routeLayer = "Top", redraws = 0;
-globalThis.AtriumPrefs = {get: () => undefined};
-globalThis.AtriumNavHost = {doc: () => board, defs: () => new Map(), revision: () => 1, units: () => "mm",
+globalThis.WafflePrefs = {get: () => undefined};
+globalThis.WaffleNavHost = {doc: () => board, defs: () => new Map(), revision: () => 1, units: () => "mm",
   view: () => ({scale: () => scale, query: d => d.items}),
   liveRoute: () => routeNet ? {net: routeNet, preview: {layer: routeLayer}} : null,
   activeLayer: () => routeLayer, layer: () => routeLayer,
   redrawOverlay: () => { redraws++; }, redraw: () => { redraws++; }};
 // pcb-edit.js objectSnap semantics: nearest via / pad centre / track vertex within the radius, any net, any layer.
-globalThis.AtriumPCBEdit = {snapPrefs: {grid: true, objects: true, radius: 8, pads: true, vias: true, tracks: true},
+globalThis.WafflePCBEdit = {snapPrefs: {grid: true, objects: true, radius: 8, pads: true, vias: true, tracks: true},
   objectSnap(d, defs, p, o) {
     let best = null, d2 = o.radius * o.radius;
     const consider = (q, kind, id) => { const e = (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2; if (e < d2) { d2 = e; best = {point: q, kind, id}; } };

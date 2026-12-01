@@ -5,7 +5,7 @@
 // Colours go to the board's netColors map (the same one the Nets panel edits) through a guarded
 // proposal: each operation names the value it replaces, so a colour changed elsewhere since this
 // extension set it makes the editor refuse the whole change rather than overwrite it.
-// AtriumAPI v1 does not return netColors from documents.get, so the extension remembers what it
+// WaffleAPI v1 does not return netColors from documents.get, so the extension remembers what it
 // last applied (api.storage) and guards with that; nets it never coloured are expected uncoloured.
 
 const PRESETS = [

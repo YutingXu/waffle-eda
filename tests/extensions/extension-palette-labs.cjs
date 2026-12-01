@@ -6,7 +6,7 @@ const examples=__dirname+"/../../extensions/examples/", harness=require(examples
 async function run() {
   const h=await harness.setup(), X=h.X;
   let provider, shown;
-  globalThis.AtriumPalette={registerProvider(id,value){if (id==="extensions") provider=value;},invalidateProvider(){},present(model){shown=model;}};
+  globalThis.WafflePalette={registerProvider(id,value){if (id==="extensions") provider=value;},invalidateProvider(){},present(model){shown=model;}};
   const ordinary={command:"mixed.regular",title:"Ordinary command"}, id="test.mixed-labs";
   const manifest={id,name:"Mixed notebook package",version:"1.0.0",apiVersion:1,main:"main.js",permissions:["ui:command"],
     contributes:{commands:[ordinary],paletteCommands:[{id:"lookup",name:"Notebook lookup",command:"mixed.lookup"}]}};
@@ -26,7 +26,7 @@ async function run() {
   assert.equal(await X.execute("mixed.regular"),"regular");
   await provider.entries(ctx).find(row=>row.key==="command:ext:test.mixed-labs:lookup").run({query:"check",context:ctx});
   assert.deepEqual(shown,{kind:"detail",title:"Notebook details",text:"Ready",actions:[],blocks:[]});
-  const ext="command:ext:test.mixed-labs:lookup", K=AtriumKeymap;
+  const ext="command:ext:test.mixed-labs:lookup", K=WaffleKeymap;
   K.setBindings(ext,["Ctrl+Alt+F9"]);const stored=K.exportJSON();
   assert.equal(K.resolve("Ctrl+Alt+F9",{kind:"pcb",canvas:true}),ext);
   assert.equal(K.exportJSON(),stored);await X.shutdown();

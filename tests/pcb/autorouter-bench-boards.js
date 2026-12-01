@@ -1,7 +1,7 @@
 "use strict";
 // Benchmark boards for the autorouter (tests/pcb/autorouter-bench.cjs). Not a test suite on its
 // own (a .js file, so scripts/test-jsc.sh does not run it): it defines
-// globalThis.AtriumBenchBoards, also used by the dense routing test generator.
+// globalThis.WaffleBenchBoards, also used by the dense routing test generator.
 //
 // Every board comes back unrouted ({d, defs, project, scope?, layers?, name, kind}) and is
 // deterministic. Synthetic boards stand for the dense cases a real board has:
@@ -15,7 +15,7 @@
 // expander, the KiCad and Eagle demo boards, and (when a directory of real downloads is given)
 // cached KiCad and Eagle designs.
 (() => {
-  const A = () => globalThis.Atrium;
+  const A = () => globalThis.Waffle;
   const pad = (number, x, y, w, h, shape = "rect", drill = 0) => ({number: String(number), x, y, w, h, drill, shape, angle: 0});
   const body = (w, h) => ({kind: "path", points: [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]], style: "package", closed: true, fill: true});
   const court = (w, h) => ({kind: "path", layer: "Top Courtyard", points: [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]], closed: true, width: 0.05});
@@ -84,7 +84,7 @@
 
   // Rules: fine tracks for the BGA and fine-pitch cases.
   function fineRules({clearance = 0.1, width = 0.1, via = 0.45, drill = 0.2} = {}) {
-    const set = AtriumRules.create();
+    const set = WaffleRules.create();
     for (const r of set.list) {
       if (r.type === "clearance") r.gap = clearance;
       if (r.type === "width") { r.min = width; r.preferred = width; }
@@ -110,7 +110,7 @@
   const stack = (d, layers, planes = []) => {
     // A stored layer stack so plane layers are known to the router (planes are not routed).
     try {
-      const S = globalThis.AtriumStackup;
+      const S = globalThis.WaffleStackup;
       if (!S?.get) return;
       const st = JSON.parse(JSON.stringify(S.get(d, new Map())));
       const copper = (st.layers || []).filter(l => l.key && /^(Top|Bottom|Inner \d+)$/.test(l.key));
@@ -258,13 +258,13 @@
   function strip(d) { d.items = d.items.filter(i => !["track", "via", "arc", "polygon"].includes(i.kind) && !(i.kind === "graphic" && i.net)); delete d.pcbDrawing; return d; }
   const projectDefs = p => new Map(p.library.map(x => [x.id, x]));
   function importFiles(files, name) {
-    const IO = globalThis.AtriumIO;
+    const IO = globalThis.WaffleIO;
     const p = A().project(name); p.documents = []; p.library = [];
     for (const [fname, bytes] of files) {
-      const F = globalThis.AtriumImportFormats, r = /\.(kicad_pcb|kicad_sch|brd|sch|json|epro)$/i.test(fname) && F?.read ? F.read(fname, bytes) : IO.read(fname, bytes);
+      const F = globalThis.WaffleImportFormats, r = /\.(kicad_pcb|kicad_sch|brd|sch|json|epro)$/i.test(fname) && F?.read ? F.read(fname, bytes) : IO.read(fname, bytes);
       p.documents.push(...(r.documents || [])); p.library.push(...(r.library || []));
     }
-    try { globalThis.AtriumImportLink?.reconcile(p, p.documents); } catch { /* optional */ }
+    try { globalThis.WaffleImportLink?.reconcile(p, p.documents); } catch { /* optional */ }
     return p;
   }
   function fromProject(p, name, extra = {}) {
@@ -277,5 +277,5 @@
   const synthetic = {
     "bga256-4L": () => bga256(4), "bga256-6L": () => bga256(6), qfn48, membus, pairs
   };
-  globalThis.AtriumBenchBoards = {synthetic, strip, importFiles, fromProject, fineRules, denseFootprints, lib: {bga, fpc, qfn, qfp, tsop, header, r0402, usb}, stack};
+  globalThis.WaffleBenchBoards = {synthetic, strip, importFiles, fromProject, fineRules, denseFootprints, lib: {bga, fpc, qfn, qfp, tsop, header, r0402, usb}, stack};
 })();

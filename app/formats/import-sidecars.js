@@ -1,9 +1,9 @@
 "use strict";
-if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
 // A source set retains the translator's file order, report, object bindings and exact bytes.
 // Only verified original payloads have a content-addressed name. Each independent import has
 // its own stable index, so two imports of the same files can refer to different native IDs.
-globalThis.AtriumImportSidecars = (() => {
+globalThis.WaffleImportSidecars = (() => {
   const G = globalThis, HEX = /^[a-f0-9]{64}$/, ID = /^[A-Za-z0-9_-]{1,100}$/;
   const FORMAT = "2.0", HEADER_KIND = "importBindings";
   const IGNORE = ".waffle/.gitignore", ignoreText = "/cache/\n/previews/\n/history/\n/journal/\n/local/\n";
@@ -13,7 +13,7 @@ globalThis.AtriumImportSidecars = (() => {
   const sha = async value => {
     const data = raw(value);
     if (G.crypto?.subtle) return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", data)), b => b.toString(16).padStart(2, "0")).join("");
-    if (G.AtriumSourceFile) return G.AtriumSourceFile.sha256(data);
+    if (G.WaffleSourceFile) return G.WaffleSourceFile.sha256(data);
     throw Error("Source verification is unavailable.");
   };
   const check = (ok, message) => { if (!ok) throw Error(message); };
@@ -72,7 +72,7 @@ globalThis.AtriumImportSidecars = (() => {
   // are shared across the report and its precision bindings. Integer index columns use
   // standard unsigned base-128 integers, optionally delta-coded and run-length coded.
   const MAX_CELLS=4000000, MAX_SAFE_STEP=Math.floor(Number.MAX_SAFE_INTEGER/2);
-  const {encode: to64, decode: decode64} = G.AtriumBase64;
+  const {encode: to64, decode: decode64} = G.WaffleBase64;
   function from64(s){
     if(typeof s!=="string"||s.length>MAX_INDEX)throw Error("Invalid binding column.");
     return decode64(s);
@@ -238,7 +238,7 @@ globalThis.AtriumImportSidecars = (() => {
     return decode(table.values);
   }
   function fingerprint({owner,id,property,nativeValue},write){
-    return G.AtriumSourceFile.sha256(enc.encode(write({owner,id,property,value:nativeValue})));
+    return G.WaffleSourceFile.sha256(enc.encode(write({owner,id,property,value:nativeValue})));
   }
   function storedProjection(meta,write,compare){
     const text=write(meta);
@@ -248,7 +248,7 @@ globalThis.AtriumImportSidecars = (() => {
     if(residuals?.length){
       // nativeValue is the original translated integer. Its SHA is independently verified
       // before factoring and reconstructed on read without consulting edited geometry.
-      if(residuals.every(r=>Number.isSafeInteger(r.nativeValue)&&G.AtriumSourceFile&&r.fingerprint===fingerprint(r,write)))
+      if(residuals.every(r=>Number.isSafeInteger(r.nativeValue)&&G.WaffleSourceFile&&r.fingerprint===fingerprint(r,write)))
         packed.precision=residuals.map(({fingerprint,...r})=>r);
       else packed.residuals=residuals;
     }
@@ -341,7 +341,7 @@ globalThis.AtriumImportSidecars = (() => {
       const {files:provided, ...provenance} = e.provenance || {};
       if (!provided?.length) continue;
       check(provided.length <= MAX_FILES,"Too many files in retained import.");
-      const id = e.scopeId || e.index?.ref.id || entryRefs.get(e) || G.AtriumUUID.next();
+      const id = e.scopeId || e.index?.ref.id || entryRefs.get(e) || G.WaffleUUID.next();
       check(ID.test(id),"Invalid import scope identifier."); entryRefs.set(e,id);
       const inputs=[];
       for (const [order, f] of provided.entries()) {
@@ -385,7 +385,7 @@ globalThis.AtriumImportSidecars = (() => {
     let step = cursor.next();
     while (!step.done) {
       const {location,data} = step.value;
-      step = cursor.next(location ? options.locate(location) : G.AtriumSourceFile.sha256(data));
+      step = cursor.next(location ? options.locate(location) : G.WaffleSourceFile.sha256(data));
     }
     return step.value;
   }

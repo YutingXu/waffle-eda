@@ -38,7 +38,7 @@ These notes describe the architecture and the original design proposals. See the
 | [Generic SPICE models](design/spice-models.md) | Model provenance and simulation fallbacks |
 | [Unified rules and checks](design/unified-rules-and-checks.md) | Shared schematic and PCB rule architecture |
 
-Reference material lives beside the code: [mcp/README.md](../mcp/README.md) (every MCP tool and argument) and [extensions/README.md](../extensions/README.md) (AtriumAPI v1 and the threat model).
+Reference material lives beside the code: [mcp/README.md](../mcp/README.md) (every MCP tool and argument) and [extensions/README.md](../extensions/README.md) (WaffleAPI v1 and the threat model).
 
 To regenerate the generated pages:
 

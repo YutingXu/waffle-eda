@@ -1,11 +1,11 @@
 "use strict";
 // Design > Netlist. Only visible text chunks need token DOM. Hidden tabs do no work.
-globalThis.AtriumNetlistView = (() => {
-  const G = globalThis, V = () => G.AtriumDocViews, T = () => G.AtriumNetlistText;
-  const el = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
+globalThis.WaffleNetlistView = (() => {
+  const G = globalThis, V = () => G.WaffleDocViews, T = () => G.WaffleNetlistText;
+  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   const viewId = "netlist", navigable = new Set(["part","pin","net","signal","tag"]);
   function probe(h, data, t) {
-    const C = G.AtriumNavCommon, A = G.Atrium, defs = h.defs(), current = h.doc();
+    const C = G.WaffleNavCommon, A = G.Waffle, defs = h.defs(), current = h.doc();
     const docs = [current,...h.project().documents.filter(d => d !== current)].filter(d => d.kind === "schematic" || d.id === data.board);
     const netNames = t.role === "signal" ? data.signals.netsOfSignal(t.value) :
       t.role === "tag" ? data.signals.netsOfTag(t.value) : new Set(t.role === "net" ? [t.value] : []);
@@ -21,11 +21,11 @@ globalThis.AtriumNetlistView = (() => {
           const pin = A.pins(p,defs.get(p.def),doc.kind).find(x => String(x.number) === t.value);
           if (!pin) continue;
           ids.add(p.id); box = C.union(box,[pin.at[0]-1,pin.at[1]-1,pin.at[0]+1,pin.at[1]+1]);
-          highlight = t.net || G.AtriumCrossProbe.pinNet(doc,defs,p,t.value); break;
+          highlight = t.net || G.WaffleCrossProbe.pinNet(doc,defs,p,t.value); break;
         }
       } else if (netNames.size) {
         if (netNames.size === 1) {
-          const hit = G.AtriumCrossProbe.netObjects(doc,defs,highlight);
+          const hit = G.WaffleCrossProbe.netObjects(doc,defs,highlight);
           for (const id of hit.ids) ids.add(id); box = hit.box;
         }
         if (doc.kind === "pcb") {
@@ -130,7 +130,7 @@ globalThis.AtriumNetlistView = (() => {
         groups=fresh;
       }
       function local(doc, build) {
-        const v = G.AtriumUndoStore?.documentVersions(doc,h.project()), old = localCache.get(doc);
+        const v = G.WaffleUndoStore?.documentVersions(doc,h.project()), old = localCache.get(doc);
         if (v && old && old.floor===v.floor && old.items===v.items && old.outer===v.outer && old.library===v.library && old.project===v.project) return old.local;
         const l=build(); if (v) localCache.set(doc,{...v,local:l}); return l;
       }
@@ -156,7 +156,7 @@ globalThis.AtriumNetlistView = (() => {
       function change() { dirty=true; schedule(); }
       check.onclick=() => {
         if (!data) return;
-        const result=T().validate(data.text,{matrix:G.AtriumERC.settings(h.project()).matrix});
+        const result=T().validate(data.text,{matrix:G.WaffleERC.settings(h.project()).matrix});
         const summary=el("summary",result.errors+" errors · "+result.warnings+" warnings"+(data.issues.length?" · "+data.issues.length+" extraction notes":""));
         const list=el("ul");
         for (const d of result.diagnostics) list.append(el("li","Line "+d.line+", column "+d.column+" · "+d.message));
@@ -196,6 +196,6 @@ globalThis.AtriumNetlistView = (() => {
       requestAnimationFrame(focusSource);
     }});
   }
-  G.AtriumNavCommon?.ready?.(h=>h.registerAction("netlist-view",()=>open(h)));
+  G.WaffleNavCommon?.ready?.(h=>h.registerAction("netlist-view",()=>open(h)));
   return Object.freeze({open,probe});
 })();

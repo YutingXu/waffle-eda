@@ -1,14 +1,14 @@
 "use strict";
-// AtriumPrefs: application preferences and the Preferences dialog (File › Preferences…, Mod+,).
+// WafflePrefs: application preferences and the Preferences dialog (File › Preferences…, Mod+,).
 //
-//   AtriumPrefs.get("pcb.smartGuides")      -> value (or the default)
-//   AtriumPrefs.get()                       -> every value
-//   AtriumPrefs.set("pcb.hud", true)        AtriumPrefs.set({"general.units": "mil", ...})
-//   AtriumPrefs.on(fn)                      fn({key, value, old}) after each change; returns off()
-//   AtriumPrefs.on("pcb.", fn)              only keys starting with "pcb."
-//   AtriumPrefs.exportJSON() / importJSON(text)   AtriumPrefs.reset(keys?)
-//   AtriumPrefs.registerPage({id, title, order, keywords, render(container, api)})
-//   AtriumPrefs.open(pageId?)               AtriumPrefs.openStartPage()
+//   WafflePrefs.get("pcb.smartGuides")      -> value (or the default)
+//   WafflePrefs.get()                       -> every value
+//   WafflePrefs.set("pcb.hud", true)        WafflePrefs.set({"general.units": "mil", ...})
+//   WafflePrefs.on(fn)                      fn({key, value, old}) after each change; returns off()
+//   WafflePrefs.on("pcb.", fn)              only keys starting with "pcb."
+//   WafflePrefs.exportJSON() / importJSON(text)   WafflePrefs.reset(keys?)
+//   WafflePrefs.registerPage({id, title, order, keywords, render(container, api)})
+//   WafflePrefs.open(pageId?)               WafflePrefs.openStartPage()
 //
 // Storage: one versioned object in localStorage ("atrium.prefs"):
 //   {format:"atrium-prefs", version:1, values:{key: value}} holding only values that differ from
@@ -16,10 +16,10 @@
 //   "atrium.snap.v1"); those keys are left in place for the modules that still read them.
 // Secrets never enter prefs: keys that look like credentials are refused by set() and dropped
 // from exports and imports (AI and supplier keys stay with their own modules).
-// Appearance is AtriumTheme's own versioned store; the dialog shows its page and an export
+// Appearance is WaffleTheme's own versioned store; the dialog shows its page and an export
 // includes it under "appearance".
-if (!globalThis.AtriumPref && typeof require === "function") require("./theme.js");
-globalThis.AtriumPrefs = (() => {
+if (!globalThis.WafflePref && typeof require === "function") require("./theme.js");
+globalThis.WafflePrefs = (() => {
   const STORE = "atrium.prefs", FORMAT = "atrium-prefs", VERSION = 1, SCH_PLACE = "atrium-sch-place";
   const SECRET = /(api.?key|token|secret|password|passwd|credential|auth(?!or))/i; // "author" is not a secret
   // Security-relevant switches (security review F8): an imported file never turns these on by itself.
@@ -41,7 +41,7 @@ globalThis.AtriumPrefs = (() => {
     "checks.courtyard": false, "library.starterInNewProjects": true, "general.layoutByKind": false, "keyboard.peekCheatsheet": false
   });
   // Butter features ("butter.<feature>") start in beta, off by default. A feature comes out of beta by
-  // joining this list: its key then defaults to true, and a stored false still turns it off. AtriumLabs
+  // joining this list: its key then defaults to true, and a stored false still turns it off. WaffleLabs
   // reads through get() once bound, and the MCP server mirrors the list (GRADUATED_BUTTER in mcp/server.py).
   const GRADUATED = Object.freeze(["links", "query", "tables", "slides", "datasheets"]);
   const CHOICES = {"general.units": ["mm", "mil"], "general.startPage": ["auto", "always", "never"], "schematic.orientation": ["landscape", "portrait"],
@@ -88,7 +88,7 @@ globalThis.AtriumPrefs = (() => {
     else storage?.setItem(STORE, JSON.stringify({format: FORMAT, version: VERSION, values: {...foreign, ...values}}));
   }
   function save() {
-    const span = storage && globalThis.AtriumDiagnostics?.performance?.begin("settings","save");
+    const span = storage && globalThis.WaffleDiagnostics?.performance?.begin("settings","save");
     try { if (span) span.run(persist); else persist(); } catch {}
   }
   function emit(key, value, old) { for (const l of [...listeners]) if (!l.prefix || key.startsWith(l.prefix)) try { l.fn({key, value, old}); } catch (e) { globalThis.console?.warn?.(e); } }
@@ -124,9 +124,9 @@ globalThis.AtriumPrefs = (() => {
     return out;
   }
   function load() {
-    const raw = globalThis.AtriumPref.envelope(storage);
+    const raw = globalThis.WafflePref.envelope(storage);
     const own = raw?.format === FORMAT && raw.values && typeof raw.values === "object";
-    // A store AtriumPref (theme.js) wrote before this file loaded still takes the migration.
+    // A store WafflePref (theme.js) wrote before this file loaded still takes the migration.
     const input = own ? (raw.migrate ? {...migrate(), ...raw.values} : raw.values) : raw ? {} : migrate();
     values = {}; foreign = {};
     for (const [k, v] of Object.entries(input)) try { if (SECRET.test(k)) continue; const c = clean(k, v); if (!(k in DEFAULTS) || JSON.stringify(c) !== JSON.stringify(DEFAULTS[k])) values[k] = c; } catch { if (own) foreign[k] = v; }
@@ -145,7 +145,7 @@ globalThis.AtriumPrefs = (() => {
   function exportJSON() {
     const out = {format: FORMAT, version: VERSION, values: {}};
     for (const [k, v] of Object.entries(values)) if (!SECRET.test(k)) out.values[k] = v;
-    try { const t = globalThis.AtriumTheme?.get?.(); if (t) out.appearance = t; } catch {}
+    try { const t = globalThis.WaffleTheme?.get?.(); if (t) out.appearance = t; } catch {}
     return JSON.stringify(out, null, 2);
   }
   function importJSON(text, {allow = []} = {}) {
@@ -155,7 +155,7 @@ globalThis.AtriumPrefs = (() => {
     if (data.version > VERSION) throw Error("These preferences come from a newer Waffle.");
     const skipped = [], held = [];
     for (const [k, v] of Object.entries(data.values)) { if (SECRET.test(k)) { skipped.push(k); continue; } if (heldBack(k, v, allow)) { held.push(k); continue; } try { set(k, v); } catch { skipped.push(k); } }
-    if (data.appearance && globalThis.AtriumTheme?.importJSON) try { AtriumTheme.importJSON(JSON.stringify(data.appearance)); } catch { skipped.push("appearance"); }
+    if (data.appearance && globalThis.WaffleTheme?.importJSON) try { WaffleTheme.importJSON(JSON.stringify(data.appearance)); } catch { skipped.push("appearance"); }
     return {skipped, held};
   }
   // Defaults for a sheet the user adds (editor Add schematic sheet / Add PCB layout).
@@ -173,20 +173,20 @@ globalThis.AtriumPrefs = (() => {
   }
 
   // ------------------------------------------------------------------ live settings
-  const host = () => globalThis.AtriumNavHost;
+  const host = () => globalThis.WaffleNavHost;
   const SNAP = {"pcb.snapGrid": "grid", "pcb.snapObjects": "objects", "pcb.snapRadius": "radius"};
   function apply(key, value) {
     if (key === "general.autosave" || key === "general.autosaveMinutes") {
       const active = host();
       active?.folderProject?.()?.configureDrafts?.();
-      globalThis.AtriumForeignDrafts?.configure(active);
+      globalThis.WaffleForeignDrafts?.configure(active);
     }
-    if (SNAP[key]) { try { globalThis.AtriumPCBEdit?.setSnap?.(SNAP[key], value); host()?.redraw?.(); } catch {} return; }
+    if (SNAP[key]) { try { globalThis.WafflePCBEdit?.setSnap?.(SNAP[key], value); host()?.redraw?.(); } catch {} return; }
     if (LIVE.test(key)) host()?.setPref?.(key, value);
-    if (key === "schematic.singleNegation") globalThis.AtriumSchAppearance?.singleNegation?.(value, true); // redraws
+    if (key === "schematic.singleNegation") globalThis.WaffleSchAppearance?.singleNegation?.(value, true); // redraws
   }
-  // Editor state a preference drives directly (AtriumNavHost.setPref); the menu toggles for the
-  // same state write back through AtriumPref.set, so both stay in step.
+  // Editor state a preference drives directly (WaffleNavHost.setPref); the menu toggles for the
+  // same state write back through WafflePref.set, so both stay in step.
   const LIVE = /^(pcb\.(rerouteOnDrag|smartGuides|hud|designatorsFollow|trackWidth|showRatsnest)|schematic\.hopOvers)$/;
   // Where each preference is read. tests/prefs-wiring.cjs checks every key a page shows is listed
   // here and that each file named reads that key; "prefs.js" readers are checked by behaviour.
@@ -208,7 +208,7 @@ globalThis.AtriumPrefs = (() => {
   // Auto-junctions: a junction where a new wire ends on the inside of another wire, or another
   // wire ends on the inside of the new one (a T), as Altium places them. Returns the junctions added.
   function junctions(doc, wire) {
-    const A = globalThis.Atrium, out = [];
+    const A = globalThis.Waffle, out = [];
     if (!get("schematic.autoJunctions") || !A?.nearSegment || doc?.kind !== "schematic" || wire?.kind !== "wire") return out;
     const inside = (p, w) => w.points.some((q, n) => n > 0 && A.nearSegment(p, w.points[n - 1], q) < 1e-4 && !A.same(p, w.points[n - 1]) && !A.same(p, q));
     const ends = w => [w.points[0], w.points[w.points.length - 1]];
@@ -226,7 +226,7 @@ globalThis.AtriumPrefs = (() => {
   on("routing.dragReroute", e => { const v = e.value !== "off"; if (get("pcb.rerouteOnDrag") !== v) set("pcb.rerouteOnDrag", v); });
   on("pcb.rerouteOnDrag", e => { const m = get("routing.dragReroute"); if (!e.value && m !== "off") set("routing.dragReroute", "off"); else if (e.value && m === "off") set("routing.dragReroute", "on"); });
   // i18n: switch the locale live; text already on screen in other modules follows on its next render.
-  on("general.language", e => { globalThis.AtriumI18n?.setLocale?.(e.value).then(() => { if (dialog?.open) status("Language changed. Some text changes the next time it is shown; restart Waffle to switch everything."); }, err => { if (dialog?.open) status(err.message, true); }); });
+  on("general.language", e => { globalThis.WaffleI18n?.setLocale?.(e.value).then(() => { if (dialog?.open) status("Language changed. Some text changes the next time it is shown; restart Waffle to switch everything."); }, err => { if (dialog?.open) status(err.message, true); }); });
 
   // ------------------------------------------------------------------ pages
   const pages = [];
@@ -255,14 +255,14 @@ globalThis.AtriumPrefs = (() => {
       if (key === "general.efficiency") return page.id === "display";
       return parts.some(p => p.resetKeys?.includes(key) ?? key.startsWith(p.id + "."));
     }));
-    if (page.id === "appearance") globalThis.AtriumTheme?.reset?.();
-    if (page.id === "keyboard") globalThis.AtriumKeymap?.setPreset?.("altium");
+    if (page.id === "appearance") globalThis.WaffleTheme?.reset?.();
+    if (page.id === "keyboard") globalThis.WaffleKeymap?.setPreset?.("altium");
   }
   const doc = globalThis.document;
-  function el(tag, cls, text) { return AtriumNavCommon.classedElement(doc, tag, cls, text); }
+  function el(tag, cls, text) { return WaffleNavCommon.classedElement(doc, tag, cls, text); }
   function button(text, fn, cls, title, variant) { const b = el("button", cls ? "ui-button " + cls : "ui-button", text); b.type = "button"; b.onclick = fn; if (title) b.title = title; if (variant) b.dataset.variant = variant; return b; }
   const act = a => { close(); setTimeout(() => host()?.act?.(a), 0); };
-  const icon = name => AtriumNavCommon.icon(name);
+  const icon = name => WaffleNavCommon.icon(name);
   // Field rows: [key, label, help?, {type, options, unit, step}]
   function row(container, key, label, help, o = {}) {
     const d = DEFAULTS[key], id = "prf-" + key.replace(/\W/g, "-"), wrap = el("div", "prf-row");
@@ -329,8 +329,8 @@ globalThis.AtriumPrefs = (() => {
 
   registerPage({id: "general", title: "General", order: 0, keywords: "units startup autosave increment start page", render(c) {
     const g = group(c, "Startup and units");
-    // i18n: Language (AtriumI18n.available() lists app/locales; "system" follows the OS languages).
-    const langs = (globalThis.AtriumI18n?.available?.() || [{id: "en", name: "English", native: "English"}]).map(l => [l.id, l.native && l.native !== l.name ? l.native + " – " + l.name : l.name]);
+    // i18n: Language (WaffleI18n.available() lists app/locales; "system" follows the OS languages).
+    const langs = (globalThis.WaffleI18n?.available?.() || [{id: "en", name: "English", native: "English"}]).map(l => [l.id, l.native && l.native !== l.name ? l.native + " – " + l.name : l.name]);
     row(g, "general.language", "Language", "Restart Waffle to apply the language everywhere.", {options: [["system", "System default"], ...langs], keywords: "language locale translation i18n"});
     row(g, "general.startPage", "Show the start page", "Auto opens it when no project is open.", {options: [["auto", "Auto: when no project is open"], ["always", "Always at launch"], ["never", "Never"]]});
     row(g, "general.units", "Units for new projects", "Switch units on the canvas.", {options: [["mm", "Millimetres (mm)"], ["mil", "Mils (mil)"]]});
@@ -358,7 +358,7 @@ globalThis.AtriumPrefs = (() => {
     row(group(c, "General"), "schematic.singleNegation", "Single “\\” negation", "Draw \\RESET overlined without renaming the net.", {keywords: "overline active low bar backslash"});
     const g = group(c, "New sheets");
     row(g, "schematic.grid", "Snap grid", null, {options: [[.635, "25 mil (0.635 mm)"], [1.27, "50 mil (1.27 mm)"], [2.54, "100 mil (2.54 mm)"]]});
-    const sizes = globalThis.AtriumSchAppearance?.sheetSizes || [{name: "Altium A4"}, {name: "A4"}, {name: "A3"}, {name: "ANSI A"}, {name: "ANSI B"}];
+    const sizes = globalThis.WaffleSchAppearance?.sheetSizes || [{name: "Altium A4"}, {name: "A4"}, {name: "A3"}, {name: "ANSI A"}, {name: "ANSI B"}];
     row(g, "schematic.sheetSize", "Sheet size", null, {options: sizes.map(s => [s.name, s.family && s.label && s.name.startsWith(s.family + " ") ? s.label + " (" + s.family + "® legacy size)" : s.name])});
     row(g, "schematic.orientation", "Orientation", null, {options: [["landscape", "Landscape"], ["portrait", "Portrait"]]});
     row(g, "schematic.titleBlock", "Title block template", null, {options: [["standard", "Standard"], ["ansi", "ANSI"], ["none", "None"]]});
@@ -392,9 +392,9 @@ globalThis.AtriumPrefs = (() => {
     row(i, "pcb.importRules", "When importing a board with its own design rules", "Ask shows the rule choice in Messages after import.",
       {options: [["use", "Use the board's rules"], ["ask", "Ask"], ["keep", "Keep Waffle defaults"]], keywords: "import altium rules design rules source rules drc clearance"});
   }});
-  registerPage({id: "routing", title: "Routing", order: 2.5, keywords: "route routing interactive corner style 45 90 arc any angle space shift+space altium pad entry snap glyph push shove drag reroute dynamic component", render: (c, api) => globalThis.AtriumRoutingPrefs(c, api)});
+  registerPage({id: "routing", title: "Routing", order: 2.5, keywords: "route routing interactive corner style 45 90 arc any angle space shift+space altium pad entry snap glyph push shove drag reroute dynamic component", render: (c, api) => globalThis.WaffleRoutingPrefs(c, api)});
   registerPage({id: "appearance", title: "Appearance", order: 3, keywords: "theme dark light accent density font motion canvas colour color", render(c) {
-    const T = globalThis.AtriumTheme, page = T?.appearancePage?.();
+    const T = globalThis.WaffleTheme, page = T?.appearancePage?.();
     if (page) {
       page.classList.add("prf-appearance"); c.append(page);
       // The gallery (theme-picker.js) has Import/Export theme, Customize… and the Color Theme picker.
@@ -407,7 +407,7 @@ globalThis.AtriumPrefs = (() => {
   }});
   registerPage({id: "keyboard", title: "Keyboard", order: 4, keywords: "shortcuts keys bindings keymap preset", render(c) {
     // Key presets (docs/shortcuts.md); the start page has the same chooser.
-    const K = globalThis.AtriumKeymap, vs = el("div", "prf-row prf-key-preset"), pick = el("select", "ui-field"), lab = el("label", "prf-label", "Key preset");
+    const K = globalThis.WaffleKeymap, vs = el("div", "prf-row prf-key-preset"), pick = el("select", "ui-field"), lab = el("label", "prf-label", "Key preset");
     vs.dataset.search = "key preset keymap vscode kicad allegro modern mac";
     pick.id = "prf-key-preset"; lab.htmlFor = pick.id;
     for (const p of K?.presets?.() || []) { const op = el("option", null, p.title); op.value = p.id; pick.append(op); }
@@ -430,14 +430,14 @@ globalThis.AtriumPrefs = (() => {
   }});
   registerPage({id: "search", title: "Quick Search", order: 4.5, keywords: "palette quick search aliases command shortcuts keyboard hotkeys quicklinks browser snippets clipboard templates",
     resetKeys: ["search.commandAliases", "search.quicklinks"], render(c) {
-    const P = globalThis.AtriumPalettePersonal;
+    const P = globalThis.WafflePalettePersonal;
     if (P) {P.renderPreferences(c,api); return;}
     const note = el("p","prf-note","Loading search preferences…");
     c.append(note);
     queueMicrotask(() => {
       if (!c.isConnected) return;
       c.setAttribute("aria-busy","true");
-      globalThis.AtriumLazy.need("AtriumPalettePersonal").then(personal => {
+      globalThis.WaffleLazy.need("WafflePalettePersonal").then(personal => {
         if (c.isConnected) {
           personal.renderPreferences(c,api);
           prepareFields(c);
@@ -454,9 +454,9 @@ globalThis.AtriumPrefs = (() => {
   }});
   async function addStarter() {
     try {
-      const L = globalThis.AtriumLazy; if (!globalThis.AtriumStarterLibrary) await L.need("AtriumStarterLibrary");
+      const L = globalThis.WaffleLazy; if (!globalThis.WaffleStarterLibrary) await L.need("WaffleStarterLibrary");
       const h = host(); let n = 0;
-      h.edit(() => { n = AtriumStarterLibrary.addTo(h.project()); });
+      h.edit(() => { n = WaffleStarterLibrary.addTo(h.project()); });
       status(n ? n + " starter parts added to the project library." : "This project already has the starter library.");
     } catch (e) { status(e.message, true); }
   }
@@ -490,8 +490,8 @@ globalThis.AtriumPrefs = (() => {
   }
   function exportSettings() {
     const out = {format: BUNDLE, version: 1, prefs: JSON.parse(exportJSON()).values};
-    try { const T = globalThis.AtriumTheme; if (T) out.theme = JSON.parse(T.exportJSON()); } catch {}
-    try { const K = globalThis.AtriumKeymap; if (K) out.keymap = JSON.parse(K.exportJSON()); } catch {}
+    try { const T = globalThis.WaffleTheme; if (T) out.theme = JSON.parse(T.exportJSON()); } catch {}
+    try { const K = globalThis.WaffleKeymap; if (K) out.keymap = JSON.parse(K.exportJSON()); } catch {}
     const layout = {};
     for (const [k, key] of Object.entries(LAYOUT)) try { const t = storage?.getItem(key); if (t) layout[k] = JSON.parse(t); } catch {}
     out.layout = layout;
@@ -511,12 +511,12 @@ globalThis.AtriumPrefs = (() => {
       for (const [k, v] of Object.entries(data.prefs)) { if (heldBack(k, v, allow)) { held.push(k); continue; } try { set(k, v); } catch { skipped.push(k); } }
       applied.push("preferences");
     }
-    if (data.theme) try { globalThis.AtriumTheme.importJSON(JSON.stringify(data.theme)); applied.push("appearance"); } catch (e) { skipped.push("appearance (" + e.message + ")"); }
-    if (data.keymap) try { const p = globalThis.AtriumKeymap.importJSON(data.keymap); applied.push("key map"); if (p?.length) skipped.push(...p); } catch (e) { skipped.push("key map (" + e.message + ")"); }
+    if (data.theme) try { globalThis.WaffleTheme.importJSON(JSON.stringify(data.theme)); applied.push("appearance"); } catch (e) { skipped.push("appearance (" + e.message + ")"); }
+    if (data.keymap) try { const p = globalThis.WaffleKeymap.importJSON(data.keymap); applied.push("key map"); if (p?.length) skipped.push(...p); } catch (e) { skipped.push("key map (" + e.message + ")"); }
     if (data.layout && typeof data.layout === "object") {
       let n = 0;
       for (const [k, key] of Object.entries(LAYOUT)) if (k in data.layout) try { storage?.setItem(key, JSON.stringify(data.layout[k])); n++; } catch {}
-      const V = globalThis.AtriumPCBAppearance, view = data.layout.pcbView;
+      const V = globalThis.WafflePCBAppearance, view = data.layout.pcbView;
       if (V && view && typeof view === "object") try {
         V.reset();
         for (const [l, c] of Object.entries(view.colors || {})) V.setColor(l, c);
@@ -530,16 +530,16 @@ globalThis.AtriumPrefs = (() => {
   }
   // Preferences › General › Settings sync, and the command palette.
   function exportAll() {
-    return AtriumLazy.need("AtriumPrefsControls")
+    return WaffleLazy.need("WafflePrefsControls")
       .then(controls => controls.exportSettingsFile(exportSettings(), {host:host(), status}))
       .catch(e => host()?.info?.(e.message));
   }
   async function importSettingsFile(file, report) {
-    const controls = await AtriumLazy.need("AtriumPrefsControls");
+    const controls = await WaffleLazy.need("WafflePrefsControls");
     return controls.importSettingsFile(file, {importSettings, guarded:GUARDED, set, report});
   }
   async function importAll() {
-    const h = host(), pick = globalThis.AtriumIO?.pickFile;
+    const h = host(), pick = globalThis.WaffleIO?.pickFile;
     if (!pick) { open("general"); return; }
     h?.info?.("Choose a Waffle settings file (.json)…");
     try {
@@ -553,7 +553,7 @@ globalThis.AtriumPrefs = (() => {
   }
   // The VS Code theme and keybinding importer (vscode-theme.js) loads on first use.
   const vscode = (fn, ...args) => {
-    const L = globalThis.AtriumLazy, ready = globalThis.AtriumVSCode ? Promise.resolve(globalThis.AtriumVSCode) : L ? L.need("AtriumVSCode") : Promise.reject(Error("The VS Code importer is not available."));
+    const L = globalThis.WaffleLazy, ready = globalThis.WaffleVSCode ? Promise.resolve(globalThis.WaffleVSCode) : L ? L.need("WaffleVSCode") : Promise.reject(Error("The VS Code importer is not available."));
     return ready.then(V => V[fn](...args)).catch(e => { status(e.message, true); host()?.info?.(e.message); });
   };
 
@@ -565,10 +565,10 @@ globalThis.AtriumPrefs = (() => {
     const head = el("header", "prf-window-head"), title = el("h2", "prf-title", "Preferences"); title.id = "prf-title";
     const dismiss = button("×", () => close(), "ui-close prf-close", "Close Preferences", "quiet");
     dismiss.setAttribute("aria-label", "Close Preferences");
-    if (globalThis.AtriumKeymap?.mac) head.append(dismiss, title); else head.append(title, dismiss);
+    if (globalThis.WaffleKeymap?.mac) head.append(dismiss, title); else head.append(title, dismiss);
     const search = el("input", "prf-search ui-field");
     search.type = "search"; search.placeholder = "Search preferences"; search.setAttribute("aria-label", "Search preferences");
-    const searchBox = AtriumUI.searchField(search); searchBox.classList.add("prf-search-box");
+    const searchBox = WaffleUI.searchField(search); searchBox.classList.add("prf-search-box");
     const body = el("div", "prf-body"), nav = el("nav", "prf-nav"); nav.setAttribute("aria-label", "Preference pages");
     const list = el("ul", "prf-page-groups"); list.setAttribute("role", "list");
     const jump = el("select", "prf-page-select ui-field");
@@ -581,7 +581,7 @@ globalThis.AtriumPrefs = (() => {
     body.append(nav, main);
     const st = el("p", "ui-status-line prf-status"); st.setAttribute("role", "status");
     d.append(body, st);
-    AtriumShell.adoptDialog(d, {title, body:[body, st], modeless:true, defaultAction:false});
+    WaffleShell.adoptDialog(d, {title, body:[body, st], modeless:true, defaultAction:false});
     d.addEventListener("keydown", event => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       event.preventDefault(); event.stopPropagation(); close();
@@ -604,7 +604,7 @@ globalThis.AtriumPrefs = (() => {
   }
   function loadWindowControls() {
     if (ui.controls) return;
-    AtriumLazy.need("AtriumPrefsControls").then(controls => {
+    WaffleLazy.need("WafflePrefsControls").then(controls => {
       if (ui.controls) return;
       ui.controls = controls;
       controls.makeMovable(dialog, ui.head);
@@ -612,7 +612,7 @@ globalThis.AtriumPrefs = (() => {
     }, error => status(error.message, true));
   }
   async function confirmRestore(p) {
-    const controls = ui.controls || await AtriumLazy.need("AtriumPrefsControls");
+    const controls = ui.controls || await WaffleLazy.need("WafflePrefsControls");
     if (!dialog.open || current !== p.id) return;
     const message = await controls.confirmDefaults(p.title);
     if (!message) return;
@@ -758,11 +758,11 @@ globalThis.AtriumPrefs = (() => {
     if (!focusedSection) (page ? pagePicker : ui.search)?.focus();
     const waitingForSection = !focusedSection && Object.hasOwn(parents,page);
     const initialFocus = doc.activeElement;
-    const modules = ["AtriumCanvasGPUPref", "AtriumExtensionDev", "AtriumCollabPresence", "AtriumCamera",
-      "AtriumChecks", "AtriumInsightsUI", "AtriumExternalTools", "AtriumClipHistory", "AtriumHistoryPanel", "AtriumRouteSuggest"];
-    if (page === "search") modules.push("AtriumPalettePersonal");
+    const modules = ["WaffleCanvasGPUPref", "WaffleExtensionDev", "WaffleCollabPresence", "WaffleCamera",
+      "WaffleChecks", "WaffleInsightsUI", "WaffleExternalTools", "WaffleClipHistory", "WaffleHistoryPanel", "WaffleRouteSuggest"];
+    if (page === "search") modules.push("WafflePalettePersonal");
     const missing = modules.filter(name => !globalThis[name]);
-    if (missing.length && globalThis.AtriumLazy) Promise.allSettled(missing.map(name => globalThis.AtriumLazy.need(name))).then(() => {
+    if (missing.length && globalThis.WaffleLazy) Promise.allSettled(missing.map(name => globalThis.WaffleLazy.need(name))).then(() => {
       if (!dialog.open || request !== opening) return;
       const requested = pendingPage;
       const restoreSectionFocus = requested && waitingForSection && doc.activeElement === initialFocus;
@@ -782,7 +782,7 @@ globalThis.AtriumPrefs = (() => {
 
   // ------------------------------------------------------------------ start page
   function openStartPage(o = {}) {
-    return globalThis.AtriumLazy.need("AtriumStartPage").then(S => o.launch ? S.launch() : S.open(o)).catch(e => host()?.info?.(e.message));
+    return globalThis.WaffleLazy.need("WaffleStartPage").then(S => o.launch ? S.launch() : S.open(o)).catch(e => host()?.info?.(e.message));
   }
   // File › New from Template…: the start page on its templates.
   function newProject() { openStartPage({focus: "templates"}); return true; }
@@ -790,24 +790,24 @@ globalThis.AtriumPrefs = (() => {
   // ------------------------------------------------------------------ boot
   const api = {get, set, on, reset, changed, row, group, links, el, button, act};
   load();
-  globalThis.AtriumLabs?.bind(api);
+  globalThis.WaffleLabs?.bind(api);
   function syncDropPreference() {
     const enabled=get("butter.drop")===true;
-    globalThis.AtriumHost?.butterDropEnabled?.(enabled);
-    if (enabled) globalThis.AtriumLazy?.need("AtriumDropEditor").catch(error=>globalThis.console?.warn?.(error));
+    globalThis.WaffleHost?.butterDropEnabled?.(enabled);
+    if (enabled) globalThis.WaffleLazy?.need("WaffleDropEditor").catch(error=>globalThis.console?.warn?.(error));
   }
   on("butter.drop",syncDropPreference);
   syncDropPreference();
-  const bootButter = () => globalThis.AtriumLazy?.need("AtriumButterEditor").catch(error => globalThis.console?.warn?.(error));
+  const bootButter = () => globalThis.WaffleLazy?.need("WaffleButterEditor").catch(error => globalThis.console?.warn?.(error));
   on("butter.", ({value}) => {if (value === true) bootButter();});
   if ([...Object.keys(values), ...GRADUATED.map(feature => "butter." + feature)].some(key => key.startsWith("butter.") && get(key) === true)) bootButter();
-  try { const L = globalThis.AtriumLazy; L.register("AtriumVSCode", {scripts: ["editor/vscode-theme.js"]}); L.register("AtriumPrefsStorage", {scripts: ["editor/prefs-storage.js"]}); L.need("AtriumPrefsStorage").catch(() => {}); } catch {}
+  try { const L = globalThis.WaffleLazy; L.register("WaffleVSCode", {scripts: ["editor/vscode-theme.js"]}); L.register("WafflePrefsStorage", {scripts: ["editor/prefs-storage.js"]}); L.need("WafflePrefsStorage").catch(() => {}); } catch {}
   if (doc) {
     const ready = () => {
       const h = host();
       for (const k of ["pcb.rerouteOnDrag", "pcb.smartGuides", "pcb.hud", "pcb.designatorsFollow", "pcb.trackWidth", "pcb.showRatsnest"]) if (k in values) apply(k, values[k]);
-      for (const k of Object.keys(SNAP)) if (k in values && globalThis.AtriumPCBEdit?.snapPrefs?.[SNAP[k]] !== values[k]) apply(k, values[k]);
-      const K = globalThis.AtriumKeymap;
+      for (const k of Object.keys(SNAP)) if (k in values && globalThis.WafflePCBEdit?.snapPrefs?.[SNAP[k]] !== values[k]) apply(k, values[k]);
+      const K = globalThis.WaffleKeymap;
       const add = (id, title, run, defaultKeys) => {
         if (id === "preferences") h?.registerAction?.("preferences-page", run);
         else h?.registerAction?.(id, run);
@@ -820,8 +820,8 @@ globalThis.AtriumPrefs = (() => {
       add("import-vscode-keybindings", "Import VS Code keybindings…", () => vscode("keysDialog"));
       add("export-settings", "Export settings…", exportAll);
       add("import-settings", "Import settings…", () => { importAll(); });
-      globalThis.AtriumNavCommon?.menuItem("file", "new-from-template", "New from Template…", {after: "new"});
-      globalThis.AtriumAutosave?.launchHome?.(() => openStartPage({launch:true}));
+      globalThis.WaffleNavCommon?.menuItem("file", "new-from-template", "New from Template…", {after: "new"});
+      globalThis.WaffleAutosave?.launchHome?.(() => openStartPage({launch:true}));
     };
     if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", ready, {once: true}); else ready();
   }
@@ -832,4 +832,4 @@ globalThis.AtriumPrefs = (() => {
     reload: load});
 })();
 
-globalThis.AtriumExternalTools?.prefsPage?.(AtriumPrefs);
+globalThis.WaffleExternalTools?.prefsPage?.(WafflePrefs);

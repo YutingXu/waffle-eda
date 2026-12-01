@@ -1,12 +1,12 @@
 "use strict";
 
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
 // Route Suggestions engine: "autocomplete for copper". Given a connection (two terminals of one
 // net) it returns a few legal completions, best first, each with its metrics and the reasons it
 // looks the way it does. Pure model code (no DOM): route-suggest-worker.js runs it off the main
 // thread, tests and MCP (suggest_route) run it directly.
 //
-// Legality comes from the interactive router's world and exact checks (AtriumRouter.core): a
+// Legality comes from the interactive router's world and exact checks (WaffleRouter.core): a
 // conservative multi-layer grid (cells blocked by the exact clearance of every feature plus the
 // cell's half diagonal), an A* search whose cost model carries the soft preferences (layer and
 // direction preferences, via cost, corners, spacing, learned habits), then the router's corner
@@ -17,15 +17,15 @@ if (!globalThis.AtriumGeometry && typeof require === "function") require("../cor
 //   query: {net, from:[x,y], to:[x,y], fromLayer?, toLayer?, weights?, bias?, length?, pair?, shove?}
 //   alt:   {kind, label, legs:[{layer, width, points}], vias:[{x, y, diameter, drill, fromLayer?, toLayer?, parts?, extra?}],
 //           modify:[{id, points}|{id, x, y}], length, vias count (viaCount), bends, layers, cost, reasons:[text], tuned?}
-//   toPlan(alt, {upTo, makeId})  -> {add, modify, remove} edit plan (AtriumRouter.apply)
+//   toPlan(alt, {upTo, makeId})  -> {add, modify, remove} edit plan (WaffleRouter.apply)
 //   steps(alt) -> accept points (bends and vias) for partial accept; prefix(alt, k) -> the part up to step k
-globalThis.AtriumRouteSuggestEngine = (() => {
+globalThis.WaffleRouteSuggestEngine = (() => {
   const VERSION = 1;
   const now = typeof performance !== "undefined" && performance.now ? () => performance.now()
     : typeof preciseTime === "function" ? () => preciseTime() * 1000 : () => Date.now();
   const finite = v => typeof v === "number" && Number.isFinite(v);
   const dist = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
-  const RT = () => globalThis.AtriumRouter;
+  const RT = () => globalThis.WaffleRouter;
   const HOLE = -4, OUTLINE = -3;
 
   // Cost-model weights (mm of track equivalent). Tuned on the evaluation harness
@@ -65,7 +65,7 @@ globalThis.AtriumRouteSuggestEngine = (() => {
     const R = RT();
     let list = R.copperLayers(board, defs);
     try {
-      const st = globalThis.AtriumStackup?.get?.(board, defs);
+      const st = globalThis.WaffleStackup?.get?.(board, defs);
       const planes = new Set((st?.layers || []).filter(l => l.type === "Plane" && l.key).map(l => l.key));
       if (planes.size && list.some(l => !planes.has(l))) list = list.filter(l => !planes.has(l));
     } catch { /* no stack-up module */ }
@@ -556,7 +556,7 @@ globalThis.AtriumRouteSuggestEngine = (() => {
     for (let i = 0; i < pa.length; i++) { let m = Infinity; for (let j = 1; j < pb.length; j++) m = Math.min(m, Math.sqrt(segD2(pa[i], pb[j - 1], pb[j]))); s += m; n++; }
     return n ? s / n < 0.25 : true;
   }
-  const {pointSegmentDistanceSquared, segmentDistanceSquared} = globalThis.AtriumGeometry;
+  const {pointSegmentDistanceSquared, segmentDistanceSquared} = globalThis.WaffleGeometry;
   const segD2 = (p, a, b) => pointSegmentDistanceSquared(p[0], p[1], a[0], a[1], b[0], b[1]);
   // Why the suggestion looks the way it does: rules first, then the learned habits that applied.
   function explain(a, q, bias, rules, net, cornerRule, widths, layers) {
@@ -667,7 +667,7 @@ globalThis.AtriumRouteSuggestEngine = (() => {
     return {head: {...alt, legs, vias, modify: alt.modify}, rest};
   }
   function toPlan(alt, o = {}) {
-    const R = RT(), idOf = o.makeId || (() => globalThis.Atrium?.id?.() || "s" + Math.random().toString(36).slice(2));
+    const R = RT(), idOf = o.makeId || (() => globalThis.Waffle?.id?.() || "s" + Math.random().toString(36).slice(2));
     const add = [];
     for (const l of alt.legs) if (l.points.length > 1) add.push({id: idOf(), kind: "track", points: l.points.map(p => [p[0], p[1]]), width: l.width, layer: l.layer, net: l.net || o.net || alt.net || ""});
     for (const v of alt.vias) add.push(...R.core && R.core.viaSpan ? viaItems(v, idOf, o.net || alt.net || "") : []);

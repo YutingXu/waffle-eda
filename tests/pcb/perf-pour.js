@@ -1,7 +1,7 @@
 "use strict";
 // Tiled live repour probe for scripts/perf-pour.sh, on the 25.6k-object board of tests/pcb/dense-board.js
 // with nets and ten poured polygons (the board of tests/editor/perf-interact.js). Real clock: rAF, timers and
-// workers run as in the app. atriumPourProbe() resolves to {metrics, checks}.
+// workers run as in the app. wafflePourProbe() resolves to {metrics, checks}.
 //   editToScreen   a single-object edit (move a part, a via or a track) to the first painted frame
 //                  whose changed copper pixels match the exact fill (p50/p95 ms)
 //   tileRepour     the legacy worker's affected-tile repour when it supplied a patch (p50/p95 ms)
@@ -10,9 +10,9 @@
 //   dragPatch      drag frames: move to its tile patch applied (p50/p95 ms); dragPatches = patches applied
 //   dragLongTasks  main-thread long tasks (> 50 ms) during the drag: must be 0
 //   dropToScreen   pointer-up to the first painted frame showing the new copper; dropToExact to the exact commit
-//   repourAll      Repour All (AtriumPolygonPour.apply) on the main thread, for reference
+//   repourAll      Repour All (WafflePolygonPour.apply) on the main thread, for reference
 //   tileInit       building the tile sessions (main-thread keyed prepare in slices + worker init)
-globalThis.atriumPourProbe = function(options = {}) {
+globalThis.wafflePourProbe = function(options = {}) {
   return Promise.race([probe(options), new Promise((_, no) => setTimeout(() => no(Error("pour probe timed out after 300 s")), 300000))]);
 };
 
@@ -21,7 +21,7 @@ globalThis.atriumPourProbe = function(options = {}) {
 // so moved tracks, pads, selection and other editor overlays cannot count as updated copper.
 function observeCopper(host, PP, doc, frame, wait) {
   const canvas = host.canvas(), view = host.view(), ctx = canvas.getContext("2d"), render = view.render;
-  const reference = document.createElement("canvas"), referenceView = AtriumCanvas.create(reference);
+  const reference = document.createElement("canvas"), referenceView = WaffleCanvas.create(reference);
   reference.getBoundingClientRect = () => canvas.getBoundingClientRect();
   let sample, lastOptions;
   view.render = function(board, defs, options) {
@@ -34,7 +34,7 @@ function observeCopper(host, PP, doc, frame, wait) {
       exactCopper: doc.pcbDrawing.pours !== sample.copper});
   };
   const distance = (a, b, i) => Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2]));
-  const bounds = item => Atrium.bounds(Atrium.itemPoints(item, host.defs().get(item.def), "pcb"));
+  const bounds = item => Waffle.bounds(Waffle.itemPoints(item, host.defs().get(item.def), "pcb"));
   const cropOf = (item, dx, dy) => {
     const [l, t, r, b] = bounds(item), margin = 1;
     const a = view.worldToScreen([l + Math.min(0, dx) - margin, t + Math.min(0, dy) - margin]);
@@ -115,7 +115,7 @@ function observeCopper(host, PP, doc, frame, wait) {
 async function probe(options) {
   const wait = ms => new Promise(r => setTimeout(r, ms)), frame = () => new Promise(r => requestAnimationFrame(r));
   HTMLCanvasElement.prototype.setPointerCapture = function() {}; HTMLCanvasElement.prototype.releasePointerCapture = function() {};
-  const H = () => AtriumNavHost, cv = () => H().canvas();
+  const H = () => WaffleNavHost, cv = () => H().canvas();
   const pct = (a, p) => {const s = [...a].sort((x, y) => x - y); return s.length ? +s[Math.min(s.length - 1, Math.floor(p * (s.length - 1)))].toFixed(2) : null;};
   const stat = a => a.length ? {p50: pct(a, .5), p95: pct(a, .95), max: pct(a, 1), n: a.length} : null;
   const long = [];
@@ -123,10 +123,10 @@ async function probe(options) {
   const metrics = {}, checks = {};
   // Refresh rate from rAF deltas.
   {const t = []; for (let i = 0; i < 31; i++) t.push(await frame()); const d = t.slice(1).map((v, i) => v - t[i]).sort((a, b) => a - b); checks.refreshHz = +(1000 / d[d.length >> 1]).toFixed(1);}
-  await AtriumLazy.need("AtriumRules"); await AtriumLazy.need("AtriumPCBDraw"); await AtriumLazy.need("AtriumRouter"); await AtriumLazy.need("AtriumPolygonPour");
-  try {await AtriumLazy.need("AtriumEngine");} catch {}
-  const PP = AtriumPolygonPour, p = Atrium.project("Dense", AtriumParts.catalogue), old = p.documents.find(x => x.kind === "pcb");
-  const {d} = makeAtriumBenchmarkBoard(); p.documents = p.documents.map(x => x === old ? d : x);
+  await WaffleLazy.need("WaffleRules"); await WaffleLazy.need("WafflePCBDraw"); await WaffleLazy.need("WaffleRouter"); await WaffleLazy.need("WafflePolygonPour");
+  try {await WaffleLazy.need("WaffleEngine");} catch {}
+  const PP = WafflePolygonPour, p = Waffle.project("Dense", WaffleParts.catalogue), old = p.documents.find(x => x.kind === "pcb");
+  const {d} = makeWaffleBenchmarkBoard(); p.documents = p.documents.map(x => x === old ? d : x);
   let k = 0;
   for (const i of d.items) {if (i.kind === "part") i.pinNets = {"1": "N" + (k % 64), "2": "N" + ((k + 1) % 64)}; else if (i.kind !== "track") i.net = "N" + (k % 64); k++;}
   const rect = (a, b, c, e) => [[a, b], [c, b], [c, e], [a, e]];

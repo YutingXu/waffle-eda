@@ -1,14 +1,14 @@
 "use strict";
 // Pure, display-only projections. Canvas, Compare, Smart PDF and MCP interpret each
 // field from the project revision being displayed. The projection is never saved.
-globalThis.AtriumNotebook = (() => {
+globalThis.WaffleNotebook = (() => {
   const tokens=new WeakMap();
-  function projectToken(project){if(!project)return null;if(!tokens.has(project))tokens.set(project,globalThis.Atrium.id());return tokens.get(project);}
+  function projectToken(project){if(!project)return null;if(!tokens.has(project))tokens.set(project,globalThis.Waffle.id());return tokens.get(project);}
   const providers=new Map(), plain=o=>!!o && typeof o==="object" && !Array.isArray(o);
   const styles=["paragraph","h1","h2","h3","bullet","number","check"], fonts=["sans","serif","mono","hand"];
   const safeURL=value=>{
     if(typeof value!=="string" || value.length>4096) return "";
-    if (value.startsWith("waffle:")) return globalThis.AtriumLinkRecord?.parse(value) ? value : "";
+    if (value.startsWith("waffle:")) return globalThis.WaffleLinkRecord?.parse(value) ? value : "";
     try {const u=new URL(value);return ["https:","http:","mailto:"].includes(u.protocol)?value:"";} catch {return "";}
   };
   const color=value=>typeof value==="string" && /^#[0-9a-f]{6}$/i.test(value);
@@ -39,7 +39,7 @@ globalThis.AtriumNotebook = (() => {
     function add(t) {if(t) runs.push({type:"text",text:t,...marks});}
     for(const m of text.matchAll(parts)) {
       const s=m[0];add(text.slice(last,m.index));last=m.index+s.length;
-      if(s[0]==="{") {const expression=s.slice(1,-1),v=globalThis.AtriumNoteFields.resolve(project,doc,expression,null,ctx);
+      if(s[0]==="{") {const expression=s.slice(1,-1),v=globalThis.WaffleNoteFields.resolve(project,doc,expression,null,ctx);
         runs.push({type:"field",expression,...(v.binding?{binding:v.binding}:{}),...marks});}
       else if(s[0]==="$") runs.push({type:"math",tex:s.slice(1,-1),...marks});
       else {const kind=s.startsWith("**")?"bold":s.startsWith("~~")?"strike":s[0]==="\x60"?"code":"italic",n=["bold","strike"].includes(kind)?2:1;
@@ -54,9 +54,9 @@ globalThis.AtriumNotebook = (() => {
       for (const r of b.runs || []) {
         if(r.type==="field") {
           if(source) {pieces.push("{"+r.expression+"}");continue;}
-          const f=globalThis.AtriumNoteFields.resolve(project,doc,r.expression,r.binding,ctx);
+          const f=globalThis.WaffleNoteFields.resolve(project,doc,r.expression,r.binding,ctx);
           pieces.push(f.text);fields.push({expression:r.expression,text:f.text,broken:f.broken,binding:f.binding});
-        } else pieces.push(r.type==="math"?(source?"$"+r.tex+"$":globalThis.AtriumMath?.layout(r.tex,{display:false})?.plain || r.tex):r.text || "");
+        } else pieces.push(r.type==="math"?(source?"$"+r.tex+"$":globalThis.WaffleMath?.layout(r.tex,{display:false})?.plain || r.tex):r.text || "");
       }
       number=b.style==="number"?number+1:0;
       const marker=b.style==="check"?(b.checked?"☑ ":"☐ "):b.style==="bullet"?"• ":number?number+". ":"";
@@ -72,11 +72,11 @@ globalThis.AtriumNotebook = (() => {
   function provider(item) {for(const [type,p] of providers) if(p.matches(item)) return [type,p];return [];}
   function isNote(i) {return !!i && (!!hinted(i) || !!provider(i)[0]);}
   const modules=[
-    {name:"AtriumCalculations",has:i=>i.kind==="calculation" || i.kind==="textframe" && !!i.calculation,
+    {name:"WaffleCalculations",has:i=>i.kind==="calculation" || i.kind==="textframe" && !!i.calculation,
       files:["notebook/preferred-values","notebook/calculation-intent","notebook/calculation-helpers","notebook/calculation-core","notebook/calculation-records","notebook/calculation-design","notebook/calculation-graph","notebook/calculation-checks","notebook/calculation-actions","notebook/calculations"]},
-    {name:"AtriumTableVisual",has:i=>i.widget?.type==="table" && i.widget.state?.tableVersion===1,files:["project/source-file","notebook/table-data","notebook/calculation-intent","notebook/calculation-core","notebook/calculation-graph","notebook/calculation-design","notebook/widget-fallback","notebook/widget-catalogue","notebook/sheet-widgets","notebook/table-exchange","notebook/table-formulas","notebook/table-visual"]},
-    {name:"AtriumSheetWidgets",has:i=>i.kind==="textframe" && !!i.widget,files:["notebook/preferred-values","analysis/calculators","notebook/widget-fallback","notebook/widget-catalogue","notebook/sheet-widgets","extension-host/extension-widget-declarations","extension-host/extension-widgets"]},
-    {name:"AtriumMarkup",has:i=>i.kind==="textframe" && (i.sticky || i.callout || i.ink),
+    {name:"WaffleTableVisual",has:i=>i.widget?.type==="table" && i.widget.state?.tableVersion===1,files:["project/source-file","notebook/table-data","notebook/calculation-intent","notebook/calculation-core","notebook/calculation-graph","notebook/calculation-design","notebook/widget-fallback","notebook/widget-catalogue","notebook/sheet-widgets","notebook/table-exchange","notebook/table-formulas","notebook/table-visual"]},
+    {name:"WaffleSheetWidgets",has:i=>i.kind==="textframe" && !!i.widget,files:["notebook/preferred-values","analysis/calculators","notebook/widget-fallback","notebook/widget-catalogue","notebook/sheet-widgets","extension-host/extension-widget-declarations","extension-host/extension-widgets"]},
+    {name:"WaffleMarkup",has:i=>i.kind==="textframe" && (i.sticky || i.callout || i.ink),
       files:["history/review-comments","notebook/sch-note-ink","notebook/sch-note-leader","notebook/sch-note-layer","history/review-notes-model"]}
   ];
   function used(project,m,{docId=null,itemId=null}={}) {
@@ -86,7 +86,7 @@ globalThis.AtriumNotebook = (() => {
     return modules.filter(m=>projects.some(p=>used(p,m,scope))).map(({name,files})=>({name,files:[...files]}));
   }
   async function demand(projects) {
-    const lazy=globalThis.AtriumLazy,available=lazy?.modules?.();
+    const lazy=globalThis.WaffleLazy,available=lazy?.modules?.();
     if(!available)return;
     const names=required(projects).filter(m=>!globalThis[m.name] && available.includes(m.name)).map(m=>m.name);
     if(names.length) await lazy.need(names);
@@ -122,7 +122,7 @@ globalThis.AtriumNotebook = (() => {
   function compare(before,after,ea,eb,ca,cb) {
     const a=ea?.item,b=eb?.item,da=describe(before,ea?.doc,a,ca),db=describe(after,eb?.doc,b,cb),p=provider(b || a)[1];
     if(!a||!b) return [{kind:a?"removed":"added",before:da,after:db,text:(a?"Removed ":"Added ")+(db || da).label,fields:[]}];
-    const table=globalThis.AtriumTableData;
+    const table=globalThis.WaffleTableData;
     const cells=table?.isItem(a) && table.isItem(b);
     const rows=cells ? table.compareTables(a,b) : p?.compare ? p.compare(a,da,b,db) : [];
     if (!cells && !p?.compare) {
@@ -138,7 +138,7 @@ globalThis.AtriumNotebook = (() => {
     return rows;
   }
   function clipboardSource(doc,items,owner) {
-    const project=owner || globalThis.AtriumNavHost?.project?.();
+    const project=owner || globalThis.WaffleNavHost?.project?.();
     return items.some(i=>i.richText) && project?.documents.includes(doc)?{noteProject:projectToken(project),noteDoc:doc.id}:null;
   }
   // An image text markup's richText may be a plain string, which binds nothing.
@@ -148,19 +148,19 @@ globalThis.AtriumNotebook = (() => {
         const internal=b.scope==="sheet"?b.docId===origin:mapped;
         const docIds=internal && b.docId?new Map([[b.docId,doc.id]]):new Map();
         const external=clip.noteProject?clip.noteProject!==projectToken(project):!clip.doc || !project.documents.some(d=>d.id===clip.doc);
-        run.binding=AtriumNoteFields.remap(b,{docIds,itemIds:ids},external && !internal);
+        run.binding=WaffleNoteFields.remap(b,{docIds,itemIds:ids},external && !internal);
       }
   }
   function moveBindings(project,fromDocId,toDocId,movedIds,instanceIds) {
     const moved=movedIds instanceof Set?movedIds:new Set(movedIds),changed=new Set();
     for(const d of project.documents || []) for(const i of d.items || []) for(const block of i.richText?.blocks || []) {
       for(const run of block.runs || []) {
-        const next=AtriumNoteFields.rebaseTarget(run.binding,fromDocId,toDocId,moved,instanceIds,{fallback:true,richText:true});
+        const next=WaffleNoteFields.rebaseTarget(run.binding,fromDocId,toDocId,moved,instanceIds,{fallback:true,richText:true});
         if(next){run.binding={...run.binding,...next};changed.add(i);}
       }
     }
     for(const p of providers.values()) if(p.moveBindings) for(const i of p.moveBindings(project,fromDocId,toDocId,moved,instanceIds) || []) changed.add(i);
-    const calc=globalThis.AtriumCalculationRecords;
+    const calc=globalThis.WaffleCalculationRecords;
     if(calc?.moveBindings && !providers.get("calculation")?.moveBindings) for(const i of calc.moveBindings(project,fromDocId,toDocId,moved,instanceIds) || []) changed.add(i);
     return changed;
   }
@@ -187,9 +187,9 @@ globalThis.AtriumNotebook = (() => {
     width:i.width,pointCount:i.points?.length || 0
   }),compare:(a,da,b,db)=>imageChanges(["imageId","shape","at","to","width","colour","points","richText"],a,da,b,db)});
   register("math",{matches:i=>i?.kind==="textframe" && i.math===true,
-    describe:(_p,_d,i)=>({label:"Equation",text:globalThis.AtriumMath?.layout(i.text,{display:true})?.plain || i.text,fields:[]}),
+    describe:(_p,_d,i)=>({label:"Equation",text:globalThis.WaffleMath?.layout(i.text,{display:true})?.plain || i.text,fields:[]}),
     compare:(a,da,b,db)=>a.text===b.text?[]:[{kind:"formula",before:{source:a.text,text:da.text},after:{source:b.text,text:db.text},text:"Equation source changed",fields:["text"]}]});
-  if(globalThis.AtriumCalculationRecords?.descriptor) register("calculation",globalThis.AtriumCalculationRecords.descriptor);
-  for(const p of ["AtriumSheetWidgets","AtriumCalculationRecords","AtriumMath","AtriumMarkup"]) globalThis[p]?.registerNotebook?.(api);
+  if(globalThis.WaffleCalculationRecords?.descriptor) register("calculation",globalThis.WaffleCalculationRecords.descriptor);
+  for(const p of ["WaffleSheetWidgets","WaffleCalculationRecords","WaffleMath","WaffleMarkup"]) globalThis[p]?.registerNotebook?.(api);
   return api;
 })();

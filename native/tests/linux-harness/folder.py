@@ -34,23 +34,23 @@ class FolderProbe(Probe):
         self.choose_file(window, path)
         return wait_for("folder editor to load the active sheet", lambda: next(
             (w for w in self.on_gtk(self.editors)
-             if self.js(w, "return globalThis.AtriumNavHost?.folderProject?.()?.manifestPath === 'Sensor.waffle';")), None))
+             if self.js(w, "return globalThis.WaffleNavHost?.folderProject?.()?.manifestPath === 'Sensor.waffle';")), None))
 
     def save(self, window, condition):
         self.focus(window)
         self.on_gtk(lambda: window.get_child().grab_focus())
         wait_for("keyboard focus in the editor", lambda: self.on_gtk(lambda: window.get_child().has_focus()))
         center = wait_for("displayed canvas", lambda: self.js(window,
-            "const r=AtriumNavHost.canvas().getBoundingClientRect();"
+            "const r=WaffleNavHost.canvas().getBoundingClientRect();"
             "return r.width&&r.height?[r.left+r.width/2,r.top+r.height/2]:null;"))
         self.click(window, window.get_child, *center)
         wait_for("the rendered canvas to accept keyboard focus", lambda: self.js(window,
-            "const canvas=AtriumNavHost.canvas(); canvas.focus(); return document.activeElement===canvas;"))
+            "const canvas=WaffleNavHost.canvas(); canvas.focus(); return document.activeElement===canvas;"))
         previous = self.js(window, "return window.saveKeys;")
         xdo("key", "--clearmodifiers", "ctrl+s")
         wait_for("Ctrl+S key in the editor", lambda: self.js(window, "return window.saveKeys;") == previous + 1)
         wait_for("the committed working files", condition)
-        wait_for("the saved editor acknowledgement", lambda: self.js(window, "return !AtriumNavHost.isDirty();"))
+        wait_for("the saved editor acknowledgement", lambda: self.js(window, "return !WaffleNavHost.isDirty();"))
 
     def run(self):
         root = self.work / "Sensor"
@@ -74,49 +74,49 @@ class FolderProbe(Probe):
         try:
             window = wait_for("installed editor", lambda: self.on_gtk(lambda: next(
                 (w for w in self.editors() if w.get_child().get_uri() and not w.get_child().is_loading()), None)))
-            wait_for("editor ready", lambda: self.js(window, "return !!globalThis.AtriumNavHost;"))
-            self.js(window, "globalThis.AtriumStartPage?.close(); return true;")
+            wait_for("editor ready", lambda: self.js(window, "return !!globalThis.WaffleNavHost;"))
+            self.js(window, "globalThis.WaffleStartPage?.close(); return true;")
             window = self.open_folder(window, manifest)
             self.js(window, "window.folderEvents=[]; window.addEventListener('folderChanged',"
                             "e=>window.folderEvents.push(e.detail)); window.saveKeys=0;"
                             "window.addEventListener('keydown',e=>{if(e.ctrlKey && e.key.toLowerCase()==='s')++window.saveKeys;},true);"
                             "return true;")
-            initial = self.js(window, "return {id:AtriumNavHost.currentId(), text:AtriumNavHost.doc().items[0].text, "
-                                     "trace:AtriumNavHost.folderProject().metrics().reads};")
+            initial = self.js(window, "return {id:WaffleNavHost.currentId(), text:WaffleNavHost.doc().items[0].text, "
+                                     "trace:WaffleNavHost.folderProject().metrics().reads};")
             assert initial["id"] == "s1" and initial["text"] == "SENSE"
             assert all(row["path"] != cold.name for row in initial["trace"] if row["beforePresentation"])
             print("PASS normal GTK Open presents the selected schematic before reading the inactive PCB", flush=True)
             unchanged = (manifest.read_bytes(), cold.read_bytes())
-            self.js(window, "AtriumNavHost.edit(()=>AtriumNavHost.doc().items[0].text='LOCAL'); return true;")
+            self.js(window, "WaffleNavHost.edit(()=>WaffleNavHost.doc().items[0].text='LOCAL'); return true;")
             self.save(window, lambda: b'"LOCAL"' in active.read_bytes())
             assert unchanged == (manifest.read_bytes(), cold.read_bytes())
             wait_for("settled journal", lambda: not (root / ".waffle/journal/active").exists())
             print("PASS Ctrl+S durably changes only the active document", flush=True)
 
             active.write_bytes(active.read_bytes().replace(b'"LOCAL"', b'"EXT01"'))
-            wait_for("clean external reload", lambda: self.js(window, "return AtriumNavHost.doc().items[0].text === 'EXT01';"))
+            wait_for("clean external reload", lambda: self.js(window, "return WaffleNavHost.doc().items[0].text === 'EXT01';"))
             assert self.js(window, "return folderEvents.some(e=>e.paths.includes('Sheets/Power.wsch'));")
             print("PASS a kernel notification reloads a clean external edit within its containing directory", flush=True)
 
             self.begin(window, """(async ()=>{
-                const read=await AtriumNavHost.folderProject().readLease();
+                const read=await WaffleNavHost.folderProject().readLease();
                 const grant=read.grant; await read.release();
                 window.folderGrant=grant;
-                return AtriumHost.folderPickAsset({grant,ownerId:'s1',mediaTypes:['image/png']});
+                return WaffleHost.folderPickAsset({grant,ownerId:'s1',mediaTypes:['image/png']});
             })()""")
             self.choose_file(window, picture)
             raw = self.result(window)
             assert "value" in raw, raw
             picked = raw["value"]
             assert "sourceToken" in picked and "path" not in picked
-            self.begin(window, "AtriumHost.folderStageAsset({..."+json.dumps(picked)+",grant:window.folderGrant,ownerId:'s1'})")
+            self.begin(window, "WaffleHost.folderStageAsset({..."+json.dumps(picked)+",grant:window.folderGrant,ownerId:'s1'})")
             raw = self.result(window)
             assert "value" in raw, raw
             payload = raw["value"]
             assert payload["assetRef"]["sha256"] == digest and not installed.exists()
             self.js(window, """
                 const req = """+json.dumps(payload)+""";
-                const session=AtriumNavHost.folderProject(), h=AtriumNavHost;
+                const session=WaffleNavHost.folderProject(), h=WaffleNavHost;
                 const asset=session.stageAttachment(req);
                 h.edit(()=>h.doc().items.push({kind:'image',id:'image1',asset,x:5,y:5,w:4,h:4,
                     caption:'Synthetic attachment',pixelWidth:1,pixelHeight:1,name:'photo.png'}));
@@ -126,15 +126,15 @@ class FolderProbe(Probe):
             assert installed.read_bytes() == PNG and unchanged == (manifest.read_bytes(), cold.read_bytes())
             print("PASS first attachment Ctrl+S installs exact picked bytes and its owner without rewriting the manifest", flush=True)
 
-            self.js(window, "AtriumNavHost.edit(()=>AtriumNavHost.doc().items.find(o=>o.id==='n1').text='DRAFT'); return true;")
+            self.js(window, "WaffleNavHost.edit(()=>WaffleNavHost.doc().items.find(o=>o.id==='n1').text='DRAFT'); return true;")
             active.write_bytes(active.read_bytes().replace(b'"EXT01"', b'"EXT02"'))
             wait_for("external conflict while the owner is dirty", lambda: self.js(window,
-                "return AtriumNavHost.folderProject().conflicts.size > 0;"))
-            assert self.js(window, "return AtriumNavHost.doc().items.find(o=>o.id==='n1').text === 'DRAFT';")
+                "return WaffleNavHost.folderProject().conflicts.size > 0;"))
+            assert self.js(window, "return WaffleNavHost.doc().items.find(o=>o.id==='n1').text === 'DRAFT';")
             assert b'"EXT02"' in active.read_bytes()
             print("PASS dirty external conflict preserves the local draft and outside changes", flush=True)
 
-            self.begin(window, "AtriumNavHost.folderProject().close().then(()=>true)")
+            self.begin(window, "WaffleNavHost.folderProject().close().then(()=>true)")
             assert self.result(window)["value"] is True
             assert self.watch_closed.wait(timeout=3), "The native folder watcher did not close."
             events = self.js(window, "return folderEvents.length;")
@@ -149,8 +149,8 @@ class FolderProbe(Probe):
                 try:
                     print("GTK folder state:", self.js(window, "return {events:globalThis.folderEvents, "
                           "status:document.getElementById('status')?.textContent, "
-                          "dirty:AtriumNavHost?.isDirty(), items:AtriumNavHost?.doc()?.items.map(i=>[i.id,i.text]), "
-                          "metrics:AtriumNavHost?.folderProject()?.metrics(), focus:document.activeElement?.outerHTML.slice(0,120), "
+                          "dirty:WaffleNavHost?.isDirty(), items:WaffleNavHost?.doc()?.items.map(i=>[i.id,i.text]), "
+                          "metrics:WaffleNavHost?.folderProject()?.metrics(), focus:document.activeElement?.outerHTML.slice(0,120), "
                           "dialogs:[...document.querySelectorAll('dialog[open]')].map(d=>d.innerText.slice(0,170))};"), flush=True)
                 except Exception:
                     pass

@@ -1,13 +1,13 @@
 "use strict";
-if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
-globalThis.AtriumNotebookFonts = (() => {
-  const data=globalThis.AtriumNotebookFontData;
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
+globalThis.WaffleNotebookFonts = (() => {
+  const data=globalThis.WaffleNotebookFontData;
   const names={sans:"Waffle Note Sans",serif:"Waffle Note Serif",mono:"Waffle Note Mono",hand:"Waffle Note Hand"};
   const bytesCache=new Map(),metrics=new Map(),installed=new Map();
   const ids=Object.keys(data);
   function bytes(key) {
     if (bytesCache.has(key)) return bytesCache.get(key);
-    const result = globalThis.AtriumBase64.decode(data[key].bytes);
+    const result = globalThis.WaffleBase64.decode(data[key].bytes);
     bytesCache.set(key,result);return result;
   }
   const assetFamilies=new Map(),permissions=new WeakMap(),readers=new WeakMap(),requests=new WeakMap();let measureCanvas=null;
@@ -70,15 +70,15 @@ globalThis.AtriumNotebookFonts = (() => {
     if(digest!==ref.sha256)return false;
     function remember() {if(!owners.has(ownerId))owners.set(ownerId,new Set());owners.get(ownerId).add(token);return true;}
     if(assetFamilies.has(ref.sha256))return remember();
-    const parser=globalThis.AtriumPDFFonts || await globalThis.AtriumLazy?.need("AtriumPDFFonts");if(!parser)return false;
+    const parser=globalThis.WafflePDFFonts || await globalThis.WaffleLazy?.need("WafflePDFFonts");if(!parser)return false;
     const parsed=parser.parse(bytes),family="Waffle asset "+digest;
     if(globalThis.document?.fonts && typeof FontFace==="function"){const face=new FontFace(family,bytes);await face.load();document.fonts.add(face);}
     assetFamilies.set(digest,{family,parsed,key:"sans",bytes});
-    globalThis.AtriumPDF?.registerTypeface?.(family,()=>bytes);return remember();
+    globalThis.WafflePDF?.registerTypeface?.(family,()=>bytes);return remember();
   }
   function reader(explicit) {
     if(explicit)return explicit;
-    const session=globalThis.AtriumNavHost?.folderProject?.();
+    const session=globalThis.WaffleNavHost?.folderProject?.();
     if(!session?.readAsset)return null;
     if(!readers.has(session))readers.set(session,args=>session.readAsset(args));
     return readers.get(session);
@@ -91,7 +91,7 @@ globalThis.AtriumNotebookFonts = (() => {
     const entry={read,font,id,ready:false,promise:null};
     entry.promise=loadAsset(item.id,font,read).then(ok=>{
       entry.ready=ok;
-      if(ok && repaint && requests.get(item)===entry)globalThis.AtriumNavHost?.redraw?.();
+      if(ok && repaint && requests.get(item)===entry)globalThis.WaffleNavHost?.redraw?.();
       return ok;
     },()=>false);
     requests.set(item,entry);return entry.promise;
@@ -108,5 +108,5 @@ globalThis.AtriumNotebookFonts = (() => {
     return pending.length?Promise.all(pending):null;
   }
   const api=Object.freeze({names,face,measure,css,ready,registerPDF,familyName,loadAsset,prepareItem,prepareAssets,fontFor});
-  registerPDF(globalThis.AtriumPDF);return api;
+  registerPDF(globalThis.WafflePDF);return api;
 })();

@@ -5,7 +5,7 @@ for (const file of ["model", "parts", "connectivity", "rules", "pcb-appearance",
   "sch-author", "eco", "bom", "variants", "kicad-export", "save-cache", "undo-store", "component-families", "library-panel", "canvas"]) require(require("../support/app-source-paths.cjs").appFile(file + ".js"));
 require("../../mcp/svg-canvas.js");
 require("../../mcp/authoring.js");
-const A = Atrium, F = AtriumComponentFamilies, L = AtriumLibrary, E = AtriumECO;
+const A = Waffle, F = WaffleComponentFamilies, L = WaffleLibrary, E = WaffleECO;
 const member = (defId, part) => ({defId, part});
 const get = (p, id) => p.library.find(d => d.id === id);
 // Canonical live-state serialization is an equality oracle for undo and read-only views.
@@ -19,7 +19,7 @@ const entries = [member("a-q", "A"), member("b-q", "B"), member("b-g", "B")];
 // BOM and assembly CSV identify the fitted component. The PCB always retains
 // its placed package, even when only that side of the project is available.
 for (const boardOnly of [false, true]) {
-  const p = A.clone(fixture), V = AtriumVariants, K = AtriumKiCad;
+  const p = A.clone(fixture), V = WaffleVariants, K = WaffleKiCad;
   if (boardOnly) p.documents = p.documents.filter(d => d.kind === "pcb");
   const base = get(p, "b-g"), alt = get(p, "b-q");
   base.parameters = {MPN: "旧旧", Manufacturer: "Base", "Supplier Part Number": "BASE-SKU"};
@@ -28,7 +28,7 @@ for (const boardOnly of [false, true]) {
   function check(view, maker, mpn, sku, fitting) {
     const original = save(view), cell = s => '"' + s.replace(/"/g, '""') + '"';
     for (const doc of view.documents) {
-      const row = AtriumBOM.collect(view, {source: doc.kind}).parts[0];
+      const row = WaffleBOM.collect(view, {source: doc.kind}).parts[0];
       const fp = fitting && doc.kind === "schematic" ? "QFN" : "BGA";
       assert.deepEqual([row.manufacturer, row.mpn, row.supplierPn, row.footprint], [maker, mpn, sku, fp], doc.kind);
       const csv = K.exportBOM(view, doc);
@@ -65,18 +65,18 @@ for (const boardOnly of [false, true]) {
   const p = A.clone(fixture), pcb = p.documents[1], physical = get(p, "b-g");
   const fp = {id: "pcb-only", name: "Bare BGA", footprint: physical.footprint};
   p.library.push(fp); pcb.items[0].def = fp.id;
-  const v = AtriumVariants.create(p, {name: "Marking"});
-  AtriumVariants.setActive(p, v.id);
-  AtriumVariants.setParts(p, v.id, ["u1-link"], {params: {Marking: "Ω"}});
-  assert.equal(AtriumBOM.collect(p, {source: "pcb"}).parts[0].mpn, "b-g-order");
-  assert.ok(AtriumKiCad.exportBOM(p, pcb).content.includes('"Example","b-g-order"'));
-  AtriumVariants.setParts(p, v.id, ["u1-link"], {params: {"Manufacturer Part Number": null}});
-  assert.equal(AtriumBOM.collect(p, {source: "pcb"}).parts[0].mpn, "");
-  assert.ok(AtriumKiCad.exportBOM(p, pcb).content.includes('"Example",""'));
+  const v = WaffleVariants.create(p, {name: "Marking"});
+  WaffleVariants.setActive(p, v.id);
+  WaffleVariants.setParts(p, v.id, ["u1-link"], {params: {Marking: "Ω"}});
+  assert.equal(WaffleBOM.collect(p, {source: "pcb"}).parts[0].mpn, "b-g-order");
+  assert.ok(WaffleKiCad.exportBOM(p, pcb).content.includes('"Example","b-g-order"'));
+  WaffleVariants.setParts(p, v.id, ["u1-link"], {params: {"Manufacturer Part Number": null}});
+  assert.equal(WaffleBOM.collect(p, {source: "pcb"}).parts[0].mpn, "");
+  assert.ok(WaffleKiCad.exportBOM(p, pcb).content.includes('"Example",""'));
 }
 
 {
-  const p = A.clone(fixture), W = AtriumAuthorV2, ctx = {project: () => p, page: items => ({items})};
+  const p = A.clone(fixture), W = WaffleAuthorV2, ctx = {project: () => p, page: items => ({items})};
   const hits = W.headless("find_parts", {query: "Analogue front ends"}, ctx).items;
   assert.deepEqual(hits.map(h => h.def_id).sort(), ["a-q", "b-g", "b-q"]);
   assert.ok(hits.every(h => h.untrusted_design_text.family === "Analogue front ends"));
@@ -86,7 +86,7 @@ for (const boardOnly of [false, true]) {
   assert.equal(W.resolve(p, {query: "Analogue front ends", match: {mpn: "b-q-order"}}).id, "b-q");
 }
 {
-  const p = AtriumParts.example(), before = save(p), objects = p.library.slice();
+  const p = WaffleParts.example(), before = save(p), objects = p.library.slice();
   assert.ok(!("componentFamilies" in p));
   assert.deepEqual(F.browse(p).map(r => r.parts[0].options[0].def), objects);
   assert.equal(save(p), before, "reading an ungrouped library leaves the live design unchanged");
@@ -153,11 +153,11 @@ for (const boardOnly of [false, true]) {
   const id = F.create(p, "AFE", entries);
   const options = F.browse(p)[0].parts.flatMap(part => part.options);
   for (const [n, o] of options.entries()) {
-    const part = AtriumSchAuthor.placePart(p, {def: o.id, x: n * 25.4, y: 0});
+    const part = WaffleSchAuthor.placePart(p, {def: o.id, x: n * 25.4, y: 0});
     const actual = sch.items.find(i => i.ref === part.ref);
     assert.equal(actual.def, o.id);
     const sense = o.def.symbol.pins.find(pin => pin.name === "SENSE");
-    AtriumSchAuthor.addNetLabel(p, {text: "SENSE" + n, at: {designator: part.ref, pin: sense.number}});
+    WaffleSchAuthor.addNetLabel(p, {text: "SENSE" + n, at: {designator: part.ref, pin: sense.number}});
   }
   const docs = E.serialize(p.documents), defs = E.serialize(p.library);
   F.rename(p, id, "Measurement chips");
@@ -172,10 +172,10 @@ for (const boardOnly of [false, true]) {
     [["a-q", "2"], ["b-q", "1"], ["b-g", "B3"]]);
   const expected = [["a-q", "a-q-order", "QFN"], ["b-q", "b-q-order", "QFN"], ["b-g", "b-g-order", "BGA"]];
   for (const source of ["schematic", "pcb"]) {
-    assert.deepEqual(AtriumBOM.collect(p, {source}).parts.map(e => [e.def.id, e.mpn, e.footprint]), expected);
+    assert.deepEqual(WaffleBOM.collect(p, {source}).parts.map(e => [e.def.id, e.mpn, e.footprint]), expected);
   }
   const reopened = A.validate(nativeRoundTrip(p));
-  assert.equal(AtriumSaveCache.serialize(reopened), save({...p, id:reopened.id}), "the first native save assigns the project identity");
+  assert.equal(WaffleSaveCache.serialize(reopened), save({...p, id:reopened.id}), "the first native save assigns the project identity");
   assert.equal(reopened.componentFamilies[0].id, id);
   assert.deepEqual(reopened.documents, p.documents);
   assert.deepEqual(F.browse(reopened)[0].parts.map(x => x.options.map(o => o.id)), [["a-q"], ["b-q", "b-g"]]);
@@ -277,18 +277,18 @@ for (const boardOnly of [false, true]) {
 function electricalOutput(project) {
   const defs = new Map(project.library.map(d => [d.id, d]));
   const images = project.documents.map(doc => {
-    const rec = AtriumSVGCanvas.create(320, 220);
-    const canvas = AtriumCanvas.create(rec.canvas);
+    const rec = WaffleSVGCanvas.create(320, 220);
+    const canvas = WaffleCanvas.create(rec.canvas);
     canvas.restoreCamera({cx: 10, cy: 8, scale: 10, referenceScale: 10});
     canvas.render(doc, defs, {grid: false, origin: false, hidden: new Set(), selectedIds: new Set()});
     return rec.svg();
   });
-  const boms = ["schematic", "pcb"].map(source => AtriumBOM.collect(project, {source}).parts.map(e => [e.ref, e.def.id, e.mpn, e.footprint]));
+  const boms = ["schematic", "pcb"].map(source => WaffleBOM.collect(project, {source}).parts.map(e => [e.ref, e.def.id, e.mpn, e.footprint]));
   const eco = E.plan(project, {board: project.documents[1].id}).changes.map(c => [c.action, c.object, c.pin, c.after]);
   return {images, boms, eco};
 }
 {
-  const p = A.validate(A.clone(fixture)), U = AtriumUndoStore, history = [], future = [];
+  const p = A.validate(A.clone(fixture)), U = WaffleUndoStore, history = [], future = [];
   delete p.componentFamilies;
   U.reset();
   const board = p.documents[1], states = [save(p)], expected = electricalOutput(p);

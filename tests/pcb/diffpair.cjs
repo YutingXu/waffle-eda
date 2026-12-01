@@ -6,7 +6,7 @@ const {pointSeg, segSeg} = require("../support/segment-distance.cjs");
 require("../../app/core/model.js");
 require("../../app/pcb/router.js");
 require("../../app/pcb/diffpair.js");
-const DP = globalThis.AtriumDiffPair, R = globalThis.AtriumRouter;
+const DP = globalThis.WaffleDiffPair, R = globalThis.WaffleRouter;
 const cases = [];
 const test = (name, run) => cases.push({name, run});
 
@@ -37,9 +37,9 @@ const open = (board, o = {}) => DP.begin(board, new Map(), {net:"USB_P", layer:"
 
 test("pairs are found from rules, the board, or net names", () => {
   assert.deepEqual(DP.pairs(pads()).map(p => [p.name, p.positive, p.negative]), [["USB", "USB_P", "USB_N"]]);
-  const saved = globalThis.AtriumRules;
-  globalThis.AtriumRules = {diffPairs:() => [{name:"LVDS0", positive:"A+", negative:"A-"}]};
-  try { assert.equal(DP.find({kind:"pcb", items:[]}, "A-").name, "LVDS0"); } finally { globalThis.AtriumRules = saved; }
+  const saved = globalThis.WaffleRules;
+  globalThis.WaffleRules = {diffPairs:() => [{name:"LVDS0", positive:"A+", negative:"A-"}]};
+  try { assert.equal(DP.find({kind:"pcb", items:[]}, "A-").name, "LVDS0"); } finally { globalThis.WaffleRules = saved; }
   assert.equal(DP.find({kind:"pcb", items:[{net:"CLK+"}, {net:"CLK-"}]}, "CLK+").negative, "CLK-");
 });
 
@@ -400,8 +400,8 @@ test("gloss tapers width steps and smooths lateral jogs", () => {
 });
 
 test("impedance-profile rule values (min/preferred/max per layer) bound auto-shrink and width presets", () => {
-  const saved = globalThis.AtriumRules;
-  globalThis.AtriumRules = {types:{diffPairsRouting:{}, clearance:{}}, resolver:() => (t, ctx) => t === "diffPairsRouting" ? {widthMin:.12, widthPreferred:.2, widthMax:.24, gapMin:.11, gapPreferred:.2, gapMax:.3, impedance:{profile:"z90"}} : t === "clearance" ? {gap:.2} : null};
+  const saved = globalThis.WaffleRules;
+  globalThis.WaffleRules = {types:{diffPairsRouting:{}, clearance:{}}, resolver:() => (t, ctx) => t === "diffPairsRouting" ? {widthMin:.12, widthPreferred:.2, widthMax:.24, gapMin:.11, gapPreferred:.2, gapMax:.3, impedance:{profile:"z90"}} : t === "clearance" ? {gap:.2} : null};
   try {
     const board = slot(.55);
     const s = DP.begin(board, new Map(), {net:"USB_P", layer:"Top", start:[0, -.5]});
@@ -410,7 +410,7 @@ test("impedance-profile rule values (min/preferred/max per layer) bound auto-shr
     const r = s.move([14, 0]);
     assert.ok(r.shrink.active && r.shrink.width >= .12 - 1e-9 && r.shrink.gap >= .11 - 1e-9, JSON.stringify(r.shrink));
     assert.ok(s.presets().widths.every(w => w >= .12 - 1e-9 && w <= .24 + 1e-9), JSON.stringify(s.presets().widths));
-  } finally { globalThis.AtriumRules = saved; }
+  } finally { globalThis.WaffleRules = saved; }
 });
 
 let failed = 0;

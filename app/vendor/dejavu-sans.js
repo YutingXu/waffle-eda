@@ -6,7 +6,7 @@
 // (Bitstream Vera license; DejaVu changes are public domain). pdf-fonts.js embeds the glyphs a
 // PDF uses, as a subset, so text stays text: selectable, searchable and Unicode.
 // SHA-256 of the TrueType bytes: 1c265dd6d42160966eda1627f38e4c7ed33f0add6681b51d64fef622a5c3f697
-globalThis.AtriumFontDejaVuSans = "" +
+globalThis.WaffleFontDejaVuSans = "" +
   "AAEAAAAKAIAAAwAgT1MvMg9iDwgAAZLEAAAAVmNtYXA8lNNoAAGTHAAAA4xnbHlm8DxjkAAAAKwAAXDeaGVhZAhdwoYAAXyYAAAANmhoZWENnwzhAAGSoAAAACRobXR40wf0hQABfNAAABXQbG9jYYcqKJ4AAXGs" +
   "AAAK6m1heHAFtAPBAAFxjAAAACBuYW1lfC2iWQABlqgAACgacG9zdP+BAFoAAb7EAAAAIAACATUAAAIABdUAAwAJAAAlMxUjETMRAyMDATXLy8sUohX+/gXV/XH+mwFlAAIAxQOqAukF1QADAAcAAAERIxEhESMR" +
   "AW+qAiSqBdX91QIr/dUCKwACAJ4AAAYXBb4AAwAfAAABIQMhCwEhEzMDIRUhAyEVIQMjEyEDIxMhNSETITUhEwQX/t1UASVEaAEkaaBnATj+oVIBPv6baKBn/ttnoWj+xQFgVP6+AWlmA4X+sgOH/mEBn/5hmv6y" +

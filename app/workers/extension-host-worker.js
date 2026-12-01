@@ -1,6 +1,6 @@
 "use strict";
 // Extension host: the worker side. This file only defines a function. extensions.js
-// turns its source text into a Blob worker together with AtriumAPI.facade, so the
+// turns its source text into a Blob worker together with WaffleAPI.facade, so the
 // offline file:// build needs no bundling step and no extension code is parsed on
 // the main thread. The function must stay self-contained (no outer references).
 //
@@ -19,7 +19,7 @@
 //   worker → main  ready   call {rid, ext, method, args}   done {cid, ok, value, error}
 //                  log {ext, level, text}   beat {busy}
 // The host binds every message to the worker it came from; `ext` fields are informational.
-globalThis.AtriumExtensionHostWorker = function AtriumExtensionHostWorker(self, facade, config, port) {
+globalThis.WaffleExtensionHostWorker = function WaffleExtensionHostWorker(self, facade, config, port) {
   "use strict";
   config = config || {};
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);

@@ -1,31 +1,31 @@
 "use strict";
 // Authorized bytes, reader sessions and page data. Views only schedule visible work.
-globalThis.AtriumDatasheets = (() => {
+globalThis.WaffleDatasheets = (() => {
   const G = globalThis, PDF_LIMIT = 128*1024**2, CACHE_LIMIT = 512*1024**2, CACHE_FILES = 256;
   const HASH = /^[0-9a-f]{64}$/, MAX_WORKERS = 4, MAX_DOCUMENTS = 32, TIMEOUT = 20000;
   const asError = (message,code) => Object.assign(Error(message),{code});
   const abort = () => Object.assign(Error("The datasheet request was cancelled."),{name:"AbortError",code:"cancelled"});
   let privateCache, parseRequests=0, liveReaders=0, slots=0;
   const approved = new Map(), sessions = new Map();
-  const enabled = () => G.AtriumPrefs?.get("butter.datasheets") === true;
+  const enabled = () => G.WafflePrefs?.get("butter.datasheets") === true;
 
   function check(signal,current) {if (signal?.aborted || current?.()===false) throw abort();}
   function safeURL(value) {
-    const url = G.AtriumDatasheetRecord.safeURL(value);
+    const url = G.WaffleDatasheetRecord.safeURL(value);
     if (!url) throw asError("Use an HTTPS datasheet URL without credentials or a fragment.","invalid_arguments");
     return url;
   }
   function bytesOf(value, legacy=false) {
     const bytes = value instanceof Uint8Array ? value : value instanceof ArrayBuffer ? new Uint8Array(value) : null;
-    if (!bytes?.length || bytes.length>PDF_LIMIT || !(G.AtriumDatasheetRecord.pdfHeader(bytes) || legacy && new TextDecoder().decode(bytes.subarray(0,1024)).includes("%PDF-")))
+    if (!bytes?.length || bytes.length>PDF_LIMIT || !(G.WaffleDatasheetRecord.pdfHeader(bytes) || legacy && new TextDecoder().decode(bytes.subarray(0,1024)).includes("%PDF-")))
       throw asError("Choose a PDF up to 128 MiB.","invalid_pdf");
     return bytes;
   }
   async function hashOf(bytes) {
     if (G.crypto?.subtle) return Array.from(new Uint8Array(await G.crypto.subtle.digest("SHA-256",bytes)),
       byte=>byte.toString(16).padStart(2,"0")).join("");
-    await G.AtriumLazy.need("AtriumSourceFile");
-    return G.AtriumSourceFile.sha256(bytes);
+    await G.WaffleLazy.need("WaffleSourceFile");
+    return G.WaffleSourceFile.sha256(bytes);
   }
   function db() {
     if (!privateCache) privateCache = new Promise((resolve,reject)=>{
@@ -100,7 +100,7 @@ globalThis.AtriumDatasheets = (() => {
       if (typeof version!=="string") throw asError("Invalid datasheet revision.","invalid_arguments");
       reference.version=version.trim();
     }
-    if (!G.AtriumDatasheetRecord.validateReference(reference))
+    if (!G.WaffleDatasheetRecord.validateReference(reference))
       throw asError("Invalid datasheet metadata.","invalid_arguments");
     check(signal,current);
     return Object.freeze(reference);
@@ -162,7 +162,7 @@ globalThis.AtriumDatasheets = (() => {
   function authorize(project,ref) {
     const now = Date.now();
     for (const [key,value] of approved) if (value.expires < now || approved.size >= 32) approved.delete(key);
-    const grant = G.Atrium.id();
+    const grant = G.Waffle.id();
     approved.set(grant,{project:project.id,ref,expires:now+60000});
     return grant;
   }
@@ -170,20 +170,20 @@ globalThis.AtriumDatasheets = (() => {
     const row = approved.get(grant);
     if (enabled() && row?.project===project && row.expires>=Date.now()) return row.ref;
   }
-  async function referenceBytes({host=G.AtriumNavHost,bytes,name,signal,current,beforeCommit}={}) {
+  async function referenceBytes({host=G.WaffleNavHost,bytes,name,signal,current,beforeCommit}={}) {
     if (!enabled()) throw asError("Datasheets are disabled.","butter_disabled");
     const project = host.project(), live = ()=>bound(host,project) && current?.()!==false;
     const ref = await openBytes({bytes,name,signal,current:live});
     const grant = authorize(project,ref);
     try {
       check(signal,live);
-      return (await G.AtriumButterEditor.apply("butter.datasheets.reference",{grant},
+      return (await G.WaffleButterEditor.apply("butter.datasheets.reference",{grant},
         {beforeCommit:()=>{check(signal,live);beforeCommit?.();}})).result.reference;
     } finally {approved.delete(grant);}
   }
-  async function chooseEmbedded({host=G.AtriumNavHost,expected,confirm,signal}={}) {
+  async function chooseEmbedded({host=G.WaffleNavHost,expected,confirm,signal}={}) {
     if (!enabled()) throw asError("Datasheets are disabled.","butter_disabled");
-    const project = host.project(), session = host.folderProject?.(), native = G.AtriumHost;
+    const project = host.project(), session = host.folderProject?.(), native = G.WaffleHost;
     const live = ()=>bound(host,project) && host.folderProject?.()===session && !session?.readOnly;
     if (!session?.grant || !native?.folderPickAsset || !native.folderStageAsset || !native.folderDropAsset ||
         typeof confirm!=="function") throw asError("Open an editable native folder to embed the PDF.","unsupported_surface");
@@ -210,7 +210,7 @@ globalThis.AtriumDatasheets = (() => {
         ...(expected.version && {version:expected.version}),...(expected.pageCount && {pageCount:expected.pageCount})} : ref;
       grant = authorize(project,{...metadata,asset:stage.assetRef});
       check(signal,live);
-      const result = await G.AtriumButterEditor.apply("butter.datasheets.reference",{grant,embed:true,...(expected && {existingId:expected.id})},
+      const result = await G.WaffleButterEditor.apply("butter.datasheets.reference",{grant,embed:true,...(expected && {existingId:expected.id})},
         {beforeCommit:()=>check(signal,live)});
       if (result.changes) {
         session.stageAttachment(stage);
@@ -223,7 +223,7 @@ globalThis.AtriumDatasheets = (() => {
       if (!stage) await native.folderDropAsset({...options,sourceToken:picked.sourceToken}).catch(()=>{});
     }
   }
-  function loadFor(projectId,host=G.AtriumNavHost) {
+  function loadFor(projectId,host=G.WaffleNavHost) {
     return async (ref,signal) => {
       if (!enabled() || host?.project().id!==projectId) throw abort();
       if (ref.asset) {
@@ -235,7 +235,7 @@ globalThis.AtriumDatasheets = (() => {
   }
   async function workerSource() {
     if (G.location?.protocol==="file:") {
-      const bundle = await G.AtriumLazy.need("AtriumDatasheetWorkerSource");
+      const bundle = await G.WaffleLazy.need("WaffleDatasheetWorkerSource");
       return bundle.create();
     }
     return {url:new URL("workers/datasheet-worker.mjs",document.baseURI),type:"module",close(){}};
@@ -406,5 +406,5 @@ globalThis.AtriumDatasheets = (() => {
     return createReader({sha256,byteLength:bytes.byteLength},{load:()=>bytes,signal});
   }
   const metrics = () => ({parseRequests,liveReaders});
-  return Object.freeze({openBytes,readBytes,createReader,createReaderFromBytes,resolveFragment:G.AtriumDatasheetRecord.resolveFragment,safeURL,metrics,input,referenceBytes,chooseEmbedded,loadFor,download});
+  return Object.freeze({openBytes,readBytes,createReader,createReaderFromBytes,resolveFragment:G.WaffleDatasheetRecord.resolveFragment,safeURL,metrics,input,referenceBytes,chooseEmbedded,loadFor,download});
 })();

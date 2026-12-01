@@ -11,10 +11,10 @@ require("../../app/checks/rules.js");require("../../app/checks/connectivity.js")
 require("../../app/history/diff-props.js");require("../../app/core/atrium-api.js");require("../../app/workers/extension-host-worker.js");require("../../app/extension-host/extensions.js");
 require("../../app/extensions/manifests.js");require("../../app/native-bridge/external-tools.js");
 const {realmWorker}=require("./extension-realm.js");
-const X=AtriumExtensions;
+const X=WaffleExtensions;
 const pkg=(manifest,main)=>({"waffle-extension.json":JSON.stringify({version:"1.0.0",apiVersion:1,main:"main.js",name:manifest.id,...manifest}),"main.js":main});
 
-let project=AtriumParts.example(),current=project.documents.find(d=>d.kind==="schematic").id,revision=0;
+let project=WaffleParts.example(),current=project.documents.find(d=>d.kind==="schematic").id,revision=0;
 const history=[],prompts=[],reviews=[];
 const host={
   project:()=>project,documentId:()=>current,revision:()=>revision,selection:()=>new Set(),select(){},
@@ -23,9 +23,9 @@ const host={
 };
 const answers={install:r=>Object.fromEntries(r.permissions.map(p=>[p,true])),write:"always",review:r=>r.rows.map(x=>x.index)};
 const consent=r=>{prompts.push(r.kind+":"+r.manifest.id);if(r.kind==="review")reviews.push(r);const a=answers[r.kind];return typeof a==="function"?a(r):a;};
-// The editor's renderer registry (editor.js AtriumNavHost.addRenderer) and a recording canvas context.
+// The editor's renderer registry (editor.js WaffleNavHost.addRenderer) and a recording canvas context.
 const renderers=new Set();let invalidations=0;
-globalThis.AtriumNavHost={addRenderer(f){renderers.add(f);return()=>renderers.delete(f);},invalidate(){invalidations++;}};
+globalThis.WaffleNavHost={addRenderer(f){renderers.add(f);return()=>renderers.delete(f);},invalidate(){invalidations++;}};
 function paint(d){
   const calls=[],ctx=new Proxy({},{get:(t,k)=>k in t?t[k]:(...a)=>{calls.push([k,...a]);},set:(t,k,v)=>{t[k]=v;calls.push(["="+String(k),v]);return true;}});
   for(const f of renderers){const r=f(d,{active:true});if(r?.overlay)r.overlay(ctx,{scale:4,dpr:1,width:2000,height:2000,worldToScreen:p=>[p[0]*4+500,p[1]*4+500]});}
@@ -82,7 +82,7 @@ const done=(async()=>{
   assert.equal(project.library.find(d=>d.id===D1).sim.template,"resistor@1");
   assert.equal(project.simulation.benches[0].id,"b1");
   // The review is the visual diff's property table: one group per changed object, before and after.
-  const groups=AtriumDiffProps.proposalGroups(reviews.at(-1).rows);
+  const groups=WaffleDiffProps.proposalGroups(reviews.at(-1).rows);
   assert.equal(groups.length,3);assert.ok(groups.every(g=>g.status==="properties"&&g.rows.every(r=>r.changed&&r.after)));
   assert.ok(groups.some(g=>g.title==="Project"&&g.rows[0].label==="simulation"));
   // Unchanged: nothing to review.
@@ -183,17 +183,17 @@ const done=(async()=>{
   assert.match((await ext()).error,/desktop app/);
   // A desktop host: it keeps the user's choices and runs only those (the native side approves).
   const ran=[],cancelled=[];let deny=false,enteredRun;
-  globalThis.AtriumHost={
+  globalThis.WaffleHost={
     externalToolList:async()=>({platform:"macos",tools:{ngspice:{path:"/opt/homebrew/bin/ngspice",name:"ngspice"}}}),
     externalToolProbe:async paths=>paths.filter(p=>p==="/opt/homebrew/bin/ngspice"),
     externalRun:async r=>{ran.push(r);if(deny)return {denied:true};
       if(r.args.includes("slow.cir"))return new Promise(res=>{globalThis.__finish=()=>res({exitCode:null,cancelled:true,stdout:"",stderr:"",files:[]});enteredRun();});
-      return {exitCode:0,durationMs:12,stdout:AtriumExternalTools.toBase64(new TextEncoder().encode("Circuit: deck\n")),stderr:"",files:[{name:"deck.raw",data:AtriumExternalTools.toBase64(new TextEncoder().encode("Values:\n0 1.0\n"))}]};},
+      return {exitCode:0,durationMs:12,stdout:WaffleExternalTools.toBase64(new TextEncoder().encode("Circuit: deck\n")),stderr:"",files:[{name:"deck.raw",data:WaffleExternalTools.toBase64(new TextEncoder().encode("Values:\n0 1.0\n"))}]};},
     externalCancel:k=>{cancelled.push(k);globalThis.__finish?.();}
   };
   const tools=await ext("tools");
   assert.deepEqual(tools,{available:true,reason:null,tools:[{id:"ngspice",name:"ngspice",configured:true}]},"extensions learn whether a tool is set, never its path");
-  assert.deepEqual(await AtriumExternalTools.candidates("ngspice"),["/opt/homebrew/bin/ngspice"]);
+  assert.deepEqual(await WaffleExternalTools.candidates("ngspice"),["/opt/homebrew/bin/ngspice"]);
   const out=await ext();
   assert.equal(out.exitCode,0);assert.equal(out.stdout,"Circuit: deck\n");assert.deepEqual(out.files,[{name:"deck.raw",size:14,text:"Values:\n0 1.0\n"}]);
   const sent=ran.at(-1);
@@ -211,15 +211,15 @@ const done=(async()=>{
   assert.ok(cancelled.includes(ran.at(-1).runId),"stopping the extension cancels its runs");
   await slow.catch(()=>{});
   await X.setEnabled("test.connector",true);
-  const getTools = AtriumHost.externalToolList; let releaseLookup, enteredLookup;
+  const getTools = WaffleHost.externalToolList; let releaseLookup, enteredLookup;
   const querying = new Promise(resolve => { enteredLookup = resolve; });
-  AtriumHost.externalToolList = () => new Promise(resolve => { releaseLookup = async () => resolve(await getTools()); enteredLookup(); });
+  WaffleHost.externalToolList = () => new Promise(resolve => { releaseLookup = async () => resolve(await getTools()); enteredLookup(); });
   const beforeLookup = ran.length, deferred = ext();
   await Promise.race([querying, deferred.then(() => assert.fail("the tool exited before looking up its configuration"))]);
   await X.setEnabled("test.connector", false);
   await releaseLookup(); await deferred.catch(() => {});
   assert.equal(ran.length, beforeLookup, "deactivating an extension during lookup prevents a native run");
-  AtriumHost.externalToolList = getTools;
+  WaffleHost.externalToolList = getTools;
   await X.setEnabled("test.connector", true);
   deny=true;assert.match((await ext()).error,/did not allow/,"the user's denial in the host dialog is reported");deny=false;
   const asked=ran.length;
@@ -236,7 +236,7 @@ const done=(async()=>{
   assert.equal(updated.exitCode,0,JSON.stringify(updated));
   assert.match(ran.at(-1).extensionHash,/^sha256:[0-9a-f]{64}$/);
   assert.notEqual(ran.at(-1).extensionHash,sent.extensionHash,"an update sends its own hash, so the host asks again");
-  delete globalThis.AtriumHost;
+  delete globalThis.WaffleHost;
 
   // One inspector source, with declarations that opt into the normal extension lifecycle.
   const fs = require("node:fs"), source = __dirname + "/../../extensions/developer/motion-inspector/";
@@ -245,18 +245,18 @@ const done=(async()=>{
   for (const name of ["motion-inspector.js", "motion-inspector.css"]) assert.equal(fs.existsSync(__dirname + "/../../app/editor/" + name),false);
   for (const name of ["editor/theme-picker.js","automation/editor-command-host.js"]) {
     const former = fs.readFileSync(__dirname + "/../../app/" + name,"utf8");
-    assert.doesNotMatch(former,/AtriumMotionInspector|motion-inspector/);
+    assert.doesNotMatch(former,/WaffleMotionInspector|motion-inspector/);
   }
   assert.deepEqual(manifest.permissions,["read:motion","ui:command","ui:panel"]);
-  assert.equal(AtriumBuiltinExtensionManifests.some(e=>e.manifest.id===motionId),false);
+  assert.equal(WaffleBuiltinExtensionManifests.some(e=>e.manifest.id===motionId),false);
   require("../../app/editor/editor-motion.js");
   require("../../app/automation/command-broker.js");
   require("../../app/editor/motion-service.js");
-  globalThis.AtriumButterCatalog={motion:require("../../app/automation/descriptors/motion.json")};
-  const {inspect}=AtriumMotionDiagnostics;
+  globalThis.WaffleButterCatalog={motion:require("../../app/automation/descriptors/motion.json")};
+  const {inspect}=WaffleMotionDiagnostics;
   let motionReads=0;
-  globalThis.AtriumMotionDiagnostics={inspect(action,args){ motionReads++; return inspect(action,args); }};
-  assert.equal(AtriumButter.state("motion").enabled,false,"diagnostics do not turn on Butter Motion");
+  globalThis.WaffleMotionDiagnostics={inspect(action,args){ motionReads++; return inspect(action,args); }};
+  assert.equal(WaffleButter.state("motion").enabled,false,"diagnostics do not turn on Butter Motion");
   const motionWorker=()=>X.workers.some(w=>w.pool==="ext:"+motionId);
   await X.install(files);
   await assert.rejects(X.execute("motion-inspector.open"),/Unknown command/);
@@ -270,7 +270,7 @@ const done=(async()=>{
   await X.execute("motion-inspector.open");
   assert.ok(motionReads>=7,"the installed worker reads the exact motion commands");
   assert.equal(JSON.stringify(project),beforeMotion);
-  const motionOnly=AtriumAPI.create(host,{extension:{id:"test.motion-only",permissions:{"read:motion":true}},inspectMotion:inspect}).api;
+  const motionOnly=WaffleAPI.create(host,{extension:{id:"test.motion-only",permissions:{"read:motion":true}},inspectMotion:inspect}).api;
   assert.deepEqual(await motionOnly.motion.inspect("active"),{count:0});
   assert.equal((await motionOnly.motion.inspect("sample",{from:0,to:80,elapsedMs:50,durationMs:200,curve:"linear"})).value,20);
   await assert.rejects(motionOnly.motion.inspect("sample",{from:0,to:80,elapsedMs:-1,durationMs:200}),/elapsedMs/);

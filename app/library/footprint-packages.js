@@ -1,6 +1,6 @@
 "use strict";
 // Package families for the IPC-7351B footprint wizard (footprint-wizard.js). Lazy, loaded with the
-// library module. The wizard calls AtriumFootprintPackages(KIT) once and adds the families it
+// library module. The wizard calls WaffleFootprintPackages(KIT) once and adds the families it
 // returns to its picker, presets and generator; KIT is the wizard's land-equation toolkit (lands,
 // goal, tol, dressing, thtLand, exposedPad, …), so every family uses the same IPC-7351B equations,
 // rounding, courtyards, assembly outlines and silk rules as the built-in ones.
@@ -18,7 +18,7 @@
 // stores in footprint.ipc.flagged; check them against the drawing of the part you buy. Goal tables
 // beyond the ones KiCad's generator publishes (gull-wing, J-lead, flat no-lead, pull-back) are
 // flagged the same way. Every preset lists its `source`.
-globalThis.AtriumFootprintPackages = function footprintPackages(K) {
+globalThis.WaffleFootprintPackages = function footprintPackages(K) {
   const {r6, near, up, tol, rss, lands, goal, GOALS, pad, thPad, padBox, dressing, pin1Dot, clipSegment, n2, heightCode, clampWidth, thtLand, rowName, depopulated, SILK_W, SILK_GAP} = K;
   const R = (min, max) => ({min, max});
   // Pad 1 by its number, not its place in the list (a pin grid may list pin 2 first); else the first pad.
@@ -1036,14 +1036,14 @@ globalThis.AtriumFootprintPackages = function footprintPackages(K) {
   function connectorFamily(id, title, group, presets, types, keywords) {
     const keys = ["type", "pitch", "rows", "cols", "numbering", "gender", "orientation", "mount", "shrouded", "key", "pegs"];
     const bool = v => v === true || v === "true";
-    return fam(id, title, group, presets, {keywords, needs: "AtriumGenericPartsUI", padShape: "round",
+    return fam(id, title, group, presets, {keywords, needs: "WaffleGenericPartsUI", padShape: "round",
       fields: [["type", "Type", types.map(t => [t, {header: "Pin header", socket: "Pin socket", box: "Box header (IDC)", jst: "Wire-to-board", terminal: "Terminal block", cardedge: "Card edge fingers"}[t]])],
         numField("pitch", "Pitch"), intField("rows", "Rows"), intField("cols", "Pins per row"), ["numbering", "Numbering", [["odd-even", "Odd/even (1–2 across rows)"], ["row-by-row", "Row by row"], ["ccw", "Counter-clockwise (DIP)"], ["zigzag", "Zigzag (staggered)"]]],
         ["orientation", "Orientation", [["vertical", "Vertical"], ["right-angle", "Right-angle"]]], ["mount", "Mount", [["tht", "Through-hole"], ["smd", "SMD"]]], ["gender", "Gender", [["male", "Male"], ["female", "Female"]]],
         ["shrouded", "Shroud", [["false", "No"], ["true", "Yes"]]], ["key", "Key", [["false", "No"], ["true", "Yes"]]], ["pegs", "Pegs", [["false", "No"], ["true", "Yes"]]]],
       generate(spec, ctx) {
-        const CG = globalThis.AtriumConnectorGen;
-        if (!CG?.make || !globalThis.AtriumGenericParts) throw Error("The connector generator is still loading. Try again in a moment.");
+        const CG = globalThis.WaffleConnectorGen;
+        if (!CG?.make || !globalThis.WaffleGenericParts) throw Error("The connector generator is still loading. Try again in a moment.");
         const s = {family: "connector", split: 0};
         for (const k of keys) if (spec[k] != null && spec[k] !== "") s[k] = ["shrouded", "key", "pegs"].includes(k) ? bool(spec[k]) : spec[k];
         const def = CG.make(CG.normalise(s)), f = def.footprint;
@@ -1125,4 +1125,4 @@ globalThis.AtriumFootprintPackages = function footprintPackages(K) {
     return out;
   }
 };
-if (globalThis.AtriumFootprintWizard?.install) AtriumFootprintWizard.install(globalThis.AtriumFootprintPackages);
+if (globalThis.WaffleFootprintWizard?.install) WaffleFootprintWizard.install(globalThis.WaffleFootprintPackages);

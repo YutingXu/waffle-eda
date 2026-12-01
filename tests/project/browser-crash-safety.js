@@ -17,7 +17,7 @@ module.exports = async function crashSafety(browser) {
     await page.addInitScript(() => {
       let undo;
       const traffic = window.__diagnosticUndoTraffic = {marks: 0, commands: 0};
-      Object.defineProperty(window, "AtriumUndoStore", {
+      Object.defineProperty(window, "WaffleUndoStore", {
         configurable: true,
         get: () => undo,
         set(store) {
@@ -29,12 +29,12 @@ module.exports = async function crashSafety(browser) {
     });
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-    await page.waitForFunction(() => !!globalThis.AtriumNavHost && !!globalThis.AtriumUndoStore && AtriumNavHost.doc().kind === "pcb");
+    await page.waitForFunction(() => !!globalThis.WaffleNavHost && !!globalThis.WaffleUndoStore && WaffleNavHost.doc().kind === "pcb");
 
-    await page.evaluate(() => { const H = AtriumNavHost, o = H.info; window.__infos = []; H.info = m => { window.__infos.push(String(m)); return o.call(H, m); }; });
+    await page.evaluate(() => { const H = WaffleNavHost, o = H.info; window.__infos = []; H.info = m => { window.__infos.push(String(m)); return o.call(H, m); }; });
     // 1. A command that mutates the design in place and then throws is rolled back.
     const rolled = await page.evaluate(() => {
-      const H = AtriumNavHost, before = JSON.stringify(H.project()), steps = H.undoSteps().history.length;
+      const H = WaffleNavHost, before = JSON.stringify(H.project()), steps = H.undoSteps().history.length;
       H.registerAction("test-half-applied", () => {
         const part = H.doc().items.find(i => i.kind === "part");
         part.x += 25; part.ref = "HALF";
@@ -49,7 +49,7 @@ module.exports = async function crashSafety(browser) {
     assert.deepEqual(rolled, {threw: true, same: true, steps: 0, half: false}, "a failing command rolls back what it changed in place");
     // A failing edit() inside a command rolls back too, and later edits still record undo steps.
     const after = await page.evaluate(() => {
-      const H = AtriumNavHost, before = JSON.stringify(H.project());
+      const H = WaffleNavHost, before = JSON.stringify(H.project());
       try { H.edit(() => { H.doc().items.find(i => i.kind === "part").x += 3; throw new RangeError("index was outside the bounds of the array"); }); } catch { /* expected */ }
       const same = JSON.stringify(H.project()) === before, n = H.undoSteps().history.length;
       H.edit(() => { H.doc().items.find(i => i.kind === "part").x += 1; });
@@ -60,11 +60,11 @@ module.exports = async function crashSafety(browser) {
     // Wait until both deliberate uncaught errors have reached Chromium.
     const reported = page.waitForEvent("pageerror", () => errors.filter(message => message === "Secret Project Name").length === 2);
     await page.evaluate(() => {
-      const fail = () => AtriumNavHost.edit(() => { throw new TypeError("Secret Project Name"); });
+      const fail = () => WaffleNavHost.edit(() => { throw new TypeError("Secret Project Name"); });
       setTimeout(fail, 0); setTimeout(fail, 5);
     });
     await reported;
-    const told = await page.evaluate(() => ({infos: window.__infos.filter(m => /Internal error/.test(m)), counts: AtriumDiagnostics.failures()}));
+    const told = await page.evaluate(() => ({infos: window.__infos.filter(m => /Internal error/.test(m)), counts: WaffleDiagnostics.failures()}));
     assert.equal(told.infos.length, 1, "repeated failures are told once: " + JSON.stringify(told.infos));
     assert.match(told.infos[0], /Internal error\. See Help › Troubleshooting › Crash Diagnostics/);
     assert.equal(told.counts.javascriptErrors, 4, "two handled and two uncaught failures count once each");
@@ -73,17 +73,17 @@ module.exports = async function crashSafety(browser) {
 
     const marker = "SYNTHETIC_PRIVATE_Q50";
     await page.evaluate(async secret => {
-      await AtriumLazy.need("AtriumPerformanceDiagnostics");
+      await WaffleLazy.need("WafflePerformanceDiagnostics");
       window.__diagnosticProbe = {native: 0, input: [], copies: [], exports: []};
       Object.defineProperty(navigator, "clipboard", {configurable: true, value: {
         writeText: async text => window.__diagnosticProbe.copies.push(text)
       }});
-      const save = AtriumIO.exportFile;
-      AtriumIO.exportFile = (name, text, options) => {
+      const save = WaffleIO.exportFile;
+      WaffleIO.exportFile = (name, text, options) => {
         window.__diagnosticProbe.exports.push({name, text, diagnostics: options?.diagnostics});
         return save(name, text, options);
       };
-      window.AtriumHost = {
+      window.WaffleHost = {
         supportDiagnostics: async () => {
           window.__diagnosticProbe.native++;
           return {platform: "macos", architecture: "arm64", displayCount: "two",
@@ -95,7 +95,7 @@ module.exports = async function crashSafety(browser) {
             route: "touch scheme", count: 1, detail: secret}]};
         }
       };
-      const D = AtriumDiagnostics, lease = D.startPerformance();
+      const D = WaffleDiagnostics, lease = D.startPerformance();
       if (D.performance.begin(secret, "retry") !== null) throw Error("Accepted a private operation component");
       const span = D.performance.begin("analysis", "retry", {note: secret});
       if (span.end(secret)) throw Error("Accepted a private operation outcome");
@@ -128,7 +128,7 @@ module.exports = async function crashSafety(browser) {
     const activity = report.performance.activity;
     assert.equal(activity.version, 1);
     assert.equal(activity.recording, false);
-    assert.equal(await page.evaluate(() => AtriumDiagnostics.performance), null, "opening the report does not start a capture");
+    assert.equal(await page.evaluate(() => WaffleDiagnostics.performance), null, "opening the report does not start a capture");
     const retry = activity.rows.find(row => row.component === "analysis" && row.operation === "retry");
     assert.equal(retry.counts.completed, "1-to-4");
     assert.equal(retry.queueP95, "not-measured");
@@ -181,7 +181,7 @@ module.exports = async function crashSafety(browser) {
     assert.ok(!localText.includes(marker));
     assert.equal(await input.getByRole("button", {name: "Copy", exact: true}).count(), 0);
     await page.evaluate(async secret => {
-      const views = await AtriumLazy.need("AtriumDocViews");
+      const views = await WaffleLazy.need("WaffleDocViews");
       views.open("diagnostics-coverage-fixture", {title: secret});
     }, marker);
     await input.getByRole("button", {name: "Preview shareable report…"}).click();
@@ -202,17 +202,17 @@ module.exports = async function crashSafety(browser) {
     assert.equal(await page.evaluate(() => window.__diagnosticProbe.native), 2, "the preview never polls diagnostics");
     assert.deepEqual(await page.evaluate(() => window.__diagnosticProbe.copies), [text, text, clearedText], "previewing through Input never copies");
     await dialog.getByRole("button", {name: "Close"}).click();
-    await page.evaluate(() => AtriumDocViews.close("diagnostics-coverage-fixture"));
+    await page.evaluate(() => WaffleDocViews.close("diagnostics-coverage-fixture"));
 
     // 4. A pool worker that never answers is stopped by the watchdog; the page stays responsive.
     const hang = await page.evaluate(async () => {
-      const W = AtriumWorkerPool || await AtriumLazy.need("AtriumWorkerPool");
+      const W = WaffleWorkerPool || await WaffleLazy.need("WaffleWorkerPool");
       const pool = W.create("soak-hang", () => "onmessage = () => { for (;;) {} };", {size: 1, watchdogMs: 300});
       const t0 = performance.now();
       let ticks = 0; const tick = setInterval(() => ticks++, 20);
       const error = await pool.run({}).then(() => null, e => e);
       clearInterval(tick); pool.close();
-      return {hung: !!error?.hung, ms: performance.now() - t0, ticks, timeouts: AtriumDiagnostics.failures().workerTimeouts};
+      return {hung: !!error?.hung, ms: performance.now() - t0, ticks, timeouts: WaffleDiagnostics.failures().workerTimeouts};
     });
     assert.equal(hang.hung, true, "the hung job rejects");
     assert.ok(hang.ms < 3000 && hang.ticks >= 5, "the editor kept running while the worker hung " + JSON.stringify(hang));

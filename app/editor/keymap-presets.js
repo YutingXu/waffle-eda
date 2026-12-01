@@ -2,8 +2,8 @@
 // Lazy key-map presets (lazy.js loads this when one is chosen or was saved): Waffle Classic keeps the
 // defaults from before the Altium chord pass whole (R rotates, + / − zoom, Ctrl+D layer controls,
 // no E, A, C or U prefixes, literal Ctrl chords); KiCad-like builds on it. VS Code-like builds on the default.
-globalThis.AtriumKeymapPresets = (() => {
-  const K=globalThis.AtriumKeymap,b=(key,when="",extra)=>({key,when,...extra});
+globalThis.WaffleKeymapPresets = (() => {
+  const K=globalThis.WaffleKeymap,b=(key,when="",extra)=>({key,when,...extra});
   const G=K.sharedGroups;
   // Commands only the Allegro-like and Modern (Mac) presets bind, registered here so the eager keymap.js stays small:
   // Save As, Done / Cancel and the command line (command-bar.js), document tabs 1…9 (vscode-keys.js; ⌘9 = last tab).
@@ -12,10 +12,10 @@ globalThis.AtriumKeymapPresets = (() => {
     ...[1,2,3,4,5,6,7,8,9].map(n=>["doc-tab-"+n,n<9?"Go to document tab "+n:"Go to the last document tab","Window",n<9?"Tab "+n:"Last tab"])];
   for(const [id,title,category,short] of NEW_COMMANDS)if(!K.command(id))K.registerCommand({id,title,category,...(short?{short}:{})});
   {
-    const L=globalThis.AtriumLazy;
-    L?.register?.("AtriumCommandBar",{scripts:["editor/command-bar.js"],css:["editor/command-bar.css"]},["command-bar","escape-done","escape-cancel"]);
-    L?.register?.("AtriumVSKeys",{scripts:["editor/vscode-keys.js"],css:["editor/vscode-keys.css"],deps:["AtriumUIKit"]},[1,2,3,4,5,6,7,8,9].map(n=>"doc-tab-"+n));
-    if(globalThis.document&&!globalThis.AtriumCommandBar)globalThis.AtriumNavCommon?.menuItem?.("edit","command-bar","Coordinate Entry…",{after:"goto-location"});
+    const L=globalThis.WaffleLazy;
+    L?.register?.("WaffleCommandBar",{scripts:["editor/command-bar.js"],css:["editor/command-bar.css"]},["command-bar","escape-done","escape-cancel"]);
+    L?.register?.("WaffleVSKeys",{scripts:["editor/vscode-keys.js"],css:["editor/vscode-keys.css"],deps:["WaffleUIKit"]},[1,2,3,4,5,6,7,8,9].map(n=>"doc-tab-"+n));
+    if(globalThis.document&&!globalThis.WaffleCommandBar)globalThis.WaffleNavCommon?.menuItem?.("edit","command-bar","Coordinate Entry…",{after:"goto-location"});
   }
   // [keys, command, when, hint label, any Shift] in hint order.
   const CLASSIC=[

@@ -8,7 +8,7 @@ for(const name of ["model","parts","spatial","pcb-appearance","pcb-pours","pcb-t
   "zip","fab-outputs","undo-store"])require(require("../support/app-source-paths.cjs").appFile(name+".js"));
 try{require("../../app/engine-core.js");}catch{/* the JS core uses the same integer predicates */}
 
-const A=Atrium,P=AtriumPolygonPour,U=AtriumUndoStore;
+const A=Waffle,P=WafflePolygonPour,U=WaffleUndoStore;
 const box=(x,y,X,Y)=>[[x,y],[X,y],[X,Y],[x,Y]];
 const via=(id,x,y,net="SIG")=>({kind:"via",id,layer:"Multi",x,y,net,diameter:1.1,drill:.45});
 const pour=(id,points,settings)=>Object.assign(P.make(points,{layer:"Top",removeDeadCopper:false,arcApproximation:.008,...settings}),{id});
@@ -22,7 +22,7 @@ for(let y=5;y<=59;y+=5)for(let x=5;x<=85;x+=5){
   if(Math.hypot(x-49,y-33)<5||Math.hypot(x-30,y-33)<2.5)continue;
   doc.items.push(via("via-"+x+"-"+y,x+(y%3)*.11,y+(x%3)*.13));
 }
-const imported=AtriumPCBPours.region([box(3,3,5,5)],"Bottom","STORED");
+const imported=WafflePCBPours.region([box(3,3,5,5)],"Bottom","STORED");
 doc.pcbDrawing={pours:[imported],annotations:{}};
 doc.pcbDrawing.importedPourSignature=P.signature({...doc,items:doc.items.filter(i=>i.kind!=="polygon")},defs);
 const area={sessions:new Map(),dirtyBoxes:null,changedItems:null},options={project,reuse:false};
@@ -59,7 +59,7 @@ function fabrication(a,b){
   const gerber=result=>{
     const p=A.clone(project),d=p.documents.find(x=>x.id===doc.id),library=new Map(p.library.map(x=>[x.id,x]));
     P.apply(d,library,{project:p,result,detached:true});
-    const files=AtriumFabOutputs.build(p,d,{date:new Date("2025-01-01T00:00:00Z")}).files;
+    const files=WaffleFabOutputs.build(p,d,{date:new Date("2025-01-01T00:00:00Z")}).files;
     return files.filter(f=>/\.(GTL|GBL|G[0-9]+)$/.test(f.name)).map(f=>f.content);
   };
   const reference=gerber(b);

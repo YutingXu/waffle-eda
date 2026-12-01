@@ -12,7 +12,7 @@ try { require("../../app/engine-core.js"); } catch { /* JS core */ }
 require("./dense-board.js");
 require("../fixtures/pour-v1/boards.js");
 const fs = require("node:fs"), path = require("node:path");
-const PP = AtriumPolygonPour, MAX_MM = 50e-6, SLIVER_MM2 = 1e-5;
+const PP = WafflePolygonPour, MAX_MM = 50e-6, SLIVER_MM2 = 1e-5;
 const old = JSON.parse(fs.readFileSync(path.join(__dirname, "../fixtures/pour-v1/copper.json"), "utf8"));
 const area = r => { let s = 0; const n = r.length >> 1; for (let i = 0, j = n - 1; i < n; j = i++) s += r[2 * j] * r[2 * i + 1] - r[2 * i] * r[2 * j + 1]; return s / 2; };
 // Edges of a ring set in a uniform grid; dist(x, y) is the distance to the nearest edge within `reach`.
@@ -41,7 +41,7 @@ function deviation(a, b) {
   return worst;
 }
 let groups = 0, worst = 0, vertices = 0;
-for (const b of atriumPourV1Boards()) {
+for (const b of wafflePourV1Boards()) {
   const list = PP.polygons(b.d), index = new Map(list.map((p, k) => [p.id, k]));
   const fresh = PP.repourAll(b.d, b.defs, {project: b.p, reuse: false}).regions;
   const group = (regions, pourOf) => {

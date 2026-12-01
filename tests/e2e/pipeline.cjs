@@ -78,7 +78,7 @@ function defsOf(model) { return new Map(model.library.map(d => [d.id, d])); }
 
 // Placed copper from the Waffle model, in the Waffle frame (mm, Y down).
 function waffleCopper(model) {
-  const A = Atrium, board = boardOf(model), defs = defsOf(model);
+  const A = Waffle, board = boardOf(model), defs = defsOf(model);
   const rows = {tracks:[], arcs:[], pads:[], vias:[], slots:[]}, parts = [];
   function path(layer, item, place, net, ref) {
     const arc = item.arc || A.pathArc?.(item);
@@ -124,7 +124,7 @@ function waffleCopper(model) {
       const def = defs.get(item.def);
       parts.push({ref:item.ref, x:item.x, y:item.y, angle:item.angle || 0, side:item.layer === "Bottom" ? "bottom" : "top"});
       for (const s of def?.footprint?.shapes || []) {
-        const l = neutralLayer(AtriumPCBAppearance.shapeLayer(item, s));
+        const l = neutralLayer(WafflePCBAppearance.shapeLayer(item, s));
         if (COPPER(l) && !s.fill && !s.closed && !s.keepout && (s.kind === "path" || s.kind === "track" || s.points || s.arc))
           path(l, s, q => A.world(q, item), "", item.ref);
       }
@@ -132,7 +132,7 @@ function waffleCopper(model) {
         // A footprint-owned via (Altium: a via whose component is set) is a via, not a pad.
         if (p.kind === "via") { via(p, p.at, p.net); continue; }
         const angle = (item.mirror ? -(p.angle || 0) : (p.angle || 0)) + (item.angle || 0);
-        pad(p, p.at, angle, neutralLayer(AtriumPCBAppearance.padLayer(item, p)), item.ref + "." + p.number, item.mirror);
+        pad(p, p.at, angle, neutralLayer(WafflePCBAppearance.padLayer(item, p)), item.ref + "." + p.number, item.mirror);
       }
     }
   }
@@ -144,7 +144,7 @@ function waffleBoardNets(model) {
   const board = boardOf(model), defs = defsOf(model), groups = new Map();
   for (const item of board.items) {
     if (item.kind !== "part") continue;
-    for (const p of Atrium.pins(item, defs.get(item.def), "pcb")) {
+    for (const p of Waffle.pins(item, defs.get(item.def), "pcb")) {
       if (p.kind === "via") continue;  // footprint-owned vias are not pins
       const net = item.pinNets?.[p.number] ?? p.net ?? "";
       if (!net) continue;
@@ -351,12 +351,12 @@ function sourceChecks(source, model, label, out = []) {
 
 // ------------------------------------------------------------------ outputs
 function generate(model, fixture, layers) {
-  const F = AtriumFabOutputs, board = boardOf(model);
+  const F = WaffleFabOutputs, board = boardOf(model);
   const fab = F.build(model, board.id, {date:DATE, origin:fixture.origin || "auto", layers, pnp:true, drillDrawing:false,
     ...(fixture.drillOrigin && F.drillOriginFor ? {drillOrigin:fixture.drillOrigin} : {})});
-  const bom = AtriumBOM.report(model, {titleBlock:false, columns:["designator", "quantity", "mpn"], now:DATE.toISOString()});
-  const netlist = AtriumNetlist.protel(AtriumNetlist.extract(model, {source:"pcb", board:board.id}), {name:model.name, date:DATE.toISOString()});
-  return {fab, bom, bomCsv:AtriumBOM.csv(bom), netlist};
+  const bom = WaffleBOM.report(model, {titleBlock:false, columns:["designator", "quantity", "mpn"], now:DATE.toISOString()});
+  const netlist = WaffleNetlist.protel(WaffleNetlist.extract(model, {source:"pcb", board:board.id}), {name:model.name, date:DATE.toISOString()});
+  return {fab, bom, bomCsv:WaffleBOM.csv(bom), netlist};
 }
 const ext = name => (/\.([^.]+)$/.exec(name)?.[1] || "").toUpperCase();
 // Dates and times are the only legitimate difference between two runs.
@@ -401,7 +401,7 @@ function protelGroups(text, knownRefs) {
 
 // Shipped plot comparison: per-layer XOR area on the shipped protocol's grid.
 function plotChecks(gen, references, fixture) {
-  const F = AtriumFabOutputs, fab = gen.fab;
+  const F = WaffleFabOutputs, fab = gen.fab;
   const legacy = F.originFor(fab.model, {...fab.options, origin:fixture.origin === "auto" ? "outline" : fixture.origin});
   const actual = F.originFor(fab.model, fab.options);
   const offset = Films.referenceOffset(fixture.plotOffsetMm, legacy, actual);
@@ -427,7 +427,7 @@ function plotChecks(gen, references, fixture) {
 
 function drillCheck(gen, referenceTexts, fixture) {
   if (!referenceTexts.length) return check("drill", true, {reason:"no shipped NC drill"}, [], false);
-  const F = AtriumFabOutputs, fab = gen.fab;
+  const F = WaffleFabOutputs, fab = gen.fab;
   const parse = texts => texts.reduce((all, t) => { const p = C.parseExcellon(t); for (const k of ["hits", "slots", "warnings"]) all[k].push(...p[k]); return all; }, {hits:[], slots:[], warnings:[]});
   const out = parse(fab.files.filter(f => f.kind === "drill").map(f => f.content)), ref = parse(referenceTexts);
   const legacy = F.originFor(fab.model, {...fab.options, origin:fixture.origin === "auto" ? "outline" : fixture.origin});
@@ -609,7 +609,7 @@ function bomCheck(gen, referenceRows) {
 // The editor's 2D renderer, one copper layer at a time, against the original tool's film for
 // that layer (see render.cjs). Inner films are numbered by stack position like Waffle's layers.
 function renderChecks(model, gen, references, fixture) {
-  const F = AtriumFabOutputs, fab = gen.fab, board = boardOf(model), defs = defsOf(model);
+  const F = WaffleFabOutputs, fab = gen.fab, board = boardOf(model), defs = defsOf(model);
   const legacy = F.originFor(fab.model, {...fab.options, origin:fixture.origin === "auto" ? "outline" : fixture.origin});
   const origin = F.originFor(fab.model, fab.options);
   const offset = Films.referenceOffset(fixture.plotOffsetMm, legacy, origin) || [0, 0];
@@ -619,7 +619,7 @@ function renderChecks(model, gen, references, fixture) {
   const hole = (at, d) => { if (d > 0) { const [x, y] = plot(at); holes.push({x, y, r:d / 2}); } };
   for (const i of board.items) {
     if (i.kind === "via" || i.kind === "pad") hole([i.x, i.y], i.drill);
-    if (i.kind === "part") for (const p of Atrium.pins(i, defs.get(i.def), "pcb")) hole(p.at, p.drill);
+    if (i.kind === "part") for (const p of Waffle.pins(i, defs.get(i.def), "pcb")) hole(p.at, p.drill);
   }
   const out = [];
   for (const ref of references) {
@@ -664,42 +664,42 @@ function nativeSave(model, report, provenance, sources) {
   // As mcp/headless.js hands it to the host: provenance carries file identities, not their bytes.
   provenance = {...provenance, files:(provenance.files || []).map(({bytes, ...identity}) => identity)};
   const body = {project:model, report, provenance, sources:sources.map(s => ({name:s.name, path:s.name, data:base64(s.bytes)}))};
-  const [head, files] = AtriumMCPFolder.run({action:"initial"}, base64(utf8(JSON.stringify(body))));
+  const [head, files] = WaffleMCPFolder.run({action:"initial"}, base64(utf8(JSON.stringify(body))));
   return {manifest:head.manifest, members:new Map(JSON.parse(files).map(f => [f.path, unbase64(f.data)]))};
 }
 // A gzip member through the app's own inflater, for hosts without zlib (JavaScriptCore).
 function gunzipWithApp(bytes) {
   const size = new DataView(bytes.buffer, bytes.byteOffset + bytes.length - 4, 4).getUint32(0, true);
-  return AtriumImportFormats.inflate(bytes.subarray(10, -8), size, size, true);
+  return WaffleImportFormats.inflate(bytes.subarray(10, -8), size, size, true);
 }
 function nativeOpen(saved, gunzip) {
-  const run = (args, bytes) => AtriumMCPFolder.run(args, bytes == null ? null : base64(bytes));
+  const run = (args, bytes) => WaffleMCPFolder.run(args, bytes == null ? null : base64(bytes));
   let part = run({action:"start", full:true, models:false}, saved.members.get(saved.manifest)), raw = null;
   while (part.request) {
     const ref = part.request;
     if (part.verify_model) {
       if (!gunzip) throw Error("model verification needs zlib (Node)");
       const data = gunzip(raw);
-      part = run({action:"feed", path:ref.path, model:{length:data.length, sha256:AtriumFormat2.sha256(data)}, modelEncoding:null}, null);
+      part = run({action:"feed", path:ref.path, model:{length:data.length, sha256:WaffleFormat2.sha256(data)}, modelEncoding:null}, null);
     } else {
       raw = saved.members.get(ref.path);
       if (!raw) throw Error("saved project is missing a member it references");
       part = run({action:"feed"}, raw);
     }
   }
-  const [, json] = AtriumMCPFolder.run({action:"project"});
+  const [, json] = WaffleMCPFolder.run({action:"project"});
   // The import data a host hands its plot worker (mcp/automation.py export_provenance, manufacturing).
-  const [, grouped] = AtriumMCPFolder.run({action:"export_provenance", manufacturing:true});
+  const [, grouped] = WaffleMCPFolder.run({action:"export_provenance", manufacturing:true});
   return Object.defineProperty(JSON.parse(json), "manufacturing", {value:JSON.parse(grouped)});
 }
 // The editor's copper state of a native project's board (polygon-pour.js state: none, source or stale).
 function pourState(project) {
   const board = boardOf(project);
   if (!board) return "none";
-  globalThis.AtriumSignals?.attach?.(project);
+  globalThis.WaffleSignals?.attach?.(project);
   const defs = defsOf(project);
-  if(board.pcbDrawing?.sourceFill)AtriumPolygonPour.adopt(board,defs,{project},false);
-  return AtriumPolygonPour.state(board, defs, {project});
+  if(board.pcbDrawing?.sourceFill)WafflePolygonPour.adopt(board,defs,{project},false);
+  return WafflePolygonPour.state(board, defs, {project});
 }
 function nativeRoundTrip(imported, sources, fixture, layers, first, gunzip, model) {
   const saved = nativeSave(imported.model, imported.report, imported.provenance, sources);
@@ -707,7 +707,7 @@ function nativeRoundTrip(imported, sources, fixture, layers, first, gunzip, mode
   // Save the opened project again, unedited, the way the editor saves (folder-project-engine.js):
   // every document item and setting is put back through documentEdits, every library through
   // libraryEdits, the manifest through manifestEdits. No member may change by a byte.
-  const M = AtriumFormat2Model, F2 = AtriumFormat2, rewritten = [];
+  const M = WaffleFormat2Model, F2 = WaffleFormat2, rewritten = [];
   const manifest = M.manifest(M.parse(saved.members.get(saved.manifest), {kind:"project"}));
   const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
   const resave = (path, base, patch) => {
@@ -730,7 +730,7 @@ function nativeRoundTrip(imported, sources, fixture, layers, first, gunzip, mode
   const root = M.parse(saved.members.get(saved.manifest), {kind:"project"});
   resave(saved.manifest, root, M.manifestEdits(root, reopened));
   // As the hosts plot a saved project: its legacy view with the retained manufacturing data.
-  const second = outputDigest(generate(Atrium.validate(AtriumTranslatorProvenance.toLegacy(reopened, reopened.manufacturing)), fixture, layers));
+  const second = outputDigest(generate(Waffle.validate(WaffleTranslatorProvenance.toLegacy(reopened, reopened.manufacturing)), fixture, layers));
   const pours = {legacy:pourState(model), imported:pourState(imported.model), reopened:pourState(reopened)};
   // Byte-identical, or geometry-identical: the same text with every number within two units of
   // its last written digit (the native format stores integer nanometres; imported floats round once).
@@ -779,9 +779,9 @@ function nativeRoundTrip(imported, sources, fixture, layers, first, gunzip, mode
   ];
 }
 
-function ipc2581Check(model, board, fixture = {}, ipcMod = globalThis.AtriumIPC2581) {
+function ipc2581Check(model, board, fixture = {}, ipcMod = globalThis.WaffleIPC2581) {
   try {
-    if (!ipcMod?.build || !ipcMod?.check) return {ok:false, status:"missing AtriumIPC2581", result:check("outputs.ipc2581", false, {bytes:0, errors:1, warnings:0}, ["AtriumIPC2581.build/check unavailable"])};
+    if (!ipcMod?.build || !ipcMod?.check) return {ok:false, status:"missing WaffleIPC2581", result:check("outputs.ipc2581", false, {bytes:0, errors:1, warnings:0}, ["WaffleIPC2581.build/check unavailable"])};
     const built = ipcMod.build(model, board, {date:DATE, origin:fixture.origin || "auto"});
     const content = typeof built?.content === "string" ? built.content : "";
     const chk = content.length > 0 ? ipcMod.check(content) : {ok:false, errors:["empty IPC-2581 output"], warnings:[]};
@@ -826,11 +826,11 @@ function run(spec) {
     finally { timings[name] = Date.now() - t; }
   };
   // 1. Import exactly as File > Import does.
-  const imported = stage("import", () => AtriumTranslators.import(spec.sources, {name:fixture.name || fixture.id, source_rules:"use",
+  const imported = stage("import", () => WaffleTranslators.import(spec.sources, {name:fixture.name || fixture.id, source_rules:"use",
     ...(spec.translator ? {translator:spec.translator} : {})}));
   const accounting = {};
   for (const row of imported?.report?.kinds || []) accounting[row.kind] = {kept:row.kept, approximated:row.approximated, dropped:row.dropped};
-  const model = imported && stage("validate", () => Atrium.validate(AtriumTranslatorProvenance.toLegacy(imported.model, imported.provenance)));
+  const model = imported && stage("validate", () => Waffle.validate(WaffleTranslatorProvenance.toLegacy(imported.model, imported.provenance)));
   if (!model) return {id:fixture.id, results, accounting, timings, ms:Date.now() - t0};
   if (spec.mutate) spec.mutate(model);
   const board = boardOf(model);
@@ -847,7 +847,7 @@ function run(spec) {
   // 2b. ERC and DRC run on the imported design without crashing.
   stage("checks", () => {
     try {
-      const command = (op, args, body) => JSON.parse(AtriumHeadless(JSON.stringify({op, args}), body));
+      const command = (op, args, body) => JSON.parse(WaffleHeadless(JSON.stringify({op, args}), body));
       command("load", {digest:fixture.id}, JSON.stringify(model));
       const erc = command("erc", {limit:0}), drc = command("drc", {document_id:board.id, limit:0});
       const drcTotal = drc.rules.reduce((n, r) => n + r.count, 0);

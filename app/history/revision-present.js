@@ -1,6 +1,6 @@
 "use strict";
 
-globalThis.AtriumRevisionPresent = (() => {
+globalThis.WaffleRevisionPresent = (() => {
   const join = parts => parts.filter(Boolean).join(" · ");
   const isPoint = point => Array.isArray(point) && point.length === 2 && point.every(Number.isFinite);
   const number = (n, decimals = 0, precision = 6) => {
@@ -38,7 +38,7 @@ globalThis.AtriumRevisionPresent = (() => {
   const signed = n => (n > 0 ? "+" : "") + number(n);
   const movement = (dx,dy) => "Δx " + signed(dx) + ", Δy " + signed(dy) + " mm";
   const pointText = p => "(" + number(p[0]) + ", " + number(p[1]) + ")";
-  const count = (n,noun,plural = noun + "s") => globalThis.AtriumI18n?.plural?.(n, noun, plural) ?? n + " " + (n === 1 ? noun : plural);
+  const count = (n,noun,plural = noun + "s") => globalThis.WaffleI18n?.plural?.(n, noun, plural) ?? n + " " + (n === 1 ? noun : plural);
   const scalar = (v,key) => v == null ? "Unset" : v === "" ? key === "net" ? "No net" : "Empty" : String(v);
 
   function title(data, entry, type) {
@@ -159,7 +159,7 @@ globalThis.AtriumRevisionPresent = (() => {
     }
     // Reuse the canonical field iterator for unhandled properties, library pads, source rules and per-net rule overrides.
     // Only inspect enough differences to fill the summary. Expanded details remain exact and complete.
-    for (const f of AtriumRevisionReview.fields(result,{...row,next:{...row.next,skip:skipped}})) {
+    for (const f of WaffleRevisionReview.fields(result,{...row,next:{...row.next,skip:skipped}})) {
       if (differentDoc && f.label === "Document" || skipped.has("x") && f.label === "Position") continue;
       yield fieldText(f,right,type);
     }

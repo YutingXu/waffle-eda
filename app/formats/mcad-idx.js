@@ -1,15 +1,15 @@
 "use strict";
-if (!globalThis.AtriumImportFormats && typeof require === "function") require("./sexpr.js");
+if (!globalThis.WaffleImportFormats && typeof require === "function") require("./sexpr.js");
 // IDX (ProSTEP iViP EDMD, the "Incremental Design Exchange" XML of PSI 5) for ECAD-MCAD collaboration
 // with SolidWorks, Creo, NX, Fusion and Altium's MCAD CoDesigner. Written from public knowledge of
 // the EDMD 3.0 schemas (IDX 3.0 / 4.0 "simplified" representation, geometryType on items); see
-// docs/mcad.md for what is certain and what is not. DOM-free; needs AtriumXML and AtriumMCAD.
+// docs/mcad.md for what is certain and what is not. DOM-free; needs WaffleXML and WaffleMCAD.
 //
-//   AtriumIDX.baseline(project, doc, opts) -> {name, text, stats, problems}   SendInformation (records the baseline)
-//   AtriumIDX.changes(project, doc, opts)  -> {name, text, stats, problems}   SendChanges since the baseline
-//   AtriumIDX.response(project, doc, opts) -> {name, text, stats, problems}   accepted / rejected answers to a received file
-//   AtriumIDX.read(text)                   -> design (AtriumMCAD.compare input) with header, kind and notes
-//   AtriumIDX.validate(text | tree)        -> [{path, message}] structural check against SCHEMA
+//   WaffleIDX.baseline(project, doc, opts) -> {name, text, stats, problems}   SendInformation (records the baseline)
+//   WaffleIDX.changes(project, doc, opts)  -> {name, text, stats, problems}   SendChanges since the baseline
+//   WaffleIDX.response(project, doc, opts) -> {name, text, stats, problems}   accepted / rejected answers to a received file
+//   WaffleIDX.read(text)                   -> design (WaffleMCAD.compare input) with header, kind and notes
+//   WaffleIDX.validate(text | tree)        -> [{path, message}] structural check against SCHEMA
 // opts: {date (ISO; default now), creator, company, record (default true: store the baseline /
 //   change sequence in doc.mcad; call inside edit()), pinHoles, vias, batch (response)}.
 //
@@ -17,8 +17,8 @@ if (!globalThis.AtriumImportFormats && typeof require === "function") require(".
 // component's 2D transform is its rotation theta = -angle (counter-clockwise, degrees) and, on the
 // bottom side, a mirror (determinant -1). zOffset is the seat height: the board top for top parts,
 // 0 (the board bottom) for bottom parts, whose bodies extend downward.
-globalThis.AtriumIDX = (() => {
-  const G = globalThis, X = () => G.AtriumXML, M = () => G.AtriumMCAD;
+globalThis.WaffleIDX = (() => {
+  const G = globalThis, X = () => G.WaffleXML, M = () => G.WaffleMCAD;
   const NS = Object.freeze({
     foundation: "http://www.prostep.org/EDMD/3.0/foundation", pdm: "http://www.prostep.org/EDMD/3.0/pdm",
     d2: "http://www.prostep.org/EDMD/3.0/geometry.d2", property: "http://www.prostep.org/EDMD/3.0/property",
@@ -104,7 +104,7 @@ globalThis.AtriumIDX = (() => {
     }
     // An exact Waffle contour (lines and arcs, Y down, screen angles) -> PolyLine or CompositeCurve.
     function contour(segs) {
-      const B = G.AtriumBoardShape;
+      const B = G.WaffleBoardShape;
       if (segs.length === 1 && segs[0].kind === "arc" && Math.abs(B.sweep(segs[0])) >= 359.999) { const s = segs[0]; return circle([s.c[0], -s.c[1]], 2 * s.r); }
       if (!segs.some(s => s.kind === "arc")) return polyline(segs.map(s => s.a));
       const curves = [];
@@ -252,7 +252,7 @@ globalThis.AtriumIDX = (() => {
   }
   // The body outline of a component in its own frame (Y down, like the footprint), from the 3D body code.
   function footprintOutline(snap, p) {
-    const S = G.AtriumSTEP, def = snap.defs?.get(p.def) || snap.def;
+    const S = G.WaffleSTEP, def = snap.defs?.get(p.def) || snap.def;
     if (S && def?.footprint) {
       try {
         const m = S.model({name: "p", documents: [{id: "x", kind: "pcb", name: "x", grid: 1, outline: [[-1, -1], [1, -1], [1, 1], [-1, 1]], items: [{id: "q", kind: "part", def: p.def, ref: p.ref, value: "", x: 0, y: 0, angle: 0, mirror: p.mirror === true}], notes: []}], library: [def]}, "x", {holes: false, models: false, bodyEnvelopes: true});
@@ -359,7 +359,7 @@ globalThis.AtriumIDX = (() => {
         const c = pt(ref(node, "CenterPoint")), d = val(x.child(node, "Diameter"));
         if (c && d > 0) r = {circle: {c, d: d * k}, pts: ring(c, d * k / 2), closed: true};
       } else if (kind === "Circle3Point" || /Circle3Point$/.test(type)) {
-        const a = pt(ref(node, "Point1")), b = pt(ref(node, "Point2")), c = pt(ref(node, "Point3")), cc = a && b && c && G.AtriumImportFormats.geom.circle3(a, b, c);
+        const a = pt(ref(node, "Point1")), b = pt(ref(node, "Point2")), c = pt(ref(node, "Point3")), cc = a && b && c && G.WaffleImportFormats.geom.circle3(a, b, c);
         if (cc) r = {circle: {c: cc.c, d: 2 * cc.r}, pts: ring(cc.c, cc.r), closed: true};
       } else if (kind === "Arc" || /Arc$/.test(type)) {
         const a = pt(ref(node, "StartPoint")), m = pt(ref(node, "MidPoint")), b = pt(ref(node, "EndPoint"));
@@ -513,7 +513,7 @@ globalThis.AtriumIDX = (() => {
   const ring = (c, r) => M().projectArc(c, r, 0, 360, 16, 128).slice(0, -1);
   // Points along the arc a -> m -> b (Y up), ending at b; a straight line when the three are collinear.
   function arcPoints(a, m, b) {
-    const cc = G.AtriumImportFormats.geom.circle3(a, m, b);
+    const cc = G.WaffleImportFormats.geom.circle3(a, m, b);
     if (!cc) return [a, b];
     const ang = p => Math.atan2(p[1] - cc.c[1], p[0] - cc.c[0]);
     const a0 = ang(a), am = ang(m), a1 = ang(b), ccw = ((am - a0 + 4 * Math.PI) % (2 * Math.PI)) < ((a1 - a0 + 4 * Math.PI) % (2 * Math.PI));

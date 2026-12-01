@@ -1,29 +1,29 @@
 "use strict";
 // Desktop authority stays in the existing folder chooser and recent-project service.
-globalThis.AtriumLinksDesktop = (() => {
-  const G = globalThis, L = G.AtriumLinks;
+globalThis.WaffleLinksDesktop = (() => {
+  const G = globalThis, L = G.WaffleLinks;
   let cached, hydration, following;
-  const butterEnabled = feature => G.AtriumLabs?.butterEnabled?.(feature) ?? G.AtriumPrefs?.get("butter." + feature) === true;
+  const butterEnabled = feature => G.WaffleLabs?.butterEnabled?.(feature) ?? G.WafflePrefs?.get("butter." + feature) === true;
   const enabled = () => butterEnabled("links");
   const revision = editor => editor.authoredRevision?.() ?? editor.revision?.();
   G.addEventListener?.("atrium-git-binding", () => cached?.index?.importCommits([], {replace:true}));
-  G.AtriumPrefs?.on?.("butter.links", ({value}) => {if (value !== true) clearIndex();});
+  G.WafflePrefs?.on?.("butter.links", ({value}) => {if (value !== true) clearIndex();});
 
   function clearIndex() {
     for (const off of cached?.subscriptions ?? []) off?.();
     cached = null;
   }
 
-  function covered(editor = G.AtriumNavHost) {
+  function covered(editor = G.WaffleNavHost) {
     const folder = editor?.folderProject();
     if (!folder) return true;
     return folder.completeFor("links");
   }
 
   function currentIndex(id) {
-    const editor = G.AtriumNavHost, project = editor?.project();
+    const editor = G.WaffleNavHost, project = editor?.project();
     if (!enabled() || project?.id !== id) return null;
-    const folder = editor.folderProject(), undo = G.AtriumUndoStore;
+    const folder = editor.folderProject(), undo = G.WaffleUndoStore;
     if (cached?.editor !== editor || cached.project !== project || cached.folder !== folder || cached.undo !== undo) {
       clearIndex();
       const entry = cached = {editor, project, folder, undo, invalid:true, subscriptions:[]};
@@ -69,7 +69,7 @@ globalThis.AtriumLinksDesktop = (() => {
     return cached.index;
   }
   function resolveTargets(project, targets, {complete = true} = {}) {
-    const entry = cached, editor = G.AtriumNavHost;
+    const entry = cached, editor = G.WaffleNavHost;
     if (complete && entry && entry.editor === editor && entry.project === project && !entry.invalid &&
         editor.project() === project && entry.folder === editor.folderProject() &&
         Number.isFinite(entry.revision) && entry.revision === revision(editor) && !editor.editInProgress?.() && covered(editor)) {
@@ -83,7 +83,7 @@ globalThis.AtriumLinksDesktop = (() => {
     return L.resolveTargets(project, targets, {complete});
   }
   function complete() {
-    const editor = G.AtriumNavHost, project = editor?.project();
+    const editor = G.WaffleNavHost, project = editor?.project();
     if (!enabled() || !project || covered(editor)) return null;
     const folder = editor.folderProject();
     if (hydration?.project !== project || hydration.folder !== folder) {
@@ -97,7 +97,7 @@ globalThis.AtriumLinksDesktop = (() => {
   }
 
   async function gitPage({offset, snapshot}, signal) {
-    const native = G.AtriumHost;
+    const native = G.WaffleHost;
     if (!native?.folderGitGrant || !native.gitQuery || signal?.aborted) return {status:"unavailable"};
     try {
       const result = await native.gitQuery("projectLog",
@@ -116,7 +116,7 @@ globalThis.AtriumLinksDesktop = (() => {
       const file = files?.find(row => row.path === folder.manifest);
       if (!file) return false;
       const bytes = file.bytes ?? Uint8Array.from(atob(file.data), character => character.charCodeAt(0));
-      return G.AtriumFormat2Model.parse(bytes, {kind:"project"}).header.id === projectId;
+      return G.WaffleFormat2Model.parse(bytes, {kind:"project"}).header.id === projectId;
     } finally {
       await native.folderRelease({grant:folder.grant, lease});
     }
@@ -143,7 +143,7 @@ globalThis.AtriumLinksDesktop = (() => {
   }
   async function reveal(target, editor, {focus = true} = {}) {
     if (target.kind === "comment") {
-      const comments = await G.AtriumLazy.need("AtriumReviewComments");
+      const comments = await G.WaffleLazy.need("WaffleReviewComments");
       if (editor.project()?.id === target.projectId) {
         const threadId = editor.project().review?.records?.[target.objectId]?.thread ?? target.objectId;
         comments.focus(threadId, true);
@@ -152,22 +152,22 @@ globalThis.AtriumLinksDesktop = (() => {
     }
     const feature = target.kind === "slide" ? "slides" : target.kind === "savedView" ? "savedViews" : null;
     if (feature && butterEnabled(feature)) {
-      const editorCommands = G.AtriumButterEditor ?? await G.AtriumLazy.need("AtriumButterEditor");
+      const editorCommands = G.WaffleButterEditor ?? await G.WaffleLazy.need("WaffleButterEditor");
       const outcome = (await editorCommands.apply("butter." + feature + ".apply", {id:target.objectId}))?.result;
       if (outcome?.status !== "ready" && outcome?.status !== "partial") return outcome ?? {status:"unavailable-host"};
       return;
     }
     // A datasheet link opens the reader at its page fragment (page 1 without one).
     if (target.kind === "datasheet" && butterEnabled("datasheets")) {
-      const reader = G.AtriumDatasheetReader ?? await G.AtriumLazy.need("AtriumDatasheetReader");
+      const reader = G.WaffleDatasheetReader ?? await G.WaffleLazy.need("WaffleDatasheetReader");
       if (!await reader.openLink({id:target.datasheetId ?? target.objectId, page:target.page ?? 1})) return {status:"missing-fragment"};
       return;
     }
     // A saved query opens in Query. Other metadata with no place on the canvas says so.
     const query = target.kind === "savedQuery" && butterEnabled("query") && editor.project()?.savedQueries?.find(row => row.id === target.objectId);
     if (query) {
-      if (!G.AtriumIntelUI) await G.AtriumLazy.need("AtriumButterEditor");
-      await (G.AtriumIntelUI ?? await G.AtriumLazy.need("AtriumIntelUI")).open("query", {source:query.query.source});
+      if (!G.WaffleIntelUI) await G.WaffleLazy.need("WaffleButterEditor");
+      await (G.WaffleIntelUI ?? await G.WaffleLazy.need("WaffleIntelUI")).open("query", {source:query.query.source});
       return;
     }
     if (!target.documentId) {
@@ -182,8 +182,8 @@ globalThis.AtriumLinksDesktop = (() => {
     if (item) {
       editor.select([item.id]);
       if (target.net) editor.setHighlight(target.net);
-      const points = target.point && target.kind === "pin" ? [target.point] : G.Atrium.itemPoints(item, editor.defs().get(item.def), doc.kind);
-      if (points?.length) editor.zoomTo(G.Atrium.bounds(points));
+      const points = target.point && target.kind === "pin" ? [target.point] : G.Waffle.itemPoints(item, editor.defs().get(item.def), doc.kind);
+      if (points?.length) editor.zoomTo(G.Waffle.bounds(points));
       if (focus) editor.canvas().focus();
     }
   }
@@ -192,12 +192,12 @@ globalThis.AtriumLinksDesktop = (() => {
     if (!enabled()) return {status:"disabled"};
     if (!L.address(target)) return {status:"invalid-link"};
     if (following) return {status:"busy"};
-    const editor = G.AtriumNavHost;
+    const editor = G.WaffleNavHost;
     if (!editor) return {status:"unavailable-host"};
     following = target;
     try {
       if (editor.project()?.id !== target.projectId) {
-        const native = G.AtriumHost;
+        const native = G.WaffleHost;
         if (!native?.chooseProjectFolder) return {status:"missing-project", projectId:target.projectId};
         const location = await findProject(native, target.projectId);
         if (!location.candidate) return location;
@@ -205,7 +205,7 @@ globalThis.AtriumLinksDesktop = (() => {
           await close(native, location.candidate.folderProject);
           return {status:"disabled"};
         }
-        G.AtriumStartPage?.close();
+        G.WaffleStartPage?.close();
         if (!await editor.openFiles([location.candidate], {expectedProjectId:target.projectId})) {
           await close(native, location.candidate.folderProject);
           return {status:"cancelled"};
@@ -228,7 +228,7 @@ globalThis.AtriumLinksDesktop = (() => {
     } finally {following = null;}
   }
   async function copyLink(objectId) {
-    const editor = G.AtriumNavHost, project = editor?.project();
+    const editor = G.WaffleNavHost, project = editor?.project();
     if (!enabled() || !project) return false;
     const selected = objectId ?? editor.selection()[0] ?? editor.currentId();
     const [result] = resolveTargets(project, [{projectId:project.id, objectId:selected}]);
@@ -236,7 +236,7 @@ globalThis.AtriumLinksDesktop = (() => {
     return copyTarget(result.target);
   }
   async function copyTarget(target) {
-    const editor = G.AtriumNavHost;
+    const editor = G.WaffleNavHost;
     if (!enabled() || !L.address(target) || editor?.project()?.id !== target.projectId) return false;
     const url = L.format(target);
     let copied = false;
@@ -274,13 +274,13 @@ globalThis.AtriumLinksDesktop = (() => {
     }[status] ?? "The Waffle link was not opened.";
   }
   // The one way to open a link. Every opener (the palette, Open Waffle Link…, Properties, notes and
-  // the operating system) passes the link's whole address, as AtriumLinks.format writes it with its fragment.
+  // the operating system) passes the link's whole address, as WaffleLinks.format writes it with its fragment.
   async function open(url, {focus = true} = {}) {
     const target = L.parse(url);
     let result;
     try {result = target ? await follow(target, {focus}) : {status:"invalid-link"};}
-    catch (error) {G.AtriumNavHost?.info(error.message); return {status:"failed", message:error.message};}
-    if (result.status !== "found") G.AtriumNavHost?.info(message(result.status));
+    catch (error) {G.WaffleNavHost?.info(error.message); return {status:"failed", message:error.message};}
+    if (result.status !== "found") G.WaffleNavHost?.info(message(result.status));
     return result;
   }
   const receive = url => open(url).then(result => result.status === "found");

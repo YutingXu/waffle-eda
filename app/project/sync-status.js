@@ -12,24 +12,24 @@
 // cluster's parts wait outside the board outline, its sheet name is drawn above it; dragging the
 // label moves the whole group (one undo step).
 //
-//   AtriumSyncStatus.state()     -> {board, count, forward, reverse, conflicts, ignored, checked}
-//   AtriumSyncStatus.refresh(force) -> Promise<state>
-//   AtriumSyncStatus.hint({board, added, clusters})  the first-import coach card (non-modal)
-//   AtriumSyncStatus.clusters(doc, defs) -> [{name, ids, box}] groups still outside the outline
-globalThis.AtriumSyncStatus = (() => {
-  const A = () => globalThis.Atrium;
+//   WaffleSyncStatus.state()     -> {board, count, forward, reverse, conflicts, ignored, checked}
+//   WaffleSyncStatus.refresh(force) -> Promise<state>
+//   WaffleSyncStatus.hint({board, added, clusters})  the first-import coach card (non-modal)
+//   WaffleSyncStatus.clusters(doc, defs) -> [{name, ids, box}] groups still outside the outline
+globalThis.WaffleSyncStatus = (() => {
+  const A = () => globalThis.Waffle;
   const HINT_KEY = "atrium.hint.ecoClusters";
   let H = null, btn = null, last = null, checked = null, busy = false, pending = false, state = {board: null, count: 0, forward: 0, reverse: 0, conflicts: 0, ignored: 0, checked: false};
   let generation = 0, timer = 0, cancelIdle = null, cancelSlice = null, comparison = null;
   let labels = [], drag = null, card = null;
   const hasDOM = () => typeof document !== "undefined" && !!document.createElement;
-  const el = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
+  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   // FNV-1a over a string: a fingerprint, not a security hash.
   function hash(s, h = 2166136261) { for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
   // A committed document version lets an unchanged sheet keep its print without rereading items.
   // Its local graph also depends on the definitions it references, which can change in place.
   const keptBoards = new WeakMap(), keptSheets = new WeakMap();
-  const versions = (doc, project) => globalThis.AtriumUndoStore?.documentVersions?.(doc, project) || null;
+  const versions = (doc, project) => globalThis.WaffleUndoStore?.documentVersions?.(doc, project) || null;
   function unchanged(d, c, v) {
     return c?.version && v && c.items === d.items && c.length === d.items.length &&
       c.version.seq >= v.floor && c.version.seq <= v.seq && c.version.items === v.items;
@@ -40,7 +40,7 @@ globalThis.AtriumSyncStatus = (() => {
         old.version.floor !== version.floor) return false;
     // The ECO reads component evidence and the presence of routed copper on each net.
     // Geometry-only in-place edits leave both alone. Splices and unknown journal ranges rebuild.
-    return globalThis.AtriumUndoStore?.onlyRecordedItemUpdates?.(board, old.version.seq, (before, after) =>
+    return globalThis.WaffleUndoStore?.onlyRecordedItemUpdates?.(board, old.version.seq, (before, after) =>
       before.id === after.id && before.kind === after.kind && before.kind !== "part" && before.net === after.net &&
       !before.pinNets && !after.pinNets);
   }
@@ -63,7 +63,7 @@ globalThis.AtriumSyncStatus = (() => {
   // The public diagnostic prints the component projection and its reconciliation settings.
   function boardPrint(board) { return partsPrint(board, null).print + ":" + syncPrint(board); }
   // A sheet's print is what the comparison reads from it: every item without its position (x, y,
-  // points) and the sheet's connectivity (AtriumHierarchy.local: which pins, labels, sheet entries and
+  // points) and the sheet's connectivity (WaffleHierarchy.local: which pins, labels, sheet entries and
   // wires share a net). Only a plan using historical schematic positions needs the separate
   // position fingerprint. A sheet the journal certifies unchanged keeps both fingerprints.
   function connPrint(d, defs, used) {
@@ -72,7 +72,7 @@ globalThis.AtriumSyncStatus = (() => {
       if (i.kind === "part") { used.add(i.def); positions = hash(JSON.stringify([i.id, i.x, i.y]), positions); }
       const o = {}; for (const k of Object.keys(i)) if (k !== "x" && k !== "y" && k !== "points") o[k] = i[k]; h = hash(JSON.stringify(o), h);
     }
-    const L = globalThis.AtriumHierarchy?.local, out = [];
+    const L = globalThis.WaffleHierarchy?.local, out = [];
     if (L) {
       const loc = L(d, defs);
       for (const g of loc.nets) out.push(g.index + ":" + g.pins.map(c => c.i.id + "/" + c.pin.number + "/" + c.order).join(",") + "|" + g.sources.map(x => x.type + "/" + x.name + "/" + (x.item?.id ?? "") + "/" + (x.io ?? "") + "/" + x.order).join(",") +
@@ -129,9 +129,9 @@ globalThis.AtriumSyncStatus = (() => {
     const steps = sheetsSteps(project, source, tracked);
     let r; do r = steps.next(); while (!r.done); return r.value.print;
   }
-  const visible = () => globalThis.AtriumPower?.visible?.() !== false && globalThis.document?.visibilityState !== "hidden";
+  const visible = () => globalThis.WafflePower?.visible?.() !== false && globalThis.document?.visibilityState !== "hidden";
   function onIdle(run) {
-    const idle = globalThis.AtriumIdle;
+    const idle = globalThis.WaffleIdle;
     if (idle) { const id = idle.idle(run, {timeout: 2000}); return () => idle.cancel(id); }
     if (globalThis.requestIdleCallback) {
       const id = requestIdleCallback(run, {timeout: 2000}); return () => globalThis.cancelIdleCallback?.(id);
@@ -148,7 +148,7 @@ globalThis.AtriumSyncStatus = (() => {
   function boardOf(project) {
     const cur = H.doc?.();
     if (cur?.kind === "pcb") return cur;
-    return globalThis.Atrium?.preferredDocument?.(project, "pcb", H.currentId?.()) || project.documents.find(d => d.kind === "pcb") || null;
+    return globalThis.Waffle?.preferredDocument?.(project, "pcb", H.currentId?.()) || project.documents.find(d => d.kind === "pcb") || null;
   }
   const itemState = (doc, version) => ({doc, version, items: doc.items, length: doc.items.length});
   function rememberInputs(project, board, version, sheets) {
@@ -189,7 +189,7 @@ globalThis.AtriumSyncStatus = (() => {
       };
       const job = H.stageEdit?.("idle", "sync-status", run);
       cancelIdle = job ? () => job.cancel() : onIdle(run);
-    }, globalThis.AtriumPower?.delay?.(delay) ?? delay);
+    }, globalThis.WafflePower?.delay?.(delay) ?? delay);
   }
   function schedule(delay = 900) {
     pending = true; cancel(); queue(delay);
@@ -238,10 +238,10 @@ globalThis.AtriumSyncStatus = (() => {
       }
       const started = Date.now();
       let result, summary;
-      if (H === globalThis.AtriumNavHost && typeof Worker === "function") {
+      if (H === globalThis.WaffleNavHost && typeof Worker === "function") {
         const controller = comparison = new AbortController();
         try {
-          const W = globalThis.AtriumDesignWorker || await globalThis.AtriumLazy?.need?.("AtriumDesignWorker");
+          const W = globalThis.WaffleDesignWorker || await globalThis.WaffleLazy?.need?.("WaffleDesignWorker");
           if (!current()) { pending = true; return state; }
           result = W && await W.run(H, "eco-compare", {boardId:board.id, summaryOnly:true}, {signal:controller.signal, isCurrent:current});
         } catch (error) {
@@ -252,7 +252,7 @@ globalThis.AtriumSyncStatus = (() => {
       }
       if (!current()) { pending = true; return state; }
       if (!summary) {
-        const E = globalThis.AtriumECO || await globalThis.AtriumLazy?.need?.("AtriumECO");
+        const E = globalThis.WaffleECO || await globalThis.WaffleLazy?.need?.("WaffleECO");
         if (!E) return state;
         if (!current()) { pending = true; return state; }
         // Fresh definitions are needed if the journal has not yet recorded the edit.
@@ -319,7 +319,7 @@ globalThis.AtriumSyncStatus = (() => {
         queue(300);
       }
     };
-    if (globalThis.AtriumPower?.onChange) AtriumPower.onChange(visibility);
+    if (globalThis.WafflePower?.onChange) WafflePower.onChange(visibility);
     else document.addEventListener?.("visibilitychange", visibility);
     host.addRenderer((d, info) => {
       if (info?.active === false) return null;
@@ -364,7 +364,7 @@ globalThis.AtriumSyncStatus = (() => {
   let groupCache = null, labelDoc = null;
   function groupArtwork(doc, defs) {
     const project = H.project(), revision = H.revision?.(), groups = doc.sync.clusters, old = groupCache;
-    const store = globalThis.AtriumUndoStore, version = store?.documentVersions?.(doc, project, true);
+    const store = globalThis.WaffleUndoStore, version = store?.documentVersions?.(doc, project, true);
     const transient = H.drag?.()?.before;
     const sameOwner = old?.project === project && old.doc === doc && old.groups === groups && old.outline === doc.outline &&
       old.defs === defs && old.items === doc.items && old.length === doc.items.length;
@@ -473,7 +473,7 @@ globalThis.AtriumSyncStatus = (() => {
     if (!card) return;
     const c = card; card = null;
     c.classList.add("is-leaving");
-    setTimeout(() => c.remove(), globalThis.AtriumMotion?.duration?.("fast") ?? 140);
+    setTimeout(() => c.remove(), globalThis.WaffleMotion?.duration?.("fast") ?? 140);
   }
   function hint(o = {}) {
     if (!hasDOM() || hintOff() || !H) return false;
@@ -501,6 +501,6 @@ globalThis.AtriumSyncStatus = (() => {
     H.redraw?.();
     return true;
   }
-  if (hasDOM() && globalThis.AtriumNavCommon?.ready) AtriumNavCommon.ready(install);
+  if (hasDOM() && globalThis.WaffleNavCommon?.ready) WaffleNavCommon.ready(install);
   return {state: () => ({...state}), refresh, schedule, hint, closeHint, clusters, boardPrint, sheetsPrint, install};
 })();

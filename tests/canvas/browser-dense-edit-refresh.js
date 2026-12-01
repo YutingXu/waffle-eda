@@ -12,14 +12,14 @@ module.exports = async function denseEditRefresh(browser) {
     await context.route("**/pcb/pcb-text-rich.js",async route=>{await richText;await route.continue();},{times:1});
     const page = await context.newPage(), errors=[];
     page.on("pageerror",error=>errors.push(error.message));
-    await page.addInitScript(()=>{globalThis.__atriumPowerState={occluded:true};});
+    await page.addInitScript(()=>{globalThis.__wafflePowerState={occluded:true};});
     await page.goto(pathToFileURL(path.join(__dirname,"../../app/index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.locator("#doc-name",{hasText:"Sensor board"}).waitFor();
     const initial = await page.evaluate(async()=>{
-      const panel=document.getElementById("inspector"), h=AtriumNavHost;
+      const panel=document.getElementById("inspector"), h=WaffleNavHost;
       const before=panel.childElementCount, c=h.canvas(), ctx=c.getContext("2d");
-      const top=AtriumPCBAppearance.color("Top").match(/[\da-f]{2}/gi).map(hex=>parseInt(hex,16));
+      const top=WafflePCBAppearance.color("Top").match(/[\da-f]{2}/gi).map(hex=>parseInt(hex,16));
       const hasCopper=()=>{
         const data=ctx.getImageData(0,0,c.width,c.height).data;
         for(let i=0;i<data.length;i+=4)
@@ -31,16 +31,16 @@ module.exports = async function denseEditRefresh(browser) {
       const closed=panel.childElementCount;
       h.act("toggle-right");h.redraw();await h.prepareLaunch();
       const controls=!!panel.querySelector("#selection-filter"), board=panel.textContent.includes("Board"), copper=hasCopper();
-      const visible=AtriumPower.visible();
-      AtriumPower.host({occluded:false});
+      const visible=WafflePower.visible();
+      WafflePower.host({occluded:false});
       return {before,closed,controls,board,paintedBefore,copper,visible};
     });
     assert.deepEqual(initial,{before:0,closed:0,controls:true,board:true,paintedBefore:false,copper:true,visible:false},
       "the first native paint prepares the board and visible Properties dock while the window is still occluded");
     await page.evaluate(async()=>{
-      const h=AtriumNavHost, A=Atrium, p=h.project(), d=h.doc();
-      await AtriumLazy.need(["AtriumUndoStore","AtriumSyncStatus","AtriumNavigator","AtriumDock"]);
-      AtriumPower.setMode("always");
+      const h=WaffleNavHost, A=Waffle, p=h.project(), d=h.doc();
+      await WaffleLazy.need(["WaffleUndoStore","WaffleSyncStatus","WaffleNavigator","WaffleDock"]);
+      WafflePower.setMode("always");
       const [left,top,right,bottom]=A.bounds(d.outline)||[0,0,36,22];
       const def=p.library.find(item=>item.footprint?.pads?.length);
       const parts=Array.from({length:4},(_,i)=>({...A.instantiate(p,def,[right+4+i*4,top+5]),id:"audit-part-"+i,ref:"Z"+(i+1),value:"Audit component"}));
@@ -58,7 +58,7 @@ module.exports = async function denseEditRefresh(browser) {
       const moduleLoaded=h.moduleLoaded;
       h.moduleLoaded=(...args)=>{
         moduleLoaded(...args);
-        if(args[0]&&globalThis.AtriumPCBTextRich)probe.richTextRefresh=true;
+        if(args[0]&&globalThis.WafflePCBTextRich)probe.richTextRefresh=true;
       };
       for(const method of ["find","filter","map",Symbol.iterator]){
         const original=d.items[method];
@@ -105,7 +105,7 @@ module.exports = async function denseEditRefresh(browser) {
         comment(){if(!h.edit(()=>{parts[0].value="Changed audit component";},"Rename a component comment",[parts[0]]))throw Error("Comment edit failed");},
         position:()=>parts.map(i=>[i.x,i.y]),
         expectedRect(){
-          const [x,y,r,b]=AtriumSyncStatus.clusters(d,h.defs())[0].box;
+          const [x,y,r,b]=WaffleSyncStatus.clusters(d,h.defs())[0].box;
           return [x-1.2,y-1.2,r-x+2.4,b-y+2.4];
         },
         output(){
@@ -123,7 +123,7 @@ module.exports = async function denseEditRefresh(browser) {
       await panels.locator('[data-dock-target="'+id+'"]').click();
     };
     const openProps=()=>showPanel("properties");
-    const closeDock=()=>page.evaluate(()=>{if(!document.body.classList.contains("hide-right"))AtriumNavHost.act("toggle-right");});
+    const closeDock=()=>page.evaluate(()=>{if(!document.body.classList.contains("hide-right"))WaffleNavHost.act("toggle-right");});
     const read=()=>page.evaluate(()=>denseEdit.output());
     const settle=()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
     const edit=method=>page.evaluate(async method=>{denseEdit.reset();await denseEdit.frame(()=>denseEdit[method]());},method);
@@ -142,7 +142,7 @@ module.exports = async function denseEditRefresh(browser) {
     await edit("reshape");
     // Let the real lazy notification run while the filter is still focused.
     releaseRichText();
-    await page.evaluate(()=>AtriumLazy.need("AtriumPCBTextRich"));
+    await page.evaluate(()=>WaffleLazy.need("WafflePCBTextRich"));
     await page.waitForFunction(()=>denseEdit.richTextRefresh);
     const visible=await read();
     assert.deepEqual(visible.overview,visible.fresh);
@@ -150,7 +150,7 @@ module.exports = async function denseEditRefresh(browser) {
     assert.equal(visible.replacements,0,"a collapsed overview keeps its DOM for a same-net reshape");
     assert.equal(await chip.evaluate(node=>node===document.activeElement),true,"the selection filter keeps focus");
     const forced=await page.evaluate(()=>{
-      const h=AtriumNavHost, defs=h.defs();
+      const h=WaffleNavHost, defs=h.defs();
       denseEdit.reset();
       h.moduleLoaded();
       return {replacements:denseEdit.inspectorReplacements,definitionsReplaced:h.defs()!==defs};
@@ -186,17 +186,17 @@ module.exports = async function denseEditRefresh(browser) {
     await openProps();
     await sameCount();
     for (const [action, expected] of [["undo",closed.fresh[1]-1],["redo",closed.fresh[1]]]) {
-      await page.evaluate(action=>AtriumNavHost.act(action),action);
+      await page.evaluate(action=>WaffleNavHost.act(action),action);
       await page.waitForFunction(count=>denseEdit.fullCounts()[1]===count,expected);
       await sameCount();
     }
-    await page.evaluate(()=>{AtriumPower.host({occluded:true});denseEdit.reset();denseEdit.append("-covered");});
+    await page.evaluate(()=>{WafflePower.host({occluded:true});denseEdit.reset();denseEdit.append("-covered");});
     await settle();
     const covered=await read();
     assert.equal(covered.replacements,0,"the covered editor deferred Properties");
     assert.equal(covered.painted,undefined,"the covered editor deferred the canvas frame");
     assert.equal(covered.fresh[1],covered.overview[1]+1);
-    await page.evaluate(()=>AtriumPower.host({occluded:false}));
+    await page.evaluate(()=>WafflePower.host({occluded:false}));
     await sameCount();
 
     await showPanel("components");
@@ -208,14 +208,14 @@ module.exports = async function denseEditRefresh(browser) {
     assert.equal(await part.textContent(),old);
     await edit("comment");
     await part.filter({hasText:"Changed audit component"}).waitFor();
-    await page.evaluate(()=>AtriumNavHost.act("undo"));
+    await page.evaluate(()=>WaffleNavHost.act("undo"));
     await part.filter({hasText:"Audit component",hasNotText:"Changed"}).waitFor();
-    await page.evaluate(()=>AtriumNavHost.act("redo"));
+    await page.evaluate(()=>WaffleNavHost.act("redo"));
     await part.filter({hasText:"Changed audit component"}).waitFor();
 
     await closeDock();await settle();
     const canvas=await page.locator("#canvas").boundingBox(), point=(x,y)=>[canvas.x+x,canvas.y+y];
-    await page.evaluate(()=>AtriumNavHost.act("measure"));
+    await page.evaluate(()=>WaffleNavHost.act("measure"));
     await page.mouse.click(...point(canvas.width*.33,canvas.height*.65));
     await settle();
     await page.evaluate(()=>denseEdit.reset());
@@ -227,7 +227,7 @@ module.exports = async function denseEditRefresh(browser) {
     const duringMeasure=await read();
     assert.deepEqual(duringMeasure.reads,[],"Measure restores the same group geometry without a board walk");
     assert.deepEqual(duringMeasure.painted,duringMeasure.expected);
-    await page.evaluate(()=>AtriumNavHost.act("select"));await settle();
+    await page.evaluate(()=>WaffleNavHost.act("select"));await settle();
 
     const start=await page.evaluate(()=>denseEdit.position());
     await page.mouse.move(...point(...duringMeasure.label));
@@ -240,7 +240,7 @@ module.exports = async function denseEditRefresh(browser) {
     assert(placed.expected[0]>duringMeasure.expected[0]);
     assert.deepEqual(placed.painted,placed.expected,"the committed group move renders the same new geometry as a full evaluation");
     assert.deepEqual(end.map(([x,y],i)=>[x-start[i][0],y-start[i][1]]),start.map(()=>[5,0]));
-    await page.evaluate(()=>AtriumNavHost.act("undo"));
+    await page.evaluate(()=>WaffleNavHost.act("undo"));
     await page.waitForFunction(before=>JSON.stringify(denseEdit.position())===JSON.stringify(before),start);
     await settle();
     const restored=await read();

@@ -1,7 +1,7 @@
 "use strict";
 
-globalThis.AtriumLibraryEditor = (() => {
-  const A=Atrium,lead=2.54;
+globalThis.WaffleLibraryEditor = (() => {
+  const A=Waffle,lead=2.54;
   const padShapes=["round","rect","roundrect","octagon"];
   const round=n=>Number(n.toFixed(8));
   const path=(points,style,closed=false,fill=false)=>({kind:"path",points,style,closed,fill});
@@ -79,11 +79,11 @@ globalThis.AtriumLibraryEditor = (() => {
     return {id:d.id,name,prefix,value,category:"Project components",pinLayout:{version:1,bodyWidth:width},symbol,footprint:{name:footprint,pads,shapes}};
   }
   function open({library,target,commit}){
-    const el=(tag,t,cls)=>AtriumNavCommon.el(tag, t, cls);
+    const el=(tag,t,cls)=>WaffleNavCommon.el(tag, t, cls);
     const button=(label,fn)=>{const node=el("button",label);node.type="button";node.onclick=fn;return node;};
     const listButton=(label,fn)=>{
       const node=button(label,fn);
-      return globalThis.AtriumUI?.button(node,"secondary","sm")??node;
+      return globalThis.WaffleUI?.button(node,"secondary","sm")??node;
     };
     const dlg=el("dialog");dlg.className="work-dialog library-editor";dlg.setAttribute("aria-label","New component");
     let source=null,d=draft(null),tab="schematic",page=0,frame=0;
@@ -124,7 +124,7 @@ globalThis.AtriumLibraryEditor = (() => {
       if(!dlg.isConnected)return;
       try{
         const def=d.custom?build({...d,name:d.name.trim()||"Component"}):source;
-        if(A.geometries(def,tab)){preview.hidden=false;AtriumCanvas.preview(preview,def,tab);}else preview.hidden=true;
+        if(A.geometries(def,tab)){preview.hidden=false;WaffleCanvas.preview(preview,def,tab);}else preview.hidden=true;
         status.textContent="";
       }catch(error){preview.hidden=true;status.textContent=error.message;}
     }
@@ -181,7 +181,7 @@ globalThis.AtriumLibraryEditor = (() => {
     dlg.append(caption,label("Start from",start),meta,controls,preview,region,status,footer);dlg.onclose=()=>dlg.remove();
     document.body.append(dlg);render();
     const initialFocus=meta.querySelector("input");
-    globalThis.AtriumShell?.adoptDialog?.(dlg, {title:caption, body:[meta,controls,preview,region,status], actions:footer, initialFocus, defaultAction:false});
+    globalThis.WaffleShell?.adoptDialog?.(dlg, {title:caption, body:[meta,controls,preview,region,status], actions:footer, initialFocus, defaultAction:false});
     dlg.showModal();initialFocus?.focus();
   }
   return {open,draft,build,freshRow};

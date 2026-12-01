@@ -2,24 +2,24 @@
 // Net intent index (docs/design/net-intent.md §4–§6, phases P1/P2): what the project's nets say, with the
 // evidence behind it, for suggestions (Signals panel), learned naming conventions (the Naming view), name
 // completion and the intent insights (insights-intent.js). net-intent.js reads one name; this module reads
-// the project. DOM-free, deterministic, lazy (loaded with AtriumNetIntent).
+// the project. DOM-free, deterministic, lazy (loaded with WaffleNetIntent).
 //
-//   facts(project, defs?) -> F   per document, memoised on the undo journal (AtriumUndoStore):
+//   facts(project, defs?) -> F   per document, memoised on the undo journal (WaffleUndoStore):
 //     a schematic sheet is re-read only when one of its electrical objects changed, a board part is patched
 //     alone; F = {names: Map(name -> {n, power, port, label, wire, board, items}), pins: Map(net -> [pin]),
 //     boardPins, twoPin, aliases, gen}
 //   conventions(project, F?) -> {stored, learned: [card], effective}   learned = §6.2 inference
-//   classify(name, effective?) -> reading   AtriumNetIntent.read with the project dictionary applied
+//   classify(name, effective?) -> reading   WaffleNetIntent.read with the project dictionary applied
 //   suggest(project, {used?, F?}) -> [suggestion]   diff / bus / rail / ground (§8), declines removed;
 //     recomputed per stem bucket whose names changed
 //   complete(project, typed, {kind, limit}) -> [{name, why, score}]   names for a label, port or power port
-//   accept / decline / setConvention ... (project, ...) -> message: one AtriumSignals.edit each
+//   accept / decline / setConvention ... (project, ...) -> message: one WaffleSignals.edit each
 // Inferred intent is advice: DRC, the router and ECO read confirmed Signals only (signal.intent).
-globalThis.AtriumNetIntentIndex = (() => {
-  const G = globalThis, N = () => G.AtriumNetIntent, A = () => G.Atrium;
-  const AtriumI18n = G.AtriumI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
+globalThis.WaffleNetIntentIndex = (() => {
+  const G = globalThis, N = () => G.WaffleNetIntent, A = () => G.Waffle;
+  const WaffleI18n = G.WaffleI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
   // ")" is ")" after a placeholder (scripts/i18n-extract.py ends a define() table at the first "})").
-  const t = AtriumI18n.define({
+  const t = WaffleI18n.define({
     "intent.why.name": "by its name",
     "intent.why.names": "by their names",
     "intent.why.pin": "by pin {pin} on {ref}",
@@ -85,7 +85,7 @@ globalThis.AtriumNetIntentIndex = (() => {
     return m;
   }
   function sheetFacts(project, sheet, defs) {
-    const S = G.AtriumSchObjects, conn = A().sheetNets?.(project, sheet, defs) || A().connectivity(sheet, defs);
+    const S = G.WaffleSchObjects, conn = A().sheetNets?.(project, sheet, defs) || A().connectivity(sheet, defs);
     const pins = [], names = new Map(), twoPin = [], aliases = [];
     const addName = (name, kind, item, at) => {
       if (!name) return;
@@ -175,7 +175,7 @@ globalThis.AtriumNetIntentIndex = (() => {
   const docMemo = new WeakMap();
   let stats = {sheets: 0, boards: 0, patched: 0, reused: 0, buckets: 0};
   function docFacts(doc, defs, project) {
-    const U = G.AtriumUndoStore, e = docMemo.get(doc), lib = project?.library;
+    const U = G.WaffleUndoStore, e = docMemo.get(doc), lib = project?.library;
     const fresh = () => { const f = doc.kind === "pcb" ? (stats.boards++, boardFacts(doc, defs)) : (stats.sheets++, sheetFacts(project, doc, defs)); f.gen = (e?.f.gen || 0) + 1; return f; };
     let f = null, v = null, ch = null;
     if (U?.changed && U.documentVersions) {
@@ -482,7 +482,7 @@ globalThis.AtriumNetIntentIndex = (() => {
   const regMemo = new WeakMap();
   function regulatorVoltages(F, conv, board) {
     let state = regMemo.get(F);
-    const locale = G.AtriumI18n?.locale?.();
+    const locale = G.WaffleI18n?.locale?.();
     if (!state || state.conv !== conv || state.locale !== locale) {
       state = {conv, locale, schematic: findRegulators(F, conv, F.pins, F.twoPin), boards: new Map()};
       regMemo.set(F, state);
@@ -590,7 +590,7 @@ globalThis.AtriumNetIntentIndex = (() => {
     return out;
   }
   function storedNets(project) {
-    const out = new Set(), S = G.AtriumSignals;
+    const out = new Set(), S = G.WaffleSignals;
     let st = null;
     try { st = S ? S.effective?.(project) || (project?.signals ? null : S.fromLegacy?.(project)) : project?.signals; } catch { st = project?.signals || null; }
     for (const s of st?.signals || []) for (const l of s.legs || []) for (const n of l.nets || []) out.add(n);
@@ -603,9 +603,9 @@ globalThis.AtriumNetIntentIndex = (() => {
     return out.filter(x => { const nv = storedConventions(project).never; return x.kind === "diff" ? !nv.pair.includes(x.value) : x.kind === "bus" ? !nv.bus.includes(x.value) : !nv.kinds.includes(x.kind); });
   }
 
-  // ------------------------------------------------------------------ store edits (one AtriumSignals.edit each)
-  const S = () => G.AtriumSignals || fail("Signals are not loaded.");
-  const uid = () => G.Atrium.id();
+  // ------------------------------------------------------------------ store edits (one WaffleSignals.edit each)
+  const S = () => G.WaffleSignals || fail("Signals are not loaded.");
+  const uid = () => G.Waffle.id();
   function uniqueName(st, base) { const used = new Set(st.signals.map(s => lower(s.name))); let n = base || "SIG", i = 2; while (used.has(lower(n))) n = base + "_" + i++; return n; }
   const tallyKey = g => g.kind + ":" + (g.kind === "diff" ? g.pattern : g.kind === "bus" ? g.stem : "");
   function count(st, g, slot) {
@@ -780,7 +780,7 @@ globalThis.AtriumNetIntentIndex = (() => {
   // reproducible across project copies. Approving a later revision in the library leaves that choice intact.
   function useGroupConventions(project, id) {
     if (id == null) return setConventions(project, c => { delete c.group; return t("intent.done.group_off"); });
-    const source = G.AtriumGroupLocal?.libraries().find(lib => lib.id === id);
+    const source = G.WaffleGroupLocal?.libraries().find(lib => lib.id === id);
     if (!source?.naming) fail(t("intent.group.unavailable"));
     const {key, rev, conventions: data} = source.naming;
     return setConventions(project, c => {
@@ -829,7 +829,7 @@ globalThis.AtriumNetIntentIndex = (() => {
 
   // ------------------------------------------------------------------ Create from nets (Signals panel)
   // Chosen nets become a differential pair (two nets, polarity by name; or every name pair among more nets),
-  // a bus (natural order) or a tag on each net: one AtriumSignals.edit, the same records and counts as
+  // a bus (natural order) or a tag on each net: one WaffleSignals.edit, the same records and counts as
   // accepting the matching suggestion (intent confirmed, source "user").
   const orderedNets = o => [...new Set((o.nets || []).map(n => String(n || "").trim()).filter(Boolean))];
   /** @param {{kind?: string, nets?: string[], name?: string, tag?: string}} o */
@@ -938,4 +938,4 @@ globalThis.AtriumNetIntentIndex = (() => {
     portableConventions, groupProposal, useGroupConventions,
     acceptInto, declineInto, renderRail, railStyleOf, renderLow, lowStyleOf, hash, headless, stats: () => ({...stats}), resetStats: () => { stats = {sheets: 0, boards: 0, patched: 0, reused: 0, buckets: 0}; }});
 })();
-if (typeof module !== "undefined") module.exports = globalThis.AtriumNetIntentIndex;
+if (typeof module !== "undefined") module.exports = globalThis.WaffleNetIntentIndex;

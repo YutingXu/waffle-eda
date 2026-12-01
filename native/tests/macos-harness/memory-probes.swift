@@ -166,7 +166,7 @@ import WebKit
         h.d.window.orderFrontRegardless()
         NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: h.d.window)
         h.d.web.viewDidUnhide()
-        _ = await h.js("globalThis.AtriumPower?.host({occluded: false}); return true")
+        _ = await h.js("globalThis.WafflePower?.host({occluded: false}); return true")
         let webKit = Bundle(for: WKWebView.self)
         if #available(macOS 13.3, *) { h.d.web.isInspectable = true }
         emit("metadata", ["revision": env["HARNESS_MEMORY_REV"] ?? "unknown", "durationSec": duration, "editCadenceSec": cadence,
@@ -207,7 +207,7 @@ import WebKit
                 return
             }
             lastStarted = roundStarted
-            guard var row = await check("AtriumPower.host({occluded: false}); return await __nativeMemory.round(round);", ["round": round]) else { return }
+            guard var row = await check("WafflePower.host({occluded: false}); return await __nativeMemory.round(round);", ["round": round]) else { return }
             row["round"] = round
             row["startedSec"] = roundStarted
             row["roundSec"] = elapsed - roundStarted
@@ -235,7 +235,7 @@ import WebKit
         await inspectorSample()
         emit("complete", ["activeSeconds": editsEnd - start, "idleSeconds": elapsed - editsEnd])
         await recordLoadedSources("after idle settling")
-        _ = await h.js("globalThis.AtriumHost?.setDirty?.(false); return true")
+        _ = await h.js("globalThis.WaffleHost?.setDirty?.(false); return true")
         h.d.window.isDocumentEdited = false
     }
 }

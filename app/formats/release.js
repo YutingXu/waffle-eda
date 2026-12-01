@@ -1,8 +1,8 @@
 "use strict";
 
-// AtriumRelease: pre-flight gates, versioned release packages and the release history behind
+// WaffleRelease: pre-flight gates, versioned release packages and the release history behind
 // File › Release… (release-ui.js). DOM-free: the MCP tools `release` and `list_releases` and the
-// tests run it headless. It drives AtriumOutputJobs (output-jobs.js) and adds:
+// tests run it headless. It drives WaffleOutputJobs (output-jobs.js) and adds:
 //
 //   packageName(project, set, {revision, variant, date})  -> "<project>-<revision>-<variant>-<date>"
 //       (the variant segment is left out when the project has no assembly variants)
@@ -19,20 +19,20 @@
 //       signal (AbortSignal), progress(e), files (false: names only).
 //   list(project) / add(project, record)   project.releases (newest last, at most 200)
 //   compare(a, b, {before, after})   -> {files: {added, removed, changed, same}, bom: {added, removed, changed},
-//       design: AtriumDiff summary when both designs are given (else null), notes}
+//       design: WaffleDiff summary when both designs are given (else null), notes}
 //   createCache()                   -> per-output results keyed by an input hash (see inputHash)
 //   inputHash(slices, kind, options, vars, variantKey) -> the cache key of one output
 //   designHash(project) / rulesHash(project, board)
 //
 // Records (project.releases) are small: names, hashes, gates, overrides and a BOM snapshot per
 // variant, never the files. The files and the full design live in the package and in Git.
-globalThis.AtriumRelease = (() => {
+globalThis.WaffleRelease = (() => {
   const VERSION = 1, MAX_RECORDS = 200, MAX_FILES = 2000;
-  const J = () => globalThis.AtriumOutputJobs || fail("Release needs output-jobs.js.");
+  const J = () => globalThis.WaffleOutputJobs || fail("Release needs output-jobs.js.");
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const str = v => typeof v === "string";
   const fail = m => { throw Error(m); };
-  const plural = (n, w, ws) => globalThis.AtriumI18n?.plural?.(n, w, ws || w + "s") ?? n + " " + (n === 1 ? w : ws || w + "s");
+  const plural = (n, w, ws) => globalThis.WaffleI18n?.plural?.(n, w, ws || w + "s") ?? n + " " + (n === 1 ? w : ws || w + "s");
 
   // ---------------------------------------------------------------- hashing
   // Canonical JSON (sorted keys) so the same design always hashes the same.
@@ -56,8 +56,8 @@ globalThis.AtriumRelease = (() => {
   }
   const designHash = project => hash({top: topLevel(project), docs: project.documents || []});
   function rulesHash(project, board) {
-    const R = globalThis.AtriumRules;
-    let rules = board ? globalThis.AtriumRules?.stored?.(board, project) ?? null : null;
+    const R = globalThis.WaffleRules;
+    let rules = board ? globalThis.WaffleRules?.stored?.(board, project) ?? null : null;
     try { if (R?.effective && board) rules = R.effective(board, project) || rules; } catch { /* the stored rules */ }
     return hash(rules || {});
   }
@@ -89,7 +89,7 @@ globalThis.AtriumRelease = (() => {
       if (kind === "erc") {
         // ERC checks board placements against schematic parts. Scoped electrical rules
         // and calculated fields can also read board geometry.
-        const scoped = ctx.calculationSnapshot || globalThis.AtriumERC?.usesBoardScopes?.(project);
+        const scoped = ctx.calculationSnapshot || globalThis.WaffleERC?.usesBoardScopes?.(project);
         const pcb = scoped ? boards ??= ctx.boards.map(owner) : boardParts ??= hash(partsOf("pcb"));
         return hash([top, docs.filter(doc => doc.kind === "schematic").map(owner), pcb]);
       }
@@ -128,7 +128,7 @@ globalThis.AtriumRelease = (() => {
   }
 
   // ---------------------------------------------------------------- names and variants
-  const V = () => globalThis.AtriumVariants;
+  const V = () => globalThis.WaffleVariants;
   const variantList = project => V()?.list(project) || (Array.isArray(project?.variants) ? project.variants.filter(v => plain(v) && str(v.id)) : []);
   function targets(project, set, choice) {
     const want = choice ?? set?.variants ?? "active", all = variantList(project);
@@ -182,7 +182,7 @@ globalThis.AtriumRelease = (() => {
   function drcCheck(project, set) {
     const board = boardOf(project, set);
     if (!board) return check("drc", "Design rules (DRC)", "skip", "The project has no board layout.");
-    const R = globalThis.AtriumRules;
+    const R = globalThis.WaffleRules;
     if (!R) return check("drc", "Design rules (DRC)", "skip", "The rules engine is not loaded.");
     const prepared = R.reportInput(board, {project, limit: 200});
     const result = prepared.result, waived = prepared.waived.length;
@@ -192,11 +192,11 @@ globalThis.AtriumRelease = (() => {
       {action: "drc", label: "Open DRC"});
   }
   function ercCheck(project, calculationSnapshot) {
-    const E = globalThis.AtriumERC;
+    const E = globalThis.WaffleERC;
     if (!(project.documents || []).some(d => d.kind === "schematic")) return check("erc", "Electrical rules (ERC)", "skip", "The project has no schematic.");
     if (!E) return check("erc", "Electrical rules (ERC)", "skip", "The electrical rules check is not loaded.");
     const r = E.run(project, calculationSnapshot ? {calculationSnapshot} : undefined);
-    const C = globalThis.AtriumChecks, W = globalThis.AtriumWaivers;
+    const C = globalThis.WaffleChecks, W = globalThis.WaffleWaivers;
     const assertions = C && W ? r.messages.filter(m => m.check === "calculationAssertion" && !m.detail?.scopeDiagnostic).map(m => C.fromERC(m)).filter(Boolean) : [];
     const waived = new Set(assertions.length ? W.match(project, assertions).waived.map(x => x.violation.raw) : []);
     const msgs = r.messages.filter(m => m.check !== "summary" && !waived.has(m));
@@ -207,7 +207,7 @@ globalThis.AtriumRelease = (() => {
       items, {action: "compile", label: "Open Messages"});
   }
   function bomCheck(project, set, tgts) {
-    const B = globalThis.AtriumBOM;
+    const B = globalThis.WaffleBOM;
     if (!B) return check("bom", "BOM completeness", "skip", "The bill of materials module is not loaded.");
     const vendor = set?.package?.mode === "vendor" ? set.package.vendor : null, items = [];
     let lines = 0, missing = 0, dup = 0, mismatch = 0, lcsc = 0;
@@ -299,15 +299,15 @@ globalThis.AtriumRelease = (() => {
     const checks = [run("drc", () => drcCheck(project, set)), run("erc", () => ercCheck(project, opts.calculationSnapshot)), run("bom", () => bomCheck(project, set, tgts)),
       run("variants", () => variantCheck(project, set, choice)), run("placeholders", () => placeholderCheck(project, set)), run("git", () => gitCheck(opts)),
       // fab-presets: DFM against the board's fab preset (dfm.js); absent when no preset applies.
-      ...(globalThis.AtriumDFM?.releaseGate ? [run("dfm", () => AtriumDFM.releaseGate(project, set, check))].filter(Boolean) : []), outputsCheck(set)];
+      ...(globalThis.WaffleDFM?.releaseGate ? [run("dfm", () => WaffleDFM.releaseGate(project, set, check))].filter(Boolean) : []), outputsCheck(set)];
     return {checks, ok: !checks.some(c => c.status === "fail"), targets: tgts};
   }
   async function preflightAsync(project, ref, opts = {}) {
-    const set = J().resolve(project, ref, opts), board = boardOf(project, set), R = globalThis.AtriumRules;
+    const set = J().resolve(project, ref, opts), board = boardOf(project, set), R = globalThis.WaffleRules;
     // The DRC gate checks every rule: load the optional modules the board's rules use first.
-    if (board && R && set.gates?.drc !== false) await globalThis.AtriumDRC?.prepare?.(R.stored(board, project) || R.defaults());
+    if (board && R && set.gates?.drc !== false) await globalThis.WaffleDRC?.prepare?.(R.stored(board, project) || R.defaults());
     const calculationSnapshot = set.gates?.erc === false ? null :
-      await globalThis.AtriumERC?.prepareCalculations?.(project, {signal: opts.signal});
+      await globalThis.WaffleERC?.prepareCalculations?.(project, {signal: opts.signal});
     return preflight(project, set, {...opts, calculationSnapshot});
   }
   // Failed checks that no override (with a reason) covers.
@@ -320,19 +320,19 @@ globalThis.AtriumRelease = (() => {
   // The ODB++ writer lives in the translator worker. The file-script worker services the older generators.
   const FILE_WORKER_KINDS = new Set(["gerber", "ipc2581", "step", "kicad", "pnp", "assembly"]);
   const WORKER_KINDS = new Set([...FILE_WORKER_KINDS, "odb"]);
-  const WORKER_GLOBALS = globalThis.AtriumReleaseWorkerModules;
+  const WORKER_GLOBALS = globalThis.WaffleReleaseWorkerModules;
   let workerUrl = null;
   try { workerUrl = typeof document !== "undefined" && document.currentScript?.src ? new URL("../workers/release-worker.js", document.currentScript.src).href : null; } catch { workerUrl = null; }
   // A worker that does not report its scripts loaded in this long is given up (the page makes the outputs).
   const START_MS = 15000;
   // One worker per release run; it keeps the project and the fabrication model between outputs.
-  // Started through AtriumWorkerPool.script() (worker-pool.js, a lazy dependency): WKWebView and
+  // Started through WaffleWorkerPool.script() (worker-pool.js, a lazy dependency): WKWebView and
   // WebKitGTK never start a worker from the file:// URL itself.
   function startWorker(project) {
     if (!workerUrl || typeof Worker !== "function" || !WORKER_GLOBALS) return null;
     const want = WORKER_GLOBALS.filter(([g]) => globalThis[g]).map(([g]) => g);
     let w;
-    try { w = globalThis.AtriumWorkerPool?.script ? globalThis.AtriumWorkerPool.script(workerUrl) : new Worker(workerUrl); } catch { return null; }
+    try { w = globalThis.WaffleWorkerPool?.script ? globalThis.WaffleWorkerPool.script(workerUrl) : new Worker(workerUrl); } catch { return null; }
     let seq = 0, broken = false, reason = "";
     const waiting = new Map();
     const ready = new Promise(resolve => {
@@ -384,7 +384,7 @@ globalThis.AtriumRelease = (() => {
       close() { inner?.stop(); inner = null; }
     };
   }
-  const translatorWorker = () => !!globalThis.document && !!globalThis.AtriumLazy;
+  const translatorWorker = () => !!globalThis.document && !!globalThis.WaffleLazy;
   function workerFor(opts, project, inputs) {
     let started = false, worker;
     return {
@@ -400,11 +400,11 @@ globalThis.AtriumRelease = (() => {
     };
   }
   function currentDesign(project, settling = false) {
-    const host = globalThis.AtriumNavHost;
+    const host = globalThis.WaffleNavHost;
     if (!host || host.project?.() !== project) return () => true;
     const revision = host.authoredRevision || (settling ? null : host.revision);
     const stamp = revision?.();
-    return () => globalThis.AtriumNavHost?.project?.() === project && (!revision || revision() === stamp);
+    return () => globalThis.WaffleNavHost?.project?.() === project && (!revision || revision() === stamp);
   }
   // The runAsync hook: an output comes from the cache, else the worker, else the page.
   function interceptor({inputs, cache, workers, stats, set, date, revision, current, signal, provenance}) {
@@ -414,7 +414,7 @@ globalThis.AtriumRelease = (() => {
     const intercept = async (out, ctx, fallback, effective = ctx) => {
       if (signal?.aborted || !current()) return {skip: "Cancelled."};
       const canOffload = WORKER_KINDS.has(out.kind), translated = canOffload && translatorWorker();
-      const host = globalThis.AtriumNavHost;
+      const host = globalThis.WaffleNavHost;
       // A folder's translator can discover retained records even before the caller has loaded them.
       const folder = translated && host?.project?.() === effective.project ? host.folderProject?.() : null;
       const key = canOffload && (retainedSource || folder?.hasImportIndexes?.()) ? null : outputKey(inputs, out, ctx);
@@ -424,7 +424,7 @@ globalThis.AtriumRelease = (() => {
       const worker = !translated && !ctx.panel && !retainedSource && FILE_WORKER_KINDS.has(out.kind) ? workers.get() : null;
       let res = null;
       if (translated) {
-        const client = await AtriumLazy.need("AtriumTranslatorClient");
+        const client = await WaffleLazy.need("WaffleTranslatorClient");
         translation ??= client.exportSession?.();
         const request = J().translatedOutput(effective, out, (id, model, options) =>
           (translation || client).export(id,model,{...options,provenance,signal}));
@@ -506,7 +506,7 @@ globalThis.AtriumRelease = (() => {
     if (head.includes(0) && !/^%PDF/.test(latin1(b.subarray(0, 5)))) return J().sha256(b);
     return J().sha256(latin1(b).replace(DATES, "#"));
   }
-  // Stored (uncompressed) entries only. ZIP limits as AtriumSexpr.unzip (sexpr.js): at most 10000
+  // Stored (uncompressed) entries only. ZIP limits as WaffleSexpr.unzip (sexpr.js): at most 10000
   // entries and 512 MB in all (entries may overlap, so the sum is capped), each inside the file.
   function storedEntries(b) {
     const v = new DataView(b.buffer, b.byteOffset, b.byteLength), out = [], floor = Math.max(0, b.length - 65557);
@@ -529,7 +529,7 @@ globalThis.AtriumRelease = (() => {
   // ---------------------------------------------------------------- manifest
   // The app version (about.js); headless hosts pass opts.toolVersion (the MCP reads about.js).
   let hostVersion = null;
-  const toolVersion = () => globalThis.AtriumAbout?.VERSION || hostVersion || "dev";
+  const toolVersion = () => globalThis.WaffleAbout?.VERSION || hostVersion || "dev";
   function waiversOf(project) {
     const out = [];
     for (const d of project.documents || []) if (d.kind === "pcb" && Array.isArray(d.drcWaivers)) for (const w of d.drcWaivers.slice(0, 500))
@@ -537,7 +537,7 @@ globalThis.AtriumRelease = (() => {
     return out;
   }
   function bomSnapshot(project) {
-    const B = globalThis.AtriumBOM;
+    const B = globalThis.WaffleBOM;
     if (!B) return null;
     try {
       const rows = B.build(B.collect(project, {}), {});
@@ -611,7 +611,7 @@ globalThis.AtriumRelease = (() => {
         let out;
         if (zip) {
           const all = [...run.files, {name: name + "/RELEASE.md", data: mdBytes}, {name: name + "/release.json", data: json}];
-          const data = globalThis.AtriumZip.create(all.map(e => ({name: e.name, data: e.data})), {date});
+          const data = globalThis.WaffleZip.create(all.map(e => ({name: e.name, data: e.data})), {date});
           out = [{name: name + ".zip", data}];
         } else out = [...run.files, {name: name + "/RELEASE.md", data: mdBytes}, {name: name + "/release.json", data: json}];
         const pkg = {variant: named ? tg.name : null, name, ok: manifest.ok, report: r, manifest, files: out.map(f => ({name: f.name, bytes: Jo.bytesOf(f.data).length, sha256: Jo.sha256(f.data)})),
@@ -702,8 +702,8 @@ globalThis.AtriumRelease = (() => {
     const notes = [];
     if (a.designHash && a.designHash === b.designHash) notes.push("The design is identical (same design hash).");
     if (a.rulesHash !== b.rulesHash) notes.push("The design rules changed.");
-    if (opts.before && opts.after && globalThis.AtriumDiff) {
-      try { const d = AtriumDiff.compare(opts.before, opts.after); design = {summary: d.summary, changes: d.changes.slice(0, 200).map(c => ({severity: c.severity, category: c.category, text: c.text}))}; }
+    if (opts.before && opts.after && globalThis.WaffleDiff) {
+      try { const d = WaffleDiff.compare(opts.before, opts.after); design = {summary: d.summary, changes: d.changes.slice(0, 200).map(c => ({severity: c.severity, category: c.category, text: c.text}))}; }
       catch (e) { notes.push("Design diff failed: " + e.message); }
     } else if (a.designHash !== b.designHash) notes.push(opts.before && opts.after ? "The design diff engine is not loaded." :
       "For a design diff, both designs are needed: a release made in this session, a Git commit, or the open design.");

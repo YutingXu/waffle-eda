@@ -1,7 +1,7 @@
 "use strict";
 // A small, deterministic presentation of the public Compare result, shared by the worker and MCP.
 // Paths contain only numeric drawing commands, in the same 88 × 46 frame on both sides.
-globalThis.AtriumHistorySummary = (() => {
+globalThis.WaffleHistorySummary = (() => {
   const OPTIONS = Object.freeze({geometry: true, drc: false});
   const VERSION = "history-9";
   const empty = () => ({format: "atrium", version: 1, name: "(none)", documents: [], library: []});
@@ -88,18 +88,18 @@ globalThis.AtriumHistorySummary = (() => {
       if (ring.length < 3 || paths.length >= 52) continue;
       const stride = Math.max(1, Math.ceil(ring.length / 23)), pts = [];
       for (let i = 0; i < ring.length; i++) {
-        const p = owner ? Atrium.world(flipped ? [ring[i][0], -ring[i][1]] : ring[i], owner) : ring[i];
+        const p = owner ? Waffle.world(flipped ? [ring[i][0], -ring[i][1]] : ring[i], owner) : ring[i];
         x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]);
         x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]);
         if (!(i % stride) || i === ring.length - 1) pts.push(p);
       }
-      paths.push({box: Atrium.bounds(pts), path: pts, closed: true});
+      paths.push({box: Waffle.bounds(pts), path: pts, closed: true});
     }
     return paths.length ? {box:[x0,y0,x1,y1], paths} : null;
   }
   function boardProfile(doc) {
     if (!doc) return null;
-    const B = globalThis.AtriumBoardShape, native = B?.fresh(doc);
+    const B = globalThis.WaffleBoardShape, native = B?.fresh(doc);
     return ringsShape(native ? B.profileContours(native).map(c => B.flattenContour(c, .1)) : [doc.outline || []]);
   }
   function bodyOutline(body, owner) {
@@ -112,7 +112,7 @@ globalThis.AtriumHistorySummary = (() => {
     let box = null;
     for (const b of owner.bodies3d) {
       const prior = previous.get(b.sourceRecord);
-      if (prior && AtriumDiff.same(prior, b)) continue;
+      if (prior && WaffleDiff.same(prior, b)) continue;
       const shape = bodyOutline(b, placed ? owner : null);
       if (shape) { box = union(box, shape.box); paths.push(...shape.paths.slice(0, 52 - paths.length)); }
     }
@@ -133,7 +133,7 @@ globalThis.AtriumHistorySummary = (() => {
 
   function tile(doc, defs, shapes, view, whole) {
     if (!doc) return null;
-    const A = globalThis.Atrium, D = globalThis.AtriumDiff, context = [], changed = [];
+    const A = globalThis.Waffle, D = globalThis.WaffleDiff, context = [], changed = [];
     const add = (geometry, active) => {
       const bucket = active ? changed : context;
       for (const g of geometry?.paths || [geometry]) {
@@ -165,9 +165,9 @@ globalThis.AtriumHistorySummary = (() => {
         }
         const def = A.gate(g, item);
         for (const s of (def.shapes || []).slice(0, 12)) {
-          const native = s.regionShape && globalThis.AtriumBoardShape?.regionOf(s);
+          const native = s.regionShape && globalThis.WaffleBoardShape?.regionOf(s);
           if (native) {
-            add(ringsShape(AtriumBoardShape.profileContours(native).map(c => AtriumBoardShape.flattenContour(c, .1)), item), active);
+            add(ringsShape(WaffleBoardShape.profileContours(native).map(c => WaffleBoardShape.flattenContour(c, .1)), item), active);
             continue;
           }
           let points = s.points;
@@ -188,8 +188,8 @@ globalThis.AtriumHistorySummary = (() => {
           add({box: [x - w, y - h, x + w, y + h], round: p.shape === "round"}, active);
         }
       }
-      const native = item.regionShape && globalThis.AtriumBoardShape?.regionOf(item);
-      if (native) add(ringsShape(AtriumBoardShape.profileContours(native).map(c => AtriumBoardShape.flattenContour(c, .1))), active);
+      const native = item.regionShape && globalThis.WaffleBoardShape?.regionOf(item);
+      if (native) add(ringsShape(WaffleBoardShape.profileContours(native).map(c => WaffleBoardShape.flattenContour(c, .1))), active);
       else add(outline, active);
     }
     for (const g of shapes.values()) add(g, true);
@@ -232,7 +232,7 @@ globalThis.AtriumHistorySummary = (() => {
     for (const item of doc.items) {
       const change = changes.get(item.def);
       if (item.kind !== "part" || !change) continue;
-      const shape = AtriumDiff.shapeOf(item, Atrium.geometries(defs.get(item.def), doc.kind), doc.kind);
+      const shape = WaffleDiff.shapeOf(item, Waffle.geometries(defs.get(item.def), doc.kind), doc.kind);
       if (shape) located.push({change, kind: change.kind, category: "library", text: change.text,
         target: {[side + "Id"]: item.id}, geometry: {box: shape.box, [side]: shape}});
     }
@@ -292,7 +292,7 @@ globalThis.AtriumHistorySummary = (() => {
           if (c.geometry.after) right.set(c.target.afterId || c.id, c.geometry.after);
         }
         if (!bounds) {
-          bounds = union(a && Atrium.docBounds(a, defsA), b && Atrium.docBounds(b, defsB));
+          bounds = union(a && Waffle.docBounds(a, defsA), b && Waffle.docBounds(b, defsB));
           if (!a || !b) for (const body of (a || b)?.bodies3d || []) bounds = union(bounds, bodyOutline(body)?.box);
         }
         const view = frame(bounds || [-1, -1, 1, 1]);
@@ -320,7 +320,7 @@ globalThis.AtriumHistorySummary = (() => {
 
   function fromProjects(before, after, preview = "all", sourcesDiffer = false) {
     const a = before || empty(), b = after || empty();
-    const result = present(a, b, globalThis.AtriumDiff.compare(a, b, {...OPTIONS, validate: false}), preview);
+    const result = present(a, b, globalThis.WaffleDiff.compare(a, b, {...OPTIONS, validate: false}), preview);
     if (!result.total && sourcesDiffer) result.text = "Source files changed · no modeled design changes";
     const missing = Math.max(a.historyMissingLibraries || 0, b.historyMissingLibraries || 0);
     if (missing) {
@@ -333,13 +333,13 @@ globalThis.AtriumHistorySummary = (() => {
 })();
 
 // BoardRunner supplies these inputs after verifying the saved folder or locating the EDA blobs.
-globalThis.AtriumProjectHistoryReport = (header, left, right) => {
+globalThis.WaffleProjectHistoryReport = (header, left, right) => {
   const h = JSON.parse(header), native = h?.nativeFolder === true, foreign = h?.sources === true;
   if (native === foreign) throw Error("Project history requires a verified Waffle folder or source EDA revision.");
-  const summary = AtriumHistorySummary;
+  const summary = WaffleHistorySummary;
   if (h.same === true) return JSON.stringify(summary.unchanged());
   if (foreign) {
-    const source = (blob, text) => blob ? AtriumHistorySource.project(JSON.parse(text)) : null;
+    const source = (blob, text) => blob ? WaffleHistorySource.project(JSON.parse(text)) : null;
     return JSON.stringify(summary.fromProjects(source(h.before, left), source(h.after, right), "all", true));
   }
   const editorProject = (version, text) => {
@@ -347,7 +347,7 @@ globalThis.AtriumProjectHistoryReport = (header, left, right) => {
     const project = JSON.parse(text);
     if (project?.format !== "atrium" || project.version !== 1 || !Array.isArray(project.library) || !Array.isArray(project.documents))
       throw Error("The verified revision has an invalid editor model.");
-    return Atrium.validate(project);
+    return Waffle.validate(project);
   };
   const result = summary.fromProjects(editorProject(h.before, left), editorProject(h.after, right));
   if (!result.total) result.text = "Saved files changed · no modeled design changes";

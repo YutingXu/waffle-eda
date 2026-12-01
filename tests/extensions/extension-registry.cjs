@@ -4,7 +4,7 @@
 //  - a package whose bytes do not match the index's SHA-256 is rejected before it is parsed,
 //    and nothing is installed or prompted;
 //  - a package that asks for other permissions, or is another id/version, is rejected;
-//  - a genuine package installs only through AtriumExtensions.install's permission prompt;
+//  - a genuine package installs only through WaffleExtensions.install's permission prompt;
 //  - index and download URLs must be https (http only to localhost), without credentials.
 const assert = require("node:assert/strict");
 require("../../app/core/model.js"); require("../../app/library/parts.js"); require("../../app/core/spatial.js"); require("../../app/checks/altium-rules.js");
@@ -24,11 +24,11 @@ const fakeFetch = async (url, init) => {
 };
 globalThis.fetch = fakeFetch; // even the default fetch path is observed
 require("../../app/extension-host/extension-registry.js");
-const R = AtriumExtensionRegistry, X = AtriumExtensions;
+const R = WaffleExtensionRegistry, X = WaffleExtensions;
 assert.equal(requests.length, 0, "loading the module makes no request");
 
 // An editor-like host and a consent stub (see tests/extensions/extensions.cjs).
-const project = AtriumParts.example();
+const project = WaffleParts.example();
 const host = {project: () => project, documentId: () => project.documents[0].id, revision: () => 0, selection: () => new Set(), select() {},
   edit(fn) { fn(); }, amend(fn) { fn(); }, info() {}, activate() {}, runAction() {}, exportFile: () => true, locate() {}};
 const prompts = [];
@@ -152,7 +152,7 @@ globalThis.__testDone = (async () => {
 
   // ---------------------------- a ZIP package (with a top-level folder) updates it the same way
   const zipManifest = {...manifest, version: "1.3.0"};
-  const zip = AtriumZip.create([{name: "hello/waffle-extension.json", data: JSON.stringify(zipManifest)}, {name: "hello/main.js", data: "exports.activate = () => {};"}],
+  const zip = WaffleZip.create([{name: "hello/waffle-extension.json", data: JSON.stringify(zipManifest)}, {name: "hello/main.js", data: "exports.activate = () => {};"}],
     {date: new Date(2026, 0, 1)});
   const zipEntry = {...e, version: "1.3.0", sha256: R.sha256(zip), size: zip.length};
   const badZip = zip.slice(); badZip[60] ^= 0x20;
@@ -185,7 +185,7 @@ globalThis.__testDone = (async () => {
     await R.install(listed, {bytes});
     assert.deepEqual(X.permissions(pkg.id).declared, pkg.permissions);
     assert.equal(prompts.at(-1), "install:" + pkg.id + ":" + pkg.permissions.join(","));
-    for (const permission of pkg.permissions) assert.ok(AtriumAPI.PERMISSIONS.includes(permission), permission + " is in the SDK contract");
+    for (const permission of pkg.permissions) assert.ok(WaffleAPI.PERMISSIONS.includes(permission), permission + " is in the SDK contract");
   }
   assert.equal(workers, 0, "browsing or installing a widget or provider does not activate it");
   assert.equal(requests.length, before, "the local-index flow makes no request");

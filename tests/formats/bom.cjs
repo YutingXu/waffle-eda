@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict");
 require("../../app/core/model.js");require("../../app/library/parts.js");require("../../app/core/zip.js");require("../../app/formats/bom.js");
-const A=Atrium,B=AtriumBOM;
+const A=Waffle,B=WaffleBOM;
 
 // The displayed view must give the same answers before, during and after idle indexing.
 {
@@ -68,7 +68,7 @@ assert.equal(B.compress(["LED1","LED2","LED3","D1"]),"D1, LED1-LED3");
 assert.deepEqual(["R10","r2","R1","C100","C20"].sort(B.naturalCompare),["C20","C100","R1","r2","R10"]);
 
 // The sample project lists every component once with matching board parts.
-const p=AtriumParts.example(),[sch,brd]=p.documents;
+const p=WaffleParts.example(),[sch,brd]=p.documents;
 let c=B.collect(p);
 assert.equal(c.source,"schematic");assert.equal(c.parts.length,7);assert.equal(c.excluded.length,0);assert.deepEqual(c.mismatches,[]);
 let rows=B.build(c);
@@ -121,7 +121,7 @@ assert.ok(c.mismatches.some(m=>m.ref==="R23"&&m.kind==="schematic-only"));
 assert.ok(!c.mismatches.some(m=>["#PWR01","U9","LOGO1"].includes(m.ref)));
 
 // Schematic and board differences, and a board-sourced BOM.
-const p2=AtriumParts.example();
+const p2=WaffleParts.example();
 p2.documents[0].items.find(i=>i.ref==="R2").value="220 Ω";
 const alt={...A.clone(p2.library.find(d=>d.id==="std-j3")),id:"fp-alt"};alt.footprint.name="Conn_Alt";p2.library.push(alt);
 p2.documents[1].items.find(i=>i.ref==="J1").def="fp-alt";
@@ -136,7 +136,7 @@ assert.equal(lineFor("R2").comment,"100 Ω");assert.equal(lineFor("R2").descript
 assert.equal(lineFor("J1").footprint,"Conn_Alt");assert.equal(lineFor("C1").designator,"C1, C9");
 
 // Multi-part components spread across sheets count once.
-const p3=AtriumParts.example(),power=A.sheet("schematic","Power");
+const p3=WaffleParts.example(),power=A.sheet("schematic","Power");
 p3.documents.splice(1,0,power);
 power.items.push({...A.clone(p3.documents[0].items.find(i=>i.ref==="U1")),id:"s-U1b"});
 c=B.collect(p3);
@@ -248,7 +248,7 @@ for(const f of B.xlsxFiles(B.report(A.project("Empty",[]))))assert.ok(wellFormed
 
 // ------------------------------------------------------------ BOM editor data layer
 {
-  const q=AtriumParts.example(),[qs,qb]=q.documents;
+  const q=WaffleParts.example(),[qs,qb]=q.documents;
   const pair=(ref,base,value,params,extra={})=>{
     const s={...A.clone(qs.items.find(i=>i.ref===base)),id:"s-"+ref,ref,link:"link-"+ref,value,...extra};if(params)s.parameters=params;
     qs.items.push(s);qb.items.push({...A.clone(qb.items.find(i=>i.ref===base)),id:"b-"+ref,ref,link:"link-"+ref,value});return s;};
@@ -324,7 +324,7 @@ for(const f of B.xlsxFiles(B.report(A.project("Empty",[]))))assert.ok(wellFormed
   // Clipboard text.
   assert.equal(B.tsv([["a","b\tc"],[1,'q"x']]),'a\t"b\tc"\n1\t"q""x"');
   // 2,000-line grid data: build + filter + sort stay interactive.
-  const big=AtriumParts.example(),[gs,gb]=big.documents;
+  const big=WaffleParts.example(),[gs,gb]=big.documents;
   for(let i=0;i<4000;i++){const k=i>>1,ref="R"+(100+i);
     const s={...A.clone(gs.items.find(x=>x.ref==="R1")),id:"s"+i,ref,value:(k%997+1)+"."+(k%10)+"k",link:"L"+i,parameters:{"Manufacturer Part Number":"MPN"+k}};
     gs.items.push(s);gb.items.push({...A.clone(gb.items.find(x=>x.ref==="R1")),id:"b"+i,ref,value:s.value,link:"L"+i});}

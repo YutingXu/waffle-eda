@@ -3,7 +3,7 @@
 const assert=require("node:assert/strict");
 for(const m of ["model","parts","library-panel","footprint-wizard","starter-library","impedance","stackup","viastack","polygon-pour","rules","rigid-flex","fab-presets","fab-presets/jlcpcb","fab-profiles","templates","start-page"])
   require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const T=AtriumTemplates,A=Atrium,S=AtriumStackup,RF=AtriumRigidFlex;
+const T=WaffleTemplates,A=Waffle,S=WaffleStackup,RF=WaffleRigidFlex;
 const run=async()=>{
   const ids=T.list().map(t=>t.id);
   assert.deepEqual(ids,["blank","sheet-a4","sheet-a3","sheet-letter","sheet-infinite","2l-100x80-jlc","4l-impedance","shield","rigid-flex"]);
@@ -20,15 +20,15 @@ const run=async()=>{
   assert.deepEqual(built["sheet-infinite"].documents[0].sheet,{infinite:true});
   // Blank: the built-in catalogue only unless the starter library is asked for.
   assert.equal(built.blank.documents[1].outline.length,0);
-  assert.equal(built.blank.library.length,AtriumParts.catalogue.length);
+  assert.equal(built.blank.library.length,WaffleParts.catalogue.length);
   const withStarter=await T.build("blank",{name:"S",starter:true});
-  assert.equal(withStarter.library.length,AtriumParts.catalogue.length+AtriumStarterLibrary.count);
+  assert.equal(withStarter.library.length,WaffleParts.catalogue.length+WaffleStarterLibrary.count);
   // 2-layer 100 × 80 mm with JLC rules.
   const b2=built["2l-100x80-jlc"].documents[1];
   assert.deepEqual(A.bounds(b2.outline),[0,0,100,80]);
   assert.equal(b2.stackup.layers.filter(S.isCopper).length,2);
   assert.equal(b2.fabProfile.id,"jlcpcb-2l");
-  const clearance=AtriumRules.stored(b2,built["2l-100x80-jlc"]).list.find(r=>r.type==="clearance");assert.ok(clearance,"clearance rule");
+  const clearance=WaffleRules.stored(b2,built["2l-100x80-jlc"]).list.find(r=>r.type==="clearance");assert.ok(clearance,"clearance rule");
   // 4 layers with impedance profiles referenced to the planes.
   const b4=built["4l-impedance"].documents[1];
   assert.equal(b4.stackup.layers.filter(S.isCopper).length,4);
@@ -60,11 +60,11 @@ const run=async()=>{
 
   // Recent projects use metadata without opening any project, with one native grant on click.
   const opened=[];
-  globalThis.AtriumAutosave={recent:()=>[{slot:"s1",name:"Motor driver",path:"/p/motor.waffle",updated:Date.now()-120000}],refreshRecent:async()=>{},openRecent:s=>opened.push("slot:"+s)};
+  globalThis.WaffleAutosave={recent:()=>[{slot:"s1",name:"Motor driver",path:"/p/motor.waffle",updated:Date.now()-120000}],refreshRecent:async()=>{},openRecent:s=>opened.push("slot:"+s)};
   let nativeFiles=["/p/motor.waffle",{path:"/p/other.waffle",openedAt:1234}], lookups=0;
-  globalThis.AtriumHost={refreshRecentFiles:async o=>{assert.deepEqual(o,{metadataOnly:true});lookups++;return nativeFiles;},
+  globalThis.WaffleHost={refreshRecentFiles:async o=>{assert.deepEqual(o,{metadataOnly:true});lookups++;return nativeFiles;},
     openRecent:(f,o)=>{assert.equal(o.activate,true);opened.push("host:"+(f.path||f));return [];}};
-  let r=await AtriumStartPage.recent();
+  let r=await WaffleStartPage.recent();
   assert.deepEqual(r.map(x=>x.name),["Motor driver","other"]);
   assert.equal(r[0].timeKind,"autosaved");
   assert.equal(r[1].when,1234);assert.equal(r[1].timeKind,"accessed");
@@ -72,10 +72,10 @@ const run=async()=>{
   assert.equal(opened.length,0);
   await r[0].open();await r[1].open();assert.deepEqual(opened,["host:/p/motor.waffle","host:/p/other.waffle"]);
   const png="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jfL8AAAAASUVORK5CYII=";
-  globalThis.AtriumRecent={list:async()=>[{name:"From store",path:"/q/a.wsch",modified:"2026-10-20T14:20:00Z",branch:"refs/heads/release",thumbnail:png},
+  globalThis.WaffleRecent={list:async()=>[{name:"From store",path:"/q/a.wsch",modified:"2026-10-20T14:20:00Z",branch:"refs/heads/release",thumbnail:png},
     {file:"/q/board.PCBDoc ",thumbnail:"https://example.test/board.png",time:"9"}],open:e=>opened.push("recent:"+e.name)};
   nativeFiles=[{path:"/p/design.PrjPcb",openedAt:1234}, {path:"/p/board.wpcb"}];
-  const pending=AtriumStartPage.recent();assert.strictEqual(AtriumStartPage.recent(),pending,"overlapping views share one read of each provider");
+  const pending=WaffleStartPage.recent();assert.strictEqual(WaffleStartPage.recent(),pending,"overlapping views share one read of each provider");
   r=await pending;
   assert.equal(lookups,2);
   assert.deepEqual(r.map(x=>x.name),["From store","design","board.PCBDoc ","board"]);
@@ -86,18 +86,18 @@ const run=async()=>{
   assert.equal(r[3].kind,"pcb");assert.equal(r[3].when,null);
   await r[0].open();assert.equal(opened.at(-1),"recent:From store");
   nativeFiles=[];
-  r=await AtriumStartPage.recent();assert.deepEqual(r.map(x=>x.name),["From store","board.PCBDoc "],"refreshed removals cannot leave stale rows");
+  r=await WaffleStartPage.recent();assert.deepEqual(r.map(x=>x.name),["From store","board.PCBDoc "],"refreshed removals cannot leave stale rows");
   let scanned=0;
-  globalThis.AtriumRecent.list=()=>({*[Symbol.iterator](){for(let n=0;n<200;n++){scanned++;yield {slot:"bounded-"+n,name:"Stored "+n,time:n+1};}}});
-  r=await AtriumStartPage.recent();assert.equal(scanned,40);assert.equal(r.length,10);assert.equal(r[0].name,"Stored 39");
-  const format=AtriumStartPage.formatRecentTime, now=new Date(2026,10,22,18,0).getTime();
+  globalThis.WaffleRecent.list=()=>({*[Symbol.iterator](){for(let n=0;n<200;n++){scanned++;yield {slot:"bounded-"+n,name:"Stored "+n,time:n+1};}}});
+  r=await WaffleStartPage.recent();assert.equal(scanned,40);assert.equal(r.length,10);assert.equal(r[0].name,"Stored 39");
+  const format=WaffleStartPage.formatRecentTime, now=new Date(2026,10,22,18,0).getTime();
   assert.match(format(new Date(2026,10,22,14,20).getTime(),now,"en-GB"),/^Today, 14:20$/);
   assert.equal(format(new Date(2026,10,21,8).getTime(),now,"en-GB"),"Yesterday");
   assert.equal(format(new Date(2026,10,16,8).getTime(),now,"en-GB"),"Monday");
   assert.equal(format(new Date(2026,10,14,8).getTime(),now,"en-GB"),"14 Nov");
   assert.equal(format(null,now,"en-GB"),"");
-  delete globalThis.AtriumRecent;delete globalThis.AtriumAutosave;delete globalThis.AtriumHost;
-  assert.deepEqual(await AtriumStartPage.recent(),[]);
+  delete globalThis.WaffleRecent;delete globalThis.WaffleAutosave;delete globalThis.WaffleHost;
+  assert.deepEqual(await WaffleStartPage.recent(),[]);
   console.log("SHIM-OK start-page");
 };
 run().catch(e=>{console.log("SHIM-FAIL "+e.message+"\n"+e.stack);});

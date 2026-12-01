@@ -2,12 +2,12 @@
 
 // Incoming edits have already won in the model. Only the display of a handful
 // of edited items is delayed, on a transparent surface belonging to each pane.
-globalThis.AtriumCollabObjectMotion = (() => {
+globalThis.WaffleCollabObjectMotion = (() => {
   const MAX_ITEMS = 32, MAX_POINTS = 2048;
-  const level = () => globalThis.AtriumPower?.idle?.() ? "off" : globalThis.AtriumMotion?.level?.() ??
+  const level = () => globalThis.WafflePower?.idle?.() ? "off" : globalThis.WaffleMotion?.level?.() ??
     (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "reduced" : "full");
-  const duration = (name, fallback) => globalThis.AtriumMotion?.duration?.(name) ?? fallback;
-  const in2D = pane => !globalThis.Atrium3D?.isOpen?.(pane.canvas.parentElement);
+  const duration = (name, fallback) => globalThis.WaffleMotion?.duration?.(name) ?? fallback;
+  const in2D = pane => !globalThis.Waffle3D?.isOpen?.(pane.canvas.parentElement);
   const finitePair = p => p && Number.isFinite(p[0]) && Number.isFinite(p[1]);
 
   // A stretch or a reroute must show its new shape immediately. A translated
@@ -43,10 +43,10 @@ globalThis.AtriumCollabObjectMotion = (() => {
     const [, , scale, flipped, , , dpr] = I.cam(), [x, y] = I.worldToScreen([dx, dy]);
     const ink = {...opts, flipped, hide: null};
     if (wireHops !== undefined) ink.wireHops = wireHops;
-    else if (item.kind === "wire" && doc.hopOvers && globalThis.AtriumSchObjects) {
+    else if (item.kind === "wire" && doc.hopOvers && globalThis.WaffleSchObjects) {
       // The board frame already settled the crossings. A moving wire reuses them
       // without hashing every other wire once per animation frame.
-      if (!hopCache.has(last)) hopCache.set(last, globalThis.AtriumSchObjects.hops(doc));
+      if (!hopCache.has(last)) hopCache.set(last, globalThis.WaffleSchObjects.hops(doc));
       ink.wireHops = hopCache.get(last);
     }
     g.save();
@@ -89,7 +89,7 @@ globalThis.AtriumCollabObjectMotion = (() => {
       if (mode !== "full") x = y = 0;
       const alpha = current ? current.alpha : before ? 1 : 0;
       if (after && !x && !y && alpha === 1) return cancel(docId, id);
-      const oldHops = !after && shape.kind === "wire" && doc.hopOvers ? globalThis.AtriumSchObjects?.hops(doc) : undefined;
+      const oldHops = !after && shape.kind === "wire" && doc.hopOvers ? globalThis.WaffleSchObjects?.hops(doc) : undefined;
       group.items.set(id, {item: shape, after, oldHops, oldDefs: after ? null : prior?.oldDefs || oldDefs,
         x, y, alpha, start: null, duration: after && (x || y) ? duration("base", 200) : duration("fast", 140), finished: false});
       redraw(group);
@@ -165,7 +165,7 @@ globalThis.AtriumCollabObjectMotion = (() => {
         // per edit, so a local properties change or deletion is visible at once.
         const actual = new Map();
         for (const item of doc.items) if (group.items.has(item.id)) actual.set(item.id, item);
-        const canon = globalThis.AtriumCollabCRDT?.canon || JSON.stringify;
+        const canon = globalThis.WaffleCollabCRDT?.canon || JSON.stringify;
         for (const [id, entry] of group.items) if (canon(actual.get(id) ?? null) !== canon(entry.after ?? null)) {
           entry.finished = true; redraw(group);
         }
@@ -182,7 +182,7 @@ globalThis.AtriumCollabObjectMotion = (() => {
         }
       })
     ];
-    const offPower = globalThis.AtriumPower?.onChange?.(() => { if (globalThis.AtriumPower.idle()) clear(); });
+    const offPower = globalThis.WafflePower?.onChange?.(() => { if (globalThis.WafflePower.idle()) clear(); });
     if (offPower) detach.push(offPower);
     function clear() {
       cancelAnimationFrame(frame); frame = 0;

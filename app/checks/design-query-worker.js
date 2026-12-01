@@ -1,16 +1,16 @@
 "use strict";
 // The compute worker supplies a committed project mirror; Query uses its usual service.
-globalThis.AtriumDesignQueryWorker = (() => {
+globalThis.WaffleDesignQueryWorker = (() => {
   const G = globalThis;
   async function run(operation,args,{project,generation,signal,progress,store} = {}) {
     args = args || {};
-    const S = G.AtriumQueryService;
+    const S = G.WaffleQueryService;
     const {query,documentId,instanceId,fields,limit,cursor,preview} = args;
     // The editor revision can stay the same while native owners load or reconcile.
     const options = {project,revision:generation,signal,store,enabled:true,documentId,instanceId};
     if (operation === "query-fields") {
       const kind = args.kind, prefix = typeof args.prefix === "string" ? args.prefix : "", lower = prefix.toLowerCase();
-      const options = G.AtriumQueryFields.complete(project,{kind,prefix})
+      const options = G.WaffleQueryFields.complete(project,{kind,prefix})
         .filter(f => f.id.toLowerCase() !== lower).slice(0,8)
         .map(f => ({label:f.id,detail:[f.label !== f.id && f.label,f.unit].filter(Boolean).join(" · "),insert:f.id + " "}));
       return {options};
@@ -25,7 +25,7 @@ globalThis.AtriumDesignQueryWorker = (() => {
             progress({hints,page});
             hints = page = undefined;
           }
-          return G.AtriumDesignQueryIndex.yieldTask();
+          return G.WaffleDesignQueryIndex.yieldTask();
         }
       })});
       return hints ? {...result,hints} : result;
@@ -44,7 +44,7 @@ globalThis.AtriumDesignQueryWorker = (() => {
       if (nets.length) {
         const defs = new Map((project.library || []).map(d => [d.id,d]));
         const occurrence = result.rows[0]?.instanceId;
-        for (const {ids:members} of G.AtriumCrossProbe.netObjectsBatch(doc,defs,nets,{project,instanceId:occurrence,idsOnly:true}).values())
+        for (const {ids:members} of G.WaffleCrossProbe.netObjectsBatch(doc,defs,nets,{project,instanceId:occurrence,idsOnly:true}).values())
           for (const id of members) ids.add(id);
       }
       return {status:"complete",complete:true,ids:[...ids],documentName:doc.name,snapshotId:result.snapshotId};
@@ -60,7 +60,7 @@ globalThis.AtriumDesignQueryWorker = (() => {
       let until = G.performance.now()+6;
       for (const record of result.records) {
         if (G.performance.now() >= until) {
-          await G.AtriumDesignQueryIndex.yieldTask();
+          await G.WaffleDesignQueryIndex.yieldTask();
           signal?.throwIfAborted?.();
           if (signal?.aborted) throw Object.assign(new Error("The query was cancelled."), {name:"AbortError"});
           until = G.performance.now()+6;

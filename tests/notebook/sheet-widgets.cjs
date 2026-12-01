@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict");
 for (const m of ["model","calculators","review-comments","collab-crdt","widget-catalogue","sheet-widgets","extension-widgets"]) require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const W=AtriumSheetWidgets,A=Atrium,C=AtriumCollabCRDT,copy=x=>JSON.parse(JSON.stringify(x));
+const W=WaffleSheetWidgets,A=Waffle,C=WaffleCollabCRDT,copy=x=>JSON.parse(JSON.stringify(x));
 const d=A.sheet("schematic","Notes"),p=A.project();p.documents=[d];p.library=[];
 const make=(type,o)=>{const i=W.make(type,[2,4],o);d.items.push(i);return i;};
 const todo=make("todo",{argument:"Review the rail"}),table=make("table"),map=make("pin-map"),power=make("power-budget"),bode=make("bode"),cal=make("calculator"),link=make("link");
@@ -33,9 +33,9 @@ map.widget.state.part={docId:d.id,itemId:"ic"};assert.equal(W.view(p,d,map).rows
 power.widget.state.sources.push({id:"source",rail:"VDD",use:"load",input:{kind:"calculation",documentId:d.id,blockId:"calc"}});
 const out=W.view(p,d,power,values).rows[1].cells;assert.equal(out[1].text,"25 mA");assert.equal(out[3].text,"Over rating");
 assert.equal(W.view(p,d,power,{}).rows[1].cells[3].text,"1 unavailable");
-assert.equal(W.view(p,d,cal).rows[0].cells[1].text,AtriumCalc.calculate("voltage_divider",{}).rows[0].text);
-assert.equal(AtriumCalc.calculate("led_resistor",{supply:5,forward:2,current:10}).values.resistance,300);
-assert.throws(()=>AtriumCalc.calculate("led_resistor",{supply:1,forward:2,current:10}));
+assert.equal(W.view(p,d,cal).rows[0].cells[1].text,WaffleCalc.calculate("voltage_divider",{}).rows[0].text);
+assert.equal(WaffleCalc.calculate("led_resistor",{supply:5,forward:2,current:10}).values.resistance,300);
+assert.throws(()=>WaffleCalc.calculate("led_resistor",{supply:1,forward:2,current:10}));
 cal.widget.state={calculator:"rclc",r:1000,c:100};assert.equal(W.view(p,d,cal).rows.length,2);
 link.widget.state.url="javascript:alert(1)";assert.equal(W.view(p,d,link).rows[0].cells[0].token,"broken");assert.equal(W.safeURL("https://secrets@example.org/"),null);
 bode.widget.state.probe="OUT";const trace=W.bodeResult({x:[10,100,1000],signals:{OUT:{db:[-1,-6,-12],phase:[-4,-20,-55]}}},"OUT");

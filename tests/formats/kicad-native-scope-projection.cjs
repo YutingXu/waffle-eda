@@ -2,10 +2,10 @@
 const assert=require("node:assert/strict");
 for(const name of ["model","design-query-record","signals","component-classes","rules","project-rules","kicad-export"])
   require(require("../support/app-source-paths.cjs").appFile(name+".js"));
-const Q=AtriumDesignQueryRecord, p=Atrium.project("Custom scopes",[]), doc=p.documents.find(d=>d.kind==="pcb");
+const Q=WaffleDesignQueryRecord, p=Waffle.project("Custom scopes",[]), doc=p.documents.find(d=>d.kind==="pcb");
 const nets=["GND","SIG","AUX","BATT","VIO"];
 doc.items=nets.map((net,y)=>({id:net,kind:"track",layer:"Top",width:.2,net,points:[[0,y],[1,y]]}));
-const widths=AtriumRules.create().list.find(r=>r.type==="width"), gaps=AtriumRules.create().list.find(r=>r.type==="clearance");
+const widths=WaffleRules.create().list.find(r=>r.type==="width"), gaps=WaffleRules.create().list.find(r=>r.type==="clearance");
 const width=(id,priority,scope,preferred)=>({...widths,id,name:id,priority,scope,min:preferred,preferred,max:1});
 const quoted=Q.selector("net","BATT").source, start=quoted.indexOf('"');
 p.rules={format:"atrium-rules",version:3,units:"mm",list:[
@@ -18,8 +18,8 @@ p.rules={format:"atrium-rules",version:3,units:"mm",list:[
   {...gaps,id:"PairOnly",name:"PairOnly",priority:1,scope:Q.selector("net","GND"),scope2:Q.selector("net","GND"),gap:.88},
   {...gaps,id:"AnyPair",name:"AnyPair",priority:2,gap:.2}
 ]};
-const output=AtriumKiCad.exportBoard(p,doc), seen=[];
-AtriumKiCad.designRules(doc,p,nets,p.name,{observed:(d,r,kind,status)=>{if(kind==="Design rule")seen.push([r.id,status]);}});
+const output=WaffleKiCad.exportBoard(p,doc), seen=[];
+WaffleKiCad.designRules(doc,p,nets,p.name,{observed:(d,r,kind,status)=>{if(kind==="Design rule")seen.push([r.id,status]);}});
 const file=ext=>output.files.find(f=>f.name.endsWith(ext)).content;
 const rules=file(".kicad_dru"), pro=JSON.parse(file(".kicad_pro"));
 for(const id of ["WithoutPower","SigOrAux","BoundBattery"]){

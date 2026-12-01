@@ -1,13 +1,13 @@
 "use strict";
 // A recording CanvasRenderingContext2D that writes SVG, so the editor's own
-// board and schematic renderer (AtriumCanvas) can draw headlessly. Paths are
+// board and schematic renderer (WaffleCanvas) can draw headlessly. Paths are
 // transformed to device coordinates as they are built; arcs become polylines.
 // Text keeps its transform so rotated and mirrored labels stay exact.
 //
-//   const r = AtriumSVGCanvas.create(width, height);
-//   AtriumCanvas.create(r.canvas).render(doc, defs, options);
+//   const r = WaffleSVGCanvas.create(width, height);
+//   WaffleCanvas.create(r.canvas).render(doc, defs, options);
 //   r.svg() -> "<svg ...>…</svg>"
-globalThis.AtriumSVGCanvas = (() => {
+globalThis.WaffleSVGCanvas = (() => {
   const TAU = Math.PI * 2;
   const n2 = v => Math.round(v * 100) / 100;
   // XML text and double-quoted attributes; control characters are not allowed in XML 1.0.

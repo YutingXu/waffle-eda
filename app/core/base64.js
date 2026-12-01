@@ -1,6 +1,6 @@
 "use strict";
 // Standard Base64 for byte payloads and bounded PNG data-URI header checks.
-globalThis.AtriumBase64 = (() => {
+globalThis.WaffleBase64 = (() => {
   // Encode complete triples at each boundary so only the last piece can have padding.
   const CHUNK = 24 * 1024;
   const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -80,4 +80,4 @@ globalThis.AtriumBase64 = (() => {
 
   return Object.freeze({encode, decode, pngDataUri});
 })();
-if (typeof module === "object" && module.exports) module.exports = globalThis.AtriumBase64;
+if (typeof module === "object" && module.exports) module.exports = globalThis.WaffleBase64;

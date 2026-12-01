@@ -1,7 +1,7 @@
 "use strict";
 // Bill of Materials: an Altium-style grouped BOM grid with CSV, Excel, HTML and
 // printed / PDF output (print-report.js). The data and search functions are DOM-free.
-globalThis.AtriumBOM = (() => {
+globalThis.WaffleBOM = (() => {
   // ---------------------------------------------------------------- ordering
   const tokens = s => String(s ?? "").match(/\d+|\D+/g) || [];
   function naturalCompare(a, b) { return compareTokens(tokens(a), tokens(b), a, b); }
@@ -57,7 +57,7 @@ globalThis.AtriumBOM = (() => {
   }
 
   // ------------------------------------------------------------- collection
-  const {clean, upper, paramKey, parameters, fieldOf, FIELD_KEYS, fallbackParameters} = globalThis.Atrium.partParameters;
+  const {clean, upper, paramKey, parameters, fieldOf, FIELD_KEYS, fallbackParameters} = globalThis.Waffle.partParameters;
   const truthy = v => /^(1|y|yes|true|t|x|on)$/i.test(clean(v));
   const falsy = v => /^(0|n|no|false|f|off|none)$/i.test(clean(v));
   // Parameters shown through dedicated columns or used only for exclusion.
@@ -150,13 +150,13 @@ globalThis.AtriumBOM = (() => {
   // fitted state, alternate part, comment and parameters, while e.item stays the live part so
   // edits made from the BOM land on the design.
   function variantFor(project, options) {
-    const V = globalThis.AtriumVariants;
+    const V = globalThis.WaffleVariants;
     if (!V || project?.variantApplied !== undefined) return null;
     const v = V.current(project, options.variant);
     return v ? {variant: v, project: V.apply(project, v.id)} : null;
   }
   function collect(project, options = {}) {
-    const span = globalThis.AtriumDiagnostics?.performance?.begin("manufacturing", "compute");
+    const span = globalThis.WaffleDiagnostics?.performance?.begin("manufacturing", "compute");
     return span ? span.run(collectParts, project, options) : collectParts(project, options);
   }
   function collectParts(project, options = {}) {
@@ -166,11 +166,11 @@ globalThis.AtriumBOM = (() => {
     const defs = new Map((project.library || []).map(d => [d.id, d]));
     const {sheets, board, source} = pick(project, options);
     const parts = d => d ? d.items.filter(i => i.kind === "part") : [];
-    const appliedParams = globalThis.AtriumVariants?.appliedParameters(project, defs);
-    const alternateDescription = globalThis.AtriumVariants?.appliedDescription(project, defs);
+    const appliedParams = globalThis.WaffleVariants?.appliedParameters(project, defs);
+    const alternateDescription = globalThis.WaffleVariants?.appliedDescription(project, defs);
     const read = appliedParams || parameters;
-    const sch = [], notes = [], multichannel = globalThis.AtriumMultichannel;
-    const hierarchy = multichannel && sheets.length ? globalThis.AtriumHierarchy?.instancesCached?.(project) : null;
+    const sch = [], notes = [], multichannel = globalThis.WaffleMultichannel;
+    const hierarchy = multichannel && sheets.length ? globalThis.WaffleHierarchy?.instancesCached?.(project) : null;
     for (const sheet of sheets) for (const item of (multichannel?.sheetParts(project, sheet, hierarchy) || parts(sheet))) sch.push(describe(item, defs.get(item.def), sheet, read, alternateDescription));
     const brd = parts(board).map(item => describe(item, defs.get(item.def), board, read, alternateDescription));
     const index = list => {
@@ -342,7 +342,7 @@ globalThis.AtriumBOM = (() => {
   const sortList = sort => (Array.isArray(sort) ? sort : sort ? [sort] : []).filter(s => s && typeof s.key === "string").map(s => ({key: s.key, dir: s.dir < 0 ? -1 : 1}));
   // Group included parts and compute every column value and status per line.
   function build(collected, settings = {}, all) {
-    const span = globalThis.AtriumDiagnostics?.performance?.begin("manufacturing", "build");
+    const span = globalThis.WaffleDiagnostics?.performance?.begin("manufacturing", "build");
     return span ? span.run(groupRows, collected, settings, all) : groupRows(collected, settings, all);
   }
   const balanceKeys = ["comment", "footprint", "mpn", "manufacturer"];
@@ -435,7 +435,7 @@ globalThis.AtriumBOM = (() => {
 
   // Each dialog owns the index for its current grouped, sorted rows and visible columns.
   // Keep searches complete while warming. Only a finished index can narrow the candidates.
-  function prepareSearch(rows, keys, scheduler = globalThis.AtriumIdle) {
+  function prepareSearch(rows, keys, scheduler = globalThis.WaffleIdle) {
     const index = {records:new Map(), grams:new Map(), keys:new Set([...keys, "designator"]), ready:false};
     function* prepare() {
       for (const row of rows) {
@@ -534,7 +534,7 @@ globalThis.AtriumBOM = (() => {
     });
   }
 
-  // Optimiser hints (AtriumBOMOptimiser.hints) per grid line: a line shows every hint about any of
+  // Optimiser hints (WaffleBOMOptimiser.hints) per grid line: a line shows every hint about any of
   // its parts, so a merge marks each line it involves however the grid is grouped. Map row -> hints.
   function rowHints(rows, hints) {
     const out = new Map();
@@ -812,9 +812,9 @@ globalThis.AtriumBOM = (() => {
     ];
   }
   function xlsx(r) {
-    if (!globalThis.AtriumZip?.create) throw Error("Excel export is unavailable in this build.");
+    if (!globalThis.WaffleZip?.create) throw Error("Excel export is unavailable in this build.");
     const date = new Date(r.created);
-    return AtriumZip.create(xlsxFiles(r), Number.isFinite(date.getTime()) ? {date} : {});
+    return WaffleZip.create(xlsxFiles(r), Number.isFinite(date.getTime()) ? {date} : {});
   }
 
   // -------------------------------------------------------------------- HTML
@@ -867,7 +867,7 @@ globalThis.AtriumBOM = (() => {
   // window of rows with a screenful of slack each side, replaced only when the view leaves it.
   const RENDER_ALL = 150;
   // Inline optimiser hints in the Lines grid.
-  const T = globalThis.AtriumI18n?.define?.({
+  const T = globalThis.WaffleI18n?.define?.({
     "bom.hint.optimise": "Optimise…",
     "bom.hint.optimise_label": "Optimise… · {suggestions}",
     "bom.hint.chip": "{suggestions} · −{lines}",
@@ -906,7 +906,7 @@ globalThis.AtriumBOM = (() => {
   function open(ctx) {
     const project = ctx.project;
     const live = () => ctx.currentProject?.() || project;
-    const el = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
+    const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
     const button = (text, fn, cls) => {
       const b = el("button", text, cls); b.type = "button";
       b.classList.add("ui-button");
@@ -917,10 +917,10 @@ globalThis.AtriumBOM = (() => {
     // A designator chip (the library chip): locates its part; it is a token, not a button face.
     const chip = (text, fn) => { const b = el("button", text, "ui-chip bom-chip"); b.type = "button"; b.onclick = fn; return b; };
     const small = (text, fn) => { const b = button(text, fn); b.dataset.size = "sm"; return b; };
-    const count = (n, one, many = one + "s") => globalThis.AtriumI18n?.plural?.(n, one, many) ?? n + " " + (n === 1 ? one : many);
+    const count = (n, one, many = one + "s") => globalThis.WaffleI18n?.plural?.(n, one, many) ?? n + " " + (n === 1 ? one : many);
     const prefs = loadPrefs();
     const boards = project.documents.filter(d => d.kind === "pcb");
-    const O = globalThis.AtriumBOMOptimiser;
+    const O = globalThis.WaffleBOMOptimiser;
     const personal = {
       columns: Array.isArray(prefs.columns) ? prefs.columns : gridDefaults(project),
       order: Array.isArray(prefs.order) ? prefs.order : null,
@@ -932,7 +932,7 @@ globalThis.AtriumBOM = (() => {
     const state = {
       tab: prefs.tab === "optimise" && O ? "optimise" : "lines", viewName: findView(project, prefs.viewName) ? prefs.viewName : "",
       source: prefs.source === "pcb" || prefs.source === "schematic" ? prefs.source : null,
-      board: ctx.doc?.kind === "pcb" ? ctx.doc.id : globalThis.Atrium?.preferredDocument?.(project, "pcb", ctx.doc?.id)?.id,
+      board: ctx.doc?.kind === "pcb" ? ctx.doc.id : globalThis.Waffle?.preferredDocument?.(project, "pcb", ctx.doc?.id)?.id,
       ...personal, format: ["csv", "xlsx", "html"].includes(prefs.format) ? prefs.format : "csv",
       titleBlock: prefs.titleBlock !== false, expanded: new Set(), active: {r: 0, c: 0}, anchor: null, solutions: new Map(), offers: new Map(),
       hints: prefs.hints !== false, hintsOnly: false, strip: null,
@@ -943,9 +943,9 @@ globalThis.AtriumBOM = (() => {
     // Hints: the analysis behind them (shared with the Optimise tab), its key, the hints per grid line,
     // the flat index of the line whose hint strip is open and that strip's measured height.
     let hintAnalysis = null, hintKey = "", hintData = null, lineHints = new Map(), stripAt = -1, stripH = 72, hintTimer = 0, hintIdle = 0, optStale = false;
-    const projectKey = () => (typeof globalThis.AtriumHost?.projectPath === "string" && globalThis.AtriumHost.projectPath) || clean(live().name) || "untitled";
+    const projectKey = () => (typeof globalThis.WaffleHost?.projectPath === "string" && globalThis.WaffleHost.projectPath) || clean(live().name) || "untitled";
     const dismissed = O?.dismissals ? O.dismissals(projectKey()) : null;
-    const keymap = globalThis.AtriumKeymap;
+    const keymap = globalThis.WaffleKeymap;
     const stripBinding = "Mod+.", stripKeySpoken = keymap?.display(stripBinding, true) || "Control+Period";
     const leadW = () => state.hints && O?.hints ? 42 : 28;
     function viewState(v) {
@@ -1002,7 +1002,7 @@ globalThis.AtriumBOM = (() => {
     const optButton = button("", () => showTab("optimise"), "bom-opt-button");
     const optLabel = el("span", T("bom.hint.optimise")), optCount = el("span", null, "ui-count bom-opt-count"); optCount.dataset.tone = "accent";
     optButton.append(optLabel, optCount); optButton.hidden = !O;
-    tools.append(field_("Source", sourceSelect), variantField, field_("View", viewSelect), AtriumUI.searchField(search), dnpToggle, dnpHelp, optButton);
+    tools.append(field_("Source", sourceSelect), variantField, field_("View", viewSelect), WaffleUI.searchField(search), dnpToggle, dnpHelp, optButton);
 
     const table = el("table", null, "ui-sheet-grid"), colgroup = el("colgroup"), thead = el("thead"), tbody = el("tbody");
     table.append(colgroup, thead, tbody); table.setAttribute("role", "grid"); table.setAttribute("aria-label", "Bill of materials lines");
@@ -1035,7 +1035,7 @@ globalThis.AtriumBOM = (() => {
       e.preventDefault();
       const x0 = e.clientX, w0 = state.panelWidth;
       panelEdge.classList.add("is-dragging");
-      globalThis.AtriumPointerDrag.follow(panelEdge, e, {move: ev => { state.panelWidth = Math.max(PANEL_MIN, Math.min(PANEL_MAX, Math.round(w0 - (ev.clientX - x0)))); panel.style.width = state.panelWidth + "px"; },
+      globalThis.WafflePointerDrag.follow(panelEdge, e, {move: ev => { state.panelWidth = Math.max(PANEL_MIN, Math.min(PANEL_MAX, Math.round(w0 - (ev.clientX - x0)))); panel.style.width = state.panelWidth + "px"; },
         end: () => { panelEdge.classList.remove("is-dragging"); setPanel(true); }});
     };
     panelEdge.onkeydown = e => {
@@ -1053,10 +1053,10 @@ globalThis.AtriumBOM = (() => {
     format.add(new Option("CSV (.csv)", "csv"));
     format.add(new Option("Excel workbook (.xlsx)", "xlsx"));
     format.add(new Option("Web page (.html)", "html"));
-    const binary = typeof ctx.exportBytes === "function" || !globalThis.AtriumHost;
-    if (!globalThis.AtriumZip?.create || !binary) {
+    const binary = typeof ctx.exportBytes === "function" || !globalThis.WaffleHost;
+    if (!globalThis.WaffleZip?.create || !binary) {
       format.options[1].disabled = true;
-      format.options[1].textContent += globalThis.AtriumZip?.create ? " · not available in this app" : " · unavailable";
+      format.options[1].textContent += globalThis.WaffleZip?.create ? " · not available in this app" : " · unavailable";
       if (state.format === "xlsx") state.format = "csv";
     }
     format.value = state.format;
@@ -1106,7 +1106,7 @@ globalThis.AtriumBOM = (() => {
     async function printReport(mode) {
       status.textContent = "";
       try {
-        const R = globalThis.AtriumPrintReport || await globalThis.AtriumLazy?.need("AtriumPrintReport");
+        const R = globalThis.WafflePrintReport || await globalThis.WaffleLazy?.need("WafflePrintReport");
         if (!R) throw Error("Printing is unavailable in this build.");
         if (!d.open) return;
         const base = state.tab === "optimise" ? project.name + "-optimised" : project.name;
@@ -1123,7 +1123,7 @@ globalThis.AtriumBOM = (() => {
     }
     // Variants: the active one by default; "" is the base design.
     function paintVariants() {
-      const V = globalThis.AtriumVariants, list = V ? V.list(live()) : [];
+      const V = globalThis.WaffleVariants, list = V ? V.list(live()) : [];
       variantField.hidden = !list.length;
       variantSelect.replaceChildren(new Option("Base design", ""), ...list.map(v => new Option(v.name, v.id)));
       if (state.variant === undefined || state.variant && !list.some(v => v.id === state.variant)) state.variant = V?.find(live(), live().activeVariant)?.id || "";
@@ -1180,7 +1180,7 @@ globalThis.AtriumBOM = (() => {
       dnpCount.textContent = dnp ? String(dnp) : ""; dnpCount.hidden = !dnp;
     }
     function designMatches() {
-      const labs = globalThis.AtriumLabs, source = state.query;
+      const labs = globalThis.WaffleLabs, source = state.query;
       if (!labs?.designQueryIntent(source)) {
         designFilter?.controller.abort();
         designFilter = null;
@@ -1345,7 +1345,7 @@ globalThis.AtriumBOM = (() => {
       e.preventDefault(); e.stopPropagation();
       const key = grip.dataset.key, c = cols.find(x => x.key === key), x0 = e.clientX, w0 = widthOf(c);
       const col = colgroup.children[cols.indexOf(c) + 1];
-      globalThis.AtriumPointerDrag.follow(grip, e, {move: ev => { state.widths[key] = Math.max(36, Math.min(900, Math.round(w0 + ev.clientX - x0))); col.style.width = state.widths[key] + "px";
+      globalThis.WafflePointerDrag.follow(grip, e, {move: ev => { state.widths[key] = Math.max(36, Math.min(900, Math.round(w0 + ev.clientX - x0))); col.style.width = state.widths[key] + "px";
         table.style.width = cols.reduce((n, x) => n + widthOf(x), leadW()) + "px"; }, end: () => { paintHead(); paintRows(); remember(); }});
     };
     // Reordering: drag a header onto another one (also works in the Columns panel).
@@ -1610,7 +1610,7 @@ globalThis.AtriumBOM = (() => {
       const foot = el("div", null, "bom-hint-foot");
       const x = button("×", null, "bom-hint-close"); x.dataset.act = "close"; x.setAttribute("aria-label", T("bom.hint.close"));
       const hint = el("span", null, "bom-hint");
-      hint.append(...AtriumNavCommon.shortcutParts(T("bom.hint.keys"), {key:stripBinding, escape:"Escape"}));
+      hint.append(...WaffleNavCommon.shortcutParts(T("bom.hint.keys"), {key:stripBinding, escape:"Escape"}));
       foot.append(hint, x);
       box.append(foot);
       td.append(box); tr.append(td);
@@ -1788,7 +1788,7 @@ globalThis.AtriumBOM = (() => {
     function commitValue(value, f = flat[state.active.r], c = cols[state.active.c]) {
       if (!f || !c) return;
       // With a variant chosen, DNP is that variant's fitted state, not the base design's flag.
-      const V = globalThis.AtriumVariants;
+      const V = globalThis.WaffleVariants;
       if (c.key === "dnp" && V && collected.variant) {
         const on = clean(value) !== "" && !falsy(value) && !/^fitted$/i.test(clean(value));
         const keys = targetParts(f).flatMap(p => [p.item, p.mate?.item].filter(Boolean).map(V.keyOf));
@@ -1949,9 +1949,9 @@ globalThis.AtriumBOM = (() => {
       const f = flat[state.active.r];
       if (!f) {
         const hint = el("span", null, "bom-hint");
-        hint.append("Select a line. ", AtriumShortcut.render("Enter", {variant:"inline"}), " edits a cell, ",
-          AtriumShortcut.render("Space", {variant:"inline"}), " expands a line, ",
-          AtriumShortcut.render("Mod+C", {variant:"inline"}), " copies the selection.");
+        hint.append("Select a line. ", WaffleShortcut.render("Enter", {variant:"inline"}), " edits a cell, ",
+          WaffleShortcut.render("Space", {variant:"inline"}), " expands a line, ",
+          WaffleShortcut.render("Mod+C", {variant:"inline"}), " copies the selection.");
         detail.append(hint); return;
       }
       const row = f.row;
@@ -1966,7 +1966,7 @@ globalThis.AtriumBOM = (() => {
           if (i >= 0) toggleStrip(i, true);
         }, "bom-hint-detail sev-" + hintSeverity(hs));
         b.setAttribute("aria-expanded", String(state.strip === lineKey(row)));
-        b.append(...AtriumNavCommon.shortcutParts(T("bom.hint.detail", {suggestions, key:"{key}"}), {key:stripBinding}));
+        b.append(...WaffleNavCommon.shortcutParts(T("bom.hint.detail", {suggestions, key:"{key}"}), {key:stripBinding}));
         b.setAttribute("aria-label", T("bom.hint.detail", {suggestions, key:stripKeySpoken}));
         head.append(b);
       }
@@ -2116,10 +2116,10 @@ globalThis.AtriumBOM = (() => {
     search.onkeydown = e => { if (e.key === "ArrowDown" || e.key === "Enter") { e.preventDefault(); gridWrap.focus(); } };
     format.onchange = () => { state.format = format.value; remember(); };
     titleCheck.onchange = () => { state.titleBlock = titleCheck.checked; remember(); };
-    const offQueryPrefs = globalThis.AtriumPrefs?.on("butter.query", () => { if (d.open) applyFilter(); });
+    const offQueryPrefs = globalThis.WafflePrefs?.on("butter.query", () => { if (d.open) applyFilter(); });
     d.onclose = () => { searchIndex?.cancel(); searchIndex = null; offQueryPrefs?.(); designFilter?.controller.abort(); cancelHints(); d.remove(); };
     d.oncancel = e => { if (editor) { e.preventDefault(); cancelEdit(); } else if (state.strip) { e.preventDefault(); closeStrip(true); } };
-    globalThis.AtriumShell.adoptDialog(d, {title: heading, body, actions: foot, initialFocus: () => state.tab === "lines" ? gridWrap : tabOpt});
+    globalThis.WaffleShell.adoptDialog(d, {title: heading, body, actions: foot, initialFocus: () => state.tab === "lines" ? gridWrap : tabOpt});
     setPanel(state.panelOpen);
     document.body.append(d);
     d.showModal();
@@ -2130,10 +2130,10 @@ globalThis.AtriumBOM = (() => {
   }
 
   // Headless entry points for the optimiser (app/bom-optimiser.js), kept here so
-  // automation needs only AtriumBOM. Both are DOM-free.
+  // automation needs only WaffleBOM. Both are DOM-free.
   function optimiser() {
-    if (!globalThis.AtriumBOMOptimiser) throw Error("The BOM optimiser is unavailable in this build.");
-    return AtriumBOMOptimiser;
+    if (!globalThis.WaffleBOMOptimiser) throw Error("The BOM optimiser is unavailable in this build.");
+    return WaffleBOMOptimiser;
   }
   const optimise = (project, options = {}) => optimiser().analyse(project, options);
   const applyOptimisation = (project, analysis, ids) => optimiser().apply(project, analysis, ids);

@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 globalThis.CFB = require(appFile("vendor/cfb.min.js"));
 for (const m of ["model", "connectivity", "parts", "library-panel", "footprint-wizard", "starter-library", "sch-objects", "altium-rules", "rules", "pcb-edit", "eco", "sch-author", "pin-swap", "altium-records", "sch-import", "altium-export"]) require(appFile(m + ".js"));
-const A = Atrium, E = AtriumECO, W = AtriumSchAuthor, PS = AtriumPinSwap;
+const A = Waffle, E = WaffleECO, W = WaffleSchAuthor, PS = WafflePinSwap;
 const cases = [];
 const test = (name, run) => cases.push({name, run});
 const defsOf = p => new Map(p.library.map(d => [d.id, d]));
@@ -13,8 +13,8 @@ const defsOf = p => new Map(p.library.map(d => [d.id, d]));
 // A project: U1 dual op amp (gates A and B), J1 a 1x4 header whose pins share Swap group "IO",
 // J2 and J3 plain headers. Nets: U1A.1 → J2.1 (NA), U1B.7 → J2.2 (NB), J1.1..4 → J3.1..4 by wires.
 function project() {
-  const p = A.project("Swap", AtriumParts.catalogue), [sch, pcb] = p.documents;
-  AtriumStarterLibrary.addTo(p);
+  const p = A.project("Swap", WaffleParts.catalogue), [sch, pcb] = p.documents;
+  WaffleStarterLibrary.addTo(p);
   const io = A.clone(p.library.find(d => d.id === "starter-hdr-1x4"));
   io.id = "test-io4"; io.name = "Swappable IO"; for (const pin of io.symbol.pins) pin.swapGroup = "IO";
   p.library.push(io);
@@ -211,12 +211,12 @@ test("Altium SWAPIDPIN=0 imports without swapGroup and produces no swappable pee
     "|RECORD=2|OWNERINDEX=1|OWNERPARTID=1|OWNERPARTDISPLAYMODE=0|ELECTRICAL=4|PINCONGLOMERATE=24|PINLENGTH=10|LOCATION.X=100|LOCATION.Y=100|NAME=VIN|DESIGNATOR=1|SWAPIDPIN=0",
     "|RECORD=2|OWNERINDEX=1|OWNERPARTID=1|OWNERPARTDISPLAYMODE=0|ELECTRICAL=7|PINCONGLOMERATE=24|PINLENGTH=10|LOCATION.X=100|LOCATION.Y=80|NAME=GND|DESIGNATOR=2|SWAPIDPIN=0"
   ].join("\r\n");
-  const {documents, library} = AtriumSCH.read("Buck.SchDoc", null, sch);
+  const {documents, library} = WaffleSCH.read("Buck.SchDoc", null, sch);
   assert.ok(library[0].symbol.pins.every(pin => pin.swapGroup === undefined));
   assert.deepEqual(PS.peers(library[0], "1"), []);
   assert.equal(PS.info(library[0]).swappable, false);
   const p = A.project("ZeroExport"); p.documents = documents; p.library = library;
-  const out = AtriumAltiumExport.exportSchematic(p, documents[0]);
+  const out = WaffleAltiumExport.exportSchematic(p, documents[0]);
   assert.ok(out.content.split("\r\n").filter(l => /^\|RECORD=2\|/.test(l)).every(l => !l.includes("SWAPIDPIN=")));
 });
 

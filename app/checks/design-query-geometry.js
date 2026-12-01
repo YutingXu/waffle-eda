@@ -2,8 +2,8 @@
 // Physical projection for the design query compiler. Rule subjects can pass the
 // exact features they already use for clearance. Board scans resolve the same
 // geometry lazily by owner and retain it across committed local changes.
-globalThis.AtriumDesignQueryGeometry = (() => {
-  const K = () => globalThis.AtriumRules?.kit;
+globalThis.WaffleDesignQueryGeometry = (() => {
+  const K = () => globalThis.WaffleRules?.kit;
   const contexts = new WeakMap(), noDefinitions = new Map(), noAliases = Object.freeze([]);
   const finitePoint = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
   const finiteBox = b => Array.isArray(b) && b.length === 4 && b.every(Number.isFinite) && b[0] <= b[2] && b[1] <= b[3];
@@ -137,7 +137,7 @@ globalThis.AtriumDesignQueryGeometry = (() => {
     }
 
     function padLandBox(land, box) {
-      const L = globalThis.AtriumResolvedLand, g = L?.geometry?.(land);
+      const L = globalThis.WaffleResolvedLand, g = L?.geometry?.(land);
       if (g) {
         const {core, r} = L.core(g, [g.x || 0, g.y || 0], g.angle || 0, false);
         for (const p of core) {
@@ -156,7 +156,7 @@ globalThis.AtriumDesignQueryGeometry = (() => {
     }
 
     function padBounds(def) {
-      const box = [Infinity, Infinity, -Infinity, -Infinity], L = globalThis.AtriumResolvedLand;
+      const box = [Infinity, Infinity, -Infinity, -Infinity], L = globalThis.WaffleResolvedLand;
       for (const p of def.footprint?.pads || []) {
         padLandBox(p, box);
         if (p.padStack && p.stackMode && p.stackMode !== "simple") {
@@ -174,7 +174,7 @@ globalThis.AtriumDesignQueryGeometry = (() => {
     }
 
     function partExtent(item) {
-      const D = globalThis.AtriumDFA;
+      const D = globalThis.WaffleDFA;
       const def = currentDefs()?.get(item.def);
       if (!D || !def?.footprint) return null;
       // DFA caches its outline by definition identity. Use a fresh identity when
@@ -218,7 +218,7 @@ globalThis.AtriumDesignQueryGeometry = (() => {
 
     function boardBoundary(ref) {
       if (ownerId(ref) !== doc.id || !inScope(ref)) return null;
-      const holes = globalThis.AtriumBoardShape?.holes(doc) || [];
+      const holes = globalThis.WaffleBoardShape?.holes(doc) || [];
       if (ref.kind === "cutout") return boundary(holes, "board-cutouts");
       if (ref.kind === "board-edge") return boundary([doc.outline, ...holes], "board-edge");
       return null;
@@ -243,7 +243,7 @@ globalThis.AtriumDesignQueryGeometry = (() => {
     }
 
     function strokeFeatures(item) {
-      const C = globalThis.AtriumGeometryCurves, A = globalThis.Atrium;
+      const C = globalThis.WaffleGeometryCurves, A = globalThis.Waffle;
       let pts = item.points;
       if (item.arc && typeof item.arc === "object" && (!Array.isArray(pts) || pts.length < 2) && A?.arcProjection) {
         pts = A.arcProjection(item.arc, 5);
@@ -274,13 +274,13 @@ globalThis.AtriumDesignQueryGeometry = (() => {
     }
 
     function regionFeatures(item) {
-      const S = globalThis.AtriumBoardShape, exact = item.regionShape && S?.regionOf?.(item);
+      const S = globalThis.WaffleBoardShape, exact = item.regionShape && S?.regionOf?.(item);
       const span = spanOf(item), r = Math.max(0, (item.width || 0) / 2);
       if (exact?.contour) {
         const outer = S.flattenContour(exact.contour, .001), holes = (exact.cutouts || []).map(loop => S.flattenContour(loop, .001));
         if (outer.length < 3 || !outer.every(finitePoint)) return null;
         if (!holes.length) {
-          const pieces = globalThis.AtriumRules?.fillPieces?.(outer);
+          const pieces = globalThis.WaffleRules?.fillPieces?.(outer);
           if (pieces?.length) return {basis:"clearance", features:pieces.map(piece => K().feature({span}, piece, r))};
         }
         return filledOutline(span, r, outer, holes.filter(ring => ring.length >= 3 && ring.every(finitePoint)));
@@ -295,7 +295,7 @@ globalThis.AtriumDesignQueryGeometry = (() => {
         pts = [[l, b], [right, b], [right, t], [l, t]];
       }
       if (!Array.isArray(pts) || pts.length < 3 || !pts.every(finitePoint)) return null;
-      const pieces = globalThis.AtriumRules?.fillPieces?.(pts);
+      const pieces = globalThis.WaffleRules?.fillPieces?.(pts);
       if (pieces?.length) return {basis:"clearance", features:pieces.map(piece => K().feature({span}, piece, r))};
       return filledOutline(span, r, pts);
     }
@@ -335,7 +335,7 @@ globalThis.AtriumDesignQueryGeometry = (() => {
 
     function emptyIndex() {
       const unmeasured = new Set();
-      const grid = globalThis.AtriumSpatial.create([], item => boundsFor(item, unmeasured));
+      const grid = globalThis.WaffleSpatial.create([], item => boundsFor(item, unmeasured));
       return {grid, unmeasured};
     }
 
@@ -343,7 +343,7 @@ globalThis.AtriumDesignQueryGeometry = (() => {
       if (signal?.aborted || isCurrent?.() === false) return false;
       const snapshot = sync(), current = () => !signal?.aborted && isCurrent?.() !== false && snapshot === sync();
       if (!snapshot) return false;
-      if (index || searchOwners || !globalThis.AtriumSpatial) return true;
+      if (index || searchOwners || !globalThis.WaffleSpatial) return true;
       ensureOwners();
       const pending = emptyIndex(), now = () => globalThis.performance?.now?.() ?? Date.now();
       let until = now() + 4, i = 0;
@@ -370,7 +370,7 @@ globalThis.AtriumDesignQueryGeometry = (() => {
         return candidates == null ? undefined : Array.from(candidates, x => typeof x === "string" ? x : ownerId(x))
           .filter(id => id != null && inScope({id, docId:doc.id, occurrenceId:occurrence}));
       }
-      if (!globalThis.AtriumSpatial) return undefined;
+      if (!globalThis.WaffleSpatial) return undefined;
       if (!index) {
         ensureOwners();
         index = emptyIndex();
@@ -468,7 +468,7 @@ globalThis.AtriumDesignQueryGeometry = (() => {
     const canRead = () => !authority || !authority.revoked && authority.readProject !== false &&
       (!authority.projectId || authority.projectId === project.id) && (!authority.canReadDocument || authority.canReadDocument(doc.id)) &&
       (!authority.documentIds || (authority.documentIds.has?.(doc.id) ?? authority.documentIds.includes(doc.id)));
-    const getStore = () => store || (globalThis.AtriumUndoStore?.root?.() === project ? globalThis.AtriumUndoStore : undefined);
+    const getStore = () => store || (globalThis.WaffleUndoStore?.root?.() === project ? globalThis.WaffleUndoStore : undefined);
     const getRevision = () => readRevision?.() ?? (typeof revision === "function" ? revision() : revision);
     const definitionSource = () => explicitDefs || project.library;
     let entry, partition;

@@ -54,8 +54,8 @@ async function editor(browser, port, name, relayUrl, {prefs = {}, setup} = {}) {
   page.setDefaultTimeout(15000);
   const setupResult = await setup?.(page);
   await page.goto("http://127.0.0.1:" + port + "/app/index.html");
-  await page.waitForFunction(() => globalThis.AtriumNavHost?.project?.() && globalThis.AtriumLazy);
-  await page.evaluate(() => AtriumLazy.need(["AtriumCollabPresence", "AtriumCollabTransport"]));
+  await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.() && globalThis.WaffleLazy);
+  await page.evaluate(() => WaffleLazy.need(["WaffleCollabPresence", "WaffleCollabTransport"]));
   return {ctx, page, errors, setup: setupResult};
 }
 const dialog = page => page.locator("dialog.collab-dialog[open]");
@@ -63,23 +63,23 @@ const networkExplanation = page => page.getByRole("dialog", {name: "Local networ
 async function shoot(page, name) {
   if (!shots) return;
   for (const theme of ["dark", "light"]) {
-    await page.evaluate(t => AtriumTheme.set({preset: t}, {persist: false}), theme);
+    await page.evaluate(t => WaffleTheme.set({preset: t}, {persist: false}), theme);
     await dialog(page).screenshot({path: path.join(shots, name + "-" + theme + ".png"), animations:"disabled"});
   }
-  await page.evaluate(() => AtriumTheme.set({preset: "dark"}, {persist: false}));
+  await page.evaluate(() => WaffleTheme.set({preset: "dark"}, {persist: false}));
 }
 
 async function pairing(browser, port, relayUrl, label) {
   const alice = await editor(browser, port, "Alice", relayUrl), bob = await editor(browser, port, "Bob", relayUrl);
   const A = alice.page, B = bob.page;
-  await A.evaluate(() => AtriumNavHost.replaceProject(AtriumParts.example(), {force: true, copy: true, dirty: false}));
+  await A.evaluate(() => WaffleNavHost.replaceProject(WaffleParts.example(), {force: true, copy: true, dirty: false}));
   for (const page of [A, B]) await page.locator("#collab-share").waitFor({state: "visible"}).catch(async () => {
     throw Error("Share is not visible: " + await page.evaluate(() => { const b = document.querySelector("#collab-share"), r = b.getBoundingClientRect(); return JSON.stringify({hidden: b.hidden, w: r.width, h: r.height, d: getComputedStyle(b).display, parent: b.parentElement?.id}); }));
   });
   // Alice hosts. Without a relay server, Other ways to connect is open and a code is one press away.
   await A.click("#collab-share");
   await dialog(A).getByRole("button", {name: "Start Session"}).click();
-  await A.waitForFunction(() => AtriumCollabLive.session()?.t?.state === "open");
+  await A.waitForFunction(() => WaffleCollabLive.session()?.t?.state === "open");
   if (relayUrl) {
     await dialog(A).locator("summary", {hasText: "Other ways to connect"}).click();
     assert.ok(await dialog(A).locator("svg.collab-qr").count() === 1, label + ": the link has a QR code");
@@ -108,12 +108,12 @@ async function pairing(browser, port, relayUrl, label) {
   await replyField.fill(reply);
   if (!relayUrl) await shoot(A, "collab-pairing");
   await replyField.press("Enter");
-  await B.waitForFunction(() => AtriumCollabLive.session()?.r, null, {timeout: 30000});
-  const ids = p => p.evaluate(() => AtriumNavHost.project().documents.map(d => d.id).join());
+  await B.waitForFunction(() => WaffleCollabLive.session()?.r, null, {timeout: 30000});
+  const ids = p => p.evaluate(() => WaffleNavHost.project().documents.map(d => d.id).join());
   assert.equal(await ids(B), await ids(A), label + ": Bob has Alice's project");
   // An edit travels, and the people list says how Bob is connected.
-  await A.evaluate(() => { const h = AtriumNavHost, b = h.project().documents.find(d => d.kind === "pcb"); h.edit(() => b.items.push({id: "paired-via", kind: "via", x: 5, y: 5, diameter: .8})); });
-  const viaSeen = await B.waitForFunction(() => AtriumNavHost.project().documents.some(d => d.items.some(i => i.id === "paired-via")), null, {timeout: 8000}).then(() => true, () => false);
+  await A.evaluate(() => { const h = WaffleNavHost, b = h.project().documents.find(d => d.kind === "pcb"); h.edit(() => b.items.push({id: "paired-via", kind: "via", x: 5, y: 5, diameter: .8})); });
+  const viaSeen = await B.waitForFunction(() => WaffleNavHost.project().documents.some(d => d.items.some(i => i.id === "paired-via")), null, {timeout: 8000}).then(() => true, () => false);
   const chip = await A.waitForFunction(() => [...document.querySelectorAll("dialog.collab-dialog[open] .collab-chip")].map(c => c.textContent).join("|"), null, {timeout: 8000}).then(h => h.jsonValue());
   assert.match(chip, /Bob · /, label + ": Bob is listed with his connection");
   await dialog(A).locator(".collab-chip").first().press("Enter");
@@ -121,14 +121,14 @@ async function pairing(browser, port, relayUrl, label) {
   // Alice changes an item without telling the Undo journal, then leaves: the audit before leaving
   // publishes it, and it reaches Bob (whose connection runs through her window) before she goes.
   const quiet = await A.evaluate(() => {
-    const it = AtriumNavHost.project().documents.find(d => d.kind === "pcb").items.find(i => typeof i.x === "number");
+    const it = WaffleNavHost.project().documents.find(d => d.kind === "pcb").items.find(i => typeof i.x === "number");
     it.x += 0.125;
     return {id: it.id, x: it.x};
   });
-  await A.evaluate(() => AtriumCollabLive.leave());
-  const repaired = await B.waitForFunction(q => AtriumNavHost.project().documents.flatMap(d => d.items).find(i => i.id === q.id)?.x === q.x, quiet, {timeout: 8000}).then(() => true, () => false);
+  await A.evaluate(() => WaffleCollabLive.leave());
+  const repaired = await B.waitForFunction(q => WaffleNavHost.project().documents.flatMap(d => d.items).find(i => i.id === q.id)?.x === q.x, quiet, {timeout: 8000}).then(() => true, () => false);
   assert.ok(repaired, label + ": the audit's repair reached Bob before Alice's window stopped carrying his connection");
-  await B.waitForFunction(() => !AtriumCollabLive.active(), null, {timeout: 15000});
+  await B.waitForFunction(() => !WaffleCollabLive.active(), null, {timeout: 15000});
   assert.deepEqual([...alice.errors, ...bob.errors], [], label + ": no page errors");
   await Promise.all([alice.ctx.close(), bob.ctx.close()]);
   return {viaSeen, chip};
@@ -139,29 +139,29 @@ async function reviewedEditLocks(browser, port) {
   const [reviewer, holder] = await Promise.all(["Reviewer", "Holder"].map(name => editor(browser, port, name, url)));
   const A = reviewer.page, B = holder.page;
   const state = page => page.evaluate(() => {
-    AtriumCollabLive.flush();
-    return {design: AtriumNavHost.project(), steps: AtriumNavHost.undoSteps().history.length, personal: AtriumCollabLive.historyAvailability()};
+    WaffleCollabLive.flush();
+    return {design: WaffleNavHost.project(), steps: WaffleNavHost.undoSteps().history.length, personal: WaffleCollabLive.historyAvailability()};
   });
   const width = p => p.documents.find(d => d.id === "board").items.find(i => i.id === "clock").width;
   async function claim(id) {
-    await B.evaluate(id => { const h = AtriumNavHost; h.selectDocument("board"); h.setTool("move-object"); h.select([id]); }, id);
-    await A.waitForFunction(id => AtriumCollabLive.peers().some(p => p.lock?.length === 1 && p.lock[0] === id), id);
+    await B.evaluate(id => { const h = WaffleNavHost; h.selectDocument("board"); h.setTool("move-object"); h.select([id]); }, id);
+    await A.waitForFunction(id => WaffleCollabLive.peers().some(p => p.lock?.length === 1 && p.lock[0] === id), id);
   }
-  const peerWidth = value => B.waitForFunction(v => AtriumNavHost.docById("board").items.find(i => i.id === "clock").width === v, value);
+  const peerWidth = value => B.waitForFunction(v => WaffleNavHost.docById("board").items.find(i => i.id === "clock").width === v, value);
   try {
     await Promise.all([A, B].map(page => page.evaluate(() => {
       globalThis.ATRIUM_UNDO_VERIFY = "throw";
-      return AtriumLazy.need(["AtriumRules", "AtriumUndoStore", "AtriumExtensions", "AtriumAI"]);
+      return WaffleLazy.need(["WaffleRules", "WaffleUndoStore", "WaffleExtensions", "WaffleAI"]);
     })));
     const bench = await A.evaluate(require("../analysis/calculator-design.js"));
-    await A.evaluate(async p => { Atrium.validate(p); await AtriumNavHost.replaceProject(p, {force: true, dirty: false}); AtriumNavHost.selectDocument("board"); }, bench);
-    const invite = await A.evaluate(async url => (await AtriumCollabLive.start(url)).link, url);
-    await B.evaluate(link => AtriumCollabLive.join(link), invite);
-    await Promise.all([A, B].map(page => page.waitForFunction(() => AtriumCollabLive.session()?.r &&
-      AtriumCollabLive.peers().some(p => p.personalUndo) && AtriumNavHost.docById("board"))));
+    await A.evaluate(async p => { Waffle.validate(p); await WaffleNavHost.replaceProject(p, {force: true, dirty: false}); WaffleNavHost.selectDocument("board"); }, bench);
+    const invite = await A.evaluate(async url => (await WaffleCollabLive.start(url)).link, url);
+    await B.evaluate(link => WaffleCollabLive.join(link), invite);
+    await Promise.all([A, B].map(page => page.waitForFunction(() => WaffleCollabLive.session()?.r &&
+      WaffleCollabLive.peers().some(p => p.personalUndo) && WaffleNavHost.docById("board"))));
     await A.locator("details[data-menu=tools] > summary").click();
     await A.locator('details[data-menu=tools] [data-action="calculators"]').click();
-    await A.evaluate(() => AtriumNavHost.select(["clock"]));
+    await A.evaluate(() => WaffleNavHost.select(["clock"]));
     const apply = A.locator(".panel-calc:visible").getByRole("button", {name: "Apply", exact: true});
     await A.waitForFunction(() => document.querySelector(".calc-proposal:not([hidden]) .ui-notice-text")?.textContent.startsWith("Track width"));
     const base = await state(A), remote = await state(B);
@@ -173,10 +173,10 @@ async function reviewedEditLocks(browser, port) {
     assert.match(await A.locator("#status").textContent(), /Holder.*CLOCK/);
     assert.deepEqual(await state(A), base, "the claimed calculator target stays unchanged and adds no Undo step");
     const denied = await A.evaluate(async () => {
-      const h = AtriumNavHost, p = h.project(), i = h.docById("board").items.find(i => i.id === "clock");
+      const h = WaffleNavHost, p = h.project(), i = h.docById("board").items.find(i => i.id === "clock");
       const ops = [{op: "set", target: "item", document: "board", id: i.id, path: ["width"], before: i.width, after: .18}];
-      const saved = AtriumAI.apply({project: p, currentProject: h.project, defs: h.defs(), edit: h.edit}, {format: "atrium-ai", version: 2, project: p.name, ops});
-      const script = await AtriumExtensions.runScript('return await api.transaction("Edit width", tx => tx.update("clock", {width: .18}));');
+      const saved = WaffleAI.apply({project: p, currentProject: h.project, defs: h.defs(), edit: h.edit}, {format: "atrium-ai", version: 2, project: p.name, ops});
+      const script = await WaffleExtensions.runScript('return await api.transaction("Edit width", tx => tx.update("clock", {width: .18}));');
       return {saved, script: script.ok, blocked: script.value?.blocked, applied: script.value?.applied, steps: script.undoSteps};
     });
     assert.deepEqual(denied, {saved: 0, script: true, blocked: true, applied: 0, steps: 0});
@@ -192,7 +192,7 @@ async function reviewedEditLocks(browser, port) {
     assert.deepEqual(accepted, {design: expected, steps: base.steps + 1, personal: {undo: true, redo: false}});
     await peerWidth(after);
     assert.deepEqual((await state(B)).design, expected);
-    await A.evaluate(() => AtriumNavHost.act("undo"));
+    await A.evaluate(() => WaffleNavHost.act("undo"));
     await peerWidth(width(base.design));
     const undone = await state(A);
     assert.deepEqual(undone.design, base.design);
@@ -200,41 +200,41 @@ async function reviewedEditLocks(browser, port) {
     assert.deepEqual(undone.personal, {undo: false, redo: true});
     // A peer's completed edit can arrive between pointerdown and Drop or Escape.
     // Both the editor Undo mark and the personal history must exclude tentative poses.
-    await B.evaluate(() => { const h = AtriumNavHost; h.setTool("select"); h.select([]); });
-    await A.waitForFunction(() => AtriumCollabLive.peers().every(p => !p.lock?.length));
+    await B.evaluate(() => { const h = WaffleNavHost; h.setTool("select"); h.select([]); });
+    await A.waitForFunction(() => WaffleCollabLive.peers().every(p => !p.lock?.length));
     await A.bringToFront();
     for (const cancel of [true, false]) {
       const initial = (await state(A)).design;
       const at = await A.evaluate(() => {
-        const h = AtriumNavHost, track = h.doc().items.find(i => i.id === "clock");
+        const h = WaffleNavHost, track = h.doc().items.find(i => i.id === "clock");
         h.setTool("select"); h.select([track.id]); h.view().fit(h.doc(), h.defs()); h.redraw();
         // The board has a width-rule marker at the midpoint. Pick copper away from that marker.
         const [a, b] = track.points, [x, y] = h.view().worldToScreen(a.map((v, axis) => v + (b[axis] - v) / 4));
         const rect = h.canvas().getBoundingClientRect(); return [x + rect.left, y + rect.top];
       });
       await A.mouse.move(...at); await A.mouse.down(); await A.mouse.move(at[0] + 35, at[1] + 22, {steps: 3});
-      await A.waitForFunction(() => AtriumNavHost.drag()?.before);
+      await A.waitForFunction(() => WaffleNavHost.drag()?.before);
       const nextWidth = await B.evaluate(() => {
-        const h = AtriumNavHost, spare = h.docById("board").items.find(i => i.id === "spare");
+        const h = WaffleNavHost, spare = h.docById("board").items.find(i => i.id === "spare");
         h.edit(() => { spare.width += .01; }, "Set spare track width", [spare]);
-        AtriumCollabLive.flush(); return spare.width;
+        WaffleCollabLive.flush(); return spare.width;
       });
-      await A.waitForFunction(() => AtriumCollabLive.session()?.dragMessages?.messages.length > 0);
-      assert.notEqual(await A.evaluate(() => AtriumNavHost.docById("board").items.find(i => i.id === "spare").width), nextWidth);
+      await A.waitForFunction(() => WaffleCollabLive.session()?.dragMessages?.messages.length > 0);
+      assert.notEqual(await A.evaluate(() => WaffleNavHost.docById("board").items.find(i => i.id === "spare").width), nextWidth);
       if (cancel) await A.keyboard.press("Escape");
       await A.mouse.up();
-      await A.waitForFunction(v => !AtriumNavHost.drag() && AtriumNavHost.docById("board").items.find(i => i.id === "spare").width === v, nextWidth);
+      await A.waitForFunction(v => !WaffleNavHost.drag() && WaffleNavHost.docById("board").items.find(i => i.id === "spare").width === v, nextWidth);
       const expected = structuredClone(initial);
       expected.documents.find(d => d.id === "board").items.find(i => i.id === "spare").width = nextWidth;
       const actual = await state(A);
       if (!cancel) {
         const points = actual.design.documents.find(d => d.id === "board").items.find(i => i.id === "clock").points;
         assert.notDeepEqual(points, expected.documents.find(d => d.id === "board").items.find(i => i.id === "clock").points);
-        await B.waitForFunction(points => JSON.stringify(AtriumNavHost.docById("board").items.find(i => i.id === "clock").points) === JSON.stringify(points), points);
-        await A.evaluate(() => AtriumNavHost.act("undo"));
+        await B.waitForFunction(points => JSON.stringify(WaffleNavHost.docById("board").items.find(i => i.id === "clock").points) === JSON.stringify(points), points);
+        await A.evaluate(() => WaffleNavHost.act("undo"));
       }
       assert.deepEqual((await state(A)).design, expected);
-      await B.waitForFunction(expected => AtriumProposal.equal(AtriumNavHost.project(), expected), expected);
+      await B.waitForFunction(expected => WaffleProposal.equal(WaffleNavHost.project(), expected), expected);
       assert.deepEqual((await state(B)).design, expected);
     }
     assert.deepEqual([...reviewer.errors, ...holder.errors], []);
@@ -277,7 +277,7 @@ async function lanBridge(ctx, state) {
   await ctx.exposeFunction("testLanBrowse", () => ({sessions: state.started ? [{name: state.name, address: "127.0.0.1", port: state.started.port}] : []}));
 }
 const installBridge = page => page.evaluate(() => {
-  window.AtriumHost = {lanAvailable: true, lanStart: (r, s, n) => testLanStart(r, s, n), lanHost: h => testLanHost(h), lanStop: () => testLanStop(), lanBrowse: () => testLanBrowse()};
+  window.WaffleHost = {lanAvailable: true, lanStart: (r, s, n) => testLanStart(r, s, n), lanHost: h => testLanHost(h), lanStop: () => testLanStop(), lanBrowse: () => testLanBrowse()};
 });
 // D: the Windows bridge's socket code itself (native/bridge.js, from lanSockets to lanSocketEvent,
 // and its lanSocket), with request() and send() going to this script, which plays the host
@@ -324,7 +324,7 @@ const installHostSockets = page => page.evaluate(`(() => {
   ${LAN_SOCKET_CODE}
   window.__testLanEvent = lanSocketEvent;
   window.__testLanSockets = lanSockets;
-  window.AtriumHost.lanSocket = async () => ${LAN_SOCKET_CLASS};
+  window.WaffleHost.lanSocket = async () => ${LAN_SOCKET_CLASS};
   // Any ws:// the page opened itself is recorded: on Windows it would be blocked.
   const Plain = window.WebSocket;
   window.__plainSockets = [];
@@ -344,7 +344,7 @@ async function sameNetwork(browser, port, viaHost = false) {
     if (viaHost) await installHostSockets(e.page);
   }
   const A = alice.page, B = bob.page, C = carol.page;
-  await A.evaluate(() => AtriumNavHost.replaceProject(AtriumParts.example(), {force: true, copy: true, dirty: false}));
+  await A.evaluate(() => WaffleNavHost.replaceProject(WaffleParts.example(), {force: true, copy: true, dirty: false}));
   await A.click("#collab-share");
   assert.equal(state.proc, undefined, "nothing listens before the session starts");
   await dialog(A).getByLabel("Visible on this network").check();
@@ -355,10 +355,10 @@ async function sameNetwork(browser, port, viaHost = false) {
     const sheet = networkExplanation(A);
     await sheet.waitFor();
     assert.equal(state.proc, undefined, "nothing listens before the explanation is accepted");
-    if (shots) for (const theme of ["dark", "light"]) { await A.evaluate(t => AtriumTheme.set({preset: t}, {persist: false}), theme); await sheet.screenshot({path: path.join(shots, "collab-lan-permission-" + theme + ".png"), animations:"disabled"}); }
+    if (shots) for (const theme of ["dark", "light"]) { await A.evaluate(t => WaffleTheme.set({preset: t}, {persist: false}), theme); await sheet.screenshot({path: path.join(shots, "collab-lan-permission-" + theme + ".png"), animations:"disabled"}); }
     await sheet.getByRole("button", {name: "Continue"}).click();
   }
-  await A.waitForFunction(() => AtriumCollabLive.session()?.t?.state === "open" && document.querySelector("dialog.collab-dialog[open] .collab-code")).catch(async e => { throw Error("not open: " + JSON.stringify(await A.evaluate(() => [AtriumCollabLive.session()?.status, AtriumCollabLive.session()?.t?.state, document.querySelector("dialog.collab-dialog[open]")?.textContent?.slice(0, 600)])) + JSON.stringify(state)); });
+  await A.waitForFunction(() => WaffleCollabLive.session()?.t?.state === "open" && document.querySelector("dialog.collab-dialog[open] .collab-code")).catch(async e => { throw Error("not open: " + JSON.stringify(await A.evaluate(() => [WaffleCollabLive.session()?.status, WaffleCollabLive.session()?.t?.state, document.querySelector("dialog.collab-dialog[open]")?.textContent?.slice(0, 600)])) + JSON.stringify(state)); });
   const code = (await dialog(A).locator(".collab-code").textContent()).trim();
   assert.match(code, /^[A-Z0-9]{4}(-[A-Z0-9]{4}){3}$/, "a 16-character code to read out");
   assert.equal(state.name, "Board review", "the network sees the session name only");
@@ -373,10 +373,10 @@ async function sameNetwork(browser, port, viaHost = false) {
   await dialog(B).getByLabel("Session code").fill(code.toLowerCase().replace(/-/g, ""));
   if (shots) await shoot(B, "collab-lan-join");
   await dialog(B).getByLabel("Session code").press("Enter");
-  await B.waitForFunction(() => AtriumCollabLive.session()?.r, null, {timeout: 30000});
-  const ids = p => p.evaluate(() => AtriumNavHost.project().documents.map(d => d.id).join());
+  await B.waitForFunction(() => WaffleCollabLive.session()?.r, null, {timeout: 30000});
+  const ids = p => p.evaluate(() => WaffleNavHost.project().documents.map(d => d.id).join());
   assert.equal(await ids(B), await ids(A), "same network: Bob has Alice's project");
-  assert.equal(await B.evaluate(() => AtriumCollabLive.session().host), state.host, "Bob knows (and verifies) the host");
+  assert.equal(await B.evaluate(() => WaffleCollabLive.session().host), state.host, "Bob knows (and verifies) the host");
   // Carol types the address instead; a wrong code does not join.
   await C.click("#collab-share");
   const field = dialog(C).locator("textarea").first();
@@ -384,9 +384,9 @@ async function sameNetwork(browser, port, viaHost = false) {
   assert.match(await dialog(C).locator(".collab-detected").textContent(), /An address/);
   await dialog(C).getByLabel("Session code").fill("AAAA-BBBB-CCCC-DDDD");
   await dialog(C).getByRole("button", {name: "Join Session"}).click();
-  await C.waitForFunction(() => /room key does not match|Relay:/i.test(AtriumCollabLive.session()?.status || document.querySelector("dialog.collab-dialog[open]")?.textContent || ""), null, {timeout: 20000});
-  assert.ok(!await C.evaluate(() => !!AtriumCollabLive.session()?.r), "a wrong code does not join");
-  await C.evaluate(() => AtriumCollabLive.leave());
+  await C.waitForFunction(() => /room key does not match|Relay:/i.test(WaffleCollabLive.session()?.status || document.querySelector("dialog.collab-dialog[open]")?.textContent || ""), null, {timeout: 20000});
+  assert.ok(!await C.evaluate(() => !!WaffleCollabLive.session()?.r), "a wrong code does not join");
+  await C.evaluate(() => WaffleCollabLive.leave());
   if (viaHost) {
     // Nothing answers at a closed port: the host's refusal reads as the usual message.
     if (!await dialog(C).count()) await C.click("#collab-share");
@@ -400,14 +400,14 @@ async function sameNetwork(browser, port, viaHost = false) {
     // The listener stalls (SIGSTOP) and resumes: Bob finds the dead link by the keepalive while the
     // host's socket holds his unsent bytes (bufferedAmount from drain events stays up), then redials,
     // every time through the host's socket, and is back on the listener once it resumes.
-    const live = () => B.evaluate(() => { const t = AtriumCollabLive.session()?.t; return {joined: t?.joined?.(), stalls: t?.stats.stalls}; });
+    const live = () => B.evaluate(() => { const t = WaffleCollabLive.session()?.t; return {joined: t?.joined?.(), stalls: t?.stats.stalls}; });
     const buffered = () => B.evaluate(() => [...window.__testLanSockets.values()].reduce((n, s) => n + s.bufferedAmount, 0));
     assert.equal((await live()).joined, true, "Bob is on the listener");
     const before = {connects: state.connects.length, stalls: (await live()).stalls};
     state.held = [];
     state.proc.kill("SIGSTOP");
     const stalledAt = Date.now();
-    await B.evaluate(() => { const h = AtriumNavHost, b = h.project().documents.find(d => d.kind === "pcb"); h.edit(() => b.items.push({id: "stalled-via", kind: "via", x: 7, y: 7, diameter: .7})); });
+    await B.evaluate(() => { const h = WaffleNavHost, b = h.project().documents.find(d => d.kind === "pcb"); h.edit(() => b.items.push({id: "stalled-via", kind: "via", x: 7, y: 7, diameter: .7})); });
     let pending = 0;
     for (let k = 0; k < 150 && (await live()).joined !== false; k++) { pending = Math.max(pending, await buffered()); await new Promise(r => setTimeout(r, 100)); }
     const detectMs = Date.now() - stalledAt;
@@ -422,7 +422,7 @@ async function sameNetwork(browser, port, viaHost = false) {
     for (let k = 0; k < 200 && (await live()).joined !== true; k++) await new Promise(r => setTimeout(r, 100));
     assert.equal((await live()).joined, true, "back on the listener after it resumed (" + (Date.now() - resumedAt) + " ms)");
     assert.equal(await buffered(), 0, "the live host sockets drained");
-    await A.waitForFunction(() => AtriumNavHost.project().documents.some(d => d.items.some(i => i.id === "stalled-via")), null, {timeout: 15000});
+    await A.waitForFunction(() => WaffleNavHost.project().documents.some(d => d.items.some(i => i.id === "stalled-via")), null, {timeout: 15000});
     state.stallRound = {detectMs, rejoinMs: Date.now() - resumedAt, redials: state.connects.length - before.connects, pending};
     for (const e of [alice, bob, carol])
       assert.deepEqual((await e.page.evaluate(() => window.__plainSockets)).filter(u => !u.includes(":" + port)), [], "no same-network ws:// opened by the page itself");
@@ -430,16 +430,16 @@ async function sameNetwork(browser, port, viaHost = false) {
   // Alice changes an item without telling the Undo journal (the audit before leaving finds it), then
   // leaves: her window was the relay, so the session ends for Bob, with her last change in his copy.
   const quiet = await A.evaluate(() => {
-    const it = AtriumNavHost.project().documents.find(d => d.kind === "pcb").items.find(i => typeof i.x === "number");
+    const it = WaffleNavHost.project().documents.find(d => d.kind === "pcb").items.find(i => typeof i.x === "number");
     it.x += 0.125;
     return {id: it.id, x: it.x};
   });
   // Alice leaves: the listener stops.
   const stopped = new Promise(resolve => state.proc.once("close", resolve));
-  await A.evaluate(() => AtriumCollabLive.leave());
-  await B.waitForFunction(() => !AtriumCollabLive.active() && /ended the session/.test(document.querySelector(".collab-bar:not([hidden])")?.textContent || ""), null, {timeout: 15000}).catch(() => {});
-  const ended = await B.evaluate(id => ({active: AtriumCollabLive.active(), bar: document.querySelector(".collab-bar:not([hidden])")?.textContent || "",
-    x: AtriumNavHost.project().documents.flatMap(d => d.items).find(i => i.id === id)?.x}), quiet.id);
+  await A.evaluate(() => WaffleCollabLive.leave());
+  await B.waitForFunction(() => !WaffleCollabLive.active() && /ended the session/.test(document.querySelector(".collab-bar:not([hidden])")?.textContent || ""), null, {timeout: 15000}).catch(() => {});
+  const ended = await B.evaluate(id => ({active: WaffleCollabLive.active(), bar: document.querySelector(".collab-bar:not([hidden])")?.textContent || "",
+    x: WaffleNavHost.project().documents.flatMap(d => d.items).find(i => i.id === id)?.x}), quiet.id);
   assert.equal(ended.x, quiet.x, "the audit's repair reached Bob before the session ended");
   assert.equal(ended.active, false, "Alice's leaving ended the session for Bob");
   assert.match(ended.bar, /Alice ended the session/, "and Bob is told so: " + ended.bar);
@@ -464,9 +464,9 @@ if (require.main === module) (async () => {
     const b = await pairing(browser, port, "ws://127.0.0.1:" + port, "relay");
     // Preferences › Test Connection against the same relay (a throwaway room, and /healthz).
     const probe = await editor(browser, port, "Probe", "");
-    const result = await probe.page.evaluate(u => AtriumCollabLive.testConnection(u), "ws://127.0.0.1:" + port);
+    const result = await probe.page.evaluate(u => WaffleCollabLive.testConnection(u), "ws://127.0.0.1:" + port);
     assert.match(result, /^Connected in \d+ ms \(relay protocol 2\)\. TURN is off/, result);
-    assert.match(await probe.page.evaluate(() => AtriumCollabLive.testConnection("ws://127.0.0.1:9")), /Couldn't connect/);
+    assert.match(await probe.page.evaluate(() => WaffleCollabLive.testConnection("ws://127.0.0.1:9")), /Couldn't connect/);
     await probe.ctx.close();
     assert.ok(b.viaSeen, "relay: Alice's edit reaches Bob");
     await sameNetwork(browser, port);

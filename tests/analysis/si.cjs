@@ -1,11 +1,11 @@
 "use strict";
-// SI-lite (app/analysis/si.js): per-segment impedance against AtriumImpedance, reference-plane voids and
+// SI-lite (app/analysis/si.js): per-segment impedance against WaffleImpedance, reference-plane voids and
 // splits, return-path vias, the crosstalk model against its formula, diff-pair coupling, the
 // MCP op and speed on the 25k-object benchmark board.
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "stackup", "impedance", "rigid-flex", "altium-rules", "net-intent", "signals", "rules", "si"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../pcb/dense-board.js");
-const S = AtriumStackup, I = AtriumImpedance, R = AtriumRules, SI = AtriumSI;
+const S = WaffleStackup, I = WaffleImpedance, R = WaffleRules, SI = WaffleSI;
 const close = (a, b, tol, m) => assert.ok(Math.abs(a - b) <= tol, (m || "") + " " + a + " differs from " + b);
 const now = () => globalThis.performance?.now?.() ?? Date.now();
 
@@ -18,13 +18,13 @@ const projectOf = (doc, rules) => { const p = {format: "atrium", version: 1, nam
 const board = (items, rules) => ({kind: "pcb", id: "b", name: "SI", outline: [[0, 0], [60, 0], [60, 40], [0, 40]], stackup: JSON.parse(JSON.stringify(stack)), items, ...(rules ? {rules} : {})});
 const defs = new Map();
 
-// ---- 1. impedance per segment matches AtriumImpedance on a solid plane ---------------------
+// ---- 1. impedance per segment matches WaffleImpedance on a solid plane ---------------------
 {
   const doc = board([poly("g1", "GND", "Inner 1", 0, 0, 60, 40), poly("g2", "GND", "Inner 2", 0, 0, 60, 40), track("t1", "SIG", "Top", .2, [[5, 5], [25, 5]])]);
   const n = SI.analyzeNet(SI.context(doc, defs, {}), "SIG");
   const g = I.geometry(S.get(doc).layers, "Top"), want = I.solve({...g, w: .2}).z;
   assert.equal(n.events.length, 0, "a solid plane has no reference events");
-  close(n.zMin, want, .01, "Z = AtriumImpedance microstrip");
+  close(n.zMin, want, .01, "Z = WaffleImpedance microstrip");
   close(n.zMax, want, .01);
   assert.equal(n.target, 50); assert.equal(n.source, "default");
   close(n.worstDev, (want - 50) / 50 * 100, .01, "deviation from the default target");
@@ -63,11 +63,11 @@ const defs = new Map();
   const doc2 = board([poly("gl", "GND", "Inner 1", 0, 0, 20, 10.05), poly("vr", "VCC", "Inner 1", 0, 10.05, 60, 40), track("t2", "E", "Top", .2, [[2, 10], [15, 10]])]);
   const n2 = SI.analyzeNet(SI.context(doc2, defs, {}), "E");
   assert.ok(n2.events.some(e => e.kind === "split"), "track straddling two nets: " + n2.events.map(e => e.kind));
-  // Poured regions (AtriumPCBPours contours) are used when present: a hole under the track.
+  // Poured regions (WafflePCBPours contours) are used when present: a hole under the track.
   const ring = pts => { const b = new Uint8Array(4 + pts.length * 16), dv = new DataView(b.buffer); dv.setUint32(0, pts.length, true); pts.forEach((p, i) => { dv.setFloat64(4 + 16 * i, p[0] / .00000254, true); dv.setFloat64(12 + 16 * i, -p[1] / .00000254, true); }); return b; };
   const cat = (...a) => { const o = new Uint8Array(a.reduce((s, x) => s + x.length, 0)); let k = 0; for (const x of a) { o.set(x, k); k += x.length; } return o; };
   const b64 = u => { let s = ""; for (const c of u) s += String.fromCharCode(c); return btoa(s); };
-  if (globalThis.AtriumPCBPours || (() => { try { require("../../app/pcb/pcb-pours.js"); return true; } catch { return false; } })()) {
+  if (globalThis.WafflePCBPours || (() => { try { require("../../app/pcb/pcb-pours.js"); return true; } catch { return false; } })()) {
     const data = b64(cat(ring([[0, 0], [60, 0], [60, 40], [0, 40]]), ring([[10, 4], [12, 4], [12, 6], [10, 6]])));
     const doc3 = board([track("t3", "P", "Top", .2, [[5, 5], [25, 5]])]);
     doc3.pcbDrawing = {pours: [{layer: "Inner 1", net: "GND", count: 2, data, bounds: [0, 0, 60, 40]}]};
@@ -208,7 +208,7 @@ const defs = new Map();
 
 // ---- 8. speed: one net on demand and the 25k-object board -----------------------------------
 {
-  const {d} = makeAtriumBenchmarkBoard(160);
+  const {d} = makeWaffleBenchmarkBoard(160);
   let k = 0;
   for (const i of d.items) if (i.kind === "track") i.net = "N" + (k++ % 3000);
   d.items.push(poly("gnd", "GND", "Bottom", 0, 0, 368, 275));

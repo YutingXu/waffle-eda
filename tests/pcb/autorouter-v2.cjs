@@ -8,11 +8,11 @@ require("../../app/checks/query.js");
 require("../../app/pcb/hdi.js");
 require("../../app/pcb/autorouter-v2.js");
 require("./autorouter-bench-boards.js");
-const A = globalThis.Atrium, AR = globalThis.AtriumAutorouter, V2 = globalThis.AtriumAutorouterV2, F = globalThis.AtriumFanout, C = globalThis.AtriumConnectivity, B = globalThis.AtriumBenchBoards;
+const A = globalThis.Waffle, AR = globalThis.WaffleAutorouter, V2 = globalThis.WaffleAutorouterV2, F = globalThis.WaffleFanout, C = globalThis.WaffleConnectivity, B = globalThis.WaffleBenchBoards;
 const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
 const tests = [];
 const test = (name, fn) => tests.push({name, fn});
-const sample = () => { const p = AtriumParts.example(), b = p.documents[1], defs = new Map(p.library.map(d => [d.id, d])); return {p, b, defs}; };
+const sample = () => { const p = WaffleParts.example(), b = p.documents[1], defs = new Map(p.library.map(d => [d.id, d])); return {p, b, defs}; };
 function applyCheck(d, defs, plan, project) {
   const before = new Set(d.items.map(i => i.id)), shorts0 = C.inspect(d, defs).shorts.length;
   V2.applyPlan(d, plan);
@@ -62,7 +62,7 @@ test("routes the sample completely as a proposal: DRC clean, existing copper unt
 test("rank complete two-terminal alternatives around fixed copper before presenting the proposal", () => {
   const d = A.sheet("pcb", "Two-layer obstacle board");
   d.outline = [[0, 0], [22, 0], [22, 18], [0, 18]];
-  d.rules = AtriumRules.create();
+  d.rules = WaffleRules.create();
   const defs = new Map([["pin", {id: "pin", footprint: {shapes: [], pads: [{number: "1", x: 0, y: 0, w: .5, h: .5, drill: .2, shape: "round", angle: 0}]}}]]);
   const pins = [[3,14],[17.5,13],[3.5,11],[19,7.5],[2,4],[18.5,13],[4,11.5],[18.5,15],[2.5,6],[16,6.5]];
   for (const [i, [x, y]] of pins.entries()) d.items.push({id: "p" + i, kind: "part", ref: "J" + i, def: "pin", x, y, angle: 0, layer: "Top", pinNets: {1: "N" + Math.floor(i / 2)}});
@@ -79,7 +79,7 @@ test("rank complete two-terminal alternatives around fixed copper before present
   assert.equal(result.airwires, 0);
   assert.equal(result.shorts, 0);
   assert.deepEqual(result.violations, []);
-  assert.deepEqual(AtriumRules.drc(d, defs, d.rules, {types: ["clearance"]}).violations, []);
+  assert.deepEqual(WaffleRules.drc(d, defs, d.rules, {types: ["clearance"]}).violations, []);
 });
 
 test("locked copper and fixed nets are never touched", () => {
@@ -103,7 +103,7 @@ test("vias keep the hole-to-hole clearance (v1 and v2)", () => {
     const plan = engine === "v1" ? AR.routeBoard(d, defs, opts) : V2.routeBoard(d, defs, opts);
     V2.applyPlan(d, plan);
     const fresh = new Set(d.items.filter(i => !before.has(i.id)).map(i => i.id));
-    const gap = AtriumRules.query(d, "holeToHole", {})?.gap ?? 0.254;
+    const gap = WaffleRules.query(d, "holeToHole", {})?.gap ?? 0.254;
     assert.deepEqual(holeViolations(d, defs, fresh, gap), [], engine);
     assert.deepEqual(H.clearanceViolations(d, defs, fresh), [], engine);
   }
@@ -123,17 +123,17 @@ test("differential pairs stay coupled and clean under v2", () => {
   for (const pr of plan.report.pairs) assert.ok(pr.coupled > 0.7, pr.positive + " " + pr.coupled);
   const r = applyCheck(d, defs, plan);
   assert.deepEqual(r.violations, []);
-  const drc = AtriumRules.drc(d, defs, d.rules, {}).violations.filter(v => v.type === "diffPairsRouting" || v.type === "clearance");
+  const drc = WaffleRules.drc(d, defs, d.rules, {}).violations.filter(v => v.type === "diffPairsRouting" || v.type === "clearance");
   assert.deepEqual(drc.map(v => v.type + " " + v.title), []);
 });
 test("matched-length groups are tuned after routing", () => {
-  if (!globalThis.AtriumLength) return;
+  if (!globalThis.WaffleLength) return;
   const b = B.synthetic.membus();
   const plan = V2.routeBoard(b.d, b.defs, {layers: b.layers, lengthGroups: b.groups});
   assert.ok(plan.report.tuning && plan.report.tuning.nets > 0, JSON.stringify(plan.report.tuning));
   const r = applyCheck(b.d, b.defs, plan);
   assert.deepEqual(r.violations, []); assert.equal(r.shorts, 0);
-  const dq = AtriumLength.evaluate(b.d, b.defs).find(g => g.key === "group:DQ");
+  const dq = WaffleLength.evaluate(b.d, b.defs).find(g => g.key === "group:DQ");
   assert.ok(dq.spread <= 1, "DQ spread " + dq.spread);
 });
 test("routing core reports landed routes for live drawing", () => {
@@ -146,7 +146,7 @@ test("routing core reports landed routes for live drawing", () => {
   assert.ok(landed > 0);
   // The worker merges deltas of progress events it does not post.
   const posted = [], scope = {postMessage: m => posted.push(m)};
-  AR.AtriumRouteServe(scope, AR.core);
+  AR.WaffleRouteServe(scope, AR.core);
   scope.onmessage({data: {type: "route", id: 1, job: AR.prepare(b, defs, {project: p, router: {live: true}}).job}});
   assert.equal(posted.at(-1).type, "result");
 });
@@ -174,9 +174,9 @@ test("fanout v2 on an HDI board: via-in-pad microvias, stacked within the limit,
     const project = {documents:[b.d],library:[...b.defs.values()]};
     const options = {components:[u.id],layers:["Top","Inner 2","Inner 3","Bottom"],project};
     assert.equal(F.planV2(b.d,b.defs,options).report.microvias,0, "the original broad rules exclude the specified laser drill");
-    AtriumHDI.addRules(b.d,project,b.defs);
+    WaffleHDI.addRules(b.d,project,b.defs);
     const f = F.planV2(b.d, b.defs, options);
-    const sized = AtriumRules.drc({...b.d,items:[...b.d.items,...f.add]},b.defs,AtriumRules.stored(b.d,project),{project,types:["viaStyle","annularRing","holeSize"]});
+    const sized = WaffleRules.drc({...b.d,items:[...b.d.items,...f.add]},b.defs,WaffleRules.stored(b.d,project),{project,types:["viaStyle","annularRing","holeSize"]});
     const added = new Set(f.add.map(i=>i.id));
     assert.deepEqual(sized.violations.filter(v=>added.has(v.id)),[]);
     const rep = f.report;

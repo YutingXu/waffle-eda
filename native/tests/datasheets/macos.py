@@ -30,7 +30,7 @@ def main():
 <script src="sha256.js"></script><script src="source-file.js"></script>
 <script src="datasheet-worker-source.js"></script>
 <script src="datasheet-record.js"></script><script src="datasheets.js"></script>
-<script>globalThis.AtriumLazy={need:async name=>window[name]};</script>
+<script>globalThis.WaffleLazy={need:async name=>window[name]};</script>
 <script src="probe.js"></script>''')
         command = stage / "probe"
         subprocess.run(["xcrun", "swiftc", "-swift-version", "5", str(Path(__file__).with_name("main.swift")),

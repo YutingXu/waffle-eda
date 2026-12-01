@@ -7,7 +7,7 @@ for (const module of ["model", "source-file", "format-2-codec", "format-2-units"
 const {checkSchema, nativeRowSchema} = require("../../integrations/vscode/lib/validate.js");
 const schemaPath = path.join(__dirname, "../../integrations/vscode/schema/waffle-folder-record.schema.json");
 const schema = JSON.parse(fs.readFileSync(schemaPath, "utf8"));
-const F = AtriumFormat2, M = AtriumFormat2Model, S = AtriumImportSidecars;
+const F = WaffleFormat2, M = WaffleFormat2Model, S = WaffleImportSidecars;
 const root = path.join(__dirname, "../fixtures/format-2");
 const bytes = (dir, file) => fs.readFileSync(path.join(root, dir, file), "utf8");
 const lines = text => text.trimEnd().split("\n").map(JSON.parse);

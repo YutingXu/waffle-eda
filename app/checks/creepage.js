@@ -1,6 +1,6 @@
 "use strict";
 
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
 // Creepage and clearance by voltage (docs/design/net-intent.md §7 creepage, §17; phase P3). Board copper of nets
 // at different voltages, against the distances a safety or spacing standard asks for them.
 //
@@ -10,7 +10,7 @@ if (!globalThis.AtriumGeometry && typeof require === "function") require("../cor
 //   Required distances from the selected standard (tables below): IEC 62368-1 (default), IEC 60664-1 or
 //   IPC-2221B, with the pollution degree, material group, overvoltage category and insulation (mains to other
 //   circuits reinforced; mains to mains and to earth basic; other circuits functional, at basic values).
-//   Clearance is the in-plane gap between the copper (DRC's own geometry, AtriumRules.kit). Creepage is a
+//   Clearance is the in-plane gap between the copper (DRC's own geometry, WaffleRules.kit). Creepage is a
 //   path along the surface: the straight gap, unless a board cutout at least X wide (0.25 / 1.0 / 1.5 mm for
 //   pollution degree 1 / 2 / 3) blocks it; the path then goes round the cutouts through their corners (the
 //   first and last legs are not tested against other cutouts, so it is a lower bound). Inner layers have no
@@ -24,19 +24,19 @@ if (!globalThis.AtriumGeometry && typeof require === "function") require("../cor
 //     and connectors, always at the hint tier, each message stating its basis ("by its name"). An isolated
 //     ground domain (GND_ISO) against the main one uses the barrier part's own Creepage parameter.
 //
-//   AtriumCreepage.required(settings, {rms, peak, mains, insulation, surface}) -> {clearance, creepage, refs}
-//   AtriumCreepage.tables   the encoded values (read-only), for tests and the Learn more text
-//   AtriumCreepage.voltages(project, board) -> {of(net) -> V | null}   memoised on the project facts
-//   AtriumCreepage.scan(doc, defs, {project, mode: "rule"|"hint", R?, items?, near?}) -> {findings, stats}
-//   AtriumCreepage.drc(doc, defs, {geo, R, rules, flag, notes, project})   rules.js hook
-//   AtriumCreepage.reach(rule?)   the largest distance a rule may ask on the boards seen so far (online DRC)
-//   AtriumCreepage.install()   registers the hint with AtriumInsights (idempotent)
-// DOM-free. Lazy: loaded with AtriumRules (app/lazy.js); nothing runs until a rule or the hint asks.
-globalThis.AtriumCreepage = (() => {
-  const G = globalThis, R = () => G.AtriumRules, X = () => G.AtriumNetIntentIndex, N = () => G.AtriumNetIntent;
-  const AtriumI18n = G.AtriumI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
+//   WaffleCreepage.required(settings, {rms, peak, mains, insulation, surface}) -> {clearance, creepage, refs}
+//   WaffleCreepage.tables   the encoded values (read-only), for tests and the Learn more text
+//   WaffleCreepage.voltages(project, board) -> {of(net) -> V | null}   memoised on the project facts
+//   WaffleCreepage.scan(doc, defs, {project, mode: "rule"|"hint", R?, items?, near?}) -> {findings, stats}
+//   WaffleCreepage.drc(doc, defs, {geo, R, rules, flag, notes, project})   rules.js hook
+//   WaffleCreepage.reach(rule?)   the largest distance a rule may ask on the boards seen so far (online DRC)
+//   WaffleCreepage.install()   registers the hint with WaffleInsights (idempotent)
+// DOM-free. Lazy: loaded with WaffleRules (app/lazy.js); nothing runs until a rule or the hint asks.
+globalThis.WaffleCreepage = (() => {
+  const G = globalThis, R = () => G.WaffleRules, X = () => G.WaffleNetIntentIndex, N = () => G.WaffleNetIntent;
+  const WaffleI18n = G.WaffleI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
   // ")" is ")" after a placeholder (scripts/i18n-extract.py ends a define() table at the first "})").
-  const t = AtriumI18n.define({
+  const t = WaffleI18n.define({
     "creepage.pref_help": "Check copper spacing against voltage.",
     "creepage.title": "Creepage and clearance by voltage",
     "creepage.message": "{a} and {b} are {actual} mm apart ({what}); {standard} asks {required} mm for {volts} V ({insulation}; {cond}). {basis}.",
@@ -58,7 +58,7 @@ globalThis.AtriumCreepage = (() => {
     "creepage.mains": "mains",
     "creepage.why": "Copper at different voltages needs a minimum distance through air (clearance) and along the board surface (creepage), or the gap can flash over or track under dirt and humidity. Mains circuits need reinforced insulation from anything a user can touch.",
     "creepage.learn": "Hint voltages come from confirmed tags and signals, power ports, mains connectors, regulator outputs and net names. A regulator can give a nominal output voltage or a feedback-divider estimate. Each hint includes its voltage source. Distances follow the board's Creepage Distance rule (Design › Rules › Electrical), or IEC 62368-1 with pollution degree 2, material group IIIb, overvoltage category II and reinforced insulation from mains to other circuits. A wide enough cutout extends the path along the board surface. Confirmed working voltages can be checked by DRC.",
-    "creepage.note.module": "Creepage checks need the rules geometry kit (AtriumRules.kit)."
+    "creepage.note.module": "Creepage checks need the rules geometry kit (WaffleRules.kit)."
   });
   const plain = o => o !== null && typeof o === "object" && !Array.isArray(o);
   const lower = s => String(s).toLowerCase();
@@ -252,8 +252,8 @@ globalThis.AtriumCreepage = (() => {
   function voltages(project, board, defs) {
     const Xi = X(), F = Xi.facts(project || {documents: [board], library: []}, defs), conv = Xi.conventions(project, F).effective;
     let M = null;
-    try { M = board && G.AtriumSignals?.model?.(project, board) || null; } catch { M = null; }
-    const key = project || board, old = key && vMemo.get(key), locale = G.AtriumI18n?.locale?.();
+    try { M = board && G.WaffleSignals?.model?.(project, board) || null; } catch { M = null; }
+    const key = project || board, old = key && vMemo.get(key), locale = G.WaffleI18n?.locale?.();
     if (old && old.board === board && old.F === F && old.conv === conv && old.M === M && old.locale === locale) return old.out;
     defs ||= F.defs;
     const read = n => Xi.classify(n, conv);
@@ -371,7 +371,7 @@ globalThis.AtriumCreepage = (() => {
   const insulationText = k => k === "reinforced" ? t("creepage.ins.reinforced") : k === "basic" ? t("creepage.ins.basic") : k === "barrier" ? t("creepage.ins.barrier") : t("creepage.ins.functional");
 
   // ------------------------------------------------------------------ geometry
-  // Poured regions as features: rings from AtriumPCBPours.contours, an edge grid for neighbour queries.
+  // Poured regions as features: rings from WafflePCBPours.contours, an edge grid for neighbour queries.
   function edgeGrid(rings, cell) {
     const m = new Map(), key = (x, y) => x * 73856093 ^ y * 19349663;
     for (let r = 0; r < rings.length; r++) {
@@ -395,7 +395,7 @@ globalThis.AtriumCreepage = (() => {
     return c;
   }
   function regionFeatures(doc, K, keep) {
-    const P = G.AtriumPCBPours, out = [];
+    const P = G.WafflePCBPours, out = [];
     if (!P?.contours) return out;
     const polys = new Map(doc.items.filter(i => i.kind === "polygon").map(i => [i.id, i]));
     for (const region of doc.pcbDrawing?.pours || []) {
@@ -518,7 +518,7 @@ globalThis.AtriumCreepage = (() => {
   // Board cutouts that lengthen the creepage path: polygons at least the groove width X wide.
   function slotsOf(doc, x) {
     let holes = [];
-    try { holes = (G.AtriumBoardShape?.holes?.(doc) || []).filter(h => h.length >= 3); } catch { holes = []; }
+    try { holes = (G.WaffleBoardShape?.holes?.(doc) || []).filter(h => h.length >= 3); } catch { holes = []; }
     const out = [];
     for (const h of holes) {
       const pts = h.length > 64 ? hull(h) : h.map(p => [p[0], p[1]]);
@@ -549,7 +549,7 @@ globalThis.AtriumCreepage = (() => {
   }
   const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
   const proper = (p, q, r, s) => { const o1 = cross(p, q, r), o2 = cross(p, q, s), o3 = cross(r, s, p), o4 = cross(r, s, q); return o1 * o2 < -1e-12 && o3 * o4 < -1e-12; };
-  const insidePts = globalThis.AtriumGeometry.inRing;
+  const insidePts = globalThis.WaffleGeometry.inRing;
   function blocked(p, q, slots) {
     const mid = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
     for (const s of slots) {
@@ -599,9 +599,9 @@ globalThis.AtriumCreepage = (() => {
   function ruleFor(C, a, b) { try { return C?.pair?.("creepage", a, b) || null; } catch { return null; } }
   function projectFor(doc, project) {
     if (project?.documents?.some(d => d === doc || d.id === doc.id)) return project;
-    const S = G.AtriumSignals, p = S?.projectOf?.(doc);
+    const S = G.WaffleSignals, p = S?.projectOf?.(doc);
     if (p) return p;
-    try { const h = G.AtriumNavHost?.project?.(); if (h?.documents?.some(d => d.id === doc.id)) return h; } catch { /* headless */ }
+    try { const h = G.WaffleNavHost?.project?.(); if (h?.documents?.some(d => d.id === doc.id)) return h; } catch { /* headless */ }
     return null;
   }
   // o: {project, mode: "rule" | "hint", C (compiled rules; rule mode), geo?, items? (only pairs touching these
@@ -667,7 +667,7 @@ globalThis.AtriumCreepage = (() => {
     const index = new Map(known.map((f, k) => [f, k])), nK = known.length;
     const cell = Math.max(2, reach), grid = new Map(), gk = (x, y) => x * 73856093 ^ y * 19349663;
     for (const f of partners) { const k = index.get(f); for (let x = Math.floor(f.box[0] / cell); x <= Math.floor(f.box[2] / cell); x++) for (let y = Math.floor(f.box[1] / cell); y <= Math.floor(f.box[3] / cell); y++) { const c = gk(x, y); let l = grid.get(c); if (!l) grid.set(c, l = []); l.push(k); } }
-    const ties = G.AtriumNetTies?.drcTies?.(doc, defs) || null, reqMemo = new Map(), slotMemo = new Map(), best = new Map(), visited = new Set();
+    const ties = G.WaffleNetTies?.drcTies?.(doc, defs) || null, reqMemo = new Map(), slotMemo = new Map(), best = new Map(), visited = new Set();
     let pairs = 0, measured = 0;
     const slots = pd => { if (!slotMemo.has(pd)) slotMemo.set(pd, slotsOf(board, GROOVE[pd] || 1)); return slotMemo.get(pd); };
     const userHigh = v => !!v && v.level === "user" && !v.assumed && !v.ground;
@@ -817,7 +817,7 @@ globalThis.AtriumCreepage = (() => {
   }
   let installed = null;
   function install() {
-    const I = G.AtriumInsights;
+    const I = G.WaffleInsights;
     if (!I?.register) return false;
     if (installed === I) return true;
     I.register({id: "creepage", kind: "pcb", severity: "tip", title: t("creepage.title"), why: t("creepage.why"), prefHelp: () => t("creepage.pref_help"), learnMore: t("creepage.learn"), scope: "area", reach: REACH,
@@ -830,4 +830,4 @@ globalThis.AtriumCreepage = (() => {
   return Object.freeze({required, tables, settingsOf, DEFAULTS, STANDARDS, voltages, pairOf, scan, drc, reach, install, messageOf, parseVolts,
     stats: () => ({...stats}), resetStats: () => { stats = {runs: 0, features: 0, pairs: 0, measured: 0, ms: 0}; }});
 })();
-if (typeof module !== "undefined") module.exports = globalThis.AtriumCreepage;
+if (typeof module !== "undefined") module.exports = globalThis.WaffleCreepage;

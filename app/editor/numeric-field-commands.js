@@ -1,7 +1,7 @@
 "use strict";
 // First-party commands for the same field evaluator used by editor controls.
 (() => {
-  const G = globalThis, N = () => G.AtriumNumericFields;
+  const G = globalThis, N = () => G.WaffleNumericFields;
   const own = (o, field) => Object.hasOwn(o, field);
   const copy = value => JSON.parse(JSON.stringify(value));
   const issue = (code, message, text = "") => ({ok:false, diagnostic:{code, message, span:[0,text.length]}});
@@ -20,12 +20,12 @@
     const {owner, field} = at, path = target.path;
     if (at.spec) return at.spec;
     if(owner.kind==="pad" && path.length===1) {
-      const spec=G.Atrium.padNumericSpec(field);
+      const spec=G.Waffle.padNumericSpec(field);
       if(spec)return spec;
     }
     if (at.read) return typeof at.unit === "string" ? {unit:at.unit, optional:true} : null;
     if (target.scope === "rule") {
-      const type = G.AtriumRules?.types[owner.type];
+      const type = G.WaffleRules?.types[owner.type];
       const descriptor = type?.fields?.find(f => f.key === (path.length === 1 ? field : path[0]));
       if (path.length === 3 && descriptor && ["lengths","layers","connectTable"].includes(descriptor.kind))
         return {...mm, min:0, optional:true};
@@ -33,18 +33,18 @@
       return limits && {...limits, optional:!!descriptor.optional || path.length > 1};
     }
     if (target.scope === "document")
-      return path.length === 1 && field === "grid" ? {...mm, ...G.Atrium.units.gridLimits(owner.kind)} : null;
+      return path.length === 1 && field === "grid" ? {...mm, ...G.Waffle.units.gridLimits(owner.kind)} : null;
     if (path.length === 1 && field === "value" && owner.kind === "part") {
-      const kind = G.AtriumQueryFields?.describe(project,{kind:"part",item:owner,definitionId:owner.def,field});
+      const kind = G.WaffleQueryFields?.describe(project,{kind:"part",item:owner,definitionId:owner.def,field});
       return kind?.type === "quantity" ? {unit:kind.unit, textValue:true, allowText:true, optional:true} : null;
     }
     if (path[0] === "parameters" && owner.kind === "part") {
       const name = path.at(-1) === "value" ? at.object.name ?? path.at(-2) : field;
-      const kind = G.AtriumQueryFields?.describe(project,{kind:"part",item:owner,definitionId:owner.def,field:name});
+      const kind = G.WaffleQueryFields?.describe(project,{kind:"part",item:owner,definitionId:owner.def,field:name});
       return kind?.type === "quantity" ? {unit:kind.unit, textValue:true, optional:true} : null;
     }
     if (path.length === 3 && path[0] === "widget" && path[1] === "state" && owner.widget?.type === "calculator") {
-      const calculator = G.AtriumCalc?.list().find(c => c.id === owner.widget.state.calculator);
+      const calculator = G.WaffleCalc?.list().find(c => c.id === owner.widget.state.calculator);
       const spec = calculator?.inputs.find(f => f.key === field && field !== "l");
       if (spec) return {unit:spec.unit || "", min:spec.min, max:spec.max};
     }
@@ -144,7 +144,7 @@
     const next = raw.map(r=>r.id === replacement.id ? replacement : r);
     const address = N().locate({documents:[at.doc], rules:{list:next}},target);
     address.object[address.field] = after;
-    G.AtriumProjectRules.validate({...project.rules,list:next});
+    G.WaffleProjectRules.validate({...project.rules,list:next});
     return setField("project",["rules","list"],project.rules,"list",next);
   }
 
@@ -186,5 +186,5 @@
     return {result:{ok:true, value:N().readValue(at) ?? null},ops:bind(project,target,null)};
   }
 
-  G.AtriumButter.register("numericFields",{evaluate,inspect,set,clear});
+  G.WaffleButter.register("numericFields",{evaluate,inspect,set,clear});
 })();

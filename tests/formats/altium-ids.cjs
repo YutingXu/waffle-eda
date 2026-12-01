@@ -16,13 +16,13 @@ globalThis.CFB = require("../../app/vendor/cfb.min.js");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "polygon-pour", "import-link", "source-file", "altium-ids", "sch-import",
   "altium-rules", "pcb-pours", "pcb-import", "io", "import-worker-client", "connectivity", "pcb-draw", "component-classes", "rules", "revision-review", "diff",
   "eco", "merge3", "worker-source"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
-const A = Atrium, D = AtriumDiff, M = AtriumMerge3, ROOT = path.join(__dirname, "../fixtures/altium"), enc = new TextEncoder();
+const A = Waffle, D = WaffleDiff, M = WaffleMerge3, ROOT = path.join(__dirname, "../fixtures/altium"), enc = new TextEncoder();
 const file = (dir, name) => ({name, bytes: new Uint8Array(fs.readFileSync(path.join(ROOT, dir, name)))});
 const text = (name, body) => ({name, bytes: enc.encode(body)});
 const clone = v => JSON.parse(JSON.stringify(v));
-function open(files, workspace = A.project("x", AtriumParts.catalogue), into = false) {
-  const all = files.map(f => AtriumIO.read(f.name, f.bytes));
-  return A.validate(clone(AtriumImport.assemble(all, files, workspace, null, into).after));
+function open(files, workspace = A.project("x", WaffleParts.catalogue), into = false) {
+  const all = files.map(f => WaffleIO.read(f.name, f.bytes));
+  return A.validate(clone(WaffleImport.assemble(all, files, workspace, null, into).after));
 }
 const imported = p => p.documents.filter(d => d.sourceName);
 const idsOf = p => JSON.stringify({docs: imported(p).map(d => [d.id, d.items.map(i => [i.id, i.def ?? null, i.link ?? null, i.sourcePour ?? null, (i.entries || []).map(e => e.id)])]),
@@ -71,13 +71,13 @@ for (const [name, files] of Object.entries(sets)) {
 }
 {
   // Read as an earlier import was (no locks, no stamp), the PiDP-11 board has the same ids as with its 107 locks.
-  const {name, bytes} = pidp[2], streams = AtriumIO.streams(bytes), read = locks => AtriumPCB.read(name, streams, null, {locks}).documents[0];
+  const {name, bytes} = pidp[2], streams = WaffleIO.streams(bytes), read = locks => WafflePCB.read(name, streams, null, {locks}).documents[0];
   const now = read(true), earlier = read(false);
   assert.deepEqual([now.sourceLockVersion, now.items.filter(i => i.locked).length, earlier.sourceLockVersion, earlier.items.filter(i => i.locked).length], [1, 107, undefined, 0]);
   assert.deepEqual([earlier.id, ...earlier.items.map(i => i.id)], [now.id, ...now.items.map(i => i.id)], "locks and their stamp change no id");
 }
 // The offline import worker carries the id module.
-assert.ok(AtriumImportWorkerSource.includes("globalThis.AtriumAltiumIds"), "worker-source.js bundles altium-ids.js (python3 scripts/bundle-worker.py)");
+assert.ok(WaffleImportWorkerSource.includes("globalThis.WaffleAltiumIds"), "worker-source.js bundles altium-ids.js (python3 scripts/bundle-worker.py)");
 
 // ---------------------------------------------------------------- 2. two revisions
 // A minimal ASCII SchDoc: records in order, children name their owner by key.
@@ -122,10 +122,10 @@ const project = (sch, board, workspace) => open([text("Demo.SchDoc", sch), text(
     assert.ok(symbol.altiumSourceId && footprint && symbol.ref !== footprint.ref);
     assert.equal(symbol.link, footprint.link, "Altium source identity wins over the crossed designators");
   }
-  const q = AtriumECO.plan(p, {board:pcb.id, scope:sch.id, reconcile:false});
+  const q = WaffleECO.plan(p, {board:pcb.id, scope:sch.id, reconcile:false});
   assert.equal(q.review.pending, 0);
   assert.deepEqual(q.changes.filter(c => c.action === "ref").map(c => [c.before,c.after]).sort(), [["R1","R9"],["R9","R1"]]);
-  assert.equal(AtriumECO.execute(p, q).failed, 0);
+  assert.equal(WaffleECO.execute(p, q).failed, 0);
   assert.deepEqual(pcb.items.filter(i => i.kind === "part").map(i => [i.id, i.x, i.y, i.def]), layout);
 }
 {
@@ -150,7 +150,7 @@ const project = (sch, board, workspace) => open([text("Demo.SchDoc", sch), text(
   assert.deepEqual(locked.items.map(i => ({...i, locked: undefined})), unlocked.items.map(i => ({...i, locked: undefined})), "and nothing else");
   assert.deepEqual({...locked, items: [], sourceLockVersion: undefined}, {...unlocked, items: [], sourceLockVersion: undefined});
   // A lock on a primitive inside a component has no place in the footprint: the import notes count it.
-  const inside = board("TRUE").replace(/\|RECORD=Pad\|COMPONENT=/g, "|RECORD=Pad|LOCKED=TRUE|COMPONENT="), read = AtriumIO.read("Demo.PcbDoc", enc.encode(inside));
+  const inside = board("TRUE").replace(/\|RECORD=Pad\|COMPONENT=/g, "|RECORD=Pad|LOCKED=TRUE|COMPONENT="), read = WaffleIO.read("Demo.PcbDoc", enc.encode(inside));
   assert.ok(read.notes.includes("Locks on primitives inside components not kept (4)."));
   assert.ok(read.library.every(d => d.footprint.pads.every(q => !Object.hasOwn(q, "locked"))));
 }
@@ -189,30 +189,30 @@ const project = (sch, board, workspace) => open([text("Demo.SchDoc", sch), text(
 
 // ---------------------------------------------------------------- 3. two files of one name
 {
-  const one = file("pairs-xsignals", "PairsXSignals.PcbDoc"), all = [one, one].map(f => AtriumIO.read(f.name, f.bytes));
-  const [x, y] = AtriumAltiumIds.distinct(all);
+  const one = file("pairs-xsignals", "PairsXSignals.PcbDoc"), all = [one, one].map(f => WaffleIO.read(f.name, f.bytes));
+  const [x, y] = WaffleAltiumIds.distinct(all);
   assert.equal(x, all[0], "the first keeps its ids");
   assert.notEqual(y.documents[0].id, x.documents[0].id);
   const ids = new Set(y.documents[0].items.map(i => i.id));
   assert.ok(y.documents[0].items.every(i => !x.documents[0].items.some(j => j.id === i.id)), "every object id is re-derived");
   assert.ok(y.documents[0].items.filter(i => i.kind === "part").every(i => y.library.some(d => d.id === i.def)), "definition references follow");
   assert.equal(ids.size, y.documents[0].items.length);
-  const p = A.validate(clone(AtriumImport.assemble(all, [one, one], A.project("x", AtriumParts.catalogue), null).after));
+  const p = A.validate(clone(WaffleImport.assemble(all, [one, one], A.project("x", WaffleParts.catalogue), null).after));
   assert.equal(imported(p).length, 2, "both open in one project");
-  const again = AtriumAltiumIds.distinct([one, one].map(f => AtriumIO.read(f.name, f.bytes)));
+  const again = WaffleAltiumIds.distinct([one, one].map(f => WaffleIO.read(f.name, f.bytes)));
   assert.equal(JSON.stringify(again[1].documents[0].items.map(i => i.id)), JSON.stringify(y.documents[0].items.map(i => i.id)), "deterministic");
 }
 
 // ---------------------------------------------------------------- 4. three-way merge of re-imports
 {
-  const workspace = A.project("x", AtriumParts.catalogue);
+  const workspace = A.project("x", WaffleParts.catalogue);
   const revision = (sch, board) => project(sch, board, clone(workspace));
   const base = revision(revA, boardA), ours = revision(revB, boardB);
   // Theirs: rev A with a new part R7 and the records in another order.
   const R7 = part("r7", "PARTCCCC", "R7", 700, 500);
   const reordered = first => schDoc([sheet, ...R9, ...R7, label("LABELAAA", "NET1", 200, 500), junction(300, 500), wire("WIREBBBB", 300, 500, 300, 400), ...first, wire("WIREAAAA", 120, 500, 300, 500)]);
   const theirs = revision(reordered(R1), boardA);
-  assert.ok(AtriumUUID.isV7(workspace.id));
+  assert.ok(WaffleUUID.isV7(workspace.id));
   assert.ok([base, ours, theirs].every(p => p.id === workspace.id), "the re-imports are revisions of one authored project");
   const r = M.merge(base, ours, theirs);
   assert.equal(r.conflicts.length, 0, "record indexes moving on both sides is no conflict: " + r.conflicts.map(c => c.label + " " + c.fields).join("; "));

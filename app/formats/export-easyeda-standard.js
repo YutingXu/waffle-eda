@@ -1,5 +1,5 @@
 "use strict";
-globalThis.AtriumEasyEDAStandardWriter = (() => {
+globalThis.WaffleEasyEDAStandardWriter = (() => {
   const layers={"Top":1,"Bottom":2,"Silk":3,"Bottom silk":4,"Top paste":5,"Bottom paste":6,"Top mask":7,"Bottom mask":8,"Outline":10,"Multi":11,"Mechanical":12,"Mechanical 13":13,"Mechanical 14":14};
   const layerNames={1:"TopLayer",2:"BottomLayer",3:"TopSilkLayer",4:"BottomSilkLayer",5:"TopPasteMaskLayer",6:"BottomPasteMaskLayer",7:"TopSolderMaskLayer",8:"BottomSolderMaskLayer",10:"BoardOutLine",11:"Multi-Layer",12:"Document",13:"Mechanical 13",14:"Mechanical 14"};
   const colors={1:"#FF0000",2:"#0000FF",3:"#FFCC00",4:"#66CC33",10:"#CC00CC"};
@@ -30,8 +30,8 @@ globalThis.AtriumEasyEDAStandardWriter = (() => {
     const sheetText=(role,at,angle,value,size=1.27,show=true)=>row("T",role,...pt(at),angle,"#000080","Arial",c.round(size/.35)+"pt","","","","comment",clean(value),show?1:0,"start",id(),0);
     const poly=(ps,closed,fill,width)=>row(closed?"PG":"PL",points(ps),"#880000",n(width ?? .254),0,fill?"#FFFFFF":"none",id(),0);
     function symbol(item,def) {
-      const geo=Atrium.gate(def?.symbol,item); if(!geo)return null;
-      const abs=p=>Atrium.world(p,item), unit=geo!==def.symbol && (item.unit || item.part || 1);
+      const geo=Waffle.gate(def?.symbol,item); if(!geo)return null;
+      const abs=p=>Waffle.world(p,item), unit=geo!==def.symbol && (item.unit || item.part || 1);
       const refs=item.ref+(unit?"."+unit:""), prefix=(def.prefix || "U")+"?"+(unit?"."+unit:"");
       const params=["package",def.footprint?.name || def.footprintName || "","pre",prefix,"spiceSymbolName",def.name,"value",item.value ?? def.value ?? ""];
       for(const [k,v] of Object.entries({...def.parameters,...item.parameters}))if(typeof v==="string" || typeof v==="number")params.push(k,v);
@@ -63,7 +63,7 @@ globalThis.AtriumEasyEDAStandardWriter = (() => {
       if(i.kind==="noerc")return row("O",...pt(loc(i)),id(),"","#33CC33",0);
       if(i.kind==="netlabel")return row("N",...pt(loc(i)),i.angle || 0,"#0000FF",clean(i.text),id(),"start",...pt(loc(i)),"Arial","7pt",0);
       if(i.kind==="busentry") {
-        const v=Atrium.rotate([i.size || 2.54,-(i.size || 2.54)],i.angle || 0);
+        const v=Waffle.rotate([i.size || 2.54,-(i.size || 2.54)],i.angle || 0);
         return row("BE",0,...pt(loc(i)),...pt([i.x+v[0],i.y+v[1]]),id(),0);
       }
       if(i.kind==="label" || i.kind==="text")return sheetText("L",loc(i),i.angle || 0,i.text,i.size);
@@ -71,7 +71,7 @@ globalThis.AtriumEasyEDAStandardWriter = (() => {
       if(["power","offsheet","offsheetconnector","port"].includes(i.kind)) {
         const isPower=i.kind==="power", gnd=/gnd|earth/.test(i.style || ""), kind=isPower?(gnd?"part_netLabel_gnD":"part_netLabel_vcc"):"part_netLabel_netPort";
         const angle=isPower?((gnd?3:1)-(i.direction ?? (gnd?3:1)))*90:i.angle || 0;
-        const hot=pt(loc(i)),base=Atrium.world([0,-2.54],{...i,angle});
+        const hot=pt(loc(i)),base=Waffle.world([0,-2.54],{...i,angle});
         return [row("F",kind,...hot,angle,id(),0),row(...hot),row(clean(i.text),"#000080",...pt(base),0,"start","Arial","7pt","flag",id()),
           poly([loc(i),base],false,false,.254)].join("^^");
       }
@@ -83,9 +83,9 @@ globalThis.AtriumEasyEDAStandardWriter = (() => {
     function pad(p,at,angle,l,net) {
       const r=p.drill || 0, polyPad=p.poly?.length>=3, shape=polyPad?"POLYGON":({rect:"RECT",round:"ELLIPSE",oval:"OVAL",roundrect:"RECT"})[p.shape] || "RECT";
       const sourceAngle=polyPad?angle:-angle;
-      const pts=polyPad ? points(p.poly.map(v=>{const q=Atrium.rotate(v,sourceAngle);return [at[0]+q[0],at[1]+q[1]];})) : "";
+      const pts=polyPad ? points(p.poly.map(v=>{const q=Waffle.rotate(v,sourceAngle);return [at[0]+q[0],at[1]+q[1]];})) : "";
       if(p.shape==="roundrect" || !polyPad && !["rect","round","oval"].includes(p.shape))add("Pad shape","approximated","Basic pad dimensions retained without a corner-radius control.");
-      const half=Math.max(0,((p.slotLength || 0)-r)/2),v=Atrium.rotate([half,0],angle+(p.slotAngle || 0));
+      const half=Math.max(0,((p.slotLength || 0)-r)/2),v=Waffle.rotate([half,0],angle+(p.slotAngle || 0));
       const slot=half?points([[at[0]-v[0],at[1]-v[1]],[at[0]+v[0],at[1]+v[1]]]):"";
       return row("PAD",shape,...pt(at),n(p.w),n(p.h),l,clean(net),clean(p.number),n(r/2),pts,c.round(sourceAngle),id(),half?n(p.slotLength):0,slot,p.plated===false?"N":"Y",0,Number.isFinite(p.pasteExpansion)?n(p.pasteExpansion):"",Number.isFinite(p.maskExpansion)?n(p.maskExpansion):"");
     }
@@ -93,7 +93,7 @@ globalThis.AtriumEasyEDAStandardWriter = (() => {
       if(i.keepout || i.layer==="Keepout"){
         if(!((i.closed || i.fill) && i.points?.length>=3))return null;
         let ps=i.points.map(abs);
-        if(Atrium.same(ps[0],ps.at(-1)))ps=ps.slice(0,-1);
+        if(Waffle.same(ps[0],ps.at(-1)))ps=ps.slice(0,-1);
         if(ps.length<3)return null;
         // A Top or Bottom keepout keeps its copper layer; an all-layer keepout goes on Multi-Layer.
         return row("SOLIDREGION",layer(i.layer) || layer("Multi"),"",path(ps)+" Z","cutout",id(),"",0);
@@ -103,15 +103,15 @@ globalThis.AtriumEasyEDAStandardWriter = (() => {
       if(i.kind==="label" || i.kind==="text")return boardText("L",abs(loc(i)),i.text,(i.angle||0)+(inside?.angle||0),l,i.size);
       if(!i.points?.length)return null;
       let ps=i.points.map(abs);
-      if(i.closed && !Atrium.same(ps[0],ps.at(-1)))ps=[...ps,ps[0]];
+      if(i.closed && !Waffle.same(ps[0],ps.at(-1)))ps=[...ps,ps[0]];
       if(i.fill)return row("SOLIDREGION",l,clean(i.net),path(ps)+" Z","solid",id(),"",0);
       return row("TRACK",n(i.width || .15),l,clean(i.net),points(ps),id(),0);
     }
     function footprint(i,def) {
       if(!def?.footprint)return null;
       // Standard footprints have no mirror flag: a mirrored part writes its reflected footprint.
-      const {item:frame,footprint:fp}=Atrium.pcbMirror.placed(i,def.footprint);
-      const abs=p=>Atrium.world(p,i),local=p=>Atrium.world(p,frame),angle=i.angle || 0, silk=layer(i.layer==="Bottom"?"Bottom silk":"Silk");
+      const {item:frame,footprint:fp}=Waffle.pcbMirror.placed(i,def.footprint);
+      const abs=p=>Waffle.world(p,i),local=p=>Waffle.world(p,frame),angle=i.angle || 0, silk=layer(i.layer==="Bottom"?"Bottom silk":"Silk");
       const sub=[row("LIB",...pt(loc(i)),["package",fp.name || def.name,"pre",(def.prefix || "U")+"?","value",i.value || ""].map(clean).join("`")+"`",-angle,"",id(),0,"",0),
         boardText("P",abs(i.refAt || [-2,-2]),i.ref,angle,silk,1,i.showRef!==false),boardText("N",abs(i.valueAt || [-2,2]),i.value ?? def.value ?? "",angle,silk,1,i.showValue!==false)];
       for(const p of fp.pads || []) {
@@ -155,7 +155,7 @@ globalThis.AtriumEasyEDAStandardWriter = (() => {
     }
     owner=null;
     if(pcb){
-      const shape=globalThis.AtriumBoardShape?.current(d), paths=shape ? AtriumBoardShape.flatten(shape) : {outline:d.outline || [],cutouts:[]};
+      const shape=globalThis.WaffleBoardShape?.current(d), paths=shape ? WaffleBoardShape.flatten(shape) : {outline:d.outline || [],cutouts:[]};
       for(const ps of [paths.outline,...paths.cutouts])if(ps.length>=3){
         out.push(row("TRACK",1,layer("Outline"),"",points([...ps,ps[0]]),id(),0));
         const curved=shape && [shape.contour,...shape.cutouts || []].some(loop=>loop.some(s=>s.kind==="arc"));
@@ -170,8 +170,8 @@ globalThis.AtriumEasyEDAStandardWriter = (() => {
       const set=c.rules(d);
       if(set) {
         const rule={},fields={clearance:["clearance","gap"],width:["trackWidth","min"],viaStyle:["viaHoleD","holeMin"]};
-        const allScope=r=>AtriumRules.kit.allScope(r.scope) && AtriumRules.kit.allScope(r.scope2);
-        const winners=new Map(), base=new Map((globalThis.AtriumRules?.migrate(null).list || []).filter(r=>fields[r.type]).map(r=>[r.type,r]));
+        const allScope=r=>WaffleRules.kit.allScope(r.scope) && WaffleRules.kit.allScope(r.scope2);
+        const winners=new Map(), base=new Map((globalThis.WaffleRules?.migrate(null).list || []).filter(r=>fields[r.type]).map(r=>[r.type,r]));
         for(const r of set.all || set.list || []){
           const f=fields[r.type];
           if(f && r.enabled && allScope(r) && Number.isFinite(r[f[1]]) && !winners.has(r.type))winners.set(r.type,r);

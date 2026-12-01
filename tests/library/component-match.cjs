@@ -1,12 +1,12 @@
 "use strict";
 const assert = require("node:assert/strict");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "multichannel", "rooms", "eco", "diff", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
-const A = Atrium, E = AtriumECO, D = AtriumDiff, C = AtriumComponentMatch, U = AtriumUndoStore;
+const A = Waffle, E = WaffleECO, D = WaffleDiff, C = WaffleComponentMatch, U = WaffleUndoStore;
 function part(id, ref, net, x, link = "") {
   return {kind:"part", id, ref, def:"std-r", value:"10k", link, x, y:10, angle:0, pinNets:{"1":net,"2":"GND"}};
 }
 function fixture() {
-  const p = A.project("Component identity", AtriumParts.catalogue), [s,b] = p.documents;
+  const p = A.project("Component identity", WaffleParts.catalogue), [s,b] = p.documents;
   s.items = [part("symbol-5","R7","SENSE",10),part("symbol-7","R5","DRIVE",40)];
   b.items = [part("foot-5","R5","SENSE",101),part("foot-7","R7","DRIVE",104)];
   b.items.push({id:"track",kind:"track",layer:"Top",net:"SENSE",width:.2,points:[[101,10],[106,10]]});
@@ -122,7 +122,7 @@ function recorded(project, fn) {
 {
   const {p,s,b}=fixture(), top=A.sheet("schematic","Repeated assemblies");
   p.documents=[top,s,b]; b.items=[];
-  top.items=[10,40].map((x,i)=>({...AtriumSchObjects.make("sheetsymbol",[x,0],{name:"Assembly",sheet:s.id}),id:"site"+i}));
+  top.items=[10,40].map((x,i)=>({...WaffleSchObjects.make("sheetsymbol",[x,0],{name:"Assembly",sheet:s.id}),id:"site"+i}));
   s.items=[part("device","R1","LOCAL",10,"old-link")];
   const fresh=A.clone(p);
   fresh.documents[0].items.forEach((i,n)=>i.id="fresh-site"+n);
@@ -148,9 +148,9 @@ function recorded(project, fn) {
 // change and the loss of the base links. Deliberately cross the printed channel refs.
 {
   const {p,s,b}=fixture(),top=A.sheet("schematic","Top");p.documents.unshift(top);
-  top.items.push(AtriumSchObjects.make("sheetsymbol",[40,0],{name:"Repeat(CH,1,2)",sheet:s.id}));
+  top.items.push(WaffleSchObjects.make("sheetsymbol",[40,0],{name:"Repeat(CH,1,2)",sheet:s.id}));
   s.items=[part("symbol","R1","SENSE",10,"base")];
-  const ch=AtriumMultichannel.channels(p);b.items=ch.map((r,i)=>({...part("fp"+i,"R1_CH"+(2-i),"SENSE",50+i),channel:r.id}));
+  const ch=WaffleMultichannel.channels(p);b.items=ch.map((r,i)=>({...part("fp"+i,"R1_CH"+(2-i),"SENSE",50+i),channel:r.id}));
   const q=matching(p);assert.equal(q.review.pending,0);assert.deepEqual(fields(q,"ref").map(c=>[c.targetId,c.after]).sort(),[["fp0","R1_CH1"],["fp1","R1_CH2"]]);
   E.execute(p,q);assert.equal(new Set(b.items.map(i=>i.link)).size,2);assert.ok(b.items.every((i,k)=>i.link.endsWith("@"+ch[k].id)));
   b.items.forEach((i,k)=>{i.ref="R8_CH"+(k+1);});

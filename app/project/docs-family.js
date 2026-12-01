@@ -2,9 +2,9 @@
 // The documents family: saved views, slides, the datasheet reader
 // and visual history share one thumbnail strip, one pager and one presentation mode. Lazy: loaded only
 // when a Butter documents feature is on and one of its surfaces opens.
-globalThis.AtriumDocsFamily = (() => {
+globalThis.WaffleDocsFamily = (() => {
   const G = globalThis, doc = G.document;
-  const kit = () => G.AtriumLazy.need("AtriumUIKit");
+  const kit = () => G.WaffleLazy.need("WaffleUIKit");
 
   // ------------------------------------------------------------------ thumbnail strip
   // items: [{id, label, title, state, ratio, draw(canvas, signal)}]. Only tiles in view draw.
@@ -15,7 +15,7 @@ globalThis.AtriumDocsFamily = (() => {
     node.setAttribute("role", "group"); node.setAttribute("aria-label", label || "Thumbnails");
     node.style.setProperty("--ui-thumb-ratio", ratio);
     if (size) node.style.setProperty("--ui-thumb-size", size);
-    const tiles = new Map(), A = () => G.AtriumHistoryArtwork;
+    const tiles = new Map(), A = () => G.WaffleHistoryArtwork;
     let watch = null, current = null, items = [], marked = null, tabbable = null;
     function tile(item) {
       let t = tiles.get(item.id);
@@ -91,7 +91,7 @@ globalThis.AtriumDocsFamily = (() => {
 
   // Draw a document region into a thumbnail canvas through the editor's own renderer.
   function drawRegion(canvas, document, defs, bounds) {
-    const A = G.AtriumHistoryArtwork, box = canvas.parentElement?.getBoundingClientRect?.();
+    const A = G.WaffleHistoryArtwork, box = canvas.parentElement?.getBoundingClientRect?.();
     const w = Math.max(48, Math.round(box?.width || 160)), h = Math.max(27, Math.round(box?.height || 90));
     if (!A || !document?.items) return false;
     A.copy(canvas, A.render(document, defs, {w, h}, bounds));
@@ -111,7 +111,7 @@ globalThis.AtriumDocsFamily = (() => {
   async function present(spec) {
     const K = await kit();
     active?.end("replaced");
-    const host = G.AtriumNavHost, root = doc.documentElement;
+    const host = G.WaffleNavHost, root = doc.documentElement;
     const unit = spec.unit || "slide";
     const pager = K.pager({unit, label: spec.label || "Presentation", onStep: d => go(d)});
     const title = K.el("span", "ui-toolbar-title", "Opening…");

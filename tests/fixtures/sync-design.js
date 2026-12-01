@@ -5,8 +5,8 @@
 //        next to one power pin, one 10 µF bulk capacitor, crystal Y1 with load capacitors C8/C9,
 //        series resistors R1-R4 on the SPI lines.
 //   IO   SPI header J1 (1x6) and I2C header J2 (1x4), pull-ups R5 (NRST), R6 (SCL), R7 (SDA).
-// Needs Atrium, AtriumSchAuthor and AtriumStarterLibrary (with AtriumLibrary and the footprint wizard).
-globalThis.AtriumSyncDesign = (() => {
+// Needs Waffle, WaffleSchAuthor and WaffleStarterLibrary (with WaffleLibrary and the footprint wizard).
+globalThis.WaffleSyncDesign = (() => {
   // The starter MCU's pin table, with PC13 (pin 2) turned into a second VDD: six power pins.
   const MCU = [["VBAT", 7], ["VDD", 7], ["PC14", 1], ["PC15", 1], ["XIN", 0], ["XOUT", 2], ["NRST", 0], ["VSSA", 7], ["VDDA", 7], ["PA0", 1], ["PA1", 1], ["PA2", 1],
     ["PA3", 1], ["SPI_CS", 2], ["SPI_SCK", 2], ["SPI_MISO", 0], ["SPI_MOSI", 2], ["PB0", 1], ["PB1", 1], ["PB2", 1], ["PB10", 1], ["PB11", 1], ["VSS", 7], ["VDD", 7],
@@ -14,9 +14,9 @@ globalThis.AtriumSyncDesign = (() => {
     ["SWCLK", 0], ["PA15", 1], ["PB3", 1], ["PB4", 1], ["PB5", 1], ["I2C_SCL", 1], ["I2C_SDA", 1], ["BOOT0", 0], ["PB8", 1], ["PB9", 1], ["VSS", 7], ["VDD", 7]];
   const POWER_PINS = ["1", "2", "9", "24", "36", "48"];
   function build(name = "Sync test") {
-    const A = Atrium, W = AtriumSchAuthor, L = AtriumLibrary;
+    const A = Waffle, W = WaffleSchAuthor, L = WaffleLibrary;
     const p = A.project(name, []);
-    AtriumStarterLibrary.addTo(p);
+    WaffleStarterLibrary.addTo(p);
     const base = p.library.find(d => d.id === "starter-mcu-qfp48");
     const mcu = JSON.parse(JSON.stringify(base));
     mcu.id = "test-mcu-6pwr"; mcu.name = "MCU, LQFP-48, six supply pins";
@@ -86,4 +86,4 @@ globalThis.AtriumSyncDesign = (() => {
   };
   return {build, EXPECTED, POWER_PINS};
 })();
-if (typeof module !== "undefined" && module.exports) module.exports = globalThis.AtriumSyncDesign;
+if (typeof module !== "undefined" && module.exports) module.exports = globalThis.WaffleSyncDesign;

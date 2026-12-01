@@ -8,25 +8,25 @@
 //     severity: fatal | error | warning | hint | off   where: schematic | layout | both
 //     boards: [docId] (layout: only these boards)    sheets: [docId] (schematic)   origin: {kind, ...}
 //   and the schematic rule types (ERC): one per ERC check, erc<Check> (ercFloatingInputs, ...), with a
-//   severity; ercPinMatrix {matrix: {"a,b": level}}; ercNetScope {netScope}. AtriumERC.CHECKS names them.
+//   severity; ercPinMatrix {matrix: {"a,b": level}}; ercNetScope {netScope}. WaffleERC.CHECKS names them.
 //
 // Nothing else stores rules: boards have no rules of their own in a file, and net classes, pairs and their
 // classes are the signal model's (signals.js). A project without project.rules has the default book. Rule ids
 // are unique per board (two boards may each keep their "clearance-1").
 //
-//   AtriumProjectRules.validate(book, invalid?, lenient?)
-//   AtriumProjectRules.book(project)        the stored book, else the default one (the same object until an edit)
-//   AtriumProjectRules.forBoard(project, board, book?)  the version 2 set the rule engine reads for a board
+//   WaffleProjectRules.validate(book, invalid?, lenient?)
+//   WaffleProjectRules.book(project)        the stored book, else the default one (the same object until an edit)
+//   WaffleProjectRules.forBoard(project, board, book?)  the version 2 set the rule engine reads for a board
 //                                            (memoised until the board's rule inputs change)
-//   AtriumProjectRules.erc(project, book?)  the ERC settings the unscoped ERC rules give (AtriumERC.stored shape)
-//   AtriumProjectRules.edit(project, fn)    fn(book) on a copy, validated, stored (the caller's edit step)
-//   AtriumProjectRules.store(project, board, set, extras?)  a board's rules become `set` (setBoard + edit)
-//   AtriumProjectRules.absorb(project, docs) imported boards' rules (doc.rules) and net scope hints join the book
-//   AtriumProjectRules.types / ercType(id)  rule type metadata: domains, where, defaultSeverity
-// Lazy (loaded with AtriumRules).
-globalThis.AtriumProjectRules = (() => {
+//   WaffleProjectRules.erc(project, book?)  the ERC settings the unscoped ERC rules give (WaffleERC.stored shape)
+//   WaffleProjectRules.edit(project, fn)    fn(book) on a copy, validated, stored (the caller's edit step)
+//   WaffleProjectRules.store(project, board, set, extras?)  a board's rules become `set` (setBoard + edit)
+//   WaffleProjectRules.absorb(project, docs) imported boards' rules (doc.rules) and net scope hints join the book
+//   WaffleProjectRules.types / ercType(id)  rule type metadata: domains, where, defaultSeverity
+// Lazy (loaded with WaffleRules).
+globalThis.WaffleProjectRules = (() => {
   const G = globalThis, VERSION = 3;
-  const R = () => G.AtriumRules || fail("Design rules are not loaded.");
+  const R = () => G.WaffleRules || fail("Design rules are not loaded.");
   const plain = o => o !== null && typeof o === "object" && !Array.isArray(o);
   const clone = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
   const fail = m => { throw Error(m); };
@@ -46,7 +46,7 @@ globalThis.AtriumProjectRules = (() => {
   const SEVERITY_LEVEL = {off: "No Report", hint: "Warning", warning: "Warning", error: "Error", fatal: "Fatal"};
   const pascal = id => id.charAt(0).toUpperCase() + id.slice(1);
   const ercType = id => "erc" + pascal(id);
-  function ercChecks() { return G.AtriumERC?.CHECKS || []; }
+  function ercChecks() { return G.WaffleERC?.CHECKS || []; }
   // {type: {title, category, domains, where, defaultSeverity, check?}}; layout types come from rules.js TYPES.
   function types() {
     const out = {};
@@ -82,7 +82,7 @@ globalThis.AtriumProjectRules = (() => {
       for (const k of ["boards", "exceptBoards", "sheets"]) if (r[k] !== undefined && !(Array.isArray(r[k]) && r[k].length && r[k].length <= 1000 && r[k].every(x => typeof x === "string" && x.length <= 128))) bad((r.name || r.type) + ": " + k + " lists document ids.");
       if (r.exceptBoards && (r.boards || isErc(r.type))) bad("Excluded boards apply only to project-wide layout rules.");
       if (r.origin !== undefined && !(plain(r.origin) && typeof r.origin.kind === "string")) bad((r.name || r.type) + ": origin needs a kind.");
-      const records = G.AtriumDesignQueryRecord;
+      const records = G.WaffleDesignQueryRecord;
       if (!records.valid(r.scope, {allowUnknown:allowUnknownScopes}) && !records.isFuture(r.scope)) bad((r.name || r.type) + " has an invalid native scope.");
       if (isErc(r.type)) {
         const okType = r.type === "ercPinMatrix" || r.type === "ercNetScope" || r.type === CALCULATION || ercIds.has(r.type) || !ercIds.size;
@@ -127,8 +127,8 @@ globalThis.AtriumProjectRules = (() => {
     return book;
   }
   // Forward compatibility (compat.js, docs/format-versioning.md): in a file of a newer minor format, takes out
-  // in place what this build can't read and returns it for AtriumCompat.forSave to put back (the record
-  // AtriumRules.setAside returns): unknown book keys {keys, order}; whole rules of an unknown type, or that don't
+  // in place what this build can't read and returns it for WaffleCompat.forSave to put back (the record
+  // WaffleRules.setAside returns): unknown book keys {keys, order}; whole rules of an unknown type, or that don't
   // validate here, as [index, rule]; unknown settings of the rules kept, by rule id {keys, order}.
   function setAside(b) {
     if (!plain(b) || b.format !== "atrium-rules" || b.version !== VERSION) return null;
@@ -187,7 +187,7 @@ globalThis.AtriumProjectRules = (() => {
     let per = views.get(b);
     if (!per) views.set(b, per = new Map());
     const hit = per.get(board.id);
-    const undo = G.AtriumUndoStore;
+    const undo = G.WaffleUndoStore;
     const recorded = b === project?.rules && undo?.documentVersions?.(board, project);
     const version = recorded ? undo.outer() : null;
     if (hit && version != null && hit.undo === undo && hit.version === version) return hit.set;
@@ -199,14 +199,14 @@ globalThis.AtriumProjectRules = (() => {
     return set;
   }
   function ercFallbacks(project, b = book(project)) {
-    const all = b.list.filter(r => isErc(r.type) && r.enabled !== false && G.AtriumDesignQueryRecord.isAll(r.scope) && !r.sheets).sort((x, y) => (x.priority || 1) - (y.priority || 1));
+    const all = b.list.filter(r => isErc(r.type) && r.enabled !== false && G.WaffleDesignQueryRecord.isAll(r.scope) && !r.sheets).sort((x, y) => (x.priority || 1) - (y.priority || 1));
     const first = new Map();
     for (const r of all) if (!first.has(r.type)) first.set(r.type,r);
     return first;
   }
-  // The ERC settings in AtriumERC.stored's shape, from the unscoped ERC rules (scoped ones apply per finding).
+  // The ERC settings in WaffleERC.stored's shape, from the unscoped ERC rules (scoped ones apply per finding).
   function erc(project, b = book(project)) {
-    const E = G.AtriumERC; if (!E) return null;
+    const E = G.WaffleERC; if (!E) return null;
     const cfg = E.defaults();
     for (const r of ercFallbacks(project,b).values()) {
       if (r.type === "ercPinMatrix") for (const [k, v] of Object.entries(r.matrix || {})) cfg.matrix[k] = SEVERITY_LEVEL[v];
@@ -219,7 +219,7 @@ globalThis.AtriumProjectRules = (() => {
   // Explicit source-rule reads may receive either an imported 1.x board or a
   // clean editor board whose original fields belong to its import report.
   function sourceDocument(doc) {
-    return !doc || doc.sourceRules !== undefined ? doc : G.AtriumImportReports?.sourceDocument(doc) || doc;
+    return !doc || doc.sourceRules !== undefined ? doc : G.WaffleImportReports?.sourceDocument(doc) || doc;
   }
   // A board imported before origin.record was introduced can still be linked
   // by its original name and kind when exactly one such source record exists.
@@ -230,11 +230,11 @@ globalThis.AtriumProjectRules = (() => {
       const o = r.origin;
       if (o?.kind !== "import" || o.tool !== "Altium" || o.board !== doc.id) continue;
       let n = o.record;
-      if (n == null && sources && G.AtriumAltiumRules) {
+      if (n == null && sources && G.WaffleAltiumRules) {
         if (!names) {
           names = new Map();
           sources.forEach((line,i) => {
-            const {kind,name} = G.AtriumAltiumRules.describe(line), key = kind.toLowerCase()+"\0"+name.toLowerCase();
+            const {kind,name} = G.WaffleAltiumRules.describe(line), key = kind.toLowerCase()+"\0"+name.toLowerCase();
             names.set(key,names.has(key)?null:i+1);
           });
         }
@@ -252,7 +252,7 @@ globalThis.AtriumProjectRules = (() => {
     if (project.atriumCompat?.top?.rules) fail("The project rules in this file were saved by a newer Waffle. Edit them there; this version keeps them unchanged.");
     const previous = book(project), implicit = project.rules == null, b = clone(previous), result = fn(b);
     b.version = VERSION;
-    const records = G.AtriumDesignQueryRecord, newer = !!project.atriumCompat?.newer;
+    const records = G.WaffleDesignQueryRecord, newer = !!project.atriumCompat?.newer;
     const prior = new Map(previous.list.map(r => [JSON.stringify([r.id, boardGroup(r)]), r]));
     for (const r of b.list) for (const key of ["scope", "scope2"]) {
       const scope = r[key];
@@ -266,7 +266,7 @@ globalThis.AtriumProjectRules = (() => {
     if (implicit) {
       const defaults = new Map(previous.list.map(rule => [rule.id, rule.type])), authored = new Map();
       for (const rule of b.list) if (defaults.has(rule.id)) {
-        const id = G.Atrium.id();
+        const id = G.Waffle.id();
         if (!rule.origin && defaults.get(rule.id) === rule.type) rule.origin = {kind:"default", key:rule.id};
         if (!authored.has(rule.id)) authored.set(rule.id, []);
         authored.get(rule.id).push(rule); rule.id = id;
@@ -365,12 +365,12 @@ globalThis.AtriumProjectRules = (() => {
     return b;
   }
   function setNetScope(project, value, origin = null) {
-    const H = G.AtriumHierarchy;
+    const H = G.WaffleHierarchy;
     if (!H?.SCOPES.includes(value)) fail("Unknown net identifier scope.");
     edit(project, b => {
       let current = H.scopeRule(b);
       if (!current) {
-        current = {id:G.Atrium.id(), type:"ercNetScope", name:"NetIdentifierScope", enabled:true, priority:1, scope:G.AtriumDesignQueryRecord.selector("all"), where:"schematic"};
+        current = {id:G.Waffle.id(), type:"ercNetScope", name:"NetIdentifierScope", enabled:true, priority:1, scope:G.WaffleDesignQueryRecord.selector("all"), where:"schematic"};
         b.list.push(current);
       }
       current.netScope = value;
@@ -406,7 +406,7 @@ globalThis.AtriumProjectRules = (() => {
     classes(project, board, set);
   }
   function classes(project, board, set) {
-    const S = G.AtriumSignals, keys = {};
+    const S = G.WaffleSignals, keys = {};
     for (const k of CLASS_KEYS) if (set?.[k] !== undefined) keys[k] = set[k];
     if (!Object.keys(keys).length) return;
     if (!S?.applyClasses) fail("Signals are not loaded: net classes and pairs can't be changed.");
@@ -421,7 +421,7 @@ globalThis.AtriumProjectRules = (() => {
     if (!others.length) { if (Object.keys(keys).length) b.keys = keys; else delete b.keys; delete b.boardKeys; }
     else if (Object.keys(keys).length) b.boardKeys = {...(b.boardKeys || {}), [d.id]: keys};
   }
-  // Imported documents (AtriumImportLink.reconcile): each board's rules (an importer writes doc.rules on the
+  // Imported documents (WaffleImportLink.reconcile): each board's rules (an importer writes doc.rules on the
   // documents it returns) become that board's rules in the book, its class keys the signal model's; a source
   // tool's net identifier scope hint (doc.netScope) becomes the ercNetScope rule when the project has none.
   function absorb(project, docs) {
@@ -431,11 +431,11 @@ globalThis.AtriumProjectRules = (() => {
       for (const d of boards) {
         const set = R().migrate(d.rules), ids = new Map(), legacyClassRules = d.rules.version === 1;
         const inheritedDefaults = new Set(d.rules.list?.filter(rule => rule.origin?.kind === "default" && rule.origin.key === rule.id).map(rule => rule.id));
-        for (const rule of set.list) if (!G.AtriumUUID.isV7(rule.id)) {
+        for (const rule of set.list) if (!G.WaffleUUID.isV7(rule.id)) {
           // A foreign class can derive a scoped fallback from a default template.
-          if (inheritedDefaults.has(rule.id) || (legacyClassRules && G.AtriumDesignQueryRecord.isAll(rule.scope)))
+          if (inheritedDefaults.has(rule.id) || (legacyClassRules && G.WaffleDesignQueryRecord.isAll(rule.scope)))
             rule.origin = {kind:"default",key:rule.id};
-          const id = G.Atrium.id();
+          const id = G.Waffle.id();
           ids.set(rule.id, id); rule.id = id;
         }
         if (Array.isArray(d.drcWaivers)) for (const waiver of d.drcWaivers) {
@@ -448,11 +448,11 @@ globalThis.AtriumProjectRules = (() => {
     for (const d of boards) { classes(project, d, d.rules); delete d.rules; }
     const hints = docs.filter(d => typeof d?.netScope === "string").map(d => d.netScope);
     if (hints.length && !hints.includes("global") && ["automatic", "flat", "hierarchical"].includes(hints[0]) && !book(project).list.some(r => r.type === "ercNetScope"))
-      edit(project, b => { b.list.push({id: G.Atrium.id(), type: "ercNetScope", name: "NetIdentifierScope", enabled: true, priority: 1, scope: G.AtriumDesignQueryRecord.selector("all"), where: "schematic", netScope: hints[0]}); });
+      edit(project, b => { b.list.push({id: G.Waffle.id(), type: "ercNetScope", name: "NetIdentifierScope", enabled: true, priority: 1, scope: G.WaffleDesignQueryRecord.selector("all"), where: "schematic", netScope: hints[0]}); });
     return boards.length;
   }
 
   return Object.freeze({VERSION, SEVERITIES, WHERE, CLASS_KEYS, CALCULATION, types, ercType, isErc, appliesToBoard, validate, setAside, strip, book, forBoard, erc, ercFallbacks, sourceDocument, originRecords, edit, setBoard, setErc, setNetScope, setCalculationOptions, store, absorb,
     LEVEL_SEVERITY, SEVERITY_LEVEL});
 })();
-if (typeof module !== "undefined") module.exports = globalThis.AtriumProjectRules;
+if (typeof module !== "undefined") module.exports = globalThis.WaffleProjectRules;

@@ -429,7 +429,7 @@ def sample_project():
 
 def apply_proposal(model, proposal):
     """Review the operation with the editor's engine and read its native projection."""
-    script = "(() => { const p = %s; AtriumProposal.apply(p, %s); Atrium.validate(p); return JSON.stringify(p); })()" % (
+    script = "(() => { const p = %s; WaffleProposal.apply(p, %s); Waffle.validate(p); return JSON.stringify(p); })()" % (
         json.dumps(model), json.dumps(proposal))
     from board_runner import JavaScriptCore, load_jsc, resolve
     lib = load_jsc()
@@ -1203,9 +1203,9 @@ class HeadlessToolTests(HeadlessFixture):
 
     def test_annotation_uses_the_prepared_board_changes(self):
         model = json.loads(evaluate("""JSON.stringify((()=>{
-          const p = AtriumParts.example(), board = p.documents.find(d => d.kind === "pcb");
-          const locked = {...board, id:Atrium.id(), name:"Board with a locked designator",
-            items:board.items.map(i => ({...i, id:Atrium.id(), ...(i.ref === "C2" ? {designatorLocked:true} : {})}))};
+          const p = WaffleParts.example(), board = p.documents.find(d => d.kind === "pcb");
+          const locked = {...board, id:Waffle.id(), name:"Board with a locked designator",
+            items:board.items.map(i => ({...i, id:Waffle.id(), ...(i.ref === "C2" ? {designatorLocked:true} : {})}))};
           p.documents.push(locked);
           return p;
         })())"""))
@@ -2113,7 +2113,7 @@ class HeadlessToolTests(HeadlessFixture):
         js = JavaScriptCore(lib, ("drc-waivers",))
         try:
             script = ("(() => { const p = %s; const d = p.documents.find(x => x.kind === 'pcb');"
-                      " AtriumDRCWaivers.add(d, {type: 'width', ruleName: 'Width', id: 'thin', title: 'Track (Top) GND'}, {note: 'checked with the fab'});"
+                      " WaffleDRCWaivers.add(d, {type: 'width', ruleName: 'Width', id: 'thin', title: 'Track (Top) GND'}, {note: 'checked with the fab'});"
                       " return JSON.stringify(p); })()") % json.dumps(self.design)
             write_design(self.path, json.loads(js.value_text(js.evaluate(script))))
         finally:
@@ -2228,7 +2228,7 @@ class HeadlessToolTests(HeadlessFixture):
 const report = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
 let match, targetId;
 for (const kind of [...report.kinds, ...report.modelObjects]) {
-  kind.references = Array.from(AtriumTranslatorRegistry.references(kind), ({id, ...reference}) => {
+  kind.references = Array.from(WaffleTranslatorRegistry.references(kind), ({id, ...reference}) => {
     if (reference.source.object === process.argv[1]) {
       if (reference.status === "kept") match = reference;
       if (id != null) targetId = id;

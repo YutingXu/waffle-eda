@@ -1,10 +1,10 @@
 "use strict";
 // Engine entry for diff_designs (mcp/diff_designs.py) and bin/waffle-diff:
-//   AtriumDiffReport(headerJSON, beforeText, afterText) -> JSON
+//   WaffleDiffReport(headerJSON, beforeText, afterText) -> JSON
 // The header carries {format, section, severity, category, net, document_id, query, offset, limit,
 // options, from, to, key}. The last comparison is kept (by `key`, the two SHA-256s plus the
 // options), so paging through a large change set compares once.
-globalThis.AtriumDiffReport = (() => {
+globalThis.WaffleDiffReport = (() => {
   let last = null;
   const RANK = {electrical: 0, mechanical: 1, cosmetic: 2};
   function parse(text, side) {
@@ -12,7 +12,7 @@ globalThis.AtriumDiffReport = (() => {
     try { p = JSON.parse(text); } catch { throw Error("The " + side + " design is not valid JSON."); }
     if (!p || typeof p !== "object" || !Array.isArray(p.documents)) throw Error("The " + side + " design is not a Waffle project.");
     if (p.documents.length) {
-      try { Atrium.validate(p); } catch { throw Error("The " + side + " design is not a supported Waffle project."); }
+      try { Waffle.validate(p); } catch { throw Error("The " + side + " design is not a supported Waffle project."); }
     }
     return p;
   }
@@ -20,19 +20,19 @@ globalThis.AtriumDiffReport = (() => {
     const offset = h.offset ?? 0, limit = Math.min(h.limit ?? 50, 200), end = offset + limit;
     return {items: items.slice(offset, end), total: items.length, next_offset: end < items.length ? end : null};
   }
-  return function AtriumDiffReport(headerText, beforeText, afterText) {
+  return function WaffleDiffReport(headerText, beforeText, afterText) {
     const h = JSON.parse(headerText);
     let r = last && h.key && last.key === h.key ? last.result : null;
     if (!r) {
       last = null;
       const a = parse(beforeText, "before"), b = parse(afterText, "after");
-      r = AtriumDiff.compare(a, b, {...(h.options || {}), validate: false});
+      r = WaffleDiff.compare(a, b, {...(h.options || {}), validate: false});
       last = {key: h.key, result: r};
     }
     const opts = {title: "Design changes", from: h.from, to: h.to, severity: h.severity, category: h.category, net: h.net};
-    if (h.format === "markdown") return JSON.stringify({summary: r.summary, stats: r.stats, report: AtriumDiff.toMarkdown(r, opts)});
-    if (h.format === "html") return JSON.stringify({summary: r.summary, stats: r.stats, report: AtriumDiff.toHTML(r, opts)});
-    if (h.format === "json") return JSON.stringify({summary: r.summary, stats: r.stats, report: AtriumDiff.toJSON(r, opts)});
+    if (h.format === "markdown") return JSON.stringify({summary: r.summary, stats: r.stats, report: WaffleDiff.toMarkdown(r, opts)});
+    if (h.format === "html") return JSON.stringify({summary: r.summary, stats: r.stats, report: WaffleDiff.toHTML(r, opts)});
+    if (h.format === "json") return JSON.stringify({summary: r.summary, stats: r.stats, report: WaffleDiff.toJSON(r, opts)});
     if (h.section === "components") {
       const q = String(h.query || "").toLowerCase();
       const rows = r.components.filter(m => (!h.document_id || m.doc === h.document_id) &&
@@ -56,7 +56,7 @@ globalThis.AtriumDiffReport = (() => {
     const rows = r.changes.filter(c => RANK[c.severity] <= sev && (!h.category || c.category === h.category) && (!h.net || c.target.net === h.net) &&
       (!h.document_id || c.target.doc === h.document_id) && (!q || c.text.toLowerCase().includes(q) || c.kind.includes(q)));
     const p = page(rows, h);
-    const json = AtriumDiff.toJSON({...r, changes: p.items}, {});
+    const json = WaffleDiff.toJSON({...r, changes: p.items}, {});
     return JSON.stringify({summary: r.summary, stats: r.stats, section: "changes", changes: json.changes, total: p.total, next_offset: p.next_offset});
   };
 })();

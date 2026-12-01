@@ -1,6 +1,6 @@
 "use strict";
 // This parser only owns selection syntax. Original spans and engineering scalars come from task 36.
-globalThis.AtriumDesignQueryParser = (() => {
+globalThis.WaffleDesignQueryParser = (() => {
   const kinds = new Set(("object part component resistor capacitor inductor led track arc via pad pin hole net layer wire bus busentry " +
     "netlabel port offsheet power powerport sheetsymbol junction polygon region fill text label graphic keepout room " +
     "signal tag rule document sheet library footprint drawing panel cell drawingview panelcell note calculation widget").split(" "));
@@ -11,9 +11,9 @@ globalThis.AtriumDesignQueryParser = (() => {
   const fail = (code, message, span) => { throw Object.assign(new Error(message), {diagnostic:{code, message, span}}); };
   function parse(source) {
     try {
-      const R = globalThis.AtriumDesignQueryRecord;
+      const R = globalThis.WaffleDesignQueryRecord;
       if (typeof source !== "string" || source.length > R.sourceLimit) fail("limit", "Query text exceeds its limit.", [0,source?.length || 0]);
-      const tokens = globalThis.AtriumCalculationIntent.lex(source);
+      const tokens = globalThis.WaffleCalculationIntent.lex(source);
       if (tokens.length > 601) fail("limit", "Query exceeds 600 tokens.", [tokens[600].start,source.length]);
       let at = 0;
       const peek = (offset = 0) => tokens[Math.min(at + offset, tokens.length - 1)];

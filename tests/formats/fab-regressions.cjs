@@ -6,9 +6,9 @@ if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "zip", "vectorize", "pcb-text-rich", "pcb-text", "stackup", "impedance", "rigid-flex", "rules", "viastack", "board-shape", "board-shape-editing", "polygon-pour", "drc-pours", "bom", "fab-outputs", "output-jobs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const {check} = require("./gerber-check.cjs");
 const {compareLayer, compareOutlines, parseExcellon, parseGerber, rasterize} = require("./gerber-compare.cjs");
-const A = Atrium, F = AtriumFabOutputs, PP = AtriumPolygonPour, date = new Date(2026, 10, 18, 10, 30, 0);
+const A = Waffle, F = WaffleFabOutputs, PP = WafflePolygonPour, date = new Date(2026, 10, 18, 10, 30, 0);
 function board(name) {
-  const p = A.project(name, AtriumParts.catalogue), pcb = p.documents.find(d => d.kind === "pcb");
+  const p = A.project(name, WaffleParts.catalogue), pcb = p.documents.find(d => d.kind === "pcb");
   pcb.name = name; pcb.outline = [[0, 0], [50, 0], [50, 40], [0, 40]];
   return {p, pcb, defs: () => new Map(p.library.map(d => [d.id, d]))};
 }
@@ -18,7 +18,7 @@ const ff = text => /%TF\.FileFunction,([^*]*)\*%/.exec(text)?.[1] ?? /TF\.FileFu
 // ---- H1: the copper stack comes from the layer stack ------------------------
 {
   const {p, pcb} = board("H1");
-  pcb.stackup = {version: 1, layers: AtriumStackup.preset("4").layers};
+  pcb.stackup = {version: 1, layers: WaffleStackup.preset("4").layers};
   pcb.items.push({id: "v", kind: "via", x: 5, y: 5, diameter: .6, drill: .3, layer: "Multi", net: "GND"}, {id: "t", kind: "track", layer: "Top", width: .2, points: [[1, 1], [4, 4]]});
   const out = F.build(p, pcb, {date});
   assert.deepEqual(out.files.filter(f => f.kind === "gerber" && /\.(G\w\w|G\d)$/.test(f.name) && /Copper/.test(ff(f.content))).map(f => [f.name.split(".").pop(), ff(f.content)]),
@@ -28,7 +28,7 @@ const ff = text => /%TF\.FileFunction,([^*]*)\*%/.exec(text)?.[1] ?? /TF\.FileFu
   assert.equal(ff(file(out, "-Plated.TXT")), "Plated,1,4,PTH");
   assert.equal(out.model.stack.length, 4);
   // 6-layer stack with only Inner 3 used: Inner 3 is L4, every layer plotted.
-  pcb.stackup = {version: 1, layers: AtriumStackup.preset("6").layers};
+  pcb.stackup = {version: 1, layers: WaffleStackup.preset("6").layers};
   pcb.items.push({id: "t3", kind: "track", layer: "Inner 3", width: .2, points: [[10, 10], [20, 10]]},
     {id: "b", kind: "via", x: 10, y: 10, diameter: .6, drill: .3, net: "A", fromLayer: "Top", toLayer: "Inner 3"});
   const six = F.build(p, pcb, {date});
@@ -37,7 +37,7 @@ const ff = text => /%TF\.FileFunction,([^*]*)\*%/.exec(text)?.[1] ?? /TF\.FileFu
   assert.equal(ff(file(six, "-Plated.TXT")), "Plated,1,6,PTH");
   assert.equal(ff(file(six, "-Plated-TOP-IN3.TXT")), "Plated,1,4,Blind");
   // Objects on a layer the stack lacks are reported.
-  pcb.stackup = {version: 1, layers: AtriumStackup.preset("4").layers};
+  pcb.stackup = {version: 1, layers: WaffleStackup.preset("4").layers};
   const lost = F.build(p, pcb, {date});
   assert.ok(lost.warnings.some(w => /missing from the layer stack \(Inner 3\)/.test(w)));
   // No stored stack: Top, Inner 1 .. deepest used, Bottom; the type is omitted.
@@ -110,7 +110,7 @@ const ff = text => /%TF\.FileFunction,([^*]*)\*%/.exec(text)?.[1] ?? /TF\.FileFu
 
 // A profile aperture change affects both outline filenames and preserves their centerlines.
 for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], ["Arc profile", "in", .0254]]) {
-  const {p, pcb} = board(name), S = AtriumBoardShape;
+  const {p, pcb} = board(name), S = WaffleBoardShape;
   const outline = width => {
     if (units === "mm") pcb.outline = [[0, 0], [width, 0], [width, 10], [0, 10]];
     else S.apply(pcb, S.addCutout(S.circle(width, [8, 8]), S.circle(2, [8, 8]).contour));
@@ -215,15 +215,15 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
   assert.ok(!lines.some(l => /^"U[45]"/.test(l)), "DNP parts are not placed");
   assert.ok(out.warnings.some(w => /pick and place file: U4, U5\./.test(w)));
   assert.match(file(out, "Readme.txt"), /U4, U5/);
-  const bom = AtriumBOM.collect(p, {source: "pcb", board: pcb.id});
+  const bom = WaffleBOM.collect(p, {source: "pcb", board: pcb.id});
   assert.deepEqual(bom.dnp.map(e => e.ref).sort(), ["U4", "U5"], "the BOM marks the same parts DNP");
   // Without bom.js the item flags still apply.
-  const keep = globalThis.AtriumBOM; globalThis.AtriumBOM = undefined;
-  try { assert.deepEqual([...F.analyse(p, pcb).dnp].map(i => i.ref), ["U4"]); } finally { globalThis.AtriumBOM = keep; }
+  const keep = globalThis.WaffleBOM; globalThis.WaffleBOM = undefined;
+  try { assert.deepEqual([...F.analyse(p, pcb).dnp].map(i => i.ref), ["U4"]); } finally { globalThis.WaffleBOM = keep; }
 }
 // ---- Rigid-flex: coverlay/stiffener Gerbers and per-substack drill files -----
 {
-  const S = AtriumStackup, RF = AtriumRigidFlex;
+  const S = WaffleStackup, RF = WaffleRigidFlex;
   const p = A.project("Flex", []), doc = p.documents.find(d => d.kind === "pcb");
   doc.name = "Flex"; doc.outline = [[0, 0], [60, 0], [60, 20], [0, 20]];
   const st = S.preset(4); delete st.derived;
@@ -290,7 +290,7 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
 // Isolated positive lands can be dropped only by an explicit output option.
 {
   const {p,pcb,defs} = board("Inner lands");
-  pcb.stackup = {version:1,layers:AtriumStackup.preset("4").layers};
+  pcb.stackup = {version:1,layers:WaffleStackup.preset("4").layers};
   const via = (id,x,extra) => ({id,kind:"via",x,y:6,diameter:.6,drill:.3,layer:"Multi",net:"SIGNAL",...extra});
   const pad = (id,x,extra) => ({id,kind:"pad",x,y:6,w:1,h:1,shape:"round",drill:.4,layer:"Multi",number:id,plated:true,net:"FILL",...extra});
   const track = (id,x,dy) => ({id,kind:"track",layer:"Inner 1",width:.25,points:[[x-1,6+dy],[x+1,6+dy]]});
@@ -312,7 +312,7 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
     assert.ok(file(before,ext));
     assert.equal(file(after,ext),file(before,ext),ext);
   }
-  const J = AtriumOutputJobs;
+  const J = WaffleOutputJobs;
   J.save(p,{name:"Production",outputs:[{kind:"gerber",options:{origin:"absolute",readme:false,omitUnconnectedMidLayerPads:true}}]});
   const saved = J.run(p,"Production",{date});
   assert.deepEqual(centres(saved.files.find(f => f.name.endsWith(".G1")).data),centres(file(after,".G1")));
@@ -320,7 +320,7 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
 
   // A panel can add copper around a child and has a different contact graph.
   require("../../app/pcb/panel.js");
-  const P = AtriumPanel, panel = P.create(p,{board:pcb.id,rows:1,cols:2,gapX:4,gapY:4});
+  const P = WafflePanel, panel = P.create(p,{board:pcb.id,rows:1,cols:2,gapX:4,gapY:4});
   p.documents.push(panel);
   const array = P.build(p,panel,opts), guarded = P.build(p,panel,selected);
   assert.ok(guarded.warnings.some(w => w.includes("Panel output retains inner-layer lands")));
@@ -328,7 +328,7 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
 
   // True region arcs may reconstruct differently in the two writers. Keep
   // all candidate lands on that layer, and still analyse the other layer.
-  const S = AtriumBoardShape, shape = S.circle(1,[40,15]), points = S.flattenContour(shape.contour);
+  const S = WaffleBoardShape, shape = S.circle(1,[40,15]), points = S.flattenContour(shape.contour);
   pcb.items.push({id:"curved-region",kind:"graphic",layer:"Inner 1",fill:true,closed:true,points,
     regionShape:{...shape,sig:S.signature(points)}});
   const uncertain = F.build(p,pcb,selected);
@@ -358,12 +358,12 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
   for (const [x, y] of expected)
     assert.ok([slot.a, slot.b].some(([u, v]) => Math.hypot(x - u, y - v) < .001),
       "the Excellon slot follows the reflected footprint axis");
-  const [hole] = AtriumRules.kit.extract(pcb, defs()).holes;
+  const [hole] = WaffleRules.kit.extract(pcb, defs()).holes;
   assert.ok(hole);
   for (const [x, y] of expected)
     assert.ok(hole.core.some(([u, v]) => Math.hypot(x - u, -y - v) < .000001),
       "DRC checks the same reflected slot as Excellon");
-  assert.equal(AtriumPCBAppearance.padTurn(pad, part), part.angle - pad.angle);
+  assert.equal(WafflePCBAppearance.padTurn(pad, part), part.angle - pad.angle);
 }
 // Drill report and drill drawing separate slots by slot length while keeping one Excellon cutter tool.
 {
@@ -386,7 +386,7 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
 }
 // Contour arcs bridge sub-grid prev-tail to arc-head offsets before G02/G03 so verifyArcs stays clean.
 {
-  const {p, pcb} = board("Contour arc bridge"), S = AtriumBoardShape;
+  const {p, pcb} = board("Contour arc bridge"), S = WaffleBoardShape;
   S.apply(pcb, {
     contour: [
       {kind: "line", a: [10, 10], b: [15, 10]},

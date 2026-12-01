@@ -14,7 +14,7 @@
 //     and saved layouts; Switch by Document Kind (off by default) applies Schematic Capture to
 //     sheets and PCB Routing to boards, remembering changes per kind. Ctrl/⌘+K Z is Zen mode.
 //
-// Layouts live in the user's preferences (AtriumPref / AtriumPrefs), never in the project, so
+// Layouts live in the user's preferences (WafflePref / WafflePrefs), never in the project, so
 // Export / Import Settings carry them:
 //   "workbench.layout"       the current layout (an eager snippet in index.html applies its sizes
 //                            and collapsed sides before first paint)
@@ -23,13 +23,13 @@
 //   "general.layoutByKind"   the auto switch (Preferences › General, Window › Layouts)
 //
 // Panels register by selector (KNOWN below) or through the API; a module that loads before this
-// one can queue specs on globalThis.AtriumDockPending:
-//   AtriumDock.register({id, title, element | match, area: "left"|"right"|"bottom", action, scope})
+// one can queue specs on globalThis.WaffleDockPending:
+//   WaffleDock.register({id, title, element | match, area: "left"|"right"|"bottom", action, scope})
 // Any <section class="panel panel-x"> a module appends to a side bar is adopted as "x".
 //
 // Pure model (headless, tests/dock.cjs): BUILTINS, builtin(key), normalize(layout), locate(layout, id),
 // remove(layout, id), move(layout, id, target), place(layout, id, area), activate(layout, id), isCustom(layout).
-globalThis.AtriumDock = (() => {
+globalThis.WaffleDock = (() => {
   const PREF = "workbench.layout", NAMED = "workbench.layouts", SLOTS = "workbench.kindLayouts", AUTO = "general.layoutByKind";
   const AREAS = ["left", "right", "bottom"];
   const MIN = {left: 160, right: 180, bottom: 90, group: 64, floatW: 220, floatH: 140};
@@ -174,8 +174,8 @@ globalThis.AtriumDock = (() => {
 
   const reg = new Map(); // id -> {id, title, el, action, core, area, scope}
   let L = null, host = null, queued = false, saveTimer = 0, drag = null, lastFocused = null, kindSeen = D.body.dataset.kind || "", applying = false, pendingInto = null;
-  const pref = (k, fallback) => {try {const v = globalThis.AtriumPref?.get(k); return v === undefined ? fallback : v;} catch {return fallback;}};
-  const setPref = (k, v) => {try {globalThis.AtriumPref?.set(k, v);} catch {}};
+  const pref = (k, fallback) => {try {const v = globalThis.WafflePref?.get(k); return v === undefined ? fallback : v;} catch {return fallback;}};
+  const setPref = (k, v) => {try {globalThis.WafflePref?.set(k, v);} catch {}};
   // Plain DOM (as classedElement): a saved layout loads this module mid-parse, before nav-common.js.
   function el(tag, cls, text) {const n = D.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n;}
   function info(text) {if (host?.info) host.info(text); else {const s = D.getElementById("status"); if (s) s.textContent = text;}}
@@ -304,7 +304,7 @@ globalThis.AtriumDock = (() => {
     const tabs = [...strip.querySelectorAll(":scope > .dock-tab-wrap")];
     for (const t of tabs) t.classList.remove("dock-tab-hidden", "dock-tab-squeezed");
     if (strip.hidden || !tabs.length) return;
-    // Whole pixels, rounded up as calc-size() (or AtriumWholePixels, without it) lays the tabs out.
+    // Whole pixels, rounded up as calc-size() (or WaffleWholePixels, without it) lays the tabs out.
     const budget = strip.clientWidth - wrap.offsetWidth, widths = tabs.map(t => Math.ceil(t.getBoundingClientRect().width - .01));
     strip.scrollLeft = 0;
     if (widths.reduce((a, b) => a + b, 0) <= budget) return;
@@ -334,14 +334,14 @@ globalThis.AtriumDock = (() => {
       return {label: title(p || known(id)), checked: on, enabled: true, run: () => on ? front(p) : openInto(id, key)};
     });
     const entries = hiddenEntries.length ? [...hiddenEntries, "-", ...panels] : panels;
-    globalThis.AtriumLazy?.need?.("AtriumContextMenu").then(menu => {if (more.isConnected) menu.dropdown(more, entries, {host: host || globalThis.AtriumNavHost});},
+    globalThis.WaffleLazy?.need?.("WaffleContextMenu").then(menu => {if (more.isConnected) menu.dropdown(more, entries, {host: host || globalThis.WaffleNavHost});},
       e => info(e.message));
   }
   // Window › Panels' order with Projects first, then any other panel that can open (extensions).
   function panelChoices() {
     const ids = ["projects", ...[...D.querySelectorAll(".menubar [data-dock-target]:not([hidden])")].map(b => b.dataset.dockTarget)];
     for (const [id, p] of reg) if (!ids.includes(id) && (isOpen(p) || p.action)) ids.push(id);
-    return [...new Set(ids)].filter(id => (reg.get(id) || known(id)) && (id !== "design-query" || globalThis.AtriumPrefs?.get?.("butter.query") !== false));
+    return [...new Set(ids)].filter(id => (reg.get(id) || known(id)) && (id !== "design-query" || globalThis.WafflePrefs?.get?.("butter.query") !== false));
   }
   // A closed panel joins the group as a tab, then opens; a panel whose module is not loaded yet joins on arrival.
   function openInto(id, key) {
@@ -372,7 +372,7 @@ globalThis.AtriumDock = (() => {
         w = el("span", "dock-tab-wrap ui-tab-wrap"); w.dataset.tabFor = p.id; w.setAttribute("role", "presentation");
         const t = el("button", "dock-tab ui-tab", title(p)); t.type = "button"; t.setAttribute("role", "tab"); t.dataset.dockTab = p.id; t.id = "dock-tab-" + slug(p.id);
         t.setAttribute("aria-controls", p.el.id);
-        w.append(t); globalThis.AtriumWorkbench?.wholePixels(t); // the × and the next tab follow on whole pixels
+        w.append(t); globalThis.WaffleWorkbench?.wholePixels(t); // the × and the next tab follow on whole pixels
         if (!p.core) {t.setAttribute("aria-keyshortcuts", "Delete"); const x = el("button", "dock-tab-close ui-chrome-action ui-chrome-action-compact ui-dismiss-glyph", "×"); x.type = "button"; x.dataset.hover = "ink"; x.tabIndex = -1; x.dataset.dockClose = p.id; x.title = "Close " + title(p); x.setAttribute("aria-label", "Close " + title(p)); w.append(x);}
         strip.insertBefore(w, strip.children[i + 1] || null);
       }
@@ -398,7 +398,7 @@ globalThis.AtriumDock = (() => {
     return {left:left + inset,width:Math.max(0,width - inset * 2)};
   }
   function animateTabChange(strip, previous) {
-    const motion = globalThis.AtriumMotionUI;
+    const motion = globalThis.WaffleMotionUI;
     const old = strip.querySelector(".dock-tab-slide");
     if (old) {motion?.cancel(old); old.remove(); strip.classList.remove("dock-sliding");}
     if (strip.hidden || !previous || !motion?.moves()) return;
@@ -424,7 +424,7 @@ globalThis.AtriumDock = (() => {
     if (!open.some(p => p.id === gr.active)) gr.active = open[0]?.id || gr.active;
     const strip = g.firstElementChild, previous = g.dataset.activePanel;
     const switched = previous && previous !== gr.active;
-    const priorRect = switched && globalThis.AtriumMotionUI?.moves() && indicatorRect(strip);
+    const priorRect = switched && globalThis.WaffleMotionUI?.moves() && indicatorRect(strip);
     if (previous !== gr.active) g.dataset.activePanel = gr.active || "";
     for (const p of ps) {
       const on = p.id === gr.active, tabbed = open.length > 1 || !!p.alwaysTab;
@@ -594,9 +594,9 @@ globalThis.AtriumDock = (() => {
     if (b) b.click(); else if (p.action) host?.act?.(p.action);
     if (back) requestAnimationFrame(() => {
       if (isOpen(p) || (D.activeElement !== D.body && D.activeElement !== current)) return;
-      if (!group?.getClientRects().length) {globalThis.AtriumShell?.focusEditor(); return;}
+      if (!group?.getClientRects().length) {globalThis.WaffleShell?.focusEditor(); return;}
       const tab = group.querySelector(".dock-tabs:not([hidden]) .dock-tab[aria-selected=true]");
-      if (tab) tab.focus(); else globalThis.AtriumShell?.focusEditor();
+      if (tab) tab.focus(); else globalThis.WaffleShell?.focusEditor();
     });
   }
   // An open panel to the front (Place › Component).
@@ -649,11 +649,11 @@ globalThis.AtriumDock = (() => {
 
   // ---- menus
   function syncMenus() {
-    const C = globalThis.AtriumNavCommon;
+    const C = globalThis.WaffleNavCommon;
     // Window › Panels: a check on each open panel (a core panel: when it is the one in front).
     for (const b of D.querySelectorAll(".menu-items [data-dock-target]")) {
       const id = b.dataset.dockTarget, at = locate(L, id), p = reg.get(id);
-      const allowed = id !== "design-query" || globalThis.AtriumPrefs?.get?.("butter.query") !== false;
+      const allowed = id !== "design-query" || globalThis.WafflePrefs?.get?.("butter.query") !== false;
       b.hidden = !allowed; b.disabled = !allowed;
       const on = allowed && !!at && isOpen(p) && (!p.core || at.group.active === id) && !D.body.classList.contains("hide-" + at.where);
       b.setAttribute("role", "menuitemcheckbox"); b.setAttribute("aria-checked", String(on)); b.dataset.checked = String(on);
@@ -674,7 +674,7 @@ globalThis.AtriumDock = (() => {
   }
 
   // ---- dialogs (Save Current…, Manage…, Move Panel…)
-  function dialog(opts) {return globalThis.AtriumShell.dialog({sheet: true, ...opts});}
+  function dialog(opts) {return globalThis.WaffleShell.dialog({sheet: true, ...opts});}
   function field(label, control) {const l = el("label", "work-row"); control.classList.add("ui-field"); l.append(el("span", null, label), control); return l;}
   function saveDialog() {
     const input = el("input"); input.type = "text"; input.maxLength = 80; input.value = L.name && !BUILTINS[Object.keys(BUILTINS).find(k => BUILTINS[k].name === L.name)] ? L.name : "";
@@ -745,9 +745,9 @@ globalThis.AtriumDock = (() => {
       setTimeout(() => focusPanel(reg.get(id)), 0);
       return true;
     };
-    const key = globalThis.AtriumKeymap?.hintKey("focus-part-next", host?.doc?.()?.kind);
+    const key = globalThis.WaffleKeymap?.hintKey("focus-part-next", host?.doc?.()?.kind);
     const note = el("small", null, "Drag a tab or a panel's title bar to do the same with the mouse.");
-    if (key) note.append(" ", AtriumShortcut.render(key, {variant:"inline"}), " moves focus between panels.");
+    if (key) note.append(" ", WaffleShortcut.render(key, {variant:"inline"}), " moves focus between panels.");
     const d = dialog({title: "Move panel", className: "dock-dialog", body: [field("Panel", which), field("Move to", where),
       note],
     actions: [{label: "Cancel"}, {label: "Move", variant: "primary", default: true, run}]});
@@ -803,7 +803,7 @@ globalThis.AtriumDock = (() => {
     let at = list.findIndex(x => x.el === a || x.el.contains?.(a) || x.kind === "pane" && x.el.parentElement?.contains(a) && !a.closest?.(".dock-group"));
     const next = list[at < 0 ? (step > 0 ? 0 : list.length - 1) : (at + step + list.length) % list.length];
     if (next.kind === "pane") {
-      if (next.el.inert && globalThis.AtriumDocViews?.focusPane) globalThis.AtriumDocViews.focusPane(next.el);
+      if (next.el.inert && globalThis.WaffleDocViews?.focusPane) globalThis.WaffleDocViews.focusPane(next.el);
       else next.el.focus();
       const panes = list.filter(x => x.kind === "pane");
       info("Focus: editor" + (panes.length > 1 ? " pane " + (panes.indexOf(next) + 1) : ""));
@@ -826,7 +826,7 @@ globalThis.AtriumDock = (() => {
     D.body.classList.toggle("dock-zen", now);
     syncMenus();
     try {globalThis.dispatchEvent(new Event("resize"));} catch {}
-    const KM = globalThis.AtriumKeymap, key = KM?.bindingsFor?.("zen-mode")?.[0]?.key;
+    const KM = globalThis.WaffleKeymap, key = KM?.bindingsFor?.("zen-mode")?.[0]?.key;
     info(now ? "Zen mode: " + (key ? KM.display(key) : "Window › Zen Mode") + " again restores the panels." : "Zen mode off.");
     if (now) (host?.canvas?.() || D.getElementById("canvas"))?.focus();
   }
@@ -857,7 +857,7 @@ globalThis.AtriumDock = (() => {
     drag.target = t?.target || null;
     const r = t?.rect;
     drag.preview.hidden = !r;
-    const motion = globalThis.AtriumMotion;
+    const motion = globalThis.WaffleMotion;
     if (motion?.butterEnabled()) {
       drag.hasMotionGuide = true;
       motion.placeBox(drag.preview,r,{direct:t?.target?.area === "float"});
@@ -950,7 +950,7 @@ globalThis.AtriumDock = (() => {
   function dragStop() {
     removeEventListener("pointermove", dragMove, true); removeEventListener("pointerup", dragEnd, true); removeEventListener("pointercancel", dragCancel, true);
     removeEventListener("keydown", dragKey, true);
-    globalThis.AtriumMotion?.placeBox(drag?.preview,null);
+    globalThis.WaffleMotion?.placeBox(drag?.preview,null);
     drag?.ghost?.remove(); drag?.preview?.remove(); D.body.classList.remove("dock-dragging");
     const d = drag; drag = null; return d;
   }
@@ -1015,7 +1015,7 @@ globalThis.AtriumDock = (() => {
     // The resize ends when its capture does, even when a render removes a group sash mid-drag (Escape
     // closed the panel beside it): the body must not keep dock-resizing (no cursors, no text selection).
     const done = () => {if (frame) cancelAnimationFrame(frame); apply(); s.classList.remove("is-dragging"); D.body.classList.remove("dock-resizing"); save(); try {globalThis.dispatchEvent(new Event("resize"));} catch {}};
-    globalThis.AtriumPointerDrag.follow(s, e, {move: follow, end: done});
+    globalThis.WafflePointerDrag.follow(s, e, {move: follow, end: done});
   }
   function sashReset(s) {
     const kind = s.dataset.sash;
@@ -1050,7 +1050,7 @@ globalThis.AtriumDock = (() => {
     const sx = e.clientX - f.x, sy = e.clientY - f.y;
     const follow = m => {f.x = Math.max(0, Math.min(innerWidth - 60, m.clientX - sx)); f.y = Math.max(captionTop(), Math.min(innerHeight - 30, m.clientY - sy)); w.style.left = f.x + "px"; w.style.top = f.y + "px";};
     // Ends with its capture, so a capture taken elsewhere does not leave the window following a hover.
-    globalThis.AtriumPointerDrag.follow(bar, e, {move: follow, end: () => {L.name = null; save();}});
+    globalThis.WafflePointerDrag.follow(bar, e, {move: follow, end: () => {L.name = null; save();}});
   }
   function floatKey(e) {
     const bar = e.target.closest?.(".dock-float-bar"); if (!bar || e.target !== bar) return;
@@ -1083,7 +1083,7 @@ globalThis.AtriumDock = (() => {
     const t = e.target.closest?.("[data-dock-tab]");
     if (t) {L = activate(L, t.dataset.dockTab); render(); save(); return;}
     const lay = e.target.closest?.("[data-dock-layout]");
-    if (lay) {e.stopPropagation(); globalThis.AtriumWorkbench?.dismiss?.(); applyNamed(lay.dataset.dockLayout);}
+    if (lay) {e.stopPropagation(); globalThis.WaffleWorkbench?.dismiss?.(); applyNamed(lay.dataset.dockLayout);}
   }
   function tabKey(e) {
     const t = e.target.closest?.("[data-dock-tab]"); if (!t) return;
@@ -1097,7 +1097,7 @@ globalThis.AtriumDock = (() => {
   function partKey(e) {
     if (e.key !== "F6" || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
     if (!e.target.closest?.(".dock-group,.dock-float,dialog.work-dialog,.menubar") || e.target.closest("dialog:modal")) return;
-    const KM = globalThis.AtriumKeymap, id = e.shiftKey ? "focus-part-prev" : "focus-part-next";
+    const KM = globalThis.WaffleKeymap, id = e.shiftKey ? "focus-part-prev" : "focus-part-next";
     const bound = KM?.bindingsFor?.(id);
     if (bound && !bound.some(b => KM.normalize(b.key) === (e.shiftKey ? "Shift+F6" : "F6"))) return;
     e.preventDefault(); e.stopPropagation(); focusPart(e.shiftKey ? -1 : 1);
@@ -1141,8 +1141,8 @@ globalThis.AtriumDock = (() => {
     L = restoreLayout(stored);
     if (stored?.name) L.name = stored.name; else if (!stored) L.name = "Default";
     lastSaved = stored ? JSON.stringify(stored) : "";
-    for (const q of globalThis.AtriumDockPending || []) register(q);
-    globalThis.AtriumDockPending = {push: s => register(s)};
+    for (const q of globalThis.WaffleDockPending || []) register(q);
+    globalThis.WaffleDockPending = {push: s => register(s)};
     for (const a of ["left", "right"]) {const box = areaEl(a); watch(box); for (const n of [...(box?.children || [])]) adopt(n);}
     watch(D.body); watch(D.getElementById("editor-area")); watch(bottomEl());
     for (const n of D.querySelectorAll("body > .msg-panel, body > .pl-panel, #editor-area > .script-console, body > .ext-panel")) adopt(n);
@@ -1162,9 +1162,9 @@ globalThis.AtriumDock = (() => {
     globalThis.addEventListener("resize", e => {if (e.isTrusted) revealActiveTabs();});
     kindObserver.observe(D.body, {attributes: true, attributeFilter: ["data-kind"]});
     bodyObserver.observe(D.body, {attributes: true, attributeFilter: ["class"]});
-    globalThis.AtriumWorkbench?.onOpen?.(() => syncMenus());
+    globalThis.WaffleWorkbench?.onOpen?.(() => syncMenus());
     const prefs = P => P?.on?.(prefChanged);
-    if (globalThis.AtriumPrefs) prefs(globalThis.AtriumPrefs); else globalThis.AtriumLazy?.need?.("AtriumPrefs").then(prefs, () => {});
+    if (globalThis.WafflePrefs) prefs(globalThis.WafflePrefs); else globalThis.WaffleLazy?.need?.("WafflePrefs").then(prefs, () => {});
     const ready = h => {
       host = h;
       const on = (id, f) => h.registerAction(id, f);
@@ -1174,8 +1174,8 @@ globalThis.AtriumDock = (() => {
       on("layout-auto", () => setAuto(!pref(AUTO, false)));
       on("focus-part-next", () => focusPart(1)); on("focus-part-prev", () => focusPart(-1));
     };
-    const C = globalThis.AtriumNavCommon;
-    if (C) C.ready(ready); else addEventListener("DOMContentLoaded", () => globalThis.AtriumNavCommon?.ready(ready), {once: true});
+    const C = globalThis.WaffleNavCommon;
+    if (C) C.ready(ready); else addEventListener("DOMContentLoaded", () => globalThis.WaffleNavCommon?.ready(ready), {once: true});
   }
   init();
 

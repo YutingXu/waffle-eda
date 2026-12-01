@@ -1,12 +1,12 @@
 "use strict";
 // Live Gerber-over-PCB Overlay hooking host.addRenderer for both 2D and WebGL2 renderers.
-// Converts Y-up CAM coordinates to Waffle Y-down PCB coordinates via AtriumFabOutputs.originFor.
-globalThis.AtriumGerberOverlay = (() => {
+// Converts Y-up CAM coordinates to Waffle Y-down PCB coordinates via WaffleFabOutputs.originFor.
+globalThis.WaffleGerberOverlay = (() => {
   const G = globalThis;
-  const P = () => G.AtriumGerberParser;
-  const K = () => G.AtriumUIKit;
-  const A = () => G.AtriumPCBAppearance;
-  const FAB = () => G.AtriumFabOutputs;
+  const P = () => G.WaffleGerberParser;
+  const K = () => G.WaffleUIKit;
+  const A = () => G.WafflePCBAppearance;
+  const FAB = () => G.WaffleFabOutputs;
 
   const state = {
     active: false,
@@ -70,7 +70,7 @@ globalThis.AtriumGerberOverlay = (() => {
   }
 
   function activeDocAndProject(targetDoc = null) {
-    const host = hostRef || G.AtriumNavHost;
+    const host = hostRef || G.WaffleNavHost;
     const project = state.project || host?.project?.() || null;
     const doc = (targetDoc?.kind === "pcb" ? targetDoc : null)
       || (host?.doc?.()?.kind === "pcb" ? host.doc() : null)
@@ -126,7 +126,7 @@ globalThis.AtriumGerberOverlay = (() => {
 
   function camOverlayProvider(doc) {
     if (!state.active || !state.layers.length || doc?.kind !== "pcb" || doc.panelView != null) return null;
-    const host = hostRef || G.AtriumNavHost, hd = host?.doc?.();
+    const host = hostRef || G.WaffleNavHost, hd = host?.doc?.();
     if (hd && hd.kind !== "pcb" && doc.id === hd.id + ":view") return null;
     const mc = ensureModelCache(state.blend === "mismatch", doc);
     const model = mc?.model;
@@ -166,19 +166,19 @@ globalThis.AtriumGerberOverlay = (() => {
   }
 
   function registerGpuOverlay() {
-    G.AtriumCanvasGPU?.setCamOverlay?.(camOverlayProvider);
+    G.WaffleCanvasGPU?.setCamOverlay?.(camOverlayProvider);
   }
 
   // Draws Gerber overlay directly into the active 2D/WebGL2 editor overlay context.
   function drawGerberOverlay(ctx, renderDoc = null) {
     if (!state.active || !state.layers.length || !ctx?.canvas) return;
-    const gpu = G.AtriumCanvasGPU;
+    const gpu = G.WaffleCanvasGPU;
     if (gpu?.overlays?.()) {
       if (gpu.hasActiveCamOverlay?.(renderDoc)) return;
       if (gpu.setCamOverlay) {
         registerGpuOverlay();
         if (gpu.hasActiveCamOverlay?.(renderDoc)) {
-          (hostRef || G.AtriumNavHost)?.redraw?.();
+          (hostRef || G.WaffleNavHost)?.redraw?.();
           return;
         }
       }
@@ -288,12 +288,12 @@ globalThis.AtriumGerberOverlay = (() => {
   }
 
   function invalidateOverlay(topologyChanged = false) {
-    const host = hostRef || G.AtriumNavHost;
-    G.AtriumNavCommon?.setChecked?.("gerber-overlay", state.active);
+    const host = hostRef || G.WaffleNavHost;
+    G.WaffleNavCommon?.setChecked?.("gerber-overlay", state.active);
     host?.syncChecks?.();
     if (!host) return;
     registerGpuOverlay();
-    if (topologyChanged || G.AtriumCanvasGPU?.hasActiveCamOverlay?.(activeDocAndProject().doc)) host.redraw?.();
+    if (topologyChanged || G.WaffleCanvasGPU?.hasActiveCamOverlay?.(activeDocAndProject().doc)) host.redraw?.();
     else host.invalidate?.({ overlay: true });
   }
 
@@ -348,13 +348,13 @@ globalThis.AtriumGerberOverlay = (() => {
   }
 
   async function loadRawFiles(items) {
-    const parser = P() || await G.AtriumLazy?.need?.("AtriumGerberParser");
+    const parser = P() || await G.WaffleLazy?.need?.("WaffleGerberParser");
     const raw = [];
     for (const item of items || []) {
       const name = item.name || "layer.gbr";
       const data = item.data ?? item.content ?? item.text ?? item;
       if (/\.zip$/i.test(name)) {
-        await G.AtriumLazy?.need?.("AtriumImportFormats");
+        await G.WaffleLazy?.need?.("WaffleImportFormats");
         const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
         for (const zf of parser.extractArchive(bytes)) raw.push(zf);
       } else {
@@ -377,10 +377,10 @@ globalThis.AtriumGerberOverlay = (() => {
   }
 
   async function loadFromPCB() {
-    await G.AtriumLazy?.need?.(["AtriumFabOutputs", "AtriumGerberParser"]);
+    await G.WaffleLazy?.need?.(["WaffleFabOutputs", "WaffleGerberParser"]);
     const { project, doc } = activeDocAndProject();
     if (!project || !doc) {
-      G.AtriumNavHost?.info?.("Open a PCB layout to generate Gerber overlay layers.");
+      G.WaffleNavHost?.info?.("Open a PCB layout to generate Gerber overlay layers.");
       return [];
     }
     const pkg = FAB().build(project, doc);
@@ -475,14 +475,14 @@ globalThis.AtriumGerberOverlay = (() => {
     const footViewerBtn = kit.button("Inspect in Viewer…", {
       size: "sm",
       run: async () => {
-        const v = await G.AtriumLazy?.need?.("AtriumGerberViewer");
+        const v = await G.WaffleLazy?.need?.("WaffleGerberViewer");
         v?.open?.({ files: state.layers.map(l => l.entry), project: state.project, doc: state.doc });
       }
     });
     const footDiffBtn = kit.button("Visual Diff…", {
       size: "sm",
       run: async () => {
-        const d = await G.AtriumLazy?.need?.("AtriumGerberDiff");
+        const d = await G.WaffleLazy?.need?.("WaffleGerberDiff");
         d?.open?.({ afterEntries: state.layers.map(l => l.entry), project: state.project, doc: state.doc });
       }
     });
@@ -574,7 +574,7 @@ globalThis.AtriumGerberOverlay = (() => {
   }
 
   async function open(options = {}) {
-    await G.AtriumLazy?.need?.(["AtriumGerberParser", "AtriumFabOutputs", "AtriumUIKit"]);
+    await G.WaffleLazy?.need?.(["WaffleGerberParser", "WaffleFabOutputs", "WaffleUIKit"]);
     if (options.project) state.project = options.project;
     if (options.doc) state.doc = options.doc;
     ensureHook();
@@ -605,7 +605,7 @@ globalThis.AtriumGerberOverlay = (() => {
   function toggle() {
     if (!state.layers.length) {
       // Building the layers from the board takes a moment; say so, then say what was drawn.
-      const host = hostRef || G.AtriumNavHost, hasBoard = !!activeDocAndProject().doc;
+      const host = hostRef || G.WaffleNavHost, hasBoard = !!activeDocAndProject().doc;
       if (hasBoard) host?.info?.("Loading Gerber overlay…");
       return void open({ showPanel: true }).then(() => {
         if (state.layers.length) host?.info?.("Gerber overlay: " + state.layers.length + " layers generated from this board.");
@@ -623,7 +623,7 @@ globalThis.AtriumGerberOverlay = (() => {
 
   function syncVisibilityForDoc() {
     if (!panelUi) return;
-    const host = hostRef || G.AtriumNavHost;
+    const host = hostRef || G.WaffleNavHost;
     const onPcb = !host?.doc?.() || host.doc().kind === "pcb";
     panelUi.panel.hidden = !(state.panelOpen && onPcb);
   }
@@ -642,7 +642,7 @@ globalThis.AtriumGerberOverlay = (() => {
     invalidateOverlay(wasActive);
   }
 
-  function ensureHook(host = G.AtriumNavHost) {
+  function ensureHook(host = G.WaffleNavHost) {
     registerGpuOverlay();
     if (!host?.addRenderer || offUnreg) return;
     hostRef = host;
@@ -672,10 +672,10 @@ globalThis.AtriumGerberOverlay = (() => {
 
   registerGpuOverlay();
 
-  G.AtriumNavCommon?.ready?.(host => {
+  G.WaffleNavCommon?.ready?.(host => {
     ensureHook(host);
     host.registerAction?.("gerber-overlay", () => toggle());
-    G.AtriumNavCommon?.setChecked?.("gerber-overlay", state.active);
+    G.WaffleNavCommon?.setChecked?.("gerber-overlay", state.active);
   });
 
   const api = Object.freeze({

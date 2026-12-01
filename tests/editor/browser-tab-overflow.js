@@ -25,11 +25,11 @@ module.exports = async function tabOverflow(browser) {
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.locator("#doc-name", {hasText: "Sensor board"}).waitFor();
     await page.evaluate(async names => {
-      const project = Atrium.project("Sensor board", []);
-      project.documents = [...names.map(n => Atrium.sheet("schematic", n)), Atrium.sheet("pcb", "Main board")];
-      await AtriumNavHost.replaceProject(project, {copy: true, force: true});
-      await AtriumLazy.need("AtriumDock");
-      AtriumNavHost.selectDocument(AtriumNavHost.project().documents[0].id);
+      const project = Waffle.project("Sensor board", []);
+      project.documents = [...names.map(n => Waffle.sheet("schematic", n)), Waffle.sheet("pcb", "Main board")];
+      await WaffleNavHost.replaceProject(project, {copy: true, force: true});
+      await WaffleLazy.need("WaffleDock");
+      WaffleNavHost.selectDocument(WaffleNavHost.project().documents[0].id);
     }, NAMES);
     await page.locator("#doc-name", {hasText: "Controller"}).waitFor();
     await frames();
@@ -45,15 +45,15 @@ module.exports = async function tabOverflow(browser) {
     assert.ok(tree.area - tree.group <= 8, "alone in the side bar, the Projects group fills it (" + JSON.stringify(tree) + ")");
     // With Navigator below it, Projects still sizes to its content up to 46 % of the side bar.
     const shared = await page.evaluate(async () => {
-      const before = AtriumDock.current(), layout = AtriumDock.builtin("schematic");
+      const before = WaffleDock.current(), layout = WaffleDock.builtin("schematic");
       layout.hide = {};
-      AtriumDock.apply(layout, {quiet: true});
-      AtriumNavHost.act("navigator-panel");
+      WaffleDock.apply(layout, {quiet: true});
+      WaffleNavHost.act("navigator-panel");
       for (let i = 0; i < 100 && document.querySelectorAll("#navigator > .dock-group:not(.dock-empty)").length < 2; i++) await new Promise(r => setTimeout(r, 30));
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       const groups = [...document.querySelectorAll("#navigator > .dock-group:not(.dock-empty)")].map(g => g.getBoundingClientRect().height);
       const area = document.getElementById("navigator").getBoundingClientRect().height;
-      AtriumDock.apply(before, {quiet: true});
+      WaffleDock.apply(before, {quiet: true});
       return {groups, area};
     });
     assert.equal(shared.groups.length, 2, "Navigator opens below Projects");
@@ -105,8 +105,8 @@ module.exports = async function tabOverflow(browser) {
     assert.ok((await look()).scroll > before, "the wheel scrolls the tabs");
 
     // ---- 3. split panes' strips
-    await page.evaluate(() => AtriumNavHost.act("split-toggle"));
-    await page.waitForFunction(() => AtriumNavHost.panes().length === 2 && document.querySelector('.pane-tabs[data-pane="0"] .ui-tab-strip-end .ui-tab-overflow'));
+    await page.evaluate(() => WaffleNavHost.act("split-toggle"));
+    await page.waitForFunction(() => WaffleNavHost.panes().length === 2 && document.querySelector('.pane-tabs[data-pane="0"] .ui-tab-strip-end .ui-tab-overflow'));
     await frames();
     const pane = await page.evaluate(() => {
       const s = document.querySelector('.pane-tabs[data-pane="0"]'), box = s.getBoundingClientRect(), end = s.querySelector(".ui-tab-strip-end");
@@ -122,12 +122,12 @@ module.exports = async function tabOverflow(browser) {
     assert.match(await page.locator('.pane-tabs[data-pane="0"]').getAttribute("data-overflow"), /start/);
 
     // ---- with the tabs fitting, no fade and no ⋯
-    await page.evaluate(() => AtriumNavHost.act("split-close"));
-    await page.waitForFunction(() => AtriumNavHost.panes().length === 1);
+    await page.evaluate(() => WaffleNavHost.act("split-close"));
+    await page.waitForFunction(() => WaffleNavHost.panes().length === 1);
     await page.evaluate(async () => {
-      const project = Atrium.project("Small", []);
-      project.documents = [Atrium.sheet("schematic", "Main"), Atrium.sheet("pcb", "Board")];
-      await AtriumNavHost.replaceProject(project, {copy: true, force: true});
+      const project = Waffle.project("Small", []);
+      project.documents = [Waffle.sheet("schematic", "Main"), Waffle.sheet("pcb", "Board")];
+      await WaffleNavHost.replaceProject(project, {copy: true, force: true});
     });
     await page.locator("#doc-name", {hasText: /Main|Board/}).waitFor();
     await frames();

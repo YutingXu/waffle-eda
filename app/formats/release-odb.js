@@ -8,10 +8,10 @@
 //     with the one action that fixes it;
 //   - after it runs: what the archive approximated, a Fidelity report… button, and the receipt
 //     (SHA-256 and size) that Release records.
-globalThis.AtriumODBCard = (() => {
+globalThis.WaffleODBCard = (() => {
   const G = globalThis;
   let K = null;
-  const ready = G.AtriumLazy.need("AtriumUIKit").then(kit => { K = kit; return kit; });
+  const ready = G.WaffleLazy.need("WaffleUIKit").then(kit => { K = kit; return kit; });
   const plural = (n, one, many = one + "s") => n + " " + (n === 1 ? one : many);
   const size = n => n == null ? "" : n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : (n / 1048576).toFixed(2) + " MB";
   const timers = new WeakMap();
@@ -95,7 +95,7 @@ globalThis.AtriumODBCard = (() => {
     const sections = [K.section("By object kind", {quiet:true}, table)];
     if (reasons.length) sections.push(K.section("Approximations", {}, ...reasons));
     if (notes.length) sections.push(K.section("Translator notes", {}, ...notes));
-    const d = G.AtriumShell.dialog({title:"Fidelity report", label:"ODB++ fidelity report", className:"odb-report",
+    const d = G.WaffleShell.dialog({title:"Fidelity report", label:"ODB++ fidelity report", className:"odb-report",
       body:[K.statusLine(label), ...sections], actions:[{label:"Close", primary:true, default:true}]});
     d.showModal();
     return d;

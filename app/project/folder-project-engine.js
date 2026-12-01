@@ -1,8 +1,8 @@
 "use strict";
-if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
 // A folder window's saved canonical owners live here, in the worker. Rendering receives only a
 // projection. A save stages an immutable next cursor and installs it only at native durable ack.
-globalThis.AtriumFolderProjectEngine = (() => {
+globalThis.WaffleFolderProjectEngine = (() => {
   const utf8 = new TextEncoder();
   const DIR = {schematic: ".wsch", pcb: ".wpcb", drawing: ".wdraw", panel: ".wpanel", library: ".wlib"};
   const KINDS = Object.keys(DIR);
@@ -18,9 +18,9 @@ globalThis.AtriumFolderProjectEngine = (() => {
     if (record.bytes instanceof Uint8Array) return record.bytes;
     if (record.bytes instanceof ArrayBuffer) return new Uint8Array(record.bytes);
     if (typeof record.data !== "string") throw Error("The folder reader did not return bytes for " + record.path + ".");
-    return globalThis.AtriumBase64.decode(record.data);
+    return globalThis.WaffleBase64.decode(record.data);
   }
-  const dataOf = globalThis.AtriumBase64.encode;
+  const dataOf = globalThis.WaffleBase64.encode;
   const isDoc = kind => KINDS.includes(kind) && kind !== "library";
   const basename = path => path.split("/").at(-1);
   const stem = path => basename(path).replace(/\.[^.]+$/, "");
@@ -59,7 +59,7 @@ globalThis.AtriumFolderProjectEngine = (() => {
   function parsedMember(record, codec, model, options) {
     const bytes = bytesOf(record);
     // A custom projection can derive references that have no corresponding on-disk property.
-    const nativeDocument = isDoc(options.kind) && codec === globalThis.AtriumFormat2 && model === globalThis.AtriumFormat2Model;
+    const nativeDocument = isDoc(options.kind) && codec === globalThis.WaffleFormat2 && model === globalThis.WaffleFormat2Model;
     let ownerLinks = true;
     const file = model.parse(bytes, nativeDocument ? {...options, onDecoded(header, body) {
       ownerLinks = ownerReferenceKey.test(header) || ownerReferenceKey.test(body);
@@ -68,8 +68,8 @@ globalThis.AtriumFolderProjectEngine = (() => {
     const noOwnerLinks = !ownerLinks && !file.newer && !file.readOnly && !file.retainsSyntax;
     return {file, noOwnerLinks, path: record.path, sha256: record.sha256, length: bytes.length};
   }
-  function create(codec = globalThis.AtriumFormat2, model = globalThis.AtriumFormat2Model,
-    upgrades = globalThis.AtriumFormat2Upgrades?.current) {
+  function create(codec = globalThis.WaffleFormat2, model = globalThis.WaffleFormat2Model,
+    upgrades = globalThis.WaffleFormat2Upgrades?.current) {
     const saved = new Map(), drafts = new Map(), external = new Map(), grantedAssets = new Map();
     const tableAssetIndexes = new WeakMap();
     let manifest, members, project, conversion, seq = 0;
@@ -204,7 +204,7 @@ globalThis.AtriumFolderProjectEngine = (() => {
     }
     function convertOwner(change,state,put) {
       const factory = change.kind === "library" ? model.createLibrary : model.createDocument;
-      if (typeof importScripts === "function" && !globalThis.AtriumFormat2Models) loadModelCodec();
+      if (typeof importScripts === "function" && !globalThis.WaffleFormat2Models) loadModelCodec();
       if (change.kind === "library") return factory(change.owner,{state});
       if (!change.owner) throw Error("Read the new document before saving it.");
       const items = new Map((change.owner.items || []).map(item => [item.id,item]));
@@ -298,7 +298,7 @@ globalThis.AtriumFolderProjectEngine = (() => {
         else {
           if (base.upgrade) codec.checkMemberVersion(manifest.file, base.upgrade);
           const editing = base.upgrade ? {...base, file:base.upgrade} : base;
-          if (kind === "library" && typeof importScripts === "function" && !globalThis.AtriumFormat2Models) loadModelCodec();
+          if (kind === "library" && typeof importScripts === "function" && !globalThis.WaffleFormat2Models) loadModelCodec();
           const edits = kind === "library" ? model.libraryEdits(editing.file, change.owner, {state:encoded}) : editDocument(editing,change,encoded,put);
           if (kind === "schematic" && !base.upgrade) schematicEdits = edits;
           result = codec.applyDelta(editing.file, edits);
@@ -459,9 +459,9 @@ globalThis.AtriumFolderProjectEngine = (() => {
         isDoc(ref?.kind) ? "documents" : null;
     }
     async function archiveSaved({record,read,readBatch,strictModels,snapshotId}) {
-      if (!globalThis.AtriumProjectArchive && typeof importScripts === "function")
+      if (!globalThis.WaffleProjectArchive && typeof importScripts === "function")
         importScripts("../formats/import-sidecars.js","../formats/format-2-closure.js","../core/zip.js","../project/project-archive.js");
-      const archive = globalThis.AtriumProjectArchive, side = globalThis.AtriumImportSidecars;
+      const archive = globalThis.WaffleProjectArchive, side = globalThis.WaffleImportSidecars;
       const {path:manifestPath} = record;
       let refs;
       const checked = await archive.verifyClosure({manifestPath,
@@ -489,9 +489,9 @@ globalThis.AtriumFolderProjectEngine = (() => {
       const kindOf = closureOwnerList;
       if (full) {
         const owners = new Map();
-        if (!globalThis.AtriumFormat2Closure && typeof importScripts === "function")
+        if (!globalThis.WaffleFormat2Closure && typeof importScripts === "function")
           importScripts("../formats/import-sidecars.js","../formats/format-2-closure.js");
-        const verify = globalThis.AtriumFormat2Closure.verify;
+        const verify = globalThis.WaffleFormat2Closure.verify;
         const checked = await verify(manifest.file,async (path,ref) => bytesOf(await read(path,ref)),{
           accelerateDigests:true,
           loadModels:() => loadModelCodec(false),
@@ -656,7 +656,7 @@ globalThis.AtriumFolderProjectEngine = (() => {
         case "copy": return copyPlan(m);
         case "convert": {
           if (m.project.revisions?.length && typeof importScripts === "function") importScripts("../project/revisions.js");
-          if (typeof importScripts === "function" && !globalThis.AtriumTranslatorProvenance) importScripts("../formats/translator-provenance.js");
+          if (typeof importScripts === "function" && !globalThis.WaffleTranslatorProvenance) importScripts("../formats/translator-provenance.js");
           const modelCodec = loadModelCodec(), source = m.provenance ? {model:m.project,provenance:m.provenance} : m.project;
           conversion = model.fromEditor(source,{
             manifestPath:m.manifest,entryDocument:m.entryDocument,encodeModel:m.deferModelEncoding ? false : modelCodec.encode
@@ -691,11 +691,11 @@ globalThis.AtriumFolderProjectEngine = (() => {
   }
   function loadModelCodec(encode = true) {
     if (typeof importScripts === "function") {
-      if (!globalThis.AtriumFormat2Models) importScripts("../core/zip.js", "../formats/sexpr.js", "../formats/format-2-models.js");
-      if (encode && !globalThis.AtriumZipDeflate) importScripts("../vendor/zipjs-deflate.js");
+      if (!globalThis.WaffleFormat2Models) importScripts("../core/zip.js", "../formats/sexpr.js", "../formats/format-2-models.js");
+      if (encode && !globalThis.WaffleZipDeflate) importScripts("../vendor/zipjs-deflate.js");
     }
-    if (!globalThis.AtriumFormat2Models) throw Error("The native 3D model codec is unavailable.");
-    return globalThis.AtriumFormat2Models;
+    if (!globalThis.WaffleFormat2Models) throw Error("The native 3D model codec is unavailable.");
+    return globalThis.WaffleFormat2Models;
   }
   return Object.freeze({create, bytesOf, dataOf, references, filename});
 })();

@@ -27,7 +27,7 @@ async function newEditor(browser, app, theme) {
     }, theme);
     await page.goto(pathToFileURL(path.join(app, "index.html")).href);
     await page.getByRole("button", {name: "Continue to editor", exact: true}).click();
-    await page.evaluate(theme => AtriumTheme.set({preset: theme, followSystem: false, motion: "off"}, {persist: false}), theme);
+    await page.evaluate(theme => WaffleTheme.set({preset: theme, followSystem: false, motion: "off"}, {persist: false}), theme);
     await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, theme);
     return page;
   } catch (error) {
@@ -40,16 +40,16 @@ async function openSnapshot(page, input) {
   await page.locator("#file-input").setInputFiles({
     name: "workflow-copy.waffle", mimeType: "application/json", buffer: input.bytes,
   });
-  await page.waitForFunction(name => AtriumNavHost.project().name === name && !AtriumNavHost.isDirty(), input.design.name,
+  await page.waitForFunction(name => WaffleNavHost.project().name === name && !WaffleNavHost.isDirty(), input.design.name,
     {timeout: 30000});
-  const documents = await page.evaluate(() => AtriumNavHost.project().documents.map(d => [d.id, d.items.length]));
+  const documents = await page.evaluate(() => WaffleNavHost.project().documents.map(d => [d.id, d.items.length]));
   assert.equal(JSON.stringify(documents) === JSON.stringify(input.design.documents.map(d => [d.id, d.items.length])),
     true, "The editor did not open all frozen documents and objects.");
   // The format reader opens its Import Report above the canvas. Use the active
   // design tab just as a reader would before working on the imported design.
-  const active = await page.evaluate(() => AtriumNavHost.currentId());
+  const active = await page.evaluate(() => WaffleNavHost.currentId());
   await page.locator("#document-tabs [data-tab=" + JSON.stringify(active) + "]").click();
-  await page.waitForFunction(() => !AtriumNavHost.canvas().inert);
+  await page.waitForFunction(() => !WaffleNavHost.canvas().inert);
 }
 
 const workflows = {

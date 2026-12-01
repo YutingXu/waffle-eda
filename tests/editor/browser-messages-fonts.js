@@ -29,33 +29,33 @@ module.exports = async function messagesFonts(browser) {
     const demo = page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Try the Demo", exact:true});
     await demo.waitFor(); await demo.click();
     await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
-    await page.waitForFunction(() => !!globalThis.AtriumNavHost);
-    await page.evaluate(() => AtriumLazy.need(["AtriumMessages", "AtriumChecks", "AtriumInsightsUI"]));
+    await page.waitForFunction(() => !!globalThis.WaffleNavHost);
+    await page.evaluate(() => WaffleLazy.need(["WaffleMessages", "WaffleChecks", "WaffleInsightsUI"]));
     // The demo board's Problems rows are its Insights hints. Check Design does not run Insights: an idle
     // pass publishes them after the board opens, so wait for that pass before reading Problems.
     await page.waitForFunction(() => {
-      const d = AtriumNavHost.doc(), insights = AtriumInsightsUI;
-      return insights.enabled() && insights.lastPass()?.docId === d.id && !insights.running() && !AtriumChecks.scheduler.pending("insights", d);
+      const d = WaffleNavHost.doc(), insights = WaffleInsightsUI;
+      return insights.enabled() && insights.lastPass()?.docId === d.id && !insights.running() && !WaffleChecks.scheduler.pending("insights", d);
     });
     // Rows from every source: the checks (Problems), and one log group per tool, as each tool reports them.
     await page.evaluate(logs => {
-      const host = AtriumNavHost, ctx = host.messageContext?.() || {host};
+      const host = WaffleNavHost, ctx = host.messageContext?.() || {host};
       const doc = host.doc(), now = new Date();
       const rows = (source, group) => [{class:"Warning", source, text:group + " warning on R1", document:doc.name, documentId:doc.id, time:now},
         {class:"Error", source, text:group + " error on net GND", document:doc.name, documentId:doc.id, time:now}];
       // Compiler, DRC and DFM rows list under Problems; the other tools log their rows.
-      AtriumMessages.show(ctx, {title:"Compile", group:"Compiler", messages:rows("ERC", "Schematic")});
-      AtriumMessages.show(ctx, {title:"Design rule check", group:"DRC", messages:rows("Clearance", "Layout")});
-      for (const [group, source, title] of logs) AtriumMessages.show(ctx, {title, group, messages:rows(source, title)});
+      WaffleMessages.show(ctx, {title:"Compile", group:"Compiler", messages:rows("ERC", "Schematic")});
+      WaffleMessages.show(ctx, {title:"Design rule check", group:"DRC", messages:rows("Clearance", "Layout")});
+      for (const [group, source, title] of logs) WaffleMessages.show(ctx, {title, group, messages:rows(source, title)});
     }, logs);
-    await page.evaluate(() => AtriumNavHost.act("check-design"));
+    await page.evaluate(() => WaffleNavHost.act("check-design"));
     await page.waitForFunction(() => document.getElementById("status")?.textContent.startsWith("Check Design:"));
     const messages = page.getByRole("region", {name:"Messages", exact:true});
     await messages.getByRole("tab", {name:"Problems", selected:true}).waitFor();
     const close = page.getByRole("button", {name:"Close Messages",exact:true});
     assert.equal(await close.count(), 1, "docked Messages has one Close control");
     assert.equal(await close.getAttribute("data-dock-close"), "messages");
-    assert.equal(await page.evaluate(() => AtriumMessages.detail()), null, "Check Design opens the shared Problems list");
+    assert.equal(await page.evaluate(() => WaffleMessages.detail()), null, "Check Design opens the shared Problems list");
 
     const fontOf = n => { const s = getComputedStyle(n); return [s.fontFamily, s.fontSize, s.fontWeight, s.fontStyle].join(" / "); };
     const sample = () => page.evaluate(fontOf => {
@@ -104,7 +104,7 @@ module.exports = async function messagesFonts(browser) {
     // The domain chips are library filter chips.
     const chips = await page.locator(".msg-chips > button").evaluateAll(nodes => nodes.map(n => n.classList.contains("ui-chip") && n.hasAttribute("aria-pressed")));
     assert.ok(chips.length >= 4 && chips.every(Boolean), "Schematic, Layout, Fab sign-off and Waived are .ui-chip toggles");
-    await page.evaluate(() => AtriumNavHost.act("drc"));
+    await page.evaluate(() => WaffleNavHost.act("drc"));
     await report.waitFor({state:"attached"});
     const task = await sample();
     assert.ok(task.rows.length && task.rows.every(row => !logTexts.includes(row.content)), "the DRC report is scoped to its task");

@@ -1,10 +1,10 @@
 "use strict";
-if (!globalThis.AtriumAltiumRecords) { if (typeof importScripts === "function" && !globalThis.AtriumEmbeddedTranslatorScripts) importScripts("../formats/altium-records.js"); else if (typeof require === "function") require("./altium-records.js"); }
+if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../formats/altium-records.js"); else if (typeof require === "function") require("./altium-records.js"); }
 
 // The importer records the original Altium stream and ordinal on each item. Only
 // supported coordinates, dimensions and net/layer fields are rewritten. Unknown
 // bytes, including version-specific trailing properties, are copied verbatim.
-globalThis.AtriumPCBPatch = (() => {
+globalThis.WafflePCBPatch = (() => {
   const UNIT = 0.00000254; // mm per Altium internal coordinate unit
   const NONE = 0xffff;
   const knownTop = 0x01000001, knownBottom = 0x0100ffff;
@@ -65,7 +65,7 @@ globalThis.AtriumPCBPatch = (() => {
     });
   }
   const types={arcs6:1,pads6:2,vias6:3,tracks6:4,texts6:5,fills6:6,regions6:11,shapebasedregions6:11,componentbodies6:12,shapebasedcomponentbodies6:12};
-  // The flags byte at offset 1 of every primitive header: bit 2 set means unlocked (AtriumPCB.primitiveLocked).
+  // The flags byte at offset 1 of every primitive header: bit 2 set means unlocked (WafflePCB.primitiveLocked).
   function writeLock(bytes,base,locked){bytes[base+1]=locked?bytes[base+1]&~4:bytes[base+1]|4;}
   const yes=s=>/^(true|t|1)$/i.test(s||"");
   function indexes(names){
@@ -89,7 +89,7 @@ globalThis.AtriumPCBPatch = (() => {
   }
   function standalone(streams,edits){
     const replacements=new Map(),changes=[],groups=new Map(),seen=new Set();
-    const names=AtriumPCB.netNames(streams),nets=indexes(names);
+    const names=WafflePCB.netNames(streams),nets=indexes(names);
     let twins;
     function group(path,type,track){
       if(!groups.has(path)){
@@ -122,17 +122,17 @@ globalThis.AtriumPCBPatch = (() => {
       const setInt=(offset,n)=>d.setInt32(pos+offset,n,true);
       const requireSame=(ok)=>{if(!ok)fail(label,"Record fields differ from the source import.");};
       if(fields.includes("locked")){
-        requireSame(AtriumPCB.primitiveLocked(g.bytes,pos)===(before.locked===true));
+        requireSame(WafflePCB.primitiveLocked(g.bytes,pos)===(before.locked===true));
         writeLock(g.bytes,pos,after.locked===true);
         // One region is stored twice, as its tessellation and as its shape: both carry the lock.
         if(type===11){
-          twins??=AtriumPCB.regionTwins(streams);
+          twins??=WafflePCB.regionTwins(streams);
           const flat=section==="regions6",pair=twins?.find(t=>(flat?t.flat:t.shape)===index);
           if(!pair)fail(label,"The paired region records are ambiguous.");
           const other=flat?pair.shape:pair.flat;
           if(other!=null){
             const t=group(flat?"shapebasedregions6/data":"regions6/data",11,false),at=t.rows[other]?.pos;
-            if(at==null||AtriumPCB.primitiveLocked(t.bytes,at)!==(before.locked===true))fail(label,"The paired region records differ in their lock.");
+            if(at==null||WafflePCB.primitiveLocked(t.bytes,at)!==(before.locked===true))fail(label,"The paired region records differ in their lock.");
             writeLock(t.bytes,at,after.locked===true);touch(t,other);
           }
         }
@@ -142,7 +142,7 @@ globalThis.AtriumPCBPatch = (() => {
       if(track&&((byte(1)&2)!==0||(byte(2)&2)!==0||(length>=40&&u32(36)!==0)))fail(label,"Polygon, keepout and union tracks require editing in Altium. Undo this edit, or export as KiCad / Save as Waffle Project.");
       const oldNet=short(3);requireSame(before.net===(oldNet===NONE?"":names[oldNet]||"Net "+oldNet));
       if(arc){
-        const s=Atrium.pathArc(before),g=Atrium.pathArc(after);
+        const s=Waffle.pathArc(before),g=Waffle.pathArc(after);
         if(!s||!g||!g.ccw)fail(label,"A native Altium arc needs one counter-clockwise circular path.");
         // At 45 (u16) a polygon outline's arc keeps its sub-polygon index; an arc's union word is the u32 at 48.
         if(![56,60].includes(length)||(byte(1)&2)||short(45)!==0||u32(48)!==0)fail(label,"This arc has an unsupported layout or belongs to a polygon or union.");
@@ -150,7 +150,7 @@ globalThis.AtriumPCBPatch = (() => {
         const angle=k=>d.getFloat64(pos+k,true)+shift;
         requireSame(s.ccw && units(s.c[0],label)===int(13) && units(-s.c[1],label)===int(17) &&
           units(s.r,label,true)===Math.abs(signedRadius) && units(before.width,label)===int(41) &&
-          (s.start===angle(25)||s.start===Atrium.projectNumber(angle(25))) && (s.end===angle(33)||s.end===Atrium.projectNumber(angle(33))));
+          (s.start===angle(25)||s.start===Waffle.projectNumber(angle(25))) && (s.end===angle(33)||s.end===Waffle.projectNumber(angle(33))));
         if(fields.includes("arc")){
           setInt(13,units(g.c[0],label));setInt(17,units(-g.c[1],label));
           setInt(21,(signedRadius<0?-1:1)*units(g.r,label,true));
@@ -242,7 +242,7 @@ globalThis.AtriumPCBPatch = (() => {
     "simbeorcachesection|simberiancachesection|drillmanager|mechanicalpairs|extendedprimitiveinformation|waivedviolations").split("|"));
   function blockAt(bytes,pos,path){
     try{
-      const found=AtriumAltiumRecords.frame(bytes,pos,4,["Truncated PCB subrecord length.","Truncated PCB subrecord."]);
+      const found=WaffleAltiumRecords.frame(bytes,pos,4,["Truncated PCB subrecord length.","Truncated PCB subrecord."]);
       return {start:found.start,end:found.end,size:found.size};
     }catch(error){fail(path,error.message);}
   }
@@ -335,7 +335,7 @@ globalThis.AtriumPCBPatch = (() => {
   function boardInnerFlipMap(streams){
     const b=streams.get("board6/data");
     if(!b?.length)return null;
-    const rows=propBlocks(b,"board6/data"),fields=AtriumAltiumRecords.properties(rows[0].raw,true,true);
+    const rows=propBlocks(b,"board6/data"),fields=WaffleAltiumRecords.properties(rows[0].raw,true,true);
     const chain=[],seen=new Set();
     for(let id=1;id;id=Number(fields["LAYER"+id+"NEXT"])||0){
       if(seen.has(id)||!(id>=1&&id<=32||id>=39&&id<=54))return null;
@@ -425,7 +425,7 @@ globalThis.AtriumPCBPatch = (() => {
   // A region or 3D body: a 22-byte header (hole count at 14, property length at 18), its properties,
   // then its contour. A shape-based stream stores the outer contour as 37-byte edges (integer vertex
   // at 1, integer arc centre at 9 when the edge is an arc); holes, and every contour of a flat stream,
-  // are counted pairs of doubles (AtriumPCB.regionGeometry).
+  // are counted pairs of doubles (WafflePCB.regionGeometry).
   function moveContour(view,geom,propEnd,extended,move,key){
     const end=geom.end,holes=view.getUint16(geom.start+14,true);let c=propEnd;
     const count=(stride,closure)=>{
@@ -480,7 +480,7 @@ globalThis.AtriumPCBPatch = (() => {
   }
   const mirrorTextRows=rows=>rows.map(a=>{
     const v=((Math.round((-(a.angle||0))*1e6)/1e6)%360+360)%360;
-    return {...a,at:[-a.at[0],a.at[1]],angle:v===0?0:v,layer:Atrium.pcbMirror.layer(a.layer),mirrored:!a.mirrored};
+    return {...a,at:[-a.at[0],a.at[1]],angle:v===0?0:v,layer:Waffle.pcbMirror.layer(a.layer),mirrored:!a.mirrored};
   });
   // Components6 ROTATION in Delphi's float text, " 1.80000000000000E+0002".
   function delphiFloat(v){
@@ -669,7 +669,7 @@ globalThis.AtriumPCBPatch = (() => {
   // pairs of doubles; in ShapeBasedRegions6 the outer contour is n+1 straight 37-byte edges at the
   // nearest integer tick (the last repeats the first) and the holes are the same doubles. Both records
   // share one header and one property record. A refilled polygon's islands are the pour engine's
-  // (AtriumPolygonPour.outputCopper, passed in context.fill), written over its first stored island's
+  // (WafflePolygonPour.outputCopper, passed in context.fill), written over its first stored island's
   // header and properties with only the hole count and SUBPOLYINDEX changed.
   function fillContours(rings){
     let size=0;for(const r of rings)size+=4+16*r.length;
@@ -885,7 +885,7 @@ globalThis.AtriumPCBPatch = (() => {
         if(!geom||!origView||!origBytes)return false;
         if(origView.getUint16(geom.start+7,true)!==NONE||origView.getUint16(geom.start+5,true)!==NONE||(origBytes[geom.start+1]&2)||origBytes[geom.start+2]&2)return false;
         if(unionAt!=null&&geom.size>=unionAt+4&&origView.getUint32(geom.start+unionAt,true)!==0)return false;
-        if(!context.afterDoc?.sourceLockVersion&&AtriumPCB.primitiveLocked(origBytes,geom.start))return false;
+        if(!context.afterDoc?.sourceLockVersion&&WafflePCB.primitiveLocked(origBytes,geom.start))return false;
         return row;
       };
       for(const item of fresh){
@@ -1222,7 +1222,7 @@ globalThis.AtriumPCBPatch = (() => {
         const g=binGroup(path,types[sec]),off=sec==="tracks6"?36:48;
         g.data.setUint32(g.rows[idx].geom.start+off,nextN,true);g.touched=true;
       }else{
-        twins??=AtriumPCB.regionTwins(streams);
+        twins??=WafflePCB.regionTwins(streams);
         const flat=sec==="regions6",pair=twins?.find(t=>(flat?t.flat:t.shape)===idx);
         if(!pair)fail(label,"The paired region records are ambiguous.");
         setRegionUnion(path,idx,nextN);

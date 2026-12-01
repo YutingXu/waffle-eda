@@ -10,19 +10,19 @@ for (const name of ["core/model", "library/parts", "core/spatial", "checks/altiu
 const {realmWorker} = require("../../tests/extensions/extension-realm.js");
 
 async function test() {
-  const ext = AtriumExtensions, project = AtriumParts.example(), [sheet, board] = project.documents;
+  const ext = WaffleExtensions, project = WaffleParts.example(), [sheet, board] = project.documents;
   const source = sheet.items.find(i => i.ref === "J1");
   source.parameters = {"Spice.Prefix": "V", "Spice.Pins": "2 3", DC: "5"};
-  const other = Atrium.sheet("schematic", "Probe sheet"), load = {...sheet.items.find(i => i.ref === "R2"), id: "load", ref: "R60", link: "link-R60"};
-  const pin = Atrium.pins(load, project.library.find(d => d.id === load.def), "schematic")[0].at;
+  const other = Waffle.sheet("schematic", "Probe sheet"), load = {...sheet.items.find(i => i.ref === "R2"), id: "load", ref: "R60", link: "link-R60"};
+  const pin = Waffle.pins(load, project.library.find(d => d.id === load.def), "schematic")[0].at;
   other.items.push(load, {id:"filter-wire", kind:"wire", points:[pin, [pin[0]-3,pin[1]]]},
     {id:"filter-label", kind:"netlabel", x:pin[0]-3, y:pin[1], text:"FILTER"});
   project.documents.push(other);
   let active = board.id, revision = 0, located = null;
   const review = [], renderers = new Set(), requests = [];
-  globalThis.AtriumNavHost = {addRenderer(fn) { renderers.add(fn); return () => renderers.delete(fn); }, invalidate() {}};
+  globalThis.WaffleNavHost = {addRenderer(fn) { renderers.add(fn); return () => renderers.delete(fn); }, invalidate() {}};
   const program = path.join(__dirname, "fake_spice.py");
-  globalThis.AtriumHost = {
+  globalThis.WaffleHost = {
     externalToolList: () => ({tools: {ltspice: {path: program}, ngspice: {path: program}}}),
     externalRun: request => {
       requests.push(request);
@@ -59,8 +59,8 @@ async function test() {
     for (const r of renderers) r(sheet)?.overlay(ctx, {scale: 4, dpr: 1, width: 3000, height: 3000, worldToScreen: p => [500 + p[0]*4,500 + p[1]*4]});
     const reading = drawn.find(([text]) => /^FILTER\s+2\.5 V$/.test(text));
     assert.ok(reading, "rawfile voltage drawn on the FILTER net");
-    const conn = Atrium.connectivity(sheet, new Map(project.library.map(d => [d.id,d])));
-    const pins = sheet.items.filter(i => i.kind === "part").flatMap(i => Atrium.pins(i, project.library.find(d => d.id === i.def), "schematic")
+    const conn = Waffle.connectivity(sheet, new Map(project.library.map(d => [d.id,d])));
+    const pins = sheet.items.filter(i => i.kind === "part").flatMap(i => Waffle.pins(i, project.library.find(d => d.id === i.def), "schematic")
       .filter(p => conn.byPin.get(i.id + "/" + p.number) === "FILTER").map(p => p.at));
     assert.ok(pins.some(([x,y]) => Math.abs(reading[1] - (500 + 4*x)) < 20 && Math.abs(reading[2] - (500 + 4*y)) < 20), "reading follows a connected pin");
     const op = await command("simulate", {bench: bench.id});

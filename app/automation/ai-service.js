@@ -2,7 +2,7 @@
 
 // The provider gets only explicitly projected data. Its output is always data,
 // never a permission, an executable command or an approved proposal.
-globalThis.AtriumAIProviders = (() => {
+globalThis.WaffleAIProviders = (() => {
   const G = globalThis;
   const own = (object, key) => Object.hasOwn(object, key);
   const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -50,7 +50,7 @@ globalThis.AtriumAIProviders = (() => {
   function projectContext(ctx) {
     const {project, documentId, selection, revision, sourceRevision} = ctx;
     const doc = project.documents.find(item => item.id === documentId);
-    return {application:"Waffle EDA", version:ctx.services?.native?.version ?? G.AtriumAbout?.VERSION,
+    return {application:"Waffle EDA", version:ctx.services?.native?.version ?? G.WaffleAbout?.VERSION,
       projectId:project.id, revision:sourceRevision ?? revision,
       active:doc ? {id:doc.id, kind:doc.kind} : null,
       summary:{documentCount:project.documents.length,libraryEntries:project.library?.length ?? 0},
@@ -60,7 +60,7 @@ globalThis.AtriumAIProviders = (() => {
   function rowCitation(projectId, tool, row, ticket) {
     const objectId = row.id ?? row.object_id;
     const documentId = row.documentId ?? row.document_id;
-    const record = G.AtriumLinkRecord;
+    const record = G.WaffleLinkRecord;
     const evidence = {tool, row};
     if (!record?.id(projectId) || !record.id(objectId)) return {ticket,evidence};
     return {ticket,evidence, url:record.format({projectId,objectId}), label:text(row.ref ?? row.name ?? row.kind) || objectId,
@@ -123,7 +123,7 @@ globalThis.AtriumAIProviders = (() => {
         if (reply.suggestion !== undefined && decision.mayPropose?.(input.provider) === true) {
           const {ops} = draft(reply.suggestion,{...context,selection});
           if (ops.length) {
-            output.proposal = G.AtriumButter.proposal(context.project,"butter.ai.draft",ops);
+            output.proposal = G.WaffleButter.proposal(context.project,"butter.ai.draft",ops);
             output.proposalRevision = initial.revision;
           }
         }
@@ -162,7 +162,7 @@ globalThis.AtriumAIProviders = (() => {
   };
 
   function state(context, name, value) {
-    if (context.source === "editor") return G.AtriumAIProvidersDesktop.local(context.project.id, name, value);
+    if (context.source === "editor") return G.WaffleAIProvidersDesktop.local(context.project.id, name, value);
     if (value === undefined) return context.services.state.get(name);
     context.services.state.set(name,value);
   }
@@ -193,7 +193,7 @@ globalThis.AtriumAIProviders = (() => {
       if (!granted) fail("permission_denied", "Choose a document in the selected project.");
       context = {...context, documentId:granted.id, selection:args.selection ?? []};
       if (native?.stage === "consent") {
-        if (!G.AtriumAIProvidersMCP?.providers(native).some(provider => provider.id === args.provider))
+        if (!G.WaffleAIProvidersMCP?.providers(native).some(provider => provider.id === args.provider))
           fail("permission_denied", "This AI provider is unavailable to the selected workspace.");
         const tool = args.read ? validateRequest(args.read,p.tools) : null;
         if (tool?.tool === "inspect_component" && !context.selection.includes(tool.args.component_id) ||
@@ -208,8 +208,8 @@ globalThis.AtriumAIProviders = (() => {
       promptExcerpt:redact(args.prompt).slice(0,256), readTools:[], result:"failed"};
     let transport;
     try {
-      transport = source === "mcp" ? G.AtriumAIProvidersMCP?.transport(native,context,p) :
-        G.AtriumAIProvidersDesktop?.transport(context,p,args.provider);
+      transport = source === "mcp" ? G.WaffleAIProvidersMCP?.transport(native,context,p) :
+        G.WaffleAIProvidersDesktop?.transport(context,p,args.provider);
       if (!transport) fail("unsupported_command", "This AI provider is unavailable on this surface.");
       await transport.prepare?.();
       const value = await capture(args, context, transport, item => record.readTools.push(item));
@@ -252,12 +252,12 @@ globalThis.AtriumAIProviders = (() => {
       path:[name], ...(item[name] !== undefined ? {before:item[name]} : {}), after});
     ops.push(set(part,field,value));
     if (doc.kind === "schematic" && ["x","y","angle"].includes(field)) {
-      const model = G.Atrium, definition = project.library.find(entry => entry.id === part.def);
+      const model = G.Waffle, definition = project.library.find(entry => entry.id === part.def);
       const pins = new Set(model.pins(part,definition,doc.kind).map(pin => model.pointKey(pin.at)));
       const originals = new Map(doc.items.filter(item => item.kind === "wire" &&
         [item.points[0],item.points.at(-1)].some(point => pins.has(model.pointKey(point))))
         .map(item => [item.id,item]));
-      // A turn carries a power port or label sitting alone on a pin (Atrium.pinTags).
+      // A turn carries a power port or label sitting alone on a pin (Waffle.pinTags).
       const defs = new Map(project.library.map(d => [d.id,d]));
       if (field === "angle") for (const tag of model.pinTags(doc,defs,part)) originals.set(tag.id,tag);
       const moved = model.transformPart(doc,{...part},definition,{[field]:value},
@@ -271,9 +271,9 @@ globalThis.AtriumAIProviders = (() => {
     return {result,ops};
   }
 
-  G.AtriumButter.register("ai", {
+  G.WaffleButter.register("ai", {
     providers: (_,context) => ({providers:context.source === "mcp" ?
-      G.AtriumAIProvidersMCP?.providers(context.services.native) ?? [] : G.AtriumAIProvidersDesktop?.providers() ?? []}),
+      G.WaffleAIProvidersMCP?.providers(context.services.native) ?? [] : G.WaffleAIProvidersDesktop?.providers() ?? []}),
     policy: (_,context) => policy(context),
     "set-policy": setPolicy,
     ask,
@@ -284,7 +284,7 @@ globalThis.AtriumAIProviders = (() => {
       return {status:context.mode === "write" ? "cleared" : "plan"};
     },
     credential: ({provider,operation},context) => context.source === "editor" && context.mode === "write" ?
-      G.AtriumAIProvidersDesktop.credential(provider,operation) : {available:false}
+      G.WaffleAIProvidersDesktop.credential(provider,operation) : {available:false}
   });
   return Object.freeze({capture,tools,resultFields,queryFields,redact});
 })();

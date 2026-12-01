@@ -1,20 +1,20 @@
 "use strict";
 // Loaded by Preferences only when the profile opts into a Butter feature.
 (() => {
-  const G = globalThis, B = G.AtriumButter, L = G.AtriumLazy, prefs = G.AtriumPrefs;
+  const G = globalThis, B = G.WaffleButter, L = G.WaffleLazy, prefs = G.WafflePrefs;
   const commands = new Map(), modules = new Map();
   const key = feature => "butter." + feature;
   const enabled = feature => B.state(feature).enabled;
-  const metadata = feature => G.AtriumButterCatalog[feature];
+  const metadata = feature => G.WaffleButterCatalog[feature];
   const unsupported = message => {throw Object.assign(Error(message), {code:"unsupported_command"});};
   const writeGrant = Symbol("first-party editor command");
 
   // The Ask AI, Query, Macros and Links surfaces (butter-intel-ui.js) load only with their flags.
   const intel = new Set(["ai", "query", "macros", "links"]);
   function intelSurfaces(feature) {
-    if (!intel.has(feature) || !enabled(feature) && !G.AtriumIntelUI) return;
-    L.register("AtriumIntelUI", {scripts:["editor/workspace-tools.js"], css:["editor/workspace-tools.css"], deps:["AtriumQueryPresentation"]});
-    L.need("AtriumIntelUI").then(ui => G.AtriumNavCommon?.ready(() => ui.install(feature)), error => G.AtriumNavHost?.info(error.message));
+    if (!intel.has(feature) || !enabled(feature) && !G.WaffleIntelUI) return;
+    L.register("WaffleIntelUI", {scripts:["editor/workspace-tools.js"], css:["editor/workspace-tools.css"], deps:["WaffleQueryPresentation"]});
+    L.need("WaffleIntelUI").then(ui => G.WaffleNavCommon?.ready(() => ui.install(feature)), error => G.WaffleNavHost?.info(error.message));
   }
   let datasheetInspectorObserver = null, datasheetHostListener = false;
   function syncDatasheets(on) {
@@ -25,19 +25,19 @@
     if (!on) {
       existingItem?.remove();
       inspector?.querySelector("[data-butter-datasheet]")?.remove();
-      if (G.AtriumDock?.register) {
-        if (G.AtriumDock.panels?.().some(p => p.id === "datasheet"))
-          G.AtriumDock.register({id:"datasheet", title:"Datasheet", area:"right", action:null});
-      } else if (Array.isArray(G.AtriumDockPending)) {
-        G.AtriumDockPending = G.AtriumDockPending.filter(s => s?.id !== "datasheet");
+      if (G.WaffleDock?.register) {
+        if (G.WaffleDock.panels?.().some(p => p.id === "datasheet"))
+          G.WaffleDock.register({id:"datasheet", title:"Datasheet", area:"right", action:null});
+      } else if (Array.isArray(G.WaffleDockPending)) {
+        G.WaffleDockPending = G.WaffleDockPending.filter(s => s?.id !== "datasheet");
       }
       return;
     }
-    G.AtriumNavCommon?.ready?.(host => {
+    G.WaffleNavCommon?.ready?.(host => {
       if (!enabled("datasheets")) return;
       const items = G.document?.querySelector("#sub-window-panels .submenu-items");
       if (items && !items.querySelector('[data-dock-target="datasheet"]')) {
-        const btn = G.AtriumNavCommon.elWithAttributes("button", "Datasheet", null, {
+        const btn = G.WaffleNavCommon.elWithAttributes("button", "Datasheet", null, {
           type:"button", role:"menuitem", "data-action":"butter.datasheets.reader", "data-dock-target":"datasheet", "data-checkable":"true"
         });
         items.append(btn);
@@ -45,8 +45,8 @@
       // Opting out leaves the panel registered with action:null, so opting in always (re)registers it with its
       // action; otherwise Window › Panels › Datasheet would do nothing. Dock registration merges by id.
       const spec = {id:"datasheet", title:"Datasheet", area:"right", action:"butter.datasheets.reader"};
-      if (G.AtriumDock?.register) G.AtriumDock.register(spec);
-      else if (!(G.AtriumDockPending ||= []).some(s => s?.id === "datasheet")) G.AtriumDockPending.push(spec);
+      if (G.WaffleDock?.register) G.WaffleDock.register(spec);
+      else if (!(G.WaffleDockPending ||= []).some(s => s?.id === "datasheet")) G.WaffleDockPending.push(spec);
       const placeRow = () => {
         const insp = G.document?.getElementById("inspector");
         if (!insp) return;
@@ -67,11 +67,11 @@
         insp.querySelector("[data-butter-datasheet]")?.remove();
         const label = ref ? (ref.title || "Datasheet") + (page > 1 ? " · p. " + page : "") : "Assign…";
         const tip = ref ? "Open " + (ref.title || "datasheet") + " in Datasheet Reader" : "Open Datasheet Reader to link a datasheet";
-        const btn = G.AtriumUI.nativeButton(label, () => {
-          L.need("AtriumDatasheetReader").then(r => ref ? r.openLink({id:ref.id, page}) : r.openForSelection()).catch(e => host.info?.(e.message));
+        const btn = G.WaffleUI.nativeButton(label, () => {
+          L.need("WaffleDatasheetReader").then(r => ref ? r.openLink({id:ref.id, page}) : r.openForSelection()).catch(e => host.info?.(e.message));
         }, "", "", {size:"sm"});
         btn.dataset.tooltip = tip;
-        const row = G.AtriumNavCommon.appendPropertyRow(target, "Datasheet", null, btn);
+        const row = G.WaffleNavCommon.appendPropertyRow(target, "Datasheet", null, btn);
         row.dataset.clip = "";
         row.dataset.butterDatasheet = sig;
       };
@@ -112,11 +112,11 @@
       }
     }
     const spec = {id: "views", title: label, area: "right", action: on ? "views-panel" : null};
-    if (G.AtriumDock?.register) {
-      if (on || G.AtriumDock.panels().some(p => p.id === "views")) G.AtriumDock.register(spec);
+    if (G.WaffleDock?.register) {
+      if (on || G.WaffleDock.panels().some(p => p.id === "views")) G.WaffleDock.register(spec);
     } else {
-      if (Array.isArray(G.AtriumDockPending)) G.AtriumDockPending = G.AtriumDockPending.filter(s => s?.id !== "views");
-      if (on) (G.AtriumDockPending ||= []).push(spec);
+      if (Array.isArray(G.WaffleDockPending)) G.WaffleDockPending = G.WaffleDockPending.filter(s => s?.id !== "views");
+      if (on) (G.WaffleDockPending ||= []).push(spec);
     }
   }
   function sync(feature) {
@@ -125,18 +125,18 @@
     if (feature === "datasheets") syncDatasheets(enabled(feature));
     for (const handle of commands.get(feature) ?? []) handle.dispose();
     commands.delete(feature);
-    if (!enabled(feature) || !Object.hasOwn(G.AtriumButterCatalog, feature)) return;
-    if (feature === "windows" && G.AtriumHost?.workspaceWindow)
-      L.need("AtriumProjectWindowClient").then(client => G.AtriumNavCommon?.ready(() => client.install()),
-        error => G.AtriumNavHost?.info(error.message));
+    if (!enabled(feature) || !Object.hasOwn(G.WaffleButterCatalog, feature)) return;
+    if (feature === "windows" && G.WaffleHost?.workspaceWindow)
+      L.need("WaffleProjectWindowClient").then(client => G.WaffleNavCommon?.ready(() => client.install()),
+        error => G.WaffleNavHost?.info(error.message));
     const descriptor = metadata(feature), handles = [];
     for (const spec of descriptor.commands) {
       if (!B.eligible(spec, "editor")) continue;
       const id = key(feature) + "." + spec.id;
-      handles.push(G.AtriumKeymap.registerCommand({id, action:id, title:spec.title, category:descriptor.title,
+      handles.push(G.WaffleKeymap.registerCommand({id, action:id, title:spec.title, category:descriptor.title,
         palette:!B.argumentSchema(spec).required?.length, run() {
         if (!enabled(feature)) return;
-        const host = G.AtriumNavHost;
+        const host = G.WaffleNavHost;
         if (B.argumentSchema(spec).required?.length) {host?.info("This command requires arguments."); return;}
         const options = spec.kind === "state" && spec.editorMode === "write" ? {mode:"write", grant:writeGrant}
           : {mode:spec.kind === "read" ? "read" : "plan"};
@@ -162,22 +162,22 @@
   };
   function surfaces({feature, title, editorActions}, handles) {
     if (!editorActions?.length) return;
-    L.register("AtriumViewsPanel", {scripts:["project/views-panel.js"], deps:["AtriumDocsFamily", "AtriumUIKit"]}, ["views-panel"]);
+    L.register("WaffleViewsPanel", {scripts:["project/views-panel.js"], deps:["WaffleDocsFamily", "WaffleUIKit"]}, ["views-panel"]);
     for (const action of editorActions) {
       const id = key(feature) + "." + action.id, handle = editorActionHandlers[id];
       if (!handle) unsupported("No editor handler for " + id + ".");
       const run = () => {
-        if (enabled(feature)) L.need(action.module).then(handle).catch(error => G.AtriumNavHost?.info(error.message));
+        if (enabled(feature)) L.need(action.module).then(handle).catch(error => G.WaffleNavHost?.info(error.message));
       };
-      G.AtriumNavCommon?.ready?.(host => host.registerAction?.(id, run));
-      handles.push(G.AtriumKeymap.registerCommand({id, action:id, title:action.title, category:title, run}));
+      G.WaffleNavCommon?.ready?.(host => host.registerAction?.(id, run));
+      handles.push(G.WaffleKeymap.registerCommand({id, action:id, title:action.title, category:title, run}));
     }
   }
 
   async function load(descriptor, spec) {
     const feature=descriptor.feature;
     if (!modules.has(feature)) {
-      const name = "AtriumButterFeature_" + feature;
+      const name = "WaffleButterFeature_" + feature;
       L.register(name, {scripts:[descriptor.editorHandler]});
       modules.set(feature, name);
     }
@@ -186,7 +186,7 @@
   }
 
   async function dispatch(descriptor, spec, args, options) {
-    const host = G.AtriumNavHost, source = options.source ?? "editor", feature = descriptor.feature;
+    const host = G.WaffleNavHost, source = options.source ?? "editor", feature = descriptor.feature;
     if (!host || !["editor","macro","extension"].includes(source)) unsupported("Butter editor commands are unavailable.");
     const project = host.project(), revision = host.revision(), documentId = host.currentId(), selection = host.selection();
     const workspace = host.fileSession?.() ?? project;
@@ -202,7 +202,7 @@
       const now = host.selection();
       return now.length === selection.length && now.every((id, index) => id === selection[index]);
     };
-    const proposalAPI = spec.kind === "edit" ? await L.need("AtriumProposal") : null;
+    const proposalAPI = spec.kind === "edit" ? await L.need("WaffleProposal") : null;
     if (!current()) throw Object.assign(Error("The project or selection changed while opening this command."), {code:"stale_source"});
     const signal = {get aborted() {return !current();}};
     async function planCommand(id, args, input = {}) {
@@ -222,7 +222,7 @@
         throw Object.assign(Error("The project changed during this Butter command."), {code:"stale_source"});
       if (ops?.length) {
         const proposal = proposalAPI.guarded(project, receipt.command, ops);
-        const prepared = proposalAPI.prepare(project, proposal, G.Atrium.validate);
+        const prepared = proposalAPI.prepare(project, proposal, G.Waffle.validate);
         if (mode === "write") {
           if (allowWrite && options.beforeCommit) {
             options.beforeCommit();
@@ -238,8 +238,8 @@
         receipt.saved = await host.exportFile(file.name, payload);
       }
       if (feature === "ai" && spec.id === "ask" && receipt.result.proposal) {
-        const binding = G.AtriumAIProvidersDesktop.requestBinding(current);
-        G.AtriumAI.bindEditorProposal(receipt.result.proposal,{host,project,revision,documentId,...binding});
+        const binding = G.WaffleAIProvidersDesktop.requestBinding(current);
+        G.WaffleAI.bindEditorProposal(receipt.result.proposal,{host,project,revision,documentId,...binding});
       }
       commit();
       if (source === "editor") B.report(workspace,spec,args,receipt);
@@ -249,8 +249,8 @@
 
   B.bind(dispatch);
   // Available only to first-party workbench handlers after a real user approval.
-  globalThis.AtriumButterEditor = Object.freeze({apply: (id, args, {beforeCommit}={}) =>
+  globalThis.WaffleButterEditor = Object.freeze({apply: (id, args, {beforeCommit}={}) =>
     B.run(id, args, {mode:"write", grant:writeGrant,beforeCommit})});
   prefs.on("butter.", ({key:changed}) => sync(changed.slice(7)));
-  for (const feature of Object.keys(G.AtriumButterCatalog)) if (enabled(feature)) sync(feature);
+  for (const feature of Object.keys(G.WaffleButterCatalog)) if (enabled(feature)) sync(feature);
 })();

@@ -2,10 +2,10 @@
   "feature": "slides",
   "title": "Slides",
   "editorActions": [
-    {"id":"panel","title":"Slides Panel","module":"AtriumViewsPanel"},
-    {"id":"present","title":"Present Slides","module":"AtriumViewsPanel"}
+    {"id":"panel","title":"Slides Panel","module":"WaffleViewsPanel"},
+    {"id":"present","title":"Present Slides","module":"WaffleViewsPanel"}
   ],
-  "modules": {"editor":["AtriumSlides"], "mcp":["slides"]},
+  "modules": {"editor":["WaffleSlides"], "mcp":["slides"]},
   "commands": [
     {
       "id":"list", "title":"List Slides", "kind":"read",
@@ -103,7 +103,7 @@
     {
       "id":"export-pdf", "title":"Export Slides as PDF", "kind":"output", "outputKind":"slides",
       "modules":{
-        "editor":["AtriumPrint","AtriumDrawing","AtriumPanel","AtriumCanvasInput","AtriumQuery"],
+        "editor":["WafflePrint","WaffleDrawing","WafflePanel","WaffleCanvasInput","WaffleQuery"],
         "mcp":["print","drawing","panel","canvas-input","query","butter-query-service"]
       },
       "properties":{

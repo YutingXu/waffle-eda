@@ -2,8 +2,8 @@
 
 // Browser sessions use the same owner reads and save plans as desktop folders.
 // The selected bytes and edits belong to this window until the user downloads a ZIP.
-globalThis.AtriumBrowserProject = (() => {
-  const F = globalThis.AtriumFormat2, A = globalThis.AtriumProjectArchive;
+globalThis.WaffleBrowserProject = (() => {
+  const F = globalThis.WaffleFormat2, A = globalThis.WaffleProjectArchive;
   const encode = new TextEncoder();
   const invalid = text => { throw Error(text); };
   function payload(change,previous) {
@@ -31,7 +31,7 @@ globalThis.AtriumBrowserProject = (() => {
     return bytes;
   }
   function create(manifest, originals = new Map(), {commit, close, temporary = true, draftScope = "browser-project"} = {}) {
-    const grant = globalThis.crypto?.randomUUID?.() || Atrium.id(), leases = new Map();
+    const grant = globalThis.crypto?.randomUUID?.() || Waffle.id(), leases = new Map();
     let files = new Map([...originals].map(([path,bytes]) => [path,receipt(path,bytes)]));
     let closed = false, sequence = 0;
     const check = token => {

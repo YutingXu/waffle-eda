@@ -1,5 +1,5 @@
 "use strict";
-// AtriumCommandBar: a one-line command line for typed coordinates, as in the Allegro PCB Editor's console
+// WaffleCommandBar: a one-line command line for typed coordinates, as in the Allegro PCB Editor's console
 // (x 10 20, ix 5, iy -2), and Done / Cancel for the current command. Lazy (lazy.js).
 //
 //   command-bar     Edit › Coordinate Entry…; X in the Allegro-like preset, ⌘L while placing in Modern (Mac)
@@ -11,8 +11,8 @@
 // place-at-pointer clicks the active tool. Relative entries (ix, iy, ixy) start from the last point picked,
 // by a click or by an entry. Coordinates are in the display unit unless they carry one (10mil, 0.5mm), and
 // on a board with an origin they are relative to it, like the status bar.
-globalThis.AtriumCommandBar = (() => {
-  const G = globalThis, host = () => G.AtriumNavHost;
+globalThis.WaffleCommandBar = (() => {
+  const G = globalThis, host = () => G.WaffleNavHost;
   let bar = null, input = null, note = null, last = null, history = [], at = 0;
 
   // Typed commands, with the Allegro names Allegro users type at its console.
@@ -22,7 +22,7 @@ globalThis.AtriumCommandBar = (() => {
 
   // "x 10 20" | "10, 20" → {op:"x", v:[x, y]}; "ix 5" | "iy -2" | "ixy 1 2" → {op:"i", v:[dx, dy]}; a word → {op:"cmd"}.
   function parse(text, unit = "mm") {
-    const U = G.Atrium?.units, src = String(text ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+    const U = G.Waffle?.units, src = String(text ?? "").trim().toLowerCase().replace(/\s+/g, " ");
     if (!src) return {error: "Type x X Y, ix DX, iy DY or a command."};
     if (Object.hasOwn(WORDS, src)) return {op: "cmd", action: WORDS[src]};
     const parts = src.split(/[\s,;]+/).filter(Boolean);
@@ -58,14 +58,14 @@ globalThis.AtriumCommandBar = (() => {
     }
     args.push([body.slice(start),base+start]);
     if(args.length!==(op==="ix" || op==="iy" ? 1:2))return {error:"Separate the two coordinate expressions with a comma.",span:[base,text.length]};
-    const ui=G.AtriumNumericFields || await G.AtriumLazy.need("AtriumNumericFields");
+    const ui=G.WaffleNumericFields || await G.WaffleLazy.need("WaffleNumericFields");
     const values=await Promise.all(args.map(([v])=>ui.evaluate(v,{unit,storageUnit:"mm",nanometres:true},options)));
     for(const [i,v] of values.entries())if(!v.ok)return {error:v.diagnostic.message,span:v.diagnostic.span.map(p=>args[i][1]+p)};
     const v=values.map(row=>row.value);
     return {op:op==="x"?"x":"i",v:op==="ix"?[v[0],0]:op==="iy"?[0,v[0]]:v};
   }
   // User coordinates (board origin, Y up on boards with an origin) ↔ world.
-  const BS = () => G.AtriumBoardShape;
+  const BS = () => G.WaffleBoardShape;
   const toWorld = (d, p) => d?.kind === "pcb" && BS()?.fromUser ? BS().fromUser(d, p) : p;
   const toUser = (d, p) => d?.kind === "pcb" && BS()?.toUser ? BS().toUser(d, p) : p;
   const active = h => !["select", "pan"].includes(h.tool?.() || "select");
@@ -89,7 +89,7 @@ globalThis.AtriumCommandBar = (() => {
     return execute(parse(text,h.units?.() || "mm"),h);
   }
   function execute(r,h) {
-    const d=h.doc(),unit=h.units?.() || "mm",U=G.Atrium?.units;
+    const d=h.doc(),unit=h.units?.() || "mm",U=G.Waffle?.units;
     if (r.error) return r.error;
     if (r.op === "cmd") {
       if (r.action === "escape-done") { done(); return "Done."; }
@@ -124,7 +124,7 @@ globalThis.AtriumCommandBar = (() => {
   }
 
   function build() {
-    const el = (t, c, x) => AtriumNavCommon.classedElement(document, t, c, x);
+    const el = (t, c, x) => WaffleNavCommon.classedElement(document, t, c, x);
     bar = el("dialog", "cmdbar"); bar.setAttribute("aria-label", "Coordinate entry");
     const form = el("form", "cmdbar-form"), label = el("label", "cmdbar-label", "Command");
     input = el("input", "cmdbar-input ui-field"); input.type = "text"; input.autocomplete = "off"; input.spellcheck = false; input.id = "cmdbar-input";
@@ -132,7 +132,7 @@ globalThis.AtriumCommandBar = (() => {
     note = el("p", "cmdbar-note"); note.setAttribute("role", "status"); note.setAttribute("aria-live", "polite");
     const close = el("button", "cmdbar-close ui-button", "Close"); close.type = "button"; close.dataset.size = "sm"; close.onclick = () => hide();
     form.append(label, input, close); bar.append(form, note);
-    AtriumShell.adoptDialog(bar, {body:[form, note]});
+    WaffleShell.adoptDialog(bar, {body:[form, note]});
     let timer,controller;
     const stop=()=>{clearTimeout(timer);controller?.abort();controller=null;};
     async function interpret(apply) {
@@ -146,13 +146,13 @@ globalThis.AtriumCommandBar = (() => {
           note.textContent=result.error+" ("+(span[0]+1)+"–"+Math.max(span[0]+1,span[1])+")";return;
         }
         input.removeAttribute("aria-invalid");delete input.dataset.errorStart;delete input.dataset.errorEnd;
-        if(!apply){note.textContent=result.v?.map(v=>G.Atrium.units.format(v,h.units?.() || "mm")).join(", ") || "";return;}
+        if(!apply){note.textContent=result.v?.map(v=>G.Waffle.units.format(v,h.units?.() || "mm")).join(", ") || "";return;}
         if(text){history=[...history.filter(v=>v!==text),text].slice(-30);at=history.length;}
         note.textContent=execute(result,h) || "";input.value="";if(bar.open)input.focus();
       } catch(err){if(err.name!=="AbortError")note.textContent=err.message;}
     }
     bar.addEventListener("close",stop);
-    input.addEventListener("input",()=>{stop();if(input.value.trim() && G.AtriumNumericFields?.presentationEnabled())timer=setTimeout(()=>interpret(false),60);else note.textContent="";});
+    input.addEventListener("input",()=>{stop();if(input.value.trim() && G.WaffleNumericFields?.presentationEnabled())timer=setTimeout(()=>interpret(false),60);else note.textContent="";});
     form.onsubmit=e=>{e.preventDefault();interpret(true);};
     bar.addEventListener("keydown", e => {
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); hide(); }
@@ -182,8 +182,8 @@ globalThis.AtriumCommandBar = (() => {
     h.registerAction("escape-cancel", cancel);
     // ix / iy start from the last click on the canvas as well as from the last entry.
     if (typeof document !== "undefined") document.addEventListener("pointerup", e => { const c = host()?.canvas?.(); if (c && e.target === c && e.button === 0) last = host()?.pointer?.() || last; }, true);
-    G.AtriumNavCommon?.menuItem?.("edit", "command-bar", "Coordinate Entry…", {after: "goto-location"});
+    G.WaffleNavCommon?.menuItem?.("edit", "command-bar", "Coordinate Entry…", {after: "goto-location"});
   }
-  if (typeof document !== "undefined") { if (G.AtriumNavHost) attach(G.AtriumNavHost); else G.AtriumNavCommon?.ready?.(attach); }
+  if (typeof document !== "undefined") { if (G.WaffleNavHost) attach(G.WaffleNavHost); else G.WaffleNavCommon?.ready?.(attach); }
   return Object.freeze({parse, parseExpressions, run, done, cancel, show, hide, attach, isOpen: () => !!bar?.open, WORDS});
 })();

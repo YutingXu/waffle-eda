@@ -2,29 +2,29 @@
 // Interactive Multi-Routing, first version (MCP multi_route; the editor action route-multi now opens Interactive Bus Routing). Lazy: app/lazy.js
 // loads it as a dependency of the bus router (bus-route.js).
 //
-//   AtriumMultiRoute.plan(board, defs, o) -> {ok, plan:{add, remove, modify}, members, width, gap, pitch, order, ms}
+//   WaffleMultiRoute.plan(board, defs, o) -> {ok, plan:{add, remove, modify}, members, width, gap, pitch, order, ms}
 //     o.starts  [{at:[x,y], net, layer}]  two to 32 start points (pads, track ends or vias), one per net
 //     o.to      [x,y]  where the middle of the bus ends; the ends fan out across it at the pitch, or
 //     o.ends    [[x,y], ...]  one end per start, in the same order
 //     o.layer   copper layer (default: the first start's layer, else Top)
 //     o.width   track width (default: the widest preferred width of the members' nets)
 //     o.gap     edge-to-edge gap between neighbours (default: the largest clearance between member nets)
-//     o.budgetMs per member (default 400), o.rules, o.project as for AtriumRouter.route
+//     o.budgetMs per member (default 400), o.rules, o.project as for WaffleRouter.route
 //
 // How it works. The bus is ordered across its direction of travel (start centroid to target) so neighbours never
-// cross, and each member is routed with the existing walkaround router (AtriumRouter.route, walkaround only) into a
+// cross, and each member is routed with the existing walkaround router (WaffleRouter.route, walkaround only) into a
 // working copy of the board in which the members already routed are obstacles. A member therefore hugs its
 // neighbour at exactly the clearance rule wherever the bus bends round an obstacle, and runs parallel at the pitch
 // elsewhere, which is the group walkaround. Both orders (left to right, right to left) are tried and the one that
 // routes more members, then the shorter total, wins. Nothing in router.js changes, so the single-track router is
 // untouched. The interactive editor flow is now Interactive Bus Routing (app/bus-route.js: a live ribbon with group push,
 // via arrays, arcs, length readout and tuning); plan() stays the headless engine of the MCP multi_route tool.
-globalThis.AtriumMultiRoute = (() => {
+globalThis.WaffleMultiRoute = (() => {
   const fail = m => { throw Error(m); };
   const finite = v => typeof v === "number" && Number.isFinite(v);
   const r6 = v => Math.round(v * 1e6) / 1e6 + 0;
   const now = typeof performance !== "undefined" && performance.now ? () => performance.now() : () => Date.now();
-  const RT = () => globalThis.AtriumRouter || fail("Multi-routing needs the router (router.js).");
+  const RT = () => globalThis.WaffleRouter || fail("Multi-routing needs the router (router.js).");
   const MAX = 32;
 
   function plan(board, defs, o = {}) {
@@ -115,7 +115,7 @@ globalThis.AtriumMultiRoute = (() => {
       const routed = c.ok && c.plan?.add?.[0]?.points;
       if (!routed || routed.length < 2) return null;
       const centre = [p0, ...routed];
-      const add = [], members = [], idOf = o.makeId || (() => globalThis.Atrium?.id?.() || "mr" + Math.random().toString(36).slice(2));
+      const add = [], members = [], idOf = o.makeId || (() => globalThis.Waffle?.id?.() || "mr" + Math.random().toString(36).slice(2));
       const ul = Math.hypot(centre[1][0] - centre[0][0], centre[1][1] - centre[0][1]);
       const u = [(centre[1][0] - centre[0][0]) / ul, (centre[1][1] - centre[0][1]) / ul], nn = [-u[1], u[0]];
       for (const [slot, k] of order.entries()) {
@@ -220,7 +220,7 @@ globalThis.AtriumMultiRoute = (() => {
   // The action id stays: Route › Interactive Bus Routing (bus-route.js, which loads this module first) registers it again and
   // runs the live ribbon router. This click-to-end flow remains for builds without bus-route.js.
   const ACTION = "route-multi";
-  function attach(h) { host = h; h.registerAction(ACTION, () => { (globalThis.AtriumBusRoute?.interactive || interactive)().catch(e => h.info?.(e.message)); }); }
-  globalThis.AtriumNavCommon?.ready?.(attach);
+  function attach(h) { host = h; h.registerAction(ACTION, () => { (globalThis.WaffleBusRoute?.interactive || interactive)().catch(e => h.info?.(e.message)); }); }
+  globalThis.WaffleNavCommon?.ready?.(attach);
   return Object.freeze({plan, startsFrom, attach, legacy: () => interactive()});
 })();

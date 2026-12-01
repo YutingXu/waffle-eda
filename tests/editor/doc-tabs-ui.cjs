@@ -11,17 +11,17 @@ const {setup} = require("../integration/integration.cjs");
 async function run() {
   const {window, document, folders, onCanvasCall} = await setup({demo:false});
   globalThis.getSelection ??= () => ({toString: () => "", containsNode: () => false}); // LinkeDOM has no selection
-  const A = globalThis.Atrium, H = globalThis.AtriumNavHost, L = globalThis.AtriumLazy;
+  const A = globalThis.Waffle, H = globalThis.WaffleNavHost, L = globalThis.WaffleLazy;
   const step = () => new Promise(done => setTimeout(done, 8));
   async function until(fn, what, timeout = 3000) { const end = Date.now() + timeout; while (!fn()) { if (Date.now() > end) assert.fail(what); await step(); } }
   const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
   let passed = 0;
   const test = async (name, fn) => { await fn(); passed++; console.log("ok - " + name); };
-  const T = await L.need("AtriumDocTabs"), K = await L.need("AtriumVSKeys");
-  await L.need("AtriumContextMenu");
+  const T = await L.need("WaffleDocTabs"), K = await L.need("WaffleVSKeys");
+  await L.need("WaffleContextMenu");
 
   // Five documents: four sheets and the board, saved (clean).
-  const p = AtriumParts.example();
+  const p = WaffleParts.example();
   for (const n of ["Power", "MCU", "Connectors"]) { const s = A.sheet("schematic", n); s.items.push({id: A.id(), kind: "netlabel", x: 0, y: 0, text: n.toUpperCase()}); p.documents.push(s); }
   await folders.openModel(p);
   for (const d of p.documents) await H.selectDocument(d.id);
@@ -65,13 +65,13 @@ async function run() {
     for (const x of ["Open Document", "Rename Document…", "Save Project", "Compare With…", "Validate Project (ERC)"]) assert.ok(l.includes(x), x + " is kept");
     assert.ok(!l.some(x => /reload|inspect/i.test(x)));
     menu().dispatchEvent(Object.assign(new window.Event("keydown", {bubbles: true}), {key: "Escape"}));
-    globalThis.AtriumContextMenu.close();
+    globalThis.WaffleContextMenu.close();
     rightClick(tab("Sensor board"));
     await until(() => menu(), "board menu");
     assert.ok(labels().includes("Close All PCB Documents"));
     const first = [...menu().querySelectorAll(".nav-menu-item")].find(b => b.textContent.startsWith("Close Documents to the Left"));
     assert.equal(first.disabled, visible()[0] === "Sensor board", "Left is disabled on the first tab");
-    globalThis.AtriumContextMenu.close();
+    globalThis.WaffleContextMenu.close();
   });
 
   await test("pick: each command's documents, in tab order", async () => {
@@ -128,7 +128,7 @@ async function run() {
     T.capture();
     const mcu = byName("MCU"), con = byName("Connectors"), savedCon = JSON.stringify(con);
     H.edit(() => { mcu.items.push({id: A.id(), kind: "netlabel", x: 9, y: 9, text: "M2"}); con.items.push({id: A.id(), kind: "netlabel", x: 9, y: 9, text: "C2"}); });
-    let opened = 0; const S = globalThis.AtriumShell, dlgFn = S.dialog; S.dialog = (...a) => { opened++; return dlgFn(...a); };
+    let opened = 0; const S = globalThis.WaffleShell, dlgFn = S.dialog; S.dialog = (...a) => { opened++; return dlgFn(...a); };
     await choose(tab("Analog front end"), "Close All Schematic Documents");
     S.dialog = dlgFn;
     assert.equal(opened, 1, "asked once for the whole batch");
@@ -162,7 +162,7 @@ async function run() {
     assert.ok(!dialog());
     await step(); assert.deepEqual(ids(0), zero.slice(0, at + 1), "closed tabs do not come back on the next refresh");
     // An unsaved document still open in the other pane closes here without a prompt.
-    const board = byName("Sensor board"); if (!ids(0).includes("Sensor board")) globalThis.AtriumSplitTabs.moveTab(null, 0, board.id);
+    const board = byName("Sensor board"); if (!ids(0).includes("Sensor board")) globalThis.WaffleSplitTabs.moveTab(null, 0, board.id);
     await step(); T.capture(); H.edit(() => board.items.push({id: A.id(), kind: "graphic", layer: "Top Overlay", points: [[0, 0], [1, 1]], width: .2}));
     const p0 = n => $$(".pane-tabs")[0].querySelector('[data-tab="' + byName(n).id + '"]');
     await choose(p0("Sensor board"), "Close"); assert.ok(!dialog(), "no prompt: the board is still open in the other pane");
@@ -173,7 +173,7 @@ async function run() {
     reset(); H.selectDocument(byName("Power").id); await step();
     await H.act("close-document"); await step(); await step();
     assert.ok(!visible().includes("Power")); assert.notEqual(name(H.currentId()), "Power");
-    const KM = globalThis.AtriumKeymap;
+    const KM = globalThis.WaffleKeymap;
     assert.equal(KM.resolve("Mod+F4", {kind: "schematic", tool: "select", canvas: true, documentId: "d"}), "close-document");
     assert.equal(KM.resolve("Ctrl+W", {kind: "schematic", tool: "select", canvas: true, documentId: "d"}), "start-wire");
     assert.equal(KM.resolve("Ctrl+W", {kind: "pcb", tool: "select", canvas: true, documentId: "d"}), "route");
@@ -181,7 +181,7 @@ async function run() {
   });
 
   await test("Single \\ negation: the preference redraws every open sheet", async () => {
-    const P = await L.need("AtriumPrefs"), S = globalThis.AtriumSchAppearance;
+    const P = await L.need("WafflePrefs"), S = globalThis.WaffleSchAppearance;
     H.selectDocument(byName("Power").id); await step();
     H.edit(() => { for (let k = 0; k < 6; k++) byName("Power").items.push({id: A.id(), kind: "netlabel", x: 10, y: 2 * k, text: "\\RST" + k}); });
     H.act("fit");

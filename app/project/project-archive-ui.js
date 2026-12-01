@@ -1,7 +1,7 @@
 "use strict";
-if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
-globalThis.AtriumProjectArchiveUI = (() => {
-  const G=globalThis, S=G.AtriumImportSidecars, Z=G.AtriumProjectArchive, R=G.AtriumImportReports;
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
+globalThis.WaffleProjectArchiveUI = (() => {
+  const G=globalThis, S=G.WaffleImportSidecars, Z=G.WaffleProjectArchive, R=G.WaffleImportReports;
   const utf8=new TextEncoder(), decode=new TextDecoder("utf-8",{fatal:true});
   const check=(ok,message)=>{if(!ok)throw Error(message);};
   const folderOf=host=>{const s=host?.folderProject?.();check(s,"Save the project to a Waffle folder first.");return s;};
@@ -9,9 +9,9 @@ globalThis.AtriumProjectArchiveUI = (() => {
   function unpack(v) {
     v=v?.data??v?.bytes??v;
     if(typeof v!=="string")return v instanceof Uint8Array?v:new Uint8Array(v);
-    return G.AtriumBase64.decode(v);
+    return G.WaffleBase64.decode(v);
   }
-  const packed = G.AtriumBase64.encode;
+  const packed = G.WaffleBase64.encode;
   async function sidecarPlan({host,entries,prior=[],read,signal}) {
     const was=[],previous=new Map();
     for(const ref of prior) {
@@ -66,13 +66,13 @@ globalThis.AtriumProjectArchiveUI = (() => {
     if(host.fileSession()!==session)throw Error("The project changed while loading import reports.");
     R.installRetained(session,entries);
   }
-  async function originalFiles(binding,{host=G.AtriumNavHost,signal,lease:inLease}={}) {
+  async function originalFiles(binding,{host=G.WaffleNavHost,signal,lease:inLease}={}) {
     const lease=inLease||await folderOf(host).readLease({signal,purpose:"retained original"});
     try {
       return await S.originalFiles(binding,async r=>{
         stop(signal);
-        if(r.git && G.AtriumHost?.folderReadImportSource){
-          const v=await G.AtriumHost.folderReadImportSource({grant:lease.grant,lease:lease.lease,bindingPath:binding.ref.path,inputId:r.id});
+        if(r.git && G.WaffleHost?.folderReadImportSource){
+          const v=await G.WaffleHost.folderReadImportSource({grant:lease.grant,lease:lease.lease,bindingPath:binding.ref.path,inputId:r.id});
           return unpack(v);
         }
         const [f]=await lease.read([r.sourcePath],{signal,purpose:"retained original"});return unpack(f);
@@ -87,13 +87,13 @@ globalThis.AtriumProjectArchiveUI = (() => {
       const input=files.map(f=>{const file=new File([f.bytes],f.name);if(f.path)Object.defineProperty(file,"altiumPath",{value:f.path});return file;});
       return host.openFiles(input,{identityBindings});
     }
-    const [client,viewer]=await G.AtriumLazy.need(["AtriumTranslatorClient","AtriumDiffView"]);
+    const [client,viewer]=await G.WaffleLazy.need(["WaffleTranslatorClient","WaffleDiffView"]);
     const original=await client.import(files,{translator:entry.report.translator,identityBindings,signal});
     check(session===host.fileSession(),"The project changed during original comparison.");
     return viewer.start({project:original.model,label:"Imported original"},{project:working,working:true,label:"Working design"});
   }
-  const newSnapshotId=()=>G.crypto?.randomUUID?.() || G.Atrium.id();
-  async function acquireSavedExportSnapshot({project,signal,host=G.AtriumNavHost}) {
+  const newSnapshotId=()=>G.crypto?.randomUUID?.() || G.Waffle.id();
+  async function acquireSavedExportSnapshot({project,signal,host=G.WaffleNavHost}) {
     check(project && host.project()===project,"The selected project changed before export.");
     const folder=folderOf(host), lease=await folder.readLease({signal,purpose:"project ZIP"});
     let ended=false;
@@ -121,7 +121,7 @@ globalThis.AtriumProjectArchiveUI = (() => {
         // Only an explicit ZIP request traverses frozen revisions, models and original inputs.
         const checked=await Z.verifyClosure({manifestPath:saved.manifestPath,read,readBatch,signal:archiveSignal,
           original:async(binding,row)=>{
-            if(!folder.temporary && G.AtriumHost?.folderReadImportSource)return unpack(await G.AtriumHost.folderReadImportSource({
+            if(!folder.temporary && G.WaffleHost?.folderReadImportSource)return unpack(await G.WaffleHost.folderReadImportSource({
               grant:lease.grant,lease:lease.lease,bindingPath:binding.ref.path,inputId:row.id}));
             return read(S.logical(row.sha256),{signal:archiveSignal});
           }});
@@ -132,7 +132,7 @@ globalThis.AtriumProjectArchiveUI = (() => {
         stop(assetSignal);stop(signal);check(!ended && host.folderProject()===folder,"The saved export snapshot is stale.");
         check(ownerId && ref && /^[a-f0-9]{64}$/.test(ref.sha256) && Number.isSafeInteger(ref.byteLength) &&
           ref.byteLength>=0 && ref.byteLength<=Z.bounds.entryBytes && typeof ref.mediaType==="string","Invalid saved asset request.");
-        const native=G.AtriumHost;
+        const native=G.WaffleHost;
         if (folder.temporary) {
           const bytes = await read("assets/"+ref.sha256,{signal:assetSignal});
           check(bytes.length === ref.byteLength && await S.sha(bytes) === ref.sha256 && !ended,"The saved asset identity changed.");
@@ -174,18 +174,18 @@ globalThis.AtriumProjectArchiveUI = (() => {
         b.onclick=()=>{d.close();finish({id,index:Number(select.value)||0});};actions.append(b);
       }
       d.append(actions);
-      AtriumShell.adoptDialog(d,{title:heading,body:[desc,...(rows?.length?[select]:[])],actions,
+      WaffleShell.adoptDialog(d,{title:heading,body:[desc,...(rows?.length?[select]:[])],actions,
         initialFocus:rows?.length?select:actions.firstElementChild});
       d.addEventListener("close",()=>finish(null),{once:true});document.body.append(d);d.showModal();
     });
   }
   // The saved project to export after asking to save a new or changed project, or null when cancelled.
-  async function chooseSaved({project,signal,host=G.AtriumNavHost,purpose="export"}) {
+  async function chooseSaved({project,signal,host=G.WaffleNavHost,purpose="export"}) {
     stop(signal);
     check(project && host.project()===project,"The selected project changed before export.");
     const folder=host.folderProject?.(),zip=purpose==="zip";
     if(!folder){
-      const pick=await choose("Save project first",G.AtriumHost?.chooseProjectFolder ?
+      const pick=await choose("Save project first",G.WaffleHost?.chooseProjectFolder ?
         "Choose a folder for this project to export a saved version." : "Prepare the saved Waffle project for export.",null,
         [["cancel","Cancel"],["all","Save project…"]]);
       stop(signal);
@@ -213,15 +213,15 @@ globalThis.AtriumProjectArchiveUI = (() => {
     }
     return project;
   }
-  async function chooseSavedExportSnapshot({project,signal,host=G.AtriumNavHost,purpose="export"}) {
+  async function chooseSavedExportSnapshot({project,signal,host=G.WaffleNavHost,purpose="export"}) {
     const chosen=await chooseSaved({project,signal,host,purpose});
     return chosen && acquireSavedExportSnapshot({project:chosen,host,signal});
   }
   // File › Save as Zip (current: the download after Save). A browser project is verified and packed in
   // its folder worker; a native folder exports through a saved snapshot lease.
-  async function save({host=G.AtriumNavHost,current=false}={}) {
+  async function save({host=G.WaffleNavHost,current=false}={}) {
     async function download({name,bytes}) {
-      const saved=await G.AtriumIO.exportFile(name,bytes);
+      const saved=await G.WaffleIO.exportFile(name,bytes);
       if(saved)host.info("Saved "+name+".");
       return !!saved;
     }
@@ -237,7 +237,7 @@ globalThis.AtriumProjectArchiveUI = (() => {
     const lease=await acquireSavedExportSnapshot({project,host});
     try {return await download(await lease.projectArchive());}finally{await lease.release();}
   }
-  async function discard({host=G.AtriumNavHost}={}) {
+  async function discard({host=G.WaffleNavHost}={}) {
     await host.folderProject?.()?.ensureImportReports?.();
     const rows=R.retained(),session=host.fileSession();
     if(!rows.length){host.info("This project has no retained import data.");return false;}
@@ -280,12 +280,12 @@ globalThis.AtriumProjectArchiveUI = (() => {
   }
 
   async function chooseReference() {
-    const file=await G.AtriumIO.pickFile([".zip"]);
+    const file=await G.WaffleIO.pickFile([".zip"]);
     if(!file)return null;
     const verified=await readProjectZIP(file,{reference:true});
     if(!verified)return null;
-    // AtriumFolderProject is defined by the AtriumFolderProjectUI module (project/folder-project.js).
-    const [B]=await G.AtriumLazy.need(["AtriumBrowserProject","AtriumFolderProjectUI"]),F=G.AtriumFolderProject;
+    // WaffleFolderProject is defined by the WaffleFolderProjectUI module (project/folder-project.js).
+    const [B]=await G.WaffleLazy.need(["WaffleBrowserProject","WaffleFolderProjectUI"]),F=G.WaffleFolderProject;
     const folder=B.create(verified.manifest,verified.files);
     let session;
     try {
@@ -295,13 +295,13 @@ globalThis.AtriumProjectArchiveUI = (() => {
     } finally {await session?.close();}
   }
 
-  async function open(file,{host=G.AtriumNavHost,openFolder,signal}={}) {
-    const native=G.AtriumHost;
+  async function open(file,{host=G.WaffleNavHost,openFolder,signal}={}) {
+    const native=G.WaffleHost;
     const verified=await readProjectZIP(file,{signal,install:!!native?.installProjectArchive});
     if(!verified)return false;
     const result=native?.installProjectArchive ? await native.installProjectArchive({manifest:verified.manifest,version:verified.version,
       files:[...verified.files].map(([path,data])=>({path,data:packed(data)}))}) :
-      (await G.AtriumLazy.need("AtriumBrowserProject")).create(verified.manifest,verified.files);
+      (await G.WaffleLazy.need("WaffleBrowserProject")).create(verified.manifest,verified.files);
     if(!result)return false;
     const adopt=openFolder||host.openGrantedFolder;
     check(typeof adopt==="function","The archive was extracted. Open its project manifest.");
@@ -320,7 +320,7 @@ globalThis.AtriumProjectArchiveUI = (() => {
       let files;
       input.onchange=()=>{files=[...input.files];d.close();};input.oncancel=()=>d.close();
       actions.append(cancel,pick);d.append(title,detail,input,actions);
-      AtriumShell.adoptDialog(d,{title,body:detail,actions,initialFocus:cancel});
+      WaffleShell.adoptDialog(d,{title,body:detail,actions,initialFocus:cancel});
       d.onclose=()=>{d.remove();resolve(files);};document.body.append(d);d.showModal();
     });
   }
@@ -351,7 +351,7 @@ globalThis.AtriumProjectArchiveUI = (() => {
     }
     const verified=await Z.verifyClosure({manifestPath:name,read,signal});
     if(!verified.files.has(S.IGNORE))verified.files.set(S.IGNORE,await read(S.IGNORE));
-    return openFolder((await G.AtriumLazy.need("AtriumBrowserProject")).create(name,verified.files));
+    return openFolder((await G.WaffleLazy.need("WaffleBrowserProject")).create(name,verified.files));
   }
   return Object.freeze({save,discard,open,openManifest,chooseReference,sidecarPlan,restoreSidecars,originalFiles,useOriginal,chooseSavedExportSnapshot,acquireSavedExportSnapshot});
 })();

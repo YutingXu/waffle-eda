@@ -1,6 +1,6 @@
 "use strict";
 
-if (!globalThis.AtriumSHA256 && typeof require === "function") require("../core/sha256.js");
+if (!globalThis.WaffleSHA256 && typeof require === "function") require("../core/sha256.js");
 // Board revisions: named, frozen snapshots of the design (A, B, C… with date, notes and status)
 // stored content-addressed inside the project, and the read-only lock on a released revision.
 // DOM-free: the editor (revisions-ui.js), the MCP run_command commands and tests use it.
@@ -30,11 +30,11 @@ if (!globalThis.AtriumSHA256 && typeof require === "function") require("../core/
 //                                        working (released) design or from an older revision's snapshot
 //   setStatus(p, ref, "released"|"obsolete") / setNotes(p, notes)   (notes: the working draft only)
 //   encode(design) -> {root, chunks: Map}   designOf(p, ref) -> design   ("working" or a revision)
-//   compare(p, a, b) -> {before, after, from, to}   pairs for AtriumDiff / the visual diff
+//   compare(p, a, b) -> {before, after, from, to}   pairs for WaffleDiff / the visual diff
 //   bom(p, {variant, revision}) -> lines        guard(p) / allow(fn)   the editor's read-only gate
 //   fields(p) -> {Revision, RevisionStatus, RevisionDate, RevisionNotes}
 //   validate(p) / gc(p) / storeStats(p) / summary(p) / headless(name, p, args)
-globalThis.AtriumRevisions = (() => {
+globalThis.WaffleRevisions = (() => {
   const G = globalThis;
   const LIMIT = {revisions: 500, notes: 4000, letter: 8, chunks: 2000000, chunk: 4 * 1048576};
   const STATUS = ["draft", "released", "obsolete"], LABEL = {draft: "Draft", released: "Released", obsolete: "Obsolete"};
@@ -49,11 +49,11 @@ globalThis.AtriumRevisions = (() => {
   const fail = m => { throw Error(m); };
   const clean = v => String(v ?? "").replace(/\s+/g, " ").trim();
   const today = d => (d instanceof Date ? d : d ? new Date(d) : new Date()).toISOString().slice(0, 10);
-  const newId = () => G.Atrium?.id?.() || "rev-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-  const plural = (n, w) => globalThis.AtriumI18n?.plural?.(n, w) ?? n + " " + w + (n === 1 ? "" : "s");
+  const newId = () => G.Waffle?.id?.() || "rev-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const plural = (n, w) => globalThis.WaffleI18n?.plural?.(n, w) ?? n + " " + w + (n === 1 ? "" : "s");
 
   // ------------------------------------------------------------ hashing
-  const sha256 = text => G.AtriumSHA256.text(text);
+  const sha256 = text => G.WaffleSHA256.text(text);
   const chunkHash = text => sha256(text).slice(0, 32);
   // Canonical JSON: sorted keys, undefined dropped, as the saved file orders them.
   function canon(v) {
@@ -317,7 +317,7 @@ globalThis.AtriumRevisions = (() => {
     if (ref === "working" || ref == null) { const w = working(p); return w ? "Rev " + w.letter + (w.status === "draft" ? " (working draft)" : " (working)") : "Working design"; }
     const r = find(p, ref); return r ? "Rev " + r.letter + " · " + statusLabel(r.status) + " " + r.date : String(ref);
   };
-  // Two sides for AtriumDiff.compare / AtriumDiffView.start: older first unless told otherwise.
+  // Two sides for WaffleDiff.compare / WaffleDiffView.start: older first unless told otherwise.
   function compare(p, a, b = "working") {
     const before = designOf(p, a), after = designOf(p, b);
     return {before, after, from: labelOf(p, a), to: labelOf(p, b)};
@@ -331,7 +331,7 @@ globalThis.AtriumRevisions = (() => {
   function bom(p, {variant, revision} = {}) {
     let design = revision ? designOf(p, revision) : p;
     if (revision) design = {...design, variants: design.variants, activeVariant: p.activeVariant};
-    const V = G.AtriumVariants, B = G.AtriumBOM;
+    const V = G.WaffleVariants, B = G.WaffleBOM;
     let v = null;
     if (V) v = V.current(design, variant);
     const lines = new Map(), notFitted = [];
@@ -370,7 +370,7 @@ globalThis.AtriumRevisions = (() => {
         stored: r.stored || null, outputs: r.outputs || null, checks: (r.checks || []).map(c => ({id: c.id, status: c.status})), overrides: (r.overrides || []).length}))};
   }
   // "<project>-outputs/<rev>": the project file's stem when known (the MCP server and the desktop app use it), else the project name.
-  const fileStem = () => { const f = G.AtriumHost?.projectPath; return f ? String(f).split(/[\\/]/).pop().replace(/\.(?:waffle|atrium)$/i, "") : null; };
+  const fileStem = () => { const f = G.WaffleHost?.projectPath; return f ? String(f).split(/[\\/]/).pop().replace(/\.(?:waffle|atrium)$/i, "") : null; };
   const outputsFolder = (p, letter, stem = fileStem()) => String(stem || p?.name || "Project").replace(/[^\w.-]+/g, "_") + "-outputs/" + String(letter).replace(/[^\w.-]+/g, "_");
 
   // ------------------------------------------------------------ the read-only gate (editor.js)
@@ -387,14 +387,14 @@ globalThis.AtriumRevisions = (() => {
     const now = Date.now();
     if (now - noticeAt > 1500) {
       noticeAt = now;
-      try { if (G.AtriumRevisionsUI?.blocked) G.AtriumRevisionsUI.blocked(p); else G.AtriumNavHost?.info?.(message(p)); } catch { /* notice only */ }
+      try { if (G.WaffleRevisionsUI?.blocked) G.WaffleRevisionsUI.blocked(p); else G.WaffleNavHost?.info?.(message(p)); } catch { /* notice only */ }
     }
     return true;
   }
 
   // ------------------------------------------------------------ headless (mcp/commands.py run_command)
   const checksOf = (p, a) => {
-    const R = G.AtriumRelease, J = G.AtriumOutputJobs;
+    const R = G.WaffleRelease, J = G.WaffleOutputJobs;
     if (!R || !J) return {checks: [], ran: false};
     const job = a.job || J.list(p)[0]?.name || "Generic fab + assembly";
     const pre = R.preflight(p, job, {variants: a.variants, unsaved: false, git: {available: false}});
@@ -409,7 +409,7 @@ globalThis.AtriumRevisions = (() => {
           lines: r.lines.slice(a.offset || 0, (a.offset || 0) + (a.limit || 200)), not_fitted: r.notFitted};
       }
       case "compare_revisions": {
-        const D = G.AtriumDiff || fail("Comparing revisions needs diff.js.");
+        const D = G.WaffleDiff || fail("Comparing revisions needs diff.js.");
         const c = compare(p, a.before, a.after || "working");
         const res = D.compare(c.before, c.after, {validate: false, geometry: false});
         return {from: c.from, to: c.to, identical: res.summary.identical, total: res.summary.total, text: res.summary.text,
@@ -422,7 +422,7 @@ globalThis.AtriumRevisions = (() => {
       }
       case "release_revision": {
         const pre = checksOf(p, a);
-        const R = G.AtriumRelease;
+        const R = G.WaffleRelease;
         const blocked = R && pre.ran ? R.blocking(pre.checks, a.overrides || []) : [];
         if (blocked.length) fail("Release blocked by failed checks: " + blocked.map(c => c.label + " (" + c.summary + ")").join("; ") + ". Fix them or pass overrides with a reason.");
         const w = working(p), letter = w && !w.legacy ? w.letter : a.letter || nextLetter(p);
@@ -433,7 +433,7 @@ globalThis.AtriumRevisions = (() => {
       }
       case "set_revision_status": { const r = setStatus(p, a.revision, a.status); return {revision: r.letter, status: r.status}; }
       case "variant_edit": {
-        const V = G.AtriumVariants || fail("Variants need variants.js.");
+        const V = G.WaffleVariants || fail("Variants need variants.js.");
         if (locked(p)) fail(message(p));
         if (a.op === "create") { const v = V.create(p, {name: a.name, description: a.description, from: a.from}); return {variant: v.name, id: v.id}; }
         const v = V.find(p, a.variant) || fail("The project has no variant " + a.variant + ".");
@@ -458,14 +458,14 @@ globalThis.AtriumRevisions = (() => {
   // ------------------------------------------------------------ editor wiring
   // The UI module (revisions-ui.js) adds the panel, the status-bar chip and the banner.
   function install(h) {
-    const L = G.AtriumLazy, want = () => { const p = h.project?.(); if (p && (p.revision != null || p.revisions != null)) L?.need?.("AtriumRevisionsUI").catch(() => {}); };
+    const L = G.WaffleLazy, want = () => { const p = h.project?.(); if (p && (p.revision != null || p.revisions != null)) L?.need?.("WaffleRevisionsUI").catch(() => {}); };
     want();
     h.on?.("change", want);
   }
-  if (typeof document !== "undefined") G.AtriumNavCommon?.ready?.(install);
+  if (typeof document !== "undefined") G.WaffleNavCommon?.ready?.(install);
 
   return Object.freeze({LIMIT, ALPHABET, META, STATUS, sha256, canon, encode, decode, reach, working, list, find, locked, statusLabel, nextLetter, letterAt,
     validate, start, setNotes, frozenDesign, freeze, newFrom, setStatus, gc, storeStats, designOf, labelOf, compare, fields, bom, summary, outputsFolder,
     allow, guard, message, headless});
 })();
-if (typeof module !== "undefined") module.exports = globalThis.AtriumRevisions;
+if (typeof module !== "undefined") module.exports = globalThis.WaffleRevisions;

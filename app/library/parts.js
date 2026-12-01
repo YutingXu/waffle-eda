@@ -1,6 +1,6 @@
 "use strict";
-globalThis.AtriumParts = (() => {
-  const A=Atrium, u=1.27, scale=p=>p.map(v=>v*u);
+globalThis.WaffleParts = (() => {
+  const A=Waffle, u=1.27, scale=p=>p.map(v=>v*u);
   const path=(points,style="body",closed=false,fill=false)=>({kind:"path",points,style,closed,fill});
   const trace=(p,style,closed,fill)=>path(p.map(scale),style,closed,fill);
   const pin=(number,name,x,y)=>({number:String(number),name,x:x*u,y:y*u});
@@ -64,7 +64,7 @@ globalThis.AtriumParts = (() => {
     fp.courtyard=c;fp.shapes=[...(fp.shapes||[]),{kind:"path",points:[[c[0],c[1]],[c[2],c[1]],[c[2],c[3]],[c[0],c[3]]],closed:true,layer:"Mechanical 15",style:"courtyard",width:.05}];
     return fp;
   }
-  const catalogue=[resistor,capacitor,opamp,header(3),header(2),tp].map(d=>(courtyard(d.footprint),d)).concat(globalThis.AtriumNetTies?[AtriumNetTies.starter()]:[]);
+  const catalogue=[resistor,capacitor,opamp,header(3),header(2),tp].map(d=>(courtyard(d.footprint),d)).concat(globalThis.WaffleNetTies?[WaffleNetTies.starter()]:[]);
   function example() {
     const proj=A.project("Sensor interface",catalogue.filter(d=>!d.footprint?.netTie)), [sch,pcb]=proj.documents;
     sch.name="Analog front end";pcb.name="Sensor board";

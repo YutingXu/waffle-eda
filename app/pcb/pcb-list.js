@@ -7,12 +7,12 @@
 // step however many objects it touches.
 //
 // Headless API (pure):
-//   AtriumPCBList.rows(doc, defs, {kinds, ids})                → [{id, kind, item, cells}]
-//   AtriumPCBList.apply(doc, defs, ids, field, text, {unit})    → {changed, skipped, errors}  (mutates; call inside edit())
-//   AtriumPCBList.editable(field, item)                         → bool
-globalThis.AtriumPCBList = (() => {
-  const C = globalThis.AtriumNavCommon;
-  const A = () => globalThis.Atrium;
+//   WafflePCBList.rows(doc, defs, {kinds, ids})                → [{id, kind, item, cells}]
+//   WafflePCBList.apply(doc, defs, ids, field, text, {unit})    → {changed, skipped, errors}  (mutates; call inside edit())
+//   WafflePCBList.editable(field, item)                         → bool
+globalThis.WafflePCBList = (() => {
+  const C = globalThis.WaffleNavCommon;
+  const A = () => globalThis.Waffle;
   // One List panel for both editors (Altium's SCH List and PCB List): the same grid, editing and
   // bulk-set; the object kinds and the board-only columns (pcb:true) follow the document.
   const KINDS = {part:"Component", track:"Track", via:"Via", pad:"Pad", label:"Text", polygon:"Polygon", graphic:"Graphic"};
@@ -149,12 +149,12 @@ globalThis.AtriumPCBList = (() => {
     const table = C.el("table", null, "ui-table"), thead = C.el("thead"), tbody = C.el("tbody");
     table.append(thead, tbody); scroller.append(table);
     const foot = C.el("footer", null, "msg-foot"), status = C.el("span"), hint = C.el("span", null, "msg-hint");
-    hint.append("Click selects · Shift-click extends the selection · Double-click or ", AtriumShortcut.render("F2", {variant:"inline"}),
-      " edits · ", AtriumShortcut.render("Mod+V", {variant:"inline"}), " pastes a column");
+    hint.append("Click selects · Shift-click extends the selection · Double-click or ", WaffleShortcut.render("F2", {variant:"inline"}),
+      " edits · ", WaffleShortcut.render("Mod+V", {variant:"inline"}), " pastes a column");
     status.setAttribute("role", "status"); foot.append(status, hint);
     panel.append(grip, head, scroller, foot);
     document.body.append(panel);
-    const grid = AtriumWindowedTable(scroller, tbody, () => columns().length, paintRow, {rowHeight:22});
+    const grid = WaffleWindowedTable(scroller, tbody, () => columns().length, paintRow, {rowHeight:22});
     ui = {title, scope, kind, kindFor: null, countNode, field, value, applyBtn, scroller, thead, tbody, grid, status};
     tbody.addEventListener("click", e => {const tr = e.target.closest("tr[data-r]"); if (!tr) return; const td = e.target.closest("td[data-c]"); clickRow(Number(tr.dataset.r), td ? Number(td.dataset.c) : activeC, e);});
     tbody.addEventListener("dblclick", e => {const td = e.target.closest("td[data-c]"), tr = e.target.closest("tr[data-r]"); if (td && tr) beginEdit(Number(tr.dataset.r), Number(td.dataset.c));});
@@ -163,7 +163,7 @@ globalThis.AtriumPCBList = (() => {
     grip.onpointerdown = e => {
       e.preventDefault();
       const start = e.clientY, height = panel.getBoundingClientRect().height;
-      globalThis.AtriumPointerDrag.follow(grip, e, {move: m => {panel.style.height = Math.max(120, Math.min(innerHeight * .8, height + start - m.clientY)) + "px"; grid.refresh();}});
+      globalThis.WafflePointerDrag.follow(grip, e, {move: m => {panel.style.height = Math.max(120, Math.min(innerHeight * .8, height + start - m.clientY)) + "px"; grid.refresh();}});
     };
   }
   function header() {
@@ -268,7 +268,7 @@ globalThis.AtriumPCBList = (() => {
     input.focus(); if (input.select && initial == null) input.select();
   }
   function layerChoices(item) {
-    const copper = globalThis.AtriumCanvas?.routingLayers?.(host.doc(), host.defs()) || ["Top", "Bottom"];
+    const copper = globalThis.WaffleCanvas?.routingLayers?.(host.doc(), host.defs()) || ["Top", "Bottom"];
     if (item.kind === "track" || item.kind === "polygon") return copper;
     if (item.kind === "pad") return [...copper, "Multi"];
     return [...new Set([...copper, "Silk", "Bottom silk", "Mechanical", item.layer].filter(Boolean))];

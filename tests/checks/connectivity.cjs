@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
 require("../../app/core/model.js");require("../../app/library/parts.js");require("../../app/checks/connectivity.js");
-const A=Atrium,C=AtriumConnectivity,defs=new Map();
+const A=Waffle,C=WaffleConnectivity,defs=new Map();
 const track=(id,net,points,layer="Top",width=.2)=>({id,kind:"track",net,points,layer,width});
 const pad=(id,net,x,y,w=1,h=w,angle=0,shape="round",layer="Top",drill=0)=>({id,kind:"pad",number:"1",net,x,y,w,h,angle,shape,layer,drill});
 const via=(id,net,x,y,fromLayer="Top",toLayer="Bottom",diameter=1,drill=.4)=>({id,kind:"via",net,x,y,fromLayer,toLayer,diameter,drill,layer:"Multi"});
@@ -18,7 +18,7 @@ const once=(r,name)=>r.nets.find(n=>n.name===name);
   assert.equal(inspect([slot,oval]).shorts.length,0,"an elliptical pad can fit along the slot");
 }
 {
-  // A back-drill removes the land and barrel beyond its stop layer (AtriumViaStack.padOn, as DRC clearance).
+  // A back-drill removes the land and barrel beyond its stop layer (WaffleViaStack.padOn, as DRC clearance).
   require("../../app/pcb/stackup.js");require("../../app/pcb/viastack.js");
   const drilled=via("v","A",0,0,"Top","Bottom",.8,.3);drilled.backdrill={from:"bottom",toLayer:"Inner 1",stubMax:.2};
   const top=track("t","A",[[0,0],[2,0]]),bottom=track("b","A",[[0,0],[-2,0]],"Bottom");
@@ -76,7 +76,7 @@ require("../../app/checks/rules.js");
     shapes:[{kind:"path",layer:"Top",fill:true,width:0,closed:true,points:[[-2.6,-.4],[2.6,-.4],[2.6,.4],[-2.6,.4]]}]}};
   const lib=new Map([["FP",fp]]);
   const part={kind:"part",id:"U1",ref:"U1",def:"FP",x:0,y:0,angle:0,pinNets:{"1":"A","2":"B"}};
-  const out=AtriumRules.drc(board([part]),lib,AtriumRules.create(),{types:["short"]});
+  const out=WaffleRules.drc(board([part]),lib,WaffleRules.create(),{types:["short"]});
   assert.equal(out.violations.filter(v=>v.type==="short").length,1);
   part.pinNets={"1":"A","2":"A"};
   assert.equal(C.inspect(board([part]),lib).airwires.length,0);
@@ -132,11 +132,11 @@ function ratTree(){
 }
 function defaultBoard() {
   require("../../app/checks/rules.js");
-  const p=AtriumParts.example(),d=p.documents.find(x=>x.kind==="pcb"),lib=new Map(p.library.map(x=>[x.id,x]));
+  const p=WaffleParts.example(),d=p.documents.find(x=>x.kind==="pcb"),lib=new Map(p.library.map(x=>[x.id,x]));
   const result=C.inspect(d,lib);
   assert.equal(result.nets.length,6);
   assert.deepEqual(result.shorts,[]);assert.deepEqual(result.airwires,[]);
-  assert.deepEqual(AtriumRules.check(d,lib).issues,[]);
+  assert.deepEqual(WaffleRules.check(d,lib).issues,[]);
 }
 function independentFootprintFeatures() {
   const pads=[{number:"1",x:-3,y:0,w:.6,h:.6,shape:"round"},{number:"2",x:3,y:0,w:.6,h:.6,shape:"round"}];
@@ -157,7 +157,7 @@ function compoundCopperRegions() {
   const contour=points=>points.map((a,i)=>({kind:"line",a,b:points[(i+1)%points.length]}));
   for(const points of [outer,slit]){
     const fill={id:"fill",kind:"graphic",net:"A",layer:"Top",fill:true,points,
-      regionShape:{version:1,sig:AtriumBoardShape.signature(points),contour:contour(outer),cutouts:[contour(hole)]}};
+      regionShape:{version:1,sig:WaffleBoardShape.signature(points),contour:contour(outer),cutouts:[contour(hole)]}};
     assert.equal(inspect([fill,pad("in-void","B",5,5)]).shorts.length,0);
     assert.deepEqual(inspect([fill,pad("crossing","B",2.4,5)]).shorts.map(s=>s.nets),[["A","B"]]);
     assert.deepEqual(inspect([fill,pad("in-copper","B",1,5)]).shorts.map(s=>s.nets),[["A","B"]]);
@@ -169,7 +169,7 @@ console.log("PCB connectivity tests passed: geometry, layer spans, drill holes, 
 const root=process.argv[process.argv.indexOf("--fixtures")+1];
 if(process.argv.includes("--fixtures")){
   global.CFB=require("../../app/vendor/cfb.min.js");require("../../app/formats/pcb-import.js");require("../../app/formats/io.js");
-  const result=AtriumIO.read("PDP_V3.PcbDoc",fs.readFileSync(path.join(root,"qfsae-0.PcbDoc")));
+  const result=WaffleIO.read("PDP_V3.PcbDoc",fs.readFileSync(path.join(root,"qfsae-0.PcbDoc")));
   const start=performance.now(),r=C.inspect(result.documents[0],new Map(result.library.map(d=>[d.id,d]))),ms=performance.now()-start;
   assert.equal(r.nets.length,42);assert.equal(r.nets.reduce((s,n)=>s+n.vias,0),53);assert.equal(r.nets.reduce((s,n)=>s+n.missing,0),r.airwires.length);
   assert.ok(r.stats.candidates<r.stats.features*r.stats.features/20);
@@ -196,9 +196,9 @@ if(process.argv.includes("--fixtures")){
   const cShape={id:"c-open",kind:"graphic",net:"A",layer:"Top",fill:false,closed:false,width:.002,points:[[0,0],[1,0],[1,.009],[0,.009]]};
   const p=pad("c-pad","B",0,.0045,.002,.002);
   assert.equal(inspect([cShape,p]).shorts.length,0,"open C-stroke does not short a pad inside its opening");
-  const features=AtriumPCBDraw.itemFeatures(cShape,defs,board([cShape,p]));
+  const features=WafflePCBDraw.itemFeatures(cShape,defs,board([cShape,p]));
   assert.equal(features[0].pts.length,4,"open C-stroke keeps 4 vertices");
-  const gap=AtriumPCBDraw.measure(board([cShape,p]),defs,cShape,p);
+  const gap=WafflePCBDraw.measure(board([cShape,p]),defs,cShape,p);
   assert.ok(Math.abs(gap.d-.0025)<1e-6,"measured clearance stays 0.0025 mm: "+gap.d);
   console.log("ok - open C-stroke within CHAIN_TOL stays open in connectivity and clearance");
 }

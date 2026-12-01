@@ -2,7 +2,7 @@
 // Drive the same File input, document tabs, registered editor actions, modal controls and undo stack as the desktop.
 // Only picker input and the export destination are in memory. No design is handed to the OS save panel.
 globalThis.__uiProbes = {async run(only, input) {
-  const h = AtriumNavHost, trace = globalThis.tourTrace;
+  const h = WaffleNavHost, trace = globalThis.tourTrace;
   const native = (op, fields = {}) => webkit.messageHandlers.harness.postMessage({op, ...fields});
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
@@ -24,7 +24,7 @@ globalThis.__uiProbes = {async run(only, input) {
     }
   };
   function saveWarnings(phase) {
-    const messages = globalThis.AtriumMessages?.messages() || [];
+    const messages = globalThis.WaffleMessages?.messages() || [];
     const warnings = messages.filter(m => ["Fatal", "Error", "Warning"].includes(m.class)).map(m => input.private ? {class: m.class} : {class: m.class, group: m.group, text: m.text});
     (report.messages ||= {})[phase] = warnings;
   }
@@ -67,7 +67,7 @@ globalThis.__uiProbes = {async run(only, input) {
   }
   async function importBaseline(series) {
     // Same reader, validation, source reconciliation and background pour adoption as File > Open, without replacing the editor window.
-    const read = AtriumDesignReader, work = read.progress();
+    const read = WaffleDesignReader, work = read.progress();
     try {
       const selected = await read.read(files(series), work, () => {});
       const {after} = await read.assemble(selected, h.project(), h.currentId());
@@ -82,9 +82,9 @@ globalThis.__uiProbes = {async run(only, input) {
     check(h.currentId() === d.id, "Activated the intended editor document");
   }
   async function compare(name, baseline, same, control = false) {
-    const oldPicker = AtriumIO.pickFile;
+    const oldPicker = WaffleIO.pickFile;
     // The desktop revision panel accepts one Waffle project. Keep the selected object and its filename in this web view.
-    AtriumIO.pickFile = async () => new File([JSON.stringify(baseline)], "Previous.waffle", {type: "application/json"});
+    WaffleIO.pickFile = async () => new File([JSON.stringify(baseline)], "Previous.waffle", {type: "application/json"});
     try {
       h.act("compare");
       const dialog = await wait(() => $('dialog[aria-label="Change table"][open]'), "Change table failed to open");
@@ -108,7 +108,7 @@ globalThis.__uiProbes = {async run(only, input) {
       if (control) check(rows.count === 0, "An identical working-design snapshot gives no differences");
       if (same && !control && rows.count) (report.findings ||= []).push("Independent imports of identical sources differed in Compare");
       button(dialog, "Done").click(); await paint();
-    } finally { AtriumIO.pickFile = oldPicker; }
+    } finally { WaffleIO.pickFile = oldPicker; }
   }
   const crcTable = Uint32Array.from({length: 256}, (_, byte) => {
     let value = byte;
@@ -149,8 +149,8 @@ globalThis.__uiProbes = {async run(only, input) {
   }
   async function outputs() {
     let captured, dialog;
-    const writer = AtriumIO.exportFile;
-    AtriumIO.exportFile = async (_name, bytes) => {
+    const writer = WaffleIO.exportFile;
+    WaffleIO.exportFile = async (_name, bytes) => {
       const {names, ...summary} = trace.timed("test-zip-crc", () => zipContents(bytes));
       const planned = [...dialog.querySelectorAll(".fab-files .review-line strong")].map(n => n.textContent);
       check(sameDesign(planned, names), "ZIP members match every planned filename and order");
@@ -166,7 +166,7 @@ globalThis.__uiProbes = {async run(only, input) {
       inspectText(); mark("fabrication-generate"); button(dialog, "Download all (.zip)").click();
       await wait(() => captured || (!dialog.querySelector(".work-actions button:last-child")?.disabled && dialog.querySelector(".fab-status")?.textContent && (() => {throw Error("Fabrication generation failed");})()), "No ZIP returned from Generate", 180000);
       report.output.push(captured); await paint();
-    } finally { AtriumIO.exportFile = writer; }
+    } finally { WaffleIO.exportFile = writer; }
   }
   function sameDesign(a, b) {
     if (a === b) return true;
@@ -215,13 +215,13 @@ globalThis.__uiProbes = {async run(only, input) {
     check(equal, name);
   }
   try {
-    check(!!trace && !!input && !!globalThis.AtriumHost, "Shipping desktop bridge and document-start observations are present");
+    check(!!trace && !!input && !!globalThis.WaffleHost, "Shipping desktop bridge and document-start observations are present");
     mark("prepare");
     const home = await wait(() => $("dialog.sp-dialog[open]"), "Start page did not open");
     home.querySelector("[data-start-action=close]").click(); await paint();
     check(!home.open, "Continued from Home to the visible editor");
     mark("theme-" + input.theme);
-    AtriumTheme.set({preset: input.theme, followSystem: false}, {persist: false});
+    WaffleTheme.set({preset: input.theme, followSystem: false}, {persist: false});
     await wait(() => document.documentElement.dataset.theme === input.theme && !document.documentElement.hasAttribute("data-theme-fading"), "Theme transition did not finish");
     await paint();
     if (input.original.length) {
@@ -232,9 +232,9 @@ globalThis.__uiProbes = {async run(only, input) {
     }
     mark("open"); const old = h.project(); deliver(files(input.current));
     await wait(() => h.project() !== old && !h.isStarter() && !$(".import-cancel"), "The editor did not adopt the selected design", 180000);
-    ensureSource(h.project(), input.current, AtriumImportReports.provenance()); await paint();
-    const source = h.project().documents.filter(d => AtriumImportReports.recent(d.id));
-    const notes = AtriumImportReports.recent(source[0]?.id)?.report.notes || []; report.importNotes = notes.length;
+    ensureSource(h.project(), input.current, WaffleImportReports.provenance()); await paint();
+    const source = h.project().documents.filter(d => WaffleImportReports.recent(d.id));
+    const notes = WaffleImportReports.recent(source[0]?.id)?.report.notes || []; report.importNotes = notes.length;
     report.missingLibraries = input.missingLibraries;
     const adoptedWhenOpened = source.filter(d => d.kind === "pcb" && d.pcbDrawing?.sourceFill).length;
     saveWarnings("import");
@@ -253,26 +253,26 @@ globalThis.__uiProbes = {async run(only, input) {
       const before = await importBaseline(prior.files);
       // Match the working window's initial board inspection before presenting the independent revision to Compare.
       const defs = new Map(before.library.map(def => [def.id, def]));
-      for (const d of before.documents.filter(d => d.kind === "pcb" && d.pcbDrawing?.sourceFill)) globalThis.AtriumPolygonPour?.adopt(d, defs, {project: before}, false);
+      for (const d of before.documents.filter(d => d.kind === "pcb" && d.pcbDrawing?.sourceFill)) globalThis.WafflePolygonPour?.adopt(d, defs, {project: before}, false);
       mark("compare-" + prior.kind); await compare(prior.kind, before, prior.sameSources);
     }
     mark("compare-identical-control"); await compare("identical-control", snapshot(), true, true);
     observeCopper("compare"); const sheet = source.find(d => d.kind === "schematic");
     if (sheet) {
       mark("ERC"); selectDoc(sheet); h.act("compile");
-      await wait(() => globalThis.AtriumMessages?.isOpen() && AtriumMessages.messages().some(m => m.group === "Compiler" && m.check === "summary"), "ERC results absent");
-      const list = AtriumMessages.messages().filter(m => m.group === "Compiler" && m.check !== "summary");
+      await wait(() => globalThis.WaffleMessages?.isOpen() && WaffleMessages.messages().some(m => m.group === "Compiler" && m.check === "summary"), "ERC results absent");
+      const list = WaffleMessages.messages().filter(m => m.group === "Compiler" && m.check !== "summary");
       report.erc = {messages: list.length, warnings: list.filter(m => m.class === "Warning").length, errors: list.filter(m => m.class === "Error" || m.class === "Fatal").length};
-      saveWarnings("ERC"); inspectText(); AtriumMessages.close(); await paint(); observeCopper("ERC");
+      saveWarnings("ERC"); inspectText(); WaffleMessages.close(); await paint(); observeCopper("ERC");
     }
     for (const d of source.filter(d => d.kind === "pcb")) {
       mark("DRC"); selectDoc(d); h.act("drc");
-      await wait(() => globalThis.AtriumMessages?.isOpen() && AtriumMessages.messages().some(m => m.group === "DRC") && /rule violation/.test(status()), "DRC results absent");
+      await wait(() => globalThis.WaffleMessages?.isOpen() && WaffleMessages.messages().some(m => m.group === "DRC") && /rule violation/.test(status()), "DRC results absent");
       const match = /(no|\d+) rule violations?/.exec(status()); check(!!match, "DRC completed on this board");
-      report.drc.push(match[1] === "no" ? 0 : +match[1]); saveWarnings("DRC"); inspectText(); AtriumMessages.close(); await paint(); observeCopper("DRC");
+      report.drc.push(match[1] === "no" ? 0 : +match[1]); saveWarnings("DRC"); inspectText(); WaffleMessages.close(); await paint(); observeCopper("DRC");
       mark("Insights"); h.act("insights-panel");
-      await wait(() => globalThis.AtriumMessages?.isOpen() && AtriumMessages.messages().some(m => m.group === "Insights") && globalThis.AtriumInsightsUI?.engine()?.state(d.id), "Insights returned no completed pass");
-      report.insights = globalThis.AtriumInsightsUI.current().length; saveWarnings("Insights"); inspectText(); AtriumMessages.close(); await paint(); observeCopper("Insights");
+      await wait(() => globalThis.WaffleMessages?.isOpen() && WaffleMessages.messages().some(m => m.group === "Insights") && globalThis.WaffleInsightsUI?.engine()?.state(d.id), "Insights returned no completed pass");
+      report.insights = globalThis.WaffleInsightsUI.current().length; saveWarnings("Insights"); inspectText(); WaffleMessages.close(); await paint(); observeCopper("Insights");
       mark("fabrication"); const beforeOutput = snapshot(); await outputs(); observeCopper("fabrication");
       // The visible Fabrication dialog may explicitly run the editor's Repour All before plotting
       // previously unfilled zones. Keep the entire project on both sides of that session edit.
@@ -313,7 +313,7 @@ globalThis.__uiProbes = {async run(only, input) {
     report.fabricationEdits = outputEdits.length;
     check(trace.timed("test-source-equality", () => sameDesign(authored(beforeChecks), authored(h.project()))),
       "The session restored every source item, stored contour and library field");
-    check(!AtriumHost.projectPath, "No source or output write destination was bound"); report.completed = true;
+    check(!WaffleHost.projectPath, "No source or output write destination was bound"); report.completed = true;
   } catch (error) {
     report.failure = {action, reason: input.private && !error?.tourAssertion ? "Unexpected editor failure (private details withheld)" : String(error?.message || error)};
     if (!input.private) report.failure.status = status();

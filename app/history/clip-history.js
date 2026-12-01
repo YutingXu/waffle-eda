@@ -3,12 +3,12 @@
 // picker at the cursor like Windows' Win+V). Lazy; selection-clipboard.js records every copy
 // and cut here when the clipboard is used.
 //
-//   AtriumClipHistory.record({data, kind, cut, source, items}) -> entry   (a copy or cut)
-//   AtriumClipHistory.list()                 -> entries, newest first (copies of the metadata)
-//   AtriumClipHistory.recopy(id, {paste})    makes an entry the current clipboard again
-//   AtriumClipHistory.pin(id, on?) / rename(id, name) / remove(id) / clear()
-//   AtriumClipHistory.stats()                -> {entries, pinned, dataBytes, thumbs, thumbBytes, totalBytes}
-//   AtriumClipHistory.toggle(show?) / picker()
+//   WaffleClipHistory.record({data, kind, cut, source, items}) -> entry   (a copy or cut)
+//   WaffleClipHistory.list()                 -> entries, newest first (copies of the metadata)
+//   WaffleClipHistory.recopy(id, {paste})    makes an entry the current clipboard again
+//   WaffleClipHistory.pin(id, on?) / rename(id, name) / remove(id) / clear()
+//   WaffleClipHistory.stats()                -> {entries, pinned, dataBytes, thumbs, thumbBytes, totalBytes}
+//   WaffleClipHistory.toggle(show?) / picker()
 //
 // Storage. An entry keeps the copy once, as the "Waffle-Selection/1" JSON the clipboard wrote
 // (data); it is decoded (and so validated again) only when it is recopied, pasted or drawn.
@@ -19,7 +19,7 @@
 // Memory. The history holds at most "clipboard.historySize" unpinned entries (default 20) and
 // at most BUDGET characters of copy data in all; thumbnails are drawn lazily, one visible entry per animation frame,
 //  by the editor's own canvas renderer, and cached as small bitmaps.
-globalThis.AtriumClipHistory = (() => {
+globalThis.WaffleClipHistory = (() => {
   const STORE = "atrium.clipboard.v1", FORMAT = "atrium-clip-history", VERSION = 1;
   const PREF_SIZE = "clipboard.historySize", PREF_KEEP = "clipboard.keepHistory";
   const SIZE = {initial: 20, min: 1, max: 100};
@@ -40,11 +40,11 @@ globalThis.AtriumClipHistory = (() => {
   const storage = (() => { try { return globalThis.localStorage || null; } catch { return null; } })();
   let entries = [], currentId = null, serial = 0, saveTimer = 0, notice = "";
   const listeners = new Set();
-  const butter = () => globalThis.AtriumLabs?.butterEnabled("visualHistory") === true;
+  const butter = () => globalThis.WaffleLabs?.butterEnabled("visualHistory") === true;
   const imageEntry = e => (typeof e.media === "string" && e.media.includes("Image")) || e.counts?.image > 0;
   let persistedImages = [], mediaReady, mediaChanged = false;
   function mediaModule() {
-    return mediaReady ||= Promise.resolve(globalThis.AtriumClipboardMedia || globalThis.AtriumLazy?.need("AtriumClipboardMedia"))
+    return mediaReady ||= Promise.resolve(globalThis.WaffleClipboardMedia || globalThis.WaffleLazy?.need("WaffleClipboardMedia"))
       .then(async media => {
         if (media) await media.sync(persistedImages);
         return media;
@@ -54,9 +54,9 @@ globalThis.AtriumClipHistory = (() => {
   // ------------------------------------------------------------------ preferences
   function pref(key, fallback) {
     try {
-      const P = globalThis.AtriumPrefs;
+      const P = globalThis.WafflePrefs;
       if (P?.get) { const v = P.get(key); if (v !== undefined) return v; }
-      else { const v = globalThis.AtriumPref.legacyValue(key, storage); if (v !== undefined) return v; }
+      else { const v = globalThis.WafflePref.legacyValue(key, storage); if (v !== undefined) return v; }
     } catch {}
     return fallback;
   }
@@ -88,7 +88,7 @@ globalThis.AtriumClipHistory = (() => {
     if(items?.length===1) {
       const item=items[0];
       const title=item.kind==="image"?item.caption||item.name||item.alt:
-        ["textframe","label","netlabel"].includes(item.kind)?item.text||globalThis.AtriumNotebook?.bodyText?.(item.richText):"";
+        ["textframe","label","netlabel"].includes(item.kind)?item.text||globalThis.WaffleNotebook?.bodyText?.(item.richText):"";
       if(typeof title==="string"&&title.trim())return str(title.trim(),80);
     }
     const refs = [];
@@ -104,7 +104,7 @@ globalThis.AtriumClipHistory = (() => {
         ["textframe","label","netlabel"].includes(item.kind) ? "Text" : null;
       if (kind) kinds.add(kind);
       for (const t of [item.ref,item.value,item.net,item.text,item.name,item.calculation?.expression]) if (typeof t==="string" && terms.length<35) terms.push(str(t,95));
-      if(item.richText && terms.length<35) terms.push(str(globalThis.AtriumNotebook?.bodyText?.(item.richText)||"",160));
+      if(item.richText && terms.length<35) terms.push(str(globalThis.WaffleNotebook?.bodyText?.(item.richText)||"",160));
     }
     return {media:[...kinds].join(" · "),terms:str(terms.join(" "),1500)};
   }
@@ -161,7 +161,7 @@ globalThis.AtriumClipHistory = (() => {
   function recordImage(item,doc,bytes){
     if(!butter())return null;
     const clip={kind:"schematic",origin:[item.x,item.y],items:[item],library:[]};
-    const packet=AtriumSelectionClipboard.encode(clip,"image");
+    const packet=WaffleSelectionClipboard.encode(clip,"image");
     const entry=record({data:packet.data,kind:clip.kind,items:clip.items,source:doc.name});
     if(entry)captureMedia(entry,clip.items,doc,bytes);return entry;
   }
@@ -169,10 +169,10 @@ globalThis.AtriumClipHistory = (() => {
     if(typeof text!=="string"||!text.trim()||text.length>65536||!KINDS.has(kind))return null;
     const item=kind==="pcb"?{id:"copied-text",kind:"label",x:0,y:0,text,layer:"Silk",size:1.5}:
       {id:"copied-text",kind:"textframe",x:0,y:0,text,w:Math.max(12,Math.min(80,text.length*2)),h:8,size:2.5,...(math?{math:true}:{})};
-    const packet=AtriumSelectionClipboard.encode({kind,origin:[0,0],items:[item],library:[]},"text");
+    const packet=WaffleSelectionClipboard.encode({kind,origin:[0,0],items:[item],library:[]},"text");
     return record({data:packet.data,kind,items:[item],source});
   }
-  /** @param {string} id @param {any} clip @param {{target?: any, document?: AtriumDocument, isCurrent?: () => boolean}} [options] */
+  /** @param {string} id @param {any} clip @param {{target?: any, document?: WaffleDocument, isCurrent?: () => boolean}} [options] */
   function prepareAssets(id,clip,{target=host,document,isCurrent}={}){
     if(!butter())return null;
     const e=find(id);if(!e||!clip.items.some(i=>i.kind==="image"&&i.asset))return null;
@@ -227,7 +227,7 @@ globalThis.AtriumClipHistory = (() => {
   function drop(e) {
     searchIndex = undefined;
     if(imageEntry(e) && (butter() || mediaReady || persistedImages.includes(e.id))) {
-      const media=globalThis.AtriumClipboardMedia;
+      const media=globalThis.WaffleClipboardMedia;
       (media ? media.forget(e.id) : mediaModule().then(m=>m?.forget(e.id))).catch(error=>say(error.message));
     }
     const i = entries.indexOf(e);
@@ -283,7 +283,7 @@ globalThis.AtriumClipHistory = (() => {
   function clear(all = false) { for (const e of [...entries]) if (all || !e.pinned) drop(e); changed(true); }
   function list(query="",pinned=false) { return filter(query,pinned).map(view); }
   function stats() {
-    const mediaBytes=globalThis.AtriumClipboardMedia?.bytes()||0;
+    const mediaBytes=globalThis.WaffleClipboardMedia?.bytes()||0;
     let dataBytes = 0, thumbBytes = 0, thumbs = 0;
     for (const e of entries) {
       dataBytes += e.data.length; // Latin-1 JSON: one byte per character in V8 and JavaScriptCore.
@@ -380,11 +380,11 @@ globalThis.AtriumClipHistory = (() => {
   // ------------------------------------------------------------------ editor glue
   const doc = globalThis.document, hasDOM = () => !!doc?.createElement;
   let host = null;
-  const clipboard = () => globalThis.AtriumSelectionClipboard?.active?.() || null;
+  const clipboard = () => globalThis.WaffleSelectionClipboard?.active?.() || null;
   const say = text => host?.info?.(text);
   const quote = e => "“" + nameOf(e) + "”";
   function decoded(e) {
-    try { return globalThis.AtriumSelectionClipboard.decode(e.data); }
+    try { return globalThis.WaffleSelectionClipboard.decode(e.data); }
     catch (error) {
       drop(e); changed(true);
       say("This clip can no longer be read and was removed from the history" + (error?.message ? ": " + error.message : "."));
@@ -433,15 +433,15 @@ globalThis.AtriumClipHistory = (() => {
     const clip = decoded(e);
     if (!clip) return false;
     try {
-      const A = globalThis.Atrium, d = host.doc(), at = hit.point.map(v => A.snap(v, d.grid));
-      const pending = AtriumEditSelection.demand(clip);
+      const A = globalThis.Waffle, d = host.doc(), at = hit.point.map(v => A.snap(v, d.grid));
+      const pending = WaffleEditSelection.demand(clip);
       if (pending) {pending.then(() => {if (host.doc() === d) dropAt(id, canvas, x, y);}, error => say(error.message)); return true;}
       const owner=host.project();
       const place=()=>{
         let plan;
         try {
           if(host.doc()!==d || host.project()!==owner)return false;
-          plan=AtriumEditSelection.prepare(owner,d,clip,host.defs());
+          plan=WaffleEditSelection.prepare(owner,d,clip,host.defs());
           let ids=[];
           if(host.edit(()=>{ids=plan.commit(at);})===false)return false;
           host.select?.(ids);
@@ -450,7 +450,7 @@ globalThis.AtriumClipHistory = (() => {
           return true;
         } finally {
           if(plan)plan.cancel?.();
-          else globalThis.AtriumClipboardMedia?.cancelClip(clip);
+          else globalThis.WaffleClipboardMedia?.cancelClip(clip);
         }
       };
       const assets=prepareAssets(id,clip);
@@ -466,11 +466,11 @@ globalThis.AtriumClipHistory = (() => {
   const thumbKey = () => epoch + ":" + (globalThis.devicePixelRatio || 1);
   function draw(e, size = THUMB, assets) {
     let clip;
-    try { clip = AtriumSelectionClipboard.decode(e.data); } catch { return null; }
-    const d = Atrium.sheet(clip.kind,"Clipboard"), defs = new Map(clip.library.map(x=>[x.id,x]));
+    try { clip = WaffleSelectionClipboard.decode(e.data); } catch { return null; }
+    const d = Waffle.sheet(clip.kind,"Clipboard"), defs = new Map(clip.library.map(x=>[x.id,x]));
     d.items=clip.items;
     if (clip.kind==="schematic") d.schDrawing={width:200,height:200,grid:2.54,frame:[],border:false,zones:false,showGrid:false};
-    const canvas=globalThis.AtriumHistoryArtwork?.render(d,defs,size,null,assets);
+    const canvas=globalThis.WaffleHistoryArtwork?.render(d,defs,size,null,assets);
     return canvas ? {canvas,key:thumbKey()} : null;
   }
   async function mediaArtwork(e,size,signal) {
@@ -485,7 +485,7 @@ globalThis.AtriumClipHistory = (() => {
         assets=await media?.artwork(e.id,items,signal,size.w*2);
       }
       return signal?.aborted?null:draw(e,size,assets);
-    } finally {globalThis.AtriumClipboardMedia?.close(assets);}
+    } finally {globalThis.WaffleClipboardMedia?.close(assets);}
   }
   function want(e, target, watcher) {
     const paint=async signal=>{
@@ -494,17 +494,17 @@ globalThis.AtriumClipHistory = (() => {
         if(signal?.aborted||!target.isConnected)return;
         release(e);e.thumb=next;
       }
-      if(e.thumb) globalThis.AtriumHistoryArtwork.copy(target,e.thumb.canvas);
+      if(e.thumb) globalThis.WaffleHistoryArtwork.copy(target,e.thumb.canvas);
       else target.dataset.failed="true";
       delete target.dataset.pending;
     };
-    if (e.thumb?.key===thumbKey()) {globalThis.AtriumHistoryArtwork.copy(target,e.thumb.canvas);return;}
+    if (e.thumb?.key===thumbKey()) {globalThis.WaffleHistoryArtwork.copy(target,e.thumb.canvas);return;}
     target.dataset.pending="true";watcher?.add(target,paint);
   }
   function staleThumbs() { epoch++; paint(); }
 
   // ------------------------------------------------------------------ DOM helpers
-  function el(tag, cls, text) { return AtriumNavCommon.classedElement(doc, tag, cls, text); }
+  function el(tag, cls, text) { return WaffleNavCommon.classedElement(doc, tag, cls, text); }
   function icon(path) {
     const NS = "http://www.w3.org/2000/svg", s = doc.createElementNS(NS, "svg");
     s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("class", "icon"); s.setAttribute("aria-hidden", "true");
@@ -529,10 +529,10 @@ globalThis.AtriumClipHistory = (() => {
     if (s < 7 * 86400) return Math.round(s / 86400) + " days ago";
     try { return new Date(t).toLocaleDateString(); } catch { return Math.round(s / 86400) + " days ago"; }
   }
-  const binding = id => globalThis.AtriumKeymap?.hintKey?.(id, host?.doc?.()?.kind) || "";
+  const binding = id => globalThis.WaffleKeymap?.hintKey?.(id, host?.doc?.()?.kind) || "";
   function emptyState() {
     const empty = el("p", "empty-state ui-dock-empty", "Copy something"), copy = binding("copy");
-    if (copy) empty.append(" (", AtriumShortcut.render(copy, {variant:"inline"}), ")");
+    if (copy) empty.append(" (", WaffleShortcut.render(copy, {variant:"inline"}), ")");
     empty.append(" and it appears here.");
     return empty;
   }
@@ -609,16 +609,16 @@ globalThis.AtriumClipHistory = (() => {
     const foot = el("p", "ui-dock-foot", "Click copies · Enter or double-click pastes · drag to the canvas");
     const search=searchBar(paint); panel.append(head, search.bar, listBox, empty, note, foot);
     nav.append(panel);
-    ui = {count, list: listBox, empty, note, clear: clearBtn,search,watch:globalThis.AtriumHistoryArtwork?.watch(listBox)};
+    ui = {count, list: listBox, empty, note, clear: clearBtn,search,watch:globalThis.WaffleHistoryArtwork?.watch(listBox)};
     bindList(listBox, {panel: true});
     return true;
   }
   // Search applies to the panel and to the keyboard picker.
   function searchBar(onChange) {
-    // The library search field (AtriumUIKit adopts it: clear button, Escape, match count) and a soft-fill Pinned toggle.
+    // The library search field (WaffleUIKit adopts it: clear button, Escape, match count) and a soft-fill Pinned toggle.
     const bar=el("div","clip-search"),input=el("input","ui-field"),pins=el("button","ui-button clip-filter","Pinned");
     input.type="search";input.placeholder="Search clipboard";input.setAttribute("aria-label","Search clipboard");
-    const field=AtriumUI.searchField(input);
+    const field=WaffleUI.searchField(input);
     pins.type="button";pins.dataset.size="sm";pins.setAttribute("aria-pressed","false");
     input.oninput=onChange;pins.onclick=()=>{pins.setAttribute("aria-pressed",String(pins.getAttribute("aria-pressed")!=="true"));onChange();};
     bar.append(field,pins);
@@ -673,8 +673,8 @@ globalThis.AtriumClipHistory = (() => {
     if (!panel && !build()) return false;
     const onNow = show ?? panel.hidden;
     panel.hidden = !onNow;
-    if (onNow && !globalThis.AtriumDock) doc.body.classList.remove("hide-right");
-    globalThis.AtriumNavCommon?.setChecked("clipboard-panel", onNow);
+    if (onNow && !globalThis.WaffleDock) doc.body.classList.remove("hide-right");
+    globalThis.WaffleNavCommon?.setChecked("clipboard-panel", onNow);
     if (onNow) {
       paint(); if (focusList) ui.list.focus({preventScroll: true});
     } else {ui.watch?.reset();ui.rows?.clear();ui.list.replaceChildren();host?.canvas?.()?.focus?.();}
@@ -753,7 +753,7 @@ globalThis.AtriumClipHistory = (() => {
     closePicker();
     picker = el("dialog", "ui-popover clip-picker"); picker.setAttribute("aria-label", "Clipboard history");
     const head = el("header", "clip-picker-head"), title = el("h2", null, "Clipboard history");
-    head.append(title, AtriumShortcut.render(binding("clipboard-picker"), {variant:"inline", node:el("span", "clip-picker-key")}));
+    head.append(title, WaffleShortcut.render(binding("clipboard-picker"), {variant:"inline", node:el("span", "clip-picker-key")}));
     const listBox = el("div", "ui-list ui-dock-list"); listBox.dataset.layout = "flush"; listBox.dataset.selectOnFocus = ""; listBox.setAttribute("role", "listbox"); listBox.setAttribute("aria-label", "Clipboard history"); listBox.tabIndex = 0;
     const empty = emptyState();
     const foot = el("p", "ui-dock-foot", "Enter pastes · Space copies · P pins · Esc closes");
@@ -762,9 +762,9 @@ globalThis.AtriumClipHistory = (() => {
     const bar = el("div", "clip-picker-foot"); bar.append(foot, more);
     const search=searchBar(paintPicker);
     picker.append(head, search.bar, listBox, empty, bar);
-    AtriumShell.adoptDialog(picker, {title, body:[search.bar, listBox, empty], actions:bar});
+    WaffleShell.adoptDialog(picker, {title, body:[search.bar, listBox, empty], actions:bar});
     doc.body.append(picker);
-    pickUi = {list: listBox, empty,search,watch:globalThis.AtriumHistoryArtwork?.watch(listBox)};
+    pickUi = {list: listBox, empty,search,watch:globalThis.WaffleHistoryArtwork?.watch(listBox)};
     bindList(listBox, {panel: false});
     const opened = picker;
     const watch = pickUi.watch;
@@ -830,8 +830,8 @@ globalThis.AtriumClipHistory = (() => {
     host = h;
     h.registerAction?.("clipboard-panel", () => toggle());
     h.registerAction?.("clipboard-picker", () => openPicker());
-    h.on?.("document", () => {globalThis.AtriumClipboardMedia?.cancelFocusChange();paint();});
-    h.on?.("replace",()=>globalThis.AtriumClipboardMedia?.cancel());
+    h.on?.("document", () => {globalThis.WaffleClipboardMedia?.cancelFocusChange();paint();});
+    h.on?.("replace",()=>globalThis.WaffleClipboardMedia?.cancel());
   }
   function canvasOf(t) {
     if (!(t instanceof Element) || t.tagName !== "CANVAS" || !host) return null;
@@ -839,7 +839,7 @@ globalThis.AtriumClipHistory = (() => {
   }
   if (hasDOM() && doc.addEventListener) {
     restore();
-    doc.addEventListener("keydown",ev=>{if(ev.key==="Escape")globalThis.AtriumClipboardMedia?.cancel();},{capture:true});
+    doc.addEventListener("keydown",ev=>{if(ev.key==="Escape")globalThis.WaffleClipboardMedia?.cancel();},{capture:true});
     doc.addEventListener("pointermove", ev => { pointerAt = [ev.clientX, ev.clientY]; }, {passive: true, capture: true});
     doc.addEventListener("dragover", ev => {
       if (!dragging && !ev.dataTransfer?.types?.includes?.(DRAG)) return;
@@ -856,9 +856,9 @@ globalThis.AtriumClipHistory = (() => {
     globalThis.addEventListener?.("atrium-theme", staleThumbs);
     globalThis.addEventListener?.("atrium-pcb-appearance", staleThumbs);
     globalThis.addEventListener?.("pagehide", () => { if (saveTimer) save(); });
-    globalThis.AtriumNavCommon?.ready(attach);
-    if (globalThis.AtriumPrefs?.registerPage) prefsPage(AtriumPrefs);
-    else globalThis.AtriumLazy?.need?.("AtriumPrefs").then(prefsPage, () => {});
+    globalThis.WaffleNavCommon?.ready(attach);
+    if (globalThis.WafflePrefs?.registerPage) prefsPage(WafflePrefs);
+    else globalThis.WaffleLazy?.need?.("WafflePrefs").then(prefsPage, () => {});
   }
 
   // The entry's cached thumbnail bitmap, drawn now if it is missing or stale (probes and tests).

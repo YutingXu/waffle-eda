@@ -2,8 +2,8 @@
 
 // Physical table rows live in the same native schematic as the drawing owner.
 // Their IDs include that owner, so two tables can retain the same local axis IDs.
-globalThis.AtriumTableFormat = (() => {
-  const F = globalThis.AtriumFormat2, T = globalThis.AtriumTableData;
+globalThis.WaffleTableFormat = (() => {
+  const F = globalThis.WaffleFormat2, T = globalThis.WaffleTableData;
   const lists = Object.freeze({tableRow:"rows",tableColumn:"columns",tableCell:"cells",tableMerge:"merges"});
   const cache = new WeakMap(), verified = new WeakMap();
   const has = item => item?.widget?.type === "table" && item.widget.state?.tableVersion === 1;
@@ -118,4 +118,4 @@ globalThis.AtriumTableFormat = (() => {
   }
   return Object.freeze({has,lists,physicalId,children,pack,project,editCell});
 })();
-if (typeof module !== "undefined") module.exports = globalThis.AtriumTableFormat;
+if (typeof module !== "undefined") module.exports = globalThis.WaffleTableFormat;

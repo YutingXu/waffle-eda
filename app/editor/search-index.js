@@ -20,7 +20,7 @@
 //
 // Pure API (no DOM): create() -> index {put, remove, has, get, setGroup, search, byLabel, sync,
 //   stats, size}; norm(text); tokens(text); osa(a, b, k, prefix); runIdle(gen, done); runNow(gen).
-globalThis.AtriumSearchIndex = (() => {
+globalThis.WaffleSearchIndex = (() => {
   // ------------------------------------------------------------------ text
   const ASCII = /^[\x00-\x7f]*$/;
   const SUBST = [[/[−‐-―﹣－]/g, "-"], [/[ΩΩω]/g, "ohm"], [/[µμ]/g, "u"],
@@ -666,7 +666,7 @@ globalThis.AtriumSearchIndex = (() => {
   // other source. Geometry is read once per definition/gate during an incremental pass.
   const NO_PINS = Object.freeze([]);
   function* syncPins(ix, ds, doc, item, def, partKey, geoCache) {
-    const A = globalThis.Atrium;
+    const A = globalThis.Waffle;
     const geo = A?.gate?.(A.geometries(def,doc.kind),item);
     const source = Array.isArray(geo?.pins) ? geo.pins : Array.isArray(geo?.pads) ? geo.pads : NO_PINS;
     if (!source.length && !ds.pinRows.has(partKey)) return;
@@ -709,7 +709,7 @@ globalThis.AtriumSearchIndex = (() => {
     }
     const blocks=Array.isArray(item.richText?.blocks) ? item.richText.blocks : [];
     const runs=blocks.map(block=>Array.isArray(block?.runs) ? block.runs.map(run=>run?.text || run?.expression || run?.tex || "").join("") : "").join("\n").trim();
-    const text=String(globalThis.AtriumNotebook?.searchText?.(item) ?? (runs || item.text || item.source || widget?.fallback?.text || widget?.fallback?.alt || "")).trim();
+    const text=String(globalThis.WaffleNotebook?.searchText?.(item) ?? (runs || item.text || item.source || widget?.fallback?.text || widget?.fallback?.alt || "")).trim();
     if (!text) return null;
     const calculation=item.kind==="calculation" ? item : item.calculation;
     const label=String(calculation?.name || item.title || text.split(/[\r\n]/,1)[0]).slice(0,140);
@@ -737,7 +737,7 @@ globalThis.AtriumSearchIndex = (() => {
     for (const id of titles.keys()) if (!seen.has(id)) {titles.delete(id); ix.remove("doc:" + id);}
   }
   function familyMemberships(state, owner, revision) {
-    const records = owner?.componentFamilies, families = globalThis.AtriumComponentFamilies;
+    const records = owner?.componentFamilies, families = globalThis.WaffleComponentFamilies;
     if (!records?.length || !families) return null;
     state.memberships ??= new WeakMap();
     const prior = state.memberships.get(owner);
@@ -748,7 +748,7 @@ globalThis.AtriumSearchIndex = (() => {
   }
   // Diff the project against the last pass and re-index what changed. A generator: yields every
   // ~1,000 items (400 library parts) so runIdle() can spread a first build over idle slices.
-  // o.journal (AtriumUndoStore): a document whose items the change journal shows unchanged since the
+  // o.journal (WaffleUndoStore): a document whose items the change journal shows unchanged since the
   // last pass is not re-scanned (the same project, defs map and outer() count; else every document is).
   function* sync(ix, project, defs, o = {}) {
     const st = ix.state, docsNow = new Set(), geoCache = new WeakMap(), stats = {added: 0, removed: 0, scanned: 0};
@@ -793,7 +793,7 @@ globalThis.AtriumSearchIndex = (() => {
               kw: [value, comment, foot, def?.name, i.def].filter(Boolean).join(" "),
               detail: [value, comment, foot, kindName + " · " + d.name].filter(Boolean).join(" · "),
               target: {type: "part", docId: d.id, id: i.id}, docId: d.id});
-          } else if (o.notebook !== false && (i.kind === "textframe" || i.kind === "calculation" || globalThis.AtriumNotebook?.isNote?.(i))) {
+          } else if (o.notebook !== false && (i.kind === "textframe" || i.kind === "calculation" || globalThis.WaffleNotebook?.isNote?.(i))) {
             const content=notebookText(i);
             if (!content) continue;
             const {label,kw}=content;
@@ -818,18 +818,18 @@ globalThis.AtriumSearchIndex = (() => {
           ds.pinRows.delete(key);
         }
         // Schematic nets come from connectivity (wired nets with no label get their generated names).
-        if (d.kind === "schematic" && globalThis.Atrium?.connectivity) {
+        if (d.kind === "schematic" && globalThis.Waffle?.connectivity) {
           yield;
-          try {for (const n of Atrium.connectivity(d, defs).nets) if (n.name) nets.add(n.name);} catch { /* partial document */ }
+          try {for (const n of Waffle.connectivity(d, defs).nets) if (n.name) nets.add(n.name);} catch { /* partial document */ }
         }
         syncNets(ix, d.id, ds, nets);
       }
       ds.items = d.items; ds.length = d.items?.length;
       // Each board owns its net classes, including names shared with another board.
       const classKeys = new Set();
-      if (d.kind === "pcb" && globalThis.AtriumRules?.netClasses) {
+      if (d.kind === "pcb" && globalThis.WaffleRules?.netClasses) {
         let classes = {};
-        try {classes = AtriumRules.netClasses(d, {project}) || {};} catch { /* no rules */ }
+        try {classes = WaffleRules.netClasses(d, {project}) || {};} catch { /* no rules */ }
         for (const [name, members] of Object.entries(classes)) {
           const key = "ncls:" + d.id + SEP + name, detail = "Net class · " + members.length + " nets · " + d.name;
           classKeys.add(key);
@@ -904,9 +904,9 @@ globalThis.AtriumSearchIndex = (() => {
   // Every library definition the user could place, project first, de-duplicated by id.
   function librarySources(project) {
     const sources = [[null,project?.library || []]];
-    try {if (globalThis.AtriumStarterLibrary) sources.push([null,AtriumStarterLibrary.templates()]);} catch { /* not loaded */ }
-    sources.push([null,globalThis.AtriumParts?.catalogue || []]);
-    for (const lib of [...globalThis.AtriumLibrary?.sourceStore?.sources?.() || [], ...globalThis.AtriumLibrarySources?.libraries?.() || [], ...globalThis.AtriumGroupLocal?.libraries?.() || []]) {
+    try {if (globalThis.WaffleStarterLibrary) sources.push([null,WaffleStarterLibrary.templates()]);} catch { /* not loaded */ }
+    sources.push([null,globalThis.WaffleParts?.catalogue || []]);
+    for (const lib of [...globalThis.WaffleLibrary?.sourceStore?.sources?.() || [], ...globalThis.WaffleLibrarySources?.libraries?.() || [], ...globalThis.WaffleGroupLocal?.libraries?.() || []]) {
       if (Array.isArray(lib.defs)) sources.push([lib,lib.defs]);
     }
     return sources;
@@ -916,9 +916,9 @@ globalThis.AtriumSearchIndex = (() => {
   // ------------------------------------------------------------------ scheduling
   // Run a generator in idle slices (idle.js; requestIdleCallback or setTimeout where it is not loaded).
   function runIdle(gen, done, progress) {
-    const ric = globalThis.AtriumIdle?.idle || globalThis.requestIdleCallback || (f => setTimeout(() => f({timeRemaining: () => 8, didTimeout: false}), 1));
-    const cancel = globalThis.AtriumIdle?.cancel || globalThis.cancelIdleCallback || clearTimeout;
-    const timing = globalThis.AtriumDiagnostics?.performance?.queue("search", "build");
+    const ric = globalThis.WaffleIdle?.idle || globalThis.requestIdleCallback || (f => setTimeout(() => f({timeRemaining: () => 8, didTimeout: false}), 1));
+    const cancel = globalThis.WaffleIdle?.cancel || globalThis.cancelIdleCallback || clearTimeout;
+    const timing = globalThis.WaffleDiagnostics?.performance?.queue("search", "build");
     let stopped = false, handle;
     const step = (deadline, finishing = false) => {
       if (stopped && !finishing) return;

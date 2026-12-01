@@ -5,15 +5,15 @@
 // shows before and after values and applies the reviewed operations as one Undo step.
 // Lazy: butter-editor.js loads it only when one of the four flags is on. Each feature's
 // own view loads when its surface opens.
-globalThis.AtriumIntelUI = (() => {
-  const G = globalThis, D = G.document, L = G.AtriumLazy;
-  const FEATURES = {ai:"AtriumAskUI", query:"AtriumQueryUI", macros:"AtriumMacrosUI", links:"AtriumLinksUI"};
+globalThis.WaffleIntelUI = (() => {
+  const G = globalThis, D = G.document, L = G.WaffleLazy;
+  const FEATURES = {ai:"WaffleAskUI", query:"WaffleQueryUI", macros:"WaffleMacrosUI", links:"WaffleLinksUI"};
   const SCRIPTS = {ai:"automation/ai-ui.js", query:"checks/query-ui.js", macros:"automation/macros-ui.js", links:"project/links-ui.js"};
-  for (const [feature, name] of Object.entries(FEATURES)) L.register(name, {scripts:[SCRIPTS[feature]], deps:["AtriumIntelUI", ...(feature === "query" ? ["AtriumUIKit"] : [])]}, feature === "query" ? ["design-query-panel"] : []);
-  const enabled = feature => G.AtriumButter?.state(feature).enabled === true;
-  const host = () => G.AtriumNavHost;
-  let K = G.AtriumUIKit;
-  const kit = async () => K ??= G.AtriumUIKit ?? await L.need("AtriumUIKit");
+  for (const [feature, name] of Object.entries(FEATURES)) L.register(name, {scripts:[SCRIPTS[feature]], deps:["WaffleIntelUI", ...(feature === "query" ? ["WaffleUIKit"] : [])]}, feature === "query" ? ["design-query-panel"] : []);
+  const enabled = feature => G.WaffleButter?.state(feature).enabled === true;
+  const host = () => G.WaffleNavHost;
+  let K = G.WaffleUIKit;
+  const kit = async () => K ??= G.WaffleUIKit ?? await L.need("WaffleUIKit");
   const view = feature => L.need(FEATURES[feature]);
 
   // ------------------------------------------------------------------ dock panels
@@ -35,7 +35,7 @@ globalThis.AtriumIntelUI = (() => {
       // Heading actions appear only when a view uses them, so a tabbed dock can drop the heading.
       get actions() { if (!actions.isConnected) h2.after(actions); return actions; },
       // Opening a panel that sits behind another tab brings it to the front.
-      show() { if (el.hidden) el.hidden = false; else G.AtriumDock?.reveal?.(id); return panel; },
+      show() { if (el.hidden) el.hidden = false; else G.WaffleDock?.reveal?.(id); return panel; },
       hide() { el.hidden = true; onHide?.(); host()?.canvas?.()?.focus?.({preventScroll:true}); },
       get open() { return !el.hidden && el.isConnected; },
       setNotice(node) { notice.replaceChildren(...(node ? [node] : [])); notice.hidden = !node; },
@@ -67,7 +67,7 @@ globalThis.AtriumIntelUI = (() => {
   async function probe(target, {focus = false, activateOccurrence = true, current, status, order} = {}) {
     const h = host();
     if (!h || !target) return {status:"unavailable"};
-    if (target.url) return (G.AtriumLinksDesktop ?? await L.need("AtriumLinksDesktop")).open(target.url, {focus});
+    if (target.url) return (G.WaffleLinksDesktop ?? await L.need("WaffleLinksDesktop")).open(target.url, {focus});
     const project = h.project(), doc = project.documents.find(d => d.id === (target.documentId ?? target.docId));
     if (!doc) {
       if (!status) h.info("The document for this result is no longer in the project.");
@@ -76,10 +76,10 @@ globalThis.AtriumIntelUI = (() => {
     const stale = () => current && !current();
     if (stale()) return {status:"stale"};
     if (h.currentId() !== doc.id) await h.selectDocument(doc.id);
-    const ready = G.AtriumCrossProbe ?? await L.need("AtriumCrossProbe");
+    const ready = G.WaffleCrossProbe ?? await L.need("WaffleCrossProbe");
     const key = qualifiedKey(target);
     const occurrence = target.instanceId ?? key.instanceId;
-    const preview = activateOccurrence && occurrence && (G.AtriumConnectionPreview ?? await L.need("AtriumConnectionPreview"));
+    const preview = activateOccurrence && occurrence && (G.WaffleConnectionPreview ?? await L.need("WaffleConnectionPreview"));
     if (stale()) return {status:"stale"};
     if (h.project() !== project || h.currentId() !== doc.id) return {status:"missing-document"};
     if (preview) preview.activateInstance(doc.id, occurrence);
@@ -92,9 +92,9 @@ globalThis.AtriumIntelUI = (() => {
       if (step === "highlight" && hit.net) h.setHighlight(hit.net);
       else if (step === "select" && hit.ids.length) h.select(hit.ids);
       else if (step === "zoom" && hit.box) h.zoomTo(hit.box);
-      else if (step === "focus" && focus) G.AtriumShell?.focusEditor?.();
+      else if (step === "focus" && focus) G.WaffleShell?.focusEditor?.();
     }
-    if (focus && !order) G.AtriumShell?.focusEditor?.();
+    if (focus && !order) G.WaffleShell?.focusEditor?.();
     if (status) status(hit, doc);
     return {status:"found", label:hit.label};
   }
@@ -103,7 +103,7 @@ globalThis.AtriumIntelUI = (() => {
   function describe(row) {
     const project = host().project(), doc = project.documents.find(d => d.id === row.documentId);
     const item = row.kind !== "net" && doc?.items?.find(i => i.id === (row.ownerId ?? row.id));
-    return G.AtriumQueryPresentation.describe(row,doc,item);
+    return G.WaffleQueryPresentation.describe(row,doc,item);
   }
   // Engineering notation for a typed quantity: 10000 Ω → 10 kΩ.
   function quantity(q) {
@@ -159,7 +159,7 @@ globalThis.AtriumIntelUI = (() => {
     const label = applyLabel ?? (checked.length === 1 ? "Apply change" : "Apply " + checked.length + " changes");
     const body = K.el("div", "intel-review");
     body.append(...parts);
-    const dialog = G.AtriumShell.dialog({title, body:[body], className:"intel-review-dialog", actions:[
+    const dialog = G.WaffleShell.dialog({title, body:[body], className:"intel-review-dialog", actions:[
       {label:"Cancel", focus:!!problem},
       {label, primary:true, default:!problem, run: async () => {
         if (problem || !checked.length) return false;
@@ -180,7 +180,7 @@ globalThis.AtriumIntelUI = (() => {
   }
   // A row's secondary actions behind one small menu button, so a narrow dock keeps its titles.
   function more(label, commands) {
-    return G.AtriumNavCommon.actionMenu(K.iconButton("chevron", label, {size:"sm"}),
+    return G.WaffleNavCommon.actionMenu(K.iconButton("chevron", label, {size:"sm"}),
       commands.map(c => c === "-" ? c : {enabled:true, ...c}));
   }
   // After an apply: one quiet receipt in the surface with Undo, then "Undone".
@@ -199,7 +199,7 @@ globalThis.AtriumIntelUI = (() => {
   function applyOps(project, proposal, label) {
     const h = host();
     if (h.project() !== project) throw Object.assign(Error("The open project changed. Preview again."), {code:"stale_source"});
-    const prepared = G.AtriumProposal.prepare(project, proposal, G.Atrium.validate);
+    const prepared = G.WaffleProposal.prepare(project, proposal, G.Waffle.validate);
     return prepared.apply((change, touched, scope) => h.edit(change, label, touched, scope));
   }
 
@@ -221,7 +221,7 @@ globalThis.AtriumIntelUI = (() => {
     return ui.open(options);
   }
   function registerPalette() {
-    const P = G.AtriumPalette;
+    const P = G.WafflePalette;
     if (!P?.registerProvider || registerPalette.done === P) return;
     registerPalette.done = P;
     P.registerProvider("intel", {label:"Assist", entries:() => [], stream(request, emit) { emit(paletteRows(request.query)); }});
@@ -251,13 +251,13 @@ globalThis.AtriumIntelUI = (() => {
     commands.delete(feature);
     const on = enabled(feature);
     if (on) installed.add(feature); else installed.delete(feature);
-    if (on) commands.set(feature, SURFACES[feature].map(spec => G.AtriumKeymap.registerCommand({...spec, category:CATEGORY[feature],
+    if (on) commands.set(feature, SURFACES[feature].map(spec => G.WaffleKeymap.registerCommand({...spec, category:CATEGORY[feature],
       run() { Promise.resolve(spec.run()).catch(error => host()?.info(error.message)); }})));
     registerPalette();
     G.addEventListener?.("waffle-palette-ready", registerPalette);
     if (feature === "macros") recordingIndicator();
     if (feature === "links") inspectorWatch();
-    if (feature === "query") G.AtriumNavCommon?.ready?.(h => h.registerAction("design-query-panel", () => open("query")));
+    if (feature === "query") G.WaffleNavCommon?.ready?.(h => h.registerAction("design-query-panel", () => open("query")));
     const loaded = G[FEATURES[feature]];
     if (loaded?.sync) loaded.sync(on);
     else if (!on) panels.get(feature === "ai" ? "ask" : feature === "query" ? "design-query" : feature)?.dispose();
@@ -269,7 +269,7 @@ globalThis.AtriumIntelUI = (() => {
   function recordingIndicator() {
     stopObserver?.(); stopObserver = null;
     if (!enabled("macros")) { recorder?.remove(); recorder = null; return; }
-    stopObserver = G.AtriumButter.observe(event => {
+    stopObserver = G.WaffleButter.observe(event => {
       if (event.id !== "butter.macros.record-status" && (event.id.startsWith("butter.macros.") || recorder)) refreshRecording();
     });
     refreshRecording();
@@ -279,10 +279,10 @@ globalThis.AtriumIntelUI = (() => {
     pendingStatus ??= Promise.resolve().then(async () => {
       pendingStatus = null;
       if (!enabled("macros")) return;
-      const {result} = await G.AtriumButter.run("butter.macros.record-status", {}, {mode:"read"});
+      const {result} = await G.WaffleButter.run("butter.macros.record-status", {}, {mode:"read"});
       await kit();
       showRecording(result);
-      G.AtriumMacrosUI?.recordingChanged?.(result);
+      G.WaffleMacrosUI?.recordingChanged?.(result);
     }).catch(() => { pendingStatus = null; });
   }
   function showRecording(state) {

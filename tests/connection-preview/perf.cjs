@@ -23,40 +23,40 @@ async function main() {
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.locator("#doc-name").filter({hasText:"Sensor board"}).waitFor();
     await page.evaluate(async()=>{
-      const h=AtriumNavHost, A=Atrium, p=A.project("Dense sheet connections",[]), d=p.documents[0];
-      await AtriumLazy.need("AtriumPrefs");AtriumPrefs.set("checks.liveErc",false);
+      const h=WaffleNavHost, A=Waffle, p=A.project("Dense sheet connections",[]), d=p.documents[0];
+      await WaffleLazy.need("WafflePrefs");WafflePrefs.set("checks.liveErc",false);
       d.id="dense";d.name="Interfaces";p.documents=[d,A.sheet("schematic","Sensor"),A.sheet("schematic","Display")];
       // Independent signals give the ports real destinations without a bus marker claiming their hover.
       const ports=["SDA","SCL","SCK","MISO","MOSI","READY","ENABLE","FAULT","RESET","ALERT","WAKE","SENSE"];
       for (const [s,doc] of p.documents.entries()) {
         const n=s?1200:20000;
         for(let i=0;i<n;i++) doc.items.push({id:"label"+i,kind:"netlabel",x:(i%160)*5,y:Math.floor(i/160)*3,text:"N"+i%128});
-        for(const [i,text] of ports.entries()) doc.items.push({...AtriumSchObjects.make("port",[i*8,-7],{text,io:"input"}),id:"port"+i});
-        doc.items.push({...AtriumSchObjects.make("power",[0,-40],{text:"GND"}),id:"rail"});
+        for(const [i,text] of ports.entries()) doc.items.push({...WaffleSchObjects.make("port",[i*8,-7],{text,io:"input"}),id:"port"+i});
+        doc.items.push({...WaffleSchObjects.make("power",[0,-40],{text:"GND"}),id:"rail"});
       }
       if (!await h.replaceProject(p,{force:true,dirty:false})) throw Error("The connection fixture did not open");
-      await AtriumLazy.need(["AtriumConnectionPreview","AtriumInsightsUI"]);
+      await WaffleLazy.need(["WaffleConnectionPreview","WaffleInsightsUI"]);
     });
     await page.waitForFunction(()=>{
-      const doc=AtriumNavHost.currentId(), insights=AtriumInsightsUI;
-      return doc==="dense" && !!AtriumConnectionPreview.current() && !globalThis.AtriumMotion?.active() &&
+      const doc=WaffleNavHost.currentId(), insights=WaffleInsightsUI;
+      return doc==="dense" && !!WaffleConnectionPreview.current() && !globalThis.WaffleMotion?.active() &&
         (!insights.enabled() || insights.lastPass()?.docId===doc && !insights.running());
     });
     const points=await page.evaluate(async()=>{
-      const h=AtriumNavHost, view=h.view(), canvas=h.canvas(), pose={cx:52,cy:4,scale:5.5,referenceScale:4};
+      const h=WaffleNavHost, view=h.view(), canvas=h.canvas(), pose={cx:52,cy:4,scale:5.5,referenceScale:4};
       await new Promise(resolve=>{
         const off=h.on("frame",()=>{off();resolve();});
-        AtriumCamera.land();view.restoreCamera(pose);h.redraw();
+        WaffleCamera.land();view.restoreCamera(pose);h.redraw();
       });
-      const painted=view.camera(), graph=AtriumConnectionPreview.current();
+      const painted=view.camera(), graph=WaffleConnectionPreview.current();
       if (painted.cx!==pose.cx || painted.cy!==pose.cy || painted.scale!==pose.scale || !h.allowsHover(canvas) || !graph)
         throw Error("Expected the connection fixture's rendered camera and current index");
       const r=canvas.getBoundingClientRect(), screen=(x,y)=>{const [a,b]=view.worldToScreen([x,y]);return [r.left+a,r.top+b];};
       const dwell=await Promise.all([0,2,4,6,8,10].map(async i=>{
         const point=screen(8*i,-7), id="port"+i;
-        const source=AtriumConnectionPreview.sourceOf(h.hit(canvas,...point));
+        const source=WaffleConnectionPreview.sourceOf(h.hit(canvas,...point));
         if(source?.item.id!==id || source.kind!=="port") throw Error("Expected an admitted port hit for "+id);
-        const row=await AtriumConnectionPreview.lookup({docId:source.doc.id,itemId:id});
+        const row=await WaffleConnectionPreview.lookup({docId:source.doc.id,itemId:id});
         if(row?.targets.length!==2 || !row.targets.every(t=>t.doc!==source.doc && t.item.id===id)) throw Error("Expected two other-sheet targets for "+id);
         return {point,id};
       }));
@@ -69,8 +69,8 @@ async function main() {
     await cdp.send("Tracing.start",{categories:"toplevel,blink.user_timing,devtools.timeline,cc,viz",transferMode:"ReturnAsStream"});
     await page.evaluate(()=>{
       window.bench={running:true,times:[],compiles:0};
-      const old=AtriumHierarchy.compileCached;
-      AtriumHierarchy.compileCached=(...a)=>{bench.compiles++;return old(...a);};
+      const old=WaffleHierarchy.compileCached;
+      WaffleHierarchy.compileCached=(...a)=>{bench.compiles++;return old(...a);};
       performance.mark("sheet-hover-start");
       requestAnimationFrame(function frame(t) {if(bench.running){bench.times.push(t);performance.mark("sheet-hover-frame");requestAnimationFrame(frame);}});
     });

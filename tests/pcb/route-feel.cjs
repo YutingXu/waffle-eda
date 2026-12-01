@@ -8,7 +8,7 @@ let motion = null;   // data-motion on <html>
 globalThis.document = {documentElement: {getAttribute: k => k === "data-motion" ? motion : null}, getElementById: () => null};
 require("../../app/core/model.js");
 require("../../app/pcb/route-feel.js");
-const F = globalThis.AtriumRouteFeel, A = globalThis.Atrium;
+const F = globalThis.WaffleRouteFeel, A = globalThis.Waffle;
 let failed = 0;
 const test = (name, run) => { try { run(); console.log("PASS " + name); } catch (e) { failed++; console.log("FAIL " + name + "\n  " + (e && e.message || e)); } };
 const near = (a, b, tol = 1e-9) => Math.abs(a - b) <= tol;
@@ -26,11 +26,11 @@ const board = {kind: "pcb", grid: .25, items: [
   {id: "v1", kind: "via", x: 10, y: 10, diameter: .6, drill: .3},
   {id: "t1", kind: "track", layer: "Top", width: .25, points: [[0, 0], [4, 0]]}]};
 let scale = 10, prefs = {};
-globalThis.AtriumPrefs = {get: k => prefs[k]};
-globalThis.AtriumNavHost = {doc: () => board, defs: () => new Map(), revision: () => 1, units: () => "mm",
+globalThis.WafflePrefs = {get: k => prefs[k]};
+globalThis.WaffleNavHost = {doc: () => board, defs: () => new Map(), revision: () => 1, units: () => "mm",
   view: () => ({scale: () => scale, query: (d) => d.items})};
 // The object snap of pcb-edit.js: the nearest via, pad centre or track vertex within the radius.
-globalThis.AtriumPCBEdit = {snapPrefs: {grid: true, objects: true, radius: 8, pads: true, vias: true, tracks: true},
+globalThis.WafflePCBEdit = {snapPrefs: {grid: true, objects: true, radius: 8, pads: true, vias: true, tracks: true},
   objectSnap(d, defs, p, o) {
     let best = null, d2 = o.radius * o.radius;
     const consider = (q, kind, id) => { const e = (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2; if (e < d2) { d2 = e; best = {point: q, kind, id}; } };
@@ -74,10 +74,10 @@ test("object snap is sticky up to 1.6x the radius and labels track ends", () => 
   const rel = F.snap([11.4, 10]); assert.ok(!nearPt(rel, [10, 10]), "released past 1.28 mm: " + rel + " " + JSON.stringify(F.debug().snap));
   F.snap([4.5, .3]); assert.equal(F.debug().snap.kind, "track-end");
   // Object snap off (Shift+E): grid only, but a pad still takes the head.
-  AtriumPCBEdit.snapPrefs.objects = false;
+  WafflePCBEdit.snapPrefs.objects = false;
   assert.deepEqual(F.snap([10.7, 10]), [10.75, 10]);
   assert.deepEqual(F.snap([5.8, 5.1]), [5, 5]);
-  AtriumPCBEdit.snapPrefs.objects = true;
+  WafflePCBEdit.snapPrefs.objects = true;
 });
 
 test("45° ray from the last anchor", () => {
@@ -177,7 +177,7 @@ test("motion levels: reduced keeps fades, off keeps nothing", () => {
 
 // ---------------------------------------------------------------- router layer changes
 require("../../app/pcb/router.js");
-const RT = globalThis.AtriumRouter;
+const RT = globalThis.WaffleRouter;
 const layerBoard = (extra = []) => ({kind: "pcb", items: [...extra], outline: [[-5, -5], [30, -5], [30, 10], [-5, 10]],
   layers: ["Top", "Bottom"], stackup: {layers: [{name: "Top", type: "signal"}, {name: "Bottom", type: "signal"}]}});
 
@@ -218,9 +218,9 @@ test("mid-segment same-net track snap for T-junctions; rotated pad bounds in sta
     {id: "tSig", kind: "track", layer: "Top", width: .25, net: "SIG", points: [[0, 10], [10, 10]]},
     {id: "tOther", kind: "track", layer: "Top", width: .25, net: "OTHER", points: [[0, 12], [10, 12]]}
   ]};
-  const savedDoc = globalThis.AtriumNavHost.doc, savedLive = globalThis.AtriumNavHost.liveRoute;
-  globalThis.AtriumNavHost.doc = () => tBoard;
-  globalThis.AtriumNavHost.liveRoute = () => ({net: "SIG", preview: {layer: "Top"}});
+  const savedDoc = globalThis.WaffleNavHost.doc, savedLive = globalThis.WaffleNavHost.liveRoute;
+  globalThis.WaffleNavHost.doc = () => tBoard;
+  globalThis.WaffleNavHost.liveRoute = () => ({net: "SIG", preview: {layer: "Top"}});
   try {
     F.frame({preview: [{points: [[5, 5], [5, 9]], width: .25, layer: "Top", head: true}], vias: [], pushed: [], hidden: [], corner: "45", layer: "Top"}, true);
     const hit = F.snap([5.13, 10.2]);
@@ -232,13 +232,13 @@ test("mid-segment same-net track snap for T-junctions; rotated pad bounds in sta
     assert.notDeepEqual(missOther, [5.13, 12], "does not snap onto other-net track mid-segment");
   } finally {
     F.frame(null, false);
-    globalThis.AtriumNavHost.doc = savedDoc;
-    globalThis.AtriumNavHost.liveRoute = savedLive;
+    globalThis.WaffleNavHost.doc = savedDoc;
+    globalThis.WaffleNavHost.liveRoute = savedLive;
   }
 
   // start() uses exact rotated rectangular pad bounds (not bounding circle).
-  globalThis.Atrium.pins = (part, def) => def.footprint.pads.map(pd => ({...pd, at: [part.x + pd.x, part.y + pd.y]}));
-  globalThis.AtriumCanvas = {canContact: () => true};
+  globalThis.Waffle.pins = (part, def) => def.footprint.pads.map(pd => ({...pd, at: [part.x + pd.x, part.y + pd.y]}));
+  globalThis.WaffleCanvas = {canContact: () => true};
   try {
     const defs = new Map([["fp", {footprint: {pads: [{number: "1", x: 0, y: 0, w: 2, h: .4, angle: 0}]}}]]);
     const pBoard = {kind: "pcb", items: [{id: "U1", kind: "part", def: "fp", x: 5, y: 5, angle: 0, pinNets: {1: "SIG"}}]};
@@ -255,7 +255,7 @@ test("mid-segment same-net track snap for T-junctions; rotated pad bounds in sta
     mockC.pointer = [5.8, 5.1];
     assert.equal(F.start([5.8, 5.1], mockC).net, "SIG", "inside pad long side hits and picks pad centre");
   } finally {
-    delete globalThis.AtriumCanvas;
+    delete globalThis.WaffleCanvas;
   }
 
   // routeOptions reads conflictMode, glossEffort, and pushVias.

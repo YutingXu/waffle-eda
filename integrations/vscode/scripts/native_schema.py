@@ -114,7 +114,7 @@ def native_registry():
       for (const file of ["formats/format-2-codec", "formats/format-2-units", "formats/format-2-values", "formats/format-2-model"]) {
         LOAD(APP + "/" + file + ".js");
       }
-      const F = globalThis.AtriumFormat2, M = globalThis.AtriumFormat2Model;
+      const F = globalThis.WaffleFormat2, M = globalThis.WaffleFormat2Model;
       const rows = Object.fromEntries(F.headerKinds.map(kind =>
         [kind, Array.from(M.readOptions(kind).knownKinds ?? [])]));
       const project = {kind:"project", formatVersion:F.FORMAT, id:"schema", name:"Schema"};

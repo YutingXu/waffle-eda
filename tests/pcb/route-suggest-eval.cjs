@@ -31,7 +31,7 @@ require("../../app/pcb/route-suggest-engine.js");
 require("../../app/pcb/route-habits.js");
 require("./autorouter-bench-boards.js");
 const H = require("./autorouter.cjs");
-const A = globalThis.Atrium, E = globalThis.AtriumRouteSuggestEngine, B = globalThis.AtriumBenchBoards;
+const A = globalThis.Waffle, E = globalThis.WaffleRouteSuggestEngine, B = globalThis.WaffleBenchBoards;
 const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
 const argv = typeof process !== "undefined" ? process.argv : [];
 const has = k => argv.includes(k), arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
@@ -125,9 +125,9 @@ function evaluate(board, o = {}) {
     // Habits (leave-one-out): learned from every other net's human copper on this board.
     let bias;
     if (o.habits) {
-      const prof = globalThis.AtriumRouteHabits.fromBoard(ripped, defs, {pads: true, project});
-      const layers = E.routingLayers(ripped, defs, AtriumRouter.core.rulesFor(ripped, {}, project), c.net);
-      bias = globalThis.AtriumRouteHabits.bias(prof, "Default", layers);
+      const prof = globalThis.WaffleRouteHabits.fromBoard(ripped, defs, {pads: true, project});
+      const layers = E.routingLayers(ripped, defs, WaffleRouter.core.rulesFor(ripped, {}, project), c.net);
+      bias = globalThis.WaffleRouteHabits.bias(prof, "Default", layers);
     }
     const r = E.suggest(ripped, defs, {net: c.net, from: c.a.at, to: c.b.at, fromLayer, weights: o.weights, bias, budgetMs: o.budget || 400, alternatives: false, shove: false}, {project});
     const ms = now() - t0;

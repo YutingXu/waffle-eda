@@ -2,23 +2,23 @@
 // Naming (docs/design/net-intent.md §6, P1): how Waffle reads this project's net names, and the inline name
 // completion that follows them. DOM; the data and every edit are net-intent-index.js.
 //
-//   AtriumNaming.render(root, host)   the Naming view (Signals panel › Naming): what Waffle has learned from
+//   WaffleNaming.render(root, host)   the Naming view (Signals panel › Naming): what Waffle has learned from
 //     the names (each with examples, Keep / Forget), the two choices (lone _N, RS-485 A), the project's
 //     words (also rails / grounds / clocks, not rails), what is never suggested and the declined
 //     suggestions, and "Try a name" (how one name reads, and why). Each change is one undo step.
-//   AtriumNaming.attach(input, {kind, project})   inline completion on a net name field: the best name
+//   WaffleNaming.attach(input, {kind, project})   inline completion on a net name field: the best name
 //     shows as faint text after the caret while typing (no pop-up), Tab takes it, ↑/↓ choose another, a
 //     line under the field says why; Enter, Escape and leaving the field keep what was typed.
-//   AtriumNaming.describe(name, conventions?) -> {role, text, basis}   one name in words
+//   WaffleNaming.describe(name, conventions?) -> {role, text, basis}   one name in words
 //   Share (in the view): Export… writes the project's conventions (net-intent-index.js exportConventions) as
 //     <project>.waffle-naming.json; Import… reads one, lists what it would add or replace, and applies the
 //     merge as one undo step.
-// Lazy (app/lazy.js "AtriumNaming").
-globalThis.AtriumNaming = (() => {
-  const G = globalThis, X = () => G.AtriumNetIntentIndex, NI = () => G.AtriumNetIntent;
-  const AtriumI18n = G.AtriumI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
+// Lazy (app/lazy.js "WaffleNaming").
+globalThis.WaffleNaming = (() => {
+  const G = globalThis, X = () => G.WaffleNetIntentIndex, NI = () => G.WaffleNetIntent;
+  const WaffleI18n = G.WaffleI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
   // ")" is ")" after a placeholder (scripts/i18n-extract.py ends a define() table at the first "})").
-  const t = AtriumI18n.define({
+  const t = WaffleI18n.define({
     "naming.intro": "How Waffle reads this project's net names for suggestions, completion and hints.",
     "naming.group.title": "Group conventions",
     "naming.group.use": "Use group conventions",
@@ -139,7 +139,7 @@ globalThis.AtriumNaming = (() => {
     "naming.complete.take": "Use {name}"
   });
   const upper = s => String(s).replace(/[a-z]/g, c => c.toUpperCase());
-  const el = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
+  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   const button = (text, fn, title, cls = "nm-btn") => { const b = el("button", text, cls); b.type = "button"; b.onclick = fn; if (title) b.title = title; return b; };
 
   // ------------------------------------------------------------------ one name in words
@@ -173,7 +173,7 @@ globalThis.AtriumNaming = (() => {
     if (!input || input.dataset.nmComplete) return () => {};
     input.dataset.nmComplete = "1";
     const doc = input.ownerDocument, ghost = el("span", null, "nm-ghost"), typed = el("span", null, "nm-ghost-typed"), rest = el("span", null, "nm-ghost-rest");
-    const key = G.AtriumShortcut.render("Tab"); key.classList.add("nm-ghost-key");
+    const key = G.WaffleShortcut.render("Tab"); key.classList.add("nm-ghost-key");
     ghost.setAttribute("aria-hidden", "true"); ghost.append(typed, rest, key);
     const line = el("div", null, "nm-complete-line"); line.setAttribute("aria-live", "polite"); line.hidden = true;
     const row = input.closest?.("label") || input;
@@ -195,7 +195,7 @@ globalThis.AtriumNaming = (() => {
         typed.textContent = input.value; rest.textContent = c.name.slice(input.value.length);
         // The ghost joins the field's own layer (ui/owner-layer.js): a menu or dialog over the field covers
         // it too, and it is cut to the part of the field that can be seen.
-        const layer = G.AtriumLayer;
+        const layer = G.WaffleLayer;
         if (layer?.attach) {
           if (!ghost.isConnected) doc.addEventListener("scroll", onMove, {capture: true, passive: true});
           layer.attach(ghost, input);
@@ -265,7 +265,7 @@ globalThis.AtriumNaming = (() => {
     const act = (fn, focus) => {
       let msg = "";
       const go = () => { try { host.edit(() => { msg = fn(host.project()); }); } catch (e) { host.info?.(e.message); return; } if (msg) host.info?.(msg); render(root, host); if (focus) root.querySelector(focus)?.focus(); };
-      if (G.AtriumSignals || !G.AtriumLazy) go(); else G.AtriumLazy.need("AtriumSignals").then(go, e => host.info?.(e.message));
+      if (G.WaffleSignals || !G.WaffleLazy) go(); else G.WaffleLazy.need("WaffleSignals").then(go, e => host.info?.(e.message));
     };
     const edits = x.conventionEdits;
     const section = (title, help) => { const s = el("section", null, "nm-section"); s.append(el("h3", title, "nm-h")); if (help) s.append(el("p", help, "nm-help")); return s; };
@@ -280,10 +280,10 @@ globalThis.AtriumNaming = (() => {
     const out = [];
     out.push(el("p", t("naming.intro"), "nm-intro"));
 
-    const groupUI = async () => G.AtriumGroupLibraryUI || await G.AtriumLazy.need("AtriumGroupLibraryUI");
+    const groupUI = async () => G.WaffleGroupLibraryUI || await G.WaffleLazy.need("WaffleGroupLibraryUI");
     if (!st.groupLoaded) {
       st.groupLoaded = true;
-      let used = !!G.AtriumGroupLocal;
+      let used = !!G.WaffleGroupLocal;
       try { used ||= !!G.localStorage?.getItem("atrium.group-library.v1"); } catch { /* storage unavailable */ }
       if (used) groupUI().then(u => u.restore()).then(() => { if (root.isConnected && !root.hidden) render(root, host); }).catch(() => {});
     }
@@ -309,12 +309,12 @@ globalThis.AtriumNaming = (() => {
     }
 
     {
-      const active = C.group, approved = (G.AtriumGroupLocal?.libraries() || []).filter(lib => lib.naming);
+      const active = C.group, approved = (G.WaffleGroupLocal?.libraries() || []).filter(lib => lib.naming);
       const s = section(t("naming.group.title")), row = el("div", null, "nm-actions");
       const label = el("label", null, "nm-radio"), toggle = el("input", null, "nm-group-use");
       const open = button(t("naming.group.open"), async () => {
         try {
-          const u = await groupUI(), IO = G.AtriumIO;
+          const u = await groupUI(), IO = G.WaffleIO;
           await u.dialog({currentProject: host.project, pickFile: extensions => IO.pickFile(extensions), exportFile: (name, data) => IO.exportFile(name, data)},
             active?.id || st.groupId, {
               onClose: chosen => { st.groupId = chosen; render(root, host); root.querySelector(".nm-group-open")?.focus(); }
@@ -465,7 +465,7 @@ globalThis.AtriumNaming = (() => {
     }
     // Share: export this project's conventions, import another's with a preview (one undo step).
     {
-      const s = section(t("naming.share"), t("naming.share_help")), bar = el("div", null, "nm-actions"), IO = G.AtriumIO;
+      const s = section(t("naming.share"), t("naming.share_help")), bar = el("div", null, "nm-actions"), IO = G.WaffleIO;
       const fileName = () => String(project.name || "project").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").trim() + ".waffle-naming.json";
       bar.append(button(t("naming.export"), async () => {
         const name = fileName(), text = JSON.stringify(x.exportConventions(project), null, 2) + "\n";
@@ -534,4 +534,4 @@ globalThis.AtriumNaming = (() => {
 
   return Object.freeze({render, attach, describe});
 })();
-if (typeof module !== "undefined") module.exports = globalThis.AtriumNaming;
+if (typeof module !== "undefined") module.exports = globalThis.WaffleNaming;

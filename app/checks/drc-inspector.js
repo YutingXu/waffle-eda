@@ -19,15 +19,15 @@
 // schematic problem from the check store (checks.js; live or compiled ERC), with the same sections:
 // severity, check, message, objects (each selects and frames), Waive… (waivers.js), Show in
 // Messages and Options…. F8 / Shift+F8 step through a sheet's problems as through a board's.
-globalThis.AtriumDRCInspector = (() => {
-  const C = () => globalThis.AtriumNavCommon, V = () => globalThis.AtriumDRCView, M = () => globalThis.AtriumDRCMarkers,
-    F = () => globalThis.AtriumDRCFixes, R = () => globalThis.AtriumRules;
+globalThis.WaffleDRCInspector = (() => {
+  const C = () => globalThis.WaffleNavCommon, V = () => globalThis.WaffleDRCView, M = () => globalThis.WaffleDRCMarkers,
+    F = () => globalThis.WaffleDRCFixes, R = () => globalThis.WaffleRules;
   const SEVERITY = {error: "Error", warning: "Warning", waived: "Waived"};
   let host = null, state = null;   // state: {v, el, hidRight, fixes, resolved}
   const el = (t, x, c) => C().el(t, x, c);
   const btn = (text, fn, cls, label) => { const b = C().button(text, fn, cls);
     if (b.classList.contains("drc-insp-action")) {
-      globalThis.AtriumUI?.button(b, b.classList.contains("is-primary") ? "primary" : "secondary");
+      globalThis.WaffleUI?.button(b, b.classList.contains("is-primary") ? "primary" : "secondary");
     }
     if (label) b.setAttribute("aria-label", label); return b; };
   // Library parts for the head: the close button, the step arrows and the severity badge.
@@ -38,7 +38,7 @@ globalThis.AtriumDRCInspector = (() => {
 
   // ------------------------------------------------------------------ pure helpers
   // Violations to step through on the current board, in Messages order.
-  const K = () => globalThis.AtriumChecks;
+  const K = () => globalThis.WaffleChecks;
   // A problem in the check store's shape (a schematic one); a DRC violation has its own object.
   const unified = v => !!v && typeof v.key === "string" && typeof v.check === "string" && Array.isArray(v.objects);
   function navigable(docId) { return K()?.navigable ? K().navigable(docId, host) : (V()?.violations?.(docId) || []).filter(v => v.type !== "unrouted" && (v.at || v.otherAt)); }
@@ -81,7 +81,7 @@ globalThis.AtriumDRCInspector = (() => {
     if (document.body.classList.contains("hide-right")) { host.act?.("toggle-right"); state.hidRight = true; }
     return state.el;
   }
-  function hint(action) { try { return globalThis.AtriumKeymap?.hintFor?.(action, "pcb") || ""; } catch { return ""; } }
+  function hint(action) { try { return globalThis.WaffleKeymap?.hintFor?.(action, "pcb") || ""; } catch { return ""; } }
   const TIER = {fatal: "Fatal", error: "Error", warning: "Warning", hint: "Hint"};
   // A schematic problem: the same sections as a DRC violation.
   function renderProblem(root, v, list) {
@@ -125,9 +125,9 @@ globalThis.AtriumDRCInspector = (() => {
   }
   // Waive… a schematic problem: a note, then one undoable edit (project.waivers).
   async function waiveProblem(v) {
-    const L = globalThis.AtriumLazy;
-    if (!globalThis.AtriumWaivers && L?.modules?.().includes("AtriumWaivers")) { try { await L.need("AtriumWaivers"); } catch (e) { host.info?.(e.message); return; } }
-    const W = globalThis.AtriumWaivers, S = /** @type {any} */ (globalThis.AtriumShell);
+    const L = globalThis.WaffleLazy;
+    if (!globalThis.WaffleWaivers && L?.modules?.().includes("WaffleWaivers")) { try { await L.need("WaffleWaivers"); } catch (e) { host.info?.(e.message); return; } }
+    const W = globalThis.WaffleWaivers, S = /** @type {any} */ (globalThis.WaffleShell);
     if (!W) { host.info?.("Waivers are unavailable in this build."); return; }
     const commit = note => {
       try { host.edit(() => W.waive(host.project(), v, {note})); } catch (e) { host.info?.(e.message); return false; }
@@ -225,12 +225,12 @@ globalThis.AtriumDRCInspector = (() => {
     if (b) host.zoomTo?.(C().grow(b, Math.max(1, .3 * Math.max(b[2] - b[0], b[3] - b[1]))));
   }
   async function waive(v) {
-    const L = globalThis.AtriumLazy;
-    if (!globalThis.AtriumDRCWaivers && L?.modules?.().includes("AtriumDRCWaivers")) { try { await L.need("AtriumDRCWaivers"); } catch (e) { host.info?.(e.message); return; } }
-    globalThis.AtriumDRCWaivers?.waiveDialog?.(host, v, () => { V()?.refresh?.(); after(); });
+    const L = globalThis.WaffleLazy;
+    if (!globalThis.WaffleDRCWaivers && L?.modules?.().includes("WaffleDRCWaivers")) { try { await L.need("WaffleDRCWaivers"); } catch (e) { host.info?.(e.message); return; } }
+    globalThis.WaffleDRCWaivers?.waiveDialog?.(host, v, () => { V()?.refresh?.(); after(); });
   }
   function unwaive(v) {
-    const W = globalThis.AtriumDRCWaivers, d = host.doc();
+    const W = globalThis.WaffleDRCWaivers, d = host.doc();
     if (!W || !v.waived?.id) return;
     host.edit(() => W.remove(d, v.waived.id));
     V()?.refresh?.();
@@ -238,13 +238,13 @@ globalThis.AtriumDRCInspector = (() => {
     after();
   }
   function showInMessages(v) {
-    const ctx = host.messageContext?.(), L = globalThis.AtriumLazy;
+    const ctx = host.messageContext?.(), L = globalThis.WaffleLazy;
     const go = () => {
-      const Ms = globalThis.AtriumMessages;
+      const Ms = globalThis.WaffleMessages;
       if (Ms?.revealProblem?.(v, ctx)) return;
       if (unified(v)) Ms?.open?.(ctx, {view: "problems"}); else host.act(Ms ? "drc" : "messages");
     };
-    if (globalThis.AtriumMessages || !L?.need) go(); else L.need("AtriumMessages").then(go, e => host.info?.(e.message));
+    if (globalThis.WaffleMessages || !L?.need) go(); else L.need("WaffleMessages").then(go, e => host.info?.(e.message));
   }
 
   // ------------------------------------------------------------------ state
@@ -253,7 +253,7 @@ globalThis.AtriumDRCInspector = (() => {
     if (!v || (host.doc()?.kind !== "pcb" && !unified(v))) return false;
     if (state?.v !== v) { F()?.clearPreview?.(); if (state) state.fixes = null; }
     state = {...(state || {}), v, resolved: false, fixes: state?.v === v ? state.fixes : null};
-    if (unified(v)) { globalThis.AtriumSchMarkers?.focus?.(v); if (fly) { const p = v.at[0]?.point; if (p) host.zoomTo?.([p[0] - 8, p[1] - 8, p[0] + 8, p[1] + 8]); } }
+    if (unified(v)) { globalThis.WaffleSchMarkers?.focus?.(v); if (fly) { const p = v.at[0]?.point; if (p) host.zoomTo?.([p[0] - 8, p[1] - 8, p[0] + 8, p[1] + 8]); } }
     else { V()?.focus?.(v); if (fly) M()?.fly?.(host, v); }
     render();
     listen(true);
@@ -265,7 +265,7 @@ globalThis.AtriumDRCInspector = (() => {
     state.el?.remove();
     if (state.hidRight && !document.body.classList.contains("hide-right")) host.act?.("toggle-right");
     state = null;
-    V()?.focus?.(null); globalThis.AtriumSchMarkers?.focus?.(null);
+    V()?.focus?.(null); globalThis.WaffleSchMarkers?.focus?.(null);
     listen(false);
     if (reason === "escape") host.info?.("Violation details closed.");
     return true;
@@ -282,7 +282,7 @@ globalThis.AtriumDRCInspector = (() => {
       if (unified(state.v)) {
         const found = navigable(d.id).find(x => x.key === state.v.key);
         if (found) { state.v = found; state.resolved = false; } else state.resolved = true;
-        globalThis.AtriumSchMarkers?.focus?.(found || null);
+        globalThis.WaffleSchMarkers?.focus?.(found || null);
         render(); return;
       }
       if (d.kind !== "pcb") { closeInspector(); return; }
@@ -295,12 +295,12 @@ globalThis.AtriumDRCInspector = (() => {
     }, 260);
   }
   function step(dir) {
-    const h = host || globalThis.AtriumNavHost; host ||= h;
+    const h = host || globalThis.WaffleNavHost; host ||= h;
     const d = h?.doc?.();
     if (d?.kind === "schematic") {
       const list = navigable(d.id);
       if (!list.length) { h.info?.(K() ? "No problems on this sheet." : "Compile the project (C C) to check this sheet."); if (state) { state.resolved = true; render(); } return null; }
-      const cur = state && !state.resolved ? state.v : globalThis.AtriumSchMarkers?.focused?.();
+      const cur = state && !state.resolved ? state.v : globalThis.WaffleSchMarkers?.focused?.();
       let i = cur ? list.findIndex(x => x.key === cur.key) : -1;
       i = i < 0 ? (dir > 0 ? 0 : list.length - 1) : (i + dir + list.length) % list.length;
       open(h, list[i], {fly: true});
@@ -343,7 +343,7 @@ globalThis.AtriumDRCInspector = (() => {
     host.on?.("change", () => { if (state) after(); });
     host.on?.("document", () => { if (state) closeInspector(); });
   }
-  globalThis.AtriumNavCommon?.ready?.(attach);
+  globalThis.WaffleNavCommon?.ready?.(attach);
 
   return Object.freeze({open, close: closeInspector, follow, step, next: () => step(1), prev: () => step(-1), relocate, values, objects, navigable,
     current: () => state?.v || null, isOpen: () => !!state, attach});

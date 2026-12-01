@@ -1,10 +1,10 @@
 "use strict";
 
-if (!globalThis.AtriumSHA256 && typeof require === "function") require("../core/sha256.js");
-if (!globalThis.AtriumLibraryPairing && typeof require === "function") require("./library-pairing.js");
+if (!globalThis.WaffleSHA256 && typeof require === "function") require("../core/sha256.js");
+if (!globalThis.WaffleLibraryPairing && typeof require === "function") require("./library-pairing.js");
 // Library store: content hashes, readable revisions, the project's 3D model blob table, library
 // health checks and the per-component record layer used by the shared group library.
-// DOM-free; loads with the Library panel (app/lazy.js "AtriumLibrary") and in MCP and tests.
+// DOM-free; loads with the Library panel (app/lazy.js "WaffleLibrary") and in MCP and tests.
 //
 //   sha256(text), canonical(value)          SHA-256 (UTF-8) and sorted-key JSON
 //   contentHash(def, project?)               SHA-256 of a def's canonical content (id, provenance and
@@ -30,14 +30,14 @@ if (!globalThis.AtriumLibraryPairing && typeof require === "function") require("
 //     tombstone(id, rev, date?)   -> {id, rev, deleted: true, date}
 //     merge(base, ours, theirs)   -> {records, conflicts}   three-way, per component id
 //     serialise(def)              -> deterministic text (sorted keys, two-space indent, final newline)
-globalThis.AtriumLibraryStore = (() => {
+globalThis.WaffleLibraryStore = (() => {
   const obj = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const clone = v => JSON.parse(JSON.stringify(v));
   const SHA = /^[0-9a-f]{64}$/;
 
   // ------------------------------------------------------------------ hashing
   function sha256(input) {
-    const digest = globalThis.AtriumSHA256;
+    const digest = globalThis.WaffleSHA256;
     if (typeof input === "string") return digest.text(input);
     if (input instanceof Uint8Array)
       return digest.bytes(new Uint8Array(input.buffer, input.byteOffset, input.byteLength));
@@ -175,8 +175,8 @@ globalThis.AtriumLibraryStore = (() => {
       else if (typeof m3.stepText !== "string" && !m3.sha256 && !m3.file) add("warning", "no-3d", "The 3D model has no data.");
     }
     if (sym && fp) {
-      const pins = pinNumbers(def), pads = padNumbers(def), {noPad, noPin} = globalThis.AtriumLibraryPairing.difference(pins, pads, def.pinMap);
-      const A = globalThis.Atrium;
+      const pins = pinNumbers(def), pads = padNumbers(def), {noPad, noPin} = globalThis.WaffleLibraryPairing.difference(pins, pads, def.pinMap);
+      const A = globalThis.Waffle;
       const expected = def.pinMap ? new Set(pins.flatMap(n => A?.padsForPin ? A.padsForPin(def, n) : Object.hasOwn(def.pinMap, n) ? (def.pinMap[n] || []) : [n])).size : pins.length;
       if (expected !== pads.length && (!def.pinMap || noPad.length || noPin.length)) add("warning", "count", pins.length + " pins but " + pads.length + " pads.");
       if (noPad.length) add("error", "unmapped-pin", "Pins without a pad: " + noPad.slice(0, 12).join(", ") + (noPad.length > 12 ? "…" : "") + ".");
@@ -190,7 +190,7 @@ globalThis.AtriumLibraryStore = (() => {
         for (const v of views) seen.add(k + "|" + v);
       }
     }
-    const L = globalThis.AtriumLibrary;
+    const L = globalThis.WaffleLibrary;
     if (fp && L?.checkFootprint) for (const x of L.checkFootprint(fp)) if (x.level === "error") add("error", "footprint-" + x.code, x.message);
     if (fp?.provisional) add("info", "provisional", "The footprint is provisional (a placeholder package).");
     if (def.state === "released" && !placeholder(def) && !generic) {

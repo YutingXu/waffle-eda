@@ -1,14 +1,14 @@
 "use strict";
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
 // Pour clearance verification: poured copper against the
 // Clearance rules. The pour engine offsets every obstacle by the polygon's own clearance, and DRC's
 // Clearance check does not read poured copper, so a polygon whose `clearance` is below the rule, or a
 // fill left stale by an edit, was never reported. Altium checks poured copper; so does this.
 //
-//   AtriumDRCPours.verify(doc, defs, rules, {project, regions?, polygons?, limit}) → {violations, checked, ms}
-//   AtriumDRCPours.steps(...)   the same as a generator for idle slices (a yield after setup, after each
+//   WaffleDRCPours.verify(doc, defs, rules, {project, regions?, polygons?, limit}) → {violations, checked, ms}
+//   WaffleDRCPours.steps(...)   the same as a generator for idle slices (a yield after setup, after each
 //                               region's edge index and every 64 features; no step is long on a 25k board)
-//   AtriumDRCPours.session()    online: steps() re-checking only what changed since its last run (below)
+//   WaffleDRCPours.session()    online: steps() re-checking only what changed since its last run (below)
 // Violations have DRC's shape ({type: "pourClearance", ruleId, ruleName, id: polygon, otherId, actual,
 // required, limit: "min", at, title}), so markers, the inspector, Problems and reports show them:
 //   - copper of another net closer to a poured region than the Clearance rule asks (or inside it);
@@ -19,12 +19,12 @@ if (!globalThis.AtriumGeometry && typeof require === "function") require("../cor
 // It runs lazily in idle slices after a refill (drc-view.js, the check scheduler, through a session) and
 // always in full before outputs (fab-outputs.js), which report what it finds. Loaded with the rules engine
 // (app/lazy.js).
-globalThis.AtriumDRCPours = (() => {
-  const G = globalThis, R = () => G.AtriumRules, P = () => G.AtriumPCBPours;
+globalThis.WaffleDRCPours = (() => {
+  const G = globalThis, R = () => G.WaffleRules, P = () => G.WafflePCBPours;
   const TYPE = "pourClearance", TITLE = "Pour Clearance";
 
   // ---------------------------------------------------------------- geometry
-  const inside=(x,y,rings)=>rings.reduce((odd,ring)=>odd!==G.AtriumGeometry.inFlatRing(x,y,ring),false);
+  const inside=(x,y,rings)=>rings.reduce((odd,ring)=>odd!==G.WaffleGeometry.inFlatRing(x,y,ring),false);
   const bandsOf=(rings,h)=>P().edgeBands(rings,h).inside;
   // The region's edges in a uniform grid, for neighbour queries.
   function edgeGrid(rings, cell) {
@@ -88,7 +88,7 @@ globalThis.AtriumDRCPours = (() => {
     const localInside = (x, y) => {
       let odd = false;
       for (let r = 0; r < rings.length; r++) {
-        if (boxes[4 * r + 1] <= y && boxes[4 * r + 3] > y && boxes[4 * r + 2] >= x && G.AtriumGeometry.inFlatRing(x, y, rings[r])) odd = !odd;
+        if (boxes[4 * r + 1] <= y && boxes[4 * r + 3] > y && boxes[4 * r + 2] >= x && G.WaffleGeometry.inFlatRing(x, y, rings[r])) odd = !odd;
       }
       return odd;
     };
@@ -123,7 +123,7 @@ globalThis.AtriumDRCPours = (() => {
       return [bd.f[0] + n[0] * r, bd.f[1] + n[1] * r];
     };
     if (f.regions && rings.length) {
-      const inRing = G.AtriumGeometry.inRing, q = [rings[0][0], rings[0][1]];
+      const inRing = G.WaffleGeometry.inRing, q = [rings[0][0], rings[0][1]];
       if (f.regions.some(({outer, holes}) => inRing(q, outer) && !holes.some(h => inRing(q, h)))) return {d: 0, at: q};
     }
     const pieces = f.pieces || [f];
@@ -152,7 +152,7 @@ globalThis.AtriumDRCPours = (() => {
           }
         }
         for (const [u, v] of p.edges) {
-          const c = G.AtriumGeometry.closestSegments(u, v, a, b), d = Math.max(0, c.d - p.radius);
+          const c = G.WaffleGeometry.closestSegments(u, v, a, b), d = Math.max(0, c.d - p.radius);
           if (d < best.d) best = {d, at: [(c.pa[0] + c.pb[0]) / 2, (c.pa[1] + c.pb[1]) / 2]};
         }
       });
@@ -196,7 +196,7 @@ globalThis.AtriumDRCPours = (() => {
     const polygons = new Map();
     for (const item of doc.items) if (item.kind === "polygon" && (regions.length || item.clearance > 0)) polygons.set(item.id, item);
     if (!regions.length && !polygons.size) return {violations: out, checked: 0, ms: 0};
-    if (globalThis.AtriumPolygonPour?.queryPending(doc,{project:o.project,rules:o.compiled?.set ?? rules}))
+    if (globalThis.WafflePolygonPour?.queryPending(doc,{project:o.project,rules:o.compiled?.set ?? rules}))
       return {violations:out,checked:0,ms:0,pending:true};
     const C = o.compiled ?? R().compiled(doc, {rules, defs, project:o.project});
     const CR = C.byType.clearance || [];
@@ -233,7 +233,7 @@ globalThis.AtriumDRCPours = (() => {
     // Features by box in a coarse grid, so each region visits its neighbourhood only.
     const cell = Math.max(1, reach * 4), fgrid = new Map(), fk = (x, y) => x * 73856093 ^ y * 19349663;
     F.forEach((f, n) => { for (let x = Math.floor(f.box[0] / cell); x <= Math.floor(f.box[2] / cell); x++) for (let y = Math.floor(f.box[1] / cell); y <= Math.floor(f.box[3] / cell); y++) { const k = fk(x, y); let l = fgrid.get(k); if (!l) fgrid.set(k, l = []); l.push(n); } });
-    const ties = zero ? null : G.AtriumNetTies?.drcTies?.(doc, defs) || null, best = new Map();
+    const ties = zero ? null : G.WaffleNetTies?.drcTies?.(doc, defs) || null, best = new Map();
     let checked = 0, work = 0;
     yield {part: true};
     for (const region of regions) {
@@ -274,11 +274,11 @@ globalThis.AtriumDRCPours = (() => {
   // session().steps(doc, defs, rules, {project, changes, key}) gives what steps() gives, the same
   // violations in the same order, re-checking only what an edit can have changed:
   //   changes  the items changed since the session's last completed run ({ids, items}, the undo
-  //            journal's AtriumUndoStore.changed), or null when unknown;
+  //            journal's WaffleUndoStore.changed), or null when unknown;
   //   key      the board's other inputs (its floor, outer, project, parameters and library versions);
   //   seq      the journal position of `changes` (since() gives it back for the next run).
   // A run re-checks the copper objects of the changed items, the objects within the rule's reach of
-  // copper that changed (AtriumPCBPours.copperChange) and every finding of a polygon whose regions
+  // copper that changed (WafflePCBPours.copperChange) and every finding of a polygon whose regions
   // were replaced, against the regions near them (localGrid). Anything else or anything unknown (a
   // first run, other inputs, rules, polygons, rule scopes that read other objects) is a full run.
   // The session is updated only when a run completes, so an abandoned run changes nothing; a run
@@ -334,7 +334,7 @@ globalThis.AtriumDRCPours = (() => {
       const polygons = new Map();
       for (const item of doc.items) if (item.kind === "polygon" && (regions.length || item.clearance > 0)) polygons.set(item.id, item);
       if (!regions.length && !polygons.size) { st = null; return done(0, "full"); }
-      if (globalThis.AtriumPolygonPour?.queryPending(doc, {project: o.project, rules})) return {violations: out, checked: 0, ms: 0, pending: true};
+      if (globalThis.WafflePolygonPour?.queryPending(doc, {project: o.project, rules})) return {violations: out, checked: 0, ms: 0, pending: true};
       const C = R().compiled(doc, {rules, defs, project: o.project});
       const CR = C.byType.clearance || [];
       if (!CR.length) { st = null; return done(0, "full"); }
@@ -359,7 +359,7 @@ globalThis.AtriumDRCPours = (() => {
         if (Number.isFinite(p.clearance)) planeReach = Math.max(planeReach, p.clearance);
       }
       const reach = Math.max(planeReach, ...CR.map(K.clearanceMax)), cell = Math.max(1, reach * 4), gcell = Math.max(.5, reach * 2);
-      const ties = G.AtriumNetTies?.drcTies?.(doc, defs) || null, extractOptions = {planeHoles: true, nettedCopperOnly: true};
+      const ties = G.WaffleNetTies?.drcTies?.(doc, defs) || null, extractOptions = {planeHoles: true, nettedCopperOnly: true};
       const rulesSig = JSON.stringify(rules), polySig = JSON.stringify([...polygons.values()]), ids = o.changes?.ids;
       // The definitions are compared by the library version in o.key (the editor builds a new index
       // whenever the journal's outer count moves, with the same definitions).

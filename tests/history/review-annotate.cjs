@@ -7,11 +7,11 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
 for (const m of ["model", "nav-common", "keymap", "ui/shortcut", "crossprobe", "review-comments", "review-annotate"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const C = AtriumReviewComments, N = AtriumReviewAnnotate;
+const C = WaffleReviewComments, N = WaffleReviewAnnotate;
 
 function project() {
-  const p = Atrium.project("Annotate");
-  const board = Atrium.sheet("pcb", "Board");
+  const p = Waffle.project("Annotate");
+  const board = Waffle.sheet("pcb", "Board");
   board.id = "board-1";
   p.library = [{id: "def-r", name: "R", footprint: {shapes: [], pads: [{number: "1", name: "A", x: -1, y: 0, w: .6, h: .6}, {number: "2", x: 1, y: 0, w: .6, h: .6}]}}];
   board.items.push({id: "r1", kind: "part", def: "def-r", ref: "R12", value: "10k", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {"1": "VDD", "2": "GND"}},
@@ -80,7 +80,7 @@ const point = N.anchorFor(N.pointLevel([3, 4]), [3, 4]);
 assert.deepEqual([point.kind, point.at], ["point", [3, 4]]);
 assert.throws(() => C.add(p, {doc: "board-1", anchor: {kind: "group", ids: [], at: [0, 0]}, text: "x"}), /group comment names 1 to/);
 assert.throws(() => C.add(p, {doc: "board-1", anchor: {kind: "group", ids: Array.from({length: 201}, (_, i) => "i" + i), at: [0, 0]}, text: "x"}), /group comment/);
-Atrium.validate(p);
+Waffle.validate(p);
 // MCP list keeps the new kinds (design text stays under untrusted_design_text).
 {
   const env = {project: () => p, mutable: () => p, touched() {}, page: items => ({items, total: items.length, next_offset: null})};
@@ -133,7 +133,7 @@ Atrium.validate(p);
   const body = new Node("body"); body.append(stage, status);
   const doc0 = {createElement: t => Object.assign(new Node(t), {ownerDocument:doc0}), createTextNode: t => ({textContent: t}), body, documentElement: new Node("html"), activeElement: null,
     getElementById: id => id === "status" ? status : null, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}};
-  const saved = {document: globalThis.document, NC: globalThis.AtriumNavCommon, N: globalThis.AtriumReviewAnnotate, add: globalThis.addEventListener, rm: globalThis.removeEventListener,
+  const saved = {document: globalThis.document, NC: globalThis.WaffleNavCommon, N: globalThis.WaffleReviewAnnotate, add: globalThis.addEventListener, rm: globalThis.removeEventListener,
     raf: globalThis.requestAnimationFrame};
   const q = project(), qb = q.documents[0], qdefs = new Map(q.library.map(d => [d.id, d]));
   const view = {scale: () => 10, flipped: () => false, worldToScreen: ([x, y]) => [x * 10, y * 10], screenToWorld: ([x, y]) => [x / 10, y / 10],
@@ -141,16 +141,16 @@ Atrium.validate(p);
   let renderers = new Set(), edits = 0, infos = [];
   const host = {project: () => q, doc: () => qb, defs: () => qdefs, units: () => "mm", tool: () => "select", setTool() {}, canvas: () => canvas, view: () => view,
     panes: () => [{canvas, view, docId: qb.id, active: true}], selectable: () => true, edit: fn => { edits++; fn(); }, info: t => infos.push(t), redraw() {}, redrawOverlay() {}, invalidate() {},
-    hit: (c, x, y) => { const pt = [x / 10, y / 10]; const item = qb.items.find(i => { const b = AtriumNavCommon.itemBox(qb, qdefs, i); return b && pt[0] >= b[0] - .2 && pt[0] <= b[2] + .2 && pt[1] >= b[1] - .2 && pt[1] <= b[3] + .2; }) || null; return {doc: qb, item, point: pt}; },
+    hit: (c, x, y) => { const pt = [x / 10, y / 10]; const item = qb.items.find(i => { const b = WaffleNavCommon.itemBox(qb, qdefs, i); return b && pt[0] >= b[0] - .2 && pt[0] <= b[2] + .2 && pt[1] >= b[1] - .2 && pt[1] <= b[3] + .2; }) || null; return {doc: qb, item, point: pt}; },
     addRenderer: f => { renderers.add(f); return () => renderers.delete(f); }, registerAction() {}, on() {}, pointer: () => null};
   globalThis.document = doc0;
   globalThis.addEventListener = (t, f) => { if (!listeners.has(t)) listeners.set(t, new Set()); listeners.get(t).add(f); };
   globalThis.removeEventListener = (t, f) => listeners.get(t)?.delete(f);
   globalThis.requestAnimationFrame = () => 1;
-  globalThis.AtriumNavCommon = {...saved.NC, ready: () => {}, setChecked() {}, isMac: () => false};
+  globalThis.WaffleNavCommon = {...saved.NC, ready: () => {}, setChecked() {}, isMac: () => false};
   try {
     vm.runInThisContext(fs.readFileSync(path.join(__dirname, "../../app/history/review-annotate.js"), "utf8"));
-    const M = globalThis.AtriumReviewAnnotate;
+    const M = globalThis.WaffleReviewAnnotate;
     M.attach(host);
     const count = () => [...listeners.values()].reduce((n, s) => n + s.size, 0);
     assert.equal(count(), 0, "no listeners while the mode is off"); assert.equal(renderers.size, 0, "no renderer while the mode is off");
@@ -205,7 +205,7 @@ Atrium.validate(p);
     M.exit();
     assert.deepEqual(violations, [], "no HTML sinks");
   } finally {
-    globalThis.document = saved.document; globalThis.AtriumNavCommon = saved.NC; globalThis.AtriumReviewAnnotate = saved.N;
+    globalThis.document = saved.document; globalThis.WaffleNavCommon = saved.NC; globalThis.WaffleReviewAnnotate = saved.N;
     globalThis.addEventListener = saved.add; globalThis.removeEventListener = saved.rm; globalThis.requestAnimationFrame = saved.raf;
   }
 }

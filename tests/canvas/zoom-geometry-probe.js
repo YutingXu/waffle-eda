@@ -3,8 +3,8 @@
 // Shared by Chrome and the real WKWebView. The gesture uses the editor's wheel
 // handler. Capture each render before WebGL discards its back buffer, then draw
 // an independent, uncached Canvas 2D reference at exactly the captured camera.
-globalThis.atriumZoomGeometry = async function ({fixtures = [], renderers = ["gpu", "2d"], cases, evidence, frameImages, screen, presentationOnly = false, warmGPU = false, mutations = [], nativeBoard, synthetic = true} = {}) {
-  const H = AtriumNavHost, PCB = AtriumPCBAppearance;
+globalThis.waffleZoomGeometry = async function ({fixtures = [], renderers = ["gpu", "2d"], cases, evidence, frameImages, screen, presentationOnly = false, warmGPU = false, mutations = [], nativeBoard, synthetic = true} = {}) {
+  const H = WaffleNavHost, PCB = WafflePCBAppearance;
   const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   async function until(check, description) {
@@ -19,12 +19,12 @@ globalThis.atriumZoomGeometry = async function ({fixtures = [], renderers = ["gp
   const mix = (a, b, alpha) => a.map((v, i) => v * alpha + b[i] * (1 - alpha));
   const distance = (a, b, i) => Math.max(Math.abs(a[i] - b[0]), Math.abs(a[i + 1] - b[1]), Math.abs(a[i + 2] - b[2]));
   const corners = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
-  const D = () => AtriumPCBDraw;
-  await AtriumLazy.need(["AtriumCanvasGPU", "AtriumPCBDraw", "AtriumBoardShape", "AtriumPolygonPour", "AtriumViaStack", "AtriumCamera"]);
-  const GPU = AtriumCanvasGPU;
+  const D = () => WafflePCBDraw;
+  await WaffleLazy.need(["WaffleCanvasGPU", "WafflePCBDraw", "WaffleBoardShape", "WafflePolygonPour", "WaffleViaStack", "WaffleCamera"]);
+  const GPU = WaffleCanvasGPU;
   document.documentElement.setAttribute("data-motion", "off");
   for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
-  globalThis.AtriumDRCMarkers?.setVisible?.(false, H);
+  globalThis.WaffleDRCMarkers?.setVisible?.(false, H);
   globalThis.confirm = () => true;
 
   const movingScreenCases = ["caption-crossover", "R1-and-SIG", "clipped-band-coverage"];
@@ -32,7 +32,7 @@ globalThis.atriumZoomGeometry = async function ({fixtures = [], renderers = ["gp
   if (presentationOnly && (!screen || frameImages || mutations.length))
     throw new Error("The presentation replay requires a capture adapter and a separate full buffer replay.");
   function syntheticBoard() {
-    const B = AtriumBoardShape;
+    const B = WaffleBoardShape;
     const shape = B.fromPolygon(corners(0, 0, 70, 44));
     shape.cutouts = [B.fromPolygon(corners(25, 1, 31, 5)).contour];
     const closed = (layer, points, more = {}) => ({kind: "path", layer, points, width: .64, closed: true, ...more});
@@ -44,7 +44,7 @@ globalThis.atriumZoomGeometry = async function ({fixtures = [], renderers = ["gp
       closed("Mechanical 6", corners(7, -2.8, 14, 2.8), {cutout: true}),
       closed("Keepout", corners(16, -2.8, 23, 2.8), {keepout: true, fill: true})
     ], pads: [{x: 0, y: 7, w: 2.4, h: 1.9, shape: "rect", number: "1"}]};
-    const p = Atrium.project("Zoom geometry", [{id: "fixture-footprint", name: "Diagnostic footprint", footprint}]);
+    const p = Waffle.project("Zoom geometry", [{id: "fixture-footprint", name: "Diagnostic footprint", footprint}]);
     const d = p.documents.find(x => x.kind === "pcb");
     d.name = "Zoom geometry";
     B.apply(d, shape);
@@ -71,9 +71,9 @@ globalThis.atriumZoomGeometry = async function ({fixtures = [], renderers = ["gp
     // Four separate voids leave the cross in the pour itself, not a second copper object.
     const holes = [corners(52, 27, 57, 32)];
     for (const x of [-2, .3]) for (const y of [-2, .3]) holes.push(corners(47 + x, 29 + y, 47 + x + 1.7, 29 + y + 1.7));
-    const pours = [AtriumPCBPours.region([corners(41, 24, 61, 35), ...holes], "Top", "")];
+    const pours = [WafflePCBPours.region([corners(41, 24, 61, 35), ...holes], "Top", "")];
     d.pcbDrawing = {pours};
-    d.sourcePourSignature = AtriumPCBPours.signature(d, new Map(p.library.map(def => [def.id, def])));
+    d.sourcePourSignature = WafflePCBPours.signature(d, new Map(p.library.map(def => [def.id, def])));
     return {p, d};
   }
 
@@ -290,12 +290,12 @@ globalThis.atriumZoomGeometry = async function ({fixtures = [], renderers = ["gp
     await wait(650);
     const v = H.view(), cv = H.canvas(), I = v.internals();
     const originalCamera = v.camera(), originalView = H.captureViewState(), render = v.render, moving = v.moving;
-    const refCanvas = document.createElement("canvas"), refView = AtriumCanvas.create(refCanvas);
+    const refCanvas = document.createElement("canvas"), refView = WaffleCanvas.create(refCanvas);
     refCanvas.getBoundingClientRect = () => cv.getBoundingClientRect();
     const spots = authored ? witnesses : name === "demo.kicad_pcb" ? kiCadWitnesses : [];
     const layerAlpha = ["Top", "Silk"].map(layer => [layer, PCB.layerAlpha(layer)]);
     const board = out.boards[name] = {items: H.doc().items.length, namedFeatures: spots.map(w => w.name), renders: {}};
-    out.device ||= AtriumCanvasGPUPref?.decision?.();
+    out.device ||= WaffleCanvasGPUPref?.decision?.();
     for (const renderer of renderers) {
       if (renderer === "gpu" && !out.device?.use) {
         board.renders.gpu = {skipped: "no hardware WebGL2"};

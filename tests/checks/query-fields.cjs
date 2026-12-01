@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict");
 for(const f of ["model","note-fields","calculation-intent","calculation-core","query-fields"])require(require("../support/app-source-paths.cjs").appFile(f+".js"));
-const F=AtriumQueryFields;
+const F=WaffleQueryFields;
 const resistor={id:"res",prefix:"R",parameters:{"Ripple":{id:"ripple",value:12,unit:"mV"},"Unspecified":7}};
 const capacitor={id:"cap",prefix:"C",parameters:[{id:"f-knee",name:"Knee",value:.4,unit:"V"}]};
 const project={library:[resistor,capacitor],parameters:{"Limit":{id:"project-limit",value:1,unit:"W"}}};
@@ -43,7 +43,7 @@ assert.deepEqual(F.complete(project,{kind:"part",definition:resistor,allowedFiel
 assert.equal(schema("resistor","power",{allowedFields:new Set()}).type,"unavailable");
 assert.equal(F.fieldValue({kind:"part",item:{ref:"U1"}},"packageClass",schema("part","packageClass")).missing,true);
 assert.throws(()=>F.declare(project,{source:"project",owner:{scope:"project",name:"__proto__"}},"mm"));
-if(AtriumCalculationCore.evaluateField) {
+if(WaffleCalculationCore.evaluateField) {
   const compared=(kind,key,text,context={})=>F.adapt(text,schema(kind,key),context);
   assert.equal(compared("resistor","power","250m").quantity.value,.25);
   assert.equal(compared("resistor","tolerance","5").quantity.value,.05);

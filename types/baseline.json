@@ -349,7 +349,7 @@
     "app/core/zip.js"
   ],
   "ignoredCodes": {
-    "TS2774": "`if (globalThis.AtriumX?.fn) AtriumX.fn()` tests at run time whether a lazy module or a host method is present. The declarations type every global as present (they cannot know the load order), so the checker calls the test always true.",
+    "TS2774": "`if (globalThis.WaffleX?.fn) WaffleX.fn()` tests at run time whether a lazy module or a host method is present. The declarations type every global as present (they cannot know the load order), so the checker calls the test always true.",
     "TS2810": "`new Promise(resolve => ... resolve())`: TypeScript wants a JSDoc type argument before resolve() may be called without a value. Calling it so is correct JavaScript."
   },
   "expected": {
@@ -474,12 +474,12 @@
     },
     "app/schematic/eco.js": {
       "TS2339": 3,
-      "why": "Rows extended after creation (row.pin) and the optional AtriumRooms.fromECO/addRoom fallbacks after ecoRoom. Reviewed: no bug."
+      "why": "Rows extended after creation (row.pin) and the optional WaffleRooms.fromECO/addRoom fallbacks after ecoRoom. Reviewed: no bug."
     },
     "app/schematic/netlist.js": {
       "TS2345": 2,
       "TS2739": 1,
-      "why": "Items built as plain objects (kind widens to string) and Atrium.instantiate's widened result."
+      "why": "Items built as plain objects (kind widens to string) and Waffle.instantiate's widened result."
     },
     "app/schematic/sch-appearance.js": {
       "TS2345": 1

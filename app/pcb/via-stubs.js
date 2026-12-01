@@ -1,32 +1,32 @@
 "use strict";
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
 // Back-drill and via-stub report (Tools › Via Stub Report…), after Allegro's
 // backdrill analysis. A via's plated barrel that runs past the last copper
 // layer it connects to is a stub: an open-ended transmission line that
 // resonates at high data rates. For each via this module finds the copper
 // layers it really connects to (tracks, pads, polygons and fills of its net
 // touching its land), measures the stubs above the first and below the last
-// used layer from the layer stack (AtriumViaStack.physical, top surface = 0),
+// used layer from the layer stack (WaffleViaStack.physical, top surface = 0),
 // takes a back-drill (via.backdrill, viastack.js) into account and flags vias
 // whose remaining stub exceeds the limit. The Max Via Stub Length rule
 // (rules.js type viaStub) reports the same numbers in the DRC.
 //
-// AtriumViaStubs.report(board, defs, {max}) ->
+// WaffleViaStubs.report(board, defs, {max}) ->
 //   {rows:[{id, net, at, span:[from,to], used:[layers], stubTop, stubBottom, stub,
 //           backdrill:null|{side, stopLayer, stubMax}, residual, status, recommend}],
 //    total, thickness, max, counts:{vias, stubs, over, backdrilled, unused, severed}}
 // status: "ok" | "over" (stub > max, back-drill recommended) | "backdrilled" |
 //   "severed" (the back-drill cuts a layer the via uses) | "unused".
-globalThis.AtriumViaStubs = (() => {
+globalThis.WaffleViaStubs = (() => {
   const EPS = 1e-6, DEFAULT_MAX = .25;
   const round = v => Math.round(v * 1e4) / 1e4 + 0;
   const finite = v => typeof v === "number" && Number.isFinite(v);
   const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
   const COPPER = /^(Top|Bottom|Inner (?:[1-9]\d?|1[01]\d|12[0-6]))$/;
   const index = k => { if (k === "Top") return 0; if (k === "Bottom") return 127; const m = /^Inner (\d+)$/.exec(k || ""); return m ? Number(m[1]) : null; };
-  const A = () => globalThis.Atrium;
+  const A = () => globalThis.Waffle;
 
-  const inside = globalThis.AtriumGeometry.inRing;
+  const inside = globalThis.WaffleGeometry.inRing;
   // Copper of each net by layer: [{layer, net, test(p, r)}], built once per report.
   function copperIndex(doc, defs) {
     const {nearSegment} = A();
@@ -46,7 +46,7 @@ globalThis.AtriumViaStubs = (() => {
     };
     // The via land touches the pad's real land on that layer (shape, size, rotation and mirror).
     const pad = (net, layers, p, parent) => {
-      const L = globalThis.AtriumResolvedLand, {at, angle, mirror} = L.place(p, parent);
+      const L = globalThis.WaffleResolvedLand, {at, angle, mirror} = L.place(p, parent);
       for (const l of layers) {
         const g = L.geometry(p, l, keys);
         if (g) add(net, l, (q, r) => L.distance(g, q, at, angle, mirror) <= r + EPS);
@@ -62,7 +62,7 @@ globalThis.AtriumViaStubs = (() => {
         for (const p of fp?.pads || []) {
           const net = own(i.pinNets, p.number) ? i.pinNets[p.number] : p.net || "";
           if (!net) continue;
-          const side = AtriumPCBAppearance.padLayer(i, p);
+          const side = WafflePCBAppearance.padLayer(i, p);
           pad(net, p.drill > 0 || p.layer === "Multi" ? keys : [side], p, i);
         }
         for (const s of fp?.shapes || []) if (s.net && s.kind === "path") path(s.net, s.layer, s.points.map(q => A().world(q, i)), s.width, s.fill, s.closed);
@@ -71,22 +71,22 @@ globalThis.AtriumViaStubs = (() => {
     return byNet;
   }
   function layerKeys(doc, defs) {
-    try { const k = globalThis.AtriumStackup?.copperLayers?.(doc, defs); if (Array.isArray(k) && k.length >= 2) return k; } catch { /* fall back */ }
+    try { const k = globalThis.WaffleStackup?.copperLayers?.(doc, defs); if (Array.isArray(k) && k.length >= 2) return k; } catch { /* fall back */ }
     const set = new Set(["Top", "Bottom"]);
     for (const i of doc.items || []) for (const k of [i.layer, i.fromLayer, i.toLayer]) if (COPPER.test(k || "")) set.add(k);
     return [...set].sort((a, b) => index(a) - index(b));
   }
-  // Physical layer positions: AtriumViaStack.physical when loaded, else a
+  // Physical layer positions: WaffleViaStack.physical when loaded, else a
   // stack spread evenly over the board thickness.
   function physical(doc, defs) {
-    const VS = globalThis.AtriumViaStack;
+    const VS = globalThis.WaffleViaStack;
     if (VS?.physical) { try { const P = VS.physical(doc, defs); if (P?.copper?.size) return P; } catch { /* fall back */ } }
     const keys = layerKeys(doc, defs), total = finite(doc.thickness) && doc.thickness > 0 ? doc.thickness : 1.6, t = .035;
     const copper = new Map(keys.map((k, n) => [k, {key: k, z: keys.length > 1 ? n * (total - t) / (keys.length - 1) : 0, t}]));
     return {copper, total, keys, estimated: true};
   }
   const spanOf = v => {
-    const VS = globalThis.AtriumViaStack;
+    const VS = globalThis.WaffleViaStack;
     if (VS?.spanOf) return VS.spanOf(v);
     const a = v.fromLayer, b = v.toLayer;
     if (!COPPER.test(a || "") || !COPPER.test(b || "") || a === b) return ["Top", "Bottom"];
@@ -94,7 +94,7 @@ globalThis.AtriumViaStubs = (() => {
   };
   function ruleSubject(via, span) {
     const at = [via.x, via.y];
-    const subject = globalThis.AtriumRules?.kit.copperSubject(via, null, "via", at);
+    const subject = globalThis.WaffleRules?.kit.copperSubject(via, null, "via", at);
     return {...(subject || via), layer: "Multi", span: span.map(index), at};
   }
 
@@ -149,7 +149,7 @@ globalThis.AtriumViaStubs = (() => {
     function maximum(via, span) {
       if (finite(options.max)) return options.max;
       try {
-        rules ??= globalThis.AtriumRules?.compiled(doc, {defs, project: options.project});
+        rules ??= globalThis.WaffleRules?.compiled(doc, {defs, project: options.project});
         return rules?.first("viaStub", ruleSubject(via, span))?.max ?? null;
       } catch { return null; }
     }
@@ -184,14 +184,14 @@ globalThis.AtriumViaStubs = (() => {
   }
 
   // ---------------------------------------------------------------- dialog
-  function el(tag, text, cls, attrs) { return AtriumNavCommon.elWithAttributes(tag, text, cls, attrs); }
+  function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
   function button(text, act, cls, title) { const b = el("button", text, cls); b.classList.add("ui-button"); b.type = "button"; b.onclick = act; if (title) b.title = title; return b; }
   const STATUS = {ok: "OK", over: "Back-drill", backdrilled: "Back-drilled", severed: "Cuts used layer", unused: "Unconnected"};
   function open(ctx) {
     const doc = ctx.doc;
     if (doc?.kind !== "pcb") { ctx.info?.("Open a board layout for the via stub report."); return null; }
     document.querySelectorAll("dialog.vstub-dialog").forEach(x => x.close());
-    const U = globalThis.Atrium?.units, unit = U ? U.normal(ctx.project?.units) : "mm";
+    const U = globalThis.Waffle?.units, unit = U ? U.normal(ctx.project?.units) : "mm";
     const fmt = mm => U ? U.value(mm, unit, unit === "mil" ? 1 : 3) + " " + unit : round(mm) + " mm"; // "0 mm", as elsewhere in the UI
     let max = DEFAULT_MAX, onlyIssues = false, rep = null;
     const d = el("dialog", null, "ui-dialog work-dialog vstub-dialog", {"aria-label": "Via stub report"});
@@ -249,7 +249,7 @@ globalThis.AtriumViaStubs = (() => {
       });
       if (!rows.length) { const tr = el("tr"), td = el("td", null, null, {colspan: "10"}), box = el("div", onlyIssues ? "No via needs attention." : "The board has no vias on a net.", "ui-empty vstub-empty", {"data-centred": ""}); td.append(box); tr.append(td); tbody.append(tr); }
     }
-    document.body.append(d); paint(); globalThis.AtriumShell?.adoptDialog?.(d); d.showModal();
+    document.body.append(d); paint(); globalThis.WaffleShell?.adoptDialog?.(d); d.showModal();
     return d;
   }
   return Object.freeze({DEFAULT_MAX, report, drc, setBackdrill, open, physical});

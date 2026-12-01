@@ -32,19 +32,19 @@ async function openModel(browser, model, dir, pressure) {
   const fixture = model === "board" ? "../pcb/dense-board.js" : "../schematic/sch-bench-project.js";
   await page.addScriptTag({path: path.join(__dirname, fixture)});
   const info = await page.evaluate(async model => {
-    const h = AtriumNavHost;
-    await AtriumLazy.need("AtriumUndoStore");
+    const h = WaffleNavHost;
+    await WaffleLazy.need("WaffleUndoStore");
     let project, focus, stats;
     if (model === "board") {
-      await AtriumLazy.need("AtriumPolygonPour");
-      const {d} = makeAtriumBenchmarkBoard();
-      project = Atrium.project("Soak board", AtriumParts.catalogue);
+      await WaffleLazy.need("WafflePolygonPour");
+      const {d} = makeWaffleBenchmarkBoard();
+      project = Waffle.project("Soak board", WaffleParts.catalogue);
       project.documents = [d];
       stats = {boardObjects: d.items.length, pours: 1};
-      d.items.push(AtriumPolygonPour.make([[1, 1], [18, 1], [18, 16], [1, 16]], {id: "soak-pour", layer: "Top", net: "GND", removeDeadCopper: false}));
+      d.items.push(WafflePolygonPour.make([[1, 1], [18, 1], [18, 16], [1, 16]], {id: "soak-pour", layer: "Top", net: "GND", removeDeadCopper: false}));
       focus = d.id;
       // Exercise the explicit Repour All transaction on a changed board.
-      AtriumPolygonPour.live.setMode("manual");
+      WafflePolygonPour.live.setMode("manual");
     } else {
       const generated = makeAtriumSchBenchProject({sheets: 100});
       project = generated.project;
@@ -61,7 +61,7 @@ async function openModel(browser, model, dir, pressure) {
   await fs.writeFile(baseline, (await projectZIP(JSON.parse(info.baseline))).buffer);
   if (model === "board") assert.equal(info.stats.boardObjects, 25600);
   else assert.equal(info.stats.sheets, 100);
-  const budget = await page.evaluate(() => AtriumUndoStore.stats().budget);
+  const budget = await page.evaluate(() => WaffleUndoStore.stats().budget);
   assert.equal(budget, (pressure ? 4 : 64) * mib, "editor undo budget");
   return {...state, pressure, model, baseline, name: info.name, fixture: info.stats, workers, visited: new Set(),
     counts: {edits: 0, undos: 0, redos: 0, repours: 0, drcs: 0, comparisons: 0, saves: 0, autosaves: 0, frames: 0, sheetPasses: 0}, samples: []};
@@ -69,16 +69,16 @@ async function openModel(browser, model, dir, pressure) {
 
 async function edit(s, round, ci) {
   const result = await s.page.evaluate(async ({model, round, ci, pressure}) => {
-    const h = AtriumNavHost, sheets = h.project().documents.filter(d => d.kind === "schematic");
+    const h = WaffleNavHost, sheets = h.project().documents.filter(d => d.kind === "schematic");
     // Visit all 100 sheets in the hour. CI revisits 12 evenly spread sheets in the same full project.
     const working = ci && sheets.length ? Array.from({length: 12}, (_, i) => sheets[Math.round(i * (sheets.length - 1) / 11)]) : sheets;
     const docs = model === "board" ? [h.doc().id] : Array.from({length: 3}, (_, i) => working[(round * 3 + i) % working.length].id);
     // After the first Save the project is a Format 2 folder session: its private drafts keep the edits.
-    const beforeSave = h.folderProject?.() ? {drafts: h.folderProject().draftMetrics().writes} : {saves: AtriumAutosave.stats().saves};
+    const beforeSave = h.folderProject?.() ? {drafts: h.folderProject().draftMetrics().writes} : {saves: WaffleAutosave.stats().saves};
     let marker, operations = 0, depth = 0;
     const position = i => i.points ? i.points[0][0] : i.x;
     for (const id of docs) {
-      const previousPass = globalThis.AtriumInsightsUI?.lastPass();
+      const previousPass = globalThis.WaffleInsightsUI?.lastPass();
       h.selectDocument(id);
       const items = h.doc().items;
       let targets;
@@ -112,7 +112,7 @@ async function edit(s, round, ci) {
         // Stay on the sheet while the editor finishes its normal deferred analysis.
         const end = performance.now() + 20000;
         while (true) {
-          const pass = globalThis.AtriumInsightsUI?.lastPass();
+          const pass = globalThis.WaffleInsightsUI?.lastPass();
           if (pass?.docId === id && pass !== previousPass) break;
           if (performance.now() >= end) throw Error("Sheet analysis did not finish on " + id);
           await new Promise(resolve => setTimeout(resolve, 100));
@@ -135,33 +135,33 @@ async function edit(s, round, ci) {
 async function repour(s) {
   const page = s.page;
   const previous = await page.evaluate(() => {
-    const h = AtriumNavHost, pp = AtriumPolygonPour;
+    const h = WaffleNavHost, pp = WafflePolygonPour;
     if (pp.current(h.doc(), h.defs(), {project: h.project()})) throw Error("Repour workload must start with stale copper");
     const at = pp.reuse.last?.at ?? 0;
     h.act("repour");
     return at;
   });
   await page.waitForFunction(previous => {
-    const h = AtriumNavHost, d = h.doc();
-    return AtriumPolygonPour.reuse.last?.at > previous && d.pcbDrawing?.pours?.some(p => p.polygon === "soak-pour") &&
-      AtriumPolygonPour.current(d, h.defs(), {project: h.project()});
+    const h = WaffleNavHost, d = h.doc();
+    return WafflePolygonPour.reuse.last?.at > previous && d.pcbDrawing?.pours?.some(p => p.polygon === "soak-pour") &&
+      WafflePolygonPour.current(d, h.defs(), {project: h.project()});
   }, previous, {timeout: 60000, polling: 300});
   s.counts.repours++;
 }
 
 async function drc(s) {
   const page = s.page;
-  await page.evaluate(() => AtriumNavHost.act("drc"));
-  await page.waitForFunction(() => globalThis.AtriumMessages?.isOpen() &&
-    AtriumMessages.messages().some(m => m.group === "DRC") && /rule violation/.test(document.querySelector("#status").textContent),
+  await page.evaluate(() => WaffleNavHost.act("drc"));
+  await page.waitForFunction(() => globalThis.WaffleMessages?.isOpen() &&
+    WaffleMessages.messages().some(m => m.group === "DRC") && /rule violation/.test(document.querySelector("#status").textContent),
     null, {timeout: 60000, polling: 250});
-  await page.evaluate(() => AtriumMessages.close());
+  await page.evaluate(() => WaffleMessages.close());
   s.counts.drcs++;
 }
 
 async function compare(s) {
   const page = s.page;
-  await page.evaluate(() => AtriumNavHost.act("compare"));
+  await page.evaluate(() => WaffleNavHost.act("compare"));
   const dialog = page.getByRole("dialog", {name: "Change table"});
   // Give the native file picker its real baseline file. A short-lived DevTools session releases
   // the browser-side reference to the removed input after every selection.
@@ -208,23 +208,23 @@ async function autosave(s, editResult, readBack) {
   // Editing starts the app's debounce and its IndexedDB writer; never force a flush.
   await page.waitForFunction(before => {
     if (before.drafts !== undefined) {
-      const d = AtriumNavHost.folderProject().draftMetrics();
+      const d = WaffleNavHost.folderProject().draftMetrics();
       if (d.error) throw Error(d.error);
       // The first edit writes a draft after the debounce; later drafts follow the autosave interval
       // (Preferences › General), so a queued write also counts.
       return d.writes > before.drafts || d.pending;
     }
-    const a = AtriumAutosave.stats();
+    const a = WaffleAutosave.stats();
     if (a.error) throw Error(a.error);
     return a.saves > before.saves && a.urgent === false;
   }, editResult.beforeSave, {timeout: 60000, polling: 350});
   // A recovery snapshot reads back as the edited project; a folder draft is confirmed by its write or queued write.
   if (readBack && editResult.beforeSave.drafts === undefined) {
     const recovered = await page.evaluate(async () => {
-      const list = (await AtriumAutosave.list()).filter(m => m.slot === AtriumAutosave.slot() && m.reason === "auto");
+      const list = (await WaffleAutosave.list()).filter(m => m.slot === WaffleAutosave.slot() && m.reason === "auto");
       const latest = list.sort((a, b) => b.ts - a.ts)[0];
       if (!latest) throw Error("Missing automatic recovery snapshot");
-      return (await AtriumAutosave.read(latest.id)).text;
+      return (await WaffleAutosave.read(latest.id)).text;
     });
     verifySaved(JSON.parse(recovered), s, editResult.marker);
   }
@@ -235,14 +235,14 @@ async function save(s, marker) {
   const [download] = await Promise.all([
     s.page.waitForEvent("download", {timeout: 60000}),
     // Save All: once the project is a folder session, Save writes only the active document (as in Altium).
-    s.page.evaluate(() => AtriumNavHost.act("save-all"))
+    s.page.evaluate(() => WaffleNavHost.act("save-all"))
   ]);
   // A browser Save downloads the project as a Format 2 ZIP; read it back through the native records.
   assert.match(download.suggestedFilename(), /\.zip$/);
   const {manifest, files} = await readProjectZIP(await fs.readFile(await download.path()));
   verifySaved(projectFromRecords(manifest, name => files.get(name), {nativeAssets: true}), s, marker);
   await download.delete();
-  await s.page.waitForFunction(() => !AtriumNavHost.isDirty());
+  await s.page.waitForFunction(() => !WaffleNavHost.isDirty());
   s.counts.saves++;
 }
 
@@ -250,7 +250,7 @@ async function sample(s, start) {
   const {page, cdp} = s;
   // Render the same view and alternating pan at every checkpoint, with a real refresh between moves.
   const frames = await page.evaluate(async ({model, frameCount}) => {
-    const h = AtriumNavHost;
+    const h = WaffleNavHost;
     if (model === "schematic") h.selectDocument("sheet-s1");
     if (document.visibilityState !== "visible") throw Error("Cannot sample a hidden canvas");
     const next = () => new Promise(resolve => requestAnimationFrame(resolve));
@@ -277,11 +277,11 @@ async function sample(s, start) {
     detached = detachedNodes.reduce((count, tree) => count + tree.retainedNodeIds.length, 0);
   } finally { await inspector.detach(); }
   const u = await page.evaluate(model => {
-    const {bytes, shadow, budget, records} = AtriumUndoStore.stats(), {history, future} = AtriumNavHost.undoSteps();
+    const {bytes, shadow, budget, records} = WaffleUndoStore.stats(), {history, future} = WaffleNavHost.undoSteps();
     const result = {undoBytes: bytes, shadowBytes: shadow, undoBudget: budget, records, steps: history.length, redoSteps: future.length};
     if (model === "schematic") {
-      const engine = AtriumInsightsUI.engine();
-      result.indexedSheets = AtriumNavHost.project().documents.filter(d => d.kind === "schematic" && engine.state(d.id)).length;
+      const engine = WaffleInsightsUI.engine();
+      result.indexedSheets = WaffleNavHost.project().documents.filter(d => d.kind === "schematic" && engine.state(d.id)).length;
     }
     return result;
   }, s.model);
@@ -339,7 +339,7 @@ async function main() {
     report.elapsedSeconds = (performance.now() - start) / 1000;
     report.ended = new Date().toISOString();
     for (const s of sessions) {
-      const stepLimit = await s.page.evaluate(() => AtriumUndoStore.limits.MAX_STEPS);
+      const stepLimit = await s.page.evaluate(() => WaffleUndoStore.limits.MAX_STEPS);
       const summary = assess(s.samples, seconds, s.model, stepLimit);
       report.results[s.model] = {...summary, counts: s.counts, visitedDocuments: s.visited.size, maxUndoChain: s.maxUndoChain, workerLifecycle: s.workers};
       const {failures} = summary;

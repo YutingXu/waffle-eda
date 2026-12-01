@@ -3,23 +3,23 @@
 // schematics and boards. They place the editor clipboard through the editor's paste tool,
 // so the copies float on the cursor until a click.
 //
-//   AtriumPasteSpecial.build(project, doc, clip, defs, options) -> a paste plan
+//   WafflePasteSpecial.build(project, doc, clip, defs, options) -> a paste plan
 //     options: {designators:"reannotate"|"keep"|"increment", labels:"keep"|"increment",
 //               step:1, keepNets:true, count:1, dx:0, dy:0}
-// A plan is what AtriumEditSelection.prepare returns ({items, defs, bounds, commit(at)}):
+// A plan is what WaffleEditSelection.prepare returns ({items, defs, bounds, commit(at)}):
 // items are relative to the click point, commit adds them and returns their ids. Copy k
 // (0-based) of an array sits at (k·dx, k·dy) and steps its names by (k + 1)·step.
-globalThis.AtriumPasteSpecial = (() => {
+globalThis.WafflePasteSpecial = (() => {
   const LABEL_KINDS = new Set(["netlabel", "port", "offsheet"]);
   const sig = def => {const {id, ...rest} = def || {}; return JSON.stringify(rest);};
-  const step = (t, n) => globalThis.AtriumSchPlace ? AtriumSchPlace.increment(t, n) : String(t).replace(/(\d+)$/, d => String(Math.max(0, +d + n)));
+  const step = (t, n) => globalThis.WaffleSchPlace ? WaffleSchPlace.increment(t, n) : String(t).replace(/(\d+)$/, d => String(Math.max(0, +d + n)));
   function nextFree(name, used, n = 1) {
     let t = String(name || "U1"); if (!/\d$/.test(t)) t += "1";
     for (let guard = 0; used.has(t.toUpperCase()) && guard < 100000; guard++) t = step(t, n > 0 ? n : 1);
     return t;
   }
   function build(project, doc, clip, defs, o = {}) {
-    const ES = globalThis.AtriumEditSelection, A = globalThis.Atrium;
+    const ES = globalThis.WaffleEditSelection, A = globalThis.Waffle;
     if (!clip?.items?.length) throw Error("Copy or cut objects first, then paste them.");
     const count = Math.max(1, Math.min(500, Math.round(+o.count || 1))), inc = Number.isFinite(+o.step) && +o.step ? Math.round(+o.step) : 1;
     const mode = o.designators || "reannotate", dx = +o.dx || 0, dy = +o.dy || 0;
@@ -59,8 +59,8 @@ globalThis.AtriumPasteSpecial = (() => {
   }
 
   // ------------------------------------------------------------------ editor glue
-  const H = () => globalThis.AtriumNavHost;
-  const el = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
+  const H = () => globalThis.WaffleNavHost;
+  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   let last = {designators:"reannotate", labels:"keep", step:1, keepNets:true, count:4, dx:null, dy:0};
   function clipboard() {
     const clip = H()?.clipboard?.();
@@ -83,7 +83,7 @@ globalThis.AtriumPasteSpecial = (() => {
   function dialog(array) {
     const h = H(), clip = clipboard();
     if (!clip) return;
-    const unit = h.units?.() || "mm", U = Atrium.units, grid = h.doc().grid || 1;
+    const unit = h.units?.() || "mm", U = Waffle.units, grid = h.doc().grid || 1;
     const d = el("dialog", null, "message-dialog ps-dialog"); d.setAttribute("aria-label", array ? "Paste Array" : "Paste Special");
     const form = el("form"), title = el("h2", array ? "Paste Array" : "Paste Special");
     form.method = "dialog"; form.append(title);
@@ -118,7 +118,7 @@ globalThis.AtriumPasteSpecial = (() => {
       last = {...last, ...o};
       d.close(); start(o);
     };
-    globalThis.AtriumShell?.adoptDialog?.(d, {title, body:form, actions, initialFocus:des});
+    globalThis.WaffleShell?.adoptDialog?.(d, {title, body:form, actions, initialFocus:des});
     d.showModal(); des.focus();
   }
   function install(h) {
@@ -126,6 +126,6 @@ globalThis.AtriumPasteSpecial = (() => {
     h.registerAction("paste-array", () => dialog(true));
     h.registerAction("rubber-stamp", () => start({designators:"reannotate", labels:"keep", keepNets:true}, true));
   }
-  if (globalThis.AtriumNavHost) install(globalThis.AtriumNavHost);
+  if (globalThis.WaffleNavHost) install(globalThis.WaffleNavHost);
   return Object.freeze({build, install});
 })();

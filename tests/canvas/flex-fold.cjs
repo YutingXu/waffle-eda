@@ -4,7 +4,7 @@
 // order, mesh slicing, and folding a real STEP mesh with components.
 const assert=require("node:assert/strict");
 for(const m of ["model","parts","pcb-appearance","pcb-pours","rules","stackup","board-shape","rigid-flex","zip","fab-outputs","step-export","flex-fold"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const S=AtriumStackup,RF=AtriumRigidFlex,F=AtriumFlexFold,A=Atrium;
+const S=WaffleStackup,RF=WaffleRigidFlex,F=WaffleFlexFold,A=Waffle;
 const near=(a,b,e=1e-6,m)=>assert.ok(Math.abs(a-b)<=e,(m?m+": ":"")+a+" vs "+b);
 const dist=(p,q)=>Math.hypot(p[0]-q[0],p[1]-q[1],p[2]-q[2]);
 
@@ -92,7 +92,7 @@ function board(bends){
   const fp={id:"fp",name:"R",footprint:{shapes:[],pads:[{x:-1,y:0,w:.8,h:.8,number:"1",shape:"rect",layer:"Top"},{x:1,y:0,w:.8,h:.8,number:"2",shape:"rect",layer:"Top"}]}};
   project.library.push(fp);project.documents.push(doc);
   doc.items.push({id:"R1",kind:"part",def:"fp",ref:"R1",value:"",x:10,y:15,angle:0,pinNets:{}},{id:"R2",kind:"part",def:"fp",ref:"R2",value:"",x:90,y:15,angle:0,pinNets:{}});
-  const model=AtriumSTEP.model(project,doc,{copper:true,silk:false}),meshed=AtriumSTEP.mesh(model,{tolerance:.02});
+  const model=WaffleSTEP.model(project,doc,{copper:true,silk:false}),meshed=WaffleSTEP.mesh(model,{tolerance:.02});
   const t0=Date.now(),folded=F.fold(meshed.parts,{doc,project,thickness:model.board.thickness,t:1}),ms=Date.now()-t0;
   assert.equal(folded.length,meshed.parts.length);
   const zmax=parts=>Math.max(...parts.filter(p=>p.kind==="board").map(p=>{let m=-Infinity;for(let i=2;i<p.positions.length;i+=3)m=Math.max(m,p.positions[i]);return m;}));

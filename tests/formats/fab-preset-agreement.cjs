@@ -8,7 +8,7 @@
 const assert = require("node:assert/strict");
 for (const m of ["model", "connectivity", "parts", "impedance", "stackup", "viastack", "polygon-pour", "query", "altium-rules", "rules", "rule-groups", "rigid-flex",
   "fab-presets", "fab-presets/jlcpcb", "fab-profiles", "rule-sets", "templates", "fab-presets-start"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const F = AtriumFabProfiles, FP = AtriumFabPresets, T = AtriumTemplates, RS = AtriumRuleSets, R = AtriumRules, A = Atrium;
+const F = WaffleFabProfiles, FP = WaffleFabPresets, T = WaffleTemplates, RS = WaffleRuleSets, R = WaffleRules, A = Waffle;
 const COVERED = new Set(FP.ruleRecords(FP.get("jlcpcb-2l")).map(r => r.type));
 // The board's fab rules without ids that only differ by origin: what DRC checks.
 const fabRules = rules => R.normalize(rules).list.filter(r => COVERED.has(r.type) && /^fp-/.test(R.presetRuleKey(r)))

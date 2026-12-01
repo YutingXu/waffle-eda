@@ -12,8 +12,8 @@
 // Boards keep their copper as it is: tracks stay put and the ratsnest follows the moved
 // pads (Altium's behaviour). Schematics stay connected: wire ends, labels and junctions at
 // moved pins follow them, with an elbow as when a part is dragged.
-globalThis.AtriumSwap = (() => {
-  const A=()=>globalThis.Atrium;
+globalThis.WaffleSwap = (() => {
+  const A=()=>globalThis.Waffle;
   const round=v=>Math.round(v*1e6)/1e6+0;
   const geom=(def,kind)=>kind==="pcb"?def?.footprint:def?.symbol;
   const terminals=(def,kind)=>{const g=geom(def,kind);return g?.pads||g?.pins||[];};
@@ -313,12 +313,12 @@ globalThis.AtriumSwap = (() => {
   }
   // A small searchable list. Enter takes the first match; arrows move; Esc closes.
   function pick(title,items,choose){
-    const doc=globalThis.document,el=(t,x,c)=>AtriumNavCommon.elementIn(doc, t, x, c);
+    const doc=globalThis.document,el=(t,x,c)=>WaffleNavCommon.elementIn(doc, t, x, c);
     const d=el("dialog",null,"work-dialog swap-pick");d.setAttribute("aria-label",title);
     const search=el("input");search.type="search";search.placeholder="Filter";search.setAttribute("aria-label","Filter");
     const list=el("div",null,"ui-list swap-list");list.setAttribute("role","listbox");
     const foot=el("div",null,"work-actions"),cancel=el("button","Cancel");cancel.type="button";cancel.onclick=()=>d.close();foot.append(cancel);
-    const find=AtriumUI.searchField(search,{cls:"swap-find",type:true});d.append(el("h2",title),find,list,foot);
+    const find=WaffleUI.searchField(search,{cls:"swap-find",type:true});d.append(el("h2",title),find,list,foot);
     function render(){
       const q=search.value.trim().toLowerCase();list.replaceChildren();
       for(const it of items){
@@ -336,7 +336,7 @@ globalThis.AtriumSwap = (() => {
       if(e.key==="Enter"&&doc.activeElement===search){e.preventDefault();(buttons.find(b=>!b.classList.contains("swap-current"))||buttons[0])?.click();}
       else if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();if(i<=0&&e.key==="ArrowUp")search.focus();else buttons[Math.min(buttons.length-1,i+(e.key==="ArrowDown"?1:-1))]?.focus();}
     });
-    globalThis.AtriumShell?.adoptDialog?.(d, {title:d.firstElementChild, body:[find,list], actions:foot, initialFocus:search});
+    globalThis.WaffleShell?.adoptDialog?.(d, {title:d.firstElementChild, body:[find,list], actions:foot, initialFocus:search});
     d.onclose=()=>d.remove();render();doc.body.append(d);d.showModal();search.focus();
     return true;
   }

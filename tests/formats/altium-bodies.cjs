@@ -8,10 +8,10 @@ for (const module of ["model", "board-shape", "source-file", "altium-ids", "alti
 
 const {reopenAltium} = require("../support/altium-folder.cjs");
 require("../support/3d-geometry.cjs");
-const A = Atrium, S = AtriumSTEP, I = AtriumSTEPImport, V = Atrium3D, U = AtriumUndoStore;
+const A = Waffle, S = WaffleSTEP, I = WaffleSTEPImport, V = Waffle3D, U = WaffleUndoStore;
 const dir = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
 const name = "PiDP11IOExpander.PcbDoc", original = new Uint8Array(fs.readFileSync(path.join(dir, name)));
-const enc = new TextEncoder(), fmt = AtriumImportFormats;
+const enc = new TextEncoder(), fmt = WaffleImportFormats;
 const projectFor = parsed => ({...A.project("Bodies"), documents: parsed.documents, library: parsed.library});
 const records = doc => doc.items.flatMap(i => i.bodies3d || []).concat(doc.bodies3d || []);
 const near = (a, b, tolerance = .00002) => assert.ok(Math.abs(a - b) <= tolerance, a + " versus " + b);
@@ -35,17 +35,17 @@ function nativeBodySignature(content) {
       ticks("MODEL.2D.X"), ticks("MODEL.2D.Y"), ticks("MODEL.3D.DZ"), ...angles, p.ISSHAPEBASED,
       +p.MAINCONTOURVERTEXCOUNT, +p.HOLECOUNT, ...vertices];
   });
-  return AtriumSourceFile.sha256(enc.encode(JSON.stringify(measured)));
+  return WaffleSourceFile.sha256(enc.encode(JSON.stringify(measured)));
 }
 
 async function checkBodyWorker() {
-  const globals = ["Worker","Blob","URL","DecompressionStream","AtriumWorkerPool"], saved = globals.map(k => globalThis[k]);
+  const globals = ["Worker","Blob","URL","DecompressionStream","WaffleWorkerPool"], saved = globals.map(k => globalThis[k]);
   const counts = {start:0, stop:0, sent:[]};
   globalThis.Blob = class {constructor(parts) {this.source = parts.join("");}};
   globalThis.URL = {createObjectURL:blob => blob.source, revokeObjectURL() {}};
-  // The asset reader starts its worker through AtriumWorkerPool.blobWorker. This stand-in launches
+  // The asset reader starts its worker through WaffleWorkerPool.blobWorker. This stand-in launches
   // the same Blob worker without the pool's 30 s URL timer, which would outlive the stubbed URL.
-  globalThis.AtriumWorkerPool = {blobWorker: source => new Worker(URL.createObjectURL(new Blob([source])))};
+  globalThis.WaffleWorkerPool = {blobWorker: source => new Worker(URL.createObjectURL(new Blob([source])))};
   globalThis.DecompressionStream ||= class {};
   globalThis.Worker = class {
     constructor(source) {
@@ -79,8 +79,8 @@ async function checkBodyWorker() {
 
 async function run() {
   let inflations = 0;
-  globalThis.AtriumImportFormats = {...fmt, stepText(asset) { inflations++; return fmt.stepText(asset); }};
-  const parsed = AtriumIO.read(name, original), project = projectFor(parsed), doc = parsed.documents[0];
+  globalThis.WaffleImportFormats = {...fmt, stepText(asset) { inflations++; return fmt.stepText(asset); }};
+  const parsed = WaffleIO.read(name, original), project = projectFor(parsed), doc = parsed.documents[0];
   assert.equal(doc.bodyModelVersion, 1);
   assert.equal(records(doc).length, 23); assert.equal(doc.bodyModels.length, 8);
   assert.deepEqual(new Set(records(doc).map(b => b.modelId)), new Set(doc.bodyModels.map(a => a.id)));
@@ -93,7 +93,7 @@ async function run() {
       Blob.prototype.stream = () => { throw Error("The I/O read operation failed."); };
       const a = doc.bodyModels[0];
       const text = await I.decodeAsset(a, 32 * 1048576);
-      assert.equal(AtriumSourceFile.sha256(enc.encode(text)), "68d05d5fa0eb9b21b39e90eb3070db583843c3a91a639fb6e64454388c12769b");
+      assert.equal(WaffleSourceFile.sha256(enc.encode(text)), "68d05d5fa0eb9b21b39e90eb3070db583843c3a91a639fb6e64454388c12769b");
       await assert.rejects(() => I.decodeAsset(a, 32768), /exceeds/);
     } finally { Blob.prototype.stream = stream; }
   }
@@ -104,7 +104,7 @@ async function run() {
   assert.ok(savedDoc.bodyModels.every(m=>m.model?.sha256 && !m.stepText && !m.zlib));
   assert.deepEqual(records(savedDoc).map(b=>[b.sourceRecord,b.shapeRecord,b.modelId]),
     records(doc).map(b=>[b.sourceRecord,b.shapeRecord,b.modelId]));
-  assert.deepEqual(AtriumSourceCopy.prepare(savedDoc,stored.project.library,original,{provenance:stored.retained}).bytes,original);
+  assert.deepEqual(WaffleSourceCopy.prepare(savedDoc,stored.project.library,original,{provenance:stored.retained}).bytes,original);
   U.reset();
   const history = [], future = [], mark = () => U.mark(project, {current: doc.id});
   const before = mark(), cache = V.meshFor(project, doc, 0, false), track = doc.items.find(i => i.kind === "track");
@@ -123,15 +123,15 @@ async function run() {
   assert.equal(inflations, 0, "opening, saving, editing, undoing and redoing do not inflate STEP");
   // A supported binary track edit must leave every original model, flat body
   // and exact shape stream bit-for-bit intact, including the unused models.
-  const copy = AtriumSourceCopy.prepare(doc, project.library, original);
+  const copy = WaffleSourceCopy.prepare(doc, project.library, original);
   assert.equal(copy.records.length, 1);
-  const sourceStreams = AtriumIO.streams(original), copyStreams = AtriumIO.streams(copy.bytes);
+  const sourceStreams = WaffleIO.streams(original), copyStreams = WaffleIO.streams(copy.bytes);
   for (const [k, v] of sourceStreams) if (/^(?:models|(?:shapebased)?componentbodies6)\//.test(k)) assert.deepEqual(copyStreams.get(k), v);
-  const copyBoard = AtriumIO.read(name, copy.bytes).documents[0];
+  const copyBoard = WaffleIO.read(name, copy.bytes).documents[0];
   near(copyBoard.items.find(i => i.sourceRecord === track.sourceRecord).width, track.width);
   assert.equal(records(copyBoard).length, 23); assert.equal(inflations, 0);
   const legacy = {...doc, bodyModels: assets.map(({checksum,...a}) => a)};
-  assert.deepEqual(AtriumSourceCopy.prepare(legacy, project.library, original).bytes, copy.bytes, "earlier imports keep the source checksums");
+  assert.deepEqual(WaffleSourceCopy.prepare(legacy, project.library, original).bytes, copy.bytes, "earlier imports keep the source checksums");
   await V.loadBodyMeshes(cache, I);
   assert.equal(cache.pendingBodies.size, 0); assert.ok(cache.bodyBytes > 0);
   assert.equal(new Set(cache.meshed.parts.filter(p => p.bodyRecord).map(p => p.bodyRecord)).size, 23);
@@ -150,7 +150,7 @@ async function run() {
   for (const [i,asset] of doc.bodyModels.entries()) {
     const recovered=reopened.documents[0].bodyModels[i];
     assert.equal(recovered.stepText,fmt.stepText(asset));
-    assert.equal(AtriumSourceFile.sha256(enc.encode(recovered.stepText)),recovered.model.sha256);
+    assert.equal(WaffleSourceFile.sha256(enc.encode(recovered.stepText)),recovered.model.sha256);
   }
   const prior = inflations;
   for (const asset of reopened.documents[0].bodyModels) assert.equal(await I.loadAsset(asset), I.cachedAsset(asset));
@@ -176,7 +176,7 @@ async function run() {
   assert.equal(inflations, repeated, "a second export reuses parsed STEP B-reps");
   const reopenedSTEP = I.ensure(out.data);
   assert.ok(reopenedSTEP.stats.solids >= 24); assert.ok(reopenedSTEP.parts.some(p => p.indices.length > 0));
-  const bundle = AtriumAltiumExport.exportProject(project), board = bundle.files.find(f => /\.PcbDoc$/i.test(f.name));
+  const bundle = WaffleAltiumExport.exportProject(project), board = bundle.files.find(f => /\.PcbDoc$/i.test(f.name));
   assert.equal(nativeBodySignature(board.content), "46b68eb1044edbdc3eeaf2a5026a82b5017a2e8c922e18a0d258fa8ea94373c2");
   const bodyRows = board.content.split(/\r?\n/).filter(row => row.startsWith("|RECORD=ComponentBody|"));
   assert.equal(bodyRows.length, 23);
@@ -184,13 +184,13 @@ async function run() {
     "Designer’s linked-model fields describe the external STEP members");
   assert.match(bundle.diagnostics.join("\n"), /plain extrusions/);
   assert.match(bundle.diagnostics.join("\n"), /Altium source copy/);
-  const ascii = AtriumIO.read(board.name, board.bytes), sidecars = bundle.files.filter(f => /\.step$/i.test(f.name));
+  const ascii = WaffleIO.read(board.name, board.bytes), sidecars = bundle.files.filter(f => /\.step$/i.test(f.name));
   assert.equal(sidecars.length, 8); assert.equal(records(ascii.documents[0]).length, 23);
   const indices = d => records(d).map(b => [b.sourceRecord, b.shapeRecord, b.modelId].join(" ")).sort();
   assert.deepEqual(indices(ascii.documents[0]), indices(doc));
   const restoreWorker = require("../support/import-worker.cjs")();
   const opened = {n: 0};
-  await AtriumImport.attachBodyModels([ascii], [{name: board.name}], sidecars.map(f => file(f, opened)), {check() {}});
+  await WaffleImport.attachBodyModels([ascii], [{name: board.name}], sidecars.map(f => file(f, opened)), {check() {}});
   restoreWorker();
   assert.equal(opened.n, 8); assert.ok(ascii.documents[0].bodyModels.every(a => a.stepText));
   const refs = new Map(ascii.documents[0].bodyModels.map(a => [a.id, a]));
@@ -204,7 +204,7 @@ async function run() {
   const body = "RECORD=ComponentBody|COMPONENT=0|LAYER=MECHANICAL1|BODYPROJECTION=1";
   const source = [pack, component, body + "|IDENTIFIER=Pocket|MODELID=extr|MODEL.MODELTYPE=0|MODEL.EXTRUDED.MINZ=0.4mm|MODEL.EXTRUDED.MAXZ=2.4mm" + outline + hole,
     body + "|MODELID=external|MODEL.MODELTYPE=1|MODEL.FILENAME=models/tray.step|MODEL.2D.X=10mm|MODEL.2D.Y=10mm|MODEL.2D.ROTATION=90|MODEL.3D.ROTZ=90|MODEL.3D.DZ=0.8mm" + outline].join("\r\n");
-  const ext = AtriumIO.read("p.PcbDoc", enc.encode(source)), ed = ext.documents[0], ep = projectFor(ext), owner = ed.items.find(i => i.kind === "part");
+  const ext = WaffleIO.read("p.PcbDoc", enc.encode(source)), ed = ext.documents[0], ep = projectFor(ext), owner = ed.items.find(i => i.kind === "part");
   const unresolved = S.model(ep, ed, opts);
   assert.equal(unresolved.parts.length, 1); assert.match(unresolved.notes.join(" "), /Unresolved STEP body/);
   const prism = unresolved.parts[0]; assert.equal(prism.side, "Bottom"); assert.equal(prism.body.loops.length, 2);
@@ -226,12 +226,12 @@ async function run() {
   const paths = ["/models/tray.step", "../models/tray.step", "file:///models/tray.step", "C:\\models\\tray.step"];
   for (const unsafe of paths) {
     ed.bodyModels[0].file = unsafe;
-    await AtriumImport.attachBodyModels([ext], [design], [selected], {check() {}}); assert.equal(reads, 0);
+    await WaffleImport.attachBodyModels([ext], [design], [selected], {check() {}}); assert.equal(reads, 0);
   }
   ed.bodyModels[0].file = "models/tray.step";
-  await AtriumImport.attachBodyModels([ext], [design], [selected, choice("boards/MODELS/TRAY.STEP")], {check() {}});
+  await WaffleImport.attachBodyModels([ext], [design], [selected, choice("boards/MODELS/TRAY.STEP")], {check() {}});
   assert.equal(reads, 0, "ambiguous choices cannot silently supply a model");
-  await AtriumImport.attachBodyModels([ext], [design], [choice("other/models/tray.step"), selected], {check() {}});
+  await WaffleImport.attachBodyModels([ext], [design], [choice("other/models/tray.step"), selected], {check() {}});
   assert.equal(reads, 1);
   const resolved = S.model(ep, ed, opts), modelBody = resolved.parts.find(p => p.source === "model");
   assert.equal(modelBody.side, "Bottom"); near(modelBody.model.placement.origin[2], .8);
@@ -240,8 +240,8 @@ async function run() {
   const backMesh = I.ensure(combined); assert.ok(backMesh.stats.solids >= 2);
   const nativeMesh = V.buildScene({parts:S.mesh(resolved).parts.filter(p => p.bodyRecord)});
   backMesh.bbox.forEach((v,k) => near(v, nativeMesh.box[k], .001));
-  const bodyAscii = AtriumAltiumExport.exportBoard(ep, ed);
-  const again = AtriumIO.read(bodyAscii.name, bodyAscii.bytes);
+  const bodyAscii = WaffleAltiumExport.exportBoard(ep, ed);
+  const again = WaffleIO.read(bodyAscii.name, bodyAscii.bytes);
   assert.match(bodyAscii.content, /\|HOLE0VERTEXCOUNT=4\|H0VX0=/);
   assert.match(bodyAscii.content, /\|IDENTIFIER=80,111,99,107,101,116\|/);
   assert.match(bodyAscii.content, /\|MODEL\.NAME=tray\.step\|/);
@@ -252,31 +252,31 @@ async function run() {
   holeAfter.forEach((p,k) => p.forEach((v,j) => near(v,holeBefore[k][j],.000003)));
   ed.bodyModels.push({id: "another-source-guid", file: "models/tray.step"});
   owner.bodies3d.push({...owner.bodies3d[1], modelId: "another-source-guid", sourceRecord: "componentbodies6/data#9"});
-  await AtriumImport.attachBodyModels([ext], [design], [selected], {check() {}});
+  await WaffleImport.attachBodyModels([ext], [design], [selected], {check() {}});
   assert.deepEqual(ed.bodyModels[1], {id: "another-source-guid", file: "models/tray.step", assetId: "external"});
   const duplicates = S.model(ep, ed, opts).parts.filter(p => p.model);
   assert.equal(duplicates[0].model.asset, duplicates[1].model.asset);
   assert.equal(duplicates[0].model.data, duplicates[1].model.data);
   assert.equal((await S.buildAsync(ep, ed, opts)).data, S.build(ep, ed, opts).data);
-  assert.equal(AtriumAltiumExport.exportProject(ep).files.filter(f => /\.step$/i.test(f.name)).length, 1);
+  assert.equal(WaffleAltiumExport.exportProject(ep).files.filter(f => /\.step$/i.test(f.name)).length, 1);
   const collision = JSON.parse(JSON.stringify(ep)), collisionDoc = collision.documents[0];
   const other = {...collisionDoc.bodyModels[0], id: "different-payload", file: "another/TRAY.STEP"};
   other.stepText = other.stepText.replace("Tray.step", "New.step");
   collisionDoc.bodyModels.push(other);
   const bodyOwner = collisionDoc.items.find(i => i.bodies3d);
   bodyOwner.bodies3d.push({...bodyOwner.bodies3d[1], modelId: other.id});
-  const collisionFiles = AtriumAltiumExport.exportProject(collision).files;
+  const collisionFiles = WaffleAltiumExport.exportProject(collision).files;
   const memberNames = collisionFiles.filter(f => /\.step$/i.test(f.name)).map(f => f.name.toLowerCase()).sort();
   assert.deepEqual(memberNames, ["tray-2.step", "tray.step"], "different source payloads retain distinct portable names");
   assert.match(collisionFiles.find(f => /\.PcbDoc$/i.test(f.name)).content, /MODEL\.NAME=TRAY-2\.STEP\|/);
   // A portable library keeps its authored local bodies; two placements use
   // the same source mesh. Footprint assets remain available after native reopen.
-  const library = AtriumIO.read("pack.PcbLib", enc.encode(source));
+  const library = WaffleIO.read("pack.PcbLib", enc.encode(source));
   const libraryFile = {name: "pack.PcbLib", altiumPath: "libraries/pack.PcbLib"};
   const rootModel = choice("models/tray.step");
-  await AtriumImport.attachBodyModels([library], [libraryFile], [rootModel, choice("libraries/models/tray.step")], {check() {}});
+  await WaffleImport.attachBodyModels([library], [libraryFile], [rootModel, choice("libraries/models/tray.step")], {check() {}});
   assert.ok(!library.library[0].footprint.bodyModels[0].stepText, "two valid relative resolutions are ambiguous");
-  await AtriumImport.attachBodyModels([library], [libraryFile], [rootModel], {check() {}});
+  await WaffleImport.attachBodyModels([library], [libraryFile], [rootModel], {check() {}});
   const fp = library.library[0].footprint;
   assert.equal(fp.bodies3d.length, 2); assert.ok(fp.bodyModels[0].stepText);
   const placed = A.sheet("pcb", "Placed"), lp = {...A.project("Placed"), documents: [placed], library: library.library};
@@ -294,10 +294,10 @@ async function run() {
   const libCache = V.meshFor(restored, restored.documents[0], 0, false);
   assert.equal(libCache.pendingBodies.size, 1); await V.loadBodyMeshes(libCache, I);
   assert.equal(V.buildScene(libCache.meshed).parts.length, 4);
-  const exportLibrary = AtriumAltiumExport.exportProject(restored);
+  const exportLibrary = WaffleAltiumExport.exportProject(restored);
   assert.equal(exportLibrary.files.filter(f => /\.step$/i.test(f.name)).length, 1);
   const boardFile = exportLibrary.files.find(f => /\.PcbDoc$/i.test(f.name));
-  assert.equal(records(AtriumIO.read(boardFile.name, boardFile.bytes).documents[0]).length, 4);
+  assert.equal(records(WaffleIO.read(boardFile.name, boardFile.bytes).documents[0]).length, 4);
   assert.equal((await S.buildAsync(restored, restored.documents[0], opts)).data, S.build(restored, restored.documents[0], opts).data);
   const broken = {...assets[0], zlib: assets[0].zlib.slice(0, -8) + "AAAAAAAA"};
   assert.throws(() => fmt.stepBytes(broken), /checksum|compressed/i);

@@ -2,7 +2,7 @@
 
 // The editor, workers and detached output jobs resolve the same authored owners.
 // View state (camera, visible layers, selection and render preferences) stays outside this module.
-globalThis.AtriumResolvedGeometry = (() => {
+globalThis.WaffleResolvedGeometry = (() => {
   const G = globalThis, bindings = new WeakMap(), views = new WeakMap(), lineage = new WeakMap();
   const historyLimit = 24;
   let generation = 0;
@@ -12,9 +12,9 @@ globalThis.AtriumResolvedGeometry = (() => {
     if (!api) throw Error(name + " is required to resolve board geometry");
     return api;
   };
-  const curves = () => module("AtriumGeometryCurves");
-  const material = () => module("AtriumGeometryMaterial");
-  const clone = value => G.Atrium.clone(value);
+  const curves = () => module("WaffleGeometryCurves");
+  const material = () => module("WaffleGeometryMaterial");
+  const clone = value => G.Waffle.clone(value);
   const immutable = value => {
     if (value && typeof value === "object" && !Object.isFrozen(value)) {
       for (const child of Array.isArray(value) ? value : Object.values(value)) immutable(child);
@@ -56,7 +56,7 @@ globalThis.AtriumResolvedGeometry = (() => {
   }
 
   function graphic(ctx, shape, member, transform) {
-    const PCB = module("AtriumPCBAppearance"), width = PCB.shapeStrokeWidth(shape);
+    const PCB = module("WafflePCBAppearance"), width = PCB.shapeStrokeWidth(shape);
     const layer = shape.layer || "Top", net = shape.net || null;
     const role = shape.keepout || /^keep-?out/i.test(layer) ? "keepout" :
       /silk|overlay/i.test(layer) ? "legend" : "drawing";
@@ -66,14 +66,14 @@ globalThis.AtriumResolvedGeometry = (() => {
     });
   }
   function copperInk(pour) {
-    const contours = module("AtriumPCBPours").contourEdges(pour);
+    const contours = module("WafflePCBPours").contourEdges(pour);
     return contours[0]?.length ? region(contours[0], contours.slice(1)) : null;
   }
   function collectInk(ctx, geometry) {
-    const {doc, item} = ctx, PCB = module("AtriumPCBAppearance");
+    const {doc, item} = ctx, PCB = module("WafflePCBAppearance");
     if (!item) {
       if (geometry.copperProblem) ctx.diagnose(["pour"], geometry.copperProblem);
-      const S = module("AtriumBoardShape"), shape = S.fresh(doc);
+      const S = module("WaffleBoardShape"), shape = S.fresh(doc);
       if (geometry.panelProfile) {
         const {outer, holes, cutouts, segs} = geometry.panelProfile;
         for (const [index, contour] of (segs?.outer || outer.map(points => toLines(points, true))).entries())
@@ -106,7 +106,7 @@ globalThis.AtriumResolvedGeometry = (() => {
     } else if (item.kind === "graphic") {
       if (item.dimension) {
         if (item.dimension.export !== false)
-          for (const [i, g] of module("AtriumPCBDraw").dimensionPrimitives(item, {units: ctx.project.units}).entries())
+          for (const [i, g] of module("WafflePCBDraw").dimensionPrimitives(item, {units: ctx.project.units}).entries())
             graphic(ctx, g, ["dimension", String(i)]);
       } else graphic(ctx, item, []);
       for (const opening of PCB.traceOpenings(item, item.layer)) {
@@ -197,8 +197,8 @@ globalThis.AtriumResolvedGeometry = (() => {
     collectInk(ctx, geometry);
     // Tracks publish copper and any explicit trace openings together.
     if (!artworkOnly && item?.kind !== "track") {
-      module("AtriumMaskOpenings").collect(ctx);
-      module("AtriumPCBText").collect(ctx);
+      module("WaffleMaskOpenings").collect(ctx);
+      module("WafflePCBText").collect(ctx);
     }
     const {bores, diagnostics: drilling} = artworkOnly ? noDrilling : resolveDrilling(row);
     if (bores.length) {
@@ -231,7 +231,7 @@ globalThis.AtriumResolvedGeometry = (() => {
     return Object.freeze(Object.fromEntries(filmFields.filter(k => values[k] !== undefined).map(k => [k, values[k]])));
   }
   function stamp(project, doc, sources) {
-    const U = G.AtriumUndoStore;
+    const U = G.WaffleUndoStore;
     if (!U) return null;
     const docs = [doc, ...sources.filter(src => src !== doc)];
     const versions = docs.map(d => U.documentVersions(d, project, true) || U.verifiedDocumentVersions(d, project));
@@ -240,7 +240,7 @@ globalThis.AtriumResolvedGeometry = (() => {
     return {versions: new Map(docs.map((d, i) => [d, versions[i]])), key};
   }
   function liveDrag(project) {
-    const host = G.AtriumNavHost;
+    const host = G.WaffleNavHost;
     return host?.project?.() === project && !!host.drag?.()?.before;
   }
   function stale() {
@@ -304,7 +304,7 @@ globalThis.AtriumResolvedGeometry = (() => {
     const substrateTop = layers.find(layer => layer.kind === "dielectric" && layer.z)?.z[1];
     const boreCopper = new Map(layers.filter(layer => layer.kind === "copper").map(layer => [layer.name, layer.z]));
     return {doc: source, project, defs, defaults, layers, transform, substrateTop, boreCopper,
-      landRules: module("AtriumMaskOpenings").rulesForView(doc, project),
+      landRules: module("WaffleMaskOpenings").rulesForView(doc, project),
       documentId: panelProfile ? binding.root.id : doc.id, instancePath: Object.freeze(instancePath), panelProfile};
   }
   function sourceBoard(project, doc, binding, transform, instancePath, panelProfile) {
@@ -312,9 +312,9 @@ globalThis.AtriumResolvedGeometry = (() => {
     const {doc:source, defs} = geometry;
     // The editor's own definition index for the editor's project: the copper report is then the one
     // online DRC and the live refill read (inspectCopper keeps one per revision and definition index).
-    const host = !binding.detached && G.AtriumNavHost?.project?.() === project ? G.AtriumNavHost : null;
-    const inspect = () => module("AtriumPolygonPour").inspectCopper(doc, host?.defs?.() ?? defs, {project});
-    const U = G.AtriumUndoStore, at = !binding.detached && source.pcbDrawing?.pours?.length ? U?.documentVersions?.(doc, project, true) : null;
+    const host = !binding.detached && G.WaffleNavHost?.project?.() === project ? G.WaffleNavHost : null;
+    const inspect = () => module("WafflePolygonPour").inspectCopper(doc, host?.defs?.() ?? defs, {project});
+    const U = G.WaffleUndoStore, at = !binding.detached && source.pcbDrawing?.pours?.length ? U?.documentVersions?.(doc, project, true) : null;
     if (!at) return Object.assign(geometry, currentCopper(binding.outputRegions ? {state:"current", regions:binding.outputRegions} :
       source.pcbDrawing?.pours?.length ? inspect() : null, binding.detached));
     // A live board's copper report (whether its stored copper is current) is read when the board's
@@ -344,7 +344,7 @@ globalThis.AtriumResolvedGeometry = (() => {
   function pathPlan(binding) {
     const {root, project, defs} = binding;
     if (root.kind === "pcb") return [{doc: root, instancePath: []}];
-    const panel = module("AtriumPanel").resolvedPlacement(project, root, defs);
+    const panel = module("WafflePanel").resolvedPlacement(project, root, defs);
     return [{doc: panel.board, realDoc: root, instancePath: [], panelProfile: panel.profile}, ...panel.instances.map(inst => ({
       doc: inst.board, instancePath: inst.instancePath, transform: inst.transform
     }))];
@@ -464,7 +464,7 @@ globalThis.AtriumResolvedGeometry = (() => {
     return dirty(rows, boards);
   }
   function advance(binding, next, plan, definitionChanges) {
-    const U = G.AtriumUndoStore, previous = binding.stamp;
+    const U = G.WaffleUndoStore, previous = binding.stamp;
     if (!previous) { cold(binding, plan); return null; }
     const rootVersion = next.versions.get(binding.root);
     if (rootVersion.floor !== previous.versions.get(binding.root)?.floor) {
@@ -589,7 +589,7 @@ globalThis.AtriumResolvedGeometry = (() => {
   }
   const noRegions = Object.freeze([]);
   function sameCopperInk(a, b) {
-    const left = a.arcs || noRegions, right = b.arcs || noRegions, P = module("AtriumPCBPours");
+    const left = a.arcs || noRegions, right = b.arcs || noRegions, P = module("WafflePCBPours");
     // sameData: the pour engine compares a region's data without joining its text.
     return a.layer === b.layer && (a.net || null) === (b.net || null) &&
       a.count === b.count && (P.sameData ? P.sameData(a, b) : a.data === b.data) &&
@@ -602,7 +602,7 @@ globalThis.AtriumResolvedGeometry = (() => {
     // A region this row resolved already has its extent (resolved(): pourInks).
     const inked = row.result?.pourInks?.get(pour);
     if (inked) return inked.bounds;
-    const P = module("AtriumPCBPours"), data = P.dataKey ? P.dataKey(pour) : pour.data, held = copperBoxes.get(pour);
+    const P = module("WafflePCBPours"), data = P.dataKey ? P.dataKey(pour) : pour.data, held = copperBoxes.get(pour);
     if (held && held.data === data && held.count === pour.count && held.arcs === pour.arcs) return held.box;
     let box = null;
     if (pour.arcs?.length) {
@@ -686,10 +686,10 @@ globalThis.AtriumResolvedGeometry = (() => {
     if (!item) return layer === "Outline" || geometry.copper?.regions.some(pour => placed(pour.layer) === layer);
     if (item.kind === "track" || item.kind === "graphic" && !item.dimension) {
       const face = item.layer || "Top";
-      return placed(face) === layer || module("AtriumPCBAppearance").traceOpenings(item, face)
+      return placed(face) === layer || module("WafflePCBAppearance").traceOpenings(item, face)
         .some(film => placed(film.layer) === layer);
     }
-    if (item.kind === "label") return placed(module("AtriumPCBAppearance").boardLayer(item)) === layer;
+    if (item.kind === "label") return placed(module("WafflePCBAppearance").boardLayer(item)) === layer;
     return true;
   }
 
@@ -795,7 +795,7 @@ globalThis.AtriumResolvedGeometry = (() => {
   }
   function captureDefinitions(binding) {
     const versions = new Map(), defs = new Map(), changed = new Set(binding.defs?.keys());
-    const U = G.AtriumUndoStore;
+    const U = G.WaffleUndoStore;
     for (const def of binding.project.library) {
       const version = U?.definitionVersion?.(def) ?? 0, prior = binding.definitionSources?.get(def.id);
       const unchanged = prior?.def === def && prior.version === version;
@@ -955,11 +955,11 @@ globalThis.AtriumResolvedGeometry = (() => {
   }
 
   function requiresRuleQuery(project, root) {
-    const L = G.AtriumLazy, R = G.AtriumRules;
-    if (!L || !R || G.AtriumDesignQuery && G.AtriumQueryExchange) return false;
+    const L = G.WaffleLazy, R = G.WaffleRules;
+    if (!L || !R || G.WaffleDesignQuery && G.WaffleQueryExchange) return false;
     let scratch = [root];
     if (root.kind === "panel") {
-      const panel = module("AtriumPanel").normalize(root.panel);
+      const panel = module("WafflePanel").normalize(root.panel);
       const ids = new Set([panel.board, ...Object.values(panel.cells).filter(cell => !cell.skip).map(cell => cell.board)]);
       scratch = project.documents.filter(doc => doc.kind === "pcb" && (ids.has(doc.id) || ids.has(doc.name)));
     }
@@ -977,7 +977,7 @@ globalThis.AtriumResolvedGeometry = (() => {
     return {row, ambiguous, detached:state.binding.detached};
   }
 
-  G.AtriumGeometryReceipts = Object.freeze({
+  G.WaffleGeometryReceipts = Object.freeze({
     requiresRuleQuery,
     outputSnapshot(project, root, defaults, regions) {
       const revision = {kind:"snapshot", projectId:project.id, rootId:root.id, generation:"step"};
@@ -1021,12 +1021,12 @@ globalThis.AtriumResolvedGeometry = (() => {
   async function prepareEditor(host, project, root, defaults) {
     const current = () => host.project() === project && project.documents.includes(root);
     if (!current()) return null;
-    const services = ["AtriumUndoStore"];
-    if (root.kind === "panel") services.push("AtriumPanel");
-    const [journal] = await G.AtriumLazy.need(services);
+    const services = ["WaffleUndoStore"];
+    if (root.kind === "panel") services.push("WafflePanel");
+    const [journal] = await G.WaffleLazy.need(services);
     if (!current()) return null;
     if (requiresRuleQuery(project, root)) {
-      await G.AtriumLazy.need(["AtriumDesignQuery", "AtriumQueryExchange"]);
+      await G.WaffleLazy.need(["WaffleDesignQuery", "WaffleQueryExchange"]);
       if (!current()) return null;
     }
     // A verified folder already has a receipt. A replacement outside a folder may still have
@@ -1040,4 +1040,4 @@ globalThis.AtriumResolvedGeometry = (() => {
     strokeOutline: (stroke, toleranceMm) => curves().strokeOutline(stroke, toleranceMm)
   });
 })();
-if (typeof module !== "undefined") module.exports = globalThis.AtriumResolvedGeometry;
+if (typeof module !== "undefined") module.exports = globalThis.WaffleResolvedGeometry;

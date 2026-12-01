@@ -9,7 +9,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 const editor = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
-const settled = page => page.waitForFunction(() => !globalThis.AtriumMotion?.active());
+const settled = page => page.waitForFunction(() => !globalThis.WaffleMotion?.active());
 const screenshot = (page, shots, name) => shots && page.screenshot({path:path.join(shots, "problem-hover-" + name + ".png"), animations:"disabled"});
 
 async function open(browser, {theme, touch}) {
@@ -19,23 +19,23 @@ async function open(browser, {theme, touch}) {
   page.setDefaultTimeout(8000);
   await page.goto(editor);
   await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-  await page.waitForFunction(() => globalThis.AtriumNavHost?.doc()?.items.length);
+  await page.waitForFunction(() => globalThis.WaffleNavHost?.doc()?.items.length);
   // Real problems: three wires gone on the sheet (unconnected pins, floating labels) and a track
   // dropped across other nets on the board (clearance, short); Check Design reports both.
   await page.evaluate(async () => {
-    const h = AtriumNavHost, p = h.project();
-    await AtriumLazy.need(["AtriumChecks", "AtriumDRCView", "AtriumDRCMarkers", "AtriumInsightsUI"]);
+    const h = WaffleNavHost, p = h.project();
+    await WaffleLazy.need(["WaffleChecks", "WaffleDRCView", "WaffleDRCMarkers", "WaffleInsightsUI"]);
     const sch = p.documents.find(d => d.kind === "schematic"), pcb = p.documents.find(d => d.kind === "pcb");
     h.selectDocument(sch.id);
     h.edit(() => { for (const w of sch.items.filter(i => i.kind === "wire").slice(0, 3)) sch.items.splice(sch.items.indexOf(w), 1); });
     h.selectDocument(pcb.id);
     const tracks = pcb.items.filter(i => i.kind === "track"), t = tracks[0], other = tracks.find(x => x.net !== t.net);
     h.edit(() => { const dx = other.points[0][0] - t.points[0][0], dy = other.points[0][1] - t.points[0][1] + .15; t.points = t.points.map(q => [q[0] + dx, q[1] + dy]); });
-    await AtriumChecks.checkDesign(h, {});
+    await WaffleChecks.checkDesign(h, {});
   });
   await page.waitForFunction(() => {
-    const p = AtriumNavHost.project(), sch = p.documents.find(d => d.kind === "schematic"), pcb = p.documents.find(d => d.kind === "pcb");
-    return AtriumSchMarkers.list(sch.id).length && AtriumDRCView.violations(pcb.id).length && AtriumInsightsUI.current().length;
+    const p = WaffleNavHost.project(), sch = p.documents.find(d => d.kind === "schematic"), pcb = p.documents.find(d => d.kind === "pcb");
+    return WaffleSchMarkers.list(sch.id).length && WaffleDRCView.violations(pcb.id).length && WaffleInsightsUI.current().length;
   }, null, {timeout: 15000});
   return {context, page, errors};
 }
@@ -43,24 +43,24 @@ async function open(browser, {theme, touch}) {
 // Show a document fitted to its pane, then the screen points of markers of one kind with what the card should say.
 async function markers(page, kind) {
   await page.evaluate(async kind => {
-    const h = AtriumNavHost, d = h.project().documents.find(x => x.kind === (kind === "erc" ? "schematic" : "pcb"));
+    const h = WaffleNavHost, d = h.project().documents.find(x => x.kind === (kind === "erc" ? "schematic" : "pcb"));
     if (h.doc() !== d) h.selectDocument(d.id);
-    h.zoomTo(AtriumNavCommon.itemBox ? d.items.map(i => AtriumNavCommon.itemBox(d, h.defs(), i)).filter(Boolean).reduce(AtriumNavCommon.union) : null);
+    h.zoomTo(WaffleNavCommon.itemBox ? d.items.map(i => WaffleNavCommon.itemBox(d, h.defs(), i)).filter(Boolean).reduce(WaffleNavCommon.union) : null);
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   }, kind);
   await settled(page);
   return page.evaluate(kind => {
-    const h = AtriumNavHost, d = h.doc(), pane = h.panes().find(p => p.active), rect = pane.canvas.getBoundingClientRect();
-    const P = AtriumProblemMarks, r = P.size(P.scaleOf(pane.view), d.kind, "hint").r;
-    const points = kind === "erc" ? AtriumSchMarkers.list(d.id).map(v => v.at[0].point)
-      : kind === "drc" ? AtriumDRCView.violations(d.id).map(v => v.at || v.otherAt)
-      : AtriumInsightsUI.current().map(x => AtriumInsightsUI._markAt(x, r));
+    const h = WaffleNavHost, d = h.doc(), pane = h.panes().find(p => p.active), rect = pane.canvas.getBoundingClientRect();
+    const P = WaffleProblemMarks, r = P.size(P.scaleOf(pane.view), d.kind, "hint").r;
+    const points = kind === "erc" ? WaffleSchMarkers.list(d.id).map(v => v.at[0].point)
+      : kind === "drc" ? WaffleDRCView.violations(d.id).map(v => v.at || v.otherAt)
+      : WaffleInsightsUI.current().map(x => WaffleInsightsUI._markAt(x, r));
     const out = [];
     for (const at of points) {
       if (!at) continue;
       const s = pane.view.worldToScreen(at), x = rect.left + s[0], y = rect.top + s[1];
       if (x < rect.left + 60 || y < rect.top + 60 || x > rect.right - 60 || y > rect.bottom - 60) continue;
-      const hit = AtriumProblemHover._find(pane, x, y);
+      const hit = WaffleProblemHover._find(pane, x, y);
       if (!hit || hit.entries[0].kind !== {erc: "check", drc: "drc", insight: "insight"}[kind]) continue;
       if (out.some(o => Math.hypot(o.x - x, o.y - y) < 2)) continue;
       const c = pane.view.worldToScreen(hit.at);
@@ -73,10 +73,10 @@ async function markers(page, kind) {
 }
 // An empty spot of the canvas: no marker and no object under it.
 const empty = page => page.evaluate(() => {
-  const h = AtriumNavHost, pane = h.panes().find(p => p.active), r = pane.canvas.getBoundingClientRect();
+  const h = WaffleNavHost, pane = h.panes().find(p => p.active), r = pane.canvas.getBoundingClientRect();
   for (let y = r.top + 40; y < r.bottom - 40; y += 23) for (let x = r.left + 40; x < r.right - 40; x += 31) {
     const hit = h.hit(pane.canvas, x, y);
-    if (!hit?.item && !AtriumProblemHover._find(pane, x, y)) return {x, y};
+    if (!hit?.item && !WaffleProblemHover._find(pane, x, y)) return {x, y};
   }
   throw Error("No empty spot on the canvas");
 });
@@ -159,7 +159,7 @@ async function desktop(browser, {theme, shots}) {
     // Pan (the camera moves without the pointer).
     const n = (await markers(page, "erc")).find(x => x.titles[0] === m.titles[0] && x.count === m.count) || (await markers(page, "erc"))[0];
     await hover(page, n);
-    await page.evaluate(() => { const p = AtriumNavHost.panes().find(q => q.active); p.view.pan(40, 25); AtriumNavHost.redraw(); });
+    await page.evaluate(() => { const p = WaffleNavHost.panes().find(q => q.active); p.view.pan(40, 25); WaffleNavHost.redraw(); });
     await hidden(page, "a pan", 400);
     // A press elsewhere.
     const o = (await markers(page, "erc"))[0];
@@ -175,12 +175,12 @@ async function desktop(browser, {theme, shots}) {
     assert.equal(await card(page), null, "no card during a drag");
     await page.mouse.up();
     await page.keyboard.press("Escape");
-    await page.evaluate(() => AtriumNavHost.setTool("wire"));
+    await page.evaluate(() => WaffleNavHost.setTool("wire"));
     await page.mouse.move(spot.x, spot.y);
     await page.mouse.move(o.x, o.y, {steps: 3});
     await page.waitForTimeout(700);
     assert.equal(await card(page), null, "no card while placing a wire");
-    await page.evaluate(() => AtriumNavHost.setTool("select"));
+    await page.evaluate(() => WaffleNavHost.setTool("select"));
 
     // ---------------- a board: DRC (a stacked marker when there is one) and a Design Insight
     const drc = await markers(page, "drc");
@@ -200,15 +200,15 @@ async function desktop(browser, {theme, shots}) {
     await screenshot(page, shots, "drc-" + theme);
     // Updating check findings under a still pointer refreshes the open card in place and hides it if cleared.
     const refreshed = await page.evaluate(async ({x, y}) => {
-      const h = AtriumNavHost, doc = h.doc(), pane = h.panes().find(p => p.active);
-      const grp = AtriumDRCView.groupAt(pane, x, y);
+      const h = WaffleNavHost, doc = h.doc(), pane = h.panes().find(p => p.active);
+      const grp = WaffleDRCView.groupAt(pane, x, y);
       const target = grp.members[0], hadRule = Object.hasOwn(target, "ruleName"), oldRule = target.ruleName;
       target.ruleName = "Still-pointer rule";
-      AtriumChecks.publish(doc.id, "hover-refresh-test", [], v => v);
+      WaffleChecks.publish(doc.id, "hover-refresh-test", [], v => v);
       await Promise.resolve();
       const afterText = document.getElementById("waffle-problem-card")?.textContent || "";
       if (hadRule) target.ruleName = oldRule; else delete target.ruleName;
-      AtriumChecks.clear(doc.id, "hover-refresh-test");
+      WaffleChecks.clear(doc.id, "hover-refresh-test");
       await Promise.resolve();
       const restoredText = document.getElementById("waffle-problem-card")?.textContent || "";
       return {afterText, restoredText};
@@ -216,9 +216,9 @@ async function desktop(browser, {theme, shots}) {
     assert.ok(refreshed.afterText.includes("Still-pointer rule"), "open problem card updates wording under a still pointer");
     assert.ok(!refreshed.restoredText.includes("Still-pointer rule"), "open problem card refreshes back after check store update");
     const markerTitle = await page.evaluate(({x, y}) => {
-      const h = AtriumNavHost, pane = h.panes().find(p => p.active);
-      const {v} = AtriumDRCView.groupAt(pane, x, y);
-      return "DRC · " + (v.ruleName || AtriumRules.types[v.type]?.title || v.type);
+      const h = WaffleNavHost, pane = h.panes().find(p => p.active);
+      const {v} = WaffleDRCView.groupAt(pane, x, y);
+      return "DRC · " + (v.ruleName || WaffleRules.types[v.type]?.title || v.type);
     }, d);
     await page.mouse.click(d.x, d.y, {button:"right"});
     const menu = page.getByRole("menu", {name:markerTitle, exact:true});
@@ -252,33 +252,33 @@ async function desktop(browser, {theme, shots}) {
 
     // A projected ERC badge owns the press even though the local DRC overlay is hidden.
     const cross = await page.evaluate(async () => {
-      const h = AtriumNavHost, d = h.doc(), pane = h.panes().find(p => p.active);
+      const h = WaffleNavHost, d = h.doc(), pane = h.panes().find(p => p.active);
       // A previously used inspector opens in the pointerdown turn.
-      await AtriumLazy.need("AtriumDRCInspector");
-      AtriumMessages.close();
-      AtriumDRCMarkers.setVisible(false, h);
+      await WaffleLazy.need("WaffleDRCInspector");
+      WaffleMessages.close();
+      WaffleDRCMarkers.setVisible(false, h);
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-      const rect = pane.canvas.getBoundingClientRect(), P = AtriumProblemMarks;
-      for (const b of AtriumChecksCross.projected(h, d)) {
+      const rect = pane.canvas.getBoundingClientRect(), P = WaffleProblemMarks;
+      for (const b of WaffleChecksCross.projected(h, d)) {
         const {at} = P.badgeDetail(b.at, P.scaleOf(pane.view), "pcb");
         const [sx, sy] = pane.view.worldToScreen(at), x = sx + rect.left, y = sy + rect.top;
         if (document.elementFromPoint(x, y) !== pane.canvas) continue;
-        const v = AtriumChecksCross.badgeAt(h, pane, x, y)?.problems[0];
+        const v = WaffleChecksCross.badgeAt(h, pane, x, y)?.problems[0];
         const id = v?.objects[0]?.id;
         if (id && v.source === "erc" && h.docById(v.doc)?.kind === "schematic") return {x, y, id, doc:v.doc, key:v.key};
       }
     });
     assert.ok(cross, "a compiled schematic issue is pickable from the board");
     await page.mouse.click(cross.x, cross.y);
-    await page.waitForFunction(doc => AtriumNavHost.currentId() === doc, cross.doc);
-    assert.deepEqual(await page.evaluate(() => AtriumNavHost.selection()), [cross.id]);
+    await page.waitForFunction(doc => WaffleNavHost.currentId() === doc, cross.doc);
+    assert.deepEqual(await page.evaluate(() => WaffleNavHost.selection()), [cross.id]);
     await page.locator(".drc-insp").waitFor({state:"visible", timeout:1800}).catch(() => {
       assert.fail("the cross-probe keeps the destination problem inspector open");
     });
-    assert.deepEqual(await page.evaluate(() => [AtriumDRCInspector.current()?.key, AtriumSchMarkers.focused()?.key]), [cross.key, cross.key]);
+    assert.deepEqual(await page.evaluate(() => [WaffleDRCInspector.current()?.key, WaffleSchMarkers.focused()?.key]), [cross.key, cross.key]);
     const blank = await empty(page);
     await page.mouse.click(blank.x, blank.y);
-    assert.equal(await page.evaluate(() => AtriumDRCInspector.isOpen()), false, "a blank canvas press still dismisses the inspector");
+    assert.equal(await page.evaluate(() => WaffleDRCInspector.isOpen()), false, "a blank canvas press still dismisses the inspector");
 
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
@@ -303,27 +303,27 @@ async function touch(browser, {shots}) {
     await page.waitForFunction(() => { const c = document.getElementById("waffle-problem-card"); return c && !c.hidden; }, null, {timeout: 1500});
     placed(await card(page), drc[0], "touch DRC");
     await screenshot(page, shots, "drc-touch");
-    await page.evaluate(() => { const p = AtriumNavHost.panes().find(q => q.active); p.view.pan(30, 0); AtriumNavHost.redraw(); });
+    await page.evaluate(() => { const p = WaffleNavHost.panes().find(q => q.active); p.view.pan(30, 0); WaffleNavHost.redraw(); });
     await hidden(page, "a pan on touch", 400);
     const secondary = await page.evaluate(async () => {
-      const h = AtriumNavHost, d = h.doc();
+      const h = WaffleNavHost, d = h.doc();
       await h.openSplit("right", d.id, {focus: false});
       const pane = h.panes().find(p => !p.active);
-      const marker = AtriumDRCView.violations(d.id).find(v => v.type === "clearance" && v.at);
+      const marker = WaffleDRCView.violations(d.id).find(v => v.type === "clearance" && v.at);
       if (!marker) throw Error("Expected a clearance marker for the split touch fixture");
       pane.view.restoreCamera({cx: marker.at[0], cy: marker.at[1], scale: 22, referenceScale: 22});
       h.repaintPane(pane);
       const rect = pane.canvas.getBoundingClientRect(), [sx, sy] = pane.view.worldToScreen(marker.at);
       const x = rect.left + sx, y = rect.top + sy;
-      if (document.elementFromPoint(x, y) !== pane.canvas || !AtriumProblemHover._find(pane, x, y)) {
+      if (document.elementFromPoint(x, y) !== pane.canvas || !WaffleProblemHover._find(pane, x, y)) {
         throw Error("Expected the clearance marker in the secondary pane");
       }
-      return {x, y, published: !!AtriumDRCView.groupAt};
+      return {x, y, published: !!WaffleDRCView.groupAt};
     });
     await page.touchscreen.tap(secondary.x, secondary.y);
     await page.locator("#waffle-problem-card").waitFor({state: "visible", timeout: 1500});
     if (secondary.published) {
-      assert.equal(await page.evaluate(({x, y}) => document.elementFromPoint(x, y) === AtriumNavHost.canvas(), secondary), true,
+      assert.equal(await page.evaluate(({x, y}) => document.elementFromPoint(x, y) === WaffleNavHost.canvas(), secondary), true,
         "a secondary pane touch activates that pane and still opens its problem card");
     }
     assert.deepEqual(errors, []);

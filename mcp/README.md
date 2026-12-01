@@ -104,7 +104,7 @@ Editing tools accept `mode` and `source_sha256`. `mode` is `proposal` (default) 
 | `propose_placement` | `document_id`, `strategy` (`balanced`, `compact`, `clustered`, `spread`), `seed`, `alternatives`, `alternative`, `scope` (`unplaced`, `selected`, `all`), `components`, `constraints` (`grid`, `spacing`, `margin`, `rotate`, `region`, `keepouts`, `edges`, `place`, `groups`, `iterations`, `passes`, `rip_up`, `restart`), `time_limit_ms`, paging, `mode` (`plan`/`proposal`/`write`) | Places footprints inside the board outline (sheet/room clusters, connectors on edges, decoupling capacitors by IC power pins, keep-outs, DFA spacing, board side): force-directed, legalised to the grid, improved; deterministic for a seed. Returns scored alternatives (airwire length, DFA violations, overlaps, density) and proposes the best. Locked and out-of-scope parts stay. |
 | `propose_routing` | `document_id`, `nets`, `classes`, `strategy`, `layers`, `critical`, `fanout`, `joint`, `time_limit_ms`, `mode` | Routes in priority order (power, differential pairs, critical, the rest) with BGA fanout and a completion pass, falls back to all nets together when that leaves fewer open, and lists unrouted connections with reasons. |
 | `propose_planes` | `document_id`, `stackup` (`{LAYER: NET \| "signal"}`), `nets`, `currents`, `rise`, `outer_ground`, `assignments`, `mode` | Assigns ground and supply planes or pours per copper layer from the stack and each net's current (IPC-2152 width via the calculators) and proposes the poured polygons. |
-| `run_script` | `code`, `args`, `timeout_ms` (default 10000) | Runs script code in a fresh JavaScript context created for that one script, with a time limit. The code is the body of an async function receiving `api` (AtriumAPI v1), `console` and `args`. Edits made with `api.transaction` are proposed. Returns the log, the returned value and any error with its line. |
+| `run_script` | `code`, `args`, `timeout_ms` (default 10000) | Runs script code in a fresh JavaScript context created for that one script, with a time limit. The code is the body of an async function receiving `api` (WaffleAPI v1), `console` and `args`. Edits made with `api.transaction` are proposed. Returns the log, the returned value and any error with its line. |
 | `pipeline` | `steps` (`[{"tool", "args", "id"}]`, up to 32) | See below. Steps can pass results on with `{"$ref": "step1.result.id"}`. |
 
 ### Pipelines
@@ -132,7 +132,7 @@ A proposal is a JSON file named `<project>-<tool>-<random>.waffle-ai` beside the
   - `{"op": "add", "target": "item", "document", "after_id", "value"}`. Documents and library entries are added the same way.
   - `{"op": "remove", "target": ..., "id", "before"}`
 
-  Every operation is guarded by the value it replaces. `AtriumProposal.apply` (`app/automation/proposal.js`, no DOM, shared with the editor's Review proposal dialog) checks every guard before changing anything, and refuses a proposal whose objects changed since it was drafted. It can also apply a selected subset. Applying a proposal to the saved project gives the same bytes as `"mode": "write"`.
+  Every operation is guarded by the value it replaces. `WaffleProposal.apply` (`app/automation/proposal.js`, no DOM, shared with the editor's Review proposal dialog) checks every guard before changing anything, and refuses a proposal whose objects changed since it was drafted. It can also apply a selected subset. Applying a proposal to the saved project gives the same bytes as `"mode": "write"`.
 
 ### Review and apply a saved proposal from a client
 

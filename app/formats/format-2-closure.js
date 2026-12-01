@@ -1,7 +1,7 @@
 "use strict";
 // Verify a complete read lease. The callback resolves logical members through the host grant.
-globalThis.AtriumFormat2Closure = (() => {
-  const G = globalThis, F = G.AtriumFormat2, M = G.AtriumFormat2Model;
+globalThis.WaffleFormat2Closure = (() => {
+  const G = globalThis, F = G.WaffleFormat2, M = G.WaffleFormat2Model;
   const modelProofs = new WeakMap();
   const checkedDigest = Symbol();
   const modelByteLimit = 32 * 1048576;
@@ -118,7 +118,7 @@ globalThis.AtriumFormat2Closure = (() => {
       } else if (ref.kind === "source" || ref.kind === "asset") {
         identity(ref, length, physicalSha256);
       } else if (ref.kind === "import-index") {
-        const I = G.AtriumImportSidecars;
+        const I = G.WaffleImportSidecars;
         if (!I) fail("unsupported-feature", "The import provenance reader is unavailable.");
         const binding = I.parse(raw, {kind: "importIndex", id: ref.id, path: ref.path});
         onBinding?.(binding);
@@ -159,7 +159,7 @@ globalThis.AtriumFormat2Closure = (() => {
   async function verify(manifest, read, {signal, verifyModel, loadModels, onNative, onBinding, nativeCache, readBatch, proveModels, accelerateDigests} = {}) {
     const cursor = steps(manifest, {signal, onNative, onBinding, nativeCache, readAhead:readBatch ? 8 : 0});
     const prefetched = new Map();
-    const sha = accelerateDigests && G.crypto?.subtle && G.AtriumImportSidecars?.sha;
+    const sha = accelerateDigests && G.crypto?.subtle && G.WaffleImportSidecars?.sha;
     let state = cursor.next();
     while (!state.done) {
       const {ref, model, ahead} = state.value;
@@ -169,7 +169,7 @@ globalThis.AtriumFormat2Closure = (() => {
           const raw = await verifyModel(model, options);
           state = cursor.next({length: raw.byteLength, sha256: F.sha256(raw)});
         } else {
-          const codec = G.AtriumFormat2Models || loadModels?.();
+          const codec = G.WaffleFormat2Models || loadModels?.();
           if (!codec) fail("unsupported-feature", "The model verifier is unavailable.");
           state = cursor.next(await codec.verify(model, options));
         }

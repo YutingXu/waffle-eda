@@ -4,13 +4,13 @@
 // "All Nets" / "All Components" classes; and the warning for scopes that match nothing.
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "connectivity", "stackup", "altium-rules", "rooms", "component-classes", "query", "net-intent", "signals", "rules"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const R = AtriumRules, Q = AtriumQuery, defs = new Map();
+const R = WaffleRules, Q = WaffleQuery, defs = new Map();
 const track = (id, net, points, width = .2, layer = "Top") => ({kind:"track", id, net, points, width, layer});
 const via = (id, net, x, y, diameter = .6, drill = .3) => ({kind:"via", id, net, x, y, diameter, drill, layer:"Multi"});
 const pad = (id, net, x, y, w = 1, h = 1, drill = 0, layer = drill > 0 ? "Multi" : "Top") => ({kind:"pad", id, net, number:"1", x, y, w, h, shape:"rect", layer, drill});
 const board = (items, extra = {}) => ({kind:"pcb", name:"Test", items, notes:[], ...extra});
 function filterScope(source) {
-  const result=AtriumQueryExchange.fromClassic(source);assert.ok(result.ok,source);return result.scope;
+  const result=WaffleQueryExchange.fromClassic(source);assert.ok(result.ok,source);return result.scope;
 }
 const withRules = (f, set = R.create()) => {const c = JSON.parse(JSON.stringify(set)); f(c); R.validate(c); return c;};
 const clearance = c => c.list.find(r => r.type === "clearance");
@@ -39,8 +39,8 @@ assert.equal(q.gap, .2); assert.equal(q.routeGap, .3); assert.equal(q.maxGap, .4
 assert.equal(R.query(board([]), "clearance", {net:"A", net2:"B"}, {rules:plain}).routeGap, .2);
 // The interactive router (router.js) keeps the routing gap; its upper bound includes every cell.
 try {require("../../app/pcb/router.js");} catch {/* router.js is optional for these checks */}
-if (globalThis.AtriumRouter?.core?.rulesFor || globalThis.AtriumRouter?.rulesFor) {
-  const rf = AtriumRouter.core?.rulesFor || AtriumRouter.rulesFor, api = rf({kind:"pcb", items:[], rules:matrix});
+if (globalThis.WaffleRouter?.core?.rulesFor || globalThis.WaffleRouter?.rulesFor) {
+  const rf = WaffleRouter.core?.rulesFor || WaffleRouter.rulesFor, api = rf({kind:"pcb", items:[], rules:matrix});
   assert.equal(api.clearance("A", "B", "Top"), .3); assert.equal(api.maxClearance(), .4);
   assert.equal(rf({kind:"pcb", items:[], rules:plain}).clearance("A", "B", "Top"), .2);
 }
@@ -77,7 +77,7 @@ assert.equal(cl(R.drc(board([pad("h1", "A", 0, 0, 1.6, 1.6, 1)]), defs, withRule
     {id:"stale", kind:"graphic", teardrop:true, teardropTrack:"removed", net:"A",
       layer:"Top", closed:true, fill:true, points:[[8, 0], [9, 0], [8, 1]]}
   ], {ruleCheckSelection:{batch:[]}});
-  const keepout = AtriumPCBDraw.place(doc, {type:"keepout", shape:"fill", a:[2,-1], b:[3,1]});
+  const keepout = WafflePCBDraw.place(doc, {type:"keepout", shape:"fill", a:[2,-1], b:[3,1]});
   doc.items.push(keepout);
   for (const rules of [zero, zeroMatrix]) {
     const result = R.drc(doc, defs, rules, options);
@@ -98,7 +98,7 @@ assert.equal(cl(R.drc(board([pad("h1", "A", 0, 0, 1.6, 1.6, 1)]), defs, withRule
   assert.deepEqual(cl(holeResult).map(v => v.what), ["Hole clearance"], "a positive hole cell wins over the base zero");
   close(cl(holeResult)[0].actual, .1);
   const measured = withRules(c => {
-    clearance(c).scope = AtriumDesignQueryRecord.create("track where width < rule(MinWidth)");
+    clearance(c).scope = WaffleDesignQueryRecord.create("track where width < rule(MinWidth)");
     c.list = [clearance(c)];
   }, zero);
   const needed = R.drc(board(tracks), defs, measured, options);
@@ -116,7 +116,7 @@ assert.equal(cl(R.drc(board([pad("h1", "A", 0, 0, 1.6, 1.6, 1)]), defs, withRule
 // Scoped rules each keep their own matrix.
 const scoped = withRules(c => {
   c.netClasses = {HV:["A"]};
-  c.list.push({id:"hv", type:"clearance", name:"HV", comment:"", enabled:true, priority:1, scope:AtriumDesignQueryRecord.selector("netclass","HV"), scope2:AtriumDesignQueryRecord.selector("all"), gap:.1, objects:{"track-track":.3}});
+  c.list.push({id:"hv", type:"clearance", name:"HV", comment:"", enabled:true, priority:1, scope:WaffleDesignQueryRecord.selector("netclass","HV"), scope2:WaffleDesignQueryRecord.selector("all"), gap:.1, objects:{"track-track":.3}});
   clearance(c).priority = 2;
 });
 out = R.drc(board(pair), defs, scoped);
@@ -136,7 +136,7 @@ for (const s of ["not InNetClass('PRIMARY') and (OnMid or OnMultiLayer)", "InNet
   assert.ok(R.fromAltium(altium.replace("SCOPE2EXPRESSION=All", "SCOPE2EXPRESSION=" + s)).rule, s);
 
 // 4. Query functions on design objects.
-const p = AtriumParts.example(), pcb = p.documents[1];
+const p = WaffleParts.example(), pcb = p.documents[1];
 const run = (doc, text) => Q.run(p, doc, text);
 for (const text of ["IsSMDPad", "IsTHPad", "InAnyNet", "OnSignal", "OnMid", "OnOutside", "OnMultiLayer", "IsDiffPair", "InPolygon", "IsTeardrop",
   "InNamedPolygon('GND pour')", "InRoom('Power')", "HasPad('1')", "HasPad('U1', '3')", "InNetClass('All Nets')", "InComponentClass('All Components')"])
@@ -170,20 +170,20 @@ assert.deepEqual(ids2("OnOutside And IsTrack"), ["in", "out"]); assert.deepEqual
 assert.deepEqual(ids2("OnSignal And Not IsPolygon"), ["in", "mid", "out", "tear", "v"]);
 
 // 5. The same functions in rule scopes (DRC objects carry their kind).
-const scopedBy = (s1, s2 = AtriumDesignQueryRecord.selector("all")) => withRules(c => {Object.assign(clearance(c), {scope:s1, scope2:s2});});
+const scopedBy = (s1, s2 = WaffleDesignQueryRecord.selector("all")) => withRules(c => {Object.assign(clearance(c), {scope:s1, scope2:s2});});
 const mixed = [track("t1", "A", [[0, 0], [5, 0]]), track("t2", "B", [[0, .35], [5, .35]]), via("v1", "C", 10, 0), pad("p1", "D", 10.7, 0, .5, .5)]; // via to pad 0.15 mm
 assert.equal(cl(R.drc(board(mixed), defs, scopedBy(filterScope("IsSMDPad")))).length, 1, "IsSMDPad scopes only the pad pair");
 assert.equal(cl(R.drc(board(mixed), defs, scopedBy(filterScope("IsVia"), filterScope("IsPad")))).length, 1);
 assert.equal(cl(R.drc(board(mixed), defs, scopedBy(filterScope("IsTrack"), filterScope("IsTrack")))).length, 1);
 assert.equal(cl(R.drc(board(mixed), defs, scopedBy(filterScope("InNetClass('All Nets')")))).length, 2);
-assert.equal(cl(R.drc(board(mixed), defs, scopedBy(AtriumDesignQueryRecord.selector("netclass","All Nets")))).length, 2, "the built-in class as a scope kind");
+assert.equal(cl(R.drc(board(mixed), defs, scopedBy(WaffleDesignQueryRecord.selector("netclass","All Nets")))).length, 2, "the built-in class as a scope kind");
 const roomBoard = board(mixed, {rooms:[{id:"r", name:"Left", points:[[-1, -1], [6, -1], [6, 1], [-1, 1]]}]});
 assert.equal(cl(R.drc(roomBoard, defs, scopedBy(filterScope("InRoom('Left')")))).length, 1);
 const hasPad = scopedBy(filterScope("HasPad('1')"));
 assert.equal(cl(R.drc(board(mixed), defs, hasPad)).length, 1, "HasPad matches pad 1");
 
-// 6. Scopes that match nothing: a DRC note and AtriumRules.scopeCoverage.
-const ghost = withRules(c => {c.list.push({id:"g", type:"width", name:"Ghost", comment:"", enabled:true, priority:1, scope:AtriumDesignQueryRecord.selector("netclass","Nope"), min:.1, max:null, preferred:null});});
+// 6. Scopes that match nothing: a DRC note and WaffleRules.scopeCoverage.
+const ghost = withRules(c => {c.list.push({id:"g", type:"width", name:"Ghost", comment:"", enabled:true, priority:1, scope:WaffleDesignQueryRecord.selector("netclass","Nope"), min:.1, max:null, preferred:null});});
 out = R.drc(board(mixed), defs, ghost);
 assert.equal(out.emptyScopes.length, 1); assert.equal(out.emptyScopes[0].name, "Ghost");
 assert.ok(out.notes.some(n => /Width rule Ghost: the first scope object in class "Nope" matches no objects/.test(n)), out.notes.join("\n"));
@@ -191,6 +191,6 @@ assert.deepEqual(R.scopeCoverage(board(mixed), defs, {rules:ghost}).map(e => [e.
 assert.deepEqual(R.drc(board(mixed), defs, plain).emptyScopes, [], "All scopes are never reported");
 assert.deepEqual(R.drc(board(mixed), defs, ghost, {types:["width"]}).emptyScopes, [], "partial (online) runs skip the coverage check");
 assert.equal(R.scopeCoverage(board(mixed), defs, {rules:scopedBy(filterScope("InNamedPolygon('X')"))})[0].query, filterScope("InNamedPolygon('X')").source);
-assert.deepEqual(R.scopeCoverage(board(mixed), defs, {rules:scopedBy(filterScope("InNetClass('All Nets')"), AtriumDesignQueryRecord.selector("componentclass","All Components"))}).map(e => e.which), ["scope2"], "no components on this board");
+assert.deepEqual(R.scopeCoverage(board(mixed), defs, {rules:scopedBy(filterScope("InNetClass('All Nets')"), WaffleDesignQueryRecord.selector("componentclass","All Components"))}).map(e => e.which), ["scope2"], "no components on this board");
 
 console.log("PASS Altium parity: clearance object-kind matrix (model, DRC, holes, routing gap, import), query functions, built-in classes, empty-scope warnings");

@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 require("../../app/core/model.js");
 require("../../app/checks/rules.js");
 require("../../app/core/signals.js");
-const S = AtriumSignals;
+const S = WaffleSignals;
 let uid = 0;
 const part = (ref, pinNets, extra = {}) => ({id: "p-" + ref, kind: "part", ref, def: "d", value: "", x: 0, y: 0, pinNets, ...extra});
 const board = (items, extra = {}) => ({id: "b" + (++uid), kind: "pcb", name: "Board", items, ...extra});
@@ -201,10 +201,10 @@ const xsBoard = () => board(classBoard().items);
   assert.equal(S.effective(p), p.signals, "the store is used as is");
   // A signals edit: tag DQ1 and give USB a series exclusion; the rules see it at once.
   S.edit(p, st => { st.signals.find(s => s.name === "USB").exclude = ["p-C1"]; st.tags.push({name: "Debug"}); (st.nets.DQ1 ||= {tags: []}).tags.push("Debug"); });
-  assert.deepEqual(AtriumRules.effective(b, p).netClasses.Debug, ["DQ1"]);
-  AtriumRules.validate(AtriumRules.effective(b, p));
+  assert.deepEqual(WaffleRules.effective(b, p).netClasses.Debug, ["DQ1"]);
+  WaffleRules.validate(WaffleRules.effective(b, p));
   // A class edit: a net added to HS, the CLK pair dropped.
-  const cur = AtriumRules.effective(b, p), ids = p.signals.signals.find(s => s.name === "USB").id;
+  const cur = WaffleRules.effective(b, p), ids = p.signals.signals.find(s => s.name === "USB").id;
   S.applyClasses(p, b, {netClasses: {...cur.netClasses, HS: [...cur.netClasses.HS, "DQ1"]}, diffPairs: cur.diffPairs.filter(x => x.name !== "CLK"), diffPairClasses: {...cur.diffPairClasses, HS: ["USB"]}});
   const L = S.model(p, b).legacy();
   assert.deepEqual(L.netClasses.HS, ["CLK_N", "CLK_P", "DQ1", "USB_N", "USB_P"]);
@@ -225,10 +225,10 @@ const xsBoard = () => board(classBoard().items);
   // Topology changes the span between edits: the classes the rules read follow at once.
   const b = lane(), p = project(b);
   S.edit(p, st => { st.signals.push(diff({tags: ["PCIe"]})); });
-  assert.deepEqual(AtriumRules.effective(b, p).netClasses.PCIe, ["TX_N", "TX_N_C", "TX_P", "TX_P_C"]);
+  assert.deepEqual(WaffleRules.effective(b, p).netClasses.PCIe, ["TX_N", "TX_N_C", "TX_P", "TX_P_C"]);
   b.items = [...b.items, part("R5", {1: "TX_P_C", 2: "TX_P_J"}), part("R6", {1: "TX_N_C", 2: "TX_N_J"})];
-  assert.deepEqual(AtriumRules.effective(b, p).netClasses.PCIe, ["TX_N", "TX_N_C", "TX_N_J", "TX_P", "TX_P_C", "TX_P_J"]);
-  assert.deepEqual(AtriumRules.effective(b, p).diffPairs.map(x => x.name), ["PCIE_TX0", "PCIE_TX0.1", "PCIE_TX0.2"]);
+  assert.deepEqual(WaffleRules.effective(b, p).netClasses.PCIe, ["TX_N", "TX_N_C", "TX_N_J", "TX_P", "TX_P_C", "TX_P_J"]);
+  assert.deepEqual(WaffleRules.effective(b, p).diffPairs.map(x => x.name), ["PCIE_TX0", "PCIE_TX0.1", "PCIE_TX0.2"]);
 }
 {
   // Renames.

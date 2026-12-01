@@ -92,10 +92,10 @@ ext.activate({extensionPath:extension,extensionUri:uri(extension),subscriptions:
     await page.exposeFunction("sendToExtension",m=>{if(m.type==="ready")ready(m);});
     await page.addInitScript(()=>{globalThis.acquireVsCodeApi=()=>({getState:()=>({}),setState(){},postMessage:m=>globalThis.sendToExtension(m)});});
     await page.goto(origin);
-    await page.waitForFunction(()=>globalThis.AtriumCanvas);
-    assert.match(await page.evaluate(()=>Atrium.id()),/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-    assert.ok(await page.evaluate(()=>globalThis.AtriumStrokeFont?.glyphs?.has("A")),"the packaged browser loads the PCB stroke font");
-    assert.ok(await page.evaluate(()=>typeof globalThis.AtriumPCBNetLabels?.draw === "function"),"the packaged browser loads PCB net captions");
+    await page.waitForFunction(()=>globalThis.WaffleCanvas);
+    assert.match(await page.evaluate(()=>Waffle.id()),/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    assert.ok(await page.evaluate(()=>globalThis.WaffleStrokeFont?.glyphs?.has("A")),"the packaged browser loads the PCB stroke font");
+    assert.ok(await page.evaluate(()=>typeof globalThis.WafflePCBNetLabels?.draw === "function"),"the packaged browser loads PCB net captions");
     assert.equal(posted?.type,"project",posted?.message);
     const documents = posted.project.documents.filter(d=>["schematic","pcb"].includes(d.kind));
     assert.ok(documents.length>=2);
@@ -103,9 +103,9 @@ ext.activate({extensionPath:extension,extensionUri:uri(extension),subscriptions:
     // camera to reach its wider track, and observe text drawn on the canvas.
     const captionTrack = documents.find(doc=>doc.id==="control" && doc.kind==="pcb")?.items.find(item=>item.id==="other-wide" && item.net==="Rail");
     if (captionTrack) await page.evaluate(()=>{
-      const create = AtriumCanvas.create;
-      AtriumCanvas.create = canvas => {
-        AtriumCanvas.create = create;
+      const create = WaffleCanvas.create;
+      WaffleCanvas.create = canvas => {
+        WaffleCanvas.create = create;
         globalThis.previewView = create(canvas);
         globalThis.captionText = [];
         const ctx = canvas.getContext("2d"), fillText = ctx.fillText;

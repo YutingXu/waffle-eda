@@ -1,4 +1,4 @@
-/* Messages panel (AtriumMessages) and Project Options → Error Reporting (AtriumERC). */
+/* Messages panel (WaffleMessages) and Project Options → Error Reporting (WaffleERC). */
 .msg-panel,.erc-options {
   --msg-fatal:#d9453d;--msg-error:#e2655b;--msg-warning:var(--accent);--msg-info:var(--focus);
   --erc-none:#3f5a3f;--erc-warning:#8a6a22;--erc-error:#94502a;--erc-fatal:#8f2f2f;

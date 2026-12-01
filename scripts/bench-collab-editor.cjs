@@ -9,8 +9,8 @@ const input = process.argv.slice(2).find(arg => arg !== "--sheet");
 async function design() {
   if (input) return fs.readFile(input);
   for (const file of ["app/core/model.js", "app/library/parts.js", "tests/pcb/dense-board.js"]) require(path.join(root, file));
-  const p = Atrium.project("Dense", AtriumParts.catalogue);
-  p.documents[1] = makeAtriumBenchmarkBoard().d;
+  const p = Waffle.project("Dense", WaffleParts.catalogue);
+  p.documents[1] = makeWaffleBenchmarkBoard().d;
   return JSON.stringify(p);
 }
 async function serve() {
@@ -60,18 +60,18 @@ async function run() {
     for (const page of pages) {
       await page.goto(url);
       await page.getByRole("button", {name:"Continue to editor"}).click();
-      await page.evaluate(async () => { AtriumNavHost.canvas().focus(); await AtriumLazy.need("AtriumCollabPresence"); });
+      await page.evaluate(async () => { WaffleNavHost.canvas().focus(); await WaffleLazy.need("WaffleCollabPresence"); });
     }
     const key = "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456"; // ephemeral local test room
     const invite = await host.evaluate(async key => {
       const p = await (await fetch("/bench.waffle")).json();
-      await AtriumNavHost.replaceProject(p, {force:true, copy:true, dirty:false});
-      return AtriumCollabLive.start("local", key);
+      await WaffleNavHost.replaceProject(p, {force:true, copy:true, dirty:false});
+      return WaffleCollabLive.start("local", key);
     }, key);
-    await guest.evaluate(({key, invite}) => AtriumCollabLive.join("local", key, {host:invite.host, salt:invite.salt}), {key, invite});
-    await guest.waitForFunction(() => !!AtriumCollabLive.session()?.r);
+    await guest.evaluate(({key, invite}) => WaffleCollabLive.join("local", key, {host:invite.host, salt:invite.salt}), {key, invite});
+    await guest.waitForFunction(() => !!WaffleCollabLive.session()?.r);
     const pick = await host.evaluate(kind => {
-      const h = AtriumNavHost, objectKind = kind === "pcb" ? "via" : "wire";
+      const h = WaffleNavHost, objectKind = kind === "pcb" ? "via" : "wire";
       const doc = h.project().documents.find(d => d.kind === kind && d.items.some(i => i.kind === objectKind && !i.locked));
       const candidates = doc?.items.filter(i => i.kind === objectKind && !i.locked) || [];
       const item = candidates[0], lock = candidates[1] || doc?.items.find(i => !i.locked && i.id !== item?.id);
@@ -79,22 +79,22 @@ async function run() {
       h.selectDocument(doc.id); h.select([item.id]); h.canvas().focus();
       return {id:item.id, doc:doc.id, lock:lock.id};
     }, kind);
-    await guest.evaluate(doc => AtriumNavHost.selectDocument(doc), pick.doc);
+    await guest.evaluate(doc => WaffleNavHost.selectDocument(doc), pick.doc);
     for (const page of pages) await page.evaluate(pick => {
-      const h = AtriumNavHost;
+      const h = WaffleNavHost;
       window.benchX = () => { const it = h.doc().items.find(i => i.id === pick.id); return it.points ? it.points[0][0] : it.x; };
       h.on("frame", () => benchCounts.editorFrames++);
     }, pick);
     async function lock() {
-      await guest.evaluate(p => AtriumCollabLive.session().t.send("cursor", {doc:p.doc, act:"moving an object", lock:[p.lock]}), pick);
-      await host.waitForFunction(id => AtriumCollabLive.peers().some(p => p.lock?.includes(id) && Date.now() - p.lockAt < 5000), pick.lock, {polling:15});
+      await guest.evaluate(p => WaffleCollabLive.session().t.send("cursor", {doc:p.doc, act:"moving an object", lock:[p.lock]}), pick);
+      await host.waitForFunction(id => WaffleCollabLive.peers().some(p => p.lock?.includes(id) && Date.now() - p.lockAt < 5000), pick.lock, {polling:15});
     }
     async function nudges(n, natural) {
       const rows = [];
       for (let i = 0; i < n; i++) {
         await lock();
         if (natural) await guest.evaluate(() => {
-          const h = AtriumNavHost, was = benchX();
+          const h = WaffleNavHost, was = benchX();
           window.receipt = {};
           const changed = h.on("change", () => {
             if (benchX() === was) return;
@@ -103,11 +103,11 @@ async function run() {
           });
         });
         const local = await host.evaluate(({i, natural, pick}) => {
-          const h = AtriumNavHost, was = benchX(), now = () => performance.timeOrigin + performance.now();
-          if (!AtriumCollabLive.peers().some(p => p.lock?.includes(pick.lock) && Date.now() - p.lockAt < 8000)) throw Error("The unrelated lock expired");
+          const h = WaffleNavHost, was = benchX(), now = () => performance.timeOrigin + performance.now();
+          if (!WaffleCollabLive.peers().some(p => p.lock?.includes(pick.lock) && Date.now() - p.lockAt < 8000)) throw Error("The unrelated lock expired");
           if (natural) { window.localFrame = null; const off = h.on("frame", () => { off(); window.localFrame = now(); }); }
           const start = now(); h.executeKey("nudge", [i % 2 ? -1 : 1, 0]); const edited = now();
-          if (!natural) AtriumCollabLive.flush();
+          if (!natural) WaffleCollabLive.flush();
           const end = now(), x = benchX();
           if (x === was) throw Error("The nudge did not move its target");
           return {start, edited, end, x};
@@ -121,13 +121,13 @@ async function run() {
       return quantiles(rows);
     }
     const active = await nudges(12, false), natural = await nudges(12, true);
-    await Promise.all(pages.map(p => p.evaluate(() => AtriumPower.setMode("always"))));
+    await Promise.all(pages.map(p => p.evaluate(() => WafflePower.setMode("always"))));
     const efficiency = await nudges(8, false);
-    await guest.evaluate(() => AtriumPower.host({occluded:true}));
+    await guest.evaluate(() => WafflePower.host({occluded:true}));
     const occludedGuest = await nudges(8, false);
     assert.ok(await host.evaluate(id => {
-      const h = AtriumNavHost, r = AtriumCollabLive.session().r, seq = r.ownSeq();
-      h.edit(() => {}, "No change", [h.doc().items.find(it => it.id === id)]); AtriumCollabLive.flush();
+      const h = WaffleNavHost, r = WaffleCollabLive.session().r, seq = r.ownSeq();
+      h.edit(() => {}, "No change", [h.doc().items.find(it => it.id === id)]); WaffleCollabLive.flush();
       return r.ownSeq() === seq;
     }, pick.id));
     async function quiet() {
@@ -136,8 +136,8 @@ async function run() {
       return before.map((p, i) => Object.fromEntries(Object.keys(p).map(k => [k, after[i][k] - p[k]])));
     }
     await sleep(4500); const hiddenIdle = await quiet();
-    await guest.evaluate(() => { AtriumPower.host({occluded:false}); AtriumPower.setMode("off"); });
-    await host.evaluate(() => AtriumPower.setMode("off"));
+    await guest.evaluate(() => { WafflePower.host({occluded:false}); WafflePower.setMode("off"); });
+    await host.evaluate(() => WafflePower.setMode("off"));
     await sleep(2000); const visibleIdle = await quiet();
     console.log(JSON.stringify({chrome:browser.version(), kind, active, natural, efficiency, occludedGuest, hiddenIdle, visibleIdle}, null, 2));
   } finally { await browser?.close(); server.close(); }

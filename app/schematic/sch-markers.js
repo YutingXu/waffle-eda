@@ -13,8 +13,8 @@
 //     says what the marker is, beside it; a click opens the Violation inspector in the
 //     Properties pane (drc-inspector.js), as on a board. F8 / Shift+F8 step through them.
 // Loaded with checks.js (lazy); nothing here runs until a sheet with problems is drawn.
-globalThis.AtriumSchMarkers = (() => {
-  const G = globalThis, K = () => G.AtriumChecks, P = () => G.AtriumProblemMarks;
+globalThis.WaffleSchMarkers = (() => {
+  const G = globalThis, K = () => G.WaffleChecks, P = () => G.WaffleProblemMarks;
   let planFor;
   let host = null, hover = null, hoverBadge = null, focused = null, ink = null;
   // The problems drawn on a sheet: ERC findings (not insight hints, which have their own markers).
@@ -24,11 +24,11 @@ globalThis.AtriumSchMarkers = (() => {
   function list(docId) {
     const C = K();
     if (!C) return [];
-    const p = host?.project?.(), d = p?.documents?.find(x => x.id === docId), v = d && G.AtriumUndoStore?.documentVersions?.(d, p);
+    const p = host?.project?.(), d = p?.documents?.find(x => x.id === docId), v = d && G.WaffleUndoStore?.documentVersions?.(d, p);
     const stamp = C.revision() + "|" + (v ? v.floor + "/" + v.project + "/" + v.items + "/" + v.outer + "/" + v.library : "?"), hit = cache.get(docId);
     if (hit && hit.stamp === stamp && hit.project === p && v) return hit.list;
     let out = C.violations({doc: docId}).filter(x => x.domain === "schematic" && x.source !== "insights" && x.at.some(a => a.doc === docId || a.doc == null));
-    const W = G.AtriumWaivers;
+    const W = G.WaffleWaivers;
     if (W && p && out.length) { const m = W.match(p, out, {doc: d}), hidden = new Set(m.waived.map(x => x.violation)); out = out.filter(x => !hidden.has(x)); }
     if (d && out.length) place(d, out);
     // Lists of another project's sheets go when this one's are cached: a closed project is not kept alive.
@@ -54,7 +54,7 @@ globalThis.AtriumSchMarkers = (() => {
       for (const o of v.objects) {
         const it = (o.doc == null || o.doc === d.id) && byId.get(o.id);
         if (!it || Math.abs(it.x - p[0]) > 1e-6 || Math.abs(it.y - p[1]) > 1e-6) continue;
-        const b = G.AtriumNavCommon?.itemBox?.(d, host.defs(), it);
+        const b = G.WaffleNavCommon?.itemBox?.(d, host.defs(), it);
         if (b) placed.set(v, [b[2], b[1]]);
         break;
       }
@@ -72,7 +72,7 @@ globalThis.AtriumSchMarkers = (() => {
       // The hovered or open problem's objects, outlined.
       for (const v of [hover, focused]) if (v && rows.includes(v)) {
         for (const o of v.objects) {
-          const item = d.items.find(i => i.id === o.id), b = item && G.AtriumNavCommon?.itemBox?.(d, host.defs(), item);
+          const item = d.items.find(i => i.id === o.id), b = item && G.WaffleNavCommon?.itemBox?.(d, host.defs(), item);
           if (!b) continue;
           ctx.strokeStyle = sev(v) === "hint" ? c.hint : sev(v) === "warning" ? c.warning : c.error; ctx.lineWidth = 1.5 * px; ctx.setLineDash([4 * px, 3 * px]);
           ctx.strokeRect(b[0] - 2 * px, b[1] - 2 * px, b[2] - b[0] + 4 * px, b[3] - b[1] + 4 * px); ctx.setLineDash([]);
@@ -125,7 +125,7 @@ globalThis.AtriumSchMarkers = (() => {
   }
   // Board problems projected onto the sheet (checks-cross.js): one badge per net or component, the
   // severity glyph drawn hollow on a stacked outline (problem-marks.js).
-  function badges(d) { try { return G.AtriumChecksCross?.projected?.(host, d) || []; } catch { return []; } }
+  function badges(d) { try { return G.WaffleChecksCross?.projected?.(host, d) || []; } catch { return []; } }
   function drawBadges(ctx, a, list) {
     P().paintBadges(ctx, a, list, "schematic", colours());
   }
@@ -162,12 +162,12 @@ globalThis.AtriumSchMarkers = (() => {
       const p = e.target?.tagName === "CANVAS" && !e.buttons ? paneOf(e.target) : null, v = p && !busy() ? markerAt(p, e.clientX, e.clientY) : null;
       let b = null;
       if (!v && p && !busy() && (host.docById?.(p.docId) || host.doc())?.kind === "schematic") {
-        try { b = G.AtriumChecksCross?.badgeAt?.(host, p, e.clientX, e.clientY) || null; } catch { /* projected badge unavailable */ }
+        try { b = G.WaffleChecksCross?.badgeAt?.(host, p, e.clientX, e.clientY) || null; } catch { /* projected badge unavailable */ }
       }
       if (v !== hover || b !== hoverBadge) { hover = v; hoverBadge = b; host.invalidate?.(); setLine(v ? statusText(v) : b ? b.text : null); }
     }, {passive: true});
     document.addEventListener("pointerdown", e => {
-      if (e.target?.tagName !== "CANVAS" || e.button !== 0 || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey || G.AtriumCanvasInput?.isGrip?.(e)) return;
+      if (e.target?.tagName !== "CANVAS" || e.button !== 0 || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey || G.WaffleCanvasInput?.isGrip?.(e)) return;
       const p = paneOf(e.target), v = p && host.tool?.() === "select" ? markerAt(p, e.clientX, e.clientY) : null;
       if (!v) return;
       e.preventDefault(); e.stopPropagation();
@@ -177,4 +177,4 @@ globalThis.AtriumSchMarkers = (() => {
   }
   return Object.freeze({attach, list, render, markerAt, groupAt, focus(v) { focused = v?.member || v || null; host?.invalidate?.(); }, focused: () => focused, statusText});
 })();
-globalThis.AtriumNavCommon?.ready?.(h => globalThis.AtriumSchMarkers.attach(h));
+globalThis.WaffleNavCommon?.ready?.(h => globalThis.WaffleSchMarkers.attach(h));

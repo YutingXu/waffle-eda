@@ -3,9 +3,9 @@
 // Lazy (bars.js registers the page and loads this when it first renders). Every control is from the
 // UI kit; the button list is K.reorderable (keyboard, mouse, pen and touch). Each edit is stored in
 // "workbench.bars" at once, so the real bar follows while Preferences stays open.
-globalThis.AtriumToolbarsPage = (() => {
-  const G = globalThis, D = G.document, K = G.AtriumUIKit, B = () => G.AtriumBars, SEP = "|";
-  const t = G.AtriumI18n.define({
+globalThis.WaffleToolbarsPage = (() => {
+  const G = globalThis, D = G.document, K = G.WaffleUIKit, B = () => G.WaffleBars, SEP = "|";
+  const t = G.WaffleI18n.define({
     "toolbars.bar": "Active Bar",
     "toolbars.kind": "Document kind",
     "toolbars.kind_schematic": "Schematic",
@@ -50,7 +50,7 @@ globalThis.AtriumToolbarsPage = (() => {
     const addSep = K.button(t("toolbars.add_separator"), {variant:"quiet", size:"sm", run:() => edit(list => list.push(SEP))});
     const count = K.el("span", "prf-help");
     const list = K.list([], {label:t("toolbars.buttons"), role:"tree"});
-    const help = K.el("p", "prf-help", t("toolbars.help", {up:G.AtriumKeymap?.display("Alt+Up") || "Alt+↑", down:G.AtriumKeymap?.display("Alt+Down") || "Alt+↓"}));
+    const help = K.el("p", "prf-help", t("toolbars.help", {up:G.WaffleKeymap?.display("Alt+Up") || "Alt+↑", down:G.WaffleKeymap?.display("Alt+Down") || "Alt+↓"}));
     card.append(K.toolbar([seg, "->", count, addSep, reset], {label:t("toolbars.bar"), wrap:true}), list, help, status);
     card.dataset.search = (t("toolbars.bar") + " toolbar active bar buttons").toLowerCase();
     const add = api.group(into, t("toolbars.add"));
@@ -102,9 +102,9 @@ globalThis.AtriumToolbarsPage = (() => {
       const toggle = on => { if (on ?? !open.has(id)) open.add(id); else open.delete(id); draw(); };
       const actions = [];
       const menu = K.iconButton("more", t("toolbars.more", {name:title}), {size:"sm"});
-      G.AtriumNavCommon.actionMenu(menu, () => commands(i, j));
+      G.WaffleNavCommon.actionMenu(menu, () => commands(i, j));
       actions.push(menu, K.iconButton("close", t("toolbars.remove", {name:title}), {size:"sm", run:() => remove(i, j)}));
-      const badge = key ? G.AtriumShortcut.render(key, {variant:"inline"}) : undefined;
+      const badge = key ? G.WaffleShortcut.render(key, {variant:"inline"}) : undefined;
       const r = K.row({title, detail, icon:icon || undefined, meta:badge, actions, depth, expanded, state, role:"treeitem"});
       if (expanded != null) r.addEventListener("click", e => { if (!e.target.closest(".ui-row-actions,.ui-drag-handle")) toggle(); });
       r.addEventListener("keydown", e => {
@@ -185,7 +185,7 @@ globalThis.AtriumToolbarsPage = (() => {
     // The palette's search (aliases, keywords, acronyms) for this kind, then every command and Place ›
     // Power Port net it does not list, so commands for another kind can be added too.
     let palette = null;
-    G.AtriumLazy.need("AtriumPalette").then(P => P.loadIndex().then(() => { palette = P; found(); })).catch(() => {});
+    G.WaffleLazy.need("WafflePalette").then(P => P.loadIndex().then(() => { palette = P; found(); })).catch(() => {});
     function candidates(q) {
       const out = new Map(), want = q.trim().toLowerCase();
       const keep = (id, label, detail) => { if (id && !out.has(id) && B().drawable(id, kind)) out.set(id, {id, label, detail}); };
@@ -199,7 +199,7 @@ globalThis.AtriumToolbarsPage = (() => {
         const id = "power:" + n.dataset.powerNet, label = B().info(id, kind).label;
         if (!want || label.toLowerCase().includes(want)) keep(id, label, "Place › Power Port");
       }
-      for (const c of G.AtriumKeymap?.commands() || []) {
+      for (const c of G.WaffleKeymap?.commands() || []) {
         const label = c.titles?.[kind] || c.title;
         if (want && (label + " " + c.id + " " + c.category).toLowerCase().includes(want)) keep(c.id, label, c.category);
       }
@@ -212,11 +212,11 @@ globalThis.AtriumToolbarsPage = (() => {
       search.setCount(list.length ? String(list.length) : "");
       results.replaceChildren(...(list.length ? list.map(c => {
         const info = B().info(c.id, kind);
-        return K.row({title:c.label || info.label, detail:c.detail, icon:info.icon || undefined, meta:info.key ? G.AtriumShortcut.render(info.key, {variant:"inline"}) : undefined,
+        return K.row({title:c.label || info.label, detail:c.detail, icon:info.icon || undefined, meta:info.key ? G.WaffleShortcut.render(info.key, {variant:"inline"}) : undefined,
           run:() => edit(list => list.push(c.id))});
       }) : [K.el("p", "prf-help", t("toolbars.no_match"))]));
     }
-    const offs = [B().PREF, B().FACES].map(key => G.AtriumPrefs?.on?.(key, () => { if (card.isConnected) draw(); else for (const off of offs) off?.(); }));
+    const offs = [B().PREF, B().FACES].map(key => G.WafflePrefs?.on?.(key, () => { if (card.isConnected) draw(); else for (const off of offs) off?.(); }));
     draw();
     B().loadIcons?.().then(() => { if (card.isConnected) draw(); });
   }

@@ -10,26 +10,26 @@ module.exports = async function busReroute(browser) {
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     const fixture = await page.evaluate(async () => {
-      const h = AtriumNavHost;
-      await AtriumLazy.need(["AtriumMultiRoute", "AtriumUndoStore"]);
-      AtriumPref.set("routing.suggest", false);
+      const h = WaffleNavHost;
+      await WaffleLazy.need(["WaffleMultiRoute", "WaffleUndoStore"]);
+      WafflePref.set("routing.suggest", false);
       const nets = ["LANE_0", "LANE_1"];
       const pads = nets.map((_, index) => ({
         number:String(index+1), x:0, y:index-.5, layer:"Top", w:.3, h:.3, shape:"round"
       }));
       const def = {id:"watch-bus", name:"Bus contacts", prefix:"J", footprint:{pads, shapes:[]},
         symbol:{pins:pads.map(p => ({number:p.number, name:p.number, x:p.x, y:p.y})), shapes:[]}};
-      const project = Atrium.project("Re-route bus after edits", [def]), board = project.documents[1];
+      const project = Waffle.project("Re-route bus after edits", [def]), board = project.documents[1];
       const part = (id, ref, x) => ({id, kind:"part", def:def.id, ref, value:"", x, y:8, angle:0, pinNets:{1:nets[0], 2:nets[1]}});
       board.outline = [[0,0], [30,0], [30,20], [0,20]];
       board.grid = .1;
       board.items.push(part("source", "J1", 6), part("target", "J2", 22));
       project.documents = [board];
-      const rules = AtriumRules.create();
+      const rules = WaffleRules.create();
       Object.assign(rules.list.find(row => row.type === "clearance"), {gap:.1});
       Object.assign(rules.list.find(row => row.type === "width"), {min:.15, preferred:.15, max:.5});
       rules.netClasses = {WATCH_BUS:nets};
-      AtriumRules.store(board, project, rules);
+      WaffleRules.store(board, project, rules);
       await h.replaceProject(project, {copy:true, force:true});
       await h.prepareLaunch();
       h.setLayer("Top");
@@ -46,16 +46,16 @@ module.exports = async function busReroute(browser) {
     const dialog = page.getByRole("dialog", {name:"Interactive bus routing"});
     await dialog.getByLabel("Group").selectOption("class:WATCH_BUS");
     await dialog.getByRole("button", {name:"Start"}).press("Enter");
-    await page.waitForFunction(() => AtriumNavHost.tool() === "pick-point");
+    await page.waitForFunction(() => WaffleNavHost.tool() === "pick-point");
     const start = await page.evaluate(() => {
-      const h = AtriumNavHost, bounds = h.canvas().getBoundingClientRect();
+      const h = WaffleNavHost, bounds = h.canvas().getBoundingClientRect();
       const [x, y] = h.view().worldToScreen([6, 8]);
       return [bounds.left+x, bounds.top+y];
     });
     await page.mouse.click(...start);
-    await page.waitForFunction(() => AtriumNavHost.routeSessionNow()?.bus);
+    await page.waitForFunction(() => WaffleNavHost.routeSessionNow()?.bus);
     await page.evaluate(() => {
-      const session = AtriumNavHost.routeSessionNow();
+      const session = WaffleNavHost.routeSessionNow();
       session.move([12, 8]);
       session.click();
       if (!session.complete([22, 8]).done) throw Error("The bus did not reach the target pads.");
@@ -65,19 +65,19 @@ module.exports = async function busReroute(browser) {
     await page.keyboard.press("Escape");
     const added = () => page.evaluate(ids => {
       const original = new Set(ids);
-      return AtriumNavHost.doc().items.filter(i => !original.has(i.id)).map(i => ({id:i.id, net:i.net}));
+      return WaffleNavHost.doc().items.filter(i => !original.has(i.id)).map(i => ({id:i.id, net:i.net}));
     }, fixture.originalIds);
     const committed = await added();
     assert.deepEqual([...new Set(committed.map(t => t.net))].sort(), fixture.nets);
 
-    const act = action => page.evaluate(a => AtriumNavHost.act(a), action);
+    const act = action => page.evaluate(a => WaffleNavHost.act(a), action);
     await act("undo");
     assert.deepEqual(await added(), [], "Undo removes the routed bus");
     await act("redo");
     assert.deepEqual(await added(), committed, "Redo restores the remembered track IDs");
 
     await page.evaluate(() => {
-      const h = AtriumNavHost, part = h.doc().items.find(i => i.id === "target");
+      const h = WaffleNavHost, part = h.doc().items.find(i => i.id === "target");
       h.edit(() => { part.x += 1; }, "Move target", [part]);
     });
     const hint = page.locator(".bus-route-hint");
@@ -93,9 +93,9 @@ module.exports = async function busReroute(browser) {
     const oldIds = new Set(committed.map(t => t.id));
     assert.ok(rerouted.every(t => !oldIds.has(t.id)), "Re-route replaces the remembered copper");
     const landings = await page.evaluate(nets => {
-      const h = AtriumNavHost, d = h.doc();
+      const h = WaffleNavHost, d = h.doc();
       return nets.filter(net => {
-        const pad = AtriumBusRoute.endpoints(d, h.defs(), net).find(e => e.part === "target");
+        const pad = WaffleBusRoute.endpoints(d, h.defs(), net).find(e => e.part === "target");
         return pad && d.items.some(i => i.kind === "track" && i.net === net && i.points.some(p => Math.hypot(p[0]-pad.at[0], p[1]-pad.at[1]) < 1e-6));
       });
     }, fixture.nets);

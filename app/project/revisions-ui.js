@@ -1,20 +1,20 @@
 "use strict";
 // Board revisions in the editor (Project › Revisions…, the status-bar chip, the read-only banner).
-// The model lives in revisions.js (AtriumRevisions); this module is the UI and loads with it.
+// The model lives in revisions.js (WaffleRevisions); this module is the UI and loads with it.
 //
 //   open(ctx, {view})   the Board Revisions dialog: the working revision (notes, Release, New
 //                       Revision From…), the frozen revisions (compare, start from, obsolete) and
 //                       the release flow (checks -> outputs -> freeze, one undo step)
 //   compareWith(ctx)    Compare with Revision…: picks a revision, opens the visual diff (diff-view.js)
 //   newFrom(ctx)        New Revision From…  ·  release(ctx)  Release Revision…
-//   blocked(p)          called by AtriumRevisions.guard when an edit hits a released revision
+//   blocked(p)          called by WaffleRevisions.guard when an edit hits a released revision
 // No hover pop-ups: everything is a click, a key or a visible line of text.
-globalThis.AtriumRevisionsUI = (() => {
-  const G = globalThis, RV = () => G.AtriumRevisions;
+globalThis.WaffleRevisionsUI = (() => {
+  const G = globalThis, RV = () => G.WaffleRevisions;
   const hasDOM = () => typeof document !== "undefined" && !!document.createElement;
-  const plural = (n, w) => globalThis.AtriumI18n?.plural?.(n, w) ?? n + " " + w + (n === 1 ? "" : "s");
+  const plural = (n, w) => globalThis.WaffleI18n?.plural?.(n, w) ?? n + " " + w + (n === 1 ? "" : "s");
   const size = n => n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : (n / 1048576).toFixed(2) + " MB";
-  function el(tag, text, cls, attrs) { return AtriumNavCommon.elWithAttributes(tag, text, cls, attrs, {omitNull:true}); }
+  function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs, {omitNull:true}); }
   // A revision or check status is a library badge; obsolete and skipped stay neutral.
   const STATUS_TONES = {draft: "info", released: "success", pass: "success", fail: "danger", warn: "warning"};
   function statusBadge(text, status) { const b = el("span", text, "ui-badge revisions-chip"); if (STATUS_TONES[status]) b.dataset.tone = STATUS_TONES[status]; return b; }
@@ -199,7 +199,7 @@ globalThis.AtriumRevisionsUI = (() => {
       box.append(back, el("h3", "Release Rev " + letter));
       box.append(el("p", "Releasing runs the checks of the job set, makes its outputs in " + R.outputsFolder(p, letter) + "/ and freezes Rev " + letter +
         ". After that the design is read-only; New Revision From " + letter + " starts the next revision. Undo reverses the release.", "revisions-hint"));
-      const J = G.AtriumOutputJobs, grid = el("div", null, "revisions-form");
+      const J = G.WaffleOutputJobs, grid = el("div", null, "revisions-form");
       const job = el("select", null, "ui-field", {id: "rev-job", "aria-label": "Output job set"});
       const names = J ? [...J.list(p).map(x => x.name), ...J.presets().map(x => x.name)] : ["Generic fab + assembly"];
       for (const n of [...new Set(names)]) job.add(new Option(n, n));
@@ -239,16 +239,16 @@ globalThis.AtriumRevisionsUI = (() => {
       return box;
     }
     async function modules() {
-      const L = G.AtriumLazy;
-      if (!G.AtriumOutputJobs && L) await L.need("AtriumOutputJobs");
-      if (!G.AtriumRelease && L) await L.need("AtriumReleaseUI");
-      if (!G.AtriumRelease) throw Error("Releasing needs the Release page (release.js), which is not in this build.");
+      const L = G.WaffleLazy;
+      if (!G.WaffleOutputJobs && L) await L.need("WaffleOutputJobs");
+      if (!G.WaffleRelease && L) await L.need("WaffleReleaseUI");
+      if (!G.WaffleRelease) throw Error("Releasing needs the Release page (release.js), which is not in this build.");
     }
     async function runChecks() {
       rel.busy = true; say("Running the checks…"); paint();
       try {
         await modules();
-        const pre = G.AtriumRelease.preflight(c.live(), rel.job, {variants: rel.variants, unsaved: false, git: {available: false}});
+        const pre = G.WaffleRelease.preflight(c.live(), rel.job, {variants: rel.variants, unsaved: false, git: {available: false}});
         rel.checks = pre.checks.filter(x => x.id !== "git");
         const fails = rel.checks.filter(x => x.status === "fail").length;
         say(fails ? plural(fails, "check") + " failed: fix them, or give a reason to release anyway." : "All checks passed.", !!fails);
@@ -258,7 +258,7 @@ globalThis.AtriumRevisionsUI = (() => {
     async function doRelease(letter) {
       if (rel.busy) return;
       const overrides = Object.entries(rel.overrides).filter(([, r]) => r && r.trim().length >= 3).map(([check, reason]) => ({check, reason: reason.trim()}));
-      const blocking = G.AtriumRelease.blocking(rel.checks || [], overrides);
+      const blocking = G.WaffleRelease.blocking(rel.checks || [], overrides);
       if (blocking.length) { say("Fix or give a reason for: " + blocking.map(x => x.label).join(", ") + ".", true); return; }
       rel.busy = true; paint();
       const p = c.live(), stamp = host?.revision?.(), date = new Date(), folder = R.outputsFolder(p, letter);
@@ -269,13 +269,13 @@ globalThis.AtriumRevisionsUI = (() => {
           const w = R.working(p) || {letter, status: "draft"};
           const frozen = {...p, revision: {...(w.legacy ? {letter: w.letter} : w), letter, status: "released", date: date.toISOString().slice(0, 10)}};
           say("Making the outputs for Rev " + letter + "…");
-          res = await G.AtriumRelease.release(frozen, rel.job, {date, revision: letter, variants: rel.variants, overrides, notes: R.working(p)?.notes || "", git: {available: false}, worker: true,
+          res = await G.WaffleRelease.release(frozen, rel.job, {date, revision: letter, variants: rel.variants, overrides, notes: R.working(p)?.notes || "", git: {available: false}, worker: true,
             progress: e => { if (e.phase === "start") say("Rev " + letter + ": " + (e.index + 1) + " of " + e.total + ": " + e.label + "…"); }});
           if (host?.revision && host.revision() !== stamp) throw Error("The design changed while the outputs were made. Nothing was released; release again.");
         }
         c.edit(q => {
           const e = R.freeze(q, {date, letter, checks: rel.checks || [], overrides, outputs: rel.outputs ? folder + "/" : undefined, release: res?.record?.id});
-          if (res?.record) G.AtriumRelease.add(q, res.record);
+          if (res?.record) G.WaffleRelease.add(q, res.record);
           return e;
         }, "Release revision " + letter);
         rel.files = res ? res.files.map(f => ({name: folder + "/" + f.name, data: f.data})) : null;
@@ -286,7 +286,7 @@ globalThis.AtriumRevisionsUI = (() => {
     }
     async function saveOutputs() {
       try {
-        const Z = G.AtriumZip || (G.AtriumLazy ? await G.AtriumLazy.need("AtriumZip") : null);
+        const Z = G.WaffleZip || (G.WaffleLazy ? await G.WaffleLazy.need("WaffleZip") : null);
         const data = Z.create(rel.files, {date: new Date()}), name = rel.folder.replace("/", "-") + ".zip";
         if (await c.exportFile?.(name, data)) say("Saved " + name + " (" + rel.folder + "/ inside).");
       } catch (e) { say(e.message, true); }
@@ -295,7 +295,7 @@ globalThis.AtriumRevisionsUI = (() => {
     d.onkeydown = e => { if (e.key === "Escape" && view === "release" && !rel.busy) { e.preventDefault(); view = "overview"; paint(); } };
     d.onclose = () => d.remove();
     paint();
-    G.AtriumShell.adoptDialog(d, {title: heading, body});
+    G.WaffleShell.adoptDialog(d, {title: heading, body});
     document.body.append(d);
     d.showModal();
     if (view === "release" && !rel.checks) runChecks();
@@ -326,8 +326,8 @@ globalThis.AtriumRevisionsUI = (() => {
     try { pair = R.compare(p, a, b); } catch (e) { c.info(e.message); return; }
     document.querySelectorAll("dialog.revisions-dialog,dialog.revisions-pick").forEach(d => d.close());
     const after = b === "working" ? {project: p, label: pair.to, working: true} : {project: pair.after, label: pair.to};
-    const L = G.AtriumLazy;
-    (L ? L.need("AtriumDiffView") : Promise.resolve(G.AtriumDiffView)).then(V => V.start({project: pair.before, label: pair.from}, after), e => c.info(e.message));
+    const L = G.WaffleLazy;
+    (L ? L.need("WaffleDiffView") : Promise.resolve(G.WaffleDiffView)).then(V => V.start({project: pair.before, label: pair.from}, after), e => c.info(e.message));
   }
   function compareWith(ctx = {}) {
     return pick(ctx, "Compare with Revision", "Compare the working design with", false, r => startDiff(ctx, r, "working"));
@@ -369,7 +369,7 @@ globalThis.AtriumRevisionsUI = (() => {
     }
     d.onclose = () => d.remove();
     d.append(heading, body, actions);
-    G.AtriumShell.adoptDialog(d, {title: heading, body, actions, initialFocus});
+    G.WaffleShell.adoptDialog(d, {title: heading, body, actions, initialFocus});
     document.body.append(d);
     d.showModal();
     return d;
@@ -385,6 +385,6 @@ globalThis.AtriumRevisionsUI = (() => {
     h.on?.("change", () => sync(false));
     sync(true);
   }
-  if (hasDOM()) G.AtriumNavCommon?.ready?.(install);
+  if (hasDOM()) G.WaffleNavCommon?.ready?.(install);
   return Object.freeze({open, newFrom, compareWith, release, blocked, sync});
 })();

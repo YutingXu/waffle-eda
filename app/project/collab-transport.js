@@ -1,6 +1,6 @@
 "use strict";
-if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
-// AtriumCollabTransport: end-to-end encrypted messaging for live sessions (docs/collaboration.md).
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
+// WaffleCollabTransport: end-to-end encrypted messaging for live sessions (docs/collaboration.md).
 // Lazy; loaded only when the user starts or joins a live session.
 //
 // Paths. A self-hosted relay (collab/relay/waffle_relay.py, the address in Preferences ›
@@ -38,7 +38,7 @@ if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/
 // chunks; data-channel frames are split again to fit the channel's message size. Each link has its
 // own queue: a stalled peer never holds back the others.
 //
-//   const t = await AtriumCollabTransport.connect({url, roomKey, onMessage(kind, body, from, info), onState(state, detail)})
+//   const t = await WaffleCollabTransport.connect({url, roomKey, onMessage(kind, body, from, info), onState(state, detail)})
 //   t.send(kind, body)        // body.to (a peer id) addresses one peer; otherwise everyone
 //   t.peer, t.room, t.state, t.paths(), t.joined(), t.wake(), t.close()
 //
@@ -47,8 +47,8 @@ if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/
 // Messages for everyone wait in the relay queue while disconnected. Working data channels outlive the
 // relay connection at both ends (state stays "open" while one works): an editor that reconnects with
 // a new connection id proves who it is, and its channel moves to that id.
-//   AtriumCollabTransport.newRoomKey(), invitation({relay, roomKey, host}), parseInvitation(text)
-globalThis.AtriumCollabTransport = (() => {
+//   WaffleCollabTransport.newRoomKey(), invitation({relay, roomKey, host}), parseInvitation(text)
+globalThis.WaffleCollabTransport = (() => {
   const G = globalThis;
   const ITERATIONS = 310000, SALT = "atrium-collab-v1";
   const MAX_BODY = 8 * 1024 * 1024, CHUNK = 256 * 1024, MAX_CHUNKS = 64;
@@ -74,7 +74,7 @@ globalThis.AtriumCollabTransport = (() => {
   const RETRY = [20000, 60000, 180000];
   const enc = new TextEncoder(), dec = new TextDecoder();
   const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
-  const {encode: b64, decode: unb64} = G.AtriumBase64;
+  const {encode: b64, decode: unb64} = G.WaffleBase64;
   const b64url = bytes => b64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   const subtle = () => { const s = G.crypto?.subtle; if (!s) throw Error("This window has no Web Crypto (a secure context is needed for live sessions)."); return s; };
   const PEER_ID = /^p[A-Za-z0-9_-]{22}$/;
@@ -796,11 +796,11 @@ globalThis.AtriumCollabTransport = (() => {
       return {send(text) { ch.postMessage({c: mine, d: text}); }, hello() { ch.postMessage({c: mine, hi: true}); }, close() { ch.close(); }};
     }
 
-    // Retry at once when the network comes back (online) or the window does: AtriumPower reports the
+    // Retry at once when the network comes back (online) or the window does: WafflePower reports the
     // page becoming visible and, in the macOS app, the window no longer occluded, as after a wake.
-    let onScreen = G.AtriumPower?.visible?.() !== false;
+    let onScreen = G.WafflePower?.visible?.() !== false;
     const onOnline = () => wake();
-    const offPower = local ? null : G.AtriumPower?.onChange?.(s => { const was = onScreen; onScreen = s.visible !== false; if (onScreen && !was) wake(); });
+    const offPower = local ? null : G.WafflePower?.onChange?.(s => { const was = onScreen; onScreen = s.visible !== false; if (onScreen && !was) wake(); });
     if (!local) G.addEventListener?.("online", onOnline);
     t.wake = wake;
     // Whether the relay connection is up (the session may still reach editors over data channels).

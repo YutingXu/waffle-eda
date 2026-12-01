@@ -1,9 +1,9 @@
 "use strict";
-if (!globalThis.AtriumBase64 && typeof require === "function") require("../app/core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../app/core/base64.js");
 
-globalThis.AtriumMCPFolderSave = (() => {
-  const F = globalThis.AtriumFormat2, M = globalThis.AtriumFormat2Model;
-  const P = globalThis.AtriumProposal, C = globalThis.AtriumCollabCRDT;
+globalThis.WaffleMCPFolderSave = (() => {
+  const F = globalThis.WaffleFormat2, M = globalThis.WaffleFormat2Model;
+  const P = globalThis.WaffleProposal, C = globalThis.WaffleCollabCRDT;
   const text = new TextDecoder();
   const owners = list => new Map(list.map(owner => [owner.id, owner]));
   const own = (file, path) => ({path, text: text.decode((F.serializePhysical || F.serialize)(file))});
@@ -235,8 +235,8 @@ globalThis.AtriumMCPFolderSave = (() => {
     }
     if (encoded.models.size) {
       const modelWrites = [...encoded.models.values()].map(model => {
-        const bytes = globalThis.AtriumFormat2Models.encode(model.raw);
-        return {path:model.path,data:globalThis.AtriumBase64.encode(bytes)};
+        const bytes = globalThis.WaffleFormat2Models.encode(model.raw);
+        return {path:model.path,data:globalThis.WaffleBase64.encode(bytes)};
       });
       return [...modelWrites,...plan];
     }

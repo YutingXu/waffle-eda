@@ -18,17 +18,17 @@
 // Runs only after an edit, debounced and on idle, in slices of a few milliseconds, and abandons a
 // run when a newer edit arrives; nothing runs while the document is unchanged. The one check
 // scheduler (checks.js) runs it, after the layout rules of the same edit (client "insights"). In
-// Efficiency mode (AtriumPower) the debounce is longer and the heavy checks (pour necks, return
+// Efficiency mode (WafflePower) the debounce is longer and the heavy checks (pour necks, return
 // paths, crosstalk) wait until the editor has been quiet for a while. Motion follows Preferences ›
 // Appearance › Animations (CSS motion tokens; data-motion off shows the card at once).
-globalThis.AtriumInsightsUI = (() => {
-  const G = globalThis, doc = G.document, E = () => G.AtriumInsights, C = () => G.AtriumNavCommon;
-  const canvasHover = G.AtriumCanvasHover;
-  const AtriumI18n = G.AtriumI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s), scope() {}};
-  AtriumI18n.scope?.(".insight-card", ["insights"]);
-  AtriumI18n.scope?.('.prf-page[data-shown="insights"]', ["insights", "prefs"]);
+globalThis.WaffleInsightsUI = (() => {
+  const G = globalThis, doc = G.document, E = () => G.WaffleInsights, C = () => G.WaffleNavCommon;
+  const canvasHover = G.WaffleCanvasHover;
+  const WaffleI18n = G.WaffleI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s), scope() {}};
+  WaffleI18n.scope?.(".insight-card", ["insights"]);
+  WaffleI18n.scope?.('.prf-page[data-shown="insights"]', ["insights", "prefs"]);
   // ")" is ")" after a placeholder (scripts/i18n-extract.py ends a define() table at the first "})").
-  const t = AtriumI18n.define({
+  const t = WaffleI18n.define({
     "insights.ui.tip": "Tip",
     "insights.ui.advice": "Advice",
     "insights.ui.fix_done": "{label}. Undo reverts it in one step.",
@@ -72,9 +72,9 @@ globalThis.AtriumInsightsUI = (() => {
   });
   // Board canvas palette (the board is dark in every theme); schematic markers read --insight.
   const BOARD = Object.freeze({mark: "#b7a2ff", halo: "rgba(0,0,0,.72)", ring: "#ffffff", line: "#cbbcff"});
-  const PM = () => G.AtriumProblemMarks, HOVER_MS = 350, LEAVE_MS = 280, LOD = 300;
+  const PM = () => G.WaffleProblemMarks, HOVER_MS = 350, LEAVE_MS = 280, LOD = 300;
   let planFor;
-  const pref = (k, d) => { try { return G.AtriumPref?.get?.(k, d) ?? d; } catch { return d; } };
+  const pref = (k, d) => { try { return G.WafflePref?.get?.(k, d) ?? d; } catch { return d; } };
   let host = null, engine = null, nowNext = false;
   let enabled = pref("insights.enabled", true) !== false, markers = pref("insights.markers", true) !== false;
   const seqs = new Map(), shown = new Map(); // docId → journal seq of the last finished pass; docId → {list, sig}
@@ -83,15 +83,15 @@ globalThis.AtriumInsightsUI = (() => {
   let schematicInk = null;
 
   // ---------------------------------------------------------------- running
-  const efficient = () => { try { return !!G.AtriumPower?.efficient?.(); } catch { return false; } };
-  const S = () => G.AtriumChecks?.scheduler;
-  const workerSchematic = d => d?.kind === "schematic" && doc && G.AtriumNavHost === host;
-  const workerCreepage = d => d?.kind === "pcb" && doc && G.AtriumNavHost === host && d.items.length &&
+  const efficient = () => { try { return !!G.WafflePower?.efficient?.(); } catch { return false; } };
+  const S = () => G.WaffleChecks?.scheduler;
+  const workerSchematic = d => d?.kind === "schematic" && doc && G.WaffleNavHost === host;
+  const workerCreepage = d => d?.kind === "pcb" && doc && G.WaffleNavHost === host && d.items.length &&
     E().enabledChecks(d.kind).some(check => check.id === "creepage");
   const stateFor = id => workerResults.get(id) || engine.state(id);
-  const localeOf = () => G.AtriumI18n?.locale?.() || "en";
+  const localeOf = () => G.WaffleI18n?.locale?.() || "en";
   function workerLanguage() {
-    const locale = localeOf(), messages = locale === "en" ? null : G.AtriumI18n?.catalogue?.(locale);
+    const locale = localeOf(), messages = locale === "en" ? null : G.WaffleI18n?.catalogue?.(locale);
     return {locale, catalogue: messages && Object.fromEntries(Object.entries(messages).filter(([k]) => /^(insights|intent|creepage)\./.test(k)))};
   }
   // o.now: no debounce; o.force: a pass even without an edit; o.heavy: the heavy checks too in Efficiency mode.
@@ -99,7 +99,7 @@ globalThis.AtriumInsightsUI = (() => {
   // A document's journal stamp includes the sheets when an enabled check reads schematic evidence.
   function stampOf(d) {
     if (workerSchematic(d)) {
-      const project = host.project(), versions = G.AtriumUndoStore?.projectDocumentVersions?.(project, true);
+      const project = host.project(), versions = G.WaffleUndoStore?.projectDocumentVersions?.(project, true);
       if (!versions) return null;
       const v0 = versions[0];
       return JSON.stringify([v0.floor, v0.project, v0.library, project.documents.flatMap((sheet, index) => {
@@ -107,7 +107,7 @@ globalThis.AtriumInsightsUI = (() => {
         return sheet.kind === "schematic" || sheet.kind === "pcb" ? [[sheet.id, v.items, v.outer]] : [];
       })]);
     }
-    const U = G.AtriumUndoStore, p = host.project(), out = [], docs = [d];
+    const U = G.WaffleUndoStore, p = host.project(), out = [], docs = [d];
     if (d.kind === "schematic" || E().enabledChecks(d.kind).some(c => c.schematicInputs)) {
       for (const sheet of p?.documents || []) if (sheet !== d && sheet.kind === "schematic") docs.push(sheet);
     }
@@ -118,7 +118,7 @@ globalThis.AtriumInsightsUI = (() => {
   const stamps = new Map();
   const owes = d => !!engine?.state(d.id)?.owed?.size;
   function client(h) {
-    G.AtriumChecks?.attach?.(h);
+    G.WaffleChecks?.attach?.(h);
     S()?.client?.({id: "insights", key: d => "insights:" + d.id, phase: () => "idle",
       unrecorded: d => workerSchematic(d) ? "idle" : "sync", heavy: true, efficiency: true,
       delay: o => { if (nowNext || o?.now) { nowNext = false; return 0; } return efficient() ? 1500 : 400; },
@@ -133,17 +133,17 @@ globalThis.AtriumInsightsUI = (() => {
       start: (d, slice, o) => start(d, o || {})});
   }
   function needed(d) {
-    const L = G.AtriumLazy, mods = new Set();
+    const L = G.WaffleLazy, mods = new Set();
     for (const c of E().enabledChecks(d.kind)) for (const m of c.needs || []) if (!G[m]) mods.add(m);
     // The signal-integrity engine only matters where there is reference copper to check.
-    if ((mods.has("AtriumSI") || mods.has("AtriumReturnPath")) &&
-        !d.items.some(i => i.kind === "polygon") && !(d.pcbDrawing?.pours || []).length) { mods.delete("AtriumSI"); mods.delete("AtriumReturnPath"); }
+    if ((mods.has("WaffleSI") || mods.has("WaffleReturnPath")) &&
+        !d.items.some(i => i.kind === "polygon") && !(d.pcbDrawing?.pours || []).length) { mods.delete("WaffleSI"); mods.delete("WaffleReturnPath"); }
     const want = [...mods].filter(m => L?.modules?.().includes(m) && !L.pending?.(m));
     return want;
   }
   function* start(d, o) {
     if (!enabled || !d || !["pcb", "schematic"].includes(d.kind)) return;
-    const remote = workerSchematic(d), U = G.AtriumUndoStore;
+    const remote = workerSchematic(d), U = G.WaffleUndoStore;
     const opts = {outer: U?.outer?.(), skipHeavy: efficient() && !o.heavy, allSignals: pref("insights.allSignals", false) === true, force: !!o.force};
     const project = host.project(), initialStamp = stampOf(d), revision = host.revision?.(), disk = U?.reconciledVersion?.();
     const isCurrent = () => host.project() === project && host.doc() === d && host.revision?.() === revision &&
@@ -160,7 +160,7 @@ globalThis.AtriumInsightsUI = (() => {
           settings:Object.fromEntries(supported.map(c => [c.id,E().settingsFor(c)])),
           force:opts.force, skipHeavy:opts.skipHeavy, allSignals:opts.allSignals};
         try {
-          background = yield G.AtriumDesignWorker.run(host, "schematic-insights", {docId:d.id, ...workerLanguage(), options},
+          background = yield G.WaffleDesignWorker.run(host, "schematic-insights", {docId:d.id, ...workerLanguage(), options},
             {signal:controller.signal, isCurrent});
         } catch (error) {
           if (error?.name !== "AbortError") throw error;
@@ -174,7 +174,7 @@ globalThis.AtriumInsightsUI = (() => {
       while (host.drag?.()?.before) yield S().WAIT;
       const controller = new AbortController(), language = workerLanguage();
       try {
-        opts.creepageEvidence = yield G.AtriumDesignWorker.run(host, "pcb-creepage-evidence", {docId:d.id, ...language},
+        opts.creepageEvidence = yield G.WaffleDesignWorker.run(host, "pcb-creepage-evidence", {docId:d.id, ...language},
           {signal:controller.signal, isCurrent});
       } catch (error) {
         if (error?.name === "AbortError") {
@@ -191,7 +191,7 @@ globalThis.AtriumInsightsUI = (() => {
     let local, seq;
     if (!remote || opts.checks.length) {
       const want = needed(d);
-      if (want.length) G.AtriumLazy.need(want).then(() => schedule({now:true}), () => {});
+      if (want.length) G.WaffleLazy.need(want).then(() => schedule({now:true}), () => {});
       const since = seqs.get(d.id);
       const ch = remote ? U?.recordedChanges?.(d, since) : U?.changed?.(d, since);
       const hint = ch ? {from:since ?? null, to:ch.seq, ids:ch.ids, items:ch.items} : null;
@@ -241,7 +241,7 @@ globalThis.AtriumInsightsUI = (() => {
   // The insights to show for a document: the engine's, without dismissed ones (re-read when the store changes).
   function current(d) {
     if (!d || !engine) return [];
-    const p = host.project(), s = p?.insights, K = G.AtriumChecks, sig = (s && typeof s === "object" ? Object.keys(s.dismissed || {}).join() + "|" + Object.keys(s.muted || {}).join() : "") + "|" + (K?.revision?.() ?? "");
+    const p = host.project(), s = p?.insights, K = G.WaffleChecks, sig = (s && typeof s === "object" ? Object.keys(s.dismissed || {}).join() + "|" + Object.keys(s.muted || {}).join() : "") + "|" + (K?.revision?.() ?? "");
     const c = shown.get(d.id);
     if (c && c.sig === sig && c.project === p) return c.list;
     // A hint the rule or the fab already reports for the same object is left out (one check per question).
@@ -254,7 +254,7 @@ globalThis.AtriumInsightsUI = (() => {
   }
 
   // The check store (checks.js): the insights shown for this document (dismissed ones left out).
-  function publishTo(d) { const K = G.AtriumChecks; if (K && d) K.publish(d.id, "insights", current(d), K.fromInsight); }
+  function publishTo(d) { const K = G.WaffleChecks; if (K && d) K.publish(d.id, "insights", current(d), K.fromInsight); }
 
   // ---------------------------------------------------------------- drawing
   function inkFor(d) {
@@ -359,8 +359,8 @@ globalThis.AtriumInsightsUI = (() => {
     if (!hidden?.size && options?.layerMode !== "single") return list;
     const key = JSON.stringify([options?.layer, options?.layerMode, ...(hidden || [])]), old = filtered.get(canvas);
     if (old?.list === list && old.key === key) return old.rows;
-    const rows = list.filter(x => !x.layer || (options?.layerMode === "single" && G.AtriumPCBAppearance ?
-      G.AtriumPCBAppearance.visible(x.layer, null, options) : !hidden?.has(x.layer)));
+    const rows = list.filter(x => !x.layer || (options?.layerMode === "single" && G.WafflePCBAppearance ?
+      G.WafflePCBAppearance.visible(x.layer, null, options) : !hidden?.has(x.layer)));
     filtered.set(canvas, {list, key, rows});
     return rows;
   }
@@ -379,7 +379,7 @@ globalThis.AtriumInsightsUI = (() => {
     if (!rows.length) return null;
     const b = pane.canvas.getBoundingClientRect(), M = PM();
     const group = M.pick(markerPlan(d, rows, M.paneFrame(pane, b)), x - b.left, y - b.top);
-    return group && {...group, get findings() { return group.members.map(G.AtriumChecks.fromInsight); }};
+    return group && {...group, get findings() { return group.members.map(G.WaffleChecks.fromInsight); }};
   }
   const markerAt = (pane, x, y) => groupAt(pane, x, y)?.rep || null;
   const busy = () => { try { return host.tool() !== "select" || !!host.liveRoute?.() || !!host.drag?.(); } catch { return false; } };
@@ -426,7 +426,7 @@ globalThis.AtriumInsightsUI = (() => {
   }
 
   // ---------------------------------------------------------------- the card
-  const el = (tag, cls, text) => AtriumNavCommon.classedElement(doc, tag, cls, text);
+  const el = (tag, cls, text) => WaffleNavCommon.classedElement(doc, tag, cls, text);
   function button(text, fn, cls = "insight-btn", variant = "secondary") {
     const b = el("button", "ui-button " + cls, text); b.type = "button"; b.dataset.variant = variant; b.dataset.size = "sm";
     b.addEventListener("click", ev => { ev.stopPropagation(); fn(ev); }); return b;
@@ -452,7 +452,7 @@ globalThis.AtriumInsightsUI = (() => {
     fillCard(ins);
     card.hidden = false;
     place(ins, pane);
-    globalThis.AtriumSurfaceMotion?.popover(card, true);
+    globalThis.WaffleSurfaceMotion?.popover(card, true);
     if (focus) (card.querySelector(".insight-actions button") || card.querySelector(".insight-close")).focus({preventScroll: true});
     host.invalidate?.();
   }
@@ -520,7 +520,7 @@ globalThis.AtriumInsightsUI = (() => {
     const canvas = cardCanvas?.isConnected ? cardCanvas : host?.canvas?.();
     cardFor = null; pinned = false; cardCanvas = null; cardPane = null;
     if (card) {
-      const surface = globalThis.AtriumSurfaceMotion;
+      const surface = globalThis.WaffleSurfaceMotion;
       if (surface) surface.popover(card, false, {instant: !!o.instant});
       else card.hidden = true;
       card.dataset.preview = "";
@@ -531,7 +531,7 @@ globalThis.AtriumInsightsUI = (() => {
   function applyFix(ins) {
     const pass = workerFixes.get(ins);
     if (pass && (host.project() !== pass.project || host.doc() !== pass.d || host.revision?.() !== pass.revision ||
-        G.AtriumUndoStore?.reconciledVersion?.() !== pass.disk || host.drag?.()?.before)) {
+        G.WaffleUndoStore?.reconciledVersion?.() !== pass.disk || host.drag?.()?.before)) {
       host.info?.(t("insights.ui.fix_stale")); schedule({now:true, force:true}); return;
     }
     const label = ins.fix.label;
@@ -570,7 +570,7 @@ globalThis.AtriumInsightsUI = (() => {
     cursor.set(ins.doc, ins.key);
     const m = Math.max(2, ins.line ? Math.hypot(ins.line[0][0] - ins.line[1][0], ins.line[0][1] - ins.line[1][1]) : 0) * 1.5 + 3;
     host.zoomTo?.([ins.at[0] - m, ins.at[1] - m, ins.at[0] + m, ins.at[1] + m]);
-    const motionOff = () => { try { return (G.AtriumMotion?.level?.() || "full") === "off"; } catch { return false; } };
+    const motionOff = () => { try { return (G.WaffleMotion?.level?.() || "full") === "off"; } catch { return false; } };
     setTimeout(() => openCard(ins, null, {pinned: true, focus: !!o.focus}), motionOff() ? 0 : 360);
   }
   let messagesOpen = false;
@@ -578,19 +578,19 @@ globalThis.AtriumInsightsUI = (() => {
     return E().messages(current(d), d, {ms: lastPass?.docId === d.id ? lastPass.ms : 0, dismissed: E().dismissedCount(host.project())});
   }
   function showMessages() {
-    const L = G.AtriumLazy, M = G.AtriumMessages;
-    if (!M && L?.need) { L.need("AtriumMessages").then(showMessages, e => host.info?.(e.message)); return; }
+    const L = G.WaffleLazy, M = G.WaffleMessages;
+    if (!M && L?.need) { L.need("WaffleMessages").then(showMessages, e => host.info?.(e.message)); return; }
     const d = host.doc();
     if (!enabled) { host.info?.(t("insights.ui.off")); return; }
     if (!stateFor(d.id)) schedule({now: true});
     messagesOpen = true;
     M.show({...host.messageContext(), info: host.info}, {title: t("insights.ui.messages_title", {name: d.name}), group: "Insights", messages: rows(d),
       rerun: () => { engine.reset(d.id); workerResults.delete(d.id); seqs.delete(d.id); shown.delete(d.id); stamps.delete(d.id); schedule({now: true, force: true, heavy: true}); }, rerunLabel: t("insights.ui.refresh"), rerunTitle: t("insights.ui.refresh_title"),
-      options: () => G.AtriumLazy?.need?.("AtriumPrefs").then(P => P.open("insights")), optionsLabel: t("insights.ui.prefs"), optionsTitle: t("insights.ui.prefs_title"),
+      options: () => G.WaffleLazy?.need?.("WafflePrefs").then(P => P.open("insights")), optionsLabel: t("insights.ui.prefs"), optionsTitle: t("insights.ui.prefs_title"),
       onChoose: m => { if (m?.insight) focusInsight(m.insight); }});
   }
   function refreshMessages(d) {
-    const M = G.AtriumMessages;
+    const M = G.WaffleMessages;
     if (!messagesOpen || !M?.update || !d || !M.isOpen?.() || !M.messages().some(m => m.group === "Insights")) return;
     M.update("Insights", rows(d));
   }
@@ -661,18 +661,18 @@ globalThis.AtriumInsightsUI = (() => {
       else { shown.clear(); schedule({now: true}); }
     });
   }
-  function registerPrefs() { const P = G.AtriumPrefs; if (!P?.registerPage) return false; prefsPage(P); return true; }
+  function registerPrefs() { const P = G.WafflePrefs; if (!P?.registerPage) return false; prefsPage(P); return true; }
 
   // ---------------------------------------------------------------- toggles and install
   function setEnabled(on, o = {}) {
     enabled = !!on;
-    if (!o.quiet) try { G.AtriumPref?.set?.("insights.enabled", enabled); } catch { /* storage */ }
-    if (!enabled) { closeCard(); S()?.cancel?.("insights"); engine?.reset(); seqs.clear(); shown.clear(); stamps.clear(); workerResults.clear(); G.AtriumChecks?.clear?.(null, "insights"); } else schedule({now: true});
+    if (!o.quiet) try { G.WafflePref?.set?.("insights.enabled", enabled); } catch { /* storage */ }
+    if (!enabled) { closeCard(); S()?.cancel?.("insights"); engine?.reset(); seqs.clear(); shown.clear(); stamps.clear(); workerResults.clear(); G.WaffleChecks?.clear?.(null, "insights"); } else schedule({now: true});
     host?.invalidate?.();
   }
   function setMarkers(on) {
     markers = !!on;
-    try { G.AtriumPref?.set?.("insights.markers", markers); } catch { /* storage */ }
+    try { G.WafflePref?.set?.("insights.markers", markers); } catch { /* storage */ }
     C()?.setChecked?.("insights-markers", markers);
     if (!markers) closeCard();
     host?.invalidate?.();
@@ -717,7 +717,7 @@ globalThis.AtriumInsightsUI = (() => {
     }
     schedule({now: true});
   }
-  if (!registerPrefs() && doc) G.AtriumLazy?.need?.("AtriumPrefs").then(registerPrefs, () => {});
+  if (!registerPrefs() && doc) G.WaffleLazy?.need?.("WafflePrefs").then(registerPrefs, () => {});
   C()?.ready?.(attach);
   return Object.freeze({schedule, current: () => host ? current(host.doc()) : [], open: (ins, o) => openCard(ins, null, {pinned: true, ...o}), close: closeCard, next: () => go(1), prev: () => go(-1),
     showMessages, setEnabled, setMarkers, enabled: () => enabled, expandOnHover, markerAt, groupAt, cardFor: () => cardFor, _render: d => render(d), _markAt: markAt, lastPass: () => lastPass, engine: () => ({...engine, state:stateFor}), _engine: () => engine, running: () => !!S()?.running?.("insights"), _card: () => card});

@@ -1,10 +1,10 @@
 "use strict";
 // Unsaved foreign projects have no destination grant. Their private 2.0 members, including
 // the original files, use the same atomic, version-checked profile store as native-folder drafts.
-globalThis.AtriumForeignDrafts = (() => {
-  const G = globalThis, scope = G.AtriumFolderDrafts.foreignScope, hint = "waffle-foreign-draft:";
+globalThis.WaffleForeignDrafts = (() => {
+  const G = globalThis, scope = G.WaffleFolderDrafts.foreignScope, hint = "waffle-foreign-draft:";
   const manifest = "Project.waffle", records = new Map(), reviews = new Map();
-  const scopes = () => G.AtriumFolderDrafts.storage;
+  const scopes = () => G.WaffleFolderDrafts.storage;
   const pendingOf = host => host?.fileSession?.()?.imported || host?.importSession?.();
   const needsReview = host => {
     const p=pendingOf(host);
@@ -36,12 +36,12 @@ globalThis.AtriumForeignDrafts = (() => {
     return work;
   }
   async function worker() {
-    if (G.location?.protocol === "file:" && !G.AtriumHost && !G.AtriumFolderProjectWorkerSource)
-      await G.AtriumLazy.need("AtriumFolderProjectWorkerSource");
-    return G.AtriumFolderProject.workerIO();
+    if (G.location?.protocol === "file:" && !G.WaffleHost && !G.WaffleFolderProjectWorkerSource)
+      await G.WaffleLazy.need("WaffleFolderProjectWorkerSource");
+    return G.WaffleFolderProject.workerIO();
   }
   async function encode(model, entries, record, originalScope, signal) {
-    const job = await G.AtriumFolderProject.conversionWorker(model), codec = G.AtriumFormat2, side = G.AtriumImportSidecars;
+    const job = await G.WaffleFolderProject.conversionWorker(model), codec = G.WaffleFormat2, side = G.WaffleImportSidecars;
     const withoutBytes=file=>{ const {bytes,...identity}=file; return identity; };
     const cancel = () => job.close();
     signal?.addEventListener("abort", cancel, {once:true});
@@ -65,13 +65,13 @@ globalThis.AtriumForeignDrafts = (() => {
       // the binding. Source buffers stay on the editor side; native buffers transfer back.
       const [prepared,retained] = await Promise.all([job.run("draftConversionMembers"),side.prepare(imports,{signal})]);
       const files = new Map(prepared.members.map(({path,bytes}) => [path,bytes]));
-      const root = G.AtriumFormat2Model.parse(files.get(manifest),{kind:"project"});
+      const root = G.WaffleFormat2Model.parse(files.get(manifest),{kind:"project"});
       files.set(manifest, codec.serialize(codec.edit(root,{put:retained.refs})));
       for (const [path,data] of record.originals || []) files.set(path,data);
       for (const [path,data] of retained.files) files.set(path,data);
       for (const [path,data] of retained.originals) files.set(path,data);
       for (const [path,data] of record.binary || []) if (!files.has(path)) files.set(path,data);
-      const checked = await G.AtriumProjectArchive.verifyClosure({manifestPath:manifest,read:path=>files.get(path),signal});
+      const checked = await G.WaffleProjectArchive.verifyClosure({manifestPath:manifest,read:path=>files.get(path),signal});
       requireValue(checked.indexes.length && checked.indexes.every(b => b.inputs.length), "Could not verify the retained import originals.");
       const indexes = new Map(checked.indexes.map(binding => [binding.ref.id,binding]));
       const originals = new Map(checked.members.filter(row => row.kind === "source").map(row => [row.path,files.get(row.path)]));
@@ -84,15 +84,15 @@ globalThis.AtriumForeignDrafts = (() => {
     }
   }
   async function checkpoint(record,pending,model,entries,revision,stillCurrent,originalScope,signal) {
-    const timing = G.AtriumDiagnostics?.performance?.begin("autosave","save");
+    const timing = G.WaffleDiagnostics?.performance?.begin("autosave","save");
     let outcome = "failed";
     try {
       const next = await encode(model,entries,record,originalScope,signal);
       signal?.throwIfAborted();
       if (!stillCurrent()) { outcome = "cancelled"; return false; }
       const meta = metadata(pending), old = new Map(record.head?.rows.map(r => [r.id,r.hash]));
-      const header = {version:G.AtriumFolderDrafts.version,scope,writer:meta.id,stamp:crypto.randomUUID(),written:Date.now(),
-        session:G.AtriumAutosave?.session,pending:meta,projectVersion:next.version,assets:[],rows:next.rows.map(({id,hash})=>({id,hash}))};
+      const header = {version:G.WaffleFolderDrafts.version,scope,writer:meta.id,stamp:crypto.randomUUID(),written:Date.now(),
+        session:G.WaffleAutosave?.session,pending:meta,projectVersion:next.version,assets:[],rows:next.rows.map(({id,hash})=>({id,hash}))};
       discover(meta.id,true);
       timing?.ready();
       await scopes().write(scope,meta.id,record.head?.stamp,header,next.rows.filter(r => old.get(r.id) !== r.hash));
@@ -139,32 +139,32 @@ globalThis.AtriumForeignDrafts = (() => {
     }
     return record;
   }
-  function schedule(host=G.AtriumNavHost) {
+  function schedule(host=G.WaffleNavHost) {
     const p=pendingOf(host);
     if (!p || !needsReview(host)) return;
     const record=sessionRecord(p);
     record.edited=true;
-    if (G.AtriumPref?.get("general.autosave",true)===false) return;
-    const constants=G.AtriumAutosave?.constants || {}, now=Date.now();
+    if (G.WafflePref?.get("general.autosave",true)===false) return;
+    const constants=G.WaffleAutosave?.constants || {}, now=Date.now();
     record.firstChange??=now;
-    const quiet=G.AtriumPower?.delay?.(constants.DEBOUNCE || 1500) ?? (constants.DEBOUNCE || 1500);
-    const minutes=Number(G.AtriumPref?.get("general.autosaveMinutes",5)) || 5;
+    const quiet=G.WafflePower?.delay?.(constants.DEBOUNCE || 1500) ?? (constants.DEBOUNCE || 1500);
+    const minutes=Number(G.WafflePref?.get("general.autosaveMinutes",5)) || 5;
     const after=record.lastEditWrite ? record.lastEditWrite+Math.min(120,Math.max(1,minutes))*60000 : 0;
     const due=Math.max(after,Math.min(now+quiet,record.firstChange+(constants.MAX_WAIT || 20000)));
     clearTimeout(record.timer);
     record.timer=setTimeout(()=>{
       record.timer=null;
-      if (G.AtriumPref?.get("general.autosave",true)!==false)
+      if (G.WafflePref?.get("general.autosave",true)!==false)
         flush(host).catch(e=>host.info?.(e.message));
     },Math.max(0,due-now));
   }
-  function configure(host=G.AtriumNavHost) {
+  function configure(host=G.WaffleNavHost) {
     const p=pendingOf(host), record=p && records.get(p.id);
     if (!record?.edited) return;
     clearTimeout(record.timer); record.timer=null;
-    if (G.AtriumPref?.get("general.autosave",true)!==false) schedule(host);
+    if (G.WafflePref?.get("general.autosave",true)!==false) schedule(host);
   }
-  async function flush(host=G.AtriumNavHost) {
+  async function flush(host=G.WaffleNavHost) {
     const pending = pendingOf(host);
     if (!pending || !needsReview(host)) return false;
     const record=sessionRecord(pending);
@@ -172,7 +172,7 @@ globalThis.AtriumForeignDrafts = (() => {
     return serialized(record,async () => {
       for (;;) {
         if (pendingOf(host)?.id !== pending.id || !record.head && record.discardedAt===host.revision()) return false;
-        const model=host.project(), revision=host.revision(), entries=G.AtriumImportReports.retained();
+        const model=host.project(), revision=host.revision(), entries=G.WaffleImportReports.retained();
         if (record.model===model && record.revision===revision) {record.edited=false;return true;}
         const same=()=>pendingOf(host)?.id===pending.id && host.project()===model && host.revision()===revision;
         const written=await checkpoint(record,pending,model,entries,revision,same);
@@ -189,7 +189,7 @@ globalThis.AtriumForeignDrafts = (() => {
       if (!matches()) return;
       if (record.head) await scopes().write(scope,id,record.head.stamp,null);
       if (!matches()) {
-        record.head=null;record.revision=undefined;schedule(G.AtriumNavHost);return;
+        record.head=null;record.revision=undefined;schedule(G.WaffleNavHost);return;
       }
       record.head=null; record.binary=null; record.model=null;
       records.delete(id); discover(id,false);
@@ -202,14 +202,14 @@ globalThis.AtriumForeignDrafts = (() => {
     // Keep becomes recoverable in another live window only once this project actually leaves.
     return serialized(record,async()=>{
       const h=record.head;
-      if (h?.kept && h.session===G.AtriumAutosave?.session) {
+      if (h?.kept && h.session===G.WaffleAutosave?.session) {
         const next={...h,stamp:crypto.randomUUID(),session:null};
         await scopes().write(scope,h.writer,h.stamp,next);
         if (record.head===h) record.head=next;
       }
     }).catch(()=>{});
   }
-  async function available(host=G.AtriumNavHost,rows) {
+  async function available(host=G.WaffleNavHost,rows) {
     rows ??= await scopes().list(scope);
     const current=pendingOf(host)?.id;
     let live=null;
@@ -217,10 +217,10 @@ globalThis.AtriumForeignDrafts = (() => {
       if (G.navigator?.locks?.query) live=new Set((await G.navigator.locks.query()).held.map(l=>l.name));
     } catch { /* Storage compare-and-set still protects reviewed versions. */ }
     return rows.filter(r=>r.pending && r.writer!==current && (!live || !r.session ||
-      r.session===G.AtriumAutosave?.session || !live.has("waffle-editor-draft-session:"+r.session))).sort((a,b)=>b.written-a.written);
+      r.session===G.WaffleAutosave?.session || !live.has("waffle-editor-draft-session:"+r.session))).sort((a,b)=>b.written-a.written);
   }
-  async function restore(head,host=G.AtriumNavHost) {
-    const timing = G.AtriumDiagnostics?.performance?.begin("project","load");
+  async function restore(head,host=G.WaffleNavHost) {
+    const timing = G.WaffleDiagnostics?.performance?.begin("project","load");
     let outcome = "failed";
     try {
       const adopted = await restoreVerified(head,host);
@@ -238,30 +238,30 @@ globalThis.AtriumForeignDrafts = (() => {
     // The displayed offer is only a stamp. All restored identity and provenance come from its stored header.
     head=bundle.header;
     requireValue(head.scope===scope && head.writer===idOf(head.pending),"The stored import identity does not match its private scope.");
-    for (const {id,hash} of head.rows) requireValue(files.has(id) && G.AtriumFormat2.sha256(files.get(id))===hash,"Damaged private import member.");
+    for (const {id,hash} of head.rows) requireValue(files.has(id) && G.WaffleFormat2.sha256(files.get(id))===hash,"Damaged private import member.");
     const read=path=>files.get(path);
-    const checked=await G.AtriumProjectArchive.verifyClosure({manifestPath:manifest,read});
+    const checked=await G.WaffleProjectArchive.verifyClosure({manifestPath:manifest,read});
     requireValue(checked.version===head.projectVersion && checked.indexes.length,"The recovered import does not match its verified version.");
     const job=await worker();
     try {
-      const member=path=>({path,bytes:read(path),sha256:G.AtriumFormat2.sha256(read(path))});
+      const member=path=>({path,bytes:read(path),sha256:G.WaffleFormat2.sha256(read(path))});
       const {project:model}=await job.run("closure",{record:member(manifest),full:false},member);
       const entries=[];
       for (const binding of checked.indexes) {
-        const entry=G.AtriumImportSidecars.restore(binding);
-        const originals=await G.AtriumImportSidecars.originalFiles(binding,r=>read(r.sourcePath));
+        const entry=G.WaffleImportSidecars.restore(binding);
+        const originals=await G.WaffleImportSidecars.originalFiles(binding,r=>read(r.sourcePath));
         // These are privately verified bytes, not a grant on the original filesystem.
         delete entry.index;
-        for (const [i,file] of originals.entries()) G.AtriumImportSidecars.retainCopy(entry.provenance.files[i],file.bytes);
+        for (const [i,file] of originals.entries()) G.WaffleImportSidecars.retainCopy(entry.provenance.files[i],file.bytes);
         entries.push(entry);
       }
       const binary=new Map([...files].filter(([p])=>/^(assets|models)\//.test(p)));
-      G.AtriumFolderProjectUI.retainRecoveryFiles(model,binary);
+      G.WaffleFolderProjectUI.retainRecoveryFiles(model,binary);
       const primary=entries.find(entry=>entry.scopeId===head.pending.id);
       requireValue(primary && primary.report.translator===head.pending.translator,"The recovered import is missing its original source scope.");
       const inputs=primary.provenance.files.map(({name,path,sha256,byteLength})=>({name,path,sha256,byteLength}));
       const pending={...head.pending,inputs,canCreateBesideSource:false};
-      const claimed={...head,stamp:crypto.randomUUID(),session:G.AtriumAutosave?.session,kept:false};
+      const claimed={...head,stamp:crypto.randomUUID(),session:G.WaffleAutosave?.session,kept:false};
       await scopes().write(scope,head.writer,head.stamp,claimed);
       const bindings=new Map(checked.indexes.map(b=>[b.ref.id,b]));
       const originals=new Map([...files].filter(([path])=>path.startsWith(".waffle/imports/") && path.endsWith("/source")));
@@ -310,18 +310,18 @@ globalThis.AtriumForeignDrafts = (() => {
       return same() && record.revision===host.revision();
     });
   }
-  function review(host=G.AtriumNavHost,deferDiscard=false) {
+  function review(host=G.WaffleNavHost,deferDiscard=false) {
     const pending=pendingOf(host);
     if (!pending) return Promise.resolve(false);
     if (reviews.has(pending.id)) return reviews.get(pending.id);
-    const work=G.AtriumForeignDraftUI.closeChoice(pending).then(c=>resolveClose(host,pending,c,deferDiscard))
+    const work=G.WaffleForeignDraftUI.closeChoice(pending).then(c=>resolveClose(host,pending,c,deferDiscard))
       .catch(e=>{host.info?.(e.message);return false;}).finally(()=>reviews.delete(pending.id));
     reviews.set(pending.id,work); return work;
   }
   // Leaving the project (project/leave-project.js): the review only records its answer. Save saves now and Keep keeps
   // the recovery copy for later; Discard deletes the copy at the commit, so a later Cancel (or an open that fails)
   // keeps it. An answer holds for the authored revision it was given about: an edit made since asks again (a repour does not).
-  const LP=G.AtriumLeaveProject, ANSWER="foreign-drafts", authored=host=>host.authoredRevision?.() ?? host.revision();
+  const LP=G.WaffleLeaveProject, ANSWER="foreign-drafts", authored=host=>host.authoredRevision?.() ?? host.revision();
   LP?.register(ANSWER,{order:LP.order.foreign,
     ask(t) {
       const host=t.host,pending=pendingOf(host);
@@ -352,9 +352,9 @@ globalThis.AtriumForeignDrafts = (() => {
       }
       release(held.pending);
     }});
-  function beforeUnload(event) { if (needsReview(G.AtriumNavHost)) {event.preventDefault();event.returnValue="";} }
+  function beforeUnload(event) { if (needsReview(G.WaffleNavHost)) {event.preventDefault();event.returnValue="";} }
   let lastSession;
-  G.AtriumNavCommon?.ready(host=>host.on?.("import-session",()=>{
+  G.WaffleNavCommon?.ready(host=>host.on?.("import-session",()=>{
     const p=pendingOf(host), previous=lastSession;
     lastSession=p;
     if (previous && previous.id!==p?.id) {
@@ -364,7 +364,7 @@ globalThis.AtriumForeignDrafts = (() => {
       const saving=previous.operation?.promise;
       if (saving) saving.then(releasePrevious,releasePrevious); else releasePrevious();
     }
-    if (G.AtriumHost) G.AtriumHost.setDirty?.(host.isDirty(),host.isStarter?.() ? null : host.project()?.name);
+    if (G.WaffleHost) G.WaffleHost.setDirty?.(host.isDirty(),host.isStarter?.() ? null : host.project()?.name);
     else if (p && needsReview(host)) G.addEventListener?.("beforeunload",beforeUnload);
     else G.removeEventListener?.("beforeunload",beforeUnload);
   }));

@@ -1,8 +1,8 @@
 "use strict";
 // Presentation for the first Save of an imported design. The editor owns the
 // file, export plan and save policy, including any remembered project choice.
-globalThis.AtriumImportSaveView = (() => {
-  const t = AtriumI18n.define({
+globalThis.WaffleImportSaveView = (() => {
+  const t = WaffleI18n.define({
     "import_save.source": "Imported from {format}",
     "import_save.waffle": "Save as Waffle Project…",
     "import_save.report": "Import Report",
@@ -21,16 +21,16 @@ globalThis.AtriumImportSaveView = (() => {
     "import_save.portable_question": "Download “{name}” as a Waffle project ZIP?",
     "import_save.download_zip": "Download Format 2 ZIP"
   });
-  const countText = value => AtriumI18n.number?.(value) ?? value.toLocaleString("en");
+  const countText = value => WaffleI18n.number?.(value) ?? value.toLocaleString("en");
   let banner, active;
-  function el(tag, css, text) { return AtriumNavCommon.classedElement(document, tag, css, text); }
+  function el(tag, css, text) { return WaffleNavCommon.classedElement(document, tag, css, text); }
   function clearHint() {
     if (!banner) return;
     const focused = banner.node.contains(document.activeElement);
     banner.language.disconnect();
     banner.node.remove();
     banner = null;
-    if (focused) restore(globalThis.AtriumNavHost?.canvas?.());
+    if (focused) restore(globalThis.WaffleNavHost?.canvas?.());
   }
   function hint({formatLabel, onSave}) {
     if (!formatLabel || typeof onSave !== "function") {clearHint(); return;}
@@ -42,12 +42,12 @@ globalThis.AtriumImportSaveView = (() => {
       source.id = "import-save-source";
       const separator = el("span","import-save-separator","·");
       separator.setAttribute("aria-hidden","true");
-      const save = AtriumUI.button(el("button","import-save-link"),"quiet","sm");
+      const save = WaffleUI.button(el("button","import-save-link"),"quiet","sm");
       save.addEventListener("click",event => banner?.onSave(event.currentTarget));
       save.setAttribute("aria-describedby",source.id);
       // What the import kept, approximated or dropped: the report sits with the import, not in Properties.
-      const report = AtriumUI.button(el("button","import-save-link"),"quiet","sm");
-      report.addEventListener("click",() => globalThis.AtriumNavHost?.act?.("import-report"));
+      const report = WaffleUI.button(el("button","import-save-link"),"quiet","sm");
+      report.addEventListener("click",() => globalThis.WaffleNavHost?.act?.("import-report"));
       node.append(source,separator,save,el("span","import-save-separator","·"),report);
       node.lastChild.previousSibling.setAttribute("aria-hidden","true");
       const refresh = () => {
@@ -67,7 +67,7 @@ globalThis.AtriumImportSaveView = (() => {
     if (document.querySelector("dialog[open]")) return;
     if (anchor?.isConnected && !anchor.disabled && anchor!==document.body && !anchor.closest("[inert]") && anchor.getClientRects().length)
       anchor.focus({preventScroll:true});
-    else AtriumShell.focusEditor();
+    else WaffleShell.focusEditor();
   }
   function sheet(title, options, content, buttons, cancelled, {totals,remember} = {}) {
     const anchor = options.anchor || document.activeElement, signal = options.signal;
@@ -76,7 +76,7 @@ globalThis.AtriumImportSaveView = (() => {
     const actions = buttons.map(item => ({
       label:item.label,primary:item.primary,focus:item.primary,size:"lg",run(){choice=item.value();}
     }));
-    const dialog = AtriumShell.dialog({title,body:[totals,content,remember],actions,sheet:true,className:"import-save-sheet no-i18n"});
+    const dialog = WaffleShell.dialog({title,body:[totals,content,remember],actions,sheet:true,className:"import-save-sheet no-i18n"});
     dialog.dataset.returnFocus = "opener";
     if (content?.getAttribute("role") === "region") content.setAttribute("aria-labelledby",dialog.getAttribute("aria-labelledby"));
     const description = totals || content;
@@ -142,7 +142,7 @@ globalThis.AtriumImportSaveView = (() => {
         save:t("import_save.waffle"),cancel:t("import_save.cancel")};
       const canExport = options.canExport !== false;
       if (canExport) labels.export = t("import_save.export_to",{format:formatLabel});
-      const native = globalThis.AtriumHost;
+      const native = globalThis.WaffleHost;
       if (native) {
         const binding = file && native.canConvertSibling?.(file) ? {file} : id && sourceKey ? {id,sourceKey} : null;
         if (!native.importSaveChoice || !binding) return "cancel";

@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 for (const mod of ["model", "sexpr", "board-shape","board-shape-sources"]) require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
-const trace = AtriumImportFormats.geom.setOutline;
+const trace = WaffleImportFormats.geom.setOutline;
 const outline = [{kind: "path", points: [[0,0], [6,0], [6,6], [0,6], [0,0]]}];
 const cutout = {kind: "circle", c: [2,2], r: .5};
 const outside = {kind: "circle", c: [20,20], r: .5};
@@ -15,9 +15,9 @@ function check(edges, expected) {
 }
 check([...outline, cutout, outside, outline[0]], ["kept", "kept", "dropped", "dropped"]);
 check([{kind: "line", a: [0,0], b: [6,0]}], ["dropped"]);
-const boardShape = globalThis.AtriumBoardShape;
+const boardShape = globalThis.WaffleBoardShape;
 try {
-  globalThis.AtriumBoardShape = null;
+  globalThis.WaffleBoardShape = null;
   check([{kind: "path", points: []}, ...outline, cutout], ["dropped", "kept", "dropped"]);
   check([cutout], ["approximated"]);
-} finally { globalThis.AtriumBoardShape = boardShape; }
+} finally { globalThis.WaffleBoardShape = boardShape; }

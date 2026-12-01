@@ -18,27 +18,27 @@ async function run(browser, root, shots) {
     page.on("pageerror", e => errors.push(e.message));
     try {
       await page.goto(pathToFileURL(path.join(root, "app/index.html")).href);
-      await page.waitForFunction(() => globalThis.AtriumStartPage?.isOpen());
+      await page.waitForFunction(() => globalThis.WaffleStartPage?.isOpen());
       await page.evaluate(async theme => {
-        AtriumStartPage.close();
-        AtriumTheme.set({ preset: theme, followSystem: false, motion: "off" }, { persist: false });
-        const h = AtriumNavHost;
-        await h.replaceProject(Atrium.project("Equation check", []), { force: true });
+        WaffleStartPage.close();
+        WaffleTheme.set({ preset: theme, followSystem: false, motion: "off" }, { persist: false });
+        const h = WaffleNavHost;
+        await h.replaceProject(Waffle.project("Equation check", []), { force: true });
         h.selectDocument(h.project().documents.find(d => d.kind === "schematic").id);
         h.act("select");
         h.select([]);
         h.canvas().focus();
       }, theme);
-      assert.equal(await page.evaluate(() => !!globalThis.AtriumMath || !!globalThis.AtriumMathEditor), false);
+      assert.equal(await page.evaluate(() => !!globalThis.WaffleMath || !!globalThis.WaffleMathEditor), false);
       const fullPalette = fs.existsSync(path.join(root, "app/editor/palette-actions.js")),
         at = [-5, 4];
       let expected = at;
       if (fullPalette) {
         const position = await page.evaluate(async at => {
-          const h = AtriumNavHost,
+          const h = WaffleNavHost,
             v = h.view(),
             rect = h.canvas().getBoundingClientRect();
-          globalThis.AtriumCamera?.takeCamera?.(v);
+          globalThis.WaffleCamera?.takeCamera?.(v);
           v.restoreCamera({ ...v.camera(), cx: at[0], cy: at[1], scale: 8 });
           h.redraw();
           await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -52,12 +52,12 @@ async function run(browser, root, shots) {
         await input.fill("/math V=IR");
         await page.locator("#palette .nav-palette-equation svg").waitFor();
         assert.equal(await page.locator("#palette .nav-palette-equation svg").getAttribute("aria-label"), "V=IR");
-        expected = await page.evaluate(() => [...AtriumPalette.context().point]);
+        expected = await page.evaluate(() => [...WafflePalette.context().point]);
         await input.press("Enter");
       } else
         await page.evaluate(async at => {
-          const M = await AtriumLazy.need("AtriumMathEditor"),
-            h = AtriumNavHost;
+          const M = await WaffleLazy.need("WaffleMathEditor"),
+            h = WaffleNavHost;
           void M.open({ context: { host: h, docId: h.doc().id, point: at }, argument: "V=IR" });
         }, at);
       const editor = page.locator("dialog[data-math-editor][open]"),
@@ -86,7 +86,7 @@ async function run(browser, root, shots) {
       await page.waitForFunction(
         tex =>
           document.querySelector(".math-live-preview svg")?.getAttribute("aria-label") ===
-          AtriumMath.layout(tex, { display: true }).plain,
+          WaffleMath.layout(tex, { display: true }).plain,
         tex
       );
       assert.ok((await editor.locator(".math-live-preview svg use").count()) >= 8);
@@ -96,20 +96,20 @@ async function run(browser, root, shots) {
       }
       if (touch) await apply.tap();
       else await source.press("Control+Enter");
-      await page.waitForFunction(() => AtriumNavHost.doc().items.some(i => i.math));
-      const obj = await page.evaluate(() => structuredClone(AtriumNavHost.doc().items.find(i => i.math)));
+      await page.waitForFunction(() => WaffleNavHost.doc().items.some(i => i.math));
+      const obj = await page.evaluate(() => structuredClone(WaffleNavHost.doc().items.find(i => i.math)));
       assert.equal(obj.text, tex);
       assert.ok(Math.abs(obj.x - expected[0]) < 0.0001 && Math.abs(obj.y - expected[1]) < 0.0001);
-      await page.evaluate(() => AtriumNavHost.act("undo"));
-      assert.equal(await page.evaluate(() => AtriumNavHost.doc().items.some(i => i.math)), false);
-      await page.evaluate(() => AtriumNavHost.act("redo"));
-      assert.equal(await page.evaluate(() => AtriumNavHost.doc().items.find(i => i.math).id), obj.id);
+      await page.evaluate(() => WaffleNavHost.act("undo"));
+      assert.equal(await page.evaluate(() => WaffleNavHost.doc().items.some(i => i.math)), false);
+      await page.evaluate(() => WaffleNavHost.act("redo"));
+      assert.equal(await page.evaluate(() => WaffleNavHost.doc().items.find(i => i.math).id), obj.id);
       const center = await page.evaluate(async () => {
-        const h = AtriumNavHost,
+        const h = WaffleNavHost,
           i = h.doc().items.find(i => i.math),
           v = h.view(),
           r = h.canvas().getBoundingClientRect();
-        globalThis.AtriumCamera?.takeCamera?.(v);
+        globalThis.WaffleCamera?.takeCamera?.(v);
         const at = [i.x + i.w / 2, i.y + i.h / 2];
         v.restoreCamera({ ...v.camera(), cx: at[0], cy: at[1], scale: 6 });
         h.redraw();
@@ -125,11 +125,11 @@ async function run(browser, root, shots) {
       assert.equal(await source.inputValue(), tex);
       await source.fill("P=IV");
       await editor.getByRole("button", { name: "Save equation" }).click();
-      const edited = await page.evaluate(() => AtriumNavHost.doc().items.find(i => i.math));
+      const edited = await page.evaluate(() => WaffleNavHost.doc().items.find(i => i.math));
       assert.equal(edited.text, "P=IV");
       assert.equal(edited.id, obj.id);
-      await page.evaluate(() => AtriumNavHost.act("undo"));
-      assert.equal(await page.evaluate(() => AtriumNavHost.doc().items.find(i => i.math).text), tex);
+      await page.evaluate(() => WaffleNavHost.act("undo"));
+      assert.equal(await page.evaluate(() => WaffleNavHost.doc().items.find(i => i.math).text), tex);
       if (touch && fullPalette) {
         await page.getByRole("button", { name: "Insert at pointer", exact: true }).tap();
         const palette = page.locator("#palette[open]");
@@ -150,12 +150,12 @@ async function run(browser, root, shots) {
         await editor.getByRole("button", { name: "Ohms" }).tap();
         await editor.getByRole("button", { name: "Pi", exact: true }).tap();
         await apply.tap();
-        assert.equal(await page.evaluate(() => AtriumNavHost.doc().items.filter(i => i.math).length), 2);
+        assert.equal(await page.evaluate(() => WaffleNavHost.doc().items.filter(i => i.math).length), 2);
         await page.evaluate(() => {
           delete visualViewport.height;
           delete visualViewport.offsetTop;
           visualViewport.dispatchEvent(new Event("resize"));
-          AtriumNavHost.act("undo");
+          WaffleNavHost.act("undo");
         });
       }
       if (!touch) {
@@ -173,12 +173,12 @@ async function run(browser, root, shots) {
             });
         };
         const box = await page.evaluate(async () => {
-          const h = AtriumNavHost,
+          const h = WaffleNavHost,
             i = h.doc().items.find(i => i.math),
             v = h.view(),
             r = h.canvas().getBoundingClientRect(),
             at = [i.x + i.w / 2, i.y + i.h / 2];
-          globalThis.AtriumCamera?.takeCamera?.(v);
+          globalThis.WaffleCamera?.takeCamera?.(v);
           v.restoreCamera({ ...v.camera(), cx: at[0], cy: at[1], scale: 6 });
           h.redraw();
           await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -196,20 +196,20 @@ async function run(browser, root, shots) {
         await cdp.detach();
       }
       await page.evaluate(async () => {
-        const h = AtriumNavHost,
+        const h = WaffleNavHost,
           i = h.doc().items.find(i => i.math);
-        void AtriumMathEditor.open({ context: { host: h, docId: h.doc().id }, itemId: i.id });
+        void WaffleMathEditor.open({ context: { host: h, docId: h.doc().id }, itemId: i.id });
       });
       await source.fill("stale");
       await page.evaluate(() => {
-        const h = AtriumNavHost;
+        const h = WaffleNavHost;
         h.selectDocument(h.project().documents.find(d => d.kind === "pcb").id);
       });
       await editor.getByRole("button", { name: "Save equation" }).click();
       assert.equal(
         await page.evaluate(
           () =>
-            AtriumNavHost.project()
+            WaffleNavHost.project()
               .documents.flatMap(d => d.items)
               .find(i => i.math).text
         ),

@@ -1,7 +1,7 @@
 {
   "feature": "ai",
   "title": "AI Providers",
-  "modules": {"editor": ["AtriumAIProvidersDesktop"], "mcp": ["ai-provider-mcp"]},
+  "modules": {"editor": ["WaffleAIProvidersDesktop"], "mcp": ["ai-provider-mcp"]},
   "mcpAdapter": true,
   "commands": [
     {
@@ -40,7 +40,7 @@
       "kind": "state",
       "surfaces": ["editor", "mcp"],
       "mcpAdapter": true,
-      "modules": {"editor": ["AtriumAI"], "mcp": ["butter-query-service", "calculations"]},
+      "modules": {"editor": ["WaffleAI"], "mcp": ["butter-query-service", "calculations"]},
       "properties": {
         "provider": {"type": "string", "pattern": "^[a-zA-Z0-9_.:-]{1,128}$"},
         "prompt": {"type": "string", "minLength": 1, "maxLength": 2000},

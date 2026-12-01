@@ -5,7 +5,7 @@ const {F2} = require("../support/a1-geometry.cjs");
 for (const name of ["model", "parts", "spatial", "pcb-appearance", "pcb-pours", "pcb-text-rich", "pcb-text", "vectorize",
   "stackup", "net-intent", "signals", "query", "rules", "project-rules", "viastack", "board-shape", "pcb-import",
   "polygon-pour", "pcb-draw", "zip", "fab-outputs", "ipc2581", "drc-pours", "import-link", "eco", "io"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-const P = AtriumPolygonPour, D = AtriumDRCPours, R = AtriumRules, F = AtriumFabOutputs;
+const P = WafflePolygonPour, D = WaffleDRCPours, R = WaffleRules, F = WaffleFabOutputs;
 const box = (x,y,u,v) => [[x,y],[u,y],[u,v],[x,v]];
 const plane = (id,points,o={}) => P.make(points,{id,net:"GND",layer:"Top",removeDeadCopper:false,...o});
 const track = (id,y) => ({id,kind:"track",points:[[10,y],[20,y]],net:"SIG",layer:"Top",width:.25});
@@ -14,11 +14,11 @@ const board = p => p.documents.find(d=>d.kind==="pcb");
 const gerber = (p,ext) => F.build(p,board(p),{date:new Date("2025-01-01T12:00:00Z")}).files.find(f=>f.name.endsWith(ext)).content;
 const ink = (regions,x,y) => regions.some(r=>D.inside(x,y,P.rings(r)));
 function example(items){
-  const p=Atrium.project("Copper"),b=board(p);
+  const p=Waffle.project("Copper"),b=board(p);
   b.outline=box(0,0,50,50);b.items=items;return {p,b,o:{project:p},lib:defs(p)};
 }
 function exact(p){
-  const copy=Atrium.clone(p),b=board(copy);P.apply(b,defs(copy),{project:copy,reuse:false});return copy;
+  const copy=Waffle.clone(p),b=board(copy);P.apply(b,defs(copy),{project:copy,reuse:false});return copy;
 }
 
 {
@@ -34,7 +34,7 @@ function exact(p){
     assert.deepEqual([ink(regions,...F2.inside),ink(regions,...F2.outside)],[!curved,curved]);
     assert.deepEqual(D.verify(b,lib,null,o).violations,[]);
     const near=([x,y])=>box(x-.04,y-.04,x+.04,y+.04);
-    const islands=[F2.inside,F2.outside].map(p=>AtriumPCBPours.region([near(p)],"Top","SIG"));
+    const islands=[F2.inside,F2.outside].map(p=>WafflePCBPours.region([near(p)],"Top","SIG"));
     P.linkStored(b,lib,islands);
     assert.deepEqual(islands.map(r=>r.links),curved?[[["trace",0]],[]]:[[],[["trace",0]]],String(at));
   }
@@ -45,18 +45,18 @@ function exact(p){
   const trace={...F2.track,id:"long-arc",net:"SIG",layer:"Top",points:[[radius,0],[0,-radius],[-radius,0]],arc:{...F2.track.arc,r:radius}};
   const pour=plane("local",box(q-1,-q-1,q+1,-q+1),{clearance:.2}),later=plane("later",box(q-1,-q-1,q+1,-q+1),{pourIndex:1,net:"LATER"});
   const {p,b,o,lib}=example([trace,pour,later]);b.outline=box(-half,-half,half,half);
-  assert.equal(Atrium.validate(Atrium.clone(p)).documents.find(d=>d.kind==="pcb").items[0].arc.r,radius);
+  assert.equal(Waffle.validate(Waffle.clone(p)).documents.find(d=>d.kind==="pcb").items[0].arc.r,radius);
   const local=P.apply(b,lib,o),first=local.regions.filter(r=>r.polygon===pour.id);
   assert.deepEqual(local.failed,[]);
   assert.deepEqual([ink(first,q,-q),ink(first,q+.8,-q-.8)],[false,true],"the local solve clears the actual large-radius trace");
-  const islands=[[q,-q],[radius/2,-radius/2]].map(([x,y])=>AtriumPCBPours.region([box(x-.04,y-.04,x+.04,y+.04)],"Top","SIG"));
+  const islands=[[q,-q],[radius/2,-radius/2]].map(([x,y])=>WafflePCBPours.region([box(x-.04,y-.04,x+.04,y+.04)],"Top","SIG"));
   P.linkStored(b,lib,islands);
   assert.deepEqual(islands.map(r=>r.links),[[[trace.id,0]],[]],"stored contact is scoped per island and misses the authored chord");
-  const historical=AtriumPCBPours.region([b.outline],"Top","SIG");historical.links=[["historical",0]];
-  const stockLinks=Atrium.clone([...islands,historical].map(r=>r.links));
+  const historical=WafflePCBPours.region([b.outline],"Top","SIG");historical.links=[["historical",0]];
+  const stockLinks=Waffle.clone([...islands,historical].map(r=>r.links));
   assert.throws(()=>P.linkStored(b,lib,[...islands,historical]),/Curve point budget exceeded/);
   assert.deepEqual([...islands,historical].map(r=>r.links),stockLinks,"a failed link calculation leaves every saved link intact");
-  const saved=Atrium.clone(b.pcbDrawing.pours);pour.points=b.outline;
+  const saved=Waffle.clone(b.pcbDrawing.pours);pour.points=b.outline;
   const result=P.apply(b,lib,o);
   assert.deepEqual(result.failed.map(r=>r.id),[pour.id]);assert.match(result.failed[0].reason,/Curve point budget exceeded/);
   assert.deepEqual(result.blocked,[later.id]);
@@ -64,7 +64,7 @@ function exact(p){
 }
 {
   const pour=plane("gnd",box(10,10,20,20)),t=track("moved",27),{p,b,o,lib}=example([pour,t]);
-  AtriumProjectRules.edit(p,set=>{set.list.find(r=>r.type==="clearance").objects={"track-poly":6};});
+  WaffleProjectRules.edit(p,set=>{set.list.find(r=>r.type==="clearance").objects={"track-poly":6};});
   P.apply(b,lib,o);
   for(const y of [24,27,24]){
     t.points=[[10,y],[20,y]];
@@ -75,7 +75,7 @@ function exact(p){
     let edits=0;P.repour(b,lib,o,fn=>{edits++;fn();},()=>{});assert.equal(edits,1);
     assert.deepEqual(P.stale(b,lib,o),[]);
   }
-  const saved=Atrium.clone(p);
+  const saved=Waffle.clone(p);
   assert.deepEqual(P.stale(board(saved),defs(saved),{project:saved}),[]);
   b.pcbDrawing.pourSignatureVersion=3;
   assert.deepEqual(P.stale(b,lib,o),["gnd"],"old solver geometry must be regenerated");
@@ -90,7 +90,7 @@ function exact(p){
   assert.deepEqual(P.stale(b,lib,o),["later"],"a partly repoured earlier outline exposes the previously empty area");
   assert.deepEqual(P.outputCopper(b,lib,o).regions,board(exact(p)).pcbDrawing.pours);
   for(const outline of [l,box(0,0,50,50),l]){
-    const edit=AtriumPCBDraw.modifyOutline(b,lib,surround,outline,o);
+    const edit=WafflePCBDraw.modifyOutline(b,lib,surround,outline,o);
     assert.deepEqual(edit.repoured,["earlier","later"]);assert.deepEqual(P.stale(b,lib,o),[]);
     assert.equal(ink(b.pcbDrawing.pours.filter(r=>r.polygon==="later"),27,27),outline===l);
     assert.equal(b.pcbDrawing.pours.find(r=>r.polygon==="bottom"),untouched);
@@ -101,7 +101,7 @@ function exact(p){
   const g=plane("g",box(1,1,25,25),{name:"Ground fill"}),b=plane("b",box(26,1,49,25),{name:"Other fill"});
   const plain=track("straight",10),rect={kind:"graphic",id:"rect",layer:"Top",net:"SIG",closed:true,fill:true,fillRect:true,width:0,points:box(5,3,9,5)};
   const {p,b:doc,o,lib}=example([g,b,t,plain,rect]);
-  AtriumProjectRules.edit(p,set=>{
+  WaffleProjectRules.edit(p,set=>{
     const base=set.list.find(r=>r.type==="clearance");base.priority=5;base.objects={"arc-poly":.8,"fill-poly":.6};
     set.list.push({...base,id:"named",name:"Named copper",priority:1,scope:{kind:"query",value:"InNamedPolygon('Ground fill')"},scope2:{kind:"query",value:"IsTrack"},gap:1,objects:{}});
   });
@@ -122,12 +122,12 @@ function exact(p){
   assert.ok(ink(botCopper,10.43,10));assert.ok(!ink(botCopper,10.37,10));assert.deepEqual(model.pourClearance,[]);
   assert.equal(model.layers.get("Top").find(f=>f.use==="via").pad.shape,"rect");
   assert.equal(model.layers.get("Bottom").find(f=>f.use==="via").pad.shape,"octagon");
-  const broken=AtriumPCBPours.region([box(10.87,10.87,11.02,11.02)],"Top","GND",{polygon:"top"});
+  const broken=WafflePCBPours.region([box(10.87,10.87,11.02,11.02)],"Top","GND",{polygon:"top"});
   assert.ok(D.verify(b,lib,null,{...o,regions:[broken]}).violations.some(v=>v.actual===0&&v.otherId==="v"));
   // A read-only earlier island completely contains the land, with no boundary near its centre.
-  const legacy=AtriumPCBPours.region([box(1,1,19,19)],"Top","GND");
-  const joined=AtriumPCBPours.region([box(9.9,9.9,10.1,10.1)],"Top","SIG");
-  const fixed=P.protectStoredLands(b,[legacy,joined],[{v:via,layer:"Top",at:[10,10],land:AtriumViaStack.padOn(via,"Top")}],o);
+  const legacy=WafflePCBPours.region([box(1,1,19,19)],"Top","GND");
+  const joined=WafflePCBPours.region([box(9.9,9.9,10.1,10.1)],"Top","SIG");
+  const fixed=P.protectStoredLands(b,[legacy,joined],[{v:via,layer:"Top",at:[10,10],land:WaffleViaStack.padOn(via,"Top")}],o);
   assert.equal(fixed.at(-1),joined);assert.ok(!ink(fixed.filter(r=>r.net==="GND"),10.95,10.95));
   assert.ok(ink(fixed.filter(r=>r.net==="GND"),11.2,11.2));assert.ok(ink([legacy],10.95,10.95));
   via.backdrill={from:"top",toLayer:"Bottom",diameter:.7,stubMax:.1};P.apply(b,lib,o);
@@ -140,7 +140,7 @@ console.log("PASS fabrication copper freshness, scoped clearance and physical la
   const zone=plane("land",box(1,1,19,19)),slot={id:"mount",kind:"pad",layer:"Multi",number:"H",net:"GND",x:10,y:10,
     w:3,h:3,shape:"round",drill:.5,slotLength:4,slotAngle:90,holeOnly:true,plated:false};
   const {p,b,o,lib}=example([zone,slot]);
-  AtriumProjectRules.edit(p,set=>{set.list.find(r=>r.type==="clearance").objects={"poly-hole":.6};});
+  WaffleProjectRules.edit(p,set=>{set.list.find(r=>r.type==="clearance").objects={"poly-hole":.6};});
   P.apply(b,lib,o);
   assert.deepEqual(P.connections(b,lib,zone,o),[],"a hole has no thermal or land");
   assert.ok(!ink(b.pcbDrawing.pours,10,12.57)&&ink(b.pcbDrawing.pours,10,12.62));
@@ -171,7 +171,7 @@ console.log("PASS fabrication copper freshness, scoped clearance and physical la
     "RECORD=Rule|RULEKIND=PlaneClearance|PRIORITY=1|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|CLEARANCE=0.5mm",
     "RECORD=Rule|RULEKIND=PlaneConnect|PRIORITY=1|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|VIA.PLANECONNECTSTYLE=Direct|PAD.PLANECONNECTSTYLE=Relief|PAD.RELIEFEXPANSION=0.5mm|PAD.RELIEFAIRGAP=0.25mm|PAD.RELIEFCONDUCTORWIDTH=0.25mm|PAD.RELIEFENTRIES=4"
   ];
-  const {p}=example([]),b=AtriumPCB.read("Planes.PcbDoc",null,records.join("\r\n")).documents[0];
+  const {p}=example([]),b=WafflePCB.read("Planes.PcbDoc",null,records.join("\r\n")).documents[0];
   p.documents[p.documents.indexOf(board(p))]=b;
   const lib=defs(p),o={project:p},zone=b.items.find(i=>i.kind==="polygon"),voidTrack=b.items.find(i=>i.planeVoid);
   assert.equal(zone.layer,"Inner 1");assert.equal(zone.powerPlane.sourceLayer,"PLANE1");assert.equal(zone.clearance,.5);
@@ -185,7 +185,7 @@ console.log("PASS fabrication copper freshness, scoped clearance and physical la
   const files=F.build(p,b,{date:new Date("2025-01-01T12:00:00Z"),origin:"absolute"}).files;
   const exc=require("../formats/gerber-compare.cjs").parseExcellon(files.find(f=>f.name.endsWith("-Plated.TXT")).content);
   assert.equal(exc.slots.length,1);assert.deepEqual(exc.slots[0].a,[9.25,8]);assert.deepEqual(exc.slots[0].b,[10.75,8]);assert.equal(exc.slots[0].d,.5);
-  const ipc=AtriumIPC2581.build(p,b,{origin:"absolute"}),check=AtriumIPC2581.check(ipc.content);
+  const ipc=WaffleIPC2581.build(p,b,{origin:"absolute"}),check=WaffleIPC2581.check(ipc.content);
   assert.ok(check.ok,JSON.stringify(check.errors));assert.equal(check.counts.byLayer.SLOT_PTH_TOP_BOTTOM.holes,1);
   const slot=ipc.content.match(/<SlotCavity\b[\s\S]*?<\/SlotCavity>/)[0];
   assert.ok(slot.includes('platingStatus="PLATED"')&&slot.includes('centerX="9.25" centerY="8"')&&slot.includes('centerX="10.75" centerY="8"'));
@@ -195,7 +195,7 @@ console.log("PASS fabrication copper freshness, scoped clearance and physical la
   assert.deepEqual(P.pendingPlanes(b),[]);
   const scoped=records.map(r=>r.includes("RULEKIND=PlaneClearance")?r.replace("PRIORITY=1","PRIORITY=2"):r).concat(
     "RECORD=Rule|RULEKIND=PlaneClearance|PRIORITY=1|SCOPE1EXPRESSION=InNet('SIG')|SCOPE2EXPRESSION=All|CLEARANCE=1mm");
-  const partial=AtriumPCB.read("Scoped.PcbDoc",null,scoped.join("\r\n")).documents[0];
+  const partial=WafflePCB.read("Scoped.PcbDoc",null,scoped.join("\r\n")).documents[0];
   assert.equal(partial.items.find(i=>i.powerPlane).clearance,.5);
   assert.ok(partial.notes.some(n=>n.includes("scoped overrides")));
 }
@@ -205,18 +205,18 @@ console.log("PASS fabrication copper freshness, scoped clearance and physical la
   const lines=["RECORD=Board|VX0=0mm|VY0=0mm|VX1=12mm|VY1=0mm|VX2=12mm|VY2=12mm|VX3=0mm|VY3=12mm",
     "RECORD=Net|ID=0|NAME=GND","RECORD=Track|POLYGON=0|LAYER=TOP|NET=0|X1=2mm|Y1=2mm|X2=9mm|Y2=2mm|WIDTH=0.2mm",
     "RECORD=Polygon|LAYER=TOP|NET=0|HATCHSTYLE=90Degree|REMOVEDEAD=FALSE|VX0=1mm|VY0=1mm|VX1=10mm|VY1=1mm|VX2=10mm|VY2=10mm|VX3=1mm|VY3=10mm"];
-  const {p}=example([]),b=AtriumPCB.read("Hatch.PcbDoc",null,lines.join("\r\n")).documents[0];
+  const {p}=example([]),b=WafflePCB.read("Hatch.PcbDoc",null,lines.join("\r\n")).documents[0];
   p.documents[p.documents.indexOf(board(p))]=b;
   assert.equal(b.sourcePourSignature,undefined,"the 1.4 signature still requires a contour table");
   assert.match(b.pcbDrawing.sourceHatchSignature,/^[0-9a-f]{16}$/);
   b.rules=R.defaults();
-  AtriumPCBPours.storeSignature(b,defs(p));
-  AtriumImportLink.reconcile(p,p.documents);
-  assert.ok(AtriumPCBPours.matchesSignature(b,defs(p)),"source hatches are re-signed when rules enter the rule book");
+  WafflePCBPours.storeSignature(b,defs(p));
+  WaffleImportLink.reconcile(p,p.documents);
+  assert.ok(WafflePCBPours.matchesSignature(b,defs(p)),"source hatches are re-signed when rules enter the rule book");
   const {nativeRoundTrip}=require("../support/native-cad.cjs"), reloaded=nativeRoundTrip(p);
   const q=board(reloaded),zone=q.items.find(i=>i.kind==="polygon"),t=q.items.find(i=>i.kind==="track");
-  const invalid=Atrium.clone(p);board(invalid).pcbDrawing.sourceHatchSignature="malformed";
-  assert.throws(()=>Atrium.validate(invalid),/Invalid Waffle editor model/);
+  const invalid=Waffle.clone(p);board(invalid).pcbDrawing.sourceHatchSignature="malformed";
+  assert.throws(()=>Waffle.validate(invalid),/Invalid Waffle editor model/);
   const edited=nativeRoundTrip(p);
   board(edited).items.find(i=>i.kind==="track").width+=.05;
   assert.deepEqual(P.stale(board(edited),defs(edited)),[zone.id],"changed geometry cannot authenticate the source hatch");
@@ -240,9 +240,9 @@ console.log("PASS fabrication copper freshness, scoped clearance and physical la
     "RECORD=Via|X=6.123mm|Y=7.071mm|NET=1|DIAMETER=0.3mm|HOLESIZE=0.2mm|STARTLAYER=TOP|ENDLAYER=BOTTOM",
     "RECORD=Rule|RULEKIND=PlaneClearance|PRIORITY=1|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|CLEARANCE=0.0889mm"
   ];
-  const {p}=example([]),b=AtriumPCB.read("Plane rules.PcbDoc",null,records.join("\r\n")).documents[0];
+  const {p}=example([]),b=WafflePCB.read("Plane rules.PcbDoc",null,records.join("\r\n")).documents[0];
   p.documents[p.documents.indexOf(board(p))]=b;
-  AtriumProjectRules.edit(p,set=>{const c=set.list.find(r=>r.type==="clearance");c.gap=.0889;c.objects={"via-poly":.127,"poly-hole":.25};});
+  WaffleProjectRules.edit(p,set=>{const c=set.list.find(r=>r.type==="clearance");c.gap=.0889;c.objects={"via-poly":.127,"poly-hole":.25};});
   const lib=defs(p),o={project:p},zone=b.items.find(i=>i.kind==="polygon");
   assert.equal(zone.clearance,.0889);
   P.apply(b,lib,o);
@@ -251,14 +251,14 @@ console.log("PASS fabrication copper freshness, scoped clearance and physical la
   assert.deepEqual(D.verify(b,lib,null,o).violations.map(v=>v.title+" "+v.actual),[],"the plane is not held to the Via-Poly or Poly-Hole cells");
   const voids=b.items.filter(i=>i.planeVoid);
   assert.equal(voids.length,12);
-  assert.deepEqual(AtriumPCBDraw.keepoutViolations(b,lib).filter(v=>v.id===zone.id),[],"no plane copper rounds into its voids");
+  assert.deepEqual(WafflePCBDraw.keepoutViolations(b,lib).filter(v=>v.id===zone.id),[],"no plane copper rounds into its voids");
 }
 {
   // A positive pour keeps the Poly-Hole cell from a foreign plated barrel as well as the
   // Via-Poly cell from its land, as Altium pours; DRC reports fill that does not.
   const zone=plane("holes",box(2,2,28,18),{removeDeadCopper:false}),via={id:"v",kind:"via",net:"SIG",layer:"Multi",x:15.0123,y:10.0071,diameter:.3,drill:.2};
   const {p,b,o,lib}=example([zone,via]);
-  const cells=objects=>AtriumProjectRules.edit(p,set=>{const c=set.list.find(r=>r.type==="clearance");c.gap=.0889;c.objects=objects;});
+  const cells=objects=>WaffleProjectRules.edit(p,set=>{const c=set.list.find(r=>r.type==="clearance");c.gap=.0889;c.objects=objects;});
   cells({"via-poly":.127});
   P.apply(b,lib,o);
   const at=r=>[via.x+r,via.y];
@@ -273,7 +273,7 @@ console.log("PASS fabrication copper freshness, scoped clearance and physical la
   assert.deepEqual(D.verify(b,lib,null,o).violations,[]);
   // No Hole cell, no hole clearance (rules.js clearanceLimit): a general gap wider than the
   // Via-Poly cell does not reach past the land from the barrel, in the pour or in DRC.
-  AtriumProjectRules.edit(p,set=>{const c=set.list.find(r=>r.type==="clearance");c.gap=.2;c.objects={"via-poly":.127};});
+  WaffleProjectRules.edit(p,set=>{const c=set.list.find(r=>r.type==="clearance");c.gap=.2;c.objects={"via-poly":.127};});
   assert.deepEqual(D.verify(b,lib,null,o).violations.filter(v=>v.what==="Hole clearance"),[],"no hole clearance without a Hole cell");
   P.apply(b,lib,o);
   assert.ok(!ink(b.pcbDrawing.pours,...at(.27))&&ink(b.pcbDrawing.pours,...at(.29)),"the land's 0.127 mm governs without a Hole cell");
@@ -286,7 +286,7 @@ console.log("PASS fabrication copper freshness, scoped clearance and physical la
   const land={id:"c",kind:"pad",net:"SIG",layer:"Multi",x:15,y:10,w:2,h:1,drill:.3,shape:"custom",number:"1",
     poly:[[-.2,-.5],[1.8,-.5],[1.8,.5],[-.2,.5]]};
   const {p,b,o,lib}=example([zone,land]);
-  AtriumProjectRules.edit(p,set=>{const c=set.list.find(r=>r.type==="clearance");c.gap=.127;c.objects={"th-poly":.127,"poly-hole":.3};});
+  WaffleProjectRules.edit(p,set=>{const c=set.list.find(r=>r.type==="clearance");c.gap=.127;c.objects={"th-poly":.127,"poly-hole":.3};});
   P.apply(b,lib,o);
   assert.ok(!ink(b.pcbDrawing.pours,14.57,10)&&ink(b.pcbDrawing.pours,14.53,10),"0.3 mm from the 0.15 mm barrel, past the land's 0.127 mm");
   assert.deepEqual(D.verify(b,lib,null,o).violations,[]);

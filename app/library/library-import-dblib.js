@@ -1,13 +1,13 @@
 "use strict";
-if (!globalThis.AtriumLibraryPairing && typeof require === "function") require("./library-pairing.js");
-if (!globalThis.AtriumReleasePreview && typeof require === "function") require("../formats/release-preview.js");
-if (!globalThis.AtriumXML && typeof require === "function") require("../formats/mcad-xml.js");
+if (!globalThis.WaffleLibraryPairing && typeof require === "function") require("./library-pairing.js");
+if (!globalThis.WaffleReleasePreview && typeof require === "function") require("../formats/release-preview.js");
+if (!globalThis.WaffleXML && typeof require === "function") require("../formats/mcad-xml.js");
 
 // Altium Database Library (.DbLib / .SVNDbLib) CSV/XLSX migration wizard.
-// Parses INI field mappings, reads CSV (AtriumReleasePreview.csvRows) and XLSX
-// (AtriumImportFormats.unzip + AtriumXML.parse) tables, resolves referenced symbol and footprint
+// Parses INI field mappings, reads CSV (WaffleReleasePreview.csvRows) and XLSX
+// (WaffleImportFormats.unzip + WaffleXML.parse) tables, resolves referenced symbol and footprint
 // entries from chosen files or open folder libraries, and emits atomic draft definitions.
-globalThis.AtriumLibraryImportDbLib = (() => {
+globalThis.WaffleLibraryImportDbLib = (() => {
   const clone = v => JSON.parse(JSON.stringify(v));
   const today = () => { try { return new Date().toISOString().slice(0, 10); } catch { return ""; } };
   const norm = s => String(s ?? "").trim().toLowerCase();
@@ -162,7 +162,7 @@ globalThis.AtriumLibraryImportDbLib = (() => {
     const text = decodeText(input);
     const firstLine = text.split(/\r\n|\r|\n/).find(l => l.trim()) || "";
     const sep = /\.tsv$/i.test(fileName) || (firstLine.includes("\t") && !firstLine.includes(",")) ? "\t" : ",";
-    const grid = globalThis.AtriumReleasePreview?.csvRows?.(text, Infinity, sep);
+    const grid = globalThis.WaffleReleasePreview?.csvRows?.(text, Infinity, sep);
     if (!grid) throw Error("CSV parser is unavailable in this build.");
     return tableFromGrid(grid);
   }
@@ -197,9 +197,9 @@ globalThis.AtriumLibraryImportDbLib = (() => {
   }
 
   function parseXlsx(bytes, opts = {}) {
-    const unzip = globalThis.AtriumImportFormats?.unzip;
-    const XML = globalThis.AtriumXML;
-    if (!unzip || !XML) throw Error("XLSX parsing requires AtriumImportFormats and AtriumXML.");
+    const unzip = globalThis.WaffleImportFormats?.unzip;
+    const XML = globalThis.WaffleXML;
+    if (!unzip || !XML) throw Error("XLSX parsing requires WaffleImportFormats and WaffleXML.");
     const entries = unzip(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0));
     const entryMap = new Map();
     for (const [k, v] of entries) entryMap.set(resolveZipTarget("", k), v);
@@ -301,12 +301,12 @@ globalThis.AtriumLibraryImportDbLib = (() => {
     if (Array.isArray(f.library)) return (f.parsed = {library: f.library, sourceKind: f.sourceKind});
     const bytes = f.bytes instanceof Uint8Array ? f.bytes : new Uint8Array(f.bytes || 0);
     const name = String(f.name || "");
-    if (/\.(?:schlib|pcblib|intlib)$/i.test(name) && globalThis.AtriumAltiumIO?.read) {
-      const r = AtriumAltiumIO.read(name, bytes, {sha256: f.sha256});
+    if (/\.(?:schlib|pcblib|intlib)$/i.test(name) && globalThis.WaffleAltiumIO?.read) {
+      const r = WaffleAltiumIO.read(name, bytes, {sha256: f.sha256});
       return (f.parsed = {library: r.library || [], sourceKind: /\.intlib$/i.test(name) ? "altium-intlib" : /\.pcblib$/i.test(name) ? "altium-pcblib" : "altium-schlib"});
     }
-    if (/\.(?:lbr|kicad_sym|kicad_mod)$/i.test(name) && globalThis.AtriumImportFormats?.read) {
-      const r = AtriumImportFormats.read(name, bytes);
+    if (/\.(?:lbr|kicad_sym|kicad_mod)$/i.test(name) && globalThis.WaffleImportFormats?.read) {
+      const r = WaffleImportFormats.read(name, bytes);
       return (f.parsed = {library: r.library || [], sourceKind: /\.lbr$/i.test(name) ? "eagle-lbr" : undefined});
     }
     return (f.parsed = {library: []});
@@ -385,7 +385,7 @@ globalThis.AtriumLibraryImportDbLib = (() => {
     const configuredParams = new Map((config?.parameters || []).map(p => [norm(p.field), p.name]));
     const sourceFile = fileName || config?.name || tableName || "Database.DbLib";
     const report = {total: 0, paired: 0, symbolOnly: 0, footprintOnly: 0, skipped: 0, unmatched: [], mismatches: [], notes: []};
-    const library = [], previews = [], A = globalThis.Atrium;
+    const library = [], previews = [], A = globalThis.Waffle;
 
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
@@ -468,7 +468,7 @@ globalThis.AtriumLibraryImportDbLib = (() => {
       if (model3d && !def.model3d) def.model3d = clone(model3d);
 
       if (def.symbol && def.footprint) {
-        const P = globalThis.AtriumLibraryPairing;
+        const P = globalThis.WaffleLibraryPairing;
         const {noPad, noPin} = P.difference(P.pinsOf(def), P.padsOf(def.footprint), def.pinMap);
         if (noPad.length || noPin.length) report.mismatches.push({name: def.name, noPad, noPin});
         report.paired++;
@@ -498,7 +498,7 @@ globalThis.AtriumLibraryImportDbLib = (() => {
   }
 
   async function buildDefinitionsAsync(opts = {}) {
-    const S = globalThis.AtriumLibrarySources;
+    const S = globalThis.WaffleLibrarySources;
     let libraries = opts.libraries || [];
     if (S?.openMetadata && libraries.some(l => l.unopened)) {
       await Promise.all(libraries.map(l => l.unopened ? S.openMetadata(l.id)?.catch(() => null) : null));
@@ -529,7 +529,7 @@ globalThis.AtriumLibraryImportDbLib = (() => {
     return buildFromEntries(opts, entries, map);
   }
 
-  // ------------------------------------------------------------------ UI Dialog (AtriumShell.dialog + AtriumUIKit)
+  // ------------------------------------------------------------------ UI Dialog (WaffleShell.dialog + WaffleUIKit)
   function pickFilesInput(accept, onPick, onError) {
     const input = document.createElement("input");
     input.type = "file"; input.multiple = true; if (accept) input.accept = accept;
@@ -548,7 +548,7 @@ globalThis.AtriumLibraryImportDbLib = (() => {
   async function readFileBytes(file) { return new Uint8Array(await file.arrayBuffer()); }
 
   function openDialog(ctx, opts = {}) {
-    const k = globalThis.AtriumUIKit, dialogHost = globalThis.AtriumShell || globalThis.AtriumUI;
+    const k = globalThis.WaffleUIKit, dialogHost = globalThis.WaffleShell || globalThis.WaffleUI;
     if (!k || !dialogHost?.dialog) throw Error("UI library is unavailable.");
 
     const state = {
@@ -633,7 +633,7 @@ globalThis.AtriumLibraryImportDbLib = (() => {
           ctx.edit(() => {
             for (const def of state.built.library) {
               project.library.push(def);
-              globalThis.AtriumLibraryStore?.hoist(project, def);
+              globalThis.WaffleLibraryStore?.hoist(project, def);
             }
           });
           ctx.info?.(`Imported ${state.built.library.length} database library component${state.built.library.length === 1 ? "" : "s"} as drafts.`);
@@ -682,7 +682,7 @@ globalThis.AtriumLibraryImportDbLib = (() => {
       if (importAction.button) importAction.button.disabled = true;
       setStatus("Resolving component references…");
       try {
-        const libraries = globalThis.AtriumLibrarySources?.libraries?.() || [];
+        const libraries = globalThis.WaffleLibrarySources?.libraries?.() || [];
         const project = ctx.currentProject ? ctx.currentProject() : ctx.project;
         const built = await buildDefinitionsAsync({
           config: state.config, rows: state.rows, headers: state.headers, mapping: state.mapping,
@@ -745,7 +745,7 @@ globalThis.AtriumLibraryImportDbLib = (() => {
             tableBadge.textContent = `${file.name} (${state.rows.length} rows)`;
             state.mapping = autoMapping(state.config, state.headers);
           } else if (/\.(?:schlib|pcblib|intlib|lbr|kicad_sym|kicad_mod)$/.test(lower)) {
-            const sha = globalThis.AtriumSourceFile?.sha256 ? AtriumSourceFile.sha256(bytes) : null;
+            const sha = globalThis.WaffleSourceFile?.sha256 ? WaffleSourceFile.sha256(bytes) : null;
             const entry = {name: file.name, path: file.webkitRelativePath || file.name, bytes, sha256: sha};
             parseSourceFile(entry);
             state.sourceFiles = state.sourceFiles.filter(f => f.name !== file.name);

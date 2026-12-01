@@ -2,14 +2,14 @@
 // Component classes (component-classes.js): user, sheet, room and ComponentClass-parameter
 // classes; InComponentClass rule scopes for clearance, DFA spacing and rooms; Find Similar,
 // the selection filter and the headless (MCP) entry point.
-// Fixture: synthetic, the built-in example project (AtriumParts.example).
+// Fixture: synthetic, the built-in example project (WaffleParts.example).
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "stackup", "altium-rules", "rooms", "component-classes", "rules", "dfa", "pcb-appearance", "pcb-edit"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, CC = AtriumComponentClasses, R = AtriumRules, RM = AtriumRooms;
-const Q = AtriumDesignQueryRecord;
+const A = Waffle, CC = WaffleComponentClasses, R = WaffleRules, RM = WaffleRooms;
+const Q = WaffleDesignQueryRecord;
 
 function fixture() {
-  const p = AtriumParts.example(), sch = p.documents[0], board = p.documents[1];
+  const p = WaffleParts.example(), sch = p.documents[0], board = p.documents[1];
   return {p, sch, board, defs: new Map(p.library.map(d => [d.id, d]))};
 }
 
@@ -85,7 +85,7 @@ function fixture() {
   const imported = R.fromAltium("RULEKIND=Clearance|NAME=CC|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=InComponentClass('Power')|SCOPE2EXPRESSION=All|GAP=10mil");
   assert.deepEqual(imported.rule.scope, Q.selector("componentclass", "Power"));
   // DFA spacing: a class-scoped rule with a huge default gap catches only its members.
-  const D = AtriumDFA, dfa = R.create();
+  const D = WaffleDFA, dfa = R.create();
   dfa.list.push(D.defaultRule());
   dfa.list.push({...D.defaultRule({id: "dfa-cc", name: "DFA_Class", scope: Q.selector("componentclass", "Tight")}), priority: 0.5, matrix: [], defaultGap: 40});
   CC.set(board, "Tight", ["J1"]);
@@ -96,19 +96,19 @@ function fixture() {
 // 4. Rooms scoped by a class (room.componentClass) hold its components.
 if (/inClass/.test(RM.members.toString())) {
   const {p, board} = fixture();
-  globalThis.AtriumNavHost = {project: () => p};
+  globalThis.WaffleNavHost = {project: () => p};
   CC.set(board, "Out", ["J2", "R2"]);
   board.rooms = [{...RM.make({name: "Output", points: RM.rectPoints(20, 0, 36, 22)}), componentClass: "Out"}];
   RM.validate(board.rooms);
   assert.deepEqual(RM.members(board, board.rooms[0]).map(i => i.ref).sort(), ["J2", "R2"]);
   assert.equal(RM.roomOf(board, board.items.find(i => i.ref === "R2")).name, "Output");
   assert.throws(() => RM.validate([{...board.rooms[0], componentClass: 7}]), /not a supported/);
-  delete globalThis.AtriumNavHost;
+  delete globalThis.WaffleNavHost;
 }
 
 // 5. Find Similar by component class; the selection filter narrows parts to one class.
 {
-  const {p, board, defs} = fixture(), PE = AtriumPCBEdit;
+  const {p, board, defs} = fixture(), PE = WafflePCBEdit;
   CC.set(board, "Pair", ["R1", "R2"]);
   const r1 = board.items.find(i => i.ref === "R1");
   const props = PE.similarProps(board, defs, r1);
@@ -122,7 +122,7 @@ if (/inClass/.test(RM.members.toString())) {
   assert.equal(CC.allows(r1), true);
   assert.equal(CC.allows(board.items.find(i => i.ref === "U1")), false);
   assert.equal(CC.allows({kind: "track"}), true, "only components are filtered");
-  if (/AtriumComponentClasses/.test(PE.allows?.toString?.() || "")) assert.equal(PE.allows(board.items.find(i => i.ref === "U1")), false);
+  if (/WaffleComponentClasses/.test(PE.allows?.toString?.() || "")) assert.equal(PE.allows(board.items.find(i => i.ref === "U1")), false);
   CC.setFilter("");
   assert.equal(CC.allows(board.items.find(i => i.ref === "U1")), true);
 }

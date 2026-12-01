@@ -66,10 +66,10 @@ async function checkOpen(page, board) {
   await page.locator("dialog.sp-dialog[open]").getByRole("button", {name: "Import from Altium or KiCad…", exact: true}).click();
   await (await choose).setFiles([board.file]);
   await page.getByRole("article", {name: "Import fidelity report"}).waitFor({timeout: 120000});
-  const id = await page.evaluate(() => AtriumNavHost.project().documents.find(d => d.kind === "pcb").id);
+  const id = await page.evaluate(() => WaffleNavHost.project().documents.find(d => d.kind === "pcb").id);
   await page.locator('#document-tabs [data-tab="' + id + '"]').click();
   await page.waitForFunction(id => {
-    const host = AtriumNavHost, frame = host.view().internals();
+    const host = WaffleNavHost, frame = host.view().internals();
     return host.currentId() === id && frame.frame()?.[0] === host.doc() && !frame.openingOverview();
   }, id);
   if (!await page.evaluate(() => { const c = document.createElement("canvas"); return !!(c.getContext("webgl2") || c.getContext("webgl")); })) {
@@ -78,8 +78,8 @@ async function checkOpen(page, board) {
   }
   // An edit leaves the imported pours stale, which is what made the first 3 repour the whole board.
   // Moved behind the editor's back, so no live repour can settle the pours before 3 is pressed.
-  await page.evaluate(() => { AtriumNavHost.doc().items.find(i => i.kind === "part").x += 0.5; });
-  const nudge = dx => page.evaluate(dx => { const part = AtriumNavHost.doc().items.find(i => i.kind === "part"); AtriumNavHost.edit(() => { part.x += dx; }); }, dx);
+  await page.evaluate(() => { WaffleNavHost.doc().items.find(i => i.kind === "part").x += 0.5; });
+  const nudge = dx => page.evaluate(dx => { const part = WaffleNavHost.doc().items.find(i => i.kind === "part"); WaffleNavHost.edit(() => { part.x += dx; }); }, dx);
   await page.evaluate(() => {
     const P = globalThis.__open3d = {t0: 0, first: 0, long: [], meshes: 0};
     const collect = entries => { for (const e of entries) if (P.t0 && e.startTime + e.duration > P.t0) P.long.push(Math.round(e.duration)); };
@@ -88,7 +88,7 @@ async function checkOpen(page, board) {
     P.tasks = () => {collect(observer.takeRecords()); return P.long;};
     addEventListener("keydown", e => { if (e.key === "3") P.t0 = performance.now(); }, true);
     const frame = () => {
-      const v = globalThis.Atrium3D && [...Atrium3D.viewers.values()][0];
+      const v = globalThis.Waffle3D && [...Waffle3D.viewers.values()][0];
       if (P.t0 && !P.first && v?.stats?.().draws > 0) P.first = performance.now() - P.t0;
       if (!P.first) requestAnimationFrame(frame);
     };
@@ -96,11 +96,11 @@ async function checkOpen(page, board) {
   });
   await page.locator("#canvas").focus();
   await page.keyboard.press("3");
-  await page.waitForFunction(() => globalThis.Atrium3D?.isOpen() && __open3d.first > 0, null, {timeout: 30000});
-  const viewer = () => "[...Atrium3D.viewers.values()][0]";
+  await page.waitForFunction(() => globalThis.Waffle3D?.isOpen() && __open3d.first > 0, null, {timeout: 30000});
+  const viewer = () => "[...Waffle3D.viewers.values()][0]";
   await page.waitForFunction(v => { const view = eval(v); return view.stats && !view.pending(); }, viewer(), {timeout: 60000});
   const open = await page.evaluate(() => ({first:__open3d.first, long:__open3d.tasks(), status:document.getElementById("status").textContent,
-    parts:AtriumNavHost.doc().items.filter(i => i.kind === "part").length}));
+    parts:WaffleNavHost.doc().items.filter(i => i.kind === "part").length}));
   const longest = Math.max(0, ...open.long);
   console.log("3D open on " + board.name + ": first frame " + Math.round(open.first) + " ms, longest task " + longest + " ms");
   assert.ok(longest <= LONG_TASK, board.name + ": pressing 3 blocks the page for " + longest + " ms (budget " + LONG_TASK + " ms)");
@@ -109,11 +109,11 @@ async function checkOpen(page, board) {
 
   // The first 3D camera looks straight down over the 2D framing: the board gains depth, nothing jumps.
   const framing = await page.evaluate(v => {
-    const view = eval(v), cam = view.camera(), M = Atrium3D.math, f = M.frame(cam), sc = view.scene(), c = view.canvas;
+    const view = eval(v), cam = view.camera(), M = Waffle3D.math, f = M.frame(cam), sc = view.scene(), c = view.canvas;
     const board = sc.batches.find(b => b.kind === "board").instances[0].box, w = c.clientWidth, h = c.clientHeight;
     const m = M.matrices(cam, w / h, sc.sphere), corners = [];
     for (const x of [board[0], board[3]]) for (const y of [board[1], board[4]]) corners.push(M.project(m.vp, [x, y, board[5]], w, h));
-    const v2 = AtriumNavHost.view().camera();
+    const v2 = WaffleNavHost.view().camera();
     return {fwd: f.fwd, corners, w, h, v2, target: cam.target};
   }, viewer());
   assert.ok(framing.fwd[2] < -0.9999, "the first 3D view looks straight down: " + framing.fwd);
@@ -162,10 +162,10 @@ async function checkOpen(page, board) {
   const turned = {target: [framing.target[0] + 3, framing.target[1] - 2, 1], dist: 90, yaw: -70, pitch: 32, fov: 30};
   await page.evaluate(([v, c]) => eval(v).camera(c), [viewer(), turned]);
   await page.keyboard.press("2");
-  await page.waitForFunction(() => !Atrium3D.isOpen());
+  await page.waitForFunction(() => !Waffle3D.isOpen());
   await page.evaluate(() => { __open3d.long = []; __open3d.t0 = 0; });
   await page.keyboard.press("3");
-  await page.waitForFunction(() => Atrium3D.isOpen());
+  await page.waitForFunction(() => Waffle3D.isOpen());
   const again = await page.evaluate(v => ({pending:eval(v).pending(), long:__open3d.tasks()}), viewer());
   assert.equal(again.pending, null, "reopening uses the cached copper and bodies");
   assert.deepEqual(await page.evaluate(v => eval(v).camera(), viewer()), turned, "3 returns to the last 3D camera");
@@ -174,13 +174,13 @@ async function checkOpen(page, board) {
   // Pressing 2 while copper is still building stops the job: an edit invalidates the cache, then 3 and 2.
   await page.keyboard.press("2");
   await page.evaluate(() => {
-    const S = globalThis.AtriumSTEP;
-    globalThis.AtriumSTEP = Object.freeze({...S, mesh(...a) { __open3d.meshes++; return S.mesh(...a); }});
+    const S = globalThis.WaffleSTEP;
+    globalThis.WaffleSTEP = Object.freeze({...S, mesh(...a) { __open3d.meshes++; return S.mesh(...a); }});
   });
   await nudge(-0.5); // a real edit: the cached copper is out of date
   await page.keyboard.press("3");
   await page.keyboard.press("2");
-  await page.waitForFunction(() => !Atrium3D.isOpen());
+  await page.waitForFunction(() => !Waffle3D.isOpen());
   const before = await page.evaluate(() => __open3d.meshes);
   await page.waitForTimeout(400); // Observe actual background work after cancellation.
   assert.equal(await page.evaluate(() => __open3d.meshes), before, "pressing 2 cancels the copper build");
@@ -198,25 +198,25 @@ async function checkDemand(page) {
     await page.route("**/view3d.js", async route => {await delay; await route.continue();});
     await page.goto(APP);
     await page.evaluate(async () => {
-      const host = AtriumNavHost, p = AtriumParts.example(), sheet = p.documents.find(d => d.kind === "schematic");
+      const host = WaffleNavHost, p = WaffleParts.example(), sheet = p.documents.find(d => d.kind === "schematic");
       await host.replaceProject({...p,documents:[sheet]}, {force:true,dirty:false}); host.act("view-3d");
-      AtriumPower.host({occluded:true});
+      WafflePower.host({occluded:true});
       const board = p.documents.find(d => d.kind === "pcb"), parts = board.items.filter(i => i.kind === "part");
       const omitted = parts.find(i => i.link);
       if (!omitted) throw Error("The opening-count test requires a linked PCB component.");
       p.variants = [{id:"reduced-assembly", name:"Reduced assembly", parts:{[omitted.link]:{fitted:false}}}];
       p.activeVariant = "reduced-assembly";
       await host.replaceProject(p, {force:true,dirty:false}); host.act("view-3d");
-      AtriumPower.host({occluded:false});
+      WafflePower.host({occluded:false});
     });
     assert.equal(requests.length, 0, "a schematic and an occluded PCB leave the 3D viewer cold");
     const first = page.waitForRequest("**/view3d.js");
     await page.locator("#canvas").focus(); await page.keyboard.press("3"); await first;
     await page.keyboard.press("2"); release();
-    await page.waitForFunction(() => globalThis.AtriumLazy?.has(["Atrium3D","AtriumSTEP","AtriumFlexFold"]));
-    assert.equal(await page.evaluate(() => Atrium3D.isOpen()), false, "a delayed 3 cannot override a newer 2");
+    await page.waitForFunction(() => globalThis.WaffleLazy?.has(["Waffle3D","WaffleSTEP","WaffleFlexFold"]));
+    assert.equal(await page.evaluate(() => Waffle3D.isOpen()), false, "a delayed 3 cannot override a newer 2");
     await page.evaluate(() => {
-      const host = AtriumNavHost, board = host.doc();
+      const host = WaffleNavHost, board = host.doc();
       const read = host.boardGeometry, prepare = host.prepareBoardGeometry;
       let releaseGeometry;
       const ready = new Promise(resolve => { releaseGeometry = resolve; });
@@ -235,11 +235,11 @@ async function checkDemand(page) {
     });
     try {
       await page.keyboard.press("3");
-      await page.waitForFunction(() => Atrium3D.isOpen());
+      await page.waitForFunction(() => Waffle3D.isOpen());
       const opening = await page.evaluate(() => {
-        const view = [...Atrium3D.viewers.values()][0];
+        const view = [...Waffle3D.viewers.values()][0];
         return {fallback:view.fallback, noScene:!view.scene?.(), requested:openingCountGeometryRequests,
-          fitted:AtriumNavHost.doc().items.filter(i => i.kind === "part").length - 1,
+          fitted:WaffleNavHost.doc().items.filter(i => i.kind === "part").length - 1,
           status:document.getElementById("status").textContent};
       });
       if (!opening.fallback) {
@@ -251,12 +251,12 @@ async function checkDemand(page) {
       await page.evaluate(() => releaseOpeningGeometry());
     }
     await page.waitForFunction(() => {
-      const view = [...Atrium3D.viewers.values()][0];
+      const view = [...Waffle3D.viewers.values()][0];
       return !!(view?.fallback || view?.stats?.().draws > 0);
     });
-    await page.evaluate(() => { globalThis.demandViewer = [...Atrium3D.viewers.values()][0]; });
+    await page.evaluate(() => { globalThis.demandViewer = [...Waffle3D.viewers.values()][0]; });
     await page.keyboard.press("2");
-    await page.waitForFunction(() => !Atrium3D.isOpen());
+    await page.waitForFunction(() => !Waffle3D.isOpen());
     const closed = await page.evaluate(() => {
       const view = globalThis.demandViewer;
       delete globalThis.demandViewer;
@@ -271,14 +271,14 @@ async function checkDemand(page) {
 async function checkNavigation(page) {
   await page.goto(APP);
   await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-  await page.waitForFunction(() => !AtriumNavHost.isStarter());
+  await page.waitForFunction(() => !WaffleNavHost.isStarter());
   const viewMenu = page.locator('.work-menu[data-menu="view"] > summary');
   await viewMenu.click();
   await page.getByRole("menuitemcheckbox", {name:"3D Layout Mode", exact:true}).click();
   const canvas = page.getByRole("img", {name:/^3D view of Sensor board/});
   const toolbar = page.getByRole("toolbar", {name:"3D view", exact:true});
-  await page.waitForFunction(() => globalThis.Atrium3D?.isOpen());
-  if (!await page.evaluate(() => Atrium3D.stats().webgl)) {
+  await page.waitForFunction(() => globalThis.Waffle3D?.isOpen());
+  if (!await page.evaluate(() => Waffle3D.stats().webgl)) {
     const supportsViewer = await page.evaluate(() => {
       const make = () => document.createElement("canvas");
       const gl = make().getContext("webgl2") || make().getContext("webgl");
@@ -294,24 +294,24 @@ async function checkNavigation(page) {
   }
   const buttons = Object.fromEntries([ ["top","View from top"], ["bottom","View from bottom"], ["flip","Flip board"],
     ["fit","Fit board"], ["options","View options"], ["2d","Back to 2D layout"] ].map(([k,name]) => [k,toolbar.getByRole("button", {name,exact:true})]));
-  const camera = () => page.evaluate(() => [...Atrium3D.viewers.values()][0].camera());
-  const selected = () => page.evaluate(() => AtriumNavHost.selection());
+  const camera = () => page.evaluate(() => [...Waffle3D.viewers.values()][0].camera());
+  const selected = () => page.evaluate(() => WaffleNavHost.selection());
   const focus = () => canvas.evaluate(c => c === document.activeElement);
-  const beforeItems = await page.evaluate(() => JSON.stringify(AtriumNavHost.doc().items));
+  const beforeItems = await page.evaluate(() => JSON.stringify(WaffleNavHost.doc().items));
   const close = (a,b,tol=.00001) => Math.abs(a-b)<tol;
 
   assert.ok(await focus(), "the board viewer takes focus on open");
   assert.equal(await page.locator("#canvas").getAttribute("aria-hidden"), "true");
   const box = await canvas.boundingBox(), x = Math.round(box.x + box.width*.4), y = Math.round(box.y + box.height*.42);
   await page.mouse.move(x,y);
-  assert.equal(await page.evaluate(() => typeof AtriumCamera.wheelPacket), "function", "first 3D open already has the shared wheel owner");
+  assert.equal(await page.evaluate(() => typeof WaffleCamera.wheelPacket), "function", "first 3D open already has the shared wheel owner");
   const observedWheel = async (host, dy, count) => {
     await page.mouse.wheel(0, dy);
     await page.waitForFunction(({host, count}) => host.packets.length >= count, {host, count});
   };
   // WKWebView can deliver exactly the same DOM packet for a precise scroll and a notch.
   const wheelHost = await page.evaluateHandle(() => {
-    const v=[...Atrium3D.viewers.values()][0], packets=[];
+    const v=[...Waffle3D.viewers.values()][0], packets=[];
     const state={marked:false, packets};
     const native = e => e.isTrusted && state.marked && e.deltaMode===0 && e.deltaY===-40 ?
       [{deltaY:e.deltaY,timeStamp:e.timeStamp}] : null;
@@ -332,7 +332,7 @@ async function checkNavigation(page) {
     assert.equal(precise.dist,before.dist,"a trusted precise 40-pixel wheel pans even with a notch-like DOM delta");
     assert.notDeepEqual(precise.target,before.target);
     const anchor=await page.evaluate(([x,y])=>{
-      const v=[...Atrium3D.viewers.values()][0],c=v.canvas,r=c.getBoundingClientRect();
+      const v=[...Waffle3D.viewers.values()][0],c=v.canvas,r=c.getBoundingClientRect();
       const {o,d}=v.pickAt(x-r.left,y-r.top,false).ray;
       return o.map((p,i)=>p+d[i]*v.camera().dist);
     },[x,y]);
@@ -341,7 +341,7 @@ async function checkNavigation(page) {
     const notch=await camera();
     assert.ok(close(notch.dist/precise.dist,Math.exp(-40*.0015)),"the marked detent keeps 3D wheel sensitivity");
     const spot=await page.evaluate(anchor=>{
-      const v=[...Atrium3D.viewers.values()][0],c=v.canvas,r=c.getBoundingClientRect(),M=Atrium3D.math;
+      const v=[...Waffle3D.viewers.values()][0],c=v.canvas,r=c.getBoundingClientRect(),M=Waffle3D.math;
       const vp=M.matrices(v.camera(),c.clientWidth/c.clientHeight,v.scene().sphere).vp;
       const at=M.project(vp,anchor,c.clientWidth,c.clientHeight);
       return [at[0]+r.left,at[1]+r.top];
@@ -354,7 +354,7 @@ async function checkNavigation(page) {
     await wheelHost.dispose();
   }
   const units=await page.evaluate(([x,y])=>{
-    const v=[...Atrium3D.viewers.values()][0];
+    const v=[...Waffle3D.viewers.values()][0];
     return [WheelEvent.DOM_DELTA_LINE,WheelEvent.DOM_DELTA_PAGE].map(deltaMode=>{
       const before=v.camera().dist;
       v.canvas.dispatchEvent(new WheelEvent("wheel",{deltaMode,deltaY:-1,clientX:x,clientY:y,bubbles:true,cancelable:true}));
@@ -369,7 +369,7 @@ async function checkNavigation(page) {
   assert.equal(await focus(), false, "F6 leaves the viewport");
   for (let i=0; i<8 && !await focus(); i++) await page.keyboard.press("F6");
   assert.ok(await focus(), "F6 returns to the visible 3D viewport");
-  await page.evaluate(() => AtriumShell.dialog({title:"Focus return probe",body:[document.createElement("p")],actions:[{label:"Close"}]}));
+  await page.evaluate(() => WaffleShell.dialog({title:"Focus return probe",body:[document.createElement("p")],actions:[{label:"Close"}]}));
   await page.getByRole("dialog",{name:"Focus return probe"}).waitFor();
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => document.activeElement.classList.contains("v3d-canvas"));
@@ -395,14 +395,14 @@ async function checkNavigation(page) {
     assert.ok(after.yaw===before.yaw && after.dist===before.dist && JSON.stringify(after.target)!==JSON.stringify(before.target),button+" drag pans");
   }
   await page.mouse.move(x,y); before=await camera(); await page.mouse.wheel(13,7);
-  await page.waitForFunction(target => JSON.stringify([...Atrium3D.viewers.values()][0].camera().target)!==target, JSON.stringify(before.target));
+  await page.waitForFunction(target => JSON.stringify([...Waffle3D.viewers.values()][0].camera().target)!==target, JSON.stringify(before.target));
   after=await camera(); assert.equal(after.dist,before.dist,"precision scroll pans without changing zoom");
   await page.mouse.wheel(0,-120);
-  await page.waitForFunction(dist => [...Atrium3D.viewers.values()][0].camera().dist<dist, after.dist);
+  await page.waitForFunction(dist => [...Waffle3D.viewers.values()][0].camera().dist<dist, after.dist);
   // Chromium drops empty wheel commands. Adapt one delivered trusted packet to the
   // zero DOM delta that WKWebView can produce when it coalesces opposite marked steps.
   const native = await page.evaluateHandle(() => {
-    const v=[...Atrium3D.viewers.values()][0], original=v.camera();
+    const v=[...Waffle3D.viewers.values()][0], original=v.camera();
     const state={grouped:false,deliverSteps:true,packets:[]};
     const capture=e=>{
       if (e.isTrusted && state.grouped) Object.defineProperty(e,"deltaY",{value:0});
@@ -450,7 +450,7 @@ async function checkNavigation(page) {
 
   await buttons.top.click();
   const parts = await page.evaluate(() => {
-    const v=[...Atrium3D.viewers.values()][0], c=v.canvas, b=c.getBoundingClientRect(), M=Atrium3D.math;
+    const v=[...Waffle3D.viewers.values()][0], c=v.canvas, b=c.getBoundingClientRect(), M=Waffle3D.math;
     const vp=M.matrices(v.camera(),c.clientWidth/c.clientHeight,v.scene().sphere).vp;
     return v.scene().parts.flatMap(p => {
       const at=M.project(vp,p.box.slice(0,3).map((x,i)=>(x+p.box[i+3])/2),c.clientWidth,c.clientHeight);
@@ -469,7 +469,7 @@ async function checkNavigation(page) {
 
   await page.evaluate(() => {
     globalThis.__view3dTouchEvents = [];
-    const c = [...Atrium3D.viewers.values()][0].canvas;
+    const c = [...Waffle3D.viewers.values()][0].canvas;
     for (const t of ["pointerdown","pointermove","pointerup","pointercancel"]) c.addEventListener(t,e=>{
       if(e.pointerType==="touch")globalThis.__view3dTouchEvents.push([t,e.isTrusted]);
     });
@@ -487,7 +487,7 @@ async function checkNavigation(page) {
   await touch("touchStart",[[1,x,y]]); await touch("touchMove",[[1,x+20,y+8]]);
   after=await camera(); assert.ok(after.yaw===before.yaw && after.dist===before.dist && deltaTarget(before,after)>.01,"one trusted touch pans by default");
   const anchor = await page.evaluate(([x,y]) => {
-    const v=[...Atrium3D.viewers.values()][0], r=v.canvas.getBoundingClientRect(), h=v.pickAt(x-r.left,y-r.top,false);
+    const v=[...Waffle3D.viewers.values()][0], r=v.canvas.getBoundingClientRect(), h=v.pickAt(x-r.left,y-r.top,false);
     if (h.point) return h.point;
     const z=h.ray.o[2]>=v.scene().thickness/2 ? v.scene().thickness : 0;
     const t=(z-h.ray.o[2])/h.ray.d[2];
@@ -497,7 +497,7 @@ async function checkNavigation(page) {
   before=await camera(); await touch("touchMove",[[1,x+20,y+8],[2,x+80,y+16]]); after=await camera();
   assert.ok(close(after.dist/before.dist,40/Math.hypot(60,8)),"two trusted contacts pinch once");
   const at = await page.evaluate(p => {
-    const v=[...Atrium3D.viewers.values()][0], c=v.canvas, r=c.getBoundingClientRect(), M=Atrium3D.math;
+    const v=[...Waffle3D.viewers.values()][0], c=v.canvas, r=c.getBoundingClientRect(), M=Waffle3D.math;
     const [x,y]=M.project(M.matrices(v.camera(),c.clientWidth/c.clientHeight,v.scene().sphere).vp,p,c.clientWidth,c.clientHeight);
     return [r.left+x,r.top+y];
   },anchor);
@@ -518,7 +518,7 @@ async function checkNavigation(page) {
   await touch("touchStart",[[3,x,y]]); await touch("touchMove",[[3,x+16,y+6]]); await touch("touchEnd",[]); after=await camera();
   assert.ok(close(before.yaw-after.yaw,5.6) && before.dist===after.dist,"touch Orbit changes only the one-finger drag");
   const simulated = await page.evaluate(([x,y]) => {
-    const viewer=[...Atrium3D.viewers.values()][0], c=viewer.canvas, before=viewer.camera();
+    const viewer=[...Waffle3D.viewers.values()][0], c=viewer.canvas, before=viewer.camera();
     const dispatch = e => { c.dispatchEvent(e);return e.defaultPrevented; };
     const gesture = (type,scale) => dispatch(Object.assign(new Event(type,{bubbles:true,cancelable:true}),{scale,clientX:x,clientY:y}));
     const wheel = () => dispatch(new WheelEvent("wheel",{bubbles:true,cancelable:true,ctrlKey:true,deltaY:-18,clientX:x,clientY:y}));
@@ -528,17 +528,17 @@ async function checkNavigation(page) {
   },[x,y]);
   assert.ok(simulated.prevented.every(Boolean) && close(simulated.gesture,.8) && close(simulated.afterCancel,Math.exp(-.18)), "WebKit signal and Ctrl-wheel zoom once, then cancel releases the input");
 
-  await page.evaluate(() => AtriumLazy.need("AtriumKeymapPresets"));
+  await page.evaluate(() => WaffleLazy.need("WaffleKeymapPresets"));
   // Some profiles display the fit-objects chord and also accept the native Fit Document shortcut.
   const profiles = {
     altium: ["V F", "Mod+0"], classic: ["V F"], kicad: ["Home"], vscode: ["V F", "Mod+0"],
     allegro: ["F2"], modern: ["Mod+0"], rts: ["V F", "Mod+0"]
   };
-  const mod = await page.evaluate(() => AtriumKeymap.mac ? "Meta+" : "Control+");
+  const mod = await page.evaluate(() => WaffleKeymap.mac ? "Meta+" : "Control+");
   for (const [profile, shortcuts] of Object.entries(profiles)) {
-    const printed=await page.evaluate(([profile,key]) => { AtriumKeymap.setPreset(profile);return AtriumKeymap.display(key); },[profile,shortcuts[0]]);
+    const printed=await page.evaluate(([profile,key]) => { WaffleKeymap.setPreset(profile);return WaffleKeymap.display(key); },[profile,shortcuts[0]]);
     assert.deepEqual(await buttons.fit.evaluate(b=>[
-      b.dataset.tooltipLabel,AtriumKeymap.display(b.dataset.tooltipShortcut)
+      b.dataset.tooltipLabel,WaffleKeymap.display(b.dataset.tooltipShortcut)
     ]),["Fit board",printed]);
     await canvas.focus();
     await page.keyboard.press("0"); assert.equal((await camera()).pitch,90,profile+" Top");
@@ -546,7 +546,7 @@ async function checkNavigation(page) {
     await page.keyboard.press("f"); assert.equal((await camera()).pitch,90,profile+" Flip");
     const fitted=(await camera()).dist;
     for (const key of shortcuts) {
-      await page.evaluate(() => { const view=[...Atrium3D.viewers.values()][0]; view.camera({dist:view.camera().dist/2}); });
+      await page.evaluate(() => { const view=[...Waffle3D.viewers.values()][0]; view.camera({dist:view.camera().dist/2}); });
       for (const chord of key.split(" ")) await page.keyboard.press(chord.replace("Mod+",mod));
       assert.ok(close((await camera()).dist,fitted),profile+" Fit via "+key);
     }
@@ -558,11 +558,11 @@ async function checkNavigation(page) {
   const options=page.getByRole("dialog",{name:"3D view options"});
   await options.getByRole("checkbox",{name:"Copper",exact:true}).check();
   await options.getByRole("checkbox",{name:"Silkscreen",exact:true}).check();
-  await page.waitForFunction(() => [...Atrium3D.viewers.values()][0].scene().hasLayers);
+  await page.waitForFunction(() => [...Waffle3D.viewers.values()][0].scene().hasLayers);
   await page.keyboard.press("Escape");
   await canvas.focus();
   const draw = await page.evaluate(async () => {
-    const v=[...Atrium3D.viewers.values()][0], frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    const v=[...Waffle3D.viewers.values()][0], frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
     await frame(); await frame();
     const scene=v.scene(), render=v.R.draw;
     let frames=0;
@@ -586,48 +586,48 @@ async function checkNavigation(page) {
   await buttons.top.click();
   assert.deepEqual(await camera(), near, "Top returns to the same fitted camera");
   const hidden = await page.evaluate(async () => {
-    const v = [...Atrium3D.viewers.values()][0], render = v.R.draw;
+    const v = [...Waffle3D.viewers.values()][0], render = v.R.draw;
     let count = 0;
     v.R.draw = (...args) => { count++; return render(...args); };
     try {
-      AtriumPower.host({occluded:true});
+      WafflePower.host({occluded:true});
       v.invalidate();
       await new Promise(resolve => setTimeout(resolve, 200));
       const whileHidden = count;
-      AtriumPower.host({occluded:false});
+      WafflePower.host({occluded:false});
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       return {whileHidden, afterReveal: count};
     } finally {
-      AtriumPower.host({occluded:false});
+      WafflePower.host({occluded:false});
       v.R.draw = render;
     }
   });
   assert.equal(hidden.whileHidden, 0, "an invalidated occluded viewer submits no draw");
   assert.ok(hidden.afterReveal > 0, "the visible viewer renders the pending redraw");
   await buttons["2d"].click(); assert.equal(await canvas.count(),0);
-  assert.equal(await page.evaluate(() => JSON.stringify(AtriumNavHost.doc().items)),beforeItems,"view controls never edit the board");
+  assert.equal(await page.evaluate(() => JSON.stringify(WaffleNavHost.doc().items)),beforeItems,"view controls never edit the board");
   console.log("PASS browser 3D navigation: menu and keys in seven profiles, orbit/pan/zoom, selection, trusted touch, capture transition and focus; one draw per camera step and zero in 250 ms idle");
 }
 
 // Exercise the public Altium board through the same Format 2 projection and
 // embedded folder worker used by a browser project after File Open.
 function geometry(imported) {
-  const scene = imported ? globalThis.importedScene : [...Atrium3D.viewers.values()][0].scene();
+  const scene = imported ? globalThis.importedScene : [...Waffle3D.viewers.values()][0].scene();
   const rows = [];
   for (const batch of scene.batches) {
     const bodies = batch.instances.filter(p => p.bodyRecord && !p.boundsOnly);
     if (!bodies.length) continue;
     const hash = [batch.positions, batch.normals, batch.indices].map(a =>
-      AtriumSourceFile.sha256(new Uint8Array(a.buffer, a.byteOffset, a.byteLength))).join("/");
+      WaffleSourceFile.sha256(new Uint8Array(a.buffer, a.byteOffset, a.byteLength))).join("/");
     for (const p of bodies) rows.push({key:[p.ref, p.side, hash].join("/"), matrix:Array.from(p.matrix)});
   }
   return rows.sort((a,b) => a.key.localeCompare(b.key));
 }
 
 function boardSubstrate() {
-  const v = [...Atrium3D.viewers.values()][0];
+  const v = [...Waffle3D.viewers.values()][0];
   const points = v.scene().batches.find(b => b.kind === "board").positions;
-  return AtriumSourceFile.sha256(new Uint8Array(points.buffer, points.byteOffset, points.byteLength));
+  return WaffleSourceFile.sha256(new Uint8Array(points.buffer, points.byteOffset, points.byteLength));
 }
 
 function folderFixture() {
@@ -636,21 +636,21 @@ function folderFixture() {
   for (const name of ["model", "parts", "board-shape", "altium-ids", "altium-rules", "pcb-import", "io"])
     require(require("../support/app-source-paths.cjs").appFile(name));
   const name = "PiDP11IOExpander.PcbDoc";
-  const parsed = AtriumIO.read(name, Uint8Array.from(fs.readFileSync(path.join(__dirname, "../fixtures/altium/pidp11-io-expander", name))));
-  const project = {...Atrium.project("PiDP Format 2"), documents:parsed.documents, library:parsed.library}, [board] = project.documents;
+  const parsed = WaffleIO.read(name, Uint8Array.from(fs.readFileSync(path.join(__dirname, "../fixtures/altium/pidp11-io-expander", name))));
+  const project = {...Waffle.project("PiDP Format 2"), documents:parsed.documents, library:parsed.library}, [board] = project.documents;
   const record = board.items.flatMap(i => i.bodies3d || []).find(b => b.type === "step");
   const shared = board.bodyModels.find(a => a.id === record.modelId);
   board.bodyModels.push({id:"alias", file:"Alias.step", assetId:shared.id});
   record.modelId = "alias";
   board.bodyModels.push({id:"unused", file:"Unused.step", stepText:fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.step"), "utf8")});
-  project.documents.push(Atrium.sheet("schematic", "Control sheet"));
-  const background = Atrium.sheet("schematic", "Background sheet");
-  const definition = {...AtriumParts.catalogue[0], id:"background-symbol", name:"Background symbol"};
+  project.documents.push(Waffle.sheet("schematic", "Control sheet"));
+  const background = Waffle.sheet("schematic", "Background sheet");
+  const definition = {...WaffleParts.catalogue[0], id:"background-symbol", name:"Background symbol"};
   project.library.push(definition);
   project.documents.push(background);
-  background.items.push(Atrium.instantiate(project, definition, [10, 10]));
-  const native = AtriumFormat2Model.fromEditor(project);
-  const files = native.files.map(({path, file}) => [path, AtriumFormat2.serialize(file)]);
+  background.items.push(Waffle.instantiate(project, definition, [10, 10]));
+  const native = WaffleFormat2Model.fromEditor(project);
+  const files = native.files.map(({path, file}) => [path, WaffleFormat2.serialize(file)]);
   files.push(...native.models.map(({path, bytes}) => [path, bytes]));
   assert.equal(native.models.length, 9, "the fixture retains an unused payload and two aliases for one placed payload");
   return {project, manifest:native.manifestPath, files:files.map(([p, bytes]) => [p, Buffer.from(bytes).toString("base64")])};
@@ -662,7 +662,7 @@ async function checkFolder(page, {project, manifest, files}) {
   })));
   await page.goto(APP);
   assert.equal(await page.evaluate(async ({manifest, files}) => {
-    const B = await AtriumLazy.need("AtriumBrowserProject");
+    const B = await WaffleLazy.need("WaffleBrowserProject");
     window.openModelFixture = (corrupt) => {
       const folder = B.create(manifest, new Map(files.map(([p, data]) => [p, Uint8Array.fromBase64(data)])));
       let gate;
@@ -672,20 +672,20 @@ async function checkFolder(page, {project, manifest, files}) {
       const host = {...folder.host, async folderRead(request) {
         const models = request.paths.filter(p => p.startsWith("models/"));
         if (models.length) {
-          modelReads.push(...models.map(path => ({path, drawn: Atrium3D.stats()?.draws > 0})));
+          modelReads.push(...models.map(path => ({path, drawn: Waffle3D.stats()?.draws > 0})));
           await gate;
         }
         const result = folder.host.folderRead(request);
         for (const file of result.files) if (file.path === corrupt) file.bytes = file.bytes.subarray(0, 12);
         return result;
       }, folderCommit() { modelWrites++; throw Error("Opening 3D must not write the project."); }};
-      return AtriumNavHost.openFiles([{name:manifest, folderProject:{...folder, host}}]);
+      return WaffleNavHost.openFiles([{name:manifest, folderProject:{...folder, host}}]);
     };
     return openModelFixture();
   }, {manifest, files}), true);
   const state = () => page.evaluate(() => {
-    const view = [...(globalThis.Atrium3D?.viewers.values() || [])][0];
-    const h = AtriumNavHost;
+    const view = [...(globalThis.Waffle3D?.viewers.values() || [])][0];
+    const h = WaffleNavHost;
     return {pending:view?.pending?.(), components:view?.scene?.()?.parts.filter(p => p.bodyRecord).length,
       reads:modelReads.slice(), writes:modelWrites, dirty:h.isDirty(), inline:h.doc().bodyModels.some(a => a.zlib || a.stepText)};
   });
@@ -694,20 +694,20 @@ async function checkFolder(page, {project, manifest, files}) {
   assert.equal(initial.inline, false);
   // Native folder Open keeps the Format 2 codec in its worker. The browser provider
   // also uses that worker, but imports the codec into the page for ZIP operations.
-  await page.evaluate(() => { delete globalThis.AtriumFormat2Model; });
+  await page.evaluate(() => { delete globalThis.WaffleFormat2Model; });
 
   const enter = async () => {
     await page.locator("#canvas").focus();
     await page.keyboard.press("3");
-    await page.waitForFunction(() => globalThis.Atrium3D?.stats()?.draws > 0);
+    await page.waitForFunction(() => globalThis.Waffle3D?.stats()?.draws > 0);
   };
   const leave = async () => {
     await page.keyboard.press("2");
-    await page.waitForFunction(() => !Atrium3D.isOpen());
+    await page.waitForFunction(() => !Waffle3D.isOpen());
   };
-  const rebuilt = () => page.waitForFunction(() => [...Atrium3D.viewers.values()][0].scene() !== previousScene);
+  const rebuilt = () => page.waitForFunction(() => [...Waffle3D.viewers.values()][0].scene() !== previousScene);
   const settled = () => page.waitForFunction(() => {
-    const v = [...Atrium3D.viewers.values()][0];
+    const v = [...Waffle3D.viewers.values()][0];
     return v.scene()?.hasLayers && !v.pending() && !v.renderPending();
   });
   await enter();
@@ -716,17 +716,17 @@ async function checkFolder(page, {project, manifest, files}) {
   assert.match(first.pending || "", /Reading 8 3D models/, "the first board frame queues every referenced model");
   await page.waitForFunction(() => modelReads.length > 0);
   const select = kind => page.evaluate(kind => {
-    const h = AtriumNavHost, ref = h.folderProject().documents().find(d => d.kind === kind);
+    const h = WaffleNavHost, ref = h.folderProject().documents().find(d => d.kind === kind);
     return h.selectDocument(ref.id);
   }, kind);
   await select("schematic");
-  await page.waitForFunction(() => AtriumNavHost.doc().kind === "schematic" && !Atrium3D.isOpen());
+  await page.waitForFunction(() => WaffleNavHost.doc().kind === "schematic" && !Waffle3D.isOpen());
   await page.evaluate(() => releaseModelRead());
   await select("pcb");
-  await page.evaluate(() => AtriumUndoStore.sync(AtriumNavHost.project()));
+  await page.evaluate(() => WaffleUndoStore.sync(WaffleNavHost.project()));
   await enter();
   await page.waitForFunction(() => {
-    const view = [...Atrium3D.viewers.values()][0];
+    const view = [...Waffle3D.viewers.values()][0];
     return !view?.pending?.() && view?.scene()?.parts.filter(p => p.bodyRecord && !p.boundsOnly).length === 23;
   });
   const loaded = await state(), actual = await page.evaluate(geometry);
@@ -736,10 +736,10 @@ async function checkFolder(page, {project, manifest, files}) {
   assert.equal(loaded.dirty, false); assert.equal(loaded.inline, false); assert.equal(loaded.writes, 0);
   // Compare both payload forms using the same runtime and tessellator.
   assert.equal(await page.evaluate(async source => {
-    await AtriumLazy.need("AtriumResolvedGeometry");
-    const direct = Atrium3D.meshFor(source, source.documents[0], 0, false);
-    await Atrium3D.loadBodyMeshes(direct, AtriumSTEPImport);
-    globalThis.importedScene = Atrium3D.buildScene(direct.meshed);
+    await WaffleLazy.need("WaffleResolvedGeometry");
+    const direct = Waffle3D.meshFor(source, source.documents[0], 0, false);
+    await Waffle3D.loadBodyMeshes(direct, WaffleSTEPImport);
+    globalThis.importedScene = Waffle3D.buildScene(direct.meshed);
     return importedScene.parts.filter(p => p.bodyRecord && !p.boundsOnly).length;
   }, project), 23);
   const expected = await page.evaluate(geometry, true);
@@ -749,8 +749,8 @@ async function checkFolder(page, {project, manifest, files}) {
   await page.evaluate(() => {
     // Run the same warm command and attach the draw counter before the browser
     // delivers the first ResizeObserver notification for the new viewer.
-    AtriumNavHost.act("view-3d");
-    const v = [...Atrium3D.viewers.values()][0], render = v.R.draw;
+    WaffleNavHost.act("view-3d");
+    const v = [...Waffle3D.viewers.values()][0], render = v.R.draw;
     const {width, height} = v.canvas, warm = window.warm3D = {observed:false, duplicateDraws:0};
     v.R.draw = frame => {
       if (frame.w === width && frame.h === height) warm.duplicateDraws++;
@@ -770,17 +770,17 @@ async function checkFolder(page, {project, manifest, files}) {
   }), 0, "the first resize observation does not redraw a warm 3D view at the same size");
 
   const unrelated = await page.evaluate(async () => {
-    const h = AtriumNavHost, project = h.project(), board = h.doc(), U = AtriumUndoStore;
-    const v = [...Atrium3D.viewers.values()][0], render = v.R.draw;
+    const h = WaffleNavHost, project = h.project(), board = h.doc(), U = WaffleUndoStore;
+    const v = [...Waffle3D.viewers.values()][0], render = v.R.draw;
     U.sync(project);
     const before = U.documentVersions(board), scene = v.scene();
     let draws = 0;
     v.R.draw = (...args) => { draws++; return render(...args); };
     try {
-      const definition = {...AtriumParts.catalogue[0], id:AtriumUUID.next()};
+      const definition = {...WaffleParts.catalogue[0], id:WaffleUUID.next()};
       U.reconcile(project, () => project.library.push(definition), {library:true});
       const after = U.documentVersions(board);
-      Atrium3D.refresh();
+      Waffle3D.refresh();
       const queued = v.renderPending();
       await new Promise(resolve => requestAnimationFrame(resolve));
       return {libraryChanged:after.library > before.library, sameBoard:after.floor === before.floor &&
@@ -795,7 +795,7 @@ async function checkFolder(page, {project, manifest, files}) {
   const previousHeight = await page.locator(".v3d-canvas").evaluate(canvas => canvas.height);
   await page.setViewportSize({width, height:height + 48});
   await page.waitForFunction(previous => {
-    const {canvas, R} = [...Atrium3D.viewers.values()][0];
+    const {canvas, R} = [...Waffle3D.viewers.values()][0];
     return canvas.height > previous && R.gl.drawingBufferHeight === canvas.height;
   }, previousHeight);
 
@@ -803,7 +803,7 @@ async function checkFolder(page, {project, manifest, files}) {
   // display with a different backing scale.
   const collapse = async () => {
     await page.evaluate(() => {
-      const v = [...Atrium3D.viewers.values()][0];
+      const v = [...Waffle3D.viewers.values()][0];
       const resume = window.resume3D = {scene:v.scene(), frame:v.lastMatrices, display:v.stage.style.display, height:v.canvas.clientHeight};
       const observer = new ResizeObserver(([entry]) => {
         if (entry.contentRect.height) return;
@@ -813,16 +813,16 @@ async function checkFolder(page, {project, manifest, files}) {
       observer.observe(v.stage);
       v.stage.style.display = "none";
     });
-    await page.waitForFunction(() => resume3D.collapsed && ![...Atrium3D.viewers.values()][0].visible());
+    await page.waitForFunction(() => resume3D.collapsed && ![...Waffle3D.viewers.values()][0].visible());
   };
   const resume = async dpr => {
-    await page.evaluate(() => { [...Atrium3D.viewers.values()][0].stage.style.display = resume3D.display; });
+    await page.evaluate(() => { [...Waffle3D.viewers.values()][0].stage.style.display = resume3D.display; });
     await page.waitForFunction(dpr => {
-      const v = [...Atrium3D.viewers.values()][0], {canvas, R} = v;
+      const v = [...Waffle3D.viewers.values()][0], {canvas, R} = v;
       return devicePixelRatio === dpr && v.lastMatrices !== resume3D.frame && canvas.clientHeight === resume3D.height &&
         canvas.height === dpr * resume3D.height && R.gl.drawingBufferHeight === canvas.height;
     }, dpr);
-    assert.equal(await page.evaluate(() => [...Atrium3D.viewers.values()][0].scene() === resume3D.scene), true,
+    assert.equal(await page.evaluate(() => [...Waffle3D.viewers.values()][0].scene() === resume3D.scene), true,
       "returning to the same CSS viewport preserves the scene");
   };
   await collapse();
@@ -835,15 +835,15 @@ async function checkFolder(page, {project, manifest, files}) {
   await cdp.detach();
 
   const setDrill = value => page.evaluate(value => {
-    const h = AtriumNavHost, project = h.project(), U = AtriumUndoStore;
-    const v = [...Atrium3D.viewers.values()][0];
+    const h = WaffleNavHost, project = h.project(), U = WaffleUndoStore;
+    const v = [...Waffle3D.viewers.values()][0];
     const used = new Set(h.doc().items.filter(i => i.kind === "part").map(i => i.def));
     const definition = project.library.find(d => used.has(d.id) && d.footprint?.pads.some(p => p.drill > 0));
     const pad = definition?.footprint.pads.find(p => p.drill > 0);
     const drill = pad.drill, version = U.definitionVersion(definition);
     window.previousScene = v.scene();
     U.reconcile(project, () => { pad.drill = value ?? drill * 0.94; }, {library:true});
-    Atrium3D.refresh();
+    Waffle3D.refresh();
     return {drill, marked:U.definitionVersion(definition) > version};
   }, value);
   const original = await page.evaluate(boardSubstrate), {drill, marked} = await setDrill();
@@ -862,19 +862,19 @@ async function checkFolder(page, {project, manifest, files}) {
   await page.mouse.down();
   await page.mouse.move(x + 25, y - 12, {steps:4});
   const hydration = await page.evaluate(async () => {
-    const h = AtriumNavHost, folder = h.folderProject(), background = folder.documents().find(d => d.name === "Background sheet");
-    const before = AtriumUndoStore.documentVersions(h.doc()).library;
+    const h = WaffleNavHost, folder = h.folderProject(), background = folder.documents().find(d => d.name === "Background sheet");
+    const before = WaffleUndoStore.documentVersions(h.doc()).library;
     const loaded = !!folder.loadedDocument(background.id);
-    window.previousScene = [...Atrium3D.viewers.values()][0].scene();
+    window.previousScene = [...Waffle3D.viewers.values()][0].scene();
     holdModelReads();
     await folder.ensureDocument(background.id, {purpose:"view"});
-    Atrium3D.refresh();
-    return {loaded, before, after:AtriumUndoStore.documentVersions(h.doc()).library};
+    Waffle3D.refresh();
+    return {loaded, before, after:WaffleUndoStore.documentVersions(h.doc()).library};
   });
   await page.mouse.move(x + 75, y - 37, {steps:8});
   await page.mouse.up();
   await rebuilt();
-  assert.ok(await page.evaluate(() => [...Atrium3D.viewers.values()][0].camera().pitch < 89));
+  assert.ok(await page.evaluate(() => [...Waffle3D.viewers.values()][0].camera().pitch < 89));
   assert.equal(hydration.loaded, false, "the unrelated owner loads during the gesture");
   assert.ok(hydration.after > hydration.before, "the owner read changes the PCB's library version");
   assert.equal((await state()).components, 23, "hydrating another owner during orbit retains every placed STEP body");
@@ -884,21 +884,21 @@ async function checkFolder(page, {project, manifest, files}) {
   // Replace one linked shape while moving its owner to the opposite side. The
   // other meshes stay resident and the changed digest has to finish its own read.
   const ref = await page.evaluate(() => {
-    const h = AtriumNavHost, board = h.doc(), project = h.project();
+    const h = WaffleNavHost, board = h.doc(), project = h.project();
     const part = board.items.find(i => i.layer === "Top" && i.bodies3d?.length === 1 && i.bodies3d[0].type === "step");
-    window.previousScene = [...Atrium3D.viewers.values()][0].scene();
-    AtriumUndoStore.reconcile(project, () => {
+    window.previousScene = [...Waffle3D.viewers.values()][0].scene();
+    WaffleUndoStore.reconcile(project, () => {
       part.bodies3d[0].modelId = "unused";
       part.layer = "Bottom";
     }, {doc:board});
-    Atrium3D.refresh();
+    Waffle3D.refresh();
     return part.ref;
   });
   await rebuilt();
   assert.equal((await state()).components, 22, "only the body waiting for its new digest is absent");
   assert.deepEqual(await page.evaluate(geometry), actual.filter(r => !r.key.startsWith(ref + "/")));
   await page.evaluate(() => releaseModelRead());
-  await page.waitForFunction(ref => [...Atrium3D.viewers.values()][0].scene().parts.some(p => p.ref === ref && p.side === "Bottom"), ref);
+  await page.waitForFunction(ref => [...Waffle3D.viewers.values()][0].scene().parts.some(p => p.ref === ref && p.side === "Bottom"), ref);
   const changed = (await page.evaluate(geometry)).filter(r => r.key.startsWith(ref + "/"));
   assert.ok(changed.every(r => r.key.startsWith(ref + "/Bottom/")));
   assert.notDeepEqual(changed.map(r => r.key.split("/").slice(2)), actual.filter(r => r.key.startsWith(ref + "/")).map(r => r.key.split("/").slice(2)));
@@ -909,7 +909,7 @@ async function checkFolder(page, {project, manifest, files}) {
   const corrupt = loaded.reads[0].path;
   assert.equal(await page.evaluate(corrupt => openModelFixture(corrupt), corrupt), true);
   const omitted = await page.evaluate(corrupt => {
-    const board = AtriumNavHost.doc();
+    const board = WaffleNavHost.doc();
     const aliases = new Set(board.bodyModels.filter(a => "models/" + a.model.sha256 + ".step.gz" === corrupt).map(a => a.id));
     return board.items.flatMap(i => i.bodies3d || []).filter(b => aliases.has(b.modelId)).length;
   }, corrupt);
@@ -917,7 +917,7 @@ async function checkFolder(page, {project, manifest, files}) {
   await enter();
   await page.evaluate(() => releaseModelRead());
   await page.waitForFunction(expected => {
-    const view = [...Atrium3D.viewers.values()][0];
+    const view = [...Waffle3D.viewers.values()][0];
     return !view.pending() && view.scene().parts.filter(p => p.bodyRecord).length >= expected;
   }, 23 - omitted);
   assert.equal((await state()).components, 23 - omitted);

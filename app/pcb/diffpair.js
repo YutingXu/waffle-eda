@@ -1,12 +1,12 @@
 "use strict";
-// Differential-pair interactive routing on top of AtriumRouter's engine.
+// Differential-pair interactive routing on top of WaffleRouter's engine.
 // The pair is routed as one centreline whose half width covers both traces
 // (gap/2 + width); the traces are its parallel offsets at ±(gap + width)/2,
 // so bends stay coupled with the correct inner/outer lengths. Breakouts from
 // the start pads (or vias) to the coupled section are reported as uncoupled length.
-globalThis.AtriumDiffPair = (() => {
-  const RT = globalThis.AtriumRouter, C = RT.core;
-  const {segmentDistance} = globalThis.AtriumGeometry;
+globalThis.WaffleDiffPair = (() => {
+  const RT = globalThis.WaffleRouter, C = RT.core;
+  const {segmentDistance} = globalThis.WaffleGeometry;
   const now = typeof performance !== "undefined" && performance.now ? () => performance.now()
     : typeof preciseTime === "function" ? () => preciseTime() * 1000 : () => Date.now();
   const finite = v => typeof v === "number" && Number.isFinite(v);
@@ -20,7 +20,7 @@ globalThis.AtriumDiffPair = (() => {
   const SUFFIX = [[/^(.*?)_P$/i, "_N"], [/^(.*?)_DP$/i, "_DN"], [/^(.*?)\+$/, "-"], [/^(.*?)P$/, "N"], [/^(.*?)_H$/i, "_L"]];
   function pairs(board) {
     const out = [], seen = new Set();
-    const R = globalThis.AtriumRules;
+    const R = globalThis.WaffleRules;
     if (R && typeof R.diffPairs === "function") {
       try {
         for (const p of R.diffPairs(board) || []) {
@@ -39,7 +39,7 @@ globalThis.AtriumDiffPair = (() => {
       } catch { /* the fallback below */ }
     }
     // Without rules.js (standalone router runners): net-intent.js, else the old suffix table (one release).
-    const N = globalThis.AtriumNetIntent;
+    const N = globalThis.WaffleNetIntent;
     if (N?.pairs) {
       for (const p of N.pairs([...nets], out)) if (!seen.has(p.positive) && !seen.has(p.negative)) { out.push({name:p.name, positive:p.positive, negative:p.negative, source:"names"}); seen.add(p.positive); seen.add(p.negative); }
       return out;
@@ -475,7 +475,7 @@ globalThis.AtriumDiffPair = (() => {
       return null;
     }
     function compute(p) {
-      const span = globalThis.AtriumDiagnostics?.performance?.begin("routing", "compute");
+      const span = globalThis.WaffleDiagnostics?.performance?.begin("routing", "compute");
       return span ? span.run(computeHead, p) : computeHead(p);
     }
     function computeHead(p) {
@@ -664,7 +664,7 @@ globalThis.AtriumDiffPair = (() => {
       const notes = [];
       if (shrink.text) notes.push(shrink.text);
       if (t.entry) notes.push("Pad entry " + t.entry.length.toFixed(3) + " mm uncoupled" + (finite(st.maxUncoupled) ? " (max " + st.maxUncoupled.toFixed(3) + ")" : "") + (t.entry.width < st.width - 1e-9 ? " · neck-down " + t.entry.width.toFixed(3) + " mm" : ""));
-      if (r && r.twisted && !globalThis.AtriumPinSwap) globalThis.AtriumLazy?.need?.("AtriumPinSwap")?.catch?.(() => {});
+      if (r && r.twisted && !globalThis.WafflePinSwap) globalThis.WaffleLazy?.need?.("WafflePinSwap")?.catch?.(() => {});
       if (r && r.twisted) notes.push(P + " and " + N + " arrive crossed at these pads: swap the pins (Tools › Pin Swapping) or cross over on another layer");
       if (t.pairBad) notes.push("Pair gap " + t.pairGap.toFixed(3) + " mm < " + t.pairNeed.toFixed(3) + " mm");
       return {preview, centre:t.legs.map(l => l.centre), vias:st.vias.map(v => ({...v})), pushed, hidden,
@@ -778,7 +778,7 @@ globalThis.AtriumDiffPair = (() => {
       commit(opt = {}) {
         if (opt.head && st.last && !st.last.empty) api.click();
         W.scene.reset(); selfObstacles();
-        const t = traces(null), idOf = opt.makeId || (() => Atrium.id()), r6 = C.round6;
+        const t = traces(null), idOf = opt.makeId || (() => Waffle.id()), r6 = C.round6;
         W.scene.reset();
         const add = [];
         for (const l of t.legs) for (const [list, net] of [[l.piecesP, P], [l.piecesN, N]]) for (const q of list) {
@@ -932,7 +932,7 @@ globalThis.AtriumDiffPair = (() => {
     W.scene.reset();
     for (const id of newPts.keys()) { const ow = W.ownerById.get(id); if (ow != null) W.scene.set(ow, {kind:"track", points:[[1e9, 1e9]], width:0, layer:W.owners[ow].item.layer, net:W.owners[ow].net}); }
     const idP = W.netIds.has(P) ? W.netIds.get(P) : 1e9, idN = W.netIds.has(N) ? W.netIds.get(N) : 1e9 + 1;
-    const add = [], modify = [], PP = [], NN = [], idOf = o.makeId || (() => Atrium.id());
+    const add = [], modify = [], PP = [], NN = [], idOf = o.makeId || (() => Waffle.id());
     let bad = null;
     for (const [id, e] of newPts) {
       const pieces = piecesOf(e.pts, e.segW);
@@ -963,7 +963,7 @@ globalThis.AtriumDiffPair = (() => {
     const ids = o.ids && o.ids.length ? new Set(o.ids) : null;
     const nets = pair ? new Set([pair.positive, pair.negative]) : null;
     const tracks = (board.items || []).filter(i => i.kind === "track" && Array.isArray(i.points) && i.points.length > 1 && !i.locked && (!ids || ids.has(i.id)) && (!nets || nets.has(i.net)));
-    const modify = new Map(), add = [], idOf = o.makeId || (() => Atrium.id()), key = p => Math.round(p[0] * 1e5) + "," + Math.round(p[1] * 1e5);
+    const modify = new Map(), add = [], idOf = o.makeId || (() => Waffle.id()), key = p => Math.round(p[0] * 1e5) + "," + Math.round(p[1] * 1e5);
     const ptsOf = t => modify.get(t.id)?.points || t.points;
     const legal = (t, pts, width) => {
       W.scene.reset();

@@ -2,7 +2,7 @@
 
 // Geometry is in the owner's coordinates. An image owner applies its oriented
 // source-to-sheet transform and crop before calling draw, and inverse-maps hits.
-globalThis.AtriumSchNoteMarkup = (() => {
+globalThis.WaffleSchNoteMarkup = (() => {
   function box(mark) {
     const [x, y] = mark.at, [u, v] = mark.to;
     return [Math.min(x, u), Math.min(y, v), Math.max(x, u), Math.max(y, v)];
@@ -46,7 +46,7 @@ globalThis.AtriumSchNoteMarkup = (() => {
   }
   function bounds(mark) {
     if (mark.shape === "highlight" && mark.points?.length)
-      return AtriumSchNoteInk.bounds(mark.points, {brush: "highlighter", width: mark.width});
+      return WaffleSchNoteInk.bounds(mark.points, {brush: "highlighter", width: mark.width});
     const r = box(mark), pad = mark.shape === "highlight" || mark.shape === "text" ? 0 : mark.width / 2;
     const result = [r[0] - pad, r[1] - pad, r[2] + pad, r[3] + pad];
     if (mark.shape === "arrow") {
@@ -63,7 +63,7 @@ globalThis.AtriumSchNoteMarkup = (() => {
     const r = box(mark), d = tolerance + mark.width / 2;
     switch (mark.shape) {
     case "text": return true;
-    case "highlight": return !mark.points?.length || AtriumSchNoteInk.hit(mark.points, {brush: "highlighter", width: mark.width}, point, point, tolerance);
+    case "highlight": return !mark.points?.length || WaffleSchNoteInk.hit(mark.points, {brush: "highlighter", width: mark.width}, point, point, tolerance);
     case "ellipse": return ellipseDistance(point, r) <= d;
     case "box": {
       const c = [[r[0],r[1]], [r[2],r[1]], [r[2],r[3]], [r[0],r[3]]];
@@ -91,8 +91,8 @@ globalThis.AtriumSchNoteMarkup = (() => {
         if (!drawText) throw Error("Text markup needs a text renderer.");
         drawText(ctx, mark); return;
       case "highlight":
-        if (mark.points?.length) AtriumSchNoteInk.draw(ctx, mark.points, {brush: "highlighter", width: mark.width}, colour);
-        else { ctx.globalAlpha *= AtriumSchNoteInk.highlighterAlpha; ctx.fillRect(r[0], r[1], w, h); }
+        if (mark.points?.length) WaffleSchNoteInk.draw(ctx, mark.points, {brush: "highlighter", width: mark.width}, colour);
+        else { ctx.globalAlpha *= WaffleSchNoteInk.highlighterAlpha; ctx.fillRect(r[0], r[1], w, h); }
         return;
       case "box": ctx.strokeRect(r[0], r[1], w, h); return;
       case "ellipse":

@@ -11,7 +11,7 @@ async function run() {
   const {window, document} = await setup();
   const step = () => new Promise(done => setTimeout(done, 8));
   async function until(fn, what, timeout = 3500) { const end = Date.now() + timeout; while (!fn()) { if (Date.now() > end) assert.fail(what + "; status = " + document.getElementById("status").textContent); await step(); } }
-  const H = globalThis.AtriumNavHost, $ = s => document.querySelector(s), inspector = () => $("#inspector");
+  const H = globalThis.WaffleNavHost, $ = s => document.querySelector(s), inspector = () => $("#inspector");
   const label = text => inspector().querySelector('[aria-label="' + text + '"]');
   const change = (input, value) => { input.value = value; input.dispatchEvent(new window.Event("change", {bubbles: true})); };
   const sheet = () => H.project().documents.find(d => d.kind === "schematic"), board = () => H.project().documents.find(d => d.kind === "pcb");
@@ -24,12 +24,12 @@ async function run() {
     assert.equal(items.length, 1); assert.equal(items[0].textContent, "Component"); assert.equal(items[0].dataset.scope, undefined);
     assert.ok(!document.querySelector('[data-menu="place"]').textContent.includes("Part…"));
     for (const kind of ["schematic", "pcb"]) {
-      const place = globalThis.AtriumContextMenu.labels(kind).filter(e => e.type === "canvas" && e.action === "library");
+      const place = globalThis.WaffleContextMenu.labels(kind).filter(e => e.type === "canvas" && e.action === "library");
       assert.deepEqual(place.map(e => e.label), ["Component"], kind + " context menu");
     }
     const button = $('#tools [data-action="library"]');
     assert.equal(button.getAttribute("aria-haspopup"), "menu");
-    const bar = globalThis.AtriumActiveBarMenu.GROUPS[button.dataset.toolGroup];
+    const bar = globalThis.WaffleActiveBarMenu.GROUPS[button.dataset.toolGroup];
     for (const a of ["sch-power", "sch-port", "sch-text"]) assert.ok(bar.some(([action, , scope]) => action === a && scope === "schematic"), a + " on the schematic Active Bar");
   });
 
@@ -97,39 +97,39 @@ async function run() {
   await test("Tab while placing on a sheet docks the placement form at the top of Properties", async () => {
     H.selectDocument(sheet().id);
     const def = H.project().library.find(d => d.symbol);
-    globalThis.AtriumSchPlace.beginPart(def);
+    globalThis.WaffleSchPlace.beginPart(def);
     const ctx = {tool: () => "place", pending: () => def, project: () => H.project(), doc: () => H.doc(), draw() {}, info() {}, canvas: $("#canvas")};
-    assert.equal(globalThis.AtriumSchPlace.popover(ctx), true);
+    assert.equal(globalThis.WaffleSchPlace.popover(ctx), true);
     const form = inspector().firstElementChild;
     assert.ok(form.classList.contains("sp-docked"), "docked in #inspector");
     assert.equal(form.getAttribute("role"), "region");
     assert.ok(form.querySelector('[aria-label="Comment"]'));
-    assert.equal(globalThis.AtriumSchPlace.isOpen(), true);
+    assert.equal(globalThis.WaffleSchPlace.isOpen(), true);
     H.select([]); // a Properties refresh replaces it
-    assert.equal(globalThis.AtriumSchPlace.isOpen(), false);
-    globalThis.AtriumSchPlace.closePopover();
+    assert.equal(globalThis.WaffleSchPlace.isOpen(), false);
+    globalThis.WaffleSchPlace.closePopover();
   });
 
   await test("one List panel: SCH List on a sheet, PCB List on a board, with domain columns", async () => {
     H.selectDocument(sheet().id);
-    globalThis.AtriumPCBList.open({scope: "all"});
+    globalThis.WafflePCBList.open({scope: "all"});
     const panel = $(".pl-panel"), heads = () => [...panel.querySelectorAll("thead th")].map(th => th.textContent.replace(/ \(.*\)$/, ""));
     assert.equal(panel.querySelector("h2").textContent, "SCH List");
     assert.ok([...panel.querySelectorAll('[aria-label="Object kind"] option')].some(o => o.textContent === "Wires"));
     assert.ok(heads().includes("Comment") && !heads().includes("Layer") && !heads().includes("Net"), heads().join(","));
-    assert.ok(panel.querySelectorAll("tbody tr").length > 0 || globalThis.AtriumPCBList.rows(H.doc(), H.defs()).length > 0);
+    assert.ok(panel.querySelectorAll("tbody tr").length > 0 || globalThis.WafflePCBList.rows(H.doc(), H.defs()).length > 0);
     H.selectDocument(board().id);
     await until(() => panel.querySelector("h2").textContent === "PCB List", "PCB List title on the board");
     await until(() => heads().includes("Layer"), "board columns");
-    globalThis.AtriumPCBList.toggle(false);
+    globalThis.WafflePCBList.toggle(false);
     assert.equal($('#sub-window-panels [data-action="pcb-list"]').dataset.scope, undefined, "Window › Panels › List serves both editors");
   });
 
   await test("Design Insights cards open on click only by default (no hover pop-ups)", async () => {
-    assert.equal(globalThis.AtriumInsightsUI.expandOnHover(), false);
-    globalThis.AtriumPref?.set?.("insights.expand", "hover");
-    assert.equal(globalThis.AtriumInsightsUI.expandOnHover(), globalThis.AtriumPref ? true : false);
-    globalThis.AtriumPref?.set?.("insights.expand", "click");
+    assert.equal(globalThis.WaffleInsightsUI.expandOnHover(), false);
+    globalThis.WafflePref?.set?.("insights.expand", "hover");
+    assert.equal(globalThis.WaffleInsightsUI.expandOnHover(), globalThis.WafflePref ? true : false);
+    globalThis.WafflePref?.set?.("insights.expand", "click");
   });
 
   console.log("PASS cohesion-ui: " + passed + " checks");

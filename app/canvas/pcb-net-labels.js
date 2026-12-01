@@ -1,5 +1,5 @@
 "use strict";
-// AtriumPCBNetLabels: net names on the copper of the current layer, placed for the view on screen.
+// WafflePCBNetLabels: net names on the copper of the current layer, placed for the view on screen.
 //
 // Level of detail, as in Altium: a track shows its net name along each segment once the track is wide
 // enough on screen for legible text, inside the copper and turned with it (never upside down). A long
@@ -13,7 +13,7 @@
 // Everything is computed in screen space for the camera at hand from the objects in view (the
 // canvas's spatial query), so a pan or zoom costs a query plus a few hundred segment tests, and
 // both board renderers draw the same labels through canvas.js paintTop.
-globalThis.AtriumPCBNetLabels = (() => {
+globalThis.WafflePCBNetLabels = (() => {
   const MIN_PX = 7, MAX_PX = 15, GLYPH = .6, TRACK_FONT = .62, MAX_LABELS = 400;
   const POUR_PX = 11, POUR_CELL = 120, POUR_PER_REGION = 3, MEMO = 4096;
   const hex = /^#[0-9a-f]{6}$/i;
@@ -184,7 +184,7 @@ globalThis.AtriumPCBNetLabels = (() => {
   const noTracks=Object.freeze({maxWidth:0,tracks:null});
   // A null track list asks the caller for its ordinary viewport items.
   function trackCandidates(scene,layer,scale,view,reuseArtwork){
-    const {max,bounds}=netTrackWidths(scene,layer), spatial=globalThis.AtriumSpatial;
+    const {max,bounds}=netTrackWidths(scene,layer), spatial=globalThis.WaffleSpatial;
     const memo=trackWidths.get(scene);
     if(memo.denseGroups && memo.denseLayer!==layer)releaseDenseGroups(memo);
     if(!(trackSize(max,scale)>=MIN_PX))return noTracks;
@@ -283,7 +283,7 @@ globalThis.AtriumPCBNetLabels = (() => {
     const b = region.bounds;
     if ((b[2] - b[0]) * scale < POUR_CELL * .6 || (b[3] - b[1]) * scale < POUR_PX * 3) return;
     let rings;
-    try { rings = globalThis.AtriumPCBPours?.contours?.(region); } catch { return; } // a region still being written
+    try { rings = globalThis.WafflePCBPours?.contours?.(region); } catch { return; } // a region still being written
     if (!rings?.length) return;
     const boxes = boxesOf(region, rings);
     const text = String(region.net), size = POUR_PX, tw = text.length * GLYPH * size;
@@ -291,7 +291,7 @@ globalThis.AtriumPCBNetLabels = (() => {
     const hw = (tw / 2 + size * 1.2) / scale, hh = size * 1.4 / scale;
     const cell = pow2(POUR_CELL / scale);
     let m = memo.get(region);
-    const key = globalThis.AtriumPCBPours?.dataKey?.(region) ?? region.data;
+    const key = globalThis.WafflePCBPours?.dataKey?.(region) ?? region.data;
     if (!m || m.data !== key) { m = {data: key, map: new Map()}; memo.set(region, m); }
     if (m.map.size > MEMO) m.map.clear();
     const x0 = Math.max(view[0], b[0]) + hw, x1 = Math.min(view[2], b[2]) - hw, y0 = Math.max(view[1], b[1]) + hh, y1 = Math.min(view[3], b[3]) - hh;
@@ -350,7 +350,7 @@ globalThis.AtriumPCBNetLabels = (() => {
       const tracks = [];
       for (const i of v.items) {
         if (!trackInput(i, layer, v.scale) || hidden?.has(i) || gone?.has(i.id)) continue;
-        if (globalThis.Atrium?.pathArc?.(i)) continue;
+        if (globalThis.Waffle?.pathArc?.(i)) continue;
         tracks.push(i);
       }
       tracks.sort((a, b) => (b.width || 0) - (a.width || 0));

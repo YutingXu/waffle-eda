@@ -1,5 +1,5 @@
 // __NAME__ (__ID__): a Waffle extension. It runs in its own sandboxed worker and reaches
-// the editor only through `api` (AtriumAPI v1), within the permissions in waffle-extension.json.
+// the editor only through `api` (WaffleAPI v1), within the permissions in waffle-extension.json.
 // API reference: docs/extension-api.md in the Waffle repository.
 exports.activate = function (api, context) {
   async function show() {

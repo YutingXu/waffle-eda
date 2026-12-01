@@ -9,9 +9,9 @@
 // Output items are {kind:"graphic", points, closed:true, fill:true, width:0,
 // layer, groupId}: one bridged ring per polygon so holes survive everywhere
 // (canvas, Gerber G36 regions, KiCad gr_poly) and the artwork moves as one.
-globalThis.AtriumLogo = (() => {
-  const V = globalThis.AtriumVectorize;
-  const A = () => globalThis.Atrium;
+globalThis.WaffleLogo = (() => {
+  const V = globalThis.WaffleVectorize;
+  const A = () => globalThis.Waffle;
   const TARGETS = [
     {key: "Silk", label: "Top Overlay", layers: ["Silk"], limit: .15},
     {key: "Bottom silk", label: "Bottom Overlay", layers: ["Bottom silk"], limit: .15, bottom: true},
@@ -164,8 +164,8 @@ globalThis.AtriumLogo = (() => {
     const doc = ctx.doc;
     if (doc?.kind !== "pcb") { ctx.info?.("Open a board layout first."); return; }
     const U = A().units, unit = U.normal(ctx.units || ctx.project?.units);
-    const PCB = globalThis.AtriumPCBAppearance;
-    const el = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
+    const PCB = globalThis.WafflePCBAppearance;
+    const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
     const button = (text, fn, cls) => { const b = el("button", text, cls); b.type = "button"; b.onclick = fn; return b; };
     const d = el("dialog", null, "work-dialog logo-dialog"); d.setAttribute("aria-label", "Logo Creator");
     d.onclose = () => d.remove(); document.body.append(d);
@@ -393,7 +393,7 @@ globalThis.AtriumLogo = (() => {
       ctx.info?.("Logo placed on " + t.label + " (" + out.items.length + " regions).");
     }
 
-    globalThis.AtriumShell?.adoptDialog?.(d, {title:head.querySelector("h2"), body:[body,status,warnings], actions});
+    globalThis.WaffleShell?.adoptDialog?.(d, {title:head.querySelector("h2"), body:[body,status,warnings], actions});
     d.showModal();
     requestAnimationFrame(draw);
     return {dialog: d, load};

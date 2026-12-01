@@ -1,8 +1,8 @@
 "use strict";
 
-globalThis.AtriumAIProvidersDesktop = (() => {
+globalThis.WaffleAIProvidersDesktop = (() => {
   const G = globalThis;
-  const need = name => G.AtriumLazy.need(name);
+  const need = name => G.WaffleLazy.need(name);
   const key = (id, name) => "atrium.ai.project." + id + "." + name;
   const volatile = new Map(), generations = new Map(), requests = new WeakMap();
   const policyListeners = new Set();
@@ -21,7 +21,7 @@ globalThis.AtriumAIProvidersDesktop = (() => {
       for (const check of policyListeners) check();
     }
   });
-  G.AtriumPrefs?.on?.("butter.ai", () => {
+  G.WafflePrefs?.on?.("butter.ai", () => {
     labGeneration++;
     for (const check of policyListeners) check();
   });
@@ -38,16 +38,16 @@ globalThis.AtriumAIProvidersDesktop = (() => {
     try { return JSON.parse(volatile.get(at) ?? G.localStorage.getItem(at) ?? "null") ?? undefined; }
     catch { return undefined; }
   }
-  const providers = () => G.AtriumExtensions?.providersAI() ?? [];
+  const providers = () => G.WaffleExtensions?.providersAI() ?? [];
   const pick = (value, keys) => Object.fromEntries(keys.filter(key => value[key] !== undefined).map(key => [key,value[key]]));
 
   function transport(context, policy, providerId) {
-    const host = G.AtriumNavHost, project = host?.project(), documentId = context.documentId;
+    const host = G.WaffleNavHost, project = host?.project(), documentId = context.documentId;
     if (!project || project.id !== context.project.id) return null;
     const doc = project.documents.find(doc => doc.id === documentId);
     if (!doc) return null;
     const policyKey = key(project.id, "policy"), generation = generations.get(policyKey);
-    const lab = labGeneration, permission = G.AtriumExtensions?.permissionAI(providerId);
+    const lab = labGeneration, permission = G.WaffleExtensions?.permissionAI(providerId);
     const controller = new AbortController();
     const isCurrent = () => !controller.signal.aborted && context.isCurrent() && host.project() === project &&
       generations.get(policyKey) === generation && labGeneration === lab && permission?.current() === true;
@@ -62,7 +62,7 @@ globalThis.AtriumAIProvidersDesktop = (() => {
     function close() { policyListeners.delete(check); for (const off of unsubscribe) off?.(); }
     const selection = (context.selection ?? []).slice(0,8).filter(id => doc.items.some(item => item.id === id));
     const sources = ["erc","drc"].filter(source => policy.tools.includes("run_" + source));
-    const findingCounts = sources.length ? G.AtriumChecks?.summary({docs:[documentId],sources}) : null;
+    const findingCounts = sources.length ? G.WaffleChecks?.summary({docs:[documentId],sources}) : null;
     return {
       close,
       async prepare() {
@@ -72,17 +72,17 @@ globalThis.AtriumAIProvidersDesktop = (() => {
           });
       },
       decision:{providers:permission ? [providerId] : [],documents:[documentId],objects:selection,tools:policy.tools,
-        fields:G.AtriumAIProviders.resultFields,current:isCurrent,
+        fields:G.WaffleAIProviders.resultFields,current:isCurrent,
         findingCounts,mayPropose:() => mayPropose},
-      provider:(id, data) => G.AtriumExtensions.askAI(id, data, isCurrent, controller.signal),
+      provider:(id, data) => G.WaffleExtensions.askAI(id, data, isCurrent, controller.signal),
       async tool(name, args, scope) {
         if (!isCurrent() || scope.documentId !== documentId || !policy.tools.includes(name)) throw Error("The read grant changed.");
         switch (name) {
           case "query": {
-            const service = await need("AtriumQueryService");
+            const service = await need("WaffleQueryService");
             const result = await service.search(args.scope,{project,documentId,revision:scope.revision,
-              enabled:() => G.AtriumPrefs?.get("butter.query") === true, limit:scope.limit, isCurrent,
-              authority:{readProject:true,projectId:project.id,documentIds:[documentId],fields:G.AtriumAIProviders.queryFields},
+              enabled:() => G.WafflePrefs?.get("butter.query") === true, limit:scope.limit, isCurrent,
+              authority:{readProject:true,projectId:project.id,documentIds:[documentId],fields:G.WaffleAIProviders.queryFields},
               fields:["id","kind"]});
             if (result.status !== "complete" && result.status !== "partial") throw Error("The authorized query did not complete.");
             return {rows:result.rows,total:result.count,partial:!result.complete};
@@ -92,7 +92,7 @@ globalThis.AtriumAIProvidersDesktop = (() => {
             return part ? [{document_id:documentId,...pick(part,["id","kind","ref","value","x","y","angle"])}] : [];
           }
           case "run_erc": {
-            const engine = await need("AtriumERC");
+            const engine = await need("WaffleERC");
             const analysis = engine.run(await host.requireProjectClosure({purpose:"erc", signal:controller.signal, assets:false}));
             if (analysis.complete === false) throw Error("The electrical rule check was incomplete.");
             const findings = analysis.messages.filter(row => row.documentId === documentId && row.check !== "summary");
@@ -102,12 +102,12 @@ globalThis.AtriumAIProvidersDesktop = (() => {
           }
           case "run_drc": {
             if (doc.kind !== "pcb") return [];
-            const engine = await need("AtriumDRC"), rules = G.AtriumRules.stored(doc, project) || G.AtriumRules.defaults();
+            const engine = await need("WaffleDRC"), rules = G.WaffleRules.stored(doc, project) || G.WaffleRules.defaults();
             return engine.run(doc,host.defs(),rules,{limit:scope.limit,project}).violations.slice(0,scope.limit)
               .map(row => ({document_id:documentId,id:row.id,rule:row.ruleName,actual:row.actual,required:row.required}));
           }
           case "evaluate_calculation": {
-            const engine = await need("AtriumCalculations");
+            const engine = await need("WaffleCalculations");
             const data = engine.evaluateSnapshot(project, {documentId, blockId:args.calculation_id, revision:scope.revision,
               authority:{readProject:true,projectId:project.id,documentIds:[documentId]}});
             return data.records.filter(row => row.documentId === documentId && row.blockId === args.calculation_id)
@@ -115,8 +115,8 @@ globalThis.AtriumAIProvidersDesktop = (() => {
                 status:row.result?.ok === true ? "computed" : "unavailable",value:row.result?.value,unit:row.result?.unit}));
           }
           case "compare_revisions": {
-            await need(["AtriumRevisions","AtriumDiff"]);
-            const comparison = G.AtriumRevisions.headless("compare_revisions",project,args);
+            await need(["WaffleRevisions","WaffleDiff"]);
+            const comparison = G.WaffleRevisions.headless("compare_revisions",project,args);
             return [{kind:"revision-comparison", identical:comparison.identical}];
           }
           case "list_library": {
@@ -129,8 +129,8 @@ globalThis.AtriumAIProvidersDesktop = (() => {
             return rows;
           }
           case "project_history": {
-            await need("AtriumGitPicker");
-            const data = await G.AtriumGit.q("projectLog",{limit:scope.limit,skip:0});
+            await need("WaffleGitPicker");
+            const data = await G.WaffleGit.q("projectLog",{limit:scope.limit,skip:0});
             return (data.commits ?? []).slice(0,scope.limit).map(row => ({kind:"revision",id:row.revision}));
           }
           default: throw Error("This AI tool is unavailable.");
@@ -140,7 +140,7 @@ globalThis.AtriumAIProvidersDesktop = (() => {
   }
 
   async function credential(provider, operation) {
-    const account = G.AtriumExtensions?.credentialAI(provider,operation), host = G.AtriumHost;
+    const account = G.WaffleExtensions?.credentialAI(provider,operation), host = G.WaffleHost;
     if (!account || !host?.aiCredential) return {available:false};
     try {
       const result = await host.aiCredential(operation, account);
@@ -148,7 +148,7 @@ globalThis.AtriumAIProvidersDesktop = (() => {
       if (result?.available === false) return {available:false,...limit};
       if (result?.cancelled) return {available:true,cancelled:true};
       if (operation === "forget" || operation === "configure" && result?.configured === true)
-        G.AtriumExtensions.rememberCredentialAI(provider,account,operation);
+        G.WaffleExtensions.rememberCredentialAI(provider,account,operation);
       return {available:true,configured:result?.configured === true,...limit};
     } catch { return {available:false}; }
   }

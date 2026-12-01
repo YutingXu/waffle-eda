@@ -1,5 +1,5 @@
 "use strict";
-// HDI vias (viastack.js AtriumViaStack.hdi, hdi.js, rules.js Layer Pairs / HDI Vias,
+// HDI vias (viastack.js WaffleViaStack.hdi, hdi.js, rules.js Layer Pairs / HDI Vias,
 // router.js via choice, fab-outputs.js drill files and notes) on an 8-layer 2+4+2 test
 // board: lamination stages and span validity, recommended drill pairs, the router's
 // stacked microvias, DRC (drill pairs, aspect ratio, stacked count, stagger, controlled
@@ -14,14 +14,14 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "zip", "vectorize", "pcb-text-rich", "pcb-text", "hierarchy", "component-classes", "query", "stackup", "rules", "viastack", "board-shape", "polygon-pour", "bom", "fab-outputs", "router", "hdi"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, S = AtriumStackup, V = AtriumViaStack, H = V.hdi, R = AtriumRules, F = AtriumFabOutputs, RT = AtriumRouter, X = AtriumHDI;
+const A = Waffle, S = WaffleStackup, V = WaffleViaStack, H = V.hdi, R = WaffleRules, F = WaffleFabOutputs, RT = WaffleRouter, X = WaffleHDI;
 const date = new Date(2026, 10, 18, 10, 30, 0);
 const PRINT = (typeof process !== "undefined" && process.argv || []).includes("--print");
 const FIX = __dirname + "/../fixtures/hdi/";
 
 // ---- The test board: 8 layers, 2+4+2, 75 µm build-up prepregs -----------------------
 function hdiBoard() {
-  const p = A.project("HDI", AtriumParts.catalogue), b = p.documents.find(d => d.kind === "pcb");
+  const p = A.project("HDI", WaffleParts.catalogue), b = p.documents.find(d => d.kind === "pcb");
   b.name = "HDI"; b.outline = [[0, 0], [50, 0], [50, 30], [0, 30]];
   const stack = S.preset("8");
   let k = 0;
@@ -221,7 +221,7 @@ function drcBoard() {
 
 // ---- Boards without HDI: no notes, no new files ----------------------------------------
 {
-  const s = AtriumParts.example(), b = s.documents[1], out = F.build(s, b, {date, viaFill: true});
+  const s = WaffleParts.example(), b = s.documents[1], out = F.build(s, b, {date, viaFill: true});
   assert.ok(!out.files.some(f => /ViaFill|Microvia|BackDrill/.test(f.name)));
   assert.doesNotMatch(out.files.find(f => /Readme/.test(f.name)).content, /HDI and via construction/);
   assert.deepEqual(H.notes(b, new Map(s.library.map(d => [d.id, d]))), []);

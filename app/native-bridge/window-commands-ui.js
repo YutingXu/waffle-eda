@@ -4,21 +4,21 @@
 // (docs/ui-library.md): one compact dialog with two sections (open windows as a tree of
 // tabs, saved layouts), one notice for the most severe state, and a status line in the action row.
 // Lazy: project-window-client.js registers and loads it once the native host offers windows.
-globalThis.AtriumWindowsUI = (() => {
-  const G = globalThis, L = G.AtriumLazy;
+globalThis.WaffleWindowsUI = (() => {
+  const G = globalThis, L = G.WaffleLazy;
   const DOCUMENT = "application/x-atrium-document", TABS_SHOWN = 8;
   let open = null, tabsInstalled = false;
 
   // The real source: the window client and the Butter broker. Tests pass their own with the same shape.
   function liveSource() {
-    const client = () => G.AtriumProjectWindowClient, host = () => G.AtriumNavHost;
+    const client = () => G.WaffleProjectWindowClient, host = () => G.WaffleNavHost;
     return {
-      async list() { return (await G.AtriumButter.run("butter.windows.list-windows", {})).result; },
+      async list() { return (await G.WaffleButter.run("butter.windows.list-windows", {})).result; },
       status: () => client().status(),
       layouts: () => client().layouts(),
       async run(command, args = {}) {
-        const editor = await L.need("AtriumButterEditor"), receipt = await editor.apply("butter.windows." + command, args);
-        const failure = G.AtriumButter.failure?.(receipt?.result);
+        const editor = await L.need("WaffleButterEditor"), receipt = await editor.apply("butter.windows." + command, args);
+        const failure = G.WaffleButter.failure?.(receipt?.result);
         if (failure) throw Object.assign(Error(failure.message), {code:failure.code});
         return receipt?.result;
       },
@@ -175,7 +175,7 @@ globalThis.AtriumWindowsUI = (() => {
   async function reviewPending(state) {
     const {K, source} = state, r = source.status().recovery ?? {};
     const body = [K.propRow("Edit", r.label || "Edit in another window"), K.propRow("Reason", r.message || "The project changed after this edit was made.")];
-    const sheet = G.AtriumShell.dialog({title:"Pending edit", label:"Pending edit", body, actions:[
+    const sheet = G.WaffleShell.dialog({title:"Pending edit", label:"Pending edit", body, actions:[
       {label:"Discard edit", variant:"danger", run:async () => { await source.discardPending(); await refresh(state); }},
       {label:"Keep pending", primary:true, default:true, focus:true}]});
     sheet.showModal();
@@ -218,10 +218,10 @@ globalThis.AtriumWindowsUI = (() => {
 
   async function show({source = liveSource()} = {}) {
     if (open?.dialog.open) { await refresh(open); open.dialog.focus(); return open.dialog; }
-    const K = await L.need("AtriumUIKit");
+    const K = await L.need("WaffleUIKit");
     const body = document.createElement("div");
     body.className = "win-body";
-    const dialog = G.AtriumShell.dialog({title:"Windows", label:"Windows", className:"win-dialog", body:[body],
+    const dialog = G.WaffleShell.dialog({title:"Windows", label:"Windows", className:"win-dialog", body:[body],
       actions:[{label:"Done", primary:true, default:true}], onClose:() => { off?.(); if (open?.dialog === dialog) open = null; }});
     const status = document.createElement("span");
     status.className = "ui-dialog-status";
@@ -250,7 +250,7 @@ globalThis.AtriumWindowsUI = (() => {
   function installTabs({source = liveSource()} = {}) {
     if (tabsInstalled) return;
     tabsInstalled = true;
-    const enabled = () => G.AtriumPrefs?.get("butter.windows") === true;
+    const enabled = () => G.WafflePrefs?.get("butter.windows") === true;
     let local = null, outside = false;
     document.addEventListener("dragstart", event => {
       local = event.target.closest?.("#document-tabs .document-tab[data-tab]")?.dataset.tab ?? null;
@@ -264,12 +264,12 @@ globalThis.AtriumWindowsUI = (() => {
       local = null;
       if (!tab || !enabled() || !outside || event.dataTransfer?.dropEffect !== "none") return;
       outside = false;
-      source.run("move-tab-to-new-window", {tab}).catch(error => G.AtriumNavHost?.info(error.message));
+      source.run("move-tab-to-new-window", {tab}).catch(error => G.WaffleNavHost?.info(error.message));
     }, true);
     const strip = () => document.getElementById("document-tabs");
     const foreign = event => !local && enabled() && [...(event.dataTransfer?.types ?? [])].includes(DOCUMENT) &&
       source.status().writerWindow && event.target.closest?.("#document-tabs");
-    const mark = on => G.AtriumSpatialMotion?.target(strip(), on, "ui-tab-drop");
+    const mark = on => G.WaffleSpatialMotion?.target(strip(), on, "ui-tab-drop");
     document.addEventListener("dragover", event => {
       if (!foreign(event)) return;
       event.preventDefault();
@@ -288,7 +288,7 @@ globalThis.AtriumWindowsUI = (() => {
       event.stopPropagation();
       mark(false);
       const tab = event.dataTransfer.getData(DOCUMENT);
-      if (tab) source.returnTabs({tab}).catch(error => G.AtriumNavHost?.info(error.message));
+      if (tab) source.returnTabs({tab}).catch(error => G.WaffleNavHost?.info(error.message));
     }, true);
   }
 

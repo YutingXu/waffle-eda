@@ -1,24 +1,24 @@
 "use strict";
-// AtriumDiffExport: the comparison as a review report (diff-view.js › Export…). Lazy.
+// WaffleDiffExport: the comparison as a review report (diff-view.js › Export…). Lazy.
 //
-//   AtriumDiffExport.pdf(session, host)   -> file name; vector PDF through AtriumPDF (pdf.js) and the
+//   WaffleDiffExport.pdf(session, host)   -> file name; vector PDF through WafflePDF (pdf.js) and the
 //        recording context of print.js. Every page has a header (project, date, both revisions).
 //        Page 1: summary, legend, documents, DRC delta, routing table. Then per document an overview
 //        with numbered markers, the numbered change list, and before/after thumbnails of each object
 //        change (highlight 2.5 pt with a 15 % fill and the status glyph) with its changed properties.
-//   AtriumDiffExport.print(session, host) -> job name; the same pages, printed (system print panel).
-//   AtriumDiffExport.html(session, host)  -> file name; one self-contained HTML page with the same
+//   WaffleDiffExport.print(session, host) -> job name; the same pages, printed (system print panel).
+//   WaffleDiffExport.html(session, host)  -> file name; one self-contained HTML page with the same
 //        content and PNG thumbnails. Every design-derived string is escaped.
-//   AtriumDiffExport.lines(session)       -> the report's text rows (pure; tests).
-globalThis.AtriumDiffExport = (() => {
+//   WaffleDiffExport.lines(session)       -> the report's text rows (pure; tests).
+globalThis.WaffleDiffExport = (() => {
   const G = globalThis;
   const W = 842, H = 595, MARGIN = 36, TOP = 58;      // A4 landscape, points; TOP leaves room for the header
   const LIMIT = 48;                                   // changes with thumbnails
   // i18n (docs/translating.md): the report's text in the reader's language ("diff.report.*").
   // Headless tests run without i18n.js: the stand-in formats the English table itself.
   // "\u0029" is ")": scripts/i18n-extract.py reads the table up to the first "})".
-  const AtriumI18n = G.AtriumI18n || {define: o => (k, a) => o[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
-  const T = AtriumI18n.define({
+  const WaffleI18n = G.WaffleI18n || {define: o => (k, a) => o[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
+  const T = WaffleI18n.define({
     "diff.report.title": "Design comparison",
     "diff.report.doc_title": "Design comparison · {range}",
     "diff.report.header": "{project} · design comparison · {range}",
@@ -97,7 +97,7 @@ globalThis.AtriumDiffExport = (() => {
     return out;
   }
   function palette(doc) {
-    const V = G.AtriumDiffView, bg = doc.kind === "pcb" ? [30, 30, 30] : [250, 250, 245];
+    const V = G.WaffleDiffView, bg = doc.kind === "pcb" ? [30, 30, 30] : [250, 250, 245];
     return V?.paletteFor ? V.paletteFor(bg, doc.kind) : {...fixed, halo: "rgba(0,0,0,.6)", inner: "#ffffff"};
   }
   // World-space highlight of one change for an exported thumbnail: 2.5 pt outline over a halo, a 15 %
@@ -142,8 +142,8 @@ globalThis.AtriumDiffExport = (() => {
   // ------------------------------------------------------------------ PDF
   // The report's pages: {pages: [{w, h, list}], name, bytes()} for Export (pdf) and Print… (print).
   async function build(S, host) {
-    if (!G.AtriumPDF?.recorder && G.AtriumLazy) await G.AtriumLazy.need("AtriumPrint");
-    const PDF = G.AtriumPDF, m = S.model, L = lines(S), R = 4, dpr = Math.max(1, Math.min(4, G.devicePixelRatio || 1));
+    if (!G.WafflePDF?.recorder && G.WaffleLazy) await G.WaffleLazy.need("WafflePrint");
+    const PDF = G.WafflePDF, m = S.model, L = lines(S), R = 4, dpr = Math.max(1, Math.min(4, G.devicePixelRatio || 1));
     const project = String(host.project()?.name || "Waffle"), date = new Date().toISOString().slice(0, 16).replace("T", " ");
     const doc = PDF.document({title: T("diff.report.doc_title", {range: L.range}), date: new Date()}), pages = [], page0 = doc.page;
     doc.page = (w, h, list) => { pages.push({w, h, list}); return page0(w, h, list); };
@@ -206,7 +206,7 @@ globalThis.AtriumDiffExport = (() => {
     // Per document: an overview with numbered markers, then its numbered change list.
     const ordered = m.ordered(m.changes, "document"), number = new Map(ordered.map((ch, i) => [ch, i + 1]));
     const render = (d, defs, box, x0, y0, w, h, overlays) => {
-      const r2 = PDF.recorder(w * R, h * R, {unit: 1 / (R * dpr)}), v = G.AtriumCanvas.create(r2.canvas);
+      const r2 = PDF.recorder(w * R, h * R, {unit: 1 / (R * dpr)}), v = G.WaffleCanvas.create(r2.canvas);
       const s = Math.min(w / Math.max(1e-3, box[2] - box[0]), h / Math.max(1e-3, box[3] - box[1])) * R;
       v.restoreCamera({cx: (box[0] + box[2]) / 2, cy: (box[1] + box[3]) / 2, scale: s, referenceScale: s, flipped: false});
       const o = optsFor(d); o.overlay = overlays;
@@ -219,7 +219,7 @@ globalThis.AtriumDiffExport = (() => {
       if (!mine.length) continue;
       const sides = m.sides(d.id), dd = sides.after || sides.before, defs = sides.after ? m.defs1 : m.defs0;
       let box = null;
-      try { box = G.Atrium.docBounds(dd, defs); } catch { box = null; }
+      try { box = G.Waffle.docBounds(dd, defs); } catch { box = null; }
       if (dd && box) {
         text(T("diff.report.overview", {doc: d.name, count: mine.length}), MARGIN, 11, true); y += 16;
         const ow = W - 2 * MARGIN, oh = H - y - MARGIN - 6;
@@ -278,14 +278,14 @@ globalThis.AtriumDiffExport = (() => {
     return {pages, name: safeName(project + " compare " + m.from.split(" · ")[0] + " to " + m.to.split(" · ")[0]) + ".pdf", bytes: () => doc.bytes()};
   }
   async function pdf(S, host) {
-    const r = await build(S, host), save = G.AtriumIO?.exportFile || host.exportFile;
+    const r = await build(S, host), save = G.WaffleIO?.exportFile || host.exportFile;
     return await save(r.name, r.bytes()) === false ? null : r.name;
   }
-  // Print…: the same pages through the one print path (print.js AtriumPrint.output).
+  // Print…: the same pages through the one print path (print.js WafflePrint.output).
   async function print(S, host) {
     const r = await build(S, host);
-    if (!G.AtriumPrint?.output) throw Error("Printing is unavailable in this build.");
-    return await G.AtriumPrint.output(r, r.name) === false ? null : r.name;
+    if (!G.WafflePrint?.output) throw Error("Printing is unavailable in this build.");
+    return await G.WafflePrint.output(r, r.name) === false ? null : r.name;
   }
 
   // ------------------------------------------------------------------ HTML
@@ -298,7 +298,7 @@ globalThis.AtriumDiffExport = (() => {
     cv.style.cssText = "width:280px;height:170px;display:block";
     holder.append(cv); document.body.append(holder);
     try {
-      const v = G.AtriumCanvas.create(cv), geo = m.geometry(ch), cam = cameraBox(geo, d.kind === "pcb" ? 3 : 8), s = Math.min(280 / (cam[2] - cam[0]), 170 / (cam[3] - cam[1]));
+      const v = G.WaffleCanvas.create(cv), geo = m.geometry(ch), cam = cameraBox(geo, d.kind === "pcb" ? 3 : 8), s = Math.min(280 / (cam[2] - cam[0]), 170 / (cam[3] - cam[1]));
       v.restoreCamera({cx: (cam[0] + cam[2]) / 2, cy: (cam[1] + cam[3]) / 2, scale: s, referenceScale: s, flipped: false});
       const o = optsFor(d); o.overlay = [overlay(ch, geo, side, palette(d), 1)];
       v.render(d, side === "before" ? m.defs0 : m.defs1, o);
@@ -315,7 +315,7 @@ globalThis.AtriumDiffExport = (() => {
     const img = (src, alt) => src && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(src) ? "<img alt=\"" + esc(alt) + "\" src=\"" + src + "\">" : "<div class=\"none\">" + esc(alt) + "</div>";
     const props = ch => { const f = changedFields(ch); return f.length ? "<table class=\"props\"><tbody>" + f.map(x => "<tr><th>" + esc(x.label) + "</th><td class=\"was\">" + esc(x.before || "—") + "</td><td class=\"now\">" + esc(x.after || "—") + "</td></tr>").join("") + "</tbody></table>" : ""; };
     const project = String(host.project()?.name || "Waffle");
-    const out = ["<!doctype html><html lang=\"" + esc(G.AtriumI18n?.locale?.() || "en") + "\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">",
+    const out = ["<!doctype html><html lang=\"" + esc(G.WaffleI18n?.locale?.() || "en") + "\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">",
       "<title>" + esc(L.title + " · " + L.range) + "</title><style>",
       ":root{color-scheme:light dark;--added:#2f9e5b;--removed:#d0453f;--moved:#c48a12;--properties:#2f7fc0}body{font:13px/1.45 system-ui,sans-serif;margin:24px;max-width:1200px}",
       "table{border-collapse:collapse;width:100%;margin:8px 0 20px}th,td{text-align:left;padding:3px 6px;border-bottom:1px solid #8884;vertical-align:top}",
@@ -355,7 +355,7 @@ globalThis.AtriumDiffExport = (() => {
     }
     out.push("</div><p><small>" + esc(T("diff.report.footer", {date: new Date().toISOString().slice(0, 16).replace("T", " ")})) + "</small></p></body></html>");
     const name = safeName(project + " compare " + m.from.split(" · ")[0] + " to " + m.to.split(" · ")[0]) + ".html";
-    const save = G.AtriumIO?.exportFile || host.exportFile;
+    const save = G.WaffleIO?.exportFile || host.exportFile;
     return await save(name, out.join("\n")) === false ? null : name;
   }
   return Object.freeze({pdf, print, html, lines, esc});

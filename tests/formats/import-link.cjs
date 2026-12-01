@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict");
 require("../../app/core/model.js");require("../../app/formats/import-link.js");
-const A=Atrium,L=AtriumImportLink;
+const A=Waffle,L=WaffleImportLink;
 function fixture(){
   const p=A.project("Dual import",[]);p.documents=[];
   function imp(kind,name,parts,opts={}){

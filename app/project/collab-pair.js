@@ -6,7 +6,7 @@
 // channel between them then carries the guest's ordinary relay protocol (collab-transport.js): the
 // host passes it to the session's relay server, or, in a session without one, to a small relay in
 // the host's own window (hub). Everything on it stays end-to-end encrypted with the session key.
-globalThis.AtriumCollabPair = (() => {
+globalThis.WaffleCollabPair = (() => {
   const G = globalThis;
   const OFFER = "atrium-offer.", REPLY = "atrium-reply.", PIECE = 16 * 1024, GATHER = 3000;
   const MAX_CODE = 48 * 1024, MAX_JSON = 96 * 1024, MAX_MESSAGE = 2 * 1024 * 1024, STALL = 16 * 1024 * 1024, PEERS = 16;

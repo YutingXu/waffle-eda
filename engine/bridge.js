@@ -1,6 +1,6 @@
 // The standalone kernel instance is also serialised into the pour workers. All its dependencies
 // travel with the selected module, so workers need no fetch or filesystem access.
-function createAtriumEngine(kind, base64, mode = "auto", asyncCompile = false) {
+function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
   const stats = {calls: 0, fallbacks: 0};
   let api = null, memory = null, compiled = null, failure = null, ready = null;
 
@@ -253,7 +253,7 @@ function createAtriumEngine(kind, base64, mode = "auto", asyncCompile = false) {
     }
   }
 
-  const workerSource = () => api ? "globalThis.AtriumEngine=(" + createAtriumEngine.toString() + ")(" +
+  const workerSource = () => api ? "globalThis.WaffleEngine=(" + createWaffleEngine.toString() + ")(" +
     JSON.stringify(kind) + "," + JSON.stringify(base64) + ");\n" : "";
   return Object.freeze({
     get available() { return !!api; },

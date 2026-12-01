@@ -2,13 +2,13 @@
 // Netlists: export and import (File › Import › Netlist…, File › Export › … Netlist…, MCP export_netlist / import_netlist).
 // Lazy: app/lazy.js loads this file on the first use of one of its actions.
 //
-//   AtriumNetlist.extract(project, {source, board})  -> {source, document, components, nets, issues}
+//   WaffleNetlist.extract(project, {source, board})  -> {source, document, components, nets, issues}
 //       source "schematic" (compiled sheets, hierarchy-aware), "pcb" (pad nets of a board) or "auto"
-//   AtriumNetlist.kicad(netlist, {name, date})       -> KiCad netlist text (.net, s-expression, version "E")
-//   AtriumNetlist.protel(netlist)                    -> Protel-style netlist text ([ component ] and ( net ) blocks)
-//   AtriumNetlist.csv(netlist)                       -> "Net,Designator,Pin,Pin Name" CSV
-//   AtriumNetlist.parse(text, {format})              -> {format, components, nets, issues}; format auto, kicad, protel or csv
-//   AtriumNetlist.importInto(project, parsed, o)     -> adds a placeholder schematic sheet (and a board if there is none)
+//   WaffleNetlist.kicad(netlist, {name, date})       -> KiCad netlist text (.net, s-expression, version "E")
+//   WaffleNetlist.protel(netlist)                    -> Protel-style netlist text ([ component ] and ( net ) blocks)
+//   WaffleNetlist.csv(netlist)                       -> "Net,Designator,Pin,Pin Name" CSV
+//   WaffleNetlist.parse(text, {format})              -> {format, components, nets, issues}; format auto, kicad, protel or csv
+//   WaffleNetlist.importInto(project, parsed, o)     -> adds a placeholder schematic sheet (and a board if there is none)
 //       whose parts carry net labels on their pins, so the existing ECO (Update PCB Document) creates the footprints
 //       and pad nets. Returns {sheet_id, board_id, components, nets, labels, defs_added, issues}.
 //
@@ -21,8 +21,8 @@
 // (export (version) (design) (components (comp (ref) (value) (footprint) …)) (libparts …) (nets (net (code) (name)
 // (node (ref) (pin) …)))); the Protel netlist lists components as "[ designator / footprint / comment ]" blocks and
 // nets as "( name / REF-PIN … )" blocks. No code from another program was used.
-globalThis.AtriumNetlist = (() => {
-  const A = globalThis.Atrium;
+globalThis.WaffleNetlist = (() => {
+  const A = globalThis.Waffle;
   const fail = m => { throw Error(m); };
   const up = s => String(s ?? "").trim().toUpperCase();
   const collator = typeof Intl !== "undefined" ? new Intl.Collator("en", {numeric: true}) : null;
@@ -34,7 +34,7 @@ globalThis.AtriumNetlist = (() => {
   const MAX_TEXT = 32 << 20, MAX_COMPONENTS = 20000, MAX_NODES = 400000;
 
   // ---------------------------------------------------------------- extract
-  const electricalName = p => TYPES[globalThis.AtriumERC?.pinType?.(p) ?? p?.electrical] || "passive";
+  const electricalName = p => TYPES[globalThis.WaffleERC?.pinType?.(p) ?? p?.electrical] || "passive";
   const footprintName = d => String(d?.footprint?.name || d?.footprintName || "").trim();
   function extract(p, o = {}) {
     const defs = o.defs || new Map(p.library.map(d => [d.id, d])), issues = [];
@@ -49,7 +49,7 @@ globalThis.AtriumNetlist = (() => {
       if (!sheets.length) fail("The project has no schematic sheet.");
       document = null;
       let hier = o.hierarchy || null;
-      if (!hier) try { hier = globalThis.AtriumHierarchy?.compile(p, {defs}) || null; } catch { hier = null; }
+      if (!hier) try { hier = globalThis.WaffleHierarchy?.compile(p, {defs}) || null; } catch { hier = null; }
       for (const inst of hier?.instances || sheets.map(doc => ({doc}))) {
         const sheet = inst.doc, graph = hier?.byInstance?.get(inst.id) || A.connectivity(sheet, defs);
         for (const i of sheet.items) {
@@ -465,14 +465,14 @@ globalThis.AtriumNetlist = (() => {
   // ---------------------------------------------------------------- editor (File menu)
   let host = null;
   async function client() {
-    return globalThis.AtriumTranslatorClient || await AtriumLazy.need("AtriumTranslatorClient");
+    return globalThis.WaffleTranslatorClient || await WaffleLazy.need("WaffleTranslatorClient");
   }
   async function exportAction(format) {
     if (!host) return;
     try {
       const p = host.project(), d = host.doc?.(), revision = host.revision?.();
       const r = await (await client()).export("netlist-" + format,p,{source:d?.kind === "pcb" ? "pcb" : "schematic",
-        documentId:d?.id,date:new Date().toISOString(),provenance:globalThis.AtriumImportReports?.provenance()});
+        documentId:d?.id,date:new Date().toISOString(),provenance:globalThis.WaffleImportReports?.provenance()});
       if (host.project() !== p || revision !== host.revision?.()) throw Error("The project changed. Export the netlist again.");
       const {components,nets} = r.details.counts;
       if (!components) { host.info("There are no annotated components to list. Annotate the schematics first."); return; }
@@ -487,12 +487,12 @@ globalThis.AtriumNetlist = (() => {
   async function importFiles(files, options = {}) {
     if (!host) throw Error("Open a project to import a netlist.");
     const p = host.project(), revision = host.revision?.(), d = host.doc?.();
-    if (!globalThis.AtriumStarterLibrary && globalThis.AtriumLazy) {
-      try { await AtriumLazy.need("AtriumStarterLibrary"); } catch { /* Generic symbols remain available. */ }
+    if (!globalThis.WaffleStarterLibrary && globalThis.WaffleLazy) {
+      try { await WaffleLazy.need("WaffleStarterLibrary"); } catch { /* Generic symbols remain available. */ }
     }
-    const c = await client(), starter = globalThis.AtriumStarterLibrary?.defs() || [];
+    const c = await client(), starter = globalThis.WaffleStarterLibrary?.defs() || [];
     const r = await c.import(files,{...options,project:p,documentId:d?.kind === "pcb" ? d.id : undefined,starter,
-      provenance:globalThis.AtriumImportReports?.provenance()});
+      provenance:globalThis.WaffleImportReports?.provenance()});
     if (host.project() !== p || revision !== host.revision?.()) throw Error("The project changed. Import the netlist again.");
     const summary = r.provenance.netlist;
     if (!summary) throw Error("Select a KiCad, Protel or CSV netlist.");
@@ -512,7 +512,7 @@ globalThis.AtriumNetlist = (() => {
     if (!host) return;
     try {
       const owner = host.project(), revision = host.revision?.();
-      const f = await AtriumIO.pickFile([".net",".NET",".csv",".txt",".frp"]);
+      const f = await WaffleIO.pickFile([".net",".NET",".csv",".txt",".frp"]);
       if (!f) return;
       const bytes = typeof f.bytes === "function" ? await f.bytes() : f.bytes || new Uint8Array(await f.arrayBuffer());
       if (host.project() !== owner || revision !== host.revision?.()) throw Error("The project changed. Import the netlist again.");
@@ -526,6 +526,6 @@ globalThis.AtriumNetlist = (() => {
     h.registerAction("export-netlist-protel", () => exportAction("protel"));
     h.registerAction("export-netlist-csv", () => exportAction("csv"));
   }
-  globalThis.AtriumNavCommon?.ready?.(attach);
+  globalThis.WaffleNavCommon?.ready?.(attach);
   return Object.freeze({pinTypes:Object.freeze(TYPES), extract, kicad, protel, csv, parse, detect, importInto, importFiles, boxSymbol, attach, sexpr});
 })();

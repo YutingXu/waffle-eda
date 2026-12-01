@@ -1,6 +1,6 @@
 "use strict";
 importScripts("../core/base64.js", "../core/sha256.js", "../project/source-file.js", "../core/uuid-v7.js", "../pcb/pour-marker.js", "../formats/format-2-codec.js", "../formats/format-2-upgrades.js", "../formats/format-2-units.js", "../formats/format-2-values.js", "../project/link-record.js", "../formats/format-2-model.js", "../project/folder-project-engine.js");
-const session = globalThis.AtriumFolderProjectEngine.create();
+const session = globalThis.WaffleFolderProjectEngine.create();
 const reads = new Map();
 let nextRead = 0;
 self.onmessage = async ({data: message}) => {

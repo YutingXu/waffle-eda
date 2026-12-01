@@ -1,6 +1,6 @@
 "use strict";
 
-globalThis.AtriumSheetInspector = (() => {
+globalThis.WaffleSheetInspector = (() => {
   // Inspector controls for a native sheet's template. `apply(fn)` is the editor's
   // undoable edit; every change goes through it. Blank fields fall back to defaults.
   const PARAMETERS={
@@ -10,8 +10,8 @@ globalThis.AtriumSheetInspector = (() => {
       ["ApprovedBy","Approved by"],["ApprovedDate","Approved date"]]
   };
   function fill(container,doc,apply,project,{plain,count,inch}){
-    const {sheetOf, sheetSizes, resolveSpecialStrings} = globalThis.AtriumSchAppearance;
-    const node=(tag,text,cls)=>AtriumNavCommon.el(tag, text, cls);
+    const {sheetOf, sheetSizes, resolveSpecialStrings} = globalThis.WaffleSchAppearance;
+    const node=(tag,text,cls)=>WaffleNavCommon.el(tag, text, cls);
     const source=doc.schDrawing||doc.schRestored?.sheet;
     const current=sheetOf(doc);
     const change=fn=>apply(()=>{if(!plain(doc.sheet))doc.sheet={};fn(doc.sheet);});

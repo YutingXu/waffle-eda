@@ -3,9 +3,9 @@
 globalThis.WaffleInputProbe = async function () {
   const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   const results=[], check=(yes,what,details)=>{if(!yes)throw Error(what+(details?" "+JSON.stringify(details):""));results.push(what);};
-  await AtriumLazy.need(["AtriumCamera","AtriumSchPlace","AtriumContextMenu"]);
-  if(AtriumLazy.modules().includes("AtriumTouchPrecision"))await AtriumLazy.need("AtriumTouchPrecision");
-  const H=AtriumNavHost,P=Atrium.project("Input probe"),D=P.documents[0];
+  await WaffleLazy.need(["WaffleCamera","WaffleSchPlace","WaffleContextMenu"]);
+  if(WaffleLazy.modules().includes("WaffleTouchPrecision"))await WaffleLazy.need("WaffleTouchPrecision");
+  const H=WaffleNavHost,P=Waffle.project("Input probe"),D=P.documents[0];
   D.grid=.1;
   D.items=[{id:"line",kind:"wire",points:[[-4,0],[4,0]]},{id:"label",kind:"netlabel",text:"IN",x:-4,y:0},
     {id:"check",kind:"textframe",x:9,y:-12,w:8,h:4,text:"Open"}];
@@ -30,7 +30,7 @@ globalThis.WaffleInputProbe = async function () {
   const offset=(p,x,y)=>[p[0]+x,p[1]+y];
   const gesture=(type,scale,at,rotation=0)=>{const [clientX,clientY]=client(at);const e=Object.assign(new Event(type,{bubbles:true,cancelable:true}),{clientX,clientY,scale,rotation});c.dispatchEvent(e);};
   const wheel=(at,x,y,ctrl=false)=>{const [clientX,clientY]=client(at);c.dispatchEvent(new WheelEvent("wheel",{bubbles:true,cancelable:true,clientX,clientY,deltaMode:0,deltaX:x,deltaY:y,ctrlKey:ctrl}));};
-  const pref=(k,x)=>AtriumCamera.setPref(k,x);
+  const pref=(k,x)=>WaffleCamera.setPref(k,x);
   pref("camera.animate",false); pref("camera.rotate",false);pref("camera.momentum",true);
   reset(); await sleep(60);
   const mid=center(),on=v.worldToScreen([1.5,0]),empty=offset(mid,90,65),at=[];
@@ -53,10 +53,10 @@ globalThis.WaffleInputProbe = async function () {
   check(state()===baseline&&at.length===editCount&&JSON.stringify(view())===JSON.stringify(cam),"palms arriving before or during an active pen cannot edit or move its canvas");
   c.removeEventListener("waffle-sketch-input",claim);
 
-  const menuOpen=()=>AtriumContextMenu.isOpen();
+  const menuOpen=()=>WaffleContextMenu.isOpen();
   H.select([]);down(15,empty);await sleep(520);up(15,empty);await sleep(30);
   check(menuOpen()&&state()===baseline&&!H.selection().length,"an empty-space hold released in place opens the context menu");
-  AtriumContextMenu.close(false);
+  WaffleContextMenu.close(false);
   const beforePan=view(), afterSlop=offset(empty,15,0);
   down(16,empty);move(16,afterSlop);await sleep(520);
   const lifted=!!document.querySelector(".touch-lift");
@@ -65,7 +65,7 @@ globalThis.WaffleInputProbe = async function () {
     "moving past slop disarms the hold");
   reset();down(18,on);await sleep(520);up(18,on);await sleep(30);
   check(menuOpen()&&H.selection().includes("line"),"a held object released in place opens its normal context menu");
-  AtriumContextMenu.close(false);
+  WaffleContextMenu.close(false);
   H.select(["line"]);tap(19,on);tap(20,on);check(view().scale===start.scale&&H.selection().join()==="line","tapping the only object under the finger keeps it selected and never zooms");
   reset();H.select(["line"]);H.act("camera-zoom-selection");check(view().scale>start.scale,"command palette fits the selected object");reset();
 
@@ -99,7 +99,7 @@ globalThis.WaffleInputProbe = async function () {
   check(close(view().rotation,Math.PI/2)&&near(v.worldToScreen(east),offset(mid,0,12),.8)&&near(world(offset(mid,0,12)),east,.08),"opt-in ninety-degree rotation keeps painting and picking in the same coordinate system",{cam:view(),mid,expected:offset(mid,0,12),actual:v.worldToScreen(east),world:world(offset(mid,0,12))});
   for(const kind of ["schematic","pcb"]){
     const tile=document.createElement("canvas");tile.getBoundingClientRect=()=>({left:0,top:0,width:210,height:160});
-    const draw=AtriumCanvas.create(tile),sheet=Atrium.sheet(kind,"Rotation sample");
+    const draw=WaffleCanvas.create(tile),sheet=Waffle.sheet(kind,"Rotation sample");
     draw.resized();draw.restoreCamera({cx:0,cy:0,scale:10,referenceScale:10,rotation:Math.PI/4});
     draw.render(sheet,new Map(),{grid:false,origin:false,overlay:[ctx=>{ctx.fillStyle="#ff00ad";ctx.fillRect(3,-1,2,2);}]});
     const xy=draw.worldToScreen([4,0]).map(n=>Math.round(n*tile.width/210)),pixel=tile.getContext("2d").getImageData(...xy,1,1).data;
@@ -136,7 +136,7 @@ globalThis.WaffleInputProbe = async function () {
   check(H.doc().items.length===beforeLegacy+3,"pointer-first dual delivery places once");
   H.act("undo");H.act("undo");H.act("undo");H.setTool("select");
   for(const [type,id] of [["waffle-sketch-input",80],["waffle-canvas-tool-input",83]]){
-    const arm=type==="waffle-sketch-input"?AtriumCanvasInput.setSketchActive:AtriumCanvasInput.setToolActive,seq=[];
+    const arm=type==="waffle-sketch-input"?WaffleCanvasInput.setSketchActive:WaffleCanvasInput.setToolActive,seq=[];
     const claim=e=>{seq.push(e.detail.phase);if(e.detail.phase==="start")e.preventDefault();};c.addEventListener(type,claim);arm(c,true);
     down(id,empty);move(id,offset(empty,5,5));down(id+1,offset(empty,40,0));
     cancel(id,empty);up(id+1,offset(empty,40,0));arm(c,false);c.removeEventListener(type,claim);
@@ -147,7 +147,7 @@ globalThis.WaffleInputProbe = async function () {
   const times=[performance.now()];down(51,m);down(52,n);await sleep(18);times.push(performance.now());move(51,offset(m,25,0));await sleep(16);times.push(performance.now());move(52,offset(n,25,0));
   up(52,offset(n,25,0));up(51,offset(m,25,0));const released=view();
   await sleep(65);times.push(performance.now());const coast=view();
-  check(document.hidden?coast.cx===released.cx:coast.cx<released.cx,document.hidden?"background WebView schedules no momentum":"two-finger pan coasts in the release direction",{times,released,coast,animated:AtriumCamera.animate(),visible:document.visibilityState});
+  check(document.hidden?coast.cx===released.cx:coast.cx<released.cx,document.hidden?"background WebView schedules no momentum":"two-finger pan coasts in the release direction",{times,released,coast,animated:WaffleCamera.animate(),visible:document.visibilityState});
   down(53,empty);const stopped=view();await sleep(85);
   check(JSON.stringify(stopped)===JSON.stringify(view()),"a new finger stops momentum immediately");
   cancel(53,empty);pref("camera.animate",false);

@@ -10,19 +10,19 @@ for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "s
   require(paths.appFile(f + ".js"));
 require("./dense-board.js");
 require("../../app/engine-core.js");
-const A = Atrium, PP = AtriumPolygonPour, core = PP._internal.core;
+const A = Waffle, PP = WafflePolygonPour, core = PP._internal.core;
 
-if (!AtriumEngine.components) {
-  console.log("pour-worker-source: skipped (no WebAssembly component kernel: " + (AtriumEngine.failure || AtriumEngine.mode) + ")");
+if (!WaffleEngine.components) {
+  console.log("pour-worker-source: skipped (no WebAssembly component kernel: " + (WaffleEngine.failure || WaffleEngine.mode) + ")");
   process.exit(0);
 }
 
 // Reach the private worker source through the pool factory.
 let source = null;
-const pools = globalThis.AtriumWorkerPool;
-globalThis.AtriumWorkerPool = {get(name, make) { source = make(); return null; }};
+const pools = globalThis.WaffleWorkerPool;
+globalThis.WaffleWorkerPool = {get(name, make) { source = make(); return null; }};
 PP._internal.pool();
-globalThis.AtriumWorkerPool = pools;
+globalThis.WaffleWorkerPool = pools;
 assert.ok(source, "the pour worker source");
 
 const posted = [];
@@ -31,7 +31,7 @@ const ctx = {performance, console, Math, WebAssembly, TextDecoder, TextEncoder, 
 ctx.globalThis = ctx; ctx.self = ctx;
 vm.createContext(ctx);
 vm.runInContext(source, ctx);
-assert.ok(ctx.AtriumEngine?.components, "the worker has the component kernel");
+assert.ok(ctx.WaffleEngine?.components, "the worker has the component kernel");
 let id = 0;
 function post(task, transfer = []) {
   posted.length = 0;
@@ -44,8 +44,8 @@ function post(task, transfer = []) {
 const rings = r => JSON.stringify(r.islands.map(i => [Array.from(i.ring), Array.from(i.tags), i.links, i.holes.map(h => [Array.from(h.ring), Array.from(h.tags)])]));
 
 (async () => {
-  if (ctx.AtriumEngine.ready) await ctx.AtriumEngine.ready;
-  const {d, defs} = makeAtriumBenchmarkBoard(160), p = A.project("P");
+  if (ctx.WaffleEngine.ready) await ctx.WaffleEngine.ready;
+  const {d, defs} = makeWaffleBenchmarkBoard(160), p = A.project("P");
   p.documents = [d]; p.library = [...defs.values()];
   d.items.push(PP.make(d.outline, {layer: "Top", net: "GND", pourIndex: 0, removeDeadCopper: false}));
   // The stage-1 task of the pour, as repourParallel hands it to the pool (a busy pool: posted whole).

@@ -1,7 +1,7 @@
 "use strict";
-if (!globalThis.AtriumPref && typeof require === "function") require("../editor/theme.js");
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
-// AtriumRouteFeel: the feel of interactive routing. Loads with AtriumRouter (lazy.js), so it
+if (!globalThis.WafflePref && typeof require === "function") require("../editor/theme.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+// WaffleRouteFeel: the feel of interactive routing. Loads with WaffleRouter (lazy.js), so it
 // costs nothing at startup. The router (router.js, diffpair.js) computes geometry; this module
 // decides where the head goes (snapping with hysteresis) and how changes look (motion).
 //
@@ -27,15 +27,15 @@ if (!globalThis.AtriumGeometry && typeof require === "function") require("../cor
 // corner style" swaps the two. The first Space while routing offers that swap in a status-bar
 // hint (never a modal); the hint is shown once.
 //
-// Motion follows Preferences › Appearance › Animations (data-motion on <html>; AtriumMotion.level()
+// Motion follows Preferences › Appearance › Animations (data-motion on <html>; WaffleMotion.level()
 // when motion.js is loaded) and the system's prefers-reduced-motion. Full: everything. Reduced:
 // fades only (halo, conflict, settle flash, labels), while shoved and glossed copper jumps to its
 // final place and vias get no ring. Off: nothing animates.
-globalThis.AtriumRouteFeel = (() => {
-  const {segmentDistance} = globalThis.AtriumGeometry;
+globalThis.WaffleRouteFeel = (() => {
+  const {segmentDistance} = globalThis.WaffleGeometry;
   const clock = () => (globalThis.performance?.now ? performance.now() : Date.now());
   const doc = () => globalThis.document || null;
-  const host = () => globalThis.AtriumNavHost || null;
+  const host = () => globalThis.WaffleNavHost || null;
   const CORNER_NAMES = {"45":"45°", "45arc":"45° with arc", "90":"90°", "90arc":"90° with arc", any:"Any angle"};
   const SPACE_HINT_KEY = "atrium.routing.spaceHint";
 
@@ -44,17 +44,17 @@ globalThis.AtriumRouteFeel = (() => {
     "routing.cornerStyle": "last", "routing.conflictMode": "last", "routing.glossEffort": "weak", "routing.pushVias": true,
     "routing.neckDown": true, "routing.jitterTolerance": 100};
   function pref(key) {
-    const P = globalThis.AtriumPrefs;
+    const P = globalThis.WafflePrefs;
     try { if (P?.get) { const v = P.get(key); if (v !== undefined) return v; } } catch {}
-    // AtriumPrefs loads on idle; the eager envelope supplies a stored value until then.
-    try { const v = globalThis.AtriumPref?.legacyValue?.(key); if (v !== undefined) return v; } catch {}
+    // WafflePrefs loads on idle; the eager envelope supplies a stored value until then.
+    try { const v = globalThis.WafflePref?.legacyValue?.(key); if (v !== undefined) return v; } catch {}
     return PREF_DEFAULTS[key];
   }
   function routeOptions(lastCorner, lastMode) {
     const corner = pref("routing.cornerStyle"), percent = pref("routing.jitterTolerance");
     const mode = pref("routing.conflictMode"), gloss = pref("routing.glossEffort");
     return {corner: Object.hasOwn(CORNER_NAMES, corner) ? corner : lastCorner,
-      ...(globalThis.AtriumRouter?.modes?.includes(mode) ? {mode} : lastMode ? {mode: lastMode} : {}),
+      ...(globalThis.WaffleRouter?.modes?.includes(mode) ? {mode} : lastMode ? {mode: lastMode} : {}),
       neckDown: pref("routing.neckDown") !== false,
       glossEffort: gloss === "strong" || gloss === "off" ? gloss : "weak",
       pushVias: pref("routing.pushVias") !== false,
@@ -63,7 +63,7 @@ globalThis.AtriumRouteFeel = (() => {
   }
   let reduceQuery;
   function level() {
-    try { const M = globalThis.AtriumMotion; if (M?.level) return M.level(); } catch {}
+    try { const M = globalThis.WaffleMotion; if (M?.level) return M.level(); } catch {}
     const m = doc()?.documentElement?.getAttribute?.("data-motion");
     if (m === "off") return "off";
     if (m === "reduce") return "reduced";
@@ -336,10 +336,10 @@ globalThis.AtriumRouteFeel = (() => {
   }
 
   // ---------------------------------------------------------------- commit
-  // plan: AtriumRouter.commit() output; pre: the last preview before the commit.
+  // plan: WaffleRouter.commit() output; pre: the last preview before the commit.
   function committed(plan, pre) {
     if (!plan) return;
-    try { globalThis.AtriumRouteSuggest?.learned?.(plan); } catch { /* route-suggest: learn from hand-routed tracks */ }
+    try { globalThis.WaffleRouteSuggest?.learned?.(plan); } catch { /* route-suggest: learn from hand-routed tracks */ }
     const t = clock(), TK = tokens();
     if (!fadesOK()) { S.gloss = null; return; }
     const added = (plan.add || []).filter(i => i.kind === "track" && i.points?.length > 1);
@@ -365,7 +365,7 @@ globalThis.AtriumRouteFeel = (() => {
   }
   // Pads near p (within r + 6 mm): {at, w, h, angle, id, net, layer, label}.
   function pads(p, r) {
-    const h = host(), A = globalThis.Atrium; if (!h || !A) return [];
+    const h = host(), A = globalThis.Waffle; if (!h || !A) return [];
     const d = h.doc(), defs = h.defs(), view = h.view(), out = [];
     const near = view.query ? view.query(d, defs, [p[0] - r - 6, p[1] - r - 6, p[0] + r + 6, p[1] + r + 6]) : d.items;
     for (const i of near) {
@@ -447,7 +447,7 @@ globalThis.AtriumRouteFeel = (() => {
     return best;
   }
   function snapGrid(p, g, scale) {
-    const A = globalThis.Atrium, sn = (v) => A?.snap ? A.snap(v, g) : Math.round(v / g) * g;
+    const A = globalThis.Waffle, sn = (v) => A?.snap ? A.snap(v, g) : Math.round(v / g) * g;
     const q = [sn(p[0]), sn(p[1])], cur = S.snap.grid;
     if (cur) {
       // Hysteresis: hold the current grid point until the pointer is past half a cell plus 3 px.
@@ -462,9 +462,9 @@ globalThis.AtriumRouteFeel = (() => {
     return point;
   }
   function snap(p) {
-    const h = host(), A = globalThis.Atrium; if (!h || !p) return p;
+    const h = host(), A = globalThis.Waffle; if (!h || !p) return p;
     const view = h.view(), scale = view.scale() || 1, d = h.doc();
-    const E = globalThis.AtriumPCBEdit, sp = E?.snapPrefs || {grid: true, objects: true, radius: 8, pads: true, vias: true, tracks: true};
+    const E = globalThis.WafflePCBEdit, sp = E?.snapPrefs || {grid: true, objects: true, radius: 8, pads: true, vias: true, tracks: true};
     const R = (sp.radius || 8) / scale, objectsOn = sp.objects !== false, ok = filter();
     const g = sp.grid !== false && d.grid > 0 ? d.grid : 0, sn = v => A?.snap ? A.snap(v, g) : Math.round(v / g) * g;
     // 1. Pad entry: inside a pad's copper the head lands on its centre or its edge, per preference.
@@ -522,11 +522,11 @@ globalThis.AtriumRouteFeel = (() => {
   // object's net and start from the pad centre. c: {netAt(p), pointer, opts (lineOpts), view, doc, defs}.
   function start(p, c) {
     const exact = c.netAt(p); if (exact.hit) return {net: exact.net, point: p};
-    const q = c.pointer || p, A = globalThis.Atrium; let best = null;
+    const q = c.pointer || p, A = globalThis.Waffle; let best = null;
     for (const i of c.view.query?.(c.doc, c.defs, [q[0] - 3, q[1] - 3, q[0] + 3, q[1] + 3]) || []) {
       if (i.kind !== "part") continue;
       for (const pin of A.pins(i, c.defs.get(i.def), "pcb")) {
-        if (pin.hidden || !globalThis.AtriumCanvas.canContact(pin, i, c.opts)) continue;
+        if (pin.hidden || !globalThis.WaffleCanvas.canContact(pin, i, c.opts)) continue;
         const w = +pin.w || +pin.size || +pin.diameter || .8, h = +pin.h || +pin.size || +pin.diameter || .8;
         const a = -((pin.angle || 0) + (i.angle || 0)) * Math.PI / 180, dx = q[0] - pin.at[0], dy = q[1] - pin.at[1];
         const u = dx * Math.cos(a) - dy * Math.sin(a), v = dx * Math.sin(a) + dy * Math.cos(a), d = Math.hypot(dx, dy);
@@ -600,8 +600,8 @@ globalThis.AtriumRouteFeel = (() => {
   }
   // A pair routed by name match only (diffpair.js source "names") stays a suggestion until declared: the status
   // bar offers to declare it (one undo step); it is never declared by routing it.
-  const AtriumI18n = globalThis.AtriumI18n || {define: m => (k, v) => m[k].replace(/\{(\w+)\}/g, (x, n) => v?.[n] ?? x)};
-  const tr = AtriumI18n.define({
+  const WaffleI18n = globalThis.WaffleI18n || {define: m => (k, v) => m[k].replace(/\{(\w+)\}/g, (x, n) => v?.[n] ?? x)};
+  const tr = WaffleI18n.define({
     "route.pair_offer": "Declare pair {name}",
     "route.pair_offer_title": "{name}: {positive} and {negative} match by name only. Declare it as a differential signal (one undo step)."
   });
@@ -625,9 +625,9 @@ globalThis.AtriumRouteFeel = (() => {
   }
   async function declarePair(p) {
     const h = host(); if (!h || !p) return;
-    const L = globalThis.AtriumLazy;
-    try { if (!globalThis.AtriumSignalsPanel && L?.modules?.().includes("AtriumSignalsPanel")) await L.need("AtriumSignalsPanel"); } catch { /* reported below */ }
-    const P = globalThis.AtriumSignalsPanel;
+    const L = globalThis.WaffleLazy;
+    try { if (!globalThis.WaffleSignalsPanel && L?.modules?.().includes("WaffleSignalsPanel")) await L.need("WaffleSignalsPanel"); } catch { /* reported below */ }
+    const P = globalThis.WaffleSignalsPanel;
     if (!P?.actions?.accept) { h.info?.("Signals are unavailable in this build."); return; }
     let msg = "";
     try { h.edit(() => { msg = P.actions.accept(h.project(), h.doc(), {suggestion: p}); }); } catch (e) { h.info?.(e.message); return; }
@@ -662,7 +662,7 @@ globalThis.AtriumRouteFeel = (() => {
       x.onclick = e => { e.stopPropagation(); fn(); };
       return x;
     };
-    const hint = binding => AtriumShortcut.render(binding, {variant:"inline"});
+    const hint = binding => WaffleShortcut.render(binding, {variant:"inline"});
     box.append(hint("Space"), " flips the corner. ", hint("Shift+Space"), " cycles the corner style. Use ", hint("Space"), " to cycle styles instead?",
       b("Use Space", () => { enableSpaceCycles(); close(); host()?.info?.("Space now cycles the corner style; Shift+Space flips the corner. Preferences › Routing changes it."); }, "primary"),
       b("Keep Altium keys", close));
@@ -671,8 +671,8 @@ globalThis.AtriumRouteFeel = (() => {
   }
   function enableSpaceCycles() {
     const set = P => { try { P.set("routing.spaceCyclesCorner", true); } catch {} };
-    if (globalThis.AtriumPrefs) set(AtriumPrefs);
-    else globalThis.AtriumLazy?.need?.("AtriumPrefs").then(set, () => {});
+    if (globalThis.WafflePrefs) set(WafflePrefs);
+    else globalThis.WaffleLazy?.need?.("WafflePrefs").then(set, () => {});
   }
 
   // ---------------------------------------------------------------- paint
@@ -762,7 +762,7 @@ globalThis.AtriumRouteFeel = (() => {
     if (lab) { const a = alpha(lAge, LABEL_MS); if (a > 0) rows.push({text: lab, a}); }
     if (S.timing && S.timingTarget) rows.push({text: S.timing, a: 1, state: S.timingState});
     // route-suggest: tip rows — the suggestion chip ("1/3 · 2 vias · 14.2 mm") and its reason (route-suggest.js).
-    try { for (const r of globalThis.AtriumRouteSuggest?.tipRows?.() || []) rows.push(r); } catch { /* optional */ }
+    try { for (const r of globalThis.WaffleRouteSuggest?.tipRows?.() || []) rows.push(r); } catch { /* optional */ }
     return rows;
   }
   const TIP_STATE = {short: "#7fb2ff", ok: "#7fd18f", long: "#ff8a7a"};
@@ -831,7 +831,7 @@ globalThis.AtriumRouteFeel = (() => {
   // to the route (the blur commits the value); without this the keys stayed in the field.
   try {
     globalThis.document?.addEventListener?.("keydown", e => {
-      const H = globalThis.AtriumNavHost;
+      const H = globalThis.WaffleNavHost;
       if ((e.key !== "Escape" && e.key !== "Enter") || !(/** @type {any} */ (e.target))?.closest?.("#inspector") || !H?.liveRoute?.()) return;
       e.preventDefault(); e.stopPropagation(); H.canvas?.()?.focus();
     }, true);
@@ -845,13 +845,13 @@ globalThis.AtriumRouteFeel = (() => {
   function retraceTracks(host, ui, text) {
     const input = text.toLowerCase();
     const mode = ["min", "max", "preferred", "current"].find(value => input.startsWith(value));
-    const gap = mode ? undefined : Atrium.units.parse(text, host.units());
+    const gap = mode ? undefined : Waffle.units.parse(text, host.units());
     if (!mode && !(gap > 0)) {host.info("Enter min, max, preferred, current or a gap."); return;}
     try {
       const doc = host.doc();
-      const plan = AtriumDiffPair.retrace(doc, host.defs(), {...trackOptions(host), gapMode: mode || "custom", gap, transition: ui.transition()});
+      const plan = WaffleDiffPair.retrace(doc, host.defs(), {...trackOptions(host), gapMode: mode || "custom", gap, transition: ui.transition()});
       if (!plan.ok) {host.info("Retrace refused: " + (plan.failed[0]?.reason || "clearance")); return;}
-      if (plan.modify.length || plan.add.length) host.edit(() => AtriumRouter.apply(doc, plan));
+      if (plan.modify.length || plan.add.length) host.edit(() => WaffleRouter.apply(doc, plan));
       host.info(plan.gapModeName + (plan.gap != null ? " " + ui.len(plan.gap) : "") + " · " + plan.runs + " coupled run" + (plan.runs === 1 ? "" : "s"));
     } catch (error) {host.info(error.message);}
   }
@@ -882,14 +882,14 @@ globalThis.AtriumRouteFeel = (() => {
     try {
       if (smoothing) {
         const transition = ui.transition() === "rounded" ? "rounded" : "mitered";
-        const plan = AtriumDiffPair.gloss(doc, host.defs(), {...trackOptions(host), transition});
+        const plan = WaffleDiffPair.gloss(doc, host.defs(), {...trackOptions(host), transition});
         const count = plan.modify.length + plan.add.length;
-        if (count) host.edit(() => AtriumRouter.apply(doc, plan));
+        if (count) host.edit(() => WaffleRouter.apply(doc, plan));
         host.info(count ? "Smoothed " + count + " width or gap step" + (count === 1 ? "" : "s") : "No width or gap steps to smooth.");
       } else {
         const shape = action === "route-tabs" ? "T" : "trapezoid";
-        const plan = AtriumRouter.tabs(doc, host.defs(), {...trackOptions(host), shape, side: "inner"});
-        if (plan.add.length) host.edit(() => AtriumRouter.apply(doc, plan));
+        const plan = WaffleRouter.tabs(doc, host.defs(), {...trackOptions(host), shape, side: "inner"});
+        if (plan.add.length) host.edit(() => WaffleRouter.apply(doc, plan));
         host.info(plan.tabs + " " + shape + " tab" + (plan.tabs === 1 ? "" : "s") + " added" +
           (plan.skipped.length ? " · " + plan.skipped.length + " positions skipped" : "") +
           (plan.uncoupledAdded > 0 ? " · +" + ui.len(plan.uncoupledAdded) + " uncoupled" : ""));

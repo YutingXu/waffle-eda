@@ -11,7 +11,7 @@ for (const name of ["uuid-v7","model","source-file","format-2-codec","format-2-u
   "search-index","pcb-edit","pcb-appearance","nav-common","crossprobe"])
   require(appFile(name + ".js"));
 
-const M = AtriumFormat2Model, S = AtriumQueryService, F = AtriumQuery;
+const M = WaffleFormat2Model, S = WaffleQueryService, F = WaffleQuery;
 const fixture = path.join(__dirname,"../fixtures/design-query/query-proof");
 const read = file => M.parse(fs.readFileSync(path.join(fixture,file)));
 const {project,members} = M.manifest(read("Query proof.waffle"));
@@ -40,8 +40,8 @@ async function matching() {
   assert.deepEqual(F.run(project,board,classic).ids.sort(),cases,"Classic InNet preserves its case folding");
   assert.deepEqual((await F.runIndexed(project,board,classic,options)).ids.sort(),cases);
 
-  const fuzzy = AtriumSearchIndex.create();
-  AtriumSearchIndex.runNow(fuzzy.sync(project,definitions(project)));
+  const fuzzy = WaffleSearchIndex.create();
+  WaffleSearchIndex.runNow(fuzzy.sync(project,definitions(project)));
   const found = fuzzy.search("RIAL",{kinds:new Set(["net"]),limit:20}).map(hit=>hit.rec.key).sort();
   assert.deepEqual(found.filter(key => /^net:rail$/i.test(key)),["net:Rail","net:rail"]);
   const zero = await S.search('track where width <= 0.2 and net.name = "RAIL"',{...options,suggestions:true});
@@ -82,9 +82,9 @@ async function schematicNets() {
 async function terminals() {
   const flipped = structuredClone(project), doc = flipped.documents.find(d => d.id === board.id);
   const point = doc.items.find(item => item.ref === "TP1");
-  assert.deepEqual(AtriumPCBEdit.flip(doc,flipped,[point.id]),[point]);
-  const defs = definitions(flipped), geometry = Atrium.pins(point,defs.get(point.def),"pcb");
-  assert.deepEqual(geometry.map(pad=>AtriumPCBAppearance.padLayer(point,pad)),["Top","Multi"]);
+  assert.deepEqual(WafflePCBEdit.flip(doc,flipped,[point.id]),[point]);
+  const defs = definitions(flipped), geometry = Waffle.pins(point,defs.get(point.def),"pcb");
+  assert.deepEqual(geometry.map(pad=>WafflePCBAppearance.padLayer(point,pad)),["Top","Multi"]);
   for (const [layer,slots] of [["Top",[0,1]],["Bottom",[1]]]) {
     const source = 'pad where on layer ' + layer + ' and component.designator = "TP1"';
     const opts = {...options,project:flipped,revision:"flipped"};
@@ -92,7 +92,7 @@ async function terminals() {
     const filter = await F.runIndexed(flipped,doc,source,opts), query = await S.search(source,opts);
     assert.equal(filter.complete && query.complete,true);
     assert.deepEqual(filter.subs.map(r=>[r.id,r.padIndex,r.ownerId]),query.rows.map(r=>[r.id,r.padIndex,r.ownerId]));
-    const row = query.rows.find(entry=>entry.padIndex===1), hit = AtriumCrossProbe.resolveLocal(doc,defs,row);
+    const row = query.rows.find(entry=>entry.padIndex===1), hit = WaffleCrossProbe.resolveLocal(doc,defs,row);
     const [x,y]=geometry[1].at;
     assert.deepEqual([(hit.box[0]+hit.box[2])/2,(hit.box[1]+hit.box[3])/2],[x,y]);
   }
@@ -103,20 +103,20 @@ async function terminals() {
   const [first,second] = (await S.search("pin",{project:schematic,enabled:true,revision:1,documentId:sheet.id})).rows;
   assert.equal(first.pin,second.pin);
   assert.notEqual(first.id,second.id);
-  const local = AtriumCrossProbe.resolveLocal(sheet,definitions(schematic),second);
+  const local = WaffleCrossProbe.resolveLocal(sheet,definitions(schematic),second);
   assert.equal((local.box[0]+local.box[2])/2,40,"exact repeated schematic pin frames its own geometry");
 }
 
 async function netNavigation() {
   const def = definitions(project), net = (await S.search('net where name = "Rail"',options)).rows[0];
   // Exercise the Query panel's actual result activation with an in-memory editor host.
-  globalThis.AtriumLazy = {register() {}};
+  globalThis.WaffleLazy = {register() {}};
   require(appFile("butter-intel-ui.js"));
   const actions = [];
-  globalThis.AtriumNavHost = {project:()=>project, currentId:()=>board.id, doc:()=>board, defs:()=>def,
+  globalThis.WaffleNavHost = {project:()=>project, currentId:()=>board.id, doc:()=>board, defs:()=>def,
     info:message=>actions.push(["info",message]), select:ids=>actions.push(["select",ids.sort()]),
     setHighlight:net=>actions.push(["highlight",net]),zoomTo:()=>actions.push(["zoom"])};
-  assert.deepEqual(await AtriumIntelUI.probe(net),{status:"found",label:"Rail"});
+  assert.deepEqual(await WaffleIntelUI.probe(net),{status:"found",label:"Rail"});
   assert.deepEqual(actions,[["select",railIds],["highlight","Rail"],["zoom"]],"net probe uses exact member IDs, highlight and camera");
 
   const unwired = structuredClone(project);

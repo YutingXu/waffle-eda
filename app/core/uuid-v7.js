@@ -1,7 +1,7 @@
 "use strict";
 
 // RFC 9562 UUIDv7. The logical clock never moves backwards, even on counter overflow.
-globalThis.AtriumUUID = (() => {
+globalThis.WaffleUUID = (() => {
   const maxTime = 0xffffffffffff;
   const maxTail = (1n << 74n) - 1n;
 
@@ -49,4 +49,4 @@ globalThis.AtriumUUID = (() => {
   const isV7 = value => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
   return {next, isV7, create};
 })();
-if (typeof module !== "undefined") module.exports = globalThis.AtriumUUID;
+if (typeof module !== "undefined") module.exports = globalThis.WaffleUUID;

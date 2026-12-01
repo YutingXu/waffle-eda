@@ -26,10 +26,10 @@ function workerScript(name) {
 }
 
 async function main() {
-  const F = AtriumFormat2, C = AtriumFormat2Closure, M = AtriumFormat2Models;
-  const project = Atrium.project("Proof",[]);
+  const F = WaffleFormat2, C = WaffleFormat2Closure, M = WaffleFormat2Models;
+  const project = Waffle.project("Proof",[]);
   project.documents[1].bodyModels = [{id:"step",file:"test.step",stepText:"ISO-10303-21;\nEND-ISO-10303-21;\n"}];
-  const native = AtriumFormat2Model.fromEditor(project);
+  const native = WaffleFormat2Model.fromEditor(project);
   assert.equal(native.models.length,1);
   const modelPath = native.models[0].path, manifest = "Proof.waffle", root = "selected";
   const data = new Map(native.files.map(row=>[row.path,F.serialize(row.file)]));
@@ -40,7 +40,7 @@ async function main() {
   function dispatch(packet) {
     const {action,grant,lease,paths,id,verificationNonce} = packet;
     const verified = action === "folderReadVerified";
-    const respond = verified ? globalThis.__waffleReceiveVerifiedFolderRead : globalThis.__atriumReceive;
+    const respond = verified ? globalThis.__waffleReceiveVerifiedFolderRead : globalThis.__waffleReceive;
     try {
       assert.equal(grant,root);
       calls.push({action,paths});
@@ -90,7 +90,7 @@ async function main() {
       if (!verified) return respond(id,{files});
       const reply = {files,lease,verificationNonce};
       // The public body callback cannot complete a model proof, even if given its nonce.
-      globalThis.__atriumReceive(id,{...reply,files:[]});
+      globalThis.__waffleReceive(id,{...reply,files:[]});
       if (mode === "wrong-lease") reply.lease += "-wrong";
       if (mode === "wrong-nonce") reply.verificationNonce = "0".repeat(32);
       if (mode === "omission") reply.files = [];
@@ -100,16 +100,16 @@ async function main() {
   globalThis.window = globalThis;
   globalThis.top = globalThis;
   globalThis.webkit = {messageHandlers:{atriumHost:{postMessage:text=>queueMicrotask(()=>dispatch(JSON.parse(text)))}}};
-  globalThis.AtriumWorkerPool = {script:workerScript};
+  globalThis.WaffleWorkerPool = {script:workerScript};
   require("../bridge.js");
   const folder = {grant:root,manifest,name:"Proof"};
-  const session = await AtriumFolderProject.open(folder,{host:AtriumHost});
+  const session = await WaffleFolderProject.open(folder,{host:WaffleHost});
   const usesModel = (action) => calls.some(call=>call.action === action && call.paths?.includes(modelPath));
   try {
     assert.ok(!usesModel("folderRead") && !usesModel("folderReadVerified"),"ordinary open does not read models");
     assert.throws(()=>{ globalThis.__waffleReceiveVerifiedFolderRead = () => {}; },TypeError);
-    assert.throws(()=>{ globalThis.AtriumHost = {}; },TypeError);
-    assert.ok(!AtriumHost.isVerifiedFolderRead({lease:"arbitrary",files:[]}));
+    assert.throws(()=>{ globalThis.WaffleHost = {}; },TypeError);
+    assert.ok(!WaffleHost.isVerifiedFolderRead({lease:"arbitrary",files:[]}));
     for (const [nextMode,error] of [
       ["wrong-nonce",/authenticated/],["forged-error",/authenticated/],["wrong-lease",/native lease/],["wrong-path",/requested files/],
       ["omission",/requested files/],["raw-digest",/failed verification/],["raw-length",/failed verification/],
@@ -139,8 +139,8 @@ async function main() {
 
   mode = "fast";
   calls.length = 0;
-  const fake = {...AtriumHost,folderReadVerified() { assert.fail("an injected host must not verify model proofs"); }};
-  const fallback = await AtriumFolderProject.open(folder,{host:fake});
+  const fake = {...WaffleHost,folderReadVerified() { assert.fail("an injected host must not verify model proofs"); }};
+  const fallback = await WaffleFolderProject.open(folder,{host:fake});
   try {
     assert.equal(await fallback.verifySavedVersion(),version);
     assert.ok(usesModel("folderRead") && !usesModel("folderReadVerified"));

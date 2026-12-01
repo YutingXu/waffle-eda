@@ -1,19 +1,19 @@
 "use strict";
-if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
 // Shared infrastructure for the KiCad, Eagle and EasyEDA importers.
 //
-// AtriumSexpr parses S-expression text (KiCad 6–9 .kicad_sch/.kicad_pcb) into
+// WaffleSexpr parses S-expression text (KiCad 6–9 .kicad_sch/.kicad_pcb) into
 // nested arrays: (head a "b" (c)) -> ["head","a","b",["c"]]. Quoted strings and
 // bare atoms both become strings; numbers are read on demand with num().
 //
-// AtriumImportFormats is the entry point the editor and the MCP server use:
+// WaffleImportFormats is the entry point the editor and the MCP server use:
 //   handles(name)            -> true for an extension one of these importers reads
 //   read(name, bytes)        -> {documents, library, notes} for one file
 //   readSet([{name, bytes}]) -> one result per file, in order, after cross-file
 //                               linking (KiCad project settings, sheet references)
 // Everything is written from the publicly documented file formats; see
 // tests/import-*.cjs for the synthetic fixtures that pin the behaviour.
-globalThis.AtriumSexpr = (() => {
+globalThis.WaffleSexpr = (() => {
   const MAX_DEPTH = 256, MAX_TEXT = 512 * 1024 * 1024, MAX_LISTS = 20000000;
   function parse(text, {comments = false} = {}) {
     if (text.length > MAX_TEXT) throw Error("The file is too large to import.");
@@ -90,7 +90,7 @@ globalThis.AtriumSexpr = (() => {
   return {parse, all, one, val, num, xy, flag,pngInfo};
 })();
 
-globalThis.AtriumImportFormats = (() => {
+globalThis.WaffleImportFormats = (() => {
   const EXT = /\.(kicad_pro|kicad_sch|kicad_pcb|kicad_dru|kicad_sym|kicad_mod|sch|brd|lbr|json|epro|esch|epcb|eprj)$/i;
   const handles = name => EXT.test(String(name || ""));
   const utf8 = bytes => new TextDecoder("utf-8").decode(bytes).replace(/^﻿/, "");
@@ -99,7 +99,7 @@ globalThis.AtriumImportFormats = (() => {
   const stem = name => baseName(name).replace(/\.[^.]+$/, "");
 
   // ------------------------------------------------------------ bytes
-  const base64 = text => globalThis.AtriumBase64.decode(String(text || ""));
+  const base64 = text => globalThis.WaffleBase64.decode(String(text || ""));
   // Raw DEFLATE (RFC 1951): stored, fixed and dynamic Huffman blocks.
   const LBASE = [3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258];
   const LEXT = [0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0];
@@ -289,9 +289,9 @@ globalThis.AtriumImportFormats = (() => {
   // Retain the importer's two-degree floor and per-command point budget.
   function projectArc(c, r, start, sweep, tol = 0.005) {
     if (!(Number.isFinite(r) && Number.isFinite(start) && Number.isFinite(sweep))) return [P(c), P(c)];
-    if (!globalThis.AtriumGeometryCurves && typeof require === "function") require("../pcb/resolved-geometry-curves.js");
+    if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../pcb/resolved-geometry-curves.js");
     const edge = {kind: "arc", center: c, radius: Math.abs(r), start: -start + (r < 0 ? 180 : 0), sweep: -sweep};
-    const points = r ? AtriumGeometryCurves.project([edge], tol, {minSegments: 2, maxSegments: 720, minStep: 2, maxStep: r > tol ? 360 : 45}) : [c];
+    const points = r ? WaffleGeometryCurves.project([edge], tol, {minSegments: 2, maxSegments: 720, minStep: 2, maxStep: r > tol ? 360 : 45}) : [c];
     if (points.length === 1) points.push(points[0], points[0]);
     spend(points.length);
     return points.map(P);
@@ -358,7 +358,7 @@ globalThis.AtriumImportFormats = (() => {
   // when board-shape.js is loaded) and returns any warnings.
   function setOutline(doc, edges, observe) {
     if (!edges.length) return ["No board outline (edge cuts) was found."];
-    const BS = globalThis.AtriumBoardShape, sources = globalThis.AtriumBoardShapeSources;
+    const BS = globalThis.WaffleBoardShape, sources = globalThis.WaffleBoardShapeSources;
     if (BS && sources) {
       const input = [];
       edges.forEach((e, i) => {
@@ -482,7 +482,7 @@ globalThis.AtriumImportFormats = (() => {
   // Remember which dimensions the source supplied, before the native rule book is built.
   const classDefaults = new WeakMap();
   function classRuleEvidence(set,defaults) {
-    const R=globalThis.AtriumRules;
+    const R=globalThis.WaffleRules;
     if(!R)return [];
     const keys={clearance:["clearance","gap"],width:["trackWidth","min"],viaStyle:["viaDrill","holeMin"]};
     return R.migrate(set).list.filter(r=>keys[r.type] && R.kit.allScope(r.scope)).map(r=>{
@@ -492,12 +492,12 @@ globalThis.AtriumImportFormats = (() => {
   }
   function setClassRules(doc,defaults,overrides,audit,set=rulesFrom(defaults,overrides)) {
     doc.rules=set;
-    if(audit && globalThis.AtriumRules)classDefaults.set(doc,classRuleEvidence(doc.rules,defaults));
+    if(audit && globalThis.WaffleRules)classDefaults.set(doc,classRuleEvidence(doc.rules,defaults));
   }
 
   function sourceClassDefaults(doc) {
     const evidence = classDefaults.get(doc);
-    const R = globalThis.AtriumRules;
+    const R = globalThis.WaffleRules;
     if (!R) return evidence;
     const derived = new Set((doc?.rules?.list || []).filter(rule =>
       rule.origin?.kind === "default" && rule.origin.key === rule.id && !R.kit.allScope(rule.scope)).map(rule => rule.id));
@@ -581,7 +581,7 @@ globalThis.AtriumImportFormats = (() => {
   }
   // The first object that makes a project invalid, as a sentence, or null.
   function explain(project) {
-    const A = globalThis.Atrium;
+    const A = globalThis.Waffle;
     if (!A?.validate) return null;
     const ok = p => { try { A.validate(p); return true; } catch { return false; } };
     const base = {...project, documents: []};
@@ -599,19 +599,19 @@ globalThis.AtriumImportFormats = (() => {
   // ------------------------------------------------------------ dispatch
   function importerFor(name, bytes, format) {
     const e = ext(name), head = new TextDecoder("utf-8").decode(bytes.subarray(0, 4096)).replace(/^﻿/, "").trimStart();
-    const K = globalThis.AtriumKiCadImport, E = globalThis.AtriumEagleImport, Y = globalThis.AtriumEasyEDAImport;
+    const K = globalThis.WaffleKiCadImport, E = globalThis.WaffleEagleImport, Y = globalThis.WaffleEasyEDAImport;
     const missing = n => { throw Error(n + " import is not available in this build."); };
     if (bytes.length >= 16 && new TextDecoder("latin1").decode(bytes.subarray(0, 16)) === "SQLite format 3\0")
       throw Error("EasyEDA Pro .eprj projects (SQLite databases) are not supported. In EasyEDA Pro, use File → Save As (or Export) to write an .epro project, then open that.");
     if (format === "easyeda") return Y || missing("EasyEDA");
     if (format === "eagle" && e !== "sch" && e !== "brd" && e !== "lbr") return E || missing("Eagle");
     if (format === "kicad") {
-      if (e === "kicad_sym" || e === "kicad_mod") return globalThis.AtriumLibraryImportKiCad || missing("KiCad library");
+      if (e === "kicad_sym" || e === "kicad_mod") return globalThis.WaffleLibraryImportKiCad || missing("KiCad library");
       return K || missing("KiCad");
     }
     if (e === "kicad_pro" || e === "kicad_sch" || e === "kicad_pcb" || e === "kicad_dru") return K || missing("KiCad");
     // KiCad symbol and footprint libraries: paired into components across the chosen files (library-import-kicad.js).
-    if (e === "kicad_sym" || e === "kicad_mod") return globalThis.AtriumLibraryImportKiCad || missing("KiCad library");
+    if (e === "kicad_sym" || e === "kicad_mod") return globalThis.WaffleLibraryImportKiCad || missing("KiCad library");
     if (e === "sch" || e === "brd" || e === "lbr") {
       if (/^<\?xml|^<!DOCTYPE eagle|^<eagle/i.test(head) || /<eagle[\s>]/i.test(head)) return E || missing("Eagle");
       if (e !== "lbr" && /^\(kicad_(sch|pcb)/.test(head)) return K || missing("KiCad");
@@ -641,8 +641,8 @@ globalThis.AtriumImportFormats = (() => {
       if (total > MAX_SET) throw Error("The selected files are larger than 1 GB in total.");
       const format = options.formatFor?.(f);
       if (format === "altium" || !format && !handles(f.name)) {
-        if (!globalThis.AtriumIO) throw Error("Unsupported file type.");
-        try { results.push(AtriumIO.read(f.name, bytes, {fidelity})); }
+        if (!globalThis.WaffleIO) throw Error("Unsupported file type.");
+        try { results.push(WaffleIO.read(f.name, bytes, {fidelity})); }
         catch (error) { throw Error(baseName(f.name) + " — " + (error instanceof RangeError || error instanceof TypeError ? "the file is damaged or too complex to read" : error?.message || String(error))); }
         continue;
       }

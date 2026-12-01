@@ -1,10 +1,10 @@
 "use strict";
 // The lazy read bridge used by the editor, palette and frozen output consumers.
-// Authored calculations and edits are owned by AtriumCalculationSheet.
-globalThis.AtriumCalculations = (() => {
+// Authored calculations and edits are owned by WaffleCalculationSheet.
+globalThis.WaffleCalculations = (() => {
   const G = globalThis;
-  const graph = () => G.AtriumCalculationGraph;
-  const design = () => G.AtriumCalculationDesign;
+  const graph = () => G.WaffleCalculationGraph;
+  const design = () => G.WaffleCalculationDesign;
   const sessions = new WeakMap(), attached = new WeakSet(), extensions = new WeakSet(), answers = new Map();
   const emptyProject = {documents: [], library: []};
   const noStats = {visited: 0, evaluated: 0, cyclic: 0};
@@ -14,19 +14,19 @@ globalThis.AtriumCalculations = (() => {
   const issue = (code, message, span) => ({code, message, span});
   const denied = span => issue("denied","The requested design data is unavailable.",span);
   const copy = value => value == null ? value : JSON.parse(JSON.stringify(value));
-  const id = () => G.Atrium?.id?.() || "calculation-" + ++serial;
-  const acceptsPaletteText = (text, context) => !!G.AtriumCalculationIntent?.acceptsPaletteText(text, context);
+  const id = () => G.Waffle?.id?.() || "calculation-" + ++serial;
+  const acceptsPaletteText = (text, context) => !!G.WaffleCalculationIntent?.acceptsPaletteText(text, context);
   const hasBlocks = project => (project?.documents || []).some(d => d.kind === "schematic" &&
     d.items?.some(i => i?.kind === "calculation" || i?.kind === "textframe" && i.calculation != null));
-  const hostOf = (project, host) => host || (G.AtriumNavHost?.project?.() === project ? G.AtriumNavHost : null);
+  const hostOf = (project, host) => host || (G.WaffleNavHost?.project?.() === project ? G.WaffleNavHost : null);
   const normalizedRegistry = definitions => definitions instanceof Map ? Object.fromEntries(definitions) :
     Array.isArray(definitions) ? Object.fromEntries(definitions.map(d => [d.id, d])) : definitions || {};
   const revisionOf = (host, revision) => revision ?? host?.revision?.() ?? "snapshot-" + ++serial;
 
   function source() {
-    if (G.AtriumCalculationWorkerSource) return G.AtriumCalculationWorkerSource;
+    if (G.WaffleCalculationWorkerSource) return G.WaffleCalculationWorkerSource;
     const base = G.document?.baseURI || G.location?.href;
-    return "globalThis.AtriumCalculationWorkerBase = " + JSON.stringify(base) + ";\n" +
+    return "globalThis.WaffleCalculationWorkerBase = " + JSON.stringify(base) + ";\n" +
       "importScripts(" + JSON.stringify(new URL("workers/calculation-worker.js", base).href) + ");";
   }
 
@@ -34,14 +34,14 @@ globalThis.AtriumCalculations = (() => {
     if (signal?.aborted) return Promise.reject(abort());
     // File documents have opaque origins in some browser hosts. The same
     // worker modules are bundled for those hosts, without changing CSP.
-    if (G.location?.protocol === "file:" && !G.AtriumCalculationWorkerSource) {
-      return G.AtriumLazy.need("AtriumCalculationWorkerSource").then(() => request(task, signal));
+    if (G.location?.protocol === "file:" && !G.WaffleCalculationWorkerSource) {
+      return G.WaffleLazy.need("WaffleCalculationWorkerSource").then(() => request(task, signal));
     }
-    if (!G.AtriumWorkerPool) return Promise.resolve().then(() => {
+    if (!G.WaffleWorkerPool) return Promise.resolve().then(() => {
       if (signal?.aborted) throw abort();
       return graph().task(task);
     });
-    pool ||= G.AtriumWorkerPool.get("calculations", source, {size: 1, watchdogMs: 5000, crash: "fail"});
+    pool ||= G.WaffleWorkerPool.get("calculations", source, {size: 1, watchdogMs: 5000, crash: "fail"});
     const work = pool.run(task);
     const cancel = () => work.cancel?.();
     signal?.addEventListener?.("abort", cancel, {once: true});
@@ -90,8 +90,8 @@ globalThis.AtriumCalculations = (() => {
   async function runGraph(task, project, o) {
     const reads = countReads(task,project,o);
     if (reads.size) {
-      let query = G.AtriumDesignQuery;
-      if (!o.countQuery && !query && G.AtriumLazy?.modules?.().includes("AtriumDesignQuery")) query = await G.AtriumLazy.need("AtriumDesignQuery");
+      let query = G.WaffleDesignQuery;
+      if (!o.countQuery && !query && G.WaffleLazy?.modules?.().includes("WaffleDesignQuery")) query = await G.WaffleLazy.need("WaffleDesignQuery");
       const count = o.countQuery || query?.count;
       for (const read of reads.values()) {
         current(project,o.host,o.revision,o.signal);
@@ -109,7 +109,7 @@ globalThis.AtriumCalculations = (() => {
     return request(task,o.signal);
   }
   function frozenGraph(task, project, o) {
-    const count = o.countSnapshot || G.AtriumDesignQuery?.countSnapshot;
+    const count = o.countSnapshot || G.WaffleDesignQuery?.countSnapshot;
     for (const read of countReads(task,project,o).values()) {
       current(project,null,o.revision,o.signal);
       try { acceptCount(read,count?.(read.source,read.context)); }
@@ -121,11 +121,11 @@ globalThis.AtriumCalculations = (() => {
 
   function registryOf(o) {
     if (o.functions) return normalizedRegistry(o.functions);
-    const ext = G.AtriumExtensionPalette;
+    const ext = G.WaffleExtensionPalette;
     if (ext && !extensions.has(ext)) {
       extensions.add(ext);
       ext.onMathFunctionsChanged?.(() => {
-        const host = G.AtriumNavHost, project = host?.project?.(), s = project && sessions.get(project);
+        const host = G.WaffleNavHost, project = host?.project?.(), s = project && sessions.get(project);
         if (!s) return;
         supersede(s);
         notify(s, project, host);
@@ -179,7 +179,7 @@ globalThis.AtriumCalculations = (() => {
   function session(project, host) {
     let s = sessions.get(project);
     if (!s) {
-      s = {model: design().create(project, host ? G.AtriumUndoStore : null), listeners: new Set(), ready: new Map()};
+      s = {model: design().create(project, host ? G.WaffleUndoStore : null), listeners: new Set(), ready: new Map()};
       sessions.set(project, s);
     }
     if (host) attach(host);
@@ -210,7 +210,7 @@ globalThis.AtriumCalculations = (() => {
 
   function notify(s, project, host) {
     s.generation = ++generation;
-    if (host?.project?.() === project) G.AtriumChecks?.scheduler?.plan?.("erc", {now:true});
+    if (host?.project?.() === project) G.WaffleChecks?.scheduler?.plan?.("erc", {now:true});
     for (const fn of s.listeners) {
       try { fn(s.revision); } catch (e) { G.console?.error?.(e); }
     }
@@ -281,7 +281,7 @@ globalThis.AtriumCalculations = (() => {
     if (batch?.controller.signal.aborted) batch = null;
     if (!batch) {
       batch = s.waiting = {revision, controller: new AbortController(), jobs: new Map(),
-        timing:globalThis.AtriumDiagnostics?.performance?.queue("notebook", "compute")};
+        timing:globalThis.WaffleDiagnostics?.performance?.queue("notebook", "compute")};
       queueMicrotask(() => flush(s, project, host));
     }
     let job = batch.jobs.get(key);
@@ -515,7 +515,7 @@ globalThis.AtriumCalculations = (() => {
   function activeAnswerContext(host, req) {
     if (!host || !req.documentId) return true;
     if (host.currentId && host.currentId() !== req.documentId) return false;
-    const location = host === G.AtriumNavHost ? G.AtriumConnectionPreview?.location?.()?.occurrence : null;
+    const location = host === G.WaffleNavHost ? G.WaffleConnectionPreview?.location?.()?.occurrence : null;
     const active = host.instanceId?.() ?? (location?.docId === req.documentId ? location.instanceId : null);
     const normalized = v => v === req.documentId ? null : v ?? null;
     return normalized(active) === normalized(req.instanceId);
@@ -537,7 +537,7 @@ globalThis.AtriumCalculations = (() => {
   }
 
   async function answer(args, o = {}) {
-    const project = o.project || (o.host || G.AtriumNavHost)?.project?.() || emptyProject, host = hostOf(project, o.host);
+    const project = o.project || (o.host || G.WaffleNavHost)?.project?.() || emptyProject, host = hostOf(project, o.host);
     const {queryId, text, documentId, instanceId, selection = []} = args;
     const projectRevision = revisionOf(host, args.projectRevision);
     const req = {queryId, projectRevision, documentId, instanceId};
@@ -571,7 +571,7 @@ globalThis.AtriumCalculations = (() => {
       const summary = {...req, state: "ready", resultKey, source: text, display: result.display, formatted: result.display,
         copyText: result.copyText, dimensions: result.dimensions, unit: result.unit, bindings: bound.bindings,
         functions: bound.functions, selection: copy(selection), boundFieldIds: fieldIds(bound.references), result};
-      const ready = {...summary, actions:(!scoped && G.AtriumCalculationActions?.eligibleActions?.(summary, args, host)) || ["copy"]};
+      const ready = {...summary, actions:(!scoped && G.WaffleCalculationActions?.eligibleActions?.(summary, args, host)) || ["copy"]};
       if (!scoped) {
         if (answers.size >= 64) answers.delete(answers.keys().next().value);
         answers.set(resultKey, {project, host, functions: design().registryKey(functions), externalRegistry: !!o.functions, value: copy(ready)});
@@ -597,7 +597,7 @@ globalThis.AtriumCalculations = (() => {
   async function applyPaletteAnswer(candidate, action, context) {
     const trusted = resolvePaletteAnswer(candidate);
     if (!trusted || !trusted.actions.includes(action)) throw Error("The calculation answer changed. Run it again before editing the design.");
-    const sheet = G.AtriumCalculationSheet || await G.AtriumLazy?.need("AtriumCalculationSheet");
+    const sheet = G.WaffleCalculationSheet || await G.WaffleLazy?.need("WaffleCalculationSheet");
     const currentAnswer = resolvePaletteAnswer(candidate);
     if (!currentAnswer) throw Error("The calculation answer changed. Run it again before editing the design.");
     return sheet?.applyPaletteAnswer(currentAnswer, action, context, answers.get(candidate.resultKey).host);
@@ -607,11 +607,11 @@ globalThis.AtriumCalculations = (() => {
     request({operation: "extension", declaration: copy(declaration), args: copy(args), functions: copy(normalizedRegistry(o.functions))}, o.signal);
   const validateExtensionFunctions = (declarations, o = {}) =>
     request({operation: "validate-functions", declarations: copy(declarations), functions: copy(normalizedRegistry(o.functions))}, o.signal);
-  const syncRules = project => G.AtriumCalculationChecks?.syncRules(project);
+  const syncRules = project => G.WaffleCalculationChecks?.syncRules(project);
   const stats = () => pool?.stats() || {started: 0, jobs: 0, local: 0, workerMs: 0};
 
   return Object.freeze({acceptsPaletteText, hasBlocks, bindSource, fieldExpression, evaluate, evaluateSnapshot, evaluateExpressionSnapshot,
     knownSnapshot, generationOf, peek, listen, answer, resolvePaletteAnswer, applyPaletteAnswer, evaluateExtensionFunction,
     validateExtensionFunctions, syncRules, stats});
 })();
-if (typeof module !== "undefined") module.exports = globalThis.AtriumCalculations;
+if (typeof module !== "undefined") module.exports = globalThis.WaffleCalculations;

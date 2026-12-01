@@ -1,7 +1,7 @@
 "use strict";
 // Trusted host-side bridge, loaded for notebook contributions only. Workers receive
 // data messages through their owner-bound channel and never receive these capabilities.
-globalThis.AtriumExtensionNotebookHost = {create({
+globalThis.WaffleExtensionNotebookHost = {create({
   activate, paletteAvailable, paletteDeclared, notebookModule, commandPool, attached, info,
   packageOf, bundleDigest, timeoutOf, hostsOf, pools, pool, start, stop, flush, request, sizeOf
 }) {
@@ -11,7 +11,7 @@ globalThis.AtriumExtensionNotebookHost = {create({
     await activate(e.id, "onCommand:" + command);
     if (!current()) throw Error("This extension is unavailable.");
     const owner = commandPool(e.id);
-    const budget = protocol === "widgetInvoke" ? Math.min(timeoutOf(e), AtriumExtensionWidgetDeclarations.limits.timeout) : timeoutOf(e);
+    const budget = protocol === "widgetInvoke" ? Math.min(timeoutOf(e), WaffleExtensionWidgetDeclarations.limits.timeout) : timeoutOf(e);
     const result = await request(owner, {t: protocol, ext: e.id, command, args: [event]}, budget, e.id);
     if (!current()) throw Error("This extension is unavailable.");
     return result;
@@ -61,16 +61,16 @@ globalThis.AtriumExtensionNotebookHost = {create({
     const c=manifest.contributes;
     const fail=message=>{throw Error(message);};
     if (paletteDeclared(c)) {
-      const D=await notebookModule("AtriumExtensionPaletteDeclarations","extension-palette-declarations");
+      const D=await notebookModule("WaffleExtensionPaletteDeclarations","extension-palette-declarations");
       D.validate(manifest,files,fail);
     }
     if (c.widgets!==undefined) {
-      const W=await notebookModule("AtriumExtensionWidgetDeclarations","extension-widget-declarations");
+      const W=await notebookModule("WaffleExtensionWidgetDeclarations","extension-widget-declarations");
       W.validate(manifest);
     }
     if (record && c.mathFunctions?.length) {
       if (checkedMath.get(manifest)===record.hash) return;
-      const P=await notebookModule("AtriumExtensionPalette","extension-palette");
+      const P=await notebookModule("WaffleExtensionPalette","extension-palette");
       await P.validateMathPackage(record);
       checkedMath.set(manifest,record.hash);
     }
@@ -87,12 +87,12 @@ globalThis.AtriumExtensionNotebookHost = {create({
       await checkNotebook(e.manifest,files,e);
       if (!paletteAvailable(e,false) || !attached()) return;
       const c=e.manifest.contributes;
-      const P=paletteDeclared(c) ? await notebookModule("AtriumExtensionPalette","extension-palette") : null;
+      const P=paletteDeclared(c) ? await notebookModule("WaffleExtensionPalette","extension-palette") : null;
       if (!paletteAvailable(e,false) || !attached()) return;
       bindPalette(P);
       admission.ready=true;
       P?.add(e);
-      if (c.widgets?.length) globalThis.AtriumExtensionWidgetDeclarations.install(e,{
+      if (c.widgets?.length) globalThis.WaffleExtensionWidgetDeclarations.install(e,{
         current:(r,permission)=>paletteAvailable(r,false) && r.perms[permission]===true,
         invoke:(r,command,data,protocol)=>invokeContribution(r,command,data,protocol,"ui:widgets")
       });
@@ -107,20 +107,20 @@ globalThis.AtriumExtensionNotebookHost = {create({
     }
     admitted.delete(e); checkedMath.delete(e.manifest);
     cancelSearches(e);
-    globalThis.AtriumExtensionPalette?.remove(e);
-    globalThis.AtriumExtensionWidgetDeclarations?.remove(e.id);
+    globalThis.WaffleExtensionPalette?.remove(e);
+    globalThis.WaffleExtensionWidgetDeclarations?.remove(e.id);
   }
   function permissionChanged(e,permission,network) {
     if (permission === "ui:widgets" || permission === "read:project") {
-      globalThis.AtriumPalette?.invalidateProvider?.("sheet-widgets");
-      globalThis.AtriumSheetWidgetRuntime?.invalidate?.();
+      globalThis.WafflePalette?.invalidateProvider?.("sheet-widgets");
+      globalThis.WaffleSheetWidgetRuntime?.invalidate?.();
     }
     if (network || permission === "ui:command") {
       cancelSearches(e);
-      globalThis.AtriumExtensionPalette?.invalidate(e);
+      globalThis.WaffleExtensionPalette?.invalidate(e);
     }
   }
-  bindPalette(globalThis.AtriumExtensionPalette);
+  bindPalette(globalThis.WaffleExtensionPalette);
   return {admit:admitNotebook, check:checkNotebook, isReady:e=>admitted.get(e)?.ready === true,
-    connect:()=>bindPalette(globalThis.AtriumExtensionPalette), remove, permissionChanged};
+    connect:()=>bindPalette(globalThis.WaffleExtensionPalette), remove, permissionChanged};
 }};

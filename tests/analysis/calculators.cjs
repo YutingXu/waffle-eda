@@ -1,9 +1,9 @@
 "use strict";
-// AtriumCalc (app/analysis/calculators.js) against published examples and hand calculations.
+// WaffleCalc (app/analysis/calculators.js) against published examples and hand calculations.
 const assert=require("node:assert/strict");
 globalThis.CFB=require("../../app/vendor/cfb.min.js");
 for(const m of ["model","altium-rules","pcb-import","stackup","impedance","ipc2152","calculators"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const C=AtriumCalc,P=AtriumIPC2152,MIL=.0254;
+const C=WaffleCalc,P=WaffleIPC2152,MIL=.0254;
 const near=(a,b,rel,m)=>assert.ok(Math.abs(a-b)<=Math.abs(b)*rel,(m?m+": ":"")+a+" vs "+b+" (±"+(rel*100)+"%)");
 const calc=(id,inp,ctx)=>C.calculate(id,inp,ctx);
 
@@ -39,15 +39,15 @@ for(const [I,dT,th,int] of [[1,10,1.378,false],[3,20,.689,true],[5,30,2.756,true
 // Wider for more current or less rise; warnings outside the test data.
 assert.ok(calc("track_width",{current:5}).values.width>calc("track_width",{current:2}).values.width);
 assert.ok(calc("track_width",{current:40}).warnings.length);
-// One IPC-2152 implementation: the calculator is AtriumIPC2152.conductor, with its clamping and warnings. Before
+// One IPC-2152 implementation: the calculator is WaffleIPC2152.conductor, with its clamping and warnings. Before
 // the fix calculators.js kept an unclamped copy, so a 4 oz track on a 3 mm board with a plane 3 mm away and
 // k 0.5 W/m·K got a different width here than in the Current Capacity rule and check.
 {
   const inp={current:2,rise:10,copper:4,board:3,plane:3,conductivity:.5},r=calc("track_width",inp);
   const o={width:null,current:2,rise:10,thickness:4*.035,internal:false,board:3,plane:3,k:.5};
-  near(r.values.width_ipc2152,P.conductor({...o,method:"ipc2152"}).width,1e-9,"chart width = AtriumIPC2152");
-  near(r.values.width,P.conductor({...o,method:"brooksAdam"}).width,1e-9,"Brooks & Adam width = AtriumIPC2152");
-  near(r.values.width_ipc2221,P.conductor({...o,method:"ipc2221"}).width,1e-9,"IPC-2221 width = AtriumIPC2152");
+  near(r.values.width_ipc2152,P.conductor({...o,method:"ipc2152"}).width,1e-9,"chart width = WaffleIPC2152");
+  near(r.values.width,P.conductor({...o,method:"brooksAdam"}).width,1e-9,"Brooks & Adam width = WaffleIPC2152");
+  near(r.values.width_ipc2221,P.conductor({...o,method:"ipc2221"}).width,1e-9,"IPC-2221 width = WaffleIPC2152");
   assert.equal(r.warnings.filter(w=>/clamped/.test(w)).length,4,"copper, board, plane and k clamped: "+r.warnings.join(" | "));
   const m=P.modifiers({oz:3,current:2,board:2.36,plane:2.40,k:.34});
   near(r.values.modifiers.copper,m.copper,1e-9);near(r.values.modifiers.board,m.board,1e-9);near(r.values.modifiers.plane,m.plane,1e-9);near(r.values.modifiers.conductivity,m.conductivity,1e-9);
@@ -66,11 +66,11 @@ assert.ok(calc("track_width",{current:40}).warnings.length);
 // ---- Via -----------------------------------------------------------------------------------
 // 0.3 mm hole, 25 µm plating, 1.6 mm: A = π·0.325·0.025 = 0.02553 mm² (39.6 mil²),
 // R = 1.724e-5 Ω·mm × 1.6 / A = 1.08 mΩ at 20 °C. Capacity: the IPC-2152 chart for 39.6 mil² at 10 °C (as the Current
-// Capacity rule, AtriumIPC2152.via); IPC-2221 external 0.048·10^0.44·39.6^0.725 = 1.89 A is the comparison.
+// Capacity rule, WaffleIPC2152.via); IPC-2221 external 0.048·10^0.44·39.6^0.725 = 1.89 A is the comparison.
 {
   const r=calc("via_current",{drill:.3,plating:25,length:1.6,rise:10,current:1,ambient:10});
   near(r.values.area,.025525,.001,"via barrel area");near(r.values.resistance,1.0807e-3,.002,"via resistance");
-  near(r.values.current_max,P.via({drill:.3,plating:.025,rise:10}).current,1e-9,"via current = AtriumIPC2152.via");
+  near(r.values.current_max,P.via({drill:.3,plating:.025,rise:10}).current,1e-9,"via current = WaffleIPC2152.via");
   near(r.values.current_max,P.chartCurrent(r.values.area/(MIL*MIL),10),1e-9,"IPC-2152 chart for the barrel");
   near(r.values.current_max_ipc2221,1.89,.01,"IPC-2221 comparison");
   near(r.values.thermal_resistance,1.6e-3/(385*Math.PI*.325*.025e-6),1e-6,"via thermal resistance");
@@ -94,7 +94,7 @@ near(calc("impedance",{structure:"stripline",width:2.66,h1:1.6,h2:1.6,er:2.2,thi
 }
 // Prefilled from a board: the default stack-up's top layer is a microstrip over the core.
 {
-  const doc=Atrium.sheet("pcb","Board"),defs=new Map(),g=AtriumImpedance.geometry(AtriumStackup.get(doc,defs).layers,"Top");
+  const doc=Waffle.sheet("pcb","Board"),defs=new Map(),g=WaffleImpedance.geometry(WaffleStackup.get(doc,defs).layers,"Top");
   const r=calc("impedance",{width:.3},{doc,defs});
   assert.equal(r.values.structure,"microstrip");assert.equal(r.values.layer,"Top");near(r.values.h,g.h,1e-9,"stack-up height");
   assert.equal(r.board,"Board");
@@ -102,8 +102,8 @@ near(calc("impedance",{structure:"stripline",width:2.66,h1:1.6,h2:1.6,er:2.2,thi
   near(calc("impedance",{width:.3,height:.5},{doc,defs}).values.h,.5,1e-12,"override");
   // Via length from the stack-up: a through via's plating spans top copper to bottom copper
   // (the board minus mask and silk).
-  {const t=AtriumStackup.layerInfo(doc,"Top",defs),b=AtriumStackup.layerInfo(doc,"Bottom",defs);
-    near(calc("via_current",{},{doc,defs}).values.length,b.z+b.thickness-t.z,1e-9,"via span");assert.ok(b.z+b.thickness-t.z<AtriumStackup.thickness(doc,defs));}
+  {const t=WaffleStackup.layerInfo(doc,"Top",defs),b=WaffleStackup.layerInfo(doc,"Bottom",defs);
+    near(calc("via_current",{},{doc,defs}).values.length,b.z+b.thickness-t.z,1e-9,"via span");assert.ok(b.z+b.thickness-t.z<WaffleStackup.thickness(doc,defs));}
 }
 
 // ---- E-series (IEC 60063) -------------------------------------------------------------------
@@ -173,7 +173,7 @@ assert.equal(C.nearest(0.00047,"E6").value,.00047);
   assert.equal(calc("track_width",{current:"2.5"}).inputs.current,2.5);
   assert.equal(calc("track",{}).calculator,"track_width");
   // Headless entry point: the first board of a project prefills.
-  const p=Atrium.project("P",[]),h=C.headless({calculator:"via_current",inputs:{}},{project:()=>p,board:(q,id)=>q.documents.find(d=>d.id===id)});
+  const p=Waffle.project("P",[]),h=C.headless({calculator:"via_current",inputs:{}},{project:()=>p,board:(q,id)=>q.documents.find(d=>d.id===id)});
   assert.ok(h.ok);assert.equal(typeof C.format(1500,"Ω"),"string");assert.equal(C.format(1500,"Ω"),"1.5 kΩ");
 }
 console.log("calculators ok");

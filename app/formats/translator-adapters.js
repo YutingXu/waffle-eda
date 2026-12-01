@@ -1,13 +1,13 @@
 "use strict";
 // Synchronous, worker-local adapters. All input is already selected and bounded by the request;
 // manifest references and external models never acquire an implicit right to read another file.
-globalThis.AtriumTranslatorAdapters = (() => {
-  const A = () => globalThis.Atrium;
-  const P = () => globalThis.AtriumTranslatorProvenance;
+globalThis.WaffleTranslatorAdapters = (() => {
+  const A = () => globalThis.Waffle;
+  const P = () => globalThis.WaffleTranslatorProvenance;
   const fileName = f => f.path || f.name;
   function original(f) {
     const bytes = new Uint8Array(f.bytes);
-    return {name:f.name, ...(f.path ? {path:f.path} : {}), sha256:AtriumSourceFile.sha256(bytes), bytes, documents:[], library:[]};
+    return {name:f.name, ...(f.path ? {path:f.path} : {}), sha256:WaffleSourceFile.sha256(bytes), bytes, documents:[], library:[]};
   }
   function validate(p) {
     // Library-only reads deliberately contain zero documents. Validate their definitions using
@@ -46,7 +46,7 @@ globalThis.AtriumTranslatorAdapters = (() => {
     };
   }
   function scope(sink, f) {
-    const qualify = s => ({...s,file:s.file === f.name || s.file === AtriumImportFormats.baseName(f.name) || !s.file ? fileName(f) : s.file});
+    const qualify = s => ({...s,file:s.file === f.name || s.file === WaffleImportFormats.baseName(f.name) || !s.file ? fileName(f) : s.file});
     return {
       add:(k,v,s,r,n) => sink.add(k,v,qualify(s),r,n),
       decide:(k,s,resolve) => sink.decide(k,qualify(s),resolve), confirm:key => sink.confirm(key),
@@ -57,18 +57,18 @@ globalThis.AtriumTranslatorAdapters = (() => {
   function attachModels(results, designs, assets, fidelity) {
     const loaded = new Map(), changed = new Map(), used = new Set();
     let bytes = 0;
-    for (const {f,asset,parsed} of AtriumIO.modelLinks(results, designs, assets, fileName)) {
+    for (const {f,asset,parsed} of WaffleIO.modelLinks(results, designs, assets, fileName)) {
       if (!loaded.has(f)) {
         let text = null;
         if (f.bytes.length <= Math.min(32 * 1048576, 64 * 1048576 - bytes)) {
-          try { text = AtriumIO.read(f.name, f.bytes).modelFile.stepText; bytes += f.bytes.length; }
+          try { text = WaffleIO.read(f.name, f.bytes).modelFile.stepText; bytes += f.bytes.length; }
           catch { /* Preserve an unreadable candidate in the provenance with its own reference. */ }
         }
         loaded.set(f, text);
       }
       if (loaded.get(f)) { asset.stepText = loaded.get(f); used.add(f); changed.set(parsed,(changed.get(parsed)||0)+1); }
     }
-    for (const [parsed,n] of changed) AtriumIO.modelNotes(parsed,n);
+    for (const [parsed,n] of changed) WaffleIO.modelNotes(parsed,n);
     for (const f of assets) fidelity.add("STEP model",used.has(f)?"kept":"dropped",{file:fileName(f)},
       used.has(f) ? undefined : "No unique, readable selected asset matched a board or footprint body.");
   }
@@ -77,8 +77,8 @@ globalThis.AtriumTranslatorAdapters = (() => {
     for (const [i,result] of results.entries()) for (const doc of result.documents || []) {
       if (!doc.sourceRules?.length) continue;
       const base = {document_id:doc.id, tool:"Altium", count:doc.sourceRules.length};
-      const converted = use && AtriumImportRules.apply(doc,model,defs);
-      const rows = converted ? converted.report : AtriumRules.sourceReport(doc.sourceRules, doc);
+      const converted = use && WaffleImportRules.apply(doc,model,defs);
+      const rows = converted ? converted.report : WaffleRules.sourceReport(doc.sourceRules, doc);
       for (const row of rows) {
         const status = !use || row.status === "source-only" ? "dropped" : row.status === "partial" ? "approximated" : "kept";
         const diagnostics=(row.scopeDiagnostics || []).map(d=>"Scope "+d.side+" ["+d.span.join(",")+"]. "+d.message);
@@ -99,8 +99,8 @@ globalThis.AtriumTranslatorAdapters = (() => {
     for(const f of files){
       if(/^notebook-[0-9a-f]{64}\.png$/.test(f.name)){
         const digest=f.name.slice(9,-4);
-        const meta=globalThis.AtriumSexpr?.pngInfo(f.bytes);
-        if(!meta || AtriumSourceFile.sha256(f.bytes)!==digest)throw Error("The selected schematic image does not match its name.");
+        const meta=globalThis.WaffleSexpr?.pngInfo(f.bytes);
+        if(!meta || WaffleSourceFile.sha256(f.bytes)!==digest)throw Error("The selected schematic image does not match its name.");
         let binary="";for(let p=0;p<f.bytes.length;p+=16384)binary+=String.fromCharCode(...f.bytes.subarray(p,p+16384));
         images.set(f.name,{src:"data:image/png;base64,"+btoa(binary),extent:[meta.width,meta.height]});imageFiles.set(f.name,f);continue;
       }
@@ -122,24 +122,24 @@ globalThis.AtriumTranslatorAdapters = (() => {
     // Altium reads file by file here. KiCad and the others report from readSet.
     const altiumRead = (f,i) => {
       options.progress?.({done:i,total:designs.length,name:fileName(f)});
-      return AtriumIO.read(f.name,f.bytes,{fidelity:source(f),selectedImage:graphic,existing:options.existing});
+      return WaffleIO.read(f.name,f.bytes,{fidelity:source(f),selectedImage:graphic,existing:options.existing});
     };
     const results = onlyAltium ? designs.map(altiumRead) :
-      AtriumImportFormats.readSet(designs,{formatFor:f=>formats.get(f),fidelityFor:source,existing:options.existing,libraryOrigins,progress:options.progress});
+      WaffleImportFormats.readSet(designs,{formatFor:f=>formats.get(f),fidelityFor:source,existing:options.existing,libraryOrigins,progress:options.progress});
     if (onlyAltium) options.progress?.({done:designs.length,total:designs.length,name:""});
     let all = results;
     if (onlyAltium && designs.every(f=>/\.(schlib|pcblib|intlib)$/i.test(f.name))) {
       const loose = [], looseIdx = [];
       designs.forEach((f, i) => { if (!/\.intlib$/i.test(f.name)) { loose.push({name:fileName(f),sha256:entry.get(f).sha256,library:results[i].library}); looseIdx.push(i); } });
       if (loose.length) {
-        const paired = AtriumLibraryImportAltium.pair(loose,{existing:options.existing});
+        const paired = WaffleLibraryImportAltium.pair(loose,{existing:options.existing});
         const first = looseIdx[0];
         all = results.map((r,i)=>looseIdx.includes(i) ? ({...r,library:i===first?paired.library:[],
           ...(i===first ? {pairing:paired.report,notes:[...r.notes,...paired.report.notes]} : {})}) : r);
       }
     }
     const unscoped = all;
-    all = AtriumAltiumIds.distinct(unscoped);
+    all = WaffleAltiumIds.distinct(unscoped);
     // Same-named source files may live in different selected folders. The collision resolver
     // deliberately re-keys the second document; keep each record attached to that final object.
     all.forEach((r,i)=>{
@@ -151,11 +151,11 @@ globalThis.AtriumTranslatorAdapters = (() => {
       matched.has(name)?"A selected schematic references these verified pixels.":"No selected schematic references this image.");
     const manifestIndex = all.findIndex(r => r.manifest);
     const manifestFile = designs[manifestIndex];
-    const manifest = manifestFile && AtriumImportLink.manifestScope(all[manifestIndex], manifestFile.bytes, (status, reason) =>
+    const manifest = manifestFile && WaffleImportLink.manifestScope(all[manifestIndex], manifestFile.bytes, (status, reason) =>
       sink.add("Net identifier scope", status, {file:fileName(manifestFile),object:"Design/HierarchyMode"}, reason)).manifest;
     const docs = all.flatMap(r => r.documents || []), libs = all.flatMap(r => r.library || []);
     if (!docs.length && !libs.length && !all.some(r => r.pairing?.skipped)) throw Error(manifest ? "Select the project together with its referenced documents: " + manifest.paths.join(", ") : "No supported documents or library entries were found.");
-    const p = A().project(String(options.name || manifest?.name || AtriumImportFormats.stem(designs[0].name)));
+    const p = A().project(String(options.name || manifest?.name || WaffleImportFormats.stem(designs[0].name)));
     p.documents = docs; p.library = libs;
     const families = all.flatMap(r => r.componentFamilies || []);
     if (families.length) p.componentFamilies = families;
@@ -170,7 +170,7 @@ globalThis.AtriumTranslatorAdapters = (() => {
       const f = designs[i], e = entry.get(f);
       for (const [j,doc] of (r.documents || []).entries()) {
         e.documents.push(doc.id);
-        const rules = globalThis.AtriumImportFormats?.sourceClassDefaults?.(unscoped[i].documents[j]);
+        const rules = globalThis.WaffleImportFormats?.sourceClassDefaults?.(unscoped[i].documents[j]);
         if (rules) (provenance.classRuleDefaults ||= []).push({documentId:doc.id,rules});
         sink.add(doc.kind === "pcb" ? "PCB document" : "Schematic document","kept",{file:fileName(f),object:doc.name});
       }
@@ -207,14 +207,14 @@ globalThis.AtriumTranslatorAdapters = (() => {
       if (r.pairing) provenance.pairing = r.pairing;
     }
     for (const [e,ids] of libraryMembers) e.library = [...ids];
-    AtriumPCB.addProfileJobs(p,manifest);
+    WafflePCB.addProfileJobs(p,manifest);
     P().adoptIdentities(p, provenance, options.identityBindings);
-    const linked = AtriumImportLink.reconcile(p, docs, manifest?.netScope);
-    const appliedVariants = AtriumImportLink.applyVariants(p, manifest, sink, manifestFile && fileName(manifestFile));
+    const linked = WaffleImportLink.reconcile(p, docs, manifest?.netScope);
+    const appliedVariants = WaffleImportLink.applyVariants(p, manifest, sink, manifestFile && fileName(manifestFile));
     for (const note of appliedVariants?.notes || []) { notes.push(note); sink.note(note); }
     P().adoptVariantIdentities?.(p, provenance, options.identityBindings);
     // Altium's per-sheet component classes that equal the classes Waffle generates from the linked sheets.
-    for (const {board, note} of AtriumImportLink.settleComponentClasses(p, docs) || []) {
+    for (const {board, note} of WaffleImportLink.settleComponentClasses(p, docs) || []) {
       const line = (board.sourceName || board.name) + " — " + note; notes.push(line); sink.note(line);
     }
     notes.unshift(...linked.notes);
@@ -237,7 +237,7 @@ globalThis.AtriumTranslatorAdapters = (() => {
     }
     provenance.sourceRules = rules(p, options.source_rules === "use", all, designs, sink);
     if (!provenance.pairing && options.role === "library") {
-      const P = globalThis.AtriumLibraryPairing, mismatches = [];
+      const P = globalThis.WaffleLibraryPairing, mismatches = [];
       for (const d of libs) if (d.symbol && d.footprint && P) {
         const {noPad, noPin} = P.difference(P.pinsOf(d), P.padsOf(d.footprint), d.pinMap);
         if (noPad.length || noPin.length) mismatches.push({name: d.name, noPad, noPin});
@@ -251,12 +251,12 @@ globalThis.AtriumTranslatorAdapters = (() => {
     sink.finish();
     // Verify source-filled polygons while the raw board and its source rules can
     // still be compared with the importer’s original whole-board signature.
-    globalThis.AtriumPolygonPour?.adoptSourceCopper(p);
+    globalThis.WafflePolygonPour?.adoptSourceCopper(p);
     P().separate(p,provenance);
     return {model:p,provenance};
   }
   function dbLibImport(files, options, fidelity) {
-    const D = globalThis.AtriumLibraryImportDbLib;
+    const D = globalThis.WaffleLibraryImportDbLib;
     if (!D) throw Error("Database library importer is unavailable in this build.");
     const manifest = files.find(f => /\.(dblib|svndblib)$/i.test(f.name));
     const table = files.find(f => /\.(csv|tsv|txt|xlsx)$/i.test(f.name));
@@ -264,11 +264,11 @@ globalThis.AtriumTranslatorAdapters = (() => {
     const config = manifest ? D.parseDbLib(manifest.bytes, manifest.name) : null;
     const parsedTable = /\.xlsx$/i.test(table.name) ? D.parseXlsx(table.bytes, {sheet: config?.tableName}) : D.parseCsv(table.bytes, table.name);
     const sourceFiles = files.filter(f => /\.(schlib|pcblib|intlib|lbr|kicad_sym|kicad_mod)$/i.test(f.name))
-      .map(f => ({name: f.name, path: f.path || f.name, bytes: f.bytes, sha256: AtriumSourceFile.sha256(f.bytes)}));
+      .map(f => ({name: f.name, path: f.path || f.name, bytes: f.bytes, sha256: WaffleSourceFile.sha256(f.bytes)}));
     const built = D.buildDefinitions({config, rows: parsedTable.rows, headers: parsedTable.headers, sourceFiles,
-      existing: options.existing, fileName: (manifest || table).name, sha256: AtriumSourceFile.sha256((manifest || table).bytes),
+      existing: options.existing, fileName: (manifest || table).name, sha256: WaffleSourceFile.sha256((manifest || table).bytes),
       tableName: parsedTable.sheetName || config?.tableName || ""});
-    const p = A().project(String(options.name || AtriumImportFormats.stem((manifest || table).name)));
+    const p = A().project(String(options.name || WaffleImportFormats.stem((manifest || table).name)));
     p.library = built.library;
     p.importNotes = built.report.notes;
     const provenance = {version: 1, files: files.map(original), pairing: built.report, notes: built.report.notes};

@@ -1,15 +1,15 @@
 "use strict";
 // Web Worker for File › Release… (release.js starts it beside itself). It loads the DOM-free
 // output modules the page has loaded, keeps one copy of the project, and makes one output at a
-// time with AtriumOutputJobs.session, so the fabrication model is built once per release.
-// Messages in:  {type: "init", globals: ["Atrium", ...]}
+// time with WaffleOutputJobs.session, so the fabrication model is built once per release.
+// Messages in:  {type: "init", globals: ["Waffle", ...]}
 //               {type: "project", project}   (replaces the project; the next runs start fresh)
 //               {type: "run", id, set, out, opts: {date, revision}}
 // Messages out: {type: "ready", globals: [...]}  (release.js compares them with the page's)
 //               {type: "result", id, result} | {type: "result", id, error}
-globalThis.AtriumReleaseWorker = (() => {
+globalThis.WaffleReleaseWorker = (() => {
   if (typeof importScripts === "function") importScripts("../workers/design-query-worker-modules.js", "../workers/release-worker-modules.js");
-  const modules = globalThis.AtriumReleaseWorkerModules;
+  const modules = globalThis.WaffleReleaseWorkerModules;
   let project = null;
   const sessions = new Map();
   function init(msg) {
@@ -25,7 +25,7 @@ globalThis.AtriumReleaseWorker = (() => {
     return loaded;
   }
   async function run(msg) {
-    const J = globalThis.AtriumOutputJobs;
+    const J = globalThis.WaffleOutputJobs;
     if (!J || !project) throw Error("The output worker is not ready.");
     const set = msg.set, key = JSON.stringify([set.board, set.panel, set.fabProfile, set.folder, set.revision, set.package, msg.opts?.date, msg.opts?.revision]);
     let s = sessions.get(key);

@@ -9,7 +9,7 @@ const {webcrypto} = require("node:crypto");
 Object.defineProperty(globalThis, "crypto", {value: webcrypto, configurable: true});
 require("../../app/project/collab-transport.js");
 require("../../app/project/collab-pair.js");
-const T = globalThis.AtriumCollabTransport, P = globalThis.AtriumCollabPair;
+const T = globalThis.WaffleCollabTransport, P = globalThis.WaffleCollabPair;
 const tick = (ms = 0) => new Promise(r => setTimeout(r, ms));
 async function until(test, what, ms = 5000) {
   const end = Date.now() + ms;

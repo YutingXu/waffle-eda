@@ -39,7 +39,7 @@ class EndToEnd(Client, unittest.TestCase):
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
         self.addCleanup(self.stop)
         self.seq = 0
-        self.request("initialize", {"protocolVersion": "2025-06-18", "clientInfo": {"name": "AtriumE2E", "version": "1"}, "capabilities": {}})
+        self.request("initialize", {"protocolVersion": "2025-06-18", "clientInfo": {"name": "WaffleE2E", "version": "1"}, "capabilities": {}})
         self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
 
     def stop(self):

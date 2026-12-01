@@ -1,5 +1,5 @@
 "use strict";
-// AtriumSpice: a small clean-room SPICE netlist parser and modified-nodal-analysis simulator.
+// WaffleSpice: a small clean-room SPICE netlist parser and modified-nodal-analysis simulator.
 // DOM-free and dependency-free: it runs in the SPICE extension's sandboxed worker, under Node or
 // JavaScriptCore (tests/spice.cjs, cli.js) and anywhere else plain JavaScript runs.
 //   Devices:  R C L V I, E (VCVS) F (CCCS) G (VCCS) H (CCVS), D (Shockley + RS, CJO, BV),
@@ -139,7 +139,7 @@
   }
 
   // Bname n+ n- V=expr | I=expr | Q=expr, the expression bare, in {braces} or in 'quotes'.
-  const EX = () => (typeof require === "function" ? require("./expr.js") : globalThis.AtriumSpiceExpr) || fail("expr.js is not loaded.");
+  const EX = () => (typeof require === "function" ? require("./expr.js") : globalThis.WaffleSpiceExpr) || fail("expr.js is not loaded.");
   function behaviouralCard(t, where) {
     const m = /^(\S+)\s+(\S+)\s+(\S+)\s+([viq])\s*=\s*([^]+)$/i.exec(t) || fail(where + ": a B source reads Bname n+ n- V=expr, I=expr or Q=expr.");
     let src = m[5].trim();
@@ -759,5 +759,5 @@
   }
   const api = {version: "1.0.0", VT, num, eng, parse, simulate, signal, mag, db, phase, at, solveReal, solveComplex};
   if (typeof module === "object" && module && module.exports) module.exports = api;
-  if (typeof globalThis === "object" && globalThis) globalThis.AtriumSpice = api;
+  if (typeof globalThis === "object" && globalThis) globalThis.WaffleSpice = api;
 })();

@@ -5,7 +5,7 @@ for (const name of ["model","sch-objects","hierarchy","board-shape","board-shape
   "pdf-fonts","altium-typefaces","altium-ids","source-file","sch-import","pcb-import","pcb-appearance","library-import-altium",
   "sexpr","import-kicad","import-eagle","sch-appearance","import-link","io","import-rules","translator-table","translator-registry","translator-provenance","translator-adapters","translators"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
 
-const T = AtriumTranslators, P = AtriumTranslatorProvenance;
+const T = WaffleTranslators, P = WaffleTranslatorProvenance;
 const fixture = path.join(__dirname,"../fixtures");
 const encoded = (name,text) => ({name,bytes:new TextEncoder().encode(text)});
 const row = (report,kind) => report.kinds.find(r=>r.kind===kind);
@@ -14,14 +14,14 @@ const read = (folder,name) => ({name,bytes:new Uint8Array(fs.readFileSync(path.j
 const json = value => JSON.parse(JSON.stringify(value));
 const altium = path.join(fixture,"altium","pidp11-io-expander");
 const design = ["PCB-PiDP11IOExpander.PrjPcb","PiDP11IOExpander.SchDoc","PiDP11IOExpander.PcbDoc"].map(n=>read(altium,n));
-const hashes = design.map(f=>AtriumSourceFile.sha256(f.bytes));
+const hashes = design.map(f=>WaffleSourceFile.sha256(f.bytes));
 assert.throws(()=>T.import([encoded("Empty.PrjPcb","[Design]\nVersion=1.0\n")]), /The project manifest lists no supported documents/);
 const result = T.import(design,{source_rules:"use"}), {model,report,provenance} = result;
-Atrium.validate(model);
+Waffle.validate(model);
 const owners = p => [p.id, ...p.library.map(d => d.id), ...p.documents.flatMap(d => [d.id, ...d.items.map(i => i.id)])];
 const nativeIds = new Set(owners(model));
 assert.equal(nativeIds.size, owners(model).length);
-assert.ok([...nativeIds].every(AtriumUUID.isV7), "the real Altium import adopts UUIDv7 owners and objects");
+assert.ok([...nativeIds].every(WaffleUUID.isV7), "the real Altium import adopts UUIDv7 owners and objects");
 const independent = T.import(design,{source_rules:"use"});
 assert.ok(owners(independent.model).every(id => !nativeIds.has(id)), "independent adoption creates different native IDs");
 assert.deepEqual(independent.provenance.identityBindings.map(row => row[0]), provenance.identityBindings.map(row => row[0]));
@@ -34,7 +34,7 @@ const matched = compare.match(model, independent.model);
 assert.ok(parts.every(i => matched.items.has(i.id)), "independent imports compare their source-equivalent components");
 assert.deepEqual(provenance.files.map(f=>f.sha256),hashes);
 assert.notStrictEqual(provenance.files[0].bytes,design[0].bytes);
-assert.deepEqual(provenance.files.map(f=>AtriumSourceFile.sha256(f.bytes)),hashes);
+assert.deepEqual(provenance.files.map(f=>WaffleSourceFile.sha256(f.bytes)),hashes);
 assert.equal(model.documents.length,2);
 for (const d of model.documents) {
   assert.equal(counts(report.modelObjects,d.kind),d.items.length);
@@ -53,7 +53,7 @@ const part = board.items.find(i=>i.kind==="part" && board.pcbDrawing.annotations
 const cleanBoard = model.documents.find(d=>d.id===board.id), cleanPart = cleanBoard.items.find(i=>i.id===part.id);
 assert.ok(cleanBoard.ruleCheckSelection.batch.includes("viaStyle"));
 assert.ok(!("sourceRuleChecks" in cleanBoard) && board.sourceRuleChecks.kinds.length===41);
-assert.deepEqual(AtriumPCBAppearance.sourceLabels(cleanBoard,cleanPart),AtriumPCBAppearance.sourceLabels(board,part));
+assert.deepEqual(WafflePCBAppearance.sourceLabels(cleanBoard,cleanPart),WafflePCBAppearance.sourceLabels(board,part));
 assert.ok(JSON.stringify(model).indexOf("componentbodies6/data#")<0);
 const edited = json(model), editedBoard = edited.documents.find(d=>d.id===board.id);
 editedBoard.items.reverse();
@@ -66,16 +66,16 @@ assert.equal(rb.items.find(i=>i.id===part.id).sourceRecord,part.sourceRecord);
 assert.deepEqual(rb.pcbDrawing.annotations[part.sourceRecord],editedPart.boardLabels);
 assert.ok(!rb.items.some(i=>i.id===removed.id));
 assert.equal(board.items.find(i=>i.id===part.id).x,cleanPart.x);
-assert.deepEqual(design.map(f=>AtriumSourceFile.sha256(f.bytes)),hashes);
+assert.deepEqual(design.map(f=>WaffleSourceFile.sha256(f.bytes)),hashes);
 
 // Restored style tables in older saved sheets used the original Record:Role primary key.
 const oldSheetProject=json(orig), oldSheet=oldSheetProject.documents.find(d=>d.kind==="schematic");
-const wire=oldSheet.items.find(i=>i.kind==="wire"), key=AtriumSchAppearance.sourceKey(wire);
+const wire=oldSheet.items.find(i=>i.kind==="wire"), key=WaffleSchAppearance.sourceKey(wire);
 oldSheet.schRestored={sheet:oldSheet.schDrawing,items:{[key]:{paint:{ink:"#012345"}}},definitions:{}};
 delete oldSheet.schDrawing;
 const styleGroup={version:1,files:[]}; P.separate(oldSheetProject,styleGroup);
 assert.ok(!Object.hasOwn(oldSheet.schRestored.items,key));
-assert.equal(AtriumSchAppearance.displayItem(oldSheet,wire).schPaint.ink,"#012345");
+assert.equal(WaffleSchAppearance.displayItem(oldSheet,wire).schPaint.ink,"#012345");
 const oldMap=P.toLegacy(oldSheetProject,styleGroup).documents.find(d=>d.id===oldSheet.id).schRestored.items;
 assert.deepEqual(oldMap,{[key]:{paint:{ink:"#012345"}}});
 
@@ -90,12 +90,12 @@ const twoStyles=coexist.documents.find(d=>d.kind==="schematic");
 twoStyles.sheetOrigin="bottom-left"; twoStyles.netNaming="first-pin";
 twoStyles.schRestored={sheet:twoStyles.schDrawing,items:{[wire.id]:{paint:{ink:"#ff00ff"}},[key]:{paint:{ink:"#abcdef"}}},definitions:{}};
 const originalShape=json(coexist), group={version:1,files:[]}; P.separate(coexist,group);
-assert.equal(AtriumSchAppearance.displayItem(twoStyles,twoStyles.items.find(i=>i.id===wire.id)).schPaint.ink,"#ff00ff");
+assert.equal(WaffleSchAppearance.displayItem(twoStyles,twoStyles.items.find(i=>i.id===wire.id)).schPaint.ink,"#ff00ff");
 assert.deepEqual(json(P.toLegacy(coexist,group)),originalShape);
 const hidden=cleanBoard.items.find(i=>i.ref==="J4");
 assert.equal(hidden.hiddenBoardLabels.length,2);
-assert.deepEqual(AtriumPCBAppearance.sourceLabels(cleanBoard,hidden),[]);
-assert.deepEqual(AtriumPCBAppearance.sourceLabels(cleanBoard,{...hidden,showRef:true}).map(r=>r.field),["ref"]);
+assert.deepEqual(WafflePCBAppearance.sourceLabels(cleanBoard,hidden),[]);
+assert.deepEqual(WafflePCBAppearance.sourceLabels(cleanBoard,{...hidden,showRef:true}).map(r=>r.field),["ref"]);
 assert.ok(cleanPart.boardLabels.some(r=>r.sourceTextBox?.writingOffset?.length===2));
 
 const raw = [
@@ -134,7 +134,7 @@ const native=parseRegions(records), nDoc=native.model.documents[0];
 assert.equal(row(native.report,"Stored fill region").kept,2);
 const nativeZone=nDoc.items.find(i=>i.kind==="polygon");
 const keptIsland=nDoc.pcbDrawing.pours.find(r=>r.polygon===nativeZone.id);
-assert.deepEqual(AtriumPCBPours.nativeContours(keptIsland),[[[10000.25,25000.5],[100000,25000.5],[100000,125000]]]);
+assert.deepEqual(WafflePCBPours.nativeContours(keptIsland),[[[10000.25,25000.5],[100000,25000.5],[100000,125000]]]);
 assert.equal(nDoc.items.find(i=>i.id===nativeZone.id).sourcePourOver,undefined);
 assert.deepEqual(P.toLegacy(native.model,native.provenance).documents[0].items.find(i=>i.id===nativeZone.id).sourcePourOver,{style:2,sameNet:false});
 assert.deepEqual(row(native.report,"Compatibility rule mirror").references.map(r=>[r.status,r.source.object]),[["dropped","line 7"]]);
@@ -151,7 +151,7 @@ assert.deepEqual(row(sheet.report,"Image").references[0].source,{file:"Evidence.
 // raw multi-file reader remains usable by consumers which only provide a suffix.
 for (const [format,originalName,selectedName] of [["kicad","demo.kicad_pcb","outline.design"],["eagle","demo-eagle.brd","layout.xml"]]) {
   const input=read(path.join(fixture,"import"),originalName);
-  const old=AtriumImportFormats.readSet([input])[0], renamed=AtriumImportFormats.readSet([{...input,name:selectedName}],{formatFor:()=>format})[0];
+  const old=WaffleImportFormats.readSet([input])[0], renamed=WaffleImportFormats.readSet([{...input,name:selectedName}],{formatFor:()=>format})[0];
   assert.equal(renamed.documents[0].sourceName,selectedName);
   assert.deepEqual(renamed.documents[0].items.map(i=>i.kind),old.documents[0].items.map(i=>i.kind));
 }
@@ -159,19 +159,19 @@ const libraryRule="RULEKIND=Width|NAME=Library constraint|ENABLED=TRUE|SCOPE1EXP
 const libraryFile=encoded("Rule.PcbLib","|RECORD=Library\r\n|RECORD=Component|PATTERN=Part|HEIGHT=1mm\r\n|RECORD=Rule|"+libraryRule+"\r\n");
 const importedLibrary=T.import([{...libraryFile,path:"libs/Rule.PcbLib"}]);
 const libraryNote=importedLibrary.provenance.libraryRules[0];
-assert.equal(libraryNote.sha256,AtriumSourceFile.sha256(libraryFile.bytes));
+assert.equal(libraryNote.sha256,WaffleSourceFile.sha256(libraryFile.bytes));
 assert.deepEqual(libraryNote.source,{file:"libs/Rule.PcbLib",object:"line 3"});
 assert.equal(libraryNote.text,libraryRule);
 assert.ok(!JSON.stringify(importedLibrary.model).includes(libraryRule));
 assert.ok(!JSON.stringify(importedLibrary.report).includes(libraryRule));
-const asProject={...importedLibrary.model,documents:[Atrium.sheet("pcb","Board")]};
+const asProject={...importedLibrary.model,documents:[Waffle.sheet("pcb","Board")]};
 const written=P.toLegacy(asProject,importedLibrary.provenance);
 assert.ok(written.importNotes.includes(libraryNote.prefix+" "+libraryRule));
 assert.ok(!written.documents[0].sourceRules?.length);
 asProject.importNotes=asProject.importNotes.filter(note=>note!==libraryNote.summary);
 assert.ok(!P.toLegacy(asProject,importedLibrary.provenance).importNotes.some(note=>note.includes(libraryRule)));
 
-const enclosure=Atrium.project("Enclosure"), d=enclosure.documents[1], step="ISO-10303-21;\nEND-ISO-10303-21;";
+const enclosure=Waffle.project("Enclosure"), d=enclosure.documents[1], step="ISO-10303-21;\nEND-ISO-10303-21;";
 d.mcad={enclosure:{name:"housing.step",digest:"source-A",text:step}};
 const savedGroup={version:1,files:[]}; P.separate(enclosure,savedGroup);
 assert.equal(d.mcad.enclosure.text,undefined);
@@ -180,20 +180,20 @@ d.mcad.enclosure.digest="replacement";
 assert.equal(P.toLegacy(enclosure,savedGroup).documents[1].mcad.enclosure.text,undefined);
 for (const name of ["polygon-pour", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "import-sidecars"])
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-const F = AtriumFormat2, M = AtriumFormat2Model, S = AtriumImportSidecars;
+const F = WaffleFormat2, M = WaffleFormat2Model, S = WaffleImportSidecars;
 const converted = M.fromEditor(result, {entryDocument:model.documents[0].id});
 const anotherProjection = M.fromEditor(result, {entryDocument:model.documents[0].id});
 const memberProofs = conversion => conversion.residuals.filter(proof => proof.owner !== model.id);
 assert.ok(memberProofs(converted).some(proof => proof.recordKind === "shape" && proof.property.startsWith("/footprint/shapes/")));
 assert.deepEqual(memberProofs(anotherProjection), memberProofs(converted),
   "the original source yields identical precision addresses despite fresh native wrapper IDs");
-const permuted = Atrium.clone(model);
+const permuted = Waffle.clone(model);
 for (const def of permuted.library) def.footprint?.shapes?.reverse();
 const shapeProofs = conversion => memberProofs(conversion).filter(proof => proof.recordKind === "shape")
   .map(proof => proof.fingerprint).sort();
 assert.deepEqual(shapeProofs(M.fromEditor({...result, model:permuted})), shapeProofs(converted),
   "reordering unnamed footprint shapes retains their scoped source proof addresses");
-const indexed = T.import(design), standalone = Atrium.clone(indexed.model);
+const indexed = T.import(design), standalone = Waffle.clone(indexed.model);
 const copper = standalone.documents.find(doc => doc.kind === "pcb").pcbDrawing.pours;
 assert.ok(copper.some(region => region.source === "altium" && region.links?.length), "the project has indexed copper contacts");
 for (const region of copper) if (region.source === "altium" && region.polygon != null) region.links = [];
@@ -220,7 +220,7 @@ for (const member of converted.files.slice(1)) {
 const savedImports = S.prepareSync([{documents:model.documents.map(doc => doc.id), names:design.map(f => f.name),
   report, provenance:converted.provenance}]);
 const ref = savedImports.refs[0], restoredImport = S.restore(S.parse(savedImports.files.get(ref.path), ref));
-assert.ok(AtriumUUID.isV7(ref.id));
+assert.ok(WaffleUUID.isV7(ref.id));
 assert.equal(JSON.parse(new TextDecoder().decode(savedImports.files.get(ref.path)).split("\n")[0]).id, ref.id);
 assert.deepEqual(restoredImport.provenance.identityBindings, provenance.identityBindings);
 const reopenedOriginal = T.import(design, {source_rules:"use", identityBindings:restoredImport.provenance.identityBindings});
@@ -233,7 +233,7 @@ const signalBoard = signalImport.model.documents[0];
 const signalRows = signalImport.model.signals.signals;
 const partIds = new Set(signalBoard.items.filter(item => item.kind === "part").map(item => item.id));
 assert.equal(signalRows.length, 2);
-assert.ok(signalRows.every(signal => AtriumUUID.isV7(signal.id)));
+assert.ok(signalRows.every(signal => WaffleUUID.isV7(signal.id)));
 const ends = signalRows.flatMap(signal => (signal.paths || []).flatMap(p => [p.from.part, p.to.part]));
 assert.equal(ends.length, 8);
 assert.ok(ends.every(id => partIds.has(id)), "source signal endpoints use the adopted PCB part IDs");
@@ -249,7 +249,7 @@ const profileInput = [encoded("Profile.PrjPcb", [
 ].join("\n")), design[2]];
 const profileImport = T.import(profileInput);
 const [profileJob] = profileImport.model.outputJobs;
-assert.ok(AtriumUUID.isV7(profileJob.id) && AtriumUUID.isV7(profileJob.outputs[0].id));
+assert.ok(WaffleUUID.isV7(profileJob.id) && WaffleUUID.isV7(profileJob.outputs[0].id));
 assert.equal(profileJob.board, profileImport.model.documents[0].id);
 const profileAgain = T.import(profileInput, {identityBindings:profileImport.provenance.identityBindings});
 assert.deepEqual(profileAgain.model.outputJobs, profileImport.model.outputJobs);
@@ -268,27 +268,27 @@ assert.deepEqual(profileAgain.model.outputJobs, profileImport.model.outputJobs);
   const firstPart = pcb.items.find(i => i.kind === "part");
   const sheetClass = sch.name.replace(/\.[^.]+$/, "");
   copy.model.rules.list.push({
-    id: AtriumUUID.next(), type: "clearance", name: "SheetClearance", comment: "", enabled: true, priority: 1, gap: 0.35,
-    scope: AtriumDesignQueryRecord.selector("componentclass", sheetClass),
-    scope2: AtriumDesignQueryRecord.selector("all")
+    id: WaffleUUID.next(), type: "clearance", name: "SheetClearance", comment: "", enabled: true, priority: 1, gap: 0.35,
+    scope: WaffleDesignQueryRecord.selector("componentclass", sheetClass),
+    scope2: WaffleDesignQueryRecord.selector("all")
   });
-  const poly = AtriumPolygonPour.make([[0, 0], [10, 0], [10, 10], [0, 10]], {net: firstPart?.pinNets?.[Object.keys(firstPart.pinNets || {})[0]] || "", layer: "Top"});
+  const poly = WafflePolygonPour.make([[0, 0], [10, 0], [10, 10], [0, 10]], {net: firstPart?.pinNets?.[Object.keys(firstPart.pinNets || {})[0]] || "", layer: "Top"});
   pcb.items.push(poly);
-  AtriumPolygonPour.apply(pcb, defs, {project: copy.model});
-  const savedSignals = AtriumFormat2Model.fromEditor(withAltium, {provenance: signalImport.provenance});
-  const rootSignals = AtriumFormat2Model.manifest(AtriumFormat2.parse(AtriumFormat2.serialize(savedSignals.manifest), {kind: "project"}));
+  WafflePolygonPour.apply(pcb, defs, {project: copy.model});
+  const savedSignals = WaffleFormat2Model.fromEditor(withAltium, {provenance: signalImport.provenance});
+  const rootSignals = WaffleFormat2Model.manifest(WaffleFormat2.parse(WaffleFormat2.serialize(savedSignals.manifest), {kind: "project"}));
   assert.deepEqual(rootSignals.project.signals.tags, withAltium.signals.tags);
 
-  const savedCopper = AtriumFormat2Model.fromEditor(copy);
-  const mem = new Map(savedCopper.files.map(f => [f.path, AtriumFormat2.serialize(f.file)]));
-  const root = AtriumFormat2Model.manifest(AtriumFormat2.parse(mem.get(savedCopper.manifestPath), {kind: "project"}));
+  const savedCopper = WaffleFormat2Model.fromEditor(copy);
+  const mem = new Map(savedCopper.files.map(f => [f.path, WaffleFormat2.serialize(f.file)]));
+  const root = WaffleFormat2Model.manifest(WaffleFormat2.parse(mem.get(savedCopper.manifestPath), {kind: "project"}));
   const reopened = {...root.project, documents: [], library: []};
   for (const ref of root.members) {
-    const parsed = AtriumFormat2.parse(mem.get(ref.path), {kind: ref.kind, id: ref.id});
-    if (ref.kind === "library") reopened.library.push(AtriumFormat2Model.library(parsed));
-    else reopened.documents.push(AtriumFormat2Model.document(parsed, {name: ref.name}));
+    const parsed = WaffleFormat2.parse(mem.get(ref.path), {kind: ref.kind, id: ref.id});
+    if (ref.kind === "library") reopened.library.push(WaffleFormat2Model.library(parsed));
+    else reopened.documents.push(WaffleFormat2Model.document(parsed, {name: ref.name}));
   }
   const rboard = reopened.documents.find(d => d.kind === "pcb");
-  assert.equal(AtriumPolygonPour.state(rboard, new Map(reopened.library.map(d => [d.id, d])), {project: reopened}), "source");
+  assert.equal(WafflePolygonPour.state(rboard, new Map(reopened.library.map(d => [d.id, d])), {project: reopened}), "source");
 }
 console.log("Design translators: licensed Altium source records and edited projections pass.");

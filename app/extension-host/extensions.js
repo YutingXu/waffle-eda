@@ -1,6 +1,6 @@
 "use strict";
-if (!globalThis.AtriumSHA256 && typeof require === "function") require("../core/sha256.js");
-if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleSHA256 && typeof require === "function") require("../core/sha256.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
 // Extension host for Waffle (main thread): registry, lazy activation, the worker
 // pools that run extension code, declarative UI contributions and the Extensions
 // manager. Startup reads the built-in and installed manifests for their contributions.
@@ -14,7 +14,7 @@ if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/
 // extension code has no network at all; network:<host> requests are made by the host.
 // Messages from a worker are bound to the worker's own channel: ids inside messages
 // are never trusted.
-globalThis.AtriumExtensions = (() => {
+globalThis.WaffleExtensions = (() => {
   const doc = globalThis.document?.createElement ? globalThis.document : null;
   const paletteKeys = ["insertItems","paletteCommands","searchProviders","mathFunctions"];
   const paletteDeclared = c => paletteKeys.some(k => c?.[k] !== undefined);
@@ -33,7 +33,7 @@ globalThis.AtriumExtensions = (() => {
   async function notebookModule(name,file) {
     if (globalThis[name]) return globalThis[name];
     if (!doc && typeof require === "function") {require("./" + file + ".js"); return globalThis[name];}
-    return globalThis.AtriumLazy.need(name);
+    return globalThis.WaffleLazy.need(name);
   }
   if (!doc && typeof require === "function") {
     require("./extension-palette-declarations.js");
@@ -44,9 +44,9 @@ globalThis.AtriumExtensions = (() => {
   const GRANTS = "atrium.ext.grants.v1", SAFE_MODE = "atrium.ext.safe-mode";
   // How a permission reaches the design or the computer, shown as a chip next to it.
   const permissionKind = p => p === "read:project" || p === "read:motion" ? ["Reads", "info"] : p === "propose:edits" ? ["You review", "success"]
-    : p === "write:edits" ? ["Changes", "warning"] : p === "run:external" ? ["Runs programs", "danger"] : AtriumAPI.isNetworkPermission(p) ? ["Network", "warning"]
+    : p === "write:edits" ? ["Changes", "warning"] : p === "run:external" ? ["Runs programs", "danger"] : WaffleAPI.isNetworkPermission(p) ? ["Network", "warning"]
     : p === "outputs:write" ? ["Saves files", "info"] : ["Interface", "muted"];
-  const describePermission = p => AtriumAPI.describePermission(p);
+  const describePermission = p => WaffleAPI.describePermission(p);
   // exportBytes: a binary files.export payload (bytes, not text) may exceed messageChars up to this.
   const LIMITS = {callsPerSecond: 2000, logsPerSecond: 50, messageChars: 16e6, exportBytes: 128e6, batchMessages: 5000, viewChars: 1e6, slowMs: 1000};
   const MENUS = ["file", "edit", "view", "project", "place", "tools", "reports", "help", "panels", "activeBar"];
@@ -82,7 +82,7 @@ globalThis.AtriumExtensions = (() => {
   const canonical = v => Array.isArray(v) ? "[" + v.map(canonical).join(",") + "]"
     : v && typeof v === "object" ? "{" + Object.keys(v).sort().map(k => JSON.stringify(k) + ":" + canonical(v[k])).join(",") + "}"
     : JSON.stringify(v) ?? "null";
-  const sha256 = text => globalThis.AtriumSHA256.text(String(text));
+  const sha256 = text => globalThis.WaffleSHA256.text(String(text));
   // The digest a project bundle is trusted under: manifest (permissions, activation) and every file.
   const bundleDigest = (manifest, files) => "sha256:" + sha256(canonical([manifest, files || {}]));
   const later = fn => (globalThis.requestIdleCallback ? requestIdleCallback(fn, {timeout: 1000}) : setTimeout(fn, 50));
@@ -101,7 +101,7 @@ globalThis.AtriumExtensions = (() => {
           typeof provider.entry !== "string" || !/^[a-zA-Z0-9_/-]+\.js$/.test(provider.entry) ||
           provider.entry.startsWith("/") || files && typeof files[norm(provider.entry)] !== "string" ||
           !Array.isArray(provider.hosts) || provider.hosts.length > 3 || new Set(provider.hosts).size !== provider.hosts.length ||
-          provider.hosts.some(host => typeof host !== "string" || !AtriumAPI.isNetworkPermission("network:" + host) || !permissions.includes("network:" + host)))
+          provider.hosts.some(host => typeof host !== "string" || !WaffleAPI.isNetworkPermission("network:" + host) || !permissions.includes("network:" + host)))
         fail("each AI provider needs a unique id, label, source file and its declared network hosts.");
       if (provider.auth !== undefined && (!["bearer", "x-api-key"].includes(provider.auth) ||
           provider.hosts.length !== 1 || provider.hosts[0] === "localhost"))
@@ -152,20 +152,20 @@ globalThis.AtriumExtensions = (() => {
     if (typeof m.id !== "string" || !/^[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)+$/i.test(m.id) || m.id.length > 80) fail("id must look like publisher.name.");
     if (typeof m.name !== "string" || !m.name.trim()) fail("name is required.");
     if (typeof m.version !== "string" || !/^\d+\.\d+\.\d+([-+][\w.-]+)?$/.test(m.version)) fail("version must be semantic, e.g. 1.0.0.");
-    if (Number(String(m.apiVersion).replace(/^\^/, "")) !== AtriumAPI.VERSION) fail("apiVersion " + m.apiVersion + " is not supported (this editor provides " + AtriumAPI.VERSION + ").");
+    if (Number(String(m.apiVersion).replace(/^\^/, "")) !== WaffleAPI.VERSION) fail("apiVersion " + m.apiVersion + " is not supported (this editor provides " + WaffleAPI.VERSION + ").");
     if (typeof m.main !== "string" || !/\.js$/.test(m.main)) fail("main must name a .js file.");
     if (files && typeof files[norm(m.main)] !== "string") fail("main file " + m.main + " is missing from the package.");
     const events = m.activationEvents ?? [];
     if (!Array.isArray(events) || events.some(e => typeof e !== "string" || !/^(\*|onStartup|onCommand:[\w.-]+|onDocumentKind:(pcb|schematic)|onView:[\w.-]+)$/.test(e))) fail("activationEvents must use onStartup, onCommand:id, onDocumentKind:pcb|schematic or onView:id.");
     const perms = m.permissions ?? [];
-    if (!Array.isArray(perms) || !perms.every(AtriumAPI.isManifestPermission))
-      fail("permissions may list " + AtriumAPI.PERMISSIONS.join(", ") + " and network:<exact host>.");
+    if (!Array.isArray(perms) || !perms.every(WaffleAPI.isManifestPermission))
+      fail("permissions may list " + WaffleAPI.PERMISSIONS.join(", ") + " and network:<exact host>.");
     const c = m.contributes ?? {};
     if (typeof c !== "object" || Array.isArray(c)) fail("contributes must be an object.");
     validateAIProviders(c.aiProviders, perms, files, fail);
-    if (!opts.parked && paletteDeclared(c) && globalThis.AtriumExtensionPaletteDeclarations) AtriumExtensionPaletteDeclarations.validate(m, files, fail);
-    if (!opts.parked && c.widgets !== undefined && globalThis.AtriumExtensionWidgetDeclarations) {
-      AtriumExtensionWidgetDeclarations.validate(m);
+    if (!opts.parked && paletteDeclared(c) && globalThis.WaffleExtensionPaletteDeclarations) WaffleExtensionPaletteDeclarations.validate(m, files, fail);
+    if (!opts.parked && c.widgets !== undefined && globalThis.WaffleExtensionWidgetDeclarations) {
+      WaffleExtensionWidgetDeclarations.validate(m);
     }
     if (c.commands != null && (!Array.isArray(c.commands) || c.commands.length > 128)) fail("contributes.commands must be a list of at most 128 commands.");
     for (const cmd of c.commands || []) {
@@ -291,11 +291,11 @@ globalThis.AtriumExtensions = (() => {
     if (!n) return;
     host?.info?.(n === 1 ? "An extension was skipped: see Window › Messages." : n + " extensions were skipped: see Window › Messages.");
     const put = M => M.update("Extensions", rows);
-    if (globalThis.AtriumMessages) put(globalThis.AtriumMessages); else globalThis.AtriumLazy?.need?.("AtriumMessages").then(put, () => {});
+    if (globalThis.WaffleMessages) put(globalThis.WaffleMessages); else globalThis.WaffleLazy?.need?.("WaffleMessages").then(put, () => {});
   }
   function loadBuiltins() {
     const state = ls.get(BUILTIN_STATE, {});
-    const entries = globalThis.AtriumBuiltinExtensionManifests ?? [];
+    const entries = globalThis.WaffleBuiltinExtensionManifests ?? [];
     for (const b of entries) {
       try {
         const manifest = clone(b.manifest);
@@ -315,7 +315,7 @@ globalThis.AtriumExtensions = (() => {
       script.src = scriptBase ? new URL(path, scriptBase).href : path;
       script.onload = () => {
         script.remove();
-        const packages = globalThis.AtriumBuiltinExtensionPackages, files = packages?.[id];
+        const packages = globalThis.WaffleBuiltinExtensionPackages, files = packages?.[id];
         if (files) { delete packages[id]; resolve(files); }
         else reject(failed());
       };
@@ -390,16 +390,16 @@ globalThis.AtriumExtensions = (() => {
   // A pool is one worker and the single principal it runs: an extension ("ext:<id>")
   // or one console script run ("script:<n>").
   function workerSource(config, viaPort) {
-    const main = globalThis.AtriumExtensionHostWorker;
+    const main = globalThis.WaffleExtensionHostWorker;
     if (typeof main !== "function") throw Error("The extension host runtime is unavailable.");
-    const call = "(" + main.toString() + ")(self, " + AtriumAPI.facade.toString() + ", " + JSON.stringify(config);
+    const call = "(" + main.toString() + ")(self, " + WaffleAPI.facade.toString() + ", " + JSON.stringify(config);
     if (!viaPort) return '"use strict";\n' + call + ");\n";
     // In the sandbox the first message carries the worker's private MessagePort.
     return '"use strict";\nself.addEventListener("message", function boot(ev) {\n  if (!ev.data || !ev.data.port) return;\n' +
       '  self.removeEventListener("message", boot);\n  ' + call + ", ev.data.port);\n});\n";
   }
   function loadRuntime() {
-    if (globalThis.AtriumExtensionHostWorker || !doc) return Promise.resolve();
+    if (globalThis.WaffleExtensionHostWorker || !doc) return Promise.resolve();
     return new Promise((resolve, reject) => {
       const s = doc.createElement("script");
       s.src = new URL("workers/extension-host-worker.js", scriptBase).href;
@@ -495,7 +495,7 @@ globalThis.AtriumExtensions = (() => {
     if (!p.queue.length || !p.worker) { p.queue.length = 0; p.moving = []; return; }
     const batch = p.queue, transfer = p.moving; p.queue = []; p.moving = [];
     stats.batchesOut++; stats.messagesOut += batch.length;
-    if (globalThis.AtriumDiagnostics?.performance) for (const message of batch) p.requests.get(message.cid)?.timing?.start();
+    if (globalThis.WaffleDiagnostics?.performance) for (const message of batch) p.requests.get(message.cid)?.timing?.start();
     try { p.worker.postMessage({batch}, transfer); }
     catch {
       // One uncloneable reply must not drop the rest of the batch: send each message on
@@ -508,7 +508,7 @@ globalThis.AtriumExtensions = (() => {
   }
   async function start(p) {
     if (p.worker) return p.ready;
-    const timing = globalThis.AtriumDiagnostics?.performance?.begin("extensions", "load");
+    const timing = globalThis.WaffleDiagnostics?.performance?.begin("extensions", "load");
     let w;
     try {
       await loadRuntime();
@@ -597,7 +597,7 @@ globalThis.AtriumExtensions = (() => {
         if (e) { e.strikes++; log(e, "error", "Stopped: exceeded the " + timeoutMs + " ms time limit."); if (e.strikes >= 3) setEnabled(e.id, false, "Disabled after repeated time-outs."); }
         stop(p, (e?.manifest.name || "A script") + " exceeded its " + timeoutMs + " ms time limit and its worker was stopped.");
       };
-      const performance = globalThis.AtriumDiagnostics?.performance;
+      const performance = globalThis.WaffleDiagnostics?.performance;
       const timing = message.t === "script" ? performance?.queue("automation", "command") : performance?.queue("extensions", "request");
       const entry = {timer: setTimeout(fire, timeoutMs), slow: setTimeout(() => slowNotice(p, owner, true), LIMITS.slowMs), timing,
         resolve: v => { timing?.ready(); done("completed"); resolve(v); },
@@ -780,10 +780,10 @@ globalThis.AtriumExtensions = (() => {
       let res;
       try {
         if (p.ai?.auth) {
-          const account = p.ai.account, load = globalThis.AtriumHost?.aiCredential;
+          const account = p.ai.account, load = globalThis.WaffleHost?.aiCredential;
           let key, error;
           if (typeof load === "function") {
-            try { key = await load.call(globalThis.AtriumHost,"load",account); }
+            try { key = await load.call(globalThis.WaffleHost,"load",account); }
             catch { error = aiError("credential_unavailable","The system credential store is unavailable."); }
           } else error = aiError("credential_unavailable","The system credential store is unavailable.");
           if (!p.worker || !p.nets.has(id) || !p.ai.available()) throw aiError("stale_source","The AI permission or project changed.");
@@ -822,14 +822,14 @@ globalThis.AtriumExtensions = (() => {
 
   // ------------------------------------------------------------- API binding
   function hostAdapter() {
-    if (!host) throw Error("Extensions need the editor. AtriumExtensions.attach(host) has not been called.");
+    if (!host) throw Error("Extensions need the editor. WaffleExtensions.attach(host) has not been called.");
     return host;
   }
   function makeCore(id, permissions, extra = {}) {
     const e = exts.get(id);
-    const core = AtriumAPI.create(hostAdapter(), {
+    const core = WaffleAPI.create(hostAdapter(), {
       async inspectMotion(action, args) {
-        const D = globalThis.AtriumMotionDiagnostics ?? await globalThis.AtriumLazy?.need("AtriumMotionDiagnostics");
+        const D = globalThis.WaffleMotionDiagnostics ?? await globalThis.WaffleLazy?.need("WaffleMotionDiagnostics");
         if (!D) throw Error("Motion diagnostics are unavailable.");
         return D.inspect(action, args);
       },
@@ -862,8 +862,8 @@ globalThis.AtriumExtensions = (() => {
     const bytes = m ? fromBase64(m[1]) : new TextEncoder().encode(data);
     return bytes.buffer.byteLength === bytes.byteLength ? bytes.buffer : bytes.slice().buffer;
   }
-  const toBase64 = u8 => globalThis.AtriumBase64.encode(u8);
-  const fromBase64 = text => globalThis.AtriumBase64.decode(text);
+  const toBase64 = u8 => globalThis.WaffleBase64.encode(u8);
+  const fromBase64 = text => globalThis.WaffleBase64.decode(text);
   const asData = bytes => "data:application/octet-stream;base64," + toBase64(bytes);
   // How an extension's change reaches the design: write:edits applies it (asking the
   // first time); propose:edits shows the review dialog; otherwise it is refused.
@@ -904,7 +904,7 @@ globalThis.AtriumExtensions = (() => {
   // are cancelled when the extension stops, is paused, or loses the permission.
   const externalRuns = new Map(); // extension id -> caller run id -> native run ticket
   let externalSeq = 0;
-  const externalModule = () => globalThis.AtriumExternalTools ? Promise.resolve(globalThis.AtriumExternalTools) : Promise.reject(Error("Running external tools needs the Waffle desktop app."));
+  const externalModule = () => globalThis.WaffleExternalTools ? Promise.resolve(globalThis.WaffleExternalTools) : Promise.reject(Error("Running external tools needs the Waffle desktop app."));
   function externalFor(e) {
     const declared = () => e.manifest.contributes?.externalTools || [];
     const tool = id => { const t = declared().find(x => x.id === id); if (!t) throw Error(e.manifest.name + " does not declare the external tool " + id + " (contributes.externalTools)."); return t; };
@@ -918,7 +918,7 @@ globalThis.AtriumExtensions = (() => {
         const key = r.runId || "run-" + (++externalSeq), set = externalRuns.get(e.id) || new Map();
         if (set.has(key)) throw Error("A run named " + r.runId + " is already going.");
         if (set.size >= 4) throw Error(e.manifest.name + " already has 4 external runs going.");
-        const ticket = {key: "run-" + (globalThis.crypto?.randomUUID?.() || globalThis.Atrium.id()), cancelled: false};
+        const ticket = {key: "run-" + (globalThis.crypto?.randomUUID?.() || globalThis.Waffle.id()), cancelled: false};
         set.set(key, ticket); externalRuns.set(e.id, set);
         const done = () => { set.delete(key); if (!set.size && externalRuns.get(e.id) === set) externalRuns.delete(e.id); };
         // The host remembers its approval for this exact extension version (id@sha256 of the bundle, as
@@ -951,7 +951,7 @@ globalThis.AtriumExtensions = (() => {
   function cancelRun(ticket) {
     if (!ticket) return false;
     ticket.cancelled = true;
-    globalThis.AtriumExternalTools?.cancel(ticket.key);
+    globalThis.WaffleExternalTools?.cancel(ticket.key);
     return true;
   }
   function cancelExternal(id) {
@@ -1004,7 +1004,7 @@ globalThis.AtriumExtensions = (() => {
   function saveGrant(e, g) { const all = ls.get(GRANTS, {}), k = grantKey(e); if (g) all[k] = g; else { delete all[k]; openWrites.delete(k); } ls.set(GRANTS, all); }
   // e.perms is the live object the API checks on every call; revocation edits it in place.
   const openWrites = new Map();
-  const writeTarget = () => host?.savedTarget?.() || globalThis.AtriumHost?.projectPath || host?.project?.();
+  const writeTarget = () => host?.savedTarget?.() || globalThis.WaffleHost?.projectPath || host?.project?.();
   const targetName = () => typeof writeTarget() === "string" ? writeTarget() : (host?.project?.()?.name || "This open project");
   function recordWrite(e, grant) {
     const target = writeTarget();
@@ -1028,7 +1028,7 @@ globalThis.AtriumExtensions = (() => {
     e.writeTarget = writeTarget();
     for (const k of Object.keys(perms)) delete perms[k];
     for (const p of g?.acknowledged ? e.manifest.permissions || [] : []) {
-      if (AtriumAPI.isNetworkPermission(p)) continue;
+      if (WaffleAPI.isNetworkPermission(p)) continue;
       const v = g.perms?.[p];
       perms[p] = p === "write:edits" ? currentWrite(e, g, e.writeTarget) : v === true || e.origin === "builtin" && v === undefined;
     }
@@ -1038,7 +1038,7 @@ globalThis.AtriumExtensions = (() => {
       e.aiPermissions = signature;
     }
   }
-  const hostsOf = e => { const g = grantOf(e); return (e.manifest.permissions || []).filter(p => AtriumAPI.isNetworkPermission(p) && g?.perms?.[p] === true).map(p => p.slice(8)).sort(); };
+  const hostsOf = e => { const g = grantOf(e); return (e.manifest.permissions || []).filter(p => WaffleAPI.isNetworkPermission(p) && g?.perms?.[p] === true).map(p => p.slice(8)).sort(); };
   function setGrant(e, perm, value) {
     // Changing one permission is not an answer to the others: only a built-in starts acknowledged.
     const g = grantOf(e) || {acknowledged: e.origin === "builtin", perms: {}};
@@ -1052,10 +1052,10 @@ globalThis.AtriumExtensions = (() => {
     if (perm === "read:project" && e.perms["read:project"] !== true) unsubscribe(e.id, name => !OWN_EVENTS.includes(name));
     if (perm === "ui:decorations" && e.perms["ui:decorations"] !== true) clearDecorations(e.id);
     if (perm === "run:external" && e.perms["run:external"] !== true) cancelExternal(e.id);
-    notebookRuntime?.permissionChanged(e,perm,AtriumAPI.isNetworkPermission(perm));
+    notebookRuntime?.permissionChanged(e,perm,WaffleAPI.isNetworkPermission(perm));
     // A network change needs a fresh worker with the new host list.
     touch(e);
-    if (AtriumAPI.isNetworkPermission(perm) && (e.status === "active" || e.status === "activating")) return deactivate(e.id);
+    if (WaffleAPI.isNetworkPermission(perm) && (e.status === "active" || e.status === "activating")) return deactivate(e.id);
     return Promise.resolve();
   }
   // Ask the user. Tests and hosts without a DOM supply options.consent; otherwise deny.
@@ -1132,7 +1132,7 @@ globalThis.AtriumExtensions = (() => {
     }
     return code.get(e.id);
   }
-  const aiEnabled = () => globalThis.AtriumButter?.state("ai").enabled === true;
+  const aiEnabled = () => globalThis.WaffleButter?.state("ai").enabled === true;
   const availableAI = (e, provider) => aiEnabled() && exts.get(e.id) === e && e.enabled &&
     e.status !== "blocked" && !safeMode() && e.perms["ai:provider"] === true &&
     e.manifest.contributes?.aiProviders?.includes(provider) && provider.hosts.every(host => hostsOf(e).includes(host)) && (e.origin !== "project" || trusted(e));
@@ -1162,7 +1162,7 @@ globalThis.AtriumExtensions = (() => {
       if (!e.manifest.contributes?.aiProviders?.length) continue;
       const key = grantKey(e), project = grant => {
         const permissions = grant?.perms ?? {};
-        const hosts = (e.manifest.permissions || []).filter(perm => AtriumAPI.isNetworkPermission(perm));
+        const hosts = (e.manifest.permissions || []).filter(perm => WaffleAPI.isNetworkPermission(perm));
         return JSON.stringify([grant?.acknowledged,permissions["ai:provider"],permissions["propose:edits"],
           ...hosts.map(host => permissions[host])]);
       };
@@ -1355,7 +1355,7 @@ globalThis.AtriumExtensions = (() => {
     if (c.when && !when(c.when)) { host?.info?.(c.title + " is not available here."); return undefined; }
     // Old scripts and the extension manager use the same editor view as Tools and Panels.
     if (c.owner === "waffle.calculators" && (id === "calculators.show" || id === "calculators.compute" && !args.length)) {
-      if (globalThis.AtriumLazy) { (await AtriumLazy.need("AtriumCalc")).open(); return true; }
+      if (globalThis.WaffleLazy) { (await WaffleLazy.need("WaffleCalc")).open(); return true; }
       return host?.runAction?.("calculators");
     }
     const e = exts.get(c.owner);
@@ -1375,10 +1375,10 @@ globalThis.AtriumExtensions = (() => {
   // Ordinary extension packages never request the notebook worker bridge.
   let notebookRuntime;
   const paletteAvailable = (e, ui) => exts.get(e.id) === e && e.enabled && e.status !== "blocked" && !safeMode() && (!ui || e.perms["ui:command"] === true);
-  globalThis.AtriumLazy?.register("AtriumExtensionNotebookHost",{scripts:["extension-host/extension-notebook-host.js"]});
+  globalThis.WaffleLazy?.register("WaffleExtensionNotebookHost",{scripts:["extension-host/extension-notebook-host.js"]});
   async function notebookHost() {
     if (notebookRuntime) return notebookRuntime;
-    const module=await notebookModule("AtriumExtensionNotebookHost","extension-notebook-host");
+    const module=await notebookModule("WaffleExtensionNotebookHost","extension-notebook-host");
     return notebookRuntime ??= module.create({activate,paletteAvailable,paletteDeclared,notebookModule,
       commandPool:id=>contexts.get(id)?.pool,attached:()=>!!host,info:message=>host?.info?.(message),
       packageOf,bundleDigest,timeoutOf,hostsOf,pools,pool,start,stop,flush,request,sizeOf});
@@ -1408,7 +1408,7 @@ globalThis.AtriumExtensions = (() => {
     if ((e.manifest.activationEvents || []).some(a => a.startsWith("onDocumentKind:"))) kindWatchers.add(e.id);
     if ((c.themes || []).length) contributeThemes(e);
     // With the editor keymap, contributed commands appear in Keyboard Shortcuts and can be rebound.
-    const KM = globalThis.AtriumKeymap;
+    const KM = globalThis.WaffleKeymap;
     if (KM?.registerCommand) for (const cmd of c.commands || []) {
       if (e.id === "waffle.calculators") continue; // Legacy bindings migrate to the native command.
       try {
@@ -1422,24 +1422,24 @@ globalThis.AtriumExtensions = (() => {
   // library (colours only); the extension's code never runs for them.
   async function contributeThemes(e) {
     try {
-      const L = globalThis.AtriumLazy, files = await packageOf(e), list = [];
-      const Lib = globalThis.AtriumThemes || await L.need("AtriumThemes");
+      const L = globalThis.WaffleLazy, files = await packageOf(e), list = [];
+      const Lib = globalThis.WaffleThemes || await L.need("WaffleThemes");
       for (const th of e.manifest.contributes.themes) {
         const text = files?.[themePath(th.path)];
         if (typeof text !== "string") { log(e, "error", "Theme file " + th.path + " is missing."); continue; }
         let data = null; try { data = JSON.parse(text); } catch {}
-        if (!data || !("atrium-theme" in data)) { const V = globalThis.AtriumVSCode || await L.need("AtriumVSCode"); try { data = V.parseJSONC(text); } catch (err) { log(e, "error", "Theme " + th.id + ": " + err.message); continue; } }
+        if (!data || !("atrium-theme" in data)) { const V = globalThis.WaffleVSCode || await L.need("WaffleVSCode"); try { data = V.parseJSONC(text); } catch (err) { log(e, "error", "Theme " + th.id + ": " + err.message); continue; } }
         list.push({id: th.id, label: th.label, theme: data});
       }
       if (!exts.get(e.id)?.enabled) return;
       const r = Lib.registerExtension(e.id, list);
       for (const m of r.errors) log(e, "error", "Theme " + m);
-      globalThis.AtriumThemePicker?.refresh?.();
+      globalThis.WaffleThemePicker?.refresh?.();
     } catch (err) { log(e, "error", "Themes: " + err.message); }
   }
   function removeContributions(e) {
     notebookRuntime?.remove(e);
-    try { globalThis.AtriumThemes?.unregisterExtension(e.id); globalThis.AtriumThemePicker?.refresh?.(); } catch {}
+    try { globalThis.WaffleThemes?.unregisterExtension(e.id); globalThis.WaffleThemePicker?.refresh?.(); } catch {}
     for (const [id, c] of [...registry.commands]) if (c.owner === e.id) registry.commands.delete(id);
     for (const item of e.menuItems.splice(0)) item.node?.remove();
     for (const panel of e.panels.values()) { panel.root?.remove(); panel.menuNode?.remove(); }
@@ -1462,7 +1462,7 @@ globalThis.AtriumExtensions = (() => {
   }
   function installKeys() {
     if (!doc) return;
-    if (globalThis.AtriumKeymap?.registerCommand) return; // the editor keymap dispatches them
+    if (globalThis.WaffleKeymap?.registerCommand) return; // the editor keymap dispatches them
     const bindings = [];
     for (const e of exts.values()) if (e.enabled && e.status !== "blocked") for (const b of e.manifest.contributes?.keybindings || []) { const k = parseKey(b.key); if (k) bindings.push({...b, k}); }
     if (keyListener) { doc.removeEventListener("keydown", keyListener, true); keyListener = null; }
@@ -1483,11 +1483,11 @@ globalThis.AtriumExtensions = (() => {
 
   // ---------------------------------------------------------------------- UI
   // Declarative rendering only: extensions describe; the host builds the DOM.
-  function el(tag, text, cls) { return AtriumNavCommon.elementIn(doc, tag, text, cls); }
+  function el(tag, text, cls) { return WaffleNavCommon.elementIn(doc, tag, text, cls); }
   function button(text, fn, cls) {
     const b = el("button", text, cls); b.type = "button"; b.onclick = fn;
     if (b.classList.contains("ext-button")) {
-      globalThis.AtriumUI?.button(b, b.classList.contains("is-primary") ? "primary" : "secondary");
+      globalThis.WaffleUI?.button(b, b.classList.contains("is-primary") ? "primary" : "secondary");
     }
     return b;
   }
@@ -1499,7 +1499,7 @@ globalThis.AtriumExtensions = (() => {
     if (title != null) c.title = String(title).slice(0, 200);
     return c;
   }
-  const iconNode = name => AtriumNavCommon.icon(name);
+  const iconNode = name => WaffleNavCommon.icon(name);
   const closeMenus = () => doc?.querySelectorAll("details.work-menu[open]").forEach(d => { d.open = false; });
   // Every DOM node a view creates counts against VIEW_LIMITS.nodes, so no view (a 3000-column
   // table, deep stacks, huge forms) can hold the main thread: the worst case is a few tens of ms.
@@ -1575,7 +1575,7 @@ globalThis.AtriumExtensions = (() => {
             }
             else { input = mk("input", null, f.type === "boolean" ? "ui-checkbox" : "ui-field"); input.type = f.type === "boolean" ? "checkbox" : f.type === "number" ? "number" : f.type === "password" ? "password" : "text"; if (f.step) input.step = String(f.step); if (f.type === "password") input.autocomplete = "off"; }
             if(f.type==="number"){input.step=f.step ? String(f.step):"any";input.required=f.required===true;}
-            if (f.type === "number") globalThis.AtriumLazy?.numericField?.(input,{unit:typeof f.unit==="string" ? f.unit.slice(0,48) : "",
+            if (f.type === "number") globalThis.WaffleLazy?.numericField?.(input,{unit:typeof f.unit==="string" ? f.unit.slice(0,48) : "",
               min:Number.isFinite(f.min) ? f.min : undefined,max:Number.isFinite(f.max) ? f.max : undefined,optional:!f.required,readDesign:()=>e.perms["read:project"]===true});
             if (f.placeholder != null && input.tagName !== "SELECT") input.placeholder = String(f.placeholder);
             if (f.type === "boolean") input.checked = !!f.value; else input.value = f.value ?? "";
@@ -1589,7 +1589,7 @@ globalThis.AtriumExtensions = (() => {
           }
           const submit = btn(String(v.submit?.label ?? "Apply"), null, v.submit?.primary === false ? "ext-button" : "ext-button is-primary");
           submit.type = "submit"; form.append(submit);
-          const send = async action => { const ui=globalThis.AtriumNumericFields; if(ui && !await ui.flush(form))return; const values = {}; for (const [k, i, t] of inputs) values[k] = t === "boolean" ? i.checked : t === "number" ? Number(i.value) : i.value; if (action?.command) run(action.command, values); };
+          const send = async action => { const ui=globalThis.WaffleNumericFields; if(ui && !await ui.flush(form))return; const values = {}; for (const [k, i, t] of inputs) values[k] = t === "boolean" ? i.checked : t === "number" ? Number(i.value) : i.value; if (action?.command) run(action.command, values); };
           form.onsubmit = ev => { ev.preventDefault(); send(v.submit); };
           if (v.secondarySubmit?.command) {
             const other = btn(String(v.secondarySubmit.label ?? "Save"), () => send(v.secondarySubmit), "ext-button");
@@ -1761,7 +1761,7 @@ globalThis.AtriumExtensions = (() => {
     head.lastChild.setAttribute("aria-label", "Close " + panel.title); head.lastChild.append(iconNode("close"));
     root.append(head, body); root.hidden = !dialog; root.dataset.extension = e.id;
     if (panel.tall && !dialog) root.classList.add("is-tall");
-    if (dialog) globalThis.AtriumShell?.adoptDialog(root, {title, body, modeless:true});
+    if (dialog) globalThis.WaffleShell?.adoptDialog(root, {title, body, modeless:true});
     (dialog ? doc.body : doc.getElementById("properties") || doc.body).append(root);
     if (dialog) root.addEventListener("close", () => { if (!root.open && panel.open) ui.show(e, panel.id, false); });
     panel.root = root; panel.body = body;
@@ -1781,7 +1781,7 @@ globalThis.AtriumExtensions = (() => {
   const NATIVE_GROUP = {"spice.exportNetlist": "Export"};
   function groupMenu(parent, group) {
     if (typeof group !== "string" || !group) return null;
-    const names = [group, globalThis.AtriumI18n?.text?.(group, "menu")];
+    const names = [group, globalThis.WaffleI18n?.text?.(group, "menu")];
     return [...parent.querySelectorAll(":scope > .submenu:not(.ext-submenu) > .submenu-trigger")].find(t => names.includes(t.textContent.trim()))?.nextElementSibling || null;
   }
   function placeMenuItem(parent, b) {
@@ -1789,7 +1789,7 @@ globalThis.AtriumExtensions = (() => {
     if (!sep) { sep = el("hr", null, "ext-sep"); parent.append(sep); }
     const loose = [...parent.querySelectorAll(":scope > .ext-menuitem")];
     if (!sub && loose.length >= EXT_INLINE) {
-      const label = globalThis.AtriumI18n?.text?.("Extensions", "menu") ?? "Extensions";
+      const label = globalThis.WaffleI18n?.text?.("Extensions", "menu") ?? "Extensions";
       sub = el("div", null, "submenu ext-submenu"); sub.setAttribute("role", "none");
       const trig = button(label, null, "submenu-trigger"); trig.setAttribute("role", "menuitem"); trig.setAttribute("aria-haspopup", "menu"); trig.setAttribute("aria-expanded", "false");
       const list = el("div", null, "menu-items submenu-items"); list.setAttribute("role", "menu"); list.setAttribute("aria-label", label);
@@ -1824,8 +1824,8 @@ globalThis.AtriumExtensions = (() => {
     if (list.length > MAX_REPORT) rows.push({class: "Info", source, document: docName, text: "… " + (list.length - MAX_REPORT) + " more messages were not shown."});
     const ctx = {currentProject: () => host?.project(), info: t => host?.info?.(t), select: id => host?.locate?.(id), exportFile: host?.exportFile};
     const show = M => { M.update(group, rows); M.open(ctx); };
-    if (globalThis.AtriumMessages) show(AtriumMessages);
-    else globalThis.AtriumLazy?.need?.("AtriumMessages").then(show, () => {});
+    if (globalThis.WaffleMessages) show(WaffleMessages);
+    else globalThis.WaffleLazy?.need?.("WaffleMessages").then(show, () => {});
   }
   const ui = {
     message(e, text, o = {}) { host?.info?.(text); if (o.level === "error" || o.level === "warn") log(e, o.level, text); if (Array.isArray(o.messages)) report(e, o.messages); return true; },
@@ -1918,7 +1918,7 @@ globalThis.AtriumExtensions = (() => {
     pickFile(e, accept) { return oneModal(e, () => (host?.pickFile ? host.pickFile(accept) : null), v => v == null); }
   };
   // ------------------------------------------------------------ decorations
-  // ui.decorations.set (AtriumAPI checks and scrubs the items): per extension, per document, drawn
+  // ui.decorations.set (WaffleAPI checks and scrubs the items): per extension, per document, drawn
   // by one canvas renderer above the design. Read-only: no hit testing, no hover pop-ups, no DOM.
   const decorations = new Map(); // ext id -> Map(doc id -> items)
   const decorationCache = new Map(); // doc id -> {rev, version, list}
@@ -1928,7 +1928,7 @@ globalThis.AtriumExtensions = (() => {
     if (items == null) { if (m) { if (docId == null) m.clear(); else m.delete(docId); } }
     else {
       if (!m) decorations.set(e.id, m = new Map());
-      if (!m.has(docId) && m.size >= AtriumAPI.DECORATION_LIMITS.docs) throw Error("ui.decorations.set: decorations on at most " + AtriumAPI.DECORATION_LIMITS.docs + " documents.");
+      if (!m.has(docId) && m.size >= WaffleAPI.DECORATION_LIMITS.docs) throw Error("ui.decorations.set: decorations on at most " + WaffleAPI.DECORATION_LIMITS.docs + " documents.");
       if (items.length) m.set(docId, items); else m.delete(docId);
     }
     if (m && !m.size) decorations.delete(e.id);
@@ -1938,7 +1938,7 @@ globalThis.AtriumExtensions = (() => {
   function clearDecorations(id) { if (decorations.delete(id)) syncDecorations(); }
   function syncDecorations() {
     decorationVersion++; decorationCache.clear();
-    const H = globalThis.AtriumNavHost;
+    const H = globalThis.WaffleNavHost;
     if (decorations.size && !decorationOff && H?.addRenderer)
       decorationOff = H.addRenderer(d => d && [...decorations.values()].some(m => m.has(d.id)) ? {overlay: (ctx, a) => drawDecorations(ctx, a, d)} : null);
     else if (!decorations.size && decorationOff) { decorationOff(); decorationOff = null; }
@@ -1950,7 +1950,7 @@ globalThis.AtriumExtensions = (() => {
   function decorationPoints(d) {
     const rev = host?.revision?.() ?? 0, hit = decorationCache.get(d.id);
     if (hit && hit.rev === rev && hit.version === decorationVersion && hit.items === d.items) return hit.list;
-    const A = globalThis.Atrium, list = [];
+    const A = globalThis.Waffle, list = [];
     let byId = null, defs = null;
     for (const [owner, m] of decorations) for (const it of m.get(d.id) || []) {
       let at = it.at;
@@ -2067,8 +2067,8 @@ globalThis.AtriumExtensions = (() => {
         actions.prepend(stopIt);
       }
       const hint = el("p", null, "ext-text is-muted ext-prompt-hint");
-      hint.append("Press ", AtriumShortcut.render("Escape", {variant:"inline"}), " three times or ",
-        AtriumShortcut.render("Mod+Shift+Escape", {variant:"inline"}), " to pause all extensions.");
+      hint.append("Press ", WaffleShortcut.render("Escape", {variant:"inline"}), " three times or ",
+        WaffleShortcut.render("Mod+Shift+Escape", {variant:"inline"}), " to pause all extensions.");
       form.append(hint);
       const body = Array.from(form.children).slice(1);
       const accept = actions.lastElementChild;
@@ -2079,8 +2079,8 @@ globalThis.AtriumExtensions = (() => {
       const firstAction = actions.firstElementChild;
       const controls = Array.from(form.querySelectorAll("input, select, textarea, button"));
       form.append(actions); d.append(form);
-      globalThis.AtriumShell?.adoptDialog(d, {title:heading, body, actions,
-        initialFocus:() => controls.find(AtriumUI.available) || firstAction});
+      globalThis.WaffleShell?.adoptDialog(d, {title:heading, body, actions,
+        initialFocus:() => controls.find(WaffleUI.available) || firstAction});
       owner?.dialogs?.add(d);
       d.addEventListener("close", () => { owner?.dialogs?.delete(d); d.remove(); resolve(result); }, {once: true});
       doc.body.append(d); d.showModal();
@@ -2116,7 +2116,7 @@ globalThis.AtriumExtensions = (() => {
       for (const perm of r.permissions) {
         const l = el("label", null, "work-row"), cb = el("input", null, "ui-checkbox"), text = el("span", perm), [kind, tone] = permissionKind(perm);
         // Off until the user ticks them: direct writes (then it asks each time), network hosts, programs.
-        cb.type = "checkbox"; cb.checked = !(perm === "write:edits" || perm === "run:external" || AtriumAPI.isNetworkPermission(perm));
+        cb.type = "checkbox"; cb.checked = !(perm === "write:edits" || perm === "run:external" || WaffleAPI.isNetworkPermission(perm));
         text.append(" ", chip(kind, tone), el("small", perm === "write:edits" ? "Allow direct edits to " + r.target + ". Leave unchecked to review the request first." : describePermission(perm)));
         l.append(cb, text); list.append(l); boxes.push([perm, cb]);
       }
@@ -2141,7 +2141,7 @@ globalThis.AtriumExtensions = (() => {
     if (r.kind === "review") return modal("Review changes from " + name, (form, actions, done) => {
       // The visual diff's property table (diff-props.js): one table per changed object, Before struck
       // through, After highlighted, a checkbox per change. Nothing applies until Apply selected.
-      const box = el("div", null, "ext-review ext-review-diff"), checks = [], D = globalThis.AtriumDiffProps;
+      const box = el("div", null, "ext-review ext-review-diff"), checks = [], D = globalThis.WaffleDiffProps;
       form.append(el("p", r.label + " · " + r.total + " change" + (r.total === 1 ? "" : "s") + ". Choose the changes to apply; they apply as one step you can undo."));
       let shown = 0;
       const pick = index => { const cb = el("input"); cb.type = "checkbox"; cb.checked = true; checks.push([index, cb]); return cb; };
@@ -2195,7 +2195,7 @@ globalThis.AtriumExtensions = (() => {
       // of the budget, then the inflated stream against the declared size (a lying
       // header is cut off at the first chunk past it).
       if (declared === 0xffffffff || size === 0xffffffff || total + declared > MAX_PACKAGE) throw tooBig();
-      // Compression ratio as AtriumSexpr.unzip (sexpr.js).
+      // Compression ratio as WaffleSexpr.unzip (sexpr.js).
       if (declared > 1024 * 1024 && declared > size * 400) throw Error("The ZIP entry " + name + " has a suspicious compression ratio.");
       if (local + 30 > u8.length) throw Error("The ZIP directory is damaged.");
       const start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true);
@@ -2351,7 +2351,7 @@ globalThis.AtriumExtensions = (() => {
     const o = options.developerMode; // hosts and tests may decide; otherwise the preference
     if (typeof o === "function") return o() === true;
     if (o != null) return o === true;
-    return (globalThis.AtriumPref || globalThis.AtriumPrefs)?.get?.(DEV_PREF) === true; // AtriumPref reads the stored value before prefs.js loads
+    return (globalThis.WafflePref || globalThis.WafflePrefs)?.get?.(DEV_PREF) === true; // WafflePref reads the stored value before prefs.js loads
   };
   const samePermissions = (a, b) => JSON.stringify([...(a.permissions || [])].sort()) === JSON.stringify([...(b.permissions || [])].sort());
   const installDev = files => serial(files, () => installDevNow(files));
@@ -2493,8 +2493,8 @@ globalThis.AtriumExtensions = (() => {
   // ----------------------------------------------------------------- attach
   function attach(h, opts = {}) {
     host = h; options = opts || {};
-    registry = AtriumAPI.createRegistry();
-    if (globalThis.AtriumExtensionPalette) notebookHost().then(h=>h.connect());
+    registry = WaffleAPI.createRegistry();
+    if (globalThis.WaffleExtensionPalette) notebookHost().then(h=>h.connect());
     loadBuiltins();
     loadIndex();
     reportSkipped();
@@ -2502,9 +2502,9 @@ globalThis.AtriumExtensions = (() => {
     lastProject = null; syncProject();
     lastKind = host.project().documents.find(d => d.id === host.documentId())?.kind;
     for (const e of exts.values()) if (e.enabled && e.status !== "blocked") { registerContributions(e); startupCheck(e); }
-    globalThis.AtriumScripting?.bind?.({project: () => host.project(), edit: fn => host.edit(() => fn(host.project()), undefined, [])});
+    globalThis.WaffleScripting?.bind?.({project: () => host.project(), edit: fn => host.edit(() => fn(host.project()), undefined, [])});
     doc?.addEventListener("toggle", ev => { if (whenNodes && ev.target?.open && ev.target.matches?.("details.work-menu")) syncWhen(ev.target); }, true);
-    globalThis.AtriumWorkbench?.onOpen?.(tidyExtGroup); // menu-groups: extension group last, before the menu is fitted
+    globalThis.WaffleWorkbench?.onOpen?.(tidyExtGroup); // menu-groups: extension group last, before the menu is fitted
     // Kill switch, registered on the window in the capture phase so it works while any
     // dialog is open and before page handlers:
     //  - Ctrl/⌘+Shift+Esc always pauses every extension (same as the native menu item);
@@ -2536,7 +2536,7 @@ globalThis.AtriumExtensions = (() => {
     const id = "script:" + (++scriptCount), p = pool(id, {network: []}, id);
     const group = {steps: 0, transactions: 0}, logs = [];
     const timeoutMs = Math.min(MAX_TIMEOUT * 5, Math.max(100, o.timeoutMs || 5000));
-    const perms = {...AtriumAPI.SCRIPT_PERMISSIONS};
+    const perms = {...WaffleAPI.SCRIPT_PERMISSIONS};
     if (o.write === false) delete perms["write:edits"];
     const core = makeCore(id, perms, {group, storage: o.storage || new Map()});
     const started = Date.now();
@@ -2555,7 +2555,7 @@ globalThis.AtriumExtensions = (() => {
   }
   // Kill switch: stop every extension and script now. Safe mode keeps them stopped.
   function stopAll(reason = "Stopped by the user.") { activationEpoch++; scriptEpoch++; for (const p of [...pools.values()]) { p.search?.cancel(); stop(p, reason, "cancelled"); } }
-  function setSafeMode(on) { ls.set(SAFE_MODE, !!on); globalThis.AtriumExtensionPalette?.invalidate(); if (on) stopAll("Extensions paused."); for (const e of exts.values()) touch(e); }
+  function setSafeMode(on) { ls.set(SAFE_MODE, !!on); globalThis.WaffleExtensionPalette?.invalidate(); if (on) stopAll("Extensions paused."); for (const e of exts.values()) touch(e); }
   // Stop every worker and timer (page unload, tests).
   function shutdown() { for (const p of [...pools.values()]) clearTimeout(p.idle); stopAll("The extension host shut down."); clearTimeout(sweepTimer); }
   function stopScripts() { scriptEpoch++; for (const p of [...pools.values()]) if (p.key.startsWith("script:") && p.worker) stop(p, "Stopped by the user.", "cancelled"); }
@@ -2602,12 +2602,12 @@ globalThis.AtriumExtensions = (() => {
     fileInput.onchange = folderInput.onchange = onPick;
     // Browse Extensions (extension-registry.js, lazy). It contacts nothing until the user sets a registry,
     // verifies each package's SHA-256 against the index and installs through install() (same prompt).
-    const openRegistry = () => (globalThis.AtriumLazy ? AtriumLazy.need("AtriumExtensionRegistry") : Promise.resolve(globalThis.AtriumExtensionRegistry))
+    const openRegistry = () => (globalThis.WaffleLazy ? WaffleLazy.need("WaffleExtensionRegistry") : Promise.resolve(globalThis.WaffleExtensionRegistry))
       .then(R => { if (!R) throw Error("Browse Extensions is not available in this build."); R.open({onInstalled: id => { selected = id; tab = "installed"; render(); }}); })
       .catch(err => { status.textContent = err.message; });
     // Developer tools (extension-dev.js, lazy): New Extension… downloads a scaffold zip; Load unpacked…
     // (developer mode only) installs a folder through installDev(), sandboxed and pinned like any other.
-    const devUI = (what, id, callbacks) => (globalThis.AtriumLazy ? AtriumLazy.need("AtriumExtensionDev") : Promise.resolve(globalThis.AtriumExtensionDev))
+    const devUI = (what, id, callbacks) => (globalThis.WaffleLazy ? WaffleLazy.need("WaffleExtensionDev") : Promise.resolve(globalThis.WaffleExtensionDev))
       .then(D => { if (!D) throw Error("Developer tools are not available in this build."); return D[what](id, {...callbacks, onLoaded: x => { selected = x; tab = "installed"; render(); }}); })
       .catch(err => { status.textContent = err.message; render(); });
     const tabButton = (key, label) => { const b = button(label, () => { tab = key; render(); }, "ext-tab ui-tab"); b.dataset.tab = key; return b; };
@@ -2625,7 +2625,7 @@ globalThis.AtriumExtensions = (() => {
     foot.append(note, close);
     for (const b of head.querySelectorAll(".ext-install")) b.classList.add("ui-button");
     d.append(head, status, body, foot, fileInput, folderInput);
-    globalThis.AtriumShell?.adoptDialog(d, {title, body:[status, body], actions:foot});
+    globalThis.WaffleShell?.adoptDialog(d, {title, body:[status, body], actions:foot});
     doc.body.append(d);
     d.addEventListener("close", () => { managerView = null; d.remove(); });
     function card(e) {
@@ -2675,7 +2675,7 @@ globalThis.AtriumExtensions = (() => {
       const declared = m.permissions || [], g = grantOf(e);
       if (!declared.length) pl.append(el("li", "None. This extension cannot read or change the design."));
       for (const perm of declared) {
-        const li = el("li"), v = g?.perms?.[perm], live = AtriumAPI.isNetworkPermission(perm) ? v === true : e.perms[perm];
+        const li = el("li"), v = g?.perms?.[perm], live = WaffleAPI.isNetworkPermission(perm) ? v === true : e.perms[perm];
         let control;
         if (perm === "write:edits") {
           control = el("select", null, "ui-field"); control.setAttribute("aria-label", perm);
@@ -2684,7 +2684,7 @@ globalThis.AtriumExtensions = (() => {
           control.onchange = () => setGrant(e, perm, control.value === "ask" ? null : control.value === "allow");
         } else {
           control = el("input"); control.type = "checkbox"; control.checked = live === true; control.setAttribute("aria-label", perm);
-          control.disabled = !g?.acknowledged && !AtriumAPI.isNetworkPermission(perm);
+          control.disabled = !g?.acknowledged && !WaffleAPI.isNetworkPermission(perm);
           control.onchange = () => setGrant(e, perm, control.checked);
         }
         li.classList.toggle("is-granted", live === true || live === "ask");
@@ -2698,7 +2698,7 @@ globalThis.AtriumExtensions = (() => {
       const rows = [
         ...(c.commands || []).map(x => ["Command", x.title + "  (" + x.command + (x.when ? ", when " + x.when : "") + ")"]),
         ...Object.entries(c.menus || {}).flatMap(([menu, items]) => items.map(x => ["Menu · " + menu, x.title || registry?.commands.get(x.command)?.title || x.command])),
-        ...(c.keybindings || []).map(x => ["Key", [AtriumShortcut.render(x.key, {variant:"inline"}), " → ", x.command]]),
+        ...(c.keybindings || []).map(x => ["Key", [WaffleShortcut.render(x.key, {variant:"inline"}), " → ", x.command]]),
         ...(c.panels || []).map(x => ["Panel", x.title + (x.location === "dialog" ? " (floating)" : " (right dock)")])
       ];
       if (rows.length) {

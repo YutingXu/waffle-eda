@@ -11,7 +11,7 @@ globalThis.CFB = require("../../app/vendor/cfb.min.js");
 for (const name of ["model","sch-objects","hierarchy","board-shape","board-shape-sources","net-intent","signals","altium-rules","pcb-draw","component-classes","query","rules","project-rules","pcb-pours","stackup",
   "pdf-fonts","altium-typefaces","altium-ids","source-file","sch-import","pcb-import","pcb-appearance","library-import-altium",
   "sexpr","import-kicad","import-eagle","sch-appearance","import-link","io","import-rules","translator-table","translator-registry","translator-provenance","translator-adapters","translators","parts","import-worker-client"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
-const T = AtriumTranslators, R = AtriumTranslatorRegistry, CC = AtriumComponentClasses;
+const T = WaffleTranslators, R = WaffleTranslatorRegistry, CC = WaffleComponentClasses;
 const encoded = (name, text) => ({name, bytes: new TextEncoder().encode(text)});
 const rule = (kind, name, scope, more) => "|RECORD=Rule|RULEKIND=" + kind + "|NAME=" + name + "|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=" + scope + "|SCOPE2EXPRESSION=All|" + more;
 const component = (i, ref, x, src) => ["|RECORD=Component|ID=" + i + "|PATTERN=SOT23|SOURCEDESIGNATOR=" + ref + "|X=" + x + "mil|Y=500mil|ROTATION=0|LAYER=TOP|HEIGHT=200mil|UNIQUEID=COMP" + ref.padEnd(4, "X") + (src ? "|SOURCEUNIQUEID=\\" + src : ""),
@@ -46,7 +46,7 @@ function schDoc(parts) {
 }
 const files = [encoded("Board.PcbDoc", board), encoded("Power.SchDoc", schDoc([["R1", "SCHR1XXX"]])), encoded("Logic.SchDoc", schDoc([["U1", "SCHU1XXX"], ["U2", "SCHU2XXX"]]))];
 const {model, report, provenance} = T.import(files, {source_rules: "use"});
-Atrium.validate(model);
+Waffle.validate(model);
 const pcb = model.documents.find(d => d.kind === "pcb");
 const classRefs = [...R.references(report.kinds.find(r => r.kind === "Class"))];
 const outcome = index => { const r = classRefs.find(x => x.source.object === "ASCII record#" + index); return [r.status, r.reason]; };
@@ -76,21 +76,21 @@ assert.deepEqual(classNotes(model.importNotes), NOTES, "the notes count the clas
 
 // File › Open assembles results that crossed the worker boundary (structured clones): the same classes remain.
 {
-  const results = files.map(f => structuredClone(AtriumIO.read(f.name, f.bytes)));
-  const opened = Atrium.validate(AtriumImport.assemble(results, files, Atrium.project("x", AtriumParts.catalogue), null).after);
+  const results = files.map(f => structuredClone(WaffleIO.read(f.name, f.bytes)));
+  const opened = Waffle.validate(WaffleImport.assemble(results, files, Waffle.project("x", WaffleParts.catalogue), null).after);
   assert.deepEqual(opened.documents.find(d => d.kind === "pcb").componentClasses, pcb.componentClasses, "File › Open stores the same component classes");
   assert.deepEqual(classNotes(opened.importNotes), NOTES);
   // Adding a board to a project never folds the classes of a board the project already had.
   const before = structuredClone(opened), mine = before.documents.find(d => d.kind === "pcb");
   mine.componentClasses.Power = ["R1"];
   const extra = encoded("Extra.SchDoc", schDoc([["R9", "SCHR9XXX"]]));
-  const added = AtriumImport.assemble([structuredClone(AtriumIO.read(extra.name, extra.bytes))], [extra], before, null, true);
+  const added = WaffleImport.assemble([structuredClone(WaffleIO.read(extra.name, extra.bytes))], [extra], before, null, true);
   assert.deepEqual(added.after.documents.find(d => d.id === mine.id).componentClasses.Power, ["R1"]);
 }
 
 // The converted rules scope the imported classes: U1 and U2 are Drivers, R1 only on the top side, and the
 // built-in All Components reaches whatever is left.
-const height = ref => AtriumRules.query(pcb, "componentHeight", {kind: "part", component: ref}, {project: model})?.ruleName;
+const height = ref => WaffleRules.query(pcb, "componentHeight", {kind: "part", component: ref}, {project: model})?.ruleName;
 assert.deepEqual(["U1", "U2", "R1"].map(height), ["Drivers height", "Drivers height", "Top height"]);
 const heights = provenance.sourceRules[0].report.filter(r => / height$/.test(r.name));
 assert.deepEqual(heights.map(r => r.status), ["supported", "supported", "supported"]);

@@ -7,7 +7,7 @@ require("../../app/editor/crossprobe.js");
 require("../../app/editor/altium-keys.js");
 require("../../app/history/undo-store.js");
 
-const A = Atrium, X = AtriumCrossProbe, K = AtriumAltiumKeys, U = AtriumUndoStore;
+const A = Waffle, X = WaffleCrossProbe, K = WaffleAltiumKeys, U = WaffleUndoStore;
 const full = A.connectivity, mapDefs = lib => new Map(lib.map(d => [d.id, d]));
 function sheet(id) {
   return {id, kind:"schematic", name:id, items:[
@@ -63,8 +63,8 @@ function referenceMask(d, ds, graph, net) {
     else if (i.kind === "part") {
       for (const pin of A.pins(i, ds.get(i.def), "schematic"))
         if (graph.byPin.get(i.id+"/"+pin.number) === net) fills.push({circle:[...pin.at, 1.1]});
-    } else if ((i.kind === "netlabel" || AtriumSchObjects.KINDS.has(i.kind)) && i.text === net) {
-      const r = AtriumNavCommon.itemBox(d, ds, i);
+    } else if ((i.kind === "netlabel" || WaffleSchObjects.KINDS.has(i.kind)) && i.text === net) {
+      const r = WaffleNavCommon.itemBox(d, ds, i);
       if (r) fills.push({rect:[r[0]-.6, r[1]-.6, r[2]+.6, r[3]+.6]});
     } else if (i.kind === "junction" && d.items.some(w => onNet(w) && w.points.some(p => A.same(p, [i.x,i.y])))) {
       fills.push({circle:[i.x,i.y,1]});

@@ -6,7 +6,7 @@ const assert=require("node:assert/strict");
 if(!globalThis.performance)globalThis.performance={now:()=>Date.now()};
 for(const m of ["model","parts","spatial","pcb-pours","pcb-appearance","zip","vectorize","pcb-text-rich","pcb-text","stackup","rules","viastack","board-shape","polygon-pour","bom","fab-outputs"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const {check}=require("../formats/gerber-check.cjs");
-const PP=AtriumPolygonPour,A=Atrium,F=AtriumFabOutputs;
+const PP=WafflePolygonPour,A=Waffle,F=WaffleFabOutputs;
 const rect=(x0,y0,x1,y1)=>[[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
 const rules={format:"atrium-rules",version:1,units:"mm",defaults:{clearance:.2,trackWidth:.15,viaDrill:.3},nets:{}};
 let nid=0;const id=()=>"a"+(++nid);
@@ -32,7 +32,7 @@ function arcRadii(a){const ring=PP.rings(a.region)[a.ring],n=ring.length>>1,out=
   assert.ok(chord(offset) >= radius - 1e-10, "offset corner chords stay outside the true cutter");
   assert.ok(arcs.length > 0 && offset.av.some(id => id >= 0), "offset keeps arc provenance");
   const workerOffset = Function("const TAU=Math.PI*2;const {step:roundStep,envelope:roundEnvelope}="
-    + AtriumGeometryCurves.roundProjectionSource() + ";return " + offsetRing.toString())();
+    + WaffleGeometryCurves.roundProjectionSource() + ";return " + offsetRing.toString())();
   const workerArcs = [];
   assert.deepEqual(workerOffset(corners, radius, tolerance, workerArcs), offset, "serialized tile offset");
   assert.deepEqual(workerArcs, arcs, "serialized tile arc provenance");
@@ -68,8 +68,8 @@ function arcRadii(a){const ring=PP.rings(a.region)[a.ring],n=ring.length>>1,out=
 // 3. Gerber: arcs inside regions, the checker accepts them, and the arcs
 // match the polyline within the arc approximation.
 {
-  const p=A.project("Arcs",AtriumParts.catalogue),pcb=p.documents.find(d=>d.kind==="pcb");
-  pcb.items=[];pcb.outline=rect(0,0,30,20);AtriumRules.store(pcb,p,AtriumRules.migrate(rules));
+  const p=A.project("Arcs",WaffleParts.catalogue),pcb=p.documents.find(d=>d.kind==="pcb");
+  pcb.items=[];pcb.outline=rect(0,0,30,20);WaffleRules.store(pcb,p,WaffleRules.migrate(rules));
   for(let k=0;k<12;k++)pcb.items.push(via(3+k*2,6+(k%3)*.45,k%2?"SIG":"GND"));
   pcb.items.push({id:id(),kind:"track",layer:"Top",net:"SIG",width:.25,points:[[2,14],[28,14]]});
   pcb.items.push(PP.make(rect(1,1,29,19),{net:"GND",layer:"Top"}),PP.make(rect(1,1,29,19),{net:"GND",layer:"Bottom"}));
@@ -107,8 +107,8 @@ function arcRadii(a){const ring=PP.rings(a.region)[a.ring],n=ring.length>>1,out=
   const ticks = ([x, y]) => [Math.round(x / tick), Math.round(-y / tick)];
   const [x, y] = ticks(start);
   assert.deepEqual(ticks(ring[1]), [x - 1, y]);
-  pcb.pcbDrawing = {pours: [AtriumPCBPours.region([ring], "Top", "GND", {arcs: [0, 0, 3, ...center]})]};
-  AtriumPCBPours.storeSignature(pcb, new Map(), project);
+  pcb.pcbDrawing = {pours: [WafflePCBPours.region([ring], "Top", "GND", {arcs: [0, 0, 3, ...center]})]};
+  WafflePCBPours.storeSignature(pcb, new Map(), project);
   const output = F.build(project, pcb, {date: new Date("2025-01-01T12:00:00Z"), origin: "absolute", format: "4:6"});
   const film = output.files.find(file => file.name.endsWith(".GTL")).content;
   const arc = /G36\*[\r\n]+X(-?\d+)Y(-?\d+)D02\*[\r\n]+(G0[23])X(-?\d+)Y(-?\d+)I(-?\d+)J(-?\d+)D01\*/.exec(film);
@@ -122,7 +122,7 @@ function arcRadii(a){const ring=PP.rings(a.region)[a.ring],n=ring.length>>1,out=
 // 4. Dense random clutter: every arc run is safe (gerber-check finds no
 // crossing or touching contour anywhere).
 {
-  const p=A.project("Clutter",AtriumParts.catalogue),pcb=p.documents.find(d=>d.kind==="pcb");
+  const p=A.project("Clutter",WaffleParts.catalogue),pcb=p.documents.find(d=>d.kind==="pcb");
   pcb.items=[];pcb.outline=rect(0,0,24,24);pcb.rules=rules;
   let seed=11;const rnd=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
   for(let k=0;k<160;k++)pcb.items.push(via(1+rnd()*22,1+rnd()*22,["GND","A","B"][k%3],.45+rnd()*.4));

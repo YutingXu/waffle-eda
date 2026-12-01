@@ -42,7 +42,7 @@ function serve() {
 
 // Runs in each page: join, then echo or ping.
 const PAGE = async ({relay, roomKey, mode, role, rounds, hostToken}) => {
-  const T = globalThis.AtriumCollabTransport, log = [];
+  const T = globalThis.WaffleCollabTransport, log = [];
   let resolveEcho, other = null;
   const t = await T.connect({url: relay, roomKey, path: mode, hostToken: role === "ping" ? hostToken : undefined, owner: role === "ping" ? "smoke-owner-" + roomKey : undefined,
     onMessage(kind, body, from) {
@@ -82,7 +82,7 @@ const PAGE = async ({relay, roomKey, mode, role, rounds, hostToken}) => {
   let failed = false;
   try {
     for (const mode of modes) {
-      const roomKey = await (async () => { const p = await browser.newPage(); await p.goto(base); const k = await p.evaluate(() => AtriumCollabTransport.newRoomKey()); await p.close(); return k; })();
+      const roomKey = await (async () => { const p = await browser.newPage(); await p.goto(base); const k = await p.evaluate(() => WaffleCollabTransport.newRoomKey()); await p.close(); return k; })();
       const [a, b] = await Promise.all([browser.newContext(), browser.newContext()]);
       const [pa, pb] = await Promise.all([a.newPage(), b.newPage()]);
       await Promise.all([pa.goto(base), pb.goto(base)]);

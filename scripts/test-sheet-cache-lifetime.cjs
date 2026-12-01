@@ -11,12 +11,12 @@ async function retained(mode) {
   const {project} = makeAtriumSchBenchProject({sheets:18, cells:2});
   const sheets = project.documents.filter(d => d.kind === "schematic");
   const defs = new Map(project.library.map(d => [d.id, d])), cache = new WeakMap();
-  const refs = [], U = AtriumUndoStore;
+  const refs = [], U = WaffleUndoStore;
   U.mark(project); U.prime();
   function editAndCompile(sheet) {
     const label = sheet.items.find(i => i.kind === "netlabel");
     label.x += .15; U.record(project, {doc:sheet, items:[label]});
-    const h = mode === "erc" ? AtriumERC.run(project, {cache}).hierarchy : AtriumHierarchy[mode](project, {defs});
+    const h = mode === "erc" ? WaffleERC.run(project, {cache}).hierarchy : WaffleHierarchy[mode](project, {defs});
     refs.push({result:new WeakRef(h), nets:new WeakRef(h.nets)});
   }
   for (let k = 1; k <= 14; k++) editAndCompile(sheets[k]);

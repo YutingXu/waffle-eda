@@ -22,25 +22,25 @@ async function blankEditor(browser,url) {
     await page.clock.install();
     await page.goto(url);
     await page.getByRole("button",{name:"Continue to editor",exact:true}).click();
-    await page.waitForFunction(()=>globalThis.AtriumChecks?.scheduler?.host());
+    await page.waitForFunction(()=>globalThis.WaffleChecks?.scheduler?.host());
     await page.clock.runFor(1200);
-    assert.equal(await page.evaluate(()=>AtriumNavHost.project().documents.every(doc=>doc.items.length===0)),true);
+    assert.equal(await page.evaluate(()=>WaffleNavHost.project().documents.every(doc=>doc.items.length===0)),true);
     assert.deepEqual([...scripts].filter(s=>ruleQueryScript.test(s) || sharedRuleScripts.has(s)),[],
       "an unused blank editor issues no rule or scalar compiler request");
     assert.equal(workers.length,0);
 
     const label=await page.evaluate(()=>{
-      const host=AtriumNavHost, doc=host.doc(), row={id:Atrium.id(),kind:"netlabel",x:15,y:15,text:"Isolated"};
+      const host=WaffleNavHost, doc=host.doc(), row={id:Waffle.id(),kind:"netlabel",x:15,y:15,text:"Isolated"};
       host.edit(()=>doc.items.push(row),"Place net label",[row]);return row.id;
     });
-    await page.waitForFunction(id=>globalThis.AtriumChecks?.live().result?.messages.some(m=>m.objectId===id),label);
+    await page.waitForFunction(id=>globalThis.WaffleChecks?.live().result?.messages.some(m=>m.objectId===id),label);
     await page.evaluate(id=>{
-      globalThis.testERCBeforeRemoval=AtriumChecks.live().result;
-      AtriumNavHost.select([id],id);AtriumNavHost.act("delete");
+      globalThis.testERCBeforeRemoval=WaffleChecks.live().result;
+      WaffleNavHost.select([id],id);WaffleNavHost.act("delete");
     },label);
     await page.waitForFunction(id=>{
-      const result=AtriumChecks.live().result;
-      return AtriumNavHost.doc().items.length===0 && result && result!==testERCBeforeRemoval && !result.messages.some(m=>m.objectId===id);
+      const result=WaffleChecks.live().result;
+      return WaffleNavHost.doc().items.length===0 && result && result!==testERCBeforeRemoval && !result.messages.some(m=>m.objectId===id);
     },label);
     console.log("Blank editor defers compiler loading; the first edit runs ERC and the last deletion clears its findings");
   } finally {await page.close();}
@@ -69,46 +69,46 @@ async function run(browser,url,oldProfile) {
     assert.equal(workers.length,0);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.locator("#doc-name",{hasText:"Sensor board"}).waitFor();
-    await page.waitForFunction(()=>globalThis.AtriumCamera && globalThis.AtriumEditorDemand && globalThis.AtriumExtensions?.attached);
+    await page.waitForFunction(()=>globalThis.WaffleCamera && globalThis.WaffleEditorDemand && globalThis.WaffleExtensions?.attached);
     const canvas = page.locator("#canvas"), c = await canvas.boundingBox();
-    const camera = () => page.evaluate(()=>AtriumNavHost.view().camera());
+    const camera = () => page.evaluate(()=>WaffleNavHost.view().camera());
     const beforeWheel = await camera();
     await page.mouse.move(c.x+c.width/2,c.y+c.height/2);
     await page.mouse.wheel(0,-120);
-    await page.waitForFunction(scale=>AtriumNavHost.view().scale()>scale,beforeWheel.scale);
+    await page.waitForFunction(scale=>WaffleNavHost.view().scale()>scale,beforeWheel.scale);
     assert.deepEqual([...scripts].filter(s => notebookRuntime(s) && (!oldProfile || s !== "palette-personal.js")),[],
       "the active board's wheel zoom keeps Notebook-specific code dormant");
     // An open board checks itself off the editor thread: the design worker compares it with the
     // schematic (status bar, Problems) and the board worker runs Online DRC. Nothing else may start.
     assert.ok(workers.length<=2,"an open, zoomed board starts at most its design and DRC workers: "+workers.join(", "));
-    if (oldProfile) assert.equal(await page.evaluate(()=>AtriumPref.get("general.units")),"mil");
+    if (oldProfile) assert.equal(await page.evaluate(()=>WafflePref.get("general.units")),"mil");
     assert.equal(scripts.has("paste-plan.js"),false);
     const parts = await page.evaluate(()=>{
-      const host=AtriumNavHost, items=host.doc().items.filter(item=>item.kind==="part");
+      const host=WaffleNavHost, items=host.doc().items.filter(item=>item.kind==="part");
       host.select([items[0].id]);host.act("duplicate");
       return items.length;
     });
-    await page.waitForFunction(()=>AtriumNavHost.tool()==="paste");
+    await page.waitForFunction(()=>WaffleNavHost.tool()==="paste");
     assert.equal(scripts.has("paste-plan.js"),true);
     await canvas.click({position:{x:c.width*.55,y:c.height*.6}});
-    await page.waitForFunction(n=>AtriumNavHost.doc().items.filter(i=>i.kind==="part").length===n+1,parts);
-    await page.evaluate(()=>AtriumNavHost.act("undo"));
-    await page.waitForFunction(n=>AtriumNavHost.doc().items.filter(i=>i.kind==="part").length===n,parts);
+    await page.waitForFunction(n=>WaffleNavHost.doc().items.filter(i=>i.kind==="part").length===n+1,parts);
+    await page.evaluate(()=>WaffleNavHost.act("undo"));
+    await page.waitForFunction(n=>WaffleNavHost.doc().items.filter(i=>i.kind==="part").length===n,parts);
     assert.deepEqual([...scripts].filter(s=>notebookScript.test(s) && (!oldProfile || s !== "palette-personal.js")),[],
       "ordinary mouse placement keeps Notebook modules cold");
 
-    await page.evaluate(()=>AtriumNavHost.act("drc"));
+    await page.evaluate(()=>WaffleNavHost.act("drc"));
     await page.waitForFunction(()=>/rule violation/i.test(document.getElementById("status").textContent));
     assert.ok(scripts.has("design-query-record.js") && !scripts.has("design-query.js"),"stock rules need only the native rule records");
     await page.evaluate(()=>{
-      const host = AtriumNavHost, doc = host.doc(), project = host.project(), rules = AtriumRules.effective(doc, project);
+      const host = WaffleNavHost, doc = host.doc(), project = host.project(), rules = WaffleRules.effective(doc, project);
       const width = rules.list.find(rule=>rule.type==="width");
       Object.assign(width,{name:"Scoped trace width",min:2,preferred:2,max:3,
-        scope:AtriumDesignQueryRecord.create("track where width < 2 mm")});
-      host.edit(()=>AtriumRules.store(doc, project, rules),"Set a native width rule");
+        scope:WaffleDesignQueryRecord.create("track where width < 2 mm")});
+      host.edit(()=>WaffleRules.store(doc, project, rules),"Set a native width rule");
       host.act("drc");
     });
-    await page.waitForFunction(()=>AtriumChecks.violations({source:"drc",scope:AtriumNavHost.currentId()})
+    await page.waitForFunction(()=>WaffleChecks.violations({source:"drc",scope:WaffleNavHost.currentId()})
       .some(finding=>finding.ruleName==="Scoped trace width"));
     assert.ok(scripts.has("design-query.js"),"a scoped DRC finding uses the lazily loaded compiler");
     assert.deepEqual([...scripts].filter(s => notebookRuntime(s) && (!oldProfile || s !== "palette-personal.js")),[],
@@ -116,17 +116,17 @@ async function run(browser,url,oldProfile) {
     const drcWorkers=workers.length;
 
     await page.locator('#document-tabs [data-kind="schematic"]:visible').first().click();
-    await page.waitForFunction(()=>AtriumNavHost.doc().kind==="schematic");
-    await page.evaluate(()=>AtriumNavHost.act("sch-calculation"));
+    await page.waitForFunction(()=>WaffleNavHost.doc().kind==="schematic");
+    await page.evaluate(()=>WaffleNavHost.act("sch-calculation"));
     const composer = page.getByRole("dialog",{name:"Place calculation"});
     const formula = composer.getByRole("textbox",{name:"Expression",exact:true});
     await formula.fill("2 + 2");
     await composer.getByRole("button",{name:"Insert calculation",exact:true}).click();
-    await page.waitForFunction(()=>AtriumNavHost.doc().items.some(row=>row.calculation && row.text==="2 + 2"));
+    await page.waitForFunction(()=>WaffleNavHost.doc().items.some(row=>row.calculation && row.text==="2 + 2"));
     const point = await page.evaluate(()=>{
-      const host=AtriumNavHost,row=host.doc().items.find(row=>row.calculation && row.text==="2 + 2");
+      const host=WaffleNavHost,row=host.doc().items.find(row=>row.calculation && row.text==="2 + 2");
       const c=host.canvas().getBoundingClientRect(),[x,y]=host.view().worldToScreen([row.x+row.w/2,row.y+row.h/2]);
-      return {x:c.left+x,y:c.top+y,cold:!globalThis.AtriumTouchPrecision};
+      return {x:c.left+x,y:c.top+y,cold:!globalThis.WaffleTouchPrecision};
     });
     assert.equal(point.cold,true,"ordinary mouse editing starts with the precision touch code still cold");
     await page.mouse.dblclick(point.x,point.y);
@@ -135,8 +135,8 @@ async function run(browser,url,oldProfile) {
     await editing.getByRole("button",{name:"Cancel",exact:true}).click();
     // The native close event also restores the previously focused editor control.
     await page.locator('dialog.calculation-dialog[aria-label="Edit calculation"]').waitFor({state:"detached"});
-    const sheetName=await page.evaluate(()=>AtriumNavHost.doc().name);
-    await page.evaluate(()=>AtriumNavHost.act("print"));
+    const sheetName=await page.evaluate(()=>WaffleNavHost.doc().name);
+    await page.evaluate(()=>WaffleNavHost.act("print"));
     const print = page.getByRole("dialog",{name:"Print",exact:true});
     await print.getByRole("button",{name:"Current document",exact:true}).click();
     await print.locator(".print-thumb").filter({hasText:sheetName}).first().waitFor();
@@ -147,7 +147,7 @@ async function run(browser,url,oldProfile) {
     const beforeTouch = await camera(), cdp = await page.context().newCDPSession(page);
     // A finger on a part would move it; pan from blank sheet space.
     const blank = await page.evaluate(()=>{
-      const h=AtriumNavHost,canvas=h.canvas(),r=canvas.getBoundingClientRect();
+      const h=WaffleNavHost,canvas=h.canvas(),r=canvas.getBoundingClientRect();
       for (let y=r.height/2; y<r.height-40; y+=17) for (let x=r.width/2; x>40; x-=17)
         if ([0,24,48,72].every(dx=>!h.hit(canvas,r.left+x+dx,r.top+y)?.item)) return [r.left+x,r.top+y];
       return null;
@@ -156,7 +156,7 @@ async function run(browser,url,oldProfile) {
     const send = (type,dx=0) => cdp.send("Input.dispatchTouchEvent",{type,touchPoints:type==="touchEnd" ? [] :
       [{x:blank[0]+dx,y:blank[1],id:1}]});
     await send("touchStart"); await send("touchMove",72); await send("touchEnd");
-    await page.waitForFunction(x=>Math.abs(AtriumNavHost.view().camera().cx-x)>0.1,beforeTouch.cx);
+    await page.waitForFunction(x=>Math.abs(WaffleNavHost.view().camera().cx-x)>0.1,beforeTouch.cx);
     assert.deepEqual(errors,[]);
     console.log("Notebook cold start",oldProfile?"existing profile":"fresh profile",new URL(url).protocol,
       "keeps cold startup, basic input, DRC, calculation authoring, Smart PDF and touch pan, board workers after DRC",drcWorkers);

@@ -25,7 +25,7 @@
 //
 // Output kinds and options (all optional), grouped by destination (GROUPS):
 // Fabrication
-//   gerber    Gerber X2 + Excellon (AtriumFabOutputs options: units, format, origin,
+//   gerber    Gerber X2 + Excellon (WaffleFabOutputs options: units, format, origin,
 //             layers, profileWidth, maskExpansion, pasteExpansion, tentVias, overrideExpansions,
 //             drillUnits, drillFormat, drillOrigin) plus profileOnly (false), drill (true), readme (true),
 //             pack ("" or a zip name template, e.g. "{stem}-Gerber.zip")
@@ -54,17 +54,17 @@
 // out (report only). runAsync() is the same with progress callbacks, support for
 // asynchronous outputs (PDF), cancellation (opts.signal) and opts.intercept, a hook
 // release.js uses to serve an output from its cache or a worker.
-if (!globalThis.AtriumSHA256) {
+if (!globalThis.WaffleSHA256) {
   if (typeof importScripts === "function") importScripts("../core/sha256.js");
   else if (typeof require === "function") require("../core/sha256.js");
 }
-globalThis.AtriumOutputJobs = (() => {
+globalThis.WaffleOutputJobs = (() => {
   const VERSION = 2, MAX_SETS = 100, MAX_OUTPUTS = 64;
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const str = v => typeof v === "string";
   const clone = v => JSON.parse(JSON.stringify(v));
   const fail = m => { throw Error(m); };
-  const odbAvailable = opts => opts.odbEnabled === true || globalThis.AtriumPrefs?.get("butter.odb") === true;
+  const odbAvailable = opts => opts.odbEnabled === true || globalThis.WafflePrefs?.get("butter.odb") === true;
 
   // ---------------------------------------------------------------- catalogue
   // fields: [key, label, type, values|default, hint, input attributes]
@@ -102,7 +102,7 @@ globalThis.AtriumOutputJobs = (() => {
     kicad: {label: "KiCad export", folder: "KiCad", fields: [["sheets", "Schematic sheets", "bool", true]]},
     ipc2581: {label: "IPC-2581 (rev B)", folder: "IPC-2581", fields: [["units", "Units", "select", [["mm", "Millimetres"], ["in", "Inches"]]],
       ["impedance", "Impedance specs", "bool", false, "Tags controlled-impedance tracks; least certain part of the schema"]]},
-    pdf: {label: "PDF documents", folder: "PDF", needs: "AtriumPDF", fields: [
+    pdf: {label: "PDF documents", folder: "PDF", needs: "WafflePDF", fields: [
       ["paper", "Paper", "select", [["A4", "A4"], ["A3", "A3"], ["Letter", "Letter"], ["Tabloid", "Tabloid"]]], ["color", "Colour", "select", [["color", "Colour"], ["grey", "Greyscale"], ["mono", "Monochrome"]]],
       ["infiniteLayout", "Infinite sheet layout", "select", [["", "Fit whole drawing on one page"], ["frames", "One page per frame"], ["tile", "Tile at chosen scale"]]],
       ["infiniteScale", "Tile scale (1 = 1:1)", "ratio", 1, "Adjacent pages overlap by 6 mm."],
@@ -113,11 +113,11 @@ globalThis.AtriumOutputJobs = (() => {
     erc: {label: "Electrical rule check report", folder: "Reports", fields: [
       ["failOver", "Fail above (messages)", "count", 0, "Empty: report only"], ["level", "Count", "select", [["Error", "Errors and fatal"], ["Warning", "Warnings and above"]]],
       ["format", "Format", "select", [["html", "HTML"], ["json", "JSON"]]]]},
-    drawing: {label: "Drawings (PDF)", folder: "Drawings", needs: "AtriumDrawing", fields: [
+    drawing: {label: "Drawings (PDF)", folder: "Drawings", needs: "WaffleDrawing", fields: [
       ["drawings", "Drawings", "text", "", "Names, comma separated; empty: every drawing"],
       ["paper", "Tile onto", "select", [["", "Sheet size (1:1)"], ["A4", "A4 at 1:1"], ["A3", "A3 at 1:1"], ["Letter", "Letter at 1:1"]]],
       ["name", "File name", "text", "", "Template; empty uses {project}-Drawings.pdf"]]},
-    notes: {label: "Order notes", folder: "", needs: "AtriumPanel", fields: [
+    notes: {label: "Order notes", folder: "", needs: "WafflePanel", fields: [
       ["vendor", "Fab", "select", [["", "From the fab profile"], ["JLCPCB", "JLCPCB"], ["PCBWay", "PCBWay"]]], ["name", "File name", "text", "", "Template; empty uses {stem}-Order-Notes.txt"]]},
     bomcost: {label: "BOM cost", folder: "Reports", fields: [
       ["boards", "Boards built", "count", 1, "Quantity the cost is worked out for"], ["format", "Format", "select", [["html", "HTML"], ["csv", "CSV"]]],
@@ -136,7 +136,7 @@ globalThis.AtriumOutputJobs = (() => {
   const defaultsOf = kind => Object.fromEntries((KINDS[kind]?.fields || []).filter(f => f[2] === "count" && f[3] != null).map(f => [f[0], f[3]]));
 
   // ---------------------------------------------------------------- validation
-  const id = () => globalThis.Atrium.id();
+  const id = () => globalThis.Waffle.id();
   function cleanValue(v, depth) {
     if (v === null || typeof v === "boolean") return v;
     if (typeof v === "number") return Number.isFinite(v) ? v : null;
@@ -221,7 +221,7 @@ globalThis.AtriumOutputJobs = (() => {
       if (out?.kind !== "pdf" || !plain(out.options)) continue;
       const lenient = !!(project.atriumCompat?.newer || project.atriumCompat?.readOnly);
       const o = out.options;
-      const valid = globalThis.Atrium?.validInfinitePdfOptions?.(o,lenient) ??
+      const valid = globalThis.Waffle?.validInfinitePdfOptions?.(o,lenient) ??
         ((o.infiniteLayout === undefined || ["fit","frames","tile"].includes(o.infiniteLayout) || lenient && str(o.infiniteLayout) && o.infiniteLayout.length<=64) &&
          (o.infiniteScale === undefined || Number.isFinite(o.infiniteScale) && o.infiniteScale>0));
       if (!valid) fail("A PDF output needs a supported infinite sheet layout and a positive tile scale.");
@@ -246,7 +246,7 @@ globalThis.AtriumOutputJobs = (() => {
     JLCPCB: {gerberZip: "{stem}-Gerber.zip", pnp: {style: "jlc", name: "CPL-{stem}.csv"}, bom: {style: "jlc", format: "csv", name: "BOM-{stem}.csv"}, notes: []},
     PCBWay: {gerberZip: "{stem}-Gerber.zip", pnp: {style: "altium", name: "{stem}-PickPlace.csv"}, bom: {style: "pcbway", format: "csv", name: "{stem}-BOM.csv"}, notes: []}
   };
-  const layout = vendor => globalThis.AtriumFabProfiles?.outputLayout?.(vendor) || FALLBACK_LAYOUTS[vendor];
+  const layout = vendor => globalThis.WaffleFabProfiles?.outputLayout?.(vendor) || FALLBACK_LAYOUTS[vendor];
   const o = (kind, options = {}, extra = {}) => ({id: kind + (extra.n || ""), kind, enabled: true, options, ...extra});
   function vendorSet(name, vendor, profile, more) {
     const L = layout(vendor);
@@ -327,13 +327,13 @@ globalThis.AtriumOutputJobs = (() => {
     }
     return segs.join("/");
   }
-  const utf8 = s => globalThis.AtriumZip?.utf8 ? AtriumZip.utf8(s) : new TextEncoder().encode(s);
+  const utf8 = s => globalThis.WaffleZip?.utf8 ? WaffleZip.utf8(s) : new TextEncoder().encode(s);
   const bytesOf = d => d instanceof Uint8Array ? d : ArrayBuffer.isView(d) ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength) : utf8(String(d ?? ""));
 
   function sha256(input) {
     const data = bytesOf(input);
     // Hash the visible bytes, independent of a typed-array subclass's subarray implementation.
-    return globalThis.AtriumSHA256.bytes(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+    return globalThis.WaffleSHA256.bytes(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
   }
 
   // ---------------------------------------------------------------- generators
@@ -346,39 +346,39 @@ globalThis.AtriumOutputJobs = (() => {
     return out;
   }
   function collectBOM(ctx, project, options) {
-    const B = globalThis.AtriumBOM;
+    const B = globalThis.WaffleBOM;
     const sameBoard = project === ctx.project && options.source === "pcb" && options.board === ctx.board?.id;
     // An unapplied project can still have a variant pinned by a BOM view.
     if (!sameBoard || (options.variant !== undefined && project.variantApplied === undefined)) return B.collect(project, options);
     return ctx.pcbBOM ??= B.collect(project, options);
   }
   function preparation(ctx) {
-    const F = need("AtriumFabOutputs", "Fabrication output (fab-outputs.js)");
+    const F = need("WaffleFabOutputs", "Fabrication output (fab-outputs.js)");
     return ctx.preparation ??= F.createPreparation();
   }
   function panelPreparation(ctx) {
-    need("AtriumPanel", "Panelization (panel.js)");
+    need("WafflePanel", "Panelization (panel.js)");
     return preparation(ctx).panelInputs(ctx.project, ctx.panel.id, {date:ctx.date, provenance:ctx.provenance});
   }
   function fabModel(ctx, omitUnconnectedMidLayerPads = false) {
     const prep = preparation(ctx), options = {omitUnconnectedMidLayerPads, provenance:ctx.provenance};
     if (ctx.panel) {
-      need("AtriumPanel", "Panelization (panel.js)");
+      need("WafflePanel", "Panelization (panel.js)");
       return prep.panel(ctx.project, ctx.panel.id, {...options,date:ctx.date}).fm;
     }
     return prep.board(ctx.project, ctx.board, {
-      ...options, collectBOM: globalThis.AtriumBOM && ((project, settings) => collectBOM(ctx, project, settings))
+      ...options, collectBOM: globalThis.WaffleBOM && ((project, settings) => collectBOM(ctx, project, settings))
     }).fm;
   }
   const after = (r, fn) => r && typeof r.then === "function" ? {pending:r.then(fn)} : fn(r);
   // The Output Jobs DRC report, once the rule modules are loaded.
   function drcReport(R, ctx, opt) {
     const doc = ctx.board, prepared = R.reportInput(doc, {project: ctx.project, limit: opt.limit ?? 2000, cache: ctx});
-    const {result, waived, warnings} = prepared, W = globalThis.AtriumDRCWaivers;
+    const {result, waived, warnings} = prepared, W = globalThis.WaffleDRCWaivers;
     const name = safe(doc.name) + " DRC." + (opt.format === "json" ? "json" : "html");
     let data;
-    if (opt.format !== "json" && globalThis.AtriumDRC?.report) {
-      data = AtriumDRC.report(result, {board: doc.name, project: ctx.project.name, rules: R.effective?.(doc, ctx.project) || null, date: ctx.date});
+    if (opt.format !== "json" && globalThis.WaffleDRC?.report) {
+      data = WaffleDRC.report(result, {board: doc.name, project: ctx.project.name, rules: R.effective?.(doc, ctx.project) || null, date: ctx.date});
       if (waived.length && W.reportSection) data = data.replace("</body></html>", W.reportSection(waived) + "</body></html>");
     } else data = JSON.stringify({board: doc.name, total: result.total, rules: result.rules, notes: result.notes, violations: result.violations.map(v => ({type: v.type, rule: v.ruleName, title: v.title, at: v.at || null})),
       waived: waived.map(({violation: v, waiver: w}) => ({type: v.type, rule: v.ruleName, title: v.title, at: v.at || null, waiver_id: w.id, note: w.note || ""}))}, null, 2) + "\n";
@@ -391,7 +391,7 @@ globalThis.AtriumOutputJobs = (() => {
     if (ctx.translate) return after(ctx.translate(ctx.project, {...options, date:ctx.date.toISOString(),
       documentId:ctx.board.id, panelId:ctx.panel?.id, include:kinds, profileOnly:opt.profileOnly === true}), r =>
       finish({files:jobFiles(r), warnings:r.details.warnings, parts:r.details.files.find(f => f.kind === "pnp")?.stats.components}));
-    const F = AtriumFabOutputs, model = fabModel(ctx,options.omitUnconnectedMidLayerPads === true);
+    const F = WaffleFabOutputs, model = fabModel(ctx,options.omitUnconnectedMidLayerPads === true);
     const writers = preparation(ctx), plan = F.plan(model,options,undefined,writers);
     const files = plan.files.filter(f => kinds.includes(f.kind) && (opt.profileOnly !== true || f.layer?.key === "outline"));
     return finish({files:files.map(f => ({name:f.name, data:F.generate(model,plan,f,writers).content})), warnings:F.warnings(model), parts:model.parts.length - (model.dnp?.size || 0)});
@@ -404,19 +404,19 @@ globalThis.AtriumOutputJobs = (() => {
         documentId:ctx.board.id,panelId:ctx.panel?.id,odbEnabled:true};
       const named=opt.name ? safe(expand(opt.name,ctx.vars)) : null;
       if (named && !/\.tgz$/i.test(named)) fail("Name the ODB++ output with a .tgz extension.");
-      const count=(n,one,many)=>globalThis.AtriumI18n?.plural?.(n,one,many)??n+" "+(n===1?one:many);
+      const count=(n,one,many)=>globalThis.WaffleI18n?.plural?.(n,one,many)??n+" "+(n===1?one:many);
       const done=(files,stats,warnings)=>({
         files:named?files.map(f=>({...f,name:named})):files,warnings,
         summary:"Design 8.1 · "+count(stats.layers,"layer","layers")+" · "+count(Object.keys(stats.steps).length,"step","steps")
       });
       if (ctx.translate) return after(ctx.translate(ctx.project,o),r=>done(jobFiles(r),r.details.stats,r.details.warnings));
-      const ODB=need("AtriumODB","ODB++ Design export (odb.js)");
+      const ODB=need("WaffleODB","ODB++ Design export (odb.js)");
       const source=ctx.provenance, sourced=source && !(Array.isArray(source) && !source.length);
       const effective=ctx.panel || sourced ? ctx : variantContext(ctx,opt);
       const model=ctx.panel || sourced ? undefined : fabModel(effective,o.omitUnconnectedMidLayerPads===true);
       const prepared=sourced ? undefined : {writers:preparation(effective)};
       if (prepared && ctx.panel) prepared.panel = () => {
-        const V = globalThis.AtriumVariants, variant = opt.variant;
+        const V = globalThis.WaffleVariants, variant = opt.variant;
         if (variant === undefined || V && (variant === null || typeof variant === "string") &&
             V.current(ctx.project,variant)?.id === V.current(ctx.project)?.id) return panelPreparation(ctx);
       };
@@ -435,7 +435,7 @@ globalThis.AtriumOutputJobs = (() => {
         const drills = r.files.filter(f => /\.TXT$/.test(f.name)).length;
         if (opt.pack) {
           const zipName = expand(opt.pack, ctx.vars) || "Gerber.zip";
-          return {files:[{name:zipName, data:AtriumZip.create(r.files, {date:ctx.date})}], warnings:r.warnings,
+          return {files:[{name:zipName, data:WaffleZip.create(r.files, {date:ctx.date})}], warnings:r.warnings,
             summary:layers + " layers, " + drills + " drill files in " + zipName};
         }
         return {files:r.files, warnings:r.warnings, summary:layers + " Gerber layers, " + drills + " drill files"};
@@ -453,7 +453,7 @@ globalThis.AtriumOutputJobs = (() => {
         ({files:r.files, warnings:[], summary:r.files.length + " drawing" + (r.files.length === 1 ? "" : "s")}));
     }),
     bom(ctx, opt) {
-      const B = need("AtriumBOM", "The bill of materials (bom.js)"), format = ["csv", "xlsx", "html"].includes(opt.format) ? opt.format : "csv";
+      const B = need("WaffleBOM", "The bill of materials (bom.js)"), format = ["csv", "xlsx", "html"].includes(opt.format) ? opt.format : "csv";
       const style = opt.style === "jlc" || opt.style === "pcbway" ? opt.style : "default";
       const settings = {now: ctx.date.toISOString()};
       if (opt.view) settings.view = opt.view;
@@ -470,7 +470,7 @@ globalThis.AtriumOutputJobs = (() => {
       const warnings = [];
       for (const m of collected.mismatches) if (m.kind === "footprint")
         warnings.push(m.ref + " uses footprint " + m.schematic + " on the schematic and " + m.board + " on the PCB.");
-      if (ctx.panel) warnings.push(...need("AtriumPanel", "Panelization (panel.js)").panelBom(ctx.project, ctx.panel, r, ctx.board));
+      if (ctx.panel) warnings.push(...need("WafflePanel", "Panelization (panel.js)").panelBom(ctx.project, ctx.panel, r, ctx.board));
       if (LAYOUT) {
         r.columns.forEach((c, i) => { c.label = LAYOUT[i]?.[1] ?? c.label; });
         if (style === "jlc") {
@@ -488,12 +488,12 @@ globalThis.AtriumOutputJobs = (() => {
       return {files: [{name, data}], warnings, summary: r.lineCount + " lines, " + r.totalParts + " parts" + (opt.view ? " (view " + opt.view + ")" : "")};
     },
     step: translatedBy(stepFormat, (ctx, opt) => {
-      const S = need("AtriumSTEP", "3D export (step-export.js)"), o = {format: stepFormat(opt), timestamp: ctx.date.toISOString().slice(0, 19)};
+      const S = need("WaffleSTEP", "3D export (step-export.js)"), o = {format: stepFormat(opt), timestamp: ctx.date.toISOString().slice(0, 19)};
       for (const [k, v] of Object.entries({components: "components", copper: "copper", silkscreen: "silk", vias: "vias", generated: "generated", boardColor: "boardColor", minHole: "minHole"}))
         if (opt[k] !== undefined && opt[k] !== null) o[v] = opt[k];
       if (ctx.translate) return after(ctx.translate(ctx.project, {...o, documentId:ctx.board.id, panelId:ctx.panel?.id}), r =>
         ({files:jobFiles(r), warnings:r.details.notes, summary:(o.format === "glb" ? "glTF" : "STEP") + ", " + r.details.stats.parts + " components"}));
-      const r = ctx.panel ? need("AtriumPanel", "Panelization (panel.js)").step(ctx.project, ctx.panel, o) : S.build(ctx.project, ctx.board, o);
+      const r = ctx.panel ? need("WafflePanel", "Panelization (panel.js)").step(ctx.project, ctx.panel, o) : S.build(ctx.project, ctx.board, o);
       return {files: [{name: r.name, data: r.data}], warnings: r.notes || [], summary: (o.format === "glb" ? "glTF" : "STEP") + ", " + (r.stats?.parts ?? 0) + " components"};
     }),
     kicad: translatedBy("kicad", (ctx, opt) => {
@@ -522,10 +522,10 @@ globalThis.AtriumOutputJobs = (() => {
         }
         return pending ? {pending:pending.then(finish)} : finish();
       }
-      const K = need("AtriumKiCad", "KiCad export (kicad-export.js)"), b = K.exportBoard(ctx.project, ctx.board.id);
+      const K = need("WaffleKiCad", "KiCad export (kicad-export.js)"), b = K.exportBoard(ctx.project, ctx.board.id);
       files.push({name: b.name, data: b.content}); warnings.push(...(b.diagnostics || []));
-      if (opt.sheets !== false && globalThis.AtriumKiCadSchematic) for (const d of ctx.project.documents.filter(x => x.kind === "schematic")) {
-        const s = AtriumKiCadSchematic.exportSheet(ctx.project, d.id);
+      if (opt.sheets !== false && globalThis.WaffleKiCadSchematic) for (const d of ctx.project.documents.filter(x => x.kind === "schematic")) {
+        const s = WaffleKiCadSchematic.exportSheet(ctx.project, d.id);
         let name = s.name;
         while (files.some(f => f.name === name)) name = name.replace(/(\.kicad_sch)$/, "_" + d.id + "$1");
         files.push({name, data: s.content}); warnings.push(...(s.diagnostics || []).map(m => d.name + ": " + m));
@@ -533,7 +533,7 @@ globalThis.AtriumOutputJobs = (() => {
       return {files, warnings: [...new Set(warnings)], summary: files.length + " file" + (files.length === 1 ? "" : "s")};
     }),
     ipc2581: translatedBy("ipc2581", (ctx, opt) => {
-      const X = need("AtriumIPC2581", "IPC-2581 export (ipc2581.js)");
+      const X = need("WaffleIPC2581", "IPC-2581 export (ipc2581.js)");
       const o = {date:ctx.date.toISOString(), units:opt.units, impedance:opt.impedance === true, revision:ctx.vars.rev};
       if (ctx.translate) return after(ctx.translate(ctx.project, {...o, documentId:ctx.board.id, panelId:ctx.panel?.id}), r => {
         const {stats, warnings, revision, check} = r.details;
@@ -548,9 +548,9 @@ globalThis.AtriumOutputJobs = (() => {
         summary: "rev " + r.revision + ": " + r.stats.components + " components, " + r.stats.pads + " pads, " + r.stats.holes + " holes, structural check passed"};
     }),
     pdf(ctx, opt) {
-      // AtriumPrint.exportPDF (print.js: schematic sheets and board layer sets
-      // drawn by the editor's renderer), else an AtriumPDF entry point.
-      const Pr = globalThis.AtriumPrint, P = globalThis.AtriumPDF;
+      // WafflePrint.exportPDF (print.js: schematic sheets and board layer sets
+      // drawn by the editor's renderer), else a WafflePDF entry point.
+      const Pr = globalThis.WafflePrint, P = globalThis.WafflePDF;
       if (!P && !Pr) return {files: [], warnings: [], status: "skipped", message: "The PDF module is not loaded in this build.", summary: "skipped"};
       const fn = typeof Pr?.exportPDF === "function" ? Pr.exportPDF.bind(Pr) : [P?.export, P?.build, P?.exportPDF].find(f => typeof f === "function")?.bind(P);
       if (!fn) return {files: [], warnings: [], status: "skipped", message: "PDF output needs the print module (print.js).", summary: "skipped"};
@@ -560,13 +560,13 @@ globalThis.AtriumOutputJobs = (() => {
           ? {name: base + (i ? "-" + (i + 1) : "") + ".pdf", data: x} : {name: x.name || base + ".pdf", data: x.data ?? x.bytes ?? x.content, warnings: x.notes || x.warnings});
         return {files: items.map(x => ({name: x.name, data: x.data})), warnings: items.flatMap(x => x.warnings || []), summary: items.length + " PDF file" + (items.length === 1 ? "" : "s")};
       };
-      const o = {attachments:!!(ctx.preparePDF || globalThis.AtriumNetlistText), ...opt, date: ctx.date, title: ctx.project.name, board: ctx.board?.id, signal: ctx.signal};
+      const o = {attachments:!!(ctx.preparePDF || globalThis.WaffleNetlistText), ...opt, date: ctx.date, title: ctx.project.name, board: ctx.board?.id, signal: ctx.signal};
       delete o.name;
       const r = ctx.preparePDF && Pr?.preparePDF ? Pr.preparePDF(ctx.project,o,ctx.pdfProviders) : fn(ctx.project,o);
       return r && typeof r.then === "function" ? {pending: r.then(finish)} : finish(r);
     },
     drawing(ctx, opt) {
-      const DR = globalThis.AtriumDrawing;
+      const DR = globalThis.WaffleDrawing;
       if (!DR) return {files: [], warnings: [], status: "skipped", message: "Drawing output needs the drawing module (drawing.js).", summary: "skipped"};
       const want = str(opt.drawings) ? opt.drawings.split(",").map(s => s.trim()).filter(Boolean) : Array.isArray(opt.drawings) ? opt.drawings : [];
       if (!ctx.project.documents.some(d => d.kind === "drawing")) return {files: [], warnings: [], status: "skipped", message: "The project has no drawings.", summary: "skipped"};
@@ -575,18 +575,18 @@ globalThis.AtriumOutputJobs = (() => {
       return {files: [{name: base + ".pdf", data: r.bytes()}], warnings: r.notes, summary: r.pages.length + " page" + (r.pages.length === 1 ? "" : "s") + ", embedded font"};
     },
     notes(ctx, opt) {
-      const PN = need("AtriumPanel", "Order notes (panel.js)"), vendor = opt.vendor || (ctx.fabProfile && layout(ctx.fabProfile)?.vendor) || "";
+      const PN = need("WafflePanel", "Order notes (panel.js)"), vendor = opt.vendor || (ctx.fabProfile && layout(ctx.fabProfile)?.vendor) || "";
       const r = PN.orderNotes(ctx.project, ctx.panel || ctx.board, {date: ctx.date, vendor, fabProfile: ctx.fabProfile || undefined});
       const name = expand(opt.name || layout(vendor)?.orderNotes || "{stem}-Order-Notes.txt", ctx.vars);
       return {files: [{name, data: r.text}], warnings: [], summary: r.facts.layers + " layers, min track " + (r.facts.minTrack ?? "n/a") + " mm" + (ctx.panel ? ", panel " + ctx.panel.name : "")};
     },
     drc(ctx, opt) {
-      const R = need("AtriumRules", "Design rules (rules.js)"), doc = ctx.board;
+      const R = need("WaffleRules", "Design rules (rules.js)"), doc = ctx.board;
       // In the editor, load the optional modules the board's rules are checked with first.
-      return after(globalThis.AtriumDRC?.prepare?.(R.stored(doc, ctx.project) || R.defaults()), () => drcReport(R, ctx, opt));
+      return after(globalThis.WaffleDRC?.prepare?.(R.stored(doc, ctx.project) || R.defaults()), () => drcReport(R, ctx, opt));
     },
     erc(ctx, opt) {
-      const ERC = need("AtriumERC", "The electrical rules check (erc.js)");
+      const ERC = need("WaffleERC", "The electrical rules check (erc.js)");
       const r = ERC.run(ctx.project, ctx.calculationSnapshot ? {calculationSnapshot: ctx.calculationSnapshot} : undefined);
       const levels = opt.level === "Warning" ? ["Fatal", "Error", "Warning"] : ["Fatal", "Error"];
       const counted = r.messages.filter(m => m.check !== "summary" && levels.includes(m.class));
@@ -603,7 +603,7 @@ globalThis.AtriumOutputJobs = (() => {
   const PRICE_KEYS = ["UNIT PRICE", "UNITPRICE", "PRICE", "COST", "UNIT COST"];
   const priceOf = p => { for (const k of PRICE_KEYS) { const v = parseFloat(String(p.params?.[k] ?? "").replace(/[^\d.eE+-]/g, "")); if (Number.isFinite(v) && v >= 0) return v; } return null; };
   GEN.bomcost = (ctx, opt) => {
-    const B = need("AtriumBOM", "The bill of materials (bom.js)"), boards = Math.max(1, Math.min(1e6, Number.isInteger(opt.boards) ? opt.boards : 1));
+    const B = need("WaffleBOM", "The bill of materials (bom.js)"), boards = Math.max(1, Math.min(1e6, Number.isInteger(opt.boards) ? opt.boards : 1));
     const collected = B.collect(ctx.project, {source: opt.source || undefined, board: ctx.board?.id}), rows = B.build(collected, {}).filter(r => !r.dnp);
     const cur = str(opt.currency) ? opt.currency.trim().slice(0, 8) : "", money = v => v == null ? "" : (Math.round(v * 10000) / 10000).toFixed(v < 1 ? 4 : 2);
     let total = 0, priced = 0;
@@ -651,7 +651,7 @@ globalThis.AtriumOutputJobs = (() => {
     const rev = String(opts.revision ?? set.revision ?? hook(project.revision) ?? param(project) ?? param(board) ?? "1");
     const vars = {project: project.name || "Project", board: board?.name || "Board", rev, date: dateText(date), time: pad2(date.getHours()) + pad2(date.getMinutes()), job: set.name};
     // The fab dialog's file stem (fab-outputs.js defaultStem): project name slugified, + board when there are several.
-    const F = globalThis.AtriumFabOutputs;
+    const F = globalThis.WaffleFabOutputs;
     vars.stem = F?.defaultStem && board ? F.defaultStem(project, board) : vars.board;
     vars.folder = joinPath(expand(set.folder, vars));
     if (panel) vars.panel = panel.name;
@@ -691,7 +691,7 @@ globalThis.AtriumOutputJobs = (() => {
     return ctx.board && {board: ctx.board, panel: ctx.panel, multiple: selected.length > 1, settle: () => gerberMaskPolicies(ctx, selected)};
   }
   function gerberMaskPolicies(ctx, selected) {
-    const F = need("AtriumFabOutputs", "Fabrication output (fab-outputs.js)");
+    const F = need("WaffleFabOutputs", "Fabrication output (fab-outputs.js)");
     const policies = new Map(), labels = selected.map(out => out.label || out.id);
     selected.forEach((out, i) => {
       if (out.options?.profileOnly === true) return;
@@ -737,7 +737,7 @@ globalThis.AtriumOutputJobs = (() => {
   // Assembly variants (variants.js): an output's options.variant (id or name; "" or null for the
   // base design) runs it on that variant; without it outputs follow the project's active variant.
   function variantContext(ctx, opt) {
-    const V = globalThis.AtriumVariants;
+    const V = globalThis.WaffleVariants;
     if (!V || opt.variant === undefined) return ctx;
     const key = opt.variant == null ? "" : String(opt.variant);
     if (!ctx.variantContexts) ctx.variantContexts = new Map();
@@ -796,9 +796,9 @@ globalThis.AtriumOutputJobs = (() => {
     report.warnings = report.outputs.flatMap(r => r.warnings.map(w => r.label + ": " + w));
     let files = run.entries.map(e => ({name: joinPath(ctx.vars.folder, e.path), data: e.data}));
     if (set.zip) {
-      if (!globalThis.AtriumZip) fail("ZIP support is unavailable in this build.");
+      if (!globalThis.WaffleZip) fail("ZIP support is unavailable in this build.");
       const name = joinPath(expand(set.zipName || "{folder}.zip", ctx.vars) || "outputs.zip");
-      const data = AtriumZip.create(files, {date: ctx.date});
+      const data = WaffleZip.create(files, {date: ctx.date});
       report.zip = {name, bytes: data.length, sha256: sha256(data)};
       files = [{name, data}];
     }
@@ -826,7 +826,7 @@ globalThis.AtriumOutputJobs = (() => {
   // ever plots stale copper or leaves it out. A cancel (opts.signal) during the fill rejects with an
   // AbortError: no file has been made. progress({phase: "pours", done, total}).
   async function settle(project, ref, opts = {}, progress) {
-    const P = globalThis.AtriumPolygonPour;
+    const P = globalThis.WafflePolygonPour;
     if (!P?.settle) return null;
     const set=resolve(project,ref,opts), ctx=context(project,set,opts), {board}=ctx;
     if (!board || !set.outputs.some(o=>o.enabled!==false&&COPPER_KINDS.has(o.kind)&&(o.kind!=="odb"||ctx.odbEnabled))) return null;
@@ -837,7 +837,7 @@ globalThis.AtriumOutputJobs = (() => {
     if (opts.settle !== false) await settle(project, ref, opts, progress);
     const set = resolve(project, ref, opts);
     if (!opts.signal?.aborted && !opts.calculationSnapshot && set.outputs.some(o => o.enabled !== false && o.kind === "erc")) {
-      const calculationSnapshot = await globalThis.AtriumERC?.prepareCalculations?.(project, {signal: opts.signal});
+      const calculationSnapshot = await globalThis.WaffleERC?.prepareCalculations?.(project, {signal: opts.signal});
       if (calculationSnapshot) opts = {...opts, calculationSnapshot};
     }
     const started = Date.now(), r = begin(project, set, {...opts, preparePDF:true}), total = r.steps.length;
@@ -861,7 +861,7 @@ globalThis.AtriumOutputJobs = (() => {
     return finish(r, opts, started);
   }
   function measuredBuild(opts, work) {
-    const timing = globalThis.AtriumDiagnostics?.performance?.begin("manufacturing", "build");
+    const timing = globalThis.WaffleDiagnostics?.performance?.begin("manufacturing", "build");
     if (!timing) return work();
     const complete = result => {
       timing.end(opts?.signal?.aborted ? "cancelled" : result.report.ok ? "completed" : "failed");
@@ -923,9 +923,9 @@ globalThis.AtriumOutputJobs = (() => {
   // File › Release… (the "output-jobs" action) opens the Release page (release-ui.js), which
   // loads with release.js and release-preview.js on first use. Registered here so the eager
   // index.html stays the same size.
-  globalThis.AtriumLazy?.register?.("AtriumReleaseUI", {scripts: ["workers/design-query-worker-modules.js", "workers/release-worker-modules.js", "formats/release.js", "formats/release-preview.js", "formats/release-ui.js"], deps: ["AtriumOutputJobs", "AtriumDFM", "AtriumWorkerPool"]}); // fab-presets: the DFM gate; worker-pool.js starts release-worker.js
+  globalThis.WaffleLazy?.register?.("WaffleReleaseUI", {scripts: ["workers/design-query-worker-modules.js", "workers/release-worker-modules.js", "formats/release.js", "formats/release-preview.js", "formats/release-ui.js"], deps: ["WaffleOutputJobs", "WaffleDFM", "WaffleWorkerPool"]}); // fab-presets: the DFM gate; worker-pool.js starts release-worker.js
   async function open(ctx, options) {
-    const UI = globalThis.AtriumReleaseUI || (globalThis.AtriumLazy ? await AtriumLazy.need("AtriumReleaseUI") : null);
+    const UI = globalThis.WaffleReleaseUI || (globalThis.WaffleLazy ? await WaffleLazy.need("WaffleReleaseUI") : null);
     if (!UI) { ctx?.info?.("The Release page is not available in this build."); return null; }
     return UI.open(ctx, options);
   }

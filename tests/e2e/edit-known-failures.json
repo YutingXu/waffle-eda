@@ -23,7 +23,7 @@
   },
   {
    "project": "pidp11-io-expander-edit",
-   "bug": "Not a writer defect: the Altium source copy stores the pour engine's fill after an edit (AtriumPolygonPour.outputCopper, verified island by island on reopening), but the engine's islands also carry true arcs around round clearances, and Altium stores a fill as straight edges only (a Regions6 contour and the holes of its ShapeBasedRegions6 twin are counted doubles, with no arc form). Waffle's own outputs plot those arcs; the reopened copy plots their chords. With the arcs removed from the edited board's plot the two films are identical (0.000 mm2 on both outer layers, measured on the slide stage; the drag and turn stages differ by about as much). About 1.4 mm2 top and 1.9 mm2 bottom on this board",
+   "bug": "Not a writer defect: the Altium source copy stores the pour engine's fill after an edit (WafflePolygonPour.outputCopper, verified island by island on reopening), but the engine's islands also carry true arcs around round clearances, and Altium stores a fill as straight edges only (a Regions6 contour and the holes of its ShapeBasedRegions6 twin are counted doubles, with no arc form). Waffle's own outputs plot those arcs; the reopened copy plots their chords. With the arcs removed from the edited board's plot the two films are identical (0.000 mm2 on both outer layers, measured on the slide stage; the drag and turn stages differ by about as much). About 1.4 mm2 top and 1.9 mm2 bottom on this board",
    "checks": [
     "slide.altium-source-copy.films",
     "drag.altium-source-copy.films",
@@ -72,7 +72,7 @@
   },
   {
    "project": "census-kicad-edit",
-   "bug": "Model / KiCad 6 export choice: census.kicad_pcb's locked knockout text (gr_text \"CENSUS REV B\" (layer \"F.SilkS\" knockout) (locked yes)) exports via AtriumPCBText.kicad mode \"poly\" as four locked gr_poly drawing items so the knockout geometry renders accurately in KiCad 6; untouched.locks compares lock kinds (1 text lock vs 4 drawing locks)",
+   "bug": "Model / KiCad 6 export choice: census.kicad_pcb's locked knockout text (gr_text \"CENSUS REV B\" (layer \"F.SilkS\" knockout) (locked yes)) exports via WafflePCBText.kicad mode \"poly\" as four locked gr_poly drawing items so the knockout geometry renders accurately in KiCad 6; untouched.locks compares lock kinds (1 text lock vs 4 drawing locks)",
    "checks": [
     "clean.kicad.untouched.locks",
     "slide.kicad.untouched.locks",

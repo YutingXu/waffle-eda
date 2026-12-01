@@ -13,8 +13,8 @@
 //   moveComponent(p,{board,component,x,y,rotation,dx,dy})
 //   deleteItems(p,{document,ids,designators,allDocuments})   designators need a document or allDocuments
 // Positions are millimetres. Schematic positions snap to the sheet grid unless snap is false.
-globalThis.AtriumSchAuthor = (() => {
-  const A = Atrium;
+globalThis.WaffleSchAuthor = (() => {
+  const A = Waffle;
   const fail = m => { throw Error(m); };
   const up = s => String(s ?? "").trim().toUpperCase();
   const num = v => typeof v === "number" && Number.isFinite(v) && Math.abs(v) < 1e6;
@@ -26,16 +26,16 @@ globalThis.AtriumSchAuthor = (() => {
     return docs.find(d => d.id === ref) || docs.find(d => up(d.name) === up(ref)) ||
       fail("No " + (kind === "pcb" ? "board" : "schematic sheet") + " is called " + ref + ". " + (kind === "pcb" ? "Boards" : "Sheets") + ": " + docs.map(d => d.name).join(", ") + ".");
   }
-  // A library definition by ID or name; otherwise a built-in starter part (AtriumParts), copied
-  // into the project library on first use; otherwise the shared library sources (AtriumLibrary).
+  // A library definition by ID or name; otherwise a built-in starter part (WaffleParts), copied
+  // into the project library on first use; otherwise the shared library sources (WaffleLibrary).
   function resolveDef(p, ref) {
     if (ref == null || ref === "") fail("Name the component (library ID or name).");
     const key = up(ref);
     let d = p.library.find(x => x.id === ref) || p.library.find(x => up(x.name) === key);
     if (d) return d;
-    const builtin = (globalThis.AtriumParts?.catalogue || []).find(x => x.id === ref || up(x.name) === key);
-    const found = builtin || globalThis.AtriumLibrary?.findDef?.(p, ref) || null;
-    if (!found) fail("The library has no component " + ref + ". Library: " + p.library.map(x => x.name).slice(0, 40).join(", ") + (globalThis.AtriumParts ? "; built-in: " + AtriumParts.catalogue.map(x => x.id).join(", ") : "") + ".");
+    const builtin = (globalThis.WaffleParts?.catalogue || []).find(x => x.id === ref || up(x.name) === key);
+    const found = builtin || globalThis.WaffleLibrary?.findDef?.(p, ref) || null;
+    if (!found) fail("The library has no component " + ref + ". Library: " + p.library.map(x => x.name).slice(0, 40).join(", ") + (globalThis.WaffleParts ? "; built-in: " + WaffleParts.catalogue.map(x => x.id).join(", ") : "") + ".");
     d = p.library.find(x => x.id === found.id);
     if (!d) { d = A.clone(found); p.library.push(d); }
     return d;
@@ -61,7 +61,7 @@ globalThis.AtriumSchAuthor = (() => {
     const gates = def.symbol.parts > 1 ? def.symbol.parts : 1;
     let ref = a.designator != null ? String(a.designator).trim() : "", unit = a.unit ?? null;
     if (ref && /\s/.test(ref)) fail("A designator cannot contain spaces.");
-    // "U1B" for a multi-gate part is gate B of U1, as the sheet shows it (Atrium.gateLabel).
+    // "U1B" for a multi-gate part is gate B of U1, as the sheet shows it (Waffle.gateLabel).
     const gateRef = gates > 1 && /^(.*\d)([A-Za-z])$/.exec(ref);
     if (gateRef) {
       const u = gateRef[2].toUpperCase().charCodeAt(0) - 64;
@@ -133,7 +133,7 @@ globalThis.AtriumSchAuthor = (() => {
     }
     return out;
   }
-  // Every point a wire would join if one of its segments passed over it (Atrium.connectivity):
+  // Every point a wire would join if one of its segments passed over it (Waffle.connectivity):
   // pins, wire vertices, junctions, net labels, power ports, ports and sheet entries.
   function connectionPoints(p, doc) {
     const defs = defsOf(p), out = [];
@@ -144,7 +144,7 @@ globalThis.AtriumSchAuthor = (() => {
       } else if (i.kind === "wire") i.points.forEach((q, n) => out.push({at: q, what: "a wire " + (n === 0 || n === i.points.length - 1 ? "end" : "corner"), wire: i}));
       else if (i.kind === "junction") out.push({at: [i.x, i.y], what: "a junction"});
       else if (i.kind === "netlabel") out.push({at: [i.x, i.y], what: "net label " + i.text});
-      else if (globalThis.AtriumSchObjects?.KINDS.has(i.kind)) for (const q of AtriumSchObjects.hotspots(i)) out.push({at: q, what: (i.kind === "power" ? "power port " : i.kind === "port" ? "port " : i.kind + " ") + (i.text || i.name || "")});
+      else if (globalThis.WaffleSchObjects?.KINDS.has(i.kind)) for (const q of WaffleSchObjects.hotspots(i)) out.push({at: q, what: (i.kind === "power" ? "power port " : i.kind === "port" ? "port " : i.kind + " ") + (i.text || i.name || "")});
     }
     return out;
   }
@@ -233,7 +233,7 @@ globalThis.AtriumSchAuthor = (() => {
     if (!POWER_STYLES.includes(style)) fail("Power port style is one of " + POWER_STYLES.join(", ") + ".");
     const at = placeAt(p, doc, a), opts = {text: net, style};
     if (a.direction != null) opts.direction = a.direction;
-    const item = globalThis.AtriumSchObjects ? AtriumSchObjects.make("power", at, opts) :
+    const item = globalThis.WaffleSchObjects ? WaffleSchObjects.make("power", at, opts) :
       {id: A.id(), kind: "power", x: at[0], y: at[1], text: net, style, direction: a.direction ?? (["gnd", "signal", "earth"].includes(style) ? 3 : 1), showName: true};
     doc.items.push(item);
     return {id: item.id, document_id: doc.id, net, style, at: at.map(round)};
@@ -260,7 +260,7 @@ globalThis.AtriumSchAuthor = (() => {
       if (!A.validOutline(q)) fail("The outline needs at least three points enclosing an area.");
       return q;
     };
-    const BS = globalThis.AtriumBoardShape;
+    const BS = globalThis.WaffleBoardShape;
     const activeShape = BS?.fresh ? BS.fresh(doc) : doc.boardShape;
     const existingCutouts = activeShape?.cutouts?.length || 0;
     const replaced = activeShape && a.cutouts == null ? {board_shape: true, cutouts: existingCutouts} : null;

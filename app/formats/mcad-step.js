@@ -2,25 +2,25 @@
 // STEP round trip for ECAD-MCAD work (docs/mcad.md): an enclosure STEP as a reference body, 3D
 // clearance between the components and the enclosure, a board outline and keep-outs derived from
 // an enclosure face or section, and a board outline (with holes and cutouts) read back from a STEP
-// that a mechanical engineer edited, as reviewable proposals (AtriumMCAD).
+// that a mechanical engineer edited, as reviewable proposals (WaffleMCAD).
 //
-// STEP files are untrusted: AtriumSTEPImport's bounded reader and tessellator does the reading
+// STEP files are untrusted: WaffleSTEPImport's bounded reader and tessellator does the reading
 // (its caps apply), and nothing referenced by the file is fetched. Coordinates are the STEP
 // export's (step-export.js): mm, Y up (a Waffle point (x, y) is (x, -y)), the board bottom at
 // z = 0 and its top at z = thickness. An enclosure can be offset and turned about Z to fit.
 //
-//   AtriumMCADStep.enclosure(text, {name, offset:[x,y,z], rz})  -> enclosure {name, digest, tris, bbox, levels, triangles, notes}
-//   AtriumMCADStep.place(enc, {offset, rz})                       -> the same enclosure placed again
-//   AtriumMCADStep.clearance(project, doc, enc, {gap})            -> {findings:[{id, ref, distance, kind, at3d}], stats}
-//   AtriumMCADStep.levels(enc)                                    -> horizontal face levels [{z, up, area}]
-//   AtriumMCADStep.faceLoops(enc, z, {up}) / section(enc, z)      -> closed loops (Y up)
-//   AtriumMCADStep.derive(project, doc, enc, {mode, z, up, inset}) -> design (board outline, keep-outs) for AtriumMCAD
-//   AtriumMCADStep.boardFromStep(text)                             -> design (board outline, cutouts, holes) for AtriumMCAD
-//   AtriumMCADStep.sceneParts(doc)                                 -> 3D view parts for the placed enclosure (view3d.js)
-globalThis.AtriumMCADStep = (() => {
+//   WaffleMCADStep.enclosure(text, {name, offset:[x,y,z], rz})  -> enclosure {name, digest, tris, bbox, levels, triangles, notes}
+//   WaffleMCADStep.place(enc, {offset, rz})                       -> the same enclosure placed again
+//   WaffleMCADStep.clearance(project, doc, enc, {gap})            -> {findings:[{id, ref, distance, kind, at3d}], stats}
+//   WaffleMCADStep.levels(enc)                                    -> horizontal face levels [{z, up, area}]
+//   WaffleMCADStep.faceLoops(enc, z, {up}) / section(enc, z)      -> closed loops (Y up)
+//   WaffleMCADStep.derive(project, doc, enc, {mode, z, up, inset}) -> design (board outline, keep-outs) for WaffleMCAD
+//   WaffleMCADStep.boardFromStep(text)                             -> design (board outline, cutouts, holes) for WaffleMCAD
+//   WaffleMCADStep.sceneParts(doc)                                 -> 3D view parts for the placed enclosure (view3d.js)
+globalThis.WaffleMCADStep = (() => {
   const G = globalThis, D2R = Math.PI / 180, Q = 1e3;
   const now = () => G.performance?.now ? performance.now() : Date.now();
-  const SI = () => G.AtriumSTEPImport || (() => { throw Error("Reading STEP needs the STEP reader (step-import.js)."); })();
+  const SI = () => G.WaffleSTEPImport || (() => { throw Error("Reading STEP needs the STEP reader (step-import.js)."); })();
   function digest(text) {
     let a = 0x811c9dc5, b = 0x01000193 ^ text.length;
     for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = Math.imul(b ^ c, 2246822519) + (b >>> 13); }
@@ -78,7 +78,7 @@ globalThis.AtriumMCADStep = (() => {
   // Each component body (generated outline prism or model box, as Component Clearance uses) against
   // the enclosure's triangles: GJK distance between the body's convex hull and each nearby triangle.
   function clearance(project, doc, enc, o = {}) {
-    const C = G.AtriumCollision3D || (() => { throw Error("Enclosure clearance needs the 3D collision module (collision-3d.js)."); })();
+    const C = G.WaffleCollision3D || (() => { throw Error("Enclosure clearance needs the 3D collision module (collision-3d.js)."); })();
     const t0 = now(), gap = Math.max(0, +o.gap || 0), defs = new Map((project.library || []).map(d => [d.id, d]));
     const B = C.bodies(doc, defs, {project, variant: o.variant}), grid = gridOf(enc), T = enc.tris, findings = [], stats = {bodies: B.list.length, tests: 0, triangles: enc.triangles};
     for (const b of B.list) {
@@ -235,7 +235,7 @@ globalThis.AtriumMCADStep = (() => {
   // board become keep-outs whose height is their distance above the board top; with outline, the
   // face's boundary round the board becomes the outline). inset: the outline is pulled in by this.
   function derive(project, doc, enc, o = {}) {
-    const MC = G.AtriumMCAD, snap = MC.snapshot(project, doc), t = snap.board.thickness;
+    const MC = G.WaffleMCAD, snap = MC.snapshot(project, doc), t = snap.board.thickness;
     const P = snap.board.outline.map(p => [p[0], -p[1]]), c = P.reduce((s, p) => [s[0] + p[0] / P.length, s[1] + p[1] / P.length], [0, 0]);
     const z = Number.isFinite(+o.z) ? +o.z : t + 0.5;
     const loops = o.mode === "face" ? faceLoops(enc, z, {up: o.up}) : section(enc, z);

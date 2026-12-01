@@ -3,7 +3,7 @@
 
 Sources (no browser):
   - app/index.html          [data-action] buttons and named menu slots
-  - first-party app/**/*.js AtriumNavCommon.menuItem(...) additions, registerAction(...)
+  - first-party app/**/*.js WaffleNavCommon.menuItem(...) additions, registerAction(...)
                             handlers, dataset.action buttons, theme and preference items
                             and registerCommand / add({id: "...", title: "..."}) commands
   - app/editor/keymap.js           built-in keymap commands (BUILTIN), with their action
@@ -162,9 +162,9 @@ def scan_lazy(found):
         globalThis.document = {readyState: "loading", addEventListener(type, callback) {
             if (type === "DOMContentLoaded") boot = callback;
         }};
-        globalThis.AtriumIdle = {idle() {}};
-        globalThis.AtriumKeymap = {registerCommand: ({id, action, title}) => commands.push([id, action, title])};
-        globalThis.AtriumNavCommon = {menuItem: (menu, action, label) => menus.push([menu, action, label])};
+        globalThis.WaffleIdle = {idle() {}};
+        globalThis.WaffleKeymap = {registerCommand: ({id, action, title}) => commands.push([id, action, title])};
+        globalThis.WaffleNavCommon = {menuItem: (menu, action, label) => menus.push([menu, action, label])};
     """
     report = "JSON.stringify({menus, commands})"
     lib = load_jsc()

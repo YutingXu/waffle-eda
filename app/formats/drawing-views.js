@@ -1,10 +1,10 @@
 "use strict";
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
-// AtriumDrawingViews: geometry and painting for drawing documents (drawing.js). DOM-free:
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+// WaffleDrawingViews: geometry and painting for drawing documents (drawing.js). DOM-free:
 // the same code paints a sheet on the editor canvas (sheet millimetres in world space) and
-// into AtriumPDF's recording context for vector PDF, so the screen and the PDF agree.
+// into WafflePDF's recording context for vector PDF, so the screen and the PDF agree.
 //
-// Board geometry comes from the fabrication analysis (AtriumFabOutputs.analyse): the outline,
+// Board geometry comes from the fabrication analysis (WaffleFabOutputs.analyse): the outline,
 // cutouts and arcs of the board shape, every drill hit (with the same size groups and symbols
 // as the drill table), component bodies, pads, designators and values, the layer stack, and the
 // mesh of the 3D export for the isometric view. It is read live: views and dimensions follow
@@ -19,8 +19,8 @@ if (!globalThis.AtriumGeometry && typeof require === "function") require("../cor
 //   Linked views: a detail view magnifies a circle of its parent board/assembly view; a section view
 //   is the profile along a cutting line A–A of its parent (board, holes, layer stack, components).
 //   Break lines (view.options.breaks) squeeze ranges out of a long board or assembly view.
-globalThis.AtriumDrawingViews = (() => {
-  const A = () => globalThis.Atrium;
+globalThis.WaffleDrawingViews = (() => {
+  const A = () => globalThis.Waffle;
   const fin = v => typeof v === "number" && Number.isFinite(v);
   const r4 = v => Math.round(v * 1e4) / 1e4 + 0;
   const TAU = Math.PI * 2;
@@ -50,7 +50,7 @@ globalThis.AtriumDrawingViews = (() => {
   // Text width for layout: the PDF writer's metrics (the embedded font when it is loaded),
   // so tables are laid out the same on screen, headless and in the PDF.
   function textWidth(text, size) {
-    const P = globalThis.AtriumPDF;
+    const P = globalThis.WafflePDF;
     if (P?.runs) return P.runs(String(text ?? ""), "H").width * size;
     let w = 0;
     for (const ch of String(text ?? "")) w += /[il.,:;'|!1 ]/.test(ch) ? .3 : /[MWmw@%]/.test(ch) ? .85 : /[A-Z]/.test(ch) ? .68 : .56;
@@ -79,10 +79,10 @@ globalThis.AtriumDrawingViews = (() => {
   }
   // Everything a drawing reads from a board, in board millimetres (Y down).
   function geometry(project, board, options = {}) {
-    const F = globalThis.AtriumFabOutputs, Ah = A();
+    const F = globalThis.WaffleFabOutputs, Ah = A();
     if (!F) throw Error("Drawings need the fabrication outputs module (fab-outputs.js).");
     const model = F.analyse(project, board.id, options.variant !== undefined ? {variant: options.variant} : undefined);
-    const outline = outlineOf(model.outline), BS = globalThis.AtriumBoardShape;
+    const outline = outlineOf(model.outline), BS = globalThis.WaffleBoardShape;
     let cutouts = [], arcs = [];
     const shape = model.boardShape;
     if (shape && BS?.flatten) {
@@ -115,7 +115,7 @@ globalThis.AtriumDrawingViews = (() => {
     const symbolOf = new Map(drill.map(g => [g.key, g.symbol]));
     for (const h of holes) h.symbol = symbolOf.get(h.key);
     // Components: bodies from mechanical or overlay shapes, pads, designator and value.
-    const PCB = globalThis.AtriumPCBAppearance, parts = [];
+    const PCB = globalThis.WafflePCBAppearance, parts = [];
     for (const {item, fp, side} of model.parts) {
       const body = [], pads = [], circles = [];
       const layerOf = sh => PCB?.shapeLayer ? PCB.shapeLayer(item, sh) : sh.layer || "";
@@ -139,19 +139,19 @@ globalThis.AtriumDrawingViews = (() => {
         body, circles, pads, box, dnp: !!model.dnp?.has?.(item), outline: !body.length && !circles.length});
     }
     let stack = null;
-    try { stack = globalThis.AtriumStackup?.get?.(board, model.defs) || null; } catch { stack = null; }
+    try { stack = globalThis.WaffleStackup?.get?.(board, model.defs) || null; } catch { stack = null; }
     return {board, project, model, outline, cutouts, arcs, extents, holes, drill, parts, stack, stacked, thickness: stack ? stack.layers.reduce((s, l) => s + (l.thickness || 0), 0) : null};
   }
 
   // ------------------------------------------------------------------ isometric
-  // A vector isometric of the 3D export's mesh (AtriumSTEP.model/mesh): flat-shaded triangles
+  // A vector isometric of the 3D export's mesh (WaffleSTEP.model/mesh): flat-shaded triangles
   // seen from the front-right-top, painter-sorted, back faces dropped.
   const ISO = (() => {
     const s2 = Math.SQRT1_2, s3 = 1 / Math.sqrt(3), s6 = 1 / Math.sqrt(6);
     return {r: [s2, s2, 0], u: [-s6, s6, 2 * s6], d: [s3, -s3, s3], light: (() => { const v = [.35, -.5, 1], n = Math.hypot(...v); return v.map(x => x / n); })()};
   })();
   function isometric(project, board, options = {}) {
-    const S = globalThis.AtriumSTEP;
+    const S = globalThis.WaffleSTEP;
     if (!S?.model || !S?.mesh) return null;
     const m = S.model(project, board, {copper: false, silk: false, holes: true, deterministic: true, ...(options.variant !== undefined ? {variant: options.variant} : {})});
     const mesh = S.mesh(m, {tolerance: .05}), tris = [];
@@ -180,7 +180,7 @@ globalThis.AtriumDrawingViews = (() => {
   // Component heights for section views (mm above the board surface), by part ID: generated bodies
   // from the 3D export carry their height; parts with a 3D model use its bounding box.
   function heights(project, board, options = {}) {
-    const S = globalThis.AtriumSTEP, out = new Map();
+    const S = globalThis.WaffleSTEP, out = new Map();
     if (!S?.model) return out;
     const m = S.model(project, board, {copper: false, silk: false, holes: false, deterministic: true, ...(options.variant !== undefined ? {variant: options.variant} : {})});
     for (const p of m.parts || []) {
@@ -290,7 +290,7 @@ globalThis.AtriumDrawingViews = (() => {
       if (!layers.length) out.note = "No layer stack.";
     } else if (view.type === "bom") {
       out.title = "BILL OF MATERIALS";
-      const B = globalThis.AtriumBOM;
+      const B = globalThis.WaffleBOM;
       if (!B?.report) { out.note = "The BOM module is not loaded."; }
       else {
         let r = null;
@@ -415,9 +415,9 @@ globalThis.AtriumDrawingViews = (() => {
     // Board revisions (revisions.js) and assembly variants (variants.js), when those modules are
     // loaded: the working revision's letter, status and date, and the variant the drawing shows.
     let rv = {}, variant = "";
-    try { rv = globalThis.AtriumRevisions?.fields?.(project) || {}; } catch { rv = {}; }
+    try { rv = globalThis.WaffleRevisions?.fields?.(project) || {}; } catch { rv = {}; }
     try {
-      const VA = globalThis.AtriumVariants, v = VA?.current?.(project, ctx.variant);
+      const VA = globalThis.WaffleVariants, v = VA?.current?.(project, ctx.variant);
       variant = v ? String(v.name || "") : VA?.list?.(project)?.length ? "Base design" : "";
     } catch { variant = typeof ctx.variant === "string" ? ctx.variant : ""; }
     return {variant, revisionStatus: !last && !ownLower.revision && rv.Revision ? String(rv.RevisionStatus || "") : "",
@@ -586,7 +586,7 @@ globalThis.AtriumDrawingViews = (() => {
     c.save(); c.strokeStyle = env.ink; c.lineWidth = lw(env, LW.medium); c.beginPath(); c.arc(cx, cy, r, 0, TAU); c.stroke(); c.restore();
     caption(c, env, view, b, view.title || "DETAIL " + (view.label || "?") + "  " + ratio(s));
   }
-  const inside = (poly2, p) => globalThis.AtriumGeometry.inRing(p, poly2);
+  const inside = (poly2, p) => globalThis.WaffleGeometry.inRing(p, poly2);
   const COPPER = new Set(["Signal", "Plane"]), HATCHED = new Set(["Dielectric", "Coverlay", "Adhesive", "Core", "Prepreg"]);
   // The profile along a section's cutting line: solid board intervals (outline minus cutouts and
   // drilled holes), plated barrels, the components the line crosses with their heights, and the

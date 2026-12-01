@@ -6,9 +6,9 @@ const assert = require("node:assert/strict");
 function cases(page) {
   const dialog = name => page.getByRole("dialog", {name, exact:typeof name === "string"});
   const button = (scope, name) => scope.getByRole("button", {name, exact:typeof name === "string"});
-  const act = action => page.evaluate(action => { AtriumNavHost.act(action); }, action);
+  const act = action => page.evaluate(action => { WaffleNavHost.act(action); }, action);
   const pick = kind => page.evaluate(async kind => {
-    const host = AtriumNavHost;
+    const host = WaffleNavHost;
     const doc = host.documentRefs().find(doc => doc.kind === kind);
     await host.selectDocument(doc.id);
     host.select([]);
@@ -17,7 +17,7 @@ function cases(page) {
   const placement = page.getByRole("region",{name:"Placement properties",exact:true});
   const powerNet = placement.getByRole("textbox",{name:"Net",exact:true});
   const startReview = () => page.evaluate(async () => {
-    const view = await AtriumLazy.need("AtriumDiffView"), host = AtriumNavHost;
+    const view = await WaffleLazy.need("WaffleDiffView"), host = WaffleNavHost;
     const before = structuredClone(host.project()), board = host.doc();
     const track = before.documents.find(doc => doc.id === board.id).items.find(item => item.kind === "track");
     track.points.at(-1)[0] += 2;
@@ -28,10 +28,10 @@ function cases(page) {
   });
   const startPair = async () => {
     await page.evaluate(async () => {
-      await AtriumLazy.need(["AtriumCollabPresence", "AtriumHistoryPanel"]);
-      if (!AtriumCollabLive.active()) await AtriumCollabLive.start("pair");
+      await WaffleLazy.need(["WaffleCollabPresence", "WaffleHistoryPanel"]);
+      if (!WaffleCollabLive.active()) await WaffleCollabLive.start("pair");
     });
-    await page.waitForFunction(() => AtriumCollabLive.session()?.connection === "open");
+    await page.waitForFunction(() => WaffleCollabLive.session()?.connection === "open");
   };
   return [
     {
@@ -39,8 +39,8 @@ function cases(page) {
       async open() {
         await pick("pcb");
         await page.evaluate(async () => {
-          await AtriumLazy.need(["AtriumPCBSelectionInspector", "AtriumRules"]);
-          const h = AtriumNavHost;
+          await WaffleLazy.need(["WafflePCBSelectionInspector", "WaffleRules"]);
+          const h = WaffleNavHost;
           h.select(h.doc().items.filter(item => item.kind === "track").slice(0,2).map(item => item.id));
         });
         const width = page.locator("#inspector").getByRole("textbox", {name:"Width",exact:true});
@@ -62,8 +62,8 @@ function cases(page) {
       async open() {
         await pick("pcb");
         await page.evaluate(() => {
-          const h = AtriumNavHost, board = h.doc();
-          h.edit(() => board.items.push({kind:"track",id:Atrium.id(),net:"FIXTURE",layer:"Top",width:.025,points:[[4,2],[8,2]]}), "Add narrow trace");
+          const h = WaffleNavHost, board = h.doc();
+          h.edit(() => board.items.push({kind:"track",id:Waffle.id(),net:"FIXTURE",layer:"Top",width:.025,points:[[4,2],[8,2]]}), "Add narrow trace");
           h.act("drc");
         });
         await page.locator(".drc-fix-row:visible").first().click();
@@ -75,12 +75,12 @@ function cases(page) {
       async open() {
         await pick("pcb");
         await page.evaluate(async () => {
-          const ui = await AtriumLazy.need("AtriumInsightsUI"), h = AtriumNavHost, board = h.doc();
-          h.edit(() => board.items.push({kind:"track",id:Atrium.id(),net:"CORNER",layer:"Top",width:.25,points:[[4,18],[14,18],[6,10]]}), "Add acute corner");
+          const ui = await WaffleLazy.need("WaffleInsightsUI"), h = WaffleNavHost, board = h.doc();
+          h.edit(() => board.items.push({kind:"track",id:Waffle.id(),net:"CORNER",layer:"Top",width:.25,points:[[4,18],[14,18],[6,10]]}), "Add acute corner");
           ui.setEnabled(true);
           ui.schedule({now:true});
         });
-        await page.waitForFunction(() => AtriumInsightsUI.current().length > 0);
+        await page.waitForFunction(() => WaffleInsightsUI.current().length > 0);
         await act("insights-next");
         await page.locator('.insight-card[role="dialog"]:visible').waitFor();
       },
@@ -90,7 +90,7 @@ function cases(page) {
       async open() {
         await pick("pcb");
         await page.evaluate(async () => {
-          const S = await AtriumLazy.need("AtriumSupportPlace"), h = AtriumNavHost, board = h.doc();
+          const S = await WaffleLazy.need("WaffleSupportPlace"), h = WaffleNavHost, board = h.doc();
           const capacitor = board.items.find(item => item.ref === "C2"), target = board.items.find(item => item.ref === "U1");
           const pad = h.defs().get(target.def).footprint.pads[0];
           h.edit(() => {
@@ -107,12 +107,12 @@ function cases(page) {
       async open() {
         await pick("schematic");
         await page.evaluate(() => {
-          if (!document.body.classList.contains("hide-right")) AtriumNavHost.act("toggle-right");
+          if (!document.body.classList.contains("hide-right")) WaffleNavHost.act("toggle-right");
         });
         await page.locator("#inspector").waitFor({state:"hidden"});
         await act("sch-power");
-        await page.waitForFunction(() => AtriumNavHost.tool() === "sch-place");
-        await page.evaluate(() => AtriumLazy.need("AtriumSchPlace"));
+        await page.waitForFunction(() => WaffleNavHost.tool() === "sch-place");
+        await page.evaluate(() => WaffleLazy.need("WaffleSchPlace"));
         await page.locator("#canvas").press("Tab");
         await powerNet.waitFor();
         assert.ok(await powerNet.evaluate(field => field === document.activeElement), "Tab focuses the placement net field");
@@ -124,8 +124,8 @@ function cases(page) {
         await powerNet.fill(net);
         await page.locator("#canvas").click({position:{x:120,y:120}});
         await placement.waitFor({state:"hidden"});
-        await page.waitForFunction(net => AtriumNavHost.doc().items.some(item => item.kind === "power" && item.text === net), net);
-        assert.equal(await page.evaluate(() => AtriumSchPlace.isOpen()), false, "Placement closes its Properties controls");
+        await page.waitForFunction(net => WaffleNavHost.doc().items.some(item => item.kind === "power" && item.text === net), net);
+        assert.equal(await page.evaluate(() => WaffleSchPlace.isOpen()), false, "Placement closes its Properties controls");
       },
     },
     {
@@ -133,7 +133,7 @@ function cases(page) {
       async open() {
         await pick("schematic");
         await act("comment-mode");
-        await page.waitForFunction(() => globalThis.AtriumReviewAnnotate?.isOn());
+        await page.waitForFunction(() => globalThis.WaffleReviewAnnotate?.isOn());
         const box = await page.locator("#canvas").boundingBox();
         const x = box.x + box.width * .4, y = box.y + box.height * .4;
         await page.mouse.move(x,y);
@@ -146,7 +146,7 @@ function cases(page) {
     {
       name:"3D View options on the Sensor board",
       async open() {
-        await page.evaluate(() => globalThis.AtriumReviewAnnotate?.exit());
+        await page.evaluate(() => globalThis.WaffleReviewAnnotate?.exit());
         await pick("pcb");
         await act("view-3d");
         const bar = page.getByRole("toolbar",{name:"3D view",exact:true});
@@ -159,7 +159,7 @@ function cases(page) {
       async open() {
         await act("view-2d");
         await page.evaluate(async () => {
-          const diff = await AtriumLazy.need("AtriumDiffView");
+          const diff = await WaffleLazy.need("WaffleDiffView");
           diff.open({fallback:true});
         });
         await (await waitDialog("Compare")).getByRole("combobox",{name:"Before",exact:true}).waitFor();
@@ -198,8 +198,8 @@ function cases(page) {
       name:"Comparison invalidated by a working design edit",
       async open() {
         await page.evaluate(() => {
-          const h = AtriumNavHost, track = h.doc().items.find(item => item.kind === "track");
-          if (!AtriumDiffView.session()) throw Error("Open the working comparison first.");
+          const h = WaffleNavHost, track = h.doc().items.find(item => item.kind === "track");
+          if (!WaffleDiffView.session()) throw Error("Open the working comparison first.");
           h.edit(() => {track.width += .01;}, "Change the working trace width");
         });
         await waitDialog("The working design changed");
@@ -209,8 +209,8 @@ function cases(page) {
       name:"History branch leaving the live project confirmation",
       async open() {
         await page.evaluate(async () => {
-          const h = AtriumNavHost;
-          await AtriumLazy.need("AtriumUndoStore");
+          const h = WaffleNavHost;
+          await WaffleLazy.need("WaffleUndoStore");
           const tweak = (width, label) => h.edit(() => {h.doc().items.find(item => item.kind === "track").width += width;}, label);
           tweak(.01,"First trace width");
           tweak(.02,"Second trace width");
@@ -229,14 +229,14 @@ function cases(page) {
       name:"History restore confirmation for a real shared checkpoint",
       async open() {
         await startPair();
-        await page.evaluate(() => AtriumHistoryPanel.openTimeline());
+        await page.evaluate(() => WaffleHistoryPanel.openTimeline());
         await button(page,"Save checkpoint").click();
         const checkpoint = page.locator(".hist-time").filter({hasText:"Checkpoint"}).first();
         await checkpoint.waitFor();
         await page.evaluate(async () => {
-          const h = AtriumNavHost, track = h.doc().items.find(item => item.kind === "track");
+          const h = WaffleNavHost, track = h.doc().items.find(item => item.kind === "track");
           h.edit(() => {track.width += .01;}, "Edit after checkpoint");
-          await AtriumCollabLive.flush();
+          await WaffleCollabLive.flush();
         });
         await button(checkpoint,"Review restore…").click();
         await button(page,"Restore for everyone…").click();

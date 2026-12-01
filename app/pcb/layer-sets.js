@@ -6,10 +6,10 @@
 // The PCB layer bar (pcb-layer-bar.js) offers these sets and loads their editor on a selection.
 //
 // Headless API (pure):
-//   AtriumLayerSets.layers(doc, defs, copper?)  -> {copper:[{key, type}], other:[key]}
-//   AtriumLayerSets.shown(doc, defs, setId)      -> layer keys visible in that set
-//   AtriumLayerSets.validate(list)               -> list (throws on a bad doc.layerSets)
-globalThis.AtriumLayerSets = (() => {
+//   WaffleLayerSets.layers(doc, defs, copper?)  -> {copper:[{key, type}], other:[key]}
+//   WaffleLayerSets.shown(doc, defs, setId)      -> layer keys visible in that set
+//   WaffleLayerSets.validate(list)               -> list (throws on a bad doc.layerSets)
+globalThis.WaffleLayerSets = (() => {
   const MAX_SETS = 32, MAX_NAME = 60;
   const BUILTIN = [["all", "All Layers"], ["signal", "Signal Layers"], ["plane", "Plane Layers"], ["nonsignal", "Non-Signal Layers"], ["mech", "Mechanical Layers"]];
   const STANDARD = ["Silk", "Bottom silk", "Top mask", "Bottom mask", "Top paste", "Bottom paste", "Mechanical", "Keepout", "Multi"];
@@ -30,7 +30,7 @@ globalThis.AtriumLayerSets = (() => {
   function layers(doc, defs, copperKeys) {
     let copper = [];
     try {
-      const st = globalThis.AtriumStackup?.get?.(doc, defs);
+      const st = globalThis.WaffleStackup?.get?.(doc, defs);
       if (st?.layers) copper = st.layers.filter(l => l.key && (l.type === "Signal" || l.type === "Plane")).map(l => ({key:l.key, type:l.type}));
     } catch {copper = [];}
     const keys = copperKeys || copper.map(c => c.key);
@@ -110,7 +110,7 @@ globalThis.AtriumLayerSets = (() => {
     host.edit(() => {d.layerSets = custom(d).map(s => s.name === from ? {...s, name:to} : s);});
     refresh();
   }
-  const el = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
+  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   const btn = (text, fn, cls, title) => {const b = el("button", text, cls); b.classList.add("ui-button"); if (cls === "is-primary") b.dataset.variant = "primary"; if (cls === "ls-small" || cls === "ls-save") b.dataset.size = "sm"; b.type = "button"; b.onclick = fn; if (title) b.title = title; return b;};
   // Layer Sets dialog: pick, save the current visibility, rename or delete custom sets.
   function manage(focusSave) {
@@ -152,7 +152,7 @@ globalThis.AtriumLayerSets = (() => {
     dlg.append(h, help, list, addRow, status, foot);
     document.body.append(dlg);
     dlg.addEventListener("close", () => {dlg.remove(); host.canvas()?.focus();}, {once:true});
-    paint(); globalThis.AtriumShell?.adoptDialog?.(dlg, {initialFocus: () => focusSave ? input : list.querySelector('[aria-selected="true"] .ls-pick') || list.querySelector(".ls-pick")}); dlg.showModal();
+    paint(); globalThis.WaffleShell?.adoptDialog?.(dlg, {initialFocus: () => focusSave ? input : list.querySelector('[aria-selected="true"] .ls-pick') || list.querySelector(".ls-pick")}); dlg.showModal();
     (focusSave ? input : list.querySelector('[aria-selected="true"] .ls-pick') || list.querySelector(".ls-pick"))?.focus();
     return dlg;
   }
@@ -167,6 +167,6 @@ globalThis.AtriumLayerSets = (() => {
     host = h;
     host.registerAction("layer-sets", () => manage(false));
   }
-  if (typeof document !== "undefined") globalThis.AtriumNavCommon?.ready(attach);
+  if (typeof document !== "undefined") globalThis.WaffleNavCommon?.ready(attach);
   return {BUILTIN, layers, shown, validate, label, choose, applySet, saveAs, remove, rename, manage, attach, active:id => active.get(id)};
 })();

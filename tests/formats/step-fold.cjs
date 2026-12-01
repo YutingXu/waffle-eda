@@ -7,7 +7,7 @@
 const assert=require("node:assert/strict");
 const {checkStepShell}=require("../support/step-shell.cjs");
 for(const m of ["model","parts","pcb-appearance","pcb-pours","rules","stackup","board-shape","rigid-flex","zip","fab-outputs","step-export","flex-fold","step-import"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const S=AtriumSTEP,ST=AtriumStackup,RF=AtriumRigidFlex,F=AtriumFlexFold,SI=AtriumSTEPImport,A=Atrium;
+const S=WaffleSTEP,ST=WaffleStackup,RF=WaffleRigidFlex,F=WaffleFlexFold,SI=WaffleSTEPImport,A=Waffle;
 const log=(...a)=>(globalThis.console?.log||globalThis.print||(()=>{}))(...a);
 const near=(a,b,e,m)=>assert.ok(Math.abs(a-b)<=e,(m?m+": ":"")+a+" vs "+b);
 

@@ -11,9 +11,9 @@ const td = new TextDecoder(), te = new TextEncoder();
 
 (async () => {
   const {document,window} = await setup({demo:false,coldScripts:["checks/connectivity.js"]});
-  await AtriumLazy.need(["AtriumFormat2Closure","AtriumAI"]);
-  const C = AtriumFormat2, M = AtriumFormat2Model, H = AtriumNavHost;
-  const native = AtriumHost, writes = [], reads = [], acknowledgements = [], readGroups = [], closed = [];
+  await WaffleLazy.need(["WaffleFormat2Closure","WaffleAI"]);
+  const C = WaffleFormat2, M = WaffleFormat2Model, H = WaffleNavHost;
+  const native = WaffleHost, writes = [], reads = [], acknowledgements = [], readGroups = [], closed = [];
   let leases = 0, refuseBatch = false, cancelWrite = false, lastPlan, rejectTableProof=false;
   const sentPlans=[], benchTables=process.argv.includes("--benchmark-table-save");
   const paths = new Map(), manifest = "Folder.waffle", entry = {grant:"root",manifest,name:"Folder"};
@@ -22,13 +22,13 @@ const td = new TextDecoder(), te = new TextEncoder();
   const sheet = r("sheet","One","schematic"), board = r("board","Two","pcb");
   paths.set(manifest,C.serialize(C.create(owner,[sheet,board])));
   for (const ref of [sheet,board]) {
-    paths.set(ref.path,C.serialize(M.createDocument({...Atrium.sheet(ref.docKind,ref.name),id:ref.id,
+    paths.set(ref.path,C.serialize(M.createDocument({...Waffle.sheet(ref.docKind,ref.name),id:ref.id,
       items:[{kind:"netlabel",id:"name-"+ref.id,x:1.27,y:2.54,text:"Design"},...(ref.docKind==="pcb" ? [
         {kind:"track",id:"track-a",layer:"Top",width:.2,net:"N",points:[[0,0],[1,0]]},
         {kind:"track",id:"track-b",layer:"Top",width:.2,net:"N",points:[[5,0],[6,0]]}
       ] : [])]})));
   }
-  const workerPool = globalThis.AtriumWorkerPool;
+  const workerPool = globalThis.WaffleWorkerPool;
   function startWorker(name) {
     const worker = new Worker(`
       const {workerData,parentPort} = require("node:worker_threads");
@@ -58,11 +58,11 @@ const td = new TextDecoder(), te = new TextEncoder();
     worker.on("error",error => browser.onerror?.(error));
     return browser;
   }
-  globalThis.AtriumWorkerPool = {...workerPool,
+  globalThis.WaffleWorkerPool = {...workerPool,
     script(name) {return name === "workers/folder-project-worker.js" ? startWorker(name) : workerPool.script(name);},
     get(name, ...args) {
       // Run the calculation graph directly in the LinkeDOM harness. Folder saves still use a worker.
-      return name === "calculations" ? {run:async task => AtriumCalculationGraph.task(task)} : workerPool.get(name,...args);
+      return name === "calculations" ? {run:async task => WaffleCalculationGraph.task(task)} : workerPool.get(name,...args);
     }
   };
   globalThis.Worker = function(){return startWorker("workers/import-worker.js");};
@@ -98,8 +98,8 @@ const td = new TextDecoder(), te = new TextEncoder();
   async function until(f,message) {
     for(let t=Date.now()+4000;!f();){if(Date.now()>t)assert.fail(message+"; "+document.getElementById("status").textContent);await new Promise(r=>setTimeout(r,10));}
   }
-  const initialPower = AtriumPower.state();
-  AtriumPower.host({occluded:true});
+  const initialPower = WafflePower.state();
+  WafflePower.host({occluded:true});
   document.querySelector('[data-action="open"]').click();
   await until(()=>acknowledgements.length,"normal File Open acknowledged folder adoption");
   assert.deepEqual(acknowledgements,[true]);
@@ -110,13 +110,13 @@ const td = new TextDecoder(), te = new TextEncoder();
   assert.deepEqual([H.doc().items[0].x,H.doc().items[0].y],[1.27,2.54]);
   const session=H.folderProject();
   assert.equal(session.loadedDocument(board.id),undefined,"schematic-first open leaves the PCB unhydrated");
-  assert.ok(!AtriumLazy.boardRenderers({documents:[{kind:"pcb",id:board.id}]}).includes("AtriumConnectivity"),
+  assert.ok(!WaffleLazy.boardRenderers({documents:[{kind:"pcb",id:board.id}]}).includes("WaffleConnectivity"),
     "a board reference requests no physical solver");
-  assert.equal(globalThis.AtriumConnectivity,undefined,"a reference-only PCB leaves physical connectivity cold");
+  assert.equal(globalThis.WaffleConnectivity,undefined,"a reference-only PCB leaves physical connectivity cold");
   {
-    const power = AtriumPower.state();
+    const power = WafflePower.state();
     const savedSnapshot = () => session.requireClosure({purpose:"explicit saved verification",saved:true});
-    AtriumPower.host({occluded:true});
+    WafflePower.host({occluded:true});
     try {
       const start = readGroups.length;
       const saved = await savedSnapshot();
@@ -135,12 +135,12 @@ const td = new TextDecoder(), te = new TextEncoder();
       try { await assert.rejects(savedSnapshot(), /member is missing/); }
       finally { paths.set(board.path,original); }
     } finally {
-      refuseBatch = false; AtriumPower.host({occluded:power.occluded});
+      refuseBatch = false; WafflePower.host({occluded:power.occluded});
     }
   }
   let atMaterialization;
   const stopBoardLoad = session.on((event,detail) => {
-    if (event === "loaded" && detail.id === board.id) atMaterialization = {selected:H.currentId(), solver:globalThis.AtriumConnectivity};
+    if (event === "loaded" && detail.id === board.id) atMaterialization = {selected:H.currentId(), solver:globalThis.WaffleConnectivity};
   });
   await H.selectDocument(board.id);
   stopBoardLoad();
@@ -150,7 +150,7 @@ const td = new TextDecoder(), te = new TextEncoder();
   const graph = H.connections();
   assert.deepEqual(graph,atMaterialization.solver.inspectFull(H.doc(),H.defs()));
   assert.equal(graph.airwires.length,1,"the first synchronous graph joins the two separate tracks");
-  AtriumPower.host({occluded:initialPower.occluded});
+  WafflePower.host({occluded:initialPower.occluded});
   const item=H.doc().items[0];
   H.edit(()=>{item.text="Changed";},"Edit label",[item.id],{documents:[board.id],items:[item.id]});
   assert.equal(session.modified(board.id),true);
@@ -158,8 +158,8 @@ const td = new TextDecoder(), te = new TextEncoder();
   assert.ok(other >= 0);
   const own = Object.getOwnPropertyDescriptor(docs,other);
   let unrelated = 0, readerRefreshes = 0;
-  const wasOccluded = AtriumPower.state().occluded;
-  AtriumPower.host({occluded:true});
+  const wasOccluded = WafflePower.state().occluded;
+  WafflePower.host({occluded:true});
   // The edit already queued a Problems status update. Let it finish before watching Save.
   await Promise.resolve();
   Object.defineProperty(docs,other,{configurable:true,get() {
@@ -168,13 +168,13 @@ const td = new TextDecoder(), te = new TextEncoder();
   const stopReaderRefresh = H.on("saved-write-pending", pending => {
     if (!pending) return;
     readerRefreshes++;
-    H.moduleLoaded("AtriumStackup");
+    H.moduleLoaded("WaffleStackup");
   });
   try { assert.equal(await H.saveProject(),true); }
   finally {
     stopReaderRefresh();
     Object.defineProperty(docs,other,own);
-    AtriumPower.host({occluded:wasOccluded});
+    WafflePower.host({occluded:wasOccluded});
   }
   assert.equal(readerRefreshes,1,"the reader notification runs during the scoped write");
   assert.equal(unrelated,0);
@@ -206,17 +206,17 @@ const td = new TextDecoder(), te = new TextEncoder();
   const project=H.project(), edited=structuredClone(project), originalSheet=paths.get(sheet.path);
   edited.documents.find(d=>d.id===board.id).items[0].text="Proposal value";
   const saved=await H.requireProjectClosure({saved:true,purpose:"proposal"});
-  const {proposal}=AtriumProposal.build(project,edited,{source_sha256:saved.version,allowV1:false});
+  const {proposal}=WaffleProposal.build(project,edited,{source_sha256:saved.version,allowV1:false});
   proposal.format2_base={project_id:project.id};
   const reviewers={folderProject:session,project,currentProject:H.project,defs:H.defs(),edit:H.edit};
-  await AtriumAI.prepareFolderProposal(reviewers,proposal);
+  await WaffleAI.prepareFolderProposal(reviewers,proposal);
   const savedSheet=M.parse(originalSheet,{kind:"schematic"});
   paths.set(sheet.path,C.serialize(C.edit(savedSheet,{put:[{...savedSheet.get("name-sheet"),text:"New saved sibling"}]})));
-  await assert.rejects(AtriumAI.prepareFolderProposal(reviewers,proposal),/saved project changed/i);
+  await assert.rejects(WaffleAI.prepareFolderProposal(reviewers,proposal),/saved project changed/i);
   assert.equal(H.doc().items[0].text,"Design");
   paths.set(sheet.path,originalSheet);
-  await AtriumAI.prepareFolderProposal(reviewers,proposal);
-  assert.equal(AtriumAI.apply(reviewers,proposal),1);
+  await WaffleAI.prepareFolderProposal(reviewers,proposal);
+  assert.equal(WaffleAI.apply(reviewers,proposal),1);
   assert.equal(H.doc().items[0].text,"Proposal value");
   H.act("undo");
   assert.equal(H.doc().items[0].text,"Design");
@@ -247,17 +247,17 @@ const td = new TextDecoder(), te = new TextEncoder();
   assert.ok(!reads.slice(beforeAdditive).includes(additive.opaque));
 
   {
-    for (const feature of ["tables", "numericFields", "links"]) await AtriumPrefs.set("butter."+feature,true);
-    await AtriumLazy.need(["AtriumButterEditor", "AtriumTableFormat", "AtriumSheetWidgets", "AtriumLinkRecord"]);
-    const T = AtriumTableData, run = AtriumButterEditor.apply;
-    const project = Atrium.project("Native binding edits");
-    const a = Atrium.sheet("schematic","Table A"), b = Atrium.sheet("schematic","Table B");
+    for (const feature of ["tables", "numericFields", "links"]) await WafflePrefs.set("butter."+feature,true);
+    await WaffleLazy.need(["WaffleButterEditor", "WaffleTableFormat", "WaffleSheetWidgets", "WaffleLinkRecord"]);
+    const T = WaffleTableData, run = WaffleButterEditor.apply;
+    const project = Waffle.project("Native binding edits");
+    const a = Waffle.sheet("schematic","Table A"), b = Waffle.sheet("schematic","Table B");
     const untouched = project.documents[1];
     project.documents = [a,b,untouched];
     const prepare = doc => {
-      const item = AtriumSheetWidgets.make("table",[1,1]);
+      const item = WaffleSheetWidgets.make("table",[1,1]);
       const large=benchTables&&doc===b;
-      let state = T.create(large?1000:1,large?50:1,Atrium.id);
+      let state = T.create(large?1000:1,large?50:1,Waffle.id);
       const rowId = state.rows[0].id, columnId = state.columns[0].id;
       if(large)state=T.batch(state,state.rows.flatMap(row=>state.columns.slice(0,32).map(column=>({
         rowId:row.id,columnId:column.id,content:{kind:"literal",text:"1"}
@@ -267,7 +267,7 @@ const td = new TextDecoder(), te = new TextEncoder();
       return {target:T.target(doc.id,item.id,rowId,columnId),rowId,columnId};
     };
     const first = prepare(a), second = prepare(b);
-    const link = AtriumLinkRecord.authoredRecord({objectId:a.id,kind:"schematic"},{projectId:project.id,objectId:b.id},"Check sheet");
+    const link = WaffleLinkRecord.authoredRecord({objectId:a.id,kind:"schematic"},{projectId:project.id,objectId:b.id},"Check sheet");
     project.links = {[link.id]:link};
     const nativeProject = M.fromEditor(project);
     for (const row of nativeProject.files) paths.set(row.path,C.serialize(row.file));
@@ -353,15 +353,15 @@ const td = new TextDecoder(), te = new TextEncoder();
     assert.deepEqual(sentPlans.at(-1),[{id:b.id,owners:0,cells:1}]);
     const manifestSaved=paths.get(root),ownerPath=refPath(b.id);
     for(const scoped of benchTables?[true,false]:[true]){
-      const samples=[],retained=globalThis.AtriumUndoStore;
-      if(!scoped)globalThis.AtriumUndoStore={...retained,tableCellEdit:()=>null};
+      const samples=[],retained=globalThis.WaffleUndoStore;
+      if(!scoped)globalThis.WaffleUndoStore={...retained,tableCellEdit:()=>null};
       try{
         for(let i=0;i<(benchTables?30:1);i++){
           const text=String(11+i),started=performance.now();
-          const beforeRecord=globalThis.AtriumUndoStore.stats();
+          const beforeRecord=globalThis.WaffleUndoStore.stats();
           editCell(text,scoped);
           const recordMs=performance.now()-started;
-          const afterRecord=globalThis.AtriumUndoStore.stats();
+          const afterRecord=globalThis.WaffleUndoStore.stats();
           assert.equal(afterRecord.tableCells-beforeRecord.tableCells,Number(scoped));
           if(scoped)assert.equal(afterRecord.tableSnapshots,beforeRecord.tableSnapshots);
           assert.equal(await H.saveProject(),true);
@@ -372,7 +372,7 @@ const td = new TextDecoder(), te = new TextEncoder();
           assert.equal(measured.splices,1);
           assert.deepEqual(writes.at(-1),[ownerPath]);
         }
-      }finally{globalThis.AtriumUndoStore=retained;}
+      }finally{globalThis.WaffleUndoStore=retained;}
       if(benchTables){
         const summary=Object.fromEntries(Object.keys(samples[0]).map(key=>{
           const values=samples.map(row=>row[key]).sort((a,b)=>a-b);
@@ -397,12 +397,12 @@ const td = new TextDecoder(), te = new TextEncoder();
     assert.deepEqual(sentPlans.at(-1),[{id:b.id,owners:0,cells:1}]);
     assert.equal(active.metrics().lastSave.rowsEncoded,1);
     verify({...H.project(),documents:[M.document(M.parse(paths.get(ownerPath)))]},second,"101",undefined);
-    const beforeUnsaved=AtriumUndoStore.stats().tableSnapshots;
+    const beforeUnsaved=WaffleUndoStore.stats().tableSnapshots;
     editCell("102");
     H.act("undo");assert.equal(active.modified(b.id),false);
     H.act("redo");assert.equal(active.modified(b.id),true);
     H.act("undo");assert.equal(active.modified(b.id),false);
-    assert.equal(AtriumUndoStore.stats().tableSnapshots,beforeUnsaved);
+    assert.equal(WaffleUndoStore.stats().tableSnapshots,beforeUnsaved);
     if(!benchTables){
       H.edit(()=>{H.doc().items.splice(H.doc().items.indexOf(target),1);},"Remove table",[target]);
       assert.equal(await H.saveProject(),true);
@@ -420,10 +420,10 @@ const td = new TextDecoder(), te = new TextEncoder();
   });
   const target = dormant[0];
   paths.set(large.manifest,C.serialize(C.create(owner,[sheet,...dormant])));
-  paths.set(target.path,C.serialize(M.createDocument({...Atrium.sheet("schematic",target.name),id:target.id,
+  paths.set(target.path,C.serialize(M.createDocument({...Waffle.sheet("schematic",target.name),id:target.id,
     items:[{kind:"netlabel",id:"dormant-label",x:1.27,y:2.54,text:"Opened by Explorer"}]})));
-  const power = AtriumPower.mode();
-  AtriumPower.setMode("always");
+  const power = WafflePower.mode();
+  WafflePower.setMode("always");
   const tree = document.getElementById("documents");
   const rows = () => [...tree.querySelectorAll("button[data-doc]")].map(node => node.dataset.doc);
   let firstRows;
@@ -466,16 +466,16 @@ const td = new TextDecoder(), te = new TextEncoder();
       assert.equal(H.currentId(),target.id);
       [...document.querySelectorAll("dialog\u005bopen\u005d button")].find(button => button.textContent === "Done").click();
     }
-  } finally {stopObserving(); AtriumPower.setMode(power);}
+  } finally {stopObserving(); WafflePower.setMode(power);}
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(),"waffle-sibling-proof-"));
   try {
     let source, published, copiedManifest, installs = 0;
     let choice = "cancel", prompts = 0, drafts = 0, retired = 0, bound, failInstall = false, cancelLocation = false, locations = [];
-    globalThis.AtriumImportSaveView = {hint() {},clearHint() {},async firstSave(value) {
+    globalThis.WaffleImportSaveView = {hint() {},clearHint() {},async firstSave(value) {
       prompts++; assert.equal(value.file,source); return choice;
     }};
-    globalThis.AtriumImportExport = {async recall() { return null; }};
-    globalThis.AtriumForeignDrafts = {...globalThis.AtriumForeignDrafts,
+    globalThis.WaffleImportExport = {async recall() { return null; }};
+    globalThis.WaffleForeignDrafts = {...globalThis.WaffleForeignDrafts,
       needsReview: host => !!host.importSession(),
       schedule() {},
       async begin({pending,model,entries}) {
@@ -575,13 +575,13 @@ print(json.dumps(str(installed)))
     assert.equal(locations.at(-1),"PCB-PiDP11IOExpander","the host suggests the first-save project name");
     cancelLocation=false;
     // The first Save reopens the project from its new folder: an open editor tab stays, and is not asked.
-    if(!globalThis.AtriumDocViews)await AtriumLazy.need("AtriumDocViews");
+    if(!globalThis.WaffleDocViews)await WaffleLazy.need("WaffleDocViews");
     let draftAsked=0,draftClosed=0;
-    AtriumDocViews.open("first-save-draft",{title:"Draft",mayDiscard:()=>{draftAsked++;return false;},onClose:()=>{draftClosed++;}});
+    WaffleDocViews.open("first-save-draft",{title:"Draft",mayDiscard:()=>{draftAsked++;return false;},onClose:()=>{draftClosed++;}});
     const first = H.saveProject(), second = H.saveAll();
     assert.deepEqual(await Promise.all([first,second]),[true,true]);
-    assert.deepEqual([AtriumDocViews.isOpen("first-save-draft"),draftAsked,draftClosed],[true,0,0],"Save keeps the editor tab through the reopen");
-    AtriumDocViews.close("first-save-draft");
+    assert.deepEqual([WaffleDocViews.isOpen("first-save-draft"),draftAsked,draftClosed],[true,0,0],"Save keeps the editor tab through the reopen");
+    WaffleDocViews.close("first-save-draft");
     assert.equal(prompts,4,"simultaneous saves share a single first-save decision");
     assert.equal(installs,1);
     assert.equal(retired,1);

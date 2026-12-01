@@ -15,15 +15,15 @@ async function test() {
     file("Parts.SchLib","parts","Root/Parts.SchLib"), file("Control.PrjPcb","another project","Root/Reference/Control.PrjPcb"),
     file("Old.SchDoc","old","Root/Old.SchDoc"), file("Sheet.SchDoc","left","Root/Left/Sheet.SchDoc")
   ];
-  const imported = await AtriumImport.projectFiles([top], async () => folder);
+  const imported = await WaffleImport.projectFiles([top], async () => folder);
   assert.deepEqual(imported, [top, folder[5], folder[1], folder[2]]);
-  assert.deepEqual(await AtriumImport.projectFiles([top], async () => []), []);
-  await assert.rejects(AtriumImport.projectFiles([top], async () => [file(top.name,"other","Root/"+top.name)]), /containing/);
+  assert.deepEqual(await WaffleImport.projectFiles([top], async () => []), []);
+  await assert.rejects(WaffleImport.projectFiles([top], async () => [file(top.name,"other","Root/"+top.name)]), /containing/);
   const seen = {...top,altiumPath:top.name};
-  assert.deepEqual(await AtriumImport.projectFiles([seen], () => { throw Error("native picker re-opened"); }), [seen]);
+  assert.deepEqual(await WaffleImport.projectFiles([seen], () => { throw Error("native picker re-opened"); }), [seen]);
   const localSelection = [top, folder[2]];
-  assert.deepEqual(await AtriumImport.projectFiles(localSelection), localSelection);
-  await assert.rejects(AtriumImport.projectFiles([top, seen]), /one Altium project/);
+  assert.deepEqual(await WaffleImport.projectFiles(localSelection), localSelection);
+  await assert.rejects(WaffleImport.projectFiles([top, seen]), /one Altium project/);
   console.log("PASS Altium browser folder resolution, nested names, ignored files, cancellation, native and explicit selections");
 }
 test().catch(e => { console.error(e); process.exitCode = 1; });

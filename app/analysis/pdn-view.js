@@ -3,8 +3,8 @@
 // limits), the solve in a Web Worker (pdn.js), a heat map overlay of voltage or current density
 // per layer with a legend and a hover readout, a results table and findings in Messages.
 // Non-modal: the board stays live under the overlay. The setup is saved with the board (doc.pdn).
-globalThis.AtriumPDNView = (() => {
-  const P = () => globalThis.AtriumPDN;
+globalThis.WafflePDNView = (() => {
+  const P = () => globalThis.WafflePDN;
   const r4 = v => Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 + 0 : v;
   const now = () => globalThis.performance?.now?.() ?? Date.now();
   let H = null, dlg = null, ui = null, setup = null, cur = 0, docId = null, job = null;
@@ -14,8 +14,8 @@ globalThis.AtriumPDNView = (() => {
   const images = new Map();   // cache: key -> canvas
   let stamp = 0;
 
-  function el(tag, text, cls, attrs) { return AtriumNavCommon.elWithAttributes(tag, text, cls, attrs, {omitNull:true}); }
-  const button = (text, act, cls, title) => globalThis.AtriumUI.nativeButton(text, act, cls, title);
+  function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs, {omitNull:true}); }
+  const button = (text, act, cls, title) => globalThis.WaffleUI.nativeButton(text, act, cls, title);
   function option(sel, value, label, selected) { const o = el("option", label); o.value = value; if (selected) o.selected = true; sel.append(o); return o; }
   const fmtV = v => v == null || !Number.isFinite(v) ? "—" : (Math.abs(v) < 1 ? (v * 1000).toFixed(2) + " mV" : v.toFixed(4) + " V");
   const fmtmV = v => v == null || !Number.isFinite(v) ? "—" : (v * 1000).toFixed(2) + " mV";
@@ -59,7 +59,7 @@ globalThis.AtriumPDNView = (() => {
     const headMeta = el("span", "", "ui-split-meta");
     headMain.append(title, headBadge, headMeta);
     const dockBtn = el("button", null, "ui-icon-button", {type: "button", title: "Dock to side", "aria-label": "Dock to side", "aria-pressed": "false"});
-    if (globalThis.AtriumNavCommon?.icon) dockBtn.append(AtriumNavCommon.icon("right"));
+    if (globalThis.WaffleNavCommon?.icon) dockBtn.append(WaffleNavCommon.icon("right"));
     dockBtn.onclick = () => {
       const docked = d.dataset.docked === "true";
       if (docked) delete d.dataset.docked; else d.dataset.docked = "true";
@@ -100,7 +100,7 @@ globalThis.AtriumPDNView = (() => {
     d.addEventListener("close", () => { job?.cancel(); job = null; save(); if (dlg === d) { dlg = null; ui = null; } d.remove(); H.invalidate(); });
     ui = {d, strip, headBadge, headMeta, status, setupBox, resultBox, run, msgs, readout: null, canvas: null};
     paintSetup(); paintResults();
-    globalThis.AtriumShell.adoptDialog(d, {title, body, actions, modeless: true, order: "provided", defaultAction: false});
+    globalThis.WaffleShell.adoptDialog(d, {title, body, actions, modeless: true, order: "provided", defaultAction: false});
     document.body.append(d); d.show();
     globalThis.requestAnimationFrame?.(() => paintMap());
     if (results.get(netSetup()?.id)) say("Showing last result for " + netSetup().net + ".");
@@ -109,7 +109,7 @@ globalThis.AtriumPDNView = (() => {
   }
   const say = (t, kind) => { if (!ui) return; ui.status.textContent = t; ui.status.dataset.kind = kind || ""; };
 
-  const numInput = (value, onValue, opts) => globalThis.AtriumUIKit.nullableNumber(value, onValue, opts);
+  const numInput = (value, onValue, opts) => globalThis.WaffleUIKit.nullableNumber(value, onValue, opts);
   function propRow(label, control, unit) {
     control.classList.add("ui-field");
     if (unit) control.classList.add("ui-field-number");
@@ -227,7 +227,7 @@ globalThis.AtriumPDNView = (() => {
       mode.onchange = () => { ld.mode = mode.value; };
       const rm = el("button", null, "ui-icon-button", {type: "button", title: "Remove load", "aria-label": "Remove load " + (ld.ref || i + 1)});
       rm.dataset.size = "sm";
-      if (globalThis.AtriumNavCommon?.icon) rm.append(AtriumNavCommon.icon("delete")); else rm.textContent = "×";
+      if (globalThis.WaffleNavCommon?.icon) rm.append(WaffleNavCommon.icon("delete")); else rm.textContent = "×";
       rm.onclick = () => { N.loads.splice(i, 1); paintSetup(); paintMap(); };
       for (const node of [ref, pin, amtRow, mode, rm]) { const td = el("td"); td.append(node); tr.append(td); }
       tb.append(tr);
@@ -445,7 +445,7 @@ globalThis.AtriumPDNView = (() => {
     } finally { if (ui) ui.run.disabled = false; }
   }
   function toMessages(showPanel) {
-    const M = globalThis.AtriumMessages;
+    const M = globalThis.WaffleMessages;
     if (!M) { if (showPanel) H.info("Messages are not available."); return; }
     const all = [];
     const name = H.project().documents.find(x => x.id === docId)?.name || "";
@@ -596,7 +596,7 @@ globalThis.AtriumPDNView = (() => {
     paintMap();
   }
   function table(cols, rows) {
-    return AtriumUIKit.analysisTable(cols, rows, row => {
+    return WaffleUIKit.analysisTable(cols, rows, row => {
       const tr = el("tr", null, "ui-tool-row is-" + (row.status || "ok"));
       tr.tabIndex = 0;
       for (const c of row.cells) tr.append(el("td", c));
@@ -745,6 +745,6 @@ globalThis.AtriumPDNView = (() => {
       if (doc && doc.id !== docId) { save(); load(doc); paintSetup(); paintResults(); }
     });
   }
-  if (typeof document !== "undefined" && globalThis.AtriumNavCommon?.ready) AtriumNavCommon.ready(install);
+  if (typeof document !== "undefined" && globalThis.WaffleNavCommon?.ready) WaffleNavCommon.ready(install);
   return Object.freeze({open: () => open(H), install, analyse, state: () => ({open: !!dlg?.open, setup, cur, view: {...view}, result: results.get(netSetup()?.id)?.report || null}), _results: results});
 })();

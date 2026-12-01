@@ -6,11 +6,11 @@
 // edits, document-level fields, keyed ordering, the driver entry point and the file layout.
 const assert = require("node:assert/strict"), path = require("node:path");
 for (const name of ["model", "parts", "eco", "merge3"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-const M = globalThis.AtriumMerge3;
+const M = globalThis.WaffleMerge3;
 const clone = v => JSON.parse(JSON.stringify(v));
 
 function run() {
-  const base = AtriumParts.example();
+  const base = WaffleParts.example();
   const pcb = p => p.documents.find(d => d.kind === "pcb"), sch = p => p.documents.find(d => d.kind === "schematic");
   const part = (p, ref, kind = "pcb") => (kind === "pcb" ? pcb(p) : sch(p)).items.find(i => i.kind === "part" && i.ref === ref);
   const refs = pcb(base).items.filter(i => i.kind === "part").map(i => i.ref);
@@ -54,7 +54,7 @@ function run() {
     assert.equal(items.length, pcb(r.project).items.length + 1, "both adds one copy beside its original");
     assert.equal(copy.x, c.theirs.x, "the neighboring record is the copy of theirs");
     assert.notEqual(items[index].ref, copy.ref, "the copy gets a free designator");
-    assert.ok(AtriumUUID.isV7(copy.id), "the new record gets a durable UUIDv7");
+    assert.ok(WaffleUUID.isV7(copy.id), "the new record gets a durable UUIDv7");
     assert.notEqual(copy.id, original.id);
     assert.equal(pcb(M.resolve(r, keepBoth, copyIds)).items[index + 1].id, copy.id, "a review keeps the same UUID when it is applied");
   }
@@ -96,7 +96,7 @@ function run() {
   }
   // A retarget beside a deletion is incomplete evidence for a net rename.
   {
-    const design = Atrium.project("Partial net edit", AtriumParts.catalogue);
+    const design = Waffle.project("Partial net edit", WaffleParts.catalogue);
     const board = pcb(design);
     const track = id => ({id, kind: "track", layer: "Top", points: [[0, 0], [1, 0]], width: .2, net: "NET_A"});
     board.items.push(track("retarget"), track("remove"));
@@ -135,14 +135,14 @@ function run() {
   {
     const ours = clone(base), theirs = clone(base);
     part(ours, r1).x += 1; part(theirs, r2).x += 1;
-    const out = JSON.parse(AtriumMergeDriver("{}", [base, ours, theirs].map(p => JSON.stringify(p)).join("\u001e")));
+    const out = JSON.parse(WaffleMergeDriver("{}", [base, ours, theirs].map(p => JSON.stringify(p)).join("\u001e")));
     assert.equal(out.conflicts.length, 0);
     const text = out.text;
-    assert.equal(text, AtriumECO.serialize(JSON.parse(text)));
-    const saved = globalThis.AtriumECO; delete globalThis.AtriumECO;
-    try { assert.equal(M.serialize(JSON.parse(text)), text, "the driver's own serializer matches eco.js"); } finally { globalThis.AtriumECO = saved; }
-    assert.throws(() => AtriumMergeDriver("{}", "x\u001ey"), /base, ours and theirs/);
-    assert.throws(() => AtriumMergeDriver("{}", "{}\u001e{}\u001e{}"), /not a Waffle project/);
+    assert.equal(text, WaffleECO.serialize(JSON.parse(text)));
+    const saved = globalThis.WaffleECO; delete globalThis.WaffleECO;
+    try { assert.equal(M.serialize(JSON.parse(text)), text, "the driver's own serializer matches eco.js"); } finally { globalThis.WaffleECO = saved; }
+    assert.throws(() => WaffleMergeDriver("{}", "x\u001ey"), /base, ours and theirs/);
+    assert.throws(() => WaffleMergeDriver("{}", "{}\u001e{}\u001e{}"), /not a Waffle project/);
   }
   // 7. Concurrent edits to one object: fields merge, nested maps merge per key, only a field both
   //    sides changed differently conflicts, and every resolution is a valid project.
@@ -183,7 +183,7 @@ function run() {
     r = M.merge(base, ours, theirs);
     assert.equal(r.conflicts.length, 1); assert.equal(r.conflicts[0].status, "deleted-ours");
     assert.ok(!part(M.resolve(r, {}), r1) && part(M.resolve(r, {[r.conflicts[0].id]: "theirs"}), r1).x === part(base, r1).x + 1);
-    for (const p of [M.resolve(r, {}), M.resolve(r, {[r.conflicts[0].id]: "theirs"})]) Atrium.validate(M.parse(M.serialize(p), "merged"));
+    for (const p of [M.resolve(r, {}), M.resolve(r, {[r.conflicts[0].id]: "theirs"})]) Waffle.validate(M.parse(M.serialize(p), "merged"));
     // A track reshaped differently on both sides: one conflict on its points; the same reshape: none.
     const tr = pcb(base).items.find(i => i.kind === "track");
     if (tr) {
@@ -212,7 +212,7 @@ function run() {
     const byId = new Map(r.project.documents.flatMap(d => d.items).map(i => [i.id, i]));
     assert.deepEqual(["o-sch", "o-pcb", "t-sch", "t-pcb", "t-u", "t-q"].map(k => byId.get(k).ref), ["R90", "R90", "R92", "R92", "U90", "R?"]);
     assert.ok(r.changes.some(c => c.status === "renumbered" && c.from === "R90" && c.to === "R92"), "listed with the merged changes");
-    assert.deepEqual(JSON.parse(AtriumMergeDriver("{}", [base, ours, theirs].map(p => JSON.stringify(p)).join("\u001e"))).renumbered, [{from: "R90", to: "R92"}]);
+    assert.deepEqual(JSON.parse(WaffleMergeDriver("{}", [base, ours, theirs].map(p => JSON.stringify(p)).join("\u001e"))).renumbered, [{from: "R90", to: "R92"}]);
     assert.equal(M.merge(base, ours, theirs, {renumber: false}).renumbered.length, 0);
     // One side alone adding a second R90 (its own duplicate) is not the merge's to fix.
     const solo = clone(base); add(solo, "schematic", "s1", "R95"); add(solo, "schematic", "s2", "R95");
@@ -220,7 +220,7 @@ function run() {
   }
   // A schematic collision changes the matching placement, not an unrelated board reference.
   {
-    const design = Atrium.project("Designator domains", AtriumParts.catalogue);
+    const design = Waffle.project("Designator domains", WaffleParts.catalogue);
     const ours = clone(design), theirs = clone(design);
     sch(ours).items.push({...part(base, r1, "schematic"), id: "our-sheet-part", ref: "R7", link: "ours"});
     sch(theirs).items.push({...part(base, r1, "schematic"), id: "their-sheet-part", ref: "R7", link: "theirs"});
@@ -237,7 +237,7 @@ function run() {
   // 9. An item moved to another sheet is one object: moved to different sheets on each side, or moved
   //    against a delete, is one conflict, and every merge and resolution keeps each id once.
   {
-    const design = Atrium.project("Moves", AtriumParts.catalogue), first = sch(design);
+    const design = Waffle.project("Moves", WaffleParts.catalogue), first = sch(design);
     first.id = "sheet-a";
     first.items.push({id: "K", kind: "label", x: 0, y: 0, text: "Keep"}, {id: "L", kind: "label", x: 1, y: 1, text: "Note"});
     design.documents.push({...clone(first), id: "sheet-b", name: "B", items: [{id: "P", kind: "label", x: 5, y: 5, text: "Before"}, {id: "Q", kind: "label", x: 6, y: 6, text: "After"}]},
@@ -248,7 +248,7 @@ function run() {
       const from = p.documents.find(d => d.items.some(i => i.id === "L")), item = from.items.find(i => i.id === "L");
       from.items = from.items.filter(i => i !== item); if (x != null) item.x = x; doc(p, to).items.splice(at, 0, item);
     };
-    const valid = p => Atrium.validate(M.parse(M.serialize(p), "merged"));
+    const valid = p => Waffle.validate(M.parse(M.serialize(p), "merged"));
     // Moved to different sheets: ours' sheet until resolved; theirs and both answers are valid too.
     let ours = clone(design), theirs = clone(design);
     move(ours, "sheet-b", 1); move(theirs, "sheet-c");
@@ -331,7 +331,7 @@ function run() {
   //     or a conflict that keeps our delete; and every answer to every conflict validates and puts L
   //     where the chosen side has it.
   {
-    const design = Atrium.project("Matrix", AtriumParts.catalogue), first = sch(design);
+    const design = Waffle.project("Matrix", WaffleParts.catalogue), first = sch(design);
     design.documents = design.documents.filter(d => d.kind === "schematic");
     const label = (id, x) => ({id, kind: "label", x, y: 0, text: id});
     Object.assign(first, {id: "sheet-a", items: [label("K", 0), label("L", 1), label("M", 2)]});
@@ -350,7 +350,7 @@ function run() {
     const sheets = {none: () => {}, delA: drop("sheet-a"), delB: drop("sheet-b"), delC: drop("sheet-c"), delAB: drop("sheet-a", "sheet-b"), delAC: drop("sheet-a", "sheet-c"),
       renameB: p => { if (doc(p, "sheet-b")) doc(p, "sheet-b").name = "Renamed"; }};
     const side = (name, item, sheet) => { const p = clone(design); items[item](p, name); sheets[sheet](p); return p; };
-    const valid = (p, what) => { try { Atrium.validate(M.parse(M.serialize(p), "merged")); } catch (e) { assert.fail(what + ": " + e.message); } };
+    const valid = (p, what) => { try { Waffle.validate(M.parse(M.serialize(p), "merged")); } catch (e) { assert.fail(what + ": " + e.message); } };
     const once = (p, what) => { const seen = new Set(); for (const d of p.documents) for (const i of d.items) { assert.ok(!seen.has(i.id), what + ": " + i.id + " twice"); seen.add(i.id); } };
     const at = p => find(p, "L").map(([d, i]) => [d, i.text]), same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     const base = at(design)[0];
@@ -403,7 +403,7 @@ function run() {
   }
   // 11. Speed: 20k labels, half moved to another sheet on one side, while the other edits one.
   {
-    const design = Atrium.project("Moves", AtriumParts.catalogue), first = sch(design), N = 20000;
+    const design = Waffle.project("Moves", WaffleParts.catalogue), first = sch(design), N = 20000;
     design.documents = design.documents.filter(d => d.kind === "schematic");
     first.id = "sheet-a";
     for (let i = 0; i < N; i++) first.items.push({id: "L" + i, kind: "label", x: i % 100, y: Math.floor(i / 100), text: "t" + i});
@@ -421,8 +421,8 @@ function run() {
   // 6. Speed: two sides each moving 200 parts of a 25.6k-object board.
   {
     require("../pcb/dense-board.js");
-    const {d} = makeAtriumBenchmarkBoard(160);
-    const big = Atrium.project("Dense", AtriumParts.catalogue); big.documents = [d];
+    const {d} = makeWaffleBenchmarkBoard(160);
+    const big = Waffle.project("Dense", WaffleParts.catalogue); big.documents = [d];
     const ours = clone(big), theirs = clone(big);
     const parts = i => i.documents[0].items.filter(x => x.kind === "part");
     parts(ours).slice(0, 200).forEach(p => { p.x += 1; }); parts(theirs).slice(200, 400).forEach(p => { p.y += 1; });

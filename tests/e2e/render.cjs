@@ -95,7 +95,7 @@ function recorder(keep) {
   };
   // Path2D objects: app/core/path-record.js keeps each path's commands (it wraps Path2D for printing).
   function withPath(p, use) {
-    const rec = globalThis.AtriumPathRecord, ops = rec?.REC.get(p);
+    const rec = globalThis.WafflePathRecord, ops = rec?.REC.get(p);
     if (!ops) return;
     const saved = [path, sub];
     path = []; sub = null;
@@ -117,7 +117,7 @@ function invert(m) {
 // Draw one copper layer of `doc` as the editor does (single-layer mode) and return its copper
 // as shapes in board millimetres (Waffle's frame: Y down).
 function copperShapes(doc, defs, layer, {pxPerMm = 40} = {}) {
-  const PCB = AtriumPCBAppearance;
+  const PCB = WafflePCBAppearance;
   const norm = c => String(c).trim().toLowerCase().replace(/\s+/g, "");
   // The layer's copper colour, and the Multi-Layer colour through-hole pads draw in on every copper
   // layer. Drill holes have their own system colours and are not copper in a copper film.
@@ -132,10 +132,10 @@ function copperShapes(doc, defs, layer, {pxPerMm = 40} = {}) {
   const canvas = {width:size, height:size, clientWidth:size, clientHeight:size, style:{}, dataset:{},
     getContext:() => ctx, getBoundingClientRect:() => ({left:0, top:0, width:size, height:size, right:size, bottom:size}),
     addEventListener() {}, removeEventListener() {}, setPointerCapture() {}, releasePointerCapture() {}, parentElement:null, ownerDocument:null};
-  const view = AtriumCanvas.create(canvas), I = view.internals();
+  const view = WaffleCanvas.create(canvas), I = view.internals();
   view.resized?.();
   I.ctx = ctx;
-  const box = Atrium.docBounds(doc, defs) || [0, 0, 100, 100];
+  const box = Waffle.docBounds(doc, defs) || [0, 0, 100, 100];
   const cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2;
   const opts = {layerMode:"single", layer, hidden:new Set(), showUnrouted:false, netColors:null, lodForce:false};
   I.lodForce = false;

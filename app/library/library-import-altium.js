@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.AtriumLibraryPairing && typeof require === "function") require("./library-pairing.js");
+if (!globalThis.WaffleLibraryPairing && typeof require === "function") require("./library-pairing.js");
 // Altium SchLib + PcbLib pairs into complete components (docs/design/library-management.md §11).
 // The SchLib and PcbLib parsers (sch-import.js, pcb-import.js) read the files; this module joins each
 // symbol to the footprint its PCB model names, looking only inside the files the user chose, never
@@ -7,13 +7,13 @@ if (!globalThis.AtriumLibraryPairing && typeof require === "function") require("
 // starts as a draft.
 //
 //   pair(files, o) -> {library, report}
-//     files: [{name, sha256, library}] (library as AtriumIO.read returns it); o.existing: the project
+//     files: [{name, sha256, library}] (library as WaffleIO.read returns it); o.existing: the project
 //     library, so a re-import of the same entries is recognised as nothing new
 //     report: {components, paired, symbolOnly, footprintOnly, identical: [{footprint, files}],
 //              ambiguous: [{symbol, footprint, files}], unmatched: [{symbol, footprint}],
 //              unused: [{footprint, file}], mismatches: [{name, noPad, noPin}], skipped, notes}
 //   apply(all, files) -> all, with the paired library in place (the File › Open path, design-reader.js)
-globalThis.AtriumLibraryImportAltium = (() => {
+globalThis.WaffleLibraryImportAltium = (() => {
   const obj = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const clone = v => JSON.parse(JSON.stringify(v));
   const key = s => String(s ?? "").trim().toUpperCase();
@@ -68,7 +68,7 @@ globalThis.AtriumLibraryImportAltium = (() => {
         def.footprintName = def.footprint.name || d.footprintName;
         def.source.footprint = sourceOf("altium-pcblib", chosen.file, chosen.def.footprint.name || chosen.def.name);
         if (chosen.def.footprint.height && !def.footprint.height) def.footprint.height = chosen.def.footprint.height;
-        const {noPad, noPin} = globalThis.AtriumLibraryPairing.difference(globalThis.AtriumLibraryPairing.pinsOf(def), globalThis.AtriumLibraryPairing.padsOf(def.footprint), def.pinMap);
+        const {noPad, noPin} = globalThis.WaffleLibraryPairing.difference(globalThis.WaffleLibraryPairing.pinsOf(def), globalThis.WaffleLibraryPairing.padsOf(def.footprint), def.pinMap);
         if (noPad.length || noPin.length) report.mismatches.push({name: def.name, noPad, noPin});
         report.paired++;
       } else report.symbolOnly++;

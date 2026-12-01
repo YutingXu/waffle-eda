@@ -1,13 +1,13 @@
 "use strict";
 // Local palette contributions use the shared search index, clipboard, and keymap.
-globalThis.AtriumPalettePersonal = (() => {
+globalThis.WafflePalettePersonal = (() => {
   const G = globalThis, kindNames = {schematic:"Schematic", pcb:"PCB"};
   const aliasKey = "search.commandAliases", linkKey = "search.quicklinks";
-  const prefs = () => G.AtriumPrefs, palette = () => G.AtriumPalette, clips = () => G.AtriumClipHistory;
+  const prefs = () => G.WafflePrefs, palette = () => G.WafflePalette, clips = () => G.WaffleClipHistory;
   const invalidate = () => palette()?.invalidateProvider?.("personal");
   const clean = value => String(value ?? "").normalize("NFKC").trim();
   const same = (a,b) => clean(a).toLowerCase() === clean(b).toLowerCase();
-  const t = G.AtriumI18n.define({
+  const t = G.WaffleI18n.define({
     "personal.aliasConflict":"{alias} already belongs to another command.",
     "personal.aliasLong":"Use up to 12 aliases of 64 characters each.",
     "personal.unknownCommand":"Choose a command.",
@@ -123,7 +123,7 @@ globalThis.AtriumPalettePersonal = (() => {
     const index = all.findIndex(l => l.id === input.id);
     if (all.some((l,i) => i !== index && same(l.name,name))) throw Error(t("personal.duplicateQuicklink"));
     if (index < 0 && all.length === 100) throw Error(t("personal.quicklinkLimit"));
-    const next = {id:index < 0 ? G.Atrium.id() : all[index].id, name, template};
+    const next = {id:index < 0 ? G.Waffle.id() : all[index].id, name, template};
     if (index < 0) all.push(next); else all[index] = next;
     prefs().set(linkKey,all);
     return next;
@@ -132,7 +132,7 @@ globalThis.AtriumPalettePersonal = (() => {
 
   function openLink(link, query) {
     const url = templateURL(link.template,query);
-    if (G.AtriumHost?.openURL) return G.AtriumHost.openURL(url);
+    if (G.WaffleHost?.openURL) return G.WaffleHost.openURL(url);
     return G.open?.(url,"_blank","noopener,noreferrer");
   }
   function form(title, id, label, primary, value, submit) {
@@ -164,10 +164,10 @@ globalThis.AtriumPalettePersonal = (() => {
       throw Error(t("personal.targetChanged"));
     const center = h.view()?.camera();
     const point = context.point || h.pointer?.() || [center?.cx || 0,center?.cy || 0];
-    return {h,doc,point:point.map(n => G.Atrium.snap(n,doc.grid))};
+    return {h,doc,point:point.map(n => G.Waffle.snap(n,doc.grid))};
   }
   function placeClip(clip, context) {
-    const {h,doc,point} = editor(context,clip.kind), project=h.project(), selection=G.AtriumEditSelection;
+    const {h,doc,point} = editor(context,clip.kind), project=h.project(), selection=G.WaffleEditSelection;
     function place() {
       if(h.doc()!==doc || h.project()!==project)throw Error(t("personal.targetChanged"));
       const plan = selection.prepare(project,doc,clip,h.defs());
@@ -179,7 +179,7 @@ globalThis.AtriumPalettePersonal = (() => {
     return pending ? pending.then(place) : place();
   }
   function placeBlock(block, context) {
-    const {h,doc,point} = editor(context,"pcb"), plan = G.AtriumBlocks.prepare(h.project(),block,point);
+    const {h,doc,point} = editor(context,"pcb"), plan = G.WaffleBlocks.prepare(h.project(),block,point);
     h.edit(() => {h.project().library.push(...plan.library); doc.items.push(...plan.items);});
     h.select(plan.items.map(i => i.id)); h.canvas()?.focus();
   }
@@ -208,9 +208,9 @@ globalThis.AtriumPalettePersonal = (() => {
   function saveSelected(context) {
     return snippetForm(t("personal.saveSnippet"),"",() => {
       const {h,doc} = editor(context), selection = new Set(context.selection);
-      const clip = G.AtriumEditSelection.capture(doc,h.defs(),selection,false,h.project().blobs);
+      const clip = G.WaffleEditSelection.capture(doc,h.defs(),selection,false,h.project().blobs);
       if (!clip) return null;
-      const packet = G.AtriumSelectionClipboard.encode(clip,G.Atrium.id());
+      const packet = G.WaffleSelectionClipboard.encode(clip,G.Waffle.id());
       const entry = clips().recordSelection?clips().recordSelection({clip,packet,owner:doc},doc.name):clips().record({data:packet.data,kind:clip.kind,source:doc.name,items:clip.items});
       if (!entry) throw Error(t("personal.clipFull"));
       return entry;
@@ -244,7 +244,7 @@ globalThis.AtriumPalettePersonal = (() => {
   function placeText(context, text, net) {
     const {h,doc,point} = editor(context), raw = String(text ?? "").trim();
     if (!raw) throw Error(t("personal.nonEmpty"));
-    const item = {id:G.Atrium.id(),kind:net ? "netlabel" : "label",x:point[0],y:point[1],text:raw};
+    const item = {id:G.Waffle.id(),kind:net ? "netlabel" : "label",x:point[0],y:point[1],text:raw};
     if (doc.kind === "pcb") Object.assign(item,{layer:"Silk",size:1});
     h.edit(() => {doc.items.push(item);}); h.select([item.id]); h.canvas()?.focus();
   }
@@ -270,7 +270,7 @@ globalThis.AtriumPalettePersonal = (() => {
     const items = links().map(quicklink);
     if (!context) return items;
     items.push({key:"personal:preferences",kind:"setting",label:t("personal.preferences"),keywords:"aliases shortcuts quicklinks snippets clipboard hotkeys",
-      run:() => G.AtriumLazy.need("AtriumPrefs").then(p => p.open("search"))});
+      run:() => G.WaffleLazy.need("WafflePrefs").then(p => p.open("search"))});
     items.push(...fallback({context,query:""}));
     if (context.surface || !Object.hasOwn(kindNames,context.kind)) return items;
     if (clips()) {
@@ -287,13 +287,13 @@ globalThis.AtriumPalettePersonal = (() => {
 
   function actions(entry, request) {
     if (!entry.run || !validKey(entry.key) || (entry.kind !== "command" && entry.kind !== "insert")) return [];
-    const id = entry.key.startsWith("cmd:") ? entry.key.slice(4) : G.AtriumExtensionPalette?.shortcutId(entry.key);
+    const id = entry.key.startsWith("cmd:") ? entry.key.slice(4) : G.WaffleExtensionPalette?.shortcutId(entry.key);
     const out = [{id:"personal-alias",label:t("personal.setAliases"),keepOpen:true,run:() =>
       form(entry.label,"aliases",t("personal.aliases"),t("personal.saveAliases"),aliases(entry.key).join(", "),value => {
         saveAliases(entry.key,value);
         palette().close(); request.context.host.info(t("personal.saved"));
       })}];
-    if (id && G.AtriumKeymap.command(id) || menuButtons(entry.key).length) out.push({id:"personal-shortcut",label:t("personal.editShortcut"),
+    if (id && G.WaffleKeymap.command(id) || menuButtons(entry.key).length) out.push({id:"personal-shortcut",label:t("personal.editShortcut"),
       run:() => editShortcut(entry.key,id)});
     return out;
   }
@@ -305,33 +305,33 @@ globalThis.AtriumPalettePersonal = (() => {
     return [...document.querySelectorAll('.menubar [data-action]')].filter(b => b.dataset[property] === value && (power || b.dataset.powerNet == null));
   }
   function registerShortcut(key) {
-    const K = G.AtriumKeymap;
+    const K = G.WaffleKeymap;
     if (K.command(key)) return key;
     const buttons = menuButtons(key), first = buttons[0];
     if (!first) return null;
     const power = key.startsWith("power:"), scopeOf = b => b.closest("[data-scope]")?.dataset.scope || "";
     const scopes = [...new Set(buttons.map(scopeOf))];
     const when = scopes.includes("") ? "" : scopes.map(k => "kind == " + JSON.stringify(k)).join(" || ");
-    const title = power ? "Place Power Port: " + first.dataset.powerNet : G.AtriumNavCommon.menuLabel(first);
+    const title = power ? "Place Power Port: " + first.dataset.powerNet : G.WaffleNavCommon.menuLabel(first);
     const category = first.closest(".work-menu")?.querySelector("summary")?.textContent.trim() || "View";
     K.registerCommand({id:key,title,category,when:power ? "schematic" : when,run:() => {
-      const kind = G.AtriumNavHost?.doc()?.kind;
+      const kind = G.WaffleNavHost?.doc()?.kind;
       const button = menuButtons(key).find(b => !b.disabled && !b.closest("[hidden]") && (!scopeOf(b) || scopeOf(b) === kind));
       button?.click();
     }});
     return key;
   }
   function restoreShortcuts() {
-    for (const key of G.AtriumKeymap.unregisteredBindings?.() || []) if (isMenuKey(key)) registerShortcut(key);
+    for (const key of G.WaffleKeymap.unregisteredBindings?.() || []) if (isMenuKey(key)) registerShortcut(key);
   }
   function editShortcut(key, id) {
     const cmd = id || registerShortcut(key);
-    if (cmd) G.AtriumKeymap.open({query:cmd});
+    if (cmd) G.WaffleKeymap.open({query:cmd});
   }
 
   function targets() {
-    const out = new Map(G.AtriumKeymap.commands().map(c => {
-      const key = isMenuKey(c.id) || G.AtriumExtensionPalette?.shortcutId(c.id) ? c.id : "cmd:"+c.id;
+    const out = new Map(G.WaffleKeymap.commands().map(c => {
+      const key = isMenuKey(c.id) || G.WaffleExtensionPalette?.shortcutId(c.id) ? c.id : "cmd:"+c.id;
       return [key,{key,title:c.title,id:c.id}];
     }));
     for (const entry of palette()?.entries?.(">") || []) if (!out.has(entry.key)) out.set(entry.key,{key:entry.key,title:entry.label});
@@ -443,7 +443,7 @@ globalThis.AtriumPalettePersonal = (() => {
 
   let registered = false, watched = false, watchingClips = false, clipboardLoading;
   function needClipboard() {
-    if (!clipboardLoading) clipboardLoading = G.AtriumLazy.need("AtriumClipHistory").then(history => {
+    if (!clipboardLoading) clipboardLoading = G.WaffleLazy.need("WaffleClipHistory").then(history => {
       if (!watchingClips) {watchingClips = true; history.on(invalidate); invalidate();}
       return history;
     },error => {clipboardLoading = null; throw error;});
@@ -463,7 +463,7 @@ globalThis.AtriumPalettePersonal = (() => {
   if (G.document) {
     G.addEventListener("waffle-palette-ready",install);
     install();
-    if (!prefs()) G.AtriumLazy.need("AtriumPrefs").then(() => {install(); invalidate();},() => {});
+    if (!prefs()) G.WaffleLazy.need("WafflePrefs").then(() => {install(); invalidate();},() => {});
   }
   return Object.freeze({aliases, saveAliases, templateURL, saveLink, removeLink, links, entries, fallback, actions, install, renderPreferences, restoreShortcuts});
 })();

@@ -6,8 +6,8 @@ for (const name of ["model", "undo-store", "pcb-appearance", "stackup", "board-s
   require(appFile(name + ".js"));
 require("../support/3d-geometry.cjs");
 
-const U = AtriumUndoStore, G = AtriumResolvedGeometry;
-const project = Atrium.project("Owner order", []), board = project.documents.find(d => d.kind === "pcb");
+const U = WaffleUndoStore, G = WaffleResolvedGeometry;
+const project = Waffle.project("Owner order", []), board = project.documents.find(d => d.kind === "pcb");
 const track = (id, y) => ({id, kind:"track", net:"SIGNAL", width:.2, layer:"Top", points:[[2,y], [6,y]]});
 const boardKey = {kind:"board", documentId:board.id, instancePath:[]};
 const key = id => ({...boardKey, kind:"item", id});

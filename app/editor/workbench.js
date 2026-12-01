@@ -1,14 +1,14 @@
 "use strict";
 
-globalThis.AtriumWorkbench = (() => {
-  globalThis.AtriumI18n?.define({"status.grid": "Grid {value}", "status.switch_to_mm": "Switch to mm", "status.switch_to_mil": "Switch to mil", "project.connection_scope": "Connections: {value}", "project.add_to": "Add to {name}", "project.actions_for": "Project actions for {name}"}); // i18n
+globalThis.WaffleWorkbench = (() => {
+  globalThis.WaffleI18n?.define({"status.grid": "Grid {value}", "status.switch_to_mm": "Switch to mm", "status.switch_to_mil": "Switch to mil", "project.connection_scope": "Connections: {value}", "project.add_to": "Add to {name}", "project.actions_for": "Project actions for {name}"}); // i18n
   const tablist=document.getElementById("document-tabs"),stage=document.getElementById("canvas-stage"),explorer=document.getElementById("documents"),explorerPane=document.getElementById("navigator");
   const projectEntry=explorer?.closest(".project-entry"), projectOwners=new WeakMap();
   const projectMenus=projectEntry?.querySelectorAll("[data-project-menu]") || [];
   const menus=Array.from(document.querySelectorAll(".work-menu"));
   // Without calc-size() (WebKit), ui/whole-pixels.js rounds tabs and menus up as style.css does.
   const roundsInCSS=!globalThis.ResizeObserver||globalThis.CSS?.supports?.("inline-size","calc-size(max-content, size)")!==false;
-  const wholePixels=(box,label)=>{if(!roundsInCSS)AtriumLazy.need("AtriumWholePixels").then(w=>w.observe(box,label));};
+  const wholePixels=(box,label)=>{if(!roundsInCSS)WaffleLazy.need("WaffleWholePixels").then(w=>w.observe(box,label));};
   for(const m of menus)wholePixels(m.firstElementChild);
   const tabs=new Map();
   let currentId=null, selectDocument=null, activeMenu=null;
@@ -16,7 +16,7 @@ globalThis.AtriumWorkbench = (() => {
   let pointerAt=-Infinity;
   function motionInput(event){
     // Input that waited for a number field to commit is replayed (lazy.js) and still came from the person.
-    if(!event.isTrusted&&event.type!=="keydown"&&!globalThis.AtriumLazy?.isReplay?.(event))return;
+    if(!event.isTrusted&&event.type!=="keydown"&&!globalThis.WaffleLazy?.isReplay?.(event))return;
     const state=document.documentElement.dataset;
     if(event.type==="pointerdown")pointerAt=event.timeStamp;
     if(event.type==="keydown" || event.detail===0&&event.type==="click"&&event.timeStamp-pointerAt>1000){
@@ -26,29 +26,29 @@ globalThis.AtriumWorkbench = (() => {
   // Classify the input before the editor handles canvas events at window capture.
   for(const type of ["keydown","click","pointerdown","wheel"])globalThis.addEventListener?.(type,motionInput,{capture:true,passive:true});
   if (window.opener && /^#open-project=[0-9a-f]{32}$/.test(window.location.hash)) {
-    window.__atriumOpeningProject = true;
+    window.__waffleOpeningProject = true;
     const token = window.location.hash.slice("#open-project=".length);
-    window.addEventListener("load", () => globalThis.AtriumLazy.need("AtriumProjectWindows").then(w => w.receive(token)), {once:true});
+    window.addEventListener("load", () => globalThis.WaffleLazy.need("WaffleProjectWindows").then(w => w.receive(token)), {once:true});
   }
   const opened=new Set(); // onOpen(fn): refresh checked toggles before a menu shows
   const hoverSubmenus = new WeakSet();
   // Window › Panels: each docked panel's item opens it, brings it to the front, or closes it (dock.js toggle).
   function togglePanel(id) {
-    const dock = globalThis.AtriumDock;
+    const dock = globalThis.WaffleDock;
     if (dock?.current?.()) dock.toggle(id);
-    else globalThis.AtriumLazy.need("AtriumDock").then(dock => dock.toggle(id));
+    else globalThis.WaffleLazy.need("WaffleDock").then(dock => dock.toggle(id));
   }
   document.addEventListener("click", e => {
     const button = e.target.closest?.("[data-dock-target]");
     if (!button) return;
-    if (!globalThis.AtriumDock?.current?.() && button.dataset.action === "toggle-right") return;
+    if (!globalThis.WaffleDock?.current?.() && button.dataset.action === "toggle-right") return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    globalThis.AtriumWorkbench?.dismiss();
+    globalThis.WaffleWorkbench?.dismiss();
     togglePanel(button.dataset.dockTarget);
   });
   // Components has no module of its own: the command palette and key bindings reach it through this action.
-  const componentsAction = () => globalThis.AtriumNavCommon?.ready?.(host => host.registerAction?.("components-panel", () => togglePanel("components")));
+  const componentsAction = () => globalThis.WaffleNavCommon?.ready?.(host => host.registerAction?.("components-panel", () => togglePanel("components")));
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", componentsAction, {once:true}); else queueMicrotask(componentsAction);
   function explorerTarget(e) {
     return e.target.closest?.("#documents [data-doc], #document-tabs [data-tab], .pane-tabs [data-tab], .project-tree summary, .panel-projects") ||
@@ -66,7 +66,7 @@ globalThis.AtriumWorkbench = (() => {
     const box = target.getBoundingClientRect();
     const x = keyboard ? box.left + 8 : e.clientX;
     const y = keyboard ? box.bottom : e.clientY;
-    const host = globalThis.AtriumNavHost;
+    const host = globalThis.WaffleNavHost;
     // A right-click leaves focus where it was (Finder): Escape returns there, not to the clicked row.
     // A keyboard menu (Shift+F10, the menu key) has no press before it and returns to the row.
     const press = rightPress && e.timeStamp - rightPress.at < 2000 ? rightPress : null, before = press?.focus;
@@ -74,7 +74,7 @@ globalThis.AtriumWorkbench = (() => {
     const prior = keyboard || !press ? target : before?.isConnected && before !== document.body ? before : null;
     if (!host) return;
     const entry = target.closest(".project-entry"), project = entry ? projectOwners.get(entry) : host.project();
-    if (project && host.project() === project) globalThis.AtriumLazy.need("AtriumContextMenu").then(
+    if (project && host.project() === project) globalThis.WaffleLazy.need("WaffleContextMenu").then(
       menu => menu.explorer(host, target, x, y, {project, returnFocus:prior, pointer:!keyboard}), error => host.info(error.message));
   }
   // Read before the press focuses the row (Chrome focuses on mousedown; WebKit does not). A press while a
@@ -101,10 +101,10 @@ globalThis.AtriumWorkbench = (() => {
     const request = textMenuRequest = new AbortController(), stop = () => request.abort();
     // A cold menu must not interrupt typing or an IME composition that began while it loaded.
     for (const type of ["beforeinput", "compositionstart"]) target.addEventListener(type, stop, {signal:request.signal});
-    globalThis.AtriumLazy.need("AtriumContextMenu").then(menu => {
+    globalThis.WaffleLazy.need("WaffleContextMenu").then(menu => {
       if (!request.signal.aborted && target.isConnected && document.activeElement === focus)
         menu.editing(target, field, keyboard ? box.left : e.clientX, keyboard ? box.bottom : e.clientY, !keyboard);
-    }, err => globalThis.AtriumNavHost?.info(err.message)).finally(() => {
+    }, err => globalThis.WaffleNavHost?.info(err.message)).finally(() => {
       stop(); if (textMenuRequest === request) textMenuRequest = null;
     });
     return true;
@@ -129,7 +129,7 @@ globalThis.AtriumWorkbench = (() => {
     if (dialog.dispatchEvent(new Event("cancel", {cancelable:true})) && dialog.open) dialog.close();
   });
   function menuState(menu,open,instant){
-    if(!globalThis.AtriumSurfaceMotion?.menu(menu,open,instant))menu.open=open;
+    if(!globalThis.WaffleSurfaceMotion?.menu(menu,open,instant))menu.open=open;
     menu.querySelector("summary").setAttribute("aria-expanded",String(open));if(!open)closeSubs(menu);
   }
   function dismiss(focus=false,instant=false){
@@ -146,8 +146,8 @@ globalThis.AtriumWorkbench = (() => {
     for (const item of menu.querySelectorAll('[role^="menuitem"]')) item.tabIndex = -1;
     fit(menu.querySelector(".menu-items"));
   }
-  // menu-fit: keep menus and submenus inside the window (AtriumContextMenu.fitMenu, lazy; loads on the first open)
-  const fit=(l,r)=>{const C=globalThis.AtriumContextMenu;if(C)C.fitMenu(l,r);else globalThis.AtriumLazy?.need("AtriumContextMenu").then(C=>C.fitMenu(l,r),()=>{});};
+  // menu-fit: keep menus and submenus inside the window (WaffleContextMenu.fitMenu, lazy; loads on the first open)
+  const fit=(l,r)=>{const C=globalThis.WaffleContextMenu;if(C)C.fitMenu(l,r);else globalThis.WaffleLazy?.need("WaffleContextMenu").then(C=>C.fitMenu(l,r),()=>{});};
   // integ-submenu: arrow keys move within one level; Right/Enter opens a submenu, Left/Escape closes it.
   function level(menu,node){return node?.closest?.(".submenu.open > .menu-items")||menu.querySelector(".menu-items");}
   function commands(menu,node){
@@ -236,7 +236,7 @@ globalThis.AtriumWorkbench = (() => {
       dismiss(event.detail === 0 && activeMenu.id === "status-grid-menu");
       // Menu commands may load a dialog asynchronously. Give an opened document a
       // reliable focus origin instead of leaving focus on its now hidden menu item.
-      if (event.detail === 0 && document.activeElement === document.body) globalThis.AtriumShell?.focusEditor();
+      if (event.detail === 0 && document.activeElement === document.body) globalThis.WaffleShell?.focusEditor();
     }
   });
   document.addEventListener("focusin",event=>{
@@ -261,14 +261,14 @@ globalThis.AtriumWorkbench = (() => {
   // Keep an active document label available before the first editor refresh.
   const starter=document.createElement("span");starter.id="doc-name";tablist.append(starter);
   function documentIcon() {
-    const svg=AtriumNavCommon.icon();
+    const svg=WaffleNavCommon.icon();
     return {svg,use:svg.firstElementChild};
   }
   async function closeDocumentTab(tab){
-    const host=globalThis.AtriumNavHost,project=host?.project(),focused=document.activeElement===tab;
+    const host=globalThis.WaffleNavHost,project=host?.project(),focused=document.activeElement===tab;
     if(!host)return;
     try {
-      const tabs=globalThis.AtriumDocTabs||await AtriumLazy.need("AtriumDocTabs");
+      const tabs=globalThis.WaffleDocTabs||await WaffleLazy.need("WaffleDocTabs");
       if(host.project()!==project||!tab.isConnected||tab.hidden)return;
       if(await tabs.run(host,"close",{id:tab.dataset.tab,pane:null})&&focused)tablist.querySelector('[aria-selected="true"]:not([hidden])')?.focus();
     } catch(error) { host.info(error.message); }
@@ -277,10 +277,10 @@ globalThis.AtriumWorkbench = (() => {
     const tab=document.createElement("button"),label=document.createElement("span"),close=document.createElement("span");
     tab.type="button";tab.className="document-tab ui-document-tab ui-tab editor-chrome-tab";tab.setAttribute("role","tab");tab.setAttribute("aria-controls","canvas-stage");
     tab.setAttribute("aria-keyshortcuts","Delete");
-    tab.setAttribute("aria-description","Use " + (globalThis.AtriumKeymap?.display("Delete",true)||"Delete") + " to close this tab.");
+    tab.setAttribute("aria-description","Use " + (globalThis.WaffleKeymap?.display("Delete",true)||"Delete") + " to close this tab.");
     tab.dataset.tab=doc.id;tab.draggable=true;
     close.className="document-tab-close ui-chrome-action ui-dismiss-glyph";close.setAttribute("aria-hidden","true");
-    globalThis.AtriumNavCommon?.shortcutTitle(close,"Close tab","Delete");
+    globalThis.WaffleNavCommon?.shortcutTitle(close,"Close tab","Delete");
     const {svg,use}=documentIcon();
     tab.append(svg,label,close);wholePixels(tab,label);
     tab.onclick=event=>{
@@ -303,31 +303,31 @@ globalThis.AtriumWorkbench = (() => {
     next.click();next.focus();
   });
   function syncQuickAccessHints(kind) {
-    const C=globalThis.AtriumNavCommon,K=globalThis.AtriumKeymap;
+    const C=globalThis.WaffleNavCommon,K=globalThis.WaffleKeymap;
     if(!C||!K)return;
     for(const button of document.querySelectorAll(".quick-access [data-action]")) {
       C.shortcutTitle(button,button.getAttribute("aria-label"),K.hintKey(button.dataset.action,kind));
     }
   }
   let quickHintsPending=false;
-  globalThis.AtriumKeymap?.onChange(()=>{
+  globalThis.WaffleKeymap?.onChange(()=>{
     if(quickHintsPending)return;
     quickHintsPending=true;
     queueMicrotask(()=>{quickHintsPending=false;syncQuickAccessHints(document.body.dataset.kind);});
   });
   function menuHints(kind){
-    if(activeMenu)globalThis.AtriumKeymap?.applyMenuHints(activeMenu,kind);
+    if(activeMenu)globalThis.WaffleKeymap?.applyMenuHints(activeMenu,kind);
   }
-  globalThis.AtriumKeymap?.onChange(()=>menuHints(document.body.dataset.kind));
+  globalThis.WaffleKeymap?.onChange(()=>menuHints(document.body.dataset.kind));
   let tabDocuments, tabOrder = [];
-  const spatial = () => globalThis.AtriumSpatialMotion;
+  const spatial = () => globalThis.WaffleSpatialMotion;
   const bindTabMotion = motion => motion?.tabs(tablist, order => {
     tabOrder = order;
-    globalThis.AtriumDocViews?.rememberOrder(tablist);
+    globalThis.WaffleDocViews?.rememberOrder(tablist);
   });
   tablist.addEventListener("pointerenter", () => {
     if (spatial()) bindTabMotion(spatial());
-    else globalThis.AtriumLazy?.need("AtriumSpatialMotion").then(bindTabMotion, () => {});
+    else globalThis.WaffleLazy?.need("WaffleSpatialMotion").then(bindTabMotion, () => {});
   }, {once:true});
   function syncTabs(documents,id) {
     const motion = spatial();
@@ -347,9 +347,9 @@ globalThis.AtriumWorkbench = (() => {
     else apply();
   }
   function reconcileTabs(documents,id) {
-    const changed=!Atrium.sameDocumentMetadata(documents,tabDocuments);
+    const changed=!Waffle.sameDocumentMetadata(documents,tabDocuments);
     if(!changed&&currentId===id)return;
-    if(changed)tabDocuments=Atrium.documentMetadata(documents);
+    if(changed)tabDocuments=Waffle.documentMetadata(documents);
     const focused=document.activeElement;
     starter.remove();
     const previous=tabs.get(currentId);
@@ -382,8 +382,8 @@ globalThis.AtriumWorkbench = (() => {
     if(focused&&tablist.contains(focused)&&document.activeElement!==focused)focused.focus({preventScroll:true});
   }
   for (const trigger of projectMenus) trigger.addEventListener("click", () => {
-    const host = globalThis.AtriumNavHost, project = projectOwners.get(trigger.closest(".project-entry"));
-    if (project && host?.project() === project) globalThis.AtriumLazy.need("AtriumContextMenu").then(
+    const host = globalThis.WaffleNavHost, project = projectOwners.get(trigger.closest(".project-entry"));
+    if (project && host?.project() === project) globalThis.WaffleLazy.need("WaffleContextMenu").then(
       menu => menu.projectActions(host, trigger, project), error => host.info(error.message));
   });
   let treeLoading, latestExplorer, projectMenuName;
@@ -395,7 +395,7 @@ globalThis.AtriumWorkbench = (() => {
       projectMenuName = name;
       for (const button of projectMenus) {
         const add = button.dataset.projectMenu === "add";
-        const label = globalThis.AtriumI18n?.t(add ? "project.add_to" : "project.actions_for", {name}) ||
+        const label = globalThis.WaffleI18n?.t(add ? "project.add_to" : "project.actions_for", {name}) ||
           (add ? "Add to " + name : "Project actions for " + name);
         button.setAttribute("aria-label", label);
         button.dataset.tooltipLabel = label;
@@ -403,10 +403,10 @@ globalThis.AtriumWorkbench = (() => {
     }
     latestExplorer = args;
     const show = tree => tree.syncPanel(explorer, documentIcon, ...latestExplorer);
-    if (globalThis.AtriumProjectTree) show(AtriumProjectTree);
-    else if (!treeLoading && !globalThis.AtriumNavHost?.isStarter?.()) {
-      treeLoading = globalThis.AtriumLazy?.need("AtriumProjectTree").then(tree => {treeLoading = null; show(tree);},
-        e => {treeLoading = null; globalThis.AtriumNavHost?.info(e.message);});
+    if (globalThis.WaffleProjectTree) show(WaffleProjectTree);
+    else if (!treeLoading && !globalThis.WaffleNavHost?.isStarter?.()) {
+      treeLoading = globalThis.WaffleLazy?.need("WaffleProjectTree").then(tree => {treeLoading = null; show(tree);},
+        e => {treeLoading = null; globalThis.WaffleNavHost?.info(e.message);});
     }
   }
   function setHidden(node,hidden) {
@@ -464,11 +464,11 @@ globalThis.AtriumWorkbench = (() => {
     }
     syncMenuScopes(kind);
     // The model grid is millimetres. Display it in the same unit as the coordinates.
-    const U=globalThis.Atrium?.units,I=globalThis.AtriumI18n;
+    const U=globalThis.Waffle?.units,I=globalThis.WaffleI18n;
     const value=U?U.format(grid,unit):Number(grid.toPrecision(5))+" mm";
     const readout=document.getElementById("grid-value"),label=I?I.t("status.grid",{value}):"Grid "+value; // i18n: status.grid
     if(readout.textContent!==label)readout.textContent=label;
   }
   // dismiss(): close the open menu (dock.js closes Window › Layouts after a saved layout is chosen).
-  return {sync,syncExplorer,wholePixels,fitMenu:fit,reviewScope:(...args)=>globalThis.AtriumProjectTree?.reviewScope(...args),dismiss:()=>dismiss(),onOpen:f=>{opened.add(f);return ()=>opened.delete(f);}};
+  return {sync,syncExplorer,wholePixels,fitMenu:fit,reviewScope:(...args)=>globalThis.WaffleProjectTree?.reviewScope(...args),dismiss:()=>dismiss(),onOpen:f=>{opened.add(f);return ()=>opened.delete(f);}};
 })();

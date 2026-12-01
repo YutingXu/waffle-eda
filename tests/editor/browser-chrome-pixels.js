@@ -31,14 +31,14 @@ async function boxes(page, selector) {
 
 async function boot(page, theme) {
   await page.goto(url);
-  await page.evaluate(theme => AtriumTheme.set({preset:theme,followSystem:false,motion:"off"}),theme);
+  await page.evaluate(theme => WaffleTheme.set({preset:theme,followSystem:false,motion:"off"}),theme);
   const welcome = page.locator("dialog.sp-dialog[open]");
   await welcome.waitFor();
   const bounds = await welcome.boundingBox();
   assert.ok(isWhole(bounds),"the native top-layer Welcome box has whole-pixel edges");
   await welcome.locator("[data-start-action=demo]").click();
-  await page.waitForFunction(() => AtriumNavHost.doc().kind === "pcb");
-  await page.evaluate(() => AtriumLazy.need("AtriumDock"));
+  await page.waitForFunction(() => WaffleNavHost.doc().kind === "pcb");
+  await page.evaluate(() => WaffleLazy.need("WaffleDock"));
   await page.locator(".layer-tab").first().waitFor();
   await page.locator(".dock-sash-left").waitFor();
 }
@@ -68,10 +68,10 @@ async function coldRestore(browser) {
     await page.goto(url,{waitUntil:"domcontentloaded"});
     const widths = () => page.evaluate(() => ["navigator","properties"].map(id =>
       document.getElementById(id).getBoundingClientRect().width));
-    assert.equal(await page.evaluate(() => !!globalThis.AtriumDock),false,"measure before the lazy dock script");
+    assert.equal(await page.evaluate(() => !!globalThis.WaffleDock),false,"measure before the lazy dock script");
     assert.deepEqual(await widths(),[320,330],"the first-paint restored widths use the same rounding as the layout model");
     resume();
-    await page.evaluate(() => AtriumLazy.need("AtriumDock"));
+    await page.evaluate(() => WaffleLazy.need("WaffleDock"));
     await page.locator(".dock-sash-left").waitFor();
     assert.deepEqual(await widths(),[320,330],"the lazy dock preserves the first-paint widths");
   } finally {resume(); await page.close();}
@@ -119,7 +119,7 @@ async function testEditor(browser, {dpr, width, height, theme}) {
   }
   const widths = () => page.evaluate(() => ["navigator","properties"].map(id=>document.getElementById(id).getBoundingClientRect().width));
   const defaults = w => [Math.round(Math.min(250,Math.max(196,w*.16))),Math.round(Math.min(344,Math.max(256,w*.23)))];
-  const act = action => page.evaluate(action=>AtriumNavHost.act(action),action);
+  const act = action => page.evaluate(action=>WaffleNavHost.act(action),action);
 
   try {
     assert.equal(await page.evaluate(()=>devicePixelRatio),dpr,"verify the actual screenshot scale");
@@ -177,7 +177,7 @@ async function testEditor(browser, {dpr, width, height, theme}) {
     await palette.waitFor({state:"hidden"});
 
     await page.locator('#document-tabs [data-kind="schematic"]').click();
-    await page.waitForFunction(()=>AtriumNavHost.doc().kind==="schematic");
+    await page.waitForFunction(()=>WaffleNavHost.doc().kind==="schematic");
     await check("Schematic editor",editorChrome.filter(selector=>!selector.startsWith(".layer-bar")));
     // The Annotate status line shares the action row and stays whole inside it, even in a short window.
     for (const height of [h => h, () => 520]) {
@@ -204,7 +204,7 @@ async function testEditor(browser, {dpr, width, height, theme}) {
       await page.setViewportSize(size);
     }
     await page.locator('#document-tabs [data-kind="pcb"]').click();
-    await page.waitForFunction(()=>AtriumNavHost.doc().kind==="pcb");
+    await page.waitForFunction(()=>WaffleNavHost.doc().kind==="pcb");
 
     if (dpr === 1) {
       for (const [side, delta, index] of [["left",37,0],["right",-39,1]]) {
@@ -214,9 +214,9 @@ async function testEditor(browser, {dpr, width, height, theme}) {
         assert.equal((await widths())[index],previous+Math.abs(delta),side + " dock uses the real drag delta");
       }
       await page.evaluate(() => {
-        const layout = AtriumDock.current();
-        AtriumPref.set("workbench.layouts",{"Pixel test":{...layout, sizes:{left:900,right:346.6}}});
-        AtriumDock.applyNamed("Pixel test");
+        const layout = WaffleDock.current();
+        WafflePref.set("workbench.layouts",{"Pixel test":{...layout, sizes:{left:900,right:346.6}}});
+        WaffleDock.applyNamed("Pixel test");
       });
       const savedSizes = w => [Math.round(w*.45),Math.min(347,Math.round(w*.45))];
       assert.deepEqual(await widths(),savedSizes(width),"restoring a named layout keeps a whole-pixel viewport cap");
@@ -230,7 +230,7 @@ async function testEditor(browser, {dpr, width, height, theme}) {
       await check("Reset dock widths",editorChrome);
 
       await page.setViewportSize({width:1281,height:801});
-      await page.evaluate(() => AtriumNavHost.openSplit("right"));
+      await page.evaluate(() => WaffleNavHost.openSplit("right"));
       const split = page.locator("#canvas-sash");
       await split.waitFor();
       await check("Split editor",editorChrome);
@@ -265,7 +265,7 @@ async function testEditor(browser, {dpr, width, height, theme}) {
 
 // WebKit (the macOS app) has no calc-size(), which rounds content-sized chrome up to whole pixels in CSS.
 // Emulate that here: CSS.supports() says no and those widths fall back to auto, as WebKit drops the
-// declaration. AtriumWholePixels then rounds the same boxes, so menu titles, document and dock tabs and
+// declaration. WaffleWholePixels then rounds the same boxes, so menu titles, document and dock tabs and
 // context menus (and the labels after them) still start on whole pixels, with no label cut short.
 async function withoutCalcSize(browser) {
   const page = await browser.newPage({viewport:{width:1440,height:900}});
@@ -283,10 +283,10 @@ async function withoutCalcSize(browser) {
       });
     });
     await boot(page,"light");
-    await page.evaluate(() => AtriumNavHost.act("nets-panel"));
+    await page.evaluate(() => WaffleNavHost.act("nets-panel"));
     await page.locator("#document-tabs .document-tab").first().click({button:"right"});
     await page.locator(".nav-menu-portal .nav-menu").first().waitFor();
-    await page.waitForFunction(() => globalThis.AtriumWholePixels);
+    await page.waitForFunction(() => globalThis.WaffleWholePixels);
     await frames();
     const state = await page.evaluate(families => {
       const measured = families.map(selector => [...document.querySelectorAll(selector)].filter(n => n.getClientRects().length).map(node => {

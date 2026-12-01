@@ -39,7 +39,7 @@ async function main() {
     const result = await page.evaluate(async examples => {
       const pointsPerInch = 72, dpi = 192, scale = dpi / pointsPerInch;
       const fontSize = 24 * pointsPerInch / 72.27, ink = "#000";
-      const doc = AtriumPDF.document({title: "Schematic maths surface parity", date: new Date("2026-01-01T00:00:00Z")});
+      const doc = WafflePDF.document({title: "Schematic maths surface parity", date: new Date("2026-01-01T00:00:00Z")});
       const makeCanvas = (w, h) => {
         const c = document.createElement("canvas");
         c.width = Math.ceil(w * scale);
@@ -75,7 +75,7 @@ async function main() {
       };
       const cases = [];
       for (const item of examples) {
-        const l = AtriumMath.layout(item.tex, {display: item.display});
+        const l = WaffleMath.layout(item.tex, {display: item.display});
         if (l.errors.length || !l.commands.length) throw Error(item.id + " produced no drawable layout.");
         const x = 20, y = Math.max(70, Math.ceil(fontSize * l.ascent) + 20);
         const w = Math.max(160, Math.ceil(fontSize * l.advance) + 40);
@@ -84,13 +84,13 @@ async function main() {
         live.scale(scale, scale);
         live.fillStyle = "#fff";
         live.fillRect(0, 0, w + 1, h + 1);
-        AtriumMath.draw(live, l, {x, y, size: fontSize, ink});
+        WaffleMath.draw(live, l, {x, y, size: fontSize, ink});
 
-        const pdf = AtriumPDF.recorder(w, h);
-        AtriumMath.draw(pdf.ctx, l, {x, y, size: fontSize, ink});
+        const pdf = WafflePDF.recorder(w, h);
+        WaffleMath.draw(pdf.ctx, l, {x, y, size: fontSize, ink});
         doc.page(w, h, pdf.list);
-        const preview = AtriumPDF.svg(w, h, pdf.list);
-        const standalone = placeSVG(AtriumMath.svg(l, {size: fontSize, ink}), w, h, x, y);
+        const preview = WafflePDF.svg(w, h, pdf.list);
+        const standalone = placeSVG(WaffleMath.svg(l, {size: fontSize, ink}), w, h, x, y);
         cases.push({id: item.id, plain: l.plain, origin: [x * scale, y * scale], canvas: png(c),
           svg: await raster(preview, makeCanvas(w, h), w, h),
           "standalone-svg": await raster(standalone, makeCanvas(w, h), w, h)});

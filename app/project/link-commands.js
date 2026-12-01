@@ -2,7 +2,7 @@
 // Command arguments carry addresses and stable IDs. Only the desktop adapter
 // handles clipboard writes and project selection after an explicit invocation.
 (() => {
-  const G = globalThis, L = G.AtriumLinks;
+  const G = globalThis, L = G.WaffleLinks;
   const fail = (code, message) => {throw Object.assign(Error(message), {code});};
   function readAddress(url) {
     const address = L.parse(url);
@@ -17,7 +17,7 @@
     if (!L.validRecord(record)) fail("missing_link", "This stored link no longer exists.");
     return record;
   }
-  const desktop = context => context.source === "editor" && context.isCurrent?.() === true ? G.AtriumLinksDesktop : null;
+  const desktop = context => context.source === "editor" && context.isCurrent?.() === true ? G.WaffleLinksDesktop : null;
   const covered = context => desktop(context)?.covered() ?? true;
   function resolveTarget(context, target, complete = true) {
     return context.services.resolveLinkTargets([target], {complete})[0];
@@ -28,7 +28,7 @@
   function selectedTarget(args, context) {
     const {project, selection, documentId} = context;
     const objectId = args.objectId ?? selection?.[0] ?? documentId;
-    if (!G.AtriumLinkRecord.id(project.id) || !G.AtriumLinkRecord.id(objectId))
+    if (!G.WaffleLinkRecord.id(project.id) || !G.WaffleLinkRecord.id(objectId))
       return {status:"missing-identity"};
     return resolveTarget(context, {projectId:project.id, objectId});
   }
@@ -99,7 +99,7 @@
     return {result:{recordId}, ops:[edit(["links", recordId], before)]};
   }
   function anchor(args, {project}) {
-    if (!G.AtriumLinkRecord.id(project.id)) return {result:{status:"missing-identity"}, ops:[]};
+    if (!G.WaffleLinkRecord.id(project.id)) return {result:{status:"missing-identity"}, ops:[]};
     const result = L.anchorPlan(project, args);
     return {result, ops:result.created ? [edit(["linkAnchors", result.anchor.id], undefined, result.anchor)] : []};
   }
@@ -112,6 +112,6 @@
     }
     return resolveTarget(context, target, covered(context));
   }
-  G.AtriumButter.register("links", {resolve, backlinks, "copy-link":copyLink, open, list:listLinks, status,
+  G.WaffleButter.register("links", {resolve, backlinks, "copy-link":copyLink, open, list:listLinks, status,
     create, rebind, remove, anchor});
 })();

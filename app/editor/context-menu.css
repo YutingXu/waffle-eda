@@ -31,7 +31,7 @@
 .whats-new-list li strong {display:block;color:var(--ink)}
 .whats-new-list li span {color:var(--muted)}
 .nav-menu .nav-menu-item > span {white-space:nowrap}
-/* menu-fit (AtriumContextMenu.fitMenu): a menu taller than the window scrolls; shadows at the top and
+/* menu-fit (WaffleContextMenu.fitMenu): a menu taller than the window scrolls; shadows at the top and
    bottom edge appear only while there is more to scroll to (local covers slide over fixed shadows). */
 .menu-items.menu-scroll,.nav-menu.menu-scroll {overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;background:linear-gradient(var(--menu-bg) 30%,transparent) top/100% 20px no-repeat local,linear-gradient(transparent,var(--menu-bg) 70%) bottom/100% 20px no-repeat local,radial-gradient(farthest-side at 50% 0,var(--shadow-lg),transparent) top/100% 14px no-repeat,radial-gradient(farthest-side at 50% 100%,var(--shadow-lg),transparent) bottom/100% 14px no-repeat,var(--menu-bg)}
 .work-dialog .whats-new-list .whats-new-go {min-height:0;height:auto;padding:0;border:0;background:none;color:var(--focus);font-size:inherit;text-decoration:underline;text-underline-offset:2px;cursor:default}

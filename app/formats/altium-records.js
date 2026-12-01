@@ -3,7 +3,7 @@
 // A 4-byte head carries a high-byte flag. Rules6 uses a 6-byte head: uint16 kind,
 // then that length word, and rejects an empty payload. Ordinary text is Windows-1252.
 // A %UTF8% field may replace the unprefixed value. CFB remains the outer container.
-globalThis.AtriumAltiumRecords = (() => {
+globalThis.WaffleAltiumRecords = (() => {
   const cp1252 = new TextDecoder("windows-1252"), utf8 = new TextDecoder();
   function frame(bytes, at, head, messages) {
     if (at + head > bytes.length) throw Error(messages[0]);
@@ -48,4 +48,4 @@ globalThis.AtriumAltiumRecords = (() => {
   }
   return {frame, properties, propertyRecord, textLine};
 })();
-if (typeof module !== "undefined") module.exports = globalThis.AtriumAltiumRecords;
+if (typeof module !== "undefined") module.exports = globalThis.WaffleAltiumRecords;

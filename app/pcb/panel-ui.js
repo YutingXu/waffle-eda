@@ -13,18 +13,18 @@
 //   Inspector  the Properties panel for a panel document: summary, the picked cell (board,
 //              rotation, skip) or tab, and the dialog.
 // The panel document stores parameters only (panel.js); everything drawn here is derived from
-// AtriumPanel.layout, so board edits flow into the panel and its handles.
-globalThis.AtriumPanelUI = (() => {
-  const PN = () => globalThis.AtriumPanel;
+// WafflePanel.layout, so board edits flow into the panel and its handles.
+globalThis.WafflePanelUI = (() => {
+  const PN = () => globalThis.WafflePanel;
   const r4 = v => Math.round(v * 1e4) / 1e4 + 0;
   const fmt = v => String(r4(v));
   const SVGNS = "http://www.w3.org/2000/svg";
-  let H = null;                      // the navigation host (AtriumNavHost)
+  let H = null;                      // the navigation host (WaffleNavHost)
   const state = {hover: null, drag: null, sel: null, tab: null, draft: null, G: null, Gsig: "", settle: null, raf: 0, inspector: null};
   let dialog = null;
 
   // ------------------------------------------------------------------ small DOM helpers
-  function el(tag, text, cls) { return AtriumNavCommon.el(tag, text, cls); }
+  function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
   function button(text, fn, cls, variant) {
     const b = el("button", text, cls ? "ui-button " + cls : "ui-button");
     b.type = "button";
@@ -219,7 +219,7 @@ globalThis.AtriumPanelUI = (() => {
     state.draft = null;
     if (doc && draft) commit(doc.id, next => { Object.keys(next).forEach(k => delete next[k]); Object.assign(next, draft); }, g.readout ? g.readout + "." : null);
     // The dropped handle settles with a short ring (motion system; nothing at Animations: Off).
-    const M = globalThis.AtriumMotion, at = g.pointer;
+    const M = globalThis.WaffleMotion, at = g.pointer;
     if (M?.enabled?.() && at) {
       state.settle = {at, t: 0};
       M.animate({duration: "base", ease: "spring", step: t => { if (state.settle) state.settle.t = t; H.redraw(); }, done: () => { state.settle = null; H.redraw(); }});
@@ -403,7 +403,7 @@ globalThis.AtriumPanelUI = (() => {
     dockBtn.setAttribute("aria-label", "Dock panelize to side");
     dockBtn.setAttribute("aria-pressed", "false");
     dockBtn.title = "Dock to side";
-    dockBtn.append(AtriumNavCommon.icon("right"));
+    dockBtn.append(WaffleNavCommon.icon("right"));
     dockBtn.onclick = () => {
       const docked = d.dataset.docked === "true";
       if (docked) delete d.dataset.docked; else d.dataset.docked = "true";
@@ -553,7 +553,7 @@ globalThis.AtriumPanelUI = (() => {
     );
 
     // Panel Check.
-    const FP = globalThis.AtriumFabProfiles, profs = FP?.list ? (() => { try { return FP.list(); } catch { return FP.BUILTIN || []; } })() : FP?.BUILTIN || [];
+    const FP = globalThis.WaffleFabProfiles, profs = FP?.list ? (() => { try { return FP.list(); } catch { return FP.BUILTIN || []; } })() : FP?.BUILTIN || [];
     const fab = sel([["", "From board (default JLCPCB 2-layer)"], ...profs.map(x => [x.id, x.name])], p0.fabProfile || "", "Check against");
     fab.onchange = () => set(p => { if (fab.value) p.fabProfile = fab.value; else delete p.fabProfile; });
     const drcList = el("ul", null, "panel-drc");
@@ -569,14 +569,14 @@ globalThis.AtriumPanelUI = (() => {
     body.append(form, cadPane);
 
     // Footer: Export… menu + New panel on left; Close + Export fab ZIP on right.
-    async function save(fileName, data) { const ok = await AtriumIO.exportFile(fileName, data); if (ok) status.textContent = "Exported " + fileName + "."; }
+    async function save(fileName, data) { const ok = await WaffleIO.exportFile(fileName, data); if (ok) status.textContent = "Exported " + fileName + "."; }
     const now = () => new Date();
     const exportMenuBtn = button("Export…", null, null, "secondary");
-    AtriumNavCommon.actionMenu(exportMenuBtn, () => [
+    WaffleNavCommon.actionMenu(exportMenuBtn, () => [
       {label: "Panel Drawing (SVG)…", run: async () => { try { const r = PN().drawing(host.project(), cur(), {date: now()}); await save(r.name, r.content); } catch (e) { status.textContent = e.message; } }},
-      {label: "Order Notes (.txt)…", run: async () => { try { const r = PN().orderNotes(host.project(), cur(), {date: now()}); await save(globalThis.AtriumFabOutputs.baseName(cur().name) + "-Order-Notes.txt", r.text); } catch (e) { status.textContent = e.message; } }},
+      {label: "Order Notes (.txt)…", run: async () => { try { const r = PN().orderNotes(host.project(), cur(), {date: now()}); await save(globalThis.WaffleFabOutputs.baseName(cur().name) + "-Order-Notes.txt", r.text); } catch (e) { status.textContent = e.message; } }},
       {label: "3D Model (STEP)…", run: async () => {
-        try { const L = globalThis.AtriumLazy; if (L && !globalThis.AtriumSTEP) await L.need("AtriumSTEP"); const r = PN().step(host.project(), cur(), {format: "step"}); await save(r.name, r.data); }
+        try { const L = globalThis.WaffleLazy; if (L && !globalThis.WaffleSTEP) await L.need("WaffleSTEP"); const r = PN().step(host.project(), cur(), {format: "step"}); await save(r.name, r.data); }
         catch (e) { status.textContent = e.message; }
       }}
     ]);
@@ -587,7 +587,7 @@ globalThis.AtriumPanelUI = (() => {
     actions.append(
       button("Close", () => d.close(), "panel-close", "secondary"),
       button("Export fab ZIP", async () => {
-        try { const r = PN().build(host.project(), cur(), {date: now()}); await save(r.name, globalThis.AtriumFabOutputs.zip(r)); if (r.warnings.length) status.textContent += " " + r.warnings.length + " note(s) in the readme."; }
+        try { const r = PN().build(host.project(), cur(), {date: now()}); await save(r.name, globalThis.WaffleFabOutputs.zip(r)); if (r.warnings.length) status.textContent += " " + r.warnings.length + " note(s) in the readme."; }
         catch (e) { status.textContent = e.message; }
       }, "is-primary", "primary")
     );
@@ -663,7 +663,7 @@ globalThis.AtriumPanelUI = (() => {
     const offs = [host.on?.("change", () => { if (!d.open) return; fill(); refresh(); }), host.on?.("document", () => { if (!host.project().documents.some(x => x.id === pid)) d.close(); })];
     d.onclose = () => { offs.forEach(f => f?.()); if (dialog === d) { dialog = null; syncHook = null; } d.remove(); };
     document.body.append(d);
-    globalThis.AtriumShell?.adoptDialog?.(d, {title: heading, body: [body], actions, modeless: true, order: "provided", defaultAction: false});
+    globalThis.WaffleShell?.adoptDialog?.(d, {title: heading, body: [body], actions, modeless: true, order: "provided", defaultAction: false});
     d.show();
     fill(); refresh();
     return d;
@@ -722,10 +722,10 @@ globalThis.AtriumPanelUI = (() => {
     if (tab) {
       const box = el("div", null, "panel-cell-editor");
       box.append(el("p", "Tab on board " + tab.instance + ", " + tab.side + " edge", "panel-cell-title"), el("p", "At " + fmt(tab.frac * tab.len) + " mm of " + fmt(tab.len) + " mm" + (tab.manual ? " (dragged)" : " (automatic)"), "panel-hint"),
-        AtriumNavCommon.actionButton("Remove tab", () => removeTab(doc, state.tab)));
+        WaffleNavCommon.actionButton("Remove tab", () => removeTab(doc, state.tab)));
       node.append(box);
     }
-    node.append(el("p", "Drag tabs, gaps and rails on the canvas; click a board to edit its cell.", "panel-hint"), AtriumNavCommon.actionButton("Edit panel…", () => open(host)));
+    node.append(el("p", "Drag tabs, gaps and rails on the canvas; click a board to edit its cell.", "panel-hint"), WaffleNavCommon.actionButton("Edit panel…", () => open(host)));
   }
 
   // ------------------------------------------------------------------ install
@@ -744,7 +744,7 @@ globalThis.AtriumPanelUI = (() => {
     document.addEventListener("keydown", onKey, true);
     if (liveDoc()) host.redraw?.();
   }
-  if (typeof document !== "undefined" && document.createElement) globalThis.AtriumNavCommon?.ready?.(attach);
+  if (typeof document !== "undefined" && document.createElement) globalThis.WaffleNavCommon?.ready?.(attach);
 
   return Object.freeze({open, inspect, preview, handles, hitAt, inputAt, state});
 })();

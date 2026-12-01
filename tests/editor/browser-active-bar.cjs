@@ -38,10 +38,10 @@ async function open(browser, {viewport = {width:1440, height:900}, colorScheme =
 }
 // The demo project: a schematic and a board.
 async function demo(page) {
-  await page.waitForFunction(() => document.querySelector("dialog[open] [data-start-action=demo]") || globalThis.AtriumNavHost?.project?.()?.documents?.length > 1, null, {timeout:30000});
+  await page.waitForFunction(() => document.querySelector("dialog[open] [data-start-action=demo]") || globalThis.WaffleNavHost?.project?.()?.documents?.length > 1, null, {timeout:30000});
   // The start page may still be wiring its buttons: press Try the Demo until the demo opens.
   await page.waitForFunction(() => {
-    if (globalThis.AtriumNavHost?.project?.()?.documents?.some(d => d.kind === "pcb") && !document.querySelector("dialog.sp-dialog[open]")) return true;
+    if (globalThis.WaffleNavHost?.project?.()?.documents?.some(d => d.kind === "pcb") && !document.querySelector("dialog.sp-dialog[open]")) return true;
     const now = Date.now();
     if (!(globalThis.__demoAt > now - 1500)) { globalThis.__demoAt = now; document.querySelector("dialog[open] [data-start-action=demo]")?.click(); }
     return false;
@@ -49,7 +49,7 @@ async function demo(page) {
   await kind(page, "schematic");
 }
 const kind = (page, k) => page.evaluate(async k => {
-  const H = AtriumNavHost, d = H.project().documents.find(x => x.kind === k);
+  const H = WaffleNavHost, d = H.project().documents.find(x => x.kind === k);
   if (H.doc().id !== d.id) await H.selectDocument(d.id);
   await new Promise(r => setTimeout(r, 300));
   return document.body.dataset.kind;
@@ -63,7 +63,7 @@ async function contract(browser) {
   const page = await open(browser);
   try {
     // No stored bar: the static markup, and nothing loaded for it.
-    assert.equal(await page.evaluate(() => !!globalThis.AtriumBars), false, "an uncustomised bar loads no bar code at a normal width");
+    assert.equal(await page.evaluate(() => !!globalThis.WaffleBars), false, "an uncustomised bar loads no bar code at a normal width");
     const sch = await visible(page);
     assert.deepEqual(sch, ["select", "pan", "|", "library", "route", "junction", "label", "power:GND", "power:VDD", "insert-palette", "|", "measure", "comment-mode"],
       "the default schematic bar adds GND, VDD and Widgets");
@@ -71,19 +71,19 @@ async function contract(browser) {
       const bar = document.getElementById("tools"), k = document.body.dataset.kind, A = bar.innerHTML;
       const vis = () => [...bar.children].filter(n => n.getClientRects().length).map(n => n.outerHTML);
       const before = vis();
-      await AtriumLazy.need("AtriumActiveBarMenu");
-      const B = AtriumBars;
+      await WaffleLazy.need("WaffleActiveBarMenu");
+      const B = WaffleBars;
       B.render(); const drawn = bar.innerHTML;
       B.setList(k, B.defaultList(k)); await new Promise(r => setTimeout(r, 50));
-      const stored = AtriumPrefs.get("workbench.bars") ?? null, same = bar.innerHTML;
+      const stored = WafflePrefs.get("workbench.bars") ?? null, same = bar.innerHTML;
       B.render(k, B.defaultList(k)); const custom = vis();
       B.render(); const back = bar.innerHTML;
       // Malformed stored values draw the default and never throw.
       const bad = [];
       for (const v of [3, "x", [], {version:9, active:{schematic:["pan"]}}, {active:{schematic:"pan"}}, {version:1, active:{schematic:[null, {}, 7]}}]) {
-        AtriumPref.set("workbench.bars", v); B.render(); bad.push(vis().length);
+        WafflePref.set("workbench.bars", v); B.render(); bad.push(vis().length);
       }
-      AtriumPrefs.reset(["workbench.bars"]); B.render();
+      WafflePrefs.reset(["workbench.bars"]); B.render();
       const now = [...bar.children].map(n => n.outerHTML), was = new DOMParser().parseFromString("<div>" + A + "</div>", "text/html").body.firstChild;
       const diff = [...was.children].map(n => n.outerHTML).map((h, i) => h === now[i] ? null : [h.slice(0, 300), now[i]?.slice(0, 300)]).filter(Boolean)[0];
       return {diff, redrawn:drawn === A, equal:same === A, stored, custom:JSON.stringify(custom) === JSON.stringify(before), back:back === A, bad, last:bar.innerHTML === A};
@@ -106,10 +106,10 @@ async function contract(browser) {
 async function toolbarsPage(browser) {
   const page = await open(browser);
   try {
-    await page.evaluate(() => AtriumNavHost.act("customise-active-bar"));
+    await page.evaluate(() => WaffleNavHost.act("customise-active-bar"));
     await page.waitForFunction(() => document.querySelector(".prf-page [role=tree] .ui-row"), null, {timeout:15000});
     const rows = () => page.evaluate(() => [...document.querySelectorAll(".prf-page [role=tree] > .ui-row .ui-row-title")].map(n => n.textContent));
-    const stored = () => page.evaluate(() => AtriumPrefs.get("workbench.bars")?.active?.schematic ?? null);
+    const stored = () => page.evaluate(() => WafflePrefs.get("workbench.bars")?.active?.schematic ?? null);
     const press = (title, key, mods = {}) => page.evaluate(({title, key, mods}) => {
       const r = [...document.querySelectorAll(".prf-page [role=tree] > .ui-row")].find(x => x.querySelector(".ui-row-title").textContent === title);
       r.focus(); r.dispatchEvent(new KeyboardEvent("keydown", {key, bubbles:true, ...mods}));
@@ -181,19 +181,19 @@ async function toolbarsPage(browser) {
     assert.deepEqual(group, {face:"measure", more:["measure", "goto-location", "goto-object", "comment-mode"]});
     assert.equal(await page.evaluate(() => document.querySelector('#tools [data-action="measure"]').dataset.toolGroup.startsWith("bar-")), true);
     const fly = await page.evaluate(async () => {
-      AtriumActiveBar.open(document.querySelector('#tools [data-action="measure"]'));
+      WaffleActiveBar.open(document.querySelector('#tools [data-action="measure"]'));
       await new Promise(r => setTimeout(r, 300));
       const out = [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].map(b => b.getAttribute("aria-label"));
-      AtriumActiveBar.close(false); return out;
+      WaffleActiveBar.close(false); return out;
     });
     assert.equal(fly.length, 4, "the user's flyout: " + fly.join(", "));
     // Limits: the 25th button is refused with a reason.
     const full = await page.evaluate(async () => {
-      const k = "schematic", list = AtriumBars.effective(k);
-      while (list.length < AtriumBars.LIMITS.bar) list.push("|");
-      AtriumBars.setList(k, list); await new Promise(r => setTimeout(r, 100));
+      const k = "schematic", list = WaffleBars.effective(k);
+      while (list.length < WaffleBars.LIMITS.bar) list.push("|");
+      WaffleBars.setList(k, list); await new Promise(r => setTimeout(r, 100));
       [...document.querySelectorAll(".prf-page button")].find(b => b.textContent === "Add Separator").click();
-      return {count:AtriumPrefs.get("workbench.bars").active.schematic.length, status:document.querySelector(".prf-page [role=status]")?.textContent};
+      return {count:WafflePrefs.get("workbench.bars").active.schematic.length, status:document.querySelector(".prf-page [role=status]")?.textContent};
     });
     assert.equal(full.count, 24); assert.match(full.status, /at most 24/);
     // Reset puts this kind back with its faces; Restore Defaults clears every bar and the remembered faces.
@@ -202,14 +202,14 @@ async function toolbarsPage(browser) {
     assert.equal(await stored(), null);
     // A sticky face chosen from Select's flyout, with a customised board bar.
     const chooseFace = () => page.evaluate(async () => {
-      AtriumActiveBar.open(document.querySelector('#tools [data-action="select"]'));
+      WaffleActiveBar.open(document.querySelector('#tools [data-action="select"]'));
       for (let i = 0; i < 40 && !document.querySelector("#active-bar-flyout [role=menuitem]"); i++) await new Promise(r => setTimeout(r, 50));
       [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(b => b.getAttribute("aria-label") === "Pan").click();
       await new Promise(r => setTimeout(r, 100));
     });
     // An uncustomised bar with a face: Restore Defaults clears it at once.
     await chooseFace();
-    assert.deepEqual(await page.evaluate(() => [AtriumPrefs.get("workbench.bars") ?? null, AtriumPref.get("workbench.barFaces") ?? null]), [null, {schematic:{select:"pan"}}]);
+    assert.deepEqual(await page.evaluate(() => [WafflePrefs.get("workbench.bars") ?? null, WafflePref.get("workbench.barFaces") ?? null]), [null, {schematic:{select:"pan"}}]);
     const restore = async () => {
       await page.evaluate(() => [...document.querySelectorAll(".prf-page button")].find(b => /Restore Defaults/.test(b.textContent)).click());
       await page.waitForFunction(() => [...document.querySelectorAll("dialog[open] button")].some(b => b.textContent === "Restore Defaults"));
@@ -217,26 +217,26 @@ async function toolbarsPage(browser) {
       await settle(page);
     };
     await restore();
-    assert.deepEqual(await page.evaluate(() => [AtriumPref.get("workbench.barFaces") ?? null, document.querySelector('#tools > [data-action]').dataset.action]), [null, "select"],
+    assert.deepEqual(await page.evaluate(() => [WafflePref.get("workbench.barFaces") ?? null, document.querySelector('#tools > [data-action]').dataset.action]), [null, "select"],
       "Restore Defaults clears a face on an uncustomised bar at once");
     // A kind's Reset clears that kind's faces only.
     await chooseFace();
-    await page.evaluate(() => AtriumPref.set("workbench.barFaces", {...AtriumPref.get("workbench.barFaces"), pcb:{select:"pan"}}));
+    await page.evaluate(() => WafflePref.set("workbench.barFaces", {...WafflePref.get("workbench.barFaces"), pcb:{select:"pan"}}));
     await page.evaluate(() => [...document.querySelectorAll(".prf-page button")].find(b => b.textContent === "Reset").click());
     await settle(page);
-    assert.deepEqual(await page.evaluate(() => AtriumPref.get("workbench.barFaces") ?? null), {pcb:{select:"pan"}}, "a kind's Reset clears only that kind's faces");
-    await page.evaluate(() => AtriumBars.setList("pcb", ["select", "via"]));
+    assert.deepEqual(await page.evaluate(() => WafflePref.get("workbench.barFaces") ?? null), {pcb:{select:"pan"}}, "a kind's Reset clears only that kind's faces");
+    await page.evaluate(() => WaffleBars.setList("pcb", ["select", "via"]));
     await chooseFace();
     // An edit that brings the last customised kind back to the default removes the preference too; it
     // keeps the faces, as a kind's Reset keeps the other kinds' faces.
-    await page.evaluate(() => AtriumBars.setList("pcb", AtriumBars.defaultList("pcb")));
+    await page.evaluate(() => WaffleBars.setList("pcb", WaffleBars.defaultList("pcb")));
     await settle(page);
-    assert.deepEqual(await page.evaluate(() => [AtriumPrefs.get("workbench.bars") ?? null, (AtriumPref.get("workbench.barFaces") ?? null)]), [null, {pcb:{select:"pan"}, schematic:{select:"pan"}}],
+    assert.deepEqual(await page.evaluate(() => [WafflePrefs.get("workbench.bars") ?? null, (WafflePref.get("workbench.barFaces") ?? null)]), [null, {pcb:{select:"pan"}, schematic:{select:"pan"}}],
       "an edit back to the default keeps the remembered faces");
-    await page.evaluate(() => AtriumBars.setList("pcb", ["select", "via"]));
+    await page.evaluate(() => WaffleBars.setList("pcb", ["select", "via"]));
     assert.equal((await visible(page))[0], "pan");
     await restore();
-    assert.deepEqual(await page.evaluate(() => [AtriumPrefs.get("workbench.bars") ?? null, (AtriumPref.get("workbench.barFaces") ?? null)]), [null, null],
+    assert.deepEqual(await page.evaluate(() => [WafflePrefs.get("workbench.bars") ?? null, (WafflePref.get("workbench.barFaces") ?? null)]), [null, null],
       "Restore Defaults clears the bars and the remembered faces");
     assert.equal((await visible(page))[0], "select", "the face is the default at once");
     // The list removed mid-drag (its dialog closed under a lifted row): the drag ends without a move and
@@ -260,7 +260,7 @@ async function toolbarsPage(browser) {
     await page.mouse.move(grip.x, grip.y); await page.mouse.down();
     await page.mouse.move(grip.x, grip.to, {steps:6});
     const lifted = await page.evaluate(() => { globalThis.__list = document.querySelector(".prf-page [role=tree]"); return !!__list.querySelector(".ui-drag-lift"); });
-    await page.evaluate(() => { __list.remove(); AtriumPrefs.close(); });
+    await page.evaluate(() => { __list.remove(); WafflePrefs.close(); });
     await page.mouse.move(grip.x + 200, grip.to + 40, {steps:3}); await page.mouse.up(); await settle(page);
     const after = await page.evaluate(() => [!!__list.querySelector(".ui-drag-lift"), !!__list.querySelector(".ui-drop-line"), !!document.querySelector(".ui-drag-lift,.ui-drop-line")]);
     assert.equal(lifted, true, "the row is lifted while it is dragged");
@@ -281,15 +281,15 @@ async function sticky(browser) {
       await new Promise(r => setTimeout(r, 400));
       [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(x => x.getAttribute("aria-label") === "Move Object").click();
       await new Promise(r => setTimeout(r, 200));
-      return {tool:AtriumNavHost.tool(), faces:(AtriumPref.get("workbench.barFaces") ?? null)};
+      return {tool:WaffleNavHost.tool(), faces:(WafflePref.get("workbench.barFaces") ?? null)};
     });
     assert.equal(chosen.tool, "move-object");
     assert.deepEqual(chosen.faces, {schematic:{select:"move-object"}}, "view state, not an edit to the stored bar");
-    assert.equal(await page.evaluate(() => AtriumPrefs.get("workbench.bars") ?? null), null);
+    assert.equal(await page.evaluate(() => WafflePrefs.get("workbench.bars") ?? null), null);
     assert.deepEqual((await visible(page)).slice(0, 2), ["move-object", "pan"]);
     // It survives a reload: the bar waits hidden until it is drawn with the face (no flash of Select).
     await page.reload();
-    await page.waitForFunction(() => globalThis.AtriumNavHost?.project?.()?.documents?.length && document.getElementById("tools"));
+    await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.()?.documents?.length && document.getElementById("tools"));
     await demo(page);
     assert.deepEqual((await visible(page)).slice(0, 2), ["move-object", "pan"]);
     assert.equal(await page.evaluate(() => document.getElementById("tools").hasAttribute("data-pending")), false);
@@ -301,11 +301,11 @@ async function sticky(browser) {
     // Choosing the button's own tool again forgets the face.
     await page.evaluate(async () => {
       const b = document.querySelector('#tools [data-action="move-object"]');
-      AtriumActiveBar.open(b); await new Promise(r => setTimeout(r, 300));
+      WaffleActiveBar.open(b); await new Promise(r => setTimeout(r, 300));
       [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(x => x.getAttribute("aria-label") === "Select").click();
       await new Promise(r => setTimeout(r, 100));
     });
-    assert.equal(await page.evaluate(() => (AtriumPref.get("workbench.barFaces") ?? null)), null);
+    assert.equal(await page.evaluate(() => (WafflePref.get("workbench.barFaces") ?? null)), null);
     console.log("PASS sticky flyouts: the choice is the face per kind, survives a reload, and is view state");
   } finally { await page.close(); }
 }
@@ -317,8 +317,8 @@ async function overflow(browser) {
     const def = await page.evaluate(() => [!!document.querySelector("#tools [data-tool-group=overflow]"), document.getElementById("tools").scrollWidth <= document.getElementById("tools").clientWidth + 1]);
     assert.deepEqual(def, [false, true], "the default schematic bar, with GND and VDD, fits the narrowest window");
     const r = await page.evaluate(async () => {
-      await AtriumLazy.need("AtriumActiveBarMenu");
-      AtriumBars.setList("schematic", [...AtriumBars.defaultList("schematic"), "|", "fit", "zoom-in", "zoom-out", "undo", "redo", "sch-port", "sch-text", "grid"]);
+      await WaffleLazy.need("WaffleActiveBarMenu");
+      WaffleBars.setList("schematic", [...WaffleBars.defaultList("schematic"), "|", "fit", "zoom-in", "zoom-out", "undo", "redo", "sch-port", "sch-text", "grid"]);
       await new Promise(r => setTimeout(r, 300));
       const bar = document.getElementById("tools"), more = bar.querySelector("[data-tool-group=overflow]");
       const hidden = [...bar.querySelectorAll("[data-overflow]")].filter(n => !n.classList.contains("tool-divider")).map(n => n.dataset.action);
@@ -342,14 +342,14 @@ async function icons(browser) {
   const page = await open(browser);
   try {
     const r = await page.evaluate(async () => {
-      await AtriumLazy.need("AtriumActiveBarMenu");
-      await AtriumBars.sync();
-      AtriumBars.setList("schematic", ["select", "undo", "redo", "fit", "zoom-in", "zoom-out", "grid", "delete", "rotate", "paste", "move-object"]);
-      await AtriumBars.loadIcons(); AtriumBars.render();
+      await WaffleLazy.need("WaffleActiveBarMenu");
+      await WaffleBars.sync();
+      WaffleBars.setList("schematic", ["select", "undo", "redo", "fit", "zoom-in", "zoom-out", "grid", "delete", "rotate", "paste", "move-object"]);
+      await WaffleBars.loadIcons(); WaffleBars.render();
       const face = a => { const b = document.querySelector('#tools [data-action="' + a + '"]'); return b?.querySelector("use")?.getAttribute("href") || b?.querySelector(".tool-text")?.textContent || null; };
       const out = {};
       for (const a of ["undo", "redo", "fit", "zoom-in", "zoom-out", "grid", "delete", "rotate", "paste", "move-object"]) out[a] = face(a);
-      out.count = AtriumKeymap.commands().filter(c => c.builtin && c.icon).length;
+      out.count = WaffleKeymap.commands().filter(c => c.builtin && c.icon).length;
       // A text face: the 28 px tool, wider, one line, ellipsis past four tool widths; the full name stays in the tooltip.
       const paste = document.querySelector('#tools [data-action="paste"]'), icon = document.querySelector('#tools [data-action="undo"]');
       const box = paste.getBoundingClientRect(), text = paste.querySelector(".tool-text"), style = getComputedStyle(paste);
@@ -357,10 +357,10 @@ async function icons(browser) {
         radius:style.borderRadius === getComputedStyle(icon).borderRadius, oneLine:text.getBoundingClientRect().height < box.height,
         tooltip:paste.dataset.tooltip || paste.title};
       const iconWidth = icon.getBoundingClientRect().width;
-      AtriumBars.setList("schematic", ["select", "sch-sync-entries"]);
+      WaffleBars.setList("schematic", ["select", "sch-sync-entries"]);
       const long = document.querySelector('#tools [data-action="sch-sync-entries"]');
       out.capped = long.getBoundingClientRect().width <= 4 * iconWidth + 1 &&long.querySelector(".tool-text").scrollWidth > long.querySelector(".tool-text").clientWidth;
-      AtriumBars.reset();
+      WaffleBars.reset();
       return out;
     });
     const {count, text, capped, ...faces} = r;
@@ -377,8 +377,8 @@ async function extensionsAndMacros(browser) {
   try {
     // A customised bar first: an extension installed later still reaches it, once, at the end.
     await page.evaluate(async () => {
-      await AtriumLazy.need("AtriumActiveBarMenu");
-      AtriumBars.setList("schematic", ["select", "pan", "|", "route", "fit"]);
+      await WaffleLazy.need("WaffleActiveBarMenu");
+      WaffleBars.setList("schematic", ["select", "pan", "|", "route", "fit"]);
     });
     // An extension's Active Bar button (api.ui.addActiveBarButton, unchanged) is an ordinary item.
     await page.evaluate(() => {
@@ -386,53 +386,53 @@ async function extensionsAndMacros(browser) {
         contributes:{commands:[{command:"bar.hello", title:"Say Hello"}]}};
       const files = {"waffle-extension.json":JSON.stringify(manifest),
         "main.js":'exports.activate = api => {api.commands.register("bar.hello", () => api.ui.showMessage("Bar hello ran")); api.ui.addActiveBarButton({command:"bar.hello", title:"Say Hello"});};'};
-      globalThis.__install = AtriumLazy.need("AtriumExtensions").then(() => AtriumExtensions.install(files));
+      globalThis.__install = WaffleLazy.need("WaffleExtensions").then(() => WaffleExtensions.install(files));
     });
     await page.waitForFunction(() => document.querySelector("dialog.ext-prompt[open]"), null, {timeout:20000});
     await page.evaluate(() => [...document.querySelectorAll("dialog.ext-prompt[open] button")].find(b => b.textContent === "Install").click());
     await page.waitForFunction(() => document.querySelector('#tools .ext-tool[data-command="bar.hello"]'), null, {timeout:20000});
     await settle(page);
     assert.equal((await visible(page)).at(-1), "bar.hello", "a new extension button joins the customised bar at its end");
-    assert.deepEqual(await page.evaluate(() => [AtriumPrefs.get("workbench.bars").active.schematic, AtriumPrefs.get("workbench.bars").seen]),
+    assert.deepEqual(await page.evaluate(() => [WafflePrefs.get("workbench.bars").active.schematic, WafflePrefs.get("workbench.bars").seen]),
       [["select", "pan", "|", "route", "fit", "bar.hello"], {schematic:["bar.hello"]}]);
     // Removed, it stays removed, also after a reload.
-    await page.evaluate(() => AtriumBars.setList("schematic", ["select", "pan", "|", "route", "fit"]));
+    await page.evaluate(() => WaffleBars.setList("schematic", ["select", "pan", "|", "route", "fit"]));
     await page.reload();
     await demo(page);
     // The extension starts again (onStartup) and adds its button; the bar must leave it out.
-    await page.evaluate(() => AtriumLazy.need("AtriumExtensions"));
-    await page.waitForFunction(() => document.querySelector('.ext-tool[data-command="bar.hello"]') || AtriumExtensions.list().some(r => r.id === "test.barbutton" && r.status === "active"), null, {timeout:60000})
-      .catch(async e => { throw Error(e.message + " " + JSON.stringify(await page.evaluate(() => AtriumExtensions.list().map(r => [r.id, r.status])))); });
+    await page.evaluate(() => WaffleLazy.need("WaffleExtensions"));
+    await page.waitForFunction(() => document.querySelector('.ext-tool[data-command="bar.hello"]') || WaffleExtensions.list().some(r => r.id === "test.barbutton" && r.status === "active"), null, {timeout:60000})
+      .catch(async e => { throw Error(e.message + " " + JSON.stringify(await page.evaluate(() => WaffleExtensions.list().map(r => [r.id, r.status])))); });
     await settle(page); await wait(500);
     assert.equal((await visible(page)).includes("bar.hello"), false, "a removed extension button stays removed");
-    assert.deepEqual(await page.evaluate(() => AtriumPrefs.get("workbench.bars").active.schematic), ["select", "pan", "|", "route", "fit"]);
-    await page.evaluate(() => AtriumBars.reset());
+    assert.deepEqual(await page.evaluate(() => WafflePrefs.get("workbench.bars").active.schematic), ["select", "pan", "|", "route", "fit"]);
+    await page.evaluate(() => WaffleBars.reset());
     await settle(page);
     assert.equal((await visible(page)).at(-1), "bar.hello", "the default bar takes extension buttons at its end");
     const ext = await page.evaluate(async () => {
       const k = "schematic";
-      AtriumBars.setList(k, ["bar.hello", "select", "route"]); await new Promise(r => setTimeout(r, 100));
+      WaffleBars.setList(k, ["bar.hello", "select", "route"]); await new Promise(r => setTimeout(r, 100));
       const moved = [...document.getElementById("tools").children].map(n => n.dataset.command || n.dataset.action);
       document.querySelector('#tools .ext-tool[data-command="bar.hello"]').click();
       let ran = 0;
       for (let i = 0; i < 40 && !ran; i++) { await new Promise(r => setTimeout(r, 100)); ran = document.body.innerText.includes("Bar hello ran") ? 1 : 0; }
-      AtriumBars.setList(k, ["select", "route"]); await new Promise(r => setTimeout(r, 100));
+      WaffleBars.setList(k, ["select", "route"]); await new Promise(r => setTimeout(r, 100));
       const parked = !document.querySelector('#tools .ext-tool[data-command="bar.hello"]');
-      AtriumBars.reset(); await new Promise(r => setTimeout(r, 100));
+      WaffleBars.reset(); await new Promise(r => setTimeout(r, 100));
       return {moved, ran, parked, back:!!document.querySelector('#tools .ext-tool[data-command="bar.hello"]')};
     });
     assert.deepEqual(ext, {moved:["bar.hello", "select", "route"], ran:1, parked:true, back:true}, "an extension button is an ordinary item");
     // Macros: one without parameters runs at once; one with parameters opens Run….
-    await page.waitForFunction(() => globalThis.AtriumButterEditor && globalThis.AtriumMacros, null, {timeout:20000});
+    await page.waitForFunction(() => globalThis.WaffleButterEditor && globalThis.WaffleMacros, null, {timeout:20000});
     const macros = await page.evaluate(async () => {
-      const save = macro => AtriumButterEditor.apply("butter.macros.save", {macro:{format:"waffle-macro", version:1, ...macro}});
+      const save = macro => WaffleButterEditor.apply("butter.macros.save", {macro:{format:"waffle-macro", version:1, ...macro}});
       await save({name:"Thin tracks", alias:"thin", steps:[{command:"butter.macros.set-track-width", args:{width:0.2}}]});
       await save({name:"Set width", alias:"width", parameters:[{name:"w", type:"number"}], steps:[{command:"butter.macros.set-track-width", args:{width:{$parameter:"w"}}}]});
-      for (let i = 0; i < 50 && !AtriumKeymap.command("butter.macros.alias.width"); i++) await new Promise(r => setTimeout(r, 100));
+      for (let i = 0; i < 50 && !WaffleKeymap.command("butter.macros.alias.width"); i++) await new Promise(r => setTimeout(r, 100));
       // Without parameters the command itself asks for them through a status message only.
-      await AtriumKeymap.command("butter.macros.alias.width").run();
+      await WaffleKeymap.command("butter.macros.alias.width").run();
       const bare = document.getElementById("status").textContent;
-      AtriumBars.setList("schematic", [...AtriumBars.defaultList("schematic"), "butter.macros.alias.thin", "butter.macros.alias.width"]);
+      WaffleBars.setList("schematic", [...WaffleBars.defaultList("schematic"), "butter.macros.alias.thin", "butter.macros.alias.width"]);
       await new Promise(r => setTimeout(r, 100));
       const thin = document.querySelector('#tools [data-bar-run="butter.macros.alias.thin"]'), width = document.querySelector('#tools [data-bar-run="butter.macros.alias.width"]');
       const face = thin.querySelector(".tool-text")?.textContent;
@@ -449,13 +449,13 @@ async function extensionsAndMacros(browser) {
     assert.match(macros.ranThin, /PCB|track|changes/i, "a macro without parameters runs at once");
     assert.equal(macros.run, true, "a macro with parameters opens Run…");
     // Macros switched off: the button is not drawn, the stored id stays.
-    await page.evaluate(() => AtriumPrefs.set("butter.macros", false));
-    await page.waitForFunction(() => !AtriumKeymap.command("butter.macros.alias.thin"), null, {timeout:10000});
+    await page.evaluate(() => WafflePrefs.set("butter.macros", false));
+    await page.waitForFunction(() => !WaffleKeymap.command("butter.macros.alias.thin"), null, {timeout:10000});
     await settle(page);
     assert.equal(await page.evaluate(() => !!document.querySelector('#tools [data-bar-run="butter.macros.alias.thin"]')), false);
-    assert.equal(await page.evaluate(() => AtriumPrefs.get("workbench.bars").active.schematic.includes("butter.macros.alias.thin")), true, "unknown ids are kept");
+    assert.equal(await page.evaluate(() => WafflePrefs.get("workbench.bars").active.schematic.includes("butter.macros.alias.thin")), true, "unknown ids are kept");
     // Switched on again, the macros register and their buttons return without another edit.
-    await page.evaluate(() => AtriumPrefs.set("butter.macros", true));
+    await page.evaluate(() => WafflePrefs.set("butter.macros", true));
     await page.waitForFunction(() => document.querySelector('#tools [data-bar-run="butter.macros.alias.thin"]'), null, {timeout:15000});
     console.log("PASS extension buttons and macros are ordinary bar items; Run… opens for parameters");
   } finally { await page.close(); }
@@ -466,19 +466,19 @@ async function widgetsAndPower(browser) {
   try {
     assert.equal((await visible(page)).includes("insert-palette"), true, "Widgets shows on the schematic bar");
     const w = await page.evaluate(async () => {
-      const E = await AtriumLazy.need("AtriumExtensionWidgetDeclarations");
+      const E = await WaffleLazy.need("WaffleExtensionWidgetDeclarations");
       E.install({id:"test.counter", manifest:{id:"test.counter", permissions:["ui:widgets"], contributes:{commands:[{command:"c.render", title:"Render"}],
         widgets:[{id:"counter", name:"Counter Widget", render:"c.render", inputs:[], state:{count:{type:"number", min:0, max:100, default:0}},
           fallback:{type:"text", text:"Counter"}, size:{min:[10, 10], preferred:[20, 20], max:[80, 40]}}]}}}, {current:() => true, async invoke() { return {state:{}}; }});
       const button = () => document.querySelector('#tools [data-tool-group="widgets"]');
-      AtriumActiveBar.open(button());
+      WaffleActiveBar.open(button());
       for (let i = 0; i < 60 && !document.querySelector("#active-bar-flyout [role=menuitem]"); i++) await new Promise(r => setTimeout(r, 100));
       const items = [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].map(b => b.getAttribute("aria-label"));
-      const n = AtriumNavHost.doc().items.length;
+      const n = WaffleNavHost.doc().items.length;
       [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(b => b.getAttribute("aria-label") === "Rich Text").click();
-      for (let i = 0; i < 40 && AtriumNavHost.doc().items.length === n; i++) await new Promise(r => setTimeout(r, 100));
-      const added = AtriumNavHost.doc().items.length - n, face = button().dataset.barRun;
-      AtriumNavHost.executeKey("escape");
+      for (let i = 0; i < 40 && WaffleNavHost.doc().items.length === n; i++) await new Promise(r => setTimeout(r, 100));
+      const added = WaffleNavHost.doc().items.length - n, face = button().dataset.barRun;
+      WaffleNavHost.executeKey("escape");
       return {items, added, face};
     });
     for (const name of ["Rich Text", "Calculation", "Table", "To-do list", "Counter Widget"]) assert.ok(w.items.includes(name), name + " is in Widgets: " + w.items.join(", "));
@@ -489,13 +489,13 @@ async function widgetsAndPower(browser) {
       const out = [];
       for (const net of ["GND", "VDD"]) {
         document.querySelector('#tools [data-power-net="' + net + '"]').click();
-        for (let i = 0; i < 40 && AtriumNavHost.tool() !== "sch-place"; i++) await new Promise(r => setTimeout(r, 100));
-        const n = AtriumNavHost.doc().items.length;
-        AtriumNavHost.executeKey("place-at-pointer", [20 + out.length * 10, 20]);
+        for (let i = 0; i < 40 && WaffleNavHost.tool() !== "sch-place"; i++) await new Promise(r => setTimeout(r, 100));
+        const n = WaffleNavHost.doc().items.length;
+        WaffleNavHost.executeKey("place-at-pointer", [20 + out.length * 10, 20]);
         await new Promise(r => setTimeout(r, 200));
-        const item = AtriumNavHost.doc().items.slice(n).find(i => i.kind === "power");
+        const item = WaffleNavHost.doc().items.slice(n).find(i => i.kind === "power");
         out.push([item?.text, item?.style]);
-        AtriumNavHost.executeKey("escape"); AtriumNavHost.executeKey("escape");
+        WaffleNavHost.executeKey("escape"); WaffleNavHost.executeKey("escape");
       }
       return out;
     });
@@ -508,16 +508,16 @@ async function settings(browser) {
   const page = await open(browser);
   try {
     const r = await page.evaluate(async () => {
-      await AtriumLazy.need("AtriumActiveBarMenu");
-      AtriumBars.setList("pcb", ["select", "|", {face:"route", more:["route-diffpair", "via"]}, "unknown.cmd"]);
-      AtriumPref.set("workbench.barFaces", {schematic:{select:"pan"}});
-      const text = AtriumPrefs.exportSettings(), data = JSON.parse(text);
-      AtriumPrefs.reset(["workbench.bars"]); AtriumBars.clearFaces();
-      const cleared = [AtriumPrefs.get("workbench.bars") ?? null, (AtriumPref.get("workbench.barFaces") ?? null)];
-      const result = AtriumPrefs.importSettings(text);
+      await WaffleLazy.need("WaffleActiveBarMenu");
+      WaffleBars.setList("pcb", ["select", "|", {face:"route", more:["route-diffpair", "via"]}, "unknown.cmd"]);
+      WafflePref.set("workbench.barFaces", {schematic:{select:"pan"}});
+      const text = WafflePrefs.exportSettings(), data = JSON.parse(text);
+      WafflePrefs.reset(["workbench.bars"]); WaffleBars.clearFaces();
+      const cleared = [WafflePrefs.get("workbench.bars") ?? null, (WafflePref.get("workbench.barFaces") ?? null)];
+      const result = WafflePrefs.importSettings(text);
       await new Promise(r => setTimeout(r, 100));
       return {exported:[data.prefs["workbench.bars"], data.prefs["workbench.barFaces"]], cleared, applied:result.applied,
-        back:[AtriumPrefs.get("workbench.bars"), (AtriumPref.get("workbench.barFaces") ?? null)], face:document.querySelector("#tools > :first-child").dataset.action};
+        back:[WafflePrefs.get("workbench.bars"), (WafflePref.get("workbench.barFaces") ?? null)], face:document.querySelector("#tools > :first-child").dataset.action};
     });
     assert.deepEqual(r.exported, [{version:1, active:{pcb:["select", "|", {face:"route", more:["route-diffpair", "via"]}, "unknown.cmd"]}}, {schematic:{select:"pan"}}]);
     assert.deepEqual(r.cleared, [null, null]);
@@ -547,7 +547,7 @@ const crowded = ["select", "pan", "|", "library", "junction", "label", "power:GN
 async function overflowGroups(browser) {
   const page = await open(browser, {viewport:{width:770, height:600}});
   try {
-    await page.evaluate(async list => { await AtriumLazy.need("AtriumActiveBarMenu"); AtriumBars.setList("schematic", list); }, crowded);
+    await page.evaluate(async list => { await WaffleLazy.need("WaffleActiveBarMenu"); WaffleBars.setList("schematic", list); }, crowded);
     await settle(page);
     assert.equal(await page.evaluate(() => document.querySelector('#tools [data-action="route"]').hasAttribute("data-overflow")), true, "the Wire group overflows");
     await page.evaluate(() => document.querySelector("#tools [data-tool-group=overflow]").click());
@@ -556,7 +556,7 @@ async function overflowGroups(browser) {
     assert.deepEqual(rows.slice(at - 1, at + 3), ["|", "Wire", "Split Wire", "|"], "the group's commands are one section: " + rows.join(", "));
     await page.evaluate(() => [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(b => b.getAttribute("aria-label") === "Split Wire").click());
     await settle(page);
-    assert.deepEqual(await page.evaluate(() => [AtriumNavHost.tool(), (AtriumPref.get("workbench.barFaces") ?? null)]), ["split-wire", {schematic:{route:"split-wire"}}],
+    assert.deepEqual(await page.evaluate(() => [WaffleNavHost.tool(), (WafflePref.get("workbench.barFaces") ?? null)]), ["split-wire", {schematic:{route:"split-wire"}}],
       "choosing from the section runs the command and makes it the group's face");
     console.log("PASS overflow keeps groups: an overflowed group is a section of More tools");
   } finally { await page.close(); }
@@ -565,7 +565,7 @@ async function overflowGroups(browser) {
 async function overflowKeyboard(browser) {
   const page = await open(browser, {viewport:{width:770, height:600}});
   try {
-    await page.evaluate(async list => { await AtriumLazy.need("AtriumActiveBarMenu"); AtriumBars.setList("schematic", list); }, crowded);
+    await page.evaluate(async list => { await WaffleLazy.need("WaffleActiveBarMenu"); WaffleBars.setList("schematic", list); }, crowded);
     await settle(page);
     await page.evaluate(() => document.querySelector("#tools [data-tool-group=overflow]").focus());
     await page.keyboard.press("ArrowDown");
@@ -590,12 +590,12 @@ async function iconsAfterKindSwitch(browser) {
   const page = await open(browser);
   try {
     await page.evaluate(async () => {
-      const real = AtriumLazy;
+      const real = WaffleLazy;
       let release; const gate = new Promise(r => { release = r; });
-      globalThis.__release = () => { release(); globalThis.AtriumLazy = real; };
-      globalThis.AtriumLazy = {...real, need:(name, ...rest) => name === "AtriumPalette" ? gate.then(() => real.need(name, ...rest)) : real.need(name, ...rest)};
-      await real.need("AtriumActiveBarMenu");
-      AtriumBars.setList("schematic", ["select", "paste", "pan"]); // Paste has no icon: its face waits for the palette's table
+      globalThis.__release = () => { release(); globalThis.WaffleLazy = real; };
+      globalThis.WaffleLazy = {...real, need:(name, ...rest) => name === "WafflePalette" ? gate.then(() => real.need(name, ...rest)) : real.need(name, ...rest)};
+      await real.need("WaffleActiveBarMenu");
+      WaffleBars.setList("schematic", ["select", "paste", "pan"]); // Paste has no icon: its face waits for the palette's table
     });
     await kind(page, "pcb");
     await page.evaluate(() => globalThis.__release());
@@ -611,9 +611,9 @@ async function iconsAfterKindSwitch(browser) {
 async function extensionFace(browser) {
   const page = await open(browser);
   try {
-    await page.evaluate(() => AtriumLazy.need("AtriumActiveBarMenu"));
+    await page.evaluate(() => WaffleLazy.need("WaffleActiveBarMenu"));
     await extensionButton(page, "test.hello");
-    await page.evaluate(() => AtriumBars.setList("schematic", ["select", "pan", "|", {face:"test.hello", more:["fit"]}]));
+    await page.evaluate(() => WaffleBars.setList("schematic", ["select", "pan", "|", {face:"test.hello", more:["fit"]}]));
     await settle(page);
     const ext = 'document.querySelector(\'#tools .ext-tool[data-command="test.hello"]\')';
     assert.deepEqual(await page.evaluate(`[${ext}?.getClientRects().length > 0, ${ext}?.getAttribute("aria-haspopup"), !!${ext}?.dataset.toolGroup]`), [true, "menu", true],
@@ -628,15 +628,15 @@ async function extensionFace(browser) {
     assert.equal(rows[0], "test.hello");
     // Another command becomes the face; choosing the extension again brings its own button back and runs it.
     await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter"); await settle(page);
-    assert.deepEqual(await page.evaluate(() => (AtriumPref.get("workbench.barFaces") ?? null)), {schematic:{"test.hello":"fit"}});
-    await page.evaluate(() => AtriumActiveBar.open(document.querySelector('#tools [data-action="fit"]')));
+    assert.deepEqual(await page.evaluate(() => (WafflePref.get("workbench.barFaces") ?? null)), {schematic:{"test.hello":"fit"}});
+    await page.evaluate(() => WaffleActiveBar.open(document.querySelector('#tools [data-action="fit"]')));
     await waitFlyout(page);
     await page.evaluate(() => [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(b => b.getAttribute("aria-label") === "test.hello").click());
     await settle(page);
-    assert.deepEqual(await page.evaluate(() => [(AtriumPref.get("workbench.barFaces") ?? null), globalThis.__ran["test.hello"]]), [null, 2]);
+    assert.deepEqual(await page.evaluate(() => [(WafflePref.get("workbench.barFaces") ?? null), globalThis.__ran["test.hello"]]), [null, 2]);
     assert.equal(await page.evaluate(`${ext}?.getClientRects().length > 0`), true);
     // Out of the group it is a plain button again.
-    await page.evaluate(() => AtriumBars.setList("schematic", ["select", "test.hello"]));
+    await page.evaluate(() => WaffleBars.setList("schematic", ["select", "test.hello"]));
     assert.deepEqual(await page.evaluate(`[${ext}.hasAttribute("aria-haspopup"), ${ext}.hasAttribute("data-tool-group"), ${ext}.classList.contains("has-flyout")]`), [false, false, false]);
     console.log("PASS an extension button can be a group's face");
   } finally { await page.close(); }
@@ -647,16 +647,16 @@ async function facesFollowGroups(browser) {
   const page = await open(browser);
   try {
     const replaced = await page.evaluate(async () => {
-      await AtriumLazy.need("AtriumActiveBarMenu");
+      await WaffleLazy.need("WaffleActiveBarMenu");
       const second = () => document.querySelector("#tools > :nth-child(2)").dataset.action;
-      AtriumBars.setList("schematic", ["select", {face:"measure", more:["goto-location", "goto-object"]}]);
-      AtriumPref.set("workbench.barFaces", {schematic:{measure:"goto-object"}}); AtriumBars.render();
+      WaffleBars.setList("schematic", ["select", {face:"measure", more:["goto-location", "goto-object"]}]);
+      WafflePref.set("workbench.barFaces", {schematic:{measure:"goto-object"}}); WaffleBars.render();
       const before = second();
-      AtriumBars.setList("schematic", ["select", {face:"measure", more:["comment-mode"]}]);
+      WaffleBars.setList("schematic", ["select", {face:"measure", more:["comment-mode"]}]);
       const after = second();
       // A built-in group too: Select's flyout never holds Fit.
-      AtriumBars.setList("schematic", null);
-      AtriumPref.set("workbench.barFaces", {schematic:{select:"fit"}}); AtriumBars.render();
+      WaffleBars.setList("schematic", null);
+      WafflePref.set("workbench.barFaces", {schematic:{select:"fit"}}); WaffleBars.render();
       return [before, after, document.querySelector("#tools > :first-child").dataset.action];
     });
     assert.deepEqual(replaced, ["goto-object", "measure", "select"], "a face its group does not hold falls back to the group's own face");
@@ -669,21 +669,21 @@ async function facesFollowSettings(browser) {
   try {
     // The reviewer's case: the default bar, nothing stored but one face chosen from a flyout.
     const reset = await page.evaluate(async () => {
-      const P = await AtriumLazy.need("AtriumPrefs"); P.reset();
-      await AtriumLazy.need("AtriumActiveBarMenu");
-      AtriumActiveBar.open(document.querySelector('#tools [data-action="select"]'));
+      const P = await WaffleLazy.need("WafflePrefs"); P.reset();
+      await WaffleLazy.need("WaffleActiveBarMenu");
+      WaffleActiveBar.open(document.querySelector('#tools [data-action="select"]'));
       for (let i = 0; i < 40 && !document.querySelector("#active-bar-flyout [role=menuitem]"); i++) await new Promise(r => setTimeout(r, 50));
       [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(b => b.getAttribute("aria-label") === "Pan").click();
       await new Promise(r => setTimeout(r, 100));
       const prefs = Object.keys(P.changed()), before = document.querySelector("#tools > :first-child").dataset.action;
-      (await AtriumLazy.need("AtriumPrefsStorage")).resetAll();
+      (await WaffleLazy.need("WafflePrefsStorage")).resetAll();
       await new Promise(r => setTimeout(r, 100));
-      return [prefs, before, (AtriumPref.get("workbench.barFaces") ?? null), document.querySelector("#tools > :first-child").dataset.action];
+      return [prefs, before, (WafflePref.get("workbench.barFaces") ?? null), document.querySelector("#tools > :first-child").dataset.action];
     });
     assert.deepEqual(reset, [["workbench.barFaces"], "pan", null, "select"], "Reset All settings redraws the bar without its faces, with nothing else stored");
     // An import that changes only the faces (no preference, no key map in the file).
     const imported = await page.evaluate(async () => {
-      const P = await AtriumLazy.need("AtriumPrefs"), data = JSON.parse(P.exportSettings());
+      const P = await WaffleLazy.need("WafflePrefs"), data = JSON.parse(P.exportSettings());
       data.prefs["workbench.barFaces"] = {schematic:{select:"pan"}}; delete data.keymap; delete data.theme;
       P.importSettings(JSON.stringify(data));
       await new Promise(r => setTimeout(r, 100));
@@ -695,7 +695,7 @@ async function facesFollowSettings(browser) {
   const fresh = await open(browser);
   try {
     const imported = await fresh.evaluate(async () => {
-      const loaded = !!globalThis.AtriumBars, P = await AtriumLazy.need("AtriumPrefs"), data = JSON.parse(P.exportSettings());
+      const loaded = !!globalThis.WaffleBars, P = await WaffleLazy.need("WafflePrefs"), data = JSON.parse(P.exportSettings());
       data.prefs["workbench.barFaces"] = {schematic:{select:"pan"}}; delete data.keymap; delete data.theme;
       P.importSettings(JSON.stringify(data));
       for (let i = 0; i < 40 && document.querySelector("#tools > :first-child").dataset.action !== "pan"; i++) await new Promise(r => setTimeout(r, 50));
@@ -710,17 +710,17 @@ async function facesFollowSettings(browser) {
 async function conditionalExtensions(browser) {
   const page = await open(browser);
   try {
-    await page.evaluate(async () => { await AtriumLazy.need("AtriumActiveBarMenu"); await AtriumLazy.need("AtriumPrefs"); });
+    await page.evaluate(async () => { await WaffleLazy.need("WaffleActiveBarMenu"); await WaffleLazy.need("WafflePrefs"); });
     await extensionButton(page, "test.idle", "!selection");
     await extensionButton(page, "test.board", "pcb");
     await settle(page);
-    const defaults = await page.evaluate(() => AtriumBars.defaultList("schematic"));
+    const defaults = await page.evaluate(() => WaffleBars.defaultList("schematic"));
     assert.equal(defaults.includes("test.idle"), true, "a !selection button is on the schematic's default bar: " + defaults.slice(-3));
     assert.equal(defaults.includes("test.board"), false);
-    await page.evaluate(() => { document.querySelector('#tools [data-command="test.idle"]').remove(); AtriumBars.setList("schematic", ["select", "pan"]); });
+    await page.evaluate(() => { document.querySelector('#tools [data-command="test.idle"]').remove(); WaffleBars.setList("schematic", ["select", "pan"]); });
     await extensionButton(page, "test.idle", "!selection");
     await settle(page);
-    assert.deepEqual(await page.evaluate(() => AtriumPrefs.get("workbench.bars").active.schematic), ["select", "pan", "test.idle"], "it joins a customised bar once");
+    assert.deepEqual(await page.evaluate(() => WafflePrefs.get("workbench.bars").active.schematic), ["select", "pan", "test.idle"], "it joins a customised bar once");
     console.log("PASS conditional extension buttons belong to their kinds");
   } finally { await page.close(); }
 }
@@ -728,20 +728,20 @@ async function conditionalExtensions(browser) {
 async function fullBarWrites(browser) {
   const page = await open(browser);
   try {
-    await page.evaluate(async () => { await AtriumLazy.need("AtriumActiveBarMenu"); await AtriumLazy.need("AtriumPrefs"); });
+    await page.evaluate(async () => { await WaffleLazy.need("WaffleActiveBarMenu"); await WaffleLazy.need("WafflePrefs"); });
     await extensionButton(page, "test.late");
     const writes = await page.evaluate(async () => {
-      const P = AtriumPrefs, wait = () => new Promise(r => setTimeout(r, 30));
+      const P = WafflePrefs, wait = () => new Promise(r => setTimeout(r, 30));
       let n = 0;
-      globalThis.AtriumPrefs = {...P, set(k, v) { if (k === "workbench.bars" && ++n > 20) throw Error("runaway writes"); return P.set(k, v); }};
+      globalThis.WafflePrefs = {...P, set(k, v) { if (k === "workbench.bars" && ++n > 20) throw Error("runaway writes"); return P.set(k, v); }};
       try {
         // 24 items, and 64 other buttons met before: the seen list is full too.
         P.set("workbench.bars", {version:1, active:{schematic:["select", ...Array(23).fill("|")]}, seen:{schematic:Array.from({length:64}, (_, i) => "gone.ext" + i)}});
         await wait();
         const first = n;
-        for (let i = 0; i < 6; i++) { AtriumBars.render(); await wait(); }
+        for (let i = 0; i < 6; i++) { WaffleBars.render(); await wait(); }
         return {first, later:n - first, met:P.get("workbench.bars").seen.schematic.includes("test.late")};
-      } finally { globalThis.AtriumPrefs = P; }
+      } finally { globalThis.WafflePrefs = P; }
     });
     assert.deepEqual(writes, {first:1, later:0, met:true}, "renders that change nothing write nothing");
     console.log("PASS a full bar is written once for a newcomer it cannot take, then not again");
@@ -752,9 +752,9 @@ async function fullBarWrites(browser) {
 async function widgetsMenuFits(browser) {
   const page = await open(browser, {viewport:{width:770, height:500}});
   try {
-    await page.evaluate(() => AtriumTheme.set({density:"comfortable"}));
+    await page.evaluate(() => WaffleTheme.set({density:"comfortable"}));
     await settle(page);
-    await page.evaluate(() => AtriumActiveBar.open(document.querySelector('#tools [data-tool-group="widgets"]')));
+    await page.evaluate(() => WaffleActiveBar.open(document.querySelector('#tools [data-tool-group="widgets"]')));
     await waitFlyout(page); await wait(300);
     const menu = await page.evaluate(async () => {
       const f = document.getElementById("active-bar-flyout"), box = f.getBoundingClientRect(), items = [...f.querySelectorAll("[role=menuitem]")];
@@ -772,7 +772,7 @@ async function widgetsMenuFits(browser) {
 async function toolbarsFitsTouch(browser) {
   const page = await open(browser, {viewport:{width:390, height:790}, hasTouch:true, isMobile:true});
   try {
-    await page.evaluate(() => AtriumNavHost.act("customise-active-bar"));
+    await page.evaluate(() => WaffleNavHost.act("customise-active-bar"));
     await page.waitForFunction(() => document.querySelector(".prf-page [role=tree] .ui-row"), null, {timeout:15000});
     await settle(page);
     const fit = await page.evaluate(() => {
@@ -788,7 +788,7 @@ async function toolbarsFitsTouch(browser) {
 async function toolbarsKeepFocus(browser) {
   const page = await open(browser);
   try {
-    await page.evaluate(() => AtriumNavHost.act("customise-active-bar"));
+    await page.evaluate(() => WaffleNavHost.act("customise-active-bar"));
     await page.waitForFunction(() => document.querySelector(".prf-page [role=tree] .ui-row"), null, {timeout:15000});
     const row = title => `[...document.querySelectorAll(".prf-page [role=tree] > .ui-row")].find(x => x.querySelector(".ui-row-title").textContent === ${JSON.stringify(title)})`;
     const press = async (title, key, mods = {}) => {
@@ -797,7 +797,7 @@ async function toolbarsKeepFocus(browser) {
     };
     const state = () => page.evaluate(() => ({focus:document.activeElement.querySelector?.(".ui-row-title")?.textContent,
       expanded:[...document.querySelectorAll('.prf-page [role=tree] > .ui-row[aria-expanded="true"]')].map(r => r.querySelector(".ui-row-title").textContent)}));
-    const order = () => page.evaluate(() => AtriumPrefs.get("workbench.bars").active.schematic.slice(3, 6).map(x => x.face || x));
+    const order = () => page.evaluate(() => WafflePrefs.get("workbench.bars").active.schematic.slice(3, 6).map(x => x.face || x));
     await press("Wire", "ArrowRight");
     await press("Wire", "ArrowDown", {altKey:true});
     assert.deepEqual(await order(), ["library", "junction", "route"]);
@@ -816,14 +816,14 @@ async function barKeepsToolState(browser) {
   const page = await open(browser);
   try {
     const tools = await page.evaluate(async () => {
-      await AtriumLazy.need("AtriumActiveBarMenu");
-      AtriumBars.setList("schematic", ["select", "undo", "route"]);
+      await WaffleLazy.need("WaffleActiveBarMenu");
+      WaffleBars.setList("schematic", ["select", "undo", "route"]);
       const undo = document.querySelector('#tools [data-action="undo"]').disabled, chrome = document.querySelector('[data-action="undo"]:not(#tools *)')?.disabled;
-      AtriumActiveBar.open(document.querySelector('#tools [data-action="route"]'));
+      WaffleActiveBar.open(document.querySelector('#tools [data-action="route"]'));
       for (let i = 0; i < 40 && !document.querySelector("#active-bar-flyout [role=menuitem]"); i++) await new Promise(r => setTimeout(r, 50));
       [...document.querySelectorAll("#active-bar-flyout [role=menuitem]")].find(b => b.getAttribute("aria-label") === "Split Wire").click();
       await new Promise(r => setTimeout(r, 100));
-      return {undo, chrome, tool:AtriumNavHost.tool(), pressed:document.querySelector('#tools [data-action="split-wire"]').getAttribute("aria-pressed")};
+      return {undo, chrome, tool:WaffleNavHost.tool(), pressed:document.querySelector('#tools [data-action="split-wire"]').getAttribute("aria-pressed")};
     });
     assert.equal(tools.chrome, true, "nothing to undo in a fresh demo");
     assert.deepEqual(tools, {undo:true, chrome:true, tool:"split-wire", pressed:"true"}, "the rebuilt buttons carry the editor's state");
@@ -835,13 +835,13 @@ async function orphanMenuCloses(browser) {
   const page = await open(browser);
   try {
     const orphan = await page.evaluate(async () => {
-      await AtriumLazy.need("AtriumActiveBarMenu");
-      AtriumActiveBar.open(document.querySelector('#tools [data-action="select"]'));
+      await WaffleLazy.need("WaffleActiveBarMenu");
+      WaffleActiveBar.open(document.querySelector('#tools [data-action="select"]'));
       for (let i = 0; i < 40 && !document.querySelector("#active-bar-flyout [role=menuitem]"); i++) await new Promise(r => setTimeout(r, 50));
-      const was = AtriumActiveBarMenu.isOpen();
-      AtriumBars.setList("schematic", ["pan", "route"]);
+      const was = WaffleActiveBarMenu.isOpen();
+      WaffleBars.setList("schematic", ["pan", "route"]);
       await new Promise(r => setTimeout(r, 300));
-      return [was, AtriumActiveBarMenu.isOpen(), !!document.getElementById("active-bar-flyout")];
+      return [was, WaffleActiveBarMenu.isOpen(), !!document.getElementById("active-bar-flyout")];
     });
     assert.deepEqual(orphan, [true, false, false], "the flyout closes when its button leaves the bar");
     console.log("PASS a flyout closes when its button leaves the bar");
@@ -860,12 +860,12 @@ async function shots(browser) {
       await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, profile.colorScheme || "light");
       await settle(page);
       await page.screenshot({path:path.join(SHOTS, profile.name + "-1-default-bar.png")});
-      await page.waitForFunction(() => globalThis.AtriumButterEditor && globalThis.AtriumMacros, null, {timeout:20000});
+      await page.waitForFunction(() => globalThis.WaffleButterEditor && globalThis.WaffleMacros, null, {timeout:20000});
       await page.evaluate(async () => {
-        await AtriumButterEditor.apply("butter.macros.save", {macro:{format:"waffle-macro", version:1, name:"Thin tracks", alias:"thin", steps:[{command:"butter.macros.set-track-width", args:{width:0.2}}]}});
-        for (let i = 0; i < 50 && !AtriumKeymap.command("butter.macros.alias.thin"); i++) await new Promise(r => setTimeout(r, 100));
-        await AtriumLazy.need("AtriumActiveBarMenu");
-        AtriumBars.setList("schematic", ["select", "pan", "|", {face:"library", more:["sch-port", "power:+5V", "sch-text"]}, "route", "power:GND", "power:VDD", "insert-palette", "|",
+        await WaffleButterEditor.apply("butter.macros.save", {macro:{format:"waffle-macro", version:1, name:"Thin tracks", alias:"thin", steps:[{command:"butter.macros.set-track-width", args:{width:0.2}}]}});
+        for (let i = 0; i < 50 && !WaffleKeymap.command("butter.macros.alias.thin"); i++) await new Promise(r => setTimeout(r, 100));
+        await WaffleLazy.need("WaffleActiveBarMenu");
+        WaffleBars.setList("schematic", ["select", "pan", "|", {face:"library", more:["sch-port", "power:+5V", "sch-text"]}, "route", "power:GND", "power:VDD", "insert-palette", "|",
           "butter.macros.alias.thin", "fit", "|", "measure", "comment-mode", "zoom-in", "zoom-out", "undo", "redo", "grid", "split-wire", "sch-bus"]);
       });
       await page.setViewportSize({width:900, height:profile.viewport?.height || 900});
@@ -873,9 +873,9 @@ async function shots(browser) {
       await page.evaluate(() => document.querySelector("#tools [data-tool-group=overflow]")?.click());
       await settle(page); await wait(300);
       await page.screenshot({path:path.join(SHOTS, profile.name + "-2-customised-bar-macro-overflow.png")});
-      await page.evaluate(() => AtriumActiveBar.close(false));
+      await page.evaluate(() => WaffleActiveBar.close(false));
       await page.setViewportSize(profile.viewport || {width:1440, height:900});
-      await page.evaluate(() => AtriumNavHost.act("customise-active-bar"));
+      await page.evaluate(() => WaffleNavHost.act("customise-active-bar"));
       await page.waitForFunction(() => document.querySelector(".prf-page [role=tree] .ui-row"));
       await page.evaluate(() => { const r = [...document.querySelectorAll(".prf-page [role=tree] > .ui-row")].find(x => x.getAttribute("aria-expanded") === "false"); r?.click(); });
       await settle(page); await wait(300);

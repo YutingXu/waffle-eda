@@ -2,14 +2,14 @@
 
 // Loaded on the first direct touch. The pointer controller owns all gesture recognition,
 // capture and replay. This module supplies the target, feedback and modifier choices.
-globalThis.AtriumTouchPrecision = (() => {
+globalThis.WaffleTouchPrecision = (() => {
   const radius = 22;
-  const t = AtriumI18n.define({
+  const t = WaffleI18n.define({
     "touch.add":"Add", "touch.copy":"Copy", "touch.free":"Free", "touch.lock":"Lock", "touch.snap":"Snap",
     "touch.controls":"Touch editing modifiers", "touch.shift":"Shift, add to selection",
     "touch.ctrl":"Ctrl, duplicate by dragging", "touch.alt":"Alt, ignore snapping", "touch.hold":"Lock touch modifiers across edits"
   });
-  AtriumI18n.scope(".touch-modifiers,.touch-loupe","touch");
+  WaffleI18n.scope(".touch-modifiers,.touch-loupe","touch");
   const controls = [
     ["shiftKey", "Shift", "touch.add", "touch.shift"],
     ["ctrlKey", "Ctrl", "touch.copy", "touch.ctrl"],
@@ -18,8 +18,8 @@ globalThis.AtriumTouchPrecision = (() => {
   ];
   const modifiers = {shiftKey:false, ctrlKey:false, altKey:false};
   let locked = false, bar, lens, owner, edit, frame = 0, field, focusFrame = 0, fieldDialog, focusAnchor, focusHeight;
-  const host = () => globalThis.AtriumNavHost;
-  const surface = c => globalThis.AtriumCanvasInput?.surface(c)?.input;
+  const host = () => globalThis.WaffleNavHost;
+  const surface = c => globalThis.WaffleCanvasInput?.surface(c)?.input;
   const container = c => c.closest(".fe-centre,.split-pane") || c.parentElement;
   const free = c => edit?.canvas === c && (modifiers.altKey || edit.altKey);
   const snapPoint = (c, p) => {
@@ -32,7 +32,7 @@ globalThis.AtriumTouchPrecision = (() => {
   const project = (c, p) => surface(c)?.screen(p) || host().view().worldToScreen(p);
 
   function sync() {
-    globalThis.AtriumCanvasInput?.setModifiers(modifiers);
+    globalThis.WaffleCanvasInput?.setModifiers(modifiers);
     if (bar) for (const b of bar.children)
       b.setAttribute("aria-pressed", String(b.dataset.key === "lock" ? locked : modifiers[b.dataset.key]));
   }
@@ -48,9 +48,9 @@ globalThis.AtriumTouchPrecision = (() => {
       bar.setAttribute("role", "group");
       bar.setAttribute("aria-label", t("touch.controls"));
       for (const [key, shortcut, name, label] of controls) {
-        const b = AtriumNavCommon.elWithAttributes("button", null, "ui-choice ui-choice-tinted",
+        const b = WaffleNavCommon.elWithAttributes("button", null, "ui-choice ui-choice-tinted",
           {type:"button", "data-key":key, "data-size":"touch", title:t(label), "aria-label":t(label)});
-        if (shortcut) b.append(AtriumShortcut.render(shortcut, {variant:"inline"}));
+        if (shortcut) b.append(WaffleShortcut.render(shortcut, {variant:"inline"}));
         else {
           const glyph = document.createElementNS("http://www.w3.org/2000/svg","svg");
           glyph.setAttribute("viewBox","0 0 24 24"); glyph.setAttribute("aria-hidden","true");
@@ -91,7 +91,7 @@ globalThis.AtriumTouchPrecision = (() => {
     if (input) {
       if (d.tool === "select") input.precision?.grips?.(p, consider);
     } else {
-      globalThis.AtriumPCBDraw?.touchGrips?.(p,consider);
+      globalThis.WafflePCBDraw?.touchGrips?.(p,consider);
       if (d.tool === "select") {
         const v = h.view(), tol = Math.SQRT2 * radius / v.scale(), ids = h.selection();
         for (const item of v.query(h.doc(), h.defs(), [p[0]-tol,p[1]-tol,p[0]+tol,p[1]+tol])) {
@@ -99,7 +99,7 @@ globalThis.AtriumTouchPrecision = (() => {
           // Grips belong to the selection only, so what a finger grabs never depends on what lies nearby.
           if (!h.selectable(item) || !selected) continue;
           const rank = selected ? 0 : 1;
-          if (selected) for (const g of globalThis.AtriumSchObjects?.grips(item) || []) consider(g.at, item, rank);
+          if (selected) for (const g of globalThis.WaffleSchObjects?.grips(item) || []) consider(g.at, item, rank);
           if (item.kind === "wire" || item.kind === "track") {
             consider(item.points[0], item, rank); consider(item.points.at(-1), item, rank);
           } else if (Number.isFinite(item.x) && !["sheetsymbol", "textframe", "image"].includes(item.kind)) {
@@ -129,10 +129,10 @@ globalThis.AtriumTouchPrecision = (() => {
       get plan() { return plan; }, get at() { return at; },
       move(p) {
         if (!copy) {
-          copy = AtriumEditSelection.capture(doc, h.defs(), ids, false, project.blobs);
+          copy = WaffleEditSelection.capture(doc, h.defs(), ids, false, project.blobs);
           if (!copy) return;
-          const prepare = () => { plan = AtriumEditSelection.prepare(project, doc, copy, h.defs()); };
-          const pending = AtriumEditSelection.demand(copy);
+          const prepare = () => { plan = WaffleEditSelection.prepare(project, doc, copy, h.defs()); };
+          const pending = WaffleEditSelection.demand(copy);
           if (pending) pending.then(() => {
             if (!requested()) return;
             prepare();
@@ -141,7 +141,7 @@ globalThis.AtriumTouchPrecision = (() => {
           else prepare();
         }
         const target = p.map((v,k) => copy.origin[k] + v - start[k]);
-        at = free(h.canvas()) ? target : target.map(v => Atrium.snap(v,doc.grid));
+        at = free(h.canvas()) ? target : target.map(v => Waffle.snap(v,doc.grid));
       },
       commit() { if (!released) { released = true; place(); } }
     };

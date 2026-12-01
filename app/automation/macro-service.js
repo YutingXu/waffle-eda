@@ -2,8 +2,8 @@
 
 // Macros hold validated command data and compose guarded edits on a private
 // projection. They never replay pointers or acquire authority from a step.
-globalThis.AtriumMacros = (() => {
-  const G = globalThis, B = G.AtriumButter;
+globalThis.WaffleMacros = (() => {
+  const G = globalThis, B = G.WaffleButter;
   const ID = /^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
   const NAME = /^[a-z][a-z0-9-]{0,47}$/;
   const COMMAND = /^(?:butter\.[a-z][A-Za-z0-9]*\.|waffle\.)[a-z][a-z0-9-]*$/;
@@ -84,7 +84,7 @@ globalThis.AtriumMacros = (() => {
       if (step.id !== undefined && (!matches(ID, step.id) || stepIds.has(step.id)) || !newIdentity && step.id === undefined)
         invalid("Each step needs a distinct durable identifier.");
       if (!object(step.args ?? {})) invalid("Macro step arguments must be a record.");
-      const id = step.id ?? G.Atrium.id();
+      const id = step.id ?? G.Waffle.id();
       stepIds.add(id);
       const out = {id, command:step.command, args:argument(step.args ?? {}, seen)};
       if (step.select !== undefined) {
@@ -102,7 +102,7 @@ globalThis.AtriumMacros = (() => {
     });
     const macro = {...input, parameters:param, steps, selectionOnly:input.selectionOnly === true};
     if (new TextEncoder().encode(JSON.stringify(macro)).length > RECORD_BYTES) invalid("The macro record is too large.");
-    return {...macro, id:input.id ?? G.Atrium.id()};
+    return {...macro, id:input.id ?? G.Waffle.id()};
   }
 
   function values(macro, input = {}) {
@@ -146,7 +146,7 @@ globalThis.AtriumMacros = (() => {
 
   async function execute(input, c, one = false) {
     const macro = lookup(input, c), parameters = values(macro, input.parameters);
-    const {project, services, signal} = c, P = G.AtriumProposal;
+    const {project, services, signal} = c, P = G.WaffleProposal;
     if (!services.commands?.plan) fail("unsupported_surface", "This workspace cannot replay commands.");
     const selection = input.selection ?? c.selection;
     const documentId = input.documentId ?? c.documentId;
@@ -186,7 +186,7 @@ globalThis.AtriumMacros = (() => {
         }
         if (ops?.length) {
           const plan = P.guarded(scope.project, step.command, ops);
-          const prepared = P.prepare(scope.project, plan, G.Atrium.validate);
+          const prepared = P.prepare(scope.project, plan, G.Waffle.validate);
           scope = {...scope, project:prepared.project};
           // Independent item sets preserve document membership and item order.
           // Reuse checked positions from staging until a step changes that scope.
@@ -231,7 +231,7 @@ globalThis.AtriumMacros = (() => {
     const recording = event.workspace && sessions.get(event.workspace);
     if (!recording || recording.full || recording.steps.length >= LIMIT || !COMMAND.test(event.id) || control(event.id)) return;
     const args = argument(event.args ?? {}, new Set());
-    const step = {id:G.Atrium.id(), command:event.id, args, ...(event.select === true ? {select:true} : {})};
+    const step = {id:G.Waffle.id(), command:event.id, args, ...(event.select === true ? {select:true} : {})};
     const length = new TextEncoder().encode(JSON.stringify(step)).length;
     if (recording.bytes + length > RECORD_BYTES / 2) {recording.full = true; return;}
     recording.steps.push(step);
@@ -258,7 +258,7 @@ globalThis.AtriumMacros = (() => {
 
   async function runDRC(a, c) {
     const current = c.project.documents.find(doc => doc.id === c.documentId && doc.kind === "pcb");
-    const doc = documentFor(a, {...c, documentId:current?.id}, "pcb"), R = G.AtriumRules, D = G.AtriumDRC;
+    const doc = documentFor(a, {...c, documentId:current?.id}, "pcb"), R = G.WaffleRules, D = G.WaffleDRC;
     const defs = new Map(c.project.library.map(def => [def.id, def]));
     if (a.rules?.some(type => !own(R.types, type))) invalid("Choose known PCB rule types.");
     // The rule engines in this thread: headless, or a page whose board worker cannot start.
@@ -270,16 +270,16 @@ globalThis.AtriumMacros = (() => {
     };
     let result;
     if (typeof window !== "undefined" && window.document) {
-      if (!G.AtriumLivePourClient) await G.AtriumLazy.need("AtriumLivePourClient");
+      if (!G.WaffleLivePourClient) await G.WaffleLazy.need("WaffleLivePourClient");
       const still = () => c.isCurrent?.() !== false;
-      try {({result} = await G.AtriumLivePourClient.check(doc,defs,c.project,still,{operation:"report",types:a.rules,copy:clone}));}
+      try {({result} = await G.WaffleLivePourClient.check(doc,defs,c.project,still,{operation:"report",types:a.rules,copy:clone}));}
       catch (error) {
         if (error.unavailable) result = await here();
         else if (!error.cancelled) throw error;
       }
       if (!result || !still()) fail("stale_source", "The design changed during the rule check.");
     } else result = await here();
-    if (doc.drcWaivers?.length) result = G.AtriumDRCWaivers.apply(doc, result).result;
+    if (doc.drcWaivers?.length) result = G.WaffleDRCWaivers.apply(doc, result).result;
     return {documentId:doc.id, total:result.total, rules:result.rules.map(rule => ({id:rule.id, count:rule.count})),
       notes:result.notes, complete:result.complete, diagnostics:result.diagnostics};
   }
@@ -290,7 +290,7 @@ globalThis.AtriumMacros = (() => {
     if (!part) fail("invalid_selection", "Select one schematic component for the power port.");
     const sheet = {...doc, items:[...doc.items]};
     const draft = {...c.project, documents:[sheet]};
-    const result = G.AtriumSchAuthor.addPowerPort(draft, {sheet:doc.id, net:a.net ?? "GND",
+    const result = G.WaffleSchAuthor.addPowerPort(draft, {sheet:doc.id, net:a.net ?? "GND",
       at:{designator:part.id, pin:a.pin}, style:a.style, direction:a.direction});
     const value = sheet.items.at(-1);
     if (a.showName !== undefined) value.showName = a.showName;
@@ -313,7 +313,7 @@ globalThis.AtriumMacros = (() => {
 
   async function runStepwise(input, {approve} = {}) {
     if (typeof approve !== "function") fail("write_not_allowed", "The editor must approve each planned change.");
-    const host = G.AtriumNavHost, project = host.project();
+    const host = G.WaffleNavHost, project = host.project();
     const macro = await editorMacro(input), steps = [];
     const args = {macro, ...(input.parameters ? {parameters:input.parameters} : {}),
       selection:input.selection ?? host.selection(), documentId:input.documentId ?? host.currentId()};
@@ -331,7 +331,7 @@ globalThis.AtriumMacros = (() => {
         if (preview.proposal) {
           if (await approve(preview) !== true) return stopped("cancelled", index);
           if (!current()) fail("stale_source", "The design changed after previewing this macro step.");
-          const prepared = G.AtriumProposal.prepare(project, preview.proposal, G.Atrium.validate);
+          const prepared = G.WaffleProposal.prepare(project, preview.proposal, G.Waffle.validate);
           const count = prepared.apply((change, touched, scope) => host.edit(change, macro.name, touched, scope));
           if (!count) fail("read_only", "The current project did not accept this macro step.");
           applied++;
@@ -351,7 +351,7 @@ globalThis.AtriumMacros = (() => {
     keys.clear();
   }
   async function syncEditor() {
-    const version = ++editorChange, host = G.AtriumNavHost, workspace = host && workspaceOf(host);
+    const version = ++editorChange, host = G.WaffleNavHost, workspace = host && workspaceOf(host);
     if (!enabled() || workspace !== keyWorkspace) clearKeys();
     keyWorkspace = workspace;
     if (!enabled() || !host) return;
@@ -360,13 +360,13 @@ globalThis.AtriumMacros = (() => {
     clearKeys();
     for (const macro of result.records) {
       const id = prefix + "alias." + macro.alias;
-      const handle = G.AtriumKeymap.registerCommand({id, title:macro.name, category:"Macros",
+      const handle = G.WaffleKeymap.registerCommand({id, title:macro.name, category:"Macros",
         when:macro.selectionOnly ? "selection" : "", defaultKeys:macro.shortcut,
         async run(parameters) {
           if (!enabled() || workspace !== workspaceOf(host)) return;
           try {
             const args = {id:macro.id, ...(object(parameters) ? {parameters} : {})};
-            const receipt = await G.AtriumButterEditor.apply(prefix + "run", args);
+            const receipt = await G.WaffleButterEditor.apply(prefix + "run", args);
             const result = receipt.result;
             if (result.status === "failed") {host.info(result.steps.at(-1).message); return;}
             if (result.selected && result.documentId !== host.currentId()) await host.selectDocument(result.documentId);
@@ -380,7 +380,7 @@ globalThis.AtriumMacros = (() => {
   }
 
   function recordCurrent(id, args, result, mode, select = false) {
-    const host = G.AtriumNavHost;
+    const host = G.WaffleNavHost;
     if (!enabled() || !host || !stopObservation) return;
     try {
       const {spec} = B.resolve(id, "macro");
@@ -396,16 +396,16 @@ globalThis.AtriumMacros = (() => {
     stopObservation = enabled() ? B.observe(event => {
       if (event.replayable) capture(event);
       if (event.id === prefix + "save" || event.id === prefix + "remove") {
-        syncEditor().catch(error => G.AtriumNavHost?.info(error.message));
+        syncEditor().catch(error => G.WaffleNavHost?.info(error.message));
       }
     }) : undefined;
-    syncEditor().catch(error => G.AtriumNavHost?.info(error.message));
+    syncEditor().catch(error => G.WaffleNavHost?.info(error.message));
   }
 
   function selectionCommands() {
     if (!enabled()) return [];
     return [...keys].filter(([, {macro}]) => macro.selectionOnly).map(([id, {macro}]) => ({
-      id:macro.id, name:macro.name, alias:macro.alias, run:parameters => G.AtriumKeymap.command(id)?.run(parameters),
+      id:macro.id, name:macro.name, alias:macro.alias, run:parameters => G.WaffleKeymap.command(id)?.run(parameters),
     }));
   }
 
@@ -450,9 +450,9 @@ globalThis.AtriumMacros = (() => {
     "place-power-port": placePowerPort,
     export:exportPackage,
   });
-  if (G.AtriumPrefs && G.AtriumKeymap) {
-    G.AtriumPrefs.on("butter.macros", watchEditor);
-    G.AtriumNavHost?.on("replace", () => syncEditor().catch(error => G.AtriumNavHost?.info(error.message)));
+  if (G.WafflePrefs && G.WaffleKeymap) {
+    G.WafflePrefs.on("butter.macros", watchEditor);
+    G.WaffleNavHost?.on("replace", () => syncEditor().catch(error => G.WaffleNavHost?.info(error.message)));
     watchEditor();
   } else B.observe(event => {if (event.replayable) capture(event);});
   // The saved macro behind a registered command (the Active Bar opens Run… for one with parameters).

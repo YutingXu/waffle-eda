@@ -3,7 +3,7 @@
 //
 // Rest the pointer on a marker (ERC and live checks: sch-markers.js; DRC: drc-markers.js; Design
 // Insights: insights-ui.js; the badge for problems kept on the other document: checks-cross.js) and,
-// after a short pause, a small AtriumTooltip-style card (docs/ui-library.md › Hover cards) shows the
+// after a short pause, a small WaffleTooltip-style card (docs/ui-library.md › Hover cards) shows the
 // severity, the check's title, one line on what is wrong and the objects involved. A marker that stands
 // for several problems (the count beside it) lists them all. Two small actions: Show in Messages
 // (Problems) and, for a DRC violation with an automatic fix, Fix… (the DRC fix popover).
@@ -13,14 +13,14 @@
 //     route or a placement (any tool but Select).
 //   - Touch: a tap on a marker shows the same card (the tap still selects, as before).
 //   - The status-bar line and the Violation inspector on a click stay as they were.
-// Loaded with checks.js (lazy, app/lazy.js AtriumChecks); nothing runs until a canvas is hovered.
-globalThis.AtriumProblemHover = (() => {
+// Loaded with checks.js (lazy, app/lazy.js WaffleChecks); nothing runs until a canvas is hovered.
+globalThis.WaffleProblemHover = (() => {
   const G = globalThis, doc = G.document;
   if (!doc?.body) return Object.freeze({over: () => false});
-  const hover = G.AtriumCanvasHover;
-  const AtriumI18n = G.AtriumI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
+  const hover = G.WaffleCanvasHover;
+  const WaffleI18n = G.WaffleI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
   // ")" is ")" after a placeholder (scripts/i18n-extract.py ends a define() table at the first "})").
-  const t = AtriumI18n.define({
+  const t = WaffleI18n.define({
     "problems.hover.fatal": "Fatal",
     "problems.hover.error": "Error",
     "problems.hover.warning": "Warning",
@@ -40,7 +40,7 @@ globalThis.AtriumProblemHover = (() => {
   const DWELL = 350, LEAVE = 220, SLOP = 4, GAP = 8, LIST = 6;
   const TONE = {fatal: "danger", error: "danger", warning: "warning", hint: "insight", waived: ""};
   let host = null, card = null, shown = null, frame = 0, last = null, tap = null, unsubChecks = null;
-  const motion = () => G.AtriumMotion?.ui || G.AtriumMotionUI;
+  const motion = () => G.WaffleMotion?.ui || G.WaffleMotionUI;
   const caption = () => parseFloat(getComputedStyle(doc.documentElement).getPropertyValue("--window-caption-height")) || 0;
   const paneOf = canvas => host?.panes?.().find(p => p.canvas === canvas) || null;
   const busy = canvas => { try { return !host.allowsHover?.(canvas) || host.tool?.() !== "select" || !!host.drag?.() || !!host.liveRoute?.(); } catch { return true; } };
@@ -51,9 +51,9 @@ globalThis.AtriumProblemHover = (() => {
   function find(pane, x, y) {
     const d = host.docById?.(pane.docId) || host.doc?.();
     if (!d || (d.kind !== "schematic" && d.kind !== "pcb")) return null;
-    const P = G.AtriumProblemMarks, defs = host.defs(), scale = P.scaleOf(pane.view), z = P.size(scale, d.kind);
+    const P = G.WaffleProblemMarks, defs = host.defs(), scale = P.scaleOf(pane.view), z = P.size(scale, d.kind);
     const out = {pane, d, entries: [], at: null, radius: P.hit(z.screen * 1.2), boxes: []};
-    const S = G.AtriumSchMarkers, M = G.AtriumDRCMarkers, V = G.AtriumDRCView, I = G.AtriumInsightsUI, X = G.AtriumChecksCross;
+    const S = G.WaffleSchMarkers, M = G.WaffleDRCMarkers, V = G.WaffleDRCView, I = G.WaffleInsightsUI, X = G.WaffleChecksCross;
     if (d.kind === "schematic" && S?.groupAt) {
       const g = S.groupAt(pane, x, y);
       if (g) { out.at = g.at; for (const v of g.members) out.entries.push(fromCheck(d, defs, v, out.boxes)); }
@@ -94,7 +94,7 @@ globalThis.AtriumProblemHover = (() => {
     hint: t("problems.hover.hint"), waived: t("problems.hover.waived")})[s] || s;
   const words = v => v.hint ? t("problems.hover.after_compile", {severity: word(v.hint)}) : word(v.severity);
   function describeCheck(v) {
-    const K = G.AtriumChecks, title = safe(() => K.title(v.check)) || v.check;
+    const K = G.WaffleChecks, title = safe(() => K.title(v.check)) || v.check;
     let text = String(v.text || "");
     // The unified text starts with the rule's or check's name; the card's title already says it.
     for (const lead of [v.ruleName, title]) if (lead && text.startsWith(lead + ": ")) { text = text.slice(lead.length + 2); break; }
@@ -116,12 +116,12 @@ globalThis.AtriumProblemHover = (() => {
   }
   // An object's own box: a label's text box on a sheet (its item box is only its anchor), else its geometry.
   function objectBox(d, defs, item) {
-    const look = G.AtriumSchAppearance;
+    const look = G.WaffleSchAppearance;
     if (d.kind === "schematic" && (item.kind === "netlabel" || item.kind === "label") && look?.labelBox) {
       const b = safe(() => look.labelBox(look.displayItem?.(d, item) || item));
       if (b) return b;
     }
-    return G.AtriumNavCommon?.itemBox?.(d, defs, item);
+    return G.WaffleNavCommon?.itemBox?.(d, defs, item);
   }
   function fromCheck(d, defs, v, boxes) {
     const objects = names(d, defs, v.objects.filter(o => o.doc == null || o.doc === d.id).map(o => o.id), boxes);
@@ -129,7 +129,7 @@ globalThis.AtriumProblemHover = (() => {
     return {...describeCheck(v), objects, raw: v, kind: "check"};
   }
   function fromDRC(v) {
-    const M = G.AtriumDRCMarkers, R = G.AtriumRules, info = M.describe(v, unit());
+    const M = G.WaffleDRCMarkers, R = G.WaffleRules, info = M.describe(v, unit());
     const title = R?.types?.[v.type]?.title || v.typeTitle || v.ruleName || v.type;
     // value: the measured and required values (never shortened); text: the line as a whole.
     const value = /required/.test(info.measured) ? info.measured.replace(/^Measured\s+/, "") : "";
@@ -229,18 +229,18 @@ globalThis.AtriumProblemHover = (() => {
     const where = first.where;
     if (objects.length || where) parts.push(el("div", "ui-tooltip-detail ui-tooltip-objects", [where, objects.join(", ")].filter(Boolean).join(" · ")));
     const actions = el("div", "ui-tooltip-actions");
-    const fixable = !many && first.kind === "drc" && safe(() => G.AtriumDRCFixes?.hasFix?.(first.raw));
+    const fixable = !many && first.kind === "drc" && safe(() => G.WaffleDRCFixes?.hasFix?.(first.raw));
     if (fixable) actions.append(action(t("problems.hover.fix"), b => {
       const r = b.getBoundingClientRect();
       hide(true);
-      G.AtriumDRCFixes.offer(host, first.raw, {x: r.left, y: r.bottom});
+      G.WaffleDRCFixes.offer(host, first.raw, {x: r.left, y: r.bottom});
     }));
     actions.append(action(t("problems.hover.messages"), () => {
       hide(true);
       // The problem itself, selected, in view and focused in Messages (the first of a stacked marker).
       const ctx = host.messageContext?.(), raw = first.raw;
-      G.AtriumLazy?.need?.("AtriumMessages").then(() => {
-        const M = G.AtriumMessages;
+      G.WaffleLazy?.need?.("WaffleMessages").then(() => {
+        const M = G.WaffleMessages;
         if (!M?.revealProblem?.(raw, ctx)) M?.open?.(ctx, {view: "problems", domain: null, fab: false, waived: false});
       }, e => host.info?.(e.message));
     }));
@@ -424,8 +424,8 @@ globalThis.AtriumProblemHover = (() => {
       if (e.key !== "Escape" && !["Shift", "Control", "Alt", "Meta"].includes(e.key)) hide(true);
     }, true);
     unsubChecks?.();
-    unsubChecks = G.AtriumChecks?.on?.(refresh) || null;
+    unsubChecks = G.WaffleChecks?.on?.(refresh) || null;
   }
-  G.AtriumNavCommon?.ready?.(attach);
+  G.WaffleNavCommon?.ready?.(attach);
   return Object.freeze({over, hide: () => hide(true), shown: () => !!shown, _find: find});
 })();

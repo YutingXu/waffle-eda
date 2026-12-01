@@ -17,9 +17,9 @@ const makeContext = shapeFiles => {
 };
 
 const fullContext = makeContext(eager);
-load(fullContext, evaluate(fullContext, 'AtriumLazy.files("AtriumBoardShape")'));
+load(fullContext, evaluate(fullContext, 'WaffleLazy.files("WaffleBoardShape")'));
 const fixture = evaluate(fullContext, `(() => {
-  const A = Atrium, S = AtriumBoardShape, p = A.project("Native outline"), d = p.documents.find(d => d.kind === "pcb");
+  const A = Waffle, S = WaffleBoardShape, p = A.project("Native outline"), d = p.documents.find(d => d.kind === "pcb");
   const shape = S.rect({x: 0, y: 20, width: 40, height: 20, corners: {tl: {style: "radius", size: 5}}});
   const hole = [S.arc([20, 10], 4, 0, 0, false)];
   S.apply(d, {...shape, cutouts: [hole]}, "altium");
@@ -36,7 +36,7 @@ const fixture = evaluate(fullContext, `(() => {
 })()`);
 
 const inspect = context => JSON.parse(evaluate(context, `(() => {
-  const A = Atrium, S = AtriumBoardShape, p = JSON.parse(${JSON.stringify(fixture)}), d = p.documents.find(d => d.kind === "pcb");
+  const A = Waffle, S = WaffleBoardShape, p = JSON.parse(${JSON.stringify(fixture)}), d = p.documents.find(d => d.kind === "pcb");
   const clone = A.clone(p), invalid = clone.documents.find(d => d.kind === "pcb");
   invalid.boardShape.contour[0].kind = "future segment";
   let rejected = false;
@@ -52,18 +52,18 @@ const inspect = context => JSON.parse(evaluate(context, `(() => {
     if (["beginPath", "moveTo", "lineTo", "arc", "closePath", "fill", "stroke"].includes(name)) paint.push([name, ...args]);
   })});
   const canvas = {getContext: () => ctx, getBoundingClientRect: () => ({width: 800, height: 600})};
-  const view = AtriumCanvas.create(canvas);
+  const view = WaffleCanvas.create(canvas);
   view.restoreCamera({cx: 20, cy: 10, scale: 12, referenceScale: 12});
   const defs = new Map();
   view.render(d, defs, {grid:false, origin:false});
-  const graph = AtriumConnectivity.inspectFull(d, defs);
+  const graph = WaffleConnectivity.inspectFull(d, defs);
   const stale = {...d, outline: [[0,0], [0,8], [7,8], [7,0]]};
   const unchecked = {...d, boardShape: {...d.boardShape, sig: undefined}};
   const moved = A.clone(d.items[2]);
   A.moveItem(moved, 3, -4);
   return JSON.stringify({
     rejected, paint, arcs: paint.filter(step => step[0] === "arc"), evenOdd: paint.some(step => step[0] === "fill" && step[1] === "evenodd"),
-    exactRegion: !!AtriumPCBAppearance.curvedRegion(d.items[2]), shiftedRegion: S.regionOf(moved)?.contour,
+    exactRegion: !!WafflePCBAppearance.curvedRegion(d.items[2]), shiftedRegion: S.regionOf(moved)?.contour,
     selected: view.hit(d, defs, [8, 4])?.id, expected: d.items[2].id,
     graph: {nets:graph.nets, airwires:graph.airwires, excluded:graph.excluded},
     stale: S.holes(stale), fresh: S.fresh(unchecked) === unchecked.boardShape,
@@ -72,15 +72,15 @@ const inspect = context => JSON.parse(evaluate(context, `(() => {
 })()`));
 
 const boot = makeContext(eager);
-assert.equal(boot.AtriumGeometryCurves, undefined, "Welcome leaves the physical sampler unloaded");
+assert.equal(boot.WaffleGeometryCurves, undefined, "Welcome leaves the physical sampler unloaded");
 // The editor and native owner reader await boardRenderers before installing
 // the document. Resolve just its shape dependency here so both paint runs
 // use the same other modules.
-const shapeDemand = evaluate(boot, `AtriumLazy.boardRenderers(JSON.parse(${JSON.stringify(fixture)}))
-  .filter(name => name === "AtriumGeometryCurves")`);
-assert.deepEqual(Array.from(shapeDemand), ["AtriumGeometryCurves"], "the opened cutout requests physical geometry");
-load(boot, evaluate(boot, `AtriumLazy.files(${JSON.stringify(shapeDemand)})`));
-assert.equal(boot.AtriumBoardShapeAuthoring, undefined, "first paint does not load outline authoring");
+const shapeDemand = evaluate(boot, `WaffleLazy.boardRenderers(JSON.parse(${JSON.stringify(fixture)}))
+  .filter(name => name === "WaffleGeometryCurves")`);
+assert.deepEqual(Array.from(shapeDemand), ["WaffleGeometryCurves"], "the opened cutout requests physical geometry");
+load(boot, evaluate(boot, `WaffleLazy.files(${JSON.stringify(shapeDemand)})`));
+assert.equal(boot.WaffleBoardShapeAuthoring, undefined, "first paint does not load outline authoring");
 const oracle = inspect(fullContext);
 const result = inspect(boot);
 assert.deepEqual(result, oracle, "the first render and physical graph match the full shape library");
@@ -107,15 +107,15 @@ async function shapeBeforeItsStyle() {
     createElement: () => ({}),
     head: {append(node) {
       if (node.href === "pcb/board-shape.css") { sheet = node; return; }
-      if (node.src === "pcb/board-shape-ui.js") fullContext.AtriumBoardShapeUI = api;
+      if (node.src === "pcb/board-shape-ui.js") fullContext.WaffleBoardShapeUI = api;
       else load(fullContext, [node.src]);
       node.onload();
     }}
   };
-  const loadUI = fullContext.AtriumLazy.need("AtriumBoardShapeUI");
-  assert.equal(fullContext.AtriumBoardShapeUI, api);
-  assert.ok(sheet && fullContext.AtriumLazy.pending("AtriumBoardShapeUI"));
-  const shape = fullContext.AtriumBoardShape;
+  const loadUI = fullContext.WaffleLazy.need("WaffleBoardShapeUI");
+  assert.equal(fullContext.WaffleBoardShapeUI, api);
+  assert.ok(sheet && fullContext.WaffleLazy.pending("WaffleBoardShapeUI"));
+  const shape = fullContext.WaffleBoardShape;
   const opening = shape.open({});
   shape.properties({replaceChildren() {}}, {});
   shape.properties({isConnected:false, replaceChildren() {}}, {});

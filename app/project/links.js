@@ -1,8 +1,8 @@
 "use strict";
 // One source owns its references. A journal update revisits only touched records.
-globalThis.AtriumLinks = (() => {
+globalThis.WaffleLinks = (() => {
   const G = globalThis;
-  const R = G.AtriumLinkRecord;
+  const R = G.WaffleLinkRecord;
   const {parse, format, extract, address, validSource, validRecord, validAnchor, authoredRecord, id, shortLabel, fragmentPattern} = R;
   const list = value => Array.isArray(value) ? value : [];
   const entries = value => Object.values(value ?? {});
@@ -28,9 +28,9 @@ globalThis.AtriumLinks = (() => {
   function mentionTargetIds(project, text) {
     if (!project || typeof text !== "string" || !text.includes("@")) return [];
     const ids = new Set();
-    if (G.AtriumMentions?.mentions && G.AtriumMentions?.resolveTarget) {
-      for (const m of G.AtriumMentions.mentions(text)) {
-        const t = G.AtriumMentions.resolveTarget(project, null, m);
+    if (G.WaffleMentions?.mentions && G.WaffleMentions?.resolveTarget) {
+      for (const m of G.WaffleMentions.mentions(text)) {
+        const t = G.WaffleMentions.resolveTarget(project, null, m);
         const id = (t?.kind === "net" ? t?.signalId : null) ?? t?.itemId ?? t?.objectId ?? t?.signalId ?? t?.docId;
         if (id) ids.add(id);
       }
@@ -86,7 +86,7 @@ globalThis.AtriumLinks = (() => {
       add({projectId:owner, objectId}, field);
     };
     const query = (value, field) => {
-      for (const ref of G.AtriumDesignQueryRecord.references(value, projectId)) add(ref.target, field);
+      for (const ref of G.WaffleDesignQueryRecord.references(value, projectId)) add(ref.target, field);
     };
 
     text(record.text);
@@ -99,7 +99,7 @@ globalThis.AtriumLinks = (() => {
     }
     for (const key of ["scope", "scope2", "scopeRecord"]) if (record[key]?.bindings) query(record[key], key);
     if (record.query) query(record.scope ? record : record.query, "query");
-    for (const {source, bindings, field} of G.AtriumCalculationRecords.references(record)) {
+    for (const {source, bindings, field} of G.WaffleCalculationRecords.references(record)) {
       text(source, field);
       for (const row of bindings) binding(row.target, field);
     }
@@ -238,7 +238,7 @@ globalThis.AtriumLinks = (() => {
     ["datasheets", "datasheet", p => entries(p.datasheets)]
   ];
   const labelOf = record => record.ref || record.name || record.title || record.letter || record.text || record.net;
-  const itemKind = item => G.Atrium?.notebookItemKind?.(item) ?? item.kind;
+  const itemKind = item => G.Waffle?.notebookItemKind?.(item) ?? item.kind;
   const projectRow = project => ({owner:"project", objectId:project.id, kind:"project", label:project.name});
   const documentRow = doc => ({owner:"documents", objectId:doc.id, documentId:doc.id, kind:doc.kind, label:doc.name});
   function itemRow(doc, item) {
@@ -304,7 +304,7 @@ globalThis.AtriumLinks = (() => {
       else index.anchor(value, id);
     };
     const decode=value=>{
-      const snapshot=G.AtriumUndoStore?.tableItemSnapshot?.(value);
+      const snapshot=G.WaffleUndoStore?.tableItemSnapshot?.(value);
       return typeof value==="string"?JSON.parse(value):snapshot?JSON.parse(snapshot.tableJSON()):value;
     };
     function updateRecord(row, put, remove) {
@@ -370,7 +370,7 @@ globalThis.AtriumLinks = (() => {
     if (typeof named === "string" && named) return named;
     if (doc.kind !== "schematic" || item.kind !== "wire") return null;
     const defs = new Map(list(project.library).map(definition => [definition.id, definition]));
-    return G.Atrium?.connectivity?.(doc, defs).byWire.get(item.id) ?? null;
+    return G.Waffle?.connectivity?.(doc, defs).byWire.get(item.id) ?? null;
   }
   function pinIdentity(pin, definitionId) {
     return pin.nativeIdOwner && pin.nativeIdOwner !== definitionId ? undefined : pin.nativeId;
@@ -385,7 +385,7 @@ globalThis.AtriumLinks = (() => {
     let label, point, net;
     if (anchor.kind === "pin") {
       const def = list(project.library).find(row => row.id === owner.def);
-      const terminals = G.Atrium?.pins?.(owner, def, doc.kind) ?? [];
+      const terminals = G.Waffle?.pins?.(owner, def, doc.kind) ?? [];
       const pins = terminals.filter(pin => anchor.terminalId ? (pinIdentity(pin, def?.id) === anchor.terminalId || pin.id === anchor.terminalId) :
         pin.number === anchor.terminal);
       if (pins.length !== 1) return {status:pins.length ? "ambiguous" : "missing-object"};
@@ -414,7 +414,7 @@ globalThis.AtriumLinks = (() => {
     if (anchor) return fragment ? {status:"missing-fragment"} : locateAnchor(index, project, anchor);
     if (fragment) {
       const page = Number(fragmentPattern.exec(fragment)[1]);
-      const located = G.AtriumDatasheetRecord?.resolveFragment?.(project, {projectId:project.id, objectId}, {page});
+      const located = G.WaffleDatasheetRecord?.resolveFragment?.(project, {projectId:project.id, objectId}, {page});
       if (!located) return {status:candidates.length ? "missing-fragment" : "missing-object", objectId};
       return {status:"found", target:{...copy(candidates[0] ?? {kind:"datasheet"}), ...copy(located), projectId:project.id, objectId, fragment}};
     }
@@ -454,7 +454,7 @@ globalThis.AtriumLinks = (() => {
     let terminalId, embeddedId;
     if (kind === "pin") {
       const def = list(project.library).find(row => row.id === item.def);
-      const pins = G.Atrium?.pins?.(item, def, doc.kind)?.filter(pin => pin.number === terminal) ?? [];
+      const pins = G.Waffle?.pins?.(item, def, doc.kind)?.filter(pin => pin.number === terminal) ?? [];
       if (pins.length !== 1) return {status:pins.length ? "ambiguous" : "missing-object"};
       embeddedId = id(pins[0].id) ? pins[0].id : undefined;
       const nativeId = pinIdentity(pins[0], def?.id);
@@ -464,7 +464,7 @@ globalThis.AtriumLinks = (() => {
       (kind === "net" || (terminalId ? row.terminalId != null && (row.terminalId === terminalId || row.terminalId === embeddedId) :
         !row.terminalId && row.terminal === terminal)));
     if (existing.length > 1) return {status:"ambiguous"};
-    const anchor = existing[0] ?? {id:G.AtriumUUID.next(), kind, documentId, ownerId,
+    const anchor = existing[0] ?? {id:G.WaffleUUID.next(), kind, documentId, ownerId,
       ...(kind === "pin" && {terminal}), ...(terminalId && {terminalId})};
     if (!validAnchor(anchor)) return {status:"invalid-link"};
     return {status:"found", anchor, created:!existing.length, url:format({projectId:project.id, objectId:anchor.id})};

@@ -11,7 +11,7 @@ require("../../app/editor/theme.js");
 require("../../app/pcb/pcb-appearance.js");
 require("../../app/editor/keymap.js");
 require("../../app/editor/vscode-theme.js");
-const V = AtriumVSCode, T = AtriumTheme, K = AtriumKeymap, c = T.color;
+const V = WaffleVSCode, T = WaffleTheme, K = WaffleKeymap, c = T.color;
 T.useStorage(storage); K.useStorage(storage);
 
 // ---- JSONC ------------------------------------------------------------------------------------
@@ -83,11 +83,11 @@ assert.deepEqual(presets, ["dark", "light", "hc"]);
   const s = T.get();
   assert.equal(s.preset, "light"); assert.equal(s.name, "Paper Studio");
   assert.equal(T.tokensFor().panel, r.tokens.panel);
-  assert.equal(AtriumPCBAppearance.color("Top"), "#ff0000", "layer colours untouched by default");
+  assert.equal(WafflePCBAppearance.color("Top"), "#ff0000", "layer colours untouched by default");
   V.applyTheme(V.EXAMPLES[0].json, {canvas:true});
-  assert.notEqual(AtriumPCBAppearance.color("Top"), "#ff0000", "canvas option recolours copper");
+  assert.notEqual(WafflePCBAppearance.color("Top"), "#ff0000", "canvas option recolours copper");
   assert.ok(T.get().canvas.pcbBackground);
-  AtriumPCBAppearance.reset(); T.reset();
+  WafflePCBAppearance.reset(); T.reset();
   assert.ok(V.recent().length === 0, "examples are not listed as imported");
   V.applyTheme({name:"Mine", colors:{"editor.background":"#101820"}});
   assert.equal(V.recent()[0].name, "Mine");
@@ -121,7 +121,7 @@ assert.deepEqual(presets, ["dark", "light", "hc"]);
 // ---- atrium-theme v1 documents (docs/themes.md)
 {
   require("../../app/editor/theme-library.js");
-  const Lib = globalThis.AtriumThemes;
+  const Lib = globalThis.WaffleThemes;
   for (const ex of V.EXAMPLES) {
     const r = V.toDocument(ex.json, {canvas:true});
     const v = Lib.validate(r.doc);

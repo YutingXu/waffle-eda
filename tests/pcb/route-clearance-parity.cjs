@@ -2,14 +2,14 @@
 // The editor and automatic planners share these production session and DRC entry points.
 const assert = require("node:assert/strict");
 for (const name of ["model", "parts", "connectivity", "stackup", "viastack", "altium-rules", "rooms", "component-classes", "query", "net-intent", "signals", "rules", "board-shape", "pcb-draw", "router", "diffpair", "length-tuning"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-const R = AtriumRouter, Q = AtriumRules, L = AtriumLength, defs = new Map();
+const R = WaffleRouter, Q = WaffleRules, L = WaffleLength, defs = new Map();
 const pad = (id, x, y, w, extra) => ({id, kind: "pad", number: id, x, y, w, h: w, shape: "rect", layer: "Top", ...extra});
 const track = (id, points, net = "SIG") => ({id, kind: "track", points, net, width: .2, layer: "Top"});
 const violations = (board, library) => Q.drc(board, library, board.rules, {types: ["clearance"], scopes: false}).violations;
 function scoped(scope, gap) {
   const set = Q.create();
   set.list.find(r => r.type === "clearance").priority = 2;
-  set.list.push({id: "scoped", type: "clearance", name: "Focused clearance", enabled: true, priority: 1, scope, scope2: AtriumDesignQueryRecord.selector("all"), gap});
+  set.list.push({id: "scoped", type: "clearance", name: "Focused clearance", enabled: true, priority: 1, scope, scope2: WaffleDesignQueryRecord.selector("all"), gap});
   return set;
 }
 function matrix(key, gap) {
@@ -34,16 +34,16 @@ function route(obstacle, rules, y, direct, library = defs) {
 }
 const fp = new Map([["fp", {footprint: {name: "Route test footprint", pads: [pad("1", 0, 0, .6)]}}]]);
 const ic = {id: "ic", kind: "part", def: "fp", ref: "U1", x: 0, y: 0, pinNets: {"1": "OTHER"}};
-route(ic, scoped(AtriumDesignQueryRecord.selector("component", "U1"), .55), .7, false, fp);
-const footprintRule = scoped(AtriumDesignQueryRecord.create('pad where footprint = "Route test footprint"'), .55);
+route(ic, scoped(WaffleDesignQueryRecord.selector("component", "U1"), .55), .7, false, fp);
+const footprintRule = scoped(WaffleDesignQueryRecord.create('pad where footprint = "Route test footprint"'), .55);
 const expected = violations({kind:"pcb", items:[ic,track("sig",[[-2,.7],[2,.7]])], rules:footprintRule}, fp);
 assert.deepEqual(expected.map(v => v.ruleId), ["scoped"], "batch reads the footprint definition from the same subject");
 route(ic, footprintRule, .7, false, fp);
-route(pad("1", 0, 0, .6, {net: "OTHER"}), scoped(AtriumDesignQueryRecord.create('pad where smd = true'), .55), .7, false);
+route(pad("1", 0, 0, .6, {net: "OTHER"}), scoped(WaffleDesignQueryRecord.create('pad where smd = true'), .55), .7, false);
 route(pad("1", 0, 0, .6, {net: "OTHER"}), matrix("track-via", .6), .7, true);
 route(pad("npth", 0, 0, .5, {drill: .5, layer: "Multi", plated: false}), matrix("track-hole", .6), .65, false);
-const neg = scoped(AtriumDesignQueryRecord.create('object where kind != "pad"'), .55);
-neg.list.find(r => r.id === "scoped").scope2 = AtriumDesignQueryRecord.create('object where kind != "pad"');
+const neg = scoped(WaffleDesignQueryRecord.create('object where kind != "pad"'), .55);
+neg.list.find(r => r.id === "scoped").scope2 = WaffleDesignQueryRecord.create('object where kind != "pad"');
 route(ic, neg, .7, true, fp);
 route(track("other", [[-.3, 0], [.3, 0]], "OTHER"), neg, .7, false);
 const far = {kind: "pcb", items: [{id: "far", kind: "via", layer: "Multi", net: "OTHER", x: 3, y: 0, diameter: .3, drill: .15}], rules: matrix("via-via", 3)};

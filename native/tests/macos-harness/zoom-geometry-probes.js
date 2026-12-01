@@ -5,9 +5,9 @@ globalThis.__uiProbes = {run: async (_only, input) => {
   try {
     await post("window", {act: "unhide"});
     await post("window", {act: "restore"});
-    globalThis.AtriumPower?.host?.({occluded: false});
+    globalThis.WafflePower?.host?.({occluded: false});
     if (devicePixelRatio !== 2 && !await post("ink-raster-scale", {scale: 2})) throw new Error("The web view could not render at 2×.");
-    const result = await atriumZoomGeometry({
+    const result = await waffleZoomGeometry({
       ...input,
       async screen({x, y, width, height}) {
         const result = await post("snapshot-png", {x, y, w: width, h: height});

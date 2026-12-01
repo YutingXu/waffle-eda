@@ -1,4 +1,4 @@
-/* Shared @mention completion list (.ui-select-list[data-completion]) placed via AtriumLayer. */
+/* Shared @mention completion list (.ui-select-list[data-completion]) placed via WaffleLayer. */
 .am-mention-list {position:fixed;z-index:var(--z-popover);display:grid;min-width:220px;max-width:min(350px,95vw);max-height:208px}
 .am-mention-list[hidden] {display:none}
 .am-mention-list .ui-select-option {min-height:var(--ctl-h);gap:var(--s-8);justify-content:space-between;border:0;background:none;color:inherit;font:inherit;text-align:start}

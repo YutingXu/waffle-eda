@@ -1,13 +1,13 @@
 "use strict";
-// Gerber Visual Diff (Gerber vs Gerber and Gerber vs PCB) hosted in AtriumDocViews.
-// Reuses history/diff-view.css + AtriumGerberParser worker comparisons + synchronized cameras.
-globalThis.AtriumGerberDiff = (() => {
+// Gerber Visual Diff (Gerber vs Gerber and Gerber vs PCB) hosted in WaffleDocViews.
+// Reuses history/diff-view.css + WaffleGerberParser worker comparisons + synchronized cameras.
+globalThis.WaffleGerberDiff = (() => {
   const G = globalThis;
   const ID = "gerber-diff";
-  const P = () => G.AtriumGerberParser;
-  const K = () => G.AtriumUIKit;
-  const A = () => G.AtriumPCBAppearance;
-  const FAB = () => G.AtriumFabOutputs;
+  const P = () => G.WaffleGerberParser;
+  const K = () => G.WaffleUIKit;
+  const A = () => G.WafflePCBAppearance;
+  const FAB = () => G.WaffleFabOutputs;
 
   const MODES = [
     ["side", "Side by side"],
@@ -144,8 +144,8 @@ globalThis.AtriumGerberDiff = (() => {
       clusters: [],
       selectedClusterId: null,
       pointer: null,
-      project: initialOpts.project || G.AtriumNavHost?.project?.() || null,
-      pcbDoc: initialOpts.doc || (G.AtriumNavHost?.doc?.()?.kind === "pcb" ? G.AtriumNavHost.doc() : null),
+      project: initialOpts.project || G.WaffleNavHost?.project?.() || null,
+      pcbDoc: initialOpts.doc || (G.WaffleNavHost?.doc?.()?.kind === "pcb" ? G.WaffleNavHost.doc() : null),
       disposed: false,
       raf: 0,
       blinkTimer: null
@@ -280,8 +280,8 @@ globalThis.AtriumGerberDiff = (() => {
     // Synchronized cameras + optional GPU surfaces
     const viewA = parser.createCamView(canvasBefore);
     const viewB = parser.createCamView(canvasAfter);
-    const gpuA = G.AtriumCanvasGPU?.createCamSurface?.(canvasBefore, { alpha: true, onChange: scheduleDraw }) || null;
-    const gpuB = G.AtriumCanvasGPU?.createCamSurface?.(canvasAfter, { alpha: false, onChange: scheduleDraw }) || null;
+    const gpuA = G.WaffleCanvasGPU?.createCamSurface?.(canvasBefore, { alpha: true, onChange: scheduleDraw }) || null;
+    const gpuB = G.WaffleCanvasGPU?.createCamSurface?.(canvasAfter, { alpha: false, onChange: scheduleDraw }) || null;
 
     function syncCamera(cam) {
       viewA.restoreCamera(cam);
@@ -306,8 +306,8 @@ globalThis.AtriumGerberDiff = (() => {
       if (!box) return;
       const cw = Math.max(1, canvasAfter.clientWidth || stage.clientWidth || 800);
       const ch = Math.max(1, canvasAfter.clientHeight || stage.clientHeight || 600);
-      const cam = G.AtriumNavCommon?.cameraFor
-        ? G.AtriumNavCommon.cameraFor(box, cw, ch, viewB.camera(), { margin: 0.14 })
+      const cam = G.WaffleNavCommon?.cameraFor
+        ? G.WaffleNavCommon.cameraFor(box, cw, ch, viewB.camera(), { margin: 0.14 })
         : (() => { viewB.fit(box, 0.14); return viewB.camera(); })();
       syncCamera(cam);
     }
@@ -318,11 +318,11 @@ globalThis.AtriumGerberDiff = (() => {
       const expanded = [box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad];
       const cw = Math.max(1, canvasAfter.clientWidth || stage.clientWidth || 800);
       const ch = Math.max(1, canvasAfter.clientHeight || stage.clientHeight || 600);
-      const target = G.AtriumNavCommon?.cameraFor
-        ? G.AtriumNavCommon.cameraFor(expanded, cw, ch, viewB.camera(), { margin: 0.25 })
+      const target = G.WaffleNavCommon?.cameraFor
+        ? G.WaffleNavCommon.cameraFor(expanded, cw, ch, viewB.camera(), { margin: 0.25 })
         : (() => { viewB.fit(expanded, 0.25); return viewB.camera(); })();
-      if (G.AtriumCamera?.flyTo) {
-        G.AtriumCamera.flyTo(target, {
+      if (G.WaffleCamera?.flyTo) {
+        G.WaffleCamera.flyTo(target, {
           view: viewB,
           canvas: canvasAfter,
           redraw: () => { viewA.restoreCamera(viewB.camera()); scheduleDraw(); }
@@ -758,16 +758,16 @@ globalThis.AtriumGerberDiff = (() => {
     }
 
     async function loadPcbAs(sideKey = "before", opts = {}) {
-      const fab = FAB() || await G.AtriumLazy?.need?.("AtriumFabOutputs");
+      const fab = FAB() || await G.WaffleLazy?.need?.("WaffleFabOutputs");
       if (state.disposed) return [];
-      const host = G.AtriumNavHost;
+      const host = G.WaffleNavHost;
       const project = opts.project || host?.project?.() || state.project;
       const hostDoc = host?.doc?.()?.kind === "pcb" ? host.doc() : null;
       const doc = opts.doc || (hostDoc && (!project?.documents || project.documents.includes(hostDoc)) ? hostDoc : null)
         || (state.pcbDoc && project?.documents?.includes(state.pcbDoc) ? state.pcbDoc : null)
         || project?.documents?.find?.(d => d.kind === "pcb");
       if (!project || !doc) {
-        G.AtriumNavHost?.info?.("Open a PCB document first to compare against PCB outputs.");
+        G.WaffleNavHost?.info?.("Open a PCB document first to compare against PCB outputs.");
         return [];
       }
       state.project = project;
@@ -798,7 +798,7 @@ globalThis.AtriumGerberDiff = (() => {
         const name = item.name || "layer.gbr";
         const data = item.data ?? item.content ?? item.text ?? item;
         if (/\.zip$/i.test(name)) {
-          await G.AtriumLazy?.need?.("AtriumImportFormats");
+          await G.WaffleLazy?.need?.("WaffleImportFormats");
           if (state.disposed) return [];
           const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
           for (const zf of parser.extractArchive(bytes)) raw.push(zf);
@@ -836,10 +836,10 @@ globalThis.AtriumGerberDiff = (() => {
     fileInputA.addEventListener("change", () => void handleInput(fileInputA, "before"));
     fileInputB.addEventListener("change", () => void handleInput(fileInputB, "after"));
 
-    // Pan/zoom + synchronized view bindings on both canvases using AtriumPointerDrag
+    // Pan/zoom + synchronized view bindings on both canvases using WafflePointerDrag
     const releases = [];
     for (const [c, v] of [[canvasBefore, viewA], [canvasAfter, viewB]]) {
-      const rel = G.AtriumCanvasInput?.registerView?.({
+      const rel = G.WaffleCanvasInput?.registerView?.({
         canvas: c,
         view: v,
         input: {
@@ -867,7 +867,7 @@ globalThis.AtriumGerberDiff = (() => {
         e.preventDefault();
         c.focus({ preventScroll: true });
         let lastX = e.clientX, lastY = e.clientY;
-        G.AtriumPointerDrag.follow(c, e, {
+        G.WafflePointerDrag.follow(c, e, {
           move: me => {
             const dx = me.clientX - lastX, dy = me.clientY - lastY;
             lastX = me.clientX;
@@ -881,7 +881,7 @@ globalThis.AtriumGerberDiff = (() => {
         e.preventDefault();
         const r = c.getBoundingClientRect();
         const at = [e.clientX - r.left, e.clientY - r.top];
-        const C = G.AtriumCamera;
+        const C = G.WaffleCamera;
         let done = false;
         if (typeof C?.wheel === "function") {
           try { done = C.wheel(e, v, at, c, () => syncCamera(v.camera())) !== false; } catch { done = false; }
@@ -900,7 +900,7 @@ globalThis.AtriumGerberDiff = (() => {
     // Swipe divider drag & keyboard
     handle.addEventListener("pointerdown", e => {
       e.preventDefault();
-      G.AtriumPointerDrag.follow(handle, e, {
+      G.WafflePointerDrag.follow(handle, e, {
         move: me => {
           const r = panes.getBoundingClientRect();
           state.swipe = Math.min(1, Math.max(0, (me.clientX - r.left) / Math.max(1, r.width)));
@@ -938,7 +938,7 @@ globalThis.AtriumGerberDiff = (() => {
         await loadFilesFor("before", opts.beforeEntries, opts.beforeLabel);
       } else if (opts.beforeFiles?.length) {
         await loadFilesFor("before", opts.beforeFiles, opts.beforeLabel);
-      } else if ((opts.vsPcb === true || (opts.vsPcb !== false && !state.beforeEntries.length)) && (state.pcbDoc || G.AtriumNavHost?.doc?.()?.kind === "pcb")) {
+      } else if ((opts.vsPcb === true || (opts.vsPcb !== false && !state.beforeEntries.length)) && (state.pcbDoc || G.WaffleNavHost?.doc?.()?.kind === "pcb")) {
         await loadPcbAs("before", opts);
       }
       if (state.disposed) return;
@@ -971,9 +971,9 @@ globalThis.AtriumGerberDiff = (() => {
   }
 
   async function open(options = {}) {
-    await G.AtriumLazy?.need?.(["AtriumGerberParser", "AtriumWorkerPool", "AtriumDocViews", "AtriumCamera", "AtriumCanvasInput", "AtriumFabOutputs", "AtriumUIKit"]);
+    await G.WaffleLazy?.need?.(["WaffleGerberParser", "WaffleWorkerPool", "WaffleDocViews", "WaffleCamera", "WaffleCanvasInput", "WaffleFabOutputs", "WaffleUIKit"]);
     let p;
-    G.AtriumDocViews.open(ID, {
+    G.WaffleDocViews.open(ID, {
       title: options.title || "Gerber Diff",
       tip: "Compare Gerber & Excellon layers visually",
       icon: "branch",
@@ -986,10 +986,10 @@ globalThis.AtriumGerberDiff = (() => {
   }
 
   function close() {
-    G.AtriumDocViews?.close?.(ID);
+    G.WaffleDocViews?.close?.(ID);
   }
 
-  G.AtriumNavCommon?.ready?.(host => {
+  G.WaffleNavCommon?.ready?.(host => {
     host.registerAction?.("gerber-diff", () => { void open({ vsPcb: true }); });
   });
 

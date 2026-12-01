@@ -3,8 +3,8 @@
 // plan() is pure: it proposes designators from a project and options without
 // touching the model. prepare() turns an accepted plan into a single mutation,
 // including back-annotation of linked board footprints, for one ctx.edit step.
-globalThis.AtriumAnnotate=(()=>{
-  const A=Atrium;
+globalThis.WaffleAnnotate=(()=>{
+  const A=Waffle;
   const ORDERS=[
     {key:"up-across",label:"Up Then Across",help:"Columns from left to right; each column from bottom to top."},
     {key:"down-across",label:"Down Then Across",help:"Columns from left to right; each column from top to bottom."},
@@ -34,7 +34,7 @@ globalThis.AtriumAnnotate=(()=>{
 
   // The same page rectangle and reference zones the schematic renderer draws.
   function pageBounds(doc){
-    if(globalThis.AtriumSchAppearance?.pageBounds)return AtriumSchAppearance.pageBounds(doc);
+    if(globalThis.WaffleSchAppearance?.pageBounds)return WaffleSchAppearance.pageBounds(doc);
     const p=doc.schDrawing||doc.schRestored?.sheet,w=p?.width||292.1,h=p?.height||193.04;
     return doc.sourceName?[0,-h,w,0]:[-12.7,-12.7,w-12.7,h-12.7];
   }
@@ -331,7 +331,7 @@ globalThis.AtriumAnnotate=(()=>{
             if(nextExpr!==run.expression){run.expression=nextExpr;touched=true;}
           }
           if(touched||(typeof it.text==="string"&&it.text.includes("@"))){
-            if(globalThis.AtriumNotebook?.bodyText)it.text=globalThis.AtriumNotebook.bodyText(it.richText,null,null,{},true).text;
+            if(globalThis.WaffleNotebook?.bodyText)it.text=globalThis.WaffleNotebook.bodyText(it.richText,null,null,{},true).text;
             else if(typeof it.text==="string")it.text=rewrite(it.text,d.id);
           }
         }
@@ -341,7 +341,7 @@ globalThis.AtriumAnnotate=(()=>{
       for(const c of result.changes){const it=items.get(c.id);it.ref=c.proposed;if(c.unitChanged){it.unit=c.unit;delete it.part;}}
       for(const [i,lock] of lockChanges){if(lock)i.designatorLocked=true;else delete i.designatorLocked;}
       for(const r of board.rows)boardParts.get(r.targetId).ref=r.after;
-      if(options.boards)globalThis.AtriumMultichannel?.renameChannels(project,options.boards);
+      if(options.boards)globalThis.WaffleMultichannel?.renameChannels(project,options.boards);
       rewriteMentions();
       return {schematic:result.changes.length,board:board.rows.length,locks:lockChanges.length};
     };
@@ -375,7 +375,7 @@ globalThis.AtriumAnnotate=(()=>{
   function open(ctx){
     const project=ctx.project,sheets=project.documents.filter(d=>d.kind==="schematic"),boards=project.documents.filter(d=>d.kind==="pcb");
     if(!sheets.some(s=>s.items.some(i=>i.kind==="part"))){ctx.info("There are no schematic components to annotate.");return;}
-    const node=(tag,text,cls)=>AtriumNavCommon.el(tag, text, cls);
+    const node=(tag,text,cls)=>WaffleNavCommon.el(tag, text, cls);
     const button=(label,act,title)=>{const b=node("button",label);b.type="button";b.onclick=act;if(title)b.title=title;return b;};
     const saved=remember.get();
     const selection=typeof ctx.selection==="function"?ctx.selection():ctx.selectedIds;
@@ -475,9 +475,9 @@ globalThis.AtriumAnnotate=(()=>{
     const actions=node("div",null,"work-actions");
     const eco=button("Review Board ECO…",()=>{
       const target=boards.find(b=>b.id===state.board)||boards[0];dialog.close();
-      AtriumECO.open({...ctx,doc:target});
+      WaffleECO.open({...ctx,doc:target});
     },"Engineering Change Order (ECO): the list of changes to apply to the board. Compares linked schematic parts with the board and applies the differences.");
-    eco.hidden=!globalThis.AtriumECO||!boards.length;
+    eco.hidden=!globalThis.WaffleECO||!boards.length;
     const accept=button("Accept Changes (Create ECO)",acceptChanges,"Renumber the designators. ECO = Engineering Change Order: the same renaming is recorded as a list of changes for the board, so the board can follow.");
     accept.classList.add("is-primary");accept.dataset.uiDefault="false";
     // The status shares the action row so it can never be squeezed out of a short dialog.
@@ -553,7 +553,7 @@ globalThis.AtriumAnnotate=(()=>{
     }
     drawOrder();
     document.body.append(dialog);dialog.onclose=()=>dialog.remove();
-    globalThis.AtriumShell?.adoptDialog?.(dialog, {title:head.querySelector("h2"), body:split, actions});
+    globalThis.WaffleShell?.adoptDialog?.(dialog, {title:head.querySelector("h2"), body:split, actions});
     refresh("none");dialog.showModal();
   }
   return {ORDERS,MATCHING,SCOPES,plan,prepare,apply,backAnnotation,prefixOf,location,regions,open};

@@ -23,7 +23,7 @@ def main():
                         help="initialized test prefix (default: $WINEPREFIX)")
     parser.add_argument("--x2", type=Path, help="Mac path to the installed X2.EXE in this prefix")
     parser.add_argument("--board", type=Path, default=FIXTURE,
-                        help="PiDP-11 board or an Atrium export of the same board")
+                        help="PiDP-11 board or a Waffle export of the same board")
     parser.add_argument("--dxvk", type=Path,
                         help="graphics check only: directory with the two x64 DXVK-macOS DLLs")
     parser.add_argument("--timeout", type=int, default=120, help="total time limit in seconds")
@@ -56,7 +56,7 @@ def main():
         if args.check == "board" and not args.board.is_file():
             parser.error(f"Board file missing: {args.board}")
 
-    stage = Path(tempfile.mkdtemp(prefix="AtriumSmoke-", dir=drive))
+    stage = Path(tempfile.mkdtemp(prefix="WaffleSmoke-", dir=drive))
     guest = PureWindowsPath("C:/") / stage.name
     env = dict(os.environ, WINEPREFIX=str(prefix))
     env.setdefault("WINEDEBUG", "-all")

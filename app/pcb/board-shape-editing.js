@@ -1,7 +1,7 @@
 "use strict";
 // Board Shape dialogs and the explicit outline-edit tool share these operations.
-globalThis.AtriumBoardShapeEditing = (() => {
-  const geometry = globalThis.AtriumBoardShape;
+globalThis.WaffleBoardShapeEditing = (() => {
+  const geometry = globalThis.WaffleBoardShape;
   const {TOL, CORNERS, roundPoint: P, roundScalar: r6, pointAt: at, contourBounds, head,
     sweep, rect, circle:circleShape, contourLength, signedArea, bounds, scale, translate, arc, line, ends, tail,
     fromBulge, bulgeOf, angleOf, within, splitArc, arcThrough, orient, dedupe, polyArea, flattenContour} = geometry;
@@ -99,7 +99,7 @@ globalThis.AtriumBoardShapeEditing = (() => {
   }
   // Mounting holes as pads: non-plated (pad = drill) unless a pad size is set.
   function holeItems(holes, opt = {}) {
-    const id = globalThis.Atrium?.id || (() => "h" + Math.random().toString(36).slice(2));
+    const id = globalThis.Waffle?.id || (() => "h" + Math.random().toString(36).slice(2));
     return holes.map(h => {
       const pad = opt.pad > h.d ? opt.pad : h.d;
       const item = {id: id(), kind: "pad", x: h.x, y: h.y, w: pad, h: pad, drill: h.d, shape: "round", layer: "Multi", number: "", net: opt.net || ""};
@@ -191,7 +191,7 @@ globalThis.AtriumBoardShapeEditing = (() => {
     const n = q.length, sgn = polyArea(q) > 0 ? 1 : -1, r = Math.abs(d), out = [];
     const nrm = (a, b) => { const l = dist(a, b) || 1, ux = (b[0] - a[0]) / l, uy = (b[1] - a[1]) / l; return [sgn * uy, -sgn * ux]; };
     const N = q.map((p, i) => nrm(p, q[(i + 1) % n]));
-    const {project, arcEdge} = AtriumGeometryCurves, limits = {legacyRadians: true, maxStep: tol < r ? 180 : 90};
+    const {project, arcEdge} = WaffleGeometryCurves, limits = {legacyRadians: true, maxStep: tol < r ? 180 : 90};
     for (let i = 0; i < n; i++) {
       const p = q[i], n0 = N[(i - 1 + n) % n], n1 = N[i];
       const turn = n0[0] * n1[1] - n0[1] * n1[0];

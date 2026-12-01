@@ -2,15 +2,15 @@
   "feature": "datasheets",
   "title": "Datasheets",
   "editorActions": [
-    {"id":"reader","title":"Datasheet Reader","module":"AtriumDatasheetReader"},
-    {"id":"open-pdf","title":"Open Datasheet PDF…","module":"AtriumDatasheetReader"}
+    {"id":"reader","title":"Datasheet Reader","module":"WaffleDatasheetReader"},
+    {"id":"open-pdf","title":"Open Datasheet PDF…","module":"WaffleDatasheetReader"}
   ],
   "mcpAdapter": true,
   "modules": {
     "editor": [
-      "AtriumBase64",
-      "AtriumDatasheetRecord",
-      "AtriumLinkRecord"
+      "WaffleBase64",
+      "WaffleDatasheetRecord",
+      "WaffleLinkRecord"
     ],
     "mcp": [
       "base64",
@@ -72,7 +72,7 @@
       "mcpAdapter": true,
       "modules": {
         "editor": [
-          "AtriumDatasheets"
+          "WaffleDatasheets"
         ]
       },
       "surfaces": [
@@ -185,7 +185,7 @@
       "mcpAdapter": true,
       "modules": {
         "editor": [
-          "AtriumDatasheets"
+          "WaffleDatasheets"
         ]
       },
       "surfaces": [
@@ -240,7 +240,7 @@
       "mcpAdapter": true,
       "modules": {
         "editor": [
-          "AtriumDatasheets"
+          "WaffleDatasheets"
         ]
       },
       "surfaces": [
@@ -286,7 +286,7 @@
       "mcpAdapter": true,
       "modules": {
         "editor": [
-          "AtriumDatasheets"
+          "WaffleDatasheets"
         ]
       },
       "surfaces": [
@@ -337,7 +337,7 @@
       "mcpAdapter": true,
       "modules": {
         "editor": [
-          "AtriumDatasheets"
+          "WaffleDatasheets"
         ]
       },
       "surfaces": [
@@ -384,7 +384,7 @@
       "mcpAdapter": true,
       "modules": {
         "editor": [
-          "AtriumDatasheets"
+          "WaffleDatasheets"
         ]
       },
       "surfaces": [
@@ -431,7 +431,7 @@
       "mcpAdapter": true,
       "modules": {
         "editor": [
-          "AtriumDatasheets"
+          "WaffleDatasheets"
         ]
       },
       "outputKind": "datasheet-snips",

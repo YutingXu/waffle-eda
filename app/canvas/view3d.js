@@ -1,10 +1,10 @@
 "use strict";
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
 // 3D layout view (key 3; key 2 returns to 2D). Loaded on first use by editor.js.
 //
 // No 3D library: a ~40-line shader pair over plain WebGL2 (or WebGL1 with
 // ANGLE_instanced_arrays + OES_element_index_uint). Geometry comes from
-// AtriumSTEP.model/mesh (board prisms with true arcs, generated or boxed
+// WaffleSTEP.model/mesh (board prisms with true arcs, generated or boxed
 // component bodies, optional copper and silk); identical bodies share arrays
 // and are drawn instanced.
 //
@@ -33,7 +33,7 @@ if (!globalThis.AtriumGeometry && typeof require === "function") require("../cor
 // break the board's Component Clearance rule, or simply touch, at the current fold. View options ›
 // Rigid-flex › Preview folded STEP writes the folded STEP export and shows it read back.
 // Pure helpers for tests: math, buildScene, pick.
-globalThis.Atrium3D = (() => {
+globalThis.Waffle3D = (() => {
   const D2R = Math.PI / 180, now = () => globalThis.performance?.now ? performance.now() : Date.now();
 
   // ---------------------------------------------------------------- math (column-major 4x4)
@@ -198,7 +198,7 @@ globalThis.Atrium3D = (() => {
         cpuBytes += p.positions.byteLength + p.normals.byteLength + p.indices.byteLength;
       }
       const M = p.matrix, inst = {kind: p.kind, bodyRecord: p.bodyRecord, id: p.id || null, ref: p.ref || p.name, side: p.side || null, color: p.color, opacity: p.opacity, matrix: M,
-        inv: invert(M), box: globalThis.AtriumGeometry.affine3D.bounds(M, b.box), batch: b, boundsOnly: !!p.boundsOnly};
+        inv: invert(M), box: globalThis.WaffleGeometry.affine3D.bounds(M, b.box), batch: b, boundsOnly: !!p.boundsOnly};
       b.instances.push(inst); triangles += p.indices.length / 3;
       if (p.kind === "component" && !p.sub) parts.push(inst);
       grow(inst.box);
@@ -238,7 +238,7 @@ globalThis.Atrium3D = (() => {
         const tb = rayBox(o, d, inst.box);
         if (!(tb < best.t)) continue;
         if (b.kind !== "component") { test(inst, o, d, 1); continue; }
-        const A = globalThis.AtriumGeometry.affine3D, lo = A.point(inst.inv, o), ld = A.direction(inst.inv, d), l = len(ld);
+        const A = globalThis.WaffleGeometry.affine3D, lo = A.point(inst.inv, o), ld = A.direction(inst.inv, d), l = len(ld);
         test(inst, lo, [ld[0] / l, ld[1] / l, ld[2] / l], 1 / l);
       }
     }
@@ -452,7 +452,7 @@ void main(){
   const COPPER = [0.83, 0.68, 0.32];
   const coveredCopper = mask => mask.map((v, i) => v * 0.68 + COPPER[i] * 0.32);
   const reducedMotion = () => {
-    try { const M = globalThis.AtriumMotion; if (M?.level) return M.level() !== "full"; } catch {}
+    try { const M = globalThis.WaffleMotion; if (M?.level) return M.level() !== "full"; } catch {}
     const m = globalThis.document?.documentElement?.getAttribute("data-motion");
     if (m === "reduce" || m === "off") return true; if (m) return false;
     try { return !!globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches; } catch { return false; }
@@ -461,20 +461,20 @@ void main(){
   // ---------------------------------------------------------------- build cache
   // One entry per board document, dropped a minute after its last view closes.
   const cache = new WeakMap(), dropTimers = new Map();
-  const BODY_MODULES = ["AtriumSTEP", "AtriumBoardShape", "AtriumStackup", "AtriumRigidFlex", "AtriumGeometryMaterial"];
-  const FIT_MODULES = ["AtriumVariants", "AtriumBOM"];
+  const BODY_MODULES = ["WaffleSTEP", "WaffleBoardShape", "WaffleStackup", "WaffleRigidFlex", "WaffleGeometryMaterial"];
+  const FIT_MODULES = ["WaffleVariants", "WaffleBOM"];
   const modulesChanged = (names, refs) => names.some((name, i) => globalThis[name] !== refs[i]);
   const moduleRefs = names => names.map(name => globalThis[name]);
-  const versionsOf = (project, doc, committed) => globalThis.AtriumUndoStore?.documentVersions?.(doc, project, committed) ?? null;
+  const versionsOf = (project, doc, committed) => globalThis.WaffleUndoStore?.documentVersions?.(doc, project, committed) ?? null;
   const nativeBodyKey = asset => asset?.model && !asset.zlib && !asset.stepText
     ? [asset.model.mediaType, asset.model.sha256, asset.model.byteLength].join("/") : null;
   function excludedParts(project, doc) {
-    const excluded = new Set(), include = globalThis.AtriumVariants?.includer(project);
+    const excluded = new Set(), include = globalThis.WaffleVariants?.includer(project);
     if (include) for (const i of doc.items || []) if (i.kind === "part" && !include(i)) excluded.add(i);
     return excluded;
   }
   function meshGeometry(project, doc, revision, versions, c) {
-    const R = globalThis.AtriumResolvedGeometry, U = globalThis.AtriumUndoStore;
+    const R = globalThis.WaffleResolvedGeometry, U = globalThis.WaffleUndoStore;
     if (!R) throw Error("Load the resolved geometry module before requesting a 3D mesh.");
     if (versions || U?.verifiedDocumentVersion?.(doc) != null)
       return R.read({kind: "editor", project, root: doc});
@@ -487,7 +487,7 @@ void main(){
   const profile = (geometry, doc) => geometry.owner({documentId: doc.id, instancePath: [], kind: "board"})
     ?.features.filter(f => f.key.role === "profile").map(({ink, polarity}) => [ink, polarity]) || [];
   function bodyChanges(c, doc, geometry, change) {
-    const parts = new Set(), items = globalThis.AtriumUndoStore?.documentItems?.(doc, c.project)?.byId;
+    const parts = new Set(), items = globalThis.WaffleUndoStore?.documentItems?.(doc, c.project)?.byId;
     let board = !c.profile.length && change.bounds.length > 0;
     for (const owner of change.owners) {
       if (owner.kind === "board") {
@@ -510,7 +510,7 @@ void main(){
   function cachedMesh(project, doc, revision, versions, folder, geometry, build = buildMesh) {
     const c = cache.get(doc);
     if (!c || c.invalid || c.project !== project || c.folder !== folder || modulesChanged(BODY_MODULES, c.bodyModules)) return null;
-    if (c.readyModels || c.pendingModels.some(t => globalThis.AtriumSTEPImport?.cached(t)?.parts?.length)) return null;
+    if (c.readyModels || c.pendingModels.some(t => globalThis.WaffleSTEPImport?.cached(t)?.parts?.length)) return null;
     const old = c.versions, next = geometry.revision;
     const fitterChanged = modulesChanged(FIT_MODULES, c.fitModules);
     if (fitterChanged || old?.assembly !== versions?.assembly) {
@@ -537,8 +537,8 @@ void main(){
     return c;
   }
   function buildMesh(project, doc, revision, versions, folder, geometry, update) {
-    const S = globalThis.AtriumSTEP, t0 = now(), excluded = excludedParts(project, doc);
-    const external = new Set(), M = globalThis.AtriumKiCadModels;
+    const S = globalThis.WaffleSTEP, t0 = now(), excluded = excludedParts(project, doc);
+    const external = new Set(), M = globalThis.WaffleKiCadModels;
     const resolveModel = m3 => {
       if (!/^\$\{KICAD[0-9]*_3DMODEL_DIR\}/i.test(m3.file)) return null;
       const text = M?.cached(m3.file);
@@ -549,7 +549,7 @@ void main(){
       deferBodyModels: true, deferNativeModels: !!folder?.readModel, geometryView: geometry});
     const old = cache.get(doc), same = old?.project === project && old.folder === folder;
     const ready = same ? old.readyModels : null;
-    const getModel = text => ready?.get(text) || globalThis.AtriumSTEPImport?.cached(text);
+    const getModel = text => ready?.get(text) || globalThis.WaffleSTEPImport?.cached(text);
     const pendingModels = [...new Set(model.parts.filter(p => p.source === "model" && !p.model.asset && !getModel(p.model.text)).map(p => p.model.text))];
     // A library publication or an edit can rebuild placements without changing the STEP bytes.
     // Keep only still-referenced verified meshes in this board and folder's existing cache.
@@ -619,7 +619,7 @@ void main(){
           c.model.notes.push(warning);
           if (key) c.bodyWarnings.push(warning);
         } else {
-          const more = globalThis.AtriumSTEP.mesh({board: {bodies: []}, parts, layers: []}, {modelMesh: () => r});
+          const more = globalThis.WaffleSTEP.mesh({board: {bodies: []}, parts, layers: []}, {modelMesh: () => r});
           for (const p of more.parts) c.meshed.parts.push(p);
           c.meshed.stats.parts += more.stats.parts; c.meshed.stats.triangles += more.stats.triangles; c.bodyBytes += bytes;
           if (key) c.nativeBodies.set(key, {mesh: r, bytes});
@@ -643,7 +643,7 @@ void main(){
   // The writer encodes only the current view's dirty films. Tessellation is
   // still sliced, and no work is published until the requested view is current.
   function* layerSteps(c, project, doc, budget = () => Infinity, pause) {
-    const S = globalThis.AtriumSTEP, geometry = c.geometryView, t0 = now();
+    const S = globalThis.WaffleSTEP, geometry = c.geometryView, t0 = now();
     const keys = VIEW_LAYERS.filter(key => c.dirtyLayers.has(key));
     const meshes = new Map(c.layerMeshes), board = {bodies: []};
     for (const key of keys) meshes.set(key, {parts: [], warnings: []});
@@ -691,7 +691,7 @@ void main(){
     const generation = c.layerGeneration;
     let size = 256, deadline;
     const steps = layerSteps(c, project, doc, () => size, () => now() >= deadline);
-    let span = globalThis.AtriumDiagnostics?.performance?.queue("3d", "build"), started = false;
+    let span = globalThis.WaffleDiagnostics?.performance?.queue("3d", "build"), started = false;
     const job = {done: 0, total: 0, timer: 0, cancelled: false, cancel() {
       span?.end("cancelled"); span = null;
       job.cancelled = true; clearTimeout(job.timer); job.timer = 0;
@@ -773,7 +773,7 @@ void main(){
     if (document.querySelector('link[href$="canvas/view3d.css"]')) return;
     const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "canvas/view3d.css"; document.head.append(l);
   }
-  const el = (tag, cls, text) => AtriumNavCommon.classedElement(document, tag, cls, text);
+  const el = (tag, cls, text) => WaffleNavCommon.classedElement(document, tag, cls, text);
   function button(text, title, fn, cls = "v3d-btn") {
     const b = el("button", cls, text); b.type = "button"; if (title) { b.title = title; b.setAttribute("aria-label", title); }
     b.addEventListener("click", e => { e.stopPropagation(); fn(e); }); return b;
@@ -827,7 +827,7 @@ void main(){
     const projectOf = () => ctx.currentProject?.() || ctx.project;
     const openingDoc = openingSpan ? docOf() : null, openingProject = openingSpan ? projectOf() : null;
     function endOpening(outcome) { openingSpan?.end(outcome); openingSpan = null; }
-    const visible = () => !v.closed && globalThis.AtriumPower?.visible?.() !== false && document.visibilityState !== "hidden" &&
+    const visible = () => !v.closed && globalThis.WafflePower?.visible?.() !== false && document.visibilityState !== "hidden" &&
       stage.isConnected && stage.clientWidth > 0 && stage.clientHeight > 0 && !root.hidden;
     const wantLayers = () => opt.copper || opt.silk;
     const completeScene = allowLayerError =>
@@ -863,12 +863,12 @@ void main(){
       viewButton("Flip", "Flip board", ["view3d-flip"], () => command("view3d-flip")),
       viewButton("Fit", "Fit board", ["fit", "fit-objects", "fit-document"], () => command("fit")), optBtn,
       viewButton("2D", "Back to 2D layout", ["view-2d"], back2D, "v3d-2d"));
-    const keys = globalThis.AtriumKeymap;
+    const keys = globalThis.WaffleKeymap;
     function updateShortcuts() {
       const state = {kind: "pcb", tool: "select", canvas: true, view3d: true};
       for (const {b, label, actions} of shortcutButtons) {
         const key = actions.flatMap(a => keys.bindingsFor(a)).find(({key}) => actions.includes(keys.resolve(key, state)))?.key;
-        globalThis.AtriumNavCommon?.shortcutTitle(b, label, key);
+        globalThis.WaffleNavCommon?.shortcutTitle(b, label, key);
       }
     }
     if (keys) updateShortcuts();
@@ -885,12 +885,12 @@ void main(){
     const coll = {on: false, ids: new Set(), findings: [], timer: 0, text: ""};
     let preview = null, previewRequest = 0, previewPending = null, previewController = null;
     function collisionRules(d, project) {
-      const R = globalThis.AtriumRules, set = R?.stored(d, project);
+      const R = globalThis.WaffleRules, set = R?.stored(d, project);
       return set ? R.kit.compile(R.migrate(set), {doc:d, project}).byType.componentClearance : [];
     }
     function runCollisions() {
       if (!coll.on || !visible()) return;
-      const C = globalThis.AtriumCollision3D, d = docOf(), project = projectOf();
+      const C = globalThis.WaffleCollision3D, d = docOf(), project = projectOf();
       if (!C || !d) return;
       const rules = collisionRules(d, project), r = rules[0];
       let res;
@@ -906,7 +906,7 @@ void main(){
     function setCollisions(on) {
       coll.on = on; collBtn.setAttribute("aria-pressed", String(on)); collBtn.classList.toggle("is-on", on);
       if (!on) { coll.ids = new Set(); coll.findings = []; coll.text = ""; colorsDirty = true; hudText(); invalidate(); return Promise.resolve(null); }
-      const L = globalThis.AtriumLazy, ready = globalThis.AtriumCollision3D ? Promise.resolve() : L ? L.need("AtriumCollision3D") : Promise.reject(Error("unavailable"));
+      const L = globalThis.WaffleLazy, ready = globalThis.WaffleCollision3D ? Promise.resolve() : L ? L.need("WaffleCollision3D") : Promise.reject(Error("unavailable"));
       return ready.then(() => { runCollisions(); return coll.findings; }, e => { coll.text = "Collisions need the 3D collision module: " + e.message; hudText(); return null; });
     }
     const collisionsSoon = () => { if (!coll.on || !visible()) return; clearTimeout(coll.timer); coll.timer = setTimeout(runCollisions, fold.anim ? 120 : 0); };
@@ -918,10 +918,10 @@ void main(){
       previewPending = null;
       if (!on) { preview = null; rebuild({force: true}); hudText(); invalidate(); return null; }
       if (!visible()) return null;
-      const d = docOf(), project = projectOf(), S = globalThis.AtriumSTEP, L = globalThis.AtriumLazy;
+      const d = docOf(), project = projectOf(), S = globalThis.WaffleSTEP, L = globalThis.WaffleLazy;
       const current = () => !v.closed && request === previewRequest && docOf() === d && projectOf() === project;
       hud.textContent = "Writing the folded STEP export…";
-      if (!globalThis.AtriumSTEPImport && L) await L.need("AtriumSTEPImport");
+      if (!globalThis.WaffleSTEPImport && L) await L.need("WaffleSTEPImport");
       if (!current()) return null;
       if (!visible()) {
         previewPending = () => { if (current()) setPreview(true).catch(e => { hud.textContent = "STEP preview failed: " + e.message; }); };
@@ -934,7 +934,7 @@ void main(){
       catch (error) { if (controller.signal.aborted) return null; throw error; }
       finally { if (previewController === controller) previewController = null; }
       if (!current()) return null;
-      const res = await globalThis.AtriumSTEPImport.load(out.text);
+      const res = await globalThis.WaffleSTEPImport.load(out.text);
       if (!current()) return null;
       const show = () => {
         if (!current()) return null;
@@ -952,7 +952,7 @@ void main(){
     }
     function foldedParts(c, d, project, layers) {
       foldSrc = {c, d, project, layers};
-      const all = [...c.meshed.parts, ...(layers || [])], F = globalThis.AtriumFlexFold, ref3d = globalThis.AtriumMCADStep?.sceneParts?.(d) || []; // the MCAD enclosure (mcad-step.js) never folds
+      const all = [...c.meshed.parts, ...(layers || [])], F = globalThis.WaffleFlexFold, ref3d = globalThis.WaffleMCADStep?.sceneParts?.(d) || []; // the MCAD enclosure (mcad-step.js) never folds
       let has = false;
       try { has = !!F?.hasBends(d); } catch { has = false; }
       foldBtn.hidden = !has;
@@ -971,13 +971,13 @@ void main(){
       const to = Math.max(0, Math.min(1, +t || 0));
       foldBtn.setAttribute("aria-pressed", String(to > 0)); foldBtn.textContent = to > 0 ? "Unfold" : "Fold";
       if (!animate || reducedMotion() || !globalThis.requestAnimationFrame) { fold.anim = null; fold.t = to; refold(); return fold.t; }
-      const groups = (() => { try { return globalThis.AtriumFlexFold.plan(foldSrc.d, null, {thickness: foldSrc.c.model.board.thickness}).groups; } catch { return 1; } })();
+      const groups = (() => { try { return globalThis.WaffleFlexFold.plan(foldSrc.d, null, {thickness: foldSrc.c.model.board.thickness}).groups; } catch { return 1; } })();
       fold.anim = {from: fold.t, to, start: now(), ms: 900 * Math.max(1, groups) * Math.abs(to - fold.t)};
       requestFrame();
       return to;
     }
     function togglePop(force, restoreFocus = false) {
-      const open = force ?? pop.hidden, surface = globalThis.AtriumSurfaceMotion;
+      const open = force ?? pop.hidden, surface = globalThis.WaffleSurfaceMotion;
       if (surface) surface.popover(pop, open);
       else pop.hidden = !open;
       optBtn.setAttribute("aria-expanded", String(open));
@@ -1049,9 +1049,9 @@ void main(){
       }
       pop.append(sec("Tools"));
       const tools = el("div", "v3d-pop-actions");
-      const shortcut = globalThis.AtriumKeymap?.hintKey?.("measure", "pcb"), measureLabel = "Measure the distance between two points";
+      const shortcut = globalThis.WaffleKeymap?.hintKey?.("measure", "pcb"), measureLabel = "Measure the distance between two points";
       const measureButton = button(measure ? "Stop measuring" : "Measure", measureLabel, () => { toggleMeasure(); renderPop(); }, "ui-button");
-      globalThis.AtriumNavCommon?.shortcutTitle(measureButton, measureLabel, shortcut);
+      globalThis.WaffleNavCommon?.shortcutTitle(measureButton, measureLabel, shortcut);
       measureButton.dataset.size = "sm"; measureButton.dataset.v3dControl = "measure"; measureButton.setAttribute("aria-pressed", String(!!measure));
       const shot = button("Screenshot…", "Save the view as PNG", () => screenshot(), "ui-button"); shot.dataset.size = "sm";
       tools.append(measureButton, shot);
@@ -1070,7 +1070,7 @@ void main(){
       else { built.mesh?.layerJob?.cancel(); hudText(); }
     }
     function stopJournalWait() {
-      if (journalIdle) globalThis.AtriumIdle?.cancel(journalIdle);
+      if (journalIdle) globalThis.WaffleIdle?.cancel(journalIdle);
       clearTimeout(journalTimer);
       journalIdle = journalTimer = 0;
     }
@@ -1078,7 +1078,7 @@ void main(){
       if (journalTimer) return;
       // The undo writer already has an idle callback. Let it publish the exact
       // range first, with a conservative rebuild if no committed read arrives.
-      journalIdle = globalThis.AtriumIdle?.idle(() => {
+      journalIdle = globalThis.WaffleIdle?.idle(() => {
         journalIdle = 0;
         if (visible() && versionsOf(projectOf(), docOf())) rebuild();
       }, {timeout: 420}) || 0;
@@ -1098,11 +1098,11 @@ void main(){
     }
     async function externalModelsSoon(c, d, project) {
       if (!c.external.size || c.loadingExternal) return;
-      const L = globalThis.AtriumLazy, current = () => visible() && cache.get(d) === c && docOf() === d && projectOf() === project;
+      const L = globalThis.WaffleLazy, current = () => visible() && cache.get(d) === c && docOf() === d && projectOf() === project;
       c.loadingExternal = true;
       let loaded = false;
       try {
-        const M = globalThis.AtriumKiCadModels || await L?.need("AtriumKiCadModels");
+        const M = globalThis.WaffleKiCadModels || await L?.need("WaffleKiCadModels");
         if (!M?.list().length) { c.external.clear(); return; }
         for (const file of c.external) {
           if (!current()) break;
@@ -1129,7 +1129,7 @@ void main(){
       const current = () => visible() && docOf() === d && projectOf() === c.project &&
         ctx.folder?.() === c.folder && cache.get(d) === c;
       bodyJob = job;
-      Promise.resolve(globalThis.AtriumSTEPImport || globalThis.AtriumLazy?.need("AtriumSTEPImport")).then(I => {
+      Promise.resolve(globalThis.WaffleSTEPImport || globalThis.WaffleLazy?.need("WaffleSTEPImport")).then(I => {
         if (!I || controller.signal.aborted || !current()) return;
         return loadBodyMeshes(c, I, {signal: controller.signal, selected, current, update: () => refreshSoon(d)});
       }).catch(e => {
@@ -1145,12 +1145,12 @@ void main(){
     }
     function modelsSoon(c, d, project) {
       if (!c.pendingModels.length || c.loadingModels) return;
-      const L = globalThis.AtriumLazy, importer = globalThis.AtriumSTEPImport;
+      const L = globalThis.WaffleLazy, importer = globalThis.WaffleSTEPImport;
       if (!importer && !L) return;
       const current = () => visible() && alive(v) && cache.get(d) === c && docOf() === d && projectOf() === project;
       const pending = c.pendingModels;
       c.loadingModels = true;
-      (importer ? Promise.resolve(importer) : L.need("AtriumSTEPImport"))
+      (importer ? Promise.resolve(importer) : L.need("WaffleSTEPImport"))
         .then(async I => {
           const results = [];
           // Do not queue work on the shared importer after this view stops needing it.
@@ -1203,8 +1203,8 @@ void main(){
       if (previewPending) { const apply = previewPending; previewPending = null; apply(); }
       if (preview && !force) { if (built.doc === d && built.project === project) return; preview = null; }
       const same = built.doc === d && built.project === project;
-      const nav = globalThis.AtriumNavHost, host = nav?.project?.() === project && nav.boardGeometry ? nav : null;
-      const t = now(), perf = globalThis.AtriumDiagnostics?.performance;
+      const nav = globalThis.WaffleNavHost, host = nav?.project?.() === project && nav.boardGeometry ? nav : null;
+      const t = now(), perf = globalThis.WaffleDiagnostics?.performance;
       let c, span;
       const build = perf ? (...args) => {
         span = perf.begin("3d", "build");
@@ -1212,7 +1212,7 @@ void main(){
       } : buildMesh;
       try {
         const versions = versionsOf(project, d, true);
-        if (!host && !fallback && same && built.revision !== revision && !versions && globalThis.AtriumUndoStore?.root() === project) {
+        if (!host && !fallback && same && built.revision !== revision && !versions && globalThis.WaffleUndoStore?.root() === project) {
           waitForJournal();
           return;
         }
@@ -1296,7 +1296,7 @@ void main(){
         for (const x of b.instances) {
           if (!visibleInst(x)) continue;
           let c = x.kind === "board" ? mask : x.kind === "copper" && opt.board ? covered : x.color || [0.5, 0.5, 0.5], a = x.kind === "board" ? opt.boardOpacity : x.kind === "enclosure" ? 0.3 : x.opacity ?? 1;
-          if (x.id && (coll.ids.has(x.id) || globalThis.AtriumMCADPanel?.flagged?.(x.id))) c = c.map((v, i) => v * 0.2 + errC[i] * 0.8);
+          if (x.id && (coll.ids.has(x.id) || globalThis.WaffleMCADPanel?.flagged?.(x.id))) c = c.map((v, i) => v * 0.2 + errC[i] * 0.8);
           if (x.id && selected.has(x.id)) c = c.map((v, i) => v * 0.35 + selC[i] * 0.65);
           if (x === hover) c = c.map(v => v + (1 - v) * 0.28);
           x.rgba = [c[0], c[1], c[2], a]; list.push(x);
@@ -1308,7 +1308,7 @@ void main(){
     }
     function cssVar(n) { try { return getComputedStyle(root).getPropertyValue(n).trim(); } catch { return ""; } }
     function background() {
-      const sys = globalThis.AtriumPCBAppearance?.system;
+      const sys = globalThis.WafflePCBAppearance?.system;
       return rgb(sys?.workspace || cssVar("--canvas-bg") || "#1e1e1e", [0.12, 0.12, 0.12]);
     }
 
@@ -1316,7 +1316,7 @@ void main(){
     function invalidate() { dirty = true; requestFrame(); }
     function requestFrame() {
       if (rafId || !globalThis.requestAnimationFrame || !visible()) return;
-      if (scene && dirty) queuedDraw = globalThis.AtriumDiagnostics?.performance?.queue("3d", "draw");
+      if (scene && dirty) queuedDraw = globalThis.WaffleDiagnostics?.performance?.queue("3d", "draw");
       rafId = requestAnimationFrame(tick);
     }
     function endQueuedDraw(outcome) { const span = queuedDraw; queuedDraw = null; span?.end(outcome); }
@@ -1357,7 +1357,7 @@ void main(){
       if (!scene) return;
       let span = queuedDraw; queuedDraw = null;
       if (span) span.start();
-      else span = globalThis.AtriumDiagnostics?.performance?.begin("3d", "draw");
+      else span = globalThis.WaffleDiagnostics?.performance?.begin("3d", "draw");
       try { paintFrame(); }
       catch (error) {
         span?.end("failed");
@@ -1377,7 +1377,7 @@ void main(){
     function paintFrame() {
       const t = now(), dpr = pixelRatio(), cssSize = size(), [cw, ch] = cssSize;
       const w = Math.max(1, Math.round(cw * dpr)), h = Math.max(1, Math.round(ch * dpr));
-      globalThis.AtriumCanvas.resizeBacking(canvas, w, h);
+      globalThis.WaffleCanvas.resizeBacking(canvas, w, h);
       if (colorsDirty) colors();
       const m = matrices(cam, w / h, scene.sphere, clearanceOf(frame(cam).eye, scene.batches, visibleInst));
       const light = add(add(m.back, m.right, -0.45), m.up, 0.55), ll = len(light);
@@ -1528,7 +1528,7 @@ void main(){
       const url = canvas.toDataURL("image/png"), bin = atob(url.slice(url.indexOf(",") + 1)), bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       const name = String(docOf()?.name || "board").replace(/[\\/:*?"<>|\x00-\x1f]/g, "-").trim() + " 3D.png";
-      try { if (await (ctx.exportFile || globalThis.AtriumIO?.exportFile)?.(name, bytes)) ctx.info?.("Saved " + name + " (" + canvas.width + "×" + canvas.height + ")"); }
+      try { if (await (ctx.exportFile || globalThis.WaffleIO?.exportFile)?.(name, bytes)) ctx.info?.("Saved " + name + " (" + canvas.width + "×" + canvas.height + ")"); }
       catch (e) { ctx.info?.("Screenshot failed: " + e.message); }
       return bytes;
     }
@@ -1633,7 +1633,7 @@ void main(){
       e.preventDefault();
       if (!scene || gesture || touches.size) return;
       // Keep the 3D pixel-wheel convention when the host supplies no device signal.
-      const packet = globalThis.AtriumCamera.wheelPacket(e, 40, true);
+      const packet = globalThis.WaffleCamera.wheelPacket(e, 40, true);
       if (!packet) return;
       const {steps, detent} = packet, modified = e.ctrlKey || e.metaKey, speed = e.ctrlKey ? 0.01 : 0.0015;
       if (steps?.length > 1 && (modified || !e.shiftKey)) {
@@ -1709,9 +1709,9 @@ void main(){
       visibilityChanged();
     }) : null;
     ro?.observe(stage);
-    const offPower = globalThis.AtriumPower?.onChange?.(visibilityChanged);
+    const offPower = globalThis.WafflePower?.onChange?.(visibilityChanged);
     if (!offPower) document.addEventListener?.("visibilitychange", visibilityChanged);
-    const offTheme = globalThis.AtriumPCBAppearance?.onChange?.(() => invalidate());
+    const offTheme = globalThis.WafflePCBAppearance?.onChange?.(() => invalidate());
     const onTheme = () => { colorsDirty = true; invalidate(); };
     globalThis.addEventListener?.("atrium-theme", onTheme);
     const onLost = e => {
@@ -1842,7 +1842,7 @@ void main(){
       if (typeof CustomEvent === "function") globalThis.dispatchEvent(new CustomEvent("atrium-command", {detail: "step"}));
     }, "ui-button"); exp.dataset.variant = "primary";
     const back = button("Back to 2D", "Back to 2D layout", () => { v.close(); if (typeof CustomEvent === "function") globalThis.dispatchEvent(new CustomEvent("atrium-command", {detail: "view-2d"})); }, "ui-button");
-    globalThis.AtriumNavCommon?.shortcutTitle(back, "Back to 2D layout", globalThis.AtriumKeymap?.hintKey?.("view-2d", "pcb"));
+    globalThis.WaffleNavCommon?.shortcutTitle(back, "Back to 2D layout", globalThis.WaffleKeymap?.hintKey?.("view-2d", "pcb"));
     box.append(el("h2", null, "3D view needs WebGL"), el("p", null, "This system has neither WebGL 2 nor WebGL 1 with instancing and 32-bit indices, so the 3D view cannot run here. Export the board as STEP and open it in an MCAD viewer instead."), el("div", "v3d-actions"));
     box.lastChild.append(back, exp);
     v.root.querySelector(".v3d-hud")?.remove();
@@ -1855,13 +1855,13 @@ void main(){
 
   // ---------------------------------------------------------------- module API
   function open(ctx) {
-    if (!ctx?.stage) throw Error("Atrium3D.open needs a stage element.");
-    if (!globalThis.AtriumSTEP) { ctx.info?.("3D needs the STEP geometry module."); return null; }
+    if (!ctx?.stage) throw Error("Waffle3D.open needs a stage element.");
+    if (!globalThis.WaffleSTEP) { ctx.info?.("3D needs the STEP geometry module."); return null; }
     const have = viewers.get(ctx.stage);
     if (have && !have.closed) { have.command?.("view-3d"); return have; }
-    const s = ctx.stage, perf = globalThis.AtriumDiagnostics?.performance;
+    const s = ctx.stage, perf = globalThis.WaffleDiagnostics?.performance;
     const span = perf && s.isConnected && s.clientWidth > 0 && s.clientHeight > 0 &&
-      globalThis.AtriumPower?.visible?.() !== false && document.visibilityState !== "hidden" ? perf.begin("3d", "load") : null;
+      globalThis.WafflePower?.visible?.() !== false && document.visibilityState !== "hidden" ? perf.begin("3d", "load") : null;
     let v;
     try { ensureCSS(); v = createViewer(ctx, span); }
     catch (error) { span?.end("failed"); throw error; }

@@ -14,18 +14,18 @@ async function main() {
     await page.goto(pathToFileURL(path.resolve(__dirname,"../../app/index.html")).href);
     await page.getByRole("button",{name:"Continue to editor",exact:true}).click();
     const summary = await page.evaluate(async files => {
-      const host = AtriumNavHost, before = host.project(), H = AtriumHierarchy;
+      const host = WaffleNavHost, before = host.project(), H = WaffleHierarchy;
       const selected = files.map(f => new File([Uint8Array.from(atob(f.bytes), c => c.charCodeAt(0))],f.name));
       await host.openFiles(selected);
       const p = host.project();
       const check = (v,label) => {if (!v) throw Error("Projects corpus step " + label);};
       check(p !== before && p.documents.some(d => d.items.length), "open");
-      await AtriumLazy.need(["AtriumRules","AtriumProjectTree","AtriumProjectConnections","AtriumUndoStore"]);
+      await WaffleLazy.need(["WaffleRules","WaffleProjectTree","WaffleProjectConnections","WaffleUndoStore"]);
       // Adopt freshly imported source copper before measuring the edit, just as
       // the compatibility corpus does. This first-use conversion is independent of browsing.
       for (const doc of p.documents) if (doc.kind === "pcb" && doc.pcbDrawing?.sourceFill)
-        AtriumPolygonPour.adopt(doc, host.defs(), {project:p});
-      AtriumUndoStore.sync(p);
+        WafflePolygonPour.adopt(doc, host.defs(), {project:p});
+      WaffleUndoStore.sync(p);
       const beforeEdits = JSON.stringify(p);
       const button = document.querySelector('[data-project-menu="more"]'), tree = document.getElementById("documents");
       const scope = H.scopeSetting(p), effective = H.effectiveScope(p, scope);
@@ -60,7 +60,7 @@ async function main() {
         check(H.scopeSetting(p) === scope && !document.getElementById("project-scope-notice"), "scope undo");
       }
       check(JSON.stringify(p) === beforeEdits, "options retention");
-      const port = AtriumSchObjects.make("port",[0,0],{text:"TEST_SCOPE",io:"input"});
+      const port = WaffleSchObjects.make("port",[0,0],{text:"TEST_SCOPE",io:"input"});
       host.edit(() => first.items.push(port),"Test port",[{doc:first,items:[port]}]);
       check(!document.getElementById("project-scope-notice") && H.scopeSetting(p) === scope, "post-import edit");
       host.act("undo"); check(JSON.stringify(p) === beforeEdits, "edit undo");

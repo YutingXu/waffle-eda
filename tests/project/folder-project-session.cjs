@@ -14,9 +14,9 @@ require("../../app/editor/i18n.js");
 require("../../app/project/editor-files.js");
 require("../../app/checks/diagnostics.js");
 
-const F = AtriumFolderProjectEngine, C = AtriumFolderProject;
+const F = WaffleFolderProjectEngine, C = WaffleFolderProject;
 const encode = text => new TextEncoder().encode(text);
-const codec = AtriumFormat2;
+const codec = WaffleFormat2;
 const make = (header, children) => codec.create({formatVersion: "2.0", ...header}, children);
 const model = {
   parse: codec.parse,
@@ -155,18 +155,18 @@ globalThis.__testDone = (async () => {
   const disk = mock(), acknowledgements = [];
   let p;
   disk.host.finishedOpening = ok => acknowledgements.push(ok);
-  globalThis.AtriumHost = disk.host;
+  globalThis.WaffleHost = disk.host;
   try {
     const folderUI = async () => ({async open(folder) {
       p = await C.open(folder,{host:disk.host,workerFactory});
       return true;
     }});
     const selection = [{name:disk.manifest,folderProject:disk.open}];
-    assert.equal(await AtriumEditorFiles.open(selection,{},{
+    assert.equal(await WaffleEditorFiles.open(selection,{},{
       folderUI, folderContext:()=>({}), info(){}
     }),true);
     assert.deepEqual(acknowledgements,[true],"the native open is acknowledged after the session opens");
-  } finally {delete globalThis.AtriumHost;}
+  } finally {delete globalThis.WaffleHost;}
   assert.deepEqual(disk.reads,[disk.manifest,disk.doc(1),"libraries/part.wlib"]);
   assert.equal(p.project.documents.length,1);
   assert.equal(p.documents().length,6);
@@ -180,8 +180,8 @@ globalThis.__testDone = (async () => {
   assert.equal(p.dirty,false,"hydrating documents does not create edits");
   const a = p.project.documents.find(d=>d.id==="doc-1"), b = p.project.documents.find(d=>d.id==="doc-2");
   const change = (d,x) => ({id:d.id,kind:d.kind,put:[{...d.items[0],x}]});
-  const recording = AtriumDiagnostics.startPerformance();
-  const counts = (component, operation) => AtriumDiagnostics.performanceSnapshot().rows
+  const recording = WaffleDiagnostics.startPerformance();
+  const counts = (component, operation) => WaffleDiagnostics.performanceSnapshot().rows
     .find(row => row.component === component && row.operation === operation)?.counts;
   assert.equal((await p.save()).clean,true);
   assert.equal(counts("save","save"),undefined,"an unchanged project never pretends to write");
@@ -309,10 +309,10 @@ globalThis.__testDone = (async () => {
     assert.equal(counts("save","save").completed,completed + 1);
     assert.equal(counts("save","save").durable,durable,"an in-memory save never claims a native receipt");
     recording.stop();
-    const stopped = AtriumDiagnostics.performanceSnapshot();
+    const stopped = WaffleDiagnostics.performanceSnapshot();
     temporary.record([change(temporary.project.documents[0],19)]);
     await temporary.save();
-    assert.deepEqual(AtriumDiagnostics.performanceSnapshot(),stopped,"a Save after recording stops adds no diagnostic sample");
+    assert.deepEqual(WaffleDiagnostics.performanceSnapshot(),stopped,"a Save after recording stops adds no diagnostic sample");
   } finally { await temporary.close(); recording.stop(); }
   console.log("PASS visible-only folder open, six boards, coherent leases, document scope, Undo, concurrent Save, atomic asset and Save All");
 })().catch(error=>{console.error(error);process.exitCode=1;});

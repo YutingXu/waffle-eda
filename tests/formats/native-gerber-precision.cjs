@@ -4,9 +4,9 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), path = re
 for (const name of ["model","source-file","sexpr","format-2-codec","format-2-units","format-2-values","format-2-model",
   "translator-precision","import-sidecars","import-reports","undo-store"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 require("../../app/translator-worker-modules.js");
-for (const file of AtriumTranslatorWorkerModules["polygon-pour"]) require(require("../support/app-source-paths.cjs").appFile(file));
+for (const file of WaffleTranslatorWorkerModules["polygon-pour"]) require(require("../support/app-source-paths.cjs").appFile(file));
 const cleanup = require("../support/import-worker.cjs")({client:true});
-const C = AtriumTranslatorClient, M = AtriumFormat2Model, S = AtriumImportSidecars, R = AtriumImportReports;
+const C = WaffleTranslatorClient, M = WaffleFormat2Model, S = WaffleImportSidecars, R = WaffleImportReports;
 const date = "2026-06-15T12:00:00Z";
 const fixture = path.join(__dirname,"../fixtures/altium/pidp11-io-expander");
 const names = ["PCB-PiDP11IOExpander.PrjPcb","PiDP11IOExpander.SchDoc","PiDP11IOExpander.PcbDoc"];
@@ -18,9 +18,9 @@ const plot = async p => {
 const gp07 = film => film.split("\n").filter(line => /^X2717869[89]Y15087600D0[12]\*$/.test(line));
 const legs = film => [film.GTO, film.GBO];
 function reopen(saved) {
-  const p = M.manifest(M.parse(AtriumFormat2.serialize(saved.manifest))).project;
+  const p = M.manifest(M.parse(WaffleFormat2.serialize(saved.manifest))).project;
   for (const m of saved.files) {
-    const f = M.parse(AtriumFormat2.serialize(m.file));
+    const f = M.parse(WaffleFormat2.serialize(m.file));
     if (f.header.kind === "schematic" || f.header.kind === "pcb") {
       const ref = M.manifest(saved.manifest).members.find(row => row.id === f.header.id);
       p.documents.push(M.document(f, {name:ref.name || path.basename(ref.path,path.extname(ref.path))}));
@@ -54,9 +54,9 @@ async function main() {
   assert.ok(gp07(oracle.GTL).every(line => line.startsWith("X27178699")));
   assert.ok(gp07(without.GTL).every(line => line.startsWith("X27178698")));
   const session = {}, folder = {ensureImportReports:async () => R.installRetained(session,[restored])};
-  globalThis.AtriumNavHost = {folderProject:() => folder,project:() => project,fileSession:() => session,
+  globalThis.WaffleNavHost = {folderProject:() => folder,project:() => project,fileSession:() => session,
     edit:apply => apply(),on(){},registerAction(){}};
-  R.attach(AtriumNavHost);
+  R.attach(WaffleNavHost);
   const film = await plot(project);
   assert.deepEqual(legs(film),legs(oracle));
   assert.deepEqual(gp07(film.GTL),gp07(oracle.GTL));
@@ -67,14 +67,14 @@ async function main() {
   project.parameters = {...project.parameters, "Bench check":"Unrelated edit"};
   assert.deepEqual(legs(await plot(project)),legs(oracle));
 
-  const history = [], redo = [], U = AtriumUndoStore;
+  const history = [], redo = [], U = WaffleUndoStore;
   const board = boardOf(project), label = board.items.find(i => i.kind === "label" && i.text === "GP0");
   const bottom = board.items.find(i => i.kind === "label" && i.text === ".ProjectURL");
   const track = board.items.find(i => i.kind === "track" && i.net === "GP0.7" &&
     i.points.some(([x]) => x === 27.178698));
   assert.ok(label && bottom && track);
   const originalWidth = label.sourceTextBox.width;
-  const precision = groups => AtriumTranslatorPrecision.forExport(project,groups,"gerber").item(board,label);
+  const precision = groups => WaffleTranslatorPrecision.forExport(project,groups,"gerber").item(board,label);
   // A draft edit inside the same native nanometre and any competing import binding
   // must give the exact field back to the author. Plotting cannot edit the document.
   const sourceWidth = boardOf(source).items.find(i => i.id === label.id).sourceTextBox.width;

@@ -4,8 +4,8 @@
 // owns a separate scratch project and clipboard for the life of that MCP connection.
 (() => {
   const G = globalThis;
-  const H = () => G.AtriumHistorySession;
-  const C = () => G.AtriumClipHistory;
+  const H = () => G.WaffleHistorySession;
+  const C = () => G.WaffleClipHistory;
   let editor, scratch;
 
   function active(context) {
@@ -13,7 +13,7 @@
       if (!scratch) throw Error("Open an MCP history session on the bound design first.");
       return scratch;
     }
-    const host = G.AtriumNavHost;
+    const host = G.WaffleNavHost;
     if (!host?.project?.() || !host.undoSteps) throw Error("Open a design in Waffle first.");
     if (editor?.host !== host) editor = {host, session:H().bind(host)};
     return editor;
@@ -21,7 +21,7 @@
   function record(args, {host}) {
     const p = host.project(), proposal = {format:"atrium-ai", version:2, project:p.name,
       ops:args.ops, document_ids:p.documents.map(d => d.id)};
-    return {applied:G.AtriumProposal.applyChecked(p,proposal,{validate:G.Atrium.validate,
+    return {applied:G.WaffleProposal.applyChecked(p,proposal,{validate:G.Waffle.validate,
       edit:(fn,_,hint,scope) => host.edit(fn,args.label,hint,scope)})};
   }
   function getDocument(host, id) {
@@ -31,9 +31,9 @@
   }
   function clipboardCopy(args, context) {
     const {host} = active(context), doc = getDocument(host,args.documentId), ids = args.itemIds || host.selection?.() || [];
-    const clip = G.AtriumEditSelection.capture(doc,host.defs(),new Set(ids),false,host.project().blobs,host.project());
+    const clip = G.WaffleEditSelection.capture(doc,host.defs(),new Set(ids),false,host.project().blobs,host.project());
     if (!clip) throw Error("The selected document contains none of those clipboard objects.");
-    const entry = C().recordSelection({clip,packet:G.AtriumSelectionClipboard.encode(clip,G.Atrium.id()),owner:doc},doc.name,
+    const entry = C().recordSelection({clip,packet:G.WaffleSelectionClipboard.encode(clip,G.Waffle.id()),owner:doc},doc.name,
       context.source === "mcp" ? null : host.folderProject?.());
     if (!entry) throw Error("The clipboard entry exceeds the size limit.");
     return entry;
@@ -53,23 +53,23 @@
       let plan, ids=[];
       try {
         if (!isCurrent()) throw Error("The document changed while preparing the clipboard entry.");
-        plan=G.AtriumEditSelection.prepare(owner,doc,clip,host.defs());
+        plan=G.WaffleEditSelection.prepare(owner,doc,clip,host.defs());
         const applied=host.edit(()=>{ids=plan.commit([args.x,args.y]);}, "Paste from clipboard",
           ()=>[{doc,items:ids},{library:true}], {documents:[doc.id],items:[]});
         return {ids:applied===false?[]:ids};
       } finally {
         if (plan) plan.cancel?.();
-        else G.AtriumClipboardMedia?.cancelClip(clip);
+        else G.WaffleClipboardMedia?.cancelClip(clip);
       }
     };
     // MCP keeps asset references in its bound scratch design without transferring original bytes.
     if (context.source === "mcp") return apply();
-    if (session?.canEdit?.(doc.id) === false || G.AtriumCollabLock?.guard(doc.id)) return {ids:[]};
-    return Promise.resolve(G.AtriumEditSelection.demand(clip))
+    if (session?.canEdit?.(doc.id) === false || G.WaffleCollabLock?.guard(doc.id)) return {ids:[]};
+    return Promise.resolve(G.WaffleEditSelection.demand(clip))
       .then(()=>C().prepareAssets(args.entry,clip,{target:host,document:doc,isCurrent})).then(apply);
   }
   function compareModels(before, after, args) {
-    const ops = G.AtriumProposal.diff(before || {name:after.name, documents:[], library:[]},after);
+    const ops = G.WaffleProposal.diff(before || {name:after.name, documents:[], library:[]},after);
     const result = H().page(ops,args);
     return {...result, beforeExists:!!before, items:result.items.map(op => ({op:op.op, target:op.target,
       documentId:op.document ?? null, id:op.id ?? op.value?.id ?? null, path:op.path ?? null}))};
@@ -86,14 +86,14 @@
   }
   async function editorGit(id,args,context) {
     const {host} = active(context);
-    const L = G.AtriumLazy;
-    await L.need(["AtriumGitPicker", "AtriumProjectHistoryData"]);
-    const source = G.AtriumProjectHistoryData.source(G.AtriumGit);
+    const L = G.WaffleLazy;
+    await L.need(["WaffleGitPicker", "WaffleProjectHistoryData"]);
+    const source = G.WaffleProjectHistoryData.source(G.WaffleGit);
     try {
       if (id === "git-list") return await source.query("projectLog",
         {limit:args.limit ?? 50, skip:args.offset ?? 0, ...(args.snapshot?{snapshot:args.snapshot}:{})});
       if (id === "git-branch") {
-        if (G.AtriumHost?.historyPath) throw Error("Imported source history is read-only.");
+        if (G.WaffleHost?.historyPath) throw Error("Imported source history is read-only.");
         return await source.query("createBranch",{revision:args.revision,name:args.name,confirm:args.confirm});
       }
       const {project:before} = await source.project(args.revision);
@@ -109,7 +109,7 @@
   }
 
   const write = run => (args,context) => context.mode === "write" ? run(args,context) : {requiresWrite:true};
-  G.AtriumButter.register("visualHistory", {
+  G.WaffleButter.register("visualHistory", {
     "session-open":write((_,context) => {
       if (context.source !== "mcp") throw Error("The editor already has an active Undo session.");
       if (scratch) throw Error("Close the existing MCP history session before opening another.");
@@ -122,7 +122,7 @@
       active(context);
       scratch = undefined;
       C().clear(true);
-      G.AtriumUndoStore.reset();
+      G.WaffleUndoStore.reset();
       return {state:"closed"};
     }),
     "record-edit":write((args,context) => record(args,active(context))),

@@ -133,22 +133,22 @@ h1,h2,h3,h4,p {margin:0}
 }
 .menu-items {max-inline-size:round(down,min(300px,85vw),1px)}
 .appbar-leading > [data-caption-drag] {display:none}
-:root[data-atrium-native-titlebar=macos] .appbar {padding-left:max(var(--s-6),var(--macos-caption-inset,0px));padding-right:max(var(--s-6),var(--macos-caption-right-inset,0px));min-block-size:max(var(--appbar-height),var(--macos-caption-height,0px))}
+:root[data-waffle-native-titlebar=macos] .appbar {padding-left:max(var(--s-6),var(--macos-caption-inset,0px));padding-right:max(var(--s-6),var(--macos-caption-right-inset,0px));min-block-size:max(var(--appbar-height),var(--macos-caption-height,0px))}
 /* The blank caption moves the window: the macOS host owns its mouse events, and on Windows
    window-caption.js hands a press on it to the host. */
-:root:is([data-atrium-native-titlebar=macos],[data-atrium-native-titlebar=windows]) .appbar-leading > [data-caption-drag] {display:block;flex:1 0 var(--s-24);align-self:stretch}
+:root:is([data-waffle-native-titlebar=macos],[data-waffle-native-titlebar=windows]) .appbar-leading > [data-caption-drag] {display:block;flex:1 0 var(--s-24);align-self:stretch}
 /* Windows: the page draws the caption (native/windows/window-caption.js). The window controls take the
    top right of the band, as on Windows 11; the app bar keeps its content clear of them. The top edge is
    a resizing band; Windows keeps its own resizing frame on the other edges. */
-:root[data-atrium-native-titlebar=windows] {
+:root[data-waffle-native-titlebar=windows] {
   --windows-caption-height:var(--chrome-menu-height);--windows-caption-button-width:46px;
   --windows-caption-right-inset:calc(3 * var(--windows-caption-button-width) + var(--s-6));
   --windows-resize-band:5px;--windows-resize-corner:16px;
 }
-:root[data-atrium-native-titlebar=windows][data-window-full-screen] {--windows-caption-height:0px;--windows-caption-right-inset:0px}
-:root[data-atrium-native-titlebar=windows] .appbar {padding-right:max(var(--s-6),var(--windows-caption-right-inset));min-block-size:max(var(--appbar-height),var(--windows-caption-height))}
+:root[data-waffle-native-titlebar=windows][data-window-full-screen] {--windows-caption-height:0px;--windows-caption-right-inset:0px}
+:root[data-waffle-native-titlebar=windows] .appbar {padding-right:max(var(--s-6),var(--windows-caption-right-inset));min-block-size:max(var(--appbar-height),var(--windows-caption-height))}
 .window-caption {display:none}
-:root[data-atrium-native-titlebar=windows] .window-caption {display:contents}
+:root[data-waffle-native-titlebar=windows] .window-caption {display:contents}
 .window-controls {position:fixed;inset:0 0 auto auto;z-index:var(--z-top);display:flex;block-size:var(--windows-caption-height);
   margin:0;padding:0;border:0;background:transparent;color:inherit;overflow:visible}
 /* Library buttons (app/ui/controls.css) with a caption button's size and glyphs; Close fills with the theme's danger colour. */
@@ -176,10 +176,10 @@ h1,h2,h3,h4,p {margin:0}
   border-radius:var(--chrome-control-radius);font-weight:var(--fw-medium);white-space:nowrap}
 .appbar-actions > #collab-share > span {flex:none;white-space:nowrap}
 @media (max-width:1360px) {
-  :root:is([data-atrium-native-titlebar=macos],[data-atrium-native-titlebar=windows]) .appbar-leading #collab-people :is(#collab-more,.collab-person:not(:first-child)) {display:none}
+  :root:is([data-waffle-native-titlebar=macos],[data-waffle-native-titlebar=windows]) .appbar-leading #collab-people :is(#collab-more,.collab-person:not(:first-child)) {display:none}
 }
 @media (max-width:1100px) {
-  :root:is([data-atrium-native-titlebar=macos],[data-atrium-native-titlebar=windows]) .appbar-leading .brand-wordmark {display:none}
+  :root:is([data-waffle-native-titlebar=macos],[data-waffle-native-titlebar=windows]) .appbar-leading .brand-wordmark {display:none}
 }
 @media (max-width:850px), (max-width:1120px) and (pointer:coarse) {
   .appbar {grid-template-columns:minmax(0,1fr);row-gap:0}
@@ -193,7 +193,7 @@ h1,h2,h3,h4,p {margin:0}
 }
 @media (max-width:1120px) and (pointer:coarse) {
   .appbar {--appbar-height:var(--ctl-h-touch);--app-control-height:var(--ctl-h-touch);--app-icon-width:var(--ctl-h-touch)}
-  :root[data-atrium-native-titlebar=windows]:not([data-window-full-screen]) {--windows-caption-height:var(--ctl-h-touch)}
+  :root[data-waffle-native-titlebar=windows]:not([data-window-full-screen]) {--windows-caption-height:var(--ctl-h-touch)}
   .appbar-leading #collab-people :is(.collab-face,#collab-more) {inline-size:var(--ctl-h-touch);block-size:var(--ctl-h-touch)}
 }
 
@@ -468,7 +468,7 @@ body > .statusbar {order:2}
 
 /* Motion (docs/design-system.md › Motion): calm, fast and purposeful; it explains a spatial change and
    never makes anyone wait. Animate transform (translate, scale) and opacity only; durations and curves
-   follow the shared motion contract (tests/motion.cjs). AtriumMotion (motion.js) mirrors these tokens
+   follow the shared motion contract (tests/motion.cjs). WaffleMotion (motion.js) mirrors these tokens
    for canvas animation. data-motion on the root (Preferences › Appearance › Motion): absent follows
    the system, "full", "reduce" (fades only: --motion-move is 0, so keyframes lose their travel and
    transitions keep opacity and colour) or "off" (nothing animates). */

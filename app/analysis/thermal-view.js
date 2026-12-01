@@ -4,11 +4,11 @@
 // and the temperature overlay stay live. The map is an ESTIMATE: the panel says so, with its
 // assumptions. Design › Rules › Current Capacity opens the Rules editor on that rule type.
 //
-// The overlay draws through AtriumNavHost.addRenderer (no canvas.js change): the renderer
+// The overlay draws through WaffleNavHost.addRenderer (no canvas.js change): the renderer
 // returns null unless the panel is open, the map is on and a result for this board exists, so a
 // hidden overlay costs one function call per frame.
-globalThis.AtriumThermalView = (() => {
-  const TH = () => globalThis.AtriumThermal, CC = () => globalThis.AtriumIPC2152;
+globalThis.WaffleThermalView = (() => {
+  const TH = () => globalThis.WaffleThermal, CC = () => globalThis.WaffleIPC2152;
   const now = () => globalThis.performance?.now?.() ?? Date.now();
   const fin = Number.isFinite;
   const r2 = v => fin(v) ? Math.round(v * 100) / 100 + 0 : v;
@@ -18,8 +18,8 @@ globalThis.AtriumThermalView = (() => {
   const images = new Map();
   const WARN_C = 100;   // absolute °C at which a hotspot becomes a Warning in Messages
 
-  function el(tag, text, cls, attrs) { return AtriumNavCommon.elWithAttributes(tag, text, cls, attrs, {omitNull:true}); }
-  const button = (text, act, cls, title) => globalThis.AtriumUI.nativeButton(text, act, cls, title);
+  function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs, {omitNull:true}); }
+  const button = (text, act, cls, title) => globalThis.WaffleUI.nativeButton(text, act, cls, title);
   function option(sel, value, label, selected) { const o = el("option", label); o.value = value; if (selected) o.selected = true; sel.append(o); return o; }
   const fmtA = v => CC()?.fmtA ? CC().fmtA(v) : String(v);
   const fmtT = v => !fin(v) ? "—" : v.toFixed(1) + " °C";
@@ -28,7 +28,7 @@ globalThis.AtriumThermalView = (() => {
   // Is the PCB canvas dark? (the ramp runs dark → light on dark canvases, light → dark on light ones)
   function darkCanvas() {
     try {
-      const T = globalThis.AtriumTheme, ws = T?.canvasPalette?.("pcb")?.workspace;
+      const T = globalThis.WaffleTheme, ws = T?.canvasPalette?.("pcb")?.workspace;
       if (ws && T.color?.luminance) return T.color.luminance(T.color.hex ? T.color.hex(ws) : ws) < .3;
     } catch { /* default below */ }
     return true;
@@ -66,7 +66,7 @@ globalThis.AtriumThermalView = (() => {
     headMain.append(title, badge);
     const headAct = el("div", null, "ui-split-head-actions");
     const dockBtn = button("", () => { docked = !docked; syncDock(); requestAnimationFrame(() => ui?.redrawMap?.()); }, "ui-icon-button", "Dock to side");
-    if (globalThis.AtriumNavCommon?.icon) dockBtn.append(AtriumNavCommon.icon("right"));
+    if (globalThis.WaffleNavCommon?.icon) dockBtn.append(WaffleNavCommon.icon("right"));
     dockBtn.setAttribute("aria-label", "Dock to side");
     dockBtn.setAttribute("aria-pressed", String(docked));
     const close = button("", () => d.close(), "ui-close", "Close thermal analysis");
@@ -94,7 +94,7 @@ globalThis.AtriumThermalView = (() => {
     ui = {d, badge, dockBtn, tabs, status, msgBtn, body, footEnd, readout: null, redrawMap: null};
     syncDock();
     paint();
-    globalThis.AtriumShell.adoptDialog(d, {title, body, actions: footEnd, modeless: true, order: "provided", defaultAction: false});
+    globalThis.WaffleShell.adoptDialog(d, {title, body, actions: footEnd, modeless: true, order: "provided", defaultAction: false});
     document.body.append(d); d.show();
     requestAnimationFrame(() => ui?.redrawMap?.());
     return d;
@@ -154,7 +154,7 @@ globalThis.AtriumThermalView = (() => {
     } else row.append(input);
     return row;
   }
-  const numInput = (value, onValue, opts) => globalThis.AtriumUIKit.nullableNumber(value, onValue, opts);
+  const numInput = (value, onValue, opts) => globalThis.WaffleUIKit.nullableNumber(value, onValue, opts);
   function select(options, value, onValue, label, cls) {
     const s = el("select", null, cls || "ui-field", {"aria-label": label});
     for (const [k, t] of options) option(s, k, t, k === value);
@@ -175,7 +175,7 @@ globalThis.AtriumThermalView = (() => {
     return cell;
   }
   function table(cols, rows, empty = "Nothing to report.") {
-    return AtriumUIKit.analysisTable(cols, rows, row => {
+    return WaffleUIKit.analysisTable(cols, rows, row => {
       const tr = el("tr", null, "ui-tool-row" + (row.status ? " is-" + row.status : ""));
       tr.tabIndex = 0;
       for (const c of row.cells) tr.append(el("td", c));
@@ -343,7 +343,7 @@ globalThis.AtriumThermalView = (() => {
   // ---------------------------------------------------------------- Current Capacity Check
   function paintCurrent() {
     const doc = board(), o = state.opts, R = state.check?.docId === doc?.id ? state.check : null;
-    const hasRule = (() => { try { return (globalThis.AtriumRules?.effective?.(doc, H.project())?.list || []).some(r => r.type === "currentCapacity"); } catch { return false; } })();
+    const hasRule = (() => { try { return (globalThis.WaffleRules?.effective?.(doc, H.project())?.list || []).some(r => r.type === "currentCapacity"); } catch { return false; } })();
 
     // Header badge
     if (R) {
@@ -422,7 +422,7 @@ globalThis.AtriumThermalView = (() => {
     paint(); H.invalidate();
   }
   function currentMessages(show) {
-    const M = globalThis.AtriumMessages, R = state.check;
+    const M = globalThis.WaffleMessages, R = state.check;
     if (!M || !R) return;
     const name = H.project().documents.find(x => x.id === R.docId)?.name || "";
     const list = R.res.violations.map(v => ({class: v.severity, source: "Current Capacity", text: v.title + ": " + v.detail, document: name, documentId: R.docId, objectId: v.id || null, point: v.at || null}));
@@ -692,9 +692,9 @@ globalThis.AtriumThermalView = (() => {
     try {
       // PDN I²R: reuse fresh PDN Analyzer results for this board, else solve the saved setups.
       let pdn = [];
-      if (S.includePDN && globalThis.AtriumPDN) {
-        const P = AtriumPDN, saved = P.read(doc), rev = H.revision();
-        const fresh = [...(globalThis.AtriumPDNView?._results?.values?.() || [])].filter(r => r.docId === doc.id && r.revision === rev);
+      if (S.includePDN && globalThis.WafflePDN) {
+        const P = WafflePDN, saved = P.read(doc), rev = H.revision();
+        const fresh = [...(globalThis.WafflePDNView?._results?.values?.() || [])].filter(r => r.docId === doc.id && r.revision === rev);
         for (const n of saved.nets.filter(x => x.enabled)) {
           const hit = fresh.find(r => r.report?.net === n.net);
           if (hit) { pdn.push(Object.assign(hit.supply, {rho: P.rhoAt(saved.temperature)})); if (hit.ret) pdn.push(Object.assign(hit.ret, {rho: P.rhoAt(saved.temperature)})); continue; }
@@ -726,15 +726,15 @@ globalThis.AtriumThermalView = (() => {
       if (my === stamp && e.message !== "Cancelled.") say(e.message, "error");
     } finally { if (ui?.run) ui.run.disabled = false; }
   }
-  // The overlay eases in (AtriumMotion; instant when motion is off).
+  // The overlay eases in (WaffleMotion; instant when motion is off).
   function fadeIn() {
-    const M = globalThis.AtriumMotion;
+    const M = globalThis.WaffleMotion;
     if (!M?.animate || !M.enabled?.()) { view.fade = 1; return; }
     view.fade = 0;
     M.animate({duration: "base", ease: "decelerate", step: t => { view.fade = t; H.redraw?.(); }, done: () => { view.fade = 1; H.redraw?.(); }});
   }
   function mapMessages(show) {
-    const M = globalThis.AtriumMessages, R = current();
+    const M = globalThis.WaffleMessages, R = current();
     if (!M || !R) return;
     const name = H.project().documents.find(x => x.id === R.docId)?.name || "", s = R.report.summary;
     const list = R.report.hotspots.map(h => ({class: h.temperature >= WARN_C ? "Warning" : "Info", source: "Thermal", document: name, documentId: R.docId, objectId: h.id || null, point: h.at,
@@ -811,7 +811,7 @@ globalThis.AtriumThermalView = (() => {
       if (doc && doc.id !== docId) { save(); load(doc); paint(); }
     });
   }
-  if (typeof document !== "undefined" && globalThis.AtriumNavCommon?.ready) AtriumNavCommon.ready(install);
+  if (typeof document !== "undefined" && globalThis.WaffleNavCommon?.ready) WaffleNavCommon.ready(install);
   return Object.freeze({open: tab => open(H, tab), install, solve: () => solveMap(), check: () => runCheck(), rules: () => rulesEditor(),
     state: () => ({open: !!dlg?.open, tab: view.tab, setup, view: {...view}, map: state.map?.report || null, check: state.check?.res?.summary || null})});
 })();

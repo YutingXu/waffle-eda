@@ -13,18 +13,18 @@
 //   matching objects and pulses them briefly. The active pane keeps focus. Debounced; never during a
 //   drag or a box select; no camera move when the target is already comfortably in view; the zoom
 //   stops at a sensible minimum view size. Ctrl/⌘+click net highlight (shared by both panes) follows too.
-//   Motion: AtriumMotion tokens and levels (Reduced: the camera jumps and the pulse only fades; Off: no pulse).
+//   Motion: WaffleMotion tokens and levels (Reduced: the camera jumps and the pulse only fades; Off: no pulse).
 //
 // Headless API (pure):
-//   AtriumSplitFollow.counterpartFor(project, defs, docId, ids)       -> docId | null
-//   AtriumSplitFollow.followTarget(project, defs, fromId, ids, opts)  -> {docId, ids, box, label} | null
+//   WaffleSplitFollow.counterpartFor(project, defs, docId, ids)       -> docId | null
+//   WaffleSplitFollow.followTarget(project, defs, fromId, ids, opts)  -> {docId, ids, box, label} | null
 //        opts: {toId, point, highlight}; point picks the pin under a click
-//   AtriumSplitFollow.inView(box, cam, w, h, kind)                    -> true when no camera move is needed
-//   AtriumSplitFollow.cameraFor(box, w, h, cam, kind)                 -> camera with margin and minimum view span
-//   AtriumSplitFollow.glide(pane, box, {kind, level, force})          -> "moved" | "jumped" | "in-view" | null
-globalThis.AtriumSplitFollow = (() => {
+//   WaffleSplitFollow.inView(box, cam, w, h, kind)                    -> true when no camera move is needed
+//   WaffleSplitFollow.cameraFor(box, w, h, cam, kind)                 -> camera with margin and minimum view span
+//   WaffleSplitFollow.glide(pane, box, {kind, level, force})          -> "moved" | "jumped" | "in-view" | null
+globalThis.WaffleSplitFollow = (() => {
   const G = globalThis;
-  const X = () => G.AtriumCrossProbe, N = () => G.AtriumNavCommon, M = () => G.AtriumMotion;
+  const X = () => G.WaffleCrossProbe, N = () => G.WaffleNavCommon, M = () => G.WaffleMotion;
   const KEY = "atrium-split-follow-v1", HINT = "atrium-split-follow-hint-v1";
   const DEBOUNCE = 140;
   // Smallest world span (mm) a Follow camera shows on the canvas's shorter side: one 0402 never fills the pane.
@@ -81,7 +81,7 @@ globalThis.AtriumSplitFollow = (() => {
       let best = null, bestN = 0;
       for (const d of docs) {const n = score(d, all); if (n > bestN) {best = d; bestN = n;}}
       if (best) return best.id;
-      return (G.Atrium?.preferredDocument?.(project, "pcb", null) || docs[0]).id;
+      return (G.Waffle?.preferredDocument?.(project, "pcb", null) || docs[0]).id;
     }
     return docs[0].id;
   }
@@ -138,7 +138,7 @@ globalThis.AtriumSplitFollow = (() => {
     let box = N().itemBox(d, defs, i);
     if (i.kind !== "part") return box;
     try {
-      for (const p of G.Atrium.pins(i, defs.get(i.def), d.kind)) {
+      for (const p of G.Waffle.pins(i, defs.get(i.def), d.kind)) {
         if (!p?.at) continue;
         const r = d.kind === "pcb" ? Math.max(p.w || 0, p.h || 0, p.diameter || 0, .4) / 2 : .5;
         box = N().union(box, [p.at[0] - r, p.at[1] - r, p.at[0] + r, p.at[1] + r]);
@@ -187,7 +187,7 @@ globalThis.AtriumSplitFollow = (() => {
     if (!force && inView(box, from, w, h, kind)) {done?.("in-view"); return "in-view";}
     const to = cameraFor(box, w, h, from, kind), L = level({level: lv});
     const paint = () => {try {if (repaint) repaint(view); else host?.repaintPane?.(pane);} catch (e) {G.console?.error?.(e);}};
-    const Mo = M(), camera = G.AtriumCamera;
+    const Mo = M(), camera = G.WaffleCamera;
     camera?.takeCamera?.(view);
     if (L !== "full" || !Mo?.animate || typeof G.requestAnimationFrame !== "function" || lv == null && camera?.animate() === false) {
       view.restoreCamera(to); paint(); done?.("jumped"); return "jumped";
@@ -371,7 +371,7 @@ globalThis.AtriumSplitFollow = (() => {
     host.registerAction("split-counterpart", counterpart);
     host.registerAction("split-follow", () => {
       if (!pair()) {
-        const key = globalThis.AtriumKeymap?.hintFor?.("split-counterpart", host.doc().kind);
+        const key = globalThis.WaffleKeymap?.hintFor?.("split-counterpart", host.doc().kind);
         host.info(follow ? "Follow works in a schematic and board split. " + (key ? key + " opens it." : "Use Window › Split with Schematic or Board.") : "Follow will show clicks in the other pane once a schematic | board split is open.");
         setFollow(!follow, true); return;
       }
@@ -408,7 +408,7 @@ globalThis.AtriumSplitFollow = (() => {
     D.addEventListener("wheel", e => {const o = panes().find(p => !p.active); if (o && e.target === o.canvas) cancelGlide(o.view);}, {capture: true, passive: true});
     // Ctrl/⌘+double-click is the explicit probe (crossprobe.js): it wins over a pending Follow.
     D.addEventListener("dblclick", e => {if (e.ctrlKey || e.metaKey) cancelFollow();}, true);
-    G.AtriumKeymap?.onChange?.(sync);
+    G.WaffleKeymap?.onChange?.(sync);
   }
   N()?.ready?.(attach);
 

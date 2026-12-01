@@ -8,7 +8,7 @@ const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "zip", "vectorize", "pcb-text-rich", "pcb-text", "stackup", "impedance", "altium-rules", "rules", "viastack",
   "board-shape", "rigid-flex", "polygon-pour", "bom", "fab-outputs", "ipc2581", "net-ties", "connectivity", "pcb-draw", "kicad-export", "sch-appearance", "canvas"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, ST = AtriumStackup, R = AtriumRules, F = AtriumFabOutputs, X = AtriumIPC2581, PCB = AtriumPCBAppearance;
+const A = Waffle, ST = WaffleStackup, R = WaffleRules, F = WaffleFabOutputs, X = WaffleIPC2581, PCB = WafflePCBAppearance;
 const date = new Date(2026, 10, 18, 10, 30, 0);
 
 // ---- the stack ----------------------------------------------------------------------------
@@ -42,10 +42,10 @@ add({kind: "via", x: xs(121) + .5, y: Y, diameter: .3, drill: .15, net: "C", lay
 add({kind: "via", x: xs(58) + .5, y: Y, diameter: .3, drill: .15, net: "C", layer: "Multi", fromLayer: "Inner 120", toLayer: "Bottom"});
 A.validate(p);
 const defs = new Map(p.library.map(d => [d.id, d]));
-assert.equal(AtriumCanvas.routingLayers(board, defs).length, 128, "canvas layer list");
+assert.equal(WaffleCanvas.routingLayers(board, defs).length, 128, "canvas layer list");
 
 // ---- connectivity and DRC ----------------------------------------------------------------
-const conn = AtriumConnectivity.inspect(board, defs);
+const conn = WaffleConnectivity.inspect(board, defs);
 const netA = conn.nets.find(n => n.name === "A");
 assert.ok(netA, "net A: " + JSON.stringify(conn.nets.map(n => n.name)));
 assert.deepEqual([netA.tracks, netA.vias, netA.islands], [128, 127, 1], "one island: L1 → L128");
@@ -81,16 +81,16 @@ const layerNodes = (ipc.content.match(/<Layer [^>]*layerFunction="(SIGNAL|PLANE|
 assert.equal(layerNodes, 128, "IPC-2581 copper layers");
 
 // ---- KiCad: at most 32 copper layers, with a warning --------------------------------------------
-const kc = AtriumKiCad.exportBoard(p, board.id);
+const kc = WaffleKiCad.exportBoard(p, board.id);
 assert.ok(kc.diagnostics.some(d => /at most 32 copper layers/.test(d)), kc.diagnostics.join(" | "));
 assert.ok(/"In30\.Cu"/.test(kc.content) && !/"In31\.Cu"/.test(kc.content), "KiCad layers stop at In30.Cu");
 
 // ---- router and autorouter layer handling ---------------------------------------------------
 for (const f of ["../../app/pcb/router.js", "../../app/pcb/diffpair.js", "../../app/pcb/autorouter.js"]) { try { require(f); } catch { /* optional */ } }
-if (globalThis.AtriumAutorouter?.copperIndex) {
-  const AR = AtriumAutorouter;
+if (globalThis.WaffleAutorouter?.copperIndex) {
+  const AR = WaffleAutorouter;
   assert.equal(AR.copperIndex("Inner 126"), 126); assert.equal(AR.copperIndex("Bottom"), 127);
   assert.equal(AR.boardLayers(board, defs).length, 128);
 }
-if (globalThis.AtriumRouter?.copperLayers) assert.equal(AtriumRouter.copperLayers(board, defs).length, 128, "interactive router layers");
+if (globalThis.WaffleRouter?.copperLayers) assert.equal(WaffleRouter.copperLayers(board, defs).length, 128, "interactive router layers");
 console.log("128 layers ok (DRC " + ms + " ms, " + copper.length + " copper Gerbers)");

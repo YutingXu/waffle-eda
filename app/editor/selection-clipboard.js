@@ -1,6 +1,6 @@
 "use strict";
 
-globalThis.AtriumSelectionClipboard=(()=>{
+globalThis.WaffleSelectionClipboard=(()=>{
   const mime="application/x-waffle-selection+json",marker="\nWaffle-Selection/1\n",maxLength=16*1024*1024;
   // Every object kind each editor's model accepts (power ports, buses and pours too), so a copy
   // that pastes in its own window also pastes from another window or the clipboard history.
@@ -43,9 +43,9 @@ globalThis.AtriumSelectionClipboard=(()=>{
        typeof v.token!=="string" || !v.token || v.token.length>128 || !Array.isArray(v.origin) || v.origin.length!==2 || !v.origin.every(n=>Number.isFinite(n)&&Math.abs(n)<1e8) ||
        !Array.isArray(v.items) || !v.items.length || !Array.isArray(v.library))throw Error("Invalid Waffle selection on the clipboard.");
     if(v.items.some(i=>!i || !kinds[v.kind].has(i.kind)))throw Error("The clipboard contains an object from another editor.");
-    const doc=Atrium.sheet(v.kind,"Clipboard");
+    const doc=Waffle.sheet(v.kind,"Clipboard");
     doc.items=v.items;
-    Atrium.validate({format:"atrium",version:1,name:"Clipboard",documents:[doc],library:v.library});
+    Waffle.validate({format:"atrium",version:1,name:"Clipboard",documents:[doc],library:v.library});
     // Only a cut owned by this editor can restore identities or native source records.
     // 3D models of the copied parts (project.blobs entries), well-formed ones only.
     const b=v.blobs&&typeof v.blobs==="object"?Object.fromEntries(Object.entries(v.blobs).filter(([k,x])=>/^[0-9a-f]{64}$/.test(k)&&typeof x?.stepText==="string")):{};
@@ -60,18 +60,18 @@ globalThis.AtriumSelectionClipboard=(()=>{
   }
   function remember(job){
     try{
-      const h=globalThis.AtriumClipHistory, source=job.owner?.name;
+      const h=globalThis.WaffleClipHistory, source=job.owner?.name;
       if(h)h.recordSelection(job,source);
-      else globalThis.AtriumLazy?.need("AtriumClipHistory").then(m=>m.recordSelection(job,source)).catch(()=>{});
+      else globalThis.WaffleLazy?.need("WaffleClipHistory").then(m=>m.recordSelection(job,source)).catch(()=>{});
     }catch{/* History is optional. */}
   }
   let active=null;
   function install({capture,store,local,place,report,context,attachment,memberFiles,revision=()=>null}){
     let current=null,pending=null,serial=0;
-    const host=()=>globalThis.AtriumHost;
+    const host=()=>globalThis.WaffleHost;
     function stage(cut){
       const clip=capture(cut);if(!clip)return null;
-      const version=revision(),owner=context(),id=++serial,packet=encode(clip,Atrium.id());
+      const version=revision(),owner=context(),id=++serial,packet=encode(clip,Waffle.id());
       return {clip,cut,version,owner,id,packet};
     }
     function finish(job){
@@ -84,18 +84,18 @@ globalThis.AtriumSelectionClipboard=(()=>{
       if(!data){report("The clipboard contains no Waffle objects.");return;}
       try{
         const clip=current && data===current.data && current.clip===local() && (!current.clip.cut || current.owner?.deref()===context())?current.clip:decode(data);
-        const id=serial,owner=context(),version=revision(),assets=globalThis.AtriumClipHistory?.preparePacket?.(data,clip);
+        const id=serial,owner=context(),version=revision(),assets=globalThis.WaffleClipHistory?.preparePacket?.(data,clip);
         if(assets)return assets.then(()=>{
           if(id===serial&&owner===context()&&version===revision())place(clip);
-          else {const media=globalThis.AtriumClipboardMedia,binding=media?.binding(clip);if(binding)media.cancel(binding);}
+          else {const media=globalThis.WaffleClipboardMedia,binding=media?.binding(clip);if(binding)media.cancel(binding);}
         },e=>report(e.message));
         place(clip);
       }catch(error){report(error instanceof SyntaxError?"Invalid Waffle selection on the clipboard.":error.message);}
     }
     async function pasteText(text, id, owner, version) {
-      if (!globalThis.AtriumLabs?.butterEnabled("visualHistory") || !text?.trim() || text.length>65536 || !globalThis.AtriumLazy ||
+      if (!globalThis.WaffleLabs?.butterEnabled("visualHistory") || !text?.trim() || text.length>65536 || !globalThis.WaffleLazy ||
           !["schematic","pcb"].includes(owner?.kind)) return false;
-      const history=await globalThis.AtriumLazy.need("AtriumClipHistory");
+      const history=await globalThis.WaffleLazy.need("WaffleClipHistory");
       if (serial!==id || context()!==owner || revision()!==version) return true;
       const entry=history.recordText(text,{kind:owner.kind,source:owner.name});
       if (entry) place(history.read(entry.id));
@@ -181,7 +181,7 @@ globalThis.AtriumSelectionClipboard=(()=>{
       const k=e.key?.toLowerCase();
       const action=k==="c"?"copy":k==="x"?"cut":k==="v"?"paste":null;
       if(!action||e.altKey||e.shiftKey)return null;
-      const mac=globalThis.AtriumKeymap?.mac??/Mac|iPhone|iPad/i.test(globalThis.navigator?.platform||"");
+      const mac=globalThis.WaffleKeymap?.mac??/Mac|iPhone|iPad/i.test(globalThis.navigator?.platform||"");
       return (mac ? e.metaKey&&!e.ctrlKey : e.ctrlKey&&!e.metaKey)?action:null;
     }
     function nativeShortcut(e,action){

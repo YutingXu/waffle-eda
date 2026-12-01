@@ -1,7 +1,7 @@
 # Type checking without a build step
 
 Waffle's runtime stays plain JavaScript. Each `app/*.js` file is a `"use strict"` IIFE that sets
-one `globalThis.AtriumX`, loaded by `<script>` tags (`app/index.html`) or by `app/lazy.js`.
+one `globalThis.WaffleX`, loaded by `<script>` tags (`app/index.html`) or by `app/lazy.js`.
 TypeScript's compiler checks those same files in place, with `tsc --noEmit`. The types live in
 `.d.ts` files and JSDoc comments, so nothing is compiled, bundled or emitted, and the app that
 ships is byte-for-byte the code that was checked.
@@ -37,7 +37,7 @@ on Linux (`scripts/ci-linux.sh static`). A check takes about 3 seconds.
 |---|---|
 | `types/tsconfig.json` | Compiler options, and `files`: the declarations plus every checked module |
 | `types/baseline.json` | The ratchet: `checked` files, `expected` error counts, `ignoredCodes` |
-| `types/globals.d.ts` | Every `globalThis.AtriumX` global, the native bridge `AtriumHostAPI`, the hand-typed core APIs (`AtriumModelAPI`, `AtriumLazyAPI`, `AtriumIOAPI`, `AtriumConnectivityAPI`) |
+| `types/globals.d.ts` | Every `globalThis.WaffleX` global, the native bridge `WaffleHostAPI`, the hand-typed core APIs (`WaffleModelAPI`, `WaffleLazyAPI`, `WaffleIOAPI`, `WaffleConnectivityAPI`) |
 | `types/model.d.ts` | The data model: `Project`, documents (schematic, pcb, panel, drawing), every item kind, library definitions, nets, `Rules`, `Stackup` |
 | `types/gen-globals.py` | Reads each module's exported member names; writes them to a temporary `.d.ts` on every check |
 | `types/typecheck.py` | Runs tsc and judges the output against the baseline |
@@ -52,18 +52,18 @@ headless runners, workers and tests load their own subsets. The declarations the
 depend on which file defines a global or when it loads. Each global is declared once, as a
 `var`, in `types/globals.d.ts`. Checking any subset of files sees the same types.
 
-- **Most globals** are `AtriumGen<"AtriumX">`. `types/gen-globals.py` reads the object each
+- **Most globals** are `WaffleGen<"WaffleX">`. `types/gen-globals.py` reads the object each
   module returns (`return {a, b, c}` or `return Object.freeze({...})`) and lists its members,
   each typed `any`. The list is regenerated on every check, so it never goes stale. It is
-  enough to catch `AtriumBOM.normalizeView` when the member is `normaliseView`. A module whose
+  enough to catch `WaffleBOM.normalizeView` when the member is `normaliseView`. A module whose
   export cannot be read (a spread, a variable) stays `any`.
-- **Core modules** have a hand-written interface (`declare var Waffle: AtriumModelAPI`). The
+- **Core modules** have a hand-written interface (`declare var Waffle: WaffleModelAPI`). The
   generated check makes sure the interface and the module export exactly the same member
   names, even when the module itself is not checked. The bridge check makes sure every member
-  of `window.AtriumHost` in `native/bridge.js` is in `AtriumHostAPI`.
+  of `window.WaffleHost` in `native/bridge.js` is in `WaffleHostAPI`.
 - **Presence is not typed.** Every global is declared as always present, because the checker
   cannot know the load order. Code still guards lazy modules at run time with
-  `globalThis.AtriumX?.` or `AtriumLazy.need()`, and the checker's "this condition is always
+  `globalThis.WaffleX?.` or `WaffleLazy.need()`, and the checker's "this condition is always
   true" report on such guards (TS2774) is ignored.
 - **A new module** is declared automatically by the generated file, so it never breaks the
   check. `scripts/typecheck.sh` prints a note until you add its line to `globals.d.ts`
@@ -109,8 +109,8 @@ depend on which file defines a global or when it loads. Each global is declared 
    Behaviour must not change otherwise.
 3. **Type the boundary.**
    - **Eager module** (listed in `app/index.html`): no JSDoc in the file. Write
-     `interface AtriumXAPI` in a `types/*.d.ts` file and change its line in `globals.d.ts` to
-     `declare var AtriumX: AtriumXAPI;`. Builders that unannotated JavaScript widens (a literal
+     `interface WaffleXAPI` in a `types/*.d.ts` file and change its line in `globals.d.ts` to
+     `declare var WaffleX: WaffleXAPI;`. Builders that unannotated JavaScript widens (a literal
      `kind: "part"` becomes `string`) return `Built<T, "kind">`.
    - **Lazy module**: JSDoc is fine. Put `@typedef`s at the top of the file and `@param` /
      `@returns` on the exported functions. Mark item builders with

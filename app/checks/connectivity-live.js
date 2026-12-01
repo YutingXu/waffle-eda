@@ -1,5 +1,5 @@
 "use strict";
-// AtriumConnectivityLive (lazy, prefetched at idle): incremental connectivity.js inspect().
+// WaffleConnectivityLive (lazy, prefetched at idle): incremental connectivity.js inspect().
 // Per document: each item's entities and features (kept while the item's JSON, less non-copper part fields, and its footprint's
 // definition are unchanged), the contact graph between features (a grid finds the neighbours of
 // changed features only), and each net's airwires
@@ -7,10 +7,10 @@
 // excluded, unassigned): shorts name the contact the sweep would have found first, so they are
 // rebuilt in sweep order (Kruskal over the contact edges of shorted islands). stats.candidates is
 // the pairs tested in this pass. Board cutout changes invalidate the copper cache.
-globalThis.AtriumConnectivityLive = (() => {
+globalThis.WaffleConnectivityLive = (() => {
   // An older connectivity.js (no kit) keeps its full pass.
-  if(!globalThis.AtriumConnectivity?.kit)return Object.freeze({inspect:()=>null});
-  const {EPS,cmp,compareKey,sets,contact,builder,airwireEdges,joinIslandLinks}=AtriumConnectivity.kit,terminals=AtriumConnectivity.kit.terminals||(g=>g);
+  if(!globalThis.WaffleConnectivity?.kit)return Object.freeze({inspect:()=>null});
+  const {EPS,cmp,compareKey,sets,contact,builder,airwireEdges,joinIslandLinks}=WaffleConnectivity.kit,terminals=WaffleConnectivity.kit.terminals||(g=>g);
   const caches=new WeakMap(),BIG=24,CHUNK=2048,CUTOUT_CHUNK=64,REPLACEMENT_CHUNK=32,AIR_LIMIT=512,NEXT_TASK=Symbol();
   // An item's print: its JSON, less the part fields no copper depends on (the builder never reads
   // them), so a BOM edit of a comment, parameter or DNP flag keeps the part's features and contacts.
@@ -145,7 +145,7 @@ globalThis.AtriumConnectivityLive = (() => {
     if(plan?.names.size){
       const {swaps}=plan,names=[...plan.names];
       const groups=names.map(name=>c.air.get(name).islands.map(members=>members.map(e=>swaps.get(e)||e)));
-      const batch=globalThis.AtriumEngine?.airwires?.(groups,names);
+      const batch=globalThis.WaffleEngine?.airwires?.(groups,names);
       const air=new Map(c.air);
       for(const [k,name] of names.entries())air.set(name,{islands:groups[k],links:batch?batch[k]:airwireEdges(groups[k],name)});
       nets=[];airwires=[];
@@ -159,7 +159,7 @@ globalThis.AtriumConnectivityLive = (() => {
     return {...last,nets,airwires,stats:{...last.stats,candidates,contacts:c.edges.size}};
   }
   function* inspectStages(doc,defs,journal,cache=caches,options){
-    const holes=globalThis.AtriumBoardShape?.holes?.(doc),cutouts=holes?.length?holes:null;
+    const holes=globalThis.WaffleBoardShape?.holes?.(doc),cutouts=holes?.length?holes:null;
     const chunk=cutouts?CUTOUT_CHUNK:CHUNK;
     let c=cache.get(doc);
     if(c&&(c.preparing||c.cutouts!==cutouts))c=null;
@@ -178,7 +178,7 @@ globalThis.AtriumConnectivityLive = (() => {
     const touched=changed&&delta.items.size===changed.size&&c.docItems===doc.items&&c.itemCount===doc.items.length?
       [...delta.items.values()]:null;
     const local=touched&&touched.every(i=>c.items.has(i));
-    const previous=c.projection, ties=globalThis.AtriumNetTies;
+    const previous=c.projection, ties=globalThis.WaffleNetTies;
     const plain=delta?.seq!=null&&outer!=null&&!doc.pcbDrawing?.sourceFill&&!doc.pcbDrawing?.pours?.some(r=>r.links?.length>1);
     const reuse=plain&&local&&previous&&c.ties===ties&&touched.every(i=>
       doc.items[c.items.get(i).index]===i&&(!ties||ties.isTiePart&&!ties.isTiePart(i,defs)));
@@ -266,7 +266,7 @@ globalThis.AtriumConnectivityLive = (() => {
         const i=doc.items[n],r=c.items.get(i);
         r.index=n;order.push(r);gather(r);
       }
-      if(globalThis.AtriumNetTies?.prepare(doc,defs,entities)){drop();return null;}
+      if(globalThis.WaffleNetTies?.prepare(doc,defs,entities)){drop();return null;}
     }
     // Islands: every contact edge, then pours that are current join their copper.
     const union=sets(entities.length);
@@ -275,7 +275,7 @@ globalThis.AtriumConnectivityLive = (() => {
       union.join(e.a.e.n,e.b.e.n);
       if((++nEdges&2047)===0){yield;if(!current())return;}
     }
-    const P=globalThis.AtriumPolygonPour;
+    const P=globalThis.WafflePolygonPour;
     if(P?.contactRegions&&doc.pcbDrawing?.pours?.some(r=>r.links?.length>1)){
       // Cutout boards with retained artwork can need a whole copper signature.
       if(cutouts){yield NEXT_TASK;if(!current())return;}
@@ -358,7 +358,7 @@ globalThis.AtriumConnectivityLive = (() => {
     names.forEach((name,k)=>{const prev=c.air.get(name);if(same(groups[k],prev?.islands))air.set(name,prev);else todo.push(k);});
     for(let start=0;start<todo.length;start+=8){
       const group=todo.slice(start,start+8);
-      const batch=globalThis.AtriumEngine?.airwires?.(group.map(k=>groups[k]),group.map(k=>names[k]));
+      const batch=globalThis.WaffleEngine?.airwires?.(group.map(k=>groups[k]),group.map(k=>names[k]));
       for(const [j,k] of group.entries())air.set(names[k],{islands:groups[k],links:batch?batch[j]:airwireEdges(groups[k],names[k])});
       if(start+8<todo.length){yield;if(!current())return;}
     }
@@ -382,7 +382,7 @@ globalThis.AtriumConnectivityLive = (() => {
     const result=yield* inspectStages(doc,defs,journal,cache);
     if(result!==null)return result;
     yield NEXT_TASK;
-    return AtriumConnectivity.inspectFull(doc,defs);
+    return WaffleConnectivity.inspectFull(doc,defs);
   }
   // The pass run now for up to `budget` ms: {result,cost} when it finished, else {work,cost}.
   function quick(doc,defs,journal,budget){
@@ -393,7 +393,7 @@ globalThis.AtriumConnectivityLive = (() => {
   // started: a number runs the pass now for that many ms first (in the edit's own frame, with its
   // geometry): finished, it is published at once (publish(result,cost,true)). Or quick()'s pass.
   function deferAirwires(doc,defs,journal,stage,key,ready,publish,started){
-    const recorder=globalThis.AtriumDiagnostics?.performance;
+    const recorder=globalThis.WaffleDiagnostics?.performance;
     function put(result,cost,immediate){
       const span=recorder?.begin("connectivity","publish");
       try{publish(result,cost,immediate);span?.end("completed");}

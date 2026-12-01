@@ -1,28 +1,28 @@
 "use strict";
-// AtriumMinimap: an overview of the active document with the visible area as a rectangle (View ›
+// WaffleMinimap: an overview of the active document with the visible area as a rectangle (View ›
 // Minimap; lazy). Click or drag on it to move the view there.
 //
 // Cheap by construction: the overview is a simplified drawing (board outline, tracks and wires as
 // lines, pads, vias and parts as dots in their layer colours). Retain its bitmap and patch only
 // confirmed model damage at idle. Camera moves only redraw the rectangle over that bitmap.
-globalThis.AtriumMinimap = (() => {
+globalThis.WaffleMinimap = (() => {
   const W = 220, H = 150, PAD = 6;
   const EMPTY_LAYERS = new Set();
-  const host = () => globalThis.AtriumNavHost;
+  const host = () => globalThis.WaffleNavHost;
   let box = null, base = null, over = null, tip = null, scratch = null, cache = null, baseJob = null, frame = 0, lastRect = "", dragging = false, appearance = 0, hotCluster = null, clusterRev = 0;
 
   const token = name => { try { return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || null; } catch { return null; } };
-  // The theme colours a sheet's bitmap reads. A board's come from AtriumPCBAppearance, which has its own event.
+  // The theme colours a sheet's bitmap reads. A board's come from WafflePCBAppearance, which has its own event.
   const sheetTokens = () => token("--canvas-bg") + "|" + token("--muted");
 
   const union = (a,b) => !a ? b : !b ? a : [Math.min(a[0],b[0]), Math.min(a[1],b[1]), Math.max(a[2],b[2]), Math.max(a[3],b[3])];
   const sameBounds = (a,b) => a===b || !!a && !!b && a.every((v,n) => v===b[n]);
-  const rawBounds = i => i.points?.length ? Atrium.bounds(i.points) : Number.isFinite(i.x) && Number.isFinite(i.y) ? [i.x,i.y,i.x,i.y] : null;
+  const rawBounds = i => i.points?.length ? Waffle.bounds(i.points) : Number.isFinite(i.x) && Number.isFinite(i.y) ? [i.x,i.y,i.x,i.y] : null;
   const itemsBounds = d => d.items.reduce((b,i) => union(b,rawBounds(i)), null);
   function fixedBounds(d) {
-    if (d.kind === "pcb" && d.outline?.length >= 3) return Atrium.bounds(d.outline);
+    if (d.kind === "pcb" && d.outline?.length >= 3) return Waffle.bounds(d.outline);
     if (d.kind === "schematic") {
-      const S=globalThis.AtriumSchAppearance, h=host(), defs=h?.defs?.();
+      const S=globalThis.WaffleSchAppearance, h=host(), defs=h?.defs?.();
       if(S?.isInfinite?.(d) && h?.doc?.()===d && h.view?.()?.drawingBounds)return h.view().drawingBounds(d,defs);
       return S?.pageBounds?.(d,defs) || null;
     }
@@ -41,7 +41,7 @@ globalThis.AtriumMinimap = (() => {
   }
   const mapping = d => transform(bounds(d));
   const ratio = () => Math.min(2, globalThis.devicePixelRatio || 1);
-  const visible = () => box?.isConnected && !box.hidden && !document.hidden && globalThis.AtriumPower?.visible?.() !== false;
+  const visible = () => box?.isConnected && !box.hidden && !document.hidden && globalThis.WafflePower?.visible?.() !== false;
   function sameLayers(a,b) {
     if (a.size!==b.size) return false;
     for (const layer of a) if (!b.has(layer)) return false;
@@ -68,7 +68,7 @@ globalThis.AtriumMinimap = (() => {
     ctx.lineCap = "round";
     for (const i of items) {
       if (!shownItem(i,pcb,hidden)) continue;
-      if (globalThis.AtriumSchObjects?.isFrame(i)) {
+      if (globalThis.WaffleSchObjects?.isFrame(i)) {
         const q=m.to([i.x,i.y]);ctx.globalAlpha=1;ctx.strokeStyle=muted;ctx.lineWidth=1;
         ctx.strokeRect(q[0],q[1],i.w*m.k,i.h*m.k);
       } else if (lineItem(i)) {
@@ -87,8 +87,8 @@ globalThis.AtriumMinimap = (() => {
     const e = {item:i, order, raw, paint:null, stamp:null};
     if (!shownItem(i,pcb,hidden)) return e;
     let paint, pad;
-    if (globalThis.AtriumSchObjects?.isFrame(i)) {
-      paint=AtriumSchObjects.frameBounds(i);e.stamp=["frame",...paint];pad=1.5;
+    if (globalThis.WaffleSchObjects?.isFrame(i)) {
+      paint=WaffleSchObjects.frameBounds(i);e.stamp=["frame",...paint];pad=1.5;
     } else if (line && raw) {
       const width = lineWidth(i,m);
       e.stamp = [pcb ? i.layer : null, width];
@@ -106,7 +106,7 @@ globalThis.AtriumMinimap = (() => {
     return e;
   }
   function computeClusters(d, Hs, rawBounds) {
-    const S = globalThis.AtriumSchAppearance, C = globalThis.AtriumSchClusters;
+    const S = globalThis.WaffleSchAppearance, C = globalThis.WaffleSchClusters;
     if (!d || !S?.isInfinite?.(d) || !C?.cluster) return [];
     return C.cluster(d, Hs?.defs?.() || new Map(), {drawingBounds: rawBounds});
   }
@@ -131,8 +131,8 @@ globalThis.AtriumMinimap = (() => {
     base.width = W*dpr; base.height = H*dpr;
     const ctx = base.getContext("2d");
     background(ctx,d,m,dpr,pcb); paintItems(ctx,d.items,m,pcb,hidden);
-    if (journal && globalThis.AtriumSpatial) d.items.forEach((i,n) => entries.set(i.id,entry(i,m,pcb,hidden,fixed,n)));
-    const canPatch=!!journal && entries.size===d.items.length && !entries.has(undefined) && !!globalThis.AtriumSpatial;
+    if (journal && globalThis.WaffleSpatial) d.items.forEach((i,n) => entries.set(i.id,entry(i,m,pcb,hidden,fixed,n)));
+    const canPatch=!!journal && entries.size===d.items.length && !entries.has(undefined) && !!globalThis.WaffleSpatial;
     const clusters = computeClusters(d, Hs, fixed || raw);
     cache = {doc:d, kind:d.kind, pcb, length:d.items.length, appearance, fixed, raw, outline, m, entries, canPatch, index:null, dpr, hidden:new Set(hidden), journal, tokens:pcb ? null : sheetTokens(), clusters, clusterRev: ++clusterRev};
     syncHotCluster(clusters);
@@ -190,9 +190,9 @@ globalThis.AtriumMinimap = (() => {
     if (r<=x || b<=y) return true;
     if ((r-x)*(b-y)>base.width*base.height*.5) return false;
     // Camera-only use never builds the spatial index. The first actual visible edit needs it.
-    c.index ||= AtriumSpatial.create(d.items,i => c.entries.get(i.id)?.paint,8);
+    c.index ||= WaffleSpatial.create(d.items,i => c.entries.get(i.id)?.paint,8);
     const items = c.index.query([x/dpr,y/dpr,r/dpr,b/dpr]);
-    scratch ||= AtriumNavCommon.el("canvas");
+    scratch ||= WaffleNavCommon.el("canvas");
     if (scratch.width!==base.width) scratch.width=base.width;
     if (scratch.height!==base.height) scratch.height=base.height;
     const ctx = scratch.getContext("2d"), target = base.getContext("2d");
@@ -207,12 +207,12 @@ globalThis.AtriumMinimap = (() => {
   const sameDisplay = (c, hidden, dpr) => c.appearance===appearance && c.dpr===dpr && sameLayers(c.hidden,hidden);
   function paintBase() {
     const Hs = host(), d = Hs?.doc?.(); if (!visible() || !d) return;
-    const dpr = ratio(), pcb = d.kind === "pcb" && globalThis.AtriumPCBAppearance, hidden = Hs.hiddenLayers?.() || EMPTY_LAYERS;
-    const store = globalThis.AtriumUndoStore, journal = store?.documentVersions?.(d,Hs.project?.());
+    const dpr = ratio(), pcb = d.kind === "pcb" && globalThis.WafflePCBAppearance, hidden = Hs.hiddenLayers?.() || EMPTY_LAYERS;
+    const store = globalThis.WaffleUndoStore, journal = store?.documentVersions?.(d,Hs.project?.());
     const c = cache, sameDoc = c?.doc===d && c.kind===d.kind && c.pcb===pcb;
     const known = sameDoc && covered(c.journal,journal);
     const sameOuter = known && c.journal.outer===journal.outer;
-    const infinite=globalThis.AtriumSchAppearance?.isInfinite?.(d);
+    const infinite=globalThis.WaffleSchAppearance?.isInfinite?.(d);
     const fixed = sameOuter && !infinite ? c.fixed : fixedBounds(d);
     const outline = sameOuter ? c.outline : pcb && d.outline?.length>=3 ? JSON.stringify(d.outline) : null;
     const sameBase = known && sameDisplay(c,hidden,dpr) && c.outline===outline && sameBounds(c.fixed,fixed);
@@ -240,7 +240,7 @@ globalThis.AtriumMinimap = (() => {
     const job = {};
     baseJob = job;
     const run = () => { if (baseJob===job) { baseJob=null; paintBase(); } };
-    const idle = globalThis.AtriumIdle;
+    const idle = globalThis.WaffleIdle;
     if (idle) {
       const id=idle.idle(run,{timeout:1500}); job.cancel=() => idle.cancel(id);
     } else if (typeof requestIdleCallback === "function") {
@@ -254,10 +254,10 @@ globalThis.AtriumMinimap = (() => {
   function reuseBaseAfterEdit() {
     const Hs=host(),d=Hs?.doc?.(),c=cache;
     if (!d || c?.doc!==d || c.kind!==d.kind || c.length!==d.items.length || dragging || Hs.drag?.() ||
-        globalThis.AtriumSchAppearance?.isInfinite?.(d)) return false;
-    const pcb=d.kind==="pcb" && globalThis.AtriumPCBAppearance, hidden=Hs.hiddenLayers?.() || EMPTY_LAYERS;
+        globalThis.WaffleSchAppearance?.isInfinite?.(d)) return false;
+    const pcb=d.kind==="pcb" && globalThis.WafflePCBAppearance, hidden=Hs.hiddenLayers?.() || EMPTY_LAYERS;
     if (c.pcb!==pcb || !sameDisplay(c,hidden,ratio())) return false;
-    const store=globalThis.AtriumUndoStore, journal=store?.documentVersions?.(d,Hs.project?.());
+    const store=globalThis.WaffleUndoStore, journal=store?.documentVersions?.(d,Hs.project?.());
     if (!covered(c.journal,journal) || c.journal.outer!==journal.outer) return false;
     if (c.journal.items!==journal.items) {
       // Bound synchronous work on the edit path, including interleaved records
@@ -417,13 +417,13 @@ globalThis.AtriumMinimap = (() => {
     const Hs = host(), v = Hs?.view?.(), c = Hs?.canvas?.();
     if (!v || !c || !cl?.bounds || !cache || cache.doc !== Hs?.doc?.()) return;
     const cam = v.camera();
-    const next = globalThis.AtriumNavCommon?.cameraFor
-      ? AtriumNavCommon.cameraFor(cl.bounds, c.clientWidth || 800, c.clientHeight || 600, cam, {margin: .18, maxFactor: Infinity})
+    const next = globalThis.WaffleNavCommon?.cameraFor
+      ? WaffleNavCommon.cameraFor(cl.bounds, c.clientWidth || 800, c.clientHeight || 600, cam, {margin: .18, maxFactor: Infinity})
       : null;
     if (!next) return;
     const target = {...cam, ...next};
-    globalThis.AtriumCamera?.settle?.();
-    if (globalThis.AtriumCamera?.flyTo) AtriumCamera.flyTo(target);
+    globalThis.WaffleCamera?.settle?.();
+    if (globalThis.WaffleCamera?.flyTo) WaffleCamera.flyTo(target);
     else { v.restoreCamera(target); Hs.redraw(); v.moving?.(); }
     requestOverlay();
   }
@@ -431,7 +431,7 @@ globalThis.AtriumMinimap = (() => {
   function jump(e) {
     const Hs = host(), v = Hs?.view?.(); if (!v || !cache || cache.doc!==Hs?.doc?.()) return;
     const r = over.getBoundingClientRect(), w = cache.m.from([e.clientX - r.left, e.clientY - r.top]);
-    globalThis.AtriumCamera?.stopFly?.();
+    globalThis.WaffleCamera?.stopFly?.();
     v.restoreCamera({...v.camera(), cx: w[0], cy: w[1]}); Hs.redraw(); v.moving?.(); requestOverlay();
   }
   function updateHover(e) {
@@ -443,11 +443,11 @@ globalThis.AtriumMinimap = (() => {
     }
   }
   function build() {
-    box = AtriumNavCommon.el("aside", null, "cam-minimap"); box.setAttribute("aria-label", "Minimap"); box.title = "Minimap: click or drag to move the view";
-    base = AtriumNavCommon.el("canvas", null, "cam-minimap-base"); over = AtriumNavCommon.el("canvas", null, "cam-minimap-view");
+    box = WaffleNavCommon.el("aside", null, "cam-minimap"); box.setAttribute("aria-label", "Minimap"); box.title = "Minimap: click or drag to move the view";
+    base = WaffleNavCommon.el("canvas", null, "cam-minimap-base"); over = WaffleNavCommon.el("canvas", null, "cam-minimap-view");
     for (const c of [base, over]) { c.style.width = W + "px"; c.style.height = H + "px"; }
-    tip = AtriumNavCommon.el("span", null, "ui-overlay-label cam-minimap-tip"); tip.hidden = true; tip.setAttribute("role", "status"); tip.setAttribute("aria-live", "polite");
-    const close = AtriumNavCommon.el("button", "×", "cam-close ui-close vc-close cam-minimap-close"); close.dataset.fill = "overlay"; close.type = "button"; close.title = "Hide the minimap"; close.setAttribute("aria-label", "Hide the minimap");
+    tip = WaffleNavCommon.el("span", null, "ui-overlay-label cam-minimap-tip"); tip.hidden = true; tip.setAttribute("role", "status"); tip.setAttribute("aria-live", "polite");
+    const close = WaffleNavCommon.el("button", "×", "cam-close ui-close vc-close cam-minimap-close"); close.dataset.fill = "overlay"; close.type = "button"; close.title = "Hide the minimap"; close.setAttribute("aria-label", "Hide the minimap");
     close.onclick = () => show(false);
     box.append(base, over, tip, close);
     over.addEventListener("pointermove", e => {
@@ -462,7 +462,7 @@ globalThis.AtriumMinimap = (() => {
       if (target) {
         const sx = e.clientX, sy = e.clientY;
         let moved = false;
-        globalThis.AtriumPointerDrag.follow(over, e, {
+        globalThis.WafflePointerDrag.follow(over, e, {
           move: ev => {
             if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) > 4) moved = true;
             if (moved) jump(ev);
@@ -471,16 +471,16 @@ globalThis.AtriumMinimap = (() => {
             dragging = false;
             if (ev?.type === "pointerup") {
               if (!moved) zoomToCluster(target);
-              else globalThis.AtriumCamera?.settle?.();
+              else globalThis.WaffleCamera?.settle?.();
               updateHover(ev);
             } else updateHover(null);
           }
         });
         return;
       }
-      globalThis.AtriumPointerDrag.follow(over, e, {move: jump, end: ev => {
+      globalThis.WafflePointerDrag.follow(over, e, {move: jump, end: ev => {
         dragging = false;
-        if (ev?.type === "pointerup") { globalThis.AtriumCamera?.settle?.(); updateHover(ev); }
+        if (ev?.type === "pointerup") { globalThis.WaffleCamera?.settle?.(); updateHover(ev); }
         else updateHover(null);
       }});
       jump(e);
@@ -497,8 +497,8 @@ globalThis.AtriumMinimap = (() => {
     box.hidden = !on;
     if (on) { place(); schedule(); requestOverlay(); }
     else { cancelPaint(); cache=null; dragging=false; hotCluster=null; syncTip(); }
-    globalThis.AtriumNavCommon?.setChecked?.("minimap", !!on);
-    try { globalThis.AtriumCamera?.setPref?.("camera.minimap", !!on); } catch {}
+    globalThis.WaffleNavCommon?.setChecked?.("minimap", !!on);
+    try { globalThis.WaffleCamera?.setPref?.("camera.minimap", !!on); } catch {}
   }
   function attach(Hs) {
     Hs.registerAction("minimap", () => show(!box || box.hidden));
@@ -520,9 +520,9 @@ globalThis.AtriumMinimap = (() => {
       lastRect = ""; requestOverlay();
     });
     const powerChanged = () => { if (visible()) { place(); schedule(); requestOverlay(); } else cancelPaint(); };
-    globalThis.AtriumPower?.onChange?.(powerChanged);
+    globalThis.WafflePower?.onChange?.(powerChanged);
     document.addEventListener("visibilitychange", powerChanged);
   }
-  if (globalThis.AtriumNavCommon?.ready && globalThis.document) globalThis.AtriumNavCommon.ready(attach);
+  if (globalThis.WaffleNavCommon?.ready && globalThis.document) globalThis.WaffleNavCommon.ready(attach);
   return {show, isOpen: () => !!box && !box.hidden, bounds, mapping, clusters: () => cache?.clusters || [], repaint() { cancelBase(); paintBase(); }};
 })();

@@ -7,7 +7,7 @@ const {segSeg} = require("../support/segment-distance.cjs");
 require("../../app/core/model.js");
 require("../../app/pcb/router.js");
 require("../../app/pcb/diffpair.js");
-const DP = globalThis.AtriumDiffPair;
+const DP = globalThis.WaffleDiffPair;
 const cases = [];
 const test = (name, run) => cases.push({name, run});
 

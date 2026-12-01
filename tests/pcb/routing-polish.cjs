@@ -11,7 +11,7 @@ require("../../app/pcb/diffpair.js");
 require("../../app/pcb/timing-vision.js");
 require("../../app/pcb/length-tuning.js");
 
-const R = AtriumRouter, L = AtriumLength, defs = new Map();
+const R = WaffleRouter, L = WaffleLength, defs = new Map();
 const close = (a, b, tol = 1e-5) => assert.ok(Math.abs(a - b) <= tol, a + " vs " + b);
 const length = pts => pts.slice(1).reduce((n, p, i) => n + Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]), 0);
 const track = (net, y, len = 30) => ({kind: "track", id: net, layer: "Top", width: .15, net, points: [[0, y], [len, y]]});
@@ -69,7 +69,7 @@ console.log("PASS diagonal jog removed in a clear corridor, retained between opp
 console.log("PASS one adjustable trombone and alternating accordion honour amplitude, gap and miter");
 
 function timedBoard() {
-  const b = {kind: "pcb", items: [...row("CLK_P", 0, 30, 6), ...row("CLK_N", .4, 30), ...row("REF", 8, 34)], rules: AtriumRules.create()};
+  const b = {kind: "pcb", items: [...row("CLK_P", 0, 30, 6), ...row("CLK_N", .4, 30), ...row("REF", 8, 34)], rules: WaffleRules.create()};
   b.rules.diffPairs = [{name: "CLK", positive: "CLK_P", negative: "CLK_N"}];
   const rule = b.rules.list.find(r => r.type === "diffPairsRouting");
   Object.assign(rule, {widthMin: .15, widthPreferred: .15, gapMin: .25, gapPreferred: .25, maxUncoupled: 20});
@@ -78,8 +78,8 @@ function timedBoard() {
 }
 {
   const b = timedBoard(), before = JSON.stringify(b.items), read = () => L.evaluate(b, defs).find(g => g.key === "group:Clock");
-  const g = read(), ps = g.longestDelay, odd = AtriumStackup.delay(b, "Top", .15, defs, {gap: .25});
-  const single = AtriumStackup.delay(b, "Top", .15, defs);
+  const g = read(), ps = g.longestDelay, odd = WaffleStackup.delay(b, "Top", .15, defs, {gap: .25});
+  const single = WaffleStackup.delay(b, "Top", .15, defs);
   assert.ok(odd < single - .02);
   close(L.netLength(b, defs, "CLK_N").delay, 30 * odd);
   const start = L.netLength(b, defs, "CLK_P");
@@ -112,7 +112,7 @@ console.log("PASS one group action matches odd-mode delays across unequal pin de
 console.log("PASS live skew chooses the faster differential-pair member");
 
 {
-  const b = {kind: "pcb", items: [...row("FAST", 0, 28, 70), ...row("SLOW", 8, 33)], rules: AtriumRules.create()};
+  const b = {kind: "pcb", items: [...row("FAST", 0, 28, 70), ...row("SLOW", 8, 33)], rules: WaffleRules.create()};
   // Package delay contributes to the starting time but does not slow the extra copper.
   const g = {name: "Mixed", members: ["FAST", "SLOW"], basis: "delay", delayTolerance: .02, targetDelay: 280};
   b.lengthTuning = {version: 1, targets: {}, groups: [g]};
@@ -124,7 +124,7 @@ console.log("PASS live skew chooses the faster differential-pair member");
 console.log("PASS group tuning uses incremental copper delay instead of package-averaged speed");
 
 {
-  const b = {kind: "pcb", items: [...row("OPEN", 0, 26), ...row("LIMITED", 8, 28), ...row("REF", 15, 34)], rules: AtriumRules.create()};
+  const b = {kind: "pcb", items: [...row("OPEN", 0, 26), ...row("LIMITED", 8, 28), ...row("REF", 15, 34)], rules: WaffleRules.create()};
   b.rules.list.unshift({id: "max-run", type: "length", name: "Maximum run", enabled: true, priority: 1, scope: {kind: "net", value: "LIMITED"}, min: 0, max: 30});
   b.lengthTuning = {version: 1, targets: {}, groups: [{name: "Limited bus", members: ["OPEN", "LIMITED", "REF"], tolerance: .03}]};
   const opts = {keys: ["group:Limited bus"], style: "accordion", amplitude: 1}, before = JSON.stringify(b.items);
@@ -141,7 +141,7 @@ function sideChanges(pair, sideSlack) {
   const b = {kind: "pcb", items: [{id: "v", kind: "via", x: 5, y: 0, diameter: .6, drill: .3, net: "BLOCK"}]};
   const options = {sideSlack, moveBudgetMs: 30, width: .2, layer: "Top", rules: {clearance: .2}};
   if (pair) b.items.push(pad("p", "D_P", 0, -.3), pad("n", "D_N", 0, .3));
-  const s = pair ? AtriumDiffPair.begin(b, defs, {...options, start: [0, -.3], gap: .15, pair: {name: "D", positive: "D_P", negative: "D_N"}})
+  const s = pair ? WaffleDiffPair.begin(b, defs, {...options, start: [0, -.3], gap: .15, pair: {name: "D", positive: "D_P", negative: "D_N"}})
     : R.begin(b, defs, {...options, start: [0, 0], net: "D"});
   let last = 0, changes = 0;
   for (let i = 0; i < 50; i++) {

@@ -7,20 +7,20 @@ for (const name of ["source-file","format-2-codec","format-2-units","format-2-va
 }
 
 module.exports = async function folderAutosave(AS, fakeHost, design, fakeStorage, now) {
-  const stored = AtriumFormat2Model.fromEditor(design, {manifestPath:"Board.waffle"});
-  const files = new Map(stored.files.map(row => [row.path,AtriumFormat2.serialize(row.file)]));
+  const stored = WaffleFormat2Model.fromEditor(design, {manifestPath:"Board.waffle"});
+  const files = new Map(stored.files.map(row => [row.path,WaffleFormat2.serialize(row.file)]));
   const store = shelf(), sessions = [];
   const scopes = process.argv.includes("--macos-folders") ?
     require("./macos-draft-scopes.cjs")(stored.manifestPath,files) : ["directory-A","directory-B"];
-  const temporary = () => AtriumBrowserProject.create(stored.manifestPath, files);
+  const temporary = () => WaffleBrowserProject.create(stored.manifestPath, files);
   async function open(scope) {
     const folder = temporary();
     if (scope !== undefined) Object.assign(folder,{name:"Board",draftScope:scope,temporary:false});
     const restored = [];
-    const session = await AtriumFolderProject.open(folder,{
+    const session = await WaffleFolderProject.open(folder,{
       host:folder.host, draftStore:store,
       workerFactory() {
-        const engine = AtriumFolderProjectEngine.create();
+        const engine = WaffleFolderProjectEngine.create();
         return {run:(op,fields,read,readBatch) => engine.run({op,...fields,read,readBatch}),close() {}};
       },
       restoreDraft(value) { restored.push(value); return value.separate ? null : true; }

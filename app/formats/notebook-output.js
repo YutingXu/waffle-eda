@@ -1,10 +1,10 @@
 "use strict";
 // Inspect only selected sheets at an output boundary. Plain prints do not request the maths
 // font or notebook typefaces. Workers use these same module keys with the headless registry.
-globalThis.AtriumNotebookOutput = (() => {
-  const globals={math:"AtriumMath","rich-text":"AtriumRichText",calculations:"AtriumCalculations","calculation-display":"AtriumCalculationDisplay",
-    "sheet-widgets":"AtriumSheetWidgets","table-visual":"AtriumTableVisual","note-fields":"AtriumNoteFields",calculators:"AtriumCalc","review-comments":"AtriumReviewComments",
-    "review-notes-model":"AtriumMarkup"};
+globalThis.WaffleNotebookOutput = (() => {
+  const globals={math:"WaffleMath","rich-text":"WaffleRichText",calculations:"WaffleCalculations","calculation-display":"WaffleCalculationDisplay",
+    "sheet-widgets":"WaffleSheetWidgets","table-visual":"WaffleTableVisual","note-fields":"WaffleNoteFields",calculators:"WaffleCalc","review-comments":"WaffleReviewComments",
+    "review-notes-model":"WaffleMarkup"};
   function widgetRoots(widget, needed) {
     needed.add("sheet-widgets");
     const {type,state} = widget;
@@ -85,11 +85,11 @@ globalThis.AtriumNotebookOutput = (() => {
   }
   function prepare(project, ids, resolveAsset) {
     const wanted = roots(project,ids);
-    const fonts = () => wanted.includes("rich-text") ? globalThis.AtriumNotebookFonts?.prepareAssets?.(project,ids,resolveAsset) || null : null;
+    const fonts = () => wanted.includes("rich-text") ? globalThis.WaffleNotebookFonts?.prepareAssets?.(project,ids,resolveAsset) || null : null;
     const modules = wanted.map(key => globals[key]).filter(key => !globalThis[key]);
     if (!modules.length) return fonts();
-    if (!globalThis.AtriumLazy?.need) throw Error("The selected sheets need notebook rendering modules.");
-    return AtriumLazy.need(modules).then(fonts);
+    if (!globalThis.WaffleLazy?.need) throw Error("The selected sheets need notebook rendering modules.");
+    return WaffleLazy.need(modules).then(fonts);
   }
   return Object.freeze({roots,foreign,job,prepare});
 })();

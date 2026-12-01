@@ -1,14 +1,14 @@
 "use strict";
 // Net name intent (app/checks/net-intent.js): the golden corpus (tests/fixtures/net-intent/corpus.json), regression
 // cases for the pair, rail, ground and voltage bugs covered by the
-// AtriumRules.detectDiffPairs contract, ECO directive orientation, properties (partner round trip, case and
+// WaffleRules.detectDiffPairs contract, ECO directive orientation, properties (partner round trip, case and
 // separator stability), memoisation and determinism, and the cost of a cold read of 20k names.
 // Run: scripts/test-jsc.sh net-intent   (or node tests/checks/net-intent.cjs)
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 require("../../app/checks/net-intent.js");
-const N = globalThis.AtriumNetIntent;
+const N = globalThis.WaffleNetIntent;
 const corpus = require("../fixtures/net-intent/corpus.json");
 const now = () => globalThis.performance?.now?.() ?? Date.now();
 
@@ -29,7 +29,7 @@ assert.ok(corpus.cases.length >= 150 && fields >= 300, "the corpus stays substan
 
 // ---------------------------------------------------------------- differential pairs
 const pairsOf = (nets, existing, o) => N.pairs(nets, existing, o).map(p => [p.name, p.positive, p.negative]);
-// AtriumRules.detectDiffPairs' own expectations (tests/checks/rules.cjs) hold unchanged.
+// WaffleRules.detectDiffPairs' own expectations (tests/checks/rules.cjs) hold unchanged.
 const ruleNets = ["USB_DP", "USB_DN", "CLK+", "CLK-", "LVDS_P", "LVDS_N", "RXP", "RXN", "VDD", "SDA_P"];
 assert.deepEqual(pairsOf(ruleNets), [["CLK", "CLK+", "CLK-"], ["LVDS", "LVDS_P", "LVDS_N"], ["RX", "RXP", "RXN"], ["USB", "USB_DP", "USB_DN"]]);
 assert.deepEqual(N.pairs(ruleNets, [{name: "USB", positive: "USB_DP", negative: "USB_DN"}]).map(p => p.name), ["CLK", "LVDS", "RX"]);

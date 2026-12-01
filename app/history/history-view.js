@@ -13,11 +13,11 @@
 // as copy opens the revision as a new unsaved project; nothing here writes the project or the repository
 // except Create branch, which asks first.
 //
-// Engines: AtriumProjectHistoryData (log, summaries, Compare), AtriumSourceHistory (revisions for
-// Restore as copy), AtriumBlame.sourceHistory (object and net filters), AtriumUndoStore and
-// AtriumHistoryPanel.label (undo steps), AtriumAutosave (snapshots), AtriumRevisions (board revisions).
+// Engines: WaffleProjectHistoryData (log, summaries, Compare), WaffleSourceHistory (revisions for
+// Restore as copy), WaffleBlame.sourceHistory (object and net filters), WaffleUndoStore and
+// WaffleHistoryPanel.label (undo steps), WaffleAutosave (snapshots), WaffleRevisions (board revisions).
 // Commit messages, author names and ref names are untrusted text and only ever set textContent.
-globalThis.AtriumHistoryView = (() => {
+globalThis.WaffleHistoryView = (() => {
   const G = globalThis, ID = "history", FIRST = 200, PAGE = 1000, FILE_PAGE = 100, CAP = 20000;
   const SEVERITY = {electrical: "danger", mechanical: "warning", cosmetic: null};
   const GROUPS = [["part", "Components"], ["net", "Nets"], ["track", "Tracks"], ["arc", "Tracks"], ["via", "Vias"], ["pad", "Pads"],
@@ -35,7 +35,7 @@ globalThis.AtriumHistoryView = (() => {
     const words = String(name || "?").replace(/[<>@].*$/, "").trim().split(/[\s._-]+/).filter(Boolean);
     return ((words[0]?.[0] || "?") + (words.length > 1 ? words[words.length - 1][0] : "")).toUpperCase();
   }
-  const ago = d => G.AtriumGit?.ago?.(d) || "";
+  const ago = d => G.WaffleGit?.ago?.(d) || "";
   function exact(d) {
     const t = typeof d === "number" ? d : Date.parse(d);
     if (!Number.isFinite(t)) return "";
@@ -66,9 +66,9 @@ globalThis.AtriumHistoryView = (() => {
 
   // ------------------------------------------------------------------ the view
   function mount(box, initial) {
-    const K = G.AtriumUIKit, CG = G.AtriumCommitGraph, host = G.AtriumNavHost, git = G.AtriumGit;
+    const K = G.WaffleUIKit, CG = G.WaffleCommitGraph, host = G.WaffleNavHost, git = G.WaffleGit;
     const el = K.el;
-    const source = G.AtriumProjectHistoryData.source(git), project0 = host.project();
+    const source = G.WaffleProjectHistoryData.source(git), project0 = host.project();
     const available = source.available();
     let closed = false, rowH = 24, commits = [], refs = new Map(), head = null, headRef = null, snapshot = null, more = false;
     let loading = false, loadError = null, stale = false, ticket = 0, idleLoad = 0, branchMode = "all";
@@ -118,7 +118,7 @@ globalThis.AtriumHistoryView = (() => {
     layout();
 
     // ---------------------------------------------------------------- data: now and local
-    const undoState = () => G.AtriumUndoStore.timeline(host);
+    const undoState = () => G.WaffleUndoStore.timeline(host);
     let editLine = [];
     function readEdits(state = undoState()) {
       const out = [];
@@ -129,7 +129,7 @@ globalThis.AtriumHistoryView = (() => {
     }
     function editLabel(e) {
       if (e.label) return e.label;
-      const P = G.AtriumHistoryPanel;
+      const P = G.WaffleHistoryPanel;
       if (!P) return "Edit " + e.i;
       try {
         const info = P.label(e.previous, e.step);
@@ -140,17 +140,17 @@ globalThis.AtriumHistoryView = (() => {
     }
     let undoModules = null;
     function needUndo() {
-      undoModules ??= G.AtriumLazy.need(["AtriumUndoStore", "AtriumHistoryPanel"]).then(() => { if (!closed) paintRows(true); }).catch(() => {});
+      undoModules ??= G.WaffleLazy.need(["WaffleUndoStore", "WaffleHistoryPanel"]).then(() => { if (!closed) paintRows(true); }).catch(() => {});
       return undoModules;
     }
     async function readLocal() {
-      const A = G.AtriumAutosave, out = [], p = host.project();
+      const A = G.WaffleAutosave, out = [], p = host.project();
       try {
         for (const m of await (A?.recoverySnapshots?.(A) || [])) out.push({key: m.key, type: m.type, id: m.id, slot: m.slot, ts: m.ts, title: m.title, meta: m.meta, reason: m.reason});
       } catch (error) { out.push({key: "snap:error", type: "snapshot", error: error.message, title: "Recovery storage unavailable", ts: 0}); }
       if (p?.revisions?.length) {
         try {
-          const R = await G.AtriumLazy.need("AtriumRevisions");
+          const R = await G.WaffleLazy.need("WaffleRevisions");
           for (const r of R.list(p)) out.push({key: "rev:" + r.id, type: "revision", id: r.id, ts: Date.parse(r.released || r.date) || 0, title: "Rev " + r.letter,
             status: r.status, notes: r.notes || "", date: r.date});
         } catch { /* revisions module unavailable */ }
@@ -187,7 +187,7 @@ globalThis.AtriumHistoryView = (() => {
     async function loadFile(append, mine) {
       if (!append) {
         fileReader?.close();
-        fileReader = G.AtriumSourceHistory.open();
+        fileReader = G.WaffleSourceHistory.open();
         checked = 0;
         commits = []; refs.clear(); head = headRef = null;
         rebuild();
@@ -208,7 +208,7 @@ globalThis.AtriumHistoryView = (() => {
       const mine = ++ticket, all = branchMode === "all", file = branchMode === "file";
       if (!file) { fileReader?.close(); fileReader = null; }
       cancelIdle();
-      const early = !append && all && !commits.length ? G.AtriumHistoryEntry?.cachedLog?.() : null;
+      const early = !append && all && !commits.length ? G.WaffleHistoryEntry?.cachedLog?.() : null;
       if (!append) {
         source.refresh(); summaryTask?.controller.abort(); detailTask?.controller.abort();
         summaryTask = detailTask = null;
@@ -217,19 +217,19 @@ globalThis.AtriumHistoryView = (() => {
       loading = !early; loadError = null; stale = false; paintNotice(); paintFoot();
       try {
         const limit = append ? PAGE : FIRST;
-        const linked = all && !G.AtriumHost?.historyPath && G.AtriumPrefs?.get("butter.links") === true;
+        const linked = all && !G.WaffleHost?.historyPath && G.WafflePrefs?.get("butter.links") === true;
         const r = file ? await loadFile(append, mine) : await source.query("projectLog", {limit, skip: append ? commits.length : 0,
           ...(append ? {snapshot} : {}), ...(!all && {firstParent:true}), ...(linked && {recordLinks:true})});
         if (closed || mine !== ticket || !source.current()) return;
         if (linked) {
           try {
-            const links = await G.AtriumLazy.need("AtriumLinksDesktop");
+            const links = await G.WaffleLazy.need("WaffleLinksDesktop");
             if (!closed && mine === ticket && source.current()) links.index(project0.id)?.importCommits(r.commits, {replace:!append});
           } catch (error) { if (!closed && mine === ticket) host.info?.(error.message); }
           if (closed || mine !== ticket || !source.current()) return;
         }
         loading = false;
-        if (!append) G.AtriumHistoryEntry?.rememberLog?.(r, all);
+        if (!append) G.WaffleHistoryEntry?.rememberLog?.(r, all);
         if (early && r.snapshot === early.snapshot && r.commits.length === early.commits.length) paintFoot();
         else { if (!append) { summaries.clear(); full.clear(); } accept(r, append && !file); }
         if (!file && more && commits.length < CAP) idleLoad = (G.requestIdleCallback || setTimeout)(() => { idleLoad = 0; load(true); }, {timeout: 400});
@@ -554,7 +554,7 @@ globalThis.AtriumHistoryView = (() => {
         e.preventDefault(); e.stopPropagation();
         if (mark) { mark = null; select(sel, {reveal: false}); }
         else if (filtering()) setQuery("", true);
-        else G.AtriumDocViews.hide(ID);
+        else G.WaffleDocViews.hide(ID);
       } else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
         e.preventDefault(); menu(mounted.get(sel)?.querySelector(".ui-row-title") || scroller);
       }
@@ -572,7 +572,7 @@ globalThis.AtriumHistoryView = (() => {
       if (e.key === "ArrowDown" || e.key === "Enter") { e.preventDefault(); scroller.focus({preventScroll: true}); if (!keyIndex.has(sel)) select(items[0]?.key); }
     });
     box.addEventListener("keydown", e => {
-      if (e.key === "Escape" && e.target === box) { e.preventDefault(); G.AtriumDocViews.hide(ID); }
+      if (e.key === "Escape" && e.target === box) { e.preventDefault(); G.WaffleDocViews.hide(ID); }
     });
 
     // ---------------------------------------------------------------- filters
@@ -593,7 +593,7 @@ globalThis.AtriumHistoryView = (() => {
       const want = q.object.toLowerCase(), docs = host.project().documents, open = host.currentId?.();
       for (const doc of [...docs.filter(d => d.id === open), ...docs.filter(d => d.id !== open)]) for (const item of doc.items || []) {
         if (String(item.ref || item.name || "").toLowerCase() === want) {
-          return {key: G.AtriumBlame.engine.itemKey(doc.id, item.id), docId: doc.id, item, label: (item.ref || item.name || item.kind) + (docs.length > 1 ? " on " + doc.name : "")};
+          return {key: G.WaffleBlame.engine.itemKey(doc.id, item.id), docId: doc.id, item, label: (item.ref || item.name || item.kind) + (docs.length > 1 ? " on " + doc.name : "")};
         }
       }
       return null;
@@ -608,12 +608,12 @@ globalThis.AtriumHistoryView = (() => {
       paintFoot();
       let reader = null;
       try {
-        const B = await G.AtriumLazy.need("AtriumBlame");
+        const B = await G.WaffleLazy.need("WaffleBlame");
         if (controller.signal.aborted) return;
         const chosen = objectTarget || targetFor(query);
         if (!chosen) throw Error("No object named " + query.object + " in this project.");
         const target = chosen.item && !chosen.key ? {...chosen, key:B.engine.itemKey(chosen.docId, chosen.item.id)} : chosen;
-        reader = G.AtriumSourceHistory.open();
+        reader = G.WaffleSourceHistory.open();
         controller.signal.addEventListener("abort", () => reader.close(), {once: true});
         const r = await B.sourceHistory(reader, host, target, true, n => {
           if (objectScan !== scan) return;
@@ -666,7 +666,7 @@ globalThis.AtriumHistoryView = (() => {
     }
     function compareWithWorking(c) {
       return act("compare", async () => {
-        const reader = G.AtriumSourceHistory.open();
+        const reader = G.WaffleSourceHistory.open();
         try {
           await reader.compare({type:"commit", rev:c.revision, label:c.subject}, {type:"working"}, host,
             {active:current, doc:objectTarget?.docId, focus:objectTarget?.item?.id});
@@ -675,7 +675,7 @@ globalThis.AtriumHistoryView = (() => {
     }
     function restoreCommit(c) {
       return act("restore", async () => {
-        const reader = G.AtriumSourceHistory.open();
+        const reader = G.WaffleSourceHistory.open();
         try { await reader.restoreCopy(c.revision, host, current); }
         finally { reader.close(); }
       });
@@ -690,10 +690,10 @@ globalThis.AtriumHistoryView = (() => {
       });
     }
     function restoreSnapshot(s) {
-      return act("restore", async () => { await G.AtriumAutosave.restore(s.id, {copy: true, current}); });
+      return act("restore", async () => { await G.WaffleAutosave.restore(s.id, {copy: true, current}); });
     }
     function goToEdit(e) {
-      if (G.AtriumCollabLive?.active?.()) { host.info?.("Undo steps are shared in a live session. Use Undo my change instead."); return; }
+      if (G.WaffleCollabLive?.active?.()) { host.info?.("Undo steps are shared in a live session. Use Undo my change instead."); return; }
       const s = undoState(), index = s.list.indexOf(e.step);
       if (index < 0) { host.info?.("This undo state has expired."); return; }
       const n = index - s.at;
@@ -709,21 +709,21 @@ globalThis.AtriumHistoryView = (() => {
       });
     }
     // A folder project keeps drafts of unsaved owners, not whole-project snapshots (autosave.js).
-    const canCheckpoint = () => !host.folderProject?.() && !host.isStarter?.() && !!G.AtriumAutosave?.save && G.AtriumAutosave.backend?.() !== "localStorage";
+    const canCheckpoint = () => !host.folderProject?.() && !host.isStarter?.() && !!G.WaffleAutosave?.save && G.WaffleAutosave.backend?.() !== "localStorage";
     function checkpoint() {
       return act("checkpoint", async () => {
-        if (!G.AtriumHistoryPanel) await G.AtriumLazy.need("AtriumHistoryPanel");
-        await G.AtriumHistoryPanel.checkpoint("checkpoint", current);
+        if (!G.WaffleHistoryPanel) await G.WaffleLazy.need("WaffleHistoryPanel");
+        await G.WaffleHistoryPanel.checkpoint("checkpoint", current);
         await readLocal();
         host.info?.("Saved a checkpoint in local history.");
       });
     }
     function copyHash(c) { copy(c.revision).then(ok => host.info?.(ok ? "Copied " + git.short(c.revision) + "." : "Copy is unavailable here.")); }
     function branchAt(c) {
-      if (G.AtriumHost?.historyPath) { host.info?.("Imported source history is read-only."); return; }
+      if (G.WaffleHost?.historyPath) { host.info?.("Imported source history is read-only."); return; }
       const field = K.field({label: "Branch name", value: ""});
       const status = el("p", "hv-dialog-status"); status.setAttribute("role", "status");
-      const d = G.AtriumShell.dialog({title: "Create Git branch", label: "Create Git branch",
+      const d = G.WaffleShell.dialog({title: "Create Git branch", label: "Create Git branch",
         body: [K.propRow("Name", field), K.propRow("At", git.short(c.revision) + " · " + (c.subject || "")), status],
         actions: [{label: "Cancel"}, {label: "Create branch", primary: true, run: async () => {
           const name = field.value.trim();
@@ -761,14 +761,14 @@ globalThis.AtriumHistoryView = (() => {
         {label: "Compare with working design", run: () => compareWithWorking(c)},
         {label: "Restore as copy", run: () => restoreCommit(c)},
         "-",
-        {label: "Create branch here…", enabled: !G.AtriumHost?.historyPath, run: () => branchAt(c)},
+        {label: "Create branch here…", enabled: !G.WaffleHost?.historyPath, run: () => branchAt(c)},
         {label: "Copy commit hash", run: () => copyHash(c)}
       ];
     }
     async function menu(anchor) {
       const it = items[keyIndex.get(sel)], list = commands(it);
       if (!list.length) return;
-      const M = await G.AtriumLazy.need("AtriumContextMenu");
+      const M = await G.WaffleLazy.need("WaffleContextMenu");
       if (!closed) M.dropdown(anchor, list);
     }
 
@@ -848,7 +848,7 @@ globalThis.AtriumHistoryView = (() => {
         run: () => pair ? compareCommits(pair.older, pair.newer) : compareCommits(parentOf(c), c)});
       const more = K.iconButton("more", "More actions", {size: "sm"});
       more.dataset.menuIndicator = "custom";
-      G.AtriumNavCommon.actionMenu(more, commands(items[keyIndex.get(c.revision)] || {type: "commit", c}));
+      G.WaffleNavCommon.actionMenu(more, commands(items[keyIndex.get(c.revision)] || {type: "commit", c}));
       out.push(actionsRow(compare, K.button("With working design", {size: "sm", run: () => compareWithWorking(c), title: "Compare with the working design, unsaved edits included"}),
         K.button("Restore as copy", {size: "sm", run: () => restoreCommit(c), title: "Open this commit as a new unsaved copy; the project stays as it is"}), more));
       if (pair) out.push(el("p", "ui-section-note", "Two commits are selected. Compare shows what changed from the older to the newer. Esc clears the second one."));
@@ -949,7 +949,7 @@ globalThis.AtriumHistoryView = (() => {
       const out = [heading(editLabel(e))];
       out.push(el("p", "hv-lede", e.undone ? "Undone. Going to this step redoes it." : e.current ? "The current state of the design." : "An earlier state in this session."));
       if (e.docs?.length) out.push(el("p", "hv-muted", e.docs.join(" · ")));
-      const live = G.AtriumCollabLive?.active?.();
+      const live = G.WaffleCollabLive?.active?.();
       out.push(actionsRow(K.button(e.current ? "Current step" : "Go to this step", {variant: "primary", size: "sm", disabled: e.current || live, run: () => goToEdit(e),
         title: live ? "Undo steps are shared in a live session" : "Undo or redo to this step"}),
       K.button("Compare with now", {size: "sm", disabled: e.current, run: () => compareEdit(e)})));
@@ -958,7 +958,7 @@ globalThis.AtriumHistoryView = (() => {
     function snapshotDetails(s) {
       if (s.error) return [heading(s.title), K.notice({tone: "danger", text: s.error})];
       const out = [heading(s.type === "revision" ? s.title + (s.notes ? " · " + s.notes : "") : s.title)];
-      out.push(el("p", "hv-lede", (s.type === "revision" ? G.AtriumRevisions?.statusLabel?.(s.status) + " · " + (s.date || "") : agoTs(s.ts) + " · " + exact(s.ts)) + (s.meta ? " · " + s.meta.replace(/^[^·]*· /, "") : "")));
+      out.push(el("p", "hv-lede", (s.type === "revision" ? G.WaffleRevisions?.statusLabel?.(s.status) + " · " + (s.date || "") : agoTs(s.ts) + " · " + exact(s.ts)) + (s.meta ? " · " + s.meta.replace(/^[^·]*· /, "") : "")));
       out.push(actionsRow(K.button("Compare with working design", {variant: "primary", size: "sm", run: () => compareSnapshot(s)}),
         s.type === "snapshot" ? K.button("Restore as copy", {size: "sm", run: () => restoreSnapshot(s), title: "Open this version as a private copy"}) :
           K.button("Board revisions…", {size: "sm", run: () => host.act("revisions")})));
@@ -1065,12 +1065,12 @@ globalThis.AtriumHistoryView = (() => {
   function open(o = {}, current = () => true) {
     if (!current()) return null;
     perf.open = now(); perf.firstRows = 0; perf.renders = []; perf.longest = 0; perf.cached = false;
-    G.AtriumDocViews.open(ID, {title:"History", icon:"history", mount:box => { instance = mount(box, o); },
+    G.WaffleDocViews.open(ID, {title:"History", icon:"history", mount:box => { instance = mount(box, o); },
       onClose:() => { instance?.dispose(); instance = null; }});
     instance?.apply(o);
     return instance;
   }
-  const close = () => G.AtriumDocViews?.close?.(ID);
+  const close = () => G.WaffleDocViews?.close?.(ID);
   G.addEventListener?.("atrium-host-project", close);
   G.addEventListener?.("atrium-git-binding", event => {
     if (instance && (event.detail?.fromSave || !instance.refresh())) close();

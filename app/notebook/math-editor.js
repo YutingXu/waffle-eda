@@ -1,9 +1,9 @@
 "use strict";
 
-globalThis.AtriumMathEditor = (() => {
-  const M = globalThis.AtriumMath,
+globalThis.WaffleMathEditor = (() => {
+  const M = globalThis.WaffleMath,
     G = globalThis;
-  const el = (tag, cls, text) => AtriumNavCommon.classedElement(document, tag, cls, text);
+  const el = (tag, cls, text) => WaffleNavCommon.classedElement(document, tag, cls, text);
   const button = (label, fn) => {
     const b = el("button", "", label);
     b.type = "button";
@@ -102,7 +102,7 @@ globalThis.AtriumMathEditor = (() => {
       back.setAttribute("aria-hidden", "true");
       source.id = id;
       source.spellcheck = false;
-      const rememberTex=()=>{if(!G.AtriumLabs?.butterEnabled("visualHistory"))return;const tex=source.value.slice(source.selectionStart,source.selectionEnd);if(tex)G.AtriumLazy?.need("AtriumClipHistory").then(h=>h.recordText(tex,{math:true,source:original.name}),()=>{});};
+      const rememberTex=()=>{if(!G.WaffleLabs?.butterEnabled("visualHistory"))return;const tex=source.value.slice(source.selectionStart,source.selectionEnd);if(tex)G.WaffleLazy?.need("WaffleClipHistory").then(h=>h.recordText(tex,{math:true,source:original.name}),()=>{});};
       source.addEventListener("copy",rememberTex);source.addEventListener("cut",rememberTex);
       source.autocapitalize = "off";
       source.setAttribute("autocorrect", "off");
@@ -110,7 +110,7 @@ globalThis.AtriumMathEditor = (() => {
       source.setAttribute("aria-autocomplete", "list");
       source.setAttribute("aria-controls", id + "-completions");
       source.setAttribute("aria-describedby", id + "-problem");
-      source.maxLength = G.AtriumMathTex.MAX_LENGTH;
+      source.maxLength = G.WaffleMathTex.MAX_LENGTH;
       source.value = existing?.text ?? String(request.argument || "").slice(0, source.maxLength);
       area.append(back, source);
       const options = el("div", "ui-select-list math-completions"); // a library completion list
@@ -340,7 +340,7 @@ globalThis.AtriumMathEditor = (() => {
         host.edit(
           () => {
             if (stale()) return;
-            item = existing || { id: G.Atrium.id(), kind: "textframe", math: true, x: frozen[0], y: frozen[1] };
+            item = existing || { id: G.Waffle.id(), kind: "textframe", math: true, x: frozen[0], y: frozen[1] };
             Object.assign(item, { text: tex, w: dims.w, h: dims.h, size: em });
             if (!existing) original.items.push(item);
           },
@@ -365,7 +365,7 @@ globalThis.AtriumMathEditor = (() => {
       vv?.addEventListener("resize", sized);
       vv?.addEventListener("scroll", sized);
       active = { close: () => finish(null) };
-      globalThis.AtriumShell?.adoptDialog?.(dialog, {title, body:[content,keyboard], actions:foot, initialFocus:source});
+      globalThis.WaffleShell?.adoptDialog?.(dialog, {title, body:[content,keyboard], actions:foot, initialFocus:source});
       dialog.showModal();
       source.focus({ preventScroll: true });
       source.setSelectionRange(source.value.length, source.value.length);

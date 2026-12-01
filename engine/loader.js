@@ -1,6 +1,6 @@
 // Included in app/engine-core.js. Each payload is a local classic script so file:// webviews
 // and headless engines use the same bytes without fetch, eval, or an external service.
-(function loadAtriumEngine(kernel) {
+(function loadWaffleEngine(kernel) {
   const G = globalThis, setting = name => G[name] ?? G.process?.env?.[name];
   const mode = ["js", "wasm"].includes(setting("ATRIUM_ENGINE")) ? setting("ATRIUM_ENGINE") : "auto";
   const files = {mvp: "engine-mvp.js", simd128: "engine-simd128.js"};
@@ -15,7 +15,7 @@
   }
   const payloads = new Map(), commonJS = typeof module === "object" && !!module.exports;
   const document = G.document, source = document?.currentScript?.src;
-  const visible = () => commonJS || !document || (document.visibilityState !== "hidden" && G.AtriumPower?.visible?.() !== false);
+  const visible = () => commonJS || !document || (document.visibilityState !== "hidden" && G.WafflePower?.visible?.() !== false);
   let current = kernel(null, null, mode), error = null, loading = null, settled = !candidates.length, permitted = false;
   let readLocal = commonJS ? file => require("./" + file) : null;
   if (!document && !readLocal && typeof G.load === "function" && typeof G.callerSourceOrigin === "function") {
@@ -82,7 +82,7 @@
     if (!payloads.has(kind) && readLocal && candidates.includes(kind)) install(kind, readLocal(files[kind]));
     return kernel(kind, payloads.get(kind), mode);
   }
-  const engine = G.AtriumEngine = Object.freeze({
+  const engine = G.WaffleEngine = Object.freeze({
     get available() { return current.available; }, get components() { return current.components; }, get componentWords() { return current.componentWords; }, get variant() { return current.variant; },
     get failure() { return current.available ? null : current.failure || error; }, get stats() { return current.stats; },
     get settled() { return settled; }, mode, create, install, activate, loadBrowser, finish,

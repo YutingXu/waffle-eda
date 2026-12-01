@@ -5,7 +5,7 @@
 // Runs under Node and JavaScriptCore (scripts/test-jsc.sh impedance-checks).
 const assert = require("node:assert/strict");
 for (const m of ["model", "rules", "impedance", "stackup", "rigid-flex", "si", "impedance-checks"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const C = AtriumImpedanceChecks, S = AtriumStackup, R = AtriumRules, A = Atrium;
+const C = WaffleImpedanceChecks, S = WaffleStackup, R = WaffleRules, A = Waffle;
 const close = (a, b, eps, m) => assert.ok(Math.abs(a - b) <= eps, (m ? m + ": " : "") + a + " vs " + b);
 const V = {width: .3, minWidth: .25, maxWidth: .35, warnMinWidth: .28, warnMaxWidth: .32, window: 5, tolerance: 10,
   geometry: {structure: "microstrip", refTop: null, refBottom: "Inner 1", h: .2}};

@@ -7,7 +7,7 @@ async function openDemo(page, url) {
   const welcome = page.locator("dialog.sp-dialog[open]");
   await welcome.locator("[data-start-action=demo]").click();
   await welcome.waitFor({state: "hidden"});
-  await page.waitForFunction(() => globalThis.AtriumNavHost?.project()?.name === "Sensor interface");
+  await page.waitForFunction(() => globalThis.WaffleNavHost?.project()?.name === "Sensor interface");
 }
 
 async function restartIdentity(browser, url) {
@@ -22,13 +22,13 @@ async function restartIdentity(browser, url) {
       context = await browser.browserType().launchPersistentContext(profile, {headless: true, ...options});
       const page = await context.newPage();
       await page.goto(url);
-      await page.evaluate(() => AtriumLazy.need("AtriumGroupLibraryUI").then(() => true));
+      await page.evaluate(() => WaffleLazy.need("WaffleGroupLibraryUI").then(() => true));
       return page;
     };
     const first = await reopen();
     const persisted = await first.evaluate(async () => {
       // Upgrade an actual version-one database, including one installed and one pending unsigned part.
-      const legacy = {id: "legacy-group", name: "Earlier library"}, store = AtriumLibraryStore;
+      const legacy = {id: "legacy-group", name: "Earlier library"}, store = WaffleLibraryStore;
       const installed = [], records = [];
       for (const [id, name] of [["old-a", "Earlier fixture"], ["old-b", "Pending fixture"]]) {
         const def = {id, name, rev: 1, state: "draft", symbol: {pins: [], shapes: []}};
@@ -49,14 +49,14 @@ async function restartIdentity(browser, url) {
         };
         open.onsuccess = () => { open.result.close(); resolve(); }; open.onerror = () => reject(open.error);
       });
-      const upgraded = await AtriumGroupLocal.open(legacy.id);
+      const upgraded = await WaffleGroupLocal.open(legacy.id);
       if (upgraded.library().defs[0]?.name !== "Earlier fixture" || upgraded.pending().length !== 1 ||
           upgraded.identityStatus(upgraded.pending()[0]).status !== "unsigned") throw Error("The old library did not survive its storage upgrade.");
-      const author = await AtriumGroupLocal.member("Bench reviewer"), info = {id: "group-restart", name: "Bench library"};
-      const other = {...await AtriumGroupLibrary.newSigningKey(), name: "Remote contributor"};
-      const peer = AtriumGroupLibrary.create(info);
+      const author = await WaffleGroupLocal.member("Bench reviewer"), info = {id: "group-restart", name: "Bench library"};
+      const other = {...await WaffleGroupLibrary.newSigningKey(), name: "Remote contributor"};
+      const peer = WaffleGroupLibrary.create(info);
       const remote = await peer.propose({id: "remote", name: "Peer fixture", symbol: {pins: [], shapes: []}}, {author: other, note: "Remote proposal"});
-      const naming = await AtriumGroupLocal.edit(info, async g => {
+      const naming = await WaffleGroupLocal.edit(info, async g => {
         await g.receive([remote]);
         await g.decide({...g.preview(remote.key), confirmedIdentities: true}, "approved", author);
         const revision = await g.propose({id: "part", name: "Fixture", symbol: {pins: [], shapes: []}}, {author, note: "First revision"});
@@ -70,13 +70,13 @@ async function restartIdentity(browser, url) {
     await context.close(); context = null;
     const next = await reopen();
     const result = await next.evaluate(async ({remote}) => {
-      const author = await AtriumGroupLocal.member("Bench reviewer");
-      await AtriumGroupLocal.restore();
-      const approvedNaming = AtriumGroupLocal.libraries().find(l => l.id === "group-restart")?.naming?.key;
-      const g = await AtriumGroupLocal.open("group-restart");
+      const author = await WaffleGroupLocal.member("Bench reviewer");
+      await WaffleGroupLocal.restore();
+      const approvedNaming = WaffleGroupLocal.libraries().find(l => l.id === "group-restart")?.naming?.key;
+      const g = await WaffleGroupLocal.open("group-restart");
       const old = g.events.get(g.heads.get("part"));
-      const r = await AtriumGroupLocal.edit(g.info, copy => copy.propose({...old.def, value: "2"}, {parents: [old.key], author, note: "After restart"}));
-      const read = await AtriumGroupLibrary.readArchive(AtriumGroupLibrary.archive(AtriumGroupLocal.current(g.info.id)));
+      const r = await WaffleGroupLocal.edit(g.info, copy => copy.propose({...old.def, value: "2"}, {parents: [old.key], author, note: "After restart"}));
+      const read = await WaffleGroupLibrary.readArchive(WaffleGroupLibrary.archive(WaffleGroupLocal.current(g.info.id)));
       const forwarded = read.events.get(remote);
       return [author.id, g.identityStatus(old).status, read.events.get(r.key).author.id, author.privateKey.extractable,
         g.identityStatus(forwarded).status, forwarded.author.id, approvedNaming];
@@ -87,13 +87,13 @@ async function restartIdentity(browser, url) {
       const rng = crypto.getRandomValues.bind(crypto);
       Object.defineProperty(globalThis, "crypto", {value: {getRandomValues: rng}, configurable: true});
       try {
-        const author = await AtriumGroupLocal.member("Local reviewer"), info = {id: "offline", name: "Local fixtures"};
-        await AtriumGroupLocal.edit(info, async g => {
+        const author = await WaffleGroupLocal.member("Local reviewer"), info = {id: "offline", name: "Local fixtures"};
+        await WaffleGroupLocal.edit(info, async g => {
           const rev = await g.propose({id: "offline-part", name: "Bench part", symbol: {pins: [], shapes: []}}, {author, note: "Local component"});
           await g.decide(g.preview(rev.key), "approved", author);
         });
-        const g = await AtriumGroupLocal.open("offline");
-        return [author.localOnly, g.library().defs.length, g.events.size, AtriumGroupLibrary.archive(g).events.length, AtriumGroupLibrary.gitFiles(g).length];
+        const g = await WaffleGroupLocal.open("offline");
+        return [author.localOnly, g.library().defs.length, g.events.size, WaffleGroupLibrary.archive(g).events.length, WaffleGroupLibrary.gitFiles(g).length];
       } finally { Object.defineProperty(globalThis, "crypto", saved); }
     });
     assert.deepEqual(local, [true, 1, 2, 0, 1]);
@@ -110,9 +110,9 @@ async function namingConventions(browser, url, {theme, capture}) {
     const page = await context.newPage();
     await openDemo(page, url);
     await page.evaluate(async ({name, theme}) => {
-      const h = AtriumNavHost, p = AtriumParts.example();
+      const h = WaffleNavHost, p = WaffleParts.example();
       p.name = name;
-      AtriumTheme.setPreset(theme);
+      WaffleTheme.setPreset(theme);
       await h.replaceProject(p, {force: true, dirty: false});
       h.act("signals-panel");
     }, {name, theme});
@@ -138,9 +138,9 @@ async function namingConventions(browser, url, {theme, capture}) {
     await propose(source).getByRole("button", {name: "Approve for my library"}).click();
     await propose(source).waitFor({state: "hidden"});
     const bundle = await source.evaluate(async () => {
-      const lib = AtriumGroupLocal.libraries().find(l => l.name === "Bench team");
-      const group = await AtriumGroupLocal.open(lib.id);
-      return JSON.stringify(AtriumGroupLibrary.archive(group));
+      const lib = WaffleGroupLocal.libraries().find(l => l.name === "Bench team");
+      const group = await WaffleGroupLocal.open(lib.id);
+      return JSON.stringify(WaffleGroupLibrary.archive(group));
     });
 
     const recipient = await open(recipientContext, "Another design");
@@ -173,12 +173,12 @@ async function namingConventions(browser, url, {theme, capture}) {
     assert.equal(await toggle.isChecked(), true);
     if (capture) await capture(recipient, "naming");
     await recipient.evaluate(() => {
-      const h = AtriumNavHost;
+      const h = WaffleNavHost;
       h.selectDocument(h.project().documents.find(d => d.kind === "schematic").id);
     });
     await recipient.getByText(/A rail \(no voltage in the name\)/).waitFor();
     assert.equal(await toggle.isChecked(), true, "the schematic shares the project's explicit setting");
-    await recipient.evaluate(() => AtriumNavHost.act("undo"));
+    await recipient.evaluate(() => WaffleNavHost.act("undo"));
     await recipient.getByText(/No known meaning/).waitFor();
     assert.equal(await toggle.isChecked(), false);
   } finally { await sourceContext.close(); await recipientContext.close(); }
@@ -191,11 +191,11 @@ module.exports = async function groupLibrary(browser, {theme = "light", capture}
   try {
     await openDemo(page, url);
     await page.evaluate(theme => {
-      const H = AtriumNavHost;
-      AtriumTheme.setPreset(theme);
+      const H = WaffleNavHost;
+      WaffleTheme.setPreset(theme);
       const def = H.project().library.find(d => d.id === "std-opamp");
       if (!def) throw new Error("The Demo needs a component with both a symbol and a footprint.");
-      H.edit(() => H.project().library.push(Atrium.clone({id: "group-probe", name: "Group fixture",
+      H.edit(() => H.project().library.push(Waffle.clone({id: "group-probe", name: "Group fixture",
         prefix: def.prefix, symbol: def.symbol, footprint: def.footprint})));
     }, theme);
     const panel = page.locator(".panel-library:visible"), source = panel.getByRole("combobox", {name: "Library source"});
@@ -211,7 +211,7 @@ module.exports = async function groupLibrary(browser, {theme = "light", capture}
     };
     const waitForSourceFocus = () => page.waitForFunction(() => document.activeElement?.matches('.panel-library .lib-source-bar [aria-label="Add library"]'));
     await openPanel();
-    assert.equal(await page.evaluate(() => !!globalThis.AtriumGroupLibrary), false, "the library is cold until opened");
+    assert.equal(await page.evaluate(() => !!globalThis.WaffleGroupLibrary), false, "the library is cold until opened");
     await source.focus();
     await openGroup();
     const dialog = page.getByRole("dialog", {name: "Group library", exact: true});
@@ -229,9 +229,9 @@ module.exports = async function groupLibrary(browser, {theme = "light", capture}
     const review = page.getByRole("dialog", {name: /Review proposal/});
     await review.getByRole("img", {name: "Symbol: old and new", exact: true}).waitFor();
     await review.getByRole("img", {name: "Footprint: old and new pads", exact: true}).waitFor();
-    assert.equal(await page.evaluate(() => AtriumGroupLocal.libraries()[0].defs.length), 0);
+    assert.equal(await page.evaluate(() => WaffleGroupLocal.libraries()[0].defs.length), 0);
     await page.keyboard.press("Escape");
-    assert.equal(await page.evaluate(() => AtriumGroupLocal.libraries()[0].defs.length), 0, "Esc preserves the pending proposal");
+    assert.equal(await page.evaluate(() => WaffleGroupLocal.libraries()[0].defs.length), 0, "Esc preserves the pending proposal");
     await dialog.getByRole("button", {name: "Review…", exact: true}).click();
     await review.getByRole("button", {name: "Approve for my library"}).click(); await review.waitFor({state: "hidden"});
     await dialog.getByText(/Approved by Test contributor/).waitFor();
@@ -259,7 +259,7 @@ module.exports = async function groupLibrary(browser, {theme = "light", capture}
     await room.locator("summary").click();
     await room.getByRole("button", {name: "Start library session"}).click();
     await page.waitForFunction(() => document.querySelector('textarea[aria-label="Group library invitation"]')?.value.startsWith("Waffle group library"));
-    assert.equal(await page.evaluate(() => !!globalThis.AtriumCollabLive?.active()), false, "the design is never shared in a library-only room");
+    assert.equal(await page.evaluate(() => !!globalThis.WaffleCollabLive?.active()), false, "the design is never shared in a library-only room");
     await room.getByRole("button", {name: "Leave library session"}).click();
     const groupId = await dialog.getByLabel("Group library", {exact: true}).inputValue();
     await page.keyboard.press("Escape");
@@ -292,7 +292,7 @@ module.exports = async function groupLibrary(browser, {theme = "light", capture}
     assert.equal(await page.getByRole("menuitem", {name: /^Place (footprint on board|symbol on sheet)$/}).isEnabled(), true);
     await more.click();
     const state = () => page.evaluate(id => {
-      const h = AtriumNavHost, library = AtriumGroupLocal.libraries().find(l => l.id === id);
+      const h = WaffleNavHost, library = WaffleGroupLocal.libraries().find(l => l.id === id);
       const original = h.project().library.find(d => d.id === "group-probe");
       const copies = h.project().library.filter(d => d.libraryRef?.library === id && d.libraryRef.id === "group-probe");
       const approved = library.defs.find(d => d.id === "group-probe");
@@ -338,45 +338,45 @@ module.exports = async function groupLibrary(browser, {theme = "light", capture}
     // writers even if both had the same cached generation, and both histories survive restart.
     const other = await context.newPage(); await other.goto(url);
     const prepare = async page => page.evaluate(async id => {
-      await AtriumLazy.need("AtriumGroupLibraryUI"); await AtriumGroupLocal.open(id);
+      await WaffleLazy.need("WaffleGroupLibraryUI"); await WaffleGroupLocal.open(id);
     }, sourceInfo.ref.library);
     await prepare(other);
     const edit = (target, name) => target.evaluate(async ({id, name}) => {
-      const author = await AtriumGroupLocal.member(name);
-      const group = AtriumGroupLocal.current(id), base = group.events.get(group.heads.get("group-probe"));
-      await AtriumGroupLocal.edit(group.info, g => g.propose({...base.def, value: name}, {
+      const author = await WaffleGroupLocal.member(name);
+      const group = WaffleGroupLocal.current(id), base = group.events.get(group.heads.get("group-probe"));
+      await WaffleGroupLocal.edit(group.info, g => g.propose({...base.def, value: name}, {
         parents: [base.key], author, note: "Value " + name}));
     }, {id: sourceInfo.ref.library, name});
     const memberId = target => target.evaluate(async () => {
-      const key = await AtriumGroupLocal.member("Fixture");
+      const key = await WaffleGroupLocal.member("Fixture");
       if (key.privateKey.extractable) throw Error("The signing key can be exported.");
       return key.id;
     });
     const originalKey = await memberId(page);
     assert.equal(await memberId(other), originalKey, "both windows use the persistent key");
     await Promise.all([edit(page, "Left"), edit(other, "Right")]);
-    await page.waitForFunction(id => AtriumGroupLocal.current(id)?.pending().length === 2, sourceInfo.ref.library);
-    const snapshot = await page.evaluate(() => AtriumAutosave.flush());
+    await page.waitForFunction(id => WaffleGroupLocal.current(id)?.pending().length === 2, sourceInfo.ref.library);
+    const snapshot = await page.evaluate(() => WaffleAutosave.flush());
     assert.equal(snapshot?.dirty, true);
     await page.reload();
     const recovery = page.getByRole("dialog", {name: "Recover unsaved work", exact: true});
     await recovery.getByRole("button", {name: "Restore", exact: true}).click();
     await recovery.waitFor({state: "hidden"});
-    const restored = await page.evaluate(id => AtriumNavHost.project().library.find(d => d.id === id), copy.id);
+    const restored = await page.evaluate(id => WaffleNavHost.project().library.find(d => d.id === id), copy.id);
     assert.equal(restored?.id, copy.id, "recovery preserves the project copy's identity");
     assert.equal(restored.state, copy.state);
     assert.deepEqual(restored.libraryRef, copy.libraryRef, "recovery preserves the approved source for both sides");
     assert.deepEqual(restored.symbol.pins.map(pin => pin.number), copy.symbol.pins.map(pin => pin.number));
     assert.deepEqual(restored.footprint.pads.map(pad => pad.number), copy.footprint.pads.map(pad => pad.number));
     await page.evaluate(() => {
-      const h = AtriumNavHost;
+      const h = WaffleNavHost;
       h.selectDocument(h.project().documents.find(d => d.kind === "schematic").id);
     });
     await openPanel();
     await page.waitForFunction(id => !!document.querySelector('.lib-source option[value="' + id + '"]'), sourceInfo.ref.library);
     await openGroup();
     await dialog.getByRole("button", {name: "Review…", exact: true}).first().waitFor();
-    assert.equal(await page.evaluate(id => AtriumGroupLocal.current(id).pending().length, sourceInfo.ref.library), 2);
+    assert.equal(await page.evaluate(id => WaffleGroupLocal.current(id).pending().length, sourceInfo.ref.library), 2);
     await dialog.getByRole("button", {name: "Review…", exact: true}).first().click();
     const merge = page.getByRole("dialog", {name: /Merge review/}), approve = merge.getByRole("button", {name: "Approve merge"});
     assert.equal(await memberId(page), originalKey, "reload preserves the signing key");
@@ -385,7 +385,7 @@ module.exports = async function groupLibrary(browser, {theme = "light", capture}
     await merge.getByRole("checkbox", {name: /signing key/}).check();
     await approve.click(); await merge.waitFor({state: "hidden"});
     const heads = await page.evaluate(id => {
-      const g = AtriumGroupLocal.current(id); return {head: g.events.get(g.heads.get("group-probe")), pending: g.pending().length};
+      const g = WaffleGroupLocal.current(id); return {head: g.events.get(g.heads.get("group-probe")), pending: g.pending().length};
     }, sourceInfo.ref.library);
     assert.equal(heads.pending, 0); assert.equal(heads.head.parents.length, 2);
     await page.keyboard.press("Escape"); await dialog.waitFor({state: "hidden"});

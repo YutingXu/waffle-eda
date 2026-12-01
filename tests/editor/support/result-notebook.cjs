@@ -4,10 +4,10 @@ const assert=require("node:assert/strict");
 async function notebook({page,cdp,repeat,measure,clipboard,workload}) {
   Object.assign(workload,{tableRows:1000,tableColumns:50,rangeRows:100,rangeColumns:4,dependentFormulas:4});
   await page.evaluate(async()=>{
-    const h=AtriumNavHost;
+    const h=WaffleNavHost;
     h.selectDocument("trace-notebook");
-    const editor=await AtriumLazy.need("AtriumTableEditor"),T=AtriumTableData, R=AtriumTableFormulas;
-    const table=AtriumSheetWidgets.make("table",[5,35]),state=T.create(1000,50),changes=[];
+    const editor=await WaffleLazy.need("WaffleTableEditor"),T=WaffleTableData, R=WaffleTableFormulas;
+    const table=WaffleSheetWidgets.make("table",[5,35]),state=T.create(1000,50),changes=[];
     for(let n=0;n<4;n++) {
       changes.push({rowId:state.rows[0].id,columnId:state.columns[n].id,content:{kind:"literal",text:String(n+2)}});
       const letter="ABCD"[n];
@@ -71,18 +71,18 @@ async function notebook({page,cdp,repeat,measure,clipboard,workload}) {
   async function undo(kind, changed) {
     const result=await measure("notebook-grid-undo-"+kind,{type:"keydown",key:"z"},dependents,source,
       ()=>grid.press("ControlOrMeta+z"),1000);
-    if(result.status==="completed") await page.evaluate(()=>AtriumNavHost.act("redo"));
+    if(result.status==="completed") await page.evaluate(()=>WaffleNavHost.act("redo"));
     // Confirm the range is still edited before measuring Undo from the canvas.
     for(let i=0;i<4;i++) await cell(i+1,5).filter({hasText:new RegExp("^"+changed[i]*100+"$")}).waitFor();
-    const revision=await page.evaluate(()=>AtriumNavHost.revision());
+    const revision=await page.evaluate(()=>WaffleNavHost.revision());
     await dialog.getByRole("button",{name:"Done",exact:true}).click();
     await page.locator("#canvas").focus();
     await measure("notebook-canvas-undo-"+kind,{type:"keydown",key:"z",canvasFrame:true},before=>{
       window.waffleUndoWatch=true; window.waffleUndoRevision=before;
       return ()=>{
-        const h=AtriumNavHost,table=h.doc().items.find(x=>x.id===window.waffleTableId);
+        const h=WaffleNavHost,table=h.doc().items.find(x=>x.id===window.waffleTableId);
         if(!table || h.revision()===before || window.waffleUndoRevision!==h.revision())return;
-        const s=table.widget.state,T=AtriumTableData;
+        const s=table.widget.state,T=WaffleTableData;
         if(T.get(s,s.rows[0].id,s.columns[0].id)?.content?.text!=="2" || T.get(s,s.rows[99].id,s.columns[3].id)?.content)return;
         window.waffleUndoWatch=false;return "range restored on canvas";
       };

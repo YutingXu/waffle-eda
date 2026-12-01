@@ -1,20 +1,20 @@
 "use strict";
 
-globalThis.AtriumDropData = (() => {
+globalThis.WaffleDropData = (() => {
   const G = globalThis;
   const reject = message => {throw Object.assign(Error(message),{code:"invalid_payload"});};
 
   function table(item, bytes) {
-    const W = G.AtriumWidgetCatalogue, T = G.AtriumTableData, state = item.widget?.state;
+    const W = G.WaffleWidgetCatalogue, T = G.WaffleTableData, state = item.widget?.state;
     if (item.widget?.type !== "table" || !W.valid(item)) reject("Choose a regular schematic table.");
     const modern = T.is(state), limits = modern ? T.limits : W.limits;
-    if (!bytes.length || bytes.length > G.AtriumDrop.limits.csv) reject("The CSV exceeds the table size limit.");
+    if (!bytes.length || bytes.length > G.WaffleDrop.limits.csv) reject("The CSV exceeds the table size limit.");
     let text;
     try {text = new TextDecoder("utf-8",{fatal:true}).decode(bytes);} catch {reject("Choose a UTF-8 CSV file.");}
     if (text.includes("\u0000")) reject("The CSV contains invalid text.");
     let data;
     try {
-      data = G.AtriumTableExchange.tsv(text,",",{strict:true,rows:limits.rows+1,columns:limits.columns,
+      data = G.WaffleTableExchange.tsv(text,",",{strict:true,rows:limits.rows+1,columns:limits.columns,
         text:modern ? limits.text : 2048,cells:bytes.length+1}).rows;
     } catch(error) {reject(error.message);}
     const [header,...input] = data.map(row=>row.map(cell=>cell.text));
@@ -31,13 +31,13 @@ globalThis.AtriumDropData = (() => {
   }
 
   function appendSparse(state,header,input) {
-    const T = G.AtriumTableData;
+    const T = G.WaffleTableData;
     const empty = !state.cells.length && !state.merges.length && !state.query && !state.headerRows && !state.headerColumns;
     let next = state;
     if (empty) {
       // An unused table takes the CSV headings. Keep any existing axes in the used rectangle.
       next = {...state,rows:state.rows.slice(0,input.length),columns:header.map((title,index)=>({
-        ...(state.columns[index] ?? {id:G.Atrium.id()}),title}))};
+        ...(state.columns[index] ?? {id:G.Waffle.id()}),title}))};
     } else checkHeaders(state.columns,header);
     const start = empty ? 0 : state.rows.length, extra = start + input.length - next.rows.length;
     try {
@@ -52,13 +52,13 @@ globalThis.AtriumDropData = (() => {
   }
 
   function appendLegacy(item,header,input) {
-    const W = G.AtriumWidgetCatalogue, state = item.widget.state;
+    const W = G.WaffleWidgetCatalogue, state = item.widget.state;
     const hasRows = state.rows.some(row => Object.keys(row).length > 1);
     if (hasRows) checkHeaders(state.columns,header);
-    const columns = hasRows ? state.columns : header.map(title=>({id:G.Atrium.id().replace(/-/g,""),title}));
+    const columns = hasRows ? state.columns : header.map(title=>({id:G.Waffle.id().replace(/-/g,""),title}));
     const rows = hasRows ? [...state.rows] : [];
     for (const record of input) {
-      const row = {id:G.Atrium.id()};
+      const row = {id:G.Waffle.id()};
       for (const [i, column] of columns.entries()) row[W.keyFor(column.id)] = {kind:"literal", text:record[i]};
       rows.push(row);
     }

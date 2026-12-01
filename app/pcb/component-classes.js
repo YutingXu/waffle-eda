@@ -15,8 +15,8 @@
 // component designator. The selection filter and Find Similar use classesOf().
 //
 // Model functions are DOM-free. install(host) adds Design → Classes… and the selection filter.
-globalThis.AtriumComponentClasses = (() => {
-  const A = () => globalThis.Atrium;
+globalThis.WaffleComponentClasses = (() => {
+  const A = () => globalThis.Waffle;
   const MAX_CLASSES = 2048, MAX_MEMBERS = 20000, MAX_NAME = 200;
   const PARAM = /^component[ _]?class$/i;
   const obj = v => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -76,7 +76,7 @@ globalThis.AtriumComponentClasses = (() => {
     const sorted = s => o.order === false ? [...s] : [...s].sort(natural);
     for (const [name, s] of sheets) out.push({name, source: "sheet", members: sorted(s)});
     for (const [name, s] of params) out.push({name, source: "parameter", members: sorted(s)});
-    const R = globalThis.AtriumRooms;
+    const R = globalThis.WaffleRooms;
     if (o.rooms !== false && R) {
       const roomClasses = new Map(), rooms = R.list(doc);
       for (const room of rooms) if (room.componentClass) roomClasses.set(room.componentClass, new Set());
@@ -129,8 +129,8 @@ globalThis.AtriumComponentClasses = (() => {
   function renameRuleScope(scope, from, to, boardId) {
     if (!mentionsClass(scope)) return scope;
     // @ts-ignore Node loads the public parser only for a real name-bearing native scope.
-    if (!globalThis.AtriumDesignQuery && typeof require === "function") require("../checks/design-query.js");
-    const parsed = globalThis.AtriumDesignQuery.parse(scope.source), spans = [];
+    if (!globalThis.WaffleDesignQuery && typeof require === "function") require("../checks/design-query.js");
+    const parsed = globalThis.WaffleDesignQuery.parse(scope.source), spans = [];
     if (!parsed.ok) return scope;
     function collect(node) {
       if (!node) return;
@@ -163,9 +163,9 @@ globalThis.AtriumComponentClasses = (() => {
       }
       return shift ? {...binding,span:[a+shift,b+shift]} : binding;
     });
-    return globalThis.AtriumDesignQueryRecord.copy(edited);
+    return globalThis.WaffleDesignQueryRecord.copy(edited);
   }
-  function rename(doc, from, to, project = globalThis.AtriumSignals?.projectOf?.(doc)) {
+  function rename(doc, from, to, project = globalThis.WaffleSignals?.projectOf?.(doc)) {
     if (!validName(to)) throw Error("Give a class name of 1 to " + MAX_NAME + " characters, without quotes.");
     const s = store(doc);
     if (!Object.hasOwn(s, from)) throw Error("No user-defined component class " + from + ".");
@@ -174,8 +174,8 @@ globalThis.AtriumComponentClasses = (() => {
     const book = project?.rules;
     if (hasClassScopes(project)) {
       // @ts-ignore CommonJS consumers can request component classes independently of the rule editor.
-      if (!globalThis.AtriumProjectRules && typeof require === "function") for (const name of ["checks/rules","checks/project-rules"]) require("../"+name+".js");
-      const P = globalThis.AtriumProjectRules;
+      if (!globalThis.WaffleProjectRules && typeof require === "function") for (const name of ["checks/rules","checks/project-rules"]) require("../"+name+".js");
+      const P = globalThis.WaffleProjectRules;
       if (!P) throw Error("Load design rules before renaming a class used by the project.");
       const updated = new Map();
       for (const rule of book.list) {
@@ -269,7 +269,7 @@ globalThis.AtriumComponentClasses = (() => {
     if (typeof document === "undefined" || !document.head || document.querySelector?.('link[href="pcb/component-classes.css"]')) return;
     const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "pcb/component-classes.css"; document.head.append(l);
   }
-  function el(tag, text, cls) { return AtriumNavCommon.el(tag, text, cls); }
+  function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
   function button(text, click, variant = "secondary", size = null) {
     const b = el("button", text, "ui-button");
     b.dataset.variant = variant;
@@ -295,7 +295,7 @@ globalThis.AtriumComponentClasses = (() => {
     headMain.append(title, headMeta);
     const dockBtn = el("button", null, "ui-icon-button"); dockBtn.type = "button";
     dockBtn.title = "Dock to side"; dockBtn.setAttribute("aria-label", "Dock to side"); dockBtn.setAttribute("aria-pressed", "false");
-    if (globalThis.AtriumNavCommon?.icon) dockBtn.append(AtriumNavCommon.icon("right"));
+    if (globalThis.WaffleNavCommon?.icon) dockBtn.append(WaffleNavCommon.icon("right"));
     dockBtn.onclick = () => {
       const docked = d.dataset.docked === "true";
       if (docked) delete d.dataset.docked; else d.dataset.docked = "true";
@@ -520,8 +520,8 @@ globalThis.AtriumComponentClasses = (() => {
               if (host.doc() !== doc || host.project() !== project) return;
               host.edit(() => rename(doc, c.name, value, project)); current = {name: value, source: "user"}; paint();
             };
-            if (hasClassScopes(project) && (!globalThis.AtriumProjectRules || !globalThis.AtriumDesignQuery) && globalThis.AtriumLazy)
-              globalThis.AtriumLazy.need("AtriumRules").then(commit).catch(e => say(e.message));
+            if (hasClassScopes(project) && (!globalThis.WaffleProjectRules || !globalThis.WaffleDesignQuery) && globalThis.WaffleLazy)
+              globalThis.WaffleLazy.need("WaffleRules").then(commit).catch(e => say(e.message));
             else commit();
           }), "quiet", "sm"),
           button("Delete", safe(() => { host.edit(() => remove(host.doc(), c.name)); current = null; paint(); }), "quiet", "sm")
@@ -549,8 +549,8 @@ globalThis.AtriumComponentClasses = (() => {
       searchIn.type = "search"; searchIn.value = filterQuery;
       searchIn.placeholder = "Filter components…";
       searchIn.setAttribute("aria-label", "Filter class members");
-      const searchWrap = globalThis.AtriumUI?.searchField ? AtriumUI.searchField(searchIn, {cls: "cc-search"}) : searchIn;
-      globalThis.AtriumUIKit?.adoptSearch?.(searchIn);
+      const searchWrap = globalThis.WaffleUI?.searchField ? WaffleUI.searchField(searchIn, {cls: "cc-search"}) : searchIn;
+      globalThis.WaffleUIKit?.adoptSearch?.(searchIn);
       toolBar.append(searchWrap);
       if (user) {
         const addBtn = button(pickerOpen ? "Done adding" : "+ Add components…", () => { pickerOpen = !pickerOpen; paintMain(c); });
@@ -638,7 +638,7 @@ globalThis.AtriumComponentClasses = (() => {
             const actTd = el("td");
             const rm = el("button", null, "ui-icon-button"); rm.type = "button"; rm.dataset.size = "sm";
             rm.setAttribute("aria-label", "Remove " + ref); rm.title = "Remove from class";
-            if (globalThis.AtriumNavCommon?.icon) rm.append(AtriumNavCommon.icon("delete"));
+            if (globalThis.WaffleNavCommon?.icon) rm.append(WaffleNavCommon.icon("delete"));
             else rm.textContent = "×";
             rm.onclick = safe(() => { host.edit(() => removeMembers(host.doc(), c.name, [ref])); if (selectedRef === ref) selectedRef = null; paint(); });
             actTd.append(rm);
@@ -662,7 +662,7 @@ globalThis.AtriumComponentClasses = (() => {
     d.addEventListener("keydown", e => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); d.close(); } });
     d.addEventListener("close", () => { d.remove(); host.redraw?.(); }, {once: true});
     document.body.append(d);
-    globalThis.AtriumShell?.adoptDialog?.(d, {title, body, actions: footEnd, modeless: true, order: "provided", defaultAction: false});
+    globalThis.WaffleShell?.adoptDialog?.(d, {title, body, actions: footEnd, modeless: true, order: "provided", defaultAction: false});
     d.show();
     paint();
     return d;
@@ -675,10 +675,10 @@ globalThis.AtriumComponentClasses = (() => {
     host.registerAction("component-classes", () => open(host));
     if (installed) return;
     installed = true;
-    globalThis.AtriumNavCommon?.menuItem?.("design", "component-classes", "Classes…", {after: "constraints", scope: "pcb"});
+    globalThis.WaffleNavCommon?.menuItem?.("design", "component-classes", "Classes…", {after: "constraints", scope: "pcb"});
   }
-  const boot = () => globalThis.AtriumNavCommon?.ready?.(install);
-  if (globalThis.AtriumNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once: true});
+  const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
+  if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once: true});
 
   return Object.freeze({validate, list, map, names, has, classesOf, set, add, removeMembers, remove, rename, renameRefs, headless,
     allows, setFilter, filterValue, filterControl, open, install, paramClasses});

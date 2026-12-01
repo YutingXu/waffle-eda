@@ -2,10 +2,10 @@
 // Dispatch two real DOM contacts against the normal editor. Measure input dispatch, actual canvas
 // rendering CPU time, and the compositor's frame intervals separately.
 globalThis.WaffleInputStress=async function({scale=6,rotation=0}={}){
-  const H=AtriumNavHost,P=Atrium.project("Dense contact stress"),{d}=makeAtriumBenchmarkBoard(160);
+  const H=WaffleNavHost,P=Waffle.project("Dense contact stress"),{d}=makeWaffleBenchmarkBoard(160);
   P.documents[P.documents.findIndex(doc=>doc.kind==="pcb")]=d;
   await H.replaceProject(P,{force:true,dirty:false});await H.selectDocument(d.id);
-  await AtriumLazy.need("AtriumCamera");
+  await WaffleLazy.need("WaffleCamera");
   const c=H.canvas(),v=H.view(),r=c.getBoundingClientRect(),x=r.left+r.width*.45,y=r.top+r.height*.5;
   const f=()=>new Promise(resolve=>requestAnimationFrame(resolve)), renderer=v.internals();
   const cam=v.camera();v.restoreCamera({...cam,cx:180,cy:124,scale,rotation});H.redraw();await f();

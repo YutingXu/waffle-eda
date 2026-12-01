@@ -1,12 +1,12 @@
 "use strict";
 // The UI library's living gallery (docs/ui-library.md): every component in every state that can be
 // shown at rest, drawn by the real stylesheets and the real builders (ui/kit.js), inside the real app
-// so the icon bank, AtriumSelectPopup, tooltips and the native-behaviour policies all apply.
+// so the icon bank, WaffleSelectPopup, tooltips and the native-behaviour policies all apply.
 // Open app/index.html#ui-gallery (development) or run the "ui-gallery" action. Theme and keyboard-focus
 // switches sit in its toolbar; touch density follows the device (tests/browser-ui-gallery.cjs emulates it).
 // Each section's id matches its entry in docs/ui-library.md.
-globalThis.AtriumUIGallery = (() => {
-  const K = () => globalThis.AtriumUIKit, doc = globalThis.document;
+globalThis.WaffleUIGallery = (() => {
+  const K = () => globalThis.WaffleUIKit, doc = globalThis.document;
   let root = null;
 
   const specimen = (label, ...nodes) => {
@@ -24,10 +24,10 @@ globalThis.AtriumUIGallery = (() => {
   const onArtwork = (label, ...nodes) => { const s = specimen(label, ...nodes); s.lastChild.classList.add("ui-gallery-canvas"); return s; };
 
   function sections() {
-    const k = K(), b = k.button, sc = globalThis.AtriumShortcut;
-    const marks = AtriumNavCommon.elWithAttributes("div", null, null, {role:"radiogroup", "aria-label":"Alignment"});
-    marks.append(AtriumNavCommon.elWithAttributes("button", null, "ui-choice ui-choice-tinted ui-choice-marker", {type:"button", role:"radio", "aria-label":"Center", "aria-checked":"true"}));
-    const modifier = AtriumNavCommon.elWithAttributes("button", "Add", "ui-choice ui-choice-tinted", {type:"button", "data-size":"touch", "aria-pressed":"true"});
+    const k = K(), b = k.button, sc = globalThis.WaffleShortcut;
+    const marks = WaffleNavCommon.elWithAttributes("div", null, null, {role:"radiogroup", "aria-label":"Alignment"});
+    marks.append(WaffleNavCommon.elWithAttributes("button", null, "ui-choice ui-choice-tinted ui-choice-marker", {type:"button", role:"radio", "aria-label":"Center", "aria-checked":"true"}));
+    const modifier = WaffleNavCommon.elWithAttributes("button", "Add", "ui-choice ui-choice-tinted", {type:"button", "data-size":"touch", "aria-pressed":"true"});
     const textarea = () => { const t = k.el("textarea", "ui-field"); t.rows = 2; t.value = "Pin 1 is VDD.\nPin 2 is GND."; t.setAttribute("aria-label", "Notes"); return t; };
     const keycap = (binding, variant) => sc.render(binding, {variant});
     // Shortcut editor faces (keymap-editor.js): a binding chip, a conflicting one and the recorder.
@@ -65,7 +65,7 @@ globalThis.AtriumUIGallery = (() => {
     const tooltip = card => {
       const t = k.el("div", "ui-tooltip ui-gallery-static" + (card ? " is-card" : ""));
       if (card) { t.append(k.el("div", null, "R12 · 10 kΩ"), k.el("div", "ui-tooltip-detail", "0402 · Net VREF")); }
-      else { t.append("Rotate selection "); t.append(keycap("Space", "keycap")); } // as AtriumTooltip draws data-tooltip-shortcut
+      else { t.append("Rotate selection "); t.append(keycap("Space", "keycap")); } // as WaffleTooltip draws data-tooltip-shortcut
       return t;
     };
     const toast = kind => { const t = k.el("div", "ui-toast ui-gallery-static is-shown", kind === "ok" ? "Saved Sensor board" : kind === "warn" ? "3 nets have no copper" : "Copied 4 parts"); t.dataset.kind = kind; return t; };
@@ -132,7 +132,7 @@ globalThis.AtriumUIGallery = (() => {
           const td = k.el("td");
           if (c <= r) {
             const [source, value] = cells[row + "|" + col] || ["inherited", ""];
-            td.append(AtriumNavCommon.elWithAttributes("input", null, "ui-field ui-field-number", {
+            td.append(WaffleNavCommon.elWithAttributes("input", null, "ui-field ui-field-number", {
               "data-value-source": source, "aria-label": "Clearance " + row + " to " + col, placeholder: "0.20", value}));
           }
           tr.append(td);
@@ -174,13 +174,13 @@ globalThis.AtriumUIGallery = (() => {
       family("field", "Text and number fields", "28 px, 8 px text inset; numbers use the 80 px width with the unit beside them.",
         specimen("Text", k.field({value: "Sensor board", label: "Name"}), k.field({placeholder: "Placeholder", label: "Empty"})),
         specimen("Number with unit", k.field({type: "number", value: "0.15", unit: "mm", label: "Clearance"}), k.field({type: "number", value: "25", unit: "°C", label: "Ambient"})),
-        specimen("States", k.field({value: "1.2.3", invalid: true, label: "Invalid"}), k.field({value: "Disabled", disabled: true, label: "Disabled"}), k.field({value: "U3 · SOT-23-5", readOnly: true, label: "Read only"}), focusDemo(k.field({value: "Focused", label: "Focused"})), AtriumNavCommon.elWithAttributes("input", null, "ui-field", {value: "Invalid length", "aria-label": "Rejected edit", "data-edit-rejected": "ink"})),
+        specimen("States", k.field({value: "1.2.3", invalid: true, label: "Invalid"}), k.field({value: "Disabled", disabled: true, label: "Disabled"}), k.field({value: "U3 · SOT-23-5", readOnly: true, label: "Read only"}), focusDemo(k.field({value: "Focused", label: "Focused"})), WaffleNavCommon.elWithAttributes("input", null, "ui-field", {value: "Invalid length", "aria-label": "Rejected edit", "data-edit-rejected": "ink"})),
         specimen("Multiline", textarea())),
       family("stepper", "Steppers", "28 px numeric well with an optional inline unit and centred − / + icon buttons.",
         specimen("Default", k.stepper({value: "20", min: 1, max: 100, step: 1, label: "Recent files"}), k.stepper({value: "5", min: 1, max: 60, step: 1, unit: "min", label: "Autosave interval"})),
         specimen("With unit", k.stepper({value: "0.15", min: 0.05, max: 10, step: 0.05, unit: "mm", label: "Grid"}), k.stepper({value: "64", min: 8, max: 512, step: 8, unit: "MB", label: "Cache size"})),
         specimen("States", k.stepper({value: "0", min: 1, invalid: true, unit: "min", label: "Invalid"}), k.stepper({value: "5", unit: "min", disabled: true, label: "Disabled"}), k.stepper({value: "12", unit: "mm", readOnly: true, label: "Read only"}), focusDemo(k.stepper({value: "12", unit: "mm", label: "Focused"})))),
-      family("select", "Selects", "A native single-line select; AtriumSelectPopup opens its list.",
+      family("select", "Selects", "A native single-line select; WaffleSelectPopup opens its list.",
         specimen("Default", k.select([["mm", "Millimetres"], ["mil", "Mils"], ["in", "Inches"]], {value: "mm", label: "Units"})),
         specimen("Disabled", k.select(["Top Layer"], {disabled: true, label: "Layer"})),
         specimen("Open list", (() => {
@@ -230,7 +230,7 @@ globalThis.AtriumUIGallery = (() => {
         specimen("Token", k.chip("net:GND", {onRemove: () => {}}), k.chip("layer:Top", {onRemove: () => {}}), k.chip("bad:value", {invalid: true})),
         specimen("States", disabled(k.chip("Disabled", {onToggle: () => {}})), focusDemo(k.chip("Focused", {onToggle: () => {}})))),
       family("badge", "Badges, counts and dots", "Status ink on its tint. Counts use tabular figures.",
-        specimen("Badges", k.badge("Draft"), k.badge("Ready", "success"), k.badge("Stale", "warning"), k.badge("Failed", "danger"), k.badge("Beta", "info"), k.badge("Linked", "accent"), AtriumNavCommon.elWithAttributes("span", "Applied", "ui-badge", {"data-outline": ""})),
+        specimen("Badges", k.badge("Draft"), k.badge("Ready", "success"), k.badge("Stale", "warning"), k.badge("Failed", "danger"), k.badge("Beta", "info"), k.badge("Linked", "accent"), WaffleNavCommon.elWithAttributes("span", "Applied", "ui-badge", {"data-outline": ""})),
         specimen("Counts", k.count(3), k.count(128, {tone: "warning"}), k.count(2, {tone: "danger", strong: true})),
         specimen("Dots", k.dot("success", {label: "Connected"}), k.dot("warning", {label: "Partial"}), k.dot("danger", {label: "Offline"}), k.dot("accent", {pulse: true, label: "Live"}))),
       family("avatar", "Avatars", "Initials for a person, a monogram for an extension. The hue is an identity colour, not a status.",
@@ -239,10 +239,10 @@ globalThis.AtriumUIGallery = (() => {
           k.avatar("D", {hue: 3, size: "sm", state: "active", label: "Editing"}), k.avatar("E", {hue: 4, size: "sm", label: "Viewing"})),
         specimen("Monogram", k.avatar("GS", {hue: 0, size: "lg", shape: "square", label: "Gerber Studio"}), k.avatar("IP", {size: "lg", shape: "square", label: "IPC Tools"}))),
       family("overlay-label", "Overlay labels", "A short label on a solid surface over artwork, in its end corner.",
-        onArtwork("On artwork", k.overlayLabel("4L + flex"), AtriumNavCommon.elWithAttributes("button", "×", "ui-close", {type: "button", "aria-label": "Hide minimap", "data-fill": "overlay"}))),
+        onArtwork("On artwork", k.overlayLabel("4L + flex"), WaffleNavCommon.elWithAttributes("button", "×", "ui-close", {type: "button", "aria-label": "Hide minimap", "data-fill": "overlay"}))),
       family("search", "Search fields", "A magnifier, the query, an optional match count and a clear button.",
         specimen("Empty", k.search({placeholder: "Search parts"})), specimen("With matches", k.search({value: "net:GND", count: "12 of 40", label: "Find"}))),
-      family("keycap", "Keycaps and shortcuts", "AtriumShortcut renders every binding from the key map: keycaps for keys, inline for menus and hints. Mac shows glyphs and \"esc\".",
+      family("keycap", "Keycaps and shortcuts", "WaffleShortcut renders every binding from the key map: keycaps for keys, inline for menus and hints. Mac shows glyphs and \"esc\".",
         specimen("Keycaps", keycap("Mod+Shift+P", "keycap"), keycap("Escape", "keycap"), keycap("Delete", "keycap")),
         specimen("Sequence", keycap("Mod+K Mod+S", "keycap")),
         specimen("Inline", keycap("Mod+S", "inline"), keycap("Mod+Shift+Z", "inline")),
@@ -259,7 +259,7 @@ globalThis.AtriumUIGallery = (() => {
         specimen("Disclosure marker", k.el("div", "ui-section-head ui-disclosure-marker", "Clearance"))),
       family("prop-row", "Property rows", "Caption and value side by side; Properties, inspectors and settings.",
         specimen("Rows", k.propRow("Designator", k.field({value: "U3", label: "Designator"})), k.propRow("Width", k.field({type: "number", value: "0.2", unit: "mm", label: "Width"})),
-          k.propRow("Locked", k.switchRow("", {checked: true})), k.propRow("Package", "SOT-23-5"), k.propRow("Value", AtriumNavCommon.elWithAttributes("input", null, "ui-field", {value:"1k2k", "aria-label":"Value", "data-edit-rejected":""}), {error: "Not a resistance"})),
+          k.propRow("Locked", k.switchRow("", {checked: true})), k.propRow("Package", "SOT-23-5"), k.propRow("Value", WaffleNavCommon.elWithAttributes("input", null, "ui-field", {value:"1k2k", "aria-label":"Value", "data-edit-rejected":""}), {error: "Not a resistance"})),
         specimen("Unit inside the field", k.propRow("X", k.field({value: "18.5", unit: "mm", label: "X (mm)"})), k.propRow("Rotation", k.field({value: "90", unit: "°", label: "Rotation (°)"})),
           k.propRow("Height", k.field({placeholder: "Library", unit: "mm", label: "3D height (mm)"})), k.propRow("Width", k.field({value: "0", unit: "mm", invalid: true, label: "Width (mm)"})),
           k.propRow("Gap", k.field({value: "0.2", unit: "mm", disabled: true, label: "Gap (mm)"}))),
@@ -311,17 +311,17 @@ globalThis.AtriumUIGallery = (() => {
         specimen("Table header", tableToolbar), specimen("Table actions", reportActions),
         specimen("Current copper layer", copperLayer),
         specimen("Floating", (() => { const t = k.toolbar([k.pager({index: 2, count: 12, unit: "slide"}), k.el("span", "ui-toolbar-title", "Power stage"), "|", k.button("Notes", {variant: "quiet", size: "sm", pressed: false}), k.button("End", {variant: "quiet", size: "sm"})], {label: "Specimen presentation", floating: true}); t.classList.add("ui-gallery-floating"); return t; })()),
-        specimen("Note formatting", k.toolbar([k.select([["text","Text"]], {label:"Paragraph style", native:true}), AtriumNavCommon.elWithAttributes("button", "B", null, {type:"button","aria-pressed":"true","aria-label":"Bold"}), AtriumNavCommon.elWithAttributes("input", null, "ui-field", {type:"url","aria-label":"Link URL","data-field-face":"paper",placeholder:"https://"})], {label:"Note formatting",floating:"editing"}))),
-      family("menu", "Menus", "Menus and context menus come from AtriumContextMenu (popup, dropdown); shortcuts sit at the end.",
+        specimen("Note formatting", k.toolbar([k.select([["text","Text"]], {label:"Paragraph style", native:true}), WaffleNavCommon.elWithAttributes("button", "B", null, {type:"button","aria-pressed":"true","aria-label":"Bold"}), WaffleNavCommon.elWithAttributes("input", null, "ui-field", {type:"url","aria-label":"Link URL","data-field-face":"paper",placeholder:"https://"})], {label:"Note formatting",floating:"editing"}))),
+      family("menu", "Menus", "Menus and context menus come from WaffleContextMenu (popup, dropdown); shortcuts sit at the end.",
         specimen("Menu", menu()), specimen("Menu button", (() => {
-          const t = b("Options…"); globalThis.AtriumNavCommon?.actionMenu?.(t, [{label: "Rename", run: () => {}}, {label: "Duplicate", run: () => {}}]); return t;
-        })()), specimen("Command picks", (() => { const group = k.el("details", "ui-menu-picks"); group.open = true; group.append(AtriumNavCommon.elWithAttributes("summary", "Resistors", "ui-chrome-action ui-chrome-action-compact", {"data-fill": "soft"}), k.el("button", "selected", "10 kΩ, 0402")); return group; })())),
-      family("popover", "Popovers, tooltips and hover cards", "Tooltips and hover cards are AtriumTooltip: small, never in the way, gone on camera moves.",
+          const t = b("Options…"); globalThis.WaffleNavCommon?.actionMenu?.(t, [{label: "Rename", run: () => {}}, {label: "Duplicate", run: () => {}}]); return t;
+        })()), specimen("Command picks", (() => { const group = k.el("details", "ui-menu-picks"); group.open = true; group.append(WaffleNavCommon.elWithAttributes("summary", "Resistors", "ui-chrome-action ui-chrome-action-compact", {"data-fill": "soft"}), k.el("button", "selected", "10 kΩ, 0402")); return group; })())),
+      family("popover", "Popovers, tooltips and hover cards", "Tooltips and hover cards are WaffleTooltip: small, never in the way, gone on camera moves.",
         specimen("Tooltip", tooltip(false)), specimen("Hover card", tooltip(true)), specimen("Problem card", problemCard()),
         specimen("Popover", (() => { const p = k.el("div", "ui-popover ui-gallery-static ui-gallery-popover"); p.append(k.propRow("Grid", k.field({type: "number", value: "0.1", unit: "mm", label: "Grid"}))); return p; })())),
-      family("dialog", "Dialogs and sheets", "AtriumShell.dialog: compact, title, body, one action row; centred in the window's safe area.",
-        specimen("Dialog", staticDialog()), specimen("Open one", b("Open Dialog…", {run: () => globalThis.AtriumShell?.dialog({title: "Rename Net", body: [k.field({value: "VREF", label: "Name"})], actions: [{label: "Cancel"}, {label: "Rename", primary: true}]})}))),
-      family("toast", "Toasts and status lines", "AtriumToast.show for a brief notice; a status line for state inside a surface.",
+      family("dialog", "Dialogs and sheets", "WaffleShell.dialog: compact, title, body, one action row; centred in the window's safe area.",
+        specimen("Dialog", staticDialog()), specimen("Open one", b("Open Dialog…", {run: () => globalThis.WaffleShell?.dialog({title: "Rename Net", body: [k.field({value: "VREF", label: "Name"})], actions: [{label: "Cancel"}, {label: "Rename", primary: true}]})}))),
+      family("toast", "Toasts and status lines", "WaffleToast.show for a brief notice; a status line for state inside a surface.",
         specimen("Toasts", toast("info"), toast("ok"), toast("warn")),
         specimen("Status lines", k.statusLine("Saved 2 minutes ago"), k.statusLine("Counting matches…", {busy: true}), k.statusLine("3 links are broken", {tone: "danger"}))),
       family("notice", "Notices", "An inline note about a surface's state: stale, offline, read-only, partial.",
@@ -424,7 +424,7 @@ globalThis.AtriumUIGallery = (() => {
   function fillLate(node) {
     const k = K();
     const overflowTabs = node.querySelector(".ui-gallery-tabbar > .ui-editor-tab-strip");
-    if (overflowTabs) globalThis.AtriumLazy.need("AtriumTabOverflow").then(o => o.watch(overflowTabs), () => {});
+    if (overflowTabs) globalThis.WaffleLazy.need("WaffleTabOverflow").then(o => o.watch(overflowTabs), () => {});
     const tiles = node.querySelector(".ui-gallery-thumbs");
     tiles?.append(k.thumb({label: "1", art: art("1 / 1.414"), current: true}), k.thumb({label: "2", art: art("1 / 1.414")}), k.thumb({label: "3", state: "pending"}), k.thumb({label: "4", state: "failed", art: art("1 / 1.414")}));
     node.querySelector(".ui-gallery-strip")?.append(...["Overview", "Power stage", "Sensor", "Layout"].map((label, i) =>
@@ -436,7 +436,7 @@ globalThis.AtriumUIGallery = (() => {
     function art(ratio) { const a = k.el("span", "ui-gallery-art"); a.style.aspectRatio = ratio; return a; }
     const graph = node.querySelector(".ui-gallery-graph");
     if (graph) {
-      globalThis.AtriumLazy.need("AtriumCommitGraph").then(CG => {
+      globalThis.WaffleLazy.need("WaffleCommitGraph").then(CG => {
         const entries = [["working", "Working design", ["e1"], true], ["e1", "Rotate R2", ["c1"], true], ["c1", "Merge review", ["c2", "c4"]],
           ["c2", "Fab notes", ["c3"]], ["c4", "Check creepage", ["c5"]], ["c3", "Reroute supply", ["c5"]], ["c5", "Add sensor interface", []]];
         const rows = CG.lanes(entries.map(([revision, , parents, pseudo]) => ({revision, parents, pseudo})));
@@ -483,6 +483,6 @@ globalThis.AtriumUIGallery = (() => {
     root?.remove(); root = null;
     if (globalThis.location?.hash === "#ui-gallery") globalThis.history?.replaceState?.(null, "", globalThis.location.pathname + globalThis.location.search);
   }
-  globalThis.AtriumNavHost?.registerAction?.("ui-gallery", mount);
+  globalThis.WaffleNavHost?.registerAction?.("ui-gallery", mount);
   return {mount, unmount, families: () => sections().map(s => s.dataset.family)};
 })();

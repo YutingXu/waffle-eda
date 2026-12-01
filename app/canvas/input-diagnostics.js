@@ -7,7 +7,7 @@
 //   page   the pointer events the canvas saw: pointerType, trusted or forwarded by the host, and whether
 //          the touch scheme (canvas-input.js) took them.
 // The share action opens the standard report preview.
-globalThis.AtriumInputDiagnostics = (() => {
+globalThis.WaffleInputDiagnostics = (() => {
   const LIMIT = 20;
   let open = null;
   const el = (tag, text, cls) => { const n = document.createElement(tag); if (text != null) n.textContent = text; if (cls) n.className = cls; return n; };
@@ -63,7 +63,7 @@ globalThis.AtriumInputDiagnostics = (() => {
     const log = el("textarea", null, "diagnostics-log ui-field"), foot = el("div", null, "work-actions");
     log.readOnly = true; log.rows = 18; log.wrap = "off"; log.setAttribute("aria-label", "Input events");
     log.style.cssText = "font:var(--fs-11)/1.35 var(--mono);inline-size:min(880px,calc(100vw - 48px));white-space:pre";
-    const page = pageRecorder(), bridge = globalThis.AtriumHost?.inputDiagnostics;
+    const page = pageRecorder(), bridge = globalThis.WaffleHost?.inputDiagnostics;
     let host = null, timer = 0, fetching = false, frozen = false, stopped = false;
     const button = (label, run, variant) => { const b = el("button", label); b.type = "button"; b.onclick = run; if (variant) b.dataset.variant = variant; return b; };
     const pause = button("Pause", () => {
@@ -74,12 +74,12 @@ globalThis.AtriumInputDiagnostics = (() => {
     });
     const share = button("Preview shareable report…", () => {
       closePanel();
-      globalThis.AtriumNavHost?.act?.("crash-diagnostics");
+      globalThis.WaffleNavHost?.act?.("crash-diagnostics");
     });
     const close = button("Close", closePanel, "primary");
     foot.append(pause, share, close);
     d.append(title, detail, log, foot);
-    globalThis.AtriumShell?.adoptDialog?.(d, {title, body: [detail, log], actions: foot, initialFocus: close});
+    globalThis.WaffleShell?.adoptDialog?.(d, {title, body: [detail, log], actions: foot, initialFocus: close});
     // Bottom right, clear of the canvas centre; the editor stays usable underneath.
     d.style.cssText = "position:fixed;inset:auto 16px 16px auto;margin:0;z-index:50";
     /** @param {"start" | "read"} [operation] */
@@ -109,6 +109,6 @@ globalThis.AtriumInputDiagnostics = (() => {
     document.body.append(d); d.show(); open = d; poll("start");
     return d;
   }
-  globalThis.AtriumNavHost?.registerAction?.("input-diagnostics", show);
+  globalThis.WaffleNavHost?.registerAction?.("input-diagnostics", show);
   return {show, text};
 })();

@@ -2,14 +2,14 @@
 // Generic parts: passives and other simple parts placed without picking a library part, plus the
 // shared machinery the parametric connector generator (connector-gen.js) builds on.
 //
-//   AtriumGenericParts.parseValue("4k7", "resistor")   -> {value: 4700, unit: "Ω", text: "4.7 kΩ", rkm: "4k7"}
-//   AtriumGenericParts.series("E24") / nearest(v, "E24") / hint(text, family, tolerance)
-//   AtriumGenericParts.make({family, package, style, subtype})  -> library def (deterministic)
-//   AtriumGenericParts.place(project, doc, at, o)       -> {def, part}; o: {family, package, value, parameters}
-//   AtriumGenericParts.edit(project, part, change)      -> report; value, parameters, package, style, subtype
-//   AtriumGenericParts.candidates(project, part) / bind(project, part, defId) / unbind(project, part)
-//   AtriumGenericParts.check(project)                   -> per generic def: current, customised or out of date
-//   AtriumGenericParts.headless(op, args, ctx)          -> MCP place_generic_part / edit_generic_part / list_generic_parts
+//   WaffleGenericParts.parseValue("4k7", "resistor")   -> {value: 4700, unit: "Ω", text: "4.7 kΩ", rkm: "4k7"}
+//   WaffleGenericParts.series("E24") / nearest(v, "E24") / hint(text, family, tolerance)
+//   WaffleGenericParts.make({family, package, style, subtype})  -> library def (deterministic)
+//   WaffleGenericParts.place(project, doc, at, o)       -> {def, part}; o: {family, package, value, parameters}
+//   WaffleGenericParts.edit(project, part, change)      -> report; value, parameters, package, style, subtype
+//   WaffleGenericParts.candidates(project, part) / bind(project, part, defId) / unbind(project, part)
+//   WaffleGenericParts.check(project)                   -> per generic def: current, customised or out of date
+//   WaffleGenericParts.headless(op, args, ctx)          -> MCP place_generic_part / edit_generic_part / list_generic_parts
 //
 // Storage. A generic definition is an ordinary library definition (symbol, footprint, 3D height)
 // marked def.generic = {v, family, package, style, subtype?, fields, digest}. It depends only on
@@ -33,9 +33,9 @@
 // Binding to a manufacturer part never invents a part number: candidates come only from library
 // data the app already has (the project library and the library sources), and binding copies that
 // part's own Manufacturer / MPN / supplier parameters onto the generic part.
-globalThis.AtriumGenericParts = (() => {
+globalThis.WaffleGenericParts = (() => {
   const VERSION = 1, G = 2.54;
-  const A = () => globalThis.Atrium, L = () => globalThis.AtriumLibrary, W = () => globalThis.AtriumFootprintWizard;
+  const A = () => globalThis.Waffle, L = () => globalThis.WaffleLibrary, W = () => globalThis.WaffleFootprintWizard;
   const r6 = v => Math.round(v * 1e6) / 1e6 + 0;
   const up = (v, step) => r6(Math.ceil(v / step - 1e-9) * step);
   const clone = v => JSON.parse(JSON.stringify(v));
@@ -887,7 +887,7 @@ globalThis.AtriumGenericParts = (() => {
   }
   function headless(op, a = {}, ctx) {
     // Placeholders (placeholder-parts.js): resolve to a library component, or revert to the placeholder.
-    const PH = globalThis.AtriumPlaceholders;
+    const PH = globalThis.WafflePlaceholders;
     if (op === "edit" && PH && (a.resolve_def_id || a.revert_placeholder)) {
       const r = PH.headless(a.revert_placeholder ? "revert" : "resolve", a, ctx), {message, unused, ...rest} = r;
       return {...rest, refused: !!r.refused, unused_pins: (unused || []).length, untrusted_design_text: {...(message ? {message} : {}), unused: (unused || []).slice(0, 64)}};

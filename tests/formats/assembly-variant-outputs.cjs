@@ -6,9 +6,9 @@ for (const name of ["model", "parts", "component-families", "pcb-appearance", "p
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 }
 
-const A = Atrium, V = AtriumVariants, B = AtriumBOM, F = AtriumFabOutputs, J = AtriumOutputJobs;
+const A = Waffle, V = WaffleVariants, B = WaffleBOM, F = WaffleFabOutputs, J = WaffleOutputJobs;
 const date = new Date("2026-01-02T12:00:00Z");
-const standard = A.clone(AtriumParts.example().library.find(def => def.id === "std-r"));
+const standard = A.clone(WaffleParts.example().library.find(def => def.id === "std-r"));
 Object.assign(standard, {description: "Standard 0603", parameters: {MPN: "BASE-0603"}, footprintName: "R_0603"});
 standard.footprint.name = "R_0603";
 const precision = {...A.clone(standard), id: "precision", description: "Precision 0603", parameters: {MPN: "PRECISION-0603"}};
@@ -68,7 +68,7 @@ assert.deepEqual(base.dnp, ["R3"]);
 assert.deepEqual(full.dnp, []);
 assert.deepEqual(lean.dnp, ["R2", "R3"]);
 assert.equal((lean.svg.match(/stroke="#d0281e"/g) || []).length, 4);
-assert.ok(AtriumKiCad.exportBOM(V.forOutput(project, "lean"), board.id).content.includes('"R3"'));
+assert.ok(WaffleKiCad.exportBOM(V.forOutput(project, "lean"), board.id).content.includes('"R3"'));
 assert.equal(selection(project, null).description, standard.description);
 
 {
@@ -116,7 +116,7 @@ for (const doc of grouped.documents) {
 V.setParts(grouped, "lean", ["link-R4"], {alternate: {def: larger.id}});
 const jobs = output(undefined);
 for (const out of jobs.outputs) delete out.options.variant;
-const released = AtriumRelease.releaseSync(grouped, jobs, {date, variants: ["full", "lean"], preflight: {checks: []}});
+const released = WaffleRelease.releaseSync(grouped, jobs, {date, variants: ["full", "lean"], preflight: {checks: []}});
 assert.equal(released.ok, true);
 for (const name of ["Full", "Lean"]) {
   const pkg = released.packages.find(p => p.variant === name);

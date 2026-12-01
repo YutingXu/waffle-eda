@@ -7,12 +7,12 @@ const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "nav-common", "spatial", "connectivity", "design-query-record", "rules", "drc", "pcb-edit", "drc-view", "problem-marks", "drc-markers"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../pcb/dense-board.js");
 require("../support/drc-geometry.cjs");
-const V = globalThis.AtriumDRCView, R = globalThis.AtriumRules;
+const V = globalThis.WaffleDRCView, R = globalThis.WaffleRules;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
 
 function board() {
-  const {d, defs} = makeAtriumBenchmarkBoard(100);
+  const {d, defs} = makeWaffleBenchmarkBoard(100);
   let k = 0;
   for (const i of d.items) { if (i.kind === "part") i.pinNets = {"1": "N" + (k % 64), "2": "N" + ((k + 1) % 64)}; else if (i.kind !== "track") i.net = "N" + (k % 64); k++; }
   return {d, defs, rules: R.defaults()};
@@ -115,7 +115,7 @@ test("the first edit after opening is incremental when the first check ran befor
 test("a part move stays incremental when only a net-wide rule's scope reads components", () => {
   // Matched Lengths runs in batch DRC only. Its InXSignalClass/InComponentClass scope made every component
   // move or its Undo a whole-board check (hundreds of ms on imported Altium boards).
-  const Q = globalThis.AtriumDesignQueryRecord;
+  const Q = globalThis.WaffleDesignQueryRecord;
   const d = {kind:"pcb", id:"net-wide-scope", name:"Net-wide scope", items:[], outline:[[-10, -10], [20, -10], [20, 10], [-10, 10]]};
   const pad = {kind:"pad", number:"1", layer:"Top", x:0, y:0, w:.5, h:1, shape:"rect"};
   const defs = new Map([["pkg", {id:"pkg", footprint:{pads:[pad], shapes:[]}}]]);

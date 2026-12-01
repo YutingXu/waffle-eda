@@ -1,12 +1,12 @@
 "use strict";
 // Autorouter engine v2 (Route › Auto Route with Engine: v2, MCP autoroute/fanout engine "v2").
-// Lazy: loads with AtriumAutorouter (app/lazy.js). Shares the routing core (AtriumRouteCore in
+// Lazy: loads with WaffleAutorouter (app/lazy.js). Shares the routing core (WaffleRouteCore in
 // autorouter.js, which runs in a Worker) with engine v1 and adds, around it:
 //
 //   1. Safety.   Locked copper is never touched; fixed nets (options.fixedNets, or
 //                doc.autorouter.fixedNets) are left out of scope. The result is a proposal
 //                {add, remove, modify, report} that the caller previews and applies as one undo step.
-//   2. Fanout.   AtriumFanout.planV2 on multi-layer boards with BGAs (ring-by-ring escape layers,
+//   2. Fanout.   WaffleFanout.planV2 on multi-layer boards with BGAs (ring-by-ring escape layers,
 //                quadrant dog-bones, via-in-pad / microvias on HDI boards, plane vias for power,
 //                symmetric pair escapes). Its escape layers become the nets' preferred layers.
 //   3. Order.    Criticality: differential pairs, then matched-length group members, then the
@@ -19,10 +19,10 @@
 //                and octilinear pad entries (straight then 45°).
 //   6. Retry.    When connections are left, alternate configurations (a finer grid; no guides)
 //                route the same job and the best complete, cleanest result wins.
-//   7. Shove.    Connections still open try AtriumRouter's interactive push-and-shove engine, which
+//   7. Shove.    Connections still open try WaffleRouter's interactive push-and-shove engine, which
 //                may only move the proposal's own tracks.
-//   8. Post.     Glossing of the proposal's tracks (AtriumRouter.gloss, each change verified
-//                exactly), matched-length groups tuned with AtriumLength.autoTune, teardrops when asked.
+//   8. Post.     Glossing of the proposal's tracks (WaffleRouter.gloss, each change verified
+//                exactly), matched-length groups tuned with WaffleLength.autoTune, teardrops when asked.
 //   9. Report.   Completion, length, vias, bends, 45° share and per-layer counts; pairs coupling and
 //                group spread; the change list for the diff view.
 //
@@ -32,8 +32,8 @@
 //   preview: {show(doc, plan|landed), clear()}   canvas overlay of a proposal or of routes landing
 //   applyPlan(doc, plan)  apply {add, remove, modify} in place (call inside one ctx.edit)
 //   strategy(layers)      the core options v2 uses
-globalThis.AtriumAutorouterV2 = (() => {
-  const AR = () => globalThis.AtriumAutorouter;
+globalThis.WaffleAutorouterV2 = (() => {
+  const AR = () => globalThis.WaffleAutorouter;
   const now = () => (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
   const VERSION = 2;
 
@@ -55,7 +55,7 @@ globalThis.AtriumAutorouterV2 = (() => {
     if (!fixed.size) return scope;
     if (scope.nets) { scope.nets = [...scope.nets].filter(n => !fixed.has(n)); return scope; }
     const nets = new Set();
-    try { for (const a of globalThis.AtriumConnectivity.inspect(doc, defs).airwires) if (!fixed.has(a.net)) nets.add(a.net); } catch { /* no connectivity */ }
+    try { for (const a of globalThis.WaffleConnectivity.inspect(doc, defs).airwires) if (!fixed.has(a.net)) nets.add(a.net); } catch { /* no connectivity */ }
     scope.nets = [...nets];
     return scope;
   }
@@ -64,7 +64,7 @@ globalThis.AtriumAutorouterV2 = (() => {
     if (options.fanout === true) return true;
     if ((layers?.length || AR().boardLayers(doc, defs).length) <= 2) return false;
     // Automatic: any BGA on the board.
-    const F = globalThis.AtriumFanout;
+    const F = globalThis.WaffleFanout;
     if (!F) return false;
     for (const i of doc.items) if (i.kind === "part") {
       const def = defs.get(i.def);
@@ -78,7 +78,7 @@ globalThis.AtriumAutorouterV2 = (() => {
   function prioritise(prep, doc, defs, options, prefLayers) {
     const job = prep.job, id = new Map(prep.netNames.map((n, i) => [n, i]));
     for (const pr of job.pairs || []) { job.nets[pr.p].priority = (job.nets[pr.p].priority || 0) + 300; job.nets[pr.n].priority = (job.nets[pr.n].priority || 0) + 300; }
-    const L = globalThis.AtriumLength;
+    const L = globalThis.WaffleLength;
     if (L?.groups) {
       try {
         for (const g of L.groups(doc, defs)) {
@@ -157,7 +157,7 @@ globalThis.AtriumAutorouterV2 = (() => {
   // copper common to both actual terminals before keeping grid detours or vias.
   // Only replace a single completed connection, so branches and pair coupling survive.
   function shortenConnections(prep, out, work, defs, options, chk) {
-    const R = globalThis.AtriumRouter;
+    const R = globalThis.WaffleRouter;
     if (!R || out.report.fanout || prep.job.options.recorner === false || options.gloss === false) return;
     const job = prep.job, byNet = new Map(), connections = new Map(), replaced = new Set(), add = [];
     const skip = new Set(out.report.failures.map(f => f.net));
@@ -229,7 +229,7 @@ globalThis.AtriumAutorouterV2 = (() => {
     const chk = checker(prep, out.add);
     shortenConnections(prep, out, work, defs, options, chk);
     const own = new Map(out.add.map(i => [i.id, i]));
-    const R = globalThis.AtriumRouter;
+    const R = globalThis.WaffleRouter;
     // Gloss: merge pieces, drop redundant vertices, shortcut wiggles; each change verified.
     if (options.gloss !== false && R?.gloss) {
       // Pair nets keep their coupled geometry: glossing one side alone would change the gap.
@@ -250,7 +250,7 @@ globalThis.AtriumAutorouterV2 = (() => {
       out.report.gloss = {changed, reverted};
     }
     // Length groups: tune short members with meanders, proposal tracks only, verified.
-    const LT = globalThis.AtriumLength;
+    const LT = globalThis.WaffleLength;
     if (options.tune !== false && LT?.autoTune) {
       try {
         // Matched Lengths rule groups and the board's own groups; net classes and the automatic
@@ -274,7 +274,7 @@ globalThis.AtriumAutorouterV2 = (() => {
       } catch (e) { log.push("Length tuning skipped: " + e.message); }
     }
     // Teardrops on the proposal's pad and via entries (when asked).
-    const TD = globalThis.AtriumTeardrops;
+    const TD = globalThis.WaffleTeardrops;
     if (options.teardrops && TD?.plan) {
       try {
         const doc2 = fresh(), r = TD.plan(doc2, defs, {...(typeof options.teardrops === "object" ? options.teardrops : {}), project: options.project, ids: out.add.filter(i => i.kind === "track").map(i => i.id)});
@@ -287,10 +287,10 @@ globalThis.AtriumAutorouterV2 = (() => {
   }
 
   // ---------------------------------------------------------------- shove completion
-  // Remaining connections: AtriumRouter's push-and-shove engine, allowed to move only the
+  // Remaining connections: WaffleRouter's push-and-shove engine, allowed to move only the
   // proposal's own tracks. Each result is verified exactly before it joins the proposal.
   function shoveCompletion(prep, out, work, defs, options, log) {
-    const R = globalThis.AtriumRouter;
+    const R = globalThis.WaffleRouter;
     if (!R?.begin || !out.report.failures.length || options.shove === false) return;
     const t0 = now(), budget = options.shoveBudgetMs ?? 1500;
     const chk = checker(prep, out.add);
@@ -312,7 +312,7 @@ globalThis.AtriumAutorouterV2 = (() => {
         if (r.status === "ok" || r.status === "pushed") {
           if (Math.hypot(r.end[0] - f.to[0], r.end[1] - f.to[1]) < 1e-6) {
             s.click();
-            const plan = s.commit({makeId: () => globalThis.Atrium.id()});
+            const plan = s.commit({makeId: () => globalThis.Waffle.id()});
             const mods = plan.modify || [], adds = plan.add || [];
             if (mods.every(m => out.add.some(i => i.id === m.id)) && !(plan.remove || []).some(id => !out.add.some(i => i.id === id))) {
               const saved = mods.map(m => { const it = out.add.find(i => i.id === m.id); return [it, it.points, it.x, it.y]; });
@@ -339,16 +339,16 @@ globalThis.AtriumAutorouterV2 = (() => {
 
   // ---------------------------------------------------------------- HDI vias
   // On a board with an HDI build-up (doc.hdi), each routed via becomes the via (or stacked chain)
-  // AtriumViaStack.hdi.routeSpan picks for the layers its tracks actually use: laser microvias for
+  // WaffleViaStack.hdi.routeSpan picks for the layers its tracks actually use: laser microvias for
   // build-up layer changes, a stack only while the HDI Vias rule's limit allows (else the through
   // via stays). Narrower spans and smaller lands only free copper, so clearance still holds.
   // Boards without doc.hdi are left exactly as they are.
   function hdiVias(out, work, defs, options, fan, rules) {
-    const H = globalThis.AtriumViaStack?.hdi;
+    const H = globalThis.WaffleViaStack?.hdi;
     let c = null;
     try { c = H?.config?.(work, defs) || null; } catch { c = null; }
     if (!c || !H.routeSpan) return;
-    const R = globalThis.AtriumRules;
+    const R = globalThis.WaffleRules;
     let maxStacked = 2;
     try { const r = R?.query?.(work, "hdiVias", {project: options.project}); if (Number.isInteger(r?.maxStacked)) maxStacked = r.maxStacked; } catch { /* default */ }
     const fanIds = new Set((fan?.add || []).map(i => i.id));
@@ -373,7 +373,7 @@ globalThis.AtriumAutorouterV2 = (() => {
         return !rules.permitsVia(v.net,{...v,...q.extra},[v.x,v.y],a >= 0 && b >= 0 ? [Math.min(a,b),Math.max(a,b)] : [0,127]);
       })) { next.push(v); continue; }
       parts.forEach((q, i) => {
-        const nv = {...v, id: i ? globalThis.Atrium.id() : v.id};
+        const nv = {...v, id: i ? globalThis.Waffle.id() : v.id};
         if (q.fromLayer) { nv.fromLayer = q.fromLayer; nv.toLayer = q.toLayer; }
         if (q.extra) Object.assign(nv, q.extra);
         next.push(nv);
@@ -386,7 +386,7 @@ globalThis.AtriumAutorouterV2 = (() => {
 
   // Differential Pairs Routing rule (gap, width, max uncoupled length) on the proposal's pairs.
   function pairCheck(prep, out, work, defs, options) {
-    const R = globalThis.AtriumRules;
+    const R = globalThis.WaffleRules;
     if (!prep.job.pairs?.length || !R?.drc) return;
     try {
       const doc2 = {...work, items: [...work.items, ...out.add]};
@@ -439,9 +439,9 @@ globalThis.AtriumAutorouterV2 = (() => {
     }
     let layers = options.layers?.length ? options.layers : null;
     let fan = null;
-    if (wantsFanout(work, defs, layers, options) && globalThis.AtriumFanout?.planV2) {
+    if (wantsFanout(work, defs, layers, options) && globalThis.WaffleFanout?.planV2) {
       try {
-        fan = AtriumFanout.planV2(work, defs, {...(options.fanoutOptions || {}), project: options.project, auto: options.fanoutOptions?.auto ?? "bga", layers: layers || undefined,
+        fan = WaffleFanout.planV2(work, defs, {...(options.fanoutOptions || {}), project: options.project, auto: options.fanoutOptions?.auto ?? "bga", layers: layers || undefined,
           components: scope.components, power: options.powerNets, powerNets: options.powerNets === false ? false : undefined});
         // Fixed nets are never fanned.
         if (fixed.size) fan.add = fan.add.filter(i => !fixed.has(i.net));
@@ -506,13 +506,13 @@ globalThis.AtriumAutorouterV2 = (() => {
   }
   const PAIR_RETRY = {viaCost: 12, againstCost: 0.6, name: "pair-friendly via cost"};
 
-  // Asynchronous run for the editor: the core in a Worker (AtriumAutorouter.run), the rest on the
+  // Asynchronous run for the editor: the core in a Worker (WaffleAutorouter.run), the rest on the
   // main thread. onProgress(e) gets the core's events (e.landed: routes that just landed).
   function start(doc, defs, options = {}, {onProgress} = {}) {
     let cancelled = false, current = null;
     const promise = (async () => {
       // Post-processing modules (push-and-shove and gloss, length tuning, teardrops) load on demand.
-      try { await globalThis.AtriumLazy?.need?.(["AtriumRouter", "AtriumLength", ...(options.teardrops ? ["AtriumTeardrops"] : [])]); } catch { /* each step is optional */ }
+      try { await globalThis.WaffleLazy?.need?.(["WaffleRouter", "WaffleLength", ...(options.teardrops ? ["WaffleTeardrops"] : [])]); } catch { /* each step is optional */ }
       if (cancelled) throw Object.assign(Error("Routing cancelled."), {cancelled: true});
       const S = setup(doc, defs, {...options, live: true});
       const A = AR(), budget = options.router?.timeLimit ?? 120000;
@@ -566,10 +566,10 @@ globalThis.AtriumAutorouterV2 = (() => {
   // new routes easing in with the routing-feel motion tokens (--motion-settle, --motion-via).
   const preview = (() => {
     let off = null, docId = null, nets = new Map(), born = new Map(), layers = [], raf = 0;
-    const colour = l => { try { return globalThis.AtriumPCBAppearance?.colour?.(l) || globalThis.AtriumCanvas?.layerColor?.(l); } catch { return null; } };
+    const colour = l => { try { return globalThis.WafflePCBAppearance?.colour?.(l) || globalThis.WaffleCanvas?.layerColor?.(l); } catch { return null; } };
     const FALLBACK = {Top: "#d33a2f", Bottom: "#3466c4"};
-    const motionOK = () => { try { return globalThis.AtriumRouteFeel?.motionOK?.() ?? globalThis.AtriumMotion?.moves?.() ?? (document.documentElement.getAttribute("data-motion") || (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "reduce" : "full")) === "full"; } catch { return false; } };
-    const tokens = () => { try { return globalThis.AtriumRouteFeel?.tokens?.() || {settle: 220, via: 260}; } catch { return {settle: 220, via: 260}; } };
+    const motionOK = () => { try { return globalThis.WaffleRouteFeel?.motionOK?.() ?? globalThis.WaffleMotion?.moves?.() ?? (document.documentElement.getAttribute("data-motion") || (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "reduce" : "full")) === "full"; } catch { return false; } };
+    const tokens = () => { try { return globalThis.WaffleRouteFeel?.tokens?.() || {settle: 220, via: 260}; } catch { return {settle: 220, via: 260}; } };
     function draw(ctx, {scale}) {
       const t = now(), TK = tokens(), motion = motionOK(), px = 1 / (scale || 1);
       let animating = false;
@@ -592,10 +592,10 @@ globalThis.AtriumAutorouterV2 = (() => {
         for (const v of g.vias) { ctx.beginPath(); ctx.arc(v[0], v[1], Math.max((g.vd || 0.5) / 2 * (0.6 + 0.4 * vk), px), 0, Math.PI * 2); ctx.fill(); }
       }
       ctx.restore();
-      if (animating && !raf && typeof requestAnimationFrame === "function") raf = requestAnimationFrame(() => { raf = 0; globalThis.AtriumNavHost?.redraw?.(); });
+      if (animating && !raf && typeof requestAnimationFrame === "function") raf = requestAnimationFrame(() => { raf = 0; globalThis.WaffleNavHost?.redraw?.(); });
     }
     function attach(doc) {
-      const H = globalThis.AtriumNavHost;
+      const H = globalThis.WaffleNavHost;
       if (!H?.addRenderer || typeof document === "undefined") return false;
       docId = doc.id;
       if (!off) off = H.addRenderer(d => (nets.size && d?.id === docId ? {overlay: draw} : null));
@@ -612,7 +612,7 @@ globalThis.AtriumAutorouterV2 = (() => {
           nets.set(d.net, {segs: d.segs, vias: d.vias, w: widths?.[d.net]?.w, vd: widths?.[d.net]?.vd});
           born.set(d.net, t);
         }
-        globalThis.AtriumNavHost?.redraw?.();
+        globalThis.WaffleNavHost?.redraw?.();
       },
       // A whole proposal (its tracks and vias) shown for review.
       show(doc, plan) {
@@ -630,9 +630,9 @@ globalThis.AtriumAutorouterV2 = (() => {
         layers = names;
         const t = now() - 1e6;
         for (const k of nets.keys()) born.set(k, t);
-        globalThis.AtriumNavHost?.redraw?.();
+        globalThis.WaffleNavHost?.redraw?.();
       },
-      clear() { nets = new Map(); born = new Map(); if (off) { off(); off = null; } globalThis.AtriumNavHost?.redraw?.(); },
+      clear() { nets = new Map(); born = new Map(); if (off) { off(); off = null; } globalThis.WaffleNavHost?.redraw?.(); },
       get size() { return nets.size; }
     };
   })();

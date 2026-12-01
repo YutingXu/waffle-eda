@@ -19,7 +19,7 @@ function browser(settings = {}, missing, blocked = false) {
     });
   }}};
   run(read("engine-core.js"));
-  return {engine: G.AtriumEngine, requested, request, compiled, document: G.document};
+  return {engine: G.WaffleEngine, requested, request, compiled, document: G.document};
 }
 async function test() {
   const pane = browser(), e = pane.engine, first = "engine-" + e.candidates[0] + ".js";

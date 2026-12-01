@@ -60,7 +60,7 @@ async function checkFreshSystemAppearance(browser) {
     await page.goto(INDEX);
     const home = page.locator("dialog.sp-dialog[open]");
     await home.getByRole("heading",{name:"Welcome to Waffle",exact:true}).waitFor();
-    assert.deepEqual(await page.evaluate(() => [AtriumTheme.get().followSystem,document.documentElement.dataset.theme]),[true,"light"]);
+    assert.deepEqual(await page.evaluate(() => [WaffleTheme.get().followSystem,document.documentElement.dataset.theme]),[true,"light"]);
     assert.ok(await home.evaluate(d => d === document.activeElement),"native modal opened with focus on Welcome");
     await page.emulateMedia({colorScheme:"dark"});
     await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
@@ -71,7 +71,7 @@ async function checkFreshSystemAppearance(browser) {
     assert.ok(await field.evaluate(input => input === document.activeElement),"Enter opens and focuses the actual New Project field");
     await field.fill("Welcome keyboard test");
     await field.press("Enter");
-    await page.waitForFunction(() => AtriumNavHost.project().name === "Welcome keyboard test");
+    await page.waitForFunction(() => WaffleNavHost.project().name === "Welcome keyboard test");
   } finally { await context.close(); }
 }
 
@@ -94,7 +94,7 @@ module.exports = async function homeProjects(browser) {
     };
     const welcome = home.getByRole("heading",{name:"Welcome to Waffle",exact:true});
     await welcome.waitFor();
-    assert.deepEqual(await page.evaluate(() => [AtriumTheme.get().followSystem,document.documentElement.dataset.theme]),[true,"dark"]);
+    assert.deepEqual(await page.evaluate(() => [WaffleTheme.get().followSystem,document.documentElement.dataset.theme]),[true,"dark"]);
     await checkWelcomeGeometry(home);
     const newProject = home.getByRole("button",{name:"New Project…",exact:true});
     assert.ok(await home.evaluate(d => d === document.activeElement && getComputedStyle(d).outlineStyle === "none"));
@@ -107,7 +107,7 @@ module.exports = async function homeProjects(browser) {
     const altium = origins.getByRole("radio",{name:/^Altium/}), kicad = origins.getByRole("radio",{name:/^KiCad/});
     await altium.focus();
     await altium.press("ArrowRight");
-    await page.waitForFunction(()=>AtriumKeymap.preset()==="kicad" && globalThis.AtriumWelcome?.value("from","wheel")==="zoom");
+    await page.waitForFunction(()=>WaffleKeymap.preset()==="kicad" && globalThis.WaffleWelcome?.value("from","wheel")==="zoom");
     assert.equal(await kicad.isChecked(),true);
     assert.ok(await welcome.isVisible(),"an origin updates preferences without leaving Welcome");
     await home.locator(".sp-card:visible").nth(5).waitFor();
@@ -119,7 +119,7 @@ module.exports = async function homeProjects(browser) {
     await home.getByRole("button",{name:"Getting started",exact:true}).click();
     const guide = page.getByRole("dialog",{name:"Getting started",exact:true});
     await guide.getByRole("heading",{name:"Welcome and recent projects",exact:true}).waitFor();
-    const paletteKeys = await page.evaluate(() => AtriumKeymap.displayKeys("Mod+Shift+P", true)[0].join("+"));
+    const paletteKeys = await page.evaluate(() => WaffleKeymap.displayKeys("Mod+Shift+P", true)[0].join("+"));
     assert.ok((await guide.locator('kbd.ui-shortcut[data-variant="inline"] .shortcut-spoken').allTextContents()).includes(paletteKeys),
       "the local guide renders the palette keys through the shared platform shortcut control");
     await page.keyboard.press("Escape");
@@ -132,36 +132,36 @@ module.exports = async function homeProjects(browser) {
     const from = home.locator('.wl-step[data-step="from"] .wl-head');
     if (await from.getAttribute("aria-expanded") !== "true") await from.click();
     await page.click('.wl-step[data-step="from"] label.wl-option:has(input[value="altium"])');
-    await page.waitForFunction(() => AtriumWelcome.state().open === "theme");
-    assert.ok(await page.evaluate(() => AtriumWelcome.state().done.from), "Coming from is done");
+    await page.waitForFunction(() => WaffleWelcome.state().open === "theme");
+    assert.ok(await page.evaluate(() => WaffleWelcome.state().done.from), "Coming from is done");
     await page.click('.wl-step[data-step="theme"] label.wl-option:has(input[value="light"])');
     await page.clock.runFor(700);
-    assert.equal(await page.evaluate(() => AtriumWelcome.state().open), "theme", "theme choices stay open to compare");
+    assert.equal(await page.evaluate(() => WaffleWelcome.state().open), "theme", "theme choices stay open to compare");
     await page.click('.wl-step[data-step="units"] .wl-head');
     await page.focus('.wl-step[data-step="units"] input[value="mm"]');
     await page.keyboard.press("ArrowDown");
     await page.clock.runFor(700);
-    assert.deepEqual(await page.evaluate(() => [AtriumWelcome.state().open, AtriumPrefs.get("general.units")]), ["units", "mil"], "arrow keys choose without moving on");
+    assert.deepEqual(await page.evaluate(() => [WaffleWelcome.state().open, WafflePrefs.get("general.units")]), ["units", "mil"], "arrow keys choose without moving on");
     await page.click('.wl-step[data-step="units"] label.wl-option:has(input[value="mm"])');
-    await page.waitForFunction(() => AtriumWelcome.state().open === "mouse");
+    await page.waitForFunction(() => WaffleWelcome.state().open === "mouse");
     const inView = await page.evaluate(() => {
       const h = document.querySelector('.wl-step[data-step="mouse"] .wl-head').getBoundingClientRect(), c = document.querySelector(".sp-right").getBoundingClientRect();
       return h.top >= c.top - 1 && h.bottom <= c.bottom + 1;
     });
     assert.ok(inView, "the next step scrolls into view");
     await page.click('.wl-step[data-step="mouse"] label.wl-option:has(input[value="zoom"])');
-    await page.waitForFunction(() => AtriumWelcome.state().open === "motion");
-    assert.ok(await page.evaluate(() => AtriumWelcome.state().done.mouse), "the wheel choice alone completes Mouse and navigation");
+    await page.waitForFunction(() => WaffleWelcome.state().open === "motion");
+    assert.ok(await page.evaluate(() => WaffleWelcome.state().done.mouse), "the wheel choice alone completes Mouse and navigation");
     for (const level of ["full", "reduce", "off"]) {
       await page.click(`.wl-step[data-step="motion"] label.wl-option:has(input[value="${level}"])`);
       const shown = await page.evaluate(() => ({level: document.querySelector(".wl-motion-stage").dataset.level,
-        list: [...document.querySelectorAll(".wl-motion-list li")].map(li => li.textContent), theme: AtriumTheme.effectivePreset()}));
+        list: [...document.querySelectorAll(".wl-motion-list li")].map(li => li.textContent), theme: WaffleTheme.effectivePreset()}));
       assert.equal(shown.level, level);
       assert.ok(shown.list.length >= 3 && shown.theme === "light", "Animations lists what moves at " + level + " and keeps the theme");
     }
-    assert.equal(await page.evaluate(() => AtriumWelcome.state().open), "motion", "Animations stays open to compare");
+    assert.equal(await page.evaluate(() => WaffleWelcome.state().open), "motion", "Animations stays open to compare");
     await page.getByRole("button", {name: "Finish setup"}).click();
-    assert.ok(await page.evaluate(() => AtriumNavHost.isStarter() && AtriumStartPage.isOpen()), "Finish setup stays on Home with an empty workspace");
+    assert.ok(await page.evaluate(() => WaffleNavHost.isStarter() && WaffleStartPage.isOpen()), "Finish setup stays on Home with an empty workspace");
     await home.locator('[data-start-action="close"]').click();
     await home.waitFor({state:"hidden"});
     const fileMenu = page.locator('.work-menu[data-menu="file"]');
@@ -197,18 +197,18 @@ module.exports = async function homeProjects(browser) {
     await editing.getByRole("menuitem", {name:"Select All"}).waitFor();
     await page.keyboard.press("Escape");
     await editing.waitFor({state:"hidden"});
-    const openShortcut=await page.evaluate(()=>AtriumKeymap.mac?"Meta+o":"Control+o");
+    const openShortcut=await page.evaluate(()=>WaffleKeymap.mac?"Meta+o":"Control+o");
     const [chooser]=await Promise.all([page.waitForEvent("filechooser"),filter.press(openShortcut)]);
     await chooser.setFiles([]);
     // A cancelled chooser leaves Home exactly as it was (browser-welcome-open.js covers Import too).
-    assert.equal(await page.evaluate(()=>AtriumStartPage.isOpen()),true,"cancelling Open from Home keeps Home");
+    assert.equal(await page.evaluate(()=>WaffleStartPage.isOpen()),true,"cancelling Open from Home keeps Home");
     await page.getByRole("button", {name: "Try the Demo", exact: true}).click();
-    await page.waitForFunction(() => AtriumNavHost.project().name === "Sensor interface" && !AtriumStartPage.isOpen());
+    await page.waitForFunction(() => WaffleNavHost.project().name === "Sensor interface" && !WaffleStartPage.isOpen());
     await page.evaluate(async()=>{
-      const host=AtriumNavHost;
+      const host=WaffleNavHost;
       host.edit(()=>{host.doc().name += " QA";});
-      await AtriumAutosave.flush();
-      await host.replaceProject(AtriumParts.example(),{copy:true,force:true,dirty:false});
+      await WaffleAutosave.flush();
+      await host.replaceProject(WaffleParts.example(),{copy:true,force:true,dirty:false});
     });
     await openHome();
     await home.getByRole("heading",{name:"Recent projects",exact:true}).waitFor();
@@ -244,15 +244,15 @@ module.exports = async function homeProjects(browser) {
 
     // ---- 2. Add Existing to Project, then Close Project.
     assert.deepEqual(await page.evaluate(async () => {
-      const H = AtriumNavHost, original = H.project();
-      const next = Atrium.project("Undo Open control", []);
+      const H = WaffleNavHost, original = H.project();
+      const next = Waffle.project("Undo Open control", []);
       await H.replaceProject(next, {force:true, dirty:false});
       const opened = H.project() === next;
       H.historyGo(-1);
       return [opened, H.project() === original];
     }), [true, true], "ordinary project replacement stays undoable");
 
-    const before = await page.evaluate(() => AtriumNavHost.project().documents.map(d => d.id));
+    const before = await page.evaluate(() => WaffleNavHost.project().documents.map(d => d.id));
     const addExisting = async () => {
       await rightClick(".project-tree > summary");
       const chooser = page.waitForEvent("filechooser");
@@ -260,20 +260,20 @@ module.exports = async function homeProjects(browser) {
       await (await chooser).setFiles(path.join(ALTIUM, "PiDP11IOExpander.SchDoc"));
     };
     await addExisting();
-    await page.waitForFunction(n => AtriumNavHost.project().documents.length === n + 1, before.length, {timeout: 60000}).catch(async e => {
+    await page.waitForFunction(n => WaffleNavHost.project().documents.length === n + 1, before.length, {timeout: 60000}).catch(async e => {
       throw Error(e.message + " " + JSON.stringify(await page.evaluate(() => ({status: document.getElementById("status")?.textContent,
-        docs: AtriumNavHost.project().documents.map(d => d.name), dialogs: [...document.querySelectorAll("dialog[open]")].map(d => d.textContent.slice(0, 160))}))));
+        docs: WaffleNavHost.project().documents.map(d => d.name), dialogs: [...document.querySelectorAll("dialog[open]")].map(d => d.textContent.slice(0, 160))}))));
     });
-    const added = await page.evaluate(() => ({name: AtriumNavHost.project().name, docs: AtriumNavHost.project().documents.map(d => d.id), dirty: AtriumNavHost.isDirty()}));
+    const added = await page.evaluate(() => ({name: WaffleNavHost.project().name, docs: WaffleNavHost.project().documents.map(d => d.id), dirty: WaffleNavHost.isDirty()}));
     assert.equal(added.name, "Sensor interface", "the open project stays");
     assert.ok(before.every(id => added.docs.includes(id)) && added.dirty, "the document joins the open project as an unsaved edit");
     await addExisting();
     await page.waitForFunction(() => /already in the project/.test(document.getElementById("status")?.textContent || "") || !!document.querySelector("dialog[open]"), null, {timeout: 60000});
     await page.evaluate(() => { for (const d of document.querySelectorAll("dialog[open]")) d.close(); });
-    assert.equal(await page.evaluate(() => AtriumNavHost.project().documents.length), before.length + 1, "the same document is not added twice");
+    assert.equal(await page.evaluate(() => WaffleNavHost.project().documents.length), before.length + 1, "the same document is not added twice");
 
     await page.evaluate(() => {
-      const H = AtriumNavHost;
+      const H = WaffleNavHost;
       return H.selectDocument(H.project().documents.find(d => d.kind === "pcb").id);
     });
     await page.locator("#layer-tabs .layer-tab").first().waitFor({state:"attached"});
@@ -286,43 +286,43 @@ module.exports = async function homeProjects(browser) {
       await ask.getByRole("button", {name: answer, exact: true}).click();
     };
     const historySize = () => page.evaluate(() => {
-      const {history, future} = AtriumNavHost.undoSteps();
-      return [history.length, future.length, AtriumUndoStore.stats().branches];
+      const {history, future} = WaffleNavHost.undoSteps();
+      return [history.length, future.length, WaffleUndoStore.stats().branches];
     });
     const mirrorHistory = () => page.evaluate(() => {
-      const old = globalThis.AtriumProjectWindowClient, commands = [];
-      globalThis.AtriumProjectWindowClient = {isMirror:() => true, forward:kind => {
+      const old = globalThis.WaffleProjectWindowClient, commands = [];
+      globalThis.WaffleProjectWindowClient = {isMirror:() => true, forward:kind => {
         commands.push(kind);
         return Promise.resolve(true);
       }};
       try {
-        AtriumNavHost.historyGo(-1);
-        AtriumNavHost.historyGo(1);
+        WaffleNavHost.historyGo(-1);
+        WaffleNavHost.historyGo(1);
         return commands;
       } finally {
-        globalThis.AtriumProjectWindowClient = old;
+        globalThis.WaffleProjectWindowClient = old;
       }
     });
     const retained = await historySize();
     assert.ok(retained[0] > 0, "the loaded design has undo history");
     assert.deepEqual(await mirrorHistory(), ["undo", "redo"], "an open mirror still routes history commands to its primary editor");
     await closeProject("Cancel");
-    assert.deepEqual(await page.evaluate(() => [AtriumNavHost.isStarter(), AtriumNavHost.isDirty(), AtriumNavHost.project().name]), [false, true, "Sensor interface"], "Cancel keeps the project");
+    assert.deepEqual(await page.evaluate(() => [WaffleNavHost.isStarter(), WaffleNavHost.isDirty(), WaffleNavHost.project().name]), [false, true, "Sensor interface"], "Cancel keeps the project");
     assert.deepEqual(await historySize(), retained, "Cancel keeps the workspace history");
     await closeProject("Don’t Save");
-    await page.waitForFunction(() => AtriumNavHost.isStarter() && AtriumStartPage.isOpen());
-    assert.ok(await page.evaluate(() => !AtriumNavHost.isDirty() && AtriumNavHost.project().documents.every(d => !d.items.length) && document.title === "Waffle"),
+    await page.waitForFunction(() => WaffleNavHost.isStarter() && WaffleStartPage.isOpen());
+    assert.ok(await page.evaluate(() => !WaffleNavHost.isDirty() && WaffleNavHost.project().documents.every(d => !d.items.length) && document.title === "Waffle"),
       "Don't Save returns to Home with an empty workspace");
     assert.deepEqual(await historySize(), [0, 0, 0], "Close Project retires undo, redo and alternate branches");
     assert.equal(await page.locator("#layer-tabs .layer-tab").count(), 0, "Close removes the old PCB tab handlers");
     assert.deepEqual(await page.evaluate(() => {
-      const H = AtriumNavHost;
+      const H = WaffleNavHost;
       H.historyGo(-1);
-      return [H.isStarter(), H.project().documents.every(d => !d.items.length), AtriumUndoStore.stats().records];
+      return [H.isStarter(), H.project().documents.every(d => !d.items.length), WaffleUndoStore.stats().records];
     }), [true, true, 0], "Undo cannot resurrect the discarded project");
     assert.deepEqual(await mirrorHistory(), [], "a mirror at Home cannot forward Undo or Redo to its primary editor");
     await page.clock.runFor(2600);
-    assert.equal(await page.evaluate(() => AtriumAutosave.stats().pending), false, "the empty window leaves no autosave behind");
+    assert.equal(await page.evaluate(() => WaffleAutosave.stats().pending), false, "the empty window leaves no autosave behind");
 
     // ---- 3. An Altium .PrjPcb alone: the browser asks for its folder, then opens the listed documents.
     const pick = page.waitForEvent("filechooser");
@@ -334,8 +334,8 @@ module.exports = async function homeProjects(browser) {
     const folder = page.waitForEvent("filechooser");
     await ask.getByRole("button", {name: "Choose folder…"}).click();
     await (await folder).setFiles(ALTIUM);
-    await page.waitForFunction(() => AtriumNavHost.project().name === "PCB-PiDP11IOExpander", null, {timeout: 60000});
-    const kinds = await page.evaluate(() => AtriumNavHost.project().documents.map(d => d.kind + ":" + (d.items.length > 0)));
+    await page.waitForFunction(() => WaffleNavHost.project().name === "PCB-PiDP11IOExpander", null, {timeout: 60000});
+    const kinds = await page.evaluate(() => WaffleNavHost.project().documents.map(d => d.kind + ":" + (d.items.length > 0)));
     assert.deepEqual(kinds.sort(), ["pcb:true", "schematic:true"], "the listed SchDoc and PcbDoc open as one project");
 
     assert.deepEqual(errors, []);

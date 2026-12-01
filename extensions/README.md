@@ -1,10 +1,10 @@
 # Writing Waffle EDA extensions
 
-Waffle extensions add commands, menus, panels and design automation. They are written in plain JavaScript against **AtriumAPI v1**. The same API runs:
+Waffle extensions add commands, menus, panels and design automation. They are written in plain JavaScript against **WaffleAPI v1**. The same API runs:
 
 - in the editor, inside a sandboxed Worker;
 - in the Scripting Console (Tools › Scripting Console);
-- headlessly over MCP (`AtriumScripting.runHeadless`).
+- headlessly over MCP (`WaffleScripting.runHeadless`).
 
 Samples live in `extensions/examples/` (see its README). First-party extensions shipped with Waffle live in `app/extensions/<id>/`. Every call is documented in the generated [API reference](../docs/extension-api.md); `scripts/new-extension.py <id>` scaffolds a new extension, and **Preferences › Extension Development** turns on developer mode (Load unpacked…, Reload from folder, Console).
 
@@ -15,12 +15,12 @@ Prepare a fresh checkout with `python3 scripts/prepare-assets.py` before running
 - **Lazy activation.** Nothing about an extension is loaded at startup except its manifest. Its code reaches a worker only when an activation event fires. With no extensions running there is no worker at all.
 - **Sandboxed.** Every extension runs in its **own** Web Worker (one realm per extension), and every console script run gets a fresh one. Extension code never runs in the editor's page. See [Threat model](#threat-model).
   - Workers live inside a hidden, sandboxed iframe with an opaque origin and the CSP `default-src 'none'`, which the workers inherit. No request can leave a worker: `fetch`, `import()`, `importScripts`, `FontFace`, `XMLHttpRequest`, `WebSocket`, `EventSource` and nested workers are all refused by the browser engine.
-  - The worker also has no `document`, `window`, `parent`, `localStorage`, `indexedDB`, `caches`, OPFS, editor globals (`Waffle*`) or native bridge (`AtriumHost`, `webkit`).
+  - The worker also has no `document`, `window`, `parent`, `localStorage`, `indexedDB`, `caches`, OPFS, editor globals (`Waffle*`) or native bridge (`WaffleHost`, `webkit`).
   - Raw `postMessage` and `self.onmessage` are removed. The only way out is the `api` object, over a private channel bound to that worker.
   - The editor never `eval`s extension or script text.
 - **Capabilities.** Every API call is a message to the editor, which attributes it to the worker it came from (never to an id inside the message) and checks that extension's granted permissions on every message. Revoking a permission takes effect on the next call, and revoking `read:project` stops design events.
 - **Copies, not references.** Reads return copies of exactly what you asked for. Use `fields`, `limit` and `offset`: a read returns at most 20 000 objects.
-- **Guarded edits.** Writes are collected as operations, validated, turned into an [AtriumProposal v2](../app/automation/proposal.js) whose every change is guarded by the value it replaces, and applied in one undo step. A change drafted against data that has since changed is refused.
+- **Guarded edits.** Writes are collected as operations, validated, turned into an [WaffleProposal v2](../app/automation/proposal.js) whose every change is guarded by the value it replaces, and applied in one undo step. A change drafted against data that has since changed is refused.
 - **Limits.**
   - Time: 5 s per command by default. `timeoutMs` raises it to 120 s, or 10 min with `"worker": "dedicated"`. At the limit the worker is terminated, even inside a `for (;;) {}`.
   - Background CPU: outside a running command (and while waiting for the user) a worker may use at most half a core over 10 s and must answer a 1 s heartbeat; otherwise it is terminated. Three strikes disable the extension.
@@ -28,7 +28,7 @@ Prepare a fresh checkout with `python3 scripts/prepare-assets.py` before running
   - Rate: 2 000 API calls per second.
   - Size: 16 MB per message, 1 MB per panel view and 50 log lines per second.
   - Dialogs: one per extension at a time, one consent dialog on screen at a time, at most 3 queued per extension. An extension whose dialogs are dismissed 5 times in 30 s is disabled. Every extension dialog is headed "<name> (extension)".
-  - Users can stop everything from the status bar, the Extensions manager (Stop all, Pause all), the Scripting Console, or by pressing **Esc three times** within 1.5 s, which works even while a dialog is open (`AtriumExtensions.pauseAll()`).
+  - Users can stop everything from the status bar, the Extensions manager (Stop all, Pause all), the Scripting Console, or by pressing **Esc three times** within 1.5 s, which works even while a dialog is open (`WaffleExtensions.pauseAll()`).
 
 ## A first extension
 
@@ -225,7 +225,7 @@ Each script run gets a fresh sandboxed worker, terminated when it ends, with `re
 The same text runs headlessly:
 
 ```js
-const out = await AtriumScripting.runHeadless(projectJsonOrObject, code, {timeoutMs: 5000, documentId, args});
+const out = await WaffleScripting.runHeadless(projectJsonOrObject, code, {timeoutMs: 5000, documentId, args});
 // {ok, project /* edited copy */, log: [{level, text}], result, error, transactions, steps}
 ```
 
@@ -272,11 +272,11 @@ Open **Design › Simulate › Mixed Sim** on a schematic, or **Tools › SPICE 
 - **Probes and coverage.** Select wires, labels or parts and choose **Probe selection**, or enter net names. Probe markers and operating-point voltages attach to pins on the schematic. The panel shows model coverage by rung and can locate the part named by a simulator error. **Use generic**, **Exclude** and **Save model** open a review of the part or shared component assignment.
 - **External model files.** Both connectors stage a single, self-contained deck in a temporary directory. Waffle can pass inline primitive models and supported subcircuits supplied in the part’s `Spice.Lib` parameter. The runner cannot resolve a library tree from a schematic. File paths in `.include` and `.lib`, file-backed sources, code models and simulator control scripts are refused before the program starts. Copy the supported model cards into `Spice.Lib` when their licence permits. No vendor model files ship with Waffle.
 
-- **Files.** `spice.js` is the solver (`AtriumSpice`, DOM-free), `export.js` turns the schematic into a netlist, `main.js` holds the panel and commands, and `cli.js` runs a netlist file from a terminal. The bundler includes `extensions/<id>/` folders whose manifest says `"builtin": true`.
+- **Files.** `spice.js` is the solver (`WaffleSpice`, DOM-free), `export.js` turns the schematic into a netlist, `main.js` holds the panel and commands, and `cli.js` runs a netlist file from a terminal. The bundler includes `extensions/<id>/` folders whose manifest says `"builtin": true`.
 - **Netlist.** Parts are netlisted from their parameters: `Spice` (the text after the nodes, such as `10k`, `1N4148` or `DC 5 AC 1`, or a whole-line template with `%ref`, `%1`…`%n`, `%{pin name}`), `Spice.Prefix`, `Spice.Pins`, `Spice.Lib` (`.model`/`.subckt` text) and `Spice.Exclude`, plus `DC`, `AC`, `AC Phase`, `PULSE`, `SIN`, `PWL` and `EXP` on sources. Without a `Spice` parameter the designator prefix decides (R, C, L, V, I, D, LED, Q, M, and U/X only when a subcircuit is known). Parts that are not fitted in the active assembly variant are left out, using the BOM's variant resolution. Connectors, test points and other parts without a model are left out with a note. A few generic models (1N4148, 1N4001, 1N5819, LED, 2N3904, 2N3906, BC547, 2N7000, BSS138, …) and a single-pole `OPAMP` subcircuit are built in; their values are rounded typical values, not vendor models.
 - **Solver.** Modified nodal analysis with dense LU. R, C, L, V, I, E, F, G, H, diodes (Shockley with RS, CJO, BV), BJTs (Ebers–Moll transport model with VAF), level-1 MOSFETs and `.subckt`. Newton–Raphson with junction limiting, then gmin and source stepping. Analyses: `.op`, `.dc` source sweep, `.ac` (complex, linearised at the operating point) and `.tran` (trapezoidal or backward Euler, divided-difference truncation-error step control, source breakpoints). `tests/analysis/spice.cjs` checks it against analytic answers.
 - **Panel.** Choose the analysis, probe nets selected on the sheet (Probe selection, Mod+Alt+Shift+P) or typed, and run. Waveforms use the host-drawn `plot` element with up to six traces, two cursors (value table with differences), zoom, pan and fit; AC shows magnitude and phase on a log axis. Operating-point source currents and the built-in solver’s semiconductor bias results appear in the panel. Show, export (`.cir`) and CSV export of results.
-- **Scripts and automation.** `spice.simulate({analysis, probes, engine?, netlist?})` returns plain data. Use `spice.simulate({bench: id})` to run a saved bench. Extensions cannot expose commands to MCP yet, so automation uses the DOM-free module directly: `AtriumSpice.simulate(netlistText, analysis)` or `jsc extensions/spice/spice.js extensions/spice/cli.js -- deck.cir` (or `node extensions/spice/cli.js deck.cir`).
+- **Scripts and automation.** `spice.simulate({analysis, probes, engine?, netlist?})` returns plain data. Use `spice.simulate({bench: id})` to run a saved bench. Extensions cannot expose commands to MCP yet, so automation uses the DOM-free module directly: `WaffleSpice.simulate(netlistText, analysis)` or `jsc extensions/spice/spice.js extensions/spice/cli.js -- deck.cir` (or `node extensions/spice/cli.js deck.cir`).
 - **Rawfiles.** Both batch connectors return the same operating-point or waveform data as the built-in solver. ngspice accepts ASCII and binary rawfiles. The LTspice reader handles UTF-16 headers and logs, complex AC values, float or double real traces, and Fast Access layout. Each run requests one analysis and reads up to 2 million samples in total (all traces and points). Waveforms stay in memory.
 - **Earlier versions.** Settings and model assignments that only existed in an older extension’s local storage must be saved again with the project.
 

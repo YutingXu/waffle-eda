@@ -38,7 +38,7 @@ def main():
             # The existing negative-control/performance tests retain their explicit boolean override.
             store = checkout / "app/history/undo-store.js"
             source = store.read_text()
-            anchor = 'globalThis.AtriumUndoStore = (() => {'
+            anchor = 'globalThis.WaffleUndoStore = (() => {'
             assert source.count(anchor) == 1
             store.write_text(source.replace(anchor, 'globalThis.ATRIUM_UNDO_VERIFY ??= "throw";\n' + anchor))
             run([sys.executable, "-B", "scripts/prepare-assets.py"], checkout)

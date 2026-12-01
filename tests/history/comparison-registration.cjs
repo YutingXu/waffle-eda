@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 for (const name of ["model","sch-objects","hierarchy","multichannel","component-match","board-shape","diff","project-history-summary"])
   require(require("../support/app-source-paths.cjs").appFile(name+".js"));
-const A = Atrium, D = AtriumDiff;
+const A = Waffle, D = WaffleDiff;
 const base = A.project("Assembly",[]), board = base.documents[1];
 const shape = {kind:"path",style:"silk",layer:"Silk",width:.1,points:[[0,0],[1,0]]};
 base.library = [{id:"pkg",name:"Package",footprint:{name:"Package",pads:[],shapes:[shape]}}];
@@ -26,7 +26,7 @@ const move=result.changes[0];
 assert.deepEqual([move.translation.dx,move.translation.dy,move.translation.objects,move.translation.anchors],[50,-10,6,4]);
 assert.deepEqual(result.byObject.trace,[0]);
 assert.equal(D.toJSON(result,{limit:1}).changes[0].translation.objects,6);
-assert.match(AtriumHistorySummary.fromProjects(base,moved).text,/Board translated/);
+assert.match(WaffleHistorySummary.fromProjects(base,moved).text,/Board translated/);
 assert.equal(D.compare(moved,base).changes[0].translation.dx,-50);
 assert.ok(D.compare(base,moved,{groupBoardMoves:false}).summary.byKind["part.moved"]===4);
 const changed=A.clone(moved), d=changed.documents[1];
@@ -44,7 +44,7 @@ const within=A.clone(moved);within.documents[1].outline=A.clone(board.outline);
 assert.ok(!D.compare(base,within).summary.byKind["board.translated"],"components moved within a stationary perimeter");
 const partial=A.clone(moved);partial.documents[1].items[0].x-=50;partial.documents[1].items[1].x-=50;
 assert.ok(!D.compare(base,partial).summary.byKind["board.translated"]);
-const B=AtriumBoardShape;
+const B=WaffleBoardShape;
 const exact=A.clone(base), exactBoard=exact.documents[1];
 const outline=B.polySegments(exactBoard.outline,true);
 const h1=[B.arc([10,9],1,0,180,true),B.arc([10,9],1,180,360,true)];

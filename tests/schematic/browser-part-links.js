@@ -16,22 +16,22 @@ module.exports = async function partLinks(browser) {
   try {
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-    await page.waitForFunction(() => !!globalThis.AtriumNavHost && AtriumNavHost.doc().kind === "pcb");
+    await page.waitForFunction(() => !!globalThis.WaffleNavHost && WaffleNavHost.doc().kind === "pcb");
     // The host's opener records instead of opening a browser.
-    await page.evaluate(() => { globalThis.opened = []; globalThis.AtriumHost = {...(globalThis.AtriumHost || {}), openURL: url => { opened.push(url); return Promise.resolve(true); }}; });
+    await page.evaluate(() => { globalThis.opened = []; globalThis.WaffleHost = {...(globalThis.WaffleHost || {}), openURL: url => { opened.push(url); return Promise.resolve(true); }}; });
     const target = await page.evaluate(({DATASHEET, VENDOR, TEXT_URL}) => {
-      const H = AtriumNavHost, p = H.project(), sheet = p.documents.find(d => d.kind === "schematic");
+      const H = WaffleNavHost, p = H.project(), sheet = p.documents.find(d => d.kind === "schematic");
       const part = sheet.items.find(i => i.kind === "part" && p.documents.some(d => d.kind === "pcb" && d.items.some(j => j.link === i.link)));
       const def = p.library.find(d => d.id === part.def);
       def.parameters = {...def.parameters, "Datasheet URL": DATASHEET, ComponentLink1URL: VENDOR, ComponentLink1Description: "Vendor page", Note: "javascript:alert(1)"};
-      const text = {id: Atrium.id(), kind: "label", x: part.x + 40, y: part.y, text: "Linked note", url: TEXT_URL};
+      const text = {id: Waffle.id(), kind: "label", x: part.x + 40, y: part.y, text: "Linked note", url: TEXT_URL};
       sheet.items.push(text);
       return {sheet: sheet.id, part: part.id, link: part.link, text: text.id};
     }, {DATASHEET, VENDOR, TEXT_URL});
     const links = () => page.evaluate(() => [...document.querySelectorAll("#inspector .ui-list[aria-label='Web links'] .ui-row")].map(r => [r.querySelector(".ui-row-title").textContent, r.title || r.dataset.tooltip]));
 
     // The sheet: Web links lists the description and the parameter name; the unsafe value is not a link.
-    await page.evaluate(t => { AtriumNavHost.selectDocument(t.sheet); AtriumNavHost.select([t.part]); }, target);
+    await page.evaluate(t => { WaffleNavHost.selectDocument(t.sheet); WaffleNavHost.select([t.part]); }, target);
     await page.locator("#inspector .ui-list[aria-label='Web links'] .ui-row").first().waitFor();
     assert.deepEqual(await links(), [["Vendor page", VENDOR], ["Datasheet URL", DATASHEET]]);
     await page.locator("#inspector .ui-list[aria-label='Web links'] .ui-row").first().click();
@@ -50,14 +50,14 @@ module.exports = async function partLinks(browser) {
 
     // The board part shows its schematic part's links.
     await page.evaluate(t => {
-      const H = AtriumNavHost, board = H.project().documents.find(d => d.kind === "pcb");
+      const H = WaffleNavHost, board = H.project().documents.find(d => d.kind === "pcb");
       H.selectDocument(board.id); H.select([board.items.find(i => i.kind === "part" && i.link === t.link).id]);
     }, target);
-    await page.waitForFunction(() => AtriumNavHost.doc().kind === "pcb" && document.querySelectorAll("#inspector .ui-list[aria-label='Web links'] .ui-row").length === 2);
+    await page.waitForFunction(() => WaffleNavHost.doc().kind === "pcb" && document.querySelectorAll("#inspector .ui-list[aria-label='Web links'] .ui-row").length === 2);
     assert.deepEqual(await links(), [["Vendor page", VENDOR], ["Datasheet URL", DATASHEET]]);
 
     // The hyperlinked text: its URL is a field, with an Open link row.
-    await page.evaluate(t => { AtriumNavHost.selectDocument(t.sheet); AtriumNavHost.select([t.text]); }, target);
+    await page.evaluate(t => { WaffleNavHost.selectDocument(t.sheet); WaffleNavHost.select([t.text]); }, target);
     const field = page.locator('#inspector input[aria-label="URL"]');
     await field.waitFor();
     assert.equal(await field.inputValue(), TEXT_URL);
@@ -66,13 +66,13 @@ module.exports = async function partLinks(browser) {
 
     // Cmd/Ctrl+click on the text opens it; a plain click only selects.
     const at = await page.evaluate(t => {
-      const H = AtriumNavHost, item = H.doc().items.find(i => i.id === t.text);
+      const H = WaffleNavHost, item = H.doc().items.find(i => i.id === t.text);
       H.zoomTo([item.x - 30, item.y - 20, item.x + 30, item.y + 20], {margin: .02});
       return t.text;
     }, target);
-    await page.waitForFunction(() => !globalThis.AtriumMotion?.active());
+    await page.waitForFunction(() => !globalThis.WaffleMotion?.active());
     const point = await page.evaluate(id => {
-      const H = AtriumNavHost, d = H.doc(), r = H.canvas().getBoundingClientRect();
+      const H = WaffleNavHost, d = H.doc(), r = H.canvas().getBoundingClientRect();
       for (let dx = 0; dx < 30; dx += .25) for (const dy of [.5, 1, 1.5, 0, -.5]) {
         const item = d.items.find(i => i.id === id), w = [item.x + dx, item.y + dy];
         if (H.hitAt(w)?.id === id) { const s = H.view().worldToScreen(w); return {x: s[0] + r.left, y: s[1] + r.top}; }
@@ -89,12 +89,12 @@ module.exports = async function partLinks(browser) {
 
     // Clearing the field removes the link, in one undo step.
     await field.fill(""); await field.press("Enter");
-    assert.equal(await page.evaluate(id => AtriumNavHost.doc().items.find(i => i.id === id).url, at), undefined);
+    assert.equal(await page.evaluate(id => WaffleNavHost.doc().items.find(i => i.id === id).url, at), undefined);
     // A text without a URL still offers the field, so a link can be added.
-    await page.evaluate(id => AtriumNavHost.select([id]), at);
+    await page.evaluate(id => WaffleNavHost.select([id]), at);
     await field.waitFor();
     await field.fill(TEXT_URL); await field.press("Enter");
-    assert.equal(await page.evaluate(id => AtriumNavHost.doc().items.find(i => i.id === id).url, at), TEXT_URL, "a URL can be added in Properties");
+    assert.equal(await page.evaluate(id => WaffleNavHost.doc().items.find(i => i.id === id).url, at), TEXT_URL, "a URL can be added in Properties");
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 };

@@ -1,6 +1,6 @@
 "use strict";
 // One broker for first-party Butter handlers. Desktop and MCP supply separate authority.
-globalThis.AtriumButter = (() => {
+globalThis.WaffleButter = (() => {
   const G = globalThis, registered = new Map(), stores = new WeakMap(), views = new WeakMap();
   const workspaceIDs = new WeakMap();
   const observers = new Set();
@@ -18,7 +18,7 @@ globalThis.AtriumButter = (() => {
     if (!/^[a-z][A-Za-z0-9]*$/.test(feature) || registered.has(feature) || !object(handlers))
       throw Error("Invalid or duplicate Butter feature " + feature + ".");
     registered.set(feature, Object.freeze({...handlers}));
-    G["AtriumButterFeature_" + feature] = true;
+    G["WaffleButterFeature_" + feature] = true;
   }
 
   // Wrap only records a command reads. Array identity and normal read methods are preserved.
@@ -165,7 +165,7 @@ globalThis.AtriumButter = (() => {
       }
     });
     let refused;
-    const timing = G.AtriumDiagnostics?.performance?.begin("automation", "command");
+    const timing = G.WaffleDiagnostics?.performance?.begin("automation", "command");
     function complete(output) {
       if (!object(output ?? {})) fail("invalid_result", "A Butter command must return a result record.");
       output ??= {};
@@ -186,12 +186,12 @@ globalThis.AtriumButter = (() => {
     const tableFormulas=feature==="tables" ? (documentId,itemId)=>{
       const doc=project.documents.find(doc=>doc.id===documentId);
       const item=doc?.items?.find(item=>item.id===itemId);
-      if(G.AtriumTableData?.isItem(item))return G.AtriumTableFormulas.report(project,doc,item,{revision,lazy:true});
+      if(G.WaffleTableData?.isItem(item))return G.WaffleTableFormulas.report(project,doc,item,{revision,lazy:true});
     } : undefined;
     const resolveLinkTargets = feature === "links" ? (targets, options) => {
       if (!Array.isArray(targets) || targets.length < 1 || targets.length > 2) bad("Resolve one or two link addresses.");
-      const editor = source === "editor" && isCurrent?.() === true ? G.AtriumLinksDesktop : null;
-      return (editor ?? G.AtriumLinks).resolveTargets(project, targets, options);
+      const editor = source === "editor" && isCurrent?.() === true ? G.WaffleLinksDesktop : null;
+      return (editor ?? G.WaffleLinks).resolveTargets(project, targets, options);
     } : undefined;
     function settle(value) {
       timing.end(signal?.aborted ? "cancelled" : refused ? "failed" : "completed");
@@ -225,7 +225,7 @@ globalThis.AtriumButter = (() => {
   }
 
   function proposal(p, command, ops) {
-    return G.AtriumProposal.guarded(p, command, ops);
+    return G.WaffleProposal.guarded(p, command, ops);
   }
 
   const fileByteLimit = 32 * 1024 ** 2;
@@ -240,9 +240,9 @@ globalThis.AtriumButter = (() => {
     fail("invalid_result", "A Butter output must contain bounded text or bytes.");
   }
 
-  const available = feature => G.AtriumButterCatalog && own(G.AtriumButterCatalog, feature) && G.AtriumButterCatalog[feature];
+  const available = feature => G.WaffleButterCatalog && own(G.WaffleButterCatalog, feature) && G.WaffleButterCatalog[feature];
   const enabled = feature => typeof feature === "string" &&
-    (G.AtriumLabs?.butterEnabled?.(feature) ?? G.AtriumPrefs?.get("butter." + feature) === true);
+    (G.WaffleLabs?.butterEnabled?.(feature) ?? G.WafflePrefs?.get("butter." + feature) === true);
   let desktop;
   function bind(adapter) {desktop = adapter;}
   const state = feature => ({enabled:enabled(feature), available:enabled(feature) && !!available(feature)});
@@ -261,7 +261,7 @@ globalThis.AtriumButter = (() => {
     if (!desktop) fail("unsupported_command", "This Butter command is unavailable.");
     return desktop(descriptor, spec, args, options);
   }
-  const list = (source = "editor") => Object.values(G.AtriumButterCatalog ?? {}).filter(f => enabled(f.feature)).flatMap(f =>
+  const list = (source = "editor") => Object.values(G.WaffleButterCatalog ?? {}).filter(f => enabled(f.feature)).flatMap(f =>
     f.commands.filter(c => eligible(c, source)).map(c =>
       ({id:"butter." + f.feature + "." + c.id, title:c.title, kind:c.kind, owner:"waffle"})));
   function observe(listener) {

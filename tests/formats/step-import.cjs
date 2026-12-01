@@ -5,7 +5,7 @@
 // Waffle's own STEP export read back.
 const assert=require("node:assert/strict");
 for(const m of ["model","parts","pcb-appearance","pcb-pours","stackup","board-shape","rigid-flex","zip","fab-outputs","step-export","step-import"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const S=AtriumSTEP,SI=AtriumSTEPImport,A=Atrium;
+const S=WaffleSTEP,SI=WaffleSTEPImport,A=Waffle;
 const log=(...a)=>(globalThis.console?.log||globalThis.print||(()=>{}))(...a);
 const near=(a,b,e,m)=>assert.ok(Math.abs(a-b)<=e,(m?m+": ":"")+a+" vs "+b);
 const vol=r=>{let v=0;for(const p of r.parts){const P=p.positions,I=p.indices;for(let i=0;i<I.length;i+=3){const a=I[i]*3,b=I[i+1]*3,c=I[i+2]*3;
@@ -17,7 +17,7 @@ for(const authored of [false,true]){
   const doc=A.sheet("pcb","Plate");doc.outline=[[0,0],[40,0],[40,20],[0,20]];
   for(let k=0;k<4;k++)doc.items.push({id:"v"+k,kind:"via",x:5+k*10,y:10,diameter:2,drill:1.2});
   if(authored){
-    doc.stackup=AtriumStackup.build(["Signal","Signal"]);
+    doc.stackup=WaffleStackup.build(["Signal","Signal"]);
     doc.stackup.layers.find(l=>l.type==="Dielectric").thickness=1.8;
     doc.stackup.layers.find(l=>l.key==="Top").thickness=.07;
     doc.stackup.layers.find(l=>l.type==="Solder Mask").thickness=.015;
@@ -26,7 +26,7 @@ for(const authored of [false,true]){
   // Explicit stack: 1.8 dielectric + 0.105 copper + 0.02516 mask.
   const height=authored?1.8:1.51, finished=authored?1.93016:1.60032;
   const p={name:"Plate",documents:[doc],library:[]}, before=S.model(p,doc);
-  near(AtriumStackup.thickness(doc,new Map()),finished,1e-9,"finished stack thickness");
+  near(WaffleStackup.thickness(doc,new Map()),finished,1e-9,"finished stack thickness");
   const r=SI.tessellate(S.export(p,doc,{deterministic:true}));log(SI.summary(r));
   assert.equal(r.stats.solids,1);assert.equal(r.stats.approximated,0);assert.ok(r.stats.cylindrical>=8,"hole walls are cylinders");
   const want=(40*20-4*Math.PI*.36)*height;

@@ -31,7 +31,7 @@ namespace Waffle.Windows
             return true;
         }
 
-        /// The state the page reads as globalThis.__atriumPowerState.
+        /// The state the page reads as globalThis.__wafflePowerState.
         public string State() => Json.Write(new Dictionary<string, object> { ["lowPower"] = LowPower });
 
         /// The script that tells the page, or null when the page already has this state (force: after a navigation).
@@ -40,7 +40,7 @@ namespace Waffle.Windows
             if (!force && sent == LowPower) return null;
             sent = LowPower;
             var state = State();
-            return "globalThis.__atriumPowerState=" + state + ";window.dispatchEvent(new CustomEvent('atrium-power',{detail:" + state + "}))";
+            return "globalThis.__wafflePowerState=" + state + ";window.dispatchEvent(new CustomEvent('atrium-power',{detail:" + state + "}))";
         }
     }
 }

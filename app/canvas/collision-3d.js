@@ -1,13 +1,13 @@
 "use strict";
 
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
 // 3D component clearance (the componentClearance rule, Altium's Component Clearance) and the
-// 3D view's collision highlight. Loaded lazily (AtriumLazy "AtriumCollision3D") by DRC and the
-// 3D view; needs AtriumSTEP (bodies and placements) and, for rigid-flex, AtriumFlexFold.
+// 3D view's collision highlight. Loaded lazily (WaffleLazy "WaffleCollision3D") by DRC and the
+// 3D view; needs WaffleSTEP (bodies and placements) and, for rigid-flex, WaffleFlexFold.
 //
-// Bodies are the ones the 3D view and the STEP export use (AtriumSTEP.model): generated bodies
+// Bodies are the ones the 3D view and the STEP export use (WaffleSTEP.model): generated bodies
 // extruded from the footprint's body or courtyard outline to the part height, and embedded STEP
-// models as their bounding box in the part frame (AtriumSTEPImport's tessellation when loaded,
+// models as their bounding box in the part frame (WaffleSTEPImport's tessellation when loaded,
 // else the box of the model's points; mode "boxes" turns every body into its box).
 // Folded (rigid-flex), the parts ride the fold with the same matrices as the 3D view.
 //
@@ -22,11 +22,11 @@ if (!globalThis.AtriumGeometry && typeof require === "function") require("../cor
 //   - folded boards, rule option "board": bodies (lifted 0.05 mm off their own seat) against
 //     the folded board's triangles: any intersection is a collision.
 //
-//   AtriumCollision3D.bodies(doc, defs, {t, mode, project})       -> {list, board, fold, ms}
-//   AtriumCollision3D.check(doc, defs, {t, gap, vertical, mode, board, rules, project, pairs})
+//   WaffleCollision3D.bodies(doc, defs, {t, mode, project})       -> {list, board, fold, ms}
+//   WaffleCollision3D.check(doc, defs, {t, gap, vertical, mode, board, rules, project, pairs})
 //       -> {findings:[{a, b, kind, actual, required, at, otherAt, at3d, otherAt3d, rule}], stats}
-//   AtriumCollision3D.drc(doc, defs, {rules, flag, notes, stats, project})   (rules.js hook)
-globalThis.AtriumCollision3D = (() => {
+//   WaffleCollision3D.drc(doc, defs, {rules, flag, notes, stats, project})   (rules.js hook)
+globalThis.WaffleCollision3D = (() => {
   const EPS = 1e-6, SEAT = 0.05;
   const now = () => globalThis.performance?.now ? performance.now() : Date.now();
   const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -35,16 +35,16 @@ globalThis.AtriumCollision3D = (() => {
   // ---------------------------------------------------------------- bodies
   // Each body: {id, ref, side, part, M (column-major), pts (local outline, Y up), z0, z1, box (world AABB)}.
   function bodies(doc, defs, o = {}) {
-    const S = globalThis.AtriumSTEP, A = globalThis.AtriumGeometry.affine3D, t0 = now();
+    const S = globalThis.WaffleSTEP, A = globalThis.WaffleGeometry.affine3D, t0 = now();
     if (!S) throw Error("Component clearance needs the 3D geometry module (step-export.js).");
-    const t = o.t > 0 ? Math.min(1, o.t) : 0, folded = t > 0 && !!globalThis.AtriumFlexFold?.hasBends?.(doc);
+    const t = o.t > 0 ? Math.min(1, o.t) : 0, folded = t > 0 && !!globalThis.WaffleFlexFold?.hasBends?.(doc);
     const m = S.model(projectOf(doc, defs, o.project), doc, {holes: false, vias: false, copper: false, silk: false, bodyEnvelopes: true, fold: folded ? t : 0, variant: o.variant});
     const list = [], items = new Map((doc.items || []).map(i => [i.id, i]));
     for (const p of m.parts) {
       let pts, z0, z1;
       if (p.source === "model") {
         // The tessellated model's box (assembly placements applied); else the raw point box.
-        const tb = globalThis.AtriumSTEPImport?.ensure?.(p.model.text)?.bbox;
+        const tb = globalThis.WaffleSTEPImport?.ensure?.(p.model.text)?.bbox;
         const [x0,y0,lo,x1,y1,hi] = A.bounds(p.model.placement.matrix, tb || p.model.data.bbox);
         pts = [[x0,y0],[x1,y0],[x1,y1],[x0,y1]]; z0 = lo; z1 = hi;
       } else {
@@ -80,7 +80,7 @@ globalThis.AtriumCollision3D = (() => {
     // A flat board keeps x and y (so the 2D points are board points, Y up).
     const flat = key === "0,0,1000000";
     const E1 = flat ? [1, 0, 0] : e1, E2 = flat ? [0, 1, 0] : e2;
-    const {point} = globalThis.AtriumGeometry.affine3D;
+    const {point} = globalThis.WaffleGeometry.affine3D;
     const poly = b.pts.map(q => { const w = point(b.M, [q[0], q[1], 0]); return [dot(w, E1), dot(w, E2)]; });
     const o = dot(point(b.M, [0, 0, 0]), a), h = [o + b.z0 * s, o + b.z1 * s].sort((x, y) => x - y);
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -91,7 +91,7 @@ globalThis.AtriumCollision3D = (() => {
   const norm = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
 
   // ---------------------------------------------------------------- 2D polygon distance
-  const {inRing, projectPointOnSegment, strictCrossing} = globalThis.AtriumGeometry;
+  const {inRing, projectPointOnSegment, strictCrossing} = globalThis.WaffleGeometry;
   // {d, at}: 0 when the outlines overlap.
   function polyDist(A, B) {
     if (inRing(A[0], B)) return {d: 0, at: A[0]};
@@ -157,7 +157,7 @@ globalThis.AtriumCollision3D = (() => {
     if (b.hull && !lift) return b.hull;
     let z0 = b.z0, z1 = b.z1;
     if (lift) { if (z1 > 0 && z0 < SEAT) z0 = Math.min(z1, SEAT); else if (z1 <= 0 && z1 > -SEAT) z1 = Math.max(z0, -SEAT); if (!(z1 > z0)) return null; }
-    const out = [], {point} = globalThis.AtriumGeometry.affine3D;
+    const out = [], {point} = globalThis.WaffleGeometry.affine3D;
     for (const q of b.pts) for (const z of [z0, z1]) out.push(...point(b.M, [q[0], q[1], z]));
     if (!lift) b.hull = out;
     return out;
@@ -254,7 +254,7 @@ globalThis.AtriumCollision3D = (() => {
     }, (B.folded ? reach : verticalReach) + EPS);
     // Bodies against the folded board.
     if (B.folded && opts.board !== false && list.length) {
-      const S = globalThis.AtriumSTEP, mesh = S.mesh({...B.model, parts: [], layers: []}, {tolerance: 0.05}), tris = [];
+      const S = globalThis.WaffleSTEP, mesh = S.mesh({...B.model, parts: [], layers: []}, {tolerance: 0.05}), tris = [];
       for (const p of mesh.parts) {
         if (p.kind !== "board" && p.kind !== "stiffener") continue;
         const P = p.positions, I = p.indices;
@@ -293,8 +293,8 @@ globalThis.AtriumCollision3D = (() => {
   const fmt = v => (Math.round(v * 1000) / 1000) + " mm";
   function drc(doc, defs, {rules, flag, notes, stats, project}) {
     if (!rules?.length) return;
-    if (!globalThis.AtriumSTEP) { notes?.push?.("Component clearance needs the 3D geometry module (step-export.js)."); return; }
-    const hasBends = !!globalThis.AtriumFlexFold?.hasBends?.(doc);
+    if (!globalThis.WaffleSTEP) { notes?.push?.("Component clearance needs the 3D geometry module (step-export.js)."); return; }
+    const hasBends = !!globalThis.WaffleFlexFold?.hasBends?.(doc);
     const passes = [{t: 0, rules: rules.filter(r => r.fold !== "folded" || !hasBends)}];
     if (hasBends) passes.push({t: 1, rules: rules.filter(r => r.fold !== "flat")});
     const seen = new Set();

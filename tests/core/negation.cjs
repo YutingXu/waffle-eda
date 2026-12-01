@@ -9,7 +9,7 @@ const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "sch-objects", "hierarchy", "sch-appearance", "pcb-text", "net-intent", "altium-rules", "query", "signals", "rules",
   "net-intent-index", "pcb-appearance", "pcb-edit", "eco", "library-panel", "footprint-wizard", "starter-library", "netlist", "canvas", "path-record", "pdf", "print"])
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, S = AtriumSchAppearance, O = AtriumSchObjects, T = AtriumPCBText, NI = AtriumNetIntent, X = AtriumNetIntentIndex, NL = AtriumNetlist;
+const A = Waffle, S = WaffleSchAppearance, O = WaffleSchObjects, T = WafflePCBText, NI = WaffleNetIntent, X = WaffleNetIntentIndex, NL = WaffleNetlist;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
 const mode = (on, fn) => { const was = S.singleNegation(); S.singleNegation(on); try { return fn(); } finally { S.singleNegation(was); } };
@@ -66,7 +66,7 @@ test("native ports, power ports, off-sheet connectors and sheet entries draw the
 });
 
 test("PDF: the recorder writes the bar as a filled rectangle beside the text", () => {
-  const count = t => { const rec = AtriumPDF.recorder(200, 200); S.glyph(rec.ctx, t, 20, 20, {size: 2, family: "Arial"}, 4); return rec.list.length; };
+  const count = t => { const rec = WafflePDF.recorder(200, 200); S.glyph(rec.ctx, t, 20, 20, {size: 2, family: "Arial"}, 4); return rec.list.length; };
   const plain = count("RESET");
   assert.equal(mode(true, () => count("\\RESET")), plain + 1, "one more fill: the bar");
   assert.equal(mode(false, () => count("\\RESET")), plain, "off: the backslash is text, no bar");
@@ -94,19 +94,19 @@ test("PCB stroke text (canvas and Gerber silk): the backslashes go, a bar runs o
 
 test("connectivity and netlists keep the raw name in both modes", () => {
   const nets = on => mode(on, () => {
-    const p = AtriumParts.example(), s = p.documents.find(d => d.kind === "schematic");
+    const p = WaffleParts.example(), s = p.documents.find(d => d.kind === "schematic");
     for (const l of s.items) if (l.kind === "netlabel" && l.text === "VDD") l.text = "\\VDD";
     const n = NL.extract(p, {source: "schematic"});
     return Object.fromEntries(n.nets.map(x => [x.name, x.nodes.map(y => y.ref + "-" + y.pin).sort().join(" ")]));
   });
-  const before = (() => { const n = NL.extract(AtriumParts.example(), {source: "schematic"}); return Object.fromEntries(n.nets.map(x => [x.name, x.nodes.map(y => y.ref + "-" + y.pin).sort().join(" ")])); })();
+  const before = (() => { const n = NL.extract(WaffleParts.example(), {source: "schematic"}); return Object.fromEntries(n.nets.map(x => [x.name, x.nodes.map(y => y.ref + "-" + y.pin).sort().join(" ")])); })();
   const on = nets(true), off = nets(false);
   assert.deepEqual(on, off, "the preference never changes a net");
   assert.equal(on["\\VDD"], before.VDD, "\\VDD joins the same pins VDD did, under its raw name");
   assert.equal(on.VDD, undefined);
-  assert.match(NL.kicad(mode(true, () => NL.extract((() => { const p = AtriumParts.example(); for (const l of p.documents[0].items) if (l.text === "VDD") l.text = "\\VDD"; return p; })(), {source: "schematic"})), {name: "N", date: "2026-01-01T00:00:00Z"}), /\(name "\\\\VDD"\)|\(name "\\VDD"\)/, "the KiCad netlist writes the raw name");
+  assert.match(NL.kicad(mode(true, () => NL.extract((() => { const p = WaffleParts.example(); for (const l of p.documents[0].items) if (l.text === "VDD") l.text = "\\VDD"; return p; })(), {source: "schematic"})), {name: "N", date: "2026-01-01T00:00:00Z"}), /\(name "\\\\VDD"\)|\(name "\\VDD"\)/, "the KiCad netlist writes the raw name");
   // One label renamed: the backslash is part of the name, so the two halves are separate nets.
-  const p = AtriumParts.example(), s = p.documents.find(d => d.kind === "schematic");
+  const p = WaffleParts.example(), s = p.documents.find(d => d.kind === "schematic");
   s.items.find(l => l.kind === "netlabel" && l.text === "VDD").text = "\\VDD";
   const split = NL.extract(p, {source: "schematic"}).nets.map(x => x.name);
   assert.ok(split.includes("\\VDD") && split.includes("VDD"), "RESET and \\RESET are different nets, as before");

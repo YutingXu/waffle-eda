@@ -1,8 +1,8 @@
 "use strict";
-globalThis.AtriumAltiumIO = (() => {
+globalThis.WaffleAltiumIO = (() => {
   const signature=[0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1];
   function streams(bytes, lazyModels = false) {
-    const typed = globalThis.AtriumSourceFile?.readStreams?.(bytes, {lazyModels});
+    const typed = globalThis.WaffleSourceFile?.readStreams?.(bytes, {lazyModels});
     if (typed) return typed;
     let compound;
     try{compound=CFB.read(bytes,{type:"array"});if(!compound?.FullPaths?.length||!Array.isArray(compound.FileIndex))throw Error();}
@@ -141,22 +141,22 @@ globalThis.AtriumAltiumIO = (() => {
           paramVariations:byIndex(paramVars).filter(p=>p.name)
         });
       }
-      const {drill:drillPlots,profile:profilePlots}=globalThis.AtriumPCB?.gerberPlots?.(data)||{};
+      const {drill:drillPlots,profile:profilePlots}=globalThis.WafflePCB?.gerberPlots?.(data)||{};
       return {manifest:{name:name.replace(/\.[^.]+$/,""),paths,...(drillPlots?.length?{drillPlots}:{}),
         ...(profilePlots?.some(r=>r.options)?{profilePlots}:{}),...(modelPaths.length?{modelPaths}:{}),...(Object.keys(parameters).length?{parameters}:{}),
         ...(variants.length?{variants}:{})},documents:[],library:[],notes:[]};
     }
     function unpackIntLibStream(raw) {
       if (raw.length >= 8 && signature.every((n, i) => raw[i] === n)) return raw;
-      const inflator = globalThis.AtriumImportFormats?.inflateZlib;
+      const inflator = globalThis.WaffleImportFormats?.inflateZlib;
       const isZlibAt = i => raw.length >= i + 6 && (raw[i] & 15) === 8 && (raw[i] >> 4) <= 7 && !((raw[i] * 256 + raw[i + 1]) % 31) && !(raw[i + 1] & 32);
       if (raw[0] === 2 && isZlibAt(1)) {
-        if (!inflator) throw Error("Compressed IntLib streams require AtriumImportFormats.");
+        if (!inflator) throw Error("Compressed IntLib streams require WaffleImportFormats.");
         return inflator(raw.subarray(1), 256 * 1048576, false, "IntLib stream");
       }
       if (raw[0] === 0 && raw.length >= 9) return raw.subarray(1);
       if (isZlibAt(0)) {
-        if (!inflator) throw Error("Compressed IntLib streams require AtriumImportFormats.");
+        if (!inflator) throw Error("Compressed IntLib streams require WaffleImportFormats.");
         return inflator(raw, 256 * 1048576, false, "IntLib stream");
       }
       return raw;
@@ -165,12 +165,12 @@ globalThis.AtriumAltiumIO = (() => {
       const binary=signature.every((n,i)=>memberBytes[i]===n);
       const ascii=binary?null:new TextDecoder("windows-1252").decode(memberBytes);
       if(ascii!==null&&!/(?:^|\|)(?:HEADER|RECORD)=/im.test(ascii))throw Error("Unrecognised Altium file header.");
-      const importer=memberExt.startsWith("sch")?AtriumSCH:AtriumPCB;
+      const importer=memberExt.startsWith("sch")?WaffleSCH:WafflePCB;
       const parsed=importer.read(memberName,binary?streams(memberBytes,memberExt==="pcbdoc"||memberExt==="pcblib"):null,ascii,options);
-      globalThis.AtriumImportFormats?.scrub?.(parsed,options.fidelity);
+      globalThis.WaffleImportFormats?.scrub?.(parsed,options.fidelity);
       if(!binary)for(const doc of parsed.documents)doc.sourceEncoding="ascii";
-      if(binary && parsed.documents.length && globalThis.AtriumSourceFile){
-        const digest=AtriumSourceFile.sha256(memberBytes);
+      if(binary && parsed.documents.length && globalThis.WaffleSourceFile){
+        const digest=WaffleSourceFile.sha256(memberBytes);
         for(const doc of parsed.documents)doc.sourceSha256=digest;
       }
       return parsed;
@@ -178,7 +178,7 @@ globalThis.AtriumAltiumIO = (() => {
     if(ext==="intlib"){
       if(!signature.every((n,i)=>bytes[i]===n))throw Error("The Altium integrated library is not a compound file.");
       const container=streams(bytes,false);
-      const digest=globalThis.AtriumSourceFile?.sha256?AtriumSourceFile.sha256(bytes):(options.sha256||null);
+      const digest=globalThis.WaffleSourceFile?.sha256?WaffleSourceFile.sha256(bytes):(options.sha256||null);
       const pairInputs=[],spiceStreams=[];
       for(const [path,raw] of container.entries()){
         if(/\.(schlib|pcblib)$/i.test(path)){
@@ -192,8 +192,8 @@ globalThis.AtriumAltiumIO = (() => {
         }
       }
       if(!pairInputs.length)throw Error("No supported SchLib or PcbLib entries were found inside the IntLib.");
-      const paired=globalThis.AtriumLibraryImportAltium?.pair
-        ? globalThis.AtriumLibraryImportAltium.pair(pairInputs,{existing:options.existing})
+      const paired=globalThis.WaffleLibraryImportAltium?.pair
+        ? globalThis.WaffleLibraryImportAltium.pair(pairInputs,{existing:options.existing})
         : (()=>{const all=[];for(const f of pairInputs)for(const d of f.library){const copy=JSON.parse(JSON.stringify(d));copy.source={kind:"altium-intlib",file:name,...(digest?{sha256:digest}:{}),entry:String(d.name||"")};all.push(copy);}return {library:all,report:null};})();
       if(spiceStreams.length){
         const norm=s=>String(s||"").trim().toLowerCase();
@@ -214,8 +214,8 @@ globalThis.AtriumAltiumIO = (() => {
     if(!parsed.documents.length&&!parsed.library.length)throw Error("No supported documents or library entries were found.");
     return parsed;
   }
-  const modelLinks = (all, designs, files, pathOf) => globalThis.AtriumSourceFile.modelLinks(all, designs, files, pathOf);
-  const modelNotes = (parsed, count) => globalThis.AtriumSourceFile.modelNotes(parsed, count);
+  const modelLinks = (all, designs, files, pathOf) => globalThis.WaffleSourceFile.modelLinks(all, designs, files, pathOf);
+  const modelNotes = (parsed, count) => globalThis.WaffleSourceFile.modelNotes(parsed, count);
   return {read,streams,modelLinks,modelNotes};
 })();
-Object.assign(globalThis.AtriumIO ??= {}, globalThis.AtriumAltiumIO);
+Object.assign(globalThis.WaffleIO ??= {}, globalThis.WaffleAltiumIO);

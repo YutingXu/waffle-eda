@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 const {pointSeg} = require("../support/segment-distance.cjs");
 for (const m of ["model", "parts", "pcb-appearance", "pcb-pours", "stackup", "board-shape", "rigid-flex", "zip", "fab-outputs", "step-export", "pcb-edit", "mcad-xml", "mcad", "mcad-idx", "mcad-idf"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("./mcad-board.js");
-const MC = AtriumMCAD, F = AtriumIDF;
+const MC = WaffleMCAD, F = WaffleIDF;
 const DATE = "2026-11-19T12:00:00Z";
 {
   const p = mcadBoard(), d = p.documents[0], w = F.write(p, d, {date: DATE});
@@ -71,7 +71,7 @@ const DATE = "2026-11-19T12:00:00Z";
 }
 {
   const p = mcadBoard(), doc = p.documents[0];
-  const idx = AtriumIDX.read(AtriumIDX.baseline(p, doc, {date: DATE, record: false}).text);
+  const idx = WaffleIDX.read(WaffleIDX.baseline(p, doc, {date: DATE, record: false}).text);
   const idf = F.read(F.write(p, doc, {date: DATE}).emn.text);
   for (const [format, design] of [["IDX", idx], ["IDF", idf]]) {
     const ring = design.board.outline;
@@ -116,7 +116,7 @@ const DATE = "2026-11-19T12:00:00Z";
   MC.apply(p2, d2, ch); MC.apply(p2, d2, add);
   const s1 = d2.items.find(i => i.id === "s1"), sNew = d2.items.find(i => i.id === add.created);
   assert.ok(Math.abs(s1.slotLength - 6.0) < 1e-3);
-  assert.ok(Math.abs(Atrium.drillCore(s1, [s1.x, s1.y], s1.angle)[0][0] - 10) < 1e-3);
+  assert.ok(Math.abs(Waffle.drillCore(s1, [s1.x, s1.y], s1.angle)[0][0] - 10) < 1e-3);
   assert.ok(Math.abs(sNew.slotLength - 5.0) < 1e-3);
 
   // Inward-bulging pinch loops and mixed-sign crescents are not promoted to slotted holes.

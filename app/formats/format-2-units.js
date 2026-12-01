@@ -1,6 +1,6 @@
 "use strict";
 // Decimal-to-native conversion uses integer arithmetic before entering the editor's mm model.
-globalThis.AtriumFormat2Units = (() => {
+globalThis.WaffleFormat2Units = (() => {
   const NM_PER_MM = 1000000;
   const NDEG_PER_DEG = 1000000000;
   const TURN = 360000000000n;

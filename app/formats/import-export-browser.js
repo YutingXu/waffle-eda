@@ -1,9 +1,9 @@
 "use strict";
 // A downloaded Blob has no commit receipt. File System Access handles do, and can be
 // kept privately with the imported design's verified identity after explicit consent.
-globalThis.AtriumBrowserImportExport = (() => {
+globalThis.WaffleBrowserImportExport = (() => {
   const G = globalThis, pending = new WeakMap(), active = new WeakMap();
-  const t = (id,args) => G.AtriumImportExport.message(id,args);
+  const t = (id,args) => G.WaffleImportExport.message(id,args);
   const supported = () => typeof G.showSaveFilePicker === "function" && !!G.crypto?.subtle;
   const key = name => String(name).normalize("NFC").toLowerCase();
   const stale = message => Object.assign(Error(message),{code:"stale_destination"});
@@ -119,10 +119,10 @@ globalThis.AtriumBrowserImportExport = (() => {
     const outputName = files ? name + ".zip" : name;
     if (!supported()) {
       if (destination) throw stale(t("import_export.browserUnwritable"));
-      const data = files ? G.AtriumZip.create(files.map(f=>({name:f.name,data:f.bytes}))) : bytes;
+      const data = files ? G.WaffleZip.create(files.map(f=>({name:f.name,data:f.bytes}))) : bytes;
       if (!current()) throw stale(t("import_export.beforeDownload"));
       const downloadName = sameName(outputName,sources) ? suffix(outputName) : outputName;
-      await G.AtriumIO.exportFile(downloadName,data);
+      await G.WaffleIO.exportFile(downloadName,data);
       return {downloaded:true,name:downloadName};
     }
     const old = destination && active.get(file);
@@ -136,7 +136,7 @@ globalThis.AtriumBrowserImportExport = (() => {
       if (old) await forgetImportExport({file,sourceKey});
       throw stale(t("import_export.targetChanged"));
     }
-    const data = files ? G.AtriumZip.create(files.map(f=>({name:f.name,data:f.bytes}))) : bytes;
+    const data = files ? G.WaffleZip.create(files.map(f=>({name:f.name,data:f.bytes}))) : bytes;
     const hash = await digest(data), stream = await handle.createWritable({mode:"exclusive"});
     try {
       await stream.write(data);

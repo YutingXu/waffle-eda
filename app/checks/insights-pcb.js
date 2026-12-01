@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.AtriumResolvedLand && typeof require === "function") require("../pcb/pcb-appearance.js");
+if (!globalThis.WaffleResolvedLand && typeof require === "function") require("../pcb/pcb-appearance.js");
 // Design Insights for boards (insights.js is the engine). Each check is advice with a short why,
 // tuned for few false positives; a one-click fix is offered where the change is unambiguous
 // (one undo step). DRC owns the hard limits: where an enabled rule already reports a case
@@ -24,9 +24,9 @@ if (!globalThis.AtriumResolvedLand && typeof require === "function") require("..
 //                 Copper off), each with its location; fix: turn Remove Dead Copper on
 //   pourFailed    a pour whose last refill failed (core error, worker hang, time budget): it kept
 //                 its previous copper and is stale (polygon-pour.js failures)
-globalThis.AtriumInsightsPCB = (() => {
-  const G = globalThis, I = () => G.AtriumInsights;
-  const I18N = G.AtriumI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
+globalThis.WaffleInsightsPCB = (() => {
+  const G = globalThis, I = () => G.WaffleInsights;
+  const I18N = G.WaffleI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
   // ")" is ")" after a placeholder (scripts/i18n-extract.py ends a define() table at the first "})").
   const t = I18N.define({
     "insights.neck.title": "Narrow neck in a pour",
@@ -128,7 +128,7 @@ globalThis.AtriumInsightsPCB = (() => {
   });
   const N = v => String(Math.round(v * 100) / 100);
   const N3 = v => String(Math.round(v * 1000) / 1000);
-  const layerName = l => { try { return G.AtriumPCBAppearance?.name?.(l) || l; } catch { return l; } };
+  const layerName = l => { try { return G.WafflePCBAppearance?.name?.(l) || l; } catch { return l; } };
   const COPPER = /^(Top|Bottom|Inner \d+)$/;
   const SILK = /silk|overlay/i;
 
@@ -304,7 +304,7 @@ globalThis.AtriumInsightsPCB = (() => {
   }
   // Every neck of the board's poured copper, memoised per region (a repour replaces the region).
   function* neckCheck(ctx) {
-    const P = G.AtriumPCBPours, regions = ctx.doc.pcbDrawing?.pours || [], s = ctx.settings, out = [];
+    const P = G.WafflePCBPours, regions = ctx.doc.pcbDrawing?.pours || [], s = ctx.settings, out = [];
     if (!regions.length) return out;
     if (!P?.contours) { ctx.notes.push("Poured copper was not checked for necks (the pour module is not loaded)."); return out; }
     const key = "neck|" + s.width + "|" + s.ratio;
@@ -342,7 +342,7 @@ globalThis.AtriumInsightsPCB = (() => {
   // ---------------------------------------------------------------- return path (si.js)
   function siContext(ctx) {
     if (ctx._si !== undefined) return ctx._si;
-    const SI = G.AtriumSI, s = ctx.settings;
+    const SI = G.WaffleSI, s = ctx.settings;
     ctx._si = null;
     if (!SI?.context) { ctx.notes.push("Return paths were not checked (the signal integrity module is not loaded)."); return null; }
     try { ctx._si = SI.context(ctx.doc, ctx.defs, {project: ctx.project, returnRadius: s.viaDistance ?? 2, capRadius: s.capDistance ?? 5, minVoid: s.minVoid ?? .3}); }
@@ -353,7 +353,7 @@ globalThis.AtriumInsightsPCB = (() => {
     const si = siContext(ctx);
     if (!si) return null;
     ctx._siNets ??= new Map();
-    if (!ctx._siNets.has(net)) { let r = null; try { r = G.AtriumSI.analyzeNet(si, net); } catch (e) { ctx.notes.push(net + ": " + e.message); } ctx._siNets.set(net, r); }
+    if (!ctx._siNets.has(net)) { let r = null; try { r = G.WaffleSI.analyzeNet(si, net); } catch (e) { ctx.notes.push(net + ": " + e.message); } ctx._siNets.set(net, r); }
     return ctx._siNets.get(net);
   }
   // The reports and plane indexes are working data shared by this pass's SI checks.
@@ -371,7 +371,7 @@ globalThis.AtriumInsightsPCB = (() => {
     const s = ctx.settings, out = [];
     const nets = trackNets(ctx, scope?.nets).filter(n => ctx.highSpeed(n) && !ctx.ruleCovers("returnPath", {net: n}));
     if (!nets.length || !siContext(ctx)) return out;
-    const RP = G.AtriumReturnPath;
+    const RP = G.WaffleReturnPath;
     for (const net of nets) {
       const r = siNet(ctx, net);
       yield;
@@ -408,7 +408,7 @@ globalThis.AtriumInsightsPCB = (() => {
           let sug = null;
           try { sug = RP.suggest(siContext(ctx), x, {distance: s.viaDistance, outline: ctx.doc.outline}); } catch { sug = null; }
           if (sug) fix = {label: t("insights.return.fix_via", {net: sug.net}), preview: {kind: "via", at: sug.at, diameter: sug.diameter},
-            apply(doc) { const v = RP.apply(doc, sug, {drill: G.AtriumPref?.get?.("pcb.viaDrill", .3) ?? .3}); return [v.id]; }};
+            apply(doc) { const v = RP.apply(doc, sug, {drill: G.WafflePref?.get?.("pcb.viaDrill", .3) ?? .3}); return [v.id]; }};
         }
         const message = x.kind === "missing-via" ? t("insights.return.via", {net, from: layerName(x.from), to: layerName(x.to), ref: refs[0] || "reference", distance: N(s.viaDistance)})
           : t("insights.return.cap", {net, from: layerName(x.from), to: layerName(x.to), nets: refs.join(" / "), distance: N(s.capDistance)});
@@ -527,7 +527,7 @@ globalThis.AtriumInsightsPCB = (() => {
     return out;
   }
   function thermalCheck(ctx, scope) {
-    const PP = G.AtriumPolygonPour, out = [];
+    const PP = G.WafflePolygonPour, out = [];
     if (!PP?.connections) return out;
     for (const poly of scope?.nets ? [...scope.nets].flatMap(n => ctx.netItemsOf(n)) : ctx.doc.items) {
       if (poly.kind !== "polygon" || !poly.net || poly.cutout || poly.keepout || (scope?.nets && !scope.nets.has(poly.net))) continue;
@@ -557,7 +557,7 @@ globalThis.AtriumInsightsPCB = (() => {
   }
 
   // ---------------------------------------------------------------- vias in pads
-  const padContains = (p, q, grow = 0) => AtriumResolvedLand.distance(p.land, q, p.at, p.angle, p.mirror) <= grow;
+  const padContains = (p, q, grow = 0) => WaffleResolvedLand.distance(p.land, q, p.at, p.angle, p.mirror) <= grow;
   const FILLED = new Set(["V", "VI", "VII"]);
   function vipCheck(ctx, scope) {
     const out = [];
@@ -647,7 +647,7 @@ globalThis.AtriumInsightsPCB = (() => {
       const r = siNet(ctx, net);
       yield;
       for (const x of r?.crosstalk || []) {
-        if (!(x.nextPct >= s.next) || ctx.pairNets.has(x.aggressor) && G.AtriumRules && ctx.pairs.some(p => (p.positive === net && p.negative === x.aggressor) || (p.negative === net && p.positive === x.aggressor))) continue;
+        if (!(x.nextPct >= s.next) || ctx.pairNets.has(x.aggressor) && G.WaffleRules && ctx.pairs.some(p => (p.positive === net && p.negative === x.aggressor) || (p.negative === net && p.positive === x.aggressor))) continue;
         if (x.length < s.length) continue;
         const k = [net, x.aggressor].sort().join("\u0001");
         if (seen.has(k)) continue;
@@ -689,7 +689,7 @@ globalThis.AtriumInsightsPCB = (() => {
             const a = points[k - 1], b = points[k % points.length];
             // Retain the anchor projection as the marker when it is a valid witness.
             const {at} = ctx.segDist(p.at,a,b);
-            const contact = padContains(p,at,w) ? at : AtriumLandContours.strokeContact(p,a,b,w);
+            const contact = padContains(p,at,w) ? at : WaffleLandContours.strokeContact(p,a,b,w);
             if (contact) hit = {p,at:contact};
           }
         } else if (padContains(p, [Math.max(box[0], Math.min(box[2], p.at[0])), Math.max(box[1], Math.min(box[3], p.at[1]))])) hit = {p, at: p.at};
@@ -715,7 +715,7 @@ globalThis.AtriumInsightsPCB = (() => {
     return {stamp, changed};
   }
   function ringCheck(ctx, scope) {
-    const rules = ctx.compiledRules, kit = G.AtriumRules?.kit, out = [];
+    const rules = ctx.compiledRules, kit = G.WaffleRules?.kit, out = [];
     if (!rules?.byType.annularRing.length || !kit) return out;
     const boxes = scope?.boxes, margin = ctx.settings.margin;
     // Only the edited neighborhood is measured on an area pass. The rule is
@@ -739,7 +739,7 @@ globalThis.AtriumInsightsPCB = (() => {
       const ring = slot != null ? Math.max(0, slot) : (d - drill) / 2;
       if (ring + 1e-6 < min || ring >= min + margin - 1e-6) continue;
       const to = Math.ceil((drill + 2 * (min + margin)) * 100 - 1e-6) / 100;
-      const subject = padIndex == null ? {ring} : {ring, padIndex, ...G.Atrium.footprintPadKeys(parent.def, item, padIndex, padCount)};
+      const subject = padIndex == null ? {ring} : {ring, padIndex, ...G.Waffle.footprintPadKeys(parent.def, item, padIndex, padCount)};
       // A pre-pad-specific dismissal only identifies a hole on a single-hole part.
       const legacyPartDismissal = platedHoles.get(id) === 1;
       out.push({objects: [id], at, land: d / 2, net: net || null, value: ring, subject, legacyPartDismissal,
@@ -752,7 +752,7 @@ globalThis.AtriumInsightsPCB = (() => {
   // Islands of a pour with a net that link to nothing of that net (polygon-pour.js region.links),
   // each located at a point of the island (its outer ring's area centroid, else its first vertex).
   function deadCheck(ctx) {
-    const P = G.AtriumPCBPours, out = [], regions = ctx.doc.pcbDrawing?.pours || [];
+    const P = G.WafflePCBPours, out = [], regions = ctx.doc.pcbDrawing?.pours || [];
     if (!P?.contours) return out;
     for (const reg of regions) {
       const poly = reg.polygon != null ? ctx.byId.get(reg.polygon) : null;
@@ -774,7 +774,7 @@ globalThis.AtriumInsightsPCB = (() => {
     return out;
   }
   function pourFailedCheck(ctx) {
-    const f = G.AtriumPolygonPour?.failures?.(ctx.doc) || {}, out = [];
+    const f = G.WafflePolygonPour?.failures?.(ctx.doc) || {}, out = [];
     for (const i of ctx.doc.items || []) {
       const x = i.kind === "polygon" && f[i.id];
       if (!x) continue;
@@ -794,7 +794,7 @@ globalThis.AtriumInsightsPCB = (() => {
     if (gap == null) return out;
     const edges = [];
     const rings = [O];
-    try { for (const h of G.AtriumBoardShape?.holes?.(ctx.doc) || []) if (Array.isArray(h) && h.length > 2) rings.push(h); } catch { /* outline only */ }
+    try { for (const h of G.WaffleBoardShape?.holes?.(ctx.doc) || []) if (Array.isArray(h) && h.length > 2) rings.push(h); } catch { /* outline only */ }
     for (const r of rings) for (let k = 0; k < r.length; k++) edges.push([r[k], r[(k + 1) % r.length]]);
     const g = ctx.grid(4);
     for (const e of edges) g.insert([Math.min(e[0][0], e[1][0]), Math.min(e[0][1], e[1][1]), Math.max(e[0][0], e[1][0]), Math.max(e[0][1], e[1][1])], e);
@@ -827,10 +827,10 @@ globalThis.AtriumInsightsPCB = (() => {
   function install() {
     const R = I()?.register;
     if (!R) return false;
-    R({id: "neck", kind: "pcb", severity: "advice", title: t("insights.neck.title"), why: t("insights.neck.why"), prefHelp: () => t("insights.neck.pref_help"), learnMore: t("insights.neck.learn"), scope: "pour", heavy: true, needs: ["AtriumPolygonPour"],
+    R({id: "neck", kind: "pcb", severity: "advice", title: t("insights.neck.title"), why: t("insights.neck.why"), prefHelp: () => t("insights.neck.pref_help"), learnMore: t("insights.neck.learn"), scope: "pour", heavy: true, needs: ["WafflePolygonPour"],
       defaults: {width: {low: .3, normal: .5, high: .8}, ratio: 2.5}, settings: [{key: "width", label: "Neck narrower than", unit: "mm", min: .05, max: 5, step: .05}], run: neckCheck});
     R({id: "returnPlane", kind: "pcb", severity: "advice", title: t("insights.return.title"), why: t("insights.return.why"), prefHelp: () => t("insights.return.pref_help"), learnMore: t("insights.return.learn"), scope: "net", heavy: true,
-      needs: ["AtriumSI", "AtriumReturnPath"], alsoKinds: ["polygon", "via"],
+      needs: ["WaffleSI", "WaffleReturnPath"], alsoKinds: ["polygon", "via"],
       defaults: {viaDistance: {low: 3, normal: 2, high: 1}, capDistance: {low: 8, normal: 5, high: 3}, minVoid: {low: 1, normal: .3, high: .1}, minPartial: {low: 3, normal: 1, high: .5}},
       settings: [{key: "viaDistance", label: "Stitching via within", unit: "mm", min: .2, max: 20, step: .1}, {key: "capDistance", label: "Stitching capacitor within", unit: "mm", min: .5, max: 50, step: .5}],
       run: returnCheck});
@@ -841,21 +841,21 @@ globalThis.AtriumInsightsPCB = (() => {
     R({id: "widthCurrent", kind: "pcb", severity: "tip", title: t("insights.width.title"), why: t("insights.width.why"), prefHelp: () => t("insights.width.pref_help"), learnMore: t("insights.width.learn"), scope: "net",
       defaults: {margin: {low: 10, normal: 20, high: 30}, rise: 10}, settings: [{key: "margin", label: "Margin over IPC-2152", unit: "%", min: 0, max: 200, step: 5}, {key: "rise", label: "Temperature rise", unit: "°C", min: 1, max: 100, step: 1}],
       run: widthCheck});
-    R({id: "thermalCurrent", kind: "pcb", severity: "advice", title: t("insights.thermal.title"), why: t("insights.thermal.why"), prefHelp: () => t("insights.thermal.pref_help"), learnMore: t("insights.thermal.learn"), scope: "net", needs: ["AtriumPolygonPour"], alsoKinds: ["part", "pad"],
+    R({id: "thermalCurrent", kind: "pcb", severity: "advice", title: t("insights.thermal.title"), why: t("insights.thermal.why"), prefHelp: () => t("insights.thermal.pref_help"), learnMore: t("insights.thermal.learn"), scope: "net", needs: ["WafflePolygonPour"], alsoKinds: ["part", "pad"],
       run: thermalCheck});
     R({id: "viaInPad", kind: "pcb", severity: "advice", title: t("insights.vip.title"), why: t("insights.vip.why"), prefHelp: () => t("insights.vip.pref_help"), learnMore: t("insights.vip.learn"), scope: "area", reach: 3, run: vipCheck});
     R({id: "decap", kind: "pcb", severity: "tip", title: t("insights.decap.title"), why: t("insights.decap.why"), prefHelp: () => t("insights.decap.pref_help"), learnMore: t("insights.decap.learn"), scope: "doc", dirtyKinds: ["part", "pad"],
       defaults: {distance: {low: 10, normal: 5, high: 3}}, settings: [{key: "distance", label: "Capacitor farther than", unit: "mm", min: .5, max: 50, step: .5}], run: decapCheck});
-    R({id: "diffPair", kind: "pcb", severity: "tip", title: t("insights.pair.title"), why: t("insights.pair.why"), prefHelp: () => t("insights.pair.pref_help"), learnMore: t("insights.pair.learn"), scope: "net", heavy: true, needs: ["AtriumSI"],
+    R({id: "diffPair", kind: "pcb", severity: "tip", title: t("insights.pair.title"), why: t("insights.pair.why"), prefHelp: () => t("insights.pair.pref_help"), learnMore: t("insights.pair.learn"), scope: "net", heavy: true, needs: ["WaffleSI"],
       defaults: {near: .8, uncoupled: {low: 10, normal: 5, high: 2.5}, skew: {low: 2.5, normal: 1, high: .5}},
       settings: [{key: "uncoupled", label: "Uncoupled longer than (no rule)", unit: "mm", min: .1, max: 100, step: .5}, {key: "skew", label: "Length skew above", unit: "mm", min: .01, max: 50, step: .05}], run: pairCheck});
-    R({id: "crosstalk", kind: "pcb", severity: "tip", title: t("insights.xtalk.title"), why: t("insights.xtalk.why"), prefHelp: () => t("insights.xtalk.pref_help"), learnMore: t("insights.xtalk.learn"), scope: "net", heavy: true, needs: ["AtriumSI"],
+    R({id: "crosstalk", kind: "pcb", severity: "tip", title: t("insights.xtalk.title"), why: t("insights.xtalk.why"), prefHelp: () => t("insights.xtalk.pref_help"), learnMore: t("insights.xtalk.learn"), scope: "net", heavy: true, needs: ["WaffleSI"],
       defaults: {next: {low: 5, normal: 3, high: 2}, length: {low: 10, normal: 5, high: 3}},
       settings: [{key: "next", label: "Near-end crosstalk above", unit: "%", min: .1, max: 50, step: .5}, {key: "length", label: "Parallel runs longer than", unit: "mm", min: .5, max: 200, step: .5}], run: xtalkCheck});
     R({id: "silk", kind: "pcb", severity: "tip", title: t("insights.silk.title"), why: t("insights.silk.why"), prefHelp: () => t("insights.silk.pref_help"), learnMore: t("insights.silk.learn"), scope: "area", reach: 3, run: silkCheck});
     R({id: "ringMin", kind: "pcb", severity: "tip", title: t("insights.ring.title"), why: t("insights.ring.why"), prefHelp: () => t("insights.ring.pref_help"), learnMore: t("insights.ring.learn"), scope: "area", reach: 1, areaInput: ringAreaInput,
       defaults: {margin: {low: .025, normal: .05, high: .075}}, settings: [{key: "margin", label: "Margin above the minimum", unit: "mm", min: .005, max: .5, step: .005}], run: ringCheck});
-    R({id: "deadCopper", kind: "pcb", severity: "advice", title: t("insights.dead.title"), why: t("insights.dead.why"), prefHelp: () => t("insights.dead.pref_help"), learnMore: t("insights.dead.learn"), scope: "doc", needs: ["AtriumPolygonPour"], run: deadCheck});
+    R({id: "deadCopper", kind: "pcb", severity: "advice", title: t("insights.dead.title"), why: t("insights.dead.why"), prefHelp: () => t("insights.dead.pref_help"), learnMore: t("insights.dead.learn"), scope: "doc", needs: ["WafflePolygonPour"], run: deadCheck});
     R({id: "pourFailed", kind: "pcb", severity: "advice", title: t("insights.pour.title"), why: t("insights.pour.why"), prefHelp: () => t("insights.pour.pref_help"), learnMore: t("insights.pour.learn"), scope: "doc", run: pourFailedCheck});
     R({id: "edgeCopper", kind: "pcb", severity: "tip", title: t("insights.edge.title"), why: t("insights.edge.why"), prefHelp: () => t("insights.edge.pref_help"), learnMore: t("insights.edge.learn"), scope: "area", reach: 3,
       defaults: {margin: {low: .1, normal: .2, high: .3}}, settings: [{key: "margin", label: "Margin above the minimum", unit: "mm", min: .01, max: 2, step: .05}], run: edgeCheck});

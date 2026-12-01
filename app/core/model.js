@@ -1,7 +1,7 @@
 "use strict";
-globalThis.Atrium = (() => {
-  if (!globalThis.AtriumUUID && typeof require === "function") require("./uuid-v7.js");
-  let allocateId = globalThis.AtriumUUID.next;
+globalThis.Waffle = (() => {
+  if (!globalThis.WaffleUUID && typeof require === "function") require("./uuid-v7.js");
+  let allocateId = globalThis.WaffleUUID.next;
   const id = () => allocateId();
   // An original source file need not identify every object. While reading an immutable
   // revision, fresh Waffle IDs must reproduce within that snapshot and differ across
@@ -369,7 +369,7 @@ globalThis.Atrium = (() => {
   let gateViews = new WeakMap(), gateVersion;
   function gate(g, item) {
     if (!g || !(g.parts > 1 || g.alternate)) return g;
-    const store = globalThis.AtriumUndoStore, version = store?.libraryVersion?.();
+    const store = globalThis.WaffleUndoStore, version = store?.libraryVersion?.();
     if (version !== gateVersion) { gateVersion = version; gateViews = new WeakMap(); }
     const part = item?.unit || item?.part || 1, alt = !!item?.alt, key = part + (alt ? "a" : "n");
     let views = store?.unrecorded?.() ? new Map() : gateViews.get(g);
@@ -489,7 +489,7 @@ globalThis.Atrium = (() => {
     // so a stale outline stays stale. Without the board-shape module the extents check decides.
     const contour=c=>c.map(g=>g.kind==="arc"?transformArc(g,reflect,0,true):{kind:"line",a:reflect(g.a),b:reflect(g.b)});
     function region(r,before,after){
-      const S=globalThis.AtriumBoardShape,{sig,cutoutRegions,...rest}=r;
+      const S=globalThis.WaffleBoardShape,{sig,cutoutRegions,...rest}=r;
       const out={...rest,contour:contour(r.contour||[]),cutouts:(r.cutouts||[]).map(contour)};
       if(sig!=null && S)out.sig=sig===S.signature(before)?S.signature(after):sig;
       return cutoutRegions&&S?S.mapCutoutRegions(r,out,contour):out;
@@ -527,7 +527,7 @@ globalThis.Atrium = (() => {
   // A symbol pin's drawn art, derived from the pin (shape.pinArt): its line from the connection
   // point `tip` towards the body, an inversion bubble (pin.inverted) at the body end and a clock
   // wedge (pin.clock) inside it. dir points from the body to the tip; tag (e.g. {part}) is copied on.
-  // The symbol editor (AtriumLibrary.buildSymbol) and importers draw pins with this one generator.
+  // The symbol editor (WaffleLibrary.buildSymbol) and importers draw pins with this one generator.
   function pinArt(pin, dir, length, tag = {}) {
     const r6 = v => Math.round(v * 1e6) / 1e6 + 0;
     const tip = [r6(pin.x), r6(pin.y)], base = [r6(pin.x - dir[0] * length), r6(pin.y - dir[1] * length)], dot = pin.inverted ? .5 : 0;
@@ -569,14 +569,14 @@ globalThis.Atrium = (() => {
     return pts;
   }
   function itemPoints(item, def, kind) {
-    if (item.dimension && globalThis.AtriumPCBDraw) return AtriumPCBDraw.dimensionPoints(item);
+    if (item.dimension && globalThis.WafflePCBDraw) return WafflePCBDraw.dimensionPoints(item);
     if (item.points) return item.points;
     if (item.kind === "part") {
       const pts = symbolPoints(gate(geometries(def,kind),item));
       if (pts.length) return pts.map(p=>world(p,item));
     }
     if (item.kind === "pad" || item.kind === "via") return symbolPoints({pads:[{...item,w:item.w||item.diameter,h:item.h||item.diameter}]});
-    if (globalThis.AtriumSchObjects?.KINDS.has(item.kind)) {const b=AtriumSchObjects.box(item);return [[b[0],b[1]],[b[2],b[3]]];}
+    if (globalThis.WaffleSchObjects?.KINDS.has(item.kind)) {const b=WaffleSchObjects.box(item);return [[b[0],b[1]],[b[2],b[3]]];}
     return [[item.x,item.y]];
   }
   function bounds(points) {
@@ -622,7 +622,7 @@ globalThis.Atrium = (() => {
   const wireContactTolerance = 0.00011;
   // Wires connect at terminals and explicit junctions. A bare crossing joins neither net.
   function connectivity(doc, defs) {
-    const span = globalThis.AtriumDiagnostics?.performance?.begin("schematic", "compute");
+    const span = globalThis.WaffleDiagnostics?.performance?.begin("schematic", "compute");
     return span ? span.run(buildConnectivity, doc, defs) : buildConnectivity(doc, defs);
   }
   function buildConnectivity(doc, defs) {
@@ -637,9 +637,9 @@ globalThis.Atrium = (() => {
         wires.push([i,keys[0]]); if(i.net)names.push([keys[0],i.net]);
       }
       if (i.kind==="junction") node([i.x,i.y]);
-      if (i.kind==="netlabel" && !globalThis.AtriumSchObjects?.isBus(i.text)) names.push([node([i.x,i.y]),i.text]);
+      if (i.kind==="netlabel" && !globalThis.WaffleSchObjects?.isBus(i.text)) names.push([node([i.x,i.y]),i.text]);
       // Power ports, ports and off-sheet connectors name nets; sheet entries are plain nodes (sch-objects.js).
-      if (globalThis.AtriumSchObjects?.KINDS.has(i.kind)) for (const [p,name] of AtriumSchObjects.netSources(i)) {const k=node(p);if(name)names.push([k,name]);}
+      if (globalThis.WaffleSchObjects?.KINDS.has(i.kind)) for (const [p,name] of WaffleSchObjects.netSources(i)) {const k=node(p);if(name)names.push([k,name]);}
     }
     // Index connection locations by axis for the common orthogonal case.
     const rows=new Map(),cols=new Map();
@@ -670,12 +670,12 @@ globalThis.Atrium = (() => {
     return {byPin,byWire,nets,autoNames};
   }
   function sheetEntry(project, doc, defs, host) {
-    return globalThis.AtriumUndoStore?.sheetEntry?.(project, doc, defs, host);
+    return globalThis.WaffleUndoStore?.sheetEntry?.(project, doc, defs, host);
   }
   function sheetNets(project, doc, defs, host) {
     const entry = sheetEntry(project, doc, defs, host);
-    if (entry) return entry.names ??= globalThis.Atrium.connectivity(doc, defs);
-    return globalThis.Atrium.connectivity(doc, defs);
+    if (entry) return entry.names ??= globalThis.Waffle.connectivity(doc, defs);
+    return globalThis.Waffle.connectivity(doc, defs);
   }
   // Altium keepout restrictions in stored order. Older, unscoped keepouts block all five.
   const keepoutBits=Object.freeze({via:1,track:2,copper:4,smdPad:8,throughPad:16});
@@ -685,7 +685,7 @@ globalThis.Atrium = (() => {
   function moveItem(item,dx,dy,src=item) {
     if(item.kind==="imageMarkup")return;
     if(src.points){
-      const S=globalThis.AtriumBoardShape,region=S?.regionOf?.(src);
+      const S=globalThis.WaffleBoardShape,region=S?.regionOf?.(src);
       const move=([x,y])=>[x+dx,y+dy];
       const arc=src.arc,hold=src!==item&&!(dx||dy);
       if(arc?.kind==="arc")item.arc=hold?arc:{...arc,c:move(arc.c)};
@@ -794,8 +794,8 @@ globalThis.Atrium = (() => {
   }
   function terminalContacts(item, defs) {
     if (item.kind === "part") return pins(item, defs.get(item.def), "schematic").map(p => p.at);
-    if (item.kind === "junction" || item.kind === "netlabel" && !globalThis.AtriumSchObjects?.isBus(item.text)) return [[item.x, item.y]];
-    return globalThis.AtriumSchObjects?.netSources(item).map(([p]) => p) || [];
+    if (item.kind === "junction" || item.kind === "netlabel" && !globalThis.WaffleSchObjects?.isBus(item.text)) return [[item.x, item.y]];
+    return globalThis.WaffleSchObjects?.netSources(item).map(([p]) => p) || [];
   }
   /** @param {SchematicAttachmentOptions & {junctionCopies?: Map<string, JunctionItem>}} [options] */
   function schematicAttachments(doc, defs, terminals, selected, options = {}) {
@@ -922,7 +922,7 @@ globalThis.Atrium = (() => {
         if (!b || b[0] > box[2] + ε || b[2] < box[0] - ε || b[1] > box[3] + ε || b[3] < box[1] - ε) continue;
         o.points.forEach(add);
         for (const p of points) if (onWirePath(p, o.points)) add(p);
-      } else if (o.kind === "part" || o.kind === "junction" || tagKinds.has(o.kind) || globalThis.AtriumSchObjects?.KINDS.has(o.kind)) terminalContacts(o, defs).forEach(add);
+      } else if (o.kind === "part" || o.kind === "junction" || tagKinds.has(o.kind) || globalThis.WaffleSchObjects?.KINDS.has(o.kind)) terminalContacts(o, defs).forEach(add);
     }
     return [...stops.values()];
   }
@@ -1060,21 +1060,21 @@ globalThis.Atrium = (() => {
     const invalid=()=>{throw Error("Invalid Waffle editor model.");};
     if(!obj(p)||p.format!=="atrium"||p.version!==1||!str(p.name)||!Array.isArray(p.library)||!Array.isArray(p.documents)||!p.documents.length)invalid();
     if(p.importNotes!=null&&(!Array.isArray(p.importNotes)||!p.importNotes.every(str)))invalid();
-    if(p.rules!=null){if(!obj(p.rules))invalid();globalThis.AtriumProjectRules?.validate(p.rules,invalid,lenient);}if(p.ruleSets!=null&&globalThis.AtriumRuleSets)AtriumRuleSets.validateStore(p.ruleSets);
-    if(p.signals!=null){if(!obj(p.signals))invalid();globalThis.AtriumSignals?.validate(p.signals,invalid,lenient);}if(normalize)globalThis.AtriumSignals?.attach(p);
-    if(p.multichannel!=null){if(typeof p.multichannel!=="object"||Array.isArray(p.multichannel))invalid();globalThis.AtriumMultichannel?.validate(p.multichannel,lenient);}
-    if(p.layoutBlocks!=null){if(!Array.isArray(p.layoutBlocks))invalid();if(globalThis.AtriumBlocks)p.layoutBlocks.forEach(b=>AtriumBlocks.validate(b));}
+    if(p.rules!=null){if(!obj(p.rules))invalid();globalThis.WaffleProjectRules?.validate(p.rules,invalid,lenient);}if(p.ruleSets!=null&&globalThis.WaffleRuleSets)WaffleRuleSets.validateStore(p.ruleSets);
+    if(p.signals!=null){if(!obj(p.signals))invalid();globalThis.WaffleSignals?.validate(p.signals,invalid,lenient);}if(normalize)globalThis.WaffleSignals?.attach(p);
+    if(p.multichannel!=null){if(typeof p.multichannel!=="object"||Array.isArray(p.multichannel))invalid();globalThis.WaffleMultichannel?.validate(p.multichannel,lenient);}
+    if(p.layoutBlocks!=null){if(!Array.isArray(p.layoutBlocks))invalid();if(globalThis.WaffleBlocks)p.layoutBlocks.forEach(b=>WaffleBlocks.validate(b));}
     if(p.outputJobs!=null){
       if(!Array.isArray(p.outputJobs)||p.outputJobs.length>100||!p.outputJobs.every(j=>obj(j)&&str(j.name)&&j.name.trim()&&j.name.length<=80&&Array.isArray(j.outputs)&&j.outputs.length<=64))invalid();
       for(const job of p.outputJobs)if(job.outputs.some(o=>o?.kind==="pdf"&&!validInfinitePdfOptions(o.options,lenient)))invalid();
-      if(normalize&&globalThis.AtriumOutputJobs)p.outputJobs.forEach(j=>AtriumOutputJobs.normalise(j));
+      if(normalize&&globalThis.WaffleOutputJobs)p.outputJobs.forEach(j=>WaffleOutputJobs.normalise(j));
     }
-    if(p.bomViews!=null){if(!Array.isArray(p.bomViews)||p.bomViews.length>200||!p.bomViews.every(v=>obj(v)&&str(v.name)&&v.name.length<=80))invalid();if(normalize&&globalThis.AtriumBOM)p.bomViews.forEach(v=>AtriumBOM.normaliseView(v));}
+    if(p.bomViews!=null){if(!Array.isArray(p.bomViews)||p.bomViews.length>200||!p.bomViews.every(v=>obj(v)&&str(v.name)&&v.name.length<=80))invalid();if(normalize&&globalThis.WaffleBOM)p.bomViews.forEach(v=>WaffleBOM.normaliseView(v));}
     // Assembly variants (variants.js): parts keyed by schematic/board link; the existing DNP flag is the base design.
-    if(p.variants!=null){if(!Array.isArray(p.variants)||p.variants.length>64||!p.variants.every(v=>obj(v)&&str(v.id)&&str(v.name)))invalid();if(globalThis.AtriumVariants)AtriumVariants.validate(p.variants);}
+    if(p.variants!=null){if(!Array.isArray(p.variants)||p.variants.length>64||!p.variants.every(v=>obj(v)&&str(v.id)&&str(v.name)))invalid();if(globalThis.WaffleVariants)WaffleVariants.validate(p.variants);}
     if(p.activeVariant!=null&&(!str(p.activeVariant)||p.activeVariant.length>300))invalid();
     // Board revisions (revisions.js, format 1.2): the working revision, frozen snapshots and their content-addressed store.
-    if(p.revision!=null||p.revisions!=null||p.revisionStore!=null){if(p.revisions!=null&&!Array.isArray(p.revisions)||p.revisionStore!=null&&!obj(p.revisionStore)||p.revision!=null&&!str(p.revision)&&!obj(p.revision))invalid();globalThis.AtriumRevisions?.validate(p);}
+    if(p.revision!=null||p.revisions!=null||p.revisionStore!=null){if(p.revisions!=null&&!Array.isArray(p.revisions)||p.revisionStore!=null&&!obj(p.revisionStore)||p.revision!=null&&!str(p.revision)&&!obj(p.revision))invalid();globalThis.WaffleRevisions?.validate(p);}
     const ids=new Set(),defs=new Map();
     let count=0;
     if(p.sourceDrillPlots!=null){
@@ -1353,20 +1353,20 @@ globalThis.Atrium = (() => {
       const affected=scoped?.get(d);
       if(!affected){
       if(d.kind!=="pcb"&&d.kind!=="schematic"&&d.kind!=="panel"&&d.kind!=="drawing"||!str(d.name)||!xy(d.grid)||d.grid<=0||!Array.isArray(d.items))invalid();
-      if(d.kind==="panel"){if(!obj(d.panel)||d.items.length)invalid();if(globalThis.AtriumPanel)try{AtriumPanel.validate(d.panel,lenient);}catch{invalid();}}
-      if(d.kind==="drawing"){if(!obj(d.drawing)||d.items.length)invalid();if(globalThis.AtriumDrawing)try{AtriumDrawing.validate(d.drawing);}catch{invalid();}}
+      if(d.kind==="panel"){if(!obj(d.panel)||d.items.length)invalid();if(globalThis.WafflePanel)try{WafflePanel.validate(d.panel,lenient);}catch{invalid();}}
+      if(d.kind==="drawing"){if(!obj(d.drawing)||d.items.length)invalid();if(globalThis.WaffleDrawing)try{WaffleDrawing.validate(d.drawing);}catch{invalid();}}
       if(d.schDrawing!=null){if(d.kind!=="schematic")invalid();sheetDrawing(d.schDrawing);}
       if(d.schRestored!=null){if(d.kind!=="schematic")invalid();restoredDrawing(d.schRestored);}
       if(d.hopOvers!=null&&(d.kind!=="schematic"||typeof d.hopOvers!=="boolean"))invalid();
       if(d.sheet!=null){
         if(d.kind!=="schematic"&&d.kind!=="drawing")invalid();
         if(d.sheet.infinite!==undefined&&(d.kind!=="schematic"||typeof d.sheet.infinite!=="boolean"))invalid();
-        globalThis.AtriumSchAppearance?.validateSheet?.(d.sheet,lenient);
+        globalThis.WaffleSchAppearance?.validateSheet?.(d.sheet,lenient);
       }
       if(d.pcbDrawing!==undefined || d.sourcePourSignature!==undefined)yield* boardDrawing(d);
       if(d.sourceSha256!=null && (typeof d.sourceSha256!=="string" || !/^[0-9a-f]{64}$/.test(d.sourceSha256)))invalid();
       if(d.rules!=null)throw Error("Board rules (doc.rules) are a pre-release Waffle format, not supported. Re-import the design.");
-      if(d.sourceRules!=null){if(d.kind!=="pcb"||!Array.isArray(d.sourceRules)||!d.sourceRules.every(str))invalid();if(globalThis.AtriumAltiumRules)AtriumAltiumRules.validate(d.sourceRules);}
+      if(d.sourceRules!=null){if(d.kind!=="pcb"||!Array.isArray(d.sourceRules)||!d.sourceRules.every(str))invalid();if(globalThis.WaffleAltiumRules)WaffleAltiumRules.validate(d.sourceRules);}
       if(d.appliedSourceRuleRecords!=null){
         // Rule adoption is native edit history. Its original rows can be held by the import report.
         const limit=d.sourceRules?.length??10000,records=d.appliedSourceRuleRecords;
@@ -1381,9 +1381,9 @@ globalThis.Atrium = (() => {
       if(d.sourceDrillDrawing!=null){if(d.kind!=="pcb")invalid();yield* drillDrawing(d.sourceDrillDrawing);}
       points(d.outline);if(!Array.isArray(d.notes)||d.notes.some(n=>!str(n)))invalid();
       if(d.origin!=null&&(d.kind!=="pcb"||!point(d.origin)))invalid();
-      if(d.rooms!=null){if(d.kind!=="pcb"||!Array.isArray(d.rooms))invalid();globalThis.AtriumRooms?.validate(d.rooms,invalid);}
-      if(d.componentClasses!=null){if(d.kind!=="pcb")invalid();globalThis.AtriumComponentClasses?.validate(d.componentClasses,invalid);}
-      if(d.boardShape!=null){if(d.kind!=="pcb")invalid();if(globalThis.AtriumBoardShape)try{AtriumBoardShape.validate(d.boardShape);}catch{invalid();}}
+      if(d.rooms!=null){if(d.kind!=="pcb"||!Array.isArray(d.rooms))invalid();globalThis.WaffleRooms?.validate(d.rooms,invalid);}
+      if(d.componentClasses!=null){if(d.kind!=="pcb")invalid();globalThis.WaffleComponentClasses?.validate(d.componentClasses,invalid);}
+      if(d.boardShape!=null){if(d.kind!=="pcb")invalid();if(globalThis.WaffleBoardShape)try{WaffleBoardShape.validate(d.boardShape);}catch{invalid();}}
       if(d.boardShape?.cutoutRegions!=null){
         if(!obj(d.boardShape.cutoutRegions)||!Array.isArray(d.boardShape.cutouts))invalid();
         for(const [index,r] of Object.entries(d.boardShape.cutoutRegions)){
@@ -1408,7 +1408,7 @@ globalThis.Atrium = (() => {
         if(i.schPaint!=null)itemPaint(i.schPaint);
         if(i.calculation!=null&&(d.kind!=="schematic"||i.kind!=="textframe"||!obj(i.calculation)||i.role!=null||i.math||i.widget!=null||i.richText!=null||
           !str(i.text)||!i.text.trim()||i.text.length>16384||!Number.isSafeInteger(i.calculation.languageVersion)||
-          globalThis.AtriumCalculationRecords&&!AtriumCalculationRecords.valid(i,lenient)))invalid();
+          globalThis.WaffleCalculationRecords&&!WaffleCalculationRecords.valid(i,lenient)))invalid();
         if(i.pinNets!=null&&(!obj(i.pinNets)||!Object.values(i.pinNets).every(str)))invalid();
         if(i.width!=null&&(!xy(i.width)||i.width<0))invalid();
         if(i.kind==="part"&&(!geometries(defs.get(i.def),d.kind)||!str(i.ref)||!str(i.value)))invalid();
@@ -1420,11 +1420,11 @@ globalThis.Atrium = (() => {
               !(["hyphen","underscore"].includes(a.style)||lenient&&str(a.style)&&a.style.trim()&&a.style.length<=64))invalid();
           }else if(!lenient)invalid();
         }
-        if(i.kind==="label"&&globalThis.AtriumPCBText&&!AtriumPCBText.valid(i,lenient))invalid();
+        if(i.kind==="label"&&globalThis.WafflePCBText&&!WafflePCBText.valid(i,lenient))invalid();
         if(i.groupId!=null&&!str(i.groupId))invalid();
         if(i.kind==="part"&&(i.channel!=null&&!str(i.channel)||i.sourceLink!=null&&!str(i.sourceLink)))invalid();
         if(i.kind==="textframe"&&i.math===true&&d.kind!=="schematic")invalid();
-        if(globalThis.AtriumSchObjects)AtriumSchObjects.validateItem(i,invalid,lenient);
+        if(globalThis.WaffleSchObjects)WaffleSchObjects.validateItem(i,invalid,lenient);
         if(i.locked!=null&&typeof i.locked!=="boolean"||i.teardrop!=null&&typeof i.teardrop!=="boolean")invalid();
         if(i.kind==="pad")pad(i);
         if(i.kind==="via"){if(!xy(i.diameter)||i.diameter<=0)invalid();padOrVia(i);}

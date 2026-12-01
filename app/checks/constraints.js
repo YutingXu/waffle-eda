@@ -19,14 +19,14 @@
 // painted, sorted or exported, and cached per board revision.
 //
 // API (pure, DOM-free):
-//   AtriumConstraints.model(project, doc, defs, {revision}) -> M
+//   WaffleConstraints.model(project, doc, defs, {revision}) -> M
 //   M.rows(tab) -> [row];  M.metrics(tab, row) -> {cells, fails, status}
-//   AtriumConstraints.COLUMNS[tab]; setCell(set, tab, row, key, value, M) (mutates a rules set)
-//   AtriumConstraints.templates(set) / createTemplate(set, name, from, M) / applyTemplate(set, name, members)
-//   AtriumConstraints.csv(M, tab, {keys, rows}); headless(args, host) (MCP `constraints`)
-//   AtriumConstraints.open(ctx)
-globalThis.AtriumConstraints = (() => {
-  const R = () => globalThis.AtriumRules || fail("Design rules (rules.js) are not loaded.");
+//   WaffleConstraints.COLUMNS[tab]; setCell(set, tab, row, key, value, M) (mutates a rules set)
+//   WaffleConstraints.templates(set) / createTemplate(set, name, from, M) / applyTemplate(set, name, members)
+//   WaffleConstraints.csv(M, tab, {keys, rows}); headless(args, host) (MCP `constraints`)
+//   WaffleConstraints.open(ctx)
+globalThis.WaffleConstraints = (() => {
+  const R = () => globalThis.WaffleRules || fail("Design rules (rules.js) are not loaded.");
   const fail = m => { throw Error(m); };
   const EPS = 1e-6, C0 = 0.299792458, DK = 4.2, MARK = "ECSet template";
   const clone = v => JSON.parse(JSON.stringify(v));
@@ -134,7 +134,7 @@ globalThis.AtriumConstraints = (() => {
   function model(project, doc, defs, opts = {}) {
     if (doc?.kind !== "pcb") fail("Open a PCB layout to manage constraints.");
     const Rl = R(), set = clone(Rl.effective(doc, project)), q = Rl.resolver(doc, {project, rules: set});
-    const S = globalThis.AtriumStackup, I = globalThis.AtriumImpedance;
+    const S = globalThis.WaffleStackup, I = globalThis.WaffleImpedance;
     let idx = null, lengths = null, groups = null, rowsCache = new Map();
     const metrics = new Map();
     const M = {project, doc, defs, set, q, revision: opts.revision ?? 0};
@@ -154,7 +154,7 @@ globalThis.AtriumConstraints = (() => {
       if (factors.has(k)) return factors.get(k);
       let f = null;
       try { f = S?.delay?.(doc, layer, width, defs) || null; } catch { f = null; }
-      if (!(f > 0)) f = I?.delayFallback({outer: layer === "Top" || layer === "Bottom", w: width, h: .2, er: DK}).delay || Math.sqrt(DK) / C0; // AtriumImpedance's one fallback
+      if (!(f > 0)) f = I?.delayFallback({outer: layer === "Top" || layer === "Bottom", w: width, h: .2, er: DK}).delay || Math.sqrt(DK) / C0; // WaffleImpedance's one fallback
       factors.set(k, f);
       return f;
     }
@@ -189,7 +189,7 @@ globalThis.AtriumConstraints = (() => {
         if (t.len > best) { best = t.len; out.layer = t.layer; out.width = t.width; }
       }
       out.delay += (L?.viaLength || 0) * viaFactor;
-      if (globalThis.AtriumTiming) { try { out.delay = AtriumTiming.netDelay(doc, defs, net); } catch { /* keep the estimate */ } } // same delay as DRC
+      if (globalThis.WaffleTiming) { try { out.delay = WaffleTiming.netDelay(doc, defs, net); } catch { /* keep the estimate */ } } // same delay as DRC
       return out;
     }
     const fmtRange = (a, b) => a == null ? "—" : Math.abs(a - b) < EPS ? String(r4(a)) : r4(a) + "–" + r4(b);
@@ -221,7 +221,7 @@ globalThis.AtriumConstraints = (() => {
       return rows;
     };
     function groupRows() {
-      const L = globalThis.AtriumLength;
+      const L = globalThis.WaffleLength;
       if (L?.evaluate) {
         try { groups = L.evaluate(doc, defs, {revision: M.revision}); } catch { groups = null; }
       }
@@ -241,7 +241,7 @@ globalThis.AtriumConstraints = (() => {
     }
     // Signals and tags of the signal model (signals.js): each with the nets it covers.
     function signalRows(tab) {
-      const S = globalThis.AtriumSignals;
+      const S = globalThis.WaffleSignals;
       let SM = null; try { SM = S?.model ? S.model(project, doc) : null; } catch { SM = null; }
       if (!SM) return [];
       const row = (name, nets, extra) => ({key: name, name, nets, members: nets.length, list: nets.join(", "), ...extra});
@@ -259,7 +259,7 @@ globalThis.AtriumConstraints = (() => {
     }
     // Stored xSignals, then nets that run through a series part (automatic xSignals).
     function xsRows() {
-      const X = globalThis.AtriumXSignals, L = globalThis.AtriumLength, out = [], seen = new Set();
+      const X = globalThis.WaffleXSignals, L = globalThis.WaffleLength, out = [], seen = new Set();
       const row = (x, source) => ({key: source + ":" + x.name, name: x.name, xs: x, source, classes: (x.classes || []).join(", "), from: x.from.ref + "." + x.from.pin, to: x.to.ref + "." + x.to.pin,
         through: (x.through || []).join(", ") || "—", netList: x.nets || [], nets: (x.nets || []).join(" → "), scope: {kind: "net", value: (x.nets || [])[0] || ""}});
       for (const x of X?.list?.(doc) || []) { out.push(row(x, "xSignal")); for (const n of x.nets || []) seen.add(n); }
@@ -279,7 +279,7 @@ globalThis.AtriumConstraints = (() => {
       const out = finish(cells, fails, false);
       out.heavy = () => {
         if (out.heavyDone) return; out.heavyDone = true;
-        const L = globalThis.AtriumLength; if (!L?.xSignalLength) return;
+        const L = globalThis.WaffleLength; if (!L?.xSignalLength) return;
         let r = null; try { r = L.xSignalLength(doc, defs, row.xs, {revision: M.revision}); } catch { r = null; }
         if (r && !r.unrouted) { cells.length = r.length; cells.series = r.series ?? 0; cells.delay = r.delay; }
         if (!groups) groupRows();
@@ -440,7 +440,7 @@ globalThis.AtriumConstraints = (() => {
       return finish(cells, fails, true);
     }
     function ruleFor(type, scope) {
-      return set.list.filter(r => r.type === type && r.enabled && sameScope(r.scope, scope) && (!r.scope2 || globalThis.AtriumDesignQueryRecord.isAll(r.scope2))).sort((a, b) => a.priority - b.priority)[0] || null;
+      return set.list.filter(r => r.type === type && r.enabled && sameScope(r.scope, scope) && (!r.scope2 || globalThis.WaffleDesignQueryRecord.isAll(r.scope2))).sort((a, b) => a.priority - b.priority)[0] || null;
     }
     M.ruleFor = ruleFor;
     function physicalMetrics(row) {
@@ -493,7 +493,7 @@ globalThis.AtriumConstraints = (() => {
     };
     return M;
   }
-  const pickerScope = scope => scope?.languageVersion !== undefined ? globalThis.AtriumDesignQueryRecord.toSelector(scope) : scope;
+  const pickerScope = scope => scope?.languageVersion !== undefined ? globalThis.WaffleDesignQueryRecord.toSelector(scope) : scope;
   function sameScope(a, b) {
     const left = pickerScope(a), right = pickerScope(b);
     return !!left && !!right && left.kind === right.kind && (left.kind === "all" || left.value === right.value);
@@ -517,8 +517,8 @@ globalThis.AtriumConstraints = (() => {
     if (r) return promote(set, r);
     const src = base?.ruleId ? set.list.find(x => x.id === base.ruleId) : null;
     r = {id: uniqueId(set, type), type, name: uniqueName(set, T.altium + "_" + scopeLabel(scope) + (T.two && scope2 && scope2.kind !== "all" ? "_" + scopeLabel(scope2) : "")),
-      comment: comment || "Constraint Manager override", enabled: true, priority: .5, scope: globalThis.AtriumDesignQueryRecord.fromSelector(scope)};
-    if (T.two) r.scope2 = globalThis.AtriumDesignQueryRecord.fromSelector(scope2);
+      comment: comment || "Constraint Manager override", enabled: true, priority: .5, scope: globalThis.WaffleDesignQueryRecord.fromSelector(scope)};
+    if (T.two) r.scope2 = globalThis.WaffleDesignQueryRecord.fromSelector(scope2);
     for (const f of T.fields) { const v = src && src[f.key] !== undefined ? src[f.key] : f.def; if (!(f.omitNull && v == null)) r[f.key] = v == null ? (f.optional ? null : v) : clone(v); }
     set.list.push(r);
     return r;
@@ -598,16 +598,16 @@ globalThis.AtriumConstraints = (() => {
   function dfaRule(set, create) {
     let r = set.list.filter(x => x.type === "dfaSpacing").sort((a, b) => a.priority - b.priority)[0];
     if (!r && create) {
-      const D = globalThis.AtriumDFA;
+      const D = globalThis.WaffleDFA;
       if (!R().types.dfaSpacing) fail("This build has no DFA spacing rule.");
       r = D ? D.defaultRule({id: uniqueId(set, "dfaSpacing"), name: uniqueName(set, "DFASpacing")}) : null;
-      if (!r) { r = {id: uniqueId(set, "dfaSpacing"), type: "dfaSpacing", name: uniqueName(set, "DFASpacing"), comment: "", enabled: true, priority: 1, scope: globalThis.AtriumDesignQueryRecord.selector("all")}; for (const f of R().types.dfaSpacing.fields) r[f.key] = clone(f.def); }
+      if (!r) { r = {id: uniqueId(set, "dfaSpacing"), type: "dfaSpacing", name: uniqueName(set, "DFASpacing"), comment: "", enabled: true, priority: 1, scope: globalThis.WaffleDesignQueryRecord.selector("all")}; for (const f of R().types.dfaSpacing.fields) r[f.key] = clone(f.def); }
       set.list.push(r);
     }
     return r || null;
   }
   function setDfa(set, change) {
-    const r = dfaRule(set, true), D = globalThis.AtriumDFA;
+    const r = dfaRule(set, true), D = globalThis.WaffleDFA;
     if (change.a && change.b) {
       if (D) D.setGap(r, change.a, change.b, change.gap ?? null);
       else { r.matrix = r.matrix.filter(e => !(e.a === change.a && e.b === change.b || e.a === change.b && e.b === change.a)); if (change.gap != null) r.matrix.push({a: change.a, b: change.b, gap: change.gap}); }
@@ -634,8 +634,8 @@ globalThis.AtriumConstraints = (() => {
     const add = (type, scope, eff, keys) => {
       if (!eff) return;
       const T = R().types[type], src = eff.ruleId ? set.list.find(x => x.id === eff.ruleId) : null;
-      const r = {id: uniqueId(set, type), type, name: uniqueName(set, name + "_" + T.altium), comment: MARK + " " + name + ".", enabled: true, priority: .5, scope: globalThis.AtriumDesignQueryRecord.fromSelector(scope)};
-      if (T.two) r.scope2 = globalThis.AtriumDesignQueryRecord.selector("all");
+      const r = {id: uniqueId(set, type), type, name: uniqueName(set, name + "_" + T.altium), comment: MARK + " " + name + ".", enabled: true, priority: .5, scope: globalThis.WaffleDesignQueryRecord.fromSelector(scope)};
+      if (T.two) r.scope2 = globalThis.WaffleDesignQueryRecord.selector("all");
       for (const f of T.fields) { const v = src?.[f.key] !== undefined ? src[f.key] : eff[f.key] !== undefined && keys.includes(f.key) ? eff[f.key] : f.def; if (!(f.omitNull && v == null)) r[f.key] = v == null ? null : clone(v); }
       set.list.push(r); made.push(r.name);
     };
@@ -696,7 +696,7 @@ globalThis.AtriumConstraints = (() => {
       if (tab === "templates") return {document_id: doc.id, tab, ...H.page(templates(M.set), a)};
       if (tab === "spacing") { const sp = M.spacing(); return {document_id: doc.id, tab, units: "mm", classes: sp.names, matrix: sp.names.map(x => sp.names.map(y => r4(sp.cell(x, y).gap)))}; }
       if (tab === "dfa") {
-        const D = globalThis.AtriumDFA, r = dfaRule(M.set, false);
+        const D = globalThis.WaffleDFA, r = dfaRule(M.set, false);
         const types = D ? [...D.boardTypes(doc, defs)].map(([type, count]) => ({type, count})) : [];
         const res = r && D ? D.check(doc, defs, r, {limit: 500}) : {violations: []};
         return {document_id: doc.id, tab, units: "mm", rule: r ? {name: r.name, enabled: r.enabled, measure: r.measure, sides: r.sides, default_gap: r.defaultGap, matrix: r.matrix} : null,
@@ -740,14 +740,14 @@ globalThis.AtriumConstraints = (() => {
   const savePrefs = v => { try { globalThis.localStorage?.setItem(STORE, JSON.stringify(v)); } catch { /* private window */ } };
   let openDialog = null;
   function open(ctx) {
-    const host = globalThis.AtriumNavHost;
+    const host = globalThis.WaffleNavHost;
     if (openDialog?.isConnected) { openDialog.querySelector(".cm-search")?.focus(); return openDialog; }
     const project = () => host?.project?.() || ctx.project;
     const board0 = ctx.doc?.kind === "pcb" ? ctx.doc : project().documents.find(d => d.kind === "pcb");
     if (!board0) { ctx.info?.("Open a board layout first."); return null; }
     const boardId = board0.id, board = () => project().documents.find(d => d.id === boardId) || board0;
     const defs = () => host?.defs?.() || ctx.defs, revision = () => host?.revision?.() ?? ctx.revision?.() ?? 0, unit = () => host?.units?.() || "mm";
-    const el = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
+    const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
     const button = (text, fn, cls, title) => { const b = el("button", text, cls); if (!b.classList.contains("ui-tab")) b.classList.add("ui-button"); if (cls === "primary") b.dataset.variant = "primary"; b.type = "button"; b.onclick = fn; if (title) b.title = title; return b; };
     const prefs = loadPrefs();
     const state = {tab: TABS.some(([k]) => k === prefs.tab) ? prefs.tab : "nets", query: "", failing: false, sel: new Set(), anchor: null, per: {}};
@@ -774,7 +774,7 @@ globalThis.AtriumConstraints = (() => {
     const tplBtn = button("Templates", () => toggleTemplates(), null, "ECSet-style templates: create from the selected net or pair, apply to the selected rows");
     const csvBtn = button("Export CSV", () => exportCsv(), null, "Export this sheet as CSV");
     const runBtn = button("Check clearance", () => runClearance(), null, "Run the clearance check and count violations per class pair");
-    tools.append(AtriumUI.searchField(search, {cls: "cm-find", type: true}), failing, colsBtn, tplBtn, runBtn, csvBtn);
+    tools.append(WaffleUI.searchField(search, {cls: "cm-find", type: true}), failing, colsBtn, tplBtn, runBtn, csvBtn);
     const body = el("div", null, "ui-sheet-body ui-dialog-body"), wrap = el("div", null, "ui-sheet-wrap"); wrap.tabIndex = 0;
     const table = el("table", null, "ui-sheet-grid"), colgroup = el("colgroup"), thead = el("thead"), tbody = el("tbody");
     table.append(colgroup, thead, tbody); wrap.append(table);
@@ -843,7 +843,7 @@ globalThis.AtriumConstraints = (() => {
       const g = e.target.closest(".ui-sheet-resize"); if (!g) return;
       e.preventDefault(); e.stopPropagation();
       const c = cols.find(x => x.key === g.dataset.key), x0 = e.clientX, w0 = widthOf(c), colEl = colgroup.children[cols.indexOf(c)];
-      globalThis.AtriumPointerDrag.follow(g, e, {move: ev => { per(state.tab).widths[c.key] = Math.max(40, Math.min(600, Math.round(w0 + ev.clientX - x0))); colEl.style.width = widthOf(c) + "px"; table.style.width = cols.reduce((n, x) => n + widthOf(x), 0) + "px"; },
+      globalThis.WafflePointerDrag.follow(g, e, {move: ev => { per(state.tab).widths[c.key] = Math.max(40, Math.min(600, Math.round(w0 + ev.clientX - x0))); colEl.style.width = widthOf(c) + "px"; table.style.width = cols.reduce((n, x) => n + widthOf(x), 0) + "px"; },
         end: remember});
     };
     let dragKey = null;
@@ -892,8 +892,8 @@ globalThis.AtriumConstraints = (() => {
         const c = typeof x === "number" && typeof y === "number" ? x - y : natural(String(x), String(y)); return (c || natural(a[1].name, b[1].name)) * dir; });
       return decorated.map(x => x[1]);
     }
-    const C = globalThis.AtriumNavCommon;
-    const grid = AtriumWindowedTable(wrap, tbody, () => cols.length, paintRow, {rowHeight: 24});
+    const C = globalThis.WaffleNavCommon;
+    const grid = WaffleWindowedTable(wrap, tbody, () => cols.length, paintRow, {rowHeight: 24});
     function paintRow(tr, row, i) {
       const Mo = getModel(), m = Mo.metrics(state.tab, row);
       m.heavy?.();
@@ -1114,7 +1114,7 @@ globalThis.AtriumConstraints = (() => {
         return;
       }
       // DFA
-      const D = globalThis.AtriumDFA, r = dfaRule(Mo.set, false);
+      const D = globalThis.WaffleDFA, r = dfaRule(Mo.set, false);
       const head2 = el("div", null, "cm-dfa-head");
       if (!D) { matrix.replaceChildren(el("p", "The DFA module (dfa.js) is not loaded.", "cm-hint")); return; }
       if (!r) {
@@ -1177,7 +1177,7 @@ globalThis.AtriumConstraints = (() => {
     // -------- resizing the docked panel
     grip.onpointerdown = e => {
       e.preventDefault(); const y0 = e.clientY, h0 = d.getBoundingClientRect().height;
-      globalThis.AtriumPointerDrag.follow(grip, e, {move: ev => { d.style.height = Math.max(200, Math.min(innerHeight - 60, h0 - (ev.clientY - y0))) + "px"; grid.refresh(); }});
+      globalThis.WafflePointerDrag.follow(grip, e, {move: ev => { d.style.height = Math.max(200, Math.min(innerHeight - 60, h0 - (ev.clientY - y0))) + "px"; grid.refresh(); }});
     };
     d.addEventListener("keydown", e => { if (e.key === "Escape" && !editor) { e.preventDefault(); d.close(); } });
     // -------- live updates: edits, undo, other tools
@@ -1186,15 +1186,15 @@ globalThis.AtriumConstraints = (() => {
       host?.on?.("document", () => { if (host.currentId?.() !== boardId && !project().documents.some(x => x.id === boardId)) d.close(); })];
     document.body.append(d);
     openDialog = d;
-    globalThis.AtriumShell?.adoptDialog?.(d, {initialFocus: search}); d.show();
+    globalThis.WaffleShell?.adoptDialog?.(d, {initialFocus: search}); d.show();
     switchTab(state.tab);
     search.focus();
     return d;
   }
 
-  // Design › Constraint Manager… (editor action "constraints", loaded on first use by AtriumLazy).
-  if (globalThis.AtriumNavCommon?.ready && typeof document !== "undefined")
-    AtriumNavCommon.ready(h => h.registerAction("constraints", () => open({project: h.project(), doc: h.doc(), defs: h.defs(), info: h.info, edit: h.edit, exportFile: h.exportFile})));
+  // Design › Constraint Manager… (editor action "constraints", loaded on first use by WaffleLazy).
+  if (globalThis.WaffleNavCommon?.ready && typeof document !== "undefined")
+    WaffleNavCommon.ready(h => h.registerAction("constraints", () => open({project: h.project(), doc: h.doc(), defs: h.defs(), info: h.info, edit: h.edit, exportFile: h.exportFile})));
 
   return Object.freeze({COLUMNS, TABS, model, buildIndex, setCell, setSpacing, setDfa, dfaRule, parseValue, templates, createTemplate, applyTemplate, csv, headless, open, MARK});
 })();

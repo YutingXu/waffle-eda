@@ -61,9 +61,9 @@ module.exports = async function focusRings(browser) {
     const canvas = page.locator("#canvas"), palette = page.locator("#palette");
     const switcher = page.locator(".vsk-switch");
     async function shortcut(keys) {
-      const before = await page.evaluate(() => AtriumNavHost.currentId());
+      const before = await page.evaluate(() => WaffleNavHost.currentId());
       await page.keyboard.press(keys);
-      if (keys !== "Escape") await page.waitForFunction(id => AtriumNavHost.currentId() !== id, before);
+      if (keys !== "Escape") await page.waitForFunction(id => WaffleNavHost.currentId() !== id, before);
       await switcher.waitFor({state:"detached"});
     }
 

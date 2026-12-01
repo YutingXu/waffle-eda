@@ -1,11 +1,11 @@
 "use strict";
 
-globalThis.AtriumSchObjectInspector = (() => {
+globalThis.WaffleSchObjectInspector = (() => {
   // Net name fields complete as they are typed, in the project's style (naming.js; Tab takes the suggestion).
-  const complete = (input, kind, c) => { if (input) globalThis.AtriumLazy?.need?.("AtriumNaming").then(N => N.attach(input, {kind, project: () => c.project()}), () => {}); };
+  const complete = (input, kind, c) => { if (input) globalThis.WaffleLazy?.need?.("WaffleNaming").then(N => N.attach(input, {kind, project: () => c.project()}), () => {}); };
   function ioField(s, item, c, field) {
-    const {IO, offsheetIO} = globalThis.AtriumSchObjects;
-    const off = Atrium.isOffsheet(item);
+    const {IO, offsheetIO} = globalThis.WaffleSchObjects;
+    const off = Waffle.isOffsheet(item);
     field(s, "I/O type", offsheetIO(item.io), value => c.edit(() => {
       if (off && value === "unspecified") delete item.io;
       else {
@@ -15,11 +15,11 @@ globalThis.AtriumSchObjectInspector = (() => {
       }
     }), {options:IO.map(v => [v, v[0].toUpperCase() + v.slice(1)])});
   }
-  const el=(...args)=>globalThis.AtriumSchObjects.toolHost.el(...args);
+  const el=(...args)=>globalThis.WaffleSchObjects.toolHost.el(...args);
   // A property row (docs/ui-library.md › Property rows). A check is a switch; a unit suffix in the label,
   // as in "Width (mm)", moves from the caption into the field. The label stays the field's name.
   function defaultField(parent, label, value, update, opt = {}) {
-    if (opt.check) return AtriumNavCommon.appendSwitchRow(parent, label, !!value, update);
+    if (opt.check) return WaffleNavCommon.appendSwitchRow(parent, label, !!value, update);
     const m = / \(([^()]{1,4})\)$/.exec(label), l = el("label", null, "ui-prop-row"); l.append(el("span", m ? label.slice(0, m.index) : label));
     let input;
     if (opt.options) {input = el("select", null, "ui-field"); for (const [v, t] of opt.options) input.add(new Option(t, v)); input.value = value;}
@@ -27,7 +27,7 @@ globalThis.AtriumSchObjectInspector = (() => {
     else {input = el("input", null, "ui-field"); input.type = "text"; input.value = value ?? "";}
     input.setAttribute("aria-label", label);
     input.onchange = () => update(input.value);
-    l.append(m && !opt.options ? AtriumNavCommon.measure(input, m[1]) : input); parent.append(l); return input;
+    l.append(m && !opt.options ? WaffleNavCommon.measure(input, m[1]) : input); parent.append(l); return input;
   }
   // Web links. Altium's component Links are parameter pairs ComponentLink<N>URL and
   // ComponentLink<N>Description, and HelpURL is the part's help page; datasheet and supplier links
@@ -40,7 +40,7 @@ globalThis.AtriumSchObjectInspector = (() => {
     try {const u = new URL(raw.trim()); return /^https?:$/.test(u.protocol) && u.hostname && !u.username && !u.password ? u.href : "";} catch {return "";}
   }
   function openURL(url) {
-    const href = webURL(url), H = globalThis.AtriumHost;
+    const href = webURL(url), H = globalThis.WaffleHost;
     if (!href) return false;
     if (H?.openURL) Promise.resolve(H.openURL(href)).catch(() => {});
     else if (!H) globalThis.open?.(href, "_blank", "noopener,noreferrer");
@@ -88,7 +88,7 @@ globalThis.AtriumSchObjectInspector = (() => {
   // c.linked: the parts linked to this one, which the editor already found for Show on board / in
   // schematic, so the section scans no documents; without it, the other documents are searched.
   // c.place(section): the section's slot in the inspector's group order (editor.js), else the panel's end.
-  const linkable = i => globalThis.AtriumSchObjects.linkable(i);
+  const linkable = i => globalThis.WaffleSchObjects.linkable(i);
   function partLinks(panel, part, def, c, {el}) {
     const defs = c.defs?.(), other = [];
     const linked = Array.isArray(c.linked) ? c.linked : !part.link ? [] :
@@ -104,11 +104,11 @@ globalThis.AtriumSchObjectInspector = (() => {
   }
   // Cmd+click on macOS (where Ctrl+click is the secondary click, so a contextmenu), Ctrl+click elsewhere.
   // A Ctrl+right-click on Windows and Linux is a context menu click, never a link.
-  const mac = () => globalThis.AtriumNavCommon?.isMac?.() ?? /Mac|iPhone|iPad/i.test(globalThis.navigator?.platform || "");
+  const mac = () => globalThis.WaffleNavCommon?.isMac?.() ?? /Mac|iPhone|iPad/i.test(globalThis.navigator?.platform || "");
   globalThis.document?.addEventListener?.("click", followText, true);
   globalThis.document?.addEventListener?.("contextmenu", e => {if (mac() && e.ctrlKey) followText(e);}, true);
   function followText(e) {
-    const h = globalThis.AtriumNavHost, modified = e.type === "contextmenu" ? mac() && e.ctrlKey : e.button === 0 && (mac() ? e.metaKey : e.ctrlKey);
+    const h = globalThis.WaffleNavHost, modified = e.type === "contextmenu" ? mac() && e.ctrlKey : e.button === 0 && (mac() ? e.metaKey : e.ctrlKey);
     if (!modified || e.target !== h?.canvas?.() || h.doc?.()?.kind !== "schematic" || h.tool?.() && h.tool() !== "select") return;
     const r = e.target.getBoundingClientRect(), item = h.hitAt?.(h.view().screenToWorld([e.clientX - r.left, e.clientY - r.top]));
     if (item?.richText || !openURL(item?.url)) return;
@@ -116,22 +116,22 @@ globalThis.AtriumSchObjectInspector = (() => {
   }
   // c: {edit, info, project(), doc(), units:{parse,value,unit}, selectDocument, choose}
   function inspector(s, item, c, {el, button, field = defaultField, descend, grid}) {
-    const A = globalThis.Atrium;
-    const {POWER_TITLES, IO, SIDES, reflow, repeatOf, command, fitSymbol, make, entryWires} = globalThis.AtriumSchObjects;
+    const A = globalThis.Waffle;
+    const {POWER_TITLES, IO, SIDES, reflow, repeatOf, command, fitSymbol, make, entryWires} = globalThis.WaffleSchObjects;
     const edit = (fn, touched) => c.edit(fn, undefined, touched), project = c.project();
     const len = (label, key, obj = item, min = 0) => {const input=field(s, label + " (" + c.unit() + ")", A.units.value(obj[key], c.unit()), v => {
       const n = A.units.parse(v, c.unit()); if (!(n > min)) {c.info("Enter a length such as 0.25mm or 10mil."); return;}
       let touched;
-      edit(() => {if (obj.widget && globalThis.AtriumSheetWidgets) {const [w,h]=AtriumSheetWidgets.size(obj.widget.type,key==="w"?n:obj.w,key==="h"?n:obj.h);obj.w=w;obj.h=h;} else if (obj.kind === "sheetsymbol") {const wires = entryWires(c.doc(), c.defs?.(), obj); obj[key]=n; reflow(obj); wires.apply(); wires.finish(); touched = [obj, ...wires.affected];} else obj[key]=n;}, () => touched || [obj]);
+      edit(() => {if (obj.widget && globalThis.WaffleSheetWidgets) {const [w,h]=WaffleSheetWidgets.size(obj.widget.type,key==="w"?n:obj.w,key==="h"?n:obj.h);obj.w=w;obj.h=h;} else if (obj.kind === "sheetsymbol") {const wires = entryWires(c.doc(), c.defs?.(), obj); obj[key]=n; reflow(obj); wires.apply(); wires.finish(); touched = [obj, ...wires.affected];} else obj[key]=n;}, () => touched || [obj]);
     });
-      globalThis.AtriumLazy?.numericField?.(input,{unit:c.unit(),storageUnit:"mm",nanometres:true,min:min+1e-6,
-        locals:()=>globalThis.AtriumNumericFields.geometryLocals(item,c.doc().id),
+      globalThis.WaffleLazy?.numericField?.(input,{unit:c.unit(),storageUnit:"mm",nanometres:true,min:min+1e-6,
+        locals:()=>globalThis.WaffleNumericFields.geometryLocals(item,c.doc().id),
         target:obj===item?{scope:"item",documentId:c.doc().id,itemId:item.id,path:[key]}:undefined});return input;
     };
     switch (item.kind) {
       case "power":
         complete(field(s, "Net", item.text, v => v.trim() && edit(() => {
-          const f = globalThis.AtriumSchPlace?.powerStyleFor, was = f?.(item.text) || "gnd", now = f?.(v);
+          const f = globalThis.WaffleSchPlace?.powerStyleFor, was = f?.(item.text) || "gnd", now = f?.(v);
           item.text = v.trim();
           if (now && now !== item.style && item.style === was) {const down = x => ["gnd", "signal", "earth"].includes(x) ? 3 : 1; if (item.direction === down(was)) item.direction = down(now); item.style = now;}
         })), "power", c);
@@ -180,7 +180,7 @@ globalThis.AtriumSchObjectInspector = (() => {
         break;
       }
       case "textframe":
-        if (globalThis.AtriumSchObjects.isFrame(item)) {
+        if (globalThis.WaffleSchObjects.isFrame(item)) {
           const name = field(s, "Name", item.text, v => {
             if (v.trim() && v.length <= 300) edit(() => {item.text = v.trim();});
             else {name.value = item.text; c.info("Enter a frame name of 1 to 300 characters.");}
@@ -191,17 +191,17 @@ globalThis.AtriumSchObjectInspector = (() => {
           break;
         }
         if (item.widget) {
-          s.append(button("Edit widget",()=>globalThis.AtriumLazy.need("AtriumSheetWidgetEditor").then(ui=>ui.open(item.id),e=>c.info(e.message))));
+          s.append(button("Edit widget",()=>globalThis.WaffleLazy.need("WaffleSheetWidgetEditor").then(ui=>ui.open(item.id),e=>c.info(e.message))));
           len("Width","w"); len("Height","h"); break;
         }
         if (item.math === true) {
-          s.append(button("Edit equation", () => globalThis.AtriumSchObjects.dblclick(item, [item.x,item.y], c))); break;
+          s.append(button("Edit equation", () => globalThis.WaffleSchObjects.dblclick(item, [item.x,item.y], c))); break;
         }
         if (item.calculation) {
-          globalThis.AtriumLazy?.appendOnLoad("AtriumCalculationSheet",s,(ui,target) => ui.inspector(target,item),c.info);
+          globalThis.WaffleLazy?.appendOnLoad("WaffleCalculationSheet",s,(ui,target) => ui.inspector(target,item),c.info);
           break;
         }
-        if(item.richText) s.append(button("Edit rich text",()=>globalThis.AtriumLazy.need("AtriumRichText").then(m=>m.edit(item))));
+        if(item.richText) s.append(button("Edit rich text",()=>globalThis.WaffleLazy.need("WaffleRichText").then(m=>m.edit(item))));
         else field(s, "Text", item.text, v => edit(() => {item.text = v;}), {area:true});
         len("Width", "w"); len("Height", "h");
         field(s, "Note style", !!item.note, v => edit(() => {if (v) item.note = true; else delete item.note;}), {check:true});
@@ -209,7 +209,7 @@ globalThis.AtriumSchObjectInspector = (() => {
         break;
       case "image":
         len("Width", "w"); len("Height", "h");
-        if (item.asset) s.append(button("Edit image…", () => AtriumLazy.need("AtriumNotebookImageUI").then(ui => ui.edit(item)).catch(e => c.info(e.message))));
+        if (item.asset) s.append(button("Edit image…", () => WaffleLazy.need("WaffleNotebookImageUI").then(ui => ui.edit(item)).catch(e => c.info(e.message))));
         break;
     }
   }
@@ -245,7 +245,7 @@ globalThis.AtriumSchObjectInspector = (() => {
       if(declared || /^(?:power(?: rating)?|rated power|voltage(?: rating)?|rated voltage|tolerance|tcr|tempco|temperature coefficient)$/i.test(k)) {
         const schema={kind:"part",field:k,item:part,definition:def,documentId:c.doc().id},
           path=metadata && typeof metadata==="object" ? ["parameters",metadata.id?{id:metadata.id}:k,"value"]:["parameters",k];
-        globalThis.AtriumLazy?.numericField?.(value,{unit:declared || undefined,textValue:true,declaration:schema,
+        globalThis.WaffleLazy?.numericField?.(value,{unit:declared || undefined,textValue:true,declaration:schema,
           target:{scope:"item",documentId:c.doc().id,itemId:part.id,path},optional:true});
       }
       const remove = button("×", () => c.edit(() => {
@@ -256,10 +256,10 @@ globalThis.AtriumSchObjectInspector = (() => {
       remove.title=libRows.has(k)?"Revert to the library value":"Remove parameter";remove.disabled=!ownRows.has(k);
       const name=el("span",k,"sch-param-name"),decl=ownRows.get(k)?.unit || libRows.get(k)?.unit;
       const unit=button(decl || "Unit…",async()=>{
-        const ui=await globalThis.AtriumLazy.need("AtriumQueryFieldUI"),project=c.project();
-        const field=globalThis.AtriumQueryFields.describe(project,{kind:"part",field:k,item:part,definition:def,documentId:c.doc().id});
+        const ui=await globalThis.WaffleLazy.need("WaffleQueryFieldUI"),project=c.project();
+        const field=globalThis.WaffleQueryFields.describe(project,{kind:"part",field:k,item:part,definition:def,documentId:c.doc().id});
         if(field.source==="builtin"){c.info?.(k+" uses "+(field.unit || "the component family’s unit")+".");return;}
-        ui.editor(unit,field,{project:c.project,host:globalThis.AtriumNavHost,edit:globalThis.AtriumNavHost?.edit || c.edit});
+        ui.editor(unit,field,{project:c.project,host:globalThis.WaffleNavHost,edit:globalThis.WaffleNavHost?.edit || c.edit});
       },"sch-param-unit");
       unit.setAttribute("aria-label","Unit for "+k);
       const heading=el("div",null,"sch-param-identity");
@@ -292,7 +292,7 @@ globalThis.AtriumSchObjectInspector = (() => {
     if (item.kind === "label" || item.kind === "textframe") return;
     // The editor's Text field of a net label, above these fields (once a lazily built fragment is in place).
     if (item.kind === "netlabel") Promise.resolve().then(() => complete(s.querySelector?.('input[aria-label="Text"]') || s.ownerDocument?.getElementById?.("inspector")?.querySelector?.('input[aria-label="Text"]'), "netlabel", c));
-    if (item.kind === "netlabel" && Atrium.isOffsheet(item)) ioField(s, item, c, field);
+    if (item.kind === "netlabel" && Waffle.isOffsheet(item)) ioField(s, item, c, field);
     s.append(el("h4", "Signal", "sch-subhead"));
     const edit = fn => c.edit(fn), set = (k, v) => edit(() => {if (v == null || v === "") delete item[k]; else item[k] = v;});
     field(s, "Signal", item.signal || "", v => set("signal", v.trim()));

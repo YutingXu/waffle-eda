@@ -6,7 +6,7 @@ const assert=require("node:assert/strict");
 const {segSeg} = require("../support/segment-distance.cjs");
 for(const m of ["model","spatial","pcb-appearance","pcb-pours","pcb-import","polygon-pour"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 if(!globalThis.performance)globalThis.performance=require("node:perf_hooks").performance;
-const PP=AtriumPolygonPour;
+const PP=WafflePolygonPour;
 const ok=(c,msg)=>assert.ok(c,msg);
 function near(a,b,eps,msg){ok(Math.abs(a-b)<=eps,msg+" (got "+a+", want "+b+" ±"+eps+")");}
 function ringArea(r){let s=0;const n=r.length>>1;for(let i=0,j=n-1;i<n;j=i++)s+=r[2*j]*r[2*i+1]-r[2*i]*r[2*j+1];return s/2;}
@@ -59,7 +59,7 @@ const track=(pts,net,width=.25,layer="Top")=>({id:id(),kind:"track",points:pts,w
   near(totalArea(regs),2000,1e-6,"simple: clipped to board outline area");
   ok(regs[0].links.length===1&&regs[0].links[0][0]===doc.items[0].id,"simple: link to via");
   ok(regs[0].polygon===p.id&&regs[0].layer==="Top"&&regs[0].net==="GND","simple: tags");
-  const c=AtriumPCBPours.contours(regs[0]);ok(c.length===1&&c[0].length===8,"simple: pcb-pours decodes 4-vertex outline");
+  const c=WafflePCBPours.contours(regs[0]);ok(c.length===1&&c[0].length===8,"simple: pcb-pours decodes 4-vertex outline");
 }
 // 2. other-net track crossing the pour splits it
 {
@@ -255,7 +255,7 @@ const track=(pts,net,width=.25,layer="Top")=>({id:id(),kind:"track",points:pts,w
   PP.apply(doc,defs);
   ok(doc.pcbDrawing.pours.length===1,"apply stores regions");
   ok(/^[0-9a-f]{16}$/.test(doc.sourcePourSignature),"apply stores signature");
-  ok(doc.sourcePourSignature===AtriumPCBPours.signature(doc,defs),"canvas pourState would read source");
+  ok(doc.sourcePourSignature===WafflePCBPours.signature(doc,defs),"canvas pourState would read source");
   ok(PP.state(doc,defs)==="source"&&PP.stale(doc,defs).length===0,"fresh");
   t.points[1][0]=40;
   ok(PP.state(doc,defs)==="stale"&&PP.stale(doc,defs)[0]===p.id,"track edit marks stale");
@@ -265,11 +265,11 @@ const track=(pts,net,width=.25,layer="Top")=>({id:id(),kind:"track",points:pts,w
   // model validation of stored regions (polygon item removed: model.js does not know the kind yet)
   // (the scratch board's own rules are not a project field: boards read the project rule book)
   const proj={format:"atrium",version:1,name:"x",library:[],documents:[{...doc,rules:undefined,items:doc.items.filter(i=>i.kind!=="polygon")}]};
-  let valid=true;try{Atrium.validate(JSON.parse(JSON.stringify(proj)));}catch(e){valid=e.message;}
-  ok(valid===true,"stored regions pass Atrium.validate: "+valid);
+  let valid=true;try{Waffle.validate(JSON.parse(JSON.stringify(proj)));}catch(e){valid=e.message;}
+  ok(valid===true,"stored regions pass Waffle.validate: "+valid);
   // imported pours kept while board unchanged
   const imp={layer:"Bottom",net:"GND",bounds:[0,0,1,1],count:1,data:PP.encode([[0,0,1,0,1,1]],"Bottom","GND").data};
-  const d2=board([via(10,10,"GND")],undefined,{});d2.pcbDrawing={annotations:{},pours:[imp]};d2.sourcePourSignature=AtriumPCBPours.signature(d2,defs);
+  const d2=board([via(10,10,"GND")],undefined,{});d2.pcbDrawing={annotations:{},pours:[imp]};d2.sourcePourSignature=WafflePCBPours.signature(d2,defs);
   const p2=PP.make(rect(0,0,50,40),{net:"GND"});d2.items.push(p2);
   PP.apply(d2,defs);ok(d2.pcbDrawing.pours.length===2&&d2.pcbDrawing.pours[0]===imp,"imported region kept when only polygons changed");
   d2.items[0].x=11;PP.apply(d2,defs);ok(d2.pcbDrawing.pours.length===1,"stale imported region dropped");

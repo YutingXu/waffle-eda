@@ -1,5 +1,5 @@
 "use strict";
-// AtriumPourAnim: the display side of Repour All (lazy; polygon-pour.js fetches it with the worker pool).
+// WafflePourAnim: the display side of Repour All (lazy; polygon-pour.js fetches it with the worker pool).
 // Nothing here touches the document: the copper the pipeline commits is the copper it computed, and once a
 // run ends every frame is the frame the board draws without this module.
 //
@@ -7,8 +7,8 @@
 //     solving(token, id) as each pour's solve is dispatched, optionally preview(token, id, regions) with
 //     approximate copper, done(token, id, regions) with each pour's exact copper (not yet committed) and
 //     end(token, {committed}). A run animates only when it is expected to take over ANIMATE_MS, the
-//     Animations preference allows it (AtriumMotion.level(): <html data-motion>, prefers-reduced-motion,
-//     Efficiency mode) and AtriumPower.efficient() is false; begin() returns whether it does.
+//     Animations preference allows it (WaffleMotion.level(): <html data-motion>, prefers-reduced-motion,
+//     Efficiency mode) and WafflePower.efficient() is false; begin() returns whether it does.
 //   Effects. While a pour solves, a highlight travels along its outline (Reduced motion: the outline
 //     breathes); a solved pour waiting for its turn keeps a steady faint outline. Pours reveal in pour
 //     order (one that finishes early waits for the earlier ones): the new copper sweeps in from the left
@@ -22,26 +22,26 @@
 //     overlay (2D canvas, above both renderers). `version` changes whenever the board layer would draw
 //     differently (canvas-fast.js keys its board copy on it), so frames that only move the outline
 //     highlight reuse the board copy.
-//   Cost. Frames come from AtriumPower.frame only while something moves (outline-only frames at 30 fps,
+//   Cost. Frames come from WafflePower.frame only while something moves (outline-only frames at 30 fps,
 //     2-3 ms in WKWebView on the 25.6k board: the board layer comes from canvas-fast.js's copy); waiting
 //     for solves with nothing to show costs nothing. A sweep frame repaints the board layer (7-8 ms there
 //     with the pour LOD, pcb-pours.js; the GPU renderer redraws cached buffers). Where the last whole 2D
 //     board frame took over 8 ms (canvas-fast.js lastBoardMs), the pours ready in order are revealed
 //     together in one board repaint instead (at most one per 120 ms), and their outlines glow and fade on
-//     the overlay. (A cross-fade from a copy of the frame, AtriumMotion.reveal, costs about 10 ms a frame
+//     the overlay. (A cross-fade from a copy of the frame, WaffleMotion.reveal, costs about 10 ms a frame
 //     in WKWebView: no cheaper.)
-globalThis.AtriumPourAnim = (() => {
+globalThis.WafflePourAnim = (() => {
   const G = globalThis;
   const ANIMATE_MS = 250, SLOW_BOARD_MS = 8, STAGGER = .35, OUTLINE_FPS_MS = 33;
   const WAIT = 0, SOLVING = 1, READY = 2, REVEALING = 3, REVEALED = 4, PASS = 5;
   const now = () => G.performance?.now?.() ?? Date.now();
-  const M = () => G.AtriumMotion || null;
+  const M = () => G.WaffleMotion || null;
   const level = () => { try { return M()?.level?.() || "off"; } catch { return "off"; } };
-  const efficient = () => { try { return !!G.AtriumPower?.efficient?.(); } catch { return false; } };
-  const allowed = () => level() !== "off" && !efficient() && G.AtriumPower?.visible?.() !== false;
+  const efficient = () => { try { return !!G.WafflePower?.efficient?.(); } catch { return false; } };
+  const allowed = () => level() !== "off" && !efficient() && G.WafflePower?.visible?.() !== false;
   const ease = name => { try { return M()?.ease?.(name) || (t => t); } catch { return t => t; } };
   const dur = (name, fallback) => { try { const v = M()?.duration?.(name); return Number.isFinite(v) ? v : fallback; } catch { return fallback; } };
-  const host = () => G.AtriumNavHost || null;
+  const host = () => G.WaffleNavHost || null;
 
   let run = null, version = 0, anims = new WeakMap(), raf = 0, timer = 0, overlayAt = 0, attached = false;
   const stats = {runs: 0, animated: 0, frames: 0, boardFrames: 0, overlayFrames: 0, reveals: 0, cheapReveals: 0, maxTickMs: 0, lastTickMs: 0, slowTicks: 0};
@@ -59,7 +59,7 @@ globalThis.AtriumPourAnim = (() => {
   }
   function outlineOf(item) {
     let pts = null;
-    try { pts = G.AtriumPolygonPour?.outline?.(item) || item?.points || item?.outline; } catch { pts = item?.points; }
+    try { pts = G.WafflePolygonPour?.outline?.(item) || item?.points || item?.outline; } catch { pts = item?.points; }
     if (!Array.isArray(pts) || pts.length < 3) return null;
     const xy = new Float64Array(pts.length * 2);
     let n = 0;
@@ -204,8 +204,8 @@ globalThis.AtriumPourAnim = (() => {
 
   // ---------------------------------------------------------------- the frame loop
   function slowBoard() {
-    try { if (G.AtriumCanvasGPU?.status?.()?.renderer === "gpu") return false; } catch { /* no GPU module */ }
-    return (G.AtriumCanvasFast?.lastBoardMs?.() || 0) > SLOW_BOARD_MS;
+    try { if (G.WaffleCanvasGPU?.status?.()?.renderer === "gpu") return false; } catch { /* no GPU module */ }
+    return (G.WaffleCanvasFast?.lastBoardMs?.() || 0) > SLOW_BOARD_MS;
   }
   function startReveal(R, s, t, backlog, cheap) {
     s.phase = REVEALING; s.start = t; s.p = 0;
@@ -293,7 +293,7 @@ globalThis.AtriumPourAnim = (() => {
   function note(t0) { const ms = now() - t0; stats.lastTickMs = ms; if (ms > stats.maxTickMs) stats.maxTickMs = ms; if (ms > SLOW_BOARD_MS) stats.slowTicks++; }
   function pump(slow = false) {
     if (raf || timer || !run) return;
-    const frame = cb => { const P = G.AtriumPower; return P?.frame ? P.frame(cb) : typeof G.requestAnimationFrame === "function" ? G.requestAnimationFrame(cb) : setTimeout(cb, 16); };
+    const frame = cb => { const P = G.WafflePower; return P?.frame ? P.frame(cb) : typeof G.requestAnimationFrame === "function" ? G.requestAnimationFrame(cb) : setTimeout(cb, 16); };
     const current = run, draw = () => { if (run === current) tick(); };
     if (slow) { const wait = Math.max(0, OUTLINE_FPS_MS - (now() - overlayAt) - 8); timer = setTimeout(() => { timer = 0; raf = frame(draw) || 1; }, wait); }
     else raf = frame(draw) || 1;
@@ -370,7 +370,7 @@ globalThis.AtriumPourAnim = (() => {
     // Another document on screen: its frames never show the run, so the run ends there (the document keeps
     // whatever the pipeline commits).
     H.on?.("document", () => { if (run && !sameDoc(run, H.doc?.())) stop(); });
-    G.AtriumPower?.onChange?.(state => { if (!state.visible || state.efficient) stop(); });
+    G.WafflePower?.onChange?.(state => { if (!state.visible || state.efficient) stop(); });
   }
 
   return Object.freeze({begin, solving, needsPreview, preview, done, end, display, of, gpu, active, stop,

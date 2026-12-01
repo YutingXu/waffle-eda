@@ -8,7 +8,7 @@ require(appFile("zip.js"));
 require(appFile("sexpr.js"));
 require(appFile("worker-pool.js"));
 
-const P = globalThis.AtriumGerberParser;
+const P = globalThis.WaffleGerberParser;
 
 // 1. %AB aperture block, %SR nested step-and-repeat, %LM/%LR/%LS transforms, %AM 2/22/6, G91, X2 %TO.
 const extGerber = [
@@ -156,8 +156,8 @@ assert.equal(P.isCamFilename("notes.txt"), false, "generic notes.txt is excluded
 assert.equal(P.isCamFilename("Board-Plated.TXT"), true, "Plated.TXT recognized as CAM drill file");
 assert.equal(P.isCamFilename("Board-NonPlated.TXT"), true, "NonPlated.TXT recognized as CAM drill file");
 
-// 5. ZIP extraction via AtriumImportFormats.unzip (sexpr.js)
-const zipBytes = globalThis.AtriumZip.create([
+// 5. ZIP extraction via WaffleImportFormats.unzip (sexpr.js)
+const zipBytes = globalThis.WaffleZip.create([
   { name: "Copper_Top.GTL", data: extGerber },
   { name: "Plated.TXT", data: drlText },
   { name: "Board-DrillReport.txt", data: "Tool Report" },

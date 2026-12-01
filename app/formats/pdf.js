@@ -1,20 +1,20 @@
 "use strict";
-// AtriumPDF: a small, dependency-free vector PDF writer. Pages are display lists
+// WafflePDF: a small, dependency-free vector PDF writer. Pages are display lists
 // in PDF points, Y down; print.js adds the recording CanvasRenderingContext2D
-// (AtriumPDF.recorder) that turns the editor's own renderer into such lists,
-// and AtriumPDF.svg for previews.
+// (WafflePDF.recorder) that turns the editor's own renderer into such lists,
+// and WafflePDF.svg for previews.
 //
-//   const pdf = AtriumPDF.document({title}), p = pdf.page(w, h, list);
+//   const pdf = WafflePDF.document({title}), p = pdf.page(w, h, list);
 //   pdf.link(p, [x0, y0, x1, y1], {page, x, y} | {uri}); pdf.outline(tree);
 //   pdf.bytes() -> Uint8Array
 // Text uses the standard 14 fonts with WinAnsi encoding; other characters are
 // drawn as stroke-font outlines. Once pdf-fonts.js registers an embedded font
-// (AtriumPDF.useFont), all text is written in it instead: a subset Type 0 font
+// (WafflePDF.useFont), all text is written in it instead: a subset Type 0 font
 // with a ToUnicode map, so every character stays selectable Unicode text.
 // tiles()/shift() split a page larger than the paper over several sheets.
 // Streams use a built-in deflate, so output is
 // synchronous and deterministic: the same pages give the same bytes.
-globalThis.AtriumPDF = (() => {
+globalThis.WafflePDF = (() => {
   const TAU = Math.PI * 2;
 
   // ------------------------------------------------------------ zlib deflate
@@ -82,24 +82,24 @@ globalThis.AtriumPDF = (() => {
   const winAnsi = u => u >= 32 && u <= 126 || u >= 0xa0 && u <= 0xff ? u : CP1252[u];
   const pendingTypefaces=[];
   function registerTypeface(family, getBytes, options) {
-    if (globalThis.AtriumPDFFonts?.registerTypeface) return AtriumPDFFonts.registerTypeface(family,getBytes,options);
+    if (globalThis.WafflePDFFonts?.registerTypeface) return WafflePDFFonts.registerTypeface(family,getBytes,options);
     pendingTypefaces.push([family,getBytes,options]);
   }
   function fontOf(css) {
-    if (pendingTypefaces.length && globalThis.AtriumPDFFonts?.registerTypeface)
-      for (const entry of pendingTypefaces.splice(0)) AtriumPDFFonts.registerTypeface(...entry);
+    if (pendingTypefaces.length && globalThis.WafflePDFFonts?.registerTypeface)
+      for (const entry of pendingTypefaces.splice(0)) WafflePDFFonts.registerTypeface(...entry);
     const m = /([\d.]+)px\s*(.*)$/.exec(css || "") || [0, 10, "sans-serif"], pre = css.slice(0, css.indexOf(m[0]) >>> 0);
     const fam = m[2], bold = /\bbold|\b[6-9]00\b/.test(pre) ? "B" : "";
     const first = fam.split(",")[0], requestedWeight = Number(/\b([1-9]00)\b/.exec(pre)?.[1]) || (bold ? 700 : 400);
     const style = /\b(?:italic|oblique)\b/.test(pre) ? "italic" : "normal";
-    const face = globalThis.AtriumPDFFonts?.matchTypeface?.(first,requestedWeight,style);
+    const face = globalThis.WafflePDFFonts?.matchTypeface?.(first,requestedWeight,style);
     if (face) return {key:face.key,size:+m[1]||10,synthBold:requestedWeight>=600 && face.weight<600,synthItalic:style==="italic" && face.style==="normal"};
     const base = /mono|courier|consol|menlo|code/i.test(first) ? "C" : /sans|helvetica|arial|system-ui|inter/i.test(first) ? "H" : /times|serif|georgia|roman|garamond/i.test(fam) ? "T" : "H";
     return {key: base === "H" ? "H" + bold : base + bold, size: +m[1] || 10};
   }
   // Characters outside WinAnsi (Ω, ≤, Greek…) draw as outlined stroke glyphs.
   const G = .7 / 6, GADV = .62;
-  const strokeGlyph = ch => globalThis.AtriumPCBText?.glyph?.(ch) || null;
+  const strokeGlyph = ch => globalThis.WafflePCBText?.glyph?.(ch) || null;
   // Embedded Unicode font (pdf-fonts.js registers DejaVu Sans). While one is set, text in every
   // family is measured and written with it: runs carry glyph IDs (g) and font key U (UB bold).
   let embedded = null;
@@ -118,7 +118,7 @@ globalThis.AtriumPDF = (() => {
     return {runs: out, width: x};
   }
   function runs(text, key) {
-    const face = globalThis.AtriumPDFFonts?.typeface?.(key);
+    const face = globalThis.WafflePDFFonts?.typeface?.(key);
     if (face) return unicodeRuns(text,face.font(),key);
     if (embedded) return unicodeRuns(text,embedded,key.endsWith("B") ? "UB" : "U");
     const out = []; let cur = null, x = 0;
@@ -156,7 +156,7 @@ globalThis.AtriumPDF = (() => {
 
   // ------------------------------------------------------------ Path2D
   // The recorder (Path2D wrapper) is path-record.js, loaded before any drawing.
-  const {REC, NAMES, NARGS, radius} = globalThis.AtriumPathRecord;
+  const {REC, NAMES, NARGS, radius} = globalThis.WafflePathRecord;
 
   // ------------------------------------------------------------ PDF writer
   const N = v => String(Math.round(v * 100) / 100);
@@ -208,14 +208,14 @@ globalThis.AtriumPDF = (() => {
       alpha(op.a);
       if (op.k === "math") {
         set("f", rgb, rgb + " rg");
-        AtriumMathPDF.content(op,res,out,utf16);
+        WaffleMathPDF.content(op,res,out,utf16);
         continue;
       }
       if (op.k === "t") {
         const tm = op.m.map(v => String(Math.round(v * 1e4) / 1e4)).join(" ") + " Tm ";
         if (op.g) {
           // Embedded font: hex glyph IDs (Identity-H). Bold is fill plus a thin stroke of the same ink.
-          const face = globalThis.AtriumPDFFonts?.typeface?.(op.f);
+          const face = globalThis.WafflePDFFonts?.typeface?.(op.f);
           let key = "U", glyphs = res.glyphs;
           if (face) {
             let usage = res.faces.get(face.key);
@@ -397,7 +397,7 @@ globalThis.AtriumPDF = (() => {
         });
         const fonts = [...res.font].sort().map(k => {
           const n = alloc();
-          if (k === "M") objs[n-1] = type0(res.math.unicode,alloc,objs,stream,ref,AtriumMathPDF.font(),res.math.glyphs);
+          if (k === "M") objs[n-1] = type0(res.math.unicode,alloc,objs,stream,ref,WaffleMathPDF.font(),res.math.glyphs);
           else objs[n - 1] = k === "U" ? type0(res.glyphs, alloc, objs, stream, ref) : "<< /Type /Font /Subtype /Type1 /BaseFont /" + BASE[k] + " /Encoding /WinAnsiEncoding >>";
           return "/" + k + " " + ref(n);
         });

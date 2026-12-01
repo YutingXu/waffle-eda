@@ -10,7 +10,7 @@
 // Run: scripts/test-jsc.sh waivers   (or node tests/checks/waivers.cjs)
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "sch-objects", "hierarchy", "net-ties", "messages", "erc", "eco", "insights", "checks", "waivers", "drc-waivers", "diff"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const W = AtriumWaivers, K = AtriumChecks, A = Atrium, DW = AtriumDRCWaivers;
+const W = WaffleWaivers, K = WaffleChecks, A = Waffle, DW = WaffleDRCWaivers;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
 const clone = v => JSON.parse(JSON.stringify(v));
@@ -126,24 +126,24 @@ test("diffs: muting a hint check is a waiver change", () => {
   const a = A.project("P"), b = clone(a);
   a.insights = {version: 1, dismissed: {}, muted: {}};
   b.insights = {version: 1, dismissed: {}, muted: {decoupling: {date: "2026-11-20"}}};
-  const c = AtriumDiff.compare(a, clone(b)).changes.filter(x => x.category === "waivers");
+  const c = WaffleDiff.compare(a, clone(b)).changes.filter(x => x.category === "waivers");
   assert.equal(c.length, 1); assert.match(c[0].text, /Waiver added: All “decoupling” hints/);
 });
 
 test("diffs: waivers added, removed, changed and stale", () => {
   const {p, board} = fixture(), before = clone(p);
   W.waive(p, clearance(.15, board), {note: "first", author: "A"});
-  let changes = AtriumDiff.compare(before, p).changes.filter(c => c.category === "waivers");
+  let changes = WaffleDiff.compare(before, p).changes.filter(c => c.category === "waivers");
   assert.deepEqual(changes.map(c => c.kind), ["waiver.added"]); assert.match(changes[0].text, /first · A/); assert.equal(changes[0].severity, "electrical");
-  assert.ok(!AtriumDiff.compare(before, p).changes.some(c => c.kind === "document.setting" && c.fields.includes("drcWaivers")), "no raw field diff");
+  assert.ok(!WaffleDiff.compare(before, p).changes.some(c => c.kind === "document.setting" && c.fields.includes("drcWaivers")), "no raw field diff");
   const mid = clone(p);
   board.drcWaivers[0].note = "second";
   W.waive(p, K.fromERC({class: "Warning", check: "unconnectedPins", text: "Unconnected pin U1-1", documentId: p.documents[0].id, objectId: "u1"}), {holds: "until-changed"});
   p.documents[0].items[0].text = "N9";
-  changes = AtriumDiff.compare(mid, p).changes.filter(c => c.category === "waivers");
+  changes = WaffleDiff.compare(mid, p).changes.filter(c => c.category === "waivers");
   assert.deepEqual(changes.map(c => c.kind).sort(), ["waiver.added", "waiver.changed", "waiver.stale"]);
   board.drcWaivers = [];
-  assert.deepEqual(AtriumDiff.compare(mid, p).changes.filter(c => c.category === "waivers").map(c => c.kind).sort(), ["waiver.added", "waiver.removed", "waiver.stale"]);
+  assert.deepEqual(WaffleDiff.compare(mid, p).changes.filter(c => c.category === "waivers").map(c => c.kind).sort(), ["waiver.added", "waiver.removed", "waiver.stale"]);
 });
 
 console.log(passed + " waivers tests passed");

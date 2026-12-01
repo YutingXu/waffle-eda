@@ -44,7 +44,7 @@ function nativeModel({dir, manifest}) {
     }
   })(dir, "");
   const opened = P._native.open({manifest, members}, b => new Uint8Array(zlib.gunzipSync(b)));
-  return Atrium.validate(AtriumTranslatorProvenance.toLegacy(opened, opened.manufacturing));
+  return Waffle.validate(WaffleTranslatorProvenance.toLegacy(opened, opened.manufacturing));
 }
 
 // ------------------------------------------------------------------ untouched objects
@@ -190,8 +190,8 @@ function altiumLockChecks(prefix, after, model) {
 // ------------------------------------------------------------------ outputs
 function outputChecks(prefix, model, saved, sameFormat) {
   const fixture = {...request.fixture, origin:"auto"};
-  const reread = AtriumTranslators.import([saved], {name:request.fixture.id, source_rules:"use"});
-  const again = Atrium.validate(AtriumTranslatorProvenance.toLegacy(reread.model, reread.provenance));
+  const reread = WaffleTranslators.import([saved], {name:request.fixture.id, source_rules:"use"});
+  const again = Waffle.validate(WaffleTranslatorProvenance.toLegacy(reread.model, reread.provenance));
   const a = P.generate(model, fixture, undefined).fab, b = P.generate(again, fixture, undefined).fab;
   const ext = name => (/\.([^.]+)$/.exec(name)?.[1] || "").toUpperCase(), out = [];
   const films = new Map(b.files.filter(f => f.kind === "gerber").map(f => [ext(f.name), f.content])), layers = {}, bad = [];
@@ -321,7 +321,7 @@ function eagleLockChecks(prefix, after, model) {
 
 // Each damages the saved Altium source copy the way a writer bug would, in its binary records.
 function altiumMutation(name, bytes, touched) {
-  const file = AtriumSourceFile.open(bytes), get = k => file.read(k), replacements = new Map();
+  const file = WaffleSourceFile.open(bytes), get = k => file.read(k), replacements = new Map();
   const blocks = b => { const out = [], v = new DataView(b.buffer, b.byteOffset, b.byteLength); for (let p = 0; p < b.length;) { const n = v.getUint32(p, true) & 0xffffff; out.push({at:p, end:p + 4 + n, text:Buffer.from(b.subarray(p + 4, p + 4 + n)).toString("latin1")}); p += 4 + n; } return out; };
   const records = b => { const out = [], v = new DataView(b.buffer, b.byteOffset, b.byteLength); for (let p = 0; p < b.length;) { const n = v.getUint32(p + 1, true) & 0xffffff; out.push({at:p, geom:p + 5, end:p + 5 + n}); p += 5 + n; } return out; };
   const field = (text, key) => (new RegExp("\\|" + key + "=([^|\\0]*)").exec(text) || [])[1];
@@ -369,7 +369,7 @@ function readSchFiles(files) {
 }
 
 function altiumSchMutation(name, bytes) {
-  const file = AtriumSourceFile.open(bytes), fh = file.read("FileHeader");
+  const file = WaffleSourceFile.open(bytes), fh = file.read("FileHeader");
   if (!fh) return null;
   const frames = altiumFrames(fh).frames.map(f => ({flag:f.flag, bytes:f.payload}));
   const textOf = b => Buffer.from(b).toString("latin1").replace(/\0+$/, "");

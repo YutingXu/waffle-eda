@@ -36,11 +36,11 @@ Page = ns["Page"]
 
 SETUP_DENSE = r"""(async()=>{
 for(const d of document.querySelectorAll('dialog[open]'))d.close();
-const H=AtriumNavHost;await AtriumLazy.need(["AtriumRouter","AtriumRouteSuggest"]);
-const {d,defs}=makeAtriumBenchmarkBoard(),R=AtriumRouter,ru=R.core.rulesFor(d);
+const H=WaffleNavHost;await WaffleLazy.need(["WaffleRouter","WaffleRouteSuggest"]);
+const {d,defs}=makeWaffleBenchmarkBoard(),R=WaffleRouter,ru=R.core.rulesFor(d);
 // 60 two-pin nets between resistors 3-12 mm apart whose pads are clear of other copper (the
 // generator overlaps some pads with other-net tracks; those connections have no legal route).
-const padAt=(part,num)=>{const fp=defs.get(part.def).footprint.pads.find(p=>String(p.number)===num);return Atrium.world([fp.x,fp.y],part);};
+const padAt=(part,num)=>{const fp=defs.get(part.def).footprint.pads.find(p=>String(p.number)===num);return Waffle.world([fp.x,fp.y],part);};
 const clear=(W,p,net)=>R.check(W,ru,{layer:"Top",width:.25,net,points:[p,[p[0]+.01,p[1]]]}).slack>=0;
 const rs=d.items.filter(i=>i.kind==="part"&&i.def==="std-r");let n=0;const used=new Set(),pairs=[];
 for(const a of rs){if(pairs.length>=120)break;if(used.has(a.id)||a.x<20||a.y<20)continue;
@@ -54,48 +54,48 @@ return JSON.stringify({nets:k});})()"""
 
 SETUP_PROJECT = r"""(async()=>{
 for(const d of document.querySelectorAll('dialog[open]'))d.close();
-const H=AtriumNavHost,p=JSON.parse(__PROJECT__);
+const H=WaffleNavHost,p=JSON.parse(__PROJECT__);
 const d=p.documents.find(x=>x.kind==="pcb"),defs=new Map(p.library.map(x=>[x.id,x]));
 // Rip every two-pin net's tracks and vias: the human-routed connections become unrouted.
 const pads=new Map();for(const it of d.items)if(it.kind==="part")for(const n of Object.values(it.pinNets||{}))if(n)pads.set(n,(pads.get(n)||0)+1);
 const two=new Set([...pads].filter(([n,c])=>c===2).map(([n])=>n));
 d.items=d.items.filter(i=>!((i.kind==="track"||i.kind==="via")&&two.has(i.net)));
 await H.replaceProject(p,{force:true});
-await AtriumLazy.need(["AtriumRouter","AtriumRouteSuggest"]);await new Promise(r=>setTimeout(r,600));
+await WaffleLazy.need(["WaffleRouter","WaffleRouteSuggest"]);await new Promise(r=>setTimeout(r,600));
 return JSON.stringify({nets:two.size});})()"""
 
-INSTRUMENT = r"""(()=>{const H=AtriumNavHost,c=H.canvas(),ctx=c.getContext("2d"),raf=window.requestAnimationFrame.bind(window),v=H.view(),r0=v.render;let rendered=false;
+INSTRUMENT = r"""(()=>{const H=WaffleNavHost,c=H.canvas(),ctx=c.getContext("2d"),raf=window.requestAnimationFrame.bind(window),v=H.view(),r0=v.render;let rendered=false;
 if(!window.__wrapped){window.__wrapped=1;v.render=function(...a){rendered=true;return r0.apply(this,a);};
 window.requestAnimationFrame=cb=>raf(ts=>{rendered=false;const t0=performance.now();cb(ts);if(!rendered)return;ctx.getImageData(0,0,1,1);__f.push(performance.now()-t0);});
 new PerformanceObserver(l=>{for(const e of l.getEntries())__long.push(e.duration);}).observe({entryTypes:["longtask"]});}
-window.__f=[];window.__long=[];AtriumRouteSuggest._state.lat.length=0;AtriumRouteSuggest._state.mainMs.length=0;
+window.__f=[];window.__long=[];WaffleRouteSuggest._state.lat.length=0;WaffleRouteSuggest._state.mainMs.length=0;
 H.setTool("route");H.redraw();
 const aw=(H.connections()?.airwires||[]).filter(w=>Math.hypot(w.to[0]-w.from[0],w.to[1]-w.from[1])>2);
 return JSON.stringify(aw.slice(0,40).map(w=>({net:w.net,from:w.from,to:w.to})));})()"""
 
 RESULT = r"""(()=>{const q=(a,p)=>{const s=a.slice().sort((x,y)=>x-y);return s.length?+s[Math.min(s.length-1,Math.floor(p*(s.length-1)))].toFixed(2):null;};
-const D=AtriumRouteSuggest.debug(),main=AtriumRouteSuggest._state.mainMs;const byKind={};for(const [k,v] of main){byKind[k]=Math.max(byKind[k]||0,v);}
+const D=WaffleRouteSuggest.debug(),main=WaffleRouteSuggest._state.mainMs;const byKind={};for(const [k,v] of main){byKind[k]=Math.max(byKind[k]||0,v);}
 return JSON.stringify({firstGhost:D.latency,frame:{n:__f.length,p50:q(__f,.5),p95:q(__f,.95),max:q(__f,1)},mainMax:byKind,mainTaskMax:+Math.max(0,...main.filter(m=>m[0]!=="index"&&m[0]!=="conventions").map(m=>m[1])).toFixed(2),
   oncePerEdit:{index:byKind.index||0,conventions:byKind.conventions||0},longTasks:__long.length,worker:D.worker,errors:__errs});})()"""
 
 
 def scr(p, w):
-    return json.loads(p.eval("(()=>{const H=AtriumNavHost,b=H.canvas().getBoundingClientRect(),s=H.view().worldToScreen(%s);return JSON.stringify([s[0]+b.left,s[1]+b.top]);})()" % json.dumps(w)))
+    return json.loads(p.eval("(()=>{const H=WaffleNavHost,b=H.canvas().getBoundingClientRect(),s=H.view().worldToScreen(%s);return JSON.stringify([s[0]+b.left,s[1]+b.top]);})()" % json.dumps(w)))
 
 
 def hover_all(p, wires, scale):
     found = 0
     for w in wires:
         mid = [(w["from"][0] * 0.7 + w["to"][0] * 0.3), (w["from"][1] * 0.7 + w["to"][1] * 0.3)]
-        p.eval("(()=>{const H=AtriumNavHost,v=H.view();v.restoreCamera({...v.camera(),cx:%f,cy:%f,scale:%f});H.redraw();return 1;})()" % (mid[0], mid[1], scale))
+        p.eval("(()=>{const H=WaffleNavHost,v=H.view();v.restoreCamera({...v.camera(),cx:%f,cy:%f,scale:%f});H.redraw();return 1;})()" % (mid[0], mid[1], scale))
         time.sleep(0.05)
         a = scr(p, [mid[0] + 1.5, mid[1] + 1.5]); b = scr(p, mid)
-        before = json.loads(p.eval("JSON.stringify(AtriumRouteSuggest.debug().latency.n)"))
+        before = json.loads(p.eval("JSON.stringify(WaffleRouteSuggest.debug().latency.n)"))
         for k in range(1, 7):     # approach the line at ~60 Hz
             p.mouse("mouseMoved", a[0] + (b[0] - a[0]) * k / 6, a[1] + (b[1] - a[1]) * k / 6); time.sleep(1 / 60)
         t_end = time.time() + 0.6
         while time.time() < t_end:
-            if json.loads(p.eval("JSON.stringify(AtriumRouteSuggest.debug().latency.n)")) > before: found += 1; break
+            if json.loads(p.eval("JSON.stringify(WaffleRouteSuggest.debug().latency.n)")) > before: found += 1; break
             time.sleep(0.01)
         p.mouse("mouseMoved", a[0] + 40, a[1] + 40); time.sleep(0.05)
     return found
@@ -110,7 +110,7 @@ def run(kind, tmp):
     p = Page("file://" + tmp + "/suggest.html", tmp)
     try:
         for _ in range(100):
-            if p.eval("!!globalThis.AtriumNavHost&&typeof makeAtriumBenchmarkBoard==='function'"): break
+            if p.eval("!!globalThis.WaffleNavHost&&typeof makeWaffleBenchmarkBoard==='function'"): break
             time.sleep(.1)
         time.sleep(1.5)
         if kind == "dense":
@@ -143,7 +143,7 @@ def screenshots(p, wires, scale):
     w = max(wires[:12], key=lambda w: abs(w["to"][0] - w["from"][0]) + abs(w["to"][1] - w["from"][1]))
     cx, cy = (w["from"][0] + w["to"][0]) / 2, (w["from"][1] + w["to"][1]) / 2
     span = max(abs(w["to"][0] - w["from"][0]), abs(w["to"][1] - w["from"][1]), 8)
-    p.eval("(()=>{const H=AtriumNavHost,v=H.view();v.restoreCamera({...v.camera(),cx:%f,cy:%f,scale:%f});H.redraw();return 1;})()" % (cx, cy, min(40, 900 / span)))
+    p.eval("(()=>{const H=WaffleNavHost,v=H.view();v.restoreCamera({...v.camera(),cx:%f,cy:%f,scale:%f});H.redraw();return 1;})()" % (cx, cy, min(40, 900 / span)))
     time.sleep(0.2)
     mid = [(w["from"][0] * 0.75 + w["to"][0] * 0.25), (w["from"][1] * 0.75 + w["to"][1] * 0.25)]
     a, b = scr(p, [mid[0] + 1, mid[1] + 1]), scr(p, mid)
@@ -151,7 +151,7 @@ def screenshots(p, wires, scale):
     time.sleep(0.25)
     out.append(save(p, os.path.join(shots, "suggest-1-ghost.png")))
     key = lambda k, code, kc, mods=0: [p.call("Input.dispatchKeyEvent", type=t, key=k, code=code, windowsVirtualKeyCode=kc, modifiers=mods) for t in ("rawKeyDown", "keyUp")]
-    p.eval("AtriumNavHost.canvas().focus(),1")
+    p.eval("WaffleNavHost.canvas().focus(),1")
     key("Tab", "Tab", 9, 8); time.sleep(0.12)   # Shift+Tab: next alternative
     out.append(save(p, os.path.join(shots, "suggest-2-alternative.png")))
     key("Tab", "Tab", 9, 8); key("Tab", "Tab", 9, 8); time.sleep(0.12)   # back round to the first (3 alternatives) or onward
@@ -159,7 +159,7 @@ def screenshots(p, wires, scale):
     out.append(save(p, os.path.join(shots, "suggest-3-accept-settle.png")))
     time.sleep(0.5)                                # the next connection nearby is suggested
     out.append(save(p, os.path.join(shots, "suggest-4-next.png")))
-    state = json.loads(p.eval("JSON.stringify({undo:AtriumNavHost.undoSteps().history.length,visible:AtriumRouteSuggest.visible(),status:document.getElementById('status')?.textContent||''})"))
+    state = json.loads(p.eval("JSON.stringify({undo:WaffleNavHost.undoSteps().history.length,visible:WaffleRouteSuggest.visible(),status:document.getElementById('status')?.textContent||''})"))
     out.append(state)
     return out
 

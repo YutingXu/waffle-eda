@@ -1,12 +1,12 @@
 "use strict";
 
-globalThis.AtriumTableQuery = (() => {
-  const G=globalThis,T=G.AtriumTableData;
+globalThis.WaffleTableQuery = (() => {
+  const G=globalThis,T=G.WaffleTableData;
   const liveTables=new WeakMap();
-  const rowId=row=>"q"+G.AtriumSourceFile.sha256(new TextEncoder().encode(JSON.stringify([
+  const rowId=row=>"q"+G.WaffleSourceFile.sha256(new TextEncoder().encode(JSON.stringify([
     row.documentId??row.docId,row.kind,row.ownerId??null,row.id,row.instanceId??null,row.pin??null])));
   function definition(scope,documentId,fields,s) {
-    if(!(T.savedQueryScope(scope) || G.AtriumDesignQueryRecord.valid(scope))||typeof documentId!=="string"||!documentId ||
+    if(!(T.savedQueryScope(scope) || G.WaffleDesignQueryRecord.valid(scope))||typeof documentId!=="string"||!documentId ||
       !Array.isArray(fields)||!fields.length||fields.length>32 || new Set(fields.map(f=>f.columnId)).size!==fields.length ||
       fields.some(f=>!T.index(s).columns.has(f.columnId)||typeof f.field!=="string"||!f.field||f.field.length>128))
       throw Error("Choose a document, a valid query and distinct table columns.");
@@ -14,11 +14,11 @@ globalThis.AtriumTableQuery = (() => {
   }
   function failure(code,message) { return {complete:false,diagnostic:{code,message}}; }
   async function queryService(options) {
-    const enabled = options.queryEnabled ?? (() => G.AtriumPrefs?.get("butter.query") === true);
+    const enabled = options.queryEnabled ?? (() => G.WafflePrefs?.get("butter.query") === true);
     if (!(typeof enabled === "function" ? enabled() : enabled === true))
       return failure("disabled","Design queries are turned off in this profile's settings.");
-    const service = G.AtriumQueryService ?? (G.AtriumLazy?.modules().includes("AtriumQueryService") ?
-      await G.AtriumLazy.need("AtriumQueryService") : null);
+    const service = G.WaffleQueryService ?? (G.WaffleLazy?.modules().includes("WaffleQueryService") ?
+      await G.WaffleLazy.need("WaffleQueryService") : null);
     return service ? {service,enabled} : failure("missing-queries","The saved query service is unavailable.");
   }
   function savedQuery(ready,id,documentId,options) {
@@ -47,7 +47,7 @@ globalThis.AtriumTableQuery = (() => {
       return {ok:true,query:definition({savedQueryId},documentId,fields,s)};
     }
     const record=s.query?.documentId===documentId && s.query.scope.source===source ? s.query.scope : {languageVersion:1,source};
-    const api=G.AtriumDesignQuery,ctx=api.context(project,doc,{...options,project,doc});
+    const api=G.WaffleDesignQuery,ctx=api.context(project,doc,{...options,project,doc});
     const prepared=await api.prepare(record,ctx);if(!prepared.ok)return prepared;
     if(!prepared.plan.authorized())return {ok:false,diagnostics:[{code:"denied",message:"The requested design scope is unavailable."}]};
     const badField=Array.isArray(fields) && fieldError(ctx,prepared.plan.kind,fields.map(f=>f?.field).filter(f=>typeof f==="string"));
@@ -59,13 +59,13 @@ globalThis.AtriumTableQuery = (() => {
     const magnitude=v.magnitude??v.value;
     if(Number.isFinite(magnitude))return [magnitude,v.unit||""].join(" ").trim();return "";}
   async function authoredMatches(q,doc,fields,options) {
-    const api=G.AtriumDesignQuery;
+    const api=G.WaffleDesignQuery;
     const ctx=api.context(options.project,doc,options),checked=await api.prepare(q.scope,ctx);
     if(!checked.ok)return {complete:false,diagnostic:checked.diagnostics[0]};
     if(!checked.plan.authorized())return {complete:false,diagnostic:{code:"denied",message:"The requested design scope is unavailable."}};
     const badField=fieldError(ctx,checked.plan.kind,fields);
     if(badField)return {complete:false,diagnostic:badField};
-    const index=await G.AtriumDesignQueryIndex.documentIndex(options.project,doc,ctx,checked.plan,options);
+    const index=await G.WaffleDesignQueryIndex.documentIndex(options.project,doc,ctx,checked.plan,options);
     if(index.diagnostic)return index;
     options.onProjection?.({doc,plan:checked.plan,context:ctx});
     return checked.plan.run(index,{...options,fields,limit:1000});
@@ -129,13 +129,13 @@ globalThis.AtriumTableQuery = (() => {
   function projected(s,{project,host,revision}) {
     let entries=liveTables.get(project);
     if(!entries)liveTables.set(project,entries=new WeakMap());
-    const enabled=G.AtriumPrefs?.get("butter.query")===true, prior=entries.get(s);
+    const enabled=G.WafflePrefs?.get("butter.query")===true, prior=entries.get(s);
     if(prior?.host===host && prior.enabled===enabled && (prior.revision===revision || prior.current?.()))return prior.result;
     const getRevision=()=>host.revision();
-    const isCurrent=()=>host.project()===project && getRevision()===revision && G.AtriumPower?.visible()!==false;
+    const isCurrent=()=>host.project()===project && getRevision()===revision && G.WafflePower?.visible()!==false;
     const checks=[],fields=s.query.fields.map(f=>f.field);
     const onProjection=({doc,plan,context})=>checks.push(
-      G.AtriumDesignQueryIndex.localProjectionCurrent?.(project,doc,plan,fields,context) || null);
+      G.WaffleDesignQueryIndex.localProjectionCurrent?.(project,doc,plan,fields,context) || null);
     const result=refresh(s,{project,revision,defs:host.defs?.(),getRevision,isCurrent,onProjection});
     const entry={host,revision,enabled,result};
     entries.set(s,entry);
@@ -150,9 +150,9 @@ globalThis.AtriumTableQuery = (() => {
     const removed=new Set(s.rows.filter(r=>r.removed).map(r=>r.id));
     if(!removed.size)return s;
     const rows=s.rows.filter(r=>!removed.has(r.id));
-    if(!rows.length)rows.push({id:G.Atrium.id(),queryEmpty:true});
+    if(!rows.length)rows.push({id:G.Waffle.id(),queryEmpty:true});
     return T.validate({...s,rows,headerRows:Math.min(s.headerRows,rows.length),cells:s.cells.filter(c=>!removed.has(c.rowId)),merges:s.merges.filter(m=>!m.rows.some(r=>removed.has(r)))});
   }
   return Object.freeze({author,definition,refresh,projected,clearRemoved,rowId});
 })();
-if(typeof module!=="undefined")module.exports=globalThis.AtriumTableQuery;
+if(typeof module!=="undefined")module.exports=globalThis.WaffleTableQuery;

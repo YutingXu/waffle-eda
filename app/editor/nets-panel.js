@@ -7,12 +7,12 @@
 // are stored on the board (`doc.netColors`) and are undoable. F5 toggles the override.
 //
 // Headless API (pure):
-//   AtriumNetsPanel.summary(doc, defs, {connections, lengths, classes, hierarchy, instanceId}) → rows
-//   AtriumNetsPanel.classOf(classes) → net → class name
-//   AtriumNetsPanel.classColours(rows, palette) → {net: colour} for "colour by class"
-globalThis.AtriumNetsPanel = (() => {
-  const C = globalThis.AtriumNavCommon;
-  const A = () => globalThis.Atrium;
+//   WaffleNetsPanel.summary(doc, defs, {connections, lengths, classes, hierarchy, instanceId}) → rows
+//   WaffleNetsPanel.classOf(classes) → net → class name
+//   WaffleNetsPanel.classColours(rows, palette) → {net: colour} for "colour by class"
+globalThis.WaffleNetsPanel = (() => {
+  const C = globalThis.WaffleNavCommon;
+  const A = () => globalThis.Waffle;
   let collator;
   const compare = (a, b) => (collator ??= new Intl.Collator("en", {numeric:true})).compare(a, b);
   // Distinct, saturated colours that read on the dark board and against copper.
@@ -33,7 +33,7 @@ globalThis.AtriumNetsPanel = (() => {
   } = {}) {
     const cls = classOf(classes), rows = [];
     if (doc.kind === "pcb") {
-      const conn = connections || globalThis.AtriumConnectivity?.inspect(doc, defs);
+      const conn = connections || globalThis.WaffleConnectivity?.inspect(doc, defs);
       const seen = new Set();
       for (const n of conn?.nets || []) {
         seen.add(n.name);
@@ -96,14 +96,14 @@ globalThis.AtriumNetsPanel = (() => {
     override = !!on;
     try {globalThis.localStorage?.setItem("atrium-net-colours", override ? "1" : "0");} catch {}
     C.setChecked("net-colours", override);
-    globalThis.AtriumNetsTable?.syncOverride(override);
+    globalThis.WaffleNetsTable?.syncOverride(override);
     host?.invalidate();
-    const key = globalThis.AtriumKeymap?.hintFor("net-colours", "pcb");
+    const key = globalThis.WaffleKeymap?.hintFor("net-colours", "pcb");
     host?.info("Net colour override " + (override ? "on" : "off") + (key ? " (" + key + ")" : ""));
   }
   function withTable(use) {
-    if (globalThis.AtriumNetsTable) return use(AtriumNetsTable);
-    return globalThis.AtriumLazy?.need("AtriumNetsTable").then(use, e => host?.info(e.message));
+    if (globalThis.WaffleNetsTable) return use(WaffleNetsTable);
+    return globalThis.WaffleLazy?.need("WaffleNetsTable").then(use, e => host?.info(e.message));
   }
   function toggle(show) {return withTable(t => t.toggle(host, show));}
   function reveal(net) {return withTable(t => t.reveal(host, net));}
@@ -114,15 +114,15 @@ globalThis.AtriumNetsPanel = (() => {
     host.registerAction("net-colours", () => setOverride(!override));
     host.addRenderer(d => {
       if (d.kind !== "pcb" || !override) return null;
-      const map = colors(d), keys = Object.keys(map), previewing = globalThis.AtriumNetsTable?.preview();
+      const map = colors(d), keys = Object.keys(map), previewing = globalThis.WaffleNetsTable?.preview();
       if (!keys.length && !previewing) return null;
       const m = new Map(keys.map(k => [k, map[k]]));
       if (previewing) m.set(previewing.net, previewing.value);
       return {netColors:m};
     });
-    for (const event of ["change", "document", "folder-owner"]) host.on(event, () => globalThis.AtriumNetsTable?.schedule());
-    host.on("move-end", () => globalThis.AtriumNetsTable?.resume());
-    host.on("highlight", () => globalThis.AtriumNetsTable?.highlight());
+    for (const event of ["change", "document", "folder-owner"]) host.on(event, () => globalThis.WaffleNetsTable?.schedule());
+    host.on("move-end", () => globalThis.WaffleNetsTable?.resume());
+    host.on("highlight", () => globalThis.WaffleNetsTable?.highlight());
     if (typeof document === "undefined") return;
     C.setChecked("net-colours", override);
     const syncUnrouted = () => C.setChecked("unrouted", host.showUnrouted());
@@ -131,5 +131,5 @@ globalThis.AtriumNetsPanel = (() => {
   C?.ready(attach);
 
   return {summary, filterRows, ensureSchematicProject, classOf, classColours, PALETTE, colors, toggle, reveal, setOverride, override:() => override, attach,
-    isOpen:() => globalThis.AtriumNetsTable?.isOpen() || false, rows:() => globalThis.AtriumNetsTable?.rows() || []};
+    isOpen:() => globalThis.WaffleNetsTable?.isOpen() || false, rows:() => globalThis.WaffleNetsTable?.rows() || []};
 })();

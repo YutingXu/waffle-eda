@@ -1,6 +1,6 @@
 "use strict";
-globalThis.AtriumKiCadSchematic = (() => {
-  const A = Atrium, K = AtriumKiCad, q = K.quote;
+globalThis.WaffleKiCadSchematic = (() => {
+  const A = Waffle, K = WaffleKiCad, q = K.quote;
   // KiCad's Datasheet field, from a Datasheet or Datasheet URL parameter in any spelling (KiCad imports store
   // DATASHEET; Altium and Eagle imports keep "Datasheet" as written).
   const datasheet = def => {
@@ -112,7 +112,7 @@ globalThis.AtriumKiCadSchematic = (() => {
     const doc = typeof requested === "string" ? project.documents.find(d=>d.id===requested) : requested;
     if (doc?.kind !== "schematic") throw Error("Choose a schematic sheet to export.");
     const defs = new Map(project.library.map(d=>[d.id,d])), diagnostics = new Set(doc.notes || []);
-    const notebookValues = globalThis.AtriumCalculationRecords, fidelity = [];
+    const notebookValues = globalThis.WaffleCalculationRecords, fidelity = [];
     const evaluations = snapshot || notebookValues?.frozen(project,doc);
     const note = message => diagnostics.add(message), report = observer ? observer.diagnostics(note) : note, lib = new Map(), objects = [], entries = new Map();
     const counts = {symbols:0, pins:0, wires:0, junctions:0, labels:0, graphics:0, librarySymbols:0};
@@ -132,7 +132,7 @@ globalThis.AtriumKiCadSchematic = (() => {
       if (part.refAt) positions.push(A.world(part.refAt,part));
       if (part.valueAt) positions.push(A.world(part.valueAt,part));
     }
-    const box = A.bounds(positions), layout = globalThis.AtriumSchematicOutput?.page(doc,defs,"kicad");
+    const box = A.bounds(positions), layout = globalThis.WaffleSchematicOutput?.page(doc,defs,"kicad");
     // A common whole-grid translation keeps negative SchDoc coordinates on the
     // page and preserves the grid phase of the source drawing.
     const offset = layout ? [-layout.left,-layout.top] : box.slice(0,2).map(v=>rounded(Math.ceil((16-v)/1.27)*1.27));
@@ -178,7 +178,7 @@ globalThis.AtriumKiCadSchematic = (() => {
         if(art?.type==="image"){
           const center=page([(box[0]+box[2])/2,(box[1]+box[3])/2]);
           const bytes=Uint8Array.from(atob(art.data),c=>c.charCodeAt(0));
-          const density=globalThis.AtriumSexpr?.pngInfo(bytes)?.ppi||300;
+          const density=globalThis.WaffleSexpr?.pngInfo(bytes)?.ppi||300;
           const size=(box[2]-box[0])*density/(25.4*art.width);
           objects.push("(image (at "+point(center)+") (scale "+size.toFixed(9)+") "+stamp(i.id)+" (data "+
             art.data.match(/.{1,76}/g).map(q).join("\n    ")+"))");
@@ -200,7 +200,7 @@ globalThis.AtriumKiCadSchematic = (() => {
         addLabel(i.text,page([i.x,i.y]),i.id,Math.round(angle/90)*90%360);
         if(angle%90)report("Net-label text rotations were rounded to the nearest KiCad cardinal angle.");
       }else if(i.kind==="label"){
-        objects.push("(text "+q(i.text)+" "+pos(page([i.x,i.y]),observer?.precision?.angle(i) ?? globalThis.AtriumTranslatorPrecision?.angle(i.angle) ?? positiveAngle(-(i.angle||0)))+" "+effects(i.size||1.6,"left bottom")+" "+stamp(i.id)+")");counts.graphics++;
+        objects.push("(text "+q(i.text)+" "+pos(page([i.x,i.y]),observer?.precision?.angle(i) ?? globalThis.WaffleTranslatorPrecision?.angle(i.angle) ?? positiveAngle(-(i.angle||0)))+" "+effects(i.size||1.6,"left bottom")+" "+stamp(i.id)+")");counts.graphics++;
       }else if(i.kind==="graphic"){
         const ps=i.points.map(page);
         if((i.closed||i.fill)&&!same(ps[0],ps.at(-1)))ps.push(ps[0]);
@@ -267,7 +267,7 @@ globalThis.AtriumKiCadSchematic = (() => {
         const at=page([i.x,i.y]),child=project.documents.find(d=>d.id===i.sheet);
         const file=(child?(observer?.fileStem?.(child)||K.nameFor(child.name,"")):String(i.file||"sheet").replace(/\.[^.]*$/,""))+".kicad_sch";
         const pins=(i.entries||[]).map(e=>{
-          const pt=anchor(page(globalThis.AtriumSchObjects?AtriumSchObjects.entryPoint(i,e):[i.x,i.y+e.offset]));
+          const pt=anchor(page(globalThis.WaffleSchObjects?WaffleSchObjects.entryPoint(i,e):[i.x,i.y+e.offset]));
           const angle={left:180,right:0,top:90,bottom:270}[e.side]??180;
           return "(pin "+q(e.name)+" "+labelShape(e.io)+" "+pos(pt,angle)+" "+effects(1.27,e.side==="right"?"right":"left")+" "+stamp(i.id+"/"+e.id)+")";
         });
@@ -281,12 +281,12 @@ globalThis.AtriumKiCadSchematic = (() => {
       }else if(i.kind==="bus"){
         objects.push("(bus "+pts(i.points.map(page))+" "+stroke(0)+" "+stamp(i.id)+")");counts.wires++;
       }else if(i.kind==="busentry"){
-        const a=page([i.x,i.y]),b=page(globalThis.AtriumSchObjects?AtriumSchObjects.busEntryEnd(i):[i.x+2.54,i.y-2.54]);anchor(a);
+        const a=page([i.x,i.y]),b=page(globalThis.WaffleSchObjects?WaffleSchObjects.busEntryEnd(i):[i.x+2.54,i.y-2.54]);anchor(a);
         objects.push("(bus_entry (at "+point(a)+") (size "+point([b[0]-a[0],b[1]-a[1]])+") "+stroke(0)+" "+stamp(i.id)+")");counts.graphics++;
       }else if(i.kind==="noerc"){
         objects.push("(no_connect (at "+point(anchor(page([i.x,i.y])))+") "+stamp(i.id)+")");counts.graphics++;
       }else if(i.kind==="textframe" && i.math===true){
-        const value=globalThis.AtriumMath?.layout(i.text,{display:true}).plain || i.text;
+        const value=globalThis.WaffleMath?.layout(i.text,{display:true}).plain || i.text;
         objects.push("(text "+q(value)+" (at "+point(page([i.x,i.y]))+" 0) "+effects(i.size||3.5,"left top")+" "+stamp(i.id)+")");
         counts.graphics++;report("Equation "+i.id+" was converted to static text.");
       }else if(i.kind==="textframe"){
@@ -297,7 +297,7 @@ globalThis.AtriumKiCadSchematic = (() => {
           frameText = projected.text; fidelity.push(projected.fidelity); report(projected.message);
         }
         const rich=i.richText || i.math || i.widget || i.sticky || i.callout;
-        const note=rich && !i.calculation && globalThis.AtriumNotebook?.describe(project,doc,i);
+        const note=rich && !i.calculation && globalThis.WaffleNotebook?.describe(project,doc,i);
         if(rich)report(note?"Notebook content was exported as a static text box with its current field values.":"Notebook content used its plain-text projection because its field reader was unavailable.");
         objects.push("(text_box "+q(note?.text ?? frameText)+" (at "+point(page([i.x,i.y]))+" 0) (size "+rounded(i.w)+" "+rounded(i.h)+") "+stroke(0)+
           " (fill (type "+(i.note?"background":"none")+")) "+effects(i.size||1.27,"left top")+" "+stamp(i.id)+")");counts.graphics++;

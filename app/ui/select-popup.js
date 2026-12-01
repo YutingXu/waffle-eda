@@ -7,7 +7,7 @@
 // no room. It sits in the top layer inside the field's dialog (so a modal dialog's translate, the
 // page scroll and zoom do not move it), on whole device pixels. The <select> stays the source of
 // truth: choosing an option sets its value and fires input and change.
-globalThis.AtriumSelectPopup = (() => {
+globalThis.WaffleSelectPopup = (() => {
   const doc = globalThis.document, GAP = 2, EDGE = 8;
   let list = null, field = null, active = -1, rows = [], typed = "", typedAt = 0, cleanup = null;
 
@@ -165,7 +165,7 @@ globalThis.AtriumSelectPopup = (() => {
     box.addEventListener("focusout", blurred);
     // A select that leaves (a key the list passes on rebuilt the inspector, a module arrived) takes its
     // list with it at once: the list kept focus, so no focusout or press would come (ui/owner-layer.js).
-    globalThis.AtriumLayer?.watch(box, select, () => { if (list === box) close(false); });
+    globalThis.WaffleLayer?.watch(box, select, () => { if (list === box) close(false); });
     cleanup = () => {
       doc.removeEventListener("pointerdown", away, true);
       doc.removeEventListener("scroll", scrolled, true);

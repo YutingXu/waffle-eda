@@ -8,7 +8,7 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), path = re
 const root = path.join(__dirname, "../.."), read = f => fs.readFileSync(path.join(root, f), "utf8");
 
 require("../../app/editor/dock.js");
-const D = globalThis.AtriumDock;
+const D = globalThis.WaffleDock;
 const ids = L => Object.fromEntries(["left", "right", "bottom"].map(a => [a, L.areas[a].map(g => g.panels.join("+"))]));
 const previousDefault = {v:1, name:"Default", custom:false, areas:{
   left:[{panels:["projects"], auto:true}, {panels:["components", "library"]}], right:[{panels:["properties"]}],
@@ -91,7 +91,7 @@ const previousDefault = {v:1, name:"Default", custom:false, areas:{
   assert.ok(eager, "eager snippet before first paint");
   assert.ok(eager[0].length < 1200, "the eager snippet stays tiny: " + eager[0].length);
   assert.ok(html.indexOf(eager[0]) < html.indexOf('<main id="workbench"'), "it runs before the workbench is parsed");
-  assert.ok(/AtriumLazy\.register\("AtriumDock",\{scripts:\["editor\/dock\.js"\],css:\["editor\/dock\.css"\](?:,deps:\[[^\]]+\])?\}/.test(html), "dock.js is lazy");
+  assert.ok(/WaffleLazy\.register\("WaffleDock",\{scripts:\["editor\/dock\.js"\],css:\["editor\/dock\.css"\](?:,deps:\[[^\]]+\])?\}/.test(html), "dock.js is lazy");
   for (const a of ["layout-save", "layout-manage", "layout-default", "layout-schematic", "layout-pcb", "layout-review", "layout-auto", "move-panel", "zen-mode", "focus-pane-other"])
     assert.ok(html.includes('data-action="' + a + '"'), "Window menu has " + a);
   assert.ok(html.includes("<hr data-dock-user>"), "saved layouts have a place in Window › Layouts");

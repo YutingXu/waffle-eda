@@ -1,7 +1,7 @@
 "use strict";
 // Orders follow-up work after an edit frame. Each consumer reads the undo journal
 // from its own last applied cursor, so replacing work never discards model changes.
-globalThis.AtriumEditPipeline = (() => {
+globalThis.WaffleEditPipeline = (() => {
   const phases = Object.freeze({connectivity: 0, airwires: 1, pours: 2, rules: 3, idle: 4});
 
   function create(idle, visible, nextTask = callback => setTimeout(callback, 0), now = () => performance.now()) {
@@ -74,7 +74,7 @@ globalThis.AtriumEditPipeline = (() => {
       const token = {};
       const current = () => newest.get(key) === token;
       pending.get(key)?.span?.end("cancelled");
-      const span = globalThis.AtriumDiagnostics?.performance?.queue("editor", "request");
+      const span = globalThis.WaffleDiagnostics?.performance?.queue("editor", "request");
       const job = {key, phase: rank, callback, current, short, span};
       newest.set(key, token);
       pending.set(key, job);
@@ -100,7 +100,7 @@ globalThis.AtriumEditPipeline = (() => {
     }
     function supersede() {
       suspend();
-      if (globalThis.AtriumDiagnostics?.performance) {
+      if (globalThis.WaffleDiagnostics?.performance) {
         for (const job of pending.values()) job.span?.end("cancelled");
       }
       pending.clear();

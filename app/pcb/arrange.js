@@ -1,16 +1,16 @@
 "use strict";
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
 // Arrange Within Board / Arrange Within Rectangle (Tools › Component Placement), as in Altium.
 // A simple, fast packer: it puts the chosen footprints inside the board outline (or a picked
 // rectangle) without overlapping each other or the footprints already there. It is not the
-// placement optimiser (autoplace.js); with {optimise:true} and AtriumAutoplace loaded, the
+// placement optimiser (autoplace.js); with {optimise:true} and WaffleAutoplace loaded, the
 // packed result is handed to autoplace as the start for one short proposal.
 //
-//   AtriumArrange.plan(doc, defs, {ids, region:"board"|[x0,y0,x1,y1], gap, margin, project})
+//   WaffleArrange.plan(doc, defs, {ids, region:"board"|[x0,y0,x1,y1], gap, margin, project})
 //       -> {moves:[{id, ref, from:[x,y], to:[x,y]}], failed:[id], region:[x0,y0,x1,y1], clusters, ms}
-//   AtriumArrange.arrange(doc, defs, opts)   plan + apply in place; returns the plan plus {moved}
-//   AtriumArrange.unplaced(doc, defs)        ids of unlocked parts whose courtyard is not inside the outline
-//   AtriumArrange.command(action, ctx)       editor entry: "arrange-board" | "arrange-rect"
+//   WaffleArrange.arrange(doc, defs, opts)   plan + apply in place; returns the plan plus {moved}
+//   WaffleArrange.unplaced(doc, defs)        ids of unlocked parts whose courtyard is not inside the outline
+//   WaffleArrange.command(action, ctx)       editor entry: "arrange-board" | "arrange-rect"
 //
 // Method.
 //   1. Boxes: each footprint's courtyard (or pads and shapes when it has none) rotated to its
@@ -24,12 +24,12 @@ if (!globalThis.AtriumGeometry && typeof require === "function") require("../cor
 //      to the free spot nearest the top-left, reading order; each other part to the free spot
 //      nearest the centre of its already placed neighbours (weighted by shared nets).
 // Deterministic: no randomness, fixed iteration order. DOM-free except command().
-globalThis.AtriumArrange = (() => {
-  const A = () => globalThis.Atrium;
+globalThis.WaffleArrange = (() => {
+  const A = () => globalThis.Waffle;
   const EPS = 1e-9, MAX_CELLS = 400, MIN_STEP = 0.25;
   // net-intent.js (isSupply) when loaded; this regex is the fallback for one release (docs/design/net-intent.md §15).
   const POWER_RE = /^(GND|AGND|DGND|PGND|SGND|EARTH|VSS|VDD|VCC|VEE|VBAT|VBUS|VIN|VREF|\+?\d+V\d*|\+?\d+V|V\d+V\d*|-\d+V\d*)\b/i;
-  const POWER = {test: n => { const N = globalThis.AtriumNetIntent; return N?.isSupply ? N.isSupply(String(n ?? "")) : POWER_RE.test(n); }};
+  const POWER = {test: n => { const N = globalThis.WaffleNetIntent; return N?.isSupply ? N.isSupply(String(n ?? "")) : POWER_RE.test(n); }};
   const now = () => (globalThis.performance?.now ? performance.now() : Date.now());
   const r2 = v => Math.round(v * 20) / 20 + 0; // 0.05 mm, as ECO places
 
@@ -38,7 +38,7 @@ globalThis.AtriumArrange = (() => {
     for (const p of pts || []) { if (!Array.isArray(p)) continue; x0 = Math.min(x0, +p[0]); y0 = Math.min(y0, +p[1]); x1 = Math.max(x1, +p[0]); y1 = Math.max(y1, +p[1]); }
     return x0 <= x1 && y0 <= y1 ? [x0, y0, x1, y1] : null;
   }
-  const insidePoly = globalThis.AtriumGeometry.inRingAt;
+  const insidePoly = globalThis.WaffleGeometry.inRingAt;
   function edgeDist(p, poly) { let d = Infinity; for (let i = 0; i < poly.length; i++) d = Math.min(d, A().nearSegment(p, poly[i], poly[(i + 1) % poly.length])); return d; }
   const defsOf = (defs, project) => defs instanceof Map ? defs : new Map((project?.library || []).map(d => [d.id, d]));
 
@@ -59,7 +59,7 @@ globalThis.AtriumArrange = (() => {
 
   function outlineOf(doc) { return Array.isArray(doc?.outline) && doc.outline.length >= 3 ? doc.outline.map(p => [+p[0], +p[1]]) : null; }
   function cutoutsOf(doc) {
-    try { if (doc.boardShape && globalThis.AtriumBoardShape?.flatten) return AtriumBoardShape.flatten(doc.boardShape).cutouts || []; } catch { /* no shape */ }
+    try { if (doc.boardShape && globalThis.WaffleBoardShape?.flatten) return WaffleBoardShape.flatten(doc.boardShape).cutouts || []; } catch { /* no shape */ }
     return [];
   }
   function within(b, outline, margin) {
@@ -236,7 +236,7 @@ globalThis.AtriumArrange = (() => {
     const D = defsOf(defs, o.project), p = plan(doc, D, o);
     let moved = apply(doc, D, p.moves, o.project), optimised = false;
     // Optional: autoplace refines the packed result (one short proposal, scope selected).
-    const P = globalThis.AtriumAutoplace;
+    const P = globalThis.WaffleAutoplace;
     if (o.optimise && P?.propose && outlineOf(doc) && p.moves.length) {
       try {
         const res = P.propose(o.project, doc, D, {scope: "selected", components: p.moves.map(m => m.id), alternatives: 1, timeLimitMs: o.timeLimitMs || 800,
@@ -247,7 +247,7 @@ globalThis.AtriumArrange = (() => {
     }
     return {...p, moved, optimised};
   }
-  const plural = (n, w) => globalThis.AtriumI18n?.plural?.(n, w) ?? n + " " + w + (n === 1 ? "" : "s");
+  const plural = (n, w) => globalThis.WaffleI18n?.plural?.(n, w) ?? n + " " + w + (n === 1 ? "" : "s");
   function summary(r, where) {
     if (!r.moves.length && !r.failed.length) return r.locked?.length ? "Locked components are not moved." : "Nothing to arrange: every component is already inside the board. Select components to rearrange them.";
     return "Arranged " + plural(r.moved ?? r.moves.length, "component") + " " + where + (r.failed.length ? " · " + r.failed.length + " did not fit" : "") + (r.locked?.length ? " · " + r.locked.length + " locked" : "") + (r.optimised ? " · refined by Auto Place" : "") + ".";

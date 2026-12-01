@@ -1,12 +1,12 @@
 "use strict";
 
 // The parts of PCB text that most boards never draw, loaded with vectorize.js when a project
-// uses them (AtriumLazy.validatorsFor) or a text first asks for them: TrueType glyphs traced
+// uses them (WaffleLazy.validatorsFor) or a text first asks for them: TrueType glyphs traced
 // from the platform's canvas, Code 39 / Code 128 / QR barcodes and knockout (inverted) text.
 // pcb-text.js owns the layout and calls in here; until this file has loaded such text lays out
 // in the stroke font, uncached, and the editor redraws once it arrives.
-globalThis.AtriumPCBTextRich = (() => {
-  const V = () => globalThis.AtriumVectorize;
+globalThis.WafflePCBTextRich = (() => {
+  const V = () => globalThis.WaffleVectorize;
   const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 
   // ---------------------------------------------------------------------------
@@ -59,7 +59,7 @@ globalThis.AtriumPCBTextRich = (() => {
   // Replace the TrueType glyph source (tests, or a parsed font file):
   // {available(), metrics(key) -> {cap, descent}, advance(key, string) -> em,
   //  glyph(key, ch) -> [{outer, holes}] in em units, Y down from the baseline}.
-  function setGlyphSource(src) { ttSource = src; ttCache.clear(); ttMetrics.clear(); globalThis.AtriumPCBText?.clearCache(); }
+  function setGlyphSource(src) { ttSource = src; ttCache.clear(); ttMetrics.clear(); globalThis.WafflePCBText?.clearCache(); }
   const source = () => ttSource || (ttSource = canvasSource());
   const fontKey = p => p.family + "|" + (p.bold ? 1 : 0) + "|" + (p.italic ? 1 : 0);
   function ttGlyph(key, ch) {
@@ -418,7 +418,7 @@ globalThis.AtriumPCBTextRich = (() => {
         width = enc.width * m + 2 * quiet;
         if (b.text) {
           const th = Math.max(.5, Math.min(H * .22, enc.width * m / Math.max(1, text.length) * 1.1));
-          const l = globalThis.AtriumPCBText.layout(b.type === "code39" ? "*" + text.toUpperCase() + "*" : text, {height: th, width: th / 6, justify: "top-center", mirrored: false, lineSpacing: 0, strokeFont: p.strokeFont});
+          const l = globalThis.WafflePCBText.layout(b.type === "code39" ? "*" + text.toUpperCase() + "*" : text, {height: th, width: th / 6, justify: "top-center", mirrored: false, lineSpacing: 0, strokeFont: p.strokeFont});
           const gap = th * .35;
           for (const s of l.strokes) strokes.push({points: s.points.map(q => [q[0] + width / 2, q[1] + gap + th / 12]), width: th / 6});
           bottom = gap + th + th / 6;

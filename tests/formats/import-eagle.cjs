@@ -3,24 +3,24 @@
 // synthetic designs written for this test (MIT, like the rest of the repository).
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 for (const f of ["model", "sch-objects", "board-shape", "board-shape-sources", "stackup", "polygon-pour", "kicad-export", "sexpr", "import-eagle", "net-intent", "signals", "rules", "import-link", "library-pairing", "library-panel"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
-const A = Atrium, I = AtriumImportFormats, enc = new TextEncoder();
+const A = Waffle, I = WaffleImportFormats, enc = new TextEncoder();
 const fixture = n => fs.readFileSync(path.join(__dirname, "../fixtures/import", n), "utf8");
 const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
 const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q[1], tol);
 
 // ------------------------------------------------------------------ XML reader
 {
-  const x = AtriumEagleImport.parseXML('<?xml version="1.0"?><!DOCTYPE eagle [<!ENTITY x "y">]><!-- c --><a k="1 &amp; 2" j=\'q\'><b/><t>&gt;NAME</t><![CDATA[<raw>]]></a>');
+  const x = WaffleEagleImport.parseXML('<?xml version="1.0"?><!DOCTYPE eagle [<!ENTITY x "y">]><!-- c --><a k="1 &amp; 2" j=\'q\'><b/><t>&gt;NAME</t><![CDATA[<raw>]]></a>');
   const a = x.children[0];
   assert.deepEqual([a.name, a.attrs.k, a.attrs.j, a.children.length, a.children[1].text, a.text], ["a", "1 & 2", "q", 2, ">NAME", "<raw>"]);
-  assert.throws(() => AtriumEagleImport.parseXML("<a><b></a>"), /Malformed/);
+  assert.throws(() => WaffleEagleImport.parseXML("<a><b></a>"), /Malformed/);
 }
 
 // ------------------------------------------------------------------ board
 {
   const [r] = I.readSet([{name: "demo-eagle.brd", bytes: enc.encode(fixture("demo-eagle.brd"))}]);
   const board = r.documents[0], defs = new Map(r.library.map(d => [d.id, d]));
-  const p = A.project("Eagle"); p.documents = [board]; p.library = r.library; AtriumImportLink.reconcile(p, p.documents); A.validate(p);
+  const p = A.project("Eagle"); p.documents = [board]; p.library = r.library; WaffleImportLink.reconcile(p, p.documents); A.validate(p);
   const R1 = board.items.find(i => i.ref === "R1"), J1 = board.items.find(i => i.ref === "J1");
   const pad = (part, n) => A.pins(part, defs.get(part.def), "pcb").find(q => q.number === n);
   assert.deepEqual([R1.angle, R1.layer, R1.value], [-90, "Top", "10k"]);
@@ -44,20 +44,20 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
   assert.deepEqual([vias.find(v => v.fromLayer).fromLayer, vias.find(v => v.fromLayer).toLayer], ["Top", "Inner 1"]);
   const pour = board.items.find(i => i.kind === "polygon");
   assert.deepEqual([pour.layer, pour.net, pour.clearance, pour.pourIndex, pour.removeDeadCopper], ["Bottom", "GND", .4, 1, true]);
-  AtriumPolygonPour.validate(pour);
+  WafflePolygonPour.validate(pour);
   assert.ok(board.items.some(i => i.kind === "pad" && i.plated === false && i.drill === 3.2));
   assert.ok(board.items.some(i => i.kind === "label" && i.text === "ATRIUM" && i.layer === "Silk"));
-  assert.ok(AtriumBoardShape.fresh(board));
+  assert.ok(WaffleBoardShape.fresh(board));
   assert.equal(board.boardShape.cutouts.length, 1);
   assert.ok(board.boardShape.contour.some(s => s.kind === "arc"));
   for (const q of board.outline) if (q[0] < 10 && q[1] < -20) assert.ok(near(Math.hypot(q[0] - 10, q[1] + 20), 10, 2e-3), "rounded corner radius");
   const box = A.bounds(board.outline);
   assert.ok(nearP(box.slice(0, 2), [0, -30]) && nearP(box.slice(2), [50, 0]));
-  const rules = AtriumRules.stored(board, p); // the board's rules in the project rule book
+  const rules = WaffleRules.stored(board, p); // the board's rules in the project rule book
   assert.deepEqual(rules.defaults, {clearance: .2032, trackWidth: .254, viaDrill: .35});
   assert.deepEqual(rules.nets, {GND: {clearance: .3, trackWidth: .5, viaDrill: .4}});
   // The import exports to KiCad without losing copper.
-  const k = AtriumKiCad.exportBoard(p, board);
+  const k = WaffleKiCad.exportBoard(p, board);
   assert.deepEqual([k.counts.components, k.counts.pads, k.counts.vias, k.counts.segments], [2, 5, 2, 3]);
   console.log("PASS Eagle board: elements, mirrored parts, pads, vias, polygons, outline arcs and cutouts, classes and rules");
 }
@@ -66,7 +66,7 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
 {
   const [r] = I.readSet([{name: "demo-eagle.sch", bytes: enc.encode(fixture("demo-eagle.sch"))}]);
   assert.equal(r.documents.length, 2);
-  const p = A.project("Eagle"); p.documents = r.documents; p.library = r.library; AtriumImportLink.reconcile(p, p.documents); A.validate(p);
+  const p = A.project("Eagle"); p.documents = r.documents; p.library = r.library; WaffleImportLink.reconcile(p, p.documents); A.validate(p);
   const [s1, s2] = r.documents, defs = new Map(r.library.map(d => [d.id, d]));
   const pin = (doc, ref, n) => {
     for (const part of doc.items.filter(i => i.kind === "part" && i.ref === ref)) {
@@ -189,12 +189,12 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
   assert.ok(r.notes.some(note => /malformed required values/.test(note)));
 }
 
-// Pin functions draw through the symbol editor's own pin art (Atrium.pinArt, marked pinArt): an
+// Pin functions draw through the symbol editor's own pin art (Waffle.pinArt, marked pinArt): an
 // inverted or clock pin keeps its length, and opening and saving the symbol in the editor
-// (AtriumLibrary.symbolModel, buildSymbol) draws each bubble and wedge once.
+// (WaffleLibrary.symbolModel, buildSymbol) draws each bubble and wedge once.
 {
   const [r] = I.readSet([{name: "census.sch", bytes: fs.readFileSync(path.join(__dirname, "../fixtures/census/eagle/census.sch"))}]);
-  const def = r.library.find(d => d.symbol?.pins.some(p => p.inverted)), L = AtriumLibrary;
+  const def = r.library.find(d => d.symbol?.pins.some(p => p.inverted)), L = WaffleLibrary;
   const art = sym => ({bubbles: sym.shapes.filter(s => s.kind === "circle" && s.pinArt).length, wedges: sym.shapes.filter(s => s.kind === "path" && s.pinArt && s.points.length === 3).length,
     lengths: L.symbolModel(sym).pins.filter(p => p.inverted || p.clock).map(p => p.length)});
   const imported = art(def.symbol);

@@ -506,17 +506,17 @@ class JavaScriptCore:
             if name not in self.loaded:
                 self.evaluate(path.read_text(encoding="utf-8"), str(path))
                 if name == "engine-core":
-                    requested = self.value_text(self.evaluate("AtriumEngine.candidates.join(',')")).split(",")
+                    requested = self.value_text(self.evaluate("WaffleEngine.candidates.join(',')")).split(",")
                     for variant in ("simd128", "mvp"):
                         if variant not in requested:
                             continue
                         asset = path.with_name("engine-" + variant + ".js")
                         if asset.is_file():
                             self.evaluate(asset.read_text(encoding="utf-8"), str(asset))
-                            self.evaluate("AtriumEngine.activate(" + json.dumps(variant) + ")")
-                            if self.value_text(self.evaluate("AtriumEngine.available")) == "true":
+                            self.evaluate("WaffleEngine.activate(" + json.dumps(variant) + ")")
+                            if self.value_text(self.evaluate("WaffleEngine.available")) == "true":
                                 break
-                    self.evaluate("AtriumEngine.finish()")
+                    self.evaluate("WaffleEngine.finish()")
                 self.loaded.add(name)
 
     def string(self, ref):
@@ -570,7 +570,7 @@ class JavaScriptCore:
             self.functions[name] = self.evaluate("globalThis." + name)
         return self.functions[name]
 
-    def run(self, payloads, entry="AtriumBoardReport", timeout=None, memory=None):
+    def run(self, payloads, entry="WaffleBoardReport", timeout=None, memory=None):
         """Call `entry`. With `timeout` (s) or `memory` (bytes of peak-RSS growth) the watchdog
         checks both every quarter second and terminates the call past either limit."""
         args = (c.c_void_p * len(payloads))()
@@ -868,18 +868,18 @@ class BoardRunner:
         return self.run({"tool":"compare_git_head", "options":options})
 
     def run(self, payload, *snapshots):
-        text = self.call("AtriumBoardReport", ("board-runner",), payload, *snapshots,
+        text = self.call("WaffleBoardReport", ("board-runner",), payload, *snapshots,
                          retry=payload["tool"] != "compare_git_head", timeout=REPORT_TIMEOUT, memory=REPORT_MEMORY)
         return json.loads(text)
 
     # ------------------------------------------------------------ automation
     def headless(self, op, args=None, body=None, modules=(), timeout=None, memory=None):
-        """Call AtriumHeadless. Returns (header, body or None)."""
+        """Call WaffleHeadless. Returns (header, body or None)."""
         payload = {"op":op, "args":args or {}}
         parts = (body if isinstance(body, bytes) else body.encode("utf-8"),) if body is not None else ()
         if any(b"\0" in part for part in parts):
             raise ValueError("Invalid project JSON.")
-        text = self.call("AtriumHeadless", ("headless", "core") + tuple(modules), payload, *parts, timeout=timeout, retry=True, memory=memory)
+        text = self.call("WaffleHeadless", ("headless", "core") + tuple(modules), payload, *parts, timeout=timeout, retry=True, memory=memory)
         head, raw = _split(text)
         if isinstance(head, dict) and (requested := head.pop("updateNumericFields", None)):
             deadline = time.monotonic() + (timeout or 60)
@@ -899,7 +899,7 @@ class BoardRunner:
         if action == "start" and self.jsc and not self.cli:
             self.jsc.ensure(("headless",))
             self.jsc.install_diagnostics_clock()
-        text = self.call("AtriumHeadlessDiagnostics", ("diagnostics",), {"action": action, "outcome": outcome, "projection": projection},
+        text = self.call("WaffleHeadlessDiagnostics", ("diagnostics",), {"action": action, "outcome": outcome, "projection": projection},
                          timeout=5, retry=True)
         return json.loads(text)
 
@@ -1012,7 +1012,7 @@ class BoardRunner:
         return json.dumps(reply["result"])
 
     def sandbox(self, modules, header, project_text, timeout):
-        """Run AtriumHeadlessScript in a short-lived child process and discard it afterwards.
+        """Run WaffleHeadlessScript in a short-lived child process and discard it afterwards.
 
         The child (this file with --script) builds a fresh JavaScriptCore context, arms the
         watchdog for every API call (asynchronous scripts settle in the microtask drain that
@@ -1238,15 +1238,15 @@ def _script_child():
             raise ValueError("JavaScriptCore is unavailable.")
         context = JavaScriptCore(lib, ("headless",) + modules)
         try:
-            context.function("AtriumHeadlessScript")
-            context.function("AtriumHeadlessScriptTake")
+            context.function("WaffleHeadlessScript")
+            context.function("WaffleHeadlessScriptTake")
             if context.timer:
                 context.arm(timeout)
-            head, body = _split(context.run((payload, parts[1]), "AtriumHeadlessScript"))
+            head, body = _split(context.run((payload, parts[1]), "WaffleHeadlessScript"))
             for _ in range(1000):
                 if "pending" not in head or time.monotonic() >= deadline:
                     break
-                head, body = _split(context.run((str(head["pending"]).encode(),), "AtriumHeadlessScriptTake"))
+                head, body = _split(context.run((str(head["pending"]).encode(),), "WaffleHeadlessScriptTake"))
         finally:
             context.close()
         if "pending" in head:
@@ -1275,7 +1275,7 @@ def _translate_child():
             parts = (header, stream.read(body_size))
             if companion_size:
                 parts += (stream.read(companion_size),)
-            out = context.run(parts, "AtriumHeadless", timeout=timeout)
+            out = context.run(parts, "WaffleHeadless", timeout=timeout)
             if request["streamOutput"]:
                 result = json.loads(out)
                 stream_out = sys.stdout.buffer
@@ -1283,7 +1283,7 @@ def _translate_child():
                 del parts, out
                 for index, file in enumerate(result["files"]):
                     query = json.dumps({"op": "translated_file", "args": {"index": index}}).encode("ascii")
-                    _, data = _split(context.run((query,), "AtriumHeadless", timeout=timeout))
+                    _, data = _split(context.run((query,), "WaffleHeadless", timeout=timeout))
                     raw = data.encode("latin-1" if file["binary"] else "utf-8")
                     stream_out.write(struct.pack("<I", len(raw)))
                     stream_out.write(raw)

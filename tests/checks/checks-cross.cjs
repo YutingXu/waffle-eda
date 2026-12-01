@@ -7,7 +7,7 @@
 // Run: scripts/test-jsc.sh checks-cross   (or node tests/checks/checks-cross.cjs)
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "nav-common", "sch-objects", "hierarchy", "net-ties", "multichannel", "messages", "erc", "net-intent", "signals", "eco", "undo-store", "problem-marks", "checks", "sch-markers", "eco-findings", "checks-cross"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const K = AtriumChecks, X = AtriumChecksCross, E = AtriumERC;
+const K = WaffleChecks, X = WaffleChecksCross, E = WaffleERC;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
 const pins = (n, type) => Array.from({length: n}, (_, i) => ({number: String(i + 1), name: "P" + (i + 1), x: 0, y: -i * 2.54, electrical: type}));
@@ -53,8 +53,8 @@ test("sync differences: what Update PCB would change", () => {
 test("components not on the board: one finding per sheet, a marker off the part's body, one plan per change", () => {
   const p = design(), sheet = p.documents[0], board = p.documents[1];
   for (let k = 3; k < 43; k++) sheet.items.push({kind: "part", id: "su" + k, def: "drv", ref: "U" + k, x: 80 + 20 * k, y: 0, angle: 0});
-  const U = AtriumUndoStore; U.reset(); U.touch(p); U.sync(p);
-  const E2 = AtriumECO, plan0 = E2.plan; let plans = 0;
+  const U = WaffleUndoStore; U.reset(); U.touch(p); U.sync(p);
+  const E2 = WaffleECO, plan0 = E2.plan; let plans = 0;
   const sync = () => X.run(p, {checks: ["cross.sync"]}).list;
   let list;
   try {
@@ -78,11 +78,11 @@ test("components not on the board: one finding per sheet, a marker off the part'
   // The marker sits at the first part's corner: a press on the part's centre selects the part.
   const host = {project: () => p, docById: id => p.documents.find(d => d.id === id), doc: () => sheet, defs: () => new Map(p.library.map(d => [d.id, d]))};
   K.clear(); K.publish("project", "cross", list, x => x);
-  AtriumSchMarkers.attach(host);
+  WaffleSchMarkers.attach(host);
   const pane = {docId: sheet.id, canvas: {getBoundingClientRect: () => ({left: 0, top: 0})}, view: {scale: 20, worldToScreen: q => [q[0] * 20, q[1] * 20]}};
-  const u3 = sheet.items.find(i => i.id === "su3"), box = AtriumNavCommon.itemBox(sheet, host.defs(), u3);
-  assert.equal(AtriumSchMarkers.markerAt(pane, u3.x * 20, u3.y * 20), null, "no marker on the part's origin");
-  const m = AtriumSchMarkers.markerAt(pane, box[2] * 20, box[1] * 20);
+  const u3 = sheet.items.find(i => i.id === "su3"), box = WaffleNavCommon.itemBox(sheet, host.defs(), u3);
+  assert.equal(WaffleSchMarkers.markerAt(pane, u3.x * 20, u3.y * 20), null, "no marker on the part's origin");
+  const m = WaffleSchMarkers.markerAt(pane, box[2] * 20, box[1] * 20);
   assert.ok(m && /not on the board/.test(m.text), "the marker at the part's corner");
   K.clear();
 });
@@ -90,9 +90,9 @@ test("components not on the board: one finding per sheet, a marker off the part'
 test("intent: the adapter seam for impedance checks and other modules", () => {
   const p = design();
   X.intentSource({id: "test", run: (pp, b) => [{text: "USB_D: 78 Ω on L1, target 90 Ω ± 10 %", signal: "USB_D", severity: "error", objects: [{doc: b.id, id: "t1"}], at: [{doc: b.id, point: [20, 10]}], measure: {actual: 78, required: 90, limit: "min", unit: "Ω"}}]});
-  globalThis.AtriumImpedanceChecks = {check: () => [{check: "cross.intent.width", text: "Width 0.1 mm for 90 Ω needs 0.12 mm", net: "OUT1", objects: [{doc: "b", id: "t1"}]}]};
+  globalThis.WaffleImpedanceChecks = {check: () => [{check: "cross.intent.width", text: "Width 0.1 mm for 90 Ω needs 0.12 mm", net: "OUT1", objects: [{doc: "b", id: "t1"}]}]};
   const list = X.run(p, {checks: ["cross.intent"]}).list;
-  delete globalThis.AtriumImpedanceChecks;
+  delete globalThis.WaffleImpedanceChecks;
   assert.equal(list.length, 2);
   const a = list.find(v => v.subject?.signal === "USB_D");
   assert.equal(a.severity, "error"); assert.equal(a.measure.unit, "Ω"); assert.deepEqual(a.raw.origin, {kind: "intent", source: "test"});
@@ -109,7 +109,7 @@ test("projection: board problems as one badge per net on the sheet, schematic pr
   const net = sch.find(b => b.label === "OUT1");
   assert.ok(net, "a badge at the OUT1 label: " + JSON.stringify(sch.map(b => b.label)));
   assert.equal(net.count, 2); assert.deepEqual(net.at, [0, 0]); assert.match(net.text, /^OUT1: 2 problems on the board \(clearance, width\)$/i);
-  const M = AtriumProblemMarks, scale = 10, origin = [100,50], v = {scale:() => scale, worldToScreen: q => q.map(n=>n*scale)};
+  const M = WaffleProblemMarks, scale = 10, origin = [100,50], v = {scale:() => scale, worldToScreen: q => q.map(n=>n*scale)};
   const pane = {docId:sheet.id,view:v,canvas:{getBoundingClientRect:()=>({left:origin[0],top:origin[1]})}};
   const expected = M.badgeAt(net.at,scale,"schematic"), pos = M.badgeDetail(net.at,scale,"schematic");
   assert.deepEqual(pos,{at:[expected.x,expected.y],radius:M.hit(expected.z.screen)});
@@ -140,7 +140,7 @@ test("PCB projection ignores board-owned ERC and pending schematic hints without
 });
 
 test("coarse PCB badges preserve member labels, rank real findings and repair an offscreen winner", () => {
-  const P = AtriumProblemMarks, p = design(), [sheet, board] = p.documents;
+  const P = WaffleProblemMarks, p = design(), [sheet, board] = p.documents;
   const other = {...sheet,id:"other",items:[sheet.items[1]]};
   sheet.items = sheet.items.filter(i => i.id !== "su2");
   p.documents.push(other);
@@ -201,7 +201,7 @@ test("coarse PCB badges preserve member labels, rank real findings and repair an
 });
 
 test("problem markers: one size for sheet and board, grown with zoom and clamped on screen; hits track it", () => {
-  const M = globalThis.AtriumProblemMarks;
+  const M = globalThis.WaffleProblemMarks;
   for (const kind of ["schematic", "pcb"]) {
     let last = 0;
     for (const scale of [.5, 2, 8, 16, 32, 64, 400]) {

@@ -1,5 +1,5 @@
 "use strict";
-// AtriumMotion: the motion system's JavaScript side (docs/motion.md).
+// WaffleMotion: the motion system's JavaScript side (docs/motion.md).
 //
 // Tokens. duration(name) and ease(name) mirror the CSS tokens in style.css :root (--motion-instant,
 // --motion-fast, --motion-base, --motion-slow, --motion-ambient; --ease-standard, -decelerate,
@@ -9,7 +9,7 @@
 // Animations: "full", "reduce", "off"), else "off" in Efficiency mode (power.js), else the system's prefers-reduced-motion. Reduced keeps fades
 // and drops travel (moves() is false), Off keeps nothing (duration() is 0 and animate() lands at once).
 //
-// Canvas. On the editor's existing renderer (AtriumNavHost overlay + pointer-only redraws), one
+// Canvas. On the editor's existing renderer (WaffleNavHost overlay + pointer-only redraws), one
 // requestAnimationFrame loop runs only while something animates; idle costs nothing:
 //   - undo / redo pulse what changed (editor.js calls undone()), removed objects fade out dashed;
 //   - a placed part settles (a ring closes onto it);
@@ -21,7 +21,7 @@
 // Theme. crossFade(fn) presents a compositor snapshot around a theme change (theme.js).
 // Lazy: lazy.js prefetches it with the camera when the editor is idle; nothing needs it at startup
 // (CSS carries the UI motion on its own).
-globalThis.AtriumMotion = (() => {
+globalThis.WaffleMotion = (() => {
   const G = globalThis;
   const DURATIONS = Object.freeze({instant:80, fast:140, base:200, slow:320, ambient:240});
   const out = Object.freeze([.23,1,.32,1]), inOut = Object.freeze([.77,0,.175,1]);
@@ -35,7 +35,7 @@ globalThis.AtriumMotion = (() => {
   });
   const PRESETS = Object.freeze({fast:"fast", standard:"base", gentle:"slow"});
   const realNow = () => G.performance?.now?.() ?? Date.now();
-  const hidden = () => G.document?.visibilityState === "hidden" || G.AtriumPower?.visible?.() === false;
+  const hidden = () => G.document?.visibilityState === "hidden" || G.WafflePower?.visible?.() === false;
   let pausedAt = null, pausedTime = 0;
   const now = () => (pausedAt ?? realNow()) - pausedTime;
 
@@ -48,7 +48,7 @@ globalThis.AtriumMotion = (() => {
   const effectiveLevel = (requested, input, efficient, reduced) =>
     requested === "off" || input === "keyboard" || efficient ? "off" : requested === "reduce" || reduced ? "reduced" : "full";
   function efficient() {
-    try { return G.AtriumPower?.efficient?.() === true; } catch { return false; }
+    try { return G.WafflePower?.efficient?.() === true; } catch { return false; }
   }
   function level(ignoreInput = false) {
     const root = G.document?.documentElement;
@@ -144,7 +144,7 @@ globalThis.AtriumMotion = (() => {
     observer?.observe(root, {attributes:true, attributeFilter:["data-motion", "data-motion-input", "data-efficient"]});
     doc?.addEventListener?.("visibilitychange", syncPolicy);
     reduceQuery?.addEventListener?.("change", syncPolicy);
-    const unpower = G.AtriumPower?.onChange?.(syncPolicy);
+    const unpower = G.WafflePower?.onChange?.(syncPolicy);
     stopWatching = () => {
       observer?.disconnect();
       doc?.removeEventListener?.("visibilitychange", syncPolicy);
@@ -222,7 +222,7 @@ globalThis.AtriumMotion = (() => {
 
   // A guide commits its destination once. Retargeting continues from the displayed rectangle.
   const guides = new WeakMap(), boxEdges = ["left", "top", "width", "height"];
-  const butterEnabled = () => G.AtriumLabs?.butterEnabled?.("motion") === true;
+  const butterEnabled = () => G.WaffleLabs?.butterEnabled?.("motion") === true;
   function placeBox(element, box, {direct = false} = {}) {
     if (!element) return;
     const style = element.style;
@@ -401,7 +401,7 @@ globalThis.AtriumMotion = (() => {
     animation.finished.then(() => {if (current()) finishThemeFade(track,true);},() => {});
   }
   function crossFade(fn, {from, to, animate:animateTheme = true} = {}) {
-    const doc = G.document, motion = G.AtriumMotionUI;
+    const doc = G.document, motion = G.WaffleMotionUI;
     const allowed = animateTheme && motion?.enabled() && typeof doc?.startViewTransition === "function";
     const active = themeFade;
     if (active) {
@@ -444,7 +444,7 @@ globalThis.AtriumMotion = (() => {
   }
 
   // ---------------------------------------------------------------- canvas effects
-  let H = null, accent = G.AtriumTheme?.PRESETS.dark.tokens.accent || "currentColor", accentPending = false, doc$ = null;
+  let H = null, accent = G.WaffleTheme?.PRESETS.dark.tokens.accent || "currentColor", accentPending = false, doc$ = null;
   const MAX_BOXES = 400;
   // Effects: one slot per kind, so a new undo replaces the last undo pulse, and so on.
   const fx = {pulse: null, gone: null, settle: null, halo: null, fade: null};
@@ -453,7 +453,7 @@ globalThis.AtriumMotion = (() => {
     try { const v = G.getComputedStyle?.(G.document.documentElement)?.getPropertyValue("--accent")?.trim(); if (v) accent = v; } catch {}
   }
   function boxesOf(d, items) {
-    const N = G.AtriumNavCommon, defs = H?.defs?.();
+    const N = G.WaffleNavCommon, defs = H?.defs?.();
     if (!N?.itemBox || !d) return null;
     const n = Math.min(items.length, MAX_BOXES), out = new Float64Array(4 * Math.max(1, n));
     let k = 0, u = null;
@@ -621,7 +621,7 @@ globalThis.AtriumMotion = (() => {
   // Live pours (polygon-pour.js) show changed copper as tile patches before its exact fill commits.
   // That commit then changes no pixels worth a cross-fade (a whole-board repaint every frame).
   function tilesShown(d) {
-    for (const pt of G.AtriumPolygonPour?.tiles?.patches?.values?.() || []) if (pt.doc === d && pt.shown?.size) return true;
+    for (const pt of G.WafflePolygonPour?.tiles?.patches?.values?.() || []) if (pt.doc === d && pt.shown?.size) return true;
     return false;
   }
   function onChange(info) {
@@ -638,7 +638,7 @@ globalThis.AtriumMotion = (() => {
         else if (added.length >= 16) reveal(duration("base"));
       } else if (items !== lastItems && Math.abs(items.length - lastLen) >= 16) reveal(duration("base"));
       // repour, live pours (a Repour All that animates its reveals, pour-anim.js, commits without one)
-      else if (pours !== lastPours && lastPours && !G.AtriumPourAnim?.active?.(d) && !(info?.source === "pours" && tilesShown(d))) reveal(duration("base"));
+      else if (pours !== lastPours && lastPours && !G.WafflePourAnim?.active?.(d) && !(info?.source === "pours" && tilesShown(d))) reveal(duration("base"));
     }
     sync(d);
   }
@@ -657,14 +657,14 @@ globalThis.AtriumMotion = (() => {
       for (const t of ["pointerdown", "wheel", "keydown"]) D.addEventListener(t, () => { if (fx.fade) cancelFade(); }, {capture: true, passive: true});
     }
   }
-  if (G.AtriumNavCommon?.ready) G.AtriumNavCommon.ready(attach);
-  else if (G.AtriumNavHost) attach(G.AtriumNavHost);
+  if (G.WaffleNavCommon?.ready) G.WaffleNavCommon.ready(attach);
+  else if (G.WaffleNavHost) attach(G.WaffleNavHost);
   G.document?.addEventListener?.("visibilitychange",syncStyleVisibility);
-  G.AtriumPower?.onChange?.(syncStyleVisibility);
+  G.WafflePower?.onChange?.(syncStyleVisibility);
   syncStyleVisibility();
 
   return Object.freeze({DURATIONS, PRESETS, EASES, level, moves, enabled, duration, ease, cssEase, bezier, describePolicy, plan, sample, retarget, animate, choreograph, placeBox,
     butterEnabled, syncPolicy, afterVisible, active, crossFade,
-    get ui() { return G.AtriumMotionUI; },
+    get ui() { return G.WaffleMotionUI; },
     undone, action, reveal, attach, _fx: fx});
 })();

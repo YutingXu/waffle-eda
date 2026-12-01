@@ -14,10 +14,10 @@ async function main() {
     await page.goto(pathToFileURL(path.join(__dirname,"..","app","index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     const result=await page.evaluate(async()=>{
-      const A=Atrium, H=AtriumNavHost, S=AtriumSchObjects;
-      await AtriumLazy.need(["AtriumCamera","AtriumCanvasFast","AtriumUndoStore"]);
+      const A=Waffle, H=WaffleNavHost, S=WaffleSchObjects;
+      await WaffleLazy.need(["WaffleCamera","WaffleCanvasFast","WaffleUndoStore"]);
       function project(gap){
-        const p=A.project("Infinite sheet benchmark",AtriumParts.catalogue),d=p.documents[0];p.documents=[d];
+        const p=A.project("Infinite sheet benchmark",WaffleParts.catalogue),d=p.documents[0];p.documents=[d];
         d.sheet={infinite:true}; d.id="bench-infinite"; d.name="Bench";
         for(let n=0;n<2000;n++){
           const x=(n%50)*40-1000+(n>=1000?gap:0), y=(Math.floor(n/50)%20)*40-400, items=d.items;

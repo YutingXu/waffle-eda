@@ -12,11 +12,11 @@ const gitReader = require("./git-read-session.cjs");
 
 async function query({page,type,repeat,workload}, distinct = false) {
   const refs = await page.evaluate(async distinct => {
-    await AtriumLazy.need("AtriumButterEditor"); await AtriumLazy.need("AtriumIntelUI");
-    await (await AtriumLazy.need("AtriumQueryUI")).open();
-    if (distinct) return [...new Set(AtriumNavHost.project().documents.flatMap(doc =>
+    await WaffleLazy.need("WaffleButterEditor"); await WaffleLazy.need("WaffleIntelUI");
+    await (await WaffleLazy.need("WaffleQueryUI")).open();
+    if (distinct) return [...new Set(WaffleNavHost.project().documents.flatMap(doc =>
       doc.items.filter(item=>item.kind==="part" && item.ref).map(item=>item.ref)))];
-    return AtriumNavHost.doc().items.filter(i=>i.kind==="part").slice(0,2).map(i=>i.ref);
+    return WaffleNavHost.doc().items.filter(i=>i.kind==="part").slice(0,2).map(i=>i.ref);
   },distinct);
   if (distinct && refs.length < repeat) throw Error("Too few distinct designators for this run");
   workload.queryDesignators = distinct ? repeat : Math.min(refs.length,repeat);
@@ -32,10 +32,10 @@ async function query({page,type,repeat,workload}, distinct = false) {
 }
 
 async function find({page,type,repeat}) {
-  await page.evaluate(() => AtriumNavHost.act("find-replace"));
+  await page.evaluate(() => WaffleNavHost.act("find-replace"));
   await page.getByLabel("Scope",{exact:true}).selectOption("project");
   const box = page.locator(".fr-find");
-  const refs = await page.evaluate(()=>AtriumNavHost.project().documents.filter(d=>d.items.some(o=>o.kind==="part")).slice(1,3)
+  const refs = await page.evaluate(()=>WaffleNavHost.project().documents.filter(d=>d.items.some(o=>o.kind==="part")).slice(1,3)
     .map(d=>({ref:d.items.find(o=>o.kind==="part").ref,doc:d.name})));
   for(let i=0;i<repeat;i++) {
     const target=refs[i%2];
@@ -49,7 +49,7 @@ async function find({page,type,repeat}) {
 async function comments({page,type,repeat,workload}) {
   workload.localThreads=300;
   await page.evaluate(async count=>{
-    const R=await AtriumLazy.need("AtriumReviewComments"),h=AtriumNavHost;
+    const R=await WaffleLazy.need("WaffleReviewComments"),h=WaffleNavHost;
     for(let i=0;i<count;i++) R.add(h.project(),{doc:h.currentId(),text:"Check local thread "+String(i).padStart(4,"0"),anchor:{kind:"point",at:[0,0]}});
     R.toggle(true);
   },workload.localThreads);
@@ -99,7 +99,7 @@ async function pdf({page,type,repeat,workload}) {
 }
 
 async function wizard({page,repeat,clipboard,measure,workload}) {
-  await page.evaluate(()=>{AtriumNavHost.act("symbol-wizard");});
+  await page.evaluate(()=>{WaffleNavHost.act("symbol-wizard");});
   const ta=page.locator(".sw-paste");
   await ta.waitFor();
   await page.evaluate(()=>{
@@ -165,7 +165,7 @@ async function git({page,repeat,measure,clipboard,workload,cleanup}) {
           const rows=document.querySelectorAll("dialog.gp-dialog[open] .gp-subject");
           return {rows:rows.length,first:rows[0]?.textContent,reads:JSON.stringify(reads)};
         };
-        window.AtriumHost={...window.AtriumHost,folderGitGrant:grant,projectGeneration:i,parallelGitReads:true,
+        window.WaffleHost={...window.WaffleHost,folderGitGrant:grant,projectGeneration:i,parallelGitReads:true,
           async gitQuery(op,args){
             if(op!=="refs" && op!=="log") throw Error("Unexpected fixture query "+op);
             const entry={term:args?.search,start:performance.now()};

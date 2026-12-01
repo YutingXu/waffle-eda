@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 for (const name of ["model", "parts", "board-shape", "net-ties", "undo-store", "engine-core", "connectivity", "connectivity-live"])
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 
-const A = Atrium, U = AtriumUndoStore, C = AtriumConnectivity, L = AtriumConnectivityLive;
+const A = Waffle, U = WaffleUndoStore, C = WaffleConnectivity, L = WaffleConnectivityLive;
 const d = A.sheet("pcb", "Grouped airwires"), defs = new Map();
 const via = (id, x, y, net) => ({id,kind:"via",x,y,net,diameter:.8,drill:.3,layer:"Multi"});
 const track = {id:"track",kind:"track",layer:"Top",net:"A",width:.2,points:[[0,0],[3,0]]};

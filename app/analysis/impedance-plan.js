@@ -4,16 +4,16 @@
 // the solution on each targeted copper layer (and each rigid-flex substack) of a board's stack-up:
 // structure, references, width, gap and Z, whether the target is reachable within the fab limits,
 // and, where it is not, ranked one-step fixes with their numbers. Pure and read-only: plan()
-// reads a stack (AtriumStackup.get) and changes nothing; the suggestion list is computed only
+// reads a stack (WaffleStackup.get) and changes nothing; the suggestion list is computed only
 // for layers that need it. MCP impedance_plan calls headless().
 //
-//   AtriumImpedancePlan.plan(stack, spec, opts) -> {spec, reachable, limits, layers:[row]}
+//   WaffleImpedancePlan.plan(stack, spec, opts) -> {spec, reachable, limits, layers:[row]}
 //     spec  {target, kind:"se"|"diff", structure:"auto"|"cpw", tolerance (%), window (%),
 //            layers: null (every signal layer) | ["outer"|"inner"|KEY|layer name ...],
 //            overrides: [{layers, target?, structure?, tolerance?}], (per-layer targets: "inner 85")
 //            zones: {SUBSTACK id | name | "flex" | "rigid": {target?, structure?, tolerance?}},
 //            profile: an existing profile id or name (its stored rows and policy instead)}
-//     opts  {limits:{track, space} (mm, AtriumStackup.fabLimits), clearance (mm), suggestions:false}
+//     opts  {limits:{track, space} (mm, WaffleStackup.fabLimits), clearance (mm), suggestions:false}
 //     row   {key, name, stack, stackName, kind, structure, target, tolerance, window, reachable,
 //            reason, error, width, gap, ground, z, reference:[above, below], model, minWidth,
 //            maxWidth, warnMinWidth, warnMaxWidth, step, suggestions:[{rank, kind, text, ...}]}
@@ -25,9 +25,9 @@
 //     reference   another reference plane; the copper between is voided   {reference, void, width}
 //     dielectric  thicker or thinner dielectric to the reference          {layers:[{name, from, to}], h}
 //     target      the nearest reachable target (offered, never preselected) {target, preselect:false}
-globalThis.AtriumImpedancePlan = (() => {
-  const S = () => globalThis.AtriumStackup || fail("The layer stack (stackup.js) is not loaded.");
-  const I = () => globalThis.AtriumImpedance || fail("The impedance solver (impedance.js) is not loaded.");
+globalThis.WaffleImpedancePlan = (() => {
+  const S = () => globalThis.WaffleStackup || fail("The layer stack (stackup.js) is not loaded.");
+  const I = () => globalThis.WaffleImpedance || fail("The impedance solver (impedance.js) is not loaded.");
   function fail(m) { throw Error(m); }
   const isCopper = l => !!l && (l.type === "Signal" || l.type === "Plane");
   const r4 = v => Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 : null;

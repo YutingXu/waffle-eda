@@ -1,10 +1,10 @@
 "use strict";
-if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
 // The view for the shared Command Centre and Insert palette. Search, ranking,
 // placement, and extension dispatch belong to palette.js and its providers.
-globalThis.AtriumPaletteView = (() => {
-  const C = globalThis.AtriumNavCommon;
-  const t = globalThis.AtriumI18n.define({
+globalThis.WafflePaletteView = (() => {
+  const C = globalThis.WaffleNavCommon;
+  const t = globalThis.WaffleI18n.define({
     "palette.command_name": "Quick Search",
     "palette.insert_name": "Quick Search",
     "palette.search": "Search commands, parts, nets, or settings…",
@@ -113,7 +113,7 @@ globalThis.AtriumPaletteView = (() => {
   }
   const text = (value, limit = 600) => typeof value === "string" ? value.slice(0, limit) : "";
   function artworkAspect(def, kind) {
-    const A = globalThis.Atrium, geometry = A.geometries(def, kind);
+    const A = globalThis.Waffle, geometry = A.geometries(def, kind);
     if (!geometry) return 2;
     if (!artworkAspects.has(geometry)) {
       const box = A.bounds(A.symbolPoints(geometry));
@@ -135,7 +135,7 @@ globalThis.AtriumPaletteView = (() => {
     return b;
   }
   // Clipboard thumbnails are small, host-generated PNGs. Do not load remote artwork or SVG here.
-  const thumbnail = url => globalThis.AtriumBase64.pngDataUri(url, {maxLength: 1000000, maxSide: 512});
+  const thumbnail = url => globalThis.WaffleBase64.pngDataUri(url, {maxLength: 1000000, maxSide: 512});
   function picture(url, alt) {
     const src = thumbnail(url);
     if (!src) return null;
@@ -155,7 +155,7 @@ globalThis.AtriumPaletteView = (() => {
     budget.equations--;
     Promise.resolve().then(async () => {
       if (!host.isConnected) return;
-      const M = globalThis.AtriumMath || await globalThis.AtriumLazy?.need("AtriumMath");
+      const M = globalThis.WaffleMath || await globalThis.WaffleLazy?.need("WaffleMath");
       if (!M || !host.isConnected) return;
       const layout = M.layout(tex, {display}), size = display ? 23 : 17;
       if (layout.errors?.length || !layout.commands?.length) return;
@@ -201,7 +201,7 @@ globalThis.AtriumPaletteView = (() => {
     if (!blocks.length) return host;
     Promise.resolve().then(async () => {
       if (!host.isConnected) return;
-      const N = globalThis.AtriumNotebook || await globalThis.AtriumLazy?.need("AtriumNotebook");
+      const N = globalThis.WaffleNotebook || await globalThis.WaffleLazy?.need("WaffleNotebook");
       if (!host.isConnected || !N?.validate({blocks})) return;
       const fragment = document.createDocumentFragment();
       let group, previousStyle;
@@ -241,7 +241,7 @@ globalThis.AtriumPaletteView = (() => {
   }
 
   function renderScenePreview(canvas, scene) {
-    const art = globalThis.AtriumCanvas?.schematicArtwork;
+    const art = globalThis.WaffleCanvas?.schematicArtwork;
     if (!art || !scene?.doc || !canvas.isConnected) return;
     const {doc, defs, item, target} = scene;
     const rect = canvas.getBoundingClientRect();
@@ -254,7 +254,7 @@ globalThis.AtriumPaletteView = (() => {
     if (item) {
       focusBox = art.box(item, doc, defs) || C.itemBox(doc, defs, item);
     } else if (target?.type === "net" && target.net) {
-      const found = globalThis.AtriumCrossProbe?.netObjects?.(doc, defs, target.net);
+      const found = globalThis.WaffleCrossProbe?.netObjects?.(doc, defs, target.net);
       focusBox = found?.box || null;
       if (!focusBox) {
         for (const it of doc.items || []) {
@@ -302,8 +302,8 @@ globalThis.AtriumPaletteView = (() => {
     const opts = {
       selected: item?.id || null,
       highlight: target?.type === "net" ? target.net : null,
-      wireHops: doc.kind === "schematic" && doc.hopOvers && globalThis.AtriumSchObjects?.hops ?
-        globalThis.AtriumSchObjects.hops({...doc, items: visible}) : null
+      wireHops: doc.kind === "schematic" && doc.hopOvers && globalThis.WaffleSchObjects?.hops ?
+        globalThis.WaffleSchObjects.hops({...doc, items: visible}) : null
     };
     const substrate = doc.kind === "pcb";
     for (const layer of layers) {
@@ -344,8 +344,8 @@ globalThis.AtriumPaletteView = (() => {
     content.append(head, visual, meta, previewActions, config); aside.append(content);
     const screen = C.el("section", null, "nav-palette-screen"); screen.hidden = true; screen.tabIndex = 0;
     body.after(screen);
-    const keymap = globalThis.AtriumKeymap;
-    globalThis.AtriumHost?.macShortcutIntent?.();
+    const keymap = globalThis.WaffleKeymap;
+    globalThis.WaffleHost?.macShortcutIntent?.();
     const commands = C.el("div", null, "nav-palette-commands");
     const primary = button("", () => callbacks.run(active), null, " nav-palette-foot-btn");
     const primaryName = C.el("span");
@@ -561,7 +561,7 @@ globalThis.AtriumPaletteView = (() => {
       if (!phase) updatePreview(event, instant);
     }
     function shortcutBadge(binding, hideSpoken = true) {
-      const shortcut = globalThis.AtriumShortcut.render(binding);
+      const shortcut = globalThis.WaffleShortcut.render(binding);
       if (hideSpoken) shortcut.setAttribute("aria-hidden", "true");
       return shortcut;
     }
@@ -638,28 +638,28 @@ globalThis.AtriumPaletteView = (() => {
       if (!value) {clearVisual(); return;}
       const kind = value.kind, name = text(value.title || entry.label);
       let node = null, painter = null, equation = null;
-      if ((kind === "scene-pcb" || kind === "scene-schematic") && value.scene && globalThis.AtriumCanvas?.schematicArtwork) {
+      if ((kind === "scene-pcb" || kind === "scene-schematic") && value.scene && globalThis.WaffleCanvas?.schematicArtwork) {
         node = C.el("canvas"); node.setAttribute("role", "img"); node.dataset.artwork = kind;
         node.setAttribute("aria-label", t("palette.preview_scene", {name}));
         node.style.setProperty("--palette-art-aspect", "1.8");
         painter = () => {if (node.isConnected) try {renderScenePreview(node, value.scene);} catch {}};
-      } else if ((kind === "symbol" || kind === "footprint") && value.def && globalThis.AtriumCanvas?.preview) {
+      } else if ((kind === "symbol" || kind === "footprint") && value.def && globalThis.WaffleCanvas?.preview) {
         const documentKind = kind === "symbol" ? "schematic" : "pcb";
         node = C.el("canvas"); node.setAttribute("role", "img"); node.dataset.artwork = kind;
         node.setAttribute("aria-label", t(kind === "symbol" ? "palette.preview_symbol" : "palette.preview_footprint", {name}));
         node.style.setProperty("--palette-art-aspect", artworkAspect(value.def, documentKind));
-        painter = () => {if (node.isConnected) try {AtriumCanvas.preview(node, value.def, documentKind);} catch {}};
-      } else if (kind === "widget" && value.scene && globalThis.AtriumSheetWidgets) {
+        painter = () => {if (node.isConnected) try {WaffleCanvas.preview(node, value.def, documentKind);} catch {}};
+      } else if (kind === "widget" && value.scene && globalThis.WaffleSheetWidgets) {
         node=C.el("canvas"); node.setAttribute("role","img");node.setAttribute("aria-label",name);
         painter=()=>{if (!node.isConnected) return;const ratio=globalThis.devicePixelRatio || 1, width=node.clientWidth || 180;
           node.width=Math.ceil(width*ratio);node.height=Math.ceil(node.width*value.scene.height/value.scene.width);
           const c=node.getContext("2d"), k=node.width/value.scene.width;c.setTransform(k,0,0,k,0,0);
-          AtriumSheetWidgets.draw(c,value.scene,{theme:globalThis.AtriumSheetWidgetRuntime?.theme()});};
+          WaffleSheetWidgets.draw(c,value.scene,{theme:globalThis.WaffleSheetWidgetRuntime?.theme()});};
       } else if (kind === "image") {
         node = picture(value.url, value.alt || name);
-      } else if (kind === "equation" && typeof value.tex === "string" && typeof globalThis.AtriumMathEditor?.preview === "function") {
+      } else if (kind === "equation" && typeof value.tex === "string" && typeof globalThis.WaffleMathEditor?.preview === "function") {
         node = C.el("div", null, "nav-palette-equation");
-        equation = () => AtriumMathEditor.preview(node, {tex:value.tex, signal});
+        equation = () => WaffleMathEditor.preview(node, {tex:value.tex, signal});
       } else if (typeof value.text === "string" && value.text.trim() !== text(entry.detail).trim()) {
         node = C.el("p", text(value.text, 1600), entry.kind === "answer" ? "nav-palette-answer" : "nav-palette-plain");
       }
@@ -933,7 +933,7 @@ globalThis.AtriumPaletteView = (() => {
     grip.addEventListener("pointerdown", e => {
       if (e.pointerType !== "touch") return;
       swipe = {id: e.pointerId, x: e.clientX, y: e.clientY};
-      globalThis.AtriumPointerDrag.follow(grip, e, {end: ev => {
+      globalThis.WafflePointerDrag.follow(grip, e, {end: ev => {
         const s = swipe; swipe = null;
         if (ev?.type !== "pointerup" || ev.pointerId !== s?.id) return;
         const dx = Math.abs(ev.clientX - s.x), dy = ev.clientY - s.y;

@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 const store = new Map();
 Object.defineProperty(globalThis, "localStorage", {value: {getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k)}, configurable: true, writable: true});
 for (const m of ["model", "spatial", "connectivity", "pcb-appearance", "pcb-pours", "canvas", "canvas-board-batches"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const PCB = AtriumPCBAppearance;
+const PCB = WafflePCBAppearance;
 
 function recorder() {
   const texts = [], stack = [];
@@ -17,8 +17,8 @@ function recorder() {
   return {texts, ctx: new Proxy(target, {get: (o, k) => o[k] ?? (() => {}), set: (o, k, v) => { o[k] = v; return true; }})};
 }
 const {texts, ctx} = recorder(), W = 800, H = 600;
-const view = AtriumCanvas.create({getContext: () => ctx, getBoundingClientRect: () => ({width: W, height: H})});
-const board = Atrium.sheet("pcb", "Vias");
+const view = WaffleCanvas.create({getContext: () => ctx, getBoundingClientRect: () => ({width: W, height: H})});
+const board = Waffle.sheet("pcb", "Vias");
 board.outline = [[-20, -20], [20, -20], [20, 20], [-20, 20]];
 const via = {id: "v1", kind: "via", x: 0, y: 0, diameter: .6, drill: .3, net: "VBUS", fromLayer: "Top", toLayer: "Bottom"};
 const bare = {id: "v2", kind: "via", x: 2, y: 0, diameter: .6, drill: .3, fromLayer: "Top", toLayer: "Bottom"};
@@ -54,7 +54,7 @@ assert.equal(silk.ink, "#000000", "black on the light Multi-Layer ink");
 
 // The batched level of detail (boards over 1,500 objects) draws a via one by one, over its batch, once its
 // caption shows: the same rule as for a pad.
-const C = AtriumCanvasBoardBatches.create({A: Atrium, PCB, T: null, chosen: () => false, netInk: () => null, boardLayer: i => i.layer || "Multi", union: (a, b) => a, appendArc: () => {}});
+const C = WaffleCanvasBoardBatches.create({A: Waffle, PCB, T: null, chosen: () => false, netInk: () => null, boardLayer: i => i.layer || "Multi", union: (a, b) => a, appendArc: () => {}});
 const lod = {size: 10, chunks: new Map(), info: new Map()}, defs = new Map(), opts = {layer: "Top"};
 for (const item of board.items) {
   C.add(lod, item, defs, [item.x - .3, item.y - .3, item.x + .3, item.y + .3], board);

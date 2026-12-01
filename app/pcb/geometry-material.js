@@ -1,17 +1,17 @@
 "use strict";
 if (typeof require === "function") {
-  if (!globalThis.AtriumGeometryCurves) require("./resolved-geometry-curves.js");
-  if (!globalThis.AtriumBoardShape) require("./board-shape-core.js");
-  if (!globalThis.AtriumStackup) require("./stackup.js");
-  if (!globalThis.AtriumViaStack) require("./viastack.js");
-  if (!globalThis.AtriumSpatial) require("../core/spatial.js");
-  if (!globalThis.AtriumPolygonPour) require("./polygon-pour.js");
+  if (!globalThis.WaffleGeometryCurves) require("./resolved-geometry-curves.js");
+  if (!globalThis.WaffleBoardShape) require("./board-shape-core.js");
+  if (!globalThis.WaffleStackup) require("./stackup.js");
+  if (!globalThis.WaffleViaStack) require("./viastack.js");
+  if (!globalThis.WaffleSpatial) require("../core/spatial.js");
+  if (!globalThis.WafflePolygonPour) require("./polygon-pour.js");
 }
 
-globalThis.AtriumGeometryMaterial = (() => {
+globalThis.WaffleGeometryMaterial = (() => {
   const G = globalThis, TOL = .001, EPS = 1e-8;
-  const pcb = () => G.AtriumPCBAppearance;
-  const curves = () => G.AtriumGeometryCurves;
+  const pcb = () => G.WafflePCBAppearance;
+  const curves = () => G.WaffleGeometryCurves;
   const line = (a, b) => ({kind: "line", a, b});
   const arc = (center, radius, start, sweep) => ({kind: "arc", center, radius, start, sweep});
   const ring = points => points.map((p, i) => line(p, points[(i + 1) % points.length]));
@@ -20,7 +20,7 @@ globalThis.AtriumGeometryMaterial = (() => {
   const defsOf = project => new Map((project?.library || []).map(d => [d.id, d]));
 
   function datum(doc, defs) {
-    const S = G.AtriumStackup;
+    const S = G.WaffleStackup;
     const stored = S.stored(doc), stack = stored || S.derive(doc, defs);
     const valid = doc.stackup == null || !!stored;
     const depths = S.layerDepths(stack), dielectric = depths.filter(p => p.row.type === "Dielectric");
@@ -78,7 +78,7 @@ globalThis.AtriumGeometryMaterial = (() => {
   function visitPad(pad, parent, keys, copper, member, defaults, bore, diagnose) {
     const via = pad.kind === "via", d = pad.drill;
     if (!(d > 0)) return;
-    const PCB = pcb(), VS = G.AtriumViaStack, at = PCB.padCenter(pad, parent);
+    const PCB = pcb(), VS = G.WaffleViaStack, at = PCB.padCenter(pad, parent);
     const plated = via || PCB.padPlated(pad, parent);
     const through = [keys[0], keys.at(-1)];
     const authored = via || plated && PCB.padLayer(parent, pad) === "Multi" ? spanOf(pad, keys) : through;
@@ -120,7 +120,7 @@ globalThis.AtriumGeometryMaterial = (() => {
   const bounds = points => points.reduce(([x0, y0, x1, y1], [x, y]) =>
     [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y)], [Infinity, Infinity, -Infinity, -Infinity]);
   const merge = ([a,b,c,d], [e,f,g,h]) => [Math.min(a,e), Math.min(b,f), Math.max(c,g), Math.max(d,h)];
-  const overlaps = (a, b) => G.AtriumSpatial.overlaps(a, b);
+  const overlaps = (a, b) => G.WaffleSpatial.overlaps(a, b);
   const strictlyContains = (a, b) => a[0] < b[0] && a[1] < b[1] && a[2] > b[2] && a[3] > b[3];
   const extend = (box, n) => [box[0] - n, box[1] - n, box[2] + n, box[3] + n];
   const noBounds = () => [Infinity, Infinity, -Infinity, -Infinity];
@@ -147,11 +147,11 @@ globalThis.AtriumGeometryMaterial = (() => {
     return polygons.get(loop);
   }
   function areaRings(area) {
-    const directed = (points, sign) => G.AtriumBoardShape.polyArea(points) * sign > 0 ? points : points.slice().reverse();
+    const directed = (points, sign) => G.WaffleBoardShape.polyArea(points) * sign > 0 ? points : points.slice().reverse();
     return area.flatMap(i => [directed(polygon(i.outer), 1), ...i.holes.map(h => directed(polygon(h), -1))]);
   }
   function boolean(areas, keep) {
-    return G.AtriumPolygonPour.boolean(areas.map(areaRings), keep, 1e7)
+    return G.WafflePolygonPour.boolean(areas.map(areaRings), keep, 1e7)
       .map(({outline, holes}) => ({outer: ring(outline), holes: holes.map(ring)}));
   }
   function containsCutter(loop, entry) {
@@ -162,7 +162,7 @@ globalThis.AtriumGeometryMaterial = (() => {
       cutter.kind === "round")
       return Math.hypot(a.center[0] - cutter.at[0], a.center[1] - cutter.at[1]) + cutter.diameter / 2 < a.radius - EPS;
     const points = polygon(loop), safe = extend(box, TOL * 2);
-    return strictlyContains(edgeBox(loop), safe) && G.AtriumGeometry.inRingAt(safe[0], safe[1], points) &&
+    return strictlyContains(edgeBox(loop), safe) && G.WaffleGeometry.inRingAt(safe[0], safe[1], points) &&
       !points.some((p, i) => overlaps(bounds([p, points[(i + 1) % points.length]]), safe));
   }
   function subtract(area, entries) {
@@ -186,7 +186,7 @@ globalThis.AtriumGeometryMaterial = (() => {
     return boolean([area, entries.flatMap(entry => cutterArea(entry.bore))], w => w[0] !== 0 && w[1] === 0);
   }
   function disjoint(entries) {
-    const index = G.AtriumSpatial.create([], entry => entry.box);
+    const index = G.WaffleSpatial.create([], entry => entry.box);
     for (const [i, entry] of entries.entries()) {
       if (index.query(entry.box).length) return false;
       index.insert(entry, i);
@@ -195,7 +195,7 @@ globalThis.AtriumGeometryMaterial = (() => {
   }
   function cutterIndex(bores) {
     const entries = Array.from(bores, bore => ({bore, box: cutterBounds(bore)}));
-    return G.AtriumSpatial.create(entries, entry => entry.box);
+    return G.WaffleSpatial.create(entries, entry => entry.box);
   }
   function slice(area, index, z) {
     if (!area.length || !z) return [];
@@ -225,7 +225,7 @@ globalThis.AtriumGeometryMaterial = (() => {
       return {area, box: areaBox(area), positive: feature.polarity !== "clear"};
     }).filter(part => part.area.length);
     if (parts.length < 2) return parts[0]?.positive ? parts[0].area : [];
-    const index = G.AtriumSpatial.create(parts, part => part.box), seen = new Set(), positions = new Map(parts.map((part, i) => [part, i]));
+    const index = G.WaffleSpatial.create(parts, part => part.box), seen = new Set(), positions = new Map(parts.map((part, i) => [part, i]));
     return parts.flatMap(seed => {
       if (seen.has(seed)) return [];
       const connected = [seed];

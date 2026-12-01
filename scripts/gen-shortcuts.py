@@ -34,8 +34,8 @@ var NOOP = new Proxy(function () {}, {
 globalThis.setTimeout = function (f) { try { f(); } catch (e) {} return 0; };
 globalThis.document = {readyState: "complete", addEventListener: function () {}, querySelector: function () { return null; },
   querySelectorAll: function () { return []; }, getElementById: function () { return null; }};
-globalThis.AtriumNavHost = NOOP;
-globalThis.AtriumNavCommon = {menuItem: function () {}, setChecked: function () {}, ready: function (f) { f(NOOP); }, host: NOOP};
+globalThis.WaffleNavHost = NOOP;
+globalThis.WaffleNavCommon = {menuItem: function () {}, setChecked: function () {}, ready: function (f) { f(NOOP); }, host: NOOP};
 var K, origin = {}, kindOf = {};
 function note(source, registration) {
   K.commands().forEach(function (c) {
@@ -45,7 +45,7 @@ function note(source, registration) {
   });
 }
 LOAD(APP + "/editor/keymap.js");
-K = globalThis.AtriumKeymap;
+K = globalThis.WaffleKeymap;
 note("editor/keymap.js", "builtin");
 var skipped = [];
 for (var i = 0; i < EXTRA.length; i++) {
@@ -55,8 +55,8 @@ for (var i = 0; i < EXTRA.length; i++) {
 var out = {presets: [], skipped: skipped, categories: K.categories()};
 try { LOAD(APP + "/extensions/manifests.js"); }
 catch (e) { skipped.push("extensions/manifests.js: " + e.message); }
-if (globalThis.AtriumBuiltinExtensionManifests) {
-  for (const {manifest} of globalThis.AtriumBuiltinExtensionManifests) {
+if (globalThis.WaffleBuiltinExtensionManifests) {
+  for (const {manifest} of globalThis.WaffleBuiltinExtensionManifests) {
     if (manifest.enabledByDefault === false) continue;
     const {commands = [], keybindings = []} = manifest.contributes || {};
     for (const cmd of commands) {
@@ -93,8 +93,8 @@ K.presets().forEach(function (p) {
   });
   out.presets.push({id: p.id, title: p.title, rows: rows});
 });
-out.decisions = (globalThis.AtriumKeymapPresets && globalThis.AtriumKeymapPresets.vscodeDecisions) || [];
-var KP = globalThis.AtriumKeymapPresets || {};
+out.decisions = (globalThis.WaffleKeymapPresets && globalThis.WaffleKeymapPresets.vscodeDecisions) || [];
+var KP = globalThis.WaffleKeymapPresets || {};
 out.allegro = KP.allegroDecisions || [];
 out.modern = (KP.modern || []).map(function (r) {
   var command = K.command(r[1]) || {}, ctx = bindingContext(command.when || "", r[2] || "");
@@ -129,7 +129,7 @@ _COLLECTED = {}
 
 
 def collect(fixture=None):
-    """Load registered commands through AtriumKeymap.commands and bindingsFor.
+    """Load registered commands through WaffleKeymap.commands and bindingsFor.
 
     Fixture rows supply extra aliases and computed registrations for inventory checks.
     """

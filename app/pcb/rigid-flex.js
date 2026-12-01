@@ -1,7 +1,7 @@
 "use strict";
-if (!globalThis.AtriumLandContours && typeof require === "function") require("./land-contours.js");
+if (!globalThis.WaffleLandContours && typeof require === "function") require("./land-contours.js");
 
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
 
 // Rigid-flex: board regions, bend lines, the Board Planning view, the
 // rigid-flex design rule checks and fabrication layers. The stack model
@@ -16,9 +16,9 @@ if (!globalThis.AtriumGeometry && typeof require === "function") require("../cor
 // (flex-fold.js). width is the bend zone across the line (0 = the neutral-axis
 // arc length, radius x angle). order (optional, 1..99) is the fold sequence:
 // lower orders fold first; bends without one fold with the first group.
-globalThis.AtriumRigidFlex = (() => {
+globalThis.WaffleRigidFlex = (() => {
   const EPS = 1e-9, DEG = Math.PI / 180;
-  const S = () => globalThis.AtriumStackup;
+  const S = () => globalThis.WaffleStackup;
   const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
 
   // ---------------------------------------------------------------- geometry
@@ -28,7 +28,7 @@ globalThis.AtriumRigidFlex = (() => {
     for (const p of poly) {if (p[0] < a) a = p[0]; if (p[0] > c) c = p[0]; if (p[1] < b) b = p[1]; if (p[1] > d) d = p[1];}
     return [a, b, c, d];
   }
-  const inside = globalThis.AtriumGeometry.inRing;
+  const inside = globalThis.WaffleGeometry.inRing;
   const inBox = (p, b, m = 0) => p[0] >= b[0] - m && p[0] <= b[2] + m && p[1] >= b[1] - m && p[1] <= b[3] + m;
   const boxesMeet = (a, b, m = 0) => a[0] <= b[2] + m && b[0] <= a[2] + m && a[1] <= b[3] + m && b[1] <= a[3] + m;
   // Parameters (t on ab, u on cd) of a proper or touching intersection.
@@ -38,8 +38,8 @@ globalThis.AtriumRigidFlex = (() => {
     const qx = c[0] - a[0], qy = c[1] - a[1], t = (qx * sy - qy * sx) / den, u = (qx * ry - qy * rx) / den;
     return t >= -EPS && t <= 1 + EPS && u >= -EPS && u <= 1 + EPS ? {t, u} : null;
   }
-  const segDist = (p, a, b) => globalThis.Atrium.nearSegment(p, a, b);
-  const segSegDist = globalThis.AtriumGeometry.segmentDistance;
+  const segDist = (p, a, b) => globalThis.Waffle.nearSegment(p, a, b);
+  const segSegDist = globalThis.WaffleGeometry.segmentDistance;
   // Convex polygons overlap (separating axis theorem).
   function convexOverlap(P, Q) {
     for (const poly of [P, Q]) for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -139,7 +139,7 @@ globalThis.AtriumRigidFlex = (() => {
     if (Array.isArray(doc?.outline) && doc.outline.length >= 3 && Math.abs(area(doc.outline)) > EPS) return doc.outline;
     return null;
   }
-  function holes(doc) {try {return globalThis.AtriumBoardShape?.holes?.(doc) || [];} catch {return [];}}
+  function holes(doc) {try {return globalThis.WaffleBoardShape?.holes?.(doc) || [];} catch {return [];}}
   // Stored regions, or the whole board on the master stack.
   function regions(doc) {
     const st = doc?.stackup && Array.isArray(doc.stackup.regions) ? doc.stackup.regions : null;
@@ -250,7 +250,7 @@ globalThis.AtriumRigidFlex = (() => {
   // the 2D checks, Board Planning and 3D/STEP export. z is measured down from
   // the top of the master stack (mm); shared copper layers line up.
   function regionsResolved(doc, defs) {
-    // The stack's revision (stackup.js): in-place stack edits call AtriumStackup.touch.
+    // The stack's revision (stackup.js): in-place stack edits call WaffleStackup.touch.
     const st = doc?.stackup, sig = (st == null ? "null" : S().revision ? "rev:" + S().revision(doc) : JSON.stringify(st)) + "|" + outlineSig(doc?.outline);
     const hit = cache.get(doc);
     if (hit && hit.sig === sig && hit.outline === doc.outline) return hit.value;
@@ -355,14 +355,14 @@ globalThis.AtriumRigidFlex = (() => {
   }
 
   // ---------------------------------------------------------------- design rule checks
-  // Called by AtriumRules.drc with api = {geo, active(type), first(type, o), flag(rule, v), notes}.
+  // Called by WaffleRules.drc with api = {geo, active(type), first(type, o), flag(rule, v), notes}.
   const CONNECTOR = /^(J|P|CN|CON|X|FPC)\d/i;
   function check(doc, defs, api) {
     const R = regionsResolved(doc, defs);
     if (!R.split) return;
     const {geo, active, first, flag, notes} = api, regs = R.regions, flexRegs = regs.filter(r => r.flex);
     const key = i => i === 0 ? "Top" : i === 127 ? "Bottom" : "Inner " + i;
-    const label = i => globalThis.AtriumRules?.layerLabel?.(key(i)) || key(i);
+    const label = i => globalThis.WaffleRules?.layerLabel?.(key(i)) || key(i);
     if (!R.coverage.ok) notes.push("Board regions cover " + R.coverage.regionArea.toFixed(2) + " mm² of a " + R.coverage.boardArea.toFixed(2) + " mm² outline" +
       (R.coverage.overlaps ? ", " + R.coverage.overlaps + " overlapping pair" + (R.coverage.overlaps === 1 ? "" : "s") : "") + (R.coverage.outside ? ", " + R.coverage.outside + " outside the outline" : "") +
       "; split the outline so every area has one region.");
@@ -421,7 +421,7 @@ globalThis.AtriumRigidFlex = (() => {
       }
     }
     // Vias and plated holes in flex or near bends.
-    const VS = globalThis.AtriumViaStack;
+    const VS = globalThis.WaffleViaStack;
     if (active("flexVias")) for (const h of geo.holes) {
       if (h.what === "Pad" && h.ring == null) continue;
       const r = first("flexVias", h);
@@ -554,16 +554,16 @@ globalThis.AtriumRigidFlex = (() => {
     if (!R.split && !opts.coverlayOnly) return null;
     const grow = opts.coverlayExpansion ?? 0.1, out = [];
     const pads = {Top:[], Bottom:[]};
-    const L=AtriumResolvedLand,PCB=AtriumPCBAppearance;
+    const L=WaffleResolvedLand,PCB=WafflePCBAppearance;
     const addPad = (p, parent) => {
       const layer=PCB.padLayer(parent,p);
       for(const side of ["Top","Bottom"]){
         if(layer!=="Multi"&&layer!==side)continue;
         const source=L.geometry(p,side)??{...L.profile("circle",0,0,p.angle),x:p.x,y:p.y};
-        const land=AtriumLandContours.expand(source,grow);
+        const land=WaffleLandContours.expand(source,grow);
         if(!land||!(land.w>0&&land.h>0))continue;
         const {at,angle,mirror}=L.place(land,parent),frame={x:at[0],y:at[1],angle,mirror};
-        pads[side].push({poly:AtriumLandContours.outline(land).map(q=>Atrium.world(q,frame)),at});
+        pads[side].push({poly:WaffleLandContours.outline(land).map(q=>Waffle.world(q,frame)),at});
       }
     };
     for (const i of doc.items) {

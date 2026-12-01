@@ -1,4 +1,4 @@
-/* Via Fencing dialog (AtriumViaFence.open). Uses shared .ui-split-dialog / .ui-split-workspace primitives. */
+/* Via Fencing dialog (WaffleViaFence.open). Uses shared .ui-split-dialog / .ui-split-workspace primitives. */
 .via-fence-panel.ui-dialog {
   --ui-dialog-width:min(840px,calc(100vw - 32px));
   --ui-dialog-max-height:min(86vh,720px);

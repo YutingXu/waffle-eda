@@ -7,9 +7,9 @@
   // DRC: the journal position where the board edits not yet read by the online engine begin.
   let changesFrom = null;
   function load() {
-    if (ready || G.AtriumDRCWorker) return;
+    if (ready || G.WaffleDRCWorker) return;
     importScripts("../translator-worker-modules.js");
-    importScripts(...G.AtriumTranslatorWorkerModules["polygon-pour"].map(path => "../" + path));
+    importScripts(...G.WaffleTranslatorWorkerModules["polygon-pour"].map(path => "../" + path));
     ready = true;
   }
   function reset(message) {
@@ -20,7 +20,7 @@
   }
   function bounds(row) {
     if (!row || !area.changedItems) return;
-    const b = G.AtriumPolygonPour._internal.itemBox(row, defs);
+    const b = G.WafflePolygonPour._internal.itemBox(row, defs);
     if (b.every(Number.isFinite)) area.dirtyBoxes.push(b);
     // Unknown or global bounds always use the full solve.
     else area.dirtyBoxes = null;
@@ -29,7 +29,7 @@
     if (!area.changedItems) return;
     if (old) area.changedItems.add(old.id);
     if (row) area.changedItems.add(row.id);
-    if (!G.AtriumDRCWorker && area.dirtyBoxes) { bounds(old); if (area.dirtyBoxes) bounds(row); }
+    if (!G.WaffleDRCWorker && area.dirtyBoxes) { bounds(old); if (area.dirtyBoxes) bounds(row); }
   }
   function index(items) {
     if (!positions) positions = new Map(items.map((row, i) => [row.id, i]));
@@ -69,16 +69,16 @@
     const {id, known, failed, incremental, variant, length} = message;
     // Mirror the optional measurement services available to Repour All in the
     // editor. Opened rule libraries already load the shared query compiler.
-    if (length && !G.AtriumLength) importScripts("../pcb/length-tuning.js");
+    if (length && !G.WaffleLength) importScripts("../pcb/length-tuning.js");
     if (!engineTried && (variant === "mvp" || variant === "simd128")) {
       engineTried = true;
       try {
         importScripts("../engine-core.js", "../engine-" + variant + ".js");
-        G.AtriumEngine.activate(variant);
+        G.WaffleEngine.activate(variant);
       } catch { /* the JS core has identical geometry */ }
     }
-    const doc = project.documents[board], P = G.AtriumPolygonPour;
-    G.AtriumSignals?.attach?.(project);
+    const doc = project.documents[board], P = G.WafflePolygonPour;
+    G.WaffleSignals?.attach?.(project);
     if (!incremental || !area.dirtyBoxes) {area.sessions.clear();area.dirtyBoxes = null;area.changedItems = null;}
     const useArea = {...area};
     // A cancelled solve still advances the mirror's items. An incomplete area solve cannot
@@ -106,14 +106,14 @@
     const {drawing, ...result} = r.value;
     if (drawing) {
       const previous = new Map((doc.pcbDrawing?.pours || []).map((region, k) => [region, k]));
-      const {pours} = drawing, rows = [], P = G.AtriumPCBPours;
+      const {pours} = drawing, rows = [], P = G.WafflePCBPours;
       let weight = 0, runs = [];
       pending = {id, drawing, stamp:result.stamp};
       result.drawing = {};
       for (const key of ["importedPourSignature", "sourceHatchSignature", "pourSignatures", "pourSignatureVersion"])
         if (Object.hasOwn(drawing, key)) result.drawing[key] = drawing[key];
       result.hasPours = !!pours;
-      // A new region held as runs (AtriumPCBPours) goes as its fields and run keys: only the runs the
+      // A new region held as runs (WafflePCBPours) goes as its fields and run keys: only the runs the
       // editor does not hold travel (those of the regions it has now, which this mirror shares, do not).
       const known = P.runIds([...previous.keys()]);
       const LIMIT = 131072, flush = () => { G.postMessage({type:"regions", id, rows:rows.splice(0), runs:runs.splice(0)}); weight = 0; };
@@ -220,7 +220,7 @@
           }
           running = m.id;
           G.postMessage({type:"started", id:m.id});
-          const result = await G.AtriumDRCWorker.check(project,doc,defs,{...m,from:changesFrom},{ids,items},() => cancelled.has(m.id));
+          const result = await G.WaffleDRCWorker.check(project,doc,defs,{...m,from:changesFrom},{ids,items},() => cancelled.has(m.id));
           running = 0;
           // Online and batch checks advance the engine to this revision.
           if (m.operation === "online" || m.operation === "batch") {ids.clear(); changesFrom = null;}
@@ -244,7 +244,7 @@
         if (!m.id) {setTimeout(() => {throw error;}, 0);break;}
         area?.sessions.clear(); cancelled.delete(m.id); running = 0;
         // A failed rule pass may have stopped part way: the next check starts again from the mirror.
-        if (m.type === "drc") G.AtriumDRCWorker.forget(project.documents[board]);
+        if (m.type === "drc") G.WaffleDRCWorker.forget(project.documents[board]);
         G.postMessage({type:"result", id:m.id, error:String(error?.message || error)});
       }
     }

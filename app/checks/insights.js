@@ -1,7 +1,7 @@
 "use strict";
-if (!globalThis.AtriumLandContours && typeof require === "function") require("../pcb/land-contours.js");
+if (!globalThis.WaffleLandContours && typeof require === "function") require("../pcb/land-contours.js");
 
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
 // Design Insights: advice about choices that are valid but not ideal (a narrow neck in a pour, a
 // high-speed track crossing a split in its reference plane, a decoupling capacitor far from its
 // pin, a likely typo in a net name ...), the way an IDE hints at code. Insights are not
@@ -21,7 +21,7 @@ if (!globalThis.AtriumGeometry && typeof require === "function") require("../cor
 //   `null` in scope means everything (first run, rules or library changed, large edit).
 //
 // Engine: engine() → {*update(project, doc, defs, hint, opts), list(docId), reset()}; hint is the
-//   undo store's journal (AtriumUndoStore.changed). Each yield is a checkpoint where the caller
+//   undo store's journal (WaffleUndoStore.changed). Each yield is a checkpoint where the caller
 //   may pause (idle slices) or abandon the run (a newer edit), so it never blocks input.
 //   opts.skipHeavy (Efficiency mode) leaves cached heavy checks alone; the ones an edit concerned
 //   are owed (state(docId).owed, result.owed) and re-run whole by the next pass without it.
@@ -36,8 +36,8 @@ if (!globalThis.AtriumGeometry && typeof require === "function") require("../cor
 //   bucketed) but a meaningful change (a different width, net or layer) raises the insight again.
 //   Optional and additive: older builds keep the field unchanged; a store with a newer version is
 //   read as far as it matches version 1 and never rewritten here except to add records.
-globalThis.AtriumInsights = (() => {
-  const G = globalThis, A = () => G.Atrium;
+globalThis.WaffleInsights = (() => {
+  const G = globalThis, A = () => G.Waffle;
   const STORE_VERSION = 1, MAX_DISMISSED = 20000, KINDS = ["pcb", "schematic"], SEVERITIES = ["tip", "advice"];
   const SENSITIVITY = Object.freeze({low: "low", normal: "normal", high: "high"});
   const now = () => G.performance?.now?.() ?? Date.now();
@@ -45,7 +45,7 @@ globalThis.AtriumInsights = (() => {
   const order = (a, b) => (a.severity === b.severity ? 0 : a.severity === "advice" ? -1 : 1) || a.at[1] - b.at[1] || a.at[0] - b.at[0];
   // i18n (docs/translating.md): headless (MCP, tests) keeps English through the stub.
   // ")" is ")" after a placeholder: scripts/i18n-extract.py ends a define() table at the first "})".
-  const I18N = G.AtriumI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
+  const I18N = G.WaffleI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
   const t = I18N.define({
     "insights.group": "Design Insights",
     "insights.source": "Insight · {title}",
@@ -61,8 +61,8 @@ globalThis.AtriumInsights = (() => {
     const u = l ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l)) : 0;
     return {d: Math.hypot(a[0] + u * dx - p[0], a[1] + u * dy - p[1]), t: u, at: [a[0] + u * dx, a[1] + u * dy]};
   }
-  const segSeg = globalThis.AtriumGeometry.segmentDistance;
-  const inside = globalThis.AtriumGeometry.inRing;
+  const segSeg = globalThis.WaffleGeometry.segmentDistance;
+  const inside = globalThis.WaffleGeometry.inRing;
   const union = (a, b) => !a ? b && b.slice() : !b ? a.slice() : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
   const grow = (b, m) => b && [b[0] - m, b[1] - m, b[2] + m, b[3] + m];
   const overlaps = (b, q) => !!b && !!q && b[0] <= q[2] && b[2] >= q[0] && b[1] <= q[3] && b[3] >= q[1];
@@ -95,10 +95,10 @@ globalThis.AtriumInsights = (() => {
   // Net name classes (as si.js / return-path.js).
   // net-intent.js (isSupply) when loaded; this regex is the fallback for one release (docs/design/net-intent.md §15).
   const POWER_RE = /^(?:[ADPS]?GND\w*|GND\w*|VSS\w*|VCC\w*|VDD\w*|VEE\w*|VBUS\w*|VBAT\w*|VIN\w*|PWR\w*|[+-]?\d+V\d*\w*|[+-]?\d+(?:\.\d+)?V\w*|P\d+V\d*\w*|\+\w+)$/i;
-  const POWER = {test: n => { const N = globalThis.AtriumNetIntent; return N?.isSupply ? N.isSupply(String(n ?? "")) : POWER_RE.test(n); }};
+  const POWER = {test: n => { const N = globalThis.WaffleNetIntent; return N?.isSupply ? N.isSupply(String(n ?? "")) : POWER_RE.test(n); }};
   // net-intent.js (isGround) when loaded; this regex is the fallback for one release (docs/design/net-intent.md §15).
   const GROUND_RE = /^(?:[ADPSC]?GND\w*|GND\w*|VSS\w*|EARTH|CHASSIS|PGND|0V)$/i;
-  const GROUND = {test: n => { const N = globalThis.AtriumNetIntent; return N?.isGround ? N.isGround(String(n ?? "")) : GROUND_RE.test(n); }};
+  const GROUND = {test: n => { const N = globalThis.WaffleNetIntent; return N?.isGround ? N.isGround(String(n ?? "")) : GROUND_RE.test(n); }};
   const isGround = n => !!n && GROUND.test(n);
   const isPower = n => !!n && POWER.test(n) && !GROUND.test(n);
   // High-speed by name: clocks, USB, DDR, HDMI, PCIe, SATA, LVDS/MIPI, Ethernet, SerDes, RF, fast memories.
@@ -114,7 +114,7 @@ globalThis.AtriumInsights = (() => {
     return CHECKS.get(spec.id);
   }
   const checks = kind => [...CHECKS.values()].filter(c => !kind || c.kind === kind);
-  const pref = (k, d) => { try { const v = G.AtriumPref?.get?.(k, d); return v ?? d; } catch { return d; } };
+  const pref = (k, d) => { try { const v = G.WafflePref?.get?.(k, d); return v ?? d; } catch { return d; } };
   // Thresholds of a check: its defaults, the sensitivity preset (defaults[sensitivity] overrides), then
   // explicit values (opts.settings[check][key] headless, else Preferences insights.<check>.<key>).
   function settingsFor(check, opts = {}) {
@@ -196,11 +196,11 @@ globalThis.AtriumInsights = (() => {
   function pcbPads(doc, defs, i) {
     if (i.kind === "pad") return [i];
     if (i.kind !== "part") return [];
-    return AtriumPCBAppearance.readDefinition(defs, i.def, doc)?.footprint?.pads || [];
+    return WafflePCBAppearance.readDefinition(defs, i.def, doc)?.footprint?.pads || [];
   }
   function itemBox(doc, defs, i, copper) {
     let box = null;
-    try { const b = G.AtriumNavCommon?.itemBox?.(doc, defs, i); if (b && b.every(Number.isFinite)) box = b; } catch { /* fall back */ }
+    try { const b = G.WaffleNavCommon?.itemBox?.(doc, defs, i); if (b && b.every(Number.isFinite)) box = b; } catch { /* fall back */ }
     if (!box && Array.isArray(i.points) && i.points.length) {
       for (const p of i.points) box = union(box, [p[0], p[1], p[0], p[1]]);
       box = grow(box, (+i.width || 0) / 2);
@@ -209,7 +209,7 @@ globalThis.AtriumInsights = (() => {
       try { for (const p of A().pins(i, defs.get(i.def), doc.kind)) { const r = Math.max(+p.w || 0, +p.h || 0, +p.diameter || 0) / 2 || .3; box = union(box, [p.at[0] - r, p.at[1] - r, p.at[0] + r, p.at[1] + r]); } } catch { box = null; }
     }
     if (doc.kind === "pcb" && (i.kind === "part" || i.kind === "pad")) {
-      const C = AtriumLandContours, part = i.kind === "part" ? i : null;
+      const C = WaffleLandContours, part = i.kind === "part" ? i : null;
       for (const p of pcbPads(doc, defs, i)) if (p.padStack || p.poly) {
         for (const q of C.placedCopper(p, part, copper)) box = union(box, C.contactBox(q));
       }
@@ -219,13 +219,13 @@ globalThis.AtriumInsights = (() => {
     return [i.x - r, i.y - r, i.x + r, i.y + r];
   }
   function context(project, doc, defs, opts = {}) {
-    const copper = AtriumLandContours.copperLookup(doc, defs);
+    const copper = WaffleLandContours.copperLookup(doc, defs);
     const ctx = {project, doc, defs, kind: doc.kind, opts, notes: [], memo: opts.memo || new Map(), t, I18N,
       dist, segDist, segSeg, inside, union, grow, overlaps, inBox, grid, hash, isGround, isPower, fastName, POWER, GROUND, r3, itemBox: i => itemBox(doc, defs, i, copper)};
     lazyProp(ctx, "byId", () => new Map(doc.items.map(i => [i.id, i])));
-    lazyProp(ctx, "rules", () => { try { return G.AtriumRules?.migrate?.(G.AtriumRules.stored(doc, project)) ?? null; } catch { return null; } });
-    lazyProp(ctx, "compiledRules", () => { try { return G.AtriumRules?.compiled?.(doc, {project, defs}) || null; } catch { return null; } });
-    lazyProp(ctx, "query", () => { try { return G.AtriumRules?.resolver?.(doc, {project, compiled: ctx.compiledRules}) || null; } catch { return null; } });
+    lazyProp(ctx, "rules", () => { try { return G.WaffleRules?.migrate?.(G.WaffleRules.stored(doc, project)) ?? null; } catch { return null; } });
+    lazyProp(ctx, "compiledRules", () => { try { return G.WaffleRules?.compiled?.(doc, {project, defs}) || null; } catch { return null; } });
+    lazyProp(ctx, "query", () => { try { return G.WaffleRules?.resolver?.(doc, {project, compiled: ctx.compiledRules}) || null; } catch { return null; } });
     // Anchors for net topology, and exact placed contacts for spatial warnings.
     const padsOf = items => {
       const out = [];
@@ -233,13 +233,13 @@ globalThis.AtriumInsights = (() => {
         const part = i.kind === "part" ? i : null;
         for (const pad of pcbPads(doc, defs, i)) {
           const net = part ? part.pinNets?.[pad.number] || "" : pad.net || "";
-          out.push({id:i.id, part, pad, net, number:String(pad.number ?? ""), at:AtriumResolvedLand.place(pad,part).at});
+          out.push({id:i.id, part, pad, net, number:String(pad.number ?? ""), at:WaffleResolvedLand.place(pad,part).at});
         }
       }
       return out;
     };
     const padGridOf = pads => {
-      const C = AtriumLandContours, g = grid(2);
+      const C = WaffleLandContours, g = grid(2);
       for (const p of pads) for (const q of C.placedCopper(p.pad, p.part, copper)) g.insert(C.contactBox(q), {...p, ...q});
       return g;
     };
@@ -252,24 +252,24 @@ globalThis.AtriumInsights = (() => {
     ctx.netItemsOf = net => opts.netItems ? opts.netItems(net) : ctx.netItems.get(net) || [];
     ctx.netNames = () => opts.netNames ? opts.netNames() : [...ctx.netItems.keys()];
     ctx.netPads = net => padsOf(ctx.netItemsOf(net).filter(i => i.kind === "part" || i.kind === "pad")).filter(p => p.net === net);
-    lazyProp(ctx, "stack", () => { try { return G.AtriumStackup?.get?.(doc, defs) || null; } catch { return null; } });
-    lazyProp(ctx, "connect", () => { try { return G.AtriumPolygonPour?.connectContext?.(doc, defs, {project}) || null; } catch { return null; } });
+    lazyProp(ctx, "stack", () => { try { return G.WaffleStackup?.get?.(doc, defs) || null; } catch { return null; } });
+    lazyProp(ctx, "connect", () => { try { return G.WafflePolygonPour?.connectContext?.(doc, defs, {project}) || null; } catch { return null; } });
     ctx.currentOf = net => { try { const c = ctx.connect?.currentOf?.(net); return Number.isFinite(c) && c > 0 ? c : 0; } catch { return 0; } };
     ctx.thickness = layer => {
       const l = ctx.stack?.layers?.find?.(x => x.key === layer);
       return Number.isFinite(l?.thickness) && l.thickness > 0 ? l.thickness : .035;
     };
-    // IPC-2152 width (mm) for a current at a temperature rise (AtriumPolygonPour.ipcWidth, else IPC-2221).
+    // IPC-2152 width (mm) for a current at a temperature rise (WafflePolygonPour.ipcWidth, else IPC-2221).
     ctx.ipcWidth = (amps, layer, rise = 10) => {
       const th = ctx.thickness(layer), external = layer === "Top" || layer === "Bottom";
-      try { const w = G.AtriumPolygonPour?.ipcWidth?.(amps, th, external, rise); if (Number.isFinite(w) && w > 0) return w; } catch { /* fall back */ }
+      try { const w = G.WafflePolygonPour?.ipcWidth?.(amps, th, external, rise); if (Number.isFinite(w) && w > 0) return w; } catch { /* fall back */ }
       const k = external ? .048 : .024, areaMil2 = Math.pow(amps / (k * Math.pow(rise, .44)), 1 / .725);
       return areaMil2 / (th / .0254) * .0254;
     };
     // Net classes: the rule engine's view (tags when the project has a signals store), else the stored keys.
-    lazyProp(ctx, "netClassMap", () => { try { return G.AtriumRules?.netClasses ? G.AtriumRules.netClasses(doc, {project}) : ctx.rules?.netClasses || {}; } catch { return ctx.rules?.netClasses || {}; } });
+    lazyProp(ctx, "netClassMap", () => { try { return G.WaffleRules?.netClasses ? G.WaffleRules.netClasses(doc, {project}) : ctx.rules?.netClasses || {}; } catch { return ctx.rules?.netClasses || {}; } });
     ctx.netClassesOf = net => { const out = []; for (const [k, v] of Object.entries(ctx.netClassMap || {})) if (Array.isArray(v) && v.includes(net)) out.push(k); return out; };
-    lazyProp(ctx, "pairs", () => { try { return G.AtriumRules?.diffPairs?.(doc, {project}) || []; } catch { return []; } });
+    lazyProp(ctx, "pairs", () => { try { return G.WaffleRules?.diffPairs?.(doc, {project}) || []; } catch { return []; } });
     lazyProp(ctx, "pairNets", () => { const s = new Set(); for (const p of ctx.pairs) { if (p.positive) s.add(p.positive); if (p.negative) s.add(p.negative); } return s; });
     // A net routed as high speed: a differential pair member, a high-speed net class, an impedance
     // profile on its width rule, or a high-speed name. opts.allSignals widens it to every signal net.
@@ -347,7 +347,7 @@ globalThis.AtriumInsights = (() => {
     }
     function snapshot(st, doc, defs) {
       st.items = new Map(); st.live = new Map(); st.byNet = new Map(); st.grid = new Map(); st.big = new Set();
-      const copper = AtriumLandContours.copperLookup(doc, defs);
+      const copper = WaffleLandContours.copperLookup(doc, defs);
       for (const i of doc.items) { const e = {nets: netsOf(i), box: itemBox(doc, defs, i, copper), kind: i.kind}; st.items.set(i.id, e); st.live.set(i.id, i); index(st, i.id, e, true); }
     }
     function commit(st, updates, live) {
@@ -388,13 +388,13 @@ globalThis.AtriumInsights = (() => {
         netNames() { const s = new Set(st.byNet.keys()); for (const n of pending.values()) if (n) for (const x of n.nets) s.add(x); return [...s]; }
       };
     }
-    // hint: {from, to, ids, items} from AtriumUndoStore.changed (ids null when unknown); outer: the
+    // hint: {from, to, ids, items} from WaffleUndoStore.changed (ids null when unknown); outer: the
     // store's count of changes outside items (library, rules, layer stack) — any change runs everything.
     function* update(project, doc, defs, hint = null, opts = {}) {
       const t0 = now(), kind = doc.kind;
       if (!KINDS.includes(kind)) return {insights: [], mode: "none", ms: 0};
       const active = enabledChecks(kind, opts);
-      const rulesSig = kind === "pcb" ? JSON.stringify([G.AtriumRules?.stored?.(doc, project) ?? null, doc.layerStack ?? doc.stackup ?? null]) : "";
+      const rulesSig = kind === "pcb" ? JSON.stringify([G.WaffleRules?.stored?.(doc, project) ?? null, doc.layerStack ?? doc.stackup ?? null]) : "";
       // skipHeavy is not part of it: what a pass skips is owed (below), so the cache stays valid.
       const optsSig = JSON.stringify([opts.sensitivity, opts.settings, opts.checks, opts.allSignals, active.map(c => c.id).join(","),
         active.map(c => JSON.stringify(settingsFor(c, opts))).join("|")]);
@@ -406,7 +406,7 @@ globalThis.AtriumInsights = (() => {
       const updates = []; // applied to st.items only when the run finishes, so an abandoned run leaves no trace
       if (known) {
         dirty = new Set(); nets = new Set(); boxes = []; kinds = new Set();
-        const copper = AtriumLandContours.copperLookup(doc, defs);
+        const copper = WaffleLandContours.copperLookup(doc, defs);
         for (const id of hint.ids) {
           const was = st.items.get(id), live = hint.items.get(id);
           const next = live ? {nets: netsOf(live), box: itemBox(doc, defs, live, copper), kind: live.kind} : null;
@@ -485,7 +485,7 @@ globalThis.AtriumInsights = (() => {
           yield {phase: "check", id: check.id};
         }
       } finally {
-        if (kind === "pcb") G.AtriumInsightsPCB?.releaseSI(ctx);
+        if (kind === "pcb") G.WaffleInsightsPCB?.releaseSI(ctx);
       }
       // Checks switched off since the last run.
       const on = new Set(active.map(c => c.id));

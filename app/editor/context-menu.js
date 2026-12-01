@@ -20,14 +20,14 @@
 // drc-explain, drc-ignore, drc-waive); the rest dispatch through the editor (host.act).
 // Repour runs repour-selected (polygon-pour.js) on the pour under the pointer, which the
 // trigger has selected.
-globalThis.AtriumContextMenu = (() => {
-  const NC = () => globalThis.AtriumNavCommon;
-  const XP = () => globalThis.AtriumCrossProbe;
+globalThis.WaffleContextMenu = (() => {
+  const NC = () => globalThis.WaffleNavCommon;
+  const XP = () => globalThis.WaffleCrossProbe;
   // i18n (docs/translating.md): fixed labels match by text inside .nav-menu ("menu" namespace, extracted by
   // scripts/i18n-extract.py); labels and messages built from parts use t(). tx() shows one English string
   // as the current locale has it.
-  globalThis.AtriumI18n?.scope?.(".nav-menu", ["menu"]);
-  const t = globalThis.AtriumI18n?.define?.({
+  globalThis.WaffleI18n?.scope?.(".nav-menu", ["menu"]);
+  const t = globalThis.WaffleI18n?.define?.({
     "ctx.select_net": "Select Net {net}",
     "ctx.net_history": "Show History of Net {net}",
     "ctx.net_label": "Net {net}",
@@ -44,7 +44,7 @@ globalThis.AtriumContextMenu = (() => {
     "ctx.signal_declare": "Declare Signal from {net}",
     "ctx.pair_declare": "Declare Differential Pair {name} ({positive}, {negative})"
   }) || ((k, a) => k + " " + Object.values(a || {}).join(" "));
-  const tx = s => globalThis.AtriumI18n?.text?.(s, "menu") ?? s;
+  const tx = s => globalThis.WaffleI18n?.text?.(s, "menu") ?? s;
   const sub = (label, items, o = {}) => ({sub: label, items, ...o});
   const SEP = "-";
   // Entries: [label, action, {when, enabled, check, label, run, kind}]. `kind` limits an entry
@@ -64,7 +64,7 @@ globalThis.AtriumContextMenu = (() => {
     ["Show Net History", "object-history", {when:net, label:ctx => t("ctx.net_history", {net:ctx.net}), run:ctx => objectHistory(ctx, {net:ctx.net, label:t("ctx.net_label", {net:ctx.net})})}],
     // Signals (signals.js, signals-panel.js): the net's signal, or declaring one; a name-matched pair is offered, never applied.
     ["Show Signal", "signals-panel", {kind:"pcb", when:ctx => !!signalOf(ctx), label:ctx => t("ctx.signal_show", {name:signalOf(ctx).name}), run:ctx => signalsPanel(ctx, P => P.show(ctx.host, signalOf(ctx).name))}],
-    ["Declare Signal from Net", "signals-panel", {kind:"pcb", when:ctx => net(ctx) && !!globalThis.AtriumSignals && !signalOf(ctx) && !pairOffer(ctx), label:ctx => t("ctx.signal_declare", {net:ctx.net}),
+    ["Declare Signal from Net", "signals-panel", {kind:"pcb", when:ctx => net(ctx) && !!globalThis.WaffleSignals && !signalOf(ctx) && !pairOffer(ctx), label:ctx => t("ctx.signal_declare", {net:ctx.net}),
       run:ctx => signalsPanel(ctx, P => edit(ctx, () => P.actions.newSignal(ctx.host.project(), ctx.doc, {nets:[ctx.net]})))}],
     ["Declare Differential Pair", "signals-panel", {kind:"pcb", when:ctx => !signalOf(ctx) && !!pairOffer(ctx), label:ctx => { const g = pairOffer(ctx); return t("ctx.pair_declare", {name:g.name, positive:g.positive, negative:g.negative}); },
       run:ctx => { const g = pairOffer(ctx); signalsPanel(ctx, P => edit(ctx, () => P.actions.accept(ctx.host.project(), ctx.doc, {suggestion:g}))); }}],
@@ -100,7 +100,7 @@ globalThis.AtriumContextMenu = (() => {
       ["Interactive Length Tuning", "length-tune", {kind:"pcb"}],
       ["Interactive Bus Routing", "route-bus", {kind:"pcb"}],
       ["Tune Bus Group", "bus-tune-group", {kind:"pcb", when:ctx => ctx.sel.length > 1}],
-      ["Re-route Bus", "bus-reroute", {kind:"pcb", when:ctx => !!globalThis.AtriumBusRoute?.owns?.(ctx.item?.id)}],
+      ["Re-route Bus", "bus-reroute", {kind:"pcb", when:ctx => !!globalThis.WaffleBusRoute?.owns?.(ctx.item?.id)}],
       ["Retrace Differential Pair…", "diffpair-retrace", {kind:"pcb", when:ctx => /[_-]?[PN]$|\+$|-$/.test(ctx.net || "")}],
       ["Delete Net Copper", "delete-net-copper", {kind:"pcb", when:net}],
       SEP,
@@ -159,9 +159,9 @@ globalThis.AtriumContextMenu = (() => {
       ["Waive…", "drc-waive", {enabled:ctx => waivable(ctx.marker)}],
       SEP,
       ["Show in Messages", "messages", {run:ctx => {
-        const show = () => {if (!globalThis.AtriumMessages?.revealProblem?.(ctx.marker, ctx.host.messageContext?.())) ctx.host.act("messages");};
-        const L = globalThis.AtriumLazy;
-        if (globalThis.AtriumMessages || !L?.need) show(); else L.need("AtriumMessages").then(show, e => ctx.host.info?.(e.message));
+        const show = () => {if (!globalThis.WaffleMessages?.revealProblem?.(ctx.marker, ctx.host.messageContext?.())) ctx.host.act("messages");};
+        const L = globalThis.WaffleLazy;
+        if (globalThis.WaffleMessages || !L?.need) show(); else L.need("WaffleMessages").then(show, e => ctx.host.info?.(e.message));
       }}],
       ["Rules…", "rules"], ["Run Design Rule Check", "drc"], ["Clear DRC Markers", "drc-clear"],
       ["DRC Markers", "drc-markers", {check:checked}]
@@ -176,7 +176,7 @@ globalThis.AtriumContextMenu = (() => {
         ["Track", "route", {kind:"pcb"}], ["Differential Pair", "route-diffpair", {kind:"pcb"}], ["Via", "via", {kind:"pcb"}],
         ["Polygon Pour", "polygon-pour", {kind:"pcb"}], ["Fill", "pcb-fill", {kind:"pcb"}], ["String", "label", {kind:"pcb"}], ["Linear Dimension", "pcb-dim-linear", {kind:"pcb"}]]),
       sub("View", [
-        AtriumKeymap.documentFitEntry(), ["Fit All Objects", "fit-objects"], SEP,
+        WaffleKeymap.documentFitEntry(), ["Fit All Objects", "fit-objects"], SEP,
         ["Board Planning Mode", "view-planning", {kind:"pcb"}], ["2D Layout Mode", "view-2d", {kind:"pcb"}], ["3D Layout Mode", "view-3d", {kind:"pcb"}],
         ["View Configuration…", "view-config", {kind:"pcb"}], ["Layer Sets…", "layer-sets", {kind:"pcb", when:hasAction}], SEP,
         ["Show Grid", "grid", {check:checked}], ["Hop-Over Wire Crossings", "sch-hop-overs", {kind:"schematic", check:checked}],
@@ -200,23 +200,23 @@ globalThis.AtriumContextMenu = (() => {
     return !!b && (b.getAttribute("aria-checked") === "true" || b.dataset.checked === "true" || b.getAttribute("aria-pressed") === "true");
   }
   function hasAction(ctx, action) {
-    return !!document.querySelector('[data-action="' + action + '"]') || !!globalThis.AtriumKeymap?.command?.(action) || !!globalThis.AtriumLazy?.forAction?.(action, ctx.kind);
+    return !!document.querySelector('[data-action="' + action + '"]') || !!globalThis.WaffleKeymap?.command?.(action) || !!globalThis.WaffleLazy?.forAction?.(action, ctx.kind);
   }
   function showProperties(ctx) {if (document.body.classList.contains("hide-right")) ctx.host.act("toggle-right"); document.getElementById("inspector")?.focus?.();}
   function editOutline(ctx) {ctx.host.select([ctx.item.id], ctx.item.id); ctx.host.info("Drag a vertex handle to move it, or a midpoint to add a vertex. Escape ends.");}
   function pourProperties(ctx) {
-    const P = globalThis.AtriumPolygonPour, h = ctx.host;
+    const P = globalThis.WafflePolygonPour, h = ctx.host;
     if (!P?.open) {h.act("polygon-pour"); return;}
     P.open({doc:h.doc(), defs:h.defs(), unit:h.units(), edit:h.edit, info:h.info, layer:ctx.item.layer || h.activeLayer?.() || "Top", options:{project:h.project()}, polygon:ctx.item});
   }
   // The signal the net under the pointer belongs to, and a name-matched pair it could declare (signals.js).
   function signalOf(ctx) {
-    const S = globalThis.AtriumSignals;
+    const S = globalThis.WaffleSignals;
     if (!ctx.net || !S?.model || ctx.doc?.kind !== "pcb") return null;
     try { return S.model(ctx.host.project(), ctx.doc).signalOf(ctx.net); } catch { return null; }
   }
   function pairOffer(ctx) {
-    const P = globalThis.AtriumSignalsPanel, N = globalThis.AtriumNetIntent, S = globalThis.AtriumSignals;
+    const P = globalThis.WaffleSignalsPanel, N = globalThis.WaffleNetIntent, S = globalThis.WaffleSignals;
     if (!ctx.net || ctx.doc?.kind !== "pcb") return null;
     try {
       if (P?.suggestionFor) return P.suggestionFor(ctx.host.project(), ctx.doc, ctx.net);
@@ -230,25 +230,25 @@ globalThis.AtriumContextMenu = (() => {
     } catch { return null; }
   }
   async function signalsPanel(ctx, fn) {
-    const L = globalThis.AtriumLazy;
-    if (!globalThis.AtriumSignalsPanel && L?.modules?.().includes("AtriumSignalsPanel")) await L.need("AtriumSignalsPanel");
-    const P = globalThis.AtriumSignalsPanel;
+    const L = globalThis.WaffleLazy;
+    if (!globalThis.WaffleSignalsPanel && L?.modules?.().includes("WaffleSignalsPanel")) await L.need("WaffleSignalsPanel");
+    const P = globalThis.WaffleSignalsPanel;
     if (!P) { ctx.host.act("signals-panel"); return; }
     fn(P);
   }
   function edit(ctx, fn) { let msg = ""; try { ctx.host.edit(() => { msg = fn(); }); } catch (e) { ctx.host.info(e.message); return; } if (msg) ctx.host.info(msg); }
   // Rules and Constraints Editor (rules.js) opened on the rules that apply to the object under the pointer.
   async function rulesForThis(ctx) {
-    const L = globalThis.AtriumLazy, i = ctx.item;
-    if (!globalThis.AtriumRules?.rulesFor && L?.modules?.().includes("AtriumRules")) await L.need("AtriumRules");
+    const L = globalThis.WaffleLazy, i = ctx.item;
+    if (!globalThis.WaffleRules?.rulesFor && L?.modules?.().includes("WaffleRules")) await L.need("WaffleRules");
     const component = i?.kind === "part" ? i.ref || undefined : undefined;
-    globalThis.AtriumRules?.rulesFor?.({net:ctx.net || undefined, component, layer:ctx.kind === "pcb" ? i?.layer || undefined : undefined});
+    globalThis.WaffleRules?.rulesFor?.({net:ctx.net || undefined, component, layer:ctx.kind === "pcb" ? i?.layer || undefined : undefined});
     ctx.host.act("rules");
   }
   async function filterByThis(ctx) {
-    const L = globalThis.AtriumLazy;
-    if (!globalThis.AtriumQuery && L?.modules?.().includes("AtriumQuery")) await L.need("AtriumQuery");
-    const Q = globalThis.AtriumQuery;
+    const L = globalThis.WaffleLazy;
+    if (!globalThis.WaffleQuery && L?.modules?.().includes("WaffleQuery")) await L.need("WaffleQuery");
+    const Q = globalThis.WaffleQuery;
     if (!Q?.fromItem) {ctx.host.act("query-panel"); return;}
     const project=ctx.host.project();
     if (ctx.doc!==ctx.host.doc()) return;
@@ -257,12 +257,12 @@ globalThis.AtriumContextMenu = (() => {
     if (!text) return;
     const r=await Q.applyIndexed(text);
     if (r?.ok) ctx.host.info(t("ctx.filter", {query:text}));
-    else if(r) ctx.host.info(r.diagnostics[0]?.message || globalThis.AtriumDesignQuery.unavailable());
+    else if(r) ctx.host.info(r.diagnostics[0]?.message || globalThis.WaffleDesignQuery.unavailable());
   }
   async function objectHistory(ctx, target) {
     const project = ctx.host.project(), session = ctx.host.fileSession?.();
     try {
-      const history = await globalThis.AtriumLazy.need("AtriumHistoryEntry");
+      const history = await globalThis.WaffleLazy.need("WaffleHistoryEntry");
       if (ctx.host.project() !== project || ctx.host.fileSession?.() !== session) return;
       if (!target && ctx.item) {
         if (ctx.host.doc() === ctx.doc) ctx.host.select([ctx.item.id], ctx.item.id);
@@ -273,12 +273,12 @@ globalThis.AtriumContextMenu = (() => {
   }
   // Add Comment: Annotate mode (review-annotate.js, lazy) opens its composer beside the clicked object or point.
   async function addComment(ctx) {
-    const L = globalThis.AtriumLazy;
-    if (!globalThis.AtriumReviewAnnotate && L?.modules?.().includes("AtriumReviewAnnotate")) await L.need("AtriumReviewAnnotate");
-    const M = globalThis.AtriumReviewAnnotate;
+    const L = globalThis.WaffleLazy;
+    if (!globalThis.WaffleReviewAnnotate && L?.modules?.().includes("WaffleReviewAnnotate")) await L.need("WaffleReviewAnnotate");
+    const M = globalThis.WaffleReviewAnnotate;
     if (M?.commentOn) M.commentOn(ctx.item, ctx.point); else ctx.host.act("comment-add");
   }
-  function fixes() {return globalThis.AtriumDRCFixes || null;}
+  function fixes() {return globalThis.WaffleDRCFixes || null;}
   // A violation can be waived when it names an object (drc-waivers.js keeps rule + object IDs).
   function waivable(v) {return !!v && !!v.type && !!(v.id || v.otherId);}
   // Repour this pour: select it (the trigger usually has) and run repour-selected.
@@ -289,19 +289,19 @@ globalThis.AtriumContextMenu = (() => {
   function fixable(v) {
     const F = fixes();
     if (F) return F.canFix ? !!F.canFix(v) : !!(F.fix || F.apply || F.open);
-    return !!globalThis.AtriumLazy?.modules?.().includes("AtriumDRCFixes");
+    return !!globalThis.WaffleLazy?.modules?.().includes("WaffleDRCFixes");
   }
   async function convertFrame(ctx) {
     const project = ctx.host.project();
     try {
-      const module = await AtriumLazy.need("AtriumFrameConversion");
+      const module = await WaffleLazy.need("WaffleFrameConversion");
       if (ctx.host.project() === project && ctx.host.doc() === ctx.doc) await module.run(ctx.host, ctx.doc.id, ctx.item.id);
     } catch (error) {ctx.host.info(error.message);}
   }
   function kindOfItem(item) {
     if (!item) return "";
     const k = item.kind;
-    if (globalThis.AtriumSchObjects?.isFrame?.(item)) return "frame";
+    if (globalThis.WaffleSchObjects?.isFrame?.(item)) return "frame";
     if (k === "part") return "part";
     if (k === "track" || k === "arc") return "track";
     if (k === "via" || k === "pad") return "via";
@@ -316,13 +316,13 @@ globalThis.AtriumContextMenu = (() => {
     let item = hit?.item && hit.doc?.id === doc.id ? hit.item : null;
     if (!item && !opts.hit && sel.length) item = doc.items.find(i => i.id === sel[0]) || null;
     const target = opts.target || (item ? XP()?.targetAt?.(doc, defs, item, hit?.point || null) : XP()?.targetForSelection?.(doc, defs, sel, ""));
-    const marker = doc.kind === "pcb" && hit?.pane && opts.clientX != null ? globalThis.AtriumDRCView?.markerAt(hit.pane, opts.clientX, opts.clientY) : null;
+    const marker = doc.kind === "pcb" && hit?.pane && opts.clientX != null ? globalThis.WaffleDRCView?.markerAt(hit.pane, opts.clientX, opts.clientY) : null;
     const netName = target?.net || (item ? XP()?.netOf?.(doc, defs, item) : "") || "";
     const type = marker ? "marker" : item ? kindOfItem(item) : sel.length ? "object" : "canvas";
     return {host, doc, defs, kind:doc.kind, sel, item, def:item?.def ? defs.get(item.def) : null, target, marker, net:netName, type, point:hit?.point || null};
   }
   function headOf(ctx) {
-    const R = globalThis.AtriumRules;
+    const R = globalThis.WaffleRules;
     if (ctx.type === "marker") {const v = ctx.marker; return t("ctx.head_drc", {rule:v.ruleName || R?.types?.[v.type]?.title || v.type});}
     if (ctx.type === "canvas") return tx(ctx.kind === "pcb" ? "Board" : "Sheet");
     const i = ctx.item, names = {frame:"Frame", part:ctx.kind === "pcb" ? "Component" : "Part", track:"Track", via:i?.kind === "pad" ? "Pad" : "Via", pour:"Polygon Pour", region:"Region", room:"Room", wire:i?.kind === "netlabel" ? "Net Label" : "Wire", object:ctx.sel.length + (ctx.sel.length === 1 ? " Object" : " Objects")};
@@ -376,7 +376,7 @@ globalThis.AtriumContextMenu = (() => {
       // shared-motion effect still fills its transform and stays the containing block until its promise
       // settles, so end those at once (ui/motion.js) and the submenu is measured against the window.
       for (let n = menu.parentElement; n && n !== document.body; n = n.parentElement) {
-        globalThis.AtriumMotionUI?.cancel(n, {finish:true});
+        globalThis.WaffleMotionUI?.cancel(n, {finish:true});
         for (const a of n.getAnimations?.() || []) a.finish();
       }
       s.position = "fixed"; s.left = s.top = "0px"; s.right = s.bottom = "auto";
@@ -416,7 +416,7 @@ globalThis.AtriumContextMenu = (() => {
       try { if (r.matches?.(":popover-open")) r.hidePopover(); } catch {}
       r.remove(); parent?.remove();
     };
-    const surface = globalThis.AtriumSurfaceMotion;
+    const surface = globalThis.WaffleSurfaceMotion;
     if (surface) surface.popover(r, false, {done, instant});
     else done();
     trigger?.setAttribute("aria-expanded", "false");
@@ -426,9 +426,9 @@ globalThis.AtriumContextMenu = (() => {
   }
   function build(list, ctx, level) {
     const menu = NC().el("div", null, "nav-menu" + (level ? " nav-submenu" : ""));
-    globalThis.AtriumWorkbench?.wholePixels(menu);
+    globalThis.WaffleWorkbench?.wholePixels(menu);
     menu.setAttribute("role", "menu");
-    const K = globalThis.AtriumKeymap, kind = ctx.kind || ctx.doc?.kind;
+    const K = globalThis.WaffleKeymap, kind = ctx.kind || ctx.doc?.kind;
     for (const e of list) {
       if (e === SEP) {menu.append(NC().el("hr")); continue;}
       if (e.sub) {
@@ -458,7 +458,7 @@ globalThis.AtriumContextMenu = (() => {
           if (ctx.project && ctx.host.project() !== ctx.project) return;
           try {e.run ? e.run(ctx, e.action) : ctx.host.act(e.action);} catch (err) {ctx.host.info(err.message);}
         };
-        const L = globalThis.AtriumLazy, modules = ctx.project && !e.run && L?.forAction(e.action, kind);
+        const L = globalThis.WaffleLazy, modules = ctx.project && !e.run && L?.forAction(e.action, kind);
         if (modules && !L.has(modules)) L.need(modules).then(run, err => ctx.host.info(err.message));
         else run();
       };
@@ -493,7 +493,7 @@ globalThis.AtriumContextMenu = (() => {
   function open(host, x, y, opts = {}) {
     const doc=host.doc();
     if(doc.kind==="drawing"||doc.kind==="panel"){
-      const input=globalThis.AtriumCanvasInput,canvas=host.canvas(),view=host.view();
+      const input=globalThis.WaffleCanvasInput,canvas=host.canvas(),view=host.view();
       const local=opts.hit?.pick?opts.hit:input?.documentHit(doc,opts.hit?.point,view.scale());
       if(local?.pick){
         local.pick();
@@ -514,19 +514,19 @@ globalThis.AtriumContextMenu = (() => {
   // opts.pointer: a right-click opened the menu at [x, y]; a keyboard menu hangs from the row.
   // Project windows (butter.windows): a main-window tab can leave for its own native window.
   function detach(id, strip) {
-    const W = globalThis.AtriumProjectWindowClient;
-    if (globalThis.AtriumPrefs?.get("butter.windows") !== true || !W || !globalThis.AtriumHost?.workspaceWindow || strip?.id !== "document-tabs") return [];
-    return [["Move to New Window", "butter.windows.move-tab-to-new-window", {run:() => globalThis.AtriumLazy.need("AtriumWindowsUI")
-      .then(ui => ui.liveSource().run("move-tab-to-new-window", {tab:id})).catch(e => globalThis.AtriumNavHost?.info(e.message))}], SEP];
+    const W = globalThis.WaffleProjectWindowClient;
+    if (globalThis.WafflePrefs?.get("butter.windows") !== true || !W || !globalThis.WaffleHost?.workspaceWindow || strip?.id !== "document-tabs") return [];
+    return [["Move to New Window", "butter.windows.move-tab-to-new-window", {run:() => globalThis.WaffleLazy.need("WaffleWindowsUI")
+      .then(ui => ui.liveSource().run("move-tab-to-new-window", {tab:id})).catch(e => globalThis.WaffleNavHost?.info(e.message))}], SEP];
   }
   function explorer(host, target, x, y, opts = {}) {
     const project = opts.project ?? host.project();
     if (!target.isConnected || host.project() !== project) return;
     const id = target.dataset.doc || target.dataset.tab;
-    const doc = id && host.docById(id), H = globalThis.AtriumHost, starter = !!host.isStarter?.();
+    const doc = id && host.docById(id), H = globalThis.WaffleHost, starter = !!host.isStarter?.();
     const grant = host.folderProject?.()?.grant;
     const onDocument = action => () => { host.selectDocument(id); host.act(action); };
-    const compare = fn => () => globalThis.AtriumLazy.need("AtriumDiffView").then(fn, e => host.info(e.message));
+    const compare = fn => () => globalThis.WaffleLazy.need("WaffleDiffView").then(fn, e => host.info(e.message));
     const reveal = revealable(host) ? [["Reveal in Finder", "reveal-project"]] : [];
     const save = [["Save Project", "save"], ["Save Project As…", "save-as"]];
     // A document tab (the document strip or a split pane's strip, split-tabs.js): Altium's Close commands
@@ -534,7 +534,7 @@ globalThis.AtriumContextMenu = (() => {
     const strip = doc && target.dataset.tab ? target.closest?.(".pane-tabs, #document-tabs") : null;
     const tabs = strip ? [...strip.querySelectorAll("[data-tab]")].filter(n => !n.hidden).map(n => n.dataset.tab) : [], at = tabs.indexOf(id);
     const pane = strip?.classList.contains("pane-tabs") ? +strip.dataset.pane : null, kinds = tabs.map(x => host.docById(x)?.kind);
-    const close = cmd => () => globalThis.AtriumLazy.need("AtriumDocTabs").then(T => T.run(host, cmd, {id, pane}), e => host.info(e.message));
+    const close = cmd => () => globalThis.WaffleLazy.need("WaffleDocTabs").then(T => T.run(host, cmd, {id, pane}), e => host.info(e.message));
     const ofKind = {schematic:"Close All Schematic Documents", pcb:"Close All PCB Documents", drawing:"Close All Draftsman Documents",
       panel:"Close All Panel Documents"}[doc?.kind] || "Close All " + (doc?.kind ? doc.kind[0].toUpperCase() + doc.kind.slice(1) : "") + " Documents";
     const closing = strip ? [
@@ -594,9 +594,9 @@ globalThis.AtriumContextMenu = (() => {
     ];
     const list = resolve(actions, ctx);
     if (!add) {
-      const label = globalThis.AtriumProjectTree?.connectionLabel(project) ?? t("project.connection_scope", {value:"Global"});
-      list.unshift({label, action:"project-connection-scope", enabled:true, run:() => globalThis.AtriumLazy.need(["AtriumProjectConnections", "AtriumRules"])
-        .then(() => host.project() === project && globalThis.AtriumProjectConnections.open(host)).catch(error => host.info(error.message))}, SEP);
+      const label = globalThis.WaffleProjectTree?.connectionLabel(project) ?? t("project.connection_scope", {value:"Global"});
+      list.unshift({label, action:"project-connection-scope", enabled:true, run:() => globalThis.WaffleLazy.need(["WaffleProjectConnections", "WaffleRules"])
+        .then(() => host.project() === project && globalThis.WaffleProjectConnections.open(host)).catch(error => host.info(error.message))}, SEP);
     }
     const box = trigger.getBoundingClientRect();
     popup(ctx, list, trigger.getAttribute("aria-label"), box.left, box.bottom, trigger, true);
@@ -604,11 +604,11 @@ globalThis.AtriumContextMenu = (() => {
   }
   // An imported design keeps its import report here and in Reports, not in Properties.
   function importable(host) {
-    const R = globalThis.AtriumImportReports, project = host.project?.();
+    const R = globalThis.WaffleImportReports, project = host.project?.();
     return R ? R.available() : !!(project?.importNotes?.length || project?.documents?.some(d => d.sourceName || d.sourceRules?.length || d.notes?.length));
   }
   function revealable(host) {
-    const H = globalThis.AtriumHost, grant = host.folderProject?.()?.grant;
+    const H = globalThis.WaffleHost, grant = host.folderProject?.()?.grant;
     return !!(H?.canRevealProject && H.revealProject && grant && grant === H.folderGitGrant);
   }
 
@@ -620,18 +620,18 @@ globalThis.AtriumContextMenu = (() => {
   async function closeProject(host) {
     if (host.isStarter?.()) return true;
     const name = host.project().name || "Untitled";
-    const t = globalThis.AtriumLeaveProject.begin(host, {reason:"close", prompt});
+    const t = globalThis.WaffleLeaveProject.begin(host, {reason:"close", prompt});
     try {
       if (!await t.ask()) return false;
-      const empty = globalThis.Atrium.project("Untitled", globalThis.AtriumParts?.catalogue || []);
+      const empty = globalThis.Waffle.project("Untitled", globalThis.WaffleParts?.catalogue || []);
       if (!t.current() || !await host.replaceProject(empty, {copy:true, starter:true, leave:t, current:t.current, closeProject:true})) return false;
-      globalThis.AtriumAutosave?.closed?.();
+      globalThis.WaffleAutosave?.closed?.();
       host.info?.("Closed " + name);
       host.act("start-page");
       return true;
     } finally { t.cancel(); }
     async function prompt() {
-      const S = globalThis.AtriumShell, p = document.createElement("p");
+      const S = globalThis.WaffleShell, p = document.createElement("p");
       p.textContent = "Your changes to “" + name + "” are lost if you close it without saving.";
       const choice = S?.dialog ? await S.dialog({title:"Save changes to “" + name + "” before closing?", body:[p], className:"close-project-dialog",
         actions:[{label:"Cancel"}, {label:"Don’t Save"}, {label:"Save", primary:true}]}).done : (globalThis.confirm?.("Close " + name + " without saving?") ? "Don’t Save" : null);
@@ -642,11 +642,11 @@ globalThis.AtriumContextMenu = (() => {
   }
   // Add Existing to Project…: a schematic, board or library document joins the open project.
   async function addExisting(host) {
-    const project = host.project(), H = globalThis.AtriumHost;
+    const project = host.project(), H = globalThis.WaffleHost;
     const isCurrent = () => host.project() === project;
     const current = () => { if (!isCurrent()) throw new DOMException("The project changed.", "AbortError"); };
     const add = files => files?.length && isCurrent() ? host.openFiles(files, {into:true, current}) : null;
-    const [registry,files] = await AtriumLazy.need(["AtriumTranslatorRegistry","AtriumEditorFiles"]);
+    const [registry,files] = await WaffleLazy.need(["WaffleTranslatorRegistry","WaffleEditorFiles"]);
     if (!isCurrent()) return;
     const kinds = [...files.nativeMemberSuffixes,...registry.list("import").filter(row => row.group === "design")
       .flatMap(row => row.extensions.filter(ext => !row.projectExtensions?.includes(ext)))];
@@ -658,7 +658,7 @@ globalThis.AtriumContextMenu = (() => {
   }
   function revealProject(host) {
     if (!revealable(host)) return;
-    globalThis.AtriumHost.revealProject().catch(e => { if (e.name !== "AbortError") host.info(e.message); });
+    globalThis.WaffleHost.revealProject().catch(e => { if (e.name !== "AbortError") host.info(e.message); });
   }
 
   // A menu opened at the pointer starts this far up and left of it, so the pointer lands inside the
@@ -730,9 +730,9 @@ globalThis.AtriumContextMenu = (() => {
     back = focus;
     lastCtx = ctx;
     const menu = root;
-    if (anchor?.nodeType === 1) globalThis.AtriumLayer?.watch?.(menu, anchor, () => { if (root === menu) close(false, true); });
+    if (anchor?.nodeType === 1) globalThis.WaffleLayer?.watch?.(menu, anchor, () => { if (root === menu) close(false, true); });
     items(root)[0]?.focus();
-    globalThis.AtriumSurfaceMotion?.popover(root, true, {instant:switching});
+    globalThis.WaffleSurfaceMotion?.popover(root, true, {instant:switching});
     return root;
   }
   // A press outside the menu closes it, except a press on its trigger: that press's click closes it.
@@ -750,7 +750,7 @@ globalThis.AtriumContextMenu = (() => {
       const menu = e.key === "Escape" && !root && document.querySelector(".work-menu[open] > .menu-items:not([inert])")?.parentElement;
       if (!menu || menu.contains(e.target) || e.target.closest?.("dialog[open]")) return;
       e.preventDefault(); e.stopPropagation();
-      globalThis.AtriumWorkbench?.dismiss?.();
+      globalThis.WaffleWorkbench?.dismiss?.();
       menu.querySelector(":scope > summary")?.focus();
     }, true);
   }
@@ -763,11 +763,11 @@ globalThis.AtriumContextMenu = (() => {
 
   // ------------------------------------------------------------------ actions
   let lastCtx = null;
-  globalThis.AtriumKeymap?.onChange(() => {
+  globalThis.WaffleKeymap?.onChange(() => {
     if (!root || !lastCtx) return;
     const kind = lastCtx.kind || lastCtx.doc?.kind;
     for (const b of root.querySelectorAll("[data-menu-action]")) {
-      NC().shortcutBadge(b, AtriumKeymap.hintKey(b.dataset.menuAction, kind));
+      NC().shortcutBadge(b, WaffleKeymap.hintKey(b.dataset.menuAction, kind));
     }
     fitMenu(root);
   });
@@ -779,7 +779,7 @@ globalThis.AtriumContextMenu = (() => {
   }
   function markerNow(host) {
     if (lastCtx?.marker) return lastCtx.marker;
-    return globalThis.AtriumDRCView?.violations?.(host.currentId())?.[0] || null;
+    return globalThis.WaffleDRCView?.violations?.(host.currentId())?.[0] || null;
   }
   function selectNet(host, n = netNow(host)) {
     if (!n) {host.info("Select an object on a net first."); return;}
@@ -794,7 +794,7 @@ globalThis.AtriumContextMenu = (() => {
   }
   function netProperties(host) {
     const n = netNow(host); if (!n) {host.info("Select an object on a net first."); return;}
-    const N = globalThis.AtriumNetsPanel;
+    const N = globalThis.WaffleNetsPanel;
     if (N?.reveal) N.reveal(n); else host.act("nets-panel");
   }
   function deleteNetCopper(host) {
@@ -808,24 +808,24 @@ globalThis.AtriumContextMenu = (() => {
   }
   async function drcFix(host) {
     const v = markerNow(host); if (!v) {host.info("Right-click a DRC marker to fix it."); return;}
-    if (!fixes() && globalThis.AtriumLazy?.modules?.().includes("AtriumDRCFixes")) await AtriumLazy.need("AtriumDRCFixes");
+    if (!fixes() && globalThis.WaffleLazy?.modules?.().includes("WaffleDRCFixes")) await WaffleLazy.need("WaffleDRCFixes");
     const F = fixes(), fn = F && (F.fix || F.apply || F.open);
     if (!fn) {host.info("No automatic fix for this violation. Explain shows the rule and the measured value."); return;}
     return fn.call(F, host, v);
   }
   function drcExplain(host) {
     const v = markerNow(host); if (!v) {host.info("Right-click a DRC marker to explain it."); return;}
-    const M = globalThis.AtriumDRCMarkers, d = M?.describe ? M.describe(v, host.units()) : {title:v.ruleName || v.type, measured:v.detail || "", objects:[], where:""};
+    const M = globalThis.WaffleDRCMarkers, d = M?.describe ? M.describe(v, host.units()) : {title:v.ruleName || v.type, measured:v.detail || "", objects:[], where:""};
     const el = NC().el, body = [el("p", d.measured || "No measurement recorded."), ...(d.detail ? [el("p", d.detail)] : [])];
     if (d.objects?.length) {const ul = el("ul"); for (const o of d.objects) ul.append(el("li", o)); body.push(ul);}
     if (d.where) body.push(el("p", t("ctx.location", {where:d.where.replace(/^at /, "")})));
     body.push(el("p", "The rule comes from Design › Rules. Fix applies a suggested change when one exists; Ignore hides this marker until the next check.", "side-note"));
-    const S = globalThis.AtriumShell;
+    const S = globalThis.WaffleShell;
     if (!S?.dialog) {host.info(d.title + ": " + d.measured); return;}
     S.dialog({title:d.title, body, actions:[{label:"Rules…", run:() => {host.act("rules");}}, {label:"Close", primary:true}]});
   }
   function drcIgnore(host) {
-    const v = markerNow(host), list = globalThis.AtriumDRCView?.violations?.(host.currentId());
+    const v = markerNow(host), list = globalThis.WaffleDRCView?.violations?.(host.currentId());
     const i = list ? list.indexOf(v) : -1;
     if (i < 0) {host.info("Right-click a DRC marker to ignore it."); return;}
     list.splice(i, 1); lastCtx = null; host.invalidate();
@@ -834,13 +834,13 @@ globalThis.AtriumContextMenu = (() => {
   // Waive…: a persistent waiver (drc-waivers.js, lazy) with an optional note.
   async function drcWaive(host) {
     const v = markerNow(host);
-    if (!v || !(globalThis.AtriumDRCView?.violations?.(host.currentId()) || []).includes(v)) {host.info("Right-click a DRC marker to waive it."); return;}
+    if (!v || !(globalThis.WaffleDRCView?.violations?.(host.currentId()) || []).includes(v)) {host.info("Right-click a DRC marker to waive it."); return;}
     if (!waivable(v)) {host.info("This violation names no object, so it cannot be waived. Ignore Until Next Check hides it for this session."); return;}
-    if (!globalThis.AtriumDRCWaivers && globalThis.AtriumLazy?.modules?.().includes("AtriumDRCWaivers")) await AtriumLazy.need("AtriumDRCWaivers");
-    const W = globalThis.AtriumDRCWaivers;
+    if (!globalThis.WaffleDRCWaivers && globalThis.WaffleLazy?.modules?.().includes("WaffleDRCWaivers")) await WaffleLazy.need("WaffleDRCWaivers");
+    const W = globalThis.WaffleDRCWaivers;
     if (!W) {host.info("Waivers are unavailable in this build."); return;}
     lastCtx = null;
-    W.waiveDialog(host, v, () => globalThis.AtriumDRCView?.refresh?.());
+    W.waiveDialog(host, v, () => globalThis.WaffleDRCView?.refresh?.());
   }
   function attach(host) {
     host.registerAction("drc-waive", () => drcWaive(host));
@@ -862,7 +862,7 @@ globalThis.AtriumContextMenu = (() => {
   // perform text mutations so input events and the field's native undo stack survive.
   // pointer: a right-click opened the menu at [x, y]; a keyboard menu hangs from the field.
   function editing(target, field, x, y, pointer = false) {
-    const host = globalThis.AtriumNavHost, doc = target.ownerDocument;
+    const host = globalThis.WaffleNavHost, doc = target.ownerDocument;
     const selection = doc.getSelection(), range = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
     const input = field && (field.tagName === "INPUT" || field.tagName === "TEXTAREA");
     const start = input ? field.selectionStart : null, end = input ? field.selectionEnd : null;
@@ -906,7 +906,7 @@ globalThis.AtriumContextMenu = (() => {
   const command = entry => entry instanceof HTMLElement ? {label:entry.textContent, enabled:!entry.disabled, run:() => entry.click()}
     : !entry || typeof entry !== "object" ? entry // the "-" separator: a string, whose legacy String.prototype.sub is truthy
     : entry.sub ? {...entry, items:entry.items.map(command)} : {...entry, enabled:entry.enabled ?? true};
-  function dropdown(trigger, entries, {host = globalThis.AtriumNavHost, above = false} = {}) {
+  function dropdown(trigger, entries, {host = globalThis.WaffleNavHost, above = false} = {}) {
     if (root && back === trigger) {close(); return;}
     const box = trigger.getBoundingClientRect(), label = trigger.getAttribute("aria-label") || trigger.textContent.trim();
     const commands = entries.map(command);

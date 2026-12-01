@@ -1,25 +1,25 @@
 "use strict";
 // Printing tabular and text reports (BOM, Messages, design comparison…) through the same path as
-// File › Print…: the report is laid out as PDF pages (AtriumPDF, the app's embedded fonts, the
-// paper sizes of print.js) and handed to AtriumPrint.output, which prints them with the system
-// print panel (AtriumHost.printPDF) or, in a plain browser, window.print. Lazy (AtriumPrintReport).
+// File › Print…: the report is laid out as PDF pages (WafflePDF, the app's embedded fonts, the
+// paper sizes of print.js) and handed to WafflePrint.output, which prints them with the system
+// print panel (WaffleHost.printPDF) or, in a plain browser, window.print. Lazy (WafflePrintReport).
 //
 // A report:
 //   {title, subtitle?, meta?: [[label, value]…], name?: "File.pdf",
 //    sections: [{heading?, columns?: [{label, numeric?}], rows?: [[cell…]…], text?: [paragraph…]}]}
 //
-//   AtriumPrintReport.layout(report, {paper, orientation, margin, date}) -> {pages, orientation, bytes()}
+//   WafflePrintReport.layout(report, {paper, orientation, margin, date}) -> {pages, orientation, bytes()}
 //       pages: [{w, h, list, title}] in points. Tables repeat their header row on every page, columns
 //       are fitted to their content and cells wrap; hairline rules, no zebra; "Waffle EDA" and the
 //       page number in the footer. orientation "auto" turns the page when the widest table does not
 //       fit portrait.
-//   AtriumPrintReport.print(report, options)     -> the system print panel; resolves like printPDF
-//   AtriumPrintReport.open(ctx, {report, mode})  -> the Print / Export PDF dialog (paper, orientation,
+//   WafflePrintReport.print(report, options)     -> the system print panel; resolves like printPDF
+//   WafflePrintReport.open(ctx, {report, mode})  -> the Print / Export PDF dialog (paper, orientation,
 //       margins, preview); report is the object or a function returning it.
-globalThis.AtriumPrintReport = (() => {
+globalThis.WafflePrintReport = (() => {
   const G = globalThis, MM = 72 / 25.4;
-  /** @returns {any} */ const PDF = () => G.AtriumPDF || fail("PDF output is unavailable in this build.");
-  /** @returns {Record<string, number[]>} */ const PAPER = () => G.AtriumPrint?.PAPER || fail("Printing is unavailable in this build.");
+  /** @returns {any} */ const PDF = () => G.WafflePDF || fail("PDF output is unavailable in this build.");
+  /** @returns {Record<string, number[]>} */ const PAPER = () => G.WafflePrint?.PAPER || fail("Printing is unavailable in this build.");
   /** @returns {never} */ function fail(m) { throw Error(m); }
   const DEFAULTS = Object.freeze({paper: "A4", orientation: "auto", margin: 12});
   const INK = "#1d2321", MUTED = "#5b6562", RULE = "#cfd5d3", HEAD_RULE = "#7d8784";
@@ -215,8 +215,8 @@ globalThis.AtriumPrintReport = (() => {
   const resolve = report => typeof report === "function" ? report() : report;
   async function print(report, options = {}) {
     const r = layout(await resolve(report), options);
-    if (!G.AtriumPrint?.output) throw Error("Printing is unavailable in this build.");
-    return G.AtriumPrint.output(r, r.name);
+    if (!G.WafflePrint?.output) throw Error("Printing is unavailable in this build.");
+    return G.WafflePrint.output(r, r.name);
   }
 
   // ------------------------------------------------------------ dialog
@@ -224,7 +224,7 @@ globalThis.AtriumPrintReport = (() => {
   // right, Close / Export PDF… / Print… below. Mod+P in it prints.
   const STORE = "atrium.print.report.v1";
   function remembered() { try { return JSON.parse(localStorage.getItem(STORE) || "null") || {}; } catch { return {}; } }
-  function el(tag, text, cls) { return AtriumNavCommon.el(tag, text, cls); }
+  function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
   function open(ctx = {}, how = {}) {
     const keep = remembered(), o = {...DEFAULTS, paper: PAPER()[keep.paper] ? keep.paper : DEFAULTS.paper, margin: +keep.margin || DEFAULTS.margin,
       orientation: how.orientation || "auto"};
@@ -232,7 +232,7 @@ globalThis.AtriumPrintReport = (() => {
     const d = el("dialog", null, "work-dialog ui-dialog print-dialog print-report-dialog"); d.setAttribute("aria-label", heading);
     d.dataset.printTarget = "";
     let timer = 0, ticket = 0, busy = false, report = null, result = null;
-    const {body, form, status, choice, paintPages, clearPages, releasePages, printBtn, pdfBtn, close} = G.AtriumPrint.dialogControls(d, changed);
+    const {body, form, status, choice, paintPages, clearPages, releasePages, printBtn, pdfBtn, close} = G.WafflePrint.dialogControls(d, changed);
     const page = el("fieldset"); page.append(el("legend", "Page"),
       choice("Paper", Object.keys(PAPER()).map(k => [k, k + " · " + PAPER()[k].map(v => +v.toFixed(1)).join(" × ") + " mm"]), o.paper, v => { o.paper = v; }),
       choice("Orientation", [["auto", "Automatic (fits the table)"], ["landscape", "Landscape"], ["portrait", "Portrait"]], o.orientation, v => { o.orientation = v; }),
@@ -268,12 +268,12 @@ globalThis.AtriumPrintReport = (() => {
     const primary = pdf ? pdfBtn : printBtn, secondary = pdf ? printBtn : pdfBtn;
     primary.classList.add("is-primary"); primary.dataset.variant = "primary"; primary.dataset.uiDefault = "false";
     printBtn.onclick = run(async r => {
-      if (!G.AtriumPrint?.output) throw Error("Printing is unavailable in this build.");
-      const done = await G.AtriumPrint.output(r, r.name);
+      if (!G.WafflePrint?.output) throw Error("Printing is unavailable in this build.");
+      const done = await G.WafflePrint.output(r, r.name);
       status.textContent = done === false ? "Printing cancelled." : "Sent to the printer.";
     });
     pdfBtn.onclick = run(async r => {
-      const save = ctx.exportFile || G.AtriumIO?.exportFile;
+      const save = ctx.exportFile || G.WaffleIO?.exportFile;
       if (!save) throw Error("Saving files is unavailable here.");
       const bytes = r.bytes();
       if (await save(r.name, bytes)) { status.textContent = "Exported " + r.name + " · " + Math.max(1, Math.round(bytes.length / 1024)) + " KB"; ctx.info?.("Exported " + r.name); }
@@ -283,7 +283,7 @@ globalThis.AtriumPrintReport = (() => {
     actions.append(status, close, secondary, primary);
     const title = el("h2", how.title ? heading + " · " + how.title : heading);
     d.append(title, body, actions);
-    G.AtriumShell.openDialog(d, {title, body, actions, initialFocus: () => primary,
+    G.WaffleShell.openDialog(d, {title, body, actions, initialFocus: () => primary,
       onClose() { clearTimeout(timer); releasePages(); }});
     refresh();
     return d;

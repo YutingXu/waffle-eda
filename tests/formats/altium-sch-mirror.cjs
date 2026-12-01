@@ -16,7 +16,7 @@ globalThis.CFB = require("../../app/vendor/cfb.min.js");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "query", "viastack", "rooms", "component-classes", "pcb-pours", "polygon-pour",
   "net-intent", "signals", "rules", "project-rules", "import-rules", "pcb-text-rich", "pcb-text", "pcb-draw", "zip", "import-link", "source-file", "sch-import", "altium-rules", "pcb-import", "sexpr", "io", "altium-export"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const S = require(path.join(__dirname, "../e2e/sch-oracle.cjs"));
-const A = Atrium;
+const A = Waffle;
 const near = (a, b, tol = 1e-6) => Math.abs(a - b) <= tol;
 const nearP = (p, q, tol = 1e-6) => near(p[0], q[0], tol) && near(p[1], q[1], tol);
 const mil10 = v => v * 0.254;                   // Altium's 10 mil unit in millimetres
@@ -70,7 +70,7 @@ function document(specs) {
 const SPECS = [["U1", 100, 100, 0, false], ["U2", 300, 100, 0, true], ["U3", 500, 100, 1, true], ["U4", 700, 100, 2, true], ["U5", 900, 100, 3, false],
   ["U6", 1100, 100, 3, true]];
 const {text, placed} = document(SPECS);
-const read = AtriumSCH.read("Mirror.SchDoc", null, text), doc = read.documents[0], defs = new Map(read.library.map(d => [d.id, d]));
+const read = WaffleSCH.read("Mirror.SchDoc", null, text), doc = read.documents[0], defs = new Map(read.library.map(d => [d.id, d]));
 const partOf = ref => doc.items.find(i => i.kind === "part" && i.ref === ref);
 
 // 1. The mirror is kept, the turn is ORIENTATION's, and every pin, line and arc lands where the file draws it.
@@ -110,8 +110,8 @@ for (const ref of ["U2", "U3", "U6"]) assert.equal(partOf(ref).def, partOf("U1")
 // 4. The Altium writer's ORIENTATION and ISMIRRORED read back as the same frame, with the same pins on each part.
 {
   const project = A.project("Mirror"); project.documents = read.documents; project.library = read.library;
-  const out = AtriumAltiumExport.exportSchematic(project, doc);
-  const back = AtriumSCH.read("Back.SchDoc", null, out.content), backDefs = new Map(back.library.map(d => [d.id, d]));
+  const out = WaffleAltiumExport.exportSchematic(project, doc);
+  const back = WaffleSCH.read("Back.SchDoc", null, out.content), backDefs = new Map(back.library.map(d => [d.id, d]));
   for (const c of placed) {
     const a = partOf(c.ref), b = back.documents[0].items.find(i => i.kind === "part" && i.ref === c.ref);
     assert.equal(!!b.mirror, c.m, c.ref + " writes and reads its mirror");
@@ -157,7 +157,7 @@ for (const ref of ["U2", "U3", "U6"]) assert.equal(partOf(ref).def, partOf("U1")
   const wires = [[[160, 650], [180, 650]], [[160, 740], [180, 740]], [[210, 710], [260, 710]], [[210, 680], [260, 680]], [[150, 680], [90, 680], [90, 740]],
     [[110, 650], [110, 710], [150, 710]], [[400, 740], [400, 760]], [[370, 710], [350, 710]], [[430, 710], [450, 710]]];
   for (const w of wires) add(wire(w));
-  const sheetRead = AtriumSCH.read("Haptic.SchDoc", null, rows.join("\r\n")), items = sheetRead.documents[0].items, lib = new Map(sheetRead.library.map(d => [d.id, d]));
+  const sheetRead = WaffleSCH.read("Haptic.SchDoc", null, rows.join("\r\n")), items = sheetRead.documents[0].items, lib = new Map(sheetRead.library.map(d => [d.id, d]));
   const q = ref => items.find(it => it.kind === "part" && it.ref === ref);
   assert.deepEqual(["Q1", "Q2", "Q3"].map(ref => [!!q(ref).mirror, q(ref).angle]), [[false, 90], [true, 90], [true, 270]]);
   assert.equal(q("Q2").def, q("Q1").def, "Q2 is Q1's symbol turned and then mirrored");

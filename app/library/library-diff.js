@@ -1,6 +1,6 @@
 "use strict";
 // Library update review: what a newer library copy of a component changes, drawn rather than
-// listed. Replaces the text list (AtriumLibrary.diffDefs) in "Update from library".
+// listed. Replaces the text list (WaffleLibrary.diffDefs) in "Update from library".
 //
 // DOM-free core (MCP and tests):
 //   compare(a, b)                 -> {fields, params, pins, pads, symbolArt, footprintArt, courtyard, model3d, changed}
@@ -12,12 +12,12 @@
 // Dialog:
 //   review(ctx, entries, o)       entries: [{def, lib, src}]; Update all / Update selected designators /
 //                                 Keep project copy. One undo step, labelled "rev 3 → rev 5".
-globalThis.AtriumLibraryDiff = (() => {
-  const A = () => globalThis.Atrium, L = () => globalThis.AtriumLibrary;
+globalThis.WaffleLibraryDiff = (() => {
+  const A = () => globalThis.Waffle, L = () => globalThis.WaffleLibrary;
   const obj = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const r3 = v => Math.round(v * 1000) / 1000;
   const MPN = /^(mpn|manufacturer part( number)?|part number|manufacturer|mfr\.?|lcsc ?#?|supplier part( number)?)$/i;
-  const stable = v => globalThis.AtriumLibraryStore ? AtriumLibraryStore.canonical(v) : JSON.stringify(v);
+  const stable = v => globalThis.WaffleLibraryStore ? WaffleLibraryStore.canonical(v) : JSON.stringify(v);
   const natural = (a, b) => String(a).localeCompare(String(b), "en", {numeric: true});
   const isCourtyard = s => /courtyard|mechanical ?15|mech15/i.test(String(s.layer || "") + " " + String(s.style || ""));
 
@@ -173,7 +173,7 @@ globalThis.AtriumLibraryDiff = (() => {
     const all = !refs || users.every(u => !u.variant && refs.includes(u.item.ref));
     if (all) return {...Lib.updateFromLibrary(project, def, lib, src), def: def.id};
     const pick = new Set(refs), selected = users.filter(u => !u.variant && pick.has(u.item.ref));
-    const bottom = selected.find(u => u.mirrored), pci = globalThis.AtriumPCBEdit;
+    const bottom = selected.find(u => u.mirrored), pci = globalThis.WafflePCBEdit;
     if (bottom && !pci?.counterpart) throw Error("The bottom-side footprint could not be prepared.");
     const next = JSON.parse(JSON.stringify(src));
     next.id = A().id(); delete next.rev;

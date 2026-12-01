@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.AtriumGeometryMaterial && typeof require === "function") require("../pcb/geometry-material.js");
+if (!globalThis.WaffleGeometryMaterial && typeof require === "function") require("../pcb/geometry-material.js");
 // ECAD-MCAD exchange core (docs/mcad.md): the board as MCAD sees it, the IDX
 // identity map, the inbox of incoming proposals and how an accepted proposal changes the board.
 // DOM-free; the formats live in mcad-idx.js (IDX / EDMD), mcad-idf.js (IDF 3.0) and mcad-step.js
@@ -22,14 +22,14 @@ if (!globalThis.AtriumGeometryMaterial && typeof require === "function") require
 // kinds: place (move / rotate / flip a component), outline (board outline and cutouts),
 //   hole-add, hole-change, hole-remove, keepout-add, keepout-change, keepout-remove, info.
 //
-//   AtriumMCAD.snapshot(project, doc, opts)        -> the MCAD view of the board (see snapshot())
-//   AtriumMCAD.compare(project, doc, design)       -> [proposal] (a design is what a reader returns)
-//   AtriumMCAD.receive(project, doc, design, meta) -> {batch, proposals} stored in doc.mcad.inbox
-//   AtriumMCAD.accept(project, doc, id) / reject(project, doc, id, comment)   (call inside edit())
-//   AtriumMCAD.apply(project, doc, proposal)       -> what changed (no status change)
-//   AtriumMCAD.preview(project, doc, ids)          -> a copy of the project with those proposals applied
-//   AtriumMCAD.status(project, doc)                -> counts for the panel and MCP mcad_status
-globalThis.AtriumMCAD = (() => {
+//   WaffleMCAD.snapshot(project, doc, opts)        -> the MCAD view of the board (see snapshot())
+//   WaffleMCAD.compare(project, doc, design)       -> [proposal] (a design is what a reader returns)
+//   WaffleMCAD.receive(project, doc, design, meta) -> {batch, proposals} stored in doc.mcad.inbox
+//   WaffleMCAD.accept(project, doc, id) / reject(project, doc, id, comment)   (call inside edit())
+//   WaffleMCAD.apply(project, doc, proposal)       -> what changed (no status change)
+//   WaffleMCAD.preview(project, doc, ids)          -> a copy of the project with those proposals applied
+//   WaffleMCAD.status(project, doc)                -> counts for the panel and MCP mcad_status
+globalThis.WaffleMCAD = (() => {
   const G = globalThis, VERSION = 1, SCOPE = "ATRIUM", EPS = 1e-4, ANG = 1e-3;
   const MAX_INBOX = 20000, MAX_IDS = 200000;
   const obj = v => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -37,7 +37,7 @@ globalThis.AtriumMCAD = (() => {
   const r4 = v => Math.round(v * 1e4) / 1e4;
   const norm = a => { const x = ((a % 360) + 360) % 360; return Math.abs(x - 360) < 1e-9 ? 0 : r4(x); };
   const angDiff = (a, b) => { const d = Math.abs(norm(a) - norm(b)); return Math.min(d, 360 - d); };
-  const A = () => G.Atrium, BS = () => G.AtriumBoardShape;
+  const A = () => G.Waffle, BS = () => G.WaffleBoardShape;
   const KINDS = ["place", "outline", "hole-add", "hole-change", "hole-remove", "keepout-add", "keepout-change", "keepout-remove", "info"];
 
   // ---------------------------------------------------------------- store
@@ -98,7 +98,7 @@ globalThis.AtriumMCAD = (() => {
     return slot ? "slot " + fmt(h.d) + "x" + fmt(slotMetrics(h.d, slot).length) + " mm" : "Ø" + fmt(h.d) + " mm";
   }
   function holeOf(pad, parent, datum) {
-    const M = G.AtriumGeometryMaterial;
+    const M = G.WaffleGeometryMaterial;
     let hit;
     M.visitPad(pad, parent, [...datum.copper.keys()], datum.copper, [], null, (member, bore, {at, endpoints}) => {
       const slot = endpoints && normSlot(endpoints);
@@ -114,7 +114,7 @@ globalThis.AtriumMCAD = (() => {
     return [B.line(at(a, t - 90), at(b, t - 90)), B.arc(b, r, t - 90, t + 90, true), B.line(at(b, t + 90), at(a, t + 90)), B.arc(a, r, t + 90, t + 270, true)];
   }
   function heightOf(item, def, project) {
-    const S = G.AtriumSTEP;
+    const S = G.WaffleSTEP;
     if (!S) return fin(+item.height) ? +item.height : 1;
     const m3 = item.model3d || def?.model3d || def?.footprint?.model3d;
     const p = S.paramHeight?.(item, def);
@@ -133,7 +133,7 @@ globalThis.AtriumMCAD = (() => {
   // opts.pinHoles: also every plated footprint hole (default: free holes and non-plated footprint holes only).
   function snapshot(project, doc, opts = {}) {
     const defs = new Map((project.library || []).map(d => [d.id, d]));
-    const datum = G.AtriumGeometryMaterial.datum(doc, defs);
+    const datum = G.WaffleGeometryMaterial.datum(doc, defs);
     const shape = outlineOf(doc);
     const m = peek(doc) || {};
     const board = {key: "board", name: String(doc.name || project.name || "Board"), thickness: r4(datum.nominal), ...shape,
@@ -366,7 +366,7 @@ globalThis.AtriumMCAD = (() => {
         if (!part) throw Error("The component " + (p.ref || p.key) + " is no longer on the board.");
         const a = p.after, side = part.layer === "Bottom" ? "Bottom" : "Top";
         if (a.side !== side) {
-          const PE = G.AtriumPCBEdit;
+          const PE = G.WafflePCBEdit;
           if (!PE?.applyFlip) throw Error("Flipping a component needs the PCB editing module.");
           PE.applyFlip(doc, project, {parts: [{id: part.id, def: part.def, to: {side: a.side, angle: a.angle, x: a.x, y: a.y}}]});
         }
@@ -496,7 +496,7 @@ globalThis.AtriumMCAD = (() => {
   // Exchange formats supply Y-up coordinates; negate the parameters to
   // keep that frame while using the board sampler's ordinate convention.
   function projectArc(center, radius, start, sweep, minSegments, maxSegments) {
-    return AtriumGeometryCurves.project([{kind: "arc", center, radius, start: -start, sweep: -sweep}],
+    return WaffleGeometryCurves.project([{kind: "arc", center, radius, start: -start, sweep: -sweep}],
       0.005 * Math.min(1, radius / 0.01), {minSegments, maxSegments, maxStep: 360});
   }
   return Object.freeze({VERSION, SCOPE, KINDS, projectArc, slotContour, validate, store, peek, identOf, keyOf, remember, snapshot, exportSnapshot, hashOf, hashes, recordSent, changesSince,

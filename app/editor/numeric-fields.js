@@ -1,18 +1,18 @@
 "use strict";
 // Numeric control values use the notebook evaluator. Authored live expressions are keyed by
 // object identity and field path. The materialised number stays in the field's native units.
-globalThis.AtriumNumericFields = (() => {
+globalThis.WaffleNumericFields = (() => {
   const G = globalThis, own = (o, k) => Object.prototype.hasOwnProperty.call(o || {}, k);
   const unsafe = new Set(["__proto__", "prototype", "constructor"]);
   const hosts = new WeakMap(), diagnostics = new WeakMap(), rejected = new WeakMap(), observers=new WeakMap(), evaluatedEntries=new WeakSet();
   const editing=new WeakMap();
   let committing, eventId = 0;
-  const presentationEnabled = () => G.AtriumLabs?.butterEnabled?.("numericFields") ??
-    G.AtriumPrefs?.get?.("butter.numericFields") === true;
+  const presentationEnabled = () => G.WaffleLabs?.butterEnabled?.("numericFields") ??
+    G.WafflePrefs?.get?.("butter.numericFields") === true;
   const error = (message, span, code = "field") => ({ok:false, diagnostic:{code, message, span}});
   const key = t => JSON.stringify([t?.scope || "item", t?.documentId || "", t?.itemId || t?.ruleId || "", t?.path || []]);
-  const ownerOf = (project, host = G.AtriumNavHost) => (typeof project === "function" ? project() : project) || host?.project?.();
-  const draftOwner = (spec, host = G.AtriumNavHost) => spec?.rejectedScope || ownerOf(spec?.project, host);
+  const ownerOf = (project, host = G.WaffleNavHost) => (typeof project === "function" ? project() : project) || host?.project?.();
+  const draftOwner = (spec, host = G.WaffleNavHost) => spec?.rejectedScope || ownerOf(spec?.project, host);
   const readRejected = (owner, target) => owner && target ? rejected.get(owner)?.get(key(target)) || null : null;
   function storeRejected(owner, target, text, message, saved, unit = "") {
     if (!owner || !target) return;
@@ -38,12 +38,12 @@ globalThis.AtriumNumericFields = (() => {
   // The table owner registers on the first addressed cell. Opening an unrelated
   // field or indexing a saved binding never requests the table model.
   function targetResolver(t) {
-    if(tableTarget(t) && !targetResolvers.has("table-cell")) G.AtriumTableData?.registerNumericFields?.(G.AtriumNumericFields);
+    if(tableTarget(t) && !targetResolvers.has("table-cell")) G.WaffleTableData?.registerNumericFields?.(G.WaffleNumericFields);
     for(const resolver of targetResolvers.values())if(resolver.matches(t))return resolver;
   }
   function prepareTarget(t) {
-    if(tableTarget(t) && !targetResolvers.has("table-cell") && !G.AtriumTableData)
-      return G.AtriumLazy?.need?.("AtriumTableData").catch(()=>{});
+    if(tableTarget(t) && !targetResolvers.has("table-cell") && !G.WaffleTableData)
+      return G.WaffleLazy?.need?.("WaffleTableData").catch(()=>{});
   }
   function validTarget(t) {
     const id = value => typeof value === "string" && value.length > 0 && value.length <= 128;
@@ -93,10 +93,10 @@ globalThis.AtriumNumericFields = (() => {
     if (list.length) project.numericExpressions = list; else delete project.numericExpressions;
   }
   function writeAllowed(project, owner, doc, host) {
-    return !project.readOnly && !project.atriumCompat?.readOnly && !G.AtriumRevisions?.locked?.(project) &&
+    return !project.readOnly && !project.atriumCompat?.readOnly && !G.WaffleRevisions?.locked?.(project) &&
       !["released","obsolete"].includes(project.revision?.status) && !doc.readOnly && !doc.locked && !owner.readOnly && !owner.locked &&
       host?.folderProject?.()?.canEdit?.(doc.id) !== false && host?.canEdit?.(doc.id) !== false &&
-      !G.AtriumCollabLock?.manager?.()?.blocked?.(doc.id) && !G.AtriumCollabLive?.objectsBlocked?.([owner.id]);
+      !G.WaffleCollabLock?.manager?.()?.blocked?.(doc.id) && !G.WaffleCollabLive?.objectsBlocked?.([owner.id]);
   }
   function localInputs(project, options, prior) {
     const clean = Object.create(null), local = typeof options.locals === "function" ? options.locals() : options.locals;
@@ -143,7 +143,7 @@ globalThis.AtriumNumericFields = (() => {
     const geometry=watch.fields.some(k=>k.startsWith("geometry:") || k.startsWith("measurement:"));
     if(geometry && ["x","y","width","height","rotation","diameter","holediameter"].some(k=>fields.has(k)))return true;
     const def=owner.kind==="part" ? project.library?.find(d=>d.id===owner.def) : null;
-    const kind=owner.kind==="part" ? G.AtriumNoteFields?.partType(owner,def) : owner.kind==="label" ? "text" : owner.kind;
+    const kind=owner.kind==="part" ? G.WaffleNoteFields?.partType(owner,def) : owner.kind==="label" ? "text" : owner.kind;
     if(watch.kind!=="object" && watch.kind!==owner.kind && watch.kind!==kind)return false;
     if(watch.designators?.length && owner.ref && watch.designators.some(v=>lower(v)!==lower(owner.ref)))return false;
     return watch.fields.some(k=>k.startsWith("field:") && fields.has(lower(k.slice(6))) || k==="relation:layer" && fields.has("layer"));
@@ -176,7 +176,7 @@ globalThis.AtriumNumericFields = (() => {
   function convert(result, spec, span) {
     if (!result.ok) return result;
     if (result.kind !== "quantity") return error("This field requires a numeric result.",span);
-    const core = G.AtriumCalculationCore, unit = spec.unit || "", storage = spec.storageUnit ?? unit;
+    const core = G.WaffleCalculationCore, unit = spec.unit || "", storage = spec.storageUnit ?? unit;
     let value,display;
     try {value=core.as(result,storage);display=core.format(result,unit || undefined);}
     catch (_) { return error("This field requires " + (unit || "a dimensionless number") + ". The expression gives " + (result.unit || "a different dimension") + ".",span,"dimension"); }
@@ -199,11 +199,11 @@ globalThis.AtriumNumericFields = (() => {
     if (spec.allowText && !live && (/^\p{L}[\p{L}\p{M}\p{N} _-]*$/u.test(source.trim()) || /^\d+[RrKkMm]\d+$/.test(source.trim())))
       return {ok:true,value:source.trim(),display:source.trim(),literal:true,entry:null};
     if (!source.trim()) return spec.optional && !live ? {ok:true,value:null,display:"",entry:null} : error("Enter a number or expression.",span);
-    const editor = G.AtriumNavHost, project = options.project ?? options.host?.project?.() ?? editor?.project?.();
+    const editor = G.WaffleNavHost, project = options.project ?? options.host?.project?.() ?? editor?.project?.();
     const host = options.host ?? (project === editor?.project?.() ? editor : null);
-    const api = G.AtriumCalculations || await G.AtriumLazy.need("AtriumCalculations");
+    const api = G.WaffleCalculations || await G.WaffleLazy.need("WaffleCalculations");
     if(spec.declaration) {
-      const field=G.AtriumQueryFields.describe(project,spec.declaration);
+      const field=G.WaffleQueryFields.describe(project,spec.declaration);
       if(field.diagnostic)return {ok:false,diagnostic:{...field.diagnostic,span}};
       if(field.type==="quantity")spec={...spec,unit:spec.unit ?? field.unit,storageUnit:spec.storageUnit ?? field.unit};
     }
@@ -216,7 +216,7 @@ globalThis.AtriumNumericFields = (() => {
       if(spec.tableUnit!==undefined && spec.tableUnit!==columnUnit)
         return error(changedColumnUnit,span,"table-unit");
       if(columnUnit) {
-        const display=spec.unit || columnUnit,core=G.AtriumCalculationCore;
+        const display=spec.unit || columnUnit,core=G.WaffleCalculationCore;
         try {core.as(core.quantity(1,display),columnUnit);}
         catch {return error("This table column requires "+columnUnit+".",span,"dimension");}
         spec={...spec,unit:display,storageUnit:columnUnit};
@@ -225,7 +225,7 @@ globalThis.AtriumNumericFields = (() => {
     const locals = localInputs(project,spec,prior);
     const authority=options.authority ?? spec.authority?.() ?? (spec.readDesign ? {get readProject(){return spec.readDesign()===true;}} : undefined);
     if(spec.allowText && !live && /±|^\s*[+-]?\d*[RrKkMmGnpµμu]\d/u.test(source)) {
-      const marking=G.AtriumCalculationCore.parseBoundValue(source,{unit:spec.unit,fieldUnit:spec.unit});
+      const marking=G.WaffleCalculationCore.parseBoundValue(source,{unit:spec.unit,fieldUnit:spec.unit});
       if(marking.ok)return {ok:true,value:source.trim(),display:source.trim(),literal:true,entry:null};
     }
     const out = await api.fieldExpression(project, {host, revision:options.revision ?? host?.revision?.(), signal:options.signal,
@@ -235,8 +235,8 @@ globalThis.AtriumNumericFields = (() => {
     let raw = out.result;
     // Older editor length fields also accept Altium's thou, th, mils and inch quote.
     if (!raw.ok && spec.nanometres && /^[-+.\deE]+\s*(thou|th|mils|inch(?:es)?|")$/i.test(source.trim())) {
-      const mm = G.Atrium?.units?.parse(source,spec.unit);
-      if (Number.isFinite(mm)) raw = {...G.AtriumCalculationCore.quantity(mm,"mm"),ok:true};
+      const mm = G.Waffle?.units?.parse(source,spec.unit);
+      if (Number.isFinite(mm)) raw = {...G.WaffleCalculationCore.quantity(mm,"mm"),ok:true};
     }
     if (!raw.ok) {
       const issue = raw.diagnostic, pos = issue.span || [0,source.length];
@@ -246,8 +246,8 @@ globalThis.AtriumNumericFields = (() => {
     if (!result.ok) return result;
     const destination=spec.target?.path?.length===1 && spec.target.path[0]==="drill" && locate(project,spec.target);
     if(destination?.owner?.kind==="pad") {
-      result.value=G.Atrium.padDimensions(destination.owner,"drill",result.value).drill ?? 0;
-      result.display=G.AtriumCalculationCore.format(G.AtriumCalculationCore.quantity(result.value,"mm"),spec.unit);
+      result.value=G.Waffle.padDimensions(destination.owner,"drill",result.value).drill ?? 0;
+      result.display=G.WaffleCalculationCore.format(G.WaffleCalculationCore.quantity(result.value,"mm"),spec.unit);
     }
     // A literal part marking is authored text on schematics, BOMs and native exports.
     if(spec.textValue && !live && out.quantityLiteral)result.marking=source.trim();
@@ -281,7 +281,7 @@ globalThis.AtriumNumericFields = (() => {
     }
     if(remaining.length)byId.set(id,remaining);else byId.delete(id);
   }
-  const design=()=>G.AtriumCalculationDesign;
+  const design=()=>G.WaffleCalculationDesign;
   const objectWatch = (doc,id) => design().watchKey("item",doc,id);
   const docWatch = id => design().watchKey("doc",id);
   const queryWatch = id => design().watchKey("query",id);
@@ -343,14 +343,14 @@ globalThis.AtriumNumericFields = (() => {
     for(const [via,rows] of vias){
       const next={...via};
       for(const {at,value} of rows)next[at.field]=value;
-      const stack=G.AtriumViaStack;
+      const stack=G.WaffleViaStack;
       const diameter=next.stackMode==="full" || next.stackMode==="tmb" ? stack?.minDiameter(next,stack.keysOf(rows[0].at.doc,next,host?.defs?.())) : next.diameter;
       if(!Number.isFinite(diameter) || next.drill>=diameter)reject(rows,"Drill size must be smaller than the via land diameter.");
       else accepted.push(...rows);
     }
     for(const [rule,rows] of rules){
       try{
-        const api=G.AtriumProjectRules, book=api.book(project);
+        const api=G.WaffleProjectRules, book=api.book(project);
         const candidate={...book,list:book.list.map(r=>r.id===rule.id ? JSON.parse(JSON.stringify(r)) : r)};
         ruleValues(candidate,rows);api.validate(candidate);accepted.push(...rows);
       }catch(e){reject(rows,e.message);}
@@ -358,7 +358,7 @@ globalThis.AtriumNumericFields = (() => {
     return accepted;
   }
   function planGeometryMove(project, at, value) {
-    const {owner,object,doc,field}=at, A=G.Atrium;
+    const {owner,object,doc,field}=at, A=G.Waffle;
     if (owner!==object || !A) return null;
     if(owner.kind==="pad" && padFields.has(field))
       return [{original:owner,next:A.padDimensions(owner,field,value),fields:[...new Set([field,"drill","layer"])]}];
@@ -378,7 +378,7 @@ globalThis.AtriumNumericFields = (() => {
           junctionCopies.set(i.id,{...i}); originals.set(i.id,i);
         }
       }
-      // A turn carries a power port or label sitting alone on a pin (Atrium.pinTags).
+      // A turn carries a power port or label sitting alone on a pin (Waffle.pinTags).
       if(field==="angle")for(const tag of A.pinTags(doc,defs,owner)){wires.push({...tag});originals.set(tag.id,tag);}
       const [part,...changed]=A.transformPart(doc,{...owner},definition,{[field]:value},wires,{defs,junctionCopies});
       return [{original:owner,next:part,fields:[field]},...changed.flatMap(next=>{
@@ -387,8 +387,8 @@ globalThis.AtriumNumericFields = (() => {
         return next.x!==original.x || next.y!==original.y ? [{original,next,fields:["x","y"]}] : [];
       })];
     }
-    if (!G.AtriumSchObjects?.isFrame(owner) || field==="angle") return null;
-    const tool=G.AtriumEditSelection;
+    if (!G.WaffleSchObjects?.isFrame(owner) || field==="angle") return null;
+    const tool=G.WaffleEditSelection;
     if (!tool) throw Error("The frame movement engine is unavailable.");
     const originals=new Map(doc.items.map(i=>[i.id,i]));
     const source={...doc, items:doc.items.map(i=>({...i}))};
@@ -481,9 +481,9 @@ globalThis.AtriumNumericFields = (() => {
           const at=locate(project,entry.target);
           if(!at && tableTarget(entry.target))return {id,entry,result:error("This table cell is unavailable for a numeric edit.",[0,entry.source.length],"target")};
           if (!at || !writeAllowed(project,at.owner,at.doc,host)) return null;
-          if(at.owner.kind==="via" && ["full","tmb"].includes(at.owner.stackMode) && !G.AtriumViaStack)await G.AtriumLazy?.need("AtriumViaStack");
-          // project-rules.js is a file of the AtriumRules module.
-          if(entry.target.scope==="rule" && !G.AtriumProjectRules)await G.AtriumLazy?.need("AtriumRules");
+          if(at.owner.kind==="via" && ["full","tmb"].includes(at.owner.stackMode) && !G.WaffleViaStack)await G.WaffleLazy?.need("WaffleViaStack");
+          // project-rules.js is a file of the WaffleRules module.
+          if(entry.target.scope==="rule" && !G.WaffleProjectRules)await G.WaffleLazy?.need("WaffleRules");
           state.evaluations++;
           const result=await evaluate("="+entry.source,entry,{project,host,revision,prior:entry,signal:controller.signal});
           return {id,entry,result};
@@ -530,7 +530,7 @@ globalThis.AtriumNumericFields = (() => {
           const touched=changes.map(({at})=>({doc:at.doc,items:[at.owner]}));
           state.derived=true;
           try { host.derive(()=>{
-            if(rules.length)G.AtriumProjectRules.edit(project, book=>ruleValues(book,rules));
+            if(rules.length)G.WaffleProjectRules.edit(project, book=>ruleValues(book,rules));
             for (const [position,row] of changes.entries()) {
               const {id,entry,at,value}=row;
               if(entry.target.scope==="rule")continue;
@@ -598,8 +598,8 @@ globalThis.AtriumNumericFields = (() => {
     }
     if(!headless) {
       host.on?.("change",changed);host.on?.("replace",changed);
-      journal(G.AtriumUndoStore);
-      if(!state.store)G.AtriumLazy?.need?.("AtriumUndoStore").then(journal,()=>{});
+      journal(G.WaffleUndoStore);
+      if(!state.store)G.WaffleLazy?.need?.("WaffleUndoStore").then(journal,()=>{});
     }
     state.invalidate=keys=>{for(const key of keys)dirty(key);};
     state.drain=async()=>{while(state.pending.size && !host.signal?.aborted)await flush();};
@@ -651,11 +651,11 @@ globalThis.AtriumNumericFields = (() => {
     if (!legacyPreference)
       for (const prop of ["min","max"]) if (spec[prop] == null && input.hasAttribute(prop)) spec[prop]=Number(input.getAttribute(prop));
     if (spec.integer==null && input.getAttribute("step")==="1") spec.integer=true;
-    const host=spec.host || G.AtriumNavHost;
+    const host=spec.host || G.WaffleNavHost;
     const project=()=>ownerOf(spec.project,host);
     const scope=()=>draftOwner(spec,host);
     const keepRejected=()=>!!spec.target && (!spec.stage || !!spec.prior);
-    if(tableTarget(spec.target) && G.AtriumTableData)spec.tableUnit ??= locate(project(),spec.target)?.unit;
+    if(tableTarget(spec.target) && G.WaffleTableData)spec.tableUnit ??= locate(project(),spec.target)?.unit;
     const prior=()=>spec.prior ? spec.prior() : stored(project(),spec.target) || state.sessionEntry;
     const state={spec, input, dirty:false, serial:0, saved:input.waffleNumericBefore ?? input.value, originalType,
       sessionEntry:null, echo:false, host, project};
@@ -683,7 +683,7 @@ globalThis.AtriumNumericFields = (() => {
         if (bad && committed) host?.info?.(line);
         return;
       }
-      G.AtriumLazy?.numericPresentation?.().catch(() => {});
+      G.WaffleLazy?.numericPresentation?.().catch(() => {});
       state.clearAfterClick=!line && state.pointerHeld;
       if(state.clearAfterClick){input.removeAttribute("aria-invalid");return;}
       if (!status && line) {
@@ -715,7 +715,7 @@ globalThis.AtriumNumericFields = (() => {
         }
       }
       if (!presentationEnabled()) {chip?.remove();chip=null;return;}
-      G.AtriumLazy?.numericPresentation?.().catch(() => {});
+      G.WaffleLazy?.numericPresentation?.().catch(() => {});
       if (!chip) {
         chip=doc.createElement("button");chip.type="button";chip.className="ui-button numeric-field-chip";chip.dataset.size="sm";
         chip.textContent="ƒx";chip.setAttribute("aria-label","Edit live expression");input.after(chip);
@@ -729,7 +729,7 @@ globalThis.AtriumNumericFields = (() => {
     }
     function enter() {
       if (input.disabled || input.readOnly) return;
-      if (originalType==="number" && input.type!=="text") G.AtriumLazy.numericText(input);
+      if (originalType==="number" && input.type!=="text") G.WaffleLazy.numericText(input);
       if (!state.dirty && prior()) input.value="="+prior().source;
     }
     function stop() { clearTimeout(timer); controller?.abort(); controller=null; promise=cache=source=null; state.serial++; }
@@ -773,7 +773,7 @@ globalThis.AtriumNumericFields = (() => {
       if (value==null) return "";
       if (result.marking!==undefined)return result.marking;
       if (result.literal || spec.textValue) return String(value);
-      const core=G.AtriumCalculationCore;
+      const core=G.WaffleCalculationCore;
       if ((spec.storageUnit || "")!==(spec.unit || "") && core) return String(core.as(core.quantity(value,spec.storageUnit),spec.unit));
       return String(value);
     }
@@ -923,7 +923,7 @@ globalThis.AtriumNumericFields = (() => {
     const kept=keepRejected() ? readRejected(scope(),spec.target) : null;
     if (kept) {
       if (kept.saved===state.saved && kept.unit===(spec.unit || "")) {
-        if (originalType==="number" && input.type!=="text") G.AtriumLazy.numericText(input,false);
+        if (originalType==="number" && input.type!=="text") G.WaffleLazy.numericText(input,false);
         input.value=kept.text;state.dirty=true;message(kept.message,true,false);
         if (kept.message) spec.onRestoreError?.(kept.message);
       } else clearRejected(scope(),spec.target);
@@ -954,7 +954,7 @@ globalThis.AtriumNumericFields = (() => {
   // A press that leaves the field keeps its preview line in place until the click is delivered.
   function pressed(input,event) {controls.get(input)?.holdPreview(event);}
   async function commitField(input) {return (await controls.get(input)?.commit()) !== false;}
-  function finishEdits(host=G.AtriumNavHost) {
+  function finishEdits(host=G.WaffleNavHost) {
     const active=editing.get(host), busy=()=>{
       const state=hosts.get(host);
       return state && (state.queued || state.batch || state.pending.size) ? state : null;

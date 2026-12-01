@@ -37,13 +37,13 @@
     draw();
   }
   function load(p, name) {
-    try { if (globalThis.Atrium?.validate) Atrium.validate(p); else throw Error("The viewer files are missing."); }
+    try { if (globalThis.Waffle?.validate) Waffle.validate(p); else throw Error("The viewer files are missing."); }
     catch (e) { return fail("Waffle cannot show this file: " + e.message); }
-    if (!globalThis.AtriumCanvas) return fail("The viewer files are missing.");
+    if (!globalThis.WaffleCanvas) return fail("The viewer files are missing.");
     errorBox.hidden = true; canvas.hidden = false;
     const first = !project;
     project = p; defs = new Map(p.library.map(d => [d.id, d]));
-    view ??= AtriumCanvas.create(canvas);
+    view ??= WaffleCanvas.create(canvas);
     document.title = name || p.name;
     select.replaceChildren(...p.documents.filter(d => d.kind === "pcb" || d.kind === "schematic").map(d => new Option((d.kind === "pcb" ? "Board · " : "Sheet · ") + d.name, d.id)));
     if (!select.options.length) return fail("This project has no sheet or board to show.");

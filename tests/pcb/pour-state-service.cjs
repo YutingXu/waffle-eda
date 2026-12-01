@@ -8,10 +8,10 @@ for (const name of ["model", "parts", "spatial", "sch-objects", "hierarchy", "bo
   "connectivity-live", "fab-outputs"]) require(appFile(name + ".js"));
 
 const {board} = require("../support/stitched-ground.cjs");
-const A = Atrium, P = AtriumPolygonPour, Archive = AtriumPCBPours, C = AtriumConnectivity, F = AtriumFabOutputs;
+const A = Waffle, P = WafflePolygonPour, Archive = WafflePCBPours, C = WaffleConnectivity, F = WaffleFabOutputs;
 const rectangle = [[1,1],[8,1],[8,8],[1,8]];
-const setGap = (project, gap) => AtriumProjectRules.edit(project, book => {
-  book.list.find(r => r.type === "clearance" && AtriumDesignQueryRecord.isAll(r.scope)).gap = gap;
+const setGap = (project, gap) => WaffleProjectRules.edit(project, book => {
+  book.list.find(r => r.type === "clearance" && WaffleDesignQueryRecord.isAll(r.scope)).gap = gap;
 });
 const missing = result => result.nets.find(n => n.name === "GND").missing;
 
@@ -46,25 +46,25 @@ const missing = result => result.nets.find(n => n.name === "GND").missing;
 }
 
 {
-  const compiler = globalThis.AtriumDesignQuery;
+  const compiler = globalThis.WaffleDesignQuery;
   const {doc,defs,project} = board({imported:true});
   const initial = JSON.stringify(doc);
   let requests = 0;
   try {
-    delete globalThis.AtriumDesignQuery;
+    delete globalThis.WaffleDesignQuery;
     assert.equal(P.inspectCopper(doc,defs,{project}).state,"unknown","unavailable compiler cannot prove the board is stale");
-    globalThis.AtriumLazy = {need() { requests++; throw Error("unexpected rule load"); }};
+    globalThis.WaffleLazy = {need() { requests++; throw Error("unexpected rule load"); }};
     const report = P.inspectCopper(doc,defs,{project});
     assert.equal(report.state,"pending");
-    assert.equal(report.reason,"AtriumDesignQuery");
+    assert.equal(report.reason,"WaffleDesignQuery");
     assert.deepEqual(report.stale,[]);
     assert.deepEqual(report.verified,[]);
-    assert.equal(AtriumPourManager.rows(doc,defs,{project})[0].state,"pending");
+    assert.equal(WafflePourManager.rows(doc,defs,{project})[0].state,"pending");
     assert.equal(P.outputCopper(doc,defs,{project,solve:false}).state,"pending");
     assert.equal(requests,0,"availability queries, manager rows and output probes do not load modules");
   } finally {
-    globalThis.AtriumDesignQuery = compiler;
-    delete globalThis.AtriumLazy;
+    globalThis.WaffleDesignQuery = compiler;
+    delete globalThis.WaffleLazy;
   }
   assert.equal(P.inspectCopper(doc,defs,{project}).reason,"source-adoption");
   assert.equal(P.outputCopper(doc,defs,{project,solve:false}).state,"pending");

@@ -21,9 +21,9 @@
 // produce the same elements as before; parts that do not simulate are listed in the coverage report
 // with their rung and, where Waffle can tell the category, a suggested generic template.
 (function () {
-  const S = typeof require === "function" ? require("./spice.js") : globalThis.AtriumSpice;
+  const S = typeof require === "function" ? require("./spice.js") : globalThis.WaffleSpice;
   let M = null;
-  const models = () => (M = M || (typeof require === "function" ? require("./models.js") : globalThis.AtriumSpiceModels));
+  const models = () => (M = M || (typeof require === "function" ? require("./models.js") : globalThis.WaffleSpiceModels));
   const key = k => String(k).toUpperCase().replace(/[^A-Z0-9]/g, "");
   const ALIASES = {model: ["SPICE", "SPICEMODEL", "SIMMODEL", "SIMVALUE"], prefix: ["SPICEPREFIX", "SIMPREFIX", "SIMDEVICE"], pins: ["SPICEPINS", "SIMPINS", "SPICEPINMAP"],
     lib: ["SPICELIB", "SPICEMODELTEXT", "SIMLIB"], exclude: ["SPICEEXCLUDE", "EXCLUDEFROMSIMULATION", "SIMEXCLUDE"], enable: ["SIMENABLE", "SPICEENABLE"],
@@ -100,7 +100,7 @@
     return null;
   };
 
-  // input: {title, netlist: AtriumAPI JSON netlist, parts: [{id, ref, value, def, parameters, dnp, sim?}],
+  // input: {title, netlist: WaffleAPI JSON netlist, parts: [{id, ref, value, def, parameters, dnp, sim?}],
   //   defs: [{id, name, parameters, generic?, sim?, pins?: [{number, fn, unit}]}], fitted: {REF: false} (variant), variant,
   //   overrides: {REF: {param: text}}, assign: {"part:<id>" | "def:<id>": assignment}}
   function exportNetlist(input) {
@@ -338,5 +338,5 @@
   const isSimParam = k => SIM_KEYS.has(key(k));
   const api = {exportNetlist, analysisCard, cleanValue, isSimParam, mergeUnits, MODELS, MODEL_INFO, SUBCKTS, GROUND};
   if (typeof module === "object" && module && module.exports) module.exports = api;
-  if (typeof globalThis === "object" && globalThis) globalThis.AtriumSpiceExport = api;
+  if (typeof globalThis === "object" && globalThis) globalThis.WaffleSpiceExport = api;
 })();

@@ -109,7 +109,7 @@
       ],
       "modules": {
         "editor": [
-          "AtriumDrop"
+          "WaffleDrop"
         ],
         "mcp": [
           "drop-receiver"
@@ -200,7 +200,7 @@
       ],
       "modules": {
         "editor": [
-          "AtriumRules"
+          "WaffleRules"
         ],
         "mcp": [
           "rules"
@@ -236,7 +236,7 @@
       "required": [],
       "modules": {
         "editor": [
-          "AtriumLinksDesktop"
+          "WaffleLinksDesktop"
         ],
         "mcp": [
           "links"
@@ -260,7 +260,7 @@
       "required": [],
       "modules": {
         "editor": [
-          "AtriumBOM"
+          "WaffleBOM"
         ],
         "mcp": [
           "bom"
@@ -290,8 +290,8 @@
       ],
       "modules": {
         "editor": [
-          "AtriumPrint",
-          "AtriumSavedViews"
+          "WafflePrint",
+          "WaffleSavedViews"
         ],
         "mcp": [
           "print",
@@ -338,8 +338,8 @@
       "required": [],
       "modules": {
         "editor": [
-          "AtriumPrint",
-          "AtriumLinksDesktop"
+          "WafflePrint",
+          "WaffleLinksDesktop"
         ],
         "mcp": [
           "print",
@@ -477,7 +477,7 @@
       ],
       "modules": {
         "editor": [
-          "AtriumCalculations"
+          "WaffleCalculations"
         ],
         "mcp": [
           "calculations"

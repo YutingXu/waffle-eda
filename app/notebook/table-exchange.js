@@ -1,7 +1,7 @@
 "use strict";
 
-globalThis.AtriumTableExchange = (() => {
-  const T=globalThis.AtriumTableData,limit=2*1024*1024;
+globalThis.WaffleTableExchange = (() => {
+  const T=globalThis.WaffleTableData,limit=2*1024*1024;
   const escape=v=>String(v).replace(/[&<>"']/g,x=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[x]));
   const quote=(s,separator)=>{s=String(s);return s.includes(separator)||/["\r\n]/.test(s)?'"'+s.replaceAll('"','""')+'"':s;};
   const colour=value=>{
@@ -138,7 +138,7 @@ globalThis.AtriumTableExchange = (() => {
     if(!content)return "";
     if(content.kind==="rich"){
       const body=content.richText;
-      const source=globalThis.AtriumNotebook?.bodyText(body,undefined,undefined,{},true);
+      const source=globalThis.WaffleNotebook?.bodyText(body,undefined,undefined,{},true);
       if(source)return source.text;
       return body.blocks.map(block=>block.runs.map(run=>{
         if(run.type==="field")return "{"+run.expression+"}";
@@ -176,4 +176,4 @@ globalThis.AtriumTableExchange = (() => {
   }
   return Object.freeze({tsv,html,paste,render,plain});
 })();
-if(typeof module!=="undefined")module.exports=globalThis.AtriumTableExchange;
+if(typeof module!=="undefined")module.exports=globalThis.WaffleTableExchange;
