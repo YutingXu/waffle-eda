@@ -85,6 +85,11 @@ def main():
             for args, expected in refusals:
                 mcp.refused("set_locked", dict(args, locked=True), expected)
             mcp.refused("swap_components", dict(where='part where designator = "U3"', document_id="analog"), "needs at least 2")
+            # An empty selection in a defaulted document says which document was searched and how to choose another.
+            empty = dict(where="resistor", locked=True)
+            assert "pass document_id" in mcp.refused("set_locked", empty, "selects no objects in Analog layout")
+            assert "pass document_id" not in mcp.refused("set_locked", dict(empty, document_id="analog"), "selects no objects")
+            assert mcp.run("set_locked", dict(empty, document_id="power"))["resolved_count"] > 0
             stale = mcp.tool("run_command", dict(command="set_locked", args=dict(where=THIN, locked=True), mode="proposal",
                                                  source_sha256="0" * 64), error=True, timeout=30)
             assert "changed since revision" in stale, stale

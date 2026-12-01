@@ -43,9 +43,9 @@ globalThis.WaffleCommandsHeadless = (() => {
   let active = null;
   const picked = a => !!(a.ids || a.designators || a.where != null);
   // A `where` selector: the query package (query.js targets) owns its meaning and its refusals.
-  function where(doc, a, min = 1) {
+  function where(doc, a, min = 1, defaulted = a.document_id == null) {
     if (a.ids || a.designators) fail("Give where, or ids and designators, not both.");
-    const hit = need("WaffleQuery", "packages/query/query.js").targets(active.project, doc, a.where, {expect: a.expect_count});
+    const hit = need("WaffleQuery", "packages/query/query.js").targets(active.project, doc, a.where, {expect: a.expect_count, defaulted});
     if (hit.count < min) fail("The where query selects " + hit.count + " object" + (hit.count === 1 ? "" : "s") + " in " + doc.name + "; this command needs at least " + min + ".");
     active.resolved.push({where: hit.where, document_id: doc.id, ids: hit.ids});
     return hit.ids;
@@ -312,7 +312,7 @@ globalThis.WaffleCommandsHeadless = (() => {
       const selected = a.changes.map(c => {
         if (c?.where == null) return null;
         if (c.component_id != null || c.designator != null) fail("Give where, or component_id or designator, not both.");
-        return new Set(where(fallbackDoc, c));
+        return new Set(where(fallbackDoc, c, 1, !scopedDoc));
       });
       for (let idx = 0; idx < a.changes.length; idx++) {
         const c = a.changes[idx];

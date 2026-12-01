@@ -610,7 +610,8 @@ globalThis.WaffleQuery = (() => {
     if (n > MAX_TARGETS) refuse("selects "+n+" objects; a command takes at most "+MAX_TARGETS+". Narrow the query.");
     if (o.expect != null && n !== o.expect) refuse("selects "+n+" object"+(n === 1 ? "" : "s")+" in "+doc.name+", not the expected "+o.expect+". Nothing was changed.");
     if (!n) refuse("selects no objects in "+doc.name+"."+(r.suggestions[0] ? " Did you mean "+r.suggestions[0].replacement+"?" :
-      r.unknown ? " "+r.unknown+" candidate"+(r.unknown === 1 ? " has" : "s have")+" no value for a field it tests: check the field names." : ""));
+      r.unknown ? " "+r.unknown+" candidate"+(r.unknown === 1 ? " has" : "s have")+" no value for a field it tests: check the field names." :
+      o.defaulted ? " No document_id was given, so this is the default document: pass document_id to select in another." : ""));
     return {where:text,ids:r.ids,count:n,kind:r.kind,unknown:r.unknown};
   }
 
