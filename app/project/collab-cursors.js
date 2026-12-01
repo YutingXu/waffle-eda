@@ -1,7 +1,7 @@
 "use strict";
 // Remote pointers and selections have their own transparent surface in each 2D view.
 // Incoming world positions and edit claims stay authoritative while the pointer travels.
-globalThis.AtriumCollabCursors = (() => {
+globalThis.WaffleCollabCursors = (() => {
   const clamp = (n, lo, hi) => Math.max(lo, Math.min(n, hi));
   const overlaps = (a, b) => a.x < b.x + b.w + 2 && b.x < a.x + a.w + 2 && a.y < b.y + b.h + 2 && b.y < a.y + a.h + 2;
   const samePoint = (a, b) => a && b && a[0] === b[0] && a[1] === b[1];
@@ -50,7 +50,7 @@ globalThis.AtriumCollabCursors = (() => {
     return {move, reset};
   }
   function moves() {
-    return globalThis.AtriumMotion?.moves?.() ?? !globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    return globalThis.WaffleMotion?.moves?.() ?? !globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches;
   }
   function position(p, now) {
     const m = p.glide;
@@ -113,7 +113,7 @@ globalThis.AtriumCollabCursors = (() => {
     layer.doc = doc; layer.revision = revision;
     layer.boxes = new Map([...ids].map(id => [id, null]));
     if (!ids.size) return;
-    const defs = host.defs(), A = globalThis.Atrium;
+    const defs = host.defs(), A = globalThis.Waffle;
     for (const item of doc.items) {
       if (!ids.has(item.id)) continue;
       try {
@@ -230,7 +230,7 @@ globalThis.AtriumCollabCursors = (() => {
       const seen = new Set(), style = getComputedStyle(document.documentElement);
       for (const pane of host.panes()) {
         const canvas = pane.canvas, doc = host.docById(pane.docId), here = peers.filter(p => p.doc === pane.docId && (p.at || p.sel?.length || p.lock?.length));
-        if (!doc || !here.length || globalThis.Atrium3D?.isOpen?.(canvas.parentElement)) continue;
+        if (!doc || !here.length || globalThis.Waffle3D?.isOpen?.(canvas.parentElement)) continue;
         seen.add(canvas);
         let layer = layers.get(canvas);
         if (!layer) {

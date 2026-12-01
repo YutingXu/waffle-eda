@@ -1,12 +1,12 @@
 "use strict";
 
-if (!globalThis.AtriumGeometryCurves && typeof require === "function") require("./resolved-geometry-curves.js");
+if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("./resolved-geometry-curves.js");
 
 // The 2D board view uses copper, overlay and drill colors by layer. These
 // display preferences never alter the design geometry or the source document.
 // Defaults follow Altium Designer's 2D color scheme; a user's overrides from
 // View Configuration (Ctrl+L) are kept per browser in localStorage.
-globalThis.AtriumPCBAppearance = (() => {
+globalThis.WafflePCBAppearance = (() => {
   const STORE="atrium.pcbView.v1";
   // Altium Designer default 2D layer colors.
   const defaultColors=Object.freeze({
@@ -28,7 +28,7 @@ globalThis.AtriumPCBAppearance = (() => {
   });
   const defaultOpacity=Object.freeze({track:1,pad:1,via:1,pour:.55});
   const overrides={colors:{},system:{},opacity:{}};
-  // System colours the UI theme supplies (AtriumTheme.canvasPalette("pcb")), e.g. a
+  // System colours the UI theme supplies (WaffleTheme.canvasPalette("pcb")), e.g. a
   // black workspace for high contrast. They sit between the Altium defaults and the
   // user's own View Configuration overrides, and are never saved here.
   const themeBase={};
@@ -173,7 +173,7 @@ globalThis.AtriumPCBAppearance = (() => {
   const themeLayerColors=()=>({...themeLayers});
   const isCustomSystem=key=>Object.hasOwn(overrides.system,key);
   const isCustom=layer=>Object.hasOwn(overrides.colors,layer);
-  try{setThemeBase(globalThis.AtriumTheme?.canvasPalette?.("pcb"));}catch{}
+  try{setThemeBase(globalThis.WaffleTheme?.canvasPalette?.("pcb"));}catch{}
   load();
 
   // A row selects geometry fields; the authored pad and its drill remain unchanged.
@@ -190,7 +190,7 @@ globalThis.AtriumPCBAppearance = (() => {
   function effectivePad(p,layer,copperLayers){
     if(layer==null)return p;
     if(p.kind==="via"){
-      const land=globalThis.AtriumViaStack?.padOn(p,layer);
+      const land=globalThis.WaffleViaStack?.padOn(p,layer);
       return land?{...p,...land,w:land.diameter,h:land.diameter}:p;
     }
     const row=padStackRow(p,layer,copperLayers);
@@ -202,7 +202,7 @@ globalThis.AtriumPCBAppearance = (() => {
   function displayPad(p,active,declared){
     if(p.kind!=="via"&&index(declared)>=0)active=declared;
     if(p.kind==="via"){
-      const source=globalThis.AtriumViaStack?.display(p,active);
+      const source=globalThis.WaffleViaStack?.display(p,active);
       return source&&source!==p?{...source,w:source.diameter,h:source.diameter}:p;
     }
     const land=effectivePad(p,active);
@@ -290,7 +290,7 @@ globalThis.AtriumPCBAppearance = (() => {
   }
   function curvedRegion(shape){
     if(!shape.regionShape)return null;
-    const region=globalThis.AtriumBoardShape?.regionOf?.(shape);
+    const region=globalThis.WaffleBoardShape?.regionOf?.(shape);
     return region && [region.contour,...region.cutouts].some(c=>c.some(g=>g.kind==="arc")) ? region : null;
   }
   // Closed regions without a pen use a hairline unless filled. Overlay and
@@ -323,7 +323,7 @@ globalThis.AtriumPCBAppearance = (() => {
     const poly=shape==="custom"&&p?.poly?.length>2&&p.poly.every(q=>Number.isFinite(q?.[0])&&Number.isFinite(q?.[1]))?p.poly:undefined;
     if(shape==="custom"&&!poly)shape="rect";
     return {shape,w,h,angle:angle||0,min,
-      r:shape==="roundrect"?min*Atrium.padCornerRatio(p):shape==="circle"||shape==="obround"?min/2:0,
+      r:shape==="roundrect"?min*Waffle.padCornerRatio(p):shape==="circle"||shape==="obround"?min/2:0,
       t:shape==="octagon"?min*.25:0,...(poly?{poly}:null)};
   }
   // A display cue can keep the drill while the physical row suppresses copper.
@@ -355,9 +355,9 @@ globalThis.AtriumPCBAppearance = (() => {
   function padPlacement(g,parent){
     return {at:padCenter(g,parent),angle:padTurn(g,parent),mirror:parent?.mirror===true};
   }
-  const localToBoard=({at,angle,mirror})=>q=>Atrium.world(q,{x:at[0],y:at[1],angle,mirror});
+  const localToBoard=({at,angle,mirror})=>q=>Waffle.world(q,{x:at[0],y:at[1],angle,mirror});
   const ellipse=g=>({kind:"ellipseArc",center:[0,0],cosineAxis:[g.w/2,0],sineAxis:[0,-g.h/2],start:90,sweep:-360});
-  const localOutline=g=>g.shape==="ellipse"?AtriumGeometryCurves.flatten([ellipse(g)],.002).slice(0,-1):padPolygon(g);
+  const localOutline=g=>g.shape==="ellipse"?WaffleGeometryCurves.flatten([ellipse(g)],.002).slice(0,-1):padPolygon(g);
   function landCore(g,at,angle=g.angle,mirror=false){
     const map=localToBoard({at,angle,mirror});
     if(g.shape==="ellipse"||g.shape==="custom")return {core:localOutline(g).map(map),r:0};
@@ -383,7 +383,7 @@ globalThis.AtriumPCBAppearance = (() => {
     }
   }
   function landDistance(g,point,at,angle=g.angle,mirror=false){
-    const q=Atrium.rotate([point[0]-at[0],point[1]-at[1]],-angle),[x,y]=q, r=g.r;
+    const q=Waffle.rotate([point[0]-at[0],point[1]-at[1]],-angle),[x,y]=q, r=g.r;
     if(g.shape==="ellipse")return ellipseDistance(x,y,g.w/2,g.h/2);
     if(g.shape!=="custom"&&g.shape!=="octagon")
       return Math.max(0,Math.hypot(Math.max(0,Math.abs(x)-g.w/2+r),Math.max(0,Math.abs(y)-g.h/2+r))-r);
@@ -393,7 +393,7 @@ globalThis.AtriumPCBAppearance = (() => {
     for(let i=0,j=poly.length-1;i<poly.length;j=i++){
       const a=poly[j],b=poly[i];
       if((a[1]>y)!==(b[1]>y)&&q[0]<(b[0]-a[0])*(y-a[1])/(b[1]-a[1])+a[0])inside=!inside;
-      distance=Math.min(distance,Atrium.nearSegment(q,a,b));
+      distance=Math.min(distance,Waffle.nearSegment(q,a,b));
     }
     return inside?0:distance;
   }
@@ -402,12 +402,12 @@ globalThis.AtriumPCBAppearance = (() => {
     const land=landGeometry(p,layer,copperLayers);
     return land&&(!(p.drill>0)||p.drill<land.min-1e-6||p.plotLand===true)?land:null;
   }
-  globalThis.AtriumResolvedLand=Object.freeze({row:padStackRow,effective:effectivePad,geometry:landGeometry,film:filmLand,
+  globalThis.WaffleResolvedLand=Object.freeze({row:padStackRow,effective:effectivePad,geometry:landGeometry,film:filmLand,
     shape:padShape,profile:padProfile,place:padPlacement,ellipse,core:landCore,distance:landDistance,radius:landRadius});
-  const padCenter=(p,parent)=>parent?Atrium.world([p.x,p.y],parent):[p.x,p.y];
-  const footprintPlacement=part=>Atrium.placement(part,true);
+  const padCenter=(p,parent)=>parent?Waffle.world([p.x,p.y],parent):[p.x,p.y];
+  const footprintPlacement=part=>Waffle.placement(part,true);
   const padTurn=(p,parent)=>(parent?.angle||0)+(parent?.mirror===true?-1:1)*(p.angle||0);
-  const padDrillCore=(p,parent,at=padCenter(p,parent))=>Atrium.drillCore(p,at,padTurn(p,parent),parent?.mirror===true);
+  const padDrillCore=(p,parent,at=padCenter(p,parent))=>Waffle.drillCore(p,at,padTurn(p,parent),parent?.mirror===true);
   const padNet=(p,parent)=>parent?.pinNets?.[p.number]??p.net;
   function padPlated(p,parent,layer=padLayer(parent,p)){
     const hole=p.drill>0 && p.drill>=Math.min(p.w||0,p.h||0)-1e-6;
@@ -424,7 +424,7 @@ globalThis.AtriumPCBAppearance = (() => {
   const padArtwork=p=>p.poly||p.padStack;
   function retainedMirrorSource(def){
     const legacy=def?.mirrorOf&&legacyMirror.exec(def.mirrorSig||"");
-    return legacy&&def.footprint?.pads?.some(p=>Atrium.pcbMirror.rotatedSlot(p)||!legacy[1]&&padArtwork(p))?def.mirrorOf:null;
+    return legacy&&def.footprint?.pads?.some(p=>Waffle.pcbMirror.rotatedSlot(p)||!legacy[1]&&padArtwork(p))?def.mirrorOf:null;
   }
   function sameGeometry(a,b,depth=0){
     if(a===b)return true;
@@ -433,7 +433,7 @@ globalThis.AtriumPCBAppearance = (() => {
     return keys.length===Object.keys(b).length && keys.every(k=>Object.hasOwn(b,k) && sameGeometry(a[k],b[k],depth+1));
   }
   function definitionArtwork(def){
-    const {id,mirrorOf,mirrorSig,...value}=Atrium.definitionGeometry(def);
+    const {id,mirrorOf,mirrorSig,...value}=Waffle.definitionGeometry(def);
     return value;
   }
   // A native reopen can change field order and terminal row IDs. Prove the
@@ -448,10 +448,10 @@ globalThis.AtriumPCBAppearance = (() => {
     if(!source?.footprint || source.stub || source.mirrorOf || !def.footprint)return def;
     const innerBefore=+legacy[2]||0;
     const inner=Array.isArray(doc?.stackup?.layers) ? doc.stackup.layers.filter(l=>/^Inner \d+$/.test(l?.key)).length : innerBefore;
-    const committed=doc && globalThis.AtriumUndoStore?.documentVersions?.(doc);
+    const committed=doc && globalThis.WaffleUndoStore?.documentVersions?.(doc);
     const prior=committed && mirrorReads.get(def);
     if(prior?.source===source && prior.inner===inner && prior.version===committed.library)return prior.value;
-    const pads=def.footprint.pads||[], mirror=Atrium.pcbMirror;
+    const pads=def.footprint.pads||[], mirror=Waffle.pcbMirror;
     const fixArtwork=!legacy[1] && pads.some(padArtwork) &&
       (inner || !pads.some(p=>Object.keys(p.padStack||{}).some(k=>/^Inner \d+$/.test(k))));
     let value=def;
@@ -473,7 +473,7 @@ globalThis.AtriumPCBAppearance = (() => {
   let geometryLayers=new WeakMap(),geometryVersion;
   function footprintLayers(item,g){
     if(!g)return [];
-    const store=globalThis.AtriumUndoStore,version=store?.libraryVersion?.();
+    const store=globalThis.WaffleUndoStore,version=store?.libraryVersion?.();
     if(version!==geometryVersion){geometryVersion=version;geometryLayers=new WeakMap();}
     let sides=store?.unrecorded?.()?new Map():geometryLayers.get(g);
     if(!sides){sides=new Map();geometryLayers.set(g,sides);}
@@ -527,7 +527,7 @@ globalThis.AtriumPCBAppearance = (() => {
     return {angle:turn?angle+180:angle,justify:turn?textAnchors[textAnchors.length-1-textAnchors.indexOf(anchor)]:anchor,mirrored:textMirrored(item,layer)};
   }
   function placeText(item,frame,layer){
-    const at=[item.x||0,item.y||0], [x,y]=frame?Atrium.world(at,frame):at;
+    const at=[item.x||0,item.y||0], [x,y]=frame?Waffle.world(at,frame):at;
     // The footprint frame places the anchor. Glyph reflection belongs to the text row.
     const pose=textPose(item,(frame?.angle||0)+(item.angle||0),layer);
     // Resolved fields and native lettering can inherit their authored text properties.
@@ -544,18 +544,18 @@ globalThis.AtriumPCBAppearance = (() => {
   const annotationVisible=(part,a)=>!!part[a.field] && (a.field==="ref"?part.showRef!==false && !part.designator:part.showValue!==false);
   let localBoxes=new WeakMap(), boundsVersion;
   function localBounds(g){
-    const store=globalThis.AtriumUndoStore, version=store?.libraryVersion?.();
+    const store=globalThis.WaffleUndoStore, version=store?.libraryVersion?.();
     if(version!==boundsVersion){boundsVersion=version;localBoxes=new WeakMap();}
     const cache=g && !store?.unrecorded?.();
     const cached=cache && localBoxes.get(g);
     if(cached)return cached;
-    const bounds=Atrium.bounds(Atrium.symbolPoints(g))||[-.5,-.5,.5,.5];
+    const bounds=Waffle.bounds(Waffle.symbolPoints(g))||[-.5,-.5,.5,.5];
     if(cache)localBoxes.set(g,bounds);
     return bounds;
   }
   function placedBounds(part,[l,t,r,b]){
-    const {at}=Atrium.placement(part);
-    return Atrium.bounds([at([l,t]),at([r,t]),at([r,b]),at([l,b])]);
+    const {at}=Waffle.placement(part);
+    return Waffle.bounds([at([l,t]),at([r,t]),at([r,b]),at([l,b])]);
   }
   function partBounds(part,geometry){
     return placedBounds(part,localBounds(geometry));
@@ -577,13 +577,13 @@ globalThis.AtriumPCBAppearance = (() => {
   function* partText(doc,part,def,authoredPart=part,layersOnly=false){
     const native=sourceLabels(doc,authoredPart);
     if(part.designator){
-      const D=globalThis.AtriumDesignators, placed=layersOnly?D?.labelLayer(part):D?.label(part,def);
+      const D=globalThis.WaffleDesignators, placed=layersOnly?D?.labelLayer(part):D?.label(part,def);
       if(placed)yield layersOnly?placed:{kind:"designator",field:"ref",member:["reference"],authoredDegrees:part.designator.angle||0,
         text:D.textShape(placed),box:placed.box,center:placed.center};
     }else if(!native && part.showRef!==false && part.ref){
       const layer=overlay(part);
       if(layersOnly){yield layer;return;}
-      const [x,y]=part.refAt?Atrium.world(part.refAt,part):referenceAnchor(part,def?.footprint);
+      const [x,y]=part.refAt?Waffle.world(part.refAt,part):referenceAnchor(part,def?.footprint);
       const text={kind:"text",text:part.ref,x,y,size:.68,angle:0,layer,justify:part.refAt?"bottom-left":"bottom-center",
         mirrored:textMirrored({},layer)};
       yield {kind:"reference",field:"ref",member:["reference"],authoredDegrees:0,text};

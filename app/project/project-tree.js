@@ -1,55 +1,55 @@
 "use strict";
 // Project rows are instances, including repeated channels. An unexpanded branch only allocates its own row.
-globalThis.AtriumProjectTree = (() => {
+globalThis.WaffleProjectTree = (() => {
   const key = (...parts) => JSON.stringify(parts);
   const direction = {input:"Input", output:"Output", bidirectional:"Bidirectional", unspecified:"Unspecified"};
   const scopeName = s => s.charAt(0).toUpperCase() + s.slice(1);
   let panelState;
   function connectionLabel(project) {
-    const H = globalThis.AtriumHierarchy, view = panelState?.project === project ? panelState : null;
+    const H = globalThis.WaffleHierarchy, view = panelState?.project === project ? panelState : null;
     const setting = view?.setting ?? H?.scopeSetting(project) ?? "global";
-    const complete = view?.complete ?? (globalThis.AtriumNavHost?.folderProject?.()?.completeFor("schematic-connections") !== false);
+    const complete = view?.complete ?? (globalThis.WaffleNavHost?.folderProject?.()?.completeFor("schematic-connections") !== false);
     const effective = view?.effective ?? (setting === "automatic" && complete ? H.effectiveScope(project, setting) : setting);
     const value = setting !== "automatic" ? scopeName(setting) : complete ? "Automatic → " + scopeName(effective) : "Automatic";
-    return globalThis.AtriumI18n?.t("project.connection_scope", {value}) || "Connections: " + value;
+    return globalThis.WaffleI18n?.t("project.connection_scope", {value}) || "Connections: " + value;
   }
   function structureChanged(project, revision, stamp, previous) {
-    if (previous?.project !== project || previous.store !== globalThis.AtriumUndoStore || !Atrium.sameDocumentMetadata(project.documents, previous.documents)) return true;
+    if (previous?.project !== project || previous.store !== globalThis.WaffleUndoStore || !Waffle.sameDocumentMetadata(project.documents, previous.documents)) return true;
     if (stamp != null && previous.stamp != null) return stamp !== previous.stamp;
     return revision !== previous.revision;
   }
   // The previous render holds the scope before the checkpoint. Only a local edit of this
   // project can trigger a review; replacing a project, importing, undoing or redoing cannot.
   function reviewScope(project, revision, step) {
-    const H = globalThis.AtriumHierarchy, previous = panelState;
+    const H = globalThis.WaffleHierarchy, previous = panelState;
     if (!step || previous?.project !== project || !previous.complete || previous.setting !== "automatic" || H.scopeSetting(project) !== "automatic" ||
-        globalThis.AtriumProjectConnections?.deciding()) return false;
-    const stamp = globalThis.AtriumUndoStore?.hierarchyVersion?.(project);
+        globalThis.WaffleProjectConnections?.deciding()) return false;
+    const stamp = globalThis.WaffleUndoStore?.hierarchyVersion?.(project);
     if (!structureChanged(project, revision, stamp, previous)) return false;
     const from = previous.effective, to = H.effectiveScope(project, "automatic");
     if (from === to) return false;
     // Holding the old scope is part of the originating checkpoint, including for Save
     // or a second edit before a decision. The existing Automatic rule must exist here.
     project.rules = H.withScope(project.rules, from);
-    const offer = m => m.review(globalThis.AtriumNavHost, {project, revision, step, from, to});
-    if (globalThis.AtriumProjectConnections) offer(globalThis.AtriumProjectConnections);
-    else globalThis.AtriumLazy.need("AtriumProjectConnections").then(offer, e => globalThis.AtriumNavHost?.info(e.message));
+    const offer = m => m.review(globalThis.WaffleNavHost, {project, revision, step, from, to});
+    if (globalThis.WaffleProjectConnections) offer(globalThis.WaffleProjectConnections);
+    else globalThis.WaffleLazy.need("WaffleProjectConnections").then(offer, e => globalThis.WaffleNavHost?.info(e.message));
     return true;
   }
   function syncPanel(container, icon, project, id, select, revision, refs) {
-    const H = globalThis.AtriumHierarchy, store = globalThis.AtriumUndoStore, previous = panelState;
+    const H = globalThis.WaffleHierarchy, store = globalThis.WaffleUndoStore, previous = panelState;
     const stamp = store?.hierarchyVersion?.(project) ?? null, changed = structureChanged(project, revision, stamp, previous);
     const setting = H?.scopeSetting(project) || "global";
     const effective = setting !== "automatic" ? setting : changed || previous.setting !== setting ? H.effectiveScope(project, setting) : previous.effective;
-    const complete = setting !== "automatic" || globalThis.AtriumNavHost?.folderProject?.()?.completeFor("schematic-connections") !== false;
-    const documents = refs?.documents || refs || project.documents, documentsChanged = previous?.project !== project || !Atrium.sameDocumentMetadata(documents, previous?.refs);
+    const complete = setting !== "automatic" || globalThis.WaffleNavHost?.folderProject?.()?.completeFor("schematic-connections") !== false;
+    const documents = refs?.documents || refs || project.documents, documentsChanged = previous?.project !== project || !Waffle.sameDocumentMetadata(documents, previous?.refs);
     panelState = {project, revision, stamp, store, setting, effective, complete,
-      documents:changed ? Atrium.documentMetadata(project.documents) : previous.documents,
-      refs:documentsChanged ? Atrium.documentMetadata(documents) : previous.refs};
+      documents:changed ? Waffle.documentMetadata(project.documents) : previous.documents,
+      refs:documentsChanged ? Waffle.documentMetadata(documents) : previous.refs};
     show(container, icon, {project, documents, more:refs?.more, id, select, effective, changed, documentsChanged});
   }
   function model(project, documents = project.documents) {
-    const hierarchy = globalThis.AtriumHierarchy;
+    const hierarchy = globalThis.WaffleHierarchy;
     // A manifest member supplies its name and identity before its body is read.
     const owners = documents === project.documents ? project :
       {...project, documents:documents.map(doc => doc.items ? doc : {...doc,items:[]})};
@@ -117,14 +117,14 @@ globalThis.AtriumProjectTree = (() => {
     documentIcon = icon; selectFromExplorer = select;
     const previous = explorerState, hierarchical = effective === "hierarchical";
     if (previous?.project !== project) {expansion.clear(); occurrence.clear();}
-    const channels = globalThis.AtriumMultichannel;
+    const channels = globalThis.WaffleMultichannel;
     const rebuild = previous?.project !== project || previous.effective !== effective || documentsChanged ||
       hierarchical && (changed || previous.channels !== channels);
     if (rebuild) {
       clearTreeExit();
       const roots = hierarchical ? model(project, documents) : documents.map(doc => ({key:key("doc", doc.id), doc, label:doc.name}));
       explorerState = {project, effective, channels, roots};
-      const motion = documentsChanged && previous?.project === project && globalThis.AtriumSpatialMotion;
+      const motion = documentsChanged && previous?.project === project && globalThis.WaffleSpatialMotion;
       if (motion) {
         const viewport = explorer.closest(".panel-body") || explorer;
         motion.layout(explorer, ':scope > [role="treeitem"]', row => rowKeys.get(row), renderExplorer, {viewport});
@@ -209,12 +209,12 @@ globalThis.AtriumProjectTree = (() => {
   let treeExit = null;
   function clearTreeExit() {
     if (!treeExit) return;
-    globalThis.AtriumMotionUI?.cancel(treeExit);
+    globalThis.WaffleMotionUI?.cancel(treeExit);
     treeExit.remove();
     treeExit = null;
   }
   function toggleRow(entry) {
-    const collapse = entry.data.open, motion = globalThis.AtriumMotionUI;
+    const collapse = entry.data.open, motion = globalThis.WaffleMotionUI;
     const update = () => { expansion.set(entry.data.key, !collapse); renderExplorer(); showCurrent(explorerId); };
     clearTreeExit();
     if (!motion?.enabled()) { update(); return; }
@@ -269,7 +269,7 @@ globalThis.AtriumProjectTree = (() => {
     }
   }
   function activateRow(entry, event) {
-    const {data:r, row} = entry, host = globalThis.AtriumNavHost;
+    const {data:r, row} = entry, host = globalThis.WaffleNavHost;
     if (event.target.closest("[data-tree-toggle]") || r.channels) {toggleRow(entry); return;}
     if (r.inst) occurrence.set(r.doc.id, r.inst.id);
     if (r.item) {
@@ -278,8 +278,8 @@ globalThis.AtriumProjectTree = (() => {
         if (host.project() !== project || !r.doc.items.includes(r.item)) return;
         preview.jump({doc:r.doc, item:r.item, entry:null, instance:r.inst, name:r.item.text, kind:"port", io:r.io});
       };
-      if (globalThis.AtriumConnectionPreview) jump(globalThis.AtriumConnectionPreview);
-      else if (globalThis.AtriumLazy.modules().includes("AtriumConnectionPreview")) globalThis.AtriumLazy.need("AtriumConnectionPreview").then(jump, e => host.info(e.message));
+      if (globalThis.WaffleConnectionPreview) jump(globalThis.WaffleConnectionPreview);
+      else if (globalThis.WaffleLazy.modules().includes("WaffleConnectionPreview")) globalThis.WaffleLazy.need("WaffleConnectionPreview").then(jump, e => host.info(e.message));
       else {host.selectDocument(r.doc.id); host.select([r.item.id]); host.zoomTo([r.item.x - 3, r.item.y - 3, r.item.x + 3, r.item.y + 3]);}
     } else {
       const project = host.project();
@@ -291,9 +291,9 @@ globalThis.AtriumProjectTree = (() => {
             if (host.project() === project && host.currentId() === r.doc.id && occurrence.get(r.doc.id) === r.inst.id)
               preview.activateInstance(r.doc.id, r.inst.id);
           };
-          if (globalThis.AtriumConnectionPreview) setInstance(globalThis.AtriumConnectionPreview);
-          else if (r.inst.parent && globalThis.AtriumLazy.modules().includes("AtriumConnectionPreview"))
-            globalThis.AtriumLazy.need("AtriumConnectionPreview").then(setInstance, e => host.info(e.message));
+          if (globalThis.WaffleConnectionPreview) setInstance(globalThis.WaffleConnectionPreview);
+          else if (r.inst.parent && globalThis.WaffleLazy.modules().includes("WaffleConnectionPreview"))
+            globalThis.WaffleLazy.need("WaffleConnectionPreview").then(setInstance, e => host.info(e.message));
         }
         if (row.isConnected && !document.body.classList.contains("hide-left")) row.focus({preventScroll:true});
       };

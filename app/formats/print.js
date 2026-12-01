@@ -1,20 +1,20 @@
 "use strict";
 // Printing and PDF output (File → Print… Mod+P, File → Export PDF…).
-// Every page is drawn by the editor's own renderer (AtriumCanvas) into
-// AtriumPDF's recording context, so print matches the screen. Schematic sheets
+// Every page is drawn by the editor's own renderer (WaffleCanvas) into
+// WafflePDF's recording context, so print matches the screen. Schematic sheets
 // keep their sheet template and title block (filled from parameters); boards
 // print as layer sets, one per page, plus assembly (fab-outputs) and drill
 // drawings. Smart PDF: parts link between schematic and board, sheet symbols
 // and ports link to their sheets, and bookmarks list sheets, parts and nets.
 //
-//   AtriumPrint.build(project, options) -> {pages, notes, bytes()}
-//   AtriumPrint.prepareDocument(project, options, providers, consume)
-//   AtriumPrint.exportPDF(project, options) -> Uint8Array   (= AtriumPDF.export)
-//   AtriumPrint.open(ctx, {mode: "print" | "pdf"})          dialog
-//   AtriumPrint.output({pages, bytes()}, name)               the one print path (also print-report.js)
-globalThis.AtriumPrint = (() => {
-  const PDF = globalThis.AtriumPDF, MM = 72 / 25.4, R = 4;
-  const A = () => globalThis.Atrium, PCB = () => globalThis.AtriumPCBAppearance, SCH = () => globalThis.AtriumSchAppearance;
+//   WafflePrint.build(project, options) -> {pages, notes, bytes()}
+//   WafflePrint.prepareDocument(project, options, providers, consume)
+//   WafflePrint.exportPDF(project, options) -> Uint8Array   (= WafflePDF.export)
+//   WafflePrint.open(ctx, {mode: "print" | "pdf"})          dialog
+//   WafflePrint.output({pages, bytes()}, name)               the one print path (also print-report.js)
+globalThis.WafflePrint = (() => {
+  const PDF = globalThis.WafflePDF, MM = 72 / 25.4, R = 4;
+  const A = () => globalThis.Waffle, PCB = () => globalThis.WafflePCBAppearance, SCH = () => globalThis.WaffleSchAppearance;
   // Portrait width × height in mm.
   const PAPER = {A4: [210, 297], A3: [297, 420], A2: [420, 594], Letter: [215.9, 279.4], Legal: [215.9, 355.6], Tabloid: [279.4, 431.8],
     "ANSI B": [279.4, 431.8], "ANSI C": [431.8, 558.8], "ANSI D": [558.8, 863.6]};
@@ -36,7 +36,7 @@ globalThis.AtriumPrint = (() => {
   const INFINITE_LAYOUTS = [["fit", "Fit whole drawing on one page"], ["frames", "One page per frame"], ["tile", "Tile at chosen scale"]];
   function settle(o = {}) {
     const s = {...DEFAULTS, ...o};
-    s.recordLinks = o.recordLinks === true || globalThis.AtriumPrefs?.get("butter.links") === true;
+    s.recordLinks = o.recordLinks === true || globalThis.WafflePrefs?.get("butter.links") === true;
     if (!Array.isArray(s.paper) && !PAPER[s.paper]) throw Error("Unknown paper size " + s.paper + ".");
     if (Array.isArray(s.paper) && !(s.paper.length === 2 && s.paper.every(v => v >= 20 && v <= 5000))) throw Error("Paper size must be [width, height] in mm.");
     if (!["auto", "landscape", "portrait"].includes(s.orientation)) s.orientation = "auto";
@@ -53,7 +53,7 @@ globalThis.AtriumPrint = (() => {
 
   // ------------------------------------------------------------ recording context
   // A CanvasRenderingContext2D that records device-space display lists, so
-  // AtriumCanvas renders print pages unmodified. Arcs become bounded-error cubic Béziers.
+  // WaffleCanvas renders print pages unmodified. Arcs become bounded-error cubic Béziers.
   const TAU = Math.PI * 2, {rgba, fontOf, runs, NAMES, NARGS, radius} = PDF, REC = PDF.paths, G = PDF.glyph.scale;
   const N = v => String(Math.round(v * 100) / 100);
   const FIELDS = ["fillStyle", "strokeStyle", "lineWidth", "lineCap", "lineJoin", "globalAlpha", "lineDashOffset", "font", "textAlign", "textBaseline", "miterLimit"];
@@ -192,7 +192,7 @@ globalThis.AtriumPrint = (() => {
           const src = typeof img.src === "string" ? img.src : "", jpeg = /^data:image\/jpe?g;base64,/i.exec(src);
           if (jpeg) data = {w: iw, h: ih, jpeg: Uint8Array.from(atob(src.slice(jpeg[0].length)), ch => ch.charCodeAt(0)), src};
           else if (!data) {
-            let px=globalThis.AtriumNotebookImages?.pixelsOf?.(img)?.rgba, cv;
+            let px=globalThis.WaffleNotebookImages?.pixelsOf?.(img)?.rgba, cv;
             if (!px && globalThis.document) {
               cv=document.createElement("canvas"); cv.width=iw; cv.height=ih;
               const c2=cv.getContext("2d"); c2.drawImage(img,0,0); px=c2.getImageData(0,0,iw,ih).data;
@@ -318,10 +318,10 @@ globalThis.AtriumPrint = (() => {
       }
       const alpha = op.a < 1 ? " opacity=\"" + N(op.a) + "\"" : "";
       if (op.k === "i") { body.push("<image href=\"" + esc(op.img.src || "") + "\" width=\"1\" height=\"1\" preserveAspectRatio=\"none\" transform=\"matrix(" + [op.m[0], op.m[1], -op.m[2], -op.m[3], op.m[2] + op.m[4], op.m[3] + op.m[5]].map(v => Math.round(v * 1e4) / 1e4).join(" ") + ")\"" + alpha + "/>"); continue; }
-      if (op.k === "math") { body.push(AtriumMathPDF.svg(op,defs,mathGlyphs,css(op.c),alpha,esc)); continue; }
+      if (op.k === "math") { body.push(WaffleMathPDF.svg(op,defs,mathGlyphs,css(op.c),alpha,esc)); continue; }
       if (op.k === "t") {
         const m = [op.m[0] / 100, op.m[1] / 100, -op.m[2] / 100, -op.m[3] / 100, op.m[4], op.m[5]].map(v => +v.toFixed(5));
-        const face=globalThis.AtriumPDFFonts?.typeface?.(op.f);
+        const face=globalThis.WafflePDFFonts?.typeface?.(op.f);
         let family=FAMILY[op.f[0]];
         if (face) {
           if (!faces.has(face)) faces.set(face,{alias:"WaffleFace"+(faces.size+1),gids:new Set()});
@@ -337,7 +337,7 @@ globalThis.AtriumPrint = (() => {
           (op.join !== "miter" ? " stroke-linejoin=\"" + op.join + "\"" : "") + (op.dash ? " stroke-dasharray=\"" + op.dash.map(N).join(" ") + "\"" : "")) + alpha + "/>");
     }
     body.push("</g>".repeat(depth));
-    if (faces.size) defs.push("<style>"+[...faces].map(([face,u])=>AtriumPDFFonts.svgTypeface(face,u.gids,u.alias)).join("")+"</style>");
+    if (faces.size) defs.push("<style>"+[...faces].map(([face,u])=>WafflePDFFonts.svgTypeface(face,u.gids,u.alias)).join("")+"</style>");
     return "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"" + N(o.width || w) + (o.unit || "") + "\" height=\"" + N(o.height || h) + (o.unit || "") + "\" viewBox=\"0 0 " + N(w) + " " + N(h) + "\">" +
       (defs.length ? "<defs>" + defs.join("") + "</defs>" : "") + "<rect width=\"100%\" height=\"100%\" fill=\"" + (o.background || "#fff") + "\"/>" + body.join("") + "</svg>";
   }
@@ -369,7 +369,7 @@ globalThis.AtriumPrint = (() => {
     if (!S) return fn();
     const prior = {workspace: S.workspace, paper: S.paper};
     S.setTheme({workspace: "#ffffff", paper: o.whiteBackground ? "#ffffff" : prior.paper});
-    try { return fn(); } finally { S.setTheme(globalThis.AtriumTheme?.canvasPalette?.("sch") || prior); }
+    try { return fn(); } finally { S.setTheme(globalThis.WaffleTheme?.canvasPalette?.("sch") || prior); }
   }
 
   // ------------------------------------------------------------ geometry
@@ -394,7 +394,7 @@ globalThis.AtriumPrint = (() => {
     if (o.viewerLayers) opts.recordLayer = name => rec.setLayer(name ? layerOf(doc,name) : null);
     if (!set.layers?.includes(active) || PCB().index(active) < 0) return opts;
     opts.copperPage = true;
-    const M = AtriumGeometryMaterial, B = AtriumBoardShape;
+    const M = WaffleGeometryMaterial, B = WaffleBoardShape;
     if (!geometry.has(doc)) {
       const {copper} = M.datum(doc,defs), bores = [];
       for (const item of doc.items) M.collect({doc, defs, item, copper, bore:(_,bore) => bores.push(bore),
@@ -407,7 +407,7 @@ globalThis.AtriumPrint = (() => {
     opts.clipLayer = (layer, [x,y,r,b]) => {
       if (!z || layer !== active && layer !== "Multi") return;
       if (mask !== undefined) return mask;
-      const stock = [{outer:AtriumGeometryCurves.lineEdges([[x,y],[r,y],[r,b],[x,b],[x,y]]),holes:[]}];
+      const stock = [{outer:WaffleGeometryCurves.lineEdges([[x,y],[r,y],[r,b],[x,b],[x,y]]),holes:[]}];
       const area = M.clip(stock,cutters,z);
       return mask = area === stock ? null : area.flatMap(({outer,holes}) => [outer,...holes]).map(loop => loop.map(edge =>
         edge.kind === "arc" ? B.arc(edge.center,edge.radius,edge.start,edge.start+edge.sweep,edge.sweep>0) : edge));
@@ -428,14 +428,14 @@ globalThis.AtriumPrint = (() => {
     // previews and in synchronous headless exports with unavailable sources.
     opts.assets = ctx.o.assets || new Map();
     opts.calculationRecords = ctx.calculations?.sheet(job.doc,job.instanceId) || new Map();
-    const widgets = globalThis.AtriumSheetWidgets;
+    const widgets = globalThis.WaffleSheetWidgets;
     opts.widgetViews = ctx.o.widgetViews ? ctx.o.widgetViews.get(job.doc.id) :
       widgets?.views(ctx.project,job.doc,{...ctx.o.widgetContext,defs:ctx.defs,purpose:"print",
         revision:ctx.o.snapshotId ?? ctx.o.revision,calculation:ctx.calculations?.lookup}) || new Map();
     return opts;
   }
 
-  // A sheet or layer-set page drawn by AtriumCanvas.
+  // A sheet or layer-set page drawn by WaffleCanvas.
   function canvasPage(job, ctx) {
     const {doc, o, defs} = ctx, pcb = doc.kind === "pcb", Ah = A();
     let box = pcb ? doc.outline?.length >= 3 ? Ah.bounds(doc.outline) : Ah.docBounds(doc, defs) : job.box || (job.infinite ? SCH()?.drawingBounds?.(doc, defs) : SCH()?.pageBounds(doc, defs)) || Ah.docBounds(doc, defs);
@@ -447,11 +447,11 @@ globalThis.AtriumPrint = (() => {
     // At a fixed scale (1:1) a drawing larger than the paper is tiled over several sheets.
     if (o.scale !== "fit" && o.tile !== false && overflows(box, s, ar)) return tiledPages(job, ctx, box, W, H, ar, s, dpr);
     const rec = PDF.recorder(W * R, H * R, {unit: 1 / (R * dpr), ink: inkFor(o, pcb, !pcb && o.whiteBackground ? [doc.schDrawing?.paper, doc.schRestored?.sheet?.paper] : [])});
-    const view = globalThis.AtriumCanvas.create(rec.canvas), flip = !!job.set?.flip;
+    const view = globalThis.WaffleCanvas.create(rec.canvas), flip = !!job.set?.flip;
     const ax = (ar[0] + ar[2]) / 2 * R - W * R / 2, ay = (ar[1] + ar[3]) / 2 * R - H * R / 2, cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2;
     view.restoreCamera({cx: flip ? cx + ax / S : cx - ax / S, cy: cy - ay / S, scale: S, referenceScale: S, flipped: flip});
     const opts = pcb ? boardOptions(ctx, job, rec) : sheetOptions(ctx, job);
-    const pins = o.comments && globalThis.AtriumReviewComments?.printOverlay?.(ctx.project, doc, defs); // review-comments
+    const pins = o.comments && globalThis.WaffleReviewComments?.printOverlay?.(ctx.project, doc, defs); // review-comments
     if (pins) opts.overlay = [pins];
     // Crop the frame itself. The unused space on paper of a different aspect ratio must stay blank.
     const content = job.frame ? [(ar[0]+ar[2]-(box[2]-box[0])*s)/2, (ar[1]+ar[3]-(box[3]-box[1])*s)/2,
@@ -466,13 +466,13 @@ globalThis.AtriumPrint = (() => {
     return page;
   }
   // Tiles: the whole drawing is recorded once at the chosen scale, then each sheet shows one
-  // window of it (AtriumPDF.tiles/shift) with a 6 mm overlap, dashed glue lines where the next
+  // window of it (WafflePDF.tiles/shift) with a 6 mm overlap, dashed glue lines where the next
   // tile starts, corner marks and a "Tile n of m" label.
   function tiledPages(job, ctx, box, W, H, ar, s, dpr) {
     const {doc, o, defs} = ctx, pcb = doc.kind === "pcb", S = s * R, cw = (box[2] - box[0]) * s, ch = (box[3] - box[1]) * s, ov = 6 * MM;
     const grid = PDF.tiles(cw, ch, ar, ov, job.infinite ? 2048 : Infinity);
     const rec = PDF.recorder(cw * R, ch * R, {unit: 1 / (R * dpr), ink: inkFor(o, pcb, !pcb && o.whiteBackground ? [doc.schDrawing?.paper, doc.schRestored?.sheet?.paper] : [])});
-    const view = globalThis.AtriumCanvas.create(rec.canvas), flip = !!job.set?.flip, cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2;
+    const view = globalThis.WaffleCanvas.create(rec.canvas), flip = !!job.set?.flip, cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2;
     view.restoreCamera({cx, cy, scale: S, referenceScale: S, flipped: flip});
     const opts = pcb ? boardOptions(ctx, job, rec) : sheetOptions(ctx, job);
     withPrintColours(pcb, o, () => view.render(doc, defs, opts), opts.copperPage);
@@ -513,7 +513,7 @@ globalThis.AtriumPrint = (() => {
 
   // Drawing documents: their sheets as drawn by drawing.js (vector, 1:1 at the sheet size).
   function drawingPages(job, ctx) {
-    const D = globalThis.AtriumDrawing;
+    const D = globalThis.WaffleDrawing;
     if (!D) throw Error("Drawings need the drawing module (drawing.js).");
     const r = D.pages(ctx.project, job.doc, {date: ctx.o.date instanceof Date ? ctx.o.date : null,
       dateText:exportDay(ctx.project,ctx.o.date), color:ctx.o.color});
@@ -541,7 +541,7 @@ globalThis.AtriumPrint = (() => {
       c.beginPath();
       if (tag === "path" && exactPaths?.has(own.d)) {
         const {contours, closed} = exactPaths.get(own.d);
-        for (const contour of contours) AtriumBoardShape.traceContour(c, contour, closed);
+        for (const contour of contours) WaffleBoardShape.traceContour(c, contour, closed);
         paint();
       } else if (tag === "polygon" || tag === "polyline") {
         const n = (own.points || "").trim().split(/[\s,]+/).map(Number);
@@ -565,7 +565,7 @@ globalThis.AtriumPrint = (() => {
     }
   }
   function fab(ctx) {
-    const F = globalThis.AtriumFabOutputs;
+    const F = globalThis.WaffleFabOutputs;
     if (!F) throw Error("Assembly and drill drawings need the fabrication outputs module.");
     if (!ctx.models.has(ctx.doc.id)) ctx.models.set(ctx.doc.id, F.analyse(ctx.project, ctx.doc.id));
     return [F, ctx.models.get(ctx.doc.id)];
@@ -628,7 +628,7 @@ globalThis.AtriumPrint = (() => {
       c.beginPath();
       if (model.boardShape) {
         c.save(); c.translate(ox, oy); c.scale(s, s);
-        for (const contour of AtriumBoardShape.profileContours(model.boardShape)) AtriumBoardShape.traceContour(c, contour, true);
+        for (const contour of WaffleBoardShape.profileContours(model.boardShape)) WaffleBoardShape.traceContour(c, contour, true);
         c.restore();
       } else { outline.forEach((p, i) => i ? c.lineTo(...P(p)) : c.moveTo(...P(p))); c.closePath(); }
       c.strokeStyle = "#000"; c.lineWidth = .8; c.stroke();
@@ -667,9 +667,9 @@ globalThis.AtriumPrint = (() => {
   }
 
   function presentationFilter(rec, view, job, scene, defs, scale, render) {
-    const filter = job.filter, Q = globalThis.AtriumQuery;
+    const filter = job.filter, Q = globalThis.WaffleQuery;
     if (filter?.status !== "complete" || !Q || !(filter.mask || filter.highlight)) return;
-    const {ids, subitems} = globalThis.AtriumSavedViews.highlightRecords(filter, scene, defs);
+    const {ids, subitems} = globalThis.WaffleSavedViews.highlightRecords(filter, scene, defs);
     if (!ids.length && !subitems.length) return;
     const {boxes, lines} = Q.shapesOf(scene, defs, ids, subitems, viewportBounds(job));
     const {ctx:c, canvas} = rec;
@@ -713,7 +713,7 @@ globalThis.AtriumPrint = (() => {
 
   function viewportPage(job, ctx) {
     const {doc, viewport: saved, camera} = job, {project, defs, o} = ctx;
-    const scene = doc.kind === "panel" ? globalThis.AtriumPanel?.view(doc,defs,project) : doc;
+    const scene = doc.kind === "panel" ? globalThis.WafflePanel?.view(doc,defs,project) : doc;
     if (!scene) throw Error("The panel renderer is unavailable.");
     const pcb = scene.kind === "pcb";
     const {pixelWidth, pixelHeight} = saved, coordinateScale = Math.min(.75, 1440 / Math.max(pixelWidth, pixelHeight));
@@ -723,14 +723,14 @@ globalThis.AtriumPrint = (() => {
     const w = pixelWidth * zoom, h = pixelHeight * zoom, x = (W - w) / 2, y = titleHeight + (H - titleHeight - h) / 2;
     const area = [x, y, x + w, y + h], box = viewportBounds(job), dpr = Math.max(1, Math.min(4, globalThis.devicePixelRatio || 1));
     const rec = PDF.recorder(w, h, {unit:1 / dpr, ink:inkFor(o, pcb)});
-    const view = globalThis.AtriumCanvas.create(rec.canvas), scale = camera.scale * zoom;
+    const view = globalThis.WaffleCanvas.create(rec.canvas), scale = camera.scale * zoom;
     view.restoreCamera({...camera, scale, referenceScale:camera.referenceScale * zoom});
     const selectedIds = new Set(job.selection ?? []);
     const opts = {...sheetOptions(ctx, job), selectedIds, exactProfile:true, noReuse:true,
       hidden:new Set(job.layers?.hidden ?? []), layer:job.layers?.active, layerMode:job.layers?.mode,
       viaMarks:false, hideRegionGuides:true, showUnrouted:false, netNames:false, highlight:job.netHighlight || ""};
     if (doc.kind === "drawing") {
-      const D = globalThis.AtriumDrawing;
+      const D = globalThis.WaffleDrawing;
       if (!D) throw Error("The drawing renderer is unavailable.");
       const c = rec.ctx;
       c.setTransform(dpr,0,0,dpr,0,0);c.translate(w/2,h/2);c.rotate(camera.rotation || 0);
@@ -739,7 +739,7 @@ globalThis.AtriumPrint = (() => {
     } else withPrintColours(pcb, {...o,selectionInk}, () => {
       const notes = notebookProjection(doc,ctx,box);
       const render = () => {
-        view.render(scene, globalThis.AtriumPanel?.definitionsFor(scene, defs) || defs, opts);
+        view.render(scene, globalThis.WafflePanel?.definitionsFor(scene, defs) || defs, opts);
         if (notes?.length) {
           const c = rec.ctx;
           c.save();
@@ -784,7 +784,7 @@ globalThis.AtriumPrint = (() => {
     for (const doc of docs) if (doc.kind === "pcb") for (const id of o.layerSets) {
       const set = SET.get(id);
       if (set.inner)
-        for (const l of AtriumStackup.copperLayers(doc, defs ??= new Map((project.library || []).map(def => [def.id, def]))).slice(1, -1))
+        for (const l of WaffleStackup.copperLayers(doc, defs ??= new Map((project.library || []).map(def => [def.id, def]))).slice(1, -1))
           jobs.push({doc, kind: "pcb", set: {id: "inner", layers: [l, "Multi", "Mechanical 1"], active: l}, label: PCB().name(l), title: doc.name + " — " + PCB().name(l)});
       else jobs.push({doc, kind: set.assembly ? "assembly" : set.drill ? "drill" : "pcb", set, label: set.name, title: doc.name + " — " + set.name});
     }
@@ -805,7 +805,7 @@ globalThis.AtriumPrint = (() => {
   const collator = new Intl.Collator("en", {numeric:true});
   const natural = (a, b) => collator.compare(a,b) || (a < b ? -1 : a > b ? 1 : 0);
   function electrical(project, defs) {
-    const H=globalThis.AtriumHierarchy, compiled=H?.compileCached?.(project,{defs}) || H?.compile(project,{defs});
+    const H=globalThis.WaffleHierarchy, compiled=H?.compileCached?.(project,{defs}) || H?.compile(project,{defs});
     const names = new WeakMap(), endpointNets = new WeakMap(), endpoints = new Map();
     function bind(item, net) {
       if (!names.has(item)) names.set(item,new Set());
@@ -828,8 +828,8 @@ globalThis.AtriumPrint = (() => {
     }
     let index;
     const targets = (docId, m, instanceId) => {
-      if (compiled && globalThis.AtriumSheetConnections) {
-        index ||= globalThis.AtriumSheetConnections.index(compiled);
+      if (compiled && globalThis.WaffleSheetConnections) {
+        index ||= globalThis.WaffleSheetConnections.index(compiled);
         return index.targetsFor(docId,m.item.id,m.entry?.id,instanceId)?.direct || [];
       }
       // The base compiler already publishes the actual electrical unions. Never link
@@ -916,7 +916,7 @@ globalThis.AtriumPrint = (() => {
       else if (i.kind === "sheetsymbol") {
         key = "sheet:" + i.sheet; b = i.w && i.h ? [i.x, i.y, i.x + i.w, i.y + i.h] : Ah.bounds(Ah.itemPoints(i, null, doc.kind));
         for (const entry of i.entries || []) {
-          const pt=globalThis.AtriumSchObjects?.entryPoint(i,entry);
+          const pt=globalThis.WaffleSchObjects?.entryPoint(i,entry);
           if (!pt) continue;
           const rr=rectOf([pt[0]-1.5,pt[1]-1.5,pt[0]+1.5,pt[1]+1.5]);
           if (inside(rr)) marks.push({key:"port:"+entry.name,kind:"entry",item:i,entry,rect:clamp(rr),at:page.map(pt)});
@@ -987,9 +987,9 @@ globalThis.AtriumPrint = (() => {
   }
   function attachData(pdf, project, o) {
     if (o.attachments) {
-      const B=globalThis.AtriumBOM, N=globalThis.AtriumNetlistText;
+      const B=globalThis.WaffleBOM, N=globalThis.WaffleNetlistText;
       if (!B || !N) throw Error("Attaching the project BOM and netlist requires the BOM and netlist modules.");
-      const encode=globalThis.AtriumZip.utf8;
+      const encode=globalThis.WaffleZip.utf8;
       const boards=o.board ? [o.board] : N.boards(project).map(b=>b.id);
       if (!boards.length) boards.push(undefined);
       // Multiple independent layouts keep their individual, canonical electrical
@@ -1010,18 +1010,18 @@ globalThis.AtriumPrint = (() => {
   // The synchronous writer receives its data from one snapshot. The preview uses
   // the current document without acquiring a saved export lease.
   function prepareNotebook(project, ids, resolveAsset) {
-    const output=globalThis.AtriumNotebookOutput;
+    const output=globalThis.WaffleNotebookOutput;
     if (output) return output.prepare(project,ids,resolveAsset);
     const chosen=Array.isArray(ids) ? new Set(ids) : null;
     if (!project.documents.some(doc=>doc.kind==="schematic" && (!chosen || chosen.has(doc.id)) &&
         doc.items.some(item=>A().notebookItemKind?.(item)))) return null;
-    const lazy=globalThis.AtriumLazy;
-    if (lazy) return lazy.need("AtriumNotebookOutput").then(module=>module.prepare(project,ids,resolveAsset));
+    const lazy=globalThis.WaffleLazy;
+    if (lazy) return lazy.need("WaffleNotebookOutput").then(module=>module.prepare(project,ids,resolveAsset));
     return null;
   }
   async function withPreparedDocument(project, options, providers, run) {
     const o = settle(options), original = project;
-    const host = globalThis.AtriumNavHost;
+    const host = globalThis.WaffleNavHost;
     const folder = host?.project?.() === project ? host.folderProject?.() : null;
     const checkCancel = () => { if (o.signal?.aborted) throw Error("PDF export cancelled."); };
     let lease, assets;
@@ -1042,13 +1042,13 @@ globalThis.AtriumPrint = (() => {
       checkCancel();
       const resolveAsset = lease ? request => lease.resolveAsset?.({...request,signal:o.signal}) ?? null :
         providers.resolveAsset || o.resolveAsset || (request=>folder?.readAsset(request));
-      if (o.attachments && globalThis.AtriumLazy?.need) await globalThis.AtriumLazy.need(["AtriumBOM","AtriumNetlistText"]);
-      if (project.variantApplied===undefined && globalThis.AtriumVariants) project=globalThis.AtriumVariants.forOutput(project,o.variant);
+      if (o.attachments && globalThis.WaffleLazy?.need) await globalThis.WaffleLazy.need(["WaffleBOM","WaffleNetlistText"]);
+      if (project.variantApplied===undefined && globalThis.WaffleVariants) project=globalThis.WaffleVariants.forOutput(project,o.variant);
       const jobs=plan(project,settle(o)).filter(j=>j.kind==="schematic");
       if (jobs.length) {
         const documentIds=[...new Set(jobs.map(j=>j.doc.id))];
         if (providers.loadNotebookModules)
-          await providers.loadNotebookModules(globalThis.AtriumNotebookOutput?.roots(project,documentIds) ?? []);
+          await providers.loadNotebookModules(globalThis.WaffleNotebookOutput?.roots(project,documentIds) ?? []);
         checkCancel();
         await prepareNotebook(project,documentIds,resolveAsset);
         checkCancel();
@@ -1059,35 +1059,35 @@ globalThis.AtriumPrint = (() => {
           clipsBySheet.get(sheetId).push(clip);
         }
         const sheets = new Map(jobs.map(j=>[j.doc.id,j.doc]));
-        const registered = new Set(globalThis.AtriumLazy?.modules?.() || []), modules = new Set();
+        const registered = new Set(globalThis.WaffleLazy?.modules?.() || []), modules = new Set();
         const widgetItems = new Map(), calculationSheets = new Set();
         for (const doc of sheets.values()) {
           const clips=clipsBySheet.get(doc.id);
           const visible=item=>!clips || clips.some(box=>
             item.x+(item.w || 0)>=box[0] && item.y+(item.h || 0)>=box[1] && item.x<=box[2] && item.y<=box[3]);
           for (const item of doc.items) {
-            if (o.links!==false && ["port","offsheet","sheetsymbol"].includes(item.kind)) modules.add("AtriumSheetConnections");
+            if (o.links!==false && ["port","offsheet","sheetsymbol"].includes(item.kind)) modules.add("WaffleSheetConnections");
             if (item.kind==="image" && item.asset || item.widget?.fallback?.assetRef ||
-                item.widget?.state?.tableVersion===1 && item.widget.state.cells.some(c=>c.content?.kind==="image")) modules.add("AtriumNotebookImages");
-            if (item.kind==="imageMarkup") modules.add("AtriumSchNoteMarkup");
+                item.widget?.state?.tableVersion===1 && item.widget.state.cells.some(c=>c.content?.kind==="image")) modules.add("WaffleNotebookImages");
+            if (item.kind==="imageMarkup") modules.add("WaffleSchNoteMarkup");
             if (!(item.widget || item.calculation || item.kind==="calculation") || !visible(item)) continue;
             if (item.widget) {
               if (!widgetItems.has(doc.id)) widgetItems.set(doc.id,[]);
               widgetItems.get(doc.id).push(item);
-              modules.add("AtriumSheetWidgets");
+              modules.add("WaffleSheetWidgets");
             }
             if (item.calculation || item.kind==="calculation") calculationSheets.add(doc.id);
           }
         }
         const need=[...modules].filter(n=>registered.has(n) && !globalThis[n]);
-        if (need.length) await globalThis.AtriumLazy.need(need);
-        const prepareAssets=providers.prepareAssets || (modules.has("AtriumNotebookImages") && globalThis.AtriumNotebookImages?.prepareAssets);
+        if (need.length) await globalThis.WaffleLazy.need(need);
+        const prepareAssets=providers.prepareAssets || (modules.has("WaffleNotebookImages") && globalThis.WaffleNotebookImages?.prepareAssets);
         if (prepareAssets) {
           assets=await prepareAssets(project,{documentIds,windows:clipsBySheet,resolveAsset,decodeAsset:providers.decodeAsset,signal:o.signal});
           o.assets=assets?.assets || assets;
           o.assetNotes=assets?.notes;
         }
-        const recordAPI=globalThis.AtriumCalculationRecords, records=providers.frozenCalculations || recordAPI?.frozen;
+        const recordAPI=globalThis.WaffleCalculationRecords, records=providers.frozenCalculations || recordAPI?.frozen;
         const revision=o.snapshotId ?? o.revision;
         if (records) {
           o.calculationRecords=new Map();
@@ -1098,7 +1098,7 @@ globalThis.AtriumPrint = (() => {
               await records(project,job.doc,revision,job.instanceId));
           }
         }
-        const widgets=globalThis.AtriumSheetWidgets;
+        const widgets=globalThis.WaffleSheetWidgets;
         const calculations=recordAPI?.forOutput(project,revision,o.calculationRecords);
         const defs=new Map(project.library.map(def=>[def.id,def]));
         o.widgetViews=new Map();
@@ -1112,14 +1112,14 @@ globalThis.AtriumPrint = (() => {
           }
           o.widgetViews.set(sheetId,views);
         }
-        const scene = providers.notebookScene || globalThis.AtriumMarkup?.notebookScene;
+        const scene = providers.notebookScene || globalThis.WaffleMarkup?.notebookScene;
         if (!o.notebook && scene && o.includeNotes !== false) {
           o.notebook=await scene(project,{documentIds,windows,signal:o.signal,widgetViews:o.widgetViews,frozen:true});
         }
       }
       checkCancel();
       try { return await run(project, o); }
-      finally { SCH()?.setProject?.(globalThis.AtriumNavHost?.project?.() || original); }
+      finally { SCH()?.setProject?.(globalThis.WaffleNavHost?.project?.() || original); }
     } finally { try { await assets?.release?.(); } finally { await lease?.release?.(); } }
   }
   const prepareDocument=(project, options, providers, consume)=>
@@ -1154,7 +1154,7 @@ globalThis.AtriumPrint = (() => {
   async function renderSlideCanvas(project, job, o, options) {
     const doc = project.documents.find(d => d.id === job.documentId);
     if (!doc) throw Error("A presentation document is no longer available.");
-    if (!globalThis.AtriumCanvas) throw Error("Rendering slides needs the editor renderer (canvas.js).");
+    if (!globalThis.WaffleCanvas) throw Error("Rendering slides needs the editor renderer (canvas.js).");
     const docEl = globalThis.document;
     const target = docEl?.createElement?.("canvas");
     if (!target || typeof target.toBlob !== "function") throw Error("Rendering slides requires a browser canvas.");
@@ -1173,7 +1173,7 @@ globalThis.AtriumPrint = (() => {
     const defs = new Map(project.library.map(d => [d.id, d]));
     const warnings = [...(o.assetNotes ?? [])];
     const note = m => { if (!warnings.includes(m)) warnings.push(m); };
-    const calculations = globalThis.AtriumCalculationRecords?.forOutput(project, o.snapshotId ?? o.revision, o.calculationRecords);
+    const calculations = globalThis.WaffleCalculationRecords?.forOutput(project, o.snapshotId ?? o.revision, o.calculationRecords);
     const ctx = {project, doc, defs, o, models: new Map(), geometry: new Map(), calculations, note};
     const S = SCH();
     const sub = docEl.createElement("canvas");
@@ -1187,14 +1187,14 @@ globalThis.AtriumPrint = (() => {
         getContext: k => sub.getContext(k),
         getBoundingClientRect: () => ({width: rw / ratio, height: rh / ratio})
       };
-      const view = globalThis.AtriumCanvas.create(surface);
+      const view = globalThis.WaffleCanvas.create(surface);
       const pixelScale = camera.scale * (rw / saved.pixelWidth);
       view.restoreCamera({...camera, scale: pixelScale / ratio, referenceScale: (camera.referenceScale || camera.scale) * (rw / saved.pixelWidth) / ratio});
-      const scene = doc.kind === "panel" ? globalThis.AtriumPanel?.view(doc, defs, project) : doc;
+      const scene = doc.kind === "panel" ? globalThis.WafflePanel?.view(doc, defs, project) : doc;
       if (!scene) throw Error("The panel renderer is unavailable.");
       const pcb = scene.kind === "pcb", subCtx = sub.getContext("2d");
       if (doc.kind === "drawing") {
-        const D = globalThis.AtriumDrawing;
+        const D = globalThis.WaffleDrawing;
         if (!D) throw Error("The drawing renderer is unavailable.");
         subCtx.save();
         subCtx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1214,7 +1214,7 @@ globalThis.AtriumPrint = (() => {
         const notes = notebookProjection(doc, ctx, viewportBounds(job));
         withPrintColours(pcb, {...o, selectionInk}, () => {
           const render = () => {
-            view.render(scene, globalThis.AtriumPanel?.definitionsFor(scene, defs) || defs, opts);
+            view.render(scene, globalThis.WafflePanel?.definitionsFor(scene, defs) || defs, opts);
             if (notes?.length) {
               subCtx.save();
               try { view.internals().boardTransform(); paintNotebook(subCtx, doc, ctx, notes); }
@@ -1261,7 +1261,7 @@ globalThis.AtriumPrint = (() => {
       if (options.includeTables && doc.kind === "schematic") {
         const box = viewportBounds(job);
         const visible = item => item.x + (item.w || 0) >= box[0] && item.y + (item.h || 0) >= box[1] && item.x <= box[2] && item.y <= box[3];
-        const widgets = globalThis.AtriumSheetWidgets;
+        const widgets = globalThis.WaffleSheetWidgets;
         for (const item of doc.items) {
           if (item.widget?.type !== "table" || !visible(item)) continue;
           const v = o.widgetViews?.get(doc.id)?.get(item.id) ||
@@ -1286,7 +1286,7 @@ globalThis.AtriumPrint = (() => {
       (preparedProject, o) => renderSlideCanvas(preparedProject, job, o, options));
   }
   function pageRecordLinks(project, doc, page) {
-    const layout = globalThis.AtriumRichTextView?.recordLinkRects;
+    const layout = globalThis.WaffleRichTextView?.recordLinkRects;
     if (!layout) return [];
     const links = [];
     for (const item of doc.items) {
@@ -1301,13 +1301,13 @@ globalThis.AtriumPrint = (() => {
     return links;
   }
   function build(project, options = {}) {
-    if(!PDF.embeddedFont)globalThis.AtriumPDFFonts?.install();
+    if(!PDF.embeddedFont)globalThis.WafflePDFFonts?.install();
     const o = settle(options), Ah = A();
-    globalThis.AtriumNotebookFonts?.registerPDF?.(PDF);
-    if (project.variantApplied===undefined && globalThis.AtriumVariants) project=globalThis.AtriumVariants.forOutput(project,o.variant);
-    if (!globalThis.AtriumCanvas) throw Error("Printing needs the editor renderer (canvas.js).");
+    globalThis.WaffleNotebookFonts?.registerPDF?.(PDF);
+    if (project.variantApplied===undefined && globalThis.WaffleVariants) project=globalThis.WaffleVariants.forOutput(project,o.variant);
+    if (!globalThis.WaffleCanvas) throw Error("Printing needs the editor renderer (canvas.js).");
     const defs = new Map(project.library.map(d => [d.id, d])), notes = [...(o.assetNotes ?? [])], models = new Map(), geometry = new Map();
-    const calculations = globalThis.AtriumCalculationRecords?.forOutput(project,o.snapshotId ?? o.revision,o.calculationRecords);
+    const calculations = globalThis.WaffleCalculationRecords?.forOutput(project,o.snapshotId ?? o.revision,o.calculationRecords);
     const note = m => { if (!notes.includes(m)) notes.push(m); };
     const jobs = plan(project, o, defs);
     if (!jobs.length) throw Error("Choose at least one document (and, for boards, a layer set) to print.");
@@ -1416,7 +1416,7 @@ globalThis.AtriumPrint = (() => {
   // ------------------------------------------------------------ browser print
   // Pages are mounted as SVG in a print-only container (print.css hides the
   // editor). macOS (WKWebView has no window.print) and Linux hosts print natively
-  // through AtriumHost.printPDF; browsers use window.print().
+  // through WaffleHost.printPDF; browsers use window.print().
   function mount(result) {
     unmount();
     const root = document.createElement("div"); root.id = "atrium-print-root";
@@ -1448,8 +1448,8 @@ globalThis.AtriumPrint = (() => {
     const job = String(name || "Waffle.pdf");
     const root = mount(result);
     try {
-      if (globalThis.AtriumHost?.printPDF) return await AtriumHost.printPDF(job, result.bytes());
-      if (globalThis.AtriumHost) throw Error("Printing is unavailable in this version of the app.");
+      if (globalThis.WaffleHost?.printPDF) return await WaffleHost.printPDF(job, result.bytes());
+      if (globalThis.WaffleHost) throw Error("Printing is unavailable in this version of the app.");
       await new Promise(resolve => {
         let done = false; const finish = () => { if (!done) { done = true; resolve(); } };
         addEventListener("afterprint", finish, {once: true});
@@ -1463,7 +1463,7 @@ globalThis.AtriumPrint = (() => {
   // ------------------------------------------------------------ dialog
   let remembered = null;
   try { remembered = JSON.parse(localStorage.getItem("atrium.print.v1") || "null"); } catch {}
-  function el(tag, text, cls) { return AtriumNavCommon.el(tag, text, cls); }
+  function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
   function dialogControls(dialog, changed) {
     const body = el("div", null, "print-body"), form = el("div", null, "print-form");
     const side = el("div", null, "print-preview"), status = el("p", null, "print-status");
@@ -1497,7 +1497,7 @@ globalThis.AtriumPrint = (() => {
     return {body, form, status, choice, paintPages, clearPages: () => grid.replaceChildren(), releasePages, printBtn, pdfBtn, close};
   }
   function open(ctx, how = {}) {
-    const project = ctx.project, docs = project.documents.filter(d => d.kind === "schematic" || d.kind === "pcb" || d.kind === "drawing" && globalThis.AtriumDrawing);
+    const project = ctx.project, docs = project.documents.filter(d => d.kind === "schematic" || d.kind === "pcb" || d.kind === "drawing" && globalThis.WaffleDrawing);
     if (!docs.length) { ctx.info?.("This project has no sheets or boards to print."); return; }
     const o = {...DEFAULTS, attachments:true, ...(remembered || {}), includeProject:false, documents: docs.map(d => d.id), parameters: {...(remembered?.parameters || {})}};
     const d = el("dialog", null, "work-dialog ui-dialog print-dialog"); d.setAttribute("aria-label", how.mode === "pdf" ? "Export PDF" : "Print");
@@ -1538,11 +1538,11 @@ globalThis.AtriumPrint = (() => {
       check("Links and bookmarks (Smart PDF)", o.links, v => { o.links = o.bookmarks = v; }),
       check("Board footer and scale bar", o.footer, v => { o.footer = v; }),
       check("Include comments", !!o.comments, v => { o.comments = v; needComments(); }));
-    const providers={...ctx.pdfProviders}, host=globalThis.AtriumNavHost;
+    const providers={...ctx.pdfProviders}, host=globalThis.WaffleNavHost;
     if (!providers.acquireSavedExportSnapshot && host?.folderProject?.() &&
-        (globalThis.AtriumProjectArchiveUI || globalThis.AtriumLazy?.modules?.().includes("AtriumProjectArchiveUI"))) {
+        (globalThis.WaffleProjectArchiveUI || globalThis.WaffleLazy?.modules?.().includes("WaffleProjectArchiveUI"))) {
       providers.acquireSavedExportSnapshot=async args=>{
-        const archive=globalThis.AtriumProjectArchiveUI || await globalThis.AtriumLazy.need("AtriumProjectArchiveUI");
+        const archive=globalThis.WaffleProjectArchiveUI || await globalThis.WaffleLazy.need("WaffleProjectArchiveUI");
         return (archive.chooseSavedExportSnapshot || archive.acquireSavedExportSnapshot)({...args,host});
       };
     }
@@ -1555,7 +1555,7 @@ globalThis.AtriumPrint = (() => {
       check("Part property notes",o.properties ?? o.links,v=>{o.properties=v;}),
       check("Attach whole-project BOM and netlist",o.attachments,v=>{o.attachments=v;}),archive);
     // review-comments: comment pins stay out of outputs unless chosen here; the module loads on demand.
-    const needComments = () => { if (o.comments && !globalThis.AtriumReviewComments) globalThis.AtriumLazy?.need?.("AtriumReviewComments").then(() => changed(), () => {}); };
+    const needComments = () => { if (o.comments && !globalThis.WaffleReviewComments) globalThis.WaffleLazy?.need?.("WaffleReviewComments").then(() => changed(), () => {}); };
     needComments();
     const params = el("div", null, "print-params");
     for (const [key, label] of [["DocumentNumber", "Document number"], ["Revision", "Revision"], ["DrawnBy", "Drawn by"], ["CompanyName", "Company"]]) {
@@ -1618,7 +1618,7 @@ globalThis.AtriumPrint = (() => {
     actions.append(status, close, secondary, primary);
     const title = el("h2", how.mode === "pdf" ? "Export PDF" : "Print");
     d.append(title, body, actions);
-    globalThis.AtriumShell.openDialog(d, {title, body, actions, initialFocus: () => form.querySelector("select, input, button"),
+    globalThis.WaffleShell.openDialog(d, {title, body, actions, initialFocus: () => form.querySelector("select, input, button"),
       onClose() {
         clearTimeout(timer); preview?.abort(); operation.abort();
         releasePages();

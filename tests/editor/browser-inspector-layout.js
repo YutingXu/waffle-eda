@@ -27,9 +27,9 @@ async function inspectorControls(page, {touch = false} = {}) {
   const filter = inspector.getByRole("combobox", {name:"Component class filter"});
   const classes = page.getByRole("dialog", {name:"Component Classes", exact:true});
   const fixture = await page.evaluate(async () => {
-    await AtriumLazy.need("AtriumComponentClasses");
-    const host = AtriumNavHost, board = host.doc();
-    const group = AtriumComponentClasses.list(board, host.project()).find(c => c.name === "Analog front end");
+    await WaffleLazy.need("WaffleComponentClasses");
+    const host = WaffleNavHost, board = host.doc();
+    const group = WaffleComponentClasses.list(board, host.project()).find(c => c.name === "Analog front end");
     const [included, excluded] = board.items.filter(item => item.kind === "part" && group.members.includes(item.ref));
     host.select([included.id]);
     await host.act("component-classes");
@@ -40,7 +40,7 @@ async function inspectorControls(page, {touch = false} = {}) {
   await classes.getByRole("button", {name:"New", exact:true}).click();
   assert.match(await classes.getByRole("status").textContent(), /1 selected components/);
   await classes.getByRole("button", {name:"Done", exact:true}).click();
-  await page.evaluate(({included, excluded}) => AtriumNavHost.select([included, excluded]), fixture);
+  await page.evaluate(({included, excluded}) => WaffleNavHost.select([included, excluded]), fixture);
   const filterToggle = inspector.locator(".pcb-edit-filter-section .section-toggle");
   if (await filterToggle.getAttribute("aria-expanded") === "false") await filterToggle[touch ? "tap" : "click"]();
   await filter.waitFor();
@@ -62,17 +62,17 @@ async function inspectorControls(page, {touch = false} = {}) {
   await filter.press("f");
   assert.equal(await filter.inputValue(), "Fixture members");
   assert.ok(await filter.evaluate(node => node === document.activeElement), "class keeps keyboard focus after the inspector refresh");
-  const selected = () => page.evaluate(() => AtriumNavHost.selection());
+  const selected = () => page.evaluate(() => WaffleNavHost.selection());
   assert.deepEqual(await selected(), [fixture.included], "member remains selected and the real selection filter prunes its nonmember");
   await filter.selectOption({value:""});
   assert.equal(await filter.inputValue(), "");
-  await page.evaluate(({included, excluded}) => AtriumNavHost.select([included, excluded]), fixture);
+  await page.evaluate(({included, excluded}) => WaffleNavHost.select([included, excluded]), fixture);
   assert.deepEqual(new Set(await selected()), new Set([fixture.included, fixture.excluded]), "Any permits both components again");
 
-  await page.evaluate(() => AtriumNavHost.select([]));
+  await page.evaluate(() => WaffleNavHost.select([]));
   await board.waitFor();
   const original = await board.elementHandle();
-  await page.evaluate(id => AtriumNavHost.select([id]), fixture.included);
+  await page.evaluate(id => WaffleNavHost.select([id]), fixture.included);
   await inspector.getByRole("button", {name:"Show in schematic", exact:true}).waitFor();
   assert.equal(await original.evaluate(node => node.isConnected), false, "refresh replaces the genuine Board Shape disclosure");
   assert.equal(await board.count(), 0, "selection leaves no hidden Board Shape disclosure behind");
@@ -86,7 +86,7 @@ async function inspectorControls(page, {touch = false} = {}) {
   assert.ok(await inspector.getByRole("button", {name:"Show in schematic", exact:true}).evaluate(node => node.matches(".inspect-section-heading > .ui-icon-button")),
     "the selected part's heading carries its action as the shared icon button");
   assert.deepEqual(actions.filter(action => !action.shared || !action.focusable), [], "selected inspector actions use the shared Button");
-  await page.evaluate(() => AtriumNavHost.select([]));
+  await page.evaluate(() => WaffleNavHost.select([]));
   await board.waitFor();
   assert.equal(await board.count(), 1);
   if (touch) {
@@ -118,7 +118,7 @@ async function inspectorControls(page, {touch = false} = {}) {
       getComputedStyle(node).outlineStyle !== "none"), "Board Shape actions are reachable with Tab and show their focus ring");
   }
 
-  await page.evaluate(() => AtriumNavHost.act("component-classes"));
+  await page.evaluate(() => WaffleNavHost.act("component-classes"));
   // The dialog's footer holds an ordinary secondary Button. "New" beside the class-name field is
   // not one: the library sizes a manager side-foot Button to the field height.
   const reference = classes.getByRole("button", {name:"Design Rules…", exact:true});
@@ -158,7 +158,7 @@ module.exports = async function inspectorLayout(browser) {
     try {
       await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
       await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-      await page.waitForFunction(() => !!globalThis.AtriumNavHost && AtriumNavHost.doc().kind === "pcb");
+      await page.waitForFunction(() => !!globalThis.WaffleNavHost && WaffleNavHost.doc().kind === "pcb");
       await page.evaluate(t => document.documentElement.setAttribute("data-theme", t), theme);
       await inspectorControls(page);
       const buttons = async where => {
@@ -167,7 +167,7 @@ module.exports = async function inspectorLayout(browser) {
       };
       // Properties of a placed part with long parameter names and values, on the board and the sheet.
       await page.evaluate(({MPN, URL_PARAM}) => {
-        const H = AtriumNavHost, board = H.project().documents.find(d => d.kind === "pcb");
+        const H = WaffleNavHost, board = H.project().documents.find(d => d.kind === "pcb");
         H.selectDocument(board.id);
         const part = H.doc().items.find(i => i.kind === "part"), def = H.project().library.find(d => d.id === part.def);
         def.parameters = {...def.parameters, "Manufacturer Part Number": MPN, Datasheet: URL_PARAM};
@@ -177,7 +177,7 @@ module.exports = async function inspectorLayout(browser) {
       await page.evaluate(() => {
         // A selection or lazy inspector extension can redraw the panel before the toggle event.
         for (const d of document.querySelectorAll("#inspector details")) if (!d.open) d.querySelector("summary").click();
-        const h = AtriumNavHost;
+        const h = WaffleNavHost;
         h.select([h.doc().items.find(i => i.kind === "part").id]);
       });
       const rows = await page.evaluate(() => {
@@ -213,7 +213,7 @@ module.exports = async function inspectorLayout(browser) {
       assert.ok(grid.readOnly && grid.inside && !grid.clipped.length, theme + ": the board's Parameters grid is read-only, inside Properties, names unclipped " + JSON.stringify(grid));
 
       await page.evaluate(() => {
-        const H = AtriumNavHost, sheet = H.project().documents.find(d => d.kind === "schematic");
+        const H = WaffleNavHost, sheet = H.project().documents.find(d => d.kind === "schematic");
         H.selectDocument(sheet.id);
         H.select([H.doc().items.find(i => i.kind === "part").id]);
       });
@@ -223,7 +223,7 @@ module.exports = async function inspectorLayout(browser) {
         clipped:n.scrollWidth > n.clientWidth + 1 || getComputedStyle(n).textOverflow === "ellipsis" && n.scrollWidth > n.clientWidth
       })));
       assert.ok(names.some(n => n.text === "Manufacturer Part Number") && names.every(n => !n.clipped), theme + ": schematic parameter names wrap instead of hiding behind an ellipsis " + JSON.stringify(names));
-      await page.evaluate(() => AtriumNavHost.act("library-catalogue")); // Place › Component Catalogue… (Place › Component opens the Library dock)
+      await page.evaluate(() => WaffleNavHost.act("library-catalogue")); // Place › Component Catalogue… (Place › Component opens the Library dock)
       await page.locator("#library-dialog[open] #new-library-component").waitFor();
       await buttons("the component library");
       const heading = await page.evaluate(() => [...document.querySelectorAll("#library-dialog .dialog-heading button:not(.ui-icon-button)")].map(b => {
@@ -236,10 +236,10 @@ module.exports = async function inspectorLayout(browser) {
       const ring = await page.evaluate(() => { const s = getComputedStyle(document.activeElement); return s.outlineStyle !== "none" && parseFloat(s.outlineWidth) >= 1; });
       assert.ok(ring, theme + ": a keyboard-focused library button shows a focus ring");
       await page.keyboard.press("Escape");
-      await page.evaluate(() => AtriumNavHost.act("library-panel"));
+      await page.evaluate(() => WaffleNavHost.act("library-panel"));
       await page.locator("#properties .panel-library .lib-row").first().waitFor();
       await buttons("the Library panel");
-      await page.evaluate(() => AtriumNavHost.act("nets-panel"));
+      await page.evaluate(() => WaffleNavHost.act("nets-panel"));
       await page.getByRole("grid", {name:"Nets", exact:true}).waitFor();
       await buttons("the Nets panel");
 
@@ -252,7 +252,7 @@ module.exports = async function inspectorLayout(browser) {
   try {
     await touch.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
     await touch.locator("dialog.sp-dialog[open] [data-start-action=demo]").tap();
-    await touch.waitForFunction(() => globalThis.AtriumNavHost?.doc()?.kind === "pcb");
+    await touch.waitForFunction(() => globalThis.WaffleNavHost?.doc()?.kind === "pcb");
     await inspectorControls(touch, {touch:true});
     assert.deepEqual(touchErrors, []);
   } finally { await touch.close(); }

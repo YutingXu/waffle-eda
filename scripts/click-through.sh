@@ -156,7 +156,7 @@ async function runOne(a,loadWait){
   if(!n && candidates.length)return {a,skip:"out-of-scope"};
   const startPageVisible=()=>document.querySelector("dialog.sp-dialog[open]")?.getClientRects().length>0;
   const startPageWasOpen=a==="start-page"&&startPageVisible();
-  const suffixes=EXPORTS[a] || (ONE&&COLD_SAVES.has(a)&&!globalThis.AtriumHost?.chooseProjectFolder ? [".zip"] : null);
+  const suffixes=EXPORTS[a] || (ONE&&COLD_SAVES.has(a)&&!globalThis.WaffleHost?.chooseProjectFolder ? [".zip"] : null);
   const before=JSON.stringify(sig()),errs=__errs.length,marks=missingCount(),from=downloadRequests.length,pickerStart=pickerRequests.length;
   document.getElementById("status").textContent="·";seen.length=0;
   const t0=performance.now();
@@ -177,17 +177,17 @@ async function runOne(a,loadWait){
     for(let i=0;i<loadWait&&pickerRequests.length===pickerStart&&__errs.length===errs;i++)await wait(10);
   }
   const panelId=ONE && ({messages:"messages","navigator-panel":"navigator","library-panel":"library"})[a];
-  const panelOpen=()=>globalThis.AtriumDock?.panels().find(p=>p.id===panelId)?.open && !/^Loading/.test(st());
+  const panelOpen=()=>globalThis.WaffleDock?.panels().find(p=>p.id===panelId)?.open && !/^Loading/.test(st());
   if(panelId){
     for(let i=0;i<loadWait&&!panelOpen()&&__errs.length===errs;i++)await wait(10);
   }
   const insights=a==="insights-panel";
   const insightsInView=()=>{
     const list=document.querySelector(".msg-panel .msg-grid");
-    const docId=globalThis.AtriumNavHost?.doc()?.id;
+    const docId=globalThis.WaffleNavHost?.doc()?.id;
     return list?.getClientRects().length && list===document.activeElement &&
       document.querySelector('#msg-tab-problems[aria-selected="true"]') &&
-      globalThis.AtriumMessages?.messages().some(m=>m.group==="Insights"&&m.documentId===docId&&m.insightSummary);
+      globalThis.WaffleMessages?.messages().some(m=>m.group==="Insights"&&m.documentId===docId&&m.insightSummary);
   };
   if(insights){
     // The Messages dock may already be open and render the same number of rows.
@@ -253,8 +253,8 @@ async function probe(){
   if(ONE){cleanup();await wait(50);const r=await runAction(ONE,500);parent.postMessage({one:r},"*");return {one:r};}
   const out=[];
   for(const a of actionList()){out.push(await runAction(a,200));cleanup();await wait(10);}
-  return {kind:KIND,via:VIA,pass:"warm",count:out.length,actions:actionList(),loaded:Object.keys(globalThis).filter(k=>/^Atrium/.test(k)).length,results:out,
-    renderer:globalThis.AtriumCanvasGPUPref?.describe?.()||"2D (canvas-gpu-pref.js not loaded)"};
+  return {kind:KIND,via:VIA,pass:"warm",count:out.length,actions:actionList(),loaded:Object.keys(globalThis).filter(k=>/^Waffle/.test(k)).length,results:out,
+    renderer:globalThis.WaffleCanvasGPUPref?.describe?.()||"2D (canvas-gpu-pref.js not loaded)"};
 }
 '''%(json.dumps(kind),json.dumps(via))
 h=h.replace("<head>","<head>"+pre,1)

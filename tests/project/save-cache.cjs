@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict");
 for (const f of ["model", "parts", "eco", "save-cache", "autosave"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 require("../pcb/dense-board.js");
-const ECO = AtriumECO, SC = AtriumSaveCache;
+const ECO = WaffleECO, SC = WaffleSaveCache;
 const enc = new TextEncoder(), dec = new TextDecoder();
 function apply(oldText, patch) {
   const old = enc.encode(oldText), parts = [];
@@ -25,14 +25,14 @@ const rand = n => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed
 // ---- byte identity and patches -------------------------------------------------------------
 {
   const S = SC.create();
-  const sample = AtriumParts.example();
+  const sample = WaffleParts.example();
   let prev = S.state(sample);
-  assert.equal(S.text(prev), ECO.serialize(sample), "sample: identical to AtriumECO.serialize");
+  assert.equal(S.text(prev), ECO.serialize(sample), "sample: identical to WaffleECO.serialize");
   assert.equal(prev.total, enc.encode(S.text(prev)).length, "byte total is the UTF-8 length");
-  const {d} = makeAtriumBenchmarkBoard(), big = AtriumParts.example();
+  const {d} = makeWaffleBenchmarkBoard(), big = WaffleParts.example();
   big.documents.push(d);
   const b0 = S.state(big), ref = ECO.serialize(big);
-  assert.equal(S.text(b0), ref, "25.6k board: identical to AtriumECO.serialize");
+  assert.equal(S.text(b0), ref, "25.6k board: identical to WaffleECO.serialize");
   d.items[12800].points[0][0] += 0.1;
   const b1 = S.state(big), p1 = S.diff(b0, b1);
   assert.equal(S.text(b1), ECO.serialize(big), "after one edit");
@@ -139,11 +139,11 @@ async function folderSaves() {
     assert.ok(a.session.modified("Power") && !a.session.modified("Control"));
     assert.deepEqual(a.commits.map(r=>r.plan.map(row=>row.path)),[["Control.wsch"],["Control.wsch"]]);
     const row=a.commits[1].plan[0];
-    assert.equal(row.expected,AtriumFormat2.sha256(a.originals.get("Control.wsch")));
+    assert.equal(row.expected,WaffleFormat2.sha256(a.originals.get("Control.wsch")));
     assert.equal(row.splice.base,row.expected);
     assert.equal(row.splice.edits.length,1);
     const committed=await a.read("Control.wsch");
-    assert.equal(AtriumFormat2.parse(committed).get("n").text,"ACCEPTED");
+    assert.equal(WaffleFormat2.parse(committed).get("n").text,"ACCEPTED");
     assert.throws(()=>a.folder.host.folderCommit(a.commits[1]),/changed before Save/);
     assert.deepEqual(await a.read("Control.wsch"),committed,"a stale receipt cannot overwrite the new revision");
     assert.deepEqual(await a.read("Power.wsch"),a.originals.get("Power.wsch"));
@@ -152,7 +152,7 @@ async function folderSaves() {
     assert.deepEqual(await b.read("Control.wsch"),b.originals.get("Control.wsch"));
     a.edit("Control","A SECOND REVISION");
     await a.session.save({documentId:"Control"});
-    assert.equal(a.commits[2].plan[0].expected,AtriumFormat2.sha256(committed));
+    assert.equal(a.commits[2].plan[0].expected,WaffleFormat2.sha256(committed));
   } finally { await a.session.close(); await b.session.close(); }
 
   let release, enter;
@@ -169,7 +169,7 @@ async function folderSaves() {
     release();
     assert.ok((await saving).saved);
     await closing;
-    assert.equal(AtriumFormat2.parse(await next.read("Power.wsch")).get("n").text,"CURRENT WINDOW");
+    assert.equal(WaffleFormat2.parse(await next.read("Power.wsch")).get("n").text,"CURRENT WINDOW");
     assert.ok(previous.commits[0].grant !== next.commits[0].grant,"an accepted save stays bound to its original folder");
   } finally { release(); await previous.session.close(); await next.session.close(); }
 }
@@ -196,12 +196,12 @@ function fakeIDB() {
 }
 function lsFake() { const m = new Map(); return {getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k)}; }
 async function autosave() {
-  const {d} = makeAtriumBenchmarkBoard(80), p = AtriumParts.example();
+  const {d} = makeWaffleBenchmarkBoard(80), p = WaffleParts.example();
   p.name = "Chunky"; p.documents.push(d);
   const x0 = d.items[3000].x;
   let clock = 1e12, rev = 1;
   const idb = fakeIDB(), S = SC.create();
-  const A = AtriumAutosave.create({indexedDB: idb, localStorage: lsFake(), now: () => clock, schedule: cb => cb(), serializer: S, locks: null});
+  const A = WaffleAutosave.create({indexedDB: idb, localStorage: lsFake(), now: () => clock, schedule: cb => cb(), serializer: S, locks: null});
   const host = {p, project: () => host.p, isDirty: () => true, revision: () => rev, info() {}, registerAction() {}, async replaceProject(q) { host.p = q; return true; }};
   A.attach(host);
   await A.boot();

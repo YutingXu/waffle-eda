@@ -1,22 +1,22 @@
 "use strict";
 // HDI Via Setup (Design › HDI Via Setup…): the board's sequential build-up and the
 // drill pairs, microvia and rules that follow from it. The model, the checks and the
-// router's via choice live in viastack.js (AtriumViaStack.hdi); this file is the dialog.
+// router's via choice live in viastack.js (WaffleViaStack.hdi); this file is the dialog.
 //
 // The dialog edits doc.hdi ({top, bottom, anyLayer?, skip?, stacking?, microvia?}),
 // optionally writes the build-up's drill pairs into the layer stack and adds the
 // Layer Pairs and HDI Vias rules, all in one undo step.
-globalThis.AtriumHDI = (() => {
-  const VS = () => globalThis.AtriumViaStack, H = () => globalThis.AtriumViaStack.hdi;
+globalThis.WaffleHDI = (() => {
+  const VS = () => globalThis.WaffleViaStack, H = () => globalThis.WaffleViaStack.hdi;
   const PRESETS = [["none", "None (through, blind and buried only)"], ["1", "1+N+1"], ["2", "2+N+2"], ["3", "3+N+3"], ["any", "Any-layer (ELIC)"], ["custom", "Custom"]];
   const IPC_CHOICES = [["VII", "VII · Filled and capped"], ["VI", "VI · Filled and covered"], ["V", "V · Filled"], ["none", "None"]];
   const round = v => Math.round(v * 1e4) / 1e4;
   // i18n (docs/translating.md): static text is extracted from this file ("hdi"); built text goes through t().
   // The stub keeps English where i18n.js is absent (node tests).
   // "\u0029" is ")" after a placeholder: scripts/i18n-extract.py ends a define() table at the first "})".
-  const AtriumI18n = globalThis.AtriumI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s), scope() {}};
-  AtriumI18n.scope(".hdi-dialog", ["hdi"]);
-  const t = AtriumI18n.define({
+  const WaffleI18n = globalThis.WaffleI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s), scope() {}};
+  WaffleI18n.scope(".hdi-dialog", ["hdi"]);
+  const t = WaffleI18n.define({
     "hdi.diagram_label": "{buildup}, {layers} copper layers, {pairs} drill pairs",
     "hdi.buildup_named": "{name} build-up",
     "hdi.no_buildup": "No build-up", // i18n-ignore
@@ -43,7 +43,7 @@ globalThis.AtriumHDI = (() => {
   // Drill-pair kinds as the table shows them (viastack.js spanStatus kinds).
   const KINDS = {through: "Through", blind: "Blind", buried: "Buried", microvia: "Microvia"};
 
-  function el(tag, text, cls, attrs) { return AtriumNavCommon.elWithAttributes(tag, text, cls, attrs); }
+  function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
   function button(text, act, cls, title) {const b = el("button", text, cls); b.classList.add("ui-button"); b.type = "button"; b.onclick = act; if (title) b.title = title; return b;}
   function select(options, value, label) {
     const s = el("select", null, "hdi-select ui-field", {"aria-label":label});
@@ -60,7 +60,7 @@ globalThis.AtriumHDI = (() => {
 
   // Rule objects as rules.js makes them: field defaults, scope All.
   function newRule(R, type, name) {
-    const t = R.types[type], r = {id:globalThis.Atrium.id(), type, name, comment:"Added by HDI Via Setup.", enabled:true, priority:1, scope:globalThis.AtriumDesignQueryRecord.selector("all")}; // i18n-ignore: stored in the rule
+    const t = R.types[type], r = {id:globalThis.Waffle.id(), type, name, comment:"Added by HDI Via Setup.", enabled:true, priority:1, scope:globalThis.WaffleDesignQueryRecord.selector("all")}; // i18n-ignore: stored in the rule
     for (const f of t.fields) r[f.key] = Array.isArray(f.def) ? [...f.def] : f.def && typeof f.def === "object" ? {...f.def} : f.def;
     return r;
   }
@@ -69,7 +69,7 @@ globalThis.AtriumHDI = (() => {
   // higher-priority rule for microvias), so the board-wide via rules do not flag them.
   // Returns the names added.
   function addRules(doc, project, defs) {
-    const R = globalThis.AtriumRules;
+    const R = globalThis.WaffleRules;
     if (!R) throw Error("The rules module is not loaded.");
     const set = R.effective(doc, project), added = [];
     for (const [type, name] of [["layerPairs", "LayerPairs"], ["hdiVias", "HDIVias"]]) {
@@ -78,7 +78,7 @@ globalThis.AtriumHDI = (() => {
     }
     const c = H().config(doc, defs), mv = c?.microvia;
     if (mv) {
-      const scope = globalThis.AtriumDesignQueryRecord.create("via where holeDiameter <= " + round(mv.drill) + " mm");
+      const scope = globalThis.WaffleDesignQueryRecord.create("via where holeDiameter <= " + round(mv.drill) + " mm");
       const ring = round(Math.max(.01, (mv.diameter - mv.drill) / 2));
       for (const [type, name, props] of [["viaStyle", "RoutingVias_Microvia", {diameterMin:mv.diameter, diameterPreferred:mv.diameter, holeMin:mv.drill, holePreferred:mv.drill}],
         ["annularRing", "MinimumAnnularRing_Microvia", {min:ring}]]) {
@@ -94,7 +94,7 @@ globalThis.AtriumHDI = (() => {
     const cfg = H().set(doc, o.config === undefined ? o : o.config);
     const out = {config:cfg, pairs:null, rules:[]};
     if (cfg && o.pairs !== false) out.pairs = H().applyPairs(doc, defs);
-    if (cfg && o.rules !== false && globalThis.AtriumRules) out.rules = addRules(doc, project, defs);
+    if (cfg && o.rules !== false && globalThis.WaffleRules) out.rules = addRules(doc, project, defs);
     return out;
   }
 
@@ -198,7 +198,7 @@ globalThis.AtriumHDI = (() => {
       summary.textContent = on ? t(H().laminations(c, st) === 1 ? "hdi.summary_one" : "hdi.summary_other", {name: H().name(c), from: c.core[0] + 1, to: c.core[1] + 1, count: H().laminations(c, st), stages: st.map(s => "L" + (s.lo + 1) + "–L" + (s.hi + 1)).join(" → ")})
         : "Without a build-up the router uses the layer stack's drill pairs, and lamination is not checked.";
       const pairs = H().recommendedPairs(b, defs, c).map(p => ({...p, ok:true}));
-      const stored = (() => {try {return globalThis.AtriumStackup?.stored?.(doc)?.drillPairs || [];} catch {return [];}})();
+      const stored = (() => {try {return globalThis.WaffleStackup?.stored?.(doc)?.drillPairs || [];} catch {return [];}})();
       for (const p of stored) if (!pairs.some(q => q.from === p.from && q.to === p.to)) {const s = H().spanStatus(b, p.from, p.to, defs, c); pairs.push({...p, kind:s.kind, method:s.method, ok:s.ok, extra:true});}
       right.replaceChildren(el("h3", "Layers and drill pairs", "hdi-h3"), diagram(b, defs, c, pairs),
         (() => {const l = el("p", null, "hdi-hint hdi-legend"); l.append(el("span", null, "hdi-swatch is-mech"), "Mechanical drill ", el("span", null, "hdi-swatch is-laser"), "Laser microvia"); return l;})());
@@ -250,7 +250,7 @@ globalThis.AtriumHDI = (() => {
     d.addEventListener("keydown", e => {if (e.key === "Escape") {e.preventDefault(); d.close();}});
     d.addEventListener("close", () => d.remove(), {once:true});
     document.body.append(d);
-    paint(); globalThis.AtriumShell?.adoptDialog?.(d, {initialFocus: preset, defaultAction: false}); d.showModal(); preset.focus();
+    paint(); globalThis.WaffleShell?.adoptDialog?.(d, {initialFocus: preset, defaultAction: false}); d.showModal(); preset.focus();
     return d;
   }
 
@@ -258,6 +258,6 @@ globalThis.AtriumHDI = (() => {
   function attach(host) {
     host.registerAction("hdi-setup", () => open({project:host.project(), doc:host.doc(), defs:host.defs(), edit:host.edit, info:host.info, refresh:() => host.invalidate?.()}));
   }
-  globalThis.AtriumNavCommon?.ready?.(attach);
+  globalThis.WaffleNavCommon?.ready?.(attach);
   return Object.freeze({open, apply, addRules, attach, PRESETS});
 })();

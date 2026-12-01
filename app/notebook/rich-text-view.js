@@ -1,8 +1,8 @@
 "use strict";
 // A single world-coordinate layout feeds the editor, the canvas, smart PDF and hit testing.
 // A camera or theme change does not alter line breaking. Each paragraph caches its resolved runs.
-globalThis.AtriumRichTextView = (() => {
-  const F=globalThis.AtriumNotebookFonts,Fields=globalThis.AtriumNoteFields;
+globalThis.WaffleRichTextView = (() => {
+  const F=globalThis.WaffleNotebookFonts,Fields=globalThis.WaffleNoteFields;
   const owners=new WeakMap(), paraCache=new WeakMap(), fallbackProject={documents:[],library:[]};
   const PAD=1.25, sizes={paragraph:1,h1:1.85,h2:1.5,h3:1.24,bullet:1,number:1,check:1}, stats={layouts:0,paragraphs:0};
   let theme=null,fontsStarted=false;
@@ -10,7 +10,7 @@ globalThis.AtriumRichTextView = (() => {
     if(theme) return theme;
     const css=globalThis.document?.documentElement && globalThis.getComputedStyle?.(document.documentElement);
     const token=(k,f)=>css?.getPropertyValue(k)?.trim() || f;
-    const paper=globalThis.AtriumTheme?.canvasPalette?.("sch")?.paper || token("--sheet","#fffcf8");
+    const paper=globalThis.WaffleTheme?.canvasPalette?.("sch")?.paper || token("--sheet","#fffcf8");
     function light(hex) {const v=/^#([a-f0-9]{6})$/i.exec(hex);if(!v)return .95;const c=[0,2,4].map(i=>parseInt(v[1].slice(i,i+2),16)/255).map(n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4);return .2126*c[0]+.7152*c[1]+.0722*c[2];}
     function readable(cssName,preferred,dark,bright) {const raw=token(cssName,preferred),a=light(raw),b=light(paper);return (Math.max(a,b)+.05)/(Math.min(a,b)+.05)>=4.5?raw:b>.45?dark:bright;}
     theme={ink:readable("--ink","#282521","#282521","#f4f2ed"),paper,field:readable("--primary","#1266a0","#235b89","#9dd5ff"),broken:readable("--ls-ink","#a7241e","#a7241e","#ffb6ac"),
@@ -19,10 +19,10 @@ globalThis.AtriumRichTextView = (() => {
   globalThis.addEventListener?.("atrium-theme",()=>{theme=null;});
   function textFace(font,run) {return F.face(font,run);}
   function resolved(project,doc,block,opts) {
-    const M=globalThis.AtriumMentions;
+    const M=globalThis.WaffleMentions;
     return block.runs.flatMap(r=>{
       if(r.type==="field") {const f=Fields.resolve(project,doc,r.expression,r.binding,opts);return [{r,text:f.text,field:f}];}
-      if(r.type==="math") {const math=globalThis.AtriumMath?.layout?.(r.tex,{display:false});return [{r,text:math?.plain || r.tex,math}];}
+      if(r.type==="math") {const math=globalThis.WaffleMath?.layout?.(r.tex,{display:false});return [{r,text:math?.plain || r.tex,math}];}
       const txt=r.text || "";
       if(!r.href && txt.includes("@") && M?.segments) return M.segments(txt).map(s=>({r,text:s.text,mention:!!(s.mention && M.resolveTarget?.(project,doc,s.mention))}));
       return [{r,text:txt}];
@@ -65,8 +65,8 @@ globalThis.AtriumRichTextView = (() => {
     const body=item.richText, width=Math.max(2.5,Math.abs(item.w || 0)-PAD*2),size=item.size || 2.7;
     if (!body || !Array.isArray(body.blocks)) return null;
     if(body.font?.source==="asset")F.prepareItem(item,opts.resolveAsset);
-    const font=F.fontFor(item),host=globalThis.AtriumNavHost;
-    const revision=opts.revision ?? (host?.project?.()===project?host.revision():null), key=[width,size,typeof font==="string"?font:JSON.stringify(font),opts.instanceId || "",opts.now || "",!!globalThis.AtriumMath].join("|");
+    const font=F.fontFor(item),host=globalThis.WaffleNavHost;
+    const revision=opts.revision ?? (host?.project?.()===project?host.revision():null), key=[width,size,typeof font==="string"?font:JSON.stringify(font),opts.instanceId || "",opts.now || "",!!globalThis.WaffleMath].join("|");
     let cached=owners.get(item);
     if(cached && cached.body===body && cached.key===key && cached.project===project && revision!=null && cached.revision===revision) return cached;
     const blocks=[];let y=PAD, number=0;
@@ -83,11 +83,11 @@ globalThis.AtriumRichTextView = (() => {
   }
   function startFonts() {
     if(fontsStarted || !globalThis.document?.fonts) return;
-    fontsStarted=true;F.ready().then(()=>globalThis.AtriumNavHost?.redraw?.()).catch(()=>{fontsStarted=false;});
+    fontsStarted=true;F.ready().then(()=>globalThis.WaffleNavHost?.redraw?.()).catch(()=>{fontsStarted=false;});
   }
   const paperColours={ink:"#191919",field:"#235b89",broken:"#a7241e",faint:"#8c8c8c",accent:"#235b89"};
   function draw(ctx,item,o) {
-    const project=o.project || globalThis.AtriumNavHost?.project?.(),c=o.colours || (o.print?paperColours:colours());
+    const project=o.project || globalThis.WaffleNavHost?.project?.(),c=o.colours || (o.print?paperColours:colours());
     if(!o.print && (item.size || 2.7)*o.scale<2.4) {
       const x=Math.min(item.x,item.x+item.w),y=Math.min(item.y,item.y+item.h),w=Math.abs(item.w),h=Math.abs(item.h);
       ctx.save();if(item.fill){ctx.fillStyle=item.fill;ctx.fillRect(x,y,w,h);}
@@ -98,7 +98,7 @@ globalThis.AtriumRichTextView = (() => {
     }
     const L=layout(project,o.doc,item,o);
     if(!L) return false;
-    if(item.richText.blocks.some(b=>b.runs?.some(r=>r.type==="math")) && !globalThis.AtriumMath && globalThis.AtriumLazy?.modules().includes("AtriumMath") && !AtriumLazy.pending("AtriumMath")) AtriumLazy.need("AtriumMath").then(()=>globalThis.AtriumNavHost?.redraw?.());
+    if(item.richText.blocks.some(b=>b.runs?.some(r=>r.type==="math")) && !globalThis.WaffleMath && globalThis.WaffleLazy?.modules().includes("WaffleMath") && !WaffleLazy.pending("WaffleMath")) WaffleLazy.need("WaffleMath").then(()=>globalThis.WaffleNavHost?.redraw?.());
     startFonts();
     const h=Math.abs(item.h || 0),ox=Math.min(item.x,item.x+item.w),oy=Math.min(item.y,item.y+item.h);
     const ink=c.ink;
@@ -126,7 +126,7 @@ globalThis.AtriumRichTextView = (() => {
           if(r.highlight) {ctx.fillStyle=r.highlight;ctx.fillRect(x,top,width,em*1.18);}
           const color=field?.broken?c.broken:r.color || (field||r.href||run.mention?c.field:ink);
           ctx.fillStyle=color;ctx.font=F.css(face,em);
-          if(run.math) globalThis.AtriumMath.draw(ctx,run.math,{x,y:baseline,size:em,ink:color});
+          if(run.math) globalThis.WaffleMath.draw(ctx,run.math,{x,y:baseline,size:em,ink:color});
           else ctx.fillText(run.text,x,baseline);
           if(r.underline || r.href || field || r.strike) {
             ctx.strokeStyle=color;ctx.lineWidth=em*.052;
@@ -151,7 +151,7 @@ globalThis.AtriumRichTextView = (() => {
     return null;
   }
   function recordLinkRects(project, doc, item) {
-    const isLink = globalThis.AtriumLinkRecord?.parse;
+    const isLink = globalThis.WaffleLinkRecord?.parse;
     if (!isLink || !item.richText) return [];
     const result = layout(project, doc, item);
     if (!result) return [];

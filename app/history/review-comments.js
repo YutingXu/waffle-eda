@@ -23,7 +23,7 @@
 // plain spans, and nothing in a comment is ever run, followed or dispatched. Text is capped and
 // control and bidirectional-override characters are removed on the way in and on display.
 // The model half has no DOM access: the MCP engine (mcp/review.py) loads this file headless.
-globalThis.AtriumReviewComments = (() => {
+globalThis.WaffleReviewComments = (() => {
   const VERSION = 1, MAX_TEXT = 4000, MAX_AUTHOR = 80, MAX_LABEL = 120, MAX_RECORDS = 20000;
   const KINDS = new Set(["part", "net", "track", "item", "area", "point", "pin", "group", "room"]), MAX_GROUP = 200;
   const STATUS = new Set(["open", "resolved"]);
@@ -33,8 +33,8 @@ globalThis.AtriumReviewComments = (() => {
   const point = p => Array.isArray(p) && p.length === 2 && p.every(num);
   const box = b => Array.isArray(b) && b.length === 4 && b.every(num) && b[0] <= b[2] && b[1] <= b[3];
   const fail = m => { throw Error(m); };
-  const writable = p => { const warning=globalThis.AtriumCollabLive?.reviewWarning?.(p); if(warning) fail(warning); };
-  const A = () => globalThis.Atrium;
+  const writable = p => { const warning=globalThis.WaffleCollabLive?.reviewWarning?.(p); if(warning) fail(warning); };
+  const A = () => globalThis.Waffle;
   const newId = () => A().id();
   // Record keys must never name an Object prototype member.
   const safeId = s => typeof s === "string" && /^[\w-]{1,80}$/.test(s) && !["__proto__", "constructor", "prototype"].includes(s);
@@ -275,7 +275,7 @@ globalThis.AtriumReviewComments = (() => {
   // The surface the pins sit on: the schematic sheet's paper or the board workspace, else --canvas-bg.
   function surface(kind) {
     try {
-      const v = kind === "pcb" ? globalThis.AtriumPCBAppearance?.system?.workspace : kind ? globalThis.AtriumSchAppearance?.paper : "";
+      const v = kind === "pcb" ? globalThis.WafflePCBAppearance?.system?.workspace : kind ? globalThis.WaffleSchAppearance?.paper : "";
       return typeof v === "string" && v ? v : undefined;
     } catch { return undefined; }
   }
@@ -454,7 +454,7 @@ globalThis.AtriumReviewComments = (() => {
   // operating system's reduced-motion setting, as in style.css.
   let reduceQuery = null;
   function motionOK() {
-    try { const M = globalThis.AtriumMotion; if (M?.level) return M.level() === "full"; } catch {}
+    try { const M = globalThis.WaffleMotion; if (M?.level) return M.level() === "full"; } catch {}
     const m = globalThis.document?.documentElement?.getAttribute?.("data-motion");
     if (m === "full") return true;
     if (m === "reduce" || m === "off") return false;
@@ -481,7 +481,7 @@ globalThis.AtriumReviewComments = (() => {
   if (!["open", "resolved", "all"].includes(filter.status)) filter.status = "open";
   if (!["doc", "all"].includes(filter.scope)) filter.scope = "doc";
   filter.query = "";
-  const el = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
+  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   const btn = (text, fn, cls, label) => {
     const b = el("button", text, cls); b.type = "button";
     b.classList.add("ui-button");
@@ -495,19 +495,19 @@ globalThis.AtriumReviewComments = (() => {
   function author() {
     let v = "";
     try {
-      const P = globalThis.AtriumPref;
+      const P = globalThis.WafflePref;
       v = line(P?.get?.(PREF_NAME, "") || "", MAX_AUTHOR) || P?.get?.(PREF_AUTHOR, "") || localStorage.getItem("atrium." + PREF_AUTHOR) || "";
     } catch {}
     return line(v, MAX_AUTHOR) || "Reviewer";
   }
   function setAuthor(v) {
     const s = line(v, MAX_AUTHOR);
-    try { if (globalThis.AtriumPref?.set) AtriumPref.set(PREF_AUTHOR, s); else localStorage.setItem("atrium." + PREF_AUTHOR, s); } catch {}
+    try { if (globalThis.WafflePref?.set) WafflePref.set(PREF_AUTHOR, s); else localStorage.setItem("atrium." + PREF_AUTHOR, s); } catch {}
   }
   // Comment text into a node: plain text runs and mention spans/buttons, textContent only.
   function textNode(text, cls, doc) {
     const p = el("p", null, cls);
-    const M = globalThis.AtriumMentions;
+    const M = globalThis.WaffleMentions;
     for (const s of segments(text)) {
       if (!s.mention) { p.append(document.createTextNode(s.text)); continue; }
       const target = M?.resolveTarget?.(host?.project?.(), doc || host?.doc?.(), s.mention);
@@ -561,7 +561,7 @@ globalThis.AtriumReviewComments = (() => {
     box.onchange = () => setVisible(box.checked); show.append(box, el("span", "Show pins on the canvas"));
     const actions = el("div", null, "rc-actions");
     actions.append(addPoint, addArea);
-    tools.append(actions, row, AtriumUI.searchField(search), show);
+    tools.append(actions, row, WaffleUI.searchField(search), show);
     const list = el("div", null, "ui-dock-list pane-scroll"); list.setAttribute("role", "list"); list.setAttribute("aria-label", "Comment threads");
     const empty = el("p", null, "empty-state ui-dock-empty"); empty.hidden = true;
     panel.append(head, tools, list, empty);
@@ -633,7 +633,7 @@ globalThis.AtriumReviewComments = (() => {
       const text = box.value; if (!clean(text).trim()) { box.focus(); return; }
       host.edit(() => reply(host.project(), t.id, {text, author: author()})); host.info("Reply added"); paint();
     }, "is-primary");
-    const detach = globalThis.AtriumMentions?.attachInput?.(box, {host, project: () => host.project(), doc: () => host.project?.()?.documents?.find(d => d.id === t.doc) || host.doc()});
+    const detach = globalThis.WaffleMentions?.attachInput?.(box, {host, project: () => host.project(), doc: () => host.project?.()?.documents?.find(d => d.id === t.doc) || host.doc()});
     if (detach) mentionCleanups.push(detach);
     box.onkeydown = e => { if (e.defaultPrevented) return; e.stopPropagation(); if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send.click(); } };
     const status = btn(t.status === "resolved" ? "Reopen" : "Resolve", () => {
@@ -669,7 +669,7 @@ globalThis.AtriumReviewComments = (() => {
     const on = show ?? panel.hidden;
     panel.hidden = !on;
     if (on) document.body.classList.remove("hide-left");
-    globalThis.AtriumNavCommon?.setChecked("comments-panel", on);
+    globalThis.WaffleNavCommon?.setChecked("comments-panel", on);
     if (on) { paint(); if (focusList) ui.list.focus?.({preventScroll: true}); }
     else { clearMentions(); host?.canvas?.()?.focus?.(); }
     host?.invalidate?.();
@@ -677,7 +677,7 @@ globalThis.AtriumReviewComments = (() => {
   function setVisible(on) {
     visible = !!on;
     if (ui) ui.show.checked = visible;
-    globalThis.AtriumNavCommon?.setChecked("comments-show", visible);
+    globalThis.WaffleNavCommon?.setChecked("comments-show", visible);
     host?.invalidate?.();
     host?.info?.(visible ? "Comment pins shown" : "Comment pins hidden");
   }
@@ -738,9 +738,9 @@ globalThis.AtriumReviewComments = (() => {
     ok.dataset.uiDefault = "false";
     foot.append(cancel, ok);
     d.append(title, form, status, foot);
-    const adoptDialog = globalThis.AtriumShell?.adoptDialog;
+    const adoptDialog = globalThis.WaffleShell?.adoptDialog;
     adoptDialog?.(d, {title, body: form, actions: foot, initialFocus: text});
-    const detach = globalThis.AtriumMentions?.attachInput?.(text, {host, project: () => host.project(), doc: () => doc});
+    const detach = globalThis.WaffleMentions?.attachInput?.(text, {host, project: () => host.project(), doc: () => doc});
     for (const f of [text]) f.onkeydown = e => { if (e.defaultPrevented) return; e.stopPropagation(); if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); ok.click(); } };
     d.onclose = () => { detach?.(); d.remove(); host.canvas?.()?.focus?.(); };
     document.body.append(d); d.showModal();
@@ -752,8 +752,8 @@ globalThis.AtriumReviewComments = (() => {
   // Pin overlay. The renderer returns one cached {overlay} object per pin set, and the overlay reads
   // the hover and drop-in state live, so an animation frame allocates nothing of its own. Frames are
   // asked for only while a pin is dropping in or a hovered pin's target is fading in.
-  // Motion tokens (AtriumMotion): pins drop in --motion-slow, the hover target highlights in --motion-fast.
-  const ms = n => Math.max(1, globalThis.AtriumMotion?.duration?.(n) ?? {fast: 140, slow: 320}[n]);
+  // Motion tokens (WaffleMotion): pins drop in --motion-slow, the hover target highlights in --motion-fast.
+  const ms = n => Math.max(1, globalThis.WaffleMotion?.duration?.(n) ?? {fast: 140, slow: 320}[n]);
   let indexCache = null, pinCache = null, hotPin = null, hotAt = 0, raf = 0;
   const drops = new Map(), dropK = new Map(), DROP_OPTS = {drop: dropK}, NO_OPTS = {};
   const clock = () => globalThis.performance?.now?.() ?? Date.now();
@@ -866,9 +866,9 @@ globalThis.AtriumReviewComments = (() => {
     host.on("document", () => { if (panel && !panel.hidden) paint(); });
     document.addEventListener("pointerdown", onPointer, true);
     document.addEventListener("pointermove", onHover, {capture: true, passive: true});
-    globalThis.AtriumNavCommon?.setChecked("comments-show", visible);
+    globalThis.WaffleNavCommon?.setChecked("comments-show", visible);
   }
-  globalThis.AtriumNavCommon?.ready(attach);
+  globalThis.WaffleNavCommon?.ready(attach);
   return Object.freeze({...api, toggle, focus, compose, setVisible, isOpen: () => !!panel && !panel.hidden, visible: () => visible, attach,
     author, setAuthor, dropIn, pinAt, hotPin: () => hotPin, filterStatus: () => filter.status});
 })();

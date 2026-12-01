@@ -1,6 +1,6 @@
 "use strict";
 // Portable widget fallback limits used by both sheet records and extension manifests.
-globalThis.AtriumWidgetFallback = (() => {
+globalThis.WaffleWidgetFallback = (() => {
   const chars = 32768;
   const object = x => !!x && typeof x === "object" && !Array.isArray(x);
   const short = (x,n=512) => typeof x === "string" && x.length <= n;

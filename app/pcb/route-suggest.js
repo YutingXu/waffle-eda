@@ -1,5 +1,5 @@
 "use strict";
-// Route Suggestions: autocomplete for copper (lazy module AtriumRouteSuggest; engine in
+// Route Suggestions: autocomplete for copper (lazy module WaffleRouteSuggest; engine in
 // route-suggest-engine.js, search off the main thread in route-suggest-worker.js, learned habits
 // in route-habits.js). With the Route tool on a board:
 //   - hover a connection line (or a pad's) to see a translucent ghost of the best completion;
@@ -10,17 +10,17 @@
 //   - after an accept the next unrouted connection nearby is suggested.
 // The ghost is legal by construction (exact checks in the engine) and checked again on accept.
 // The chip text ("1/3 · 2 vias · 14.2 mm") and the reason line live in route-feel.js's head tip.
-globalThis.AtriumRouteSuggest = (() => {
-  const E = () => globalThis.AtriumRouteSuggestEngine, HB = () => globalThis.AtriumRouteHabits, host = () => globalThis.AtriumNavHost;
+globalThis.WaffleRouteSuggest = (() => {
+  const E = () => globalThis.WaffleRouteSuggestEngine, HB = () => globalThis.WaffleRouteHabits, host = () => globalThis.WaffleNavHost;
   const now = () => (globalThis.performance?.now?.() ?? Date.now());
   const finite = v => typeof v === "number" && Number.isFinite(v);
   const dist = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
-  const pref = (k, d) => { try { const v = (globalThis.AtriumPref || globalThis.AtriumPrefs)?.get?.(k); return v === undefined ? d : v; } catch { return d; } };
+  const pref = (k, d) => { try { const v = (globalThis.WafflePref || globalThis.WafflePrefs)?.get?.(k); return v === undefined ? d : v; } catch { return d; } };
   const PREFS = {on: "routing.suggest", tab: "routing.suggestTab", trigger: "routing.suggestOn", next: "routing.suggestNext"};
   // Suggestions start on the current layer when it is copper, else on the first copper layer that is shown.
   const startLayer = H => {
     const l = H?.activeLayer?.();
-    if (!globalThis.AtriumPCBAppearance?.index || AtriumPCBAppearance.index(l) >= 0) return l;
+    if (!globalThis.WafflePCBAppearance?.index || WafflePCBAppearance.index(l) >= 0) return l;
     const copper = H?.copperLayers?.() || [], hidden = H?.hiddenLayers?.();
     return copper.find(k => !hidden?.has?.(k)) || copper[0] || "Top";
   };
@@ -31,8 +31,8 @@ globalThis.AtriumRouteSuggest = (() => {
     lat: [], firstPaint: new Map(), flash: null, lastPointer: null, aw: null,
     worker: null, workerState: "none", sentDefs: new Map(), sentStamp: null, pendingSince: 0, installed: false, mainMs: []};
   const enabled = () => pref(PREFS.on, true) !== false;
-  const efficient = () => !!globalThis.AtriumPower?.efficient?.();
-  const onscreen = () => globalThis.AtriumPower?.visible?.() !== false;
+  const efficient = () => !!globalThis.WafflePower?.efficient?.();
+  const onscreen = () => globalThis.WafflePower?.visible?.() !== false;
   const boardStamp = () => ({doc: host()?.doc?.(), rev: host()?.revision?.() ?? 0});
   const sameBoard = stamp => stamp?.doc === host()?.doc?.() && stamp?.rev === (host()?.revision?.() ?? 0);
   let trace = null;
@@ -54,7 +54,7 @@ globalThis.AtriumRouteSuggest = (() => {
     const make = () => {
       // WKWebView and WebKitGTK never start a file:// URL worker (no exception: an error event later),
       // so the shared Blob bootstrap (worker-pool.js, a lazy dependency) comes first.
-      try { if (globalThis.AtriumWorkerPool?.script) return globalThis.AtriumWorkerPool.script(base() + "route-suggest-worker.js"); } catch { /* below */ }
+      try { if (globalThis.WaffleWorkerPool?.script) return globalThis.WaffleWorkerPool.script(base() + "route-suggest-worker.js"); } catch { /* below */ }
       try { return new Worker(base() + "route-suggest-worker.js"); } catch { /* file:// may refuse */ }
       try {
         const b = base(), src = "self.importScripts=(o=>(...a)=>o(...a.map(f=>new URL(f," + JSON.stringify(b) + ").href)))(self.importScripts);importScripts(\"route-suggest-worker.js\");";
@@ -139,7 +139,7 @@ globalThis.AtriumRouteSuggest = (() => {
     const H = host(), stamp = boardStamp();
     if (sameBoard(S.aw)) return S.aw;
     let res = null;
-    try { res = H.view?.()?.boardConnectivity?.(stamp.doc, H.defs(), globalThis.AtriumUndoStore) || H.connections?.(); }
+    try { res = H.view?.()?.boardConnectivity?.(stamp.doc, H.defs(), globalThis.WaffleUndoStore) || H.connections?.(); }
     catch { /* connectivity might not be available yet */ }
     const list = res?.airwires || [];
     if (S.aw?.list === list) return Object.assign(S.aw, stamp);
@@ -170,7 +170,7 @@ globalThis.AtriumRouteSuggest = (() => {
       const d = near + 0.05 * dist(p, other);
       if (d < bd) { bd = d; best = {from: p, to: other, net, wire: w}; }
     }
-    const T = globalThis.AtriumTopology, H = host();
+    const T = globalThis.WaffleTopology, H = host();
     try {
       const spec = T?.specFor?.(H.doc(), net), seq = spec ? [spec.source, ...(spec.order || [])].filter(Boolean) : [];
       if (best && seq.length > 1) {
@@ -234,7 +234,7 @@ globalThis.AtriumRouteSuggest = (() => {
   function schedule(retry) {
     clearTimeout(S.timer);
     finishTrace("cancelled");
-    const recorder = globalThis.AtriumDiagnostics?.performance, request = recorder?.queue("routing", "request");
+    const recorder = globalThis.WaffleDiagnostics?.performance, request = recorder?.queue("routing", "request");
     if (request) trace = {request, recorder, attempt: null, id: null};
     S.timer = setTimeout(() => { if (S.query) send(S.query); else finishTrace("cancelled"); }, retry ? 0 : DEBOUNCE);
   }
@@ -242,7 +242,7 @@ globalThis.AtriumRouteSuggest = (() => {
 
   // ------------------------------------------------------------------ queries
   function exitAxisAt(doc, defs, p) {
-    const A = globalThis.Atrium, box = [p[0] - 25, p[1] - 25, p[0] + 25, p[1] + 25];
+    const A = globalThis.Waffle, box = [p[0] - 25, p[1] - 25, p[0] + 25, p[1] + 25];
     for (const it of windowOf(doc, defs, box)) {
       if (it.kind !== "part" || Math.hypot(it.x - p[0], it.y - p[1]) > 25) continue;
       const fp = defs.get(it.def)?.footprint; if (!fp) continue;
@@ -259,12 +259,12 @@ globalThis.AtriumRouteSuggest = (() => {
   function biasFor(doc, defs, net, from, project) {
     const Hb = HB(); if (!Hb?.enabled()) return {};
     const p = Hb.load(project); if (p.routes < 3) return {};
-    const rules = globalThis.AtriumRouter.core.rulesFor(doc, {}, project);
+    const rules = globalThis.WaffleRouter.core.rulesFor(doc, {}, project);
     const layers = E().routingLayers(doc, defs, rules, net), at = exitAxisAt(doc, defs, from);
     return Hb.bias(p, Hb.classOf(doc, net, project), layers, {exitAxis: at?.axis || null, fanCentre: at?.centre || null});
   }
   function lengthBand(doc, defs, net, project) {
-    const L = globalThis.AtriumLength; if (!L?.targetFor) return null;
+    const L = globalThis.WaffleLength; if (!L?.targetFor) return null;
     try {
       const t = L.targetFor(doc, defs, net, {project}); if (!t || !finite(t.target)) return null;
       const cur = L.netLength(doc, defs, net).length || 0, tol = finite(t.tolerance) ? t.tolerance : 0;
@@ -274,13 +274,13 @@ globalThis.AtriumRouteSuggest = (() => {
   }
   function pairFor(doc, net, q, project) {
     try {
-      const pairs = globalThis.AtriumRules?.diffPairs?.(doc, {project}) || [];
+      const pairs = globalThis.WaffleRules?.diffPairs?.(doc, {project}) || [];
       const dp = pairs.find(p => p.positive === net || p.negative === net); if (!dp) return null;
       const partner = dp.positive === net ? dp.negative : dp.positive;
       const near = (pt) => { let best = null, bd = Infinity; for (const w of airwires().list) if (w.net === partner) for (const e of [w.from, w.to]) { const d = dist(e, pt); if (d < bd) { bd = d; best = {w, e}; } } return best; };
       const a = near(q.from); if (!a || dist(a.e, q.from) > 3) return null;
       const b = a.w.from === a.e ? a.w.to : a.w.from;
-      const r = globalThis.AtriumRouter.core.rulesFor(doc, {}, project).diffPair(dp.positive, dp.negative, dp.name, q.fromLayer || "Top", q.from);
+      const r = globalThis.WaffleRouter.core.rulesFor(doc, {}, project).diffPair(dp.positive, dp.negative, dp.name, q.fromLayer || "Top", q.from);
       return {partner, from2: a.e, to2: b, gap: r.gap, width: r.width, maxUncoupled: r.maxUncoupled};
     } catch { return null; }
   }
@@ -302,7 +302,7 @@ globalThis.AtriumRouteSuggest = (() => {
     for (const k of Object.keys(doc)) if (k !== "items") meta[k] = doc[k];
     meta.items = items;
     // The worker reads a board copy outside the project: it carries the board's rules (project-rules.js).
-    const rules = globalThis.AtriumRules?.stored?.(doc, project); if (rules) meta.rules = rules;
+    const rules = globalThis.WaffleRules?.stored?.(doc, project); if (rules) meta.rules = rules;
     const ids = new Set(); for (const it of items) if (it.kind === "part") ids.add(it.def);
     const pair = pairFor(doc, q.net, q, project);
     const query = {net: q.net, from: q.from, to: q.to, fromLayer: q.fromLayer, fromFree: !!q.fromFree, bias: biasFor(doc, defs, q.net, q.from, project), length: pair ? null : lengthBand(doc, defs, q.net, project), pair,
@@ -350,7 +350,7 @@ globalThis.AtriumRouteSuggest = (() => {
   function show(result, id, partial) {
     if (id !== S.wantSeq || !S.query || !sameBoard(S.query) || !routeTool() || !enabled() || !onscreen()) return;
     if (!result?.ok) { if (!partial) { S.result = null; host()?.redrawOverlay?.(); } return; }
-    const span = globalThis.AtriumDiagnostics?.performance?.begin("routing", "publish");
+    const span = globalThis.WaffleDiagnostics?.performance?.begin("routing", "publish");
     const keep = S.result && partial === false ? S.result.alternatives[S.index] : null;
     S.result = {...result, net: S.query.net, partial};
     if (keep) { const i = result.alternatives.findIndex(a => a.kind === keep.kind); S.index = i >= 0 ? i : 0; } else if (partial) S.index = 0;
@@ -370,7 +370,7 @@ globalThis.AtriumRouteSuggest = (() => {
       const rec = S.firstPaint.get(S.wantSeq);
       if (rec && !rec.t1) { rec.t1 = t; S.lat.push(t - rec.t0); if (S.lat.length > 400) S.lat.shift(); }
       g.save(); g.lineCap = "round"; g.lineJoin = "round";
-      const px = 1 / (env.scale || 1), ink = globalThis.AtriumPCBAppearance?.system?.selection || "#f0f0f0"; // the theme's selection ink: white on dark boards, dark on light ones
+      const px = 1 / (env.scale || 1), ink = globalThis.WafflePCBAppearance?.system?.selection || "#f0f0f0"; // the theme's selection ink: white on dark boards, dark on light ones
       for (const m of alt.modify || []) {
         if (!m.points) continue;
         g.globalAlpha = .28; g.strokeStyle = ink; g.lineWidth = .2; g.setLineDash([4 * px, 3 * px]);
@@ -396,10 +396,10 @@ globalThis.AtriumRouteSuggest = (() => {
     }
     // Settle flash of an accepted suggestion (route-feel's settle token; fades only when reduced).
     if (S.flash) {
-      const F = globalThis.AtriumRouteFeel, TK = F?.tokens?.() || {settle: 220}, k = (t - S.flash.t0) / (TK.settle || 220);
+      const F = globalThis.WaffleRouteFeel, TK = F?.tokens?.() || {settle: 220}, k = (t - S.flash.t0) / (TK.settle || 220);
       if (k >= 1 || F?.fadesOK?.() === false) S.flash = null;
       else {
-        g.save(); g.lineCap = "round"; g.lineJoin = "round"; g.globalAlpha = .55 * (1 - k); g.strokeStyle = globalThis.AtriumPCBAppearance?.system?.selection || "#ffffff";
+        g.save(); g.lineCap = "round"; g.lineJoin = "round"; g.globalAlpha = .55 * (1 - k); g.strokeStyle = globalThis.WafflePCBAppearance?.system?.selection || "#ffffff";
         for (const l of S.flash.legs) { g.lineWidth = l.width * (1 + .6 * (1 - k)); g.beginPath(); l.points.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.stroke(); }
         g.restore();
         queueMicrotask(() => host()?.redrawOverlay?.());
@@ -413,13 +413,13 @@ globalThis.AtriumRouteSuggest = (() => {
     const allowsTab = tabAccepts();
     if (tipQuery === S.query && tipAllowsTab === allowsTab) return tipKey;
     tipQuery = S.query; tipAllowsTab = allowsTab;
-    const K = globalThis.AtriumKeymap, H = host(), id = "route-suggest-accept";
+    const K = globalThis.WaffleKeymap, H = host(), id = "route-suggest-accept";
     const state = {kind: H?.doc?.()?.kind, tool: H?.tool?.(), canvas: true,
       interactive: true, suggestion: visible(), suggestTab: allowsTab, canProperties: !!H?.routeSessionNow?.()};
     const key = K?.bindingsFor(id).find(binding => K.resolve(binding.key, state) === id)?.key;
     return tipKey = K?.display(key) || "";
   }
-  globalThis.AtriumKeymap?.onChange(() => { tipQuery = null; if (visible()) host()?.redrawOverlay?.(); });
+  globalThis.WaffleKeymap?.onChange(() => { tipQuery = null; if (visible()) host()?.redrawOverlay?.(); });
 
   // Rows for route-feel.js's head tip: "1/3 · 2 vias · 14.2 mm" and why it looks that way.
   function tipRows() {
@@ -446,7 +446,7 @@ globalThis.AtriumRouteSuggest = (() => {
       const v = Eg.validate(doc, defs, {...part, net, pairPartner: S.query.pair?.partner}, {revision: H.revision?.(), net, project: H.project?.()});
       if (!v.ok) { H.info?.("Suggestion is out of date (" + v.reason + ") — recomputing."); S.key = ""; probe(S.lastPointer); return true; }
     }
-    const plan = Eg.toPlan(part, {net, makeId: () => globalThis.Atrium.id()});
+    const plan = Eg.toPlan(part, {net, makeId: () => globalThis.Waffle.id()});
     // A live route ends here: its anchored copper and the suggestion become one undo step.
     let pre = null;
     const s = S.query.session ? H.routeSessionNow?.() : null;
@@ -462,16 +462,16 @@ globalThis.AtriumRouteSuggest = (() => {
     }
     pre = {preview: part.legs.map(l => ({points: l.points, width: l.width, layer: l.layer}))};
     let placed = false;
-    H.edit(() => { globalThis.AtriumRouter.apply(H.doc(), plan); placed = true; }, "Accept route suggestion");
+    H.edit(() => { globalThis.WaffleRouter.apply(H.doc(), plan); placed = true; }, "Accept route suggestion");
     if (!placed) return true;
     cancelRequest();
     S.accepting = true;
-    try { globalThis.AtriumRouteFeel?.committed?.({add: plan.add.filter(i => part.legs.some(l => l.points === i.points || sameLine(l.points, i.points)))}, pre); } catch { /* motion optional */ }
+    try { globalThis.WaffleRouteFeel?.committed?.({add: plan.add.filter(i => part.legs.some(l => l.points === i.points || sameLine(l.points, i.points)))}, pre); } catch { /* motion optional */ }
     S.accepting = false;
-    S.flash = globalThis.AtriumRouteFeel?.fadesOK?.() === false ? null : {legs: part.legs, t0: now()};
+    S.flash = globalThis.WaffleRouteFeel?.fadesOK?.() === false ? null : {legs: part.legs, t0: now()};
     try { HB()?.observe?.(plan, H.doc(), defs, {source: "accepted", project: H.project?.()}); } catch { /* learning optional */ }
     const accLen = part.legs.reduce((a, l) => a + Eg.pathLength(l.points), 0);
-    const K = globalThis.AtriumKeymap;
+    const K = globalThis.WaffleKeymap;
     const stepKey = K?.bindingsFor?.("route-suggest-word")[0]?.key;
     const finishKey = K?.bindingsFor?.("route-suggest-accept").find(binding => binding.when !== "suggestTab" || pref(PREFS.tab, "ghost") !== "altium")?.key;
     const keys = [stepKey && K.display(stepKey) + " for the next segment", finishKey && K.display(finishKey) + " for the rest"].filter(Boolean);
@@ -512,7 +512,7 @@ globalThis.AtriumRouteSuggest = (() => {
   function dismiss() { if (!S.key) return false; S.dismissed = S.query ? connKey(S.query) : S.key; clear(); return true; }
   function toggle() {
     const v = !enabled();
-    try { globalThis.AtriumPrefs?.set?.(PREFS.on, v); } catch { /* prefs optional */ }
+    try { globalThis.WafflePrefs?.set?.(PREFS.on, v); } catch { /* prefs optional */ }
     if (!v) clear();
     syncMenu();
     host()?.info?.(v ? "Route suggestions on" : "Route suggestions off"); return v;
@@ -540,7 +540,7 @@ globalThis.AtriumRouteSuggest = (() => {
   // Commands and default keys (lazy, so eager JS stays small; keymap.js only knows the contexts
   // "suggestion" and "suggestTab"). Users rebind them in Keyboard Shortcuts like any command.
   function registerCommands() {
-    const K = globalThis.AtriumKeymap; if (!K?.registerCommand || K.command?.("route-suggest-accept")) return;
+    const K = globalThis.WaffleKeymap; if (!K?.registerCommand || K.command?.("route-suggest-accept")) return;
     const add = spec => { try { K.registerCommand(spec); } catch { /* already there */ } };
     const tip = {category: "Routing", when: "pcb && canvas && suggestion", priority: true};
     add({id: "route-suggest-accept", title: "Accept route suggestion", ...tip, short: "Accept suggestion", defaultKeys: [{key: "Tab", when: "suggestTab"}, "Alt+Enter"]});
@@ -556,7 +556,7 @@ globalThis.AtriumRouteSuggest = (() => {
     const H = host(); if (S.installed || !H) return;
     S.installed = true;
     registerCommands();
-    const N = globalThis.AtriumNavCommon;
+    const N = globalThis.WaffleNavCommon;
     N?.menuItem?.("route", "route-suggest-toggle", "Route Suggestions", {after: "drag-reroute-toggle", scope: "pcb", checkable: true});
     N?.menuItem?.("route", "route-habits", "Routing Habits…", {after: "route-suggest-toggle", scope: "pcb"});
     syncMenu();
@@ -571,7 +571,7 @@ globalThis.AtriumRouteSuggest = (() => {
     H.registerAction?.("route-suggest-accept", () => accept("all")); H.registerAction?.("route-suggest-next", () => cycle(1));
     H.registerAction?.("route-suggest-prev", () => cycle(-1)); H.registerAction?.("route-suggest-word", () => accept("word"));
     H.registerAction?.("route-suggest-dismiss", () => dismiss()); H.registerAction?.("route-suggest-toggle", () => toggle());
-    H.registerAction?.("route-habits", () => globalThis.AtriumPrefs?.open?.("route-suggestions"));
+    H.registerAction?.("route-habits", () => globalThis.WafflePrefs?.open?.("route-suggestions"));
     globalThis.document?.addEventListener?.("pointermove", onPointer, {capture: true, passive: true});
     globalThis.document?.addEventListener?.("pointerleave", e => {
       if (e.target !== host()?.canvas?.()) return;
@@ -580,7 +580,7 @@ globalThis.AtriumRouteSuggest = (() => {
     }, true);
     H.on?.("document", () => { S.lastPointer = null; S.dismissed = ""; clear(); });
     H.on?.("change", changed);
-    globalThis.AtriumPower?.onChange?.(state => {
+    globalThis.WafflePower?.onChange?.(state => {
       if (!state.visible || state.efficient) {
         S.lastPointer = null; clear(); stopWorker();
       }
@@ -602,13 +602,13 @@ globalThis.AtriumRouteSuggest = (() => {
     const project = o.project || null, Hb = HB();
     let bias = q.bias;
     if (!bias && Hb && o.habits !== false && (o.profile || Hb.enabled())) {
-      const rules = globalThis.AtriumRouter.core.rulesFor(doc, {}, project), layers = E().routingLayers(doc, defs, rules, q.net);
+      const rules = globalThis.WaffleRouter.core.rulesFor(doc, {}, project), layers = E().routingLayers(doc, defs, rules, q.net);
       const prof = o.profile || Hb.load(project);
       bias = prof.routes >= 3 ? Hb.bias(prof, Hb.classOf(doc, q.net, project), layers) : {};
     }
     return E().suggest(doc, defs, {alternatives: true, shove: true, budgetMs: 400, ...q, bias}, {project, revision: o.revision});
   }
-  if (globalThis.document) setTimeout(() => { if (host()) install(); else globalThis.AtriumNavCommon?.ready?.(install); }, 0);
+  if (globalThis.document) setTimeout(() => { if (host()) install(); else globalThis.WaffleNavCommon?.ready?.(install); }, 0);
   registerCommands();
   return Object.freeze({visible, tabAccepts, accept, cycle, dismiss, toggle, tipRows, probe, paint, debug, suggestFor, install, learned, registerCommands, current: () => current(),
     stopWorker, _state: S, _build: q => build(q)});

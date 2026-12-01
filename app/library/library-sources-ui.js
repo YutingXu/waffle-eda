@@ -7,9 +7,9 @@
 //   getKiCad(ctx, o)       Get KiCad libraries…: on request only, downloads the official kicad-symbols and
 //                          kicad-footprints archives into this app's storage (outside every project and repository).
 //   folderDetail(ctx, host, lib, o), restore()
-// No hover pop-ups; Esc closes every dialog (AtriumLibrary.ui.dialog).
-globalThis.AtriumLibrarySourcesUI = (() => {
-  const S = () => globalThis.AtriumLibrarySources, L = () => globalThis.AtriumLibrary;
+// No hover pop-ups; Esc closes every dialog (WaffleLibrary.ui.dialog).
+globalThis.WaffleLibrarySourcesUI = (() => {
+  const S = () => globalThis.WaffleLibrarySources, L = () => globalThis.WaffleLibrary;
   const ui = () => L().ui;
   const n = (k, one, many = one + "s") => k.toLocaleString("en") + " " + (k === 1 ? one : many);
   // The official KiCad libraries (CC-BY-SA 4.0 with the KiCad libraries exception), as GitLab archives.
@@ -39,7 +39,7 @@ globalThis.AtriumLibrarySourcesUI = (() => {
     });
   }
   async function chooseFolder(writable = false) {
-    const host = globalThis.AtriumHost;
+    const host = globalThis.WaffleHost;
     if (host?.chooseLibraryFolder) {
       const picked = await host.chooseLibraryFolder(writable ? "write" : "read");
       if (!picked) return null;
@@ -81,7 +81,7 @@ globalThis.AtriumLibrarySourcesUI = (() => {
     }
   }
   function sourceNotice(host, lib, focusStop = false) {
-    const k = globalThis.AtriumUIKit, scan = lib.scan;
+    const k = globalThis.WaffleUIKit, scan = lib.scan;
     if (scan && k) {
       const label = scan.phase === "list" ? "Reading library folder…" : scan.phase === "prepare" ? "Preparing component search…" :
         "Indexing " + lib.name + "… " + scan.done.toLocaleString("en") + " of " + scan.total.toLocaleString("en") + " files";
@@ -102,9 +102,9 @@ globalThis.AtriumLibrarySourcesUI = (() => {
     const link = el("a", "CC-BY-SA 4.0 with the KiCad libraries exception");
     link.href = KICAD.licenceUrl; link.target = "_blank"; link.rel = "noopener noreferrer";
     link.onclick = e => {
-      if (globalThis.AtriumHost?.openKiCadLicence) {
+      if (globalThis.WaffleHost?.openKiCadLicence) {
         e.preventDefault();
-        globalThis.AtriumHost.openKiCadLicence();
+        globalThis.WaffleHost.openKiCadLicence();
       }
     };
     line.append(el("span", "KiCad library contributors · "), link);
@@ -126,7 +126,7 @@ globalThis.AtriumLibrarySourcesUI = (() => {
     return scanWithProgress(ctx, rec, null, o);
   }
   function folderDetail(ctx, host, lib, o = {}) {
-    const k = globalThis.AtriumUIKit, el = ui().el, rec = S().folders().find(f => f.id === lib.folder), r = lib.report || {};
+    const k = globalThis.WaffleUIKit, el = ui().el, rec = S().folders().find(f => f.id === lib.folder), r = lib.report || {};
     const box = el("div", null, "lib-folder");
     const rows = [];
     // A path or a count stays on one line (its full text in the tooltip); a summary or a sentence wraps.
@@ -213,7 +213,7 @@ globalThis.AtriumLibrarySourcesUI = (() => {
   }
 
   async function modelFolders() {
-    const M = globalThis.AtriumKiCadModels || await globalThis.AtriumLazy.need("AtriumKiCadModels");
+    const M = globalThis.WaffleKiCadModels || await globalThis.WaffleLazy.need("WaffleKiCadModels");
     const U = ui(), d = U.dialog("KiCad 3D model folders", "lib-small");
     const body = U.el("div", null, "lib-diff"), list = U.el("ul");
     const variable = U.el("input");
@@ -251,10 +251,10 @@ globalThis.AtriumLibrarySourcesUI = (() => {
   // Files [{name, path?, bytes}] -> {library, report} with KiCad and Altium pairs each inside their own files.
   async function pairFiles(files, project) {
     const kicad = files.filter(f => /\.kicad_(sym|mod)$/i.test(f.name)), altium = files.filter(f => /\.(schlib|pcblib|intlib)$/i.test(f.name)), eagle = files.filter(f => /\.lbr$/i.test(f.name));
-    const client = globalThis.AtriumTranslatorClient || await AtriumLazy.need("AtriumTranslatorClient");
-    const projection = globalThis.AtriumTranslatorProvenance || await AtriumLazy.need("AtriumTranslatorProvenance");
+    const client = globalThis.WaffleTranslatorClient || await WaffleLazy.need("WaffleTranslatorClient");
+    const projection = globalThis.WaffleTranslatorProvenance || await WaffleLazy.need("WaffleTranslatorProvenance");
     const existing = projection.toLegacy({documents:[],library:project.library.map(d => ({id:d.id,...(d.source ? {source:d.source} : {})}))},
-      globalThis.AtriumImportReports?.provenance()).library;
+      globalThis.WaffleImportReports?.provenance()).library;
     const out = {library:[],translations:[],componentFamilies:[],report:{components:0,paired:0,symbolOnly:0,footprintOnly:0,mismatches:[],unmatched:[],ambiguous:[],notes:[]}};
     for (const [translator,group] of [["kicad",kicad],["altium",altium],["eagle",eagle]]) {
       if (!group.length) continue;
@@ -331,17 +331,17 @@ globalThis.AtriumLibrarySourcesUI = (() => {
         if (owner !== project || revision !== ctx.revision?.()) throw Error("The project changed. Reopen Import library files.");
         ctx.edit(() => {
           const kept = new Set();
-          for (const def of defs) { project.library.push(def); globalThis.AtriumLibraryStore?.hoist(project, def); kept.add(def.id); }
-          if (componentFamilies.length && globalThis.AtriumComponentFamilies) {
+          for (const def of defs) { project.library.push(def); globalThis.WaffleLibraryStore?.hoist(project, def); kept.add(def.id); }
+          if (componentFamilies.length && globalThis.WaffleComponentFamilies) {
             for (const fam of componentFamilies) {
               const members = fam.members.filter(m => kept.has(m.defId));
-              if (members.length > 1) AtriumComponentFamilies.create(project, fam.name, members);
+              if (members.length > 1) WaffleComponentFamilies.create(project, fam.name, members);
             }
           }
         });
         status(ctx, n(defs.length, "component") + " added to the project library as drafts.");
         d.close(); o.done?.("project");
-        const h = globalThis.AtriumNavHost, session = h?.fileSession?.(), selected = new Set(defs.map(def => def.id));
+        const h = globalThis.WaffleNavHost, session = h?.fileSession?.(), selected = new Set(defs.map(def => def.id));
         for (const result of translations) if (result.model.library.some(def => selected.has(def.id))) {
           if (session !== h?.fileSession?.() || (ctx.currentProject && ctx.currentProject() !== owner)) break;
           const original = result.provenance;

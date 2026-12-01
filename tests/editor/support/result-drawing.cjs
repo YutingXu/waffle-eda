@@ -3,9 +3,9 @@
 const assert=require("node:assert/strict");
 async function drawing({page,repeat,measure,workload}) {
   const id=await page.evaluate(async()=>{
-    const h=AtriumNavHost,D=AtriumDrawing,doc=h.project().documents.find(d=>d.kind==="drawing");
+    const h=WaffleNavHost,D=WaffleDrawing,doc=h.project().documents.find(d=>d.kind==="drawing");
     await h.selectDocument(doc.id);
-    await AtriumLazy.need("AtriumAutosave");
+    await WaffleLazy.need("WaffleAutosave");
     let id;
     h.edit(()=>{id=D.apply(h.project(),doc,[{op:"add_view",type:"notes",sheet:doc.drawing.sheets[0].id,
       x:28,y:62,options:{width:60}}])[0].id;},"Insert notes view");
@@ -30,7 +30,7 @@ async function drawing({page,repeat,measure,workload}) {
   workload.autosaves=[];
   for(let i=0;i<repeat;i++){
     const p=await page.evaluate(({id,i})=>{
-      const h=AtriumNavHost,D=AtriumDrawing,d=h.doc(),v=h.view(),scale=4,view=d.drawing.views.find(o=>o.id===id);
+      const h=WaffleNavHost,D=WaffleDrawing,d=h.doc(),v=h.view(),scale=4,view=d.drawing.views.find(o=>o.id===id);
       D.selectIds(d,[id]);
       const b=D.inputAt(null,scale).box,handle=[b[2]+1,b[3]+1],dx=(i%2?-1:1)*12;
       v.restoreCamera({...v.camera(),cx:handle[0],cy:handle[1],scale,rotation:0});h.redraw();
@@ -48,9 +48,9 @@ async function drawing({page,repeat,measure,workload}) {
     await page.evaluate(()=>{
       window.addEventListener("pointermove",()=>{
         const d=window.waffleDrag;d.saveStart=performance.now();
-        d.save=AtriumAutosave.save("auto",false).then(meta=>{
+        d.save=WaffleAutosave.save("auto",false).then(meta=>{
           if(!meta)throw Error("Autosave produced no checkpoint");
-          return {revision:meta.revision,bytes:meta.size,backend:AtriumAutosave.backend(),fresh:AtriumAutosave.stats().fresh};
+          return {revision:meta.revision,bytes:meta.size,backend:WaffleAutosave.backend(),fresh:WaffleAutosave.stats().fresh};
         });
       },{capture:true,once:true});
       document.addEventListener("pointermove",()=>{window.waffleDrag.inputHandling=performance.now();},{capture:true,once:true});
@@ -60,7 +60,7 @@ async function drawing({page,repeat,measure,workload}) {
       return d.frame && d.frame.scale===d.origScale && {right:d.frame.right,inputAt:window.waffleResult.input.time};
     },null,()=>page.mouse.move(p.toX,p.toY));
     await measure("drawing-handle-release-committed",{type:"pointerup",selector:"#canvas",canvasFrame:true},({id,scale})=>()=>{
-      const f=window.waffleDrag.frame,v=AtriumNavHost.doc().drawing.views.find(o=>o.id===id);
+      const f=window.waffleDrag.frame,v=WaffleNavHost.doc().drawing.views.find(o=>o.id===id);
       return f && f.scale===v.scale && v.scale!==scale && v.scale;
     },{id,scale:p.origScale},()=>page.mouse.up());
     const proof=await page.evaluate(async()=>{

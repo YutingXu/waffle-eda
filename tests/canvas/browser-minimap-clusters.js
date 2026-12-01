@@ -13,7 +13,7 @@ require("../../app/schematic/sch-objects.js");
 const editor = pathToFileURL(path.resolve(__dirname, "../../app/index.html")).href;
 
 function buildInfiniteFixture() {
-  const A = Atrium, S = AtriumSchObjects;
+  const A = Waffle, S = WaffleSchObjects;
   const def = {
     id: "ic",
     name: "IC",
@@ -60,21 +60,21 @@ async function run(browser) {
     await page.route(/^https?:/, route => route.abort());
     await page.goto(editor);
     await openProjectZIP(page, await projectZIP(buildInfiniteFixture(), {entryDocument: "sys-sheet"}));
-    await page.waitForFunction(() => globalThis.AtriumNavHost?.currentId?.() === "sys-sheet" && AtriumNavHost.doc()?.items?.length === 10);
+    await page.waitForFunction(() => globalThis.WaffleNavHost?.currentId?.() === "sys-sheet" && WaffleNavHost.doc()?.items?.length === 10);
 
     await page.evaluate(async () => {
-      await AtriumLazy.need(["AtriumMinimap", "AtriumCamera"]);
-      AtriumNavHost.act("minimap");
-      AtriumMinimap.repaint();
+      await WaffleLazy.need(["WaffleMinimap", "WaffleCamera"]);
+      WaffleNavHost.act("minimap");
+      WaffleMinimap.repaint();
     });
-    await page.waitForFunction(() => document.querySelector(".cam-minimap-view")?.getClientRects().length && AtriumMinimap.clusters().length === 2);
+    await page.waitForFunction(() => document.querySelector(".cam-minimap-view")?.getClientRects().length && WaffleMinimap.clusters().length === 2);
 
     const info = await page.evaluate(() => {
       const over = document.querySelector(".cam-minimap-view");
       const r = over.getBoundingClientRect();
-      const doc = AtriumNavHost.doc();
-      const m = AtriumMinimap.mapping(doc);
-      const clusters = AtriumMinimap.clusters().map(cl => {
+      const doc = WaffleNavHost.doc();
+      const m = WaffleMinimap.mapping(doc);
+      const clusters = WaffleMinimap.clusters().map(cl => {
         const a = m.to([cl.bounds[0], cl.bounds[1]]), b = m.to([cl.bounds[2], cl.bounds[3]]);
         const cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2;
         return {id: cl.id, kind: cl.kind, name: cl.name, count: cl.count, bounds: cl.bounds, pageX: r.left + cx, pageY: r.top + cy};
@@ -85,7 +85,7 @@ async function run(browser) {
         rect: {left: r.left, top: r.top, width: r.width, height: r.height},
         clusters,
         overBefore: over.toDataURL(),
-        camBefore: AtriumNavHost.view().camera()
+        camBefore: WaffleNavHost.view().camera()
       };
     });
 
@@ -128,7 +128,7 @@ async function run(browser) {
     await page.mouse.move(rf.pageX + 2, rf.pageY + 1);
     await page.mouse.up();
     await page.waitForTimeout(80);
-    const afterZoom = await page.evaluate(() => AtriumNavHost.view().camera());
+    const afterZoom = await page.evaluate(() => WaffleNavHost.view().camera());
     const rfCx = (rf.bounds[0] + rf.bounds[2]) / 2, rfCy = (rf.bounds[1] + rf.bounds[3]) / 2;
     assert.ok(Math.abs(afterZoom.cx - rfCx) < 5, `camera cx (${afterZoom.cx}) should frame RF Stage (${rfCx})`);
     assert.ok(Math.abs(afterZoom.cy - rfCy) < 5, `camera cy (${afterZoom.cy}) should frame RF Stage (${rfCy})`);
@@ -143,10 +143,10 @@ async function run(browser) {
     await page.mouse.up();
     await page.waitForTimeout(50);
     const afterDrag = await page.evaluate(() => {
-      const m = AtriumMinimap.mapping(AtriumNavHost.doc());
+      const m = WaffleMinimap.mapping(WaffleNavHost.doc());
       const r = document.querySelector(".cam-minimap-view").getBoundingClientRect();
       return {
-        cam: AtriumNavHost.view().camera(),
+        cam: WaffleNavHost.view().camera(),
         expected: m.from([r.width * 0.5, r.height * 0.5]),
         tipHidden: document.querySelector(".cam-minimap-tip").hidden,
         hoverId: document.querySelector(".cam-minimap-view").dataset.hoverCluster || null
@@ -163,8 +163,8 @@ async function run(browser) {
     await page.mouse.move(emptyX, emptyY);
     await page.mouse.down();
     const onDown = await page.evaluate(() => ({
-      cam: AtriumNavHost.view().camera(),
-      expected: AtriumMinimap.mapping(AtriumNavHost.doc()).from([
+      cam: WaffleNavHost.view().camera(),
+      expected: WaffleMinimap.mapping(WaffleNavHost.doc()).from([
         document.querySelector(".cam-minimap-view").getBoundingClientRect().width * 0.5,
         document.querySelector(".cam-minimap-view").getBoundingClientRect().height * 0.2
       ])

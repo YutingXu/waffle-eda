@@ -1,19 +1,19 @@
 "use strict";
 
 // The editor supplies trusted selections and resolves the actual drop target.
-globalThis.AtriumDropEditor = (() => {
-  const G = globalThis, D = G.AtriumDrop, L = G.AtriumLazy;
-  const enabled = () => G.AtriumPrefs?.get("butter.drop") === true;
+globalThis.WaffleDropEditor = (() => {
+  const G = globalThis, D = G.WaffleDrop, L = G.WaffleLazy;
+  const enabled = () => G.WafflePrefs?.get("butter.drop") === true;
   const type = "application/x-waffle-drop";
   let pending, offered;
   // The drop-target language and transfer status (drop-ui.js, lazy).
-  L.register("AtriumDropUI", {scripts:["editor/drop-ui.js"], css:["editor/drop-ui.css"]});
-  const ui = () => G.AtriumDropUI;
-  L.need("AtriumDropUI").then(module => module.install(), error => G.console?.warn?.(error));
+  L.register("WaffleDropUI", {scripts:["editor/drop-ui.js"], css:["editor/drop-ui.css"]});
+  const ui = () => G.WaffleDropUI;
+  L.need("WaffleDropUI").then(module => module.install(), error => G.console?.warn?.(error));
 
   function offer(event, source, prepare) {
     if (!enabled() || !event?.isTrusted || event.type !== "dragstart" || !event.dataTransfer) return false;
-    const host = G.AtriumNavHost, project = host.project(), token = crypto.randomUUID();
+    const host = G.WaffleNavHost, project = host.project(), token = crypto.randomUUID();
     offered = {source:{...source,projectId:project.id}, token, project, revision:host.revision(), prepare};
     event.dataTransfer.setData(type,token);
     event.dataTransfer.effectAllowed = "copy";
@@ -31,7 +31,7 @@ globalThis.AtriumDropEditor = (() => {
     const key = event => {if (event.key === "Escape") cancel();};
     const offProject = host.on("replace",cancel), offDoc = host.on("document",cancel);
     const offEdit = host.on("change",cancel);
-    const offPrefs = G.AtriumPrefs.on("butter.drop",()=>{if (!enabled()) cancel();});
+    const offPrefs = G.WafflePrefs.on("butter.drop",()=>{if (!enabled()) cancel();});
     document.addEventListener("keydown",key,true);
     signal?.addEventListener("abort",cancel,{once:true});
     if (signal?.aborted) cancel();
@@ -61,10 +61,10 @@ globalThis.AtriumDropEditor = (() => {
 
   const editPlan = change => ({apply:({commit})=>{commit(); return change();}});
   function place(host,doc,point,definition,library) {
-    const A = G.Atrium, project = host.project();
+    const A = G.Waffle, project = host.project();
     let instance;
     const accepted = host.edit(()=>{
-      const def = library ? G.AtriumLibrary.addFromLibrary(library,definition,project) : definition;
+      const def = library ? G.WaffleLibrary.addFromLibrary(library,definition,project) : definition;
       if (!A.geometries(def,doc.kind)) throw Error("This component has no symbol or footprint for this editor.");
       instance = A.instantiate(project,def,point.map(value=>A.snap(value,doc.grid)));
       doc.items.push(instance);
@@ -81,7 +81,7 @@ globalThis.AtriumDropEditor = (() => {
     if (!current()) return false;
     const args = {documentId:doc.id,...target.args};
     const command = (route, options) => ({apply:async ({commit})=>{
-      const editor = await L.need("AtriumButterEditor");
+      const editor = await L.need("WaffleButterEditor");
       return editor.apply(route,options,{beforeCommit:commit});
     }});
     const source = packet.source;
@@ -89,14 +89,14 @@ globalThis.AtriumDropEditor = (() => {
       "place-library": async ({target,signal,check}) => {
         const result = packet.prepare ? await packet.prepare(signal) : {def:host.defs().get(source.id)};
         check();
-        if (!G.Atrium.geometries(result?.def,doc.kind)) throw Error("This component has no symbol or footprint for this editor.");
+        if (!G.Waffle.geometries(result?.def,doc.kind)) throw Error("This component has no symbol or footprint for this editor.");
         return editPlan(()=>place(host,doc,target.point,result.def,result.lib));
       },
       "scope-rule": () => command("butter.drop.scope-rule",{...args,ruleId:target.id,netId:source.id}),
       "bind-calculation": () => command("butter.drop.bind-calculation",{...args,calculationId:target.id,
         partId:source.id,partDocumentId:source.documentId}),
       "resolve-result": () => ({apply:async ({commit})=>{
-        const result = await G.AtriumButter.run("butter.drop.resolve-result",
+        const result = await G.WaffleButter.run("butter.drop.resolve-result",
           source.kind === "object-link" ? {link:source.id} : {objectId:source.id,documentId:source.documentId,projectId:packet.project.id});
         const found = result.result?.target;
         if (result.result?.status !== "found" || !found?.documentId) return false;
@@ -106,7 +106,7 @@ globalThis.AtriumDropEditor = (() => {
         const selected = host.doc().items.find(item=>item.id===(found.presentedId ?? found.objectId));
         if (!selected) return false;
         host.select([selected.id]);
-        host.zoomTo(G.Atrium.bounds(G.Atrium.itemPoints(selected,host.defs().get(selected.def),host.doc().kind)));
+        host.zoomTo(G.Waffle.bounds(G.Waffle.itemPoints(selected,host.defs().get(selected.def),host.doc().kind)));
         return true;
       }}),
       "paste-entry": () => command("butter.visualHistory.clipboard-paste",{entry:source.id,
@@ -119,33 +119,33 @@ globalThis.AtriumDropEditor = (() => {
 
   async function prepareModel(host, hit, input, signal) {
     const def = host.defs().get(hit.item.def);
-    const client = await L.need("AtriumTranslatorClient");
+    const client = await L.need("WaffleTranslatorClient");
     const result = await client.import([input],{translator:"step",transferInput:true,signal});
     const read = result.provenance?.files?.[0], mesh = result.provenance?.mechanical?.mesh;
     if (!read?.bytes || mesh?.error) throw Error(mesh?.error || "The STEP model could not be read.");
-    const next = G.AtriumDropData.model(def.footprint.model3d,input.name,new TextDecoder().decode(read.bytes));
-    const step = await L.need("AtriumSTEPImport");
+    const next = G.WaffleDropData.model(def.footprint.model3d,input.name,new TextDecoder().decode(read.bytes));
+    const step = await L.need("WaffleSTEPImport");
     if (mesh) step.remember(next.stepText,mesh);
     return editPlan(()=>host.edit(()=>{def.footprint.model3d = next;},"Attach STEP model"));
   }
 
   async function prepareLibrary(host,doc,point,file,signal,check,load) {
-    await L.need(["AtriumDesignReader","AtriumLibrary"]);
+    await L.need(["WaffleDesignReader","WaffleLibrary"]);
     check();
     if (load) {
       const input = await D.readBytes(file,{signal,load:signal=>load(file,signal)});
       check();
       file = {name:input.name,size:input.size,arrayBuffer:async()=>input.bytes.buffer};
     }
-    const library = await G.AtriumDesignReader.readLibrary(file,{signal,check});
-    const candidates = library.defs.filter(def=>G.Atrium.geometries(def,doc.kind));
+    const library = await G.WaffleDesignReader.readLibrary(file,{signal,check});
+    const candidates = library.defs.filter(def=>G.Waffle.geometries(def,doc.kind));
     if (candidates.length !== 1) throw Error(candidates.length ? "Open the library and drag a single component onto the canvas." :
       "The library has no component for this editor.");
     return editPlan(()=>place(host,doc,point,candidates[0],library));
   }
 
   function destination(event,host,attachments,kinds) {
-    const datasheets = G.AtriumPrefs?.get("butter.datasheets") === true;
+    const datasheets = G.WafflePrefs?.get("butter.datasheets") === true;
     if (datasheets && kinds.length === 1 && kinds[0] === "pdf" && event.target?.closest?.(".panel-datasheet"))
       return {target:{kind:"reader"},hit:null,datasheets};
     const {clientX,clientY} = event, doc = host.doc(), canvas = host.canvas();
@@ -190,15 +190,15 @@ globalThis.AtriumDropEditor = (() => {
     const route = D.routeFor(target,kinds);
     if (!route || load && route === "open-design") return false;
     const media = async ({inputs}) => {
-      const ui = await L.need("AtriumNotebookImageUI");
+      const ui = await L.need("WaffleNotebookImageUI");
       return {apply:({signal,commit})=>ui.insert({host,file:files[0],point:hit.point,signal,approved:inputs[0],beforeCommit:commit})};
     };
     const openDatasheet = async args => {
-      const service = await L.need("AtriumDatasheets"), {bytes,name} = args.inputs[0];
+      const service = await L.need("WaffleDatasheets"), {bytes,name} = args.inputs[0];
       return {apply:async({signal,commit})=>{
         const ref = await service.referenceBytes({host,bytes:new Uint8Array(bytes),name,signal,current:live,beforeCommit:commit});
         if (ref?.id) {
-          const reader = await L.need("AtriumDatasheetReader");
+          const reader = await L.need("WaffleDatasheetReader");
           await reader.show(ref.id, 1);
         }
         return ref;
@@ -212,7 +212,7 @@ globalThis.AtriumDropEditor = (() => {
       "place-library":({signal,check})=>prepareLibrary(host,doc,hit.point,files[0],signal,check,load),
       "attach-model":({inputs,signal})=>prepareModel(host,hit,inputs[0],signal),
       "import-table":({inputs})=>{
-        const item = hit.item, prepared = G.AtriumDropData.table(item,inputs[0].bytes);
+        const item = hit.item, prepared = G.WaffleDropData.table(item,inputs[0].bytes);
         return editPlan(()=>host.edit(()=>{item.widget.state=prepared.state;},"Import CSV into table",[item],
           {documents:[doc.id],items:[item.id]}));
       }

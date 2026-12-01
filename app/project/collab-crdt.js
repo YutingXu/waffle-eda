@@ -1,5 +1,5 @@
 "use strict";
-// AtriumCollabCRDT: the operation-based CRDT behind real-time co-editing (docs/collaboration.md).
+// WaffleCollabCRDT: the operation-based CRDT behind real-time co-editing (docs/collaboration.md).
 // DOM-free and transport-free: tests run it under JavaScriptCore, the live session
 // (collab-presence.js) feeds it local edits and remote operations.
 //
@@ -24,7 +24,7 @@
 // set of operations gives the same project, which tests/collab-crdt.cjs checks with randomised
 // edits on three replicas.
 //
-//   const r = AtriumCollabCRDT.create({replica: "alice", project})   // or {replica, snapshot}
+//   const r = WaffleCollabCRDT.create({replica: "alice", project})   // or {replica, snapshot}
 //   const batch = r.commit(editedProject)    // local edit -> {ops} (applied locally); null if none
 //   const res = r.receive(batch)             // remote ops, validated as untrusted input
 //   r.project()                              // materialised project (model-valid objects only)
@@ -40,7 +40,7 @@
 // nothing may claim edits by this replica that it never made, a session admits LIMITS.authors
 // replicas and a register keeps the newest LIMITS.writers contributions (a deterministic cut, so
 // every replica keeps the same ones).
-globalThis.AtriumCollabCRDT = (() => {
+globalThis.WaffleCollabCRDT = (() => {
   const LIB = "#library", DOCS = "#documents", COMPAT = "atriumCompat", FORMAT_KEYS = new Set(["format", "formatVersion", "version", "compatibleWith"]);
   const maxAuthors = 256;
   const LIMITS = Object.freeze({ops: 20000, value: 1 << 20, depth: 24, id: 128, key: 64, log: 4000, points: 100000, undo: 200,
@@ -423,9 +423,9 @@ globalThis.AtriumCollabCRDT = (() => {
   function create(o = {}) {
     const replica = String(o.replica || ("r" + Math.random().toString(36).slice(2, 10)));
     if (!ID.test(replica) || replica.includes(".")) throw Error("A replica id is 1–128 printable characters without dots.");
-    const validate = o.validate !== undefined ? o.validate : ((p, options) => globalThis.Atrium?.validate?.(p, options));
+    const validate = o.validate !== undefined ? o.validate : ((p, options) => globalThis.Waffle?.validate?.(p, options));
     // The materialised view is kept between edits and brought up to date for the objects an
-    // edit touched (refresh). Model validation of those objects uses Atrium.validate's scoped
+    // edit touched (refresh). Model validation of those objects uses Waffle.validate's scoped
     // mode, so only the default validator (or none) allows it; o.incremental: false always
     // rebuilds the view (the reference path the differential test compares against).
     const incremental = o.incremental !== false && (o.validate === undefined || o.validate === null);
@@ -680,7 +680,7 @@ globalThis.AtriumCollabCRDT = (() => {
       // Retain records hidden by conflicting axes, overlaps and limits so they
       // can become visible when a concurrent change is undone or removed.
       if (![state.rows, state.columns, state.cells, state.merges].every(Array.isArray)) return;
-      const limits = globalThis.AtriumTableData?.limits;
+      const limits = globalThis.WaffleTableData?.limits;
       let constrained = false;
       for (const key of ["rows", "columns"]) {
         if (limits && state[key].length > limits[key]) {
@@ -753,7 +753,7 @@ globalThis.AtriumCollabCRDT = (() => {
     }
     // Model validation, as for a file load. A state that does not validate drops the objects
     // that fail on their own (deterministic: every replica with the same state drops the same).
-    // Objects a newer Waffle wrote (unknown kinds in a newer format, AtriumCompat) are set aside
+    // Objects a newer Waffle wrote (unknown kinds in a newer format, WaffleCompat) are set aside
     // the same way a file load sets them aside: not shown, carried in the project's atriumCompat
     // bookkeeping (so Save writes them back) and never deleted by this replica's edits: diff()
     // leaves out every object the view left out.
@@ -828,7 +828,7 @@ globalThis.AtriumCollabCRDT = (() => {
     // can change it. stale: the objects applied operations touched since it was last brought up to
     // date. refresh() replaces exactly those objects and validates exactly those, which is the
     // same verdict as validating the whole project when the previous view validated whole (clean)
-    // and nothing the touched objects' validity depends on changed outside them. Atrium.validate's
+    // and nothing the touched objects' validity depends on changed outside them. Waffle.validate's
     // checks that reach beyond one object, and how they are kept:
     //   * unique ids: structural. Every id is one replica object with one parent register.
     //   * a part needs its library definition (geometry for the document's kind), every item is
@@ -839,7 +839,7 @@ globalThis.AtriumCollabCRDT = (() => {
     //   * once something does not validate, the file-load fallback judges objects in other
     //     contexts (shell documents, valid definitions only), so only a clean view is refreshed;
     //     a touched object that fails validation rebuilds (and the fallback filters it).
-    // A new Atrium.validate rule that reads across objects must be added to this list.
+    // A new Waffle.validate rule that reads across objects must be added to this list.
     // tests/project/collab-scoped-equivalence.cjs compares this with the full rebuild and guards it;
     // audit() at save and before leaving publishes and counts anything this path missed.
     let stale = null, clean = false, viewDocs = null, viewItems = null, viewLib = null;
@@ -992,7 +992,7 @@ globalThis.AtriumCollabCRDT = (() => {
       if (next.widget === cur.widget) return;
       const beforeLists = new Map(widgetLists(cur)), afterLists = new Map(widgetLists(next));
       const table = fullTable(next) ? next.widget.state : null;
-      const equal = table && globalThis.AtriumTableData?.equal;
+      const equal = table && globalThis.WaffleTableData?.equal;
       for (const k of new Set([...beforeLists.keys(), ...afterLists.keys()])) {
         const container = listParent(next.id, k), after = afterLists.get(k) || [];
         let before = beforeLists.get(k) || [];
@@ -1138,7 +1138,7 @@ globalThis.AtriumCollabCRDT = (() => {
             before.id !== after.id || before.kind !== after.kind ||
             Array.isArray(before.points) !== Array.isArray(after.points)) return null;
         const shared = fields(x);
-        const equal = fullTable(shared) ? globalThis.AtriumTableData?.equal : undefined;
+        const equal = fullTable(shared) ? globalThis.WaffleTableData?.equal : undefined;
         if (!equal?.(shared, before) && canon(shared) !== canon(before)) return null;
         items.push({x, parent, shared, after});
       }
@@ -1281,7 +1281,7 @@ globalThis.AtriumCollabCRDT = (() => {
       if (!verified) {
         const before = updates[0].before;
         if (!before) return null;
-        const shared = fields(x), equal = globalThis.AtriumTableData?.equal;
+        const shared = fields(x), equal = globalThis.WaffleTableData?.equal;
         if (!fullTable(shared) || constrainedTables.has(x.id) || !equal?.(shared, before)) return null;
       }
       const ops = [];

@@ -25,8 +25,8 @@
 // as Y points down). IPC-7351B instead views bottom parts from the bottom; for a part
 // mirrored about its Y axis, as Waffle flips, that is (360° − θ) mod 360. X is the
 // top-view X in both. Assemblers must be told which one a file uses.
-globalThis.AtriumPCBEdit = (() => {
-  const A = () => globalThis.Atrium;
+globalThis.WafflePCBEdit = (() => {
+  const A = () => globalThis.Waffle;
   const norm = a => { const v = ((Math.round((a || 0) * 1e6) / 1e6) % 360 + 360) % 360; return v === 0 ? 0 : v; };
   const mirrorLayer = (layer,inner) => A().pcbMirror.layer(layer,inner);
   const mirrorPad = (pad,inner) => A().pcbMirror.pad(pad,inner);
@@ -37,7 +37,7 @@ globalThis.AtriumPCBEdit = (() => {
     INNER.test(p.fromLayer || "") || INNER.test(p.toLayer || "") || Object.keys(p.padStack||{}).some(k=>INNER.test(k)));
   // Inner copper layers of a board: its stackup, else the inner layers it uses.
   function innerCount(doc, defs) {
-    try { const l = globalThis.AtriumStackup?.copperLayers?.(doc, defs); if (Array.isArray(l) && l.length >= 2) return l.filter(k => INNER.test(typeof k === "string" ? k : k?.name || k?.key || "")).length; } catch {}
+    try { const l = globalThis.WaffleStackup?.copperLayers?.(doc, defs); if (Array.isArray(l) && l.length >= 2) return l.filter(k => INNER.test(typeof k === "string" ? k : k?.name || k?.key || "")).length; } catch {}
     let n = 0;
     const note = l => { const m = /^Inner (\d+)$/.exec(l || ""); if (m) n = Math.max(n, +m[1]); };
     for (const i of doc?.items || []) { note(i.layer); note(i.fromLayer); note(i.toLayer); }
@@ -253,7 +253,7 @@ globalThis.AtriumPCBEdit = (() => {
     for (const kind of ["pcb", "schematic"]) for (const k in filters[kind]) if (typeof saved?.[kind]?.[k] === "boolean") filters[kind][k] = saved[kind][k];
   } catch {}
   function setFilter(k, v, docKind = "pcb") { const f = filters[docKind]; if (!f || !Object.hasOwn(f, k)) return; f[k] = !!v; try { globalThis.localStorage?.setItem(FILTER_KEY, JSON.stringify(filters)); } catch {} }
-  const allows = (i, f = filter, docKind = "pcb") => f[kindOf(i, docKind)] !== false && (docKind !== "pcb" || globalThis.AtriumComponentClasses?.allows?.(i) !== false);
+  const allows = (i, f = filter, docKind = "pcb") => f[kindOf(i, docKind)] !== false && (docKind !== "pcb" || globalThis.WaffleComponentClasses?.allows?.(i) !== false);
 
   // ------------------------------------------------------------------ multi-object Properties
   const VARIES = Symbol("varies");
@@ -289,14 +289,14 @@ globalThis.AtriumPCBEdit = (() => {
     return {kinds, kind, items, fields};
   }
   /**
-   * Design rules a multi-edit would break (AtriumRules.resolver): track width against the
+   * Design rules a multi-edit would break (WaffleRules.resolver): track width against the
    * Width rule, via diameter and drill against Routing Via Style and Minimum Annular Ring.
    * Returns {issues:[{id, what, actual, required, limit, rule}], values: Map(id → the nearest
    * value within the rules)} for applyField's o.values ("clamp").
    */
   function ruleCheck(doc, project, ids, key, value) {
     const s = ids instanceof Set ? ids : new Set(ids), out = {issues: [], values: new Map()};
-    const Rr = globalThis.AtriumRules;
+    const Rr = globalThis.WaffleRules;
     if (!Rr?.resolver || !Number.isFinite(value) || !["width", "diameter", "drill"].includes(key)) return out;
     let q; try { q = Rr.resolver(doc, {project}); } catch { return out; }
     const EPS = 1e-9, flag = (i, what, required, limit, rule, fix) => { out.issues.push({id: i.id, what, actual: value, required, limit, rule}); out.values.set(i.id, fix); };
@@ -348,9 +348,9 @@ globalThis.AtriumPCBEdit = (() => {
 
   // ------------------------------------------------------------------ Find Similar
   let ccMemo = null; // component classes of one Find Similar run (component-classes.js)
-  function ccText(doc, i) { const C = globalThis.AtriumComponentClasses; if (!C || i.kind !== "part") return undefined; if (!ccMemo || ccMemo.doc !== doc) ccMemo = {doc, m: C.map(doc, globalThis.AtriumNavHost?.project?.() || null)}; const out = []; for (const [n, s] of ccMemo.m) if (s.has(i.ref)) out.push(n); return out.sort().join(", "); }
+  function ccText(doc, i) { const C = globalThis.WaffleComponentClasses; if (!C || i.kind !== "part") return undefined; if (!ccMemo || ccMemo.doc !== doc) ccMemo = {doc, m: C.map(doc, globalThis.WaffleNavHost?.project?.() || null)}; const out = []; for (const [n, s] of ccMemo.m) if (s.has(i.ref)) out.push(n); return out.sort().join(", "); }
   const field = (key, label, get = (item, _doc, _defs) => read(item, key)) => ({key, label, get});
-  const layerField = field("layer", "Layer", item => globalThis.AtriumPCBAppearance.boardLayer(item));
+  const layerField = field("layer", "Layer", item => globalThis.WafflePCBAppearance.boardLayer(item));
   const netField = field("net", "Net");
   const lockedField = field("locked", "Locked");
   const otherFields = [layerField, field("width", "Width", item => item.width ?? undefined), netField];
@@ -400,9 +400,9 @@ globalThis.AtriumPCBEdit = (() => {
   const snapPrefs = {grid: true, objects: true, radius: 8, pads: true, vias: true, tracks: true, outline: true};
   try { const s = JSON.parse(globalThis.localStorage?.getItem(SNAP_KEY) || "null"); if (s) for (const k of Object.keys(snapPrefs)) if (typeof s[k] === typeof snapPrefs[k]) snapPrefs[k] = s[k]; } catch {}
   // Read saved overrides even when the Preferences page has not loaded yet.
-  const preferences = globalThis.AtriumPrefs?.changed?.();
+  const preferences = globalThis.WafflePrefs?.changed?.();
   for (const [key, setting] of Object.entries(SNAP_PREFERENCES)) {
-    const value = preferences ? preferences[setting] : globalThis.AtriumPref?.get(setting);
+    const value = preferences ? preferences[setting] : globalThis.WafflePref?.get(setting);
     if (typeof value === typeof snapPrefs[key]) snapPrefs[key] = snapValue(key, value);
   }
   let snapChanged;
@@ -419,7 +419,7 @@ globalThis.AtriumPCBEdit = (() => {
   }
   function changeSnap(key, value) {
     const next = snapValue(key, value), setting = SNAP_PREFERENCES[key];
-    if (setting) globalThis.AtriumPref?.set(setting, next);
+    if (setting) globalThis.WafflePref?.set(setting, next);
     // A loaded Preferences module applies the value synchronously. Otherwise apply it here.
     setSnap(key, next);
   }
@@ -485,14 +485,14 @@ globalThis.AtriumPCBEdit = (() => {
     if (!project?.library) return out;
     const pcb = doc?.kind === "pcb";
     out.mirrors = refreshMirrors(project, pcb ? {inner: innerCount(doc, defs)} : {});
-    if (pcb && globalThis.AtriumRules?.staleTeardrops) {
+    if (pcb && globalThis.WaffleRules?.staleTeardrops) {
       const lookup = out.mirrors.length || !defs ? new Map(project.library.map(d => [d.id, d])) : defs;
-      const gone = new Set(AtriumRules.staleTeardrops(doc, lookup).filter(t => !t.locked).map(t => t.id));
+      const gone = new Set(WaffleRules.staleTeardrops(doc, lookup).filter(t => !t.locked).map(t => t.id));
       if (gone.size) { doc.items = doc.items.filter(i => !gone.has(i.id)); out.teardrops = [...gone]; }
     }
     return out;
   }
-  const plural = (n, w, p = w + "s") => globalThis.AtriumI18n?.plural?.(n, w, p) ?? n + " " + (n === 1 ? w : p);
+  const plural = (n, w, p = w + "s") => globalThis.WaffleI18n?.plural?.(n, w, p) ?? n + " " + (n === 1 ? w : p);
   function settleText(r) {
     const notes = [];
     if (r.mirrors.length) notes.push(plural(r.mirrors.length, "bottom-side footprint") + " updated to match the library (" + [...new Set(r.mirrors.map(d => d.footprint?.name || d.name))].slice(0, 4).join(", ") + ")");
@@ -506,16 +506,16 @@ globalThis.AtriumPCBEdit = (() => {
   }
 
   // ------------------------------------------------------------------ editor integration (DOM)
-  function el(tag, text, cls) { return AtriumNavCommon.el(tag, text, cls); }
+  function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
   function button(text, click, cls) {
     const b = el("button", text, cls); b.type = "button"; b.onclick = click;
-    return /chip/.test(cls) ? b : (globalThis.AtriumUI?.button(b) ?? b);
+    return /chip/.test(cls) ? b : (globalThis.WaffleUI?.button(b) ?? b);
   }
 
   function install(ctx) {
     // ctx: doc, defs, project, pcb, view, canvas, stage, selection, primary, select(ids,primary),
     // edit, info, draw, inspect, refreshDefs, unit, len, parseLength, layers, layerName, mode, drag, revision, hit(p), netAt(p)
-    let ghostFlip = false, hud = globalThis.AtriumPref?.get("pcb.hud", false) === true, lastPointer = null, origin = null, snapMark = null, overlay = null, overlayCanvas = null;
+    let ghostFlip = false, hud = globalThis.WafflePref?.get("pcb.hud", false) === true, lastPointer = null, origin = null, snapMark = null, overlay = null, overlayCanvas = null;
     let lockCue = null, lockCueTimer = 0, modHeld = false;
     // Ctrl (Cmd on macOS) held suspends object snap everywhere, as it does while dragging.
     const modifiers = e => { modHeld = !!(e.ctrlKey || e.metaKey); };
@@ -562,7 +562,7 @@ globalThis.AtriumPCBEdit = (() => {
       }
     }
     // The last published findings: Online DRC's, or with it off the last Manual DRC's.
-    const violations = () => globalThis.AtriumDRCView?.published?.(ctx.doc().id) || [];
+    const violations = () => globalThis.WaffleDRCView?.published?.(ctx.doc().id) || [];
 
     // ---------- snapping (editor snapAt hook)
     function snap(p, o = {}) {
@@ -626,7 +626,7 @@ globalThis.AtriumPCBEdit = (() => {
       cue.style.setProperty("--cue-x", Math.round(sx) + "px");
       cue.style.setProperty("--cue-y", Math.round(sy) + "px");
       cue.append(lockGlyph(), el("span", locked.length === 1 ? (locked[0].ref || "Locked") : locked.length + " locked"));
-      const M = globalThis.AtriumMotionUI;
+      const M = globalThis.WaffleMotionUI;
       if (!M || M.moves("pointer")) cue.dataset.motion = "shake";
       else if (M.enabled("pointer")) cue.dataset.motion = "fade";
       stage.append(cue);
@@ -703,8 +703,8 @@ globalThis.AtriumPCBEdit = (() => {
     let requestedDialog = 0;
     function openPropertiesDialog(show) {
       const request = ++requestedDialog, owner = ctx.doc(), selected = ctx.selectionVersion();
-      if (globalThis.AtriumPCBSelectionInspector) return show(installProperties(globalThis.AtriumPCBSelectionInspector));
-      return globalThis.AtriumLazy?.need("AtriumPCBSelectionInspector").then(ui => {
+      if (globalThis.WafflePCBSelectionInspector) return show(installProperties(globalThis.WafflePCBSelectionInspector));
+      return globalThis.WaffleLazy?.need("WafflePCBSelectionInspector").then(ui => {
         if (request === requestedDialog && ctx.doc() === owner && ctx.selectionVersion() === selected) show(installProperties(ui));
       }, e => ctx.info(e.message));
     }
@@ -712,8 +712,8 @@ globalThis.AtriumPCBEdit = (() => {
       const render = (ui, target) => {
         fill(installProperties(ui), target);
       };
-      if (globalThis.AtriumPCBSelectionInspector) render(globalThis.AtriumPCBSelectionInspector, parent);
-      else globalThis.AtriumLazy?.appendOnLoad("AtriumPCBSelectionInspector", parent, render, ctx.info);
+      if (globalThis.WafflePCBSelectionInspector) render(globalThis.WafflePCBSelectionInspector, parent);
+      else globalThis.WaffleLazy?.appendOnLoad("WafflePCBSelectionInspector", parent, render, ctx.info);
     }
     // group(key): the named Properties group (editor.js inspectBody) for rows that belong elsewhere than the object's section.
     function inspectItem(section, item, group) {
@@ -757,7 +757,7 @@ globalThis.AtriumPCBEdit = (() => {
       };
       header.append(head, all);
       section.append(header, bar);
-      if (docKind === "pcb") globalThis.AtriumComponentClasses?.filterControl?.(ctx, section, changed);
+      if (docKind === "pcb") globalThis.WaffleComponentClasses?.filterControl?.(ctx, section, changed);
       panel.append(section);
     }
 
@@ -782,16 +782,16 @@ globalThis.AtriumPCBEdit = (() => {
 
     // Schematic Find Similar lives in sch-similar.js (lazy; the editor's gate normally loads it first).
     function schSimilar() {
-      const host = {...ctx, selectDocument: id => globalThis.AtriumNavHost?.selectDocument?.(id)};
-      const S = globalThis.AtriumSchSimilar;
+      const host = {...ctx, selectDocument: id => globalThis.WaffleNavHost?.selectDocument?.(id)};
+      const S = globalThis.WaffleSchSimilar;
       if (S) { S.open(host); return; }
-      const L = globalThis.AtriumLazy;
+      const L = globalThis.WaffleLazy;
       if (!L?.need) { ctx.info("Find Similar Objects is unavailable in this build."); return; }
-      L.need("AtriumSchSimilar").then(m => m.open(host), e => ctx.info(e.message));
+      L.need("WaffleSchSimilar").then(m => m.open(host), e => ctx.info(e.message));
     }
 
     function syncSnapButton() {
-      const K = globalThis.AtriumKeymap, C = globalThis.AtriumNavCommon;
+      const K = globalThis.WaffleKeymap, C = globalThis.WaffleNavCommon;
       const b = document.querySelector('[data-action="snap-options"]');
       if (b) {
         b.setAttribute("aria-pressed", String(snapPrefs.objects));
@@ -815,7 +815,7 @@ globalThis.AtriumPCBEdit = (() => {
           if (!ctx.pcb()) return true;
           const v = ctx.view(); if (!v.setFlipped) { ctx.info("This build cannot flip the board."); return true; }
           v.setFlipped(!v.flipped()); ctx.onFlipBoard?.(v.flipped()); syncSnapButton(); ctx.draw();
-          const hint = globalThis.AtriumKeymap?.hintFor("flip-board", "pcb");
+          const hint = globalThis.WaffleKeymap?.hintFor("flip-board", "pcb");
           ctx.info(v.flipped() ? "Viewing from the bottom (mirrored)." + (hint ? " " + hint + " flips back." : "") : "Viewing from the top.");
           return true;
         }
@@ -833,7 +833,7 @@ globalThis.AtriumPCBEdit = (() => {
         case "snap-object": changeSnap("objects", !snapPrefs.objects); ctx.info("Object snap " + (snapPrefs.objects ? "on" : "off") + "."); return true;
         case "snap-options": openPropertiesDialog(ui => ui.snapPopover(document.querySelector('[data-action="snap-options"]'))); return true;
         case "hud": hud = !hud; if (!hud) { overlay && overlayCanvas && overlay.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height); } else paintOverlay(); ctx.info("Heads-up display " + (hud ? "on" : "off") + " (Shift+H)."); return true;
-        case "teardrops": if (globalThis.AtriumTeardrops) AtriumTeardrops.open({doc: ctx.doc(), defs: ctx.defs(), project: ctx.project(), selection: [...ctx.selection()], edit: ctx.edit, info: ctx.info}); else ctx.info("This feature is unavailable in this build."); return true;
+        case "teardrops": if (globalThis.WaffleTeardrops) WaffleTeardrops.open({doc: ctx.doc(), defs: ctx.defs(), project: ctx.project(), selection: [...ctx.selection()], edit: ctx.edit, info: ctx.info}); else ctx.info("This feature is unavailable in this build."); return true;
       }
       return false;
     }

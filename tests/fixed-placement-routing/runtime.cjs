@@ -18,13 +18,13 @@ for (const name of ["model", "parts", "sch-objects", "hierarchy", "net-intent", 
   "length-tuning", "diffpair", "teardrops", "fanout", "autorouter", "autorouter-v2"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 function imported(source, name) {
   resetId();
-  const p = Atrium.project(name);
-  const result = /\.brd$/i.test(source.name) ? AtriumImportFormats.read(source.name, source.bytes) : AtriumIO.read(source.name, source.bytes);
+  const p = Waffle.project(name);
+  const result = /\.brd$/i.test(source.name) ? WaffleImportFormats.read(source.name, source.bytes) : WaffleIO.read(source.name, source.bytes);
   p.documents = result.documents;
   p.library = result.library;
-  AtriumImportLink.reconcile(p, p.documents);
+  WaffleImportLink.reconcile(p, p.documents);
   const d = p.documents.find(d => d.kind === "pcb");
-  if (d.sourceRules?.length) AtriumImportRules.apply(d, p, definitions(p));
+  if (d.sourceRules?.length) WaffleImportRules.apply(d, p, definitions(p));
   return p;
 }
 const definitions = p => new Map(p.library.map(def => [def.id, def]));

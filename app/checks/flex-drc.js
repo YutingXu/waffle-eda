@@ -1,6 +1,6 @@
 "use strict";
 // Flex routing and flex construction checks (rule types flexRouting and flexBuild in
-// rules.js). AtriumRules.drc calls drc() on boards with board regions or substacks, after the
+// rules.js). WaffleRules.drc calls drc() on boards with board regions or substacks, after the
 // rigid-flex checks in rigid-flex.js (layer availability, vias in flex, bend keepouts, bend
 // crossing, bend radius, hatched copper, stiffener placement).
 //
@@ -20,10 +20,10 @@
 // The defaults are common flex-fabricator design guidance (about 1.5 mm from bend to rigid
 // edge, 0.25 mm minimum coverlay web, 0.1 mm coverlay opening growth); the rule fields
 // override them.
-globalThis.AtriumFlexDRC = (() => {
+globalThis.WaffleFlexDRC = (() => {
   const EPS = 1e-6, DEG = Math.PI / 180;
-  const RF = () => globalThis.AtriumRigidFlex;
-  const A = () => globalThis.Atrium;
+  const RF = () => globalThis.WaffleRigidFlex;
+  const A = () => globalThis.Waffle;
   const layerKey = i => i === 0 ? "Top" : i === 127 ? "Bottom" : "Inner " + i;
   const layerNo = l => l === "Top" ? 0 : l === "Bottom" ? 127 : /^Inner \d+$/.test(l || "") ? +l.slice(6) : null;
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -82,7 +82,7 @@ globalThis.AtriumFlexDRC = (() => {
     const drops = new Set((doc.items || []).filter(i => i.kind === "graphic" && i.teardrop === true).map(i => i.teardropTrack + "|" + i.teardropAnchor));
     const lands = anchors(doc, defs).filter(a => a.size > 0 && flexAt(a.at));
     const viaSizeOn = (via, li) => {
-      const VS = globalThis.AtriumViaStack, lk = layerKey(li);
+      const VS = globalThis.WaffleViaStack, lk = layerKey(li);
       if (VS) return VS.padOn(via, lk).diameter;
       const bd = via?.backdrill, stop = bd && layerNo(bd.toLayer);
       if (stop != null && (bd.from === "bottom" ? li > stop : li < stop)) return 0;
@@ -133,7 +133,7 @@ globalThis.AtriumFlexDRC = (() => {
       const mid = [p.a[0] + u[0] * (lo + hi) / 2, p.a[1] + u[1] * (lo + hi) / 2], lateral = G.segDist(mid, q.a, q.b);
       if (lateral >= (p.w + q.w) / 2 - EPS) continue;
       reported.add(p.t.id + "|" + q.t.id);
-      const name = l => globalThis.AtriumRules?.layerLabel?.(layerKey(l)) || layerKey(l);
+      const name = l => globalThis.WaffleRules?.layerLabel?.(layerKey(l)) || layerKey(l);
       flag(r, {id:p.t.id, title:p.t.label + " over " + q.t.label + " in " + p.g.name, detail:"Warning: copper stacked on " + name(p.layer) + " and " + name(q.layer) + " for " + run.toFixed(2) + " mm in flex region " + p.g.name + " (I-beam); stagger the traces", at:mid, severity:"warning", warning:true});
     }
     // Track ends and width changes inside bend zones.
@@ -214,7 +214,7 @@ globalThis.AtriumFlexDRC = (() => {
     }
   }
 
-  // Called by AtriumRules.drc with {geo, active(type), first(type, o), flag(rule, v), notes}.
+  // Called by WaffleRules.drc with {geo, active(type), first(type, o), flag(rule, v), notes}.
   function drc(doc, defs, api) {
     let R;
     try {R = RF().regionsResolved(doc, defs);} catch (e) {api.notes.push("Flex checks skipped: " + e.message); return;}

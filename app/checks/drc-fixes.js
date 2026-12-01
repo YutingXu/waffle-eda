@@ -1,6 +1,6 @@
 "use strict";
-if (!globalThis.AtriumLandContours && typeof require === "function") require("../pcb/land-contours.js");
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleLandContours && typeof require === "function") require("../pcb/land-contours.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
 // Suggested DRC fixes (KiCad 10 style) and two extra checks.
 //
 // For common violations the Violation inspector (drc-inspector.js; click a marker) lists the
@@ -24,13 +24,13 @@ if (!globalThis.AtriumGeometry && typeof require === "function") require("../cor
 // them into batch and online results (augment, online). Missing Courtyard is off by default
 // (Altium has no such check and many imported footprints have no courtyard): it runs when asked
 // for by type or with Preferences › Design Checks › Report footprints without a courtyard
-// (checks.courtyard; AtriumRules.checkSelected).
+// (checks.courtyard; WaffleRules.checkSelected).
 //
 // Pure API (tests): checks(doc, defs), fixesFor(doc, defs, rules, v, {project}) → [{id, label,
 // detail, run(doc, lib)}], preview(doc, defs, rules, v, fix, {project}) → {doc, defs, clears,
 // remaining, introduced}, apply(doc, project, fix), augment(result, doc, defs), online(doc, defs, list).
-globalThis.AtriumDRCFixes = (() => {
-  const A = () => globalThis.Atrium, R = () => globalThis.AtriumRules;
+globalThis.WaffleDRCFixes = (() => {
+  const A = () => globalThis.Waffle, R = () => globalThis.WaffleRules;
   const EXTRA = {netAntennae: {title: "Net Antennae", description: "Track ends that connect to nothing of their net (stubs)."},
     courtyard: {title: "Missing Courtyard", description: "Placed footprints without a courtyard outline."}};
   const FIXABLE = new Set(["clearance", "width", "netAntennae", "silkToMask", "annularRing", "courtyard"]);
@@ -72,13 +72,13 @@ globalThis.AtriumDRCFixes = (() => {
     return out;
   }
   function contactsOf(doc, defs, item, copper) {
-    const C = AtriumLandContours, PCB = AtriumPCBAppearance;
+    const C = WaffleLandContours, PCB = WafflePCBAppearance;
     if (item.kind === "pad" || item.kind === "via") return C.placedCopper(item, null, copper).map(q => ({...q,net:item.net || ""}));
     if (item.kind !== "part") return [];
     const pads = PCB.readDefinition(defs, item.def, doc)?.footprint?.pads || [];
     return pads.flatMap(p => C.placedCopper(p, item, copper).map(q => ({...q,net:PCB.padNet(p,item) || ""})));
   }
-  const inPoly = (poly, p) => globalThis.AtriumGeometry.inRing(p, poly);
+  const inPoly = (poly, p) => globalThis.WaffleGeometry.inRing(p, poly);
   const onLayer = (l, layer) => l === "Multi" || layer === "Multi" || l === layer;
 
   // ------------------------------------------------------------------ extra checks
@@ -92,7 +92,7 @@ globalThis.AtriumDRCFixes = (() => {
   // nets an edit touched with only their objects.
   function danglingEnds(doc, defs, items = doc.items, nets = null) {
     const byNet = new Map(), add = (net, x) => { if (nets && !nets.has(net)) return; if (!byNet.has(net)) byNet.set(net, []); byNet.get(net).push(x); };
-    const copper = AtriumLandContours.copperLookup(doc, defs);
+    const copper = WaffleLandContours.copperLookup(doc, defs);
     for (const i of items) {
       if (i.kind === "track" && i.points?.length > 1) add(i.net || "", {kind: "track", item: i, layer: i.layer || "Top"});
       else if ((i.kind === "polygon" || i.kind === "graphic" && i.fill) && i.net && i.points?.length > 2) add(i.net, {kind: "area", poly: i.points, layer: i.layer || "Top"});
@@ -130,7 +130,7 @@ globalThis.AtriumDRCFixes = (() => {
         continue;
       }
       if (y.kind === "contact" && onLayer(y.layer, x.layer) &&
-          AtriumResolvedLand.distance(y.land, e, y.at, y.angle, y.mirror) <= 1e-6) return true;
+          WaffleResolvedLand.distance(y.land, e, y.at, y.angle, y.mirror) <= 1e-6) return true;
       if (y.kind === "area" && onLayer(y.layer, x.layer) && inPoly(y.poly, e)) return true;
       if (y.kind === "track" && y.layer === x.layer) {
         const q = y.item.points, w2 = (y.item.width || 0) / 2;
@@ -151,7 +151,7 @@ globalThis.AtriumDRCFixes = (() => {
     for (let k = 0; k < m; k++) {
       const y = list[k];
       let b0, b1, b2, b3;
-      if (y.kind === "contact") [b0,b1,b2,b3] = AtriumLandContours.contactBox(y);
+      if (y.kind === "contact") [b0,b1,b2,b3] = WaffleLandContours.contactBox(y);
       else {
         const pts = y.kind === "area" ? y.poly : y.item.points, g = y.kind === "track" ? (y.item.width || 0) / 2 + grow : 0;
         b0 = Infinity; b1 = Infinity; b2 = -Infinity; b3 = -Infinity;
@@ -228,7 +228,7 @@ globalThis.AtriumDRCFixes = (() => {
   // The extras kept per board and re-checked per edit: the nets
   // of the changed objects (old and new nets) for net antennae, the changed components for courtyards.
   // update(doc, defs, hint) → the extras of the whole board; hint {from, to, ids, items, outer} is the undo
-  // store's journal since the last update (AtriumUndoStore.changed). Without one, or after a library, layer
+  // store's journal since the last update (WaffleUndoStore.changed). Without one, or after a library, layer
   // name or outer change, everything is checked again. Equal to checks() as a set (tests/drc-fixes.cjs).
   function extras() {
     let st = null;
@@ -241,7 +241,7 @@ globalThis.AtriumDRCFixes = (() => {
       const add = (x0, y0, x1, y1) => { b = b ? [Math.min(b[0], x0), Math.min(b[1], y0), Math.max(b[2], x1), Math.max(b[3], y1)] : [x0, y0, x1, y1]; };
       if (i.kind === "track" && i.points?.length) { const w = (i.width || 0) / 2; for (const q of i.points) add(q[0] - w, q[1] - w, q[0] + w, q[1] + w); }
       else if (i.kind === "via" || i.kind === "pad" || i.kind === "part") {
-        const C = AtriumLandContours;
+        const C = WaffleLandContours;
         for (const p of contactsOf(doc, defs, i, st.copper)) add(...C.contactBox(p));
       }
       else if (i.points?.length) for (const q of i.points) add(q[0], q[1], q[0], q[1]);
@@ -274,7 +274,7 @@ globalThis.AtriumDRCFixes = (() => {
     function put(list) { for (const v of list) { let l = st.byTrack.get(v.id); if (!l) st.byTrack.set(v.id, l = []); l.push(v); } }
     function full(doc, defs, hint) {
       st = {at: hint?.to ?? null, outer: hint?.outer, defs, names: JSON.stringify(doc.layerNames ?? null), items: new Map(), members: new Map(), grid: new Map(), big: new Set(), maxW: 0,
-        byTrack: new Map(), byPart: new Map(), copper: AtriumLandContours.copperLookup(doc, defs)};
+        byTrack: new Map(), byPart: new Map(), copper: WaffleLandContours.copperLookup(doc, defs)};
       for (const i of doc.items) if (!st.items.has(i.id)) index(doc, defs, i.id, i);
       const court = courter(doc);
       put(antennae(danglingEnds(doc, defs), id => st.items.get(id)?.item, labeller()));
@@ -352,7 +352,7 @@ globalThis.AtriumDRCFixes = (() => {
     const {limit = Infinity} = options;
     const selected = Object.keys(EXTRA).filter(type =>
       !result.rules.some(r => r.id === "atrium-" + type) &&
-      (globalThis.AtriumRules?.checkSelected(doc, type, options) ?? (options.types ? options.types.includes(type) : type !== "courtyard")));
+      (globalThis.WaffleRules?.checkSelected(doc, type, options) ?? (options.types ? options.types.includes(type) : type !== "courtyard")));
     if (!selected.length) return result;
     const extra = findings ?? checks(doc, defs, selected);
     for (const [type, info] of Object.entries(EXTRA)) {
@@ -556,7 +556,7 @@ globalThis.AtriumDRCFixes = (() => {
       for (const [id, def] of lib) {
         defs2.set(id, def);
         // Bottom-side mirrors of the edited footprint, regenerated like pcb-edit does.
-        for (const [k, m] of defs) if (m?.mirrorOf === id && globalThis.AtriumPCBEdit?.mirrorFootprint) { try { defs2.set(k, {...m, footprint: AtriumPCBEdit.mirrorFootprint(def.footprint, 0)}); } catch { /* keep */ } }
+        for (const [k, m] of defs) if (m?.mirrorOf === id && globalThis.WafflePCBEdit?.mirrorFootprint) { try { defs2.set(k, {...m, footprint: WafflePCBEdit.mirrorFootprint(def.footprint, 0)}); } catch { /* keep */ } }
       }
     }
     const check = (dd, df) => {
@@ -583,7 +583,7 @@ globalThis.AtriumDRCFixes = (() => {
 
   // ------------------------------------------------------------------ UI
   let host = null, pop = null, popTrigger = null, show = null;   // show: {doc, base, fix, verdict}
-  const el = (t, x, c) => AtriumNavCommon.el(t, x, c);
+  const el = (t, x, c) => WaffleNavCommon.el(t, x, c);
   function rulesOf(d) { return R().stored(d, host.project()) || R().defaults(); }
   function drawItem(ctx, i, defs, px, color) {
     ctx.strokeStyle = color; ctx.fillStyle = color;
@@ -620,7 +620,7 @@ globalThis.AtriumDRCFixes = (() => {
       const returnTo = popTrigger?.getClientRects().length ? popTrigger : host?.canvas?.();
       const card = pop;
       pop = popTrigger = null;
-      const surface = globalThis.AtriumSurfaceMotion;
+      const surface = globalThis.WaffleSurfaceMotion;
       if (surface) surface.popover(card, false, {instant, done:() => card.remove()});
       else card.remove();
       if (restoreFocus) returnTo?.focus({preventScroll: true});
@@ -689,7 +689,7 @@ globalThis.AtriumDRCFixes = (() => {
     if (!b) return false;
     popTrigger = at?.trigger || (document.activeElement !== document.body ? document.activeElement : null);
     pop = el("div", null, "drc-fix-pop ui-popover"); pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", "Suggested fixes");
-    const md = globalThis.AtriumDRCMarkers?.describe?.(v, host.units?.() || "mm");
+    const md = globalThis.WaffleDRCMarkers?.describe?.(v, host.units?.() || "mm");
     pop.append(el("strong", md?.title || v.ruleName || v.type), el("span", md?.measured || v.detail || "", "drc-fix-measure"));
     const foot = el("div", null, "drc-fix-foot"), cancel = el("button", "Cancel", "drc-fix-cancel ui-button"); cancel.type = "button"; cancel.onclick = () => closePop({restoreFocus: true});
     foot.append(el("small", "Hover to preview · click to apply (one undo step)"), cancel);
@@ -700,7 +700,7 @@ globalThis.AtriumDRCFixes = (() => {
     b.first();
     b.list.querySelector("button")?.focus({preventScroll: true});
     document.addEventListener("pointerdown", outside, true); document.addEventListener("keydown", esc, true);
-    globalThis.AtriumSurfaceMotion?.popover(pop, true, {instant:switching});
+    globalThis.WaffleSurfaceMotion?.popover(pop, true, {instant:switching});
     return true;
   }
   function run(v, f) {
@@ -708,15 +708,15 @@ globalThis.AtriumDRCFixes = (() => {
     closePop();
     try { host.edit(() => apply(d, project, f)); } catch (e) { host.info(e.message); return; }
     // Re-check locally (online DRC) at once, then report.
-    let r = null; try { r = globalThis.AtriumDRCView?.check?.(); } catch { r = null; }
-    const still = (globalThis.AtriumDRCView?.violations?.(d.id) || []).some(x => x.type === v.type && (x.id === v.id || x.id === v.otherId) && (!v.at || !x.at || dist(x.at, v.at) < 1.5));
+    let r = null; try { r = globalThis.WaffleDRCView?.check?.(); } catch { r = null; }
+    const still = (globalThis.WaffleDRCView?.violations?.(d.id) || []).some(x => x.type === v.type && (x.id === v.id || x.id === v.otherId) && (!v.at || !x.at || dist(x.at, v.at) < 1.5));
     host.info((still ? "Applied " : "Fixed: ") + f.label.charAt(0).toLowerCase() + f.label.slice(1) + (still ? " · the violation is still reported" : "") + (r?.ms != null ? " · local DRC " + r.ms.toFixed(1) + " ms" : "") + " · Undo reverts it");
-    globalThis.AtriumNavCommon?.toast?.(still ? "Fix applied; still violating" : "Fixed · " + (v.ruleName || v.type), {kind: still ? "warn" : "ok"});
+    globalThis.WaffleNavCommon?.toast?.(still ? "Fix applied; still violating" : "Fixed · " + (v.ruleName || v.type), {kind: still ? "warn" : "ok"});
   }
   // Messages rows: a "Fix" button on DRC rows that have one.
   let observed = null, decorated = {rows: null, byNo: new Map()};
   function decorate() {
-    const M = globalThis.AtriumMessages, tbody = document.querySelector(".msg-panel .msg-grid tbody");
+    const M = globalThis.WaffleMessages, tbody = document.querySelector(".msg-panel .msg-grid tbody");
     if (!M || !tbody) return;
     if (observed !== tbody) { observed = tbody; new MutationObserver(decorate).observe(tbody, {childList: true}); }
     // A row's number belongs to the view it is in (Problems numbers its own rows, not the Log's): look it up in the shown rows.
@@ -730,7 +730,7 @@ globalThis.AtriumDRCFixes = (() => {
       if (!m?.drc || !hasFix(m.drc)) continue;
       const b = el("button", "Fix", "drc-fix-row ui-button"); b.type = "button"; b.dataset.size = "sm"; b.title = "Suggested fix: " + LABEL[m.drc.type] + " (preview first)";
       b.setAttribute("aria-label", "Fix: " + LABEL[m.drc.type]);
-      b.onclick = e => { e.stopPropagation(); const r = b.getBoundingClientRect(); globalThis.AtriumDRCMarkers?.zoom?.(host, m.drc); if (!offer(host, m.drc, {x: r.left, y: r.bottom, trigger: b})) host.info("No automatic fix applies to this violation."); };
+      b.onclick = e => { e.stopPropagation(); const r = b.getBoundingClientRect(); globalThis.WaffleDRCMarkers?.zoom?.(host, m.drc); if (!offer(host, m.drc, {x: r.left, y: r.bottom, trigger: b})) host.info("No automatic fix applies to this violation."); };
       b.ondblclick = e => e.stopPropagation();
       tr.querySelector(".msg-col-text")?.prepend(b);
     }
@@ -744,7 +744,7 @@ globalThis.AtriumDRCFixes = (() => {
     new MutationObserver(() => { if (document.querySelector(".msg-panel") && !observed) decorate(); }).observe(document.body, {childList: true});
     decorate();
   }
-  globalThis.AtriumNavCommon?.ready?.(attach);
+  globalThis.WaffleNavCommon?.ready?.(attach);
 
   // Context menu (context-menu.js): "Fix…" on a marker opens the same popover.
   let lastPointer = null;

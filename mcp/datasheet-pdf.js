@@ -8,7 +8,7 @@ function rasterBackend() {
 
 async function image(raw, {pixels, mediaType}) {
   require("../app/notebook/notebook-image-format.js");
-  const format = globalThis.AtriumNotebookImageFormat;
+  const format = globalThis.WaffleNotebookImageFormat;
   if (!["image/png","image/jpeg"].includes(mediaType) || format.sniff(raw) !== mediaType ||
       !Number.isInteger(pixels) || pixels < 1 || pixels > 4096) throw Error("Invalid image inputs.");
   const {extent} = format.info(raw);

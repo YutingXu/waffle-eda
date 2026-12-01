@@ -1,13 +1,13 @@
 "use strict";
 // Design › Simulate (lazy). Altium keeps mixed-signal simulation under the schematic's Design »
 // Simulate » Mixed Sim, so Waffle does too. The entries drive the bundled SPICE Simulation
-// extension (extensions/spice) only through its public commands, by AtriumExtensions.execute:
+// extension (extensions/spice) only through its public commands, by WaffleExtensions.execute:
 //   spice.show               open the panel (activates the extension in its sandbox worker)
 //   spice.analysis <kind>    choose op | dc | ac | tran
 //   spice.run                run the chosen analysis with the panel's settings
 // Nothing here reaches into the extension's worker, its storage or its iframe. When the extension
 // is disabled, removed or extensions are paused, a dialog explains why and offers to turn it back on.
-globalThis.AtriumSimMenu = (() => {
+globalThis.WaffleSimMenu = (() => {
   const ID = "waffle.spice";
   const ANALYSES = {op:"Operating Point", dc:"DC Sweep", ac:"AC Analysis", tran:"Transient Analysis"};
   let host = null;
@@ -29,10 +29,10 @@ globalThis.AtriumSimMenu = (() => {
   };
   // The empty state: resolves true once the extension can run.
   async function offer(X, why) {
-    const [head, body, go] = TEXT[why] || TEXT.missing, C = globalThis.AtriumNavCommon;
+    const [head, body, go] = TEXT[why] || TEXT.missing, C = globalThis.WaffleNavCommon;
     const box = C.el("div", null, "ui-empty sim-empty"), h = C.el("p", head, "sim-empty-head");
     box.append(h, C.el("p", body));
-    const d = globalThis.AtriumShell.dialog({title:"Simulate", body:[box], className:"sim-dialog", actions:[{label:"Cancel"}, {label:go, primary:true, run:async () => {
+    const d = globalThis.WaffleShell.dialog({title:"Simulate", body:[box], className:"sim-dialog", actions:[{label:"Cancel"}, {label:go, primary:true, run:async () => {
       try {
         if (why === "disabled") await X.setEnabled(ID, true);
         else if (why === "paused") X.setSafeMode(false);
@@ -44,8 +44,8 @@ globalThis.AtriumSimMenu = (() => {
     return r === go && (why === "disabled" || why === "paused") && state(X) === "ok";
   }
   async function ready() {
-    const L = globalThis.AtriumLazy; if (!globalThis.AtriumExtensions && L) await L.need("AtriumExtensions");
-    const X = globalThis.AtriumExtensions, why = state(X);
+    const L = globalThis.WaffleLazy; if (!globalThis.WaffleExtensions && L) await L.need("WaffleExtensions");
+    const X = globalThis.WaffleExtensions, why = state(X);
     if (why === "ok") return X;
     return await offer(X, why) ? X : null;
   }
@@ -70,6 +70,6 @@ globalThis.AtriumSimMenu = (() => {
     host.registerAction("simulate-ac", () => simulate("ac"));
     host.registerAction("simulate-tran", () => simulate("tran"));
   }
-  globalThis.AtriumNavCommon?.ready(attach);
+  globalThis.WaffleNavCommon?.ready(attach);
   return Object.freeze({state, simulate, ANALYSES});
 })();

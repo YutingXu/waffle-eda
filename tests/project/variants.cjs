@@ -5,9 +5,9 @@
 // carry the variants hooks.
 const assert=require("node:assert/strict");
 require("../../app/core/model.js");require("../../app/library/parts.js");require("../../app/core/zip.js");require("../../app/formats/bom.js");require("../../app/project/variants.js");
-const A=Atrium,B=AtriumBOM,V=AtriumVariants;
+const A=Waffle,B=WaffleBOM,V=WaffleVariants;
 
-const base=AtriumParts.example(),[sch,brd]=base.documents;
+const base=WaffleParts.example(),[sch,brd]=base.documents;
 const refs=d=>d.items.filter(i=>i.kind==="part").map(i=>i.ref);
 assert.ok(refs(sch).includes("R1")&&refs(brd).includes("R1"));
 const part=(doc,ref)=>doc.items.find(i=>i.kind==="part"&&i.ref===ref);
@@ -184,13 +184,13 @@ assert.throws(()=>V.parseParams("just text"),/Name = value/);
 assert.equal(V.formatParams({Value:"4.7k",Supplier:null}),"Value = 4.7k\n-Supplier");
 
 // ------------------------------------------------------------ integration (after the patches)
-const integrated=String(A.validationSteps).includes("AtriumVariants");
+const integrated=String(A.validationSteps).includes("WaffleVariants");
 if(integrated){
   const broken=A.clone(p);broken.variants[0].parts.x={fitted:"no"};
   assert.throws(()=>A.validate(broken));
   const notList=A.clone(p);notList.variants={};assert.throws(()=>A.validate(notList));
   require("../../app/pcb/pcb-appearance.js");require("../../app/pcb/pcb-pours.js");require("../../app/pcb/stackup.js");require("../../app/formats/fab-outputs.js");
-  const F=AtriumFabOutputs,boardId=p.documents[1].id;
+  const F=WaffleFabOutputs,boardId=p.documents[1].id;
   let m=F.analyse(p,boardId);
   assert.ok([...m.dnp].some(i=>i.ref==="U1"),"PnP follows the active variant");
   let pnp=F.pickPlace?F.generate(m,F.plan(m,{date:new Date(0)}),F.plan(m,{date:new Date(0)}).files.find(f=>f.kind==="pnp")).content:"";
@@ -201,7 +201,7 @@ if(integrated){
   const svg=F.generate(F.analyse(p,boardId),plan,asm).content;
   assert.ok(svg.includes("Variant Lite edition")&&svg.includes("#d0281e"),"assembly drawing: variant title and crosses");
   require("../../app/formats/step-export.js");
-  const S=AtriumSTEP;
+  const S=WaffleSTEP;
   const names=o=>S.model(p,boardId,o).parts.map(x=>x.ref);
   assert.ok(!names().includes("U1")&&names().includes("R1"),"STEP leaves out not-fitted parts of the active variant");
   assert.ok(names({variant:"Pro"}).includes("U1"));

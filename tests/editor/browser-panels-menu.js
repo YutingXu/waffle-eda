@@ -16,7 +16,7 @@ const front = (page, id) => page.evaluate(id => {
   const panel = document.querySelector('[data-dock-panel="' + id + '"]');
   return !!panel && panel.getClientRects().length > 0 && !panel.classList.contains("dock-inactive") && !panel.hidden;
 }, id);
-const open = (page, id) => page.evaluate(id => !!globalThis.AtriumDock.panels().find(p => p.id === id)?.open, id);
+const open = (page, id) => page.evaluate(id => !!globalThis.WaffleDock.panels().find(p => p.id === id)?.open, id);
 const PCB_LIST_MODULE = "pcb-list";
 
 async function insightsMenu(page) {
@@ -35,8 +35,8 @@ async function insightsMenu(page) {
     assert.equal(await messages.getByRole("tab", {name:"Problems", exact:true}).getAttribute("aria-selected"), "true");
     assert.equal(await list.evaluate(el => el === document.activeElement), true, description + " focuses the visible list");
     assert.ok(await page.evaluate(() => {
-      const d = AtriumNavHost.doc();
-      return d.kind === "schematic" && AtriumMessages.messages().some(m => m.group === "Insights" && m.documentId === d.id && m.insightSummary);
+      const d = WaffleNavHost.doc();
+      return d.kind === "schematic" && WaffleMessages.messages().some(m => m.group === "Insights" && m.documentId === d.id && m.insightSummary);
     }), description + " publishes the active schematic's Insights");
   };
 
@@ -60,7 +60,7 @@ async function insightsMenu(page) {
   await showsInsights("Tools menu keyboard activation");
   assert.equal(await page.locator("body").evaluate(el => el.classList.contains("hide-right")), false);
   await windowPanel(page, "messages");
-  await page.waitForFunction(() => !AtriumMessages.isOpen());
+  await page.waitForFunction(() => !WaffleMessages.isOpen());
   await page.locator('#document-tabs [data-kind="pcb"]').first().click();
 }
 
@@ -74,7 +74,7 @@ module.exports = async function panelsMenu(browser) {
     const demo = page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Try the Demo", exact:true});
     await demo.waitFor(); await demo.click();
     await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
-    await page.waitForFunction(() => !!globalThis.AtriumDock?.current?.());
+    await page.waitForFunction(() => !!globalThis.WaffleDock?.current?.());
 
     // No rail: nothing on the right edge but the Properties side bar, which reaches the window edge.
     const edge = await page.evaluate(() => {
@@ -102,13 +102,13 @@ module.exports = async function panelsMenu(browser) {
       assert.equal(await open(page, id), false, label + " starts closed");
       assert.equal(await panelChecked(page, id), false, label + " is unchecked while closed");
       await windowPanel(page, id);
-      await page.waitForFunction(id => globalThis.AtriumDock.panels().find(p => p.id === id)?.open, id);
+      await page.waitForFunction(id => globalThis.WaffleDock.panels().find(p => p.id === id)?.open, id);
       if (id === PCB_LIST_MODULE) {
-        await page.waitForFunction(() => globalThis.AtriumPCBList?.isOpen() && !!document.querySelector('[data-dock-tab="pcb-list"]'));
+        await page.waitForFunction(() => globalThis.WafflePCBList?.isOpen() && !!document.querySelector('[data-dock-tab="pcb-list"]'));
         const agrees = await page.evaluate(record => {
           const tab = document.querySelector('[data-dock-tab="' + record + '"]');
-          const panelForTab = () => AtriumDock.panels().find(panel => panel.id === tab.dataset.dockTab);
-          if (panelForTab()?.id !== record || !AtriumPCBList.isOpen()) return false;
+          const panelForTab = () => WaffleDock.panels().find(panel => panel.id === tab.dataset.dockTab);
+          if (panelForTab()?.id !== record || !WafflePCBList.isOpen()) return false;
           try {
             tab.dataset.dockTab = "board-list";
             return !panelForTab();
@@ -121,8 +121,8 @@ module.exports = async function panelsMenu(browser) {
         assert.equal(await page.locator("dialog[open]").count(), 0, label + " opens without a dialog");
       assert.equal(await panelChecked(page, id), true, label + " is checked while open");
       await windowPanel(page, id);
-      await page.waitForFunction(id => !globalThis.AtriumDock.panels().find(p => p.id === id)?.open, id);
-      if (id === PCB_LIST_MODULE) await page.waitForFunction(() => !globalThis.AtriumPCBList.isOpen());
+      await page.waitForFunction(id => !globalThis.WaffleDock.panels().find(p => p.id === id)?.open, id);
+      if (id === PCB_LIST_MODULE) await page.waitForFunction(() => !globalThis.WafflePCBList.isOpen());
       assert.equal(await panelChecked(page, id), false, label + " is unchecked once closed");
     }
 
@@ -168,7 +168,7 @@ module.exports = async function panelsMenu(browser) {
       for (let n = 0; n < 3 && (await open(page, id)) !== want; n++) await windowPanel(page, id);
       assert.equal(await open(page, id), want, id + (want ? " opens" : " closes") + " for the schematic strip");
     };
-    const rightOpen = await page.evaluate(() => AtriumDock.panels().filter(p => p.open && p.where === "right").map(p => p.id));
+    const rightOpen = await page.evaluate(() => WaffleDock.panels().filter(p => p.open && p.where === "right").map(p => p.id));
     for (const id of rightOpen) if (!["properties", "components", "library"].includes(id)) await wantOpen(id, false);
     for (const id of ["library", "components", "properties"]) await wantOpen(id, true);
     await settle();
@@ -205,7 +205,7 @@ module.exports = async function panelsMenu(browser) {
     for (const id of ["nets", "messages", "pcb-list", "library", "scripting"]) if (!await open(page, id)) await windowPanel(page, id);
     await settle();
     // Nets in front: at the narrowest dock (176 px) a label as long as "Scripting Console" cannot fit beside ⋯ at all.
-    await page.evaluate(() => AtriumDock.reveal("nets"));
+    await page.evaluate(() => WaffleDock.reveal("nets"));
     for (const width of [900, 700]) {
       await page.setViewportSize({width, height:800}); await settle();
       const st = await stripState();
@@ -220,7 +220,7 @@ module.exports = async function panelsMenu(browser) {
     await page.setViewportSize({width:900, height:800}); await settle();
     let st = await stripState();
     const last = st.hidden.at(-1);
-    await page.evaluate(id => AtriumDock.reveal(id), last); await settle();
+    await page.evaluate(id => WaffleDock.reveal(id), last); await settle();
     st = await stripState();
     assert.ok(st.shown.includes(last) && st.shown.at(-1) === last, "an active tab past the end shows in the last slot");
     assert.deepEqual(st.clipped, [], "and nothing is cut short");
@@ -231,10 +231,10 @@ module.exports = async function panelsMenu(browser) {
     const rows = () => menu.locator(":scope > :is(hr, [role^=menuitem])").evaluateAll(nodes => nodes.map(n => n.localName === "hr" ? "-" :
       n.textContent.trim() + (n.getAttribute("aria-checked") === "true" ? " ✓" : "")));
     const listed = await rows();
-    const titles = await page.evaluate(ids => ids.map(id => globalThis.AtriumDock.panels().find(p => p.id === id).title), st.hidden);
+    const titles = await page.evaluate(ids => ids.map(id => globalThis.WaffleDock.panels().find(p => p.id === id).title), st.hidden);
     const panelList = () => page.evaluate(() => {
       const ids = ["projects", ...[...document.querySelectorAll(".menubar [data-dock-target]")].map(b => b.dataset.dockTarget)];
-      return ids.map(id => {const p = AtriumDock.panels().find(p => p.id === id); return p.title + (p.open ? " ✓" : "");});
+      return ids.map(id => {const p = WaffleDock.panels().find(p => p.id === id); return p.title + (p.open ? " ✓" : "");});
     });
     const everyPanel = await panelList();
     assert.deepEqual(listed.slice(0, titles.length + 1).map(s => s.replace(" ✓", "")), [...titles, "-"], "the ⋯ menu lists the hidden tabs first, then a separator");
@@ -268,7 +268,7 @@ module.exports = async function panelsMenu(browser) {
     assert.deepEqual(await rows(), await panelList(), "no hidden tabs: the menu is the panel list alone, with no separator");
     assert.ok(!(await rows()).includes("Comments ✓") && (await rows()).includes("Comments"), "a closed panel is unchecked");
     await menu.getByRole("menuitemcheckbox", {name:"Comments", exact:true}).click();
-    await page.waitForFunction(() => AtriumDock.panels().find(p => p.id === "comments")?.open);
+    await page.waitForFunction(() => WaffleDock.panels().find(p => p.id === "comments")?.open);
     assert.equal(await groupOf("comments"), rightGroup, "a closed panel opens in the ⋯ button's dock group");
     assert.ok(await front(page, "comments"), "and comes to the front there");
     const projectsGroup = await groupOf("projects");
@@ -279,7 +279,7 @@ module.exports = async function panelsMenu(browser) {
     assert.equal(await groupOf("projects"), projectsGroup, "an open panel in another dock stays where it is");
     assert.ok(await front(page, "projects"), "and comes to the front");
     await windowPanel(page, "comments");
-    await page.waitForFunction(() => !AtriumDock.panels().find(p => p.id === "comments")?.open);
+    await page.waitForFunction(() => !WaffleDock.panels().find(p => p.id === "comments")?.open);
 
     // Checkable menus keep a check gutter: labels start at the same x whether or not the row is checked.
     const sub = await openPanelsMenu(page);
@@ -292,7 +292,7 @@ module.exports = async function panelsMenu(browser) {
     assert.ok(barRows.some(r => r.checked) && barRows.some(r => !r.checked), "Window › Panels has checked and unchecked rows");
     assert.equal(new Set(barRows.map(r => r.x)).size, 1, "Window › Panels labels share one x: " + JSON.stringify(barRows));
     const dropRows = await page.evaluate(async () => {
-      const menu = await AtriumLazy.need("AtriumContextMenu"), trigger = document.querySelector("#collab-share");
+      const menu = await WaffleLazy.need("WaffleContextMenu"), trigger = document.querySelector("#collab-share");
       menu.dropdown(trigger, [{label:"Checked", enabled:true, checked:true, run(){}}, {label:"Unchecked", enabled:true, checked:false, run(){}},
         {label:"Radio on", enabled:true, checked:true, radio:true, run(){}}, {label:"Radio off", enabled:true, checked:false, radio:true, run(){}}]);
       await new Promise(r => requestAnimationFrame(r));
@@ -308,18 +308,18 @@ module.exports = async function panelsMenu(browser) {
 
     // A closed panel comes back: closed from its tab, reopened from Window › Panels and the palette.
     await page.locator('.dock-tab-close[data-dock-close="nets"]').click();
-    await page.waitForFunction(() => !globalThis.AtriumDock.panels().find(p => p.id === "nets")?.open);
+    await page.waitForFunction(() => !globalThis.WaffleDock.panels().find(p => p.id === "nets")?.open);
     assert.equal(await panelChecked(page, "nets"), false, "Nets is unchecked once its tab closes");
     await windowPanel(page, "nets");
-    await page.waitForFunction(() => globalThis.AtriumDock.panels().find(p => p.id === "nets")?.open);
+    await page.waitForFunction(() => globalThis.WaffleDock.panels().find(p => p.id === "nets")?.open);
     assert.ok(await front(page, "nets"), "Window › Panels reopens a closed panel");
     await page.locator('.dock-tab-close[data-dock-close="nets"]').click();
-    await page.waitForFunction(() => !globalThis.AtriumDock.panels().find(p => p.id === "nets")?.open);
+    await page.waitForFunction(() => !globalThis.WaffleDock.panels().find(p => p.id === "nets")?.open);
     await page.locator('.work-menu[data-menu="view"] > summary').click(); await page.locator('.work-menu[data-menu="view"] [data-action="search"]').click();
     const input = page.locator("#palette").getByRole("combobox");
     await input.fill(">Nets panel");
     await page.locator("#palette").getByRole("option").filter({hasText:"Nets"}).first().click();
-    await page.waitForFunction(() => globalThis.AtriumDock.panels().find(p => p.id === "nets")?.open);
+    await page.waitForFunction(() => globalThis.WaffleDock.panels().find(p => p.id === "nets")?.open);
     assert.ok(await front(page, "nets"), "the command palette reopens a closed panel");
     await page.locator('.work-menu[data-menu="view"] > summary').click(); await page.locator('.work-menu[data-menu="view"] [data-action="search"]').click();
     await input.fill(">Components panel");

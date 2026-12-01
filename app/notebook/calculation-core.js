@@ -1,7 +1,7 @@
 // Pure notebook expression engine. Shared by the worker, headless tools and tests.
 (function (root) {
   "use strict";
-  const {lex, error, limits} = root.AtriumCalculationIntent;
+  const {lex, error, limits} = root.WaffleCalculationIntent;
   const has = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
   const fail = (code, message, span) => { throw error(code, message, span); };
   const zero = [0,0,0,0,0,0,0];
@@ -671,7 +671,7 @@
     }
     const built=builtin(name.toLowerCase(),args);
     if (built) return built;
-    const helper=root.AtriumCalculationHelpers?.invoke(name,args,api);
+    const helper=root.WaffleCalculationHelpers?.invoke(name,args,api);
     if (helper!=null) return helper;
     const declaration=functionDeclaration(ctx.options.functions,name);
     if (!declaration) fail("function","Unknown or unavailable function "+name+".");
@@ -759,7 +759,7 @@
         const read=program(n.child);
         return ctx=>{
           const q=scalar(read(ctx));
-          return root.AtriumCalculationHelpers?.convert?.(q,n.unit,api) || withUnit(q,n.unit);
+          return root.WaffleCalculationHelpers?.convert?.(q,n.unit,api) || withUnit(q,n.unit);
         };
       }
       case "unary": {
@@ -898,7 +898,7 @@
             case "call": {
               const id=n.id.toLowerCase();
               const standard=unaryFunctions.includes(id) || ["min","max","sum","average","if"].includes(id);
-              const helper=root.AtriumCalculationHelpers?.names?.some(x=>x.toLowerCase()===id);
+              const helper=root.WaffleCalculationHelpers?.names?.some(x=>x.toLowerCase()===id);
               if (!standard && !helper && !pins.has(n.id)) fail("function","Undeclared or unknown function "+n.id+".",n.span);
               if ((unaryFunctions.includes(id) && n.args.length!==1) || (["min","max","average"].includes(id) && !n.args.length) || (id==="if" && n.args.length!==3) ||
                   (pins.has(n.id) && n.args.length!==pins.get(n.id).arguments.length)) fail("arity","Wrong number of arguments for "+n.id+".",n.span);
@@ -961,5 +961,5 @@
     return {ok:true,references:p.references,queries:p.queries,bareLiteral:bare,
       read:(options={})=>evaluateParsed(p,fieldUnit===undefined ? options : {...options,fieldUnit},false,read,bare)};
   }
-  globalThis.AtriumCalculationCore=Object.freeze({parse,evaluate,evaluateField,compileScalar,compareNominal,evaluateFunction,validateFunctions,parseBoundValue,format:(q,u)=>presentation(q,u).display,quantity,as,withUnit,units:unitInfo});
+  globalThis.WaffleCalculationCore=Object.freeze({parse,evaluate,evaluateField,compileScalar,compareNominal,evaluateFunction,validateFunctions,parseBoundValue,format:(q,u)=>presentation(q,u).display,quantity,as,withUnit,units:unitInfo});
 })(globalThis);

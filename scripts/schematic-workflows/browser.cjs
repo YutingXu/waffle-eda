@@ -23,13 +23,13 @@ function data(name, value) {
 }
 
 function activeDocument(page, id) {
-  return page.waitForFunction(id => AtriumNavHost.currentId() === id, id);
+  return page.waitForFunction(id => WaffleNavHost.currentId() === id, id);
 }
 
 async function zoom(page, box, scale) {
   await page.evaluate(({box, scale}) => {
-    const h = AtriumNavHost, view = h.view();
-    const camera = AtriumNavCommon.cameraFor(box, h.canvas().clientWidth, h.canvas().clientHeight, view.camera());
+    const h = WaffleNavHost, view = h.view();
+    const camera = WaffleNavCommon.cameraFor(box, h.canvas().clientWidth, h.canvas().clientHeight, view.camera());
     if (scale) camera.scale = scale;
     view.restoreCamera(camera);
     h.redraw(true);
@@ -38,30 +38,30 @@ async function zoom(page, box, scale) {
 
 function screen(page, point) {
   return page.evaluate(point => {
-    const h = AtriumNavHost, rect = h.canvas().getBoundingClientRect(), [x, y] = h.view().worldToScreen(point);
+    const h = WaffleNavHost, rect = h.canvas().getBoundingClientRect(), [x, y] = h.view().worldToScreen(point);
     return [rect.left + x, rect.top + y];
   }, point);
 }
 
 async function itemPoint(page, destination) {
   const point = await page.evaluate(({doc, item, entry}) => {
-    const h = AtriumNavHost;
+    const h = WaffleNavHost;
     h.selectDocument(doc);
     h.setTool("select");
     const i = h.doc().items.find(i => i.id === item);
     if (!i) return null;
-    const drawing = AtriumSchAppearance.displayItem(h.doc(), i);
+    const drawing = WaffleSchAppearance.displayItem(h.doc(), i);
     if (entry) {
       const row = i.entries.find(e => e.id === entry);
-      return {box: [...AtriumSchObjects.entryPoint(i, row), ...AtriumSchObjects.entryPoint(i, row)]};
+      return {box: [...WaffleSchObjects.entryPoint(i, row), ...WaffleSchObjects.entryPoint(i, row)]};
     }
-    const bounds = i.kind === "netlabel" ? AtriumSchAppearance.labelBox(drawing) : AtriumSchObjects.box(drawing);
+    const bounds = i.kind === "netlabel" ? WaffleSchAppearance.labelBox(drawing) : WaffleSchObjects.box(drawing);
     return {box: bounds || [i.x, i.y, i.x, i.y], anchor: [i.x, i.y]};
   }, destination);
   assert.ok(point, "The preview source is absent from the current sheet.");
   await zoom(page, point.box, 20);
   const xy = await page.evaluate(({item, entry, point}) => {
-    const h = AtriumNavHost, rect = h.canvas().getBoundingClientRect();
+    const h = WaffleNavHost, rect = h.canvas().getBoundingClientRect();
     const [l, t, r, b] = point.box;
     const positions = [[(l + r) / 2, (t + b) / 2], ...(point.anchor ? [point.anchor] : [])];
     for (const x of [.2, .5, .8]) for (const y of [.2, .5, .8]) positions.push([l + x * (r - l), t + y * (b - t)]);

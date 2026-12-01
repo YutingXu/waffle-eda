@@ -132,7 +132,7 @@ class ProjectHistory(unittest.TestCase):
             runner = server.automation.runner()
             with patch.object(runner, "call", wraps=runner.call) as execute:
                 self.assertEqual(server.call("project_history", {"limit": 8})["commits"], rows)
-                self.assertNotIn("AtriumProjectHistoryReport", [call.args[0] for call in execute.call_args_list])
+                self.assertNotIn("WaffleProjectHistoryReport", [call.args[0] for call in execute.call_args_list])
             for args in ({"snapshot": "0" * 64}, {"mode": "write"}, {"limit": 21}):
                 with self.assertRaises(ValueError):
                     server.call("project_history", args)

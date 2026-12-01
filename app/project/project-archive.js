@@ -1,8 +1,8 @@
 "use strict";
 // Ordinary ZIP, with explicit project discovery. Only the validated transitive closure is
 // installed. Read access is provided by one snapshot lease or by this immutable ZIP buffer.
-globalThis.AtriumProjectArchive = (() => {
-  const G=globalThis, side=()=>G.AtriumImportSidecars, Z=()=>G.AtriumZip;
+globalThis.WaffleProjectArchive = (() => {
+  const G=globalThis, side=()=>G.WaffleImportSidecars, Z=()=>G.WaffleZip;
   const bounds=Object.freeze({entries:10000,entryBytes:256*1048576,totalBytes:512*1048576,ratio:400});
   const decode = new TextDecoder("utf-8",{fatal:true}), encode=new TextEncoder();
   const fail = message=>{throw Error(message);};
@@ -12,14 +12,14 @@ globalThis.AtriumProjectArchive = (() => {
   const HEX=/^[a-f0-9]{64}$/;
   function portable(path) {
     side().pathName(path);
-    G.AtriumFormat2?.portablePath(path);
+    G.WaffleFormat2?.portablePath(path);
     const parts=path.split("/");
     check(parts.every(p=>encode.encode(p).length<=255 && !/[<>"|?*]/.test(p) && !/[ .]$/.test(p) &&
       !/^(?:aux|com[1-9¹²³]|con|lpt[1-9¹²³]|nul|prn|conin\$|conout\$)(?:\.|$)/i.test(p) &&
       !/^git~[1-9]$/i.test(p)), "Nonportable ZIP member: "+path);
     return path;
   }
-  const fold=s=>G.AtriumFormat2?.pathKey(s)||s.normalize("NFC").toUpperCase().toLowerCase();
+  const fold=s=>G.WaffleFormat2?.pathKey(s)||s.normalize("NFC").toUpperCase().toLowerCase();
   function zipDirectory(input) {
     const data=bytes(input);
     check(data.length>=22 && data.length<=bounds.totalBytes, "Invalid project ZIP size.");
@@ -78,7 +78,7 @@ globalThis.AtriumProjectArchive = (() => {
             result.set(value,offset);offset+=value.length;}check(offset===e.size,"Truncated ZIP entry: "+path);}
           finally{await reader.cancel().catch(()=>{});}
         }else{
-          const format=G.AtriumImportFormats || await G.AtriumLazy.need("AtriumImportFormats");
+          const format=G.WaffleImportFormats || await G.WaffleLazy.need("WaffleImportFormats");
           result=format.inflate(payload,e.size,e.size);
         }
       }
@@ -101,7 +101,7 @@ globalThis.AtriumProjectArchive = (() => {
   // Keep physical member bytes for the archive; the codec separately canonicalizes logical
   // text, checks package/asset identities and follows immutable released snapshots.
   async function verifyClosure({manifestPath,read,readBatch,original,signal,onManifest,onNative,loadModels}) {
-    const verifier=G.AtriumFormat2Closure || await G.AtriumLazy.need("AtriumFormat2Closure");
+    const verifier=G.WaffleFormat2Closure || await G.WaffleLazy.need("WaffleFormat2Closure");
     const files=new Map(),indexes=new Map();let total=0;
     function remember(path,value) {
       signal?.throwIfAborted();
@@ -110,7 +110,7 @@ globalThis.AtriumProjectArchive = (() => {
       check(data.length<=bounds.entryBytes && total<=bounds.totalBytes && files.size<bounds.entries,"The saved closure exceeds the project ZIP limit.");
       files.set(path,data);return data;
     }
-    const manifest=G.AtriumFormat2Model.parse(await remember(manifestPath,await read(manifestPath,{signal})),{kind:"project"});
+    const manifest=G.WaffleFormat2Model.parse(await remember(manifestPath,await read(manifestPath,{signal})),{kind:"project"});
     onManifest?.(manifest);
     const checked=await verifier.verify(manifest,async(path,ref)=>{
       signal?.throwIfAborted();
@@ -124,7 +124,7 @@ globalThis.AtriumProjectArchive = (() => {
         const values=await readBatch(paths,{signal});
         return paths.map((path,index)=>remember(path,values[index]));
       }),
-      verifyModel:G.AtriumFormat2Models || loadModels ? undefined : async(gzip,{byteLength})=>{
+      verifyModel:G.WaffleFormat2Models || loadModels ? undefined : async(gzip,{byteLength})=>{
       check(Number.isSafeInteger(byteLength) && byteLength>=0 && byteLength<=bounds.entryBytes,"Invalid uncompressed model length.");
       const reader=new Blob([gzip]).stream().pipeThrough(new DecompressionStream("gzip")).getReader(),result=new Uint8Array(byteLength);
       let pos=0;try{for(;;){signal?.throwIfAborted();const v=await reader.read();if(v.done)break;

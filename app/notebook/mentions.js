@@ -1,7 +1,7 @@
 "use strict";
 // Shared @mention completion, resolution, input popover and jump-and-highlight across notes,
 // review comments and to-do lists. Pure model helpers work headless in Node tests.
-globalThis.AtriumMentions = (() => {
+globalThis.WaffleMentions = (() => {
   const G = globalThis;
   const TRIGGER = /(?:^|[^\w@])@([\p{L}\p{N}._-]*)$/u;
   const MENTION = /(^|[^\w@])@([\p{L}\p{N}][\p{L}\p{N}._-]{0,39})/gu;
@@ -44,20 +44,20 @@ globalThis.AtriumMentions = (() => {
   }
 
   function pinsOf(item, def, kind) {
-    if (G.Atrium?.pins) return G.Atrium.pins(item, def, kind);
+    if (G.Waffle?.pins) return G.Waffle.pins(item, def, kind);
     return def?.symbol?.pins || def?.footprint?.pads || [];
   }
 
   function pinNetOf(project, doc, defs, item, pin, host) {
     if (doc.kind === "pcb") return item.pinNets?.[pin.number] || pin.net || "";
     try {
-      const nets = G.Atrium?.sheetNets?.(project, doc, defs, host);
+      const nets = G.Waffle?.sheetNets?.(project, doc, defs, host);
       return nets?.byPin?.get(item.id + "/" + pin.number) || "";
     } catch { return ""; }
   }
 
   function linkFor(project, objectId) {
-    const L = G.AtriumLinkRecord;
+    const L = G.WaffleLinkRecord;
     return L?.id?.(project?.id) && L?.id?.(objectId) ? L.format({projectId: project.id, objectId}) : null;
   }
 
@@ -84,9 +84,9 @@ globalThis.AtriumMentions = (() => {
           put(item.text || item.name, {docId: d.id, itemId: item.id, docName: d.name});
         else if (item.net) put(item.net, {docId: d.id, itemId: item.id, docName: d.name});
       }
-      if (d.kind === "schematic" && G.Atrium?.sheetNets) {
+      if (d.kind === "schematic" && G.Waffle?.sheetNets) {
         try {
-          const sn = G.Atrium.sheetNets(project, d, defs, host);
+          const sn = G.Waffle.sheetNets(project, d, defs, host);
           for (const n of sn?.nets || []) put(n.name || n, {docId: d.id, docName: d.name});
         } catch {}
       }
@@ -104,10 +104,10 @@ globalThis.AtriumMentions = (() => {
       seen.add(k);
       out.push({name, detail});
     };
-    for (const p of G.AtriumCollabPresence?.people?.() || []) add(p.name, p.detail || "Collaborator");
-    const displayName = G.AtriumPref?.get?.("collab.displayName", "");
+    for (const p of G.WaffleCollabPresence?.people?.() || []) add(p.name, p.detail || "Collaborator");
+    const displayName = G.WafflePref?.get?.("collab.displayName", "");
     if (displayName) add(displayName, "You");
-    const rcAuthor = G.AtriumReviewComments?.author?.();
+    const rcAuthor = G.WaffleReviewComments?.author?.();
     if (rcAuthor && rcAuthor !== "Reviewer") add(rcAuthor, "Reviewer");
     for (const rec of Object.values(project?.review?.records || {})) {
       if (rec?.author) add(rec.author, "Comment author");
@@ -136,7 +136,7 @@ globalThis.AtriumMentions = (() => {
     return best;
   }
 
-  function complete(project, doc, query = "", {kinds = null, limit = 10, host = G.AtriumNavHost} = {}) {
+  function complete(project, doc, query = "", {kinds = null, limit = 10, host = G.WaffleNavHost} = {}) {
     if (!project) return [];
     const q = lower(String(query ?? "").replace(/^@/, ""));
     const allow = kinds ? new Set(kinds) : null;
@@ -240,7 +240,7 @@ globalThis.AtriumMentions = (() => {
     }
 
     if (ok("view")) {
-      const views = G.AtriumSavedViews?.list?.(project) ?? project.savedViews ?? [];
+      const views = G.WaffleSavedViews?.list?.(project) ?? project.savedViews ?? [];
       for (const v of views) {
         if (!v?.name) continue;
         const docName = project.documents?.find(d => d.id === v.documentId)?.name || "";
@@ -259,7 +259,7 @@ globalThis.AtriumMentions = (() => {
     }
 
     if (ok("slide")) {
-      const slides = G.AtriumSlides?.list?.(project) ?? project.slides ?? [];
+      const slides = G.WaffleSlides?.list?.(project) ?? project.slides ?? [];
       for (const s of slides) {
         if (!s?.name) continue;
         const docId = s.source?.documentId;
@@ -294,7 +294,7 @@ globalThis.AtriumMentions = (() => {
     return candidates.slice(0, limit).map(c => c.row);
   }
 
-  function resolveTarget(project, doc, token, host = G.AtriumNavHost) {
+  function resolveTarget(project, doc, token, host = G.WaffleNavHost) {
     const raw = String(token ?? "").replace(/^@+/, "").trim();
     if (!project || !raw) return null;
     const key = lower(raw);
@@ -346,13 +346,13 @@ globalThis.AtriumMentions = (() => {
     }
 
     // 5. Saved views & slides
-    const views = G.AtriumSavedViews?.list?.(project) ?? project.savedViews ?? [];
+    const views = G.WaffleSavedViews?.list?.(project) ?? project.savedViews ?? [];
     const view = views.find(v => lower(v?.name) === key);
     if (view) {
       const href = linkFor(project, view.id);
       return {kind: "savedView", objectId: view.id, docId: view.documentId, label: view.name, ...(href ? {href} : {})};
     }
-    const slides = G.AtriumSlides?.list?.(project) ?? project.slides ?? [];
+    const slides = G.WaffleSlides?.list?.(project) ?? project.slides ?? [];
     const slide = slides.find(s => lower(s?.name) === key);
     if (slide) {
       const href = linkFor(project, slide.id);
@@ -368,7 +368,7 @@ globalThis.AtriumMentions = (() => {
   let activePulse = null, pulseRaf = 0;
 
   function motionFull() {
-    try { if (G.AtriumMotion?.level) return G.AtriumMotion.level() === "full"; } catch {}
+    try { if (G.WaffleMotion?.level) return G.WaffleMotion.level() === "full"; } catch {}
     const m = G.document?.documentElement?.getAttribute?.("data-motion");
     if (m === "full") return true;
     if (m === "reduce" || m === "off") return false;
@@ -394,7 +394,7 @@ globalThis.AtriumMentions = (() => {
     ctx.lineWidth = (2.2 * (1 - t) + 0.8) * px;
     ctx.globalAlpha = (1 - t) * 0.9;
     ctx.beginPath();
-    if (G.AtriumReviewComments?.roundBox) G.AtriumReviewComments.roundBox(ctx, x0 - pad, y0 - pad, x1 + pad, y1 + pad, r);
+    if (G.WaffleReviewComments?.roundBox) G.WaffleReviewComments.roundBox(ctx, x0 - pad, y0 - pad, x1 + pad, y1 + pad, r);
     else ctx.rect(x0 - pad, y0 - pad, x1 - x0 + 2 * pad, y1 - y0 + 2 * pad);
     ctx.stroke();
     ctx.restore();
@@ -426,26 +426,26 @@ globalThis.AtriumMentions = (() => {
 
     if (target.kind === "savedView" || target.kind === "slide") {
       const feature = target.kind === "slide" ? "slides" : "savedViews";
-      if (G.AtriumPrefs?.get?.("butter.links") === true && G.AtriumLinksDesktop?.reveal) {
-        const res = await G.AtriumLinksDesktop.reveal({
+      if (G.WafflePrefs?.get?.("butter.links") === true && G.WaffleLinksDesktop?.reveal) {
+        const res = await G.WaffleLinksDesktop.reveal({
           kind: target.kind, projectId: project.id, objectId: target.objectId, documentId: target.docId, label: target.label
         }, host, {focus: opts.focus !== false});
         if (!res || res.status === "ready" || res.status === "partial") return true;
       }
-      if (G.AtriumPrefs?.get?.("butter." + feature) === true && G.AtriumLazy?.modules?.().includes("AtriumButterEditor")) {
-        const be = G.AtriumButterEditor || await G.AtriumLazy.need("AtriumButterEditor");
+      if (G.WafflePrefs?.get?.("butter." + feature) === true && G.WaffleLazy?.modules?.().includes("WaffleButterEditor")) {
+        const be = G.WaffleButterEditor || await G.WaffleLazy.need("WaffleButterEditor");
         const out = (await be.apply("butter." + feature + ".apply", {id: target.objectId}))?.result;
         if (out?.status === "ready" || out?.status === "partial") return true;
       }
       const viewRecord = target.kind === "savedView"
-        ? (G.AtriumSavedViews?.find?.(project, target.objectId) ?? project.savedViews?.find(v => v.id === target.objectId))
+        ? (G.WaffleSavedViews?.find?.(project, target.objectId) ?? project.savedViews?.find(v => v.id === target.objectId))
         : null;
       const docId = viewRecord?.documentId || target.docId;
       if (!docId) return false;
       await host.selectDocument?.(docId);
-      if (viewRecord?.camera && G.AtriumSavedViews?.restore) {
-        const cam = G.AtriumSavedViews.restore(viewRecord.camera);
-        if (G.AtriumCamera?.flyTo) G.AtriumCamera.flyTo(cam);
+      if (viewRecord?.camera && G.WaffleSavedViews?.restore) {
+        const cam = G.WaffleSavedViews.restore(viewRecord.camera);
+        if (G.WaffleCamera?.flyTo) G.WaffleCamera.flyTo(cam);
         else host.view?.()?.restoreCamera?.(cam);
       }
       host.redraw?.();
@@ -455,30 +455,30 @@ globalThis.AtriumMentions = (() => {
     if (target.kind === "net") {
       const doc = project.documents?.find(d => d.id === (target.docId || host.currentId?.())) ||
         project.documents?.find(d => d.items?.some(i => i.net === target.net || i.text === target.net || i.name === target.net));
-      if (doc && G.AtriumNoteFields?.follow) {
+      if (doc && G.WaffleNoteFields?.follow) {
         const defs = defsMap(project, host);
-        const netBox = G.AtriumCrossProbe?.netObjects?.(doc, defs, target.net)?.box;
+        const netBox = G.WaffleCrossProbe?.netObjects?.(doc, defs, target.net)?.box;
         if (doc.id !== host.currentId?.()) await host.selectDocument?.(doc.id);
         host.setHighlight?.(target.net);
         const item = target.itemId && doc.items?.find(i => i.id === target.itemId);
-        const box = netBox || (item && G.AtriumNavCommon?.itemBox?.(doc, defs, item));
-        const view = host.view?.(), canvas = host.canvas?.(), nav = G.AtriumNavCommon;
+        const box = netBox || (item && G.WaffleNavCommon?.itemBox?.(doc, defs, item));
+        const view = host.view?.(), canvas = host.canvas?.(), nav = G.WaffleNavCommon;
         if (box && view && canvas && nav) {
           const cam = nav.cameraFor(box, canvas.clientWidth, canvas.clientHeight, view.camera(), {maxFactor: 4});
-          if (G.AtriumCamera?.flyTo) G.AtriumCamera.flyTo(cam, {view, canvas});
+          if (G.WaffleCamera?.flyTo) G.WaffleCamera.flyTo(cam, {view, canvas});
           else view.restoreCamera(cam);
         }
         host.redraw?.();
         if (box) pulse(host, doc.id, box);
         return true;
       }
-      if (target.binding && G.AtriumNoteFields?.follow) return G.AtriumNoteFields.follow(host, {...target, raw: target.net, field: "net"});
+      if (target.binding && G.WaffleNoteFields?.follow) return G.WaffleNoteFields.follow(host, {...target, raw: target.net, field: "net"});
       if (target.net) { host.setHighlight?.(target.net); return true; }
       return false;
     }
 
-    if (G.AtriumNoteFields?.follow) {
-      return G.AtriumNoteFields.follow(host, {
+    if (G.WaffleNoteFields?.follow) {
+      return G.WaffleNoteFields.follow(host, {
         docId: target.docId,
         itemId: target.itemId,
         signalId: target.signalId,
@@ -506,8 +506,8 @@ globalThis.AtriumMentions = (() => {
     el.setAttribute("aria-controls", list.id);
 
     let items = [], active = 0, match = null, blurTimer = 0, picking = false, tracking = false;
-    const resolveProject = () => typeof opts.project === "function" ? opts.project() : (opts.project || opts.host?.project?.() || G.AtriumNavHost?.project?.());
-    const resolveDoc = () => typeof opts.doc === "function" ? opts.doc() : (opts.doc || opts.host?.doc?.() || G.AtriumNavHost?.doc?.());
+    const resolveProject = () => typeof opts.project === "function" ? opts.project() : (opts.project || opts.host?.project?.() || G.WaffleNavHost?.project?.());
+    const resolveDoc = () => typeof opts.doc === "function" ? opts.doc() : (opts.doc || opts.host?.doc?.() || G.WaffleNavHost?.doc?.());
 
     const onViewport = () => {
       if (list.hidden) return;
@@ -534,7 +534,7 @@ globalThis.AtriumMentions = (() => {
     }
 
     function place() {
-      if (G.AtriumLayer?.attach) G.AtriumLayer.attach(list, el, {leave: hide});
+      if (G.WaffleLayer?.attach) G.WaffleLayer.attach(list, el, {leave: hide});
       else if (!list.isConnected) doc.body.append(list);
       const r = el.getBoundingClientRect?.();
       if (!r) return;
@@ -549,7 +549,7 @@ globalThis.AtriumMentions = (() => {
       const lw = list.offsetWidth || 240, lh = list.offsetHeight || 160;
       const x = Math.max(8, Math.min(r.left, vw - lw - 8));
       const y = openBelow ? r.bottom + 2 : Math.max(safeTop, r.top - 2 - lh);
-      if (G.AtriumLayer?.at) G.AtriumLayer.at(list, Math.round(x), Math.round(y));
+      if (G.WaffleLayer?.at) G.WaffleLayer.at(list, Math.round(x), Math.round(y));
       else { list.style.left = Math.round(x) + "px"; list.style.top = Math.round(y) + "px"; }
       track(true);
     }
@@ -589,7 +589,7 @@ globalThis.AtriumMentions = (() => {
       if (!m) { hide(); return; }
       const project = resolveProject();
       if (!project) { hide(); return; }
-      const rows = complete(project, resolveDoc(), m[1], {kinds: opts.kinds, limit: opts.limit ?? 10, host: opts.host || G.AtriumNavHost});
+      const rows = complete(project, resolveDoc(), m[1], {kinds: opts.kinds, limit: opts.limit ?? 10, host: opts.host || G.WaffleNavHost});
       if (!rows.length) { hide(); return; }
       match = {start: caret - (m[1].length + 1), end: caret};
       items = rows;

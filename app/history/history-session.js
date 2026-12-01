@@ -2,8 +2,8 @@
 
 // Read-only history views and guarded restore use the same Undo tree in the editor and a
 // bound, disposable MCP project. A preview is a receipt for the changes actually reviewed.
-globalThis.AtriumHistorySession = (() => {
-  const G = globalThis, U = () => G.AtriumUndoStore;
+globalThis.WaffleHistorySession = (() => {
+  const G = globalThis, U = () => G.WaffleUndoStore;
   const copy = value => JSON.parse(JSON.stringify(value));
   const key = mark => String(mark.id);
   const documents = model => model.documents.map(d => ({id:d.id, kind:d.kind, name:d.name, count:d.items.length}));
@@ -32,7 +32,7 @@ globalThis.AtriumHistorySession = (() => {
       return target;
     }
     function entry(mark, previous) {
-      const change = previous && G.AtriumHistoryPanel.label(previous, mark);
+      const change = previous && G.WaffleHistoryPanel.label(previous, mark);
       return {id:key(mark), label:change?.label || "Start", time:mark.time ?? null, documents:change?.docs || [],
         count:change?.count ?? 0};
     }
@@ -57,7 +57,7 @@ globalThis.AtriumHistorySession = (() => {
       const view = U().viewState(target.live ? baseline : target);
       if (!view) throw Error("This history step has expired.");
       const model = view.project();
-      const reviewed = G.AtriumHistoryEdits.plan(owner, model, view.peers);
+      const reviewed = G.WaffleHistoryEdits.plan(owner, model, view.peers);
       const id = String(++sequence);
       receipts.set(id, {target, baseline, reviewed});
       if (receipts.size > 16) receipts.delete(receipts.keys().next().value);
@@ -67,7 +67,7 @@ globalThis.AtriumHistorySession = (() => {
     function compare(args) {
       const target = state(args.step), model = U().viewState(target)?.project();
       if (!model) throw Error("This history step has expired.");
-      const ops = G.AtriumProposal.diff(model,owner), documentIds = [...new Set(ops.map(op => op.document).filter(Boolean))];
+      const ops = G.WaffleProposal.diff(model,owner), documentIds = [...new Set(ops.map(op => op.document).filter(Boolean))];
       return {step:key(target), documentIds, ...page(ops.map(op => ({
         op:op.op, target:op.target, documentId:op.document ?? null, id:op.id ?? op.value?.id ?? null, path:op.path ?? null
       })),args)};
@@ -77,10 +77,10 @@ globalThis.AtriumHistorySession = (() => {
       const branch = i < 0 ? lists.branches.find(branch => branch.trees.includes(target)) : null;
       const previous = i < 0 ? branch.trees[branch.trees.indexOf(target)-1] || branch.fork : lists.list[i-1];
       if (!previous) return {step:key(target), scene:null};
-      const info = G.AtriumHistoryPanel.label(previous, target);
+      const info = G.WaffleHistoryPanel.label(previous, target);
       const did = args.documentId || info.docs[0]?.id;
       const doc = host.docById(did) || info.docs.find(d => d.id === did);
-      const changes = G.AtriumVisualHistory.affected(info,did);
+      const changes = G.WaffleVisualHistory.affected(info,did);
       const rows = changes.before.length + changes.after.length;
       const take = 250, before = changes.before.slice(0,take), after = changes.after.slice(0,take);
       let bounds = null;
@@ -90,8 +90,8 @@ globalThis.AtriumHistorySession = (() => {
         const defs = new Map(ids.size ? (U().libraryAt(mark) || [])
           .filter(def => ids.has(def.id)).map(def => [def.id,def]) : []);
         for (const item of items) {
-          const box = G.AtriumNavCommon.itemBox(doc,defs,item);
-          if (box) bounds = G.AtriumNavCommon.union(bounds,box);
+          const box = G.WaffleNavCommon.itemBox(doc,defs,item);
+          if (box) bounds = G.WaffleNavCommon.union(bounds,box);
         }
       }
       return {step:key(target), total:rows, partial:before.length + after.length < rows,
@@ -100,7 +100,7 @@ globalThis.AtriumHistorySession = (() => {
     function restore(args, fork = false) {
       const project = check(), receipt = receipts.get(args.receipt);
       if (!receipt) throw Error("Prepare a fresh history preview before restoring.");
-      const result = G.AtriumHistoryEdits.reviewedRestore(host, U(), {
+      const result = G.WaffleHistoryEdits.reviewedRestore(host, U(), {
         keep:fork, project, mark:{fileSession:file}, baseline:receipt.baseline,
         read:receipt.target.live ? receipt.baseline : receipt.target, stale:() => check() !== project,
         plan:receipt.reviewed, label:fork ? "Fork history" : "Restore history", anchor:receipt.target});
@@ -117,7 +117,7 @@ globalThis.AtriumHistorySession = (() => {
   function open(snapshot) {
     const project = copy(snapshot), history = [], future = [], fileSession = {};
     let revision = 0;
-    G.Atrium.validate(project);
+    G.Waffle.validate(project);
     U().reset(project);
     const host = {
       project:() => project, fileSession:() => fileSession, revision:() => revision, undoSteps:() => ({history,future}),

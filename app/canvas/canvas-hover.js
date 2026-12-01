@@ -2,7 +2,7 @@
 // Passive canvas cards share one deadline clock, one visible owner and one fit
 // decision. Presenters provide their own hit tests, interaction rules, side
 // priority, obstacles and existing card faces.
-globalThis.AtriumCanvasHover = (() => {
+globalThis.WaffleCanvasHover = (() => {
   const G = globalThis, doc = G.document;
   const adapters = new Map(), requests = new Map();
   const priority = ["problem", "insight", "connection", "object"];
@@ -175,7 +175,7 @@ globalThis.AtriumCanvasHover = (() => {
     for (const name of ["document", "replace", "panes", "change", "folder-owner"]) h.on(name, () => dismiss(name));
   }
   if (doc?.body) {
-    G.AtriumNavCommon?.ready?.(attach);
+    G.WaffleNavCommon?.ready?.(attach);
     const stop = () => dismiss();
     doc.addEventListener("pointerout", leaveCanvas, {capture: true, passive: true});
     doc.addEventListener("pointerdown", e => { if (!contains(e.target)) dismiss(); }, true);

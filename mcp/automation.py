@@ -86,7 +86,7 @@ ECO_FILTER = {"type": "array", "maxItems": 5000, "uniqueItems": True, "items": {
               "description": "Change IDs, actions (addComponent, removeComponent, ref, value, footprint, param, link, addNet, renameNet, removeNet, padNet, netClass, diffPair, room) or groups."}
 
 ERC_CLASSES = ["Fatal", "Error", "Warning", "Info"]
-# Loaded into each script's own context so AtriumAPI can reach checks and outputs.
+# Loaded into each script's own context so WaffleAPI can reach checks and outputs.
 SCRIPT_MODULES = ("model", "parts", "rules", "blocks", "stackup", "connectivity", "spatial", "pcb-appearance", "erc", "annotate",
                   "polygon-pour", "drc", "drc-pours", "length", "api", "scripting")
 FAB_KINDS = ["gerber", "drill", "drillmap", "drillreport", "pnp", "assembly", "readme"]
@@ -700,7 +700,7 @@ class Automation:
                                "description": "Indexes from a plan to create (default every new one)."},
                   mode=ai_mode, source_sha256=SHA), (), "edit")
         tool("run_script", "Run script code headlessly against a copy of the project in a fresh, isolated JavaScript context with a time limit. "
-             "The code is the body of an async function receiving api (AtriumAPI v1), console and args; edits made through api.transaction are proposed. "
+             "The code is the body of an async function receiving api (WaffleAPI v1), console and args; edits made through api.transaction are proposed. "
              "Returns the log and the returned value.",
              dict(code={"type": "string", "minLength": 1, "maxLength": 200000}, args={"type": ["object", "array", "string", "number", "boolean", "null"]},
                   timeout_ms={"type": "integer", "minimum": 100, "maximum": 60000}, **edit), ["code"], "edit")
@@ -1693,7 +1693,7 @@ class Automation:
         import extensions as EXT
         from board_runner import MODULES
         needs = self.js("notebook_modules", a, modules=("notebook",))[0]["names"]
-        readers = {"AtriumCalculations": "calculations", "AtriumSheetWidgets": "sheet-widgets", "AtriumTableVisual": "table-visual", "AtriumMarkup": "review-notes-model"}
+        readers = {"WaffleCalculations": "calculations", "WaffleSheetWidgets": "sheet-widgets", "WaffleTableVisual": "table-visual", "WaffleMarkup": "review-notes-model"}
         modules = ("notebook",) + tuple(readers[name] for name in needs if readers.get(name) in MODULES)
         result = self.js("list_notebook", a, modules=modules)[0]
         ext_items = result.pop("ext_items", ())
@@ -2502,7 +2502,7 @@ class Automation:
     def tool_resolve_comment(self, a):
         return __import__("review").resolve_comment(self, a)
 
-    # Design diff (diff_designs.py): two revisions through AtriumDiff; design text under untrusted_design_text.
+    # Design diff (diff_designs.py): two revisions through WaffleDiff; design text under untrusted_design_text.
     def tool_diff_designs(self, a):
         return __import__("diff_designs").diff_designs(self, a)
 

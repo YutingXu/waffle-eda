@@ -1,8 +1,8 @@
 "use strict";
-globalThis.AtriumGroupLibraryUI = (() => {
-  const G = globalThis, Core = G.AtriumGroupLibrary, Local = G.AtriumGroupLocal;
-  const AtriumI18n = G.AtriumI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
-  const t = AtriumI18n.define({
+globalThis.WaffleGroupLibraryUI = (() => {
+  const G = globalThis, Core = G.WaffleGroupLibrary, Local = G.WaffleGroupLocal;
+  const WaffleI18n = G.WaffleI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
+  const t = WaffleI18n.define({
     "group.naming.name": "Naming conventions",
     "group.naming.propose": "Propose naming conventions…",
     "group.naming.source": "Project naming styles, dictionary and choices",
@@ -30,7 +30,7 @@ globalThis.AtriumGroupLibraryUI = (() => {
     "group.naming.never.bus": "Excluded bus stems",
     "group.naming.never.kinds": "Excluded suggestion types"
   });
-  const ui = G.AtriumLibrary.ui, el = ui.el, btn = ui.button;
+  const ui = G.WaffleLibrary.ui, el = ui.el, btn = ui.button;
   let sharing, view, member;
   const project = ctx => ctx.currentProject ? ctx.currentProject() : ctx.project;
   function displayName(name) {
@@ -80,10 +80,10 @@ globalThis.AtriumGroupLibraryUI = (() => {
   }
   function sharingProtocol() {
     let transport;
-    const sync = G.AtriumGroupSync.create({current: Local.current,
+    const sync = G.WaffleGroupSync.create({current: Local.current,
       accept: (info, items, from) => Local.edit(info, group => group.receive(items), from),
       send: body => transport?.send(body), offered: () => view?.refresh(),
-      error: message => { if (view) view.report(message); else G.AtriumNavHost?.info?.(message); }});
+      error: message => { if (view) view.report(message); else G.WaffleNavHost?.info?.(message); }});
     const channel = {sync, handlers: {receive: sync.receive, opened: sync.refresh, offline: sync.disconnect,
       left: sync.left, ended: stopSharing, state(s, detail) {
         if (!["open", "connecting", "offline", "error", "ended"].includes(s)) return;
@@ -97,7 +97,7 @@ globalThis.AtriumGroupLibraryUI = (() => {
   }
   function session() {
     if (sharing) return sharing.sync;
-    const live = G.AtriumCollabLive;
+    const live = G.WaffleCollabLive;
     if (!live?.session()?.t) throw Error("Start or join a live session first.");
     const channel = sharingProtocol();
     channel.attach(live.bindGroupLibrary(channel.handlers)); return channel.sync;
@@ -107,13 +107,13 @@ globalThis.AtriumGroupLibraryUI = (() => {
     if (connecting || sharing) throw Error("Stop the current library connection first.");
     connecting = true;
     try {
-      if (!G.AtriumCollabTransport) await G.AtriumLazy.need("AtriumCollabTransport");
-      const invite = raw ? G.AtriumGroupSync.parseInvitation(raw) : null;
+      if (!G.WaffleCollabTransport) await G.WaffleLazy.need("WaffleCollabTransport");
+      const invite = raw ? G.WaffleGroupSync.parseInvitation(raw) : null;
       info = invite?.info || info;
       if (!info) throw Error("Choose a group library or paste an invitation.");
       await Local.edit(info, () => {});
       const channel = sharingProtocol();
-      const transport = await G.AtriumGroupSync.room(info, invite, channel.handlers);
+      const transport = await G.WaffleGroupSync.room(info, invite, channel.handlers);
       channel.room = true; channel.attach(transport); channel.sync.select(info.id);
       return info;
     } finally { connecting = false; }
@@ -137,7 +137,7 @@ globalThis.AtriumGroupLibraryUI = (() => {
       }
       return "Git files saved in the selected checkout.";
     }
-    const zip = G.AtriumZip || await G.AtriumLazy.need("AtriumZip");
+    const zip = G.WaffleZip || await G.WaffleLazy.need("WaffleZip");
     return await ctx.exportFile("group-library-git.zip", zip.create(files)) ? "Extract the Git files in your checkout, then commit them with Git." : "";
   }
   function chooseCheckout() {
@@ -213,14 +213,14 @@ globalThis.AtriumGroupLibraryUI = (() => {
     return section;
   }
   function namingProposalDialog(ctx, info, author, done) {
-    const p = project(ctx), proposals = G.AtriumNetIntentIndex, data = proposals.groupProposal(p);
+    const p = project(ctx), proposals = G.WaffleNetIntentIndex, data = proposals.groupProposal(p);
     const prior = Local.current(info.id).library().naming;
     const d = ui.dialog(t("group.naming.propose"), "lib-small"), status = note(""), noteInput = makeInput("Change summary", 240);
     status.setAttribute("role", "status");
     const submit = btn("Submit proposal", async () => {
       submit.disabled = true;
       try {
-        if (project(ctx) !== p || G.AtriumLibraryStore.canonical(proposals.groupProposal(p)) !== G.AtriumLibraryStore.canonical(data)) {
+        if (project(ctx) !== p || G.WaffleLibraryStore.canonical(proposals.groupProposal(p)) !== G.WaffleLibraryStore.canonical(data)) {
           throw Error("The project naming conventions changed. Open the proposal again.");
         }
         await Local.edit(info, g => g.proposeConventions(data,
@@ -251,13 +251,13 @@ globalThis.AtriumGroupLibraryUI = (() => {
       body.append(namingSummary(rev.conventions, t("group.naming.incoming")));
     } else {
       if (!rev.def) body.append(note("This proposal removes the component from the group library. Placed project copies keep their definition."));
-      body.append(G.AtriumLibraryDiff.visualChanges(before, after));
+      body.append(G.WaffleLibraryDiff.visualChanges(before, after));
       const credit = attribution(after), previous = attribution(before);
       if (credit) body.append(note("Source attribution · " + credit));
       if (previous && previous !== credit) body.append(note("Previous source attribution · " + previous));
       const compared = new Set(["id", "rev", "symbol", "footprint", "model3d", "name", "prefix", "value", "category", "description", "state", "parameters"]);
       const other = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(k => !compared.has(k) &&
-        G.AtriumLibraryStore.canonical(before[k]) !== G.AtriumLibraryStore.canonical(after[k]));
+        G.WaffleLibraryStore.canonical(before[k]) !== G.WaffleLibraryStore.canonical(after[k]));
       if (other.length) body.append(note("Changed component fields · " + other.join(", ")));
     }
     const identityChecks = review.identities || [], authorStatus = group.identityStatus(rev);
@@ -304,7 +304,7 @@ globalThis.AtriumGroupLibraryUI = (() => {
     await Local.restore();
     const d = ui.dialog("Group library", "ld-dialog group-dialog"), body = el("div", null, "ld-body"), foot = el("div", null, "lib-actions");
     d.dataset.returnFocus = "opener";
-    const library = el("select"), memberName = makeInput("Your display name", 80, displayName() || G.AtriumPref?.get?.("collab.displayName") || "");
+    const library = el("select"), memberName = makeInput("Your display name", 80, displayName() || G.WafflePref?.get?.("collab.displayName") || "");
     const status = note(""), createName = makeInput("New group name", 120); status.setAttribute("role", "status");
     const who = () => Local.member(displayName(memberName.value));
     let chosen = initial || Local.libraries()[0]?.id, limit = 40, loading = 0;
@@ -325,7 +325,7 @@ globalThis.AtriumGroupLibraryUI = (() => {
     controls.append(myKey);
     const createRow = el("div", null, "group-actions"), newGroup = btn("Create group", () => run(async () => {
       const name = createName.value.trim(); if (!name) { createName.focus(); throw Error("Enter a name for the group library."); }
-      const info = {id: "group-" + G.Atrium.id(), name};
+      const info = {id: "group-" + G.Waffle.id(), name};
       await Local.edit(info, () => {}); chosen = info.id; createName.value = "";
     }));
     createRow.append(ui.label("New group name", createName), newGroup); controls.append(createRow);
@@ -369,13 +369,13 @@ globalThis.AtriumGroupLibraryUI = (() => {
           }));
         }
       }
-      if (!sharing?.room && G.AtriumCollabLive?.session()?.t) {
+      if (!sharing?.room && G.WaffleCollabLive?.session()?.t) {
         actions.append(click("Find groups in session", () => session().refresh()));
         if (g && sync?.selected() !== g.info.id) actions.append(click("Share this group in session", () => session().select(g.info.id)));
         if (sync?.selected()) actions.append(click("Stop sharing", stopSharing));
       } else if (!sharing?.room) actions.append(click("Project live session…", async () => {
-        if (!G.AtriumCollabLive) await G.AtriumLazy.need("AtriumCollabPresence");
-        G.AtriumCollabLive.dialog();
+        if (!G.WaffleCollabLive) await G.WaffleLazy.need("WaffleCollabPresence");
+        G.WaffleCollabLive.dialog();
       }));
       if (sync && !sharing?.room) for (const [id, info] of new Map([...sync.offers.values()].map(i => [i.id, i]))) {
         if (id === sync.selected()) continue;
@@ -388,11 +388,11 @@ globalThis.AtriumGroupLibraryUI = (() => {
         const files = await chooseCheckout(); if (files.length) for (const copy of await Core.readGit(files)) await add(copy);
       })];
       if (g) {
-        actions.append(click("Export bundle…", () => ctx.exportFile(g.info.id + ".atrgroup", G.AtriumLibraryStore.serialise(Core.archive(g)))));
+        actions.append(click("Export bundle…", () => ctx.exportFile(g.info.id + ".atrgroup", G.WaffleLibraryStore.serialise(Core.archive(g)))));
         if (typeof G.showDirectoryPicker === "function") git.push(click("Save to Git checkout…", async () => report(await saveGit(ctx, g))));
         git.push(click("Export Git files…", async () => report(await saveGit(ctx, g, true))));
       }
-      actions.append(G.AtriumNavCommon.actionMenu(btn("Git"), git));
+      actions.append(G.WaffleNavCommon.actionMenu(btn("Git"), git));
     }
     async function refresh() {
       if (!d.open || document.visibilityState === "hidden") return;
@@ -439,7 +439,7 @@ globalThis.AtriumGroupLibraryUI = (() => {
     }, {once: true});
     // A live session may have been started by the nested Share dialog.
     d.addEventListener("focusin", () => {
-      const shared = !!G.AtriumCollabLive?.session()?.t;
+      const shared = !!G.WaffleCollabLive?.session()?.t;
       if (view?.dialog !== d || view.hadSession === shared) return;
       view.hadSession = shared;
       refresh();
@@ -449,7 +449,7 @@ globalThis.AtriumGroupLibraryUI = (() => {
       onChoose?.(chosen);
       d.close();
     }, "lib-primary")); d.append(body, foot);
-    view = {dialog: d, refresh, report, hadSession: !!G.AtriumCollabLive?.session()?.t}; ui.show(d); await refresh(); return d;
+    view = {dialog: d, refresh, report, hadSession: !!G.WaffleCollabLive?.session()?.t}; ui.show(d); await refresh(); return d;
   }
   G.addEventListener?.("pagehide", stopSharing);
   return Object.freeze({dialog, restore: Local.restore});

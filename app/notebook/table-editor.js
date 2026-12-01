@@ -1,10 +1,10 @@
 "use strict";
-globalThis.AtriumTableEditor=(()=>{
-  const G=globalThis,T=G.AtriumTableData,X=G.AtriumTableExchange,V=G.AtriumTableVisual,R=G.AtriumTableFormulas;
+globalThis.WaffleTableEditor=(()=>{
+  const G=globalThis,T=G.WaffleTableData,X=G.WaffleTableExchange,V=G.WaffleTableVisual,R=G.WaffleTableFormulas;
   let active;
-  const el=(tag,text)=>AtriumNavCommon.el(tag, text);
+  const el=(tag,text)=>WaffleNavCommon.el(tag, text);
   function open(host,docId,itemId,initialCell){
-    if(G.AtriumPrefs?.get("butter.tables")!==true)return false;
+    if(G.WafflePrefs?.get("butter.tables")!==true)return false;
     active?.close();
     const project=host.project(),doc=host.doc(),get=()=>host.project()===project && host.doc()?.id===docId && host.doc()?.items.find(i=>i.id===itemId);
     if(!T.isItem(get()))return false;
@@ -18,8 +18,8 @@ globalThis.AtriumTableEditor=(()=>{
     const group=(parent,title)=>{const h=el("h3",title);h.className="table-group-title ui-section-title";parent.append(h);};
     const entry=el("div");entry.className="table-entry";entry.append(address,formula);dialog.append(header,toolbar,entry,viewport,status,tools);document.body.append(dialog);
     let syncControls=()=>{},state,display,selected=initialCell,anchor=initialCell,visibleRows=[],windowLayout=null,frame=0,disposed=false,revision=-1,editing=null,queryEpoch=0;
-    const gesture=new AbortController(),readable=()=>!disposed&&dialog.open&&G.AtriumPrefs?.get("butter.tables")===true&&!!get();
-    const identity=()=>G.Atrium.id(),live=()=>readable()&&host.folderProject?.()?.canEdit?.(docId)!==false;
+    const gesture=new AbortController(),readable=()=>!disposed&&dialog.open&&G.WafflePrefs?.get("butter.tables")===true&&!!get();
+    const identity=()=>G.Waffle.id(),live=()=>readable()&&host.folderProject?.()?.canEdit?.(docId)!==false;
     let authoredItem,authoredState,projection,paintQueued=false,entryQueued=false,reveal=false,paintedViewport;
     const text=(r,c)=>String(display?.(r,c)??"");
     const currentSelection=()=>{
@@ -152,7 +152,7 @@ globalThis.AtriumTableEditor=(()=>{
         h.style.cssText="left:"+l.x[c]*px+"px;top:"+headerTop+"px;width:"+(l.x[c+1]-l.x[c])*px+"px;height:"+head+"px";
         const grip=el("span");grip.className="table-resize";grip.title="Resize "+col.title;grip.onpointerdown=e=>{
           e.preventDefault();const start=e.clientX,initial=l.x[c+1]-l.x[c];
-          globalThis.AtriumPointerDrag.follow(grip,e,{end:end=>{if(end?.type!=="pointerup"||!grip.isConnected)return;const size=Math.round(Math.max(4,Math.min(150,initial+(end.clientX-start)/px))*1e6);
+          globalThis.WafflePointerDrag.follow(grip,e,{end:end=>{if(end?.type!=="pointerup"||!grip.isConnected)return;const size=Math.round(Math.max(4,Math.min(150,initial+(end.clientX-start)/px))*1e6);
             apply("Resize table column",{...state,columns:state.columns.map(v=>v.id===col.id?{...v,widthNm:size}:v)});}});
         };h.append(grip);headings.append(h);
       }
@@ -190,7 +190,7 @@ globalThis.AtriumTableEditor=(()=>{
     }
     const contentFor=(type,value,prior)=>{
       if(type==="Rich text"){
-        const body=G.AtriumNotebook.textBody(value),old=prior?.richText;
+        const body=G.WaffleNotebook.textBody(value),old=prior?.richText;
         body.blocks=body.blocks.map((block,i)=>{
           const source=block.runs.map(run=>run.text).join(""),previous=old?.blocks[i];
           if(previous && richBlockSource(previous)===source)return previous;
@@ -199,7 +199,7 @@ globalThis.AtriumTableEditor=(()=>{
             if(!fields.has(run.expression))fields.set(run.expression,[]);
             fields.get(run.expression).push(run);
           }
-          const runs=G.AtriumNotebook.parseInline(source,project,doc).map(run=>{
+          const runs=G.WaffleNotebook.parseInline(source,project,doc).map(run=>{
             if(run.type!=="field")return run;
             return fields.get(run.expression)?.shift()??run;
           });
@@ -208,8 +208,8 @@ globalThis.AtriumTableEditor=(()=>{
         return {kind:"rich",richText:{...(old||body),blocks:body.blocks}};
       }
       if(type==="Math")return {kind:"math",tex:value};
-      if(type==="Design field"){const r=G.AtriumNoteFields.resolve(project,doc,value);return {kind:"field",expression:value,...(r.binding?{binding:r.binding}:{})};}
-      if(type==="Link"){const url=G.AtriumNotebook.safeURL(value);if(!url)throw Error("Enter an HTTP, HTTPS or mail link.");return {kind:"link",label:value,url};}
+      if(type==="Design field"){const r=G.WaffleNoteFields.resolve(project,doc,value);return {kind:"field",expression:value,...(r.binding?{binding:r.binding}:{})};}
+      if(type==="Link"){const url=G.WaffleNotebook.safeURL(value);if(!url)throw Error("Enter an HTTP, HTTPS or mail link.");return {kind:"link",label:value,url};}
       if(type==="Formula"||value.startsWith("="))return (display.formulaReport??R.report(project,doc,get(),{revision,host},state)).bind(value);
       return {kind:"literal",text:value};
     };
@@ -304,7 +304,7 @@ globalThis.AtriumTableEditor=(()=>{
       ["Header columns",()=>apply("Set table header columns",{...state,headerColumns:state.headerColumns?0:T.index(state).columns.get(selected.columnId)+1})],
       ["Banded rows",()=>apply("Toggle banded table rows",{...state,banded:!state.banded})],["Fill down",fill],
       ["Borders",()=>style({borders:{top:"line",right:"line",bottom:"line",left:"line"}})],
-      ["Export CSV",()=>{const csv=X.render(state,null,text,{csvOnly:true});return G.AtriumIO.exportFile("Table.csv",csv);} ]])button(options,label,fn);
+      ["Export CSV",()=>{const csv=X.render(state,null,text,{csvOnly:true});return G.WaffleIO.exportFile("Table.csv",csv);} ]])button(options,label,fn);
     group(options,"Cell");input(options,"Cell fill","#ffffff","color",fill=>style({fill}));input(options,"Text colour","#202020","color",color=>style({color}));
     button(options,"Italic",()=>style({italic:!T.get(state,selected.rowId,selected.columnId)?.style?.italic}));
     button(options,"Wrap text",()=>style({wrap:!T.get(state,selected.rowId,selected.columnId)?.style?.wrap}));
@@ -329,7 +329,7 @@ globalThis.AtriumTableEditor=(()=>{
     group(options,"Column and row");const columnWidth=input(options,"Column width (mm)","","number",v=>apply("Resize table column",{...state,columns:state.columns.map(c=>c.id===selected.columnId?{...c,widthNm:Math.round(Number(v)*1e6)}:c)}));
     const rowHeight=input(options,"Row height (mm)","","number",v=>apply("Resize table row",{...state,rows:state.rows.map(r=>r.id===selected.rowId?{...r,heightNm:Math.round(Number(v)*1e6)}:r)}));
     const columnTitle=input(options,"Column title","","text",title=>apply("Rename table column",{...state,columns:state.columns.map(c=>c.id===selected.columnId?{...c,title}:c)}));
-    const columnUnit=input(options,"Column unit","","text",unit=>{if(unit&&!G.AtriumCalculationCore.units(unit))throw Error("Choose a known quantity unit.");apply("Set table column unit",{...state,columns:state.columns.map(c=>c.id===selected.columnId?{...c,unit}:c)});});
+    const columnUnit=input(options,"Column unit","","text",unit=>{if(unit&&!G.WaffleCalculationCore.units(unit))throw Error("Choose a known quantity unit.");apply("Set table column unit",{...state,columns:state.columns.map(c=>c.id===selected.columnId?{...c,unit}:c)});});
     const columnFilter=input(options,"Column filter","","search",filter=>apply("Filter table column",{...state,columns:state.columns.map(c=>{
       if(c.id!==selected.columnId)return c;const next={...c};if(filter)next.filter=filter;else delete next.filter;return next;
     })}));
@@ -350,7 +350,7 @@ globalThis.AtriumTableEditor=(()=>{
     group(options,"Insert");button(options,"Insert image",async()=>{
       if(!live())return;const at={...selected};
       T.assertEditable(state,at.rowId,at.columnId);
-      const api=await G.AtriumLazy.need("AtriumNotebookImageUI");if(!live())return;
+      const api=await G.WaffleLazy.need("WaffleNotebookImageUI");if(!live())return;
       await api.pickCellImage(host,gesture.signal,(staged,session)=>{
         if(!live())throw Error("The selected table was closed.");
         T.assertEditable(state,at.rowId,at.columnId);
@@ -367,7 +367,7 @@ globalThis.AtriumTableEditor=(()=>{
     button(options,"Open cell link",async()=>{
       const content=T.get(state,selected.rowId,selected.columnId)?.content;
       if(content?.kind!=="link")throw Error("Select a linked cell.");
-      if(content.url)return G.AtriumSheetWidgets.openURL(content.url);
+      if(content.url)return G.WaffleSheetWidgets.openURL(content.url);
       const target=content.target,d=project.documents.find(d=>d.id===target.documentId);
       if(!d)throw Error("The linked document is unavailable.");
       await host.selectDocument?.(d.id);
@@ -390,7 +390,7 @@ globalThis.AtriumTableEditor=(()=>{
       const current=()=>live()&&epoch===queryEpoch&&get()?.widget.state===initial&&(host.revision?.()??0)===rev;
       running=true;
       try{
-        const api=await G.AtriumLazy.need("AtriumTableQuery");
+        const api=await G.WaffleLazy.need("WaffleTableQuery");
         if(!current())return;
         const options={project,revision:rev,getRevision:()=>host.revision?.()??0,defs:host.defs?.(),signal:gesture.signal,isCurrent:current};
         const authored=define?await api.author(initial,{...options,documentId:queryDoc.value,source:querySource.value,
@@ -412,14 +412,14 @@ globalThis.AtriumTableEditor=(()=>{
     }
     function queueQuery(){
       if(!readable() || !authoredState?.query || auto.value!=="on" || running ||
-        latestQuery===revision || G.AtriumPower?.visible()===false || queryJob?.current())return;
+        latestQuery===revision || G.WafflePower?.visible()===false || queryJob?.current())return;
       const update=async()=>{
         queryJob=null;
-        if(!readable()||auto.value!=="on"||running||G.AtriumPower?.visible()===false)return;
+        if(!readable()||auto.value!=="on"||running||G.WafflePower?.visible()===false)return;
         const prior=authoredState,rev=revision,epoch=queryEpoch;
-        const current=()=>readable()&&auto.value==="on"&&epoch===queryEpoch&&get()?.widget.state===prior&&revision===rev&&G.AtriumPower?.visible()!==false;
+        const current=()=>readable()&&auto.value==="on"&&epoch===queryEpoch&&get()?.widget.state===prior&&revision===rev&&G.WafflePower?.visible()!==false;
         try{
-          const api=await G.AtriumLazy.need("AtriumTableQuery");
+          const api=await G.WaffleLazy.need("WaffleTableQuery");
           if(!current())return;
           const result=await api.projected(prior,{project,host,revision:rev});
           if(!current())return;
@@ -436,16 +436,16 @@ globalThis.AtriumTableEditor=(()=>{
         queryJob={current:()=>true,cancel:()=>clearTimeout(timer)};
       }
     }
-    button(extra,"Bind query",()=>runQuery(true));button(extra,"Refresh query",()=>runQuery(false));button(extra,"Clear removed rows",async()=>apply("Clear removed query rows",(await G.AtriumLazy.need("AtriumTableQuery")).clearRemoved(state)));
+    button(extra,"Bind query",()=>runQuery(true));button(extra,"Refresh query",()=>runQuery(false));button(extra,"Clear removed rows",async()=>apply("Clear removed query rows",(await G.WaffleLazy.need("WaffleTableQuery")).clearRemoved(state)));
     const auto=select(extra,"Live query",[["on","On"],["off","Off"]],()=>{refresh();queueQuery();});
     viewport.onscroll=()=>{
       if(frame||paintQueued||sameViewport(paintedViewport,viewportBox()))return;
       frame=requestAnimationFrame(()=>{frame=0;if(!sameViewport(paintedViewport,viewportBox()))schedulePaint();});
     };
     const offChange=host.on?.("change",()=>refresh(!host.revision)),offDoc=host.on?.("document",()=>{if(!get())dialog.close();}),offProj=host.on?.("replace",()=>dialog.close());
-    const offFlag=G.AtriumPrefs.on("butter.tables",()=>{if(G.AtriumPrefs.get("butter.tables")!==true)dialog.close();});
-    const offPower=G.AtriumPower?.onChange(s=>{if(s.visible)queueQuery();});
-    const offQueries=G.AtriumPrefs.on("butter.query",()=>{latestQuery=undefined;queueQuery();});
+    const offFlag=G.WafflePrefs.on("butter.tables",()=>{if(G.WafflePrefs.get("butter.tables")!==true)dialog.close();});
+    const offPower=G.WafflePower?.onChange(s=>{if(s.visible)queueQuery();});
+    const offQueries=G.WafflePrefs.on("butter.query",()=>{latestQuery=undefined;queueQuery();});
     dialog.addEventListener("close",()=>{disposed=true;queryEpoch++;gesture.abort();queryJob?.cancel();cancelAnimationFrame(frame);offChange?.();offDoc?.();offProj?.();offFlag();offPower?.();offQueries();if(active===dialog)active=null;dialog.remove();},{once:true});
     // A typed entry not yet applied to its cell (the project switch asks about it: leave-project.js).
     dialog.unapplied=()=>{
@@ -454,11 +454,11 @@ globalThis.AtriumTableEditor=(()=>{
         return kind.value!==cellType(prior)||formula.value!==entryText(prior)?editing.rowId+"\u0000"+editing.columnId+"\u0000"+kind.value+"\u0000"+formula.value:null;}
       catch{return null;}
     };
-    G.AtriumUI.adoptDialog(dialog,{title:header.querySelector("h2"),defaultAction:false});
+    G.WaffleUI.adoptDialog(dialog,{title:header.querySelector("h2"),defaultAction:false});
     active=dialog;dialog.showModal();refresh();viewport.focus();return true;
   }
-  const LP=G.AtriumLeaveProject;
+  const LP=G.WaffleLeaveProject;
   LP?.draft("table-editor",LP.order.notebook,{state:()=>active?.unapplied?.()??null,message:"Discard the table entry you have not applied?",discard:()=>active?.close()});
   return Object.freeze({open});
 })();
-if(typeof module!=="undefined")module.exports=globalThis.AtriumTableEditor;
+if(typeof module!=="undefined")module.exports=globalThis.WaffleTableEditor;

@@ -1,6 +1,6 @@
 "use strict";
 // Pure IEC preferred values shared by the engineering calculators and notebook worker.
-globalThis.AtriumPreferredValues = (() => {
+globalThis.WafflePreferredValues = (() => {
   // ------------------------------------------------------------------ E-series (IEC 60063)
   // E6–E24 are the historical rounded values; E48–E192 are 10^(i/n) to three figures, except
   // the one IEC exception: E192 uses 9.20 where the formula gives 9.19.

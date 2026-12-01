@@ -10,12 +10,12 @@ const oneFile = 256 * 1024 * 1024, totalSize = 2 * oneFile;
 const utf8Length = typeof Buffer.byteLength === "function" ? Buffer.byteLength : s => new TextEncoder().encode(s).length;
 
 function core() {
-  if (!globalThis.AtriumFormat2Model) {
+  if (!globalThis.WaffleFormat2Model) {
     const packaged = path.join(__dirname, "../media/app");
     const dir = fs.existsSync(path.join(packaged, modules[0])) ? packaged : path.join(__dirname, "../../../app");
     for (const file of modules) require(path.join(dir, file));
   }
-  return {codec: globalThis.AtriumFormat2, model: globalThis.AtriumFormat2Model};
+  return {codec: globalThis.WaffleFormat2, model: globalThis.WaffleFormat2Model};
 }
 
 function parse(text, name, expected = {}) {

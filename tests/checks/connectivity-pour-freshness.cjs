@@ -4,8 +4,8 @@ for (const f of ["model", "parts", "sch-objects", "hierarchy", "spatial", "pcb-p
   "vectorize", "stackup", "net-intent", "signals", "rules", "viastack", "board-shape", "undo-store",
   "component-classes", "rooms", "polygon-pour", "connectivity", "connectivity-live"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 
-const A = Atrium, P = AtriumPolygonPour, R = AtriumProjectRules, S = AtriumSignals, U = AtriumUndoStore;
-const C = AtriumConnectivity, Q = AtriumDesignQueryRecord;
+const A = Waffle, P = WafflePolygonPour, R = WaffleProjectRules, S = WaffleSignals, U = WaffleUndoStore;
+const C = WaffleConnectivity, Q = WaffleDesignQueryRecord;
 const clearance = book => book.list.find(rule => rule.type === "clearance" && Q.isAll(rule.scope));
 const semantic = ({stats, ...result}) => ({...result, objects: stats.objects, features: stats.features});
 const via = (id, x, y, net) => ({id, kind: "via", layer: "Multi", net, x, y, diameter: .8, drill: .3});
@@ -19,8 +19,8 @@ function fixture(name, prepare, fn) {
   P.live.setMode("manual");
   const host = {project: () => project, doc: () => board, defs: () => defs,
     revision: () => revision, derive(apply) { apply(); }};
-  const previousHost = globalThis.AtriumNavHost;
-  globalThis.AtriumNavHost = host;
+  const previousHost = globalThis.WaffleNavHost;
+  globalThis.WaffleNavHost = host;
   try {
     board.outline = [[0, 0], [50, 0], [50, 40], [0, 40]];
     board.items = [
@@ -55,7 +55,7 @@ function fixture(name, prepare, fn) {
     check("initial fill", 0);
     fn({project, board, defs, check, edit, jump});
   } finally {
-    globalThis.AtriumNavHost = previousHost;
+    globalThis.WaffleNavHost = previousHost;
     P.live.reset();
     U.reset();
   }
@@ -119,7 +119,7 @@ fixture("Signal scope", project => {
 
 fixture("Board rule overrides and library", (project, board) => {
   R.edit(project, book => { book.boardKeys = {[board.id]: {netCurrents: {GND: .4}}}; });
-  project.library.push(A.clone(AtriumParts.catalogue.find(def => def.id === "std-r")));
+  project.library.push(A.clone(WaffleParts.catalogue.find(def => def.id === "std-r")));
   board.items.push({id: "r", kind: "part", def: "std-r", ref: "R1", x: 22, y: 22, angle: 0});
 }, ({project, board, defs, check, edit, jump}) => {
   const overrides = project.rules.boardKeys[board.id].netCurrents;
@@ -231,9 +231,9 @@ for (const kind of ["signal", "tag"]) {
         ...(kind === "tag" ? {tags: ["Native"]} : {})});
     });
   }, ({project, board, defs, check, edit, jump}) => {
-    const before = AtriumPCBPours.signalScope(board, project);
+    const before = WafflePCBPours.signalScope(board, project);
     edit("Change native membership", () => { project.signals.signals[0].legs[0].nets[0] = "FOREIGN"; });
-    assert.deepEqual(AtriumPCBPours.signalScope(board, project), before, "the legacy signal mirror stays unchanged");
+    assert.deepEqual(WafflePCBPours.signalScope(board, project), before, "the legacy signal mirror stays unchanged");
     check("native " + kind + " edit", 1);
     jump(-1);
     check("native " + kind + " undo", 0);
@@ -246,7 +246,7 @@ for (const kind of ["signal", "tag"]) {
   let parentLabel, parentWire, childWire, child, wireReads = 0;
   fixture("Wire tags in a child sheet", project => {
     scopedClearance(project, Q.selector("tag", "Wide"));
-    const parent = project.documents.find(doc => doc.kind === "schematic"), objects = AtriumSchObjects;
+    const parent = project.documents.find(doc => doc.kind === "schematic"), objects = WaffleSchObjects;
     child = A.sheet("schematic", "Child");
     project.documents.push(child);
     const symbol = objects.make("sheetsymbol", [40, -10], {name: "Child Channel", sheet: child.id,

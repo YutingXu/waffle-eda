@@ -10,7 +10,7 @@ const R = require("./odb-read.cjs"), CAM = require("../formats/gerber-compare.cj
 const {modules,source,vendor:V,ipc356,omitUnconnectedMidLayerPads} = JSON.parse(fs.readFileSync(0, "utf8"));
 const app = path.join(__dirname, "../../app");
 const G = globalThis;
-G.AtriumTranslatorTable = JSON.parse(fs.readFileSync(path.join(app, "translators.json"), "utf8"));
+G.WaffleTranslatorTable = JSON.parse(fs.readFileSync(path.join(app, "translators.json"), "utf8"));
 for (const [name,file] of modules) {
   if (name === "cfb") G.CFB = require(file);
   else require(file);
@@ -18,15 +18,15 @@ for (const [name,file] of modules) {
 require(path.join(app, "formats/translator-manufacturing.js"));
 
 const sourceName = path.basename(source);
-const opened = G.AtriumTranslators.import([{name:sourceName,bytes:fs.readFileSync(source)}], {source_rules:"use"});
+const opened = G.WaffleTranslators.import([{name:sourceName,bytes:fs.readFileSync(source)}], {source_rules:"use"});
 const board = opened.model.documents.find(doc => doc.kind === "pcb");
 assert.ok(board);
-const native = G.AtriumNetlist.extract(opened.model, {source:"pcb",board:board.id});
+const native = G.WaffleNetlist.extract(opened.model, {source:"pcb",board:board.id});
 const options = {fileStem:board.name,date:new Date("2026-11-22T12:00:00Z"),origin:"absolute",drillOrigin:"shared",
   drillDrawing:false,drillReport:false,pnp:false,readme:false,assemblyTop:false,assemblyBottom:false,
   odbEnabled:true,provenance:opened.provenance,omitUnconnectedMidLayerPads};
-const fabrication = G.AtriumTranslators.export("fabrication", opened.model, options);
-const archives = G.AtriumTranslators.export("odb", opened.model, options);
+const fabrication = G.WaffleTranslators.export("fabrication", opened.model, options);
+const archives = G.WaffleTranslators.export("odb", opened.model, options);
 assert.equal(archives.files.length, 1);
 assert.ok(!archives.details.warnings.some(w => w.includes("filled again")), "Export must retain the verified source copper fills");
 const built = archives.files[0].bytes, exported = R.read(built), pcb = exported.steps.get("pcb");

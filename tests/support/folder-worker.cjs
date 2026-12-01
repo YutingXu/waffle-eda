@@ -3,8 +3,8 @@ const {Worker} = require("node:worker_threads");
 
 // LinkeDOM has no browser Workers. Run the same packaged entry with real messages and transfers.
 module.exports = function installFolderWorker() {
-  const pool = globalThis.AtriumWorkerPool, live = new Set();
-  globalThis.AtriumWorkerPool = {...pool, script(name) {
+  const pool = globalThis.WaffleWorkerPool, live = new Set();
+  globalThis.WaffleWorkerPool = {...pool, script(name) {
     if (name !== "workers/folder-project-worker.js") return pool.script(name);
     const thread = new Worker(require.resolve("../workers/import-worker.cjs"),{workerData:{source:'importScripts("folder-project-worker.js");'}});
     live.add(thread);
@@ -23,7 +23,7 @@ module.exports = function installFolderWorker() {
     return worker;
   }};
   return async () => {
-    globalThis.AtriumWorkerPool = pool;
+    globalThis.WaffleWorkerPool = pool;
     await Promise.all([...live].map(thread=>thread.terminate()));
   };
 };

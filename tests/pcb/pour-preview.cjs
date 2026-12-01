@@ -16,8 +16,8 @@ const assert=require("node:assert/strict");
 for(const m of ["model","parts","spatial","pcb-appearance","pcb-pours","board-shape","polygon-pour","pour-preview"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 try{require("../../app/engine-core.js");}catch{/* JS core */}
 if(!globalThis.performance)globalThis.performance={now:()=>Date.now()};
-const PP=AtriumPolygonPour,PV=AtriumPourPreview,A=Atrium,I=PP._internal,CORE=I.core;
-const defs=new Map(AtriumParts.catalogue.map(p=>[p.id,p]));
+const PP=WafflePolygonPour,PV=WafflePourPreview,A=Waffle,I=PP._internal,CORE=I.core;
+const defs=new Map(WaffleParts.catalogue.map(p=>[p.id,p]));
 let seed=4242;const rnd=()=>{seed=(Math.imul(seed,1103515245)+12345)>>>0;return seed/4294967296;};
 const pick=a=>a[Math.floor(rnd()*a.length)];
 const rect=(x0,y0,x1,y1)=>[[x0,y0],[x1,y0],[x1,y1],[x0,y1]];

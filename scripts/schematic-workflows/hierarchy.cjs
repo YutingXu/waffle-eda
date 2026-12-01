@@ -46,7 +46,7 @@ async function inspectNative(page, design, source) {
 
 async function seed(page) {
   return page.evaluate(async () => {
-    const h = AtriumNavHost, A = Atrium, S = AtriumSchObjects, p = A.clone(h.project());
+    const h = WaffleNavHost, A = Waffle, S = WaffleSchObjects, p = A.clone(h.project());
     const parent = p.documents.find(d => d.kind === "schematic");
     const child = A.sheet("schematic", "QA Sensor"), peer = A.sheet("schematic", "QA Peer");
     const repeats = A.sheet("schematic", "QA Repeated");
@@ -104,7 +104,7 @@ async function inspectSeeded(page, seed) {
 
 async function overview(page, design, source) {
   assert.equal(await page.locator("#doc-view-sheet-overview:visible").count(), 0);
-  assert.equal(await page.evaluate(() => Boolean(globalThis.AtriumSheetOverviewModel)), false, "Opening a project eagerly loaded the diagram.");
+  assert.equal(await page.evaluate(() => Boolean(globalThis.WaffleSheetOverviewModel)), false, "Opening a project eagerly loaded the diagram.");
   const open = () => menu(page, "project", "sheet-overview");
   await open();
   const panel = page.locator("#doc-view-sheet-overview");
@@ -122,13 +122,13 @@ async function overview(page, design, source) {
     assert.ok(count > 1);
     await edge.first().click();
     await panel.waitFor({state: "hidden"});
-    assert.ok(await page.evaluate(() => AtriumNavHost.doc().kind === "schematic" && AtriumNavHost.selection().length > 0),
+    assert.ok(await page.evaluate(() => WaffleNavHost.doc().kind === "schematic" && WaffleNavHost.selection().length > 0),
       "A labelled inter-sheet connection did not land on an object.");
     await open();
   } else await panel.getByText("No connections between sheets.", {exact: true}).waitFor();
   await nodes.first().click();
   await panel.waitFor({state: "hidden"});
-  assert.equal(await page.evaluate(() => AtriumNavHost.doc().kind === "schematic" && !AtriumNavHost.isDirty()), true);
+  assert.equal(await page.evaluate(() => WaffleNavHost.doc().kind === "schematic" && !WaffleNavHost.isDirty()), true);
   return {overviewSheets: count, overviewEdges: edges};
 }
 
@@ -142,7 +142,7 @@ async function setScope(page, value) {
 
 async function firstPortNotice(page) {
   await page.evaluate(() => {
-    const h = AtriumNavHost;
+    const h = WaffleNavHost;
     h.selectDocument(h.project().documents.find(d => d.kind === "schematic").id);
   });
   await setScope(page, "automatic");
@@ -150,24 +150,24 @@ async function firstPortNotice(page) {
   const place = async () => {
     await zoom(page, [12, 12, 35, 35]);
     await menu(page, "place", "sch-port");
-    await page.waitForFunction(() => AtriumNavHost.tool() === "sch-place");
+    await page.waitForFunction(() => WaffleNavHost.tool() === "sch-place");
     await page.mouse.click(...await screen(page, [21, 21]));
     await notice.waitFor({state: "visible"});
     assert.match(await notice.innerText(), /Global → Flat/);
-    await page.evaluate(() => AtriumNavHost.setTool("select"));
+    await page.evaluate(() => WaffleNavHost.setTool("select"));
   };
-  const original = await page.evaluate(() => AtriumNavHost.undoSteps().history.length);
+  const original = await page.evaluate(() => WaffleNavHost.undoSteps().history.length);
   await place();
   await notice.getByRole("button", {name: "Keep Global", exact: true}).click();
   assert.match(await scope.innerText(), /Connections: Global/i);
-  assert.equal(await page.evaluate(() => AtriumHierarchy.scopeSetting(AtriumNavHost.project())), "global");
+  assert.equal(await page.evaluate(() => WaffleHierarchy.scopeSetting(WaffleNavHost.project())), "global");
   await menu(page, "edit", "undo");
-  await page.waitForFunction(() => AtriumHierarchy.scopeSetting(AtriumNavHost.project()) === "automatic" && !AtriumNavHost.doc().items.some(i => i.kind === "port"));
+  await page.waitForFunction(() => WaffleHierarchy.scopeSetting(WaffleNavHost.project()) === "automatic" && !WaffleNavHost.doc().items.some(i => i.kind === "port"));
 
   await place();
   await notice.getByRole("button", {name: "Switch", exact: true}).click();
   assert.match(await scope.innerText(), /Automatic → Flat/i);
-  assert.equal(await page.evaluate(() => AtriumNavHost.undoSteps().history.length), original + 1);
+  assert.equal(await page.evaluate(() => WaffleNavHost.undoSteps().history.length), original + 1);
   await menu(page, "edit", "undo");
   assert.match(await scope.innerText(), /Automatic → Global/i);
   return {automaticKeepAndSwitch: true, scopeUndo: true};

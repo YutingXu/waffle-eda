@@ -9,7 +9,7 @@ const {appFile} = require("../support/app-source-paths.cjs");
 for (const mod of ["uuid-v7", "model", "source-file", "format-2-codec", "format-2-units", "format-2-values",
   "design-query-record", "format-2-model", "link-record", "sch-objects", "saved-views", "slides", "atrium-api"])
   require(appFile(mod + ".js"));
-const {AtriumFormat2Model: M, AtriumAPI} = globalThis;
+const {WaffleFormat2Model: M, WaffleAPI} = globalThis;
 
 const fixture = path.join(__dirname, "../fixtures/butter-acceptance/slides");
 const manifest = M.parse(fs.readFileSync(path.join(fixture, "Slide study.waffle")));
@@ -18,7 +18,7 @@ for (const member of members) project.documents.push(M.document(M.parse(fs.readF
 const frameSlide = project.slides.find(s => s.source.kind === "frame");
 
 let seen = null;
-globalThis.AtriumPrint = {
+globalThis.WafflePrint = {
   async renderPresentationSlide(p, job, options) {
     seen = {job, options};
     const backing = new Uint8Array([0, 0, 0x89, 0x50, 0x4e, 0x47, 0, 0]);
@@ -28,7 +28,7 @@ globalThis.AtriumPrint = {
 };
 
 (async () => {
-  const host = AtriumAPI.headless(project, {extension: {id: "test.slides", permissions: {"read:project": true}}});
+  const host = WaffleAPI.headless(project, {extension: {id: "test.slides", permissions: {"read:project": true}}});
   const {api} = host;
 
   // slides.list: every slide in order with metadata, full notes and a record link.
@@ -41,7 +41,7 @@ globalThis.AtriumPrint = {
   assert.equal(first.documentKind, "schematic");
   for (const s of listed.slides) {
     assert.equal(s.uri, "waffle://" + project.id + "/" + s.id);
-    assert.ok(globalThis.AtriumLinkRecord.parse(s.uri), "a link the editor can open");
+    assert.ok(globalThis.WaffleLinkRecord.parse(s.uri), "a link the editor can open");
   }
   const picked = await api.slides.list({ids: [project.slides[2].id, project.slides[0].id, "missing"]});
   assert.deepEqual(picked.slides.map(s => s.id), [project.slides[2].id, project.slides[0].id]);
@@ -89,7 +89,7 @@ globalThis.AtriumPrint = {
   assert.equal(seen.job.uri, null);
 
   // Without read:project neither call runs.
-  const denied = AtriumAPI.headless(project, {extension: {id: "no.read", permissions: {}}});
+  const denied = WaffleAPI.headless(project, {extension: {id: "no.read", permissions: {}}});
   assert.throws(() => denied.api.slides.list(), /read:project/);
   assert.throws(() => denied.api.slides.render(frameSlide.id), /read:project/);
 

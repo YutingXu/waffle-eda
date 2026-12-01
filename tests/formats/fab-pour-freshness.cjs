@@ -12,13 +12,13 @@ const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text", "vectorize", "stackup", "net-intent", "signals", "rules", "viastack", "board-shape",
   "polygon-pour", "zip", "fab-outputs", "step-export", "output-jobs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, PP = AtriumPolygonPour, F = AtriumFabOutputs, J = AtriumOutputJobs;
+const A = Waffle, PP = WafflePolygonPour, F = WaffleFabOutputs, J = WaffleOutputJobs;
 const date = new Date(Date.UTC(2026, 10, 20, 12)), wait = ms => new Promise(r => setTimeout(r, ms));
 const text = d => typeof d === "string" ? d : new TextDecoder().decode(d);
 const defsOf = p => new Map(p.library.map(d => [d.id, d]));
 const pcb = p => p.documents.find(d => d.kind === "pcb");
 // The project's clearance rule (the rule book, project-rules.js): every board inherits it.
-const setClearance = (p, gap) => AtriumProjectRules.edit(p, b => { b.list.find(r => r.type === "clearance" && AtriumDesignQueryRecord.isAll(r.scope)).gap = gap; });
+const setClearance = (p, gap) => WaffleProjectRules.edit(p, b => { b.list.find(r => r.type === "clearance" && WaffleDesignQueryRecord.isAll(r.scope)).gap = gap; });
 
 // A held pool: solves wait for release() (a cancel can land mid-fill), then answer.
 let held = null;
@@ -29,7 +29,7 @@ const pool = {size: 2, available: true, jobs: 0, run(task) {
     if (held) held.then(go); else go();
   });
 }, stats: () => ({workerMs: 0})};
-globalThis.AtriumWorkerPool = {get: () => pool, find: () => pool};
+globalThis.WaffleWorkerPool = {get: () => pool, find: () => pool};
 
 function project() {
   const p = A.project("Fresh"), d = pcb(p);
@@ -67,10 +67,10 @@ const restoreWorker = require("../support/import-worker.cjs")({
   }
 });
 // Capture the static test transport before the STEP dependencies load the browser registry.
-const transportLoader = globalThis.AtriumLazy;
+const transportLoader = globalThis.WaffleLazy;
 require("../support/3d-geometry.cjs");
-const {files, needsRuleQuery} = globalThis.AtriumLazy;
-globalThis.AtriumLazy = {...transportLoader, files, needsRuleQuery};
+const {files, needsRuleQuery} = globalThis.WaffleLazy;
+globalThis.WaffleLazy = {...transportLoader, files, needsRuleQuery};
 globalThis.__testDone = (async () => {
   // ---- Headless: a rule edit makes the pour stale; the outputs carry the exact fill.
   {
@@ -96,7 +96,7 @@ globalThis.__testDone = (async () => {
     assert.equal(deferred.pours, "pending");
     assert.deepEqual(deferred.copper.pending, ["gnd"]);
     assert.ok(!deferred.layers.get("Top").some(f => f.t === "pour"), "no copper is solved or plotted while pending");
-    const step=(plan, pourFill)=>AtriumSTEP.model(plan,pcb(plan),{copper:true,components:false,fab:{pourFill}});
+    const step=(plan, pourFill)=>WaffleSTEP.model(plan,pcb(plan),{copper:true,components:false,fab:{pourFill}});
     const layers=(plan, pourFill)=>step(plan,pourFill).layers;
     const exact=step(p), stored=layers(p,"stored"), pending=layers(p,"defer");
     assert.deepEqual(exact.layers,layers(ref.q,"stored"),"direct STEP refills the same area as Repour All");
@@ -212,7 +212,7 @@ globalThis.__testDone = (async () => {
     globalThis.document = {createElement: tag => new Node(tag), body: new Node("body")};
     globalThis.Option = class { constructor(text, value) { this.text = text; this.value = value; } };
     require("../../app/ui/dialog.js");
-    globalThis.AtriumShell = {adoptDialog: AtriumUI.adoptDialog};
+    globalThis.WaffleShell = {adoptDialog: WaffleUI.adoptDialog};
     const p = project(), H = editor(p);
     PP.live.reset(); PP.live.setMode("manual"); PP.live.attach(H);
     setClearance(p, 1.4);
@@ -262,7 +262,7 @@ globalThis.__testDone = (async () => {
     let analyses = 0;
     try {
       globalThis.Date = class extends RealDate { constructor(...args) { super(...(args.length ? args : [date.getTime()])); } };
-      globalThis.AtriumPolygonPour = {...PP, outputCopper(...args) { analyses++; return PP.outputCopper(...args); }};
+      globalThis.WafflePolygonPour = {...PP, outputCopper(...args) { analyses++; return PP.outputCopper(...args); }};
       const begin = () => {
         F.open({project: fresh, doc: pcb(fresh), revision: host.revision, currentProject: host.project,
           exportFile: async (name, bytes) => { emitted.push({name, bytes}); return true; }});
@@ -290,9 +290,9 @@ globalThis.__testDone = (async () => {
         if (panel.open) { assert.match(status(panel), /changed/); panel.close(); }
       }
     } finally {
-      globalThis.Date = RealDate; globalThis.AtriumPolygonPour = PP;
+      globalThis.Date = RealDate; globalThis.WafflePolygonPour = PP;
     }
-    delete globalThis.document; delete globalThis.Option; delete globalThis.AtriumShell; delete globalThis.AtriumUI;
+    delete globalThis.document; delete globalThis.Option; delete globalThis.WaffleShell; delete globalThis.WaffleUI;
   }
 
   // ---- Imported copper without an editable pour: plotted as stored, with a note.
@@ -303,7 +303,7 @@ globalThis.__testDone = (async () => {
     for (const r of regions) delete r.polygon;
     d.items = d.items.filter(i => i.kind !== "polygon");
     d.pcbDrawing = {annotations: {}, pours: regions};
-    d.sourcePourSignature = AtriumPCBPours.signature(d, defs, p);
+    d.sourcePourSignature = WafflePCBPours.signature(d, defs, p);
     const stored = top(F.build(p, d, {date}).files);
     assert.equal(regionsIn(stored), poured);
     assert.match(readmeOf(F.build(p, d, {date}).files), /Imported copper: \d+ regions? without an editable pour, plotted as stored in the imported design \(the board is unchanged since import\)\./);

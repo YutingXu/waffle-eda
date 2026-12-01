@@ -1,8 +1,8 @@
 "use strict";
-globalThis.AtriumDesignReview = (() => {
-  function el(tag, text, cls) { return AtriumNavCommon.el(tag, text, cls); }
+globalThis.WaffleDesignReview = (() => {
+  function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
   function button(text, fn, variant="secondary"){
-    const b=globalThis.AtriumUI.button(el("button",text),variant);
+    const b=globalThis.WaffleUI.button(el("button",text),variant);
     b.onclick=fn;
     return b;
   }
@@ -12,7 +12,7 @@ globalThis.AtriumDesignReview = (() => {
     d.append(heading,body,actions);
     return {d,heading,body,actions};
   }
-  const count=(n,one,many=one+"s")=>globalThis.AtriumI18n?.plural?.(n,one,many)??n+" "+(n===1?one:many);
+  const count=(n,one,many=one+"s")=>globalThis.WaffleI18n?.plural?.(n,one,many)??n+" "+(n===1?one:many);
   function connectivity(ctx){
     const {d,heading,body,actions}=modal("Board connectivity"), result=ctx.connections();
     body.append(el("p",ctx.doc.name+" · "+count(result.nets.length,"net")+" · "+count(result.shorts.length,"short")+" · "+count(result.airwires.length,"unrouted connection")));
@@ -37,9 +37,9 @@ globalThis.AtriumDesignReview = (() => {
       if(!found)list.append(el("p",q?"No matching connections.":"All named copper is connected within the checked geometry."));
       if(found>100)list.append(el("p","Showing 100 of "+found+" connections. Search to narrow the list."));
     }
-    body.append(AtriumUI.searchField(search),list,coverage);actions.append(show,button("Done",()=>d.close(),"primary"));
+    body.append(WaffleUI.searchField(search),list,coverage);actions.append(show,button("Done",()=>d.close(),"primary"));
     search.oninput=paint;showText();paint();
-    globalThis.AtriumShell.openDialog(d,{title:heading,body,actions,initialFocus:search});
+    globalThis.WaffleShell.openDialog(d,{title:heading,body,actions,initialFocus:search});
   }
   function exportDesign(ctx){
     const d=el("dialog",null,"ui-dialog ui-split-dialog exp-dialog");
@@ -50,7 +50,7 @@ globalThis.AtriumDesignReview = (() => {
     const head=el("header",null,"ui-split-head");
     head.append(heading,closeX);
 
-    const host=globalThis.AtriumNavHost, session=host?.project()===ctx.project ? host.folderProject?.() : null;
+    const host=globalThis.WaffleNavHost, session=host?.project()===ctx.project ? host.folderProject?.() : null;
     const documents=(session?.documents() || ctx.project.documents).filter(doc=>doc.kind==="pcb"||doc.kind==="schematic");
     if(!documents.length){d.remove();ctx.info("Open a schematic or PCB document to export.");return;}
 
@@ -111,10 +111,10 @@ globalThis.AtriumDesignReview = (() => {
       return host.docById(id);
     }
     const version=()=>ctx.revision?.() ?? 0;
-    const registered=id=>globalThis.AtriumTranslatorRegistry.get(id)?.export;
-    const imported=doc=>globalThis.AtriumImportReports?.sourceDocument(doc)||doc;
-    const translate=(id,options)=>globalThis.AtriumTranslatorClient.export(id,ctx.project,{
-      ...options,provenance:globalThis.AtriumImportReports?.provenance()||[]
+    const registered=id=>globalThis.WaffleTranslatorRegistry.get(id)?.export;
+    const imported=doc=>globalThis.WaffleImportReports?.sourceDocument(doc)||doc;
+    const translate=(id,options)=>globalThis.WaffleTranslatorClient.export(id,ctx.project,{
+      ...options,provenance:globalThis.WaffleImportReports?.provenance()||[]
     });
     let output=null,source=null,binding=null,reviewedVersion=null,request=0,saving=false;
     let frameExport;
@@ -146,7 +146,7 @@ globalThis.AtriumDesignReview = (() => {
     }
     async function waitCopper(doc){
       if(!doc || doc.kind!=="pcb")return;
-      const pending=globalThis.AtriumPolygonPour?.live?.pendingSave?.(doc);
+      const pending=globalThis.WafflePolygonPour?.live?.pendingSave?.(doc);
       if(!pending)return;
       setStatus("Updating copper pours…",true);
       await pending;
@@ -166,7 +166,7 @@ globalThis.AtriumDesignReview = (() => {
     const link=button("Link source to document",async()=>{
       if(!binding || reviewedVersion!==version()){await prepare();return;}
       try{
-        await AtriumImportReports.bindSource(ctx.project,selected(),binding);
+        await WaffleImportReports.bindSource(ctx.project,selected(),binding);
         await prepare();
       }
       catch(error){clear();setStatus(error.message);}
@@ -182,7 +182,7 @@ globalThis.AtriumDesignReview = (() => {
       try{
         const saved=binary?await ctx.exportBinaryCopy(output.name,output.bytes,source.file):await ctx.exportFile(output.name,output.content);
         if(saved){
-          if(binary && !output.isolated)ctx.onBinaryCopySaved?.({revision:reviewedVersion,documentId:select.value,durable:!!globalThis.AtriumHost});
+          if(binary && !output.isolated)ctx.onBinaryCopySaved?.({revision:reviewedVersion,documentId:select.value,durable:!!globalThis.WaffleHost});
           ctx.info("Exported "+output.name);
           d.close();
         }
@@ -336,7 +336,7 @@ globalThis.AtriumDesignReview = (() => {
         if(ticket!==request||!d.isConnected)return;
         setStatus("Preparing export…",true);
         const at=version();
-        const tooLarge=globalThis.AtriumSchematicOutput?.oversized(ctx.project,"kicad",scope==="project"?null:doc.id) || [];
+        const tooLarge=globalThis.WaffleSchematicOutput?.oversized(ctx.project,"kicad",scope==="project"?null:doc.id) || [];
         if(tooLarge.length && !frameExport){
           split.hidden=tooLarge.some(doc=>!doc.items.some(i=>i.kind==="textframe"&&i.role==="frame"));
           setStatus(tooLarge.map(doc=>doc.name).join(", ")+" exceeds KiCad’s 3048 mm page limit. "+(split.hidden?"Add named frames to divide the drawing.":"Export a KiCad project with one sheet per frame."));
@@ -347,7 +347,7 @@ globalThis.AtriumDesignReview = (() => {
         if(at!==version())throw Error("The design changed during export. Select the format again.");
         const primary=r.files[0],meta=r.details;
         if(!primary)throw Error("The translator returned no design files.");
-        output=whole?{name:meta.name,content:AtriumZip.create(r.files.map(f=>({
+        output=whole?{name:meta.name,content:WaffleZip.create(r.files.map(f=>({
           name:(meta.archivePrefix?meta.archivePrefix.replace(/\/$/,"")+"/":"")+f.name,data:f.bytes??f.text
         })))}:{name:primary.name,content:primary.bytes??primary.text};
         reviewedVersion=at;
@@ -412,7 +412,7 @@ globalThis.AtriumDesignReview = (() => {
     right.append(rightHd,status,notes,more,emptyNotes);
     body.append(side,right);
 
-    const bomBtn=button("Open Active BOM…",()=>{d.close();globalThis.AtriumNavHost?.act?.("bom");},"quiet");
+    const bomBtn=button("Open Active BOM…",()=>{d.close();globalThis.WaffleNavHost?.act?.("bom");},"quiet");
     bomBtn.classList.add("review-bom-note");
     const foot=el("footer",null,"ui-split-foot");
     const footLeft=el("div",null,"ui-split-foot-start");footLeft.append(bomBtn);
@@ -421,7 +421,7 @@ globalThis.AtriumDesignReview = (() => {
     foot.append(footLeft,actions);
 
     d.append(head,body,foot);
-    globalThis.AtriumShell.openDialog(d,{title:heading,body,actions,order:"provided",initialFocus:format,onClose:()=>abort.abort()});
+    globalThis.WaffleShell.openDialog(d,{title:heading,body,actions,order:"provided",initialFocus:format,onClose:()=>abort.abort()});
     if (session?.ensureImportReports) {
       setStatus("Preparing export…",true);
       session.ensureImportReports().catch(error=>ctx.info(error.message)).then(()=>{if(d.open)formats();});
@@ -437,8 +437,8 @@ globalThis.AtriumDesignReview = (() => {
       const dot=filename.lastIndexOf(".");
       filename=filename.slice(0,dot)+"-edited"+filename.slice(dot);
     }
-    if(globalThis.AtriumHost)return await AtriumHost.exportBinaryCopy(filename,bytes,sourceFile);
-    return globalThis.AtriumIO.exportFile(filename,bytes);
+    if(globalThis.WaffleHost)return await WaffleHost.exportBinaryCopy(filename,bytes,sourceFile);
+    return globalThis.WaffleIO.exportFile(filename,bytes);
   }
   return {connectivity,exportDesign,exportBinaryCopy};
 })();

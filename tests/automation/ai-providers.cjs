@@ -7,7 +7,7 @@ for (const file of ["model","parts","spatial","altium-rules","rules","connectivi
   "uuid-v7","link-record","proposal","atrium-api","extension-host-worker","extensions","butter","butter-ai"]) require(require("../support/app-source-paths.cjs").appFile(file + ".js"));
 require("../../app/extensions/manifests.js");
 const {realmWorker,realms} = require("../extensions/extension-realm.js");
-const X = AtriumExtensions, AI = AtriumAIProviders;
+const X = WaffleExtensions, AI = WaffleAIProviders;
 const base = path.resolve(__dirname,"../../extensions/examples/ai-provider");
 const pkg = Object.fromEntries(["waffle-extension.json","provider.js"].map(file => [file,fs.readFileSync(path.join(base,file),"utf8")]));
 const id = "waffle.local-ai-example:local";
@@ -17,7 +17,7 @@ const componentId = "01952010-a000-7000-8000-000000000003";
 const otherDocument = "01952010-a000-7000-8000-000000000004";
 const sample = {id:projectId, documents:[{id:documentId,kind:"pcb",items:[{id:componentId,kind:"part",ref:"U1"}]}], library:[]};
 let enabled = false, current = true, network = 0, toolCalls = 0;
-globalThis.AtriumPrefs = {get: name => name === "butter.ai" && enabled};
+globalThis.WafflePrefs = {get: name => name === "butter.ai" && enabled};
 X.attach({project:() => sample, documentId:() => documentId, revision:() => 1, selection:() => new Set([componentId]), info() {}},
   {createWorker:realmWorker, fetch() {network++; throw Error("No provider networking in this test.");},
     consent: request => request.kind === "install" ? {"ai:provider":true} : true});
@@ -39,7 +39,7 @@ async function credentialCancellation(manifest,provider) {
   };
   let lookup = deferred(), credential = deferred(), beginFetch = deferred(), fetchCount = 0;
   let abort, expected = "offline-fixture-credential";
-  globalThis.AtriumHost = {async aiCredential(operation) {
+  globalThis.WaffleHost = {async aiCredential(operation) {
     if (operation === "load") {lookup.resolve(); return credential.promise;}
     return {available:true,configured:operation === "configure",maxBytes:4096};
   }};
@@ -80,21 +80,21 @@ async function credentialCancellation(manifest,provider) {
   await lookup.promise;
   credential.resolve(null);
   await missing;
-  globalThis.AtriumHost.aiCredential = () => Promise.reject(Error("Mocked credential-store error."));
+  globalThis.WaffleHost.aiCredential = () => Promise.reject(Error("Mocked credential-store error."));
   await assert.rejects(X.askAI(id,{},() => true),error => error.code === "credential_unavailable");
   assert.equal(fetchCount,1);
 
   require("../../app/automation/ai-provider-desktop.js");
   const account = X.credentialAI(id,"configure");
   assert.ok(account);
-  globalThis.AtriumHost.aiCredential = async (operation,selected) => {
+  globalThis.WaffleHost.aiCredential = async (operation,selected) => {
     assert.equal(selected,account);
     return {available:true,configured:operation === "configure",maxBytes:4096};
   };
-  assert.equal((await AtriumAIProvidersDesktop.credential(id,"configure")).configured,true);
+  assert.equal((await WaffleAIProvidersDesktop.credential(id,"configure")).configured,true);
   await X.grant(owner,"ai:provider",false);
   assert.equal(X.credentialAI(id,"configure"),null);
-  assert.deepEqual(await AtriumAIProvidersDesktop.credential(id,"forget"),{available:true,configured:false,maxBytes:4096});
+  assert.deepEqual(await WaffleAIProvidersDesktop.credential(id,"forget"),{available:true,configured:false,maxBytes:4096});
 }
 
 (async () => {
@@ -108,7 +108,7 @@ async function credentialCancellation(manifest,provider) {
   await X.install(pkg);
   assert.deepEqual(X.providersAI(),[]);
   assert.ok(!X.workers.some(worker => worker.pool.startsWith("ai:")));
-  await assert.rejects(AtriumButter.run("butter.ai.providers"), err => err.code === "butter_disabled");
+  await assert.rejects(WaffleButter.run("butter.ai.providers"), err => err.code === "butter_disabled");
   const offMs = performance.now() - start;
 
   enabled = true;

@@ -6,7 +6,7 @@ if (typeof require === "function") {
   require("../app/history/undo-store.js");
 }
 (() => {
-  const store = globalThis.AtriumUndoStore, project = Atrium.project("Verification probe");
+  const store = globalThis.WaffleUndoStore, project = Waffle.project("Verification probe");
   const doc = project.documents[0], item = {kind:"junction", id:"omitted", x:0, y:0};
   doc.items.push(item);
   store.mark(project);

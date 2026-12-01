@@ -1,6 +1,6 @@
 "use strict";
 // Copper resistivity (IEC 60028) and linear derating shared by the analysis tools.
-globalThis.AtriumElectricalMaterial = (() => {
+globalThis.WaffleElectricalMaterial = (() => {
   const RHO20 = 1.7241e-5; // Ω·mm, annealed copper at 20 °C
   const ALPHA = 0.00393;   // 1/°C
   const rhoAt = (temperature, reference = RHO20) => reference * (1 + ALPHA * (temperature - 20));

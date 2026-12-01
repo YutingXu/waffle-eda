@@ -3,7 +3,7 @@ globalThis.__uiProbes={run:async(_,input)=>{
   const harness=payload=>webkit.messageHandlers.harness.postMessage(payload);
   const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   async function until(fn){for(let i=0;i<150;i++){const r=fn();if(r)return r;await wait(50);}throw Error("The expected editor state did not appear.");}
-  const H=AtriumNavHost,S=H.folderProject(),I=await AtriumLazy.need("AtriumNotebookImageUI"),out={};
+  const H=WaffleNavHost,S=H.folderProject(),I=await WaffleLazy.need("WaffleNotebookImageUI"),out={};
   const doc=H.doc(),before=doc.items.length;
   try{
     let row;
@@ -34,7 +34,7 @@ globalThis.__uiProbes={run:async(_,input)=>{
     out.originalBytes=source.bytes.length;
     out.sheetCountAfter=doc.items.length;
     if(input.reopen){
-      const images=await AtriumLazy.need("AtriumNotebookImages");
+      const images=await WaffleLazy.need("WaffleNotebookImages");
       const prepared=await images.prepareAssets({documents:[doc]},{scale:32});
       try{
         const pixels=prepared.get(row.asset.sha256);

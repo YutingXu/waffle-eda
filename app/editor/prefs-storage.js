@@ -1,5 +1,5 @@
 "use strict";
-// AtriumPrefsStorage: tools that keep their own localStorage key take part in Preferences › General ›
+// WafflePrefsStorage: tools that keep their own localStorage key take part in Preferences › General ›
 // Settings sync (Export / Import all settings) and in Reset all settings (consolidation audit §12).
 //
 //   "setting": a choice the user made in a tool (SI and stress options, print, 3D view, ECO
@@ -15,12 +15,12 @@
 // (atrium.prefs, atrium.theme, atrium-keymap-v1). tests/prefs-storage.cjs keeps the list complete:
 // a new localStorage key in app/ must be registered here or listed there as left out.
 //
-//   AtriumPrefsStorage.register(key, "setting" | "state")   another module or an extension
-//   AtriumPrefsStorage.kind(key) -> "setting" | "state" | undefined
-//   AtriumPrefsStorage.keys(kind?) -> stored keys a registration covers
-//   AtriumPrefsStorage.collect() / restore(obj, skipped) / clear() / resetAll()
+//   WafflePrefsStorage.register(key, "setting" | "state")   another module or an extension
+//   WafflePrefsStorage.kind(key) -> "setting" | "state" | undefined
+//   WafflePrefsStorage.keys(kind?) -> stored keys a registration covers
+//   WafflePrefsStorage.collect() / restore(obj, skipped) / clear() / resetAll()
 // prefs.js loads this file right after itself and calls collect/restore/render through extend().
-globalThis.AtriumPrefsStorage = (() => {
+globalThis.WafflePrefsStorage = (() => {
   const G = globalThis;
   const ls = () => { try { return G.localStorage || null; } catch { return null; } };
   const KEYS = new Map();
@@ -84,9 +84,9 @@ globalThis.AtriumPrefsStorage = (() => {
   // Preferences, the appearance, the panel layout and every registered key go back to the defaults.
   // The key map has its own Reset all (Keyboard shortcuts), so custom bindings are kept.
   function resetAll() {
-    try { G.AtriumPrefs?.reset?.(); } catch {}
-    try { G.AtriumTheme?.reset?.(); } catch {}
-    try { G.AtriumPCBAppearance?.reset?.(); } catch {}
+    try { G.WafflePrefs?.reset?.(); } catch {}
+    try { G.WaffleTheme?.reset?.(); } catch {}
+    try { G.WafflePCBAppearance?.reset?.(); } catch {}
     return clear();
   }
   // Preferences › General › Settings sync: the Reset all settings row.
@@ -95,14 +95,14 @@ globalThis.AtriumPrefsStorage = (() => {
     r.dataset.search = "reset all settings defaults factory clear remembered";
     const runReset = () => {
       const n = resetAll().length;
-      G.AtriumPrefs?.open?.("general");
-      G.AtriumNavHost?.info?.("Restored the default settings" + (n ? " and cleared " + n + " remembered tool settings" : "") + ". Open tools pick this up the next time they start.");
+      G.WafflePrefs?.open?.("general");
+      G.WaffleNavHost?.info?.("Restored the default settings" + (n ? " and cleared " + n + " remembered tool settings" : "") + ". Open tools pick this up the next time they start.");
     };
     r.append(api.button("Reset all settings…", async () => {
       const text = "Return every preference, the appearance, the panel layout and each tool's remembered settings to the defaults? Projects, libraries, fab profiles and the key map are kept.";
-      if (G.AtriumShell?.dialog) {
+      if (G.WaffleShell?.dialog) {
         const accept = "Reset All Settings";
-        const warning = G.AtriumShell.dialog({title: "Reset all settings?", body: [api.el("p", null, text)],
+        const warning = G.WaffleShell.dialog({title: "Reset all settings?", body: [api.el("p", null, text)],
           actions: [{label: "Cancel", default: false}, {label: accept, variant: "danger", default: false}]});
         if (await warning.done !== accept) return;
         runReset();
@@ -114,6 +114,6 @@ globalThis.AtriumPrefsStorage = (() => {
     group.append(r);
   }
   const api = Object.freeze({register, kind, keys, collect, restore, clear, resetAll});
-  try { G.AtriumPrefs?.extend?.("storage", {collect, restore, render}); } catch {}
+  try { G.WafflePrefs?.extend?.("storage", {collect, restore, render}); } catch {}
   return api;
 })();

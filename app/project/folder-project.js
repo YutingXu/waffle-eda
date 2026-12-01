@@ -1,8 +1,8 @@
 "use strict";
-if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
 // The live editor owns visited document projections. The worker owns canonical saved cursors.
 // Native hosts own permissions, coherent read leases and durable multi-file transactions.
-globalThis.AtriumFolderProject = (() => {
+globalThis.WaffleFolderProject = (() => {
   const docs = new Set(["schematic", "pcb", "drawing", "panel"]);
   const sheetPurposes = new Set(["compile", "erc", "bom", "annotate", "schematic-connections", "schematic-export", "sch-convert-frame"]);
   const stopped = () => Object.assign(Error("The folder operation was cancelled."), {name: "AbortError"});
@@ -10,12 +10,12 @@ globalThis.AtriumFolderProject = (() => {
   const unexpectedModelProof = "A saved body read returned an unexpected model proof.";
   const sha = /^[0-9a-f]{64}$/;
   const stamp = () => globalThis.performance?.now?.() ?? Date.now();
-  const paused = () => globalThis.document?.visibilityState === "hidden" || globalThis.AtriumPower?.visible?.() === false ||
-    !!globalThis.AtriumPower?.efficient?.();
+  const paused = () => globalThis.document?.visibilityState === "hidden" || globalThis.WafflePower?.visible?.() === false ||
+    !!globalThis.WafflePower?.efficient?.();
   function workerIO(copperSource = "") {
-    const source = !globalThis.AtriumHost && globalThis.AtriumFolderProjectWorkerSource;
+    const source = !globalThis.WaffleHost && globalThis.WaffleFolderProjectWorkerSource;
     const workerBlob = source ? URL.createObjectURL(new Blob([copperSource,source],{type:"text/javascript"})) : null;
-    const worker = workerBlob ? new Worker(workerBlob) : globalThis.AtriumWorkerPool.script("workers/folder-project-worker.js");
+    const worker = workerBlob ? new Worker(workerBlob) : globalThis.WaffleWorkerPool.script("workers/folder-project-worker.js");
     const requests = new Map();
     let seq = 0, failed;
     function stop(error) {
@@ -56,14 +56,14 @@ globalThis.AtriumFolderProject = (() => {
     };
   }
   async function conversionWorker(project) {
-    if (globalThis.AtriumHost || globalThis.location?.protocol !== "file:") return workerIO();
+    if (globalThis.WaffleHost || globalThis.location?.protocol !== "file:") return workerIO();
     const needsCopper = project.documents.some(doc => doc.pcbDrawing?.sourceFill === true || doc.pcbDrawing?.pourSignatures);
-    const [,copperSource] = await Promise.all([globalThis.AtriumLazy.need("AtriumFolderProjectWorkerSource"),
-      needsCopper ? globalThis.AtriumLazy.need("AtriumFolderCopperWorkerSource") : ""]);
+    const [,copperSource] = await Promise.all([globalThis.WaffleLazy.need("WaffleFolderProjectWorkerSource"),
+      needsCopper ? globalThis.WaffleLazy.need("WaffleFolderCopperWorkerSource") : ""]);
     return workerIO(copperSource);
   }
   async function open(folder, o = {}) {
-    const host = o.host || globalThis.AtriumHost, worker = (o.workerFactory || workerIO)();
+    const host = o.host || globalThis.WaffleHost, worker = (o.workerFactory || workerIO)();
     if (!host?.folderRead || !folder?.grant || !folder.manifest) { worker.close(); throw Error("Open a Waffle project folder."); }
     const {grant} = folder, listeners = new Set(), saved = new Map(), assets = new Map(), owners = new Map();
     const loads = new Map(), assetLoads = new Map(), staged = new Map(), dirty = new Map(), conflicts = new Map();
@@ -184,7 +184,7 @@ globalThis.AtriumFolderProject = (() => {
           return files;
         }
       }
-      const bridge = Object.getOwnPropertyDescriptor(globalThis,"AtriumHost");
+      const bridge = Object.getOwnPropertyDescriptor(globalThis,"WaffleHost");
       const canVerify = bridge?.value === host && !bridge.writable && !bridge.configurable &&
         verifyModels === "gzip-v1" && typeof host.folderReadVerified === "function" && typeof host.isVerifiedFolderRead === "function";
       async function readModelProofs(refs, options) {
@@ -256,7 +256,7 @@ globalThis.AtriumFolderProject = (() => {
             check(signal); check(readAbort.signal);
             const length = Math.max(1,Math.min(maxRange,bytes.length-offset));
             const chunk = await host.folderReadAsset({grant,lease:reader.lease,ownerId,assetRef:asset,purpose,offset,length,assetToken});
-            const binary = globalThis.AtriumBase64.decode(chunk.data);
+            const binary = globalThis.WaffleBase64.decode(chunk.data);
             if (chunk.offset !== offset || binary.length !== Math.min(length,bytes.length-offset) || chunk.eof !== (offset+binary.length === bytes.length))
               throw Error("The attachment reader returned an invalid range.");
             bytes.set(binary,offset); offset += binary.length;
@@ -298,7 +298,7 @@ globalThis.AtriumFolderProject = (() => {
       // An old derived footprint can have an unplaced original. Open only
       // that saved dependency, before first paint, so the reader can verify
       // the derivation. The saved mirror remains usable without its source.
-      const sourceId=globalThis.AtriumPCBAppearance?.retainedMirrorSource;
+      const sourceId=globalThis.WafflePCBAppearance?.retainedMirrorSource;
       if(purpose==="mirror-source" || !sourceId)return;
       const needed=new Set(ids.map(id=>sourceId(owners.get(id))).filter(id=>id && !owners.has(id) && member(id)?.kind==="library"));
       for(const id of needed){
@@ -464,15 +464,15 @@ globalThis.AtriumFolderProject = (() => {
     // A browser project's saved closure, verified and packed in the folder worker: {name, bytes, snapshotId}.
     async function archiveSaved({signal,snapshotId} = {}) {
       if (!folder.temporary) throw Error("A browser project is required for this ZIP download.");
-      const purpose = "project ZIP", ignore = globalThis.AtriumImportSidecars.IGNORE;
+      const purpose = "project ZIP", ignore = globalThis.WaffleImportSidecars.IGNORE;
       return savedJob({purpose,signal},(reader,job,record) =>
-        job.run("archiveSaved",{record,snapshotId,strictModels:!!globalThis.AtriumFormat2Models},
+        job.run("archiveSaved",{record,snapshotId,strictModels:!!globalThis.WaffleFormat2Models},
           async path => (await reader.read([path],{signal,purpose,optional:path === ignore}))[0],
           paths => reader.readBatch(paths,{signal,purpose})));
     }
     function cancelBackground() {
       if (idle !== undefined) {
-        if (globalThis.AtriumIdle) AtriumIdle.cancel(idle); else clearTimeout(idle);
+        if (globalThis.WaffleIdle) WaffleIdle.cancel(idle); else clearTimeout(idle);
         idle = undefined;
       }
       background?.abort(); background = null;
@@ -490,7 +490,7 @@ globalThis.AtriumFolderProject = (() => {
           if (e.name !== "AbortError") { next.missing = true; notify("diagnostic", {id: next.id, path: next.path, message: e.message}); }
         }).finally(() => { if (background === op) background = null; schedule(); });
       };
-      idle = globalThis.AtriumIdle?.idle ? AtriumIdle.idle(run) : setTimeout(run, 32);
+      idle = globalThis.WaffleIdle?.idle ? WaffleIdle.idle(run) : setTimeout(run, 32);
     }
     function focus(id) {
       if (id !== activeDoc) { activeDoc = id; generation++; foreground?.abort(); cancelBackground(); }
@@ -566,7 +566,7 @@ globalThis.AtriumFolderProject = (() => {
         for (const [index,item] of (change.put || []).entries()) {
           const proof=proofs.get(index), id=proof?.id ?? (typeof item === "string" ? JSON.parse(item).id : item.id);
           if(proof && sha256 && !prior?.owner && !change.owner && !change.deleted && !remove.has(id)){
-            const previous=tableCells.get(id),equal=globalThis.AtriumTableData?.equal;
+            const previous=tableCells.get(id),equal=globalThis.WaffleTableData?.equal;
             const chained=!pendingSave && previous?.sha256===sha256 &&
               (previous.edit.after||previous.edit.before)?.id===(proof.after||proof.before)?.id &&
               equal?.(previous.edit.after,proof.before);
@@ -584,7 +584,7 @@ globalThis.AtriumFolderProject = (() => {
         else dirty.set(change.id, next);
         if (restored && !pendingSave && baseline && docs.has(change.kind) && dirty.get(change.id)===next) {
           worker.run("matchesSaved",{change:captureChange(next,true)}).catch(error=>{
-            if(error.message!==globalThis.AtriumFormat2Model?.tableEditStale)throw error;
+            if(error.message!==globalThis.WaffleFormat2Model?.tableEditStale)throw error;
             return worker.run("matchesSaved",{change:captureChange(next)});
           }).then(equal => {
             if (!equal || closed || pendingSave || dirty.get(change.id) !== next || saved.get(change.id) !== baseline) return;
@@ -707,19 +707,19 @@ globalThis.AtriumFolderProject = (() => {
           const [edit] = plan.plan;
           if (plan.plan.length !== 1 || edit.path !== target.path || edit.remove)
             throw Error("This change needs a Waffle project folder.");
-          return AtriumBrowserProject.payload(edit,{...base,length:base.bytes.byteLength});
+          return WaffleBrowserProject.payload(edit,{...base,length:base.bytes.byteLength});
         } finally { await worker.run("aborted",{token:plan.token}); }
       });
     }
     const savedCopper = new WeakMap();
     function captureSavedCopper(changes) {
-      const captured = new Map(), engine = globalThis.AtriumPolygonPour;
+      const captured = new Map(), engine = globalThis.WafflePolygonPour;
       if (!engine) return captured;
       let defs;
       for (const row of changes) {
         const doc = owners.get(row.id), drawing = doc?.pcbDrawing;
         if (doc?.kind !== "pcb" || row.deleted || row.owner || drawing?.sourceFill) continue;
-        const unverified = globalThis.AtriumPourMarker.read(drawing);
+        const unverified = globalThis.WafflePourMarker.read(drawing);
         const stamp = [drawing?.pours,drawing?.pourSignatures,unverified,doc.sourcePourSignature];
         if (!row.settings && savedCopper.get(doc)?.every((value,i)=>value===stamp[i])) continue;
         const ids = Object.keys(drawing?.pourSignatures || {});
@@ -733,7 +733,7 @@ globalThis.AtriumFolderProject = (() => {
         // Tie the accepted fill to this authored save before another edit can land.
         const snapshot = JSON.parse(JSON.stringify(settings));
         const pending = new Set([...(unverified || []),...ids.filter(id=>stale.has(id))]);
-        if (pending.size) globalThis.AtriumPourMarker.write(snapshot.pcbDrawing,[...pending]);
+        if (pending.size) globalThis.WafflePourMarker.write(snapshot.pcbDrawing,[...pending]);
         const copperBases = current.length ? [...engine.copperBases(doc,drawing.pourSignatures,current)] : [];
         captured.set(doc.id,{doc,stamp,change:{settings:snapshot,copperBases}});
       }
@@ -864,7 +864,7 @@ globalThis.AtriumFolderProject = (() => {
         if (index.project.id !== project.id || index.readOnly || index.newer || bundle.rows.some(r => r.newer || r.nativeCopy))
           throw Error("A newer Waffle version is needed to open a separate recovery copy without losing records. The private draft is still available.");
         const copyProject = index.project, binary = new Map();
-        for (const a of bundle.originals) binary.set("assets/"+a.assetRef.sha256,a.data || globalThis.AtriumFolderDrafts.base64(a.bytes));
+        for (const a of bundle.originals) binary.set("assets/"+a.assetRef.sha256,a.data || globalThis.WaffleFolderDrafts.base64(a.bytes));
         const refs = new Map(index.members.map(r => [r.id,r])), seen = new Set(bundle.rows.map(r => r.id));
         const extra = [], pending = bundle.rows.filter(r => !r.deleted);
         const originals = new Map(bundle.originals.map(a => [originalKey(a.ownerId,a.assetRef),a]));
@@ -909,7 +909,7 @@ globalThis.AtriumFolderProject = (() => {
         return null;
       }
       if (!host.folderRestoreDraftAsset) throw Error("This host cannot restore the private attachment.");
-      const data = globalThis.AtriumFolderDrafts.base64(a.bytes);
+      const data = globalThis.WaffleFolderDrafts.base64(a.bytes);
       const receipt = await host.folderRestoreDraftAsset({grant,ownerId:a.ownerId,assetRef:a.assetRef,proof:a.proof,data});
       if (!receipt?.assetToken || !sameAsset(a.assetRef,receipt.assetRef) || receipt.ownerId && receipt.ownerId !== a.ownerId)
         throw Error("The attachment recovery receipt did not match its document.");
@@ -945,7 +945,7 @@ globalThis.AtriumFolderProject = (() => {
           if (await checkDraft(reader,bundle.header,unresolved) !== "matches" || closed) throw Error("The folder changed during review. Open this draft separately.");
           bundle.rows = bundle.rows.filter(r => unresolved.has(r.id));
           for (const row of bundle.rows) if (row.nativeCopy && row.owner && !member(row.id)) {
-            if (globalThis.AtriumHost && host === globalThis.AtriumHost)
+            if (globalThis.WaffleHost && host === globalThis.WaffleHost)
               throw Error("Re-add the original read-only file to verify a fresh copy. The private draft is still available.");
             copies.push((await prepareNativeCopy(row.owner,row.kind,row.nativeCopy,null,reader))());
           }
@@ -971,7 +971,7 @@ globalThis.AtriumFolderProject = (() => {
     }
     function save({documentId = activeDoc, all = false, only, editorMs = 0, started = stamp()} = {}) {
       const selecting = stamp();
-      const diagnostics = globalThis.AtriumDiagnostics?.performance;
+      const diagnostics = globalThis.WaffleDiagnostics?.performance;
       if (readOnly) {
         diagnostics?.begin("save","save")?.end("failed");
         return Promise.reject(Error(formatDiagnostic || "This project is read-only. Save a copy to edit it."));
@@ -1021,7 +1021,7 @@ globalThis.AtriumFolderProject = (() => {
         await Promise.all(readers);
         check(readAbort.signal);
         timing?.start();
-        const locks = globalThis.AtriumCollabLock;
+        const locks = globalThis.WaffleCollabLock;
         // The worker can prepare a plan while the host refreshes ownership. The plan is
         // still private, and a refusal must discard its token before the next queued write.
         const ownership = locks?.active() ? locks.beforeSave(api,selected).catch(error => ({error})) : null;
@@ -1034,7 +1034,7 @@ globalThis.AtriumFolderProject = (() => {
         let pending;
         try { pending=await preparing; }
         catch(error){
-          if(error.message!==globalThis.AtriumFormat2Model?.tableEditStale || !changes.some(change=>change.tableCells?.length))throw error;
+          if(error.message!==globalThis.WaffleFormat2Model?.tableEditStale || !changes.some(change=>change.tableCells?.length))throw error;
           slice=stamp();
           const fallback=worker.run("plan",{...message,changes:capture(false)});
           editorMs+=stamp()-slice;
@@ -1185,7 +1185,7 @@ globalThis.AtriumFolderProject = (() => {
             else {
               // Empty optional native collections have no manifest rows.
               for (const key of Object.keys(project)) {
-                if (!Object.hasOwn(settings, key) && (key === "releaseDescriptors" || globalThis.AtriumFormat2Model.optionalProjectField(key)))
+                if (!Object.hasOwn(settings, key) && (key === "releaseDescriptors" || globalThis.WaffleFormat2Model.optionalProjectField(key)))
                   delete project[key];
               }
               Object.assign(project,settings);
@@ -1218,7 +1218,7 @@ globalThis.AtriumFolderProject = (() => {
       });
     }
     function synchronize(paths, uncertain = false) {
-      const timing = globalThis.AtriumDiagnostics?.performance?.queue("project","sync");
+      const timing = globalThis.WaffleDiagnostics?.performance?.queue("project","sync");
       const work = latestRead.then(() => writeQueue).then(() => {
         if (!timing) return reload(paths, uncertain);
         timing.start();
@@ -1386,8 +1386,8 @@ globalThis.AtriumFolderProject = (() => {
       check(signal);
       globalThis.document?.addEventListener?.("visibilitychange", power);
       globalThis.addEventListener?.("folderChanged", watched);
-      offPower = globalThis.AtriumPower?.onChange?.(power);
-      const service = globalThis.AtriumFolderDrafts;
+      offPower = globalThis.WafflePower?.onChange?.(power);
+      const service = globalThis.WaffleFolderDrafts;
       if (!readOnly && service && folder.draftScope) {
         drafts = service.bind({scope:folder.draftScope,projectId:project.id,cursor:draftCursor,snapshot:draftSnapshot,
           classify:classifyDraft,restore:restoreDraft,store:o.draftStore,diagnose:message => notify("diagnostic",{message})});

@@ -9,50 +9,50 @@ function cases(page, profile = "light") {
   const dialog = name => page.getByRole("dialog", {name,exact:typeof name === "string"});
   const button = (scope,name) => scope.getByRole("button", {name,exact:true});
   const action = id => page.evaluate(async id => {
-    const host = AtriumNavHost, dependencies = AtriumLazy.forAction(id,host.doc()?.kind);
-    if (dependencies) await AtriumLazy.need(dependencies);
+    const host = WaffleNavHost, dependencies = WaffleLazy.forAction(id,host.doc()?.kind);
+    if (dependencies) await WaffleLazy.need(dependencies);
     void host.act(id);
   }, id);
   const restore = () => page.evaluate(async () => {
-    window.geometryReviewProject ??= structuredClone(AtriumNavHost.project());
-    return AtriumNavHost.replaceProject(structuredClone(geometryReviewProject), {force:true,dirty:false});
+    window.geometryReviewProject ??= structuredClone(WaffleNavHost.project());
+    return WaffleNavHost.replaceProject(structuredClone(geometryReviewProject), {force:true,dirty:false});
   });
   const sheet = kind => page.evaluate(async kind => {
-    const host = AtriumNavHost, ref = host.documentRefs().find(row => row.kind === kind);
+    const host = WaffleNavHost, ref = host.documentRefs().find(row => row.kind === kind);
     if (!ref) throw Error("The demo has no " + kind + " document.");
     await host.selectDocument(ref.id);
   },kind);
   const realtime = enabled => page.evaluate(async enabled => {
-    await AtriumLazy.need(["AtriumPrefs","AtriumCollabPresence"]);
-    AtriumPrefs.set("collab.realtime",enabled);
+    await WaffleLazy.need(["WafflePrefs","WaffleCollabPresence"]);
+    WafflePrefs.set("collab.realtime",enabled);
   },enabled);
   const localJoin = () => page.evaluate(async () => {
-    const host = AtriumNavHost;
-    const [T,C] = await AtriumLazy.need(["AtriumCollabTransport","AtriumCollabCRDT"]);
+    const host = WaffleNavHost;
+    const [T,C] = await WaffleLazy.need(["WaffleCollabTransport","WaffleCollabCRDT"]);
     const remote = "p" + "H".repeat(22), me = "p" + "G".repeat(22);
     const roomKey = "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456";
     const model = structuredClone(host.project()), replica = C.create({replica:remote,project:model});
     let wire;
     // This drives the shipping join, snapshot and restore protocol in the real editor.
     // The loopback transport never opens a socket or sends a message to another process.
-    window.AtriumCollabTransport = {...T,async connect(options) {
+    window.WaffleCollabTransport = {...T,async connect(options) {
       wire = options;
       return {peer:me,room:"review-fixture",state:"open",rtc:true,
         async send(){},paths:() => new Map(),close(){}};
     }};
-    if (!await AtriumCollabLive.join("ws://127.0.0.1:1",roomKey,{host:remote,salt:T.newSalt()}))
+    if (!await WaffleCollabLive.join("ws://127.0.0.1:1",roomKey,{host:remote,salt:T.newSalt()}))
       throw Error("The local collaboration fixture failed to join.");
     const receive = (kind,body) => wire.onMessage(kind,body,remote,{host:true});
     wire.onState("open",{peers:2});
     receive("hello",{name:"Local review host",has:true,vv:replica.vv(),personalUndo:2,sharedRestore:"host",joinRound:1});
-    receive("snapshot",{to:me,joinRound:AtriumCollabLive.session().joinRound,snap:structuredClone(replica.snapshot())});
+    receive("snapshot",{to:me,joinRound:WaffleCollabLive.session().joinRound,snap:structuredClone(replica.snapshot())});
     window.geometryRestoreCheck = phase => {
       host.canvas().focus();
       receive("restore",{to:me,id:"local-restore",phase});
     };
     window.geometryLeaveReview = () => {
-      AtriumCollabLive.leave();
-      window.AtriumCollabTransport = T;
+      WaffleCollabLive.leave();
+      window.WaffleCollabTransport = T;
     };
   });
   const fixtures = [
@@ -76,21 +76,21 @@ function cases(page, profile = "light") {
     {name:"Explain macOS local network permission before starting",macOnly:true,async open() {
       await realtime(true);
       await page.evaluate(() => {
-        AtriumPrefs.set("collab.lanExplained",false);
-        window.AtriumHost = {lanAvailable:true,lanStart() {throw Error("The geometry fixture cannot start a listener.");}};
+        WafflePrefs.set("collab.lanExplained",false);
+        window.WaffleHost = {lanAvailable:true,lanStart() {throw Error("The geometry fixture cannot start a listener.");}};
       });
       await action("collab-live");
       const live = dialog("Live Session");
       await live.getByRole("checkbox",{name:"Visible on this network",exact:true}).check();
       await button(live,"Start Session").click();
       await button(dialog("Local network access"),"Continue").waitFor();
-      await page.evaluate(() => { delete window.AtriumHost; });
+      await page.evaluate(() => { delete window.WaffleHost; });
     }},
     {name:"Save unsaved edits before joining a live session",async open() {
       await restore();
       const invite = await page.evaluate(async () => {
-        const T = await AtriumLazy.need("AtriumCollabTransport");
-        const host = AtriumNavHost;
+        const T = await WaffleLazy.need("WaffleCollabTransport");
+        const host = WaffleNavHost;
         host.edit(() => { host.project().name += " edited"; },"Edit project name");
         return T.invitation({relay:"ws://127.0.0.1:1",roomKey:T.newRoomKey(),host:"p"+"H".repeat(22),salt:T.newSalt()}).link;
       });
@@ -103,7 +103,7 @@ function cases(page, profile = "light") {
     {name:"Live session roster with a local verified peer",async open() {
       await restore();
       await localJoin();
-      await page.waitForFunction(() => !!AtriumCollabLive.session()?.r);
+      await page.waitForFunction(() => !!WaffleCollabLive.session()?.r);
       await page.locator("#collab-faces").getByRole("button",{name:"Local review host",exact:true}).click();
       await dialog("People here").getByText("Local review host",{exact:true}).waitFor();
     }},
@@ -119,7 +119,7 @@ function cases(page, profile = "light") {
       await restore();
       await sheet("schematic");
       await page.evaluate(() => {
-        const host = AtriumNavHost, item = host.doc().items.find(row => row.kind === "part");
+        const host = WaffleNavHost, item = host.doc().items.find(row => row.kind === "part");
         if (!item) throw Error("The demo schematic has no component.");
         host.select([item.id],item.id);
       });
@@ -169,7 +169,7 @@ function cases(page, profile = "light") {
       await button(target,"Apply").waitFor();
     }},
     {name:"Close Project with an unsaved design edit",async open() {
-      await page.evaluate(() => AtriumNavHost.edit(() => { AtriumNavHost.project().name += " edited"; },"Edit project name"));
+      await page.evaluate(() => WaffleNavHost.edit(() => { WaffleNavHost.project().name += " edited"; },"Edit project name"));
       await action("close-project");
       const target = dialog(/^Save changes to “.+” before closing\?$/);
       await button(target,"Don’t Save").waitFor();
@@ -178,14 +178,14 @@ function cases(page, profile = "light") {
       await restore();
       await sheet("pcb");
       await page.evaluate(() => {
-        const host = AtriumNavHost, doc = host.doc();
+        const host = WaffleNavHost, doc = host.doc();
         host.edit(() => doc.items.push(
           {id:"review-short-a",kind:"track",layer:"Top",net:"TEST_A",width:.5,points:[[8,8],[12,8]]},
           {id:"review-short-b",kind:"track",layer:"Top",net:"TEST_B",width:.5,points:[[10,6],[10,9]]}
         ),"Place tracks on two nets",null,{documents:[doc.id]});
       });
       await action("drc");
-      await page.waitForFunction(() => AtriumDRCView.violations(AtriumNavHost.currentId())?.length > 0);
+      await page.waitForFunction(() => WaffleDRCView.violations(WaffleNavHost.currentId())?.length > 0);
       await action("drc-explain");
       await page.locator("dialog[open]").filter({has:page.getByRole("button",{name:"Rules…",exact:true})}).waitFor();
     }},
@@ -194,7 +194,7 @@ function cases(page, profile = "light") {
       const bytes = await fs.readFile(libraryFixture);
       await page.evaluate(data => {
         const bytes = Uint8Array.from(atob(data),char => char.charCodeAt(0));
-        window.geometryReviewOpen = AtriumNavHost.openFiles([new File([bytes],"Sense pad.wlib")]);
+        window.geometryReviewOpen = WaffleNavHost.openFiles([new File([bytes],"Sense pad.wlib")]);
       },bytes.toString("base64"));
       const target = dialog("Sense pad");
       await button(target,"Edit Footprint…").waitFor();

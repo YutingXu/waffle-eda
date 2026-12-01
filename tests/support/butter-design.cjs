@@ -26,10 +26,10 @@ async function boot(browser, profile, prefs = {}) {
     localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs", version:1, values:{"general.startPage":"never", ...values}}));
   }, prefs);
   await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
-  await page.waitForFunction(() => !!globalThis.AtriumNavHost && !!globalThis.AtriumShell);
+  await page.waitForFunction(() => !!globalThis.WaffleNavHost && !!globalThis.WaffleShell);
   await page.evaluate(async ({theme, touch}) => {
-    globalThis.AtriumStartPage?.close?.();
-    await AtriumNavHost.replaceProject(AtriumParts.example(), {copy:true, dirty:false}); // the Sensor interface demo
+    globalThis.WaffleStartPage?.close?.();
+    await WaffleNavHost.replaceProject(WaffleParts.example(), {copy:true, dirty:false}); // the Sensor interface demo
     document.documentElement.dataset.theme = theme;
     if (touch) document.documentElement.dataset.pointer = "touch";
   }, profile);

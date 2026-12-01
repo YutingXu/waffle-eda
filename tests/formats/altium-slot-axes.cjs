@@ -8,7 +8,7 @@ for (const name of ["parts", "spatial", "connectivity", "stackup", "board-shape"
   "pcb-edit", "altium-rules", "rules", "dfm", "viastack", "pcb-import", "zip", "vendor/zipjs-deflate",
   "fab-outputs", "odb-eda", "odb"]) require(appFile(name + ".js"));
 
-const A = Atrium, R = AtriumRules, F = AtriumFabOutputs;
+const A = Waffle, R = WaffleRules, F = WaffleFabOutputs;
 const unit = .00000254;
 const center = [6, -5];
 const near = (a, b, tolerance = 5 * unit) => assert.ok(Math.abs(a - b) <= tolerance, a + " differs from " + b);
@@ -46,7 +46,7 @@ function streamsOf(pads, side = "TOP") {
     ["pads6/data", Buffer.concat(pads)]
   ]);
 }
-const read = streams => AtriumPCB.read("Slot.PcbDoc", streams, null);
+const read = streams => WafflePCB.read("Slot.PcbDoc", streams, null);
 const binary = pads => read(streamsOf(pads));
 const projectOf = ({documents, library}) => ({...A.project("Slot axis", []), documents, library});
 const defs = p => new Map(p.library.map(d => [d.id, d]));
@@ -102,7 +102,7 @@ for (const [transposed, side] of [[false, "TOP"], [true, "TOP"], [true, "BOTTOM"
   assert.match(failure.title, /tip/);
   near(failure.actual, .15);
   near(failure.required, .25);
-  const dfm = AtriumDFM.run(board, defs(project), {holeToHolePad: .25}, {checks: ["holeToHole"]}).issues;
+  const dfm = WaffleDFM.run(board, defs(project), {holeToHolePad: .25}, {checks: ["holeToHole"]}).issues;
   assert.equal(dfm.length, 1);
   near(dfm[0].actual, .15);
 
@@ -146,7 +146,7 @@ for (const [transposed, side] of [[false, "TOP"], [true, "TOP"], [true, "BOTTOM"
   const interior = A.rotate([-4, 0], -47);
   board.items = [board.items[0], {id: "track", kind: "track", layer: "Top", net: "foreign", width: .1, points: [edgeStart, edgeEnd]}];
   board.outline = [edgeStart, edgeEnd, put(edgeEnd, interior), put(edgeStart, interior)];
-  const failures = AtriumDFM.run(board, defs(pcb), {pthToTrack: .25, holeToEdge: .25}, {checks: ["drillEdge", "drillCopper"]}).issues;
+  const failures = WaffleDFM.run(board, defs(pcb), {pthToTrack: .25, holeToEdge: .25}, {checks: ["drillEdge", "drillCopper"]}).issues;
   assert.match(failures.find(f => f.check === "drillEdge").text, /0\.15 mm from the board edge/);
   assert.match(failures.find(f => f.check === "drillCopper").text, /0\.1 mm, minimum/);
 }
@@ -155,7 +155,7 @@ for (const [transposed, side] of [[false, "TOP"], [true, "TOP"], [true, "BOTTOM"
 {
   const project = projectOf(source(true)), board = project.documents[0], part = board.items.find(i => i.kind === "part");
   const reflected = expected.map(([x, y]) => [2 * part.x - x, y]).reverse();
-  assert.equal(AtriumPCBEdit.flip(board, project, [part.id]).length, 1);
+  assert.equal(WafflePCBEdit.flip(board, project, [part.id]).length, 1);
   const mirror = project.library.find(d => d.id === part.def);
   assert.equal(mirror.footprint.pads[0].slotAngle, 31);
   const clean = F.build(project, board, options);
@@ -170,18 +170,18 @@ for (const [transposed, side] of [[false, "TOP"], [true, "TOP"], [true, "BOTTOM"
     plottedSlot(F.build(reopened, doc, options), reflected);
     const override = lib.get(mirror.id).footprint.pads[0];
     override.slotAngle = -20;
-    assert.equal(AtriumPCBAppearance.readDefinition(lib, mirror.id, doc).footprint.pads[0].slotAngle, -20);
+    assert.equal(WafflePCBAppearance.readDefinition(lib, mirror.id, doc).footprint.pads[0].slotAngle, -20);
   }
 
   mirror.mirrorSig = "1234abcd";
-  const projectData = AtriumODBData;
+  const projectData = WaffleODBData;
   let files;
-  globalThis.AtriumODBData = {...projectData, electrical(...args) {
+  globalThis.WaffleODBData = {...projectData, electrical(...args) {
     const writer = projectData.electrical(...args);
     return {...writer, write(out, root) { files = out; return writer.write(out, root); }};
   }};
-  try { AtriumODB.build(project, board.id, options); }
-  finally { globalThis.AtriumODBData = projectData; }
+  try { WaffleODB.build(project, board.id, options); }
+  finally { globalThis.WaffleODBData = projectData; }
   const route = [...files].filter(([name]) => /\/rout_[^/]*\/features$/.test(name));
   assert.equal(route.length, 1);
   const feature = route[0][1];
@@ -215,7 +215,7 @@ for (const [transposed, side] of [[false, "TOP"], [true, "TOP"], [true, "BOTTOM"
   const ascii = "|RECORD=Board|" + outline + "\n" +
     "|RECORD=Pad|NAME=1|LAYER=MULTILAYER|X=10mm|Y=6mm|XSIZE=3mm|YSIZE=3mm|SHAPE=ROUND|" +
     "HOLETYPE=Slot|HOLESIZE=2.1mm|HOLELENGTH=0.6mm|HOLEROTATION=121|ROTATION=16|PLATED=TRUE";
-  const [pad] = AtriumPCB.read("Slot.PcbDoc", null, ascii).documents[0].items;
+  const [pad] = WafflePCB.read("Slot.PcbDoc", null, ascii).documents[0].items;
   assert.deepEqual([pad.drill, pad.slotLength, pad.slotAngle], [.6, 2.1, -31]);
 }
 

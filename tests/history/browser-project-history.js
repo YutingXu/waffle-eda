@@ -53,7 +53,7 @@ async function run(browser) {
     });
     await page.addInitScript(manifest => {
       const entry = {grant:"bench-folder", manifest, name:"Bench"};
-      window.AtriumHost = {
+      window.WaffleHost = {
         projectGeneration:0, folderGitGrant:null,
         open:async () => [{name:manifest, folderProject:entry}], finishedOpening() {},
         clearProjectPath() {},
@@ -84,8 +84,8 @@ async function run(browser) {
     async function openProject() {
       const start = page.locator("dialog.sp-dialog[open]").getByRole("button", {name:"Open…", exact:true});
       if (await start.isVisible()) await start.click();
-      else await page.evaluate(() => AtriumNavHost.act("open"));
-      await page.waitForFunction(() => AtriumNavHost.folderProject() && !!AtriumHost.folderGitGrant);
+      else await page.evaluate(() => WaffleNavHost.act("open"));
+      await page.waitForFunction(() => WaffleNavHost.folderProject() && !!WaffleHost.folderGitGrant);
     }
     await openProject();
     assert.deepEqual(reads,[], "opening the project reads no historical designs");
@@ -112,7 +112,7 @@ async function run(browser) {
     async function go(index) {
       const revision = log.commits[index].revision;
       await page.waitForFunction(rev => {
-        const v = globalThis.AtriumHistoryView?.instance(), s = v?.state();
+        const v = globalThis.WaffleHistoryView?.instance(), s = v?.state();
         if (!s) return false;
         for (let i = 0; i < s.items; i++) if (v.keyOf(i) === rev) {
           document.querySelector(".hv-scroll").scrollTop = i * s.rowHeight;
@@ -134,18 +134,18 @@ async function run(browser) {
     assert.ok(reads.every(r => visible.has(r) || log.commits.some(c => visible.has(c.revision) && c.parents[0] === r)));
     await details.getByRole("button", {name:"Compare", exact:true}).click();
     await compare.waitFor();
-    assert.deepEqual(await page.evaluate(() => [AtriumDiffView.session().b.label.slice(0, 7), AtriumDiffView.session().a.label.slice(0, 7)]),
+    assert.deepEqual(await page.evaluate(() => [WaffleDiffView.session().b.label.slice(0, 7), WaffleDiffView.session().a.label.slice(0, 7)]),
       [log.commits[0].parents[0].slice(0, 7), log.commits[0].revision.slice(0, 7)]);
     await compare.click(); await compare.waitFor({state:"detached"});
     await first.click();
     await row(log.commits[1].revision).click({modifiers:["Shift"]});
     await details.getByRole("button", {name:/^Compare .* → /}).click();
     await compare.waitFor();
-    assert.deepEqual(await page.evaluate(() => [AtriumDiffView.session().b.label.slice(0, 7), AtriumDiffView.session().a.label.slice(0, 7)]),
+    assert.deepEqual(await page.evaluate(() => [WaffleDiffView.session().b.label.slice(0, 7), WaffleDiffView.session().a.label.slice(0, 7)]),
       log.commits.slice(0, 2).reverse().map(c => c.revision.slice(0, 7)), "two marked commits compare older → newer");
     await compare.click();
     const frames = await page.evaluate(sampleHistoryScroll, {selector: ".hv-scroll", steps: 110, clearPaint: true});
-    const paintMax = await page.evaluate(() => AtriumHistoryView.perf().longest);
+    const paintMax = await page.evaluate(() => WaffleHistoryView.perf().longest);
     await go(log.commits.indexOf(merge));
     const mergeRow = row(merge.revision);
     await mergeRow.click();
@@ -159,7 +159,7 @@ async function run(browser) {
     if (process.env.ATRIUM_HISTORY_SHOTS) {
       await fs.mkdir(process.env.ATRIUM_HISTORY_SHOTS, {recursive: true});
       for (const theme of ["dark", "light"]) {
-        await page.evaluate(theme => AtriumTheme.setPreset(theme), theme);
+        await page.evaluate(theme => WaffleTheme.setPreset(theme), theme);
         await view.screenshot({path: path.join(process.env.ATRIUM_HISTORY_SHOTS, "history-" + theme + ".png")});
       }
     }
@@ -173,22 +173,22 @@ async function run(browser) {
     assert.match(await details.locator(".hv-region").textContent(), /Sensor board/);
     await details.getByRole("button", {name:"Compare",exact:true}).click();
     await compare.waitFor();
-    await page.waitForFunction(() => AtriumDiffView.session()?.metrics.diffDone !== undefined);
-    assert.ok(await page.evaluate(() => AtriumDiffView.session().b.missing && AtriumDiffView.session().model.changes.length > 0));
+    await page.waitForFunction(() => WaffleDiffView.session()?.metrics.diffDone !== undefined);
+    assert.ok(await page.evaluate(() => WaffleDiffView.session().b.missing && WaffleDiffView.session().model.changes.length > 0));
     await compare.click();
     // A pending worker is terminated as soon as its view is hidden, also in Efficiency mode.
-    await page.evaluate(() => { AtriumPower.setMode("always"); historyPerf.hold = true; });
+    await page.evaluate(() => { WafflePower.setMode("always"); historyPerf.hold = true; });
     await go(50);
     await row(log.commits[50].revision).click();
     await page.waitForFunction(() => historyPerf.pending > 0);
-    const board = await page.evaluate(()=>AtriumNavHost.documentRefs().find(doc=>doc.kind==="pcb").id);
+    const board = await page.evaluate(()=>WaffleNavHost.documentRefs().find(doc=>doc.kind==="pcb").id);
     await page.locator('#documents [data-doc="'+board+'"]').click();
-    await page.waitForFunction(id=>AtriumNavHost.currentId()===id,board);
+    await page.waitForFunction(id=>WaffleNavHost.currentId()===id,board);
     await page.waitForFunction(() => historyPerf.cancels > 0 && historyPerf.pending === 0);
     const beforeReads = reads.length;
     await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
     assert.equal(reads.length, beforeReads);
-    await page.evaluate(() => { historyPerf.hold = false; AtriumTheme.setPreset("light"); });
+    await page.evaluate(() => { historyPerf.hold = false; WaffleTheme.setPreset("light"); });
     await open(); await view.waitFor();
     await row(log.commits[50].revision).waitFor();
     await details.locator(".hv-changes").waitFor();
@@ -202,8 +202,8 @@ async function run(browser) {
     assert.ok(!reads.slice(reloadReads).includes(log.commits[0].revision), "persistent pair cache avoids rereading HEAD");
     await docTab("schematic").click();
     await page.evaluate(async()=>{
-      (await AtriumLazy.need("AtriumPrefs")).set("butter.visualHistory",true);
-      AtriumNavHost.act("history-panel");
+      (await WaffleLazy.need("WafflePrefs")).set("butter.visualHistory",true);
+      WaffleNavHost.act("history-panel");
     });
     const panel=page.locator('.ui-dock-panel[data-dock="history"]'),scrubber=panel.getByRole("slider",{name:"Session and Git history"});
     await page.waitForFunction(()=>+(document.querySelector(".hist-scrub input")?.max||0)>=499);
@@ -212,7 +212,7 @@ async function run(browser) {
     await panel.locator(".hist-design-preview[data-ready=true]").waitFor();
     assert.match(await panel.locator(".hist-position").textContent(),/Merge supply routing/);
     await panel.getByRole("button",{name:"Compare with now"}).click();await compare.waitFor();
-    assert.deepEqual(await page.evaluate(()=>{const s=AtriumDiffView.session();return [s.b.label,s.a.label];}),["Merge supply routing · "+merge.revision.slice(0,7),"Working design"]);
+    assert.deepEqual(await page.evaluate(()=>{const s=WaffleDiffView.session();return [s.b.label,s.a.label];}),["Merge supply routing · "+merge.revision.slice(0,7),"Working design"]);
     await compare.click();await compare.waitFor({state:"detached"});
     await panel.getByRole("button",{name:"Create Git branch…"}).click();
     const branch=page.getByRole("dialog").filter({hasText:"Create Git branch"});

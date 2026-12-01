@@ -2,7 +2,7 @@
 // Single-owner RS-274X / Gerber X2 and Excellon NC drill parser, rasterizer,
 // object inspector, and geometric comparator (app/formats/gerber-parse.js).
 // Pure JS with zero DOM dependencies so it runs in the browser, in Web Workers
-// (AtriumWorkerPool), under Node, and under the JavaScriptCore shim.
+// (WaffleWorkerPool), under Node, and under the JavaScriptCore shim.
 //
 // All geometry is in millimetres, Y up, in each file's own coordinate system.
 (function () {
@@ -1186,10 +1186,10 @@
     }
 
     // -----------------------------------------------------------------------
-    // ZIP extraction delegating strictly to AtriumImportFormats.unzip (sexpr.js).
+    // ZIP extraction delegating strictly to WaffleImportFormats.unzip (sexpr.js).
     function extractArchive(bytes) {
-      const unzip = globalThis.AtriumImportFormats?.unzip || globalThis.AtriumSexpr?.unzip;
-      if (typeof unzip !== "function") throw Error("ZIP extraction requires AtriumImportFormats.");
+      const unzip = globalThis.WaffleImportFormats?.unzip || globalThis.WaffleSexpr?.unzip;
+      if (typeof unzip !== "function") throw Error("ZIP extraction requires WaffleImportFormats.");
       const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
       const map = unzip(raw);
       const files = [];
@@ -1241,7 +1241,7 @@
     }
 
     function pool() {
-      const W = globalThis.AtriumWorkerPool;
+      const W = globalThis.WaffleWorkerPool;
       if (!W?.get) return null;
       return W.get("gerber-cam", workerSource, {local: runWorkerTask});
     }
@@ -1340,7 +1340,7 @@
       return drawn > 0;
     }
 
-    // Y-up CAM viewport controller compatible with AtriumCamera, AtriumCanvasInput, and AtriumNavCommon.cameraFor.
+    // Y-up CAM viewport controller compatible with WaffleCamera, WaffleCanvasInput, and WaffleNavCommon.cameraFor.
     function createCamView(canvas, { onChange = null, minScale = 0.25, maxScale = 4000, referenceScale = 8 } = {}) {
       const cam = { cx: 0, cy: 0, scale: referenceScale, referenceScale };
       const cssSize = () => [Math.max(1, canvas?.clientWidth || canvas?.width || 800), Math.max(1, canvas?.clientHeight || canvas?.height || 600)];
@@ -1407,5 +1407,5 @@
     });
   }
 
-  globalThis.AtriumGerberParser = buildGerberEngine();
+  globalThis.WaffleGerberParser = buildGerberEngine();
 })();

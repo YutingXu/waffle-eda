@@ -25,18 +25,18 @@
 //   headless(args, host)             -> the MCP tool place_support_components
 // Role: {id, ref, kind, net, ground, value, farads, size, target: {id, ref, pin, pinName, net}, reason, manual}
 // Move: {id, ref, kind, from: {x, y, angle, layer}, to: {x, y, angle, layer}, target, anchor, near, distance, far, via}
-globalThis.AtriumSupportPlace = (() => {
-  const A = () => globalThis.Atrium;
+globalThis.WaffleSupportPlace = (() => {
+  const A = () => globalThis.Waffle;
   const fail = m => { throw Error(m); };
   const natural = typeof Intl !== "undefined" ? new Intl.Collator("en", {numeric: true}).compare : (a, b) => (a < b ? -1 : a > b ? 1 : 0);
   const r4 = v => Math.round(v * 1e4) / 1e4 + 0;
   const snap = (v, g = 0.05) => r4(Math.round(v / g) * g);
   // net-intent.js (isGround) when loaded; this regex is the fallback for one release (docs/design/net-intent.md §15).
   const GROUND_RE = /^(?:[ADPSC]?GND\w*|GND\w*|[AD]?VSS\w*|VSS\w*|0V|EARTH\w*|CHASSIS\w*)$/i;
-  const GROUND = {test: n => { const N = globalThis.AtriumNetIntent; return N?.isGround ? N.isGround(String(n ?? "")) : GROUND_RE.test(n); }};
+  const GROUND = {test: n => { const N = globalThis.WaffleNetIntent; return N?.isGround ? N.isGround(String(n ?? "")) : GROUND_RE.test(n); }};
   // net-intent.js (isRail) when loaded; this regex is the fallback for one release (docs/design/net-intent.md §15).
   const POWER_RE = /^(?:[+-]?\d+(?:[.,V]\d*)?V\w*|\+?\d+V\d*\w*|V(?:DD|CC|EE|BAT|BUS|IN|SYS|REF|IO|CORE|CAP)\w*|[AD]VDD\w*|[AD]VCC\w*|PWR\w*|VDD|VCC|P\d+V\d*\w*)$/i;
-  const POWER = {test: n => { const N = globalThis.AtriumNetIntent; return N?.isRail ? N.isRail(String(n ?? "")) : POWER_RE.test(n); }};
+  const POWER = {test: n => { const N = globalThis.WaffleNetIntent; return N?.isRail ? N.isRail(String(n ?? "")) : POWER_RE.test(n); }};
   const isGround = n => GROUND.test(String(n || ""));
   const isPowerName = n => !!n && !isGround(n) && POWER.test(String(n));
   const KINDS = ["decoupling", "bulk", "crystal", "load", "termination", "pullup", "pulldown", "connector"];
@@ -465,7 +465,7 @@ globalThis.AtriumSupportPlace = (() => {
 
   // ------------------------------------------------------------------ apply
   function apply(project, board, proposal, o = {}) {
-    const only = o.ids ? new Set(o.ids) : null, byId = new Map(board.items.map(i => [i.id, i])), E = globalThis.AtriumPCBEdit;
+    const only = o.ids ? new Set(o.ids) : null, byId = new Map(board.items.map(i => [i.id, i])), E = globalThis.WafflePCBEdit;
     let n = 0, vias = 0;
     for (const m of proposal.moves) {
       if (only && !only.has(m.id)) continue;
@@ -524,7 +524,7 @@ globalThis.AtriumSupportPlace = (() => {
   // ------------------------------------------------------------------ editor UI (browser)
   let H = null, card = null, session = null, inspectObs = null, cache = null;
   const hasDOM = () => typeof document !== "undefined" && !!document.createElement;
-  const el = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
+  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   const css = (name, fallback) => { try { return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback; } catch { return fallback; } };
   function overlay(ctx, info) {
     if (!session || H.doc()?.id !== session.board.id) return;
@@ -563,7 +563,7 @@ globalThis.AtriumSupportPlace = (() => {
     if (card) {
       const old = card;
       card = null;
-      const surface = globalThis.AtriumSurfaceMotion;
+      const surface = globalThis.WaffleSurfaceMotion;
       if (surface) surface.popover(old, false, {instant, done:() => old.remove()});
       else old.remove();
     }
@@ -662,7 +662,7 @@ globalThis.AtriumSupportPlace = (() => {
     const f = cr?.width ? Math.max(0.3, Math.min(1, (kr.left - cr.left - 12) / cr.width)) : 1;
     if (f < 0.9) { const w = Math.max(z[2] - z[0], (z[3] - z[1]) * cr.width * f / Math.max(1, cr.height)); z[0] = (z[0] + z[2]) / 2 - w / 2; z[2] = z[0] + w / f; }
     H.zoomTo?.(z);
-    globalThis.AtriumSurfaceMotion?.popover(card, true, {instant:switching});
+    globalThis.WaffleSurfaceMotion?.popover(card, true, {instant:switching});
     ok.focus({preventScroll: true});
   }
   // Properties panel: the association of the selected part, and a way to change it.
@@ -729,7 +729,7 @@ globalThis.AtriumSupportPlace = (() => {
       try { decorate(); } catch {}
     }
   }
-  if (hasDOM() && globalThis.AtriumNavCommon?.ready) AtriumNavCommon.ready(install);
+  if (hasDOM() && globalThis.WaffleNavCommon?.ready) WaffleNavCommon.ready(install);
   const api = {KINDS, LABEL, SETS, DEFAULTS, associate, propose, apply, explain, setOverride, setPrefs, prefsOf, headless, quantity, showFarads, sizeOf, isGround, isPowerName,
     open: (h, set) => { if (h && !H) install(h); open(set || "support"); }, close: closeCard, session: () => session};
   if (typeof module !== "undefined" && module.exports) module.exports = api;

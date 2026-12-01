@@ -1,13 +1,13 @@
 "use strict";
 // Macros: a dock panel with the workspace catalogue and, in place of the list, the macro
-// editor. Recording shows in the status bar (AtriumIntelUI). Replays preview their steps
+// editor. Recording shows in the status bar (WaffleIntelUI). Replays preview their steps
 // and changes in the shared review sheet and apply as one Undo step, or step by step
 // with one review per step.
-globalThis.AtriumMacrosUI = (() => {
-  const G = globalThis, B = G.AtriumButter, U = G.AtriumIntelUI, K = G.AtriumUIKit;
-  const host = () => G.AtriumNavHost;
+globalThis.WaffleMacrosUI = (() => {
+  const G = globalThis, B = G.WaffleButter, U = G.WaffleIntelUI, K = G.WaffleUIKit;
+  const host = () => G.WaffleNavHost;
   const P = "butter.macros.";
-  const apply = (id, args = {}) => G.AtriumButterEditor.apply(P + id, args);
+  const apply = (id, args = {}) => G.WaffleButterEditor.apply(P + id, args);
   const read = async (id, args = {}) => (await B.run(P + id, args, {mode:"read"})).result;
   const TYPES = ["number", "string", "integer", "boolean", "array", "object"];
   let panel, recordButton, editing = null, outcome = null, recording = {status:"idle", count:0}, lastDraft = null, workspaceName = "";
@@ -15,15 +15,15 @@ globalThis.AtriumMacrosUI = (() => {
   // ------------------------------------------------------------------ catalogue
   function commandTitle(id) {
     const match = /^butter\.([a-zA-Z0-9]+)\.(.+)$/.exec(id);
-    const spec = match && G.AtriumButterCatalog?.[match[1]]?.commands.find(c => c.id === match[2]);
-    return spec?.title ?? G.AtriumKeymap?.command?.(id)?.title ?? id;
+    const spec = match && G.WaffleButterCatalog?.[match[1]]?.commands.find(c => c.id === match[2]);
+    return spec?.title ?? G.WaffleKeymap?.command?.(id)?.title ?? id;
   }
   function available(id) {
     try { B.resolve(id, "macro"); return true; } catch { return false; }
   }
   function shortcut(binding) {
     if (!binding) return null;
-    try { return G.AtriumShortcut.render(binding, {variant:"inline"}); } catch { return K.el("span", "ui-row-meta", binding); }
+    try { return G.WaffleShortcut.render(binding, {variant:"inline"}); } catch { return K.el("span", "ui-row-meta", binding); }
   }
   async function renderCatalogue() {
     const {records} = await read("list");
@@ -209,7 +209,7 @@ globalThis.AtriumMacrosUI = (() => {
   async function save() {
     const e = editing, m = e.macro;
     try {
-      const record = G.AtriumMacros.record(m, true);
+      const record = G.WaffleMacros.record(m, true);
       const {result} = await apply("save", {macro:record});
       editing = null; lastDraft = null;
       outcome = K.notice({tone:"success", text:"Saved " + result.macro.name + ". Run it from the / palette as " + result.macro.alias + "."});
@@ -221,7 +221,7 @@ globalThis.AtriumMacrosUI = (() => {
     render();
   }
   async function remove(m) {
-    const d = G.AtriumShell.dialog({title:"Delete " + m.name + "?", body:[K.el("p", null, "Its alias and shortcut stop working in this workspace.")],
+    const d = G.WaffleShell.dialog({title:"Delete " + m.name + "?", body:[K.el("p", null, "Its alias and shortcut stop working in this workspace.")],
       actions:[{label:"Cancel", focus:true}, {label:"Delete", variant:"danger", default:false, run:async () => { await apply("remove", {id:m.id}); }}]});
     if (await d.done === "Delete") { outcome = null; render(); }
   }
@@ -230,9 +230,9 @@ globalThis.AtriumMacrosUI = (() => {
     text.rows = 8; text.setAttribute("aria-label", "Macro record"); text.placeholder = '{"format":"waffle-macro","version":1,…}';
     const message = K.el("p", "ui-prop-error");
     let record;
-    const d = G.AtriumShell.dialog({title:"Import macro", body:[K.el("p", null, "Paste a portable macro record. It opens in the editor before anything is saved."), text, message],
+    const d = G.WaffleShell.dialog({title:"Import macro", body:[K.el("p", null, "Paste a portable macro record. It opens in the editor before anything is saved."), text, message],
       actions:[{label:"Cancel"}, {label:"Open in editor", primary:true, run:() => {
-        try { record = G.AtriumMacros.record(JSON.parse(text.value), true); }
+        try { record = G.WaffleMacros.record(JSON.parse(text.value), true); }
         catch (error) { message.textContent = error instanceof SyntaxError ? "This is not a macro record." : error.message; return false; }
       }}]});
     text.focus();
@@ -247,7 +247,7 @@ globalThis.AtriumMacrosUI = (() => {
       return [p, f];
     });
     const message = K.el("p", "ui-prop-error");
-    const d = G.AtriumShell.dialog({title:"Run " + m.name, body:[...fields.map(([p, f]) => K.propRow(p.name, f)), message],
+    const d = G.WaffleShell.dialog({title:"Run " + m.name, body:[...fields.map(([p, f]) => K.propRow(p.name, f)), message],
       actions:[{label:"Cancel"}, {label:"Preview", primary:true, run:() => {
         for (const [p, f] of fields) {
           const raw = f.value;
@@ -283,7 +283,7 @@ globalThis.AtriumMacrosUI = (() => {
       source:"Macro " + m.alias + " · " + h.doc().name + " · revision " + revision,
       steps:K.steps(stepItems(m, r.steps)),
       rows:() => { if (failed) throw Object.assign(Error("Stopped at step " + (r.stoppedAt + 1) + ". Nothing would change."), {code:"failed"});
-        return proposal ? G.AtriumProposal.inspect(proposal, project) : []; },
+        return proposal ? G.WaffleProposal.inspect(proposal, project) : []; },
       note:r.selected ? "Ends with " + r.selection.length + " objects selected." : undefined,
       applyLabel:proposal ? undefined : r.selected ? "Select" : "Done",
       apply:async () => {
@@ -300,12 +300,12 @@ globalThis.AtriumMacrosUI = (() => {
   async function runStepwise(m, values) {
     const h = host();
     let index = 0;
-    const result = await G.AtriumMacros.runStepwise({id:m.id, parameters:values}, {approve:async preview => {
+    const result = await G.WaffleMacros.runStepwise({id:m.id, parameters:values}, {approve:async preview => {
       const step = preview.result.steps[0];
       index = step.index;
       const items = stepItems(m, [step]).map((s, i) => i < index ? {...s, state:"done", result:"Applied"} : s);
       const o = await U.review({title:"Step " + (index + 1) + " of " + m.steps.length, source:"Macro " + m.alias + " · " + commandTitle(step.command),
-        steps:K.steps(items), rows:() => G.AtriumProposal.inspect(preview.proposal, h.project()), applyLabel:"Apply step", apply:async () => 1});
+        steps:K.steps(items), rows:() => G.WaffleProposal.inspect(preview.proposal, h.project()), applyLabel:"Apply step", apply:async () => 1});
       return o.status === "applied";
     }});
     const label = {completed:"Completed.", cancelled:"Stopped at step " + (index + 1) + ".", failed:"Failed at step " + ((result.stoppedAt ?? index) + 1) + "."}[result.status];
@@ -324,7 +324,7 @@ globalThis.AtriumMacrosUI = (() => {
     const words = {"read:project":"Read the project", "ui:command":"Add a command", "propose:edits":"Propose edits for review"};
     perms.append(...plan.permissions.map(p => K.badge(words[p] ?? p)));
     const message = K.el("div");
-    const d = G.AtriumShell.dialog({title:"Export macro", body:[K.propRow("Package", plan.name), K.propRow("Command", m.name),
+    const d = G.WaffleShell.dialog({title:"Export macro", body:[K.propRow("Package", plan.name), K.propRow("Command", m.name),
       K.propRow("Permissions", perms, {stacked:true}),
       K.el("p", "ui-section-note", "Installing it asks for these permissions. Each run goes through Review before it changes a design."), message],
     actions:[{label:"Cancel"}, {label:"Export…", primary:true, run:async () => {
@@ -348,7 +348,7 @@ globalThis.AtriumMacrosUI = (() => {
   function build() {
     panel = U.dockPanel({id:"macros", title:"Macros"});
     const spec = {id:"macros", title:"Macros", element:panel.el, area:"right"};
-    if (G.AtriumDock?.register) G.AtriumDock.register(spec); else (G.AtriumDockPending ||= []).push(spec);
+    if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
     recordButton = K.button(recording.status === "recording" ? "Stop" : "Record", {variant:"quiet", size:"sm", run:toggleRecording, pressed:recording.status === "recording"});
     panel.actions.append(recordButton);
     host().on?.("replace", () => { editing = null; outcome = K.statusLine("Showing the macros of this workspace."); workspaceName = host().project().name; render(); });
@@ -357,7 +357,7 @@ globalThis.AtriumMacrosUI = (() => {
     if (!panel) build();
     workspaceName = host().project().name;
     panel.show();
-    await G.AtriumLazy.need("AtriumProposal");
+    await G.WaffleLazy.need("WaffleProposal");
     await read("record-status").then(recordingChanged);
     await render();
     return panel;

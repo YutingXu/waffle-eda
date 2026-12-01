@@ -26,7 +26,7 @@ async function openFile(page, button, name, contents) {
 
 async function clickBoard(page, point) {
   const screen = await page.evaluate(point => {
-    const host = AtriumNavHost, canvas = host.canvas(), rect = canvas.getBoundingClientRect();
+    const host = WaffleNavHost, canvas = host.canvas(), rect = canvas.getBoundingClientRect();
     const [x, y] = host.view().worldToScreen(point);
     const screen = [rect.left + x, rect.top + y];
     if (document.elementFromPoint(...screen) !== canvas) throw Error("The placement point is covered.");
@@ -37,11 +37,11 @@ async function clickBoard(page, point) {
 
 async function activateBoard(page) {
   await page.locator(".import-report:visible").waitFor();
-  const boardName = await page.evaluate(() => AtriumNavHost.project().documents.find(doc => doc.kind === "pcb").name);
+  const boardName = await page.evaluate(() => WaffleNavHost.project().documents.find(doc => doc.kind === "pcb").name);
   await page.getByRole("tab", {name: boardName, exact: true}).click();
   await page.evaluate(async () => {
-    await AtriumLazy.need(["AtriumBlame", "AtriumTranslatorProvenance"]);
-    const host = AtriumNavHost;
+    await WaffleLazy.need(["WaffleBlame", "WaffleTranslatorProvenance"]);
+    const host = WaffleNavHost;
     host.view().restoreCamera({...host.view().camera(), cx: 8, cy: 5, scale: 25});
     host.redraw(true);
   });
@@ -62,12 +62,12 @@ async function placeAt(page, name, point) {
 
 function snapshot(page) {
   return page.evaluate(() => {
-    const host = AtriumNavHost;
+    const host = WaffleNavHost;
     // Home's translation puts imported IDs in session provenance. Materialize them on a copy
     // before checking the original against the placed items.
-    const joined = AtriumTranslatorProvenance.toLegacy(host.project(), AtriumImportReports.provenance());
+    const joined = WaffleTranslatorProvenance.toLegacy(host.project(), WaffleImportReports.provenance());
     const board = joined.documents.find(doc => doc.id === host.doc().id);
-    const source = item => AtriumBlame.engine.sourceValue(joined, {item, docId: board.id}, true, board.kind);
+    const source = item => WaffleBlame.engine.sourceValue(joined, {item, docId: board.id}, true, board.kind);
     const parts = board.items.filter(item => item.kind === "part");
     const tracks = board.items.filter(item => item.kind === "track");
     const describe = (item, net) => ({id: item.id, sourceId: item.kicadSourceId, sourcePath: item.kicadPath, net});
@@ -192,12 +192,12 @@ async function objectHistory(browser, portable, blockName) {
         });
         await page.addInitScript({content: `window.__waffleTopFramePost = raw => {
           const {id} = JSON.parse(raw);
-          window.nativeCall(raw).then(value => window.__atriumReceive(id, value), error => window.__atriumReceive(id, null, error.message));
+          window.nativeCall(raw).then(value => window.__waffleReceive(id, value), error => window.__waffleReceive(id, null, error.message));
         };\n${bridge}`});
         await page.goto(server.url);
         await page.locator("dialog.sp-dialog[open]").getByRole("button", {name: "Open…", exact: true}).click();
         await activateBoard(page);
-        await page.waitForFunction(name => AtriumHost.historyPath === name, name);
+        await page.waitForFunction(name => WaffleHost.historyPath === name, name);
         await check(page, queries);
         assert.deepEqual(errors, []);
       } finally { await page.close(); }
@@ -206,7 +206,7 @@ async function objectHistory(browser, portable, blockName) {
     async function history(page, label, queries) {
       const start = queries.length;
       const selected = await page.evaluate(label => {
-        const host = AtriumNavHost;
+        const host = WaffleNavHost;
         const item = host.doc().items.find(item => (item.ref || item.kind) === label);
         host.select([item.id], item.id);
         return {id:item.id, doc:host.doc().id};
@@ -230,7 +230,7 @@ async function objectHistory(browser, portable, blockName) {
       const status = await statusHandle.jsonValue();
       await statusHandle.dispose();
       const subjects = await view.locator('.hv-row[data-type="commit"] .ui-row-title').allTextContents();
-      assert.deepEqual(await page.evaluate(() => ({id:AtriumNavHost.selection()[0], doc:AtriumNavHost.doc().id})), selected,
+      assert.deepEqual(await page.evaluate(() => ({id:WaffleNavHost.selection()[0], doc:WaffleNavHost.doc().id})), selected,
         "Showing history retains the exact selected board object");
       await page.getByRole("tab", {name:"History", exact:true}).locator(".view-tab-close").click();
       await view.waitFor({state:"detached"});
@@ -280,7 +280,7 @@ async function objectHistory(browser, portable, blockName) {
       // The first selection in a bound file has Properties ask once whether Git tracks it (one sourceLog
       // read, blame.js inRepository). Let that answer land, so the queries below are Object History's own.
       await page.evaluate(() => {
-        const host = AtriumNavHost, item = host.doc().items.find(item => item.ref === "R5");
+        const host = WaffleNavHost, item = host.doc().items.find(item => item.ref === "R5");
         host.select([item.id], item.id);
       });
       await page.locator("#inspector .blame-show").waitFor();

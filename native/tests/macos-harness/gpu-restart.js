@@ -20,11 +20,11 @@ async function testGPUProcessRecovery({renderer}) {
     } while (performance.now() < deadline);
     return null;
   };
-  const H = AtriumNavHost;
-  const [camera, GPU, , , hash] = await AtriumLazy.need([
-    "AtriumCamera", "AtriumCanvasGPU", "AtriumCanvasInput", "AtriumCanvasFast", "AtriumSHA256"
+  const H = WaffleNavHost;
+  const [camera, GPU, , , hash] = await WaffleLazy.need([
+    "WaffleCamera", "WaffleCanvasGPU", "WaffleCanvasInput", "WaffleCanvasFast", "WaffleSHA256"
   ]);
-  const project = Atrium.project("GPU recovery test", AtriumParts.catalogue), {d: board} = makeAtriumBenchmarkBoard();
+  const project = Waffle.project("GPU recovery test", WaffleParts.catalogue), {d: board} = makeWaffleBenchmarkBoard();
   project.documents = [board];
   expect(await H.replaceProject(project, {force:true, dirty:false}), "Open the dense recovery board");
   for (const modal of document.querySelectorAll("dialog[open]")) modal.close();
@@ -71,7 +71,7 @@ async function testGPUProcessRecovery({renderer}) {
   expect(itemCount >= 25000, "The dense board has at least 25,000 items", itemCount);
   // Publishing the online checks changes the board overlay without an edit.
   // Keep the same findings visible in the recovery frame and its reference.
-  const [drc] = await AtriumLazy.need(["AtriumDRCView", "AtriumDRCMarkers"]);
+  const [drc] = await WaffleLazy.need(["WaffleDRCView", "WaffleDRCMarkers"]);
   expect(await until(() => drc.violations(H.doc().id).length > 0 && drc.status() === null, 15000),
     "The dense board published its DRC findings before the pixel comparison", drc.status());
   H.redraw(true);
@@ -107,7 +107,7 @@ async function testGPUProcessRecovery({renderer}) {
   const originalRender = view.render;
   let lastRender, draws = 0, drawnBy, recovery;
   const frames = new Map();
-  globalThis.AtriumCanvasGPU = {...GPU, render(...args) {
+  globalThis.WaffleCanvasGPU = {...GPU, render(...args) {
     const painted = GPU.render(...args);
     if (args[0] === internals) drawnBy = painted ? "gpu" : "2d";
     return painted;
@@ -228,7 +228,7 @@ async function testGPUProcessRecovery({renderer}) {
       runs, afterInput:afterInput.shot, verifiedDetents, final:await state()};
   } finally {
     view.render = originalRender;
-    globalThis.AtriumCanvasGPU = GPU;
+    globalThis.WaffleCanvasGPU = GPU;
     stamp.remove();
   }
 }

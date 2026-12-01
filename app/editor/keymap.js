@@ -2,7 +2,7 @@
 
 // Resolve keys through a trie of key indices and modifier masks, without allocating
 // on keydown. Presets and user overrides replace defaults by command.
-globalThis.AtriumKeymap = (() => {
+globalThis.WaffleKeymap = (() => {
   const CTRL=1,SHIFT=2,ALT=4,META=8,MODS=CTRL|ALT|META,MODIFIER=-2;
   const platform=globalThis.navigator?.platform||"";
   let mac=/Mac|iPhone|iPad/i.test(platform);
@@ -107,7 +107,7 @@ globalThis.AtriumKeymap = (() => {
   const joinKeys=(keys,spoken)=>keys.join(mac&&!spoken?"":"+");
   const displayParts=(text,spoken=false)=>displayKeys(text,spoken).map(keys=>joinKeys(keys,spoken));
   const display=(text,spoken=false)=>displayParts(text,spoken).join(spoken?", then ":", ");
-  const label=(key,node)=>globalThis.AtriumShortcut.render(key,{node});
+  const label=(key,node)=>globalThis.WaffleShortcut.render(key,{node});
   // Recorder text for one keydown, or null for a lone modifier.
   function chordFromEvent(e){
     const i=eventKey(e);if(i<0)return null;
@@ -127,7 +127,7 @@ globalThis.AtriumKeymap = (() => {
     selection:s=>!!s.selected||s.selectionCount>0,"selection.count":s=>s.selectionCount??(s.selected?1:0),
     tuning:s=>!!s.tuning&&typeof s.tool==="string"&&s.tool.startsWith("length-tune"),
     rotatable:s=>!!s.rotatable,canvas:(s,c)=>c,view3d:s=>!!s.view3d,canProperties:s=>!!s.canProperties,cursorAt:s=>!!s.cursorAt,dragging:s=>!!s.dragging,
-    suggestion:s=>s.suggestion??!!globalThis.AtriumRouteSuggest?.visible?.(),suggestTab:s=>s.suggestTab??!!globalThis.AtriumRouteSuggest?.tabAccepts?.(),
+    suggestion:s=>s.suggestion??!!globalThis.WaffleRouteSuggest?.visible?.(),suggestTab:s=>s.suggestTab??!!globalThis.WaffleRouteSuggest?.tabAccepts?.(),
     focus:s=>s.focus||"",
     true:()=>true,false:()=>false
   };
@@ -584,12 +584,12 @@ globalThis.AtriumKeymap = (() => {
     if(id===presetName){bindingRevision++;changed(false);}
   }
   let presetsLoading=null;
-  const say=e=>globalThis.AtriumNavHost?.info?.(e.message);
+  const say=e=>globalThis.WaffleNavHost?.info?.(e.message);
   function loadPresets(){
-    const L=globalThis.AtriumLazy;
+    const L=globalThis.WaffleLazy;
     if(!L?.need){if(globalThis.document&&!presetsLoading)globalThis.setTimeout?.(()=>{if(!PRESETS[presetName])loadPresets();},0);return null;}
     if(presetsLoading)return presetsLoading;
-    return presetsLoading=L.need("AtriumKeymapPresets").then(()=>{
+    return presetsLoading=L.need("WaffleKeymapPresets").then(()=>{
       if(!PRESETS[presetName])throw Error("Couldn't load the selected keyboard preset.");
       changed(false);return true;
     }).catch(e=>{presetsLoading=null;say(e);return false;});
@@ -769,11 +769,11 @@ globalThis.AtriumKeymap = (() => {
       const badge=n.querySelector(":scope > .ui-shortcut");
       if(!key)badge?.remove();
       else if(badge?.dataset.binding!==key || badge.dataset.visual!==n.dataset.hint){
-        const node=globalThis.AtriumShortcut.render(key,{variant:"inline",node:badge??undefined});
+        const node=globalThis.WaffleShortcut.render(key,{variant:"inline",node:badge??undefined});
         node.dataset.binding=key;node.dataset.visual=n.dataset.hint;node.setAttribute("aria-hidden","true");
         if(!badge)n.append(node);
       }
-      if(mac)globalThis.AtriumHost?.macShortcutIntent?.();
+      if(mac)globalThis.WaffleHost?.macShortcutIntent?.();
     }
   }
   function sequenceNode(t,seq,s,c){
@@ -855,9 +855,9 @@ globalThis.AtriumKeymap = (() => {
   const editorInternals={presetName:()=>presetName,presetTitle,userCount:()=>user.size,effective,setOpen:d=>{openDialog=d;}};
   function open(ctx={}){
     if(openDialog){openDialog.querySelector("input[type=search]")?.focus();return openDialog;}
-    const E=globalThis.AtriumKeymapEditor;
+    const E=globalThis.WaffleKeymapEditor;
     if(E)return E.open(api,editorInternals,ctx);
-    globalThis.AtriumLazy?.need?.("AtriumKeymapEditor").then(M=>{if(!openDialog)M.open(api,editorInternals,ctx);},say);
+    globalThis.WaffleLazy?.need?.("WaffleKeymapEditor").then(M=>{if(!openDialog)M.open(api,editorInternals,ctx);},say);
     return null;
   }
 
@@ -889,7 +889,7 @@ globalThis.AtriumKeymap = (() => {
     exportJSON:()=>JSON.stringify(data(),null,2),
     importJSON(text){return applyData(typeof text==="string"?JSON.parse(text):text);},
     conflicts,kinds,cheatSheet,hintKey,hintFor,menuHintKey,applyMenuHints,resolve,focusBinding,
-    describeWhen:src=>globalThis.AtriumKeymapEditor?.describeWhen?.(src)??String(src??"").trim(),
+    describeWhen:src=>globalThis.WaffleKeymapEditor?.describeWhen?.(src)??String(src??"").trim(),
     onChange(fn){listeners.add(fn);return ()=>listeners.delete(fn);},
     // Tests: choose the platform and a storage object.
     setPlatform(isMac){if(!!isMac!==mac)bindingRevision++;mac=!!isMac;compiled=null;markPlatform();},

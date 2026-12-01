@@ -1,22 +1,22 @@
 "use strict";
-if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
 // Start page: new project (blank or from a template), open, recent projects, the example design
 // and an offline Getting Started guide. Shown at launch when no project is open (Preferences › General)
 // and from File › Start Page; File › New project opens it on the templates.
 //
-//   AtriumStartPage.open({focus: "templates"|"recent", launch, welcome})  AtriumStartPage.close()
-//   AtriumStartPage.recent() -> Promise<[{name, path, when, timeKind, kind, badge, badgeKind, thumbnail, open()}]>
+//   WaffleStartPage.open({focus: "templates"|"recent", launch, welcome})  WaffleStartPage.close()
+//   WaffleStartPage.recent() -> Promise<[{name, path, when, timeKind, kind, badge, badgeKind, thumbnail, open()}]>
 //
-// Recent projects come from AtriumRecent when a module provides it (list()/entries() and open()),
-// otherwise from AtriumAutosave's recent slots, plus the native host's recent files.
+// Recent projects come from WaffleRecent when a module provides it (list()/entries() and open()),
+// otherwise from WaffleAutosave's recent slots, plus the native host's recent files.
 //
 // The first run offers a starting keyboard and mouse profile alongside the templates.
 // The Start Page’s Customise Waffle button opens the detailed walkthrough in this page.
 // The fab preset it sets
 // ("start.fabPreset") applies to new blank projects made here.
-globalThis.AtriumStartPage = (() => {
-  const doc = globalThis.document, host = () => globalThis.AtriumNavHost, P = () => globalThis.AtriumPrefs;
-  const t = globalThis.AtriumI18n?.define?.({
+globalThis.WaffleStartPage = (() => {
+  const doc = globalThis.document, host = () => globalThis.WaffleNavHost, P = () => globalThis.WafflePrefs;
+  const t = globalThis.WaffleI18n?.define?.({
     "start.release_label": "{name} · {version}",
     "start.setup_progress": "{help} · {done} of {total} done",
     "start.setup_done": "{help} · {done} done",
@@ -52,13 +52,13 @@ globalThis.AtriumStartPage = (() => {
     if (state?.seen) return;
     try { globalThis.localStorage?.setItem(WELCOME, JSON.stringify({...state, v:1, seen:true})); } catch {}
   }
-  function el(tag, cls, text) { return AtriumNavCommon.classedElement(doc, tag, cls, text); }
-  const button = (text, fn, cls, variant = "secondary", size) => AtriumUI.nativeButton(text, fn, cls, null, {variant, size});
+  function el(tag, cls, text) { return WaffleNavCommon.classedElement(doc, tag, cls, text); }
+  const button = (text, fn, cls, variant = "secondary", size) => WaffleUI.nativeButton(text, fn, cls, null, {variant, size});
   const svgNS = "http://www.w3.org/2000/svg";
   function svg(tag, attrs) { const n = doc.createElementNS(svgNS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n; }
   function icon(name) {
     const path = name === "play" ? "M8 5l11 7-11 7z" : name === "import" ? "M12 4v11m-4-4 4 4 4-4M5 19h14" : null;
-    const glyph = path ? svg("svg", {class:"icon", "aria-hidden":"true"}) : AtriumNavCommon.icon(name);
+    const glyph = path ? svg("svg", {class:"icon", "aria-hidden":"true"}) : WaffleNavCommon.icon(name);
     glyph.setAttribute("viewBox", "0 0 24 24");
     if (path) glyph.append(svg("path", {d:path}));
     return glyph;
@@ -114,7 +114,7 @@ globalThis.AtriumStartPage = (() => {
   };
   function savedRecentPng(value) {
     const uri = typeof value === "string" ? value : value?.kind === "png" && value.data;
-    return globalThis.AtriumBase64.pngDataUri(uri, {maxLength: 24576, maxSide: 256, minEncodedLength: 44});
+    return globalThis.WaffleBase64.pngDataUri(uri, {maxLength: 24576, maxSide: 256, minEncodedLength: 44});
   }
   function normRecent(e, source, open) {
     if (typeof e === "string") e = {path:e};
@@ -143,7 +143,7 @@ globalThis.AtriumStartPage = (() => {
   }
   async function loadRecent() {
     const local = async () => {
-      const R = globalThis.AtriumRecent, AS = globalThis.AtriumAutosave;
+      const R = globalThis.WaffleRecent, AS = globalThis.WaffleAutosave;
       if (R) {
         return {rows:await (R.list?.() ?? R.entries?.() ?? R.recent?.()), source:"registry", open:e => (R.open || R.openRecent).call(R,e)};
       } else if (AS?.recent) {
@@ -152,7 +152,7 @@ globalThis.AtriumStartPage = (() => {
       }
     };
     const native = async () => {
-      const H = globalThis.AtriumHost;
+      const H = globalThis.WaffleHost;
       const rows = await H?.refreshRecentFiles?.({metadataOnly:true}) ?? H?.recentFiles?.();
       return {rows,source:"native",open:async e => {
         const selected = await H.openRecent(e,{activate:true});
@@ -199,7 +199,7 @@ globalThis.AtriumStartPage = (() => {
         for (const x of [20, 40, 60, 80, 100]) for (const y of [16, 32, 48, 64])
           s.append(svg("circle", {cx:x, cy:y, r:1, class:"sp-dot"}));
       } else {
-        const size = globalThis.AtriumSchAppearance?.sheetOf({kind:"schematic", sheet:{size:paper}});
+        const size = globalThis.WaffleSchAppearance?.sheetOf({kind:"schematic", sheet:{size:paper}});
         const w = 72, h = size ? w*size.height/size.width : 51;
         s.append(svg("rect", {x:24,y:(80-h)/2,width:w,height:h,class:"sp-blank"}),
           svg("path", {d:"M67 "+(40+h/2-10)+"h29m-29 0v10",class:"sp-plus"}));
@@ -262,7 +262,7 @@ globalThis.AtriumStartPage = (() => {
     return s;
   }
   async function create(id, title) {
-    const T = globalThis.AtriumTemplates, h = host();
+    const T = globalThis.WaffleTemplates, h = host();
     if (!T || !h) { status("The editor isn't ready yet.", true); return; }
     const name = ui.name.value.trim() || "Untitled";
     status("Creating " + name + "…");
@@ -277,11 +277,11 @@ globalThis.AtriumStartPage = (() => {
     } catch (e) { status(e.message, true); }
   }
   // Get set up › Fab house ("start.fabPreset"): a new blank project starts with that fab preset applied.
-  const FAB_NEEDS = ["AtriumStackup", "AtriumViaStack", "AtriumRules", "AtriumFabProfiles", "AtriumImpedance", "AtriumFabPresets", "AtriumFabPresetsJLCPCB"];
+  const FAB_NEEDS = ["WaffleStackup", "WaffleViaStack", "WaffleRules", "WaffleFabProfiles", "WaffleImpedance", "WaffleFabPresets", "WaffleFabPresetsJLCPCB"];
   async function fabModules() {
-    const L = globalThis.AtriumLazy, known = L?.modules?.() || [];
+    const L = globalThis.WaffleLazy, known = L?.modules?.() || [];
     if (L) await L.need(FAB_NEEDS.filter(n => globalThis[n] == null && known.includes(n)));
-    return globalThis.AtriumFabPresets;
+    return globalThis.WaffleFabPresets;
   }
   async function withFab(project) {
     const id = P()?.get("start.fabPreset"), pcb = project?.documents?.find(d => d.kind === "pcb");
@@ -306,7 +306,7 @@ globalThis.AtriumStartPage = (() => {
     const h = host();
     if (!h) { status("The editor isn't ready yet.", true); return; }
     try {
-      const p = AtriumParts.example();
+      const p = WaffleParts.example();
       const ok = h.replaceProject ? await h.replaceProject(p, {copy: true, dirty: false}) : await adopt(p, p.name);
       if (ok === false) { status("Kept the current project."); return; }
       close(); h.info?.("Opened the Sensor interface demo");
@@ -320,7 +320,7 @@ globalThis.AtriumStartPage = (() => {
     const stop = () => {for (const type of types) globalThis.removeEventListener(type, record, true);};
     const record = e => {
       if (!dialog.open || generation !== opened) {stop(); return;}
-      if (!e.isTrusted || e.isComposing || e.key === "Tab" || AtriumKeymap.eventKey(e) < 0 ||
+      if (!e.isTrusted || e.isComposing || e.key === "Tab" || WaffleKeymap.eventKey(e) < 0 ||
           (e.target !== doc.body && !dialog.contains(e.target))) return;
       if (e.type === "keyup" && e.key !== " ") return;
       e.preventDefault();
@@ -354,11 +354,11 @@ globalThis.AtriumStartPage = (() => {
   // cancelled chooser or prompt leaves it as it was.
   const pend = fn => { awaiting = true; fn(host()); };
   let guidePanel;
-  globalThis.AtriumLazy?.register("AtriumGettingStartedGuide", {scripts:["getting-started-guide.js"]});
+  globalThis.WaffleLazy?.register("WaffleGettingStartedGuide", {scripts:["getting-started-guide.js"]});
   async function openGuide() {
     const opened = generation;
     try {
-      const rows = await AtriumLazy.need("AtriumGettingStartedGuide");
+      const rows = await WaffleLazy.need("WaffleGettingStartedGuide");
       if (!dialog.open || opened !== generation || guidePanel?.open) return;
       const body = el("article");
       let list;
@@ -366,7 +366,7 @@ globalThis.AtriumStartPage = (() => {
         const item = kind === "-" || /^\d+\.$/.test(kind);
         const line = el(item ? "li" : kind);
         line.append(...spans.map(span => typeof span === "string" ? span :
-          AtriumShortcut.render(span.shortcut, {variant:"inline"})));
+          WaffleShortcut.render(span.shortcut, {variant:"inline"})));
         if (item) {
           const tag = kind === "-" ? "UL" : "OL";
           if (list?.tagName !== tag) {
@@ -380,7 +380,7 @@ globalThis.AtriumStartPage = (() => {
           body.append(line);
         }
       }
-      guidePanel = AtriumShell.dialog({title:"Getting started", body:[body], className:"sp-guide"});
+      guidePanel = WaffleShell.dialog({title:"Getting started", body:[body], className:"sp-guide"});
     } catch (error) {
       if (dialog.open && opened === generation) status(error.message, true);
     }
@@ -395,7 +395,7 @@ globalThis.AtriumStartPage = (() => {
   }
   function chooseOrigin(input) {
     const version = ++originRequest;
-    globalThis.AtriumLazy.need("AtriumWelcome").then(W => {
+    globalThis.WaffleLazy.need("WaffleWelcome").then(W => {
       if (version !== originRequest) return;
       W.choose("from", input.value);
       renderCustomise(W.progress());
@@ -429,7 +429,7 @@ globalThis.AtriumStartPage = (() => {
     const body = el("div", "sp-body"), left = el("aside", "sp-col sp-left"), right = el("div", "sp-col sp-right");
     const head = el("header", "sp-head"), mark = el("img", "sp-mark");
     mark.src = "brand/waffle-mark-butter.svg"; mark.alt = ""; mark.width = mark.height = 48;
-    const release = globalThis.AtriumAbout;
+    const release = globalThis.WaffleAbout;
     head.append(mark, welcomeWordmark(), el("p", "sp-release", t("start.release_label", {
       name:release?.CODENAME ?? "Butter", version:release?.VERSION ?? "0.8.3",
     })));
@@ -438,7 +438,7 @@ globalThis.AtriumStartPage = (() => {
     const openProject = startAction("open", "Open…", "open", () => pend(h => h?.openFilePicker?.()));
     const imports = startAction("import", "Import from Altium or KiCad…", "import", () => pend(h => h?.openFilePicker?.(FOREIGN_EXTS)));
     const recover = startAction("recover", "Recover Unsaved Work…", "undo", () => run("recover"));
-    recover.hidden = !globalThis.AtriumAutosave?.openBrowser;
+    recover.hidden = !globalThis.WaffleAutosave?.openBrowser;
     const demo = startAction("demo", "Try the Demo", "play", loadDemo);
     actions.append(fresh, openProject, imports, recover, demo);
     const customise = startAction("customise", "Customise Waffle…", "settings", () => setWelcome(true, true));
@@ -452,7 +452,7 @@ globalThis.AtriumStartPage = (() => {
     const rightHead = el("header", "sp-right-head"), filter = el("input", "ui-field");
     filter.type = "search"; filter.placeholder = "Filter"; filter.setAttribute("aria-label", "Filter recent projects");
     filter.oninput = () => paintRecent();
-    const filterWrap = AtriumUI.searchField(filter); filterWrap.classList.add("sp-filter");
+    const filterWrap = WaffleUI.searchField(filter); filterWrap.classList.add("sp-filter");
     rightHead.append(title, filterWrap);
     const coming = buildOrigins(), recentSection = el("section", "sp-recent-section"), recentList = el("ul", "sp-recent");
     recentList.setAttribute("aria-label", "Recent projects");
@@ -493,14 +493,14 @@ globalThis.AtriumStartPage = (() => {
     skip.setAttribute("aria-label", "Continue to editor");
     skip.setAttribute("aria-keyshortcuts", "Escape");
     skip.append(icon("close"));
-    globalThis.AtriumNavCommon?.shortcutTitle(skip, "Continue to editor", "Escape");
+    globalThis.WaffleNavCommon?.shortcutTitle(skip, "Continue to editor", "Escape");
     rightHead.append(skip);
     d.append(body);
-    AtriumShell.adoptDialog(d, {title, body, defaultAction:false});
+    WaffleShell.adoptDialog(d, {title, body, defaultAction:false});
 
-    const keymap = globalThis.AtriumKeymap, shortcuts = new Map();
+    const keymap = globalThis.WaffleKeymap, shortcuts = new Map();
     for (const b of [fresh, openProject]) {
-      const cap = AtriumShortcut.render("", {variant:"keycap"});
+      const cap = WaffleShortcut.render("", {variant:"keycap"});
       cap.setAttribute("aria-hidden", "true");
       b.append(cap);
       shortcuts.set(b.dataset.startAction, {b, cap});
@@ -509,7 +509,7 @@ globalThis.AtriumStartPage = (() => {
       for (const [id, {cap}] of shortcuts) {
         const key = keymap?.hintKey?.(id, host()?.doc?.()?.kind) || "";
         // The Welcome page accepts single-chord file commands while a modal is open.
-        AtriumShortcut.render(key && keymap.parse(key).length === 1 ? key : "", {variant:"keycap", node:cap});
+        WaffleShortcut.render(key && keymap.parse(key).length === 1 ? key : "", {variant:"keycap", node:cap});
       }
     };
     keymap?.onChange?.(updateShortcuts);
@@ -542,8 +542,8 @@ globalThis.AtriumStartPage = (() => {
     const arrived = () => { if (automatic || awaiting) close(); };
     globalThis.addEventListener?.("atrium-host-project", arrived);
     globalThis.addEventListener?.("atrium-opening", () => { if (awaiting) close(); });
-    globalThis.addEventListener?.("atrium-git-binding", () => { if (globalThis.AtriumHost?.historyPath) arrived(); });
-    globalThis.AtriumNavCommon?.ready?.(h => h.on?.("replace", arrived));
+    globalThis.addEventListener?.("atrium-git-binding", () => { if (globalThis.WaffleHost?.historyPath) arrived(); });
+    globalThis.WaffleNavCommon?.ready?.(h => h.on?.("replace", arrived));
     doc.body.append(d);
     dialog = d;
     ui = {name, nameRow:label, all, body, right, title, filter, filterWrap, coming, recentSection, grid, recentList,
@@ -555,13 +555,13 @@ globalThis.AtriumStartPage = (() => {
   function renderCustomise(progress) {
     if (!ui) return;
     const help = "Keys, mouse, units and theme";
-    const p = progress ?? globalThis.AtriumWelcome?.progress?.(), done = p?.done ?? Object.keys(welcomeState()?.done || {}).length;
+    const p = progress ?? globalThis.WaffleWelcome?.progress?.(), done = p?.done ?? Object.keys(welcomeState()?.done || {}).length;
     ui.customiseDetail.textContent = done ? p?.total ? t("start.setup_progress", {help, done, total:p.total}) :
       t("start.setup_done", {help, done}) : help;
   }
   function setWelcome(on, focus) {
     if (!dialog) return;
-    const W = globalThis.AtriumWelcome;
+    const W = globalThis.WaffleWelcome;
     const wasOn = dialog.classList.contains("sp-welcome-on");
     dialog.classList.toggle("sp-welcome-on", !!on);
     renderHeading();
@@ -577,9 +577,9 @@ globalThis.AtriumStartPage = (() => {
     }
     if (W?.isMounted?.(ui.welcome)) { if (focus) W.focus(); return; }
     ui.welcome.replaceChildren();
-    const L = globalThis.AtriumLazy, started = generation;
+    const L = globalThis.WaffleLazy, started = generation;
     const current = () => generation === started && dialog.open && dialog.classList.contains("sp-welcome-on");
-    (W ? Promise.resolve(W) : L ? L.need("AtriumWelcome") : Promise.reject(Error("Get set up is not available.")))
+    (W ? Promise.resolve(W) : L ? L.need("WaffleWelcome") : Promise.reject(Error("Get set up is not available.")))
       .then(M => { if (!current()) return; M.mount(ui.welcome, welcomeApi); if (focus) M.focus(); },
         e => { if (current()) { status(e.message, true); setWelcome(false); } });
   }
@@ -589,7 +589,7 @@ globalThis.AtriumStartPage = (() => {
   }
   function renderTemplates() {
     ui.grid.replaceChildren();
-    const available = globalThis.AtriumTemplates?.list?.() || [];
+    const available = globalThis.WaffleTemplates?.list?.() || [];
     const featured = firstRun ? Object.keys(FEATURED) : RETURNING;
     const chosen = expanded ? available : featured.map(id => available.find(t => t.id === id)).filter(Boolean);
     dialog.classList.toggle("sp-all-templates", expanded);
@@ -658,7 +658,7 @@ globalThis.AtriumStartPage = (() => {
     expanded = o.focus === "templates";
     dialog.classList.toggle("sp-first-run", firstRun);
     if (!dialog.open) {ui.filter.value = ""; ui.name.value = "Untitled";}
-    const keys = globalThis.AtriumKeymap?.preset?.() || "altium";
+    const keys = globalThis.WaffleKeymap?.preset?.() || "altium";
     const choice = state?.from || ({altium:"altium", kicad:"kicad", allegro:"allegro", modern:"eagle"})[keys];
     for (const input of ui.coming.querySelectorAll("input")) input.checked = input.value === choice;
     renderTemplates(); renderTutorial(); renderCustomise(); ui.updateShortcuts();
@@ -683,9 +683,9 @@ globalThis.AtriumStartPage = (() => {
   async function launch() {
     const started = generation, editor = host(), session = editor?.fileSession?.();
     const current = () => generation === started && host() === editor && editor?.fileSession?.() === session;
-    try { if ((await globalThis.AtriumAutosave?.boot?.())?.openingFile) return; } catch {}
+    try { if ((await globalThis.WaffleAutosave?.boot?.())?.openingFile) return; } catch {}
     const mode = P()?.get("general.startPage") || "auto";
-    if (!current() || globalThis.__atriumOpeningProject || mode === "never" || (mode === "auto" && editor?.isStarter?.() === false)) return;
+    if (!current() || globalThis.__waffleOpeningProject || mode === "never" || (mode === "auto" && editor?.isStarter?.() === false)) return;
     // A recovery prompt gets the first decision. Recheck the active project after it closes.
     const shown = doc?.querySelector("dialog[open]");
     if (shown) { if (shown !== dialog) shown.addEventListener("close", () => { if (current()) launch(); }, {once: true}); return; }

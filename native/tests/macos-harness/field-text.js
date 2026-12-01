@@ -7,7 +7,7 @@ globalThis.__uiProbes = (() => {
   const post = (op, data = {}) => webkit.messageHandlers.harness.postMessage({op, ...data});
   const log = (ok, name, detail) => post("log", {ok, name, detail});
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-  const host = () => AtriumNavHost;
+  const host = () => WaffleNavHost;
   const canvas = document.createElement("canvas").getContext("2d");
   const box = element => element.getBoundingClientRect();
   const bounds = element => JSON.stringify(box(element).toJSON());
@@ -169,7 +169,7 @@ globalThis.__uiProbes = (() => {
     await check(scene, "Inspector Class select", read);
     for (const offset of [-1, 1]) await check(scene, "Inspector text-only " + offset, () => shifted(select, read, offset), offset);
 
-    const preferences = AtriumPrefs.open("general");
+    const preferences = WafflePrefs.open("general");
     try {
       // Opening Settings may first paint an interim page while lazy providers
       // register. Let the requested page settle before measuring its rows.
@@ -189,7 +189,7 @@ globalThis.__uiProbes = (() => {
         await check(scene, label, () => measure(0));
         for (const offset of [-1, 1]) await check(scene, label + " text-only " + offset, () => measure(offset), offset);
       }
-    } finally { AtriumPrefs.close(); }
+    } finally { WafflePrefs.close(); }
 
     host().act("find-replace");
     const find = await live(".fr-dialog[open]");
@@ -228,16 +228,16 @@ globalThis.__uiProbes = (() => {
   }
 
   async function run() {
-    const nativeScale = devicePixelRatio, settings = AtriumTheme.get();
+    const nativeScale = devicePixelRatio, settings = WaffleTheme.get();
     let tested = 0;
     try {
-      await AtriumI18n.setLocale("en");
+      await WaffleI18n.setLocale("en");
       await click(await live("dialog.sp-dialog[open] [data-start-action=demo]"));
       await until(() => host().project().name === "Sensor interface" && !document.querySelector("dialog.sp-dialog[open]"), "Try the Demo did not open");
       if (host().doc().kind !== "pcb") await click(await live('#document-tabs [data-kind="pcb"]'));
       await until(() => host().doc().kind === "pcb", "Sensor board did not open");
       for (const theme of ["light", "dark"]) {
-        AtriumTheme.set({preset:theme, followSystem:false, motion:"off"}, {persist:false});
+        WaffleTheme.set({preset:theme, followSystem:false, motion:"off"}, {persist:false});
         for (const scale of [1, 2]) {
           const scene = theme + " " + scale + "×";
           if (devicePixelRatio !== scale && !await post("ink-raster-scale", {scale})) {
@@ -254,7 +254,7 @@ globalThis.__uiProbes = (() => {
       await log(false, "WebKit field text raster ran", {error:String(error?.stack || error)});
     } finally {
       await post("ink-raster-scale", {scale:0});
-      AtriumTheme.set(settings, {persist:false});
+      WaffleTheme.set(settings, {persist:false});
     }
   }
   return {run};

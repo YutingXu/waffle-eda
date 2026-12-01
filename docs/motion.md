@@ -47,7 +47,7 @@ for decoration.
 | An entrance on mount with no JS state | CSS `@starting-style` |
 | Fixed motion that must stay smooth while the page is busy | CSS `animation` (runs off the main thread) |
 | Motion controlled from code | `element.animate()` |
-| The canvas camera, drags and gestures | `AtriumMotion.animate` (one shared `requestAnimationFrame` loop) |
+| The canvas camera, drags and gestures | `WaffleMotion.animate` (one shared `requestAnimationFrame` loop) |
 
 No animation libraries and no React. `@starting-style` needs Safari 17.5 or later and WebKitGTK 2.44 or
 later. Older Linux WebKitGTK versions show the entrance instantly, which is acceptable.

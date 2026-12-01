@@ -1,6 +1,6 @@
 "use strict";
 
-globalThis.AtriumUI = (() => {
+globalThis.WaffleUI = (() => {
   const doc = globalThis.document;
   const FIELD = "input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset],[type=hidden],[type=file],[type=range],[type=color]),select";
   const FOCUSABLE = "button, a[href], input:not([type=hidden]), select, textarea, details > summary, [contenteditable=true], [tabindex]";
@@ -270,8 +270,8 @@ globalThis.AtriumUI = (() => {
     const mac = /Mac|iP/.test(globalThis.navigator?.userAgentData?.platform || globalThis.navigator?.platform || "");
     const ours = s => s?.tagName === "SELECT" && !s.multiple && !(s.size > 1) && !s.disabled && !s.closest("[data-native-select]");
     const show = s => {
-      const P = globalThis.AtriumSelectPopup;
-      if (P) P.open(s); else globalThis.AtriumLazy?.need("AtriumSelectPopup").then(p => p.open(s), () => {});
+      const P = globalThis.WaffleSelectPopup;
+      if (P) P.open(s); else globalThis.WaffleLazy?.need("WaffleSelectPopup").then(p => p.open(s), () => {});
     };
     doc.addEventListener("pointerdown", e => { touch = e.pointerType === "touch"; }, true);
     doc.addEventListener("mousedown", e => {
@@ -281,13 +281,13 @@ globalThis.AtriumUI = (() => {
     }, true);
     doc.addEventListener("keydown", e => {
       const s = e.target;
-      if (!ours(s) || e.metaKey || e.ctrlKey || globalThis.AtriumSelectPopup?.isOpen()) return;
+      if (!ours(s) || e.metaKey || e.ctrlKey || globalThis.WaffleSelectPopup?.isOpen()) return;
       const arrow = e.key === "ArrowDown" || e.key === "ArrowUp";
       if (e.key === " " || e.key === "F4" || arrow && (e.altKey || mac)) { e.preventDefault(); show(s); }
     }, true);
   }
 
-  // Static .ui-search shell. AtriumUIKit.adoptSearch remains the enhancement
+  // Static .ui-search shell. WaffleUIKit.adoptSearch remains the enhancement
   // (clear button, match count, Escape). Pass type to set type="search" while cold.
   function searchField(input, {cls, type, accessory, size} = {}) {
     const box = doc.createElement("div");
@@ -295,9 +295,9 @@ globalThis.AtriumUI = (() => {
     if (size) box.dataset.size = size;
     input.classList.add("ui-field");
     if (type) input.type = "search";
-    box.append(AtriumNavCommon.icon("search"), input);
+    box.append(WaffleNavCommon.icon("search"), input);
     if (accessory) box.append(accessory);
-    return globalThis.AtriumUIKit?.adoptSearch(input) || box;
+    return globalThis.WaffleUIKit?.adoptSearch(input) || box;
   }
 
   function confirm(message, {title = "Confirm", confirmLabel = "Continue", cancelLabel = "Cancel", danger = false} = {}) {

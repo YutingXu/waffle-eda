@@ -12,22 +12,22 @@
 // carries the URL and the date it was read) or {v, unverified:true, note} (a conservative default the
 // source pages did not confirm). The UI shows both.
 //
-//   AtriumFabPresets.define(data)              register a vendor file (the loaders call this)
-//   AtriumFabPresets.load(vendor) -> Promise    lazy-load a vendor file in the app
-//   AtriumFabPresets.list() / get(id)           resolved presets (extends applied)
-//   AtriumFabPresets.plan(project, doc, id, {defs})   what applying would change (nothing is changed)
-//   AtriumFabPresets.apply(project, doc, id, {defs})  apply inside the caller's undoable edit; idempotent
-//   AtriumFabPresets.update(doc)               the recorded preset against the current data (diff)
-//   AtriumFabPresets.limits(doc | id)          numeric DFM limits for AtriumDFM
-//   AtriumFabPresets.outputLayout(vendor)      the order-upload layout output-jobs.js reads
-//   AtriumFabPresets.headless(op, args, env)   MCP: list_fab_presets, apply_fab_preset
+//   WaffleFabPresets.define(data)              register a vendor file (the loaders call this)
+//   WaffleFabPresets.load(vendor) -> Promise    lazy-load a vendor file in the app
+//   WaffleFabPresets.list() / get(id)           resolved presets (extends applied)
+//   WaffleFabPresets.plan(project, doc, id, {defs})   what applying would change (nothing is changed)
+//   WaffleFabPresets.apply(project, doc, id, {defs})  apply inside the caller's undoable edit; idempotent
+//   WaffleFabPresets.update(doc)               the recorded preset against the current data (diff)
+//   WaffleFabPresets.limits(doc | id)          numeric DFM limits for WaffleDFM
+//   WaffleFabPresets.outputLayout(vendor)      the order-upload layout output-jobs.js reads
+//   WaffleFabPresets.headless(op, args, env)   MCP: list_fab_presets, apply_fab_preset
 //
 // The project records the preset on the board: doc.fabPreset = {format, version, vendor, id, name,
 // dataVersion, hash}. It is an optional field (older Waffle keeps it untouched) and has no dates, so
-// applying twice writes the same bytes. AtriumCompat.stores lists it as "fab-preset".
-globalThis.AtriumFabPresets = (() => {
+// applying twice writes the same bytes. WaffleCompat.stores lists it as "fab-preset".
+globalThis.WaffleFabPresets = (() => {
   const FORMAT = "atrium-fab-preset", VERSION = 1, MIL = .0254, DASH = " – ";
-  const VENDORS = Object.freeze([{vendor: "JLCPCB", global: "AtriumFabPresetsJLCPCB", script: "fab-presets/jlcpcb.js"}]);
+  const VENDORS = Object.freeze([{vendor: "JLCPCB", global: "WaffleFabPresetsJLCPCB", script: "fab-presets/jlcpcb.js"}]);
   const plain = o => o !== null && typeof o === "object" && !Array.isArray(o);
   const val = x => plain(x) && "v" in x ? x.v : x;
   const round = v => Math.round(v * 1e6) / 1e6 + 0;
@@ -58,9 +58,9 @@ globalThis.AtriumFabPresets = (() => {
     const v = VENDORS.find(x => x.vendor === vendor);
     if (!v) return Promise.reject(Error("Unknown fab " + vendor + "."));
     if (data.has(vendor)) return Promise.resolve(data.get(vendor));
-    const L = globalThis.AtriumLazy;
+    const L = globalThis.WaffleLazy;
     if (!L) return Promise.reject(Error("The " + vendor + " presets are not loaded."));
-    if (!L.modules?.().includes(v.global)) L.register(v.global, {scripts: [v.script], deps: ["AtriumFabPresets"]});
+    if (!L.modules?.().includes(v.global)) L.register(v.global, {scripts: [v.script], deps: ["WaffleFabPresets"]});
     return L.need(v.global).then(() => data.get(vendor));
   }
   const loadAll = () => Promise.all(VENDORS.map(v => load(v.vendor)));
@@ -170,8 +170,8 @@ globalThis.AtriumFabPresets = (() => {
   }
 
   // ---------------------------------------------------------------- stack-up
-  const ST = () => globalThis.AtriumStackup || fail("The layer stack module is not loaded.");
-  // Layers ready for AtriumStackup.plan, with impedance profiles (calculator etch per layer).
+  const ST = () => globalThis.WaffleStackup || fail("The layer stack module is not loaded.");
+  // Layers ready for WaffleStackup.plan, with impedance profiles (calculator etch per layer).
   function stackLayers(p) {
     return p.stackup.layers.map(l => { const o = {...l}; delete o.key; return o; });
   }
@@ -222,11 +222,11 @@ globalThis.AtriumFabPresets = (() => {
   function stripDerived(st) { if (!st) return null; const c = clone(st); delete c.derived; return c; }
 
   // ---------------------------------------------------------------- rules
-  const R = () => globalThis.AtriumRules || fail("Design rules are unavailable in this build.");
+  const R = () => globalThis.WaffleRules || fail("Design rules are unavailable in this build.");
   const COVERED = ["clearance", "width", "viaStyle", "holeSize", "annularRing", "holeToHole", "boardOutlineClearance", "solderMask", "silkToMask"];
   function ruleRecords(p) {
     const L = limits(p), short = p.vendor, Rs = R();
-    const scopes = globalThis.AtriumDesignQueryRecord;
+    const scopes = globalThis.WaffleDesignQueryRecord;
     const base = (key, type, label, props, scope = scopes.selector("all")) => {
       const presetKey = "fp-" + p.id + "-" + key;
       return {id: presetKey, presetKey, type, name: (short + DASH + label).slice(0, 128),
@@ -248,7 +248,7 @@ globalThis.AtriumFabPresets = (() => {
     out.splice(5, 0, {...base("pthring", "annularRing", "Annular Ring (PTH)", {min: L.pthRing}, scopes.create("pad")), priority: 0});
     return out;
   }
-  const boardWide = r => globalThis.AtriumDesignQueryRecord.isAll(r.scope) && (!r.scope2 || globalThis.AtriumDesignQueryRecord.isAll(r.scope2));
+  const boardWide = r => globalThis.WaffleDesignQueryRecord.isAll(r.scope) && (!r.scope2 || globalThis.WaffleDesignQueryRecord.isAll(r.scope2));
   // Rules in a rule set other than Default (rules.js, format 1.3) belong to that set: a preset never replaces them.
   const otherSet = r => typeof r.set === "string" && r.set.toLowerCase() !== "default";
   function rulesPlan(project, doc, p) {
@@ -344,7 +344,7 @@ globalThis.AtriumFabPresets = (() => {
     let moved = 0;
     if (pl.stack?.ok && !pl.stack.same) moved = ST().apply(doc, defs, pl.stack.result);
     doc.fabPreset = pl.record;
-    const F = globalThis.AtriumFabProfiles;
+    const F = globalThis.WaffleFabProfiles;
     if (doc.fabProfile && F && !F.get(doc.fabProfile.id)) delete doc.fabProfile;
     return {changed: true, summary: pl.summary, preset: pl.preset.id, moved};
   }
@@ -421,7 +421,7 @@ globalThis.AtriumFabPresets = (() => {
   }
 
   // ---------------------------------------------------------------- dialog (Design › Fab Preset…)
-  function el(tag, text, cls, attrs) { return AtriumNavCommon.elWithAttributes(tag, text, cls, attrs); }
+  function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
   function button(text, act, cls, title) { const b = el("button", text, cls); b.type = "button"; b.classList.add("ui-button"); b.onclick = act; if (title) b.title = title; return b; }
   const fmtMM = v => v == null ? "—" : Array.isArray(v) ? v.join(" × ") + " mm" : typeof v === "number" ? round(v) + " mm" : String(v);
   const LIMIT_ROWS = [["track", "Min track"], ["space", "Min spacing"], ["viaDrill", "Min via drill"], ["viaDiameter", "Min via diameter"], ["pthRing", "Min PTH annular ring"],
@@ -530,7 +530,7 @@ globalThis.AtriumFabPresets = (() => {
     d.append(head, body, actions);
     apply_.dataset.variant = "primary"; apply_.dataset.uiDefault = "false";
     paint();
-    globalThis.AtriumShell.openDialog(d, {title, body, actions, initialFocus: () => side.querySelector("[aria-selected=true]")});
+    globalThis.WaffleShell.openDialog(d, {title, body, actions, initialFocus: () => side.querySelector("[aria-selected=true]")});
     return d;
   }
   function attach(host) {
@@ -545,7 +545,7 @@ globalThis.AtriumFabPresets = (() => {
       loadAll().then(() => { const u = update(host.project(), doc, {defs: host.defs()}); if (u?.outdated) host.info?.("New " + u.recorded.vendor + " preset data (" + u.current.dataVersion + "): Design › Fab Preset… shows the changes."); }, () => {});
     });
   }
-  globalThis.AtriumNavCommon?.ready?.(attach);
+  globalThis.WaffleNavCommon?.ready?.(attach);
   return Object.freeze({FORMAT, VERSION, VENDORS, define, readData, load, loadAll, vendors, get, list, unverified, sourceOf, limits, plan, apply, update, recordOf,
     outputLayout, releaseSet, profilesFor, ruleRecords, headless, open, attach, val, hash});
 })();

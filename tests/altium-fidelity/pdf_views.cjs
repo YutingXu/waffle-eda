@@ -31,7 +31,7 @@ function copperView(board, view, plots, origin, [cx, cy]) {
   if (view.kind === "negative-plane") {
     const crop = [{k:"poly", dark:true, rings:[board.outline.map(toPlot)]},
       ...(board.boardShape?.cutouts || []).map(ring => ({
-        k:"poly", dark:false, rings:[AtriumBoardShape.flattenContour(ring).map(toPlot)]
+        k:"poly", dark:false, rings:[WaffleBoardShape.flattenContour(ring).map(toPlot)]
       }))];
     const material = C.rasterize(crop, grid), outline = exposure("GM1");
     dark = i => outline[i] || material[i] && !copper[0][i];
@@ -47,9 +47,9 @@ function copperView(board, view, plots, origin, [cx, cy]) {
 // Render the publisher's individual layer list through the editor's normal PCB
 // renderer and PDF recorder. This leaves the general Print presets unchanged.
 function render(board, defs, project, views, date, plots, origin) {
-  const pdf = AtriumPDF.document({date});
-  const appearance = AtriumPCBAppearance, original = {...appearance.system};
-  const allLayers = new Set([...AtriumDXF.layersOf(board, defs).map(l => l.name),
+  const pdf = WafflePDF.document({date});
+  const appearance = WafflePCBAppearance, original = {...appearance.system};
+  const allLayers = new Set([...WaffleDXF.layersOf(board, defs).map(l => l.name),
     "Top", "Bottom", "Multi", "Silk", "Bottom silk", "Top mask", "Bottom mask", "Top paste", "Bottom paste",
     "Keepout", "Drill guide", "Drill drawing", "Board", ...Object.keys(board.layerNames || {})]);
   for (const r of board.pcbDrawing?.pours || []) allLayers.add(r.layer);
@@ -59,7 +59,7 @@ function render(board, defs, project, views, date, plots, origin) {
     for (const effect of appearance.footprintLayers(item, defs.get(item.def)?.footprint)) allLayers.add(effect.layer);
     for (const label of appearance.sourceLabels(board, item) || []) allLayers.add(label.layer);
   }
-  const bounds = Atrium.bounds(board.outline);
+  const bounds = Waffle.bounds(board.outline);
   assert(bounds, "publication view needs a fixed board extent");
   const cx = (bounds[0] + bounds[2]) / 2, cy = (bounds[1] + bounds[3]) / 2;
   const ids = [], planes = [];
@@ -77,8 +77,8 @@ function render(board, defs, project, views, date, plots, origin) {
       if (config.holes) visible.add("Multi");
       const hidden = new Set([...allLayers].filter(l => !visible.has(l)));
       const pixelRatio = 2;
-      const rec = AtriumPDF.recorder(w * pixelRatio, h * pixelRatio, {unit:1 / pixelRatio, ink:AtriumPrint.inkFor({}, true)});
-      const view = AtriumCanvas.create(rec.canvas);
+      const rec = WafflePDF.recorder(w * pixelRatio, h * pixelRatio, {unit:1 / pixelRatio, ink:WafflePrint.inkFor({}, true)});
+      const view = WaffleCanvas.create(rec.canvas);
       view.restoreCamera({cx, cy, scale:scale * pixelRatio, referenceScale:scale * pixelRatio, flipped:config.flip});
       rec.ctx.save();
       rec.ctx.beginPath();

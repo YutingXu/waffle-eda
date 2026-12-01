@@ -25,7 +25,7 @@ async function launch(browser, theme, touch = false) {
   await page.locator("dialog.sp-dialog[open] [data-start-action=demo]")[touch?"tap":"click"]();
   await page.locator("#doc-name").filter({hasText:"Sensor board"}).waitFor();
   await page.evaluate(theme => {
-    AtriumTheme.set({preset:theme,followSystem:false},{persist:false});
+    WaffleTheme.set({preset:theme,followSystem:false},{persist:false});
     globalThis.personalTestLinks=[];
     globalThis.open=(u,target,features)=>personalTestLinks.push({u,target,features});
   },theme);
@@ -40,10 +40,10 @@ async function launch(browser, theme, touch = false) {
       const page = await launch(browser,theme), errors = [];
       page.on("pageerror", e => errors.push(e.message));
       try {
-        assert.ok(await page.evaluate(() => !globalThis.AtriumPalettePersonal));
+        assert.ok(await page.evaluate(() => !globalThis.WafflePalettePersonal));
         await page.evaluate(() => {
           globalThis.personalTestRuns = 0;
-          AtriumKeymap.registerCommand({id:"tests.local-extension",title:"Local extension command",category:"Extensions",run:()=>{personalTestRuns++;}});
+          WaffleKeymap.registerCommand({id:"tests.local-extension",title:"Local extension command",category:"Extensions",run:()=>{personalTestRuns++;}});
         });
         await menu(page,"file","preferences");
         const prefs = page.getByRole("dialog",{name:"Preferences"});
@@ -71,7 +71,7 @@ async function launch(browser, theme, touch = false) {
         await grid.getByRole("button",{name:/Add a key/}).click();
         await page.keyboard.press("Control+Alt+Shift+G");
         await page.keyboard.press("Enter");
-        assert.ok(await page.evaluate(()=>AtriumKeymap.bindingsFor("grid").some(b=>b.source==="user"&&b.key.endsWith("+G"))));
+        assert.ok(await page.evaluate(()=>WaffleKeymap.bindingsFor("grid").some(b=>b.source==="user"&&b.key.endsWith("+G"))));
         await keys.getByRole("button",{name:"Done"}).click();
 
         await menu(page,"file","preferences");
@@ -104,14 +104,14 @@ async function launch(browser, theme, touch = false) {
         await page.keyboard.press("Control+Alt+Shift+J");
         await page.keyboard.press("Enter");
         await keys.getByRole("button",{name:"Done"}).click();
-        await page.evaluate(() => AtriumKeymap.unregisterCommand("power:GND"));
-        await page.waitForFunction(() => !!AtriumKeymap.command("power:GND"));
+        await page.evaluate(() => WaffleKeymap.unregisterCommand("power:GND"));
+        await page.waitForFunction(() => !!WaffleKeymap.command("power:GND"));
         await page.locator('#document-tabs [data-kind="schematic"]:visible').first().click();
         const earth = await palette(page,"earth-zero");
         assert.equal(await earth.panel.getByRole("option").filter({hasText:"Place Power Port: GND"}).count(),1);
         await earth.input.press("Escape");
         await page.keyboard.press("Control+Alt+Shift+J");
-        await page.waitForFunction(()=>AtriumNavHost.tool()==="sch-place" && AtriumSchPlace.power().text==="GND");
+        await page.waitForFunction(()=>WaffleNavHost.tool()==="sch-place" && WaffleSchPlace.power().text==="GND");
         await page.keyboard.press("Escape");
 
         const alias = await palette(page,"dot toggle");
@@ -121,7 +121,7 @@ async function launch(browser, theme, touch = false) {
         await alias.panel.getByRole("textbox",{name:"Aliases",exact:true}).fill("dot toggle, wafer-grid");
         await alias.panel.getByRole("button",{name:"Save aliases",exact:true}).click();
         await alias.panel.waitFor({state:"hidden"});
-        assert.deepEqual(await page.evaluate(()=>AtriumPalettePersonal.aliases("cmd:grid")),["dot toggle","wafer-grid"]);
+        assert.deepEqual(await page.evaluate(()=>WafflePalettePersonal.aliases("cmd:grid")),["dot toggle","wafer-grid"]);
         const quick = await palette(page,"Supplier");
         await choose(quick.panel,"Supplier");
         assert.equal(await page.evaluate(()=>personalTestLinks.length),0);
@@ -137,11 +137,11 @@ async function launch(browser, theme, touch = false) {
           await page.keyboard.press("Control+Alt+Shift+Y");
           assert.equal(await page.evaluate(()=>personalTestRuns),ran+1,"the extension hotkey works from both editors");
           const before = await page.evaluate(()=>{
-            const h = AtriumNavHost, part = h.doc().items.find(i=>i.kind==="part");
+            const h = WaffleNavHost, part = h.doc().items.find(i=>i.kind==="part");
             h.select([part.id]); return {count:h.doc().items.length,ref:part.ref};
           });
           await menu(page,"edit","copy");
-          await page.waitForFunction(k=>globalThis.AtriumClipHistory?.list().some(e=>e.kind===k),kind);
+          await page.waitForFunction(k=>globalThis.WaffleClipHistory?.list().some(e=>e.kind===k),kind);
           const history = await palette(page,before.ref);
           const clip = history.panel.getByRole("option").filter({hasText:before.ref}).filter({hasText:/part/i}).first();
           await clip.waitFor();
@@ -150,7 +150,7 @@ async function launch(browser, theme, touch = false) {
           await history.panel.getByRole("textbox",{name:"Snippet name"}).fill("Probe assembly");
           await history.panel.getByRole("button",{name:"Save",exact:true}).click();
           await history.panel.waitFor({state:"hidden"});
-          assert.equal(await page.evaluate(()=>AtriumNavHost.doc().items.length),before.count);
+          assert.equal(await page.evaluate(()=>WaffleNavHost.doc().items.length),before.count);
 
           const named = await palette(page,"Probe assembly");
           const row = named.panel.getByRole("option").filter({hasText:"Probe assembly"}).first();
@@ -160,14 +160,14 @@ async function launch(browser, theme, touch = false) {
           assert.ok(await image.evaluate(n=>n.naturalWidth >= 256));
           if (shots && kind === "schematic") await page.screenshot({path:path.join(shots,"snippet-"+theme+".png"),animations:"disabled"});
           await row.click();
-          await page.waitForFunction(count=>AtriumNavHost.doc().items.length===count+1,before.count);
+          await page.waitForFunction(count=>WaffleNavHost.doc().items.length===count+1,before.count);
           await menu(page,"edit","undo");
-          await page.waitForFunction(count=>AtriumNavHost.doc().items.length===count,before.count);
+          await page.waitForFunction(count=>WaffleNavHost.doc().items.length===count,before.count);
         }
         const fallback = await palette(page,"QZ908271XC4VV2ZK789LZQ");
         await fallback.panel.getByRole("option").filter({hasText:"Search Extension Providers"}).first().waitFor();
         await choose(fallback.panel,"Create Text");
-        assert.equal(await page.evaluate(()=>AtriumNavHost.doc().items.at(-1).text),"QZ908271XC4VV2ZK789LZQ");
+        assert.equal(await page.evaluate(()=>WaffleNavHost.doc().items.at(-1).text),"QZ908271XC4VV2ZK789LZQ");
         assert.deepEqual(errors,[]);
         console.log(theme,"Preferences, duplicate aliases, keymap, explicit quicklinks, clipboard preview, both snippet editors and one Undo");
       } finally {await page.close();}

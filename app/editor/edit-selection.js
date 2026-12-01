@@ -1,7 +1,7 @@
 "use strict";
 
-globalThis.AtriumEditSelection = (() => {
-  const A=Atrium;
+globalThis.WaffleEditSelection = (() => {
+  const A=Waffle;
   function originOf(item,doc){
     if(item.kind==="imageMarkup"){
       const image=doc?.items.find(i=>i.kind==="image"&&i.id===item.imageId);
@@ -10,31 +10,31 @@ globalThis.AtriumEditSelection = (() => {
     return item.points?item.points[0]:[item.x,item.y];
   }
   // blobs: project.blobs; the 3D models the copied parts use travel with them.
-  function capture(doc,defs,ids,cut=false,blobs=null,project=globalThis.AtriumNavHost?.project?.()){
+  function capture(doc,defs,ids,cut=false,blobs=null,project=globalThis.WaffleNavHost?.project?.()){
     const items=doc.items.filter(i=>ids.has(i.id)).map(i=>A.clone(i));
     if(!items.length)return null;
-    const PCB=doc.kind==="pcb" && globalThis.AtriumPCBAppearance;
+    const PCB=doc.kind==="pcb" && globalThis.WafflePCBAppearance;
     const used=new Set(items.filter(i=>i.kind==="part").map(i=>i.def)),library=[...used].map(id=>A.clone(PCB?PCB.readDefinition(defs,id,doc):defs.get(id))),b={};
     if(blobs)for(const d of library)for(const m of [d.model3d,d.footprint?.model3d])if(blobs[m?.sha256])b[m.sha256]=blobs[m.sha256];
-    const owner=project&&items.some(i=>i.calculation)?{calculationProject:globalThis.AtriumCalculationRecords?.projectToken(project),calculationDoc:doc.id}:{};
-    const source=globalThis.AtriumNotebook?.clipboardSource(doc,items,project);
+    const owner=project&&items.some(i=>i.calculation)?{calculationProject:globalThis.WaffleCalculationRecords?.projectToken(project),calculationDoc:doc.id}:{};
+    const source=globalThis.WaffleNotebook?.clipboardSource(doc,items,project);
     return {kind:doc.kind,doc:doc.id,cut,origin:originOf(items[0],doc).slice(),items,library,...owner,...source,...(Object.keys(b).length?{blobs:b}:{})};
   }
   function planner(){
     // @ts-ignore CommonJS loads the planner on first placement.
-    if(!globalThis.AtriumPastePlan && typeof require==="function")require("./paste-plan.js");
-    return globalThis.AtriumPastePlan;
+    if(!globalThis.WafflePastePlan && typeof require==="function")require("./paste-plan.js");
+    return globalThis.WafflePastePlan;
   }
   function demand(clip) {
     const needed=[];
-    if(!planner())needed.push("AtriumPastePlan");
-    if(!globalThis.AtriumNotebook && clip.items.some(i=>i.richText))needed.push("AtriumNotebook");
-    return needed.length?globalThis.AtriumLazy?.need(needed):null;
+    if(!planner())needed.push("WafflePastePlan");
+    if(!globalThis.WaffleNotebook && clip.items.some(i=>i.richText))needed.push("WaffleNotebook");
+    return needed.length?globalThis.WaffleLazy?.need(needed):null;
   }
   const prepare=(project,doc,clip,defs)=>planner().prepare(project,doc,clip,defs);
   // Snapshot only moving geometry. Reuse the snapshot through every pointer frame.
   function translation(doc,defs,objects,{frameOnly=false,query=null,existingOnly=false}={}){
-    const S=globalThis.AtriumSchObjects;
+    const S=globalThis.WaffleSchObjects;
     if(!frameOnly && doc.kind==="schematic" && objects.some(i=>S?.isFrame(i))){
       const moved=new Set(objects);
       for(const item of objects)if(S.isFrame(item)){

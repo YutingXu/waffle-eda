@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const {pointSeg, segSeg} = require("../support/segment-distance.cjs");
 for (const m of ["model", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals", "rules", "connectivity", "stackup", "query", "length-tuning", "topology", "router", "pin-swap", "multi-route", "bus-route"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("./ddr-board.js");
-const B = AtriumBusRoute, R = AtriumRouter;
+const B = WaffleBusRoute, R = WaffleRouter;
 const cases = [];
 const test = (name, run) => cases.push({name, run});
 
@@ -17,11 +17,11 @@ const plen = p => { let s = 0; for (let i = 1; i < p.length; i++) s += Math.hypo
 const clone = b => JSON.parse(JSON.stringify(b));
 function applyAll(board, plan) {
   for (const sw of plan.swaps || []) { const p = board.items.find(i => i.id === sw.partId); for (const [a, b] of sw.pairs) { const x = p.pinNets[a]; p.pinNets[a] = p.pinNets[b]; p.pinNets[b] = x; } }
-  R.apply(board, plan); AtriumLength.invalidate?.(board); R.invalidate(board);
+  R.apply(board, plan); WaffleLength.invalidate?.(board); R.invalidate(board);
   return board;
 }
 function drc(board, defs, nets) {
-  const out = AtriumRules.drc(board, defs, board.rules, {});
+  const out = WaffleRules.drc(board, defs, board.rules, {});
   return out.violations.filter(v => v.type !== "unrouted" || nets.includes(v.net));
 }
 // Every pair of bus tracks on the same layer and different nets keeps the clearance (0.1).
@@ -293,7 +293,7 @@ test("full byte lane: push, two via arrays, finish with swaps, tune; then the AD
   assert.deepEqual(fb.steps.filter(x => x.visited).map(x => [x.visited, x.next]), [["U2", "U3"]]);
   applyAll(b, fb.plan);
   for (const n of ADDR) {
-    const t = AtriumTopology.analyze(b, defs, n);
+    const t = WaffleTopology.analyze(b, defs, n);
     assert.equal(t.shape, "chain", n);
     assert.deepEqual(t.loads.map(l => l.ref), ["U2", "U3"], n + " load order");
     for (const l of t.loads) assert.ok(l.stub <= 0.5, n + " stub at " + l.ref + ": " + l.stub);
@@ -327,7 +327,7 @@ test("re-route bus: after U2 moves, the bus is routed again from its pads' new p
   const out = B.reroutePlan(b, defs, rec);
   assert.equal(out.r.done, true);
   assert.equal(out.remove.length, plan.add.length);
-  R.apply(b, {add: out.r.plan.add, remove: out.remove, modify: out.r.plan.modify}); R.invalidate(b); AtriumLength.invalidate?.(b);
+  R.apply(b, {add: out.r.plan.add, remove: out.remove, modify: out.r.plan.modify}); R.invalidate(b); WaffleLength.invalidate?.(b);
   assert.deepEqual(drc(b, defs, BYTE).filter(x => x.type !== "matchedLengths").map(x => x.type + " " + (x.net || "")), []);
 });
 
@@ -373,7 +373,7 @@ globalThis.__testDone = (async () => {
   const {board, defs, BYTE} = makeAtriumDDRBoard();
   const sheet = {id: "sch", kind: "schematic", name: "Sheet", items: []}, project = {documents: [board, sheet], library: [...defs.values()]};
   // In a project the board's rules are the project rule book's (its classes and pairs the signal model's).
-  { const set = board.rules; delete board.rules; AtriumRules.store(board, project, set); }
+  { const set = board.rules; delete board.rules; WaffleRules.store(board, project, set); }
   const calls = [];
   let session = null;
   // Select the bus by its copper: a zero-length stub on each source pad (as fanout would leave).

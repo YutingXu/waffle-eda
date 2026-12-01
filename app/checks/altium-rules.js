@@ -1,14 +1,14 @@
 "use strict";
-if (!globalThis.AtriumAltiumRecords) { if (typeof importScripts === "function" && !globalThis.AtriumEmbeddedTranslatorScripts) importScripts("../formats/altium-records.js"); else if (typeof require === "function") require("../formats/altium-records.js"); }
+if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../formats/altium-records.js"); else if (typeof require === "function") require("../formats/altium-records.js"); }
 
-globalThis.AtriumAltiumRules = (() => {
+globalThis.WaffleAltiumRules = (() => {
   const terminator = /(?:¶\s*)?[\r\n]+/;
   const limits = {
     width: {field:"MINLIMIT", key:"trackWidth", label:"Track width"},
     routingvias: {field:"MINHOLEWIDTH", key:"viaDrill", label:"Via drill"},
     clearance: {field:"GAP", key:"clearance", label:"Copper clearance"}
   };
-  function properties(line) { return AtriumAltiumRecords.properties(line, false, true); }
+  function properties(line) { return WaffleAltiumRecords.properties(line, false, true); }
   function legacyScope(fields, side) {
     const prefix="SCOPE"+side,count=fields[prefix+"COUNT"];
     const indexed=Object.keys(fields).filter(k=>k.startsWith(prefix+"_"));
@@ -39,9 +39,9 @@ globalThis.AtriumAltiumRules = (() => {
     const result = [];
     let cursor = 0;
     while (cursor < bytes.length) {
-      const found = AtriumAltiumRecords.frame(bytes, cursor, 6, ["Truncated Altium rule header.", "Truncated Altium rule record."]);
+      const found = WaffleAltiumRecords.frame(bytes, cursor, 6, ["Truncated Altium rule header.", "Truncated Altium rule record."]);
       cursor = found.end;
-      result.push(AtriumAltiumRecords.textLine(found.payload, false));
+      result.push(WaffleAltiumRecords.textLine(found.payload, false));
       kinds?.push(found.kind);
     }
     return validate(result);

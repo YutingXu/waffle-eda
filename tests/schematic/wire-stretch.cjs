@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 require("../../app/core/model.js");
 require("../../app/history/undo-store.js");
-const A = Atrium, U = AtriumUndoStore;
+const A = Waffle, U = WaffleUndoStore;
 const makeWire = (id, points) => ({id, kind: "wire", points});
 const apply = (wire, start, end, anchors, options) => A.wireStretch(wire, anchors, options).apply(start, end);
 

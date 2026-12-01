@@ -3,7 +3,7 @@
 // View Configuration panel for the 2D board view, modelled on Altium's
 // Ctrl+L panel: layers grouped as signal, mechanical and other layers with
 // visibility, colors and opacity, system colors, object transparency and the
-// single-layer mode. Colors persist through AtriumPCBAppearance; visibility
+// single-layer mode. Colors persist through WafflePCBAppearance; visibility
 // edits the editor's own hidden-layer set so layer tabs and the inspector agree.
 //
 // ctx (all optional except hidden and redraw):
@@ -15,8 +15,8 @@
 //   layerMode    "all" | "dim" | "single", or a function returning it
 //   setLayerMode(mode)   enables the single-layer mode control
 //   changed(kind)        called after any change ("visibility", "color", ...)
-globalThis.AtriumViewConfig=(()=>{
-  const PCB=globalThis.AtriumPCBAppearance;
+globalThis.WaffleViewConfig=(()=>{
+  const PCB=globalThis.WafflePCBAppearance;
   let panel=null,ctx=null,tab="layers",picker=null,pickTarget=null;
   const value=v=>typeof v==="function"?v():v;
   const hiddenSet=()=>value(ctx?.hidden)||new Set();
@@ -28,7 +28,7 @@ globalThis.AtriumViewConfig=(()=>{
     const names=new Set(Array.isArray(listed)?listed:[]);
     const doc=value(ctx?.doc),defs=value(ctx?.defs);
     if(!Array.isArray(listed) && doc?.kind==="pcb"){
-      if(globalThis.AtriumCanvas?.routingLayers)for(const k of AtriumCanvas.routingLayers(doc,defs||new Map()))names.add(k);
+      if(globalThis.WaffleCanvas?.routingLayers)for(const k of WaffleCanvas.routingLayers(doc,defs||new Map()))names.add(k);
       const add=k=>{if(typeof k==="string"&&k)names.add(k);};
       const seen=new Set();
       for(const i of doc.items||[]){
@@ -54,7 +54,7 @@ globalThis.AtriumViewConfig=(()=>{
     const out={};for(let i=0;i<sig.length;i+=16)out["Signal Layers L"+(i+1)+"–L"+Math.min(sig.length,i+16)]=sig.slice(i,i+16);
     delete groups["Signal Layers"];return Object.assign(out,groups);
   }
-  function el(tag,cls,text){ return AtriumNavCommon.classedElement(document, tag, cls, text); }
+  function el(tag,cls,text){ return WaffleNavCommon.classedElement(document, tag, cls, text); }
   // Icon-bank style: 24-unit grid, 1.6 stroke, round caps, currentColor (the .icon class).
   const EYE_PATH='<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/>';
   const EYE='<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+EYE_PATH+'<circle cx="12" cy="12" r="2.8"/></svg>';
@@ -165,14 +165,14 @@ globalThis.AtriumViewConfig=(()=>{
   // workspace in high contrast); this switch keeps the standard palette instead.
   function layerModeShortcuts(){
     if(!panel || panel.hidden)return;
-    const key=globalThis.AtriumKeymap?.hintKey("layer-mode","pcb");
+    const key=globalThis.WaffleKeymap?.hintKey("layer-mode","pcb");
     for(const b of panel.querySelectorAll(".vc-layer-mode button"))
-      AtriumNavCommon.shortcutTitle(b,b.dataset.layerHelp,key," cycles");
+      WaffleNavCommon.shortcutTitle(b,b.dataset.layerHelp,key," cycles");
   }
-  globalThis.AtriumKeymap?.onChange(layerModeShortcuts);
+  globalThis.WaffleKeymap?.onChange(layerModeShortcuts);
 
   function themeSection(body){
-    const T=globalThis.AtriumTheme;if(!T?.get)return;
+    const T=globalThis.WaffleTheme;if(!T?.get)return;
     const list=section(body,"Theme"),row=el("div","vc-field");
     row.append(el("span","vc-name","Canvas colours"));
     const seg=el("div","vc-segment ui-segmented"),follow=T.get().canvas.follow;
@@ -210,7 +210,7 @@ globalThis.AtriumViewConfig=(()=>{
     panel.setAttribute("role","dialog");panel.setAttribute("aria-labelledby","vc-title");
     const head=el("div","vc-head");
     const title=el("span","vc-title","View Configuration");title.id="vc-title";head.append(title);
-    const close=el("button","ui-button ui-close vc-close","×");close.type="button";close.dataset.variant="quiet";close.dataset.size="sm";AtriumNavCommon.shortcutTitle(close,"Close","Escape");close.setAttribute("aria-label","Close View Configuration");
+    const close=el("button","ui-button ui-close vc-close","×");close.type="button";close.dataset.variant="quiet";close.dataset.size="sm";WaffleNavCommon.shortcutTitle(close,"Close","Escape");close.setAttribute("aria-label","Close View Configuration");
     close.onclick=()=>api.close();head.append(close);
     const tabs=el("div","vc-tabs ui-tabs");tabs.dataset.strip="";tabs.setAttribute("role","tablist");tabs.setAttribute("aria-labelledby",title.id);
     for(const [id,label] of [["layers","Layers & Colors"],["options","View Options"]]){
@@ -240,12 +240,12 @@ globalThis.AtriumViewConfig=(()=>{
         panel.style.left=Math.max(0,Math.min(innerWidth-60,m.clientX-dx))+"px";
         panel.style.top=Math.max((parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--window-caption-height")) || 0),Math.min(innerHeight-40,m.clientY-dy))+"px"; // below the title barpanel.style.right="auto";
       };
-      globalThis.AtriumPointerDrag.follow(head,e,{move});
+      globalThis.WafflePointerDrag.follow(head,e,{move});
     });
     document.body.append(panel);
   }
   function showPanel(open) {
-    const surface=globalThis.AtriumSurfaceMotion;
+    const surface=globalThis.WaffleSurfaceMotion;
     if(surface)surface.popover(panel,open);
     else panel.hidden=!open;
   }
@@ -258,7 +258,7 @@ globalThis.AtriumViewConfig=(()=>{
       panel.querySelector(".vc-tabs button[aria-selected=true]")?.focus({preventScroll:true});
       return panel;
     },
-    close(){if(panel){const inside=panel.contains(document.activeElement);showPanel(false);if(inside)globalThis.AtriumNavHost?.canvas?.()?.focus();try{ctx?.closed?.();}catch{}}},
+    close(){if(panel){const inside=panel.contains(document.activeElement);showPanel(false);if(inside)globalThis.WaffleNavHost?.canvas?.()?.focus();try{ctx?.closed?.();}catch{}}},
     toggle(next){return api.isOpen()?api.close():api.open(next);},
     isOpen:()=>!!panel && !panel.hidden,
     // Re-read visibility, layers and colors, e.g. after the active document,

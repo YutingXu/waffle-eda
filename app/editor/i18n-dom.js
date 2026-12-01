@@ -1,22 +1,22 @@
 "use strict";
-// AtriumI18nDOM: translates the shell where it is rendered, for any locale but English. Loaded
-// by AtriumI18n.setLocale() together with locales/en.js and the locale's own file; never in English.
+// WaffleI18nDOM: translates the shell where it is rendered, for any locale but English. Loaded
+// by WaffleI18n.setLocale() together with locales/en.js and the locale's own file; never in English.
 //
 // Text is matched by its English source. scripts/i18n-extract.py writes every shell string into
 // locales/en.json under a namespace ("menu.open_more": "Open…"); this module inverts that table
 // per namespace, so a text node or a title/aria-label/placeholder whose text is an English
 // source string becomes the locale's string. Which namespaces apply depends on where the node
-// is (SCOPES below, plus AtriumI18n.scope() registrations): menus use "menu", Preferences
+// is (SCOPES below, plus WaffleI18n.scope() registrations): menus use "menu", Preferences
 // "prefs", and every scope also tries "common" (OK, Cancel, Apply, Close…).
 // A MutationObserver translates what modules add later (menu items, dialogs, status text), and
 // switching locale (or back to English) maps the current text through the previous locale.
-// Keyboard command titles (AtriumKeymap) are retitled from "cmd.<id>" keys.
+// Keyboard command titles (WaffleKeymap) are retitled from "cmd.<id>" keys.
 //
-//   AtriumI18nDOM.apply(from, to)    AtriumI18nDOM.refresh()
-//   AtriumI18nDOM.audit()  -> [{text, scope}] shell text that is not in the English catalogue
-//   AtriumI18nDOM.translate(text, namespaces) -> string
-globalThis.AtriumI18nDOM = (() => {
-  const g = globalThis, I = g.AtriumI18n, doc = g.document;
+//   WaffleI18nDOM.apply(from, to)    WaffleI18nDOM.refresh()
+//   WaffleI18nDOM.audit()  -> [{text, scope}] shell text that is not in the English catalogue
+//   WaffleI18nDOM.translate(text, namespaces) -> string
+globalThis.WaffleI18nDOM = (() => {
+  const g = globalThis, I = g.WaffleI18n, doc = g.document;
   // Most specific first: the first scope that contains a node gives its namespaces.
   const SCOPES = [
     {selector: ".work-menu", namespaces: ["menu"]},
@@ -63,7 +63,7 @@ globalThis.AtriumI18nDOM = (() => {
   const PATTERNS = ["status.units_mm_aria", "status.units_mil_aria", "status.units_mm_title", "status.units_mil_title", "status.drc_off",
     "status.drc_count", "status.drc_count_one", "status.drc_count_ms", "status.drc_count_ms_one", "status.split_close", "status.split_right",
     "status.split_close_key", "status.split_right_key"];
-  g.AtriumI18n?.define?.({
+  g.WaffleI18n?.define?.({
     "status.units_mm_aria": "Units mm, switch to mil",
     "status.units_mil_aria": "Units mil, switch to mm",
     "status.units_mm_title": "Units: millimetres. Click or press Q for mil.",
@@ -166,7 +166,7 @@ globalThis.AtriumI18nDOM = (() => {
 
   // ------------------------------------------------------------------ commands
   function retitle() {
-    const K = g.AtriumKeymap;
+    const K = g.WaffleKeymap;
     if (!K?.commands) return;
     const pick = (key, en) => (target === "en" || en == null || !cat || !(key in cat) ? en : cat[key]);
     for (const c of K.commands()) {

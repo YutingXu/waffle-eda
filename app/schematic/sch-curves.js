@@ -11,12 +11,12 @@
 //   arc {x, y, r, start, end}   the symbol editor's arc (symbol-editor.js): screen degrees, clockwise
 //                               from start to end. Sheet arcs use the board form (model.js pathArc).
 //
-//   AtriumSchCurves.trace(ctx, shape) -> true when it traced the exact curve as the current path
-//   AtriumSchCurves.ellipse(shape) / bezier(shape) / arc(shape) -> absolute geometry, or null
-// Lazy (app/lazy.js "AtriumSchCurves", prefetched when the editor is idle). Until it loads, and in a
+//   WaffleSchCurves.trace(ctx, shape) -> true when it traced the exact curve as the current path
+//   WaffleSchCurves.ellipse(shape) / bezier(shape) / arc(shape) -> absolute geometry, or null
+// Lazy (app/lazy.js "WaffleSchCurves", prefetched when the editor is idle). Until it loads, and in a
 // release without it, the canvas (sch-appearance.js shape, canvas.js drawItemPath) draws the points.
-globalThis.AtriumSchCurves = (() => {
-  const A = Atrium, TOL = 5e-6;
+globalThis.WaffleSchCurves = (() => {
+  const A = Waffle, TOL = 5e-6;
   const point = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
   const near = (p, q) => point(q) && Math.abs(p[0] - q[0]) <= TOL && Math.abs(p[1] - q[1]) <= TOL;
   const origin = s => Array.isArray(s?.points) && s.points.length > 1 && point(s.points[0]) ? s.points[0] : null;

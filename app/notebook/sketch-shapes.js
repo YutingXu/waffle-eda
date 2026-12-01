@@ -2,7 +2,7 @@
 
 // Recognition runs only at the end of a deliberate hold. Geometry stays in sheet
 // millimetres. A fitted shape projects the existing pressure profile back to ink.
-globalThis.AtriumSketchShapes = (() => {
+globalThis.WaffleSketchShapes = (() => {
   const TAU = Math.PI * 2;
   const distance = (a,b) => Math.hypot(a[0]-b[0],a[1]-b[1]);
   const mix = (a,b,t) => a+(b-a)*t;

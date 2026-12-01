@@ -253,8 +253,8 @@
       "replayable": true,
       "modules": {
         "editor": [
-          "AtriumDRC",
-          "AtriumDRCWaivers"
+          "WaffleDRC",
+          "WaffleDRCWaivers"
         ],
         "mcp": [
           "drc",
@@ -303,7 +303,7 @@
       "replayable": true,
       "modules": {
         "editor": [
-          "AtriumSchAuthor"
+          "WaffleSchAuthor"
         ],
         "mcp": [
           "sch-author"

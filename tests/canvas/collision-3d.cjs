@@ -6,7 +6,7 @@
 const assert=require("node:assert/strict");
 for(const m of ["model","parts","pcb-appearance","pcb-pours","altium-rules","pcb-draw","component-classes","query","rules","stackup","board-shape","rigid-flex","zip","fab-outputs","step-export","flex-fold","step-import","collision-3d"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 require("../pcb/dense-board.js");
-const A=Atrium,S=AtriumSTEP,C=AtriumCollision3D,ST=AtriumStackup,RF=AtriumRigidFlex,R=AtriumRules;
+const A=Waffle,S=WaffleSTEP,C=WaffleCollision3D,ST=WaffleStackup,RF=WaffleRigidFlex,R=WaffleRules;
 const log=(...a)=>(globalThis.console?.log||globalThis.print||(()=>{}))(...a);
 const near=(a,b,e,m)=>assert.ok(Math.abs(a-b)<=e,(m?m+": ":"")+a+" vs "+b);
 const now=()=>globalThis.performance?.now?performance.now():Date.now();
@@ -66,16 +66,16 @@ const kinds=r=>r.findings.map(f=>f.kind+":"+f.a.ref+"-"+(f.b?.ref||"board")).sor
 // extrusions. An unresolved STEP envelope or a generated box is not solid proof.
 {
   const {doc,defs}=flat([0,1,2,3].map(i=>({def:"b4",x:10+.1*i,y:10})));
-  const original=globalThis.AtriumSTEP;
+  const original=globalThis.WaffleSTEP;
   try{
-    globalThis.AtriumSTEP={...original,model(...args){
+    globalThis.WaffleSTEP={...original,model(...args){
       const scene=original.model(...args);scene.parts.forEach((p,i)=>p.source=["extruded","extruded","envelope","generated"][i]);return scene;
     }};
     const run=skip=>C.check(doc,defs,{mode:"authored",skipMissingBody:skip,gap:.254,vertical:.254,board:false});
     const checked=run(true);assert.equal(checked.findings.length,1);assert.equal(checked.stats.unassessedComponents,1);
     assert.equal(run(false).stats.unassessedComponents,2);
     assert.ok(C.check(doc,defs,{gap:.254,vertical:.254}).findings.length>1,"native envelope check remains available");
-  }finally{globalThis.AtriumSTEP=original;}
+  }finally{globalThis.WaffleSTEP=original;}
 }
 // An embedded STEP model is its bounding box (here a 6 x 6 x 2 model offset 1 mm up).
 {
@@ -131,7 +131,7 @@ function flexBoard(angle,hA,hB,xA=12,xB=88){
   const {doc,defs,project}=flat([{def:"b4",x:10,y:10},{def:"b4",x:14.1,y:10},{def:"b4",x:30,y:10},{def:"b4",x:34.1,y:10}]);
   const set=R.create();set.list=set.list.filter(r=>r.type!=="componentClearance");
   assert.ok(R.types.componentClearance,"rule type");assert.equal(R.types.componentClearance.altium,"ComponentClearance");
-  set.list.push({id:"cc1",type:"componentClearance",name:"ComponentClearance",comment:"",enabled:true,priority:1,scope:AtriumDesignQueryRecord.create('part where component.designator = "U1"'),scope2:AtriumDesignQueryRecord.selector("all"),gap:.25,vertical:.25,mode:"bodies",fold:"both",board:true});
+  set.list.push({id:"cc1",type:"componentClearance",name:"ComponentClearance",comment:"",enabled:true,priority:1,scope:WaffleDesignQueryRecord.create('part where component.designator = "U1"'),scope2:WaffleDesignQueryRecord.selector("all"),gap:.25,vertical:.25,mode:"bodies",fold:"both",board:true});
   R.validate(set);
   const out=R.drc(doc,defs,set,{types:["componentClearance"],project});
   const v=out.violations.filter(x=>x.type==="componentClearance");log("DRC",v.map(x=>x.title+" "+x.detail).join(" | "));
@@ -142,7 +142,7 @@ function flexBoard(angle,hA,hB,xA=12,xB=88){
 }
 // Performance: the 25.6k-object board (2,134 parts).
 {
-  const {d,defs}=makeAtriumBenchmarkBoard(160);
+  const {d,defs}=makeWaffleBenchmarkBoard(160);
   const t0=now(),B=C.bodies(d,defs,{}),t1=now();
   let best=Infinity,r;for(let k=0;k<3;k++){const a=now();r=C.check(d,defs,{gap:.254,vertical:.254});best=Math.min(best,r.stats.ms-r.stats.buildMs);void a;}
   log("25.6k board:",B.list.length,"bodies; bodies",Math.round(t1-t0),"ms; broad+narrow",Math.round(best),"ms;",r.stats.pairs,"pairs,",r.findings.length,"findings; total",Math.round(r.stats.ms),"ms");
@@ -152,6 +152,6 @@ function flexBoard(angle,hA,hB,xA=12,xB=88){
   log("25.6k board, 3 mm clearance:",rw.stats.pairs,"pairs,",rw.stats.exact,"exact,",rw.findings.length,"findings; broad+narrow",Math.round(wide),"ms; with bodies",Math.round(rw.stats.ms),"ms");
   assert.ok(rw.stats.pairs>2000&&wide<200,"wide clearance: broad + narrow under 200 ms: "+wide);
   // Through DRC with the default rules plus Component Clearance.
-  const set=R.create();set.list.push({id:"cc",type:"componentClearance",name:"ComponentClearance",comment:"",enabled:true,priority:1,scope:AtriumDesignQueryRecord.selector("all"),scope2:AtriumDesignQueryRecord.selector("all"),gap:.254,vertical:.254,mode:"bodies",fold:"both",board:true});
+  const set=R.create();set.list.push({id:"cc",type:"componentClearance",name:"ComponentClearance",comment:"",enabled:true,priority:1,scope:WaffleDesignQueryRecord.selector("all"),scope2:WaffleDesignQueryRecord.selector("all"),gap:.254,vertical:.254,mode:"bodies",fold:"both",board:true});
   const t2=now(),out=R.drc(d,defs,set,{types:["componentClearance"]});log("25.6k board DRC (componentClearance only):",Math.round(now()-t2),"ms,",out.violations.length,"violations");
 }

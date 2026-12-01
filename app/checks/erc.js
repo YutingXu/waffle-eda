@@ -1,10 +1,10 @@
 "use strict";
 // Compile Project / Electrical Rules Check. Checks every schematic sheet in the
-// project and reports through AtriumMessages. Its settings are the ERC rules of the project rule book
+// project and reports through WaffleMessages. Its settings are the ERC rules of the project rule book
 // (project-rules.js, project.rules): the unscoped erc<Check> rules set each check's report mode,
 // ercPinMatrix the connection matrix, ercNetScope the net identifier scope; scoped ones apply per finding.
-globalThis.AtriumERC = (() => {
-  const A = Atrium;
+globalThis.WaffleERC = (() => {
+  const A = Waffle;
   const LEVELS = ["No Report", "Warning", "Error", "Fatal"];
   const CLASS = {Warning:"Warning", Error:"Error", Fatal:"Fatal"};
   const CHECKS = [
@@ -80,7 +80,7 @@ globalThis.AtriumERC = (() => {
   // Altium does. Imported harness connectivity is not modelled.
   const SCOPES = {global:"Global (net labels and ports connect across sheets)", automatic:"Automatic (from sheet entries and ports)",
     flat:"Flat (only ports and power ports connect across sheets)", hierarchical:"Hierarchical (ports connect to their parent's sheet entries)"};
-  const SO = () => globalThis.AtriumSchObjects, H = () => globalThis.AtriumHierarchy;
+  const SO = () => globalThis.WaffleSchObjects, H = () => globalThis.WaffleHierarchy;
   const scopeOf = (project, cfg = settings(project)) => cfg.scope;
 
   // ---- Settings -----------------------------------------------------------
@@ -89,11 +89,11 @@ globalThis.AtriumERC = (() => {
   }
   const level = v => LEVELS.includes(v) ? v : undefined;
   // Read project.erc, ignoring unknown checks and invalid values.
-  // The settings the rule book gives (AtriumProjectRules.erc: its unscoped ERC rules in this shape).
+  // The settings the rule book gives (WaffleProjectRules.erc: its unscoped ERC rules in this shape).
   // project.erc is read only when the book cannot be (no rules module, a bare settings object); it goes
   // with the rules mirror (project-rules.js).
   function settings(project) {
-    const P = globalThis.AtriumProjectRules;
+    const P = globalThis.WaffleProjectRules;
     let raw = null;
     if (P?.erc && Array.isArray(project?.documents)) try {raw = P.erc(project);} catch {raw = null;}
     if (raw == null) raw = project?.erc ?? null;
@@ -125,9 +125,9 @@ globalThis.AtriumERC = (() => {
   }
   // Options › OK: the unscoped ERC rules of the book become these settings (scoped ones stay).
   function save(project, value) {
-    const s = stored(value), P = globalThis.AtriumProjectRules;
+    const s = stored(value), P = globalThis.WaffleProjectRules;
     if (!P?.edit) throw Error("The project rules module is not loaded.");
-    const records = globalThis.AtriumDesignQueryRecord, all = records.selector("all");
+    const records = globalThis.WaffleDesignQueryRecord, all = records.selector("all");
     const sev = v => P.LEVEL_SEVERITY[v] || "warning", unscoped = [];
     const book = P.book(project), ids = new Map();
     for (const rule of book.list) if (P.isErc(rule.type) && !rule.sheets?.length && records.isAll(rule.scope) && !ids.has(rule.type)) ids.set(rule.type, rule.id);
@@ -146,7 +146,7 @@ globalThis.AtriumERC = (() => {
   }
 
   // ---- Sheet connectivity -------------------------------------------------
-  // The same rules as Atrium.connectivity (model.js), which only returns net
+  // The same rules as Waffle.connectivity (model.js), which only returns net
   // names. ERC also needs the physical attachments at each point, so this graph
   // keeps them. tests/erc.cjs checks that both produce identical nets.
   const labelType = i => A.isOffsheet(i) ? "port" : i.kind === "power" || i.schPaint?.type === "power" ? "power" : i.kind === "port" || i.schPaint?.type === "port" ? "port" : "label";
@@ -245,7 +245,7 @@ globalThis.AtriumERC = (() => {
     r.type === "ercCalculationAssertion" && r.enabled !== false && r.severity !== "off");
   function loadCalculations(project) {
     if (!hasCalculations(project)) return null;
-    return globalThis.AtriumCalculations || globalThis.AtriumLazy?.need("AtriumCalculations");
+    return globalThis.WaffleCalculations || globalThis.WaffleLazy?.need("WaffleCalculations");
   }
   async function prepareCalculations(project, options = {}) {
     const C = await loadCalculations(project);
@@ -253,12 +253,12 @@ globalThis.AtriumERC = (() => {
     return C.evaluate(project, options);
   }
   function run(project, options = {}) {
-    const span = globalThis.AtriumDiagnostics?.performance?.begin("erc", "check");
+    const span = globalThis.WaffleDiagnostics?.performance?.begin("erc", "check");
     return span ? span.run(compileChecks, project, options) : compileChecks(project, options);
   }
   function compileChecks(project, options = {}) {
     if (options.calculationSnapshot === undefined && hasCalculationAssertions(project)) {
-      const calculations = globalThis.AtriumCalculations;
+      const calculations = globalThis.WaffleCalculations;
       if (!calculations) throw Error("Prepare the calculation snapshot before checking assertions.");
       options = {...options, calculationSnapshot: calculations.evaluateSnapshot(project, {revision: options.revision})};
     }
@@ -289,14 +289,14 @@ globalThis.AtriumERC = (() => {
   // Class (by designator, as on boards) and queries (InComponentClass('TestPoints'), InNet('VBUS') ...).
   const classFamilies = new Set(["netclass","componentclass"]);
   function usesBoardScopes(project) {
-    return globalThis.AtriumDesignQueryRecord?.ercUsesBoardScopes(project) ??
-      !!project?.rules?.list?.some(r => r.scope && r.enabled !== false && globalThis.AtriumProjectRules?.isErc(r.type));
+    return globalThis.WaffleDesignQueryRecord?.ercUsesBoardScopes(project) ??
+      !!project?.rules?.list?.some(r => r.scope && r.enabled !== false && globalThis.WaffleProjectRules?.isErc(r.type));
   }
   function scopedRules(project, book = project?.rules, {includeUnscoped = false} = {}) {
-    const P = globalThis.AtriumProjectRules, K = globalThis.AtriumRules?.kit;
+    const P = globalThis.WaffleProjectRules, K = globalThis.WaffleRules?.kit;
     if (!P?.book || !book) return null;
     const list = (book.list || []).filter(r => P.isErc(r.type) && r.type !== "ercNetScope" &&
-      (r.type !== "ercCalculationAssertion" || r.severity !== "off" && globalThis.AtriumDesignQueryRecord?.isFuture(r.scope)) &&
+      (r.type !== "ercCalculationAssertion" || r.severity !== "off" && globalThis.WaffleDesignQueryRecord?.isFuture(r.scope)) &&
       r.enabled !== false && (includeUnscoped || r.sheets?.length || !K.allScope(r.scope))).sort((a,b) => (a.priority || 1) - (b.priority || 1));
     if (!list.length) return null;
     const boards = project.documents.filter(d => d.kind === "pcb"), membership = new Map();
@@ -304,7 +304,7 @@ globalThis.AtriumERC = (() => {
       if (membership.has(family)) return membership.get(family);
       const result = new Map();
       for (const b of boards) {
-        const source = family === "netclass" ? Object.entries(globalThis.AtriumRules.netClasses(b,{project}) || {}) : globalThis.AtriumComponentClasses?.map(b,project) || [];
+        const source = family === "netclass" ? Object.entries(globalThis.WaffleRules.netClasses(b,{project}) || {}) : globalThis.WaffleComponentClasses?.map(b,project) || [];
         for (const [key,values] of source) {
           if (!result.has(key)) result.set(key,new Set());
           for (const value of values) result.get(key).add(value);
@@ -381,7 +381,7 @@ globalThis.AtriumERC = (() => {
     // Scoped ERC rules of the project rule book (project-rules.js): the first matching rule of a check sets
     // its level for that finding (off drops it); unscoped rules are cfg (the project.erc mirror) as before.
     const scoped = options.scoped !== undefined ? options.scoped : scopedRules(project);
-    const projectRules = globalThis.AtriumProjectRules;
+    const projectRules = globalThis.WaffleProjectRules;
     const fallbacks = options.onCheck && !options.settings ? projectRules?.ercFallbacks(project) : null;
     function report(check, doc, text, object, point, extra) {
       const subject = (scoped || options.onCheck) ? ruleSubject(doc,object,extra?.net,extra?.component,
@@ -397,7 +397,7 @@ globalThis.AtriumERC = (() => {
     for (const s of sheets) { graphs.push(graphOf(project, s, defs, options, rebuilt)); yield "graph"; }
     // Graphical and mechanical parts (Altium component kinds) are not electrical: no pin checks.
     const quiet = i => !!SO()?.notElectrical?.(i, defs.get(i.def));
-    const parts = (globalThis.AtriumMultichannel?.ercParts(project, sheets, !!options.cache) || sheets.flatMap(s => s.items.filter(i => i.kind === "part").map(i => ({i, doc:s}))))
+    const parts = (globalThis.WaffleMultichannel?.ercParts(project, sheets, !!options.cache) || sheets.flatMap(s => s.items.filter(i => i.kind === "part").map(i => ({i, doc:s}))))
       .filter(p => SO()?.componentKind?.(p.i, defs.get(p.i.def)) !== "graphical");
 
     // Designators.
@@ -682,10 +682,10 @@ globalThis.AtriumERC = (() => {
       }
     }
     yield "nets";
-    globalThis.AtriumNetTies?.erc({project, defs, graphs, report});
+    globalThis.WaffleNetTies?.erc({project, defs, graphs, report});
     const reportedCalculationScopes = new Set();
     if (options.calculationSnapshot) {
-      const findings = globalThis.AtriumCalculationChecks?.findings(project, options.calculationSnapshot, now) || [];
+      const findings = globalThis.WaffleCalculationChecks?.findings(project, options.calculationSnapshot, now) || [];
       for (const finding of findings) if (finding.detail.scopeDiagnostic) reportedCalculationScopes.add(finding.ruleId);
       reuse(findings);
       yield "calculations";
@@ -720,18 +720,18 @@ globalThis.AtriumERC = (() => {
   }
 
   // ---- UI -------------------------------------------------------------------
-  function el(tag, text, cls) { return AtriumNavCommon.el(tag, text, cls); }
+  function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
   function button(text, fn, cls) {const b = el("button", text, cls); b.type = "button"; b.onclick = fn; return b;}
   // Compile the project and show the result in the Messages panel.
   function compile(ctx, calculationSnapshot) {
     const project = ctx.currentProject?.() || ctx.project;
     // The settings live in the rule book (project-rules.js, with the rules engine): load it first.
-    const L = globalThis.AtriumLazy;
-    if (!globalThis.AtriumProjectRules && L?.modules?.().includes("AtriumRules")) return L.need("AtriumRules").then(() => compile(ctx,calculationSnapshot), e => ctx.info?.(e.message));
-    if (!globalThis.AtriumDesignQuery && L?.needsRuleQuery?.(project.rules,"schematic"))
-      return L.need("AtriumDesignQuery").then(()=>compile(ctx,calculationSnapshot),e=>ctx.info?.(e.message));
+    const L = globalThis.WaffleLazy;
+    if (!globalThis.WaffleProjectRules && L?.modules?.().includes("WaffleRules")) return L.need("WaffleRules").then(() => compile(ctx,calculationSnapshot), e => ctx.info?.(e.message));
+    if (!globalThis.WaffleDesignQuery && L?.needsRuleQuery?.(project.rules,"schematic"))
+      return L.need("WaffleDesignQuery").then(()=>compile(ctx,calculationSnapshot),e=>ctx.info?.(e.message));
     if (calculationSnapshot === undefined && hasCalculations(project)) {
-      const host = globalThis.AtriumNavHost, live = host?.project?.() === project ? host : null;
+      const host = globalThis.WaffleNavHost, live = host?.project?.() === project ? host : null;
       const revision = live?.revision?.();
       return prepareCalculations(project, {host:live, revision}).then(snapshot => {
         if (!snapshot) throw Error("The calculation engine is unavailable.");
@@ -744,11 +744,11 @@ globalThis.AtriumERC = (() => {
     catch (error) {ctx.info?.("Compile failed: " + error.message); throw error;}
     ctx.info?.(result.summary);
     // Live checking (checks.js): what Compile reports keeps its configured severity in Problems.
-    globalThis.AtriumChecks?.compiled?.(project, result);
+    globalThis.WaffleChecks?.compiled?.(project, result);
     // A clean compile is confirmed with a toast, not only the status bar (PARITY §3.2 #17).
     const bad = result.counts.Fatal + result.counts.Error, warn = result.counts.Warning;
-    globalThis.AtriumToast?.show(bad ? "Compile: " + bad + " error" + (bad === 1 ? "" : "s") + ", " + warn + " warning" + (warn === 1 ? "" : "s") : "Compile succeeded · 0 errors, " + warn + " warning" + (warn === 1 ? "" : "s"), {kind:bad ? "warn" : warn ? "info" : "ok"});
-    if (globalThis.AtriumMessages) AtriumMessages.show(ctx, {title:"Compile " + (project.name || "project"), group:"Compiler", messages:result.messages,
+    globalThis.WaffleToast?.show(bad ? "Compile: " + bad + " error" + (bad === 1 ? "" : "s") + ", " + warn + " warning" + (warn === 1 ? "" : "s") : "Compile succeeded · 0 errors, " + warn + " warning" + (warn === 1 ? "" : "s"), {kind:bad ? "warn" : warn ? "info" : "ok"});
+    if (globalThis.WaffleMessages) WaffleMessages.show(ctx, {title:"Compile " + (project.name || "project"), group:"Compiler", messages:result.messages,
       rerun:() => compile(ctx), options:() => options(ctx)});
     return result;
   }
@@ -788,8 +788,8 @@ globalThis.AtriumERC = (() => {
   /** @param {string} text @param {(ev?: Event) => void} fn @param {string} [cls]
    *  @param {{variant?: string, size?: string, title?: string, ariaLabel?: string, disabled?: boolean}} [options] */
   function uiButton(text, fn, cls, {variant, size, title, ariaLabel, disabled} = {}) {
-    if (globalThis.AtriumUI?.nativeButton)
-      return AtriumUI.nativeButton(text, fn, cls, title, {variant, size, ariaLabel, disabled});
+    if (globalThis.WaffleUI?.nativeButton)
+      return WaffleUI.nativeButton(text, fn, cls, title, {variant, size, ariaLabel, disabled});
     const b = button(text, fn, ("ui-button " + (cls || "")).trim());
     if (variant) b.dataset.variant = variant;
     if (size) b.dataset.size = size;
@@ -798,12 +798,12 @@ globalThis.AtriumERC = (() => {
     if (disabled) b.disabled = true;
     return b;
   }
-  const navIcon = name => globalThis.AtriumNavCommon?.icon ? AtriumNavCommon.icon(name) : el("span");
+  const navIcon = name => globalThis.WaffleNavCommon?.icon ? WaffleNavCommon.icon(name) : el("span");
   // Project Options → Error Reporting, Connection Matrix, Net Scope Options and Calculations.
   function options(ctx) {
-    const project = ctx.currentProject?.() || ctx.project, L = globalThis.AtriumLazy;
-    if (!globalThis.AtriumProjectRules && L?.modules?.().includes("AtriumRules")) return L.need("AtriumRules").then(() => options(ctx), e => ctx.info?.(e.message));
-    const base = defaults(), work = settings(project), P = globalThis.AtriumProjectRules;
+    const project = ctx.currentProject?.() || ctx.project, L = globalThis.WaffleLazy;
+    if (!globalThis.WaffleProjectRules && L?.modules?.().includes("WaffleRules")) return L.need("WaffleRules").then(() => options(ctx), e => ctx.info?.(e.message));
+    const base = defaults(), work = settings(project), P = globalThis.WaffleProjectRules;
     const authored = project.rules?.list?.filter(r => r.type === P?.CALCULATION) || [];
     const calcRules = A.clone(authored), baseDefaults = {...project.rules?.calculationTolerances}, calcDefaults = {...baseDefaults};
     const d = el("dialog", null, "work-dialog ui-dialog erc-options"); d.setAttribute("aria-label", "Project options");
@@ -841,8 +841,8 @@ globalThis.AtriumERC = (() => {
     searchInput.type = "search";
     searchInput.placeholder = "Search project options";
     searchInput.setAttribute("aria-label", "Search project options");
-    const searchBox = globalThis.AtriumUI?.searchField
-      ? AtriumUI.searchField(searchInput, {cls: "erc-search-box"})
+    const searchBox = globalThis.WaffleUI?.searchField
+      ? WaffleUI.searchField(searchInput, {cls: "erc-search-box"})
       : (() => { const w = el("div", null, "ui-search erc-search-box"); w.append(navIcon("search"), searchInput); return w; })();
     let searchCount = searchBox.querySelector(".ui-search-count");
     if (!searchCount) { searchCount = el("span", null, "ui-search-count"); searchBox.append(searchCount); }
@@ -851,7 +851,7 @@ globalThis.AtriumERC = (() => {
       searchCount.textContent = text == null ? "" : String(text);
       searchBox.style.setProperty("--ui-search-count-w", searchCount.textContent.length + "ch");
     };
-    L?.need?.("AtriumUIKit")?.then(K => {
+    L?.need?.("WaffleUIKit")?.then(K => {
       if (!d.isConnected || !K?.adoptSearch) return;
       K.adoptSearch(searchInput, {label: "Search project options"});
       if (query) setSearchCount(lastMatchCount);
@@ -1110,13 +1110,13 @@ globalThis.AtriumERC = (() => {
       pageBody.append(pageHead("Calculations"));
       const wrap = el("div", null, "erc-calc-host");
       pageBody.append(wrap);
-      const module = globalThis.AtriumCalculationChecks || L?.need("AtriumCalculationChecks");
+      const module = globalThis.WaffleCalculationChecks || L?.need("WaffleCalculationChecks");
       Promise.resolve(module).then(C => {
         if (!C || !d.isConnected || page !== "Calculations" || query) return;
         wrap.replaceChildren();
         C.render(wrap, {project, rules: calcRules, defaults: calcDefaults, layout: "settings",
           onChange: updateSummary,
-          onEdit: target => C.focus(globalThis.AtriumNavHost, target).catch(e => ctx.info?.(e.message))});
+          onEdit: target => C.focus(globalThis.WaffleNavHost, target).catch(e => ctx.info?.(e.message))});
       }).catch(e => ctx.info?.(e.message));
     }
 
@@ -1216,7 +1216,7 @@ globalThis.AtriumERC = (() => {
     const footLead = el("div", null, "erc-footer-lead");
     footLead.append(resetBtn);
     foot.append(footLead, uiButton("Cancel", () => d.close()), compileNow, uiButton("OK", () => apply(false), "is-primary", {variant: "primary"}));
-    globalThis.AtriumShell?.adoptDialog?.(d, {title: titleEl, body: bodyWrap, actions: foot});
+    globalThis.WaffleShell?.adoptDialog?.(d, {title: titleEl, body: bodyWrap, actions: foot});
     render(); d.showModal();
   }
   return {CHECKS, LEVELS, PIN_TYPES, MATRIX, SCOPES, scopeOf, usesBoardScopes, scopedRules, defaults, settings, fromStored, stored, save, graph, run, runAsync, steps, compile,

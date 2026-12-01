@@ -1,4 +1,4 @@
-/* xSignals Wizard (AtriumXSignals.open). Uses shared .ui-split-dialog / .ui-split-workspace primitives. */
+/* xSignals Wizard (WaffleXSignals.open). Uses shared .ui-split-dialog / .ui-split-workspace primitives. */
 .xs-dialog.ui-dialog {
   --ui-dialog-width:min(820px,calc(100vw - 32px));
   --ui-dialog-max-height:min(86vh,720px);

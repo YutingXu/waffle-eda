@@ -1,11 +1,11 @@
 "use strict";
 // One live hierarchy per editor generation. The worker sees journal-backed copies;
 // consumers on this side receive the original live documents and object references.
-globalThis.AtriumLiveSchematic = (() => {
+globalThis.WaffleLiveSchematic = (() => {
   const G = globalThis, states = new WeakMap();
   const cancelled = () => Object.assign(Error("The schematic request was superseded."), {name:"AbortError"});
-  const epoch = () => G.AtriumUndoStore?.reconciledVersion?.();
-  const visible = () => G.AtriumPower?.visible?.() !== false;
+  const epoch = () => G.WaffleUndoStore?.reconciledVersion?.();
+  const visible = () => G.WafflePower?.visible?.() !== false;
   function matches(host, state) {
     return host.project() === state.project && host.revision?.() === state.revision &&
       host.defs?.() === state.defs && epoch() === state.epoch;
@@ -39,8 +39,8 @@ globalThis.AtriumLiveSchematic = (() => {
   }
   function restore(host, state, wire) {
     return new Promise((resolve, reject) => {
-      const signal = state.controller.signal, idle = G.AtriumIdle;
-      const work = G.AtriumSchematicWire.restoreHierarchy(state.project, wire);
+      const signal = state.controller.signal, idle = G.WaffleIdle;
+      const work = G.WaffleSchematicWire.restoreHierarchy(state.project, wire);
       let ticket, show;
       function abort() {
         if (ticket !== undefined) idle ? idle.cancel(ticket) : clearTimeout(ticket);
@@ -57,8 +57,8 @@ globalThis.AtriumLiveSchematic = (() => {
       function pump(deadline) {
         ticket = undefined;
         if (signal.aborted || !matches(host, state)) {finish(reject, cancelled()); return;}
-        if (!visible() && G.AtriumPower?.onChange) {
-          show = G.AtriumPower.onChange(() => {if (visible()) {show(); show = null; schedule();}});
+        if (!visible() && G.WafflePower?.onChange) {
+          show = G.WafflePower.onChange(() => {if (visible()) {show(); show = null; schedule();}});
           return;
         }
         if (host.drag?.()?.before) {schedule(); return;}
@@ -86,7 +86,7 @@ globalThis.AtriumLiveSchematic = (() => {
   function request(host, {signal} = {}) {
     if (signal?.aborted) return Promise.reject(cancelled());
     const state = stateOf(host);
-    if (!state.job) receive(host, state, G.AtriumDesignWorker.run(host, "schematic-live", {},
+    if (!state.job) receive(host, state, G.WaffleDesignWorker.run(host, "schematic-live", {},
       {signal:state.controller.signal, isCurrent:() => current(host, state)}).then(data => data.hierarchy));
     return waitFor(state.job, signal);
   }
@@ -99,15 +99,15 @@ globalThis.AtriumLiveSchematic = (() => {
       // Give navigation the hierarchy as soon as the same worker pass has it.
       // A consumer stopping its wait must not discard that shared generation.
       const wire = new Promise((resolve, reject) => {
-        job = G.AtriumDesignWorker.run(host, "schematic-live", args,
+        job = G.WaffleDesignWorker.run(host, "schematic-live", args,
           {signal:state.controller.signal, isCurrent, onProgress:data => resolve(data.hierarchy)});
         job.then(data => resolve(data.hierarchy), reject);
       });
       receive(host, state, wire);
-    } else job = G.AtriumDesignWorker.run(host, "schematic-live", args, {signal, isCurrent});
+    } else job = G.WaffleDesignWorker.run(host, "schematic-live", args, {signal, isCurrent});
     const [base, data] = await waitFor(Promise.all([state.job, job]), signal);
     if (signal?.aborted || !isCurrent()) throw cancelled();
-    return G.AtriumSchematicWire.restoreERC(state.project, data.result, base.hierarchy);
+    return G.WaffleSchematicWire.restoreERC(state.project, data.result, base.hierarchy);
   }
   function peek(host) {
     const state = states.get(host);

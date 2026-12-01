@@ -13,7 +13,7 @@ comes from contributors.
 | Piece | File | Notes |
 |---|---|---|
 | Eager shim | `app/i18n.js` | Under 1 KB. In English it only stores `define()` tables and fills in `{name}` placeholders. No catalogue loads and nothing watches the DOM. |
-| Core | `app/i18n-core.js` | Lazy (`AtriumLazy.need("AtriumI18nCore")`). It provides ICU plurals and selects, Intl number, unit and date formatting, locale choice and switching. It replaces `AtriumI18n` when it loads and keeps the shim's definitions. |
+| Core | `app/i18n-core.js` | Lazy (`WaffleLazy.need("WaffleI18nCore")`). It provides ICU plurals and selects, Intl number, unit and date formatting, locale choice and switching. It replaces `WaffleI18n` when it loads and keeps the shim's definitions. |
 | Shell translator | `app/i18n-dom.js` | Loaded only for a locale other than English. It translates rendered text by its English source (see below), retitles keyboard commands, and observes the DOM for text that modules add later. |
 | Catalogues | `app/locales/<id>.json` | Translators edit these. `en.json` and `en-XA.json` are generated. |
 | Loaders | `app/locales/<id>.js` | Generated from the JSON. The app loads scripts, not JSON, so it also works from `file://`. |
@@ -45,7 +45,7 @@ python3 scripts/i18n-extract.py --where "New Project…"
 **Matching rendered text.** `i18n-dom.js` inverts `en.json` for each namespace. A text node or a
 `title`, `aria-label`, `placeholder` or `data-label` whose text is exactly an English source
 string, inside a scope that uses that namespace, becomes the locale's string. The scopes are
-`SCOPES` in `i18n-dom.js` plus each `AtriumI18n.scope()` call. This needs no code change in the
+`SCOPES` in `i18n-dom.js` plus each `WaffleI18n.scope()` call. This needs no code change in the
 module, but it only works for whole strings. Concatenated text such as `"Grid: " + value` must
 use `t()`.
 
@@ -147,7 +147,7 @@ Choose **Pseudo-locale (testing)** in Preferences › General › Language, or r
 console:
 
 ```js
-AtriumI18n.setLocale("en-XA")
+WaffleI18n.setLocale("en-XA")
 ```
 
 Every string the pseudo-locale translates appears accented, about 35% longer, and in
@@ -160,7 +160,7 @@ Every string the pseudo-locale translates appears accented, about 35% longer, an
 To list the shell text that has no catalogue entry:
 
 ```js
-AtriumI18nDOM.audit()
+WaffleI18nDOM.audit()
 ```
 
 With `localStorage["atrium.dev"] = "1"`, each missing key is logged to the console once.
@@ -181,14 +181,14 @@ The report shows strings converted, plain literals remaining, and concatenation 
    calls that carry UI text. Then register the module's DOM root once it is built:
 
    ```js
-   globalThis.AtriumI18n?.scope(".bom-dialog", ["bom"]);
+   globalThis.WaffleI18n?.scope(".bom-dialog", ["bom"]);
    ```
 
    Mark a literal that must not be translated with an `// i18n-ignore` comment on its line.
 2. **Dynamic strings: use `t()`.** Replace each concatenation with a message:
 
    ```js
-   const t = globalThis.AtriumI18n.define({
+   const t = globalThis.WaffleI18n.define({
      "bom.rows": "{count, plural, one {# row} other {# rows}}",
      "bom.exported": "Exported {file}"
    });
@@ -196,13 +196,13 @@ The report shows strings converted, plain literals remaining, and concatenation 
    ```
 
    The shim fills in `{name}` placeholders. Plurals, selects and Intl formats need the core, so a
-   module that uses them adds `"AtriumI18nCore"` to its `deps` in `lazy.js`. An eager file that
+   module that uses them adds `"WaffleI18nCore"` to its `deps` in `lazy.js`. An eager file that
    may run headless without `i18n.js` guards the call. `workbench.js` does it this way:
 
    ```js
    I ? I.t("status.grid", {value: v}) : "Grid: " + v
    ```
-3. **Numbers, units and dates:** use `AtriumI18n.number(n)`, `unit(0.25, "mm")`,
+3. **Numbers, units and dates:** use `WaffleI18n.number(n)`, `unit(0.25, "mm")`,
    `date(d, "short")` and `ago(d)` from the core. Never build `"1,234"` by hand.
 4. **Layout:**
    - Never size a control to its English text. Use `min-width:0` with `text-overflow:ellipsis`,

@@ -20,7 +20,7 @@ log=$W/frame.log
 # FRAME_RENDERER=2d|gpu|auto: Preferences › Display › Renderer for the run (default: the app's default).
 pre=""
 if [[ -n ${FRAME_RENDERER:-} ]]; then
-  print -r -- "globalThis.AtriumLazy.need('AtriumPrefs').then(P=>P.set('display.renderer','$FRAME_RENDERER'),()=>{});" > $W/renderer.js; pre=$W/renderer.js:
+  print -r -- "globalThis.WaffleLazy.need('WafflePrefs').then(P=>P.set('display.renderer','$FRAME_RENDERER'),()=>{});" > $W/renderer.js; pre=$W/renderer.js:
 fi
 HARNESS_SUITE=ui HARNESS_EPHEMERAL=1 HARNESS_PROBES=$pre$ROOT/tests/pcb/dense-board.js:$H/frame-probes.js HARNESS_WORK=$W/run \
   timeout ${FRAME_TIMEOUT:-900} $I/WaffleHarness.app/Contents/MacOS/Waffle 2>&1 | grep --line-buffered -E "^(PASS|FAIL|NOTE|RESULT)" > $log

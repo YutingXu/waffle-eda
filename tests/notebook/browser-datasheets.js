@@ -15,7 +15,7 @@ module.exports = async function datasheets(browser) {
   await writeFile(entry, '<!doctype html><meta charset="utf-8"><base href="'+app+
     '"><script src="datasheet-worker-source.js"></script><script src="notebook/datasheet-record.js"></script><script src="notebook/datasheets.js"></script>'+
     '<script src="notebook/notebook-image-format.js"></script><script src="notebook/notebook-media.js"></script>'+
-    '<script>globalThis.AtriumLazy={need:async name=>window[name]};\n'+probe+'</script>');
+    '<script>globalThis.WaffleLazy={need:async name=>window[name]};\n'+probe+'</script>');
   const page = await browser.newPage(), errors = [];
   page.on("pageerror",error=>errors.push(error.message));
   try {
@@ -35,7 +35,7 @@ module.exports = async function datasheets(browser) {
     assert.ok(data.warmMs.every((time,i)=>Number.isFinite(time) && time>0 && time<=data.presentedMs[i]));
 
     const uxData = await page.evaluate(async ({plainB64, outlinedB64}) => {
-      const S = AtriumDatasheets;
+      const S = WaffleDatasheets;
       const from64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
       const r1 = await S.createReaderFromBytes(from64(plainB64));
       const info1 = await r1.info();
@@ -63,7 +63,7 @@ module.exports = async function datasheets(browser) {
     assert.ok(uxData.found.matches.every(m => m.page === 1 && Array.isArray(m.rects) && m.rects.length === 1 && m.rects[0].length === 4));
     assert.ok(uxData.found.matches[0].rects[0][0] < uxData.found.matches[1].rects[0][0]);
     const lifecycle = await page.evaluate(async ({regular,annotated})=>{
-      const service = AtriumDatasheets, bytes = Uint8Array.from(atob(regular),c=>c.charCodeAt(0));
+      const service = WaffleDatasheets, bytes = Uint8Array.from(atob(regular),c=>c.charCodeAt(0));
       const raster = Uint8Array.from(atob(annotated),c=>c.charCodeAt(0));
       const RealWorker = Worker;
       let workers=0, live=0, peak=0, pause;
@@ -112,7 +112,7 @@ module.exports = async function datasheets(browser) {
 
       const region=[100000,50000,900000,950000], side=320;
       const source=await service.createReaderFromBytes(raster);
-      const notebook=await AtriumNotebookMedia.pdf(raster);
+      const notebook=await WaffleNotebookMedia.pdf(raster);
       const library=await source.snip({page:1,region,side}), sheet=await notebook.render(1,region,side);
       const samePNG=library.png.length===sheet.png.length && library.png.every((value,i)=>value===sheet.png[i]);
       const image=await createImageBitmap(new Blob([sheet.png],{type:"image/png"})), canvas=document.createElement("canvas");
@@ -136,21 +136,21 @@ module.exports = async function datasheets(browser) {
       Object.defineProperty(globalThis,"indexedDB",{value:undefined});
       const project={id:"018cc251-f400-7001-8000-000000000099"};
       const stage={assetToken:"staged",ownerId:project.id,assetRef:{sha256,byteLength:raw.byteLength,mediaType:"application/pdf"}};
-      globalThis.AtriumPrefs={get:()=>true};
-      globalThis.Atrium={id:()=>"018cc251-f400-7001-8000-000000000090"};
+      globalThis.WafflePrefs={get:()=>true};
+      globalThis.Waffle={id:()=>"018cc251-f400-7001-8000-000000000090"};
       let edited=false,staged=false,released=false;
       const session={grant:"granted",readAsset:async()=>({bytes:raw}),stageAttachment:()=>{staged=true;},
         releaseAsset:async()=>{released=true;}};
-      globalThis.AtriumHost={folderPickAsset:async()=>({sourceToken:"chosen",name:"Exact.pdf"}),
+      globalThis.WaffleHost={folderPickAsset:async()=>({sourceToken:"chosen",name:"Exact.pdf"}),
         folderStageAsset:async()=>stage,folderDropAsset:async()=>null};
-      globalThis.AtriumButterEditor={apply:async(command,{grant},options)=>{
+      globalThis.WaffleButterEditor={apply:async(command,{grant},options)=>{
         options.beforeCommit();
         edited=command==="butter.datasheets.reference";
-        return {changes:1,result:{reference:AtriumDatasheets.input(grant,project.id)}};
+        return {changes:1,result:{reference:WaffleDatasheets.input(grant,project.id)}};
       }};
-      const result=await AtriumDatasheets.chooseEmbedded({host:{project:()=>project,folderProject:()=>session},confirm:()=>true});
+      const result=await WaffleDatasheets.chooseEmbedded({host:{project:()=>project,folderProject:()=>session},confirm:()=>true});
       return {edited,staged,released,exact:result.asset.sha256===sha256 && result.asset.byteLength===raw.byteLength,
-        ipv6:AtriumDatasheets.safeURL("HTTPS://[2001:0DB8:0:0:0:0:0:1]:443"),origin:AtriumDatasheets.safeURL("HTTPS://EXAMPLE.COM")};
+        ipv6:WaffleDatasheets.safeURL("HTTPS://[2001:0DB8:0:0:0:0:0:1]:443"),origin:WaffleDatasheets.safeURL("HTTPS://EXAMPLE.COM")};
     },Buffer.concat([Buffer.from([0xef,0xbb,0xbf]),fixture()]).toString("base64"));
     assert.deepEqual(embedding,{edited:true,staged:true,released:false,exact:true,ipv6:"https://[2001:db8::1]/",origin:"https://example.com/"});
     assert.deepEqual(errors,[]);

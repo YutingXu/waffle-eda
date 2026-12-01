@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
 // Annotate mode: point at a schematic or board object and comment on it, the way a web page
 // inspector picks elements. Entered from the Active Bar's Comment tool, Project › Annotate Mode,
 // the palette ("Annotate"), C M, or right-click › Add Comment (which opens the composer at once).
@@ -19,7 +19,7 @@ if (!globalThis.AtriumGeometry && typeof require === "function") require("../cor
 //
 // Comments are review-comments.js threads (anchors part, pin, track, item, net, room, area, group);
 // a posted comment's pin drops into place there. Motion follows Preferences › Appearance › Motion
-// and prefers-reduced-motion (AtriumReviewComments.motionOK).
+// and prefers-reduced-motion (WaffleReviewComments.motionOK).
 //
 // Cost: nothing is registered while the mode is off (no listeners, no renderer). While it is on,
 // the box is drawn by one cached overlay renderer; frames are requested (requestAnimationFrame,
@@ -28,18 +28,18 @@ if (!globalThis.AtriumGeometry && typeof require === "function") require("../cor
 // own except the one screen point the label is placed from.
 //
 // The target model (levels, labels, anchors) is DOM-free and tested in tests/review-annotate.cjs.
-globalThis.AtriumReviewAnnotate = (() => {
-  const A = () => globalThis.Atrium, RC = () => globalThis.AtriumReviewComments, XP = () => globalThis.AtriumCrossProbe;
-  // Motion tokens (AtriumMotion): the box eases in --motion-fast, the pulse takes --motion-slow.
-  const ms = n => Math.max(1, globalThis.AtriumMotion?.duration?.(n) ?? {fast: 140, slow: 320}[n]);
+globalThis.WaffleReviewAnnotate = (() => {
+  const A = () => globalThis.Waffle, RC = () => globalThis.WaffleReviewComments, XP = () => globalThis.WaffleCrossProbe;
+  // Motion tokens (WaffleMotion): the box eases in --motion-fast, the pulse takes --motion-slow.
+  const ms = n => Math.max(1, globalThis.WaffleMotion?.duration?.(n) ?? {fast: 140, slow: 320}[n]);
   const DRAG_PX = 4, NEAR_PX = 56, MAX_NEAR = 12;
   const KIND_NAMES = {pin: "Pin", part: "Component", track: "Track", item: "Object", net: "Net", room: "Room", area: "Area", point: "Point", group: "Group"};
   // i18n (docs/translating.md): plain text is extracted into "review" and translated where it is
   // rendered (the scope below); labels with values use T(), single words drawn on the canvas tx().
   // Headless tests run without i18n.js: the stand-in formats the English table itself.
   // "\u0029" is ")": scripts/i18n-extract.py reads the table up to the first "})".
-  const AtriumI18n = globalThis.AtriumI18n || {define: o => (k, a) => o[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
-  const T = AtriumI18n.define({
+  const WaffleI18n = globalThis.WaffleI18n || {define: o => (k, a) => o[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
+  const T = WaffleI18n.define({
     "review.annotate.pad": "Pad {number}",
     "review.annotate.pin": "Pin {pin}",
     "review.annotate.net": "Net {net}",
@@ -57,8 +57,8 @@ globalThis.AtriumReviewAnnotate = (() => {
     "review.annotate.added": "Comment added on {target}.",
     "review.annotate.added_n": "Comment {number} added on {target}."
   });
-  const tx = s => globalThis.AtriumI18n?.text ? globalThis.AtriumI18n.text(s, "review") : s;
-  globalThis.AtriumI18n?.scope?.(".ann-composer, .ann-chip, .ann-hint, .ann-live", ["review"]);
+  const tx = s => globalThis.WaffleI18n?.text ? globalThis.WaffleI18n.text(s, "review") : s;
+  globalThis.WaffleI18n?.scope?.(".ann-composer, .ann-chip, .ann-hint, .ann-live", ["review"]);
 
   // ------------------------------------------------------------------ labels (DOM-free)
   const PREFIX = {p: "p", n: "n", u: "µ", "µ": "µ", m: "m", k: "k", K: "k", M: "M", R: "", r: ""};
@@ -101,7 +101,7 @@ globalThis.AtriumReviewAnnotate = (() => {
     try { const p = A().pins(part, defs?.get?.(part.def), doc.kind).find(x => String(x.number) === String(number)); return p?.name && p.name !== String(number) ? String(p.name) : ""; } catch { return ""; }
   }
   // Even-odd point in polygon (rooms.js has the same rule; it may not be loaded).
-  const insidePoly = (pts, p) => globalThis.AtriumGeometry.inRing(p, pts);
+  const insidePoly = (pts, p) => globalThis.WaffleGeometry.inRing(p, pts);
   // Rooms that hold the object (members, channel) or the point.
   function roomsFor(doc, item, point, box) {
     const rooms = Array.isArray(doc.rooms) ? doc.rooms : [];
@@ -440,7 +440,7 @@ globalThis.AtriumReviewAnnotate = (() => {
     if (pulse && motion) S.pulse = clock();
     hint(false);
     openComposer(target);
-    announce(T("review.annotate.commenting", {target: target.label, key: globalThis.AtriumKeymap?.display("Mod+Enter", true) || "Control+Enter"}));
+    announce(T("review.annotate.commenting", {target: target.label, key: globalThis.WaffleKeymap?.display("Mod+Enter", true) || "Control+Enter"}));
   }
   function unlock() { S.locked = null; S.group = []; S.key = ""; S.cand = null; clearHover(); again(); }
   function groupTarget() {
@@ -563,8 +563,8 @@ globalThis.AtriumReviewAnnotate = (() => {
 
   // ------------------------------------------------------------------ composer
   let composer = null;
-  const NC = () => globalThis.AtriumNavCommon;
-  const el = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
+  const NC = () => globalThis.WaffleNavCommon;
+  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   function buildComposer() {
     const root = el("div", null, "ann-composer ui-popover"); root.hidden = true; root.setAttribute("role", "dialog"); root.setAttribute("aria-label", "Add comment");
     const form = el("form", null, "ann-c-form"); form.noValidate = true;
@@ -575,13 +575,13 @@ globalThis.AtriumReviewAnnotate = (() => {
     const foot = el("div", null, "ann-c-foot");
     const cancel = el("button", "Cancel", "ann-c-cancel ui-button"); cancel.type = "button"; cancel.setAttribute("aria-keyshortcuts", "Escape");
     const post = el("button", null, "ann-c-post ui-button"); post.type = "submit"; post.dataset.variant = "primary";
-    const keys = AtriumShortcut.render("Mod+Enter"); keys.setAttribute("aria-hidden", "true");
+    const keys = WaffleShortcut.render("Mod+Enter"); keys.setAttribute("aria-hidden", "true");
     post.append(el("span", "Comment"), keys);
     post.setAttribute("aria-keyshortcuts", "Meta+Enter Control+Enter");   // ⌘↩ on macOS, Ctrl+Enter elsewhere; i18n-ignore
     const status = el("p", null, "ann-c-status"); status.setAttribute("role", "status");
     foot.append(cancel, post);
     form.append(title, text, status, foot); root.append(form);
-    const mentions = globalThis.AtriumMentions?.attachInput?.(text, {host, project: () => host.project(), doc: () => host.doc()});
+    const mentions = globalThis.WaffleMentions?.attachInput?.(text, {host, project: () => host.project(), doc: () => host.doc()});
     cancel.onclick = () => { closeComposer(); unlock(); };
     form.onsubmit = ev => { ev.preventDefault(); submit(); };
     root.addEventListener("keydown", ev => {
@@ -606,13 +606,13 @@ globalThis.AtriumReviewAnnotate = (() => {
     c.root.hidden = false;
     S.placed.fill(NaN);
     place(true);
-    globalThis.AtriumSurfaceMotion?.popover(c.root, true);
+    globalThis.WaffleSurfaceMotion?.popover(c.root, true);
     c.text.focus({preventScroll: true});
   }
   function closeComposer() {
     if (!composer || composer.root.hidden) return;
     composer.mentions?.close?.();
-    const surface = globalThis.AtriumSurfaceMotion;
+    const surface = globalThis.WaffleSurfaceMotion;
     if (surface) surface.popover(composer.root, false);
     else composer.root.hidden = true;
     host.canvas?.()?.focus?.({preventScroll: true});
@@ -686,9 +686,9 @@ globalThis.AtriumReviewAnnotate = (() => {
     if (!chip) {
       chip = el("button", null, "ann-chip status-action"); chip.type = "button";
       const label = "Annotate mode: click an object or drag an area to comment. Click to exit.";
-      if (globalThis.AtriumKeymap) NC()?.shortcutTitle?.(chip, label, "Escape");
+      if (globalThis.WaffleKeymap) NC()?.shortcutTitle?.(chip, label, "Escape");
       else chip.title = label;
-      chip.append(el("span", null, "ann-chip-dot"), el("span", "Annotating", "ann-chip-text"), AtriumShortcut.render("Escape", {variant:"inline"}));
+      chip.append(el("span", null, "ann-chip-dot"), el("span", "Annotating", "ann-chip-text"), WaffleShortcut.render("Escape", {variant:"inline"}));
       chip.onclick = () => exit();
       const status = document.getElementById("status");
       if (status) status.before(chip); else document.querySelector(".statusbar")?.append(chip);

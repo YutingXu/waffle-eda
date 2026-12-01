@@ -4,11 +4,11 @@
 // part parameters and free text, on the current document, the selection or the whole
 // project. Case, whole-word and regular-expression options. Replace All is one undo step.
 //
-//   AtriumFindReplace.search(project, {query, scope, docId, selection, matchCase, wholeWord, regex, fields})
+//   WaffleFindReplace.search(project, {query, scope, docId, selection, matchCase, wholeWord, regex, fields})
 //     -> [{docId, docName, id, kind, field, key, label, text, index, length}]
-//   AtriumFindReplace.replace(project, hits, replacement, options) -> number of fields changed
+//   WaffleFindReplace.replace(project, hits, replacement, options) -> number of fields changed
 // fields: {designators, comments, labels, parameters, text} (all true by default).
-globalThis.AtriumFindReplace = (() => {
+globalThis.WaffleFindReplace = (() => {
   const FIELD_LABELS = {designators:"Designators", comments:"Comments", labels:"Net labels and ports", parameters:"Parameters", text:"Text"};
   const ALL_FIELDS = {designators:true, comments:true, labels:true, parameters:true, text:true};
   const KIND_NAMES = {part:"Part", netlabel:"Net label", power:"Power port", port:"Port", offsheet:"Off sheet", sheetsymbol:"Sheet symbol", label:"Text", textframe:"Text frame"};
@@ -181,8 +181,8 @@ globalThis.AtriumFindReplace = (() => {
 
   // ------------------------------------------------------------------ dialog
   let dialog = null;
-  const el = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
-  const host = () => globalThis.AtriumNavHost;
+  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
+  const host = () => globalThis.WaffleNavHost;
   function open(focusReplace = false) {
     const H = host();
     if (!H) return;
@@ -194,7 +194,7 @@ globalThis.AtriumFindReplace = (() => {
     }
     const d = el("dialog", null, "fr-dialog"); d.setAttribute("aria-label", "Find and Replace Text");
     const head = el("header", null, "fr-head"); head.append(el("h2", "Find and Replace Text"));
-    const close = el("button", "×", "ui-close fr-close"); close.type = "button"; AtriumNavCommon.shortcutTitle(close, "Close", "Escape"); close.setAttribute("aria-label", "Close"); head.append(close);
+    const close = el("button", "×", "ui-close fr-close"); close.type = "button"; WaffleNavCommon.shortcutTitle(close, "Close", "Escape"); close.setAttribute("aria-label", "Close"); head.append(close);
     const form = el("form", null, "fr-form");
     const input = (cls, label, placeholder) => {const l = el("label", null, "fr-row"), i = el("input", null, "ui-field " + cls); i.type = "text"; i.placeholder = placeholder; i.autocomplete = "off"; i.spellcheck = false; i.setAttribute("aria-label", label); l.append(el("span", label), i); form.append(l); return i;};
     const find = input("fr-find", "Find", "Text, R1, NET_*…"), repl = input("fr-replace", "Replace with", "Replacement");
@@ -272,7 +272,7 @@ globalThis.AtriumFindReplace = (() => {
       const {signal} = job.controller;
       const live = () => !signal.aborted && d.open && H.project() === project;
       try {
-        const worker = globalThis.AtriumDesignWorker ?? await globalThis.AtriumLazy.need("AtriumDesignWorker");
+        const worker = globalThis.WaffleDesignWorker ?? await globalThis.WaffleLazy.need("WaffleDesignWorker");
         if (!live()) return;
         const closure = hydrate(project,o);
         if (closure) {
@@ -388,7 +388,7 @@ globalThis.AtriumFindReplace = (() => {
       if (e.key === "Escape") {e.preventDefault(); e.stopPropagation(); done();}
       else if (e.key === "Enter" && e.target === repl) {e.preventDefault(); bOne.click();}
     });
-    globalThis.AtriumShell?.adoptDialog?.(d, {title:head.querySelector("h2"), body:[form,summary,list], actions, order:"provided"});
+    globalThis.WaffleShell?.adoptDialog?.(d, {title:head.querySelector("h2"), body:[form,summary,list], actions, order:"provided"});
     d.show();
     const sel = H.selection(), item = sel.length === 1 && H.doc().items.find(i => i.id === sel[0]);
     const seed = item && (item.ref || item.text || item.name);
@@ -401,6 +401,6 @@ globalThis.AtriumFindReplace = (() => {
     H.registerAction("find-replace", () => open(true));
     H.registerAction("find-text", () => open(false));
   }
-  if (globalThis.AtriumNavHost) install(globalThis.AtriumNavHost);
+  if (globalThis.WaffleNavHost) install(globalThis.WaffleNavHost);
   return Object.freeze({search, searchSteps, replace, replacementPlan, prepareChanges, matcher, fieldsOf, open, FIELD_LABELS});
 })();

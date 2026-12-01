@@ -1,5 +1,5 @@
 "use strict";
-// AtriumSIEngine: driver → channel → receiver simulation for one routed net.
+// WaffleSIEngine: driver → channel → receiver simulation for one routed net.
 //
 //   plan(input)                 endpoints, models, the channel graph and the cross-sections to solve
 //   solveList(plan, opts)       the field-solver geometries the run needs (single lines and, with
@@ -17,9 +17,9 @@
   // Extension code sees no globalThis (the sandbox shadows it); headless hosts load the files as globals.
   const req = name => (typeof require === "function" ? require(name) : null);
   const G = typeof globalThis === "object" && globalThis ? globalThis : {};
-  const S = G.AtriumSISolver || req("./solver.js");
-  const IB = G.AtriumIBIS || req("./ibis.js");
-  const CH = G.AtriumSIChannel || req("./channel.js");
+  const S = G.WaffleSISolver || req("./solver.js");
+  const IB = G.WaffleIBIS || req("./ibis.js");
+  const CH = G.WaffleSIChannel || req("./channel.js");
   const GND = -1, C0 = 299.792458; // mm/ns
   const NP = 8.685889638; // dB per neper
   const CORNERS = ["typ", "min", "max"];
@@ -527,5 +527,5 @@
 
   const api = {version: "1.0.0", CORNERS, DEFAULT_LIMITS, seriesNets, plan, solveList, lineParams, build, run, simulate, sweep, drain, summary, stimulus, fmt, outputResistance};
   if (typeof module === "object" && module && module.exports) module.exports = api;
-  if (typeof globalThis === "object" && globalThis) globalThis.AtriumSIEngine = api;
+  if (typeof globalThis === "object" && globalThis) globalThis.WaffleSIEngine = api;
 })();

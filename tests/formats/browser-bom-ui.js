@@ -14,19 +14,19 @@ const appUrl = pathToFileURL(path.join(root, "app", "index.html")).href;
 // A project with `lines` distinct resistor lines (every 97th part is DNP) on schematic and board.
 async function bomProject(page, lines) {
   await page.evaluate(async lines => {
-    const p = AtriumParts.example(), [sch, brd] = p.documents;
+    const p = WaffleParts.example(), [sch, brd] = p.documents;
     const base = sch.items.find(i => i.ref === "R1"), mate = brd.items.find(i => i.ref === "R1");
     for (let i = 0; i < lines; i++) {
       const ref = "R" + (100 + i), value = (1 + i) + " Ω", link = "bom-ui-" + i;
-      sch.items.push({...Atrium.clone(base), id: "s" + i, ref, value, link, x: (i % 40) * 8, y: 20 + Math.floor(i / 40) * 6, dnp: i % 97 === 5});
-      brd.items.push({...Atrium.clone(mate), id: "b" + i, ref, value, link, x: (i % 40) * 3, y: 10 + Math.floor(i / 40) * 3});
+      sch.items.push({...Waffle.clone(base), id: "s" + i, ref, value, link, x: (i % 40) * 8, y: 20 + Math.floor(i / 40) * 6, dnp: i % 97 === 5});
+      brd.items.push({...Waffle.clone(mate), id: "b" + i, ref, value, link, x: (i % 40) * 3, y: 10 + Math.floor(i / 40) * 3});
     }
-    await AtriumNavHost.replaceProject(p, {force: true, dirty: false});
+    await WaffleNavHost.replaceProject(p, {force: true, dirty: false});
   }, lines);
-  await page.waitForFunction(() => AtriumNavHost.project().documents[0].items.some(i => i.id === "s0"));
+  await page.waitForFunction(() => WaffleNavHost.project().documents[0].items.some(i => i.id === "s0"));
 }
 async function openBom(page) {
-  await page.evaluate(() => AtriumNavHost.act("bom"));
+  await page.evaluate(() => WaffleNavHost.act("bom"));
   const dialog = page.locator("dialog.bom-dialog[open]");
   await dialog.waitFor();
   await page.waitForFunction(() => document.querySelector(".ui-sheet-grid tbody tr.bom-line"));
@@ -101,7 +101,7 @@ async function columnsPanel(page) {
 
 async function differenceOrder(page) {
   const variantId = await page.evaluate(async () => {
-    const h = AtriumNavHost, V = await AtriumLazy.need("AtriumVariants"), project = h.project();
+    const h = WaffleNavHost, V = await WaffleLazy.need("WaffleVariants"), project = h.project();
     const parts = project.documents.find(doc => doc.kind === "schematic").items.filter(item => item.kind === "part");
     const c1 = parts.find(part => part.ref === "C1"), c2 = parts.find(part => part.ref === "C2");
     let variant;
@@ -127,13 +127,13 @@ async function differenceOrder(page) {
   await variant.selectOption("");
   assert.deepEqual(await entries.allTextContents(), ["C1", "R1", "R110"]);
   await closeBom(page);
-  await page.evaluate(() => AtriumNavHost.act("undo"));
+  await page.evaluate(() => WaffleNavHost.act("undo"));
   console.log("PASS BOM difference order refreshes when a variant replaces an entry without changing the count");
 }
 
 async function groupedEdits(page) {
   const variantId = await page.evaluate(async () => {
-    const h = AtriumNavHost, V = await AtriumLazy.need("AtriumVariants"), project = h.project();
+    const h = WaffleNavHost, V = await WaffleLazy.need("WaffleVariants"), project = h.project();
     let variant;
     h.edit(() => {
       for (const doc of project.documents) for (const part of doc.items) {
@@ -172,15 +172,15 @@ async function groupedEdits(page) {
   await closeBom(page);
 
   const state = () => page.evaluate(id => {
-    const project = AtriumNavHost.project(), variant = AtriumVariants.find(project, id);
+    const project = WaffleNavHost.project(), variant = WaffleVariants.find(project, id);
     const parts = project.documents.flatMap(doc => doc.items.filter(part => /^bom-ui-[0-2]$/.test(part.link || "")));
     return {values: parts.map(part => part.value), baseDnp: parts.some(part => part.dnp),
       variantDnp: Object.keys(variant.parts).filter(key => variant.parts[key].fitted === false).sort()};
   }, variantId);
   assert.deepEqual(await state(), {values: Array(6).fill("BOM edit bank revised"), baseDnp: false, variantDnp: ["bom-ui-0", "bom-ui-1", "bom-ui-2"]});
-  await page.evaluate(() => AtriumNavHost.act("undo"));
+  await page.evaluate(() => WaffleNavHost.act("undo"));
   assert.deepEqual(await state(), {values: Array(6).fill("BOM edit bank revised"), baseDnp: false, variantDnp: ["bom-ui-0"]});
-  await page.evaluate(() => AtriumNavHost.act("undo"));
+  await page.evaluate(() => WaffleNavHost.act("undo"));
   assert.deepEqual(await state(), {values: Array(6).fill("BOM edit bank original"), baseDnp: false, variantDnp: ["bom-ui-0"]});
   console.log("PASS BOM filtered grouped edits update search, preserve variant quantities and undo once per edit");
 }
@@ -222,10 +222,10 @@ async function dropdown(page, select, name) {
   const list = page.locator(".ui-select-list");
   await list.waitFor();
   const g = await page.evaluate(() => {
-    const s = AtriumSelectPopup.field().getBoundingClientRect(), l = AtriumSelectPopup.element().getBoundingClientRect();
+    const s = WaffleSelectPopup.field().getBoundingClientRect(), l = WaffleSelectPopup.element().getBoundingClientRect();
     return {s: {left: s.left, top: s.top, bottom: s.bottom, width: s.width}, l: {left: l.left, top: l.top, bottom: l.bottom, width: l.width},
-      side: AtriumSelectPopup.element().dataset.side, options: AtriumSelectPopup.element().querySelectorAll("[role=option]").length,
-      inDialog: !!AtriumSelectPopup.element().closest("dialog")};
+      side: WaffleSelectPopup.element().dataset.side, options: WaffleSelectPopup.element().querySelectorAll("[role=option]").length,
+      inDialog: !!WaffleSelectPopup.element().closest("dialog")};
   });
   assert.ok(Math.abs(g.l.left - g.s.left) <= 1, `${name}: left edges align (${g.l.left} vs ${g.s.left})`);
   const gap = g.side === "top" ? g.s.top - g.l.bottom : g.l.top - g.s.bottom;
@@ -258,19 +258,19 @@ async function dropdowns(page) {
   await format.selectOption(was);
   await closeBom(page);
 
-  await page.evaluate(() => AtriumNavHost.act("annotate"));
+  await page.evaluate(() => WaffleNavHost.act("annotate"));
   dialog = page.locator("dialog[open]").filter({has: page.getByRole("combobox", {name: "Matching options"})});
   await dialog.waitFor();
   await dropdown(page, dialog.locator("select:enabled").first(), "Annotate order");
   await page.evaluate(() => document.querySelector("dialog[open]")?.close());
 
-  await page.evaluate(() => AtriumNavHost.act("output-jobs"));
+  await page.evaluate(() => WaffleNavHost.act("output-jobs"));
   const release = page.getByRole("combobox", {name: "Job set"});
   await release.waitFor();
   await dropdown(page, release, "Release job set");
   await page.evaluate(() => { for (const d of document.querySelectorAll("dialog[open]")) d.close(); });
 
-  await page.evaluate(async () => { await AtriumLazy.need("AtriumPrefs"); AtriumPrefs.open("keyboard"); });
+  await page.evaluate(async () => { await WaffleLazy.need("WafflePrefs"); WafflePrefs.open("keyboard"); });
   const preset = page.locator("#prf-key-preset");
   await preset.waitFor();
   await dropdown(page, preset, "Preferences keyboard preset");
@@ -287,13 +287,13 @@ async function gridLayout(browser, url = appUrl, evidence) {
       try {
         await page.goto(url);
         await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-        await page.waitForFunction(() => AtriumNavHost.project().name === "Sensor interface" &&
-          AtriumNavHost.doc().kind === "pcb" && !document.querySelector("dialog.sp-dialog[open]"));
-        await page.evaluate(mode => AtriumTheme.set({preset: mode === "dark" ? "dark" : "light", density: mode === "touch" ? "comfortable" : "default"}), mode);
+        await page.waitForFunction(() => WaffleNavHost.project().name === "Sensor interface" &&
+          WaffleNavHost.doc().kind === "pcb" && !document.querySelector("dialog.sp-dialog[open]"));
+        await page.evaluate(mode => WaffleTheme.set({preset: mode === "dark" ? "dark" : "light", density: mode === "touch" ? "comfortable" : "default"}), mode);
         assert.equal(await page.evaluate(() => matchMedia("(any-pointer:coarse)").matches), mode === "touch");
         const key = mode + "-" + order[0], grids = {};
         for (const feature of order) {
-          await page.evaluate(feature => AtriumNavHost.act(feature), feature);
+          await page.evaluate(feature => WaffleNavHost.act(feature), feature);
           const prefix = feature === "bom" ? "bom" : "cm";
           const dialog = page.locator("dialog." + prefix + "-dialog[open]");
           await dialog.locator(".ui-sheet-sort").first().waitFor();
@@ -376,7 +376,7 @@ module.exports = async function bomUI(browser) {
   try {
     await page.goto(appUrl);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-    await page.waitForFunction(() => !AtriumStartPage.isOpen() && AtriumNavHost.project().name === "Sensor interface");
+    await page.waitForFunction(() => !WaffleStartPage.isOpen() && WaffleNavHost.project().name === "Sensor interface");
     await page.evaluate(() => { try { localStorage.removeItem("atrium-bom-v1"); } catch {} });
     await bomProject(page, 200);
     await dnp(page);

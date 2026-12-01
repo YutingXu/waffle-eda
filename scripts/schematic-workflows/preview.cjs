@@ -37,8 +37,8 @@ function targetIn(container, p) {
 
 async function ready(page) {
   await page.waitForFunction(() => {
-    const h = AtriumNavHost, index = globalThis.AtriumConnectionPreview?.current();
-    return index && index.compiled === AtriumHierarchy.peek(h.project(), h.revision());
+    const h = WaffleNavHost, index = globalThis.WaffleConnectionPreview?.current();
+    return index && index.compiled === WaffleHierarchy.peek(h.project(), h.revision());
   }, null, {timeout: 10000});
 }
 
@@ -85,8 +85,8 @@ async function inspectNative(page, design, source) {
     await page.evaluate(() => {
       // The independent ECO/ERC schedulers can read or replace the cache while
       // the pointer is still. Count compiler requests originating in preview UI.
-      const hierarchy = AtriumHierarchy, methods = {compile: hierarchy.compile, compileCached: hierarchy.compileCached};
-      const probe = {methods, requests: 0, revision: AtriumNavHost.revision()};
+      const hierarchy = WaffleHierarchy, methods = {compile: hierarchy.compile, compileCached: hierarchy.compileCached};
+      const probe = {methods, requests: 0, revision: WaffleNavHost.revision()};
       window.__schematicHoverProbe = probe;
       for (const [key, method] of Object.entries(methods)) hierarchy[key] = function (...args) {
         if (/connection-preview\.js/.test(String(new Error().stack))) probe.requests++;
@@ -98,9 +98,9 @@ async function inspectNative(page, design, source) {
     finally {
       const observed = await page.evaluate(() => {
         const probe = window.__schematicHoverProbe;
-        Object.assign(AtriumHierarchy, probe.methods);
+        Object.assign(WaffleHierarchy, probe.methods);
         delete window.__schematicHoverProbe;
-        return {requests: probe.requests, unchanged: AtriumNavHost.revision() === probe.revision};
+        return {requests: probe.requests, unchanged: WaffleNavHost.revision() === probe.revision};
       });
       assert.deepEqual(observed, {requests: 0, unchanged: true}, "A pointer hover requested compilation or edited the project.");
     }
@@ -196,9 +196,9 @@ async function inspectSeeded(page, seed) {
 
 async function crossProbe(page) {
   const target = await page.evaluate(async () => {
-    await AtriumLazy.need(["AtriumConnectionPreview", "AtriumCrossProbe"]);
-    const h = AtriumNavHost, p = h.project();
-    const graph = AtriumSheetConnections.index(AtriumHierarchy.compileCached(p, {defs: h.defs()}));
+    await WaffleLazy.need(["WaffleConnectionPreview", "WaffleCrossProbe"]);
+    const h = WaffleNavHost, p = h.project();
+    const graph = WaffleSheetConnections.index(WaffleHierarchy.compileCached(p, {defs: h.defs()}));
     const marks = new Map();
     for (const d of p.documents) if (d.kind === "pcb") for (const i of d.items) {
       if ((i.kind === "track" || i.kind === "via") && i.net && !marks.has(i.net)) marks.set(i.net, {d, i});
@@ -216,7 +216,7 @@ async function crossProbe(page) {
   if (!target) return {pcbProbe: false};
   await menu(page, "tools", "cross-probe");
   await page.waitForFunction(targets => {
-    const h = AtriumNavHost;
+    const h = WaffleNavHost;
     return targets.some(([doc, id]) => h.currentId() === doc && h.selection().includes(id));
   }, target);
   await page.locator(".sheet-connection-flash").waitFor();

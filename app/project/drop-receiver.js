@@ -3,7 +3,7 @@
 // Common metadata, consent and byte limits for ordinary editor/native drop adapters.
 // A receipt is a scoped in-memory object. A path, URL or renderer-supplied string
 // never acts as permission to read a local file.
-globalThis.AtriumDrop = (() => {
+globalThis.WaffleDrop = (() => {
   const MiB = 1024 ** 2, maxFiles = 32, maxBatch = 256 * MiB;
   const limits = Object.freeze({design:maxBatch, library:16 * MiB, image:128 * MiB,
     pdf:128 * MiB, step:32 * MiB, csv:65536});

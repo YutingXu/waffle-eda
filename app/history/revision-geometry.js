@@ -1,11 +1,11 @@
 "use strict";
-if (!globalThis.AtriumLandContours && typeof require === "function") require("../pcb/land-contours.js");
-if (!globalThis.AtriumBoardShape && typeof require === "function") require("../pcb/board-shape-core.js");
+if (!globalThis.WaffleLandContours && typeof require === "function") require("../pcb/land-contours.js");
+if (!globalThis.WaffleBoardShape && typeof require === "function") require("../pcb/board-shape-core.js");
 
 // Project only the selected object into design coordinates, using the workbench's
 // placement transform. Both revisions share a viewBox so distances remain comparable.
-globalThis.AtriumRevisionGeometry = (() => {
-  const A = Atrium;
+globalThis.WaffleRevisionGeometry = (() => {
+  const A = Waffle;
   const origin = {x:0, y:0, angle:0};
   const svgNS = "http://www.w3.org/2000/svg";
   const colors = {Before:"#986620", After:"#17674f"};
@@ -23,8 +23,8 @@ globalThis.AtriumRevisionGeometry = (() => {
       shapes.push({kind:"path", points:points.map(point), holes:holes.map(ring=>ring.map(point)), closed:!!closed, width:round(width), filled:!!filled});
     }
     function artwork(shape, parent) {
-      const curves=AtriumGeometryCurves, frame=parent && curves.artworkFrame(parent);
-      const appearance=AtriumPCBAppearance;
+      const curves=WaffleGeometryCurves, frame=parent && curves.artworkFrame(parent);
+      const appearance=WafflePCBAppearance;
       const width=shape.kind==="track" ? appearance.boardStrokeWidth(shape) : appearance.shapeStrokeWidth(shape);
       if (shape.kind==="track" && width===null) return;
       const vertices=(edges,closed=false)=>curves.project(frame ? edges.map(edge=>curves.placeEdge(edge,frame)) : edges,.005,{closed});
@@ -37,13 +37,13 @@ globalThis.AtriumRevisionGeometry = (() => {
       shapes.push({kind:"ellipse", center:point(center), w:round(w), h:round(h), angle:w===h?0:(angle%180+180)%180, role});
     }
     function pad(p,parent){
-      const L=AtriumResolvedLand,g=L.geometry(p,p.layer==="Bottom"||parent.layer==="Bottom"?"Bottom":"Top");
+      const L=WaffleResolvedLand,g=L.geometry(p,p.layer==="Bottom"||parent.layer==="Bottom"?"Bottom":"Top");
       if(g&&!g.holeOnly){
         const {at,angle,mirror}=L.place(g,parent),frame={x:at[0],y:at[1],angle,mirror};
         if(g.shape==="circle"||g.shape==="ellipse")ellipse(at,g.w,g.h,angle,"pad");
         else if(g.shape==="rect"||g.shape==="roundrect"||g.shape==="obround")
           shapes.push({kind:"rect",center:point(at),w:round(g.w),h:round(g.h),angle:(angle%180+180)%180,radius:round(g.r)});
-        else path(AtriumLandContours.outline(g).map(v=>A.world(v,frame)),true,0,true);
+        else path(WaffleLandContours.outline(g).map(v=>A.world(v,frame)),true,0,true);
       }
       if(positive(p.drill,0))ellipse(A.world([p.x,p.y],parent),p.drill,p.drill,0,"drill");
     }

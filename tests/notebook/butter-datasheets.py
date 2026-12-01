@@ -88,9 +88,9 @@ for (const name of ["core/model","project/source-file","formats/sexpr","project/
 }
 (async () => {
   const [manifest, original, digest] = process.argv.slice(1);
-  const file="assets/"+digest, archive=AtriumProjectArchive;
-  const read = async member => member === AtriumImportSidecars.IGNORE
-    ? new TextEncoder().encode(AtriumImportSidecars.ignoreText) : fs.readFile(path.join(path.dirname(manifest), member));
+  const file="assets/"+digest, archive=WaffleProjectArchive;
+  const read = async member => member === WaffleImportSidecars.IGNORE
+    ? new TextEncoder().encode(WaffleImportSidecars.ignoreText) : fs.readFile(path.join(path.dirname(manifest), member));
   const checked = await archive.verifyClosure({manifestPath:path.basename(manifest),read});
   assert.ok(checked.members.some(member=>member.path===file));
   const portable = await archive.archive({...checked,read});

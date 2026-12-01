@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict");
 require("../../app/core/model.js");require("../../app/library/parts.js");require("../../app/core/zip.js");require("../../app/formats/bom.js");require("../../app/formats/bom-optimiser.js");
-const A=Atrium,B=AtriumBOM,O=AtriumBOMOptimiser;
+const A=Waffle,B=WaffleBOM,O=WaffleBOMOptimiser;
 
 // ------------------------------------------------------------ value parsing
 const v=t=>{const p=O.parseText(t);return p.value==null?null:O.formatValue(p.value,p.kind||"R");};
@@ -38,7 +38,7 @@ assert.ok(!d({dielectric:"Y5V"},{dielectric:"X7R"}));assert.ok(!d({},{voltage:16
 assert.deepEqual(O.dominates({voltage:16},{}).caveats,["voltage"]);
 
 // ------------------------------------------------------------ a test project
-const proj=AtriumParts.example(),[sch,brd]=proj.documents;
+const proj=WaffleParts.example(),[sch,brd]=proj.documents;
 function add(ref,base,value,params){
   const s={...A.clone(sch.items.find(i=>i.ref===base)),id:"s-"+ref,ref,link:"link-"+ref,value};
   const b={...A.clone(brd.items.find(i=>i.ref===base)),id:"b-"+ref,ref,link:"link-"+ref,value};
@@ -91,7 +91,7 @@ assert.ok(!an2.proposals.some(x=>x.applicable&&x.kind==="C"),"capacitors consoli
 A.validate(proj);
 
 // Package advisories are never applicable.
-const pk=AtriumParts.example();const r0603=pk.library.find(x=>x.id==="std-r");
+const pk=WaffleParts.example();const r0603=pk.library.find(x=>x.id==="std-r");
 const r0402={...A.clone(r0603),id:"std-r-0402"};r0402.footprint.name="R_0402";pk.library.push(r0402);
 pk.documents[0].items.push({...A.clone(pk.documents[0].items.find(i=>i.ref==="R1")),id:"s-R9",ref:"R9",def:"std-r-0402",link:"l9"});
 pk.documents[1].items.push({...A.clone(pk.documents[1].items.find(i=>i.ref==="R1")),id:"b-R9",ref:"R9",def:"std-r-0402",link:"l9"});
@@ -99,7 +99,7 @@ const pa=O.analyse(pk).proposals.find(x=>x.subtype==="package");
 assert.ok(pa&&!pa.applicable);assert.throws(()=>O.apply(pk,O.analyse(pk),[pa.id]));
 
 // DC bias from net names.
-const nb=AtriumParts.example();const c2=nb.documents[1].items.find(i=>i.ref==="C2");
+const nb=WaffleParts.example();const c2=nb.documents[1].items.find(i=>i.ref==="C2");
 c2.pinNets={"1":"+5V","2":"GND"};nb.documents[0].items.find(i=>i.ref==="C2").value="100nF 6.3V X7R";
 let bias=O.analyse(nb).checks.find(x=>x.id==="dc-bias");
 assert.ok(bias&&bias.items[0].severity==="warning"&&/10 V/.test(bias.items[0].text));
@@ -111,13 +111,13 @@ assert.ok(!O.analyse(nb).checks.find(x=>x.id==="dc-bias"));
 const r2=nb.documents[1].items.find(i=>i.ref==="R2");r2.pinNets={"1":"+5V","2":"GND"};
 const pw=O.analyse(nb).checks.find(x=>x.id==="power");
 assert.ok(pw&&pw.items[0].severity==="error"&&/typically/.test(pw.items[0].text));
-// Headless entry point on AtriumBOM.
+// Headless entry point on WaffleBOM.
 assert.equal(typeof B.optimise,"function");assert.ok(B.optimise(nb).proposals);
 
 // ------------------------------------------------------------ inline hints (bom.js Lines grid)
 {
   require("../../app/editor/prefs-storage.js");
-  const hp=AtriumParts.example(),[hs,hb]=hp.documents;
+  const hp=WaffleParts.example(),[hs,hb]=hp.documents;
   const put=(ref,base,value,params)=>{
     const s={...A.clone(hs.items.find(i=>i.ref===base)),id:"s-"+ref,ref,link:"link-"+ref,value};if(params)s.parameters=params;
     hs.items.push(s);hb.items.push({...A.clone(hb.items.find(i=>i.ref===base)),id:"b-"+ref,ref,link:"link-"+ref,value});};
@@ -146,7 +146,7 @@ assert.equal(typeof B.optimise,"function");assert.ok(B.optimise(nb).proposals);
   assert.ok(RH.get(rows.find(r=>r.refs.includes("C3"))).includes(merge),"grouped by footprint, still marked");
   assert.equal(B.rowHints(rows,null).size,0);
   // DC bias and power warnings land on the part's own line.
-  const nb2=AtriumParts.example();nb2.documents[1].items.find(i=>i.ref==="C2").pinNets={"1":"+5V","2":"GND"};
+  const nb2=WaffleParts.example();nb2.documents[1].items.find(i=>i.ref==="C2").pinNets={"1":"+5V","2":"GND"};
   nb2.documents[0].items.find(i=>i.ref==="C2").value="100nF 6.3V X7R";
   const bh=O.hints(O.analyse(nb2)).list.find(h=>h.kind==="bias");
   const nbRows=B.build(B.collect(nb2));
@@ -156,7 +156,7 @@ assert.equal(typeof B.optimise,"function");assert.ok(B.optimise(nb).proposals);
   // Dismissals: per project, in localStorage under a registered "state" prefix, never in the project.
   const mem=new Map(),store={getItem:k=>mem.has(k)?mem.get(k):null,setItem:(k,v)=>mem.set(k,String(v)),removeItem:k=>mem.delete(k)};
   const dz=O.dismissals("/work/Board.waffle",store);
-  assert.ok(dz.key.startsWith(O.DISMISS_PREFIX));assert.equal(AtriumPrefsStorage.kind(dz.key),"state");
+  assert.ok(dz.key.startsWith(O.DISMISS_PREFIX));assert.equal(WafflePrefsStorage.kind(dz.key),"state");
   dz.add(series.id);
   assert.ok(O.dismissals("/work/Board.waffle",store).has(series.id),"survives reopening");
   assert.ok(!O.dismissals("/work/Other.waffle",store).has(series.id),"per project");
@@ -255,7 +255,7 @@ globalThis.__testDone=(async()=>{
   assert.ok(B.csv(rep).includes("Manufacturer Part Number"));
 
   // ------------------------------------------------------------ benchmark
-  const big=AtriumParts.example(),[bs,bb]=big.documents;
+  const big=WaffleParts.example(),[bs,bb]=big.documents;
   // About 2,000 distinct lines: E96 values across decades, mixed notation,
   // tolerances, capacitor ratings and part numbers, two parts per line.
   const E=O.SERIES.E96,caps=["16V X7R","50V X7R","25V X5R","10V X5R","50V C0G"];

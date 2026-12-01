@@ -1,5 +1,5 @@
 "use strict";
-// AtriumCollabLock: document locking and presence for shared folders (SMB/NFS, Dropbox,
+// WaffleCollabLock: document locking and presence for shared folders (SMB/NFS, Dropbox,
 // OneDrive, iCloud) and Git teams (docs/collaboration.md). Lazy; the
 // editor prefetches it when idle. Nothing here talks to a network: the only shared medium is
 // the folder the project lives in.
@@ -18,11 +18,11 @@
 // The adopted folder authorizes cooperative locks for its document IDs. The folder session
 // watches and saves each owner independently, including external changes and conflict review.
 //
-//   AtriumCollabLock.create(env)            -> manager (DOM-free; tests drive it with a fake host)
-//   AtriumCollabLock.merge(base, mine, theirs) -> {project, conflicts, theirs: [regions taken]}
-//   AtriumCollabLock.parse(key, text, now)  -> record | null (lock text is untrusted)
-//   AtriumCollabLock.docKey(id), .attach()  -> the app wiring (save, reload, document switches)
-globalThis.AtriumCollabLock = (() => {
+//   WaffleCollabLock.create(env)            -> manager (DOM-free; tests drive it with a fake host)
+//   WaffleCollabLock.merge(base, mine, theirs) -> {project, conflicts, theirs: [regions taken]}
+//   WaffleCollabLock.parse(key, text, now)  -> record | null (lock text is untrusted)
+//   WaffleCollabLock.docKey(id), .attach()  -> the app wiring (save, reload, document switches)
+globalThis.WaffleCollabLock = (() => {
   const G = globalThis;
   const HEARTBEAT = 10000, STALE = 45000, FAR = 10 * 60000, POLL = 3000, ASK_TTL = 90000, IDLE_RELEASE = 120000;
   const KEY = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -268,7 +268,7 @@ globalThis.AtriumCollabLock = (() => {
       const quiet = !others().length && !asks.size && !changedNow;
       wait = !quiet ? POLL : Math.min(HEARTBEAT, wait * 2);
       let idle = false;
-      try { idle = !!G.AtriumPower?.idle?.(); } catch { idle = false; }
+      try { idle = !!G.WafflePower?.idle?.(); } catch { idle = false; }
       const due = Math.max(250, Math.min(idle ? HEARTBEAT : wait, lastBeat + HEARTBEAT - now()));
       changedNow = false;
       timer = G.setTimeout(() => { timer = 0; Promise.resolve(tick()).then(next, next); }, due);
@@ -301,9 +301,9 @@ globalThis.AtriumCollabLock = (() => {
 
   // ------------------------------------------------------------------ app wiring
   let nav = null, binding = null, stopping = Promise.resolve(), ro = null, reverting = false;
-  const pref = (k, d) => { try { return G.AtriumPref?.get?.(k, d) ?? d; } catch { return d; } };
+  const pref = (k, d) => { try { return G.WafflePref?.get?.(k, d) ?? d; } catch { return d; } };
   const enabled = () => pref(PREF_ON, true) !== false;
-  const host = () => G.AtriumHost;
+  const host = () => G.WaffleHost;
   const name = () => text(pref(PREF_NAME, "")) || "Someone";
   function folder() {
     const session = nav?.folderProject?.();
@@ -315,7 +315,7 @@ globalThis.AtriumCollabLock = (() => {
   const manager = () => current(binding) && !binding.folder.readOnly && enabled() ? binding.manager : null;
   const shown = () => [...new Set([nav?.currentId?.(), ...(nav?.panes?.() || []).map(p => p.docId)].filter(Boolean))];
   const say = (message, kind) => {
-    try { G.AtriumNavCommon?.toast?.(message, {kind, ms: 4200}); } catch { /* no DOM */ }
+    try { G.WaffleNavCommon?.toast?.(message, {kind, ms: 4200}); } catch { /* no DOM */ }
     nav?.info?.(message);
   };
   const extra = new Set();
@@ -408,7 +408,7 @@ globalThis.AtriumCollabLock = (() => {
     if (m !== manager()) return;
     takeShown();
     emit({type:"enabled"});
-    G.AtriumLazy?.need?.("AtriumCollabPresence").catch(() => {});
+    G.WaffleLazy?.need?.("WaffleCollabPresence").catch(() => {});
   }
   function disable() {
     const old = binding;
@@ -430,8 +430,8 @@ globalThis.AtriumCollabLock = (() => {
     nav = h;
     G.addEventListener?.("atrium-git-binding", reconcile);
     G.addEventListener?.("pagehide", disable);
-    let visible = G.AtriumPower?.visible?.() !== false;
-    G.AtriumPower?.onChange?.(state => { if (state.visible && !visible) manager()?.wake(); visible = state.visible; });
+    let visible = G.WafflePower?.visible?.() !== false;
+    G.WafflePower?.onChange?.(state => { if (state.visible && !visible) manager()?.wake(); visible = state.visible; });
     G.addEventListener?.("waffle-project-folder", () => manager()?.wake());
     G.addEventListener?.("folderChanged", event => { if (event.detail?.grant === folder()?.grant) manager()?.wake(); });
     h.on?.("replace", reconcile);
@@ -441,14 +441,14 @@ globalThis.AtriumCollabLock = (() => {
     reconcile();
   }
   // The UI (badges, bars, dialogs, live sessions) and the live-session engines load on demand.
-  if (G.AtriumLazy?.register && !G.AtriumLazy.modules?.().includes("AtriumCollabPresence")) {
-    G.AtriumLazy.register("AtriumCollabPresence", {scripts: ["project/collab-presence.js"], css: ["project/collab.css"], deps: ["AtriumCollabLock"]});
-    G.AtriumLazy.register("AtriumCollabCRDT", {scripts: ["project/collab-crdt.js"]});
-    G.AtriumLazy.register("AtriumCollabTransport", {scripts: ["project/collab-transport.js"]});
-    G.AtriumLazy.register("AtriumCollabCursors", {scripts: ["project/collab-cursors.js"]});
-    G.AtriumLazy.register("AtriumCollabObjectMotion", {scripts: ["project/collab-object-motion.js"]});
+  if (G.WaffleLazy?.register && !G.WaffleLazy.modules?.().includes("WaffleCollabPresence")) {
+    G.WaffleLazy.register("WaffleCollabPresence", {scripts: ["project/collab-presence.js"], css: ["project/collab.css"], deps: ["WaffleCollabLock"]});
+    G.WaffleLazy.register("WaffleCollabCRDT", {scripts: ["project/collab-crdt.js"]});
+    G.WaffleLazy.register("WaffleCollabTransport", {scripts: ["project/collab-transport.js"]});
+    G.WaffleLazy.register("WaffleCollabCursors", {scripts: ["project/collab-cursors.js"]});
+    G.WaffleLazy.register("WaffleCollabObjectMotion", {scripts: ["project/collab-object-motion.js"]});
   }
-  if (G.document) G.AtriumNavCommon?.ready?.(attach);
+  if (G.document) G.WaffleNavCommon?.ready?.(attach);
 
   return Object.freeze({create, merge, parse, docKey, sessionKey, canon, constants: Object.freeze({HEARTBEAT, STALE, POLL, ASK_TTL, IDLE_RELEASE, FAR}),
     attach, guard, enable, disable, take, synchronize, beforeSave, folder, manager, active: () => !!manager(), name,

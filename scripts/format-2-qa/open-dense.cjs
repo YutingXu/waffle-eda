@@ -11,7 +11,7 @@ for (const module of ["core/uuid-v7", "core/model", "project/source-file", "form
   "formats/format-2-codec", "formats/format-2-units", "formats/format-2-values", "formats/format-2-model"]) {
   require(path.join(product, "app", module + ".js"));
 }
-const M = globalThis.AtriumFormat2Model, F = globalThis.AtriumFormat2, U = globalThis.AtriumUUID;
+const M = globalThis.WaffleFormat2Model, F = globalThis.WaffleFormat2, U = globalThis.WaffleUUID;
 
 function physical(root, relative) {
   const target = path.resolve(root, relative);
@@ -62,7 +62,7 @@ const frozen = project(original), authored = structuredClone(frozen.model);
 const active = authored.documents.findIndex(doc => doc.id === frozen.entry);
 assert.equal(authored.documents[active].kind, "pcb");
 assert.deepEqual(authored.documents.map(doc => doc.items.length).sort((a, b) => a - b), [2, 25600]);
-globalThis.AtriumTranslatorProvenance.adoptIdentities(authored, {files:[]});
+globalThis.WaffleTranslatorProvenance.adoptIdentities(authored, {files:[]});
 const converted = M.fromEditor(authored, {manifestPath:"project.waffle", entryDocument:authored.documents[active].id});
 assert.equal(converted.files.length, 4);
 assert.equal(converted.models.length + converted.assets.length, 0);

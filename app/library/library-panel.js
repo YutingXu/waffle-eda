@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.AtriumLibraryPairing && typeof require === "function") require("./library-pairing.js");
+if (!globalThis.WaffleLibraryPairing && typeof require === "function") require("./library-pairing.js");
 // Project library: a DOM-free core shared by the editors, the MCP server and extensions,
 // a small UI kit (dialog shell, zoomable preview stage) and the Library dock panel.
 //
@@ -21,9 +21,9 @@ if (!globalThis.AtriumLibraryPairing && typeof require === "function") require("
 //   pin.inverted, pin.clock, pin.part (gate 1..n, 0 = every gate), shape.part,
 //   shape.alt (true: De Morgan view only, false: normal view only), symbol.parts (gate
 //   count), symbol.alternate (has a De Morgan view), shape.pinArt (derived from pins).
-//   placed item.part / item.alt choose the gate and view (Atrium.gate filters them).
-globalThis.AtriumLibrary = (() => {
-  const A = globalThis.Atrium;
+//   placed item.part / item.alt choose the gate and view (Waffle.gate filters them).
+globalThis.WaffleLibrary = (() => {
+  const A = globalThis.Waffle;
   const ELECTRICAL = ["Input", "I/O", "Output", "Open Collector", "Passive", "HiZ", "Open Emitter", "Power"];
   const r6 = v => Math.round(v * 1e6) / 1e6 + 0;
   const isObj = v => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -270,8 +270,8 @@ globalThis.AtriumLibrary = (() => {
     const numbers = [...new Set((fp.pads || []).filter(p => !p.thermalVia && String(p.number ?? "") !== "").map(p => String(p.number)))].sort((a, b) => naturalKey(a).localeCompare(naturalKey(b)));
     if (!numbers.length) return null;
     const std = {R: "std-r", C: "std-c"}[o.prefix];
-    if (std && numbers.length === 2 && globalThis.AtriumParts) {
-      const d = AtriumParts.catalogue.find(x => x.id === std);
+    if (std && numbers.length === 2 && globalThis.WaffleParts) {
+      const d = WaffleParts.catalogue.find(x => x.id === std);
       if (d) return {symbol: JSON.parse(JSON.stringify(d.symbol)), schDrawing: d.schDrawing ? JSON.parse(JSON.stringify(d.schDrawing)) : null};
     }
     if (numbers.length <= 64) return buildSymbol(symbolFromPins(numbers.map(n => ({number: n, name: numbers.length <= 3 ? "" : n, electrical: 4}))));
@@ -353,11 +353,11 @@ globalThis.AtriumLibrary = (() => {
     // Pad geometry, paste and mask sanity.
     const padRing = p => {
       if (!(p.slotLength > p.drill)) return (Math.min(p.w, p.h) - p.drill) / 2;
-      if (globalThis.AtriumRules?.kit?.slotRing) {
-        const ring = globalThis.AtriumRules.kit.slotRing(A.drillCore(p, [p.x, p.y], p.angle || 0), p.drill / 2, [p], null);
+      if (globalThis.WaffleRules?.kit?.slotRing) {
+        const ring = globalThis.WaffleRules.kit.slotRing(A.drillCore(p, [p.x, p.y], p.angle || 0), p.drill / 2, [p], null);
         if (ring != null) return ring;
       }
-      const L = globalThis.AtriumResolvedLand, land = L?.geometry?.(p);
+      const L = globalThis.WaffleResolvedLand, land = L?.geometry?.(p);
       const axis = A.drillCore(p, [0, 0], 0);
       if (L && land) {
         const {core, r} = L.core(land, [0, 0], 0, false);
@@ -458,7 +458,7 @@ globalThis.AtriumLibrary = (() => {
   // Panel rows re-render often; defs are replaced, not mutated, when edited, so cache per object.
   function cachedValidate(def) {
     let v = validated.get(def);
-    const version = globalThis.AtriumUndoStore?.definitionVersion?.(def);
+    const version = globalThis.WaffleUndoStore?.definitionVersion?.(def);
     if (!v || v.version !== version) { v = {version, result: validateDef(def)}; validated.set(def, v); }
     return v.result;
   }
@@ -493,7 +493,7 @@ globalThis.AtriumLibrary = (() => {
     if (fp) for (const x of checkFootprint(fp, o)) if (x.level === "error") errors.push(x.message); else if (x.level === "warning" && o.footprintWarnings !== false) warnings.push(x.message);
     if (sym && fp) {
       const pads = new Set((fp.pads || []).map(p => String(p.number))), pins = new Set((sym.pins || []).map(p => String(p.number)));
-      const {noPad, noPin} = globalThis.AtriumLibraryPairing.difference(pins, pads, def.pinMap);
+      const {noPad, noPin} = globalThis.WaffleLibraryPairing.difference(pins, pads, def.pinMap);
       if (noPad.length) warnings.push("Pins without a pad: " + noPad.slice(0, 12).join(", ") + (noPad.length > 12 ? "…" : "") + ".");
       if (noPin.length) warnings.push("Pads without a pin: " + noPin.slice(0, 12).join(", ") + (noPin.length > 12 ? "…" : "") + ".");
     }
@@ -533,9 +533,9 @@ globalThis.AtriumLibrary = (() => {
     if (i < 0) throw Error("That component is not in the library.");
     project.library.splice(i, 1);
     for (let k = project.library.length - 1; k >= 0; k--) if (project.library[k].mirrorOf === id) project.library.splice(k, 1);
-    globalThis.AtriumComponentFamilies?.forget(project, id);
+    globalThis.WaffleComponentFamilies?.forget(project, id);
   }
-  // Wire endpoints that sat on a moved pin follow it via Atrium.schematicAttachments (preserving
+  // Wire endpoints that sat on a moved pin follow it via Waffle.schematicAttachments (preserving
   // T-junctions, sheet entries, power ports, net labels, junctions and other parts' pins via stubs).
   // moved: pointKey(old) -> new point; froms: pointKey(old) -> old point.
   function rewire(doc, moved, o = {}) {
@@ -647,10 +647,10 @@ globalThis.AtriumLibrary = (() => {
       }
     }
     // Mirrored bottom-side copies regenerate from the edited footprint.
-    if (!o.schematicPreview && globalThis.AtriumPCBEdit?.counterpart && project.library.some(x => x.mirrorOf === def.id)) AtriumPCBEdit.counterpart(project, def);
+    if (!o.schematicPreview && globalThis.WafflePCBEdit?.counterpart && project.library.some(x => x.mirrorOf === def.id)) WafflePCBEdit.counterpart(project, def);
     for (const id of sources) if (id !== def.id && !usage(project, id).length && o.removeSources) {
       const k = project.library.findIndex(x => x.id === id);
-      if (k >= 0) {project.library.splice(k, 1); globalThis.AtriumComponentFamilies?.forget(project, id);}
+      if (k >= 0) {project.library.splice(k, 1); globalThis.WaffleComponentFamilies?.forget(project, id);}
     }
     return report;
   }
@@ -661,7 +661,7 @@ globalThis.AtriumLibrary = (() => {
     const k = project.library.findIndex(d => d.id === def.id);
     const oldDef = k >= 0 ? project.library[k] : null;
     if (k >= 0) project.library[k] = def; else project.library.push(def);
-    globalThis.AtriumLibraryStore?.hoist(project, def); // an embedded STEP model is stored once (project.blobs)
+    globalThis.WaffleLibraryStore?.hoist(project, def); // an embedded STEP model is stored once (project.blobs)
     const report = oldDef ? updateParts(project, def, {oldDef, sources: o.sources}) : {parts: 0, rewired: 0, stubs: 0, retargeted: 0, dropped: 0, values: 0, disconnected: []};
     return {...report, added: !oldDef, warnings: check.warnings};
   }
@@ -669,7 +669,7 @@ globalThis.AtriumLibrary = (() => {
   // same imported source symbol (sourceName). Duplicates made with Duplicate are never included.
   function similar(project, def) {
     const ref = def.libraryRef, src = String(def.sourceName || "").trim().toLowerCase();
-    const members = globalThis.AtriumComponentFamilies?.memberships(project);
+    const members = globalThis.WaffleComponentFamilies?.memberships(project);
     const packageName = d => d.footprint?.name || d.footprintName || "";
     return project.library.filter(d => {
       if (d.id === def.id || d.mirrorOf || members?.has(def.id) && members.has(d.id)) return false;
@@ -690,13 +690,13 @@ globalThis.AtriumLibrary = (() => {
   function search(library, query, o = {}) {
     // One matcher with Place › Component and the catalogue view once the catalogue is loaded;
     // the fallback below reads the same fields for the keys it knows.
-    const C = globalThis.AtriumCatalogue;
+    const C = globalThis.WaffleCatalogue;
     if (C?.matches) return library.filter(def => (!def.mirrorOf || o.mirrors) && C.matches(def, query));
     const terms = String(query || "").trim().split(/\s+/).filter(Boolean);
     return library.filter(def => {
       if (def.mirrorOf && !o.mirrors) return false;
       const f = facts(def);
-      // Folded (AtriumParts.fold): "D-" finds "D−", "uF" finds "µF", "ohm" finds "Ω"; pin names count too.
+      // Folded (WaffleParts.fold): "D-" finds "D−", "uF" finds "µF", "ohm" finds "Ω"; pin names count too.
       const hay = fold([def.name, def.category, f.pkg, f.value, f.prefix, def.description, ...Object.entries(f.params).map(([k, v]) => k + " " + v),
         ...(def.symbol?.pins || []).map(p => p.name)].join(" ")), tight = hay.replace(/\s+/g, "");
       for (const raw of terms) {
@@ -724,7 +724,7 @@ globalThis.AtriumLibrary = (() => {
       return true;
     });
   }
-  const fold = s => (globalThis.AtriumParts?.fold || (x => String(x ?? "").toLowerCase()))(s);
+  const fold = s => (globalThis.WaffleParts?.fold || (x => String(x ?? "").toLowerCase()))(s);
 
   // ------------------------------------------------------------------ gates
   // Quick-create for multi-gate parts: each gate gets its own body; pins with part 0
@@ -748,8 +748,8 @@ globalThis.AtriumLibrary = (() => {
   function createFootprint(project, a = {}) {
     let def;
     if (a.family) {
-      if (!globalThis.AtriumFootprintWizard) throw Error("The footprint wizard is not loaded.");
-      def = AtriumFootprintWizard.generate({family: a.family, ...(a.preset ? {preset: a.preset} : {}), density: a.density || "B", ...(a.dims || {}), symbol: a.add_symbol !== false});
+      if (!globalThis.WaffleFootprintWizard) throw Error("The footprint wizard is not loaded.");
+      def = WaffleFootprintWizard.generate({family: a.family, ...(a.preset ? {preset: a.preset} : {}), density: a.density || "B", ...(a.dims || {}), symbol: a.add_symbol !== false});
     } else if (isObj(a.footprint)) {
       const fp = JSON.parse(JSON.stringify(a.footprint));
       fp.pads = (fp.pads || []).map(p => ({drill: 0, angle: 0, shape: "roundrect", ...p, number: String(p.number ?? "")}));
@@ -844,7 +844,7 @@ globalThis.AtriumLibrary = (() => {
   // A 3D model stored once in project.blobs counts as its STEP text, so the project copy and the
   // library entry (which keeps the text inline) still agree: pass the project for such defs.
   function defHash(def, project, portableModels = false) {
-    const S = globalThis.AtriumLibraryStore;
+    const S = globalThis.WaffleLibraryStore;
     if (!portableModels && project && S?.hoisted(def)) def = S.inflate(project, def);
     const {id, libraryRef, mirrorOf, mirrorSig, rev, ...rest} = def || {};
     void id; void libraryRef; void mirrorOf; void mirrorSig; void rev;
@@ -874,7 +874,7 @@ globalThis.AtriumLibrary = (() => {
     return footprint && footprint !== src.footprint ? {...primary, footprint} : primary;
   }
   function portableDefinition(project, def, removed) {
-    const S = globalThis.AtriumLibraryStore;
+    const S = globalThis.WaffleLibraryStore;
     const {libraryRef, mirrorSig, ...rest} = def;
     void libraryRef; void mirrorSig;
     if (def.source || def.libraryRef?.library === "kicad-official") rest.source = portableSource(def);
@@ -885,16 +885,16 @@ globalThis.AtriumLibrary = (() => {
     const removed = [];
     const defs = (lib.defs || []).filter(d => !d.mirrorOf).map(d => {
       const entry = portableDefinition(project, d, removed);
-      if (d.stub || globalThis.AtriumLibraryStore?.hoisted(entry)) throw Error("Load the library geometry and its referenced STEP data before exporting " + (d.name || d.id) + ".");
+      if (d.stub || globalThis.WaffleLibraryStore?.hoisted(entry)) throw Error("Load the library geometry and its referenced STEP data before exporting " + (d.name || d.id) + ".");
       return entry;
     });
     const out = {format: "atrium-library", version: 1, name: String(lib.name || "Library"), description: String(lib.description || ""), defs};
     if (typeof lib.id === "string" && lib.id) out.id = lib.id;
-    // Deleted entries (AtriumLibraryStore.tombstone): a peer that still has one learns it was removed.
+    // Deleted entries (WaffleLibraryStore.tombstone): a peer that still has one learns it was removed.
     const gone = tombstonesOf(lib).filter(t => !defs.some(d => d.id === t.id));
     if (gone.length) out.tombstones = gone;
     if (lib.componentFamilies !== undefined) {
-      const families = globalThis.AtriumComponentFamilies.forLibrary(lib, defs);
+      const families = globalThis.WaffleComponentFamilies.forLibrary(lib, defs);
       if (families.length) out.componentFamilies = scrub(families, removed);
     }
     return {text: JSON.stringify(out, null, 2) + "\n", removed: [...new Set(removed)]};
@@ -912,7 +912,7 @@ globalThis.AtriumLibrary = (() => {
       ids.add(def.id); defs.push(def); onEntry?.(index,def,true);
     }
     const families = data.componentFamilies === undefined ? [] :
-      globalThis.AtriumComponentFamilies.forLibrary({componentFamilies: scrub(data.componentFamilies, removed)}, defs, warnings);
+      globalThis.WaffleComponentFamilies.forLibrary({componentFamilies: scrub(data.componentFamilies, removed)}, defs, warnings);
     if (removed.length) warnings.push("Ignored credential-like fields: " + [...new Set(removed)].join(", ") + ".");
     const tombstones = tombstonesOf(data);
     return {...(typeof data.id === "string" && data.id ? {id: data.id} : {}), ...(families.length ? {componentFamilies: families} : {}), ...(tombstones.length ? {tombstones} : {}),
@@ -978,7 +978,7 @@ globalThis.AtriumLibrary = (() => {
     const sig = d => {
       const fp = d?.footprint, m = d?.model3d || fp?.model3d;
       if (!m && !fp?.bodies3d?.length && !fp?.bodyModels?.length) return null;
-      const digest = text => text && (globalThis.AtriumLibraryStore?.sha256(text) || text);
+      const digest = text => text && (globalThis.WaffleLibraryStore?.sha256(text) || text);
       const model = m && {...m, stepText: undefined, sha256: m.sha256 || digest(m.stepText)};
       const assets = (fp?.bodyModels || []).map(p => [p.id, p.file, p.assetId, digest(p.zlib), digest(p.stepText)]).sort();
       return stable([model || null, fp?.bodies3d || [], assets]);
@@ -1049,7 +1049,7 @@ globalThis.AtriumLibrary = (() => {
   const sourcePositions = new WeakMap();
   function sourceEntry(lib, ref) {
     if (!Array.isArray(lib?.defs)) return null;
-    if (lib.kind === "folder" && globalThis.AtriumLibrarySources) return AtriumLibrarySources.findEntry(lib, ref.id, ref.hash);
+    if (lib.kind === "folder" && globalThis.WaffleLibrarySources) return WaffleLibrarySources.findEntry(lib, ref.id, ref.hash);
     let index = sourcePositions.get(lib.defs);
     if (!index || index.size !== lib.defs.length || index.has(ref.id) && lib.defs[index.get(ref.id)]?.id !== ref.id) {
       index = new Map(lib.defs.map((d, i) => [d.id, i])); sourcePositions.set(lib.defs, index);
@@ -1057,9 +1057,9 @@ globalThis.AtriumLibrary = (() => {
     return lib.defs[index.get(ref.id)];
   }
   function libraryRefFor(lib, src) {
-    const S = globalThis.AtriumLibraryStore, ref = {library: lib.id || lib.name, name: lib.name, id: src.id, hash: defHash(src), rev: Number.isInteger(src.rev) && src.rev > 0 ? src.rev : 1};
+    const S = globalThis.WaffleLibraryStore, ref = {library: lib.id || lib.name, name: lib.name, id: src.id, hash: defHash(src), rev: Number.isInteger(src.rev) && src.rev > 0 ? src.rev : 1};
     if (lib.kind === "folder") {
-      const revision = globalThis.AtriumLibrarySources?.revision(lib, src);
+      const revision = globalThis.WaffleLibrarySources?.revision(lib, src);
       if (revision) ref.folderRevision = revision;
     }
     if (lib.kind === "group" && lib.revisionKeys?.has(src.id)) ref.groupRevision = lib.revisionKeys.get(src.id);
@@ -1092,10 +1092,10 @@ globalThis.AtriumLibrary = (() => {
     const existing = project.library.find(d => linksEntry(lib, d.libraryRef, libDef.id));
     if (existing) return existing;
     const def = fromLibrary(lib, libDef, project);
-    const F = globalThis.AtriumComponentFamilies;
+    const F = globalThis.WaffleComponentFamilies;
     const groups = lib.componentFamilies === undefined ? null : F.copiedFamilies(lib, libDef.id, project, def.id, true);
     project.library.push(def);
-    globalThis.AtriumLibraryStore?.hoist(project, def);
+    globalThis.WaffleLibraryStore?.hoist(project, def);
     if (groups) F.store(project, groups);
     return def;
   }
@@ -1113,7 +1113,7 @@ globalThis.AtriumLibrary = (() => {
     }
     const src = sourceEntry(lib, ref);
     if (!src) return lib?.unopened || lib?.scan ? {lib, pending: true, state: "pending"} : {lib, src: null, missing: true};
-    const folder = lib.kind === "folder" && globalThis.AtriumLibrarySources;
+    const folder = lib.kind === "folder" && globalThis.WaffleLibrarySources;
     const folderRevision = folder && folder.revision(lib, src);
     let libHash;
     if (src.stub) {
@@ -1165,7 +1165,7 @@ globalThis.AtriumLibrary = (() => {
     const ref = sameLibrary(lib, def.libraryRef) ? def.libraryRef.id : null;
     const entry = portableDefinition(project, portable);
     entry.id = ref || def.id;
-    const F = globalThis.AtriumComponentFamilies;
+    const F = globalThis.WaffleComponentFamilies;
     const groups = project && (project.componentFamilies !== undefined || lib.componentFamilies !== undefined)
       ? F.copiedFamilies(project, def.id, lib, entry.id, false) : null;
     const k = lib.defs.findIndex(d => d.id === entry.id);
@@ -1218,31 +1218,31 @@ globalThis.AtriumLibrary = (() => {
   const mono = 'ui-monospace, "SFMono-Regular", Menlo, monospace';
   const ui = {
     mono,
-    el(tag, text, cls) { return AtriumNavCommon.el(tag, text, cls); },
+    el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); },
     button(text, fn, cls, variant = "") {
       const b = ui.el("button", text, cls);
       b.type = "button"; if (fn) b.onclick = fn;
       // Filter and gate toggles are library chips, not buttons (docs/ui-library.md › Chips).
       if (b.classList.contains("lib-chip")) { b.classList.add("ui-chip"); return b; }
       const size = b.classList.contains("lib-mini") ? "sm" : undefined;
-      if (globalThis.AtriumUI) return AtriumUI.button(b, variant, size);
+      if (globalThis.WaffleUI) return WaffleUI.button(b, variant, size);
       b.classList.add("ui-button");
       if (size) b.dataset.size = size;
       if (variant) b.dataset.variant = variant;
       return b;
     },
-    shortcut(control, text, key, suffix) { AtriumNavCommon.shortcutTitle(control, text, key, suffix); return control; },
+    shortcut(control, text, key, suffix) { WaffleNavCommon.shortcutTitle(control, text, key, suffix); return control; },
     editorTool(text, key, fn) {
       const b = ui.button(text, fn, "fe-tool", "quiet");
       b.setAttribute("aria-label", text);
-      b.append(AtriumShortcut.render(key, {variant:"inline"}));
+      b.append(WaffleShortcut.render(key, {variant:"inline"}));
       return ui.shortcut(b, text, key);
     },
     editorKeys(rotate) {
       const group = ui.el("span", null, "fe-keys");
       for (const [text, key] of [["Save", "Mod+S"], ["Undo", "Mod+Z"], [rotate, "Space"], ["Fit", "F"], ["Cancel tool", "Escape"]]) {
         const pair = ui.el("span", text + " ");
-        pair.append(AtriumShortcut.render(key));
+        pair.append(WaffleShortcut.render(key));
         group.append(pair);
       }
       return group;
@@ -1264,7 +1264,7 @@ globalThis.AtriumLibrary = (() => {
         else {
           input = ui.el("input", null, "ui-field"); input.value = value ?? ""; input.spellcheck = false;
           if (o.placeholder) input.placeholder = o.placeholder;
-          if (o.number && grid) {input.inputMode="decimal";globalThis.AtriumLazy?.numericField?.(input,
+          if (o.number && grid) {input.inputMode="decimal";globalThis.WaffleLazy?.numericField?.(input,
             {unit:o.unit ?? "mm",integer:!!o.integer,nanometres:o.unit==null,min:o.min,optional:o.optional});}
           input.onchange = () => {
             if (!o.number) { write(input.value); return; }
@@ -1297,11 +1297,11 @@ globalThis.AtriumLibrary = (() => {
       parent.append(section);
       return section;
     },
-    // Host an editor in a shared AtriumDocViews editor tab (Design B) or fall back to ui.dialog.
+    // Host an editor in a shared WaffleDocViews editor tab (Design B) or fall back to ui.dialog.
     // The tab holds a non-modal <dialog open>, as the Rules editor's tab does (rules.js), so code that looks
     // for the open library dialog (the canvas input, the palette, the camera) finds it.
     editorSurface(title, cls = "", {tabId, icon = "book", hostTab = false} = {}) {
-      if (!hostTab || !globalThis.AtriumDocViews) return ui.dialog(title, cls);
+      if (!hostTab || !globalThis.WaffleDocViews) return ui.dialog(title, cls);
       const wrap = ui.el("dialog", null, "ui-panel lib-editor-surface " + cls);
       wrap.setAttribute("aria-label", title);
       const head = ui.el("header", null, "lib-dialog-head");
@@ -1317,21 +1317,21 @@ globalThis.AtriumLibrary = (() => {
     // An editor tab asked for (asTab) that is already open: shown, and its editor returned, so open() builds no
     // second editor. A modal open (the dock, the wizard's "Open in Footprint Editor" with a new draft) still builds.
     showOpenTab(tabId, asTab) {
-      const V = globalThis.AtriumDocViews;
+      const V = globalThis.WaffleDocViews;
       if (!asTab || !V?.isOpen(tabId)) return null;
       V.show(tabId);
       return document.getElementById("doc-view-" + tabId)?.querySelector(":scope > dialog")?.editor || {};
     },
     showSurface(surface) {
       if (!surface._isTab) { ui.show(surface); return; }
-      const V = globalThis.AtriumDocViews, id = surface._tabId;
+      const V = globalThis.WaffleDocViews, id = surface._tabId;
       // The editors ask showOpenTab first; an editor built anyway releases its canvas input (on "close").
       if (V.isOpen(id)) { surface.dispatchEvent(new Event("close")); V.show(id); return; }
-      // The modal path adopts the action row in AtriumShell.adoptDialog; the tab adopts it alone.
+      // The modal path adopts the action row in WaffleShell.adoptDialog; the tab adopts it alone.
       const actions = surface.querySelector(":scope > .lib-actions");
-      if (actions) globalThis.AtriumUI?.adoptActions?.(actions);
+      if (actions) globalThis.WaffleUI?.adoptActions?.(actions);
       const title = surface.heading?.querySelector("h2")?.textContent || surface.getAttribute("aria-label") || "Editor";
-      // A project switch asks first (AtriumDocViews.mayDiscard: the tab is shown, then the editor asks about
+      // A project switch asks first (WaffleDocViews.mayDiscard: the tab is shown, then the editor asks about
       // unsaved changes; keep() forgets the answer when the switch stops), then closes the tab on "replace", so a
       // later Save cannot write into the next project. A save that reopens the project keeps the tab.
       // The view's onClose closes the dialog; its close event then finds the view gone.
@@ -1365,7 +1365,7 @@ globalThis.AtriumLibrary = (() => {
     show(d) {
       const actions = d.querySelector(":scope > .lib-actions");
       const body = [...d.children].filter(n => n !== d.heading && n !== actions);
-      globalThis.AtriumShell?.adoptDialog?.(d, {
+      globalThis.WaffleShell?.adoptDialog?.(d, {
         title:d.heading.querySelector("h2"), body, actions, defaultAction:d.classList.contains("lib-small"),
       });
       document.body.append(d); d.showModal();
@@ -1406,11 +1406,11 @@ globalThis.AtriumLibrary = (() => {
         const field = e.target.isContentEditable || e.target.closest?.("input, textarea, select, [role=textbox]");
         const slash = !field && e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey;
         if (!slash && e.key !== "F1" && !(e.key.toLowerCase() === "p" && e.shiftKey && (e.metaKey || e.ctrlKey))) {
-          if (!field) globalThis.AtriumExtensionPalette?.surfaceShortcut(e, surface);
+          if (!field) globalThis.WaffleExtensionPalette?.surfaceShortcut(e, surface);
           return;
         }
         e.preventDefault(); e.stopPropagation();
-        globalThis.AtriumNavCommon.openPaletteAction(slash ? "insert-palette" : "command-palette", null, {target:e.target});
+        globalThis.WaffleNavCommon.openPaletteAction(slash ? "insert-palette" : "command-palette", null, {target:e.target});
       }, true);
       const launcher = document.querySelector("#editor-panes > .palette-insert-launch").cloneNode(true);
       launcher.removeAttribute("title");
@@ -1420,7 +1420,7 @@ globalThis.AtriumLibrary = (() => {
     },
     // A zoomable canvas showing one def exactly as the board or sheet draws a placed part.
     stage(canvas, o) {
-      const view = AtriumCanvas.create(canvas), sch = o.kind === "schematic";
+      const view = WaffleCanvas.create(canvas), sch = o.kind === "schematic";
       const O = sch ? [190.5, 190.5] : [0, 0];
       const doc = {id: "library-stage", kind: o.kind, name: "Library", grid: o.grid || (sch ? 2.54 : .05), items: [], notes: [],
         outline: sch ? [] : [[-80, -80], [80, -80], [80, 80], [-80, 80]]};
@@ -1446,7 +1446,7 @@ globalThis.AtriumLibrary = (() => {
         observer?.disconnect();
         observer = null;
         if (queued) (globalThis.cancelAnimationFrame || clearTimeout)(queued);
-        globalThis.AtriumCamera.stopWheel(view);
+        globalThis.WaffleCamera.stopWheel(view);
         view.dispose();
       }
       owner?.addEventListener("close", dispose, {once: true});
@@ -1474,7 +1474,7 @@ globalThis.AtriumLibrary = (() => {
         schedule() { if (!queued) queued = (globalThis.requestAnimationFrame ? requestAnimationFrame : setTimeout)(() => { queued = 0; s.render(); }); },
         fit(r = bounds()) {
           if (!r) return;
-          globalThis.AtriumCamera.stopWheel(view);
+          globalThis.WaffleCamera.stopWheel(view);
           s.sync();
           const outline = doc.outline;
           doc.outline = [];
@@ -1482,8 +1482,8 @@ globalThis.AtriumLibrary = (() => {
           finally { doc.outline = outline; }
           paint(r);
         },
-        zoom(f, at) { globalThis.AtriumCamera.stopWheel(view); view.zoom(f, at); s.render(); },
-        pan(dx, dy) { globalThis.AtriumCamera.stopWheel(view); view.pan(dx, dy); s.render(); },
+        zoom(f, at) { globalThis.WaffleCamera.stopWheel(view); view.zoom(f, at); s.render(); },
+        pan(dx, dy) { globalThis.WaffleCamera.stopWheel(view); view.pan(dx, dy); s.render(); },
         observe(refit) {
           if (observer) return;
           if (!owner) canvas.closest("dialog")?.addEventListener("close", dispose, {once: true});
@@ -1499,14 +1499,14 @@ globalThis.AtriumLibrary = (() => {
           observer.observe(canvas);
         }
       };
-      globalThis.AtriumCanvasInput?.library(canvas,s,o.input);
+      globalThis.WaffleCanvasInput?.library(canvas,s,o.input);
       // Preview handles the library stage locally; Labs handles it through the canvas capture.
       const stageWheel = e => e.shiftKey && !e.ctrlKey ? {pan:[-e.deltaY,0]} :
         {zoom:Math.exp(-e.deltaY*(e.ctrlKey ? .01 : .0018)),at:"pointer"};
       canvas.addEventListener("wheel", e => {
         e.preventDefault();
         const r = canvas.getBoundingClientRect(), at = [e.clientX - r.left, e.clientY - r.top];
-        globalThis.AtriumCamera.wheel(e, view, at, canvas, s.schedule, stageWheel);
+        globalThis.WaffleCamera.wheel(e, view, at, canvas, s.schedule, stageWheel);
       }, {passive: false});
       let panFrom = null;
       canvas.addEventListener("pointerdown", e => {
@@ -1534,14 +1534,14 @@ globalThis.AtriumLibrary = (() => {
   function mountPanel(ctx) {
     if (panel?.node?.isConnected) { if (ctx) panel.ctx = ctx; return panel; }
     panel?.dispose();
-    if (!globalThis.AtriumLibraryDockUI) throw Error("Library panel UI module is not loaded.");
+    if (!globalThis.WaffleLibraryDockUI) throw Error("Library panel UI module is not loaded.");
     // mounted() runs before the first show, which can subscribe to folder and group changes through `panel`.
-    return AtriumLibraryDockUI.mount(ctx, {...panelApi(), mounted: P => { panel = P; }});
+    return WaffleLibraryDockUI.mount(ctx, {...panelApi(), mounted: P => { panel = P; }});
   }
   function groupUI(fn) {
-    const ready = globalThis.AtriumGroupLibraryUI ? Promise.resolve(globalThis.AtriumGroupLibraryUI) : globalThis.AtriumLazy?.need("AtriumGroupLibraryUI");
+    const ready = globalThis.WaffleGroupLibraryUI ? Promise.resolve(globalThis.WaffleGroupLibraryUI) : globalThis.WaffleLazy?.need("WaffleGroupLibraryUI");
     ready?.then(u => {
-      if (panel && !panel.groupSub) panel.groupSub = globalThis.AtriumGroupLocal.onChange((_id, _added, _from, installed) => { if (installed !== false) panel?.render?.(); });
+      if (panel && !panel.groupSub) panel.groupSub = globalThis.WaffleGroupLocal.onChange((_id, _added, _from, installed) => { if (installed !== false) panel?.render?.(); });
       return fn(u);
     }).catch(e => panel?.ctx?.info?.(e.message));
   }
@@ -1555,12 +1555,12 @@ globalThis.AtriumLibrary = (() => {
     if (onlyIfUsed) { let used = false; try { used = (globalThis.localStorage?.getItem("atrium.library-folders.v1") || "[]") !== "[]"; } catch { /* storage blocked */ } if (!used) return; }
     const go = () => {
       // Scans and removals re-render the panel (it defers while hidden).
-      if (panel && !panel.folderSub) panel.folderSub = globalThis.AtriumLibrarySources.onChange((kind, id) =>
+      if (panel && !panel.folderSub) panel.folderSub = globalThis.WaffleLibrarySources.onChange((kind, id) =>
         kind === "progress" ? panel?.folderProgress?.(id) : panel?.render?.());
-      try { fn(globalThis.AtriumLibrarySourcesUI); } catch (e) { panel?.ctx?.info?.(e.message); }
+      try { fn(globalThis.WaffleLibrarySourcesUI); } catch (e) { panel?.ctx?.info?.(e.message); }
     };
-    if (globalThis.AtriumLibrarySourcesUI) go();
-    else if (globalThis.AtriumLazy) AtriumLazy.need("AtriumLibrarySourcesUI").then(go, e => panel?.ctx?.info?.(e.message));
+    if (globalThis.WaffleLibrarySourcesUI) go();
+    else if (globalThis.WaffleLazy) WaffleLazy.need("WaffleLibrarySourcesUI").then(go, e => panel?.ctx?.info?.(e.message));
     else panel?.ctx?.info?.("Library folders are unavailable in this build.");
   }
   // Older copies linked by provenance; none is retargeted unless ticked.
@@ -1593,17 +1593,17 @@ globalThis.AtriumLibrary = (() => {
   // The short badge for a libraryStatus() state; stateText() is its sentence (the badge's tooltip).
   const STATE_LABEL = {current: "Current", update: "Update", edited: "Edited", diverged: "Diverged", missing: "Missing", pending: "Not read"};
   const stateLabel = s => STATE_LABEL[s?.missing ? "missing" : s?.state] || "";
-  // Library › Check: health checks of the project library or a library source (AtriumLibraryStore.health).
+  // Library › Check: health checks of the project library or a library source (WaffleLibraryStore.health).
   // o.current: whether the host that asked still shows `lib` (default: the dock); o.reveal(id): show a project def.
   function checkLibrary(ctx, lib, checked, o = {}) {
-    const S = globalThis.AtriumLibraryStore;
+    const S = globalThis.WaffleLibraryStore;
     if (!S) { ctx.info?.("Library checks are unavailable in this build."); return null; }
     const project = ctx.currentProject ? ctx.currentProject() : ctx.project;
     if (lib?.kind === "folder" && !checked && lib.defs.some(d => d.stub)) {
       const d = ui.dialog("Check " + lib.name, "lib-small"), line = ui.el("p", "", "fe-note");
       const actions = ui.el("div", null, "lib-actions"); actions.append(ui.button("Cancel", () => d.close()));
       line.setAttribute("role", "status"); d.append(line, actions); ui.show(d);
-      const source = globalThis.AtriumLibrarySources;
+      const source = globalThis.WaffleLibrarySources;
       const shown = o.current || (() => !panel || panel.lib === lib && !panel.node.hidden);
       const current = () => d.open && (!ctx.currentProject || ctx.currentProject() === project) && shown() && source.library(lib.folder) === lib;
       const rows = lib.defs, checked = new Map();
@@ -1664,9 +1664,9 @@ globalThis.AtriumLibrary = (() => {
   }
   async function readPortable(f,{signal}={}) {
     const bytes = typeof f.bytes === "function" ? await f.bytes() : f.bytes || new Uint8Array(await f.arrayBuffer());
-    const client = globalThis.AtriumTranslatorClient || await AtriumLazy.need("AtriumTranslatorClient");
+    const client = globalThis.WaffleTranslatorClient || await WaffleLazy.need("WaffleTranslatorClient");
     const r = await client.import([{name:f.name,bytes}],{translator:"waffle-library",signal});
-    const projection = globalThis.AtriumTranslatorProvenance || await AtriumLazy.need("AtriumTranslatorProvenance");
+    const projection = globalThis.WaffleTranslatorProvenance || await WaffleLazy.need("WaffleTranslatorProvenance");
     // Registered portable files retain their draft metadata and per-asset licence notices.
     const model = projection.toLegacy(r.model,r.provenance);
     return {result:r,read:{...r.provenance.portableLibrary,defs:model.library,componentFamilies:model.componentFamilies}};
@@ -1678,15 +1678,15 @@ globalThis.AtriumLibrary = (() => {
     if (read.tombstones) lib.tombstones = read.tombstones; else delete lib.tombstones;
   }
   function reportCurrentSession(session, result, fileName) {
-    if (session === globalThis.AtriumNavHost?.fileSession?.()) return globalThis.AtriumNavHost?.showImportReport?.(result,[],[fileName],{adopt:false});
+    if (session === globalThis.WaffleNavHost?.fileSession?.()) return globalThis.WaffleNavHost?.showImportReport?.(result,[],[fileName],{adopt:false});
   }
   async function openPortableFiles(files) {
     if (files.length !== 1) throw Error("Open one portable library at a time.");
-    return await openLibraryFile(globalThis.AtriumNavHost || {},files[0]);
+    return await openLibraryFile(globalThis.WaffleNavHost || {},files[0]);
   }
   async function openLibraryFile(ctx, selected) {
     try {
-      const session = globalThis.AtriumNavHost?.fileSession?.(), before = sourceStore.sources();
+      const session = globalThis.WaffleNavHost?.fileSession?.(), before = sourceStore.sources();
       const f = selected || await (ctx.pickFile || (() => Promise.resolve(null)))([".atrlib", ".json"]);
       if (!f) return null;
       const {result,read} = await readPortable(f);
@@ -1705,15 +1705,15 @@ globalThis.AtriumLibrary = (() => {
       return opened;
     } catch (e) { ctx.info?.(e.message); return null; }
   }
-  // native-library-reload: desktop builds re-read a library file the user opened before (AtriumHost.readFile).
+  // native-library-reload: desktop builds re-read a library file the user opened before (WaffleHost.readFile).
   // Absolute paths only: /… on macOS and Linux; C:\… or \\server\share\… on Windows.
-  const canReload = lib => typeof globalThis.AtriumHost?.readFile === "function" && /^(?:\/|[A-Za-z]:\\|\\\\[^\\?.])/.test(String(lib?.path || ""));
+  const canReload = lib => typeof globalThis.WaffleHost?.readFile === "function" && /^(?:\/|[A-Za-z]:\\|\\\\[^\\?.])/.test(String(lib?.path || ""));
   async function reloadLibraryFile(ctx, lib) {
-    const session = globalThis.AtriumNavHost?.fileSession?.();
+    const session = globalThis.WaffleNavHost?.fileSession?.();
     try {
       if (!canReload(lib)) throw Error("Open the library file again to refresh it.");
-      if (lib.modified && globalThis.AtriumShell?.confirm && !await globalThis.AtriumShell.confirm("Reload " + lib.name + " from disk? Unsaved changes to this library are lost.", {title: "Reload library", confirmLabel: "Reload", danger: true})) return null;
-      const f = await globalThis.AtriumHost.readFile(lib.path);
+      if (lib.modified && globalThis.WaffleShell?.confirm && !await globalThis.WaffleShell.confirm("Reload " + lib.name + " from disk? Unsaved changes to this library are lost.", {title: "Reload library", confirmLabel: "Reload", danger: true})) return null;
+      const f = await globalThis.WaffleHost.readFile(lib.path);
       const {result,read} = await readPortable(f);
       const opened = await writeSources(list => {
         const l = list.find(x => x.id === lib.id);
@@ -1735,7 +1735,7 @@ globalThis.AtriumLibrary = (() => {
       if (lib.componentFamilies) model.componentFamilies = lib.componentFamilies;
       const fileName = String(lib.path || name).split(/[\\/]/).pop();
       const snapshot = JSON.stringify(lib);
-      const client = globalThis.AtriumTranslatorClient || await AtriumLazy.need("AtriumTranslatorClient");
+      const client = globalThis.WaffleTranslatorClient || await WaffleLazy.need("WaffleTranslatorClient");
       const r = await client.export("waffle-library",model,{library:{id,name,description,tombstones,fileName}});
       const f = r.files[0], removed = r.details.removed;
       const ok = !!(await ctx.exportFile?.(f.name,f.text));
@@ -1749,11 +1749,11 @@ globalThis.AtriumLibrary = (() => {
   }
   async function saveToLibraryDialog(ctx, def, done) {
     const owner = ctx.currentProject ? ctx.currentProject() : ctx.project, revision = ctx.revision?.();
-    const provenance = globalThis.AtriumImportReports?.provenance();
+    const provenance = globalThis.WaffleImportReports?.provenance();
     let portable = def;
     if (provenance?.length) {
       try {
-        const projection = globalThis.AtriumTranslatorProvenance || await AtriumLazy.need("AtriumTranslatorProvenance");
+        const projection = globalThis.WaffleTranslatorProvenance || await WaffleLazy.need("WaffleTranslatorProvenance");
         if (ctx.currentProject && ctx.currentProject() !== owner || revision !== ctx.revision?.()) return;
         portable = projection.toLegacy({documents:[],library:[def]},provenance).library[0];
       } catch (e) { ctx.info?.(e.message); return; }
@@ -1832,18 +1832,18 @@ globalThis.AtriumLibrary = (() => {
     const foot = ui.el("div", null, "lib-actions");
     foot.append(ui.button("Open library file…", () => openLibraryFile(ctx).then(() => { render(); done?.(); })),
       ui.button("New empty library", () => writeSources(list => {
-        list.push({id: A.id(), name: AtriumLibrary.uniqueName({library: list}, "New library"), defs: [], path: "", added: new Date().toISOString(), modified: true});
+        list.push({id: A.id(), name: WaffleLibrary.uniqueName({library: list}, "New library"), defs: [], path: "", added: new Date().toISOString(), modified: true});
         storeSources(list); render(); done?.();
       }).catch(e => ctx.info?.(e.message))),
       ui.button("Done", () => d.close(), null, "primary"));
-    if (globalThis.AtriumHost?.chooseLibraryFolder || globalThis.showDirectoryPicker) {
+    if (globalThis.WaffleHost?.chooseLibraryFolder || globalThis.showDirectoryPicker) {
       foot.prepend(ui.button("KiCad 3D model folders…", () => folderUI(u => u.modelFolders())));
     }
     d.append(body, foot); ui.show(d); render();
   }
   function focusPanel(ctx) {
     const p = togglePanel(ctx, true);
-    globalThis.AtriumDock?.reveal?.("library");
+    globalThis.WaffleDock?.reveal?.("library");
     p.focusSearch();
     return p;
   }
@@ -1852,7 +1852,7 @@ globalThis.AtriumLibrary = (() => {
     const visible = show ?? (fresh || p.node.hidden);
     p.node.hidden = !visible;
     document.body.classList.toggle("library-panel-open", visible);
-    if (visible && !globalThis.AtriumDock) document.body.classList.remove("hide-right");
+    if (visible && !globalThis.WaffleDock) document.body.classList.remove("hide-right");
     p.toggled(visible);
     return p;
   }
@@ -1875,7 +1875,7 @@ globalThis.AtriumLibrary = (() => {
     return m;
   }
   function openWizard(ctx, def) {
-    return AtriumFootprintWizard.open({spec: def?.footprint?.wizard ? {...def.footprint.wizard, id: def.id} : undefined, info: ctx.info, commit: (made, place, edit) => {
+    return WaffleFootprintWizard.open({spec: def?.footprint?.wizard ? {...def.footprint.wizard, id: def.id} : undefined, info: ctx.info, commit: (made, place, edit) => {
       if (def) {
         made.id = def.id;
         if (def.symbol) { made.symbol = def.symbol; if (def.schDrawing) made.schDrawing = def.schDrawing; else delete made.schDrawing; }
@@ -1891,13 +1891,13 @@ globalThis.AtriumLibrary = (() => {
     }});
   }
   function openFootprintEditor(ctx, def, opts = {}) {
-    const project = ctx.currentProject ? ctx.currentProject() : ctx.project, S = globalThis.AtriumLibraryStore;
+    const project = ctx.currentProject ? ctx.currentProject() : ctx.project, S = globalThis.WaffleLibraryStore;
     if (def && S?.hoisted(def)) def = S.inflate(project, def); // the editor sees and saves STEP text inline
-    return AtriumFootprintEditor.open({def, asTab: !!opts?.asTab, info: ctx.info, library: (ctx.currentProject ? ctx.currentProject() : ctx.project).library, reopenWizard: d => openWizard(ctx, d),
+    return WaffleFootprintEditor.open({def, asTab: !!opts?.asTab, info: ctx.info, library: (ctx.currentProject ? ctx.currentProject() : ctx.project).library, reopenWizard: d => openWizard(ctx, d),
       commit: (made, place) => { if (!commitDef(ctx, made)) return false; if (panel) panel.selected = made.id; if (place) ctx.placeDef?.(made, "pcb"); return true; }});
   }
   function openSymbolEditor(ctx, def, opts = {}) {
-    return AtriumSymbolEditor.open({def, asTab: !!opts?.asTab, info: ctx.info, library: (ctx.currentProject ? ctx.currentProject() : ctx.project).library,
+    return WaffleSymbolEditor.open({def, asTab: !!opts?.asTab, info: ctx.info, library: (ctx.currentProject ? ctx.currentProject() : ctx.project).library,
       commit: (made, place) => { if (!commitDef(ctx, made)) return false; if (panel) panel.selected = made.id; if (place) ctx.placeDef?.(made, "schematic"); return true; }});
   }
   // editor.js workflow() modules: the editor passes its context to open(ctx).
@@ -1920,7 +1920,7 @@ globalThis.AtriumLibrary = (() => {
   }
   // Commands (palette and default keys) registered once the keymap is up.
   function registerCommands() {
-    const K = globalThis.AtriumKeymap;
+    const K = globalThis.WaffleKeymap;
     if (!K?.registerCommand || registerCommands.done) return;
     registerCommands.done = true;
     const cmds = [["library-panel", "Library panel", "Window", "T L"], ["library-workspace", "Library workspace tab", "Window", null], ["footprint-wizard", "IPC footprint wizard…", "Tools", "T F"],
@@ -1928,17 +1928,17 @@ globalThis.AtriumLibrary = (() => {
       ["library-sources", "Library sources (.atrlib files)…", "Tools", null]];
     for (const [id, title, category, key] of cmds) try { K.registerCommand({id: "library:" + id, title, category, action: id, defaultKeys: key ? [key] : []}); } catch {}
   }
-  if (globalThis.AtriumLazy?.register) {
-    AtriumLazy.register("AtriumLibraryView", {
+  if (globalThis.WaffleLazy?.register) {
+    WaffleLazy.register("WaffleLibraryView", {
       scripts: ["library/library-workspace.js"],
       css: ["library/library-workspace.css"],
-      deps: ["AtriumDocViews", "AtriumWindowedTable", "AtriumCatalogue"]
+      deps: ["WaffleDocViews", "WaffleWindowedTable", "WaffleCatalogue"]
     });
   }
-  globalThis.AtriumNavCommon?.ready?.(host => {
+  globalThis.WaffleNavCommon?.ready?.(host => {
     host.registerAction("library-workspace", () => {
-      if (globalThis.AtriumLibraryView) { AtriumLibraryView.open(); return; }
-      globalThis.AtriumLazy?.need?.("AtriumLibraryView").then(v => v.open(), e => host.info?.(e.message));
+      if (globalThis.WaffleLibraryView) { WaffleLibraryView.open(); return; }
+      globalThis.WaffleLazy?.need?.("WaffleLibraryView").then(v => v.open(), e => host.info?.(e.message));
     });
   });
   if (globalThis.document) {

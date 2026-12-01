@@ -13,7 +13,7 @@
 
 It shows the idiom for **a View contribution**: `contributes.menus.view` and a right-dock panel whose table rows run a command. Net colours are saved with the board, so applying a preset is a change: it asks only for `propose:edits`, submits a **guarded proposal** (`api.proposals.submit`) that names the value each colour replaces, and the user reviews it; it is one undo step.
 
-**API limitation.** AtriumAPI v1 does not return a board's `netColors` from `documents.get`, so the extension remembers what it last applied (`api.storage`) and guards with that. If a colour it set was changed elsewhere, the editor refuses the whole change instead of overwriting it, and the extension says so. A future API version that exposes `netColors` would remove this.
+**API limitation.** WaffleAPI v1 does not return a board's `netColors` from `documents.get`, so the extension remembers what it last applied (`api.storage`) and guards with that. If a colour it set was changed elsewhere, the editor refuses the whole change instead of overwriting it, and the extension says so. A future API version that exposes `netColors` would remove this.
 
 Scripts can apply ad-hoc rules: `api.commands.execute("netColours.apply", {rules: "GND*=#3f7fbf; V*=#c84f4f"})`.
 

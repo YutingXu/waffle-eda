@@ -2,9 +2,9 @@
 
 // TeX atom spacing and OpenType MATH layout. All display-list positions share one baseline,
 // in source ems. Cached commands carry original font GIDs and UTF-16 source ranges.
-globalThis.AtriumMath = (() => {
-  const F = globalThis.AtriumMathFont,
-    T = globalThis.AtriumMathTex;
+globalThis.WaffleMath = (() => {
+  const F = globalThis.WaffleMathFont,
+    T = globalThis.WaffleMathTex;
   const cache = new Map(),
     canvasPaths = new Map(),
     MAX_COMMANDS = 16000,

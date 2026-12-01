@@ -1,11 +1,11 @@
 "use strict";
 // Help › Troubleshooting › Frame Monitor. The callback clock and editor trace
 // listen only while the monitor is open, and the callback clock parks between bursts.
-globalThis.AtriumFrameMonitor = (() => {
+globalThis.WaffleFrameMonitor = (() => {
   const G = globalThis;
   const WINDOW_MS = 2000, REST_MS = 1000, UPDATE_MS = 250, LIMIT = 512;
   const CADENCE_WARMUP = 8, CADENCE_SETTLE = 12, CADENCE_SETTLE_MS = 500, CADENCE_TOLERANCE = .12;
-  const t = G.AtriumI18n?.define({
+  const t = G.WaffleI18n?.define({
     "frame.title": "Frame Monitor",
     "frame.close": "Close",
     "frame.measuring": "Sampling",
@@ -289,8 +289,8 @@ globalThis.AtriumFrameMonitor = (() => {
 
   let remove = null, opening = null;
   function mount(kit) {
-    const doc = G.document, power = G.AtriumPower;
-    const frameClock = G.AtriumIdle;
+    const doc = G.document, power = G.WafflePower;
+    const frameClock = G.WaffleIdle;
     const value = label => kit.propRow(label, "—");
     const cadence = value(t("frame.cadence")), interval = value(t("frame.intervals")), gaps = value(t("frame.gaps"));
     const draws = value(t("frame.draws")), draw = value(t("frame.draw_cpu")), commit = value(t("frame.commit_cpu"));
@@ -314,8 +314,8 @@ globalThis.AtriumFrameMonitor = (() => {
       event.preventDefault(); event.stopPropagation(); end();
     });
 
-    const number = new Intl.NumberFormat(G.AtriumI18n.locale(), {maximumFractionDigits: 1});
-    const int = new Intl.NumberFormat(G.AtriumI18n.locale(), {maximumFractionDigits: 0});
+    const number = new Intl.NumberFormat(G.WaffleI18n.locale(), {maximumFractionDigits: 1});
+    const int = new Intl.NumberFormat(G.WaffleI18n.locale(), {maximumFractionDigits: 0});
     const set = (node, text) => { if (node.textContent !== text) node.textContent = text; };
     const cell = (row, text) => set(row.lastElementChild, text ?? "—");
     const cpu = stat => stat?.p95 != null ? t("frame.sample_ms", {value: number.format(stat.p95)}) :
@@ -323,7 +323,7 @@ globalThis.AtriumFrameMonitor = (() => {
     const ms = value => Number.isFinite(value) ? number.format(value) : "—";
     const longest = row => Math.max(row.queueP95 ?? -1, row.runP95 ?? -1, row.endToEndP95 ?? -1);
     function publishActivity() {
-      const rows = G.AtriumDiagnostics?.performanceSnapshot?.()?.rows ?? [];
+      const rows = G.WaffleDiagnostics?.performanceSnapshot?.()?.rows ?? [];
       const shown = rows.filter(row => Object.hasOwn(componentLabels, row.component) && Object.hasOwn(operationLabels, row.operation))
         .sort((a, b) => longest(b) - longest(a)).slice(0, activityRows.length);
       if (activity.hidden !== !shown.length) activity.hidden = !shown.length;
@@ -347,14 +347,14 @@ globalThis.AtriumFrameMonitor = (() => {
       cell(draw, cpu(sample.draw)); cell(commit, cpu(sample.commit)); cell(task, cpu(sample.task)); cell(wheel, cpu(sample.wheel));
       if (state === "paused") activity.hidden = true;
       else {
-        G.AtriumDiagnostics?.performance?.frame?.({
+        G.WaffleDiagnostics?.performance?.frame?.({
           drawCpuP95: sample.draw?.p95, wheelToDrawP95: sample.wheel?.p95, wheelTail: sample.wheel?.tail,
           commitCpuP95: sample.commit?.p95, followUpCpuP95: sample.task?.p95, callbackIntervalP95: p95
         });
         publishActivity();
       }
     }
-    const nav = G.AtriumNavHost;
+    const nav = G.WaffleNavHost;
     const sampler = createSampler({
       now: () => performance.now(), timeOrigin: performance.timeOrigin,
       request: frameClock.sampleFrame, cancel: frameClock.cancelSample, publish, publishActivity,
@@ -373,8 +373,8 @@ globalThis.AtriumFrameMonitor = (() => {
       if (visible) {
         G.__waffleFrameTrace = sampler.trace;
         if (!lease) {
-          lease = G.AtriumDiagnostics?.startPerformance?.();
-          const recorder = G.AtriumDiagnostics?.performance;
+          lease = G.WaffleDiagnostics?.startPerformance?.();
+          const recorder = G.WaffleDiagnostics?.performance;
           // The sampler starts a new window after showing. A separate lease may still hold the old summary.
           recorder?.resetFrame?.();
           offActivity = recorder?.onChange?.(sampler.refreshActivity);
@@ -399,7 +399,7 @@ globalThis.AtriumFrameMonitor = (() => {
       const focused = panel.contains(doc.activeElement);
       panel.remove(); remove = null;
       menu?.setAttribute("aria-checked", "false");
-      if (focused) G.AtriumShell?.focusEditor?.();
+      if (focused) G.WaffleShell?.focusEditor?.();
     }
     publish({state: "paused"});
     doc.body.append(panel);
@@ -415,15 +415,15 @@ globalThis.AtriumFrameMonitor = (() => {
     const ticket = {};
     opening = ticket;
     try {
-      const kit = G.AtriumUIKit || await G.AtriumLazy.need("AtriumUIKit", {measure:false});
+      const kit = G.WaffleUIKit || await G.WaffleLazy.need("WaffleUIKit", {measure:false});
       if (opening === ticket) remove = mount(kit);
     } catch {
-      if (opening === ticket) G.AtriumNavHost?.info?.(t("frame.load_failed"));
+      if (opening === ticket) G.WaffleNavHost?.info?.(t("frame.load_failed"));
     } finally {
       if (opening === ticket) opening = null;
     }
   }
 
-  G.AtriumNavHost?.registerAction("frame-monitor", toggle);
+  G.WaffleNavHost?.registerAction("frame-monitor", toggle);
   return Object.freeze({createSampler});
 })();

@@ -15,22 +15,22 @@ async function routeSuggestionWorker(browser) {
     await page.goto(app.url);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.evaluate(async () => {
-      await AtriumLazy.need(["AtriumRules", "AtriumDesignQuery"]);
-      const host = AtriumNavHost, project = host.project();
+      await WaffleLazy.need(["WaffleRules", "WaffleDesignQuery"]);
+      const host = WaffleNavHost, project = host.project();
       await host.selectDocument(project.documents.find(doc => doc.kind === "pcb").id);
-      AtriumPower.setMode("off");
-      AtriumPrefs.set("routing.suggest", false);
-      AtriumPrefs.set("routing.suggestOn", "hover");
+      WafflePower.setMode("off");
+      WafflePrefs.set("routing.suggest", false);
+      WafflePrefs.set("routing.suggestOn", "hover");
       const board = host.doc();
       host.edit(() => {
         board.outline = [[0, 0], [24, 0], [24, 14], [0, 14]];
         board.items = [4, 20].map((x, i) => ({id:`suggestion-pad-${i}`, kind:"pad", number:"1", x, y:7,
           net:"Worker scope", layer:"Top", shape:"round", w:1, h:1, drill:0}));
-        const rules = AtriumRules.create(), width = rules.list.find(rule => rule.type === "width");
+        const rules = WaffleRules.create(), width = rules.list.find(rule => rule.type === "width");
         width.priority = 2;
         rules.list.push({...width, id:"suggestion-width", name:"Worker scope width", priority:1,
-          scope:AtriumDesignQueryRecord.selector("net", "Worker scope"), min:.38, preferred:.38, max:.38});
-        AtriumRules.store(board, project, rules);
+          scope:WaffleDesignQueryRecord.selector("net", "Worker scope"), min:.38, preferred:.38, max:.38});
+        WaffleRules.store(board, project, rules);
       });
       host.view().fit(board, host.defs(), "board");
       host.redraw();
@@ -41,12 +41,12 @@ async function routeSuggestionWorker(browser) {
       await route.locator(`[data-action="${action}"]:visible`).click();
     };
     await menu("route");
-    await page.waitForFunction(() => AtriumNavHost.tool() === "route" && globalThis.AtriumRouteSuggest?._state.installed);
-    const disabled = await page.evaluate(() => AtriumRouteSuggest.debug());
+    await page.waitForFunction(() => WaffleNavHost.tool() === "route" && globalThis.WaffleRouteSuggest?._state.installed);
+    const disabled = await page.evaluate(() => WaffleRouteSuggest.debug());
     assert.equal(disabled.worker, "none", "arming the tool creates no idle worker");
     const hover = async () => {
       const point = await page.evaluate(() => {
-        const host = AtriumNavHost, box = host.canvas().getBoundingClientRect();
+        const host = WaffleNavHost, box = host.canvas().getBoundingClientRect();
         const wire = host.connections().airwires.find(wire => wire.net === "Worker scope");
         const middle = wire.from.map((coordinate, i) => (coordinate + wire.to[i]) / 2);
         const [x, y] = host.view().worldToScreen(middle);
@@ -57,18 +57,18 @@ async function routeSuggestionWorker(browser) {
     await hover();
     await page.clock.runFor(80); // Hold over a real connection past the suggestion debounce.
     assert.deepEqual(await page.evaluate(() => {
-      const {worker, last, visible} = AtriumRouteSuggest.debug();
+      const {worker, last, visible} = WaffleRouteSuggest.debug();
       return {worker, last, visible};
     }), {worker:"none", last:null, visible:false}, "disabled suggestions leave the worker dormant");
 
     await menu("route-suggest-toggle");
-    assert.equal(await page.evaluate(() => AtriumPrefs.get("routing.suggest")), true);
+    assert.equal(await page.evaluate(() => WafflePrefs.get("routing.suggest")), true);
     await hover();
     await page.waitForFunction(() => {
-      const result = AtriumRouteSuggest.debug();
+      const result = WaffleRouteSuggest.debug();
       return result.worker === "ready" && result.latency.n > 0 && result.query?.net === "Worker scope";
     });
-    const first = await page.evaluate(() => AtriumRouteSuggest.current());
+    const first = await page.evaluate(() => WaffleRouteSuggest.current());
     assert.ok(first.legs.length > 0);
     assert.ok(first.legs.every(leg => Math.abs(leg.width - .38) < 1e-7), "the worker honors the native net-scoped width rule");
     assert.deepEqual(errors, []);
@@ -101,7 +101,7 @@ module.exports = async function routingPolish(browser, {audit} = {}) {
       await m.locator('[data-action="' + action + '"]:visible').click();
     };
     const world = p => page.evaluate(p => {
-      const h = AtriumNavHost, b = h.canvas().getBoundingClientRect(), xy = h.view().worldToScreen(p);
+      const h = WaffleNavHost, b = h.canvas().getBoundingClientRect(), xy = h.view().worldToScreen(p);
       return [b.left + xy[0], b.top + xy[1]];
     }, p);
     const put = async (p, click = false) => { const xy = await world(p); await page.mouse.move(...xy); if (click) await page.mouse.click(...xy); };
@@ -151,11 +151,11 @@ module.exports = async function routingPolish(browser, {audit} = {}) {
       await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
       await page.locator("#doc-name").filter({hasText: "Sensor board"}).waitFor();
       await page.evaluate(async theme => {
-        await AtriumLazy.need(["AtriumLength", "AtriumPrefs", "AtriumCamera"]);
-        const h = AtriumNavHost, project = h.project();
+        await WaffleLazy.need(["WaffleLength", "WafflePrefs", "WaffleCamera"]);
+        const h = WaffleNavHost, project = h.project();
         h.selectDocument(project.documents.find(d => d.kind === "pcb").id);
         const board = h.doc();
-        AtriumTheme.set({preset: theme, followSystem: false}, {persist: false});
+        WaffleTheme.set({preset: theme, followSystem: false}, {persist: false});
         h.edit(() => {
           board.name = "Timing coupon"; project.name = "Routing study";
           board.grid = .1; board.outline = [[-3, -4], [37, -4], [37, 15], [-3, 15]];
@@ -168,32 +168,32 @@ module.exports = async function routingPolish(browser, {audit} = {}) {
             ...Array.from({length: 5}, (_, k) => pad("end-" + k, k === 2 ? "ENTRY" : "PIN" + k, 33 + (k - 2) * .4, -2, .2, .8))];
           board.lengthTuning = {version: 1, targets: {}, groups: [{name: "Sampling clock", members: ["CLK_P", "CLK_N", "REF"], basis: "delay", delayTolerance: .1, pairDelayTolerance: .1},
             {name: "Constrained bus", members: ["CLK_P", "REF"], target: 33, tolerance: .02}]};
-          const set = AtriumRules.create();
+          const set = WaffleRules.create();
           const width = set.list.find(r => r.type === "width"); Object.assign(width, {min: .2, preferred: .35, max: 1});
           Object.assign(set.list.find(r => r.type === "clearance"), {gap: .15});
           Object.assign(set.list.find(r => r.type === "diffPairsRouting"), {widthMin: .15, widthPreferred: .15, gapMin: .25, gapPreferred: .25, maxUncoupled: 20});
-          set.diffPairs = [{name: "CLK", positive: "CLK_P", negative: "CLK_N"}]; AtriumRules.store(board, project, set);
+          set.diffPairs = [{name: "CLK", positive: "CLK_P", negative: "CLK_N"}]; WaffleRules.store(board, project, set);
         });
         h.select([]); h.view().fit(board, h.defs(), "board"); h.redraw();
       }, theme);
       const primary = await page.evaluate(theme => {
-        AtriumPower.setMode(theme === "light" ? "always" : "off");
-        AtriumKeymap.setBindings("diffpair-retrace", ["Mod+Alt+G"]);
-        return AtriumKeymap.mac ? "Meta" : "Control";
+        WafflePower.setMode(theme === "light" ? "always" : "off");
+        WaffleKeymap.setBindings("diffpair-retrace", ["Mod+Alt+G"]);
+        return WaffleKeymap.mac ? "Meta" : "Control";
       }, theme);
       assert.equal(routingLoads, 0, "reading the board leaves the routing UI unloaded");
       await canvas.focus();
       await page.keyboard.press(primary + "+Alt+g");
-      await page.waitForFunction(() => AtriumNavHost.tool() === "pick-point");
+      await page.waitForFunction(() => WaffleNavHost.tool() === "pick-point");
       if (theme === "light") {
         await put([10, 6.6], true);
         await page.getByRole("dialog", {name: /^Retrace gap/}).waitFor();
       }
       await page.keyboard.press("Escape");
-      await page.waitForFunction(() => AtriumNavHost.tool() === "select");
+      await page.waitForFunction(() => WaffleNavHost.tool() === "select");
       await page.evaluate(() => {
-        AtriumKeymap.resetCommand("diffpair-retrace");
-        AtriumNavHost.select(["CLK_P", "CLK_N"]);
+        WaffleKeymap.resetCommand("diffpair-retrace");
+        WaffleNavHost.select(["CLK_P", "CLK_N"]);
       });
       const routeMenu = page.locator('details[data-menu="route"]');
       await routeMenu.locator(":scope > summary").click();
@@ -203,7 +203,7 @@ module.exports = async function routingPolish(browser, {audit} = {}) {
       await page.keyboard.press("Enter");
       await page.waitForFunction(() => document.querySelector("#status").textContent.startsWith("Enter min"));
       const warm = await page.evaluate(() => {
-        const h = AtriumNavHost, receipt = [], items = () => JSON.stringify(h.doc().items);
+        const h = WaffleNavHost, receipt = [], items = () => JSON.stringify(h.doc().items);
         h.act("diffpair-gloss"); receipt.push(document.querySelector("#status").textContent);
         const original = items(), count = h.doc().items.length;
         for (const action of ["route-tabs", "route-tabs-trapezoid"]) {
@@ -213,7 +213,7 @@ module.exports = async function routingPolish(browser, {audit} = {}) {
           h.act("undo");
           receipt.push(items() === original);
         }
-        h.select([]); AtriumPower.setMode("auto");
+        h.select([]); WafflePower.setMode("auto");
         return receipt;
       });
       assert.match(warm[0], /smooth/i);
@@ -230,10 +230,10 @@ module.exports = async function routingPolish(browser, {audit} = {}) {
       await closePrefs(d);
       const routeToPad = async enabled => {
         await menu("route", "route"); await put([33, 4], true); await put([33, -2]);
-        await page.waitForFunction(() => !!AtriumNavHost.routeSessionNow() && !!AtriumNavHost.liveRoute()?.preview);
+        await page.waitForFunction(() => !!WaffleNavHost.routeSessionNow() && !!WaffleNavHost.liveRoute()?.preview);
         await settle();
         const r = await page.evaluate(() => {
-          const h = AtriumNavHost, p = h.liveRoute().preview;
+          const h = WaffleNavHost, p = h.liveRoute().preview;
           return {corner: h.routeSessionNow().state.corner, reached: p.reached, neck: p.preview.find(x => x.neck)?.width};
         });
         assert.equal(r.corner, "90", "the chosen corner starts the route"); assert.equal(r.reached, enabled, JSON.stringify(r));
@@ -246,9 +246,9 @@ module.exports = async function routingPolish(browser, {audit} = {}) {
       // A fixed starting corner can still be cycled before or after placing the first anchor.
       await menu("route", "route"); await canvas.focus(); await page.keyboard.press("Shift+Space");
       await put([33, 4], true); await settle();
-      assert.equal(await page.evaluate(() => AtriumNavHost.routeSessionNow().state.corner), "90arc");
+      assert.equal(await page.evaluate(() => WaffleNavHost.routeSessionNow().state.corner), "90arc");
       await page.keyboard.press("Shift+Space");
-      assert.equal(await page.evaluate(() => AtriumNavHost.routeSessionNow().state.corner), "any");
+      assert.equal(await page.evaluate(() => WaffleNavHost.routeSessionNow().state.corner), "any");
       await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
       d = await prefs();
       await d.getByLabel("Starting corner style", {exact:true}).selectOption("45arc"); await d.getByLabel("Neck down at pads", {exact:true}).check();
@@ -258,7 +258,7 @@ module.exports = async function routingPolish(browser, {audit} = {}) {
       assert.equal(values["routing.cornerStyle"], "45arc"); assert.equal(values["routing.jitterTolerance"], 150);
 
       await page.evaluate(() => {
-        const h = AtriumNavHost, v = h.view(), c = h.canvas();
+        const h = WaffleNavHost, v = h.view(), c = h.canvas();
         v.zoom(1.55);
         const [x, y] = v.worldToScreen([13, 4.8]); v.pan(c.clientWidth / 2 - x, c.clientHeight / 2 - y); h.redraw();
       });
@@ -278,17 +278,17 @@ module.exports = async function routingPolish(browser, {audit} = {}) {
         assert.ok(await canvas.evaluate(c => c === document.activeElement), "Tab properties return focus to the board");
       };
       await configure("trombone", "2", "50");
-      let gauge = await page.evaluate(() => AtriumNavHost.liveTune().overlay.gauge);
+      let gauge = await page.evaluate(() => WaffleNavHost.liveTune().overlay.gauge);
       assert.equal(gauge.style, "Trombone"); assert.ok(gauge.length < 32 && gauge.status === "short");
       await shot("trombone");
       await configure("accordion", "1.05", "75");
-      gauge = await page.evaluate(() => AtriumNavHost.liveTune().overlay.gauge);
+      gauge = await page.evaluate(() => WaffleNavHost.liveTune().overlay.gauge);
       assert.equal(gauge.status, "within"); assert.equal(gauge.style, "Accordion");
       await shot("accordion"); await put([19, 4.8], true); await page.keyboard.press("Escape");
-      assert.ok(await page.evaluate(() => Math.abs(AtriumLength.netLength(AtriumNavHost.doc(), AtriumNavHost.defs(), "DATA0").length - 36) < .02));
+      assert.ok(await page.evaluate(() => Math.abs(WaffleLength.netLength(WaffleNavHost.doc(), WaffleNavHost.defs(), "DATA0").length - 36) < .02));
 
       // Match the time group in one click, then check that one Undo restores every leg.
-      const before = await page.evaluate(() => JSON.stringify(AtriumNavHost.doc().items.filter(i => ["CLK_P", "CLK_N"].includes(i.id))));
+      const before = await page.evaluate(() => JSON.stringify(WaffleNavHost.doc().items.filter(i => ["CLK_P", "CLK_N"].includes(i.id))));
       await menu("route", "length");
       const manager = page.getByRole("dialog", {name: "Length tuning", exact: true});
       await manager.getByRole("searchbox").fill("Sampling clock");
@@ -303,10 +303,10 @@ module.exports = async function routingPolish(browser, {audit} = {}) {
       if (audit) await audit(page, theme + " tuned Length Manager");
       assert.equal(await group.getByRole("columnheader", {name: "Locate", exact: true}).count(), 1);
       await shot("group"); await page.keyboard.press("Escape");
-      const serialize = () => page.evaluate(() => JSON.stringify(AtriumNavHost.doc().items));
+      const serialize = () => page.evaluate(() => JSON.stringify(WaffleNavHost.doc().items));
       const applied = await serialize();
       await menu("edit", "undo");
-      assert.equal(await page.evaluate(() => JSON.stringify(AtriumNavHost.doc().items.filter(i => ["CLK_P", "CLK_N"].includes(i.id)))), before);
+      assert.equal(await page.evaluate(() => JSON.stringify(WaffleNavHost.doc().items.filter(i => ["CLK_P", "CLK_N"].includes(i.id)))), before);
       const restored = await serialize();
       await menu("route", "length");
       await manager.getByRole("searchbox").fill("Constrained bus");
@@ -320,16 +320,16 @@ module.exports = async function routingPolish(browser, {audit} = {}) {
       assert.equal(await serialize(), applied);
       // A three-via coupon reproduces a diagonal jog from the dense-board cursor sweep.
       await page.evaluate(() => {
-        const h = AtriumNavHost, board = h.doc(), project = h.project();
+        const h = WaffleNavHost, board = h.doc(), project = h.project();
         h.edit(() => {
           const via = (id, net, x, y) => ({id, net, kind: "via", x, y, diameter: .6, drill: .3, layer: "Multi"});
           board.name = "Breakout coupon"; board.grid = .01; board.outline = [[3, 0], [12.6, 0], [12.6, 8.4], [3, 8.4]];
           board.items = [via("start", "CLOCK", 9, 2), via("a", "A", 6.94, 3.72), via("b", "B", 7.14, 5.13)];
           board.lengthTuning = {version: 1, targets: {}, groups: []};
-          const rules = AtriumRules.create();
+          const rules = WaffleRules.create();
           Object.assign(rules.list.find(r => r.type === "width"), {min: .25, preferred: .25, max: .25});
           Object.assign(rules.list.find(r => r.type === "clearance"), {gap: .2});
-          AtriumRules.store(board, project, rules);
+          WaffleRules.store(board, project, rules);
         });
         h.select([]); h.view().fit(board, h.defs(), "board"); h.redraw();
       });
@@ -337,17 +337,17 @@ module.exports = async function routingPolish(browser, {audit} = {}) {
       await setJitter(d, 100); await closePrefs(d);
       await menu("route", "route"); await put([9, 2], true); await put([6.61, 6.4]); await settle();
       const trace = await page.evaluate(() => {
-        const head = AtriumNavHost.liveRoute().preview;
+        const head = WaffleNavHost.liveRoute().preview;
         return {status: head.status, points: head.preview.find(x => x.head).points};
       });
       assert.equal(trace.status, "ok"); assert.ok(trace.points.length >= 4 && trace.points.length < 8);
       const dirs = trace.points.slice(1).map((p, i) => (8 + Math.round(Math.atan2(p[1] - trace.points[i][1], p[0] - trace.points[i][0]) * 4 / Math.PI)) % 8);
       for (let i = 1; i < dirs.length - 1; i++) assert.ok(!(dirs[i - 1] % 2 && dirs[i - 1] === dirs[i + 1]), "parallel diagonal jog on live head");
       await shot("gloss"); await put([6.61, 6.4], true); await page.keyboard.press("Escape");
-      assert.ok(await page.evaluate(() => AtriumNavHost.doc().items.some(i => i.kind === "track" && i.net === "CLOCK" && i.points.length >= 4)));
+      assert.ok(await page.evaluate(() => WaffleNavHost.doc().items.some(i => i.kind === "track" && i.net === "CLOCK" && i.points.length >= 4)));
       await page.keyboard.press("Escape");
       await page.evaluate(() => {
-        const h = AtriumNavHost, board = h.doc();
+        const h = WaffleNavHost, board = h.doc();
         h.edit(() => {
           board.grid = .01; board.outline = [[-2, -3.5], [12, -3.5], [12, 3.5], [-2, 3.5]];
           board.items = [{id: "source", kind: "pad", number: "1", net: "CLOCK", x: 0, y: 0, w: .3, h: .3, layer: "Top", shape: "round"},
@@ -363,7 +363,7 @@ module.exports = async function routingPolish(browser, {audit} = {}) {
         for (let i = 0; i < 14; i++) {
           await put([8 + i / 30, i % 2 ? .05 : -.05]); await settle();
           const side = await page.evaluate(() => {
-            const pts = AtriumNavHost.liveRoute().preview.preview.find(x => x.head).points;
+            const pts = WaffleNavHost.liveRoute().preview.preview.find(x => x.head).points;
             let area = 0;
             for (let j = 1; j < pts.length; j++) area += pts[j - 1][0] * pts[j][1] - pts[j][0] * pts[j - 1][1];
             return Math.sign(area);
@@ -376,7 +376,7 @@ module.exports = async function routingPolish(browser, {audit} = {}) {
       assert.equal(await changes(100), 0); assert.ok(await changes(0) >= 10);
       await require("./browser-routing-sessions.js")(page);
       if (theme === "light") {
-        await page.evaluate(() => AtriumI18n.setLocale("en-XA"));
+        await page.evaluate(() => WaffleI18n.setLocale("en-XA"));
         await menu("route", "length");
         await page.waitForFunction(() => {
           const option = document.querySelector('.length-tools option[value="accordion"]');
@@ -389,7 +389,7 @@ module.exports = async function routingPolish(browser, {audit} = {}) {
       assert.deepEqual(errors, []);
       console.log("PASS routing preferences, live trombone/accordion, one-click delay match, rejected group, Undo/Redo and live diagonal gloss (" + theme + ")");
     } catch (error) {
-      console.error(await page.evaluate(() => ({status: document.querySelector("#status")?.textContent, tool: AtriumNavHost.tool(), live: AtriumNavHost.liveTune()?.net, dialogs: [...document.querySelectorAll("dialog[open]")].map(d => d.getAttribute("aria-label")), route: AtriumNavHost.routeSessionNow()?.state, focus: document.activeElement?.id})));
+      console.error(await page.evaluate(() => ({status: document.querySelector("#status")?.textContent, tool: WaffleNavHost.tool(), live: WaffleNavHost.liveTune()?.net, dialogs: [...document.querySelectorAll("dialog[open]")].map(d => d.getAttribute("aria-label")), route: WaffleNavHost.routeSessionNow()?.state, focus: document.activeElement?.id})));
       throw error;
     } finally { await page.close(); }
   }

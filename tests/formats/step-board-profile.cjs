@@ -6,14 +6,14 @@ for (const name of ["pcb-appearance", "board-shape", "stackup", "fab-outputs", "
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 }
 
-const S = AtriumBoardShape, STEP = AtriumSTEP;
+const S = WaffleBoardShape, STEP = WaffleSTEP;
 const center = [29.5, -17.25], radius = 3;
 const rectangle = S.rect({x: 10, y: -6, width: 48, height: 24, corners: {bl: {style: "radius", size: 4}}});
 const date = new Date("2025-01-01T00:00:00Z");
 const yUp = ([x, y]) => [x, -y];
 
 function openProfile(shape, region) {
-  const project = Atrium.project("PCB profile");
+  const project = Waffle.project("PCB profile");
   const board = project.documents.find(doc => doc.kind === "pcb");
   S.apply(board, shape, "wizard");
   if (region) {
@@ -21,14 +21,14 @@ function openProfile(shape, region) {
     board.boardShape.cutoutRegions = {0: {...region, sig: S.signature(S.flattenContour(cutout))}};
   }
   board.origin = [7.25, -3.5];
-  const native = nativeRoundTrip(Atrium.validate(project));
+  const native = nativeRoundTrip(Waffle.validate(project));
   const reopened = native.documents.find(doc => doc.id === board.id);
   assert.deepEqual(reopened.boardShape, board.boardShape, "native members retain the authored arcs and profile region");
   return {native, board: reopened};
 }
 
 function gerber(native, board, origin = "absolute") {
-  const result = AtriumFabOutputs.build(native, board, {date, units: "mm", format: "4:6", origin});
+  const result = WaffleFabOutputs.build(native, board, {date, units: "mm", format: "4:6", origin});
   const text = result.files.find(file => file.name.endsWith(".GM1")).content;
   return {text, film: parseGerber(text)};
 }
@@ -36,7 +36,7 @@ function gerber(native, board, origin = "absolute") {
 function step(native, board) {
   const {data} = STEP.build(native, board, {components: false});
   const parsed = STEP.parse(data);
-  return {data, entities: Array.from(parsed.entities.values()), imported: AtriumSTEPImport.tessellate(data)};
+  return {data, entities: Array.from(parsed.entities.values()), imported: WaffleSTEPImport.tessellate(data)};
 }
 
 function filmContains(film, [x, y]) {
@@ -166,7 +166,7 @@ function radii(entities) {
 
 const {F2, F6, C1, assertFlatten} = require("../support/a1-geometry.cjs");
 const {pointSeg} = require("../support/segment-distance.cjs");
-const curves = AtriumGeometryCurves;
+const curves = WaffleGeometryCurves;
 assertFlatten(curves.flatten);
 assert.throws(() => curves.flatten([C1.arc], 1e-15), /point budget/);
 
@@ -190,9 +190,9 @@ assert.throws(() => curves.flatten([C1.arc, {kind: "line", a: [-6.5, 0], b: [6, 
 
 {
   const {native, board} = openProfile(S.rect({x:-18, y:12, width:36, height:24}));
-  const layers = AtriumStackup.build(["Signal","Signal","Signal","Signal"]).layers;
+  const layers = WaffleStackup.build(["Signal","Signal","Signal","Signal"]).layers;
   layers.filter(row => row.type === "Dielectric").forEach((row, i) => { row.thickness = [.53,.5,.5][i]; });
-  layers.filter(AtriumStackup.isCopper).forEach(row => { row.thickness = F6.externalCopper; });
+  layers.filter(WaffleStackup.isCopper).forEach(row => { row.thickness = F6.externalCopper; });
   board.stackup = {version:1, layers};
   const pad = (id,x,delta) => ({id,kind:"pad",x,y:0,w:F6.diameter,h:F6.diameter,shape:"round",layer:"Multi",drill:F6.drill,plated:true,...delta});
   const points = [[1.8,-1.3],[12.4,-1.3],[12.4,1.3],[1.8,1.3]];
@@ -200,7 +200,7 @@ assert.throws(() => curves.flatten([C1.arc, {kind: "line", a: [-6.5, 0], b: [6, 
     {id:"blind",kind:"via",x:11,y:0,diameter:1,drill:.5,fromLayer:"Top",toLayer:"Inner 1"},
     ...["Top","Inner 2","Bottom"].map(layer => ({id:"stock "+layer,kind:"graphic",layer,fill:true,closed:true,points})));
   const output = STEP.build(native, board, {components:false,copper:true,holes:true}).data;
-  const mesh = AtriumSTEPImport.tessellate(output);
+  const mesh = WaffleSTEPImport.tessellate(output);
   for (const z of [F6.dielectric+F6.externalCopper,-F6.externalCopper])
     assert.deepEqual([[3,-.65],[3,-1.1],[7,0],[7,-.7],[11,0]].map(p => meshContains(mesh,p,z)), [false,true,false,true,z<0]);
   assert.equal(mesh.stats.skipped,0);
@@ -212,27 +212,27 @@ function strokeHit(film, width, point) {
 }
 
 {
-  const base = {...F2.track, id: Atrium.id(), layer: "Top"};
+  const base = {...F2.track, id: Waffle.id(), layer: "Top"};
   const outline = S.rect({x: -22, y: 18, width: 44, height: 36});
   let authoredStep;
   for (const [name, track, curved] of [
     ["authored arc", base, true],
-    ["dense projection", {...base, points: Atrium.arcProjection(base.arc, 6)}, true],
+    ["dense projection", {...base, points: Waffle.arcProjection(base.arc, 6)}, true],
     ["stale arc", {...base, arc: {...base.arc, end: F2.staleEnd}}, false],
     ["bare flag", {...base, arc: true}, false],
     ["chord only", {...base, arc: undefined}, false]
   ]) {
-    const design = Atrium.project("F2 curved trace"), original = design.documents.find(doc => doc.kind === "pcb");
+    const design = Waffle.project("F2 curved trace"), original = design.documents.find(doc => doc.kind === "pcb");
     S.apply(original, outline, "wizard");
     original.items.push(track);
-    const native = nativeRoundTrip(Atrium.validate(design)), board = native.documents.find(doc => doc.id === original.id);
+    const native = nativeRoundTrip(Waffle.validate(design)), board = native.documents.find(doc => doc.id === original.id);
     const reopened = board.items.find(item => item.id === track.id);
-    const F = AtriumFormat2, M = AtriumFormat2Model, saved = M.fromEditor(design).files.find(row => row.path.endsWith(".wpcb")).file;
+    const F = WaffleFormat2, M = WaffleFormat2Model, saved = M.fromEditor(design).files.find(row => row.path.endsWith(".wpcb")).file;
     const resaved = F.edit(saved, M.documentEdits(saved, board, {put: [reopened]}));
     assert.deepEqual(F.serialize(resaved), F.serialize(saved), name + " native board bytes");
     assert.deepEqual(reopened.arc, track.arc, name + " native arc");
     assert.deepEqual(reopened.points, track.points.map(point => point.map(S.roundScalar)), name + " native projection");
-    const result = AtriumFabOutputs.build(native, board, {date, units: "mm", format: "4:6", origin: "absolute"});
+    const result = WaffleFabOutputs.build(native, board, {date, units: "mm", format: "4:6", origin: "absolute"});
     const points = [F2.inside, F2.outside].map(yUp), occupied = [curved, !curved];
     for (const [ext, width] of [["GTL", 0.8], ["GTS", 1.2], ["GTP", 0.5]]) {
       const file = result.files.find(file => file.name.endsWith("." + ext));
@@ -241,7 +241,7 @@ function strokeHit(film, width, point) {
       assert.deepEqual(points.map(point => strokeHit(film, width, point)), occupied, name + " " + ext + " occupancy");
     }
     const options = {components: false, copper: true};
-    const stepData = STEP.build(native, board, options).data, exported = AtriumSTEPImport.tessellate(stepData);
+    const stepData = STEP.build(native, board, options).data, exported = WaffleSTEPImport.tessellate(stepData);
     assert.deepEqual(points.map(point => meshContains(exported, point)), occupied, name + " STEP copper cap");
     if (name === "authored arc") authoredStep = stepData;
     if (name === "dense projection") assert.equal(stepData, authoredStep, "stored sampling does not affect exact STEP output");
@@ -264,9 +264,9 @@ for (const [arc, width, points, expected] of [
   [{...F2.track.arc, end: 0, ccw: false}, 1.2, [[0, 0], [0, 6]], [false, true]],
   [F2.track.arc, 13, [[0, 0], [0, 1.5], [0, 3]], [true, true, false]]
 ]) {
-  const design = Atrium.project("Curved stroke"), board = design.documents.find(doc => doc.kind === "pcb");
+  const design = Waffle.project("Curved stroke"), board = design.documents.find(doc => doc.kind === "pcb");
   S.apply(board, S.rect({x: -22, y: 18, width: 44, height: 36}), "wizard");
-  board.items.push({...F2.track, id: "track", layer: "Top", width, arc, points: Atrium.arcProjection(arc)});
+  board.items.push({...F2.track, id: "track", layer: "Top", width, arc, points: Waffle.arcProjection(arc)});
   const model = STEP.model(design, board, {components: false, copper: true}), mesh = STEP.mesh(model);
   assert.deepEqual(mesh.layerWarnings, []);
   assert.deepEqual(points.map(point => meshContains(mesh, yUp(point), model.board.z1 + .035)), expected);

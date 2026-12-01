@@ -3,7 +3,7 @@
 // feature checks, rasterisers, keyhole bridging and a 2000 x 2000 benchmark.
 const assert=require("node:assert/strict");
 require("../../app/core/model.js");require("../../app/canvas/vectorize.js");require("../../app/editor/logo-creator.js");
-const V=AtriumVectorize,L=AtriumLogo;
+const V=WaffleVectorize,L=WaffleLogo;
 const now=()=>typeof performance!=="undefined"?performance.now():Date.now();
 
 // RGBA image filled by a coverage function cov(x, y) in [0, 1] sampled with
@@ -167,7 +167,7 @@ const near=(a,b,rel,msg)=>assert.ok(Math.abs(a-b)<=rel*Math.abs(b),msg+": "+a+" 
   const clean=L.process(img,{width:24,minFeature:.15,tolerance:.3,enforce:true});
   assert.equal(clean.trace.polygons.length,1);
   // Model validation accepts the grouped graphics.
-  const p=Atrium.project("Logo",[]),pcb=p.documents.find(d=>d.kind==="pcb");pcb.items.push(...top.items);Atrium.validate(p);
+  const p=Waffle.project("Logo",[]),pcb=p.documents.find(d=>d.kind==="pcb");pcb.items.push(...top.items);Waffle.validate(p);
 }
 
 // ---- Benchmark: 2000 x 2000 --------------------------------------------------

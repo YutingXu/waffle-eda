@@ -1,8 +1,8 @@
 "use strict";
 
-globalThis.AtriumPrefsControls = (() => {
+globalThis.WafflePrefsControls = (() => {
   const doc = globalThis.document;
-  const t = AtriumI18n.define({
+  const t = WaffleI18n.define({
     "prefs.units_key_help": "Press {shortcut} on the canvas to switch units.",
     "prefs.ratsnest_key_help": "Press {shortcut} on the board to show or hide them.",
     "prefs.imported_settings": "Imported settings",
@@ -18,18 +18,18 @@ globalThis.AtriumPrefsControls = (() => {
   ];
   function keyHelp(help, action, kind, id) {
     if (!help) return;
-    const binding = globalThis.AtriumKeymap?.hintKey(action, kind ?? globalThis.AtriumNavHost?.doc?.()?.kind);
+    const binding = globalThis.WaffleKeymap?.hintKey(action, kind ?? globalThis.WaffleNavHost?.doc?.()?.kind);
     help.dataset.plain ??= help.textContent;
     if (!binding) { help.textContent = help.dataset.plain; return; }
     help.classList.add("no-i18n");
     const marker = "\uFFFC";
     const [before, after] = t(id, {shortcut:marker}).split(marker);
-    help.replaceChildren(before, AtriumShortcut.render(binding, {variant:"inline-keycap"}), after ?? "");
+    help.replaceChildren(before, WaffleShortcut.render(binding, {variant:"inline-keycap"}), after ?? "");
   }
   const refreshKeyHelp = (root = doc.querySelector(".prf-dialog[open]")) => {
     if (root) for (const [selector, ...rest] of KEY_HELP) keyHelp(root.querySelector(selector), ...rest);
   };
-  globalThis.AtriumKeymap?.onChange(() => refreshKeyHelp());
+  globalThis.WaffleKeymap?.onChange(() => refreshKeyHelp());
   new MutationObserver(() => refreshKeyHelp()).observe(doc.documentElement, {attributes:true, attributeFilter:["lang"]});
 
   // The confirmation for held switches (F8): unticked boxes; only ticked ones are turned on.
@@ -47,7 +47,7 @@ globalThis.AtriumPrefsControls = (() => {
     const note = doc.createElement("p"), accept = t("prefs.turn_on_ticked");
     note.className = "prf-note";
     note.textContent = t("prefs.the_imported_file_also_asks_to_turn_on_these_set");
-    const dialog = AtriumShell.dialog({title:t("prefs.turn_these_on"), label:t("prefs.imported_settings"),
+    const dialog = WaffleShell.dialog({title:t("prefs.turn_these_on"), label:t("prefs.imported_settings"),
       className:"prf-held", body:[note, ...boxes],
       actions:[{label:t("prefs.keep_off")}, {label:accept, primary:true, default:false}]});
     if (await dialog.done !== accept) return [];
@@ -110,7 +110,7 @@ globalThis.AtriumPrefsControls = (() => {
         input.placeholder = input.dataset.defaultValue;
       }
       const abbreviate = unit?.textContent === "connections";
-      const box = AtriumUIKit.adoptStepper(input, {
+      const box = WaffleUIKit.adoptStepper(input, {
         unit: abbreviate ? null : unit,
         label,
         boxClass: "prf-stepper",
@@ -157,23 +157,23 @@ globalThis.AtriumPrefsControls = (() => {
         const safeTop = Math.max(8, (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--window-caption-height")) || 0) + 8);
         dialog.style.setProperty("--prf-window-y", Math.max(safeTop, constrain(top + event.clientY - y, innerHeight - height)) + "px");
       };
-      globalThis.AtriumPointerDrag.follow(handle, event, {move});
+      globalThis.WafflePointerDrag.follow(handle, event, {move});
     });
     globalThis.addEventListener("resize", center);
   }
   async function confirmDefaults(title) {
-    const AtriumI18n = globalThis.AtriumI18n, t = AtriumI18n.define({
+    const WaffleI18n = globalThis.WaffleI18n, t = WaffleI18n.define({
       "prefs.restore.prompt": "Restore defaults for {page}?",
       "prefs.restore.explanation": "This restores the default preferences for {page}.",
       "prefs.restore.action": "Restore Defaults",
       "prefs.restore.complete": "Restored the defaults for {page}."
     });
-    const page = AtriumI18n.text(title, ["prefs"]);
+    const page = WaffleI18n.text(title, ["prefs"]);
     const content = doc.createElement("p");
     content.textContent = t("prefs.restore.explanation", {page});
     const accept = t("prefs.restore.action");
-    const warning = AtriumShell.dialog({title:t("prefs.restore.prompt", {page}), body:[content],
-      actions:[{label:AtriumI18n.text("Cancel", ["common"]), default:false}, {label:accept, variant:"danger", default:false}]});
+    const warning = WaffleShell.dialog({title:t("prefs.restore.prompt", {page}), body:[content],
+      actions:[{label:WaffleI18n.text("Cancel", ["common"]), default:false}, {label:accept, variant:"danger", default:false}]});
     return (await warning.done) === accept ? t("prefs.restore.complete", {page}) : null;
   }
   return Object.freeze({enhance, makeMovable, confirmDefaults, exportSettingsFile, importSettingsFile});

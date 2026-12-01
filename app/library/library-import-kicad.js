@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.AtriumLibraryPairing && typeof require === "function") require("./library-pairing.js");
+if (!globalThis.WaffleLibraryPairing && typeof require === "function") require("./library-pairing.js");
 // KiCad libraries into complete components (docs/design/library-management.md §11): .kicad_sym symbol
 // libraries and .pretty/*.kicad_mod footprints, read from the publicly documented S-expression format
 // (no KiCad source used). A symbol names its footprint as "Library:Name" in its Footprint field; this
@@ -13,14 +13,14 @@ if (!globalThis.AtriumLibraryPairing && typeof require === "function") require("
 //   readFootprint(text, {file, sha256, library}) -> {def, notes}
 //   pair(files, o) -> {library, report}
 //     files: [{name, path?, sha256?, text}] (.kicad_sym and .kicad_mod); o.existing: the project library
-//     report: as AtriumLibraryImportAltium.pair, plus models: {referenced, components}, power, derived
+//     report: as WaffleLibraryImportAltium.pair, plus models: {referenced, components}, power, derived
 //   read(name, bytes, io) / link(results, files): the File › Open hooks (sexpr.js importerFor)
 //   footprintLibrary(path) -> "Package_SO" for ".../Package_SO.pretty/SOIC-8.kicad_mod"
 //
 // Downloaded and user files are untrusted: size limits per file, a bounded `extends` chain, the
 // S-expression parser's depth and object limits, and the importers' geometry budget, reset per file.
-globalThis.AtriumLibraryImportKiCad = (() => {
-  const S = () => globalThis.AtriumSexpr, K = () => globalThis.AtriumKiCadImport, F = () => globalThis.AtriumImportFormats;
+globalThis.WaffleLibraryImportKiCad = (() => {
+  const S = () => globalThis.WaffleSexpr, K = () => globalThis.WaffleKiCadImport, F = () => globalThis.WaffleImportFormats;
   const obj = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const isL = Array.isArray;
   const clone = v => JSON.parse(JSON.stringify(v));
@@ -36,7 +36,7 @@ globalThis.AtriumLibraryImportKiCad = (() => {
   const r4 = v => Math.round(v * 1e4) / 1e4 + 0;
   const sourceOf = (kind, file, entry) => ({kind, file: baseName(file.path || file.name), ...(file.sha256 ? {sha256: file.sha256} : {}), entry: String(entry || "")});
   const same = (a, b) => !!a && !!b && a.kind === b.kind && !!a.sha256 && a.sha256 === b.sha256 && a.entry === b.entry;
-  const id = () => globalThis.Atrium?.id ? Atrium.id() : "k" + Math.random().toString(36).slice(2, 12);
+  const id = () => globalThis.Waffle?.id ? Waffle.id() : "k" + Math.random().toString(36).slice(2, 12);
   const text = (t, limit, name) => {
     const s = typeof t === "string" ? t : t instanceof Uint8Array ? new TextDecoder("utf-8").decode(t) : String(t ?? "");
     if (s.length > limit) throw Error(baseName(name) + " is larger than " + (limit >> 20) + " MB.");
@@ -271,7 +271,7 @@ globalThis.AtriumLibraryImportKiCad = (() => {
         def.source.footprint = {...chosen.def.source};
         delete def.source.footprint.date;
         if (def.footprint.model3d) report.models.components++;
-        const {noPad, noPin} = globalThis.AtriumLibraryPairing.difference(globalThis.AtriumLibraryPairing.pinsOf(def), globalThis.AtriumLibraryPairing.padsOf(def.footprint));
+        const {noPad, noPin} = globalThis.WaffleLibraryPairing.difference(globalThis.WaffleLibraryPairing.pinsOf(def), globalThis.WaffleLibraryPairing.padsOf(def.footprint));
         if (noPad.length || noPin.length) report.mismatches.push({name: def.name, noPad, noPin});
         report.paired++;
       } else report.symbolOnly++;
@@ -344,7 +344,7 @@ globalThis.AtriumLibraryImportKiCad = (() => {
     return out;
   }
 
-  // ------------------------------------------------------------------ File › Open (AtriumImportFormats)
+  // ------------------------------------------------------------------ File › Open (WaffleImportFormats)
   function read(name, bytes, io) {
     const t = io?.utf8 ? io.utf8(bytes) : text(bytes, LIMITS.symbolFile, name);
     return {documents: [], library: [], notes: [], kicadLibrary: {name, text: t}};
@@ -354,7 +354,7 @@ globalThis.AtriumLibraryImportKiCad = (() => {
     if (!mine.length) return;
     const input = mine.map(([r, i]) => {
       const file = files[i] || {}, bytes = file.bytes;
-      const hash = globalThis.AtriumSourceFile?.sha256 || globalThis.AtriumLibraryStore?.sha256;
+      const hash = globalThis.WaffleSourceFile?.sha256 || globalThis.WaffleLibraryStore?.sha256;
       const sha = hash && bytes ? hash(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)) : file.sha256;
       return {name: r.kicadLibrary.name, path: file.path || file.name, text: r.kicadLibrary.text, sha256: sha, fidelity: options.fidelityFor?.(file) || options.fidelity};
     });

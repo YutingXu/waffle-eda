@@ -1,8 +1,8 @@
 "use strict";
 // The editor sends only dirty nodes and their already-evaluated inputs. The same
 // graph kernel runs in the browser worker and against frozen, headless projects.
-globalThis.AtriumCalculationGraph = (() => {
-  const core = () => globalThis.AtriumCalculationCore;
+globalThis.WaffleCalculationGraph = (() => {
+  const core = () => globalThis.WaffleCalculationCore;
   const MAX_NODES = 20000, PARSES = 1024;
   const VOLTAGE_DIMENSIONS = [2, 1, -3, -1, 0, 0, 0];
   const parsed = new Map();
@@ -194,4 +194,4 @@ globalThis.AtriumCalculationGraph = (() => {
 
   return Object.freeze({keyOf, refKey, failed, run, task, countQueries, maxNodes:MAX_NODES});
 })();
-if (typeof module !== "undefined") module.exports = globalThis.AtriumCalculationGraph;
+if (typeof module !== "undefined") module.exports = globalThis.WaffleCalculationGraph;

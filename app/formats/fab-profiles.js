@@ -13,7 +13,7 @@
 //
 // User profiles are kept in localStorage ("atrium.fabProfiles.v1") and move
 // between machines as .waffle-fab files: {format:"atrium-fab", version:1, profiles:[...]}.
-globalThis.AtriumFabProfiles = (() => {
+globalThis.WaffleFabProfiles = (() => {
   const EPS = 1e-9, STORE = "atrium.fabProfiles.v1", DASH = " – ";
   const plain = o => o !== null && typeof o === "object" && !Array.isArray(o);
   const finite = v => typeof v === "number" && Number.isFinite(v);
@@ -47,7 +47,7 @@ globalThis.AtriumFabProfiles = (() => {
     "jlcpcb-4l": {short:"JLC 4L", maxAspect:10, thickness:[.8, 1, 1.2, 1.6, 2], copper:[1, 2], innerCopper:[.5, 1]},
     "jlcpcb-6l": {short:"JLC 6L", maxAspect:10, thickness:[1.6], copper:[1], innerCopper:[.5]}};
   function fromPresets() {
-    const FP = globalThis.AtriumFabPresets, out = [];
+    const FP = globalThis.WaffleFabPresets, out = [];
     for (const [id, x] of Object.entries(PRESET_EXTRAS)) {
       const p = FP?.get?.(id), L = p && FP.limits(p);
       if (!L) continue;
@@ -198,17 +198,17 @@ globalThis.AtriumFabProfiles = (() => {
   }
 
   // ---------------------------------------------------------------- rules from a profile
-  const R = () => globalThis.AtriumRules || (() => {throw Error("Design rules are unavailable in this build.");})();
+  const R = () => globalThis.WaffleRules || (() => {throw Error("Design rules are unavailable in this build.");})();
   const prefix = p => p.short || p.name;
   // Rule records (version 2) the profile stands for; priorities are set by the caller.
   function ruleRecords(p) {
-    // A preset's profile writes the preset's own rules (AtriumFabPresets.ruleRecords), as Design › Fab Preset… does.
-    const FP = globalThis.AtriumFabPresets, pr = p.preset && FP?.get?.(p.preset.id);
+    // A preset's profile writes the preset's own rules (WaffleFabPresets.ruleRecords), as Design › Fab Preset… does.
+    const FP = globalThis.WaffleFabPresets, pr = p.preset && FP?.get?.(p.preset.id);
     if (pr) return FP.ruleRecords(pr);
     const base = (type, label, props) => {
       const presetKey = "fab-" + p.id + "-" + type;
       return {id:presetKey, presetKey, type, name:(prefix(p) + DASH + label).slice(0, 128), comment:"From fab profile " + p.name + ". " + APPROX,
-        enabled:true, priority:1, scope:globalThis.AtriumDesignQueryRecord.selector("all"), ...(R().types[type].two ? {scope2:globalThis.AtriumDesignQueryRecord.selector("all")} : {}), ...props};
+        enabled:true, priority:1, scope:globalThis.WaffleDesignQueryRecord.selector("all"), ...(R().types[type].two ? {scope2:globalThis.WaffleDesignQueryRecord.selector("all")} : {}), ...props};
     };
     const holeMin = Math.min(...[p.minHole, p.viaDrill, p.microvia ? p.microviaDrill : null].filter(v => v > 0));
     const out = [
@@ -231,7 +231,7 @@ globalThis.AtriumFabProfiles = (() => {
   }
   // Via templates that match a profile.
   function profileTemplates(p) {
-    const VS = globalThis.AtriumViaStack, out = [];
+    const VS = globalThis.WaffleViaStack, out = [];
     const ring = Math.max(p.annularRing, .1), dia = d => round(Math.ceil((d + 2 * ring) * 200 - 1e-6) / 200);
     // A preset's profile: the standard via is the preset's preferred routing via (its Routing Vias rule), not the minimum.
     const drill = p.viaDrillPreferred > 0 ? p.viaDrillPreferred : p.viaDrill, diameter = round(Math.max(p.viaDiameterPreferred > 0 ? p.viaDiameterPreferred : p.viaDiameter, dia(drill)));
@@ -256,7 +256,7 @@ globalThis.AtriumFabProfiles = (() => {
     const records = ruleRecords(p), covered = new Set(records.map(r => r.type)), removed = [], kept = [];
     const ours = r => /^(?:fab|fp)-/.test(r.set ? r.id : key(r)) || r.name.includes(DASH) && r.comment?.startsWith("From fab profile");
     for (const r of current.list) {
-      const scopes = globalThis.AtriumDesignQueryRecord;
+      const scopes = globalThis.WaffleDesignQueryRecord;
       const drop = covered.has(r.type) && (mode === "replace" || ours(r) || scopes.isAll(r.scope) && (!r.scope2 || scopes.isAll(r.scope2)));
       (drop ? removed : kept).push(r);
     }
@@ -286,7 +286,7 @@ globalThis.AtriumFabProfiles = (() => {
   function install(board, result, project) {
     const rules = R();
     rules.store(board, project, rules.materializePresetRules(result.rules, rules.stored(board, project)));
-    const VS = globalThis.AtriumViaStack;
+    const VS = globalThis.WaffleViaStack;
     if (VS && result.templates.length) {
       const lib = VS.library(board, true);
       lib.list = lib.list.filter(t => !String(t.id).startsWith("fab-" + result.profile.id + "-"));
@@ -302,17 +302,17 @@ globalThis.AtriumFabProfiles = (() => {
 
   // ---------------------------------------------------------------- comparing a board
   function copperCount(board, defs) {
-    try {return globalThis.AtriumStackup ? AtriumStackup.copperLayers(board, defs).length : null;} catch {return null;}
+    try {return globalThis.WaffleStackup ? WaffleStackup.copperLayers(board, defs).length : null;} catch {return null;}
   }
   function thicknessOf(board, defs) {
-    try {return globalThis.AtriumStackup ? AtriumStackup.thickness(board, defs) : null;} catch {return null;}
+    try {return globalThis.WaffleStackup ? WaffleStackup.thickness(board, defs) : null;} catch {return null;}
   }
   // Copper closer to the outline than the profile allows. Distance from each
   // copper feature's edge to the nearest outline segment.
   function edgeCheck(board, defs, limit, cap = 200) {
     const out = [], ol = Array.isArray(board?.outline) ? board.outline : [];
     if (!(limit > 0) || ol.length < 3) return out;
-    const A = globalThis.Atrium, segs = ol.map((p, i) => [p, ol[(i + 1) % ol.length]]);
+    const A = globalThis.Waffle, segs = ol.map((p, i) => [p, ol[(i + 1) % ol.length]]);
     const segDist = (p, q) => {let best = Infinity; for (const [a, b] of segs) {best = Math.min(best, A.nearSegment(p, a, b)); if (q) best = Math.min(best, A.nearSegment(a, p, q), A.nearSegment(b, p, q));} return best;};
     const flag = (id, at, gap, what) => {if (gap + EPS < limit && out.length < cap) out.push({id, at, actual:round(Math.max(0, gap)), required:limit, what});};
     for (const i of board.items || []) {
@@ -364,7 +364,7 @@ globalThis.AtriumFabProfiles = (() => {
     ].filter(r => r.profile != null && Number.isFinite(r.profile));
     // Capabilities the board relies on.
     const capability = [], say = (level, text) => capability.push({level, text});
-    const n = copperCount(board, defs), th = thicknessOf(board, defs), VS = globalThis.AtriumViaStack;
+    const n = copperCount(board, defs), th = thicknessOf(board, defs), VS = globalThis.WaffleViaStack;
     if (n != null && p.layers && (n < p.layers[0] || n > p.layers[1])) say("error", n + " copper layers; " + p.name + " builds " + p.layers[0] + (p.layers[1] !== p.layers[0] ? "–" + p.layers[1] : "") + ".");
     if (th != null && p.thickness?.length && !p.thickness.some(t => Math.abs(t - th) <= Math.max(.1 * t, .05))) say("warning", "Board thickness " + round(th) + " mm is not a standard option (" + p.thickness.join(", ") + " mm).");
     const used = {blind:0, buried:0, microvia:0, viaInPad:0, backdrill:0};
@@ -396,7 +396,7 @@ globalThis.AtriumFabProfiles = (() => {
     if (edge.length) say("error", edge.length + (edge.length >= (o.limit ?? 50) ? "+" : "") + " copper object" + (edge.length === 1 ? " is" : "s are") + " closer than " + round(p.edgeClearance) + " mm to the board edge.");
     // Plated component holes against the PTH ring (when the profile sets one).
     if (p.pthRing > 0) {
-      const kit = R().kit, PCB = globalThis.AtriumPCBAppearance;
+      const kit = R().kit, PCB = globalThis.WafflePCBAppearance;
       let thin = 0, least = Infinity;
       for (const i of board.items || []) {
         if (i.kind !== "part") continue;
@@ -433,12 +433,12 @@ globalThis.AtriumFabProfiles = (() => {
   }
 
   // ---------------------------------------------------------------- dialog
-  function el(tag, text, cls, attrs) { return AtriumNavCommon.elWithAttributes(tag, text, cls, attrs); }
-  const button = (text, act, cls, title) => globalThis.AtriumUI.nativeButton(text, act, cls, title);
+  function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
+  const button = (text, act, cls, title) => globalThis.WaffleUI.nativeButton(text, act, cls, title);
   function open(ctx) {
     const doc = ctx.doc;
     if (doc?.kind !== "pcb") {ctx.info?.("Open a board layout to choose a fab profile."); return null;}
-    const U = globalThis.Atrium?.units, unit = U ? U.normal(ctx.project?.units) : "mm";
+    const U = globalThis.Waffle?.units, unit = U ? U.normal(ctx.project?.units) : "mm";
     const fmt = mm => mm == null ? "—" : U ? U.format(mm, unit, unit === "mil" ? 2 : 3) : round(mm) + "mm";
     let profiles = list(), current = doc.fabProfile?.id && profiles.some(p => p.id === doc.fabProfile.id) ? doc.fabProfile.id : profiles[0].id;
     const d = el("dialog", null, "work-dialog ui-dialog fp-dialog", {"aria-label":"Fab profiles"});
@@ -466,7 +466,7 @@ globalThis.AtriumFabProfiles = (() => {
       } catch (e) {status.textContent = e.message;}
     }), button("Export…", async () => {
       const p = get(current);
-      try {await (ctx.exportFile || globalThis.AtriumViaStack?.ui.saveText.bind(null, ctx))?.((p.short || p.name).replace(/[\\/:*?"<>|]/g, "-") + ".waffle-fab", exportText([p]));}
+      try {await (ctx.exportFile || globalThis.WaffleViaStack?.ui.saveText.bind(null, ctx))?.((p.short || p.name).replace(/[\\/:*?"<>|]/g, "-") + ".waffle-fab", exportText([p]));}
       catch (e) {status.textContent = e.message;}
     }, "", "Export the selected profile as a .waffle-fab file"),
     button("Delete", () => {const p = get(current); if (!p || p.builtin) {status.textContent = "Built-in profiles cannot be deleted."; return;} removeUser(p.id); profiles = list(); current = profiles[0].id; paint();}, "vs-danger"));
@@ -549,7 +549,7 @@ globalThis.AtriumFabProfiles = (() => {
     actions.append(close);
     d.append(head, warn, body, status, actions);
     paint();
-    globalThis.AtriumShell.openDialog(d, {title, body, actions});
+    globalThis.WaffleShell.openDialog(d, {title, body, actions});
     return d;
   }
 

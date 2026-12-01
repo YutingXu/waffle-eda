@@ -18,9 +18,9 @@ const env = name => globalThis[name] ?? process.env[name];
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text", "stackup", "rules", "viastack", "board-shape", "polygon-pour"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 try { require("../../app/engine-core.js"); } catch { /* the JS core alone */ }
-const PP = AtriumPolygonPour, A = Atrium, engine = globalThis.AtriumEngine;
+const PP = WafflePolygonPour, A = Waffle, engine = globalThis.WaffleEngine;
 const wasm = engine?.available && env("ATRIUM_ENGINE") !== "js" ? engine : null;
-const withEngine = (on, f) => { const e = globalThis.AtriumEngine; globalThis.AtriumEngine = on || undefined; try { return f(); } finally { globalThis.AtriumEngine = e; } };
+const withEngine = (on, f) => { const e = globalThis.WaffleEngine; globalThis.WaffleEngine = on || undefined; try { return f(); } finally { globalThis.WaffleEngine = e; } };
 
 function rng(seed) {
   let s = seed >>> 0 || 1;
@@ -122,7 +122,7 @@ function obstacles(d, defs, P) {
   }
   return out;
 }
-const regionRings = r => AtriumPCBPours.contours(r).map(x => Array.from(x));
+const regionRings = r => WafflePCBPours.contours(r).map(x => Array.from(x));
 // The failures of one board's stored copper.
 function check(b, pours, scale = () => 1e5) {
   const errors = [], {d, defs, polys} = b, byPoly = new Map(polys.map(p => [p.id, []]));

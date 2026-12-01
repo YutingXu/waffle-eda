@@ -1,5 +1,5 @@
 "use strict";
-// AtriumUndoStore: undo for editor.js as per-object deltas. A step costs what it changed, and undo
+// WaffleUndoStore: undo for editor.js as per-object deltas. A step costs what it changed, and undo
 // or redo patches the live project in place, so caches keyed by object identity (the canvas
 // index, connectivity) only see the objects the step touched.
 //
@@ -42,7 +42,7 @@
 // stores the project's root hash, and an undo or redo checks the root it restores against the
 // state's in O(changed · log n) (stats().verified, .mismatch). Pour copper (shared by reference)
 // is fingerprinted from its length and a sample, not every character.
-globalThis.AtriumUndoStore = (() => {
+globalThis.WaffleUndoStore = (() => {
   const MAX_STEPS = 500, MAX_BRANCHES = 8, SPLICE_MAX = 16;
   const G = globalThis, now = () => Date.now();
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v) && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
@@ -54,12 +54,12 @@ globalThis.AtriumUndoStore = (() => {
   // encoded copper: the shadow keeps their fields by reference ({sh: [key, value, ...]}), which
   // shares the strings with the live region instead of copying them into JSON. A record that keeps
   // an old region counts its data (data) against the budget.
-  // A region the pour engine holds as runs shares its copper (AtriumPCBPours.copperOf: runs shared by
+  // A region the pour engine holds as runs shares its copper (WafflePCBPours.copperOf: runs shared by
   // every version of the island) in place of its data text, which is never joined here. The budget
   // counts the distinct runs every retained record holds (Undo, Redo, alternate branches), each once,
   // whether or not the live board still holds them (copperHeld; the engine names the runs and their
   // sizes, copperRunSizes); a record itself counts only its fields.
-  const P = () => G.AtriumPCBPours;
+  const P = () => G.WafflePCBPours;
   // The fields the engine says e's copper holds (heldFields, asked once per object; null for any
   // other object) read as that copper; every other field as it is.
   const heldOf = e => P()?.heldFields?.(e) || null;
@@ -111,7 +111,7 @@ globalThis.AtriumUndoStore = (() => {
     return {get bytes() { return bytes; }, drop: recs => each(recs, -1)};
   }
   const branchRecs = br => [...(br.ancestry || []), ...br.trees.flatMap(t => t.recs || [])];
-  const budget = () => Math.max(4, +(G.AtriumPref?.get?.("history.undoBudgetMB", 64)) || 64) * 1048576;
+  const budget = () => Math.max(4, +(G.WafflePref?.get?.("history.undoBudgetMB", 64)) || 64) * 1048576;
   const listeners = new Set(), libraryListeners = new Set(), authoredListeners = new Set();
   const emit = () => { for (const f of listeners) try { f(); } catch (e) { G.console?.error?.(e); } };
 
@@ -127,7 +127,7 @@ globalThis.AtriumUndoStore = (() => {
   // the sync in progress. vs: verification counters.
   let scope = null, only = null, editing = 0;
   const vs = {scoped: 0, full: 0, missed: 0, verified: 0, mismatch: 0, tableCells:0, tableSnapshots:0};
-  const strict = () => G.ATRIUM_UNDO_VERIFY ?? G.process?.env?.ATRIUM_UNDO_VERIFY ?? G.AtriumPref?.get?.("history.verifyHints", false);
+  const strict = () => G.ATRIUM_UNDO_VERIFY ?? G.process?.env?.ATRIUM_UNDO_VERIFY ?? G.WafflePref?.get?.("history.verifyHints", false);
   function addScope(hint) {
     scope ??= {docs: new Map(), library: false, tableCells:new Map()};
     for (const h of Array.isArray(hint) ? hint : [hint]) {
@@ -246,7 +246,7 @@ globalThis.AtriumUndoStore = (() => {
     warm = false;
     if (warming || typeof setTimeout !== "function") return;
     // Only while there is a shadow left to hash (a reset or an unloaded project stops it).
-    const I = G.AtriumIdle, step = d => { warming = 0; if (root && !warm && !prime(d)) warmLater(); };
+    const I = G.WaffleIdle, step = d => { warming = 0; if (root && !warm && !prime(d)) warmLater(); };
     warming = I ? I.idle(step, {timeout: 4000}) : setTimeout(() => step({timeRemaining: () => 8}), 50);
   }
   function checkHash(state) {
@@ -453,7 +453,7 @@ globalThis.AtriumUndoStore = (() => {
     if(!proof || !was?.table)return null;
     const state=tableState(item),known=liveTables.get(item);
     if(!state || known?.value!==was || known.state!==proof.prior || proof.next!==state || itemFrame(item)!==was.frame)return null;
-    const change=G.AtriumTableData?.cellTransition(proof.prior,state);
+    const change=G.WaffleTableData?.cellTransition(proof.prior,state);
     if(!change)return null;
     const {before,after,offset}=change,old=before?js(before):null,next=after?js(after):null;
     if(!before && offset!==cellCount(was.cells))return null;
@@ -468,12 +468,12 @@ globalThis.AtriumUndoStore = (() => {
   const wireShadow = new WeakMap(), wireEdits = new WeakMap(), wireSplices = new WeakMap();
   const isWire = (node, item) => node.doc && node.path === "items" && item?.kind === "wire";
   function captureWire(item) {
-    const state = G.Atrium?.wireStretchState?.(item);
+    const state = G.Waffle?.wireStretchState?.(item);
     if (state) wireShadow.set(item, state); else wireShadow.delete(item);
     return state;
   }
   function playWire(item, state) {
-    G.Atrium?.restoreWireStretch?.(item, state);
+    G.Waffle?.restoreWireStretch?.(item, state);
     if (state) wireShadow.set(item, state); else wireShadow.delete(item);
   }
   function captureElementEdit(node, item, before, after, hint) {
@@ -598,7 +598,7 @@ globalThis.AtriumUndoStore = (() => {
     }
   }
   function tableCellHint(item) {
-    const tables = G.AtriumTableData;
+    const tables = G.WaffleTableData;
     if (!tables?.isItem(item)) return null;
     const change = tables.recentCellEdit?.(item.widget.state);
     return change ? {id:item.id, before:change.before?js(change.before):null, after:change.after?js(change.after):null} : null;
@@ -797,7 +797,7 @@ globalThis.AtriumUndoStore = (() => {
     if (timer || typeof setTimeout !== "function") return;
     const run = () => { timer = 0; if (later) { later = false; dirty = true; } if (dirty || scope) sync(); };
     // When idle (idle.js: requestIdleCallback, or in WebKit after input and frames have stopped), at most 400 ms later.
-    const I = G.AtriumIdle;
+    const I = G.WaffleIdle;
     if (!I) { timer = setTimeout(run, 30); return; }
     const id = I.idle(run, {timeout: 400}); timer = setTimeout(() => { I.cancel(id); run(); }, 400);
   }
@@ -914,7 +914,7 @@ globalThis.AtriumUndoStore = (() => {
     if (r.t === "r" || r.t === "s" && r.node.t === "l" || r.t === "k" && (!r.node.doc || r.node.doc === r.node && r.key === "items")) return gap();
     const n = r.node, d = n.doc?.ref;
     if (!d || n.path !== "items" || r.t === "k") {
-      const pour = n.sh || r.t === "k" && (n.path === "pcbDrawing" ? (POUR_KEYS.has(r.key)||globalThis.AtriumPourMarker?.isKey(r.key)) : n.path === "" && r.key === "sourcePourSignature");
+      const pour = n.sh || r.t === "k" && (n.path === "pcbDrawing" ? (POUR_KEYS.has(r.key)||globalThis.WafflePourMarker?.isKey(r.key)) : n.path === "" && r.key === "sourcePourSignature");
       if (!pour) outer++;
       if (d) bumpDocument(d, pour ? "pours" : "outer");
       else if (n.path === "library") {
@@ -968,7 +968,7 @@ globalThis.AtriumUndoStore = (() => {
   let sheetCaches = new WeakMap();
   function sheetEntry(project, doc, defs, revisionHost) {
     if (!project || !doc || doc.kind !== "schematic") return null;
-    const host = revisionHost || globalThis.AtriumNavHost;
+    const host = revisionHost || globalThis.WaffleNavHost;
     if (host?.doc?.() === doc && host.drag?.()?.before) return null;
     if (editing) return null;
     const v = documentVersions(doc, project);
@@ -978,7 +978,7 @@ globalThis.AtriumUndoStore = (() => {
     if (!v && rev == null) return null;
     let cache = sheetCaches.get(project);
     if (!cache) { cache = {sheets:new WeakMap()}; sheetCaches.set(project, cache); }
-    const objects = globalThis.AtriumSchObjects, old = cache.sheets.get(doc);
+    const objects = globalThis.WaffleSchObjects, old = cache.sheets.get(doc);
     const geometry = old && old.items === doc.items && old.count === doc.items.length && old.source === doc.sourceName && old.objects === objects;
     if (!v) {
       if (geometry && !old.v && old.rev === rev && old.defs === defs) return old;
@@ -1204,7 +1204,7 @@ globalThis.AtriumUndoStore = (() => {
       const n=r.node,i=indexOf(n,r.ref),{before,after}=valuesOf(r);
       const to=dir>0?after:before,from=dir>0?before:after;
       if (i < 0) throw Error("undo: an object is missing from its list");
-      const known=liveTables.get(r.ref),tables=G.AtriumTableData;
+      const known=liveTables.get(r.ref),tables=G.WaffleTableData;
       if(r.cellOffset!==undefined && tables && from===n.vals[i] && known?.value===from && known.state===r.ref.widget.state){
         const edit=r.tableEdit,old=dir>0?edit.before:edit.after,next=dir>0?edit.after:edit.before;
         const state=tables.replayCell(known.state,r.cellOffset,old,next&&JSON.parse(next));
@@ -1235,7 +1235,7 @@ globalThis.AtriumUndoStore = (() => {
   function stackEdit(r) {
     if (r.t === "r" || !r.node.doc) return;
     const n = r.node;
-    if (n.path === "stackup" || n.path.startsWith("stackup.") || r.t === "k" && n.path === "" && r.key === "stackup") G.AtriumStackup?.touch?.(n.doc.ref);
+    if (n.path === "stackup" || n.path.startsWith("stackup.") || r.t === "k" && n.path === "" && r.key === "stackup") G.WaffleStackup?.touch?.(n.doc.ref);
   }
   function run(recs, dir) {
     index = new Map();
@@ -1282,7 +1282,7 @@ globalThis.AtriumUndoStore = (() => {
   /**
    * @param {Project} project
    * @param {() => void} fn
-   * @param {{doc?: AtriumDocument, library?: boolean, structureChanged?: boolean}} [options]
+   * @param {{doc?: WaffleDocument, library?: boolean, structureChanged?: boolean}} [options]
    */
   function reconcile(project, fn, {doc, library = false, structureChanged = false} = {}) {
     const documentsOnly = structureChanged && !doc && !library;

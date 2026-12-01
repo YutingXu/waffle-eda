@@ -8,7 +8,7 @@ for (const name of ["model", "parts", "sch-objects", "hierarchy", "net-intent", 
   "spatial", "pcb-appearance", "sch-appearance", "sch-curves", "altium-export"])
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const {nativeRoundTrip} = require("../support/native-cad.cjs");
-const A = Atrium, S = AtriumSignals, C = AtriumSchCurves;
+const A = Waffle, S = WaffleSignals, C = WaffleSchCurves;
 
 function ascii(build) {
   const lines = [];
@@ -58,7 +58,7 @@ function sheetProject(res) {
     r({RECORD:26, LOCATIONCOUNT:2, X1:100, Y1:300, X2:200, Y2:300});
     set("bus", 150, 300, {ClassName:"Bus"});
   });
-  const f = sink(), res = AtriumSCH.read("Intent.SchDoc", null, text, {fidelity:f});
+  const f = sink(), res = WaffleSCH.read("Intent.SchDoc", null, text, {fidelity:f});
   const doc = res.documents[0], wires = doc.items.filter(i => i.kind === "wire");
   const on = name => wires.find(w => A.connectivity(doc, new Map(res.library.map(d => [d.id, d]))).byWire.get(w.id) === name);
   assert.ok(!res.notes.some(n => /parameter set/i.test(n)), res.notes.join(" | "));
@@ -108,11 +108,11 @@ function sheetProject(res) {
   assert.equal(back.documents[0].items.find(i => i.kind === "wire" && i.signal === "CAN" && i.polarity === 1).netClass, "HS");
 
   // Altium export writes them back as parameter sets: an import, export and import keeps the same intent.
-  const out = AtriumAltiumExport.exportSchematic(p, doc.id), lines = out.content.split(/\r?\n/);
+  const out = WaffleAltiumExport.exportSchematic(p, doc.id), lines = out.content.split(/\r?\n/);
   const sets = lines.flatMap((l, k) => /^\|RECORD=43\|/.test(l) ? [k - 1] : []);
   assert.ok(sets.length >= 7, "one parameter set per net class and per pair leg");
   for (const k of sets) assert.ok(lines.some(l => /^\|RECORD=41\|/.test(l) && l.includes("|OWNERINDEX=" + k + "|")), "every set has its parameters as children");
-  const again = AtriumSCH.read("Intent.SchDoc", null, out.content, {fidelity:sink()}), q = sheetProject(again), M2 = S.model(q, q.documents.find(d => d.kind === "pcb"));
+  const again = WaffleSCH.read("Intent.SchDoc", null, out.content, {fidelity:sink()}), q = sheetProject(again), M2 = S.model(q, q.documents.find(d => d.kind === "pcb"));
   const summary = m => ({classes: m.netClasses(), pairs: m.diffPairClasses(), tags: [...m.netsOfTag("CAN_PAIRS")].sort(),
     signals: m.signals.filter(x => x.kind === "diff").map(x => [x.name, x.legs.map(l => [l.polarity, l.seeds])]).sort()});
   assert.deepEqual(summary(M2), summary(M), "the directives survive an Altium round trip");
@@ -130,7 +130,7 @@ function sheetProject(res) {
     (property "Netclass" "Fast" (at 20 7 0)) (property "Owner" "x" (at 20 6 0)))
   (directive_label "" (length 2.54) (shape round) (at 50 50 0) (uuid "55555555-5555-5555-5555-555555555555")
     (property "Netclass" "Lost" (at 50 47 0))))`;
-  const f = sink(), [res] = AtriumImportFormats.readSet([{name:"Clock.kicad_sch", bytes:new TextEncoder().encode(sch)}], {fidelity:f});
+  const f = sink(), [res] = WaffleImportFormats.readSet([{name:"Clock.kicad_sch", bytes:new TextEncoder().encode(sch)}], {fidelity:f});
   const doc = res.documents[0], wire = doc.items.find(i => i.kind === "wire");
   assert.equal(wire.netClass, "Fast");
   assert.ok(!doc.notes.some(n => n === "Net class directives omitted"), doc.notes.join(" | "));
@@ -165,7 +165,7 @@ function recorder() {
   return new Proxy({calls}, {get: (t, k) => k in t ? t[k] : typeof k === "string" && /^[a-z]/.test(k) ? (...a) => calls.push(k) : undefined, set: () => true});
 }
 {
-  const f = sink(), res = AtriumSCH.read("Curves.SchDoc", null, curvesSheet(), {fidelity:f});
+  const f = sink(), res = WaffleSCH.read("Curves.SchDoc", null, curvesSheet(), {fidelity:f});
   assert.ok(!res.notes.some(n => /Curves use line segments/.test(n)), res.notes.join(" | "));
   assert.ok(!f.rows.some(x => /^(Arc|Ellipse|Elliptical arc)$/.test(x.kind) && x.status !== "kept"), JSON.stringify(f.rows.filter(x => x.status !== "kept")));
   const doc = res.documents[0], part = doc.items.find(i => i.kind === "part"), def = res.library.find(d => d.id === part.def);
@@ -198,7 +198,7 @@ function recorder() {
   assert.deepEqual([A.arcSweep(disc), graphics[2].closed, graphics[2].fill], [360, true, true]);
   // Drawing: the curves, not their chords.
   for (const s of [shapes[0], shapes[2], shapes[3]]) {
-    const ctx = recorder(); AtriumSchAppearance.shape(ctx, s, 10, false);
+    const ctx = recorder(); WaffleSchAppearance.shape(ctx, s, 10, false);
     assert.ok(ctx.calls.includes("arc") && !ctx.calls.includes("lineTo"), ctx.calls.join(","));
   }
   // A moved sheet ellipse keeps its curve; an edited point falls back to the points.
@@ -222,11 +222,11 @@ function recorder() {
   const backGraphics = back.documents[0].items.filter(i => i.kind === "graphic");
   assert.ok(A.pathArc(backGraphics[0]) && C.ellipse(backGraphics[1]) && A.pathArc(backGraphics[2]));
   // Altium export writes true arcs, ellipses and elliptical arcs, and they read back the same.
-  const out = AtriumAltiumExport.exportSchematic(p, doc.id), records = out.content.split(/\r?\n/).map(l => Object.fromEntries(l.split("|").filter(Boolean).map(kv => kv.split("="))));
+  const out = WaffleAltiumExport.exportSchematic(p, doc.id), records = out.content.split(/\r?\n/).map(l => Object.fromEntries(l.split("|").filter(Boolean).map(kv => kv.split("="))));
   const curves = records.filter(x => ["8", "11", "12"].includes(x.RECORD));
   assert.deepEqual(curves.map(x => x.RECORD), ["12", "11", "8", "12", "8", "8", "11"]);
   assert.ok(!out.diagnostics.some(d => /curve|segment/i.test(d)), out.diagnostics.join(" | "));
-  const again = AtriumSCH.read("Again.SchDoc", null, out.content), againDoc = again.documents[0];
+  const again = WaffleSCH.read("Again.SchDoc", null, out.content), againDoc = again.documents[0];
   const againPart = againDoc.items.find(i => i.kind === "part"), againDef = again.library.find(d => d.id === againPart.def);
   const againShapes = againDef.symbol.shapes.filter(s => s.kind === "circle" || s.arc || s.ellipse);
   assert.equal(againPart.angle, part.angle);
@@ -245,7 +245,7 @@ function recorder() {
     r({RECORD:5, LOCATIONCOUNT:7, X1:100, Y1:200, X2:120, Y2:240, X3:140, Y3:160, X4:160, Y4:200, X5:180, Y5:240, X6:200, Y6:160, X7:220, Y7:200});
     r({RECORD:5, LOCATIONCOUNT:2, X1:100, Y1:100, X2:200, Y2:100});
   });
-  const f = sink(), res = AtriumSCH.read("Fuse.SchDoc", null, text, {fidelity:f});
+  const f = sink(), res = WaffleSCH.read("Fuse.SchDoc", null, text, {fidelity:f});
   assert.ok(!res.notes.some(n => /Bézier/.test(n)), res.notes.join(" | "));
   const rows = f.rows.filter(x => x.kind === "Bézier curve");
   assert.deepEqual(rows.map(x => x.status), ["kept", "kept", "approximated"]);
@@ -257,7 +257,7 @@ function recorder() {
   assert.equal(sheetCp.length, 7);
   near(sheet.points.at(-1), alt(220, 200, 0, 0, 0));
   near(sheet.points[(sheet.points.length - 1) / 2], alt(160, 200, 0, 0, 0));
-  const ctx = recorder(); AtriumSchAppearance.shape(ctx, shape, 10, false);
+  const ctx = recorder(); WaffleSchAppearance.shape(ctx, shape, 10, false);
   assert.ok(ctx.calls.includes("bezierCurveTo") && !ctx.calls.includes("lineTo"), ctx.calls.join(","));
   const moved = JSON.parse(JSON.stringify(sheet)); A.moveItem(moved, -2, 7);
   assert.ok(C.bezier(moved), "a move keeps the curve");
@@ -266,16 +266,16 @@ function recorder() {
   const p = sheetProject(res), back = A.validate(nativeRoundTrip(p));
   assert.ok(C.bezier(back.library.find(d => d.id === def.id).symbol.shapes.find(x => x.bezier)));
   assert.ok(C.bezier(back.documents[0].items.find(i => i.kind === "graphic" && i.bezier)));
-  const out = AtriumAltiumExport.exportSchematic(p, doc.id);
+  const out = WaffleAltiumExport.exportSchematic(p, doc.id);
   const records = out.content.split(/\r?\n/).map(l => Object.fromEntries(l.split("|").filter(Boolean).map(kv => kv.split("=")))).filter(x => x.RECORD === "5");
   assert.deepEqual(records.map(x => x.LOCATIONCOUNT), ["7", "4"]);
-  const again = AtriumSCH.read("Again.SchDoc", null, out.content), againDef = again.library[0];
+  const again = WaffleSCH.read("Again.SchDoc", null, out.content), againDef = again.library[0];
   const againShape = againDef.symbol.shapes.find(x => x.bezier);
   againShape.points.forEach((q, k) => near(q, shape.points[k], 2e-5));
 }
 // The immutable native fixture with these optional fields opens with every curve and directive intact.
 {
-  const fs = require("node:fs"), path = require("node:path"), M = AtriumFormat2Model;
+  const fs = require("node:fs"), path = require("node:path"), M = WaffleFormat2Model;
   const dir = path.join(__dirname, "../fixtures/format-2/schematic-curves"), read = f => new Uint8Array(fs.readFileSync(path.join(dir, f)));
   const {project, members} = M.manifest(M.parse(read("Schematic Curves.waffle")));
   for (const m of members) { const r = M.parse(read(m.path)); if (m.kind === "library") project.library.push(M.library(r, {})); else project.documents.push(M.document(r, {name:m.name})); }

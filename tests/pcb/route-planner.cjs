@@ -14,8 +14,8 @@ require("../../app/pcb/rooms.js");
 require("../../app/pcb/autoplace.js");
 require("../../app/pcb/route-planner.js");
 require("../../app/pcb/plane-planner.js");
-const A = globalThis.Atrium, AR = globalThis.AtriumAutorouter, C = globalThis.AtriumConnectivity;
-const RP = globalThis.AtriumRoutePlanner, PL = globalThis.AtriumPlanePlanner, AP = globalThis.AtriumAutoplace;
+const A = globalThis.Waffle, AR = globalThis.WaffleAutorouter, C = globalThis.WaffleConnectivity;
+const RP = globalThis.WaffleRoutePlanner, PL = globalThis.WafflePlanePlanner, AP = globalThis.WaffleAutoplace;
 
 const tests = [];
 const test = (name, fn) => tests.push({name, fn});
@@ -56,7 +56,7 @@ test("nets and classes scope the plan; an unknown class is refused", () => {
   const r = RP.run(d, defs, {nets: [one], timeLimitMs: 5000});
   assert.ok(r.connections >= 1);
   assert.ok(C.inspect(d, defs).airwires.every(a => a.net !== one));
-  d.rules = d.rules || AtriumRules.create();
+  d.rules = d.rules || WaffleRules.create();
   d.rules.netClasses = {Sig: [one]};
   assert.throws(() => RP.run(d, defs, {classes: ["Nope"]}), /no net class Nope/);
   assert.match(RP.run(d, defs, {classes: ["Sig"]}).notes.join(" "), /Nothing to route/);
@@ -85,7 +85,7 @@ test("plane plan: two-layer board gets ground on Bottom, flood and supply pours 
 
 test("plane plan: four-layer stack puts ground next to Top and the main supply below it", () => {
   const {d, defs} = H.routingBoard({seed: 7, ics: 4, passives: 30, headers: 2});
-  d.stackup = AtriumStackup.preset(4);
+  d.stackup = WaffleStackup.preset(4);
   const p = PL.plan(d, defs, {});
   const at = Object.fromEntries(p.assignments.filter(a => a.region === "board").map(a => [a.layer, a.net]));
   assert.equal(at["Inner 1"], "GND");
@@ -96,7 +96,7 @@ test("plane plan: four-layer stack puts ground next to Top and the main supply b
   assert.throws(() => PL.plan(d, defs, {stackup: {"Inner 7": "GND"}}), /not a copper layer/);
 });
 
-test("IPC track width: wider for more current, IPC-2221 fallback without AtriumCalc", () => {
+test("IPC track width: wider for more current, IPC-2221 fallback without WaffleCalc", () => {
   const a = PL.trackWidth(1, 10, 0.035, false), b = PL.trackWidth(3, 10, 0.035, false);
   assert.ok(b.width > a.width);
   assert.match(a.method, /IPC-2221/);

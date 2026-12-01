@@ -2,12 +2,12 @@
 
 // Excel addresses are bound to authored axes. Task 36 owns expression parsing,
 // quantities, comparisons, diagnostics and evaluation of the dependency graph.
-globalThis.AtriumTableFormulas = (() => {
-  const G=globalThis,T=G.AtriumTableData,graph=()=>G.AtriumCalculationGraph;
+globalThis.WaffleTableFormulas = (() => {
+  const G=globalThis,T=G.WaffleTableData,graph=()=>G.WaffleCalculationGraph;
   const address=/^(\$?)([A-Za-z]{1,3})(\$?)([1-9]\d{0,5})$/;
   // Consume a net field (the calculation lexer's spelling, including quoted and
   // digit-led net names), quoted text and qualified design names before an A1 token.
-  const tokens=new RegExp("(?:"+G.AtriumCalculationIntent.netField+")|"+/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:(?:[\p{L}_][\p{L}\p{N}_]*\.)*[\p{L}_][\p{L}\p{N}_]*::)?[\p{L}_][\p{L}\p{N}_]*(?:\.[\p{L}_][\p{L}\p{N}_]*)+|\$?[A-Za-z_][A-Za-z_0-9]*\$?\d*|<>/u.source,"giu");
+  const tokens=new RegExp("(?:"+G.WaffleCalculationIntent.netField+")|"+/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:(?:[\p{L}_][\p{L}\p{N}_]*\.)*[\p{L}_][\p{L}\p{N}_]*::)?[\p{L}_][\p{L}\p{N}_]*(?:\.[\p{L}_][\p{L}\p{N}_]*)+|\$?[A-Za-z_][A-Za-z_0-9]*\$?\d*|<>/u.source,"giu");
   const failed=(code,message,span)=>({ok:false,diagnostic:{code,message,span}});
   function axis(s,token) {
     const m=address.exec(token);
@@ -157,7 +157,7 @@ globalThis.AtriumTableFormulas = (() => {
     const watchedBy=new Map(),watches=new Map(),compiled=new Map();
     let last,stats={visited:0,evaluated:0,cyclic:0},inputs=snapshot();
     const sheet=doc?.id??"sheet",table=item?.id??"table",context={documentId:sheet,instanceId:null};
-    const model=()=>design ??= project && G.AtriumCalculationDesign?.create(project,store,authority);
+    const model=()=>design ??= project && G.WaffleCalculationDesign?.create(project,store,authority);
     function removeWatches(k) {
       for(const watched of watches.get(k)||[]){
         const users=watchedBy.get(watched);
@@ -317,8 +317,8 @@ globalThis.AtriumTableFormulas = (() => {
   }
   const pools=new WeakMap();
   function report(project,doc,item,options={},state=item.widget.state) {
-    const host=options.host || (G.AtriumNavHost?.project?.()===project ? G.AtriumNavHost : null);
-    const store=options.store ?? (host ? G.AtriumUndoStore : null),revision=options.revision ?? host?.revision?.() ?? 0;
+    const host=options.host || (G.WaffleNavHost?.project?.()===project ? G.WaffleNavHost : null);
+    const store=options.store ?? (host ? G.WaffleUndoStore : null),revision=options.revision ?? host?.revision?.() ?? 0;
     const context={...options,revision};
     if(options.authority)return engine({project,doc,item,store,authority:options.authority}).compute(state,context);
     let pool=pools.get(project);
@@ -332,4 +332,4 @@ globalThis.AtriumTableFormulas = (() => {
   }
   return Object.freeze({scan,lower,spelling,copyTo,fillDown,engine,report});
 })();
-if (typeof module!=="undefined") module.exports=globalThis.AtriumTableFormulas;
+if (typeof module!=="undefined") module.exports=globalThis.WaffleTableFormulas;

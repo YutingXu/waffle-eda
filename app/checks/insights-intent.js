@@ -1,7 +1,7 @@
 "use strict";
 // Design Insights that read net intent (docs/design/net-intent.md §7, phase P2): what the names say about a
 // net, checked against the pins, parts and other names on it. Name-only intent is enough for a hint (the
-// message says "by its name"); DRC, the router and ECO never read these. Registered with AtriumInsights
+// message says "by its name"); DRC, the router and ECO never read these. Registered with WaffleInsights
 // (insights.js); the project facts come from net-intent-index.js, memoised on the undo journal.
 //
 //   pairSwap            a pair's positive net on a pin whose own name is negative, and the negative net on
@@ -20,11 +20,11 @@
 //                       layout creepage hint, creepage.js, holds the copper across the barrier to it)
 //   nameSuggestion      a pair or bus the names suggest and no signal declares yet (Signals panel
 //                       suggestions as quiet hints); fix: declare it; dismissing it declines it
-globalThis.AtriumInsightsIntent = (() => {
-  const G = globalThis, I = () => G.AtriumInsights, X = () => G.AtriumNetIntentIndex, N = () => G.AtriumNetIntent;
-  const AtriumI18n = G.AtriumI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
+globalThis.WaffleInsightsIntent = (() => {
+  const G = globalThis, I = () => G.WaffleInsights, X = () => G.WaffleNetIntentIndex, N = () => G.WaffleNetIntent;
+  const WaffleI18n = G.WaffleI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
   // ")" is ")" after a placeholder (scripts/i18n-extract.py ends a define() table at the first "})").
-  const t = AtriumI18n.define({
+  const t = WaffleI18n.define({
     "insights.pairswap.title": "Differential pair swapped at a pin",
     "insights.pairswap.message": "{pos} (positive by its name) lands on {ref} pin {pinA}, and {neg} on pin {pinB}: the pair looks swapped.",
     "insights.pairswap.why": "A differential pair carries its signal as the difference between its two lines; crossing them inverts it. USB, CAN, HDMI and Ethernet expect each line on the pin of the same polarity. Only some serial links (PCIe, SATA) correct an inverted lane themselves.",
@@ -369,8 +369,8 @@ globalThis.AtriumInsightsIntent = (() => {
   function declarationFix(groups, label) {
     return {label, command:{type:"declare", groups}, open(host) {
       const run = () => host.edit(() => groups.length === 1 ? X().accept(host.project(), groups[0]) : X().acceptAll(host.project(), groups), label);
-      if (G.AtriumSignals) return run();
-      return G.AtriumLazy?.need?.("AtriumSignals").then(run, e => host.info?.(e.message));
+      if (G.WaffleSignals) return run();
+      return G.WaffleLazy?.need?.("WaffleSignals").then(run, e => host.info?.(e.message));
     }};
   }
   function restoreFix({label, command}) {
@@ -417,11 +417,11 @@ globalThis.AtriumInsightsIntent = (() => {
     reg("isolationBridge", [t("insights.iso.title"), t("insights.iso.why"), t("insights.iso.learn"), () => t("insights.iso.pref_help")], isolationBridge);
     reg("isolationRating", [t("insights.isorating.title"), t("insights.isorating.why"), t("insights.isorating.learn"), () => t("insights.isorating.pref_help")], isolationRating, {severity: "tip"});
     reg("nameSuggestion", [t("insights.suggest.title"), t("insights.suggest.why"), t("insights.suggest.learn"), () => t("insights.suggest.pref_help")], nameSuggestion, {severity: "tip", dirtyKinds: NAMES});
-    G.AtriumCreepage?.install?.(); // the layout creepage hint (creepage.js, loaded with the rules engine)
+    G.WaffleCreepage?.install?.(); // the layout creepage hint (creepage.js, loaded with the rules engine)
     R({id: "isolationBridgeBoard", kind: "pcb", severity: "advice", title: t("insights.iso.title"), why: t("insights.iso.why"), prefHelp: () => t("insights.iso.pref_help"), learnMore: t("insights.iso.learn"), scope: "doc", dirtyKinds: ["part"], run: isolationBridgeBoard});
     return true;
   }
   install();
   return Object.freeze({install, ratingOf, direct});
 })();
-if (typeof module !== "undefined") module.exports = globalThis.AtriumInsightsIntent;
+if (typeof module !== "undefined") module.exports = globalThis.WaffleInsightsIntent;

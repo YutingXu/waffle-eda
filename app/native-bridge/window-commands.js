@@ -1,7 +1,7 @@
 "use strict";
 
 (() => {
-  const W = globalThis.AtriumWindowWorkspace;
+  const W = globalThis.WaffleWindowWorkspace;
   const names = ["list-windows", "move-tab-to-new-window", "merge-all-windows", "list-workspace-layouts",
     "save-workspace-layout", "restore-workspace-layout"];
   const fail = (code, message) => { throw Object.assign(Error(message), {code}); };
@@ -31,13 +31,13 @@
     return {layout, missing, next:{version:W.version, project, current:layout, saved}};
   }
 
-  globalThis.AtriumWorkspaceCommands = Object.freeze({run});
-  globalThis.AtriumButter.register("windows", Object.fromEntries(names.map(command => [command, (args, context) => {
+  globalThis.WaffleWorkspaceCommands = Object.freeze({run});
+  globalThis.WaffleButter.register("windows", Object.fromEntries(names.map(command => [command, (args, context) => {
     if (context.source === "mcp") {
       if (!context.services.native) fail("unsupported_surface", "Open a native Waffle project to plan workspace changes.");
       return run(command, args, context.services.native);
     }
-    const client = globalThis.AtriumProjectWindowClient;
+    const client = globalThis.WaffleProjectWindowClient;
     if (!client?.run) fail("unsupported_surface", "Project windows need a native editor host.");
     return client.run(command, args, context);
   }])));

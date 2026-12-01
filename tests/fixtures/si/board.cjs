@@ -6,7 +6,7 @@
 //   CLK   U1.2 → T-branch → U2.3 and U3.3, on Top, running 0.4 mm (edge to edge) beside DQ0/DQ0_R.
 // Every IC uses tests/fixtures/si/atrium-demo.ibs (component ATRIUM_DEMO) when assigned.
 function project() {
-  const A = globalThis.Atrium, ST = globalThis.AtriumStackup;
+  const A = globalThis.Waffle, ST = globalThis.WaffleStackup;
   const ic = {id: "si-ic8", name: "SI test IC (8 pads)", prefix: "U", footprint: {shapes: [], pads: Array.from({length: 8}, (_, i) => ({number: String(i + 1), x: 0, y: 1.27 * i, w: 0.6, h: 0.6, shape: "rect"}))}};
   const r = {id: "si-r0402", name: "R 0402", prefix: "R", footprint: {shapes: [], pads: [{number: "1", x: -0.5, y: 0, w: 0.5, h: 0.6, shape: "rect"}, {number: "2", x: 0.5, y: 0, w: 0.5, h: 0.6, shape: "rect"}]}};
   const doc = A.sheet("pcb", "SI demo board");

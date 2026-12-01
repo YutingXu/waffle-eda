@@ -37,7 +37,7 @@ async function fresh(browser, run) {
   try {
     await page.addInitScript(() => Object.defineProperty(navigator, "platform", {value:"MacIntel"}));
     await page.goto(url);
-    await page.evaluate(() => AtriumTheme.set({preset:"light",followSystem:false,motion:"full"},{persist:false}));
+    await page.evaluate(() => WaffleTheme.set({preset:"light",followSystem:false,motion:"full"},{persist:false}));
     await run(page);
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
@@ -64,7 +64,7 @@ async function firstProjectAndExport(page) {
   await name.press("Enter");
   await prompt.waitFor({state:"hidden"});
   await status(page, /^Project created$/);
-  assert.equal(await page.evaluate(() => AtriumNavHost.project().name), "Keyboard first project");
+  assert.equal(await page.evaluate(() => WaffleNavHost.project().name), "Keyboard first project");
   await shot(page, "first-project-created");
 
   await fileMenu(page);
@@ -92,41 +92,41 @@ async function firstProjectAndExport(page) {
   // Make the first-save setup an in-memory native project so the subsequent user Save
   // keystroke updates real storage without opening a destination picker or download.
   await page.evaluate(async() => {
-    const host = AtriumNavHost;
+    const host = WaffleNavHost;
     if (!await host.saveAll({download:false}) || !host.folderProject()) throw Error("Could not save the scratch project");
     host.edit(() => { host.doc().name += " edited"; });
     host.canvas().focus();
   });
   await page.keyboard.press("Meta+s");
-  await page.waitForFunction(() => !AtriumNavHost.isDirty());
+  await page.waitForFunction(() => !WaffleNavHost.isDirty());
   await status(page, /^Saved\b/);
   await shot(page, "keyboard-save-status");
-  await page.evaluate(() => AtriumNavHost.edit(() => { AtriumNavHost.doc().name += " again"; }));
+  await page.evaluate(() => WaffleNavHost.edit(() => { WaffleNavHost.doc().name += " again"; }));
   await page.locator('.quick-access [data-action="save"]').click();
-  await page.waitForFunction(() => !AtriumNavHost.isDirty());
+  await page.waitForFunction(() => !WaffleNavHost.isDirty());
   await status(page, /^Saved\b/, "pointer");
 }
 
 async function undoAndRedo(page) {
   await page.getByRole("button", {name:"Try the Demo", exact:true}).press("Enter");
-  await page.waitForFunction(() => AtriumNavHost.doc().items.some(item => item.kind === "part"));
+  await page.waitForFunction(() => WaffleNavHost.doc().items.some(item => item.kind === "part"));
   await page.evaluate(async () => {
-    await AtriumLazy.need(["AtriumMotion", "AtriumUndoStore"]);
-    const host = AtriumNavHost, item = host.doc().items.find(item => item.kind === "part" && !item.locked);
+    await WaffleLazy.need(["WaffleMotion", "WaffleUndoStore"]);
+    const host = WaffleNavHost, item = host.doc().items.find(item => item.kind === "part" && !item.locked);
     host.select([item.id]);
     host.canvas().focus();
     const position = () => host.doc().items.find(candidate => candidate.id === item.id).x;
     window.historyMotion = {position, before:position(), grid:host.doc().grid, sameEvent:[]};
     document.addEventListener("keydown", event => {
       if (!event.isTrusted || !event.metaKey || !["ArrowRight", "KeyZ"].includes(event.code)) return;
-      const pulse = AtriumMotion._fx.pulse;
+      const pulse = WaffleMotion._fx.pulse;
       historyMotion.sameEvent.push({x:position(), status:document.getElementById("status").textContent,
-        pulse:pulse ? [pulse.ms, !!pulse.move, pulse.count] : null, camera:AtriumMotion._fx.fade !== null});
+        pulse:pulse ? [pulse.ms, !!pulse.move, pulse.count] : null, camera:WaffleMotion._fx.fade !== null});
     });
   });
   for (const motion of ["full","reduce","off"]) {
     await page.evaluate(motion => {
-      AtriumTheme.set({motion},{persist:false});
+      WaffleTheme.set({motion},{persist:false});
       historyMotion.before = historyMotion.position();
       historyMotion.sameEvent.length = 0;
     },motion);
@@ -148,7 +148,7 @@ async function undoAndRedo(page) {
       assert.equal(step.camera, false, "editing the history position does not crossfade the canvas");
       assert.deepEqual(step.pulse,motion === "off" ? null : [200,false,1], motion + " only highlights the changed object");
     }
-    await page.waitForFunction(() => !AtriumMotion._fx.pulse && !AtriumMotion._fx.gone);
+    await page.waitForFunction(() => !WaffleMotion._fx.pulse && !WaffleMotion._fx.gone);
   }
 }
 
@@ -183,20 +183,20 @@ async function tutorial(page) {
   // The coach must also react to the real Compile result without watching unrelated DOM.
   for (const step of ["connector", "wire", "power", "annotate", "erc"]) {
     await skip.press("Enter");
-    await page.waitForFunction(expected => AtriumTutorial.controller().state().step === expected &&
+    await page.waitForFunction(expected => WaffleTutorial.controller().state().step === expected &&
       !document.querySelector('.tut-card [data-tut="skip"]').disabled, step);
   }
   await card.locator('[data-tut="run"]').press("Enter");
-  await page.waitForFunction(() => AtriumTutorial.controller().state().step === "eco");
+  await page.waitForFunction(() => WaffleTutorial.controller().state().step === "eco");
   assert.ok(await page.getByRole("region", {name:"Messages", exact:true}).isVisible());
   await noMotion(card);
   await card.locator('[data-tut="close"]').press("Enter");
   await card.waitFor({state:"hidden"});
   const ticks = await page.evaluate(async () => {
     let count = 0;
-    const off = AtriumTutorial.controller().on(event => { if (event === "tick") count++; });
+    const off = WaffleTutorial.controller().on(event => { if (event === "tick") count++; });
     try {
-      AtriumNavHost.info("Unrelated editor status");
+      WaffleNavHost.info("Unrelated editor status");
       const marker = document.createElement("span");
       document.body.append(marker);
       marker.remove();

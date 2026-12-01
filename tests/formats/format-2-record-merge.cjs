@@ -11,9 +11,9 @@ require("../../app/formats/format-2-closure.js");
 require("../../app/project/folder-project-engine.js");
 require("../../app/formats/format-2-git.js");
 require("../../app/history/merge3.js");
-const F = globalThis.AtriumFormat2;
-const {mergeRecords, run} = globalThis.AtriumFormat2Git;
-const M3 = globalThis.AtriumMerge3;
+const F = globalThis.WaffleFormat2;
+const {mergeRecords, run} = globalThis.WaffleFormat2Git;
+const M3 = globalThis.WaffleMerge3;
 
 const sheet = {kind:"schematic", formatVersion:"2.0", id:"sheet", requires:[]};
 const label = (id, fields = {}) => ({kind:"label", id, at:[0, 0], text:"A", ...fields});
@@ -131,7 +131,7 @@ async function reviewStage(inputs, formatVersion, document = sheet) {
   const reviewed = reviewMerge(partReview);
   const chosen = M3.resolve(reviewed, {[reviewed.conflicts[0].id]:"theirs"});
   assert.deepEqual(chosen.documents[0].items.map(({layer, angle}) => [layer, angle]), [["Bottom", 180]]);
-  const E = globalThis.AtriumFolderProjectEngine, encode = text => new TextEncoder().encode(text);
+  const E = globalThis.WaffleFolderProjectEngine, encode = text => new TextEncoder().encode(text);
   const manifestRaw = contents(project, {...member("other"), name:"Other",path:"Other.wsch"});
   const manifest = {path:"Project.waffle", bytes:encode(manifestRaw), sha256:F.sha256(encode(manifestRaw))};
   const edited = E.dataOf(encode(left)), current = {path:"Sheet.wsch", bytes:encode(crlf(left)), sha256:F.sha256(encode(crlf(left)))};

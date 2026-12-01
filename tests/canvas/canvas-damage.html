@@ -38,7 +38,7 @@
 <script src="canvas-damage.js"></script>
 <script>
 const result = document.getElementById("result");
-(location.hash === "#via-marks" ? atriumCanvasViaMarkZoom() : atriumCanvasDamage()).then(report => {
+(location.hash === "#via-marks" ? waffleCanvasViaMarkZoom() : waffleCanvasDamage()).then(report => {
   result.textContent = JSON.stringify(report);
   result.dataset.status = report.failures.length ? "fail" : "pass";
 }, error => {

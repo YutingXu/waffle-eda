@@ -4,12 +4,12 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 const root = process.env.WAFFLE_BENCH_ROOT || path.resolve(__dirname, "..");
 for (const name of ["core/model", "library/parts", "history/undo-store", "project/collab-crdt"]) require(path.join(root, "app", name + ".js"));
-const A = Atrium, C = AtriumCollabCRDT, U = AtriumUndoStore;
+const A = Waffle, C = WaffleCollabCRDT, U = WaffleUndoStore;
 function load() {
   if (process.argv[2]) return A.validate(JSON.parse(fs.readFileSync(process.argv[2], "utf8")));
   require(path.join(root, "tests/pcb/dense-board.js"));
-  const p = A.project("Dense", AtriumParts.catalogue);
-  p.documents[1] = makeAtriumBenchmarkBoard().d;
+  const p = A.project("Dense", WaffleParts.catalogue);
+  p.documents[1] = makeWaffleBenchmarkBoard().d;
   return A.validate(p);
 }
 const template = load();

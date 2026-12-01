@@ -1,10 +1,10 @@
 "use strict";
 // IPC-7351B land-pattern wizard. The core is DOM-free:
 //
-//   AtriumFootprintWizard.generate(spec)  -> library def {name, prefix, footprint, symbol?}
-//   AtriumFootprintWizard.defaults(family, preset?) -> a ready spec
-//   AtriumFootprintWizard.lands(dims, goal, opts)  -> {Z, G, X, ...} for one pair of land rows
-//   AtriumFootprintWizard.name(spec)       -> IPC-7351B name, e.g. SOIC127P600X175-8N
+//   WaffleFootprintWizard.generate(spec)  -> library def {name, prefix, footprint, symbol?}
+//   WaffleFootprintWizard.defaults(family, preset?) -> a ready spec
+//   WaffleFootprintWizard.lands(dims, goal, opts)  -> {Z, G, X, ...} for one pair of land rows
+//   WaffleFootprintWizard.name(spec)       -> IPC-7351B name, e.g. SOIC127P600X175-8N
 //
 // Dimensions are millimetres. A toleranced value is a number, {min,max}, {min,nom,max} or
 // {nom,tol} (± tol). The equations are the IPC-7351B ones:
@@ -20,7 +20,7 @@
 // to the nearest 0.05 mm (the IPC "round-off"). Courtyards round outward to 0.05 mm.
 //
 // Density levels: A = Most (M suffix), B = Nominal (N), C = Least (L).
-globalThis.AtriumFootprintWizard = (() => {
+globalThis.WaffleFootprintWizard = (() => {
   const r6 = v => Math.round(v * 1e6) / 1e6 + 0;
   const near = (v, step) => r6(Math.round(v / step + 1e-9) * step);
   const up = (v, step) => r6(Math.ceil(v / step - 1e-9) * step);
@@ -652,10 +652,10 @@ globalThis.AtriumFootprintWizard = (() => {
       if (spec.flag && !flagged.includes(spec.flag)) flagged.push(spec.flag);
       fp.ipc = {...ipc, name, flagged: [...new Set(flagged.filter(Boolean))]};
       fp.wizard = JSON.parse(JSON.stringify(spec));
-      const def = {id: spec.id || (globalThis.Atrium?.id?.() || "fp-" + Math.random().toString(36).slice(2)), name: fp.name, prefix: spec.prefix || prefix,
+      const def = {id: spec.id || (globalThis.Waffle?.id?.() || "fp-" + Math.random().toString(36).slice(2)), name: fp.name, prefix: spec.prefix || prefix,
         value: spec.value ?? "", category: spec.category || "Footprints", footprint: fp};
-      if (spec.symbol !== false && globalThis.AtriumLibrary?.symbolForFootprint) {
-        const s = AtriumLibrary.symbolForFootprint(fp, {prefix: def.prefix, kind: spec.kind});
+      if (spec.symbol !== false && globalThis.WaffleLibrary?.symbolForFootprint) {
+        const s = WaffleLibrary.symbolForFootprint(fp, {prefix: def.prefix, kind: spec.kind});
         if (s) { def.symbol = s.symbol; if (s.schDrawing) def.schDrawing = s.schDrawing; }
       }
       return def;
@@ -684,8 +684,8 @@ globalThis.AtriumFootprintWizard = (() => {
 
   // ctx: {commit(def, andPlace), info?, spec?} — commit adds the def to the project library.
   function open(ctx = {}) {
-    const L = globalThis.AtriumLibrary, ui = L.ui, el = ui.el;
-    globalThis.AtriumI18n?.scope?.(".fw-dialog", ["fpwizard"]);
+    const L = globalThis.WaffleLibrary, ui = L.ui, el = ui.el;
+    globalThis.WaffleI18n?.scope?.(".fw-dialog", ["fpwizard"]);
     const dlg = ui.dialog("IPC-7351B Footprint Wizard", "fw-dialog");
     let spec = ctx.spec ? JSON.parse(JSON.stringify(ctx.spec)) : defaults("gullwing", "SOIC-8");
     if (!FAMILIES.some(f => f.id === spec.family)) spec = defaults("gullwing", "SOIC-8");
@@ -704,7 +704,7 @@ globalThis.AtriumFootprintWizard = (() => {
     famList.id = listId; famList.setAttribute("role", "listbox"); famList.setAttribute("aria-label", "Package families"); famList.hidden = true;
     famIn.type = "search"; famIn.placeholder = "Search: SOIC, QFN, TO-220, 0603…"; famIn.spellcheck = false; famIn.autocomplete = "off";
     for (const [k, v] of [["role", "combobox"], ["aria-label", "Package family"], ["aria-controls", listId], ["aria-expanded", "false"], ["aria-autocomplete", "list"]]) famIn.setAttribute(k, v);
-    famBox.append(AtriumUI.searchField(famIn), famList);
+    famBox.append(WaffleUI.searchField(famIn), famList);
     const GROUPS = [["SMD", "Surface mount"], ["THT", "Through-hole"], ["Mechanical", "Mechanical"]];
     const squash = t => String(t).toLowerCase().replace(/[\s×_\-–/().,]+/g, "");
     let options = [], active = -1, typed = false;
@@ -748,7 +748,7 @@ globalThis.AtriumFootprintWizard = (() => {
     // Families built by another lazy module (the connector generator) load it, then regenerate.
     function needModule(f) {
       const ext = EXT[f?.id];
-      if (ext?.needs && !globalThis.AtriumConnectorGen && globalThis.AtriumLazy?.need) AtriumLazy.need(ext.needs).then(() => recompute(true), () => {});
+      if (ext?.needs && !globalThis.WaffleConnectorGen && globalThis.WaffleLazy?.need) WaffleLazy.need(ext.needs).then(() => recompute(true), () => {});
     }
     famIn.onclick = () => openList();
     famIn.oninput = () => { typed = true; famList.hidden = false; famIn.setAttribute("aria-expanded", "true"); fillList(); };
@@ -783,8 +783,8 @@ globalThis.AtriumFootprintWizard = (() => {
     function numberInput(value, label, write, unit = "mm") {
       const i = el("input"); i.classList.add("ui-field", "ui-field-number"); i.type = "text"; i.inputMode = "decimal"; i.value = value ?? ""; i.setAttribute("aria-label", label); i.spellcheck = false;
 
-      globalThis.AtriumLazy?.numericField?.(i, {unit: unit ?? "", integer: unit === "ea", nanometres: unit === "mm"});
-      i.oninput = () => { const v = unit === "mm" && globalThis.Atrium ? Atrium.units.parse(i.value, unit) : Number(i.value); ui.rejectField(i, !Number.isFinite(v)); if (Number.isFinite(v)) { write(v); presetSel.value = ""; spec.preset = ""; recompute(); } };
+      globalThis.WaffleLazy?.numericField?.(i, {unit: unit ?? "", integer: unit === "ea", nanometres: unit === "mm"});
+      i.oninput = () => { const v = unit === "mm" && globalThis.Waffle ? Waffle.units.parse(i.value, unit) : Number(i.value); ui.rejectField(i, !Number.isFinite(v)); if (Number.isFinite(v)) { write(v); presetSel.value = ""; spec.preset = ""; recompute(); } };
       i.onkeydown = e => { if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); const v = Number(i.value) || 0, step = e.shiftKey ? .1 : .01; i.value = r6(v + (e.key === "ArrowUp" ? step : -step)); i.oninput(); } };
       return i;
     }
@@ -905,7 +905,7 @@ globalThis.AtriumFootprintWizard = (() => {
     const body = el("div", null, "fw-body"); body.append(left, right);
     const footer = el("div", null, "lib-actions");
     const save = async (place, edit) => {
-      const fields=globalThis.AtriumNumericFields;
+      const fields=globalThis.WaffleNumericFields;
       if(fields?.pending(dlg) && !await fields.flush(dlg))return;
       let def;
       try { def = generate(spec); } catch (e) { status.textContent = e.message; return; }
@@ -924,7 +924,7 @@ globalThis.AtriumFootprintWizard = (() => {
     preview.setAttribute("aria-label", "IPC footprint preview");
     ui.paletteSurface(dlg, "ipc", preview, stage, {
       pins: () => result?.footprint?.pads || [],
-      hitAt: point => result?.footprint?.pads.find(pad => globalThis.AtriumFootprintEditor?.padContains(pad, point)),
+      hitAt: point => result?.footprint?.pads.find(pad => globalThis.WaffleFootprintEditor?.padContains(pad, point)),
       families: () => FAMILIES,
       chooseFamily: (id, preset) => { const f = FAMILIES.find(row => row.id === id); if (dlg.open && f) choose({f, preset}); },
       commands: () => result ? [
@@ -1021,7 +1021,7 @@ globalThis.AtriumFootprintWizard = (() => {
     });
   }
   function summary(def, o = {}) {
-    const fp = def.footprint, i = fp.ipc || {}, L = globalThis.AtriumLibrary;
+    const fp = def.footprint, i = fp.ipc || {}, L = globalThis.WaffleLibrary;
     const pads = fp.pads.filter(p => !p.thermalVia);
     return {name: fp.name, ipc_name: i.name || null, family: i.family || null, density: i.density || null, round_off: i.roundOff ?? null, Z: i.Z ?? null, G: i.G ?? null, X: i.X ?? null,
       land: i.padLength != null ? {length: i.padLength, width: i.X, centre: i.padCentre} : null, hole: i.hole ?? null, ring_land: i.land ?? null,
@@ -1050,7 +1050,7 @@ globalThis.AtriumFootprintWizard = (() => {
   }
 
   // ------------------------------------------------------------------ package families (footprint-packages.js)
-  // AtriumFootprintPackages(KIT) returns more families: {id, title, group: "SMD"|"THT"|"Mechanical",
+  // WaffleFootprintPackages(KIT) returns more families: {id, title, group: "SMD"|"THT"|"Mechanical",
   // presets, defaults(preset), fields, keywords?, base? (a built-in generator) or generate(spec, ctx)}.
   // Either file may load first; install() runs once per module.
   for (const f of FAMILIES) f.group ||= /^(header|dip)$/.test(f.id) ? "THT" : "SMD";
@@ -1069,7 +1069,7 @@ globalThis.AtriumFootprintWizard = (() => {
       if (i >= 0) FAMILIES[i] = row; else FAMILIES.push(row);
     }
   }
-  install(globalThis.AtriumFootprintPackages);
+  install(globalThis.WaffleFootprintPackages);
   return Object.freeze({GOALS, FAMILIES, CHIPS, GULL, NOLEAD, SILK_W, ROUND_OFFS, roundTo, goal, tol, lands, generate, name, defaults, depopulated, rowName, bgaLand, silkOutline, clipSegment, thtLand, install, open,
     family: id => FAMILIES.find(f => f.id === id) || null, batch: (...a) => batch(...a), parseBatch: (...a) => parseBatch(...a), headless: (...a) => headless(...a)});
 })();

@@ -5,7 +5,7 @@ for (const name of ["model","sch-objects","note-fields","notebook","calculation-
   "calculation-actions","calculation-design","calculation-graph","calculation-checks","calculations","edit-selection","selection-clipboard","calculation-sheet",
   "diff","project-history-summary","rules","project-rules"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
 
-const {Atrium:A,AtriumCalculationRecords:R,AtriumCalculations:C,AtriumCalculationActions:actions} = globalThis;
+const {Waffle:A,WaffleCalculationRecords:R,WaffleCalculations:C,WaffleCalculationActions:actions} = globalThis;
 const part = {kind:"part",id:"res",def:"resistor",ref:"R5",value:"10k",x:10,y:10};
 const other = {kind:"part",id:"cap",def:"capacitor",ref:"C3",value:"1n",x:20,y:10};
 const project = A.project("Timing",[
@@ -27,10 +27,10 @@ async function run() {
   assert.ok(fixed.result.warnings.some(m => /tolerance unknown/i.test(m)));
   other.value="10n"; const changed = R.frozen(project,doc,"B").get(note.id);
   assert.equal(changed.result.display,"1.592 kHz"); assert.equal(R.compareSides(note,fixed,note,changed)[0].kind,"result");
-  const changes = AtriumDiff.compare(original,project,{drc:false}).changes.filter(c=>c.category==="notes");
+  const changes = WaffleDiff.compare(original,project,{drc:false}).changes.filter(c=>c.category==="notes");
   assert.equal(changes.length,1);assert.match(changes[0].kind,/result/);
   assert.equal(changes[0].before.value.display,"15.92 kHz");assert.equal(changes[0].after.value.display,"1.592 kHz");
-  assert.ok(AtriumHistorySummary.fromProjects(original,project,"all",true).regions.some(r=>r.group==="Notes"));
+  assert.ok(WaffleHistorySummary.fromProjects(original,project,"all",true).regions.some(r=>r.group==="Notes"));
   const revised = R.backing({...R.read(note),source:"2",bindings:[]});
   assert.equal(R.compareSides(note,fixed,revised,null)[0].kind,"formula");
   assert.equal(R.staticOutput(R.read(note),changed,"KiCad").fidelity.blockId,"block");
@@ -41,13 +41,13 @@ async function run() {
   assert.equal(R.staticOutput(R.read(note),missing,"KiCad").fidelity.status,"incomplete");
   doc.items[0]=part; part.ref="R5"; other.value="1n";
   const selection = new Set([note.id,part.id]), defs = new Map(project.library.map(d=>[d.id,d]));
-  const clip = AtriumEditSelection.capture(doc,defs,selection,false,null,project);
-  const encoded = AtriumSelectionClipboard.encode(clip,"test"), decoded = AtriumSelectionClipboard.decode(encoded.data);
-  const copied = AtriumEditSelection.prepare(project,doc,decoded,defs).items, noteCopy=copied.find(i=>i.calculation), partCopy=copied.find(i=>i.kind==="part");
+  const clip = WaffleEditSelection.capture(doc,defs,selection,false,null,project);
+  const encoded = WaffleSelectionClipboard.encode(clip,"test"), decoded = WaffleSelectionClipboard.decode(encoded.data);
+  const copied = WaffleEditSelection.prepare(project,doc,decoded,defs).items, noteCopy=copied.find(i=>i.calculation), partCopy=copied.find(i=>i.kind==="part");
   assert.notEqual(noteCopy.id,note.id); assert.notEqual(noteCopy.calculation.bindings[0].id,bound.bindings[0].id);
   assert.equal(noteCopy.calculation.bindings.find(b=>b.name==="R5").target.itemId,partCopy.id);
   assert.equal(noteCopy.calculation.bindings.find(b=>b.name==="C3").target.itemId,other.id);
-  const foreign = clone(project), far = foreign.documents[0], imported = AtriumEditSelection.prepare(foreign,far,decoded,defs).items.find(i=>i.calculation);
+  const foreign = clone(project), far = foreign.documents[0], imported = WaffleEditSelection.prepare(foreign,far,decoded,defs).items.find(i=>i.calculation);
   assert.equal(imported.calculation.bindings.find(b=>b.name==="C3").target.detached,true);
   const movedProject=clone(original), old=movedProject.documents[0], child=A.sheet("schematic","Extracted");
   const moved=old.items.splice(0,1), childId=child.id; child.items.push(...moved); movedProject.documents.push(child);
@@ -81,12 +81,12 @@ async function run() {
   const board = project.documents.find(d => d.kind === "pcb"), redraws = [];
   let registryChanged, completed, active = project;
   const rendered = new Promise(done => { completed = done; });
-  globalThis.AtriumNavHost = {...host, project: () => active, doc: () => board, currentId: () => board.id,
+  globalThis.WaffleNavHost = {...host, project: () => active, doc: () => board, currentId: () => board.id,
     panes: () => [{docId:board.id}, {docId:doc.id}],
     invalidateDocument(id, artwork) { redraws.push([id, artwork]); completed(); }};
-  globalThis.AtriumCalculationDisplay = {draw() {}};
-  globalThis.AtriumExtensionPalette = {mathFunctions: () => [], onMathFunctionsChanged(callback) { registryChanged = callback; }};
-  AtriumCalculationSheet.draw({}, note, {doc});
+  globalThis.WaffleCalculationDisplay = {draw() {}};
+  globalThis.WaffleExtensionPalette = {mathFunctions: () => [], onMathFunctionsChanged(callback) { registryChanged = callback; }};
+  WaffleCalculationSheet.draw({}, note, {doc});
   await rendered;
   assert.deepEqual(redraws.splice(0), [[doc.id,true]], "completion invalidates the owning schematic artwork");
   assert.equal(typeof registryChanged, "function");
@@ -94,8 +94,8 @@ async function run() {
   assert.deepEqual(redraws.splice(0), [[doc.id,true]], "registry invalidation repaints the visible calculation without invalidating the active PCB");
 
   let request;
-  globalThis.AtriumCalculations = {...C, evaluate(...args) { return request = C.evaluate(...args); }};
-  AtriumCalculationSheet.draw({}, note, {doc});
+  globalThis.WaffleCalculations = {...C, evaluate(...args) { return request = C.evaluate(...args); }};
+  WaffleCalculationSheet.draw({}, note, {doc});
   active = clone(project); // Keep the same document IDs and host revision.
   await assert.rejects(request, {name:"AbortError"});
   assert.deepEqual(redraws, [], "a rejected result from the old project does not invalidate art in its replacement");

@@ -1,5 +1,5 @@
 "use strict";
-// AtriumCollabPresence: what collaboration looks like (docs/collaboration.md). Lazy; collab-lock.js
+// WaffleCollabPresence: what collaboration looks like (docs/collaboration.md). Lazy; collab-lock.js
 // loads it once the editor is idle.
 //
 //   * Presence on the document tabs and the Projects tree: a small avatar initial for who
@@ -8,14 +8,14 @@
 //     Over when stale), hand-over requests, a lock someone took, the file changing on disk
 //     (Reload / Compare with Theirs) and a save stopped by a conflict.
 //   * Project › Collaboration… (people, locks, Git LFS locks) and Preferences › Collaboration.
-//   * AtriumCollabLive: the real-time co-editing prototype (off by default): live cursors with
+//   * WaffleCollabLive: the real-time co-editing prototype (off by default): live cursors with
 //     names, colour-coded selections, follow mode, "Bob is routing GND", per-object soft locks
-//     while someone drags, and per-user undo. AtriumCollabCRDT merges, AtriumCollabTransport
+//     while someone drags, and per-user undo. WaffleCollabCRDT merges, WaffleCollabTransport
 //     carries end-to-end encrypted messages: WebRTC data channels between editors, introduced by
 //     the relay server set in Preferences (which also carries them when nothing else works).
 //
 // Trust. Every remote peer id is verified by the transport (a signature over its relay
-// connection). A live edit must be its sender's own (AtriumCollabCRDT receive {author}). Only the
+// connection). A live edit must be its sender's own (WaffleCollabCRDT receive {author}). Only the
 // host named in the invitation may send other people's edits (catch-up), a merge snapshot, or a
 // shared-restore boundary; anyone else's copies of those are filtered to their own edits or ignored.
 //
@@ -29,11 +29,11 @@
 // the host up when it returns; past UNSENT of them it says so plainly and offers Save As. A host
 // whose window is the relay (on this network, or pairing codes) ends the session for its guests
 // when it leaves.
-globalThis.AtriumCollabPresence = (() => {
-  const G = globalThis, L = () => G.AtriumCollabLock;
+globalThis.WaffleCollabPresence = (() => {
+  const G = globalThis, L = () => G.WaffleCollabLock;
   function savedFolder() {
     const folder = host?.folderProject?.();
-    return folder?.grant && !folder.temporary && folder.grant === G.AtriumHost?.folderGitGrant ? folder : null;
+    return folder?.grant && !folder.temporary && folder.grant === G.WaffleHost?.folderGitGrant ? folder : null;
   }
   const PREF_NAME = "collab.displayName", PREF_ON = "collab.locking", PREF_LIVE = "collab.realtime", PREF_RELAY = "collab.relay", PREF_PATH = "collab.path";
   // A private relay's host invitation holds a token: a secret, so it stays out of Preferences (which
@@ -60,7 +60,7 @@ globalThis.AtriumCollabPresence = (() => {
   // This build's versions: the app (a label beside a face when it differs), the file format and the
   // transport protocol (a different major format or protocol cannot share a session).
   const appVersion = () => G.document?.querySelector?.('meta[name="application-version"]')?.getAttribute("content") || "";
-  const FORMAT = () => G.AtriumFormat2?.FORMAT || "2.0";
+  const FORMAT = () => G.WaffleFormat2?.FORMAT || "2.0";
   const major = v => Number(String(v || "").split(".")[0]) || 0;
   const minor = v => /^\d+\.(\d+)$/.test(v) ? Number(v.split(".")[1]) : 0;
   const HEARTBEAT = 20000, PRESENT = 60000, LOCK_BEAT = 4000, HOST_WAIT = 15000;
@@ -68,7 +68,7 @@ globalThis.AtriumCollabPresence = (() => {
   // that, this window's copy can no longer catch the session up, and it says so.
   const UNSENT = 40000, UNSENT_BYTES = 32 * 1024 * 1024;
   const COLOURS = ["--accent", "--info", "--success", "--warning", "--danger"];
-  const el = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
+  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   const btn = (text, fn, cls = "collab-button", title) => {
     const b = el("button", text, cls); b.type = "button"; b.onclick = fn; if (title) b.title = title;
     // Peers and nearby sessions are library chips; the rest are library buttons.
@@ -79,17 +79,17 @@ globalThis.AtriumCollabPresence = (() => {
     }
     return b;
   };
-  const pref = (k, d) => { try { return G.AtriumPref?.get?.(k, d) ?? d; } catch { return d; } };
-  const setPref = (k, v) => { try { G.AtriumPref?.set?.(k, v); } catch { /* storage */ } };
+  const pref = (k, d) => { try { return G.WafflePref?.get?.(k, d) ?? d; } catch { return d; } };
+  const setPref = (k, v) => { try { G.WafflePref?.set?.(k, v); } catch { /* storage */ } };
   const relayAddress = u => /^wss?:\/\/[^\s/@?#]+(?:\/[^\s?#]*)?$/i.test(u);
   const initial = n => (String(n || "?").trim().match(/[\p{L}\p{N}]/u) || ["?"])[0].toUpperCase();
   const colourIndex = s => { let h = 0; for (const c of String(s)) h = (h * 31 + c.codePointAt(0)) >>> 0; return h % COLOURS.length; };
   const clock = t => { try { return new Date(t).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}); } catch { return ""; } };
-  const say = (t, kind) => { G.AtriumNavCommon?.toast?.(t, {kind, ms: 4200}); host?.info?.(t); };
+  const say = (t, kind) => { G.WaffleNavCommon?.toast?.(t, {kind, ms: 4200}); host?.info?.(t); };
   let host = null;
   // The live-session renderers load with the first session (lazy.js registers this module only).
-  for (const [name, file] of [["AtriumCollabCursors", "project/collab-cursors.js"], ["AtriumCollabObjectMotion", "project/collab-object-motion.js"], ["AtriumCollabPair", "project/collab-pair.js"]])
-    if (G.AtriumLazy?.register && !G.AtriumLazy.modules?.().includes(name)) G.AtriumLazy.register(name, {scripts: [file]});
+  for (const [name, file] of [["WaffleCollabCursors", "project/collab-cursors.js"], ["WaffleCollabObjectMotion", "project/collab-object-motion.js"], ["WaffleCollabPair", "project/collab-pair.js"]])
+    if (G.WaffleLazy?.register && !G.WaffleLazy.modules?.().includes(name)) G.WaffleLazy.register(name, {scripts: [file]});
 
   // ------------------------------------------------------------------ badges
   const glyphs = new Map();
@@ -294,7 +294,7 @@ globalThis.AtriumCollabPresence = (() => {
   let timeTick = 0;
   function keepTime() {
     let on = false;
-    try { on = !!L()?.manager?.()?.people?.().length && G.AtriumPower?.visible?.() !== false; } catch { on = false; }
+    try { on = !!L()?.manager?.()?.people?.().length && G.WafflePower?.visible?.() !== false; } catch { on = false; }
     if (on && !timeTick) timeTick = setInterval(soon, 3000);
     else if (!on && timeTick) { clearInterval(timeTick); timeTick = 0; }
   }
@@ -395,8 +395,8 @@ globalThis.AtriumCollabPresence = (() => {
     build(d, actions);
     const body = Array.from(d.children).slice(1);
     actions.prepend(close); d.append(actions);
-    globalThis.AtriumShell?.adoptDialog(d, {title:heading, body, actions, sheet:true,
-      initialFocus:() => [...d.querySelectorAll(AtriumUI.FIELD + ",textarea")].find(AtriumUI.available) || close});
+    globalThis.WaffleShell?.adoptDialog(d, {title:heading, body, actions, sheet:true,
+      initialFocus:() => [...d.querySelectorAll(WaffleUI.FIELD + ",textarea")].find(WaffleUI.available) || close});
     document.body.append(d);
     d.onclose = () => d.remove();
     d.showModal();
@@ -419,7 +419,7 @@ globalThis.AtriumCollabPresence = (() => {
     dialog("Collaboration", d => {
       const M = L()?.manager();
       nameField(d);
-      if (!G.AtriumHost?.collabLocks) d.append(el("p", "Document locks need the desktop app and a project saved in a folder (a shared drive, Dropbox, OneDrive, iCloud or a Git working copy).", "collab-note"));
+      if (!G.WaffleHost?.collabLocks) d.append(el("p", "Document locks need the desktop app and a project saved in a folder (a shared drive, Dropbox, OneDrive, iCloud or a Git working copy).", "collab-note"));
       else if (!savedFolder()) d.append(el("p", "Open or save a Waffle project folder to lock its documents for other editors.", "collab-note"));
       else if (savedFolder().readOnly) d.append(el("p", "This Waffle folder is read-only.", "collab-note"));
       else if (!M) d.append(el("p", "Document locking is off (Preferences › Collaboration).", "collab-note"));
@@ -446,9 +446,9 @@ globalThis.AtriumCollabPresence = (() => {
   }
   // Git LFS locks: local status only until the user presses a button (the lock server is a network call).
   function lfsSection(d) {
-    const H = G.AtriumHost, folder = savedFolder(), generation = H?.projectGeneration;
+    const H = G.WaffleHost, folder = savedFolder(), generation = H?.projectGeneration;
     if (!H?.gitQuery || !folder) return;
-    const current = () => H === G.AtriumHost && savedFolder() === folder && generation === H.projectGeneration;
+    const current = () => H === G.WaffleHost && savedFolder() === folder && generation === H.projectGeneration;
     const box = el("section", null, "collab-lfs"), out = el("p", "Checking Git LFS (local only)…", "collab-note");
     box.append(el("h3", "Git LFS locks"), out); d.append(box);
     const run = async (op, confirmText) => {
@@ -553,7 +553,7 @@ globalThis.AtriumCollabPresence = (() => {
     const ownSeq = id => ownSeqs.get(id) || 0;
     // The CRDT for a received snapshot: the host owns the format stamp (N4); a snapshot from the
     // verified host may show this replica's own earlier edits (N3), anyone else's only those we made.
-    const replicaFrom = (snap, from) => G.AtriumCollabCRDT.create({replica: S.me, snapshot: snap, owner: S.host || undefined, ownSeq: ownSeq(S.me), resume: isHost(from)});
+    const replicaFrom = (snap, from) => G.WaffleCollabCRDT.create({replica: S.me, snapshot: snap, owner: S.host || undefined, ownSeq: ownSeq(S.me), resume: isHost(from)});
     const presentPeers = () => S ? [...S.peers.values()].filter(p => Date.now() - p.seen < PRESENT) : [];
     // The invitation names the host by its peer id; the transport verified every sender's id.
     const isHost = id => !!S?.host && id === S.host;
@@ -603,13 +603,13 @@ globalThis.AtriumCollabPresence = (() => {
       setSessionNotice(null);
       try {
         // A peer can introduce a full table even while this project has no widgets.
-        const widgets = ["AtriumWidgetCatalogue", "AtriumTableData", "AtriumNotebook"];
-        await G.AtriumLazy?.need?.(["AtriumCollabCRDT", "AtriumCollabTransport", "AtriumCollabCursors", "AtriumCollabObjectMotion", "AtriumUndoStore", ...widgets, ...(url === "pair" ? ["AtriumCollabPair"] : [])]);
+        const widgets = ["WaffleWidgetCatalogue", "WaffleTableData", "WaffleNotebook"];
+        await G.WaffleLazy?.need?.(["WaffleCollabCRDT", "WaffleCollabTransport", "WaffleCollabCursors", "WaffleCollabObjectMotion", "WaffleUndoStore", ...widgets, ...(url === "pair" ? ["WaffleCollabPair"] : [])]);
         if (S !== session) return;
-        session.cursors = G.AtriumCollabCursors.create(host, peers, COLOURS);
-        session.objectMotion = G.AtriumCollabObjectMotion.create(host);
-        session.waypoints = G.AtriumCollabCursors.waypoints((client, end, turn) => sendCursor(client, end, true, turn));
-        const T = G.AtriumCollabTransport;
+        session.cursors = G.WaffleCollabCursors.create(host, peers, COLOURS);
+        session.objectMotion = G.WaffleCollabObjectMotion.create(host);
+        session.waypoints = G.WaffleCollabCursors.waypoints((client, end, turn) => sendCursor(client, end, true, turn));
+        const T = G.WaffleCollabTransport;
         let salt = o.salt || null;
         // A host always makes a fresh session salt (it travels with the invitation), also for a key
         // given to start(); only a key typed by hand on both sides (o.manual) uses the fixed one.
@@ -624,30 +624,30 @@ globalThis.AtriumCollabPresence = (() => {
         let WebSocket, address = url, path = pathPref();
         if (url === "pair" && mode === "start") {
           const k = await T.keys(roomKey, salt);
-          session.hub = G.AtriumCollabPair.hub(k.room, k.auth);
+          session.hub = G.WaffleCollabPair.hub(k.room, k.auth);
           WebSocket = session.hub.hostSocket; address = "ws://pair.invalid"; path = "relay";
         } else if (url === "pair") {
           if (!o.socket) throw Error("Paste the host's pairing code into Join.");
           WebSocket = o.socket; address = "ws://pair.invalid"; path = o.path || "relay";
           session.pairing = o.pairing;
           o.pairing?.onEnd?.(() => { if (S === session) { leave(true); say("The pairing with the host ended. Ask them for a new pairing code to join again.", "warning"); } });
-        } else if (G.AtriumHost?.lanSocket && /^ws:\/\//i.test(url)) WebSocket = await G.AtriumHost.lanSocket();   // ws:// on this network through the host (Windows)
+        } else if (G.WaffleHost?.lanSocket && /^ws:\/\//i.test(url)) WebSocket = await G.WaffleHost.lanSocket();   // ws:// on this network through the host (Windows)
         if (S !== session) return;
         const t = await T.connect({url: address, WebSocket, roomKey, salt, hostToken, persist: true, host: hostId, owner, path, cancelled: () => S !== session,
           heartbeat: HEARTBEAT, onBeat() { if (S === session) heartbeat(session); },
           onMessage(...args) { if (S === session) onMessage(...args); },
           onState(state, d) { if (S === session) onState(state, d); }});
         if (S !== session) { t.close(); return; }
-        if (session.lan && mode === "start") G.AtriumHost?.lanHost?.(t.peer)?.catch?.(() => {});
+        if (session.lan && mode === "start") G.WaffleHost?.lanHost?.(t.peer)?.catch?.(() => {});
         session.t = t; session.me = t.peer; session.rtc = t.rtc || url === "local" ? undefined : false;
         if (mode === "start") {
           session.host = t.peer;
           session.editProject = host.project();
-          session.r = G.AtriumCollabCRDT.create({replica: t.peer, project: session.editProject, owner: t.peer, ownSeq: ownSeq(t.peer)});
+          session.r = G.WaffleCollabCRDT.create({replica: t.peer, project: session.editProject, owner: t.peer, ownSeq: ownSeq(t.peer)});
           rememberCursor(session);
           // Materialise and validate the shared project once, when idle: later edits, undo and
           // incoming patches then bring it up to date for what they touch (a guest's join does this).
-          const replica = session.r, I = G.AtriumIdle;
+          const replica = session.r, I = G.WaffleIdle;
           (I ? f => I.idle(f, {timeout: 2000}) : f => setTimeout(f, 50))(() => { if (S === session && session.r === replica) replica.hiddenCount(); });
           session.base = "host";
           if (!session.hub) session.invite = T.invitation({relay: o.lan ? "ws://" + lanHostPort(lanAddresses(o.lan)[0] || "127.0.0.1", o.lan.port) : url, roomKey, host: t.peer, salt});
@@ -708,7 +708,7 @@ globalThis.AtriumCollabPresence = (() => {
       }
       // The presence heartbeat runs on the transport's keepalive beat (onBeat above): no timer of its own.
       if (S.connection === "open") hello();
-      G.AtriumHistoryPanel?.sessionChanged();
+      G.WaffleHistoryPanel?.sessionChanged();
       renderStrip(); soon();
       return {room: session.t.room, peer: session.me, host: session.host, salt: session.salt || null, ...(session.invite || {})};
     }
@@ -725,7 +725,7 @@ globalThis.AtriumCollabPresence = (() => {
     }
     // Patch the editor's project; a shared edit can remove the document on screen.
     function rememberCursor(session) {
-      if (session.editProject === host.project()) session.editCursor = G.AtriumUndoStore?.itemEdits?.(session.editProject, null, true)?.cursor;
+      if (session.editProject === host.project()) session.editCursor = G.WaffleUndoStore?.itemEdits?.(session.editProject, null, true)?.cursor;
     }
     function patchHost(session, touched, observers, project = session.editProject, fromPeer = false) {
       const plan = session.r.preparePatch(project, touched, observers);
@@ -733,7 +733,7 @@ globalThis.AtriumCollabPresence = (() => {
       // File > Open can dispatch replace after switching the active project.
       // Finish a pending edit in the old session without touching the new editor.
       if (project !== host.project()) { plan.apply(); return plan; }
-      const timing = fromPeer ? globalThis.AtriumDiagnostics?.performance?.begin("collaboration", "sync") : null;
+      const timing = fromPeer ? globalThis.WaffleDiagnostics?.performance?.begin("collaboration", "sync") : null;
       let outcome = "failed";
       session.applying = true;
       try {
@@ -742,7 +742,7 @@ globalThis.AtriumCollabPresence = (() => {
           const docs = host.project().documents;
           if (!host.docById(host.currentId()) && docs.length) host.selectDocument(docs[0].id);
         }, {touched: plan.scopes});
-        if (fromPeer && G.AtriumLabs?.butterEnabled("visualHistory") && G.AtriumUndoStore?.peerPatch) G.AtriumUndoStore.peerPatch(project, apply); else apply();
+        if (fromPeer && G.WaffleLabs?.butterEnabled("visualHistory") && G.WaffleUndoStore?.peerPatch) G.WaffleUndoStore.peerPatch(project, apply); else apply();
         rememberCursor(session);
         outcome = "completed";
       } finally {
@@ -811,7 +811,7 @@ globalThis.AtriumCollabPresence = (() => {
       releaseRestoreHold(session);
       S = null;
       session.groupChannel?.ended();
-      G.AtriumHistoryPanel?.sessionChanged();
+      G.WaffleHistoryPanel?.sessionChanged();
       session.refreshDialog?.();
       clearTimeout(commitTimer); commitTimer = 0; clearTimeout(session.edgeTimer); clearTimeout(session.cameraTimer);
       session.waypoints?.reset();
@@ -828,7 +828,7 @@ globalThis.AtriumCollabPresence = (() => {
         carried = false;
         for (const p of session.pairings || []) p.close();
         session.pairing?.close(); session.hub?.close();
-        if (session.lan) G.AtriumHost?.lanStop?.()?.catch?.(() => {});   // nothing listens once the session ends
+        if (session.lan) G.WaffleHost?.lanStop?.()?.catch?.(() => {});   // nothing listens once the session ends
       };
       const t = session.t;
       if (!immediate && t?.state === "open") {
@@ -885,7 +885,7 @@ globalThis.AtriumCollabPresence = (() => {
     const hello = () => S?.t?.send("hello", {name: (pref(PREF_NAME, "") || "Someone").slice(0, 64), has: !!S.r, vv: S.r?.vv() || {}, waypoints: true, personalUndo: 2, reviewRecords:1,
       sharedRestore: isHost(S.me) ? "host" : S.host ? "guest" : null, joinRound: S.joinRound, base: S.r ? S.base || null : null,
       ...(isHost(S.me) && {acks: 1, ...((S.lan || S.hub) && {hub: 1})}),
-      app: appVersion(), format: FORMAT(), protocol: G.AtriumCollabTransport?.constants.PROTOCOL});
+      app: appVersion(), format: FORMAT(), protocol: G.WaffleCollabTransport?.constants.PROTOCOL});
     const roundOf = body => Number.isSafeInteger(body.joinRound) && body.joinRound > 0 ? body.joinRound : 0;
     function sendSnapshot(to, joinRound, reset=false) {
       const snap=S.r.snapshot();
@@ -939,7 +939,7 @@ globalThis.AtriumCollabPresence = (() => {
       if (!S.r || (kind !== "ops" && kind !== "snapshot") || !host.drag?.()?.before) return false;
       const waiting = S.dragMessages ||= {messages: [], size: 0};
       const size = JSON.stringify(body).length;
-      if (waiting.messages.length >= 128 || waiting.size + size > G.AtriumCollabTransport.constants.MAX_BODY) {
+      if (waiting.messages.length >= 128 || waiting.size + size > G.WaffleCollabTransport.constants.MAX_BODY) {
         const session = S;
         host.setTool("select"); // Cancels the preview and drains the existing queue via move-end.
         if (S !== session) return true;
@@ -1127,15 +1127,15 @@ globalThis.AtriumCollabPresence = (() => {
       if (session.receiving) return;
       session.receiving = true;
       try {
-        const C = G.AtriumCollabCRDT, r = replicaFrom(snap, p.id);
+        const C = G.WaffleCollabCRDT, r = replicaFrom(snap, p.id);
         // A session at its author limit could not accept this window's edits: say so instead.
         if (Object.keys(r.vv()).length >= C.LIMITS.authors) {
           leave(); say("This session has reached its limit of " + C.LIMITS.authors + " editors. Ask the host to start a new session.", "warning"); return;
         }
         const project = r.project();
-        if (G.AtriumLazy?.validatorsFor) await G.AtriumLazy.need(G.AtriumLazy.validatorsFor(project));
+        if (G.WaffleLazy?.validatorsFor) await G.WaffleLazy.need(G.WaffleLazy.validatorsFor(project));
         if (S !== session || session.r || session.connection !== "open") return;
-        G.Atrium.validate(JSON.parse(JSON.stringify(project)));
+        G.Waffle.validate(JSON.parse(JSON.stringify(project)));
         // Initial join consent predates the network wait. The current window may now contain a draft or a drag.
         const field = document.activeElement;
         const editingField = (field?.isContentEditable || field?.matches("input, textarea, select")) && !field.closest(".collab-dialog");
@@ -1154,7 +1154,7 @@ globalThis.AtriumCollabPresence = (() => {
         S.r = r; S.editProject = host.project(); rememberCursor(S); S.base = isHost(p.id) ? "host" : "other";
         if (isHost(p.id)) S.acked = r.vv()[S.me] || 0;
         rememberRestore(message, p.id);
-        G.AtriumHistoryPanel?.sessionChanged();
+        G.WaffleHistoryPanel?.sessionChanged();
         if (S.connection === "open") status(connectedStatus());
         hello();
         say("Joined " + p.name + "'s live session");
@@ -1175,7 +1175,7 @@ globalThis.AtriumCollabPresence = (() => {
           // A disconnected transfer never advances the vector. Validate every batch, then
           // apply them without yielding and patch the working project once.
           for (const batch of b.batches) {
-            if (!Array.isArray(batch?.ops) || !batch.ops.length || batch.ops.length > G.AtriumCollabCRDT.LIMITS.ops ||
+            if (!Array.isArray(batch?.ops) || !batch.ops.length || batch.ops.length > G.WaffleCollabCRDT.LIMITS.ops ||
                 operationBatches(batch, true).length !== 1) throw Error("Invalid shared version.");
           }
           const touched = new Set(), trusted = isHost(from);
@@ -1194,14 +1194,14 @@ globalThis.AtriumCollabPresence = (() => {
       } catch (e) { if (/older editor.*Review/.test(e.message)) say(e.message,"warning"); else G.console?.warn?.(e.message); return; }
       if (!res.applied) return;
       const session = S, observers = new Map(), motion = session.objectMotion;
-      const limits = G.AtriumCollabObjectMotion.limits;
+      const limits = G.WaffleCollabObjectMotion.limits;
       if (res.touched.size > limits.items) motion.clear();
-      else if (!document.hidden && !G.AtriumPower?.idle?.() && G.AtriumMotion?.level?.() !== "off") {
+      else if (!document.hidden && !G.WafflePower?.idle?.() && G.WaffleMotion?.level?.() !== "off") {
         const defs = host.defs();
         let oldDefs = defs;
         for (const pane of host.panes()) {
           const id = pane.docId, kind = host.docById(id)?.kind;
-          if (observers.has(id) || !["schematic", "pcb"].includes(kind) || G.Atrium3D?.isOpen?.(pane.canvas.parentElement)) continue;
+          if (observers.has(id) || !["schematic", "pcb"].includes(kind) || G.Waffle3D?.isOpen?.(pane.canvas.parentElement)) continue;
           observers.set(id, (before, after) => {
             // Large polygons are already redrawn by the model update. Keep their geometry out of the animation budget.
             if (before?.points?.length > limits.points || after?.points?.length > limits.points) {
@@ -1213,9 +1213,9 @@ globalThis.AtriumCollabPresence = (() => {
               // if this edit changes both the instance and its definition.
               if (before?.def && res.touched.has(before.def) && defs.has(before.def)) {
                 if (oldDefs === defs) oldDefs = new Map(defs);
-                if (oldDefs.get(before.def) === defs.get(before.def)) oldDefs.set(before.def, G.Atrium.clone(defs.get(before.def)));
+                if (oldDefs.get(before.def) === defs.get(before.def)) oldDefs.set(before.def, G.Waffle.clone(defs.get(before.def)));
               }
-              motion.change(id, before && G.Atrium.clone(before), after && G.Atrium.clone(after), oldDefs);
+              motion.change(id, before && G.Waffle.clone(before), after && G.Waffle.clone(after), oldDefs);
             }
             catch (e) { G.console?.warn?.("Could not animate a shared object", e.message); }
           });
@@ -1259,7 +1259,7 @@ globalThis.AtriumCollabPresence = (() => {
         // Add Existing swaps the working object inside this session. File > Open,
         // in contrast, has already emitted replace and detached this listener.
         session.editProject = project; session.editCursor = null;
-      } else if (session.editCursor && G.AtriumUndoStore?.itemEdits?.(project)?.cursor === session.editCursor) return;
+      } else if (session.editCursor && G.WaffleUndoStore?.itemEdits?.(project)?.cursor === session.editCursor) return;
       S.objectMotion?.localChange();
       clearTimeout(commitTimer);
       commitTimer = setTimeout(() => { if (S === session) commitNow(); }, 16);
@@ -1275,7 +1275,7 @@ globalThis.AtriumCollabPresence = (() => {
       if (!S?.r || S.applying) return;
       const locked = softLocked();
       const session = S, project = session.editProject;
-      const range = project === host.project() ? G.AtriumUndoStore?.itemEdits?.(project, session.editCursor, true) : null;
+      const range = project === host.project() ? G.WaffleUndoStore?.itemEdits?.(project, session.editCursor, true) : null;
       const reconcile = ops => {
         const hit = [...session.r.touches({ops})].filter(id => locked.has(id));
         if (hit.length) {
@@ -1295,7 +1295,7 @@ globalThis.AtriumCollabPresence = (() => {
       }
       sendEdits(b); syncHistoryButtons();
     }
-    // The whole-project comparison at save and before leaving (AtriumCollabCRDT audit): what the
+    // The whole-project comparison at save and before leaving (WaffleCollabCRDT audit): what the
     // journal missed is published and counted in r.stats().repairs. Nothing runs while idle.
     let auditTimer = 0;
     function auditSoon() { if (!auditTimer) auditTimer = setTimeout(() => { auditTimer = 0; audit(); }, 0); }
@@ -1337,7 +1337,7 @@ globalThis.AtriumCollabPresence = (() => {
     }
     function operationBatches(batch, validate = false) {
       // Allow a large project to change in one action, within each recipient's message limits.
-      const C = G.AtriumCollabCRDT, limit = G.AtriumCollabTransport.constants.MAX_BODY - 256, parts = [];
+      const C = G.WaffleCollabCRDT, limit = G.WaffleCollabTransport.constants.MAX_BODY - 256, parts = [];
       let ops = [], size = 0;
       for (const op of batch.ops) {
         if (validate) C.checkOp(op);
@@ -1354,7 +1354,7 @@ globalThis.AtriumCollabPresence = (() => {
     const VERSION_PAGE = 1024 * 1024, VERSION_LIMIT = 64 * VERSION_PAGE;
     function sendVersion(kind, body, upgraded = true) {
       const json = JSON.stringify(body);
-      if (json.length <= G.AtriumCollabTransport.constants.MAX_BODY) { S.t.send(kind, body); return; }
+      if (json.length <= G.WaffleCollabTransport.constants.MAX_BODY) { S.t.send(kind, body); return; }
       if (!upgraded || json.length > VERSION_LIMIT) {
         const message = upgraded ? "This project is too large to send as a shared version." : "Open this large shared project with the updated editor.";
         if (kind === "snapshot") { S.t.send(kind, {to: body.to, joinRound: body.joinRound, error: message}); return; }
@@ -1422,7 +1422,7 @@ globalThis.AtriumCollabPresence = (() => {
           const session = S, d = el("dialog", null, "collab-dialog"), note = el("p", "The host is restoring a shared version…");
           d.setAttribute("aria-label", "Restoring shared version"); d.setAttribute("aria-busy", "true");
           d.append(note); d.oncancel = event => event.preventDefault();
-          globalThis.AtriumShell?.adoptDialog(d, {body:note, sheet:true});
+          globalThis.WaffleShell?.adoptDialog(d, {body:note, sheet:true});
           d.onclose = () => d.remove(); document.body.append(d); d.showModal();
           session.restoreHold = {id: body.id, from: peer.id, dialog: d};
           extendRestoreHold(session);
@@ -1432,7 +1432,7 @@ globalThis.AtriumCollabPresence = (() => {
         const check = S.restoreCheck;
         if (!check || check.id !== body.id || !check.waiting.has(peer.id)) return;
         if (body.phase === "busy") { check.reject(Error(peer.name + " is editing. Try again when they finish.")); return; }
-        if (G.AtriumCollabCRDT.canon(body.vv) !== check.vector) { check.reject(Error("Edits are still syncing. Review the version again.")); return; }
+        if (G.WaffleCollabCRDT.canon(body.vv) !== check.vector) { check.reject(Error("Edits are still syncing. Review the version again.")); return; }
         check.waiting.delete(peer.id); if (!check.waiting.size) check.resolve();
       } else if (S.restoreHold?.id === body.id && S.restoreHold.from === peer.id && isHost(peer.id) && ["finish", "cancel"].includes(body.phase)) {
         releaseRestoreHold(S);
@@ -1446,10 +1446,10 @@ globalThis.AtriumCollabPresence = (() => {
       if (!hosting()) throw Error("Only the connected host can restore a version for everyone.");
       if (unfinishedEdit()) throw Error("Finish the current edit before reviewing a restore.");
       if (commitTimer) commitNow();
-      const session = S, project = host.project(), revision = host.revision(), folder = savedFolder(), generation = G.AtriumHost?.projectGeneration;
-      const bound = () => folder === savedFolder() && generation === G.AtriumHost?.projectGeneration;
-      const replicaClock = S.r.stats().clock, A = G.AtriumAutosave, C = G.AtriumCollabCRDT;
-      const Hp = G.AtriumHistoryPanel || await G.AtriumLazy.need("AtriumHistoryPanel");
+      const session = S, project = host.project(), revision = host.revision(), folder = savedFolder(), generation = G.WaffleHost?.projectGeneration;
+      const bound = () => folder === savedFolder() && generation === G.WaffleHost?.projectGeneration;
+      const replicaClock = S.r.stats().clock, A = G.WaffleAutosave, C = G.WaffleCollabCRDT;
+      const Hp = G.WaffleHistoryPanel || await G.WaffleLazy.need("WaffleHistoryPanel");
       const current = () => S === session && hosting() && project === host.project() && revision === host.revision() &&
         replicaClock === session.r.stats().clock && bound();
       const ensure = () => { if (!current()) throw Error("The shared project changed. Review the version again."); };
@@ -1459,9 +1459,9 @@ globalThis.AtriumCollabPresence = (() => {
         throw Error("That version changed or belongs to another project. Reopen Timeline.");
       ensure();
       const after = JSON.parse(saved.text);
-      if (G.AtriumLazy?.validatorsFor) await G.AtriumLazy.need(G.AtriumLazy.validatorsFor(after));
-      G.Atrium.validate(after); ensure();
-      const before = G.Atrium.clone(project);
+      if (G.WaffleLazy?.validatorsFor) await G.WaffleLazy.need(G.WaffleLazy.validatorsFor(after));
+      G.Waffle.validate(after); ensure();
+      const before = G.Waffle.clone(project);
       return {before, after, current, async apply() {
         ensure();
         if (session.restoring || unfinishedEdit()) throw Error("Finish the current edit before restoring.");
@@ -1502,7 +1502,7 @@ globalThis.AtriumCollabPresence = (() => {
           const restoredRevision = host.revision();
           const restoredCurrent = () => S === session && project === host.project() && bound() && restoredRevision === host.revision();
           // This entry describes the committed version. Newer edits still get ordinary autosaves.
-          Hp.checkpoint("restored", restoredCurrent).then(() => G.AtriumHistoryPanel?.sessionChanged(),
+          Hp.checkpoint("restored", restoredCurrent).then(() => G.WaffleHistoryPanel?.sessionChanged(),
             err => { if (restoredCurrent()) say("The shared version was restored. Timeline could not record the new version. " + err.message, "warning"); });
         } finally {
           clearTimeout(timer); session.restoreCheck = null; session.restoring = false;
@@ -1609,7 +1609,7 @@ globalThis.AtriumCollabPresence = (() => {
     // The invitation link as a QR code (dark modules on white for any scanner, in both themes).
     function qrCode(text) {
       let q;
-      try { q = G.AtriumPCBTextRich?.qr?.(text, "M"); } catch { return null; }
+      try { q = G.WafflePCBTextRich?.qr?.(text, "M"); } catch { return null; }
       if (!q) return null;
       const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg"), n = q.size + 8;
       svg.setAttribute("viewBox", "0 0 " + n + " " + n); svg.setAttribute("class", "collab-qr");
@@ -1640,7 +1640,7 @@ globalThis.AtriumCollabPresence = (() => {
       }[path] || "") + (path === "connecting" ? "" : " Everything is end-to-end encrypted with the session key.");
     }
     async function createPairing(session) {
-      const P = G.AtriumCollabPair || await G.AtriumLazy.need("AtriumCollabPair");
+      const P = G.WaffleCollabPair || await G.WaffleLazy.need("WaffleCollabPair");
       if (S !== session) throw Error("The session ended.");
       const carry = session.hub ? sock => session.hub.attach(sock) : sock => P.forward(sock, session.url);
       const pairing = await P.offer({roomKey: session.roomKey, salt: session.salt, host: session.me, name: (pref(PREF_NAME, "") || "").slice(0, 64), relayed: !session.hub}, carry);
@@ -1739,7 +1739,7 @@ globalThis.AtriumCollabPresence = (() => {
       const leaveButton = btn("", () => leave(), "collab-button is-primary");
       const history = btn("Version history", async () => {
         try {
-          const panel = G.AtriumHistoryPanel || await G.AtriumLazy.need("AtriumHistoryPanel");
+          const panel = G.WaffleHistoryPanel || await G.WaffleLazy.need("WaffleHistoryPanel");
           if (S !== session || !session.r || !d.open) return;
           d.close(); panel.openTimeline();
         } catch (err) { say(err.message, "error"); }
@@ -1834,8 +1834,8 @@ globalThis.AtriumCollabPresence = (() => {
       return "Connected in " + joined.ms + " ms (relay protocol " + (joined.v || "?") + ")." + turn + (health?.mode === "private" ? " Private: only invited hosts start sessions." : "");
     }
     // ---- same network (native/macos/LanRelay.swift, native/linux/lan_relay.py) ----
-    const lanAvailable = () => G.AtriumHost?.lanAvailable === true && typeof G.AtriumHost.lanStart === "function";
-    const lanNote = () => G.AtriumHost ? "Sharing on this network isn't available in the Windows app yet; use a link or a pairing code." : "Sharing on this network needs the Waffle app; use a link or a pairing code.";
+    const lanAvailable = () => G.WaffleHost?.lanAvailable === true && typeof G.WaffleHost.lanStart === "function";
+    const lanNote = () => G.WaffleHost ? "Sharing on this network isn't available in the Windows app yet; use a link or a pairing code." : "Sharing on this network needs the Waffle app; use a link or a pairing code.";
     const LAN_PORT = 48765;
     // A typed session code: letters and digits in groups of four, as the host's window shows it.
     const sessionCode = text => (String(text || "").toUpperCase().replace(/[^A-Z0-9]/g, "").match(/.{1,4}/g) || []).join("-");
@@ -1863,7 +1863,7 @@ globalThis.AtriumCollabPresence = (() => {
     }
     // The public facts of a session shared on the network (salt, name, host id), before joining.
     async function lanInfo(url) {
-      const Socket = G.AtriumHost?.lanSocket ? await G.AtriumHost.lanSocket() : G.WebSocket;
+      const Socket = G.WaffleHost?.lanSocket ? await G.WaffleHost.lanSocket() : G.WebSocket;
       return new Promise((resolve, reject) => {
         let ws;
         const fail = () => reject(Error("No Waffle session answered at " + url.replace(/^ws:\/\//, "") + ". Check the address, and that the host chose Visible on this network."));
@@ -1887,7 +1887,7 @@ globalThis.AtriumCollabPresence = (() => {
       if (/^atrium-offer\./.test(t.replace(/\s+/g, ""))) return {kind: "offer", label: "A pairing code: you'll get a reply to send back to the host."};
       if (/^atrium-reply\./.test(t.replace(/\s+/g, ""))) return {kind: "reply", label: "This is a pairing reply. The host pastes it in their window (Share › Other ways to connect)."};
       if (/#?atrium=1&/.test(t) || /^Room key:/im.test(t)) {
-        const parsed = G.AtriumCollabTransport?.parseInvitation?.(t);
+        const parsed = G.WaffleCollabTransport?.parseInvitation?.(t);
         return {kind: "invite", label: parsed ? (parsed.relay === "local" ? "An invitation to a session on this computer." : "An invitation to a session on " + parsed.relay.replace(/^wss?:\/\//, "") + ".") : "An invitation."};
       }
       if (/^(wss?:\/\/)?(\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:.]+\]|[a-z0-9-]+(\.[a-z0-9-]+)*\.local)(:\d{1,5})?\/?$/i.test(t))
@@ -1897,7 +1897,7 @@ globalThis.AtriumCollabPresence = (() => {
     // A pairing code: make the reply, show it until the host pastes it, then join through that connection.
     async function joinWithCode(d, code, prepare, opened) {
       if (!await prepare("join")) return;
-      const P = G.AtriumCollabPair || await G.AtriumLazy.need("AtriumCollabPair");
+      const P = G.WaffleCollabPair || await G.WaffleLazy.need("WaffleCollabPair");
       const a = await P.answer(code);
       if (!d.open) { a.close(); return; }
       const who = a.invite.name || "the host";
@@ -1911,7 +1911,7 @@ globalThis.AtriumCollabPresence = (() => {
       box.append(el("h3", "Pairing with " + who), row, actions, wait);
       const heading = d.firstElementChild;
       d.replaceChildren(heading, box);
-      globalThis.AtriumShell?.adoptDialog(d, {title:heading, body:box, actions});
+      globalThis.WaffleShell?.adoptDialog(d, {title:heading, body:box, actions});
       reply.focus(); reply.select();
       d.addEventListener("close", () => { if (S?.pairing !== a) a.close(); }, {once: true});
       await a.ready;
@@ -1951,7 +1951,7 @@ globalThis.AtriumCollabPresence = (() => {
           try { await fn(); } catch (e) { if (d.open) showError(e.message); else say(e.message, "error"); } finally { starting = false; }
         };
         const prepare = async mode => {
-          await G.AtriumLazy?.need?.("AtriumCollabTransport");
+          await G.WaffleLazy?.need?.("WaffleCollabTransport");
           if (mode === "join" && host.isDirty() && !await saveBeforeJoining()) { if (d.open) d.close(); return false; }
           return d.open;
         };
@@ -1976,11 +1976,11 @@ globalThis.AtriumCollabPresence = (() => {
           if (!await prepare("start")) return;
           if (visible.checked && lanAvailable()) {
             if (!await explainLocalNetwork() || !d.open) return;
-            const T = G.AtriumCollabTransport, code = sessionCode(T.newRoomKey().replace(/-/g, "").slice(0, 16)), salt = T.newSalt(), k = await T.keys(code, salt);
-            const lan = await G.AtriumHost.lanStart(k.room, salt, lanName.value.trim() || "Waffle session");
+            const T = G.WaffleCollabTransport, code = sessionCode(T.newRoomKey().replace(/-/g, "").slice(0, 16)), salt = T.newSalt(), k = await T.keys(code, salt);
+            const lan = await G.WaffleHost.lanStart(k.room, salt, lanName.value.trim() || "Waffle session");
             let ok = false;
             try { ok = !!await begin("start", "ws://127.0.0.1:" + lan.port, code, {salt, lan: {...lan, code}}); }
-            finally { if (!ok) G.AtriumHost.lanStop().catch(() => {}); }
+            finally { if (!ok) G.WaffleHost.lanStop().catch(() => {}); }
             if (ok) opened("start");
             return;
           }
@@ -2012,10 +2012,10 @@ globalThis.AtriumCollabPresence = (() => {
             if (await begin("join", url, code, {salt: info.salt, host: info.host})) opened("join");
             return;
           }
-          await G.AtriumLazy?.need?.("AtriumCollabTransport");
+          await G.WaffleLazy?.need?.("WaffleCollabTransport");
           if (what.kind === "host") { if (acceptHostInvite(invite.value)) d.close(); else showError("That host invitation is incomplete. Copy it again.", invite); return; }
           if (what.kind === "offer") { await joinWithCode(d, invite.value, prepare, opened); return; }
-          const parsed = G.AtriumCollabTransport.parseInvitation(invite.value);
+          const parsed = G.WaffleCollabTransport.parseInvitation(invite.value);
           if (!parsed) { showError("Paste the complete invitation link or text from the host.", invite); return; }
           if (!await prepare("join")) return;
           setPref(PREF_LIVE, true);
@@ -2031,7 +2031,7 @@ globalThis.AtriumCollabPresence = (() => {
           if (!await explainLocalNetwork() || !d.open) return;
           find.disabled = true; nearbyState.textContent = "Looking…"; nearby.replaceChildren();
           try {
-            const found = (await G.AtriumHost.lanBrowse())?.sessions || [];
+            const found = (await G.WaffleHost.lanBrowse())?.sessions || [];
             nearbyState.textContent = found.length ? "Choose one, then enter its code:" : "No shared sessions found on this network. You can type the host's address instead.";
             nearby.replaceChildren(...found.slice(0, 20).map(f => btn(f.name + " — " + f.address + ":" + f.port, () => {
               invite.value = (f.address.includes(":") ? "[" + f.address + "]" : f.address) + ":" + f.port; detect(); codeInput.focus();
@@ -2049,7 +2049,7 @@ globalThis.AtriumCollabPresence = (() => {
         urlRow.append(el("span", "Relay server"), url);
         key.type = "text"; key.autocomplete = "off"; key.spellcheck = false; key.placeholder = "Room key";
         keyRow.append(el("span", "Room key"), key, el("small", "Share it privately. Anyone with it can join and edit. It is never saved."));
-        const gen = btn("Generate", async () => { await G.AtriumLazy?.need?.("AtriumCollabTransport"); key.value = G.AtriumCollabTransport.newRoomKey(); key.select(); });
+        const gen = btn("Generate", async () => { await G.WaffleLazy?.need?.("WaffleCollabTransport"); key.value = G.WaffleCollabTransport.newRoomKey(); key.select(); });
         const go = mode => run(async () => {
           const u = url.value.trim() || "local";
           if (u !== "local" && !relayAddress(u)) { showError("Enter a ws:// or wss:// relay address, or leave it empty to use this computer.", url); return; }
@@ -2070,13 +2070,13 @@ globalThis.AtriumCollabPresence = (() => {
       if (!/^#?atrium(-host)?=1&/.test(text)) return false;
       try { G.history?.replaceState?.(null, "", G.location.pathname + G.location.search); } catch { /* not a page */ }
       const link = G.location ? G.location.origin + G.location.pathname + "#" + text.replace(/^#/, "") : text;
-      if (/^#?atrium-host=1&/.test(text)) G.AtriumLazy?.need?.("AtriumCollabTransport")?.then?.(() => acceptHostInvite(link));
+      if (/^#?atrium-host=1&/.test(text)) G.WaffleLazy?.need?.("WaffleCollabTransport")?.then?.(() => acceptHostInvite(link));
       else dialogLive({invite: link});
       return true;
     }
     // A host invitation sets the relay server and this person's host token (one person, revocable).
     function acceptHostInvite(text) {
-      const h = G.AtriumCollabTransport?.parseHostInvitation(text);
+      const h = G.WaffleCollabTransport?.parseHostInvitation(text);
       if (!h) return false;
       setPref(PREF_RELAY, h.relay); setHostInvite(h); setPref(PREF_LIVE, true);
       say("You can now host live sessions on " + h.relay + (h.name ? " as " + h.name : "") + ". Share › Start Session.");
@@ -2108,7 +2108,7 @@ globalThis.AtriumCollabPresence = (() => {
     if (host) return;
     host = h;
     attachPeople();
-    const N = G.AtriumNavCommon, K = G.AtriumKeymap;
+    const N = G.WaffleNavCommon, K = G.WaffleKeymap;
     for (const [id, label, fn] of ACTIONS) {
       h.registerAction?.(id, fn);
       N?.menuItem?.("project", id, label, {after: id === "collab-status" ? "review-changes" : null, separator: id === "collab-status"});
@@ -2121,27 +2121,27 @@ globalThis.AtriumCollabPresence = (() => {
     h.on?.("change", soon); h.on?.("document", soon);
     const watch = new MutationObserver(() => { if (!painting) soon(); });
     for (const id of ["document-tabs", "documents"]) { const n = document.getElementById(id); if (n) watch.observe(n, {childList: true}); }
-    G.AtriumPower?.onChange?.(soon);
-    if (G.AtriumPrefs?.registerPage) prefsPage(G.AtriumPrefs); else G.AtriumLazy?.need?.("AtriumPrefs").then(prefsPage, () => {});
+    G.WafflePower?.onChange?.(soon);
+    if (G.WafflePrefs?.registerPage) prefsPage(G.WafflePrefs); else G.WaffleLazy?.need?.("WafflePrefs").then(prefsPage, () => {});
     G.addEventListener?.("pagehide", () => Live.leave(true));
     if (/^#atrium(-host)?=1&/.test(G.location?.hash || "")) Live.joinFromLink(G.location.hash);
     soon();
   }
-  if (G.document) G.AtriumNavCommon?.ready?.(attach);
+  if (G.document) G.WaffleNavCommon?.ready?.(attach);
   // start(relay, roomKey?, {salt}?) -> {room, peer, host, salt, link, text}: the invitation to share.
   // join(relay, roomKey, {host, salt}) or join(invitation link or text).
   async function joinArgs(a, b, c) {
     if (b === undefined) {
-      await G.AtriumLazy?.need?.("AtriumCollabTransport");
-      const parsed = G.AtriumCollabTransport.parseInvitation(a);
+      await G.WaffleLazy?.need?.("WaffleCollabTransport");
+      const parsed = G.WaffleCollabTransport.parseInvitation(a);
       if (!parsed) throw Error("That is not a Waffle invitation.");
       return [parsed.relay, parsed.roomKey, parsed];
     }
     return [a, b, c];
   }
-  G.AtriumCollabLive = Object.freeze({bindGroupLibrary: Live.bindGroupLibrary, active: () => Live.active(), undo: redo => Live.undo(redo), guardObjects: Live.guardObjects, historyAvailability: Live.historyAvailability, reviewWarning:Live.reviewWarning, prepareRestore: Live.prepareRestore, flush: Live.flush,
+  G.WaffleCollabLive = Object.freeze({bindGroupLibrary: Live.bindGroupLibrary, active: () => Live.active(), undo: redo => Live.undo(redo), guardObjects: Live.guardObjects, historyAvailability: Live.historyAvailability, reviewWarning:Live.reviewWarning, prepareRestore: Live.prepareRestore, flush: Live.flush,
     start: (url, key, o) => Live.begin("start", url, key, o), join: async (a, b, c) => Live.begin("join", ...await joinArgs(a, b, c)),
     leave: () => Live.leave(), peers: () => Live.peers(), follow: id => Live.follow(id), session: () => Live.session(), dialog: o => Live.dialog(o), joinFromLink: h => Live.joinFromLink(h),
     recognise: t => Live.recognise(t), testConnection: url => Live.testRelay(url)});
-  return Object.freeze({paintBadges, paintBar, statusDialog, people, live: G.AtriumCollabLive});
+  return Object.freeze({paintBadges, paintBar, statusDialog, people, live: G.WaffleCollabLive});
 })();

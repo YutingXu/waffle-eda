@@ -8,7 +8,7 @@ for (const name of ["model", "parts", "spatial", "sch-objects", "hierarchy", "bo
   "pcb-pours", "pcb-appearance", "zip", "vectorize", "pcb-text-rich", "pcb-text", "altium-rules", "pcb-draw", "component-classes",
   "query", "net-intent", "signals", "rules", "viastack", "polygon-pour", "import-link", "source-file", "sch-import", "pcb-import", "io",
   "save-cache", "bom", "import-rules", "fab-outputs", "undo-store", "edit-pipeline"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-const A = Atrium, P = AtriumPolygonPour, F = AtriumFabOutputs, U = AtriumUndoStore, R = AtriumPCBPours;
+const A = Waffle, P = WafflePolygonPour, F = WaffleFabOutputs, U = WaffleUndoStore, R = WafflePCBPours;
 const compare = require("../formats/gerber-compare.cjs");
 const date = new Date(Date.UTC(2026, 10, 20, 12)), wait = ms => new Promise(r => setTimeout(r, ms));
 const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
@@ -48,7 +48,7 @@ function editor(p) {
   P.live.reset(); P.tiles.enable(false); P.live.setMode("live"); U.reset();
   const history = [], future = [], listeners = [], library = defs(p);
   const idle = {afterFrame: fn => setTimeout(fn, 1), idle: fn => setTimeout(fn, 0), cancel: clearTimeout};
-  const queue = AtriumEditPipeline.create(idle, () => true);
+  const queue = WaffleEditPipeline.create(idle, () => true);
   let revision = 0;
   function changed(source) {
     revision++;
@@ -99,7 +99,7 @@ async function checkEdits() {
   P.apply(pcb(inherited), defs(inherited), {project: inherited}); h = editor(inherited);
   const before = films(inherited);
   // The project rule book's board-wide clearance (project-rules.js).
-  h.edit(() => { AtriumProjectRules.edit(inherited, b => { b.list.find(r => r.type === "clearance" && AtriumDesignQueryRecord.isAll(r.scope)).gap = 1.4; }); });
+  h.edit(() => { WaffleProjectRules.edit(inherited, b => { b.list.find(r => r.type === "clearance" && WaffleDesignQueryRecord.isAll(r.scope)).gap = 1.4; }); });
   assert.equal(F.pourStatus(pcb(inherited), defs(inherited), inherited), "stale");
   await settle(); checkExact(inherited, "project-level clearance"); assert.notDeepEqual(films(inherited), before);
   h.jump(-1); await settle(); checkExact(h.project(), "project rules undo"); assert.deepEqual(films(h.project()), before);
@@ -110,7 +110,7 @@ async function checkEdits() {
     {kind: "pad", id: "local-pad", number: "1", x: 8, y: 8, w: 1.5, h: 1.5, drill: 0, shape: "round", layer: "Top", net: "SENSE"},
     {kind: "part", id: "far", ref: "U1", value: "", def: "std-r", x: 38, y: 38, angle: 0, layer: "Top", pinNets: {"1": "SENSE"}}
   ]);
-  smart.library = [A.clone(AtriumParts.catalogue.find(part => part.id === "std-r"))];
+  smart.library = [A.clone(WaffleParts.catalogue.find(part => part.id === "std-r"))];
   const initial = P.apply(pcb(smart), defs(smart), {project: smart}), relief = pcb(smart).pcbDrawing.pours[0].data;
   assert.equal(initial.stats.polygons.plane.connections[0].style, "relief");
   const older = A.clone(smart), oldBoard = pcb(older);
@@ -142,11 +142,11 @@ function importedFilms() {
   const p = A.project("PiDP-11"); p.documents = []; p.library = [];
   for (const name of ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"]) {
     const bytes=new Uint8Array(fs.readFileSync(path.join(dir,name))); originals.push({name,bytes});
-    const read = AtriumIO.read(name,bytes);
+    const read = WaffleIO.read(name,bytes);
     p.documents.push(...(read.documents || [])); p.library.push(...(read.library || []));
     if (read.manifest?.parameters) p.parameters = read.manifest.parameters;
   }
-  AtriumImportLink.reconcile(p, p.documents); A.validate(p);
+  WaffleImportLink.reconcile(p, p.documents); A.validate(p);
   const d = pcb(p), regions = d.pcbDrawing.pours.map(r => r.data);
   const editedFirst = A.clone(p);
   pcb(editedFirst).items.find(i => i.kind === "via").x += 1;
@@ -158,11 +158,11 @@ function importedFilms() {
     "source artwork cannot authenticate a changed zone clearance before first inspection");
   P.adopt(pcb(changedSettings), defs(changedSettings), {project: changedSettings});
   checkExact(changedSettings, "new zone clearance before first inspection");
-  const applied = AtriumImportRules.apply(d, p, defs(p));
+  const applied = WaffleImportRules.apply(d, p, defs(p));
   assert.equal(applied.kept, 2); assert.equal(applied.repoured, 0);
   require("../../app/formats/translator-precision.js");
   const before=films(p), {project:saved,provenance}=nativeImported(p,originals);
-  const groups=AtriumImportSidecars.manufacturingProvenance([provenance],pcb(saved).id);
+  const groups=WaffleImportSidecars.manufacturingProvenance([provenance],pcb(saved).id);
   const after=films(saved,groups);
   assert.deepEqual(pcb(saved).pcbDrawing.pours.map(r => r.data), regions, "preserved all imported Altium fill payloads");
   assert.deepEqual(after, before, "both copper films identical across native save and reopen");
@@ -187,8 +187,8 @@ function changedRegion() {
   const replacement = x => R.region([circle(x), rect(x - .4, 9.6, x + .4, 10.4)], "Top", "A");
   const region = replacement(5), p = project([]), d = pcb(p);
   d.pcbDrawing = {annotations: {}, pours: [region]}; d.sourcePourSignature = R.signature(d, defs(p));
-  const firstFilm = films(p), originalPath = globalThis.Path2D, idle = globalThis.AtriumIdle, jobs = [];
-  globalThis.AtriumIdle = {idle(fn) { jobs.push(fn); }};
+  const firstFilm = films(p), originalPath = globalThis.Path2D, idle = globalThis.WaffleIdle, jobs = [];
+  globalThis.WaffleIdle = {idle(fn) { jobs.push(fn); }};
   globalThis.Path2D = class { moveTo(x) { this.first ??= x; } lineTo() {} };
   let path;
   const ctx = {fill(value) { path = value; }};
@@ -213,7 +213,7 @@ function changedRegion() {
     region.count++;
     assert.throws(() => R.contours(region), /pour/i, "a changed contour count cannot reuse the old decoded rings");
   } finally {
-    globalThis.Path2D = originalPath; globalThis.AtriumIdle = idle; R.release([region], []);
+    globalThis.Path2D = originalPath; globalThis.WaffleIdle = idle; R.release([region], []);
   }
 }
 

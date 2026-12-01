@@ -3,8 +3,8 @@ const assert = require("node:assert/strict");
 for (const name of ["model", "parts", "spatial", "board-shape", "stackup", "viastack", "rules", "dfa", "undo-store", "panel", "design-query-geometry"])
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 
-const A = Atrium, G = AtriumDesignQueryGeometry, U = AtriumUndoStore, B = AtriumBoardShape;
-const K = AtriumRules.kit;
+const A = Waffle, G = WaffleDesignQueryGeometry, U = WaffleUndoStore, B = WaffleBoardShape;
+const K = WaffleRules.kit;
 const almost = (a, b) => assert.ok(Math.abs(a-b) < 1e-12, `${a} differs from ${b}`);
 const at = (id, kind, x, y, extra = {}) => ({id, kind, x, y, ...extra});
 const pad = (id,x,y,w=.4,h=w,extra={}) => at(id,"pad",x,y,{w,h,shape:"rect",layer:"Top",...extra});
@@ -24,9 +24,9 @@ const loop = (l,b,r,t) => [[l,b],[r,b],[r,t],[l,t]];
   assert.equal(anchor.id,"anchor");
   const near = g.prepareNear({anchor,mode:"body",radius:.5});
   assert.equal(near.basis,"courtyard");
-  const clearance = AtriumRules.kit.extract(doc,defs,{physical:true});
+  const clearance = WaffleRules.kit.extract(doc,defs,{physical:true});
   const feature = clearance.copper.find(f => f.id === "track");
-  const court = AtriumDFA.record(doc.items[0],defs,{measure:"courtyard"});
+  const court = WaffleDFA.record(doc.items[0],defs,{measure:"courtyard"});
   almost(g.distanceMm(feature,anchor), K.pieceGap(feature,K.feature({},court.poly,0),Infinity).d);
   almost(g.distanceMm({id:"track"},anchor), .5);
   assert.equal(near.matches(feature),true,"exact compound boundary is included");
@@ -183,8 +183,8 @@ const loop = (l,b,r,t) => [[l,b],[r,b],[r,t],[l,t]];
   const doc = {id:"pcb",kind:"pcb",name:"Panel board",outline:loop(0,0,10,10),items:[
     part("u","U3",definition.id,3,5),pad("pad",5.8,5)]};
   const project = {id:"project",documents:[doc],library:[definition]}, defs = new Map([[definition.id,definition]]);
-  const panel = AtriumPanel.create(project,{board:doc.id,rows:1,cols:2,cells:{"0,1":{rotation:90}}});
-  const {doc:flat} = AtriumPanel.flatten(project,panel,defs);
+  const panel = WafflePanel.create(project,{board:doc.id,rows:1,cols:2,cells:{"0,1":{rotation:90}}});
+  const {doc:flat} = WafflePanel.flatten(project,panel,defs);
   const g = G.create({doc:flat,defs,revision:1});
   const left = {id:"P1:u"}, right = {id:"P2:u"};
   almost(g.distanceMm({id:"P1:pad"},left),.6);
@@ -250,8 +250,8 @@ globalThis.__testDone = (async () => {
   // P0-5 & P1-4: padStack extremes fallback, arc/fill/region/polygon/keepout physical geometry, non-Map geoCache.
   const stackDef = {id:"stack-only", footprint:{pads:[{number:"1", x:0, y:0, w:.4, h:.4, shape:"rect", layer:"Multi",
     stackMode:"tmb", padStack:{Top:{w:.4, h:.4}, Bottom:{w:4, h:2}}}]}};
-  assert.ok(AtriumDFA.outlineEvidence(stackDef, {}).boxes.body);
-  assert.ok(AtriumDFA.outlines(stackDef, {}).courtyard);
+  assert.ok(WaffleDFA.outlineEvidence(stackDef, {}).boxes.body);
+  assert.ok(WaffleDFA.outlines(stackDef, {}).courtyard);
   const shapesDoc = {id:"shapes", kind:"pcb", items:[
     part("su","U10",stackDef.id,0,0),
     pad("probe-stack",2.5,0,.4,.4),

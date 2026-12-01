@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 for (const name of ["uuid-v7","model","link-record","design-query-record","calculation-records","datasheet-record","links","undo-store","proposal","butter","butter-links"])
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-const A = globalThis.Atrium, L = globalThis.AtriumLinks, B = globalThis.AtriumButter, U = globalThis.AtriumUndoStore;
+const A = globalThis.Waffle, L = globalThis.WaffleLinks, B = globalThis.WaffleButter, U = globalThis.WaffleUndoStore;
 const descriptors = require("../../app/automation/descriptors/links.json").commands;
 const project = A.project("Project links", []);
 const [sheet, board] = project.documents;
@@ -177,7 +177,7 @@ assert.equal(run("anchor",{kind:"net",documentId:board.id,ownerId:track.id},"pro
 
 // The stored relation plans and the indexed journal must agree in both directions.
 {
-  const P = AtriumProposal, history = [], future = [];
+  const P = WaffleProposal, history = [], future = [];
   let cached = L.fromProject(project);
   const stop = U.onAuthored((rows,dir,live) => {cached = L.update(cached,live,rows,dir);});
   const step = (command,args) => {
@@ -224,7 +224,7 @@ console.log(`Links passed: address, edit/Undo/move, ambiguous/missing, pins/nets
 async function authoredBacklinkParity() {
   require("../../app/checks/design-query.js");
   require("../../app/checks/query-service.js");
-  const Q = globalThis.AtriumQueryService, P = globalThis.AtriumProposal;
+  const Q = globalThis.WaffleQueryService, P = globalThis.WaffleProposal;
   const design = A.project("Query backlink parity", []);
   const doc = design.documents[0], definition = {id:A.id(),name:"Resistor",prefix:"R",symbol:{shapes:[],pins:[]}};
   design.library.push(definition);
@@ -309,7 +309,7 @@ async function authoredBacklinkParity() {
 async function nativeTerminalAndRelease() {
   for (const name of ["source-file","format-2-codec","format-2-units","format-2-values","format-2-model","folder-project-engine","revisions","library-panel"])
     require(require("../support/app-source-paths.cjs").appFile(name+".js"));
-  const F = AtriumFormat2, M = AtriumFormat2Model;
+  const F = WaffleFormat2, M = WaffleFormat2Model;
   const p = A.project("Native links", []);
   const def = {id:A.id(),name:"Terminal",symbol:{shapes:[],pins:[{number:"1",name:"Original",x:0,y:2}]}};
   const instance = {id:A.id(),kind:"part",ref:"U1",def:def.id,x:0,y:0};
@@ -325,9 +325,9 @@ async function nativeTerminalAndRelease() {
   assert.notEqual([...copied.records()].find(row=>row.kind==="pin").id,anchor.terminalId);
   assert.equal(L.resolve(p,{projectId:p.id,objectId:anchor.id}).target.label,"U1 · Original");
   const target = {projectId:p.id,objectId:anchor.id};
-  const model = AtriumLibrary.symbolModel(p.library[0].symbol);
+  const model = WaffleLibrary.symbolModel(p.library[0].symbol);
   model.pins[0].number = "2";
-  p.library[0].symbol = AtriumLibrary.buildSymbol(model).symbol;
+  p.library[0].symbol = WaffleLibrary.buildSymbol(model).symbol;
   p.library[0].symbol.pins.unshift({number:"1",name:"Replacement",x:2,y:3,nativeId:A.id(),nativeIdOwner:def.id});
   stored = M.parse(F.serialize(F.applyDelta(stored,M.libraryEdits(stored,p.library[0])).file));
   p.library[0] = M.library(stored);
@@ -351,17 +351,17 @@ async function nativeTerminalAndRelease() {
   assert.equal(legacyPatched.get(legacyTerminal).value.number,"3");
   assert.equal(L.resolve(p,{projectId:p.id,objectId:legacyAnchor.id}).target.label,"U1 · Replacement");
 
-  const revision = AtriumRevisions.freeze(p,{letter:"A",date:"2026-01-01",time:1});
+  const revision = WaffleRevisions.freeze(p,{letter:"A",date:"2026-01-01",time:1});
   const snapshot = M.fromEditor(p);
   const bytes = F.serialize(snapshot.manifest);
-  const engine = AtriumFolderProjectEngine.create();
+  const engine = WaffleFolderProjectEngine.create();
   const open = await engine.run({op:"manifest",record:{path:snapshot.manifestPath,sha256:F.sha256(bytes),bytes}});
   assert.deepEqual(open.project.documents,[]);
   const release = {projectId:p.id,objectId:revision.id};
   assert.equal(L.resolve(open.project,release).target.label,"A");
   require("../../mcp/folder-project.js");
-  const headless = AtriumMCPFolder.run;
-  headless({action:"start"},AtriumFolderProjectEngine.dataOf(bytes));
+  const headless = WaffleMCPFolder.run;
+  headless({action:"start"},WaffleFolderProjectEngine.dataOf(bytes));
   const [, raw] = headless({action:"project"});
   assert.equal(L.resolve(JSON.parse(raw),release).target.label,"A");
 }

@@ -5,7 +5,7 @@
 // the drawing as you zoom in, and clamped on screen: never under MIN px (still findable zoomed out, the
 // size the overview cells are built for) and never over MAX px (it does not swamp the pins it points at).
 // Hit areas use hit(), so they track the drawn size.
-globalThis.AtriumProblemMarks = (() => {
+globalThis.WaffleProblemMarks = (() => {
   const MIN = 7, MAX = 14;
   // World radius: about a pin number's height on a sheet (mm), a small pad on a board (mm).
   const WORLD = {schematic: .7, pcb: .35};
@@ -243,7 +243,7 @@ globalThis.AtriumProblemMarks = (() => {
     if (message && !hoverLine?.isConnected) {
       const status = document.getElementById("status");
       if (!status) return;
-      hoverLine = document.querySelector(".status-drc-hover") || globalThis.AtriumNavCommon.el("span", null, "status-drc-hover");
+      hoverLine = document.querySelector(".status-drc-hover") || globalThis.WaffleNavCommon.el("span", null, "status-drc-hover");
       if (!hoverLine.isConnected) status.before(hoverLine);
     }
     if (!hoverLine) return;

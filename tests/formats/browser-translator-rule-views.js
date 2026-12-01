@@ -25,7 +25,7 @@ async function messageAction(page,label){
   }
 }
 async function stepHistory(page,redo=false){
-  const primary=await page.evaluate(()=>AtriumKeymap.mac?"Meta":"Control");
+  const primary=await page.evaluate(()=>WaffleKeymap.mac?"Meta":"Control");
   await page.locator("#canvas").focus();
   await page.keyboard.press(primary+(redo?"+Shift+Z":"+Z"));
 }
@@ -53,8 +53,8 @@ async function eagleRules(browser){
     await report.getByRole("cell",{name:"Param source references",exact:true}).getByText(/Approximated · demo-eagle\.brd · <param> at character 2324 — Pair-specific rules contribute to one native clearance/).waitFor();
 
     const read=()=>page.evaluate(()=>{
-      const project=AtriumNavHost.project(), board=project.documents.find(d=>d.kind==="pcb");
-      const {defaults,nets}=AtriumRules.stored(board,project);
+      const project=WaffleNavHost.project(), board=project.documents.find(d=>d.kind==="pcb");
+      const {defaults,nets}=WaffleRules.stored(board,project);
       return {book:project.rules,defaults,nets};
     });
     const before=await read();
@@ -89,14 +89,14 @@ module.exports=async function sourceRuleViews(browser){
     const errors=[];page.on("pageerror",e=>errors.push(e.message));page.setDefaultTimeout(15000);
     try{
       await page.goto(pathToFileURL(path.join(__dirname,"../../app/index.html")).href);
-      await page.evaluate(theme=>AtriumTheme.set({preset:theme,followSystem:false},{persist:false}),theme);
+      await page.evaluate(theme=>WaffleTheme.set({preset:theme,followSystem:false},{persist:false}),theme);
       // This view tests the Ask flow; the default (use) is covered in tests/formats/import-rules.cjs.
-      await page.evaluate(async()=>{const P=globalThis.AtriumPrefs||await AtriumLazy.need("AtriumPrefs");P.set("pcb.importRules","ask");});
+      await page.evaluate(async()=>{const P=globalThis.WafflePrefs||await WaffleLazy.need("WafflePrefs");P.set("pcb.importRules","ask");});
       await chooseFile(page,startup(page).getByRole("button",{name:"Import from Altium or KiCad…",exact:true}),fixture,".pcbdoc");
-      await page.waitForFunction(()=>globalThis.AtriumImportRules?.pending(AtriumNavHost.project()).some(r=>r.count===41));
+      await page.waitForFunction(()=>globalThis.WaffleImportRules?.pending(WaffleNavHost.project()).some(r=>r.count===41));
       const check=()=>page.evaluate(()=>{
-        const project=AtriumNavHost.project(),board=project.documents.find(d=>d.kind==="pcb");
-        const view=AtriumImportReports.sourceDocument(board), rows=view.sourceRules.map(AtriumAltiumRules.describe);
+        const project=WaffleNavHost.project(),board=project.documents.find(d=>d.kind==="pcb");
+        const view=WaffleImportReports.sourceDocument(board), rows=view.sourceRules.map(WaffleAltiumRules.describe);
         const width=rows.find(r=>r.name==="Width_1A");
         return {count:rows.length,scope:width?.first,priority:width?.priority,clean:!("sourceRules" in board)&&!("sourceClasses" in board),
           adopted:board.appliedSourceRuleRecords?.length||0,linked:project.rules?.list.filter(r=>r.origin?.board===board.id).length||0,
@@ -147,17 +147,17 @@ module.exports=async function sourceRuleViews(browser){
       await rules.waitFor({state:"hidden"});
       assert.deepEqual(await check(),{...kept,adopted:28,linked:28,checks:true});
       assert.equal(await page.evaluate(async()=>{
-        await AtriumLazy.need("AtriumConnectivity");
-        const p=AtriumNavHost.project(),b=p.documents.find(d=>d.kind==="pcb"),defs=AtriumNavHost.defs();
-        return AtriumRules.drc(b,defs,AtriumRules.stored(b,p),{project:p,connections:()=>AtriumConnectivity.inspect(b,defs)}).total;
+        await WaffleLazy.need("WaffleConnectivity");
+        const p=WaffleNavHost.project(),b=p.documents.find(d=>d.kind==="pcb"),defs=WaffleNavHost.defs();
+        return WaffleRules.drc(b,defs,WaffleRules.stored(b,p),{project:p,connections:()=>WaffleConnectivity.inspect(b,defs)}).total;
       }),2,"the same two stub-track findings occur under the board's own rules");
       await stepHistory(page);
       assert.deepEqual(await check(),kept);
       await stepHistory(page,true);
       assert.deepEqual(await check(),{...kept,adopted:28,linked:28,checks:true});
       const replacement=await page.evaluate(()=>{
-        const board=AtriumNavHost.project().documents.find(d=>d.kind==="pcb");
-        return AtriumAltiumRules.write(AtriumImportReports.sourceDocument(board).sourceRules.filter(line=>["Width_1A","BoardOutlineClearance"].includes(AtriumAltiumRules.describe(line).name)));
+        const board=WaffleNavHost.project().documents.find(d=>d.kind==="pcb");
+        return WaffleAltiumRules.write(WaffleImportReports.sourceDocument(board).sourceRules.filter(line=>["Width_1A","BoardOutlineClearance"].includes(WaffleAltiumRules.describe(line).name)));
       });
       await openRules(page);
       const trigger=rules.getByRole("button",{name:"Import rules",exact:true});
@@ -170,10 +170,10 @@ module.exports=async function sourceRuleViews(browser){
       await rules.getByRole("button",{name:"OK",exact:true}).click();
       await rules.waitFor({state:"hidden"});
       assert.deepEqual(await check(),{...kept,count:2,adopted:2,linked:2,checks:true});
-      assert.equal(await page.evaluate(()=>AtriumNavHost.project().documents.find(d=>d.kind==="pcb").sourceRulesReplaced),true);
+      assert.equal(await page.evaluate(()=>WaffleNavHost.project().documents.find(d=>d.kind==="pcb").sourceRulesReplaced),true);
       await stepHistory(page);
       assert.deepEqual(await check(),{...kept,adopted:28,linked:28,checks:true});
-      assert.equal(await page.evaluate(()=>AtriumNavHost.project().documents.find(d=>d.kind==="pcb").sourceRulesReplaced),undefined);
+      assert.equal(await page.evaluate(()=>WaffleNavHost.project().documents.find(d=>d.kind==="pcb").sourceRulesReplaced),undefined);
       assert.deepEqual(errors,[]);
       console.log("PASS "+theme+" imported rule views, source scopes, Apply and Undo");
     }finally{await page.close();}

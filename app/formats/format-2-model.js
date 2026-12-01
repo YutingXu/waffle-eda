@@ -1,10 +1,10 @@
 "use strict";
-if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
 // Project members project to the editor's existing typed model. Filesystem grants belong to callers.
-globalThis.AtriumFormat2Model = (() => {
-  const G = globalThis, F = G.AtriumFormat2, V = G.AtriumFormat2Values, U = G.AtriumFormat2Units;
-  if (!G.AtriumPourMarker && typeof require === "function") require("../pcb/pour-marker.js");
-  if (!G.AtriumPourMarker && typeof importScripts === "function") importScripts("../pcb/pour-marker.js");
+globalThis.WaffleFormat2Model = (() => {
+  const G = globalThis, F = G.WaffleFormat2, V = G.WaffleFormat2Values, U = G.WaffleFormat2Units;
+  if (!G.WafflePourMarker && typeof require === "function") require("../pcb/pour-marker.js");
+  if (!G.WafflePourMarker && typeof importScripts === "function") importScripts("../pcb/pour-marker.js");
   const FORMAT = F.FORMAT, EDITOR_FORMAT = "1.5";
   const DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
   const ITEM_KINDS = new Set(["part", "wire", "track", "graphic", "label", "netlabel", "junction", "via", "pad",
@@ -13,10 +13,10 @@ globalThis.AtriumFormat2Model = (() => {
   const TABLE_ROWS = ["notebookTable","tableRow","tableColumn","tableCell","tableMerge"];
   const tableItem = item => item?.kind === "textframe" && item.widget?.type === "table" && item.widget.state?.tableVersion === 1;
   function tableFormat() {
-    if (!G.AtriumTableFormat && typeof importScripts === "function") importScripts("../notebook/table-data.js","../notebook/table-format.js");
-    if (!G.AtriumTableFormat && typeof require === "function") { require("../notebook/table-data.js"); require("../notebook/table-format.js"); }
-    if (!G.AtriumTableFormat) fail("Load the notebook.table.v1 table reader.");
-    return G.AtriumTableFormat;
+    if (!G.WaffleTableFormat && typeof importScripts === "function") importScripts("../notebook/table-data.js","../notebook/table-format.js");
+    if (!G.WaffleTableFormat && typeof require === "function") { require("../notebook/table-data.js"); require("../notebook/table-format.js"); }
+    if (!G.WaffleTableFormat) fail("Load the notebook.table.v1 table reader.");
+    return G.WaffleTableFormat;
   }
   const PROJECT_RECORDS = new Set(["document", "library", "layoutBlock", "importIndex", "release", "projectSetting",
     "rule", "signal", "tag", "variant", "bomView", "outputJob", "reviewThread", "reviewReply",
@@ -52,10 +52,10 @@ globalThis.AtriumFormat2Model = (() => {
 
   const LINK_MAPS = [["links", "link"], ["linkAnchors", "linkAnchor"]];
   function linkValue(kind, value, id, reading = false) {
-    if (!G.AtriumLinkRecord && typeof importScripts === "function") importScripts("../project/link-record.js");
+    if (!G.WaffleLinkRecord && typeof importScripts === "function") importScripts("../project/link-record.js");
     // @ts-ignore CommonJS readers use the same record contract as the worker.
-    if (!G.AtriumLinkRecord && typeof require === "function") require("../project/link-record.js");
-    const L = G.AtriumLinkRecord;
+    if (!G.WaffleLinkRecord && typeof require === "function") require("../project/link-record.js");
+    const L = G.WaffleLinkRecord;
     if (!object(value) || value.id !== id) fail("Invalid native " + kind + " identity.");
     let record = value;
     if (reading) {
@@ -133,7 +133,7 @@ globalThis.AtriumFormat2Model = (() => {
   }
 
   function between(before, after = null) {
-    if (G.AtriumCollabCRDT) return G.AtriumCollabCRDT.between(before, after);
+    if (G.WaffleCollabCRDT) return G.WaffleCollabCRDT.between(before, after);
     const left = before || "";
     let prefix = "";
     for (let i = 0; ; i++) {
@@ -145,7 +145,7 @@ globalThis.AtriumFormat2Model = (() => {
     }
   }
   function initialOrder(n) {
-    if (G.AtriumCollabCRDT) return G.AtriumCollabCRDT.spread(n);
+    if (G.WaffleCollabCRDT) return G.WaffleCollabCRDT.spread(n);
     let width = 1;
     while (62 ** width < (n + 2) * 4) width++;
     const step = Math.floor(62 ** width / (n + 1));
@@ -161,10 +161,10 @@ globalThis.AtriumFormat2Model = (() => {
   const validOrder = value => typeof value === "string" && /^[0-9A-Za-z]*[1-9A-Za-z]$/.test(value);
   const ordered = (a, b) => F.compare(a.order ?? "", b.order ?? "") || F.compare(a.id, b.id);
   function uuidAllocator() {
-    if (!G.AtriumUUID && typeof importScripts === "function") importScripts("../core/uuid-v7.js");
+    if (!G.WaffleUUID && typeof importScripts === "function") importScripts("../core/uuid-v7.js");
     // @ts-ignore CommonJS callers load the same allocator as the editor and worker.
-    if (!G.AtriumUUID && typeof require === "function") require("../core/uuid-v7.js");
-    return G.AtriumUUID;
+    if (!G.WaffleUUID && typeof require === "function") require("../core/uuid-v7.js");
+    return G.WaffleUUID;
   }
   const newRecordId = () => uuidAllocator().next();
   function idPool(taken = []) {
@@ -219,7 +219,7 @@ globalThis.AtriumFormat2Model = (() => {
 
   function base64(text) {
     if (typeof text !== "string" || !/^[A-Za-z0-9+/]*={0,2}$/.test(text) || text.length % 4 === 1) fail("Invalid base64 asset bytes.");
-    try { return G.AtriumBase64.decode(text); } catch { fail("Invalid base64 asset bytes."); }
+    try { return G.WaffleBase64.decode(text); } catch { fail("Invalid base64 asset bytes."); }
   }
   function attach(state, input, mediaType) {
     if (!state) fail("Import or stage the attachment before saving its reference.");
@@ -238,11 +238,11 @@ globalThis.AtriumFormat2Model = (() => {
   }
   function legacyZlib(text) {
     const bytes = base64(text);
-    if (G.AtriumFormat2Models?.inflateLegacy) return G.AtriumFormat2Models.inflateLegacy(bytes);
-    if (!G.AtriumImportFormats && typeof importScripts === "function") importScripts("../formats/sexpr.js");
-    if (!G.AtriumImportFormats || bytes.length < 6 || (bytes[0] & 15) !== 8 ||
+    if (G.WaffleFormat2Models?.inflateLegacy) return G.WaffleFormat2Models.inflateLegacy(bytes);
+    if (!G.WaffleImportFormats && typeof importScripts === "function") importScripts("../formats/sexpr.js");
+    if (!G.WaffleImportFormats || bytes.length < 6 || (bytes[0] & 15) !== 8 ||
         (bytes[0] * 256 + bytes[1]) % 31 !== 0 || (bytes[1] & 32) !== 0) fail("Invalid legacy compressed STEP payload.");
-    const raw = G.AtriumImportFormats.inflate(bytes.subarray(2, -4), 0, 32 * 1024 * 1024);
+    const raw = G.WaffleImportFormats.inflate(bytes.subarray(2, -4), 0, 32 * 1024 * 1024);
     let a = 1, b = 0;
     for (const v of raw) { a = (a + v) % 65521; b = (b + a) % 65521; }
     if (((b << 16 | a) >>> 0) !== new DataView(bytes.buffer, bytes.byteOffset, bytes.length).getUint32(bytes.length - 4)) {
@@ -257,10 +257,10 @@ globalThis.AtriumFormat2Model = (() => {
     const raw = base64(data[2]);
     const declared = data[1].toLowerCase().replace("image/jpg", "image/jpeg");
     let info;
-    if (!G.AtriumNotebookImageFormat && typeof importScripts === "function") {
+    if (!G.WaffleNotebookImageFormat && typeof importScripts === "function") {
       try { importScripts("../notebook/notebook-image-format.js"); } catch { /* This runtime can preserve an uninspected original. */ }
     }
-    try { info = G.AtriumNotebookImageFormat?.info(raw); } catch { /* Keep the raw legacy payload with unavailable extent. */ }
+    try { info = G.WaffleNotebookImageFormat?.info(raw); } catch { /* Keep the raw legacy payload with unavailable extent. */ }
     const mediaType = IMAGE_MEDIA.has(info?.mediaType) ? info.mediaType : declared;
     const name = [item.name, item.sourceName, item.file].find(value => typeof value === "string" && value.trim());
     const basename = name?.split(/[\\/]/).at(-1).replace(/[\u0000-\u001f]/g, "").trim();
@@ -567,7 +567,7 @@ globalThis.AtriumFormat2Model = (() => {
     const settingsKind = "documentSettings";
     const settings = {kind: settingsKind, id: settingsId,
       value: V.encode(values, "", [], residual(state, doc.id, doc.id, settingsKind))};
-    const items = [], sheet = sheetSettings(doc), unverified = new Set(G.AtriumPourMarker.read(doc.pcbDrawing));
+    const items = [], sheet = sheetSettings(doc), unverified = new Set(G.WafflePourMarker.read(doc.pcbDrawing));
     let header = typed(doc.kind, doc.id, sheet ? {sheet} : {});
     for (const [i,value] of doc.items.entries()) {
       const item = value.id ? value : {...value,id:recordId()};
@@ -687,12 +687,12 @@ globalThis.AtriumFormat2Model = (() => {
     const rows = [];
     // A retained basis must not certify known unverified contours in an older reader either.
     // For an item-only save that could restore a removed basis, consult the saved settings.
-    let unverified = settings ? new Set(G.AtriumPourMarker.read(doc?.pcbDrawing)) : null;
+    let unverified = settings ? new Set(G.WafflePourMarker.read(doc?.pcbDrawing)) : null;
     const acceptedBases = copperBases?.length ? new Map(copperBases) : null;
     function savedUnverified() {
       for (const row of base.records()) if (row.kind === "documentSettings") {
         const drawing = projectedRecord(base,row.id,row).value?.pcbDrawing;
-        return new Set(G.AtriumPourMarker.read(V.decode(drawing)));
+        return new Set(G.WafflePourMarker.read(V.decode(drawing)));
       }
       return new Set();
     }
@@ -1002,10 +1002,10 @@ globalThis.AtriumFormat2Model = (() => {
     ["datasheets", "datasheetRef"], ["datasheetAnnotations", "datasheetAnnotation"]];
   const optionalProjectField = name => [...PROJECT_LISTS,...LINK_MAPS].some(([key,kind]) => key === name && F.isOptionalManifestKind(kind));
   function queryRecords() {
-    if (!G.AtriumDesignQueryRecord && typeof importScripts === "function") importScripts("../checks/design-query-record.js");
+    if (!G.WaffleDesignQueryRecord && typeof importScripts === "function") importScripts("../checks/design-query-record.js");
     // @ts-ignore Standalone CommonJS format tests use the same light validator.
-    if (!G.AtriumDesignQueryRecord && typeof require === "function") require("../checks/design-query-record.js");
-    return G.AtriumDesignQueryRecord;
+    if (!G.WaffleDesignQueryRecord && typeof require === "function") require("../checks/design-query-record.js");
+    return G.WaffleDesignQueryRecord;
   }
   function savedQuery(value, id, {reading = false, previous} = {}) {
     const scope = queryRecords();
@@ -1015,12 +1015,12 @@ globalThis.AtriumFormat2Model = (() => {
   }
   const datasheetKind = kind => kind === "datasheetRef" || kind === "datasheetAnnotation";
   function datasheetValue(kind, row, id, reading = false) {
-    if (!G.AtriumDatasheetRecord && typeof importScripts === "function") importScripts("../notebook/datasheet-record.js");
+    if (!G.WaffleDatasheetRecord && typeof importScripts === "function") importScripts("../notebook/datasheet-record.js");
     // @ts-ignore Standalone CommonJS format tests use the same light validator.
-    if (!G.AtriumDatasheetRecord && typeof require === "function") require("../notebook/datasheet-record.js");
+    if (!G.WaffleDatasheetRecord && typeof require === "function") require("../notebook/datasheet-record.js");
     if (!object(row) || !queryRecords().savedId(id) || !reading && row.id !== id)
       fail("Invalid native " + kind + " identity.");
-    const payload = reading ? row : fields(row, new Set(["id"])), data = G.AtriumDatasheetRecord;
+    const payload = reading ? row : fields(row, new Set(["id"])), data = G.WaffleDatasheetRecord;
     const known = kind === "datasheetRef" ? ["sha256","byteLength","title","version","sourceURL","pageCount","asset"] :
       ["datasheetId","page","region","type","text","points"];
     const value = reading ? Object.fromEntries(Object.entries(payload).filter(([key]) => known.includes(key))) : payload;
@@ -1090,9 +1090,9 @@ globalThis.AtriumFormat2Model = (() => {
     if (!object(rule) || typeof rule.type !== "string") invalid("type");
     const two = twoScopeRules.has(rule.type);
     if ((two || !newer) && Object.hasOwn(rule, "scope2") !== two) invalid("scope2");
-    if (!G.AtriumDesignQueryRecord && typeof importScripts === "function") importScripts("../checks/design-query-record.js");
+    if (!G.WaffleDesignQueryRecord && typeof importScripts === "function") importScripts("../checks/design-query-record.js");
     // @ts-ignore: CommonJS tests and tools can also load the record on first use.
-    if (!G.AtriumDesignQueryRecord && typeof require === "function") require("../checks/design-query-record.js");
+    if (!G.WaffleDesignQueryRecord && typeof require === "function") require("../checks/design-query-record.js");
     const value = convert(fields(rule, scopeFields)), Q = queryRecords();
     for (const key of two || Object.hasOwn(rule, "scope2") ? ["scope", "scope2"] : ["scope"]) {
       const scope = rule[key];
@@ -1353,9 +1353,9 @@ globalThis.AtriumFormat2Model = (() => {
     for (const ref of options.importIndexes || []) references.push({...ref, kind: "importIndex"});
     const releases = [];
     if (!options.noReleases) for (const value of project.revisions || []) {
-      if (!G.AtriumRevisions) fail("Load the revision snapshot reader before saving.");
+      if (!G.WaffleRevisions) fail("Load the revision snapshot reader before saving.");
       const releaseId = allocate(value.id);
-      const frozen = G.AtriumRevisions.decode(project.revisionStore, value.root);
+      const frozen = G.WaffleRevisions.decode(project.revisionStore, value.root);
       const snapshot = archiveDesign(frozen, newRecordId(), state);
       releases.push({kind: "release", id: releaseId, snapshot, value: V.encode(fields(value, new Set(["root"])))});
     }
@@ -1366,12 +1366,12 @@ globalThis.AtriumFormat2Model = (() => {
     return result;
   }
   function copperEngine() {
-    if (!G.AtriumPolygonPour && typeof importScripts === "function") {
-      if (!G.AtriumTranslatorWorkerModules) importScripts("../translator-worker-modules.js");
-      importScripts(...G.AtriumTranslatorWorkerModules["polygon-pour"].map(path => "../" + path));
+    if (!G.WafflePolygonPour && typeof importScripts === "function") {
+      if (!G.WaffleTranslatorWorkerModules) importScripts("../translator-worker-modules.js");
+      importScripts(...G.WaffleTranslatorWorkerModules["polygon-pour"].map(path => "../" + path));
     }
-    if (!G.AtriumPolygonPour) fail("Load the copper geometry verifier before saving a filled polygon.");
-    return G.AtriumPolygonPour;
+    if (!G.WafflePolygonPour) fail("Load the copper geometry verifier before saving a filled polygon.");
+    return G.WafflePolygonPour;
   }
   function adoptSourceCopper(project) {
     if (project.documents.some(d => d.pcbDrawing?.sourceFill === true)) copperEngine().adoptSourceCopper(project);
@@ -1382,11 +1382,11 @@ globalThis.AtriumFormat2Model = (() => {
     const current = new Map();
     // Verified source hatches already have per-polygon bases after adoption. Reissue only
     // contour-backed board stamps here. A raw hatch awaiting repair keeps its original stamp.
-    const stamped = G.AtriumPCBPours ? project.documents.filter(doc => doc.kind === "pcb" && doc.sourcePourSignature) : [];
+    const stamped = G.WafflePCBPours ? project.documents.filter(doc => doc.kind === "pcb" && doc.sourcePourSignature) : [];
     const boards = project.documents.filter(doc => doc.kind === "pcb" && doc.pcbDrawing?.pourSignatures);
     if (!boards.length && !stamped.length) return current;
     const defs = new Map(project.library.map(d => [d.id, d]));
-    current.stamps = new Set(stamped.filter(doc => G.AtriumPCBPours.matchesSignature(doc, defs, project)).map(doc => doc.id));
+    current.stamps = new Set(stamped.filter(doc => G.WafflePCBPours.matchesSignature(doc, defs, project)).map(doc => doc.id));
     if (!boards.length) return current;
     const engine = copperEngine();
     for (const board of boards) {
@@ -1420,7 +1420,7 @@ globalThis.AtriumFormat2Model = (() => {
     for (const documentId of current.stamps || []) {
       const member = files.get(documentId), board = boards.get(documentId);
       const settings = [...member.file.records()].find(row => row.kind === "documentSettings");
-      const stamp = G.AtriumPCBPours.signature(board, nativeDefs, native);
+      const stamp = G.WafflePCBPours.signature(board, nativeDefs, native);
       if (!settings || !stamp || stamp === board.sourcePourSignature) continue;
       board.sourcePourSignature = stamp;
       const values = {...V.decode(settings.value), sourcePourSignature: stamp};
@@ -1449,9 +1449,9 @@ globalThis.AtriumFormat2Model = (() => {
     assignMissingIds(project);
     adoptSourceCopper(project);
     const credits = new Map(project.library.map(definition => [definition.id, librarySource(definition.source)]));
-    if (!translated && G.AtriumTranslatorProvenance) {
+    if (!translated && G.WaffleTranslatorProvenance) {
       provenance = provenance ? clone(provenance) : {version: 1, notes: []};
-      project = G.AtriumTranslatorProvenance.separate(project, provenance);
+      project = G.WaffleTranslatorProvenance.separate(project, provenance);
     }
     for (const item of provenance?.fields || []) {
       if (item.type === "library" && !credits.get(item.id)) credits.set(item.id, librarySource(item.values?.source));
@@ -1466,7 +1466,7 @@ globalThis.AtriumFormat2Model = (() => {
     const currentCopper = currentCertifiedPours(project);
     assignRuleIds(project);
     const result = buildFiles(project, options, state, currentCopper);
-    const encodeModel = options.encodeModel ?? G.AtriumFormat2Models?.encode;
+    const encodeModel = options.encodeModel ?? G.WaffleFormat2Models?.encode;
     const models = [...state.models.values()].map(model =>
       encodeModel ? {...model, bytes: encodeModel(model.raw)} : model);
     return {...result, assets: [...state.payloads.values()], models,

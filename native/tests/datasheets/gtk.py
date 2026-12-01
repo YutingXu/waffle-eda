@@ -29,7 +29,7 @@ def prepare(stage):
     (stage / "reader.html").write_text('''<!doctype html><meta charset="utf-8">
 <script src="sha256.js"></script><script src="source-file.js"></script><script src="datasheet-record.js"></script>
 <script src="datasheet-worker-source.js"></script><script src="datasheets.js"></script>
-<script>globalThis.AtriumLazy={need:async name=>window[name]};</script><script src="proof.js"></script>''')
+<script>globalThis.WaffleLazy={need:async name=>window[name]};</script><script src="proof.js"></script>''')
 
 
 def run(stage):

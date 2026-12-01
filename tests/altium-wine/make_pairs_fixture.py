@@ -19,7 +19,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 FIXTURE = HERE.parent / "fixtures/altium/pairs-xsignals/PairsXSignals.PcbDoc"
-STAGE = "AtriumPairsFixture"
+STAGE = "WafflePairsFixture"
 EXPECTED = [
     "class HS_PAIRS kind=6 members=2",
     "class POWER kind=0 members=2",

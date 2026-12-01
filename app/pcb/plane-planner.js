@@ -5,11 +5,11 @@
 // plan(doc, defs, {project, stackup, nets, currents, rise, outerGround}) -> {copper, nets,
 //   assignments:[{layer, net, kind:"plane"|"pour", region:"board"|"local", points, pourIndex,
 //   reason, current, width, exists}], notes, summary}
-//   copper    the board's copper layers top to bottom (AtriumStackup, else the routing layers)
+//   copper    the board's copper layers top to bottom (WaffleStackup, else the routing layers)
 //   nets      ground nets (GND, AGND, VSS …) and supply nets (VCC, +3V3 …) on the board's pads
 //   current   per net: currents{} argument, else the rules' netCurrents/classCurrents, else an
 //             estimate (0.25 A per supply pin, 0.5–3 A; ground carries the supplies' sum)
-//   width     IPC-2152 track width for that current (AtriumCalc track_width, Brooks & Adam fit,
+//   width     IPC-2152 track width for that current (WaffleCalc track_width, Brooks & Adam fit,
 //             10 °C rise) when the calculators module is loaded, else IPC-2221. A supply whose
 //             track would be wider than 1 mm, carries 2 A or more, or reaches 8 pins gets copper.
 // Layer rules (overridable per layer with stackup: {LAYER: NET | "signal"}):
@@ -20,24 +20,24 @@
 //              pours; 6+ layers repeat ground on the inner layer next to Bottom. Outer layers
 //              get a ground flood only with outerGround: true.
 // apply(doc, defs, plan, {select}) adds the chosen polygons and pours them with
-// AtriumPolygonPour (public API: make, apply). Existing pours of the same net and layer are kept.
-globalThis.AtriumPlanePlanner = (() => {
+// WafflePolygonPour (public API: make, apply). Existing pours of the same net and layer are kept.
+globalThis.WafflePlanePlanner = (() => {
   const fail = m => { throw Error(m); };
   const round = (v, d = 3) => (Number.isFinite(v) ? Math.round(v * 10 ** d) / 10 ** d + 0 : v);
   const natural = typeof Intl !== "undefined" ? new Intl.Collator("en", {numeric: true}).compare : (a, b) => (a < b ? -1 : a > b ? 1 : 0);
   // net-intent.js (isGround) when loaded; this regex is the fallback for one release (docs/design/net-intent.md §15).
   const GROUND_RE = /^(?:[ADPSC]?GND\w*|GND\w*|VSS\w*|0V|EARTH\w*|CHASSIS\w*)$/i;
-  const GROUND = {test: n => { const N = globalThis.AtriumNetIntent; return N?.isGround ? N.isGround(String(n ?? "")) : GROUND_RE.test(n); }};
+  const GROUND = {test: n => { const N = globalThis.WaffleNetIntent; return N?.isGround ? N.isGround(String(n ?? "")) : GROUND_RE.test(n); }};
   // net-intent.js (isRail) when loaded; this regex is the fallback for one release (docs/design/net-intent.md §15).
   const SUPPLY_RE = /^(?:VDD\w*|VCC\w*|VEE\w*|VBAT\w*|VBUS\w*|VIN\w*|VSYS|VREF\w*|AVDD\w*|DVDD\w*|PWR\w*|\+?\d+V\d*\w*|\d+V\d+|V\d+(?:V\d+)?|[+-]\d+(?:\.\d+)?V\w*)$/i;
-  const SUPPLY = {test: n => { const N = globalThis.AtriumNetIntent; return N?.isRail ? N.isRail(String(n ?? "")) : SUPPLY_RE.test(n); }};
+  const SUPPLY = {test: n => { const N = globalThis.WaffleNetIntent; return N?.isRail ? N.isRail(String(n ?? "")) : SUPPLY_RE.test(n); }};
   const COPPER_KEY = /^(?:Top|Bottom|Inner (?:[1-9]|[12]\d|30))$/;
   const OZ = 0.035;
   const isGround = n => GROUND.test(n || "");
   const isSupply = n => !!n && !isGround(n) && SUPPLY.test(n);
 
   function copperLayers(doc, defs) {
-    const S = globalThis.AtriumStackup;
+    const S = globalThis.WaffleStackup;
     if (S?.get) {
       try {
         const st = S.get(doc, defs);
@@ -45,13 +45,13 @@ globalThis.AtriumPlanePlanner = (() => {
         if (list.length) return list;
       } catch { /* derived below */ }
     }
-    const AR = globalThis.AtriumAutorouter;
+    const AR = globalThis.WaffleAutorouter;
     const keys = AR?.boardLayers ? AR.boardLayers(doc, defs) : ["Top", "Bottom"];
     return keys.map(key => ({key, type: "Signal", thickness: OZ, name: key}));
   }
   function netPads(doc, defs) {
     const pads = new Map();
-    const world = globalThis.Atrium?.world || ((p, it) => [p[0] + it.x, p[1] + it.y]);
+    const world = globalThis.Waffle?.world || ((p, it) => [p[0] + it.x, p[1] + it.y]);
     for (const i of doc.items) {
       if (i.kind !== "part") continue;
       const def = defs.get(i.def);
@@ -74,18 +74,18 @@ globalThis.AtriumPlanePlanner = (() => {
     if (isGround(net)) return {value: Math.min(10, Math.max(1, supplies)), source: "estimate"};
     return {value: Math.min(3, Math.max(0.5, 0.25 * pins)), source: "estimate"};
   }
-  // IPC-2152 width through AtriumCalc (Brooks & Adam), else IPC-2221 (k 0.048 external, 0.024 internal).
+  // IPC-2152 width through WaffleCalc (Brooks & Adam), else IPC-2221 (k 0.048 external, 0.024 internal).
   function trackWidth(current, rise, copperMm, internal) {
-    const C = globalThis.AtriumCalc;
+    const C = globalThis.WaffleCalc;
     if (C?.calculate) {
       try {
         const r = C.calculate("track_width", {current, rise, copper: Math.max(0.25, Math.min(6, copperMm / OZ)), layer: internal ? "internal" : "external"});
-        return {width: r.values.width, method: "IPC-2152 (Brooks & Adam, AtriumCalc)"};
+        return {width: r.values.width, method: "IPC-2152 (Brooks & Adam, WaffleCalc)"};
       } catch { /* fall through */ }
     }
     const k = internal ? 0.024 : 0.048, area = Math.pow(current / (k * Math.pow(rise, 0.44)), 1 / 0.725); // mil²
     const thMil = copperMm / 0.0254;
-    return {width: area / thMil * 0.0254, method: "IPC-2221 (AtriumCalc not loaded)"};
+    return {width: area / thMil * 0.0254, method: "IPC-2221 (WaffleCalc not loaded)"};
   }
   const rect = b => [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
   function localRegion(points, outlineBox, grow = 2) {
@@ -101,7 +101,7 @@ globalThis.AtriumPlanePlanner = (() => {
     if (!outline) fail("Set the board outline first: planes follow the board shape.");
     const ob = outline.reduce((b, [x, y]) => [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)], [Infinity, Infinity, -Infinity, -Infinity]);
     const copper = copperLayers(doc, defs), keys = copper.map(l => l.key);
-    const rules = globalThis.AtriumRules?.effective?.(doc, o.project) ?? null;
+    const rules = globalThis.WaffleRules?.effective?.(doc, o.project) ?? null;
     const pads = netPads(doc, defs), rise = Number.isFinite(o.rise) ? o.rise : 10;
     let names = [...pads.keys()].filter(n => isGround(n) || isSupply(n));
     if (o.nets) { for (const n of o.nets) if (!pads.has(n)) fail("No pad on this board is on the requested net."); names = o.nets.slice(); }
@@ -177,7 +177,7 @@ globalThis.AtriumPlanePlanner = (() => {
       if (o.outerGround === true && g) for (const k of ["Top", "Bottom"]) if (free.includes(k)) add(k, g, "board", "ground flood on the outer layer", null, 20);
       if (!inner.length) notes.push("The stack has no free inner layers; nothing was assigned automatically.");
     }
-    if (!globalThis.AtriumCalc) notes.push("Track widths use IPC-2221; open Tools › Calculators once (or load AtriumCalc) for IPC-2152.");
+    if (!globalThis.WaffleCalc) notes.push("Track widths use IPC-2221; open Tools › Calculators once (or load WaffleCalc) for IPC-2152.");
     if (out.some(a => a.exists)) notes.push("Layers that already have a pour of that net are listed but left alone.");
     const created = out.filter(a => !a.exists).length;
     const summary = created ? "Proposed " + created + " pour" + (created === 1 ? "" : "s") + " on " + new Set(out.filter(a => !a.exists).map(a => a.layer)).size + " of " + keys.length + " copper layers." : "No new planes or pours to propose.";
@@ -187,7 +187,7 @@ globalThis.AtriumPlanePlanner = (() => {
 
   /** Create the selected assignments' polygons (indexes, default all new) and pour them. */
   function apply(doc, defs, planned, o = {}) {
-    const PP = globalThis.AtriumPolygonPour || fail("Polygon pours are unavailable in this build.");
+    const PP = globalThis.WafflePolygonPour || fail("Polygon pours are unavailable in this build.");
     const pick = o.select ? new Set(o.select) : null, ids = [];
     for (const a of planned.assignments) {
       if (a.exists || (pick && !pick.has(a.index))) continue;

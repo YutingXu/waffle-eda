@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const store = new Map();
 Object.defineProperty(globalThis, "localStorage", {value: {getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k)}, configurable: true, writable: true});
 for (const m of ["model", "spatial", "connectivity", "pcb-appearance", "pcb-pours", "canvas-input", "canvas", "pcb-net-labels"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const N = AtriumPCBNetLabels, PCB = AtriumPCBAppearance;
+const N = WafflePCBNetLabels, PCB = WafflePCBAppearance;
 
 function recorder() {
   const texts = [], stack = [];
@@ -16,8 +16,8 @@ function recorder() {
   return {texts, ctx: new Proxy(target, {get: (o, k) => o[k] ?? (() => {}), set: (o, k, v) => { o[k] = v; return true; }})};
 }
 const {texts, ctx} = recorder(), W = 800, H = 600;
-const view = AtriumCanvas.create({getContext: () => ctx, getBoundingClientRect: () => ({width: W, height: H})});
-const board = Atrium.sheet("pcb", "Labels");
+const view = WaffleCanvas.create({getContext: () => ctx, getBoundingClientRect: () => ({width: W, height: H})});
+const board = Waffle.sheet("pcb", "Labels");
 board.outline = [[-60, -30], [60, -30], [60, 30], [-60, 30]];
 // A long horizontal track (120 mm), a short one, a narrow one, a diagonal one heading left and down, and a Bottom track.
 const long = {id: "long", kind: "track", layer: "Top", width: .5, net: "VBUS", points: [[-58, 0], [58, 0]]};
@@ -95,7 +95,7 @@ assert.equal(render({hidden: new Set(["Top"])}).length, 0);
     I.paintTop(board,I.cache.defs,opts,null,true,true,undefined,null,frame);
     return I.netLabels();
   };
-  globalThis.AtriumPCBNetLabels={...N,trackCandidates(...args){ tracksRead++; return N.trackCandidates(...args); }};
+  globalThis.WafflePCBNetLabels={...N,trackCandidates(...args){ tracksRead++; return N.trackCandidates(...args); }};
   try {
     for(const opts of [{netNames:false},{layer:"Mechanical 1"},{layer:"Top",hidden:new Set(["Top"])},{layer:"Top",visibleLayers:["Bottom"]}]){
       assert.deepEqual(overlay(opts),[]);
@@ -103,7 +103,7 @@ assert.equal(render({hidden: new Set(["Top"])}).length, 0);
     }
     assert.ok(overlay({layer:"Top"}).some(l=>l.text==="VBUS"),"showing the layer restores its labels");
     assert.deepEqual([poursRead,tracksRead],[1,1]);
-  } finally { globalThis.AtriumPCBNetLabels=N; }
+  } finally { globalThis.WafflePCBNetLabels=N; }
 }
 // Selected track: text contrasts with the selection colour.
 labels = render({selected: "long"});
@@ -112,7 +112,7 @@ assert.equal(texts.find(t => t.text === "VBUS").ink, "#000000", "dark text on th
 // Pours: a label at an interior point in view, not at the region's middle.
 {
   const rings = [[[-40, -25], [40, -25], [40, 25], [-40, 25]], [[-5, -5], [5, -5], [5, 5], [-5, 5]]];
-  const region = AtriumPCBPours.region(rings, "Top", "GND");
+  const region = WafflePCBPours.region(rings, "Top", "GND");
   const pours = [region];
   const v = {items: [], pours, scale: 40, width: W, height: H, PCB, opts: {layer: "Top"}, maxWidth: 0, trackInk: () => "#ff0000", pourInk: () => "#ff0000"};
   const at = (cx, cy) => {
@@ -136,10 +136,10 @@ assert.equal(texts.find(t => t.text === "VBUS").ink, "#000000", "dark text on th
 }
 {
   const rect = (x0,y0,x1,y1) => [[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
-  const region = (box, layer="Top", net="GND") => AtriumPCBPours.region([rect(...box)],layer,net);
+  const region = (box, layer="Top", net="GND") => WafflePCBPours.region([rect(...box)],layer,net);
   const wrongLayer=region([-40,-25,40,25],"Bottom"), noNet=region([-40,-25,40,25],"Top",""),
     distant=region([200,80,240,120]), tiny=region([-1,-1,0,1]);
-  const noCopperInView=AtriumPCBPours.region([rect(-40,-25,40,25),rect(-20,-15,20,15)],"Top","GND");
+  const noCopperInView=WafflePCBPours.region([rect(-40,-25,40,25),rect(-20,-15,20,15)],"Top","GND");
   const pours=[wrongLayer,noNet,distant,tiny,noCopperInView];
   let calls=0;
   const input={items:[],pours,scale:40,width:W,height:H,PCB,opts:{layer:"Top"},maxWidth:0,
@@ -233,12 +233,12 @@ assert.equal(texts.find(t => t.text === "VBUS").ink, "#000000", "dark text on th
 }
 {
   // The sparse route must place and paint the same visible labels as spatial query order.
-  const doc=Atrium.sheet("pcb","Sparse track net captions"), defs=new Map(), I=view.internals();
+  const doc=Waffle.sheet("pcb","Sparse track net captions"), defs=new Map(), I=view.internals();
   const a={...long,id:"a",net:"FIRST",points:[[-35,0],[35,0]]};
   const b={...a,id:"b",net:"OTHER"};
   const arc={...a,id:"arc",net:"ARC",width:2,points:[[30,0],[-30,0]],
     arc:{kind:"arc",c:[0,0],r:30,start:0,end:180,ccw:true}};
-  assert.ok(Atrium.pathArc(arc));
+  assert.ok(Waffle.pathArc(arc));
   doc.items=[a,b,arc];
   const frame={pours:[]}, opts={layer:"Top"};
   const paint=(more={})=>{
@@ -256,9 +256,9 @@ assert.equal(texts.find(t => t.text === "VBUS").ink, "#000000", "dark text on th
     assert.deepEqual([...new Set(paint({hide:new Set([a])}).labels.map(l=>l.text))],["OTHER"]);
     assert.deepEqual([...new Set(paint({routePreview:{hidden:[a.id]}}).labels.map(l=>l.text))],["OTHER"]);
     try {
-      globalThis.AtriumPCBNetLabels=forcedQuery;
+      globalThis.WafflePCBNetLabels=forcedQuery;
       assert.deepEqual(paint(),sparse,"same ordered labels, angles, fonts, ink and positions as the ordinary query");
-    } finally { globalThis.AtriumPCBNetLabels=N; }
+    } finally { globalThis.WafflePCBNetLabels=N; }
   }
   cam({cx:0,cy:0,flipped:false,rotation:0,scale:30});
   // Compare captures after each edit with a newly built width index and the ordinary viewport query.
@@ -269,9 +269,9 @@ assert.equal(texts.find(t => t.text === "VBUS").ink, "#000000", "dark text on th
     change(); view.invalidate(doc,items);
     const incremental=paint(opts);
     try {
-      globalThis.AtriumPCBNetLabels=freshQuery;
+      globalThis.WafflePCBNetLabels=freshQuery;
       assert.deepEqual(incremental,paint(opts));
-    } finally { globalThis.AtriumPCBNetLabels=N; }
+    } finally { globalThis.WafflePCBNetLabels=N; }
     return incremental.labels.map(l=>l.text);
   }
   const original=a.points;
@@ -298,9 +298,9 @@ assert.equal(texts.find(t => t.text === "VBUS").ink, "#000000", "dark text on th
     const sparse=paint();
     assert.deepEqual([...new Set(sparse.labels.map(l=>l.text))],["FIRST"],"IDs do not define the geometry membership or tie order");
     try {
-      globalThis.AtriumPCBNetLabels=forcedQuery;
+      globalThis.WafflePCBNetLabels=forcedQuery;
       assert.deepEqual(paint(),sparse);
-    } finally { globalThis.AtriumPCBNetLabels=N; }
+    } finally { globalThis.WafflePCBNetLabels=N; }
   }
 
   const makeTracks=(n,width,offset)=>Array.from({length:n},(_,k)=>({...b,id:"dense"+(offset+k),width,
@@ -328,22 +328,22 @@ assert.equal(texts.find(t => t.text === "VBUS").ink, "#000000", "dark text on th
     const directPaint=paint(tint);
     assert.ok(directPaint.labels.length && directPaint.ink.length);
     assert.equal(collected.length,0,"usable width groups bypass the mixed viewport query");
-    globalThis.AtriumPCBNetLabels=forcedQuery;
+    globalThis.WafflePCBNetLabels=forcedQuery;
     assert.deepEqual(paint(tint),directPaint,"the filtered viewport route draws the same labels");
     assert.deepEqual(collected,[direct],"the fallback collects just the named tracks, in document order");
     grid.query=(box,ordered)=>query(box,ordered);
     assert.deepEqual(paint(tint),directPaint,"the full viewport agrees on collisions, selection and ink");
-  } finally {grid.query=query;globalThis.AtriumPCBNetLabels=N;}
+  } finally {grid.query=query;globalThis.WafflePCBNetLabels=N;}
 
   const scope=I.cache, small=[2,2,3,3];
   assert.equal(N.trackCandidates(scope,"Top",30,small).tracks,null,"a tiny indexed query uses the grid");
   const unindexed={...scope,index:null};
-  const create=AtriumSpatial.create;
+  const create=WaffleSpatial.create;
   try {
-    AtriumSpatial.create=()=>{throw Error("label eligibility cannot build a spatial grid");};
+    WaffleSpatial.create=()=>{throw Error("label eligibility cannot build a spatial grid");};
     assert.ok(Array.isArray(N.trackCandidates(unindexed,"Top",30,small).tracks));
     assert.equal(unindexed.index,null);
-  } finally {AtriumSpatial.create=create;}
+  } finally {WaffleSpatial.create=create;}
 
   const invalid={...scope,boxes:new Map(scope.boxes)};
   invalid.boxes.delete(direct[0]);
@@ -398,7 +398,7 @@ assert.equal(texts.find(t => t.text === "VBUS").ink, "#000000", "dark text on th
 }
 {
   // Several grid columns cross the same two sloped cutouts. A new row or scale needs its own intersections.
-  const region = AtriumPCBPours.region([
+  const region = WafflePCBPours.region([
     [[-68,-33],[68,-33],[68,33],[-68,33]],
     [[-36,-16],[-4,-16],[-10,14],[-35,14]],
     [[12,-12],[35,-12],[33,16],[8,16]]

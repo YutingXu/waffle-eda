@@ -1,10 +1,10 @@
 "use strict";
-if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
 
 // Reads the pinned STIX Two Math TrueType font. GIDs stay identical for canvas, SVG and PDF.
 // Positions returned by glyph(), constants(), variants() and kern() use em units. SVG paths
 // use the original design units, with Y down at the baseline.
-globalThis.AtriumMathFont = (() => {
+globalThis.WaffleMathFont = (() => {
   let bytes, data, offsets, cmap, units, glyphCount, longMetrics, longLocations;
   const glyphs = new Map(),
     paths = new Map(),
@@ -31,7 +31,7 @@ globalThis.AtriumMathFont = (() => {
   let constants, info, variantTable, scriptAlternates;
   function load() {
     if (data) return;
-    bytes = globalThis.AtriumBase64.decode(globalThis.AtriumMathFontFile);
+    bytes = globalThis.WaffleBase64.decode(globalThis.WaffleMathFontFile);
     data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     offsets = {};
     for (let i = 0; i < u16(4); i++) {

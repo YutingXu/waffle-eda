@@ -14,8 +14,8 @@ for(const [offset,v] of [[13,130000],[17,200000],[21,160000],[25,250000],[29,200
 const trackFrame=framed(4,geometry);
 const sample=new Map([["board6/data",props("VX0=0mil|VY0=0mil")],["components6/data",props("X=13mil|Y=20mil|SOURCEDESIGNATOR=R1|LOCKED=FALSE|Grouping=\x81")],["tracks6/data",trackFrame]]);
 function checkSimple(){
-  const doc=AtriumPCB.read("x.PcbDoc",sample,null).documents[0],before=doc.items[0],after={...before,x:.635,y:-.635};
-  const plan=streams=>AtriumPCBPatch.plan(streams,[{before,after}]);
+  const doc=WafflePCB.read("x.PcbDoc",sample,null).documents[0],before=doc.items[0],after={...before,x:.635,y:-.635};
+  const plan=streams=>WafflePCBPatch.plan(streams,[{before,after}]);
   const result=plan(sample);assert.deepEqual(result.records,["components6/data#0","tracks6/data#0"]);
   assert.deepEqual(Buffer.from(result.replacements.get("components6/data")),props("X=25mil|Y=25mil|SOURCEDESIGNATOR=R1|LOCKED=FALSE|Grouping=\x81"));
   assert.deepEqual(sample.get("tracks6/data"),trackFrame);
@@ -32,10 +32,10 @@ function checkSimple(){
   for(const [record,bytes,reason] of [["unknownobjects6/data",Buffer.from("X"),/no known placement/],["componentbodies6/data",framed(12,geometry),/Truncated record properties/],["tracks6/data",trackFrame.subarray(0,18),/Truncated/]]){
     const records=new Map(sample);records.set(record,bytes);assert.throws(()=>plan(records),reason);
   }
-  assert.throws(()=>AtriumPCBPatch.plan(sample,[{before,after},{before,after}]),/repeated/);
-  assert.throws(()=>AtriumPCBPatch.plan(sample,[{before,after:{...after,angle:90}}]),/source rotation/);
-  assert.throws(()=>AtriumPCBPatch.plan(sample,[{before,after:{...after,ref:"R2"}}]),/Only X\/Y translation, quarter turns and board-side flips/);
-  assert.throws(()=>AtriumPCBPatch.plan(sample,[{before,after:{...after,layer:"Inner 1"}}]),/Top or Bottom/);
+  assert.throws(()=>WafflePCBPatch.plan(sample,[{before,after},{before,after}]),/repeated/);
+  assert.throws(()=>WafflePCBPatch.plan(sample,[{before,after:{...after,angle:90}}]),/source rotation/);
+  assert.throws(()=>WafflePCBPatch.plan(sample,[{before,after:{...after,ref:"R2"}}]),/Only X\/Y translation, quarter turns and board-side flips/);
+  assert.throws(()=>WafflePCBPatch.plan(sample,[{before,after:{...after,layer:"Inner 1"}}]),/Top or Bottom/);
   const overflow=Buffer.from(geometry);overflow.writeInt32LE(2147483640,13);
   const records=new Map(sample);records.set("tracks6/data",framed(4,overflow));assert.throws(()=>plan(records),/coordinate limits/);
 }
@@ -74,13 +74,13 @@ function expectPrimitiveChanges(pathName,input,owners){
   return {bytes:copy,receipt};
 }
 function native(baseline){
-  const {documents:[d],library}=AtriumIO.read("PDP_V3.PcbDoc",baseline),parts=d.items.filter(i=>i.kind==="part");
+  const {documents:[d],library}=WaffleIO.read("PDP_V3.PcbDoc",baseline),parts=d.items.filter(i=>i.kind==="part");
   const move=(part,x,y)=>{part.x+=x;part.y+=y;};
   const crystal=parts.find(i=>i.ref==="Y2"),resistor=parts.find(i=>i.ref==="R6");
   assert.equal(crystal.sourceRecord,"components6/data#0");assert.equal(resistor.sourceRecord,"components6/data#4");
   move(crystal,1.524,-.762);move(resistor,-2.54,.508);
   d.items.find(i=>i.sourceRecord==="tracks6/data#497").width=.3302;
-  const old=AtriumIO.streams(baseline),out=AtriumSourceCopy.prepare(d,library,baseline),patched=AtriumIO.streams(out.bytes);
+  const old=WaffleIO.streams(baseline),out=WaffleSourceCopy.prepare(d,library,baseline),patched=WaffleIO.streams(out.bytes);
   const receipt=["components6/data#0","components6/data#4"];
   const moved=new Map([[0,[600000,300000]],[4,[-1000000,-200000]]]);
   assert.deepEqual([...old.keys()].sort(),[...patched.keys()].sort());
@@ -101,7 +101,7 @@ function native(baseline){
   }
   assert.deepEqual(out.records.slice().sort(),receipt.sort());assert.equal(receipt.length,20);
   // One rejected model-bearing placement fails the complete transaction, including both valid moves.
-  const bad=parts.find(i=>i.ref==="U1");move(bad,.254,0);assert.throws(()=>AtriumSourceCopy.prepare(d,library,baseline),/owns an unsupported/);
+  const bad=parts.find(i=>i.ref==="U1");move(bad,.254,0);assert.throws(()=>WaffleSourceCopy.prepare(d,library,baseline),/owns an unsupported/);
   return out.bytes;
 }
 function convert(root,dir,data){

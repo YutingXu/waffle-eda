@@ -1,13 +1,13 @@
 "use strict";
-// Standalone Gerber & Excellon CAM Viewer hosted inside AtriumDocViews.
-// Reuses AtriumGerberParser (offscreen LPD/LPC buffer + worker pool + hitInspect),
-// AtriumCamera + AtriumCanvasInput + AtriumPointerDrag + AtriumUIKit.
-globalThis.AtriumGerberViewer = (() => {
+// Standalone Gerber & Excellon CAM Viewer hosted inside WaffleDocViews.
+// Reuses WaffleGerberParser (offscreen LPD/LPC buffer + worker pool + hitInspect),
+// WaffleCamera + WaffleCanvasInput + WafflePointerDrag + WaffleUIKit.
+globalThis.WaffleGerberViewer = (() => {
   const G = globalThis;
   const ID = "gerber-viewer";
-  const P = () => G.AtriumGerberParser;
-  const K = () => G.AtriumUIKit;
-  const A = () => G.AtriumPCBAppearance;
+  const P = () => G.WaffleGerberParser;
+  const K = () => G.WaffleUIKit;
+  const A = () => G.WafflePCBAppearance;
 
   const STACK_ORDER = [
     "Mechanical", "Profile", "Other", "Bottom paste", "Bottom mask", "Bottom silk", "Bottom",
@@ -73,9 +73,9 @@ globalThis.AtriumGerberViewer = (() => {
       measureEnd: null,
       sidebarW: 280,
       sourceLabel: "",
-      project: initialOpts.project || G.AtriumNavHost?.project?.() || null,
-      pcbDoc: initialOpts.doc || (G.AtriumNavHost?.doc?.()?.kind === "pcb" ? G.AtriumNavHost.doc() : null),
-      defs: initialOpts.defs || G.AtriumNavHost?.defs?.() || null,
+      project: initialOpts.project || G.WaffleNavHost?.project?.() || null,
+      pcbDoc: initialOpts.doc || (G.WaffleNavHost?.doc?.()?.kind === "pcb" ? G.WaffleNavHost.doc() : null),
+      defs: initialOpts.defs || G.WaffleNavHost?.defs?.() || null,
       disposed: false,
       raf: 0
     };
@@ -115,7 +115,7 @@ globalThis.AtriumGerberViewer = (() => {
 
     // View controller (Y-up CAM)
     const view = parser.createCamView(canvas, { onChange: scheduleDraw });
-    const camGpu = G.AtriumCanvasGPU?.createCamSurface?.(canvas, { alpha: false, onChange: scheduleDraw }) || null;
+    const camGpu = G.WaffleCanvasGPU?.createCamSurface?.(canvas, { alpha: false, onChange: scheduleDraw }) || null;
 
     // Toolbar
     let btnInspect, btnMeasure, btnOverlay, btnDiff, btnFit, btnShowAll, btnHideAll, btnClear;
@@ -211,8 +211,8 @@ globalThis.AtriumGerberViewer = (() => {
     function fitAll() {
       const b = allBox();
       if (!b) return;
-      if (G.AtriumNavCommon?.cameraFor && G.AtriumCamera?.flyTo && canvas.clientWidth > 0) {
-        const target = G.AtriumNavCommon.cameraFor(b, canvas.clientWidth, canvas.clientHeight, view.camera(), { margin: 0.14 });
+      if (G.WaffleNavCommon?.cameraFor && G.WaffleCamera?.flyTo && canvas.clientWidth > 0) {
+        const target = G.WaffleNavCommon.cameraFor(b, canvas.clientWidth, canvas.clientHeight, view.camera(), { margin: 0.14 });
         view.restoreCamera(target);
       } else {
         view.fit(b, 0.14);
@@ -514,7 +514,7 @@ globalThis.AtriumGerberViewer = (() => {
         const name = item.name || "layer.gbr";
         const data = item.data ?? item.content ?? item.text ?? item;
         if (/\.zip$/i.test(name)) {
-          await G.AtriumLazy?.need?.("AtriumImportFormats");
+          await G.WaffleLazy?.need?.("WaffleImportFormats");
           if (state.disposed) return [];
           const buf = data instanceof Uint8Array ? data : data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(0);
           for (const zf of parser.extractArchive(buf)) toParse.push(zf);
@@ -546,16 +546,16 @@ globalThis.AtriumGerberViewer = (() => {
     }
 
     async function loadFromPCB(opts = {}) {
-      const fab = G.AtriumFabOutputs || await G.AtriumLazy?.need?.("AtriumFabOutputs");
+      const fab = G.WaffleFabOutputs || await G.WaffleLazy?.need?.("WaffleFabOutputs");
       if (state.disposed) return [];
-      const host = G.AtriumNavHost;
+      const host = G.WaffleNavHost;
       const project = opts.project || host?.project?.() || state.project;
       const hostDoc = host?.doc?.()?.kind === "pcb" ? host.doc() : null;
       const doc = opts.doc || (hostDoc && (!project?.documents || project.documents.includes(hostDoc)) ? hostDoc : null)
         || (state.pcbDoc && project?.documents?.includes(state.pcbDoc) ? state.pcbDoc : null)
         || project?.documents?.find?.(d => d.kind === "pcb");
       if (!project || !doc) {
-        G.AtriumNavHost?.info?.("Open a PCB document first to inspect generated fabrication outputs.");
+        G.WaffleNavHost?.info?.("Open a PCB document first to inspect generated fabrication outputs.");
         return [];
       }
       state.project = project;
@@ -566,17 +566,17 @@ globalThis.AtriumGerberViewer = (() => {
     }
 
     async function sendToOverlay() {
-      const ov = await G.AtriumLazy?.need?.("AtriumGerberOverlay");
+      const ov = await G.WaffleLazy?.need?.("WaffleGerberOverlay");
       ov?.open?.({
         entries: state.layers.map(l => ({ name: l.name, entry: l.entry, color: l.color, opacity: l.opacity, visible: l.visible })),
         project: state.project,
         doc: state.pcbDoc
       });
-      G.AtriumDocViews?.showCanvas?.();
+      G.WaffleDocViews?.showCanvas?.();
     }
 
     async function openInDiff() {
-      const diff = await G.AtriumLazy?.need?.("AtriumGerberDiff");
+      const diff = await G.WaffleLazy?.need?.("WaffleGerberDiff");
       diff?.open?.({
         afterEntries: state.layers.map(l => l.entry),
         afterLabel: state.sourceLabel || "Loaded CAM",
@@ -585,13 +585,13 @@ globalThis.AtriumGerberViewer = (() => {
       });
     }
 
-    // Pointer, Wheel, Drag-and-Drop, and AtriumCanvasInput registration
+    // Pointer, Wheel, Drag-and-Drop, and WaffleCanvasInput registration
     fileInput.addEventListener("change", () => {
       if (fileInput.files?.length) void loadFileList(fileInput.files);
       fileInput.value = "";
     });
 
-    const releaseCanvasInput = G.AtriumCanvasInput?.registerView?.({
+    const releaseCanvasInput = G.WaffleCanvasInput?.registerView?.({
       canvas,
       view,
       input: {
@@ -642,7 +642,7 @@ globalThis.AtriumGerberViewer = (() => {
       canvas.focus({ preventScroll: true });
       let lastX = e.clientX, lastY = e.clientY, moved = false;
       const startX = e.clientX, startY = e.clientY;
-      G.AtriumPointerDrag.follow(canvas, e, {
+      G.WafflePointerDrag.follow(canvas, e, {
         move: me => {
           const dx = me.clientX - lastX, dy = me.clientY - lastY;
           if (!moved && Math.hypot(me.clientX - startX, me.clientY - startY) < 4) return;
@@ -675,7 +675,7 @@ globalThis.AtriumGerberViewer = (() => {
       e.preventDefault();
       const r = canvas.getBoundingClientRect();
       const at = [e.clientX - r.left, e.clientY - r.top];
-      const C = G.AtriumCamera;
+      const C = G.WaffleCamera;
       let done = false;
       if (typeof C?.wheel === "function") {
         try { done = C.wheel(e, view, at, canvas, () => scheduleDraw()) !== false; } catch { done = false; }
@@ -754,9 +754,9 @@ globalThis.AtriumGerberViewer = (() => {
   }
 
   async function open(options = {}) {
-    await G.AtriumLazy?.need?.(["AtriumGerberParser", "AtriumDocViews", "AtriumCamera", "AtriumCanvasInput", "AtriumUIKit"]);
+    await G.WaffleLazy?.need?.(["WaffleGerberParser", "WaffleDocViews", "WaffleCamera", "WaffleCanvasInput", "WaffleUIKit"]);
     let promise;
-    G.AtriumDocViews.open(ID, {
+    G.WaffleDocViews.open(ID, {
       title: options.title || "Gerber Viewer",
       tip: "Inspect Gerber & Excellon CAM layers",
       icon: "board",
@@ -769,10 +769,10 @@ globalThis.AtriumGerberViewer = (() => {
   }
 
   function close() {
-    G.AtriumDocViews?.close?.(ID);
+    G.WaffleDocViews?.close?.(ID);
   }
 
-  G.AtriumNavCommon?.ready?.(host => {
+  G.WaffleNavCommon?.ready?.(host => {
     host.registerAction?.("gerber-viewer", () => {
       void open({ fromPcb: !instance?.layers?.()?.length && host.doc?.()?.kind === "pcb" });
     });

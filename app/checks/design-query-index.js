@@ -1,6 +1,6 @@
 "use strict";
 // Per-document query projections. An accepted journal cursor belongs to the exact installed projection.
-globalThis.AtriumDesignQueryIndex = (() => {
+globalThis.WaffleDesignQueryIndex = (() => {
   const G = globalThis, byProject = new WeakMap(), receipts = new WeakMap();
   const now = () => G.performance?.now?.() ?? Date.now();
   const yieldTask = () => typeof setTimeout === "function" ? new Promise(resolve => setTimeout(resolve,0)) : Promise.resolve();
@@ -112,7 +112,7 @@ globalThis.AtriumDesignQueryIndex = (() => {
   }
   function itemRows(cache,view,doc,item,ctx) {
     const {mode}=view,owner=item.id;
-    const projection = G.AtriumDesignQueryContext;
+    const projection = G.WaffleDesignQueryContext;
     if (mode === "net") {
       if(ctx.authority?.canReadItem && !ctx.authority.canReadItem(owner,doc.id))return;
       const names=[];
@@ -130,7 +130,7 @@ globalThis.AtriumDesignQueryIndex = (() => {
     for(const row of projection.projectOwner(doc,item,ctx,{parent,terminals:children}))insert(cache,row,owner);
   }
   function createIndex(cache,ctx,version,changed,previous,owner,isCurrent) {
-    const raw=G.AtriumDesignQueryContext.raw,empty=new Set();
+    const raw=G.WaffleDesignQueryContext.raw,empty=new Set();
     // Build a posting only when a plan uses it. Keep its reader so journal edits
     // update the same posting and remove the old key even when an item mutates.
     function posting(name,read) {
@@ -173,8 +173,8 @@ globalThis.AtriumDesignQueryIndex = (() => {
           add(union([...request.values].map(name=>values.get(name))));
         }
         if(term.family==="layer" && !plan.customRelations && ctx.canReadField("layer")) {
-          const name=term.target.name,copper=G.AtriumDesignQueryContext.copper(name),groups=[exact("layer",plan).get(name)];
-          if(copper!=null)for(const [pair,ids] of posting("layer-span",row=>G.AtriumDesignQueryContext.layerRange(row)?.join(","))) {
+          const name=term.target.name,copper=G.WaffleDesignQueryContext.copper(name),groups=[exact("layer",plan).get(name)];
+          if(copper!=null)for(const [pair,ids] of posting("layer-span",row=>G.WaffleDesignQueryContext.layerRange(row)?.join(","))) {
             const [a,b]=pair.split(",").map(Number);
             if(a<=copper && copper<=b)groups.push(ids);
           }
@@ -219,14 +219,14 @@ globalThis.AtriumDesignQueryIndex = (() => {
       if(share && cache.sorted.size<32)cache.sorted.set(cacheKey,choose);
       return choose();
     },suggestCase(plan) {
-      return G.AtriumDesignQuery.caseSuggestions(plan,cache.rows.values());
+      return G.WaffleDesignQuery.caseSuggestions(plan,cache.rows.values());
     }};
   }
   async function documentIndex(project,doc,ctx,plan,o = {}) {
     const denied=current(o) || (!plan.authorized() || !allows(o,doc) ? issue("denied","The requested design scope is unavailable.") : null);
     if(denied)return denied;
     if(o.budget && now()>o.budget.deadline)return issue("budget","The query work budget was reached.",plan.source);
-    const view=partition(project,doc,plan.kind,o.instanceId,o.authority),store=o.store || G.AtriumUndoStore;
+    const view=partition(project,doc,plan.kind,o.instanceId,o.authority),store=o.store || G.WaffleUndoStore;
     const seq=store?.documentVersions?.(doc,project)?.seq;
     const prior=view.job;
     if(prior && prior.seq===seq && prior.revision===o.revision && prior.items===doc.items && prior.count===doc.items?.length &&
@@ -288,7 +288,7 @@ globalThis.AtriumDesignQueryIndex = (() => {
     }
     if (view.mode==="net") {
       for (const name of useDelta ? changedNets : cache.netMembers.keys()) {
-        const row=G.AtriumDesignQueryContext.netSubject(doc,name,o.instanceId);
+        const row=G.WaffleDesignQueryContext.netSubject(doc,name,o.instanceId);
         if(useDelta) {
           before.add(idOf(row));remove(cache,row.id);
           if(!cache.netMembers.has(name))continue;
@@ -319,9 +319,9 @@ globalThis.AtriumDesignQueryIndex = (() => {
     key.startsWith("kind:") || key.startsWith("field:") && (!derivedNets || !schematicNetField(key.slice(6))));
   // A consumer may keep a projected result across revisions if the journal can
   // still certify every field's source. Derived values and occurrences need their own proofs.
-  function localProjectionCurrent(project,doc,plan,fields,context,{store = G.AtriumUndoStore} = {}) {
+  function localProjectionCurrent(project,doc,plan,fields,context,{store = G.WaffleUndoStore} = {}) {
     if (!localMembership(plan,context.derivedNets) || context.authority || context.instanceId || plan.kind === "net" ||
-        fields.some(G.AtriumDesignQueryContext.signalField) || context.derivedNets && fields.some(schematicNetField)) return null;
+        fields.some(G.WaffleDesignQueryContext.signalField) || context.derivedNets && fields.some(schematicNetField)) return null;
     const before = store?.documentVersions?.(doc,project), items = doc.items, library = project.library;
     if (!before || !Array.isArray(items)) return null;
     const keys = ["floor","items","outer","parameters","library","assembly","project"];
@@ -511,8 +511,8 @@ globalThis.AtriumDesignQueryIndex = (() => {
     let total=0;
     const plans=[],budget=o.budget || {remaining:2000000,deadline:now()+30000};
     for (const doc of selected.docs) {
-      const ctx=G.AtriumDesignQuery.context(o.project,doc,o);
-      const checked=await G.AtriumDesignQuery.prepare(source,ctx);
+      const ctx=G.WaffleDesignQuery.context(o.project,doc,o);
+      const checked=await G.WaffleDesignQuery.prepare(source,ctx);
       if(!checked.ok)return {complete:false,diagnostic:checked.diagnostics[0]};
       plans.push(checked.plan);
       if(!checked.plan.authorized() || o.authority && checked.plan.dependencies.some(k=>k.startsWith("field:") && !ctx.canReadField(k.slice(6))))
@@ -534,5 +534,5 @@ globalThis.AtriumDesignQueryIndex = (() => {
     return result;
   }
   return Object.freeze({run,runDocument,documentIndex,localProjectionCurrent,count,countSnapshot,order,idOf,yieldTask,
-    terminalId:G.AtriumDesignQueryContext.terminalId});
+    terminalId:G.WaffleDesignQueryContext.terminalId});
 })();

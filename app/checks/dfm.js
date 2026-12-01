@@ -1,17 +1,17 @@
 "use strict";
 
-if (!globalThis.AtriumPCBAppearance && typeof require === "function") require("../pcb/pcb-appearance.js");
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
-if (!globalThis.AtriumMaskOpenings && typeof require === "function") require("../pcb/mask-openings.js");
-if (!globalThis.AtriumGeometryCurves && typeof require === "function") require("../pcb/resolved-geometry-curves.js");
-if (!globalThis.AtriumPCBText && typeof require === "function") require("../pcb/pcb-text.js");
+if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb/pcb-appearance.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleMaskOpenings && typeof require === "function") require("../pcb/mask-openings.js");
+if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../pcb/resolved-geometry-curves.js");
+if (!globalThis.WafflePCBText && typeof require === "function") require("../pcb/pcb-text.js");
 // DFM Check (Tools › DFM Check, and the DFM gate of File › Release…), driven by a fab preset's limits
 // (fab-presets.js). Results go to the Messages panel with zoom-to and a suggested fix.
 //
-//   AtriumDFM.run(doc, defs, limits, {project, checks, cache}) -> {issues, counts, byCheck, ms, notes}
-//   AtriumDFM.messages(result, doc)          Messages panel rows
-//   AtriumDFM.releaseGate(project, set, check)   a pre-flight check row, or null when no preset applies
-//   AtriumDFM.CHECKS                         [{id, title, fix}]
+//   WaffleDFM.run(doc, defs, limits, {project, checks, cache}) -> {issues, counts, byCheck, ms, notes}
+//   WaffleDFM.messages(result, doc)          Messages panel rows
+//   WaffleDFM.releaseGate(project, set, check)   a pre-flight check row, or null when no preset applies
+//   WaffleDFM.CHECKS                         [{id, title, fix}]
 //
 // Issues measured against one limit also carry {actual, required, unit?} (the unified checks compare them
 // with the DRC rule of the same question and report the stricter one; docs/design/unified-rules-and-checks.md §0.2).
@@ -23,7 +23,7 @@ if (!globalThis.AtriumPCBText && typeof require === "function") require("../pcb/
 //
 // Geometry is the board's own: tracks are capsules, pads and vias convex cores grown by a radius
 // (as rules.js), text the stroke-text box (pcb-text.js), pours the stored poured regions.
-globalThis.AtriumDFM = (() => {
+globalThis.WaffleDFM = (() => {
   const EPS = 1e-6, DEG = 180 / Math.PI;
   const CHECKS = Object.freeze([
     {id: "acid", title: "Acid trap", fix: "Open the corner to 90° or more: route with 45° corners, or add a teardrop or fillet where the tracks meet."},
@@ -43,15 +43,15 @@ globalThis.AtriumDFM = (() => {
     {id: "text", title: "Small silkscreen", fix: "Use the fab's minimum text height and stroke width."}
   ]);
   const TITLE = Object.fromEntries(CHECKS.map(c => [c.id, c.title])), FIX = Object.fromEntries(CHECKS.map(c => [c.id, c.fix]));
-  const A = () => globalThis.Atrium;
-  const M = globalThis.AtriumMaskOpenings, PCB = globalThis.AtriumPCBAppearance;
+  const A = () => globalThis.Waffle;
+  const M = globalThis.WaffleMaskOpenings, PCB = globalThis.WafflePCBAppearance;
   const MASK_CHECKS = ["maskWeb", "maskSliver", "maskTrace", "silkPad"];
   const r4 = v => Math.round(v * 1e4) / 1e4;
   const mm = v => r4(v) + " mm";
 
   // ---------------------------------------------------------------- geometry
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-  const {orient:cross,inRing:inPolygon,segmentDistance:segSeg,projectPointOnSegment:nearest}=globalThis.AtriumGeometry;
+  const {orient:cross,inRing:inPolygon,segmentDistance:segSeg,projectPointOnSegment:nearest}=globalThis.WaffleGeometry;
   function inConvex(p, poly) {
     if (poly.length < 3) return false;
     let pos = false, neg = false;
@@ -101,7 +101,7 @@ globalThis.AtriumDFM = (() => {
 
   // ---------------------------------------------------------------- layers
   const copperIndex = layer => {
-    const i = globalThis.AtriumPCBAppearance.index(layer);
+    const i = globalThis.WafflePCBAppearance.index(layer);
     return i < 0 ? null : i;
   };
   const overlap = (a, b) => a[0] <= b[1] && b[0] <= a[1];
@@ -112,7 +112,7 @@ globalThis.AtriumDFM = (() => {
   function itemFeatures(item, def, doc, copperKeys) {
     const out = {copper: [], holes: [], openings: [], silk: [], text: [], tracks: []}, id = item.id;
     const cu = (base, core, r) => out.copper.push(feat(base, core, r));
-    const PCB = globalThis.AtriumPCBAppearance;
+    const PCB = globalThis.WafflePCBAppearance;
     const pad = (p, parent, padIndex, padCount) => {
       const center = PCB.padCenter(p, parent);
       const layer = PCB.padLayer(parent, p);
@@ -122,7 +122,7 @@ globalThis.AtriumDFM = (() => {
       const size = Math.min(p.w || 0, p.h || 0), plated = PCB.padPlated(p, parent, layer);
       if (p.drill > 0) {
         // A slot's ring is the land left beside the routed slot (the DRC's measure), not (min(w, h) - drill) / 2.
-        const core = PCB.padDrillCore(p, parent, center), slotRing = globalThis.AtriumRules?.kit?.slotRing;
+        const core = PCB.padDrillCore(p, parent, center), slotRing = globalThis.WaffleRules?.kit?.slotRing;
         const slot = plated && p.drill < size && core.length === 2 && slotRing ? slotRing(core, p.drill / 2, [p], parent) : undefined;
         out.holes.push({id, label, at: center, core, d: p.drill, plated, via: false, net, span: [0, 127], size,
           ring: !plated || !(p.drill < size) ? null : slot === undefined ? (size - p.drill) / 2 : slot === null ? null : Math.max(0, slot),
@@ -136,7 +136,7 @@ globalThis.AtriumDFM = (() => {
       // An unplated hole's land is copper too (of the pad's net, as the DRC and connectivity see it): other
       // holes and panel separations keep their distance from it. A land the drill removes is none.
       if(p.drill>0&&!plated&&!(p.plated===false&&(layer==="Multi"||copperIndex(layer)!=null)))return;
-      const L=AtriumResolvedLand;
+      const L=WaffleResolvedLand;
       for(const key of PCB.padPlanes(p,layer,()=>copperKeys)){
         const land=L.geometry(p,key);
         if(!land||land.holeOnly||p.drill>0&&!plated&&p.drill>=Math.min(land.w,land.h)-EPS)continue;
@@ -149,7 +149,7 @@ globalThis.AtriumDFM = (() => {
     if (Array.isArray(item.points) && item.points.length > 1 && (track || item.kind === "graphic" && k != null && item.keepout !== true && !item.fill && item.width > 0)) {
       if (k == null) return out;
       let points;
-      try { points = AtriumGeometryCurves.pathPoints(item,.00005); }
+      try { points = WaffleGeometryCurves.pathPoints(item,.00005); }
       catch (error) {
         if (!(error instanceof RangeError) || error.message !== "Curve point budget exceeded.") throw error;
         return {...out, skippedTrace: "DFM could not measure copper trace " + id + " within its curve point budget."};
@@ -159,8 +159,8 @@ globalThis.AtriumDFM = (() => {
       if (track) out.tracks.push({...base,points,arc:points!==item.points?item.arc:null,closed:points===item.points&&!!item.closed});
     } else if (item.kind === "via") {
       const span = PCB.copperSpan(item) || [0, 127], at = [item.x, item.y];
-      const base = {id, label: "Via", net: item.net || "", span, kind: "via", own: id, at}, VS = globalThis.AtriumViaStack;
-      // Per-layer lands (via stacks, and none on back-drilled layers): AtriumViaStack.padOn, as the DRC.
+      const base = {id, label: "Via", net: item.net || "", span, kind: "via", own: id, at}, VS = globalThis.WaffleViaStack;
+      // Per-layer lands (via stacks, and none on back-drilled layers): WaffleViaStack.padOn, as the DRC.
       if (VS && (item.backdrill || VS.modeOf(item) !== "simple")) {
         for (const key of copperKeys) {
           const k = copperIndex(key), land = VS.padOn(item, key);
@@ -190,7 +190,7 @@ globalThis.AtriumDFM = (() => {
   }
   function silkShape(out, shape, layer, id, label, part) {
     if (shape.keepout || shape.cutout || shape.dimension) return;
-    const C=globalThis.AtriumGeometryCurves;
+    const C=globalThis.WaffleGeometryCurves;
     if (C.artworkPolarity(shape)==="clear") return;
     const transform=part&&C.artworkFrame(part), base={id,label,side:SILK[layer],component:part?.ref || null};
     const project=edge=>{
@@ -199,7 +199,7 @@ globalThis.AtriumDFM = (() => {
     };
     const loop=edges=>edges.flatMap(edge=>project(edge).slice(0,-1));
     const source=shape.layer===layer&&!shape.regionShape?shape:
-      {...shape,layer,regionShape:globalThis.AtriumBoardShape?shape.regionShape:null};
+      {...shape,layer,regionShape:globalThis.WaffleBoardShape?shape.regionShape:null};
     C.artworkInk(source,PCB.shapeStrokeWidth(source), (ink, variant) => {
       if (ink.kind === "stroke") {
         const stroke={...base,width:shape.width||0}, radius=ink.width/2;
@@ -216,7 +216,7 @@ globalThis.AtriumDFM = (() => {
     });
   }
   function text(out, t, side, parent, label) {
-    const T = globalThis.AtriumPCBText, {height:size, width:stroke} = T.props(t);
+    const T = globalThis.WafflePCBText, {height:size, width:stroke} = T.props(t);
     const corners = T.corners(t, parent ? {frame:parent} : {});
     const f = feat({id: parent?.id || t.id, label: label + (t.text ? " “" + String(t.text).slice(0, 24) + "”" : ""), side, size, stroke, component: parent?.ref || null, text: true}, corners, 0);
     out.text.push(f); out.silk.push(f);
@@ -235,13 +235,13 @@ globalThis.AtriumDFM = (() => {
   // ---------------------------------------------------------------- the run
   function maskCandidates(board, sources, project) {
     const rules = M.rulesFor(board, project);
-    const stack = globalThis.AtriumStackup, saved = stack?.stored(board);
+    const stack = globalThis.WaffleStackup, saved = stack?.stored(board);
     const layers = saved && new Set(saved.layers.filter(stack.isCopper).map(l => l.key));
     const candidates = [];
     for (const {base, source, parent, faces} of sources) {
       const span = source.kind === "via" && layers && !(layers.has(source.fromLayer) && layers.has(source.toLayer)) ? M.FACES : undefined;
       for (const {mask, land} of M.maskSeeds(source,parent,faces,rules,span)) {
-        const {at} = AtriumResolvedLand.place(land,parent);
+        const {at} = WaffleResolvedLand.place(land,parent);
         candidates.push({base:{...base,at},mask,land:M.placedProfile(land,parent)});
       }
     }
@@ -261,7 +261,7 @@ globalThis.AtriumDFM = (() => {
 
   function createCache() { return {items: new Map(), hits: 0, misses: 0}; }
   function run(doc, defs, limits, o) {
-    const span = globalThis.AtriumDiagnostics?.performance?.begin("dfm", "check");
+    const span = globalThis.WaffleDiagnostics?.performance?.begin("dfm", "check");
     return span ? span.run(inspectBoard, doc, defs, limits, o) : inspectBoard(doc, defs, limits, o);
   }
   function inspectBoard(doc, defs, limits, o = {}) {
@@ -293,7 +293,7 @@ globalThis.AtriumDFM = (() => {
     if ((needItems || thermal) && !(defs instanceof Map)) defs = new Map((o.project?.library || []).map(d => [d.id, d]));
     if (needItems) {
       const live = new Set(), footprints = new Map(), kinds = Object.keys(F);
-      const copperKeys=globalThis.AtriumStackup?.copperLayers(doc,defs)||["Top","Bottom"], stackKey=copperKeys.join(",");
+      const copperKeys=globalThis.WaffleStackup?.copperLayers(doc,defs)||["Top","Bottom"], stackKey=copperKeys.join(",");
       const limKey = want.has("minHole") || want.has("text") || want.has("sliver") ? JSON.stringify(L) : null;
       for (const item of doc.items || []) {
         if (!item?.id) continue;
@@ -316,7 +316,7 @@ globalThis.AtriumDFM = (() => {
     let cutouts = [];
     const needEdges = want.has("drillEdge") || want.has("maskSliver");
     if (needEdges || want.has("slot")) {
-      try { cutouts = (globalThis.AtriumBoardShape?.holes?.(doc) || []).filter(h => h.length >= 3); } catch { cutouts = []; }
+      try { cutouts = (globalThis.WaffleBoardShape?.holes?.(doc) || []).filter(h => h.length >= 3); } catch { cutouts = []; }
     }
     const edges = needEdges && outline ? [outline, ...cutouts].flatMap(ring => ring.map((p, i) => feat({edge: true}, [p, ring[(i + 1) % ring.length]], 0))) : [];
     if (want.has("acid")) acidTraps(F, L, add);
@@ -417,7 +417,7 @@ globalThis.AtriumDFM = (() => {
   }
   // Thin poured copper: the mean width (2 × area / perimeter) of each poured island.
   function slivers(doc, L, add, notes) {
-    const P = globalThis.AtriumPCBPours, regs = doc.pcbDrawing?.pours || [], min = Math.min(L.copperSliver ?? Infinity, L.track ?? Infinity);
+    const P = globalThis.WafflePCBPours, regs = doc.pcbDrawing?.pours || [], min = Math.min(L.copperSliver ?? Infinity, L.track ?? Infinity);
     if (!regs.length || !Number.isFinite(min)) return;
     if (!P?.contours) { notes.push("Poured copper was not checked for slivers (the pour module is not loaded)."); return; }
     for (const g of regs) {
@@ -553,7 +553,7 @@ globalThis.AtriumDFM = (() => {
     }
   }
   function thermals(doc, defs, L, add, notes, o) {
-    const P = globalThis.AtriumPolygonPour;
+    const P = globalThis.WafflePolygonPour;
     if (!P?.thermals) { notes.push("Thermal reliefs were not checked (the polygon pour module is not loaded)."); return; }
     let list = [];
     try { list = P.thermals(doc, defs, {project: o.project}); } catch (e) { notes.push("Thermal reliefs were not checked: " + e.message); return; }
@@ -595,14 +595,14 @@ globalThis.AtriumDFM = (() => {
   }
   // Limits for a board: its recorded preset, else the job set's, else the vendor's preset for its copper count.
   function limitsFor(project, doc, set) {
-    const FP = globalThis.AtriumFabPresets;
+    const FP = globalThis.WaffleFabPresets;
     if (!FP) return null;
     const id = doc?.fabPreset?.id || set?.fabPreset;
     if (id && FP.get(id)) return FP.limits(id);
     const vendor = set?.package?.mode === "vendor" ? set.package.vendor : null;
     if (!vendor) return null;
     let n = 2;
-    try { n = globalThis.AtriumStackup?.copperLayers(doc, new Map((project.library || []).map(d => [d.id, d]))).length || 2; } catch { n = 2; }
+    try { n = globalThis.WaffleStackup?.copperLayers(doc, new Map((project.library || []).map(d => [d.id, d]))).length || 2; } catch { n = 2; }
     const p = FP.list().filter(x => x.vendor === vendor && !x.variant).sort((a, b) => Math.abs(a.layers - n) - Math.abs(b.layers - n))[0];
     return p ? FP.limits(p.id) : null;
   }
@@ -610,7 +610,7 @@ globalThis.AtriumDFM = (() => {
   const cacheFor = doc => { let c = caches.get(doc.id); if (!c) { c = createCache(); caches.set(doc.id, c); if (caches.size > 16) caches.delete(caches.keys().next().value); } return c; };
   function releaseGate(project, set, check) {
     if (set?.gates?.dfm === false) return null;
-    const artwork = set?.outputs && globalThis.AtriumOutputJobs?.gerberMaskContext(project, set);
+    const artwork = set?.outputs && globalThis.WaffleOutputJobs?.gerberMaskContext(project, set);
     const boards = (project.documents || []).filter(d => d.kind === "pcb");
     const doc = artwork?.board || (set?.board ? boards.find(d => d.id === set.board) : boards[0]);
     if (!doc) return null;
@@ -618,7 +618,7 @@ globalThis.AtriumDFM = (() => {
     if (!L) return null;
     const policies = artwork?.settle();
     const sources = artwork?.panel && policies?.length ?
-      new Set(AtriumPanel.layout(project, artwork.panel).instances.map(inst => inst.board)) : new Set([doc]);
+      new Set(WafflePanel.layout(project, artwork.panel).instances.map(inst => inst.board)) : new Set([doc]);
     const counts = {error: 0, warning: 0}, items = [];
     function inspect(board, checks) {
       const r = run(board, null, L, {project, checks, cache: cacheFor(board), maskPolicies: sources.has(board) ? policies : []});
@@ -638,7 +638,7 @@ globalThis.AtriumDFM = (() => {
     host.registerAction("dfm-check", async () => {
       const doc = host.doc(), project = host.project();
       if (doc?.kind !== "pcb") { host.info("Open a board layout to check it for manufacturing."); return; }
-      const FP = globalThis.AtriumFabPresets;
+      const FP = globalThis.WaffleFabPresets;
       if (FP) await FP.loadAll().catch(() => {});
       let L = limitsFor(project, doc, null);
       if (!L && FP) {
@@ -648,18 +648,18 @@ globalThis.AtriumDFM = (() => {
       if (!L) { host.info("No fab preset is available to check against."); return; }
       const result = run(doc, host.defs(), L, {project, cache: cacheFor(doc)});
       // Problems (checks.js): the issues join the board's problems, origin fab (the Fab sign-off view).
-      globalThis.AtriumChecks?.publishDFM?.(doc, result, L.id || doc.fabPreset?.id || null);
-      const M = globalThis.AtriumMessages || await globalThis.AtriumLazy?.need("AtriumMessages");
+      globalThis.WaffleChecks?.publishDFM?.(doc, result, L.id || doc.fabPreset?.id || null);
+      const M = globalThis.WaffleMessages || await globalThis.WaffleLazy?.need("WaffleMessages");
       M?.show(host.messageContext?.() || {project}, {title: "DFM Check · " + (doc.name || "Board"), group: "DFM", messages: messages(result, doc), rerun: () => host.act("dfm-check"), rerunLabel: "Check again", rerunTitle: "Run the DFM check again", focus: false});
       host.info?.("DFM: " + result.counts.error + " errors, " + result.counts.warning + " warnings (" + result.ms + " ms).");
     });
   }
-  globalThis.AtriumNavCommon?.ready?.(attach);
+  globalThis.WaffleNavCommon?.ready?.(attach);
   // MCP dfm_check: {document_id, preset?, checks?, limit?}.
   function headless(a, env) {
     const p = env.project(), doc = (p.documents || []).find(d => d.kind === "pcb" && (!a.document_id || d.id === a.document_id || d.name === a.document_id));
     if (!doc) throw Error("No board layout " + (a.document_id || "") + ".");
-    const FP = globalThis.AtriumFabPresets;
+    const FP = globalThis.WaffleFabPresets;
     const L = a.preset ? FP?.limits(a.preset) : limitsFor(p, doc, null) || (FP && FP.limits(FP.list().filter(x => !x.variant).sort((x, y) => Math.abs(x.layers - 2) - Math.abs(y.layers - 2))[0]?.id));
     if (!L) throw Error(a.preset ? "Unknown fab preset " + a.preset + "." : "No fab preset is loaded.");
     const r = run(doc, null, L, {project: p, checks: a.checks});

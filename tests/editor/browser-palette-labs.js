@@ -10,10 +10,10 @@ async function emptyStockBrowse(browser,url) {
     await page.goto(url);
     await page.getByRole("button",{name:"Continue to editor",exact:true}).click();
     await page.evaluate(async()=>{
-      const h=AtriumNavHost;
-      await h.replaceProject(Atrium.project("Empty palette fixture",[]),{force:true,dirty:false});
-      await AtriumLazy.need("AtriumPalette");
-      const index=await AtriumLazy.need("AtriumSearchIndex"), runIdle=index.runIdle;
+      const h=WaffleNavHost;
+      await h.replaceProject(Waffle.project("Empty palette fixture",[]),{force:true,dirty:false});
+      await WaffleLazy.need("WafflePalette");
+      const index=await WaffleLazy.need("WaffleSearchIndex"), runIdle=index.runIdle;
       // Let the real index build, but hold the completion notification for the open view.
       index.runIdle=(gen,done,progress)=>runIdle(gen,stats=>{
         globalThis.finishPaletteIndex=()=>{index.runIdle=runIdle;done(stats);};
@@ -28,13 +28,13 @@ async function emptyStockBrowse(browser,url) {
     await empty.filter({hasText:/^No matching designator, net or pad\.$/}).waitFor();
     await box.fill("@");
     await page.evaluate(()=>{
-      const h=AtriumNavHost,doc=h.doc();
+      const h=WaffleNavHost,doc=h.doc();
       const label={id:"palette-fixture",kind:"netlabel",x:10,y:10,text:"FixtureNet"};
       h.edit(()=>doc.items.push(label),"Add fixture net",[label]);
     });
     await dialog.locator(".nav-palette-label").filter({hasText:/^FixtureNet$/}).first().waitFor();
     await page.evaluate(()=>{
-      const h=AtriumNavHost,label=h.doc().items.find(item=>item.id==="palette-fixture");
+      const h=WaffleNavHost,label=h.doc().items.find(item=>item.id==="palette-fixture");
       h.edit(()=>{label.text="RenamedFixtureNet";},"Rename fixture net",[label]);
     });
     await dialog.locator(".nav-palette-label").filter({hasText:/^RenamedFixtureNet$/}).first().waitFor();
@@ -79,7 +79,7 @@ module.exports=async function paletteLabs(browser) {
         throw Error("The test server did not receive the cold palette script request after F1.",{cause:error});
       });
       await Promise.all([requested,page.keyboard.press("F1")]);
-      assert.equal(await page.evaluate(()=>typeof AtriumPalette),"undefined");
+      assert.equal(await page.evaluate(()=>typeof WafflePalette),"undefined");
       await scope.waitFor(); assert.equal(await box.inputValue(),"");
       await box.press("Backspace");
       assert.equal(await scope.isVisible(),false);
@@ -87,9 +87,9 @@ module.exports=async function paletteLabs(browser) {
       await box.pressSequentially(">");
     } finally {held.resolve();}
     await selected.waitFor();
-    await page.waitForFunction(()=>!!AtriumPalette.indexStats());
+    await page.waitForFunction(()=>!!WafflePalette.indexStats());
     searchData.resolve();
-    await page.waitForFunction(()=>AtriumPalette.index().source("help").length>0);
+    await page.waitForFunction(()=>WafflePalette.index().source("help").length>0);
     await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
     assert.equal(await redraws.evaluate(probe=>probe.stop()),1,"loading unrelated sources leaves the stock command browse in place");
     await redraws.dispose();
@@ -117,11 +117,11 @@ module.exports=async function paletteLabs(browser) {
     await box.fill(":10,20"); await selected.filter({hasText:/10.*20/}).waitFor();
     for (const script of ["extension-notebook-host.js","extension-palette.js"]) assert.ok(!scripts.has(script),script+" stayed unloaded with no notebook extensions installed");
     await box.press("Escape");
-    await page.waitForFunction(()=>globalThis.AtriumExtensions?.attached);
+    await page.waitForFunction(()=>globalThis.WaffleExtensions?.attached);
     const installing = page.evaluate(()=>{
       const manifest={id:"test.labs-stream",name:"Labs stream fixture",apiVersion:1,version:"1.0.0",main:"main.js",
         permissions:["ui:command"],contributes:{searchProviders:[{id:"pending",name:"Pending work",module:"pending.js",command:"fixture.details",hosts:[]}]}};
-      return AtriumExtensions.install({"waffle-extension.json":JSON.stringify(manifest),"main.js":"exports.activate=()=>{};",
+      return WaffleExtensions.install({"waffle-extension.json":JSON.stringify(manifest),"main.js":"exports.activate=()=>{};",
         "pending.js":`exports.search=async({query},{signal,emit})=>{
           if(query!=="pending result")return;
           emit([{id:"running",label:"Notebook worker started"}]);
@@ -132,33 +132,33 @@ module.exports=async function paletteLabs(browser) {
     await page.locator("dialog.ext-prompt[open]").getByRole("button",{name:"Install",exact:true}).click();
     assert.equal(await installing,"test.labs-stream");
     scripts.clear(); await page.reload();
-    await page.waitForFunction(()=>globalThis.AtriumExtensions?.attached && AtriumExtensions.list().some(e=>e.id==="test.labs-stream"));
+    await page.waitForFunction(()=>globalThis.WaffleExtensions?.attached && WaffleExtensions.list().some(e=>e.id==="test.labs-stream"));
     const demo=page.locator("dialog.sp-dialog[open] [data-start-action=demo]");
     if (await demo.isVisible()) await demo.click();
     await page.evaluate(async()=>{
-      await AtriumLazy.need("AtriumKeymapPresets");
-      AtriumKeymap.setPreset("classic");
-      AtriumKeymap.setBindings("insert-palette",["Alt+F8"]);
+      await WaffleLazy.need("WaffleKeymapPresets");
+      WaffleKeymap.setPreset("classic");
+      WaffleKeymap.setBindings("insert-palette",["Alt+F8"]);
     });
     await placeSummary.click();
     await insert.waitFor();
-    assert.equal(await insert.evaluate(node=>AtriumNavCommon.menuLabel(node)),"Insert or Search…");
+    assert.equal(await insert.evaluate(node=>WaffleNavCommon.menuLabel(node)),"Insert or Search…");
     assert.equal(await insert.locator(".ui-shortcut").getAttribute("data-binding"),"Alt+F8");
     const localized=await page.evaluate(async()=>{
-      await AtriumI18n.setLocale("en-XA");
-      const messages=AtriumI18n.catalogue("en-XA"), menu=document.querySelector('[data-action="insert-palette"]');
+      await WaffleI18n.setLocale("en-XA");
+      const messages=WaffleI18n.catalogue("en-XA"), menu=document.querySelector('[data-action="insert-palette"]');
       const launcher=document.querySelector(".palette-insert-launch");
-      return [AtriumNavCommon.menuLabel(menu)===messages["menu.insert_or_search_more"],launcher.getAttribute("aria-label")===messages["shell.insert_at_pointer"]];
+      return [WaffleNavCommon.menuLabel(menu)===messages["menu.insert_or_search_more"],launcher.getAttribute("aria-label")===messages["shell.insert_at_pointer"]];
     });
     assert.deepEqual(localized,[true,true],"menu and touch launcher keep their own translation keys");
-    await page.evaluate(()=>AtriumI18n.setLocale("en"));
+    await page.evaluate(()=>WaffleI18n.setLocale("en"));
     await insert.click();
     await selected.waitFor();
     assert.equal(await dialog.getAttribute("data-mode"),"insert");
     await box.press("Escape");
     assert.deepEqual(await page.evaluate(()=>{
-      const h=AtriumNavHost, before=JSON.stringify(h.project());
-      const row=AtriumPalette.entries(">").find(e=>e.key==="cmd:insert-palette");
+      const h=WaffleNavHost, before=JSON.stringify(h.project());
+      const row=WafflePalette.entries(">").find(e=>e.key==="cmd:insert-palette");
       return [row.action,row.label,row.hint,JSON.stringify(h.project())===before,!document.getElementById("palette").open];
     }),["insert-palette","Insert or Search…","Alt+F8",true,true]);
     await canvas.focus();
@@ -166,35 +166,35 @@ module.exports=async function paletteLabs(browser) {
     await selected.waitFor();
     assert.equal(await dialog.getAttribute("data-mode"),"insert");
     await box.press("Escape");
-    await page.evaluate(()=>{AtriumKeymap.resetCommand("insert-palette"); AtriumKeymap.setPreset("altium");});
+    await page.evaluate(()=>{WaffleKeymap.resetCommand("insert-palette"); WaffleKeymap.setPreset("altium");});
     await canvas.focus(); await page.keyboard.press("/"); await selected.waitFor();
     await box.fill("res 10k"); await selected.filter({hasText:/10 kΩ/i}).waitFor();
     const saved=await page.evaluate(()=>{
-      window.labsRace={index:AtriumPalette.index(),calls:0};
-      AtriumPrefs.set("search.commandAliases",{"cmd:drc":["my clearance shortcut"]});
-      AtriumPalette.registerProvider("labs-race",{stream(req,emit){
+      window.labsRace={index:WafflePalette.index(),calls:0};
+      WafflePrefs.set("search.commandAliases",{"cmd:drc":["my clearance shortcut"]});
+      WafflePalette.registerProvider("labs-race",{stream(req,emit){
         if (req.query!=="pending result") return;
         labsRace.signal=req.signal;
         return new Promise(done=>{labsRace.finish=()=>{emit([{key:"stale-opt-in",label:"stale opt-in",run(){labsRace.calls++;}}]); done();};});
       }});
-      return [JSON.stringify(AtriumPrefs.get("search.commandAliases")),AtriumKeymap.exportJSON(),JSON.stringify(AtriumPrefs.get("search.usage"))];
+      return [JSON.stringify(WafflePrefs.get("search.commandAliases")),WaffleKeymap.exportJSON(),JSON.stringify(WafflePrefs.get("search.usage"))];
     });
     await box.fill("pending result"); await page.waitForFunction(()=>!!window.labsRace.finish);
     await labels.filter({hasText:"Notebook worker started"}).waitFor();
-    assert.ok(await page.evaluate(()=>AtriumExtensions.workers.some(w=>w.pool.startsWith("search:"))));
+    assert.ok(await page.evaluate(()=>WaffleExtensions.workers.some(w=>w.pool.startsWith("search:"))));
     await box.press("Escape");
     const state=await page.evaluate(()=>{
       labsRace.finish();
-      return [labsRace.signal.aborted,!document.getElementById("palette").open,labsRace.index===AtriumPalette.index()];
+      return [labsRace.signal.aborted,!document.getElementById("palette").open,labsRace.index===WafflePalette.index()];
     });
     assert.deepEqual(state,[true,true,true]);
     await canvas.focus(); await page.keyboard.press("F1"); await selected.waitFor();
     assert.equal(await box.inputValue(),""); assert.ok(await scope.isVisible());
-    assert.deepEqual(await page.evaluate(()=>[JSON.stringify(AtriumPrefs.get("search.commandAliases")),AtriumKeymap.exportJSON(),JSON.stringify(AtriumPrefs.get("search.usage"))]),saved);
+    assert.deepEqual(await page.evaluate(()=>[JSON.stringify(WafflePrefs.get("search.commandAliases")),WaffleKeymap.exportJSON(),JSON.stringify(WafflePrefs.get("search.usage"))]),saved);
     assert.equal(await page.evaluate(()=>labsRace.calls),0);
     await box.press("Escape");
     await page.reload();
-    await page.waitForFunction(()=>globalThis.AtriumNavHost?.doc?.());
+    await page.waitForFunction(()=>globalThis.WaffleNavHost?.doc?.());
     assert.deepEqual(errors,[]);
     await emptyStockBrowse(browser,server.url);
   } finally {held.resolve(); searchData.resolve(); await page.close(); await server.close();}

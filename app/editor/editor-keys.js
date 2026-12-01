@@ -2,12 +2,12 @@
 
 // Accelerator letters are separate keystrokes. Keep their state until a command,
 // an unrelated key, a pointer interaction, or a change of editor resolves them.
-globalThis.AtriumEditorKeys = (() => {
-  const KM=globalThis.AtriumKeymap,PRINT=new Set(["print","export-pdf"]);
+globalThis.WaffleEditorKeys = (() => {
+  const KM=globalThis.WaffleKeymap,PRINT=new Set(["print","export-pdf"]);
   const isForm=el=>!!(el?.isContentEditable||el?.closest?.("input,textarea,select,[contenteditable=true],[contenteditable=plaintext-only],[role=textbox]"));
   const ownsHistory=el=>el?.hasAttribute?.("data-editor-history")===true&&!isForm(el);
   const modalHistory=({command:{action}})=>action==="undo"||action==="redo"||PRINT.has(action);
-  // Dispatch runs through AtriumKeymap's compiled table: one Map lookup per key, then the
+  // Dispatch runs through WaffleKeymap's compiled table: one Map lookup per key, then the
   // first binding whose context passes. A live sequence prefix wins over a single key.
   function create(run,hint,passThrough=null){
     let prefix=null,owner=null,ownerTable=null;
@@ -23,7 +23,7 @@ globalThis.AtriumEditorKeys = (() => {
       return true;
     }
     function invokeLead(rec,n,s,canvas){
-      const next=globalThis.AtriumKeymapPresets?.continuation(rec,n,s,canvas,hint);
+      const next=globalThis.WaffleKeymapPresets?.continuation(rec,n,s,canvas,hint);
       KM.invoke(rec,(action,param)=>run(action,param,next));
     }
     function begin(e,s,canvas,n,t,accept){
@@ -121,10 +121,10 @@ globalThis.AtriumEditorKeys = (() => {
   }
   let pendingDialog=0;
   function showDialog(open){
-    const request=++pendingDialog,host=globalThis.AtriumNavHost,doc=host?.doc?.();
-    const ready=globalThis.AtriumEditorKeyDialogs;
+    const request=++pendingDialog,host=globalThis.WaffleNavHost,doc=host?.doc?.();
+    const ready=globalThis.WaffleEditorKeyDialogs;
     if(ready)return open(ready);
-    return globalThis.AtriumLazy?.need("AtriumEditorKeyDialogs").then(ui=>{
+    return globalThis.WaffleLazy?.need("WaffleEditorKeyDialogs").then(ui=>{
       if(request===pendingDialog&&doc===host?.doc?.())open(ui);
     },e=>host?.info?.(e.message));
   }

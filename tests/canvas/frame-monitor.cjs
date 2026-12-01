@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 require("../../app/canvas/frame-monitor.js");
-const {createSampler} = globalThis.AtriumFrameMonitor;
+const {createSampler} = globalThis.WaffleFrameMonitor;
 
 function harness() {
   let time = 100, next = 1, latest, activity = 0, clockReads = 0;

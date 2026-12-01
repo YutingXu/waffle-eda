@@ -736,15 +736,15 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
    controls never sit on its content. Every other surface
    pinned to the top starts at --window-safe-top (docs/ui-library.md, Window safe area). */
 :is(.ui-fullwindow) {position:fixed;inset:0;z-index:var(--z-alert);overflow:auto;overscroll-behavior:contain;background:var(--app);color:var(--ink)}
-:root[data-atrium-native-titlebar=macos] :is(.ui-fullwindow-bar) {
+:root[data-waffle-native-titlebar=macos] :is(.ui-fullwindow-bar) {
   padding-inline-start:max(var(--ui-bar-inset,var(--s-8)),var(--macos-caption-inset,0px));
   padding-inline-end:max(var(--ui-bar-inset,var(--s-8)),var(--macos-caption-right-inset,0px));
   min-block-size:max(var(--ui-bar-height,var(--chrome-tab-height)),var(--window-caption-height))}
-:root[data-atrium-native-titlebar=windows] :is(.ui-fullwindow-bar) {
+:root[data-waffle-native-titlebar=windows] :is(.ui-fullwindow-bar) {
   padding-inline-end:max(var(--ui-bar-inset,var(--s-8)),var(--windows-caption-right-inset));
   min-block-size:max(var(--ui-bar-height,var(--chrome-tab-height)),var(--window-caption-height))}
 
-/* ---- Toast: brief feedback after an action (AtriumToast.show, nav-common.js) ---------------------
+/* ---- Toast: brief feedback after an action (WaffleToast.show, nav-common.js) ---------------------
    One at a time, never focused. Its kind shows as a status dot, the same way a notice shows its tone. */
 :is(.ui-toast) {
   --ui-tone:var(--info);

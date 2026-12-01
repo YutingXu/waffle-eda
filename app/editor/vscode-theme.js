@@ -1,17 +1,17 @@
 "use strict";
-// AtriumVSCode: VS Code colour themes and keybindings for Waffle (loaded on first use, from
+// WaffleVSCode: VS Code colour themes and keybindings for Waffle (loaded on first use, from
 // Preferences or the command palette).
 //
-//   AtriumVSCode.parseJSONC(text)                  JSON with // and /* */ comments and trailing commas
-//   AtriumVSCode.convert(themeJSON|text, {canvas})  -> {settings, tokens, report, canvas?}
-//   AtriumVSCode.applyTheme(themeJSON|text, {canvas})  convert and apply (AtriumTheme.set)
-//   AtriumVSCode.toDocument(themeJSON|text, {canvas, name}) -> {doc, report}  an atrium-theme v1 document
-//   AtriumVSCode.importAsTheme(themeJSON|text, {canvas})   save it as a user theme and use it
-//   AtriumVSCode.readVsix(arrayBuffer)             -> Promise<[{label, uiTheme, json}]>
-//   AtriumVSCode.planKeybindings(text)             -> {rows, mac}   (nothing changes)
-//   AtriumVSCode.applyKeybindings(plan, {skipConflicts})  -> {applied, skipped, conflicts}
-//   AtriumVSCode.EXAMPLES                          three built-in themes in VS Code's format
-//   AtriumVSCode.themeDialog() / keysDialog()      the import dialogs
+//   WaffleVSCode.parseJSONC(text)                  JSON with // and /* */ comments and trailing commas
+//   WaffleVSCode.convert(themeJSON|text, {canvas})  -> {settings, tokens, report, canvas?}
+//   WaffleVSCode.applyTheme(themeJSON|text, {canvas})  convert and apply (WaffleTheme.set)
+//   WaffleVSCode.toDocument(themeJSON|text, {canvas, name}) -> {doc, report}  an atrium-theme v1 document
+//   WaffleVSCode.importAsTheme(themeJSON|text, {canvas})   save it as a user theme and use it
+//   WaffleVSCode.readVsix(arrayBuffer)             -> Promise<[{label, uiTheme, json}]>
+//   WaffleVSCode.planKeybindings(text)             -> {rows, mac}   (nothing changes)
+//   WaffleVSCode.applyKeybindings(plan, {skipConflicts})  -> {applied, skipped, conflicts}
+//   WaffleVSCode.EXAMPLES                          three built-in themes in VS Code's format
+//   WaffleVSCode.themeDialog() / keysDialog()      the import dialogs
 //
 // Theme mapping: workbench colours (editor, side bar, activity bar, title and status bars, tabs,
 // lists, focus border, buttons, inputs, menus, notifications…) map onto Waffle's tokens; tokens
@@ -25,8 +25,8 @@
 // theme's syntax colours (tokenColors) become a copper layer set: top copper takes the warmest
 // hue, bottom copper the coolest (at least 90° apart), inner layers the rest, all at 3:1 or more
 // on the board and clearly below the white selection colour.
-globalThis.AtriumVSCode = (() => {
-  const T = () => globalThis.AtriumTheme;
+globalThis.WaffleVSCode = (() => {
+  const T = () => globalThis.WaffleTheme;
   const C = () => T().color;
 
   // ------------------------------------------------------------------ JSONC
@@ -399,9 +399,9 @@ globalThis.AtriumVSCode = (() => {
     if (r.canvas) r.settings.canvas = {follow:true, pcbBackground:r.canvas.pcb.system.workspace, schBackground:r.canvas.sch.workspace};
     Th.set(r.settings);
     if (r.canvas) {
-      const V = globalThis.AtriumPCBAppearance;
+      const V = globalThis.WafflePCBAppearance;
       if (V) { for (const [l, col] of Object.entries(r.canvas.pcb.colors)) V.setColor(l, col); V.setSystem("board", r.canvas.pcb.system.board); }
-      try { globalThis.AtriumNavHost?.redraw?.(); } catch {}
+      try { globalThis.WaffleNavHost?.redraw?.(); } catch {}
     }
     remember(r.report.name, input);
     return r;
@@ -423,7 +423,7 @@ globalThis.AtriumVSCode = (() => {
   }
   // Save as one of the user's themes and use it (the theme library is loaded on demand).
   async function importAsTheme(input, opts = {}) {
-    const L = globalThis.AtriumLazy, Lib = globalThis.AtriumThemes || (L ? await L.need("AtriumThemes") : null);
+    const L = globalThis.WaffleLazy, Lib = globalThis.WaffleThemes || (L ? await L.need("WaffleThemes") : null);
     if (!Lib) return applyTheme(input, opts);
     const r = toDocument(input, opts), id = Lib.saveUser(r.doc);
     Lib.select(id); remember(r.report.name, input);
@@ -444,7 +444,7 @@ globalThis.AtriumVSCode = (() => {
 
   // ------------------------------------------------------------------ .vsix (zip)
   // Caps against zip bombs: bytes per entry, bytes per import, themes and include depth.
-  // Entry count and compression ratio as AtriumSexpr.unzip (sexpr.js).
+  // Entry count and compression ratio as WaffleSexpr.unzip (sexpr.js).
   const VSIX = {entry: 8e6, total: 32e6, themes: 64, entries: 10000, ratio: 400};
   async function inflate(bytes, cap = VSIX.entry) {
     if (typeof DecompressionStream !== "function") throw Error("This build can't unpack compressed .vsix files; open the theme's .json instead.");
@@ -563,7 +563,7 @@ globalThis.AtriumVSCode = (() => {
   }
   const STATES = [{kind:"schematic", tool:"select", canvas:true, selected:true, selectionCount:1}, {kind:"pcb", tool:"select", canvas:true, selected:true, selectionCount:1}];
   function planKeybindings(text) {
-    const K = globalThis.AtriumKeymap;
+    const K = globalThis.WaffleKeymap;
     if (!K) throw Error("The key map is not loaded.");
     let list = typeof text === "string" ? parseJSONC(text) : text;
     if (!Array.isArray(list)) throw Error("A VS Code keybindings.json is a list of {key, command} entries.");
@@ -593,7 +593,7 @@ globalThis.AtriumVSCode = (() => {
     return {rows, mac};
   }
   function applyKeybindings(plan, {skipConflicts = false} = {}) {
-    const K = globalThis.AtriumKeymap, applied = [], skipped = [];
+    const K = globalThis.WaffleKeymap, applied = [], skipped = [];
     for (const r of plan.rows) {
       if (r.status === "remove") {
         const list = K.bindingsFor(r.command), keep = list.filter(b => b.key !== r.atrium);
@@ -783,7 +783,7 @@ globalThis.AtriumVSCode = (() => {
 
   // ------------------------------------------------------------------ dialogs
   const doc = globalThis.document;
-  const el = (tag, cls, text) => AtriumNavCommon.classedElement(doc, tag, cls, text);
+  const el = (tag, cls, text) => WaffleNavCommon.classedElement(doc, tag, cls, text);
   const btn = (text, fn, cls) => { const b = el("button", cls, text); b.type = "button"; b.onclick = fn; return b; };
   function style() {
     if (doc.getElementById("vsc-style")) return;
@@ -876,7 +876,7 @@ globalThis.AtriumVSCode = (() => {
     const apply = ui.actions.querySelector("button");
     apply.dataset.variant = "primary"; apply.dataset.uiDefault = "false";
     ui.actions.append(apply);
-    AtriumShell.adoptDialog(ui.d, {title:ui.title, body:ui.body, actions:ui.actions, initialFocus:area});
+    WaffleShell.adoptDialog(ui.d, {title:ui.title, body:ui.body, actions:ui.actions, initialFocus:area});
     if (start) { area.value = start; preview(); }
     ui.d.showModal?.();
     return ui.d;
@@ -906,7 +906,7 @@ globalThis.AtriumVSCode = (() => {
         for (const r of plan.rows) {
           const tr = el("tr", r.status === "conflict" || r.status === "invalid" ? "vsc-warn" : null);
           const key = el("td", null, r.atrium ? null : r.key);
-          if (r.atrium) key.append(AtriumShortcut.render(r.atrium, {variant:"inline"}));
+          if (r.atrium) key.append(WaffleShortcut.render(r.atrium, {variant:"inline"}));
           tr.append(el("td", null, r.vscode), key, el("td", null, r.title || "—"), el("td", null, LABEL[r.status] + (r.detail ? " · " + r.detail : "")));
           table.append(tr);
         }
@@ -925,7 +925,7 @@ globalThis.AtriumVSCode = (() => {
     const apply = ui.actions.querySelector("button");
     apply.dataset.variant = "primary"; apply.dataset.uiDefault = "false";
     ui.actions.append(apply);
-    AtriumShell.adoptDialog(ui.d, {title:ui.title, body:ui.body, actions:ui.actions, initialFocus:area});
+    WaffleShell.adoptDialog(ui.d, {title:ui.title, body:ui.body, actions:ui.actions, initialFocus:area});
     if (start) { area.value = start; preview(); }
     ui.d.showModal?.();
     return ui.d;

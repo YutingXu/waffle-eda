@@ -3,7 +3,7 @@
 // join). Every place that holds unsaved work registers a participant with an explicit order, and the switch asks
 // each in turn: editor tabs, review-note drafts, notebook editors, foreign drafts, then the project's own save prompt.
 //
-//   const t = AtriumLeaveProject.begin(host, {reason, settled, confirmClean, prompt})
+//   const t = WaffleLeaveProject.begin(host, {reason, settled, confirmClean, prompt})
 //   if (!await t.ask()) return false;      // the user kept the project (every participant was told: keep)
 //   ... load the destination ...
 //   if (!await t.ready() || !t.current()) return false;   // asks again about work changed since its answer
@@ -23,12 +23,12 @@
 // prompt({dirty, name}) -> true when the project may go (it may save first); the save prompt participant calls it.
 // t.current(): the project being left is still the editor's (a same-project replace keeps it current).
 //
-//   AtriumLeaveProject.register(name, {order, ask(t), keep?(t), commit?(t)}) -> unregister
+//   WaffleLeaveProject.register(name, {order, ask(t), keep?(t), commit?(t)}) -> unregister
 //     ask returns true, false or a promise of one. Asked again with nothing changed, it answers at once (no promise).
-//   AtriumLeaveProject.draft(name, order, {state(t), message, discard?(t)}): a participant for one piece of unsaved
+//   WaffleLeaveProject.draft(name, order, {state(t), message, discard?(t)}): a participant for one piece of unsaved
 //     input. state() is a token for it, or null; confirm(message) asks once per token; discard runs at commit.
-//   AtriumLeaveProject.order: {tabs, notes, notebook, foreign, project}; same(reason); notebookDialogs().
-globalThis.AtriumLeaveProject = (() => {
+//   WaffleLeaveProject.order: {tabs, notes, notebook, foreign, project}; same(reason); notebookDialogs().
+globalThis.WaffleLeaveProject = (() => {
   const G = globalThis, participants = new Map();
   const order = Object.freeze({tabs: 10, notes: 20, notebook: 30, foreign: 40, project: 50});
   const SAME = new Set(["branch", "mirror", "save-reopen"]);
@@ -89,7 +89,7 @@ globalThis.AtriumLeaveProject = (() => {
   // The project's own unsaved changes, last: the caller's prompt (Save, Don't Save, Cancel), once per state.
   register("project", {order: order.project, ask(t) {
     // An unsaved foreign import's review (foreign-drafts.js) is this project's prompt.
-    if (t.sameProject || t.settled || G.AtriumForeignDrafts?.needsReview?.(t.host)) return true;
+    if (t.sameProject || t.settled || G.WaffleForeignDrafts?.needsReview?.(t.host)) return true;
     const h = t.host, key = () => (h.isDirty?.() ? "dirty:" : "clean:") + (h.authoredRevision?.() ?? h.revision?.() ?? 0);
     const dirty = !!h.isDirty?.(), held = t.answers.get("project");
     if (!dirty && (!t.confirmClean || held) || held === key()) return true;

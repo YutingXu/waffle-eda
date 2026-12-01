@@ -2,8 +2,8 @@
 // Family membership is optional library organisation. Placed parts, the BOM and netlists
 // continue to refer to one existing definition, including that definition's actual pinout.
 // Both a project (.library) and a reusable library (.defs) may own componentFamilies.
-globalThis.AtriumComponentFamilies = (() => {
-  const A = globalThis.Atrium;
+globalThis.WaffleComponentFamilies = (() => {
+  const A = globalThis.Waffle;
   const definitions = owner => Array.isArray(owner) ? owner : owner?.library || owner?.defs || [];
   const nonempty = text => typeof text === "string" && !!text.trim();
   const label = (text, field) => {
@@ -167,8 +167,8 @@ globalThis.AtriumComponentFamilies = (() => {
     const pins = [...new Set((symbolDef?.symbol?.pins || []).map(p => String(p.number ?? "")))];
     const pads = [...new Set((footprintDef?.footprint?.pads || []).filter(p => !p.thermalVia && p.number != null && p.number !== "").map(p => String(p.number)))];
     // @ts-ignore CommonJS side-effect load of a classic script; hosts load library-pairing.js first.
-    if (!globalThis.AtriumLibraryPairing && typeof require === "function") require("./library-pairing.js");
-    const P = globalThis.AtriumLibraryPairing;
+    if (!globalThis.WaffleLibraryPairing && typeof require === "function") require("./library-pairing.js");
+    const P = globalThis.WaffleLibraryPairing;
     const {noPad: missingPins, noPin: extraPads} = P.difference(pins, pads, symbolDef?.pinMap);
     return {ok: !!symbolDef?.symbol && !!footprintDef?.footprint && !missingPins.length && !extraPads.length, missingPins, extraPads};
   }
@@ -186,7 +186,7 @@ globalThis.AtriumComponentFamilies = (() => {
     // pad belongs to that board instance, not to a new component made from the land pattern.
     for (const pad of footprint.pads) delete pad.net;
     const fields = {footprint, footprintName: footprint.name || physical.name, footprintSource: asset(physical, "footprint")};
-    const L = globalThis.AtriumLibrary, symbolSource = L.portableSource(base), physicalSource = L.portableSource(physical);
+    const L = globalThis.WaffleLibrary, symbolSource = L.portableSource(base), physicalSource = L.portableSource(physical);
     const credit = physicalSource?.footprint || (!physical.symbol || /(?:footprint|pcblib)$/.test(physicalSource?.kind) ? physicalSource : null);
     if (symbolSource || credit) {
       const source = {...symbolSource};
@@ -202,7 +202,7 @@ globalThis.AtriumComponentFamilies = (() => {
     const physical = project.library.find(d => d.id === footprintId);
     if (base?.footprint) throw Error("This component already has a footprint. Add a package option to keep both.");
     const next = {...base, ...packageFields(base, physical)};
-    const validation = globalThis.AtriumLibrary.validateDef(next, {footprintWarnings: false});
+    const validation = globalThis.WaffleLibrary.validateDef(next, {footprintWarnings: false});
     if (!validation.ok) throw Error(validation.errors[0]);
     // This definition had no PCB geometry and keeps its exact symbol, ID and value.
     // Existing schematic instances, including their wires and overrides, need no update.
@@ -227,7 +227,7 @@ globalThis.AtriumComponentFamilies = (() => {
     const member = {defId: def.id, part};
     const next = group ? {...group, members: [...group.members, member]} : {id: A.id(), name: part, members: [{defId: baseId, part}, member]};
     const organisation = withFamily(families, next);
-    globalThis.AtriumLibrary.replaceDef(project, def);
+    globalThis.WaffleLibrary.replaceDef(project, def);
     store(project, organisation);
     return def;
   }

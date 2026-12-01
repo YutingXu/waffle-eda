@@ -1,6 +1,6 @@
 "use strict";
 // The native format can validate and copy a scope without loading the query compiler or calculation UI.
-globalThis.AtriumDesignQueryRecord = (() => {
+globalThis.WaffleDesignQueryRecord = (() => {
   const languageVersion = 1;
   const sourceLimit = 2000;
   const labels = Object.freeze({

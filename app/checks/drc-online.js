@@ -1,8 +1,8 @@
 "use strict";
 // Incremental PCB rules shared by the worker and standalone callers.
-globalThis.AtriumDRCOnline = (() => {
-  const C = globalThis.AtriumNavCommon;
-  const R = () => globalThis.AtriumRules;
+globalThis.WaffleDRCOnline = (() => {
+  const C = globalThis.WaffleNavCommon;
+  const R = () => globalThis.WaffleRules;
   const onlineMode = {checkMode:"online"};
   // Net-wide checks stay in batch DRC; unrouted connections show as ratsnest, not markers.
   const NET_WIDE = new Set(["unrouted", "modifiedPolygon", "length", "matchedLengths", "delay", "matchedDelays"]);
@@ -22,7 +22,7 @@ globalThis.AtriumDRCOnline = (() => {
       // Clearance object-kind matrix cells (rules.js) can exceed the rule's own gap.
       if (r.objects && typeof r.objects === "object") for (const v of Object.values(r.objects)) if (Number.isFinite(v)) gap = Math.max(gap, v);
       // Creepage Distance (creepage.js): the largest distance its voltages ask.
-      if (r.type === "creepage") gap = Math.max(gap, globalThis.AtriumCreepage?.reach?.(r) || 0);
+      if (r.type === "creepage") gap = Math.max(gap, globalThis.WaffleCreepage?.reach?.(r) || 0);
     }
     return Math.max(gap, .25) + Math.max(.5, maskExpansion);
   }
@@ -33,9 +33,9 @@ globalThis.AtriumDRCOnline = (() => {
       doc.origin, doc.rooms, doc.hdi, doc.viaTemplates, doc.netClasses, doc.componentClasses, doc.sourceRules, doc.ruleCheckSelection,
       doc.pcbDrawing?.annotations, doc.pcbDrawing?.letterSets, hint?.project?.parameters,
       [...(defs?.values?.() || [])].map(def => [def.id, def.footprint])]);
-    const polygons = globalThis.AtriumPolygonPour, paths = globalThis.AtriumReturnPath, creepage = globalThis.AtriumCreepage;
+    const polygons = globalThis.WafflePolygonPour, paths = globalThis.WaffleReturnPath, creepage = globalThis.WaffleCreepage;
     // Clearance reads poured copper too: copper under a keep-out (pcb-draw.js keepoutViolations).
-    const keepouts = globalThis.AtriumPCBDraw?.keepoutViolations;
+    const keepouts = globalThis.WafflePCBDraw?.keepoutViolations;
     const readsCopper = rules?.list?.some(r => r.enabled !== false &&
       ((polygons && r.type === "polygonConnect") || (paths && r.type === "returnPath") || (creepage && r.type === "creepage") ||
         (keepouts && r.type === "clearance")));
@@ -56,7 +56,7 @@ globalThis.AtriumDRCOnline = (() => {
   // Each board index follows its item bounds. Return candidates in document order for rule tie breaks.
   const spatialPicks = new WeakMap(), unchanged = new Set();
   function pick(doc, boxes, regions, dirty) {
-    const spatial = globalThis.AtriumSpatial;
+    const spatial = globalThis.WaffleSpatial;
     if (!spatial) return doc.items.filter(i => regions.some(q => C.overlaps(boxes.get(i.id),q)));
     let index = spatialPicks.get(boxes);
     if (!index || !dirty) {
@@ -100,13 +100,13 @@ globalThis.AtriumDRCOnline = (() => {
   function online({budget = 30, maxDirty = 400} = {}) {
     let state = null, partMs = 8;
     const types = (doc = state?.doc) => (R().checkedTypes || Object.keys(R().types)).filter(t => !NET_WIDE.has(t) && R().checkSelected(doc,t,onlineMode));
-    const ownerBounds = (geometry, doc, id) => AtriumGeometryReceipts.ownerBounds(geometry,
+    const ownerBounds = (geometry, doc, id) => WaffleGeometryReceipts.ownerBounds(geometry,
       {documentId:doc.id,instancePath:[],kind:"item",id});
     function boundsOf(doc, defs, project, view) {
       if (view) return withPours(doc, item => ownerBounds(view,doc,item.id));
-      const receipts = globalThis.AtriumGeometryReceipts;
-      if (!doc.items.length || !receipts || !globalThis.AtriumGeometryMaterial || !globalThis.AtriumMaskOpenings) return null;
-      project ??= globalThis.AtriumSignals?.projectOf?.(doc) ?? {documents:[doc],library:[...defs.values()]};
+      const receipts = globalThis.WaffleGeometryReceipts;
+      if (!doc.items.length || !receipts || !globalThis.WaffleGeometryMaterial || !globalThis.WaffleMaskOpenings) return null;
+      project ??= globalThis.WaffleSignals?.projectOf?.(doc) ?? {documents:[doc],library:[...defs.values()]};
       return withPours(doc, receipts.boardItemBounds(project,doc,defs));
     }
     function indexBoard(doc, bounds, tracked) {
@@ -177,7 +177,7 @@ globalThis.AtriumDRCOnline = (() => {
     }
     // Shorts on the whole board: the editor's incremental connectivity (connectivity-live.js) through the
     // undo journal, the cache the ratsnest keeps, so a check after the airwires were drawn reuses it.
-    const connections = (doc, defs, hint) => hint?.journal && globalThis.AtriumConnectivityLive && globalThis.AtriumConnectivity ? () => AtriumConnectivity.inspect(doc, defs, hint.journal) : undefined;
+    const connections = (doc, defs, hint) => hint?.journal && globalThis.WaffleConnectivityLive && globalThis.WaffleConnectivity ? () => WaffleConnectivity.inspect(doc, defs, hint.journal) : undefined;
     function full(doc, defs, rules, rulesSig, t0, why, at, deps, hint, bounds) {
       const compiled = hint?.compiled ?? R().compiled(doc,{rules,defs,project:hint?.project});
       const c = hint?.connections ?? connections(doc, defs, hint), r = R().drc(doc, defs, rules, {compiled,project:hint?.project,types:types(doc), limit:5000, ...(c ? {connections:c} : null)});
@@ -191,8 +191,8 @@ globalThis.AtriumDRCOnline = (() => {
     // store is built (idle, after the first check: buildStore): a rule edit is answered by arithmetic on
     // the stored distances and an edit re-measures only the pairs it can have brought too close; the
     // sub-board re-check skips Clearance unless it holds a keep-out or a teardrop (the rest of Clearance).
-    const CERTS = () => globalThis.AtriumDRCCerts;
-    const isKeepout = i => !!globalThis.AtriumPCBDraw?.isKeepout?.(i);
+    const CERTS = () => globalThis.WaffleDRCCerts;
+    const isKeepout = i => !!globalThis.WafflePCBDraw?.isKeepout?.(i);
     // A rule-only change: only the checks whose rules changed run
     // again, Clearance from the store; these per-object checks read no other type's rules. Any other
     // change (rule set fields, other rule types) is a full check.
@@ -291,7 +291,7 @@ globalThis.AtriumDRCOnline = (() => {
       // Poured copper under a keep-out (Clearance) reads the copper: after a refill, re-check every
       // poured polygon against the keep-outs, on a board of just those objects.
       const pourKeepouts = violations => {
-        const D = globalThis.AtriumPCBDraw;
+        const D = globalThis.WafflePCBDraw;
         if (!D?.keepoutViolations || !types().includes("clearance")) return violations;
         const polygons = new Set(), owners = new Set(), items = [];
         for (const i of doc.items) {
@@ -430,7 +430,7 @@ globalThis.AtriumDRCOnline = (() => {
   // Use the pour checker's own journal position. Other worker requests can advance
   // the board mirror in between two clearance checks.
   function pourSteps(session, doc, defs, rules, project, version, from, changes) {
-    if (!session) return AtriumDRCPours.steps(doc,defs,rules,{project});
+    if (!session) return WaffleDRCPours.steps(doc,defs,rules,{project});
     return session.steps(doc,defs,rules,{project,seq:version?.seq,
       changes:session.since() === from ? changes : null,
       key:version ? version.floor + "/" + version.library + "/" + outerPrint(doc,project) : null});

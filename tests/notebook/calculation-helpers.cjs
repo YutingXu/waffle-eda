@@ -6,7 +6,7 @@ require("../../app/notebook/calculation-intent.js");
 require("../../app/notebook/calculation-core.js");
 require("../../app/analysis/calculators.js");
 require("../../app/notebook/calculation-helpers.js");
-const E = globalThis.AtriumCalculationCore, H = globalThis.AtriumCalculationHelpers;
+const E = globalThis.WaffleCalculationCore, H = globalThis.WaffleCalculationHelpers;
 let checks = 0;
 function evaluate(text, options) {
   const r = E.evaluate(text, options);

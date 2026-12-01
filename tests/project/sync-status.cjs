@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 for (const module of ["model", "hierarchy", "undo-store", "power", "component-families", "eco", "edit-pipeline", "sync-status"]) require(require("../support/app-source-paths.cjs").appFile(module));
 
-const A = Atrium, U = AtriumUndoStore, S = AtriumSyncStatus, E = AtriumECO, hierarchy = AtriumHierarchy;
+const A = Waffle, U = WaffleUndoStore, S = WaffleSyncStatus, E = WaffleECO, hierarchy = WaffleHierarchy;
 const symbol = (id, x) => ({id, name: id, prefix: "U", symbol: {pins: [{number: "1", name: "Pin", x, y: 0}], shapes: []},
   footprint: {name: id, pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect"}], shapes: []}});
 const project = A.project("Shared symbol", [symbol("shared", 2), symbol("other", 2)]);
@@ -24,8 +24,8 @@ board.items.push({...A.instantiate(project, shared, [10, 10], 0, placed), id: "b
 
 let revision = 0, plans = 0;
 const graphReads = [];
-globalThis.AtriumHierarchy = {...hierarchy, local(d, ds) { graphReads.push(d.id); return hierarchy.local(d, ds); }};
-globalThis.AtriumECO = {...E, planAsync(p, o, current) { plans++; return E.planAsync(p, o, current); }};
+globalThis.WaffleHierarchy = {...hierarchy, local(d, ds) { graphReads.push(d.id); return hierarchy.local(d, ds); }};
+globalThis.WaffleECO = {...E, planAsync(p, o, current) { plans++; return E.planAsync(p, o, current); }};
 const options = {board: board.id, scope: "*", direction: "pcb"};
 function fullPlan() {
   return E.plan(A.clone(project), options).changes.filter(c => c.selected || c.conflict);
@@ -91,7 +91,7 @@ globalThis.__testDone = (async () => {
   const checked = plans;
   edit(() => { board.items.find(i => i.id === "route").points[1][1] += 1; });
   await S.refresh();
-  edit(() => AtriumComponentFamilies.create(project, "Family", [{defId: "shared", part: "Chip"}]));
+  edit(() => WaffleComponentFamilies.create(project, "Family", [{defId: "shared", part: "Chip"}]));
   await S.refresh();
   assert.deepEqual(graphReads, [], "board geometry and library organisation leave schematic graphs untouched");
   assert.equal(plans, checked, "unrelated edits leave the ECO plan reusable");
@@ -131,10 +131,10 @@ globalThis.__testDone = (async () => {
   U.record(project);
   assert.equal((await S.refresh()).count, fullPlan().length);
 
-  const engine = globalThis.AtriumECO, loader = globalThis.AtriumLazy;
+  const engine = globalThis.WaffleECO, loader = globalThis.WaffleLazy;
   let finish;
-  globalThis.AtriumECO = undefined;
-  globalThis.AtriumLazy = {need: () => new Promise(resolve => { finish = resolve; })};
+  globalThis.WaffleECO = undefined;
+  globalThis.WaffleLazy = {need: () => new Promise(resolve => { finish = resolve; })};
   const loading = S.refresh(true), beforeLoad = plans;
   assert.equal(typeof finish, "function");
   edit(() => { shared.symbol.pins[0].x = 9; });
@@ -145,8 +145,8 @@ globalThis.__testDone = (async () => {
     assert.equal(plans, beforeLoad, "a refresh superseded during module loading cannot publish a plan");
   } finally {
     globalThis.setTimeout = timer;
-    globalThis.AtriumLazy = loader;
-    globalThis.AtriumECO = engine;
+    globalThis.WaffleLazy = loader;
+    globalThis.WaffleECO = engine;
   }
   assert.equal((await S.refresh()).count, fullPlan().length);
 
@@ -159,8 +159,8 @@ globalThis.__testDone = (async () => {
   edit(() => { [unrelated.link, bp.link, board.sync, unrelated.x] = saved; }); await S.refresh();
 
   // Exercise both scheduling queues without relying on browser or OS timer timing.
-  const nativeClearTimeout = globalThis.clearTimeout, realIdle = globalThis.AtriumIdle;
-  const timers = new Map(), idle = new Map(), power = AtriumPower;
+  const nativeClearTimeout = globalThis.clearTimeout, realIdle = globalThis.WaffleIdle;
+  const timers = new Map(), idle = new Map(), power = WafflePower;
   let serial = 0, loads = 0;
   function runOne(queue) {
     assert.equal(queue.size, 1);
@@ -169,9 +169,9 @@ globalThis.__testDone = (async () => {
   }
   globalThis.setTimeout = (fn, delay) => { fn.delay = delay; timers.set(++serial, fn); return serial; };
   globalThis.clearTimeout = id => { timers.delete(id); };
-  globalThis.AtriumIdle = {idle(fn) { idle.set(++serial, fn); return serial; }, cancel(id) { idle.delete(id); }};
-  globalThis.AtriumECO = undefined;
-  globalThis.AtriumLazy = {need: async () => { loads++; return engine; }};
+  globalThis.WaffleIdle = {idle(fn) { idle.set(++serial, fn); return serial; }, cancel(id) { idle.delete(id); }};
+  globalThis.WaffleECO = undefined;
+  globalThis.WaffleLazy = {need: async () => { loads++; return engine; }};
   const cover = () => power.host({occluded: true}), uncover = () => power.host({occluded: false});
   try {
     power.setMode("always");
@@ -231,9 +231,9 @@ globalThis.__testDone = (async () => {
     assert.equal(plans, previousPlans + 1);
 
     const frame = [], view = {timeRemaining: () => 8};
-    pipeline = AtriumEditPipeline.create({...AtriumIdle, afterFrame: fn => frame.push(fn)},
+    pipeline = WaffleEditPipeline.create({...WaffleIdle, afterFrame: fn => frame.push(fn)},
       () => power.visible(), fn => frame.push(fn));
-    globalThis.AtriumECO = engine;
+    globalThis.WaffleECO = engine;
     edit(() => { route.net = "ALTERNATE"; });
     hostListeners.get("change")();
     runOne(timers);
@@ -269,9 +269,9 @@ globalThis.__testDone = (async () => {
   } finally {
     globalThis.setTimeout = timer;
     globalThis.clearTimeout = nativeClearTimeout;
-    globalThis.AtriumIdle = realIdle;
-    globalThis.AtriumLazy = loader;
-    globalThis.AtriumECO = engine;
+    globalThis.WaffleIdle = realIdle;
+    globalThis.WaffleLazy = loader;
+    globalThis.WaffleECO = engine;
   }
   console.log("PASS sync status follows recorded and pending library edits, history, and relevant sheet changes");
 })().catch(error => { console.error(error); process.exitCode = 1; });

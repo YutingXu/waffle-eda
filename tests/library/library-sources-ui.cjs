@@ -15,7 +15,7 @@ async function run() {
   const {window, document} = await setup();
   const step = () => new Promise(r => setTimeout(r, 8));
   async function until(fn, what, ms = 4000) { const end = Date.now() + ms; while (!fn()) { if (Date.now() > end) assert.fail(what); await step(); } }
-  const S = AtriumLibrarySources, UI = AtriumLibrarySourcesUI, host = AtriumNavHost;
+  const S = WaffleLibrarySources, UI = WaffleLibrarySourcesUI, host = WaffleNavHost;
   const project = () => host.project();
   // A registered folder (a memory provider stands in for the folder the user chose).
   const map = new Map(FILES.map(p => [p, {data: text(p), mtime: 1}])), provider = S.providers.memory(map);
@@ -60,7 +60,7 @@ async function run() {
   console.log("PASS Library panel: a folder library beside the project, search, a row read on selection and added with its provenance");
 
   // Import library files…: the pairing review; only ticked components join the project, as drafts.
-  const ctx = AtriumLibrary.mountPanel().ctx;
+  const ctx = WaffleLibrary.mountPanel().ctx;
   const files = ["Lab_Amp.kicad_sym", "Lab_Package.pretty/SOT-223_Test.kicad_mod", "Lab_Package.pretty/R_0603_Test.kicad_mod"].map(p => ({name: p.split("/").pop(), path: p, bytes: new TextEncoder().encode(text(p))}));
   const dialog = await UI.importFiles(ctx, {files});
   assert.ok(dialog.open);
@@ -78,7 +78,7 @@ async function run() {
   assert.equal(project().library.length, n0 + 2); assert.ok(!dialog.open);
   const chosen = new Set(project().library.slice(-2).map(d => d.id));
   assert.ok(project().library.slice(-2).every(d => d.state === "draft" && d.source === undefined));
-  const group = () => globalThis.AtriumImportReports?.provenance().find(g => g.files?.some(f => f.name === "Lab_Amp.kicad_sym"));
+  const group = () => globalThis.WaffleImportReports?.provenance().find(g => g.files?.some(f => f.name === "Lab_Amp.kicad_sym"));
   await until(group,"adopted library provenance");
   assert.ok(group().fields.some(r => r.values.source?.sha256));
   assert.ok(group().fields.every(r => chosen.has(r.id)));
@@ -88,7 +88,7 @@ async function run() {
   // Get KiCad libraries…: only on request; the request carries no credentials, referrer or headers.
   const calls = [];
   const licence = "KiCad test fixture licence notice";
-  const zipOf = (prefix, paths) => AtriumZip.create(
+  const zipOf = (prefix, paths) => WaffleZip.create(
     [["LICENSE.md", licence], ...paths.map(p => [p, text(p)])].map(([p, data]) => ({name: prefix + "-master-0abc/" + p, data})));
   const archives = {symbols: zipOf("kicad-symbols", ["Lab_Amp.kicad_sym"]), footprints: zipOf("kicad-footprints", FILES.filter(p => p.endsWith(".kicad_mod")))};
   globalThis.fetch = async (url, init) => {
@@ -118,7 +118,7 @@ async function run() {
   assert.equal(downloaded.source.attribution.credit, "KiCad library contributors");
   assert.equal(downloaded.source.attribution.licenceText, licence);
   assert.match(downloaded.source.footprint.attribution.sourceUrl, /kicad-footprints/);
-  const shared = AtriumLibrary.readLibraryFile(AtriumLibrary.libraryFile({defs: [downloaded]}).text);
+  const shared = WaffleLibrary.readLibraryFile(WaffleLibrary.libraryFile({defs: [downloaded]}).text);
   assert.deepEqual(shared.defs[0].source.attribution, downloaded.source.attribution);
   assert.equal(d.querySelector("a").href, UI.KICAD.licenceUrl);
   // Remove folder takes it out of the panel; its files are untouched.

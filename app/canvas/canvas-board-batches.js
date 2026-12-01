@@ -1,7 +1,7 @@
 "use strict";
 
 // Used when the visible board contains enough objects to batch.
-globalThis.AtriumCanvasBoardBatches = { create({A,PCB,T,chosen,netInk,boardLayer,union,appendArc}) {
+globalThis.WaffleCanvasBoardBatches = { create({A,PCB,T,chosen,netInk,boardLayer,union,appendArc}) {
   // Level of detail for big board views. Static copper and footprint primitives are batched
   // into one Path2D per layer, kind and width (or ink group), in spatial chunks that rebuild
   // only when their items change. Selected, highlighted and net-coloured objects, large pads

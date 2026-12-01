@@ -1,9 +1,9 @@
 "use strict";
-if (!globalThis.AtriumBoardShape && typeof require === "function") require("../pcb/board-shape-core.js");
+if (!globalThis.WaffleBoardShape && typeof require === "function") require("../pcb/board-shape-core.js");
 
-globalThis.AtriumCanvas = (() => {
-  const A = Atrium, PCB = AtriumPCBAppearance, SCH=globalThis.AtriumSchAppearance;
-  let T = globalThis.AtriumPCBText;
+globalThis.WaffleCanvas = (() => {
+  const A = Waffle, PCB = WafflePCBAppearance, SCH=globalThis.WaffleSchAppearance;
+  let T = globalThis.WafflePCBText;
   const color = {
     field: "#f8f9f7", grid: "#c5ccc6", board: "#22463f", edge: "#47695c",
     silk: "#f2edd7", top: "#ed9b84", bottom: "#7fadd0", inner: "#b598c8",
@@ -28,8 +28,8 @@ globalThis.AtriumCanvas = (() => {
   const chosen=(item,opts)=>item.id===opts.selected || opts.selectedIds?.has(item.id);
   const {boardLayer,layerRank}=PCB;
   function projectedPanel(doc,defs){
-    const flat=AtriumPanel.view(doc,defs)||doc;
-    return [flat,AtriumPanel.definitionsFor(flat,defs)];
+    const flat=WafflePanel.view(doc,defs)||doc;
+    return [flat,WafflePanel.definitionsFor(flat,defs)];
   }
   // The board side a layer belongs to; inner, multi and mechanical layers take the side in view.
   const layerSide=(l,flip)=>/^bottom/i.test(l)?"Bottom":/^top/i.test(l)||l==="Silk"?"Top":flip?"Bottom":"Top";
@@ -38,7 +38,7 @@ globalThis.AtriumCanvas = (() => {
   function routingLayers(doc,defs) {
     const names=new Set(["Top","Bottom"]),footprints=new Set();
     // A stored layer stack lists every copper layer, used or not.
-    for(const key of globalThis.AtriumStackup?.stored(doc)?.layers.map(l=>l.key).filter(Boolean)||[])names.add(key);
+    for(const key of globalThis.WaffleStackup?.stored(doc)?.layers.map(l=>l.key).filter(Boolean)||[])names.add(key);
     function collect(item) {
       for(const name of [item.layer,item.fromLayer,item.toLayer])if(copperIndex(name)>=0)names.add(name);
     }
@@ -83,7 +83,7 @@ globalThis.AtriumCanvas = (() => {
     if (closed) ctx.closePath();
     return true;
   }
-  // Board perimeter plus its cutouts (AtriumBoardShape) as one path. Fill and
+  // Board perimeter plus its cutouts (WaffleBoardShape) as one path. Fill and
   // clip it with the even-odd rule so cutouts read as non-board.
   // Returns the fill rule to use.
   function boardPath(ctx, contours, exact) {
@@ -111,7 +111,7 @@ globalThis.AtriumCanvas = (() => {
   }
   function drawItemPath(ctx, item) {
     const arc = A.pathArc(item);
-    if (!arc) return globalThis.AtriumSchCurves?.trace(ctx, item) || drawPath(ctx, item.points, item.closed);
+    if (!arc) return globalThis.WaffleSchCurves?.trace(ctx, item) || drawPath(ctx, item.points, item.closed);
     ctx.beginPath();
     appendArc(ctx, arc);
     return true;
@@ -190,7 +190,7 @@ globalThis.AtriumCanvas = (() => {
   // Screen px (WebKit rounds tiny fonts); net over number by cap height, no overlap.
   function padText(ctx,p,g,scale,opts,parent,land,layer,glyphBounds){
     const number=parent?String(p.number??""):"", net=opts.netNames===false?"":String(PCB.padNet(p,parent)||"");
-    const {at,angle,mirror}=AtriumResolvedLand.place(g,parent);
+    const {at,angle,mirror}=WaffleResolvedLand.place(g,parent);
     if(land===undefined){
       // A retained caption band starts in board space, with no layer or item opacity applied.
       ctx.translate(...at);
@@ -222,7 +222,7 @@ globalThis.AtriumCanvas = (() => {
     const region=PCB.curvedRegion(item);
     if(!region)return false;
     ctx.beginPath();
-    for(const contour of [region.contour,...region.cutouts])AtriumBoardShape.traceContour(ctx,contour,true);
+    for(const contour of [region.contour,...region.cutouts])WaffleBoardShape.traceContour(ctx,contour,true);
     return true;
   }
   function drawShape(ctx, s, kind, scale, selected, substrate, boardInk, layer, bandBounds) {
@@ -233,8 +233,8 @@ globalThis.AtriumCanvas = (() => {
       pcb ? (packageBody ? color.packageEdge : silk ? (substrate ? color.silk : "#64736b") : copper(s.layer)) : color.ink);
     ctx.strokeStyle=ink;
     if (s.kind === "text" && pcb && T) { T.draw(ctx,s,scale,ink,{layer:layer??s.layer},bandBounds); return; }
-    if (s.kind !== "text" && pcb && s.keepout && globalThis.AtriumPCBDraw) {
-      if (!AtriumPCBDraw.drawKeepout(ctx,s,{scale,ink,bandBounds})) bandBounds?.(null);
+    if (s.kind !== "text" && pcb && s.keepout && globalThis.WafflePCBDraw) {
+      if (!WafflePCBDraw.drawKeepout(ctx,s,{scale,ink,bandBounds})) bandBounds?.(null);
       return;
     }
     bandBounds?.(null);
@@ -304,7 +304,7 @@ globalThis.AtriumCanvas = (() => {
     if(!pcb && SCH)SCH.pinText(ctx,i,def,scale,selected);
     if (preview || pcb && opts.hidden?.has(silkLayer(i))) return;
     const pos = referencePositions(i,def,kind,scale);
-    if(!pcb && SCH){SCH.refs(ctx,A.gateLabel?A.gateLabel(i,def):i,pos,scale,selected);globalThis.AtriumSchObjects?.drawParams(ctx,i,pos,scale,selected);return;}
+    if(!pcb && SCH){SCH.refs(ctx,A.gateLabel?A.gateLabel(i,def):i,pos,scale,selected);globalThis.WaffleSchObjects?.drawParams(ctx,i,pos,scale,selected);return;}
     const refAt = i.refAt ? A.world(i.refAt,i) : pos.ref;
     const valAt = i.valueAt ? A.world(i.valueAt,i) : pos.value;
     const ink = pcb ? (substrate ? color.silk : color.ink) : color.ink;
@@ -353,7 +353,7 @@ globalThis.AtriumCanvas = (() => {
   const textProjects=new WeakMap(),textRevisions=new WeakMap();
   function textProject(doc){
     const explicit=textProjects.get(doc);if(explicit)return explicit;
-    const active=globalThis.AtriumNavHost?.project?.();return active?.documents?.includes(doc)?active:null;
+    const active=globalThis.WaffleNavHost?.project?.();return active?.documents?.includes(doc)?active:null;
   }
   function boardText(i,doc){
     if(i.sourceTextBox?.letterSet!=null && T)i=T.withLetters(i,doc);
@@ -430,7 +430,7 @@ globalThis.AtriumCanvas = (() => {
   function padOverhang(p) {
     const r=(p.drill||0)*(p.tent ? .6 : .5);
     let b=discBox(p.x,p.y,r);
-    const L=AtriumResolvedLand;
+    const L=WaffleResolvedLand;
     const nominal=L.geometry(p);
     if(nominal?.poly)b=union(b,A.bounds(nominal.poly.map(q=>A.world(q,p))));
     if(p.padStack)for(const layer of Object.keys(p.padStack)){
@@ -442,11 +442,11 @@ globalThis.AtriumCanvas = (() => {
   }
   let paintBoxes=new WeakMap(),variableFootprintText=new WeakMap(),paintVersion,paintPending=0;
   function syncPaintGeometry(){
-    if(!T&&globalThis.AtriumPCBText){
-      T=globalThis.AtriumPCBText;
+    if(!T&&globalThis.WafflePCBText){
+      T=globalThis.WafflePCBText;
       batches=undefined;pendingGeometry++;
     }
-    const version=globalThis.AtriumUndoStore?.libraryVersion?.();
+    const version=globalThis.WaffleUndoStore?.libraryVersion?.();
     if(version!==paintVersion || paintPending!==pendingGeometry){
       paintVersion=version;paintPending=pendingGeometry;
       paintBoxes=new WeakMap();variableFootprintText=new WeakMap();
@@ -478,12 +478,12 @@ globalThis.AtriumCanvas = (() => {
     if(i.kind==="imageMarkup")return null;
     if(doc.schRestored && SCH)i=SCH.displayItem(doc,i);
     const pcb=doc.kind==="pcb";
-    const objects=pcb?null:globalThis.AtriumSchObjects;
+    const objects=pcb?null:globalThis.WaffleSchObjects;
     if(objects?.KINDS.has(i.kind))return schematicObjectBox(i,objects);
     if(i.points){
       const region=pcb&&PCB.curvedRegion(i),arc=A.pathArc(i);
-      let b=region?AtriumBoardShape.bounds(region):arc?AtriumBoardShape.contourBounds([arc]):A.bounds(i.points);
-      const draw=pcb&&i.dimension&&globalThis.AtriumPCBDraw;
+      let b=region?WaffleBoardShape.bounds(region):arc?WaffleBoardShape.contourBounds([arc]):A.bounds(i.points);
+      const draw=pcb&&i.dimension&&globalThis.WafflePCBDraw;
       if(draw)for(const units of ["mm","mil"]){
         const g=draw.dimensionGeometry(i,{units});
         b=union(b,A.bounds([...g.lines.flat(),...g.arrows.flat(),...i.points]));
@@ -565,8 +565,8 @@ globalThis.AtriumCanvas = (() => {
     const lit=scoped?scoped.has(i.id):opts.highlight && (i.net || opts.netByWire?.get(i.id) || (i.kind==="netlabel" ? i.text : ""))===opts.highlight;
     const accent=pcb ? PCB.system.selection : SCH?.select||color.select;
     const schBox=(b)=>SCH?SCH.selection(ctx,b,scale):selectionBox(ctx,b,scale,false);
-    const schObj=!pcb&&globalThis.AtriumSchObjects;
-    const markup=pcb?null:globalThis.AtriumMarkup;
+    const schObj=!pcb&&globalThis.WaffleSchObjects;
+    const markup=pcb?null:globalThis.WaffleMarkup;
     if(markup?.kind(i)){
       if(opts.notesDeferred)return;
       markup.draw(ctx,i,doc,defs,{...opts,scale});
@@ -581,10 +581,10 @@ globalThis.AtriumCanvas = (() => {
     if (i.kind==="part") {
       drawPart(ctx,i,doc.schRestored&&SCH?SCH.displayDef(doc,i,getDef(defs,i,doc)):getDef(defs,i,doc),doc.kind,scale,opts,substrate);
       if (selected) pcb ? boardSelectionBox(ctx,partBox(i,partGeom(getDef(defs,i,doc),doc.kind,i)),scale) : schBox(partBox(i,partGeom(getDef(defs,i,doc),doc.kind,i)));
-    } else if (i.keepout===true && pcb && i.points && globalThis.AtriumPCBDraw) {
-      return AtriumPCBDraw.drawKeepout(ctx,i,{scale,ink:selected||lit?accent:PCB.ink(boardLayer(i),i,opts,false),bandBounds});
-    } else if (i.dimension && pcb && globalThis.AtriumPCBDraw) {
-      AtriumPCBDraw.drawDimension(ctx,i,{scale,ink:selected||lit?accent:PCB.ink(boardLayer(i),i,opts,false)});
+    } else if (i.keepout===true && pcb && i.points && globalThis.WafflePCBDraw) {
+      return WafflePCBDraw.drawKeepout(ctx,i,{scale,ink:selected||lit?accent:PCB.ink(boardLayer(i),i,opts,false),bandBounds});
+    } else if (i.dimension && pcb && globalThis.WafflePCBDraw) {
+      WafflePCBDraw.drawDimension(ctx,i,{scale,ink:selected||lit?accent:PCB.ink(boardLayer(i),i,opts,false)});
     } else if (i.points) {
       const stroke=pcb?PCB.boardStrokeWidth(i):schematicStrokeWidth(i);
       const exact=pcb&&i.regionShape&&drawRegionPath(ctx,i);
@@ -605,7 +605,7 @@ globalThis.AtriumCanvas = (() => {
     } else if (i.kind==="via" || i.kind==="pad") {
       // Via stacks: T-M-B and full-stack vias show the land of the active layer;
       // filled and back-drilled vias get a mark once the hole is visible.
-      const VS=i.kind==="via"&&globalThis.AtriumViaStack;
+      const VS=i.kind==="via"&&globalThis.WaffleViaStack;
       drawPad(ctx,i,scale,selected || lit,true,null,opts);
       if(VS&&opts.viaMarks!==false&&mayHaveViaMark(i))VS.paintMarks(ctx,i,scale,opts.recordViaMark);
       if (selected) pcb ? boardSelectionBox(ctx,A.bounds(A.itemPoints(i,null,doc.kind)),scale) : schBox(A.bounds(A.itemPoints(i,null,doc.kind)));
@@ -698,14 +698,14 @@ globalThis.AtriumCanvas = (() => {
       opts.recordLayer?.(pass.layer);
       base=outer*layerAlpha(pass.layer);fade(1);
       const clip = opts.clipLayer?.(pass.layer,viewport);
-      if (clip) {ctx.save();boardPath(ctx,clip,AtriumBoardShape);ctx.clip("evenodd");}
+      if (clip) {ctx.save();boardPath(ctx,clip,WaffleBoardShape);ctx.clip("evenodd");}
       if(pass.pours.length){
         bandBounds?.(null);
         ctx.save();ctx.globalAlpha=base*see.pour;
         for(const region of pass.pours){
           painted?.(region,region.bounds);
           ctx.fillStyle=PCB.ink(region.layer,region,opts,opts.highlight && opts.highlight===region.net);
-          if(!(viewport&&hasPath2D&&globalThis.AtriumCanvasFast?.paintPour(ctx,region,viewport)))AtriumPCBPours.paint(ctx,region);
+          if(!(viewport&&hasPath2D&&globalThis.WaffleCanvasFast?.paintPour(ctx,region,viewport)))WafflePCBPours.paint(ctx,region);
         }
         ctx.restore();
       }
@@ -765,7 +765,7 @@ globalThis.AtriumCanvas = (() => {
     for(const i of selectedParts)boardSelectionBox(ctx,partBox(i,getDef(defs,i,doc).footprint),scale);
   }
   function drawingOrder(item) {
-    if(globalThis.AtriumMarkup?.kind(item))return 5;
+    if(globalThis.WaffleMarkup?.kind(item))return 5;
     if(item.kind==="sheetsymbol"||item.kind==="textframe"||item.kind==="image")return 0;
     if(item.kind==="track" || item.kind==="graphic") return item.layer==="Bottom" ? 0 : 1;
     if(item.kind==="wire")return 1;
@@ -775,7 +775,7 @@ globalThis.AtriumCanvas = (() => {
   }
   function distanceToPad(point,pad,layer,declared){
     const g=PCB.padGeometry(pad,layer,declared);
-    return g?AtriumResolvedLand.distance(g,point,[g.x,g.y]):Infinity;
+    return g?WaffleResolvedLand.distance(g,point,[g.x,g.y]):Infinity;
   }
   function distanceToShape(p,s) {
     if(s.kind==="circle") {
@@ -789,13 +789,13 @@ globalThis.AtriumCanvas = (() => {
     }
     const ps=s.points;
     if(!ps?.length)return Infinity;
-    if(s.fill && AtriumBoardShape.polyContains(ps,p))return 0;
+    if(s.fill && WaffleBoardShape.polyContains(ps,p))return 0;
     let d=s.closed?A.nearSegment(p,ps[ps.length-1],ps[0]):Infinity;
     for(let n=1;n<ps.length;n++)d=Math.min(d,A.nearSegment(p,ps[n-1],ps[n]));
     return Math.max(0,d-(s.width||0)/2);
   }
   function distanceToArc(p,arc) {
-    const S=AtriumBoardShape;
+    const S=WaffleBoardShape;
     if(S.within(arc,S.angleOf(arc.c,p)))return Math.abs(gap(p,arc.c)-arc.r);
     const [a,b]=S.ends(arc);
     return Math.min(gap(p,a),gap(p,b));
@@ -803,7 +803,7 @@ globalThis.AtriumCanvas = (() => {
   function contourContains(contour,p) {
     const arc=contour.length===1 && contour[0];
     if(arc?.kind==="arc" && Math.abs(A.arcSweep(arc))===360)return gap(p,arc.c)<arc.r;
-    return AtriumBoardShape.crossings(contour,p);
+    return WaffleBoardShape.crossings(contour,p);
   }
   function distanceToWireHop(i,p,doc,wireHops) {
     let last,distance=Infinity;
@@ -821,14 +821,14 @@ globalThis.AtriumCanvas = (() => {
         last=[x+r*Math.cos(end),y+r*Math.sin(end)];
       }
     };
-    return globalThis.AtriumSchObjects?.hopPath(path,i,doc,wireHops)?distance:null;
+    return globalThis.WaffleSchObjects?.hopPath(path,i,doc,wireHops)?distance:null;
   }
   let bodyHit=false;
   function hitDistance(i, p, defs, doc, tol, scale, opts) {
     if(doc.schRestored && SCH)i=SCH.displayItem(doc,i);
-    if(doc.kind==="schematic" && globalThis.AtriumMarkup?.kind(i))return AtriumMarkup.hit(i,doc,p,tol,opts);
-    if(i.dimension && doc.kind==="pcb" && globalThis.AtriumPCBDraw)return AtriumPCBDraw.dimensionHit(i,p);
-    if(doc.kind!=="pcb"&&globalThis.AtriumSchObjects?.KINDS.has(i.kind))return AtriumSchObjects.hit(i,p,tol);
+    if(doc.kind==="schematic" && globalThis.WaffleMarkup?.kind(i))return WaffleMarkup.hit(i,doc,p,tol,opts);
+    if(i.dimension && doc.kind==="pcb" && globalThis.WafflePCBDraw)return WafflePCBDraw.dimensionHit(i,p);
+    if(doc.kind!=="pcb"&&globalThis.WaffleSchObjects?.KINDS.has(i.kind))return WaffleSchObjects.hit(i,p,tol);
     if (i.points) {
       if(doc.kind==="schematic" && doc.hopOvers && i.kind==="wire"){
         const distance=distanceToWireHop(i,p,doc,opts.wireHops);
@@ -850,14 +850,14 @@ globalThis.AtriumCanvas = (() => {
       const arc=A.pathArc(i);
       if(arc){
         if(i.fill){
-          const [a,b]=AtriumBoardShape.ends(arc);
+          const [a,b]=WaffleBoardShape.ends(arc);
           const contour=Math.abs(A.arcSweep(arc))===360?[arc]:[arc,{kind:"line",a:b,b:a}];
           if(contourContains(contour,p))return tol;
         }
         const width=doc.kind==="pcb"?PCB.boardStrokeWidth(i):schematicStrokeWidth(i);
         return distanceToArc(p,arc)-(width===null?0:Math.max(1/scale,width)/2);
       }
-      if(i.fill && AtriumBoardShape.polyContains(i.points,p)) return tol;
+      if(i.fill && WaffleBoardShape.polyContains(i.points,p)) return tol;
       let distance=Infinity;
       for(let n=1;n<i.points.length;n++) distance=Math.min(distance,A.nearSegment(p,i.points[n-1],i.points[n]));
       if(i.closed && i.points.length>2)distance=Math.min(distance,A.nearSegment(p,i.points.at(-1),i.points[0]));
@@ -888,7 +888,7 @@ globalThis.AtriumCanvas = (() => {
         if(nearest<=tol)return nearest;
       }
       // Inside its body (courtyard, else footprint box) a part is picked below anything over it; the smaller body wins.
-      if(doc.kind==="pcb"&&bodyVisible){const c=def?.footprint?.courtyard;if(c?.length>2?AtriumBoardShape.polyContains(c,q):!dist){bodyHit=true;const a=(box[2]-box[0])*(box[3]-box[1]);return tol*a/(a+100);}}
+      if(doc.kind==="pcb"&&bodyVisible){const c=def?.footprint?.courtyard;if(c?.length>2?WaffleBoardShape.polyContains(c,q):!dist){bodyHit=true;const a=(box[2]-box[0])*(box[3]-box[1]);return tol*a/(a+100);}}
       if(doc.kind==="pcb"){
         for(const row of PCB.partText(doc,i,def)){
           if(!PCB.visible(row.text.layer,i,opts) || row.kind==="annotation" && row.text.size*scale<=3.3)continue;
@@ -988,15 +988,15 @@ globalThis.AtriumCanvas = (() => {
       h=hashInto(h,k,0);
       const v=doc[k];
       if(k==="pcbDrawing" && v && typeof v==="object" && !Array.isArray(v)){
-        let c=0;for(const n in v)if(!POUR_KEYS.has(n)&&!globalThis.AtriumPourMarker?.isKey(n)){c++;h=hashInto(hashInto(h,n,2),v[n],2);}
+        let c=0;for(const n in v)if(!POUR_KEYS.has(n)&&!globalThis.WafflePourMarker?.isKey(n)){c++;h=hashInto(hashInto(h,n,2),v[n],2);}
         h=Math.imul(h^c,FNV);
       }else h=hashInto(h,v,1);
     }
     return h;
   }
   function pourPrint(doc){
-    const d=doc.pcbDrawing,pours=d?.pours,out=[d,doc.sourcePourSignature,d?.pourSignatures,d?.pourSignatureVersion,globalThis.AtriumPourMarker?.read(d),d?.importedPourSignature,d?.sourceHatchSignature,pours,Array.isArray(pours)?pours.length:-1];
-    const k=globalThis.AtriumPCBPours?.dataKey,data=r=>k?k(r):r?.data;
+    const d=doc.pcbDrawing,pours=d?.pours,out=[d,doc.sourcePourSignature,d?.pourSignatures,d?.pourSignatureVersion,globalThis.WafflePourMarker?.read(d),d?.importedPourSignature,d?.sourceHatchSignature,pours,Array.isArray(pours)?pours.length:-1];
+    const k=globalThis.WafflePCBPours?.dataKey,data=r=>k?k(r):r?.data;
     if(Array.isArray(pours))for(const r of pours)out.push(r,data(r),r?.count,r?.polygon,r?.net,r?.layer,r?.links,...(r?.bounds||[]));
     return out;
   }
@@ -1013,7 +1013,7 @@ globalThis.AtriumCanvas = (() => {
   }
   let batches;
   function boardBatches(){
-    return batches ||= globalThis.AtriumCanvasBoardBatches?.create({A,PCB,T,chosen,netInk,boardLayer,union,appendArc});
+    return batches ||= globalThis.WaffleCanvasBoardBatches?.create({A,PCB,T,chosen,netInk,boardLayer,union,appendArc});
   }
   // Both renderers round grid lines here, before a conversion to GPU floats.
   function eachGridLine(origin,limit,spacing,dpr,pass,draw){
@@ -1052,7 +1052,7 @@ globalThis.AtriumCanvas = (() => {
     // A renderer may park the previous scene. The label supplement belongs
     // to the active scene and should shed its extra references before parking.
     function setCache(next=null){
-      if(cache && cache!==next)globalThis.AtriumPCBNetLabels?.releaseDense?.(cache);
+      if(cache && cache!==next)globalThis.WafflePCBNetLabels?.releaseDense?.(cache);
       cache=next;
     }
     const openedBoards=new WeakSet();
@@ -1082,7 +1082,7 @@ globalThis.AtriumCanvas = (() => {
       // Bounds and artwork come from the entire board on the first frame. The change
       // snapshots and pick grid can follow in idle slices without delaying that frame.
       const preparation=doc.kind==="pcb" && doc.items.length>=1000 && repaint && canvas.isConnected &&
-        globalThis.AtriumIdle && globalThis.AtriumSpatial ? {next:0,index:null} : null;
+        globalThis.WaffleIdle && globalThis.WaffleSpatial ? {next:0,index:null} : null;
       for(const i of doc.items){
         if(!preparation || capturePrints)prints.set(i,snapshot(i));
         byId.set(i.id,i);
@@ -1091,34 +1091,34 @@ globalThis.AtriumCanvas = (() => {
         rememberProjectText(parameterLabels,doc,i,defs);
         if(b && b.every(Number.isFinite)){boxes.set(i,b);all.push(i);bounds=bounds?union(bounds,b):b.slice();}
       }
-      const store=globalThis.AtriumUndoStore;
-      const panel=doc.panelView && globalThis.AtriumPanel?.projectionOf(doc);
+      const store=globalThis.WaffleUndoStore;
+      const panel=doc.panelView && globalThis.WafflePanel?.projectionOf(doc);
       setCache({doc,defs,items:doc.items,length:doc.items.length,lib,index:null,boxes,prints,byId,all,bounds,parameterLabels,viaMarks,docSig:docPrint(doc),pourSig:pourPrint(doc),rev:++revs,lod:null,epoch:editEpoch,preparation,
         panel:panel?.records?panel:null,panelRevision:panel?.revision,
         seq:store?.recordedChanges?.(doc,null).seq,outer:store?.outer?.(),libraryVersion:store?.libraryVersion?.(),pendingGeometry,delta:null});
-      if(from!=null)globalThis.AtriumCanvasFast?.damage?.(I,doc,{from,to:cache.rev,known:false});
+      if(from!=null)globalThis.WaffleCanvasFast?.damage?.(I,doc,{from,to:cache.rev,known:false});
     }
     // A whole-design view needs bounds only. A partial view or a hit builds the grid on demand.
     function spatial(c){
-      if(!c.index && globalThis.AtriumSpatial)c.index=AtriumSpatial.create(c.doc.items,i=>c.boxes.get(i),c.doc.kind==="pcb"?4:10);
+      if(!c.index && globalThis.WaffleSpatial)c.index=WaffleSpatial.create(c.doc.items,i=>c.boxes.get(i),c.doc.kind==="pcb"?4:10);
       return c.index;
     }
     function cancelPreparation(){
       if(!preparing)return;
-      globalThis.AtriumIdle.cancel(preparing.id);preparing=null;
+      globalThis.WaffleIdle.cancel(preparing.id);preparing=null;
     }
     function prepareGeometry(){
-      const c=cache,pending=c?.preparation,idle=globalThis.AtriumIdle;
+      const c=cache,pending=c?.preparation,idle=globalThis.WaffleIdle;
       if(preparing?.cache!==c || preparing?.pending!==pending)cancelPreparation();
-      if(preparing || !pending || last?.[0]!==c.doc || globalThis.AtriumPower?.visible?.()===false)return;
+      if(preparing || !pending || last?.[0]!==c.doc || globalThis.WafflePower?.visible?.()===false)return;
       const job=preparing={cache:c,pending,id:null};
       job.id=idle.idle(deadline=>{
         if(preparing!==job)return;
         preparing=null;
         if(cache!==c || c.preparation!==pending || last?.[0]!==c.doc || c.epoch!==editEpoch ||
-          !repaint || !canvas.isConnected || globalThis.AtriumPower?.visible?.()===false)return;
+          !repaint || !canvas.isConnected || globalThis.WafflePower?.visible?.()===false)return;
         const start=clock();
-        pending.index??=AtriumSpatial.create([],i=>c.boxes.get(i),4);
+        pending.index??=WaffleSpatial.create([],i=>c.boxes.get(i),4);
         while(pending.next<c.items.length){
           const at=pending.next++,i=c.items[at];
           if(!c.prints.has(i))c.prints.set(i,snapshot(i));
@@ -1214,26 +1214,26 @@ globalThis.AtriumCanvas = (() => {
       // itemsKnown: changed and removed are every item that changed (box covers them), even when the
       // pours changed too; known also says the pours did not change.
       c.delta={from:c.rev,to:++revs,changed,removed,appendOnly,box,poursChanged,known:known&&!poursChanged,itemsKnown:known||complete&&!structural,sizeDelta};c.rev=c.delta.to;
-      globalThis.AtriumCanvasFast?.damage?.(I,c.doc,c.delta);
-      globalThis.AtriumCanvasGPU?.damage?.(I,c,c.delta);
+      globalThis.WaffleCanvasFast?.damage?.(I,c.doc,c.delta);
+      globalThis.WaffleCanvasGPU?.damage?.(I,c,c.delta);
     }
     function sync(doc,defs){
       if(doc.kind==="pcb"){
         const explicit=last?.[0]===doc && last[2]?.project;
         if(explicit)textProjects.set(doc,explicit);else textProjects.delete(doc);
       }
-      if(cache && cache.doc!==doc)globalThis.AtriumCanvasFast?.park(I,doc);
+      if(cache && cache.doc!==doc)globalThis.WaffleCanvasFast?.park(I,doc);
       const version=syncPaintGeometry();
       const lib=libraryRevision(defs);
-      const store=globalThis.AtriumUndoStore;
+      const store=globalThis.WaffleUndoStore;
       const prior=cache?.doc===doc && cache.parameterVersions;
       const project=doc.kind==="pcb" && cache?.doc===doc && cache.parameterLabels.size?textProject(doc):null;
       const committed=project?store?.documentVersions?.(doc,project):null;
       const panel=cache?.doc===doc && cache.panel;
-      const ink=panel && panel.revision!==cache.panelRevision && AtriumPanel.projectedChanges(panel,cache.panelRevision);
+      const ink=panel && panel.revision!==cache.panelRevision && WafflePanel.projectedChanges(panel,cache.panelRevision);
       if(ink?.kind==="incremental" && cache.items===doc.items && cache.pendingGeometry===pendingGeometry){
         cache.panelRevision=panel.revision;cache.defs=defs;cache.lib=lib;cache.libraryVersion=version;cache.epoch=editEpoch;
-        const items=ink.owners.map(owner=>cache.byId.get(AtriumPanel.projectedItem(panel,owner))).filter(Boolean);
+        const items=ink.owners.map(owner=>cache.byId.get(WafflePanel.projectedItem(panel,owner))).filter(Boolean);
         if(items.length)apply(items,false,true,[],true,true);
         if(!cache)rebuild(doc,defs,lib);
       }else if(!cache || cache.doc!==doc || cache.items!==doc.items || cache.lib!==lib || cache.libraryVersion!==version ||
@@ -1294,11 +1294,11 @@ globalThis.AtriumCanvas = (() => {
       return cache;
     }
     function pourState(doc,defs){
-      if(globalThis.AtriumPourAnim?.active?.(doc))return "source";
-      if(!Array.isArray(doc.pcbDrawing?.pours) || !doc.pcbDrawing.pours.length || !globalThis.AtriumPCBPours)return "none";
+      if(globalThis.WafflePourAnim?.active?.(doc))return "source";
+      if(!Array.isArray(doc.pcbDrawing?.pours) || !doc.pcbDrawing.pours.length || !globalThis.WafflePCBPours)return "none";
       const {rev,pourSig}=sync(doc,defs);
       // A verdict from the board stamp alone is replaced once the pour engine has loaded.
-      if(!pourCache || pourCache.doc!==doc || pourCache.rev!==rev || !pourCache.engine&&globalThis.AtriumPolygonPour){
+      if(!pourCache || pourCache.doc!==doc || pourCache.rev!==rev || !pourCache.engine&&globalThis.WafflePolygonPour){
         // The edit frame paints the changed objects with the retained artwork.
         // Recheck its copper signature when the save releases the projection.
         if(writePending&&repaint&&pourCache?.doc===doc&&pourCache.pourSig&&
@@ -1306,8 +1306,8 @@ globalThis.AtriumCanvas = (() => {
           heldPourDoc=doc;return pourCache.state;
         }
         // The pour engine also flags settings-only polygon changes as stale.
-        const state=globalThis.AtriumPolygonPour?(AtriumPolygonPour.displayState||AtriumPolygonPour.state)(doc,defs):AtriumPCBPours.matchesSignature(doc,defs)?"source":"stale";
-        pourCache={doc,rev,state,pourSig,engine:!!globalThis.AtriumPolygonPour};
+        const state=globalThis.WafflePolygonPour?(WafflePolygonPour.displayState||WafflePolygonPour.state)(doc,defs):WafflePCBPours.matchesSignature(doc,defs)?"source":"stale";
+        pourCache={doc,rev,state,pourSig,engine:!!globalThis.WafflePolygonPour};
         if(heldPourDoc===doc)heldPourDoc=null;
       }
       return pourCache.state;
@@ -1320,7 +1320,7 @@ globalThis.AtriumCanvas = (() => {
         get state(){return state??=pourState(doc,defs);},
         get pours(){
           if(pours!==undefined)return pours;
-          const live=globalThis.AtriumPolygonPour;
+          const live=globalThis.WafflePolygonPour;
           const show=!opts.hidden?.has("Source pours") &&
             (!opts.transientGeometry || !!live?.tiles?.dragVisible?.(doc)) && this.state==="source";
           return pours=show?(live?.displayPours?.(doc)||doc.pcbDrawing?.pours||null):null;
@@ -1352,16 +1352,16 @@ globalThis.AtriumCanvas = (() => {
       if(doc.kind!=="pcb")return null;
       // The solver is lazy (lazy.js boardRenderers preloads it for a project's boards). A board added to an
       // open project can draw first: load it, show no airwires until then, and draw again once it is here.
-      if(!globalThis.AtriumConnectivity){
-        if(globalThis.AtriumLazy?.need&&!globalThis.AtriumLazy.pending?.("AtriumConnectivity"))
-          globalThis.AtriumLazy.need("AtriumConnectivity").then(()=>{repaint?.();globalThis.AtriumNavHost?.invalidate?.();},()=>{});
+      if(!globalThis.WaffleConnectivity){
+        if(globalThis.WaffleLazy?.need&&!globalThis.WaffleLazy.pending?.("WaffleConnectivity"))
+          globalThis.WaffleLazy.need("WaffleConnectivity").then(()=>{repaint?.();globalThis.WaffleNavHost?.invalidate?.();},()=>{});
         return null;
       }
       const rev=sync(doc,defs).rev;
       if(!connectivity || connectivity.doc!==doc || connectivity.rev!==rev){
         if(deferred?.doc===doc)cancelAirwires();
         if(last?.[0]===doc)waitForSave=false;
-        const t=clock(),result=AtriumConnectivity.inspect(doc,defs);
+        const t=clock(),result=WaffleConnectivity.inspect(doc,defs);
         saveConnectivity(doc,rev,result,clock()-t);
       }
       return connectivity.result;
@@ -1395,7 +1395,7 @@ globalThis.AtriumCanvas = (() => {
     function waitingForInitialPourContacts(c) {
       const doc=c.doc;
       if(acquiredPourGraphs.get(doc)===true || !hasAirwireSource(c))return false;
-      const host=globalThis.AtriumNavHost,rev=host?.revision?.();
+      const host=globalThis.WaffleNavHost,rev=host?.revision?.();
       if(host?.doc?.()!==doc)return false;
       // An unsaved import is not an edit; a later revision is.
       if(!acquiredPourGraphs.has(doc))acquiredPourGraphs.set(doc,rev);
@@ -1404,14 +1404,14 @@ globalThis.AtriumCanvas = (() => {
         acquiredPourGraphs.set(doc,true);
         return false;
       }
-      const pours=globalThis.AtriumPolygonPour;
+      const pours=globalThis.WafflePolygonPour;
       if(!pours){
-        if(!c.requestedPourContacts && globalThis.AtriumLazy?.need && globalThis.AtriumPower?.visible?.()!==false){
+        if(!c.requestedPourContacts && globalThis.WaffleLazy?.need && globalThis.WafflePower?.visible?.()!==false){
           c.requestedPourContacts=true;
           // Loading a board service already requests the editor's next frame.
-          globalThis.AtriumLazy.need("AtriumPolygonPour").catch(error=>{
+          globalThis.WaffleLazy.need("WafflePolygonPour").catch(error=>{
             c.requestedPourContacts=false;
-            globalThis.AtriumDiagnostics?.failed?.(error);
+            globalThis.WaffleDiagnostics?.failed?.(error);
           });
         }
         return true;
@@ -1435,7 +1435,7 @@ globalThis.AtriumCanvas = (() => {
         return connectivity?.doc===doc?connectivity.result:null;
       }
       const slow=connectivity?.doc===doc?connectivity.cost>12:doc.items.length>6000;
-      const stage=globalThis.AtriumNavHost?.stageEdit;
+      const stage=globalThis.WaffleNavHost?.stageEdit;
       if(!repaint||!stage&&(!slow||typeof setTimeout!=="function"))return boardConnectivity(doc,defs);
       if(deferred?.doc!==doc||deferred.rev!==rev||!deferred.job?.current()){
         cancelAirwires();
@@ -1448,7 +1448,7 @@ globalThis.AtriumCanvas = (() => {
           cancelAirwires();
           if(use){boardConnectivity(doc,cache.defs);repaint();}
         };
-        if(stage)request.job=globalThis.AtriumConnectivityLive?.deferAirwires?.(doc,cache.defs,globalThis.AtriumUndoStore,stage,canvas,ready,
+        if(stage)request.job=globalThis.WaffleConnectivityLive?.deferAirwires?.(doc,cache.defs,globalThis.WaffleUndoStore,stage,canvas,ready,
           (result,cost,now)=>{deferred=null;saveConnectivity(doc,rev,result,cost);if(!now)repaint();},4)||stage("airwires",canvas,run);
         else{const timer=setTimeout(run,30);request.job={current:()=>deferred===request,cancel:()=>clearTimeout(timer)};}
       }
@@ -1459,7 +1459,7 @@ globalThis.AtriumCanvas = (() => {
       if(!result?.airwires.length)return;
       const box=wire=>[Math.min(wire.from[0],wire.to[0]),Math.min(wire.from[1],wire.to[1]),
         Math.max(wire.from[0],wire.to[0]),Math.max(wire.from[1],wire.to[1])];
-      if(!connectivity.index && result.airwires.length>128)globalThis.AtriumCanvasFast?.later(I,connectivity,box);
+      if(!connectivity.index && result.airwires.length>128)globalThis.WaffleCanvasFast?.later(I,connectivity,box);
       const candidates=connectivity.index?connectivity.index.query(viewport):result.airwires;
       ctx.save();ctx.beginPath();let count=0;const tinted=netColors?.size?new Map():null;
       for(const w of candidates){
@@ -1484,15 +1484,15 @@ globalThis.AtriumCanvas = (() => {
       ctx.restore();
     }
     function query(doc,defs,box,keep){
-      if(!globalThis.AtriumSpatial)return keep?doc.items.filter(keep):doc.items;
+      if(!globalThis.WaffleSpatial)return keep?doc.items.filter(keep):doc.items;
       const c=sync(doc,defs),b=c.bounds;
       // A view that holds the whole design skips the grid walk and the sort.
       if(b && box[0]<=b[0] && box[1]<=b[1] && box[2]>=b[2] && box[3]>=b[3])return keep?c.all.filter(keep):c.all.slice();
       // Outside the cached scene there are no hits. Inside it, query every exact
       // bound in document order until the grid is complete.
       if(c.preparation){
-        if(!b || !AtriumSpatial.overlaps(b,box))return [];
-        return c.all.filter(item=>(!keep||keep(item))&&AtriumSpatial.overlaps(c.boxes.get(item),box));
+        if(!b || !WaffleSpatial.overlaps(b,box))return [];
+        return c.all.filter(item=>(!keep||keep(item))&&WaffleSpatial.overlaps(c.boxes.get(item),box));
       }
       return spatial(c).query(box,c.all,keep);
     }
@@ -1504,7 +1504,7 @@ globalThis.AtriumCanvas = (() => {
       const def=getDef(defs,i,doc), fp=def?.footprint;if(!fp)return [];
       return [...new Set([...PCB.footprintLayers(i,fp).map(g=>g.layer),...PCB.partTextLayers(doc,i,def)])];
     }
-    function canBatch(count,opts){return hasPath2D && !!globalThis.AtriumSpatial && count>=LOD_MIN && !opts.routePreview?.hidden?.length && !!boardBatches();}
+    function canBatch(count,opts){return hasPath2D && !!globalThis.WaffleSpatial && count>=LOD_MIN && !opts.routePreview?.hidden?.length && !!boardBatches();}
     // Batched drawing for this frame, or null when the view shows few objects.
     function lodFor(doc,candidates,opts,viewport){
       const c=cache;
@@ -1526,7 +1526,7 @@ globalThis.AtriumCanvas = (() => {
       return {info:c.lod.info,layers:c.lod.layers,chunks,skip};
     }
     function invalidate(doc,changed){
-      globalThis.AtriumCanvasFast?.invalidate(I,doc,!!changed?.length);
+      globalThis.WaffleCanvasFast?.invalidate(I,doc,!!changed?.length);
       if(!doc||deferred?.doc===doc)cancelAirwires();
       if(!doc || connectivity?.doc===doc)connectivity=null;
       if(!doc || pourCache?.doc===doc)pourCache=null;
@@ -1548,7 +1548,7 @@ globalThis.AtriumCanvas = (() => {
     }
     function dimensions(measured){
       // The size canvas-fast.js's ResizeObserver reports (no forced layout), else measured.
-      globalThis.AtriumCanvasFast?.observe(I);
+      globalThis.WaffleCanvasFast?.observe(I);
       const z=I.size,rect=measured?.width>=0&&measured?.height>=0?measured:z?null:canvas.getBoundingClientRect();
       width=rect?rect.width:z.w; height=rect?rect.height:z.h;
       dpr=bounded(globalThis.devicePixelRatio || 1,1,4);
@@ -1558,7 +1558,7 @@ globalThis.AtriumCanvas = (() => {
     function screenToWorld([x,y]) {if(rotation)[x,y]=rotation.point([x,y],width,height,true);return [(flipped?width/2-x:x-width/2)/scale+cx,(y-height/2)/scale+cy];}
     function worldToScreen([x,y]) {const p=[(flipped?cx-x:x-cx)*scale+width/2,(y-cy)*scale+height/2];return rotation?rotation.point(p,width,height):p;}
     function fit(doc,defs,scope,measured) {
-      if(doc.kind==="panel" && globalThis.AtriumPanel)[doc,defs]=projectedPanel(doc,defs);
+      if(doc.kind==="panel" && globalThis.WafflePanel)[doc,defs]=projectedPanel(doc,defs);
       dimensions(measured);
       let b;
       if(scope==="board" && doc.kind==="pcb" && doc.outline?.length>=3)b=A.bounds(doc.outline);
@@ -1592,7 +1592,7 @@ globalThis.AtriumCanvas = (() => {
       const a=screenToWorld(at);setAngle((rotation?.rad||0)+rad);
       const b=screenToWorld(at);cx+=a[0]-b[0];cy+=a[1]-b[1];
     }
-    function setAngle(rad){if((rotation?.rad||0)!==rad){rotation=globalThis.AtriumCanvasInput?.orientation(rad);shown=null;}}
+    function setAngle(rad){if((rotation?.rad||0)!==rad){rotation=globalThis.WaffleCanvasInput?.orientation(rad);shown=null;}}
     function angledGrid(step,fine,coarse){
       ctx.save();I.boardTransform();rotation.grid(ctx,artworkViewport(),step,scale,dpr,fine,coarse);ctx.restore();
     }
@@ -1678,7 +1678,7 @@ globalThis.AtriumCanvas = (() => {
       ctx.fillStyle="#d7dcdf";ctx.fillText(label,mid,bottom+4);
       ctx.restore();
     }
-    // Interactive router preview (AtriumRouter / AtriumDiffPair session.move result), drawn in world space:
+    // Interactive router preview (WaffleRouter / WaffleDiffPair session.move result), drawn in world space:
     // clearance outlines, the route's own clearance halo, shoved copper, the route itself and new vias.
     function drawRoutePreview(r,pointer){
       ctx.save();ctx.lineCap="round";ctx.lineJoin="round";
@@ -1723,10 +1723,10 @@ globalThis.AtriumCanvas = (() => {
       zoomLayers.length=0;
     }
     function zoomMarkKey(doc,defs,opts,frame){
-      const key=globalThis.AtriumCanvasFast?.keyOf(I,doc,defs,opts,[],frame) ||
+      const key=globalThis.WaffleCanvasFast?.keyOf(I,doc,defs,opts,[],frame) ||
         [opts, opts.viaMarks, opts.layer, opts.layerMode, ...Object.values(PCB.system),
           ...Object.values(PCB.opacity), ...Object.entries(PCB.layerOpacity).flat(), ...(opts.hidden||[]), ...(opts.hide||[])];
-      key.push(globalThis.AtriumViaStack,opts.selected,...(opts.selectedIds||[]));
+      key.push(globalThis.WaffleViaStack,opts.selected,...(opts.selectedIds||[]));
       return key;
     }
     // Find the visible suffix at a camera scale without visiting unchanged marks.
@@ -1882,7 +1882,7 @@ globalThis.AtriumCanvas = (() => {
     let lodForce=null,lodUsed=false,orderUsed=null,exactNext=false;
     let viewNote=null;
     function noteView(doc,opts){
-      const pours=globalThis.AtriumPolygonPour;
+      const pours=globalThis.WafflePolygonPour;
       if(doc.kind!=="pcb" || !pours?.noteView || !("reuseBase" in opts || opts.editorPane))return;
       if(!viewNote || viewNote.cx!==cx || viewNote.cy!==cy || viewNote.scale!==scale || viewNote.width!==width || viewNote.height!==height || viewNote.rotation!==rotation){
         const dx=width/(2*scale),dy=height/(2*scale);
@@ -1909,7 +1909,7 @@ globalThis.AtriumCanvas = (() => {
           if(!fp || (fp.pads?.length||0)+(fp.shapes?.length||0)>32 || fp.shapes?.some(shape=>shape.points?.length>16))continue;
         }
         const box=objectBox(item,doc,defs);
-        if(box && AtriumSpatial.overlaps(box,viewport))items.push(item);
+        if(box && WaffleSpatial.overlaps(box,viewport))items.push(item);
       }
       if(!items.length)return false;
       finishGesture();shown=null;
@@ -1931,11 +1931,11 @@ globalThis.AtriumCanvas = (() => {
       if(openingOverview?.doc===doc && last?.[0]===doc)render(...last);
     }
     function render(doc,defs,opts={},measured) {
-      const perf=globalThis.AtriumDiagnostics?.performance;
+      const perf=globalThis.WaffleDiagnostics?.performance;
       if(!perf)return renderFrame(doc,defs,opts,null,measured);
       const kind=doc.kind;
       const span=!opts.print && canvas.isConnected && ("reuseBase" in opts || opts.editorPane) &&
-        (kind==="pcb" || kind==="schematic" || kind==="panel" && globalThis.AtriumPanel) ? perf.begin(kind,"draw") : null;
+        (kind==="pcb" || kind==="schematic" || kind==="panel" && globalThis.WafflePanel) ? perf.begin(kind,"draw") : null;
       if(!span)return renderFrame(doc,defs,opts,null,measured);
       try{return renderFrame(doc,defs,opts,span,measured);}
       catch(error){span.end("failed");throw error;}
@@ -1945,15 +1945,15 @@ globalThis.AtriumCanvas = (() => {
       span.ready();
       // A bounded opening preview or work under a covered pane does not publish a complete view.
       span.end(partial || canvas.inert || canvas.closest?.("[hidden], [inert]") ||
-        globalThis.AtriumPower?.visible?.()===false || globalThis.document?.visibilityState==="hidden" ? "completed" : "visible");
+        globalThis.WafflePower?.visible?.()===false || globalThis.document?.visibilityState==="hidden" ? "completed" : "visible");
     }
     function renderFrame(doc,defs,opts,span,measured) {
-      if(doc.kind==="panel" && globalThis.AtriumPanel)[doc,defs]=projectedPanel(doc,defs);
+      if(doc.kind==="panel" && globalThis.WafflePanel)[doc,defs]=projectedPanel(doc,defs);
       const g=gesture, cold=last?.[0]!==doc;
       const overview=cold && !g && !opts.noReuse && !opts.print && !rotation && repaint &&
         doc.kind==="pcb" && doc.items.length>=OPEN_OVERVIEW_MIN && !openedBoards.has(doc) && doc.outline?.length>=3 &&
-        !opts.hidden?.has("Board") && globalThis.AtriumSpatial && typeof requestAnimationFrame==="function" &&
-        !globalThis.AtriumCanvasGPU?.hasView?.(I);
+        !opts.hidden?.has("Board") && globalThis.WaffleSpatial && typeof requestAnimationFrame==="function" &&
+        !globalThis.WaffleCanvasGPU?.hasView?.(I);
       cancelOpeningOverview();
       if(overview && canvas.inert){span?.end("cancelled");return;} // A foreground report covers the new board.
       gesture=false;last=[doc,defs,opts];
@@ -1967,8 +1967,8 @@ globalThis.AtriumCanvas = (() => {
       if(overview && paintOpeningOverview(doc,defs,opts)){finishDraw(span,true);return;}
       const frame=doc.kind==="pcb"?pourFrame(doc,defs,opts):null;
       // WebGL2 board renderer (canvas-gpu.js; Preferences › Display › Renderer): it draws the frame when it is in use.
-      if(globalThis.AtriumCanvasGPU?.render(I,doc,defs,rotation?null:opts,g,frame)){
-        if(shown){finishGesture();globalThis.AtriumCanvasFast?.releasePixels(I);shown=null;exactNext=false;}
+      if(globalThis.WaffleCanvasGPU?.render(I,doc,defs,rotation?null:opts,g,frame)){
+        if(shown){finishGesture();globalThis.WaffleCanvasFast?.releasePixels(I);shown=null;exactNext=false;}
         finishDraw(span);
         prepareGeometry();
         return;
@@ -2001,7 +2001,7 @@ globalThis.AtriumCanvas = (() => {
       },rotation?artworkViewport():[...screenToWorld([0,0]),...screenToWorld([width,height])],opts.project,
         SCH.isInfinite(doc) && doc.sheet.titleBlock && doc.sheet.titleBlock!=="none" ? drawingBounds(doc,defs) : undefined, opts.titleBlockParameters);
       if(substrate) {
-        const S=globalThis.AtriumBoardShape, exact=S?.screenProfile(doc,opts.exactProfile);
+        const S=globalThis.WaffleBoardShape, exact=S?.screenProfile(doc,opts.exactProfile);
         const contours=exact?S.profileContours(exact):[doc.outline,...(S?.holes(doc)||[])];
         const rule=boardPath(ctx,contours,exact&&S);
         ctx.fillStyle=PCB.system.board;ctx.fill(rule);
@@ -2020,7 +2020,7 @@ globalThis.AtriumCanvas = (() => {
       if(!pcb)flipped=false;
       const clipped=area&&!(bare&&unclipped);
       if(clipped){ctx.save();ctx.setTransform(dpr,0,0,dpr,0,0);ctx.beginPath();ctx.rect(area[0],area[1],area[2]-area[0],area[3]-area[1]);ctx.clip();}
-      const F=!rotation&&!area&&(pcb||doc.kind==="schematic")&&("reuseBase" in opts||opts.editorPane)&&globalThis.AtriumCanvasFast;
+      const F=!rotation&&!area&&(pcb||doc.kind==="schematic")&&("reuseBase" in opts||opts.editorPane)&&globalThis.WaffleCanvasFast;
       if(F&&F.reuse(I,doc,defs,opts,frame)){paintTop(doc,defs,opts,area,pcb,substrate,undefined,null,frame);return true;}
       const t0=F?now():0;
       paintBackdrop(doc,defs,opts,pcb,substrate);
@@ -2064,9 +2064,9 @@ globalThis.AtriumCanvas = (() => {
       else{
         if(!area){lodUsed=false;orderUsed=null;}
         opts={...opts,imageViewport:viewport};
-        if(!opts.notesDeferred && globalThis.AtriumMarkup && doc.kind==="schematic"){
-          opts={...opts,leaderDrawn:true,noteIndexes:new Map(),drawnGestures:new Set(),notesPolicy:AtriumMarkup.policy(doc,opts),notesDark:AtriumMarkup.darkPaper(opts)};
-          AtriumMarkup.drawLeaders(ctx,doc,defs,opts,viewport);
+        if(!opts.notesDeferred && globalThis.WaffleMarkup && doc.kind==="schematic"){
+          opts={...opts,leaderDrawn:true,noteIndexes:new Map(),drawnGestures:new Set(),notesPolicy:WaffleMarkup.policy(doc,opts),notesDark:WaffleMarkup.darkPaper(opts)};
+          WaffleMarkup.drawLeaders(ctx,doc,defs,opts,viewport);
         }
         const levels=[[],[],[],[],[],[]];
         for(const i of candidates)if(visible(i,opts.hidden)&&!opts.hide?.has(i))levels[drawingOrder(i)].push(i);
@@ -2075,7 +2075,7 @@ globalThis.AtriumCanvas = (() => {
       // During a physical move, the copper graph is unsettled. Recompute once the
       // move commits; panning, zooming and highlighting reuse the same graph.
       // Board Planning mode (key 1): regions as tinted areas, bend lines dashed with labels.
-      if(pcb&&globalThis.AtriumStackup?.isPlanning?.()&&globalThis.AtriumRigidFlex)AtriumRigidFlex.drawPlanning(ctx,doc,{scale,dpr,worldToScreen,selected:opts.planning?.region,line:opts.planning?.line},defs);
+      if(pcb&&globalThis.WaffleStackup?.isPlanning?.()&&globalThis.WaffleRigidFlex)WaffleRigidFlex.drawPlanning(ctx,doc,{scale,dpr,worldToScreen,selected:opts.planning?.region,line:opts.planning?.line},defs);
       if(doc.kind==="pcb" && opts.showUnrouted && !opts.transientGeometry && hasAirwireSource(sync(doc,defs))){F&&F.under(I,doc,opts,candidates.length);drawAirwires(doc,defs,viewport,opts.highlight,substrate,opts.netColors);}
       return candidates.length;
     }
@@ -2084,7 +2084,7 @@ globalThis.AtriumCanvas = (() => {
     let netLabels=[];
     function paintNetLabels(doc,defs,opts,artwork,frame){
       netLabels=[];
-      const N=globalThis.AtriumPCBNetLabels;
+      const N=globalThis.WafflePCBNetLabels;
       if(!N || opts.print || opts.transientGeometry)return;
       const layer=N.visibleLayer(PCB,opts);
       if(!layer)return;
@@ -2116,7 +2116,7 @@ globalThis.AtriumCanvas = (() => {
           // part whose world box reaches this label can block it. A rotated screen bounding
           // box can overlap even outside its inverse transform, so keep the full view there.
           if(items)return parts??=partBoxes(items);
-          if(rotation || !globalThis.AtriumSpatial || cache?.preparation)return parts??=partBoxes(query(doc,defs,view,part));
+          if(rotation || !globalThis.WaffleSpatial || cache?.preparation)return parts??=partBoxes(query(doc,defs,view,part));
           return partBoxes(query(doc,defs,worldViewport(box),part));
         }},layer);
       N.draw(ctx,netLabels,dpr,monoFont);
@@ -2124,15 +2124,15 @@ globalThis.AtriumCanvas = (() => {
     function paintTop(doc,defs,opts,area,pcb,substrate,damageRects=undefined,artwork=null,frame){
       if(pcb)paintNetLabels(doc,defs,opts,artwork,frame);
       if(pcb&&opts.routePreview)drawRoutePreview(opts.routePreview,opts.pointer);
-      if(opts.lengthTuning&&globalThis.AtriumLength)AtriumLength.draw(ctx,opts.lengthTuning,{scale,dpr,worldToScreen,copper});
-      // Via fencing preview (AtriumViaFence): fence paths, vias to place and skipped spots in red.
-      if(pcb&&opts.viaFence&&globalThis.AtriumViaFence)AtriumViaFence.draw(ctx,opts.viaFence,{scale,dpr,worldToScreen,copper});
-      if(opts.guides&&globalThis.AtriumGuides)AtriumGuides.draw(ctx,opts.guides,{scale,dpr,worldToScreen});
+      if(opts.lengthTuning&&globalThis.WaffleLength)WaffleLength.draw(ctx,opts.lengthTuning,{scale,dpr,worldToScreen,copper});
+      // Via fencing preview (WaffleViaFence): fence paths, vias to place and skipped spots in red.
+      if(pcb&&opts.viaFence&&globalThis.WaffleViaFence)WaffleViaFence.draw(ctx,opts.viaFence,{scale,dpr,worldToScreen,copper});
+      if(opts.guides&&globalThis.WaffleGuides)WaffleGuides.draw(ctx,opts.guides,{scale,dpr,worldToScreen});
       // A part's text field under the pointer, selected or moving, and its owner (sch-fields.js).
-      if(opts.fieldFocus&&!pcb&&globalThis.AtriumSchFields)AtriumSchFields.drawFocus(ctx,doc,defs,opts.fieldFocus,{scale,select:SCH?.select||color.select});
+      if(opts.fieldFocus&&!pcb&&globalThis.WaffleSchFields)WaffleSchFields.drawFocus(ctx,doc,defs,opts.fieldFocus,{scale,select:SCH?.select||color.select});
       // Caller overlays in world coordinates (DRC markers from drc-view.js).
       if(opts.overlay)for(const f of opts.overlay){try{f(ctx,{canvas,scale,dpr,worldToScreen,worldViewport,selectable,options:opts,copper,width,height,area,damageRects});}catch(e){globalThis.console?.error?.(e);}}
-      if(pcb&&globalThis.AtriumRouteFeel)AtriumRouteFeel.paint(ctx,opts,{scale,dpr,worldToScreen,copper,system:PCB.system});
+      if(pcb&&globalThis.WaffleRouteFeel)WaffleRouteFeel.paint(ctx,opts,{scale,dpr,worldToScreen,copper,system:PCB.system});
       if(opts.route?.length){
         ctx.save();
         drawPath(ctx,opts.route);
@@ -2187,7 +2187,7 @@ globalThis.AtriumCanvas = (() => {
     function hits(doc,defs,p,opts={},limit=8){return limit>0?rankHits(doc,defs,p,opts,limit):[];}
     // One spatial query. Limit one keeps the scalar best; a longer stack ranks that same walk.
     function rankHits(doc,defs,p,opts,limit){
-      if(doc.kind==="panel" && globalThis.AtriumPanel)[doc,defs]=projectedPanel(doc,defs);
+      if(doc.kind==="panel" && globalThis.WafflePanel)[doc,defs]=projectedPanel(doc,defs);
       finishOpeningOverview(doc);
       const tol=5/scale,kinds=opts.kinds?new Set(opts.kinds):null,scalar=limit===0; // kinds: only these item kinds (track tools)
       const area=expand([p[0],p[1],p[0],p[1]],tol);
@@ -2228,7 +2228,7 @@ globalThis.AtriumCanvas = (() => {
         }else{
           if(!visible(i,opts.hidden))continue;
           distance=hitDistance(i,p,defs,doc,tol,scale,opts);
-          const entry=i.kind==="sheetsymbol"&&globalThis.AtriumSchObjects?.entryAt(i,p,tol);
+          const entry=i.kind==="sheetsymbol"&&globalThis.WaffleSchObjects?.entryAt(i,p,tol);
           priority=entry?5:drawingOrder(i);
         }
         if(distance>tol)continue;
@@ -2279,7 +2279,7 @@ globalThis.AtriumCanvas = (() => {
         }else if(doc.kind==="pcb" && !canContact(i,null,opts))continue;
         else if(i.kind==="wire" || i.kind==="track")i.points.forEach(consider);
         else if(["pad","via","junction","netlabel"].includes(i.kind))consider([i.x,i.y]);
-        else if(globalThis.AtriumSchObjects?.KINDS.has(i.kind))AtriumSchObjects.hotspots(i).forEach(consider);
+        else if(globalThis.WaffleSchObjects?.KINDS.has(i.kind))WaffleSchObjects.hotspots(i).forEach(consider);
       }
       if(best)return best.slice();
       const q=opts.grid===false ? p.slice() : p.map(v=>A.snap(v,doc.grid));
@@ -2296,8 +2296,8 @@ globalThis.AtriumCanvas = (() => {
       return best || q;
     }
     function selectable(item,doc,opts,defs){
-      const kind=doc.kind==="schematic" && globalThis.AtriumMarkup?.kind(item);
-      if(kind && !AtriumMarkup.policy(doc,opts).hit({kind,id:item.id}))return false;
+      const kind=doc.kind==="schematic" && globalThis.WaffleMarkup?.kind(item);
+      if(kind && !WaffleMarkup.policy(doc,opts).hit({kind,id:item.id}))return false;
       if(doc.kind!=="pcb")return visible(item,opts.hidden);
       if(item.kind!=="part")return boardVisible(item,opts) || PCB.traceOpenings(item,boardLayer(item)).some(o=>boardVisible(o,opts));
       if(!defs || (!opts.hidden?.size && opts.layerMode!=="single"))return true;
@@ -2325,13 +2325,13 @@ globalThis.AtriumCanvas = (() => {
       if(idle){clearTimeout(idle);idle=0;}
       gesture=false;
       cancelOpeningOverview();cancelPreparation();cancelAirwires();
-      globalThis.AtriumCanvasGPU?.pause?.(I);
+      globalThis.WaffleCanvasGPU?.pause?.(I);
     }
     function dispose(){
       onRepaint(null);finishGesture();
       last=shown=connectivity=pourCache=null;setCache();
-      globalThis.AtriumCanvasFast?.release(I);
-      globalThis.AtriumCanvasGPU?.release(I);
+      globalThis.WaffleCanvasFast?.release(I);
+      globalThis.WaffleCanvasGPU?.release(I);
       resizeBacking(canvas,1,1);
     }
     return {camera,restoreCamera,rotate,selectable,enclosed,pourState,saveWritePending,render,fit,drawingBounds,internals:()=>I,onRepaint,pausePaint,dispose,
@@ -2340,7 +2340,7 @@ globalThis.AtriumCanvas = (() => {
       finishMoving(framePending){
         // Keep the last queued pose and leave unrelated queued artwork paints alone.
         if(gesture===true&&framePending)gesture="wheel-end";
-        else if(!gesture&&!framePending)globalThis.AtriumCanvasGPU?.finishMove?.(I);
+        else if(!gesture&&!framePending)globalThis.WaffleCanvasGPU?.finishMove?.(I);
       },
       settle(){gesture=false;},screenToWorld,worldToScreen,worldViewport,zoom,zoomScale,hit,hits,snapPoint,query,invalidate,connectedWires,boardConnectivity,
       pan(dx,dy){if(rotation)[dx,dy]=rotation.vector(dx,dy,true);cx-=(flipped?-dx:dx)/scale;cy-=dy/scale;},scale:()=>scale,fitScale:()=>referenceScale,
@@ -2366,6 +2366,6 @@ globalThis.AtriumCanvas = (() => {
   const schematicArtwork = {box:objectBox, order:drawingOrder, draw:drawItem, prepare:syncPaintGeometry};
   return {create,preview,resizeBacking,webKitGTK,referencePositions,partBox,partTextDistance,boardText,schematicArtwork,artBounds,needsBoardBatches,canContact,routingLayers,tint,eachGridLine,edited(libraryPossible=true){
     editEpoch++;
-    if(libraryPossible && globalThis.AtriumUndoStore?.unrecorded?.())pendingGeometry++;
+    if(libraryPossible && globalThis.WaffleUndoStore?.unrecorded?.())pendingGeometry++;
   }};
 })();

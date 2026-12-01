@@ -14,7 +14,7 @@ require("../../app/checks/drc-view.js");
 require("../../app/checks/problem-marks.js");
 require("../../app/checks/drc-markers.js");
 require("../../app/checks/drc-inspector.js");
-const I = globalThis.AtriumDRCInspector, V = globalThis.AtriumDRCView, R = globalThis.AtriumRules;
+const I = globalThis.WaffleDRCInspector, V = globalThis.WaffleDRCView, R = globalThis.WaffleRules;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
 

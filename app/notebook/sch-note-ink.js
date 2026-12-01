@@ -2,7 +2,7 @@
 
 // Sheet coordinates are millimetres. This is shared geometry for live sketch
 // feedback, recorded output and hit testing. A capture never edits a document.
-globalThis.AtriumSchNoteInk = (() => {
+globalThis.WaffleSchNoteInk = (() => {
   const TAU = 2 * Math.PI, HIGHLIGHT_ALPHA = 0.28;
   const samePlace = (a, b) => a[0] === b[0] && a[1] === b[1];
   const length2 = (x, y) => x * x + y * y;

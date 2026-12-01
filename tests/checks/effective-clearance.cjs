@@ -7,14 +7,14 @@ for (const name of ["model", "parts", "nav-common", "spatial", "board-shape", "s
   "drc-view", "drc-certs", "undo-store"]) require(appFile(name + ".js"));
 
 require("../support/drc-geometry.cjs");
-const R = AtriumRules, Q = AtriumDesignQueryRecord, P = AtriumPolygonPour, U = AtriumUndoStore;
+const R = WaffleRules, Q = WaffleDesignQueryRecord, P = WafflePolygonPour, U = WaffleUndoStore;
 const defs = new Map(), all = Q.selector("all");
 const rule = (id, gap, props) => ({
   id, type: "clearance", name: id, enabled: true, priority: 1, scope: all, scope2: all, gap, ...props
 });
 const rect = (x0,y0,x1,y1) => [[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
 const track = (id,net,y) => ({id,kind:"track",net,layer:"Top",width:.2,points:[[4,y],[16,y]]});
-const pairRows = rows => rows.filter(AtriumDRCCerts.isPair);
+const pairRows = rows => rows.filter(WaffleDRCCerts.isPair);
 const compact = rows => rows.map(v => [v.ruleId,v.id,v.otherId,Number(v.actual.toFixed(4)),v.required]);
 function drain(iterator) {
   for (;;) {
@@ -39,7 +39,7 @@ function copperAt(regions,x,y) {
 
 {
   const doc = {id:"group",kind:"pcb",outline:rect(0,0,20,20),items:[track("obstacle","OTHER",10)]};
-  const project = Atrium.project("Effective clearance",[]);
+  const project = Waffle.project("Effective clearance",[]);
   project.documents = [doc];
   const polygon = P.make(rect(1,1,19,18),{id:"ground",net:"GROUND",layer:"Top",removeDeadCopper:false});
   doc.items.push(polygon);
@@ -49,7 +49,7 @@ function copperAt(regions,x,y) {
     const view = R.stored(doc,project), resolve = R.resolver(doc,{defs,project});
     assert.equal(view.defaults.clearance,.9,"the serialized mirror retains the rule's value");
     assert.equal(resolve.routingClearance("GROUND","OTHER","Top"),enabled ? .9 : null,"compiled result honors the rule-set switch");
-    const preview = AtriumRouter.begin(doc,defs,{project,net:"GROUND",layer:"Top",width:.2,start:[2,10.7],mode:"walkaround"}).move([18,10.7]);
+    const preview = WaffleRouter.begin(doc,defs,{project,net:"GROUND",layer:"Top",width:.2,start:[2,10.7],mode:"walkaround"}).move([18,10.7]);
     assert.equal(preview.status,"ok");
     assert.deepEqual(preview.end,[18,10.7]);
     assert.equal(preview.preview[0].points.length===2,!enabled,"interactive route honors the same clearance authority");
@@ -57,9 +57,9 @@ function copperAt(regions,x,y) {
     assert.equal(copperAt(regions,10,10.6),!enabled,"tested point is .5 mm from the existing copper edge");
     assert.ok(copperAt(regions,10,11.1),"copper stays beyond both limits");
     const batchDoc = {...doc,items:[doc.items[0],track("route","GROUND",10.7)]};
-    const result = AtriumDRC.batch(batchDoc,defs,undefined,{project,types:["clearance"],scopes:false});
+    const result = WaffleDRC.batch(batchDoc,defs,undefined,{project,types:["clearance"],scopes:false});
     assert.deepEqual(compact(pairRows(result.violations)),enabled ? [["group-gap","obstacle","route",.5,.9]] : []);
-    const check = AtriumDRCPours.verify(doc,defs,view,{project,regions});
+    const check = WaffleDRCPours.verify(doc,defs,view,{project,regions});
     assert.deepEqual(check.violations,[],"the effective rule accepts the resulting pour");
   }
   // A disabled group used to produce .9 mm copper and sign it as current.
@@ -80,7 +80,7 @@ function copperAt(regions,x,y) {
 }
 
 {
-  const project = Atrium.project("Predicate edits",[]), doc = Atrium.sheet("pcb","Board");
+  const project = Waffle.project("Predicate edits",[]), doc = Waffle.sheet("pcb","Board");
   project.documents = [doc];
   const subject = track("subject","SIGNAL",10), obstacle = track("obstacle","OTHER",10.5);
   const remote = {...track("remote","GROUND",30),comment:"guard"};
@@ -90,7 +90,7 @@ function copperAt(regions,x,y) {
     rule("inspect",.7,{priority:2,scope:Q.create('track where comment = "inspect"')}),
     rule("nominal",.2,{priority:3})
   ]}));
-  const rules = R.stored(doc,project), view = AtriumDRCView.online(), history = [], future = [];
+  const rules = R.stored(doc,project), view = WaffleDRCView.online(), history = [], future = [];
   U.reset(); U.touch(project); U.sync(project);
   function online() {
     const from = view.at(), change = U.changed(doc,from), versions = U.documentVersions(doc,project,true);
@@ -106,7 +106,7 @@ function copperAt(regions,x,y) {
     assert.ok(U.jump(history,future,U.mark(project),direction));
     U.touch(project); U.sync(project);
   }
-  const batch = () => pairRows(AtriumDRC.batch(doc,defs,rules,{project,types:["clearance"],scopes:false}).violations);
+  const batch = () => pairRows(WaffleDRC.batch(doc,defs,rules,{project,types:["clearance"],scopes:false}).violations);
   const first = online();
   assert.deepEqual(pairRows(first.violations),batch());
   assert.deepEqual(compact(pairRows(first.violations)),[["guard","remote","remote-obstacle",.3,.8]]);
@@ -134,14 +134,14 @@ function copperAt(regions,x,y) {
   jump(-1); check("Undo","guard",0);
   jump(1); check("Redo","inspect",0);
   edit(""); check("remove comment",null,0);
-  const compiler = globalThis.AtriumDesignQuery;
+  const compiler = globalThis.WaffleDesignQuery;
   try {
-    globalThis.AtriumDesignQuery = undefined;
+    globalThis.WaffleDesignQuery = undefined;
     const waiting = R.resolver(doc,{project,defs});
     assert.equal(waiting.routingClearance("SIGNAL","OTHER","Top"),undefined,"unavailable compiler is distinct from a miss");
     assert.equal(waiting.clearanceBetween({ck:"track"},{ck:"track"}),undefined);
   } finally {
-    globalThis.AtriumDesignQuery = compiler;
+    globalThis.WaffleDesignQuery = compiler;
     U.reset();
   }
   console.log("ok - predicate edit, Undo and Redo match full DRC [step, dirty, resolved, narrow] " + JSON.stringify(counts));

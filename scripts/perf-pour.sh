@@ -52,12 +52,12 @@ def run_once():
         def call(method, **params):
             return wire.raw_reply(method, params, 1)
         for _ in range(100):
-            r = call("Runtime.evaluate", expression="typeof atriumPourProbe==='function'&&!!globalThis.AtriumNavHost", returnByValue=True)
+            r = call("Runtime.evaluate", expression="typeof wafflePourProbe==='function'&&!!globalThis.WaffleNavHost", returnByValue=True)
             if r.get("result", {}).get("result", {}).get("value"): break
             time.sleep(.1)
         time.sleep(1.5)
         options = {"drag": drag, "tiles": tiles, "noChange": os.environ.get("PROBE_UNCHANGED_REPOUR") == "1"}
-        r = call("Runtime.evaluate", expression="atriumPourProbe(%s).then(o=>JSON.stringify(o)).catch(e=>'ERR '+e.message+' '+e.stack)" % json.dumps(options), awaitPromise=True, returnByValue=True)
+        r = call("Runtime.evaluate", expression="wafflePourProbe(%s).then(o=>JSON.stringify(o)).catch(e=>'ERR '+e.message+' '+e.stack)" % json.dumps(options), awaitPromise=True, returnByValue=True)
         v = r.get("result", {}).get("result", {}).get("value")
         errs = call("Runtime.evaluate", expression="JSON.stringify(window.__errs)", returnByValue=True)["result"]["result"]["value"]
     finally: proc.kill()

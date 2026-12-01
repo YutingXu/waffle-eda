@@ -1,10 +1,10 @@
 "use strict";
 
-globalThis.AtriumCalculationSheet = (() => {
-  const G = globalThis, records = () => G.AtriumCalculationRecords, calc = () => G.AtriumCalculations;
-  const actions = () => G.AtriumCalculationActions, nextId = () => G.Atrium.id();
-  const element = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
-  const button = (text, run) => G.AtriumUI.nativeButton(text,null,null,null,{run});
+globalThis.WaffleCalculationSheet = (() => {
+  const G = globalThis, records = () => G.WaffleCalculationRecords, calc = () => G.WaffleCalculations;
+  const actions = () => G.WaffleCalculationActions, nextId = () => G.Waffle.id();
+  const element = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
+  const button = (text, run) => G.WaffleUI.nativeButton(text,null,null,null,{run});
   const coordinate = p => Array.isArray(p) && p.length === 2 && p.every(n => Number.isFinite(n) && Math.abs(n) < 1e8);
   const label = (parent, title, input) => {
     const l = element("label");
@@ -65,8 +65,8 @@ globalThis.AtriumCalculationSheet = (() => {
   }
   function draw(ctx, item, o = {}) {
     let evaluated = o.evaluated;
-    if (!o.frozen && !evaluated && G.AtriumNavHost && o.doc) evaluated = request(G.AtriumNavHost,o.doc,item);
-    return G.AtriumCalculationDisplay.draw(ctx,item,evaluated,o);
+    if (!o.frozen && !evaluated && G.WaffleNavHost && o.doc) evaluated = request(G.WaffleNavHost,o.doc,item);
+    return G.WaffleCalculationDisplay.draw(ctx,item,evaluated,o);
   }
   function commit(host, project, doc, label, write, touched) {
     if (host.project() !== project || host.doc() !== doc) frozenTarget();
@@ -95,7 +95,7 @@ globalThis.AtriumCalculationSheet = (() => {
   }
   function show(dlg, actions, initialFocus) {
     const previous = document.activeElement, [title, ...body] = [...dlg.children].slice(0,-1);
-    G.AtriumUI.openDialog(dlg, {title, body, actions, initialFocus, onClose:() => {
+    G.WaffleUI.openDialog(dlg, {title, body, actions, initialFocus, onClose:() => {
       if (previous?.isConnected) previous.focus();
     }});
   }
@@ -167,7 +167,7 @@ globalThis.AtriumCalculationSheet = (() => {
       footer.append(cancel,refresh,apply); dlg.append(footer); update(); show(dlg,footer,apply); apply.focus();
     });
   }
-  function applyPaletteAnswer(answer, action, context = {}, host = context.host || G.AtriumNavHost) {
+  function applyPaletteAnswer(answer, action, context = {}, host = context.host || G.WaffleNavHost) {
     const trusted = calc().resolvePaletteAnswer(answer);
     if (!["insert","apply"].includes(action) || !trusted || !actions().eligibleActions(trusted,context,host).includes(action)) frozenTarget();
     return action === "insert" ? insert(host,trusted,context) : applyReview(trusted,context,host);
@@ -179,7 +179,7 @@ globalThis.AtriumCalculationSheet = (() => {
     const result = evaluated?.result;
     if (result?.ok && result.worst && (result.worst.min !== result.worst.max || result.rss === null)) {
       const more = element("details"), header = element("summary","Tolerance");
-      const fmt = n => G.AtriumCalculationCore.format({...result,kind:"quantity",preferred:undefined,value:n},record.displayUnit);
+      const fmt = n => G.WaffleCalculationCore.format({...result,kind:"quantity",preferred:undefined,value:n},record.displayUnit);
       more.append(header,element("p","Worst case: " + fmt(result.worst.min) + " – " + fmt(result.worst.max)),
         element("p",result.rss == null ? "RSS unavailable" : "RSS: ±" + fmt(result.rss) + " (independent inputs, linear approximation)"));
       parent.append(more);
@@ -195,7 +195,7 @@ globalThis.AtriumCalculationSheet = (() => {
     const occurrences = new Map((record.bindings || []).map(b=>[b.span.join(":"),b]));
     for (const input of evaluated?.inputs || []) if (!occurrences.has(input.span.join(":"))) occurrences.set(input.span.join(":"),input);
     for (const b of [...occurrences.values()].sort((a,b)=>a.span[0]-b.span[0])) {
-      const field = b.target && G.AtriumNoteFields?.resolve(host.project(),doc,b.name,b.target,{instanceId:b.target.instanceId});
+      const field = b.target && G.WaffleNoteFields?.resolve(host.project(),doc,b.name,b.target,{instanceId:b.target.instanceId});
       const box = element("details"), title = element("summary",field?.label || b.name,"ui-disclosure-card"), source = host.docById?.(field?.docId);
       const content = element("div",null,"calculation-input-detail");
       const input = evaluated?.inputs?.find(r => r.id === b.id || r.target?.itemId && r.target.itemId === b.target?.itemId && r.target.field === b.target?.field);
@@ -204,7 +204,7 @@ globalThis.AtriumCalculationSheet = (() => {
         field.tolerance != null ? String(field.tolerance) : defaultTolerance != null ? "±"+defaultTolerance*100+"% (default)" : "Tolerance unknown",
         source?.name] : ["Missing reference", b.name];
       content.append(element("p",fragments.filter(Boolean).join(" · ")));
-      if (field && !field.broken) content.append(button("Go to source",() => G.AtriumNoteFields.follow(host,field)));
+      if (field && !field.broken) content.append(button("Go to source",() => G.WaffleNoteFields.follow(host,field)));
       title.setAttribute("aria-label","Input " + (field?.label || b.name));
       box.addEventListener("pointerenter",event => {if (event.pointerType === "mouse") box.open = true;});
       box.addEventListener("pointerleave",event => {if (event.pointerType === "mouse" && !box.contains(document.activeElement)) box.open = false;});
@@ -225,7 +225,7 @@ globalThis.AtriumCalculationSheet = (() => {
     }
     if (inputs.childElementCount) parent.append(inputs);
   }
-  function inspector(parent, item, host = G.AtriumNavHost) {
+  function inspector(parent, item, host = G.WaffleNavHost) {
     const doc = host.doc(), record = records().read(item), readout = element("div",null,"calculation-inspector");
     const refresh = evaluated => {if (readout.isConnected) details(readout,host,doc,record,evaluated);};
     const edit = button("Edit calculation",() => compose(host,item));
@@ -234,7 +234,7 @@ globalThis.AtriumCalculationSheet = (() => {
     refresh(request(host,doc,item,refresh));
   }
 
-  function compose(host = G.AtriumNavHost, existing = null, context = {}) {
+  function compose(host = G.WaffleNavHost, existing = null, context = {}) {
     const project = host.project(), doc = host.doc(), revision = host.revision(), selection = host.selection();
     const instanceId = context.instanceId ?? actions().activeInstance(host,doc);
     if (!actions().writable(project,doc,host) || existing?.locked) locks();
@@ -284,12 +284,12 @@ globalThis.AtriumCalculationSheet = (() => {
           edit.open = false; previewNow(); formula.focus();
         };
         const matches = () => {
-          const items = search.value ? G.AtriumNoteFields?.complete(project,doc,search.value,12,{instanceId}) || [] : b.candidates || [];
+          const items = search.value ? G.WaffleNoteFields?.complete(project,doc,search.value,12,{instanceId}) || [] : b.candidates || [];
           list.replaceChildren(...items.map(c => button(c.label || c.expression,() => choose(c))));
         };
         edit.addEventListener("toggle",() => {if (edit.open) {matches(); search.focus();}});
         search.addEventListener("input",matches);
-        edit.append(title,AtriumUI.searchField(search,{type:true}),list); inputChoices.append(edit);
+        edit.append(title,WaffleUI.searchField(search,{type:true}),list); inputChoices.append(edit);
       }
     }
     let ticket = 0, timer, controller;
@@ -361,7 +361,7 @@ globalThis.AtriumCalculationSheet = (() => {
     const doc = host.docById?.(documentId), item = doc?.items.find(i => i.id === blockId);
     if (!records().isBlock(item)) return false;
     if (host.currentId() !== doc.id) host.selectDocument(doc.id);
-    if (instanceId) G.AtriumConnectionPreview?.activateInstance?.(doc.id,instanceId);
+    if (instanceId) G.WaffleConnectionPreview?.activateInstance?.(doc.id,instanceId);
     host.select([item.id],item.id);
     host.zoomTo?.([item.x,item.y,item.x+item.w,item.y+item.h]);
     const root = edit ? compose(host,item,{instanceId}) : document.getElementById("inspector");

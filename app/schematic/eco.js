@@ -1,8 +1,8 @@
 "use strict";
 // @ts-ignore CommonJS entry point; native and browser hosts declare this dependency in their loaders.
-if (!globalThis.AtriumComponentMatch && typeof require === "function") require("../library/component-match.js");
-globalThis.AtriumECO = (() => {
-  const A=Atrium;
+if (!globalThis.WaffleComponentMatch && typeof require === "function") require("../library/component-match.js");
+globalThis.WaffleECO = (() => {
+  const A=Waffle;
   // The project file format (layout 2; docs/format-2.md). JSON with keys sorted at
   // every level. The project, its arrays and objects down to depth 3 (documents, each document's
   // fields) have one entry per line, two-space indent; every deeper value (a board item, a pad, a
@@ -184,7 +184,7 @@ globalThis.AtriumECO = (() => {
   // unchanged. Retain the last committed assignment per board for asynchronous dialog/status plans.
   // Validate/execute always recompute directly from the model, including uncommitted edits.
   function matchingVersion(project,board,sheets,scope){
-    const undo=globalThis.AtriumUndoStore;
+    const undo=globalThis.WaffleUndoStore;
     if(!undo?.documentVersions)return null;
     const v=undo.documentVersions(board,project);
     if(!v)return null;
@@ -213,11 +213,11 @@ globalThis.AtriumECO = (() => {
     const defs=new Map(project.library.map(d=>[d.id,d])),issues=new Set();
     let hier=null;
     // Manual and background plans reuse the shared, journal-certified sheet graphs.
-    try{hier=globalThis.AtriumHierarchy?.compileCached(project,{defs})||null;}catch{hier=null;}
+    try{hier=globalThis.WaffleHierarchy?.compileCached(project,{defs})||null;}catch{hier=null;}
     const channelLimit=hier?.issues.find(issue=>issue.kind==="channelLimit");
     if(channelLimit)throw Error(channelLimit.text);
     const conflicted=hier?new Set(hier.nets.filter(n=>n.conflict).map(n=>n.name)):null;
-    for(const inst of hier?.instances||[])if(!globalThis.AtriumMultichannel&&inst.channel&&inst.channel.index===1&&(scope==="*"||inst.doc.id===scope))
+    for(const inst of hier?.instances||[])if(!globalThis.WaffleMultichannel&&inst.channel&&inst.channel.index===1&&(scope==="*"||inst.doc.id===scope))
       issues.add(inst.doc.name+" repeats in "+inst.symbol.name+". Only its first channel is synchronised with the board.");
     const graphs=new Map(),inScope=new Set(sheets.map(s=>s.id)),schNets=new Set();
     // Every net of the compiled project (all sheets and channels), so a partial comparison
@@ -235,7 +235,7 @@ globalThis.AtriumECO = (() => {
     const comps=new Map(),allLinks=new Set(),allRefs=new Set(),duplicateRefs=new Set();
     for(const sheet of all){
       const scoped=inScope.has(sheet.id);
-      for(const p of (globalThis.AtriumMultichannel?.sheetParts(project,sheet,hier)||componentItems(sheet))){
+      for(const p of (globalThis.WaffleMultichannel?.sheetParts(project,sheet,hier)||componentItems(sheet))){
         if((++tick&127)===0)yield;
         if(p.link)allLinks.add(p.link);
         if(annotated(p.ref))allRefs.add(up(p.ref));
@@ -264,7 +264,7 @@ globalThis.AtriumECO = (() => {
     const parts=componentItems(board),byLink=new Map(),byRef=new Map();
     for(const bp of parts){if(bp.link)groupInto(byLink,bp.link,bp);groupInto(byRef,up(bp.ref),bp);}
     for(const list of byRef.values())if(list.length>1)issues.add("Duplicate board designator "+list[0].ref+".");
-    const C=globalThis.AtriumComponentMatch,location=C.boardLocations(board),bySource=new Map(),byTarget=new Map(parts.map(p=>[p.id,p]));
+    const C=globalThis.WaffleComponentMatch,location=C.boardLocations(board),bySource=new Map(),byTarget=new Map(parts.map(p=>[p.id,p]));
     const left=[],right=[],linkUse=new Map();
     for(const c of comps.values()){
       if((++tick&127)===0)yield;
@@ -292,12 +292,12 @@ globalThis.AtriumECO = (() => {
     }
     const version=opts.background&&matchingVersion(project,board,all,scope),previous=version&&assignmentCache.get(board);
     let result;
-    if(previous&&previous.version===version&&previous.hierarchy===globalThis.AtriumHierarchy&&previous.channels===globalThis.AtriumMultichannel&&previous.objects===globalThis.AtriumSchObjects)result=previous.result;
+    if(previous&&previous.version===version&&previous.hierarchy===globalThis.WaffleHierarchy&&previous.channels===globalThis.WaffleMultichannel&&previous.objects===globalThis.WaffleSchObjects)result=previous.result;
     else{
       result=yield* C.steps(left,right,{strictSheet:true,background:!!opts.background});
       // A different task may have edited the project while the worker was scoring candidates.
       if(version&&version===matchingVersion(project,board,all,scope))assignmentCache.set(board,{version,result,
-        hierarchy:globalThis.AtriumHierarchy,channels:globalThis.AtriumMultichannel,objects:globalThis.AtriumSchObjects});
+        hierarchy:globalThis.WaffleHierarchy,channels:globalThis.WaffleMultichannel,objects:globalThis.WaffleSchObjects});
     }
     const matched=new Map(),taken=new Set(),reserved=new Set(result.reviewTargets);
     const matches=[],sources=[],targets=[],removals=new Map(),pending=new Set();
@@ -398,7 +398,7 @@ globalThis.AtriumECO = (() => {
     if(review.pending)issues.add("Ambiguous component identity. Review component matches before executing changes.");
     return {project,board,all,sheets,defs,issues,comps,matched,extras,parts,graphs,schNets,scope,review,matches,removals};
   }
-  const context=(project,scope,board,opts)=>globalThis.AtriumComponentMatch.finish(contextSteps(project,scope,board,opts));
+  const context=(project,scope,board,opts)=>globalThis.WaffleComponentMatch.finish(contextSteps(project,scope,board,opts));
   // Return validated decisions for a fresh plan; re-planning also recomputes all dependent net,
   // package and placement rows. Decisions expire when either component's evidence changes.
   function decide(p,source,target,action){
@@ -483,7 +483,7 @@ globalThis.AtriumECO = (() => {
 
   // ------------------------------------------------------------------ Update PCB
   // Multichannel parts carry a channel link (base@instance); the schematic part stores the base.
-  const baseLink=l=>globalThis.AtriumMultichannel?.baseLink?AtriumMultichannel.baseLink(l):l;
+  const baseLink=l=>globalThis.WaffleMultichannel?.baseLink?WaffleMultichannel.baseLink(l):l;
   function addLink(c,bp,base,add){
     const link=c.preferredLink,gateLinks={};
     for(const g of c.gates)gateLinks[g.p.id]=baseLink(g.p.link||"");
@@ -615,7 +615,7 @@ globalThis.AtriumECO = (() => {
   // a pair without two nets, an assumed polarity, a net the board does not have until this update adds it.
   // Saved ECO reports with netClass / diffPair rows still apply (the executors below).
   function directives(cx){
-    const S=globalThis.AtriumSignals;
+    const S=globalThis.WaffleSignals;
     if(!S?.directives)return;
     const {records,issues}=S.directives(cx.project);
     for(const i of issues)cx.issues.add(i.text);
@@ -754,8 +754,8 @@ globalThis.AtriumECO = (() => {
       matches:cx.matches,review:cx.review,changes:r.changes,clusters:r.clusters,issues:[...cx.issues].sort(cmp)};
   }
 
-  const plan=(project,opts)=>globalThis.AtriumComponentMatch.finish(planSteps(project,{...opts,background:false}));
-  const planAsync=(project,opts,active)=>globalThis.AtriumComponentMatch.inSlices(planSteps(project,{...opts,background:true}),active);
+  const plan=(project,opts)=>globalThis.WaffleComponentMatch.finish(planSteps(project,{...opts,background:false}));
+  const planAsync=(project,opts,active)=>globalThis.WaffleComponentMatch.inSlices(planSteps(project,{...opts,background:true}),active);
   function comparisonSummary(plan){
     const reviews=plan.review?.pending||0;
     let count=reviews,forward=0,reverse=0,conflicts=0,ignored=0;
@@ -818,7 +818,7 @@ globalThis.AtriumECO = (() => {
   // Stored signals, net tags and paths that name a renamed net follow it (signals.js): net classes and pairs
   // are the signal model's, so they follow too.
   function renameInRules(env,from,to){
-    const S=globalThis.AtriumSignals,store=env.project?.signals;
+    const S=globalThis.WaffleSignals,store=env.project?.signals;
     if(S&&store&&typeof store==="object"){const next=JSON.parse(JSON.stringify(store));if(S.renameNet(next,from,to))env.project.signals=next;return;}
     // No store yet: classes and pairs from imported class records that name the net are adopted renamed.
     if(!S||!env.board)return;
@@ -828,7 +828,7 @@ globalThis.AtriumECO = (() => {
   }
   // A board's net classes and pairs as the signal model gives them; save() makes them the model's (signals.js).
   function classTarget(env){
-    const S=globalThis.AtriumSignals||fail("Signals are not available in this build."),M=S.model(env.project,env.board);
+    const S=globalThis.WaffleSignals||fail("Signals are not available in this build."),M=S.model(env.project,env.board);
     const set={netClasses:M.netClasses(),diffPairs:M.diffPairs()};
     return {set,save(){S.applyClasses(env.project,env.board,set);}};
   }
@@ -855,7 +855,7 @@ globalThis.AtriumECO = (() => {
       let note="";
       // A bottom-side part takes the mirrored definition of the new footprint (pcb-edit.js).
       if(bp.layer==="Bottom"){
-        const E2=globalThis.AtriumPCBEdit;
+        const E2=globalThis.WafflePCBEdit;
         if(E2?.counterpart){d=E2.counterpart(env.project,d,null,{inner:E2.innerCount?.(env.board,env.lib)});env.lib.set(d.id,d);note="Mirrored for the bottom side";}
         else note="Placed with the top-side footprint; flip it twice to mirror it.";
       }
@@ -918,8 +918,8 @@ globalThis.AtriumECO = (() => {
         plain.members=[...new Set([...plain.members,...members])];
         return members.length+" footprint"+(members.length===1?"":"s")+" added to room "+plain.name;
       }
-      // Rooms belong to app/rooms.js (multichannel). Contract: AtriumRooms.ecoRoom(board,{name,sheet,bounds,components,project}).
-      const R=globalThis.AtriumRooms,fn=R&&(R.ecoRoom||R.fromECO||R.addRoom);
+      // Rooms belong to app/rooms.js (multichannel). Contract: WaffleRooms.ecoRoom(board,{name,sheet,bounds,components,project}).
+      const R=globalThis.WaffleRooms,fn=R&&(R.ecoRoom||R.fromECO||R.addRoom);
       expect(typeof fn==="function","Rooms are not available in this build.");
       fn.call(R,env.board,{name:c.object,sheet:c.sheet,bounds:c.bounds,components:members,project:env.project});
       return members.length+" component"+(members.length===1?"":"s");
@@ -1162,11 +1162,11 @@ globalThis.AtriumECO = (() => {
   const setPref=(k,v)=>{try{localStorage.setItem("atrium.eco."+k,v?"1":"0");}catch{}};
   // "schematic.afterUpdatePcb": "show" (switch to the board and fit it) or "stay".
   function afterUpdate(){
-    const k="schematic.afterUpdatePcb",P=globalThis.AtriumPrefs;
-    try{return P?.get?P.get(k):globalThis.AtriumPref?.get?.(k,"show")??"show";}catch{return "show";}
+    const k="schematic.afterUpdatePcb",P=globalThis.WafflePrefs;
+    try{return P?.get?P.get(k):globalThis.WafflePref?.get?.(k,"show")??"show";}catch{return "show";}
   }
   function showBoard(boardId,msg){
-    const H=globalThis.AtriumNavHost;if(!H?.selectDocument)return;
+    const H=globalThis.WaffleNavHost;if(!H?.selectDocument)return;
     for(const d of document.querySelectorAll("dialog.eco-dialog[open]"))d.close();
     setTimeout(()=>{try{
       if(H.currentId?.()!==boardId)H.selectDocument(boardId);
@@ -1195,7 +1195,7 @@ globalThis.AtriumECO = (() => {
     return describe(c);
   }
   const hostCtx=H=>({currentProject:()=>H.project(),project:H.project(),doc:H.doc(),edit:H.edit,info:H.info,
-    pickFile:accept=>globalThis.AtriumIO?.pickFile?.(accept),exportFile:(name,text)=>globalThis.AtriumIO?.exportFile?.(name,text)});
+    pickFile:accept=>globalThis.WaffleIO?.pickFile?.(accept),exportFile:(name,text)=>globalThis.WaffleIO?.exportFile?.(name,text)});
   function itemBox(item,def,kind){
     const g=A.geometries(def,kind);if(!g)return null;
     const pts=A.symbolPoints(g).map(p=>A.world(p,item));
@@ -1205,8 +1205,8 @@ globalThis.AtriumECO = (() => {
     const proj=()=>ctx.currentProject?.()||ctx.project;
     const project=proj(),sheets=project.documents.filter(d=>d.kind==="schematic"),boards=project.documents.filter(d=>d.kind==="pcb");
     if(!sheets.length||!boards.length){ctx.info("Add a schematic and a board to compare.");return;}
-    const H=globalThis.AtriumNavHost;
-    const node=(tag,text,cls)=>AtriumNavCommon.el(tag, text, cls);
+    const H=globalThis.WaffleNavHost;
+    const node=(tag,text,cls)=>WaffleNavCommon.el(tag, text, cls);
     const button=(label,act,title,cls,variant)=>{
       const b=node("button",label,cls?"ui-button "+cls:"ui-button");
       b.type="button";b.onclick=act;
@@ -1220,7 +1220,7 @@ globalThis.AtriumECO = (() => {
     dialog.dataset.docked="true";
     let direction=o.reverse||o.direction==="sch"?"sch":"pcb";
     // Altium updates from the whole project; a single sheet stays one choice away.
-    let scope="*",boardId=ctx.doc?.kind==="pcb"?ctx.doc.id:(globalThis.Atrium?.preferredDocument?.(project,"pcb",ctx.doc?.id)?.id||boards[0].id);
+    let scope="*",boardId=ctx.doc?.kind==="pcb"?ctx.doc.id:(globalThis.Waffle?.preferredDocument?.(project,"pcb",ctx.doc?.id)?.id||boards[0].id);
     let current=null,result=null,checked=null,executed=false,filter="all",query="",focus=null,warned=null,diff=null,settings=!!o.settings;
     const startDoc=H?.currentId?.(),startSel=H?.selection?.()||[];
     const collapsed=new Set();
@@ -1228,8 +1228,8 @@ globalThis.AtriumECO = (() => {
     const head=node("div",null,"ui-split-head"),headMain=node("div",null,"ui-split-head-main"),title=node("h2",null,"ui-dialog-title"),sub=node("span","Comparing…","ui-badge eco-sub");
     headMain.append(title,sub);
     const gear=button("",()=>{settings=!settings;render();},"Never-sync rules, defaults for new parts and the sync history","eco-gear","secondary");
-    gear.dataset.size="sm";gear.append(AtriumNavCommon.icon("settings"),node("span","Sync Settings"));
-    const dockBtn=node("button",null,"ui-icon-button");dockBtn.type="button";dockBtn.setAttribute("aria-label","Float ECO dialog");dockBtn.setAttribute("aria-pressed","true");dockBtn.title="Float dialog";dockBtn.append(AtriumNavCommon.icon("right"));
+    gear.dataset.size="sm";gear.append(WaffleNavCommon.icon("settings"),node("span","Sync Settings"));
+    const dockBtn=node("button",null,"ui-icon-button");dockBtn.type="button";dockBtn.setAttribute("aria-label","Float ECO dialog");dockBtn.setAttribute("aria-pressed","true");dockBtn.title="Float dialog";dockBtn.append(WaffleNavCommon.icon("right"));
     dockBtn.onclick=()=>{
       const docked=dialog.dataset.docked==="true";
       if(docked)delete dialog.dataset.docked; else dialog.dataset.docked="true";
@@ -1247,12 +1247,12 @@ globalThis.AtriumECO = (() => {
     for(const b of boards)target.add(new Option(b.name,b.id));
     source.value=scope;target.value=boardId;
     const [removeLabel,removeBox]=check("Remove footprints without schematic parts",false,"Lists unlinked board footprints as Remove changes, ticked. Locked footprints are never removed.");
-    const roomsAvailable=!!globalThis.AtriumRooms;
+    const roomsAvailable=!!globalThis.WaffleRooms;
     const [roomsLabel,roomsBox]=check("Create a room per sheet",roomsAvailable&&pref("rooms",false),roomsAvailable?"Adds a room (placement area) around each sheet's new footprints, as Altium does.":"Rooms need the multichannel module.");
     roomsBox.disabled=!roomsAvailable;
     // After Execute, pack the added footprints inside the outline (arrange.js, Tools › Component Placement).
     const [arrangeLabel,arrangeBox]=check("Arrange new parts inside the board",pref("arrange",false),"After Execute, packs the added footprints inside the board outline (Tools › Component Placement › Arrange Within Board), in the same undo step. Off: they wait beside the board, grouped by sheet.");
-    if(!globalThis.AtriumArrange&&globalThis.AtriumLazy?.need)AtriumLazy.need("AtriumArrange").catch(()=>{});
+    if(!globalThis.WaffleArrange&&globalThis.WaffleLazy?.need)WaffleLazy.need("WaffleArrange").catch(()=>{});
     const bar=node("div",null,"eco-bar");
     const route=node("span",null,"eco-route");route.append(source,node("span","→","eco-arrow"),target);
     bar.append(dir,route);
@@ -1260,8 +1260,8 @@ globalThis.AtriumECO = (() => {
     // Search and filters.
     const tools=node("div",null,"eco-tools"),search=node("input");search.type="search";search.placeholder="Search changes (R12, GND, footprint…)";search.setAttribute("aria-label","Search changes");
     const chips=node("div",null,"ui-chips eco-chips");chips.setAttribute("role","group");chips.setAttribute("aria-label","Show");
-    tools.append(AtriumUI.searchField(search),chips);
-    globalThis.AtriumUIKit?.adoptSearch?.(search);
+    tools.append(WaffleUI.searchField(search),chips);
+    globalThis.WaffleUIKit?.adoptSearch?.(search);
     const controls=node("div",null,"eco-controls");controls.append(bar,opts,tools);
     const body=node("div",null,"eco-body");
     const wrap=node("div",null,"eco-table-wrap"),table=node("table",null,"ui-table eco-table"),thead=node("thead"),tbody=node("tbody");
@@ -1306,13 +1306,13 @@ globalThis.AtriumECO = (() => {
       try{const ok=await ctx.exportFile(proj().name.replace(/[\\/:*?"<>|]/g,"-")+"-ECO-report.txt",reportText(current,result||checked));if(ok)say("Report saved.");}catch(e){say(e.message);}
     };
     const ecoFileBtn=button("ECO File…",null,"Open, export, or save a report of this change list",null,"secondary");
-    AtriumNavCommon.actionMenu(ecoFileBtn,()=>[
+    WaffleNavCommon.actionMenu(ecoFileBtn,()=>[
       {label:"Open ECO…",run:doOpenFile},
       {label:"Export ECO…",enabled:!!(current?.changes||[]).some(c=>!c.ignored&&c.selected),run:doExportFile},
       {label:"Report Changes…",enabled:!!current,run:doReport}
     ]);
     const board=()=>proj().documents.find(d=>d.id===boardId);
-    // ---- the diff engine's preview of the result (AtriumDiff, lazy)
+    // ---- the diff engine's preview of the result (WaffleDiff, lazy)
     let diffToken=0;
     function previewResult(copy){
       const token=++diffToken;diff=null;diffBox.hidden=true;
@@ -1321,8 +1321,8 @@ globalThis.AtriumECO = (() => {
         const p=D.compareAsync?D.compareAsync(proj(),copy,opts,()=>token===diffToken&&dialog.open):Promise.resolve(D.compare(proj(),copy,opts));
         return p.then(r=>{if(!r||token!==diffToken)return;diff=r;renderDiff();});
       };
-      const D=globalThis.AtriumDiff;
-      (D?run(D):globalThis.AtriumLazy?.need?.("AtriumDiff").then(run))?.catch?.(()=>{});
+      const D=globalThis.WaffleDiff;
+      (D?run(D):globalThis.WaffleLazy?.need?.("WaffleDiff").then(run))?.catch?.(()=>{});
     }
     function renderDiff(){
       diffBox.replaceChildren();diffBox.hidden=!diff;if(!diff)return;
@@ -1398,14 +1398,14 @@ globalThis.AtriumECO = (() => {
         let r=null;const p=current;
         let arranged=null;
         ctx.edit(()=>{const had=new Set((proj().documents.find(d=>d.id===p.board)?.items||[]).map(i=>i.id));r=execute(proj(),p);
-          const bd=proj().documents.find(d=>d.id===p.board),AR=globalThis.AtriumArrange;
+          const bd=proj().documents.find(d=>d.id===p.board),AR=globalThis.WaffleArrange;
           if(arrangeBox.checked&&!arrangeLabel.hidden&&AR&&bd?.outline?.length>=3){const ids=bd.items.filter(i=>i.kind==="part"&&!had.has(i.id)).map(i=>i.id);if(ids.length)try{arranged=AR.arrange(bd,null,{project:proj(),ids,region:"board"});}catch{}}});
         result=r;checked=r;executed=true;confirmArmed=false;clearPreview();render();renderDiff();
         const msg=r.applied+" change"+(r.applied===1?"":"s")+" executed"+(r.failed?", "+r.failed+" failed":"")+(arranged?.moved?" · "+arranged.moved+" arranged inside the board"+(arranged.failed.length?" ("+arranged.failed.length+" did not fit)":""):"");
         say(msg+". Undo reverts the whole ECO.");ctx.info(msg);
         const added=p.changes.filter(c=>c.action==="addComponent"&&r.rows.find(x=>x.id===c.id)?.state==="done").length;
         // First import (or many new parts): the grouping hint, once the board is showing.
-        if(p.direction!=="sch"&&added&&!arranged?.moved)setTimeout(()=>globalThis.AtriumLazy?.need?.("AtriumSyncStatus").then(S=>S.hint?.({board:p.board,added,clusters:p.clusters?.length||0}),()=>{}),60);
+        if(p.direction!=="sch"&&added&&!arranged?.moved)setTimeout(()=>globalThis.WaffleLazy?.need?.("WaffleSyncStatus").then(S=>S.hint?.({board:p.board,added,clusters:p.clusters?.length||0}),()=>{}),60);
         // Preferences › Schematic: after Update PCB, show the board fitted to the parts (default) or stay here.
         if(p.direction!=="sch"&&r.applied&&afterUpdate()!=="stay")showBoard(p.board,msg);
       }catch(e){say(e.message);}
@@ -1600,7 +1600,7 @@ globalThis.AtriumECO = (() => {
       if(confidence!=null){const c=node("span",Math.round(100*confidence)+"%","eco-conf");if(confidence<.8)c.classList.add("is-low");td.append(c);}
       reasons.forEach((r,i)=>{
         if(i)td.append(" · ");
-        const label=globalThis.AtriumI18n?.text?.(r,"diff")||r;
+        const label=globalThis.WaffleI18n?.text?.(r,"diff")||r;
         td.append(/^(Same|Nearby|Unique|Distinct|Numbered|Non-polar) /.test(r)?label:node("span",label,"eco-caution"));
       });
     }
@@ -1694,7 +1694,7 @@ globalThis.AtriumECO = (() => {
         reportBox.append(node("h3","Executed: "+result.applied+" applied"+(result.failed?", "+result.failed+" failed":"")+(result.skipped?", "+result.skipped+" skipped":"")));
         const bad=result.rows.filter(r=>r.state==="failed");
         if(bad.length){const ul=node("ul");for(const r of bad.slice(0,20))ul.append(node("li",r.object+": "+r.message));reportBox.append(ul);}
-        const undo=globalThis.AtriumKeymap?.hintFor?.("undo","pcb");
+        const undo=globalThis.WaffleKeymap?.hintFor?.("undo","pcb");
         reportBox.append(node("p","Undo"+(undo?" ("+undo+")":"")+" reverts the whole update. ECO File… › Report Changes… saves this list.","eco-why"));
       }
       notes.hidden=!current?.issues.length;notesSum.textContent=(current?.issues.length||0)+" note"+(current?.issues.length===1?"":"s")+" (not changed)";
@@ -1715,15 +1715,15 @@ globalThis.AtriumECO = (() => {
       dialog.remove();
     };
     run2.dataset.uiDefault="false";
-    globalThis.AtriumShell?.adoptDialog?.(dialog, {title, body, actions:footEnd, sheet:true, order:"provided", defaultAction:false});
+    globalThis.WaffleShell?.adoptDialog?.(dialog, {title, body, actions:footEnd, sheet:true, order:"provided", defaultAction:false});
     dialog.showModal();compare();
     // Net class and pair directives need the rules module, which the editor loads on demand.
-    if(!globalThis.AtriumRules&&globalThis.AtriumLazy?.need)AtriumLazy.need("AtriumRules").then(()=>{if(dialog.open&&!executed&&!checked)compare();},()=>{});
+    if(!globalThis.WaffleRules&&globalThis.WaffleLazy?.need)WaffleLazy.need("WaffleRules").then(()=>{if(dialog.open&&!executed&&!checked)compare();},()=>{});
     return dialog;
   }
   const workflows={"eco-reverse":{open:c=>open(c,{reverse:true})}};
   // Design › Sync Settings… (the dialog's settings page).
-  if(typeof document!=="undefined"&&globalThis.AtriumNavCommon?.ready)AtriumNavCommon.ready(h=>h.registerAction("sync-settings",()=>open(hostCtx(h),{settings:true})));
+  if(typeof document!=="undefined"&&globalThis.WaffleNavCommon?.ready)WaffleNavCommon.ready(h=>h.registerAction("sync-settings",()=>open(hostCtx(h),{settings:true})));
   return {extendSch,open,serialize,preview,apply,resolve,plan,planAsync,comparisonSummary,decide,cachedLocal,validate:validateChanges,execute,update,reopen,describe,report:reportText,workflows,GROUPS,ACTIONS:ACTION_LABEL,
     warnings,neverSync,syncAgain,forgetBase,ignores:ignoresOf,ruleOf,rebase,KINDS,kindOf};
 })();

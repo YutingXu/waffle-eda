@@ -2,8 +2,8 @@
 const assert = require("node:assert/strict");
 for (const name of ["model","design-query-record","rules","project-rules","hierarchy","source-file","format-2-codec",
   "format-2-units","format-2-values","format-2-model"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
-const Q = AtriumDesignQueryRecord, R = AtriumRules, P = AtriumProjectRules, M = AtriumFormat2Model;
-const project = Atrium.project("Scoped rules"), board = project.documents.find(doc => doc.kind === "pcb");
+const Q = WaffleDesignQueryRecord, R = WaffleRules, P = WaffleProjectRules, M = WaffleFormat2Model;
+const project = Waffle.project("Scoped rules"), board = project.documents.find(doc => doc.kind === "pcb");
 project.id = "scoped-rules";
 const all = Q.selector("all"), net = Q.selector("net",'V"BAT'), defaults = P.book(project);
 assert.ok(defaults.list.every(r => Q.valid(r.scope) && (!R.types[r.type].two || Q.valid(r.scope2))));
@@ -30,7 +30,7 @@ const view = P.forBoard(project,board);
 assert.deepEqual(view.list.find(r => r.id === saved.id).scope2,bound);
 assert.equal(Q.toSelector(bound),null);
 P.setNetScope(project,"hierarchical");
-assert.equal(AtriumHierarchy.scopeSetting(project),"hierarchical");
+assert.equal(WaffleHierarchy.scopeSetting(project),"hierarchical");
 const original = project.rules;
 const future = {languageVersion:7,source:"later rule",extra:{width:9}};
 assert.throws(() => P.edit(project,b => { b.list.find(r=>r.id===saved.id).scope2 = future; }), /unsupported/);
@@ -44,7 +44,7 @@ P.validate(project.rules);
 
 // An independently newer scope does not invalidate the saved assertion pointer or its owner.
 {
-  const F = AtriumFormat2, p = Atrium.project("Future assertion",[]);
+  const F = WaffleFormat2, p = Waffle.project("Future assertion",[]);
   p.id = "future-assertion";
   const pointer = {id:"assert",type:"ercCalculationAssertion",name:"Declared check",enabled:true,priority:1,
     scope:all,where:"schematic",sheets:["sheet"],origin:{kind:"calculation",sheet:"sheet",object:"block",assertion:"clause"}};
@@ -62,7 +62,7 @@ P.validate(project.rules);
 // The Rules editor normalizes its controls before Apply. Its saved patch must leave
 // authored omissions, non-contiguous priorities and interleaved metadata physically intact.
 {
-  const F = AtriumFormat2, source = Atrium.project("One edit",[]);
+  const F = WaffleFormat2, source = Waffle.project("One edit",[]);
   source.id = "one-edit";
   const doc = board, {comment:omitted,...thin} = R.create().list.find(r => r.type === "width");
   const {comment:absent,...clearance} = R.create().list.find(r => r.type === "clearance");
@@ -96,5 +96,5 @@ P.validate(project.rules);
   P.store(same,doc,reordered);
   assert.deepEqual(P.forBoard(same,doc).list.filter(r=>r.type==="width").map(r=>r.id),["second",thin.id]);
 }
-assert.equal(globalThis.AtriumDesignQuery,undefined);
+assert.equal(globalThis.WaffleDesignQuery,undefined);
 console.log("Apricot native rule defaults, both stored sides, scoped edits, hierarchy and per-family checks passed.");

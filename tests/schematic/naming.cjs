@@ -7,7 +7,7 @@
 // Run: node tests/schematic/naming.cjs   (scripts/test-jsc.sh naming runs the DOM-free part)
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "sch-objects", "hierarchy", "net-intent", "altium-rules", "query", "signals", "rules", "net-intent-index", "signals-panel", "naming"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, X = AtriumNetIntentIndex, NM = AtriumNaming;
+const A = Waffle, X = WaffleNetIntentIndex, NM = WaffleNaming;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
 function project(labels) {
@@ -15,7 +15,7 @@ function project(labels) {
   labels.forEach((n, k) => sch.items.push({id: "l" + k, kind: "netlabel", text: n, x: 0, y: k * 5}));
   return S(p);
 }
-const S = p => AtriumSignals.attach(p);
+const S = p => WaffleSignals.attach(p);
 
 test("describe: one name in words, with its basis", () => {
   const d = n => { const r = NM.describe(n); return r.text + (r.basis ? " (" + r.basis + ")" : ""); };
@@ -159,7 +159,7 @@ test("Create from nets: a pair by polarity, every name pair among more nets, a b
     const p = project(["USB_DP", "USB_DM", "A0", "A1", "A2", "3V3", "5V0", "GND"]), b = p.documents[1];
     let info = "";
     const host = {project: () => p, doc: () => b, defs: () => new Map(), edit: fn => fn(), info: m => { info = m; }, selection: () => [], setHighlight() {}, zoomTo() {}, registerAction() {}, on() {}, canvas: () => null};
-    AtriumSignalsPanel.toggle(host, true);
+    WaffleSignalsPanel.toggle(host, true);
     const panel = document.querySelector(".panel-signals");
     const groups = [...panel.querySelectorAll(".sig-group")].map(g => g.firstChild.textContent);
     assert.deepEqual(groups, ["Advice"]);
@@ -172,7 +172,7 @@ test("Create from nets: a pair by polarity, every name pair among more nets, a b
     assert.equal(tab.getAttribute("aria-selected"), "true");
     assert.ok(panel.querySelector(".sig-list").hidden && !panel.querySelector(".sig-naming").hidden);
     assert.ok(panel.querySelector(".sig-naming .nm-card"), "the Naming view renders in the panel");
-    AtriumSignalsPanel.toggle(host, false);
+    WaffleSignalsPanel.toggle(host, false);
   });
 
   test("inline completion: faint suggestion while typing, Tab takes it, Escape and deleting keep what was typed", () => {
@@ -214,7 +214,7 @@ test("Create from nets: a pair by polarity, every name pair among more nets, a b
     X.conventionEdits.addWord(a, "stems", "rail", "VPROG");
     X.conventionEdits.set(a, "rs485", "B");
     let saved = null, edits = 0, info = "";
-    globalThis.AtriumIO = {exportFile: async (name, text) => { saved = {name, text}; return true; }, pickFile: async () => ({name: "Naming.waffle-naming.json", text: async () => saved.text})};
+    globalThis.WaffleIO = {exportFile: async (name, text) => { saved = {name, text}; return true; }, pickFile: async () => ({name: "Naming.waffle-naming.json", text: async () => saved.text})};
     const hostA = {project: () => a, edit: fn => { edits++; fn(); }, info: m => { info = m; }, setHighlight() {}};
     const root = document.createElement("div");
     NM.render(root, hostA);
@@ -235,7 +235,7 @@ test("Create from nets: a pair by polarity, every name pair among more nets, a b
     assert.equal(edits, before + 1, "one undo step");
     assert.deepEqual(b.signals.conventions, {stems: {rail: ["VPROG"]}, rs485: "B"});
     assert.ok(!root.querySelector(".nm-import"), "the preview closes");
-    delete globalThis.AtriumIO;
+    delete globalThis.WaffleIO;
   });
 
   test("the Signals panel: Create from nets… checks the selection, previews, and creates in one undo step", () => {
@@ -243,7 +243,7 @@ test("Create from nets: a pair by polarity, every name pair among more nets, a b
     b.items.push({id: "u1", kind: "part", ref: "U1", def: "d", x: 0, y: 0, angle: 0, pinNets: {1: "USB_DP", 2: "USB_DM", 3: "D0", 4: "D1", 5: "D2"}}, {id: "t1", kind: "track", net: "USB_DP", layer: "Top", width: .2, points: [[0, 0], [1, 0]]}, {id: "t2", kind: "track", net: "USB_DM", layer: "Top", width: .2, points: [[0, 1], [1, 1]]});
     let info = "", edits = 0;
     const host = {project: () => p, doc: () => b, defs: () => new Map(), edit: fn => { edits++; fn(); }, info: m => { info = m; }, selection: () => ["t1", "t2"], setHighlight() {}, zoomTo() {}, registerAction() {}, on() {}, canvas: () => null};
-    AtriumSignalsPanel.toggle(host, true);
+    WaffleSignalsPanel.toggle(host, true);
     const panel = document.querySelector(".panel-signals");
     [...panel.querySelectorAll(".sig-tab")].find(t => t.textContent === "Signals").onclick();
     click(panel.querySelector(".sig-actions"), "Create from nets…");
@@ -267,7 +267,7 @@ test("Create from nets: a pair by polarity, every name pair among more nets, a b
     assert.equal(box.querySelector(".sig-create-preview").textContent, "Bus D: 3 nets, D0 … D2");
     click(box, "Create");
     assert.ok(p.signals.signals.some(s => s.kind === "bus" && s.name === "D"));
-    AtriumSignalsPanel.toggle(host, false);
+    WaffleSignalsPanel.toggle(host, false);
   });
   console.log("naming: " + passed + " tests passed");
 })().catch(e => { console.error(e); process.exit(1); });

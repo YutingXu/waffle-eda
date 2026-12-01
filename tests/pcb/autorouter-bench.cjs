@@ -10,7 +10,7 @@
 //   length      total length of the new tracks (mm)
 //   vias        new vias, fanout vias included
 //   drc         clearance violations against an independent checker + shorts + copper outside the
-//               outline + new AtriumRules.drc violations (copper rules); must be 0
+//               outline + new WaffleRules.drc violations (copper rules); must be 0
 //   ms          wall time of the engine call
 //   bends       interior track vertices per routed connection; 45°: share of segments at a multiple
 //               of 45°; acute: corners sharper than 90°   ("human-likeness")
@@ -24,7 +24,7 @@ for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "s
 for (const f of ["sexpr", "kicad-export", "import-kicad", "import-eagle", "altium-rules", "sch-import", "pcb-import", "io", "drc"]) { try { require(require("../support/app-source-paths.cjs").appFile(f + ".js")); } catch { /* importers are optional */ } }
 require("./autorouter-bench-boards.js");
 const H = require("./autorouter.cjs");
-const A = globalThis.Atrium, AR = globalThis.AtriumAutorouter, B = globalThis.AtriumBenchBoards, C = globalThis.AtriumConnectivity;
+const A = globalThis.Waffle, AR = globalThis.WaffleAutorouter, B = globalThis.WaffleBenchBoards, C = globalThis.WaffleConnectivity;
 const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
 const argv = typeof process !== "undefined" ? process.argv : [];
 const arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
@@ -32,11 +32,11 @@ const ROOT = path.join(__dirname, "../..");
 const bytesOf = file => new Uint8Array(fs.readFileSync(file));
 
 // ------------------------------------------------------------------ boards
-function sample() { const p = AtriumParts.example(), b = p.documents[1]; B.strip(b); return {d: b, defs: new Map(p.library.map(x => [x.id, x])), project: p}; }
+function sample() { const p = WaffleParts.example(), b = p.documents[1]; B.strip(b); return {d: b, defs: new Map(p.library.map(x => [x.id, x])), project: p}; }
 function eco() {
   const p = require("../support/native-cad.cjs").nativeCAD("eco-benchmark");
   // The board uses starter-library parts; ECO copied their definitions into the project library.
-  const lib = new Map([...(AtriumParts.catalogue || []).map(x => [x.id, x]), ...(p.library || []).map(x => [x.id, x])]);
+  const lib = new Map([...(WaffleParts.catalogue || []).map(x => [x.id, x]), ...(p.library || []).map(x => [x.id, x])]);
   const b = p.documents.find(x => x.kind === "pcb");
   B.strip(b);
   return {d: b, defs: lib, project: p};
@@ -97,7 +97,7 @@ function shapeMetrics(items) {
 }
 const COPPER_RULES = new Set(["clearance", "short", "width", "holeToHole", "annularRing", "holeSize", "boardOutline", "layerPairs", "hdiVias", "diffPairsRouting"]);
 function drcCounts(d, defs, project) {
-  const R = globalThis.AtriumRules;
+  const R = globalThis.WaffleRules;
   if (!R?.drc) return null;
   try {
     const res = R.drc(d, defs, R.stored(d, project) || R.defaults(), {project, limit: 100000});
@@ -123,7 +123,7 @@ function runEngine(engine, spec, o = {}) {
     const multi = (b.layers?.length || AR.boardLayers(d, defs).length) > 2;
     plan = AR.routeBoard(d, defs, {...options, fanout: multi && b.fanout !== false, fanoutOptions: {auto: "bga"}, router: {...(multi ? AR.STRATEGIES[1].router : AR.STRATEGIES[0].router), ...options.router}});
   } else {
-    const V2 = globalThis.AtriumAutorouterV2;
+    const V2 = globalThis.WaffleAutorouterV2;
     if (!V2) throw Error("autorouter-v2.js is not loaded");
     plan = V2.routeBoard(d, defs, {...options, fanout: b.fanout, powerNets: b.power, lengthGroups: b.groups, ...(o.v2 || {})});
   }
@@ -147,9 +147,9 @@ function runEngine(engine, spec, o = {}) {
     vias: newItems.filter(i => i.kind === "via" && !(b.power || []).includes(i.net)).length, planeVias: newItems.filter(i => i.kind === "via" && (b.power || []).includes(i.net)).length,
     drc: viol.length + Math.max(0, conn.shorts.length - shorts0) + outside.length + drcNew, drcTypes, clearance: viol.length, shorts: Math.max(0, conn.shorts.length - shorts0), outside: outside.length, drcNew, ms,
     bends: routed ? shape.bends / routed : 0, oct45: shape.oct45, acute: shape.acute};
-  if (b.groups && globalThis.AtriumLength?.evaluate) {
+  if (b.groups && globalThis.WaffleLength?.evaluate) {
     row.spread = {};
-    for (const g of AtriumLength.evaluate(d, defs)) if (b.groups.includes(g.key)) row.spread[g.name] = +g.spread.toFixed(2);
+    for (const g of WaffleLength.evaluate(d, defs)) if (b.groups.includes(g.key)) row.spread[g.name] = +g.spread.toFixed(2);
   }
   if (plan.report?.pairs?.length) row.coupled = plan.report.pairs.reduce((s, p) => s + p.coupled, 0) / plan.report.pairs.length;
   if (o.svg) row.svg = H.render(d, defs, {violations: viol, title: spec.name + " · " + engine + " · " + routed + "/" + total0});
@@ -201,7 +201,7 @@ function run() {
 // Quick check run by scripts/test-jsc.sh: both engines on the small boards, zero DRC, and v2 no
 // worse than v1 on completion and vias.
 function quick() {
-  const engines = globalThis.AtriumAutorouterV2 ? ["v1", "v2"] : ["v1"];
+  const engines = globalThis.WaffleAutorouterV2 ? ["v1", "v2"] : ["v1"];
   const rows = [];
   for (const k of ["sample", "eco"]) for (const e of engines) {
     const r = runEngine(e, BOARDS[k], {timeLimit: 30000});

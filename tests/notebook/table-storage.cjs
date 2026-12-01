@@ -4,9 +4,9 @@ const vm = require("node:vm");
 const cp = require("node:child_process");
 for (const name of ["model","source-file","format-2-codec","format-2-units","format-2-values","format-2-model",
   "folder-project-engine","collab-crdt","widget-fallback","widget-catalogue","sheet-widgets","table-data","table-format"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
-const F=AtriumFormat2,M=AtriumFormat2Model,T=AtriumTableData,C=AtriumCollabCRDT,E=AtriumFolderProjectEngine;
+const F=WaffleFormat2,M=WaffleFormat2Model,T=WaffleTableData,C=WaffleCollabCRDT,E=WaffleFolderProjectEngine;
 const text=file=>new TextDecoder().decode(F.serialize(file));
-const p=Atrium.project("Table test"),d=Atrium.sheet("schematic","Table"),second=Atrium.sheet("pcb","Board"),old=AtriumSheetWidgets.make("table",[1,2]);
+const p=Waffle.project("Table test"),d=Waffle.sheet("schematic","Table"),second=Waffle.sheet("pcb","Board"),old=WaffleSheetWidgets.make("table",[1,2]);
 p.documents=[d,second];p.library=[];
 d.items=[old];
 const copy=structuredClone, initial=M.createDocument(d),original=text(initial);
@@ -43,16 +43,16 @@ if (process.argv.includes("--frozen-preview")) {
   const ctx=vm.createContext({TextEncoder,TextDecoder,Uint8Array,ArrayBuffer});
   for (const name of ["source-file","format-2-codec","format-2-units","format-2-values","format-2-model"])
     vm.runInContext(cp.execFileSync("git",["show","ebbc017b:app/"+name+".js"],{encoding:"utf8"}),ctx);
-  frozenReader=ctx.AtriumFormat2Model;
-  assert.equal(text(initial),new TextDecoder().decode(ctx.AtriumFormat2.serialize(ctx.AtriumFormat2Model.parse(original))));
-  assert.throws(()=>ctx.AtriumFormat2Model.parse(text(next.file)),err=>err.code==="unsupported-feature" && /notebook.table.v1/.test(err.message));
+  frozenReader=ctx.WaffleFormat2Model;
+  assert.equal(text(initial),new TextDecoder().decode(ctx.WaffleFormat2.serialize(ctx.WaffleFormat2Model.parse(original))));
+  assert.throws(()=>ctx.WaffleFormat2Model.parse(text(next.file)),err=>err.code==="unsupported-feature" && /notebook.table.v1/.test(err.message));
   const [header,...lines]=text(next.file).split("\n");
   const counterexample=[F.canonical({...JSON.parse(header),compatibleWith:"2.0"}),...lines].join("\n");
-  const oldReader=ctx.AtriumFormat2Model.parse(counterexample);
+  const oldReader=ctx.WaffleFormat2Model.parse(counterexample);
   assert.equal(oldReader.readOnly,true);
-  assert.equal(new TextDecoder().decode(ctx.AtriumFormat2.serialize(oldReader)),counterexample);
-  assert.throws(()=>ctx.AtriumFormat2.applyDelta(oldReader,{}),err=>err.code==="read-only-format");
-  assert.equal(ctx.AtriumFormat2Model.document(oldReader).items.length,0);
+  assert.equal(new TextDecoder().decode(ctx.WaffleFormat2.serialize(oldReader)),counterexample);
+  assert.throws(()=>ctx.WaffleFormat2.applyDelta(oldReader,{}),err=>err.code==="read-only-format");
+  assert.equal(ctx.WaffleFormat2Model.document(oldReader).items.length,0);
 }
 d.items=[item];
 const a=C.create({replica:"a",project:p}),b=C.create({replica:"b",project:p}),ap=copy(a.project()),bp=copy(b.project());
@@ -106,7 +106,7 @@ function fullFallback() {
   assert.throws(()=>T.validate(arbitrary,()=>true),/Invalid table cell/);
   assert.throws(()=>T.validateNativeCells(arbitrary,()=>({localId:"forged",rowId,columnId:colId})),/Invalid table cell/);
 
-  const cellId=AtriumTableFormat.physicalId(withCells.id,"tableCell",T.cellId(rowId,colId));
+  const cellId=WaffleTableFormat.physicalId(withCells.id,"tableCell",T.cellId(rowId,colId));
   const line=baseline.rawRecord(cellId), opaque='{"kind":"futurePayload","id":"zz-future-table-data","value":[1.2300e-4]}\n';
   const ext='"x-table-extension":{"repeat":1.2300e-4,"marker":"\\u0061"}';
   const retained=M.parse(text(baseline).replace(line,line.trimEnd().slice(0,-1)+","+ext+"}\n")+opaque);

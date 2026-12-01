@@ -25,7 +25,7 @@ globalThis.MutationObserver = class {
   }
   disconnect() { observers.delete(this); }
 };
-globalThis.AtriumPower = {efficient:() => efficient,visible:() => visible,onChange(fn) {
+globalThis.WafflePower = {efficient:() => efficient,visible:() => visible,onChange(fn) {
   powerListeners.add(fn); return () => powerListeners.delete(fn);
 }};
 globalThis.getComputedStyle = el => ({
@@ -35,7 +35,7 @@ globalThis.getComputedStyle = el => ({
   getPropertyValue:name => computedToken(name.slice(2)),
 });
 require("../../app/ui/motion.js");
-const UI = globalThis.AtriumMotionUI;
+const UI = globalThis.WaffleMotionUI;
 
 function element(left = 0) {
   return {calls:[],live:null,left,isConnected:true,

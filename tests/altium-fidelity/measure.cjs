@@ -20,9 +20,9 @@ const sorted = obj => Object.fromEntries(Object.entries(obj).sort(([a], [b]) => 
 const defsOf = p => new Map(p.library.map(d => [d.id, d]));
 
 function importProject(files, sourceRules) {
-  const result = AtriumTranslators.import(files,{name:fixture.name,source_rules:sourceRules});
-  const p = AtriumTranslatorProvenance.toLegacy(result.model, result.provenance);
-  return {...result, p:Atrium.validate(p), info:{source_rules:result.provenance.sourceRules}};
+  const result = WaffleTranslators.import(files,{name:fixture.name,source_rules:sourceRules});
+  const p = WaffleTranslatorProvenance.toLegacy(result.model, result.provenance);
+  return {...result, p:Waffle.validate(p), info:{source_rules:result.provenance.sourceRules}};
 }
 
 // The canonical translator tracks exactly which source record produced each placed object.
@@ -33,14 +33,14 @@ function inventory(project, fidelity) {
   const counts = {objects:0, libraryDefinitions:project.library.length, sheets:0, boards:0, schematicPins:0, boardPads:0, boardNets:0};
   for (const doc of project.documents) {
     const isBoard = doc.kind === "pcb", kinds = isBoard ? pcb : sheet, nets = new Set();
-    const groups = new Map(), conn = isBoard ? null : Atrium.connectivity(doc, defs);
+    const groups = new Map(), conn = isBoard ? null : Waffle.connectivity(doc, defs);
     if (isBoard) counts.boards++; else counts.sheets++;
     for (const item of doc.items) {
       counts.objects++;
       kinds[item.kind] = (kinds[item.kind] || 0) + 1;
       if (isBoard && item.net) nets.add(item.net);
       if (item.kind !== "part") continue;
-      for (const pin of Atrium.pins(item, defs.get(item.def), isBoard ? "pcb" : "schematic")) {
+      for (const pin of Waffle.pins(item, defs.get(item.def), isBoard ? "pcb" : "schematic")) {
         const key = item.ref + "." + pin.number;
         if (isBoard) {
           const net = item.pinNets?.[pin.number] || pin.net || "";
@@ -119,7 +119,7 @@ function difference(before, after) {
 
 function ruleCoverage(doc) {
   const records = doc.sourceRules || [];
-  const result = AtriumRules.sourceReport?.(records, doc);
+  const result = WaffleRules.sourceReport?.(records, doc);
   if (!result) return null;
   assert.equal(result.length, records.length, "source rule records missing from report");
   const counts = {supported:0, partial:0, "source-only":0};
@@ -139,17 +139,17 @@ const sourceFiles = select("source").map(f => ({name:f.name, bytes:read(f)}));
 const initial = importProject(sourceFiles, "use"), {p, info} = initial;
 const board = p.documents.find(d => d.kind === "pcb"), sheets = p.documents.filter(d => d.kind === "schematic");
 const boardInput = sourceFiles.find(f => /\.pcbdoc$/i.test(f.name));
-const unmodified = AtriumIO.read(boardInput.name, boardInput.bytes);
-const streams = AtriumIO.streams(boardInput.bytes);
+const unmodified = WaffleIO.read(boardInput.name, boardInput.bytes);
+const streams = WaffleIO.streams(boardInput.bytes);
 assert.equal(p.documents.filter(d => d.kind === "pcb").length, 1);
 assert(sheets.length && board.items.length && sheets.every(d => d.items.length), "empty or substituted source document");
 const manifest = sourceFiles.find(f => /\.PrjPcb$/i.test(f.name));
-const listed = AtriumIO.read(manifest.name, manifest.bytes).manifest.paths.map(n => path.win32.basename(n).toLowerCase());
+const listed = WaffleIO.read(manifest.name, manifest.bytes).manifest.paths.map(n => path.win32.basename(n).toLowerCase());
 const sourceNames = new Set(sourceFiles.map(f => f.name.toLowerCase()));
 assert(listed.filter(n => /\.(schdoc|pcbdoc)$/i.test(n)).every(n => sourceNames.has(n)), "missing source document named by Altium");
 const missingLibraries = new Set(listed.filter(n => /\.(pcblib|schlib)$/i.test(n) && !sourceNames.has(n))).size;
 const before = inventory(p, initial.report);
-const command = (op, args, body) => JSON.parse(AtriumHeadless(JSON.stringify({op, args}), body));
+const command = (op, args, body) => JSON.parse(WaffleHeadless(JSON.stringify({op, args}), body));
 command("load", {digest:fixture.revision}, JSON.stringify(p));
 const erc = command("erc", {limit:0});
 const results = command("drc", {document_id:board.id, limit:0});
@@ -161,7 +161,7 @@ const silkRuleComparison = SilkControl.compare(p, board, streams, results.rules)
 
 const refs = resources.filter(f => f.role.startsWith("gerber:"));
 const enabled = Object.fromEntries(refs.map(f => f.role.slice(7)).filter(k => /^[A-Z0-9]+$/.test(k)).map(k => [k,true]));
-const F = AtriumFabOutputs, drillOrigin = F.drillOriginFor && fixture.drillOrigin;
+const F = WaffleFabOutputs, drillOrigin = F.drillOriginFor && fixture.drillOrigin;
 const fab = F.build(p, board.id, {date, origin:fixture.origin, layers:enabled, pnp:true, drillDrawing:true,
   ...(drillOrigin ? {drillOrigin} : {})});
 const legacyFrame = F.originFor(fab.model, {...fab.options, origin:fixture.origin === "auto" ? "outline" : fixture.origin});
@@ -192,13 +192,13 @@ if (drillOrigin && drillOrigin !== "shared") {
   sharedDrill = drills(ncReferences, files, offsetFor(fixture.drillOffsetMm), slots, actualFrame).comparison;
 }
 const pnp = fab.files.find(f => f.kind === "pnp");
-const bom = AtriumBOM.report(p, {titleBlock:false, columns:["designator","quantity"], now:date.toISOString()});
-fs.writeFileSync(path.join(scratch, "bom.csv"), AtriumBOM.csv(bom));
+const bom = WaffleBOM.report(p, {titleBlock:false, columns:["designator","quantity"], now:date.toISOString()});
+fs.writeFileSync(path.join(scratch, "bom.csv"), WaffleBOM.csv(bom));
 fs.writeFileSync(path.join(scratch, "pnp.csv"), pnp.content);
 const layerSets = ["composite","assembly-top","drill"];
 if (Object.values(publicationViews).some(pages => Object.values(pages).some(view => view.kind === "assembly-bottom")))
   layerSets.push("assembly-bottom");
-const pdf = AtriumPrint.build(p, {date, documents:[...sheets.map(d => d.id), board.id], layerSets});
+const pdf = WafflePrint.build(p, {date, documents:[...sheets.map(d => d.id), board.id], layerSets});
 fs.writeFileSync(path.join(scratch, "generated.pdf"), pdf.bytes());
 const hasPCBViews = Object.values(publicationViews).some(pages =>
   Object.values(pages).some(view => ["pcb", "negative-plane", "positive-copper"].includes(view.kind)));
@@ -210,7 +210,7 @@ const planeViews = sourceViews.planes.map(({pixels, ...view}, index) => {
   return view;
 });
 
-const ascii = AtriumTranslators.export("altium",initial.model,{provenance:initial.provenance});
+const ascii = WaffleTranslators.export("altium",initial.model,{provenance:initial.provenance});
 const returned = importProject(ascii.files.map(f => ({name:f.name,bytes:f.bytes || new TextEncoder().encode(f.text)})), "keep");
 const recovered = returned.p, back = inventory(recovered, returned.report);
 function archivedCopper(doc) {
@@ -225,8 +225,8 @@ function archivedCopper(doc) {
   const tick = v => Math.round(v/.00000254), point = p => p.map(tick);
   const strokes = doc.items.filter(i => i.sourcePour != null).map(i => {
     const zone = owners.get(i.sourcePour); assert(zone,"hatch stroke lost its editable polygon owner");
-    const arc = Atrium.pathArc(i);
-    const geometry = arc ? [point(arc.c),tick(arc.r),Math.round(arc.start*1e6)%360000000,Math.round(Atrium.arcSweep(arc)*1e6)]
+    const arc = Waffle.pathArc(i);
+    const geometry = arc ? [point(arc.c),tick(arc.r),Math.round(arc.start*1e6)%360000000,Math.round(Waffle.arcSweep(arc)*1e6)]
       : i.points.map(point);
     return JSON.stringify([identity(zone),i.layer,i.net || zone.net,tick(i.width),geometry]);
   }).sort();
@@ -239,7 +239,7 @@ function sourceTotals(report) {
     const quiet = row.notApplicable ? {notApplicable:row.notApplicable} : {};
     const totals = {kept:0,approximated:0,dropped:0,...(row.notApplicable ? {notApplicable:0} : {})};
     let references = 0;
-    for (const ref of AtriumTranslatorRegistry.references(row)) {
+    for (const ref of WaffleTranslatorRegistry.references(row)) {
       assert(ref.source.file && Number.isSafeInteger(ref.count) && ref.count > 0 && Object.hasOwn(totals,ref.status),
         "invalid source reference for "+row.kind);
       totals[ref.status] += ref.count;

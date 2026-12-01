@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 require("../../app/project/drop-receiver.js");
-const D = AtriumDrop;
+const D = WaffleDrop;
 const content = new TextEncoder().encode("%PDF-1.7\nexample");
 const source = (bytes = content) => ({files:[{name:"About PCB.pdf", mime:"application/pdf", size:bytes.length, bytes}]});
 const sheet = {kind:"sheet",id:"selected-sheet",point:[12,-2]};

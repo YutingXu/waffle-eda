@@ -1,11 +1,11 @@
 "use strict";
 // Projects the authored fields needed by a calculation closure. The browser
 // reuses the edit journal, and frozen consumers use the same projection.
-globalThis.AtriumCalculationDesign = (() => {
+globalThis.WaffleCalculationDesign = (() => {
   const G = globalThis;
-  const graph = () => G.AtriumCalculationGraph;
-  const records = () => G.AtriumCalculationRecords;
-  const notes = () => G.AtriumNoteFields;
+  const graph = () => G.WaffleCalculationGraph;
+  const records = () => G.WaffleCalculationRecords;
+  const notes = () => G.WaffleNoteFields;
   const defaultTypes = Object.freeze(["resistor", "capacitor", "inductor"]);
   const folded = s => String(s ?? "").toLowerCase();
   const assignment = /^\s*([\p{L}_][\p{L}\p{N}_]*)\s*=(?!=)/u;
@@ -143,7 +143,7 @@ globalThis.AtriumCalculationDesign = (() => {
       const version = v != null ? JSON.stringify([documentIds, v]) : null;
       if (version != null && version === hierarchyStamp) return;
       const next = new Map();
-      for (const i of G.AtriumHierarchy?.instances?.(project)?.instances || []) {
+      for (const i of G.WaffleHierarchy?.instances?.(project)?.instances || []) {
         if (!next.has(i.doc.id)) next.set(i.doc.id, []);
         next.get(i.doc.id).push(i.parent ? i.id : null);
       }
@@ -171,7 +171,7 @@ globalThis.AtriumCalculationDesign = (() => {
       if (t.detached || t.needsRebind) return {diagnostic: fault("needs-rebind", "Choose a new source for " + name + ".")};
       if (t.docId && !docs.has(t.docId)) return {diagnostic: fault("missing-document", "The source sheet for " + name + " is unavailable.")};
       const doc = docs.get(t.docId || documentId);
-      const r = notes()?.resolve(project, doc, name, t, {instanceId:t.instanceId ?? undefined, describeField:G.AtriumQueryFields?.describe});
+      const r = notes()?.resolve(project, doc, name, t, {instanceId:t.instanceId ?? undefined, describeField:G.WaffleQueryFields?.describe});
       if (!r || r.broken || r.raw == null || r.raw === "") {
         return {diagnostic: fault(r?.code || "broken-reference", "The design field for " + (r?.label || name) + " is unavailable.")};
       }
@@ -348,7 +348,7 @@ globalThis.AtriumCalculationDesign = (() => {
           const key = graph().keyOf(id, block.id, instanceId);
           const clauses = (block.assertions || []).map(a => {
             const rule = ruleOptions.get(watchKey(block.id, a.id));
-            return {id:a.id, enabled:rule?.enabled !== false && rule?.severity !== "off", scopeIssue:G.AtriumCalculationChecks?.scopeDiagnostic(rule),
+            return {id:a.id, enabled:rule?.enabled !== false && rule?.severity !== "off", scopeIssue:G.WaffleCalculationChecks?.scopeDiagnostic(rule),
               key:a.id === block.primaryAssertionId ? key : graph().keyOf(id, block.id, instanceId, a.id)};
           });
           const primary = clauses.find(a => a.key === key);
@@ -475,4 +475,4 @@ globalThis.AtriumCalculationDesign = (() => {
 
   return Object.freeze({create, fieldKey, fieldWatches, watchKey, environmentWatches, registryKey, readable});
 })();
-if (typeof module !== "undefined") module.exports = globalThis.AtriumCalculationDesign;
+if (typeof module !== "undefined") module.exports = globalThis.WaffleCalculationDesign;

@@ -6,7 +6,7 @@
 // caller asks for them (map() returns them by index), never in finishing order, so a parallel
 // run merges exactly as the serial loop would.
 //
-//   const pool = AtriumWorkerPool.get("pour-solve", () => source, {local: task => solve(task)});
+//   const pool = WaffleWorkerPool.get("pour-solve", () => source, {local: task => solve(task)});
 //   pool.run(task, transfer?, progress?) -> Promise<result>  (a free worker, else queued; progress(p) for
 //                               {id, progress} messages the worker posts before its result)
 //   pool.run(task, transfer, progress, original)  original: what local() runs if the job falls back to
@@ -16,16 +16,16 @@
 //   pool.map(tasks)             -> Promise<results[]> in the order of tasks
 //   pool.cancel()               stops the workers of jobs in flight; their promises reject "cancelled"
 //   pool.size, pool.available   (available: workers can start here)
-//   AtriumWorkerPool.script(url) -> Worker for a script file beside the app, started so that it runs
+//   WaffleWorkerPool.script(url) -> Worker for a script file beside the app, started so that it runs
 //                                   from file:// in WKWebView and WebKitGTK too (see script())
-//   AtriumWorkerPool.blobWorker(src) -> one-shot Blob Worker for source text. Its object URL is
+//   WaffleWorkerPool.blobWorker(src) -> one-shot Blob Worker for source text. Its object URL is
 //                                   revoked after 30s even when construction throws; undefined if blocked.
 //
 // Energy: a pool only runs work someone asked for and is waiting on (race to idle; nothing
 // speculative), a worker idle for IDLE_MS is terminated, and nothing spins. Size:
 // navigator.hardwareConcurrency less one for the page (WebKit reports at most 8), at most
 // MAX_WORKERS, at most the cap: setCap(n) (the one power hook), else 2 while
-// AtriumPower.efficient() says to save energy (when that module is loaded). stats() gives the
+// WafflePower.efficient() says to save energy (when that module is loaded). stats() gives the
 // jobs run and the worker time they took (post to reply), so CPU cost can be read beside wall time.
 // Where workers cannot start (headless JavaScriptCore, a host that blocks Blob
 // workers) or a worker fails, the task runs through `local` on this thread instead, after a
@@ -34,11 +34,11 @@
 // Watchdog: a job whose worker posts nothing (no result, no progress) for options.watchdogMs
 // (WATCHDOG_MS by default; 0 turns it off) is taken as hung. Its worker is terminated, the job
 // rejects with an error whose .hung is true (it is not rerun here: the same task would hang this
-// thread), later jobs start a fresh worker, the failure is logged (AtriumDiagnostics, the pool's
+// thread), later jobs start a fresh worker, the failure is logged (WaffleDiagnostics, the pool's
 // name only) and the status bar says so once. A worker that crashes is logged the same way.
 // With options.crash "fail" a crashed job is retried once in a fresh worker and then rejected
 // (error.crashed), never run on this thread; `local` then runs only where no worker can start.
-globalThis.AtriumWorkerPool = (() => {
+globalThis.WaffleWorkerPool = (() => {
   const MAX_WORKERS = 8, IDLE_MS = 10000, EFFICIENT_WORKERS = 2, WATCHDOG_MS = 240000;
   let cap = 0;
   /** @type {Map<string, any>} */
@@ -47,7 +47,7 @@ globalThis.AtriumWorkerPool = (() => {
     const n = Number(globalThis.navigator?.hardwareConcurrency) || 1;
     let limit = MAX_WORKERS;
     if (cap > 0) limit = Math.min(limit, cap);
-    else { try { if (globalThis.AtriumPower?.efficient?.()) limit = Math.min(limit, EFFICIENT_WORKERS); } catch { /* no power module */ } }
+    else { try { if (globalThis.WafflePower?.efficient?.()) limit = Math.min(limit, EFFICIENT_WORKERS); } catch { /* no power module */ } }
     return Math.max(1, Math.min(limit, n - reserved));
   };
   /** Cap every pool at n workers (0: no cap). The hook for power settings. @param {number} n */
@@ -62,12 +62,12 @@ globalThis.AtriumWorkerPool = (() => {
   class Crashed extends Error { constructor(name) { super("The background task " + name + " crashed in two workers."); this.crashed = true; } }
   const told = new Map();
   function report(kind, name) {
-    try { globalThis.AtriumDiagnostics?.record?.(kind, name); } catch { /* no log */ }
+    try { globalThis.WaffleDiagnostics?.record?.(kind, name); } catch { /* no log */ }
     const now = Date.now();
     if (now - (told.get(kind + name) || -Infinity) < 60000) return;
     told.set(kind + name, now);
     try {
-      globalThis.AtriumNavHost?.info?.(kind === "hang" ? "A background task (" + name + ") stopped responding. Waffle restarted it; the editor kept running."
+      globalThis.WaffleNavHost?.info?.(kind === "hang" ? "A background task (" + name + ") stopped responding. Waffle restarted it; the editor kept running."
         : "A background worker (" + name + ") failed; Waffle finished its work on the main thread.");
     } catch { /* no editor */ }
   }
@@ -299,7 +299,7 @@ globalThis.AtriumWorkerPool = (() => {
       if (closed) return Promise.reject(new Cancelled());
       let job;
       const result = new Promise((resolve, reject) => {
-        const recorder = globalThis.AtriumDiagnostics?.performance;
+        const recorder = globalThis.WaffleDiagnostics?.performance;
         const span = recorder?.queue(component, "request");
         job = {id: ++seq, task, transfer, progress, original, resolve, reject, cancelled: false, recorder, span};
         queue.push(job); pump();

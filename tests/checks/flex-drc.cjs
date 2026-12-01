@@ -4,7 +4,7 @@
 // overlapping bend zones, bend lines that cannot fold, and coverlay webs.
 const assert=require("node:assert/strict");
 for(const m of ["model","rules","impedance","stackup","rigid-flex","flex-drc"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const S=AtriumStackup,RF=AtriumRigidFlex,R=AtriumRules,A=Atrium;
+const S=WaffleStackup,RF=WaffleRigidFlex,R=WaffleRules,A=Waffle;
 const TYPES=["flexRouting","flexBuild"];
 
 function board(){

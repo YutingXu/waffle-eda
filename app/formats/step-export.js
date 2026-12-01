@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.AtriumGeometryMaterial && typeof require === "function") require("../pcb/geometry-material.js");
+if (!globalThis.WaffleGeometryMaterial && typeof require === "function") require("../pcb/geometry-material.js");
 // 3D export of the PCB assembly: STEP (ISO 10303-21, AP214 AUTOMOTIVE_DESIGN)
 // for MCAD, and a triangle mesh for the 3D view. No geometry kernel: the
 // board and every generated body is a prism (closed loops of lines and true
@@ -28,15 +28,15 @@ if (!globalThis.AtriumGeometryMaterial && typeof require === "function") require
 // placed under a product named with the designator.
 //
 // Rigid-flex fold (opts.fold: 0 flat .. 1 fully folded, or "flat" / "folded"; needs
-// AtriumFlexFold): bend lines fold in their fold order as in the 3D view. Board, stiffener,
+// WaffleFlexFold): bend lines fold in their fold order as in the 3D view. Board, stiffener,
 // copper and silk prisms are cut along the bend zones. Parts outside every zone move rigidly
 // (their prisms keep exact lines, arcs and holes, written in the folded position); each zone
 // strip becomes a polyhedral solid of planar faces whose chords follow the bend cylinder
 // (opts.foldStep degrees per segment, default 7.5). Components ride the fold at their origin.
 // Holes, cutouts and copper inside a bend zone are omitted with a note.
-if (!globalThis.AtriumBoardShape && typeof require === "function") require("../pcb/board-shape-core.js");
-if (!globalThis.AtriumSTEPImport && typeof require === "function") require("./step-import.js");
-globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, direction: xdir, bounds: boxXform}) {
+if (!globalThis.WaffleBoardShape && typeof require === "function") require("../pcb/board-shape-core.js");
+if (!globalThis.WaffleSTEPImport && typeof require === "function") require("./step-import.js");
+globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, direction: xdir, bounds: boxXform}) {
   const VERSION = "1.0";
   const TAU = 2 * Math.PI, D2R = Math.PI / 180;
   const COLORS = {board: [0.05, 0.33, 0.15], copper: [0.83, 0.68, 0.32], silk: [0.94, 0.94, 0.94], dark: [0.13, 0.13, 0.14], grey: [0.55, 0.55, 0.57]};
@@ -81,7 +81,7 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
       if (!s.c) continue;
       const start = Math.atan2(s.a[1] - s.c[1], s.a[0] - s.c[0]) / D2R;
       const edge = {kind: "arc", center: up(s.c), radius: s.r, start, sweep: sweep(s) / D2R};
-      const points = AtriumGeometryCurves.flatten([edge], tol);
+      const points = WaffleGeometryCurves.flatten([edge], tol);
       for (let i = 1; i < points.length - 1; i++) { out.push(points[i][0], -points[i][1]); info?.push(s); }
     }
     return out;
@@ -108,12 +108,12 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
   // ---------------------------------------------------------------------------
   // Board outline, cutouts, flex regions and drill holes.
   function shapeLoop(contour) {
-    const S = AtriumBoardShape;
+    const S = WaffleBoardShape;
     const segs = [];
     for (const g of contour) {
       if (g.kind === "line") { segs.push(L(up(g.a), up(g.b))); continue; }
       if (g.kind === "ellipseArc") {
-        const pts = AtriumGeometryCurves.flatten([g], 0.005).map(up);
+        const pts = WaffleGeometryCurves.flatten([g], 0.005).map(up);
         for (let i = 1; i < pts.length; i++) segs.push(L(pts[i - 1], pts[i]));
         continue;
       }
@@ -140,7 +140,7 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
     return [{outer: convert(loops[0]), holes: loops.slice(1).map(convert)}];
   }
   function areaPrisms(area, index, z, raw, artwork) {
-    const bands = index ? globalThis.AtriumGeometryMaterial.slice(area, index, z) : [{area, z}];
+    const bands = index ? globalThis.WaffleGeometryMaterial.slice(area, index, z) : [{area, z}];
     if (raw && bands.length === 1 && bands[0].area === area) return [raw];
     return bands.flatMap(({area, z}) => area.flatMap(({outer, holes}) => {
       const loop = shapeLoop(outer);
@@ -151,7 +151,7 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
   }
   const resolvedPrisms = (p, index) => areaPrisms(resolvedArea(p.loops), index, [p.z0, p.z1], p);
   function boardShape(doc, notes) {
-    const BS = globalThis.AtriumBoardShape;
+    const BS = globalThis.WaffleBoardShape;
     let shape = null;
     try { shape = BS?.current ? BS.current(doc, {fitArcs: true}) : BS?.fresh(doc); } catch { shape = null; }
     let outer = null, exact = false;
@@ -171,13 +171,13 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
     if (!outer && Array.isArray(doc.outline) && doc.outline.length >= 3) outer = polyLoop(doc.outline.map(up));
     if (!outer) {
       notes.push("The board has no closed outline; a rectangle around the design extents was used.");
-      const b = globalThis.Atrium?.docBounds?.(doc, new Map()) || [0, 0, 50, 50];
+      const b = globalThis.Waffle?.docBounds?.(doc, new Map()) || [0, 0, 50, 50];
       outer = polyLoop([[b[0] - 1, -b[1] + 1], [b[2] + 1, -b[1] + 1], [b[2] + 1, -b[3] - 1], [b[0] - 1, -b[3] - 1]]);
     }
     return {shapes: [{outer: orient(outer, true), cutouts}, ...islands], exact};
   }
   function boardBores(project, doc, defs, datum, o, notes) {
-    const material = globalThis.AtriumGeometryMaterial, all = [], substrate = [], through = [], shaped = [];
+    const material = globalThis.WaffleGeometryMaterial, all = [], substrate = [], through = [], shaped = [];
     const report = (pad, parent, hit, reason) => { if (pad) o.holeResult?.(pad, parent, hit, reason); };
     function emit(bore, {at, via, pad, parent}) {
       const hit = {x: at[0], y: -at[1], d: bore.cutter.diameter, plated: bore.plated, via, bore};
@@ -203,12 +203,12 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
         const {owner, member} = bore.key;
         const id = owner.documentId, d = docs.get(id), item = items.get(id + "\0" + owner.id);
         const parent = item?.kind === "part" ? item : null;
-        const pad = parent ? globalThis.AtriumPCBAppearance.readDefinition(defs, parent.def, d)?.footprint?.pads?.[Number(member[1])] : item;
+        const pad = parent ? globalThis.WafflePCBAppearance.readDefinition(defs, parent.def, d)?.footprint?.pads?.[Number(member[1])] : item;
         const box = bore.cutter.kind === "slot" ? material.cutterBounds(bore) : null;
         const at = box ? [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2] : bore.cutter.at;
         emit(bore, {at, via: bore.operation === "backdrill" || !!bore.treatment, pad, parent});
       }
-      const diagnostics = globalThis.AtriumGeometryReceipts?.drillDiagnostics?.(view) ?? view.diagnostics();
+      const diagnostics = globalThis.WaffleGeometryReceipts?.drillDiagnostics?.(view) ?? view.diagnostics();
       for (const diagnostic of diagnostics) if (/^unknown-.*drill-depth$|^unknown-bore-depth$/.test(diagnostic.code)) {
         notes.add("Unresolved physical drill depth on " + (diagnostic.owner.id || diagnostic.owner.documentId) +
           " (" + [...diagnostic.member, diagnostic.code].join("/") + ").");
@@ -227,7 +227,7 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const edges = [];
     for (const {outline, cutouts} of rings) for (const r of [outline, ...cutouts])
       for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length; edges.push([[r[i],r[i+1]],[r[j],r[j+1]]]); }
-    const spatial = globalThis.AtriumSpatial, edgeIndex = spatial.create(edges, Atrium.bounds);
+    const spatial = globalThis.WaffleSpatial, edgeIndex = spatial.create(edges, Waffle.bounds);
     const kept = [], seenHole = new Set(), hc = 2.5;
     // Keep first-admitted holes in the same coarse neighbourhood as the shell check.
     const admitted = spatial.create([], ({x,y}) => {
@@ -240,7 +240,7 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
       const body = bodyOf(h);
       if (body < 0) { outside++; continue; }
       const {x,y} = h;
-      if (edgeIndex.query([x-r-gap,y-r-gap,x+r+gap,y+r+gap]).some(([a,b]) => Atrium.nearSegment([x,y],a,b) < r + gap)) {
+      if (edgeIndex.query([x-r-gap,y-r-gap,x+r+gap,y+r+gap]).some(([a,b]) => Waffle.nearSegment([x,y],a,b) < r + gap)) {
         edge++; continue;
       }
       const k = Math.round(h.x * 1e4) + "," + Math.round(h.y * 1e4);
@@ -257,13 +257,13 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
     if (overlap) notes.push(overlap + " overlapping or duplicate drill hole" + (overlap === 1 ? " was" : "s were") + " omitted.");
     return {holes: kept, byBody};
   }
-  // Rigid-flex regions (AtriumStackup.regionsResolved / rigid-flex.js). Each
+  // Rigid-flex regions (WaffleStackup.regionsResolved / rigid-flex.js). Each
   // region becomes its own flat body at its substack's height; stiffeners are
   // extra solids. z in the resolved data is measured down from the top of the
   // master stack, so z_up = t - z.
   function flexRegions(doc, defs, t, notes) {
-    const S = globalThis.AtriumStackup;
-    if (typeof S?.regionsResolved !== "function" || !globalThis.AtriumRigidFlex) return null;
+    const S = globalThis.WaffleStackup;
+    if (typeof S?.regionsResolved !== "function" || !globalThis.WaffleRigidFlex) return null;
     let R;
     try { R = S.regionsResolved(doc, defs); } catch (e) { notes.push("Rigid-flex regions could not be resolved: " + e.message); return null; }
     const list = Array.isArray(R) ? R : R?.regions;
@@ -406,11 +406,11 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
       triangulate(rings, true);
       return [loops];
     } catch (e) {
-      if (!(e instanceof TriangulationError) || !globalThis.AtriumPolygonPour?.boolean) throw e;
+      if (!(e instanceof TriangulationError) || !globalThis.WafflePolygonPour?.boolean) throw e;
       // A region or a font outline can carry shared hole edges or paths that
       // go out and back between islands. Resolve the filled area before
       // making solid faces. Explicit holes subtract from the entire outer fill.
-      const islands = AtriumPolygonPour.boolean([rings.slice(0, 1), rings.slice(1)], ([outer, holes]) => outer !== 0 && holes === 0, 1e7);
+      const islands = WafflePolygonPour.boolean([rings.slice(0, 1), rings.slice(1)], ([outer, holes]) => outer !== 0 && holes === 0, 1e7);
       if (!islands.length) throw e;
       return islands.flatMap(({outline, holes}) => {
         const clean = [polyLoop(outline), ...holes.map(polyLoop)];
@@ -499,7 +499,7 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
     // the identity. A catalogue GUID alone can be reused for different geometry.
     const key = asset.zlib || asset.stepText, hit = parsedAssets.get(key);
     if (hit && hit.text.length <= remaining) return hit;
-    const text = asset.stepText || globalThis.AtriumImportFormats?.stepText(asset);
+    const text = asset.stepText || globalThis.WaffleImportFormats?.stepText(asset);
     if (!text) throw Error("The STEP decoder is unavailable.");
     if (text.length > Math.min(remaining, MODEL_LIMITS.bytes)) throw Error("The STEP body exceeds the model or board byte limit.");
     const data = readModel(text), size = (key.length + text.length) * 2 + data.list.length * 256;
@@ -534,14 +534,14 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
     return view;
   }
   function datumOf(doc, defs, view) {
-    const material = globalThis.AtriumGeometryMaterial;
+    const material = globalThis.WaffleGeometryMaterial;
     return view ? material.datumFromLayers(view.layers) : material.datum(doc, defs);
   }
   function model(project, requested, opts) {
     const o = settle(opts), doc = boardFor(project, requested), defs = new Map((project.library || []).map(d => [d.id, d]));
     const notes = [], noteSet = new Set(), note = m => { if (!noteSet.has(m)) { noteSet.add(m); notes.push(m); } };
     notes.add = note;
-    const material = globalThis.AtriumGeometryMaterial;
+    const material = globalThis.WaffleGeometryMaterial;
     const view = checkedView(doc, o.geometryView), needsBores = o.holes !== false || o.copper;
     const datum = datumOf(doc, defs, view);
     const regions = flexRegions(doc, defs, datum.nominal, notes), substrate = datum.substrate;
@@ -553,14 +553,14 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const throughSet = new Set(through.map(h => h.bore)), other = substrateBores.filter(b => !throughSet.has(b));
     const rings = o.holes !== false && (through.length || shaped.length) ?
       shapes.map(({outer, cutouts}) => ({outline: flattenLoop(outer, .002), cutouts: cutouts.map(c => flattenLoop(c, .002))})) : [];
-    const bodyOf = ({x,y}) => rings.findIndex(({outline,cutouts}) => AtriumGeometry.inFlatRing(x,y,outline) &&
-      !cutouts.some(c => AtriumGeometry.inFlatRing(x,y,c)));
+    const bodyOf = ({x,y}) => rings.findIndex(({outline,cutouts}) => WaffleGeometry.inFlatRing(x,y,outline) &&
+      !cutouts.some(c => WaffleGeometry.inFlatRing(x,y,c)));
     const {holes, byBody} = rings.length ? screenHoles(through, rings, bodyOf, notes) : {holes: [], byBody: shapes.map(() => [])};
     const bodies = [];
     const drillLoops = hs => hs.map(h => circleLoop([h.x, h.y], h.d / 2, false));
     if (regions) {
       const flat = regions.map(r => flattenLoop(r.loop, 0.005));
-      const assign = (x, y) => flat.findIndex(f => AtriumGeometry.inFlatRing(x, y, f));
+      const assign = (x, y) => flat.findIndex(f => WaffleGeometry.inFlatRing(x, y, f));
       function addRegion(r, name, outer, cutouts, hs) {
         const loops = [outer, ...cutouts, ...drillLoops(hs)];
         bodies.push({name, flex: r.flex, prism: {loops, z0: r.z0, z1: r.z1}, holes: hs.length});
@@ -596,7 +596,7 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
       bores: all, cutouts: profile.cutouts.length, exact};
 
     const parts = [], models = new Map();
-    const PCB = globalThis.AtriumPCBAppearance, land = globalThis.AtriumResolvedLand;
+    const PCB = globalThis.WafflePCBAppearance, land = globalThis.WaffleResolvedLand;
     const copperLayers = [...datum.copper.keys()];
     // Model and standoff offsets are relative to the component's seating face.
     // Flat footprints with a land sit at the outside surface of that foil.
@@ -670,7 +670,7 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
         const target = linked?.assetId ? bodyAssets.get(linked.assetId) : linked;
         const a = canonicalAsset(target, sourceId);
         if (!a) { note("Unresolved STEP body " + (target?.file || b.modelId) + " was omitted."); continue; }
-        const angle = theta + sign * b.angle * D2R, at = globalThis.Atrium.world([b.at[0], sign * b.at[1]], owner);
+        const angle = theta + sign * b.angle * D2R, at = globalThis.Waffle.world([b.at[0], sign * b.at[1]], owner);
         const pl = placement([at[0], -at[1], originZ], [0, 0, bottom ? -1 : 1], dir(angle));
         const inner = eulerPlacement([0, 0, b.dz], b.rotation);
         let decoded = null;
@@ -684,10 +684,10 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
     }
     // Assembly variants: o.variant (id or name; null or "" for the base design; default the active
     // variant) decides which parts are fitted, unless the caller passes its own include hook.
-    if (typeof o.include !== "function" && globalThis.AtriumVariants) o.include = AtriumVariants.includer(project, o.variant);
+    if (typeof o.include !== "function" && globalThis.WaffleVariants) o.include = WaffleVariants.includer(project, o.variant);
     if (o.components !== false) {
       if (doc.bodies3d?.length) importedBodies(doc.bodies3d, null, {id: doc.id, ref: "Board body", name: "Board body", def: doc.id});
-      const rules=globalThis.AtriumRules;
+      const rules=globalThis.WaffleRules;
       const heightRule=rules?.stored(doc,project)?.list?.some(r=>r.type==="componentHeight"&&r.enabled)?rules.resolver(doc,{project}):null;
       for (const i of doc.items || []) {
         if (i.kind !== "part") continue;
@@ -733,7 +733,7 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
           }
         }
         if (o.generated === false) continue;
-        const b = bodyLoop(globalThis.Atrium.pcbMirror.placed(i, fp).footprint);
+        const b = bodyLoop(globalThis.Waffle.pcbMirror.placed(i, fp).footprint);
         if (!b) { note("Components without pads or a body outline were omitted."); continue; }
         const h = paramHeight(i, def) ?? heightRule?.("componentHeight",{component:i.ref,layer:i.layer||"Top",at:[i.x,i.y]})?.preferred ?? packageHeight(i, def);
         const pl = placement([i.x, -i.y, seatingZ(side, i, fp)], [0, 0, 1], ref);
@@ -774,16 +774,16 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
     if (!o.copper && !o.silk) return null;
     if (o.geometryView) return {view:o.geometryView};
     try {
-      if ((!globalThis.AtriumFabOutputs || !globalThis.AtriumResolvedGeometry) && typeof require === "function") {
-        if (!globalThis.AtriumLazy) require("../lazy.js");
-        const service = globalThis.AtriumFabOutputs ? "AtriumResolvedGeometry" : "AtriumFabOutputs";
-        for (const path of globalThis.AtriumLazy.files([service])) require("../" + path);
+      if ((!globalThis.WaffleFabOutputs || !globalThis.WaffleResolvedGeometry) && typeof require === "function") {
+        if (!globalThis.WaffleLazy) require("../lazy.js");
+        const service = globalThis.WaffleFabOutputs ? "WaffleResolvedGeometry" : "WaffleFabOutputs";
+        for (const path of globalThis.WaffleLazy.files([service])) require("../" + path);
       }
-      if (globalThis.AtriumGeometryReceipts?.requiresRuleQuery(project, doc) && typeof require === "function") {
-        for (const path of globalThis.AtriumLazy.files(["AtriumDesignQuery", "AtriumQueryExchange"])) require("../" + path);
+      if (globalThis.WaffleGeometryReceipts?.requiresRuleQuery(project, doc) && typeof require === "function") {
+        for (const path of globalThis.WaffleLazy.files(["WaffleDesignQuery", "WaffleQueryExchange"])) require("../" + path);
       }
-      if (globalThis.AtriumFabOutputs && globalThis.AtriumResolvedGeometry)
-        return globalThis.AtriumFabOutputs.stepArtwork(project, doc, o.fab);
+      if (globalThis.WaffleFabOutputs && globalThis.WaffleResolvedGeometry)
+        return globalThis.WaffleFabOutputs.stepArtwork(project, doc, o.fab);
       note("Copper and silkscreen need the fabrication outputs module.");
     } catch (error) { note("Copper and silkscreen could not be analysed: " + error.message); }
     return null;
@@ -793,7 +793,7 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
     if (!artwork) return {layers, layerWarnings};
     const {view, copper} = artwork;
     const requested = o.layerKeys ? new Set(o.layerKeys) : null;
-    const material = globalThis.AtriumGeometryMaterial;
+    const material = globalThis.WaffleGeometryMaterial;
     const index = o.copper && bores.length ? material.cutterIndex(bores) : null;
 
     function* add(name, key, kind, side, color, z) {
@@ -854,7 +854,7 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
   // Rigid-flex fold (see the header). t in (0, 1].
   const foldOf = f => f === "folded" ? 1 : f === "flat" || f == null || f === false ? 0 : Math.max(0, Math.min(1, +f || 0));
   function applyFold(doc, defs, t, board, parts, layers, notes, o) {
-    const F = globalThis.AtriumFlexFold, RF = globalThis.AtriumRigidFlex;
+    const F = globalThis.WaffleFlexFold, RF = globalThis.WaffleRigidFlex;
     if (!F?.hasBends?.(doc) || !RF) { if (F == null && doc?.stackup?.bends?.length) notes.add("The fold needs the rigid-flex fold module; the board was exported flat."); return; }
     let P;
     try { P = F.plan(doc, defs, {thickness: board.thickness}); } catch (e) { notes.add("The fold could not be planned (" + e.message + "); the board was exported flat."); return; }
@@ -907,7 +907,7 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
       return hit;
     }
     const inside = (q, l) => { const pts = flattenLoop(l, 0.005), ring = []; for (const p of q) ring.push(p[0], -p[1]);
-      for (let i = 0; i < pts.length; i += 2) { if (!AtriumGeometry.inFlatRing(pts[i], pts[i + 1], ring)) return false; for (let j = 0; j < ring.length; j += 2) { const k = (j + 2) % ring.length; if (Atrium.nearSegment([pts[i], pts[i + 1]], [ring[j], ring[j + 1]], [ring[k], ring[k + 1]]) < 1e-4) return false; } }
+      for (let i = 0; i < pts.length; i += 2) { if (!WaffleGeometry.inFlatRing(pts[i], pts[i + 1], ring)) return false; for (let j = 0; j < ring.length; j += 2) { const k = (j + 2) % ring.length; if (Waffle.nearSegment([pts[i], pts[i + 1]], [ring[j], ring[j + 1]], [ring[k], ring[k + 1]]) < 1e-4) return false; } }
       return true; };
     // Folded solids of one flat prism body.
     function foldPrism(prism, name, extra) {
@@ -1101,9 +1101,9 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const shared = new Map();
     for (const p of m.parts) {
       let key, prism;
-      // A tessellated STEP model (opts.modelMesh(text) -> AtriumSTEPImport result): one part per colour.
+      // A tessellated STEP model (opts.modelMesh(text) -> WaffleSTEPImport result): one part per colour.
       const tm = p.source !== "model" ? null : typeof opt.modelMesh === "function" ? opt.modelMesh(p.model.asset || p.model.text, p.model.text)
-        : p.model.asset && p.model.text ? globalThis.AtriumSTEPImport?.ensure(p.model.text) : null;
+        : p.model.asset && p.model.text ? globalThis.WaffleSTEPImport?.ensure(p.model.text) : null;
       if (tm?.parts?.length && p.model.asset) {
         // STEP geometry is shared by every placement. Only its instance matrix
         // changes on a move, board-side flip or fold.
@@ -1497,7 +1497,7 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const t0 = now(), base = m.name.replace(/[\\/:*?"<>|\x00-\x1f]/g, "-").trim() || "Board";
     const counts = {holes: m.board.holes.length, parts: m.parts.length, layers: m.layers.length};
     if (opts.format === "glb") {
-      const modelMesh = opts.modelMesh || ((asset, text) => typeof asset === "object" && text ? globalThis.AtriumSTEPImport?.ensure(text) : null);
+      const modelMesh = opts.modelMesh || ((asset, text) => typeof asset === "object" && text ? globalThis.WaffleSTEPImport?.ensure(text) : null);
       const meshed = mesh(m, {...opts, modelMesh}), data = glb(meshed, {name: m.name});
       opts.meshResult?.(meshed);
       return {name: base + ".glb", data, notes: m.notes, stats: {...meshed.stats, ...counts, bytes: data.length, ms: Math.round((now() - t0) * 10) / 10}};
@@ -1537,33 +1537,33 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
     };
     checkCancelled();
     if ((opts.copper || opts.silk) && !opts.geometryView) {
-      const L = globalThis.AtriumLazy;
-      if (!globalThis.AtriumFabOutputs || !globalThis.AtriumResolvedGeometry)
-        await L?.need("AtriumFabOutputs");
-      if (globalThis.AtriumGeometryReceipts?.requiresRuleQuery(project, boardFor(project, doc)))
-        await L?.need(["AtriumDesignQuery", "AtriumQueryExchange"]);
+      const L = globalThis.WaffleLazy;
+      if (!globalThis.WaffleFabOutputs || !globalThis.WaffleResolvedGeometry)
+        await L?.need("WaffleFabOutputs");
+      if (globalThis.WaffleGeometryReceipts?.requiresRuleQuery(project, boardFor(project, doc)))
+        await L?.need(["WaffleDesignQuery", "WaffleQueryExchange"]);
     }
     checkCancelled();
     const m = model(project, doc, {...opts, deferBodyModels: true});
     if (!m.parts.some(p => p.model?.asset)) return buildModel(m, opts);
-    const I = globalThis.AtriumSTEPImport || await globalThis.AtriumLazy?.need("AtriumSTEPImport");
+    const I = globalThis.WaffleSTEPImport || await globalThis.WaffleLazy?.need("WaffleSTEPImport");
     const serializable = values => Object.fromEntries(Object.entries(values).filter(([key, value]) => key !== "geometryView" && typeof value !== "function"));
     m.options = serializable(m.options);
     const options = serializable(opts);
     let worker;
     try {
       if (I && typeof Worker === "function" && typeof DecompressionStream === "function" && globalThis.URL?.createObjectURL) {
-        const src = '"use strict";globalThis.AtriumGeometryCurves=' + AtriumGeometryCurves.source() +
-          ';const F=(' + I.core.toString() + '),A=(' + AtriumGeometry.createAffine3D.toString() + ')(),S=(' + createSTEP.toString() + ')(F,A),decode=' + I.decodeAsset.toString() +
+        const src = '"use strict";globalThis.WaffleGeometryCurves=' + WaffleGeometryCurves.source() +
+          ';const F=(' + I.core.toString() + '),A=(' + WaffleGeometry.createAffine3D.toString() + ')(),S=(' + createSTEP.toString() + ')(F,A),decode=' + I.decodeAsset.toString() +
           (opts.format === "glb" ? ',C=F();' : ',C=null;') +
           'onmessage=async({data})=>{try{const r=await S.resolveBodyGeometry(data.m,data.options,decode,C);delete r.text;postMessage({r},r.data?.buffer?[r.data.buffer]:[])}catch(e){postMessage({error:e.message})}};';
-        worker = (globalThis.AtriumWorkerPool && AtriumWorkerPool.blobWorker(src)); // keeps the URL alive while the worker loads
+        worker = (globalThis.WaffleWorkerPool && WaffleWorkerPool.blobWorker(src)); // keeps the URL alive while the worker loads
       }
     } catch { /* no worker on this host */ }
     if (!worker) {
       const decode = async (a, limit) => {
         await new Promise(done => setTimeout(done, 0));
-        const text = a.stepText || globalThis.AtriumImportFormats?.stepText(a);
+        const text = a.stepText || globalThis.WaffleImportFormats?.stepText(a);
         if (typeof text !== "string" || text.length > limit) throw Error("STEP body exceeds the output limit.");
         return text;
       };
@@ -1591,7 +1591,7 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const project = ctx.project, boards = project.documents.filter(d => d.kind === "pcb");
     let doc = ctx.doc?.kind === "pcb" ? ctx.doc : boards[0];
     if (!doc) { ctx.info?.("Open a board layout first."); return; }
-    const el = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
+    const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
     const d = el("dialog", null, "work-dialog ui-dialog fab-dialog step-dialog"); d.setAttribute("aria-label", "Export 3D model");
     const controller = new AbortController();
     d.onclose = () => { controller.abort(); d.remove(); };
@@ -1612,11 +1612,11 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
     fmt.add(new Option("STEP AP214 (.step)", "step")); fmt.add(new Option("glTF binary (.glb)", "glb"));
     fmt.value = o.format === "glb" ? "glb" : "step"; fmt.onchange = () => { o.format = fmt.value; };
     { const l = el("label", null, "work-row fab-row"); l.append(el("span", "Format"), fmt, el("small", "STEP for MCAD; glTF for viewers and renderers")); rows.append(l); }
-    const variantList = globalThis.AtriumVariants?.list(project) || [];
+    const variantList = globalThis.WaffleVariants?.list(project) || [];
     if (variantList.length) {
       const s = el("select", null, "ui-field"); s.setAttribute("aria-label", "Assembly variant");
       s.add(new Option("Base design", "")); for (const v of variantList) s.add(new Option(v.name, v.id));
-      const act = AtriumVariants.find(project, project.activeVariant);
+      const act = WaffleVariants.find(project, project.activeVariant);
       s.value = act ? act.id : "";
       o.variant = s.value; s.onchange = () => { o.variant = s.value; };
       const l = el("label", null, "work-row fab-row"); l.append(el("span", "Variant"), s, el("small", "Not-fitted parts are left out")); rows.append(l);
@@ -1625,9 +1625,9 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const foldRow = el("label", null, "work-row fab-row"), foldSel = el("select", null, "ui-field"); foldSel.setAttribute("aria-label", "Fold state");
     const foldHint = el("small", "Bend zones become planar-faced segments; components ride the fold");
     function syncFold() {
-      const has = !!globalThis.AtriumFlexFold?.hasBends?.(doc), keep = foldSel.value;
+      const has = !!globalThis.WaffleFlexFold?.hasBends?.(doc), keep = foldSel.value;
       foldRow.hidden = !has; foldSel.replaceChildren(new Option("Flat", "0"), new Option("Folded", "1"));
-      const v3 = [...(globalThis.Atrium3D?.viewers?.values?.() || [])].find(x => !x.closed && x.doc?.() === doc), t = v3?.foldState?.() || 0;
+      const v3 = [...(globalThis.Waffle3D?.viewers?.values?.() || [])].find(x => !x.closed && x.doc?.() === doc), t = v3?.foldState?.() || 0;
       if (t > 0 && t < 1) foldSel.add(new Option("As in the 3D view (" + Math.round(t * 100) + " %)", String(t)));
       foldSel.value = [...foldSel.options].some(x => x.value === keep) ? keep : t > 0 ? String(t) : "0";
       o.fold = has ? +foldSel.value : 0;
@@ -1652,9 +1652,9 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
       if (busy) return; busy = true; go.disabled = true; status.textContent = "Generating…";
       try {
         Object.assign(remembered, o);
-        const client = await globalThis.AtriumLazy.need("AtriumTranslatorClient");
+        const client = await globalThis.WaffleLazy.need("WaffleTranslatorClient");
         const {files, details} = await client.export(o.format === "glb" ? "glb" : "step", project,
-          {...o, documentId:doc.id, signal:controller.signal, provenance:globalThis.AtriumImportReports?.provenance()});
+          {...o, documentId:doc.id, signal:controller.signal, provenance:globalThis.WaffleImportReports?.provenance()});
         if (controller.signal.aborted) return;
         const r = {...details, name:files[0].name, data:files[0].text ?? files[0].bytes};
         status.textContent = "";
@@ -1671,7 +1671,7 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
     foot.append(btn("Cancel", () => d.close()), go);
     const title = el("h2", "Export 3D STEP");
     d.append(title, el("p", "The board with its holes and cutouts, and the components, as a 3D model for MCAD enclosure work.", "fab-hint"), rows, status, foot);
-    globalThis.AtriumShell.adoptDialog(d, {title, body: rows, actions: foot, defaultAction: false});
+    globalThis.WaffleShell.adoptDialog(d, {title, body: rows, actions: foot, defaultAction: false});
     document.body.append(d);
     d.showModal();
     return d;
@@ -1679,4 +1679,4 @@ globalThis.AtriumSTEP = (function createSTEP(coreFactory, {point: xform, directi
 
   return Object.freeze({VERSION, DEFAULTS, COLORS, model, layersFor, layerStepsFor, mesh, step, glb, export: exportSTEP, build, buildModel, buildAsync, resolveBodyGeometry, open, parse, parseBody, readModel, triangulate,
     loopArea, circleLoop, flattenLoop, packageHeight, paramHeight, parseLength, eulerPlacement});
-})(globalThis.AtriumSTEPImport.core, globalThis.AtriumGeometry.affine3D);
+})(globalThis.WaffleSTEPImport.core, globalThis.WaffleGeometry.affine3D);

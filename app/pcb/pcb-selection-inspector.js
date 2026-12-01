@@ -4,24 +4,24 @@
 // chips; on boards also side, copper fields, the rule clamp, Find Similar and snap. Pulled in by
 // the first selected object, after the host and model are ready. One implementation serves sheets
 // and boards, so a schematic multi-selection edits the same way a board one does.
-globalThis.AtriumPCBSelectionInspector = (() => {
+globalThis.WafflePCBSelectionInspector = (() => {
   // Plural kind names for schematic objects (boards use pcb-edit's LABELS).
   const SCH_LABELS = {part: "Components", wire: "Wires", bus: "Buses", busentry: "Bus entries", netlabel: "Net labels", power: "Power ports",
     port: "Ports", offsheet: "Off sheet connectors", junction: "Junctions", sheetsymbol: "Sheet symbols", sheetentry: "Sheet entries",
     text: "Texts", note: "Notes", textframe: "Text frames", noerc: "No ERC markers", line: "Lines", rect: "Rectangles", arc: "Arcs", polygon: "Polygons", image: "Images"};
   function install(ctx, {el, button, isBottom, LABELS, plural, guardLocked, changeSnap}) {
-    const {isLocked, applyLock, lockPlan, applyFlip, flipPlan, unionOf, sharedFields, applyField, ruleCheck, VARIES, similarProps, findSimilar, snapPrefs} = globalThis.AtriumPCBEdit;
+    const {isLocked, applyLock, lockPlan, applyFlip, flipPlan, unionOf, sharedFields, applyField, ruleCheck, VARIES, similarProps, findSimilar, snapPrefs} = globalThis.WafflePCBEdit;
     // ---------- Properties
     // Locked is a switch: it applies at once. A mixed selection shows it off until every object is locked.
     function lockToggle(parent, items) {
       const all = items.every(isLocked), some = items.some(isLocked);
-      const box = AtriumNavCommon.appendSwitchRow(parent, "Locked", all, on => { const ids = items.map(i => i.id); ctx.edit(() => applyLock(ctx.doc(), lockPlan(ctx.doc(), ids, on)), undefined, items); });
+      const box = WaffleNavCommon.appendSwitchRow(parent, "Locked", all, on => { const ids = items.map(i => i.id); ctx.edit(() => applyLock(ctx.doc(), lockPlan(ctx.doc(), ids, on)), undefined, items); });
       box.indeterminate = some && !all; return box;
     }
     const kindLabel = kind => (ctx.pcb() ? LABELS[kind] : SCH_LABELS[kind]) || kind;
     // group(key) (editor.js): the named Properties group a row belongs to; without it every row stays in the object's section.
     function inspectItem(section, item, group = /** @param {string} _key */ _key => section) {
-      const ui = globalThis.AtriumNavHost.ui;
+      const ui = globalThis.WaffleNavHost.ui;
       const placed = ctx.pcb() && item.kind === "part" && ctx.defs().get(item.def)?.footprint, at = placed ? group("Placement") : section;
       if (placed) {
         const go = () => {
@@ -50,7 +50,7 @@ globalThis.AtriumPCBSelectionInspector = (() => {
       if (item.kind === "track" || item.kind === "pad" || item.kind === "via") copperFields(section, item, group);
     }
     function copperFields(s, item, group) {
-      const {field, row} = globalThis.AtriumNavHost.ui, {inspect, info, len} = ctx;
+      const {field, row} = globalThis.WaffleNavHost.ui, {inspect, info, len} = ctx;
       const edit = fn => ctx.edit(fn, undefined, [item]);
       const d = ctx.doc(), defs = ctx.defs(), project = ctx.project(), selVer = ctx.selectionVersion?.();
       const unitLabel = name => name + " (" + ctx.unit() + ")";
@@ -64,7 +64,7 @@ globalThis.AtriumPCBSelectionInspector = (() => {
           if (changed && accepted !== false && !item.locked && item.width === v) {
             const sameSel = ctx.doc() === d && (selVer == null || ctx.selectionVersion?.() === selVer);
             const args = sameSel ? {width:v} : {width:v, ids:[item.id], ...(ctx.doc() !== d ? {documentId:d.id} : {})};
-            globalThis.AtriumMacros?.recordCurrent("butter.macros.set-track-width", args, {changed:1}, "write");
+            globalThis.WaffleMacros?.recordCurrent("butter.macros.set-track-width", args, {changed:1}, "write");
           }
           return accepted;
         },{length:true,min:.001,key:"width"});
@@ -82,7 +82,7 @@ globalThis.AtriumPCBSelectionInspector = (() => {
       if(item.kind==="via"||item.kind==="pad")field(s,"Net",item.net||"",v=>edit(()=>item.net=v),{allowEmpty:true});
       if(item.kind==="pad")padFields(s,item,edit,unitLabel);
       if(item.kind!=="via")return;
-      const VS=globalThis.AtriumViaStack;
+      const VS=globalThis.WaffleViaStack;
       if(!VS){
         field(s,unitLabel("Diameter"),item.diameter,v=>{if(v<=item.drill){info("Diameter must exceed drill size.");inspect();return;}edit(()=>item.diameter=v);},{length:true,min:.001,key:"diameter"});
         field(s,unitLabel("Drill"),item.drill,v=>{if(v>=item.diameter){info("Drill size must be smaller than the diameter.");inspect();return;}edit(()=>item.drill=v);},{length:true,min:.001,key:"drill"});
@@ -92,17 +92,17 @@ globalThis.AtriumPCBSelectionInspector = (() => {
     }
     // A pad's mask and paste openings and its plating, in place (blank follows the design rules).
     function padFields(s,item,edit,unitLabel){
-      const {field}=globalThis.AtriumNavHost.ui,smd=!(item.drill>0),outer=item.layer==="Top"||item.layer==="Bottom",first=s.lastChild;
+      const {field}=globalThis.WaffleNavHost.ui,smd=!(item.drill>0),outer=item.layer==="Top"||item.layer==="Bottom",first=s.lastChild;
       const expansion=(key,label,title)=>{
         const input=field(s,unitLabel(label),item[key],v=>edit(()=>{if(v==null)delete item[key];else item[key]=v;}),{length:true,allowEmpty:true,key});
         input.placeholder="Rule";input.title=title;
       };
       expansion("maskExpansion","Mask expand","Blank follows the solder mask rule. A signed length grows or shrinks the opening on each edge.");
       if(smd&&outer){
-        AtriumNavCommon.appendSwitchRow(s,"Paste",!item.noPaste,on=>edit(()=>{if(on)delete item.noPaste;else item.noPaste=true;}));
+        WaffleNavCommon.appendSwitchRow(s,"Paste",!item.noPaste,on=>edit(()=>{if(on)delete item.noPaste;else item.noPaste=true;}));
         if(!item.noPaste)expansion("pasteExpansion","Paste expand","Blank follows the paste mask rule. A signed length grows or shrinks the stencil opening on each edge.");
       }
-      if(!smd)AtriumNavCommon.appendSwitchRow(s,"Plated",item.plated!==false,on=>edit(()=>{if(on)delete item.plated;else item.plated=false;}));
+      if(!smd)WaffleNavCommon.appendSwitchRow(s,"Plated",item.plated!==false,on=>edit(()=>{if(on)delete item.plated;else item.plated=false;}));
       // After the pad's size and hole (the board drawing adds those when the fields land in the section).
       const rows=[];for(let n=first?first.nextSibling:s.firstChild;n;n=n.nextSibling)rows.push(n);
       queueMicrotask(()=>{const host=rows[0]?.parentElement;if(host)host.append(...rows);});
@@ -111,14 +111,14 @@ globalThis.AtriumPCBSelectionInspector = (() => {
     // protection and back-drill. Each change is one undo step and detaches the via from its template, as
     // the Via Stack dialog does; Cross-section… keeps the drawing and the per-layer land shapes.
     function viaStackSection(itemSection,item,VS){
-      const {field,row,section}=globalThis.AtriumNavHost.ui,{inspect,info}=ctx;
+      const {field,row,section}=globalThis.WaffleNavHost.ui,{inspect,info}=ctx;
       const d=ctx.doc(),defs=ctx.defs(),project=ctx.project(),keys=VS.keysOf(d,item,defs),mode=VS.modeOf(item);
       // Its own section after the via's: the fields may be built in a fragment that lands in the via's section.
       const s=section(itemSection,"Via Stack");s.classList.add("pcb-via-stack");
       queueMicrotask(()=>{const host=s.parentElement?.closest(".inspect-section");if(host)host.after(s);});
       const unitLabel=name=>name+" ("+ctx.unit()+")";
       const change=fn=>ctx.edit(()=>{fn();delete item.template;if(VS.modeOf(item)!=="simple")VS.sync(item,VS.keysOf(d,item,defs));},undefined,[item]);
-      const check=(label,on,set)=>AtriumNavCommon.appendSwitchRow(s,label,!!on,set);
+      const check=(label,on,set)=>WaffleNavCommon.appendSwitchRow(s,label,!!on,set);
       // Template.
       const templates=VS.templates(d,project);
       const tpl=field(s,"Template",item.template&&VS.find(d,item.template,project)?item.template:"",v=>{const t=VS.find(d,v,project);ctx.edit(()=>{if(!t){delete item.template;return;}VS.applyTemplate(item,t);if(VS.modeOf(item)!=="simple")VS.sync(item,VS.keysOf(d,item,defs));},undefined,[item]);},
@@ -175,7 +175,7 @@ globalThis.AtriumPCBSelectionInspector = (() => {
       const bad=r.messages.filter(m=>m.level!=="info");
       if(bad.length)for(const m of bad)s.append(el("p",m.text,m.level==="error"?"side-note ui-prop-error":"side-note"));
       else row(s,"Rings",(r.rings.filter(x=>x.ring!=null).map(x=>ctx.len(x.ring)).join(" · ")||"—")+(Number.isFinite(r.aspect)?" · "+r.aspect.toFixed(1)+":1":""));
-      const more=globalThis.AtriumNavHost.ui.button("Cross-section…",()=>globalThis.AtriumNavHost.act("viaStack"));more.title="The via drawn through the layer stack, with a land shape per layer";s.append(more);
+      const more=globalThis.WaffleNavHost.ui.button("Cross-section…",()=>globalThis.WaffleNavHost.act("viaStack"));more.title="The via drawn through the layer stack, with a land shape per layer";s.append(more);
     }
     function inspectMulti(panel, section) {
       const d = ctx.doc(), ids = ctx.selection(), info = sharedFields(d, ids), selVer = ctx.selectionVersion?.();
@@ -187,10 +187,10 @@ globalThis.AtriumPCBSelectionInspector = (() => {
         lockToggle(section, info.items);
         return true;
       }
-      const s = globalThis.AtriumNavHost.ui.section(panel, kindLabel(info.kind) + " · " + info.items.length);
+      const s = globalThis.WaffleNavHost.ui.section(panel, kindLabel(info.kind) + " · " + info.items.length);
       const apply = (key, value, values) => {
         const touched = new Set(info.items);
-        const macros = info.kind === "track" && key === "width" && globalThis.AtriumMacros;
+        const macros = info.kind === "track" && key === "width" && globalThis.WaffleMacros;
         const before = macros ? new Map(info.items.map(item => [item.id, item.width])) : null;
         const accepted = ctx.edit(() => applyField(d, ctx.project(), ids, key, value, ctx.defs(), {values, touched}), undefined,
           () => [{doc:d, items:touched, library:key === "side"}]);
@@ -233,7 +233,7 @@ globalThis.AtriumPCBSelectionInspector = (() => {
           if(f.type==="length" || f.type==="number") {
             const length=f.type==="length",numeric=length ? ctx.unit() : f.key==="angle" ? "deg" : "";
             input.inputMode="decimal";
-            globalThis.AtriumLazy?.numericField?.(input,{unit:numeric,storageUnit:length?"mm":numeric,nanometres:length,min:length ? .000001 : undefined});
+            globalThis.WaffleLazy?.numericField?.(input,{unit:numeric,storageUnit:length?"mm":numeric,nanometres:length,min:length ? .000001 : undefined});
             unit = numeric === "deg" ? "°" : numeric;
           }
           input.placeholder = mixed ? "<varies>" : "";
@@ -249,7 +249,7 @@ globalThis.AtriumPCBSelectionInspector = (() => {
         }
         input.setAttribute("aria-label", f.label);
         // The unit sits inside the field (docs/ui-library.md › Property rows).
-        l.append(el("span", unit ? f.label.replace(/ \([^()]{1,4}\)$/, "") : f.label), unit ? AtriumNavCommon.measure(input, unit) : input); s.append(l);
+        l.append(el("span", unit ? f.label.replace(/ \([^()]{1,4}\)$/, "") : f.label), unit ? WaffleNavCommon.measure(input, unit) : input); s.append(l);
       }
       return true;
     }
@@ -270,14 +270,14 @@ globalThis.AtriumPCBSelectionInspector = (() => {
       dlg.append(title, body, actions);
       document.body.append(dlg);
       dlg.addEventListener("close", () => dlg.remove(), {once: true});
-      globalThis.AtriumShell?.adoptDialog?.(dlg, {initialFocus: fit});
+      globalThis.WaffleShell?.adoptDialog?.(dlg, {initialFocus: fit});
       dlg.showModal(); fit.focus();
     }
     // ---------- Find Similar (shared dialog; this adapter keeps board field semantics)
     function findSimilarDialog() {
       const d = ctx.doc(), defs = ctx.defs(), item = d.items.find(i => i.id === ctx.primary()) || d.items.find(i => ctx.selection().has(i.id));
       const fmt = p => typeof p.value === "number" && ["width", "diameter", "drill", "w", "h", "size"].includes(p.key) ? ctx.len(p.value) : typeof p.value === "boolean" ? (p.value ? "Yes" : "No") : String(p.value === "" ? "—" : p.value);
-      globalThis.AtriumFindSimilarDialog.open(ctx, {
+      globalThis.WaffleFindSimilarDialog.open(ctx, {
         kind: () => d.kind,
         item: () => item,
         fields: () => similarProps(d, defs, item).filter(p => p.key !== "kind").map(p => ({key: p.key, label: p.label, text: fmt(p)})),
@@ -302,20 +302,20 @@ globalThis.AtriumPCBSelectionInspector = (() => {
       pop.append(el("strong", "Snap"));
       row("grid", "Snap to grid");
       const objects = row("objects", "Snap to objects");
-      const K = globalThis.AtriumKeymap, key = K?.hintKey("snap-object", "pcb");
+      const K = globalThis.WaffleKeymap, key = K?.hintKey("snap-object", "pcb");
       if (key) {
-        const badge = AtriumShortcut.render(key, {variant:"inline"});
+        const badge = WaffleShortcut.render(key, {variant:"inline"});
         badge.setAttribute("aria-hidden", "true");
         objects.nextElementSibling.append(" ", badge);
       }
-      globalThis.AtriumNavCommon?.shortcutTitle(objects, "Snap to objects", key);
+      globalThis.WaffleNavCommon?.shortcutTitle(objects, "Snap to objects", key);
       pop.append(el("small", "Object hotspots"));
       row("pads", "Pad centres"); row("vias", "Via centres"); row("tracks", "Track vertices"); row("outline", "Board outline vertices");
       const r = el("label", null, "pcb-edit-check"), n = el("input", null, "ui-field"); n.type = "number"; n.min = "2"; n.max = "40"; n.value = String(snapPrefs.radius); n.setAttribute("aria-label", "Snap distance in pixels");
       n.onchange = () => {changeSnap("radius", n.value); n.value = String(snapPrefs.radius);}; r.append(el("span", "Distance (px) "), n); pop.append(r);
       document.body.append(pop);
-      const b = anchor?.getBoundingClientRect?.(); if (b) { pop.style.left = Math.max(4, b.left) + "px"; pop.style.bottom = (innerHeight - b.top + 6) + "px"; globalThis.AtriumWorkbench?.fitMenu?.(pop); }
-      const listeners = new AbortController(), surface = globalThis.AtriumSurfaceMotion;
+      const b = anchor?.getBoundingClientRect?.(); if (b) { pop.style.left = Math.max(4, b.left) + "px"; pop.style.bottom = (innerHeight - b.top + 6) + "px"; globalThis.WaffleWorkbench?.fitMenu?.(pop); }
+      const listeners = new AbortController(), surface = globalThis.WaffleSurfaceMotion;
       function close(instant = false) {
         listeners.abort();
         if (surface) surface.popover(pop, false, {instant, done:() => pop.remove()});

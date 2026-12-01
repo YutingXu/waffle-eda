@@ -1,15 +1,15 @@
 "use strict";
 // Project, file and object history share one source binding and revision reader.
-globalThis.AtriumSourceHistory = (() => {
+globalThis.WaffleSourceHistory = (() => {
   function open() {
-    const git = globalThis.AtriumGit;
-    const source = globalThis.AtriumProjectHistoryData.source(git);
-    const host = globalThis.AtriumHost, generation = host?.projectGeneration;
+    const git = globalThis.WaffleGit;
+    const source = globalThis.WaffleProjectHistoryData.source(git);
+    const host = globalThis.WaffleHost, generation = host?.projectGeneration;
     const binding = () => host?.historyPath || host?.folderGitGrant;
     const selection = binding(), folder = !host?.historyPath && !!host?.folderGitGrant;
     // A closed picker can hand an immutable comparison to a lazily loaded viewer. The file
     // still has to be the same when the viewer actually starts.
-    const bound = () => host === globalThis.AtriumHost && generation === host?.projectGeneration && selection === binding();
+    const bound = () => host === globalThis.WaffleHost && generation === host?.projectGeneration && selection === binding();
     const controller = new AbortController(), signal = controller.signal;
     let head, snapshot;
     async function page(skip, limit, visit) {
@@ -33,7 +33,7 @@ globalThis.AtriumSourceHistory = (() => {
     async function side(spec, host) {
       if (spec.type === "working") return git.readSpec(spec, host);
       const snapshot = spec.rev ? await source.project(spec.rev, signal) : null;
-      return {...snapshot, project: snapshot?.project || globalThis.AtriumHistorySummary.empty(), missing: !snapshot?.project, label: git.specLabel(spec), spec};
+      return {...snapshot, project: snapshot?.project || globalThis.WaffleHistorySummary.empty(), missing: !snapshot?.project, label: git.specLabel(spec), spec};
     }
     async function compare(before, after, editor, options = {}) {
       const opened = editor.project(), session = editor.fileSession?.();

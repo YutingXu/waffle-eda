@@ -3,11 +3,11 @@
 const assert = require("node:assert/strict");
 for (const f of ["model", "parts", "board-shape", "net-ties", "undo-store", "engine-core", "connectivity", "diagnostics", "connectivity-live"])
   require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
-const U = AtriumUndoStore, C = AtriumConnectivity, L = AtriumConnectivityLive, A = Atrium;
+const U = WaffleUndoStore, C = WaffleConnectivity, L = WaffleConnectivityLive, A = Waffle;
 const via = (id, x, y, net) => ({id,kind:"via",x,y,net,diameter:.8,drill:.3,layer:"Multi"});
 const track = (id, x, y, net) => ({id,kind:"track",net,layer:"Top",width:.2,points:[[x,y],[x+3,y]]});
 const d = A.sheet("pcb","Local projection");
-const resistor = A.clone(AtriumParts.catalogue.find(def => def.id === "std-r"));
+const resistor = A.clone(WaffleParts.catalogue.find(def => def.id === "std-r"));
 const part = {id:"part",kind:"part",def:resistor.id,ref:"R1",x:0,y:10,angle:0,pinNets:{"1":"A","2":"B"}};
 const mover = via("mover",2,0,"A"), other = via("other",12,0,"A"), neighbour = track("join",0,0,"A");
 const spare = track("unused",25,20,"");
@@ -73,7 +73,7 @@ mover.x+=.01;U.record(project);check("superseded move",false);abandoned.return()
 edit("after the cancellation has been reconciled",()=>{part.y+=.1;},true);
 
 let state="source";
-globalThis.AtriumPolygonPour={state:()=>state};
+globalThis.WafflePolygonPour={state:()=>state};
 d.pcbDrawing={pours:[{links:[[part.id,"pad0"],[other.id,0]]}]};U.record(project);
 check("pour joins two islands",false);
 state="stale";edit("a stale pour drops its links",()=>{part.x+=.1;},false);
@@ -96,7 +96,7 @@ edit("project replacement or expired cursor",()=>{project.documents.push(A.sheet
   assert.ok(started.work&&!started.result,"no budget: the pass waits");
   const jobs=[];let published=null;
   const stage=(phase,key,fn)=>{const job={current:()=>true,cancel(){},run:()=>fn(job.current,{timeRemaining:()=>50})};jobs.push(job);return job;};
-  const recording=AtriumDiagnostics.startPerformance();
+  const recording=WaffleDiagnostics.startPerformance();
   const obsolete=L.deferAirwires(d,defs,U,stage,"other-canvas",()=>false,()=>assert.fail("stale connectivity was published"));
   obsolete.cancel();
   jobs.shift();
@@ -105,7 +105,7 @@ edit("project replacement or expired cursor",()=>{project.documents.push(A.sheet
   assert.ok(published,"the pipeline finishes the started pass");
   assert.deepEqual(fields(published),fields(C.inspectFull(A.clone(d),new Map(project.library.map(x=>[x.id,A.clone(x)])))),"continued pass equals full");
   recording.stop();
-  const rows=AtriumDiagnostics.performanceSnapshot().rows;
+  const rows=WaffleDiagnostics.performanceSnapshot().rows;
   assert.deepEqual(rows.find(row=>row.component==="connectivity"&&row.operation==="compute").counts,
     {queued:2,started:1,ready:1,visible:0,durable:0,completed:1,cancelled:1,failed:0});
   assert.equal(rows.find(row=>row.component==="connectivity"&&row.operation==="publish").counts.completed,1);

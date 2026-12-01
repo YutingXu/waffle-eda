@@ -5,11 +5,11 @@
 const assert = require("node:assert/strict");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "polygon-pour", "kicad-export", "sexpr", "import-kicad", "import-eagle", "import-easyeda", "net-intent", "signals", "rules", "import-link"])
   require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
-const A = Atrium, I = AtriumImportFormats, enc = new TextEncoder();
+const A = Waffle, I = WaffleImportFormats, enc = new TextEncoder();
 const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
 const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q[1], tol);
 const file = (name, text) => ({name, bytes: typeof text === "string" ? enc.encode(text) : text});
-const valid = rs => { const p = A.project("Real"); p.documents = rs.flatMap(r => r.documents); p.library = rs.flatMap(r => r.library); AtriumImportLink.reconcile(p, p.documents); A.validate(p); return p; };
+const valid = rs => { const p = A.project("Real"); p.documents = rs.flatMap(r => r.documents); p.library = rs.flatMap(r => r.library); WaffleImportLink.reconcile(p, p.documents); A.validate(p); return p; };
 const defsOf = rs => new Map(rs.flatMap(r => r.library).map(d => [d.id, d]));
 const pin = (doc, defs, ref, n, kind = "schematic") => {
   for (const part of doc.items.filter(i => i.kind === "part" && i.ref === ref)) {
@@ -60,7 +60,7 @@ ${inst("R1", 50.8, 50.8, "MR90")}${inst("R2", 101.6, 50.8, "MR270")}${inst("R3",
   const rp = valid(rb);
   // Pad 1 (-1, 0) of an MR90 element: rotate to (0, -1), mirror X: (0, -1) → (10, 9) Eagle, (10, -9) Waffle.
   assert.ok(nearP(pin(board, bdefs, "R1", "1", "pcb").at, [10, -9]));
-  assert.ok(near(AtriumRules.stored(board, rp).defaults.clearance, .1524), "smallest Eagle clearance (6 mil wire-pad)");
+  assert.ok(near(WaffleRules.stored(board, rp).defaults.clearance, .1524), "smallest Eagle clearance (6 mil wire-pad)");
   assert.ok(bdefs.get(board.items.find(i => i.ref === "R1").def).footprint.shapes.some(s => s.kind === "circle" && near(s.r, .2) && s.fill));
   console.log("PASS Eagle real-file patterns: MR90/MR270 pins, pin-to-pin nets, multi-pad pins, dots, clearances");
 }

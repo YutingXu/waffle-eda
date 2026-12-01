@@ -1,7 +1,7 @@
 "use strict";
 // Shared Chromium and WKWebView proof with the real bundled worker.
 globalThis.runDatasheetProbe = async (pdf,{present}={}) => {
-  const service = AtriumDatasheets, bytes = Uint8Array.from(atob(pdf),ch=>ch.charCodeAt(0));
+  const service = WaffleDatasheets, bytes = Uint8Array.from(atob(pdf),ch=>ch.charCodeAt(0));
   const stage = async (name, operation) => {
     try {return await operation;}
     catch (error) {throw Error(name + ": " + error.name + ": " + error.message);}

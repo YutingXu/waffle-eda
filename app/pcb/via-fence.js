@@ -1,6 +1,6 @@
 "use strict";
 
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
 // Via fencing and stitching (Altium "Advanced Via Fencing", plus more).
 //
 //   Fence     rows of stitch-net vias along tracks, a whole net or class, or a
@@ -9,16 +9,16 @@ if (!globalThis.AtriumGeometry && typeof require === "function") require("../cor
 //             corner vias, caps or square ends, T-junctions (fences end where
 //             a branch joins; candidates there are checked like any other).
 //   Edge      rows along the board outline and around cutouts (exact arcs and
-//             cutouts from AtriumBoardShape when present).
+//             cutouts from WaffleBoardShape when present).
 //   Area      grid or hex stitching inside a polygon, only where the stitch
 //             net's copper exists on the required layers.
 //   Return    return-path vias: signal vias that change reference planes with
 //             no reference via within D. A check (DRC) and a fixer.
 //
-// Every candidate is checked against copper of other nets (AtriumRouter's
+// Every candidate is checked against copper of other nets (WaffleRouter's
 // clearance world), pads, NPTH holes, keep-outs, the board edge and cutouts,
 // hole-to-hole spacing (all existing drills and the other new vias), other
-// nets' poured copper, flex regions (AtriumStackup.regionsResolved) and, when
+// nets' poured copper, flex regions (WaffleStackup.regionsResolved) and, when
 // pour-aware, the stitch net's poured copper. A failing candidate can be
 // nudged along the path, then outwards, to the nearest legal spot.
 //
@@ -34,20 +34,20 @@ if (!globalThis.AtriumGeometry && typeof require === "function") require("../cor
 // in the router/length-tuning plan format; applyPlan(board, plan, opts) commits
 // it (call inside one undoable edit). Only open()/inspector() touch the DOM.
 // Units are mm, Y down.
-globalThis.AtriumViaFence = (() => {
+globalThis.WaffleViaFence = (() => {
   const TOL = 1e-7, C_MM_PS = 0.299792458;
-  // Special net ids used by AtriumRouter worlds (router.js: HOLE, OUTLINE, KEEPOUT).
+  // Special net ids used by WaffleRouter worlds (router.js: HOLE, OUTLINE, KEEPOUT).
   const HOLE = -4, OUTLINE = -3, KEEPOUT = -2;
   const KINDS = ["path", "edge", "area", "return"];
   const KIND_NAMES = {path:"Fence", edge:"Board edge", area:"Area stitching", return:"Return path vias"};
   // net-intent.js (isGround) when loaded; this regex is the fallback for one release (docs/design/net-intent.md §15).
   const GROUND_RE = /^(?:[ADPSCE]?GND\w*|\w*_GND\w*|VSS\w*|0V|GROUND\w*|EARTH|CHASSIS)$/i;
-  const GROUND = {test: n => { const N = globalThis.AtriumNetIntent; return N?.isGround ? N.isGround(String(n ?? "")) : GROUND_RE.test(n); }};
+  const GROUND = {test: n => { const N = globalThis.WaffleNetIntent; return N?.isGround ? N.isGround(String(n ?? "")) : GROUND_RE.test(n); }};
   const now = () => globalThis.performance?.now?.() ?? (typeof preciseTime === "function" ? preciseTime() * 1000 : Date.now());
   const finite = v => typeof v === "number" && Number.isFinite(v);
   const plain = o => o !== null && typeof o === "object" && !Array.isArray(o);
   const r6 = v => Math.round(v * 1e6) / 1e6 + 0;
-  const At = () => globalThis.Atrium;
+  const At = () => globalThis.Waffle;
   let serial = 0;
   const newId = () => At()?.id ? At().id() : "vf" + Date.now().toString(36) + (serial++).toString(36);
   // Membership is the group id: copies made by paste get new group ids and stop being fence members.
@@ -74,8 +74,8 @@ globalThis.AtriumViaFence = (() => {
   });
 
   // ---------------------------------------------------------------- small geometry
-  const segDist2 = globalThis.AtriumGeometry.pointSegmentDistanceSquared;
-  const inRing = globalThis.AtriumGeometry.inRingAt;
+  const segDist2 = globalThis.WaffleGeometry.pointSegmentDistanceSquared;
+  const inRing = globalThis.WaffleGeometry.inRingAt;
   function ringDist(pts, x, y) {
     let m = Infinity;
     for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const d = segDist2(x, y, pts[j][0], pts[j][1], pts[i][0], pts[i][1]); if (d < m) m = d; }
@@ -246,7 +246,7 @@ globalThis.AtriumViaFence = (() => {
     const pours = board.pcbDrawing?.pours;
     if (!Array.isArray(pours) || !pours.length) return {byLayer:new Map(), get:() => null};
     let c = pourCache.get(pours); if (c) return c;
-    const P = globalThis.AtriumPolygonPour, byLayer = new Map(), built = new Map();
+    const P = globalThis.WafflePolygonPour, byLayer = new Map(), built = new Map();
     for (const r of pours) {
       if (!r || !r.layer) continue;
       let m = byLayer.get(r.layer); if (!m) byLayer.set(r.layer, m = new Map());
@@ -315,7 +315,7 @@ globalThis.AtriumViaFence = (() => {
     return c;
   }
   function flexRegions(board, defs) {
-    const S = globalThis.AtriumStackup;
+    const S = globalThis.WaffleStackup;
     if (!S || typeof S.regionsResolved !== "function") return [];
     let list; try { list = S.regionsResolved(board, defs) || []; } catch { return []; }
     const out = [];
@@ -327,12 +327,12 @@ globalThis.AtriumViaFence = (() => {
     }
     // Bend zones, plus the Flex Via Keepout rule's distance (1 mm without a rule).
     let keep = 1;
-    try { const r = globalThis.AtriumRules?.query?.(board, "flexVias", {}); if (finite(r?.bendKeepout)) keep = r.bendKeepout; } catch { /* default */ }
+    try { const r = globalThis.WaffleRules?.query?.(board, "flexVias", {}); if (finite(r?.bendKeepout)) keep = r.bendKeepout; } catch { /* default */ }
     for (const b of list.bends || []) if (Array.isArray(b?.zone) && b.zone.length >= 3) out.push({pts:b.zone, box:boxOf(b.zone), margin:keep});
     return out;
   }
   function boardGeometry(board) {
-    const BS = globalThis.AtriumBoardShape;
+    const BS = globalThis.WaffleBoardShape;
     if (BS?.current) {
       try {
         const s = BS.current(board);
@@ -342,15 +342,15 @@ globalThis.AtriumViaFence = (() => {
     return {outline:Array.isArray(board.outline) && board.outline.length >= 3 ? dedupe(board.outline, true) : null, cutouts:[], exact:false};
   }
   function copperKeys(board, defs) {
-    const S = globalThis.AtriumStackup;
+    const S = globalThis.WaffleStackup;
     try { if (S?.copperLayers) { const k = S.copperLayers(board, defs); if (k?.length) return k; } } catch { /* below */ }
-    return globalThis.AtriumRouter?.copperLayers ? AtriumRouter.copperLayers(board, defs) : ["Top", "Bottom"];
+    return globalThis.WaffleRouter?.copperLayers ? WaffleRouter.copperLayers(board, defs) : ["Top", "Bottom"];
   }
   const layerIdx = k => k === "Top" ? 0 : k === "Bottom" ? 127 : (/^Inner (\d+)$/.exec(k || "") || [])[1] * 1 || -1;
 
   // The prototype via for a net: template, else the via tool default.
   function prototypeVia(board, net, params, project) {
-    const VS = globalThis.AtriumViaStack;
+    const VS = globalThis.WaffleViaStack;
     let v = {kind:"via", x:0, y:0, diameter:.6, drill:.3, layer:"Multi", net};
     if (VS) {
       try {
@@ -359,7 +359,7 @@ globalThis.AtriumViaFence = (() => {
       } catch { /* stock size */ }
     } else {
       try {
-        const r = globalThis.AtriumRules?.query?.(board, "viaStyle", {net}, {project});
+        const r = globalThis.WaffleRules?.query?.(board, "viaStyle", {net}, {project});
         if (r?.diameterPreferred > 0) v.diameter = r.diameterPreferred;
         if (r?.holePreferred > 0 && r.holePreferred < v.diameter) v.drill = r.holePreferred;
       } catch { /* stock */ }
@@ -371,7 +371,7 @@ globalThis.AtriumViaFence = (() => {
   }
   function holeGapRule(board, net, project) {
     try {
-      const R = globalThis.AtriumRules;
+      const R = globalThis.WaffleRules;
       if (R?.resolver) { const r = R.resolver(board, project ? {project} : {})("holeToHole", {net}); if (finite(r?.gap)) return r.gap; }
     } catch { /* default */ }
     return 0.254;
@@ -379,7 +379,7 @@ globalThis.AtriumViaFence = (() => {
 
   // Shared state for one or more fences planned together.
   function environment(board, defs, opts = {}) {
-    const Rt = globalThis.AtriumRouter;
+    const Rt = globalThis.WaffleRouter;
     if (!Rt) throw Error("Via fencing needs the router module.");
     const core = Rt.core, ignore = new Set(opts.ignore || []);
     const W = opts.world || Rt.world(board, defs, {revision:opts.revision});
@@ -463,11 +463,11 @@ globalThis.AtriumViaFence = (() => {
     return [...s].sort();
   }
   function classMembers(board, cls, project) {
-    try { return globalThis.AtriumRules?.netClasses?.(board, {project})?.[cls] || []; } catch { return []; }
+    try { return globalThis.WaffleRules?.netClasses?.(board, {project})?.[cls] || []; } catch { return []; }
   }
   function pairNets(board, pair, project) {
     if (Array.isArray(pair)) return pair.slice(0, 2);
-    try { const p = globalThis.AtriumRules?.diffPairs?.(board, {project})?.find(x => x.name === pair); if (p) return [p.positive, p.negative]; } catch { /* none */ }
+    try { const p = globalThis.WaffleRules?.diffPairs?.(board, {project})?.find(x => x.name === pair); if (p) return [p.positive, p.negative]; } catch { /* none */ }
     return [];
   }
   // Signal tracks of a path source.
@@ -538,7 +538,7 @@ globalThis.AtriumViaFence = (() => {
     const f = +o.frequency || 10, frac = +o.fraction || 20, layer = o.layer || "Top", w = +o.width || 0.2;
     let dk = 4.2, h = 0.2, outer = layer === "Top" || layer === "Bottom", source = "default";
     try {
-      const S = globalThis.AtriumStackup, stack = S?.get?.(board, defs);
+      const S = globalThis.WaffleStackup, stack = S?.get?.(board, defs);
       if (stack?.layers) {
         const L = stack.layers, i = L.findIndex(l => (l.type === "Signal" || l.type === "Plane") && l.key === layer);
         if (i >= 0) {
@@ -547,10 +547,10 @@ globalThis.AtriumViaFence = (() => {
         }
       }
     } catch { /* defaults */ }
-    // εeff from the layer's delay (AtriumStackup.delay, else AtriumImpedance.delayFallback): the delay DRC and timing use.
+    // εeff from the layer's delay (WaffleStackup.delay, else WaffleImpedance.delayFallback): the delay DRC and timing use.
     let d = null;
-    try { d = globalThis.AtriumStackup?.delay?.(board, layer, w, defs) || null; } catch { d = null; }
-    if (!(d > 0)) d = globalThis.AtriumImpedance?.delayFallback({outer, w, h, er: dk}).delay;
+    try { d = globalThis.WaffleStackup?.delay?.(board, layer, w, defs) || null; } catch { d = null; }
+    if (!(d > 0)) d = globalThis.WaffleImpedance?.delayFallback({outer, w, h, er: dk}).delay;
     const eeff = d > 0 ? (d * C_MM_PS) ** 2 : dk;
     const lambda = C_MM_PS * 1000 / (f * Math.sqrt(eeff));   // mm
     return {pitch:r6(lambda / frac), lambda:r6(lambda), dk:r6(dk), eeff:r6(eeff), frequency:f, fraction:frac, source};
@@ -692,7 +692,7 @@ globalThis.AtriumViaFence = (() => {
     const it = (board.items || []).find(i => i.id === id);
     if (!it) throw Error("The polygon or region this fence follows is no longer on the board.");
     if (src.poured) {
-      const C = globalThis.AtriumPCBPours?.contours || globalThis.AtriumPolygonPour?.rings, loops = [];
+      const C = globalThis.WafflePCBPours?.contours || globalThis.WafflePolygonPour?.rings, loops = [];
       for (const reg of board.pcbDrawing?.pours || []) {
         if (reg.polygon !== id || !C) continue;
         let rings; try { rings = C(reg); } catch { continue; }
@@ -788,7 +788,7 @@ globalThis.AtriumViaFence = (() => {
   // poured copper of a reference net.
   function referenceLayers(board, defs, refNets) {
     const keys = copperKeys(board, defs), types = new Map();
-    try { const st = globalThis.AtriumStackup?.get?.(board, defs); for (const l of st?.layers || []) if (l.key) types.set(l.key, l.type); } catch { /* none */ }
+    try { const st = globalThis.WaffleStackup?.get?.(board, defs); for (const l of st?.layers || []) if (l.key) types.set(l.key, l.type); } catch { /* none */ }
     const poured = new Set((board.pcbDrawing?.pours || []).filter(r => refNets.has(r.net)).map(r => r.layer));
     const isRef = k => types.get(k) === "Plane" || poured.has(k);
     const map = new Map();
@@ -828,7 +828,7 @@ globalThis.AtriumViaFence = (() => {
     return returnCandidates(board, defs, o, o.project).map(c => ({id:c.via.id, net:c.via.net, at:[c.via.x, c.via.y], layers:c.layers, refLayers:c.refLayers,
       nearest:c.nearest, required:D, ok:c.nearest != null && c.nearest <= D + 1e-9, referenceNets:c.refNets}));
   }
-  // Violations in the AtriumRules.drc shape (without rule fields).
+  // Violations in the WaffleRules.drc shape (without rule fields).
   function returnPathCheck(board, defs, o = {}) {
     return returnPaths(board, defs, o).filter(c => !c.ok).map(c => ({id:c.id, title:"Via " + c.net + " (" + c.layers.join(" → ") + ")",
       detail:"No return via of " + c.referenceNets.join("/") + " within " + c.required + " mm" + (c.nearest != null ? " (nearest " + c.nearest + " mm)" : ""),
@@ -875,7 +875,7 @@ globalThis.AtriumViaFence = (() => {
   function fenceById(board, id) { return fences(board).find(f => f.id === id) || null; }
   function signature(board, defs, def, project) {
     const h = hasher(), src = def.source || {};
-    h.value(def.kind); h.value(src); h.value(def.params || {}); h.value(globalThis.AtriumRules?.stored?.(board, project) ?? null);
+    h.value(def.kind); h.value(src); h.value(def.params || {}); h.value(globalThis.WaffleRules?.stored?.(board, project) ?? null);
     if (def.kind === "path") {
       for (const t of sourceTracks(board, src, project).sort((a, b) => String(a.id) < String(b.id) ? -1 : 1)) { h.text(String(t.id)); h.value(t.points); h.value([t.width, t.layer, t.net]); }
     } else if (def.kind === "edge") {
@@ -977,7 +977,7 @@ globalThis.AtriumViaFence = (() => {
       for (const d of fx.set || []) { const i = list.findIndex(f => f.id === d.id); if (i >= 0) list[i] = d; else list.push(d); }
       if (list.length) board.viaFences = list; else delete board.viaFences;
     }
-    const P = globalThis.AtriumPolygonPour;
+    const P = globalThis.WafflePolygonPour;
     if (opts.repour && P && (board.items || []).some(i => i.kind === "polygon") && ((p.add?.length || 0) + (p.remove?.length || 0)) > 0) {
       try { P.apply(board, opts.defs, {project:opts.project}); } catch { /* the pour stays stale; the user can repour */ }
     }
@@ -1040,12 +1040,12 @@ globalThis.AtriumViaFence = (() => {
     const selTracks = items.filter(i => sel.has(i.id) && i.kind === "track").map(i => i.id);
     const selPoly = items.find(i => sel.has(i.id) && i.kind === "polygon");
     const editing = o.fenceId ? fenceById(doc, o.fenceId) : null;
-    const nets = boardNets(doc, defs), classes = Object.keys((() => { try { return globalThis.AtriumRules?.netClasses?.(doc, {project:ctx.project}) || {}; } catch { return {}; } })());
-    const pairs = (() => { try { return globalThis.AtriumRules?.diffPairs?.(doc, {project:ctx.project}) || []; } catch { return []; } })();
+    const nets = boardNets(doc, defs), classes = Object.keys((() => { try { return globalThis.WaffleRules?.netClasses?.(doc, {project:ctx.project}) || {}; } catch { return {}; } })());
+    const pairs = (() => { try { return globalThis.WaffleRules?.diffPairs?.(doc, {project:ctx.project}) || []; } catch { return []; } })();
     const polys = items.filter(i => i.kind === "polygon");
     // Copper regions (solid regions and fills on a copper layer) a fence can follow.
     const regions = items.filter(i => i.kind === "graphic" && i.fill && Array.isArray(i.points) && i.points.length >= 3 && /^(Top|Bottom|Inner \d+)$/.test(i.layer || ""));
-    const templates = (() => { try { return globalThis.AtriumViaStack?.templates?.(doc, ctx.project) || []; } catch { return []; } })();
+    const templates = (() => { try { return globalThis.WaffleViaStack?.templates?.(doc, ctx.project) || []; } catch { return []; } })();
     const state = {mode:editing?.kind || o.mode || (selPoly ? "area" : "path"), P:{...DEFAULTS, ...(editing?.params || {})}, source:editing?.source ? {...editing.source} : null};
     if (!state.source) {
       if (state.mode === "path") state.source = selTracks.length ? {trackIds:selTracks} : nets.length ? {net:items.find(i => sel.has(i.id) && i.net && !GROUND.test(i.net))?.net || nets.find(n => !GROUND.test(n)) || nets[0]} : {};
@@ -1060,7 +1060,7 @@ globalThis.AtriumViaFence = (() => {
     const headBadge = el("span", {class:"ui-badge", text:"0 vias"});
     headMain.append(title, headBadge);
     const dockBtn = el("button", {type:"button", class:"ui-icon-button", title:"Dock to side", "aria-label":"Dock to side", "aria-pressed":"false"});
-    if (globalThis.AtriumNavCommon?.icon) dockBtn.append(AtriumNavCommon.icon("right"));
+    if (globalThis.WaffleNavCommon?.icon) dockBtn.append(WaffleNavCommon.icon("right"));
     dockBtn.onclick = () => {
       const docked = d.dataset.docked === "true";
       if (docked) delete d.dataset.docked; else d.dataset.docked = "true";
@@ -1493,16 +1493,16 @@ globalThis.AtriumViaFence = (() => {
     });
     d.addEventListener("close", () => { clearTimeout(timer); ctx.preview?.(null); d.remove(); });
     build(); paintList();
-    document.body.append(d); globalThis.AtriumShell?.adoptDialog?.(d, {title, body, actions:footEnd, modeless:true, order:"provided", defaultAction:false}); d.show();
+    document.body.append(d); globalThis.WaffleShell?.adoptDialog?.(d, {title, body, actions:footEnd, modeless:true, order:"provided", defaultAction:false}); d.show();
     run();
     return d;
   }
   const REASONS = {edge:"at the board edge", hole:"hole spacing", track:"track clearance", via:"via clearance", pad:"pad clearance", graphic:"copper clearance", copper:"copper clearance",
     keepout:"keep-out", pour:"outside stitch copper", otherPour:"in another net's pour", flex:"flex region", noRoom:"no legal spot within D"};
   // Inspector section for a selected fence group (editor patch), built with the Properties
-  // panel's own helpers (AtriumNavHost.ui) so it looks like the editor's sections.
+  // panel's own helpers (WaffleNavHost.ui) so it looks like the editor's sections.
   function inspector(panel, ctx) {
-    const ui = ctx.ui || globalThis.AtriumNavHost?.ui;
+    const ui = ctx.ui || globalThis.WaffleNavHost?.ui;
     if (!ui) return null;
     const doc = ctx.doc, id = ctx.fenceId, f = fenceById(doc, id), vias = (doc.items || []).filter(i => fenceOfItem(i) === id);
     const st = f ? status(doc, ctx.defs, {project:ctx.project}).find(x => x.id === id) : null;

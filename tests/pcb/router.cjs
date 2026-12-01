@@ -10,7 +10,7 @@ require("../../app/pcb/router.js");
 require("../../app/pcb/diffpair.js");
 require("./dense-board.js");
 const {now: timer, cpuNow, retrySamples} = require("../analysis/timing-check.js");
-const R = globalThis.AtriumRouter;
+const R = globalThis.WaffleRouter;
 const cases = [];
 const test = (name, run) => cases.push({name, run});
 
@@ -117,7 +117,7 @@ test("walkaround routes around vias and tracks, keeps clearance and reaches the 
 });
 
 test("coincident route clicks produce no anchors or copper at board precision", () => {
-  const board = Atrium.sheet("pcb", "Stationary route"), defs = new Map(), start = [1, 1];
+  const board = Waffle.sheet("pcb", "Stationary route"), defs = new Map(), start = [1, 1];
   for (const mode of R.modes) {
     const session = R.begin(board, defs, {net:"SIG", layer:"Top", start, mode});
     for (const end of [start, [1.0000002, 1]]) {
@@ -150,8 +150,8 @@ test("coincident route clicks produce no anchors or copper at board precision", 
 });
 
 test("a differential pair does not commit lanes that collapse at board precision", () => {
-  const board = Atrium.sheet("pcb", "Stationary pair");
-  const session = AtriumDiffPair.begin(board, new Map(), {
+  const board = Waffle.sheet("pcb", "Stationary pair");
+  const session = WaffleDiffPair.begin(board, new Map(), {
     pair:{name:"PAIR", positive:"P", negative:"N"}, startP:[1, .7], startN:[1, 1.3], width:.2, gap:.4
   });
   session.move([1.0000002, 1]);
@@ -249,7 +249,7 @@ test("an unresolved via span still guards the interactive route", () => {
   require("../../app/pcb/stackup.js");
   require("../../app/pcb/viastack.js");
   const copper = ["Top", "Inner 1", "Inner 2", "Bottom"];
-  const board = {kind:"pcb", items:[], stackup:AtriumStackup.build(Array(4).fill("Signal"))};
+  const board = {kind:"pcb", items:[], stackup:WaffleStackup.build(Array(4).fill("Signal"))};
   const defs = new Map(), rules = {clearance:.05, trackWidth:.08};
   for (const [fromLayer, toLayer, occupied, strict] of [
     ["Top", "Inner 1", copper.slice(0,2), true],
@@ -262,7 +262,7 @@ test("an unresolved via span still guards the interactive route", () => {
     for (const stackMode of ["simple", "full"]) {
       const via = {id:"legacy-via", kind:"via", x:0, y:0, net:"OTHER", diameter:1.2, drill:.28, layer:"Multi", fromLayer, toLayer, stackMode};
       board.items = [via];
-      assert.equal(!!AtriumPCBAppearance.copperSpan(via), strict);
+      assert.equal(!!WafflePCBAppearance.copperSpan(via), strict);
       for (const layer of copper) {
         const route = R.begin(board, defs, {net:"SIGNAL", layer, start:[-3,0], width:.08, mode:"stop", corner:"any", rules});
         const result = route.move([3,0]), blocked = occupied.includes(layer);
@@ -279,7 +279,7 @@ test("the live router preserves variable via lands when it shoves the owner", ()
   require("../../app/history/undo-store.js");
   const via={id:"layered-via",kind:"via",x:0,y:0,layer:"Multi",net:"OTHER",diameter:1.2,drill:.28,
     fromLayer:"Top",toLayer:"Inner 2",stackMode:"full",padStack:{Top:{diameter:1.2,shape:"rect"},"Inner 1":{diameter:.4},"Inner 2":{diameter:0}}};
-  const board={kind:"pcb",id:"via-board",name:"Via board",items:[via],stackup:AtriumStackup.build(Array(4).fill("Signal"))};
+  const board={kind:"pcb",id:"via-board",name:"Via board",items:[via],stackup:WaffleStackup.build(Array(4).fill("Signal"))};
   const defs=new Map(), rules={clearance:.05,trackWidth:.08};
   const session=(layer,y,mode="stop",world)=>R.begin(board,defs,{net:"SIGNAL",layer,start:[-3,y],width:.08,
     mode,corner:"any",rules,world,pushBudgetMs:35,moveBudgetMs:35});
@@ -301,7 +301,7 @@ test("the live router preserves variable via lands when it shoves the owner", ()
   assert.equal(clears(world,"Inner 1",.4),true,"transient inner obstacle keeps the narrow land");
   assert.equal(clears(world,"Top",.4),false,"transient Top obstacle keeps the large land");
   assert.ok(route.click().anchored);
-  const original = Atrium.clone(via), plan=route.commit(), U=AtriumUndoStore, history=[], future=[];
+  const original = Waffle.clone(via), plan=route.commit(), U=WaffleUndoStore, history=[], future=[];
   const project={format:"atrium",version:1,name:"Via stack",documents:[board],library:[]};
   try {
     U.mark(project); U.prime();
@@ -316,7 +316,7 @@ test("the live router preserves variable via lands when it shoves the owner", ()
     const rebuilt=R.core.buildWorld(board,defs,false);
     assert.equal(clears(rebuilt,"Inner 1",.4),true,"committed inner row");
     assert.equal(clears(rebuilt,"Top",.4),false,"committed Top row");
-    const routed = Atrium.clone(board.items);
+    const routed = Waffle.clone(board.items);
     assert.ok(U.jump(history,future,U.mark(project),-1)); U.record(project);
     assert.deepEqual(board.items,[original],"Undo restores the original layered via and removes the trace");
     assert.ok(U.jump(history,future,U.mark(project),1)); U.record(project);
@@ -329,7 +329,7 @@ test("the live router treats back-drilled layers as clear of via copper", () => 
   require("../../app/pcb/viastack.js");
   const via={id:"bd-via",kind:"via",x:0,y:0,layer:"Multi",net:"OTHER",diameter:1.2,drill:.3,
     backdrill:{from:"bottom",toLayer:"Inner 1",stubMax:.1,diameter:.5}};
-  const board={kind:"pcb",id:"bd-board",name:"BD",items:[via],stackup:AtriumStackup.build(Array(4).fill("Signal"))};
+  const board={kind:"pcb",id:"bd-board",name:"BD",items:[via],stackup:WaffleStackup.build(Array(4).fill("Signal"))};
   const defs=new Map(), rules={clearance:.05,trackWidth:.08};
   const session=(layer,y)=>R.begin(board,defs,{net:"SIGNAL",layer,start:[-3,y],width:.08,
     mode:"stop",corner:"any",rules,pushBudgetMs:35,moveBudgetMs:35});
@@ -470,9 +470,9 @@ test("keep-outs and the board edge are obstacles", () => {
   }
 });
 
-test("per-net clearance comes from AtriumRules.query when present", () => {
-  const saved = globalThis.AtriumRules;
-  globalThis.AtriumRules = {query(board, type, ctx) {
+test("per-net clearance comes from WaffleRules.query when present", () => {
+  const saved = globalThis.WaffleRules;
+  globalThis.WaffleRules = {query(board, type, ctx) {
     if (type === "clearance") return (ctx.net === "HV" || ctx.net2 === "HV") ? {min:1.0} : 0.2;
     if (type === "width") return {min:.1, preferred:.3, max:2};
     return null;
@@ -488,14 +488,14 @@ test("per-net clearance comes from AtriumRules.query when present", () => {
     assert.ok(audit([...board.items, ...routeItems(r, "SIG")], 1.0).worst >= -1e-6, "HV clearance of 1 mm kept");
     const p = R.presets(board, "SIG");
     assert.ok(p.widths.includes(.3) && p.widths[0] >= .1 && p.widths.at(-1) <= 2);
-  } finally { globalThis.AtriumRules = saved; }
+  } finally { globalThis.WaffleRules = saved; }
 });
 
 test("version 2 rules from rules.js: net clearance, preferred width, via style and pair rules", () => {
-  const saved = globalThis.AtriumRules;
-  delete globalThis.AtriumRules;
+  const saved = globalThis.WaffleRules;
+  delete globalThis.WaffleRules;
   require("../../app/checks/rules.js");
-  const Rules = globalThis.AtriumRules;
+  const Rules = globalThis.WaffleRules;
   try {
     const set = Rules.create();
     const base = set.list.find(r => r.type === "clearance");
@@ -522,7 +522,7 @@ test("version 2 rules from rules.js: net clearance, preferred width, via style a
     assert.ok(audit(items.filter(i => i.id !== "hv"), .2).worst >= -1e-6, "0.2 mm to LV");
     const dp = R.core.rulesFor(board).diffPair("D+", "D-", "USB", "Top");
     assert.equal(dp.width, .12); assert.equal(dp.gap, .18);
-  } finally { globalThis.AtriumRules = saved; }
+  } finally { globalThis.WaffleRules = saved; }
 });
 
 test("legacy board.rules net overrides are honoured", () => {
@@ -540,9 +540,9 @@ test("neck-down: a wide track into a fine-pitch pad finishes at the Width rule m
   // its neighbours with 0.15 mm clearance; the rule's 0.2 mm minimum does.
   const pads = Array.from({length:5}, (_, k) => ({id:"p" + k, kind:"pad", x:(k - 2) * .4, y:0, w:.2, h:.8, shape:"rect", layer:"Top", net:k === 2 ? "SIG" : "N" + k}));
   const board = {kind:"pcb", items:[...pads, {id:"s", kind:"pad", x:0, y:-6, w:1, h:1, shape:"round", layer:"Top", net:"SIG"}]};
-  // Clearance and Width rules through AtriumRules.resolver.
-  const saved = globalThis.AtriumRules;
-  globalThis.AtriumRules = {resolver:() => (type, ctx) => type === "clearance" ? {value:.15} : type === "width" ? {min:.2, preferred:.35, max:1} : undefined};
+  // Clearance and Width rules through WaffleRules.resolver.
+  const saved = globalThis.WaffleRules;
+  globalThis.WaffleRules = {resolver:() => (type, ctx) => type === "clearance" ? {value:.15} : type === "width" ? {min:.2, preferred:.35, max:1} : undefined};
   try {
     for (const mode of ["walkaround", "push", "hug"]) {
       const s = R.begin(board, new Map(), {net:"SIG", layer:"Top", start:[0, -6], mode});
@@ -566,11 +566,11 @@ test("neck-down: a wide track into a fine-pitch pad finishes at the Width rule m
     assert.ok(!off.move([0, 0]).reached);
     // A rule's neck length (the impedance neck-down budget) replaces the default: too short a budget, no neck.
     // (A new board object each time: rules are cached per board.)
-    globalThis.AtriumRules = {resolver:() => (type, ctx) => type === "clearance" ? {value:.15} : type === "width" ? {min:.2, preferred:.35, max:1, neckLength:.05} : undefined};
+    globalThis.WaffleRules = {resolver:() => (type, ctx) => type === "clearance" ? {value:.15} : type === "width" ? {min:.2, preferred:.35, max:1, neckLength:.05} : undefined};
     assert.ok(!R.begin({...board}, new Map(), {net:"SIG", layer:"Top", start:[0, -6]}).move([0, 0]).reached, "a neck longer than the rule's neck length is not made");
-    globalThis.AtriumRules = {resolver:() => (type, ctx) => type === "clearance" ? {value:.15} : type === "width" ? {min:.2, preferred:.35, max:1, neckLength:1} : undefined};
+    globalThis.WaffleRules = {resolver:() => (type, ctx) => type === "clearance" ? {value:.15} : type === "width" ? {min:.2, preferred:.35, max:1, neckLength:1} : undefined};
     assert.ok(R.begin({...board}, new Map(), {net:"SIG", layer:"Top", start:[0, -6]}).move([0, 0]).reached, "within the rule's neck length");
-  } finally { globalThis.AtriumRules = saved; }
+  } finally { globalThis.WaffleRules = saved; }
 });
 
 test("walkaround keeps its side under hand jitter and switches when the cursor really crosses", () => {
@@ -597,7 +597,7 @@ test("walkaround keeps its side under hand jitter and switches when the cursor r
   assert.equal(switches.length, 1, "one switch " + switches);
   assert.ok(switches[0] > 0 && switches[0] < .5, "past the axis " + switches[0]);
   // The diff pair's centreline is just as steady.
-  const DPc = globalThis.AtriumDiffPair;
+  const DPc = globalThis.WaffleDiffPair;
   const ps = DPc.begin(board, new Map(), {pair:{name:"D", positive:"D_P", negative:"D_N"}, layer:"Top", start:[0, -.3], gap:.15, width:.15, rules:{clearance:.2}});
   flips = 0; last = 0;
   for (let i = 0; i < 150; i++) {
@@ -622,7 +622,7 @@ test("energy: a repeated cursor point reuses the result; any change recomputes",
   // Something else resetting the shared routing world invalidates the cache too.
   const d = s.move([10.1, .3]); s.world.scene.reset();
   assert.notEqual(s.move([10.1, .3]), d);
-  const DPc = globalThis.AtriumDiffPair;
+  const DPc = globalThis.WaffleDiffPair;
   if (DPc) {
     const pb = {kind:"pcb", items:[{id:"p", kind:"pad", x:0, y:-.5, w:.6, h:.6, shape:"round", layer:"Top", net:"U_P"}, {id:"n", kind:"pad", x:0, y:.5, w:.6, h:.6, shape:"round", layer:"Top", net:"U_N"}]};
     const ps = DPc.begin(pb, new Map(), {net:"U_P", layer:"Top", start:[0, -.5], gap:.2, width:.2, rules:{clearance:.2}});
@@ -801,7 +801,7 @@ test("headless route(): walkaround, grid fallback for long detours, multi-layer 
 });
 
 test("dense board: heads that stop short are glossed too (few steps, few vertices)", () => {
-  const {d, defs} = makeAtriumBenchmarkBoard(60);
+  const {d, defs} = makeWaffleBenchmarkBoard(60);
   let k = 0; for (const i of d.items) if (i.kind === "via" || i.kind === "track") i.net = "N" + (k++ % 400);
   const vias = d.items.filter(i => i.kind === "via");
   let seed = 99; const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
@@ -824,7 +824,7 @@ test("dense board: heads that stop short are glossed too (few steps, few vertice
 });
 
 function measureDenseMoves() {
-  const {d, defs} = makeAtriumBenchmarkBoard();
+  const {d, defs} = makeWaffleBenchmarkBoard();
   let k = 0; for (const i of d.items) if (i.kind === "via" || i.kind === "track") i.net = "N" + (k++ % 400);
   const t0 = timer(); R.world(d, defs, {revision:"bench"}); const build = timer() - t0;
   const vias = d.items.filter(i => i.kind === "via");
@@ -879,8 +879,8 @@ test("addVia checks Bottom layer clearance (span 0..127)", () => {
 test("neck-down out of a fine-pitch pad exits at rule min then widens once clear", () => {
   const pads = Array.from({length:5}, (_, k) => ({id:"p" + k, kind:"pad", x:(k - 2) * .4, y:0, w:.2, h:.8, shape:"rect", layer:"Top", net:k === 2 ? "SIG" : "N" + k}));
   const board = {kind:"pcb", items:[...pads, {id:"s", kind:"pad", x:0, y:-6, w:1, h:1, shape:"round", layer:"Top", net:"SIG"}]};
-  const saved = globalThis.AtriumRules;
-  globalThis.AtriumRules = {resolver:() => (type) => type === "clearance" ? {value:.15} : type === "width" ? {min:.2, preferred:.35, max:1} : undefined};
+  const saved = globalThis.WaffleRules;
+  globalThis.WaffleRules = {resolver:() => (type) => type === "clearance" ? {value:.15} : type === "width" ? {min:.2, preferred:.35, max:1} : undefined};
   try {
     const s = R.begin(board, new Map(), {net:"SIG", layer:"Top", start:[0, 0], mode:"walkaround"});
     const r = s.move([0, -6]);
@@ -894,7 +894,7 @@ test("neck-down out of a fine-pitch pad exits at rule min then widens once clear
     const plan = s.commit();
     assert.deepEqual(plan.add.map(t => t.width).sort(), [.2, .35]);
     assert.ok(board.items.every(pad => audit([pad, ...plan.add], .15).worst >= -1e-6), "DRC clean");
-  } finally { globalThis.AtriumRules = saved; }
+  } finally { globalThis.WaffleRules = saved; }
 });
 
 test("default 45° posture is straight-first, toggleBend flips, and click continues tangent", () => {

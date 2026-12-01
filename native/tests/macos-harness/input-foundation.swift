@@ -50,7 +50,7 @@ private final class CanvasGesture: NSEvent {
             }
             _=try await js("document.querySelector('dialog.sp-dialog[open] [data-start-action=demo]').click();true")
             for _ in 0..<100 {
-                if (try? await js("globalThis.AtriumNavHost?.doc()?.kind==='pcb' && !document.querySelector('dialog.sp-dialog[open] [data-start-action=demo]')?.offsetWidth")) as? Bool == true { break }
+                if (try? await js("globalThis.WaffleNavHost?.doc()?.kind==='pcb' && !document.querySelector('dialog.sp-dialog[open] [data-start-action=demo]')?.offsetWidth")) as? Bool == true { break }
                 await pause(50)
             }
             _=try await js(script+";true")
@@ -58,17 +58,17 @@ private final class CanvasGesture: NSEvent {
                 web.callAsyncJavaScript("return await WaffleInputProbe()",arguments:[:],in:nil,in:.page) { result in continuation.resume(with:result) }
             }
             guard let data=shared as? [String:Any],let checks=data["checks"] as? [String],checks.count>=34 else{throw fail("shared input checks missing")}
-            let position=try await js("(()=>{const h=AtriumNavHost,r=h.canvas().getBoundingClientRect(); window.nativeStart=h.view().camera(); nativeInput.length=0;return [r.left+r.width/2,r.top+r.height/2]})()") as! [Double]
+            let position=try await js("(()=>{const h=WaffleNavHost,r=h.canvas().getBoundingClientRect(); window.nativeStart=h.view().camera(); nativeInput.length=0;return [r.left+r.width/2,r.top+r.height/2]})()") as! [Double]
             let p=web.convert(NSPoint(x:position[0],y:web.isFlipped ? position[1]:web.bounds.height-position[1]),to:nil)
             let move=NSEvent.mouseEvent(with:.mouseMoved,location:p,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:panel.windowNumber,context:nil,eventNumber:0,clickCount:0,pressure:0)!
             web.mouseMoved(with:move);await pause(150)
             for (step,amount) in [(NSEvent.Phase.began,0.0),(.changed,0.1),(.changed,0.1),(.ended,0.0)] {
                 web.magnify(with:CanvasGesture(.magnify,amount,step,p,panel));await pause(55)
             }
-            let magnified=try await js("(()=>({events:nativeInput.slice(),rect:JSON.stringify(AtriumNavHost.canvas().getBoundingClientRect()),ratio:AtriumNavHost.view().scale()/nativeStart.scale}))()") as! [String:Any]
+            let magnified=try await js("(()=>({events:nativeInput.slice(),rect:JSON.stringify(WaffleNavHost.canvas().getBoundingClientRect()),ratio:WaffleNavHost.view().scale()/nativeStart.scale}))()") as! [String:Any]
             let ratio=magnified["ratio"] as? Double ?? 0
             guard abs(ratio-1.21)<0.01,(magnified["events"] as? [[Any]])?.contains(where:{($0.first as? String)=="gesturechange" && ($0[4] as? String)=="canvas"}) == true else {throw fail("native magnification: \(magnified)")}
-            _=try await js("window.beforeScroll=AtriumNavHost.view().camera(); nativeInput.length=0; true")
+            _=try await js("window.beforeScroll=WaffleNavHost.view().camera(); nativeInput.length=0; true")
             let screen=panel.convertPoint(toScreen:p),height=NSScreen.screens.first?.frame.height ?? 0
             for _ in 0..<3 {
                 let cg=CGEvent(scrollWheelEvent2Source:nil,units:.pixel,wheelCount:2,wheel1:7,wheel2:11,wheel3:0)!
@@ -76,21 +76,21 @@ private final class CanvasGesture: NSEvent {
                 if let event=NSEvent(cgEvent:cg){web.scrollWheel(with:event)}
                 await pause(35)
             }
-            let scrolled=try await js("(()=>{const c=AtriumNavHost.view().camera();return {events:nativeInput,dx:c.cx-beforeScroll.cx,dy:c.cy-beforeScroll.cy,scale:c.scale/beforeScroll.scale}})()") as! [String:Any]
+            let scrolled=try await js("(()=>{const c=WaffleNavHost.view().camera();return {events:nativeInput,dx:c.cx-beforeScroll.cx,dy:c.cy-beforeScroll.cy,scale:c.scale/beforeScroll.scale}})()") as! [String:Any]
             guard (scrolled["events"] as? [[Any]])?.contains(where:{($0.first as? String)=="wheel" && ($0[4] as? String)=="canvas"})==true,
                   abs(scrolled["dx"] as? Double ?? 0)>0,abs(scrolled["dy"] as? Double ?? 0)>0,(scrolled["scale"] as? Double)==1 else{throw fail("native pixel scrolling: \(scrolled)")}
             var rotations:[[String:Any]]=[]
             for enabled in [false,true] {
-                _=try await js("AtriumCamera.setPref('camera.rotate',"+(enabled ? "true":"false")+");AtriumNavHost.view().restoreCamera({...AtriumNavHost.view().camera(),rotation:0});nativeInput.length=0;true")
+                _=try await js("WaffleCamera.setPref('camera.rotate',"+(enabled ? "true":"false")+");WaffleNavHost.view().restoreCamera({...WaffleNavHost.view().camera(),rotation:0});nativeInput.length=0;true")
                 for (step,degrees) in [(NSEvent.Phase.began,0.0),(.changed,12.0),(.changed,12.0),(.ended,0.0)] {
                     web.rotate(with:CanvasGesture(.rotate,degrees,step,p,panel));await pause(55)
                 }
-                let turn=try await js("(()=>({events:nativeInput.slice(),degrees:(AtriumNavHost.view().camera().rotation||0)*180/Math.PI}))()") as! [String:Any]
+                let turn=try await js("(()=>({events:nativeInput.slice(),degrees:(WaffleNavHost.view().camera().rotation||0)*180/Math.PI}))()") as! [String:Any]
                 let measured=turn["degrees"] as? Double ?? .nan
                 guard abs(measured-(enabled ? -24:0))<0.1,(turn["events"] as? [[Any]])?.contains(where:{($0.first as? String)=="gesturechange" && ($0[4] as? String)=="canvas" && abs($0[9] as? Double ?? 0)>0})==true else{throw fail("native rotation: \(turn)")}
                 rotations.append(turn)
             }
-            _=try await js("AtriumCamera.setPref('camera.rotate',false);AtriumNavHost.view().restoreCamera({...AtriumNavHost.view().camera(),rotation:0});true")
+            _=try await js("WaffleCamera.setPref('camera.rotate',false);WaffleNavHost.view().restoreCamera({...WaffleNavHost.view().camera(),rotation:0});true")
             let fixture=URL(fileURLWithPath:CommandLine.arguments[2]).deletingLastPathComponent().appendingPathComponent("manufacturing.js")
             _=try await js(String(contentsOf:fixture,encoding:.utf8)+";true")
             let editors:Any=try await withCheckedThrowingContinuation { continuation in

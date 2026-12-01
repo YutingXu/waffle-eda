@@ -3,16 +3,16 @@
 // boards that start with the preset applied (rules, stack-up, outputs; fab-presets.js). Loaded with
 // templates.js. The preset data loads when a project is created.
 (() => {
-  const T = globalThis.AtriumTemplates;
+  const T = globalThis.WaffleTemplates;
   if (!T?.register) return;
   const rect = (w, h) => [[0, 0], [w, 0], [w, h], [0, h]];
-  const NEEDS = ["AtriumStackup", "AtriumViaStack", "AtriumRules", "AtriumFabProfiles", "AtriumImpedance", "AtriumFabPresets", "AtriumFabPresetsJLCPCB"];
+  const NEEDS = ["WaffleStackup", "WaffleViaStack", "WaffleRules", "WaffleFabProfiles", "WaffleImpedance", "WaffleFabPresets", "WaffleFabPresetsJLCPCB"];
   const board = (id, preset, order, title, summary, w, h, layers) => T.register({id, order, title, summary, outline: rect(w, h),
     thumbnail: {layers, profiles: layers > 2 ? 3 : 0}, needs: NEEDS,
     detail: "Design rules, layer stack, impedance profiles and the JLCPCB order files from the " + title + " fab preset. Check JLCPCB's current capabilities before ordering.",
     build(ctx) {
-      const A = globalThis.Atrium, F = globalThis.AtriumFabPresets;
-      const p = A.project(ctx.name || "Untitled", [...(globalThis.AtriumParts?.catalogue || []), ...(ctx.starter || [])]);
+      const A = globalThis.Waffle, F = globalThis.WaffleFabPresets;
+      const p = A.project(ctx.name || "Untitled", [...(globalThis.WaffleParts?.catalogue || []), ...(ctx.starter || [])]);
       if (ctx.prefs?.["general.units"] === "mil") p.units = "mil";
       const pcb = p.documents.find(d => d.kind === "pcb");
       if (ctx.prefs?.["pcb.grid"] > 0) pcb.grid = ctx.prefs["pcb.grid"];

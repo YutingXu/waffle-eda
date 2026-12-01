@@ -1,5 +1,5 @@
 "use strict";
-// AtriumAutosave (autosave.js, eager): autosave and crash recovery (v2).
+// WaffleAutosave (autosave.js, eager): autosave and crash recovery (v2).
 //
 // Snapshots of the open project go to IndexedDB ("waffle-editor-drafts"), one slot per project, with
 // metadata kept apart from the JSON so listing never reads a large board. A save is debounced
@@ -17,21 +17,21 @@
 // Nothing is restored silently; a project that was saved and closed cleanly is reopened with a
 // status message. File › Recover… browses every snapshot. Storage errors (quota) show a warning.
 //
-//   AtriumAutosave.schedule()  after a change        AtriumAutosave.flush()  save now
-//   AtriumAutosave.recent()    recent projects       AtriumAutosave.openRecent(slot)
-//   AtriumAutosave.openBrowser() / openRecovery()    AtriumAutosave.stats()
-//   AtriumAutosave.read(id) -> {meta, text}           one snapshot (stable: the layout may change)
-//   AtriumAutosave.create({indexedDB, localStorage, now, schedule}) -> an instance (tests)
+//   WaffleAutosave.schedule()  after a change        WaffleAutosave.flush()  save now
+//   WaffleAutosave.recent()    recent projects       WaffleAutosave.openRecent(slot)
+//   WaffleAutosave.openBrowser() / openRecovery()    WaffleAutosave.stats()
+//   WaffleAutosave.read(id) -> {meta, text}           one snapshot (stable: the layout may change)
+//   WaffleAutosave.create({indexedDB, localStorage, now, schedule}) -> an instance (tests)
 //
 // Incremental snapshots encode the current in-memory editor model. Folder projects use owner
 // drafts scoped to a verified saved folder instead.
-// Recovery dialogs for AtriumAutosave (autosave.js), loaded on first use through AtriumLazy:
-//   AtriumRecover.prompt(autosave, host, plan)  startup prompt: Restore / Open as copy / Discard
-//   AtriumRecover.browser(autosave, host)       File › Recover…: every snapshot, by project
-//   AtriumRecover.warning(autosave, host, text) a persistent storage warning; hideWarning()
-// `autosave` is an AtriumAutosave instance, `host` the editor's AtriumNavHost.
-globalThis.AtriumRecover = (() => {
-  const el = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
+// Recovery dialogs for WaffleAutosave (autosave.js), loaded on first use through WaffleLazy:
+//   WaffleRecover.prompt(autosave, host, plan)  startup prompt: Restore / Open as copy / Discard
+//   WaffleRecover.browser(autosave, host)       File › Recover…: every snapshot, by project
+//   WaffleRecover.warning(autosave, host, text) a persistent storage warning; hideWarning()
+// `autosave` is a WaffleAutosave instance, `host` the editor's WaffleNavHost.
+globalThis.WaffleRecover = (() => {
+  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   const button = (text, fn, cls) => { const b = el("button", text, cls); b.type = "button"; b.onclick = fn; return b; };
   function dialog(label, cls) {
     const d = el("dialog", null, "work-dialog recover-dialog " + cls);
@@ -87,31 +87,31 @@ globalThis.AtriumRecover = (() => {
     }
     const body = Array.from(d.children).slice(1);
     d.append(foot);
-    AtriumShell.adoptDialog(d, {title, body, actions:foot, initialFocus:foot.querySelector(".is-primary")});
+    WaffleShell.adoptDialog(d, {title, body, actions:foot, initialFocus:foot.querySelector(".is-primary")});
     document.body.append(d); d.showModal();
     return d;
   }
 
   async function browser(A, host) {
     const d = dialog("Recover", "recover-browser");
-    const title = el("h2", "Recover"), detail = el("p", "Autosaved snapshots kept in this " + (globalThis.AtriumHost ? "app" : "browser") +
+    const title = el("h2", "Recover"), detail = el("p", "Autosaved snapshots kept in this " + (globalThis.WaffleHost ? "app" : "browser") +
       ": the newest five of each project, then one per 10 minutes for 2 hours, one per 2 hours for 2 days and one per day for 2 weeks.");
     d.append(title, detail);
     const body = el("div", null, "recover-groups"), usage = el("small", "", "recover-usage"), foot = el("div", null, "work-actions");
     const clear = button("Delete all snapshots", async () => {
-      if (globalThis.AtriumShell?.confirm && !await globalThis.AtriumShell.confirm("Delete every recovery snapshot?", {title: "Delete snapshots", confirmLabel: "Delete all", danger: true})) return;
+      if (globalThis.WaffleShell?.confirm && !await globalThis.WaffleShell.confirm("Delete every recovery snapshot?", {title: "Delete snapshots", confirmLabel: "Delete all", danger: true})) return;
       await A.remove((await A.list()).map(m => m.id)); await A.refreshRecent(); render();
     }), close = button("Close", () => d.close());
     clear.dataset.variant = "danger"; close.dataset.variant = "primary";
     foot.append(clear, close);
     d.append(body, usage, foot);
-    AtriumShell.adoptDialog(d, {title, body:[detail, body, usage], actions:foot, initialFocus:close});
+    WaffleShell.adoptDialog(d, {title, body:[detail, body, usage], actions:foot, initialFocus:close});
     async function render() {
       body.replaceChildren();
       const all = (await A.list()).sort((a, b) => b.ts - a.ts), groups = new Map();
       for (const m of all) { if (!groups.has(m.slot)) groups.set(m.slot, []); groups.get(m.slot).push(m); }
       const foreign=await A.foreignHeads?.() || [];
-      if (foreign.length) globalThis.AtriumForeignDraftUI.append(foreign,body,d,host,render);
+      if (foreign.length) globalThis.WaffleForeignDraftUI.append(foreign,body,d,host,render);
       if (!groups.size && !foreign.length) body.append(el("p", "No snapshots yet. Waffle autosaves a moment after each change.", "ui-empty recover-empty"));
       for (const [s, list] of groups) {
         const g = el("section", null, "recover-group");
@@ -154,13 +154,13 @@ globalThis.AtriumRecover = (() => {
   const count = value => Number.isSafeInteger(value) && value <= 32
     ? band(value, [1, 2, 5], ["none", "one", "two-to-four", "five-or-more"]) : "unknown";
   const counts = (source, fields) => Object.fromEntries(fields.map(key => [key, count(field(source, key))]));
-  const editorFailures = () => counts(read(() => globalThis.AtriumDiagnostics?.failures?.()), FAILURE_FIELDS);
+  const editorFailures = () => counts(read(() => globalThis.WaffleDiagnostics?.failures?.()), FAILURE_FIELDS);
   const reportText = value => JSON.stringify(value, null, 2) + "\n";
   function gpuWork(source) {
     const available = source != null && typeof source === "object" && !Array.isArray(source);
     return {scope: available ? "active-pcb-gpu-view" : "not-applicable", ...Object.fromEntries(GPU_WORK_FIELDS.map(key => {
       const value = field(source, key);
-      return [key, !available ? "not-applicable" : globalThis.AtriumDiagnostics?.countBucket?.(value) ?? "unknown"];
+      return [key, !available ? "not-applicable" : globalThis.WaffleDiagnostics?.countBucket?.(value) ?? "unknown"];
     }))};
   }
   function applicationVersion() {
@@ -171,7 +171,7 @@ globalThis.AtriumRecover = (() => {
       ? value.split(".").map(Number) : null;
   }
   async function nativeState() {
-    const pending = read(() => globalThis.AtriumHost?.supportDiagnostics?.());
+    const pending = read(() => globalThis.WaffleHost?.supportDiagnostics?.());
     if (!pending) return null;
     let timeout;
     try {
@@ -183,15 +183,15 @@ globalThis.AtriumRecover = (() => {
   // exception, or identifier is retained or passed to the serializer.
   async function report() {
     const G = globalThis;
-    if (!G.AtriumPerformanceDiagnostics) {
-      try { await G.AtriumLazy?.need("AtriumPerformanceDiagnostics", {measure: false}); }
+    if (!G.WafflePerformanceDiagnostics) {
+      try { await G.WaffleLazy?.need("WafflePerformanceDiagnostics", {measure: false}); }
       catch { /* startup failure counts are still available */ }
     }
-    const viewport = read(() => G.AtriumNavHost?.viewportDiagnostics?.()), gpu = field(viewport, "gpu");
-    const preference = read(() => G.AtriumCanvasGPUPref?.diagnosticState?.());
-    const visible = flag(read(() => G.AtriumPower?.visible?.()));
-    const efficiencyActive = flag(read(() => G.AtriumPower?.efficient?.()));
-    const activity = read(() => G.AtriumDiagnostics?.performanceSnapshot?.({shareable: true}));
+    const viewport = read(() => G.WaffleNavHost?.viewportDiagnostics?.()), gpu = field(viewport, "gpu");
+    const preference = read(() => G.WaffleCanvasGPUPref?.diagnosticState?.());
+    const visible = flag(read(() => G.WafflePower?.visible?.()));
+    const efficiencyActive = flag(read(() => G.WafflePower?.efficient?.()));
+    const activity = read(() => G.WaffleDiagnostics?.performanceSnapshot?.({shareable: true}));
     const frame = field(activity, "frame");
     const timing = key => field(frame, key) ?? "not-measured";
     const failures = editorFailures();
@@ -210,7 +210,7 @@ globalThis.AtriumRecover = (() => {
       format: "waffle-diagnostics",
       schemaVersion: 1,
       applicationVersion: version,
-      host: {kind: G.AtriumHost ? "desktop" : "browser", platform,
+      host: {kind: G.WaffleHost ? "desktop" : "browser", platform,
         architecture: oneOf(field(native, "architecture"), ["arm64", "x64"]),
         availableDisplays: oneOf(field(native, "displayCount"), ["one", "two", "three-or-more"])},
       viewport: {
@@ -264,12 +264,12 @@ globalThis.AtriumRecover = (() => {
     });
     const save = button("Save report…", async () => {
       if (!preview) return;
-      try { await globalThis.AtriumIO.exportFile("waffle-diagnostics.json", preview, {diagnostics: true}); }
+      try { await globalThis.WaffleIO.exportFile("waffle-diagnostics.json", preview, {diagnostics: true}); }
       catch { host?.info?.("Could not save the diagnostics report"); }
     });
     const clear = button("Clear error counts", () => {
       if (!preview) return;
-      globalThis.AtriumDiagnostics?.clearFailures?.();
+      globalThis.WaffleDiagnostics?.clearFailures?.();
       const report = JSON.parse(preview);
       report.recordedEditorFailures = editorFailures();
       preview = log.value = reportText(report);
@@ -282,13 +282,13 @@ globalThis.AtriumRecover = (() => {
     const title = el("h2", "Crash Diagnostics"), detail = el("p",
       "Preview the report you can copy or save for a bug report. Editor error counts cover today and the previous six UTC days. Frame Monitor samples animation callbacks and elapsed operation times. System CPU utilization is not measured.");
     d.append(title, detail, log, foot);
-    AtriumShell.adoptDialog(d, {title, body:[detail, log], actions:foot, initialFocus:close});
+    WaffleShell.adoptDialog(d, {title, body:[detail, log], actions:foot, initialFocus:close});
     document.body.append(d); d.showModal();
     const text = await report();
     if (!d.open) return d;
     preview = log.value = text;
     copy.disabled = save.disabled = false;
-    clear.disabled = !globalThis.AtriumDiagnostics?.clearFailures;
+    clear.disabled = !globalThis.WaffleDiagnostics?.clearFailures;
     return d;
   }
 

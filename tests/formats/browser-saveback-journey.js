@@ -95,14 +95,14 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     await page.evaluate(({file, bytes}) => { saveback.picks = [file]; return saveback.write(file, bytes); },
       {file: "source/" + source.name, bytes: source.bytes.toString("base64")});
     await page.locator("dialog.sp-dialog[open]").getByRole("button", {name: "Open…", exact: true}).click();
-    await page.waitForFunction(() => globalThis.AtriumNavHost?.importSession()?.state === "unsaved", null, {timeout: 60000});
+    await page.waitForFunction(() => globalThis.WaffleNavHost?.importSession()?.state === "unsaved", null, {timeout: 60000});
     // Import opens on its Import Report; the person switches to the board tab.
     await page.locator('#document-tabs [data-kind="pcb"]').first().click();
-    await page.waitForFunction(() => AtriumNavHost.doc()?.kind === "pcb");
+    await page.waitForFunction(() => WaffleNavHost.doc()?.kind === "pcb");
     return {page, errors, downloads};
   }
   const screen = (page, at) => page.evaluate(at => {
-    const h = AtriumNavHost, box = h.canvas().getBoundingClientRect(), [x, y] = h.view().worldToScreen(at);
+    const h = WaffleNavHost, box = h.canvas().getBoundingClientRect(), [x, y] = h.view().worldToScreen(at);
     return [box.left + x, box.top + y];
   }, at);
   async function drag(page, from, to) {
@@ -111,16 +111,16 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     const end = await screen(page, to);
     await page.mouse.move(end[0], end[1], {steps: 8});
     await page.mouse.up();
-    await page.waitForFunction(() => !AtriumNavHost.editInProgress(), null, {timeout: 15000});
+    await page.waitForFunction(() => !WaffleNavHost.editInProgress(), null, {timeout: 15000});
   }
   // The harness frames the view on the object the person is about to drag.
   const frame = (page, at, scale) => page.evaluate(({at, scale}) => {
-    const h = AtriumNavHost;
+    const h = WaffleNavHost;
     h.view().restoreCamera({...h.view().camera(), cx: at[0], cy: at[1], scale});
     h.redraw();
   }, {at, scale});
   const item = (page, id) => page.evaluate(id => {
-    const i = AtriumNavHost.doc().items.find(i => i.id === id);
+    const i = WaffleNavHost.doc().items.find(i => i.id === id);
     return i && {x: i.x, y: i.y, angle: i.angle || 0, layer: i.layer, locked: i.locked === true};
   }, id);
   // Wait until the board is still: no live repour queued or running, and the revision unchanged for
@@ -128,7 +128,7 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
   // starts before it ends with "The design changed during review".
   async function settle(page, label) {
     await page.waitForFunction(() => {
-      const busy = !!globalThis.AtriumPolygonPour?.live.busy, revision = AtriumNavHost.revision(), now = performance.now();
+      const busy = !!globalThis.WafflePolygonPour?.live.busy, revision = WaffleNavHost.revision(), now = performance.now();
       const last = window.savebackSettle;
       if (busy || !last || last.revision !== revision) { window.savebackSettle = {revision, since: now}; return false; }
       return now - last.since >= 400;
@@ -140,12 +140,12 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
   // revision. A current marker takes the press (drc-view.js opens the Violation inspector) and the
   // copper under it stays where it is, so the person can only drag what no marker covers.
   async function markerUnder(page, at, label) {
-    await page.waitForFunction(() => !globalThis.AtriumDRCView?.enabled() || AtriumDRCView.status() === null, null, {timeout: 30000}).catch(error => {
+    await page.waitForFunction(() => !globalThis.WaffleDRCView?.enabled() || WaffleDRCView.status() === null, null, {timeout: 30000}).catch(error => {
       throw Error("Online DRC never answered after " + label + ". " + error.message);
     });
     const [x, y] = await screen(page, at);
     return page.evaluate(({x, y}) => {
-      const h = AtriumNavHost, v = globalThis.AtriumDRCView?.markerAt(h.panes().find(p => p.active), x, y);
+      const h = WaffleNavHost, v = globalThis.WaffleDRCView?.markerAt(h.panes().find(p => p.active), x, y);
       return v ? {type: v.type, at: v.at} : null;
     }, {x, y});
   }
@@ -188,25 +188,25 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     const k = kicad.page;
     assert.match(await k.locator(".import-save-hint").innerText(), /Imported from KiCad/);
     const placed = await k.evaluate(() => {
-      const d = AtriumNavHost.doc(), part = d.items.find(i => i.kind === "part" && i.ref === "R1");
+      const d = WaffleNavHost.doc(), part = d.items.find(i => i.kind === "part" && i.ref === "R1");
       const via = d.items.filter(i => i.kind === "via" && i.net).sort((a, b) => a.x - b.x || a.y - b.y)[0];
       return {part: {id: part.id, x: part.x, y: part.y}, via: {id: via.id, x: via.x, y: via.y}};
     });
     await frame(k, [25, 20], 24);
-    const copper = () => k.evaluate(() => AtriumNavHost.doc().items.filter(i => i.kind === "track")
+    const copper = () => k.evaluate(() => WaffleNavHost.doc().items.filter(i => i.kind === "track")
       .map(t => ({id: t.id, net: t.net || "", layer: t.layer, points: t.points.map(p => [p[0], p[1]])})));
     const tracksBefore = await copper();
-    assert.equal(await k.evaluate(() => !!globalThis.AtriumRouter), false, "the router is cold before the first drag");
+    assert.equal(await k.evaluate(() => !!globalThis.WaffleRouter), false, "the router is cold before the first drag");
     await drag(k, [placed.part.x, placed.part.y], [placed.part.x + 2.5, placed.part.y]);
     const r1 = await item(k, placed.part.id);
-    assert.deepEqual(await k.evaluate(() => AtriumNavHost.selection()), [placed.part.id], "the drag selects R1");
+    assert.deepEqual(await k.evaluate(() => WaffleNavHost.selection()), [placed.part.id], "the drag selects R1");
     assert.ok(near(r1.x, placed.part.x + 2.5, .3) && near(r1.y, placed.part.y, .3), "R1 follows the pointer: " + JSON.stringify(r1));
-    assert.equal(await k.evaluate(() => !!globalThis.AtriumRouter), true, "the first cold drag loads the lazy router");
+    assert.equal(await k.evaluate(() => !!globalThis.WaffleRouter), true, "the first cold drag loads the lazy router");
     const tracksAfterR1 = await copper();
     assert.notDeepEqual(tracksAfterR1, tracksBefore, "tracks follow the first cold drag of R1");
     const r1Pad1 = await k.evaluate(id => {
-      const d = AtriumNavHost.doc(), p = d.items.find(i => i.id === id), def = AtriumNavHost.defs().get(p.def);
-      return Atrium.pins(p, def, "pcb").find(pin => pin.number === "1").at;
+      const d = WaffleNavHost.doc(), p = d.items.find(i => i.id === id), def = WaffleNavHost.defs().get(p.def);
+      return Waffle.pins(p, def, "pcb").find(pin => pin.number === "1").at;
     }, placed.part.id);
     assert.ok(tracksAfterR1.some(t => t.net === "SIG" && t.layer === "Top" &&
       [t.points[0], t.points.at(-1)].some(pt => near(pt[0], r1Pad1[0], 1e-3) && near(pt[1], r1Pad1[1], 1e-3))),
@@ -230,7 +230,7 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     assert.match(await k.title(), /^• /);
     await shot(k, "kicad-edited");
     await settle(k, "the KiCad drags");
-    const edited = await k.evaluate(() => AtriumNavHost.doc().items.filter(i => i.kind === "part" || i.kind === "via")
+    const edited = await k.evaluate(() => WaffleNavHost.doc().items.filter(i => i.kind === "part" || i.kind === "via")
       .map(i => i.kind === "part" ? {kind: "part", ref: i.ref, x: i.x, y: i.y} : {kind: "via", x: i.x, y: i.y, net: i.net}));
 
     // Save: the first Save of an import asks where to; Export to KiCad reviews what is kept.
@@ -243,7 +243,7 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     console.log("NOTE KiCad save-back review: " + reviewed.replace(/\s*\n\s*/g, " · "));
     await shot(k, "kicad-review");
     await review.locator("button.is-primary").click();
-    await k.waitForFunction(() => AtriumNavHost.importSession()?.state === "exported" && !AtriumNavHost.isDirty());
+    await k.waitForFunction(() => WaffleNavHost.importSession()?.state === "exported" && !WaffleNavHost.isDirty());
     const [savedName] = await k.evaluate(() => saveback.saves);
     assert.match(await status(k), new RegExp("Exported " + savedName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
     assert.equal(await unsavedShown(k), false, "the saved design no longer shows Unsaved");
@@ -266,7 +266,7 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     assert.ok(oracle.vias.some(v => near(v.at[0], via.x) && near(v.at[1], via.y)), "the KiCad file holds the slid via");
     // The person opens the saved board again: it reads as the edited model.
     const again = await open({name: "demo.kicad_pcb", bytes: written});
-    const reread = await again.page.evaluate(() => AtriumNavHost.doc().items.filter(i => i.kind === "part" || i.kind === "via")
+    const reread = await again.page.evaluate(() => WaffleNavHost.doc().items.filter(i => i.kind === "part" || i.kind === "via")
       .map(i => i.kind === "part" ? {kind: "part", ref: i.ref, x: i.x, y: i.y} : {kind: "via", x: i.x, y: i.y, net: i.net}));
     const key = o => o.kind + (o.ref || o.net) + o.x.toFixed(4) + o.y.toFixed(4);
     assert.deepEqual(reread.map(key).sort(), edited.map(key).sort(), "the saved board reopens as the edited board");
@@ -280,7 +280,7 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     const a = altium.page;
     assert.match(await a.locator(".import-save-hint").innerText(), /Imported from Altium/);
     const board = await a.evaluate(() => {
-      const d = AtriumNavHost.doc(), part = d.items.find(i => i.kind === "part" && i.ref === "U2");
+      const d = WaffleNavHost.doc(), part = d.items.find(i => i.kind === "part" && i.ref === "U2");
       const vias = d.items.filter(i => i.kind === "via" && i.net && i.locked !== true).sort((a, b) => a.x - b.x || a.y - b.y);
       // Pick an unlocked via without attached tracks so drag-reroute does not turn a 2-endpoint
       // native Altium track into a multi-point polyline, which the binary patcher refuses.
@@ -294,7 +294,7 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
 
     // A locked footprint silently refuses the drag with an on-canvas padlock cue and status hint (Gap 6).
     await frame(a, [board.part.x, board.part.y], 40);
-    const revision = await a.evaluate(() => AtriumNavHost.revision());
+    const revision = await a.evaluate(() => WaffleNavHost.revision());
     await drag(a, [board.part.x, board.part.y], [board.part.x + 1, board.part.y]);
     assert.equal(await a.getByRole("dialog", {name: "Locked objects"}).count(), 0, "no Locked objects modal dialog opens");
     await a.locator(".pcb-lock-cue").waitFor();
@@ -302,7 +302,7 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     await shot(a, "altium-locked");
     assert.deepEqual(await item(a, board.part.id), {x: board.part.x, y: board.part.y, angle: board.part.angle, layer: board.part.layer, locked: true},
       "Refusal leaves U2 where, how and as locked as it was imported");
-    assert.equal(await a.evaluate(() => AtriumNavHost.revision()), revision, "the refused drag changes nothing");
+    assert.equal(await a.evaluate(() => WaffleNavHost.revision()), revision, "the refused drag changes nothing");
 
     // Slide an unlocked via; the Altium source copy holds it.
     await frame(a, [board.via.x, board.via.y], 40);
@@ -330,7 +330,7 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     assert.match(await status(a), new RegExp("Exported " + copy.suggestedFilename().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
     // Browser <a download> is a one-way download, not a durable save: Unsaved and import-save-hint stay visible.
     assert.equal(await unsavedShown(a), true, "browser download keeps Unsaved");
-    assert.equal(await a.evaluate(() => AtriumNavHost.importSession()?.state), "unsaved");
+    assert.equal(await a.evaluate(() => WaffleNavHost.importSession()?.state), "unsaved");
     assert.equal(await a.locator(".import-save-hint").isVisible(), true);
     await shot(a, "altium-copied");
     const copied = altiumOracle.readBoard(new Uint8Array(await fs.readFile(await copy.path())));
@@ -345,18 +345,18 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
       {name: "unlock and move U2", async run() {
         await frame(a, [board.part.x, board.part.y], 40);
         await a.mouse.click(...await screen(a, [board.part.x, board.part.y]));
-        await a.waitForFunction(id => AtriumNavHost.selection().includes(id), board.part.id);
-        await a.evaluate(() => AtriumNavHost.act("unlock"));
+        await a.waitForFunction(id => WaffleNavHost.selection().includes(id), board.part.id);
+        await a.evaluate(() => WaffleNavHost.act("unlock"));
         assert.equal((await item(a, board.part.id)).locked, false, "U2 is unlocked");
         assert.equal(await status(a), "1 object unlocked.");
         await shot(a, "altium-unlocked");
         // With cold drag-reroute enabled, dragging attached U2 turns 2-endpoint native tracks into multi-point polylines,
         // which the binary patcher refuses; off-mode stretches pad endpoints while keeping 2-endpoint native tracks.
-        await a.evaluate(() => AtriumNavHost.act("drag-reroute-toggle"));
+        await a.evaluate(() => WaffleNavHost.act("drag-reroute-toggle"));
         try {
           await drag(a, [board.part.x, board.part.y], [board.part.x + 1, board.part.y]);
         } finally {
-          await a.evaluate(() => AtriumNavHost.act("drag-reroute-toggle"));
+          await a.evaluate(() => WaffleNavHost.act("drag-reroute-toggle"));
         }
         const moved = await item(a, board.part.id);
         assert.ok(near(moved.x, board.part.x + 1, .3), "U2 follows the pointer once unlocked: " + JSON.stringify(moved));
@@ -371,9 +371,9 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
         const turned = await item(a, board.part.id);
         await frame(a, [turned.x, turned.y], 40);
         await a.mouse.click(...await screen(a, [turned.x, turned.y]));
-        await a.waitForFunction(id => AtriumNavHost.selection().includes(id), board.part.id);
+        await a.waitForFunction(id => WaffleNavHost.selection().includes(id), board.part.id);
         await a.keyboard.press("Space");
-        await a.waitForFunction(({id, angle}) => (AtriumNavHost.doc().items.find(i => i.id === id).angle || 0) !== angle,
+        await a.waitForFunction(({id, angle}) => (WaffleNavHost.doc().items.find(i => i.id === id).angle || 0) !== angle,
           {id: board.part.id, angle: turned.angle});
       },
       async kept() {
@@ -385,22 +385,22 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
       {name: "delete a via", async run() {
         await frame(a, [board.spare.x, board.spare.y], 40);
         await a.mouse.click(...await screen(a, [board.spare.x, board.spare.y]));
-        await a.waitForFunction(id => AtriumNavHost.selection().includes(id), board.spare.id);
+        await a.waitForFunction(id => WaffleNavHost.selection().includes(id), board.spare.id);
         await a.keyboard.press("Delete");
-        await a.waitForFunction(id => !AtriumNavHost.doc().items.some(i => i.id === id), board.spare.id);
+        await a.waitForFunction(id => !WaffleNavHost.doc().items.some(i => i.id === id), board.spare.id);
       },
       async kept() {
-        assert.equal(await a.evaluate(id => AtriumNavHost.doc().items.some(i => i.id === id), board.spare.id), false, "the deleted via stays deleted");
+        assert.equal(await a.evaluate(id => WaffleNavHost.doc().items.some(i => i.id === id), board.spare.id), false, "the deleted via stays deleted");
         return null;
       }},
       {name: "flip U2", async run() {
         const now = await item(a, board.part.id);
         await frame(a, [now.x, now.y], 40);
         await a.mouse.click(...await screen(a, [now.x, now.y]));
-        await a.waitForFunction(id => AtriumNavHost.selection().includes(id), board.part.id);
+        await a.waitForFunction(id => WaffleNavHost.selection().includes(id), board.part.id);
         await a.locator('details[data-menu="edit"] > summary').click();
         await a.locator('[data-action="flip-side"]').click();
-        await a.waitForFunction(({id, layer}) => AtriumNavHost.doc().items.find(i => i.id === id)?.layer !== layer,
+        await a.waitForFunction(({id, layer}) => WaffleNavHost.doc().items.find(i => i.id === id)?.layer !== layer,
           {id: board.part.id, layer: now.layer});
       },
       async kept() {
@@ -409,12 +409,12 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
         return now;
       }},
       {name: "duplicate U2", async run() {
-        const parts = await a.evaluate(() => AtriumNavHost.doc().items.filter(i => i.kind === "part").length);
+        const parts = await a.evaluate(() => WaffleNavHost.doc().items.filter(i => i.kind === "part").length);
         const now = await item(a, board.part.id);
         await frame(a, [now.x + 1, now.y + 1], 40);
-        if (!await a.evaluate(id => AtriumNavHost.selection().includes(id), board.part.id)) {
+        if (!await a.evaluate(id => WaffleNavHost.selection().includes(id), board.part.id)) {
           await a.mouse.click(...await screen(a, [now.x, now.y]));
-          await a.waitForFunction(id => AtriumNavHost.selection().includes(id), board.part.id);
+          await a.waitForFunction(id => WaffleNavHost.selection().includes(id), board.part.id);
         }
         await a.locator('details[data-menu="edit"] > summary').click();
         await a.locator('[data-action="duplicate"]').click();
@@ -422,7 +422,7 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
         const pt = await screen(a, [now.x + 2, now.y + 2]);
         await a.mouse.move(...pt);
         await a.mouse.click(...pt);
-        await a.waitForFunction(n => AtriumNavHost.doc().items.filter(i => i.kind === "part").length > n, parts);
+        await a.waitForFunction(n => WaffleNavHost.doc().items.filter(i => i.kind === "part").length > n, parts);
       },
       async kept() {
         const now = await item(a, board.part.id);
@@ -495,7 +495,7 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
       "): the refusal step needs a new candidate edit the copy still refuses (see WRITER_REFUSALS in tests/e2e/edit-flow.py)");
 
     // Undo the blocked edit so remaining edits can save through File › Save via altium-source-copy (Gap 5 + Gap 9).
-    await a.evaluate(() => AtriumNavHost.act("undo"));
+    await a.evaluate(() => WaffleNavHost.act("undo"));
     await settle(a, "undo blocked edit before binary Save");
     await a.getByRole("button", {name: "Save", exact: true}).click();
     const altiumFirst = a.locator("dialog.import-save-sheet").filter({has: a.locator("h2", {hasText: /as a Waffle project/})});
@@ -509,7 +509,7 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     assert.match(binaryTitle, /Altium binary source copy/, "Save › Export to Altium Designer… routes through altium-source-copy: " + binaryTitle);
     await shot(a, "altium-save-binary");
     await binaryReview.locator("button.is-primary").click();
-    await a.waitForFunction(() => AtriumNavHost.importSession()?.state === "exported" && !AtriumNavHost.isDirty());
+    await a.waitForFunction(() => WaffleNavHost.importSession()?.state === "exported" && !WaffleNavHost.isDirty());
     const [savedAltiumName] = await a.evaluate(() => saveback.saves.slice(-1));
     assert.match(savedAltiumName, /-edited\.PcbDoc$/i, "Save writes lossless -edited.PcbDoc directly: " + savedAltiumName);
     assert.equal(await unsavedShown(a), false, "binary Altium Save clears Unsaved");
@@ -517,22 +517,22 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     await a.getByRole("button", {name: "Save", exact: true}).click();
     assert.equal(await status(a), "No unsaved changes");
 
-    // Durable AtriumHost write gating (Finding 1): multi-doc keeps Unsaved; single-doc clears Unsaved, updates state & hides hint.
+    // Durable WaffleHost write gating (Finding 1): multi-doc keeps Unsaved; single-doc clears Unsaved, updates state & hides hint.
     await a.evaluate(id => {
-      const imp = AtriumNavHost.fileSession().imported;
-      if (imp) { imp.state = "unsaved"; imp.exported = false; AtriumNavHost.importSessionChanged(); }
-      AtriumNavHost.select([id]);
-      AtriumNavHost.canvas().focus();
+      const imp = WaffleNavHost.fileSession().imported;
+      if (imp) { imp.state = "unsaved"; imp.exported = false; WaffleNavHost.importSessionChanged(); }
+      WaffleNavHost.select([id]);
+      WaffleNavHost.canvas().focus();
     }, board.part.id);
     await a.keyboard.press("Space");
-    await a.waitForFunction(() => AtriumNavHost.isDirty());
+    await a.waitForFunction(() => WaffleNavHost.isDirty());
     await settle(a, "rotate U2 before durable host copy checks");
     const extraSheetId = await a.evaluate(() => {
-      const p = AtriumNavHost.project();
-      const s = Atrium.sheet("schematic", "Companion Sheet");
+      const p = WaffleNavHost.project();
+      const s = Waffle.sheet("schematic", "Companion Sheet");
       s.items.push({id: "extra-wire", kind: "wire", points: [[0, 0], [5, 0]]});
       p.documents.push(s);
-      window.AtriumHost = {exportBinaryCopy: async () => true};
+      window.WaffleHost = {exportBinaryCopy: async () => true};
       return s.id;
     });
     let hostDlg = await exportDesign(a, "altium");
@@ -540,21 +540,21 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     await hostDlg.getByRole("button", {name: "Export", exact: true}).click();
     await hostDlg.waitFor({state: "hidden"});
     assert.equal(await unsavedShown(a), true, "multi-doc project keeps Unsaved when only one board was exported");
-    assert.equal(await a.evaluate(() => AtriumNavHost.importSession()?.state), "unsaved");
+    assert.equal(await a.evaluate(() => WaffleNavHost.importSession()?.state), "unsaved");
     assert.equal(await a.locator(".import-save-hint").isVisible(), true, "multi-doc keeps import-save-hint visible");
 
     await a.evaluate(id => {
-      const p = AtriumNavHost.project();
+      const p = WaffleNavHost.project();
       p.documents = p.documents.filter(d => d.id !== id);
     }, extraSheetId);
     hostDlg = await exportDesign(a, "altium");
     await reviewCopy(a, hostDlg);
     await hostDlg.getByRole("button", {name: "Export", exact: true}).click();
     await hostDlg.waitFor({state: "hidden"});
-    await a.waitForFunction(() => !AtriumNavHost.isDirty());
-    await a.evaluate(() => { delete window.AtriumHost; });
+    await a.waitForFunction(() => !WaffleNavHost.isDirty());
+    await a.evaluate(() => { delete window.WaffleHost; });
     assert.equal(await unsavedShown(a), false, "single-doc durable binary copy clears Unsaved");
-    assert.equal(await a.evaluate(() => AtriumNavHost.importSession()?.state), "exported");
+    assert.equal(await a.evaluate(() => WaffleNavHost.importSession()?.state), "exported");
     assert.equal(await a.locator(".import-save-hint").isVisible(), false, "single-doc durable copy hides import-save-hint");
     await a.getByRole("button", {name: "Save", exact: true}).click();
     assert.equal(await status(a), "No unsaved changes");

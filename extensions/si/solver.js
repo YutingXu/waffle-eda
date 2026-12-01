@@ -1,5 +1,5 @@
 "use strict";
-// AtriumSISolver: a fixed-step time-domain circuit solver for signal integrity.
+// WaffleSISolver: a fixed-step time-domain circuit solver for signal integrity.
 //
 // Elements: resistors, capacitors and inductors (trapezoidal companion models), Norton voltage
 // sources with a series resistance, lossless transmission lines by the method of characteristics
@@ -342,5 +342,5 @@
 
   const api = {version: "1.0.0", GND, Circuit, run, simulate, dc, invert, measure, crossings, peak, at, decimate};
   if (typeof module === "object" && module && module.exports) module.exports = api;
-  if (typeof globalThis === "object" && globalThis) globalThis.AtriumSISolver = api;
+  if (typeof globalThis === "object" && globalThis) globalThis.WaffleSISolver = api;
 })();

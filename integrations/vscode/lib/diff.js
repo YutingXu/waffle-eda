@@ -1,20 +1,20 @@
 "use strict";
 // The VS Code extension's change summary, computed by Waffle's design-diff engine (app/diff.js,
-// AtriumDiff): the same engine as the editor's Compare Revisions and Review Changes, the MCP tool
+// WaffleDiff): the same engine as the editor's Compare Revisions and Review Changes, the MCP tool
 // diff_designs and bin/waffle-diff. The engine is bundled into media/app/ with the viewer
 // (scripts/bundle-viewer.py); in a source checkout it is read from ../../../app/.
 //
-//   report(before, after, {title, from, to})  -> Markdown from AtriumDiff.toMarkdown (the command's output)
+//   report(before, after, {title, from, to})  -> Markdown from WaffleDiff.toMarkdown (the command's output)
 //   summarize(before, after)                  -> {documents: [...], library: {...}, totals, projectFields, identical}
 //   format(summary, {title})                  -> Markdown of that per-document summary (bin/waffle-summary.js)
-//   engine()                                  -> AtriumDiff
+//   engine()                                  -> WaffleDiff
 //
 // summarize() keeps its per-document shape (parts, nets by membership REF.pin, other objects) for
 // existing callers; the matching, tolerant field comparison and net membership come from the engine.
 (function (factory) {
   const api = factory();
   if (typeof module === "object" && module.exports) module.exports = api;
-  else globalThis.AtriumVSCodeDiff = api;
+  else globalThis.WaffleVSCodeDiff = api;
 })(function () {
   const PART_FIELDS = ["ref", "value", "def", "x", "y", "angle", "layer", "mirrored", "locked", "pinNets", "dnp", "parameters"];
   const EMPTY = {format: "atrium", version: 1, name: "(none)", documents: [], library: []};
@@ -26,16 +26,16 @@
   // ---------------------------------------------------------------- the engine
   // waivers.js: the engine lists waivers (added, removed, changed, stale) in their own category.
   // net-intent.js + signals.js: signals and tags (format 1.4) compare as models, as in the app.
-  const GLOBALS = {"core/base64.js": "AtriumBase64", "core/geometry.js": "AtriumGeometry", "core/model.js": "Atrium", "schematic/sch-objects.js": "AtriumSchObjects", "project/hierarchy.js": "AtriumHierarchy", "checks/waivers.js": "AtriumWaivers",
-    "checks/net-intent.js": "AtriumNetIntent", "core/signals.js": "AtriumSignals", "library/component-match.js": "AtriumComponentMatch", "history/diff.js": "AtriumDiff"};
+  const GLOBALS = {"core/base64.js": "WaffleBase64", "core/geometry.js": "WaffleGeometry", "core/model.js": "Waffle", "schematic/sch-objects.js": "WaffleSchObjects", "project/hierarchy.js": "WaffleHierarchy", "checks/waivers.js": "WaffleWaivers",
+    "checks/net-intent.js": "WaffleNetIntent", "core/signals.js": "WaffleSignals", "library/component-match.js": "WaffleComponentMatch", "history/diff.js": "WaffleDiff"};
   function engine() {
-    if (globalThis.AtriumDiff && typeof globalThis.AtriumDiff.compare === "function") return globalThis.AtriumDiff;
+    if (globalThis.WaffleDiff && typeof globalThis.WaffleDiff.compare === "function") return globalThis.WaffleDiff;
     const path = require("path"), fs = require("fs");
     for (const dir of [path.join(__dirname, "..", "media", "app"), path.join(__dirname, "..", "..", "..", "app")]) {
       if (!fs.existsSync(path.join(dir, "history/diff.js"))) continue;
       // A bundle made before waivers.js joined it still loads (waiver changes then show as raw fields).
       for (const [file, name] of Object.entries(GLOBALS)) if (!globalThis[name] && fs.existsSync(path.join(dir, file))) require(path.join(dir, file));
-      if (globalThis.AtriumDiff) return globalThis.AtriumDiff;
+      if (globalThis.WaffleDiff) return globalThis.WaffleDiff;
     }
     throw Error("Waffle's diff engine (diff.js) is not bundled. Run scripts/bundle-viewer.py.");
   }
@@ -114,7 +114,7 @@
       library: {added: library.added.length, removed: library.removed.length, changed: library.changed.length}
     };
     // Waivers (project.waivers, doc.drcWaivers, project.insights dismissals): the engine's own waiver changes, with notes.
-    const waiverStores = globalThis.AtriumWaivers ? ["waivers", "insights"] : [];
+    const waiverStores = globalThis.WaffleWaivers ? ["waivers", "insights"] : [];
     const waivers = r.changes.filter(c => c.category === "waivers").map(c => ({kind: c.kind.replace(/^waiver\./, ""), text: c.text, document: c.target.docName || null}));
     const projectFields = Object.keys({...(before || {}), ...(after || {})}).filter(k => !["documents", "library", ...waiverStores].includes(k) && !E.same(before?.[k], after?.[k]));
     totals.waivers = {added: waivers.filter(w => w.kind === "added").length, removed: waivers.filter(w => w.kind === "removed").length, changed: waivers.filter(w => w.kind === "changed").length, stale: waivers.filter(w => w.kind === "stale").length};

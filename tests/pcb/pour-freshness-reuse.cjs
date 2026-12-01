@@ -6,15 +6,15 @@ for (const name of ["model", "spatial", "pcb-appearance", "pcb-pours", "rules", 
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 }
 
-const A = Atrium, P = AtriumPolygonPour, R = AtriumRules, F = AtriumFabOutputs;
+const A = Waffle, P = WafflePolygonPour, R = WaffleRules, F = WaffleFabOutputs;
 const rectangle = (x, y, right, bottom) => [[x,y],[right,y],[right,bottom],[x,bottom]];
-const project = AtriumSignals.attach(A.project("Scoped freshness"));
+const project = WaffleSignals.attach(A.project("Scoped freshness"));
 const board = project.documents.find(d => d.kind === "pcb"), defs = new Map();
 const track = {id:"trace", kind:"track", layer:"Top", net:"POWER", width:.4, points:[[4,4],[9,5]]};
 board.outline = rectangle(0,0,20,15);
 board.items = [track,P.make(rectangle(1,1,15,13),{id:"copper",layer:"Top",net:"GND",removeDeadCopper:false})];
-const setClearance = (p, gap) => AtriumProjectRules.edit(p, book => {
-  book.list.find(rule => rule.type === "clearance" && AtriumDesignQueryRecord.isAll(rule.scope)).gap = gap;
+const setClearance = (p, gap) => WaffleProjectRules.edit(p, book => {
+  book.list.find(rule => rule.type === "clearance" && WaffleDesignQueryRecord.isAll(rule.scope)).gap = gap;
 });
 setClearance(project,.2);
 P.apply(board,defs,{project,reuse:false});
@@ -64,7 +64,7 @@ assert.equal(manager.reads,signatureCheck.reads,"detached status reads geometry 
 
 const ruleSet = R.create();
 ruleSet.list.push({id:"modified",type:"modifiedPolygon",name:"Modified Polygon",enabled:true,priority:1,
-  scope:AtriumDesignQueryRecord.selector("all"),allowModified:false,allowShelved:false});
+  scope:WaffleDesignQueryRecord.selector("all"),allowModified:false,allowShelved:false});
 const both = ["modifiedPolygon","polygonConnect"];
 const drc = (types, rulesProject, extra = {}) => R.drc(board,defs,ruleSet,{project:rulesProject,types,...extra});
 const fixedGeo = R.kit.extract(board,defs);
@@ -89,21 +89,21 @@ const throughCallback = drc([...both,"short"],project,{connections() {
 assert.match(throughCallback.notes.join("\n"),/out of date/,"an intervening callback can change rule inputs");
 setClearance(project,.2);
 
-const panel = AtriumPanel.create(project,{board:board.id,rows:1,cols:4,separation:"vscore"});
+const panel = WafflePanel.create(project,{board:board.id,rows:1,cols:4,separation:"vscore"});
 project.documents.push(panel);
 let statusChecks = 0;
-globalThis.AtriumFabOutputs = {...F,pourStatus(...args) { statusChecks++; return F.pourStatus(...args); }};
+globalThis.WaffleFabOutputs = {...F,pourStatus(...args) { statusChecks++; return F.pourStatus(...args); }};
 try {
-  const flatten = () => AtriumPanel.flatten(project,panel,defs).doc;
+  const flatten = () => WafflePanel.flatten(project,panel,defs).doc;
   assert.equal(flatten().pcbDrawing.pours.length,4 * board.pcbDrawing.pours.length);
   assert.equal(statusChecks,1,"repeated cells check their template once");
   points[1][1] = 6;
   assert.ok(!flatten().pcbDrawing?.pours?.length,"another request sees the edited template");
   assert.equal(statusChecks,2,"freshness is shared within each request");
-} finally { globalThis.AtriumFabOutputs = F; }
+} finally { globalThis.WaffleFabOutputs = F; }
 
 {
-  const p = AtriumSignals.attach(A.project("Ordered pour signatures"));
+  const p = WaffleSignals.attach(A.project("Ordered pour signatures"));
   const d = p.documents.find(row => row.kind === "pcb");
   d.outline = rectangle(-10,-10,270,40);
   // Many authored rows far from each of nine pours, with a movable row at a page boundary.
@@ -136,7 +136,7 @@ try {
   assert.deepEqual(drain(P.polygonSignatureSteps(d,lookup,{project:p,keepItemHashes},21)),before);
   assert.deepEqual(drain(P.polygonSignatureSteps(d,lookup,{project:p,itemHashes},21)),before,
     "the sliced live commit visits the same rows when it reuses item hashes");
-  const U = AtriumUndoStore, history = [], future = [];
+  const U = WaffleUndoStore, history = [], future = [];
   U.reset(p);
   try {
     const originalX = sliding.points[0][0];

@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
 // Auto placement proposals (Allegro X AI style generative placement, but deterministic).
 //
 // propose(project, doc, defs, options) places footprints inside the board outline and
@@ -8,8 +8,8 @@ if (!globalThis.AtriumGeometry && typeof require === "function") require("../cor
 // as a proposal and applies it as one undo step.
 //
 // Pipeline, per alternative (a strategy and a seed):
-//   1. Model. Courtyard and DFA-measured boxes per footprint (AtriumDFA when loaded), pad
-//      offsets and nets, the board outline with cutouts, keep-outs, rooms (AtriumRooms),
+//   1. Model. Courtyard and DFA-measured boxes per footprint (WaffleDFA when loaded), pad
+//      offsets and nets, the board outline with cutouts, keep-outs, rooms (WaffleRooms),
 //      schematic sheet of each footprint, connectors (DFA type, designator, parameters) with
 //      edge hints, and decoupling capacitors matched to IC power pins.
 //   2. Force-directed global placement: star-model net attraction (power and ground nets
@@ -37,8 +37,8 @@ if (!globalThis.AtriumGeometry && typeof require === "function") require("../cor
 // (default 20 s for all alternatives) is a safety net, and hitting it is reported in notes.
 //
 // DOM-free model (propose, applyMoves, headless, feature); the dialog is browser only.
-globalThis.AtriumAutoplace = (() => {
-  const A = () => globalThis.Atrium;
+globalThis.WaffleAutoplace = (() => {
+  const A = () => globalThis.Waffle;
   const EPS = 1e-7, INF = Infinity;
   const now = () => globalThis.performance?.now?.() ?? Date.now();
   const round = (v, d = 4) => (Number.isFinite(v) ? Math.round(v * 10 ** d) / 10 ** d + 0 : v);
@@ -48,12 +48,12 @@ globalThis.AtriumAutoplace = (() => {
 
   // net-intent.js (isGround) when loaded; this regex is the fallback for one release (docs/design/net-intent.md §15).
   const GROUND_RE = /^(?:[ADPSC]?GND\w*|GND\w*|VSS\w*|0V|EARTH\w*|CHASSIS\w*)$/i;
-  const GROUND = {test: n => { const N = globalThis.AtriumNetIntent; return N?.isGround ? N.isGround(String(n ?? "")) : GROUND_RE.test(n); }};
+  const GROUND = {test: n => { const N = globalThis.WaffleNetIntent; return N?.isGround ? N.isGround(String(n ?? "")) : GROUND_RE.test(n); }};
   // net-intent.js (isRail) when loaded; this regex is the fallback for one release (docs/design/net-intent.md §15).
   const POWER_RE = /^(?:VDD\w*|VCC\w*|VEE\w*|VBAT\w*|VBUS\w*|VIN\w*|VSYS|VREF\w*|AVDD\w*|DVDD\w*|PWR\w*|\+?\d+V\d*\w*|\d+V\d+|V\d+(?:V\d+)?|[+-]\d+(?:\.\d+)?V\w*)$/i;
-  const POWER = {test: n => { const N = globalThis.AtriumNetIntent; return N?.isRail ? N.isRail(String(n ?? "")) : POWER_RE.test(n); }};
+  const POWER = {test: n => { const N = globalThis.WaffleNetIntent; return N?.isRail ? N.isRail(String(n ?? "")) : POWER_RE.test(n); }};
   const isGround = n => GROUND.test(n || "");
-  const isPower = n => !!n && !isGround(n) && (POWER.test(n) || !!globalThis.AtriumAutorouter?.POWER?.test?.(n));
+  const isPower = n => !!n && !isGround(n) && (POWER.test(n) || !!globalThis.WaffleAutorouter?.POWER?.test?.(n));
 
   const STRATEGIES = {
     balanced: {label: "Balanced", spacing: 1.0, cluster: 0.35, spread: 1.0},
@@ -82,7 +82,7 @@ globalThis.AtriumAutoplace = (() => {
     return [x0, y0, x1, y1];
   }
   const sep = (a, b) => Math.max(b[0] - a[2], a[0] - b[2], b[1] - a[3], a[1] - b[3]);
-  const insidePoly = globalThis.AtriumGeometry.inRingAt;
+  const insidePoly = globalThis.WaffleGeometry.inRingAt;
   const bbox = pts => { let x0 = INF, y0 = INF, x1 = -INF, y1 = -INF; for (const [x, y] of pts) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } return x0 === INF ? null : [x0, y0, x1, y1]; };
   const isRect = (pts, b) => pts.length === 4 && pts.every(([x, y]) => (Math.abs(x - b[0]) < EPS || Math.abs(x - b[2]) < EPS) && (Math.abs(y - b[1]) < EPS || Math.abs(y - b[3]) < EPS));
 
@@ -91,7 +91,7 @@ globalThis.AtriumAutoplace = (() => {
   function localBoxes(def, measure) {
     let cached = boxCache.get(def);
     if (!cached) {
-      const fp = def.footprint || {}, D = globalThis.AtriumDFA;
+      const fp = def.footprint || {}, D = globalThis.WaffleDFA;
       let court = null, body = null;
       if (D?.outlines) { const o = D.outlines(def); court = o.courtyard; body = o.body; }
       if (Array.isArray(fp.courtyard) && fp.courtyard.length === 4 && fp.courtyard.every(Number.isFinite)) court = fp.courtyard.slice();
@@ -145,9 +145,9 @@ globalThis.AtriumAutoplace = (() => {
   const EDGE_PARAMS = ["PLACEMENT EDGE", "BOARD EDGE", "EDGE", "PLACEMENT"];
   const edgeOf = s => { const m = /^(left|right|top|bottom)$/i.exec(String(s || "").trim()); return m ? m[1].toLowerCase() : ""; };
 
-  function effectiveRules(doc, project) { return globalThis.AtriumRules?.stored?.(doc, project) ?? null; }
+  function effectiveRules(doc, project) { return globalThis.WaffleRules?.stored?.(doc, project) ?? null; }
   function dfaRule(doc, project) {
-    const D = globalThis.AtriumDFA;
+    const D = globalThis.WaffleDFA;
     if (!D) return null;
     try { return D.activeRule(doc, project) || D.defaultRule(); } catch { return D.defaultRule?.() || null; }
   }
@@ -170,7 +170,7 @@ globalThis.AtriumAutoplace = (() => {
     };
   }
   function keepoutRects(doc) {
-    const out = [], D = globalThis.AtriumPCBDraw;
+    const out = [], D = globalThis.WafflePCBDraw;
     for (const i of doc.items) {
       const ko = D?.isKeepout ? D.isKeepout(i) : (i.kind !== "part" && (i.keepout === true || /^keep-?out/i.test(i.layer || "")));
       if (!ko) continue;
@@ -211,14 +211,14 @@ globalThis.AtriumAutoplace = (() => {
     if (!outline) fail("Set the board outline first: placement needs a board shape.");
     const box = bbox(outline);
     let cutouts = [];
-    try { if (doc.boardShape && globalThis.AtriumBoardShape?.flatten) cutouts = AtriumBoardShape.flatten(doc.boardShape).cutouts || []; } catch { cutouts = []; }
+    try { if (doc.boardShape && globalThis.WaffleBoardShape?.flatten) cutouts = WaffleBoardShape.flatten(doc.boardShape).cutouts || []; } catch { cutouts = []; }
     const margin = Number.isFinite(c.margin) ? c.margin : edgeClearance(doc, project) + 0.25;
     const grid = Number.isFinite(c.grid) && c.grid > 0 ? c.grid : 0.25;
-    const rule = dfaRule(doc, project), D = globalThis.AtriumDFA;
+    const rule = dfaRule(doc, project), D = globalThis.WaffleDFA;
     const measure = rule?.measure || "courtyard";
     const all = doc.items.filter(i => i.kind === "part" && defs.get(i.def)?.footprint);
     if (all.length > LIMITS.parts) fail("Auto placement handles up to " + LIMITS.parts + " footprints per run; select fewer.");
-    const sheetOf = sheetIndex(project), R = globalThis.AtriumRooms;
+    const sheetOf = sheetIndex(project), R = globalThis.WaffleRooms;
     const selected = resolveParts(doc, o.components, "components");
     const forced = new Map();
     for (const [k, v] of Object.entries(c.place || {})) {
@@ -767,7 +767,7 @@ globalThis.AtriumAutoplace = (() => {
     }
     for (const o of recs) { if (o.r.movable && !M.inBoard(o.c, 0)) outside++; area += (o.c[2] - o.c[0]) * (o.c[3] - o.c[1]); }
     // Exact DFA check (oriented outlines, matrix) when the module is loaded.
-    const D = globalThis.AtriumDFA;
+    const D = globalThis.WaffleDFA;
     if (D?.check && M.rule) {
       const ids = live.filter(r => r.movable).map(r => r.id);
       const items = live.map(r => ({...r.item, x: r.x, y: r.y, angle: r.a}));
@@ -873,7 +873,7 @@ globalThis.AtriumAutoplace = (() => {
     return {document_id: doc.id, mode: planOnly ? "plan" : a.mode || "proposal", ...summary(r, chosen, a)};
   }
 
-  // ------------------------------------------------------------------ AtriumAPI feature (AI Assistant)
+  // ------------------------------------------------------------------ WaffleAPI feature (AI Assistant)
   // feature(kind, project, docId, defs, o): edits the forked project (atrium-api change()),
   // returning a report; dryRun leaves it alone. kind: place | route | planes.
   const LABELS = {place: "Auto place (proposal)", route: "Route plan (proposal)", planes: "Power planes (proposal)"};
@@ -889,12 +889,12 @@ globalThis.AtriumAutoplace = (() => {
       return {report: out};
     }
     if (kind === "route") {
-      const RP = globalThis.AtriumRoutePlanner || fail("Route planning is unavailable in this build.");
+      const RP = globalThis.WaffleRoutePlanner || fail("Route planning is unavailable in this build.");
       const target = o.dryRun ? JSON.parse(JSON.stringify(doc)) : doc;
       return {report: RP.summary(RP.run(target, defs, {...opts, project}))};
     }
     if (kind === "planes") {
-      const PL = globalThis.AtriumPlanePlanner || fail("Plane planning is unavailable in this build.");
+      const PL = globalThis.WafflePlanePlanner || fail("Plane planning is unavailable in this build.");
       const pl = PL.plan(doc, defs, {...opts, project});
       if (!o.dryRun) PL.apply(doc, defs, pl, {});
       return {report: PL.summary(pl)};
@@ -922,13 +922,13 @@ globalThis.AtriumAutoplace = (() => {
     }
     return {
       show(doc, defs, moves) {
-        const H = globalThis.AtriumNavHost;
+        const H = globalThis.WaffleNavHost;
         if (!H?.addRenderer || typeof document === "undefined") return;
         data = boxesFor(doc, defs, moves);
         if (!off) off = H.addRenderer(d => (data && d?.id === doc.id ? {overlay: draw} : null));
         H.redraw?.();
       },
-      clear() { data = null; if (off) { off(); off = null; } globalThis.AtriumNavHost?.redraw?.(); }
+      clear() { data = null; if (off) { off(); off = null; } globalThis.WaffleNavHost?.redraw?.(); }
     };
   })();
   function boxesFor(doc, defs, moves) {
@@ -942,7 +942,7 @@ globalThis.AtriumAutoplace = (() => {
   }
 
   // ------------------------------------------------------------------ dialogs (browser)
-  function el(tag, text, cls) { return AtriumNavCommon.el(tag, text, cls); }
+  function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
   function button(text, fn) { const b = el("button", text); b.classList.add("ui-button"); b.type = "button"; b.onclick = fn; return b; }
   const SVGNS = "http://www.w3.org/2000/svg";
   function svgEl(tag, attrs) { const n = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n; }
@@ -1057,7 +1057,7 @@ globalThis.AtriumAutoplace = (() => {
     });
     apply.dataset.variant = "primary";
     footer.append(button("Close", () => dlg.close()), run, apply);
-    globalThis.AtriumShell?.adoptDialog?.(dlg, {defaultAction: false});
+    globalThis.WaffleShell?.adoptDialog?.(dlg, {defaultAction: false});
     dlg.showModal();
     compute();
     return dlg;
@@ -1066,8 +1066,8 @@ globalThis.AtriumAutoplace = (() => {
   const LAYER_COLORS = ["#d4553a", "#3a7bd4", "#c9a227", "#4caf50", "#9c27b0", "#00897b", "#e91e63", "#795548"];
   async function openPlanes(h) {
     const doc = boardOf(h), defs = h.defs();
-    try { if (!globalThis.AtriumCalc && globalThis.AtriumLazy?.modules?.().includes("AtriumCalc")) await AtriumLazy.need("AtriumCalc"); } catch { /* IPC-2221 fallback */ }
-    const PL = globalThis.AtriumPlanePlanner;
+    try { if (!globalThis.WaffleCalc && globalThis.WaffleLazy?.modules?.().includes("WaffleCalc")) await WaffleLazy.need("WaffleCalc"); } catch { /* IPC-2221 fallback */ }
+    const PL = globalThis.WafflePlanePlanner;
     if (!PL) { h.info?.("Plane planning is unavailable in this build."); return null; }
     const {dlg, body, msg, footer} = modal("Plan Power Planes");
     let planned;
@@ -1100,7 +1100,7 @@ globalThis.AtriumAutoplace = (() => {
     });
     create.dataset.variant = "primary";
     footer.append(button("Close", () => dlg.close()), create);
-    globalThis.AtriumShell?.adoptDialog?.(dlg, {defaultAction: false});
+    globalThis.WaffleShell?.adoptDialog?.(dlg, {defaultAction: false});
     dlg.showModal();
     return dlg;
   }
@@ -1109,8 +1109,8 @@ globalThis.AtriumAutoplace = (() => {
     h.registerAction("autoplace-proposal", () => { try { openPlacement(h); } catch (e) { h.info?.(e.message); } });
     h.registerAction("plan-power-planes", () => { openPlanes(h).catch?.(e => h.info?.(e.message)); });
   }
-  if (typeof document !== "undefined" && globalThis.AtriumNavCommon?.ready) {
-    AtriumNavCommon.ready(install);
+  if (typeof document !== "undefined" && globalThis.WaffleNavCommon?.ready) {
+    WaffleNavCommon.ready(install);
     if (!document.getElementById("autoplace-style")) {
       const s = document.createElement("style"); s.id = "autoplace-style";
       s.textContent = ".autoplace-dialog{width:min(860px,94vw)}.autoplace-controls{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}" +

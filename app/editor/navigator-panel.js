@@ -10,14 +10,14 @@
 // row height, a small pool of row nodes); search filters cached lower-case keys.
 //
 // Headless API (pure):
-//   AtriumNavigatorPanel.model(project, defs, cache?, journal?) -> {sheets, parts, nets, buses, ports}
-//   AtriumNavigatorPanel.flatten(model, {query, expanded, collapsed}) -> visible rows
-globalThis.AtriumNavigatorPanel = (() => {
+//   WaffleNavigatorPanel.model(project, defs, cache?, journal?) -> {sheets, parts, nets, buses, ports}
+//   WaffleNavigatorPanel.flatten(model, {query, expanded, collapsed}) -> visible rows
+globalThis.WaffleNavigatorPanel = (() => {
   const ROW = 22, OVERSCAN = 8;
   const PART_ROWS = Symbol("Navigator component rows");
   const natural = new Intl.Collator(undefined, {numeric:true, sensitivity:"base"});
   const lower = s => String(s ?? "").toLowerCase();
-  const isBus = t => globalThis.AtriumSchObjects?.isBus?.(t) ?? /\[\d+\.\.\d+\]$/.test(String(t || ""));
+  const isBus = t => globalThis.WaffleSchObjects?.isBus?.(t) ?? /\[\d+\.\.\d+\]$/.test(String(t || ""));
 
   // ------------------------------------------------------------------ model
   // Per-document rows (parts, ports, board nets), cached by item list and committed document version.
@@ -39,7 +39,7 @@ globalThis.AtriumNavigatorPanel = (() => {
             boardNets.get(p.net).push({type:"pin", docId:doc.id, partId:i.id, pin:String(p.number), label:i.ref + "-" + p.number});
           }
         }
-      } else if (globalThis.AtriumSchObjects?.isFrame(i)) frames.push({type:"frame", id:i.id, docId:doc.id, label:i.text, detail:doc.name});
+      } else if (globalThis.WaffleSchObjects?.isFrame(i)) frames.push({type:"frame", id:i.id, docId:doc.id, label:i.text, detail:doc.name});
       else if (doc.kind === "pcb" && i.net && !boardNets.has(i.net)) boardNets.set(i.net, []);
       else if (i.kind === "port" || i.kind === "offsheet") {
         const name = i.text || i.name || "";
@@ -59,9 +59,9 @@ globalThis.AtriumNavigatorPanel = (() => {
   }
   function model(project, defs, cache = new Map(), journal, schematicsReady = true, compiledHierarchy) {
     const docs = project.documents.filter(d => d.kind === "schematic" || d.kind === "pcb");
-    const schematic = docs.filter(d => d.kind === "schematic"), hierarchy = globalThis.AtriumHierarchy;
+    const schematic = docs.filter(d => d.kind === "schematic"), hierarchy = globalThis.WaffleHierarchy;
     const stamp = journal?.hierarchyVersion?.(project), memo = cache.get("#nets");
-    const netInputs = [project, defs, hierarchy, globalThis.AtriumSchObjects, globalThis.AtriumMultichannel, journal, stamp, compiledHierarchy];
+    const netInputs = [project, defs, hierarchy, globalThis.WaffleSchObjects, globalThis.WaffleMultichannel, journal, stamp, compiledHierarchy];
     let reuseNets = schematicsReady && !!memo && (!journal || stamp != null) && memo.inputs.every((input, i) => input === netInputs[i]) &&
       memo.documents.length === schematic.length && memo.documents.every((doc, i) => doc === schematic[i]);
     const per = new Map();
@@ -105,7 +105,7 @@ globalThis.AtriumNavigatorPanel = (() => {
     if (reuseNets) nets = memo.nets;
     else if (schematic.length && schematicsReady) {
       try {
-        const compiled = compiledHierarchy ?? (journal === globalThis.AtriumUndoStore && journal
+        const compiled = compiledHierarchy ?? (journal === globalThis.WaffleUndoStore && journal
           ? hierarchy.compileCached(project, {defs, publish:false}) : hierarchy.compile(project, {defs}));
         nets = compiled.nets.map(n => {
           const pins = n.pins.map(p => ({type:"pin", docId:p.doc.id, partId:p.part.id, instanceId:p.instance, pin:String(p.pin.number),
@@ -166,7 +166,7 @@ globalThis.AtriumNavigatorPanel = (() => {
     if (view?.project !== project || view.generation !== generation || view.hierarchy !== hierarchy || view.schematicsReady !== schematicsReady) {
       const modelCache = view?.project === project ? view.modelCache : new Map();
       view = {project, generation, hierarchy, schematicsReady, modelCache,
-        model:model(project, defs, modelCache, globalThis.AtriumUndoStore, schematicsReady, hierarchy)};
+        model:model(project, defs, modelCache, globalThis.WaffleUndoStore, schematicsReady, hierarchy)};
       cache.set(workerView, view);
     }
     const key = JSON.stringify([query, expanded, collapsed]);
@@ -210,11 +210,11 @@ globalThis.AtriumNavigatorPanel = (() => {
   const MODES_KEY = "atrium.navigator.modes.v1";
   let modes = {zoom:true, select:true, mask:false};
   try {modes = {...modes, ...JSON.parse(globalThis.localStorage?.getItem(MODES_KEY) || "{}")};} catch {}
-  const el = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
+  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   const pool = [];
 
   function ensureLoaded(project) {
-    const load = globalThis.AtriumNetsPanel?.ensureSchematicProject(host);
+    const load = globalThis.WaffleNetsPanel?.ensureSchematicProject(host);
     if (load && projectLoad !== load) {
       projectLoad = load;
       const settled = error => {
@@ -232,13 +232,13 @@ globalThis.AtriumNavigatorPanel = (() => {
     const project = host.project(), defs = host.defs(), load = ensureLoaded(project);
     // A cancelled drag can restore the live geometry without an undo record.
     const live = host.drag?.()?.before;
-    current = model(project, defs, live ? undefined : cache, live ? undefined : globalThis.AtriumUndoStore || {}, !load);
-    modelOwner = {project, documents:project.documents.slice(), stamp:globalThis.AtriumUndoStore?.hierarchyVersion?.(project)};
+    current = model(project, defs, live ? undefined : cache, live ? undefined : globalThis.WaffleUndoStore || {}, !load);
+    modelOwner = {project, documents:project.documents.slice(), stamp:globalThis.WaffleUndoStore?.hierarchyVersion?.(project)};
     unfilteredRows = null;
     dirty = false;
   }
   const usesWorker = () => host.project().documents.some(doc => doc.kind === "schematic") &&
-    (globalThis.AtriumDesignWorker || globalThis.AtriumLazy?.modules?.().includes("AtriumDesignWorker"));
+    (globalThis.WaffleDesignWorker || globalThis.WaffleLazy?.modules?.().includes("WaffleDesignWorker"));
   function cancelView() {
     viewRequest?.abort();
     viewRequest = null;
@@ -261,14 +261,14 @@ globalThis.AtriumNavigatorPanel = (() => {
       start, limit:end-start, activeId:keepActive ? rows[active]?.id || workerActiveId : undefined,
       activeIndex:sameView ? active : undefined};
     const isCurrent = () => viewRequest === controller && !panel.hidden && host.project() === project && host.revision?.() === revision && !host.drag?.()?.before;
-    const worker = globalThis.AtriumDesignWorker || globalThis.AtriumLazy.need("AtriumDesignWorker");
+    const worker = globalThis.WaffleDesignWorker || globalThis.WaffleLazy.need("WaffleDesignWorker");
     Promise.resolve(worker).then(service => service.run(host, "schematic-navigator", args, {signal, isCurrent, coalesce:!keepActive})).then(view => {
       if (!isCurrent()) {
         if (viewRequest === controller) {viewRequest = null; dirty = true;}
         return;
       }
       viewRequest = null;
-      modelOwner = {project, documents:project.documents.slice(), stamp:globalThis.AtriumUndoStore?.hierarchyVersion?.(project)};
+      modelOwner = {project, documents:project.documents.slice(), stamp:globalThis.WaffleUndoStore?.hierarchyVersion?.(project)};
       dirty = false;
       const count = args.query.trim() ? view.matches + " of " + view.total : String(view.total);
       const next = new Array(view.rowCount);
@@ -382,13 +382,13 @@ globalThis.AtriumNavigatorPanel = (() => {
   }
   // ------------------------------------------------------------------ probing
   function boxFor(doc, part, pin) {
-    const sub = globalThis.AtriumCrossProbe.terminal(doc,host.defs(),part,{pin,includeNet:false});
+    const sub = globalThis.WaffleCrossProbe.terminal(doc,host.defs(),part,{pin,includeNet:false});
     if (!sub) return null;
     const [x,y]=sub.at, r=Math.max(sub.w || 0,sub.h || 0,doc.kind === "pcb" ? .3 : 1)/2;
     return {sub,box:[x-r,y-r,x+r,y+r]};
   }
   function memberOn(docs, docId) {
-    const instances = docs.get(docId), active = globalThis.AtriumNavCommon.paletteInstance(host, docId);
+    const instances = docs.get(docId), active = globalThis.WaffleNavCommon.paletteInstance(host, docId);
     return instances?.get(active) || instances?.values().next().value;
   }
   function memberPins(member) {
@@ -400,9 +400,9 @@ globalThis.AtriumNavigatorPanel = (() => {
       if (host.doc() !== doc || host.highlight() !== net) return;
       preview.activateInstance(doc.id, instanceId);
     };
-    const preview = globalThis.AtriumConnectionPreview;
+    const preview = globalThis.WaffleConnectionPreview;
     if (preview) activate(preview);
-    else globalThis.AtriumLazy?.need("AtriumConnectionPreview").then(activate, error => host.info(error.message));
+    else globalThis.WaffleLazy?.need("WaffleConnectionPreview").then(activate, error => host.info(error.message));
   }
   function onDocument(doc, fn) {
     const project = host.project(), pending = doc !== host.doc() && host.selectDocument(doc.id);
@@ -410,26 +410,26 @@ globalThis.AtriumNavigatorPanel = (() => {
     else fn();
   }
   function counterpart(docId, target, members) {
-    const CP = globalThis.AtriumCrossProbe, panes = host.panes?.() || [];
+    const CP = globalThis.WaffleCrossProbe, panes = host.panes?.() || [];
     if (!CP || panes.length < 2) return;
     let res = null;
     if (members && host.docById(docId)?.kind === "pcb") {
       const other = panes.find(p => !p.active);
       const member = memberOn(members, other?.docId) || memberOn(members, members.keys().next().value);
       if (member) {
-        const shapes = globalThis.AtriumQuery.shapesOf(member.doc, host.defs(), [...member.ids], memberPins(member));
+        const shapes = globalThis.WaffleQuery.shapesOf(member.doc, host.defs(), [...member.ids], memberPins(member));
         res = {docId:member.doc.id, box:shapes.box};
       }
     } else try {res = CP.resolve(host.project(), host.defs(), docId, target);} catch {res = null;}
     if (!res || res.docId === docId) return;
     if (host.showInOther(res.docId)) {
       const other = host.panes().find(p => !p.active);
-      if (other?.view && res.box) other.view.restoreCamera(globalThis.AtriumNavCommon.cameraFor(res.box, other.canvas.clientWidth || 800, other.canvas.clientHeight || 600, other.view.camera()));
+      if (other?.view && res.box) other.view.restoreCamera(globalThis.WaffleNavCommon.cameraFor(res.box, other.canvas.clientWidth || 800, other.canvas.clientHeight || 600, other.view.camera()));
       host.invalidate();
     }
   }
   function probeCompiledNet(row, modes) {
-    const CP = globalThis.AtriumCrossProbe, Q = globalThis.AtriumQuery, defs = host.defs();
+    const CP = globalThis.WaffleCrossProbe, Q = globalThis.WaffleQuery, defs = host.defs();
     const members = CP.compiledNetMembers(row.compiled), active = host.doc();
     for (const doc of [active, ...host.project().documents.filter(d => d !== active)]) {
       const member = doc.kind === "schematic" ? memberOn(members, doc.id) : null;
@@ -454,7 +454,7 @@ globalThis.AtriumNavigatorPanel = (() => {
     action?.();
   }
   function probe(r, hierarchy) {
-    const Q = globalThis.AtriumQuery, m = {select:modes.select, zoom:modes.zoom, mask:modes.mask, highlight:false};
+    const Q = globalThis.WaffleQuery, m = {select:modes.select, zoom:modes.zoom, mask:modes.mask, highlight:false};
     if (!r || r.type === "group") return;
     if (usesWorker() && (dirty || viewRequest || projectLoad || host.drag?.()?.before)) {
       pendingProbe = () => {const row = rows[active]; if (row?.id === r.id) probe(row);};
@@ -472,14 +472,14 @@ globalThis.AtriumNavigatorPanel = (() => {
     pendingProbe = probeRequest = null;
     const netName = r.compiledNet ? r.name : usesWorker() && r.type === "pin" && r.instanceId ? r.net : null;
     if (netName && !hierarchy) {
-      const service = globalThis.AtriumLiveSchematic;
+      const service = globalThis.WaffleLiveSchematic;
       hierarchy = service?.peek(host)?.hierarchy;
       if (!hierarchy) {
         const ticket = probeRequest = {};
         const project = host.project(), revision = host.revision?.();
         const current = () => probeRequest === ticket && !panel.hidden && !dirty && !viewRequest &&
           !host.drag?.()?.before && host.project() === project && host.revision?.() === revision;
-        Promise.resolve(service || globalThis.AtriumLazy.need("AtriumLiveSchematic")).then(api => api.request(host)).then(result => {
+        Promise.resolve(service || globalThis.WaffleLazy.need("WaffleLiveSchematic")).then(api => api.request(host)).then(result => {
           if (current() && result?.hierarchy) probe(r, result.hierarchy);
         }).catch(error => {if (current() && error?.name !== "AbortError") host.info(error.message || String(error));});
         return;
@@ -487,7 +487,7 @@ globalThis.AtriumNavigatorPanel = (() => {
     }
     if (r.type === "sheet") {
       host.selectDocument(r.docId);
-      if(m.zoom && globalThis.AtriumSchAppearance?.isInfinite(host.doc()))host.act("fit-document");
+      if(m.zoom && globalThis.WaffleSchAppearance?.isInfinite(host.doc()))host.act("fit-document");
       host.info("Navigator: " + r.label); return;
     }
     if(r.type==="frame"){
@@ -495,7 +495,7 @@ globalThis.AtriumNavigatorPanel = (() => {
       if(!item)return;
       host.selectDocument(r.docId);
       Q?.applyIds(r.docId,[item.id],[],{...m,zoom:false});
-      host.zoomTo(AtriumSchObjects.frameBounds(item),{maxFactor:Infinity});
+      host.zoomTo(WaffleSchObjects.frameBounds(item),{maxFactor:Infinity});
       host.info("Navigator: " + item.text + " on " + doc.name);return;
     }
     if (r.type === "part" || r.type === "port") {
@@ -512,7 +512,7 @@ globalThis.AtriumNavigatorPanel = (() => {
       onDocument(doc, () => {
         Q?.applyIds(r.docId, [part.id], b ? [b.sub] : [], {...m, zoom:m.zoom && !b, highlight:!m.mask});
         const compiled = hierarchy?.nets.find(n => n.name === r.net) || current?.nets.find(n => n.name === r.net)?.compiled;
-        if (r.net) host.setHighlight(r.net, compiled ? AtriumCrossProbe.compiledNetMembers(compiled) : null);
+        if (r.net) host.setHighlight(r.net, compiled ? WaffleCrossProbe.compiledNetMembers(compiled) : null);
         activateInstance(doc, r.instanceId, r.net);
         if (b && m.zoom) host.zoomTo(b.box);
         counterpart(r.docId, {kind:"pin", ref:part.ref, link:part.link, pin:r.pin, docId:r.docId});
@@ -525,9 +525,9 @@ globalThis.AtriumNavigatorPanel = (() => {
       if (compiled) return probeCompiledNet({name:r.name, compiled}, m);
     }
     if (r.type === "net" || r.type === "bus") {
-      const name = r.name, CP = globalThis.AtriumCrossProbe, defs = host.defs();
+      const name = r.name, CP = globalThis.WaffleCrossProbe, defs = host.defs();
       const docs = [host.doc(), ...host.project().documents.filter(d => d !== host.doc() && (d.kind === "pcb" || d.kind === "schematic"))];
-      const members = r.type === "bus" ? (globalThis.AtriumSchObjects?.busMembers?.(name) || [name]) : [name];
+      const members = r.type === "bus" ? (globalThis.WaffleSchObjects?.busMembers?.(name) || [name]) : [name];
       host.setHighlight(r.type === "net" ? name : "");
       for (const d of docs) {
         const ids = [], subs = [], found = CP?.netObjectsBatch(d,defs,members);
@@ -551,7 +551,7 @@ globalThis.AtriumNavigatorPanel = (() => {
   // ------------------------------------------------------------------ build
   function modeButton(k, label, tip) {
     const b = el("button", label, "navp-mode ui-button"); b.type = "button"; b.dataset.size = "sm"; b.title = tip; b.setAttribute("aria-pressed", String(!!modes[k]));
-    b.onclick = () => {modes[k] = !modes[k]; b.setAttribute("aria-pressed", String(modes[k])); try {globalThis.localStorage?.setItem(MODES_KEY, JSON.stringify(modes));} catch {} if (!modes.mask) globalThis.AtriumQuery?.clear(true);};
+    b.onclick = () => {modes[k] = !modes[k]; b.setAttribute("aria-pressed", String(modes[k])); try {globalThis.localStorage?.setItem(MODES_KEY, JSON.stringify(modes));} catch {} if (!modes.mask) globalThis.WaffleQuery?.clear(true);};
     return b;
   }
   function build() {
@@ -589,10 +589,10 @@ globalThis.AtriumNavigatorPanel = (() => {
     };
     const modesRow = el("div", null, "navp-modes"); modesRow.setAttribute("role", "group"); modesRow.setAttribute("aria-label", "On click");
     modesRow.append(el("span", "On click", "navp-modes-label"), modeButton("zoom", "Zoom", "Zoom to the object"), modeButton("select", "Select", "Select the object"), modeButton("mask", "Mask", "Dim everything else"));
-    // The library search field: static .ui-search markup that AtriumUIKit adopts (clear button, count, Escape).
+    // The library search field: static .ui-search markup that WaffleUIKit adopts (clear button, count, Escape).
     // The match count lives in the field (.ui-search-count), not in the heading.
     const count = el("span", null, "ui-search-count");
-    const find = el("div", null, "ui-search navp-search"); find.append(AtriumNavCommon.icon("search"), search, count); globalThis.AtriumUIKit?.adoptSearch(search);
+    const find = el("div", null, "ui-search navp-search"); find.append(WaffleNavCommon.icon("search"), search, count); globalThis.WaffleUIKit?.adoptSearch(search);
     tools.append(find, modesRow);
     const scroller = el("div", null, "navp-scroll pane-scroll"); scroller.tabIndex = 0;
     scroller.setAttribute("role", "tree"); scroller.setAttribute("aria-label", "Compiled design");
@@ -631,7 +631,7 @@ globalThis.AtriumNavigatorPanel = (() => {
       const invoke = () => {const row = rows[active]; if (row?.type === "group") toggleRow(row); else probe(row);};
       if (r) invoke(); else pendingProbe = invoke;
     }
-    else if (e.key === "Escape") {e.preventDefault(); pendingProbe = probeRequest = null; globalThis.AtriumQuery?.clear(true); host.setHighlight(""); host.canvas()?.focus();}
+    else if (e.key === "Escape") {e.preventDefault(); pendingProbe = probeRequest = null; globalThis.WaffleQuery?.clear(true); host.setHighlight(""); host.canvas()?.focus();}
     else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {ui.search.focus(); return;}
     else return;
     e.stopPropagation();
@@ -643,7 +643,7 @@ globalThis.AtriumNavigatorPanel = (() => {
     const on = show ?? panel.hidden;
     panel.hidden = !on;
     document.body.classList.remove("hide-left");
-    globalThis.AtriumNavCommon?.setChecked("navigator-panel", on);
+    globalThis.WaffleNavCommon?.setChecked("navigator-panel", on);
     if (on) {
       if (usesWorker()) {dirty = true; refreshWorker(true, true);}
       else {compute(); refresh(); host.info("Navigator: " + (current.parts.length) + " components, " + current.nets.length + " nets");}
@@ -651,8 +651,8 @@ globalThis.AtriumNavigatorPanel = (() => {
     }
     else {unfilteredRows = null; host.canvas()?.focus();}
   }
-  const canRefreshAfterFrame = () => globalThis.AtriumHierarchy?.canRefreshAfterFrame?.(host);
-  const canRequestWorker = () => globalThis.AtriumHierarchy?.foregroundSchematic?.(host) && !globalThis.AtriumUndoStore?.unrecorded?.();
+  const canRefreshAfterFrame = () => globalThis.WaffleHierarchy?.canRefreshAfterFrame?.(host);
+  const canRequestWorker = () => globalThis.WaffleHierarchy?.foregroundSchematic?.(host) && !globalThis.WaffleUndoStore?.unrecorded?.();
   function scheduleRefresh(phase) {
     if (!panel || panel.hidden || !dirty || cancelRefresh) return;
     const run = () => {
@@ -662,7 +662,7 @@ globalThis.AtriumNavigatorPanel = (() => {
       if (host.drag?.()?.before || (phase === "rules" && !canRefreshAfterFrame())) {scheduleRefresh("idle"); return;}
       // The undo recorder may be queued separately. Certify this generation once
       // here so Navigator and the live check can share the compiled result.
-      const journal = globalThis.AtriumUndoStore;
+      const journal = globalThis.WaffleUndoStore;
       if (journal?.unrecorded?.()) journal.sync?.(host.project());
       compute();
       refresh();
@@ -702,7 +702,7 @@ globalThis.AtriumNavigatorPanel = (() => {
     host.on("document", () => {
       pendingProbe = probeRequest = null;
       if (!panel || panel.hidden) return;
-      const project = host.project(), docs = project.documents, stamp = globalThis.AtriumUndoStore?.hierarchyVersion?.(project);
+      const project = host.project(), docs = project.documents, stamp = globalThis.WaffleUndoStore?.hierarchyVersion?.(project);
       // Native folders can hydrate another owner in the background before it is opened.
       if (modelOwner?.project !== project || modelOwner.stamp !== stamp ||
           modelOwner.documents.length !== docs.length || docs.some((d, i) => d !== modelOwner.documents[i])) changed();
@@ -710,6 +710,6 @@ globalThis.AtriumNavigatorPanel = (() => {
     });
     host.on("highlight", () => {if (panel && !panel.hidden) schedulePaint();});
   }
-  if (typeof document !== "undefined") globalThis.AtriumNavCommon?.ready(attach);
+  if (typeof document !== "undefined") globalThis.WaffleNavCommon?.ready(attach);
   return {model, flatten, workerView, toggle, attach, isOpen:() => !!panel && !panel.hidden, rows:() => rows.slice(), modes:() => ({...modes})};
 })();

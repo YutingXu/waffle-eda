@@ -1,5 +1,5 @@
 "use strict";
-// AtriumCanvasGPU: the WebGL2 board renderer of the editor's board views (lazy; docs/design/gpu-renderer.md).
+// WaffleCanvasGPU: the WebGL2 board renderer of the editor's board views (lazy; docs/design/gpu-renderer.md).
 // Preferences › Display › Renderer chooses it (canvas-gpu-pref.js decides: Automatic uses it where WebGL2 is
 // hardware-backed). The 2D renderer in canvas.js stays the fallback and draws print, export, previews and
 // thumbnails; any WebGL2 failure falls back to it.
@@ -22,30 +22,30 @@
 //     an otherwise stable view can upload just the changed rectangle.
 //   Robustness. Lost contexts are restored on a fresh canvas and re-uploaded (the 2D path draws meanwhile); boards over the
 //     GPU memory cap, too many views and any error fall back to 2D, with the reason in status().
-globalThis.AtriumCanvasGPU = (() => {
-  const G = globalThis, PCB = G.AtriumPCBAppearance;
+globalThis.WaffleCanvasGPU = (() => {
+  const G = globalThis, PCB = G.WafflePCBAppearance;
   const now = () => G.performance?.now?.() ?? Date.now();
   const rad = a => (a || 0) * Math.PI / 180;
   // GPU memory a view may use (instances, pours, the union texture), and how many views may hold a context.
   const CAP_MB = 768, MAX_VIEWS = 6, MAX_LOSSES = 4;
   const TRACK_CHORD_ERROR = .002; // mm of sagitta in GPU centerlines
   const POUR_ALTERNATE_BYTES = 16 * 1048576;
-  // Fault injection for renderer tests (globalThis.__atriumGpuFault; reset() after setting it): each
+  // Fault injection for renderer tests (globalThis.__waffleGpuFault; reset() after setting it): each
   // name breaks one thing on purpose, so the pixel test can show it catches that kind of regression.
-  const fault = n => G.__atriumGpuFault === n;
+  const fault = n => G.__waffleGpuFault === n;
   let force = null, failed = false, failReason = "", mode = "journal", nextScene = 0;
   const views = new Map(), preparing = new Map(), camSurfaces = new Set(), glCamCaches = new WeakMap();
   let camOverlayProvider = null;
   let appearanceVersion = 0;
   PCB.onChange?.(() => appearanceVersion++);
-  const visible = () => G.AtriumPower?.visible?.() ?? G.document?.visibilityState !== "hidden";
-  const canPrepaintWide = I => I.canvas?.isConnected && !G.AtriumPower?.efficient?.();
-  const decision = (probe = false) => { try { return G.AtriumCanvasGPUPref?.decision?.(probe) || null; } catch { return null; } };
+  const visible = () => G.WafflePower?.visible?.() ?? G.document?.visibilityState !== "hidden";
+  const canPrepaintWide = I => I.canvas?.isConnected && !G.WafflePower?.efficient?.();
+  const decision = (probe = false) => { try { return G.WaffleCanvasGPUPref?.decision?.(probe) || null; } catch { return null; } };
   const wanted = (choice = decision()) => !failed && (force ?? choice?.use === true);
   const repaint = (I, cameraChanged = false) => {
     if (!visible()) return;
     if (I?.repaint) I.repaint(cameraChanged);
-    else G.AtriumNavHost?.redraw?.(true);
+    else G.WaffleNavHost?.redraw?.(true);
   };
   function cancelPreparation(I) {
     preparing.get(I)?.cancel();
@@ -84,7 +84,7 @@ globalThis.AtriumCanvasGPU = (() => {
     for (const s of camSurfaces) s.onChange?.();
   }
   let shown = visible();
-  G.AtriumPower?.onChange?.(s => {
+  G.WafflePower?.onChange?.(s => {
     if (s.visible && s.efficient) for (const st of views.values()) cancelWide(st);
     if (s.visible === shown) return;
     shown = s.visible;
@@ -448,17 +448,17 @@ void main(){
   const {boardLayer, layerRank} = PCB;
   const EDGE = Object.freeze({id: null});
   function stacked(p) { return PCB.hasPadRows(p) || p.kind === "via" && !!p.stackMode && p.stackMode !== "simple"; }
-  const committedGeometry = c => mode === "journal" ? (c.panel ? c.panel.geometry : G.AtriumNavHost?.boardGeometry?.(c.doc)) : null;
+  const committedGeometry = c => mode === "journal" ? (c.panel ? c.panel.geometry : G.WaffleNavHost?.boardGeometry?.(c.doc)) : null;
   const sourceOwner = (c,id) => c.panel?.records.get(id)?.owner ||
     {documentId:c.panel?.root.id??c.doc.id,instancePath:[],kind:"item",id};
-  const projectedId = (c,owner) => c.panel ? G.AtriumPanel.projectedItem(c.panel,owner) :
+  const projectedId = (c,owner) => c.panel ? G.WafflePanel.projectedItem(c.panel,owner) :
     owner.kind==="item" && owner.documentId===c.doc.id && !owner.instancePath.length ? owner.id : undefined;
   function scene(c, geometry) {
     return {id: ++nextScene, cache: c, rev: c.rev, lib: c.lib, defs: c.defs, geometry, geometryRevision: geometry?.revision,
-      geometryProvider: G.AtriumResolvedGeometry, layers: new Map(), recs: new Map(), nets: new Map([["", 0]]), netNames: [""],
+      geometryProvider: G.WaffleResolvedGeometry, layers: new Map(), recs: new Map(), nets: new Map([["", 0]]), netNames: [""],
       prints: mode === "prints" ? new Map(c.prints) : null, edge: buffer("seg"), air: buffer("seg", 2), airRes: null,
       outline: null, docSig: null, stKey: null, stSel: null, fresh: [], two: null, byId: c.byId, built: 0, active: "Top", dep: new Map(), awaitingMarks: null, maxPad: 0,
-      textRev: c.rev, padRev: c.rev, stackDisplay: G.AtriumViaStack?.display, stackEpoch:0, textItems: new Set(), reorder: new Set(), pending: null};
+      textRev: c.rev, padRev: c.rev, stackDisplay: G.WaffleViaStack?.display, stackEpoch:0, textItems: new Set(), reorder: new Set(), pending: null};
   }
   // A layer bucket; Multi objects with a layer span (blind and buried vias) get a bucket per span, so their
   // visibility and dim ink follow the span (PCB.onLayer with the object) and their ring shows both colours.
@@ -480,7 +480,7 @@ void main(){
   // The ring a filled shape triangulates. An exact region's cutouts stay open, as in the 2D
   // even-odd fill: each hole joins the ring by a slit to the first edge to its right.
   function fillRing(s) {
-    const region = PCB.curvedRegion(s), B = G.AtriumBoardShape;
+    const region = PCB.curvedRegion(s), B = G.WaffleBoardShape;
     if (!region?.cutouts?.length || !B) return s.points;
     const area = r => { let a = 0; for (let k = 0; k < r.length; k++) { const p = r[k], q = r[(k + 1) % r.length]; a += p[0] * q[1] - q[0] * p[1]; } return a; };
     const outer = B.flattenContour(region.contour);
@@ -552,7 +552,7 @@ void main(){
       }
     };
     const fill = (b, pts, board, kind, net, tf) => {
-      for (const triangle of G.Atrium.triangulateRing(pts, undefined, "paint")) for (const p of triangle) {
+      for (const triangle of G.Waffle.triangulateRing(pts, undefined, "paint")) for (const p of triangle) {
         const q = tf(p); put(b, [q[0], q[1], board ? 1 : 0, kind], net);
       }
     };
@@ -623,7 +623,7 @@ void main(){
             const arc = arcInstance(edge, width, +track);
             if (arc) put(seg, arc, n);
             else {
-              if (path !== edge) { path = edge; samples = G.AtriumGeometryCurves.flatten([edge], TRACK_CHORD_ERROR); }
+              if (path !== edge) { path = edge; samples = G.WaffleGeometryCurves.flatten([edge], TRACK_CHORD_ERROR); }
               segs(seg, samples, false, width, 1, +track, n, id);
             }
           }
@@ -631,8 +631,8 @@ void main(){
       }
     } else if (i.points?.length) {
       const layer = boardLayer(i), l = L(S, layer), net = netOf(S, i.net), w = PCB.boardStrokeWidth(i), track = i.kind === "track";
-      const curves = G.AtriumGeometryCurves;
-      const sourceArc = track && !i.fill && i.arc && G.Atrium.pathArc(i);
+      const curves = G.WaffleGeometryCurves;
+      const sourceArc = track && !i.fill && i.arc && G.Waffle.pathArc(i);
       const edge = sourceArc && curves.arcEdge(sourceArc);
       let points = edge ? null : i.points;
       const stroke = (b, width, kind, n) => {
@@ -652,7 +652,7 @@ void main(){
       const layer = L(S, boardLayer(i), i), net = netOf(S, i.net);
       pad(layer, false, i, i.x, i.y, rad(i.angle), rad(i.angle), i.kind === "via" ? 2 : 3, net, id);
       if (marked(i)) {
-        const geometry = G.AtriumViaStack?.markGeometry;
+        const geometry = G.WaffleViaStack?.markGeometry;
         if (!geometry) (S.awaitingMarks ||= new Map()).set(i.id, i);
         const mark = geometry?.(i);
         if (mark) {
@@ -762,14 +762,14 @@ void main(){
       st.scene = S = back || null;
     }
     if (!S || S.lib !== c.lib && !rebound) return build(st, c, active, transient);
-    const stackDisplay=G.AtriumViaStack?.display, stackChanged=S.stackDisplay!==stackDisplay;
-    if (S.awaitingMarks?.size && G.AtriumViaStack?.markGeometry) {
+    const stackDisplay=G.WaffleViaStack?.display, stackChanged=S.stackDisplay!==stackDisplay;
+    if (S.awaitingMarks?.size && G.WaffleViaStack?.markGeometry) {
       // The board can start drawing before the idle-loaded via stack module.
       const pending = S.awaitingMarks;
       S.awaitingMarks = null;
       for (const item of pending.values()) if (c.byId.get(item.id) === item) replace(S, item);
     }
-    const providerChanged = S.geometryProvider !== G.AtriumResolvedGeometry ||
+    const providerChanged = S.geometryProvider !== G.WaffleResolvedGeometry ||
       !!c.panel && c.panel.revision!==S.geometryRevision;
     if (S.rev === c.rev && S.active === active && !stackChanged && !providerChanged && S.transient === transient) return S;
     const t = now();
@@ -778,10 +778,10 @@ void main(){
       const geometry = committedGeometry(c);
       if (!!geometry !== !!S.geometry) return build(st, c, active, transient, geometry);
       const revision = geometry?.revision;
-      ink = revision===S.geometryRevision ? null : c.panel ? G.AtriumPanel.projectedChanges(c.panel,S.geometryRevision) :
+      ink = revision===S.geometryRevision ? null : c.panel ? G.WafflePanel.projectedChanges(c.panel,S.geometryRevision) :
         geometry.changes(S.geometryRevision);
       if (ink?.kind === "cold") return build(st, c, active, transient, geometry);
-      S.geometry = geometry; S.geometryRevision = revision; S.geometryProvider = G.AtriumResolvedGeometry;
+      S.geometry = geometry; S.geometryRevision = revision; S.geometryProvider = G.WaffleResolvedGeometry;
     }
     S.transient = transient;
     if (S.rev !== c.rev || ink) {
@@ -827,7 +827,7 @@ void main(){
         const edits = c.panel ? [] : changed.filter(i=>i.kind==="track").map(value=>({kind:"item",value,owner:sourceOwner(c,value.id)}));
         if(c.panel)effective=null;
         if (edits.length) {
-          try { effective = G.AtriumResolvedGeometry.preview(effective,edits); }
+          try { effective = G.WaffleResolvedGeometry.preview(effective,edits); }
           catch (error) { if (error.code !== "STALE_GEOMETRY") throw error; effective = null; }
         }
       }
@@ -989,7 +989,7 @@ void main(){
   // same edges. Keep the previous level for a reversal around the threshold.
   function pourFan(st, region, k) {
     const entry = st.pours.get(region);
-    const lod = region.patch ? null : G.AtriumPCBPours.lodRingsAt?.(region, k) || null, L = lod ? lod.level : -1;
+    const lod = region.patch ? null : G.WafflePCBPours.lodRingsAt?.(region, k) || null, L = lod ? lod.level : -1;
     const same = entry && entry.data === dataKey(region) && entry.count === region.count && entry.patch === region.patch;
     if (same && entry.level === L) return entry.fan;
     if (entry) {
@@ -1006,7 +1006,7 @@ void main(){
       } else dropPour(st, region, entry);
     }
     const t = now();
-    let rings; try { rings = region.patch ? patchRings(region.patch) : lod ? lod.rings : G.AtriumPCBPours.contours(region); } catch { rings = null; }
+    let rings; try { rings = region.patch ? patchRings(region.patch) : lod ? lod.rings : G.WafflePCBPours.contours(region); } catch { rings = null; }
     const f = rings?.length ? fanOf(st.gl, rings) : null;
     st.pours.set(region, {fan: f, level: L, data: dataKey(region), count: region.count, patch: region.patch});
     if (f) {
@@ -1023,13 +1023,13 @@ void main(){
     for (const [r, entry] of st.pours) if (!keep.has(r)) dropPour(st, r, entry);
   }
   // What a cached fan or bound of a region was made from (the pour engine's key for its data, no text).
-  const dataKey = r => G.AtriumPCBPours.dataKey?.(r) ?? r.data;
+  const dataKey = r => G.WafflePCBPours.dataKey?.(r) ?? r.data;
   const holeEdges = new WeakMap();
   function smallHoleEdges(region, scale) {
-    if (!(region.count > 1 && G.AtriumPCBPours.dataLength(region))) return false;
+    if (!(region.count > 1 && G.WafflePCBPours.dataLength(region))) return false;
     let e = holeEdges.get(region);
     if (!e || e.data !== dataKey(region) || e.count !== region.count) {
-      const rings = G.AtriumPCBPours.contours(region);
+      const rings = G.WafflePCBPours.contours(region);
       let shortest = Infinity;
       for (let n = 1; n < Math.min(rings.length, 9); n++) {
         const xy = rings[n], step = 2 * Math.max(1, Math.floor(xy.length / 32));
@@ -1074,7 +1074,7 @@ void main(){
   const ua = G.navigator?.userAgent || "";
   const READBACK = /AppleWebKit/.test(ua) && !/Chrome\/|Chromium\//.test(ua);
   // canvas.js loads first and defines the WebKitGTK test that also picks its caption font.
-  const webKitGTK = !!G.AtriumCanvas?.webKitGTK?.(G.navigator);
+  const webKitGTK = !!G.WaffleCanvas?.webKitGTK?.(G.navigator);
   const directStrips = !READBACK && /(?:Chrome|Chromium)\//.test(ua);
   function emptyRGBA(pixels) {
     if (!pixels?.byteLength || pixels.byteOffset % 4 || pixels.byteLength % 4) return false;
@@ -1203,9 +1203,9 @@ void main(){
       Math.min(h, Math.ceil(Math.max(p[1],q[1])*dpr + margin))-y];
   }
   // Where a layer's coverage changed: the boxes the pour engine finds around the changed copper
-  // (AtriumPCBPours.viewDamage), else the bounds of every region that changed.
+  // (WafflePCBPours.viewDamage), else the bounds of every region that changed.
   function coverageDamage(before, after, view, group, k) {
-    const P = G.AtriumPCBPours, boxes = view && P.viewDamage ? P.viewDamage(view, P.view(group), k) : null;
+    const P = G.WafflePCBPours, boxes = view && P.viewDamage ? P.viewDamage(view, P.view(group), k) : null;
     if (boxes) { let box = null; for (const b of boxes) box = mergeBounds(box, b); return box; }
     let box = null;
     for (let n=0; n<Math.max(before.length,after.length); n++) {
@@ -1229,7 +1229,7 @@ void main(){
       // can have other contours outside it. Bound the actual fill once (the pour engine's ring boxes).
       const b = [Infinity, Infinity, -Infinity, -Infinity];
       try {
-        const q = G.AtriumPCBPours.ringBoxes(r);
+        const q = G.WafflePCBPours.ringBoxes(r);
         for (let i = 0; i < q.length; i += 4) {
           b[0] = Math.min(b[0], q[i]); b[1] = Math.min(b[1], q[i+1]);
           b[2] = Math.max(b[2], q[i+2]); b[3] = Math.max(b[3], q[i+3]);
@@ -1294,7 +1294,7 @@ void main(){
     return trimOffscreenCoverage(I,st,doc,bytesOf(st) + backingBytes(st) + bytes,cap) <= cap;
   }
   function pourLodKey(scale, dpr) {
-    const lod = G.AtriumPCBPours.lod, k = scale*dpr;
+    const lod = G.WafflePCBPours.lod, k = scale*dpr;
     // The unrotated Canvas painter uses the transform determinant for device scale.
     return lod?.keyAt?.(Math.sqrt(k*k)) ?? lod?.version;
   }
@@ -1306,7 +1306,7 @@ void main(){
       if (st.coverage && (st.coverage.doc !== doc || !doc.pcbDrawing?.pours?.length)) freeCoverage(st);
       return null;
     }
-    if (list !== doc.pcbDrawing?.pours || opts.transientGeometry || G.AtriumPourAnim?.active?.(doc)) return null;
+    if (list !== doc.pcbDrawing?.pours || opts.transientGeometry || G.WafflePourAnim?.active?.(doc)) return null;
     const [,,scale,,,,dpr] = cam, gl = st.gl, w = I.canvas.width, h = I.canvas.height;
     const paintKey = [appearanceVersion, ...cam, w, h, opts.highlight, opts.layer, opts.layerMode, pourLodKey(scale,dpr)].join("|");
     const key = JSON.stringify([paintKey,[...(opts.hidden || [])],[...(text?.exact || [])]]);
@@ -1372,7 +1372,7 @@ void main(){
       }
       band.offscreen = false;
       // The band's regions, key and engine view (pcb-pours.js view) change together, once the paint is uploaded.
-      const priorRegions = band.regions, nextView = G.AtriumPCBPours.view?.(group);
+      const priorRegions = band.regions, nextView = G.WafflePCBPours.view?.(group);
       let nextPixels;
       let sx=0, sy=0, sw=w, sh=h, visibleRegions=group;
       if (dirty) {
@@ -1425,7 +1425,7 @@ void main(){
     const S = st.scene;
     if (S.outline && S.docSig === c.docSig) return S.outline;
     freeFan(st.gl, S.outline);
-    const B = G.AtriumBoardShape, profile = doc.boardShape?.cutoutRegions && B?.screenProfile(doc);
+    const B = G.WaffleBoardShape, profile = doc.boardShape?.cutoutRegions && B?.screenProfile(doc);
     const holes = profile?.cutoutRegions ? B.profileContours(profile).slice(1).map(c => B.flattenContour(c)) : B?.holes(doc);
     const rings = [doc.outline, ...(holes || [])].filter(r => r?.length >= 3);
     S.outline = fanOf(st.gl, rings.map(r => Float64Array.from(r.flat())));
@@ -1527,7 +1527,7 @@ void main(){
     for (const p of Object.values(st.prog || {})) gl.deleteProgram(p.p);
     if (st.empty) gl.deleteVertexArray(st.empty);
     st.canvas.remove();
-    G.AtriumCanvas.resizeBacking(st.canvas,1,1);
+    G.WaffleCanvas.resizeBacking(st.canvas,1,1);
     try { gl.getExtension("WEBGL_lose_context")?.loseContext(); } catch {}
   }
   // Programs and per-context objects; again after a lost context is restored (everything is re-uploaded).
@@ -1570,7 +1570,7 @@ void main(){
       if (views.get(I) !== st || st.canvas !== canvas) return;
       e.preventDefault(); st.lost = true; st.losses++; hide(I);
       if (st.losses > MAX_LOSSES) { st.off = "the WebGL context was lost " + st.losses + " times"; }
-      I.surfacesLost?.(); G.AtriumCanvasFast?.invalidate(I);
+      I.surfacesLost?.(); G.WaffleCanvasFast?.invalidate(I);
       repaint(I);
     });
     canvas.addEventListener("webglcontextrestored", () => {
@@ -1584,7 +1584,7 @@ void main(){
     const old = st.canvas, made = glCanvas(old.ownerDocument, st.powerPreference, st.strict);
     if (!made) throw Error("no WebGL2 context");
     try { st.gl.getExtension("WEBGL_lose_context")?.loseContext(); } catch {}
-    old.replaceWith(made.canvas); G.AtriumCanvas.resizeBacking(old,1,1);
+    old.replaceWith(made.canvas); G.WaffleCanvas.resizeBacking(old,1,1);
     st.canvas = made.canvas; st.gl = made.gl; st.shown = false; st.place = "";
     listen(I, st);
   }
@@ -1635,7 +1635,7 @@ void main(){
     const c = I.canvas, g = st.canvas, W = c.width, H = c.height;
     if (W > g.width || H > g.height || !resizing && (g.width !== W || g.height !== H)) {
       const room = (n, max) => resizing ? Math.min(max, n + (n >> 2)) : n;
-      G.AtriumCanvas.resizeBacking(g, room(W, st.maxW), room(H, st.maxH));
+      G.WaffleCanvas.resizeBacking(g, room(W, st.maxW), room(H, st.maxH));
       st.backingValid = false;
       st.checkMemory = true;
     }
@@ -1656,7 +1656,7 @@ void main(){
     if (!st.shown) { g.style.display = "block"; I.canvas.style.position = "relative"; st.shown = true; }
     return true;
   }
-  const capBytes = () => (G.__atriumGpuCapMB || CAP_MB) * 1048576;
+  const capBytes = () => (G.__waffleGpuCapMB || CAP_MB) * 1048576;
   // The default backing alone takes at least RGBA. Driver copies, multisampling,
   // and stencil backing may take more than this application estimate.
   const backingBytes = st => st.canvas.width * st.canvas.height * 4;
@@ -1726,7 +1726,7 @@ void main(){
     st.memoryRetry = null;
     freeViewport(st);
     freeBoard(st);
-    G.AtriumCanvas.resizeBacking(st.canvas,1,1);
+    G.WaffleCanvas.resizeBacking(st.canvas,1,1);
     st.backingValid = false;
     return false;
   }
@@ -1797,7 +1797,7 @@ void main(){
     const active = st.driverMemoryProbe;
     if (active?.doc === doc) { active.lastDraw = now(); return; }
     cancelDriverMemoryProbe(st);
-    const gl = st.gl, idle = G.AtriumIdle;
+    const gl = st.gl, idle = G.WaffleIdle;
     const probe = st.driverMemoryProbe = {doc, cancel:null, fence:null, lastDraw:now(), command:-1, memory:-1};
     const quietMs = 32; // Avoid the short idle slots between successive animation frames.
     function queue() {
@@ -2022,7 +2022,7 @@ void main(){
       const Gd = st.grid ||= {vao:gl.createVertexArray(), buffer:gl.createBuffer(), key:null, count:0, bytes:0};
       gl.bindVertexArray(Gd.vao);
       if (Gd.key !== key) {
-        const lines = [], each = G.AtriumCanvas.eachGridLine;
+        const lines = [], each = G.WaffleCanvas.eachGridLine;
         for (const pass of fade < .5 ? [0,1,2,3] : [0,2,1,3]) {
           if (pass < 2 && fade <= 0) continue;
           each(origin[0], width, sp, dpr, pass, x => lines.push(x, 1, pass));
@@ -2042,7 +2042,7 @@ void main(){
         if (data.length) gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
         Gd.key = key; Gd.count = data.length / 3; bytes += data.byteLength;
       }
-      v3(u.u_fine, fine); v3(u.u_coarse, coarse); v3(u.u_fineOdd, G.AtriumCanvas.tint(fine, bg, fade)); v3(u.u_coarseOdd, G.AtriumCanvas.tint(coarse, bg, fade));
+      v3(u.u_fine, fine); v3(u.u_coarse, coarse); v3(u.u_fineOdd, G.WaffleCanvas.tint(fine, bg, fade)); v3(u.u_coarseOdd, G.WaffleCanvas.tint(coarse, bg, fade));
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, Gd.count);
     };
     // Stencil-then-cover even-odd fill of a fan set (bit 1); keep leaves the bit set (the board clip). clip:
@@ -2149,7 +2149,7 @@ void main(){
     // Poured copper, as canvas.js decides to show it.
     const corner = [(flipped ? width / 2 : -width / 2) / scale + cx, -height / 2 / scale + cy], far = [(flipped ? -width / 2 : width / 2) / scale + cx, height / 2 / scale + cy];
     const view = [Math.min(corner[0], far[0]), Math.min(corner[1], far[1]), Math.max(corner[0], far[0]), Math.max(corner[1], far[1])];
-    const live = G.AtriumPolygonPour, pours = new Map();
+    const live = G.WafflePolygonPour, pours = new Map();
     sweepPours(st, list || doc.pcbDrawing?.pours, c.rev);
     // Live pour tile patches (polygon-pour.js paintPatch): a patch region draws inside its clip rectangles, the
     // stored regions of the patched pour outside them.
@@ -2255,7 +2255,7 @@ void main(){
       else if (!bandPours) for (const r of rs || []) {
         const v = rgb(PCB.ink(r.layer, r, opts, !!opts.highlight && opts.highlight === r.net));
         // A Repour All reveal (pour-anim.js): the region's alpha, and its sweep as scissor columns.
-        const A = G.AtriumPourAnim?.gpu?.(r, cam, W);
+        const A = G.WafflePourAnim?.gpu?.(r, cam, W);
         if (A === false) continue;
         if (A) { gl.enable(gl.SCISSOR_TEST); gl.scissor(A.x0, 0, A.x1 - A.x0, H); }
         pourFill(r, v, base * kinds.pour * (A ? A.alpha : 1));
@@ -2373,7 +2373,7 @@ void main(){
       items = S.two;
     } else {
       // Stationary tool frames share the same ordered geometry. Apply current hidden ids below.
-      const rev = c.rev, keep = retainQuery && rev != null && G.AtriumSpatial;
+      const rev = c.rev, keep = retainQuery && rev != null && G.WaffleSpatial;
       const prior = keep && S.viewItems;
       if (prior && prior.rev === rev && viewport.every((edge, i) => edge === prior.viewport[i])) {
         ({all, items} = prior);
@@ -2383,7 +2383,7 @@ void main(){
         if (keep) S.viewItems = {rev, viewport, all, items};
       }
     }
-    const rawItems = G.AtriumSpatial ? all || c.all : doc.items, rev = c.rev;
+    const rawItems = G.WaffleSpatial ? all || c.all : doc.items, rev = c.rev;
     if (goneIds(opts)?.length) { const gone = new Set(goneIds(opts)); items = items.filter(i => !gone.has(i.id)); if (all) all = all.filter(i => !gone.has(i.id)); }
     // A layer painted above everything (the active layer in dim and single-layer modes, or an active
     // non-copper layer): its text goes on the top 2D layer, all other text in the text layer under it.
@@ -2446,7 +2446,7 @@ void main(){
     let sig = "";
     for (const k in PCB.system) sig += PCB.system[k];
     for (const l of ["Silk", "Bottom silk", "Top", "Bottom", "Mechanical", "Keepout", ...S.layers.keys()]) sig += PCB.color(l);
-    const planning = !!(G.AtriumStackup?.isPlanning?.() && G.AtriumRigidFlex);
+    const planning = !!(G.WaffleStackup?.isPlanning?.() && G.WaffleRigidFlex);
     // Canvas composites one stroked or filled object at a time. Keep that order for translucent
     // layers and when net-coloured tracks can overlap a filled graphic on the same copper layer.
     const netColours = opts.netColors?.size && !fault("netColor");
@@ -2470,7 +2470,7 @@ void main(){
     // Static pours under translucent tracks share their ordered layer's coverage. A tile patch or
     // animated reveal keeps its own GPU pass so it can move without refreshing these textures.
     const bandPours = exact.size && PCB.opacity.track > 0 && PCB.opacity.track < 1 && !opts.transientGeometry &&
-      pours === doc.pcbDrawing?.pours && !G.AtriumPourAnim?.active?.(doc) ? pours : null;
+      pours === doc.pcbDrawing?.pours && !G.WafflePourAnim?.active?.(doc) ? pours : null;
     const selection = new Set(opts.selectedIds || []);
     if (opts.selected != null) selection.add(opts.selected);
     if (!V.padDetails && !exact.size) for (const id of selection) {
@@ -2481,7 +2481,7 @@ void main(){
     const rest = [planning, opts.planning?.region, opts.planning?.line ? JSON.stringify(opts.planning.line) : "", V.padDetails, S.cache.docSig, flipped, W, H, width, height, dpr, V.active, V.top, opts.layerMode, opts.hidden?.size ? [...opts.hidden].join("\u0001") : "",
       opts.highlight || "", goneIds(opts)?.join(",") || "", sig, opts.netNames !== false, opts.viaMarks !== false,
       exact.size && opts.netColors?.size ? [...opts.netColors].join(",") : "", [...exact].join(","), S.orderSignature, V.liveSignature,
-      !!G.AtriumDesignators, !!G.AtriumPCBText, PCB.opacity.track, PCB.opacity.pad, PCB.opacity.via,
+      !!G.WaffleDesignators, !!G.WafflePCBText, PCB.opacity.track, PCB.opacity.pad, PCB.opacity.via,
       bandPours ? PCB.opacity.pour : "", bandPours ? pourLodKey(scale,dpr) : "",
       ...Object.entries(PCB.layerOpacity || {}), S.stackEpoch].join("|") + "|" + cx + "," + cy + "," + scale;
     const key = rest + "|" + S.textRev + "|" + (V.padDetails ? S.padRev : "") + "|" + (exact.size ? S.rev : "") + "|" + JSON.stringify([...selection]);
@@ -2537,7 +2537,7 @@ void main(){
       (st.textJob?.T === T ? st.textJob : st.wideText?.T === T ? st.wideText : null);
     const owner = job?.V === V ? job : null;
     // A slice job reuses its viewport, but a draft or a newly loaded designator module can change its layers.
-    const store = G.AtriumUndoStore, version = owner && store?.documentVersions?.(doc), labelLayer = G.AtriumDesignators?.labelLayer;
+    const store = G.WaffleUndoStore, version = owner && store?.documentVersions?.(doc), labelLayer = G.WaffleDesignators?.labelLayer;
     // A verified native document also has a stable floor before Undo captures its first baseline.
     const verifiedFloor = owner && !version ? store?.verifiedDocumentVersion?.(doc) : null;
     const verifiedLibrary = verifiedFloor == null ? null : store.libraryVersion?.();
@@ -2687,7 +2687,7 @@ void main(){
       st.stats.acc.board += now() - t1;
       // Board Planning mode (key 1): regions as tinted areas, bend lines dashed with labels, under the connection lines.
       // The layer goes over every board layer then, so pad numbers and nets join it, under the tints as in canvas.js.
-      if (T.planning && next === Infinity && !fault("planning")) G.AtriumRigidFlex.drawPlanning(g, doc, {scale, dpr, worldToScreen: I.worldToScreen, selected: opts.planning?.region, line: opts.planning?.line}, defs);
+      if (T.planning && next === Infinity && !fault("planning")) G.WaffleRigidFlex.drawPlanning(g, doc, {scale, dpr, worldToScreen: I.worldToScreen, selected: opts.planning?.region, line: opts.planning?.line}, defs);
       if (clipped) g.restore();
       // Straight (not premultiplied) alpha: the copy shader premultiplies (u_straight).
       if (ink) {
@@ -2748,7 +2748,7 @@ void main(){
       } else {
         const tinted = wires.filter(w => opts.netColors?.get(w.net));
         const late = tinted.length && wires.find(w => !opts.netColors.get(w.net) && tinted.some(t =>
-          G.AtriumGeometry.segmentDistance(w.from, w.to, t.from, t.to) === 0));
+          G.WaffleGeometry.segmentDistance(w.from, w.to, t.from, t.to) === 0));
         if (late) replace(wires.filter(w => w !== late));
         paint(opts.netColors);
         if (late) { replace([late]); paint(null); }
@@ -2795,7 +2795,7 @@ void main(){
           runSliceFrame(0,true,accepted ? posted : null);
         };
       }
-      const recorder = G.AtriumDiagnostics?.performance, epoch = recorder?.rendererStageEpoch;
+      const recorder = G.WaffleDiagnostics?.performance, epoch = recorder?.rendererStageEpoch;
       if (epoch) exactDispatch = {recorder, epoch, job: cameraSlices.values().next().value, at: now()};
       exactChannel.port2.postMessage(null);
       cancelSliceFrame = closeExactChannel;
@@ -2809,7 +2809,7 @@ void main(){
       const timer = setTimeout(() => runSliceFrame(budget), 0);
       cancelSliceFrame = () => clearTimeout(timer);
     };
-    const idle = G.AtriumIdle;
+    const idle = G.WaffleIdle;
     const id = idle ? idle.sampleFrame(afterRefresh) : G.requestAnimationFrame(afterRefresh);
     cancelSliceFrame = () => idle ? idle.cancelSample(id) : G.cancelAnimationFrame(id);
   }
@@ -2885,7 +2885,7 @@ void main(){
       // Steps: the objects in view, then the text key and pad captions, then rows of text,
       // then pour coverage for this camera (the view's own text only).
       const t0 = now(), keep = I.ctx, phase = job.phase = (job.phase || 0) + 1, h = phase < 3 ? 0 : Math.min(job.rows, H - job.y);
-      const recorder = h ? G.AtriumDiagnostics?.performance : null, epoch = recorder?.rendererStageEpoch;
+      const recorder = h ? G.WaffleDiagnostics?.performance : null, epoch = recorder?.rendererStageEpoch;
       const timing = own && epoch ? {occlusion:0, upload:0, readback:0} : null;
       const bandPaintBefore = timing ? st.stats.acc.board : 0;
       if (phase > 1) st.commandEpoch++;
@@ -2901,7 +2901,7 @@ void main(){
           try {
             const canvas = job.copy ||= target.ownerDocument.createElement("canvas");
             canvas.lang = "en"; canvas.dir = "ltr";
-            G.AtriumCanvas.resizeBacking(canvas,W,H);
+            G.WaffleCanvas.resizeBacking(canvas,W,H);
             raster = canvas.getContext("2d",keep.getContextAttributes?.());
           } catch {}
           if (rasterLost(raster)) {
@@ -3036,7 +3036,7 @@ void main(){
         if (i?.kind === "part") { parts.push(i); continue; }
         if (!i || twoD(i) || !PCB.visible(boardLayer(i), i, opts)) continue;
         if (i.kind === "via" || i.kind === "pad") {
-          const b = G.Atrium.bounds(G.Atrium.itemPoints(i, null, "pcb")), pad = 2 / scale;
+          const b = G.Waffle.bounds(G.Waffle.itemPoints(i, null, "pcb")), pad = 2 / scale;
           if (!b) continue;
           drew = true;
           ctx.save(); ctx.globalAlpha *= .7; ctx.strokeStyle = PCB.system.selection; ctx.lineWidth = 1 / scale;
@@ -3055,7 +3055,7 @@ void main(){
   function stripContext(st, key, w, h, direct) {
     let c = st[key];
     if (!c) { c = st[key] = G.document.createElement("canvas"); c.width = c.height = 1; }
-    G.AtriumCanvas.resizeBacking(c,Math.max(c.width,w),Math.max(c.height,h));
+    G.WaffleCanvas.resizeBacking(c,Math.max(c.width,w),Math.max(c.height,h));
     return c.getContext("2d", {willReadFrequently: !direct});
   }
   // The band bound is in physical texture coordinates, independent of the
@@ -3333,7 +3333,7 @@ void main(){
       c = st.wideCanvas = G.document.createElement("canvas");
       st.wideCanvasPublished = false;
     }
-    G.AtriumCanvas.resizeBacking(c, I.canvas.width, I.canvas.height);
+    G.WaffleCanvas.resizeBacking(c, I.canvas.width, I.canvas.height);
     return c;
   }
   function publishWide(I, st, doc, defs, opts, c, E, forKey, forOverlay, cx, cy, scale, T, V) {
@@ -3452,14 +3452,14 @@ void main(){
     return groups;
   }
   function padDetailBox(g, parent) {
-    const {at: [x,y], angle} = G.AtriumResolvedLand.place(g,parent), quarter = Math.abs(Math.round(angle / 90)) % 2;
+    const {at: [x,y], angle} = G.WaffleResolvedLand.place(g,parent), quarter = Math.abs(Math.round(angle / 90)) % 2;
     const hw = (quarter ? g.h : g.w) / 2, hh = (quarter ? g.w : g.h) / 2;
     return [x - hw, y - hh, x + hw, y + hh];
   }
   // Later copper on the same layer can cover a caption painted with its land.
   // Ordinary disjoint pads keep the retained GPU pass; overlapping ones use the ordered layer.
   function coveredPadDetails(I, doc, defs, groups) {
-    const layers = new Set(), spatial = G.AtriumSpatial, c = I.cache;
+    const layers = new Set(), spatial = G.WaffleSpatial, c = I.cache;
     const cached = c?.doc === doc && spatial?.create && c.boxes;
     const pending = cached && c.preparation, ready = cached && !pending && c.index;
     let queries = 0, local;
@@ -3572,7 +3572,7 @@ void main(){
   }
   function copyCanvas(c, copy) {
     copy ||= c.ownerDocument.createElement("canvas");
-    G.AtriumCanvas.resizeBacking(copy,c.width,c.height);
+    G.WaffleCanvas.resizeBacking(copy,c.width,c.height);
     const g = copy.getContext("2d"); g.globalCompositeOperation = "copy"; g.drawImage(c, 0, 0);
     return copy;
   }
@@ -3628,7 +3628,7 @@ void main(){
     // Exact renders (noReuse: tests, benchmarks) build at once.
     if (!views.has(I) && !opts.noReuse) {
       if (!preparing.has(I)) {
-        const host = G.AtriumNavHost, idle = G.AtriumIdle;
+        const host = G.WaffleNavHost, idle = G.WaffleIdle;
         const active = () => {
           if (!visible() || !I.canvas?.isConnected || I.cache?.doc !== doc || !wanted()) return false;
           const panes = host?.panes?.();
@@ -3667,7 +3667,7 @@ void main(){
     if (preparing.has(I)) cancelPreparation(I);
     const st = state(I, choice);
     if (!st) { hide(I); return false; }
-    const recorder = G.AtriumDiagnostics?.performance;
+    const recorder = G.WaffleDiagnostics?.performance;
     const stages = recorder?.rendererStages ? recorder : null;
     try {
       const t0 = now(), cam = I.cam(), [, , , , width, height] = cam;
@@ -3973,7 +3973,7 @@ void main(){
     for (const entry of [...cache.entries]) {
       if (entry.ref && entry.ref.deref() === undefined) freeCamEntry(gl, cache, entry);
     }
-    const budget = (G.__atriumCamCacheMB ?? 64) * 1048576;
+    const budget = (G.__waffleCamCacheMB ?? 64) * 1048576;
     if (cache.bytes <= budget) return;
     const candidates = [...cache.entries]
       .filter(e => !protectTick || e.lastUsed < protectTick)
@@ -4367,14 +4367,14 @@ void main(){
   }
   function hasActiveCamOverlay(doc) {
     if (!camOverlayProvider || !wanted() || doc?.kind !== "pcb" || doc.panelView != null) return false;
-    const hd = G.AtriumNavHost?.doc?.();
+    const hd = G.WaffleNavHost?.doc?.();
     if (hd && hd.kind !== "pcb" && doc.id === hd.id + ":view") return false;
     const activeView = [...views.values()].some(s => s.shown && !s.lost && !s.off && s.scene?.cache?.doc === doc);
     return activeView && !!camOverlayProvider(doc);
   }
 
   function resizeCamBacking(canvas, w, h) {
-    if (G.AtriumCanvas?.resizeBacking) G.AtriumCanvas.resizeBacking(canvas, w, h);
+    if (G.WaffleCanvas?.resizeBacking) G.WaffleCanvas.resizeBacking(canvas, w, h);
     else if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
   }
   function hideCamSurface(surf) {

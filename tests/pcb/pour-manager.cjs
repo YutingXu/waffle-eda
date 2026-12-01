@@ -4,7 +4,7 @@
 const assert=require("node:assert/strict");
 for(const m of ["model","spatial","pcb-appearance","pcb-pours","polygon-pour","pour-manager"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 if(!globalThis.performance)globalThis.performance={now:()=>Date.now()};
-const PP=AtriumPolygonPour,M=AtriumPourManager;
+const PP=WafflePolygonPour,M=WafflePourManager;
 const rect=(x0,y0,x1,y1)=>[[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
 const near=(a,b,eps,m)=>assert.ok(Math.abs(a-b)<=eps,(m||"")+" got "+a+" want "+b);
 function board(items){return {kind:"pcb",name:"Board",items,outline:rect(0,0,50,40),rules:{format:"atrium-rules",version:1,units:"mm",defaults:{clearance:.2,trackWidth:.15,viaDrill:.3},nets:{}}};}

@@ -2,12 +2,12 @@
 
 // Draw the approved equation layout and a projected result. The PDF recorder supports the
 // same glyph/rule stream as Canvas. This module only reads the supplied projection.
-globalThis.AtriumCalculationDisplay = (() => {
+globalThis.WaffleCalculationDisplay = (() => {
   const layouts = new WeakMap();
   let mathLoad;
   const escaped = s => String(s).replace(/[\\{}$&%#]/g, c => "\\" + c);
   function mathSource(source) {
-    const parsed = globalThis.AtriumCalculationCore?.parse(source);
+    const parsed = globalThis.WaffleCalculationCore?.parse(source);
     if (!parsed?.ok) return null;
     const literal = n => escaped(source.slice(n.span[0],n.span[1]));
     function render(n) {
@@ -26,7 +26,7 @@ globalThis.AtriumCalculationDisplay = (() => {
     return (parsed.name ? escaped(parsed.name)+"=" : parsed.asserted ? "\\mathrm{assert}\\;" : "") + render(parsed.ast);
   }
   function layout(item, source) {
-    const math = globalThis.AtriumMath;
+    const math = globalThis.WaffleMath;
     if (!math) return null;
     const key = layouts.get(item);
     if (key?.source === source) return key.value;
@@ -38,14 +38,14 @@ globalThis.AtriumCalculationDisplay = (() => {
     return value;
   }
   function draw(ctx, item, evaluated, o = {}) {
-    const loader = globalThis.AtriumLazy;
-    if (!globalThis.AtriumMath && !o.frozen && !o.calculationRecords && !mathLoad && loader?.modules().includes("AtriumMath")) {
-      mathLoad = loader.need("AtriumMath").then(() => globalThis.AtriumNavHost?.redraw?.(),() => {});
+    const loader = globalThis.WaffleLazy;
+    if (!globalThis.WaffleMath && !o.frozen && !o.calculationRecords && !mathLoad && loader?.modules().includes("WaffleMath")) {
+      mathLoad = loader.need("WaffleMath").then(() => globalThis.WaffleNavHost?.redraw?.(),() => {});
     }
-    const r = globalThis.AtriumCalculationRecords, record = r.read(item), info = r.summary(record,evaluated);
+    const r = globalThis.WaffleCalculationRecords, record = r.read(item), info = r.summary(record,evaluated);
     const {x,y,w,h} = item, pen = o.ink || "#23354a", secondary = o.muted || "#495c71", accent = o.accent || "#19685c";
     ctx.save(); ctx.beginPath(); ctx.rect(x,y,w,h); ctx.clip();
-    ctx.fillStyle = o.paper || (o.purpose === "print" ? "#ffffff" : globalThis.AtriumSchAppearance?.paper || "#ffffff");
+    ctx.fillStyle = o.paper || (o.purpose === "print" ? "#ffffff" : globalThis.WaffleSchAppearance?.paper || "#ffffff");
     ctx.fillRect(x,y,w,h);
     ctx.strokeStyle = o.selected ? o.select : secondary; ctx.lineWidth = o.selected ? .42 : .16; ctx.strokeRect(x,y,w,h);
     const left = x+1.8, l = layout(item,record.source);
@@ -54,7 +54,7 @@ globalThis.AtriumCalculationDisplay = (() => {
     if (l && !l.errors.length && l.advance > 0 && (ctx.drawMath || typeof Path2D !== "undefined")) {
       const size = Math.max(.1,Math.min(2.4,(w-3.6)/l.advance,6/(l.ascent+l.descent || 1)));
       baseline = y + 1.2 + l.ascent*size;
-      globalThis.AtriumMath.draw(ctx,l,{x:left,y:baseline,size,ink:pen});
+      globalThis.WaffleMath.draw(ctx,l,{x:left,y:baseline,size,ink:pen});
       row = baseline+l.descent*size+3.6;
     } else {
       ctx.font = "2.3px serif"; ctx.fillText(record.source,left,baseline); row = baseline+4;

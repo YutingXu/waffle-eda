@@ -139,13 +139,13 @@ function install() {
   window.print = () => pickers.push("print");
   window.open = () => { pickers.push("new browser window"); return null; };
   const stub = (o, k, tag) => { if (o && typeof o[k] === "function") o[k] = () => { pickers.push(tag); return Promise.resolve(null); }; };
-  for (const k of ["pickFile", "pickFiles", "openFile"]) stub(globalThis.AtriumIO, k, "file chooser");
-  for (const k of ["exportFile", "exportBinaryCopy", "save", "download"]) stub(globalThis.AtriumIO, k, "save panel");
-  stub(globalThis.AtriumHost, "open", "file chooser");
+  for (const k of ["pickFile", "pickFiles", "openFile"]) stub(globalThis.WaffleIO, k, "file chooser");
+  for (const k of ["exportFile", "exportBinaryCopy", "save", "download"]) stub(globalThis.WaffleIO, k, "save panel");
+  stub(globalThis.WaffleHost, "open", "file chooser");
   if ("showOpenFilePicker" in globalThis) globalThis.showOpenFilePicker = async () => { pickers.push("file chooser"); throw new DOMException("", "AbortError"); };
   if ("showSaveFilePicker" in globalThis) globalThis.showSaveFilePicker = async () => { pickers.push("save panel"); throw new DOMException("", "AbortError"); };
   if ("showDirectoryPicker" in globalThis) globalThis.showDirectoryPicker = async () => { pickers.push("folder chooser"); throw new DOMException("", "AbortError"); };
-  const host = () => globalThis.AtriumNavHost;
+  const host = () => globalThis.WaffleNavHost;
   const original = host().project();
 
   function settle() {
@@ -154,10 +154,10 @@ function install() {
     }
     for (const d of document.querySelectorAll("details[open]")) d.open = false;
     for (const p of document.querySelectorAll(":popover-open")) try { p.hidePopover(); } catch {}
-    globalThis.AtriumContextMenu?.close?.(false);
+    globalThis.WaffleContextMenu?.close?.(false);
     for (const n of document.querySelectorAll('[role="dialog"]:not(dialog), .ui-fullwindow')) if (n.isConnected && n.getClientRects().length)
       n.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true}));
-    globalThis.AtriumUIGallery?.unmount?.();
+    globalThis.WaffleUIGallery?.unmount?.();
     document.getElementById("canvas")?.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", code:"Escape", bubbles:true}));
     try { host().act("select"); } catch {}
   }
@@ -169,12 +169,12 @@ function install() {
   }
   async function run(action) {
     pickers = [];
-    const cmds = globalThis.AtriumKeymap?.commands?.() || [];
+    const cmds = globalThis.WaffleKeymap?.commands?.() || [];
     const button = document.querySelector('.menubar [data-action="' + action + '"]'), cmd = cmds.find(c => c.action === action && c.run);
     let error = null;
     try {
-      const need = globalThis.AtriumLazy.forAction(action, host().doc()?.kind);
-      if (need) await globalThis.AtriumLazy.need(need);
+      const need = globalThis.WaffleLazy.forAction(action, host().doc()?.kind);
+      if (need) await globalThis.WaffleLazy.need(need);
       if (button && !button.disabled) button.click();
       else if (cmd) cmd.run(cmd.param);
       else window.dispatchEvent(new CustomEvent("atrium-command", {detail:action}));
@@ -196,12 +196,12 @@ function install() {
   function actions(kind) {
     const out = new Set();
     for (const b of document.querySelectorAll(".work-menu .menu-items [data-action]")) out.add(b.dataset.action);
-    for (const e of globalThis.AtriumPalette?.entries?.(">") || []) {
-      const id = e.key.replace(/^(cmd|menu):/, ""), c = e.key.startsWith("cmd:") ? globalThis.AtriumKeymap.command(id) : null;
+    for (const e of globalThis.WafflePalette?.entries?.(">") || []) {
+      const id = e.key.replace(/^(cmd|menu):/, ""), c = e.key.startsWith("cmd:") ? globalThis.WaffleKeymap.command(id) : null;
       out.add(c ? c.action : id);
     }
-    for (const c of globalThis.AtriumKeymap?.commands?.() || []) out.add(c.action);
-    for (const a of globalThis.AtriumLazy?.actions?.() || []) out.add(a);
+    for (const c of globalThis.WaffleKeymap?.commands?.() || []) out.add(c.action);
+    for (const a of globalThis.WaffleLazy?.actions?.() || []) out.add(a);
     return [...out].filter(a => typeof a === "string" && a);
   }
   globalThis.__titlebar = {check, run, step, settle, selectEditor, actions, frames};
@@ -227,13 +227,13 @@ async function openApp(browser, viewport, platform) {
   page.on("filechooser", () => {});
   await page.clock.install();
   await page.goto(pathToFileURL(path.join(ROOT, "app/index.html")).href);
-  await page.waitForFunction(() => globalThis.AtriumNavHost && globalThis.AtriumLazy);
+  await page.waitForFunction(() => globalThis.WaffleNavHost && globalThis.WaffleLazy);
   await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
   await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
   // The values the macOS host publishes (native/macos/main.swift installCaptionScript).
   if (platform !== "windows") await page.evaluate(([caption, lights]) => {
     const root = document.documentElement;
-    root.dataset.atriumNativeTitlebar = "macos";
+    root.dataset.waffleNativeTitlebar = "macos";
     root.style.setProperty("--macos-caption-inset", lights + "px");
     root.style.setProperty("--macos-caption-right-inset", "0px");
     root.style.setProperty("--macos-caption-height", caption + "px");
@@ -243,9 +243,9 @@ async function openApp(browser, viewport, platform) {
 
 async function loadEverything(page) {
   await page.evaluate(async () => {
-    const L = globalThis.AtriumLazy, skip = new Set(["AtriumExtensions"]);
+    const L = globalThis.WaffleLazy, skip = new Set(["WaffleExtensions"]);
     for (const n of L.modules()) { if (skip.has(n)) continue; try { await L.need(n); } catch {} }
-    await AtriumNavHost.prepareLaunch();
+    await WaffleNavHost.prepareLaunch();
     for (const d of document.querySelectorAll("dialog[open]")) try { d.close(); } catch {}
   });
 }
@@ -309,7 +309,7 @@ async function sweepChrome(page, problems, report) {
     }
     // An object's menu is the longest; in a short window it runs out of room and moves up.
     const part = await page.evaluate(() => {
-      const h = globalThis.AtriumNavHost, item = h.doc().items.find(i => i.kind === "part"), c = h.canvas().getBoundingClientRect();
+      const h = globalThis.WaffleNavHost, item = h.doc().items.find(i => i.kind === "part"), c = h.canvas().getBoundingClientRect();
       if (!item) return null;
       const s = h.view().worldToScreen([item.x, item.y]);
       return [c.left + s[0], c.top + s[1]];
@@ -330,12 +330,12 @@ async function sweepChrome(page, problems, report) {
     await page.keyboard.press("Escape");
     await page.evaluate(() => __titlebar.settle());
   }
-  await page.evaluate(() => { globalThis.AtriumNavHost.canvas().focus(); });
+  await page.evaluate(() => { globalThis.WaffleNavHost.canvas().focus(); });
   await page.keyboard.press(process.platform === "darwin" ? "Meta+Shift+P" : "Control+Shift+P");
   await page.evaluate(() => __titlebar.frames());
   await check("command bar");
   await page.evaluate(() => __titlebar.settle());
-  await page.evaluate(() => globalThis.AtriumToast.show("Caption check", {kind:"info"}));
+  await page.evaluate(() => globalThis.WaffleToast.show("Caption check", {kind:"info"}));
   await page.evaluate(() => __titlebar.frames());
   await check("toast");
   for (const button of await page.locator(".appbar [title]:visible, .appbar [data-tooltip]:visible").all()) {

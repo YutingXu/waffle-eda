@@ -2,7 +2,7 @@
 
 // A 1.x text frame keeps the expression readable in earlier releases. All callers see the
 // canonical calculation shape through read(). Derived quantities never enter the sheet.
-globalThis.AtriumCalculationRecords = (() => {
+globalThis.WaffleCalculationRecords = (() => {
   const plain = o => o !== null && typeof o === "object" && !Array.isArray(o);
   const text = (s, max) => typeof s === "string" && s.length <= max;
   const id = s => text(s, 512) && s.length > 0;
@@ -33,7 +33,7 @@ globalThis.AtriumCalculationRecords = (() => {
   function backing(record, style = {}) {
     const m = metadata(record);
     if (record.primaryAssertionId) m.assertions = m.assertions.filter(a => a.id !== record.primaryAssertionId);
-    if (/^\s*assert\b/u.test(record.source)) m.primaryAssertionId ||= globalThis.Atrium.id();
+    if (/^\s*assert\b/u.test(record.source)) m.primaryAssertionId ||= globalThis.Waffle.id();
     else delete m.primaryAssertionId;
     return {...style, kind:"textframe", id:record.id, x:record.x, y:record.y,
       w:style.w ?? 58, h:style.h ?? (16 + 5 * (record.assertions?.length || 0)),
@@ -101,7 +101,7 @@ globalThis.AtriumCalculationRecords = (() => {
   }
   function frozen(project, doc, revision, instanceId) {
     if (!doc?.items?.some(isBlock)) return new Map();
-    const snapshot = globalThis.AtriumCalculations?.evaluateSnapshot?.(project, {documentId:doc.id, revision, instanceId});
+    const snapshot = globalThis.WaffleCalculations?.evaluateSnapshot?.(project, {documentId:doc.id, revision, instanceId});
     return indexEvaluations(snapshot,instanceId);
   }
   const scopeKey = (documentId, instanceId) => JSON.stringify([documentId,instanceId ?? null]);
@@ -117,7 +117,7 @@ globalThis.AtriumCalculationRecords = (() => {
       if (!record) {
         const key = JSON.stringify([documentId,blockId]);
         if (!references.has(key)) {
-          const snapshot = globalThis.AtriumCalculations?.evaluateSnapshot?.(project,{documentId,blockId,revision});
+          const snapshot = globalThis.WaffleCalculations?.evaluateSnapshot?.(project,{documentId,blockId,revision});
           references.set(key,indexEvaluations(snapshot).get(blockId));
         }
         record = references.get(key);
@@ -129,7 +129,7 @@ globalThis.AtriumCalculationRecords = (() => {
   }
   function frozenProject(project, revision, instanceId) {
     if (!project?.documents?.some(d => d.kind === "schematic" && d.items?.some(isBlock))) return new Map();
-    return indexEvaluations(globalThis.AtriumCalculations?.evaluateSnapshot?.(project,{revision,instanceId}),instanceId);
+    return indexEvaluations(globalThis.WaffleCalculations?.evaluateSnapshot?.(project,{revision,instanceId}),instanceId);
   }
   function staticOutput(record, evaluated, format) {
     evaluated ||= {result:{ok:false,diagnostic:{code:"unavailable",message:"Calculation unavailable"}}};
@@ -141,12 +141,12 @@ globalThis.AtriumCalculationRecords = (() => {
   }
   const projects = new WeakMap();
   function projectToken(project) {
-    if (!projects.has(project)) projects.set(project,globalThis.Atrium.id());
+    if (!projects.has(project)) projects.set(project,globalThis.Waffle.id());
     return projects.get(project);
   }
   function copyBindings(item, ids, from, to, crossProject) {
-    const fields = globalThis.AtriumNoteFields;
-    const docIds = new Map(from ? [[from,to]] : []), newId = () => globalThis.Atrium.id();
+    const fields = globalThis.WaffleNoteFields;
+    const docIds = new Map(from ? [[from,to]] : []), newId = () => globalThis.Waffle.id();
     const remap = b => {
       const target = b.target;
       if (!target) return {...b,id:newId()};
@@ -167,7 +167,7 @@ globalThis.AtriumCalculationRecords = (() => {
       const m = item.kind === "textframe" ? item.calculation : item;
       let changed = false;
       for (const source of [m,...(m.assertions || [])]) for (const b of source.bindings || []) {
-        const next = globalThis.AtriumNoteFields.rebaseTarget(b.target, from, to, ids, instances);
+        const next = globalThis.WaffleNoteFields.rebaseTarget(b.target, from, to, ids, instances);
         if (next) {Object.assign(b.target, next); changed = true;}
       }
       if (changed) touched.push({doc,items:[item]});
@@ -206,6 +206,6 @@ globalThis.AtriumCalculationRecords = (() => {
     },
     compare:(a,ad,b,bd) => compareSides(a,ad?.evaluation,b,bd?.evaluation)
   };
-  globalThis.AtriumNotebook?.register("calculation",descriptor);
+  globalThis.WaffleNotebook?.register("calculation",descriptor);
   return Object.freeze({isBlock,read,references,backing,valid,summary,exportText,indexEvaluations,frozen,scopeKey,forOutput,frozenProject,staticOutput,projectToken,copyBindings,moveBindings,compareSides,descriptor});
 })();

@@ -1,6 +1,6 @@
 /* Waffle themes. Dark is the :root block in style.css; these blocks override its
    tokens per data-theme on <html> (set by theme.js before first paint). Token
-   values here match AtriumTheme.PRESETS; tests/theme.cjs checks they agree.
+   values here match WaffleTheme.PRESETS; tests/theme.cjs checks they agree.
    Load after every other stylesheet. */
 /* Light */
 :root[data-theme=light] {color-scheme:light;

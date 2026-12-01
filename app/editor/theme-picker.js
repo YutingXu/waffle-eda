@@ -1,15 +1,15 @@
 "use strict";
-// AtriumThemePicker: the colour theme quick pick (Ctrl/⌘+K Ctrl/⌘+T, View › Theme › Color Theme…)
-// and the Preferences › Appearance gallery (docs/themes.md). Lazy; needs AtriumThemes.
+// WaffleThemePicker: the colour theme quick pick (Ctrl/⌘+K Ctrl/⌘+T, View › Theme › Color Theme…)
+// and the Preferences › Appearance gallery (docs/themes.md). Lazy; needs WaffleThemes.
 //
 // Quick pick, as in VS Code: arrow through the list and each theme previews live; Enter keeps it,
 // Esc puts the previous appearance back; typing filters. The gallery shows every theme with a
 // thumbnail rendered from the sample design (its board and sheet drawn with that theme's canvas
 // colours by the real canvas renderer), the OS light/dark following with a preferred theme for
 // each, the accent, layout and canvas overrides.
-globalThis.AtriumThemePicker = (() => {
-  const T = globalThis.AtriumTheme, C = T.color, doc = globalThis.document;
-  const Lib = () => globalThis.AtriumThemes;
+globalThis.WaffleThemePicker = (() => {
+  const T = globalThis.WaffleTheme, C = T.color, doc = globalThis.document;
+  const Lib = () => globalThis.WaffleThemes;
   // Translatable text (docs/translating.md): each English string is defined once under "themes.<slug>".
   // One translator per surface: its defined set and English inverse stay with that caller.
   function labelTranslator() {
@@ -18,11 +18,11 @@ globalThis.AtriumThemePicker = (() => {
     // an English string uses the key it was extracted under.
     let inv = null;
     function t(s, a) {
-      if (/^themes\.\w+$/.test(s)) return globalThis.AtriumI18n?.t?.(s, a) ?? s;
-      const E = globalThis.AtriumI18n?.catalogue?.("en");
+      if (/^themes\.\w+$/.test(s)) return globalThis.WaffleI18n?.t?.(s, a) ?? s;
+      const E = globalThis.WaffleI18n?.catalogue?.("en");
       if (E && !inv) { inv = new Map(); for (const k in E) if (k.startsWith("themes.") && !inv.has(E[k])) inv.set(E[k], k); }
-      if (inv?.has(s)) return globalThis.AtriumI18n.t(inv.get(s), a);
-      const I = globalThis.AtriumI18n;
+      if (inv?.has(s)) return globalThis.WaffleI18n.t(inv.get(s), a);
+      const I = globalThis.WaffleI18n;
       if (!I?.define) return a ? s.replace(/\{(\w+)\}/g, (m, n) => a[n] ?? m) : s;
       const k = "themes." + s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60);
       if (!defined.has(k)) { defined.add(k); I.define({[k]: s}); }
@@ -32,7 +32,7 @@ globalThis.AtriumThemePicker = (() => {
   }
   const t = labelTranslator();
   // i18n-defs: messages with placeholders, and lower-case ones (docs/translating.md).
-  globalThis.AtriumI18n?.define?.({"themes.light_themes": "light themes", "themes.dark_themes": "dark themes", "themes.high_contrast_themes": "high contrast themes",
+  globalThis.WaffleI18n?.define?.({"themes.light_themes": "light themes", "themes.dark_themes": "dark themes", "themes.high_contrast_themes": "high contrast themes",
     "themes.from_ext": "from {ext}", "themes.your_theme": "your theme", "themes.current": "current", "themes.color_theme_name": "Color theme: {name}",
     "themes.imported_appearance_settings_from_file": "Imported appearance settings from {file}.",
     "themes.imported_name_as_one_of_your_themes": "Imported {name} as one of your themes.",
@@ -41,12 +41,12 @@ globalThis.AtriumThemePicker = (() => {
     "themes.what_use_the_theme_default": "{what}: use the theme default", "themes.removed_name": "Removed {name}.", "themes.remove_name": "Remove {name}",
     "themes.accent_on_panels_r": "Accent on panels {r}:1"});
   // Rendered text in these roots is matched against the catalogue, so a live language switch updates it.
-  globalThis.AtriumI18n?.scope?.(".thq-dialog, .thg-page", ["themes", "prefs"]);
-  function el(tag, cls, text) { return AtriumNavCommon.classedElement(doc, tag, cls, text); }
+  globalThis.WaffleI18n?.scope?.(".thq-dialog, .thg-page", ["themes", "prefs"]);
+  function el(tag, cls, text) { return WaffleNavCommon.classedElement(doc, tag, cls, text); }
   function button(text, fn, cls, title) { const b = el("button", cls, text); b.type = "button"; b.onclick = fn; if (title) b.title = title; return b; }
-  const host = () => globalThis.AtriumNavHost;
+  const host = () => globalThis.WaffleNavHost;
   const info = m => { try { host()?.info?.(m); } catch {} };
-  const keyHint = id => { try { return globalThis.AtriumKeymap?.hintFor?.(id, doc.body?.dataset.kind || "pcb") || ""; } catch { return ""; } };
+  const keyHint = id => { try { return globalThis.WaffleKeymap?.hintFor?.(id, doc.body?.dataset.kind || "pcb") || ""; } catch { return ""; } };
 
   // ------------------------------------------------------------------ swatches and thumbnails
   // Five colours that identify a theme: app, panel, ink, accent, selection.
@@ -58,7 +58,7 @@ globalThis.AtriumThemePicker = (() => {
   let sample = null;
   function sampleDesign() {
     if (sample) return sample;
-    const P = globalThis.AtriumParts?.example?.();
+    const P = globalThis.WaffleParts?.example?.();
     if (!P) return null;
     sample = {defs: new Map(P.library.map(d => [d.id, d])), pcb: P.documents.find(d => d.kind === "pcb"), sch: P.documents.find(d => d.kind === "schematic")};
     return sample;
@@ -67,7 +67,7 @@ globalThis.AtriumThemePicker = (() => {
   // The board and the sheet, drawn by the canvas renderer with the theme's palettes. Nothing global
   // changes: the PCB colours are swapped for the one synchronous render, the sheet palette restored.
   function renderThumb(id, kind, w = 168, h = 104) {
-    const S = sampleDesign(), V = globalThis.AtriumCanvas, PCB = globalThis.AtriumPCBAppearance, SCH = globalThis.AtriumSchAppearance;
+    const S = sampleDesign(), V = globalThis.WaffleCanvas, PCB = globalThis.WafflePCBAppearance, SCH = globalThis.WaffleSchAppearance;
     if (!S || !V || !PCB) return null;
     const r = Lib().resolved(id), c = el("canvas");
     c.style.cssText = "position:fixed;left:-10000px;top:0;width:" + w + "px;height:" + h + "px";
@@ -89,7 +89,7 @@ globalThis.AtriumThemePicker = (() => {
     a.alt = b.alt = ""; a.style.setProperty("--swatch", C.hex(r.canvas.pcb.system.workspace)); b.style.setProperty("--swatch", C.hex(r.canvas.sch.workspace));
     const chips = el("span", "thg-layers");
     for (const k of ["Top", "Bottom", "Inner 1", "Inner 2", "Inner 3", "Inner 4"]) { // i18n-ignore: layer names
-      const i = el("i"); i.style.setProperty("--swatch", r.canvas.pcb.layers[k] || globalThis.AtriumPCBAppearance?.defaultColor?.(k) || "#808080"); i.title = k; chips.append(i);
+      const i = el("i"); i.style.setProperty("--swatch", r.canvas.pcb.layers[k] || globalThis.WafflePCBAppearance?.defaultColor?.(k) || "#808080"); i.title = k; chips.append(i);
     }
     fig.append(a, b, chips);
     queueThumb(id, a, b);
@@ -138,7 +138,7 @@ globalThis.AtriumThemePicker = (() => {
     input.placeholder = t("Filter color themes…"); input.setAttribute("role", "combobox");
     input.setAttribute("aria-label", t("Filter color themes"));
     input.setAttribute("aria-expanded", "true"); input.setAttribute("aria-controls", "thq-list"); input.setAttribute("aria-autocomplete", "list");
-    const searchWrap = globalThis.AtriumUI?.searchField ? AtriumUI.searchField(input, {cls: "thq-search"}) : input;
+    const searchWrap = globalThis.WaffleUI?.searchField ? WaffleUI.searchField(input, {cls: "thq-search"}) : input;
     const closeX = el("button", "ui-close"); closeX.type = "button"; closeX.setAttribute("aria-label", t("Close color theme picker"));
     closeX.onclick = () => { revert(); d.close(); };
     top.append(searchWrap, closeX);
@@ -155,10 +155,10 @@ globalThis.AtriumThemePicker = (() => {
     for (const b of links) { b.dataset.variant = "quiet"; b.dataset.size = "sm"; }
     footLeft.append(...links);
     const hints = el("div", "thq-hints"); hints.setAttribute("aria-hidden", "true");
-    if (globalThis.AtriumShortcut?.render && globalThis.AtriumKeymap?.displayKeys) {
+    if (globalThis.WaffleShortcut?.render && globalThis.WaffleKeymap?.displayKeys) {
       const mkHint = (keys, label) => {
         const s = el("span", "thq-hint");
-        for (const k of keys) s.append(AtriumShortcut.render(k, {variant: "keycap"}));
+        for (const k of keys) s.append(WaffleShortcut.render(k, {variant: "keycap"}));
         s.append(el("span", null, label));
         return s;
       };
@@ -166,7 +166,7 @@ globalThis.AtriumThemePicker = (() => {
     }
     foot.append(footLeft, hints);
     d.append(top, list, foot);
-    AtriumShell.adoptDialog(d, {body: [top, list], actions: foot, order: "provided"});
+    WaffleShell.adoptDialog(d, {body: [top, list], actions: foot, order: "provided"});
     input.addEventListener("input", () => renderPicker(qp.items[qp.active]?.id, true));
     d.addEventListener("keydown", e => {
       if (e.key === "Escape" && input.value) { e.preventDefault(); e.stopPropagation(); input.value = ""; renderPicker(qp.items[qp.active]?.id, true); return; }
@@ -414,7 +414,7 @@ globalThis.AtriumThemePicker = (() => {
       c.derived.append(el("small", "thp-hint", t("themes.accent_on_panels_r", {r: C.contrast(tokens.accent, tokens.panel).toFixed(1)})));
       check(c.density, s.density); check(c.font, s.fontSize); check(c.motion, s.motion);
       c.canvasFollow.checked = s.canvas.follow;
-      const pcb = {...(globalThis.AtriumPCBAppearance?.defaultSystem || {workspace: "#3b3b3b"}), ...T.canvasPalette("pcb")}, sch = T.canvasPalette("sch");
+      const pcb = {...(globalThis.WafflePCBAppearance?.defaultSystem || {workspace: "#3b3b3b"}), ...T.canvasPalette("pcb")}, sch = T.canvasPalette("sch");
       const cur = {pcbBackground: pcb.workspace, schBackground: sch.workspace, schSheet: sch.paper};
       for (const x of c.colors) { if (doc.activeElement !== x.input) x.input.value = C.hex(cur[x.key]) || "#000000"; x.clear.disabled = !s.canvas[x.key]; }
     }
@@ -423,7 +423,7 @@ globalThis.AtriumThemePicker = (() => {
   function attach(h) {
     h?.registerAction?.("theme-picker", () => { focusBack = doc.activeElement; openPicker(); });
   }
-  if (doc) { if (globalThis.AtriumNavHost) attach(globalThis.AtriumNavHost); else globalThis.AtriumNavCommon?.ready?.(attach); }
+  if (doc) { if (globalThis.WaffleNavHost) attach(globalThis.WaffleNavHost); else globalThis.WaffleNavCommon?.ready?.(attach); }
   T.onChange(d => { if (d.reason !== "preview") sync(); });
 
   return Object.freeze({open: openPicker, openPicker, appearancePage, sync, refresh, forget, importFile, exportFile, renderThumb, labelTranslator,

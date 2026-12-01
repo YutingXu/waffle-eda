@@ -1,12 +1,12 @@
 "use strict";
-// Generic parts in the editor (lazy, AtriumGenericPartsUI): Place › Generic Part, the palette's
+// Generic parts in the editor (lazy, WaffleGenericPartsUI): Place › Generic Part, the palette's
 // "Place resistor" and friends, the Generic Part and Connector / Header dialogs with live previews,
 // the Generic section of the Properties panel (value with engineering notation and E-series hints,
 // ratings, package, symbol style), Bind to Manufacturer Part, and the dynamic connector's Finalise
 // and Add Part commands. The model work is in generic-parts.js and connector-gen.js.
-globalThis.AtriumGenericPartsUI = (() => {
-  const GP = () => globalThis.AtriumGenericParts, CG = () => globalThis.AtriumConnectorGen, L = () => globalThis.AtriumLibrary;
-  const H = () => globalThis.AtriumNavHost;
+globalThis.WaffleGenericPartsUI = (() => {
+  const GP = () => globalThis.WaffleGenericParts, CG = () => globalThis.WaffleConnectorGen, L = () => globalThis.WaffleLibrary;
+  const H = () => globalThis.WaffleNavHost;
   const KEY = "atrium.genericParts.v1";
   const FAMILY_ACTIONS = ["resistor", "capacitor", "polarised", "electrolytic", "inductor", "ferrite", "diode", "led", "crystal", "fuse", "testpoint", "jumper"];
 
@@ -25,7 +25,7 @@ globalThis.AtriumGenericPartsUI = (() => {
   const seriesPref = () => memory().series || "auto";
 
   // ------------------------------------------------------------------ DOM helpers
-  const el = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
+  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   const button = (text, fn, cls) => { const b = el("button", text, cls); b.type = "button"; if (fn) b.onclick = fn; return b; };
   function select(options, value, label) {
     const s = el("select"); s.setAttribute("aria-label", label);
@@ -36,7 +36,7 @@ globalThis.AtriumGenericPartsUI = (() => {
   // Tile radio groups: one tab stop (the checked tile), arrow keys pick the next one, and focus stays on
   // the chosen tile when choosing rebuilds the tiles (WAI-ARIA radio group).
   function radios(group) {
-    const all = root => [...root.querySelectorAll('[role="radio"]')], again = t => { const d = group.closest("dialog") || document, x = all(d).find(r => r.textContent === t || globalThis.AtriumI18nDOM?.translate(r.textContent, ["generic"]) === t); x?.focus(); };
+    const all = root => [...root.querySelectorAll('[role="radio"]')], again = t => { const d = group.closest("dialog") || document, x = all(d).find(r => r.textContent === t || globalThis.WaffleI18nDOM?.translate(r.textContent, ["generic"]) === t); x?.focus(); };
     for (const r of all(group)) r.tabIndex = r.getAttribute("aria-checked") === "true" ? 0 : -1;
     group.onclick = e => { const r = e.target.closest?.('[role="radio"]'); if (r && e.detail === 0) again(r.textContent); };
     group.onkeydown = e => {
@@ -52,7 +52,7 @@ globalThis.AtriumGenericPartsUI = (() => {
   }
   // Cross-fade a preview after a change (motion.js; nothing moves with Animations off or reduced motion).
   function fade(node) {
-    const M = globalThis.AtriumMotion;
+    const M = globalThis.WaffleMotion;
     if (!M?.animate || !node || M.level?.() === "off") return;
     M.animate({duration: "fast", ease: "decelerate", step: t => { node.style.opacity = String(.55 + .45 * t); }, done: () => { node.style.opacity = ""; }});
   }
@@ -95,7 +95,7 @@ globalThis.AtriumGenericPartsUI = (() => {
     const cap = (t, c) => { const f = el("figure", null, "gp-figure"); f.append(c, el("figcaption", t)); return f; };
     box.append(cap("Symbol", sym), cap("Footprint", foot));
     let gate = 1;
-    const s1 = ui.stage(sym, {kind: "schematic", def: () => { const d = def(); return d ? {...d, symbol: globalThis.Atrium.gate(d.symbol, {part: gate})} : null; }, item: () => ({part: gate})});
+    const s1 = ui.stage(sym, {kind: "schematic", def: () => { const d = def(); return d ? {...d, symbol: globalThis.Waffle.gate(d.symbol, {part: gate})} : null; }, item: () => ({part: gate})});
     // The footprint preview leaves out ".Designator"-style placeholders: fitted to a small part they covered the pads.
     const s2 = ui.stage(foot, {kind: "pcb", def: () => { const d = def(); return d?.footprint ? {...d, footprint: {...d.footprint, shapes: (d.footprint.shapes || []).filter(x => !(x.kind === "text" && /^\./.test(x.text || "")))}} : d; }});
     s1.observe(); s2.observe();
@@ -126,9 +126,9 @@ globalThis.AtriumGenericPartsUI = (() => {
     if (!host.placeDef(def, "schematic")) { drop(); return; }
     if (added) { const watch = () => host.tool?.() === "place" ? setTimeout(watch, 400) : drop(); setTimeout(watch, 400); }
     // Schematic placement (sch-place.js) carries the value and ratings onto each placed copy.
-    const template = () => globalThis.AtriumSchPlace?.setTemplate?.({value, parameters: probe.parameters});
-    if (globalThis.AtriumSchPlace) template();
-    else { try { Promise.resolve(globalThis.AtriumLazy?.need?.("AtriumSchPlace")).then(template, () => {}); } catch { /* not a lazy module in this build */ } }
+    const template = () => globalThis.WaffleSchPlace?.setTemplate?.({value, parameters: probe.parameters});
+    if (globalThis.WaffleSchPlace) template();
+    else { try { Promise.resolve(globalThis.WaffleLazy?.need?.("WaffleSchPlace")).then(template, () => {}); } catch { /* not a lazy module in this build */ } }
     rememberSpec({...spec, family: def.generic.family, package: def.generic.package, style: def.generic.style, subtype: def.generic.subtype, value});
     host.info("Click to place a " + (GP().FAMILIES[def.generic.family]?.short || GP().FAMILIES[def.generic.family]?.title.toLowerCase() || (def.generic.role === "placeholder" ? def.name : "connector")) + " (" + value + ", " + (def.generic.package || def.footprint?.name) + "). Tab edits the value; Escape ends.");
   }
@@ -155,7 +155,7 @@ globalThis.AtriumGenericPartsUI = (() => {
         list.append(b);
       }
       list.append(el("hr"), button("Connector / header…", () => { d.close(); connectorDialog(host); }, "gp-tile gp-tile-link"));
-      if (globalThis.AtriumPlaceholderUI) list.append(button("Placeholder (op-amp, LDO, memory…)…", () => { d.close(); AtriumPlaceholderUI.placeDialog(host); }, "gp-tile gp-tile-link"));
+      if (globalThis.WafflePlaceholderUI) list.append(button("Placeholder (op-amp, LDO, memory…)…", () => { d.close(); WafflePlaceholderUI.placeDialog(host); }, "gp-tile gp-tile-link"));
       radios(list);
     }
     function build() {
@@ -185,7 +185,7 @@ globalThis.AtriumGenericPartsUI = (() => {
     const foot = el("div", null, "lib-actions");
     const go = button("Place", () => { if (!def) return; d.close(); startPlace(host, spec); }, "is-primary");
     const shortcutLabel = "Place on the schematic";
-    globalThis.AtriumNavCommon?.shortcutTitle(go, globalThis.AtriumI18n?.text(shortcutLabel, "generic") || shortcutLabel, "Enter");
+    globalThis.WaffleNavCommon?.shortcutTitle(go, globalThis.WaffleI18n?.text(shortcutLabel, "generic") || shortcutLabel, "Enter");
     foot.append(status, button("Cancel", () => d.close()), go);
     d.addEventListener("keydown", e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey || e.target?.tagName !== "BUTTON") && e.target?.tagName !== "SELECT") { e.preventDefault(); go.click(); } });
     body.append(list, form, preview);
@@ -241,7 +241,7 @@ globalThis.AtriumGenericPartsUI = (() => {
       const pitchSel = select([...C.PITCHES.map(p => [String(p), p + " mm"]), ["custom", "Custom…"]], C.PITCHES.includes(Number(spec.pitch)) ? String(spec.pitch) : "custom", "Pitch");
       const custom = Object.assign(el("input"), {type: "text", inputMode: "decimal", value: String(spec.pitch)}); custom.dataset.unit = "mm"; custom.setAttribute("aria-label", "Custom pitch in mm"); custom.hidden = pitchSel.value !== "custom";
       pitchSel.onchange = () => { custom.hidden = pitchSel.value !== "custom"; if (pitchSel.value !== "custom") set("pitch", Number(pitchSel.value)); else custom.focus(); };
-      custom.onchange = () => { const v = globalThis.Atrium.units.parse(custom.value, "mm"); if (Number.isFinite(v)) set("pitch", v); };
+      custom.onchange = () => { const v = globalThis.Waffle.units.parse(custom.value, "mm"); if (Number.isFinite(v)) set("pitch", v); };
       const pitchWrap = el("div", null, "gp-inline"); pitchWrap.append(pitchSel, custom);
       field(grid, "Pitch", pitchWrap);
       const t = C.TYPES[spec.type];
@@ -298,9 +298,9 @@ globalThis.AtriumGenericPartsUI = (() => {
   // ------------------------------------------------------------------ Properties panel section
   function inspect(section, part, def, ctx) {
     // Placeholders (placeholder-ui.js): their own section; a part resolved from one offers the way back.
-    if (section && part?.resolvedFrom && !GP()?.isGeneric(def) && globalThis.AtriumPlaceholderUI) { AtriumPlaceholderUI.resolvedSection(section, part, def, ctx); return; }
+    if (section && part?.resolvedFrom && !GP()?.isGeneric(def) && globalThis.WafflePlaceholderUI) { WafflePlaceholderUI.resolvedSection(section, part, def, ctx); return; }
     if (!section || !GP()?.isGeneric(def)) return;
-    if (def.generic.role === "placeholder" && globalThis.AtriumPlaceholderUI) { ensureCss(); AtriumPlaceholderUI.inspect(section, part, def, ctx); return; }
+    if (def.generic.role === "placeholder" && globalThis.WafflePlaceholderUI) { ensureCss(); WafflePlaceholderUI.inspect(section, part, def, ctx); return; }
     ensureCss();
     const host = H(), g = def.generic, F = GP().FAMILIES[g.family];
     const box = el("div", null, "gp-inspector"); box.setAttribute("aria-label", "Generic part");
@@ -323,7 +323,7 @@ globalThis.AtriumGenericPartsUI = (() => {
         if (loss.connected.length && !globalThis.confirm?.("Pins " + compact(loss.connected) + " of " + part.ref + " are connected and will be removed. Apply?")) { cols.value = s.cols; return; }
         edit(p => GP().edit(p, part, {cols: next, force: true}), "Edit connector");
       };
-      box.append(AtriumNavCommon.actionButton("Edit Connector…", () => connectorDialog(host, {part, def})));
+      box.append(WaffleNavCommon.actionButton("Edit Connector…", () => connectorDialog(host, {part, def})));
     } else {
       if (!F.colours) valueInput(box, g.family, () => part.value, {tolerance: () => part.parameters?.Tolerance, apply: v => { if (v !== part.value) apply({value: v}); }});
       else field(box, "Colour", select(F.colours.includes(part.value) ? F.colours : [part.value, ...F.colours], part.value, "Colour"), "field-row").onchange = e => apply({value: e.target.value});
@@ -338,9 +338,9 @@ globalThis.AtriumGenericPartsUI = (() => {
     }
     const bound = part.boundTo ? Object.entries(part.parameters || {}).find(([k]) => /^(mpn|manufacturer part)/i.test(k))?.[1] : null;
     const actions = el("div", null, "gp-actions");
-    if (bound) { box.append(el("p", "Bound to " + bound + " (" + (part.boundTo.source || "library") + ")", "gp-note")); actions.append(AtriumNavCommon.actionButton("Unbind", () => edit(p => GP().unbind(p, part), "Unbind manufacturer part"))); }
-    actions.append(AtriumNavCommon.actionButton(bound ? "Bind to Another Part…" : "Bind to Manufacturer Part…", () => bindDialog(host, part)));
-    if (GP().customised(def)) actions.append(AtriumNavCommon.actionButton("Regenerate", () => edit(p => GP().regenerate(p, def.id), "Regenerate generic part")));
+    if (bound) { box.append(el("p", "Bound to " + bound + " (" + (part.boundTo.source || "library") + ")", "gp-note")); actions.append(WaffleNavCommon.actionButton("Unbind", () => edit(p => GP().unbind(p, part), "Unbind manufacturer part"))); }
+    actions.append(WaffleNavCommon.actionButton(bound ? "Bind to Another Part…" : "Bind to Manufacturer Part…", () => bindDialog(host, part)));
+    if (GP().customised(def)) actions.append(WaffleNavCommon.actionButton("Regenerate", () => edit(p => GP().regenerate(p, def.id), "Regenerate generic part")));
     box.append(actions);
     section.append(box);
   }
@@ -383,7 +383,7 @@ globalThis.AtriumGenericPartsUI = (() => {
 
   // ------------------------------------------------------------------ dynamic connector: Finalise, Add Part
   function selectedDynamic(host) {
-    const DS = globalThis.AtriumDynamicSymbol, p = host.project(), sel = new Set(host.selection());
+    const DS = globalThis.WaffleDynamicSymbol, p = host.project(), sel = new Set(host.selection());
     for (const i of host.doc().items) if (sel.has(i.id) && i.kind === "part" && DS?.isDynamic(p.library.find(d => d.id === i.def))) return i;
     return null;
   }
@@ -391,7 +391,7 @@ globalThis.AtriumGenericPartsUI = (() => {
     const part = selectedDynamic(host);
     if (!part) { host.info("Select a dynamic connector on the schematic first."); return null; }
     ensureCss();
-    const DS = globalThis.AtriumDynamicSymbol, ui = L().ui, def = host.project().library.find(x => x.id === part.def);
+    const DS = globalThis.WaffleDynamicSymbol, ui = L().ui, def = host.project().library.find(x => x.id === part.def);
     const d = ui.dialog("Finalise " + part.ref, "lib-small gp-finalise");
     const box = el("div", null, "gp-bind-body");
     const n = def.dynamic.pins.length;
@@ -416,7 +416,7 @@ globalThis.AtriumGenericPartsUI = (() => {
       if (save.checked) {
         const all = L().sourceStore.list();
         let lib = all.find(l => l.id === which.value);
-        if (!lib) { lib = {id: globalThis.Atrium.id(), name: libName.value.trim() || "My parts", description: "", defs: [], path: "", added: new Date().toISOString()}; all.push(lib); }
+        if (!lib) { lib = {id: globalThis.Waffle.id(), name: libName.value.trim() || "My parts", description: "", defs: [], path: "", added: new Date().toISOString()}; all.push(lib); }
         host.edit(() => { const project = host.project(); L().saveToLibrary(lib, project.library.find(x => x.id === frozen.id), project); }, "Save to library");
         saved = L().sourceStore.save(all) ? " and saved to " + lib.name : " (the library could not be saved in this browser)";
       }
@@ -432,7 +432,7 @@ globalThis.AtriumGenericPartsUI = (() => {
     const part = selectedDynamic(host);
     if (!part) { host.info("Select a dynamic connector on the schematic first."); return null; }
     ensureCss();
-    const DS = globalThis.AtriumDynamicSymbol, ui = L().ui, sheets = host.project().documents.filter(x => x.kind === "schematic");
+    const DS = globalThis.WaffleDynamicSymbol, ui = L().ui, sheets = host.project().documents.filter(x => x.kind === "schematic");
     const d = ui.dialog("Add a Part of " + part.ref, "lib-small gp-addpart");
     const box = el("div", null, "gp-bind-body");
     box.append(el("p", "Adds part " + String.fromCharCode(65 + Math.max(1, host.project().library.find(x => x.id === part.def).dynamic.parts || 1)) + " of " + part.ref + " to a sheet. Wire to its edge there to add pins; they are numbered on from the other parts.", "gp-note"));
@@ -471,7 +471,7 @@ globalThis.AtriumGenericPartsUI = (() => {
     // Properties: a part shown before this module loaded gets its Generic section now.
     if (host.selection().length) host.select(host.selection());
   }
-  const boot = () => globalThis.AtriumNavCommon?.ready?.(install);
-  if (globalThis.AtriumNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once: true});
+  const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
+  if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once: true});
   return Object.freeze({install, inspect, partDialog, connectorDialog, bindDialog, finaliseDialog, addPartDialog, quickPlace, startPlace, valueInput, stages, FAMILY_ACTIONS});
 })();

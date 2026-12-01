@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const {nativeCAD} = require("../support/native-cad.cjs");
 for (const m of ["model", "parts", "sch-objects", "hierarchy", "altium-rules", "pcb-draw", "component-classes", "rules",
   "messages", "erc", "eco", "bom", "annotate", "multichannel", "rooms", "diff"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const D = AtriumDiff;
+const D = WaffleDiff;
 const clone = v => JSON.parse(JSON.stringify(v));
 const base = () => nativeCAD("design-diff");
 const sch = p => p.documents[0], pcb = p => p.documents[1];
@@ -79,13 +79,13 @@ check("R6 same-design-reordered-gives-same-report", () => {
 
 // ------------------------------------------------------------------ rules and classes stored as objects
 check("R7 net-class-membership-change", () => {
-  const a = base(); a.rules = AtriumRules.defaults(); a.rules.netClasses = {Power: ["VDD"]};
+  const a = base(); a.rules = WaffleRules.defaults(); a.rules.netClasses = {Power: ["VDD"]};
   const b = clone(a); b.rules.netClasses = {Power: ["VDD", "VIN", "GND"]};
   const r = D.compare(a, b, {validate: false});
   assert.ok(r.changes.some(c => c.category === "rules" && c.severity === "electrical"), "net class change not reported (" + r.summary.total + " changes)");
 });
 check("R8 diff-pair-class-membership-change", () => {
-  const a = base(); a.rules = AtriumRules.defaults(); a.rules.diffPairs = [{name: "P", positive: "VIN", negative: "VOUT"}]; a.rules.diffPairClasses = {Fast: []};
+  const a = base(); a.rules = WaffleRules.defaults(); a.rules.diffPairs = [{name: "P", positive: "VIN", negative: "VOUT"}]; a.rules.diffPairClasses = {Fast: []};
   const b = clone(a); b.rules.diffPairClasses = {Fast: ["P"]};
   const r = D.compare(a, b, {validate: false});
   assert.ok(r.changes.length > 0, "diff pair class change not reported");
@@ -131,8 +131,8 @@ check("R13 part-id-with-slash-no-cross-part-swap", () => {
 
 // ------------------------------------------------------------------ multichannel naming
 check("R14 multichannel-index-naming-keeps-every-channel", () => {
-  const four = naming => { const p = AtriumParts.example(), child = p.documents[0], top = Atrium.sheet("schematic", "Top"); p.documents.unshift(top);
-    top.items.push(AtriumSchObjects.make("sheetsymbol", [40, 0], {name: "Repeat(CH,1,4)", sheet: child.id})); if (naming) p.multichannel = {naming}; return p; };
+  const four = naming => { const p = WaffleParts.example(), child = p.documents[0], top = Waffle.sheet("schematic", "Top"); p.documents.unshift(top);
+    top.items.push(WaffleSchObjects.make("sheetsymbol", [40, 0], {name: "Repeat(CH,1,4)", sheet: child.id})); if (naming) p.multichannel = {naming}; return p; };
   const count = naming => { const a = four(naming), b = clone(a); b.documents[1].items.find(i => i.kind === "part" && i.ref === "R2").x += 50.8;
     return D.compare(a, b).changes.filter(c => c.category === "connectivity").length; };
   assert.equal(count(null), 8, "suffix naming: R2 disconnects in 4 channels × 2 pins");
@@ -170,7 +170,7 @@ check("R19 session-cached-netlist-after-replace", () => {
 
 // ------------------------------------------------------------------ performance
 require("../pcb/dense-board.js");
-const board = (n, nets) => { const {d} = makeAtriumBenchmarkBoard(n); d.id = "pcb-perf"; const P = Atrium.project("Dense", AtriumParts.catalogue); P.documents = [d];
+const board = (n, nets) => { const {d} = makeWaffleBenchmarkBoard(n); d.id = "pcb-perf"; const P = Waffle.project("Dense", WaffleParts.catalogue); P.documents = [d];
   let k = 0; if (nets) for (const i of d.items) if (i.kind === "part") i.pinNets = {"1": "N" + (k++), "2": "GND"}; return P; };
 check("R17 added-board-is-linear", () => {
   // A file added or deleted (git difftool with /dev/null): every part is added and partNets()

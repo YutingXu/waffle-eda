@@ -3,7 +3,7 @@
 // renumbering, usage guards, search and "Update parts from library".
 const assert=require("node:assert/strict");
 for(const m of ["model","parts","library-store","library-panel","footprint-wizard","footprint-editor","symbol-editor"])require(require("../support/app-source-paths.cjs").appFile(m));
-const L=AtriumLibrary,F=AtriumFootprintEditor,A=Atrium;
+const L=WaffleLibrary,F=WaffleFootprintEditor,A=Waffle;
 {
   // The wizard's preview and the editor selection read the real land, including outside the rectangle.
   const {F5,landContacts}=require("../support/a1-geometry.cjs");
@@ -48,23 +48,23 @@ const L=AtriumLibrary,F=AtriumFootprintEditor,A=Atrium;
   const deco=L.buildSymbol({pins:[{number:"1",name:"CK",x:-7.62,y:0,orientation:"left",length:5.08,clock:true,inverted:true},{number:"2",name:"VCC",x:0,y:0,orientation:"up",length:2.54,hidden:true}],shapes:[]});
   assert.ok(deco.symbol.shapes.some(s=>s.kind==="circle"));assert.equal(deco.schDrawing.pins.length,1);assert.ok(deco.symbol.pins[1].hidden);
   // Imported/catalogue symbols without orientation infer it from their pin lines.
-  const op=AtriumParts.catalogue.find(d=>d.id==="std-opamp"),m=L.symbolModel(op.symbol);
+  const op=WaffleParts.catalogue.find(d=>d.id==="std-opamp"),m=L.symbolModel(op.symbol);
   assert.equal(m.pins.find(p=>p.number==="1").orientation,"right");assert.equal(m.pins.find(p=>p.number==="5").orientation,"up");
   console.log("PASS symbol quick-create: power/ground/inputs/outputs/buses grouped on grid; decorations; model round-trip");
 }
 {
-  // Multi-gate symbols and De Morgan: the gate filter (Atrium.gate when patched, else the editor's).
+  // Multi-gate symbols and De Morgan: the gate filter (Waffle.gate when patched, else the editor's).
   const model={parts:2,alternate:true,pins:[{number:"1",name:"A",x:-7.62,y:0,orientation:"left",part:1},{number:"2",name:"B",x:-7.62,y:0,orientation:"left",part:2},{number:"8",name:"VCC",x:0,y:-7.62,orientation:"up",part:0}],
     shapes:[{kind:"path",points:[[-5,-5],[5,-5],[5,5]],part:1,alt:false},{kind:"circle",x:0,y:0,r:1,part:1,alt:true},{kind:"path",points:[[0,0],[1,1]],part:2}]};
   const {symbol,schDrawing}=L.buildSymbol(model);assert.equal(symbol.parts,2);assert.equal(schDrawing,null);
-  const g1=AtriumSymbolEditor.filterGate(symbol,1,false),g2=AtriumSymbolEditor.filterGate(symbol,2,false),g1alt=AtriumSymbolEditor.filterGate(symbol,1,true);
+  const g1=WaffleSymbolEditor.filterGate(symbol,1,false),g2=WaffleSymbolEditor.filterGate(symbol,2,false),g1alt=WaffleSymbolEditor.filterGate(symbol,1,true);
   assert.deepEqual(g1.pins.map(p=>p.number),["1","8"]);assert.deepEqual(g2.pins.map(p=>p.number),["2","8"]);
   assert.ok(g1.shapes.some(s=>s.kind==="path"&&s.points.length===3)&&!g1.shapes.some(s=>s.kind==="circle"));
   assert.ok(g1alt.shapes.some(s=>s.kind==="circle")&&!g1alt.shapes.some(s=>s.points?.length===3));
   assert.ok(g1.shapes.some(s=>s.kind==="text"&&s.text==="A")&&!g1.shapes.some(s=>s.kind==="text"&&s.text==="B"),"gate-tagged pin text");
   if(A.gate){const item={x:0,y:0,part:2};assert.deepEqual(A.pins(item,{symbol},"schematic").map(p=>p.number),["2","8"]);assert.deepEqual(A.pins({x:0,y:0},{symbol},"schematic").map(p=>p.number),["1","8"]);}
   assert.ok(L.validateDef({id:"g",name:"Dual",symbol}).ok);
-  console.log("PASS gates and De Morgan: per-gate pins, shared power pins, view-specific body art"+(A.gate?" (Atrium.gate active)":""));
+  console.log("PASS gates and De Morgan: per-gate pins, shared power pins, view-specific body art"+(A.gate?" (Waffle.gate active)":""));
 }
 {
   // Footprint DRC-lite.
@@ -98,7 +98,7 @@ const L=AtriumLibrary,F=AtriumFootprintEditor,A=Atrium;
 }
 {
   // Project operations: usage guard, duplicate, update parts (wires follow pins), search.
-  const p=A.project("Lib",AtriumParts.catalogue),sch=p.documents[0],r=p.library.find(d=>d.id==="std-r");
+  const p=A.project("Lib",WaffleParts.catalogue),sch=p.documents[0],r=p.library.find(d=>d.id==="std-r");
   const part=A.instantiate(p,r,[10,10]);sch.items.push(part);
   const pins=A.pins(part,r,"schematic");
   sch.items.push({id:"w1",kind:"wire",points:[pins[1].at,[pins[1].at[0]+10,pins[1].at[1]]]});
@@ -118,7 +118,7 @@ const L=AtriumLibrary,F=AtriumFootprintEditor,A=Atrium;
   assert.deepEqual(names("prefix:J"),["std-j2","std-j3"]);assert.deepEqual(names("pins>4 has:footprint"),["std-opamp"]);assert.deepEqual(names("sot-23"),["std-opamp"]);
   assert.ok(names("pkg:0603").includes("std-r"));
   // Without the catalogue loaded, pkg: also reads def.package and a Package parameter (the catalogue's package), value: a Value parameter.
-  assert.equal(globalThis.AtriumCatalogue,undefined,"this block tests the fallback matcher");
+  assert.equal(globalThis.WaffleCatalogue,undefined,"this block tests the fallback matcher");
   const qfnFp={name:"MCU_FP",pads:[{number:"1",x:0,y:0,w:.3,h:.8}],shapes:[]};
   const pk=[{id:"q",name:"MCU",prefix:"U",value:"",package:"QFN-32",footprint:qfnFp},{id:"s",name:"Reg",prefix:"U",value:"",parameters:{Package:"SOT-223",Value:"3.3 V"},footprint:qfnFp}];
   const pkn=q=>L.search(pk,q).map(d=>d.id);
@@ -141,7 +141,7 @@ const L=AtriumLibrary,F=AtriumFootprintEditor,A=Atrium;
 }
 {
   // MCP entry points: create_footprint / create_symbol run headlessly on a project.
-  const p=A.project("Mcp",AtriumParts.catalogue);
+  const p=A.project("Mcp",WaffleParts.catalogue);
   const fp=L.createFootprint(p,{family:"gullwing",preset:"SOIC-8",density:"B",prefix:"U",value:"LM358"});
   assert.equal(fp.def.footprint.name,"SOIC127P600X175-8N");assert.ok(p.library.includes(fp.def));assert.ok(fp.report.added);
   assert.equal(fp.def.symbol.pins.length,8,"box symbol from pads");
@@ -169,7 +169,7 @@ const L=AtriumLibrary,F=AtriumFootprintEditor,A=Atrium;
   made.parameters={MPN:"RC0603",apiKey:"sk-live-123",Supplier:{token:"abc",sku:"311"}};
   const step=require("node:fs").readFileSync(__dirname+"/../fixtures/mcad/tray.step","utf8");
   made.footprint.model3d={file:"/fixture/authoring/tray.step",stepText:step};
-  AtriumLibraryStore.hoist(p,made);
+  WaffleLibraryStore.hoist(p,made);
   const original=JSON.stringify(made.footprint.model3d);
   const lib={id:"lib1",name:"Passives",description:"Shared parts",defs:[]};
   const first=L.saveToLibrary(lib,made,p);assert.equal(made.libraryRef.library,"lib1");
@@ -202,7 +202,7 @@ const L=AtriumLibrary,F=AtriumFootprintEditor,A=Atrium;
   // collectors: blanks, thermal vias, same-gate duplicates and case are checked on each diagnosis.
   const app = require("../support/app-source-paths.cjs").appFile;
   for (const m of ["sha256", "library-store", "library-import-altium", "library-import-kicad", "symbol-wizard"]) require(app(m));
-  const P = AtriumLibraryPairing, S = AtriumLibraryStore, W = AtriumSymbolWizard, Alt = AtriumLibraryImportAltium, Ki = AtriumLibraryImportKiCad;
+  const P = WaffleLibraryPairing, S = WaffleLibraryStore, W = WaffleSymbolWizard, Alt = WaffleLibraryImportAltium, Ki = WaffleLibraryImportKiCad;
   assert.deepEqual(P.difference(["1", "2"], ["2", "1"]), {noPad: [], noPin: []}, "positive sibling comparison");
   assert.deepEqual(P.difference(["1", "1", "A1"], ["a1"]), {noPad: ["1", "1", "A1"], noPin: ["a1"]}, "authored duplicate and case stay visible");
   assert.deepEqual(P.difference(["", "1"], ["1"]), {noPad: [""], noPin: []}, "a blank pin stays in noPad");

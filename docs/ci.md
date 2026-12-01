@@ -181,15 +181,15 @@ node tests/integration-browser.cjs --demo-workflow-only --performance-snapshot w
 Other workloads use the same API. Acquire the lease immediately before the action and wait for the result that matters, such as a visible board submission or the native writer’s acknowledgement.
 
 ```js
-await AtriumLazy.need("AtriumPerformanceDiagnostics");
-const capture = AtriumDiagnostics.startPerformance();
+await WaffleLazy.need("WafflePerformanceDiagnostics");
+const capture = WaffleDiagnostics.startPerformance();
 try {
   await runWorkload();
 } finally {
   capture.stop();
 }
-const exact = AtriumDiagnostics.performanceSnapshot();
-const shareable = AtriumDiagnostics.performanceSnapshot({shareable: true});
+const exact = WaffleDiagnostics.performanceSnapshot();
+const shareable = WaffleDiagnostics.performanceSnapshot({shareable: true});
 ```
 
 For a local PCB gesture trace, pass `{rendererStages: true}` to `startPerformance()`. The exact snapshot then includes rows for retained pan, retained zoom and full redraws. Use their run times to distinguish strip repairs, overlay painting, texture-band preparation and drawing. `full-band-paint` measures drawing within `full-text`, which includes lettering and any board artwork sharing those layers. These stages report elapsed wall time on the editor thread. `full-coverage` includes preparation and texture allocation. Its nested `full-coverage-paint` and `full-coverage-upload` rows sum the canvas painting and texture submission work across all pour layers in each full frame. Upload includes synchronous readback and time spent waiting within texture submission. Its nested `full-coverage-readback` measures only the WebKit path's explicit `getImageData` calls and reports zero for direct canvas uploads. For one frame, subtract its readback duration from its upload duration to find the remaining submission time. On an exact frame, `full-airwires` times the synchronous connection-line lookup and `full-draw` times the editor thread issuing the board draw to WebGL. Memory checks and the subsequent overlay are separate from those two measurements. Percentiles describe separate distributions. GPU completion and display presentation require separate probes. The shareable issue report omits the stage rows.
@@ -217,7 +217,7 @@ Both projections use snapshot version 1. Each row has a fixed component and oper
 
 The recorder covers editor commands and follow-up work, solver and worker requests, 2D and 3D rendering, design and fabrication checks, routing and pours, library and notebook operations, history and collaboration, project storage, manufacturing, extensions and headless tools. A worker or native request measures elapsed time through the reply. A capture taken with Frame Monitor open also contains its latest two-second frame summary. Use native probes to attribute process CPU, driver work or display timing. The CLI and MCP default to the shareable projection and can return exact measurements for tests. [Headless performance diagnostics](mcp-and-cli.md#performance-diagnostics)
 
-When adding work, use its existing command, scheduler, worker or transaction boundary. A service with its own asynchronous result can call `AtriumDiagnostics.performance?.queue(component, operation)`, `start()`, optionally `ready()`, and `end(outcome)` where work actually changes state. For synchronous work, `span.run(fn, ...args)` preserves the return value and thrown errors. The recorder accepts only fixed component and operation names. Keep identifiers, arguments, paths, and error messages in their owning operation. The shared issue report contains count and duration ranges.
+When adding work, use its existing command, scheduler, worker or transaction boundary. A service with its own asynchronous result can call `WaffleDiagnostics.performance?.queue(component, operation)`, `start()`, optionally `ready()`, and `end(outcome)` where work actually changes state. For synchronous work, `span.run(fn, ...args)` preserves the return value and thrown errors. The recorder accepts only fixed component and operation names. Keep identifiers, arguments, paths, and error messages in their owning operation. The shared issue report contains count and duration ranges.
 
 **Release** (`release.yml`):
 

@@ -18,11 +18,11 @@ module.exports = async function libraryFamilies(browser) {
     await page.route("**/sch-place.js", async route => { await awaitPlacement; await route.continue(); });
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-    await page.waitForFunction(() => !!globalThis.AtriumNavHost && AtriumNavHost.doc().kind === "pcb");
+    await page.waitForFunction(() => !!globalThis.WaffleNavHost && WaffleNavHost.doc().kind === "pcb");
     await page.evaluate(({longMPN, longPin}) => {
-      const host = AtriumNavHost, template = AtriumParts.catalogue.find(d => d.id === "std-r");
+      const host = WaffleNavHost, template = WaffleParts.catalogue.find(d => d.id === "std-r");
       const part = (id, name, pkg, spacing) => {
-        const def = Atrium.clone(template);
+        const def = Waffle.clone(template);
         Object.assign(def, {id, name, value: name, prefix: "U"});
         def.footprint.name = pkg;
         def.footprint.pads.forEach((pad, i) => { pad.x = i ? spacing : -spacing; });
@@ -36,7 +36,7 @@ module.exports = async function libraryFamilies(browser) {
       const good = part("family-land", "Loose land test", "LGA-2", 1.5); delete good.symbol;
       const bad = part("family-bad", "Unmatched land test", "SOIC-2", 1.5); delete bad.symbol; bad.footprint.pads[0].number = "3";
       host.edit(() => host.project().library.push(qfn, bga, sibling, loose, good, bad));
-      AtriumPref.set("general.autoIncrement", false);
+      WafflePref.set("general.autoIncrement", false);
     }, {longMPN, longPin});
     const canvas = page.locator("#canvas");
     await canvas.focus();
@@ -48,9 +48,9 @@ module.exports = async function libraryFamilies(browser) {
     const row = id => panel.locator('.lib-row[data-def="' + id + '"]');
     await row("family-qfn").waitFor();
     const closed = await panel.evaluate(async node => {
-      const oldDraw = AtriumCanvas.preview, later = window.setTimeout;
+      const oldDraw = WaffleCanvas.preview, later = window.setTimeout;
       let draws = 0, keyTimers = 0;
-      AtriumCanvas.preview = (canvas, ...args) => {
+      WaffleCanvas.preview = (canvas, ...args) => {
         if (node.hidden && node.contains(canvas)) draws++;
         return oldDraw(canvas, ...args);
       };
@@ -65,16 +65,16 @@ module.exports = async function libraryFamilies(browser) {
         };
         for (const type of ["keyup", "pointerup"]) document.body.dispatchEvent(new Event(type, {bubbles: true}));
         window.setTimeout = later;
-        AtriumNavHost.edit(() => { AtriumNavHost.project().library.find(d => d.id === "family-sibling").name = "Renamed while closed"; });
+        WaffleNavHost.edit(() => { WaffleNavHost.project().library.find(d => d.id === "family-sibling").name = "Renamed while closed"; });
         await new Promise(resolve => later(resolve, 100));
         return {draws, keyTimers, hidden: node.hidden};
-      } finally { AtriumCanvas.preview = oldDraw; window.setTimeout = later; }
+      } finally { WaffleCanvas.preview = oldDraw; window.setTimeout = later; }
     });
     assert.deepEqual(closed, {draws: 0, keyTimers: 0, hidden: true});
     await canvas.focus(); await page.keyboard.press("t"); await page.keyboard.press("l");
     await row("family-sibling").getByText("Renamed while closed").waitFor();
     assert.equal(await focused(search), true, "reopening focuses search and shows edits made while closed");
-    await page.evaluate(() => { AtriumNavHost.edit(() => { AtriumNavHost.project().library.find(d => d.id === "family-sibling").name = "MX110-G"; }); });
+    await page.evaluate(() => { WaffleNavHost.edit(() => { WaffleNavHost.project().library.find(d => d.id === "family-sibling").name = "MX110-G"; }); });
     await search.fill("MX"); await search.fill("");
     const manager = page.getByRole("dialog", {name: "Component families", exact: true});
     // The Library's commands are in its "Library commands" menu; a component's in the detail's "More component actions".
@@ -117,7 +117,7 @@ module.exports = async function libraryFamilies(browser) {
     await page.keyboard.press("Shift+Tab");
     assert.equal(await focused(panel.locator(".lib-list")), true);
     await page.keyboard.press("Enter");
-    assert.equal(await page.evaluate(() => AtriumNavHost.tool()), "select", "a collapsed package cannot be placed from the result group");
+    assert.equal(await page.evaluate(() => WaffleNavHost.tool()), "select", "a collapsed package cannot be placed from the result group");
     await search.fill("Bench Devices MX100 dry");
     assert.equal(await panel.locator(".cat-family-packages .lib-row").count(), 0);
     await search.fill("Bench Devices MX100 pkg:BG");
@@ -164,7 +164,7 @@ module.exports = async function libraryFamilies(browser) {
     assert.equal(await padTool.getAttribute("aria-pressed"), "true", "Return activates the focused footprint tool");
     const save = footprintEditor.getByRole("button", {name: "Save", exact: true});
     await save.focus();
-    const expectedSave = await page.evaluate(() => ({visual: AtriumKeymap.display("Mod+S"), spoken: AtriumKeymap.display("Mod+S", true)}));
+    const expectedSave = await page.evaluate(() => ({visual: WaffleKeymap.display("Mod+S"), spoken: WaffleKeymap.display("Mod+S", true)}));
     assert.equal(await save.getAttribute("aria-description"), expectedSave.spoken);
     const saveKey = footprintEditor.locator(".fe-keys kbd").first();
     // Off macOS the keys are separate caps ("Ctrl" "S"): their text has no "+" between them.
@@ -192,40 +192,40 @@ module.exports = async function libraryFamilies(browser) {
       await symbolEditor.waitFor({state: "hidden"});
     };
     await editFromList("e");
-    await page.evaluate(() => AtriumKeymap.setBindings("library-edit-symbol", ["Alt+E"]));
+    await page.evaluate(() => WaffleKeymap.setBindings("library-edit-symbol", ["Alt+E"]));
     await details.getByRole("button", {name: "More component actions", exact: true}).click();
     assert.equal(await page.locator(".nav-menu.action-menu:focus-within [role=menuitem]", {hasText: "Edit symbol"})
       .locator(":scope > .ui-shortcut").getAttribute("data-binding"), "Alt+E", "the menu hint follows the rebinding");
     await page.keyboard.press("Escape");
     await editFromList("Alt+e");
-    await page.evaluate(() => AtriumKeymap.resetCommand("library-edit-symbol"));
+    await page.evaluate(() => WaffleKeymap.resetCommand("library-edit-symbol"));
 
     // A project switch asks about an editor tab's unsaved changes; keeping them keeps the project and the tab.
     const kept = await page.evaluate(async () => {
-      const def = AtriumNavHost.defs().get("family-bga"), project = AtriumNavHost.project(), V = AtriumDocViews;
+      const def = WaffleNavHost.defs().get("family-bga"), project = WaffleNavHost.project(), V = WaffleDocViews;
       const asked = [], ask = globalThis.confirm, clean = "footprint-editor:" + def.id, tab = "symbol-editor:" + def.id;
       const answers = list => { globalThis.confirm = text => { asked.push(text); return list.length ? list.shift() : false; }; };
       // An embedded STEP model is not an edit (snapshots tokenise its text).
-      const stepped = Atrium.clone(def); stepped.footprint.model3d = {file: "body.step", stepText: "ISO-10303-21;\nEND-ISO-10303-21;\n"};
-      AtriumLibrary.openFootprintEditor({project, info() {}}, stepped, {asTab: true});
-      const editor = AtriumLibrary.openSymbolEditor({project, info() {}}, def, {asTab: true});
-      const other = Atrium.project("Another project", []), r = {asked};
+      const stepped = Waffle.clone(def); stepped.footprint.model3d = {file: "body.step", stepText: "ISO-10303-21;\nEND-ISO-10303-21;\n"};
+      WaffleLibrary.openFootprintEditor({project, info() {}}, stepped, {asTab: true});
+      const editor = WaffleLibrary.openSymbolEditor({project, info() {}}, def, {asTab: true});
+      const other = Waffle.project("Another project", []), r = {asked};
       // Edits made while the destination loads ask before the switch commits.
       answers([]);
-      const loading = AtriumNavHost.replaceProject(other, {force: true, dirty: false});
+      const loading = WaffleNavHost.replaceProject(other, {force: true, dirty: false});
       editor.change(() => { editor.meta.description = "Edited while loading"; });
       r.loading = await loading; r.loadingAsked = asked.length;
       V.hide(tab); asked.length = 0;
-      r.forced = await AtriumNavHost.replaceProject(other, {force: true, dirty: false});
-      r.plain = await AtriumNavHost.replaceProject(other);
+      r.forced = await WaffleNavHost.replaceProject(other, {force: true, dirty: false});
+      r.plain = await WaffleNavHost.replaceProject(other);
       // "Discard", then another edit before the commit: it asks again, and a "keep" there forgets the first answer.
       answers([true, false]);
-      const twice = AtriumNavHost.replaceProject(other, {force: true, dirty: false});
+      const twice = WaffleNavHost.replaceProject(other, {force: true, dirty: false});
       editor.change(() => { editor.meta.description = "Edited after Discard"; });
       r.twice = await twice;
       answers([false]);
-      r.again = await AtriumNavHost.replaceProject(other, {force: true, dirty: false});
-      Object.assign(r, {same: AtriumNavHost.project() === project, open: V.isOpen(tab), shown: V.isShown(tab), clean: V.isOpen(clean)});
+      r.again = await WaffleNavHost.replaceProject(other, {force: true, dirty: false});
+      Object.assign(r, {same: WaffleNavHost.project() === project, open: V.isOpen(tab), shown: V.isShown(tab), clean: V.isOpen(clean)});
       globalThis.confirm = ask;
       return r;
     });
@@ -238,18 +238,18 @@ module.exports = async function libraryFamilies(browser) {
     assert.equal(kept.again, false);
     assert.deepEqual(kept.asked, Array(5).fill(symbolAsk), "only the edited symbol tab asks, never the STEP footprint");
     assert.ok(kept.same && kept.open && kept.shown && kept.clean, "the project and both tabs stay; the asking tab is shown");
-    await page.evaluate(() => { for (const id of ["symbol-editor:family-bga", "footprint-editor:family-bga"]) AtriumDocViews.close(id); });
+    await page.evaluate(() => { for (const id of ["symbol-editor:family-bga", "footprint-editor:family-bga"]) WaffleDocViews.close(id); });
 
-    assert.equal(await page.evaluate(() => !!globalThis.AtriumSchPlace), false, "browsing and editing do not load schematic placement");
+    assert.equal(await page.evaluate(() => !!globalThis.WaffleSchPlace), false, "browsing and editing do not load schematic placement");
     await command("Place symbol on sheet");
-    await page.waitForFunction(() => AtriumNavHost.tool() === "place" && AtriumNavHost.doc().kind === "schematic");
+    await page.waitForFunction(() => WaffleNavHost.tool() === "place" && WaffleNavHost.doc().kind === "schematic");
     await canvas.click({position: {x: 148, y: 180}});
     await canvas.click({position: {x: 210, y: 220}});
-    assert.equal(await page.evaluate(() => AtriumNavHost.doc().items.filter(i => i.def === "family-bga").length), 0, "the cold clicks wait for schematic placement");
+    assert.equal(await page.evaluate(() => WaffleNavHost.doc().items.filter(i => i.def === "family-bga").length), 0, "the cold clicks wait for schematic placement");
     releasePlacement();
-    await page.waitForFunction(() => AtriumNavHost.doc().items.filter(i => i.def === "family-bga" && i.ref === "U?").length === 2);
+    await page.waitForFunction(() => WaffleNavHost.doc().items.filter(i => i.def === "family-bga" && i.ref === "U?").length === 2);
     await page.keyboard.press("Escape");
-    assert.equal(await page.evaluate(() => AtriumNavHost.tool()), "select");
+    assert.equal(await page.evaluate(() => WaffleNavHost.tool()), "select");
 
     await page.locator('#document-tabs [data-kind="pcb"]:visible').first().click();
     await canvas.focus();
@@ -257,7 +257,7 @@ module.exports = async function libraryFamilies(browser) {
     await page.keyboard.press("c");
     // P C brings the Library panel forward with its search focused; the catalogue dialog is Place › Component Catalogue….
     await page.waitForFunction(() => document.activeElement?.matches?.(".panel-library input[type=search]"));
-    await page.evaluate(() => AtriumNavHost.act("library-catalogue"));
+    await page.evaluate(() => WaffleNavHost.act("library-catalogue"));
     const place = page.getByRole("dialog", {name: "Component library", exact: true}), query = place.getByRole("searchbox");
     assert.equal(await focused(query), true, "the catalogue focuses the placement search");
     await query.fill("Bench Devices MX100");
@@ -269,7 +269,7 @@ module.exports = async function libraryFamilies(browser) {
     assert.equal(await placeButton.count(), 0, "a family heading has no placement action");
     await page.keyboard.press("Enter");
     assert.equal(await heading.evaluate(node => node.parentElement.open), false);
-    assert.equal(await page.evaluate(() => AtriumNavHost.tool()), "select");
+    assert.equal(await page.evaluate(() => WaffleNavHost.tool()), "select");
     await page.keyboard.press("Space");
     await page.keyboard.press("ArrowDown");
     assert.equal(await focused(chip), true);
@@ -310,10 +310,10 @@ module.exports = async function libraryFamilies(browser) {
     assert.equal(await focused(canvas), true);
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press("Enter");
-    assert.equal(await page.evaluate(() => AtriumNavHost.doc().items.filter(i => i.def === "family-qfn").length), 1, "the keyboard places the exact package");
+    assert.equal(await page.evaluate(() => WaffleNavHost.doc().items.filter(i => i.def === "family-qfn").length), 1, "the keyboard places the exact package");
     await page.keyboard.press("Escape");
 
-    await page.evaluate(() => AtriumNavHost.act("library-catalogue"));
+    await page.evaluate(() => WaffleNavHost.act("library-catalogue"));
     await place.getByRole("button", {name: "Manage families…", exact: true}).click();
     await manager.waitFor();
     await page.keyboard.press("Escape");
@@ -336,7 +336,7 @@ module.exports = async function libraryFamilies(browser) {
     await attach.getByRole("button", {name: "Attach footprint", exact: true}).click();
     await attach.waitFor({state: "hidden"});
     assert.deepEqual(await page.evaluate(() => {
-      const defs = AtriumNavHost.defs();
+      const defs = WaffleNavHost.defs();
       return [defs.get("family-loose").footprint.name, !!defs.get("family-land").footprint];
     }), ["LGA-2", true]);
 
@@ -351,7 +351,7 @@ module.exports = async function libraryFamilies(browser) {
     await add.waitFor({state: "hidden"});
     await search.fill("Bench Devices MX100");
     assert.equal(await panel.locator(".cat-family-packages .lib-row").count(), 3);
-    const newId = await page.evaluate(() => AtriumNavHost.project().library.find(d => d.name === "MX100-L").id);
+    const newId = await page.evaluate(() => WaffleNavHost.project().library.find(d => d.name === "MX100-L").id);
     await row(newId).click();
     await command("Edit family…");
     await manager.getByLabel("Family name", {exact: true}).fill("Bench ICs");
@@ -367,17 +367,17 @@ module.exports = async function libraryFamilies(browser) {
     await search.fill("MX100-P");
     await row("family-qfn").waitFor();
     assert.equal(await panel.locator(".lib-family-head").count(), 0);
-    assert.equal(await page.evaluate(() => AtriumNavHost.project().documents.filter(d => d.items.some(i => i.def === "family-qfn")).length), 1);
-    await page.evaluate(() => AtriumNavHost.act("undo"));
+    assert.equal(await page.evaluate(() => WaffleNavHost.project().documents.filter(d => d.items.some(i => i.def === "family-qfn")).length), 1);
+    await page.evaluate(() => WaffleNavHost.act("undo"));
     await search.fill("Bench ICs");
     await panel.locator(".lib-family-head", {hasText: "Bench ICs"}).waitFor();
 
     // A source file can reuse a definition ID without selecting or editing the project entry.
     await page.evaluate(() => {
-      const def = Atrium.clone(AtriumNavHost.defs().get("family-qfn")); def.name = "File-only MX";
+      const def = Waffle.clone(WaffleNavHost.defs().get("family-qfn")); def.name = "File-only MX";
       const lib = {id: "family-file", name: "File source", path: "file.atrlib", defs: [def]};
-      AtriumComponentFamilies.create(lib, "File Devices", [{defId: def.id, part: "File chip"}]);
-      AtriumLibrary.sourceStore.save([lib]); AtriumLibrary.mountPanel().render();
+      WaffleComponentFamilies.create(lib, "File Devices", [{defId: def.id, part: "File chip"}]);
+      WaffleLibrary.sourceStore.save([lib]); WaffleLibrary.mountPanel().render();
     });
     await panel.getByLabel("Library source", {exact: true}).selectOption("family-file");
     await search.fill("File Devices");
@@ -388,16 +388,16 @@ module.exports = async function libraryFamilies(browser) {
     // Double-click places a file component (joining the project first); it never opens an editor.
     await row("family-qfn").dblclick();
     assert.equal(await page.locator("dialog.se-dialog[open], dialog.fe-dialog[open]").count(), 0);
-    await page.waitForFunction(() => AtriumNavHost.placing());
+    await page.waitForFunction(() => WaffleNavHost.placing());
     await page.keyboard.press("Escape");
-    await page.evaluate(() => AtriumNavHost.act("undo"));
-    assert.equal(await page.evaluate(() => AtriumNavHost.project().library.some(d => d.libraryRef?.library === "family-file")), false,
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    assert.equal(await page.evaluate(() => WaffleNavHost.project().library.some(d => d.libraryRef?.library === "family-file")), false,
       "cancelling the placement and undoing leaves the file component out of the project");
     await row("family-qfn").press("Delete");
     await details.getByRole("button", {name: "Add to project", exact: true}).click();
     assert.equal(await page.evaluate(() => {
-      const project = AtriumNavHost.project(), source = project.library.find(d => d.libraryRef?.library === "family-file");
-      return !!source && source.id !== "family-qfn" && AtriumComponentFamilies.memberships(project).get(source.id).part === "File chip"
+      const project = WaffleNavHost.project(), source = project.library.find(d => d.libraryRef?.library === "family-file");
+      return !!source && source.id !== "family-qfn" && WaffleComponentFamilies.memberships(project).get(source.id).part === "File chip"
         && project.library.some(d => d.name === "MX100-P");
     }), true);
     await details.getByRole("button", {name: "Place", exact: true}).click();
@@ -408,23 +408,23 @@ module.exports = async function libraryFamilies(browser) {
 
     // Close Project asks the editor tabs before the project, and one Discard holds through the whole close.
     const closeWith = answer => page.evaluate(answer => {
-      const def = AtriumNavHost.defs().get("family-bga"), editor = AtriumLibrary.openSymbolEditor({project: AtriumNavHost.project(), info() {}}, def, {asTab: true});
+      const def = WaffleNavHost.defs().get("family-bga"), editor = WaffleLibrary.openSymbolEditor({project: WaffleNavHost.project(), info() {}}, def, {asTab: true});
       editor.change(() => { editor.meta.description = "Unsaved before close"; });
-      AtriumNavHost.markUnsaved();
+      WaffleNavHost.markUnsaved();
       globalThis.__asked = 0;
       globalThis.confirm = () => { __asked++; return answer; };
-      AtriumNavHost.act("close-project");
+      WaffleNavHost.act("close-project");
     }, answer);
     await closeWith(false);
     await page.waitForFunction(() => __asked === 1);
     await page.waitForTimeout(150);
     const refused = await page.evaluate(() => ({asked: __asked, prompt: !!document.querySelector("dialog.close-project-dialog[open]"),
-      starter: AtriumNavHost.isStarter(), open: AtriumDocViews.isOpen("symbol-editor:family-bga")}));
+      starter: WaffleNavHost.isStarter(), open: WaffleDocViews.isOpen("symbol-editor:family-bga")}));
     assert.deepEqual(refused, {asked: 1, prompt: false, starter: false, open: true}, "Cancel in the tab stops before the project prompt");
     await closeWith(true);
     await page.locator("dialog.close-project-dialog[open]").getByRole("button", {name: "Don’t Save", exact: true}).click();
-    await page.waitForFunction(() => AtriumNavHost.isStarter());
-    const afterClose = await page.evaluate(() => ({asked: __asked, open: AtriumDocViews.isOpen("symbol-editor:family-bga")}));
+    await page.waitForFunction(() => WaffleNavHost.isStarter());
+    const afterClose = await page.evaluate(() => ({asked: __asked, open: WaffleDocViews.isOpen("symbol-editor:family-bga")}));
     assert.deepEqual(afterClose, {asked: 1, open: false}, "the tab asked once, then closed with the project");
     assert.deepEqual(errors, []);
     console.log("PASS grouped component search, keyboard placement, package previews and long labels, exact editing, cold clicks, loose assets, family edits and external sources");

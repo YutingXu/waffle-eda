@@ -20,14 +20,14 @@ const folder = {
   on(listener) { saving.add(listener); return () => saving.delete(listener); },
 };
 const world = {
-  Atrium, AtriumGeometryCurves, AtriumPCBAppearance,
-  AtriumCanvasGPUPref: {decision: () => ({use: true})},
-  AtriumPower: {visible: () => visible, onChange(run) { powerChanged = run; }},
-  AtriumIdle: {
+  Waffle, WaffleGeometryCurves, WafflePCBAppearance,
+  WaffleCanvasGPUPref: {decision: () => ({use: true})},
+  WafflePower: {visible: () => visible, onChange(run) { powerChanged = run; }},
+  WaffleIdle: {
     idle(run) { jobs.set(++next, run); return next; },
     cancel(id) { jobs.delete(id); },
   },
-  AtriumNavHost: {
+  WaffleNavHost: {
     folderProject: () => folder,
     panes: () => [{canvas, docId: view.cache.doc.id}],
     on(event, listener) { paneListeners.set(event, listener); return () => paneListeners.delete(event); },
@@ -44,7 +44,7 @@ const sandbox = vm.createContext(world);
 const gpuCode = fs.readFileSync(file, "utf8"), sceneExport = "{render, damage, stats,";
 assert.ok(gpuCode.includes(sceneExport));
 vm.runInContext(gpuCode.replace(sceneExport, "{render, damage, stats, views, update, states, buffer, push, upload, padDetails, coveredPadDetails, paintPadDetails, bandRectangle,"), sandbox);
-const gpu = sandbox.AtriumCanvasGPU;
+const gpu = sandbox.WaffleCanvasGPU;
 {
   const allocations = [], patches = [];
   const gl = {
@@ -87,7 +87,7 @@ const gpu = sandbox.AtriumCanvasGPU;
 }
 {
   let copiedPixels = 0, outlines = 0, partBoxes = 0;
-  const local = vm.createContext({Atrium, AtriumPCBAppearance, copyCanvas(c) {
+  const local = vm.createContext({Waffle, WafflePCBAppearance, copyCanvas(c) {
     copiedPixels += c.width*c.height;
     return {width:c.width,height:c.height};
   }});
@@ -102,7 +102,7 @@ const gpu = sandbox.AtriumCanvasGPU;
   }};
   const st = {scene:{cache:{all:items}}}, area = canvas.width*canvas.height;
   function select(id, selectedIds) {
-    local.AtriumCanvasGPU.overlayWorld(I,st,board,new Map(),{layer:"Top",selected:id,selectedIds},
+    local.WaffleCanvasGPU.overlayWorld(I,st,board,new Map(),{layer:"Top",selected:id,selectedIds},
       [0,0,1],{active:"Top",viewport:[0,0,4,4]});
   }
   select("track");
@@ -172,8 +172,8 @@ console.log("GPU preparation yields to input and waits once for the final folder
   const state = {stats: {}, parked: new Map(), gl: {}};
   const cache = {doc: board, rev: 1, all: [track], byId: new Map([[track.id,track]]), boxes: new Map([[track, [0,0,1,0]]])};
   let reads = 0, details = 0, diffs = 0, nextView;
-  world.AtriumResolvedGeometry = {};
-  world.AtriumNavHost.boardGeometry = doc => { assert.equal(doc,board); reads++; return nextView; };
+  world.WaffleResolvedGeometry = {};
+  world.WaffleNavHost.boardGeometry = doc => { assert.equal(doc,board); reads++; return nextView; };
   const content = (layer, x, width) => ({layer,x,width, bounds:[x-.25,-.25,x+2.25,.25]});
   const before = content("Top",0,.4), after = content("Bottom",5,.6);
   function publish(ink, prior) {
@@ -221,7 +221,7 @@ console.log("GPU scene consumes committed strokes and uses directional geometry 
 
 {
   const track = {...F2.track,id:"curved",layer:"Top"};
-  const curves = world.AtriumGeometryCurves, clock = Object.freeze({});
+  const curves = world.WaffleGeometryCurves, clock = Object.freeze({});
   const layer = "Top mask", width = 1.2;
   function capture(item, film = layer) {
     const c = {doc:board,rev:1,all:[item],byId:new Map([[item.id,item]])};
@@ -229,15 +229,15 @@ console.log("GPU scene consumes committed strokes and uses directional geometry 
     const {f,stride,n,arcCount} = scene.layers.get(film).seg;
     return {arcCount:arcCount || 0, slots:Array.from({length:n},(_,i)=>Array.from(f.subarray(i*stride,(i+1)*stride)))};
   }
-  delete world.AtriumNavHost.boardGeometry;
+  delete world.WaffleNavHost.boardGeometry;
   const cold = capture(track);
   assert.equal(cold.arcCount,1,"a supported circular film is one analytic GPU instance");
   assert.equal(cold.slots.length,1);
   const centerline = curves.pathEdges(track);
-  world.AtriumNavHost.boardGeometry = () => ({revision:clock,owner:() =>
+  world.WaffleNavHost.boardGeometry = () => ({revision:clock,owner:() =>
     ({features:[{key:{role:"mask",layer},ink:{kind:"stroke",centerline,width}}]})});
   assert.deepEqual(cold,capture(track),"cold and committed GPU strokes have identical arc geometry");
-  delete world.AtriumNavHost.boardGeometry;
+  delete world.WaffleNavHost.boardGeometry;
 
   // Independent projection in board coordinates. The proxy's position is its
   // radial midpoint, while the nearest endpoints own the two round caps.
@@ -269,7 +269,7 @@ console.log("GPU scene consumes committed strokes and uses directional geometry 
   assert.ok(paste.slots.length>1);
   for (const [start,end,radius,w,analytic] of [[350,20,.7,.2,1],[0,270,1,.6,0],[0,360,1,.8,0],[0,50,50,.1,0]]) {
     const arc={kind:"arc",c:[2,5],r:radius,start,end,ccw:true};
-    const t={kind:"track",id:"case",layer:"Top",width:w,arc,points:Atrium.arcProjection(arc)};
+    const t={kind:"track",id:"case",layer:"Top",width:w,arc,points:Waffle.arcProjection(arc)};
     const sample=capture(t,"Top");
     assert.equal(sample.arcCount,analytic,"safe curvature uses the sector, other strokes retain chords");
     if(analytic) assert.equal(sample.slots[0][6],1,"copper tracks preserve track opacity and tint kind");
@@ -282,8 +282,8 @@ console.log("GPU scene consumes committed strokes and uses directional geometry 
   ];
   for(const source of narrowCases){
     const arc={...source,kind:"arc",ccw:true};
-    const item={kind:"track",id:"bounded-fallback",layer:"Top",width:.17,arc,points:Atrium.arcProjection(arc)};
-    assert.ok(Atrium.pathArc(item),"the source really owns a circle");
+    const item={kind:"track",id:"bounded-fallback",layer:"Top",width:.17,arc,points:Waffle.arcProjection(arc)};
+    assert.ok(Waffle.pathArc(item),"the source really owns a circle");
     const result=capture(item,"Top");
     assert.equal(result.arcCount,0,"unsafe far-origin and visually co-located endpoints use stock subdivision");
     assert.ok(result.slots.length>=1,"the fallback keeps the authored stroke");
@@ -293,10 +293,10 @@ console.log("GPU scene consumes committed strokes and uses directional geometry 
 {
   const {appFile}=require("../support/app-source-paths.cjs");
   for(const name of ["spatial","path-record","canvas","canvas-board-batches","pdf","print"])require(appFile(name+".js"));
-  const board=Atrium.sheet("pcb","F2"), track={...F2.track,id:"trace",layer:"Top"};
+  const board=Waffle.sheet("pcb","F2"), track={...F2.track,id:"trace",layer:"Top"};
   board.items=[track];
   function paint(batch){
-    const rec=AtriumPDF.recorder(460,360), view=AtriumCanvas.create(rec.canvas);
+    const rec=WafflePDF.recorder(460,360), view=WaffleCanvas.create(rec.canvas);
     view.restoreCamera({cx:3.5,cy:-3.5,scale:60,referenceScale:60});
     view.internals().lodForce=batch;
     view.render(board,new Map(),{grid:false,origin:false,noReuse:true,recordLayer:name=>rec.setLayer(name?{id:name,name}:null)});
@@ -313,8 +313,8 @@ console.log("F2 ordinary and batched Canvas and cold and committed GPU keep the 
 // for a board graphic and for a footprint shape.
 {
   require(require("../support/app-source-paths.cjs").appFile("board-shape-core.js"));
-  const S = AtriumBoardShape;
-  sandbox.AtriumBoardShape = S;
+  const S = WaffleBoardShape;
+  sandbox.WaffleBoardShape = S;
   const disk = {version:1, contour:[S.arc([0,0],5,0,180,true), S.line([-5,0],[5,0])], cutouts:[[S.arc([0,-2],.8,0,0,true)]]};
   const points = S.flattenContour(disk.contour), regionShape = {...disk, sig:S.signature(points)};
   const region = {id:"disk", kind:"graphic", layer:"Top", fill:true, closed:true, width:0, points, regionShape};
@@ -329,7 +329,7 @@ console.log("F2 ordinary and batched Canvas and cold and committed GPU keep the 
     }
     return false;
   };
-  const doc = Atrium.sheet("pcb", "Region hole");
+  const doc = Waffle.sheet("pcb", "Region hole");
   doc.items = [region, part];
   const c = {doc, rev:1, all:doc.items, byId:new Map(doc.items.map(i => [i.id, i])), defs:new Map([[def.id, def]])};
   const scene = gpu.update({stats:{}, parked:new Map(), gl:{}}, c, "Top"), {tri, ptri} = scene.layers.get("Top");
@@ -342,12 +342,12 @@ console.log("GPU region fills keep their cutouts open");
 
 {
   require("../../app/history/undo-store.js");
-  const U=AtriumUndoStore, project=Atrium.project("Mutable analytic tracks");
+  const U=WaffleUndoStore, project=Waffle.project("Mutable analytic tracks");
   const doc=project.documents.find(d=>d.kind==="pcb");
   const straight=(id,x)=>({id,kind:"track",layer:"Top",net:"guard",width:.8,points:[[x,-5],[x,5]]});
   const arc={...F2.track,id:"arc",layer:"Top",net:"signal",points:F2.track.points.map(p=>p.slice())};
   doc.items=[straight("before",-7),arc,straight("after",7)];
-  const view=AtriumCanvas.create({getContext:()=>({})}), I=view.internals(), defs=new Map();
+  const view=WaffleCanvas.create({getContext:()=>({})}), I=view.internals(), defs=new Map();
   const st={stats:{},parked:new Map(),gl:{}}, history=[], future=[];
   function render(transient) {
     const cache=I.sync(doc,defs), scene=gpu.update(st,cache,"Top",transient);
@@ -367,26 +367,26 @@ console.log("GPU region fills keep their cutouts open");
     assert.equal(first.b.st[2],-1,"the routing preview hides the ordinary physical owner");
     U.checkpoint(history,future,U.mark(project),"Use one authored chord");
     arc.points=[[6,0],[-5,0]];
-    U.record(project,{doc,items:[arc]});AtriumCanvas.edited(false);
+    U.record(project,{doc,items:[arc]});WaffleCanvas.edited(false);
     const single=render(true);
     assert.equal(single.b,first.b,"the in-place chord keeps the same allocated lane");
     assert.equal(single.b.arcCount,0,"retiring the last arc switches back to the straight shader without compaction");
-    U.jump(history,future,U.mark(project),-1);AtriumCanvas.edited(false);render(false);
+    U.jump(history,future,U.mark(project),-1);WaffleCanvas.edited(false);render(false);
     const mark=U.mark(project);
     U.checkpoint(history,future,mark,"Change a projected vertex");
     arc.points[1]=[0,-5];
-    U.record(project,{doc,items:[arc]});AtriumCanvas.edited(false);
+    U.record(project,{doc,items:[arc]});WaffleCanvas.edited(false);
     const edit=render(true);
     assert.equal(edit.scene,first.scene,"the live edit retains the same scene");
     assert.equal(edit.b.arcCount,0,"stale circular metadata falls back and releases mixed shader admission");
     assert.deepEqual(Array.from(edit.active),["before","arc","arc","after"],
       "growing a chord run inserts it at the original physical layer position");
-    U.jump(history,future,U.mark(project),-1);AtriumCanvas.edited(false);
+    U.jump(history,future,U.mark(project),-1);WaffleCanvas.edited(false);
     const undo=render(false);
     assert.equal(undo.b.arcCount,1,"Undo restores the analytic instance");
     assert.deepEqual(Array.from(undo.active),["before","arc","after"]);
     assert.ok(undo.b.own.includes(arc),"the retained analytic stroke still names the authored object");
-    U.jump(history,future,U.mark(project),1);AtriumCanvas.edited(false);
+    U.jump(history,future,U.mark(project),1);WaffleCanvas.edited(false);
     const redo=render(false);
     assert.equal(redo.b.arcCount,0,"Redo returns to the stale-metadata path");
     assert.deepEqual(Array.from(redo.active),["before","arc","arc","after"]);
@@ -397,22 +397,22 @@ console.log("GPU region fills keep their cutouts open");
   const {appFile} = require("../support/app-source-paths.cjs");
   for (const name of ["pcb-text","stackup","viastack","board-shape","pcb-pours","panel","undo-store"]) require(appFile(name+".js"));
   for (const name of ["mask-openings","geometry-material","resolved-geometry"]) require("../../app/pcb/"+name+".js");
-  const U = AtriumUndoStore, R = AtriumResolvedGeometry;
-  const project = Atrium.project("Repeated panel sources",[]), source = project.documents.find(d=>d.kind==="pcb");
+  const U = WaffleUndoStore, R = WaffleResolvedGeometry;
+  const project = Waffle.project("Repeated panel sources",[]), source = project.documents.find(d=>d.kind==="pcb");
   source.outline = [[0,0],[24,0],[24,16],[0,16]];
   const component = {id:"q4", kind:"part", def:"package", ref:"Q4", x:4, y:2, sourceRecord:"components6/data#0"};
   const annotation = {field:"ref", at:[-1,2], angle:45, upright:true, size:1.1, width:.11, layer:"Silk"};
   source.pcbDrawing = {annotations:{[component.sourceRecord]:[annotation]}};
   const trace = {id:"trace",kind:"track",layer:"Top",width:.5,points:[[8,9],[14,9]]};
   source.items = [component,trace];
-  const third = Atrium.sheet("pcb","Other panel source");
+  const third = Waffle.sheet("pcb","Other panel source");
   third.outline = structuredClone(source.outline);
   third.items = [{...trace,points:[[3,3],[5,3]]}];
   project.documents.push(third);
   const def = {id:"package",footprint:{pads:[{number:"1",x:1,y:1,w:1,h:1,shape:"rect",layer:"Top"},
     {number:"1",x:2,y:1,w:1,h:1,shape:"rect",layer:"Top"}],shapes:[]}};
   project.library.push(def);
-  const panel = AtriumPanel.create(project,{board:source.id,rows:1,cols:3,spacing:2,
+  const panel = WafflePanel.create(project,{board:source.id,rows:1,cols:3,spacing:2,
     cells:{"0,1":{rotation:180,mirror:true},"0,2":{board:third.id}},
     rails:{top:false,bottom:false,left:false,right:false},text:{enabled:false},tooling:{enabled:false},fiducials:{enabled:false}});
   project.documents.push(panel);
@@ -425,10 +425,10 @@ console.log("GPU region fills keep their cutouts open");
     reads++;
     return prepared ? R.readEditor(project,doc) : null;
   }, panes:()=>[{canvas:paneCanvas,docId:panel.id}]};
-  globalThis.AtriumNavHost = host;
-  const panelGlobals={AtriumPanel,AtriumResolvedGeometry:R,AtriumNavHost:host};
+  globalThis.WaffleNavHost = host;
+  const panelGlobals={WafflePanel,WaffleResolvedGeometry:R,WaffleNavHost:host};
   Object.assign(sandbox,panelGlobals);
-  const rec = AtriumPDF.recorder(600,220), view = AtriumCanvas.create(rec.canvas);
+  const rec = WafflePDF.recorder(600,220), view = WaffleCanvas.create(rec.canvas);
   const opts = {layerMode:"all",grid:false,origin:false,noReuse:true,recordLayer:name=>rec.setLayer(name?{id:name,name}:null)};
   const state = {stats:{},parked:new Map(),gl:{}};
   const owner = (doc,id,cell) => ({kind:"item",documentId:doc.id,id,instancePath:[cell]});
@@ -440,9 +440,9 @@ console.log("GPU region fills keep their cutouts open");
   }
   require("../../app/checks/diagnostics.js");
   rec.canvas.isConnected = true; opts.editorPane = true;
-  const recording = AtriumDiagnostics.startPerformance();
-  const initialInk = fitForPaint(), flat = view.internals().cache.doc, projection = AtriumPanel.projectionOf(flat);
-  const measured = AtriumDiagnostics.performanceSnapshot().rows;
+  const recording = WaffleDiagnostics.startPerformance();
+  const initialInk = fitForPaint(), flat = view.internals().cache.doc, projection = WafflePanel.projectionOf(flat);
+  const measured = WaffleDiagnostics.performanceSnapshot().rows;
   recording.stop();
   assert.deepEqual(measured.map(({component,operation,counts}) => [component,operation,counts.visible]), [["panel","draw",1]],
     "a projected panel is reported by its source view, not as a PCB");
@@ -450,12 +450,12 @@ console.log("GPU region fills keep their cutouts open");
   const pane = {canvas:paneCanvas,cache:view.internals().cache,repaint(){}};
   const coldWorld=vm.createContext({...world,...panelGlobals});
   vm.runInContext(gpuCode,coldWorld);
-  assert.equal(coldWorld.AtriumCanvasGPU.render(pane,flat,definitions,{reuseBase:true}),false);
+  assert.equal(coldWorld.WaffleCanvasGPU.render(pane,flat,definitions,{reuseBase:true}),false);
   const contextCount=contexts;
   runIdle(false);
   assert.equal(contexts,contextCount+1,"GPU activation matches the root id in the pane registry");
   prepared=true;
-  AtriumPanel.bindGeometry(panel,R.readEditor(project,panel));
+  WafflePanel.bindGeometry(panel,R.readEditor(project,panel));
   assert.deepEqual(fitForPaint(),initialInk,"receiving the committed view leaves the first frame unchanged");
   const cache = view.internals().cache;
   assert.equal(cache.doc,flat,"publishing a warm provider's receipt reuses the first projection");
@@ -468,7 +468,7 @@ console.log("GPU region fills keep their cutouts open");
   assert.equal(new Set(mirrored.nominalLands.map(p=>JSON.stringify(p.member))).size,2);
   for (const [index,layer,mirror] of [[1,"Silk",false],[2,"Bottom silk",true]]) {
     const item = cache.byId.get("P"+index+":q4");
-    const row = [...AtriumPCBAppearance.partText(cache.doc,item,cache.defs.get(item.def))][0];
+    const row = [...WafflePCBAppearance.partText(cache.doc,item,cache.defs.get(item.def))][0];
     const physical = projection.geometry.owner(owner(source,component.id,"0,"+(index-1))).features.find(f=>f.text);
     assert.equal(row.kind,"annotation");
     assert.deepEqual([row.text.layer,row.text.mirrored,row.text.x,row.text.y],[layer,mirror,...physical.text.origin]);
@@ -496,8 +496,8 @@ console.log("GPU region fills keep their cutouts open");
     assert.equal(view.internals().cache,cache,"source edits retain the projected Canvas cache");
     assert.equal(projection.geometry.owner(owner(third,"trace","0,2")),retained);
     assert.equal(cache.byId.get(thirdItem.id),thirdItem);
-    const delta = AtriumPanel.projectedChanges(projection,token);
-    assert.deepEqual(delta.owners.map(o=>AtriumPanel.projectedItem(projection,o)).sort(),["P1:q4","P1:trace","P2:q4","P2:trace"]);
+    const delta = WafflePanel.projectedChanges(projection,token);
+    assert.deepEqual(delta.owners.map(o=>WafflePanel.projectedItem(projection,o)).sort(),["P1:q4","P1:trace","P2:q4","P2:trace"]);
     token=projection.revision;
     hitProbe(wider);
     const scene = gpu.update(state,cache,"Top");
@@ -516,7 +516,7 @@ console.log("GPU region fills keep their cutouts open");
   checkFrame(false);
   U.jump(history,future,U.mark(project),1);
   checkFrame(true);
-  const readCount=reads, inactive = AtriumCanvas.create(AtriumPDF.recorder(600,220).canvas);
+  const readCount=reads, inactive = WaffleCanvas.create(WafflePDF.recorder(600,220).canvas);
   inactive.render(panel,definitions,{noReuse:true});
   for(let i=0;i<5;i++){
     view.restoreCamera({cx:36+i,cy:8,scale:7,referenceScale:7});
@@ -531,7 +531,7 @@ console.log("Repeated and mirrored panel occurrences update Canvas hits and GPU 
 
 // Compare both real caption painters to a glyph placed independently at the authored row centre.
 {
-  Object.assign(sandbox,{AtriumResolvedLand,AtriumSpatial});
+  Object.assign(sandbox,{WaffleResolvedLand,WaffleSpatial});
   const scale=40, width=800, height=600, {x,y,angle}=F4.part, a=angle*Math.PI/180;
   const shifted={x:2.5,angle:-30,w:1.1}, normal=F4.pad;
   const cases=[
@@ -543,13 +543,13 @@ console.log("Repeated and mirrored panel occurrences update Canvas hits and GPU 
   const glyph=rec=>rec.list.find(op=>op.k==="t"&&op.u==="1")?.m;
   const rounded=matrix=>matrix?.map(n=>Math.round(n*1e6)||0);
   for(const {name,row,local,mirror=false,flipped=false,size} of cases){
-    const layer=mirror?"Bottom":"Top", board=Atrium.sheet("pcb","F4 captions");
+    const layer=mirror?"Bottom":"Top", board=Waffle.sheet("pcb","F4 captions");
     const pad={...normal,number:"1",layer:"Multi",...(row?{stackMode:"full",padStack:{[layer]:row}}:{})};
     const part={...F4.part,id:"F4",kind:"part",def:"pad",layer,mirror,showRef:false};
     const defs=new Map([[part.def,{id:part.def,footprint:{pads:[pad],shapes:[]}}]]);
     board.items=[part];
-    const exact=AtriumPDF.recorder(width,height), band=AtriumPDF.recorder(width,height), expected=AtriumPDF.recorder(width,height);
-    const view=AtriumCanvas.create(exact.canvas), I=view.internals();
+    const exact=WafflePDF.recorder(width,height), band=WafflePDF.recorder(width,height), expected=WafflePDF.recorder(width,height);
+    const view=WaffleCanvas.create(exact.canvas), I=view.internals();
     const opts={layer,layerMode:"single",grid:false,origin:false,noReuse:true,netNames:false,flipped,hidden:new Set(["Board"])};
     view.restoreCamera({cx:0,cy:0,scale,referenceScale:scale,flipped});view.render(board,defs,opts);
     const rows=gpu.padDetails(board.items,defs,scale,opts,board), sx=flipped?-scale:scale;
@@ -572,15 +572,15 @@ console.log("Repeated and mirrored panel occurrences update Canvas hits and GPU 
 
 // The unfinished pick grid can answer a large batch from one temporary ordered index.
 {
-  const spatial=AtriumSpatial, defs=new Map();
+  const spatial=WaffleSpatial, defs=new Map();
   let localItems=[];
   const localSpatial={...spatial,create(items,getBox,pitch) {
     localItems.push(items.map(item=>item.id));
     return spatial.create(items,getBox,pitch);
   }};
-  const local=vm.createContext({AtriumResolvedLand,AtriumPCBAppearance,AtriumSpatial:localSpatial});
+  const local=vm.createContext({WaffleResolvedLand,WafflePCBAppearance,WaffleSpatial:localSpatial});
   vm.runInContext(gpuCode.replace(sceneExport,"{render, damage, stats, coveredPadDetails,"),local);
-  const {coveredPadDetails}=local.AtriumCanvasGPU;
+  const {coveredPadDetails}=local.WaffleCanvasGPU;
   const pads=Array.from({length:8},(_,n)=>({id:"pad"+n,kind:"pad",layer:"Top",x:n*4,y:0}));
   const earlier={id:"earlier",kind:"track",layer:"Top"}, cover={id:"outside",kind:"track",layer:"Top"},
     unrelated={id:"unrelated",kind:"track",layer:"Top"};
@@ -614,7 +614,7 @@ console.log("Repeated and mirrored panel occurrences update Canvas hits and GPU 
 
 // A ready board grid shares its broad query only across dense placed captions.
 {
-  const U=AtriumUndoStore, spatial=AtriumSpatial, builds=[], queries=[], admissions=[];
+  const U=WaffleUndoStore, spatial=WaffleSpatial, builds=[], queries=[], admissions=[];
   const pad=(x,n)=>({...F4.pad,x,y:0,w:.5,h:.5,angle:0,drill:0,number:String(n),layer:"Bottom"});
   const part=(id,def,x)=>({...F4.part,kind:"part",id,def,x,y:0,angle:0,mirror:true,layer:"Bottom",showRef:false});
   const host=part("many","many",0), first=part("first","custom",.34), last=part("last","custom",20);
@@ -624,12 +624,12 @@ console.log("Repeated and mirrored panel occurrences update Canvas hits and GPU 
   const copper={id:"track",kind:"track",layer:"Bottom",width:.05,points:[[0,-.2],[0,.2]]};
   const loose={...pad(-3,1),id:"loose",kind:"pad",layer:"Top",net:"loose",y:10};
   const looseCover={id:"loose-cover",kind:"track",layer:"Top",width:.1,points:[[-3,9.9],[-3,10.1]]};
-  const board=Atrium.sheet("pcb","Ready caption grid");
+  const board=Waffle.sheet("pcb","Ready caption grid");
   board.items=[first,host,copper,last,remote,loose,looseCover];
   const project={documents:[board],library:[pkg,custom]}, history=[], future=[];
   const definitions=()=>new Map(project.library.map(def=>[def.id,def]));
   const opts={layer:"Bottom",netNames:true};
-  const I=AtriumCanvas.create(AtriumPDF.recorder(800,600).canvas).internals();
+  const I=WaffleCanvas.create(WafflePDF.recorder(800,600).canvas).internals();
   const wrap=ready=>({
     get cache(){return ready?I.cache:null;},
     query(doc,defs,rect,keep){
@@ -652,7 +652,7 @@ console.log("Repeated and mirrored panel occurrences update Canvas hits and GPU 
     if(sparse)groups.get("Bottom").length=63;
     const linear=Array.from(gpu.coveredPadDetails(wrap(false),board,defs,groups));
     builds.length=0; queries.length=0; admissions.length=0;
-    sandbox.AtriumSpatial={...spatial,create(items,getBox,pitch) {
+    sandbox.WaffleSpatial={...spatial,create(items,getBox,pitch) {
       if(pitch===4)builds.push(items.map(item=>item.id));
       return spatial.create(items,getBox,pitch);
     }};
@@ -671,7 +671,7 @@ console.log("Repeated and mirrored panel occurrences update Canvas hits and GPU 
         if(standalone)assert.equal(queries.length,65,"a loose pad still uses the authoritative document query");
         else assert.equal(queries.length,64,"dense placed captions share one document query");
       }
-    } finally { sandbox.AtriumSpatial=spatial; }
+    } finally { sandbox.WaffleSpatial=spatial; }
   };
 
   U.record(project);
@@ -698,7 +698,7 @@ console.log("Repeated and mirrored panel occurrences update Canvas hits and GPU 
 
 // Large footprint indices must give the same occlusion result in authored order.
 {
-  const spatial = AtriumSpatial, builds = [];
+  const spatial = WaffleSpatial, builds = [];
   const pad = (x, extra = {}) => ({...F4.pad, x, y:0, w:.5, h:.5, drill:0, layer:"Top", ...extra});
   const filler = Array.from({length:65}, (_,n)=>pad(20+n*2));
   const test=(label, prefix, suffix, expected, options={})=>{
@@ -707,18 +707,18 @@ console.log("Repeated and mirrored panel occurrences update Canvas hits and GPU 
     const other={...component,id:"C2",x:options.coincident?15:400,angle:options.angular?90:-58,mirror:true};
     const definitions=new Map([["shared",{id:"shared",footprint:{pads,shapes:[]}}]]);
     if (options.duplicate) pads.push(target);
-    const board=Atrium.sheet("pcb","Large-pad occlusion");
+    const board=Waffle.sheet("pcb","Large-pad occlusion");
     board.items=[component,other];
     const captions = options.only===1?[component]:options.only===2?[other]:board.items;
     const groups = new Map([["Top",captions.flatMap(parent =>
-      Array.from({length:options.few?2:65},()=>({p:target,parent,g:AtriumPCBAppearance.padGeometry(target,"Top","Top")})))]]);
+      Array.from({length:options.few?2:65},()=>({p:target,parent,g:WafflePCBAppearance.padGeometry(target,"Top","Top")})))]]);
     const I={query(_doc,_defs,box) {
       return board.items.filter(({x,y})=>spatial.overlaps(box,[x-1,y-1,x+1,y+1]));
     }};
-    sandbox.AtriumSpatial={overlaps:spatial.overlaps};
+    sandbox.WaffleSpatial={overlaps:spatial.overlaps};
     const linear = Array.from(gpu.coveredPadDetails(I,board,definitions,groups));
     builds.length=0;
-    sandbox.AtriumSpatial={...spatial,create(rows,getBox,pitch) {
+    sandbox.WaffleSpatial={...spatial,create(rows,getBox,pitch) {
       builds.push(rows.map(getBox));
       return spatial.create(rows,getBox,pitch);
     }};
@@ -731,7 +731,7 @@ console.log("Repeated and mirrored panel occurrences update Canvas hits and GPU 
         assert.equal(builds.length,2,"each placement builds one grid");
         assert.notDeepEqual(builds[0][0],builds[1][0],"shared geometry keeps each placement's own world bounds");
       }
-    } finally { sandbox.AtriumSpatial=spatial; }
+    } finally { sandbox.WaffleSpatial=spatial; }
   };
   test("Only the mirrored occurrence has a later sibling overlap",
     [],[pad(.9,{w:.08,h:.08})],["Top"],{land:{w:2,h:.2},angular:true});
@@ -752,36 +752,36 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
 // A retained pan still collects captions for newly exposed layers. Ordered copper paints its own.
 {
   const measured=[], layers=new Set(["Top","Multi"]);
-  const appearance={...AtriumPCBAppearance,padGeometry(p,active,layer) {
-    measured.push(layer); return AtriumPCBAppearance.padGeometry(p,active,layer);
+  const appearance={...WafflePCBAppearance,padGeometry(p,active,layer) {
+    measured.push(layer); return WafflePCBAppearance.padGeometry(p,active,layer);
   }};
-  const world=vm.createContext({AtriumCanvas,AtriumPCBAppearance:appearance});
+  const world=vm.createContext({WaffleCanvas,WafflePCBAppearance:appearance});
   vm.runInContext(gpuCode.replace(sceneExport,"{scrollText, render, damage, stats,"),world);
-  const doc=Atrium.sheet("pcb","Caption layers"), defs=new Map();
+  const doc=Waffle.sheet("pcb","Caption layers"), defs=new Map();
   const free={...F4.pad,kind:"pad",layer:"Top",drill:0,net:"TOP"};
   const via={...free,kind:"via",layer:"Multi",drill:.3,net:"VIA"};
   const part={kind:"part",id:"P",def:"footprint",layer:"Top",x:0,y:0};
   defs.set(part.def,{footprint:{shapes:[],pads:[{...F4.pad,number:"1",layer:"Top"},{...F4.pad,number:"2",layer:"Bottom"}]}});
-  const rec=AtriumPDF.recorder(24,24), I=AtriumCanvas.create(rec.canvas).internals();
+  const rec=WafflePDF.recorder(24,24), I=WaffleCanvas.create(rec.canvas).internals();
   I.query=()=>[free,via,part];
   const st={gl:{bindTexture(){},texSubImage2D(){}},scene:{cache:{boxes:new Map()}},stats:{acc:{text:0}}};
   let received;
   const P={need:[Infinity],cam:[0,0,80,false,24,24,1],o2:{layer:"Top",netNames:true},exact:layers,padDetails:true,
     paintBand(g,band,items,found,details){received=Array.from(details,([name,rows])=>[name,rows.length]);}};
   const T={w:24,h:24,bands:[{tex:{}}],valid:[0,0],strip:P};
-  world.document={createElement:()=>AtriumPDF.recorder(1,1).canvas};
-  assert.ok(world.AtriumCanvasGPU.scrollText(I,st,doc,defs,P.o2,T,-1,0));
+  world.document={createElement:()=>WafflePDF.recorder(1,1).canvas};
+  assert.ok(world.WaffleCanvasGPU.scrollText(I,st,doc,defs,P.o2,T,-1,0));
   assert.deepEqual(measured,["Bottom"],"ordered free, via and footprint lands need no second geometry lookup");
   assert.deepEqual(received,[["Bottom",1]],"the entering footprint pad on the other layer still has its caption");
   layers.clear(); measured.length=0;
-  assert.ok(world.AtriumCanvasGPU.scrollText(I,st,doc,defs,P.o2,T,-2,0));
+  assert.ok(world.WaffleCanvasGPU.scrollText(I,st,doc,defs,P.o2,T,-2,0));
   assert.deepEqual(received,[["Top",2],["Multi",1],["Bottom",1]],"without ordered copper the separate painter receives every caption");
 }
 
 // WebGL2 reserves the largest unsigned index for primitive restart. The four
 // cover vertices are drawn separately and never enter the index buffer.
 {
-  const context=vm.createContext({AtriumPCBAppearance});
+  const context=vm.createContext({WafflePCBAppearance});
   vm.runInContext(gpuCode.replace(sceneExport,"{fanOf,render, damage, stats,"),context);
   let vertices, indices;
   const gl={ARRAY_BUFFER:1,ELEMENT_ARRAY_BUFFER:2,UNSIGNED_SHORT:5123,UNSIGNED_INT:5125,
@@ -790,7 +790,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
     bufferData(target,data){if(target===this.ARRAY_BUFFER) vertices=data; else indices=data;}};
   for(const [count,bytes] of [[6,2],[65535,2],[65536,4],[65537,4]]) {
     const outer=new Float32Array((count-3)*2), hole=[0,0,1,0,0,1];
-    const mesh=context.AtriumCanvasGPU.fanOf(gl,[outer,hole]);
+    const mesh=context.WaffleCanvasGPU.fanOf(gl,[outer,hole]);
     assert.equal(indices.BYTES_PER_ELEMENT,bytes,"choose the index width from the combined rings");
     assert.equal(mesh.indexType,bytes===2?gl.UNSIGNED_SHORT:gl.UNSIGNED_INT);
     assert.deepEqual(Array.from(indices.slice(-3)),[count-3,count-2,count-1],"last ring keeps its distinct indices");
@@ -801,7 +801,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   // In the invert stencil, paired interior edges disappear. The remaining
   // directed edges must trace each authored ring, including holes and islands.
   function checkBoundary(rings) {
-    const mesh=context.AtriumCanvasGPU.fanOf(gl,rings), edges=new Map();
+    const mesh=context.WaffleCanvasGPU.fanOf(gl,rings), edges=new Map();
     function edge(a,b,dir) {
       const key=Math.min(a,b)+"/"+Math.max(a,b);
       const count=(edges.get(key)||0)+Math.sign(b-a)*dir;
@@ -837,7 +837,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   // clipping behaviour even when the source number is a finite double.
   for (const bad of [NaN,1e50]) {
     const broken=ribbon.slice(); broken[0]=bad;
-    context.AtriumCanvasGPU.fanOf(gl,[broken]);
+    context.WaffleCanvasGPU.fanOf(gl,[broken]);
     assert.ok(!Number.isFinite(vertices[0]));
     for (let i=0;i<indices.length;i+=3) assert.equal(indices[i],0);
   }
@@ -850,10 +850,10 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   let inkChecks=0, paints=0, failing=false;
   const context=vm.createContext({
     navigator:{userAgent:"AppleWebKit"},
-    AtriumPCBAppearance:{...AtriumPCBAppearance,ink(...args){inkChecks++;return AtriumPCBAppearance.ink(...args);}},
+    WafflePCBAppearance:{...WafflePCBAppearance,ink(...args){inkChecks++;return WafflePCBAppearance.ink(...args);}},
     // The pour engine's API the coverage reads: rings, their boxes ([x0, y0, x1, y1] per ring), the
     // data's size and the key caches compare (the data text here, so an in-place edit is seen).
-    AtriumPCBPours:{contours:()=>rings,ringBoxes:()=>rings.flatMap(r=>{const x=r.filter((_,i)=>i%2===0),y=r.filter((_,i)=>i%2===1);return [Math.min(...x),Math.min(...y),Math.max(...x),Math.max(...y)];}),
+    WafflePCBPours:{contours:()=>rings,ringBoxes:()=>rings.flatMap(r=>{const x=r.filter((_,i)=>i%2===0),y=r.filter((_,i)=>i%2===1);return [Math.min(...x),Math.min(...y),Math.max(...x),Math.max(...y)];}),
       dataLength:r=>typeof r.data==="string"?r.data.length:0,dataKey:r=>r.data}
   });
   vm.runInContext(gpuCode.replace(sceneExport,"{pourCoverage, render, damage, stats,"),context);
@@ -864,7 +864,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   const I={canvas,ctx,worldToScreen:point=>point,boardTransform(){},drawBoard(){paints++;if(failing)throw Error("coverage painter failed");}};
   const list=[region], doc={pcbDrawing:{pours:list}}, defs=new Map(), c={pourSig:[]};
   const opts={layer:"Top"}, view={o2:opts,viewport:[0,0,W,H]};
-  const cover=x=>context.AtriumCanvasGPU.pourCoverage(I,st,doc,defs,opts,[x,0,1,false,W,H,1],view,list,null,c).get("Top");
+  const cover=x=>context.WaffleCanvasGPU.pourCoverage(I,st,doc,defs,opts,[x,0,1,false,W,H,1],view,list,null,c).get("Top");
   const prior=cover(0).regions[0];
   assert.equal(cover(1).regions[0],prior,"moving the camera reuses the same geometry record");
   assert.equal(inkChecks,0,"RGBA fallback does not inspect mask colours");
@@ -893,8 +893,8 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   const list=[region], doc={pcbDrawing:{pours:list}}, defs=new Map(), c={pourSig:[]};
   const opts={layer:"Top"}, view={o2:opts,viewport:[0,0,W,H]};
   // The pour engine's API the coverage reads (as in the block above): rings, their boxes and the data's size.
-  const context=vm.createContext({navigator:{userAgent:"AppleWebKit"},AtriumPCBAppearance,
-    AtriumPCBPours:{contours:()=>rings,ringBoxes:()=>rings.flatMap(r=>{const x=r.filter((_,i)=>i%2===0),y=r.filter((_,i)=>i%2===1);return [Math.min(...x),Math.min(...y),Math.max(...x),Math.max(...y)];}),
+  const context=vm.createContext({navigator:{userAgent:"AppleWebKit"},WafflePCBAppearance,
+    WafflePCBPours:{contours:()=>rings,ringBoxes:()=>rings.flatMap(r=>{const x=r.filter((_,i)=>i%2===0),y=r.filter((_,i)=>i%2===1);return [Math.min(...x),Math.min(...y),Math.max(...x),Math.max(...y)];}),
       dataLength:r=>typeof r.data==="string"?r.data.length:0,dataKey:r=>r.data}});
   vm.runInContext(gpuCode.replace(sceneExport,"{pourCoverage, render, damage, stats,"),context);
   let selectedTexture, shift=0, uploadFails=false, onPaint, paints=0;
@@ -925,7 +925,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
     }};
   const cover=x=>{
     shift=x;
-    return context.AtriumCanvasGPU.pourCoverage(I,st,doc,defs,opts,[x,0,1,false,W,H,1],view,list,null,c).get("Top");
+    return context.WaffleCanvasGPU.pourCoverage(I,st,doc,defs,opts,[x,0,1,false,W,H,1],view,list,null,c).get("Top");
   };
   const expected=x=>{
     const pixels=new Uint8Array(W*H);
@@ -963,12 +963,12 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
 {
   const {appFile}=require("../support/app-source-paths.cjs");
   let definitions=0, layerReads=0, orderedCopper=false;
-  const context=vm.createContext({AtriumUUID,AtriumResolvedLand,AtriumPCBText:{draw(g,shape){g.fillText(shape.text);}}});
+  const context=vm.createContext({WaffleUUID,WaffleResolvedLand,WafflePCBText:{draw(g,shape){g.fillText(shape.text);}}});
   vm.runInContext(fs.readFileSync(appFile("model.js"),"utf8"),context);
   vm.runInContext(fs.readFileSync(appFile("undo-store.js"),"utf8"),context);
   vm.runInContext(fs.readFileSync(appFile("pcb-appearance.js"),"utf8"),context);
-  const appearance=context.AtriumPCBAppearance;
-  context.AtriumPCBAppearance={...appearance,readDefinition(...args){
+  const appearance=context.WafflePCBAppearance;
+  context.WafflePCBAppearance={...appearance,readDefinition(...args){
     definitions++;return appearance.readDefinition(...args);
   },partTextLayers(...args){
     layerReads++;return appearance.partTextLayers(...args);
@@ -983,7 +983,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
     }},
     {get(o,key){return o[key]??(()=>{});}});
   const canvas={width:W,height:H,getContext:()=>ctx};ctx.canvas=canvas;
-  const I=context.AtriumCanvas.create(canvas).internals();
+  const I=context.WaffleCanvas.create(canvas).internals();
   I.worldToScreen=([x,y])=>[48+x*10,32+y*10];
   let bound;
   const gl={bindTexture(_,tex){bound=tex;},createTexture:()=>new Map(),deleteTexture(){},texStorage2D(){},texParameteri(){},pixelStorei(){},
@@ -991,7 +991,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   const layer=(name,text)=>({id:text,kind:"label",layer:name,text,x:0,y:0,size:1});
   const front=layer("Silk","front"), back=layer("Bottom silk","back"), hidden=layer("Hidden note","hidden");
   const part={id:"U",kind:"part",def:"fo",x:0,y:0,layer:"Top",showRef:false};
-  const items=[front,part,back,hidden], doc=context.Atrium.sheet("pcb","Layer plan");
+  const items=[front,part,back,hidden], doc=context.Waffle.sheet("pcb","Layer plan");
   doc.items=items;
   doc.pcbDrawing=vm.runInContext("({annotations:{}})",context);
   const shapes=[{kind:"path",points:[[9.5,0],[10,0],[9.5,1]],layer:"Mechanical 2",cutout:true}];
@@ -1003,7 +1003,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   const st={scene,gl,canvas,text:{},stats:{acc:{board:0,text:0}}};
   const opts={layer:"Top",hidden:new Set(["Hidden note"])}, cam=[0,0,10,false,W,H,1], viewport=[-15,-15,15,15];
   const V={active:"Top",items,o2:opts,viewport};
-  const text=context.AtriumCanvasGPU.textLayer(I,st,doc,defs,opts,cam,V,null);
+  const text=context.WaffleCanvasGPU.textLayer(I,st,doc,defs,opts,cam,V,null);
   assert.deepEqual(uploaded,[["front"],["back"],["cutout"]],"band order and the unlisted cutout match the ordinary painter");
   assert.equal(definitions,2,"one definition in the band plan and one during shared drawing setup");
   ink.length=0;
@@ -1015,7 +1015,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   // the current document and must be given back when that document loses its ink.
   const held = {}, vacant = {...V, items:[]}, farCam = [100, ...cam.slice(1)], freed = [];
   gl.deleteTexture = texture => { if (texture) freed.push(texture); };
-  const renderHeld = (at, scope) => context.AtriumCanvasGPU.textLayer(I,st,doc,defs,opts,at,scope,null,held);
+  const renderHeld = (at, scope) => context.WaffleCanvasGPU.textLayer(I,st,doc,defs,opts,at,scope,null,held);
   renderHeld(cam,V);
   const allocated = Array.from(held.bands, b=>b.tex);
   assert.ok(allocated.length>1 && allocated.every(Boolean));
@@ -1046,7 +1046,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   I.lodFor=()=>null;
   const slice=()=>{
     uploaded.length=0;
-    context.AtriumCanvasGPU.textLayer(I,st,doc,defs,opts,cam,V,null,text,area);
+    context.WaffleCanvasGPU.textLayer(I,st,doc,defs,opts,cam,V,null,text,area);
     return uploaded.flat();
   };
   const ordinary=slice();
@@ -1072,7 +1072,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
     const previous=st.stats.textUpload, before=st.stats[counter] || 0;
     uploaded.length=0;
     if(owner)st[owner]={T:target};
-    for(let y=0;y<H;y+=8)context.AtriumCanvasGPU.textLayer(I,st,doc,defs,opts,cam,V,null,target,[0,y,W,8]);
+    for(let y=0;y<H;y+=8)context.WaffleCanvasGPU.textLayer(I,st,doc,defs,opts,cam,V,null,target,[0,y,W,8]);
     if(owner)st[owner]=null;
     if(owner) {
       assert.equal(st.stats.textUpload,previous,"offscreen preparation cannot change the displayed frame's byte count");
@@ -1092,14 +1092,14 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
 
   // The active slice may reuse the viewport's layer scan, but not across drafts,
   // library replacement, late designator loading or a different viewport list.
-  const U=context.AtriumUndoStore, project=context.Atrium.project("Layer scan test"), history=[], future=[];
+  const U=context.WaffleUndoStore, project=context.Waffle.project("Layer scan test"), history=[], future=[];
   project.documents=[doc];
   project.library=[{...defs.get("fo"),id:"fo"}];
   defs.set("fo",project.library[0]);
   const target={key:null};
   st.textJob={T:target,V};
   const render=(scope=V,T=target,board=doc)=>{
-    context.AtriumCanvasGPU.textLayer(I,st,board,defs,opts,cam,scope,null,T,area);
+    context.WaffleCanvasGPU.textLayer(I,st,board,defs,opts,cam,scope,null,T,area);
     return Array.from(T.bands,b=>b.next);
   };
   const scans=(expected, reason, board=doc)=>{
@@ -1124,7 +1124,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   });
   scans(1,"the first verified row after a draft rebuilds the cleared snapshot");
 
-  const page=context.Atrium.sheet("pcb","Page loaded later");
+  const page=context.Waffle.sheet("pcb","Page loaded later");
   scans(2,"a foreign page cannot borrow the verified document snapshot",page);
   scans(1,"the original verified page can cache again");
   const beforePage=U.verifiedDocumentVersion(doc), beforePageLibrary=U.libraryVersion();
@@ -1151,9 +1151,9 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   U.reset();
   scans(2,"a reset without verification cannot inherit the previous scan");
   U.reset(project);
-  context.AtriumUndoStore={...U,verifiedDocumentVersion:board=>board===doc?0:null};
+  context.WaffleUndoStore={...U,verifiedDocumentVersion:board=>board===doc?0:null};
   scans(1,"a verified floor of zero qualifies");
-  context.AtriumUndoStore=U;
+  context.WaffleUndoStore=U;
   scans(1,"returning to the native store starts a new verified snapshot");
   const beforeMark=U.verifiedDocumentVersion(doc), mark=U.mark(project);
   assert.equal(U.verifiedDocumentVersion(doc),null);
@@ -1202,7 +1202,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   uploaded.length=0; render();
   assert.equal(layerReads-beforeAnnotationScan,1,"imported annotation metadata invalidates the owned scan");
   assert.ok(uploaded.flat().includes("U1"),"the updated imported annotation is painted");
-  const replacement=context.Atrium.project("Same document in a replacement project");
+  const replacement=context.Waffle.project("Same document in a replacement project");
   replacement.documents=[doc]; replacement.library=project.library;
   const beforeReplacement=U.documentVersions(doc), beforeReplacementScan=layerReads;
   U.mark(replacement);
@@ -1229,7 +1229,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   }
   uploaded.length=0;
   st.textJob={T:{key:null}};
-  context.AtriumCanvasGPU.textLayer(I,st,doc,defs,opts,cam,V,null,fresh.target,[0,24,W,8]);
+  context.WaffleCanvasGPU.textLayer(I,st,doc,defs,opts,cam,V,null,fresh.target,[0,24,W,8]);
   st.textJob=null;
   assert.ok(uploaded.length && uploaded.every(row=>!row.length),"a reused band explicitly clears stale rows");
   assert.ok(fresh.target.bands.every(b=>!b.tex?.get(32)?.length));
@@ -1240,13 +1240,13 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   const W=47,H=31, gtk={platform:"Linux aarch64",userAgent:"AppleWebKit/605.1 Safari/605.1"};
   for (const [navigator, direct] of [[gtk,true],[{...gtk,platform:"MacIntel"},false],
     [{...gtk,userAgent:"Android AppleWebKit/605.1"},false],[{userAgent:gtk.userAgent},false]]) {
-    const context=vm.createContext({AtriumPCBAppearance,AtriumCanvas:{webKitGTK:AtriumCanvas.webKitGTK},navigator});
+    const context=vm.createContext({WafflePCBAppearance,WaffleCanvas:{webKitGTK:WaffleCanvas.webKitGTK},navigator});
     vm.runInContext(gpuCode.replace(sceneExport,"{uploadCanvas, render, damage, stats,"),context);
     const area=[], transfers=[], stores=new Map(), data={};
     const canvas={width:W,height:H,getContext:()=>({getImageData(...rect){area.push(rect);return data;}})};
     const gl={ALPHA:1,RGBA:2,UNPACK_ALIGNMENT:3,UNPACK_FLIP_Y_WEBGL:4,bindTexture(){},
       pixelStorei(key,value){stores.set(key,value);},texSubImage2D(...args){transfers.push(args);}};
-    const upload=(...args)=>context.AtriumCanvasGPU.uploadCanvas(gl,{},canvas,...args);
+    const upload=(...args)=>context.WaffleCanvasGPU.uploadCanvas(gl,{},canvas,...args);
     upload(0,0,W,H,gl.ALPHA);
     assert.equal(transfers.at(-1).at(-1),direct?canvas:data,"full mask texture source");
     upload(2,4,7,9,gl.ALPHA);
@@ -1282,20 +1282,20 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
 }
 
 {
-  const vmLayerOrder = vm.createContext({AtriumPCBAppearance, AtriumSpatial});
+  const vmLayerOrder = vm.createContext({WafflePCBAppearance, WaffleSpatial});
   vm.runInContext(gpuCode.replace(sceneExport,"{scope, layerPlan, drawPasses, render, damage, stats,"),vmLayerOrder);
-  const {scope,layerPlan,drawPasses}=vmLayerOrder.AtriumCanvasGPU;
+  const {scope,layerPlan,drawPasses}=vmLayerOrder.WaffleCanvasGPU;
   const visible = ["Top", "Bottom", "Multi", "Mechanical 1", "Mechanical 2", "Silk"];
   const layers = new Map(visible.map(layer=>[layer,{layer,rep:{kind:"via",fromLayer:"Top",toLayer:"Bottom"}}]));
-  const board = Atrium.sheet("pcb","Single layer ordering"), defs = new Map();
+  const board = Waffle.sheet("pcb","Single layer ordering"), defs = new Map();
   const st = {scene:{layers,cache:{bounds:[-200,-100,200,100],rev:1,all:[]}},stats:{}};
   const order = ["Mechanical 2","Mechanical 1","Bottom","Silk","Multi","Top"];
   let calls = 0;
   const I = {query:()=>[],paintOrder(){calls++;return order;}};
   const cam = [0,0,8,true,400,320,2];
   const active = {layer:"Top"}, multi = layers.get("Multi").rep;
-  assert.ok(AtriumPCBAppearance.visible("Multi",multi,{...active,layerMode:"single"}));
-  assert.ok(!AtriumPCBAppearance.visible("Multi",{...multi,fromLayer:"Inner 1"},{...active,layerMode:"single"}));
+  assert.ok(WafflePCBAppearance.visible("Multi",multi,{...active,layerMode:"single"}));
+  assert.ok(!WafflePCBAppearance.visible("Multi",{...multi,fromLayer:"Inner 1"},{...active,layerMode:"single"}));
   const stored = {layer:"Top",bounds:[-1,-1,2,2]};
   board.pcbDrawing = {pours:[stored]};
   const preview = [stored,{layer:"Mechanical 2",bounds:[-2,-2,2,2]}];
@@ -1309,7 +1309,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
       assert.equal(calls,1,"the hidden mechanical pair never triggers single-layer order collection");
       assert.deepEqual(layersInOrder,["Multi","Top"],"spanning copper and the active layer keep their physical order");
       assert.equal(V.liveLayers,null,"a hidden preview pour cannot add a visible band");
-      assert.ok(!AtriumPCBAppearance.visible(opts.ghost.layer,opts.ghost,opts),"the ghost uses the same single-layer visibility");
+      assert.ok(!WafflePCBAppearance.visible(opts.ghost.layer,opts.ghost,opts),"the ghost uses the same single-layer visibility");
     } else {
       assert.equal(calls,layerMode==="all"?1:2,"tied visible layers still consult the reference painter");
       assert.ok(layersInOrder.indexOf("Mechanical 2")<layersInOrder.indexOf("Mechanical 1"),
@@ -1332,16 +1332,16 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
 // Keep the full pixel result when a band's new footprint is smaller or moves away.
 {
   require("../../app/pcb/pcb-draw.js");
-  const webKit=vm.createContext({AtriumPCBAppearance,AtriumResolvedLand,AtriumSpatial,navigator:{userAgent:"AppleWebKit"}});
+  const webKit=vm.createContext({WafflePCBAppearance,WaffleResolvedLand,WaffleSpatial,navigator:{userAgent:"AppleWebKit"}});
   vm.runInContext(gpuCode.replace(sceneExport,"{textLayer, L, render, damage, stats,"),webKit);
-  const {textLayer,L}=webKit.AtriumCanvasGPU;
+  const {textLayer,L}=webKit.WaffleCanvasGPU;
   let W=144,H=96;
-  const doc=Atrium.sheet("pcb","Text band uploads"),defs=new Map();
+  const doc=Waffle.sheet("pcb","Text band uploads"),defs=new Map();
   const label={id:"legend",kind:"label",layer:"Silk",text:"jÉ",size:.08,width:.002,x:0,y:0,angle:37,italic:true};
   const pad={...F4.pad,id:"land",kind:"pad",layer:"Top",net:"LONG_NET_NAME",x:0,y:0,w:6,h:3,drill:0};
   const line={id:"path",kind:"label",text:"Imported annotation",size:1.1,width:.2,layer:"Silk",x:1,y:1,
     points:[[-5,-4],[5,-4]]};
-  const rec=AtriumPDF.recorder(W,H), view=AtriumCanvas.create(rec.canvas);
+  const rec=WafflePDF.recorder(W,H), view=WaffleCanvas.create(rec.canvas);
   let scratch=new Uint8Array(W*H);
   const reads=[];
   let bound, drawCaption=false;
@@ -1436,7 +1436,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   } finally {rec.ctx.measureText=measure;}
   // The clipped WebKit slice uses real padText with a raster oracle for the platform glyph bounds.
   {
-    const U=AtriumUndoStore, project=Atrium.project("Caption slices");
+    const U=WaffleUndoStore, project=Waffle.project("Caption slices");
     project.documents=[doc];
     const parent={id:"P",kind:"part",def:"slices",x:0,y:0,angle:180,mirror:true,layer:"Bottom",showRef:false};
     defs.set(parent.def,{id:parent.def,footprint:{shapes:[],pads:[
@@ -1447,7 +1447,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
     project.library=[...defs.values()];
     doc.items=[parent];
     U.reset(project);
-    webKit.AtriumUndoStore=U;
+    webKit.WaffleUndoStore=U;
     const fonts={status:"loaded",ready:{},size:1};
     rec.canvas.ownerDocument={fonts};
     const previousPaint=rec.ctx.fillText;
@@ -1529,7 +1529,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
       assert.ok(fills.includes("short")&&!metrics.length,"a retired job cannot expose its caption map to direct or strip paint");
     } finally {
       U.reset();
-      delete webKit.AtriumUndoStore;
+      delete webKit.WaffleUndoStore;
       delete rec.canvas.ownerDocument;
       rec.ctx.fillText=previousPaint;
       rec.ctx.measureText=measure;
@@ -1542,14 +1542,14 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   const part={id:"P1",kind:"part",def:"legend",ref:"U1",refAt:[0,1],x:0,y:0,layer:"Top"};
   const shapes=[40,0,3,6].map((x,i)=>({kind:"text",layer:"Silk",text:"L"+i,x,y:0,size:.25}));
   defs.set(part.def,{id:part.def,footprint:{pads:[],shapes}});
-  const probed=[], drawn=[], {paintBox,draw}=AtriumPCBText;
+  const probed=[], drawn=[], {paintBox,draw}=WafflePCBText;
   try {
-    AtriumPCBText.paintBox=(item,...args)=>{probed.push(item.text);return paintBox(item,...args);};
-    AtriumPCBText.draw=(ctx,item,...args)=>{drawn.push(item.text);return draw(ctx,item,...args);};
+    WafflePCBText.paintBox=(item,...args)=>{probed.push(item.text);return paintBox(item,...args);};
+    WafflePCBText.draw=(ctx,item,...args)=>{drawn.push(item.text);return draw(ctx,item,...args);};
     paint(state(),[part],0,false,1,6);
     assert.deepEqual(drawn,["L0","L1","L2","L3","U1"],"every glyph still reaches the band painter");
     assert.deepEqual(probed,["L0","L1"],"an offscreen glyph is insufficient, but the first visible glyph proves occupancy for the whole band");
-  } finally { Object.assign(AtriumPCBText,{paintBox,draw}); }
+  } finally { Object.assign(WafflePCBText,{paintBox,draw}); }
   const keepout={id:"hatch",kind:"graphic",layer:"Silk",keepout:true,fill:true,closed:true,
     points:[[-1.3,-3],[1.2,-2.9],[1,-1.2],[-1.2,-1.1]]};
   const stroke=rec.ctx.stroke;
@@ -1654,14 +1654,14 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   // A real ordered Bottom layer requires batch fallback. An independent Silk
   // band can still crop its authored label and erase a moved or hidden inscription.
   {
-    const U=AtriumUndoStore, project=Atrium.project("Independent LOD bands");
+    const U=WaffleUndoStore, project=Waffle.project("Independent LOD bands");
     const silk={...label,x:-4}, bottom={...label,id:"bottom-label",layer:"Bottom",x:0,y:3};
     const track={id:"track",kind:"track",layer:"Bottom",points:[[-4,0],[4,0]],width:.3};
     const items=doc.items=[silk,bottom,track], history=[], future=[], st=state();
     project.documents=[doc];
-    const alpha=AtriumPCBAppearance.layerAlpha("Bottom");
+    const alpha=WafflePCBAppearance.layerAlpha("Bottom");
     try {
-      AtriumPCBAppearance.setLayerOpacity("Bottom",.5);
+      WafflePCBAppearance.setLayerOpacity("Bottom",.5);
       L(st.scene,"Bottom"); L(st.scene,"Top");
       const show=(hidden)=>paint(st,items,0,true,1.25,6,hidden,true);
       const render=()=>{reads.length=0;show();return Array.from(st.text.bands,b=>b.tex);};
@@ -1702,7 +1702,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
       assert.deepEqual(reads,[[0,0,W,H],[0,0,W,H]],"custom hooks retain the conservative LOD upload");
     } finally {
       view.internals().lodForce=undefined;
-      AtriumPCBAppearance.setLayerOpacity("Bottom",alpha);
+      WafflePCBAppearance.setLayerOpacity("Bottom",alpha);
       U.reset();
     }
   }
@@ -1732,7 +1732,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
       {number:"1",layer,x:pad[0],y:pad[1],angle:padAngle,w:1.8,h:1.1,drill:0,shape:"custom",poly:polygon},
       {number:"2",layer,x:ellipse[0],y:ellipse[1],angle:padAngle,w:1.7,h:.8,drill:0,shape:"ellipse"}
     ]}};
-    const project=Atrium.project("Raw reflected footprint",[def]), board=project.documents.find(d=>d.kind==="pcb");
+    const project=Waffle.project("Raw reflected footprint",[def]), board=project.documents.find(d=>d.kind==="pcb");
     board.items=[part]; board.outline=[[10,0],[32,0],[32,23],[10,23]];
     const defs=new Map([[def.id,def]]);
     const diskAt=worldAt(disk,mirror), ellipseAt=worldAt(ellipse,mirror);
@@ -1740,7 +1740,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
     const [arcStart,arcEnd]=points.map(world=>worldAt(world,mirror));
     const sceneInput={doc:board,defs,rev:1,all:board.items,byId:new Map([[part.id,part]])};
     const state={stats:{},parked:new Map(),gl:{}};
-    delete sandbox.AtriumNavHost.boardGeometry;
+    delete sandbox.WaffleNavHost.boardGeometry;
     const scene=gpu.update(state,sceneInput,layer), buffers=scene.layers.get(layer);
     const vertices=({f,stride,n})=>Array.from({length:n},(_,i)=>Array.from(f.subarray(i*stride,(i+1)*stride)));
     const triangle=vertices(buffers.ptri).map(p=>round(p.slice(0,2))).sort();
@@ -1763,7 +1763,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
       return {points,curve};
     };
     for(const batch of [false,true]) for(const flipped of [false,true]){
-      const rec=AtriumPDF.recorder(500,390), view=AtriumCanvas.create(rec.canvas);
+      const rec=WafflePDF.recorder(500,390), view=WaffleCanvas.create(rec.canvas);
       const ctx=rec.canvas.getContext("2d"), captions=[];
       const fillText=ctx.fillText.bind(ctx);
       ctx.fillText=(text,...args)=>{
@@ -1803,9 +1803,9 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   const part={id:"A",kind:"part",def:lib.id,x:12,y:10,angle,mirror:true,layer:"Bottom"};
   const label={...text,id:"F",kind:"label",x:part.x-x*Math.cos(a)-y*Math.sin(a),y:part.y-x*Math.sin(a)+y*Math.cos(a),angle:50};
   function strokes(item,flipped) {
-    const doc=Atrium.sheet("pcb","Footprint text pose");
+    const doc=Waffle.sheet("pcb","Footprint text pose");
     doc.items=[item];
-    const rec=AtriumPDF.recorder(400,300), view=AtriumCanvas.create(rec.canvas);
+    const rec=WafflePDF.recorder(400,300), view=WaffleCanvas.create(rec.canvas);
     view.restoreCamera({cx:10,cy:9,scale:26,referenceScale:26,flipped});
     view.render(doc,defs,{layer,layerMode:"single",grid:false,origin:false,showUnrouted:false,noReuse:true,
       recordLayer:name=>rec.setLayer(name?{id:name,name}:null)});
@@ -1819,7 +1819,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
 }
 
 {
-  const strips = AtriumCanvas.create(AtriumPDF.recorder(100, 80).canvas).internals().exposedPanStrips;
+  const strips = WaffleCanvas.create(WafflePDF.recorder(100, 80).canvas).internals().exposedPanStrips;
   const fresh = (W, H, cx, cy) => {
     const rw = Math.max(0, Math.min(W, W + cx) - Math.max(0, cx));
     const rh = Math.max(0, Math.min(H, H + cy) - Math.max(0, cy));
@@ -1847,17 +1847,17 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
 }
 
 {
-  const W=192,H=128, made=[], uploads=[], view=AtriumCanvas.create(AtriumPDF.recorder(W,H).canvas);
+  const W=192,H=128, made=[], uploads=[], view=WaffleCanvas.create(WafflePDF.recorder(W,H).canvas);
   view.resized({width:W,height:H});
   const I=view.internals(), opts={layer:"Top"}, defs=new Map(), label={kind:"label"};
   I.query=()=>[label];
   const live=()=>made.filter(c=>c.width>1 || c.height>1);
   const area=()=>live().reduce((n,c)=>n+c.width*c.height,0);
   let peak=0, deleted=0, time=0, resizes=0;
-  const webKit=vm.createContext({AtriumPCBAppearance,AtriumCanvas,navigator:{userAgent:"AppleWebKit"},performance:{now:()=>time},
+  const webKit=vm.createContext({WafflePCBAppearance,WaffleCanvas,navigator:{userAgent:"AppleWebKit"},performance:{now:()=>time},
     setTimeout:()=>1,clearTimeout(){},requestAnimationFrame:()=>2,cancelAnimationFrame(){},
     document:{createElement(){
-      const {ctx}=AtriumPDF.recorder(1,1);
+      const {ctx}=WafflePDF.recorder(1,1);
       let width=1,height=1;
       const c={
         get width(){return width;}, set width(w){width=w;resizes++;peak=Math.max(peak,area());},
@@ -1873,7 +1873,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
     }}
   });
   vm.runInContext(gpuCode.replace(sceneExport,"{scrollText, afterMove, freeViewport, place, listen, views, render, damage, stats,"),webKit);
-  const {scrollText,afterMove,freeViewport,place,listen,views}=webKit.AtriumCanvasGPU;
+  const {scrollText,afterMove,freeViewport,place,listen,views}=webKit.WaffleCanvasGPU;
   const gl={RGBA:1,bindTexture(){},pixelStorei(){},deleteTexture(){deleted++;},
     texSubImage2D(_,level,x,bottom,w,h,format,type,ink){
       assert.deepEqual([ink.w,ink.h],[w,h],"the painted strip is uploaded");
@@ -1974,7 +1974,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   // artwork. Test both a measured ink bound and a texture with unknown contents.
   for (const dpr of [1, 2]) for (const known of [true, false]) {
     const W = 24*dpr, H = 18*dpr, uploads = [];
-    const view = AtriumCanvas.create(AtriumPDF.recorder(24,18).canvas);
+    const view = WaffleCanvas.create(WafflePDF.recorder(24,18).canvas);
     view.resized({width:24,height:18});
     view.setFlipped(dpr === 2);
     const I = view.internals(), cam = I.cam(), origin = I.worldToScreen([0,0]);
@@ -1989,7 +1989,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
     }
     const texels = new Uint8Array(W*H);
     for (let y=0;y<H;y++) for (let x=0;x<W;x++) texels[y*W+x] = ink(x,y) ? 255 : 0;
-    const sandbox = vm.createContext({AtriumPCBAppearance,AtriumCanvas,
+    const sandbox = vm.createContext({WafflePCBAppearance,WaffleCanvas,
       navigator:{userAgent:dpr === 1 ? "AppleWebKit" : "Chrome/140"},
       document:{createElement(){
         let top, left, width, height, data;
@@ -2027,7 +2027,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
       uploads.length=0;
       const before=state.stats.textUpload;
       const nx=x*dpr, ny=y*dpr;
-      assert.ok(sandbox.AtriumCanvasGPU.scrollText(I,state,board,new Map(),{layer:"Top"},T,-nx,-ny));
+      assert.ok(sandbox.WaffleCanvasGPU.scrollText(I,state,board,new Map(),{layer:"Top"},T,-nx,-ny));
       for (let j=0;j<H;j++) for(let k=0;k<W;k++)
         assert.equal(texels[mod(ny+j,H)*W+mod(nx+k,W)],ink(nx+k,ny+j)?255:0,
           `physical texture matches authored pixels at DPR ${dpr}, ${x}/${y}, pixel ${k}/${j}`);
@@ -2093,18 +2093,18 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
     }
   };
   const errors = [], env = {
-    AtriumPCBAppearance, performance:{now:() => time}, setTimeout:schedule, clearTimeout:cancel,
+    WafflePCBAppearance, performance:{now:() => time}, setTimeout:schedule, clearTimeout:cancel,
     requestAnimationFrame:callback => schedule(callback,8), cancelAnimationFrame:cancel,
-    AtriumCanvas:{resizeBacking(canvas,width,height) { Object.assign(canvas,{width,height}); }},
-    AtriumCanvasGPUPref:{decision:() => ({use:true})},
-    AtriumPower:{visible:() => !paused,onChange(callback) { onPower = callback; }},
-    AtriumIdle:{idle(callback) { return schedule(() => callback({didTimeout:false}),1); }, cancel,
+    WaffleCanvas:{resizeBacking(canvas,width,height) { Object.assign(canvas,{width,height}); }},
+    WaffleCanvasGPUPref:{decision:() => ({use:true})},
+    WafflePower:{visible:() => !paused,onChange(callback) { onPower = callback; }},
+    WaffleIdle:{idle(callback) { return schedule(() => callback({didTimeout:false}),1); }, cancel,
       sampleFrame(callback) { return schedule(callback,8); }, cancelSample:cancel}
   };
   const vmMemory = vm.createContext(env);
   vm.runInContext(gpuCode.replace(sceneExport,
     "{render, damage, stats, views, memory, queueDriverMemoryProbe, listen,"),vmMemory);
-  const memoryGPU = vmMemory.AtriumCanvasGPU;
+  const memoryGPU = vmMemory.WaffleCanvasGPU;
   function newState() {
     state = {shown:true,lost:false,losses:0,checkMemory:false,driverMemoryEpoch:0,commandEpoch:0,
       canvas:{width:360,height:260,style:{},addEventListener(name,handler) { listeners.set(name,handler); }},
@@ -2123,11 +2123,11 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   gl.deleteTexture = tex => freedBands.push(tex);
   state.text = {key:"empty",empty:true,w:360,h:260,bands:[{tex:coldBand}]};
   state.checkMemory = true;
-  vmMemory.__atriumGpuCapMB = .5;
+  vmMemory.__waffleGpuCapMB = .5;
   assert.ok(memoryGPU.memory(input,state,board),"a camera with no artwork gives up its warm texture before GPU fallback");
   assert.deepEqual(freedBands,[coldBand]);
   assert.equal(state.over,undefined);
-  delete vmMemory.__atriumGpuCapMB;
+  delete vmMemory.__waffleGpuCapMB;
 
   newState();
   sync = false;
@@ -2193,7 +2193,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   assert.equal(state.over?.reason,"the GPU could not complete its memory check");
   assert.equal(state.stats.driverMemoryChecks,0,"a missing fence never authorizes getError");
 
-  newState(); vmMemory.__atriumGpuCapMB = .000001;
+  newState(); vmMemory.__waffleGpuCapMB = .000001;
   paint(true);
   assert.match(state.over?.reason,/GPU memory \(limit/,"the estimated cap rejects synchronously");
   assert.equal(tasks.size,0);
@@ -2238,8 +2238,8 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
     order.push(I.name);
   }
   const fixture = {
-    AtriumPCBAppearance, performance:{now() { clockReads++; return time; }},
-    AtriumCanvasGPUPref:{decision:() => ({use:true})},
+    WafflePCBAppearance, performance:{now() { clockReads++; return time; }},
+    WaffleCanvasGPUPref:{decision:() => ({use:true})},
     setTimeout(run,delay) {
       const depth=running?.kind==="timer" ? running.depth+1 : 0;
       return task(run,time+Math.max(depth>=5?4:.25,delay),"timer",depth);
@@ -2259,10 +2259,10 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
       },close(){}};
     },
 
-    AtriumIdle:{sampleFrame:run => task(() => run(time), Math.max(time+displayDelay,period*(1+Math.floor(time/period+.00001))), "display"),
+    WaffleIdle:{sampleFrame:run => task(() => run(time), Math.max(time+displayDelay,period*(1+Math.floor(time/period+.00001))), "display"),
       cancelSample:id => tasks.delete(id)},
-    AtriumPower:{visible:() => !hidden, efficient:() => efficient, onChange:run => { onPower = run; }},
-    AtriumCanvas:{resizeBacking(c,w,h) {
+    WafflePower:{visible:() => !hidden, efficient:() => efficient, onChange:run => { onPower = run; }},
+    WaffleCanvas:{resizeBacking(c,w,h) {
       backingSizes++;
       if (c.width!==w || c.height!==h) fullBackings++;
       if (c.height>h) c.height=h;
@@ -2306,7 +2306,7 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
     "  const realScope = scope; ({scope, textLayer, pourCoverage, copyCanvas, draw} = globalThis);\n" +
     "  const settleAfterMove = afterMove; place = memory = () => true; update = afterMove = queueDriverMemoryProbe = () => {};\n" +
     "  return Object.freeze({render, damage, stats, views, textSlices, wideLayers, scheduleWide, wideFits, freeWide, releaseCanvas, covers, settleAfterMove, realScope,"), sliceVM);
-  const slices = sliceVM.AtriumCanvasGPU;
+  const slices = sliceVM.WaffleCanvasGPU;
   function viewForSlices(name, wide = false, height = 80) {
     const cam = [0, 0, 1, false, 200, height, 1], canvas = {width:200,height,isConnected:true}, deleted = [];
     const ctx = {canvas, save() {}, restore() {}, setTransform() {}, drawImage(overlay) { shownOverlays.push(overlay); }};
@@ -2327,7 +2327,7 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   }
 
   const stageRows = [];
-  sliceVM.AtriumDiagnostics = {performance:{rendererStages:true, rendererStageEpoch:1, renderStage(name, ms) { stageRows.push([name,ms]); }}};
+  sliceVM.WaffleDiagnostics = {performance:{rendererStages:true, rendererStageEpoch:1, renderStage(name, ms) { stageRows.push([name,ms]); }}};
   const wide = viewForSlices("wide", true), exact = viewForSlices("exact");
   wide.start(); exact.start();
   assert.equal(tasks.size, 1, "views subscribe to one display clock");
@@ -2338,9 +2338,9 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
     assert.ok(samples.length > 1 && samples.every(([,ms]) => ms > 0));
     assert.equal(samples.reduce((sum,[,ms]) => sum + ms, 0), 10);
   }
-  sliceVM.AtriumDiagnostics.performance.rendererStages = false;
-  sliceVM.AtriumDiagnostics.performance.rendererStageEpoch = 0;
-  sliceVM.AtriumDiagnostics.performance.renderStage = () => assert.fail("ordinary operation must skip detailed row recording");
+  sliceVM.WaffleDiagnostics.performance.rendererStages = false;
+  sliceVM.WaffleDiagnostics.performance.rendererStageEpoch = 0;
+  sliceVM.WaffleDiagnostics.performance.renderStage = () => assert.fail("ordinary operation must skip detailed row recording");
   const peak = Math.max(...perFrame.values());
   const foreground=worked.filter(task=>task.exact);
   const maxTask=Math.max(...foreground.map(task=>task.ms));
@@ -2401,7 +2401,7 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
       const previous=cam.slice(0,3);cam.splice(0,3,cx,cy,scale);
       try {return run();} finally {cam.splice(0,3,...previous);}
     };
-    sliceVM.AtriumSpatial={};
+    sliceVM.WaffleSpatial={};
     const visible=opts=>slices.realScope(I,st,board,defs,opts||{},cam,pours);
     const hidden={routePreview:{hidden:[track.id]}}, present=[];
     const job=(opts,target,at=cam.slice())=>{
@@ -2431,7 +2431,7 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
     assert.equal(present.length,2,"cancelled results never publish");
     assert.equal(tasks.size,0);
     slices.views.delete(I);
-    delete sliceVM.AtriumSpatial;
+    delete sliceVM.WaffleSpatial;
     time=checkpoint;
   }
 
@@ -2525,7 +2525,7 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
     // A deterministic delivery delay stays separate from row work and stops at the recorder boundary.
     const source=fs.readFileSync(path.join(__dirname,"../../app/checks/performance-diagnostics.js"),"utf8");
     vm.runInContext(source,sliceVM);
-    const diagnostics=sliceVM.AtriumDiagnostics=sliceVM.AtriumPerformanceDiagnostics;
+    const diagnostics=sliceVM.WaffleDiagnostics=sliceVM.WafflePerformanceDiagnostics;
     const stage=name=>diagnostics.performanceSnapshot().rows.find(row=>row.operation===name);
     const waitStage=()=>stage("stationary-text-dispatch"), waits=()=>waitStage()?.counts.completed||0;
     const ordinary=diagnostics.startPerformance();
@@ -2634,14 +2634,14 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
       return canvas;
     };
     const ctx = vm.createContext({...fixture,navigator:{userAgent:ua,platform},
-      AtriumPower:{visible:()=>!hidden},
-      AtriumCanvas:{webKitGTK:AtriumCanvas.webKitGTK,resizeBacking(c,w,h){if(c.width!==w)c.width=w;if(c.height!==h)c.height=h;}},
+      WafflePower:{visible:()=>!hidden},
+      WaffleCanvas:{webKitGTK:WaffleCanvas.webKitGTK,resizeBacking(c,w,h){if(c.width!==w)c.width=w;if(c.height!==h)c.height=h;}},
       pourCoverage(I){I.onCoverage?.();}
     });
     vm.runInContext(gpuCode.replace("  return Object.freeze("+sceneExport,
       "  ({scope, textLayer, pourCoverage} = globalThis); memory = queueDriverMemoryProbe = () => true;\n" +
       "  return Object.freeze({render, damage, stats, views, textSlices, restorePixels, bytesOf,"),ctx);
-    const api = ctx.AtriumCanvasGPU, canvas = canvasForRows(200,240), camera = [0,0,1,false,200,240,1];
+    const api = ctx.WaffleCanvasGPU, canvas = canvasForRows(200,240), camera = [0,0,1,false,200,240,1];
     const overlay = Uint8Array.from(canvas.rows,(_,i)=>i%19 ? 0 : 207);
     let done = 0, repaints = 0;
     const zero={glCap:0,stride:0}, gl = {deleteTexture(){}};
@@ -2764,17 +2764,17 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
       I.onRows=rows;
       identical();
 
-      ctx.__atriumGpuCapMB=(framebuffer.width * framebuffer.height * 4 + rasterBytes) / 1048576;
+      ctx.__waffleGpuCapMB=(framebuffer.width * framebuffer.height * 4 + rasterBytes) / 1048576;
       start();firstRows();
       assert.notEqual(lastRaster,canvas,"one large framebuffer and one view-size raster fit their combined budget");
       api.pause(I);
       identical();
 
-      ctx.__atriumGpuCapMB=.25;
+      ctx.__waffleGpuCapMB=.25;
       start();firstRows();
       assert.equal(lastRaster,canvas,"insufficient headroom uses the already-admitted attached path");
       api.pause(I);
-      delete ctx.__atriumGpuCapMB;
+      delete ctx.__waffleGpuCapMB;
       identical();
 
       denyFullContext=true;
@@ -2881,11 +2881,11 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
     ${sourceRange("  function cameraFrame(", "  // Preserve first-contact")}
     return {cameraFrame, cameraEnd:typeof cameraEnd==="function"?cameraEnd:undefined, repaint:moving=>paneRepaint(pane,moving)};
   }`,sliceVM);
-  const canvasStub = sliceVM.AtriumCanvas;
-  sliceVM.Atrium = Atrium;
+  const canvasStub = sliceVM.WaffleCanvas;
+  sliceVM.Waffle = Waffle;
   vm.runInContext(fs.readFileSync(appFile("canvas/canvas.js"),"utf8"),sliceVM);
-  const createView = sliceVM.AtriumCanvas.create;
-  sliceVM.AtriumCanvas = canvasStub;
+  const createView = sliceVM.WaffleCanvas.create;
+  sliceVM.WaffleCanvas = canvasStub;
   for (const kind of ["queued movement", "programmatic camera", "unowned motion", "changed revision"]) {
     const job = viewForSlices(kind), pane = {view:createView(job.I.canvas), version:0};
     const {view} = pane, settle = view.settle;
@@ -2915,8 +2915,8 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
     const job=viewForSlices("finish editor "+kind), paints=[];
     job.I.canvas.getBoundingClientRect=()=>({width:200,height:80});
     const view=createView(job.I.canvas), pane={view,version:0};
-    const current = sliceVM.AtriumCanvasGPU;
-    sliceVM.AtriumCanvasGPU = {
+    const current = sliceVM.WaffleCanvasGPU;
+    sliceVM.WaffleCanvasGPU = {
       render:(_I,_doc,_defs,_opts,gesture)=>{paints.push(gesture);return true;},
       finishMove:slices.finishMove
     };
@@ -2942,7 +2942,7 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
     } finally {
       slices.views.delete(internals);
       slices.views.delete(job.I);
-      sliceVM.AtriumCanvasGPU=current;
+      sliceVM.WaffleCanvasGPU=current;
     }
   }
   for (const kind of ["signal", "ordinary", "covered", "paused", "hidden"]) {
@@ -2982,10 +2982,10 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   sliceVM.TextDecoder = TextDecoder;
   sliceVM.atob = atob;
   sliceVM.btoa = btoa;
-  sliceVM.AtriumIdle.idle = run => task(() => run({timeRemaining:()=>6}), time + .25);
+  sliceVM.WaffleIdle.idle = run => task(() => run({timeRemaining:()=>6}), time + .25);
   vm.runInContext(fs.readFileSync(appFile("core/base64.js"),"utf8"),sliceVM);
   vm.runInContext(fs.readFileSync(appFile("pcb/pcb-pours.js"),"utf8"),sliceVM);
-  const pours = sliceVM.AtriumPCBPours;
+  const pours = sliceVM.WafflePCBPours;
   // A ring of its own per case: the pour engine builds a level at once for runs another region already has it for.
   const ringOf = r => Array.from({length:1800},(_,n)=>[r*Math.cos(n*Math.PI/900),r*Math.sin(n*Math.PI/900)]);
   let radius = 20;
@@ -2996,7 +2996,7 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
     const view = {internals:()=>I,settle(){}};
     let redraws = 0;
     const panes = kind==="split" ? [active,{}] : [active];
-    const host = sliceVM.AtriumNavHost = hostForLOD({view,panes,activePane:active,schedule(){redraws++;}});
+    const host = sliceVM.WaffleNavHost = hostForLOD({view,panes,activePane:active,schedule(){redraws++;}});
     if (kind==="2D") slices.views.delete(I);
     else if (kind!=="stationary") slices.settleAfterMove(I,st,board,new Map(),{},[],false,true);
     const region = pours.region([ringOf(radius++)],"Top","GND");
@@ -3209,8 +3209,8 @@ function renderStageAttribution() {
     fs.readFileSync(path.join(__dirname, "../../app/checks", file), "utf8")).join("\n");
   function rendererContext(userAgent, realText = false) {
     const context = vm.createContext({
-      AtriumPCBAppearance, AtriumResolvedLand, AtriumCanvasGPUPref:{decision:() => ({use:true})}, stageLeaves:leaf,
-      navigator:{userAgent}, AtriumPCBPours:{},
+      WafflePCBAppearance, WaffleResolvedLand, WaffleCanvasGPUPref:{decision:() => ({use:true})}, stageLeaves:leaf,
+      navigator:{userAgent}, WafflePCBPours:{},
       performance:{now() { clockReads++; return elapsed; }}, clearTimeout:cancel => cancel()
     });
     vm.runInContext(diagnostics, context);
@@ -3223,7 +3223,7 @@ function renderStageAttribution() {
   const doc = {...board,pcbDrawing:{pours:list}}, cache = {doc,rev:1,pourSig:"fixture"};
   const defs = new Map(), frame = {pours:list};
   function capture(kind, mode, {rejectStrip = false, cacheHit = false, direct = false, wires = true, speculative = false, realText = false} = {}) {
-    const {AtriumDiagnostics:D, AtriumCanvasGPU:renderer} = realText ? (direct ? chromiumText : webKitText) : (direct ? chromium : webKit);
+    const {WaffleDiagnostics:D, WaffleCanvasGPU:renderer} = realText ? (direct ? chromiumText : webKitText) : (direct ? chromium : webKit);
     const opts = {reuseBase:true, showUnrouted:wires};
     const readback = {};
     sameScaleCopy = kind === "copy";
@@ -3382,8 +3382,8 @@ renderStageAttribution();
       order.push(moving ? "gpu wires" : "geometry");
     }
   };
-  const context = vm.createContext({AtriumPCBAppearance, leaf,
-    AtriumCanvasGPUPref:{decision:() => ({use:true})},
+  const context = vm.createContext({WafflePCBAppearance, leaf,
+    WaffleCanvasGPUPref:{decision:() => ({use:true})},
     setTimeout(run, delay) { timers.set(++next,{run,delay}); return next; },
     clearTimeout(id) { timers.delete(id); }
   });
@@ -3394,7 +3394,7 @@ renderStageAttribution();
     code = code.replace(declaration,"$1 return G.leaf." + name + "(...arguments);");
   }
   vm.runInContext(code,context);
-  const R = context.AtriumCanvasGPU, doc = {...board}, cache = {doc,rev:1}, cam = [0,0,1,false,200,80,1];
+  const R = context.WaffleCanvasGPU, doc = {...board}, cache = {doc,rev:1}, cam = [0,0,1,false,200,80,1];
   const I = {canvas:{width:200,height:80,isConnected:true,style:{}},cache,cam:() => cam,sync:() => cache,
     ctx:{setTransform() {},clearRect() {}}, boardTransform() {},
     drawBoard() { order.push("world"); }, paintTop() { order.push("tools"); },
@@ -3464,8 +3464,8 @@ async function frameCounterBurst() {
     }};
   const benchView = {internals:()=>I, moving() {}, render() {}};
   const probeContext = vm.createContext({
-    AtriumCanvasGPU:gpu, performance:{now:()=>0}, WheelEvent:class {},
-    AtriumNavHost:{view:()=>benchView, canvas:()=>canvas, doc:()=>({items:[]}), project:()=>({documents:[]})},
+    WaffleCanvasGPU:gpu, performance:{now:()=>0}, WheelEvent:class {},
+    WaffleNavHost:{view:()=>benchView, canvas:()=>canvas, doc:()=>({items:[]}), project:()=>({documents:[]})},
     window:{__rawTimeout:run=>run(), __requireBoardAt() {}, __work:[]}
   });
   const measure = vm.runInContext("(" + measureZoomSettle + ")", probeContext);
@@ -3483,7 +3483,7 @@ done.catch(error => { console.error(error); process.exitCode = 1; });
   // invalidation. Drive the real resolver with the committed Undo journal.
   require("../support/3d-geometry.cjs");
   require("../../app/history/undo-store.js");
-  const A = Atrium, R = AtriumResolvedGeometry, U = AtriumUndoStore, P = AtriumPCBPours;
+  const A = Waffle, R = WaffleResolvedGeometry, U = WaffleUndoStore, P = WafflePCBPours;
   const project = A.project("Stored copper damage");
   const doc = project.documents.find(d => d.kind === "pcb");
   doc.outline = [[0,0],[100,0],[100,100],[0,100]];

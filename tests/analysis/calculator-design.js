@@ -6,7 +6,7 @@ module.exports = function calculatorDesign() {
       pins:names.map((name,i)=>({number:String(i+1),name,x:i*5-5,y:0}))}};
   }
   const library = [def("reg","Voltage regulator",["VIN","VOUT","FB","GND"]),def("res","Resistor",["1","2"]),def("cap","Capacitor",["1","2"])];
-  const p = Atrium.project("Calculator bench",library), [s,b] = p.documents;
+  const p = Waffle.project("Calculator bench",library), [s,b] = p.documents;
   s.id = "sheet"; b.id = "board"; p.units = "mil";
   const fixtures = [
     ["U9","reg","",["IN","OUT_LOCAL","SENSE_X","RETURN_LOCAL"]],
@@ -18,21 +18,21 @@ module.exports = function calculatorDesign() {
     const d = library.find(d=>d.id===kind), part = {id:ref,kind:"part",ref,def:kind,value,x:20+i%4*30,y:20+Math.floor(i/4)*30,angle:0,pinNets:{}};
     if (ref === "U9") part.parameters = {Vref:"800 mV"};
     s.items.push(part);
-    Atrium.pins(part,d,"schematic").forEach((pin,n)=>s.items.push({id:ref+"-pin-"+n,kind:"netlabel",text:nets[n],x:pin.at[0],y:pin.at[1]}));
+    Waffle.pins(part,d,"schematic").forEach((pin,n)=>s.items.push({id:ref+"-pin-"+n,kind:"netlabel",text:nets[n],x:pin.at[0],y:pin.at[1]}));
   });
   s.items.push({id:"clk-label",kind:"netlabel",text:"CLOCK",x:140,y:45});
   s.items.push({id:"profile-label",kind:"netlabel",text:"FROM_DIRECTIVE",x:160,y:45,impedance:{profile:"clock50"}});
-  b.stackup = AtriumStackup.preset(4);
+  b.stackup = WaffleStackup.preset(4);
   b.stackup.impedanceProfiles = [
     {id:"clock50",name:"Clock 50",type:"single",target:50,tolerance:10,layers:{Top:{enabled:true,width:.22}}},
     {id:"data90",name:"Data 90",type:"diff",target:90,tolerance:10,layers:{Top:{enabled:true,gap:.18,width:.24}}}
   ];
-  const rules = AtriumRules.create();
+  const rules = WaffleRules.create();
   const width = rules.list.find(r=>r.type==="width");
   Object.assign(width,{scope:{kind:"net",value:"CLOCK"},impedanceProfile:"clock50"});
   Object.assign(rules.list.find(r=>r.type==="diffPairsRouting"),{id:"pair-rule",type:"diffPairsRouting",name:"Data routing",comment:"",enabled:true,priority:1,scope:{kind:"diffpair",value:"DATA"},
     widthMin:.1,widthPreferred:.2,widthMax:.8,gapMin:.12,gapPreferred:.18,gapMax:.3,maxUncoupled:3,layers:{},impedanceProfile:"data90"});
-  AtriumRules.store(b,p,rules);
+  WaffleRules.store(b,p,rules);
   p.signals = {version:1,signals:[{id:"data",name:"DATA",kind:"diff",legs:[{polarity:1,nets:["D_P"]},{polarity:-1,nets:["D_N"]}]}],tags:[{name:"Fast",impedance:{profile:"clock50"}}],nets:{FROM_TAG:{tags:["Fast"]}}};
   b.outline = [[0,0],[100,0],[100,65],[0,65]];
   for (const [id,net,y,width] of [["clock","CLOCK",10,.11],["positive","D_P",18,.17],["negative","D_N",18.35,.17],["spare","SPARE",30,.32]]) {

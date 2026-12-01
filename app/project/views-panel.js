@@ -2,11 +2,11 @@
 // Views panel: one dock panel with
 // a Saved views tab (butter.savedViews) and a Slides tab (butter.slides). Both present through the
 // documents family's one presentation mode, step with its one pager and preview with its one strip.
-globalThis.AtriumViewsPanel = (() => {
-  const G = globalThis, F = () => G.AtriumDocsFamily;
-  const enabled = feature => G.AtriumButter?.state(feature)?.enabled === true;
-  const read = (id, args = {}) => G.AtriumButter.run(id, args, {mode: "read"}).then(r => r.result);
-  const write = (id, args = {}) => G.AtriumButterEditor.apply(id, args).then(r => r.result);
+globalThis.WaffleViewsPanel = (() => {
+  const G = globalThis, F = () => G.WaffleDocsFamily;
+  const enabled = feature => G.WaffleButter?.state(feature)?.enabled === true;
+  const read = (id, args = {}) => G.WaffleButter.run(id, args, {mode: "read"}).then(r => r.result);
+  const write = (id, args = {}) => G.WaffleButterEditor.apply(id, args).then(r => r.result);
   const PAGE = 50, KIND_ICON = {schematic: "schematic", pcb: "board", drawing: "drawing", panel: "board"};
   let K, host, panel, tabs, frame = 0, tab = "views", closing = false;
   const ui = {};
@@ -18,9 +18,9 @@ globalThis.AtriumViewsPanel = (() => {
   // ------------------------------------------------------------------ shell
   async function open(which) {
     if (!enabled("savedViews") && !enabled("slides")) return false;
-    K = G.AtriumUIKit || await G.AtriumLazy.need("AtriumUIKit");
-    if (!G.AtriumHistoryArtwork) await G.AtriumLazy.need("AtriumHistoryArtwork").catch(() => {});
-    host = G.AtriumNavHost;
+    K = G.WaffleUIKit || await G.WaffleLazy.need("WaffleUIKit");
+    if (!G.WaffleHistoryArtwork) await G.WaffleLazy.need("WaffleHistoryArtwork").catch(() => {});
+    host = G.WaffleNavHost;
     if (!panel) build();
     choose(which || (enabled(tab === "views" ? "savedViews" : "slides") ? tab : enabled("savedViews") ? "views" : "slides"));
     panel.hidden = false;
@@ -43,7 +43,7 @@ globalThis.AtriumViewsPanel = (() => {
     panel.append(head, tabs, ui.views.pane, ui.slides.pane);
     (document.getElementById("properties") || document.body).append(panel);
     const spec = {id: "views", title, element: panel, area: "right", action: "views-panel"};
-    if (G.AtriumDock?.register) G.AtriumDock.register(spec); else (G.AtriumDockPending ||= []).push(spec);
+    if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
     host.on?.("change", schedule); host.on?.("document", schedule);
   }
   function choose(id, repaint = true) {
@@ -67,18 +67,18 @@ globalThis.AtriumViewsPanel = (() => {
     } catch (error) { showNotice(tab === "views" ? views : slides, {tone: "danger", text: error.message}); }
   }
   const docOf = id => host.docById?.(id) || host.documentRefs?.().find(d => d.id === id) || null;
-  const toast = (text, kind) => G.AtriumToast?.show(text, {kind});
+  const toast = (text, kind) => G.WaffleToast?.show(text, {kind});
   // The list's keymap command for this keydown (lazy.js LIST_COMMANDS, focus "views" or "slides"):
   // its action, "" for a key repeat it ignores, or null when the key is not one of the list's.
   const viewFocus = {focus: "views", kind: "schematic"}, slideFocus = {focus: "slides", kind: "schematic"};
   function listAction(e, state) {
     state.kind = host.doc?.()?.kind || "schematic";
-    const rec = G.AtriumKeymap?.focusBinding?.(e, state);
+    const rec = G.WaffleKeymap?.focusBinding?.(e, state);
     if (!rec) return null;
     e.preventDefault();
     return !e.repeat || rec.repeatable ? rec.command.action : "";
   }
-  // AtriumContextMenu entries: enabled unless said otherwise; a submenu is {sub, items}.
+  // WaffleContextMenu entries: enabled unless said otherwise; a submenu is {sub, items}.
   // `action` names a list command, so the entry shows its key from the keymap; `run` does the work.
   const menu = list => list.map(e => e === "-" ? e : e.items ? {sub: e.label, items: menu(e.items)} : {...e, enabled: e.enabled ?? true});
   function showNotice(model, spec) { model.notice = spec; (model === views ? ui.views : ui.slides).notice(); }
@@ -188,7 +188,7 @@ globalThis.AtriumViewsPanel = (() => {
     views.selected = new Set(ids.slice(Math.min(a, b), Math.max(a, b) + 1));
   }
   async function viewMenu(v, x, y, anchor, pointer = true) {
-    const M = await G.AtriumLazy.need("AtriumContextMenu"), many = views.selected.size > 1;
+    const M = await G.WaffleLazy.need("WaffleContextMenu"), many = views.selected.size > 1;
     if (anchor && !anchor.isConnected) return;
     M.popup({host}, menu([
       {label: "Go to view", run: () => applyView(v.id), enabled: v.status !== "missing-document"},
@@ -254,7 +254,7 @@ globalThis.AtriumViewsPanel = (() => {
   }
   async function removeSelectedViews() { for (const id of [...views.selected]) await removeView(id); }
   async function copyLink(id) {
-    const link = G.AtriumSavedViews?.pageSourceLink?.(host.project(), id) || "waffle://" + host.project().id + "/" + id;
+    const link = G.WaffleSavedViews?.pageSourceLink?.(host.project(), id) || "waffle://" + host.project().id + "/" + id;
     try { await navigator.clipboard.writeText(link); toast("Copied the link to this view."); }
     catch { toast("Couldn't copy the link.", "warn"); }
   }
@@ -304,7 +304,7 @@ globalThis.AtriumViewsPanel = (() => {
     const bar = busyLine(ui.views.pane, views, "Exporting " + ids.length + (ids.length === 1 ? " view" : " views"));
     ui.views.exportPdf.disabled = true;
     try {
-      const plan = (await G.AtriumButter.run("butter.savedViews.export-pdf", {ids}, {mode: "plan"})).result;
+      const plan = (await G.WaffleButter.run("butter.savedViews.export-pdf", {ids}, {mode: "plan"})).result;
       bar.set(null, "Preparing " + plan.pageCount + (plan.pageCount === 1 ? " page" : " pages"));
       const r = await write("butter.savedViews.export-pdf", {ids});
       const notes = r.notes || [];
@@ -334,7 +334,7 @@ globalThis.AtriumViewsPanel = (() => {
     return {pane, add, present, exportBtn, strip, detail, status, empty, notice: notice.paint};
   }
   function frameChoices() {
-    const d = host.doc?.(), S = G.AtriumSchObjects;
+    const d = host.doc?.(), S = G.WaffleSchObjects;
     if (d?.kind !== "schematic" || !Array.isArray(d.items) || !S) return [];
     return d.items.filter(i => S.isFrame(i)).map((f, i) => ({documentId: d.id, frameId: f.id, name: f.title || f.name || f.text || "Frame " + (i + 1), docName: d.name}));
   }
@@ -349,7 +349,7 @@ globalThis.AtriumViewsPanel = (() => {
     return entries;
   }
   async function addMenu(anchor) {
-    const M = await G.AtriumLazy.need("AtriumContextMenu");
+    const M = await G.WaffleLazy.need("WaffleContextMenu");
     M.dropdown(anchor, menu(addEntries(spec => void addSlide(spec))));
   }
   async function addSlide({name, source}) {
@@ -387,7 +387,7 @@ globalThis.AtriumViewsPanel = (() => {
     if (saved.length) {
       const b = K.button("Add saved view…", {variant: frames.length ? "quiet" : "secondary"});
       b.setAttribute("aria-haspopup", "menu");
-      b.onclick = () => void G.AtriumLazy.need("AtriumContextMenu").then(M => M.dropdown(b, menu(addEntries(spec => void addSlide(spec)).slice(-1)[0].items)));
+      b.onclick = () => void G.WaffleLazy.need("WaffleContextMenu").then(M => M.dropdown(b, menu(addEntries(spec => void addSlide(spec)).slice(-1)[0].items)));
       actions.push(b);
     }
     const text = frames.length || saved.length
@@ -414,7 +414,7 @@ globalThis.AtriumViewsPanel = (() => {
     if (s.source.kind === "frame") {
       const f = d.items.find(i => i.id === s.source.frameId);
       if (!f) return;
-      bounds = G.AtriumSchObjects?.frameBounds?.(f) || [f.x, f.y, f.x + f.w, f.y + f.h];
+      bounds = G.WaffleSchObjects?.frameBounds?.(f) || [f.x, f.y, f.x + f.w, f.y + f.h];
     } else {
       const v = (project.savedViews || []).find(x => x.id === s.source.savedViewId);
       if (!v) return;
@@ -443,7 +443,7 @@ globalThis.AtriumViewsPanel = (() => {
     const sourceTitle = s.source.kind === "frame" ? "Frame" + (frame ? " · " + (frame.title || frame.name || frame.text || "untitled") : "") : "Saved view" + (view ? " · " + view.name : "");
     const change = K.button("Change…", {variant: "quiet", size: "sm"});
     change.setAttribute("aria-haspopup", "menu");
-    change.onclick = () => void G.AtriumLazy.need("AtriumContextMenu").then(M => M.dropdown(change, menu(addEntries(spec => void updateSlide(s.id, {source: spec.source})))));
+    change.onclick = () => void G.WaffleLazy.need("WaffleContextMenu").then(M => M.dropdown(change, menu(addEntries(spec => void updateSlide(s.id, {source: spec.source})))));
     const problem = s.status !== "ready" && s.status !== "loading-document";
     const source = K.row({title: sourceTitle, detail: d?.name || (problem ? statusText(s) : ""), icon: KIND_ICON[d?.kind] || "dview",
       state: problem ? "broken" : s.status === "loading-document" ? "pending" : undefined, role: null, actions: [change], reveal: false});
@@ -496,7 +496,7 @@ globalThis.AtriumViewsPanel = (() => {
     return true;
   }
   async function slideMenu(s, x, y, anchor, pointer = true) {
-    const M = await G.AtriumLazy.need("AtriumContextMenu"), at = slides.rows.indexOf(s);
+    const M = await G.WaffleLazy.need("WaffleContextMenu"), at = slides.rows.indexOf(s);
     if (anchor && !anchor.isConnected) return;
     M.popup({host}, menu([
       {label: "Show slide", run: () => showSlide(s.id), enabled: s.status === "ready"},
@@ -525,7 +525,7 @@ globalThis.AtriumViewsPanel = (() => {
     return viewProblem(s);
   }
   function presenterBlock() {
-    if (G.AtriumPrefs?.get("butter.windows") !== true) return "Turn on project windows to present in a second window: import a settings file that sets butter.windows to true (Preferences › General › Import all settings…)";
+    if (G.WafflePrefs?.get("butter.windows") !== true) return "Turn on project windows to present in a second window: import a settings file that sets butter.windows to true (Preferences › General › Import all settings…)";
     if (!host.folderProject?.()) return "Save the project as a folder to use a second window";
     return "";
   }
@@ -572,7 +572,7 @@ globalThis.AtriumViewsPanel = (() => {
     return !!ext && ext.enabled && ext.status !== "blocked";
   }
   async function exportMenu(anchor) {
-    const [M, X] = await G.AtriumLazy.need(["AtriumContextMenu", "AtriumExtensions"]);
+    const [M, X] = await G.WaffleLazy.need(["WaffleContextMenu", "WaffleExtensions"]);
     const pptxOk = pptxState(X);
     M.dropdown(anchor, menu([
       {label: "Export PDF…", run: () => void exportSlides()},
@@ -600,7 +600,7 @@ globalThis.AtriumViewsPanel = (() => {
     const bar = busyLine(ui.slides.pane, slides, "Exporting PowerPoint");
     ui.slides.exportBtn.disabled = true;
     try {
-      const X = G.AtriumExtensions || await G.AtriumLazy.need("AtriumExtensions");
+      const X = G.WaffleExtensions || await G.WaffleLazy.need("WaffleExtensions");
       if (!pptxState(X)) throw Error("PowerPoint Export is disabled or paused. Enable it in Tools › Extensions.");
       const r = await X.execute("pptx.exportSlides");
       if (!r || r.cancelled || r.exported === false) return;
@@ -644,11 +644,11 @@ globalThis.AtriumViewsPanel = (() => {
     ui.close.setAttribute("aria-label", "Close " + title);
     ui.close.title = "Close " + title;
     tabs.setAttribute("aria-label", title);
-    G.AtriumDock?.register?.({id: "views", title});
+    G.WaffleDock?.register?.({id: "views", title});
   }
-  G.AtriumNavCommon?.ready?.(h => h.registerAction?.("views-panel", () => toggle()));
+  G.WaffleNavCommon?.ready?.(h => h.registerAction?.("views-panel", () => toggle()));
   // A flag turned off closes its tab and any presentation of it.
-  G.AtriumPrefs?.on?.("butter.", ({key}) => {
+  G.WafflePrefs?.on?.("butter.", ({key}) => {
     if (key !== "butter.savedViews" && key !== "butter.slides") return;
     const deck = F()?.active?.();
     if (deck && !enabled(deck.kind === "views" ? "savedViews" : "slides")) deck.end("disabled");

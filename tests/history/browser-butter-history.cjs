@@ -63,7 +63,7 @@ function host(page, design, beforeRead = () => {}) {
     await page.exposeFunction("historyGit", async (op, args) => { stats.reads++; await beforeRead(op, args); return git(op, args); });
     await page.addInitScript(manifest => {
       const entry = {grant: "bench-folder", manifest, name: "Bench"};
-      window.AtriumHost = {
+      window.WaffleHost = {
         projectGeneration: 0, folderGitGrant: null,
         open: async () => [{name: manifest, folderProject: entry}], finishedOpening() {}, clearProjectPath() {},
         async folderAdopt({grant}) { if (grant !== entry.grant) throw Error("Unknown project folder."); this.folderGitGrant = grant; this.projectGeneration++; return true; },
@@ -80,15 +80,15 @@ function host(page, design, beforeRead = () => {}) {
 async function openProject(page) {
   const start = page.locator("dialog.sp-dialog[open]").getByRole("button", {name: "Open…", exact: true});
   if (await start.isVisible()) await start.click();
-  else await page.evaluate(() => AtriumNavHost.act("open"));
-  await page.waitForFunction(() => AtriumNavHost.folderProject() && !!AtriumHost.folderGitGrant);
+  else await page.evaluate(() => WaffleNavHost.act("open"));
+  await page.waitForFunction(() => WaffleNavHost.folderProject() && !!WaffleHost.folderGitGrant);
 }
-const setFlag = (page, on) => page.evaluate(async on => { (await AtriumLazy.need("AtriumPrefs")).set("butter.history", on); }, on);
+const setFlag = (page, on) => page.evaluate(async on => { (await WaffleLazy.need("WafflePrefs")).set("butter.history", on); }, on);
 const rowByText = (view, text) => view.locator(".hv-row", {hasText: text}).first();
 // Scroll a commit into view by its subject (rows outside the viewport are not mounted).
 async function reveal(page, view, subject) {
   await page.evaluate(subject => {
-    const s = AtriumHistoryView.state(), v = AtriumHistoryView.instance();
+    const s = WaffleHistoryView.state(), v = WaffleHistoryView.instance();
     for (let i = 0; i < s.items; i++) {
       const key = v.keyOf(i);
       if (document.querySelector('.hv-row[data-key="' + key + '"]')?.textContent.includes(subject)) return;
@@ -96,7 +96,7 @@ async function reveal(page, view, subject) {
     const scroll = document.querySelector(".hv-scroll");
     for (let y = 0; y <= scroll.scrollHeight; y += scroll.clientHeight / 2) {
       scroll.scrollTop = y; scroll.dispatchEvent(new Event("scroll"));
-      AtriumHistoryView.instance().paint();
+      WaffleHistoryView.instance().paint();
       if ([...document.querySelectorAll(".hv-row")].some(r => r.textContent.includes(subject))) return;
     }
   }, subject);
@@ -121,8 +121,8 @@ async function splitHistory(browser, server) {
   try {
     await page.goto(server + "/app/index.html");
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-    await page.waitForFunction(() => !AtriumNavHost.isStarter());
-    await page.evaluate(() => AtriumNavHost.act("split-down"));
+    await page.waitForFunction(() => !WaffleNavHost.isStarter());
+    await page.evaluate(() => WaffleNavHost.act("split-down"));
     await page.locator(".pane-tabs").nth(1).waitFor();
     await page.locator(".quick-access .hv-entry").click();
     const panel = page.locator("#doc-view-history");
@@ -152,7 +152,7 @@ async function splitHistory(browser, server) {
     assert.equal(await target.locator("#doc-view-tab-history").count(),1,"History moves to the other pane");
     await panel.waitFor();
 
-    await page.evaluate(() => AtriumNavHost.act("split-close"));
+    await page.evaluate(() => WaffleNavHost.act("split-close"));
     await page.locator("#document-tabs #doc-view-tab-history").waitFor();
     const editor = page.locator("#editor-panes"), bounds = await editor.boundingBox();
     await historyTab.dragTo(editor,{targetPosition:{x:bounds.width - 20,y:bounds.height / 2}});
@@ -213,7 +213,7 @@ async function historyActions(browser, server) {
     assert.ok(!status.includes("Could not read the fixture revision."),"one failure should produce one message: " + status);
     await failure.getByRole("button",{name:"Try again",exact:true}).click();
     await page.locator(".dv-close").waitFor();
-    assert.equal(await page.evaluate(()=>AtriumDiffView.session().a.label),"Working design");
+    assert.equal(await page.evaluate(()=>WaffleDiffView.session().a.label),"Working design");
     await page.locator(".dv-close").click();
 
     const refresh=view.getByRole("button",{name:"Refresh",exact:true});
@@ -230,7 +230,7 @@ async function historyActions(browser, server) {
     await stale.waitUntilEntered();
     try {
       // Invalidate the native binding while the action still owns the old History view.
-      await page.evaluate(() => { AtriumHost.projectGeneration++; });
+      await page.evaluate(() => { WaffleHost.projectGeneration++; });
     } finally { stale.release(); }
     const cancelled = view.getByRole("alert").filter({hasText:"Project history request cancelled."});
     await cancelled.waitFor();
@@ -271,10 +271,10 @@ async function functional(browser, server) {
     await page.locator(".quick-access .hv-entry").click();
     await view.locator('.hv-row[data-type="commit"]').first().waitFor();
     const openMs = Date.now() - clicked;
-    const perf = await page.evaluate(() => AtriumHistoryView.perf());
+    const perf = await page.evaluate(() => WaffleHistoryView.perf());
     assert.ok(perf.shell < 100, "History shell painted in " + perf.shell.toFixed(1) + " ms");
-    await page.waitForFunction(() => !AtriumHistoryView.state().more && !AtriumHistoryView.state().loading);
-    const st = await page.evaluate(() => AtriumHistoryView.state());
+    await page.waitForFunction(() => !WaffleHistoryView.state().more && !WaffleHistoryView.state().loading);
+    const st = await page.evaluate(() => WaffleHistoryView.state());
     assert.equal(st.commits, 44);
     assert.ok(st.mounted < 60, "only rows in view are mounted: " + st.mounted);
     // Graph lanes: two lanes for the review merge, canvas ink, merge and ref badges.
@@ -308,48 +308,48 @@ async function functional(browser, server) {
     await details.getByRole("button", {name: "Compare", exact: true}).click();
     const diffClose = page.locator(".dv-close");
     await diffClose.waitFor();
-    assert.deepEqual(await page.evaluate(() => [AtriumDiffView.session().b.label.slice(0, 7), AtriumDiffView.session().a.label.slice(0, 7)]),
+    assert.deepEqual(await page.evaluate(() => [WaffleDiffView.session().b.label.slice(0, 7), WaffleDiffView.session().a.label.slice(0, 7)]),
       [(await h.git("log", {limit: 100})).commits.find(c => c.revision === fx.merge).parents[0].slice(0, 7), fx.merge.slice(0, 7)]);
     await diffClose.click(); await diffClose.waitFor({state: "detached"});
 
     // Two commits: Mod-click marks a second one; Compare runs older -> newer.
-    await page.evaluate(() => AtriumDocViews.show("history"));
+    await page.evaluate(() => WaffleDocViews.show("history"));
     await (await reveal(page, view, "Update regulator")).click();
     await (await reveal(page, view, "Restore design")).click({modifiers: [process.platform === "darwin" ? "Meta" : "Control"]});
     const pairButton = details.getByRole("button", {name: /^Compare [0-9a-f]{7} → [0-9a-f]{7}$/});
     await pairButton.waitFor();
     await shot(page, view, "light", "two-commits");
     await pairButton.click(); await diffClose.waitFor();
-    const pair = await page.evaluate(() => [AtriumDiffView.session().b.label, AtriumDiffView.session().a.label]);
+    const pair = await page.evaluate(() => [WaffleDiffView.session().b.label, WaffleDiffView.session().a.label]);
     assert.match(pair[0], /Update regulator/); assert.match(pair[1], /Restore design/);
     await diffClose.click(); await diffClose.waitFor({state: "detached"});
-    await page.evaluate(() => AtriumDocViews.show("history"));
+    await page.evaluate(() => WaffleDocViews.show("history"));
 
     // Keyboard: Home is the working design, arrows move, End is the oldest, Enter compares, Esc clears a mark.
     await view.locator(".hv-scroll").focus();
     await page.keyboard.press("Escape");
     await page.keyboard.press("Home");
-    assert.equal((await page.evaluate(() => AtriumHistoryView.state())).sel, "working");
+    assert.equal((await page.evaluate(() => WaffleHistoryView.state())).sel, "working");
     await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowDown");
-    const second = await page.evaluate(() => AtriumHistoryView.state().sel);
+    const second = await page.evaluate(() => WaffleHistoryView.state().sel);
     assert.notEqual(second, "working");
     await page.keyboard.press("End");
-    const last = await page.evaluate(() => AtriumHistoryView.state());
+    const last = await page.evaluate(() => WaffleHistoryView.state());
     assert.equal(last.sel, (await h.git("log", {limit: 100})).commits.at(-1).revision, "End selects the first commit");
     assert.equal(await view.locator(".hv-scroll").getAttribute("aria-activedescendant"), "hv-row-" + (last.items - 1));
     await page.keyboard.press("Home");
     if (await view.locator('.hv-row[data-key="local"]').count()) {
       await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowRight");
-      await page.waitForFunction(() => AtriumHistoryView.state().expanded.includes("local"));
+      await page.waitForFunction(() => WaffleHistoryView.state().expanded.includes("local"));
       await page.keyboard.press("ArrowLeft");
-      await page.waitForFunction(() => !AtriumHistoryView.state().expanded.includes("local"));
+      await page.waitForFunction(() => !WaffleHistoryView.state().expanded.includes("local"));
     }
     // Edits: an edit appears under the working design; Undo marks it undone; Go to this step redoes it.
     await page.evaluate(() => {
-      AtriumNavHost.selectDocument(AtriumNavHost.documentRefs().find(d => d.kind === "schematic").id);
-      AtriumNavHost.select(["s-R2"], "s-R2"); AtriumNavHost.act("rotate"); AtriumDocViews.show("history");
+      WaffleNavHost.selectDocument(WaffleNavHost.documentRefs().find(d => d.kind === "schematic").id);
+      WaffleNavHost.select(["s-R2"], "s-R2"); WaffleNavHost.act("rotate"); WaffleDocViews.show("history");
     });
-    await page.waitForFunction(() => AtriumNavHost.undoSteps().history.length === 1);
+    await page.waitForFunction(() => WaffleNavHost.undoSteps().history.length === 1);
     await view.locator('.hv-row[data-key="working"]', {hasText: "1 edit"}).waitFor();
     await view.locator(".hv-scroll").focus();
     await page.keyboard.press("Home"); await page.keyboard.press("ArrowRight");
@@ -359,11 +359,11 @@ async function functional(browser, server) {
     await page.keyboard.press("ArrowDown");
     await details.getByRole("button", {name: "Current step"}).waitFor();
     await shot(page, view, "light", "edits");
-    await page.evaluate(() => AtriumNavHost.act("undo"));
+    await page.evaluate(() => WaffleNavHost.act("undo"));
     await view.locator('.hv-row[data-type="edit"][data-state="pending"]').waitFor();
     await editRow.click();
     await details.getByRole("button", {name: "Go to this step"}).click();
-    await page.waitForFunction(() => AtriumNavHost.undoSteps().history.length === 1 && !AtriumNavHost.undoSteps().future.length);
+    await page.waitForFunction(() => WaffleNavHost.undoSteps().history.length === 1 && !WaffleNavHost.undoSteps().future.length);
     // A folder project keeps drafts, not snapshots: no checkpoint action (local history is covered in noGit()).
     await view.locator('.hv-row[data-key="working"]').click();
     assert.equal(await details.getByRole("button", {name: "Save checkpoint"}).count(), 0);
@@ -371,34 +371,34 @@ async function functional(browser, server) {
     // Filters: message, author, object.
     const search = view.locator(".hv-search input");
     await search.fill("creepage");
-    await page.waitForFunction(() => AtriumHistoryView.state().items === 1);
+    await page.waitForFunction(() => WaffleHistoryView.state().items === 1);
     assert.equal(await view.locator(".hv-search .ui-search-count").textContent(), "1 of 44");
     await search.fill("author:grace");
-    await page.waitForFunction(() => AtriumHistoryView.state().items === 1);
+    await page.waitForFunction(() => WaffleHistoryView.state().items === 1);
     await search.fill("author:linus");
-    await page.waitForFunction(() => AtriumHistoryView.state().items === 2);
+    await page.waitForFunction(() => WaffleHistoryView.state().items === 2);
     await search.fill("nothing-like-this");
     await view.locator(".hv-empty .ui-empty").waitFor();
     await shot(page, view, "light", "no-match");
     // object: by designator. R1 is the board footprint here (the sheet symbol is still "R?").
     await search.fill("object:R1");
-    await page.waitForFunction(() => AtriumHistoryView.state().objectHits > 0 && !document.querySelector(".hv-foot .ui-spinner"), null, {timeout: 60000});
+    await page.waitForFunction(() => WaffleHistoryView.state().objectHits > 0 && !document.querySelector(".hv-foot .ui-spinner"), null, {timeout: 60000});
     assert.deepEqual((await view.locator(".hv-row .ui-row-title").allTextContents()).sort(), ["Add sensor interface", "Remove design", "Restore design"]);
     // Show History of This Object (the old command) filters History to the selected sheet symbol.
     await page.evaluate(() => {
-      const doc = AtriumNavHost.documentRefs().find(d => d.kind === "schematic").id;
-      AtriumNavHost.selectDocument(doc); AtriumNavHost.select(["s-R1"], "s-R1");
+      const doc = WaffleNavHost.documentRefs().find(d => d.kind === "schematic").id;
+      WaffleNavHost.selectDocument(doc); WaffleNavHost.select(["s-R1"], "s-R1");
     });
-    await page.evaluate(() => AtriumNavHost.act("object-history"));
+    await page.evaluate(() => WaffleNavHost.act("object-history"));
     await view.waitFor();
-    await page.waitForFunction(() => AtriumHistoryView.state()?.query.object === "R?" && AtriumHistoryView.state().objectHits > 0 &&
+    await page.waitForFunction(() => WaffleHistoryView.state()?.query.object === "R?" && WaffleHistoryView.state().objectHits > 0 &&
       !document.querySelector(".hv-foot .ui-spinner"), null, {timeout: 60000});
     await rowByText(view, "Update regulator").click();
     await details.locator(".ui-section-title", {hasText: /^R\? · /}).waitFor();
     assert.match(await details.locator(".ui-diff").first().textContent(), /New regulator/);
     await shot(page, view, "light", "object-filter");
     await view.locator(".hv-search .ui-search-clear").click();
-    await page.waitForFunction(() => AtriumHistoryView.state().items > 40);
+    await page.waitForFunction(() => WaffleHistoryView.state().items > 40);
 
     // Restore as copy opens the revision as a new unsaved project.
     const regulator = (await h.git("log", {limit: 100})).commits.find(c => c.subject === "Update regulator");
@@ -406,27 +406,27 @@ async function functional(browser, server) {
     await details.getByRole("button", {name: "Restore as copy"}).click();
     // The rotated R2 is unsaved: the usual Replace prompt asks first; the copy never touches the project file.
     await page.getByRole("button", {name: "Don’t Save"}).click();
-    await page.waitForFunction(short => AtriumNavHost.project().name.endsWith("(" + short + ")") && AtriumNavHost.isDirty(), regulator.revision.slice(0, 7));
+    await page.waitForFunction(short => WaffleNavHost.project().name.endsWith("(" + short + ")") && WaffleNavHost.isDirty(), regulator.revision.slice(0, 7));
 
     // The shortcut and compatibility commands reopen History for a detached copy.
-    await page.evaluate(() => AtriumHistoryView.close());
+    await page.evaluate(() => WaffleHistoryView.close());
     await page.locator(".hv-view").waitFor({state: "detached"});
     await page.locator("#canvas").click({position: {x: 400, y: 300}});
     await page.keyboard.press(process.platform === "darwin" ? "Meta+Alt+KeyZ" : "Control+Alt+KeyZ");
     await view.waitFor();
-    await page.evaluate(() => AtriumHistoryView.close());
+    await page.evaluate(() => WaffleHistoryView.close());
     await status.waitFor({state:"hidden",timeout:5000}); // A restored copy has no Git branch indicator.
-    await page.evaluate(() => AtriumNavHost.act("history-working"));
+    await page.evaluate(() => WaffleNavHost.act("history-working"));
     await view.waitFor();
-    await page.waitForFunction(() => AtriumHistoryView.state()?.sel === "working");
+    await page.waitForFunction(() => WaffleHistoryView.state()?.sel === "working");
     await view.locator(".hv-detail-title", {hasText: "Working design"}).waitFor();
-    await page.evaluate(() => AtriumHistoryView.close());
-    await page.evaluate(() => AtriumNavHost.act("project-history"));
+    await page.evaluate(() => WaffleHistoryView.close());
+    await page.evaluate(() => WaffleNavHost.act("project-history"));
     await view.waitFor();
     await view.getByText("No Git history.", {exact:true}).waitFor();
-    assert.equal(await page.evaluate(() => AtriumHost.folderGitGrant), null, "Restoring a copy detaches Git");
-    assert.ok(await page.evaluate(() => AtriumKeymap.command("history") && AtriumKeymap.command("history-object")), "palette commands");
-    await page.evaluate(() => AtriumHistoryView.close());
+    assert.equal(await page.evaluate(() => WaffleHost.folderGitGrant), null, "Restoring a copy detaches Git");
+    assert.ok(await page.evaluate(() => WaffleKeymap.command("history") && WaffleKeymap.command("history-object")), "palette commands");
+    await page.evaluate(() => WaffleHistoryView.close());
     const reopened = openProject(page);
     await page.getByRole("button", {name:"Don’t Save"}).click();
     await reopened;
@@ -435,14 +435,14 @@ async function functional(browser, server) {
     await view.locator(".hv-detail-title",{hasText:"Working design"}).waitFor();
 
     // File History filters to first-parent revisions that changed the tracked project file.
-    await page.evaluate(() => AtriumNavHost.act("file-history"));
+    await page.evaluate(() => WaffleNavHost.act("file-history"));
     try {
       await page.waitForFunction(() => document.querySelector(".hv-branches")?.value === "file");
       await view.locator('.hv-row[data-type="commit"]').first().waitFor();
-      await page.waitForFunction(() => !AtriumHistoryView.state()?.loading, null, {timeout:90000});
+      await page.waitForFunction(() => !WaffleHistoryView.state()?.loading, null, {timeout:90000});
     } catch (error) {
       const info = await page.evaluate(() => ({mode:document.querySelector(".hv-branches")?.value,
-        state:globalThis.AtriumHistoryView?.state(), footer:document.querySelector(".hv-foot")?.textContent,
+        state:globalThis.WaffleHistoryView?.state(), footer:document.querySelector(".hv-foot")?.textContent,
         notice:document.querySelector(".hv-notice")?.textContent, status:document.getElementById("status")?.textContent}));
       throw Error("File History route failed: " + JSON.stringify(info), {cause:error});
     }
@@ -450,20 +450,20 @@ async function functional(browser, server) {
     await view.locator(".hv-foot").getByText(/first-parent commits checked/).waitFor();
 
     await page.evaluate(async () => {
-      const host = AtriumNavHost, board = host.documentRefs().find(doc => doc.kind === "pcb");
+      const host = WaffleNavHost, board = host.documentRefs().find(doc => doc.kind === "pcb");
       await host.selectDocument(board.id);
       const item = host.doc().items.find(i => i.ref === "R1");
       host.select([item.id], item.id);
       host.act("object-history");
     });
-    await page.waitForFunction(() => AtriumHistoryView.state()?.query.object === "R1" && AtriumHistoryView.state()?.objectHits > 0);
+    await page.waitForFunction(() => WaffleHistoryView.state()?.query.object === "R1" && WaffleHistoryView.state()?.objectHits > 0);
     await page.evaluate(async () => {
-      const history = await AtriumLazy.need("AtriumHistoryEntry");
+      const history = await WaffleLazy.need("WaffleHistoryEntry");
       await history.open({target:{net:"VIN", label:"Net VIN"}});
     });
-    await page.waitForFunction(() => AtriumHistoryView.state()?.query.net === "VIN");
-    await page.evaluate(() => AtriumNavHost.act("project-history"));
-    await page.waitForFunction(() => AtriumHistoryView.state()?.query.net === "");
+    await page.waitForFunction(() => WaffleHistoryView.state()?.query.net === "VIN");
+    await page.evaluate(() => WaffleNavHost.act("project-history"));
+    await page.waitForFunction(() => WaffleHistoryView.state()?.query.net === "");
     assert.equal(await page.locator(".hv-view").count(), 1);
     assert.deepEqual(errors, []);
     console.log("History walk: " + st.commits + " commits, open " + openMs + " ms (shell " + perf.shell.toFixed(1) + " ms), graph " + st.graphWidth +
@@ -483,8 +483,8 @@ async function noGit(browser, server) {
     await page.goto(server + "/app/index.html");
     await page.locator("#canvas").waitFor();
     await page.evaluate(async () => {
-      const p = JSON.parse(JSON.stringify(AtriumNavHost.project())); p.name = "Bench without Git";
-      await AtriumNavHost.replaceProject(p, {dirty: true});
+      const p = JSON.parse(JSON.stringify(WaffleNavHost.project())); p.name = "Bench without Git";
+      await WaffleNavHost.replaceProject(p, {dirty: true});
       document.querySelector("dialog.sp-dialog[open]")?.close();
     });
     await page.locator(".quick-access .hv-entry").waitFor();
@@ -494,11 +494,11 @@ async function noGit(browser, server) {
     const view = page.locator(".hv-view"), details = view.locator(".hv-details");
     await view.locator(".hv-notice .ui-notice", {hasText: "No Git history"}).waitFor();
     await page.evaluate(async () => {
-      const panel=await AtriumLazy.need("AtriumHistoryPanel");
+      const panel=await WaffleLazy.need("WaffleHistoryPanel");
       const ready=new Promise(resolve=>{window.releaseCheckpoint=resolve;});
-      globalThis.AtriumHistoryPanel={...panel,async checkpoint(...args) {
+      globalThis.WaffleHistoryPanel={...panel,async checkpoint(...args) {
         await ready;
-        globalThis.AtriumHistoryPanel=panel;
+        globalThis.WaffleHistoryPanel=panel;
         return panel.checkpoint(...args);
       }};
     });
@@ -519,11 +519,11 @@ async function noGit(browser, server) {
     await details.getByRole("button", {name: "Compare with working design"}).click();
     const diffClose = page.locator(".dv-close");
     await diffClose.waitFor();
-    assert.equal(await page.evaluate(() => AtriumDiffView.session().a.label), "Working design");
+    assert.equal(await page.evaluate(() => WaffleDiffView.session().a.label), "Working design");
     await diffClose.click(); await diffClose.waitFor({state: "detached"});
-    await page.evaluate(() => AtriumDocViews.show("history"));
+    await page.evaluate(() => WaffleDocViews.show("history"));
     await details.getByRole("button", {name: "Restore as copy"}).click();
-    await page.waitForFunction(() => AtriumNavHost.isDirty() && /Bench without Git/.test(AtriumNavHost.project().name));
+    await page.waitForFunction(() => WaffleNavHost.isDirty() && /Bench without Git/.test(WaffleNavHost.project().name));
     assert.deepEqual(errors, []);
     console.log("History without Git: notice, no bottom-bar shortcut, checkpoint, snapshot Compare and Restore as copy passed.");
   } finally { await page.close(); }
@@ -545,15 +545,15 @@ async function retry(browser, server) {
     const visualScript = await failScript("visual-history");
     await page.goto(server + "/app/index.html");
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-    await page.waitForFunction(() => !AtriumNavHost.isStarter() && !document.querySelector("dialog.sp-dialog[open]"));
+    await page.waitForFunction(() => !WaffleNavHost.isStarter() && !document.querySelector("dialog.sp-dialog[open]"));
     await page.evaluate(() => {
-      const host = AtriumNavHost;
-      window.retryHistoryBinding = {project:host.project(), session:host.fileSession(), grant:globalThis.AtriumHost?.folderGitGrant};
+      const host = WaffleNavHost;
+      window.retryHistoryBinding = {project:host.project(), session:host.fileSession(), grant:globalThis.WaffleHost?.folderGitGrant};
     });
 
     const coldHistory = historyScript.failures();
     const failed = page.waitForEvent("requestfailed", {predicate:request => request.url().endsWith("/history/history-view.js")});
-    await page.evaluate(() => AtriumNavHost.act("file-history"));
+    await page.evaluate(() => WaffleNavHost.act("file-history"));
     await failed;
     assert.equal(historyScript.failures(), coldHistory + 1, "File History demanded the blocked module");
     const dialog = page.getByRole("dialog", {name:"History could not open"});
@@ -564,14 +564,14 @@ async function retry(browser, server) {
     await dialog.waitFor({state:"detached"});
     assert.equal(historyScript.recoveries(), 1, "Retry requests the real History module");
     assert.ok(await page.evaluate(() => {
-      const host = AtriumNavHost, binding = retryHistoryBinding;
+      const host = WaffleNavHost, binding = retryHistoryBinding;
       return host.project() === binding.project && host.fileSession() === binding.session &&
-        globalThis.AtriumHost?.folderGitGrant === binding.grant;
+        globalThis.WaffleHost?.folderGitGrant === binding.grant;
     }), "Retry retains the original project and file session");
     await page.locator(".hv-notice").getByRole("button", {name:"Compare two revisions…"}).waitFor();
 
     const coldVisual = visualScript.failures();
-    await page.evaluate(() => AtriumNavHost.act("history-panel"));
+    await page.evaluate(() => WaffleNavHost.act("history-panel"));
     const panel = page.locator('.ui-dock-panel[data-dock="history"]');
     const retry = panel.getByRole("button", {name:"Try again"});
     await retry.waitFor();
@@ -597,9 +597,9 @@ async function performance_(browser, server) {
     await page.goto(server + "/app/index.html");
     await openProject(page);
     await page.locator(".quick-access .hv-entry").waitFor();
-    await page.evaluate(() => AtriumLazy.need("AtriumHistoryView"));
+    await page.evaluate(() => WaffleLazy.need("WaffleHistoryView"));
     // The entry reads the first page at idle after the project opens; History paints from it at once.
-    await page.waitForFunction(() => !!AtriumHistoryEntry.cachedLog(), null, {timeout: 30000});
+    await page.waitForFunction(() => !!WaffleHistoryEntry.cachedLog(), null, {timeout: 30000});
     await page.evaluate(() => {
       window.historyLong = [];
       new PerformanceObserver(list => { for (const e of list.getEntries()) window.historyLong.push(e.duration); }).observe({type: "longtask", buffered: false});
@@ -607,12 +607,12 @@ async function performance_(browser, server) {
     const view = page.locator(".hv-view");
     await page.locator(".quick-access .hv-entry").click();
     await view.locator('.hv-row[data-type="commit"]').first().waitFor();
-    await page.waitForFunction(() => globalThis.AtriumHistoryView?.state() && !AtriumHistoryView.state().more && !AtriumHistoryView.state().loading, null, {timeout: 60000});
-    const perf = await page.evaluate(() => AtriumHistoryView.perf());
-    const st = await page.evaluate(() => AtriumHistoryView.state());
+    await page.waitForFunction(() => globalThis.WaffleHistoryView?.state() && !WaffleHistoryView.state().more && !WaffleHistoryView.state().loading, null, {timeout: 60000});
+    const perf = await page.evaluate(() => WaffleHistoryView.perf());
+    const st = await page.evaluate(() => WaffleHistoryView.state());
     assert.equal(st.commits, 3004);
     const frames = await page.evaluate(sampleHistoryScroll, {selector: ".hv-scroll", steps: 120});
-    const mounted = (await page.evaluate(() => AtriumHistoryView.state())).mounted;
+    const mounted = (await page.evaluate(() => WaffleHistoryView.state())).mounted;
     const long = await page.evaluate(() => window.historyLong);
     const frameP95 = historyScrollP95(frames);
     const rebuild = Math.max(...perf.renders);
@@ -647,8 +647,8 @@ async function themes(browser, server) {
       await h.install();
       await page.goto(server + "/app/index.html");
       await openProject(page);
-      if (theme === "dark") await page.evaluate(() => AtriumTheme.setPreset("dark"));
-      if (theme === "light") await page.evaluate(() => AtriumTheme.setPreset("light"));
+      if (theme === "dark") await page.evaluate(() => WaffleTheme.setPreset("dark"));
+      if (theme === "light") await page.evaluate(() => WaffleTheme.setPreset("light"));
       if (theme === "touch") {
         // A coarse pointer, as on a tablet: the library's touch density applies (any-pointer:coarse).
         const cdp = await page.context().newCDPSession(page);
@@ -670,7 +670,7 @@ async function themes(browser, server) {
       const press = locator => theme === "touch" ? locator.tap() : locator.click();
       await press(page.locator(".quick-access .hv-entry"));
       const view = page.locator(".hv-view");
-      await page.waitForFunction(() => globalThis.AtriumHistoryView?.state() && !AtriumHistoryView.state().loading);
+      await page.waitForFunction(() => globalThis.WaffleHistoryView?.state() && !WaffleHistoryView.state().loading);
       await shot(page, view, theme, "working");
       await press(await reveal(page, view, "Merge supply routing"));
       await view.locator(".hv-details .hv-headline").waitFor({timeout: 30000});

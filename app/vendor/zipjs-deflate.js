@@ -35,7 +35,7 @@
 
 // Waffle: zip.js 2.7.73, adapted for the stock zlib 1.2.12 token-block schedule.
 // See ZIPJS-DEFLATE-LICENSE for the pinned source and the retained upstream notices.
-globalThis.AtriumZipDeflate = (() => {
+globalThis.WaffleZipDeflate = (() => {
 "use strict";
 // deno-lint-ignore-file no-this-alias prefer-const
 

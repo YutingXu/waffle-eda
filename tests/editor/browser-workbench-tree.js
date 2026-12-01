@@ -11,7 +11,7 @@ async function editorChrome(browser) {
     try {
       await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
       await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-      await page.evaluate(theme => AtriumTheme.setPreset(theme), theme);
+      await page.evaluate(theme => WaffleTheme.setPreset(theme), theme);
       const tabs = page.getByRole("tablist", {name:"Design documents", exact:true});
       const active = tabs.getByRole("tab", {name:"Sensor board", exact:true});
       const inactive = tabs.getByRole("tab", {name:"Analog front end", exact:true});
@@ -115,7 +115,7 @@ async function projectMenus(browser) {
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
-    await page.evaluate(() => AtriumLazy.need("AtriumContextMenu"));
+    await page.evaluate(() => WaffleLazy.need("WaffleContextMenu"));
     const menu = page.locator(".nav-menu-portal > .nav-menu[role=menu]:not([inert])");
     const state = () => page.evaluate(() => ({
       current:[...document.querySelectorAll("#documents .doc-row")].map(row => row.getAttribute("aria-current")),
@@ -164,7 +164,7 @@ async function projectMenus(browser) {
     const file = await page.evaluate(() => Object.fromEntries(["New Project…", "Open…", "Close Project"].map(label =>
       [label, [...document.querySelectorAll("[data-menu=file] [data-action]")].find(node => node.textContent === label)?.dataset.action])));
     assert.deepEqual(file, {"New Project…":"new", "Open…":"open", "Close Project":"close-project"});
-    await page.evaluate(() => { const host = AtriumNavHost; globalThis.__acts = []; globalThis.__act = host.act; host.act = action => { __acts.push(action); }; });
+    await page.evaluate(() => { const host = WaffleNavHost; globalThis.__acts = []; globalThis.__act = host.act; host.act = action => { __acts.push(action); }; });
     const entries = () => menu.evaluate(root => [...root.querySelectorAll(":scope > hr, :scope > .nav-menu-item, :scope > .nav-sub")].map(node =>
       node.tagName === "HR" ? "-" : node.classList.contains("nav-sub")
         ? [node.firstChild.textContent, [...node.querySelectorAll(".nav-menu-item")].map(item => item.dataset.menuAction)]
@@ -245,7 +245,7 @@ async function projectMenus(browser) {
     const documentMenu = (await entries()).map(entry => entry[0]);
     assert.ok(documentMenu.includes("rename-document") && !documentMenu.includes("new"), "a document row offers document actions");
     await page.keyboard.press("Escape");
-    await page.evaluate(() => { AtriumNavHost.act = __act; });
+    await page.evaluate(() => { WaffleNavHost.act = __act; });
     assert.deepEqual(errors, []);
     console.log("PASS project menus: right-click ring without selection or focus change; project commands in + / background / project row");
   } finally {
@@ -269,18 +269,18 @@ async function projectMenuTargets(browser) {
 
     const first = "First row fixture", secondName = "Second row fixture";
     await page.evaluate(async name => {
-      await AtriumLazy.need("AtriumRules");
-      const design = Atrium.project(name);
-      AtriumProjectRules.setNetScope(design, "flat");
-      return AtriumNavHost.replaceProject(design, {force:true, copy:true, dirty:false});
+      await WaffleLazy.need("WaffleRules");
+      const design = Waffle.project(name);
+      WaffleProjectRules.setNetScope(design, "flat");
+      return WaffleNavHost.replaceProject(design, {force:true, copy:true, dirty:false});
     }, first);
     const source = require("node:fs").readFileSync(path.join(__dirname, "../fixtures/import/demo.kicad_pcb"));
     await page.locator("#file-input").setInputFiles({name:secondName + ".kicad_pcb", mimeType:"application/octet-stream", buffer:source});
     const [second] = await Promise.all([page.waitForEvent("popup"),
       page.getByRole("button", {name:"Open in new window", exact:true}).click()]);
     const state = win => win.evaluate(() => {
-      const project = AtriumNavHost.project();
-      return {name:project.name, scope:AtriumHierarchy.scopeSetting(project), docs:project.documents.map(d => d.name)};
+      const project = WaffleNavHost.project();
+      return {name:project.name, scope:WaffleHierarchy.scopeSetting(project), docs:project.documents.map(d => d.name)};
     });
     const initial = await state(page);
     const addSecond = second.getByRole("button", {name:"Add to " + secondName, exact:true});
@@ -320,7 +320,7 @@ async function projectMenuTargets(browser) {
     // leave the replacement project alone even though the title row and buttons are reused.
     await page.evaluate(async () => {
       const action = document.querySelector('.nav-menu:not([inert]) [data-menu-action="add-schematic"]');
-      await AtriumNavHost.replaceProject(Atrium.project("Replacement fixture"), {force:true, copy:true, dirty:false});
+      await WaffleNavHost.replaceProject(Waffle.project("Replacement fixture"), {force:true, copy:true, dirty:false});
       action.click();
     });
     await page.getByRole("button", {name:"Add to Replacement fixture", exact:true}).waitFor();
@@ -344,19 +344,19 @@ module.exports = async function workbenchTree(browser) {
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.locator("#doc-name", {hasText: "Sensor board"}).waitFor();
     const {childId, boardId, fallbackMs, cachedMs, samples} = await page.evaluate(async () => {
-      const host = AtriumNavHost, H = AtriumHierarchy;
-      await AtriumLazy.need(["AtriumUndoStore", "AtriumContextMenu", "AtriumProjectTree", "AtriumRules"]);
-      const project = Atrium.project("Hierarchy fixture"), [root, board] = project.documents;
-      const child = Atrium.sheet("schematic", "Amplifier"), spare = Atrium.sheet("schematic", "Analog spare");
-      const drawing = Atrium.sheet("drawing", "Assembly drawing");
+      const host = WaffleNavHost, H = WaffleHierarchy;
+      await WaffleLazy.need(["WaffleUndoStore", "WaffleContextMenu", "WaffleProjectTree", "WaffleRules"]);
+      const project = Waffle.project("Hierarchy fixture"), [root, board] = project.documents;
+      const child = Waffle.sheet("schematic", "Amplifier"), spare = Waffle.sheet("schematic", "Analog spare");
+      const drawing = Waffle.sheet("drawing", "Assembly drawing");
       project.documents = [drawing, board, child, root, spare];
       board.items.push({id: "track-nudge", kind: "track", points: [[0, 0], [5, 0]], width: .25, layer: "Top", net: "SIGNAL"});
-      const symbol = (sheet, name, x) => AtriumSchObjects.make("sheetsymbol", [x, 0], {sheet: sheet.id, name});
+      const symbol = (sheet, name, x) => WaffleSchObjects.make("sheetsymbol", [x, 0], {sheet: sheet.id, name});
       const link = symbol(child, "Repeat(CH,1,3)", 0), other = symbol(spare, "Spare module", 30);
       root.items.push(link, other);
-      AtriumProjectRules.setNetScope(project, "hierarchical");
+      WaffleProjectRules.setNetScope(project, "hierarchical");
       await host.replaceProject(project, {force: true, copy: true, dirty: false});
-      AtriumUndoStore.sync(project);
+      WaffleUndoStore.sync(project);
       host.moduleLoaded();
 
       const explorer = document.getElementById("documents"), tabs = document.getElementById("document-tabs");
@@ -364,7 +364,7 @@ module.exports = async function workbenchTree(browser) {
       const tab = id => tabs.querySelector(`[data-tab="${id}"]`);
       const get = selector => document.querySelector(selector);
       const check = (condition, text) => { if (!condition) throw Error(text); };
-      const tree = H.instancesCached, syncExplorer = AtriumWorkbench.syncExplorer;
+      const tree = H.instancesCached, syncExplorer = WaffleWorkbench.syncExplorer;
       const iconName = (doc, isTab) => "#i-" + (doc.kind === "pcb" ? "board" : doc.kind === "drawing" && !isTab ? "drawing" : "schematic");
       const tooltip = b => b.getAttribute("title") || b.getAttribute("data-tooltip-label") || b.getAttribute("data-tooltip");
       const present = b => [b.dataset.doc, b.dataset.kind, b.querySelector(".tree-label").textContent, b.getAttribute("aria-current"),
@@ -445,7 +445,7 @@ module.exports = async function workbenchTree(browser) {
 
       let treeReads = 0, cachedMs = 0;
       H.instancesCached = p => { treeReads++; return tree(p); };
-      AtriumWorkbench.syncExplorer = (...args) => {
+      WaffleWorkbench.syncExplorer = (...args) => {
         const start = performance.now();
         syncExplorer(...args);
         cachedMs += performance.now() - start;
@@ -495,7 +495,7 @@ module.exports = async function workbenchTree(browser) {
 
       const folder = get(".tree-folder"), branch = get(".project-tree");
       branch.open = folder.open = false;
-      AtriumPower.host({occluded: true});
+      WafflePower.host({occluded: true});
       host.edit(() => { link.sheet = other.sheet = ""; });
       verify("pending unlink with the explorer collapsed and window occluded");
       host.edit(() => {
@@ -505,7 +505,7 @@ module.exports = async function workbenchTree(browser) {
       });
       check(!branch.open && !folder.open, "pending hidden edit preserves collapsed disclosures");
       verify("pending rename with the explorer collapsed and window occluded");
-      AtriumPower.host({occluded: false});
+      WafflePower.host({occluded: false});
       branch.open = folder.open = true;
       verify("explorer reopened");
       row(child.id).click();
@@ -514,7 +514,7 @@ module.exports = async function workbenchTree(browser) {
       liveTab.click();
       verify("switch to PCB tab");
 
-      const added = Atrium.sheet("schematic", "Controls");
+      const added = Waffle.sheet("schematic", "Controls");
       host.edit(() => { project.documents.unshift(added); });
       verify("add document");
       host.edit(() => { project.documents.push(project.documents.shift()); });
@@ -536,8 +536,8 @@ module.exports = async function workbenchTree(browser) {
       const reference = {id:"unloaded-document",kind:"drawing",name:"Pending drawing",sourceName:"Assembly.Dwg",missing:true};
       const refs = [...current.documents, reference];
       function syncReferences(documents) {
-        AtriumWorkbench.sync(documents, activeDocument.id, id => host.selectDocument(id), activeDocument.grid, "mm");
-        AtriumWorkbench.syncExplorer(current, activeDocument.id, id => host.selectDocument(id), host.revision(), {documents});
+        WaffleWorkbench.sync(documents, activeDocument.id, id => host.selectDocument(id), activeDocument.grid, "mm");
+        WaffleWorkbench.syncExplorer(current, activeDocument.id, id => host.selectDocument(id), host.revision(), {documents});
       }
       syncReferences(refs);
       const refRow = row(reference.id), refTab = tab(reference.id);
@@ -561,7 +561,7 @@ module.exports = async function workbenchTree(browser) {
       host.moduleLoaded();
       check(!row(reference.id) && !tab(reference.id), "sync restores the loaded project's references");
       H.instancesCached = tree;
-      AtriumWorkbench.syncExplorer = syncExplorer;
+      WaffleWorkbench.syncExplorer = syncExplorer;
       return {childId: child.id, boardId: board.id, fallbackMs, cachedMs: incrementalMs, samples};
     });
 
@@ -570,7 +570,7 @@ module.exports = async function workbenchTree(browser) {
     await row.focus();
     await page.keyboard.press("Shift+F10");
     assert.equal(await menu.getAttribute("aria-label"), "Output stage");
-    await page.evaluate(() => AtriumNavHost.edit(() => { AtriumNavHost.doc().items[0].width = .4; }));
+    await page.evaluate(() => WaffleNavHost.edit(() => { WaffleNavHost.doc().items[0].width = .4; }));
     await page.keyboard.press("Escape");
     assert.equal(await row.evaluate(node => node === document.activeElement), true, "an open keyboard context menu returns focus to the live edited explorer");
     await tab.click({button: "right"});

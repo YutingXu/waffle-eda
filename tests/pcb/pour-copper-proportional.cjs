@@ -7,7 +7,7 @@
 // as the editor makes them, and every stale pour is refilled as a live refill does. After each step:
 //   (a) the stored regions equal a from-scratch pour of the same board (no earlier copper, nothing
 //       reused): the same regions in the same order, every field, the data byte for byte;
-//   (b) a region kept from before the step (AtriumPCBPours.regionLike) is content-identical to the
+//   (b) a region kept from before the step (WafflePCBPours.regionLike) is content-identical to the
 //       freshly encoded island it stands for (part of (a), counted separately);
 //   (c) every cache answers what a cold one does: contours, ring boxes, run tables (computed, and as
 //       a region held as runs rebuilt as the live worker sends it), display LOD at two scales, and
@@ -24,7 +24,7 @@ const P = require("../support/app-source-paths.cjs");
 for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "board-shape", "stackup", "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals",
   "rules", "viastack", "polygon-pour", "connectivity", "undo-store"]) require(P.appFile(m + ".js"));
 require("../pcb/dense-board.js");
-const A = Atrium, U = AtriumUndoStore, PP = AtriumPolygonPour, C = AtriumPCBPours;
+const A = Waffle, U = WaffleUndoStore, PP = WafflePolygonPour, C = WafflePCBPours;
 const quick = process.argv.includes("--quick"), digestAt = process.argv.indexOf("--digest"), digestFile = digestAt > 0 ? process.argv[digestAt + 1] : null;
 const engine = typeof C.table === "function";   // the base branch has no runs: (c) is skipped there
 let passed = 0;
@@ -54,7 +54,7 @@ function editor(project) {
   };
 }
 function board(n) {
-  const {d, defs} = makeAtriumBenchmarkBoard(n);
+  const {d, defs} = makeWaffleBenchmarkBoard(n);
   let k = 0;
   for (const i of d.items) { if (i.kind === "part") i.pinNets = {"1": "N" + (k % 64), "2": "N" + ((k + 1) % 64)}; else if (i.kind !== "track") i.net = "N" + (k % 64); else if (k % 3 === 0) i.net = "N" + (k % 64); k++; }
   const w = d.outline[1][0], h = d.outline[2][1], rect = (a, b, c, e) => [[a, b], [c, b], [c, e], [a, e]];
@@ -313,13 +313,13 @@ await test("the journal certifies only committed boards it covers", async () => 
   assert.deepEqual(sigs(det), cold(det), "a detached board: an in-place move is seen");
   // A drag preview on the live board: objects move in place before the edit is committed.
   sigs(doc);
-  const host = globalThis.AtriumNavHost, mark = U.mark(ed.project);
-  globalThis.AtriumNavHost = {doc: () => doc, project: () => ed.project, drag: () => ({before: mark})};
+  const host = globalThis.WaffleNavHost, mark = U.mark(ed.project);
+  globalThis.WaffleNavHost = {doc: () => doc, project: () => ed.project, drag: () => ({before: mark})};
   try {
     const w = viaIn(doc); w.x += .8;
     assert.deepEqual(sigs(doc), cold(doc), "a drag preview: the moved via is seen");
     assert.ok(PP.inspectCopper(doc, defs, {project: ed.project}).stale.length > 0, "a drag preview: a pour the via reaches is not reported current");
-  } finally { globalThis.AtriumNavHost = host; }
+  } finally { globalThis.WaffleNavHost = host; }
 });
 // (i) The Undo budget counts the copper every retained record holds (Undo, Redo, alternate branches),
 // each run once, whether or not the live board still holds it: a 6 MB island an Undo took off the
@@ -327,8 +327,8 @@ await test("the journal certifies only committed boards it covers", async () => 
 // at the next edit (as when the data was text).
 await test("the Undo budget counts copper held by redo and alternate branches", async () => {
   if (!engine) return;
-  const pref = globalThis.AtriumPref;
-  globalThis.AtriumPref = {get: (k, d) => k === "history.undoBudgetMB" ? 4 : d, set() {}, on() {}};
+  const pref = globalThis.WafflePref;
+  globalThis.WafflePref = {get: (k, d) => k === "history.undoBudgetMB" ? 4 : d, set() {}, on() {}};
   try {
     const p = A.project("Budget"), d = {id: "budget-board", kind: "pcb", items: [], outline: [[0, 0], [100, 0], [100, 100], [0, 100]], pcbDrawing: {pours: [], annotations: {}}};
     p.documents = [d];
@@ -347,7 +347,7 @@ await test("the Undo budget counts copper held by redo and alternate branches", 
     ed.edit(() => { doc().items.push({id: "budget-t", kind: "track", layer: "Top", net: "A", width: .2, points: [[1, 1], [2, 2]]}); }, {doc: doc(), items: []});
     U.sync(ed.project);
     assert.equal(U.stats().branches, 0, "the alternate branch holding the island is dropped over the budget: " + JSON.stringify(U.stats()));
-  } finally { globalThis.AtriumPref = pref; U.reset(); }
+  } finally { globalThis.WafflePref = pref; U.reset(); }
 });
 // (j) A region the editor holds as text (opened from a file) is the source of the runs the live worker
 // names without sending (runLookup). Rebuilding a version that moved one hole reads each reused run

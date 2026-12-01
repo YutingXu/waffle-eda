@@ -1,7 +1,7 @@
 "use strict";
 // The live worker exports navigation membership, leaving the full compiler
 // graph in the worker. Coordinates and object positions are packed once.
-globalThis.AtriumSchematicWire = (() => {
+globalThis.WaffleSchematicWire = (() => {
   const pinStride = 5;
   const localStride = 4, localMemberStride = 2;
   function hierarchy(compiled, store) {
@@ -134,7 +134,7 @@ globalThis.AtriumSchematicWire = (() => {
   }
 
   // Live cross-check badges read only local net names and where a net is shown.
-  // Synchronous callers of AtriumERC.run still receive the full physical graphs.
+  // Synchronous callers of WaffleERC.run still receive the full physical graphs.
   function erc(result) {
     const {hierarchy:compiled, graphs, ...findings} = result;
     return {...findings, graphs:graphs.map(g => ({doc:g.doc.id, nets:g.nets.map(({name, names, sources, pins}) => {

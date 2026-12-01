@@ -104,7 +104,7 @@ def run_once():
         def dump(kind, profile):
             with open(os.path.join(prof, kind + ".cpuprofile"), "w") as f: json.dump(profile, f)
         for _ in range(150):
-            r = call("Runtime.evaluate", expression="typeof atriumSchProbe==='function'&&!!globalThis.AtriumNavHost&&document.readyState==='complete'", returnByValue=True)
+            r = call("Runtime.evaluate", expression="typeof waffleSchProbe==='function'&&!!globalThis.WaffleNavHost&&document.readyState==='complete'", returnByValue=True)
             if r.get("result", {}).get("result", {}).get("value"): break
             time.sleep(.1)
         time.sleep(1.0)
@@ -112,7 +112,7 @@ def run_once():
         if files: opts["files"] = files
         if board: opts["board"] = board; opts["efficiency"] = os.environ.get("EFFICIENCY", "always")
         if os.environ.get("ONLY"): opts["only"] = os.environ["ONLY"].split(",")
-        call("Runtime.evaluate", expression="window.__schOut=null;atriumSchProbe(Object.assign(%s,{mark:t=>__schMark(t)})).then(o=>__schOut=JSON.stringify(o)).catch(e=>__schOut='ERR '+e.message+' '+e.stack).finally(()=>__schMark('done'))" % json.dumps(opts))
+        call("Runtime.evaluate", expression="window.__schOut=null;waffleSchProbe(Object.assign(%s,{mark:t=>__schMark(t)})).then(o=>__schOut=JSON.stringify(o)).catch(e=>__schOut='ERR '+e.message+' '+e.stack).finally(()=>__schMark('done'))" % json.dumps(opts))
         # Block on DevTools events (no polling, so the idle window is not disturbed); the probe marks
         # phase edges through the binding and "done" at the end.
         t0, v, cpuAt, windows, done = time.time(), None, {}, {}, False

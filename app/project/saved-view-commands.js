@@ -1,7 +1,7 @@
 "use strict";
 
 (() => {
-  const G = globalThis, V = G.AtriumSavedViews;
+  const G = globalThis, V = G.WaffleSavedViews;
   const fail = (code, message) => { throw Object.assign(Error(message), {code}); };
   function publishView(id, context) {
     const {project,mode} = context, writing = mode === "write", view = V.find(project,id);
@@ -59,7 +59,7 @@
       notes, result:{name}});
   }
 
-  G.AtriumButter.register("savedViews", {
+  G.WaffleButter.register("savedViews", {
     list:(args, context) => V.describeMany(context.project, args, V.refs(context)),
     capture(args, context) {
       const {project} = context, input = args.view ?? V.captureLive(context);

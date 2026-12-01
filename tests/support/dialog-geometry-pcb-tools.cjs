@@ -3,11 +3,11 @@
 const assert = require("node:assert/strict");
 
 function cases(page) {
-  const act = action => page.evaluate(action => { AtriumNavHost.act(action); }, action);
+  const act = action => page.evaluate(action => { WaffleNavHost.act(action); }, action);
   const dialog = name => page.getByRole("dialog", {name, exact:true});
   const canvas = page.locator("#canvas");
   const onBoard = () => page.evaluate(async () => {
-    const h = AtriumNavHost;
+    const h = WaffleNavHost;
     await h.selectDocument(h.documentRefs().find(doc => doc.kind === "pcb").id);
     h.act("select");
     h.select([]);
@@ -18,18 +18,18 @@ function cases(page) {
       async open() {
         await onBoard();
         await page.evaluate(async () => {
-          const h = AtriumNavHost, project = h.project(), board = h.doc();
-          await AtriumLazy.need("AtriumRules");
+          const h = WaffleNavHost, project = h.project(), board = h.doc();
+          await WaffleLazy.need("WaffleRules");
           h.edit(() => {
             board.outline = [[-2,-3],[36,-3],[36,15],[-2,15]];
             board.items = ["DATA0","DATA1"].flatMap((net,index) => {
               const y = 2 + 4 * index;
-              const pad = x => ({kind:"pad",id:Atrium.id(),number:net,net,x,y,w:.5,h:.5,shape:"rect",layer:"Top"});
-              return [{kind:"track",id:Atrium.id(),net,width:.2,layer:"Top",points:[[1,y],[29,y]]},pad(1),pad(29)];
+              const pad = x => ({kind:"pad",id:Waffle.id(),number:net,net,x,y,w:.5,h:.5,shape:"rect",layer:"Top"});
+              return [{kind:"track",id:Waffle.id(),net,width:.2,layer:"Top",points:[[1,y],[29,y]]},pad(1),pad(29)];
             });
-            const rules = AtriumRules.create();
+            const rules = WaffleRules.create();
             rules.netClasses = {"Timing data":["DATA0","DATA1"]};
-            AtriumRules.store(board,project,rules);
+            WaffleRules.store(board,project,rules);
           }, "Prepare a two-net timing coupon");
           h.view().fit(board,h.defs(),"board");
           h.redraw();
@@ -46,14 +46,14 @@ function cases(page) {
       async open() {
         await onBoard();
         await act("length-tune");
-        await page.waitForFunction(() => AtriumNavHost.tool() === "length-tune");
+        await page.waitForFunction(() => WaffleNavHost.tool() === "length-tune");
         const point = await page.evaluate(() => {
-          const h = AtriumNavHost, box = h.canvas().getBoundingClientRect();
+          const h = WaffleNavHost, box = h.canvas().getBoundingClientRect();
           const [x,y] = h.view().worldToScreen([5,2]);
           return [box.left+x,box.top+y];
         });
         await page.mouse.click(...point);
-        await page.waitForFunction(() => AtriumNavHost.liveTune()?.net === "DATA0");
+        await page.waitForFunction(() => WaffleNavHost.liveTune()?.net === "DATA0");
         await canvas.focus();
         await page.keyboard.press("Tab");
         await dialog("Length tuning properties").getByRole("combobox",{name:"Pattern",exact:true}).waitFor();
@@ -64,7 +64,7 @@ function cases(page) {
       async open() {
         await onBoard();
         await act("pcb-pad");
-        await page.waitForFunction(() => AtriumNavHost.tool() === "pcb-draw");
+        await page.waitForFunction(() => WaffleNavHost.tool() === "pcb-draw");
         await canvas.focus();
         await page.keyboard.press("Tab");
         await dialog("Place Pad properties").getByRole("combobox",{name:"Shape",exact:true}).waitFor();
@@ -85,8 +85,8 @@ function cases(page) {
       async open() {
         await onBoard();
         await page.evaluate(async () => {
-          await AtriumLazy.need("AtriumKeymapPresets");
-          AtriumKeymap.setPreset("allegro");
+          await WaffleLazy.need("WaffleKeymapPresets");
+          WaffleKeymap.setPreset("allegro");
         });
         await canvas.focus();
         await page.keyboard.press("x");

@@ -7,12 +7,12 @@ require("../../app/core/model.js");
 require("../../app/formats/bom.js");
 require("../../app/history/diff-props.js");
 assert.equal(globalThis.document, undefined);
-assert.equal(globalThis.AtriumNavCommon, undefined);
-assert.equal(AtriumBOM.compress(["R1", "R2", "R3"]), "R1-R3");
-assert.equal(AtriumDiffProps.valueText(false), "false");
+assert.equal(globalThis.WaffleNavCommon, undefined);
+assert.equal(WaffleBOM.compress(["R1", "R2", "R3"]), "R1-R3");
+assert.equal(WaffleDiffProps.valueText(false), "false");
 
 require("../../app/editor/nav-common.js");
-const {el, elementIn, classedElement, elWithAttributes} = AtriumNavCommon;
+const {el, elementIn, classedElement, elWithAttributes} = WaffleNavCommon;
 const makeDocument = () => ({createElement(tag) {
   const writes = [];
   return {tag, ownerDocument:this, writes,
@@ -34,7 +34,7 @@ const node = elementIn(owner, "span", "Title", "tone");
 assert.equal(node.ownerDocument, owner);
 assert.deepEqual(node.writes, [["text", "Title"], ["class", "tone"]]);
 assert.deepEqual(classedElement(owner, "span", "tone", "Title").writes, [["class", "tone"], ["text", "Title"]]);
-assert.equal(AtriumDiffProps.glyph(owner, "added").ownerDocument, owner);
+assert.equal(WaffleDiffProps.glyph(owner, "added").ownerDocument, owner);
 
 const attrs = {"data-empty":null, "data-undefined":undefined, "data-boolean":false, "data-zero":0};
 assert.deepEqual(elWithAttributes("input", null, "control", attrs).writes, [["class", "control"], ...Object.entries(attrs)]);

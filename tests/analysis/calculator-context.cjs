@@ -2,9 +2,9 @@
 const assert = require("node:assert/strict");
 for (const m of ["model","net-intent","net-intent-index","generic-parts","signals","altium-rules","query","stackup","impedance","ipc2152","viastack","rules","revisions","proposal","calculators","calculator-context","undo-store"]) require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const fixture = require("./calculator-design.js");
-const X = AtriumCalculatorContext, U = AtriumUndoStore, C = AtriumCalc, p = fixture();
+const X = WaffleCalculatorContext, U = WaffleUndoStore, C = WaffleCalc, p = fixture();
 const [s,b] = p.documents, defs = new Map(p.library.map(d=>[d.id,d]));
-Atrium.validate(p);
+Waffle.validate(p);
 assert.equal(C.calculate("eseries",{value:"4k7"}).values.nearest,4700);
 assert.equal(C.calculate("eseries",{value:"2.2µF"}).values.nearest,2.2e-6);
 assert.equal(C.calculate("via_current",{drill:"12mil"}).inputs.drill,.3048);
@@ -13,7 +13,7 @@ const host = {project:()=>p,doc:()=>doc,defs:()=>defs,selection:()=>ids,highligh
 const reader = X.createReader(host);
 function select(d,items,highlight="") { doc=d; ids=items; net=highlight; return reader.read(); }
 function check(now) {
-  const q = Atrium.clone(p), d = q.documents.find(d=>d.id===doc.id), qdefs = new Map(q.library.map(x=>[x.id,x]));
+  const q = Waffle.clone(p), d = q.documents.find(d=>d.id===doc.id), qdefs = new Map(q.library.map(x=>[x.id,x]));
   const fresh = X.context(q,d,qdefs,ids,net,"Top");
   assert.deepEqual(now.facts,fresh.facts,"incremental selection equals a fresh project computation");
   if (now.facts) {
@@ -53,7 +53,7 @@ function copperThickness(value) {
   return check(reader.read());
 }
 f=copperThickness(.005);
-assert.ok(Math.abs(f.fields.track_resistance.copper-.005/AtriumStackup.OZ)<1e-10);
+assert.ok(Math.abs(f.fields.track_resistance.copper-.005/WaffleStackup.OZ)<1e-10);
 assert.ok(C.calculate(f.id,f.fields[f.id]).values.resistance>0);
 copperThickness(originalCopper);
 f=check(select(s,["R3","R90"])); assert.equal(f.id,"divider");assert.equal(f.fields.divider.top,30000);assert.equal(f.fields.divider.bottom,10000);
@@ -75,10 +75,10 @@ Object.defineProperty(p,"atriumCompat",{configurable:true,value:{readOnly:"2"}})
 assert.equal(X.plan(context,f.id,result),null);delete p.atriumCompat;
 p.revision={letter:"A",status:"released"};assert.equal(X.plan(context,f.id,result),null);delete p.revision;
 // The Altium true-arc representation belongs to the shared model in the same preview.
-if (Atrium.arcProjection) {
+if (Waffle.arcProjection) {
   for (const [end,sweep] of [[90,270],[0,360]]) {
     const arc = {kind:"arc",c:[12,-12],r:3,start:0,end,ccw:false};
-    const curved = {...spare,arc,points:Atrium.arcProjection(arc)};
+    const curved = {...spare,arc,points:Waffle.arcProjection(arc)};
     edit(b,[spare],()=>Object.assign(spare,curved));
     f=check(select(b,[spare.id]));
     const chordLength = curved.points.slice(1).reduce((sum,[x,y],i)=>sum+Math.hypot(x-curved.points[i][0],y-curved.points[i][1]),0);

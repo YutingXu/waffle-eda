@@ -1,8 +1,8 @@
 "use strict";
 // One session/Git time control. UI reads are scoped to the current file, row and document.
-globalThis.AtriumVisualHistory = (() => {
-  const G=globalThis,U=()=>G.AtriumUndoStore,A=()=>G.AtriumHistoryArtwork,K=()=>G.AtriumUIKit,HEIGHT=48;
-  const el=(tag,cls,text)=>AtriumNavCommon.classedElement(document, tag, cls, text);
+globalThis.WaffleVisualHistory = (() => {
+  const G=globalThis,U=()=>G.WaffleUndoStore,A=()=>G.WaffleHistoryArtwork,K=()=>G.WaffleUIKit,HEIGHT=48;
+  const el=(tag,cls,text)=>WaffleNavCommon.classedElement(document, tag, cls, text);
   function button(name,fn,variant){const b=el("button","hist-btn ui-button",name);b.type="button";b.dataset.size="sm";if(variant)b.dataset.variant=variant;b.onclick=e=>{e.stopPropagation();fn();};return b;}
   function affected(info,docId,changes=info.changes) {
     const result={before:[],after:[]};
@@ -25,7 +25,7 @@ globalThis.AtriumVisualHistory = (() => {
       if(change.path==="library" && (change.modified?.length||change.removed?.length||change.added?.length)){
         const pair=change.modified?.[0]||[change.removed?.[0],change.added?.[0]];
         for(const [i,def] of pair.entries()){
-          if(def){G.AtriumCanvas.preview(canvases[i],def,host.doc().kind);canvases[i].dataset.ready="true";}
+          if(def){G.WaffleCanvas.preview(canvases[i],def,host.doc().kind);canvases[i].dataset.ready="true";}
           else canvases[i].replaceWith(el("span","hist-property","Absent"));
         }
         return;
@@ -45,7 +45,7 @@ globalThis.AtriumVisualHistory = (() => {
     }
     const layers=affected(info,did,changes),sides=["before","after"],definitions=[previous,current].map(mark=>defsAt(host,mark)),boxes=[];
     for(const [i,side] of sides.entries())for(const item of layers[side]){
-      const box=G.AtriumNavCommon.itemBox(doc,definitions[i],item);if(box)boxes.push(box);
+      const box=G.WaffleNavCommon.itemBox(doc,definitions[i],item);if(box)boxes.push(box);
     }
     if(!boxes.length)return;
     const bounds=boxes.reduce((a,b)=>[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[2],b[2]),Math.max(a[3],b[3])]);
@@ -81,11 +81,11 @@ globalThis.AtriumVisualHistory = (() => {
     const rows=new Map();
     let revealCurrent=false,state,chosen,shown=false,source,gitLoading=false,gitDone=false,commits=[],binding,snapshot;
     let epoch=0,paintFrame=0,previewFrame=0,worker=null,watch=null,session=null,project=null;
-    const liveBinding=()=>G.AtriumHost?.historyPath||G.AtriumHost?.folderGitGrant||G.AtriumHost?.projectPath||null;
+    const liveBinding=()=>G.WaffleHost?.historyPath||G.WaffleHost?.folderGitGrant||G.WaffleHost?.projectPath||null;
     let savedBinding;
     const onBinding=event=>{if(event.detail?.fromSave)savedBinding=liveBinding();};
     G.addEventListener("atrium-git-binding",onBinding);
-    const visible=()=>shown&&!panel.hidden&&!list.hidden&&!document.hidden&&G.AtriumPower?.visible?.()!==false;
+    const visible=()=>shown&&!panel.hidden&&!list.hidden&&!document.hidden&&G.WafflePower?.visible?.()!==false;
     function cancelPreview(){epoch++;worker?.abort();worker=null;if(previewFrame)cancelAnimationFrame(previewFrame);previewFrame=0;}
     function clear(){cancelPreview();chosen=null;pane.hidden=true;place.textContent="Current design";paintSelection();if(state)slider.value=String(commits.length+state.at);syncPager();}
     function syncPager(){pager.set(Number(slider.value),Number(slider.max)+1);}
@@ -97,9 +97,9 @@ globalThis.AtriumVisualHistory = (() => {
     function compareNow(){
       if(!chosen?.preview)return;
       const held=chosen,active=()=>held===chosen&&project===host.project()&&binding===liveBinding();
-      return G.AtriumLazy.need("AtriumGitPicker").then(async()=>{
+      return G.WaffleLazy.need("WaffleGitPicker").then(async()=>{
         if(!active())return;
-        const git=G.AtriumGit;
+        const git=G.WaffleGit;
         const a=held.commit?{project:held.preview,label:held.label}:await git.readSpec(
           {type:"undo",mark:held.readState||held.state,reviewed:held.state.live,label:held.label},host,undefined,active);
         const b=await git.readSpec({type:"working"},host,undefined,active);
@@ -110,7 +110,7 @@ globalThis.AtriumVisualHistory = (() => {
     function apply(keepLine){
       if(!chosen?.plan||chosen.commit||chosen.origin!==host.project()||session!==host.fileSession?.()||!sameFile(chosen.state))return;
       const selected=chosen;
-      const r=G.AtriumHistoryEdits.reviewedRestore(host,U(),{keep:!!keepLine,markFirst:true,project:host.project(),mark:{fileSession:session,current:host.currentId()},baseline:selected.baseline,read:selected.readState,plan:selected.plan,label:(keepLine?"Fork from ":"Restore ")+selected.label,anchor:selected.state});
+      const r=G.WaffleHistoryEdits.reviewedRestore(host,U(),{keep:!!keepLine,markFirst:true,project:host.project(),mark:{fileSession:session,current:host.currentId()},baseline:selected.baseline,read:selected.readState,plan:selected.plan,label:(keepLine?"Fork from ":"Restore ")+selected.label,anchor:selected.state});
       if(r.failed){host.info(r.failed.message);return;}
       if(r.cancelled){host.info("This history line changed. Select the step again to review it.");clear();return;}
       const message=r.applied?(keepLine?"Forked":"Restored")+" “"+selected.label+"”":"No remaining fields to restore";
@@ -132,7 +132,7 @@ globalThis.AtriumVisualHistory = (() => {
       ok.dataset.variant="primary";
       footer.append(button("Cancel",()=>dialog.close()),ok);
       dialog.append(heading,note,field,error,footer);
-      G.AtriumUI.adoptDialog(dialog,{title:heading,body:[note],actions:footer});
+      G.WaffleUI.adoptDialog(dialog,{title:heading,body:[note],actions:footer});
       dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();field.focus();
     }
     function display(model){
@@ -171,11 +171,11 @@ globalThis.AtriumVisualHistory = (() => {
           let model;
           if(entry.commit){
             const controller=worker=new AbortController(),side=await source.project(entry.commit.revision,controller.signal);
-            if(ticket!==epoch||!visible())return;model=side.project;fork.disabled=!!G.AtriumHost?.historyPath;fork.title=fork.disabled?"Imported source history is read-only.":"";
+            if(ticket!==epoch||!visible())return;model=side.project;fork.disabled=!!G.WaffleHost?.historyPath;fork.title=fork.disabled?"Imported source history is read-only.":"";
           }else {
             const v=U().viewState(entry.readState);if(!v)throw Error("This undo state has expired.");
             const baseline=U().viewState(entry.baseline);if(!baseline||!U().sinceReview(entry.baseline))throw Error("This preview has expired.");
-            model=v.project();entry.plan=G.AtriumHistoryEdits.plan(baseline.project(),model,v.peers);
+            model=v.project();entry.plan=G.WaffleHistoryEdits.plan(baseline.project(),model,v.peers);
             restore.disabled=!sameFile(entry.state)||!entry.plan.ops.length;
             fork.disabled=restore.disabled;
           }
@@ -239,8 +239,8 @@ globalThis.AtriumVisualHistory = (() => {
     async function loadGit(append=false){
       if(!binding||savedBinding===binding||(!append&&gitDone)||gitLoading||!visible())return;
       gitLoading=true;older.disabled=true;gitStatus.replaceChildren();const bound=binding;
-      try{await G.AtriumLazy.need(["AtriumGitPicker", "AtriumProjectHistoryData"]);if(!visible()||savedBinding===bound||bound!==liveBinding())return;
-        source ||= G.AtriumProjectHistoryData.source(G.AtriumGit);
+      try{await G.WaffleLazy.need(["WaffleGitPicker", "WaffleProjectHistoryData"]);if(!visible()||savedBinding===bound||bound!==liveBinding())return;
+        source ||= G.WaffleProjectHistoryData.source(G.WaffleGit);
         const data=await source.query("projectLog",{limit:500,skip:append?commits.length:0,...(append?{snapshot}:{})});
         if(!source?.current()||bound!==binding)return;
         const batch=data.commits.slice().reverse();
@@ -282,7 +282,7 @@ globalThis.AtriumVisualHistory = (() => {
     list.addEventListener("keydown",keys);list.addEventListener("scroll",schedule,{passive:true});
     const size=new ResizeObserver(schedule);size.observe(list);
     function resume(){if(!visible()){cancelPreview();}else{schedule();if(chosen&&!chosen.preview)request(chosen);}}
-    document.addEventListener("visibilitychange",resume);const offPower=G.AtriumPower?.onChange?.(resume);
+    document.addEventListener("visibilitychange",resume);const offPower=G.WafflePower?.onChange?.(resume);
     function appearance(){if(visible()){for(const r of rows.values()){watch?.forget(r.thumb);r.node.remove();}rows.clear();schedule();redrawSelected();}}
     G.addEventListener("atrium-theme",appearance);G.addEventListener("atrium-pcb-appearance",appearance);
     function close(){

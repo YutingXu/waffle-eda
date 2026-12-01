@@ -21,12 +21,12 @@
 //
 // Graph: track vertices per layer, T-junctions where a track end lands on another segment,
 // vias joining every layer, pads joining the tracks that end inside them. DOM-free.
-globalThis.AtriumTopology = (() => {
+globalThis.WaffleTopology = (() => {
   const EPS = 1e-6, SNAP = 1e-3;
-  const A = () => globalThis.Atrium;
+  const A = () => globalThis.Waffle;
   // net-intent.js (isSupply) when loaded; this regex is the fallback for one release (docs/design/net-intent.md §15).
   const POWER_RE = /^(?:[ADPS]?GND\w*|GND\w*|VSS\w*|VCC\w*|VDD\w*|VEE\w*|VTT\w*|VREF\w*|VPP\w*|PWR\w*|[+-]?\d+V\d*\w*|[+-]?\d+(?:\.\d+)?V\w*|P\d+V\d*\w*|\+\w+)$/i;
-  const POWER = {test: n => { const N = globalThis.AtriumNetIntent; return N?.isSupply ? N.isSupply(String(n ?? "")) : POWER_RE.test(n); }};
+  const POWER = {test: n => { const N = globalThis.WaffleNetIntent; return N?.isSupply ? N.isSupply(String(n ?? "")) : POWER_RE.test(n); }};
   const CHECKED = ["daisyChainSimple", "daisyChainMidDriven", "daisyChainBalanced", "starburst", "flyBy", "tBranch"];
   const NAMES = {daisyChainSimple: "Daisy-Simple", daisyChainMidDriven: "Daisy-MidDriven", daisyChainBalanced: "Daisy-Balanced", starburst: "Starburst", flyBy: "Fly-by", tBranch: "T-branch"};
   const r4 = v => Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 + 0 : v;
@@ -126,7 +126,7 @@ globalThis.AtriumTopology = (() => {
     const parts = indexedParts || new Map();
     if (!indexedParts) for (const i of board.items || []) if (i.kind === "part" && i.ref) parts.set(i.ref, i);
     const netsOf = x => Array.isArray(x.nets) && x.nets.length ? x.nets : [parts.get(x.from?.ref)?.pinNets?.[x.from?.pin], parts.get(x.to?.ref)?.pinNets?.[x.to?.pin]];
-    const v = globalThis.AtriumSignals?.xsView?.(board) || {xSignals: [], xSignalClasses: {}};  // xSignals: the signal model's
+    const v = globalThis.WaffleSignals?.xsView?.(board) || {xSignals: [], xSignalClasses: {}};  // xSignals: the signal model's
     for (const [cls, names] of Object.entries(v.xSignalClasses)) {
       if (!tops[cls]) continue;
       for (const x of v.xSignals) if (names.includes(x.name) && netsOf(x).includes(net)) return tops[cls];
@@ -298,7 +298,7 @@ globalThis.AtriumTopology = (() => {
     const p = H.project(), doc = H.board(p, a.document_id), defs = H.defsOf(p);
     const nets = a.nets || (a.net ? [a.net] : []);
     if (!nets.length) throw Error("Pass net or nets.");
-    let R = null; try { R = globalThis.AtriumRules?.compiled?.(doc, {project: p}); } catch { R = null; }
+    let R = null; try { R = globalThis.WaffleRules?.compiled?.(doc, {project: p}); } catch { R = null; }
     return {document_id: doc.id, units: "mm", nets: nets.map(n => {
       const r = R?.first("routingTopology", {net: n}) || null, topo = a.topology || r?.topology;
       const an = analyze(doc, defs, n, {maxStub: a.max_stub ?? r?.maxStub});

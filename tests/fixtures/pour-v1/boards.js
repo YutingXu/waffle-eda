@@ -6,10 +6,10 @@
 // gaps round rectangular lands): every change lies inside a relief. Its pour 2 (Top, N2) lost two
 // 0.008 mm² spoke stubs on the board edge the same day: a spoke that reaches no copper is not drawn.
 // Needs model, parts, polygon-pour and tests/pcb/dense-board.js.
-globalThis.atriumPourV1Boards = function () {
-  const A = Atrium, PP = AtriumPolygonPour;
+globalThis.wafflePourV1Boards = function () {
+  const A = Waffle, PP = WafflePolygonPour;
   const board = (size, polys, label) => {
-    const {d, defs} = makeAtriumBenchmarkBoard(size), p = A.project("Pours"); p.documents = [d]; p.library = [...defs.values()];
+    const {d, defs} = makeWaffleBenchmarkBoard(size), p = A.project("Pours"); p.documents = [d]; p.library = [...defs.values()];
     let k = 0;
     for (const i of d.items) { if (i.kind === "part") i.pinNets = {"1": "N" + (k % 16), "2": "N" + ((k + 1) % 16)}; else if (i.kind !== "track") i.net = "N" + (k % 16); k++; }
     const b = A.bounds(d.outline), w = b[2] - b[0], h = b[3] - b[1];

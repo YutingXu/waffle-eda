@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 for (const file of ["model", "net-intent", "net-intent-index", "signals", "library-store", "library-panel", "library-diff", "group-library", "group-library-sync"])
   require(require("../support/app-source-paths.cjs").appFile(file + ".js"));
-const Core = AtriumGroupLibrary, A = Atrium, Lib = AtriumLibrary;
+const Core = WaffleGroupLibrary, A = Waffle, Lib = WaffleLibrary;
 const info = {id: "group-test", name: "Bench library"};
 // Standalone JavaScriptCore has no Web Crypto. Its mock remembers exactly what was signed;
 // Node and the browser exercise the same workflow with real non-exportable P-256 keys.
@@ -26,7 +26,7 @@ const component = {id: "osc", name: "Synthetic oscillator", prefix: "U", state: 
 const propose = (g, def, parent, who, note) => g.propose(def, {author: who, parents: parent ? [parent.key] : [], note});
 const approve = (g, r, who, choice) => g.decide({...g.preview(r.key), confirmedIdentities: true}, "approved", who, choice);
 async function namingConventions(blue, gold) {
-  const X = AtriumNetIntentIndex, a = Core.create(info), b = Core.create(info);
+  const X = WaffleNetIntentIndex, a = Core.create(info), b = Core.create(info);
   const p = A.project("Private fixture title", []);
   const sheet = p.documents[0];
   for (const [i, value] of ["1V8", "2V5", "3V3", "4V2", "5V"].entries()) {
@@ -51,12 +51,12 @@ async function namingConventions(blue, gold) {
   await assert.rejects(() => b.receive([tampered]), /checksum/);
   const {signature, key, ...body} = first;
   const unsigned = {...body, author: {id: "legacy", name: "Earlier contributor"}};
-  unsigned.key = AtriumLibraryStore.sha256(AtriumLibraryStore.canonical(unsigned));
+  unsigned.key = WaffleLibraryStore.sha256(WaffleLibraryStore.canonical(unsigned));
   await assert.rejects(() => b.receive([unsigned]), /member signature/);
   await b.receive(exported.events);
   await assert.rejects(() => b.decide(b.preview(first.key), "approved", gold), /author identity/);
   const q = A.project("Consumer", []);
-  globalThis.AtriumGroupLocal = {libraries: () => [b.library()]};
+  globalThis.WaffleGroupLocal = {libraries: () => [b.library()]};
   assert.throws(() => X.useGroupConventions(q, info.id), /Approve naming conventions/);
   await approve(b, first, gold);
   const read = n => X.classify(n, X.conventions(q).effective).role;
@@ -89,25 +89,25 @@ async function namingConventions(blue, gold) {
   const localOnly = await b.proposeConventions({rs485: "B"}, {parents: [merged.key], author: local, note: "Private draft"});
   await approve(b, localOnly, local);
   assert.ok(!Core.archive(b).events.some(e => e.localOnly || e.target === localOnly.key));
-  delete globalThis.AtriumGroupLocal;
+  delete globalThis.WaffleGroupLocal;
 }
 async function test() {
   {
     const part = {id: "one", name: "Signed part", symbol: {pins: [], shapes: []}};
     const lib = {id: "same-id", name: "Team", kind: "group", defs: [part], revisionKeys: new Map([[part.id, "approved-1"]])};
-    const copy = AtriumLibrary.fromLibrary(lib, part);
+    const copy = WaffleLibrary.fromLibrary(lib, part);
     const file = {id: lib.id, name: lib.name, defs: [{...part, name: "Different local file"}]};
-    assert.equal(AtriumLibrary.libraryStatus(copy, [file]).missing, true);
-    assert.equal(AtriumLibrary.libraryStatus(copy, [file, lib]).state, "current");
-    assert.equal(AtriumLibrary.sameLibrary(file, copy.libraryRef), false);
+    assert.equal(WaffleLibrary.libraryStatus(copy, [file]).missing, true);
+    assert.equal(WaffleLibrary.libraryStatus(copy, [file, lib]).state, "current");
+    assert.equal(WaffleLibrary.sameLibrary(file, copy.libraryRef), false);
     lib.revisionKeys.set(part.id, "approved-2");
-    assert.equal(AtriumLibrary.libraryStatus(copy, [file, lib]).state, "update", "new approval ownership is reviewable even with identical geometry");
+    assert.equal(WaffleLibrary.libraryStatus(copy, [file, lib]).state, "update", "new approval ownership is reviewable even with identical geometry");
   }
   const blue = {...await Core.newSigningKey(), name: "Blue"}, gold = {...await Core.newSigningKey(), name: "Gold"};
   const a = Core.create(info), b = Core.create(info), queue = [], failures = [];
   let offline = false, writes = 0;
   function peer(me, other, group) {
-    return AtriumGroupSync.create({current: () => group, send(msg) {
+    return WaffleGroupSync.create({current: () => group, send(msg) {
       if (!offline) queue.push({from: me, to: msg.to || other, msg: JSON.parse(JSON.stringify(msg))});
     }, async accept(_, items) { if ((await group.receive(items)).length) writes++; }, error: e => failures.push(e)});
   }
@@ -134,7 +134,7 @@ async function test() {
   assert.notEqual(a.baseFor({id: "in-project-one", libraryRef: externalRef}, blue.id).component,
     b.baseFor({id: "in-project-one", libraryRef: {...externalRef, library: "different-source"}}, gold.id).component);
   const project = A.project("Source", [A.clone(component)]);
-  AtriumLibraryStore.hoistAll(project);
+  WaffleLibraryStore.hoistAll(project);
   const first = await a.propose(project.library[0], {author: blue, project, note: "Initial pinout", state: "released"});
   assert.equal(a.library().defs.length, 0);
   await approve(a, first, blue);
@@ -189,7 +189,7 @@ async function test() {
   await assert.rejects(() => a.decide(snapshot, "approved", blue), /changed during review/);
   await a.decide(a.preview(fork.key), "declined", blue); assert.equal(a.heads.get("osc"), merged.key);
   const removal = await a.propose(null, {component: "osc", parents: [stale.key], author: gold, note: "Remove device"});
-  assert.match(AtriumLibraryDiff.svg(stale.def, null, "symbol"), /ld-del/);
+  assert.match(WaffleLibraryDiff.svg(stale.def, null, "symbol"), /ld-del/);
   await approve(a, removal, blue); assert.equal(a.library().defs.length, 0);
   assert.equal(Lib.readLibraryFile(Lib.libraryFile(a.library()).text).tombstones[0].id, "osc");
   const pack = JSON.parse(JSON.stringify(Core.archive(a))); pack.events.reverse();
@@ -224,7 +224,7 @@ async function test() {
   assert.equal(checking.identityStatus(first).status, "changed", "a superseded key must be reviewed again");
   const unsigned = {...first, author: {id: "older-profile", name: "Blue"}};
   delete unsigned.key; delete unsigned.signature;
-  unsigned.key = AtriumLibraryStore.sha256(AtriumLibraryStore.canonical(unsigned));
+  unsigned.key = WaffleLibraryStore.sha256(WaffleLibraryStore.canonical(unsigned));
   const older = await Core.readArchive({format: "atrium-group-library", version: 1, group: info, events: [unsigned]});
   assert.equal(older.identityStatus(unsigned).status, "unsigned");
   await assert.rejects(older.decide(older.preview(unsigned.key), "approved", blue), /author identity/);

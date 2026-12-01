@@ -30,7 +30,7 @@ async function menuAction(page,menu,action){
   await group.locator(":scope > summary").click();
   await group.getByRole("menuitem",{name:action,exact:true}).click();
 }
-const state=page=>page.evaluate(()=>({doc:AtriumNavHost.currentId(),dirty:AtriumNavHost.isDirty(),history:AtriumNavHost.undoSteps().history.length}));
+const state=page=>page.evaluate(()=>({doc:WaffleNavHost.currentId(),dirty:WaffleNavHost.isDirty(),history:WaffleNavHost.undoSteps().history.length}));
 
 // The renderer supplies the same commit plan as the desktop editor. Forward it
 // to the native transaction engine and wait for publication before inspecting bytes.
@@ -67,7 +67,7 @@ async function openPage(browser,dir,commits,folder,{cold=false}={}){
   await page.clock.install();
   await page.addInitScript(manifest=>{
     const entry={grant:"query-proof",name:"Query proof",manifest};
-    window.AtriumHost={platform:"mac",open:async()=>[{name:manifest,folderProject:entry}],finishedOpening(){},markOpened(){},
+    window.WaffleHost={platform:"mac",open:async()=>[{name:manifest,folderProject:entry}],finishedOpening(){},markOpened(){},
       folderReadLease:async()=>({lease:"project-files"}),folderRelease:async()=>{},folderClose:async()=>{},folderLocalState:async()=>({}),
       folderAdopt:async()=>true,clearProjectPath(){},setDirty(){},folderRead:q=>queryProofRead(q),folderCommit:q=>queryProofCommit(q)};
   },manifest);
@@ -88,7 +88,7 @@ async function openPage(browser,dir,commits,folder,{cold=false}={}){
   }
   await menuAction(page,"file","Open…");
   try {
-    await page.waitForFunction(()=>AtriumNavHost.folderProject()?.hasPresented("analog") && AtriumNavHost.doc()?.id==="analog");
+    await page.waitForFunction(()=>WaffleNavHost.folderProject()?.hasPresented("analog") && WaffleNavHost.doc()?.id==="analog");
   }catch(e){
     const status=await page.locator("#status").textContent();throw new Error("Native open failed. "+status+" "+errors.join(" "),{cause:e});
   }
@@ -98,11 +98,11 @@ async function openPage(browser,dir,commits,folder,{cold=false}={}){
 async function selectDoc(page,id){
   if((await state(page)).doc===id)return;
   await page.locator('#documents [data-doc="'+id+'"]').first().click();
-  await page.waitForFunction(id=>AtriumNavHost.currentId()===id && AtriumNavHost.folderProject()?.hasPresented(id),id);
+  await page.waitForFunction(id=>WaffleNavHost.currentId()===id && WaffleNavHost.folderProject()?.hasPresented(id),id);
 }
 async function openFilter(page){
   const input=page.getByLabel("Query expression",{exact:true});
-  if(!(await input.isVisible())){await page.evaluate(()=>AtriumNavHost.canvas().focus());await page.keyboard.press("F12");}
+  if(!(await input.isVisible())){await page.evaluate(()=>WaffleNavHost.canvas().focus());await page.keyboard.press("F12");}
   await input.waitFor();return input;
 }
 async function filter(page,source,diagnostic){
@@ -114,11 +114,11 @@ async function filter(page,source,diagnostic){
   const settled=await page.waitForFunction(({source,diagnostic})=>{
     const panel=document.querySelector(".panel-query");
     if(diagnostic)return new RegExp(diagnostic,"i").test(panel.querySelector(".query-error").textContent);
-    return globalThis.AtriumQuery?.history()[0]===source && /^\d+ matched(?: · \d+ unavailable)?$/.test(panel.querySelector(".query-count").textContent);
+    return globalThis.WaffleQuery?.history()[0]===source && /^\d+ matched(?: · \d+ unavailable)?$/.test(panel.querySelector(".query-count").textContent);
   },{source,diagnostic},{timeout:5000}).then(()=>true,()=>false);
   const status=await panel.locator(".query-error").textContent();
   const matched=await panel.locator(".query-count").textContent();
-  const selected=await page.evaluate(()=>Array.from(AtriumNavHost.selection()).sort());
+  const selected=await page.evaluate(()=>Array.from(WaffleNavHost.selection()).sort());
   const hint=await panel.locator(".query-field-assist").allTextContents();
   return {source:await input.inputValue(),matched,selected,status,hint:hint.join(" "),settled};
 }
@@ -187,8 +187,8 @@ async function near(page){
   const allLands='pad where component.designator = "TP1"';
   await expectFilter(page,allLands,[],{count:2});
   const physical=await page.evaluate(source=>{
-    const h=AtriumNavHost;
-    return AtriumQuery.run(h.project(),h.doc(),source,{defs:h.defs(),revision:h.revision()}).subs.map(s=>({id:s.id,at:s.at}));
+    const h=WaffleNavHost;
+    return WaffleQuery.run(h.project(),h.doc(),source,{defs:h.defs(),revision:h.revision()}).subs.map(s=>({id:s.id,at:s.at}));
   },allLands);
   assert.deepEqual(physical.map(p=>p.at).sort((a,b)=>a[0]-b[0]),[[32.5,26],[38.5,26]]);
   assert.equal(new Set(physical.map(p=>p.id)).size,2);
@@ -199,8 +199,8 @@ async function near(page){
       ["origin","pad near origin of U3 within 1 mm","probe-origin"]]){
     const panel=await expectFilter(page,source,[],{count:1});
     const pins=await page.evaluate(source=>{
-      const h=AtriumNavHost;
-      const found=AtriumQuery.run(h.project(),h.doc(),source,{defs:h.defs(),revision:h.revision()});
+      const h=WaffleNavHost;
+      const found=WaffleQuery.run(h.project(),h.doc(),source,{defs:h.defs(),revision:h.revision()});
       if(found.unknown || found.truncated)throw new Error("Filter could not measure all the physical pad rows.");
       return found.subs.map(sub=>({id:sub.id,part:sub.part.id,pin:sub.pin}));
     },source);
@@ -209,7 +209,7 @@ async function near(page){
     matches[key]={display:panel.matched,pin:pins[0].id};
   }
   const shift=await page.evaluate(async()=>{
-    const h=AtriumNavHost,q="pad on layer Top near U3 within 1 mm",Q=AtriumDesignQuery;
+    const h=WaffleNavHost,q="pad on layer Top near U3 within 1 mm",Q=WaffleDesignQuery;
     const count=async()=>Q.count(q,{project:h.project(),documentId:"analog",revision:h.revision()});
     const at=()=>h.doc().items.find(i=>i.id==="offset-u3").x;
     const initial=await count();
@@ -226,18 +226,18 @@ async function near(page){
 async function countRows(page){
   await selectDoc(page,"analog");
   return page.evaluate(async()=>{
-    const host=AtriumNavHost;
+    const host=WaffleNavHost;
     const session=host.folderProject();
     const project=await session.requireClosure({purpose:"project"});
     const revision=host.revision();
-    const Q=await AtriumLazy.need("AtriumDesignQuery");
-    const shadowBefore=AtriumUndoStore.stats().shadow;
+    const Q=await WaffleLazy.need("WaffleDesignQuery");
+    const shadowBefore=WaffleUndoStore.stats().shadow;
     const sources=[["electrical","track where width < 0.15 mm"],["edge","pad on layer Top near U3 within 1 mm","analog"],
       ["bottomEdge","pad on layer Bottom near U3 within 1 mm","analog"],["eitherEdge","pad near U3 within 1 mm","analog"],
       ["origin","pad near origin of U3 within 1 mm","analog"]];
     const counts={};
     for(const [key,source,documentId] of sources)counts[key]=await Q.count(source,{project,documentId,revision});
-    return {counts,shadowBefore,shadowAfter:AtriumUndoStore.stats().shadow};
+    return {counts,shadowBefore,shadowAfter:WaffleUndoStore.stats().shadow};
   });
 }
 async function compileProject(page){
@@ -245,7 +245,7 @@ async function compileProject(page){
   await menuAction(page,"project","Validate Project (ERC)");
   const messages=page.getByRole("region",{name:"Messages",exact:true});
   await messages.getByText("Unconnected pin R1-1",{exact:true}).waitFor();
-  const observed=await page.evaluate(()=>AtriumMessages.messages().filter(m=>m.group==="Compiler" && m.check==="unconnectedPins")
+  const observed=await page.evaluate(()=>WaffleMessages.messages().filter(m=>m.group==="Compiler" && m.check==="unconnectedPins")
     .map(m=>[m.documentId,m.objectId,m.class,m.text]).sort((a,b)=>a[3].localeCompare(b[3])));
   const expected=[["power","r-small","Fatal","R1"],["power","r-bound","Warning","R2"],
     ["power","c-small","Warning","C1"],["monitor","r-control","Warning","R9"]].flatMap(([doc,id,severity,ref])=>
@@ -257,8 +257,8 @@ async function drc(page,id){
   await selectDoc(page,id);
   await menuAction(page,"tools","Run Design Rule Check");
   await page.getByRole("region",{name:"Messages",exact:true}).waitFor();
-  await page.waitForFunction(id=>globalThis.AtriumMessages?.messages().some(m=>m.group==="DRC" && m.documentId===id && m.source==="DRC"),id);
-  return page.evaluate(id=>AtriumMessages.messages().filter(m=>m.group==="DRC" && m.documentId===id && m.drc)
+  await page.waitForFunction(id=>globalThis.WaffleMessages?.messages().some(m=>m.group==="DRC" && m.documentId===id && m.source==="DRC"),id);
+  return page.evaluate(id=>WaffleMessages.messages().filter(m=>m.group==="DRC" && m.documentId===id && m.drc)
     .map(({drc:v})=>({rule:v.ruleId,id:v.id,other:v.otherId,actual:v.actual,required:v.required,...(v.scopeDiagnostic?{scopeDiagnostic:v.scopeDiagnostic}:{})})),id);
 }
 function checkDRC(rows,id,changed){
@@ -303,7 +303,7 @@ async function ruleEditor(page,source=targetScope){
   assert.equal(await scope.getAttribute("aria-invalid"),null);
   await dialog.getByRole("button",{name:"Apply",exact:true}).click();
   try{
-    await page.waitForFunction(source=>AtriumNavHost.project().rules.list.some(r=>r.id==="local-rail" && r.scope?.source===source),source);
+    await page.waitForFunction(source=>WaffleNavHost.project().rules.list.some(r=>r.id==="local-rail" && r.scope?.source===source),source);
   }catch(e){
     throw Error("Rules Apply did not update the project. "+await dialog.locator(".rules-feedback").textContent(),{cause:e});
   }
@@ -315,7 +315,7 @@ async function boundScope(browser,page,dir,commits,folder){
   await ruleEditor(page,source);
   assert.equal((await state(page)).dirty,true);
   await menuAction(page,"file","Save All");
-  await page.waitForFunction(()=>!AtriumNavHost.isDirty());
+  await page.waitForFunction(()=>!WaffleNavHost.isDirty());
   const after=readAll(dir);
   assert.deepEqual(commits.slice(previousCommits),[[manifest]]);
   const saved=rows(after.get(manifest)).find(row=>row.id==="local-rail").value.scope;
@@ -328,10 +328,10 @@ async function boundScope(browser,page,dir,commits,folder){
   assert.deepEqual([occurrence.target?.docId,occurrence.target?.itemId],["analog","offset-u3"]);
   const reopened=await openPage(browser,dir,commits,folder);
   try{
-    const loaded=await reopened.page.evaluate(()=>AtriumNavHost.project().rules.list.find(r=>r.id==="local-rail").scope);
+    const loaded=await reopened.page.evaluate(()=>WaffleNavHost.project().rules.list.find(r=>r.id==="local-rail").scope);
     assert.deepEqual(loaded,saved);
     const identity=await reopened.page.evaluate(async saved=>{
-      const h=AtriumNavHost,Q=await AtriumLazy.need("AtriumDesignQuery");
+      const h=WaffleNavHost,Q=await WaffleLazy.need("WaffleDesignQuery");
       const read=q=>Q.count(q,{project:h.project(),documentId:"analog",revision:h.revision()});
       h.edit(()=>{
         const original=h.doc().items.find(i=>i.id==="offset-u3");
@@ -358,14 +358,14 @@ async function savedRules(browser,page,dir,original,commits,folder){
   const h=await state(page);
   assert.equal(h.dirty,true);
   await menuAction(page,"file","Save All");
-  await page.waitForFunction(()=>!AtriumNavHost.isDirty());
+  await page.waitForFunction(()=>!WaffleNavHost.isDirty());
   const scope={languageVersion:1,source:targetScope};
   const manifestSha256=compareScopeSave(original,readAll(dir),scope);
   const save={files:[manifest],changedFields:{"local-rail":["value.scope"]},scope,manifestSha256};
   assert.deepEqual(commits,[save.files]);
   const next=await openPage(browser,dir,commits,folder);
   try{
-    assert.equal(await next.page.evaluate(()=>AtriumNavHost.project().rules.list.find(r=>r.id==="local-rail").scope.source),targetScope);
+    assert.equal(await next.page.evaluate(()=>WaffleNavHost.project().rules.list.find(r=>r.id==="local-rail").scope.source),targetScope);
     const a=await drc(next.page,"analog"),b=await drc(next.page,"control");
     checkDRC(a,"analog",true);checkDRC(b,"control",true);assert.deepEqual(next.errors,[]);
     return {save,analog:a,control:b};
@@ -374,9 +374,9 @@ async function savedRules(browser,page,dir,original,commits,folder){
 async function calculation(page){
   await selectDoc(page,"power");
   const record=await page.evaluate(async()=>{
-    const host=AtriumNavHost;
+    const host=WaffleNavHost;
     const project=await host.folderProject().requireClosure({purpose:"project"});
-    const api=await AtriumLazy.need("AtriumCalculations");
+    const api=await WaffleLazy.need("WaffleCalculations");
     const run=await api.evaluate(project,{documentId:"power",blockId:"count-resistors",revision:host.revision(),host});
     const row=run.records.find(r=>r.blockId==="count-resistors");
     const snapshot=api.evaluateSnapshot(project,{documentId:"power",blockId:"count-resistors",revision:host.revision()});
@@ -409,8 +409,8 @@ async function incompleteChecks(browser,folder){
     assert.equal(invalidBoardScope.slice(...finding.scopeDiagnostic.span),"1 V");
     assert.equal(finding.actual,undefined);
     await selectDoc(page,"power");await menuAction(page,"project","Validate Project (ERC)");
-    await page.waitForFunction(()=>globalThis.AtriumMessages?.messages().some(m=>m.group==="Compiler" && m.check==="ruleScope"));
-    const failure=await page.evaluate(()=>AtriumMessages.messages().filter(m=>m.ruleId==="low-ohms" && m.check==="ruleScope").map(m=>({severity:m.class,description:m.text})));
+    await page.waitForFunction(()=>globalThis.WaffleMessages?.messages().some(m=>m.group==="Compiler" && m.check==="ruleScope"));
+    const failure=await page.evaluate(()=>WaffleMessages.messages().filter(m=>m.ruleId==="low-ohms" && m.check==="ruleScope").map(m=>({severity:m.class,description:m.text})));
     assert.equal(failure.length,1);
     assert.equal(failure[0].severity,"Error");
     assert.match(failure[0].description,/Ω/);
@@ -424,8 +424,8 @@ async function queryConsumers(page,requested) {
   await selectDoc(page,"power");
   const palette = page.locator("dialog#palette");
   const box = palette.getByRole("combobox");
-  const open = mode => page.evaluate(mode => AtriumNavCommon.openPalette(mode),mode);
-  await page.evaluate(() => AtriumPrefs.set("butter.query",false));
+  const open = mode => page.evaluate(mode => WaffleNavCommon.openPalette(mode),mode);
+  await page.evaluate(() => WafflePrefs.set("butter.query",false));
   await open("@");
   await box.fill("@R1");
   await palette.locator(".nav-palette-label").filter({hasText:/^R1$/}).first().waitFor();
@@ -433,7 +433,7 @@ async function queryConsumers(page,requested) {
   await palette.locator(".nav-palette-empty:not([hidden])").waitFor();
   assert.ok(!requested.includes("query-service.js"));
   await box.press("Escape");
-  await page.evaluate(() => AtriumPrefs.reset(["butter.query"]));
+  await page.evaluate(() => WafflePrefs.reset(["butter.query"]));
   for (const mode of ["@","search"]) {
     await open(mode);
     await box.fill((mode === "@" ? "@" : "") + source);
@@ -442,16 +442,16 @@ async function queryConsumers(page,requested) {
     catch (error) { throw Error(mode + " " + await palette.innerText(),{cause:error}); }
     assert.deepEqual(await group.locator(".nav-palette-label").allTextContents(),["R1"]);
     const expected = await page.evaluate(async source => {
-      const host = AtriumNavHost;
-      const result = await AtriumQueryService.search(source,{project:host.project(),revision:host.revision(),enabled:true,fields:["designator"]});
+      const host = WaffleNavHost;
+      const result = await WaffleQueryService.search(source,{project:host.project(),revision:host.revision(),enabled:true,fields:["designator"]});
       return result.rows.map(row => row.fields.designator);
     },source);
     assert.deepEqual(await group.locator(".nav-palette-label").allTextContents(),expected);
     await box.press("Enter");
-    await page.waitForFunction(() => AtriumNavHost.selection().includes("r-small"));
+    await page.waitForFunction(() => WaffleNavHost.selection().includes("r-small"));
   }
 
-  await page.evaluate(() => AtriumNavHost.act("bom"));
+  await page.evaluate(() => WaffleNavHost.act("bom"));
   const bom = page.locator(".bom-dialog[open]"), input = bom.getByRole("searchbox",{name:"Search BOM lines"});
   await input.fill(source);
   try { await page.waitForFunction(() => {
@@ -460,7 +460,7 @@ async function queryConsumers(page,requested) {
       !grid.tBodies[0].textContent.includes("C1") && !grid.parentElement.hasAttribute("aria-busy");
   }); } catch (error) { throw Error(await bom.innerText(),{cause:error}); }
   await page.evaluate(() => {
-    AtriumHost.exportFile = async (name,text) => { window.queryBOMExport = {name,text}; return true; };
+    WaffleHost.exportFile = async (name,text) => { window.queryBOMExport = {name,text}; return true; };
   });
   await bom.getByRole("combobox",{name:"Export format"}).selectOption("csv");
   await bom.getByRole("button",{name:"Export",exact:true}).click();
@@ -469,15 +469,15 @@ async function queryConsumers(page,requested) {
   assert.match(exported.text,/\bR1\b/);
   assert.doesNotMatch(exported.text,/\b(?:R2|C1|R9)\b/);
   await page.evaluate(async () => {
-    const real = await AtriumLazy.need("AtriumPrintReport");
-    globalThis.AtriumPrintReport = {...real,open(context,options) {
+    const real = await WaffleLazy.need("WafflePrintReport");
+    globalThis.WafflePrintReport = {...real,open(context,options) {
       return real.open(context,{...options,report:async () => {
         const report = await options.report();
         window.queryBOMReport = report;
         return report;
       }});
     }};
-    AtriumHost.exportFile = async (name,bytes) => {
+    WaffleHost.exportFile = async (name,bytes) => {
       const chunks = [];
       for (let at = 0; at < bytes.length; at += 8192) chunks.push(String.fromCharCode(...bytes.subarray(at, at+8192)));
       window.queryBOMPDF = {name,base64:btoa(chunks.join(""))};
@@ -516,14 +516,14 @@ async function queryConsumers(page,requested) {
   const pads = palette.getByRole("group",{name:"Objects",exact:true});
   await pads.getByRole("option").first().waitFor();
   const expectedPads = await page.evaluate(async source => {
-    const host = AtriumNavHost, found = await AtriumQueryService.search(source,{project:host.project(),documentId:host.doc().id,
+    const host = WaffleNavHost, found = await WaffleQueryService.search(source,{project:host.project(),documentId:host.doc().id,
       revision:host.revision(),enabled:true,fields:["designator"]});
     return found.rows.map(row => row.fields.designator + "." + row.pin);
   },near);
   assert.deepEqual(await pads.locator(".nav-palette-label").allTextContents(),expectedPads);
   await box.press("Enter");
-  await page.waitForFunction(() => AtriumNavHost.selection().includes("probe-edge"));
-  await page.evaluate(() => AtriumPrefs.set("butter.query",false));
+  await page.waitForFunction(() => WaffleNavHost.selection().includes("probe-edge"));
+  await page.evaluate(() => WafflePrefs.set("butter.query",false));
   return {source,matched:"r-small",bomPdf:{name:pdf.name,rows:report.sections[0].rows.length}};
 }
 async function consumerFixture(browser,folder) {
@@ -549,20 +549,20 @@ async function consumerFixture(browser,folder) {
 async function workerPanel(page) {
   await selectDoc(page,"analog");
   await page.evaluate(async () => {
-    AtriumPrefs.reset(["butter.query"]);
-    await AtriumLazy.need("AtriumButterEditor");
+    WafflePrefs.reset(["butter.query"]);
+    await WaffleLazy.need("WaffleButterEditor");
   });
-  await page.waitForFunction(() => AtriumKeymap.command("assist.design-query"));
-  await page.evaluate(() => AtriumKeymap.command("assist.design-query").run());
+  await page.waitForFunction(() => WaffleKeymap.command("assist.design-query"));
+  await page.evaluate(() => WaffleKeymap.command("assist.design-query").run());
   const panel = page.locator(".panel-design-query"), input = panel.locator(".intel-query-source");
   await panel.getByRole("button",{name:"Document",exact:true}).click();
   await input.fill("pad on layer Top near U3 within 1 mm");
-  await page.waitForFunction(() => AtriumQueryUI.state().kind === "complete" && AtriumQueryUI.rows()[0]?.ownerId === "probe-edge");
+  await page.waitForFunction(() => WaffleQueryUI.state().kind === "complete" && WaffleQueryUI.rows()[0]?.ownerId === "probe-edge");
   await panel.getByRole("button",{name:"Project",exact:true}).click();
   await input.fill("resistor where value < 1 kΩ");
-  await page.waitForFunction(() => AtriumNavHost.folderProject().completeFor("project") &&
-    AtriumQueryUI.state().kind === "complete" && AtriumQueryUI.rows().some(row => row.id === "r-small"));
-  const result = await page.evaluate(() => ({count:AtriumQueryUI.state().count, ids:AtriumQueryUI.rows().map(row => row.id)}));
+  await page.waitForFunction(() => WaffleNavHost.folderProject().completeFor("project") &&
+    WaffleQueryUI.state().kind === "complete" && WaffleQueryUI.rows().some(row => row.id === "r-small"));
+  const result = await page.evaluate(() => ({count:WaffleQueryUI.state().count, ids:WaffleQueryUI.rows().map(row => row.id)}));
   return result;
 }
 async function run(){

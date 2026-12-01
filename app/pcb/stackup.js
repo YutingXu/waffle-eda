@@ -27,7 +27,7 @@
 //     profiles): limits from the board's fab preset, the gap order of
 //     SOLVER_POLICY and window = tolerance / 2 by default. Profiles without
 //     a policy keep the calculator defaults and window = tolerance.
-globalThis.AtriumStackup = (() => {
+globalThis.WaffleStackup = (() => {
   const VERSION = 1, OZ = 0.035, MAX_COPPER = 128, TARGET = 1.6;
   const TYPES = Object.freeze(["Signal", "Plane", "Dielectric", "Solder Mask", "Overlay", "Surface Finish", "Coverlay", "Adhesive", "Stiffener"]);
   const FLEX = {coverlay:{material:"Polyimide coverlay", thickness:0.0125, dk:3.4, df:0.004}, adhesive:{material:"Acrylic adhesive", thickness:0.025, dk:3.6, df:0.02},
@@ -319,7 +319,7 @@ globalThis.AtriumStackup = (() => {
   function deepestInner(doc, defs, index) {
     let deepest = 0;
     const see = o => {for (const k of [o.layer, o.fromLayer, o.toLayer]) {const n = copperIndex(k); if (n > 0 && n < 127) deepest = Math.max(deepest, n);}};
-    const U = globalThis.AtriumUndoStore, v = doc?.items ? U?.documentVersions?.(doc) : null, m = v && innerMemo.get(doc);
+    const U = globalThis.WaffleUndoStore, v = doc?.items ? U?.documentVersions?.(doc) : null, m = v && innerMemo.get(doc);
     if (m && m.items === doc.items && m.length === doc.items.length && m.defs === defs && m.library === v.library && m.pours === v.pours &&
         m.outer === v.outer && m.seq >= v.floor && m.seq <= v.seq && (m.seq === v.seq || U.onlyRecordedItemUpdates?.(doc, m.seq, sameLayers))) {
       m.seq = v.seq;
@@ -568,7 +568,7 @@ globalThis.AtriumStackup = (() => {
     return r;
   }
 
-  // ---- Impedance profiles (AtriumImpedance) ----
+  // ---- Impedance profiles (WaffleImpedance) ----
   const r4 = v => Number.isFinite(v) ? round(v, 4) : null;
   // Solver policy. Profiles without `policy` (every profile made before it existed) keep the
   // calculator's: width 0.025-10 mm, auto gap clamp(h, 0.075, 0.5), DRC window = tolerance.
@@ -591,13 +591,13 @@ globalThis.AtriumStackup = (() => {
   // (fab-presets.js, when it and the vendor data are loaded), else DEFAULT_FAB.
   function fabLimits(doc) {
     let L = null;
-    try {L = doc?.fabPreset && globalThis.AtriumFabPresets?.limits ? AtriumFabPresets.limits(doc) : null;} catch {L = null;}
+    try {L = doc?.fabPreset && globalThis.WaffleFabPresets?.limits ? WaffleFabPresets.limits(doc) : null;} catch {L = null;}
     const track = +L?.track > 0 ? +L.track : null, space = +L?.space > 0 ? +L.space : null;
     return track || space ? {track:track ?? DEFAULT_FAB.track, space:space ?? DEFAULT_FAB.space, source:L.preset || "preset"} : {track:DEFAULT_FAB.track, space:DEFAULT_FAB.space, source:"default"};
   }
   // Resolved values of one profile on one copper layer of a stack:
   // {width, gap, ground, z, target, tolerance, minWidth, maxWidth, minGap,
-  //  maxGap, result (AtriumImpedance.solve), geometry, within, stack}, or {error}.
+  //  maxGap, result (WaffleImpedance.solve), geometry, within, stack}, or {error}.
   // stackId selects the substack whose geometry is used (a board region's
   // stack). The profile's layer rows (fixed width, references, etch) belong to
   // its own substack (profile.stack, default "main"); on any other substack
@@ -611,7 +611,7 @@ globalThis.AtriumStackup = (() => {
   // uses (profileValues passes fabLimits(doc)); opts.clearance (mm) the
   // layer's Clearance rule, which also floors the auto gap.
   function resolveProfileLayer(stack, profile, key, stackId, opts = {}) {
-    const I = globalThis.AtriumImpedance;
+    const I = globalThis.WaffleImpedance;
     if (!I) return {error:"Impedance solver unavailable."};
     const home = profile.stack || "main", want = stackId || home;
     const own = profile.layers?.[key];
@@ -726,7 +726,7 @@ globalThis.AtriumStackup = (() => {
   // Substack id of the board region at point p, or null on a board without
   // regions (every point then uses the profile's own substack).
   function stackAt(doc, p, defs) {
-    const RFx = globalThis.AtriumRigidFlex;
+    const RFx = globalThis.WaffleRigidFlex;
     if (!RFx || !Array.isArray(p) || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) return null;
     try {const R = RFx.regionsResolved(doc, defs); return R.split ? R.regionAt(p)?.stack || null : null;} catch {return null;}
   }
@@ -734,7 +734,7 @@ globalThis.AtriumStackup = (() => {
   // through, [{stack, region, at, values}], or a single {stack:null} entry on
   // a board without regions. values is null where the profile has no row.
   function profileAlong(doc, id, key, points, defs) {
-    const RFx = globalThis.AtriumRigidFlex;
+    const RFx = globalThis.WaffleRigidFlex;
     let parts = null;
     try {parts = RFx?.stacksAlong ? RFx.stacksAlong(doc, points, defs) : null;} catch {parts = null;}
     if (!parts || !parts.length) return [{stack:null, region:null, at:points?.[0] || null, values:profileValues(doc, id, key, defs)}];
@@ -752,7 +752,7 @@ globalThis.AtriumStackup = (() => {
   // coupled pairs, which matters when matching delay across layers.
   const delayCache = new WeakMap();
   function delay(doc, key, width, defs, opts) {
-    const I = globalThis.AtriumImpedance;
+    const I = globalThis.WaffleImpedance;
     if (!I) return null;
     let c = delayCache.get(doc);
     const sig = obj(doc?.stackup) ? "rev:" + revision(doc) : "derived:" + (opts?.index ? deepestInner(doc, defs, opts.index) : "items:" + (doc?.items?.length || 0));
@@ -763,7 +763,7 @@ globalThis.AtriumStackup = (() => {
     if (!c.values.has(k)) {
       const g = prof ? prof.geom : I.geometry(c.stack.layers, key);
       const r = g && g.structure !== "none" ? I.solve({...g, w, ...(gap ? {s:gap} : null)}) : null;
-      // No reference plane (or no solution): AtriumImpedance's one fallback, with the layer's Dk and height when known.
+      // No reference plane (or no solution): WaffleImpedance's one fallback, with the layer's Dk and height when known.
       c.values.set(k, r?.ok ? r.delay : I.delayFallback({outer:key === "Top" || key === "Bottom", w, er:g?.er, h:g?.h}).delay);
     }
     return c.values.get(k);
@@ -772,13 +772,13 @@ globalThis.AtriumStackup = (() => {
   const pairDelay = (doc, key, width, gap, defs, profile) => delay(doc, key, width, defs, {gap, profile});
 
   // ---- Rigid-flex (rigid-flex.js) ----
-  const RF = () => globalThis.AtriumRigidFlex || (() => {throw Error("Rigid-flex support (rigid-flex.js) is not loaded.");})();
+  const RF = () => globalThis.WaffleRigidFlex || (() => {throw Error("Rigid-flex support (rigid-flex.js) is not loaded.");})();
   const regions = doc => RF().regions(doc);
   const splitRegion = (doc, line, opts) => RF().splitRegion(doc, line, opts);
   const assignStack = (doc, regionId, stackId, defs) => RF().assignStack(doc, regionId, stackId, defs);
   const regionsResolved = (doc, defs) => RF().regionsResolved(doc, defs);
-  const setPlanning = on => globalThis.AtriumRigidFlex ? AtriumRigidFlex.setPlanning(on) : false;
-  const planning = () => !!globalThis.AtriumRigidFlex?.planning();
+  const setPlanning = on => globalThis.WaffleRigidFlex ? WaffleRigidFlex.setPlanning(on) : false;
+  const planning = () => !!globalThis.WaffleRigidFlex?.planning();
 
   // ---- KiCad ----
   // Board layer table and (setup (stackup ...)) lines for a KiCad 6 board. KiCad
@@ -818,8 +818,8 @@ globalThis.AtriumStackup = (() => {
   }
 
   // ---- Layer Stack Manager dialog ----
-  function el(tag, text, cls, attrs) { return AtriumNavCommon.elWithAttributes(tag, text, cls, attrs); }
-  const button = (text, act, cls, title, opts) => globalThis.AtriumUI.nativeButton(text, act, cls, title, title ? {ariaLabel: title, ...opts} : opts);
+  function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
+  const button = (text, act, cls, title, opts) => globalThis.WaffleUI.nativeButton(text, act, cls, title, title ? {ariaLabel: title, ...opts} : opts);
   function option(select, value, label, selected) {
     const o = el("option", label ?? value); o.value = value;
     if (selected) o.selected = true;
@@ -853,7 +853,7 @@ globalThis.AtriumStackup = (() => {
   function open(ctx) {
     const doc = ctx.doc;
     if (doc?.kind !== "pcb") {ctx.info?.("Open a board layout to edit its layer stack."); return;}
-    const A = globalThis.Atrium, units = A?.units, project = ctx.project, defs = ctx.defs;
+    const A = globalThis.Waffle, units = A?.units, project = ctx.project, defs = ctx.defs;
     const unit = units ? units.normal(project?.units) : "mm";
     const show = mm => units ? String(units.value(mm, unit, unit === "mil" ? 3 : 5)) : String(round(mm, 5));
     const showShort = mm => {
@@ -988,7 +988,7 @@ globalThis.AtriumStackup = (() => {
       if (e.button !== 0) return;
       const startX = e.clientX, startW = sideW;
       splitter.dataset.dragging = "";
-      globalThis.AtriumPointerDrag?.follow(splitter, e, {
+      globalThis.WafflePointerDrag?.follow(splitter, e, {
         move: ev => setSideW(startW - (ev.clientX - startX), false),
         end: () => {delete splitter.dataset.dragging; saveSideW(sideW);}
       });
@@ -1026,7 +1026,7 @@ globalThis.AtriumStackup = (() => {
       {label:"Insert Dielectric above", run:() => insert(0, "Prepreg")}
     ];
     const addLayerBtn = button("Add layer", null, "", "Add a layer to the stack", {size:"sm"});
-    if (globalThis.AtriumNavCommon?.actionMenu) AtriumNavCommon.actionMenu(addLayerBtn, addMenuItems);
+    if (globalThis.WaffleNavCommon?.actionMenu) WaffleNavCommon.actionMenu(addLayerBtn, addMenuItems);
     else addLayerBtn.onclick = () => insert(1, "Signal");
     const upBtn = button("Move up", () => shift(-1), "", "Move the selected layer up", {size:"sm"});
     const downBtn = button("Move down", () => shift(1), "", "Move the selected layer down", {size:"sm"});
@@ -1469,7 +1469,7 @@ globalThis.AtriumStackup = (() => {
           ctrl.addEventListener("blur", () => {
             if (ctrl.tagName === "SELECT") {
               setTimeout(() => {
-                if (globalThis.AtriumSelectPopup?.field?.() !== ctrl && document.activeElement !== ctrl && editingCell?.uid === row.uid) finishInline();
+                if (globalThis.WaffleSelectPopup?.field?.() !== ctrl && document.activeElement !== ctrl && editingCell?.uid === row.uid) finishInline();
               }, 0);
               return;
             }
@@ -1769,12 +1769,12 @@ globalThis.AtriumStackup = (() => {
       return true;
     }
     async function importStackupFile() {
-      const pick = ctx.pickFile || globalThis.AtriumIO?.pickFile;
+      const pick = ctx.pickFile || globalThis.WaffleIO?.pickFile;
       if (!pick) {say("File picking is unavailable in this build.", "error"); return;}
       try {
         const f = await pick([".stackup"]);
         if (!f) return;
-        const parser = globalThis.AtriumAltiumStackup || (globalThis.AtriumLazy?.modules?.().includes("AtriumAltiumStackup") ? await AtriumLazy.need("AtriumAltiumStackup") : null);
+        const parser = globalThis.WaffleAltiumStackup || (globalThis.WaffleLazy?.modules?.().includes("WaffleAltiumStackup") ? await WaffleLazy.need("WaffleAltiumStackup") : null);
         if (!parser) throw Error("Altium stackup importer is unavailable.");
         const data = typeof f.arrayBuffer === "function" ? new Uint8Array(await f.arrayBuffer()) : typeof f.text === "function" ? await f.text() : f.bytes || f.data || f.content || "";
         loadImportedStack(parser.parse(data));
@@ -1859,8 +1859,8 @@ globalThis.AtriumStackup = (() => {
       if (!profile) return;
       let st; try {st = draft();} catch (error) {say(error.message, "error"); return;}
       const cleaned = (st.impedanceProfiles || []).find(x => x.id === profile.id); if (!cleaned) return;
-      let FS = globalThis.AtriumFieldSolver;
-      try {FS ||= await globalThis.AtriumLazy?.need("AtriumFieldSolver");} catch (error) {say(error.message, "error"); return;}
+      let FS = globalThis.WaffleFieldSolver;
+      try {FS ||= await globalThis.WaffleLazy?.need("WaffleFieldSolver");} catch (error) {say(error.message, "error"); return;}
       if (!FS) {say("The field solver (field-solver.js) is not available.", "error"); return;}
       say("Solving the cross-sections…");
       const sub = substacks(st).find(s => s.id === (profile.stack || "main")) || substacks(st)[0], parts = [];
@@ -2012,7 +2012,7 @@ globalThis.AtriumStackup = (() => {
     // Board Regions tab: the region inspector and bend lines.
     const regionsBody = el("div", null, "stk-regions");
     panels.regions.append(regionsBody);
-    const ratios = () => {try {return globalThis.AtriumRules?.resolver?.(doc, {project})("bendRadius", {}) || null;} catch {return null;}};
+    const ratios = () => {try {return globalThis.WaffleRules?.resolver?.(doc, {project})("bendRadius", {}) || null;} catch {return null;}};
     function ensureRegions() {
       if (regionsState.length) return true;
       if (!Array.isArray(doc.outline) || doc.outline.length < 3) {say("Define the board shape before splitting it into regions.", "error"); return false;}
@@ -2020,13 +2020,13 @@ globalThis.AtriumStackup = (() => {
       return true;
     }
     function splitAt(axis, value) {
-      if (!Number.isFinite(value) || !ensureRegions() || !globalThis.AtriumRigidFlex) return;
+      if (!Number.isFinite(value) || !ensureRegions() || !globalThis.WaffleRigidFlex) return;
       const ys = doc.outline.map(p => p[axis === "x" ? 1 : 0]), lo = Math.min(...ys) - 1, hi = Math.max(...ys) + 1;
       const a = axis === "x" ? [value, lo] : [lo, value], b = axis === "x" ? [value, hi] : [hi, value];
       const next = [], ids = new Set(regionsState.map(r => r.id));
       let n = regionsState.length, count = 0;
       for (const r of regionsState) {
-        const pieces = AtriumRigidFlex.splitPolygon(r.points, a, b);
+        const pieces = WaffleRigidFlex.splitPolygon(r.points, a, b);
         if (pieces.length < 2) {next.push(r); continue;}
         count++;
         pieces.forEach((pts, i) => {
@@ -2040,9 +2040,9 @@ globalThis.AtriumStackup = (() => {
     }
     function paintRegions() {
       regionsBody.replaceChildren();
-      if (!globalThis.AtriumRigidFlex) {regionsBody.append(el("p", "Rigid-flex support is not loaded.", "stk-warn")); return;}
+      if (!globalThis.WaffleRigidFlex) {regionsBody.append(el("p", "Rigid-flex support is not loaded.", "stk-warn")); return;}
       let res, st;
-      try {st = draft(); res = AtriumRigidFlex.regionsResolved(draftDoc(), defs);} catch (error) {regionsBody.append(el("p", "Fix the layer stack first: " + error.message, "stk-warn")); return;}
+      try {st = draft(); res = WaffleRigidFlex.regionsResolved(draftDoc(), defs);} catch (error) {regionsBody.append(el("p", "Fix the layer stack first: " + error.message, "stk-warn")); return;}
       const subsList = substacks(st);
       regionsBody.append(el("p", "Board regions split the outline; each uses one substack. Draw split and bend lines on the board in Board Planning mode (View › Board planning mode, key 1), or split here by coordinate.", "stk-note"));
       const splitBar = el("div", null, "stk-toolbar");
@@ -2087,7 +2087,7 @@ globalThis.AtriumStackup = (() => {
         // Fold order (flex-fold.js): lower folds first in the 3D view; empty folds with the first group.
         td(txt(b.order ? String(b.order) : "", "Fold order", q => {if (Number.isInteger(q) && q >= 1 && q <= 99) b.order = q; else delete b.order;}));
         const dyn = el("input", null, null, {type:"checkbox", "aria-label":"Dynamic flexing"}); dyn.checked = !!b.dynamic; dyn.onchange = () => {b.dynamic = dyn.checked; changed(); paintRegions();}; td(dyn);
-        const need = rb?.flex ? AtriumRigidFlex.minBendRadius(rb.thickness, rb.copperCount, b.dynamic, r || undefined) : null;
+        const need = rb?.flex ? WaffleRigidFlex.minBendRadius(rb.thickness, rb.copperCount, b.dynamic, r || undefined) : null;
         tr.append(el("td", need ? show(need.radius) + " " + unit + " (" + need.ratio + "× " + show(rb.thickness) + ")" : rb?.region ? "Rigid region" : "—", need && b.radius + 1e-9 < need.radius ? "stk-warn" : ""));
         td(button("Remove", () => {bendsState.splice(i, 1); changed(); paintRegions();}, "", "Remove bend " + b.name));
         if (rb && !b.width) tr.title = "Zone width defaults to the arc length, " + show(rb.width) + " " + unit;
@@ -2159,7 +2159,7 @@ globalThis.AtriumStackup = (() => {
       try {loadImportedStack(preImport, {initial:true});}
       catch (error) {say(error?.message || String(error), "error");}
     }
-    paintSubBar(); paintRows(); select(ctx.tab && panels[ctx.tab] ? ctx.tab : "stackup"); globalThis.AtriumShell?.adoptDialog?.(d, {initialFocus: () => tbody.querySelector('[aria-selected="true"]'), defaultAction: false}); d.showModal();
+    paintSubBar(); paintRows(); select(ctx.tab && panels[ctx.tab] ? ctx.tab : "stackup"); globalThis.WaffleShell?.adoptDialog?.(d, {initialFocus: () => tbody.querySelector('[aria-selected="true"]'), defaultAction: false}); d.showModal();
     tbody.querySelector('[aria-selected="true"]')?.focus();
     return d;
   }

@@ -1,7 +1,7 @@
 "use strict";
 // Shared editor navigation, geometry and windowed-list controls.
-globalThis.AtriumNavCommon = (() => {
-  const A = () => globalThis.Atrium;
+globalThis.WaffleNavCommon = (() => {
+  const A = () => globalThis.Waffle;
   const hasDOM = () => typeof document !== "undefined" && !!document.createElement;
 
   // DOM
@@ -44,14 +44,14 @@ globalThis.AtriumNavCommon = (() => {
   }
   function actionButton(text, fn, cls, title) {
     const b = button(text, fn, cls, title);
-    return globalThis.AtriumUI?.button(b, "secondary") ?? b;
+    return globalThis.WaffleUI?.button(b, "secondary") ?? b;
   }
   const isMac = () => /Mac|iPhone|iPad/i.test(globalThis.navigator?.platform || "");
   function shortcutTitle(node, label, binding, suffix = "") {
-    const K = globalThis.AtriumKeymap;
+    const K = globalThis.WaffleKeymap;
     const spoken = K?.display(binding, true);
     if (!binding) suffix = "";
-    if (!globalThis.AtriumTooltip) {
+    if (!globalThis.WaffleTooltip) {
       const visual = K?.display(binding), title = label + (visual ? " (" + visual + ")" + suffix : "");
       if (node.title !== title) node.title = title;
     }
@@ -68,7 +68,7 @@ globalThis.AtriumNavCommon = (() => {
     const current = container.querySelector(":scope > .ui-shortcut");
     if (!binding) {current?.remove(); return;}
     if (current?.dataset.binding === binding && current.dataset.variant === variant) return;
-    const badge = AtriumShortcut.render(binding, {variant, node:current ?? undefined});
+    const badge = WaffleShortcut.render(binding, {variant, node:current ?? undefined});
     badge.dataset.binding = binding;
     if (!current) container.append(badge);
   }
@@ -77,11 +77,11 @@ globalThis.AtriumNavCommon = (() => {
     return sentence.split(/(\{\w+\})/).flatMap(part => {
       if (!part.startsWith("{") || !Object.hasOwn(bindings, part.slice(1, -1))) return part;
       const keys = [].concat(bindings[part.slice(1, -1)]);
-      return keys.flatMap((key, i) => [...(i ? [" / "] : []), AtriumShortcut.render(key, {variant:"inline"})]);
+      return keys.flatMap((key, i) => [...(i ? [" / "] : []), WaffleShortcut.render(key, {variant:"inline"})]);
     });
   }
   function paletteInstance(host,docId) {
-    const occ = globalThis.AtriumConnectionPreview?.location()?.occurrence;
+    const occ = globalThis.WaffleConnectionPreview?.location()?.occurrence;
     return host?.instanceId?.() || (occ?.docId === docId ? occ?.instanceId : undefined);
   }
   function syncPaletteScopes(d) {
@@ -94,7 +94,7 @@ globalThis.AtriumNavCommon = (() => {
   function openPalette(entrance = "", continuation = null, at = {}) {
     const insert = entrance === "insert" || entrance === "/";
     const d = document.getElementById("palette"), input = d.querySelector("[role=combobox]");
-    const h = globalThis.AtriumNavHost, previous = d.open ? d.paletteRequest?.previous : at.trigger || document.activeElement;
+    const h = globalThis.WaffleNavHost, previous = d.open ? d.paletteRequest?.previous : at.trigger || document.activeElement;
     const target = at.target || at.canvas || previous;
     const surface = target?.closest?.("dialog")?.paletteSurface || null;
     const point = at.point || at.world || surface?.point?.() || h?.palettePoint?.() || h?.pointer?.();
@@ -127,7 +127,7 @@ globalThis.AtriumNavCommon = (() => {
     else input.focus({preventScroll:true});
     input.setSelectionRange(input.value.length, input.value.length);
     const begin = P => {if (d.open && d.paletteRequest === request) P.resume(d, request);};
-    const P = globalThis.AtriumPalette;
+    const P = globalThis.WafflePalette;
     if (P) begin(P);
     else {
       const earlyScope = new AbortController();
@@ -143,7 +143,7 @@ globalThis.AtriumNavCommon = (() => {
       input.addEventListener("keydown", event => {
         if (d.open && d.paletteRequest === request && request.continuation?.(event, rec => {
           d.close();
-          globalThis.AtriumKeymap.invoke(rec, (a, p) => h?.executeKey?.(a, p));
+          globalThis.WaffleKeymap.invoke(rec, (a, p) => h?.executeKey?.(a, p));
         })) event.stopPropagation();
         else clear(event);
       }, options);
@@ -165,7 +165,7 @@ globalThis.AtriumNavCommon = (() => {
         d.dataset.mode = next === "commands" ? "command" : next === "insert" ? "insert" : "search";
         request.continuation = null; syncPaletteScopes(d); input.focus({preventScroll:true});
       }, options);
-      globalThis.AtriumLazy.need("AtriumPalette").then(P => {
+      globalThis.WaffleLazy.need("WafflePalette").then(P => {
         earlyScope.abort(); begin(P);
       }, error => {
         earlyScope.abort();
@@ -175,7 +175,7 @@ globalThis.AtriumNavCommon = (() => {
     return d;
   }
   function openPaletteAction(action, continuation, at) {
-    const entrance = globalThis.AtriumKeymap?.command?.(action)?.palette;
+    const entrance = globalThis.WaffleKeymap?.command?.(action)?.palette;
     if (typeof entrance !== "string") return false;
     openPalette(entrance,continuation,at);
     return true;
@@ -184,7 +184,7 @@ globalThis.AtriumNavCommon = (() => {
     document.addEventListener("click", e => {
       const button = e.target.closest?.(".palette-insert-launch");
       if (!button) return;
-      const h = globalThis.AtriumNavHost, surface = button.closest("dialog")?.paletteSurface;
+      const h = globalThis.WaffleNavHost, surface = button.closest("dialog")?.paletteSurface;
       const canvas = surface?.canvas || h?.canvas?.(), rect = canvas?.getBoundingClientRect();
       const point = e.detail && rect ? surface ? surface.toWorld(e.clientX,e.clientY) : h.view().screenToWorld([e.clientX-rect.left,e.clientY-rect.top]) : null;
       openPaletteAction("insert-palette",null,{target:button,trigger:button,point,pointerType:e.pointerType || (e.detail ? "mouse" : "keyboard"),source:"button"});
@@ -228,17 +228,17 @@ globalThis.AtriumNavCommon = (() => {
     toastNode.classList.add("is-shown");
     toastTimer?.cancel();
     const expire = () => { toastNode.classList.remove("is-shown"); toastNode.hidden = true; toastTimer = null; };
-    if (globalThis.AtriumMotion?.afterVisible) toastTimer = AtriumMotion.afterVisible(ms, expire);
+    if (globalThis.WaffleMotion?.afterVisible) toastTimer = WaffleMotion.afterVisible(ms, expire);
     else { const timer = setTimeout(expire, ms); toastTimer = {cancel: () => clearTimeout(timer)}; }
     return toastNode;
   }
 
   // host
-  // The editor publishes AtriumNavHost (see the integration patch). Modules call
+  // The editor publishes WaffleNavHost (see the integration patch). Modules call
   // ready(fn) and run once it exists, whatever the script order.
   const waiting = [];
   function ready(fn) {
-    if (globalThis.AtriumNavHost) {try {fn(globalThis.AtriumNavHost);} catch (e) {globalThis.console?.error?.(e);} return;}
+    if (globalThis.WaffleNavHost) {try {fn(globalThis.WaffleNavHost);} catch (e) {globalThis.console?.error?.(e);} return;}
     waiting.push(fn);
   }
   function hostReady(host) {while (waiting.length) {const fn = waiting.shift(); try {fn(host);} catch (e) {globalThis.console?.error?.(e);}}}
@@ -248,7 +248,7 @@ globalThis.AtriumNavCommon = (() => {
     if (!hasDOM()) return null;
     const list = document.querySelector('.work-menu[data-menu="' + menu + '"] .menu-items');
     if (!list || list.querySelector('[data-action="' + action + '"]')) return list?.querySelector('[data-action="' + action + '"]') || null;
-    const b = el("button", globalThis.AtriumI18n?.text?.(text, "menu") ?? text); b.type = "button"; b.setAttribute("role", "menuitem"); b.dataset.action = action; // i18n: menu label
+    const b = el("button", globalThis.WaffleI18n?.text?.(text, "menu") ?? text); b.type = "button"; b.setAttribute("role", "menuitem"); b.dataset.action = action; // i18n: menu label
     if (scope) b.dataset.scope = scope;
     if (checkable) b.dataset.checkable = "true";
     // integ-slot: index.html names a home for known items (<i data-slot>) inside the menu
@@ -282,10 +282,10 @@ globalThis.AtriumNavCommon = (() => {
     trigger.classList.add("action-menu-button");
     trigger.onclick = async () => {
       try {
-        const menu = await globalThis.AtriumLazy.need("AtriumContextMenu");
+        const menu = await globalThis.WaffleLazy.need("WaffleContextMenu");
         if (trigger.isConnected && !trigger.disabled) menu.dropdown(trigger,
           typeof commands === "function" ? commands() : commands, options);
-      } catch (err) { globalThis.AtriumNavHost?.info(err.message); }
+      } catch (err) { globalThis.WaffleNavHost?.info(err.message); }
     };
     trigger.addEventListener("keydown", event => {
       if (event.key === "ArrowDown") {event.preventDefault(); trigger.click();}
@@ -294,7 +294,7 @@ globalThis.AtriumNavCommon = (() => {
   }
 
   const statusMore = hasDOM() && document.getElementById("status-more");
-  if (statusMore) actionMenu(statusMore, () => AtriumContextMenu.statusItems(statusMore), {above:true});
+  if (statusMore) actionMenu(statusMore, () => WaffleContextMenu.statusItems(statusMore), {above:true});
 
   // Read the saved Cross Select mode before Cross Probe loads, so the first menu shows it.
   function crossSelectEnabled() {
@@ -304,6 +304,6 @@ globalThis.AtriumNavCommon = (() => {
   return {crossSelectEnabled, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, appendSwitchRow, measure, icon, button, actionButton, actionMenu, shortcutTitle, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
     toast, ready, hostReady, menuItem, menuLabel, setChecked};
 })();
-globalThis.AtriumToast = {show:(t, o) => AtriumNavCommon.toast(t, o)};
+globalThis.WaffleToast = {show:(t, o) => WaffleNavCommon.toast(t, o)};
 // The PCB List loads from its menu or rail button on first use.
-globalThis.AtriumLazy?.register?.("AtriumPCBList", {scripts:["pcb/pcb-list.js"],deps:["AtriumWindowedTable"]}, ["pcb-list"]);
+globalThis.WaffleLazy?.register?.("WafflePCBList", {scripts:["pcb/pcb-list.js"],deps:["WaffleWindowedTable"]}, ["pcb-list"]);

@@ -2,10 +2,10 @@
 
 // File filters and capability discovery work offline in the browser and the desktop hosts.
 // translator-table.js is the generated script form of translators.json.
-globalThis.AtriumTranslatorRegistry = (() => {
+globalThis.WaffleTranslatorRegistry = (() => {
   const limits = Object.freeze({sniffBytes: 8192, files: 500, fileBytes: 256 * 1048576, totalBytes: 1024 * 1048576});
   const directions = ["import", "export"];
-  const rows = globalThis.AtriumTranslatorTable;
+  const rows = globalThis.WaffleTranslatorTable;
   const suffix = name => /\.[^./\\]+$/.exec(String(name || "").toLowerCase())?.[0] || "";
   const byId = new Map(), byExtension = new Map(), libraries = new Set(), projects = new Set([".waffle",".zip"]);
   for (const row of rows) {

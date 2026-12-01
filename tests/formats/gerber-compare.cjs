@@ -1,9 +1,9 @@
 "use strict";
-// Single-owner wrapper around app/formats/gerber-parse.js (AtriumGerberParser).
+// Single-owner wrapper around app/formats/gerber-parse.js (WaffleGerberParser).
 // Keeps existing Node/JSC test imports and CLI usage intact without duplicating parser code.
 const {appFile} = require("../support/app-source-paths.cjs");
 require(appFile("gerber-parse.js"));
-const P = globalThis.AtriumGerberParser;
+const P = globalThis.WaffleGerberParser;
 
 // CLI: node tests/formats/gerber-compare.cjs <reference> <output> [--pixel=0.005]   (Gerber pair, or Excellon pair with --drill)
 // Prints the comparison as JSON (no exit status: tests apply their own tolerances).

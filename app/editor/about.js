@@ -2,7 +2,7 @@
 
 // Help → About Waffle / Licenses and notices. The texts are embedded so the dialog
 // works from file:// pages and native webviews without reading files.
-globalThis.AtriumAbout = (() => {
+globalThis.WaffleAbout = (() => {
   const VERSION = "0.8.3";
   const CODENAME = "Butter";
   const MIT = `MIT License
@@ -43,7 +43,7 @@ SOFTWARE.`;
     "Waffle contains no Altium software, documentation, component libraries or logos. Libraries you import from other tools remain subject to their own license terms.",
     "Waffle is provided “as is”, without warranty of any kind. Verify every design and manufacturing output (Gerber, drill, BOM, pick-and-place, DRC) before production."
   ];
-  function el(tag, text, cls) { return AtriumNavCommon.el(tag, text, cls); }
+  function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
   // The informative dialogs focus their titles on open and use a secondary Close button.
   function dialog(title, build) {
     const d = el("dialog", null, "about-dialog"), close = el("button", "Close");
@@ -51,7 +51,7 @@ SOFTWARE.`;
     const heading = el("h2", title), body = el("div", null, "about-body"), actions = el("div", null, "ui-sticky-actions");
     heading.tabIndex = -1;
     build(body, heading, d, actions); actions.append(close); d.append(heading, body, actions);
-    AtriumShell.openDialog(d, {title: heading, body, actions, sheet:true, initialFocus: heading});
+    WaffleShell.openDialog(d, {title: heading, body, actions, sheet:true, initialFocus: heading});
     return d;
   }
   function about() {
@@ -63,7 +63,7 @@ SOFTWARE.`;
         el("p", "Copyright © 2026 Yuting Xu. Released under the MIT License."),
         el("p", DISCLAIMER[0], "about-notice"));
       // Which renderer draws the board views, and why (canvas-gpu-pref.js), for bug reports.
-      const renderer = globalThis.AtriumCanvasGPUPref?.describe?.();
+      const renderer = globalThis.WaffleCanvasGPUPref?.describe?.();
       if (renderer) body.append(el("p", "Board renderer: " + renderer, "about-renderer"));
       const more = el("button", "Licenses and notices…", "about-more"); more.type = "button"; more.dataset.variant = "secondary";
       more.onclick = () => { d.close(); licenses(); };

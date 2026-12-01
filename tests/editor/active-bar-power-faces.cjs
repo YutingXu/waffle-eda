@@ -1,6 +1,6 @@
 "use strict";
 // The Active Bar's GND and VDD faces (#i-power-gnd, #i-power-bar in app/index.html) are the power-port
-// glyphs the schematic paints (AtriumSchAppearance.label), recorded and fitted into the 24-unit icon
+// glyphs the schematic paints (WaffleSchAppearance.label), recorded and fitted into the 24-unit icon
 // box. If the schematic geometry changes, this test prints the new path data for the sprite.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -26,7 +26,7 @@ function recorder() {
 // Fit the glyph into the icon box (24 units, 2 units of margin), centred, rounded to 0.01.
 function face(style, direction) {
   const {ctx, lines} = recorder();
-  AtriumSchAppearance.label(ctx, {kind: "power", x: 0, y: 0, text: "", schPaint: {type: "power", style: AtriumSchObjects.POWER[style], direction, showName: false}}, 1, false);
+  WaffleSchAppearance.label(ctx, {kind: "power", x: 0, y: 0, text: "", schPaint: {type: "power", style: WaffleSchObjects.POWER[style], direction, showName: false}}, 1, false);
   const pts = lines.flat(), xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
   const box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
   const s = 20 / Math.max(box[2] - box[0], box[3] - box[1]), cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2;

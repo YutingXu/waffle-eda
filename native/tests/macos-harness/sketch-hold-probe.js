@@ -5,9 +5,9 @@ globalThis.__uiProbes={async run(){
   const wait=ms=>new Promise(done=>setTimeout(done,ms));
   const start=document.querySelector("dialog.sp-dialog[open]");
   if(start){start.querySelector("[data-start-action=demo]").click();for(let n=0;n<100&&start.open;n++)await wait(30);}
-  const h=AtriumNavHost,p=Atrium.project("Held sketch"),d=Atrium.sheet("schematic","Shape sheet");
+  const h=WaffleNavHost,p=Waffle.project("Held sketch"),d=Waffle.sheet("schematic","Shape sheet");
   p.documents=[d];await h.replaceProject(p,{force:true,copy:true,dirty:false});h.selectDocument(d.id);
-  await AtriumLazy.need("AtriumReviewNotes");AtriumReviewNotes.place("sketch",[0,0]);
+  await WaffleLazy.need("WaffleReviewNotes");WaffleReviewNotes.place("sketch",[0,0]);
   const c=h.canvas(),r=c.getBoundingClientRect(),errors=[];window.addEventListener("error",e=>errors.push(e.message));
   let id=20;
   function device(type){
@@ -26,7 +26,7 @@ globalThis.__uiProbes={async run(){
     for(const [type,name,points] of [["mouse","Line",line],["pen","Circle",circle],["touch","Rectangle",rect]]) {
       const tool=device(type),before=list().length;tool.trace(points);await held(name);
       if(list().length!==before)throw Error("Wet shape changed the document");tool.up();
-      const item=list().at(-1),v=AtriumMarkup.points(item);
+      const item=list().at(-1),v=WaffleMarkup.points(item);
       const geometry=name==="Line"?v.length===2:Math.hypot(v[0][0]-v.at(-1)[0],v[0][1]-v.at(-1)[1])<1e-6;
       post(list().length===before+1 && geometry && (type==="mouse"||Math.max(...v.map(p=>p[2]))-Math.min(...v.map(p=>p[2]))>100),
         "Native "+type+" held "+name.toLowerCase()+" wrote one compatible vector");

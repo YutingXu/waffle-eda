@@ -8,12 +8,12 @@
 //   Shift+W / Shift+V     While routing: choose a track width / via size preset near the cursor.
 //   Route › Un-Route      All, Net (delete-net-copper), Connection, Component, Room: one undo step each.
 //
-// Headless API (pure): AtriumAltiumKeys.unroute(doc, defs, scope, {ids, point}) -> {ids, locked, message}
-//                      AtriumAltiumKeys.maskShapes(doc, defs, net) -> {fills, strokes} in world coordinates.
-globalThis.AtriumAltiumKeys = (() => {
-  const A = () => globalThis.Atrium;
+// Headless API (pure): WaffleAltiumKeys.unroute(doc, defs, scope, {ids, point}) -> {ids, locked, message}
+//                      WaffleAltiumKeys.maskShapes(doc, defs, net) -> {fills, strokes} in world coordinates.
+globalThis.WaffleAltiumKeys = (() => {
+  const A = () => globalThis.Waffle;
   const EPS = 1e-4;
-  const isCopperLayer = l => !globalThis.AtriumPCBAppearance?.index || AtriumPCBAppearance.index(l) >= 0;
+  const isCopperLayer = l => !globalThis.WafflePCBAppearance?.index || WafflePCBAppearance.index(l) >= 0;
   // Routed copper: tracks on copper layers and vias, on a net, not keep-outs.
   const routed = i => !!i.net && !i.keepout && (i.kind === "via" || i.kind === "track" && Array.isArray(i.points) && i.points.length > 1 && isCopperLayer(i.layer));
   function distToPath(p, pts) {
@@ -121,7 +121,7 @@ globalThis.AtriumAltiumKeys = (() => {
   // ------------------------------------------------------------------ highlight mask
   // World-space cut-outs for one net: fills (pads, vias, pours, labels, pins) and strokes by width.
   function maskShapes(doc, defs, net, graph, members) {
-    const fills = [], strokes = new Map(), X = globalThis.AtriumCrossProbe, C = globalThis.AtriumNavCommon;
+    const fills = [], strokes = new Map(), X = globalThis.WaffleCrossProbe, C = globalThis.WaffleNavCommon;
     const stroke = (w, pts) => {const k = Math.round(w * 1e4) / 1e4; if (!strokes.has(k)) strokes.set(k, []); strokes.get(k).push(pts);};
     const rect = (b, pad = 0) => fills.push({rect:[b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad]});
     const corners = (w, h, at) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => at([sx * w / 2, sy * h / 2]));
@@ -155,7 +155,7 @@ globalThis.AtriumAltiumKeys = (() => {
           for (const p of A().pins(i, defs.get(i.def), "schematic")) if (n.byPin.get(i.id + "/" + p.number) === net)
             fills.push({circle:[p.at[0], p.at[1], 1.1]});
         } else if ((members ? members.ids.has(i.id) : i.text === net) &&
-          (i.kind === "netlabel" || globalThis.AtriumSchObjects?.KINDS?.has(i.kind)) && C?.itemBox) {
+          (i.kind === "netlabel" || globalThis.WaffleSchObjects?.KINDS?.has(i.kind)) && C?.itemBox) {
           const b = C.itemBox(doc, defs, i); if (b) rect(b, .6);
         }
         else if (i.kind === "junction") {
@@ -172,7 +172,7 @@ globalThis.AtriumAltiumKeys = (() => {
   }
   const cache = new WeakMap();
   function pathsFor(doc, defs, net, revision, members, transient) {
-    const graph = !members && doc.kind === "schematic" && globalThis.AtriumCrossProbe?.schematicNets?.(doc, defs);
+    const graph = !members && doc.kind === "schematic" && globalThis.WaffleCrossProbe?.schematicNets?.(doc, defs);
     const version = members || graph || revision;
     let c = cache.get(doc);
     if (!transient && c && c.net === net && c.items === doc.items && c.length === doc.items.length && c.version === version && c.defs === defs) return c.paths;
@@ -192,7 +192,7 @@ globalThis.AtriumAltiumKeys = (() => {
     return paths;
   }
   function colours(kind) {
-    const PCB = globalThis.AtriumPCBAppearance?.system, SCH = globalThis.AtriumSchAppearance;
+    const PCB = globalThis.WafflePCBAppearance?.system, SCH = globalThis.WaffleSchAppearance;
     const base = String(kind === "pcb" ? PCB?.workspace || "#1e1e1e" : SCH?.workspace || "#f4f4f2");
     const m = /^#([0-9a-f]{6})$/i.exec(base), v = m ? parseInt(m[1], 16) : 0x1e1e1e;
     const light = (0.2126 * (v >> 16 & 255) + 0.7152 * (v >> 8 & 255) + 0.0722 * (v & 255)) > 140;
@@ -210,14 +210,14 @@ globalThis.AtriumAltiumKeys = (() => {
       if (maskCanvas.width !== cv.width || maskCanvas.height !== cv.height) {maskCanvas.width = cv.width; maskCanvas.height = cv.height; maskKey = null;}
       // Rebuilt only when the view, the canvas size, the net's shapes or its pours change.
       const t = ctx.getTransform(), pours = doc.kind === "pcb" ? doc.pcbDrawing?.pours || null : null;
-      const key = [cv.width, cv.height, t.a, t.b, t.c, t.d, t.e, t.f, paths, pours, pours?.length, net, c.alpha, c.dim, scale, !!globalThis.AtriumPCBPours];
+      const key = [cv.width, cv.height, t.a, t.b, t.c, t.d, t.e, t.f, paths, pours, pours?.length, net, c.alpha, c.dim, scale, !!globalThis.WafflePCBPours];
       if (!maskKey || key.some((v, k) => v !== maskKey[k])) {
         const m = maskCanvas.getContext("2d");
         m.setTransform(1, 0, 0, 1, 0, 0); m.globalCompositeOperation = "source-over"; m.clearRect(0, 0, cv.width, cv.height);
         m.globalAlpha = c.alpha; m.fillStyle = c.dim; m.fillRect(0, 0, cv.width, cv.height);
         m.setTransform(t); m.globalAlpha = 1; m.globalCompositeOperation = "destination-out";
         m.fillStyle = "#000"; m.fill(paths.fill); m.lineCap = "round"; m.lineJoin = "round";
-        if (doc.kind === "pcb" && globalThis.AtriumPCBPours) for (const r of pours || []) if (r.net === net) try {AtriumPCBPours.paint(m, r);} catch {}
+        if (doc.kind === "pcb" && globalThis.WafflePCBPours) for (const r of pours || []) if (r.net === net) try {WafflePCBPours.paint(m, r);} catch {}
         for (const [w, p] of paths.strokes) {m.lineWidth = w + 3 / scale; m.stroke(p);}
         m.globalCompositeOperation = "source-over";
         maskKey = key;
@@ -280,12 +280,12 @@ globalThis.AtriumAltiumKeys = (() => {
   }
 
   // ------------------------------------------------------------------ net highlight, Select Net, layers, properties
-  const X = () => globalThis.AtriumCrossProbe;
+  const X = () => globalThis.WaffleCrossProbe;
   // Ctrl/⌘+click on a board (editor.js sets the pointer): highlight the net under it, or clear on empty canvas.
   function netClick() {
     const p = host.pointer(), d = host.doc(), hit = p && host.hitAt(p), net = hit ? X()?.targetAt(d, host.defs(), hit, p)?.net || "" : "";
     if (net) {
-      const clear = globalThis.AtriumKeymap?.hintFor("query-clear", d.kind);
+      const clear = globalThis.WaffleKeymap?.hintFor("query-clear", d.kind);
       host.setHighlight(net); host.info("Net " + net + " highlighted. " + (clear ? clear + " or a click" : "A click") + " on empty canvas clears it.");
     }
     else if (hit) host.info("This object is not on a net.");
@@ -293,7 +293,7 @@ globalThis.AtriumAltiumKeys = (() => {
   }
   // Shift+C (and the status-bar chip): clear the Filter and the net highlight together.
   function clearAll() {
-    const lit = host.clearHighlight(), Q = globalThis.AtriumQuery, filtered = !!Q?.applied?.();
+    const lit = host.clearHighlight(), Q = globalThis.WaffleQuery, filtered = !!Q?.applied?.();
     if (filtered) Q.clear(true);
     host.info(filtered && lit ? "Filter and net highlight cleared" : filtered ? "Filter cleared" : lit ? "Net highlight cleared" : "No filter or net highlight to clear");
   }
@@ -344,10 +344,10 @@ globalThis.AtriumAltiumKeys = (() => {
   // + / − step through the shown copper layers, * through the signal layers (planes skipped).
   function stepLayer(action) {
     const d = host.doc(); if (d.kind !== "pcb") return;
-    const hidden = host.hiddenLayers(), name = l => globalThis.AtriumPCBAppearance?.name?.(l) || l;
+    const hidden = host.hiddenLayers(), name = l => globalThis.WafflePCBAppearance?.name?.(l) || l;
     let ls = host.copperLayers().filter(l => !hidden.has(l));
     if (action === "layer-signal-next") {
-      const planes = new Set((globalThis.AtriumStackup?.stored?.(d)?.layers || []).filter(l => l.type === "Plane").map(l => l.key));
+      const planes = new Set((globalThis.WaffleStackup?.stored?.(d)?.layers || []).filter(l => l.type === "Plane").map(l => l.key));
       const sig = ls.filter(l => !planes.has(l)); if (sig.length) ls = sig;
     }
     if (!ls.length) {host.info("Show a copper layer first."); return;}
@@ -369,10 +369,10 @@ globalThis.AtriumAltiumKeys = (() => {
     }
     const label = "Highlighted net " + net + ". Click to clear it.";
     chip.hidden = false; chip.textContent = "Net " + net; chip.setAttribute("aria-label", label);
-    globalThis.AtriumNavCommon.shortcutTitle(chip, label, globalThis.AtriumKeymap?.hintKey("query-clear", host.doc().kind));
+    globalThis.WaffleNavCommon.shortcutTitle(chip, label, globalThis.WaffleKeymap?.hintKey("query-clear", host.doc().kind));
   }
 
-  globalThis.AtriumKeymap?.onChange(() => {if (host?.highlight?.()) syncChip(true);});
+  globalThis.WaffleKeymap?.onChange(() => {if (host?.highlight?.()) syncChip(true);});
 
   // ------------------------------------------------------------------ Shift+W / Shift+V preset choosers
   let menu = null;
@@ -386,15 +386,15 @@ globalThis.AtriumAltiumKeys = (() => {
     const st = R.state(), list = kind === "width" ? ps.widths || [] : ps.vias || [];
     if (!list.length) {host.info("No " + (kind === "width" ? "track width" : "via") + " presets for this net."); return;}
     closeMenu(false);
-    const C = globalThis.AtriumNavCommon, el = C.el;
-    menu = el("div", null, "nav-menu"); globalThis.AtriumWorkbench?.wholePixels(menu); menu.setAttribute("role", "menu"); menu.setAttribute("aria-label", kind === "width" ? "Track Width" : "Via Size");
+    const C = globalThis.WaffleNavCommon, el = C.el;
+    menu = el("div", null, "nav-menu"); globalThis.WaffleWorkbench?.wholePixels(menu); menu.setAttribute("role", "menu"); menu.setAttribute("aria-label", kind === "width" ? "Track Width" : "Via Size");
     const head = el("div", kind === "width" ? "Track Width" : "Via Size", "nav-menu-head"); head.setAttribute("role", "presentation"); menu.append(head);
     const items = [];
     list.slice(0, 9).forEach((v, n) => {
       const current = kind === "width" ? Math.abs(v - (st.width ?? -1)) < 1e-9 : st.via && Math.abs(v.diameter - st.via.diameter) < 1e-9 && Math.abs(v.drill - st.via.drill) < 1e-9;
       const label = kind === "width" ? f(v) : f(v.diameter) + " / " + f(v.drill) + " drill";
       const b = el("button", null, "nav-menu-item"); b.type = "button"; b.setAttribute("role", "menuitemradio"); b.setAttribute("aria-checked", String(!!current));
-      b.append(el("span", label), AtriumShortcut.render(String(n + 1), {variant:"inline"}));
+      b.append(el("span", label), WaffleShortcut.render(String(n + 1), {variant:"inline"}));
       b.onclick = () => {closeMenu(); if (kind === "width") {R.setWidth(v); host.info("Track width " + f(v));} else {R.setVia(v); host.info("Via " + label);}};
       menu.append(b); items.push(b);
     });
@@ -442,7 +442,7 @@ globalThis.AtriumAltiumKeys = (() => {
     if (typeof document !== "undefined") document.addEventListener("pointerdown", e => {if (menu && !menu.contains(e.target)) closeMenu(false);}, true);
     syncChip(); host.redraw?.();
   }
-  globalThis.AtriumNavCommon?.ready(attach);
+  globalThis.WaffleNavCommon?.ready(attach);
 
   return Object.freeze({unroute, maskShapes, flood, chooser, selectNet, attach});
 })();

@@ -22,11 +22,11 @@ module.exports = async function libraryDemand(browser, appURL = pathToFileURL(pa
     try {
       await page.goto(appURL);
       await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-      await page.waitForFunction(() => globalThis.AtriumNavHost?.doc()?.kind === "pcb");
+      await page.waitForFunction(() => globalThis.WaffleNavHost?.doc()?.kind === "pcb");
       const cold = await page.evaluate(async ({name, files}) => {
-        await AtriumLazy.need("AtriumLibrarySourcesUI");
-        if (files) await AtriumLazy.need("AtriumImport");
-        const S = AtriumLibrarySources, L = AtriumLibrary, seed = AtriumParts.catalogue.find(d => d.id === "std-r");
+        await WaffleLazy.need("WaffleLibrarySourcesUI");
+        if (files) await WaffleLazy.need("WaffleImport");
+        const S = WaffleLibrarySources, L = WaffleLibrary, seed = WaffleParts.catalogue.find(d => d.id === "std-r");
         const store = new Map(files ? files.map(([path, text]) => [path, {data: Uint8Array.from(atob(text), c => c.charCodeAt(0)), mtime: 1}]) :
           Array.from({length: 12}, (_, i) => ["components/part-" + i + ".json",
             {data: JSON.stringify({...seed, id: "part-" + i, name: "Device " + i, rev: 1}), mtime: 1}]));
@@ -39,16 +39,16 @@ module.exports = async function libraryDemand(browser, appURL = pathToFileURL(pa
         const rec = {id: "probe-folder", kind: "files", name};
         S.addFolder(rec); const t = performance.now(), first = await S.scan(rec, {provider});
         const firstMs = performance.now() - t, coldBytes = visits.reduce((n, x) => n + x[1], 0);
-        const initial = first.library.defs.slice(), project = Atrium.project("Library demand", []);
+        const initial = first.library.defs.slice(), project = Waffle.project("Library demand", []);
         const bodyStart = performance.now(); visits.length = 0;
         for (const row of initial) L.addFromLibrary(first.library, await S.load(first.library, row.id), project);
         const bodyMs = performance.now() - bodyStart, bodyBytes = visits.reduce((n, x) => n + x[1], 0), bodyReads = visits.length;
-        const health = AtriumLibraryStore.health(project.library);
+        const health = WaffleLibraryStore.health(project.library);
         visits.length = 0;
         const start = performance.now(), warm = await S.scan(rec, {provider});
         const warmMs = performance.now() - start;
-        await AtriumNavHost.replaceProject(project, {force: true, dirty: false});
-        AtriumPower.setMode("always");
+        await WaffleNavHost.replaceProject(project, {force: true, dirty: false});
+        WafflePower.setMode("always");
         let replacements = 0;
         const replace = Element.prototype.replaceChildren;
         Element.prototype.replaceChildren = function(...args) { if (this.matches(".lib-list")) replacements++; return replace.apply(this, args); };
@@ -73,7 +73,7 @@ module.exports = async function libraryDemand(browser, appURL = pathToFileURL(pa
       const showing = await page.evaluate(() => demand.counters());
       assert.equal(showing.reads, 0, "the project Library opens and settles without reading a linked source");
       await page.evaluate(() => {
-        const H = AtriumNavHost, d = H.doc();
+        const H = WaffleNavHost, d = H.doc();
         H.edit(() => d.items.push({id: "trace-test", kind: "track", layer: "Top", a: [0, 0], b: [1, 0], width: .2}));
       });
       await page.clock.runFor(450);
@@ -91,23 +91,23 @@ module.exports = async function libraryDemand(browser, appURL = pathToFileURL(pa
       assert.equal(preview.replacements, before.replacements, "a finished preview keeps every list row");
       assert.ok(preview.reads >= 1 && preview.reads <= 2);
       await source.selectOption("project");
-      await page.evaluate(async () => { await AtriumLibrarySources.scan(demand.rec, {provider: demand.provider}); demand.visits.length = 0; });
+      await page.evaluate(async () => { await WaffleLibrarySources.scan(demand.rec, {provider: demand.provider}); demand.visits.length = 0; });
       await source.selectOption("probe-folder");
       await page.evaluate(() => demand.block());
       await row.click(); await page.waitForFunction(() => demand.entered());
       await row.press("Enter");
       await page.evaluate(async () => {
-        const p = Atrium.project("Another receiving project", []); await AtriumNavHost.replaceProject(p, {force: true, dirty: false});
+        const p = Waffle.project("Another receiving project", []); await WaffleNavHost.replaceProject(p, {force: true, dirty: false});
         demand.release();
       });
-      await page.waitForFunction(id => AtriumLibrarySources.library(demand.rec.id)?.defs.some(d => d.id === id && !d.stub), ids[0]);
-      assert.equal(await page.evaluate(() => AtriumNavHost.project().library.length), 0, "stale placement did not add a part to another project");
+      await page.waitForFunction(id => WaffleLibrarySources.library(demand.rec.id)?.defs.some(d => d.id === id && !d.stub), ids[0]);
+      assert.equal(await page.evaluate(() => WaffleNavHost.project().library.length), 0, "stale placement did not add a part to another project");
       await row.click();
       await panel.locator(".lib-detail .cat-pv").waitFor();
       const selected = await page.evaluate(() => demand.counters());
       assert.ok(selected.reads >= 1 && selected.reads <= 2);
       await row.press("Enter");
-      await page.waitForFunction(() => AtriumNavHost.project().library.some(d => d.libraryRef?.library === "probe-folder"));
+      await page.waitForFunction(() => WaffleNavHost.project().library.some(d => d.libraryRef?.library === "probe-folder"));
       await page.keyboard.press("Escape");
       const detailReads = (await page.evaluate(() => demand.counters())).reads;
       assert.equal(detailReads, selected.reads, "a warm row places without another body read");
@@ -119,11 +119,11 @@ module.exports = async function libraryDemand(browser, appURL = pathToFileURL(pa
       assert.match(await report.textContent(), new RegExp(cold.healthErrors + " error\\(s\\)"));
       await report.getByRole("button", {name: "Close", exact: true}).last().click();
       const revisions = files ? await page.evaluate(async () => {
-        const S = AtriumLibrarySources, L = AtriumLibrary, lib = S.library(demand.rec.id), copies = demand.project.library;
+        const S = WaffleLibrarySources, L = WaffleLibrary, lib = S.library(demand.rec.id), copies = demand.project.library;
         const pairs = copies.filter(d => d.source?.footprint);
         let falseUpdates = 0;
         for (const copy of pairs) {
-          const old = Atrium.clone(copy); delete old.libraryRef.folderRevision;
+          const old = Waffle.clone(copy); delete old.libraryRef.folderRevision;
           old.source.date = "2020-01-02"; old.libraryRef.hash = L.defHash(old, demand.project);
           await S.load(lib, old.libraryRef.id);
           if (L.libraryStatus(old, [lib], demand.project).state !== "current") falseUpdates++;
@@ -141,7 +141,7 @@ module.exports = async function libraryDemand(browser, appURL = pathToFileURL(pa
       }) : null;
       if (revisions) { assert.equal(revisions.falseUpdates, 0); assert.equal(revisions.renameState, "update"); assert.ok(revisions.renamed); }
       const persistent = await page.evaluate(async synthetic => {
-        const S = AtriumLibrarySources, puts = [], put = IDBObjectStore.prototype.put;
+        const S = WaffleLibrarySources, puts = [], put = IDBObjectStore.prototype.put;
         let index = await S.db.readIndex(demand.rec.id);
         if (!index?.generation) throw Error("The source did not commit its durable head.");
         const paths = Object.keys(index.files);
@@ -217,16 +217,16 @@ module.exports = async function libraryDemand(browser, appURL = pathToFileURL(pa
           if (upgraded.stats.read !== 1 || !(await S.db.readIndex(id)).generation) throw Error("v1 index did not migrate");
           await S.db.deleteIndex(id);
         } finally { IDBObjectStore.prototype.put = put; }
-        const same = await AtriumLibrarySources.scan(demand.rec, {provider: demand.provider});
-        const again = await AtriumLibrarySources.db.readIndex(demand.rec.id);
+        const same = await WaffleLibrarySources.scan(demand.rec, {provider: demand.provider});
+        const again = await WaffleLibrarySources.db.readIndex(demand.rec.id);
         return {previous, next: again.generation, rows: paths.length, noChangeReads: same.stats.read};
       }, !files);
       assert.equal(persistent.previous, persistent.next); assert.equal(persistent.noChangeReads, 0);
       // A real second window edits the same registry entry and commits the derived index head.
       const projectId = await page.evaluate(async () => {
-        const S = AtriumLibrarySources, L = AtriumLibrary, d = AtriumNavHost.project().library[0];
+        const S = WaffleLibrarySources, L = WaffleLibrary, d = WaffleNavHost.project().library[0];
         L.sourceStore.save([{id: "file-probe", name: "Portable parts", defs: [{...d, value: "original"}]}]);
-        AtriumLibrary.mountPanel().render();
+        WaffleLibrary.mountPanel().render();
         const id = "two-window-index", idx = S.emptyIndex();
         S.ingest(idx, {path: "LICENSE", size: 5, mtime: 1}, "terms");
         await S.db.writeIndex(id, idx, S.emptyIndex(), ["LICENSE"], []);
@@ -275,10 +275,10 @@ module.exports = async function libraryDemand(browser, appURL = pathToFileURL(pa
       try {
         await peer.goto(page.url());
         await peer.evaluate(async incoming => {
-          await AtriumLazy.need("AtriumLibrarySourcesUI");
-          const store = AtriumLibrary.sourceStore, list = store.list(), lib = list.find(l => l.id === "file-probe");
+          await WaffleLazy.need("WaffleLibrarySourcesUI");
+          const store = WaffleLibrary.sourceStore, list = store.list(), lib = list.find(l => l.id === "file-probe");
           lib.defs[0].value = "approved in peer"; if (!store.save(list)) throw Error("Peer registry save failed");
-          const S = AtriumLibrarySources, id = "two-window-index", old = await S.db.readIndex(id);
+          const S = WaffleLibrarySources, id = "two-window-index", old = await S.db.readIndex(id);
           const next = {...old, files: {LICENSE: {...old.files.LICENSE, mtime: 2}}};
           await S.db.writeIndex(id, next, old, ["LICENSE"], []);
           const {rec, path, data, mtime} = incoming;
@@ -287,9 +287,9 @@ module.exports = async function libraryDemand(browser, appURL = pathToFileURL(pa
         await page.bringToFront();
         await saveDialog.getByRole("button", {name: "Save and export .atrlib"}).click();
         await saveDialog.getByText(/changed in another window/).waitFor();
-        assert.equal(await page.evaluate(() => AtriumLibrary.sourceStore.list()[0].defs[0].value), "approved in peer");
+        assert.equal(await page.evaluate(() => WaffleLibrary.sourceStore.list()[0].defs[0].value), "approved in peer");
         const conflict = await page.evaluate(async () => {
-          const S = AtriumLibrarySources, id = "two-window-index"; let rejected = false;
+          const S = WaffleLibrarySources, id = "two-window-index"; let rejected = false;
           try { await S.db.writeIndex(id, demand.base, demand.base, ["LICENSE"], []); } catch { rejected = true; }
           const index = await S.db.readIndex(id); await S.db.deleteIndex(id);
           demand.resumeStaleScan();
@@ -304,8 +304,8 @@ module.exports = async function libraryDemand(browser, appURL = pathToFileURL(pa
       } finally { await peer.close(); }
       await page.reload();
       const reopened = await page.evaluate(async () => {
-        await AtriumLazy.need("AtriumLibrarySourcesUI");
-        const S = AtriumLibrarySources, lib = S.libraries().find(l => l.folder === "probe-folder");
+        await WaffleLazy.need("WaffleLibrarySourcesUI");
+        const S = WaffleLibrarySources, lib = S.libraries().find(l => l.folder === "probe-folder");
         if (!lib.unopened) throw Error("Unexpected eager catalogue load");
         await S.openMetadata(lib.folder);
         const next = S.library(lib.folder);
@@ -313,9 +313,9 @@ module.exports = async function libraryDemand(browser, appURL = pathToFileURL(pa
       });
       assert.deepEqual(reopened, [cold.rows, true], "the saved catalogue reopens without a source grant or geometry");
       await page.evaluate(async () => {
-      await AtriumLazy.need(["AtriumLibrary", "AtriumTranslatorClient"]);
-      const L = AtriumLibrary, host = AtriumNavHost, native = globalThis.AtriumHost, reports = [], infos = [];
-      const path = "/fixture/catalogue.atrlib", seed = AtriumParts.catalogue.find(d => d.id === "std-r");
+      await WaffleLazy.need(["WaffleLibrary", "WaffleTranslatorClient"]);
+      const L = WaffleLibrary, host = WaffleNavHost, native = globalThis.WaffleHost, reports = [], infos = [];
+      const path = "/fixture/catalogue.atrlib", seed = WaffleParts.catalogue.find(d => d.id === "std-r");
       const gone = {...seed, id: "registry-gone"}, keep = {...seed, id: "registry-kept"};
       const family = def => ({id: "registry-family", name: "Devices", members: [{defId: def.id, part: "R"}]});
       const tombstone = {id: gone.id, rev: 2, deleted: true, date: "2026-11-24"};
@@ -324,15 +324,15 @@ module.exports = async function libraryDemand(browser, appURL = pathToFileURL(pa
       let session = 1, next, duringRead;
       const done = () => { ++globalThis.registryReloads; };
       globalThis.registryReloads = 0;
-      globalThis.AtriumNavHost = {...host, fileSession: () => session, showImportReport: (...args) => reports.push(args)};
-      globalThis.AtriumHost = {...native, readFile: async requested => {
+      globalThis.WaffleNavHost = {...host, fileSession: () => session, showImportReport: (...args) => reports.push(args)};
+      globalThis.WaffleHost = {...native, readFile: async requested => {
         if (requested !== path) throw Error("Unexpected library path " + requested);
         duringRead?.(); return next;
       }};
       const ctx = {info: message => infos.push(message)};
       globalThis.registryFixture = {L, reports, infos, restore: () => {
         document.querySelector('dialog[aria-label="Library sources"]')?.close();
-        globalThis.AtriumNavHost = host; globalThis.AtriumHost = native;
+        globalThis.WaffleNavHost = host; globalThis.WaffleHost = native;
       }, set: kind => {
         next = kind === "foreign" ? file({id: "different-library", name: "Wrong", defs: [keep]}) :
           file({name: kind === "stale" ? "Stale session" : "Reloaded fixture", defs: [keep], tombstones: [tombstone], ...(kind === "stale" ? {componentFamilies: [family(keep)]} : {})});

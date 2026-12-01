@@ -3,9 +3,9 @@
 // Reads pipe-delimited Layer Stack Manager files (|KEY=VALUE|), maps Altium V8
 // layers, dielectrics, drill pairs (VIASPAN_V8), impedance profiles
 // (IMPEDANCEPROFILE_V8 + TRACEIMPEDANCE_V8), and rigid-flex substacks into
-// AtriumStackup records, preserving Altium profile GUIDs and building
+// WaffleStackup records, preserving Altium profile GUIDs and building
 // `ruleLayers` for Altium per-layer rules (MIDLAYER1_MAXWIDTH, etc.).
-globalThis.AtriumAltiumStackup = (() => {
+globalThis.WaffleAltiumStackup = (() => {
   const OZ = 0.035;
   const TO_MM = {mm: 1, mil: 0.0254, in: 25.4, inch: 25.4, um: 0.001, "\u00b5m": 0.001, "\u03bcm": 0.001, oz: OZ};
   const round = (v, digits = 6) => Number(v.toFixed(digits)) + 0;
@@ -225,7 +225,7 @@ globalThis.AtriumAltiumStackup = (() => {
       Object.keys(rawLayer).some(k => k.startsWith("_" + subIdUpper));
 
     // Build main stack layers: include layers belonging to mainSub (or all when single substack / no membership keys),
-    // plus any copper layer (AtriumStackup requires every substack copper layer to exist in the main stack).
+    // plus any copper layer (WaffleStackup requires every substack copper layer to exist in the main stack).
     const anyMainMembership = mainSub && rawLayers.some(l => hasSubMembership(l, mainSub.idUpper));
     const mainRawLayers = [];
     for (const raw of rawLayers) {
@@ -295,7 +295,7 @@ globalThis.AtriumAltiumStackup = (() => {
         warnings.push("Substack \"" + sub.name + "\" has no copper layers and was skipped.");
         continue;
       }
-      const subIssues = globalThis.AtriumStackup?.problems?.(subLayers, 1);
+      const subIssues = globalThis.WaffleStackup?.problems?.(subLayers, 1);
       if (subIssues?.length) {
         warnings.push("Substack \"" + sub.name + "\" was skipped: " + subIssues[0]);
         continue;
@@ -400,7 +400,7 @@ globalThis.AtriumAltiumStackup = (() => {
     if (substacks.length) rawStackup.substacks = substacks;
     if (impedanceProfiles.length) rawStackup.impedanceProfiles = impedanceProfiles;
 
-    const stackup = globalThis.AtriumStackup?.normalize ? globalThis.AtriumStackup.normalize(rawStackup) : rawStackup;
+    const stackup = globalThis.WaffleStackup?.normalize ? globalThis.WaffleStackup.normalize(rawStackup) : rawStackup;
     const totalThicknessMm = round(stackup.layers.filter(l => l.type !== "Stiffener").reduce((s, l) => s + (Number(l.thickness) || 0), 0), 6);
     const masterName = (fields.LAYERMASTERSTACK_V8NAME || mainSub?.name || "Altium Stackup").trim();
     const summary = {
@@ -420,4 +420,4 @@ globalThis.AtriumAltiumStackup = (() => {
 
   return Object.freeze({parse});
 })();
-if (typeof module !== "undefined") module.exports = globalThis.AtriumAltiumStackup;
+if (typeof module !== "undefined") module.exports = globalThis.WaffleAltiumStackup;

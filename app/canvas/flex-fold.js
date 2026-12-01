@@ -24,17 +24,17 @@
 // to the chain of the piece reached. A bend line that does not cut across its region (it
 // ends inside the flex) cannot fold and is reported in plan().notes.
 //
-// Coordinates follow AtriumSTEP.model/mesh: mm, Y up (a board point (x, y) is (x, -y)),
+// Coordinates follow WaffleSTEP.model/mesh: mm, Y up (a board point (x, y) is (x, -y)),
 // z up with the board bottom at z = 0 and the top at the board thickness.
 //
-//   AtriumFlexFold.hasBends(doc)                 -> bends exist
-//   AtriumFlexFold.plan(doc, defs, {thickness})  -> {bends, pieces, fixed, groups, notes}
-//   AtriumFlexFold.fold(parts, {doc, defs|project, thickness, t}) -> mesh parts, folded
-//   AtriumFlexFold.matrixAt(plan, [x, y], t)     -> column-major 4x4 for a board point
-//   AtriumFlexFold.pointAt(plan, [x, y, z], t)   -> folded model point
-globalThis.AtriumFlexFold = (() => {
+//   WaffleFlexFold.hasBends(doc)                 -> bends exist
+//   WaffleFlexFold.plan(doc, defs, {thickness})  -> {bends, pieces, fixed, groups, notes}
+//   WaffleFlexFold.fold(parts, {doc, defs|project, thickness, t}) -> mesh parts, folded
+//   WaffleFlexFold.matrixAt(plan, [x, y], t)     -> column-major 4x4 for a board point
+//   WaffleFlexFold.pointAt(plan, [x, y, z], t)   -> folded model point
+globalThis.WaffleFlexFold = (() => {
   const DEG = Math.PI / 180, EPS = 1e-9;
-  const RF = () => globalThis.AtriumRigidFlex;
+  const RF = () => globalThis.WaffleRigidFlex;
   const hasBends = doc => Array.isArray(doc?.stackup?.bends) && doc.stackup.bends.length > 0;
 
   // ---------------------------------------------------------------- 2D helpers (board coordinates, Y down)
@@ -70,7 +70,7 @@ globalThis.AtriumFlexFold = (() => {
   // from the top) becomes z up from the bottom.
   function plan(doc, defs, opts = {}) {
     const R = RF().regionsResolved(doc, defs), notes = [];
-    const T = opts.thickness > 0 ? opts.thickness : (() => {try {return globalThis.AtriumStackup.thickness(doc, defs);} catch {return 1.6;}})();
+    const T = opts.thickness > 0 ? opts.thickness : (() => {try {return globalThis.WaffleStackup.thickness(doc, defs);} catch {return 1.6;}})();
     const G = RF().geometry;
     const bends = R.bends.map((b, i) => {
       const raw = (doc.stackup?.bends || []).find(x => x.id === b.id) || {};

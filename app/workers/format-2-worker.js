@@ -1,6 +1,6 @@
 "use strict";
 // Dispatcher can also be embedded in the offline worker bootstrap.
-globalThis.AtriumFormat2Worker = (() => {
+globalThis.WaffleFormat2Worker = (() => {
   const G = globalThis;
   function create() {
     const owners = new Map();
@@ -27,14 +27,14 @@ globalThis.AtriumFormat2Worker = (() => {
         transport: file.transport, size: file.size, length: file.byteLength};
     }
     function models() {
-      if (!G.AtriumFormat2Models && typeof importScripts === "function") {
+      if (!G.WaffleFormat2Models && typeof importScripts === "function") {
         importScripts("../core/zip.js", "../formats/sexpr.js", "../vendor/zipjs-deflate.js", "../formats/format-2-models.js");
       }
-      if (!G.AtriumFormat2Models) throw Error("The model compression codec is unavailable.");
-      return G.AtriumFormat2Models;
+      if (!G.WaffleFormat2Models) throw Error("The model compression codec is unavailable.");
+      return G.WaffleFormat2Models;
     }
     function dispatch(request) {
-      const F = G.AtriumFormat2, M = G.AtriumFormat2Model;
+      const F = G.WaffleFormat2, M = G.WaffleFormat2Model;
       const {key, cursor, options, op} = request;
       switch (op) {
         case "load": {
@@ -106,8 +106,8 @@ globalThis.AtriumFormat2Worker = (() => {
 })();
 
 if (typeof importScripts === "function" && typeof document === "undefined") {
-  if (!globalThis.AtriumFormat2) {
+  if (!globalThis.WaffleFormat2) {
     importScripts("../core/base64.js", "../core/sha256.js", "../project/source-file.js", "../core/uuid-v7.js", "../formats/format-2-codec.js", "../formats/format-2-units.js", "../formats/format-2-values.js", "../project/link-record.js", "../formats/format-2-model.js");
   }
-  globalThis.AtriumFormat2Worker.listen();
+  globalThis.WaffleFormat2Worker.listen();
 }

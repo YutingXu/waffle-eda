@@ -3,8 +3,8 @@ const assert=require("node:assert/strict");
 require("../../app/core/model.js");
 require("../../app/library/parts.js");
 require("../../app/library/component-swap.js");
-const A=Atrium,S=AtriumSwap;
-const fresh=()=>AtriumParts.example();
+const A=Waffle,S=WaffleSwap;
+const fresh=()=>WaffleParts.example();
 const defsOf=p=>new Map(p.library.map(d=>[d.id,d]));
 const near=(a,b,m)=>assert.ok(Math.abs(a-b)<1e-6,(m||"")+" "+a+" vs "+b);
 const nearP=(a,b,m)=>{near(a[0],b[0],m);near(a[1],b[1],m);};
@@ -58,7 +58,7 @@ const clone=x=>JSON.parse(JSON.stringify(x));
 {
   const u=1.27;
   function fixture(d1,d2){
-    const p=A.project("t",AtriumParts.catalogue),sch=p.documents[0];
+    const p=A.project("t",WaffleParts.catalogue),sch=p.documents[0];
     for(const [ref,x,y] of [["R1",0,0],["R2",0,20]])sch.items.push({id:"s-"+ref,kind:"part",def:"std-r",ref,value:"R",link:"l"+ref,x,y,angle:0,pinNets:{}});
     const lead=(from,d,name)=>{const to=[from[0]+d[0],from[1]+d[1]];sch.items.push({id:"w"+name,kind:"wire",points:[from,to]},{id:"n"+name,kind:"netlabel",text:name,x:to[0],y:to[1]});};
     lead([-4*u,0],d1[0],"A");lead([4*u,0],d1[1],"B");lead([-4*u,20],d2[0],"C");lead([4*u,20],d2[1],"D");

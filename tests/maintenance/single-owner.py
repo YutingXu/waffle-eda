@@ -121,9 +121,9 @@ def adapter_sites(owner, retired, paths):
     return dict.fromkeys(paths.split(), (owner, re.compile(retired, re.MULTILINE)))
 
 
-SOLVER_LISTENER = r"\bAtriumThermalServe\b|\.\s*on(?:message|error)\s*="
+SOLVER_LISTENER = r"\bWaffleThermalServe\b|\.\s*on(?:message|error)\s*="
 PDN = "app/analysis/pdn.js"
-ADAPTER_OWNERS = {("BR01", PDN): ("AtriumPDNServe", "AtriumSolverClient")}
+ADAPTER_OWNERS = {("BR01", PDN): ("WafflePDNServe", "WaffleSolverClient")}
 ADAPTER_OWNERS["LA04", "app/notebook/table-visual.js"] = ("projectedCell",)
 
 LIBRARY_PANEL = "app/library/library-panel.js"
@@ -140,18 +140,18 @@ ADAPTER_SCOPES = {
 
 
 ADAPTERS = {
-    "M2STEP": {**adapter_sites("AtriumGeometry.inFlatRing(", r"\bfunction\s+(?:inPoly|segDist|boxXform)\b|\bconst x(?:form|dir)\s*=|const P = a => \[c\[0\] \+ r \* Math\.cos", "app/formats/step-export.js"), **adapter_sites("AtriumGeometry.affine3D", r"\bfunction boxXform\b|\bconst x(?:form|dir)\s*=|\bget boxXform\b|for \(let c = 0; c < 8;", "app/canvas/view3d.js app/canvas/collision-3d.js"), **adapter_sites("C.hull(b)", r"\bconst hull = \[\]|hull\.push\(M\[0\]", "app/formats/mcad-step.js")},
-    "M2Panel": adapter_sites("AtriumGeometry.segmentDistance(", r"\bfunction\s+(?:polyArea|inPoly|cross|b64)\b|const\s+(?:segDist|segSeg|POUR_UNIT)\s*=", "app/pcb/panel.js"),
+    "M2STEP": {**adapter_sites("WaffleGeometry.inFlatRing(", r"\bfunction\s+(?:inPoly|segDist|boxXform)\b|\bconst x(?:form|dir)\s*=|const P = a => \[c\[0\] \+ r \* Math\.cos", "app/formats/step-export.js"), **adapter_sites("WaffleGeometry.affine3D", r"\bfunction boxXform\b|\bconst x(?:form|dir)\s*=|\bget boxXform\b|for \(let c = 0; c < 8;", "app/canvas/view3d.js app/canvas/collision-3d.js"), **adapter_sites("C.hull(b)", r"\bconst hull = \[\]|hull\.push\(M\[0\]", "app/formats/mcad-step.js")},
+    "M2Panel": adapter_sites("WaffleGeometry.segmentDistance(", r"\bfunction\s+(?:polyArea|inPoly|cross|b64)\b|const\s+(?:segDist|segSeg|POUR_UNIT)\s*=", "app/pcb/panel.js"),
     "M2IPC": adapter_sites('shapeLoop(outer, "Polygon")', r'xy\(outer\[0\]\.a\)|outer\.map\(edge\s*=>', "app/formats/ipc2581.js"),
     "M2Bounds": {**adapter_sites("C.edgeBounds(", r"\bfunction edgeBounds\b|\bconst mapArea\b", "app/pcb/resolved-geometry.js"), **adapter_sites("placeArea(ink.aperture", r"\bfunction (?:edgeBounds|placedArea|inside)\b|let winding = 0;", "app/pcb/geometry-material.js")},
     "M2ODB": adapter_sites("orient(e.a,e.b,b.a)", r"\bconst turn=\(a,b,c\)=>", "app/formats/odb.js"),
     "M2STEPFaces": {**adapter_sites("triangulateFace(rings)", r"\bfunction earcut\b|if \(left >= 3\)", "app/formats/step-import.js"), **adapter_sites("{triangulate, TriangulationError} = reader", r"\bfunction triangulate\b", "app/formats/step-export.js")},
     "M2Path": adapter_sites(".pathPoints(", r"\bcurves\.flatten\(\[curves\.arcEdge\(|\binsidePolygon\s*\(", "app/canvas/canvas-gpu.js app/checks/connectivity.js app/checks/dfm.js app/checks/rules.js app/pcb/autorouter.js app/pcb/router.js"),
-    "M2Print": adapter_sites("AtriumStackup.copperLayers(doc,", r"\bfunction innerLayers\b", "app/formats/print.js"),
+    "M2Print": adapter_sites("WaffleStackup.copperLayers(doc,", r"\bfunction innerLayers\b", "app/formats/print.js"),
     "M2PrintCopper": adapter_sites("M.clip(stock,cutters,z)", r"\bfunction\s+(?:hiddenFor|layersOf)\b", "app/formats/print.js"),
     "M2Captions": {**adapter_sites("opts.netNames", r"\bopts\.padNets\b", "app/canvas/canvas.js app/canvas/canvas-gpu.js app/pcb/pcb-appearance.js"), **adapter_sites("netNames:false", r"\bpadNets\s*:", "app/formats/print.js app/history/history-artwork.js")},
     "M2Assembly": adapter_sites("S.placeContour(contour, place", r"\bA\.transformArc\((?:g, place|arc, p => A\.world)|bodyPts\.push\(A\.world", "app/formats/fab-outputs.js"),
-    "M2PadCaptionPose": {**adapter_sites("AtriumResolvedLand.place(g,parent)", r"\blocalAngle\b", "app/canvas/canvas.js"), **adapter_sites("I.padText(ctx, p, g,", r"parent\?\.mirror\s*\?\s*g\s*:\s*p\b|\bPCB\.padTurn\(p,parent\)", "app/canvas/canvas-gpu.js")},
+    "M2PadCaptionPose": {**adapter_sites("WaffleResolvedLand.place(g,parent)", r"\blocalAngle\b", "app/canvas/canvas.js"), **adapter_sites("I.padText(ctx, p, g,", r"parent\?\.mirror\s*\?\s*g\s*:\s*p\b|\bPCB\.padTurn\(p,parent\)", "app/canvas/canvas-gpu.js")},
     "M2PourPath": {**adapter_sites(".arcRuns(", r"\bfunction (?:base64|unbase64|rings|encode|edgeIndex)\b", "app/pcb/polygon-pour.js"), **adapter_sites("P().edgeBands(", r"\bfunction bandsOf\b", "app/checks/drc-pours.js")},
     "M2Drill": adapter_sites("material.visitPad(pad, parent, stack", r"\bdrillOperations\([vp], parent, \(member, bore,", "app/formats/fab-outputs.js"),
     "PF01": adapter_sites("createPreparation(",
@@ -164,7 +164,7 @@ ADAPTERS = {
         **adapter_sites("portableDefinition(", PORTABLE_PROJECTION, LIBRARY_PANEL),
         **adapter_sites(".portableDefinition(", r"\bmirrorSig\b|\b(?:inflate|portableSource)\s*\(",
             "app/library/library-sources.js app/library/group-library.js"),
-        **adapter_sites("AtriumLibrary.libraryFile(", r"\bAtriumLibraryStore\.(?:inflate|hoisted)\s*\(",
+        **adapter_sites("WaffleLibrary.libraryFile(", r"\bWaffleLibraryStore\.(?:inflate|hoisted)\s*\(",
             "app/formats/translator-exports.js"),
     },
     "XF01": adapter_sites("readWriter(",
@@ -176,10 +176,10 @@ ADAPTERS = {
         r"""\.indexOf\s*\(\s*["']<["']|\b(?:duplicate attribute|unterminated start tag)\b""",
         "app/formats/ipc2581.js"),
     "BR01": {
-        **adapter_sites("AtriumSolverClient(j, options", SOLVER_LISTENER, PDN),
+        **adapter_sites("WaffleSolverClient(j, options", SOLVER_LISTENER, PDN),
         **adapter_sites("runSolver(", SOLVER_LISTENER, "app/analysis/thermal.js"),
-        **adapter_sites("AtriumPDNServe(self, AtriumThermalCore", SOLVER_LISTENER, "app/workers/thermal-worker.js"),
-        **adapter_sites("AtriumPDNServe(self, AtriumThermalCore", r"\bAtriumThermalServe\b", "tests/workers/worker-start-probe.js"),
+        **adapter_sites("WafflePDNServe(self, WaffleThermalCore", SOLVER_LISTENER, "app/workers/thermal-worker.js"),
+        **adapter_sites("WafflePDNServe(self, WaffleThermalCore", r"\bWaffleThermalServe\b", "tests/workers/worker-start-probe.js"),
     },
     "MH04": adapter_sites("hoverStatus(", r"(?<![\w-])(?:status-drc-hover|drc-hovering)(?![\w-])",
         "app/checks/drc-markers.js app/schematic/sch-markers.js"),
@@ -221,25 +221,25 @@ ADAPTERS = {
            tests/checks/browser-butter-query-ui.cjs tests/project/browser-butter-links-ui.cjs"""),
     "QT03": adapter_sites("sampleHistoryScroll", r'\bsamples\.push\s*\(\s*stamp\s*-\s*last\s*\)',
         """tests/history/browser-butter-history.cjs tests/history/browser-project-history.js"""),
-    "UI01": adapter_sites("AtriumUI.searchField(", r'\bfunction\s+(?:searchBox|searchField)\s*\(|\badoptSearch\s*\(',
+    "UI01": adapter_sites("WaffleUI.searchField(", r'\bfunction\s+(?:searchBox|searchField)\s*\(|\badoptSearch\s*\(',
         """app/checks/constraints.js app/checks/rules.js app/editor/keymap-editor.js app/editor/prefs.js
            app/editor/signals-panel.js app/editor/start-page.js app/editor/theme-editor.js
            app/editor/vscode-keys.js app/formats/bom.js app/history/diff-view.js app/history/git-picker.js
            app/history/review-comments.js app/library/component-swap.js
            app/notebook/calculation-sheet.js app/project/variants.js app/schematic/eco.js"""),
-    "UI03": adapter_sites("AtriumUI.nativeButton(", r'\bfunction\s+button\s*\(',
+    "UI03": adapter_sites("WaffleUI.nativeButton(", r'\bfunction\s+button\s*\(',
         """app/analysis/pdn-view.js app/analysis/si.js app/analysis/stress.js app/analysis/thermal-view.js
            app/editor/start-page.js app/editor/welcome.js app/formats/fab-profiles.js
            app/formats/release-ui.js app/pcb/board-shape-ui.js app/pcb/stackup.js"""),
 }
 
 ADAPTERS["BR03"].update(adapter_sites("_frame_header(", r"""struct\.(?:unpack|pack)\(\s*["']<3I["']""", "mcp/board_runner.py"))
-ADAPTERS["UI03"].update(adapter_sites("AtriumUI.nativeButton(", r"""\bel\(\s*["']button["']\s*,\s*["']ui-button["']""", "app/ui/kit.js"))
+ADAPTERS["UI03"].update(adapter_sites("WaffleUI.nativeButton(", r"""\bel\(\s*["']button["']\s*,\s*["']ui-button["']""", "app/ui/kit.js"))
 
 
 ADAPTERS.update({
     "RT01": adapter_sites("inventoryFrom(", r'\bconst\s+moved\s*=', "tests/support/app-source-paths.cjs"),
-    "ED01": adapter_sites("AtriumFindSimilarDialog.open(", r'\bpcb-edit-similar-grid\b',
+    "ED01": adapter_sites("WaffleFindSimilarDialog.open(", r'\bpcb-edit-similar-grid\b',
         "app/pcb/pcb-selection-inspector.js app/schematic/sch-similar.js"),
     "ED02": adapter_sites(".strictCrossing(", r'\bfunction\s+crosses\s*\(', "app/editor/lasso.js"),
     "HS02": adapter_sites(".openPrivateCopy(", r'\.replaceProject\(\s*(?:p|project)\s*,\s*\{\s*copy:\s*true,\s*dirty:\s*true',
@@ -250,16 +250,16 @@ ADAPTERS.update({
         "scripts/build-deb.py scripts/package-release.py"),
     "QT01": {
         **adapter_sites("docking(", r'\b(?:panelTabs|showPanel)\b', "tests/editor/browser-editing-input.js"),
-        **adapter_sites("editorChrome(", r'\b(?:panelChecked|AtriumPCBList)\b', "tests/editor/browser-workbench-tree.js"),
+        **adapter_sites("editorChrome(", r'\b(?:panelChecked|WafflePCBList)\b', "tests/editor/browser-workbench-tree.js"),
     },
     "QT02": adapter_sites("editorChrome(", r'\b(?:tabFills|splitRight)\b', "tests/editor/browser-workbench-tree.js"),
     "QT04": adapter_sites("propertiesChrome(", r"""["']Close pane 2["']""", "tests/editor/browser-editing-input.js"),
-    "UI05": adapter_sites("AtriumUIKit.nullableNumber(", r'\bfunction\s+numInput\s*\(',
+    "UI05": adapter_sites("WaffleUIKit.nullableNumber(", r'\bfunction\s+numInput\s*\(',
         "app/analysis/pdn-view.js app/analysis/thermal-view.js"),
 })
 
 ADAPTERS.update({
-    "BR02": adapter_sites("AtriumWorkerPool.blobWorker(", r'\bURL\.revokeObjectURL\s*\(',
+    "BR02": adapter_sites("WaffleWorkerPool.blobWorker(", r'\bURL\.revokeObjectURL\s*\(',
         "app/analysis/field-solver.js app/analysis/pdn.js app/analysis/thermal.js"
         " app/formats/step-import.js app/formats/step-export.js"),
     "LA04": {
@@ -268,9 +268,9 @@ ADAPTERS.update({
         **adapter_sites("projectedCell(", r'\bT\.merged\(', "app/notebook/table-visual.js"),
     },
     "CQ02": {
-        **adapter_sites("AtriumKeymap.documentFitEntry(", r'\[\s*"Fit Document"\s*,\s*"(?:fit|fit-document)"',
+        **adapter_sites("WaffleKeymap.documentFitEntry(", r'\[\s*"Fit Document"\s*,\s*"(?:fit|fit-document)"',
             "app/editor/context-menu.js"),
-        **adapter_sites("AtriumKeymap.documentFitRegistration(", r'\bcommand\(view,\s*"Fit Document"|appendingPathComponent\("editor/keymap\.js"\)',
+        **adapter_sites("WaffleKeymap.documentFitRegistration(", r'\bcommand\(view,\s*"Fit Document"|appendingPathComponent\("editor/keymap\.js"\)',
             "native/macos/main.swift"),
     },
     "ED04": adapter_sites("A.moveItem(", r'\b\w+\.item\.(?:points|arc|x|y)\s*=(?!=)',
@@ -295,13 +295,13 @@ ADAPTERS.update({
     },
     "MH03": adapter_sites("appendMarkerInterior(", r'\bctx\.arc\(at\[0\], at\[1\], r, 0|const inner = st\.sev',
         "app/checks/drc-markers.js"),
-    "UI02": adapter_sites("AtriumShell.openDialog(", r'\bd\.showModal\s*\(',
+    "UI02": adapter_sites("WaffleShell.openDialog(", r'\bd\.showModal\s*\(',
         """app/editor/about.js app/formats/altium-project-export.js app/formats/fab-presets.js app/formats/fab-profiles.js
            app/formats/mcad-panel.js app/history/diff-view.js app/history/git-picker.js app/history/merge-ui.js"""),
     "UI04": {
-        **adapter_sites("AtriumUIKit.analysisTable(", r'colspan:\s*String\(cols\.length\)',
+        **adapter_sites("WaffleUIKit.analysisTable(", r'colspan:\s*String\(cols\.length\)',
             "app/analysis/pdn-view.js app/analysis/si.js app/analysis/thermal-view.js"),
-        **adapter_sites("AtriumUIKit.analysisTable(", r"""\bconst thead = el\(["']thead["']\)""",
+        **adapter_sites("WaffleUIKit.analysisTable(", r"""\bconst thead = el\(["']thead["']\)""",
             "app/analysis/stress.js"),
     },
     "UI06": {
@@ -311,7 +311,7 @@ ADAPTERS.update({
         **adapter_sites(".rc-thread", r'\.ui-dock-panel\b[^{}]*\{\s*display\s*:\s*flex', "app/history/review.css"),
     },
     "XF02": {
-        **adapter_sites("AtriumAltiumRecords.frame(", r'\bconst (?:kind = data\.getUint16|n=view\(bytes\)|header=view\.getUint32|frame=view\.getUint32|size=data\.getUint32\(pos,true\)&0xffffff)',
+        **adapter_sites("WaffleAltiumRecords.frame(", r'\bconst (?:kind = data\.getUint16|n=view\(bytes\)|header=view\.getUint32|frame=view\.getUint32|size=data\.getUint32\(pos,true\)&0xffffff)',
             "app/checks/altium-rules.js app/formats/pcb-import.js app/formats/pcb-patch.js app/formats/sch-import.js app/formats/sch-patch.js"),
     },
 })
@@ -334,7 +334,7 @@ ADAPTERS.update({
         "app/history/blame.js"),
     "MH05": adapter_sites(".badgeAt", r"\.badgeUnder\s*\(", "app/checks/problem-hover.js app/schematic/sch-markers.js"),
     "MH06": adapter_sites(".paintBadges(", r"\b(?:M|P\(\))\.badge\(ctx, a, b\.at", "app/checks/checks-cross.js app/schematic/sch-markers.js"),
-    "PF03": adapter_sites(".reportInput(", r"\bconst run = globalThis\.AtriumDRC\?", "app/formats/output-jobs.js app/formats/release.js"),
+    "PF03": adapter_sites(".reportInput(", r"\bconst run = globalThis\.WaffleDRC\?", "app/formats/output-jobs.js app/formats/release.js"),
     "PK03": {
         **adapter_sites("first_matching_row(", r"csv\.DictReader\(", "scripts/format-2-qa/archive.py"),
         **adapter_sites("input_table(", r"csv\.DictReader\(", "scripts/format-2-qa/prepare.py scripts/format-2-qa/reimport.py scripts/format-2-qa/sidecars.py"),
@@ -344,12 +344,12 @@ ADAPTERS.update({
         "app/formats/translator-exports.js"),
     "LA02": adapter_sites("projectOpenedRegistry(", r'\bif\s*\(read\.(?:componentFamilies|tombstones)\)|\.showImportReport\?\.\(',
         "app/library/library-panel.js"),
-    "LA10": adapter_sites("AtriumElectricalMaterial.deratedPower(", r'\b(?:ambient|v\.ambient)\s*<=\s*(?:v\.)?knee',
+    "LA10": adapter_sites("WaffleElectricalMaterial.deratedPower(", r'\b(?:ambient|v\.ambient)\s*<=\s*(?:v\.)?knee',
         "app/analysis/calculators.js app/analysis/stress.js"),
     "BR05": adapter_sites("S.headlessStart(", r'\bjobs\s*=\s*new Map\(',"mcp/headless.js"),
     "PF04": {
-        **adapter_sites("AtriumRuleScopeDemand", r'\bconst disabled\s*=\s*new Set', "app/lazy.js"),
-        **adapter_sites("AtriumRuleScopeDemand", r'\bconst simple\s*=\s*s=>!s\|\|s\.kind', "app/pcb/polygon-pour.js"),
+        **adapter_sites("WaffleRuleScopeDemand", r'\bconst disabled\s*=\s*new Set', "app/lazy.js"),
+        **adapter_sites("WaffleRuleScopeDemand", r'\bconst simple\s*=\s*s=>!s\|\|s\.kind', "app/pcb/polygon-pour.js"),
     },
     "PK04": {
         **adapter_sites("package_payload.py", r'\bcp\b[^\n]*\bimport_export\.py|WaffleMcp\s+Include',
@@ -360,7 +360,7 @@ ADAPTERS.update({
     },
     "PK05": adapter_sites('stage, cwd=source', r'\b(?:tarfile\.open|archive\.extractfile)\s*\(',
         "scripts/release-preview.py"),
-    "LA01": adapter_sites("AtriumLibraryPairing.difference(", r'\b(?:noPad|noPin)\s*=\s*[^\n]*\.filter\(',
+    "LA01": adapter_sites("WaffleLibraryPairing.difference(", r'\b(?:noPad|noPin)\s*=\s*[^\n]*\.filter\(',
         """app/library/library-import-altium.js app/library/library-import-kicad.js app/library/library-panel.js
            app/library/library-store.js app/library/symbol-wizard.js"""),
     "LA05": {
@@ -371,7 +371,7 @@ ADAPTERS.update({
     "ED03": adapter_sites(".hits(", r'\bout\.length\s*<\s*limit.*?\bv\.hit\(',
         "app/editor/editor.js"),
     "LA09": {
-        **adapter_sites("AtriumElectricalMaterial", r'\b1\.7241e-[58]\b|\bALPHA\s*=\s*0\.00393\b',
+        **adapter_sites("WaffleElectricalMaterial", r'\b1\.7241e-[58]\b|\bALPHA\s*=\s*0\.00393\b',
             "app/analysis/calculators.js app/analysis/pdn.js app/analysis/thermal.js"),
     },
     "LA07": {
@@ -390,24 +390,24 @@ ADAPTERS.update({
         "app/pcb/polygon-pour.js"),
     "PK02": adapter_sites("materialize_choices(", r'\bchoices\.append\(\{"name":\s*name,\s*"selectedPath"',
         "scripts/format-2-qa/archive.py scripts/format-2-qa/sidecars.py"),
-    "CR01": adapter_sites("AtriumSHA256", r'\b0x6a09e667\b|\bfunction\s+sha256\s*\(',
+    "CR01": adapter_sites("WaffleSHA256", r'\b0x6a09e667\b|\bfunction\s+sha256\s*\(',
         "app/extension-host/extensions.js app/extension-host/extension-registry.js"),
     "CR02": {
-        **adapter_sites("AtriumBase64", r'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\+/|\bfunction\s+(?:toBase64|fromBase64)\s*\(',
+        **adapter_sites("WaffleBase64", r'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\+/|\bfunction\s+(?:toBase64|fromBase64)\s*\(',
             "app/extension-host/extensions.js app/native-bridge/external-tools.js app/history/diff.js app/notebook/datasheet-commands.js app/notebook/math-font.js app/notebook/notebook-fonts.js"
             " app/formats/pdf-fonts.js app/formats/sexpr.js app/formats/format-2-model.js app/pcb/pcb-pours.js app/notebook/notebook-media.js"),
-        **adapter_sites("AtriumBase64.pngDataUri", r'0x49484452|IHDR',
+        **adapter_sites("WaffleBase64.pngDataUri", r'0x49484452|IHDR',
             "app/editor/palette-view.js app/editor/start-page.js app/extension-host/extension-palette-view.js"),
     },
     "M2Geom": {
-        **adapter_sites("AtriumGeometry", r'\bfunction\s+(?:inside|inPoly|insidePoly|insidePolygon|segDist|segSeg|segSeg2)\s*\(',
+        **adapter_sites("WaffleGeometry", r'\bfunction\s+(?:inside|inPoly|insidePoly|insidePolygon|segDist|segSeg|segSeg2)\s*\(',
             "app/analysis/return-path.js app/checks/query.js app/checks/drc-fixes.js app/checks/drc-pours.js app/checks/z-clearance.js app/formats/drawing-views.js app/formats/drawing.js app/history/diff.js app/history/review-annotate.js app/pcb/designator-plan.js app/pcb/teardrops.js app/pcb/via-stubs.js app/pcb/arrange.js app/pcb/autoplace.js app/pcb/route-suggest-engine.js"),
-        **adapter_sites("AtriumGeometry", r'\bfunction\s+inside\s*\(', "app/analysis/si.js"),
-        **adapter_sites("AtriumGeometry", r'\bfunction\s+segSeg\s*\(', "app/checks/insights.js"),
-        **adapter_sites("AtriumGeometry", r'\bfunction\s+ptSeg\s*\(|\bconst\s+segSeg\s*=', "app/schematic/altium-tools.js"),
-        **adapter_sites("AtriumGeometry", r'\bfunction\s+segSegDist\s*\(', "app/pcb/rigid-flex.js"),
+        **adapter_sites("WaffleGeometry", r'\bfunction\s+inside\s*\(', "app/analysis/si.js"),
+        **adapter_sites("WaffleGeometry", r'\bfunction\s+segSeg\s*\(', "app/checks/insights.js"),
+        **adapter_sites("WaffleGeometry", r'\bfunction\s+ptSeg\s*\(|\bconst\s+segSeg\s*=', "app/schematic/altium-tools.js"),
+        **adapter_sites("WaffleGeometry", r'\bfunction\s+segSegDist\s*\(', "app/pcb/rigid-flex.js"),
     },
-    "UI07": adapter_sites("AtriumUIKit.adoptStepper(", r'\bfunction\s+stepNumber\s*\(',
+    "UI07": adapter_sites("WaffleUIKit.adoptStepper(", r'\bfunction\s+stepNumber\s*\(',
         "app/editor/prefs-controls.js"),
 })
 
@@ -513,7 +513,7 @@ def piece_owner(path, source):
     if path == MODEL:
         function_scope(source, ("triangulateRing",))
     elif path in ("app/pcb/router.js", "app/canvas/canvas-gpu.js"):
-        if "Atrium.triangulateRing(" not in space.sub("", source):
+        if "Waffle.triangulateRing(" not in space.sub("", source):
             yield 0, "route obstacles and GPU fills must use the shared polygon triangulation"
     else:
         at, body = function_scope(source, ("fillPieces",))
@@ -608,15 +608,15 @@ def ui_findings(row, path, source, uncommented):
         else:
             patterns = {
                 "retired shortcut reference dialog": r"(?<![\w-])keys-dialog(?![\w-])",
-                "retired shortcut reference route": r"\bAtriumEditorKeys\s*(?:\?\.|\.)\s*help\b",
+                "retired shortcut reference route": r"\bWaffleEditorKeys\s*(?:\?\.|\.)\s*help\b",
             }
     elif row == "SUI03":
         patterns = {"retired violation-details policy": r"\bviolationDetails\b"}
     elif row == "SUI05":
         patterns = {
             "retired history dialog class": r"(?<![\w-])(?:fh-dialog|blame-dialog)(?![\w-])",
-            "retired file history dialog route": r"""\bAtriumFileHistory\s*(?:(?:\?\.)?\[\s*['"]open['"]\s*\]|(?:\?\.|\.)\s*open\b)""",
-            "retired direct Blame route": r"""\bAtriumBlame\s*(?:(?:\?\.)?\[\s*['"]showHistory['"]\s*\]|(?:\?\.|\.)\s*showHistory\b)""",
+            "retired file history dialog route": r"""\bWaffleFileHistory\s*(?:(?:\?\.)?\[\s*['"]open['"]\s*\]|(?:\?\.|\.)\s*open\b)""",
+            "retired direct Blame route": r"""\bWaffleBlame\s*(?:(?:\?\.)?\[\s*['"]showHistory['"]\s*\]|(?:\?\.|\.)\s*showHistory\b)""",
             "retired project history asset": r"\bhistory/project-history\.(?:js|css)\b",
         }
     elif row == "SUI07":
@@ -631,7 +631,7 @@ def ui_findings(row, path, source, uncommented):
             return
         if path == MOTION_INSPECTOR + "/main.js":
             return
-        patterns = {"retired built-in Motion Inspector": r"\bAtriumMotionInspector\b|\beditor/motion-inspector\.(?:js|css)\b"}
+        patterns = {"retired built-in Motion Inspector": r"\bWaffleMotionInspector\b|\beditor/motion-inspector\.(?:js|css)\b"}
     elif row == "F03":
         patterns = {
             "retired plain Undo dispatcher": r"\bpaintLegacy\s*(?:\?\.)?\s*\(",
@@ -641,12 +641,12 @@ def ui_findings(row, path, source, uncommented):
     elif row == "D04":
         patterns = {
             "retired standalone DRC results panel": r"(?<![\w-])drc-panel(?![\w-])",
-            "retired standalone DRC results route": r"\bAtriumDRC\s*(?:\?\.|\.)\s*openDialog\b",
+            "retired standalone DRC results route": r"\bWaffleDRC\s*(?:\?\.|\.)\s*openDialog\b",
         }
     elif row == "SUI04":
         patterns = {
             "retired review dialog or overlay": r"(?<![\w-])rd-(?:bar|chips?|current|dialog|form|intro|nav|note|range|status|title)(?![\w-])",
-            "retired inline review module": r"\bhistory/review-diff\.js\b|\bAtriumReviewDiff\b",
+            "retired inline review module": r"\bhistory/review-diff\.js\b|\bWaffleReviewDiff\b",
             "retired inline review fallback": r"\bstartInline\b",
         }
         if path == GIT_PICKER and len(re.findall(r"\bfunction\s+openComparison\s*\(", source)) != 1:
@@ -675,9 +675,9 @@ def ui_findings(row, path, source, uncommented):
                     last = end_of(body, calls[0].end() - 1, ")")
                     body = body[:first] + blank(body[first:last]) + body[last:]
                     with_literals = with_literals[:first] + blank(with_literals[first:last]) + with_literals[last:]
-            elif not re.search(r"\bAtriumGit\s*(?:\?\.|\.)\s*compare\s*(?:\?\.)?\s*\(", body):
-                yield headers[0].start(), f"{name} must delegate to AtriumGit.compare"
-            if re.search(r"\bAtriumDiffView\b", uncommented[start:end]) or re.search(
+            elif not re.search(r"\bWaffleGit\s*(?:\?\.|\.)\s*compare\s*(?:\?\.)?\s*\(", body):
+                yield headers[0].start(), f"{name} must delegate to WaffleGit.compare"
+            if re.search(r"\bWaffleDiffView\b", uncommented[start:end]) or re.search(
                 r"(?:\.|\?\.)\s*(?:start|sinceSave)\s*(?:\?\.)?\s*\(", body
             ) or re.search(r"""\[\s*(['"])(?:start|sinceSave)\1\s*\]\s*(?:\?\.)?\s*\(""", with_literals):
                 yield headers[0].start(), f"{name} bypasses git-picker.openComparison"
@@ -712,7 +712,7 @@ def curve_findings(path, source):
             for hit in re.finditer(r"\barcProjection\b", source):
                 yield hit.start(), "fabrication must project grid-collapse arcs through GeometryCurves"
             at, body = function_scope(source, ("gerber", "arcStroke"))
-            if not re.search(r"\b(?:C|AtriumGeometryCurves)\s*\.\s*project\s*\(", body):
+            if not re.search(r"\b(?:C|WaffleGeometryCurves)\s*\.\s*project\s*\(", body):
                 yield at, "Gerber grid-collapse fallback must use the shared projector"
             if not re.search(r"\bdrawArc\s*\(", body):
                 yield at, "representable Gerber arcs must retain exact opcodes"
@@ -841,7 +841,7 @@ def controls():
         ("G09", "app/checks/dfm.js", "function maskCandidates() { M.maskSeeds(p); M.padLand(p); }", True),
         ("G01", CONNECTIVITY, "function fillPieces(p) { return A.triangulateRing(p,a,true); }", False),
         ("G01", CONNECTIVITY, "function fillPieces(p) { A.triangulateRing(p,a,true); idx.splice(i,1); }", True),
-        ("G01", "app/pcb/router.js", "function triangulate(p) { return Atrium.triangulateRing(p); }", True),
+        ("G01", "app/pcb/router.js", "function triangulate(p) { return Waffle.triangulateRing(p); }", True),
         ("G02", fab, "function analyse() { function graphic() { artworkInk(s); } }", False),
         ("G02", fab, "function analyse() { function graphic() { artworkInk(s); pathArc(s); } }", True),
         ("G02", fab, "function analyse() { function graphic() { if(s.fill&&pts.length>=3) plot(s); artworkInk(s); } }", True),
@@ -855,44 +855,44 @@ def controls():
         if bool(list(finds(row, path, source))) != reject:
             raise SystemExit(f"single-owner {row} control failed: {source}")
     print("single-owner controls: rejected restored polygonal ink and span decisions; accepted exact arc and backdrill policies")
-    git_owner = ("function openComparison(open) { return open(AtriumDiffView); }"
+    git_owner = ("function openComparison(open) { return open(WaffleDiffView); }"
                  "function reviewChanges() { return openComparison(viewer => viewer.sinceSave()); }")
     ui = (
         ("SUI01", "app/editor/theme-picker.js", 'function openDialog() { return el("dialog", "thp-dialog"); }', True),
         ("SUI01", "app/editor/theme-picker.js", 'attach("theme-gallery", () => Pref.show("appearance"));', False),
         ("SUI02", "app/editor/editor-key-dialogs.js", 'function help() { return container("keys-dialog"); }', True),
-        ("SUI02", "app/editor/editor.js", 'case "cheatsheet": return AtriumEditorKeys.help(doc.kind);', True),
+        ("SUI02", "app/editor/editor.js", 'case "cheatsheet": return WaffleEditorKeys.help(doc.kind);', True),
         ("SUI02", "app/editor/editor.js", 'registerAction("cheatsheet", () => ShortcutReference.open());', False),
         ("SUI02", "app/index.html", '<button data-action = "cheatsheet">Keyboard Cheat Sheet</button>', True),
         ("SUI02", "app/index.html", '<!-- deleted data-action="cheatsheet" --><button data-action="shortcuts">Keyboard Shortcuts</button>', False),
         ("SUI03", "app/editor/prefs.js", 'if (key === "pcb.violationDetails") return "click";', True),
         ("SUI03", "app/editor/prefs.js", 'if (!(key in DEFAULTS)) return v; // keeps legacy pcb.violationDetails too', False),
         ("SUI05", FILE_HISTORY, 'function open(h) { make("dialog", "fh-dialog"); }', True),
-        ("SUI05", "app/history/blame.js", 'function run() { G.AtriumFileHistory?.["open"](host); }', True),
+        ("SUI05", "app/history/blame.js", 'function run() { G.WaffleFileHistory?.["open"](host); }', True),
         ("SUI05", "app/lazy.js", 'register("history", spec, ["project-history", "file-history", "object-history"]);', False),
         ("SUI05", FILE_HISTORY, 'return {mount}; // .fh-dialog retired', False),
-        ("SUI05", HISTORY_PANEL, 'return G.AtriumBlame?.showHistory(host, target);', True),
-        ("SUI05", HISTORY_PANEL, 'return G.AtriumBlame.inspector(box, host, target);', False),
-        ("SUI07", "app/automation/editor-command-host.js", 'L.need("AtriumMotionInspector").then(M => M.open());', True),
-        ("SUI07", "app/lazy.js", 'register("AtriumMotionDiagnostics", spec);', False),
+        ("SUI05", HISTORY_PANEL, 'return G.WaffleBlame?.showHistory(host, target);', True),
+        ("SUI05", HISTORY_PANEL, 'return G.WaffleBlame.inspector(box, host, target);', False),
+        ("SUI07", "app/automation/editor-command-host.js", 'L.need("WaffleMotionInspector").then(M => M.open());', True),
+        ("SUI07", "app/lazy.js", 'register("WaffleMotionDiagnostics", spec);', False),
         ("SUI07", MOTION_INSPECTOR + "/waffle-extension.json", '{"main":"main.js","enabledByDefault":false}', False),
         ("SUI07", MOTION_INSPECTOR + "/waffle-extension.json", '{"main":"main.js","enabledByDefault":true}', True),
         ("F03", HISTORY_PANEL, 'function paintLegacy() {}', True),
         ("F03", HISTORY_PANEL, 'function paint() { if (!visual) return paintLegacy(); }', True),
         ("F03", HISTORY_PANEL, 'function update() { if (Labs.butterEnabled("visualHistory")) return; }', True),
         ("F03", HISTORY_PANEL, 'Prefs.on("butter.clipHistory", paint); view.update(states());', False),
-        ("SUI05", HISTORY_PANEL, 'view = G.AtriumFileHistory.mount(box, host);', False),
+        ("SUI05", HISTORY_PANEL, 'view = G.WaffleFileHistory.mount(box, host);', False),
         ("D04", "app/checks/drc.js", 'function openDialog() { return getDialog("drc-panel"); }', True),
-        ("D04", "app/checks/drc-view.js", 'if (unavailable) return G.AtriumDRC?.openDialog(ctx);', True),
+        ("D04", "app/checks/drc-view.js", 'if (unavailable) return G.WaffleDRC?.openDialog(ctx);', True),
         ("D04", "app/checks/rules-editor.css", ".rules-editor, .drc-panel {inset:0}", True),
-        ("D04", "app/checks/drc.js", 'function open(ctx) { return G.AtriumDRCView.run(ctx); }', False),
+        ("D04", "app/checks/drc.js", 'function open(ctx) { return G.WaffleDRCView.run(ctx); }', False),
         ("D04", "app/checks/rules-editor.css", ".rules-editor .drc-list {gap:var(--s-2)}", False),
         ("SUI04", "app/history/review.css", ".rd-bar {position:absolute}", True),
-        ("SUI04", MCAD_PANEL, 'const V = G.AtriumDiffView; function review() { return V.start?.(b,a); }', True),
-        ("SUI04", MCAD_PANEL, 'const V = G.AtriumDiffView; function review() { return V?.["start"](b,a); }', True),
-        ("SUI04", HISTORY_PANEL, 'function compare(a,b) { return G.AtriumGit.compare(a,b); } function reviewRestore(e) { return G.AtriumGit.compare(e); } function confirmRestore() { G.AtriumDiffView.close(); }', False),
-        ("SUI04", GIT_PICKER, 'async function compare(b, a, o = {}) { const V = await L.need("AtriumDiffView"); return V.start(b,a,o); }' + git_owner, True),
-        ("SUI04", GIT_PICKER, 'function compare(b, a) { return openComparison(viewer => viewer.start(b,a)); } function unrelated() { return AtriumDiffView.start(a,b); }' + git_owner, False),
+        ("SUI04", MCAD_PANEL, 'const V = G.WaffleDiffView; function review() { return V.start?.(b,a); }', True),
+        ("SUI04", MCAD_PANEL, 'const V = G.WaffleDiffView; function review() { return V?.["start"](b,a); }', True),
+        ("SUI04", HISTORY_PANEL, 'function compare(a,b) { return G.WaffleGit.compare(a,b); } function reviewRestore(e) { return G.WaffleGit.compare(e); } function confirmRestore() { G.WaffleDiffView.close(); }', False),
+        ("SUI04", GIT_PICKER, 'async function compare(b, a, o = {}) { const V = await L.need("WaffleDiffView"); return V.start(b,a,o); }' + git_owner, True),
+        ("SUI04", GIT_PICKER, 'function compare(b, a) { return openComparison(viewer => viewer.start(b,a)); } function unrelated() { return WaffleDiffView.start(a,b); }' + git_owner, False),
         ("SUI04", GIT_PICKER, 'function compare(b, a) { if (other) return V.start(b,a); return openComparison(viewer => viewer.start(b,a)); }' + git_owner, True),
     )
     for row, path, source, reject in ui:
@@ -906,9 +906,9 @@ def controls():
         ("LA04", "app/notebook/table-visual.js",
          "function projectedCell(s,rows,r,c){return T.merged(s,rows[r].id,s.columns[c].id);} function draw(){return projectedCell(s,rows,r,c);}",
          "const merge=T.merged(s,shown.rows[r].id,s.columns[c].id);"),
-        ("CQ02", "app/editor/context-menu.js", "AtriumKeymap.documentFitEntry()",
+        ("CQ02", "app/editor/context-menu.js", "WaffleKeymap.documentFitEntry()",
          '["Fit Document", "fit-document"]'),
-        ("CQ02", "native/macos/main.swift", 'webView.evaluateJavaScript("window.AtriumKeymap.documentFitRegistration()")',
+        ("CQ02", "native/macos/main.swift", 'webView.evaluateJavaScript("window.WaffleKeymap.documentFitRegistration()")',
          'command(view, "Fit Document", "0", "fit")'),
         ("ED04", "app/editor/edit-selection.js", "for (const v of owned) A.moveItem(v.item,dx,dy,v);",
          "for (const v of owned) { if (v.points) v.item.points = v.points.map(move); else v.item.x = v.x + dx; }"),
@@ -922,14 +922,14 @@ def controls():
          r"function findRecords(text) { return text.search(/\bDATA\s*;/); }"),
         ("XF03", "app/formats/ipc2581.js", 'return xml.parse(String(text), {profile:"ipc"});',
          'function nextTag(text, i) { return text.indexOf("<", i); }'),
-        ("BR01", PDN, "function AtriumPDNServe(scope) { scope.onmessage = receive; } "
-         "function AtriumSolverClient(worker) { worker.onerror = fail; } "
-         "function run(j, options) { return AtriumSolverClient(j, options, {makeWorker}); }",
+        ("BR01", PDN, "function WafflePDNServe(scope) { scope.onmessage = receive; } "
+         "function WaffleSolverClient(worker) { worker.onerror = fail; } "
+         "function run(j, options) { return WaffleSolverClient(j, options, {makeWorker}); }",
          "function runLocally(worker) { worker.onmessage = receive; }"),
-        ("BR01", "app/analysis/thermal.js", "return AtriumPDN.runSolver(j, options, {transfers(plain) { return plain.q.map(a => a.buffer); }});",
+        ("BR01", "app/analysis/thermal.js", "return WafflePDN.runSolver(j, options, {transfers(plain) { return plain.q.map(a => a.buffer); }});",
          "function useLocalWorker(active) { active.onerror = fail; }"),
-        ("BR01", "app/workers/thermal-worker.js", "AtriumPDNServe(self, AtriumThermalCore(AtriumPDNCore()));",
-         "function AtriumThermalServe(scope) { scope.onmessage = receive; }"),
+        ("BR01", "app/workers/thermal-worker.js", "WafflePDNServe(self, WaffleThermalCore(WafflePDNCore()));",
+         "function WaffleThermalServe(scope) { scope.onmessage = receive; }"),
         ("MH04", "app/checks/drc-markers.js", 'P.hoverStatus("drc", busy(host) ? null : statusText(item, "mm"));',
          'function writeStatus(text) { document.querySelector(".status-drc-hover").textContent = text; }'),
     )

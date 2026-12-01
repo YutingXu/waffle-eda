@@ -12,9 +12,9 @@
 // (["DOCTYPE","PCB",...], ["LINE",...]); an .epro project is a ZIP of them with
 // SYMBOL/*.esym and FOOTPRINT/*.efoo libraries. Pro boards use mil with Y up.
 // Pro support covers the record types listed in readPro and is less complete.
-if (!globalThis.AtriumGeometryCurves && typeof require === "function") require("../pcb/resolved-geometry-curves.js");
-globalThis.AtriumEasyEDAImport = (() => {
-  const A = Atrium, F = () => AtriumImportFormats, G = () => AtriumImportFormats.geom;
+if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../pcb/resolved-geometry-curves.js");
+globalThis.WaffleEasyEDAImport = (() => {
+  const A = Waffle, F = () => WaffleImportFormats, G = () => WaffleImportFormats.geom;
   const U = .254, MIL = .0254;
   const r4 = v => Math.round(v * 1e4) / 1e4 + 0;
   const n360 = a => ((a % 360) + 360) % 360;
@@ -119,7 +119,7 @@ globalThis.AtriumEasyEDAImport = (() => {
     const edge = rx === ry ? {kind: "arc", center, radius: rx * U, start: -(t1 + phi) * degrees, sweep: -dt * degrees}
       : {kind: "ellipseArc", center, cosineAxis: [rx * cs * U, rx * sn * U], sineAxis: [-ry * sn * U, ry * cs * U],
         start: t1 * degrees, sweep: dt * degrees};
-    const points = AtriumGeometryCurves.project([edge], tol * U, {minSegments: 2, maxSegments: 360,
+    const points = WaffleGeometryCurves.project([edge], tol * U, {minSegments: 2, maxSegments: 360,
       maxStep: tol < Math.max(rx, ry) ? 360 : .5 * degrees}).map(([x, y]) => [x / U, y / U]);
     points[0] = a; points[points.length - 1] = b;
     return points;
@@ -972,7 +972,7 @@ globalThis.AtriumEasyEDAImport = (() => {
     const canonical=v=>Array.isArray(v)?v.map(canonical):v && typeof v==="object"?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
     const {id,sourceRecord,...geometry}=item;
     recordEncoder ||= new TextEncoder();
-    return AtriumSourceFile.sha256(recordEncoder.encode(JSON.stringify(canonical(geometry))));
+    return WaffleSourceFile.sha256(recordEncoder.encode(JSON.stringify(canonical(geometry))));
   }
   function read(name, bytes, io) {
     const sink=io.fidelity, omissions=new Map(), capture=sink?.captureEasyEDA;

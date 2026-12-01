@@ -1,6 +1,6 @@
 "use strict";
 // Validate optional manifest data before admitting it to the Notebook runtime.
-globalThis.AtriumExtensionPaletteDeclarations = (() => {
+globalThis.WaffleExtensionPaletteDeclarations = (() => {
   const idPattern = /^[a-z][a-z0-9_.-]{0,79}$/i;
   const id = value => typeof value === "string" && idPattern.test(value) && !["constructor", "prototype", "__proto__"].includes(value) ? value : "";
   const plain = value => value !== null && typeof value === "object" && !Array.isArray(value);

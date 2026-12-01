@@ -5,7 +5,7 @@
 // tests/checks/waivers.cjs covers while-not-worse, the project store and diffs.
 const assert = require("node:assert/strict");
 for (const m of ["model", "waivers", "drc-waivers", "drc-view"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const W = AtriumDRCWaivers, V = AtriumDRCView;
+const W = WaffleDRCWaivers, V = WaffleDRCView;
 const track = {id:"t1", kind:"track", layer:"Top", net:"A", width:.1, points:[[0, 0], [5, 0]]};
 const via = {id:"v1", kind:"via", x:5, y:.3, diameter:.6, drill:.3, layer:"Multi", net:"B"};
 const doc = {id:"b", kind:"pcb", name:"Board", items:[track, via, {id:"t2", kind:"track", layer:"Top", net:"A", width:.05, points:[[0, 3], [5, 3]]}]};
@@ -58,7 +58,7 @@ doc.drcWaivers = [{id:"x"}, null];
 assert.deepEqual(W.split(doc, [clear]).waived, []);
 assert.equal(W.prune(doc).length, 2);
 // The project validator accepts a board with waivers (saved with the board).
-const p = Atrium.project("W"), board = Atrium.sheet("pcb", "Board");
+const p = Waffle.project("W"), board = Waffle.sheet("pcb", "Board");
 board.items.push({...track}); p.documents = [board]; W.add(board, {...clear, otherId:undefined}, {note:"ok"});
-assert.doesNotThrow(() => Atrium.validate(JSON.parse(JSON.stringify(p))));
+assert.doesNotThrow(() => Waffle.validate(JSON.parse(JSON.stringify(p))));
 console.log("PASS DRC waivers: saved with the board, matched by rule and objects, hidden from counts, Waived group, report section, cleared on geometry change");

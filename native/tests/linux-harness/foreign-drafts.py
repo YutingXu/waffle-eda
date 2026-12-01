@@ -54,46 +54,46 @@ class ForeignDraftProbe(Probe):
         try:
             window = wait_for("installed GTK editor", lambda: self.on_gtk(lambda: next(
                 (w for w in self.editors() if w.get_child().get_uri() and not w.get_child().is_loading()), None)))
-            wait_for("editor ready", lambda: self.js(window, "return !!globalThis.AtriumNavHost"))
+            wait_for("editor ready", lambda: self.js(window, "return !!globalThis.WaffleNavHost"))
             if self.phase == "open":
-                wait_for("accepted native import", lambda: self.js(window, "return !!AtriumNavHost.importSession()"))
-                assert self.private_result(window, """(async () => !AtriumNavHost.folderProject() && AtriumNavHost.isDirty() &&
-                    (await AtriumFolderDrafts.storage.list(AtriumFolderDrafts.foreignScope)).length===1)()""")
+                wait_for("accepted native import", lambda: self.js(window, "return !!WaffleNavHost.importSession()"))
+                assert self.private_result(window, """(async () => !WaffleNavHost.folderProject() && WaffleNavHost.isDirty() &&
+                    (await WaffleFolderDrafts.storage.list(WaffleFolderDrafts.foreignScope)).length===1)()""")
                 self.click_page(window, "document.querySelector('.import-save-hint button')")
                 panel = self.first_save(window)
                 self.focus(panel)
                 xdo("key", "--clearmodifiers", "Escape")
                 wait_for("Escape returns focus to the imported Save link", lambda: not self.on_gtk(panel.get_visible)
-                         and self.js(window, "return document.activeElement?.matches('.import-save-link') && AtriumNavHost.isDirty()"))
+                         and self.js(window, "return document.activeElement?.matches('.import-save-link') && WaffleNavHost.isDirty()"))
             elif self.phase == "empty":
                 assert self.private_result(window, """(async () => {
-                    const s=await AtriumLazy.need('AtriumFolderDrafts');return (await s.storage.list(s.foreignScope)).length===0;
+                    const s=await WaffleLazy.need('WaffleFolderDrafts');return (await s.storage.list(s.foreignScope)).length===0;
                 })()""")
             else:
                 wait_for("private restore offer", lambda: self.js(window,
                     "return !!document.querySelector('.foreign-import-recovery[open] [data-choice=restore]')"))
                 self.js(window, "document.querySelector('.foreign-import-recovery [data-choice=restore]').click();return true")
-                wait_for("restored imported owner", lambda: self.js(window, "return !!AtriumNavHost.importSession()"))
+                wait_for("restored imported owner", lambda: self.js(window, "return !!WaffleNavHost.importSession()"))
                 assert self.private_result(window, """(async () => {
-                    const f=AtriumImportReports.retained()[0].provenance.files[0];
-                    return !!f.bytes && await AtriumImportSidecars.sha(f.bytes)===f.sha256;
+                    const f=WaffleImportReports.retained()[0].provenance.files[0];
+                    return !!f.bytes && await WaffleImportSidecars.sha(f.bytes)===f.sha256;
                 })()""")
                 if self.phase == "edit":
-                    self.js(window, """const h=AtriumNavHost;
+                    self.js(window, """const h=WaffleNavHost;
                         h.edit(()=>h.project().documents[0].name='Verified GTK edit');return true""")
                     wait_for("authored edit reached private storage", lambda: self.private_result(window, """(async () => {
-                        const s=AtriumFolderDrafts, rows=await s.storage.list(s.foreignScope);
+                        const s=WaffleFolderDrafts, rows=await s.storage.list(s.foreignScope);
                         return rows[0].rows.some(r=>r.id.startsWith('Verified GTK edit.'));
                     })()"""))
                 else:
-                    assert self.js(window, "return AtriumNavHost.project().documents.some(d=>d.name==='Verified GTK edit')")
+                    assert self.js(window, "return WaffleNavHost.project().documents.some(d=>d.name==='Verified GTK edit')")
                     self.review(window)
                     if self.phase == "keep":
                         self.js(window, "document.querySelector('.foreign-import-close [data-choice=save]').click();return true")
                         dialog = self.first_save(window)
                         self.click(dialog, lambda: dialog.get_widget_for_response(Gtk.ResponseType.CANCEL))
                         wait_for("cancelled native first Save", lambda: self.on_gtk(lambda: not dialog.get_visible())
-                                 and self.js(window, "return AtriumNavHost.isDirty()"))
+                                 and self.js(window, "return WaffleNavHost.isDirty()"))
                         self.review(window)
                     self.js(window, "document.querySelector('.foreign-import-close [data-choice=" +
                             self.phase + "]').click();return true")

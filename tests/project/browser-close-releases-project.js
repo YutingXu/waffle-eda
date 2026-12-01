@@ -19,10 +19,10 @@ async function run() {
     await page.locator("#doc-name", {hasText: "Sensor board"}).waitFor();
     // Show every document once, the board last, and let the idle checks settle on each.
     const kinds = await page.evaluate(async () => {
-      const project = AtriumNavHost.project(), seen = [];
+      const project = WaffleNavHost.project(), seen = [];
       const board = project.documents.find(d => d.kind === "pcb");
       for (const d of [...project.documents.filter(d => d !== board), board]) {
-        await AtriumNavHost.selectDocument(d.id);
+        await WaffleNavHost.selectDocument(d.id);
         await new Promise(resolve => setTimeout(resolve, 1500));
         seen.push(d.kind);
       }
@@ -32,7 +32,7 @@ async function run() {
     assert.ok(kinds.includes("pcb") && kinds.includes("schematic"), "the demo has a board and a schematic");
     await page.waitForTimeout(3000);
     await page.locator('[data-action="close-project"]').first().evaluate(button => button.click());
-    await page.waitForFunction(() => AtriumNavHost.project().name !== __closed.name);
+    await page.waitForFunction(() => WaffleNavHost.project().name !== __closed.name);
     await page.waitForTimeout(3000);
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("HeapProfiler.enable");

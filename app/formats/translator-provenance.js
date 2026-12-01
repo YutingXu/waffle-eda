@@ -1,7 +1,7 @@
 "use strict";
 // Only the 1.x compatibility boundary restores source records. Object IDs survive edits and
 // reordering; removing a placed part or a document must never resurrect it on export.
-globalThis.AtriumTranslatorProvenance = (() => {
+globalThis.WaffleTranslatorProvenance = (() => {
   const fields = {
     project: ["sourceDrillPlots"],
     document: ["sourceName", "sourceEncoding", "sourceSha256", "sourceProject", "sourceRules", "sourceRuleChecks", "sourceRuleLayers", "sourceClasses", "kicadUuid", "kicadInstances", "kicadInstanceList"],
@@ -62,7 +62,7 @@ globalThis.AtriumTranslatorProvenance = (() => {
     const encoder = new TextEncoder(), scopes = new Map();
     const digest = value => {
       const text = JSON.stringify(value);
-      if (!scopes.has(text)) scopes.set(text, AtriumSourceFile.sha256(encoder.encode(text)));
+      if (!scopes.has(text)) scopes.set(text, WaffleSourceFile.sha256(encoder.encode(text)));
       return scopes.get(text);
     };
     const inputDigest = group => digest(group.map(file => JSON.stringify([fileName(file), file.sha256])).sort());
@@ -103,7 +103,7 @@ globalThis.AtriumTranslatorProvenance = (() => {
   // addresses are scoped to exact bytes, so a reordered revision cannot inherit
   // identities just because it has the same number of objects.
   function adoptIdentities(project, provenance, prior) {
-    const UUID = globalThis.AtriumUUID;
+    const UUID = globalThis.WaffleUUID;
     const {files, fileName, digest, inputDigest, exact} = exactDigest(provenance);
     const docs = new Map(), libraries = new Map();
     for (const file of files) {
@@ -145,7 +145,7 @@ globalThis.AtriumTranslatorProvenance = (() => {
     // The compatibility view uses stable scratch signal IDs. Assign native IDs
     // only when a foreign design actually adopts those signals.
     const generated = !project.signals && project.documents.some(doc => doc.sourceClasses?.length);
-    if (generated) project.signals = clone(AtriumSignals.fromLegacy(project));
+    if (generated) project.signals = clone(WaffleSignals.fromLegacy(project));
     for (const [index, signal] of (project.signals?.signals ?? []).entries()) {
       const scope = (signal.boards ?? [...boardScopes.keys()]).map(id => boardScopes.get(id) ?? id).sort();
       take(signal, ["signal", digest(scope), signal.kind, signal.name], ["signal", exact, index]);
@@ -169,7 +169,7 @@ globalThis.AtriumTranslatorProvenance = (() => {
     if (ids.size) {
       // Source copper signatures can contain polygon IDs or scoped rules. Only a
       // signature verified before rebinding can be reissued for the same geometry.
-      const pours = globalThis.AtriumPCBPours;
+      const pours = globalThis.WafflePCBPours;
       const defs = new Map(project.library.map(def => [def.id, def]));
       const signed = pours ? project.documents.filter(doc =>
         doc.kind === "pcb" && pours.matchesSignature(doc, defs, project)) : [];
@@ -191,7 +191,7 @@ globalThis.AtriumTranslatorProvenance = (() => {
   }
   function adoptVariantIdentities(project, provenance, prior) {
     if (!project?.variants?.length) return;
-    const UUID = globalThis.AtriumUUID;
+    const UUID = globalThis.WaffleUUID;
     const {exact} = exactDigest(provenance);
     const existingBindings = provenance.identityBindings || [];
     const boundIds = new Set(existingBindings.map(row => row[1]));
@@ -282,7 +282,7 @@ globalThis.AtriumTranslatorProvenance = (() => {
     retainDrillDrawings(p,provenance);
     // Classes, differential pairs and signal paths remain usable without the source record text.
     if (!p.signals && p.documents.some(d => d.sourceClasses?.length)) {
-      p.signals = AtriumSignals.fromLegacy(p);
+      p.signals = WaffleSignals.fromLegacy(p);
       provenance.generatedSignals = clone(p.signals);
     }
     // Keep tag.altium (unlinked xsignal/pair class member names) on p.signals.tags so
@@ -388,8 +388,8 @@ globalThis.AtriumTranslatorProvenance = (() => {
         const f = files.length === 1 && files[0];
         if (e && e.digest === enc.digest && e.text == null && f?.bytes && f.bytes.length <= 8 * 1048576) {
           const text = new TextDecoder().decode(f.bytes);
-          if (text.length <= 2 * 1048576 && (!globalThis.AtriumSourceFile || AtriumSourceFile.sha256(f.bytes) === f.sha256)
-            && (!globalThis.AtriumMCADStep || AtriumMCADStep.digest(text) === e.digest)) e.text = text;
+          if (text.length <= 2 * 1048576 && (!globalThis.WaffleSourceFile || WaffleSourceFile.sha256(f.bytes) === f.sha256)
+            && (!globalThis.WaffleMCADStep || WaffleMCADStep.digest(text) === e.digest)) e.text = text;
         }
       }
       // Lookup is linear even when a board owns tens of thousands of bodies.
@@ -474,7 +474,7 @@ globalThis.AtriumTranslatorProvenance = (() => {
     return new Map((project.rules?.list || []).filter(r=>r.origin?.kind==="default").map(r=>[r.id,r.origin.key]));
   }
   function usedRule(project, provenance) {
-    const R = globalThis.AtriumRules;
+    const R = globalThis.WaffleRules;
     if (!R) return () => true;
     // Migrate/normalise materialises the complete Waffle rule book even for one bare track.
     // Compare the complete rule, including its identity, name, scope, priority and options.

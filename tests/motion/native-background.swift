@@ -43,12 +43,12 @@ import WebKit
                 let display=CGDisplayCopyDisplayMode(CGMainDisplayID())?.refreshRate ?? 0
                 print("native session locked=\(locked) displayHz=\(display) windowVisible=\(visible) key=\(key) appActive=\(NSApp.isActive)")
                 let result=try await web.callAsyncJavaScript("""
-                await AtriumLazy.need(["AtriumMotion","AtriumCamera"]);
-                const H=AtriumNavHost, project=AtriumParts.example(), board=project.documents.find(d=>d.kind==="pcb");
+                await WaffleLazy.need(["WaffleMotion","WaffleCamera"]);
+                const H=WaffleNavHost, project=WaffleParts.example(), board=project.documents.find(d=>d.kind==="pcb");
                 await H.replaceProject(project,{copy:true,dirty:false,force:true}); H.selectDocument(board.id);
                 if(H.doc().kind!=="pcb" || !H.doc().items.length)throw Error("demo board did not open");
-                AtriumPower.setMode("off"); AtriumTheme.set({motion:"full"}); AtriumPower.host({occluded:!windowVisible});
-                const M=AtriumMotion, hidden=document.hidden||!AtriumPower.visible();
+                WafflePower.setMode("off"); WaffleTheme.set({motion:"full"}); WafflePower.host({occluded:!windowVisible});
+                const M=WaffleMotion, hidden=document.hidden||!WafflePower.visible();
                 let travelled=0, value=0;
                 const callback=p=>{travelled++;value=p;};
                 const handle=M.choreograph ? M.choreograph(H,"native-proof",{preset:"standard",step:callback}) : M.animate({ms:200,step:callback});
@@ -56,11 +56,11 @@ import WebKit
                 const first={hidden,frames:travelled,value,running:handle.running,clock:M.active(),visibility:document.visibilityState};
                 if(hidden && travelled) throw Error("occluded webview ran a visual frame");
                 if(!hidden && (travelled<2 || value!==1)) throw Error("visible flight did not finish");
-                AtriumTheme.set({motion:"reduce"});
+                WaffleTheme.set({motion:"reduce"});
                 await Promise.resolve(); // let the motion policy's preference observer deliver the update
                 if(M.choreograph && (value!==1 || handle.running))throw Error("reduced preference did not land: "+JSON.stringify({level:M.level(),value,running:handle.running}));
                 handle.cancel();
-                AtriumTheme.set({motion:"full"}); AtriumPower.setMode("always");
+                WaffleTheme.set({motion:"full"}); WafflePower.setMode("always");
                 let energy=0;M.animate({ms:320,step(p){energy=p;}});if(M.choreograph && (energy!==1 || M.active()))throw Error("efficiency queued visual frames");
                 return JSON.stringify({doc:H.doc().kind,items:H.doc().items.length,first,energy,active:M.active()});
                 """,arguments:["windowVisible":visible],in:nil,contentWorld:.page)

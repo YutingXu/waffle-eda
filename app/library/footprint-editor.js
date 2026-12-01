@@ -1,19 +1,19 @@
 "use strict";
-if (!globalThis.AtriumResolvedLand && typeof require === "function") require("../pcb/pcb-appearance.js");
+if (!globalThis.WaffleResolvedLand && typeof require === "function") require("../pcb/pcb-appearance.js");
 // Graphical footprint editor. It opens as a large modal work surface over the design
 // rather than as a document tab: a footprint is a library def, not a project document,
 // so it keeps its own undo history and is committed to the project as ONE undo step
 // (with "Update parts" applied) when saved, and Cancel leaves the project untouched.
-// The canvas is the board renderer itself (AtriumCanvas), so pads, silk and text look
+// The canvas is the board renderer itself (WaffleCanvas), so pads, silk and text look
 // exactly as they will on a placed part.
 //
 // Headless helpers (no DOM):
-//   AtriumFootprintEditor.padArray(template, spec) -> pads  (linear, circular, grid)
-//   AtriumFootprintEditor.incrementNumber("A9") -> "A10";  nextNumber(pads)
-//   AtriumFootprintEditor.renumber(pads, order, {start, step}) -> pads (in place)
-//   AtriumFootprintEditor.layerShape(key) -> {style, layer, width} for silk/courtyard/assembly/body/copper
-globalThis.AtriumFootprintEditor = (() => {
-  const A = globalThis.Atrium;
+//   WaffleFootprintEditor.padArray(template, spec) -> pads  (linear, circular, grid)
+//   WaffleFootprintEditor.incrementNumber("A9") -> "A10";  nextNumber(pads)
+//   WaffleFootprintEditor.renumber(pads, order, {start, step}) -> pads (in place)
+//   WaffleFootprintEditor.layerShape(key) -> {style, layer, width} for silk/courtyard/assembly/body/copper
+globalThis.WaffleFootprintEditor = (() => {
+  const A = globalThis.Waffle;
   const r6 = v => Math.round(v * 1e6) / 1e6 + 0;
   const clone = v => JSON.parse(JSON.stringify(v));
 
@@ -96,8 +96,8 @@ globalThis.AtriumFootprintEditor = (() => {
 
   // ------------------------------------------------------------------ geometry helpers
   function padContains(p, q, tol = 0) {
-    const land = AtriumPCBAppearance.padGeometry(p, "Top");
-    return !!land && AtriumResolvedLand.distance(land, q, [land.x, land.y]) <= tol;
+    const land = WafflePCBAppearance.padGeometry(p, "Top");
+    return !!land && WaffleResolvedLand.distance(land, q, [land.x, land.y]) <= tol;
   }
   function shapeDistance(s, q) {
     if (s.kind === "circle") return Math.abs(Math.hypot(q[0] - s.x, q[1] - s.y) - s.r);
@@ -112,7 +112,7 @@ globalThis.AtriumFootprintEditor = (() => {
     if (s.kind === "circle") return [s.x - s.r, s.y - s.r, s.x + s.r, s.y + s.r];
     if (s.kind === "text") {
       // The board's own text layout, so selection, hit testing and placement match what is drawn.
-      try { const b = globalThis.AtriumPCBText?.hitBox(s); if (b?.length === 4 && b.every(Number.isFinite)) return b; } catch {}
+      try { const b = globalThis.WafflePCBText?.hitBox(s); if (b?.length === 4 && b.every(Number.isFinite)) return b; } catch {}
       const sz = s.size || .8, w = String(s.text || "").length * sz * .62, x0 = s.align === "center" ? s.x - w / 2 : s.align === "right" ? s.x - w : s.x; return [x0, s.y - sz, x0 + w, s.y];
     }
     return A.bounds(s.points);
@@ -129,12 +129,12 @@ globalThis.AtriumFootprintEditor = (() => {
   // ------------------------------------------------------------------ editor
   function draftFrom(def, library = []) {
     if (def) return clone(def);
-    const name = (globalThis.AtriumLibrary?.uniqueName ? AtriumLibrary.uniqueName({library}, "New footprint") : "New footprint");
+    const name = (globalThis.WaffleLibrary?.uniqueName ? WaffleLibrary.uniqueName({library}, "New footprint") : "New footprint");
     return {id: A.id(), name, prefix: "U", value: "", category: "Footprints", footprint: {name, pads: [], shapes: []}};
   }
 
   function open(ctx = {}) {
-    const L = AtriumLibrary, ui = L.ui, el = ui.el;
+    const L = WaffleLibrary, ui = L.ui, el = ui.el;
     const draft = draftFrom(ctx.def, ctx.library);
     // Edit on a part whose editor tab is open shows that tab, and builds no second editor.
     const tabId = "footprint-editor:" + draft.id, openTab = ui.showOpenTab(tabId, !!ctx.asTab);
@@ -144,7 +144,7 @@ globalThis.AtriumFootprintEditor = (() => {
     const fp = () => draft.footprint;
     const dlg = ui.editorSurface("Footprint Editor", "fe-dialog", {tabId, icon: "chip", hostTab: !!ctx.asTab});
     const title = dlg.heading.querySelector("h2");
-    const shortcutText = text => AtriumNavCommon.shortcutParts(text, {enter:"Enter", escape:"Escape", shift:"Shift"});
+    const shortcutText = text => WaffleNavCommon.shortcutParts(text, {enter:"Enter", escape:"Escape", shift:"Shift"});
     const endRenumber = " Press {enter} or {escape} to finish.";
     // ---------------- state
     let tool = "select", grid = .05, selection = {pads: new Set(), shapes: new Set()}, hover = null, pointer = [0, 0], screenPointer = null;
@@ -242,7 +242,7 @@ globalThis.AtriumFootprintEditor = (() => {
     }
     function hiddenShape(s) { const k = layerKey(s); return k === "silk" ? hidden.has("Silk") : k === "courtyard" ? hidden.has("Mechanical 15") : k === "assembly" ? hidden.has("Mechanical 13") : k === "body" ? hidden.has("Mechanical") : hidden.has(s.layer || "Top"); }
     // Grid snap, then hotspots (pad centres and edges, shape vertices) within 8 px.
-    const freeTouch = () => globalThis.AtriumCanvasInput?.ignoreSnap() || globalThis.AtriumTouchPrecision?.free(canvas);
+    const freeTouch = () => globalThis.WaffleCanvasInput?.ignoreSnap() || globalThis.WaffleTouchPrecision?.free(canvas);
     function snap(q, o = {}) {
       if (freeTouch()) return {at:q.map(r6), snapped:false};
       let best = null, bd = 8 / stage.scale();
@@ -331,7 +331,7 @@ globalThis.AtriumFootprintEditor = (() => {
 
     // ---------------- tools and pointer
     function setTool(id) {
-      globalThis.AtriumCamera.stopWheel(stage.view);
+      globalThis.WaffleCamera.stopWheel(stage.view);
       if (drawing && drawing.points.length > 1 && drawing.kind === "line") finishDrawing();
       tool = id; drawing = null; measure = id === "measure" ? null : measure; if (id !== "measure") measure = null;
       if (id === "renumber") renumberState = {order: [], start: renumberState?.start || "1"};
@@ -375,11 +375,11 @@ globalThis.AtriumFootprintEditor = (() => {
           if (e.shiftKey || e.metaKey || e.ctrlKey && !copy) { const set = selection[key]; if (set.has(h.index)) set.delete(h.index); else set.add(h.index); }
           else if (!selection[key].has(h.index)) { clearSelection(); selection[key].add(h.index); }
           beginMove(h); drag.copy=copy;
-          if(!globalThis.AtriumCanvasInput?.isReplay(e))canvas.setPointerCapture?.(e.pointerId);
+          if(!globalThis.WaffleCanvasInput?.isReplay(e))canvas.setPointerCapture?.(e.pointerId);
         } else {
           if (!e.shiftKey) clearSelection();
           drag = {marquee: true, from: pointer, to: pointer, add: e.shiftKey};
-          if(!globalThis.AtriumCanvasInput?.isReplay(e))canvas.setPointerCapture?.(e.pointerId);
+          if(!globalThis.WaffleCanvasInput?.isReplay(e))canvas.setPointerCapture?.(e.pointerId);
         }
         renderProps(); stage.render(); return;
       }
@@ -446,14 +446,14 @@ globalThis.AtriumFootprintEditor = (() => {
       });
       stage.render();
     }
-    // Moving: grid snap, plus smart guides on pad centres (AtriumGuides) when available.
+    // Moving: grid snap, plus smart guides on pad centres (WaffleGuides) when available.
     function beginMove(h) {
       const pads = selectedPads(), anchor = h.type === "pad" ? [fp().pads[h.index].x, fp().pads[h.index].y] : (() => { const s = fp().shapes[h.index]; return s.points ? s.points[0] : [s.x, s.y]; })();
       drag = {move: true, start: pointer, anchor, before: snapshot(), moved: false};
       guideSession = null;
-      if (globalThis.AtriumGuides && pads.length) {
+      if (globalThis.WaffleGuides && pads.length) {
         const items = fp().pads.map((p, i) => ({id: "p" + i, kind: "pad", x: p.x, y: p.y, w: p.w, h: p.h, angle: p.angle || 0}));
-        try { guideSession = AtriumGuides.begin({kind: "pcb", items, outline: []}, new Map(), new Set([...selection.pads].map(i => "p" + i)), {}); } catch { guideSession = null; }
+        try { guideSession = WaffleGuides.begin({kind: "pcb", items, outline: []}, new Map(), new Set([...selection.pads].map(i => "p" + i)), {}); } catch { guideSession = null; }
       }
       drag.origin = {pads: [...selection.pads].map(i => [i, fp().pads[i].x, fp().pads[i].y]), shapes: [...selection.shapes].map(i => [i, clone(fp().shapes[i])])};
     }
@@ -713,9 +713,9 @@ globalThis.AtriumFootprintEditor = (() => {
       b.append(info);
       // What the 3D view will show of the model (step-import.js; bounded reader in a worker).
       if (m3?.stepText) {
-        const L = globalThis.AtriumLazy;
-        (globalThis.AtriumSTEPImport ? Promise.resolve() : L ? L.need("AtriumSTEPImport") : Promise.reject(Error("unavailable")))
-          .then(() => AtriumSTEPImport.load(m3.stepText)).then(r => { if (fp().model3d === m3) info.textContent += " · " + AtriumSTEPImport.summary(r); }).catch(() => {});
+        const L = globalThis.WaffleLazy;
+        (globalThis.WaffleSTEPImport ? Promise.resolve() : L ? L.need("WaffleSTEPImport") : Promise.reject(Error("unavailable")))
+          .then(() => WaffleSTEPImport.load(m3.stepText)).then(r => { if (fp().model3d === m3) info.textContent += " · " + WaffleSTEPImport.summary(r); }).catch(() => {});
       }
       const file = el("input"); file.type = "file"; file.accept = ".step,.stp,.STEP,.STP"; file.hidden = true;
       file.onchange = async () => {
@@ -724,10 +724,10 @@ globalThis.AtriumFootprintEditor = (() => {
         const request = ++stepRequest;
         try {
           info.textContent = "Reading " + f.name + "…";
-          const bytes = new Uint8Array(await f.arrayBuffer()), lazy = globalThis.AtriumLazy;
-          const client = await lazy.need("AtriumTranslatorClient");
+          const bytes = new Uint8Array(await f.arrayBuffer()), lazy = globalThis.WaffleLazy;
+          const client = await lazy.need("WaffleTranslatorClient");
           const r = await client.import([{name:f.name, bytes}], {translator:"step"});
-          const reader = await lazy.need("AtriumSTEPImport");
+          const reader = await lazy.need("WaffleSTEPImport");
           if (!dlg.open || request !== stepRequest || fp().model3d !== m3) return;
           const text = new TextDecoder().decode(r.provenance.files[0].bytes);
           reader.remember(text, r.provenance.mechanical.mesh);
@@ -784,7 +784,7 @@ globalThis.AtriumFootprintEditor = (() => {
       const top = Math.min(b[1], ...court.map(c => c[1])), size = r6(Math.max(.5, Math.min(1, (b[2] - b[0]) * .3)));
       const t = {kind: "text", text: ".Designator", x: r6((b[0] + b[2]) / 2), y: 0, size, align: "center", layer: "Silk"};
       // Its lowest ink (descenders included) 0.2 mm above the outline, courtyard included.
-      let ink = null; try { ink = globalThis.AtriumPCBText?.paintBox(t); } catch {}
+      let ink = null; try { ink = globalThis.WafflePCBText?.paintBox(t); } catch {}
       t.y = r6(top - .2 - (ink?.length === 4 && Number.isFinite(ink[3]) ? ink[3] : shapeBox(t)[3]));
       fp().shapes.push(t);
       return [t];
@@ -811,7 +811,7 @@ globalThis.AtriumFootprintEditor = (() => {
       // Without a body outline the silk goes around the pads, clear of their mask clearance:
       // silkOutline() cuts each edge where it crosses a pad grown by the gap, so an outline drawn
       // only 0.2 mm out (inside that keep-out) was cut away entirely.
-      const W = AtriumFootprintWizard, gap = W.SILK_GAP ?? .2, w = W.SILK_W ?? .18, grow = gap + w;
+      const W = WaffleFootprintWizard, gap = W.SILK_GAP ?? .2, w = W.SILK_W ?? .18, grow = gap + w;
       if (!b) { const r = pads.map(padRectOf); b = [Math.min(...r.map(x => x[0])) - grow, Math.min(...r.map(x => x[1])) - grow, Math.max(...r.map(x => x[2])) + grow, Math.max(...r.map(x => x[3])) + grow].map(r6); }
       let out = W.silkOutline(b, pads, {});
       // A body that the pads cover entirely (a chip resistor's) leaves nothing: go around the pads.
@@ -823,7 +823,7 @@ globalThis.AtriumFootprintEditor = (() => {
     // ---------------- checks
     function renderChecks() {
       checks.replaceChildren();
-      const k = globalThis.AtriumUIKit;
+      const k = globalThis.WaffleUIKit;
       const errs = issues.filter(x => x.level === "error").length, warns = issues.filter(x => x.level === "warning").length;
       const summary = errs || warns ? errs + " error" + (errs === 1 ? "" : "s") + " · " + warns + " warning" + (warns === 1 ? "" : "s") : "All clear";
       const tone = errs ? "danger" : warns ? "warning" : "success";
@@ -856,11 +856,11 @@ globalThis.AtriumFootprintEditor = (() => {
     }
     // Checks run at once for ordinary footprints and are debounced (120 ms) for large ones.
     let checkTimer = 0;
-    function runChecks() { checkTimer = 0; issues = AtriumLibrary.checkFootprint(fp()); renderChecks(); stage.render(); }
+    function runChecks() { checkTimer = 0; issues = WaffleLibrary.checkFootprint(fp()); renderChecks(); stage.render(); }
     function heading() { return "Footprint Editor — " + (fp().name || draft.name); }
     function refresh() {
       clearTimeout(checkTimer);
-      if (fp().pads.length < 300) issues = AtriumLibrary.checkFootprint(fp());
+      if (fp().pads.length < 300) issues = WaffleLibrary.checkFootprint(fp());
       else checkTimer = setTimeout(runChecks, 120);
       title.textContent = heading();
       saveButton.textContent = snapshot() === saved ? "Save" : "Save •";
@@ -873,14 +873,14 @@ globalThis.AtriumFootprintEditor = (() => {
       return def;
     }
     function save(place) {
-      const def = build(), v = AtriumLibrary.validateDef(def, {footprintWarnings: false});
+      const def = build(), v = WaffleLibrary.validateDef(def, {footprintWarnings: false});
       if (!v.ok) { hint.textContent = v.errors[0]; hint.classList.add("bad"); return; }
       hint.classList.remove("bad");
       saved = snapshot();
       dlg.close();
       ctx.commit?.(def, place);
       if (stepTranslation && def.footprint.model3d?.stepText === stepTranslation.text)
-        globalThis.AtriumNavHost?.showImportReport?.(stepTranslation.result, [], [def.footprint.model3d.file]);
+        globalThis.WaffleNavHost?.showImportReport?.(stepTranslation.result, [], [def.footprint.model3d.file]);
     }
     function tryClose(force) {
       if (!force && !mayDiscard()) return;
@@ -915,7 +915,7 @@ globalThis.AtriumFootprintEditor = (() => {
     refresh();
     stage.observe();
     canvas.focus();
-    return dlg.editor = {dialog: dlg, draft, stage, setTool, select: (pads = [], shapes = []) => { selection = {pads: new Set(pads), shapes: new Set(shapes)}; refresh(); }, change, save, issues: () => (issues = AtriumLibrary.checkFootprint(fp()))};
+    return dlg.editor = {dialog: dlg, draft, stage, setTool, select: (pads = [], shapes = []) => { selection = {pads: new Set(pads), shapes: new Set(shapes)}; refresh(); }, change, save, issues: () => (issues = WaffleLibrary.checkFootprint(fp()))};
   }
   return Object.freeze({open, padArray, incrementNumber, nextNumber, renumber, layerShape, layerKey, padContains, shapeDistance, LAYERS});
 })();

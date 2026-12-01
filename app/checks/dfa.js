@@ -20,15 +20,15 @@
 // of them is through-hole; "both" checks every pair.
 //
 // API (pure, DOM-free):
-//   AtriumDFA.TYPES, DEFAULT_MATRIX, defaultRule()
-//   AtriumDFA.packageType(item, def)          -> type id
-//   AtriumDFA.gapFor(rule, ta, tb)            -> mm
-//   AtriumDFA.check(doc, defs, rule, {ids, limit, parts}) -> {violations, parts, ms}
-//   AtriumDFA.drc(doc, defs, {rules, flag, notes, stats}) (rules.js drc hook)
-//   AtriumDFA.activeRule(doc, project)        -> the first enabled dfaSpacing rule or null
+//   WaffleDFA.TYPES, DEFAULT_MATRIX, defaultRule()
+//   WaffleDFA.packageType(item, def)          -> type id
+//   WaffleDFA.gapFor(rule, ta, tb)            -> mm
+//   WaffleDFA.check(doc, defs, rule, {ids, limit, parts}) -> {violations, parts, ms}
+//   WaffleDFA.drc(doc, defs, {rules, flag, notes, stats}) (rules.js drc hook)
+//   WaffleDFA.activeRule(doc, project)        -> the first enabled dfaSpacing rule or null
 // Live: once loaded in the editor it draws a halo around moving, placed or selected parts
 // and marks every neighbour closer than the matrix allows (editor addRenderer overlay).
-globalThis.AtriumDFA = (() => {
+globalThis.WaffleDFA = (() => {
   const EPS = 1e-6;
   const TYPES = [["0201", "0201"], ["0402", "0402"], ["0603", "0603"], ["0805", "0805"], ["1206", "1206 and larger chips"],
     ["melf", "MELF"], ["sod", "SOD"], ["sot", "SOT"], ["soic", "SOIC / SSOP / TSSOP"], ["qfp", "QFP"], ["qfn", "QFN / DFN"],
@@ -42,7 +42,7 @@ globalThis.AtriumDFA = (() => {
   const DEFAULT_GAP = .25;
   function defaultRule(props = {}) {
     return {id: "dfaSpacing-1", type: "dfaSpacing", name: "DFASpacing", comment: "Starter assembly spacing matrix (package type pairs).", enabled: true, priority: 1,
-      scope: globalThis.AtriumDesignQueryRecord.selector("all"), matrix: DEFAULT_MATRIX.map(e => ({...e})), defaultGap: DEFAULT_GAP, measure: "body", sides: "same", ...props};
+      scope: globalThis.WaffleDesignQueryRecord.selector("all"), matrix: DEFAULT_MATRIX.map(e => ({...e})), defaultGap: DEFAULT_GAP, measure: "body", sides: "same", ...props};
   }
 
   // ------------------------------------------------------------------ package types
@@ -277,8 +277,8 @@ globalThis.AtriumDFA = (() => {
     if (!parts.length) notes?.push?.("DFA spacing: the board has no components.");
   }
   function activeRule(doc, project) {
-    const R = globalThis.AtriumRules;
-    const set = globalThis.AtriumRules?.stored?.(doc, project);
+    const R = globalThis.WaffleRules;
+    const set = globalThis.WaffleRules?.stored?.(doc, project);
     if (!set || !R) return null;
     const list = set.version === 2 ? set.list : [];
     return list.filter(r => r.type === "dfaSpacing" && r.enabled).sort((a, b) => a.priority - b.priority)[0] || null;
@@ -389,11 +389,11 @@ globalThis.AtriumDFA = (() => {
     if (H) return;
     H = host;
     host.addRenderer(render);
-    host.registerAction?.("dfa-live", () => { live = !live; globalThis.AtriumNavCommon?.setChecked?.("dfa-live", live); host.info?.(live ? "Live DFA spacing check on." : "Live DFA spacing check off."); host.redraw?.(); });
-    globalThis.AtriumNavCommon?.menuItem?.("tools", "dfa-live", "Live DFA Spacing Check", {after: "drc", scope: "pcb", checkable: true});
-    globalThis.AtriumNavCommon?.setChecked?.("dfa-live", live);
+    host.registerAction?.("dfa-live", () => { live = !live; globalThis.WaffleNavCommon?.setChecked?.("dfa-live", live); host.info?.(live ? "Live DFA spacing check on." : "Live DFA spacing check off."); host.redraw?.(); });
+    globalThis.WaffleNavCommon?.menuItem?.("tools", "dfa-live", "Live DFA Spacing Check", {after: "drc", scope: "pcb", checkable: true});
+    globalThis.WaffleNavCommon?.setChecked?.("dfa-live", live);
   }
-  if (globalThis.AtriumNavCommon?.ready && typeof document !== "undefined") AtriumNavCommon.ready(install);
+  if (globalThis.WaffleNavCommon?.ready && typeof document !== "undefined") WaffleNavCommon.ready(install);
 
   return Object.freeze({TYPES, DEFAULT_MATRIX, DEFAULT_GAP, defaultRule, label, packageType, fromText, gapFor, maxGap, setGap, outlines, outlineEvidence, polyGap,
     check, drc, activeRule, boardTypes, validateMatrix, liveCheck, record});

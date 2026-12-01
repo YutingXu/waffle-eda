@@ -1,7 +1,7 @@
 "use strict";
 
-globalThis.AtriumSlides = (() => {
-  const G = globalThis, M = G.AtriumFormat2Model, V = G.AtriumSavedViews, L = G.AtriumLinkRecord;
+globalThis.WaffleSlides = (() => {
+  const G = globalThis, M = G.WaffleFormat2Model, V = G.WaffleSavedViews, L = G.WaffleLinkRecord;
   const limit = M.slideLimit, timerLimit = 24 * 60 * 60 * 1000;
   const clock = () => G.performance?.now() ?? Date.now();
   const fail = (code, message) => { throw Object.assign(Error(message), {code}); };
@@ -30,9 +30,9 @@ globalThis.AtriumSlides = (() => {
 
   function framePlan(doc, id, itemIndex) {
     const frame = doc.kind === "schematic" && (itemIndex ? itemIndex().get(id) :
-      doc.items.find(item => item.id === id && G.AtriumSchObjects.isFrame(item)));
-    if (!frame || !G.AtriumSchObjects.isFrame(frame)) return {status:"missing-frame"};
-    const [x, y, right, bottom] = G.AtriumSchObjects.frameBounds(frame), w = right - x, h = bottom - y;
+      doc.items.find(item => item.id === id && G.WaffleSchObjects.isFrame(item)));
+    if (!frame || !G.WaffleSchObjects.isFrame(frame)) return {status:"missing-frame"};
+    const [x, y, right, bottom] = G.WaffleSchObjects.frameBounds(frame), w = right - x, h = bottom - y;
     if (![x, y, right, bottom, w, h].every(Number.isFinite) || w <= 0 || h <= 0) return {status:"invalid-frame"};
     const scale = Math.min(1024 / Math.max(w, h), 1e6);
     const camera = V.camera({cx:x + w / 2, cy:y + h / 2, scale, referenceScale:scale});
@@ -76,7 +76,7 @@ globalThis.AtriumSlides = (() => {
     const slides = list(project);
     if (slides.length === limit) fail("slide_limit", "This project already has the maximum number of slides.");
     const {name, aspect = "16:9", notes = "", source} = input;
-    const slide = M.checkSlide({id:G.AtriumUUID.next(), name:name.trim(), aspect, notes, source});
+    const slide = M.checkSlide({id:G.WaffleUUID.next(), name:name.trim(), aspect, notes, source});
     validateSource(project, source, refs);
     return edit(project, [...slides, slide], {slide});
   }
@@ -91,7 +91,7 @@ globalThis.AtriumSlides = (() => {
     const old = existing(project, id);
     const slide = M.checkSlide({...old, ...changes, name:(changes.name ?? old.name).trim()}, id, {reading:changes.source === undefined});
     if (changes.source) validateSource(project, changes.source, refs);
-    if (G.AtriumFormat2.canonical(slide) === G.AtriumFormat2.canonical(old)) return {result:{slide}, ops:[]};
+    if (G.WaffleFormat2.canonical(slide) === G.WaffleFormat2.canonical(old)) return {result:{slide}, ops:[]};
     return edit(project, list(project).map(value => value.id === id ? slide : value), {slide});
   }
 
@@ -153,4 +153,4 @@ globalThis.AtriumSlides = (() => {
   return Object.freeze({list, find, describeMany, resolve, add, update, remove, sequence, reorder, start, advance, presenter,
     paper, summary, timerLimit});
 })();
-if (typeof module !== "undefined") module.exports = globalThis.AtriumSlides;
+if (typeof module !== "undefined") module.exports = globalThis.WaffleSlides;

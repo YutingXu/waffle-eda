@@ -14,22 +14,22 @@ async function rotatedMarkers(browser, {capture} = {}) {
   page.setDefaultTimeout(7000);
   try {
     await page.goto(editor);
-    await page.waitForFunction(() => globalThis.AtriumNavHost && globalThis.AtriumPrefs);
-    await page.evaluate(() => AtriumPrefs.set({"display.renderer":"2d"}));
+    await page.waitForFunction(() => globalThis.WaffleNavHost && globalThis.WafflePrefs);
+    await page.evaluate(() => WafflePrefs.set({"display.renderer":"2d"}));
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
     await page.evaluate(async ({at, land}) => {
-      await AtriumLazy.need(["AtriumCamera", "AtriumCanvasInput", "AtriumDRCMarkers", "AtriumInsightsUI"]);
+      await WaffleLazy.need(["WaffleCamera", "WaffleCanvasInput", "WaffleDRCMarkers", "WaffleInsightsUI"]);
       // Distant batched paths can affect antialiasing. Measure only the known fixture.
-      AtriumPrefs.set(Object.fromEntries(AtriumInsights.enabledChecks("pcb").map(check => ["insights.check." + check.id, false])));
-      AtriumInsights.register({id:"rotation-fixture", kind:"pcb", title:"Rotation fixture", run:() => [{at, land}]});
-      AtriumInsightsUI.schedule({force:true, now:true, heavy:true});
+      WafflePrefs.set(Object.fromEntries(WaffleInsights.enabledChecks("pcb").map(check => ["insights.check." + check.id, false])));
+      WaffleInsights.register({id:"rotation-fixture", kind:"pcb", title:"Rotation fixture", run:() => [{at, land}]});
+      WaffleInsightsUI.schedule({force:true, now:true, heavy:true});
     }, {at, land});
-    await page.waitForFunction(() => AtriumInsightsUI.current().some(x => x.check === "rotation-fixture"));
+    await page.waitForFunction(() => WaffleInsightsUI.current().some(x => x.check === "rotation-fixture"));
     const results = await page.evaluate(async ({at, land}) => {
-      const h = AtriumNavHost, board = h.doc(), violation = {at, type:"width"};
+      const h = WaffleNavHost, board = h.doc(), violation = {at, type:"width"};
       const settle = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      const drc = doc => AtriumDRCMarkers.renderFor(h, doc, [violation]);
+      const drc = doc => WaffleDRCMarkers.renderFor(h, doc, [violation]);
       h.addRenderer(doc => doc === board ? drc(doc) : null);
       async function sample(pane, name, partial = false) {
         h.redraw(true);
@@ -40,11 +40,11 @@ async function rotatedMarkers(browser, {capture} = {}) {
         const dpr = canvas.width / canvas.getBoundingClientRect().width;
         const diff = (a, b) => a.reduce((n, value, i) => n + Number(value !== b[i]), 0);
         const opts = {...options, reuseBase:false, noReuse:true};
-        const scale = view.scale(), hint = AtriumProblemMarks.size(scale, "pcb", "hint");
+        const scale = view.scale(), hint = WaffleProblemMarks.size(scale, "pcb", "hint");
         const offset = (land + hint.r) / Math.sqrt(2);
         const marks = [
           {kind:"DRC", at, overlay:drc(doc).overlay},
-          {kind:"Insight", at:[at[0] + offset, at[1] - offset], overlay:AtriumInsightsUI._render(doc).overlay}
+          {kind:"Insight", at:[at[0] + offset, at[1] - offset], overlay:WaffleInsightsUI._render(doc).overlay}
         ].map(mark => {
           const [x, y] = view.worldToScreen(mark.at);
           const margin = Math.min(x, y, canvas.clientWidth - x, canvas.clientHeight - y);
@@ -143,22 +143,22 @@ async function groupedMarkers(browser) {
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
     await page.evaluate(async () => {
-      await AtriumLazy.need(["AtriumInsightsUI", "AtriumDRCMarkers"]);
-      AtriumDRCMarkers.setVisible(false, AtriumNavHost);
-      AtriumPrefs.set(Object.fromEntries(AtriumInsights.enabledChecks("pcb").map(c => ["insights.check." + c.id, false])));
-      const tracks = AtriumNavHost.doc().items.filter(x => x.kind === "track" && x.net);
+      await WaffleLazy.need(["WaffleInsightsUI", "WaffleDRCMarkers"]);
+      WaffleDRCMarkers.setVisible(false, WaffleNavHost);
+      WafflePrefs.set(Object.fromEntries(WaffleInsights.enabledChecks("pcb").map(c => ["insights.check." + c.id, false])));
+      const tracks = WaffleNavHost.doc().items.filter(x => x.kind === "track" && x.net);
       for (const [i, [id, title, severity, x]] of [
         ["band-advice", "Board advice", "advice", 10],
         ["band-tip", "First grouped tip", "tip", 31],
         ["band-other", "Second grouped tip", "tip", 52]
-      ].entries()) AtriumInsights.register({id, kind:"pcb", title, severity,
+      ].entries()) WaffleInsights.register({id, kind:"pcb", title, severity,
         run:() => [{at:[x,10], objects:[tracks[i].id], net:id, message:title + " detail"}]});
-      AtriumInsightsUI.schedule({force:true, now:true, heavy:true});
+      WaffleInsightsUI.schedule({force:true, now:true, heavy:true});
     });
-    await page.waitForFunction(() => AtriumInsightsUI.current().filter(x => x.check.startsWith("band-")).length === 3);
+    await page.waitForFunction(() => WaffleInsightsUI.current().filter(x => x.check.startsWith("band-")).length === 3);
     const result = await page.evaluate(() => {
-      const h = AtriumNavHost, pane = h.panes().find(p => p.active), view = pane.view, d = h.doc();
-      const b = pane.canvas.getBoundingClientRect(), P = AtriumProblemMarks, I = AtriumInsightsUI;
+      const h = WaffleNavHost, pane = h.panes().find(p => p.active), view = pane.view, d = h.doc();
+      const b = pane.canvas.getBoundingClientRect(), P = WaffleProblemMarks, I = WaffleInsightsUI;
       const point = (x, y = 10) => view.worldToScreen([x,y]);
       const hit = x => {
         const [px,py] = point(x);
@@ -186,7 +186,7 @@ async function groupedMarkers(browser) {
         return damage.some(([l,t,r,bottom]) => px>l && px<r && py>t && py<bottom);
       });
       const cellBuilds = [], bandWinners = [];
-      globalThis.AtriumProblemMarks = {...P, cells(list, atOf, scale, cell, rank) {
+      globalThis.WaffleProblemMarks = {...P, cells(list, atOf, scale, cell, rank) {
         if (list[0]?.check?.startsWith("band-")) cellBuilds.push(cell);
         return P.cells(list, atOf, scale, cell, rank);
       }};
@@ -196,7 +196,7 @@ async function groupedMarkers(browser) {
         place(b.width/2); bandWinners.push(hit(10));
         place(b.width/2 / .95 + 15, .95); bandWinners.push(hit(31));
         place(31, 1.125); bandWinners.push(hit(52));
-      } finally { globalThis.AtriumProblemMarks = P; }
+      } finally { globalThis.WaffleProblemMarks = P; }
       place(31, 32);
       const close = hit(31);
       place(b.width/2);
@@ -205,8 +205,8 @@ async function groupedMarkers(browser) {
       let walks = 0, priority, beforeGeometry, boxes, labels, afterGeometry;
       items[Symbol.iterator] = function(){walks++;return iterate.call(this);};
       try {
-        priority = AtriumProblemHover.over(pane.canvas, click.x, click.y);
-        const tooltip = AtriumProblemHover._find(pane,click.x,click.y);
+        priority = WaffleProblemHover.over(pane.canvas, click.x, click.y);
+        const tooltip = WaffleProblemHover._find(pane,click.x,click.y);
         beforeGeometry = walks;
         labels = tooltip?.entries.map(e => e.objects);
         boxes = tooltip?.boxes.length;
@@ -237,12 +237,12 @@ async function groupedMarkers(browser) {
     assert.deepEqual(await quiet.locator(".ui-tooltip-value").allTextContents(), ["Advice", "Tip", "Tip"]);
     await page.mouse.click(result.click.x, result.click.y);
     await page.locator(".insight-card:visible .insight-title").filter({hasText:/^Board advice$/}).waitFor();
-    await page.evaluate(() => AtriumInsightsUI.open(AtriumInsightsUI.current().find(x => x.check === "band-tip")));
+    await page.evaluate(() => WaffleInsightsUI.open(WaffleInsightsUI.current().find(x => x.check === "band-tip")));
     await page.locator(".insight-card:visible .insight-title").filter({hasText:/^First grouped tip$/}).waitFor();
     assert.equal(await page.evaluate(() => {
-      const p = AtriumNavHost.panes().find(p => p.active), b = p.canvas.getBoundingClientRect();
+      const p = WaffleNavHost.panes().find(p => p.active), b = p.canvas.getBoundingClientRect();
       const [x,y] = p.view.worldToScreen([31,10]);
-      return AtriumInsightsUI.groupAt(p,b.left+x,b.top+y)?.rep.check;
+      return WaffleInsightsUI.groupAt(p,b.left+x,b.top+y)?.rep.check;
     }), "band-tip", "a pinned member keeps its exact marker anchor");
     await page.locator(".insight-card:visible .insight-close").click();
     await page.locator(".insight-card").waitFor({state:"hidden"});
@@ -265,36 +265,36 @@ async function cardFollowsPass(browser) {
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
     await page.evaluate(async () => {
-      await AtriumLazy.need("AtriumInsightsUI");
-      AtriumPrefs.set(Object.fromEntries(AtriumInsights.enabledChecks("pcb").map(c => ["insights.check." + c.id, false])));
-      const track = AtriumNavHost.doc().items.find(x => x.kind === "track" && x.net);
+      await WaffleLazy.need("WaffleInsightsUI");
+      WafflePrefs.set(Object.fromEntries(WaffleInsights.enabledChecks("pcb").map(c => ["insights.check." + c.id, false])));
+      const track = WaffleNavHost.doc().items.find(x => x.kind === "track" && x.net);
       const fixture = globalThis.viaFixture = {x:20, message:"Add a stitching via here", ran:[], gone:false};
-      AtriumInsights.register({id:"via-fixture", kind:"pcb", title:"Via fixture", run:() => {
+      WaffleInsights.register({id:"via-fixture", kind:"pcb", title:"Via fixture", run:() => {
         if (fixture.gone) return [];
         const x = fixture.x;
         return [{at:[20,10], objects:[track.id], message:fixture.message, fix:{label:"Add via",
           preview:{kind:"via", at:[x,10], diameter:.6}, apply:() => { fixture.ran.push(x); }}}];
       }});
-      AtriumInsightsUI.schedule({force:true, now:true});
+      WaffleInsightsUI.schedule({force:true, now:true});
     });
-    await page.waitForFunction(() => AtriumInsightsUI.current().some(x => x.check === "via-fixture"));
+    await page.waitForFunction(() => WaffleInsightsUI.current().some(x => x.check === "via-fixture"));
     const pass = async change => {
       const done = await page.evaluateHandle(change => {
         Object.assign(globalThis.viaFixture, change);
-        const before = AtriumInsightsUI.lastPass();
-        AtriumInsightsUI.schedule({force:true, now:true});
-        return () => AtriumInsightsUI.lastPass() !== before && !AtriumInsightsUI.running();
+        const before = WaffleInsightsUI.lastPass();
+        WaffleInsightsUI.schedule({force:true, now:true});
+        return () => WaffleInsightsUI.lastPass() !== before && !WaffleInsightsUI.running();
       }, change);
       await page.waitForFunction(done => done(), done);
     };
     const state = () => page.evaluate(() => {
-      const card = AtriumInsightsUI._card(), active = document.activeElement;
-      return {open:!!AtriumInsightsUI.cardFor(), previewAt:AtriumInsightsUI.cardFor()?.fix?.preview.at[0], previewOn:card?.dataset.preview === "1",
-        focus:active?.matches?.(".insight-card .insight-fix") ? "fix" : active === AtriumNavHost.canvas() ? "canvas" : active?.tagName,
+      const card = WaffleInsightsUI._card(), active = document.activeElement;
+      return {open:!!WaffleInsightsUI.cardFor(), previewAt:WaffleInsightsUI.cardFor()?.fix?.preview.at[0], previewOn:card?.dataset.preview === "1",
+        focus:active?.matches?.(".insight-card .insight-fix") ? "fix" : active === WaffleNavHost.canvas() ? "canvas" : active?.tagName,
         message:card?.querySelector(".insight-msg")?.textContent, ran:globalThis.viaFixture.ran.slice()};
     });
     const open = async () => {
-      await page.evaluate(() => AtriumInsightsUI.open(AtriumInsightsUI.current().find(x => x.check === "via-fixture"), {focus:true}));
+      await page.evaluate(() => WaffleInsightsUI.open(WaffleInsightsUI.current().find(x => x.check === "via-fixture"), {focus:true}));
       await page.locator(".insight-card:visible .insight-fix").waitFor();
     };
     await open();
@@ -339,8 +339,8 @@ module.exports = async function insightsPolish(browser, {theme = "light", captur
     await page.goto(editor);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.evaluate(async () => {
-      await AtriumLazy.need("AtriumInsightsUI");
-      (await AtriumLazy.need("AtriumPrefs")).open("insights");
+      await WaffleLazy.need("WaffleInsightsUI");
+      (await WaffleLazy.need("WafflePrefs")).open("insights");
     });
     const preferences = page.getByRole("dialog", {name: "Preferences", exact: true});
     const todo = preferences.getByRole("switch", {name: "Open sheet to-do", exact: true});
@@ -350,18 +350,18 @@ module.exports = async function insightsPolish(browser, {theme = "light", captur
     await preferences.getByRole("button", {name:"General", exact:true}).click();
     const unitsHelp = preferences.locator("#prf-general-units-help");
     await unitsHelp.waitFor();
-    assert.equal(await unitsHelp.locator(".ui-shortcut").count(), Number(!!await page.evaluate(() => AtriumKeymap.hintKey("toggle-units", AtriumNavHost.doc()?.kind))));
+    assert.equal(await unitsHelp.locator(".ui-shortcut").count(), Number(!!await page.evaluate(() => WaffleKeymap.hintKey("toggle-units", WaffleNavHost.doc()?.kind))));
     await preferences.getByRole("button", {name:"Close Preferences", exact:true}).click();
     await page.evaluate(async theme => {
-      const h = AtriumNavHost;
-      AtriumTheme.setPreset(theme);
+      const h = WaffleNavHost;
+      WaffleTheme.setPreset(theme);
       const def = {id: "regulator", name: "Bench supply", category: "Voltage regulator", prefix: "U",
         symbol: {shapes: [], pins: [{number: "1", name: "VIN", x: -5, y: 0}, {number: "2", name: "VOUT", x: 5, y: 0},
           {number: "3", name: "GND", x: 0, y: 5}]}};
-      const p = Atrium.project("48 V clearance bench", [def]), [sch, pcb] = p.documents;
+      const p = Waffle.project("48 V clearance bench", [def]), [sch, pcb] = p.documents;
       sch.name = "Supply"; pcb.name = "Clearance bench";
       const u = {id: "bench regulator", kind: "part", def: def.id, ref: "U1", x: 50, y: 40, angle: 0, pinNets: {}, parameters: {Vout: "48 V"}};
-      sch.items = [u, ...Atrium.pins(u, def, "schematic").map((pin, i) =>
+      sch.items = [u, ...Waffle.pins(u, def, "schematic").map((pin, i) =>
         ({id: "label-" + i, kind: "netlabel", text: ["INPUT", "HEATER_SUPPLY", "GND"][i], x: pin.at[0], y: pin.at[1]}))];
       pcb.outline = [[0, 0], [65, 0], [65, 42], [0, 42]];
       const track = (id, net, x, y) => ({id, name: id, kind: "track", net, layer: "Top", width: .4, points: [[x, y], [x + 22, y]]});
@@ -395,12 +395,12 @@ module.exports = async function insightsPolish(browser, {theme = "light", captur
 
     await details.last().click();
     await page.waitForFunction(() => {
-      const hosts = AtriumNavHost.selection();
+      const hosts = WaffleNavHost.selection();
       return hosts.includes("heater-2") || hosts.includes("ground-2") ||
         document.querySelector(".insight-card:not([hidden]) .insight-msg")?.textContent.includes("HEATER_SUPPLY and GND");
     });
     if (capture) {
-      await page.evaluate(() => AtriumNavHost.act("move-panel"));
+      await page.evaluate(() => WaffleNavHost.act("move-panel"));
       const move = page.getByRole("dialog", {name: "Move panel", exact: true});
       await move.getByLabel("Panel", {exact: true}).selectOption("messages");
       await move.getByLabel("Destination").selectOption(JSON.stringify({area: "bottom", mode: "end"}));
@@ -409,7 +409,7 @@ module.exports = async function insightsPolish(browser, {theme = "light", captur
       await collapse.click();
       await toggle.waitFor();
       await page.locator(".insight-card:visible .insight-close").click();
-      await page.evaluate(() => AtriumNavHost.act("fit"));
+      await page.evaluate(() => WaffleNavHost.act("fit"));
       await capture(page, "grouped");
       await toggle.click();
       await details.last().click();
@@ -417,30 +417,30 @@ module.exports = async function insightsPolish(browser, {theme = "light", captur
       await capture(page, "expanded");
     }
     const old = await page.evaluate(() => {
-      const h = AtriumNavHost, p = h.project(), d = h.doc();
-      const found = AtriumInsights.analyze(p, d, h.defs(), {checks: ["creepage"]}).insights;
+      const h = WaffleNavHost, p = h.project(), d = h.doc();
+      const found = WaffleInsights.analyze(p, d, h.defs(), {checks: ["creepage"]}).insights;
       return found.map(x => [x.key, x.netPair]);
     });
     assert.equal(old.length, 4);
 
     await page.evaluate(() => {
-      const h = AtriumNavHost, p = h.project(), board = h.doc(), sch = p.documents.find(d => d.kind === "schematic");
+      const h = WaffleNavHost, p = h.project(), board = h.doc(), sch = p.documents.find(d => d.kind === "schematic");
       h.selectDocument(sch.id);
       const part = sch.items.find(i => i.kind === "part");
       h.edit(() => { part.parameters.Vout = "12 V"; }, "Edit regulator output", [part]);
       h.selectDocument(board.id);
     });
-    await page.waitForFunction(() => AtriumMessages.problems().every(row => row.problem?.check !== "layout.hint.creepage"));
+    await page.waitForFunction(() => WaffleMessages.problems().every(row => row.problem?.check !== "layout.hint.creepage"));
     assert.equal(await page.evaluate(() => {
-      const h = AtriumNavHost;
-      return AtriumInsights.analyze(h.project(), h.doc(), h.defs(), {checks: ["creepage"]}).insights.length;
+      const h = WaffleNavHost;
+      return WaffleInsights.analyze(h.project(), h.doc(), h.defs(), {checks: ["creepage"]}).insights.length;
     }), 0, "remote voltage edit matches a full recheck");
     await page.evaluate(() => {
-      const h = AtriumNavHost, id = h.currentId();
+      const h = WaffleNavHost, id = h.currentId();
       h.act("undo");
       h.selectDocument(id);
     });
-    await page.waitForFunction(() => AtriumMessages.problems().filter(r => r.problem?.check === "layout.hint.creepage").length === 4);
+    await page.waitForFunction(() => WaffleMessages.problems().filter(r => r.problem?.check === "layout.hint.creepage").length === 4);
     assert.deepEqual(errors, []);
     console.log("PASS browser Insights: canonical 48 V net pairs, keyboard expansion, locate and cross-sheet voltage undo");
   } finally { await page.close(); }

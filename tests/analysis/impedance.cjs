@@ -1,8 +1,8 @@
 "use strict";
-// AtriumImpedance closed-form solver against published reference values.
+// WaffleImpedance closed-form solver against published reference values.
 const assert=require("node:assert/strict");
 require("../../app/analysis/impedance.js");
-const I=AtriumImpedance,mil=.0254;
+const I=WaffleImpedance,mil=.0254;
 const near=(a,b,rel,m)=>assert.ok(Math.abs(a-b)<=Math.abs(b)*rel,(m?m+": ":"")+a+" vs "+b+" (±"+(rel*100)+"%)");
 
 // Wheeler (1965) / Hammerstad-Jensen (1980): an air microstrip with w/h = 1

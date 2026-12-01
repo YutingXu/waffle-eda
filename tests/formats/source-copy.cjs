@@ -14,7 +14,7 @@ const digest=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
 // A copper edit writes its record and, where the pour engine refills a polygon around it, that polygon's islands.
 const fillRecord=/^(?:shapebased)?regions6\/data#\d+$/,fillStream=/^(?:shapebased)?regions6\/(?:data|header)$/;
 const editAndFill=(records,record)=>{assert.equal(records[0],record);assert.ok(records.slice(1).every(r=>fillRecord.test(r)),records.join(" "));};
-const prepare=(project,bytes)=>AtriumSourceCopy.prepare(project.documents[0],project.library,bytes,{provenance:retained.get(project)});
+const prepare=(project,bytes)=>WaffleSourceCopy.prepare(project.documents[0],project.library,bytes,{provenance:retained.get(project)});
 function persisted(project) {
   const id=project.documents[0].id;
   const saved=reopenAltium(project,originals.get(id),entries.get(id));
@@ -22,12 +22,12 @@ function persisted(project) {
   return saved.project;
 }
 function imported(name,bytes){
-  const parsed=AtriumIO.read(name,bytes),project=Atrium.project(name,parsed.library);
+  const parsed=WaffleIO.read(name,bytes),project=Waffle.project(name,parsed.library);
   project.documents=parsed.documents;
   const original={name,bytes};
   originals.set(project.documents[0].id,original);
   entries.set(project.documents[0].id,reopenAltium(project,original).entry);
-  return Atrium.validate(project);
+  return Waffle.validate(project);
 }
 function assertNoop(project,source){
   const result=prepare(project,source);
@@ -66,19 +66,19 @@ function legacy(project){
   return older;
 }
 function bindOlder(project,source){
-  const doc=project.documents[0],before=AtriumECO.serialize(doc);
+  const doc=project.documents[0],before=WaffleECO.serialize(doc);
   const {binding}=prepare(project,source);
-  assert.equal(AtriumECO.serialize(doc),before);
+  assert.equal(WaffleECO.serialize(doc),before);
   assert.equal(binding.sha256,digest(source));
   assert.equal(binding.identities.length,doc.items.length);
-  AtriumSourceCopy.applyBinding(doc,binding);
+  WaffleSourceCopy.applyBinding(doc,binding);
   assertNoop(persisted(project),source);
 }
 
 const original=schFile(),before=Buffer.from(original),fresh=imported("Source.SchDoc",original);
 {
   const bytes=schFile(["|RECORD=17|ISCROSSSHEETCONNECTOR=T|SHOWNETNAME=T|TEXT=CLK|LOCATION.X=20|LOCATION.Y=25"]);
-  const p=imported("Connector.SchDoc",bytes),connector=p.documents[0].items.find(Atrium.isOffsheet);
+  const p=imported("Connector.SchDoc",bytes),connector=p.documents[0].items.find(Waffle.isOffsheet);
   connector.kind="offsheet";connector.io="output";
   const state=JSON.stringify(connector),copy=prepare(p,bytes);
   assert.deepEqual(Buffer.from(copy.bytes),bytes);
@@ -86,8 +86,8 @@ const original=schFile(),before=Buffer.from(original),fresh=imported("Source.Sch
   assert.equal(JSON.stringify(connector),state);
   connector.text="SCLK";
   const renamed=prepare(p,bytes),reopened=imported("Connector.SchDoc",renamed.bytes);
-  assert.equal(reopened.documents[0].items.find(Atrium.isOffsheet).text,"SCLK");
-  assert.ok(!Object.hasOwn(reopened.documents[0].items.find(Atrium.isOffsheet),"io"));
+  assert.equal(reopened.documents[0].items.find(Waffle.isOffsheet).text,"SCLK");
+  assert.ok(!Object.hasOwn(reopened.documents[0].items.find(Waffle.isOffsheet),"io"));
 }
 const sheet=fresh.documents[0],resistor=sheet.items.find(i=>i.ref==="R1");
 const saved=persisted(fresh);
@@ -101,7 +101,7 @@ assert.equal(result.sourceSha256,sheet.sourceSha256);
 assert.deepEqual(result.records,[2,3]);
 const reopened=imported(result.name,result.bytes);
 assert.equal(reopened.documents[0].items.find(i=>i.ref==="R101").value,"4.7 kΩ");
-assert.deepEqual(AtriumIO.streams(result.bytes).get("unmapped/data"),AtriumIO.streams(original).get("unmapped/data"));
+assert.deepEqual(WaffleIO.streams(result.bytes).get("unmapped/data"),WaffleIO.streams(original).get("unmapped/data"));
 assert.equal(reopened.documents[0].sourceSha256,digest(result.bytes));
 assertNoop(reopened,Buffer.from(result.bytes));
 assert.deepEqual(before,original);
@@ -109,9 +109,9 @@ assert.deepEqual(before,original);
 // One supported edit must never hide another edit the writer cannot represent.
 const fail=(alter,message)=>{
   const proposal=clone(changed);alter(proposal.documents[0],proposal);
-  const snapshot=AtriumECO.serialize(proposal);
+  const snapshot=WaffleECO.serialize(proposal);
   assert.throws(()=>prepare(proposal,original),message);
-  assert.equal(AtriumECO.serialize(proposal),snapshot);
+  assert.equal(WaffleECO.serialize(proposal),snapshot);
   assert.deepEqual(original,before);
 };
 fail(doc=>doc.items.push({id:"new",kind:"junction",x:1,y:2}),/new or unlinked/);
@@ -127,23 +127,23 @@ Object.assign(editorOnly.documents[0],{name:"Power",grid:2.54,notes:["reviewed"]
 editorOnly.documents[0].items.find(i=>i.kind==="part").link="reconciled";
 assertNoop(editorOnly,original);
 
-const style=clone(fresh),settings=AtriumSymbols.preferences(style);
+const style=clone(fresh),settings=WaffleSymbols.preferences(style);
 settings.resistor="iec";
-settings.mappings.push([AtriumSymbols.keyFor(style.library.find(d=>d.id===resistor.def)),"resistor"]);
-assert.ok(AtriumSymbols.applyPreferences(style,settings).changed);
+settings.mappings.push([WaffleSymbols.keyFor(style.library.find(d=>d.id===resistor.def)),"resistor"]);
+assert.ok(WaffleSymbols.applyPreferences(style,settings).changed);
 assert.throws(()=>prepare(style,original),/library definition/);
-settings.resistor="source";AtriumSymbols.applyPreferences(style,settings);assertNoop(style,original);
+settings.resistor="source";WaffleSymbols.applyPreferences(style,settings);assertNoop(style,original);
 
 bindOlder(legacy(saved),original);
 const stale=legacy(fresh),staleDoc=stale.documents[0],pending=prepare(stale,original).binding;
 staleDoc.items.find(i=>i.kind==="part").value="8k";
-assert.throws(()=>AtriumSourceCopy.applyBinding(staleDoc,pending),/stale/);
+assert.throws(()=>WaffleSourceCopy.applyBinding(staleDoc,pending),/stale/);
 assert.ok(staleDoc.items.every(i=>!i.schSource));assert.equal(staleDoc.sourceSha256,undefined);
 assert.throws(()=>prepare(stale,original),/older import has edited/);
 const other=legacy(fresh);other.documents[0].id="another-document";
-assert.throws(()=>AtriumSourceCopy.applyBinding(other.documents[0],pending),/stale/);
+assert.throws(()=>WaffleSourceCopy.applyBinding(other.documents[0],pending),/stale/);
 const duplicate=clone(pending);duplicate.identities[1].schSource=duplicate.identities[0].schSource;
-assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],duplicate),/during review/);
+assert.throws(()=>WaffleSourceCopy.applyBinding(legacy(fresh).documents[0],duplicate),/during review/);
 
 // Altium mechanical layers above 16 keep their source layer name (MECHANICAL26), as every earlier import did: Waffle's
 // Mechanical 17-19 are KiCad and Eagle technical layers (adhesive, margin, glue). So an unedited board whose 3D bodies lie on
@@ -211,14 +211,14 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
   assert.ok(pads.length);
   for(const pad of pads){delete pad.stackMode;delete pad.padStack;}
   assert.deepEqual(prepare(persisted(proof),bytes).bytes,current.bytes);
-  const streams=AtriumIO.streams(current.bytes);
-  for(const [key,value] of AtriumIO.streams(bytes))if(key!=="tracks6/data"&&!fillStream.test(key))assert.deepEqual(streams.get(key),value,key);
+  const streams=WaffleIO.streams(current.bytes);
+  for(const [key,value] of WaffleIO.streams(bytes))if(key!=="tracks6/data"&&!fillStream.test(key))assert.deepEqual(streams.get(key),value,key);
 
   // A lock is written into the copy: a primitive's flags bit (both records of a paired region), the LOCKED
   // field of a component or polygon. Nothing else in the file changes, and the copy reopens with the new lock.
   assert.equal(persisted(p).documents[0].sourceLockVersion,1,"the stamp survives a native save and reopen");
   const pristine=imported(name,bytes);
-  const diff=(a,b)=>{const left=AtriumIO.streams(a),right=AtriumIO.streams(b),out=[];
+  const diff=(a,b)=>{const left=WaffleIO.streams(a),right=WaffleIO.streams(b),out=[];
     for(const [key,value] of right)if(!left.has(key)||!Buffer.from(left.get(key)).equals(Buffer.from(value)))out.push(key);
     for(const key of left.keys())if(!right.has(key))out.push(key);
     return out.sort();};
@@ -248,7 +248,7 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     // A primitive's lock is one bit of its header.
     const unlocked=clone(pristine),via=unlocked.documents[0].items.find(i=>i.kind==="via"&&i.locked);
     delete via.locked;
-    const before=AtriumIO.streams(bytes).get("vias6/data"),after=AtriumIO.streams(prepare(persisted(unlocked),bytes).bytes).get("vias6/data");
+    const before=WaffleIO.streams(bytes).get("vias6/data"),after=WaffleIO.streams(prepare(persisted(unlocked),bytes).bytes).get("vias6/data");
     const changed=[...after].flatMap((v,i)=>v!==before[i]?[[i,before[i]^v]]:[]);
     assert.equal(changed.length,1);assert.equal(changed[0][1],4);
   }
@@ -337,21 +337,21 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     const odd=clone(pristine),part=odd.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1");part.angle=(part.angle||0)+30;
     assert.throws(()=>prepare(persisted(odd),bytes),/A turn of 330° puts this footprint's records between Altium's 2\.54 nm coordinates/);
     const flipped=clone(pristine),docF=flipped.documents[0],target=docF.items.find(i=>i.kind==="part"&&i.ref==="U1"),defsF=new Map(flipped.library.map(d=>[d.id,d]));
-    AtriumPCBEdit.applyFlip(docF,flipped,AtriumPCBEdit.flipPlan(docF,defsF,[target.id]),defsF);
+    WafflePCBEdit.applyFlip(docF,flipped,WafflePCBEdit.flipPlan(docF,defsF,[target.id]),defsF);
     const fSaved=persisted(flipped);
-    const fCopy=AtriumSourceCopy.prepare(fSaved.documents[0],fSaved.library,bytes,{provenance:retained.get(fSaved),project:fSaved});
-    const fDirect=AtriumSourceCopy.prepare(flipped.documents[0],flipped.library,bytes,{project:flipped});
+    const fCopy=WaffleSourceCopy.prepare(fSaved.documents[0],fSaved.library,bytes,{provenance:retained.get(fSaved),project:fSaved});
+    const fDirect=WaffleSourceCopy.prepare(flipped.documents[0],flipped.library,bytes,{project:flipped});
     assert.deepEqual(diff(fCopy.bytes,fDirect.bytes).filter(s=>!fillStream.test(s)),[]);
     const fRe=imported(name,fCopy.bytes),fPart=fRe.documents[0].items.find(i=>i.sourceRecord===target.sourceRecord),defsR=new Map(fRe.library.map(d=>[d.id,d]));
     assert.equal(fPart.layer,"Bottom");assert.ok(close(fPart.angle,target.angle||0));
-    AtriumPCBEdit.applyFlip(fRe.documents[0],fRe,AtriumPCBEdit.flipPlan(fRe.documents[0],defsR,[fPart.id]),defsR);
+    WafflePCBEdit.applyFlip(fRe.documents[0],fRe,WafflePCBEdit.flipPlan(fRe.documents[0],defsR,[fPart.id]),defsR);
     const fBackSaved=persisted(fRe);
-    const fBack=AtriumSourceCopy.prepare(fBackSaved.documents[0],fBackSaved.library,Buffer.from(fCopy.bytes),{provenance:retained.get(fBackSaved),project:fBackSaved});
+    const fBack=WaffleSourceCopy.prepare(fBackSaved.documents[0],fBackSaved.library,Buffer.from(fCopy.bytes),{provenance:retained.get(fBackSaved),project:fBackSaved});
     assert.deepEqual(diff(bytes,fBack.bytes).filter(s=>!fillStream.test(s)),[]);
     // When layer flips without a mirrored def, it is still safely refused.
     const sideOnly=clone(pristine);sideOnly.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1").layer="Bottom";
     assert.throws(()=>prepare(persisted(sideOnly),bytes),/library definition for Component U1 .* differs/);
-    assert.throws(()=>AtriumSourceCopy.prepare(sideOnly.documents[0],sideOnly.library,bytes),/library definition for Component U1 .* differs/);
+    assert.throws(()=>WaffleSourceCopy.prepare(sideOnly.documents[0],sideOnly.library,bytes),/library definition for Component U1 .* differs/);
   }
 
   // Removing a footprint deletes its owned primitives and renumbers WideStrings6, Parameters and IDs; adding/duplicating a footprint stays refused.
@@ -359,8 +359,8 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     const removed=clone(pristine),docR=removed.documents[0],u1=docR.items.find(i=>i.kind==="part"&&i.ref==="U1");
     docR.items.splice(docR.items.indexOf(u1),1);
     const rSaved=persisted(removed);
-    const rCopy=AtriumSourceCopy.prepare(rSaved.documents[0],rSaved.library,bytes,{provenance:retained.get(rSaved),project:rSaved});
-    const rDirect=AtriumSourceCopy.prepare(docR,removed.library,bytes,{project:removed});
+    const rCopy=WaffleSourceCopy.prepare(rSaved.documents[0],rSaved.library,bytes,{provenance:retained.get(rSaved),project:rSaved});
+    const rDirect=WaffleSourceCopy.prepare(docR,removed.library,bytes,{project:removed});
     assert.deepEqual(diff(rCopy.bytes,rDirect.bytes).filter(s=>!fillStream.test(s)),[]);
     const rAfter=imported(name,rCopy.bytes);
     assert.equal(rAfter.documents[0].items.filter(i=>i.kind==="part").length,pristine.documents[0].items.filter(i=>i.kind==="part").length-1);
@@ -370,8 +370,8 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
       const remC2=clone(pristine),docC2=remC2.documents[0],c2=docC2.items.find(i=>i.kind==="part"&&i.ref==="C2");
       docC2.items.splice(docC2.items.indexOf(c2),1);
       const c2Saved=persisted(remC2);
-      const c2Copy=AtriumSourceCopy.prepare(c2Saved.documents[0],c2Saved.library,bytes,{provenance:retained.get(c2Saved),project:c2Saved});
-      const c2Direct=AtriumSourceCopy.prepare(docC2,remC2.library,bytes,{project:remC2});
+      const c2Copy=WaffleSourceCopy.prepare(c2Saved.documents[0],c2Saved.library,bytes,{provenance:retained.get(c2Saved),project:c2Saved});
+      const c2Direct=WaffleSourceCopy.prepare(docC2,remC2.library,bytes,{project:remC2});
       assert.deepEqual(diff(c2Copy.bytes,c2Direct.bytes).filter(s=>!fillStream.test(s)),[]);
       assert.equal(imported(name,c2Copy.bytes).documents[0].items.find(i=>i.kind==="part"&&i.ref==="C2"),undefined);
     }
@@ -390,7 +390,7 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
   // Routing: a new track or via is a copy of a free source record with the same other fields, appended to
   // its stream; a removed one leaves it, and the records after it move down. The stream's count follows.
   {
-    const count=(b,key)=>Buffer.from(AtriumIO.streams(b).get(key+"/header")).readUInt32LE(0);
+    const count=(b,key)=>Buffer.from(WaffleIO.streams(b).get(key+"/header")).readUInt32LE(0);
     const routed=clone(pristine),doc=routed.documents[0];
     const track=doc.items.find(i=>i.kind==="track"&&i.layer==="Top"&&!i.sourcePour&&!i.locked);
     const via=doc.items.find(i=>i.kind==="via"&&!i.locked&&i.sourceRecord!=="vias6/data#0");
@@ -414,7 +414,7 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     assert.ok(!again.items.some(i=>i.kind==="via"&&close(i.x,removedVia.x)&&close(i.y,removedVia.y)));
     assert.equal(again.items.length,doc.items.length);
     // Every other source record keeps its bytes: the stream is the original minus one record plus one.
-    const before=Buffer.from(AtriumIO.streams(bytes).get("vias6/data")),after=Buffer.from(AtriumIO.streams(copy.bytes).get("vias6/data"));
+    const before=Buffer.from(WaffleIO.streams(bytes).get("vias6/data")),after=Buffer.from(WaffleIO.streams(copy.bytes).get("vias6/data"));
     assert.equal(after.length,before.length);
     const size=5+321;
     assert.deepEqual(after.subarray(0,before.length-size),before.subarray(size));
@@ -461,9 +461,9 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     retained.set(s1.project,s1.retained);
     const s2=reopenAltium(secondDoc,{name:secondDoc.documents[0].sourceName,bytes},entries.get(fresh.documents[0].id));
     retained.set(s2.project,s2.retained);
-    const origOpen=AtriumSourceFile.open;
+    const origOpen=WaffleSourceFile.open;
     let opens=0;
-    AtriumSourceFile.open=(...args)=>{opens++;return origOpen(...args);};
+    WaffleSourceFile.open=(...args)=>{opens++;return origOpen(...args);};
     let r1, r2, r3;
     try{
       opens=0; r1=prepare(s1.project,bytes); assert.equal(opens,2,"first prepare parses base + reopened verification");
@@ -475,9 +475,9 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
       const withUndef=clone(s1.project), shapeDef=withUndef.library.find(d=>d.footprint?.shapes?.length);
       if(shapeDef)shapeDef.footprint.shapes[0].sig=undefined;
       withUndef.documents[0].items[0].sig=undefined;
-      const r4=AtriumSourceCopy.prepare(withUndef.documents[0],withUndef.library,bytes,{provenance:s1.retained});
+      const r4=WaffleSourceCopy.prepare(withUndef.documents[0],withUndef.library,bytes,{provenance:s1.retained});
       assert.equal(Buffer.compare(Buffer.from(r4.bytes),Buffer.from(r1.bytes)),0,"explicit undefined properties match baseCache clone");
-    }finally{ AtriumSourceFile.open=origOpen; }
+    }finally{ WaffleSourceFile.open=origOpen; }
   }
 
   // Non-quarter part turn + via edit under provenance: adapter.plan fallback preserves restoreDefId (only 1 blocker, no bogus library binding error).
@@ -494,7 +494,7 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     assert.equal(err?.blockers?.length,1,"expected exactly 1 blocker, got: "+JSON.stringify(err?.blockers));
     assert.match(err.blockers[0],/only quarter turns can be written exactly/);
     assert.doesNotMatch(err.message,/library binding/);
-    const iso=AtriumSourceCopy.prepare(savedMixed.documents[0],savedMixed.library,bytes,{provenance:retained.get(savedMixed),isolate:true});
+    const iso=WaffleSourceCopy.prepare(savedMixed.documents[0],savedMixed.library,bytes,{provenance:retained.get(savedMixed),isolate:true});
     assert.equal(iso.isolated,true);
     assert.equal(iso.skipped.length,1);
     const reopenedIso=imported(iso.name,iso.bytes).documents[0];
@@ -510,14 +510,14 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
       if(shape.regionShape)assert.equal(Object.hasOwn(shape.regionShape,"sig"),false);
     }
     const jsonRound=JSON.parse(JSON.stringify(px));
-    assert.deepEqual(AtriumSourceCopy.prepare(jsonRound.documents[0],jsonRound.library,pxBytes).records,[]);
+    assert.deepEqual(WaffleSourceCopy.prepare(jsonRound.documents[0],jsonRound.library,pxBytes).records,[]);
     const withOwnUndef=JSON.parse(JSON.stringify(pristine));
     const shape=withOwnUndef.library.find(d=>d.footprint?.shapes?.length).footprint.shapes[0];
     shape.sig=undefined;
-    assert.deepEqual(AtriumSourceCopy.prepare(withOwnUndef.documents[0],withOwnUndef.library,bytes).records,[]);
+    assert.deepEqual(WaffleSourceCopy.prepare(withOwnUndef.documents[0],withOwnUndef.library,bytes).records,[]);
     if(shape.regionShape){
       shape.regionShape.sig=undefined;
-      assert.deepEqual(AtriumSourceCopy.prepare(withOwnUndef.documents[0],withOwnUndef.library,bytes).records,[]);
+      assert.deepEqual(WaffleSourceCopy.prepare(withOwnUndef.documents[0],withOwnUndef.library,bytes).records,[]);
     }
   }
 
@@ -536,7 +536,7 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     const mv=clone(mp),mvU1=mv.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1");mvU1.x+=1.27;
     assert.ok(prepare(persisted(mv),metaBytes).records.includes(mvU1.sourceRecord));
     const fl=clone(mp),flDefs=new Map(fl.library.map(d=>[d.id,d])),flU1=fl.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1");
-    AtriumPCBEdit.applyFlip(fl.documents[0],fl,AtriumPCBEdit.flipPlan(fl.documents[0],flDefs,[flU1.id]),flDefs);
+    WafflePCBEdit.applyFlip(fl.documents[0],fl,WafflePCBEdit.flipPlan(fl.documents[0],flDefs,[flU1.id]),flDefs);
     assert.equal(imported(name,prepare(persisted(fl),metaBytes).bytes).documents[0].items.find(i=>i.sourceRecord===flU1.sourceRecord).layer,"Bottom");
     const dl=clone(mp),dlU1=dl.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1");
     dl.documents[0].items.splice(dl.documents[0].items.indexOf(dlU1),1);
@@ -553,10 +553,10 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
   {
     const baseName="PiDP11IOExpander.PcbDoc";
     const baseBytes=fs.readFileSync(path.join(__dirname,"../fixtures/altium/pidp11-io-expander",baseName));
-    const parsed=AtriumIO.read(baseName,baseBytes),bdoc=parsed.documents[0];
+    const parsed=WaffleIO.read(baseName,baseBytes),bdoc=parsed.documents[0];
     const part=bdoc.items.find(i=>i.kind==="part");
     assert.ok(part);
-    const cf=AtriumSourceFile.open(baseBytes), clsRaw=cf.read("Classes6/Data");
+    const cf=WaffleSourceFile.open(baseBytes), clsRaw=cf.read("Classes6/Data");
     const recText="|RECORD=Class|NAME=SheetOne|KIND=1|SUPERCLASS=FALSE|M0="+part.ref+"|";
     const enc=Buffer.alloc(4+recText.length+1);
     enc.writeUInt32LE(recText.length+1,0);enc.write(recText,4,"latin1");enc[4+recText.length]=0;
@@ -565,12 +565,12 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     const schDoc={id:"sch-1",kind:"schematic",name:"SheetOne",items:[{id:"sp-1",kind:"part",ref:part.ref,def:part.def,link:"link-1"}]};
     d.items.find(i=>i.kind==="part"&&i.ref===part.ref).link="link-1";
     prj.documents.push(schDoc);
-    AtriumImportLink.settleComponentClasses(prj,prj.documents);
+    WaffleImportLink.settleComponentClasses(prj,prj.documents);
     assert.equal(d.componentClasses?.SheetOne,undefined,"sheet class settled off PCB document");
-    assert.ok(AtriumSourceCopy.prepare(d,prj.library,withClassBytes,{provenance:retained.get(prj),project:prj}).bytes);
+    assert.ok(WaffleSourceCopy.prepare(d,prj.library,withClassBytes,{provenance:retained.get(prj),project:prj}).bytes);
     const editedProj=clone(prj);
     editedProj.documents[0].componentClasses={...(editedProj.documents[0].componentClasses||{}),CustomUser:[part.ref]};
-    assert.throws(()=>AtriumSourceCopy.prepare(editedProj.documents[0],editedProj.library,withClassBytes,{project:editedProj}),/componentClasses field changed/);
+    assert.throws(()=>WaffleSourceCopy.prepare(editedProj.documents[0],editedProj.library,withClassBytes,{project:editedProj}),/componentClasses field changed/);
 
     // Reordered Altium regions + poured internal split-plane polygon with no stored Regions6 fill.
     const b6=cf.read("Board6/Data"),dv6=new DataView(b6.buffer,b6.byteOffset,b6.byteLength);
@@ -586,18 +586,18 @@ assert.throws(()=>AtriumSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     const defs=new Map(planeProj.library.map(x=>[x.id,x]));
     const planePoly=pd.items.find(i=>i.kind==="polygon"&&i.powerPlane);
     assert.ok(planePoly);
-    AtriumPolygonPour.adopt(pd,defs,{project:planeProj},false);
-    AtriumPolygonPour.apply(pd,defs,{project:planeProj,only:[planePoly.id]});
+    WafflePolygonPour.adopt(pd,defs,{project:planeProj},false);
+    WafflePolygonPour.apply(pd,defs,{project:planeProj,only:[planePoly.id]});
     const altPours=pd.pcbDrawing.pours.filter(r=>r.source==="altium");
     const nonAltPours=pd.pcbDrawing.pours.filter(r=>r.source!=="altium");
     assert.ok(altPours.length>=2);
     pd.pcbDrawing.pours=[...nonAltPours,...altPours.slice().reverse()];
-    assert.ok(AtriumSourceCopy.prepare(pd,planeProj.library,planeBytes,{project:planeProj}).bytes);
+    assert.ok(WaffleSourceCopy.prepare(pd,planeProj.library,planeBytes,{project:planeProj}).bytes);
     const rePlane=persisted(planeProj);
-    assert.ok(AtriumSourceCopy.prepare(rePlane.documents[0],rePlane.library,planeBytes,{provenance:retained.get(rePlane),project:rePlane}).bytes);
+    assert.ok(WaffleSourceCopy.prepare(rePlane.documents[0],rePlane.library,planeBytes,{provenance:retained.get(rePlane),project:rePlane}).bytes);
     const trk=pd.items.find(i=>i.kind==="track"&&i.sourceRecord?.startsWith("tracks6/data#")&&!i.sourcePour);
     trk.width+=0.0254;
-    assert.ok(AtriumSourceCopy.prepare(pd,planeProj.library,planeBytes,{project:planeProj}).bytes);
+    assert.ok(WaffleSourceCopy.prepare(pd,planeProj.library,planeBytes,{project:planeProj}).bytes);
   }
 }
 
@@ -634,8 +634,8 @@ if(process.argv.includes("--fixtures")){
     assert.ok(Math.abs(actual(via.sourceRecord).x-via.x)<.00000131);
     assert.ok(output.diagnostics.some(line=>line.includes("Repour")));
     const defs=new Map(board.library.map(d=>[d.id,d]));
-    const block=AtriumBlocks.capture(doc,defs,[-1000,-1000],[1000,1000],"Reusable layout");
-    const copy=AtriumBlocks.prepare(board,block,[1,1]);
+    const block=WaffleBlocks.capture(doc,defs,[-1000,-1000],[1000,1000],"Reusable layout");
+    const copy=WaffleBlocks.prepare(board,block,[1,1]);
     assert.ok(copy.items.length);assert.ok(copy.items.every(i=>!i.sourceRecord));
     doc.items.push(...copy.items);board.library.push(...copy.library);
     assert.throws(()=>prepare(board,boardBytes),/new or unlinked/);
@@ -651,14 +651,14 @@ if(process.argv.includes("--fixtures")){
     mTrack.width+=.0508;
     const repeatRes=prepare(persisted(mixed),boardBytes);
     assert.ok(repeatRes.changes.every(c=>typeof c.object==="string" && !/#\d+/.test(c.object)));
-    const mFlipped=AtriumPCBEdit.flip(mPart,mixed.library.find(d=>d.id===mPart.def));
+    const mFlipped=WafflePCBEdit.flip(mPart,mixed.library.find(d=>d.id===mPart.def));
     mPart.layer="Bottom"; mPart.def=mFlipped.id; mixed.library.push(mFlipped);
     let isolatedErr;
     try{ prepare(persisted(mixed),boardBytes); } catch(err){ isolatedErr=err; }
     assert.equal(isolatedErr?.code,"altium_copy_isolatable");
     assert.equal(isolatedErr?.canIsolate,true);
     assert.ok(isolatedErr?.acceptedCount>=1);
-    const partial=AtriumSourceCopy.prepare(persisted(mixed).documents[0],persisted(mixed).library,boardBytes,{isolate:true});
+    const partial=WaffleSourceCopy.prepare(persisted(mixed).documents[0],persisted(mixed).library,boardBytes,{isolate:true});
     assert.equal(partial.isolated,true);
     assert.ok(partial.skipped.some(msg=>msg.includes(mPart.ref)));
     const partialReopen=imported(partial.name,partial.bytes).documents[0];

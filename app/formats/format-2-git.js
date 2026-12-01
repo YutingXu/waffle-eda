@@ -1,9 +1,9 @@
 "use strict";
 // Historical revisions use the native canonical model. The host only supplies Git-tree bytes
 // belonging to the selected manifest. Cache entries live for one comparison worker.
-globalThis.AtriumFormat2Git = (() => {
-  const G = globalThis, F = G.AtriumFormat2, M = G.AtriumFormat2Model;
-  const C = G.AtriumFormat2Closure, S = G.AtriumHistorySummary;
+globalThis.WaffleFormat2Git = (() => {
+  const G = globalThis, F = G.WaffleFormat2, M = G.WaffleFormat2Model;
+  const C = G.WaffleFormat2Closure, S = G.WaffleHistorySummary;
   const documents = new Set(Object.keys(F.documentSuffix));
   const snapshots = new Map(), summaries = new Map(), projected = new WeakMap();
   function bounded(length) {
@@ -43,7 +43,7 @@ globalThis.AtriumFormat2Git = (() => {
       if (cached) return cached;
       if (!digest || !Object.hasOwn(objects, digest)) throw Error("Missing required project member: " + path);
       let data = objects[digest];
-      if (typeof data === "string") data = objects[digest] = G.AtriumFolderProjectEngine.bytesOf({data, path});
+      if (typeof data === "string") data = objects[digest] = G.WaffleFolderProjectEngine.bytesOf({data, path});
       return data;
     }
     const raw = bytes(side.manifest);
@@ -237,7 +237,7 @@ globalThis.AtriumFormat2Git = (() => {
   }
 
   function prepareOwnerResolution({path, owner, edited, manifest, current, chooseEdit}) {
-    const E = globalThis.AtriumFolderProjectEngine;
+    const E = globalThis.WaffleFolderProjectEngine;
     F.memberPath(path);
     const text = record => F.decodeText(E.bytesOf(record));
     const root = text(manifest), file = M.parse(root, {kind:"project"});
@@ -290,7 +290,7 @@ globalThis.AtriumFormat2Git = (() => {
         const digest = names.includes(stage.revision) && stage.files?.[path];
         if (!digest || !Object.hasOwn(objects, digest)) return "";
         const data = objects[digest];
-        return F.decodeText(typeof data === "string" ? G.AtriumFolderProjectEngine.bytesOf({data, path}) : data);
+        return F.decodeText(typeof data === "string" ? G.WaffleFolderProjectEngine.bytesOf({data, path}) : data);
       });
       if (sources.filter(Boolean).length !== names.length) return {exact: true};
       const files = sources.map(source => source ? M.parse(source) : null);
@@ -313,8 +313,8 @@ globalThis.AtriumFormat2Git = (() => {
 })();
 
 // The native driver passes the three UTF-8 inputs separately, without a worktree read or Git query.
-globalThis.AtriumFormat2MergeDriver = (options, input) => {
+globalThis.WaffleFormat2MergeDriver = (options, input) => {
   const [base, ours, theirs] = input.split("\u001e");
-  const {text, conflicts} = globalThis.AtriumFormat2Git.mergeRecords(base, ours, theirs, JSON.parse(options).kind);
+  const {text, conflicts} = globalThis.WaffleFormat2Git.mergeRecords(base, ours, theirs, JSON.parse(options).kind);
   return JSON.stringify({conflicts}) + "\n" + (text ?? "");
 };

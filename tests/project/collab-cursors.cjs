@@ -7,7 +7,7 @@ Object.defineProperty(globalThis, "performance", {value: {now: () => now}, confi
 globalThis.requestAnimationFrame = fn => { assert.equal(frame, null); frame = fn; return 1; };
 globalThis.cancelAnimationFrame = () => { frame = null; };
 globalThis.getComputedStyle = () => ({getPropertyValue: () => "black"});
-globalThis.AtriumMotion = {moves: () => fullMotion};
+globalThis.WaffleMotion = {moves: () => fullMotion};
 function tick(time) {
   now = time;
   const run = frame;
@@ -39,7 +39,7 @@ function pane(docId, zoom) {
 const board = {id: "board", items: []}, sheet = {id: "sheet", items: []}, panels = [pane("board", 2), pane("sheet", 1)];
 const host = {panes: () => panels, docById: id => id === "board" ? board : sheet, revision: () => 1, defs: () => new Map()};
 const a = {name: "Alice", colour: 0}, b = {name: "Bob", colour: 0};
-const overlay = AtriumCollabCursors.create(host, () => [a, b], ["--ink"]);
+const overlay = WaffleCollabCursors.create(host, () => [a, b], ["--ink"]);
 const paint = (p, doc, at, time) => { now = time; overlay.sample(p, doc, at); };
 paint(a, "board", [50, 40], 0);
 tick(0);
@@ -107,7 +107,7 @@ assert.ok(frame, "crossing the view from outside animates");
 
 // Redrawing a pointer leaves a stationary selection on its own surface.
 sheet.items = [{id: "wire"}];
-globalThis.Atrium = {itemPoints: () => [[5, 5], [10, 10]], bounds: () => [5, 5, 10, 10]};
+globalThis.Waffle = {itemPoints: () => [[5, 5], [10, 10]], bounds: () => [5, 5, 10, 10]};
 b.sel = ["wire"]; paint(b, "sheet", [12, 12], 5300); tick(5300);
 const highlights = panels[1].canvas.highlights;
 assert.equal(highlights.ctx.strokes, 1);
@@ -124,7 +124,7 @@ assert.ok(highlights.removed);
 assert.equal(frame, null);
 
 const group = Array.from({length: 12}, (_, i) => ({name: "Peer " + (i + 1), colour: 0, doc: "board", at: [2, 2]}));
-const crowd = AtriumCollabCursors.create(host, () => group, ["--ink"]);
+const crowd = WaffleCollabCursors.create(host, () => group, ["--ink"]);
 crowd.refresh();
 const crowdCtx = panels[0].canvas.surface.ctx;
 assert.equal(crowdCtx.labels.length, 12, "crowded names use another column when the near column is full");
@@ -147,7 +147,7 @@ function advance(time) {
 }
 now = 0;
 const sent = [];
-const sender = AtriumCollabCursors.waypoints((at, end, turn) => sent.push({at, end, turn, time: now}));
+const sender = WaffleCollabCursors.waypoints((at, end, turn) => sent.push({at, end, turn, time: now}));
 for (let i = 0; i <= 250; i++) {
   advance(i * 8);
   sender.move(i <= 125 ? [2 * i, 0] : [250, 2 * (i - 125)]);

@@ -5,16 +5,16 @@
 // A dynamic connector is a library definition of its own, marked def.dynamic:
 //   def.dynamic = {body:[x0,y0,x1,y1] (symbol mm, Y down), rows:1|2, pitch,
 //                  pins:[{number, name, x, y, orientation, auto?}]}
-//   def.symbol / def.schDrawing are rebuilt from dynamic.pins (AtriumLibrary.buildSymbol), and
+//   def.symbol / def.schDrawing are rebuilt from dynamic.pins (WaffleLibrary.buildSymbol), and
 //   def.footprint is a through-hole header from the IPC wizard header family that tracks the
 //   pin count (1×N, or 2×ceil(N/2) with rows 2).
 // A wire whose end lands on the body edge, away from the existing pins, adds a pin there
 // (settle(), which editor.js runs inside every edit). The pin takes the net label of its wire,
 // or its number; auto-named pins follow a net label added later. Pins can be renamed and
 // renumbered (reordered) in place; freeze() turns the definition into a normal library symbol
-// through AtriumLibrary.replaceDef and opens it in the symbol editor.
-globalThis.AtriumDynamicSymbol = (() => {
-  const A = () => globalThis.Atrium;
+// through WaffleLibrary.replaceDef and opens it in the symbol editor.
+globalThis.WaffleDynamicSymbol = (() => {
+  const A = () => globalThis.Waffle;
   const G = 2.54, EPS = 1e-4, MAX_PINS = 400;
   const r6 = v => Math.round(v * 1e6) / 1e6 + 0;
   const fail = m => { throw Error(m); };
@@ -36,7 +36,7 @@ globalThis.AtriumDynamicSymbol = (() => {
     if (inX && Math.abs(q[1] - y1) < EPS) return "down";
     return null;
   }
-  // World point -> symbol coordinates of a placed part (inverse of Atrium.world).
+  // World point -> symbol coordinates of a placed part (inverse of Waffle.world).
   function local(p, item) {
     const q = A().rotate([p[0] - (item.x || 0), p[1] - (item.y || 0)], -(item.angle || 0));
     return [r6(item.mirror ? -q[0] : q[0]), r6(q[1])];
@@ -45,7 +45,7 @@ globalThis.AtriumDynamicSymbol = (() => {
 
   // ------------------------------------------------------------------ definitions
   function header(n, rows, id) {
-    const W = globalThis.AtriumFootprintWizard;
+    const W = globalThis.WaffleFootprintWizard;
     const cols = rows === 2 ? Math.max(1, Math.ceil(n / 2)) : Math.max(1, n);
     if (W?.generate) {
       try {
@@ -63,7 +63,7 @@ globalThis.AtriumDynamicSymbol = (() => {
   }
   // Rebuild symbol, pin text and footprint from def.dynamic.
   function rebuild(def) {
-    const dyn = def.dynamic, L = globalThis.AtriumLibrary;
+    const dyn = def.dynamic, L = globalThis.WaffleLibrary;
     const len = pinLength(dyn);
     // Split across sheets (addPart): dyn.parts gates share the body; each pin belongs to one gate.
     const parts = Math.max(1, dyn.parts | 0 || 1);
@@ -202,7 +202,7 @@ globalThis.AtriumDynamicSymbol = (() => {
   // A normal library symbol from a dynamic one, through the symbol editor's model (same pin
   // positions, so wires stay connected). Returns the frozen definition.
   function freeze(project, defId, o = {}) {
-    const def = defOf(project, defId), L = globalThis.AtriumLibrary;
+    const def = defOf(project, defId), L = globalThis.WaffleLibrary;
     if (!def.dynamic.pins.length) fail("Wire at least one pin before freezing the connector.");
     rebuild(def);
     const frozen = JSON.parse(JSON.stringify(def));
@@ -254,7 +254,7 @@ globalThis.AtriumDynamicSymbol = (() => {
     const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "pcb/component-classes.css"; document.head.append(l);
   }
   let H = null;
-  function el(tag, text, cls) { return AtriumNavCommon.el(tag, text, cls); }
+  function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
   function button(text, click, cls) { const b = el("button", text, cls); b.type = "button"; b.onclick = click; return b; }
   function selectedDynamic(host) {
     const p = host.project(), doc = host.doc(), sel = new Set(host.selection());
@@ -309,7 +309,7 @@ globalThis.AtriumDynamicSymbol = (() => {
       host.edit(() => { frozen = freeze(host.project(), part.def); });
       d.close();
       host.info(frozen.name + " is now a normal library symbol.");
-      const L = globalThis.AtriumLibrary;
+      const L = globalThis.WaffleLibrary;
       if (L?.openSymbolEditor) L.openSymbolEditor({info: host.info, currentProject: host.project, edit: host.edit, placeDef: null}, host.project().library.find(x => x.id === frozen.id));
     }));
     // Finalise… and Add Part… (generic-parts-ui.js, loaded on first use through the editor's action gate).
@@ -318,7 +318,7 @@ globalThis.AtriumDynamicSymbol = (() => {
     foot.append(freezeBtn, button("Done", () => d.close(), "is-primary"));
     d.append(el("h2", "Dynamic Connector Pins"), head, el("p", "Pins are added where wires meet the body edge. Rename them here; ↑ ↓ renumber them (wires stay put).", "ds-help"), table, rowsLabel, status, foot);
     document.body.append(d); d.addEventListener("close", () => { d.remove(); host.redraw?.(); }, {once: true});
-    globalThis.AtriumShell?.adoptDialog?.(d, {title:d.firstElementChild, body:[head,table,rowsLabel,status], actions:foot});
+    globalThis.WaffleShell?.adoptDialog?.(d, {title:d.firstElementChild, body:[head,table,rowsLabel,status], actions:foot});
     paint(); d.showModal();
     return d;
   }
@@ -329,12 +329,12 @@ globalThis.AtriumDynamicSymbol = (() => {
     host.registerAction("dynamic-connector-pins", () => pinsDialog(host));
     if (installed) return;
     installed = true;
-    const NC = globalThis.AtriumNavCommon;
+    const NC = globalThis.WaffleNavCommon;
     NC?.menuItem?.("place", "dynamic-connector", "Dynamic Connector", {after: "sch-power", scope: "schematic"});
     NC?.menuItem?.("design", "dynamic-connector-pins", "Dynamic Connector Pins…", {after: "symbol-editor", scope: "schematic"});
   }
-  const boot = () => globalThis.AtriumNavCommon?.ready?.(install);
-  if (globalThis.AtriumNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once: true});
+  const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
+  if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once: true});
 
   return Object.freeze({isDynamic, make, place, settle, rebuild, rename, reorder, move, setRows, addPart, freeze, headless, edgeOf, local, header, install});
 })();

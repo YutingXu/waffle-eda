@@ -1,6 +1,6 @@
 "use strict";
 // Worker-local writers for EasyEDA Standard JSON and the Pro 2.x project archive.
-globalThis.AtriumEasyEDAExport = (() => {
+globalThis.WaffleEasyEDAExport = (() => {
   const design = d => d.kind === "schematic" || d.kind === "pcb";
   const safe = v => String(v || "Design").replace(/[\\/:*?"<>|\x00-\x1f]/g,"-").replace(/\.(?:json|epro|esch|epcb)$/i,"").trim() || "Design";
   const round = n => {
@@ -22,7 +22,7 @@ globalThis.AtriumEasyEDAExport = (() => {
       }
     }
     function decode(f) {
-      const I=globalThis.AtriumImportFormats;
+      const I=globalThis.WaffleImportFormats;
       if(!I)return null;
       const descriptors = [];
       const standard = (data,path,scope=path===f.name?"$":path+"#$") => {
@@ -53,7 +53,7 @@ globalThis.AtriumEasyEDAExport = (() => {
       const f=bound.f;
       if(!parsed.has(f)){
         let descriptor;
-        if(f.bytes instanceof Uint8Array && /^[0-9a-f]{64}$/.test(f.sha256) && globalThis.AtriumSourceFile?.sha256(f.bytes)===f.sha256) {
+        if(f.bytes instanceof Uint8Array && /^[0-9a-f]{64}$/.test(f.sha256) && globalThis.WaffleSourceFile?.sha256(f.bytes)===f.sha256) {
           try {
             if(!byDigest.has(f.sha256))byDigest.set(f.sha256,decode(f) || []);
             descriptor=byDigest.get(f.sha256);
@@ -69,7 +69,7 @@ globalThis.AtriumEasyEDAExport = (() => {
         const key=bound.fields.get(item.id);
         if (!key || key!==item.sourceRecord || emitted.has(key))return null;
         const match=/^easyeda\/(shape|line)\/(\d+)\/([0-9a-f]{64})$/.exec(key);
-        if(!match || !globalThis.AtriumEasyEDAImport || AtriumEasyEDAImport.fingerprint(item)!==match[3])return null;
+        if(!match || !globalThis.WaffleEasyEDAImport || WaffleEasyEDAImport.fingerprint(item)!==match[3])return null;
         const n=Number(match[2]), raw=source.data?.shape?.[n] || source.lines?.[n];
         if(!raw)return null;
         emitted.add(key);return raw;
@@ -78,7 +78,7 @@ globalThis.AtriumEasyEDAExport = (() => {
   }
   function exportDesign(model,options={},fidelity) {
     check(options.signal);
-    const project=globalThis.AtriumTranslatorProvenance?.toLegacy(model,options.provenance) || model;
+    const project=globalThis.WaffleTranslatorProvenance?.toLegacy(model,options.provenance) || model;
     const scope=options.scope || (options.documentId ? "document" : "project");
     if (!["project","document","documents"].includes(scope)) throw Error("Unknown EasyEDA export scope.");
     const selected=options.documentId==null ? null : project.documents.find(d=>d.id===options.documentId);
@@ -107,16 +107,16 @@ globalThis.AtriumEasyEDAExport = (() => {
       if(d.kind!=="pcb" || observed.has(d.id) || !rule || typeof rule!=="object")continue;
       // Older imports have their original bytes but predate saved field ownership.
       // Read only the dimensions from the already decoded, digest-verified source.
-      const defaults=AtriumEasyEDAImport.standardDimensions(rule);
-      const set=AtriumImportFormats.rulesFrom(defaults,{});
-      historical.push({documentId:d.id,rules:AtriumImportFormats.classRuleEvidence(set,defaults)});
+      const defaults=WaffleEasyEDAImport.standardDimensions(rule);
+      const set=WaffleImportFormats.rulesFrom(defaults,{});
+      historical.push({documentId:d.id,rules:WaffleImportFormats.classRuleEvidence(set,defaults)});
     }
     const hasRules=docs.some(d=>d.kind==="pcb" && (d.rules || project.rules));
-    const P=globalThis.AtriumTranslatorProvenance;
+    const P=globalThis.WaffleTranslatorProvenance;
     const used=hasRules && P?.usedRule(project,[...groups,{classRuleDefaults:historical}]);
     const defaultRuleKeys=hasRules && P?.defaultRuleKeys(project);
     function rules(d) {
-      const R=globalThis.AtriumRules, set=d.rules || (project.rules && R?.stored(d,project));
+      const R=globalThis.WaffleRules, set=d.rules || (project.rules && R?.stored(d,project));
       if(!set || !R)return set;
       const normalized=set.list?set:R.migrate(set);
       const list=normalized.list.filter(r=>!used || used(d,r));
@@ -169,7 +169,7 @@ globalThis.AtriumEasyEDAExport = (() => {
         if(i.powerPlane)add("Power plane settings","approximated",d,i,"Only the projected polygon, layer, and net are emitted.");
       }
     }
-    const files=edition==="standard" ? AtriumEasyEDAStandardWriter.write(ctx) : AtriumEasyEDAProWriter.write(ctx);
+    const files=edition==="standard" ? WaffleEasyEDAStandardWriter.write(ctx) : WaffleEasyEDAProWriter.write(ctx);
     check(options.signal);
     return {files,details:{edition,scope,documents:docs.map(d=>d.id)}};
   }

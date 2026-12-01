@@ -1,15 +1,15 @@
 "use strict";
-// AtriumThemeEditor: View › Theme › Customize Theme… (docs/themes.md). Every UI token, PCB system
+// WaffleThemeEditor: View › Theme › Customize Theme… (docs/themes.md). Every UI token, PCB system
 // and layer colour, schematic colour and syntax colour can be changed on top of a base theme, with
 // a live preview, a contrast check per text pair, Export theme… (a self-contained atrium-theme
 // JSON file) and Import theme… (Waffle or VS Code theme JSON). Saved edits are one of "your themes".
-// Lazy; needs AtriumThemes. Colours go through the library's validation; nothing else is read.
-globalThis.AtriumThemeEditor = (() => {
-  const T = globalThis.AtriumTheme, C = T.color, doc = globalThis.document, Lib = () => globalThis.AtriumThemes;
+// Lazy; needs WaffleThemes. Colours go through the library's validation; nothing else is read.
+globalThis.WaffleThemeEditor = (() => {
+  const T = globalThis.WaffleTheme, C = T.color, doc = globalThis.document, Lib = () => globalThis.WaffleThemes;
   // Translatable text (docs/translating.md): each English string is defined once under "themes.<slug>".
-  const t = globalThis.AtriumThemePicker.labelTranslator();
+  const t = globalThis.WaffleThemePicker.labelTranslator();
   // i18n-defs: messages with placeholders, and lower-case ones (docs/translating.md).
-  globalThis.AtriumI18n?.define?.({"themes.name_customised": "{name} (customised)", "themes.hex": "hex", "themes.reset_what": "Reset {what}",
+  globalThis.WaffleI18n?.define?.({"themes.name_customised": "{name} (customised)", "themes.hex": "hex", "themes.reset_what": "Reset {what}",
     "themes.not_a_hex_colour": "{v} is not a hex colour like #3794ff.",
     "themes.pair_needs_min": "{token} on {on}: {r}:1 (needs {min}:1)", "themes.failing_pair": "{token} on {on} {r}:1 ({min}:1)",
     "themes.n_pairs_below_minimum": "{n} pair(s) below the minimum:", "themes.closest_pair": "Closest pair {a} / {b}: ΔE {d}",
@@ -18,10 +18,10 @@ globalThis.AtriumThemeEditor = (() => {
     "themes.imported_name_save_to_keep": "Imported {name}; save to keep your changes on top of it.",
     "themes.import_failed_why": "Import failed: {why}"});
   // Rendered text in these roots is matched against the catalogue, so a live language switch updates it.
-  globalThis.AtriumI18n?.scope?.(".the-dialog", ["themes"]);
-  function el(tag, cls, text) { return AtriumNavCommon.classedElement(doc, tag, cls, text); }
+  globalThis.WaffleI18n?.scope?.(".the-dialog", ["themes"]);
+  function el(tag, cls, text) { return WaffleNavCommon.classedElement(doc, tag, cls, text); }
   function button(text, fn, cls, title) { const b = el("button", cls, text); b.type = "button"; b.onclick = fn; if (title) b.title = title; return b; }
-  const host = () => globalThis.AtriumNavHost;
+  const host = () => globalThis.WaffleNavHost;
 
   // Token groups, in the order a designer works through them. Anything not listed is under "Other".
   const GROUPS = [
@@ -32,7 +32,7 @@ globalThis.AtriumThemeEditor = (() => {
     ["Lines", ["line", "line-strong", "divider", "rule", "bar-line", "button-line", "input-line", "ok-line", "warn-line", "bad-line", "conflict-line", "badge-line"]],
     ["Icons", ["icon-folder", "icon-sch", "icon-pcb"]]
   ];
-  const SYSTEM_NAMES = () => globalThis.AtriumPCBAppearance?.systemNames || {};
+  const SYSTEM_NAMES = () => globalThis.WafflePCBAppearance?.systemNames || {};
   let ui = null, state = null;
 
   // The document being edited: {name, type, extends, colors, canvas, syntax}.
@@ -67,7 +67,7 @@ globalThis.AtriumThemeEditor = (() => {
     const base = el("select", "ui-field"); base.setAttribute("aria-label", t("Base theme"));
     const search = el("input", "ui-field"); search.type = "search"; search.placeholder = t("Filter colours"); search.setAttribute("aria-label", t("Filter colours"));
     const lab = (text, c) => { const l = el("label", "thp-inline"); l.append(el("span", null, text), c); return l; };
-    const searchWrap = AtriumUI.searchField(search);
+    const searchWrap = WaffleUI.searchField(search);
     meta.append(lab(t("Name"), name), lab(t("Based on"), base), searchWrap);
     const body = el("div", "the-body"), list = el("div", "the-list"), side = el("aside", "the-side");
     side.setAttribute("aria-label", t("Contrast"));
@@ -81,7 +81,7 @@ globalThis.AtriumThemeEditor = (() => {
       button(t("Reset all"), () => { const keep = state.doc; state.doc = {...startFrom(keep.extends || "dark").doc, name: keep.name}; state.dirty = true; render(); preview(); }, "ui-button", t("Drop every customised colour")));
     actions.append(tools, el("span", "thp-spacer"), button(t("Cancel"), cancel), saveButton);
     d.append(head, meta, body, st, actions);
-    AtriumShell.adoptDialog(d, {title:h, body:[meta, body, st], actions});
+    WaffleShell.adoptDialog(d, {title:h, body:[meta, body, st], actions});
     name.addEventListener("input", () => { state.doc.name = name.value || t("Untitled theme"); state.dirty = true; });
     base.addEventListener("change", () => { const keep = state.doc; state.doc = {...keep, extends: base.value, type: Lib().get(base.value).doc.type}; state.dirty = true; render(); preview(); });
     search.addEventListener("input", () => filter(search.value));
@@ -122,7 +122,7 @@ globalThis.AtriumThemeEditor = (() => {
     const sysNames = SYSTEM_NAMES();
     sections.push(section("PCB canvas", L.SYSTEM.map(k => row(sysNames[k] || k, "pcb." + k, () => d.canvas.pcb.system[k], v => { if (v) d.canvas.pcb.system[k] = v; else delete d.canvas.pcb.system[k]; }, () => baseR().canvas.pcb.system[k], k))));
     const layers = ["Top", "Bottom", ...Array.from({length: 12}, (_, i) => "Inner " + (i + 1)), "Silk", "Bottom silk", "Multi", "Top mask", "Bottom mask", "Top paste", "Bottom paste", "Keepout", "Mechanical"]; // i18n-ignore: layer names
-    const P = globalThis.AtriumPCBAppearance;
+    const P = globalThis.WafflePCBAppearance;
     sections.push(section("PCB layers", layers.map(k => row(P?.name?.(k) || k, "layer." + k, () => d.canvas.pcb.layers[k], v => { if (v) d.canvas.pcb.layers[k] = v; else delete d.canvas.pcb.layers[k]; },
       () => baseR().canvas.pcb.layers[k] || P?.defaultColor?.(k) || "#808080", k))));
     sections.push(section("Schematic canvas", ["workspace", "paper", "grid"].map(k => row(t({workspace: "Workspace", paper: "Sheet", grid: "Sheet grid"}[k]), "sch." + k, () => d.canvas.sch[k], v => { if (v) d.canvas.sch[k] = v; else delete d.canvas.sch[k]; }, () => baseR().canvas.sch[k]))));
@@ -144,7 +144,7 @@ globalThis.AtriumThemeEditor = (() => {
       try {
         const r = Lib().preview(tidy(state.doc));
         contrastReport(r); status("");
-        try { globalThis.AtriumNavHost?.redraw?.(); } catch {}
+        try { globalThis.WaffleNavHost?.redraw?.(); } catch {}
       } catch (e) { status(e.message, true); }
     }, 40);
   }
@@ -179,7 +179,7 @@ globalThis.AtriumThemeEditor = (() => {
     try {
       const L = Lib(), id = L.saveUser(tidy(state.doc), state.id || undefined);
       state.id = id; state.dirty = false; L.select(id);
-      globalThis.AtriumThemePicker?.forget?.(id); globalThis.AtriumThemePicker?.refresh?.();
+      globalThis.WaffleThemePicker?.forget?.(id); globalThis.WaffleThemePicker?.refresh?.();
       status(t("themes.saved_name", {name: state.doc.name})); ui.d.close();
       try { host()?.info?.(t("themes.theme_saved_name", {name: state.doc.name})); } catch {}
     } catch (e) { status(e.message, true); }
@@ -188,7 +188,7 @@ globalThis.AtriumThemeEditor = (() => {
   function exportTheme() {
     try {
       const text = JSON.stringify(Lib().flatten(tidy(state.doc)), null, 2) + "\n", name = (state.doc.name || "theme").toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".waffle-theme.json";
-      const H = host(); if (H?.exportFile) H.exportFile(name, text); else globalThis.AtriumThemePicker?.exportFile?.();
+      const H = host(); if (H?.exportFile) H.exportFile(name, text); else globalThis.WaffleThemePicker?.exportFile?.();
       status(t("themes.exported_file", {file: name}));
     } catch (e) { status(e.message, true); }
   }
@@ -206,6 +206,6 @@ globalThis.AtriumThemeEditor = (() => {
     f.click();
   }
   function attach(h) { h?.registerAction?.("theme-editor", () => open()); }
-  if (doc) { if (globalThis.AtriumNavHost) attach(globalThis.AtriumNavHost); else globalThis.AtriumNavCommon?.ready?.(attach); }
+  if (doc) { if (globalThis.WaffleNavHost) attach(globalThis.WaffleNavHost); else globalThis.WaffleNavCommon?.ready?.(attach); }
   return Object.freeze({open, GROUPS, isOpen: () => !!ui?.d.open});
 })();

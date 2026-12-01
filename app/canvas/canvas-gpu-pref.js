@@ -1,6 +1,6 @@
 "use strict";
-// AtriumCanvasGPUPref: which renderer draws the board views (canvas-gpu.js; docs/design/gpu-renderer.md).
-// Loaded by a PCB view or Preferences › Display › Renderer (key display.renderer, stored by AtriumPrefs):
+// WaffleCanvasGPUPref: which renderer draws the board views (canvas-gpu.js; docs/design/gpu-renderer.md).
+// Loaded by a PCB view or Preferences › Display › Renderer (key display.renderer, stored by WafflePrefs):
 //   "auto"  Automatic: the GPU (WebGL2) where it is hardware-accelerated, else 2D
 //   "gpu"   the GPU wherever WebGL2 exists, a software rasterizer included
 //   "2d"    the 2D canvas renderer
@@ -9,15 +9,15 @@
 // Software rasterizers are told apart by their renderer string (WEBGL_debug_renderer_info: SwiftShader,
 // llvmpipe, Microsoft Basic Render Driver, ...) and by failIfMajorPerformanceCaveat. canvas-gpu.js loads
 // only when the decision is to use it. Without a page (headless, MCP) nothing here runs: boards stay 2D.
-globalThis.AtriumCanvasGPUPref = (() => {
+globalThis.WaffleCanvasGPUPref = (() => {
   const G = globalThis, KEY = "display.renderer", OLD = "experimental.gpuBoard", MODES = ["auto", "gpu", "2d"];
   // Automatic picks the GPU on hardware-accelerated WebGL2 (docs/design/gpu-renderer.md "Default").
   const AUTO_GPU = true;
   const SOFT = /swiftshader|llvmpipe|softpipe|lavapipe|software|basic render|mesa offscreen|gdi generic|microsoft basic/i;
   const probes = new Map();
   let cached = null, cancelRequest = null, requested = false;
-  const mode = () => { let v; try { v = G.AtriumPrefs?.get?.(KEY); } catch {} return MODES.includes(v) ? v : "auto"; };
-  const visible = () => G.AtriumPower?.visible?.() ?? G.document?.visibilityState !== "hidden";
+  const mode = () => { let v; try { v = G.WafflePrefs?.get?.(KEY); } catch {} return MODES.includes(v) ? v : "auto"; };
+  const visible = () => G.WafflePower?.visible?.() ?? G.document?.visibilityState !== "hidden";
   // Automatic leaves adapter selection power-aware. Only an explicit GPU setting requests high performance.
   const powerFor = m => m === "gpu" ? "high-performance" : "low-power";
   // The two power hints may resolve to different adapters. Probe each once, on screen.
@@ -72,17 +72,17 @@ globalThis.AtriumCanvasGPUPref = (() => {
   }
   // Requested by an onscreen editor PCB pane. Paint its first 2D frame before probing for a GPU.
   function request(needsBoard) {
-    const m = mode(), L = G.AtriumLazy;
-    if (!L || G.AtriumCanvasGPU || cancelRequest || requested || !visible() || m === "2d" || (cached?.mode === m && !cached.use) || !needsBoard()) return;
+    const m = mode(), L = G.WaffleLazy;
+    if (!L || G.WaffleCanvasGPU || cancelRequest || requested || !visible() || m === "2d" || (cached?.mode === m && !cached.use) || !needsBoard()) return;
     const start = () => {
       cancelRequest = null;
       if (!visible() || !needsBoard() || !decision(true).use) return;
       requested = true;
-      L.need("AtriumCanvasGPU").then(() => {
-        if (visible() && needsBoard()) G.AtriumNavHost?.redraw?.(true);
+      L.need("WaffleCanvasGPU").then(() => {
+        if (visible() && needsBoard()) G.WaffleNavHost?.redraw?.(true);
       }).catch(() => {});
     };
-    const idle = G.AtriumIdle;
+    const idle = G.WaffleIdle;
     if (idle) {
       const id = idle.idle(start, {timeout: 300});
       cancelRequest = () => idle.cancel(id);
@@ -94,7 +94,7 @@ globalThis.AtriumCanvasGPUPref = (() => {
     if (m === "2d") return "2D: " + decision().reason;
     if (!visible()) return "Paused while the editor window is hidden";
     if (!probes.has(powerFor(m))) return "No PCB view is using a renderer";
-    const s = G.AtriumCanvasGPU?.status?.();
+    const s = G.WaffleCanvasGPU?.status?.();
     const d = decision();
     const gpu = s ? s.renderer === "gpu" : d.use;
     const device = s?.device || d.device;
@@ -109,7 +109,7 @@ globalThis.AtriumCanvasGPUPref = (() => {
     return {preference, capability};
   }
   function attach() {
-    const P = G.AtriumPrefs;
+    const P = G.WafflePrefs;
     if (!P?.registerPage) return false;
     // The experiment's switch (Preferences › Experimental) becomes Renderer: GPU once.
     try { if (P.get(OLD) === true && P.get(KEY) == null) P.set(KEY, "gpu"); if (P.get(OLD) != null) P.reset([OLD]); } catch {}
@@ -136,14 +136,14 @@ globalThis.AtriumCanvasGPUPref = (() => {
         help.id = "prf-display-renderer-help"; sel.setAttribute("aria-describedby", help.id + " " + now.id + " " + detail.id);
         row.append(label, control, help, now, detail); g.append(row); show();
       }});
-    G.AtriumPower?.onChange?.(s => { if (!s.visible) cancel(); });
+    G.WafflePower?.onChange?.(s => { if (!s.visible) cancel(); });
     P.on(KEY, () => {
       cancel(); cached = null; requested = false;
-      if (G.AtriumCanvasGPU) G.AtriumCanvasGPU.refresh(true);
-      else if (visible()) G.AtriumNavHost?.redraw?.(true);
+      if (G.WaffleCanvasGPU) G.WaffleCanvasGPU.refresh(true);
+      else if (visible()) G.WaffleNavHost?.redraw?.(true);
     });
     return true;
   }
-  if (!attach() && G.document) G.AtriumLazy?.need?.("AtriumPrefs").then(attach, () => {});
+  if (!attach() && G.document) G.WaffleLazy?.need?.("WafflePrefs").then(attach, () => {});
   return Object.freeze({attach, key: KEY, modes: MODES, decision, describe, diagnosticState, probe, request, autoGPU: AUTO_GPU});
 })();

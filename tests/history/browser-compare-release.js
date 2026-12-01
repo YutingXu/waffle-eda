@@ -34,16 +34,16 @@ async function compareRelease(browser) {
   try {
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-    await page.waitForFunction(() => globalThis.AtriumNavHost?.doc()?.kind === "pcb");
+    await page.waitForFunction(() => globalThis.WaffleNavHost?.doc()?.kind === "pcb");
     // The overlay scrollbars load at idle or on the first scroll; a long session always has them.
-    await page.evaluate(() => AtriumLazy.need("AtriumOverlayScroll"));
+    await page.evaluate(() => WaffleLazy.need("WaffleOverlayScroll"));
     const baseline = path.join(dir, "baseline.zip");
-    const saved = JSON.parse(await page.evaluate(() => JSON.stringify(AtriumNavHost.project())));
+    const saved = JSON.parse(await page.evaluate(() => JSON.stringify(WaffleNavHost.project())));
     await fs.writeFile(baseline, (await projectZIP(saved)).buffer);
     // Moved parts on each document and a page's worth of new tracks, so the dialog and its change list
     // scroll, as on the soak's schematic bench.
     await page.evaluate(() => {
-      const h = AtriumNavHost;
+      const h = WaffleNavHost;
       for (const d of h.project().documents.filter(d => d.kind === "pcb" || d.kind === "schematic")) {
         h.selectDocument(d.id);
         const parts = h.doc().items.filter(i => i.kind === "part");
@@ -69,7 +69,7 @@ async function compareRelease(browser) {
       } finally { await inspector.detach(); }
     };
     async function openCompare() {
-      await page.evaluate(() => AtriumNavHost.act("compare"));
+      await page.evaluate(() => WaffleNavHost.act("compare"));
       const dialog = page.getByRole("dialog", {name:"Change table"});
       const picker = await page.context().newCDPSession(page);
       try {
@@ -113,8 +113,8 @@ async function compareRelease(browser) {
     // list and inspector scroll. It too leaves nothing behind once closed.
     async function visual() {
       await page.evaluate(async before => {
-        const [V] = await Promise.all([AtriumLazy.need("AtriumDiffView"), AtriumLazy.need("AtriumGitPicker")]);
-        const after = await AtriumGit.readSpec({type:"working"}, AtriumNavHost);
+        const [V] = await Promise.all([WaffleLazy.need("WaffleDiffView"), WaffleLazy.need("WaffleGitPicker")]);
+        const after = await WaffleGit.readSpec({type:"working"}, WaffleNavHost);
         await V.start({project:before, label:"baseline.zip"}, {project:after.project, label:after.label, working:true});
       }, saved);
       // A boolean: waitForFunction hands back a handle to a truthy result, and a handle to a row would keep it.
@@ -123,7 +123,7 @@ async function compareRelease(browser) {
         const r = document.querySelector(s)?.getBoundingClientRect(); return r && {x:r.left, y:r.top, w:r.width, h:r.height};
       }).filter(Boolean));
       for (const b of boxes) await page.mouse.move(b.x + b.w / 2, b.y + b.h / 2, {steps:4});
-      await page.evaluate(() => AtriumDiffView.close());
+      await page.evaluate(() => WaffleDiffView.close());
       await page.waitForFunction(() => !document.querySelector("section.dv"));
     }
     const views = [];
@@ -135,17 +135,17 @@ async function compareRelease(browser) {
     // The same for any scroller: one whose edge the pointer reached, with its thumb shown, is collected
     // once it leaves the document, and its thumb goes with it.
     await page.evaluate(async () => {
-      await AtriumLazy.need("AtriumOverlayScroll");
+      await WaffleLazy.need("WaffleOverlayScroll");
       const s = Object.assign(document.createElement("div"), {id:"release-probe"});
       s.style.cssText = "position:fixed;left:200px;top:200px;width:300px;height:200px;overflow:auto;z-index:5";
       s.append(Object.assign(document.createElement("div"), {style:"height:2000px"}));
       document.body.append(s);
-      AtriumOverlayScroll.show(s);
+      WaffleOverlayScroll.show(s);
       globalThis.__releaseProbe = new WeakRef(s);
     });
     await page.mouse.move(350, 300, {steps:3});
     await page.mouse.move(497, 300, {steps:3});
-    await page.waitForFunction(() => AtriumOverlayScroll.thumbs().length > 0);
+    await page.waitForFunction(() => WaffleOverlayScroll.thumbs().length > 0);
     // Removed with the pointer resting on its edge: no pointer move follows, as when a key closes it.
     await page.evaluate(() => document.getElementById("release-probe").remove());
     // A frame and a task pass, and the shown thumb's fade timer (900 ms) is still far off.
@@ -156,7 +156,7 @@ async function compareRelease(browser) {
       hit:!!document.elementFromPoint(x, y)?.classList.contains("ui-scroll-thumb")}), [x, y]);
     await collect();
     const probe = await page.evaluate(() => ({collected:globalThis.__releaseProbe.deref() === undefined,
-      thumbs:AtriumOverlayScroll.thumbs().filter(t => t.isConnected).length}));
+      thumbs:WaffleOverlayScroll.thumbs().filter(t => t.isConnected).length}));
     assert.equal(probe.collected, true, "a removed scroller is not kept by its overlay scrollbar, with no pointer move after it");
     assert.equal(probe.thumbs, 0, "a removed scroller's thumb leaves with it");
     assert.deepEqual(await leftOver(497, 300), {shown:0, hit:false}, "no thumb is left where the removed scroller's edge was");

@@ -111,8 +111,8 @@ function probeHiddenChunk(GPU) {
   host.style.cssText = "position:fixed;left:-1000px;top:0";
   canvas.style.cssText = "display:block;width:240px;height:160px";
   host.append(canvas); document.body.append(host);
-  const view = AtriumCanvas.create(canvas), I = view.internals(), wasEnabled = GPU.enabled();
-  const doc = Atrium.sheet("pcb", "Hidden chunk");
+  const view = WaffleCanvas.create(canvas), I = view.internals(), wasEnabled = GPU.enabled();
+  const doc = Waffle.sheet("pcb", "Hidden chunk");
   doc.outline = [[-6,-4], [6,-4], [6,4], [-6,4]];
   const track = {id:"moving-track", kind:"track", layer:"Top", width:.45, points:[[0,1.5],[2,1.5]]};
   const part = {id:"stationary-part", kind:"part", layer:"Top", def:"test-footprint", x:1, y:.5, showRef:false};
@@ -150,8 +150,8 @@ function probeBoardProfile(GPU) {
   host.style.cssText = "position:fixed;left:-1000px;top:0";
   canvas.style.cssText = "display:block;width:320px;height:240px";
   host.append(canvas); document.body.append(host);
-  const view = AtriumCanvas.create(canvas), I = view.internals(), wasEnabled = GPU.enabled();
-  const doc = Atrium.sheet("pcb", "Nested profile"), defs = new Map(), S = AtriumBoardShape;
+  const view = WaffleCanvas.create(canvas), I = view.internals(), wasEnabled = GPU.enabled();
+  const doc = Waffle.sheet("pcb", "Nested profile"), defs = new Map(), S = WaffleBoardShape;
   const shape = S.rect({x:-6, y:5, width:12, height:10});
   const routing = S.fromPolygon([[4,0],[0,4],[-4,0],[0,-4]]).contour;
   const hole = [S.arc([0,0],4,0,0,false)], island = [S.arc([0,0],1.25,90,90,true)];
@@ -184,13 +184,13 @@ function probeGpuStrokes(GPU, PCB, doc) {
   host.append(canvas); document.body.append(host);
   // Stay on one raster backend for this readback-heavy alpha-mask probe.
   canvas.getContext("2d", {willReadFrequently:true});
-  const view = AtriumCanvas.create(canvas), I = view.internals(), defs = new Map();
+  const view = WaffleCanvas.create(canvas), I = view.internals(), defs = new Map();
   const outline = [[-300,-250], [300,-250], [300,250], [-300,250]];
   const witness = {kind:"track", id:"witness", net:"base", layer:"Top", width:.43, points:[[500,500],[501,500]]};
   const board = {...doc, id:"stroke-probes", outline, grid:0, pcbDrawing:{annotations:{}, pours:[]}, items:[witness]};
-  const inspect = AtriumConnectivity.inspect, wasEnabled = GPU.enabled();
+  const inspect = WaffleConnectivity.inspect, wasEnabled = GPU.enabled();
   let wires = [];
-  AtriumConnectivity.inspect = (d, ...args) => d.id === board.id ? {airwires:wires} : inspect(d, ...args);
+  WaffleConnectivity.inspect = (d, ...args) => d.id === board.id ? {airwires:wires} : inspect(d, ...args);
   view.restoreCamera({cx:0, cy:0, scale:1, referenceScale:1});
   const world = p => [p[0] - 200, p[1] - 135];
   const line = (a, b, net = "base") => ({from:world(a), to:world(b), net});
@@ -265,13 +265,13 @@ function probeGpuStrokes(GPU, PCB, doc) {
       return {overlapColours, coverage, gestureFrames, grid};
     });
   } finally {
-    AtriumConnectivity.inspect = inspect;
+    WaffleConnectivity.inspect = inspect;
     host.remove();
     GPU.enable(wasEnabled);
   }
 }
 
-globalThis.atriumGpuPixels = async function (o = {}) {
+globalThis.waffleGpuPixels = async function (o = {}) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const lifecycle = {contextLost, powerVisibility, memoryCap, viewportResources, hidden, parked, splitPane, layoutResize, gridCapacity, emptyTextBands, padCaptionBounds, emptyBandPan, panStripUpload, drcMarkerPan, earlySettle, zoomOutGesture, zoomOutMemory, zoomOutFailure, terminalOverlay, pourCoverageBounds, pourCoverageLod};
   const selected = o.robustness && new Set(o.robustness);
@@ -280,39 +280,39 @@ globalThis.atriumGpuPixels = async function (o = {}) {
   }
   const wholeSuite = o.robust !== false && !selected;
   const robust = name => o.robust !== false && (!selected || selected.has(name));
-  const H = () => AtriumNavHost, cv = () => H().canvas(), GPU = () => globalThis.AtriumCanvasGPU, PCB = AtriumPCBAppearance;
+  const H = () => WaffleNavHost, cv = () => H().canvas(), GPU = () => globalThis.WaffleCanvasGPU, PCB = WafflePCBAppearance;
   const act = a => window.dispatchEvent(new CustomEvent("atrium-command", {detail: a}));
   const settle = async ms => { await wait(ms); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); };
   const budget = {over8: 40, over48: 6, solidPx: 100, ...(o.budget || {})};
   globalThis.confirm = () => true;
   let startup = null;
-  const startupPower = globalThis.AtriumPower;
+  const startupPower = globalThis.WafflePower;
   if (wholeSuite && H().isStarter() && H().doc()?.kind !== "pcb" && startupPower?.visible?.()) {
     const was = startupPower.state();
     startupPower.host({lowPower: true});
     await settle(650); // Idle while Home or the initial schematic is showing.
-    const settings = globalThis.AtriumCanvasGPUPref;
+    const settings = globalThis.WaffleCanvasGPUPref;
     const idle = !GPU() && (!settings || settings.describe() === "No PCB view is using a renderer");
     const initial = H().currentId(), board = H().project().documents.find(d => d.kind === "pcb");
     document.querySelector("dialog.sp-dialog[open] [data-start-action=close]")?.click();
     H().selectDocument(board.id);
     for (let n = 0; n < 26 && !GPU()?.stats()?.acc?.frames; n++) {
       await wait(80);
-      const pref = globalThis.AtriumCanvasGPUPref;
+      const pref = globalThis.WaffleCanvasGPUPref;
       if (pref && !pref.decision().use && pref.describe() !== "No PCB view is using a renderer") break;
     }
-    const mode = globalThis.AtriumCanvasGPUPref?.decision();
-    const demanded = mode && globalThis.AtriumCanvasGPUPref.describe() !== "No PCB view is using a renderer" && (!mode.use || !!GPU()?.stats()?.acc?.frames);
+    const mode = globalThis.WaffleCanvasGPUPref?.decision();
+    const demanded = mode && globalThis.WaffleCanvasGPUPref.describe() !== "No PCB view is using a renderer" && (!mode.use || !!GPU()?.stats()?.acc?.frames);
     startup = {idle, demanded: !!demanded, hardware: mode?.use ?? false};
     H().selectDocument(initial);
     startupPower.host(was);
   }
-  await AtriumLazy.need(["AtriumRules", "AtriumPCBDraw", "AtriumCanvasFast", "AtriumCanvasGPU", "AtriumViaStack", "AtriumStackup", "AtriumRigidFlex"]);
+  await WaffleLazy.need(["WaffleRules", "WafflePCBDraw", "WaffleCanvasFast", "WaffleCanvasGPU", "WaffleViaStack", "WaffleStackup", "WaffleRigidFlex"]);
   // WebGL2 here at all? (No context: the test is skipped, not failed.)
   const probe = (() => { try { const g = document.createElement("canvas").getContext("webgl2"); if (!g) return null;
     const x = g.getExtension("WEBGL_debug_renderer_info"); const r = g.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : g.RENDERER); g.getExtension("WEBGL_lose_context")?.loseContext(); return r; } catch { return null; } })();
   if (!probe) return {skipped: "no WebGL2 context", ua: navigator.userAgent};
-  globalThis.AtriumDRCMarkers?.setVisible?.(false, H());
+  globalThis.WaffleDRCMarkers?.setVisible?.(false, H());
   document.documentElement.setAttribute("data-motion", "off");
 
   // Object-class masks: an interior difference is counted against the class whose colour the 2D pixel (else the
@@ -334,12 +334,12 @@ globalThis.atriumGpuPixels = async function (o = {}) {
   const classOf = (list, D, i) => { for (const [c, v] of list) if (Math.abs(D[i] - v[0]) <= 12 && Math.abs(D[i + 1] - v[1]) <= 12 && Math.abs(D[i + 2] - v[2]) <= 12) return c; return null; };
 
   // ---------------------------------------------------------------- boards
-  const PP = globalThis.AtriumPolygonPour, doc0 = () => H().doc();
+  const PP = globalThis.WafflePolygonPour, doc0 = () => H().doc();
   let previousFixture = null;
   const boards = {
     async dense() {
-      const p = Atrium.project("Dense", AtriumParts.catalogue), old = p.documents.find(x => x.kind === "pcb");
-      const {d} = makeAtriumBenchmarkBoard(); p.documents = p.documents.map(x => x === old ? d : x);
+      const p = Waffle.project("Dense", WaffleParts.catalogue), old = p.documents.find(x => x.kind === "pcb");
+      const {d} = makeWaffleBenchmarkBoard(); p.documents = p.documents.map(x => x === old ? d : x);
       let k = 0;
       for (const i of d.items) { if (i.kind === "part") i.pinNets = {"1": "N" + (k % 64), "2": "N" + ((k + 1) % 64)}; else i.net = "N" + (k % 64); k++; }
       // A few objects the plain board lacks: a stacked via, a tented and a filled via, a blind via, a
@@ -371,8 +371,8 @@ globalThis.atriumGpuPixels = async function (o = {}) {
     },
     // A small board (900 objects) whose own pours follow a dragged part (live pour tile patches).
     async pours() {
-      const p = Atrium.project("Pours", AtriumParts.catalogue), old = p.documents.find(x => x.kind === "pcb");
-      const {d} = makeAtriumBenchmarkBoard(30); p.documents = p.documents.map(x => x === old ? d : x);
+      const p = Waffle.project("Pours", WaffleParts.catalogue), old = p.documents.find(x => x.kind === "pcb");
+      const {d} = makeWaffleBenchmarkBoard(30); p.documents = p.documents.map(x => x === old ? d : x);
       let k = 0;
       for (const i of d.items) { if (i.kind === "part") i.pinNets = {"1": "N" + (k % 8), "2": "GND"}; else i.net = "N" + (k % 8); k++; }
       const rect = (a, b, c, e) => [[a, b], [c, b], [c, e], [a, e]];
@@ -383,7 +383,7 @@ globalThis.atriumGpuPixels = async function (o = {}) {
       return {};
     },
     async starter() {
-      const p = Atrium.project("Starter", AtriumParts.catalogue);
+      const p = Waffle.project("Starter", WaffleParts.catalogue);
       await H().replaceProject(p, {force: true});
       const d = p.documents.find(x => x.kind === "pcb"); H().selectDocument(d.id); await wait(300);
       return {};
@@ -433,14 +433,14 @@ globalThis.atriumGpuPixels = async function (o = {}) {
     if (!startup.idle || !startup.demanded) out.failures.push("startup GPU demand: " + JSON.stringify(startup));
   }
   // Fault injection (app/canvas/canvas-gpu.js fault()): every view is rebuilt with the fault in place.
-  if (o.fault) globalThis.__atriumGpuFault = o.fault; else delete globalThis.__atriumGpuFault;
+  if (o.fault) globalThis.__waffleGpuFault = o.fault; else delete globalThis.__waffleGpuFault;
   GPU().reset();
   const list = o.boards || ["dense", "pours", "starter", ...Object.keys(globalThis.__gpuFixtures || {})];
   for (const name of list) {
     const t0 = performance.now();
     const info = await (boards[name] ? boards[name]() : boards.fixture(name));
     if (!info) { out.boards[name] = {skipped: "board did not open"}; out.failures.push(name + ": board did not open"); continue; }
-    globalThis.AtriumDRCMarkers?.setVisible?.(false, H());
+    globalThis.WaffleDRCMarkers?.setVisible?.(false, H());
     act("fit"); await settle(800);
     for (let n = 0; n < 200 && PP?.live?.busy; n++) await wait(50);
     // Idle-time indexes and batches of the 2D path (canvas.js LOD, canvas-fast.js pour rings) build after a
@@ -485,14 +485,14 @@ globalThis.atriumGpuPixels = async function (o = {}) {
       hide: {solidPx: 400, opts: () => ({hide: new Set([pick(i => i.kind === "track"), pick(i => i.kind === "via"), pick(i => i.kind === "part")].filter(Boolean))})},
       highlight: {opts: () => ({highlight: busiest[0] || ""})},
       netColors: {solidPx: 300, opts: () => ({netColors: new Map(busiest.slice(0, 3).map((n, k) => [n, ["#ff8800", "#22ccff", "#aa44ff"][k]]))})},
-      light: {set: () => AtriumTheme.canvasPalette("pcb", {...AtriumTheme.get(), preset: "light", followSystem: false, canvas: {follow: true, pcbBackground: "#f2f2ee"}})},
-      contrast: {set: () => AtriumTheme.canvasPalette("pcb", {...AtriumTheme.get(), preset: "hc", followSystem: false, canvas: {follow: true}})},
+      light: {set: () => WaffleTheme.canvasPalette("pcb", {...WaffleTheme.get(), preset: "light", followSystem: false, canvas: {follow: true, pcbBackground: "#f2f2ee"}})},
+      contrast: {set: () => WaffleTheme.canvasPalette("pcb", {...WaffleTheme.get(), preset: "hc", followSystem: false, canvas: {follow: true}})},
       // Board-shape edit handles: squares on the outline's vertices, circles on edge midpoints, one active.
       handles: {opts: () => { const ol = doc.outline || [], hs = [];
         ol.forEach((p, k) => { const q = ol[(k + 1) % ol.length]; hs.push({type: "vertex", at: p, ref: {contour: 0, index: k}}, {type: "mid", at: [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], ref: {contour: 0, index: k}}); });
         return {boardHandles: hs, boardHandleActive: hs[0] || null}; }},
       // Board Planning mode (key 1): board regions tinted, with their labels.
-      planning: {set: () => { AtriumStackup.setPlanning(true); }, unset: () => { AtriumStackup.setPlanning(false); }},
+      planning: {set: () => { WaffleStackup.setPlanning(true); }, unset: () => { WaffleStackup.setPlanning(false); }},
       opacity: {solidPx: 1000, set: () => { PCB.setOpacity("track", .5); PCB.setOpacity("pour", .5); PCB.setLayerOpacity("Bottom", .6); },
         unset: () => { PCB.setOpacity("track", PCB.defaultOpacity.track); PCB.setOpacity("pour", PCB.defaultOpacity.pour); PCB.setLayerOpacity("Bottom", 1); }}
     };
@@ -631,7 +631,7 @@ globalThis.atriumGpuPixels = async function (o = {}) {
   // A retained edit must match a fresh GPU scene byte for byte, including draw order after a
   // mid-list insert, repeated changes before paint and undo of both membership and geometry.
   if (wholeSuite && H().doc()?.kind === "pcb") {
-    const h = H(), doc = h.doc(), v = h.view(), U = globalThis.AtriumUndoStore;
+    const h = H(), doc = h.doc(), v = h.view(), U = globalThis.WaffleUndoStore;
     const opts = {editorPane: true, noReuse: true, layer: "Top", layerMode: "all", hidden: new Set(["Source pours"]), showUnrouted: false};
     const [x, y] = v.screenToWorld([cv().clientWidth / 2, cv().clientHeight / 2]), scale = v.camera().scale;
     const id = "gpu-edit-test-" + Date.now(), size = 20 / scale;
@@ -785,10 +785,10 @@ globalThis.atriumGpuPixels = async function (o = {}) {
       capLabel={id:"gpu-cap-"+Date.now(),kind:"label",x,y,layer:"Silk",size:10/v.camera().scale,text:"Memory test"};
       H().edit(()=>H().doc().items.push(capLabel));
     }
-    globalThis.__atriumGpuCapMB = 1; GPU().reset(); H().redraw();
+    globalThis.__waffleGpuCapMB = 1; GPU().reset(); H().redraw();
     await until(() => /GPU memory/.test(GPU().status().reason));
     const capped = GPU().status();
-    delete globalThis.__atriumGpuCapMB; GPU().reset(); H().redraw(); await settle(60); await ready();
+    delete globalThis.__waffleGpuCapMB; GPU().reset(); H().redraw(); await settle(60); await ready();
     if (capped.renderer !== "2d" || !/GPU memory/.test(capped.reason)) failLifecycle("memoryCap", JSON.stringify(capped));
     else if (GPU().status().renderer !== "gpu") failLifecycle("memoryCap", "not back on the GPU after the cap was lifted");
     else okLifecycle("memoryCap", "2D: " + capped.reason);
@@ -800,8 +800,8 @@ globalThis.atriumGpuPixels = async function (o = {}) {
     stage.style.cssText = "position:fixed;left:0;top:0;visibility:hidden";
     canvas.style.cssText = "display:block;width:100%;height:100%";
     stage.append(canvas); document.body.append(stage);
-    const v = AtriumCanvas.create(canvas), I = v.internals();
-    const board = Atrium.sheet("pcb", "Viewport resources"), defs = new Map();
+    const v = WaffleCanvas.create(canvas), I = v.internals();
+    const board = Waffle.sheet("pcb", "Viewport resources"), defs = new Map();
     const track = {id:"resource-track",kind:"track",layer:"Top",points:[[0,0],[4,2],[8,0]],width:.5};
     board.items.push(track);
     const dpr = Math.max(1, Math.min(4, devicePixelRatio || 1)), opacity = PCB.opacity.track;
@@ -820,7 +820,7 @@ globalThis.atriumGpuPixels = async function (o = {}) {
       PCB.setOpacity("track", .5);
       size(384,384); v.fit(board,defs);
       const control = sample(), cap = 1048576;
-      globalThis.__atriumGpuCapMB = 1;
+      globalThis.__waffleGpuCapMB = 1;
       const rejected = sample(), repeated = sample();
       size(180,160); const recovered = sample();
       size(720,480); const tooLarge = sample();
@@ -834,7 +834,7 @@ globalThis.atriumGpuPixels = async function (o = {}) {
       else okLifecycle("viewportResources", JSON.stringify(states));
 
       PCB.setOpacity("track", 1); size(96,96);
-      globalThis.__atriumGpuCapMB = .08;
+      globalThis.__waffleGpuCapMB = .08;
       const original = sample();
       const gl = canvas.previousElementSibling.getContext("webgl2");
       const {bufferData,getError} = gl, clock = performance.now.bind(performance);
@@ -873,7 +873,7 @@ globalThis.atriumGpuPixels = async function (o = {}) {
         // Replace one track's contour without changing its identity or the number of items.
         const longPath = {id:"resource-contour",kind:"track",layer:"Top",width:.5,
           points:Array.from({length:2500},(_,n) => [n / 420,1 + n%2 / 40])};
-        globalThis.__atriumGpuCapMB = .09;
+        globalThis.__waffleGpuCapMB = .09;
         board.items.push(longPath);
         const contour = witness(), cappedEdits = ordinaryEdits();
         longPath.points = longPath.points.slice(0,2);
@@ -887,7 +887,7 @@ globalThis.atriumGpuPixels = async function (o = {}) {
 
         // Inject the driver's response after the real WebGL allocation and fence.
         time = null;
-        delete globalThis.__atriumGpuCapMB;
+        delete globalThis.__waffleGpuCapMB;
         injectOOM = true;
         size(128,112); witness();
         const rejectedByDriver = await until(() => /GPU ran out of memory/.test(GPU().status(I).reason));
@@ -913,7 +913,7 @@ globalThis.atriumGpuPixels = async function (o = {}) {
         if (previousClock) Object.defineProperty(performance,"now",previousClock); else delete performance.now;
       }
     } finally {
-      delete globalThis.__atriumGpuCapMB;
+      delete globalThis.__waffleGpuCapMB;
       PCB.setOpacity("track", opacity);
       if (v.dispose) v.dispose(); else GPU().release(I);
       stage.remove();
@@ -925,7 +925,7 @@ globalThis.atriumGpuPixels = async function (o = {}) {
     stage.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;width:320px;height:240px";
     canvas.style.cssText = "display:block;width:100%;height:100%";
     stage.append(canvas); document.body.append(stage);
-    const board = Atrium.sheet("pcb", "Grid capacity"), defs = new Map(), view = AtriumCanvas.create(canvas), I = view.internals();
+    const board = Waffle.sheet("pcb", "Grid capacity"), defs = new Map(), view = WaffleCanvas.create(canvas), I = view.internals();
     board.outline = []; board.grid = 1;
     const opts = {editorPane:true,noReuse:true,grid:true,origin:false};
     view.restoreCamera({cx:1.3,cy:-2.7,scale:13,referenceScale:13});
@@ -1022,20 +1022,20 @@ globalThis.atriumGpuPixels = async function (o = {}) {
     stage.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;width:360px;height:256px";
     canvas.style.cssText = "display:block;width:100%;height:100%";
     stage.append(canvas); document.body.append(stage);
-    const ctx = canvas.getContext("2d",{willReadFrequently:true}), view = AtriumCanvas.create(canvas), I = view.internals();
+    const ctx = canvas.getContext("2d",{willReadFrequently:true}), view = WaffleCanvas.create(canvas), I = view.internals();
     const rect = (x,y,w,h) => [[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
     const region = (x,y,layer,escaped=false) => {
       const thin = Array.from({length:96}, (_,n) => [x+2+.37*Math.cos(n*Math.PI/48),y+2+.24*Math.sin(n*Math.PI/48)]);
       const rings = [rect(x,y,9,7), thin];
       if (escaped) rings.push(rect(x+14,y+3,2,2));
-      return AtriumPCBPours.region(rings,layer,"GND");
+      return WafflePCBPours.region(rings,layer,"GND");
     };
-    const board = Atrium.sheet("pcb","Pour mask bounds"), defs = new Map();
+    const board = Waffle.sheet("pcb","Pour mask bounds"), defs = new Map();
     const top = region(-12,-9,"Top");
     const original = {...top}, bottom = region(-7,3,"Bottom",true);
     board.outline = rect(-45,-35,90,70);
-    board.pcbDrawing = {annotations:{},pours:[top,bottom,AtriumPCBPours.region([rect(-14,-4,2,3)],"Top","SIG")]};
-    board.sourcePourSignature = AtriumPCBPours.signature(board,defs);
+    board.pcbDrawing = {annotations:{},pours:[top,bottom,WafflePCBPours.region([rect(-14,-4,2,3)],"Top","SIG")]};
+    board.sourcePourSignature = WafflePCBPours.signature(board,defs);
     const opts = {editorPane:true,noReuse:true,grid:false,origin:false,showUnrouted:false,netNames:false};
     const getImage = ctx.getImageData;
     let bytes = 0, allocated = 0;
@@ -1118,7 +1118,7 @@ globalThis.atriumGpuPixels = async function (o = {}) {
       // from its edges that antialiasing cannot account for a missing sample.
       const wave=Array.from({length:97},(_,i)=>{const x=-12+i/4; return [x,2*Math.sin(.7*x)];});
       const slot=[...wave.map(([x,y])=>[x,y-1]),...wave.slice().reverse().map(([x,y])=>[x,y+1])];
-      board.pcbDrawing.pours=[AtriumPCBPours.region([rect(-14,-9,28,16),slot],"Top","GND")];
+      board.pcbDrawing.pours=[WafflePCBPours.region([rect(-14,-9,28,16),slot],"Top","GND")];
       view.invalidate();
       const winding=paint(0,-1,10);
       GPU().enable(false);
@@ -1142,7 +1142,7 @@ globalThis.atriumGpuPixels = async function (o = {}) {
       const widthPx = .55, body = rect(4,-8,4,6);
       const gapAt = (cx,y=-7,h=3) => rect(cx-widthPx/(2*k),y,widthPx/k,h);
       const otherGap = gapAt(7);
-      const narrow = AtriumPCBPours.region([body,gapAt(x),otherGap],"Top","GND");
+      const narrow = WafflePCBPours.region([body,gapAt(x),otherGap],"Top","GND");
       board.pcbDrawing.pours = [narrow];
       view.invalidate();
       GPU().enable(false);
@@ -1153,7 +1153,7 @@ globalThis.atriumGpuPixels = async function (o = {}) {
       const actual = paint(0,-1,10);
       // Keep the second clearance so the fault controls use the same coverage path.
       const repaint = holes => {
-        Object.assign(narrow,AtriumPCBPours.region([body,...holes,otherGap],"Top","GND"));
+        Object.assign(narrow,WafflePCBPours.region([body,...holes,otherGap],"Top","GND"));
         view.invalidate();
         return paint(0,-1,10);
       };
@@ -1187,7 +1187,7 @@ globalThis.atriumGpuPixels = async function (o = {}) {
         board.outline = rect(-100,-100,200,200);
         // Keep the copper layer in the draw list even when both pours leave the viewport.
         board.items.push({id:"visible-track",kind:"track",layer:"Top",width:.4,points:[[-2,0],[2,0]]});
-        board.sourcePourSignature = AtriumPCBPours.signature(board,defs);
+        board.sourcePourSignature = WafflePCBPours.signature(board,defs);
         for (const [w,h,flipped] of [[360,256,false],[842,717,true]]) {
           stage.style.width = w+"px"; stage.style.height = h+"px";
           GPU().release(I); view.invalidate();
@@ -1251,14 +1251,14 @@ globalThis.atriumGpuPixels = async function (o = {}) {
           const mixedAt = offset => paint(offset,0,10,flipped,"GND");
           const dormant = mixedAt(0);
           const backing = dormant.image.width * dormant.image.height * 4;
-          const cap = globalThis.__atriumGpuCapMB;
+          const cap = globalThis.__waffleGpuCapMB;
           let pressured;
           try {
-            globalThis.__atriumGpuCapMB = (dormant.memory + backing - 1) / 1048576;
+            globalThis.__waffleGpuCapMB = (dormant.memory + backing - 1) / 1048576;
             pressured = mixedAt(0);
           } finally {
-            if (cap === undefined) delete globalThis.__atriumGpuCapMB;
-            else globalThis.__atriumGpuCapMB = cap;
+            if (cap === undefined) delete globalThis.__waffleGpuCapMB;
+            else globalThis.__waffleGpuCapMB = cap;
           }
           const returned = mixedAt(enteringCamera);
           const emptyAgain = mixedAt(0), retainedAgain = mixedAt(enteringCamera);
@@ -1306,8 +1306,8 @@ globalThis.atriumGpuPixels = async function (o = {}) {
     stage.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;width:360px;height:256px";
     canvas.style.cssText = "display:block;width:100%;height:100%";
     stage.append(canvas); document.body.append(stage);
-    const view = AtriumCanvas.create(canvas), I = view.internals(), P = AtriumPCBPours, {lod} = P;
-    const board = Atrium.sheet("pcb","Coverage display detail"), defs = new Map();
+    const view = WaffleCanvas.create(canvas), I = view.internals(), P = WafflePCBPours, {lod} = P;
+    const board = Waffle.sheet("pcb","Coverage display detail"), defs = new Map();
     const opacity = PCB.opacity.track, enabled = lod.enabled, dpr = Math.min(4,Math.max(1,devicePixelRatio));
     const rect = (x,y,w,h) => [[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
     // shift moves the whole copper: each pass below has copper of its own. The pour engine keeps a
@@ -1394,7 +1394,7 @@ globalThis.atriumGpuPixels = async function (o = {}) {
     stage.append(canvas); document.body.append(stage);
     // Keep this diagnostic's repeated readbacks on one Canvas2D raster backend.
     canvas.getContext("2d",{willReadFrequently:true});
-    const board = Atrium.sheet("pcb", "Ordered text bands"), view = AtriumCanvas.create(canvas), I = view.internals();
+    const board = Waffle.sheet("pcb", "Ordered text bands"), view = WaffleCanvas.create(canvas), I = view.internals();
     const part = {id:"band-part",kind:"part",def:"band-footprint",layer:"Top",x:0,y:0,showRef:false};
     const track = {id:"band-track",kind:"track",layer:"Top",width:.4,points:[[-4,4],[4,4]]};
     const visible = {kind:"text",layer:"Top",x:0,y:0,text:"Occupied",size:1.2,width:.13};
@@ -1441,7 +1441,7 @@ globalThis.atriumGpuPixels = async function (o = {}) {
       ref.width=canvas.width; ref.height=canvas.height;
       const ctx = ref.getContext("2d",{willReadFrequently:true}), k = view.scale()*dpr;
       ctx.setTransform(k,0,0,k,ref.width/2,ref.height/2);
-      AtriumPCBDraw.drawKeepout(ctx,hairline,{scale:view.scale(),ink:"#ff0000"});
+      WafflePCBDraw.drawKeepout(ctx,hairline,{scale:view.scale(),ink:"#ff0000"});
       const ink = ctx.getImageData(ref.width-2,0,2,ref.height).data.some((value,index) => index%4===3 && value!==0);
       const emptyBands = readsImageData ? "true" : "false,true";
       const croppedText = occupied.uploads.some(row => row.cropped && row.ink);
@@ -1470,8 +1470,8 @@ globalThis.atriumGpuPixels = async function (o = {}) {
     stage.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;width:300px;height:220px";
     canvas.style.cssText = "display:block;width:100%;height:100%";
     stage.append(canvas); document.body.append(stage);
-    const ctx = canvas.getContext("2d",{willReadFrequently:true}), view = AtriumCanvas.create(canvas), I = view.internals();
-    const board = Atrium.sheet("pcb","Pad caption bounds"), scale = 22;
+    const ctx = canvas.getContext("2d",{willReadFrequently:true}), view = WaffleCanvas.create(canvas), I = view.internals();
+    const board = Waffle.sheet("pcb","Pad caption bounds"), scale = 22;
     board.outline = [[-15,-12],[15,-12],[15,12],[-15,12]];
     const part = (id,x,y,angle,mirror,number,net) => ({
       id,kind:"part",def:id,layer:mirror?"Bottom":"Top",x,y,angle,mirror,showRef:false,showValue:false,pinNets:{[number]:net}
@@ -1494,7 +1494,7 @@ globalThis.atriumGpuPixels = async function (o = {}) {
     if (!gl) { view.dispose(); stage.remove(); failLifecycle(name,"no GPU drawing context"); return; }
     const upload = gl.texSubImage2D, fillText = ctx.fillText;
     let full = false, uploads, captions;
-    const webKitGTK = AtriumCanvas.webKitGTK();
+    const webKitGTK = WaffleCanvas.webKitGTK();
     try {
       ctx.fillText = function(text,x,y,...more) {
         if (captions) {
@@ -1560,8 +1560,8 @@ globalThis.atriumGpuPixels = async function (o = {}) {
     const canvas = document.createElement("canvas");
     canvas.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;width:257px;height:183px";
     document.body.append(canvas);
-    const view = AtriumCanvas.create(canvas), I = view.internals(), defs = new Map();
-    const doc = Atrium.sheet("pcb","Pan strip upload");
+    const view = WaffleCanvas.create(canvas), I = view.internals(), defs = new Map();
+    const doc = Waffle.sheet("pcb","Pan strip upload");
     doc.outline = [[-25,-16],[25,-16],[25,16],[-25,16]];
     doc.items = [
       {kind:"label",id:"east",layer:"Silk",x:10.2,y:1,size:1.4,width:.18,text:"Pgq"},
@@ -1666,15 +1666,15 @@ globalThis.atriumGpuPixels = async function (o = {}) {
   }
 
   async function drcMarkerPan() {
-    await AtriumLazy.need("AtriumDRCMarkers");
-    const board = Atrium.sheet("pcb", "DRC marker crossing the viewport edge"), defs = new Map();
+    await WaffleLazy.need("WaffleDRCMarkers");
+    const board = Waffle.sheet("pcb", "DRC marker crossing the viewport edge"), defs = new Map();
     const track = (id, x, y) => ({id,kind:"track",layer:"Top",width:.09,points:[[x-.12,y],[x+.12,y]]});
     // At this scale the one-CSS-pixel outline covers whole device pixels at DPR 1 and 2.
     const via = {id:"selected",kind:"via",layer:"Multi",x:21/32,y:175/32,diameter:.5,drill:.25};
     board.items = [track("strong",.04,6.02),track("visible",.74,6.7),via];
     board.outline = [[-3,-2],[25,-2],[25,16],[-3,16]];
     const findings = [{id:"strong",type:"width",at:[.04,6.02]}, {id:"visible",type:"width",warning:true,at:[.74,6.7]}];
-    const paint = AtriumDRCMarkers.overlay(board,defs,findings);
+    const paint = WaffleDRCMarkers.overlay(board,defs,findings);
     let damage = [];
     const trace = (ctx, frame) => { damage = frame.damageRects || []; paint(ctx, frame); };
     trace.panDamage = paint.panDamage;
@@ -1685,7 +1685,7 @@ globalThis.atriumGpuPixels = async function (o = {}) {
       const canvas = document.createElement("canvas");
       canvas.style.cssText = "display:block;width:384px;height:192px";
       stage.append(canvas);
-      return AtriumCanvas.create(canvas);
+      return WaffleCanvas.create(canvas);
     };
     const view = make(), exact = make();
     const opts = {editorPane:true,grid:false,origin:false,showUnrouted:false,netNames:false,
@@ -1731,7 +1731,7 @@ globalThis.atriumGpuPixels = async function (o = {}) {
         return {left,rects,maxAlpha,core,strokeErrors,clearErrors};
       });
       const zoom = [false,true].map(flipped => {
-        const gpu = GPU(), drc = AtriumDRCMarkers, I = view.internals();
+        const gpu = GPU(), drc = WaffleDRCMarkers, I = view.internals();
         const ink = v => {
           const {ctx,canvas} = v.internals();
           return ctx.getImageData(0,0,canvas.width,canvas.height).data;
@@ -1904,7 +1904,7 @@ globalThis.atriumGpuPixels = async function (o = {}) {
       const c = document.createElement("canvas"), [w,h] = sizes.smaller.css;
       c.style.cssText = "position:fixed;left:-10000px;top:0;display:block;width:" + w + "px;height:" + h + "px";
       document.body.append(c);
-      const exact = AtriumCanvas.create(c), [doc,defs,opts] = smaller.input;
+      const exact = WaffleCanvas.create(c), [doc,defs,opts] = smaller.input;
       try {
         exact.restoreCamera(smaller.camera);
         const cpu = {...opts, noReuse:true, editorPane:false};
@@ -1928,7 +1928,7 @@ globalThis.atriumGpuPixels = async function (o = {}) {
 
   if (wholeSuite && !o.fault) {
     try {
-      await AtriumLazy.need("AtriumBoardShapeAuthoring");
+      await WaffleLazy.need("WaffleBoardShapeAuthoring");
       const profiles = out.boardProfile = probeBoardProfile(GPU());
       if (Object.values(profiles).some(coverage => coverage.some(match => !match)))
         out.failures.push("nested board profile: " + JSON.stringify(profiles));
@@ -1952,13 +1952,13 @@ globalThis.atriumGpuPixels = async function (o = {}) {
     try { out.firstPourLayer = probeFirstPourLayer(GPU()); }
     catch (e) { out.failures.push("GPU first pour layer: " + e.message); }
     try {
-      await AtriumLazy.need("AtriumPCBNetLabels");
+      await WaffleLazy.need("WafflePCBNetLabels");
       out.netLabelScope = probeNetLabelScope(GPU());
     } catch (e) { out.failures.push("Net label viewport scope: " + e.message); }
   }
   if (wholeSuite && !o.fault) {
     try {
-      const P = AtriumPCBPours, project = Atrium.project("Mutable stored copper"), d = project.documents.find(doc => doc.kind === "pcb");
+      const P = WafflePCBPours, project = Waffle.project("Mutable stored copper"), d = project.documents.find(doc => doc.kind === "pcb");
       const rect = (x,y,w,h) => [[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
       // Preserve selection of antialiased masks on high-density backings.
       const area = x => P.region([rect(x,3,6,6), Array.from({length:192}, (_,i) => {
@@ -1973,7 +1973,7 @@ globalThis.atriumGpuPixels = async function (o = {}) {
         const c=GPU().composite();return c.getContext("2d").getImageData(0,0,c.width,c.height).data;};
       GPU().enable(true);const before=paint();
       h.edit(()=>{Object.assign(regs[0],area(12));Object.assign(regs[1],solid(22));});
-      globalThis.AtriumUndoStore?.sync();const after=paint(),uploaded=GPU().stats().coverageUpload;
+      globalThis.WaffleUndoStore?.sync();const after=paint(),uploaded=GPU().stats().coverageUpload;
       paint();const repeated=GPU().stats().coverageUpload;
       act("undo");const undoBytes=differentBytes(before,paint());
       act("redo");const redoBytes=differentBytes(after,paint());
@@ -1999,7 +1999,7 @@ globalThis.atriumGpuPixels = async function (o = {}) {
         });
         PCB.setOpacity("track",.5);
         v.restoreCamera({...v.camera(),cx:16,cy:9,scale:4/window.devicePixelRatio});
-        globalThis.AtriumUndoStore?.sync();P.release([region],[]);v.invalidate();
+        globalThis.WaffleUndoStore?.sync();P.release([region],[]);v.invalidate();
         const exact=paint(),version=detail.version,render=v.render;
         // Capture this exact view again once display detail is ready. A scheduled editor paint
         // with different visibility options would replace the texture for an unrelated reason.
@@ -2031,13 +2031,13 @@ globalThis.atriumGpuPixels = async function (o = {}) {
       }
     } catch (e) { out.failures.push("stroke probes: " + e.message); }
   }
-  if (o.fault) { delete globalThis.__atriumGpuFault; GPU().reset(); }
+  if (o.fault) { delete globalThis.__waffleGpuFault; GPU().reset(); }
   return out;
 };
 
 // Keep the browser visible so the editor itself has to suppress redraws while covered.
 async function gpuPowerVisibility(host, gpu, wait, until) {
-  const power = globalThis.AtriumPower, {canvas, view} = host.panes().find(pane => pane.active);
+  const power = globalThis.WafflePower, {canvas, view} = host.panes().find(pane => pane.active);
   const viewState = view.internals();
   const surface = () => {
     const candidate = canvas.previousElementSibling;
@@ -2117,7 +2117,7 @@ async function gpuPowerVisibility(host, gpu, wait, until) {
     // Cold setup runs in browser idle time. One default idle deadline is already 2 s,
     // and the renderer waits for a real idle slice if that deadline expires during input.
     const coldDrawn = await until(shown, 120);
-    const hint = globalThis.AtriumPrefs?.get?.("display.renderer") === "gpu" ? "high-performance" : "low-power";
+    const hint = globalThis.WafflePrefs?.get?.("display.renderer") === "gpu" ? "high-performance" : "low-power";
     const fresh = contexts[made];
     const coldResumed = coldDrawn && contexts.length === made + 1 && fresh?.created && !fresh.covered && fresh.hint === hint;
     return {
@@ -2138,7 +2138,7 @@ function gpuEmptyBandPan(GPU) {
   canvas.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;width:324px;height:240px";
   document.body.append(canvas);
   canvas.getContext("2d", {willReadFrequently:true});
-  const view = AtriumCanvas.create(canvas), I = view.internals(), board = Atrium.sheet("pcb", "Empty band during pan");
+  const view = WaffleCanvas.create(canvas), I = view.internals(), board = Waffle.sheet("pcb", "Empty band during pan");
   const part = {id:"pan-part",kind:"part",def:"pan-footprint",layer:"Top",x:0,y:0,showRef:false};
   const visible = {kind:"text",layer:"Top",x:0,y:0,text:"A",size:1.2,width:.13};
   const outside = {kind:"text",layer:"Mechanical 15",x:35,y:-2,text:"Refill",size:1.3,width:.16,angle:37,align:"center"};
@@ -2188,7 +2188,7 @@ function gpuEmptyBandPan(GPU) {
         pan(-570);
         const jumpMatches = afterRefill === GPU.composite(I)?.toDataURL();
         const layerBytes = canvas.width * canvas.height * 4;
-        const gtk = AtriumCanvas.webKitGTK();
+        const gtk = WaffleCanvas.webKitGTK();
         const validJump = jumpMatches && jumpBytes > 0 && (!gtk || jumpBytes < layerBytes / 4);
         return {...result,refilled,restored,clearedInk,beforeRefill,afterRefill,jumpBytes,jumpMatches,validJump};
       } finally { gl.clearBufferfv = clear; }
@@ -2203,8 +2203,8 @@ function gpuEarlySettle(GPU) {
   canvas.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;width:320px;height:200px";
   document.body.append(canvas);
   canvas.getContext("2d", {willReadFrequently:true});
-  const view = AtriumCanvas.create(canvas), I = view.internals(), defs = new Map();
-  const doc = Atrium.sheet("pcb", "Early zoom settle");
+  const view = WaffleCanvas.create(canvas), I = view.internals(), defs = new Map();
+  const doc = Waffle.sheet("pcb", "Early zoom settle");
   doc.outline = [[-25,-16],[25,-16],[25,16],[-25,16]];
   doc.items.push({kind:"label",id:"legend",layer:"Silk",x:-5,y:0,size:3,text:"Silk"},
     {kind:"track",id:"track",layer:"Top",width:.8,points:[[-10,6],[10,6]]});
@@ -2256,8 +2256,8 @@ function gpuZoomOutGesture(GPU, mode = "") {
   canvas.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;width:320px;height:200px";
   document.body.append(canvas);
   canvas.getContext("2d", {willReadFrequently:true});
-  const view = AtriumCanvas.create(canvas), I = view.internals(), defs = new Map();
-  const doc = Atrium.sheet("pcb", "Continuous zoom out");
+  const view = WaffleCanvas.create(canvas), I = view.internals(), defs = new Map();
+  const doc = Waffle.sheet("pcb", "Continuous zoom out");
   doc.outline = [[-160,-100],[160,-100],[160,100],[-160,100]];
   for (let x = -150; x <= 150; x += 25) for (let y = -100; y <= 100; y += 20)
     doc.items.push({kind:"label",id:`l${x},${y}`,layer:"Silk",x,y,size:4,width:.5,text:"SILK"});
@@ -2275,9 +2275,9 @@ function gpuZoomOutGesture(GPU, mode = "") {
     const withCamera = I.withCamera;
     let attempts = 0, capMB = null;
     I.withCamera = function (...a) { attempts++; if (mode === "throw") throw Error("injected wide build failure"); return withCamera.apply(this, a); };
-    if (mode === "cap") globalThis.__atriumGpuCapMB = capMB = +((start.gpuBytes + start.backingBytes + canvas.width * canvas.height * 2) / 1048576).toFixed(6);
+    if (mode === "cap") globalThis.__waffleGpuCapMB = capMB = +((start.gpuBytes + start.backingBytes + canvas.width * canvas.height * 2) / 1048576).toFixed(6);
     try { for (let i = 0; i < steps; i++) { view.zoom(.9); view.moving(); view.render(doc, defs, opts); } }
-    finally { I.withCamera = withCamera; if (mode === "cap") delete globalThis.__atriumGpuCapMB; }
+    finally { I.withCamera = withCamera; if (mode === "cap") delete globalThis.__waffleGpuCapMB; }
     const after = GPU.resourceCounters(I), alive = !!after && GPU.status(I).renderer === "gpu";
     if (mode) {
       const frames = after ? after.frames - before.frames : 0;
@@ -2312,15 +2312,15 @@ async function gpuTerminalOverlay(GPU) {
   canvas.style.cssText = "position:fixed;left:0;top:0;width:320px;height:220px";
   document.body.append(canvas);
   canvas.getContext("2d",{willReadFrequently:true});
-  const view = AtriumCanvas.create(canvas), I = view.internals();
-  const board = Atrium.sheet("pcb","Exact settle overlay"), defs = new Map();
+  const view = WaffleCanvas.create(canvas), I = view.internals();
+  const board = Waffle.sheet("pcb","Exact settle overlay"), defs = new Map();
   const rect = (l,t,r,b) => [[l,t],[r,t],[r,b],[l,b]];
   board.outline = rect(-30,-20,30,20);
   board.items.push({kind:"label",id:"silk",layer:"Silk",x:-6,y:-2,text:"LABEL",size:1},
     {kind:"track",id:"track",layer:"Top",points:[[-7,-4],[6,-4]],width:.6},
     {kind:"via",id:"via",layer:"Multi",x:8,y:-4,diameter:1,drill:.4,fromLayer:"Top",toLayer:"Bottom"});
-  board.pcbDrawing = {pours:[AtriumPCBPours.region([rect(-8,0,9,8),rect(-2,2,2,2.02)],"Top","GND")]};
-  board.sourcePourSignature = AtriumPCBPours.signature(board,defs);
+  board.pcbDrawing = {pours:[WafflePCBPours.region([rect(-8,0,9,8),rect(-2,2,2,2.02)],"Top","GND")]};
+  board.sourcePourSignature = WafflePCBPours.signature(board,defs);
   const marker = g => {
     g.save(); g.setTransform(1,0,0,1,0,0); g.fillStyle = "#ff00ff"; g.fillRect(11,11,5,5); g.restore();
   };
@@ -2366,8 +2366,8 @@ function gpuViewportScope(GPU) {
   canvas.style.cssText = "display:block;width:320px;height:200px";
   surface.append(canvas);
   document.body.append(surface);
-  const view = AtriumCanvas.create(canvas), I = view.internals();
-  const doc = Atrium.sheet("pcb", "Viewport test"), defs = new Map();
+  const view = WaffleCanvas.create(canvas), I = view.internals();
+  const doc = Waffle.sheet("pcb", "Viewport test"), defs = new Map();
   const left = {id: "scope-left", kind: "label", x: 20, y: 10, size: 3, text: "Left", layer: "Silk"};
   const right = {...left, id: "scope-right", x: 77, text: "Right"};
   const track = {id: "scope-track", kind: "track", layer: "Top", width: .8, points: [[0, 16], [110, 16]]};
@@ -2409,12 +2409,12 @@ function gpuViewportScope(GPU) {
 }
 
 async function probeLayerPlan(GPU, observe, checkReuse = true) {
-  const canvas = document.createElement("canvas"), PCB = AtriumPCBAppearance, P = AtriumPCBPours;
+  const canvas = document.createElement("canvas"), PCB = WafflePCBAppearance, P = WafflePCBPours;
   canvas.style.cssText = "position:absolute;left:-1000px;top:0;width:312px;height:192px";
   document.body.append(canvas);
   canvas.getContext("2d", {willReadFrequently:true});
-  const view = AtriumCanvas.create(canvas), I = view.internals(), defs = new Map(), enabled = GPU.enabled();
-  const board = Atrium.sheet("pcb", "Layer order"), rect = (a,b,c,d) => [[a,b],[c,b],[c,d],[a,d]];
+  const view = WaffleCanvas.create(canvas), I = view.internals(), defs = new Map(), enabled = GPU.enabled();
+  const board = Waffle.sheet("pcb", "Layer order"), rect = (a,b,c,d) => [[a,b],[c,b],[c,d],[a,d]];
   const graphic = (id, layer, a, b, c, d) => ({kind:"graphic", id, layer, fill:true, closed:true, points:rect(a,b,c,d)});
   const label = (id, layer, x, y) => ({kind:"label", id, layer, x, y, size:1.8, text:"T28"});
   const track = (id, layer, y) => ({kind:"track", id, layer, width:1, points:[[0,y],[120,y]]});
@@ -2505,15 +2505,15 @@ async function probeLayerPlan(GPU, observe, checkReuse = true) {
 }
 
 function probeFirstPourLayer(GPU, compare = true) {
-  const canvas = document.createElement("canvas"), P = AtriumPCBPours, PCB = AtriumPCBAppearance;
+  const canvas = document.createElement("canvas"), P = WafflePCBPours, PCB = WafflePCBAppearance;
   canvas.style.cssText = "position:absolute;left:-1000px;top:0;width:320px;height:192px";
   document.body.append(canvas);
   canvas.getContext("2d", {willReadFrequently:true});
-  const view = AtriumCanvas.create(canvas), I = view.internals(), defs = new Map(), enabled = GPU.enabled();
-  const live = globalThis.AtriumPolygonPour, animation = globalThis.AtriumPourAnim;
+  const view = WaffleCanvas.create(canvas), I = view.internals(), defs = new Map(), enabled = GPU.enabled();
+  const live = globalThis.WafflePolygonPour, animation = globalThis.WafflePourAnim;
   const rect = (l,t,r,b) => [[l,t],[r,t],[r,b],[l,b]];
   const fresh = P.region([rect(4,4,33,20)],"Inner 1","GND"), previous = P.region([rect(2,2,7,20)],"Bottom","GND");
-  const board = Atrium.sheet("pcb", "First visible copper layer");
+  const board = Waffle.sheet("pcb", "First visible copper layer");
   const top = {kind:"track",id:"foreground",layer:"Top",width:2,points:[[6,15],[31,15]]};
   const text = {kind:"label",id:"buried-text",layer:"Inner 2",x:9,y:8,size:3,text:"INNER",justify:"left"};
   const mech = ["Mechanical A","Mechanical B"].map((layer,i)=>({kind:"graphic",id:"mechanical"+i,layer,fill:true,points:rect(2+i,21,8+i,23)}));
@@ -2523,9 +2523,9 @@ function probeFirstPourLayer(GPU, compare = true) {
   board.outline = rect(0,0,37,24);
   view.restoreCamera({cx:18,cy:12,scale:8,referenceScale:8});
   let showing = false, list;
-  globalThis.AtriumPolygonPour = {...live, displayState: (doc,...rest)=>doc===board?"source":live?.displayState?.(doc,...rest),
+  globalThis.WafflePolygonPour = {...live, displayState: (doc,...rest)=>doc===board?"source":live?.displayState?.(doc,...rest),
     displayPours: (doc,...rest)=>doc===board?list:live?.displayPours?.(doc,...rest)};
-  globalThis.AtriumPourAnim = {...animation, active: doc=>doc===board?showing:!!animation?.active?.(doc)};
+  globalThis.WafflePourAnim = {...animation, active: doc=>doc===board?showing:!!animation?.active?.(doc)};
   const counts = () => {
     const s = GPU.stats(I);
     return [s.layerPassBuilds || 0,s.layerBandBuilds || 0,s.layerPourPassBuilds || 0];
@@ -2614,8 +2614,8 @@ function probeFirstPourLayer(GPU, compare = true) {
     results.tiedVisibility = tied;
     return results;
   } finally {
-    globalThis.AtriumPolygonPour = live;
-    globalThis.AtriumPourAnim = animation;
+    globalThis.WafflePolygonPour = live;
+    globalThis.WafflePourAnim = animation;
     GPU.release(I);
     GPU.enable(enabled);
     canvas.remove();
@@ -2628,21 +2628,21 @@ function probeNetLabelScope(GPU) {
   canvas.style.cssText = "display:block;width:360px;height:216px";
   surface.append(canvas);
   document.body.append(surface);
-  const view = AtriumCanvas.create(canvas), I = view.internals(), enabled = GPU.enabled();
-  const doc = Atrium.sheet("pcb", "Net label viewport");
-  const def = AtriumParts.catalogue.find(part => part.id === "std-r"), defs = new Map([[def.id, def]]);
+  const view = WaffleCanvas.create(canvas), I = view.internals(), enabled = GPU.enabled();
+  const doc = Waffle.sheet("pcb", "Net label viewport");
+  const def = WaffleParts.catalogue.find(part => part.id === "std-r"), defs = new Map([[def.id, def]]);
   const leftTrack = {id:"scope-left-track", kind:"track", layer:"Top", width:2, net:"LEFT", points:[[0,15],[42,15]]};
   const rightTrack = {...leftTrack, id:"scope-right-track", net:"RIGHT", points:[[44,15],[80,15]]};
   const part = {id:"scope-obstacle", kind:"part", def:def.id, x:19, y:8, angle:0, showRef:false};
   doc.items.push(leftTrack, rightTrack, part);
   doc.outline = [[0,0],[80,0],[80,28],[0,28]];
-  const P = AtriumPCBPours;
+  const P = WafflePCBPours;
   doc.pcbDrawing = {pours:[P.region([doc.outline], "Top", "GND")]};
   const stamp = () => { doc.sourcePourSignature = P.signature(doc, defs); };
   const opts = {editorPane:true, noReuse:true, grid:false, origin:false, showUnrouted:false};
-  const create = AtriumSpatial.create, result = {};
+  const create = WaffleSpatial.create, result = {};
   let viewportQueries = 0;
-  AtriumSpatial.create = (...args) => {
+  WaffleSpatial.create = (...args) => {
     const index = create(...args), query = index.query;
     index.query = box => {
       if (I.artworkViewport().every((edge, i) => edge === box[i])) viewportQueries++;
@@ -2682,7 +2682,7 @@ function probeNetLabelScope(GPU) {
     if (JSON.stringify(result.gpu) !== JSON.stringify(result["2d"])) throw Error("Renderer label plans differ");
     return result;
   } finally {
-    AtriumSpatial.create = create;
+    WaffleSpatial.create = create;
     GPU.release(I);
     GPU.enable(enabled);
     surface.remove();

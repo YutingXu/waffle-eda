@@ -9,7 +9,7 @@
   const jobs=new Map(), latest=new Map(), dispatchTurns=new Map();
   const cancelled=()=>Object.assign(Error("The design request was cancelled."),{name:"AbortError"});
   const historyLimit=8192;
-  const store=G.AtriumUndoStore=Object.freeze({
+  const store=G.WaffleUndoStore=Object.freeze({
     root:()=>project,
     outer:()=>metadata,
     libraryVersion:()=>library,
@@ -151,7 +151,7 @@
   }
   function loadCompiler() {
     load("workers/design-query-worker-modules.js");
-    load(...G.AtriumDesignQueryWorkerModules.map(([,file])=>file.slice(3)));
+    load(...G.WaffleDesignQueryWorkerModules.map(([,file])=>file.slice(3)));
   }
   function loadRules() {
     loadModel();loadCompiler();
@@ -164,19 +164,19 @@
   async function creepageEvidence(_operation, {docId, locale, catalogue}, {project,signal}) {
     const board=documents.get(docId)?.doc;
     if (board?.kind!=="pcb") throw Error("The board is no longer loaded.");
-    const I=G.AtriumI18n;
+    const I=G.WaffleI18n;
     if (locale!==I.locale()) {
       if (catalogue) I.add(locale,catalogue);
       await I.setLocale(locale);
     }
     if (signal.aborted) throw cancelled();
-    return G.AtriumCreepage.voltages(project,board).evidence();
+    return G.WaffleCreepage.voltages(project,board).evidence();
   }
   function handler(operation,args) {
     if (operation==="eco-compare") {
       loadModel();
       load("checks/net-intent.js","core/signals.js","library/component-match.js","schematic/eco.js","checks/eco-findings.js","schematic/eco-worker.js");
-      return G.AtriumECOWorker;
+      return G.WaffleECOWorker;
     }
     if (operation==="pcb-creepage-evidence") {
       loadModel();
@@ -186,7 +186,7 @@
     }
     if (operation.startsWith("find-")) {
       load("editor/find-replace.js","editor/find-worker.js");
-      return G.AtriumFindWorker;
+      return G.WaffleFindWorker;
     }
     if (operation.startsWith("query-")) {
       if (operation==="query-fields") {
@@ -198,7 +198,7 @@
         if (operation==="query-selection") load("editor/nav-common.js","editor/crossprobe.js");
       }
       load("checks/design-query-worker.js");
-      return G.AtriumDesignQueryWorker;
+      return G.WaffleDesignQueryWorker;
     }
     if (operation.startsWith("schematic-")) {
       loadModel();
@@ -218,7 +218,7 @@
         }
       }
       load("schematic/schematic-worker.js");
-      return G.AtriumSchematicWorker;
+      return G.WaffleSchematicWorker;
     }
     throw Error("Unknown design worker operation.");
   }

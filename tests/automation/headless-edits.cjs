@@ -5,7 +5,7 @@ const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of ["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "stackup", "viastack", "hdi",
   "find-replace", "automation/legacy-command-contract", "commands-headless"])
   require(appFile(name + ".js"));
-const A = Atrium, H = AtriumCommandsHeadless;
+const A = Waffle, H = WaffleCommandsHeadless;
 
 // A rejected add_items batch leaves the existing item list intact.
 {
@@ -41,7 +41,7 @@ const A = Atrium, H = AtriumCommandsHeadless;
 
 // Without document_id, a command acts on the document that holds the given ids.
 {
-  const project = AtriumParts.example(), pcb = project.documents.find(d => d.kind === "pcb"), sch = project.documents.find(d => d.kind === "schematic");
+  const project = WaffleParts.example(), pcb = project.documents.find(d => d.kind === "pcb"), sch = project.documents.find(d => d.kind === "schematic");
   const j1 = pcb.items.find(i => i.kind === "part" && i.ref === "J1"), schematic = JSON.stringify(sch);
   const r = H.run(project, "find_replace", {query: "J1", replacement: "ZZ9", scope: "selection", ids: [j1.id]});
   assert.equal(r.replaced, 1);
@@ -58,19 +58,19 @@ const A = Atrium, H = AtriumCommandsHeadless;
   const pcb = project.documents.find(d => d.kind === "pcb");
   const args = {document_id: pcb.id, build_up: "2"};
   for (const layers of ["2", "4"]) {
-    pcb.stackup = {version: 1, layers: AtriumStackup.preset(layers).layers};
+    pcb.stackup = {version: 1, layers: WaffleStackup.preset(layers).layers};
     const before = JSON.stringify(project);
     assert.throws(() => H.run(project, "hdi_setup", args), /more copper layers/);
     assert.equal(JSON.stringify(project), before);
   }
-  pcb.stackup = {version: 1, layers: AtriumStackup.preset("6").layers};
+  pcb.stackup = {version: 1, layers: WaffleStackup.preset("6").layers};
   assert.equal(H.run(project, "hdi_setup", {...args, rules: false}).build_up, "2+2+2");
   assert.equal(H.run(project, "hdi_setup", {...args, build_up: "none"}).build_up, null);
   assert.equal(pcb.hdi, undefined);
 }
 
 async function sheetSyncRegression() {
-  const S = AtriumSchObjects, resistor = AtriumParts.catalogue.find(d => d.id === "std-r");
+  const S = WaffleSchObjects, resistor = WaffleParts.catalogue.find(d => d.id === "std-r");
   for (const command of ["headless", "editor"]) {
     const project = A.project("Sheet sync", [resistor]), parent = project.documents[0];
     const child = A.sheet("schematic", "Child"), defs = new Map([[resistor.id, resistor]]);
@@ -85,7 +85,7 @@ async function sheetSyncRegression() {
     child.items.push(part, S.make("port", [0, 0], {text:"A", io:"output"}),
       {id:"child-wire", kind:"wire", points:[[0, 0], pin]},
       S.make("port", [0, 10], {text:"LONG_PORT_NAME_THAT_WIDENS", io:"output"}));
-    const net = () => AtriumHierarchy.compile(project, {defs, scope:"hierarchical"}).netOf(child.id, part.id, "1");
+    const net = () => WaffleHierarchy.compile(project, {defs, scope:"hierarchical"}).netOf(child.id, part.id, "1");
     assert.equal(net(), "KEEP");
     if (command === "headless") {
       const result = H.run(project, "sync_sheet_entries", {document_id:parent.id, id:symbol.id});
@@ -108,7 +108,7 @@ async function sheetSyncRegression() {
   const panel = {...A.sheet("panel", "Panel1"), panel: {board: pcb.id}};
   const drawing = {...A.sheet("drawing", "Drawing1"), drawing: {board: pcb.id}};
   project.documents.push(child, panel, drawing);
-  sch.items.push(AtriumSchObjects.make("sheetsymbol", [0, 0], {w: 10, h: 10, name: "U_CHILD", sheet: child.id, entries: []}));
+  sch.items.push(WaffleSchObjects.make("sheetsymbol", [0, 0], {w: 10, h: 10, name: "U_CHILD", sheet: child.id, entries: []}));
   assert.throws(() => H.run(project, "delete_document", {document_id: child.id}), /Schematic/);
   assert.throws(() => H.run(project, "delete_document", {document_id: pcb.id}), /panel Panel1/);
   H.run(project, "delete_document", {document_id: panel.id});

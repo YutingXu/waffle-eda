@@ -143,7 +143,7 @@ module.exports = async function noQuirks(browser) {
     const shortcut = (key, o = {}) => page.evaluate(([key, o]) => {
       const target = o.field ? Object.assign(document.createElement("input"), {type:"text"}) : document.body;
       const event = {key, metaKey:!!o.meta, ctrlKey:!!o.ctrl, altKey:!!o.alt, shiftKey:!!o.shift, target};
-      return AtriumShell.browserShortcut(event);
+      return WaffleShell.browserShortcut(event);
     }, [key, o]);
     const mac = await page.evaluate(() => /Mac/i.test(navigator.platform)), mod = mac ? {meta:true} : {ctrl:true};
     for (const key of ["r", "f", "g", "[", "]", "p", "s", "o", "l", "d", "j", "=", "-", "0"])
@@ -227,7 +227,7 @@ module.exports = async function noQuirks(browser) {
     await page.keyboard.press("ControlOrMeta+Shift+P");
     await page.waitForFunction(() => document.querySelector("dialog[open]:not(.sp-dialog), #palette[open]"));
     await page.keyboard.press("Escape");
-    await page.waitForFunction(() => !document.querySelector("dialog[open]:not(.sp-dialog), #palette[open]") && document.activeElement === AtriumNavHost.canvas());
+    await page.waitForFunction(() => !document.querySelector("dialog[open]:not(.sp-dialog), #palette[open]") && document.activeElement === WaffleNavHost.canvas());
     await noRing(page, "Escape from the command palette");
     // Tab still shows a ring.
     await page.locator('.work-menu[data-menu="file"] > summary').evaluate(node => node.focus());

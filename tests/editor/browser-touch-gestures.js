@@ -9,7 +9,7 @@ const {pathToFileURL} = require("node:url");
 
 // Find a blank point and a part whose centre picks it, both well inside the canvas.
 function targets() {
-  const h = AtriumNavHost, c = h.canvas(), r = c.getBoundingClientRect(), v = h.view();
+  const h = WaffleNavHost, c = h.canvas(), r = c.getBoundingClientRect(), v = h.view();
   const inside = ([x, y]) => x > 60 && y > 60 && x < r.width - 60 && y < r.height - 60;
   const pick = at => h.hit(c, r.left + at[0], r.top + at[1])?.item || null;
   let blank = null;
@@ -20,7 +20,7 @@ function targets() {
     }
   let part = null;
   for (const item of h.doc().items.filter(i => i.kind === "part" && !i.locked)) {
-    const box = AtriumNavCommon.itemBox(h.doc(), h.defs(), item);
+    const box = WaffleNavCommon.itemBox(h.doc(), h.defs(), item);
     if (!box) continue;
     const at = v.worldToScreen([(box[0]+box[2])/2, (box[1]+box[3])/2]);
     if (inside(at) && pick(at)?.id === item.id) { part = {id:item.id, at}; break; }
@@ -31,15 +31,15 @@ function targets() {
 async function checkDocument(page, kind) {
   const label = kind;
   await page.evaluate(kind => {
-    const h = AtriumNavHost, d = h.project().documents.find(d => d.kind === kind);
+    const h = WaffleNavHost, d = h.project().documents.find(d => d.kind === kind);
     h.selectDocument(d.id); h.setTool("select"); h.select([]); h.canvas().focus();
     if (d.kind === "pcb") h.act("fit"); // keep parts on screen
   }, kind);
-  await page.waitForFunction(kind => AtriumNavHost.doc().kind === kind && !globalThis.AtriumMotion?.active(), kind);
+  await page.waitForFunction(kind => WaffleNavHost.doc().kind === kind && !globalThis.WaffleMotion?.active(), kind);
   const cdp = await page.context().newCDPSession(page);
   const touch = (type, points) => cdp.send("Input.dispatchTouchEvent", {type, touchPoints:points.map(([id,x,y]) => ({id,x,y}))});
-  const state = () => page.evaluate(() => ({camera:AtriumNavHost.view().camera(), selection:AtriumNavHost.selection(),
-    drag:AtriumNavHost.drag()?.kind || null}));
+  const state = () => page.evaluate(() => ({camera:WaffleNavHost.view().camera(), selection:WaffleNavHost.selection(),
+    drag:WaffleNavHost.drag()?.kind || null}));
   const {origin, blank, part} = await page.evaluate(targets);
   assert.ok(blank, `${label}: a blank area to drag`);
   assert.ok(part, `${label}: a part to tap and drag`);
@@ -56,28 +56,28 @@ async function checkDocument(page, kind) {
   assert.deepEqual(panned.selection, [], `${label}: a one-finger drag selects nothing`);
   assert.equal(panned.camera.scale, before.camera.scale, `${label}: a one-finger drag does not zoom`);
   const shift = await page.evaluate(cam => {
-    const now = AtriumNavHost.view().camera();
+    const now = WaffleNavHost.view().camera();
     return Math.hypot((cam.cx-now.cx)*now.scale, (cam.cy-now.cy)*now.scale);
   }, before.camera);
   assert.ok(Math.abs(shift - Math.hypot(48, 32)) < 1.5, `${label}: the canvas follows the finger (${shift.toFixed(1)} px)`);
 
   // Two fingers pinch about their midpoint and never select.
-  const [mx, my] = at(blank), anchor = await page.evaluate(([x, y]) => AtriumNavHost.view().screenToWorld([x, y]), blank);
+  const [mx, my] = at(blank), anchor = await page.evaluate(([x, y]) => WaffleNavHost.view().screenToWorld([x, y]), blank);
   const pinchStart = await state();
   await touch("touchStart", [[1,mx-40,my],[2,mx+40,my]]);
   for (let i = 1; i <= 8; i++) await touch("touchMove", [[1,mx-40-i*5,my],[2,mx+40+i*5,my]]);
   await touch("touchEnd", []);
-  const pinched = await state(), still = await page.evaluate(w => AtriumNavHost.view().worldToScreen(w), anchor);
+  const pinched = await state(), still = await page.evaluate(w => WaffleNavHost.view().worldToScreen(w), anchor);
   assert.ok(Math.abs(pinched.camera.scale/pinchStart.camera.scale - 2) < .02, `${label}: spreading two fingers to twice the span zooms 2x`);
   assert.ok(Math.hypot(still[0]-blank[0], still[1]-blank[1]) < 1.5, `${label}: the pinch keeps the midpoint under the fingers`);
   assert.deepEqual(pinched.selection, [], `${label}: two fingers select nothing`);
   // Back to the first camera, where the part was found.
-  await page.evaluate(cam => { AtriumNavHost.view().restoreCamera(cam); AtriumNavHost.redraw(); }, before.camera);
+  await page.evaluate(cam => { WaffleNavHost.view().restoreCamera(cam); WaffleNavHost.redraw(); }, before.camera);
 
   // A tap selects the part; a one-finger drag on the selected part moves it, in one Undo step.
-  const [px, py] = at(part.at), item = id => page.evaluate(id => JSON.stringify(AtriumNavHost.doc().items.find(i => i.id === id)), id);
+  const [px, py] = at(part.at), item = id => page.evaluate(id => JSON.stringify(WaffleNavHost.doc().items.find(i => i.id === id)), id);
   await touch("touchStart", [[1,px,py]]); await touch("touchEnd", []);
-  await page.waitForFunction(id => AtriumNavHost.selection().includes(id), part.id);
+  await page.waitForFunction(id => WaffleNavHost.selection().includes(id), part.id);
   const original = await item(part.id), camera = (await state()).camera;
   await touch("touchStart", [[1,px,py]]);
   for (let i = 1; i <= 10; i++) await touch("touchMove", [[1,px+i*8,py+i*5]]);
@@ -86,11 +86,11 @@ async function checkDocument(page, kind) {
   assert.notEqual(JSON.stringify(dropped), original, `${label}: dragging a selected part with one finger moves it`);
   assert.deepEqual(after.camera, camera, `${label}: moving a part does not pan`);
   assert.deepEqual(after.selection, [part.id]);
-  await page.evaluate(() => AtriumNavHost.act("undo"));
+  await page.evaluate(() => WaffleNavHost.act("undo"));
   assert.equal(await item(part.id), original, `${label}: one Undo restores the part`);
 
   // The mouse still drags a selection rectangle from blank space.
-  await page.evaluate(() => AtriumNavHost.select([]));
+  await page.evaluate(() => WaffleNavHost.select([]));
   await page.mouse.move(bx, by); await page.mouse.down(); await page.mouse.move(bx+30, by+20, {steps:3});
   const box = await state();
   await page.mouse.up();
@@ -101,11 +101,11 @@ async function checkDocument(page, kind) {
 
 // The macOS host forwards touchscreen contacts that WebKit would report as a mouse (main.swift EditorWebView).
 async function checkHostTouches(page) {
-  await page.evaluate(() => { const h = AtriumNavHost; h.selectDocument(h.project().documents.find(d => d.kind === "schematic").id);
+  await page.evaluate(() => { const h = WaffleNavHost; h.selectDocument(h.project().documents.find(d => d.kind === "schematic").id);
     h.setTool("select"); h.select([]); });
   const {origin, blank} = await page.evaluate(targets);
   const result = await page.evaluate(async ([origin, blank]) => {
-    const h = AtriumNavHost, send = (phase, rows) => __waffleDirectTouch(phase, rows), frame = () => new Promise(requestAnimationFrame);
+    const h = WaffleNavHost, send = (phase, rows) => __waffleDirectTouch(phase, rows), frame = () => new Promise(requestAnimationFrame);
     const [x, y] = [origin[0]+blank[0], origin[1]+blank[1]], before = h.view().camera();
     const toolbar = document.querySelector("#doc-name")?.getBoundingClientRect();
     const declined = toolbar ? send("start", [[0, toolbar.left+4, toolbar.top+4]]) : false;
@@ -136,23 +136,23 @@ module.exports = async function touchGestures(browser) {
   try {
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-    await page.waitForFunction(() => !!globalThis.AtriumNavHost && AtriumNavHost.doc().kind === "pcb");
+    await page.waitForFunction(() => !!globalThis.WaffleNavHost && WaffleNavHost.doc().kind === "pcb");
     for (const kind of ["schematic", "pcb"]) await checkDocument(page, kind);
     await checkHostTouches(page);
     const ranking = await page.evaluate(() => {
-      const makeIndex = AtriumSpatial.create;
+      const makeIndex = WaffleSpatial.create;
       let queries = 0;
-      AtriumSpatial.create = (...args) => {
+      WaffleSpatial.create = (...args) => {
         const index = makeIndex(...args), query = index.query;
         index.query = function(box) { ++queries; return query.call(index, box); };
         return index;
       };
       try {
-        const view = AtriumCanvas.create(document.createElement("canvas")), defs = new Map();
+        const view = WaffleCanvas.create(document.createElement("canvas")), defs = new Map();
         view.restoreCamera({cx: 0, cy: 0, scale: 1, referenceScale: 1});
         const junction = (id, x, y) => ({id, kind: "junction", x, y});
         const probe = (kind, items, opts = {}) => {
-          const doc = Atrium.sheet(kind, kind);
+          const doc = Waffle.sheet(kind, kind);
           doc.items = [...items, junction("away", 40, 40)];
           view.hit(doc, defs, [0, 0], opts);
           const before = queries, hits = view.hits(doc, defs, [0, 0], opts).map(x => x.id);
@@ -171,7 +171,7 @@ module.exports = async function touchGestures(browser) {
             {layer: "Bottom", layerMode: "all", hidden: new Set(["Inner 1"])}),
           probe("schematic", Array.from({length: 9}, (_, n) => junction("j" + n, n * .3, 0))),
         ];
-      } finally { AtriumSpatial.create = makeIndex; }
+      } finally { WaffleSpatial.create = makeIndex; }
     });
     const expected = [["right", "left", "wire"], ["left", "wire"], ["bottom", "top"],
       Array.from({length: 8}, (_, n) => "j" + n)];

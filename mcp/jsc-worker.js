@@ -4,11 +4,11 @@
 // JavaScriptCore contexts that a process creates through the C API run without the JIT on
 // current macOS (about 5x slower on DRC and connectivity); the system `jsc` helper
 // (JavaScriptCore.framework/Helpers/jsc) has it. This script runs inside that helper and
-// serves the same calls as the in-process context: AtriumHeadless and AtriumBoardReport over
+// serves the same calls as the in-process context: WaffleHeadless and WaffleBoardReport over
 // the same app modules, with the same arguments and results.
 //
 // Protocol: one JSON line per call on stdin,
-//   {"modules": [file, ...], "entry": "AtriumHeadless", "parts": [file, ...], "out": file}
+//   {"modules": [file, ...], "entry": "WaffleHeadless", "parts": [file, ...], "out": file}
 // The first frame also carries an OS entropy seed for UUIDv7 generation.
 // The worker loads modules it has not loaded yet (in order, once each, into the global scope
 // as JSEvaluateScript does), reads each part file as UTF-8 text, calls entry(...parts) and

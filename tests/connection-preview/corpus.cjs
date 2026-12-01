@@ -3,7 +3,7 @@
 // process. Each endpoint's destinations must equal a fresh compiler's unions.
 const fs=require("node:fs"), path=require("node:path"), assert=require("node:assert/strict");
 for (const m of ["model","sch-objects","hierarchy","multichannel","sheet-connections","undo-store"]) require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const A=Atrium,H=AtriumHierarchy,S=AtriumSheetConnections,U=AtriumUndoStore;
+const A=Waffle,H=WaffleHierarchy,S=WaffleSheetConnections,U=WaffleUndoStore;
 const folder=process.argv[2]; if (!folder) throw Error("Pass the folder of read-only .waffle snapshots.");
 const id=(inst,item,entry)=>JSON.stringify([inst.id,item.id,entry?.id]);
 for(const f of fs.readdirSync(folder).filter(f=>f.endsWith(".waffle")).sort()) {

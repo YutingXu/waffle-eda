@@ -16,8 +16,8 @@ async function openNotebook(page) {
     name, (await fs.readFile(path.join(directory, name))).toString("base64"),
   ]));
   await page.evaluate(async ({manifest, sheet, members}) => {
-    const host = AtriumNavHost;
-    const [browser] = await AtriumLazy.need(["AtriumBrowserProject"]);
+    const host = WaffleNavHost;
+    const [browser] = await WaffleLazy.need(["WaffleBrowserProject"]);
     const files = new Map(members.map(([name, data]) => [name, Uint8Array.from(atob(data), char => char.charCodeAt(0))]));
     const folder = browser.create(manifest, files, {temporary:false});
     if (!await host.openFiles([{name:manifest, folderProject:folder}])) throw Error("The saved notebook did not open.");
@@ -28,7 +28,7 @@ async function openNotebook(page) {
 
 function cases(page) {
   const select = async id => page.evaluate(id => {
-    const host = AtriumNavHost;
+    const host = WaffleNavHost;
     if (!host.doc().items.some(item => item.id === id)) throw Error("No saved schematic item named " + id);
     host.select([id], id);
   }, id);
@@ -38,8 +38,8 @@ function cases(page) {
     return page.getByRole("dialog", {name:title, exact:true});
   };
   const run = async action => page.evaluate(async action => {
-    const host = AtriumNavHost, scripts = AtriumLazy.forAction(action, host.doc()?.kind);
-    if (scripts) await AtriumLazy.need(scripts);
+    const host = WaffleNavHost, scripts = WaffleLazy.forAction(action, host.doc()?.kind);
+    if (scripts) await WaffleLazy.need(scripts);
     void host.act(action);
   }, action);
 
@@ -48,12 +48,12 @@ function cases(page) {
   const reader = page.locator(".panel-datasheet");
   const openDatasheet = async () => {
     await page.evaluate(async () => {
-      AtriumPrefs.set("butter.datasheets", true);
-      await AtriumLazy.need("AtriumButterEditor");
+      WafflePrefs.set("butter.datasheets", true);
+      await WaffleLazy.need("WaffleButterEditor");
       const deadline = performance.now() + 4000;
-      while (!AtriumKeymap.command("butter.datasheets.reader") && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+      while (!WaffleKeymap.command("butter.datasheets.reader") && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
       // The command toggles the reader.
-      if (!document.querySelector(".panel-datasheet")?.getClientRects().length) AtriumKeymap.command("butter.datasheets.reader").run();
+      if (!document.querySelector(".panel-datasheet")?.getClientRects().length) WaffleKeymap.command("butter.datasheets.reader").run();
     });
     await reader.waitFor();
     if (await reader.locator(".docs-page img").first().isVisible()) return;
@@ -95,8 +95,8 @@ function cases(page) {
       const source = editor.getByRole("button", {name:"Open source page 1", exact:true});
       await source.waitFor();
       const datasheets = await page.evaluate(() => {
-        const before = AtriumPrefs.get("butter.datasheets");
-        AtriumPrefs.set("butter.datasheets", false);
+        const before = WafflePrefs.get("butter.datasheets");
+        WafflePrefs.set("butter.datasheets", false);
         return before;
       });
       try {
@@ -106,7 +106,7 @@ function cases(page) {
         assert.equal(await dialog.getByRole("spinbutton", {name:"Page", exact:true}).inputValue(), "1");
       } finally {
         // The handler has read the preference by now; the fixtures that follow use the reader.
-        await page.evaluate(value => AtriumPrefs.set("butter.datasheets", value), datasheets);
+        await page.evaluate(value => WafflePrefs.set("butter.datasheets", value), datasheets);
       }
     }},
     {name:"Configure a sheet symbol for placement on the saved schematic", async open() {
@@ -117,9 +117,9 @@ function cases(page) {
     }},
     {name:"Edit a full table from the notebook", async open() {
       await page.evaluate(async () => {
-        const host = AtriumNavHost, editor = await AtriumLazy.need("AtriumSheetWidgetEditor");
-        AtriumPrefs.set("butter.tables",true);
-        const table = AtriumSheetWidgets.make("table",[12,20]);
+        const host = WaffleNavHost, editor = await WaffleLazy.need("WaffleSheetWidgetEditor");
+        WafflePrefs.set("butter.tables",true);
+        const table = WaffleSheetWidgets.make("table",[12,20]);
         host.edit(() => host.doc().items.push(table),"Place table",[table]);
         host.select([table.id],table.id);
         editor.open(table.id,host);
@@ -128,19 +128,19 @@ function cases(page) {
       const dialog = page.getByRole("dialog",{name:"Edit table",exact:true});
       await dialog.getByRole("textbox",{name:"Cell contents or formula",exact:true}).waitFor();
     }, async finish() {
-      await page.evaluate(() => AtriumPrefs.set("butter.tables",false));
+      await page.evaluate(() => WafflePrefs.set("butter.tables",false));
     }},
     {name:"Manage the pins of a connector saved on the schematic", async open() {
       await run("dynamic-connector");
       await page.evaluate(async () => {
-        const host = AtriumNavHost, doc = host.doc(), project = host.project();
+        const host = WaffleNavHost, doc = host.doc(), project = host.project();
         const connector = doc.items.find(item => host.selection().includes(item.id) && item.kind === "part");
         const definition = project.library.find(def => def.id === connector?.def);
-        if (!AtriumDynamicSymbol.isDynamic(definition)) throw Error("The editor did not place a dynamic connector.");
+        if (!WaffleDynamicSymbol.isDynamic(definition)) throw Error("The editor did not place a dynamic connector.");
         const [left] = definition.dynamic.body;
         const tip = [connector.x + left, connector.y];
         host.edit(() => {
-          doc.items.push({id:Atrium.id(), kind:"wire", points:[[tip[0] - 5.08, tip[1]], tip]});
+          doc.items.push({id:Waffle.id(), kind:"wire", points:[[tip[0] - 5.08, tip[1]], tip]});
         }, "Wire the dynamic connector");
         if (definition.dynamic.pins.length !== 1) throw Error("The wire did not create a connector pin.");
         if (!await host.saveProject({all:true})) throw Error("The connector and wire were not saved.");
@@ -174,22 +174,22 @@ function cases(page) {
       await openDatasheet();
       // Only the desktop asset transport is substituted; the confirmation comes before any of it is used.
       await page.evaluate(() => {
-        if (!AtriumNavHost.folderProject()?.grant) throw Error("The notebook fixture is not an editable folder project.");
+        if (!WaffleNavHost.folderProject()?.grant) throw Error("The notebook fixture is not an editable folder project.");
         const refuse = async () => { throw Error("The geometry fixture does not embed files."); };
-        window.AtriumHost = {...window.AtriumHost, folderPickAsset:async () => null, folderStageAsset:refuse, folderDropAsset:refuse};
+        window.WaffleHost = {...window.WaffleHost, folderPickAsset:async () => null, folderStageAsset:refuse, folderDropAsset:refuse};
       });
       await button(reader, "More…").click();
       await page.getByRole("menuitem", {name:"Embed in project…", exact:true}).click();
       await button(page.getByRole("dialog", {name:"Embed datasheet", exact:true}), "Choose PDF…").waitFor();
     }, async finish() {
       await page.evaluate(() => {
-        for (const name of ["folderPickAsset", "folderStageAsset", "folderDropAsset"]) delete window.AtriumHost?.[name];
+        for (const name of ["folderPickAsset", "folderStageAsset", "folderDropAsset"]) delete window.WaffleHost?.[name];
       });
     }},
     {name:"Confirm downloading a datasheet that is not on this computer", async open() {
       await openDatasheet();
       await page.evaluate(() => {
-        const host = AtriumNavHost;
+        const host = WaffleNavHost;
         host.edit(() => {
           (host.project().datasheets ||= []).push({id:"018cc251-f400-7000-8000-0000000000ee", sha256:"0".repeat(63) + "1",
             byteLength:4096, title:"TPS7A20 regulator", version:"C", sourceURL:"https://www.ti.com/lit/ds/symlink/tps7a20.pdf"});

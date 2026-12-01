@@ -9,13 +9,13 @@
 // After an edit, a pan or a route the run samples half-second windows until CPU is back at idle.
 // ENERGY_ONLY=name,name runs a subset; ENERGY_SECONDS scales the idle windows (default 1).
 globalThis.__uiProbes = {run: async only => {
-  try { return "ENERGY " + JSON.stringify(await atriumEnergyProbe(only)); }
+  try { return "ENERGY " + JSON.stringify(await waffleEnergyProbe(only)); }
   catch (e) { return "JSERROR " + e.message + " " + e.stack; }
 }};
-async function atriumEnergyProbe(onlyText) {
+async function waffleEnergyProbe(onlyText) {
   const post = (op, a = {}) => webkit.messageHandlers.harness.postMessage({op, ...a});
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  const H = () => AtriumNavHost, cv = () => H().canvas();
+  const H = () => WaffleNavHost, cv = () => H().canvas();
   const act = a => window.dispatchEvent(new CustomEvent("atrium-command", {detail: a}));
   const note = text => post("note", {text});
   const only = new Set(String(onlyText || "").split(",").filter(Boolean));
@@ -37,7 +37,7 @@ async function atriumEnergyProbe(onlyText) {
   let posts = 0;
   {const W = globalThis.Worker; if (W) {globalThis.Worker = function(...a) {const w = new W(...a); workers.add(w); const pm = w.postMessage.bind(w); w.postMessage = (...m) => {if (census.on) posts++; return pm(...m);}; const t = w.terminate.bind(w); w.terminate = () => {workers.delete(w); t();}; return w;}; globalThis.Worker.prototype = W.prototype;}}
   // Work that is not a timer: jobs posted to workers in the window, and a Design Insights pass in flight.
-  const scene = () => ({workers: workers.size, posts, jsMs: +census.ms.toFixed(1), insights: !!globalThis.AtriumInsightsUI?.running?.(), anims: (document.getAnimations?.() || []).filter(a => a.playState === "running").map(a => (a.animationName || a.transitionProperty || "anim") + "@" + (a.effect?.target?.className || a.effect?.target?.tagName || "")).slice(0, 6),
+  const scene = () => ({workers: workers.size, posts, jsMs: +census.ms.toFixed(1), insights: !!globalThis.WaffleInsightsUI?.running?.(), anims: (document.getAnimations?.() || []).filter(a => a.playState === "running").map(a => (a.animationName || a.transitionProperty || "anim") + "@" + (a.effect?.target?.className || a.effect?.target?.tagName || "")).slice(0, 6),
     active: (document.activeElement?.tagName || "") + "." + (document.activeElement?.className || "")});
   const top = () => [...census.map].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, n]) => n + "× " + k);
 
@@ -63,7 +63,7 @@ async function atriumEnergyProbe(onlyText) {
       if (m.total.cpu < 1.5) {calm++; if (calm === 1) idleAt = t;} else {calm = 0; idleAt = null;}
     }
     census.on = false;
-    R.scenarios[name] = {visible: globalThis.AtriumPower?.visible?.(), interaction: +(tAct - t0).toFixed(0), timeToIdleMs: idleAt == null ? null : +(idleAt - tAct).toFixed(0), trail, fired: top()};
+    R.scenarios[name] = {visible: globalThis.WafflePower?.visible?.(), interaction: +(tAct - t0).toFixed(0), timeToIdleMs: idleAt == null ? null : +(idleAt - tAct).toFixed(0), trail, fired: top()};
     note(name + " time to idle " + R.scenarios[name].timeToIdleMs + " ms visible " + R.scenarios[name].visible + " trail " + trail.join(" ") + " fired " + R.scenarios[name].fired.slice(0, 4).join(" | "));
   }
 
@@ -71,20 +71,20 @@ async function atriumEnergyProbe(onlyText) {
   // A visible, focused window: WebKit's occlusion detection stays off (as ui.sh and frame.sh run), so the
   // page renders and its timers run as in a window on screen even when the display sleeps or the screen
   // is locked (an unattended run). It is turned on only for the background, occluded, minimised and
-  // hidden scenarios. AtriumPower is told the window is on screen to match.
-  const onScreen = () => globalThis.AtriumPower?.host?.({occluded: false});
+  // hidden scenarios. WafflePower is told the window is on screen to match.
+  const onScreen = () => globalThis.WafflePower?.host?.({occluded: false});
   await post("focusWindow"); onScreen();
   R.screen = await post("window", {act: "state"});
-  for (let n = 0; n < 100 && !globalThis.AtriumNavHost; n++) await wait(100);
+  for (let n = 0; n < 100 && !globalThis.WaffleNavHost; n++) await wait(100);
   document.querySelectorAll("dialog[open]").forEach(d => d.close());
   await settle(3000);
   // The small project is a saved one: the starter example opened from a file, as Finder opens it.
   {
-    if (!globalThis.AtriumParts) await AtriumLazy.need("AtriumParts");
-    const path = await post("openFile", {text: JSON.stringify(AtriumParts.example()), name: "Energy.waffle"});
-    for (let n = 0; n < 150 && globalThis.AtriumHost?.projectPath !== path; n++) await wait(100);
-    for (let n = 0; n < 100 && !globalThis.AtriumCollabLock?.manager?.(); n++) await wait(100);
-    R.saved = {path: globalThis.AtriumHost?.projectPath === path, collab: !!globalThis.AtriumCollabLock?.manager?.()};
+    if (!globalThis.WaffleParts) await WaffleLazy.need("WaffleParts");
+    const path = await post("openFile", {text: JSON.stringify(WaffleParts.example()), name: "Energy.waffle"});
+    for (let n = 0; n < 150 && globalThis.WaffleHost?.projectPath !== path; n++) await wait(100);
+    for (let n = 0; n < 100 && !globalThis.WaffleCollabLock?.manager?.(); n++) await wait(100);
+    R.saved = {path: globalThis.WaffleHost?.projectPath === path, collab: !!globalThis.WaffleCollabLock?.manager?.()};
     note("saved project " + JSON.stringify(R.saved));
     document.querySelectorAll("dialog[open]").forEach(d => d.close());
     await settle(3000);
@@ -105,9 +105,9 @@ async function atriumEnergyProbe(onlyText) {
   }
 
   // The big board, as frame-probes.js builds it (pours repoured once before measuring).
-  await AtriumLazy.need("AtriumRules"); await AtriumLazy.need("AtriumPCBDraw"); await AtriumLazy.need("AtriumRouter"); await AtriumLazy.need("AtriumCanvasFast");
-  const PP = AtriumPolygonPour, p = Atrium.project("Dense", AtriumParts.catalogue), old = p.documents.find(x => x.kind === "pcb");
-  const {d} = makeAtriumBenchmarkBoard(); p.documents = p.documents.map(x => x === old ? d : x);
+  await WaffleLazy.need("WaffleRules"); await WaffleLazy.need("WafflePCBDraw"); await WaffleLazy.need("WaffleRouter"); await WaffleLazy.need("WaffleCanvasFast");
+  const PP = WafflePolygonPour, p = Waffle.project("Dense", WaffleParts.catalogue), old = p.documents.find(x => x.kind === "pcb");
+  const {d} = makeWaffleBenchmarkBoard(); p.documents = p.documents.map(x => x === old ? d : x);
   let k = 0;
   for (const i of d.items) {if (i.kind === "part") i.pinNets = {"1": "N" + (k % 64), "2": "N" + ((k + 1) % 64)}; else if (i.kind !== "track") i.net = "N" + (k % 64); k++;}
   const rect = (a, b, c, e) => [[a, b], [c, b], [c, e], [a, e]];
@@ -126,7 +126,7 @@ async function atriumEnergyProbe(onlyText) {
   act("fit"); await settle(2500);
   for (let n = 0; n < 400 && PP.live?.busy; n++) await wait(50);
   await settle(3000);
-  R.liveMode = PP.live?.mode?.() ?? null; R.drcOnline = globalThis.AtriumDRCView?.enabled?.() ?? null;
+  R.liveMode = PP.live?.mode?.() ?? null; R.drcOnline = globalThis.WaffleDRCView?.enabled?.() ?? null;
   await measure("big.pcb.idle", 60);
   if (sch) { H().selectDocument(sch.id); act("fit"); await settle(3000); await measure("big.sch.idle", 20); await toIdle("big.sch.edit", async () => {const it = H().doc().items.find(i => i.kind === "part"); H().edit(() => {it.x += 10;});}); H().selectDocument(d.id); act("fit"); await settle(2500); }
 
@@ -134,8 +134,8 @@ async function atriumEnergyProbe(onlyText) {
   {const part = H().doc().items.find(i => i.kind === "part"); await toIdle("big.pcb.select", async () => H().select([part.id])); await measure("big.pcb.selection", 20); await measure("big.pcb.selection.later", 20); H().select([]); await settle(800);}
   {act("route"); const [x, y] = mid(); pev("pointermove", [x, y], {buttons: 0}); await settle(1500); await measure("big.pcb.toolArmed", 20); esc(); await settle(800);}
   {
-    await AtriumLazy.need("AtriumDRCView").catch(() => null);
-    const DV = globalThis.AtriumDRCView, was = DV?.enabled?.();
+    await WaffleLazy.need("WaffleDRCView").catch(() => null);
+    const DV = globalThis.WaffleDRCView, was = DV?.enabled?.();
     if (DV && !was) act("drc-online");
     await settle(1500);
     await toIdle("big.pcb.edit.drcOnline", async () => {const it = H().doc().items.find(i => i.kind === "via"); H().edit(() => {it.x += .2;});});
@@ -180,15 +180,15 @@ async function atriumEnergyProbe(onlyText) {
   }
   await toIdle("big.pcb.edit", async () => {const it = H().doc().items.find(i => i.kind === "via"); H().edit(() => {it.x += .2;});});
   // Efficiency mode Always (power.js): the same interactions, and idle.
-  if (globalThis.AtriumPower) {
-    R.powerState = AtriumPower.state();
-    AtriumPower.setMode("always"); await settle(10000);   // the switch restyles the page once
-    R.powerStateEfficient = AtriumPower.state();
+  if (globalThis.WafflePower) {
+    R.powerState = WafflePower.state();
+    WafflePower.setMode("always"); await settle(10000);   // the switch restyles the page once
+    R.powerStateEfficient = WafflePower.state();
     await measure("eff.big.pcb.idle", 20);
     {const part = H().doc().items.find(i => i.kind === "part"); await toIdle("eff.big.pcb.select", async () => H().select([part.id])); H().select([]); await settle(1500);}
     await toIdle("eff.big.pcb.edit", async () => {const it = H().doc().items.find(i => i.kind === "via"); H().edit(() => {it.x += .2;});});
     await toIdle("eff.big.pcb.panZoom", () => frames(10000, i => i % 120 < 60 ? wheel({deltaX: i % 60 < 30 ? 6 : -6, deltaY: i % 60 < 30 ? 4 : -4}) : wheel({deltaY: (i >> 3) % 2 ? 3 : -3, deltaMode: 1})));
-    AtriumPower.setMode("auto");
+    WafflePower.setMode("auto");
   }
   // Background, occluded, minimised, hidden: last, since with the screen locked (an unattended run) the
   // window stays occluded for WebKit once detection has been on.
@@ -196,7 +196,7 @@ async function atriumEnergyProbe(onlyText) {
     if (only.size && !only.has(name)) continue;
     await post("occlusionDetection", {on: true});
     const w = await post("window", {act: on}); await wait(1000);
-    await measure(name, 20, {window: w, power: globalThis.AtriumPower?.state?.()});
+    await measure(name, 20, {window: w, power: globalThis.WafflePower?.state?.()});
     await post("window", {act: off}); await post("occlusionDetection", {on: false}); await post("focusWindow"); onScreen(); await settle(2000);
   }
 

@@ -5,9 +5,9 @@
 const assert=require("node:assert/strict");
 require("../../app/core/model.js");require("../../app/library/parts.js");require("../../app/formats/import-link.js");require("../../app/checks/connectivity.js");
 require("../../app/editor/nav-common.js");require("../../app/editor/crossprobe.js");require("../../app/editor/editor-motion.js");require("../../app/project/split-follow.js");
-const A=Atrium,C=AtriumNavCommon,X=AtriumCrossProbe,F=AtriumSplitFollow,M=AtriumMotion;
+const A=Waffle,C=WaffleNavCommon,X=WaffleCrossProbe,F=WaffleSplitFollow,M=WaffleMotion;
 const clone=o=>JSON.parse(JSON.stringify(o));
-const project=AtriumParts.example(),defs=new Map(project.library.map(d=>[d.id,d]));
+const project=WaffleParts.example(),defs=new Map(project.library.map(d=>[d.id,d]));
 const sch=project.documents.find(d=>d.kind==="schematic"),pcb=project.documents.find(d=>d.kind==="pcb");
 const part=(d,ref)=>d.items.find(i=>i.kind==="part"&&i.ref===ref);
 const near=(a,b,eps=1e-6)=>Math.abs(a-b)<=eps*Math.max(1,Math.abs(a),Math.abs(b));
@@ -116,7 +116,7 @@ function fakePane(cam,{w=800,h=600}={}){
   assert.ok(near(rp.view.camera().scale,want.scale));
   // Off: the same.
   const op=fakePane(start);assert.equal(F.glide(op,box,{kind:"pcb",level:"off"}),"jumped");assert.equal(frames.length,0);
-  // The system setting, read by AtriumMotion: data-motion=reduce on the root.
+  // The system setting, read by WaffleMotion: data-motion=reduce on the root.
   const was=globalThis.document;globalThis.document={documentElement:{getAttribute:k=>k==="data-motion"?"reduce":null}};
   try{assert.equal(M.level(),"reduced");const sp=fakePane(start);assert.equal(F.glide(sp,box,{kind:"pcb"}),"jumped");assert.equal(frames.length,0);}
   finally{if(was===undefined)delete globalThis.document;else globalThis.document=was;}

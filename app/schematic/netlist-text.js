@@ -1,14 +1,14 @@
 "use strict";
 // Canonical netlist v1. One declaration per line. Names use simple ASCII atoms or JSON
 // strings. Sorting uses UTF-16 code units and never depends on the host locale or time.
-globalThis.AtriumNetlistText = (() => {
+globalThis.WaffleNetlistText = (() => {
   const G = globalThis, compare = (a,b) => a < b ? -1 : a > b ? 1 : 0;
   const atom = s => /^[A-Za-z0-9_+/-]+$/.test(s) ? s : JSON.stringify(String(s));
   const names = xs => [...new Set(xs)].sort(compare);
   const list = xs => "[" + xs.join(", ") + "]";
   const nameList = xs => list(names(xs).map(atom));
   const boards = p => p.documents.filter(d => d.kind === "pcb").sort((a,b) => compare(a.name,b.name) || compare(a.id,b.id));
-  const types = () => G.AtriumNetlist.pinTypes;
+  const types = () => G.WaffleNetlist.pinTypes;
 
   function compile(project, options = {}) {
     const layouts = boards(project), board = options.board == null ? layouts[0] : layouts.find(d => d.id === options.board);
@@ -16,14 +16,14 @@ globalThis.AtriumNetlistText = (() => {
     const sheets = project.documents.filter(d => d.kind === "schematic");
     const schematic = sheets.length && (!board || sheets.some(d => d.items.some(i => i.kind === "part")));
     const defs = options.defs || new Map(project.library.map(d => [d.id,d]));
-    const hier = schematic ? G.AtriumHierarchy.compile(project,{defs,local:options.local}) : null;
+    const hier = schematic ? G.WaffleHierarchy.compile(project,{defs,local:options.local}) : null;
     const origins = new Map(), onPart = (ref, doc, part) => {
       if (!options.navigation) return;
       const physical = String(ref).trim().toUpperCase();
       if (!origins.has(physical)) origins.set(physical, []);
       origins.get(physical).push({doc, part});
     };
-    const n = board || schematic ? G.AtriumNetlist.extract(project,{source:schematic ? "schematic" : "pcb", board:board?.id, defs, hierarchy:hier, onPart}) :
+    const n = board || schematic ? G.WaffleNetlist.extract(project,{source:schematic ? "schematic" : "pcb", board:board?.id, defs, hierarchy:hier, onPart}) :
       {components:[], nets:[], source:"schematic", issues:[]};
     const groups = [["netlist 1"]], components = n.components.slice().sort((a,b) => compare(a.ref,b.ref));
     groups.push(components.map(c => "part " + atom(c.ref) + " device " + atom(c.part || "") + " value " + atom(c.value || "") + " footprint " + atom(c.footprint || "") +
@@ -39,7 +39,7 @@ globalThis.AtriumNetlistText = (() => {
     }));
 
     // A sheet-only design still has project signals, net tags and schematic directives.
-    const M = G.AtriumSignals.model(project, board || {id:"", kind:"pcb", items:[]}, {defs});
+    const M = G.WaffleSignals.model(project, board || {id:"", kind:"pcb", items:[]}, {defs});
     const tags = new Map(), declared = new Set(), tag = name => {
       const key = name.toLowerCase();
       if (!tags.has(key)) tags.set(key, {name, nets:new Set(), signals:new Set()});
@@ -182,7 +182,7 @@ globalThis.AtriumNetlistText = (() => {
         p.byPin.set(pin.value,t);
       }
     }
-    const assigned = new Map(), matrix = options.matrix || G.AtriumERC?.MATRIX || {};
+    const assigned = new Map(), matrix = options.matrix || G.WaffleERC?.MATRIX || {};
     for (const net of table.net.values()) {
       const firstOfType = new Map(), reportedPairs = new Set();
       for (const {part,pin} of net.pins) {

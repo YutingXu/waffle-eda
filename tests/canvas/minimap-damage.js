@@ -13,21 +13,21 @@
       work();
     }
   };
-  globalThis.AtriumIdle = {idle(fn) { idle.set(++seq,fn); return seq; }, cancel(id) { idle.delete(id); }};
+  globalThis.WaffleIdle = {idle(fn) { idle.set(++seq,fn); return seq; }, cancel(id) { idle.delete(id); }};
   globalThis.requestAnimationFrame = fn => { frames.set(++seq,fn); return seq; };
   globalThis.cancelAnimationFrame = id => frames.delete(id);
-  globalThis.AtriumPower = {visible:() => visible, onChange:fn => powerListeners.add(fn)};
-  globalThis.AtriumNavHost = {
+  globalThis.WafflePower = {visible:() => visible, onChange:fn => powerListeners.add(fn)};
+  globalThis.WaffleNavHost = {
     doc:() => doc, project:() => project, hiddenLayers:() => hidden, canvas:() => surface, drag:() => drag,
     view:() => ({screenToWorld:([x,y]) => [center[0]+x/(8*zoom),center[1]+y/(8*zoom)]}),
     registerAction(){}, addRenderer(fn) { renderer=fn; }, on(name,fn) { events.set(name,fn); }
   };
-  AtriumNavCommon.ready = fn => fn(AtriumNavHost);
+  WaffleNavCommon.ready = fn => fn(WaffleNavHost);
 
   function makeReference(d) {
     const c = document.createElement("canvas"), ratio = Math.min(2,devicePixelRatio || 1);
     c.width=220*ratio; c.height=150*ratio;
-    const g=c.getContext("2d"), PCB=d.kind==="pcb" && AtriumPCBAppearance, m=AtriumMinimap.mapping(d);
+    const g=c.getContext("2d"), PCB=d.kind==="pcb" && WafflePCBAppearance, m=WaffleMinimap.mapping(d);
     const tokens=getComputedStyle(document.documentElement), color=(n,fallback) => tokens.getPropertyValue(n).trim() || fallback;
     const ink=layer => PCB ? PCB.color(layer || "Top") : color("--muted","#9a9a9a");
     g.setTransform(ratio,0,0,ratio,0,0);
@@ -71,19 +71,19 @@
   }
   function scene(d, other=[]) {
     hidden=new Set(); doc=d; project={name:"Minimap test",documents:[d,...other],library:[]};
-    AtriumUndoStore.reset(); AtriumUndoStore.record(project);
-    AtriumMinimap.show(false);
+    WaffleUndoStore.reset(); WaffleUndoStore.record(project);
+    WaffleMinimap.show(false);
     const started=performance.now();
-    AtriumMinimap.show(true); flush(); base().getContext("2d").getImageData(0,0,1,1);
+    WaffleMinimap.show(true); flush(); base().getContext("2d").getImageData(0,0,1,1);
     const firstPaint=performance.now()-started;
     const history=[], redo=[];
     return {
       firstPaint,
       edit(fn, notify=true) {
-        const mark=AtriumUndoStore.mark(project); fn(); AtriumUndoStore.checkpoint(history,redo,mark);
-        AtriumUndoStore.record(project); if(notify) change("change");
+        const mark=WaffleUndoStore.mark(project); fn(); WaffleUndoStore.checkpoint(history,redo,mark);
+        WaffleUndoStore.record(project); if(notify) change("change");
       },
-      undo(n) { AtriumUndoStore.jump(history,redo,AtriumUndoStore.mark(project),n); change("change"); }
+      undo(n) { WaffleUndoStore.jump(history,redo,WaffleUndoStore.mark(project),n); change("change"); }
     };
   }
 
@@ -96,9 +96,9 @@
     canvases.getContext=function (type,...options) {
       return type==="2d" ? getContext.call(this,type,{...options[0],willReadFrequently:true}) : getContext.call(this,type,...options);
     };
-    const spatial=AtriumSpatial;
+    const spatial=WaffleSpatial;
     let work, indexes=0;
-    globalThis.AtriumSpatial={...spatial,create(...args) { indexes++; return spatial.create(...args); }};
+    globalThis.WaffleSpatial={...spatial,create(...args) { indexes++; return spatial.create(...args); }};
     for(const method of Object.keys(saved)) ctx[method]=function (...args) {
       if(work) {
         if(method==="drawImage" && this.canvas===base()) work.patches++;
@@ -117,7 +117,7 @@
     }
     try {
       if(!benchmarkOnly) {
-        const d=Atrium.sheet("pcb","Minimap board"), other=Atrium.sheet("schematic","Other sheet");
+        const d=Waffle.sheet("pcb","Minimap board"), other=Waffle.sheet("schematic","Other sheet");
         d.outline=rect(0,0,90,60);
         const behind=track("behind",[[7.2,30.1],[72,34.6]],"Bottom",1.9);
         const mover=track("move",[[32.6,29.3],[44.1,33.6],[33.1,29.9]],"Top",.75);
@@ -155,7 +155,7 @@
         for(let n=0;n<9;n++)s.edit(()=>{part.value="Deferred "+n;},false);
         change("change");assert(baseJobs()===1,"A larger journal batch stays off the foreground path");
         compare("Large metadata batch retains existing pixels","reuse");
-        AtriumUndoStore.reset();AtriumUndoStore.record(project);change("change");
+        WaffleUndoStore.reset();WaffleUndoStore.record(project);change("change");
         assert(baseJobs()===1,"A journal gap requires an idle update");
         compare("Journal gap falls back to a full paint","full");
         s.edit(()=>{other.items.push({id:"w",kind:"wire",points:[[5,5],[10,5]]});});
@@ -170,7 +170,7 @@
         hidden.add("Bottom"); renderer(doc,{active:true}); compare("Visibility change refreshes base without a model edit","full");
         s.edit(()=>{behind.points[0][0]+=.8;}); compare("Movement on a hidden layer leaves base alone","reuse");
         s.edit(()=>{behind.layer="Top";}); compare("A formerly hidden item joins the paint order","patch");
-        AtriumPCBAppearance.setLayerOpacity("Top",.48);
+        WafflePCBAppearance.setLayerOpacity("Top",.48);
         compare("Layer opacity refreshes base","full");
         const theme=() => globalThis.dispatchEvent(new CustomEvent("atrium-theme",{detail:{reason:"change"}}));
         theme(); compare("A theme setting without new board colours leaves the bitmap alone","reuse");
@@ -182,13 +182,13 @@
         const old=data(base()); for(const f of stale) f(); renderer(doc,{active:true});
         assert(idle.size===0 && frames.size===0 && difference(old,data(base()))===0,"Stale hidden callbacks may not draw");
         visible=true; for(const f of powerListeners) f(); compare("Only latest damage is painted on return","patch");
-        s.edit(()=>{pad.y+=.8;}); AtriumMinimap.show(false);
+        s.edit(()=>{pad.y+=.8;}); WaffleMinimap.show(false);
         assert(idle.size===0 && frames.size===0,"Closing cancels queued base and overlay work");
         s.edit(()=>{pad.y+=.8;}); renderer(doc,{active:true});
         assert(idle.size===0 && frames.size===0,"Closed minimap does not schedule work");
-        AtriumMinimap.show(true); compare("Reopening shows the current model","full");
+        WaffleMinimap.show(true); compare("Reopening shows the current model","full");
 
-        const outlineFree=Atrium.sheet("pcb","Outline not yet drawn");
+        const outlineFree=Waffle.sheet("pcb","Outline not yet drawn");
         const inner=track("interior",[[30,27],[50,35]]), limit=track("bounds",[[10,10],[80,55]],"Bottom");
         outlineFree.items.push(inner,limit);
         const fallback=scene(outlineFree);
@@ -197,7 +197,7 @@
         fallback.edit(()=>outlineFree.items.pop()); compare("Deleting an extremal item recalculates mapping","full");
         fallback.undo(-1); compare("Undo of the extent deletion recalculates mapping","full");
 
-        const schematic=Atrium.sheet("schematic","Schematic minimap");
+        const schematic=Waffle.sheet("schematic","Schematic minimap");
         const line={id:"wire",kind:"wire",points:[[60,70],[85,70],[86,71]]}; schematic.items.push(line);
         const schematicEdit=scene(schematic);
         schematicEdit.edit(()=>{line.points[0][0]+=2;}); compare("Schematic wire edit reuses the sheet bounds","patch");
@@ -210,11 +210,11 @@
         document.documentElement.style.setProperty("--muted","#7a8a9a"); theme();
         compare("A new sheet ink refreshes the base","full");
         document.documentElement.style.removeProperty("--muted"); theme(); drain(idle);
-        line.points[0][0]+=4; AtriumUndoStore.touch(project); change("change");
+        line.points[0][0]+=4; WaffleUndoStore.touch(project); change("change");
         // Run the explicit visible paint before the pending journal can offer a complete cursor.
-        compare("Unrecorded edit falls back safely","full",()=>AtriumMinimap.repaint());
+        compare("Unrecorded edit falls back safely","full",()=>WaffleMinimap.repaint());
         flush();
-        const infinite=Atrium.sheet("schematic","Infinite minimap");infinite.sheet={infinite:true};
+        const infinite=Waffle.sheet("schematic","Infinite minimap");infinite.sheet={infinite:true};
         const w={id:"infinite-wire",kind:"wire",points:[[4,4],[20,10]]};infinite.items.push(w);
         const openSheet=scene(infinite);
         openSheet.edit(()=>{w.net="Reference to more canvas artwork";});
@@ -224,15 +224,15 @@
         compare("Changed infinite ink extent remaps the base","full");
       }
 
-      AtriumPCBAppearance.setLayerOpacity("Top",1);
-      const dense=makeAtriumBenchmarkBoard().d, denseScene=scene(dense), item=dense.items.find(i=>i.id==="o13001");
+      WafflePCBAppearance.setLayerOpacity("Top",1);
+      const dense=makeWaffleBenchmarkBoard().d, denseScene=scene(dense), item=dense.items.find(i=>i.id==="o13001");
       const samples=[], n=32;
       let patches=0, firstEdit;
       for(let i=0;i<n+1;i++) {
         denseScene.edit(()=>{if(item.points) item.points[0][0]+=i%2 ? .2 : -.2; else item.x+=i%2 ? .2 : -.2;},false);
         work={paint:0,patches:0};
         const start=performance.now();
-        AtriumMinimap.repaint(); base().getContext("2d").getImageData(0,0,1,1);
+        WaffleMinimap.repaint(); base().getContext("2d").getImageData(0,0,1,1);
         if(i) { samples.push(performance.now()-start); patches+=work.patches; }
         else firstEdit=performance.now()-start;
         work=null;
@@ -243,8 +243,8 @@
     } finally {
       for(const method of Object.keys(saved)) ctx[method]=saved[method];
       canvases.getContext=getContext;
-      globalThis.AtriumSpatial=spatial;
-      AtriumMinimap.show(false); AtriumUndoStore.reset();
+      globalThis.WaffleSpatial=spatial;
+      WaffleMinimap.show(false); WaffleUndoStore.reset();
     }
   };
 })();

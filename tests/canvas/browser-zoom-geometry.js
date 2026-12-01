@@ -71,7 +71,7 @@ async function checkGeometry({page, errors}) {
   await page.exposeFunction("__geometryScreen", async clip => ({
     png: (await page.screenshot({clip, scale: "device"})).toString("base64"), source: "chrome-compositor"
   }));
-  const result = await page.evaluate(options => atriumZoomGeometry({...options, evidence: globalThis.__geometryEvidence, screen: globalThis.__geometryScreen}), input());
+  const result = await page.evaluate(options => waffleZoomGeometry({...options, evidence: globalThis.__geometryEvidence, screen: globalThis.__geometryScreen}), input());
   if (folder) fs.writeFileSync(path.join(folder, "chrome.json"), JSON.stringify({...result, errors}, null, 2) + "\n");
   const rows = Object.entries(result.boards).flatMap(([board, b]) => Object.entries(b.renders).map(([renderer, runs]) =>
     Array.isArray(runs) ? `${board}/${renderer} ${runs.reduce((n, p) => n + p.frames.filter(f => f.moving).length, 0)} moving frames` : `${board}/${renderer} skipped (${runs.skipped})`));
@@ -94,14 +94,14 @@ async function checkGeometry({page, errors}) {
 async function checkSettle({page, errors}) {
   await page.addScriptTag({path: path.join(__dirname, "../pcb/dense-board.js")});
   const ready = await page.evaluate(async () => {
-    const wait = ms => new Promise(r => window.__rawTimeout(r, ms)), H = AtriumNavHost;
-    await AtriumLazy.need(["AtriumCanvasFast", "AtriumCanvasGPU"]);
-    const G = globalThis.AtriumCanvasGPU;
-    const hardware = AtriumCanvasGPUPref.decision(true);
+    const wait = ms => new Promise(r => window.__rawTimeout(r, ms)), H = WaffleNavHost;
+    await WaffleLazy.need(["WaffleCanvasFast", "WaffleCanvasGPU"]);
+    const G = globalThis.WaffleCanvasGPU;
+    const hardware = WaffleCanvasGPUPref.decision(true);
     if (!hardware.use || hardware.software) return {unavailable: hardware.reason || "no hardware WebGL2"};
     for (const d of document.querySelectorAll("dialog[open]")) d.close();
-    const p = Atrium.project("Dense", AtriumParts.catalogue);
-    const {d} = makeAtriumBenchmarkBoard(); p.documents = [d]; // no sheet: no cross-document badges (checks-cross.js)
+    const p = Waffle.project("Dense", WaffleParts.catalogue);
+    const {d} = makeWaffleBenchmarkBoard(); p.documents = [d]; // no sheet: no cross-document badges (checks-cross.js)
     let k = 0;
     for (const i of d.items) { if (i.kind === "part") i.pinNets = {"1": "N" + (k % 64), "2": "N" + ((k + 1) % 64)}; else if (i.kind !== "track") i.net = "N" + (k % 64); k++; }
     await H.replaceProject(p, {force: true}); H.selectDocument(d.id);
@@ -112,8 +112,8 @@ async function checkSettle({page, errors}) {
     v.zoom(8, [r.width / 2, r.height / 2]); H.redraw(true); await wait(2500);
     // The synthetic board breaks every clearance rule: thousands of DRC markers, repainted at screen size for
     // each zoom frame, are a separate cost (drc-markers.js, problem-marks.js). This measures the board's own.
-    await AtriumLazy.need("AtriumDRCMarkers").catch(() => null);
-    globalThis.AtriumDRCMarkers?.setVisible?.(false, H); H.redraw(true); await wait(800);
+    await WaffleLazy.need("WaffleDRCMarkers").catch(() => null);
+    globalThis.WaffleDRCMarkers?.setVisible?.(false, H); H.redraw(true); await wait(800);
     return G.status(v.internals());
   });
   if (ready.unavailable) { console.log("SKIP browser-zoom-settle: " + ready.unavailable); return; }
@@ -150,12 +150,12 @@ async function checkSurfaces({browser, page, errors, renderer:which}) {
   await page.exposeFunction("__crashGpu", () => crashGpu.send("Browser.crashGpuProcess").then(() => true, () => false));
   await page.exposeFunction("__screen", async (x, y, width, height) => (await page.screenshot({clip: {x, y, width, height}})).toString("base64"));
   const ready = await page.evaluate(async which => {
-    const H = AtriumNavHost, wait = ms => new Promise(r => setTimeout(r, ms));
-    await AtriumLazy.need(["AtriumCanvasGPU"]).catch(() => null);
-    const G = globalThis.AtriumCanvasGPU;
+    const H = WaffleNavHost, wait = ms => new Promise(r => setTimeout(r, ms));
+    await WaffleLazy.need(["WaffleCanvasGPU"]).catch(() => null);
+    const G = globalThis.WaffleCanvasGPU;
     if (which === "gpu") {
       if (!G) throw Error("The GPU renderer module did not load");
-      const hardware = AtriumCanvasGPUPref.decision(true);
+      const hardware = WaffleCanvasGPUPref.decision(true);
       if (!hardware.use || hardware.software) return {unavailable: hardware.reason || "no hardware WebGL2"};
     }
     G?.enable?.(which === "gpu" ? null : false);
@@ -172,12 +172,12 @@ async function checkSurfaces({browser, page, errors, renderer:which}) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Emulation.setCPUThrottlingRate", {rate: 4});
   const result = await page.evaluate(async which => {
-    const H = AtriumNavHost, v = H.view(), cv = H.canvas(), I = v.internals(), G = globalThis.AtriumCanvasGPU;
+    const H = WaffleNavHost, v = H.view(), cv = H.canvas(), I = v.internals(), G = globalThis.WaffleCanvasGPU;
     const wait = ms => new Promise(r => setTimeout(r, ms)), frame = () => new Promise(r => requestAnimationFrame(() => r()));
     const r = cv.getBoundingClientRect(), W = 320, Hh = Math.round(W * r.height / r.width);
     const probe = document.createElement("canvas"); probe.width = W; probe.height = Hh;
     const g = probe.getContext("2d", {willReadFrequently: true});
-    const inks = ["Top", "Bottom", "Multi"].map(l => AtriumPCBAppearance.color(l).match(/[\da-f]{2}/gi).map(h => parseInt(h, 16)));
+    const inks = ["Top", "Bottom", "Multi"].map(l => WafflePCBAppearance.color(l).match(/[\da-f]{2}/gi).map(h => parseInt(h, 16)));
     // The share of the view's on-screen pixels in a copper colour.
     const copper = async () => {
       const img = new Image(); img.src = "data:image/png;base64," + await window.__screen(r.left, r.top, r.width, r.height); await img.decode();

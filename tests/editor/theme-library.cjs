@@ -1,7 +1,7 @@
 "use strict";
-// AtriumThemes (app/editor/theme-library.js): the atrium-theme v1 schema and its validation (untrusted
+// WaffleThemes (app/editor/theme-library.js): the atrium-theme v1 schema and its validation (untrusted
 // input: colours only), derivation from a few base colours, the built-in themes, user and extension
-// themes, the pre-paint cache in AtriumTheme, and the copper-layer ΔE report.
+// themes, the pre-paint cache in WaffleTheme, and the copper-layer ΔE report.
 // Runs under Node and JavaScriptCore (scripts/test-jsc.sh theme-library).
 const assert = require("node:assert/strict");
 const store = new Map(), storage = {getItem:k => store.has(k) ? store.get(k) : null, setItem:(k, v) => store.set(k, String(v)), removeItem:k => store.delete(k)};
@@ -11,7 +11,7 @@ require("../../app/editor/theme.js");
 require("../../app/pcb/pcb-appearance.js");
 require("../../app/schematic/sch-appearance.js");
 require("../../app/editor/theme-library.js");
-const T = AtriumTheme, L = AtriumThemes, C = T.color, PCB = AtriumPCBAppearance;
+const T = WaffleTheme, L = WaffleThemes, C = T.color, PCB = WafflePCBAppearance;
 T.useStorage(storage);
 
 // ---- registry: four CSS presets and eight library themes, original names only.
@@ -84,7 +84,7 @@ assert.ok(T.inlineTokens()["syn-keyword"], "syntax colours become --syn-* proper
 assert.equal(T.tokensFor().panel, L.resolved("ember").tokens.panel);
 assert.equal(PCB.color("Top"), L.resolved("ember").canvas.pcb.layers.Top, "theme layer colours reach the board");
 assert.equal(PCB.system.board, L.resolved("ember").canvas.pcb.system.board);
-assert.equal(AtriumSchAppearance.paper, L.resolved("ember").canvas.sch.paper);
+assert.equal(WaffleSchAppearance.paper, L.resolved("ember").canvas.sch.paper);
 PCB.setColor("Top", "#123456");
 assert.equal(PCB.color("Top"), "#123456", "View Configuration overrides sit on top of the theme");
 PCB.reset();

@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 for (const m of ["model", "connectivity", "parts", "net-ties", "sch-objects", "altium-rules", "rules", "pcb-appearance", "pcb-edit", "hierarchy", "multichannel", "rooms",
   "library-panel", "footprint-wizard", "starter-library", "eco", "sch-author", "support-placement", "sync-status", "drc", "drc-fixes"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../fixtures/sync-design.js");
-const A = Atrium, E = AtriumECO, S = AtriumSupportPlace, D = AtriumSyncDesign;
+const A = Waffle, E = WaffleECO, S = WaffleSupportPlace, D = WaffleSyncDesign;
 const defsOf = p => new Map(p.library.map(d => [d.id, d]));
 const parts = d => d.items.filter(i => i.kind === "part");
 const boardOf = p => p.documents.find(d => d.kind === "pcb");
@@ -65,7 +65,7 @@ test("execute is one change set; the base, clusters and sync state are recorded"
   assert.deepEqual(board.sync.clusters.map(c => [c.name, c.ids.length]), [["MCU", 15], ["IO", 5]]);
   A.validate(JSON.parse(E.serialize(p)));
   assert.equal(E.plan(p, {board: board.id}).changes.length, 0, "in sync afterwards");
-  const groups = AtriumSyncStatus.clusters(board, defsOf(p));
+  const groups = WaffleSyncStatus.clusters(board, defsOf(p));
   assert.equal(groups.length, 2, "both groups wait outside the outline");
 });
 
@@ -126,13 +126,13 @@ test("Place Support Components puts every capacitor within the configured distan
     if (inBoard(all[i]) && inBoard(all[j])) assert.ok(!overlap(all[i][1], all[j][1]), all[i][0] + " overlaps " + all[j][0]);
   }
   for (const m of prop.moves) assert.ok(m.box[0] >= 0 && m.box[2] <= 50 && m.box[1] >= 0 && m.box[3] <= 40, m.ref + " inside the outline");
-  const rules = AtriumRules.stored(board, p) || AtriumRules.defaults();
-  const res = AtriumDRCFixes.augment(AtriumRules.drc(board, defs, rules, {}), board, defs);
+  const rules = WaffleRules.stored(board, p) || WaffleRules.defaults();
+  const res = WaffleDRCFixes.augment(WaffleRules.drc(board, defs, rules, {}), board, defs);
   const errors = res.violations.filter(v => v.type !== "unrouted").map(v => (v.warning ? "warning " : "error ") + v.type + ": " + (v.title || v.id));
   assert.deepEqual(errors, [], "DRC after placement");
   // Done: nothing left outside the board to place.
   assert.equal(S.propose(p, board, {set: "support"}).moves.length, 0);
-  assert.equal(AtriumSyncStatus.clusters(board, defs).filter(g => g.name === "MCU").length, 0, "the MCU group label goes once its parts are on the board");
+  assert.equal(WaffleSyncStatus.clusters(board, defs).filter(g => g.name === "MCU").length, 0, "the MCU group label goes once its parts are on the board");
 });
 test("overrides stored with the board change an association; MCP proposal mode", () => {
   S.setOverride(board, by(board, "R5").id, {kind: "none"});
@@ -197,7 +197,7 @@ test("never sync: rules are honoured, listed and reversible", () => {
   assert.deepEqual(E.ignores(board).map(r => [r.action, r.object, r.label]), [["value", "C3", "C3: comment 100 nF → 220 nF"]]);
   pl = E.plan(p, {board: board.id}); row = pl.changes.find(c => c.action === "value" && c.object === "C3");
   assert.ok(row.ignored && !row.selected, "left out of the update");
-  assert.equal(AtriumSyncStatus.boardPrint(board) === AtriumSyncStatus.boardPrint(JSON.parse(JSON.stringify(board))), true);
+  assert.equal(WaffleSyncStatus.boardPrint(board) === WaffleSyncStatus.boardPrint(JSON.parse(JSON.stringify(board))), true);
   E.syncAgain(board, E.ignores(board)[0]);
   assert.equal(E.ignores(board).length, 0);
   row = E.plan(p, {board: board.id}).changes.find(c => c.action === "value" && c.object === "C3");
@@ -217,12 +217,12 @@ test("removing parts that carry routed copper warns with a count", () => {
   assert.ok(!pl2.changes.some(c => c.action === "removeComponent"), "locked parts are never removed");
 });
 test("sync status fingerprints ignore positions and copper", () => {
-  const a = AtriumSyncStatus.boardPrint(board), u1 = by(board, "U1");
+  const a = WaffleSyncStatus.boardPrint(board), u1 = by(board, "U1");
   u1.x += 1; board.items.push({id: "t-x", kind: "track", layer: "Top", width: .2, net: "GND", points: [[1, 1], [2, 2]]});
-  assert.equal(AtriumSyncStatus.boardPrint(board), a, "moving and routing never re-compares");
+  assert.equal(WaffleSyncStatus.boardPrint(board), a, "moving and routing never re-compares");
   u1.x -= 1; board.items.pop();
-  u1.value = "MCU2"; assert.notEqual(AtriumSyncStatus.boardPrint(board), a); u1.value = "MCU";
-  const s = AtriumSyncStatus.sheetsPrint(p);
-  schPart("R1").value = "22 Ω"; assert.notEqual(AtriumSyncStatus.sheetsPrint(p), s); schPart("R1").value = "33 Ω";
+  u1.value = "MCU2"; assert.notEqual(WaffleSyncStatus.boardPrint(board), a); u1.value = "MCU";
+  const s = WaffleSyncStatus.sheetsPrint(p);
+  schPart("R1").value = "22 Ω"; assert.notEqual(WaffleSyncStatus.sheetsPrint(p), s); schPart("R1").value = "33 Ω";
 });
 console.log("sync-placement: all checks passed");

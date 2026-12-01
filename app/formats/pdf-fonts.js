@@ -1,8 +1,8 @@
 "use strict";
-if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
-// AtriumPDFFonts: embedded Unicode fonts for AtriumPDF. Loads after pdf.js (lazy module
-// AtriumPDFFonts) and registers the vendored DejaVu Sans subset (vendor/dejavu-sans.js) with
-// AtriumPDF.useFont, so every PDF the app writes keeps its text as real, selectable, searchable
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
+// WafflePDFFonts: embedded Unicode fonts for WafflePDF. Loads after pdf.js (lazy module
+// WafflePDFFonts) and registers the vendored DejaVu Sans subset (vendor/dejavu-sans.js) with
+// WafflePDF.useFont, so every PDF the app writes keeps its text as real, selectable, searchable
 // Unicode text in one embedded TrueType font, instead of the standard 14 fonts (WinAnsi only)
 // with stroke-drawn fallbacks.
 //
@@ -11,15 +11,15 @@ if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/
 // the glyphs it uses (plus composite glyph components); unused glyphs are emptied, so glyph
 // IDs, and therefore the content streams, stay the same as in the full font.
 //
-//   AtriumPDFFonts.parse(bytes)          -> font {name, unitsPerEm, gid(cp), advance(gid), subset(gids), ...}
-//   AtriumPDFFonts.decode(base64)        -> Uint8Array
-//   AtriumPDFFonts.font()                -> the DejaVu Sans font (parsed once), or null
-//   AtriumPDFFonts.install()             -> registers it with AtriumPDF (done on load)
-globalThis.AtriumPDFFonts = (() => {
+//   WafflePDFFonts.parse(bytes)          -> font {name, unitsPerEm, gid(cp), advance(gid), subset(gids), ...}
+//   WafflePDFFonts.decode(base64)        -> Uint8Array
+//   WafflePDFFonts.font()                -> the DejaVu Sans font (parsed once), or null
+//   WafflePDFFonts.install()             -> registers it with WafflePDF (done on load)
+globalThis.WafflePDFFonts = (() => {
   const fail = m => { throw Error(m); };
 
   // ------------------------------------------------------------ base64 (no atob in every runner)
-  const decode = s => globalThis.AtriumBase64.decode(String(s || ""));
+  const decode = s => globalThis.WaffleBase64.decode(String(s || ""));
 
   // ------------------------------------------------------------ reading
   const u16 = (b, p) => b[p] << 8 | b[p + 1];
@@ -239,9 +239,9 @@ globalThis.AtriumPDFFonts = (() => {
   // ------------------------------------------------------------ the vendored font
   let cached;
   function font() {
-    if (typeof globalThis.AtriumFontDejaVuSans !== "string") return null;
+    if (typeof globalThis.WaffleFontDejaVuSans !== "string") return null;
     if (cached !== undefined) return cached;
-    try { cached = parse(decode(globalThis.AtriumFontDejaVuSans)); }
+    try { cached = parse(decode(globalThis.WaffleFontDejaVuSans)); }
     catch (e) { cached = null; globalThis.console?.error?.(e); }
     return cached;
   }
@@ -270,12 +270,12 @@ globalThis.AtriumPDFFonts = (() => {
   }
   function svgTypeface(face, gids, alias) {
     const bytes=face.font().subset([...gids].sort((a,b)=>a-b));
-    return '@font-face{font-family:'+alias+';src:url(data:font/ttf;base64,'+globalThis.AtriumBase64.encode(bytes)+') format("truetype")}';
+    return '@font-face{font-family:'+alias+';src:url(data:font/ttf;base64,'+globalThis.WaffleBase64.encode(bytes)+') format("truetype")}';
   }
 
   function install() {
     const f = font();
-    if (f && globalThis.AtriumPDF?.useFont) AtriumPDF.useFont(f);
+    if (f && globalThis.WafflePDF?.useFont) WafflePDF.useFont(f);
     return !!f;
   }
   install();

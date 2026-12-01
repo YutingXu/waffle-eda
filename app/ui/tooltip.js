@@ -1,9 +1,9 @@
 "use strict";
 // One native-top-layer tooltip serves late menus, dialogs, disabled controls and canvas cards.
-globalThis.AtriumTooltip = (() => {
+globalThis.WaffleTooltip = (() => {
   const G = globalThis, doc = G.document;
   if (!doc?.body) return;
-  const canvasHover = G.AtriumCanvasHover;
+  const canvasHover = G.WaffleCanvasHover;
   const attributes = ["title", "data-tooltip", "data-tooltip-label", "data-tooltip-shortcut", "data-tooltip-shortcut-suffix", "disabled", "aria-disabled"];
   const selector = "[title], [data-tooltip], [data-tooltip-label]";
   const labels = new WeakMap(), descriptions = new WeakMap();
@@ -12,7 +12,7 @@ globalThis.AtriumTooltip = (() => {
   const halo = 8, slop = 4;
   let box, trigger, visible, timer, warmUntil = 0, touch, spatial;
   const remaining = (event,ms) => Math.max(0,ms-Math.max(0,performance.now()-event.timeStamp));
-  const motion = () => G.AtriumMotion?.ui || G.AtriumMotionUI;
+  const motion = () => G.WaffleMotion?.ui || G.WaffleMotionUI;
   const canFade = (source,fx) => source === "hover" && fx.hover("pointer");
 
   function manage(element) {
@@ -152,7 +152,7 @@ globalThis.AtriumTooltip = (() => {
     }
     box.append(label(element));
     const binding = element.getAttribute("data-tooltip-shortcut");
-    const key = binding && G.AtriumShortcut?.render(binding,{variant:"keycap"});
+    const key = binding && G.WaffleShortcut?.render(binding,{variant:"keycap"});
     if (key) box.append(" ", key);
     const suffix = element.getAttribute("data-tooltip-shortcut-suffix");
     if (suffix) box.append(suffix);
@@ -216,12 +216,12 @@ globalThis.AtriumTooltip = (() => {
     if (visible?.card || instant && box?.classList.contains("is-card") && !box.hidden) hide(instant);
   }
   function hoverCard(canvas,x,y) {
-    const nav = G.AtriumNavHost;
+    const nav = G.WaffleNavHost;
     if (!nav?.allowsHover(canvas)) return;
     const hit = nav.hit(canvas,x,y);
     if (!hit?.item || !canvasHover.preferred("object",canvas,x,y,hit)) return;
     const {doc:design,item,point,pane:{view}} = hit;
-    const A = G.Atrium, defs = nav.defs(), board = design.kind === "pcb", origin = canvas.getBoundingClientRect();
+    const A = G.Waffle, defs = nav.defs(), board = design.kind === "pcb", origin = canvas.getBoundingClientRect();
     const nets = board ? null : A.sheetNets(nav.project(),design,defs,nav);
     const netFor = row => board ? row.net : nets?.byWire.get(row.id) || (row.kind === "netlabel" ? row.text : "");
     const pinNet = (row,pin) => board ? row.pinNets?.[pin.number] ?? pin.net : nets?.byPin.get(row.id+"/"+pin.number);
@@ -236,16 +236,16 @@ globalThis.AtriumTooltip = (() => {
     const net = netFor(item) || (pin && pinNet(item,pin));
     const rawKind = {part:"Component",pad:"Pad",via:"Via",wire:"Wire",track:"Track",netlabel:"Net label",zone:"Copper area"}[item.kind] ||
       item.kind.replace(/^./,letter=>letter.toUpperCase());
-    const kind = G.AtriumI18n?.text?.(rawKind) || rawKind;
+    const kind = G.WaffleI18n?.text?.(rawKind) || rawKind;
     const label = item.ref || item.text || net || kind;
     const detail = [item.ref && (item.value || definition?.name), pin && (pin.name || pin.number),
-      item.layer && board && G.AtriumPCBAppearance.name(item.layer),
+      item.layer && board && G.WafflePCBAppearance.name(item.layer),
       net && net !== label && net].filter(Boolean).join(" · ");
     // A card that would only repeat text already drawn in full (a note, a text frame, a label) adds
     // nothing: no card. A minimized note hides its text, so it keeps one.
     if (!detail && !item.ref && typeof item.text === "string" && label === item.text && !minimized(design,item)) return;
     const corners = ([l,t,r,b]) => [[l,t],[r,t],[r,b],[l,b]];
-    const itemBox = row => G.AtriumCanvas.schematicArtwork.box(row,design,defs);
+    const itemBox = row => G.WaffleCanvas.schematicArtwork.box(row,design,defs);
     const screen = world => A.bounds(corners(world).map(point => {
       const [sx,sy] = view.worldToScreen(point); return [origin.left+sx,origin.top+sy];
     }));
@@ -282,13 +282,13 @@ globalThis.AtriumTooltip = (() => {
     return {label,detail,bounds:{left,top,right,bottom},clear};
   }
   function minimized(design, item) {
-    try { return !!G.AtriumMarkup?.kind?.(item) && !!G.AtriumMarkup.localView?.(design)?.minimized?.has?.(item.id); } catch { return false; }
+    try { return !!G.WaffleMarkup?.kind?.(item) && !!G.WaffleMarkup.localView?.(design)?.minimized?.has?.(item.id); } catch { return false; }
   }
   // The painted box (canvas.js objectBox) is deliberately generous for redraw invalidation: text
   // halos and pin-name discs can make it many times the object's size, which put cards far from the
   // pointer. Anchor on the object's own geometry instead.
   function anchorWorld(item, design, defs) {
-    const A = G.Atrium, look = G.AtriumSchAppearance;
+    const A = G.Waffle, look = G.WaffleSchAppearance;
     try {
       if (design.kind !== "pcb" && (item.kind === "netlabel" || item.kind === "label") && look?.labelBox)
         return look.labelBox(look.displayItem?.(design,item) || item);
@@ -307,7 +307,7 @@ globalThis.AtriumTooltip = (() => {
     return [l,t,r,b];
   }
   function spatialAt(event) {
-    const nav = G.AtriumNavHost;
+    const nav = G.WaffleNavHost;
     if (!event.target.matches?.(".split-pane > canvas") || !nav?.allowsHover || event.buttons) {
       stopSpatial();
       return;

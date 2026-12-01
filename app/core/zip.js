@@ -2,11 +2,11 @@
 
 // Store-only ZIP writer. Entries are written without compression, so the
 // archive needs no inflate code and opens in every ZIP reader.
-//   AtriumZip.create([{name, data}], {date}) -> Uint8Array
+//   WaffleZip.create([{name, data}], {date}) -> Uint8Array
 // `data` is a string (encoded as UTF-8) or a Uint8Array. `date` (optional, on
 // the options or on each entry) sets the DOS modification time; it defaults
 // to the current local time.
-globalThis.AtriumZip = (() => {
+globalThis.WaffleZip = (() => {
   const table = new Uint32Array(256);
   for (let n = 0; n < 256; n++) {
     let c = n;

@@ -2,8 +2,8 @@
 // Immutable, content-addressed component and naming revisions. The published history is shared, while the
 // installed revision and dismissed proposals belong to this member. Receiving a record never
 // changes a head. The same history travels over a live session, in a bundle or in a Git checkout.
-globalThis.AtriumGroupLibrary = (() => {
-  const Store = () => globalThis.AtriumLibraryStore, Lib = () => globalThis.AtriumLibrary;
+globalThis.WaffleGroupLibrary = (() => {
+  const Store = () => globalThis.WaffleLibraryStore, Lib = () => globalThis.WaffleLibrary;
   const FORMAT = "atrium-group-library", VERSION = 1, MAX_EVENTS = 100000, MAX_EVENT = 48 * 1024 * 1024;
   const HASH = /^[0-9a-f]{64}$/, ID = /^[A-Za-z0-9_-]{1,100}$/;
   const object = v => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -25,7 +25,7 @@ globalThis.AtriumGroupLibrary = (() => {
   const entryOf = e => e.kind === "naming" ? null : e.component;
   const isRevision = e => e?.kind === "revision" || e?.kind === "naming";
   const dependencies = e => isRevision(e) ? e.parents : [e.target];
-  const namingPayload = c => globalThis.AtriumNetIntentIndex.portableConventions(c);
+  const namingPayload = c => globalThis.WaffleNetIntentIndex.portableConventions(c);
   const NAMING_LIMIT = 16 * 1024;
   // Session peer keys expire. These keys identify an author across offline edits, other peers
   // forwarding history, bundle imports and Git. Only the public key travels with a record.

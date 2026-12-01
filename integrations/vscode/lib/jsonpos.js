@@ -10,7 +10,7 @@
 (function (factory) {
   const api = factory();
   if (typeof module === "object" && module.exports) module.exports = api;
-  else globalThis.AtriumJsonPos = api;
+  else globalThis.WaffleJsonPos = api;
 })(function () {
   function parse(text) {
     let i = 0;

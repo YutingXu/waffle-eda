@@ -1,6 +1,6 @@
 "use strict";
 // Dedicated Node child-process host for Waffle extensions and extension sheet widgets.
-// Reuses AtriumExtensions, AtriumExtensionWidgets, AtriumAPI, AtriumProposal, and the
+// Reuses WaffleExtensions, WaffleExtensionWidgets, WaffleAPI, WaffleProposal, and the
 // non-DOM design modules. Each extension worker runs in its own unprivileged child
 // process (mcp/extension-worker.cjs) over stdin/stdout NDJSON with env: {} and
 // Node --permission --allow-fs-read=<extension-worker.cjs only>.
@@ -108,7 +108,7 @@ function docFor(project, ref) {
 }
 
 function hasCodeFieldOp(ops) {
-  const CODE = globalThis.AtriumProposal?.CODE_FIELDS || new Set(["extensions", "scripts", "macros", "plugins", "hooks"]);
+  const CODE = globalThis.WaffleProposal?.CODE_FIELDS || new Set(["extensions", "scripts", "macros", "plugins", "hooks"]);
   for (const o of ops || []) {
     if ((o?.target === "project" || o?.target === "document") && Array.isArray(o.path) && CODE.has(String(o.path[0]))) {
       return String(o.path[0]);
@@ -235,11 +235,11 @@ async function run() {
   const projectText = frame.slots[1];
   for (const file of request.modules || []) require(file);
 
-  const X = globalThis.AtriumExtensions;
-  const W = globalThis.AtriumExtensionWidgets;
-  const SW = globalThis.AtriumSheetWidgets;
-  const A = globalThis.Atrium;
-  const P = globalThis.AtriumProposal;
+  const X = globalThis.WaffleExtensions;
+  const W = globalThis.WaffleExtensionWidgets;
+  const SW = globalThis.WaffleSheetWidgets;
+  const A = globalThis.Waffle;
+  const P = globalThis.WaffleProposal;
 
   let project = JSON.parse(projectText);
   const hadExtensionsProp = Object.hasOwn(project, "extensions");
@@ -278,7 +278,7 @@ async function run() {
   const activeIds = new Set();
   const activeCommands = new Set();
   const activeWidgetTypes = new Set();
-  const builtinManifestList = (globalThis.AtriumBuiltinExtensionManifests || []).map(b => b?.manifest || b);
+  const builtinManifestList = (globalThis.WaffleBuiltinExtensionManifests || []).map(b => b?.manifest || b);
   const localPkgManifestList = [];
   for (const pkg of request.extension_packages || []) {
     try {
@@ -454,7 +454,7 @@ async function run() {
 
     await X.readyNotebook();
 
-    const builtinManifests = new Map((globalThis.AtriumBuiltinExtensionManifests || []).map(b => [b.manifest.id, b.manifest]));
+    const builtinManifests = new Map((globalThis.WaffleBuiltinExtensionManifests || []).map(b => [b.manifest.id, b.manifest]));
 
     if (request.op === "list") {
       const listed = X.list();
@@ -536,16 +536,16 @@ async function run() {
 
     if (request.op === "widget") {
       const defs = new Map(project.library.map(d => [d.id, d]));
-      const calcMod = globalThis.AtriumCalculationRecords;
+      const calcMod = globalThis.WaffleCalculationRecords;
       const ctxFor = doc => {
         const calcRecords = calcMod?.forOutput ? calcMod.forOutput(project) : null;
         return {
           defs,
           calculationRecords: calcRecords?.sheet(doc) || new Map(),
           calculation: calcRecords?.lookup,
-          calculators: globalThis.AtriumCalc,
-          fields: globalThis.AtriumNoteFields,
-          reviews: globalThis.AtriumReviewComments,
+          calculators: globalThis.WaffleCalc,
+          fields: globalThis.WaffleNoteFields,
+          reviews: globalThis.WaffleReviewComments,
         };
       };
       if (request.subop === "render_batch") {
@@ -603,7 +603,7 @@ async function run() {
         }
         let viewRes = await W.request(project, doc, targetItem, ctx, {type: "render"});
         if (!viewRes) {
-          await new Promise(r => setTimeout(r, (globalThis.AtriumExtensionWidgetDeclarations?.limits?.interval || 250) + 15));
+          await new Promise(r => setTimeout(r, (globalThis.WaffleExtensionWidgetDeclarations?.limits?.interval || 250) + 15));
           viewRes = await W.request(project, doc, targetItem, ctx, {type: "render"});
         }
         const view = viewRes?.view || SW.storedFallback(targetItem);

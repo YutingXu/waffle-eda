@@ -1,7 +1,7 @@
 "use strict";
-// AtriumDiffModel: the visual diff's session model (DOM-free; tests load it under JSC).
+// WaffleDiffModel: the visual diff's session model (DOM-free; tests load it under JSC).
 //
-//   const m = AtriumDiffModel.create(before, after, {from, to})   // two project JSON objects and labels
+//   const m = WaffleDiffModel.create(before, after, {from, to})   // two project JSON objects and labels
 //   await m.run({onPartial, onProgress, active})                    // fills m.changes progressively
 //   m.filter({severities, statuses, kinds, nets, layers, docs, hideCosmetic, query}) -> changes
 //   m.groups(list)  -> [{severity, label, count, kinds:[{kind, label, items}]}]   electrical first
@@ -10,10 +10,10 @@
 //   m.summary()     -> {electrical, layout, cosmetic, total, text}
 //   m.layerCounts(docId), m.docCounts(), m.link(c), m.speak(c), m.drcDelta()
 //
-// The comparison is the one engine, AtriumDiff.compareAsync (diff.js: a worker on
+// The comparison is the one engine, WaffleDiff.compareAsync (diff.js: a worker on
 // large designs, 8 ms slices otherwise, cancellable), read through fromEngine().
-globalThis.AtriumDiffModel = (() => {
-  const A = () => globalThis.Atrium;
+globalThis.WaffleDiffModel = (() => {
+  const A = () => globalThis.Waffle;
   const SEVERITIES = ["electrical", "layout", "cosmetic"];
   const SEVERITY_LABEL = {electrical: "Electrical", layout: "Layout", cosmetic: "Cosmetic"};
   const STATUSES = ["added", "removed", "moved", "modified", "properties"];
@@ -35,7 +35,7 @@ globalThis.AtriumDiffModel = (() => {
   const kindLabel = k => KIND_LABEL[k] || (k ? (w => w[0].toUpperCase() + w.slice(1) + (/(s|x|ch|sh)$/.test(w) ? "es" : "s"))(String(k).replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase()) : "Other");
 
   // ------------------------------------------------------------ engine adapter
-  // AtriumDiff (diff.js): {summary, changes[], byObject, byNet, stats}; each change
+  // WaffleDiff (diff.js): {summary, changes[], byObject, byNet, stats}; each change
   // {id, kind:"<type>.<verb>", category, severity:"electrical"|"mechanical"|"cosmetic", target, before, after,
   // text, geometry:{doc, box, before, after}, match, fields:[names]}. The view's vocabulary is
   // added / removed / moved / modified / properties and electrical / layout / cosmetic.
@@ -281,7 +281,7 @@ globalThis.AtriumDiffModel = (() => {
     }
     m.add = add;
     m.run = async (r = {}) => {
-      const D = globalThis.AtriumDiff;
+      const D = globalThis.WaffleDiff;
       const t0 = Date.now();
       if (typeof D?.compareAsync !== "function") throw Error("The design comparison engine (diff.js) is not loaded.");
       // A missing Git file is an empty comparison side. The Git reader already validated each present file.
@@ -415,7 +415,7 @@ globalThis.AtriumDiffModel = (() => {
     };
     // DRC delta: violations new in "after" and fixed since "before", per board both sides have.
     m.drcDelta = async ({active = () => true, limit = 9000} = {}) => {
-      const R = globalThis.AtriumRules;
+      const R = globalThis.WaffleRules;
       if (typeof R?.drc !== "function") return null;
       const out = {added: [], fixed: [], boards: 0, skipped: []};
       for (const d of m.docs) {

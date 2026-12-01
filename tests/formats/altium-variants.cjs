@@ -19,8 +19,8 @@ for (const name of [
   "workers/import-worker-client"
 ]) require(appFile(name + ".js"));
 
-const A = Atrium, V = AtriumVariants, B = AtriumBOM, T = AtriumTranslators, X = AtriumAltiumExport;
-const F = AtriumFormat2, M = AtriumFormat2Model, P = AtriumTranslatorProvenance;
+const A = Waffle, V = WaffleVariants, B = WaffleBOM, T = WaffleTranslators, X = WaffleAltiumExport;
+const F = WaffleFormat2, M = WaffleFormat2Model, P = WaffleTranslatorProvenance;
 const REPORTS = require("../support/altium-reports.cjs");
 const encoded = (name, text) => ({name, bytes: new TextEncoder().encode(text)});
 const readFile = (dir, name) => ({name, bytes: new Uint8Array(fs.readFileSync(path.join(dir, name)))});
@@ -168,7 +168,7 @@ const readFile = (dir, name) => ({name, bytes: new Uint8Array(fs.readFileSync(pa
   sheet.items.push(ch1, ch2);
   const sinkRows = [];
   const sink = {add: (k, s, src, reason) => sinkRows.push({k, s, src, reason})};
-  const out = AtriumImportLink.applyVariants(multiProj, {
+  const out = WaffleImportLink.applyVariants(multiProj, {
     name: "Test",
     variants: [{
       name: "PowerStage", // collides case-insensitively with existing v1 -> deduplicated
@@ -189,9 +189,9 @@ const readFile = (dir, name) => ({name, bytes: new Uint8Array(fs.readFileSync(pa
   assert.match(sinkRows[0].reason, /MISSING99/);
   V.validate(multiProj.variants);
 
-  // Empty/null-only manifest.variants with AtriumVariants loaded does not throw
+  // Empty/null-only manifest.variants with WaffleVariants loaded does not throw
   const nullVarProj = A.project("Test");
-  const nullRes = AtriumImportLink.applyVariants(nullVarProj, {name: "Test", variants: [null]});
+  const nullRes = WaffleImportLink.applyVariants(nullVarProj, {name: "Test", variants: [null]});
   assert.equal(nullRes.variants, 0);
   assert.equal(nullVarProj.variants, undefined);
 
@@ -200,19 +200,19 @@ const readFile = (dir, name) => ({name, bytes: new Uint8Array(fs.readFileSync(pa
   const caseProj = A.project("CasePrecedence", [caseDef]);
   const caseItem = {id: "case-r1", kind: "part", def: caseDef.id, ref: "R1", value: "10k", x: 0, y: 0, parameters: {resistance: "4.7k"}};
   caseProj.documents[0].items.push(caseItem);
-  AtriumImportLink.applyVariants(caseProj, {
+  WaffleImportLink.applyVariants(caseProj, {
     name: "CasePrecedence",
     variants: [{name: "MixedCase", variations: [{designator: "R1", uniqueId: "", kind: 2, alternatePart: "=RESISTANCE"}], paramVariations: []}]
   });
   assert.deepEqual(caseProj.variants[0].parts["case-r1"], {alternate: {value: "4.7k"}});
 }
 
-// ---------------------------------------------------------------- 3. AtriumImport.assemble & adoptIdentities
+// ---------------------------------------------------------------- 3. WaffleImport.assemble & adoptIdentities
 {
   const fixture = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
   const files = ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"].map(n => readFile(fixture, n));
-  const read = files.map(f => AtriumIO.read(f.name, f.bytes));
-  const assembled = AtriumImport.assemble(read, files, A.project("Open"), null, false);
+  const read = files.map(f => WaffleIO.read(f.name, f.bytes));
+  const assembled = WaffleImport.assemble(read, files, A.project("Open"), null, false);
   assert.equal(assembled.after.variants.length, 1);
   assert.equal(assembled.after.variants[0].name, "Default");
   assert.equal(Object.keys(assembled.after.variants[0].parts).length, 6);
@@ -223,14 +223,14 @@ const readFile = (dir, name) => ({name, bytes: new Uint8Array(fs.readFileSync(pa
   proj.activeVariant = "legacy-var-1";
   const prov = {version: 1, files: [{name: "P.waffle", sha256: "abc", documents: proj.documents.map(d => d.id), library: []}]};
   P.adoptIdentities(proj, prov);
-  assert.ok(AtriumUUID.isV7(proj.variants[0].id));
+  assert.ok(WaffleUUID.isV7(proj.variants[0].id));
   assert.notEqual(proj.variants[0].id, "legacy-var-1");
   assert.equal(proj.activeVariant, proj.variants[0].id);
 }
 
 // ---------------------------------------------------------------- 4. .PrjPcb export -> re-import round-trip
 {
-  const baseDef = A.clone(AtriumParts.example().library.find(d => d.id === "std-r"));
+  const baseDef = A.clone(WaffleParts.example().library.find(d => d.id === "std-r"));
   Object.assign(baseDef, {description: "10k 0603", parameters: {MPN: "RES-10K"}});
   const altDef = {...A.clone(baseDef), id: "alt-res", value: "20k", description: "20k 0603", parameters: {MPN: "RES-20K"}};
   const project = A.project("Variant Roundtrip", [baseDef, altDef]);

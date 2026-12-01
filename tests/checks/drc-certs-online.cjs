@@ -11,7 +11,7 @@ for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "board-s
   "rules", "viastack", "polygon-pour", "connectivity", "drc", "checks", "drc-view", "drc-certs", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
 require("../pcb/dense-board.js");
-const V = AtriumDRCView, R = AtriumRules, X = R.kit, now = () => performance.now();
+const V = WaffleDRCView, R = WaffleRules, X = R.kit, now = () => performance.now();
 const key = v => JSON.stringify(Object.keys(v).sort().map(k => [k, v[k]]));
 const clone = x => JSON.parse(JSON.stringify(x));
 // Shorts are compared as the online engine always kept them: per sub-board (a short's detail names the
@@ -27,8 +27,8 @@ const drain = it => {for (;;) {const r = it.next(); if (r.done) return r.value;}
 {
   let seed = 5;
   const rnd = () => (seed = (Math.imul(seed, 1103515245) + 12345 >>> 0) % 2147483648) / 2147483648;
-  const {d: doc, defs} = makeAtriumBenchmarkBoard(30);
-  const tie = AtriumParts.catalogue.find(x => x.id === "std-nettie-2"); defs.set(tie.id, tie);
+  const {d: doc, defs} = makeWaffleBenchmarkBoard(30);
+  const tie = WaffleParts.catalogue.find(x => x.id === "std-nettie-2"); defs.set(tie.id, tie);
   let k = 0;
   for (const i of doc.items) {if (i.kind === "part") i.pinNets = {"1": "N" + (k % 10), "2": "N" + ((k + 1) % 10)}; else i.net = "N" + (k % 10); k++;}
   doc.items.push({id: "nt", kind: "part", def: tie.id, ref: "NT1", x: 20, y: 20, angle: 0, layer: "Top", pinNets: {1: "N1", 2: "N2"}});
@@ -72,13 +72,13 @@ const drain = it => {for (;;) {const r = it.next(); if (r.done) return r.value;}
 
 {
   // The perf board with every copper object on a net (dense-netted): a Clearance rule edit.
-  const {d: doc, defs} = makeAtriumBenchmarkBoard(160);
+  const {d: doc, defs} = makeWaffleBenchmarkBoard(160);
   let n = 0;
   for (const i of doc.items) if (i.kind !== "part") i.net = "N" + (n++ % 400); else i.pinNets = {"1": "N" + (n % 400), "2": "N" + ((n + 1) % 400)};
   const base = X.migrate(R.defaults()), gaps = [.21, .19, .2, .22, .15, .2];
-  const receipts = AtriumGeometryReceipts;
+  const receipts = WaffleGeometryReceipts;
   let scans = 0;
-  globalThis.AtriumGeometryReceipts = {...receipts,boardItemBounds(...args) {
+  globalThis.WaffleGeometryReceipts = {...receipts,boardItemBounds(...args) {
     scans++;
     return receipts.boardItemBounds(...args);
   }};
@@ -106,7 +106,7 @@ const drain = it => {for (;;) {const r = it.next(); if (r.done) return r.value;}
     before = timed(V.online(), "full");
     after = timed(V.online(), "store");
   } finally {
-    globalThis.AtriumGeometryReceipts = receipts;
+    globalThis.WaffleGeometryReceipts = receipts;
   }
   // (A full check reports at most 5,000 results per rule; the store reports them all, so the comparison
   // above is at a gap with fewer.)

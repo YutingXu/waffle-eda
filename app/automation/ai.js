@@ -1,8 +1,8 @@
 "use strict";
-globalThis.AtriumAI=(()=>{
+globalThis.WaffleAI=(()=>{
   // Every proposal (version 1 component edits from mcp/server.py, version 2 guarded operations from the
-  // headless MCP tools) is checked and applied by AtriumProposal: the same checked path AtriumAPI.settle uses.
-  const P=()=>globalThis.AtriumProposal||(()=>{throw Error("Proposals are unavailable in this build.");})();
+  // headless MCP tools) is checked and applied by WaffleProposal: the same checked path WaffleAPI.settle uses.
+  const P=()=>globalThis.WaffleProposal||(()=>{throw Error("Proposals are unavailable in this build.");})();
   const v2=proposal=>proposal?.format==="atrium-ai"&&proposal.version===2;
   const editorDrafts=new WeakMap();
   const stale=()=>Object.assign(Error("The project or AI permission changed. Generate a fresh proposal."),{code:"stale_source"});
@@ -53,7 +53,7 @@ globalThis.AtriumAI=(()=>{
       if(digest!==draft.savedDigest)throw stale();
     }
     editorDraft(proposal,project);
-    const prepared=P().prepare(project,proposal,Atrium.validate);
+    const prepared=P().prepare(project,proposal,Waffle.validate);
     const count=prepared.apply((change,touched,scope)=>draft.host.edit(change,"Apply AI Proposal",touched,scope));
     if(count)editorDrafts.delete(proposal);
     return count?proposal.ops.length:0;
@@ -64,8 +64,8 @@ globalThis.AtriumAI=(()=>{
       requireWholeProposal(proposal,select);
     // Validate on a copy first so a proposal can never leave an unopenable project.
     if(ctx.currentProject&&ctx.currentProject()!==ctx.project)throw Error("The open project changed. Review the proposal again.");
-    return P().applyChecked(ctx.project,proposal,{select,validate:Atrium.validate,edit:(fn,label,touched,scope)=>ctx.edit(fn,label,touched,scope),
-      transform:(d,i,props)=>Atrium.transformPart(d,i,ctx.defs.get(i.def),props,undefined,{defs:ctx.defs})});
+    return P().applyChecked(ctx.project,proposal,{select,validate:Waffle.validate,edit:(fn,label,touched,scope)=>ctx.edit(fn,label,touched,scope),
+      transform:(d,i,props)=>Waffle.transformPart(d,i,ctx.defs.get(i.def),props,undefined,{defs:ctx.defs})});
   }
   // One-click MCP setup: the configuration each MCP client expects, where it lives, and how
   // to add it. Waffle never edits another app's files: it copies the text and says where it goes.
@@ -97,10 +97,10 @@ globalThis.AtriumAI=(()=>{
     ];
   }
   function open(ctx){
-    const mk=(tag,t,cl)=>AtriumNavCommon.el(tag, t, cl);
+    const mk=(tag,t,cl)=>WaffleNavCommon.el(tag, t, cl);
     const dlg=mk("dialog",null,"work-dialog ui-dialog ai-integration-dialog"),title=mk("h2","AI integration"),content=mk("div"),body=mk("div",null,"ai-settings-body"),msg=mk("p",null,"ui-status-line"),footer=mk("div",null,"work-actions");
     const button=(text,run,variant="secondary",size)=>{
-      if(globalThis.AtriumUI?.nativeButton)return AtriumUI.nativeButton(text,run,null,null,{variant,size});
+      if(globalThis.WaffleUI?.nativeButton)return WaffleUI.nativeButton(text,run,null,null,{variant,size});
       const b=mk("button",text,"ui-button");b.type="button";b.dataset.variant=variant;if(size)b.dataset.size=size;b.onclick=run;return b;
     };
     const settingRow=(label,help,control,id)=>{
@@ -116,12 +116,12 @@ globalThis.AtriumAI=(()=>{
     body.append(mk("p","Connect an MCP client to a saved project to inspect components and nets, check connectivity, or explain Altium rules. Review proposed edits here.","ui-settings-note"));
     let pythonScript="/absolute/path/to/Waffle/mcp/server.py";
     if(globalThis.location?.protocol==="file:"){try{pythonScript=decodeURIComponent(new URL("../mcp/server.py",location.href).pathname);}catch{}}
-    pythonScript=globalThis.AtriumHost?.mcpServerPath||pythonScript;
+    pythonScript=globalThis.WaffleHost?.mcpServerPath||pythonScript;
     const access=mk("select",null,"ui-field");access.id="ai-saved-access";access.setAttribute("aria-label","Saved project access");
     for(const [v,t] of [["read","Read only"],["proposal","Propose changes for review"],["write","Allow writes to this saved project"]])access.add(new Option(t,v));
     const configuration=path=>JSON.stringify({mcpServers:{"waffle-eda":{command:"python3",args:serverArgs(pythonScript,path||"/absolute/path/to/Design.waffle",access.value)}}},null,2);
     const input=mk("input",null,"ui-field"), output=mk("pre",null,"ai-code-block"), copy=button("Copy configuration",null,"secondary","sm"), status=mk("span",null,"ui-status-line");
-    input.id="ai-saved-project";input.type="text";input.value=globalThis.AtriumHost?.projectPath||"";input.placeholder="/path/to/Design.waffle";
+    input.id="ai-saved-project";input.type="text";input.value=globalThis.WaffleHost?.projectPath||"";input.placeholder="/path/to/Design.waffle";
     input.spellcheck=false;input.autocomplete="off";input.setAttribute("data-project-path","");input.setAttribute("aria-label","Saved project");
     output.setAttribute("data-config-preview","");copy.setAttribute("data-copy-config","");
     status.setAttribute("data-copy-status","");status.setAttribute("role","status");
@@ -217,12 +217,12 @@ globalThis.AtriumAI=(()=>{
       }
       function summary(){status.textContent=(offset+1)+"–"+Math.min(offset+size,total)+" of "+total+" changes · "+(total-excluded.size)+" selected";applyButton.disabled=excluded.size===total;}
       footer.replaceChildren(close,applyButton);page(0);
-      AtriumShell.adoptDialog(dlg,{actions:footer});
+      WaffleShell.adoptDialog(dlg,{actions:footer});
       (list.querySelector("input")||close).focus({preventScroll:true});
     }catch(e){msg.textContent=e.message;}},"primary");
     review.dataset.uiDefault="false";
     footer.append(close,review);
-    AtriumShell.adoptDialog(dlg,{title,body:content,actions:footer,initialFocus:access});
+    WaffleShell.adoptDialog(dlg,{title,body:content,actions:footer,initialFocus:access});
     document.body.append(dlg);dlg.showModal();
   }
   return {open,inspect,apply,clients,prepareFolderProposal,bindEditorProposal};

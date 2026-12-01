@@ -2,7 +2,7 @@
 // Pull causal pages from explicitly shared libraries over the existing authenticated live
 // session. There is no timer. A join, reconnect or new local record announces availability.
 // Persist a complete page before asking for the next one. Replaying any page is harmless.
-globalThis.AtriumGroupSync = (() => {
+globalThis.WaffleGroupSync = (() => {
   const LIMIT = 128, PAGE = 512 * 1024;
   function create({current, accept, send, offered, error}) {
     const reading = new Map(), offers = new Map(), outgoing = new Map(), sizes = new WeakMap();
@@ -42,7 +42,7 @@ globalThis.AtriumGroupSync = (() => {
       if (closed || !msg || !from) return;
       if (msg.op === "find") { offer(from); return; }
       if (msg.op === "offer") {
-        const info = globalThis.AtriumGroupLibrary.groupInfo(msg.library);
+        const info = globalThis.WaffleGroupLibrary.groupInfo(msg.library);
         if (!offers.has(from) || offers.get(from).id !== info.id) { offers.set(from, info); offered?.(info, from); }
         if (info.id === selected) {
           if (reading.has(from)) reading.get(from).again = true;
@@ -51,7 +51,7 @@ globalThis.AtriumGroupSync = (() => {
         return;
       }
       const g = group();
-      if (!g || msg.group !== g.info.id || !Number.isSafeInteger(msg.at) || msg.at < 0 || msg.at > globalThis.AtriumGroupLibrary.MAX_EVENTS) return;
+      if (!g || msg.group !== g.info.id || !Number.isSafeInteger(msg.at) || msg.at < 0 || msg.at > globalThis.WaffleGroupLibrary.MAX_EVENTS) return;
       const head = {group: selected, at: msg.at};
       if (msg.op === "list") {
         const ids = []; let size = 0;
@@ -96,7 +96,7 @@ globalThis.AtriumGroupSync = (() => {
         job.next = msg.next; job.want = [...new Set(msg.ids.filter(k => !g.events.has(k)))];
         if (job.want.length) post("want", {...head, ids: job.want}, from); else finish(from, job);
       } else if (msg.op === "piece" && job.want?.length === 1 && job.want[0] === msg.key) {
-        if (!Number.isSafeInteger(msg.total) || msg.total <= PAGE || msg.total > globalThis.AtriumGroupLibrary.MAX_EVENT ||
+        if (!Number.isSafeInteger(msg.total) || msg.total <= PAGE || msg.total > globalThis.WaffleGroupLibrary.MAX_EVENT ||
           (job.total && msg.total !== job.total) || msg.offset !== (job.offset || 0) || typeof msg.data !== "string" ||
           msg.data.length !== Math.min(PAGE, msg.total - msg.offset)) return;
         job.total = msg.total; job.offset = msg.offset + msg.data.length;
@@ -146,14 +146,14 @@ globalThis.AtriumGroupSync = (() => {
     const fields = Object.fromEntries(raw.split(/\r?\n/).slice(1).map(line => {
       const i = line.indexOf(": "); return [line.slice(0, i), line.slice(i + 2)];
     }));
-    const info = globalThis.AtriumGroupLibrary.groupInfo({id: fields.Library, name: fields.Group});
-    const T = globalThis.AtriumCollabTransport, keys = T.parseInvitation(raw.replace(/^Library key:/m, "Room key:"));
+    const info = globalThis.WaffleGroupLibrary.groupInfo({id: fields.Library, name: fields.Group});
+    const T = globalThis.WaffleCollabTransport, keys = T.parseInvitation(raw.replace(/^Library key:/m, "Room key:"));
     if (!keys?.host || !keys.salt) throw Error("This library invitation is incomplete.");
     return {info, ...keys};
   }
   async function room(info, invite, handlers) {
-    const G = globalThis, T = G.AtriumCollabTransport, host = !invite;
-    const relay = invite?.relay || G.AtriumPref?.get?.("collab.relay", "") || "local";
+    const G = globalThis, T = G.WaffleCollabTransport, host = !invite;
+    const relay = invite?.relay || G.WafflePref?.get?.("collab.relay", "") || "local";
     const salt = invite?.salt || T.newSalt(), key = invite?.roomKey || T.newRoomKey();
     let token;
     if (host) try {
@@ -161,7 +161,7 @@ globalThis.AtriumGroupSync = (() => {
       if (h?.relay === relay && typeof h.token === "string") token = h.token;
     } catch { /* no host invitation */ }
     let t, closed = false;
-    t = await T.connect({url: relay, roomKey: key, salt, host: invite?.host, hostToken: token, path: G.AtriumPref?.get?.("collab.path", "auto"),
+    t = await T.connect({url: relay, roomKey: key, salt, host: invite?.host, hostToken: token, path: G.WafflePref?.get?.("collab.path", "auto"),
       owner: host ? Array.from(G.crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("") : undefined,
       onMessage(kind, body, from) {
         if (!closed && kind === "group-library" && body && (!body.to || body.to === t?.peer)) handlers.receive(body, from);

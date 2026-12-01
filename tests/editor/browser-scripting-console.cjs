@@ -8,7 +8,7 @@ async function consoleLayout(browser) {
   try {
     await page.goto(pathToFileURL(path.join(__dirname,"../../app/index.html")).href);
     await page.getByRole("button",{name:"Try the Demo",exact:true}).click();
-    await page.evaluate(() => AtriumNavHost.act("scripting-console"));
+    await page.evaluate(() => WaffleNavHost.act("scripting-console"));
     const consolePanel = page.locator("#properties #script-console.dock-tabbed");
     await consolePanel.waitFor();
     const layout = await consolePanel.evaluate(panel => {

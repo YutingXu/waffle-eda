@@ -1,21 +1,21 @@
 "use strict";
 // Compact, non-electrical sheet records. Canvas, print and accessibility consume the same bounded view.
 // Values and checked states are derived at the supplied project revision. No computed value is saved.
-globalThis.AtriumSheetWidgets = (() => {
+globalThis.WaffleSheetWidgets = (() => {
   const G = globalThis;
-  const {types,limits,isWidget,valid,validCell,stateOK,withinBytes,fallbackOK,keyFor}=G.AtriumWidgetCatalogue;
-  const rowId = () => G.Atrium.id();
+  const {types,limits,isWidget,valid,validCell,stateOK,withinBytes,fallbackOK,keyFor}=G.WaffleWidgetCatalogue;
+  const rowId = () => G.Waffle.id();
   function frozen(x) {
     if (x && typeof x === "object" && !Object.isFrozen(x)) {Object.values(x).forEach(frozen); Object.freeze(x);}
     return x;
   }
-  function size(type,w,h) {const range=G.AtriumExtensionWidgetDeclarations?.size?.(type);
+  function size(type,w,h) {const range=G.WaffleExtensionWidgetDeclarations?.size?.(type);
     return [w,h].map((n,i)=>Math.max(range?.min[i] || 4,Math.min(range?.max[i] || limits.size,n)));}
   function copyFallback(f) {return {...f,...(f.assetRef?{assetRef:{...f.assetRef}}:{})};}
   function storedFallback(item) {
     const f=item.widget?.fallback || {type:"text",text:item.text || ""}, s=item.widget?.state;
     // With Tables turned off, a full table shows its authored cells read-only instead of its stored note.
-    const cells=item.widget?.type==="table" && s?.tableVersion===1 ? G.AtriumTableData?.preview?.(s) : null;
+    const cells=item.widget?.type==="table" && s?.tableVersion===1 ? G.WaffleTableData?.preview?.(s) : null;
     if (cells) {
       const width=Math.max(0,...cells.map(r=>r.length));
       return frozen({title:item.text || types.table,width:item.w,height:item.h,
@@ -52,25 +52,25 @@ globalThis.AtriumSheetWidgets = (() => {
   function resolveCell(project,doc,cell,ctx) {
     if (!cell || cell.kind === "literal") return textCell(cell?.text || "");
     if (cell.kind === "field") {
-      const result = (ctx.fields || G.AtriumNoteFields)?.resolve(project,doc,cell.expression,cell.binding,ctx);
+      const result = (ctx.fields || G.WaffleNoteFields)?.resolve(project,doc,cell.expression,cell.binding,ctx);
       return textCell(result?.text || cell.expression,result?.broken || !result ? "broken" : undefined);
     }
     const q={documentId:cell.documentId,blockId:cell.blockId,...(cell.instanceId?{instanceId:cell.instanceId}:{}),revision:ctx.revision};
     const frozen=(ctx.calculationRecords || ctx.evaluations || ctx.perType?.get("calculation")?.evaluations)?.get?.(cell.blockId);
     const selected=cell.instanceId && frozen?.instances ? frozen.instances.find(r=>r.documentId===cell.documentId && r.instanceId===cell.instanceId) : frozen;
     const record=ctx.calculation ? ctx.calculation(q) : (selected && (!selected.documentId || selected.documentId===cell.documentId)?selected:null) ??
-      (ctx.revision!=null ? G.AtriumCalculations?.peek?.(project,q) : null);
+      (ctx.revision!=null ? G.WaffleCalculations?.peek?.(project,q) : null);
     const result = record?.result;
     return result?.ok ? {...textCell(result.display),quantity:result} : textCell(result?.diagnostic?.message || result?.error?.message || "Calculation unavailable","broken");
   }
   function checked(project,r,ctx={}) {
     if (!r.threadId) return r.done;
-    const api=ctx.reviews || G.AtriumReviewComments;
+    const api=ctx.reviews || G.WaffleReviewComments;
     const t=api?api.thread(project,r.threadId):project.review?.records?.[r.threadId];
     return t ? t.status === "resolved" : null;
   }
   function todoCell(project,doc,text,ctx) {
-    const M=ctx.mentions || G.AtriumMentions;
+    const M=ctx.mentions || G.WaffleMentions;
     if (!M?.segments || !project) return textCell(text);
     const spans=[];
     for (const seg of M.segments(text)) {
@@ -90,9 +90,9 @@ globalThis.AtriumSheetWidgets = (() => {
     const r=item.widget.state.rows.find(x=>x.id===id);
     if (!r) throw Error("Checklist row was removed.");
     if (r.threadId) {
-      const api=ctx.reviews || G.AtriumReviewComments;
+      const api=ctx.reviews || G.WaffleReviewComments;
       if (!api?.thread(project,r.threadId)) throw Error("Review thread unavailable.");
-      api.setStatus(project,r.threadId,done?"resolved":"open",{author:ctx.author || G.AtriumReviewComments?.author?.() || G.AtriumPref?.get?.("review.author","") || "Reviewer"});
+      api.setStatus(project,r.threadId,done?"resolved":"open",{author:ctx.author || G.WaffleReviewComments?.author?.() || G.WafflePref?.get?.("review.author","") || "Reviewer"});
     } else r.done=!!done;
   }
   function tableRows(project,doc,s,ctx) {
@@ -104,7 +104,7 @@ globalThis.AtriumSheetWidgets = (() => {
     const part=d?.items.find(i=>i.id===s.part?.itemId && i.kind==="part");
     if (!part) return [row(textCell(s.part?"Part unavailable":"Choose a part","broken"))];
     const def=(ctx.defs || new Map(project.library.map(x=>[x.id,x]))).get(part.def);
-    return [{...row(part.ref,"Pin","Electrical type"),header:true},...G.Atrium.pins(part,def,"schematic").slice(0,limits.rows-1).map(p=>row(p.number,p.name || "",pinTypes[p.electrical] || p.type || ""))];
+    return [{...row(part.ref,"Pin","Electrical type"),header:true},...G.Waffle.pins(part,def,"schematic").slice(0,limits.rows-1).map(p=>row(p.number,p.name || "",pinTypes[p.electrical] || p.type || ""))];
   }
   const factor = {"":1,m:1e-3,"µ":1e-6,"μ":1e-6,u:1e-6,n:1e-9,p:1e-12,k:1e3};
   function amps(c) {
@@ -141,7 +141,7 @@ globalThis.AtriumSheetWidgets = (() => {
     })];
   }
   function calcRows(s,ctx) {
-    const calc=ctx.calculators || G.AtriumCalc;
+    const calc=ctx.calculators || G.WaffleCalc;
     if (!calc) return [row(textCell("Calculator unavailable","broken"))];
     const inputs={...s}; delete inputs.calculator;
     if (s.calculator==="rclc") inputs.l=0;
@@ -154,8 +154,8 @@ globalThis.AtriumSheetWidgets = (() => {
   function openURL(url) {
     const href=safeURL(url);
     if (!href) throw Error("Enter an HTTP or HTTPS URL without credentials.");
-    if (G.AtriumHost?.openURL) return G.AtriumHost.openURL(href);
-    if (!G.AtriumHost && G.open) return G.open(href,"_blank","noopener,noreferrer");
+    if (G.WaffleHost?.openURL) return G.WaffleHost.openURL(href);
+    if (!G.WaffleHost && G.open) return G.open(href,"_blank","noopener,noreferrer");
     throw Error("Opening external links is unavailable in this host.");
   }
   function bodeResult(response,probe,channel="db") {
@@ -175,7 +175,7 @@ globalThis.AtriumSheetWidgets = (() => {
   function view(project,doc,item,ctx={}) {
     const w=item.widget,s=w?.state, type=w?.type;
     if (!valid(item,{cacheTable:true})) return frozen({title:"Widget unavailable",width:item.w,height:item.h,rows:[row(textCell(item.text || "Invalid widget","broken"))],fallback:{type:"text",text:item.text || "Invalid widget"}});
-    if(type==="table" && s.tableVersion===1) return G.AtriumTableVisual?.view(project,doc,item,ctx) || storedFallback(item);
+    if(type==="table" && s.tableVersion===1) return G.WaffleTableVisual?.view(project,doc,item,ctx) || storedFallback(item);
     let rows=[],plot=null;
     if (type==="todo") rows=todoRows(project,doc,s,ctx);
     else if (type==="table") rows=tableRows(project,doc,s,ctx);
@@ -201,7 +201,7 @@ globalThis.AtriumSheetWidgets = (() => {
     return new Map(doc.items.filter(isWidget).map(item => [item.id, view(project,doc,item,ctx)]));
   }
   function draw(ctx,v,{x=0,y=0,w=v.width,h=v.height,theme={},assets,scale,viewport}={}) {
-    if(v.table && G.AtriumTableVisual)return G.AtriumTableVisual.draw(ctx,v,{x,y,w,h,theme,assets,scale,viewport});
+    if(v.table && G.WaffleTableVisual)return G.WaffleTableVisual.draw(ctx,v,{x,y,w,h,theme,assets,scale,viewport});
     const t={paper:"#fff",ink:"#253044",muted:"#616b7b",line:"#b6c0cc",accent:"#1b5fae",warning:"#a24a05",broken:"#aa2b3c",...theme};
     const font=1.65, line=3.05, pad=1.35;
     ctx.save(); ctx.translate(x,y); ctx.beginPath(); ctx.rect(0,0,w,h); ctx.clip(); ctx.fillStyle=t.paper;ctx.fillRect(0,0,w,h);
@@ -264,7 +264,7 @@ globalThis.AtriumSheetWidgets = (() => {
     for (const doc of project.documents) for (const item of doc.items) {
       if (!isWidget(item)) continue;
       function target(t,docKey="docId",itemKey="itemId") {
-        const next=G.AtriumNoteFields.rebaseTarget(t,from,to,moved,instances,{fallback:true,docKey,itemKey});
+        const next=G.WaffleNoteFields.rebaseTarget(t,from,to,moved,instances,{fallback:true,docKey,itemKey});
         if(next){Object.assign(t,next);changed.add(item);}
       }
       const s=item.widget.state;
@@ -287,7 +287,7 @@ globalThis.AtriumSheetWidgets = (() => {
       return {label:v.title,text:v.fallback.type==="text"?v.fallback.text:v.fallback.alt,fields};
     }});
   }
-  registerNotebook(G.AtriumNotebook);
+  registerNotebook(G.WaffleNotebook);
   function paint(ctx, item, options) {
     const {x,y,w,h}=item;
     draw(ctx,options.widgetViews?.get(item.id) || storedFallback(item),{x,y,w,h,assets:options.assets,viewport:options.viewport,scale:options.scale});

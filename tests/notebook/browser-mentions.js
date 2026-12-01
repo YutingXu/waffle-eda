@@ -16,7 +16,7 @@ const { chromium } = require("../support/playwright.cjs");
     await page.locator("#doc-name").filter({ hasText: "Sensor board" }).waitFor();
 
     const setup = await page.evaluate(async () => {
-      const h = AtriumNavHost, A = Atrium;
+      const h = WaffleNavHost, A = Waffle;
       const bank = h.project().library;
       const R = bank.find(x => x.prefix === "R") || bank[0];
       const p = A.project("Mentions Browser", [R]);
@@ -29,22 +29,22 @@ const { chromium } = require("../support/playwright.cjs");
       p.savedViews = [{ id: A.id(), name: "Overview", documentId: d.id, camera: { cx: 35, cy: 30, scale: 6 } }];
       await h.replaceProject(p, { force: true, dirty: false });
       h.selectDocument(d.id);
-      AtriumPref.set("collab.displayName", "Alice");
-      AtriumTheme.setPreset("light");
+      WafflePref.set("collab.displayName", "Alice");
+      WaffleTheme.setPreset("light");
       document.documentElement.dataset.motion = "full";
-      await AtriumLazy.need("AtriumRichText");
-      await AtriumRichText.ready();
+      await WaffleLazy.need("WaffleRichText");
+      await WaffleRichText.ready();
       h.view().restoreCamera({ cx: 36, cy: 26, scale: 6, referenceScale: 6 });
       h.redraw();
-      const note = await AtriumRichText.insert({ context: { host: h, docId: d.id, point: [8, 7] } }, "paragraph");
+      const note = await WaffleRichText.insert({ context: { host: h, docId: d.id, point: [8, 7] } }, "paragraph");
       return { docId: d.id, r1Id: r1.id, r2Id: r2.id, noteId: note.id };
     });
 
-    await page.waitForFunction(docId => AtriumNavHost.currentId() === docId, setup.docId);
+    await page.waitForFunction(docId => WaffleNavHost.currentId() === docId, setup.docId);
 
     // 1. Rich-text editor: both `{` fields and `@` mentions (part, savedView, person)
     const notePt = await page.evaluate(() => {
-      const h = AtriumNavHost, p = h.view().worldToScreen([15, 11]), r = h.canvas().getBoundingClientRect();
+      const h = WaffleNavHost, p = h.view().worldToScreen([15, 11]), r = h.canvas().getBoundingClientRect();
       return { x: p[0] + r.left, y: p[1] + r.top };
     });
     const ed = page.locator('[role=textbox][aria-label="Engineering note"]');
@@ -71,54 +71,54 @@ const { chromium } = require("../support/playwright.cjs");
     await page.getByRole("button", { name: "Finish editing" }).click();
     await ed.waitFor({ state: "detached" });
 
-    const richBody = await page.evaluate(id => AtriumNavHost.doc().items.find(i => i.id === id).richText, setup.noteId);
+    const richBody = await page.evaluate(id => WaffleNavHost.doc().items.find(i => i.id === id).richText, setup.noteId);
     const allRuns = richBody.blocks.flatMap(b => b.runs);
     assert.ok(allRuns.some(r => r.type === "field" && r.expression === "@R1" && r.binding?.itemId === setup.r1Id && r.binding?.field === "designator"), "live UUID binding for @R1");
     assert.ok(allRuns.some(r => typeof r.href === "string" && r.href.startsWith("waffle://")), "saved view mention stored as waffle:// link");
 
     // Atomic re-annotation: @R1 -> @R42
     await page.evaluate(async r1Id => {
-      await AtriumLazy.need("AtriumAnnotate");
-      const h = AtriumNavHost, proj = h.project();
-      const prep = AtriumAnnotate.prepare(proj, { changes: [{ id: r1Id, current: "R1", proposed: "R42" }] }, {});
+      await WaffleLazy.need("WaffleAnnotate");
+      const h = WaffleNavHost, proj = h.project();
+      const prep = WaffleAnnotate.prepare(proj, { changes: [{ id: r1Id, current: "R1", proposed: "R42" }] }, {});
       h.edit(() => prep.execute(), "Re-annotate R42");
     }, setup.r1Id);
 
     const described = await page.evaluate(id => {
-      const h = AtriumNavHost, n = h.doc().items.find(i => i.id === id);
-      const layout = AtriumRichTextView.layout(h.project(), h.doc(), n);
+      const h = WaffleNavHost, n = h.doc().items.find(i => i.id === id);
+      const layout = WaffleRichTextView.layout(h.project(), h.doc(), n);
       const runs = layout.blocks.flatMap(b => b.layout.lines.flatMap(l => l.runs));
       const aliceRun = runs.find(r => r.text.includes("@Alice"));
-      return { desc: AtriumNotebook.describe(h.project(), h.doc(), n), aliceMention: !!aliceRun?.mention };
+      return { desc: WaffleNotebook.describe(h.project(), h.doc(), n), aliceMention: !!aliceRun?.mention };
     }, setup.noteId);
     assert.match(described.desc.text, /@R42/, "rich note live updates @R1 -> @R42");
     assert.equal(described.aliceMention, false, "unresolved/person @Alice is not highlighted on canvas");
 
     // Follow / Jump + --accent pulse ring (and skipped under reduced motion)
     await page.evaluate(async id => {
-      const h = AtriumNavHost, n = h.doc().items.find(i => i.id === id);
+      const h = WaffleNavHost, n = h.doc().items.find(i => i.id === id);
       const run = n.richText.blocks.flatMap(b => b.runs).find(r => r.type === "field" && r.binding?.field === "designator");
-      const res = AtriumNoteFields.resolve(h.project(), h.doc(), run.expression, run.binding);
-      AtriumNoteFields.follow(h, res);
+      const res = WaffleNoteFields.resolve(h.project(), h.doc(), run.expression, run.binding);
+      WaffleNoteFields.follow(h, res);
     }, setup.noteId);
     const jumpState = await page.evaluate(() => ({
-      sel: AtriumNavHost.selection(),
-      pulse: AtriumMentions.pulseState()
+      sel: WaffleNavHost.selection(),
+      pulse: WaffleMentions.pulseState()
     }));
     assert.deepEqual(jumpState.sel, [setup.r1Id], "jumping selects target part");
     assert.ok(jumpState.pulse && jumpState.pulse.docId === setup.docId && Array.isArray(jumpState.pulse.box), "transient pulse ring active on jump");
 
     const reducedPulse = await page.evaluate(docId => {
       document.documentElement.dataset.motion = "reduce";
-      AtriumMentions.pulse(AtriumNavHost, docId, [10, 10, 20, 20]);
-      return AtriumMentions.pulseState();
+      WaffleMentions.pulse(WaffleNavHost, docId, [10, 10, 20, 20]);
+      return WaffleMentions.pulseState();
     }, setup.docId);
     assert.equal(reducedPulse, null, "pulse ring skipped under reduced motion");
     await page.evaluate(() => { document.documentElement.dataset.motion = "full"; });
 
     // 2. Annotate mode inline composer + Review Comments panel security + jump
-    await page.evaluate(() => AtriumNavHost.act("comment-mode"));
-    await page.waitForFunction(() => globalThis.AtriumReviewAnnotate?.isOn?.());
+    await page.evaluate(() => WaffleNavHost.act("comment-mode"));
+    await page.waitForFunction(() => globalThis.WaffleReviewAnnotate?.isOn?.());
     const box = await page.locator("#canvas").boundingBox();
     await page.mouse.move(box.x + box.width * .62, box.y + box.height * .2);
     await page.mouse.down();
@@ -142,7 +142,7 @@ const { chromium } = require("../support/playwright.cjs");
     await composer.waitFor({ state: "hidden" });
 
     // Open Comments panel, check interactive @R42 button vs inert @admin span, and reply completion
-    await page.evaluate(() => AtriumNavHost.act("comments-panel"));
+    await page.evaluate(() => WaffleNavHost.act("comments-panel"));
     const rcPanel = page.locator('[data-dock="comments"]');
     await rcPanel.waitFor({ state: "visible" });
     const designBtn = rcPanel.locator("button.ui-mention.rc-mention", { hasText: "@R42" });
@@ -151,9 +151,9 @@ const { chromium } = require("../support/playwright.cjs");
     const inertAdmin = rcPanel.locator("span.rc-mention", { hasText: "@admin" });
     await inertAdmin.waitFor();
     assert.equal(await rcPanel.locator("button.rc-mention", { hasText: "@admin" }).count(), 0, "@admin stays inert span");
-    await page.evaluate(() => AtriumNavHost.select([]));
+    await page.evaluate(() => WaffleNavHost.select([]));
     await designBtn.click();
-    assert.deepEqual(await page.evaluate(() => AtriumNavHost.selection()), [setup.r1Id], "clicking @R42 comment mention jumps to R42");
+    assert.deepEqual(await page.evaluate(() => WaffleNavHost.selection()), [setup.r1Id], "clicking @R42 comment mention jumps to R42");
 
     // Expand thread if needed & test reply @ completion
     const replyBox = rcPanel.locator("textarea.rc-input");
@@ -167,17 +167,17 @@ const { chromium } = require("../support/playwright.cjs");
 
     // 3. Exit annotate mode back to select tool, then test To-do widget editor, Assignee kinds:["person"], auto-link, backlinks & canvas jump
     const todoId = await page.evaluate(async () => {
-      if (globalThis.AtriumReviewAnnotate?.isOn?.()) AtriumNavHost.act("comment-mode");
-      await Promise.all([AtriumLazy.need("AtriumSheetWidgets"), AtriumLazy.need("AtriumSheetWidgetEditor"), AtriumLazy.need("AtriumSheetWidgetRuntime"), AtriumLazy.need("AtriumLinks")]);
-      const h = AtriumNavHost, d = h.doc();
+      if (globalThis.WaffleReviewAnnotate?.isOn?.()) WaffleNavHost.act("comment-mode");
+      await Promise.all([WaffleLazy.need("WaffleSheetWidgets"), WaffleLazy.need("WaffleSheetWidgetEditor"), WaffleLazy.need("WaffleSheetWidgetRuntime"), WaffleLazy.need("WaffleLinks")]);
+      const h = WaffleNavHost, d = h.doc();
       const item = {
-        id: Atrium.id(), kind: "textframe", x: 10, y: 48, w: 68, h: 24, size: 1.5, text: "Checklist",
-        widget: { type: "todo", state: { rows: [{ id: Atrium.id(), text: "Check circuit", done: false }] }, fallback: { type: "text", text: "Checklist" } }
+        id: Waffle.id(), kind: "textframe", x: 10, y: 48, w: 68, h: 24, size: 1.5, text: "Checklist",
+        widget: { type: "todo", state: { rows: [{ id: Waffle.id(), text: "Check circuit", done: false }] }, fallback: { type: "text", text: "Checklist" } }
       };
       h.edit(() => { d.items.push(item); }, "Add checklist");
       h.view().restoreCamera({ cx: 40, cy: 45, scale: 6, referenceScale: 6 });
       h.redraw();
-      AtriumSheetWidgetEditor.open(item.id, h);
+      WaffleSheetWidgetEditor.open(item.id, h);
       return item.id;
     });
 
@@ -209,10 +209,10 @@ const { chromium } = require("../support/playwright.cjs");
 
     // Verify todo canvas accent span, backlink edge, and canvas row jump
     const todoCheck = await page.evaluate(({ todoId, r1Id }) => {
-      const h = AtriumNavHost, p = h.project(), d = h.doc();
+      const h = WaffleNavHost, p = h.project(), d = h.doc();
       const item = d.items.find(i => i.id === todoId);
-      const v = AtriumSheetWidgets.view(p, d, item, { host: h, mentions: AtriumMentions });
-      const idx = AtriumLinks.fromProject(p);
+      const v = WaffleSheetWidgets.view(p, d, item, { host: h, mentions: WaffleMentions });
+      const idx = WaffleLinks.fromProject(p);
       const backlinks = idx.backlinks({ projectId: p.id, objectId: r1Id });
       h.select([]);
       const pt = h.view().worldToScreen([item.x + 12, item.y + 6.5]), r = h.canvas().getBoundingClientRect();
@@ -227,10 +227,10 @@ const { chromium } = require("../support/playwright.cjs");
     assert.ok(todoCheck.spans?.some(sp => sp.text === "@R42" && sp.token === "accent"), "todo cell has accent mention span");
     assert.equal(todoCheck.hasBacklink, true, "todo @R42 indexed in backlinks");
     await page.mouse.click(todoCheck.clickX, todoCheck.clickY);
-    assert.deepEqual(await page.evaluate(() => AtriumNavHost.selection()), [setup.r1Id], "clicking todo canvas row jumps to @R42");
+    assert.deepEqual(await page.evaluate(() => WaffleNavHost.selection()), [setup.r1Id], "clicking todo canvas row jumps to @R42");
 
     // Verify destroy() cleanup prevents leaked .am-mention-list nodes when panels/editors close & repaint
-    await page.evaluate(() => AtriumNavHost.act("comments-panel"));
+    await page.evaluate(() => WaffleNavHost.act("comments-panel"));
     const leaked = await page.evaluate(() => [...document.querySelectorAll(".am-mention-list")].filter(n => !n.closest(".ann-composer")).length);
     assert.equal(leaked, 0, "zero leaked .am-mention-list nodes after closing comments panel and todo editor");
 

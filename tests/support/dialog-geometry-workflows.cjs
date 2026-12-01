@@ -12,23 +12,23 @@ function cases(page) {
   const links = page.locator("#inspector .intel-links");
   // Links are a Labs feature (butter.links); their rows live in Properties for the selected object.
   const enableLinks = () => page.evaluate(async () => {
-    AtriumPrefs.set("butter.links", true);
-    await AtriumLazy.need("AtriumButterEditor");
+    WafflePrefs.set("butter.links", true);
+    await WaffleLazy.need("WaffleButterEditor");
   });
-  const tracks = () => page.evaluate(async () => (await AtriumLazy.need("AtriumLinkRecord"), AtriumNavHost.doc().items)
-    .filter(item => item.kind === "track" && AtriumLinkRecord.id(item.id)).slice(0, 4).map(item => item.id));
-  const selectInProperties = id => page.evaluate(id => { AtriumDock.reveal("properties"); AtriumNavHost.select([id], id); }, id);
+  const tracks = () => page.evaluate(async () => (await WaffleLazy.need("WaffleLinkRecord"), WaffleNavHost.doc().items)
+    .filter(item => item.kind === "track" && WaffleLinkRecord.id(item.id)).slice(0, 4).map(item => item.id));
+  const selectInProperties = id => page.evaluate(id => { WaffleDock.reveal("properties"); WaffleNavHost.select([id], id); }, id);
   const storedLink = ([source, target], label) => page.evaluate(async ({source, target, label}) => {
-    const url = AtriumLinks.format({projectId:AtriumNavHost.project().id, objectId:target});
-    await AtriumButterEditor.apply("butter.links.create", {sourceId:source, url, label});
+    const url = WaffleLinks.format({projectId:WaffleNavHost.project().id, objectId:target});
+    await WaffleButterEditor.apply("butter.links.create", {sourceId:source, url, label});
   }, {source, target, label});
   const restoreDemo = () => page.evaluate(() =>
-    AtriumNavHost.replaceProject(structuredClone(globalThis.geometryDemoProject), {force:true, dirty:false}));
+    WaffleNavHost.replaceProject(structuredClone(globalThis.geometryDemoProject), {force:true, dirty:false}));
   // The Windows list takes a window source with the shape of its live one (window-commands-ui.js).
   // Only that desktop transport is scripted; the dialog, its rows and its actions are production code.
   const windowSource = recovery => page.evaluate(async recovery => {
-    await AtriumLazy.need("AtriumProjectWindowClient");
-    const host = AtriumNavHost, docs = host.documentRefs().map(row => row.id);
+    await WaffleLazy.need("WaffleProjectWindowClient");
+    const host = WaffleNavHost, docs = host.documentRefs().map(row => row.id);
     const id = n => `0000000${n}-0000-4000-8000-00000000000${n}`;
     const listeners = new Set();
     window.geometryWindows = {
@@ -42,7 +42,7 @@ function cases(page) {
       on(listener) { listeners.add(listener); return () => listeners.delete(listener); },
       async discardPending() {}, async returnTabs() {}, async run() { return {}; },
     };
-    const ui = await AtriumLazy.need("AtriumWindowsUI");
+    const ui = await WaffleLazy.need("WaffleWindowsUI");
     ui.open({source:window.geometryWindows});
   }, recovery);
 
@@ -72,7 +72,7 @@ function cases(page) {
       const ids = await tracks();
       await storedLink([ids[0], ids[2]], "Old stub");
       await page.evaluate(id => {
-        const host = AtriumNavHost;
+        const host = WaffleNavHost;
         host.edit(() => { const doc = host.doc(); doc.items.splice(doc.items.findIndex(item => item.id === id), 1); }, "Delete stub");
       }, ids[2]);
       await selectInProperties(ids[0]);
@@ -85,25 +85,25 @@ function cases(page) {
     }, finish:restoreDemo},
     {name:"Open a pasted Waffle link", async open() {
       await enableLinks();
-      await page.waitForFunction(() => AtriumKeymap.command("assist.open-link"));
-      await page.evaluate(() => AtriumKeymap.command("assist.open-link").run());
+      await page.waitForFunction(() => WaffleKeymap.command("assist.open-link"));
+      await page.evaluate(() => WaffleKeymap.command("assist.open-link").run());
       await modal("Open link").getByRole("textbox", {name:"Waffle link", exact:true}).waitFor();
     }, async finish() {
-      await page.evaluate(() => AtriumPrefs.set("butter.links", false));
+      await page.evaluate(() => WafflePrefs.set("butter.links", false));
     }},
     {name:"Approve a STEP model dropped on a part with a shared footprint", async open() {
       await page.evaluate(async () => {
-        AtriumPrefs.set("butter.drop", true);
-        await AtriumLazy.need("AtriumDropEditor"); // it registers and installs the drop UI
-        await AtriumLazy.need(["AtriumDropUI", "AtriumUIKit"]);
-        const host = AtriumNavHost;
+        WafflePrefs.set("butter.drop", true);
+        await WaffleLazy.need("WaffleDropEditor"); // it registers and installs the drop UI
+        await WaffleLazy.need(["WaffleDropUI", "WaffleUIKit"]);
+        const host = WaffleNavHost;
         await host.selectDocument(host.project().documents.find(doc => doc.kind === "pcb").id);
         host.act("fit-document");
       });
       // A part whose footprint other parts share, under the pointer on the canvas.
       const at = await (await page.waitForFunction(() => {
-        const host = AtriumNavHost, canvas = host.canvas(), box = canvas.getBoundingClientRect(), doc = host.doc();
-        if (globalThis.AtriumMotion?.active()) return;
+        const host = WaffleNavHost, canvas = host.canvas(), box = canvas.getBoundingClientRect(), doc = host.doc();
+        if (globalThis.WaffleMotion?.active()) return;
         const parts = doc.items.filter(item => item.kind === "part" && host.defs().get(item.def)?.footprint &&
           doc.items.filter(other => other.def === item.def).length > 1);
         for (const item of parts) {
@@ -120,20 +120,20 @@ function cases(page) {
       await dialog.getByText(/^body\.step/).waitFor();
       await dialog.getByText(`${at.name} · footprint shared by`, {exact:false}).waitFor();
     }, async finish() {
-      await page.evaluate(() => AtriumPrefs.set("butter.drop", false));
+      await page.evaluate(() => WafflePrefs.set("butter.drop", false));
     }},
     {name:"Windows list with a detached window and a saved layout", async open() {
-      await page.evaluate(() => AtriumPrefs.set("butter.windows", true));
+      await page.evaluate(() => WafflePrefs.set("butter.windows", true));
       await windowSource(null);
       const dialog = modal("Windows");
       await dialog.getByRole("treeitem", {name:/Main window/}).waitFor();
       await dialog.locator('.ui-row[data-layout="Bring-up bench"]').waitFor();
       assert.equal(await button(dialog, "Merge all").isDisabled(), false);
     }, async finish() {
-      await page.evaluate(() => { delete window.geometryWindows; AtriumPrefs.set("butter.windows", false); });
+      await page.evaluate(() => { delete window.geometryWindows; WafflePrefs.set("butter.windows", false); });
     }},
     {name:"Review an edit pending after a window reconnects", async open() {
-      await page.evaluate(() => AtriumPrefs.set("butter.windows", true));
+      await page.evaluate(() => WafflePrefs.set("butter.windows", true));
       await windowSource({state:"conflict", label:"Move R12"});
       const list = modal("Windows");
       await list.getByText("An edit is waiting for review.").waitFor();
@@ -142,10 +142,10 @@ function cases(page) {
       await pending.getByText("Move R12").waitFor();
       await button(pending, "Keep pending").waitFor();
     }, async finish() {
-      await page.evaluate(() => { delete window.geometryWindows; AtriumPrefs.set("butter.windows", false); });
+      await page.evaluate(() => { delete window.geometryWindows; WafflePrefs.set("butter.windows", false); });
     }},
     {name:"ODB++ fidelity report from the Release card", async open() {
-      await page.evaluate(() => AtriumPrefs.set("butter.odb", true));
+      await page.evaluate(() => WafflePrefs.set("butter.odb", true));
       const file = page.locator('.menubar [data-menu="file"]');
       await file.locator(":scope > summary").click();
       await file.getByRole("menuitem", {name:"Release…", exact:true}).click();
@@ -156,7 +156,7 @@ function cases(page) {
       await button(card.locator(".odb-lines"), "Fidelity report…").click();
       await page.getByRole("dialog", {name:"ODB++ fidelity report"}).getByRole("row", {name:/Package body outlines/}).waitFor();
     }, async finish() {
-      await page.evaluate(() => AtriumPrefs.set("butter.odb", false));
+      await page.evaluate(() => WafflePrefs.set("butter.odb", false));
     }},
   ];
 }

@@ -11,7 +11,7 @@ const modules = process.env.APP && !existsSync(path.join(app, "core/model.js"))
 for (const module of modules) require(path.join(app, module + ".js"));
 require("../tests/pcb/dense-board.js");
 
-const {d: board, defs} = makeAtriumBenchmarkBoard(60);
+const {d: board, defs} = makeWaffleBenchmarkBoard(60);
 let net = 0;
 for (const item of board.items) if (item.kind === "via" || item.kind === "track") item.net = "N" + (net++ % 400);
 const vias = board.items.filter(i => i.kind === "via");
@@ -40,7 +40,7 @@ function measure(points) {
 const results = {};
 for (let trial = 0; trial < 30; trial++) {
   const via = vias[Math.floor(random() * vias.length)], angle = random() * Math.PI * 2;
-  const s = AtriumRouter.begin(board, defs, {net: via.net, layer: "Top", start: [via.x, via.y], mode: "walkaround", revision: "gloss", moveBudgetMs: 50});
+  const s = WaffleRouter.begin(board, defs, {net: via.net, layer: "Top", start: [via.x, via.y], mode: "walkaround", revision: "gloss", moveBudgetMs: 50});
   for (let move = 0; move < 30; move++) {
     const dist = .5 + move * .25;
     const r = s.move([via.x + Math.cos(angle) * dist, via.y + Math.sin(angle) * dist]);

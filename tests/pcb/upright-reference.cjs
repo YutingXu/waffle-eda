@@ -7,7 +7,7 @@ for (const m of ["model","spatial","pcb-appearance","pcb-text","path-record","ca
   require(appFile(m + ".js"));
 
 // F3 (Batch 8, B8-08). The Bottom silk value stays fixed as the Silk reference turns.
-const A = Atrium, PCB = AtriumPCBAppearance, T = AtriumPCBText, F = AtriumFabOutputs;
+const A = Waffle, PCB = WafflePCBAppearance, T = WafflePCBText, F = WaffleFabOutputs;
 const partId = "12121212-1212-7212-8212-121212121212", defId = "13131313-1313-7313-8313-131313131313";
 const sourceRecord = "components6/data#1";
 const ref = {field:"ref", at:[-1,2], angle:90, size:1.1, width:.11, layer:"Silk", upright:true, mirrored:false};
@@ -38,8 +38,8 @@ function documentFixture(anchor, useSource = false, localAngle = 90) {
 }
 
 function roundTrip(fixture) {
-  const {project,doc} = fixture, M = AtriumFormat2Model;
-  const reopened = M.document(M.parse(AtriumFormat2.serialize(M.createDocument(doc))));
+  const {project,doc} = fixture, M = WaffleFormat2Model;
+  const reopened = M.document(M.parse(WaffleFormat2.serialize(M.createDocument(doc))));
   project.documents[project.documents.indexOf(doc)] = reopened;
   A.validate(project);
   return {...fixture,doc:reopened,part:reopened.items[0]};
@@ -49,16 +49,16 @@ function filmRuns(list, layer) {
   return list.filter(op => !op.fill && op.k === "p" && op.cap === "round" && op.layer?.name === layer);
 }
 function canvasRuns({project,doc,defs}) {
-  const rec = AtriumPDF.recorder(800,600), view = AtriumCanvas.create(rec.canvas);
+  const rec = WafflePDF.recorder(800,600), view = WaffleCanvas.create(rec.canvas);
   view.restoreCamera({cx:0,cy:0,scale:20,referenceScale:20});
   view.render(doc,defs,{project,grid:false,origin:false,netNames:false,recordLayer:name => rec.setLayer(name?{id:name,name}:null)});
   return layers.map(layer => filmRuns(rec.list,layer));
 }
 function printRuns({project,doc}) {
-  const result = AtriumPrint.build(project,{...files,documents:[doc.id]});
+  const result = WafflePrint.build(project,{...files,documents:[doc.id]});
   assert.equal(result.pages.length,2);
   return [result.pages.map((p,n) => filmRuns(p.list,doc.name + " · " + layers[n])),
-    result.pages.map(p => AtriumPDF.svg(p.w,p.h,p.list)),result.bytes({compress:false})];
+    result.pages.map(p => WafflePDF.svg(p.w,p.h,p.list)),result.bytes({compress:false})];
 }
 function fabrication({project,doc}) {
   const model = F.analyse(project,doc,fab);
@@ -70,7 +70,7 @@ function fabrication({project,doc}) {
   });
 }
 function physicalModel({project,doc}) {
-  const model = AtriumSTEP.model(project,doc,{components:false,silk:true,fab});
+  const model = WaffleSTEP.model(project,doc,{components:false,silk:true,fab});
   return model.layers.filter(layer => layer.kind === "silk").map(layer => layer.prisms);
 }
 
@@ -101,8 +101,8 @@ assert.ok(first.print[0].every(film => film.length > 0));
 assert.deepEqual(first.print,second.print,"physical page ink, print SVG and vector PDF bytes agree");
 assert.ok(first.model.length===2 && first.model.every(film => film.length > 0));
 assert.deepEqual(first.model,second.model,"silk geometry in the physical model agrees");
-assert.equal(AtriumKiCad.exportBoard(bare.project,bare.doc).content,
-  AtriumKiCad.exportBoard(explicit.project,explicit.doc).content,"KiCad writes the same authored anchor in board space");
+assert.equal(WaffleKiCad.exportBoard(bare.project,bare.doc).content,
+  WaffleKiCad.exportBoard(explicit.project,explicit.doc).content,"KiCad writes the same authored anchor in board space");
 
 for (const [align,justify] of [["center","bottom-center"],["right","bottom-right"]]) {
   const ink = draw => Array.from(PCB.partText(draw.doc,draw.part,draw.definition),

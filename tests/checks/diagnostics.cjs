@@ -318,19 +318,19 @@ async function main() {
     get hardwareConcurrency() { return privateGetter(); }
   }});
   G.document = {querySelector: selector => selector === 'meta[name="application-version"]' ? {content: "0.8.1"} : null};
-  G.AtriumNavHost = {info: m => infos.push(m), doc: privateGetter, project: privateGetter,
+  G.WaffleNavHost = {info: m => infos.push(m), doc: privateGetter, project: privateGetter,
     viewportDiagnostics: () => ({kind: "pcb", presentation: "foreground", width: 1234, height: 881, path: privatePath, title: marker,
       gpu: {state: "context-lost", contexts: 2, losses: 1, activeBytes: 55 * 1048576, parkedScenes: 0, warmupPending: true,
         work: {frames: 7351, gridBufferAllocations: 2, driverFenceSubmissions: 0, driverMemoryChecks: 61, gestureScale: 9876.456,
           get extra() { return privateGetter(); }, label: marker},
         device: marker, renderer: privatePath, coordinates: [111235.876, 644931.113], toJSON: privateGetter}})};
-  G.AtriumCanvasGPUPref = {diagnosticState: () => ({preference: "auto", capability: "software", device: marker,
+  G.WaffleCanvasGPUPref = {diagnosticState: () => ({preference: "auto", capability: "software", device: marker,
     reason: privatePath, get exception() { return privateGetter(); }})};
-  G.AtriumPower = {visible: () => true, efficient: () => false, state: privateGetter};
-  G.AtriumFrameMonitor = {get diagnosticSample() { return privateGetter(); }};
-  G.AtriumPrefs = {all: privateGetter};
-  G.AtriumUndoStore = {stats: privateGetter};
-  G.AtriumHost = {crashHistory: privateGetter, inputDiagnostics: privateGetter, supportDiagnostics: async () => ({
+  G.WafflePower = {visible: () => true, efficient: () => false, state: privateGetter};
+  G.WaffleFrameMonitor = {get diagnosticSample() { return privateGetter(); }};
+  G.WafflePrefs = {all: privateGetter};
+  G.WaffleUndoStore = {stats: privateGetter};
+  G.WaffleHost = {crashHistory: privateGetter, inputDiagnostics: privateGetter, supportDiagnostics: async () => ({
     platform: "macos", architecture: "arm64", displayCount: "two",
     rendererTerminations: {exited: 0, unresponsive: 3, browserExited: "no" + marker, memoryLimit: 32, terminated: 1,
       trace: privatePath}, date: 1795665432100, nativeStack: privatePath, toJSON: privateGetter
@@ -340,7 +340,7 @@ async function main() {
   new Function(source("app/checks/diagnostics.js"))();
   new Function(source("app/project/recover.js"))();
   new Function(source("app/canvas/input-diagnostics.js"))();
-  let D = G.AtriumDiagnostics;
+  let D = G.WaffleDiagnostics;
   assert.deepEqual(reads, [], "starting diagnostics does not read its storage");
   assert.deepEqual(writes, [], "starting diagnostics does not write its storage");
 
@@ -384,7 +384,7 @@ async function main() {
   assert.equal(D.performance.frame({drawCpuP95: 7.443, wheelToDrawP95: 23.334,
     commitCpuP95: 3.739, followUpCpuP95: 14.119, callbackIntervalP95: 42.681, date: 1795665432100,
     displayPresentedFps: 241.093, camera: marker, get extra() { return privateGetter(); }}), true);
-  const report = await G.AtriumRecover.report();
+  const report = await G.WaffleRecover.report();
   assert.deepEqual(JSON.parse(report), {
     format: "waffle-diagnostics", schemaVersion: 1, applicationVersion: [0, 8, 1],
     host: {kind: "desktop", platform: "macos", architecture: "arm64", availableDisplays: "two"},
@@ -418,7 +418,7 @@ async function main() {
   assert.equal(D.performance.frame({drawCpuP95: -2, wheelToDrawP95: marker,
     commitCpuP95: privatePath, get followUpCpuP95() { return privateGetter(); },
     callbackIntervalP95: 1795665432100, displayPresentedFps: marker}), false);
-  const recordedReport = await G.AtriumRecover.report();
+  const recordedReport = await G.WaffleRecover.report();
   const activityReport = JSON.parse(recordedReport).performance.activity;
   assert.deepEqual(activityReport, D.performanceSnapshot({shareable: true}));
   assert.equal(activityReport.rows.length, 1, "the report uses only the shared recorder's allowlisted rows");
@@ -426,15 +426,15 @@ async function main() {
   assert.doesNotMatch(recordedReport, /PRIVATE_MARKER|\/Users\//);
   diagnosticLease.stop();
 
-  G.AtriumHost.supportDiagnostics = async () => ({platform: privatePath, architecture: marker, displayCount: marker,
+  G.WaffleHost.supportDiagnostics = async () => ({platform: privatePath, architecture: marker, displayCount: marker,
     rendererTerminations: {memoryLimit: 1795665432100, get terminated() { return privateGetter(); }}});
-  G.AtriumNavHost.viewportDiagnostics = () => ({kind: "pcb", presentation: marker, width: Infinity, height: marker,
+  G.WaffleNavHost.viewportDiagnostics = () => ({kind: "pcb", presentation: marker, width: Infinity, height: marker,
     gpu: {state: marker, contexts: 1e12, activeBytes: Infinity, warmupPending: {}, work: privatePath,
       get losses() { return privateGetter(); }}});
-  G.AtriumCanvasGPUPref.diagnosticState = () => Object.create({preference: "auto", capability: marker});
-  G.AtriumPower.visible = () => marker;
+  G.WaffleCanvasGPUPref.diagnosticState = () => Object.create({preference: "auto", capability: marker});
+  G.WafflePower.visible = () => marker;
   G.document.querySelector = () => ({content: "0.8.1-" + marker});
-  const rejected = await G.AtriumRecover.report(), projected = JSON.parse(rejected);
+  const rejected = await G.WaffleRecover.report(), projected = JSON.parse(rejected);
   assert.doesNotMatch(rejected, /PRIVATE_MARKER|\/Users\//);
   assert.equal(projected.applicationVersion, null);
   assert.deepEqual(projected.host, {kind: "desktop", platform: "unknown", architecture: "unknown", availableDisplays: "unknown"});
@@ -449,20 +449,20 @@ async function main() {
   assert.ok(Object.values(measurements).every(value => value === "not-measured"));
   assert.ok(Object.values(projected.rendererTerminations).every(value => value === "unknown"));
 
-  delete G.AtriumFrameMonitor;
-  G.AtriumLazy = {need: privateGetter};
-  G.AtriumIdle = {sampleFrame: privateGetter, cancelSample: privateGetter};
+  delete G.WaffleFrameMonitor;
+  G.WaffleLazy = {need: privateGetter};
+  G.WaffleIdle = {sampleFrame: privateGetter, cancelSample: privateGetter};
   G.requestAnimationFrame = privateGetter;
-  const unopened = JSON.parse(await G.AtriumRecover.report());
-  G.AtriumNavHost.registerAction = () => {};
+  const unopened = JSON.parse(await G.WaffleRecover.report());
+  G.WaffleNavHost.registerAction = () => {};
   new Function(source("app/canvas/frame-monitor.js"))();
-  assert.equal(Object.hasOwn(G.AtriumFrameMonitor, "diagnosticSample"), false, "Frame Monitor exports no parallel summary");
+  assert.equal(Object.hasOwn(G.WaffleFrameMonitor, "diagnosticSample"), false, "Frame Monitor exports no parallel summary");
   assert.equal(G.__waffleFrameTrace, undefined);
-  const closedMonitor = JSON.parse(await G.AtriumRecover.report());
+  const closedMonitor = JSON.parse(await G.WaffleRecover.report());
   assert.deepEqual(unopened.performance, projected.performance, "a missing monitor stays unloaded and unmeasured");
   assert.deepEqual(closedMonitor.performance, projected.performance, "reading a closed monitor does not start sampling");
 
-  const input = G.AtriumInputDiagnostics.text({screens: [{name: marker}], os: marker,
+  const input = G.WaffleInputDiagnostics.text({screens: [{name: marker}], os: marker,
     rows: [{event: "NSTouch began", source: "touch (direct)", route: "touch scheme", count: 2, detail: marker},
       {event: marker, source: privatePath, route: marker}]},
   [{type: "pointerdown", pointer: "touch", from: "host touch", taken: true, drag: marker},
@@ -476,7 +476,7 @@ async function main() {
   const sibling = D;
   storage.set(legacy, JSON.stringify(oldRows));
   new Function(source("app/checks/diagnostics.js"))();
-  D = G.AtriumDiagnostics;
+  D = G.WaffleDiagnostics;
   assert.deepEqual(D.failures(), expected, "bounded safe counts survive a reload");
   assert.equal(storage.has(legacy), false, "a valid v2 store also removes old detailed data without re-importing it");
   wall++;
@@ -512,7 +512,7 @@ async function main() {
   storage.set(key, "{malformed" + marker);
   storage.set(legacy, JSON.stringify(oldRows));
   new Function(source("app/checks/diagnostics.js"))();
-  assert.deepEqual(G.AtriumDiagnostics.failures(), zero, "a malformed aggregate is safely discarded");
+  assert.deepEqual(G.WaffleDiagnostics.failures(), zero, "a malformed aggregate is safely discarded");
   assert.equal(storage.has(legacy), false);
   console.log("diagnostics: fixed schema, privacy, bounded persistence and opt-in elapsed performance recorder OK");
 }

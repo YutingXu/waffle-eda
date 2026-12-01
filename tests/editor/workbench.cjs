@@ -97,16 +97,16 @@ async function main(){
   async function openInThisWindow(source){
     act("open");
     const replace=()=>all("dialog[open] button").find(n=>["Replace project","Don’t Save"].includes(n.textContent));
-    const opened=()=>globalThis.AtriumImportReports?.sourceDocument(AtriumNavHost.doc()).sourceName===source;
+    const opened=()=>globalThis.WaffleImportReports?.sourceDocument(WaffleNavHost.doc()).sourceName===source;
     await ready(()=>replace()||opened(),30000);replace()?.click();
     await ready(opened,30000);
   }
   // The zoom readout is absolute (100% = real size), so a fitted view reads whatever fits.
   function zoomText(scale){const value=scale/(96/25.4)*100;return (value>=10?Math.round(value):+value.toFixed(1))+"%";}
-  const zoomed=AtriumNavHost.view().scale()*1.25;
+  const zoomed=WaffleNavHost.view().scale()*1.25;
   const oldZoom=zoomText(zoomed);
-  act("zoom-in");await ready(()=>Math.abs(AtriumNavHost.view().scale()-zoomed)<1e-6&&get("#zoom-value").textContent===oldZoom);
-  projectCommand("add-schematic");acceptName(" Schematic 1 ");const sheetZoom=zoomText(AtriumNavHost.view().scale());
+  act("zoom-in");await ready(()=>Math.abs(WaffleNavHost.view().scale()-zoomed)<1e-6&&get("#zoom-value").textContent===oldZoom);
+  projectCommand("add-schematic");acceptName(" Schematic 1 ");const sheetZoom=zoomText(WaffleNavHost.view().scale());
   await ready(()=>activeName()==="Schematic 1"&&get("#zoom-value").textContent===sheetZoom);
   act("undo");await ready(()=>get("#zoom-value").textContent===oldZoom);assert.equal(activeName(),"Sensor board");
   act("redo");await ready(()=>get("#zoom-value").textContent===sheetZoom);
@@ -134,10 +134,10 @@ async function main(){
   assert.deepEqual(saved.documents.find(d=>d.name==="Carrier").outline,perimeter);
   await folders.reopen();
   assert.deepEqual(await folders.snapshot(),saved);
-  assert.equal(AtriumNavHost.folderProject().documents().length,5);
-  await AtriumNavHost.selectDocument(addedId);assert.equal(activeName(),"Power");
+  assert.equal(WaffleNavHost.folderProject().documents().length,5);
+  await WaffleNavHost.selectDocument(addedId);assert.equal(activeName(),"Power");
   {// Save As during a native Save writes a distinct complete project.
-    const host=AtriumHost, original=host.folderCommit, current=AtriumNavHost.folderProject(), grants=[];
+    const host=WaffleHost, original=host.folderCommit, current=WaffleNavHost.folderProject(), grants=[];
     let release, entered;
     const waiting=new Promise(r=>{entered=r;}), pending=new Promise(r=>{release=r;});
     host.folderCommit=async data=>{
@@ -148,8 +148,8 @@ async function main(){
     try {
       projectCommand("rename-document");acceptName("Power rail");
       act("save");await waiting;act("save-as");release();
-      await ready(()=>AtriumNavHost.folderProject()!==current);
-      assert.deepEqual(grants,[current.grant,AtriumNavHost.folderProject().grant]);
+      await ready(()=>WaffleNavHost.folderProject()!==current);
+      assert.deepEqual(grants,[current.grant,WaffleNavHost.folderProject().grant]);
       assert.equal((await folders.snapshot()).documents.find(d=>d.id===addedId).name,"Power rail");
     } finally {release();host.folderCommit=original;}
   }
@@ -162,16 +162,16 @@ async function main(){
     projectCommand("rename-document");acceptName("Level translation");
     const savedImport=await folders.saveImportedAsWaffle();
     assert.equal(savedImport.documents.find(d=>d.id===sourceId).name,"Level translation");
-    await AtriumNavHost.folderProject().ensureImportReports();
-    const project=await AtriumImportReports.snapshot(AtriumNavHost.project()),d=project.documents.find(d=>d.id===sourceId);
+    await WaffleNavHost.folderProject().ensureImportReports();
+    const project=await WaffleImportReports.snapshot(WaffleNavHost.project()),d=project.documents.find(d=>d.id===sourceId);
     assert.equal(d.name,"Level translation");assert.equal(d.sourceName,source);
-    assert.deepEqual(Buffer.from(AtriumSourceCopy.prepare(d,project.library,bytes).bytes),bytes);
+    assert.deepEqual(Buffer.from(WaffleSourceCopy.prepare(d,project.library,bytes).bytes),bytes);
 
     const boardSource="PDP_V3.PcbDoc";
     files.clear();files.set(boardSource,fs.readFileSync(path.join(fixtures,"qfsae-0.PcbDoc")));await openInThisWindow(boardSource);
     // Manual mode exposes freshness directly. Live mode can display the last
     // complete fill while a replacement is calculated.
-    if(AtriumPolygonPour.live.mode()==="live")act("pour-live");
+    if(WafflePolygonPour.live.mode()==="live")act("pour-live");
     function sourcePourState(label,pressed,disabled){
       const layers=all("#inspector details").find(details=>details.querySelector("summary").textContent==="Layers");
       assert.ok(layers,"Layers disclosure");

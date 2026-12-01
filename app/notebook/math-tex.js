@@ -1,7 +1,7 @@
 "use strict";
 
 // This grammar only builds typographical atoms. It has no macro expansion, execution or I/O.
-globalThis.AtriumMathTex = (() => {
+globalThis.WaffleMathTex = (() => {
   const symbols = new Map();
   function define(cls, lines) {
     for (const pair of lines.split(/\s+/)) {

@@ -1,13 +1,13 @@
 "use strict";
-// AtriumSchClusters: pure section clustering for infinite schematic sheets.
+// WaffleSchClusters: pure section clustering for infinite schematic sheets.
 // Respects explicit organizational frames first, then groups remaining unframed
 // items by physical wire/pin contact (never across global power/ground nets) and
 // 18 mm spatial proximity, excluding long inter-block trunk wires and oversized
 // graphics. Auto-names sections by heading > sheet symbol > signal > designator.
-globalThis.AtriumSchClusters = (() => {
-  const A = () => globalThis.Atrium;
-  const SCH = () => globalThis.AtriumSchAppearance;
-  const OBJ = () => globalThis.AtriumSchObjects;
+globalThis.WaffleSchClusters = (() => {
+  const A = () => globalThis.Waffle;
+  const SCH = () => globalThis.WaffleSchAppearance;
+  const OBJ = () => globalThis.WaffleSchObjects;
 
   const SPATIAL_MARGIN = 18;
   const TRUNK_LIMIT = 120;
@@ -32,8 +32,8 @@ globalThis.AtriumSchClusters = (() => {
     if (!item || item.kind === "imageMarkup") return null;
     const a = A(), s = OBJ();
     if (s?.isFrame?.(item)) return normBox(s.frameBounds(item));
-    if (item.kind === "image" && item.asset && globalThis.AtriumNotebookImages?.bounds) {
-      return normBox(AtriumNotebookImages.bounds(item));
+    if (item.kind === "image" && item.asset && globalThis.WaffleNotebookImages?.bounds) {
+      return normBox(WaffleNotebookImages.bounds(item));
     }
     if (item.kind === "textframe" || item.kind === "image" || item.kind === "sheetsymbol") {
       if (Number.isFinite(item.x) && Number.isFinite(item.y) && Number.isFinite(item.w) && Number.isFinite(item.h)) {
@@ -122,7 +122,7 @@ globalThis.AtriumSchClusters = (() => {
     const clean = String(name || "").trim();
     if (!clean) return true;
     if (POWER_NET_RE.test(clean)) return true;
-    const role = globalThis.AtriumNetIntent?.classify?.(clean)?.role;
+    const role = globalThis.WaffleNetIntent?.classify?.(clean)?.role;
     return role === "ground" || role === "rail";
   }
 
@@ -298,8 +298,8 @@ globalThis.AtriumSchClusters = (() => {
     }
 
     if (a?.nearSegment && wireSegs.length && coords.length) {
-      if (globalThis.AtriumSpatial?.create) {
-        const segIndex = AtriumSpatial.create(wireSegs, seg => seg.box, 8);
+      if (globalThis.WaffleSpatial?.create) {
+        const segIndex = WaffleSpatial.create(wireSegs, seg => seg.box, 8);
         for (const [j, pt] of coords) {
           const hits = segIndex.query([pt[0] - CONTACT_TOL, pt[1] - CONTACT_TOL, pt[0] + CONTACT_TOL, pt[1] + CONTACT_TOL]);
           for (const seg of hits) {
@@ -315,11 +315,11 @@ globalThis.AtriumSchClusters = (() => {
       }
     }
 
-    // Pass 2: spatial proximity merge (~18 mm margin) via AtriumSpatial.
+    // Pass 2: spatial proximity merge (~18 mm margin) via WaffleSpatial.
     if (n > 1) {
-      if (globalThis.AtriumSpatial?.create) {
+      if (globalThis.WaffleSpatial?.create) {
         const indices = Array.from({length: n}, (_, i) => i);
-        const spatial = AtriumSpatial.create(indices, idx => boxes.get(electrical[idx]), SPATIAL_MARGIN);
+        const spatial = WaffleSpatial.create(indices, idx => boxes.get(electrical[idx]), SPATIAL_MARGIN);
         for (let idx = 0; idx < n; idx++) {
           const b = boxes.get(electrical[idx]);
           for (const hit of spatial.query([b[0] - SPATIAL_MARGIN, b[1] - SPATIAL_MARGIN, b[2] + SPATIAL_MARGIN, b[3] + SPATIAL_MARGIN])) {

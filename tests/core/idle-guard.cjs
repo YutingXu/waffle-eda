@@ -1,20 +1,20 @@
 "use strict";
-// AtriumIdle (app/core/idle.js), the setTimeout stand-in used in WebKit: callbacks share one slice's
+// WaffleIdle (app/core/idle.js), the setTimeout stand-in used in WebKit: callbacks share one slice's
 // deadline, and with ATRIUM_DEV (the test shim, the macOS harness) a callback that runs over three
-// slices is reported in AtriumIdle.slow with its caller, so work that ignores timeRemaining() shows up.
+// slices is reported in WaffleIdle.slow with its caller, so work that ignores timeRemaining() shows up.
 // Node: node tests/core/idle-guard.cjs   JSC: scripts/test-jsc.sh idle-guard
 const assert = require("node:assert/strict");
 globalThis.ATRIUM_DEV = true;
 const ric = globalThis.requestIdleCallback; delete globalThis.requestIdleCallback;
 require("../../app/core/idle.js");
 if (ric) globalThis.requestIdleCallback = ric;
-const I = globalThis.AtriumIdle, now = () => globalThis.performance?.now?.() ?? Date.now();
+const I = globalThis.WaffleIdle, now = () => globalThis.performance?.now?.() ?? Date.now();
 const spin = ms => { const t = now(); while (now() - t < ms); };
 const next = fn => new Promise(r => I.idle(d => { fn(d); r(); }, {timeout: 5000}));
 globalThis.__testDone = (async () => {
   assert.equal(I.native, false);
   require("../../app/checks/diagnostics.js");
-  const diagnostics = globalThis.AtriumDiagnostics;
+  const diagnostics = globalThis.WaffleDiagnostics;
   const capture = diagnostics.startPerformance();
   const timers = new Map(), ran = [], later = globalThis.setTimeout, clear = globalThis.clearTimeout;
   let timerId = 0;
@@ -40,12 +40,12 @@ globalThis.__testDone = (async () => {
     row.counts.cancelled], ["idle", "idle", 3, 1, 1, 2]);
   {
     const vm = require("node:vm"), callbacks = new Map();
-    const realm = vm.createContext({AtriumDiagnostics: diagnostics,
+    const realm = vm.createContext({WaffleDiagnostics: diagnostics,
       requestIdleCallback(fn) { const id = callbacks.size + 1; callbacks.set(id, fn); return id; },
       cancelIdleCallback(id) { callbacks.delete(id); }});
     const source = require("node:path").join(__dirname, "../../app/core/idle.js");
     vm.runInContext(require("node:fs").readFileSync(source, "utf8"), realm);
-    const native = realm.AtriumIdle, sample = diagnostics.startPerformance();
+    const native = realm.WaffleIdle, sample = diagnostics.startPerformance();
     assert.equal(native.native, true);
     native.cancel(native.idle(() => assert.fail("cancelled native callback ran")));
     const deadline = {didTimeout: false};

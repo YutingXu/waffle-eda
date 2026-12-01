@@ -9,7 +9,7 @@ const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "spatial", "connectivity", "sch-objects", "pcb-pours", "pcb-appearance", "stackup", "impedance", "rigid-flex", "altium-rules", "net-intent", "signals", "rules",
   "board-shape", "viastack", "polygon-pour", "pdn", "ipc2152", "si", "return-path", "erc", "design-query", "undo-store", "insights", "insights-pcb", "insights-sch", "problem-marks", "insights-ui"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../pcb/dense-board.js");
-const A = Atrium, I = AtriumInsights, S = AtriumStackup, R = AtriumRules, PP = AtriumPolygonPour;
+const A = Waffle, I = WaffleInsights, S = WaffleStackup, R = WaffleRules, PP = WafflePolygonPour;
 const now = () => globalThis.performance?.now?.() ?? Date.now();
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -52,7 +52,7 @@ const pair = (check, bad, good, o) => {
 const rule = (type, name, props) => ({id: "r-" + name, type, name, comment: "", enabled: true, priority: 1, scope: {kind: "all"}, ...props});
 const ruleSet = (list, extra = {}) => { const c = R.create(); c.list.push(...list); Object.assign(c, extra); return R.validate(R.normalize(c)); };
 const ringRules = list => ruleSet([], {list: list.map(([name, min, source], i) => rule("annularRing", name, {
-  min, priority: i + 1, scope: AtriumDesignQueryRecord.create(source)
+  min, priority: i + 1, scope: WaffleDesignQueryRecord.create(source)
 }))});
 const poured = doc => { for (const i of doc.items) if (i.kind === "polygon" && !i.keepout) i.removeDeadCopper = false; PP.apply(doc, defs); return doc; };
 const fixed = (doc, x) => { x.fix.apply(doc, project(doc), defs); };
@@ -121,7 +121,7 @@ test("returnPlane: a high-speed track over a split, a void, and a layer change w
 test("SI working data ends with each Insights pass while published stitching fixes remain usable", () => {
   const doc = board([poly("GND", "Inner 1", rect(0, 0, 60, 40)), poly("GND", "Inner 2", rect(0, 0, 60, 40)),
     track("CLK", "Top", [[5, 10], [20, 10]]), via("CLK", 20, 10), track("CLK", "Bottom", [[20, 10], [35, 10]])]);
-  const p = project(doc), e = I.engine(), U = AtriumUndoStore;
+  const p = project(doc), e = I.engine(), U = WaffleUndoStore;
   const opts = {prefs: false, checks: ["returnPlane", "diffPair", "crosstalk", "siPassProbe"]};
   let held = null;
   I.register({id: "siPassProbe", kind: "pcb", scope: "doc", on: false, heavy: true, run(ctx) {
@@ -218,7 +218,7 @@ test("viaInPad, ringMin and edgeCopper, with fixes", () => {
   const vipFound = I.analyze(project(vip), vip, defs, {checks: ["viaInPad"]}).insights[0], vipVia = vip.items.find(i => i.kind === "via");
   assert.equal(vipFound.land, (+vipVia.diameter || .6) / 2);
   {
-    const m = AtriumInsightsUI._markAt(vipFound, .2), off = (vipFound.land + .2) * Math.SQRT1_2;
+    const m = WaffleInsightsUI._markAt(vipFound, .2), off = (vipFound.land + .2) * Math.SQRT1_2;
     assert.ok(Math.abs(m[0] - vipFound.at[0] - off) < 1e-9 && Math.abs(vipFound.at[1] - m[1] - off) < 1e-9 && Math.hypot(m[0] - vipFound.at[0], m[1] - vipFound.at[1]) > vipFound.land);
   }
   vipFound.fix.apply(vip);
@@ -241,7 +241,7 @@ test("viaInPad, ringMin and edgeCopper, with fixes", () => {
 test("viaInPad reads the flipped face and its actual layer row through Undo", () => {
   require("../../app/pcb/pcb-edit.js");
   const {F4,F5,mirroredLandPoint,mirroredTopRow,landContacts} = require("../support/a1-geometry.cjs");
-  const U = AtriumUndoStore, history = [], future = [];
+  const U = WaffleUndoStore, history = [], future = [];
   const at = (q,row) => mirroredLandPoint(q,row).map(v=>v+20);
   const row = {...mirroredTopRow};
   const def = {id:"vip-land", name:"Land", footprint:{shapes:[],pads:[
@@ -255,7 +255,7 @@ test("viaInPad reads the flipped face and its actual layer row through Undo", ()
   const nominal = via("A",nx,ny,{fromLayer:"Inner 2",toLayer:"Bottom"});
   const doc = board([placed,correct,wrong,nominal]);
   const p = {...project(doc),library:[def]}, lib = new Map([[def.id,def]]);
-  AtriumPCBEdit.applyFlip(doc,p,AtriumPCBEdit.flipPlan(doc,lib,[placed.id]),lib);
+  WafflePCBEdit.applyFlip(doc,p,WafflePCBEdit.flipPlan(doc,lib,[placed.id]),lib);
   const e = I.engine(), opts = {prefs:false,checks:["viaInPad"]};
   function read(mode, expected) {
     const from=e.state(doc.id)?.at??null, hint=U.changed(doc,from);
@@ -349,7 +349,7 @@ test("ringMin dismissal keys identify physical footprint pads and accept unambig
 });
 
 test("ringMin: one edited via stays local through live edit, Undo and Redo", () => {
-  const U = AtriumUndoStore, history = [], future = [];
+  const U = WaffleUndoStore, history = [], future = [];
   const changed = via("A", 10, 10, {diameter: .54});
   const background = Array.from({length: 200}, (_, n) => via("A", 30 + n * 3, 10, {diameter: .64}));
   const doc = board([changed, ...background], {rules: ringRules([
@@ -480,7 +480,7 @@ test("silk tests the entire stroke against placed land", () => {
   const placed=part("U1",def.id,F4.part.x+20,F4.part.y+20,{"1":"N"},{angle:-F4.part.angle});
   const at=points=>points.map(q=>mirroredLandPoint(q,row).map(x=>x+20));
   const doc=board([placed]), p={...project(doc),library:[def]}, lib=new Map([[def.id,def]]);
-  AtriumPCBEdit.applyFlip(doc,p,AtriumPCBEdit.flipPlan(doc,lib,[placed.id]),lib);
+  WafflePCBEdit.applyFlip(doc,p,WafflePCBEdit.flipPlan(doc,lib,[placed.id]),lib);
   const crosses=[[-1,0],[2,0]];
   const check=(points,layer)=>{
     doc.items=[placed,silk(at(points),{layer})];
@@ -554,7 +554,7 @@ function mcuSheet({decap = true, pull = true, en = true, typo = null, near = fal
   return sheet(items);
 }
 test("schematic: net-name typos (and the rename fix), never digits or P/N suffixes", () => {
-  const S2 = AtriumInsightsSch;
+  const S2 = WaffleInsightsSch;
   assert.equal(S2.typoKind("GND", "GDN"), "swap"); assert.equal(S2.typoKind("VCC3V3", "VCC_3V3"), "separators"); assert.equal(S2.typoKind("VCC", "VCCC"), "double");
   for (const [a, b] of [["D0", "D1"], ["USB_DP", "USB_DM"], ["CANH", "CANL"], ["AGND", "DGND"], ["GND", "GNDA"], ["SDA", "SCL"], ["TX", "RX"], ["LED1", "LED2"]]) assert.equal(S2.typoKind(a, b), null, a + " / " + b);
   const bad = mcuSheet({typo: "GDN"}), x = spair("netTypo", bad, mcuSheet())[0];
@@ -662,13 +662,13 @@ test("headless list_insights and Messages rows", () => {
 });
 
 test("cost on the 25.6k-object board: full run and an incremental edit", () => {
-  const {d} = makeAtriumBenchmarkBoard();
+  const {d} = makeWaffleBenchmarkBoard();
   // Nets and two pours, so the net and pour checks have work.
   let n = 0;
   for (const i of d.items) if (i.kind === "track") i.net = "N" + (n++ % 400); else if (i.kind === "via") i.net = "GND";
   d.stackup = stack4();
   d.items.push(poly("GND", "Inner 1", rect(0, 0, 368, 275)), poly("VCC", "Inner 2", rect(0, 0, 368, 275)));
-  const p = {format: "atrium", version: 1, name: "Bench", library: AtriumParts.catalogue, documents: [d]}, bd = new Map(AtriumParts.catalogue.map(x => [x.id, x]));
+  const p = {format: "atrium", version: 1, name: "Bench", library: WaffleParts.catalogue, documents: [d]}, bd = new Map(WaffleParts.catalogue.map(x => [x.id, x]));
   const e = I.engine(), checks = I.checks("pcb").filter(c => !c.heavy).map(c => c.id);
   let t0 = now(), it = e.update(p, d, bd, {from: null, to: 1, ids: null, items: null}, {prefs: false, checks}), r = it.next(), worst = 0, last = now();
   while (!r.done) { const t = now(); worst = Math.max(worst, t - last); r = it.next(); last = now(); }

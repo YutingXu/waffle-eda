@@ -5,7 +5,7 @@ globalThis.CFB = require("../../app/vendor/cfb.min.js");
 for (const name of ["model", "parts", "spatial", "source-file", "pcb-pours", "pcb-import", "io", "board-shape","board-shape-sources", "import-link",
   "import-worker-client", "pcb-appearance", "stackup", "rules", "polygon-pour", "fab-outputs", "output-jobs"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const {parseGerber} = require("./gerber-compare.cjs");
-const A = Atrium, F = AtriumFabOutputs, J = AtriumOutputJobs, date = new Date("2026-01-01T00:00:00Z");
+const A = Waffle, F = WaffleFabOutputs, J = WaffleOutputJobs, date = new Date("2026-01-01T00:00:00Z");
 const bytes = value => new TextEncoder().encode(value);
 const settings = "|GerberUnit=Metric|NumberOfDecimals=4|OriginPosition=Absolute|Plot.Set=SerializeLayerHash.Version~2,16973837~1";
 const row = "Configuration1_Item1=Record=GerberView";
@@ -17,8 +17,8 @@ const art = [track([0, 0], [8, 0]), track([10, 2], [10, 8]), track([10, 8], [0, 
 const boardFile = (items = art, board = outline) => bytes([board, ...items].join("\r\n"));
 function imported(pcb, config, name = "Board.PcbDoc") {
   const files = [{name: "Board.PrjPcb", bytes: bytes(`[Document1]\nDocumentPath=${name}\n[OutputGroup1]\n${config}`)}, {name, bytes: pcb}];
-  const all = files.map(f => AtriumIO.read(f.name, f.bytes));
-  const p = AtriumImport.assemble(all, files, A.project("Before"), null).after;
+  const all = files.map(f => WaffleIO.read(f.name, f.bytes));
+  const p = WaffleImport.assemble(all, files, A.project("Before"), null).after;
   return A.validate(JSON.parse(JSON.stringify(p)));
 }
 

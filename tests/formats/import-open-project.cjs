@@ -9,15 +9,15 @@ const ALTIUM = path.join(__dirname,"../fixtures/altium/pidp11-io-expander"), DEM
 const file = (dir, name) => ({name, bytes: new Uint8Array(fs.readFileSync(path.join(dir,name)))});
 
 async function run() {
-  const mine = Atrium.project("My board", AtriumParts.catalogue);
-  mine.documents[0].items.push({id:"mine-r",kind:"part",def:AtriumParts.catalogue[0].id,ref:"R99",value:"10k",x:0,y:0,angle:0});
+  const mine = Waffle.project("My board", WaffleParts.catalogue);
+  mine.documents[0].items.push({id:"mine-r",kind:"part",def:WaffleParts.catalogue[0].id,ref:"R99",value:"10k",x:0,y:0,angle:0});
   const before = JSON.stringify(mine), myDocs = new Set(mine.documents.map(d => d.id));
   async function translate(files) {
-    return {files, ...await AtriumTranslatorClient.import(files)};
+    return {files, ...await WaffleTranslatorClient.import(files)};
   }
   async function open(read, project=mine, into=false) {
-    const r = await AtriumDesignReader.assemble(read, project, project.documents[0].id, {into});
-    Atrium.validate(r.after);
+    const r = await WaffleDesignReader.assemble(read, project, project.documents[0].id, {into});
+    Waffle.validate(r.after);
     assert.equal(JSON.stringify(mine), before, "Open preserves the user's design until adoption");
     return r;
   }
@@ -56,20 +56,20 @@ async function run() {
   assert.equal(added.newDoc,added.after.documents.at(-1).id);
   assert.ok(added.after.documents[0].items.some(i=>i.ref==="R99"));
   const session = {};
-  AtriumImportReports.attach({fileSession:() => session, on(){}, registerAction(){}});
-  AtriumImportReports.remember(session, schFile, added.ids, schFile.files.map(f => f.name));
+  WaffleImportReports.attach({fileSession:() => session, on(){}, registerAction(){}});
+  WaffleImportReports.remember(session, schFile, added.ids, schFile.files.map(f => f.name));
   const duplicate = await translate([file(ALTIUM,"PiDP11IOExpander.SchDoc")]);
   assert.notEqual(duplicate.model.documents[0].id, added.newDoc, "independent adoption allocates its own document UUID");
   await assert.rejects(open(duplicate,added.after,true),/already in the project/);
   await assert.rejects(open(read,mine,true),/File › Open/);
 
   const sch=p.documents.find(d=>d.kind==="schematic"),board=p.documents.find(d=>d.kind==="pcb");
-  const plan=()=>AtriumECO.plan(p,{board:board.id,scope:"*",direction:"pcb"}).changes.filter(c=>c.selected||c.conflict);
+  const plan=()=>WaffleECO.plan(p,{board:board.id,scope:"*",direction:"pcb"}).changes.filter(c=>c.selected||c.conflict);
   assert.deepEqual(plan(),[], "Update PCB starts with no changes");
-  const names=new Set(Atrium.connectivity(sch,defs).nets.map(n=>n.name));
+  const names=new Set(Waffle.connectivity(sch,defs).nets.map(n=>n.name));
   for(const n of ["NetC1_2","NetD1_A"])assert.ok(names.has(n),"Source net "+n);
   assert.ok(![...names].some(n=>n.startsWith("Net-")));
-  assert.ok(AtriumHierarchy.compile(p,{defs}).nets.some(n=>n.name==="NetC1_2"));
+  assert.ok(WaffleHierarchy.compile(p,{defs}).nets.some(n=>n.name==="NetC1_2"));
   const c1=board.items.find(i=>i.kind==="part" && i.ref==="C1"), was=c1.pinNets["2"];
   c1.pinNets["2"]="GND";
   assert.ok(plan().some(c=>c.action==="padNet" && c.object==="C1-2"),"edited board net is visible to ECO");

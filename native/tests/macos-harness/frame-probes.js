@@ -13,13 +13,13 @@
 // frame repaints only the changed boxes). frame.sh applies the budgets and writes frame-probes.json.
 // Run: native/tests/macos-harness/frame.sh   (HARNESS_INSTALL as for ui.sh)
 globalThis.__uiProbes = {run: async () => {
-  try { return "FRAME " + JSON.stringify(await atriumFrameProbe()); }
+  try { return "FRAME " + JSON.stringify(await waffleFrameProbe()); }
   catch (e) { return "JSERROR " + e.message + " " + e.stack; }
 }};
-async function atriumFrameProbe() {
+async function waffleFrameProbe() {
   const post = (op, a = {}) => webkit.messageHandlers.harness.postMessage({op, ...a});
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  const H = () => AtriumNavHost, cv = () => H().canvas();
+  const H = () => WaffleNavHost, cv = () => H().canvas();
   const act = a => window.dispatchEvent(new CustomEvent("atrium-command", {detail: a}));
   HTMLCanvasElement.prototype.setPointerCapture = function() {}; HTMLCanvasElement.prototype.releasePointerCapture = function() {};
   const pct = (a, p) => {if (!a.length) return null; const s = [...a].sort((x, y) => x - y); return +s[Math.min(s.length - 1, Math.floor(p * (s.length - 1)))].toFixed(1);};
@@ -30,9 +30,9 @@ async function atriumFrameProbe() {
   const interval = refreshHz ? 1000 / refreshHz : 16.7;
 
   // The board, as tests/editor/perf-interact.js builds it.
-  await AtriumLazy.need("AtriumRules"); await AtriumLazy.need("AtriumPCBDraw"); await AtriumLazy.need("AtriumRouter"); await AtriumLazy.need("AtriumCanvasFast");
-  const PP = AtriumPolygonPour, p = Atrium.project("Dense", AtriumParts.catalogue), old = p.documents.find(x => x.kind === "pcb");
-  const {d} = makeAtriumBenchmarkBoard(); p.documents = p.documents.map(x => x === old ? d : x);
+  await WaffleLazy.need("WaffleRules"); await WaffleLazy.need("WafflePCBDraw"); await WaffleLazy.need("WaffleRouter"); await WaffleLazy.need("WaffleCanvasFast");
+  const PP = WafflePolygonPour, p = Waffle.project("Dense", WaffleParts.catalogue), old = p.documents.find(x => x.kind === "pcb");
+  const {d} = makeWaffleBenchmarkBoard(); p.documents = p.documents.map(x => x === old ? d : x);
   let k = 0;
   for (const i of d.items) {if (i.kind === "part") i.pinNets = {"1": "N" + (k % 64), "2": "N" + ((k + 1) % 64)}; else if (i.kind !== "track") i.net = "N" + (k % 64); k++;}
   const rect = (a, b, c, e) => [[a, b], [c, b], [c, e], [a, e]];
@@ -44,7 +44,7 @@ async function atriumFrameProbe() {
   act("fit"); await wait(2500);
   for (let n = 0; n < 200 && PP.live.busy; n++) await wait(50);
   // DRC markers are measured on their own below.
-  globalThis.AtriumDRCMarkers?.setVisible?.(false, H());
+  globalThis.WaffleDRCMarkers?.setVisible?.(false, H());
   // Motion off: route-feel and camera flights ease over time.
   document.documentElement.setAttribute("data-motion", "off");
 
@@ -140,7 +140,7 @@ async function atriumFrameProbe() {
   // Move-drag of a part with tracks on its pads, zoomed in.
   {
     await zoomedAt(180, 130);
-    const part = H().doc().items.find(i => i.kind === "part" && visible(i, 200)), pins = Atrium.pins(part, H().defs().get(part.def), "pcb");
+    const part = H().doc().items.find(i => i.kind === "part" && visible(i, 200)), pins = Waffle.pins(part, H().defs().get(part.def), "pcb");
     H().edit(() => {for (const pin of pins) H().doc().items.push({id: "fp" + pin.number, kind: "track", layer: "Top", width: .2, net: part.pinNets[pin.number],
       points: [pin.at, [pin.at[0] + 1, pin.at[1] + 1.2], [pin.at[0] + 3, pin.at[1] + 1.2]]});});
     await settle(800);
@@ -170,7 +170,7 @@ async function atriumFrameProbe() {
     {const q = scr([vias[0].x, vias[0].y]); pev("pointerdown", q); pev("pointerup", q); await new Promise(r => requestAnimationFrame(r)); M[name + ".clickDirtyBytes"] = diffFull();}
     H().select([]); await settle(300);
     M[name + ".clearRestDiff"] = diffFull();
-    await AtriumLazy.need("AtriumAltiumKeys");
+    await WaffleLazy.need("WaffleAltiumKeys");
     const layer0 = H().activeLayer();
     M[name + ".layerToggle"] = await once(8, i => act(i % 4 === 3 ? "layer-next" : "layer-mode"));
     H().setLayerMode?.("all"); H().setLayer(layer0 || "Top"); await settle(200);
@@ -186,7 +186,7 @@ async function atriumFrameProbe() {
   // DRC markers: 1,000 violations over the board (drc-markers.js, as drc-view.js feeds it), pan and an
   // exact frame at fit and zoomed.
   {
-    const DM = globalThis.AtriumDRCMarkers || (await AtriumLazy.need("AtriumDRCMarkers").catch(() => null), globalThis.AtriumDRCMarkers);
+    const DM = globalThis.WaffleDRCMarkers || (await WaffleLazy.need("WaffleDRCMarkers").catch(() => null), globalThis.WaffleDRCMarkers);
     if (DM?.renderFor) {
       const vias = H().doc().items.filter(i => i.kind === "via");
       const list = [];

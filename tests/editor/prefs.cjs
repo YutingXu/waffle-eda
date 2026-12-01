@@ -1,5 +1,5 @@
 "use strict";
-// AtriumPrefs: one versioned preferences object, migration from older keys, change events,
+// WafflePrefs: one versioned preferences object, migration from older keys, change events,
 // import/export without secrets, and sheet defaults.
 const assert=require("node:assert/strict");
 const {appFile}=require("../support/app-source-paths.cjs");
@@ -10,9 +10,9 @@ store.set("atrium.snap.v1",JSON.stringify({grid:true,objects:false,radius:12,pad
 require(appFile("model.js"));
 require(appFile("labs.js"));
 require(appFile("prefs.js"));
-const P=AtriumPrefs;
+const P=WafflePrefs;
 require(appFile("diagnostics.js"));
-const D=AtriumDiagnostics;
+const D=WaffleDiagnostics;
 assert.equal(D.performance,null);
 const lease=D.startPerformance(), telemetry=()=>D.performanceSnapshot().rows;
 P.set("general.units","mil");
@@ -101,15 +101,15 @@ const before=P.get();P.importJSON(P.exportJSON());assert.deepEqual(P.get(),befor
 
 // Sheet defaults for sheets the user adds: only values that differ from the defaults.
 P.reset();
-let s=P.sheetDefaults(Atrium.sheet("schematic","S"));assert.equal(s.grid,1.27);assert.equal(s.sheet,undefined);
+let s=P.sheetDefaults(Waffle.sheet("schematic","S"));assert.equal(s.grid,1.27);assert.equal(s.sheet,undefined);
 P.set({"schematic.grid":2.54,"schematic.sheetSize":"A3","schematic.orientation":"portrait","pcb.grid":.1});
-s=P.sheetDefaults(Atrium.sheet("schematic","S"));assert.equal(s.grid,2.54);assert.deepEqual(s.sheet,{size:"A3",orientation:"portrait"});
-assert.equal(P.sheetDefaults(Atrium.sheet("pcb","B")).grid,.1);
+s=P.sheetDefaults(Waffle.sheet("schematic","S"));assert.equal(s.grid,2.54);assert.deepEqual(s.sheet,{size:"A3",orientation:"portrait"});
+assert.equal(P.sheetDefaults(Waffle.sheet("pcb","B")).grid,.1);
 assert.deepEqual(Object.keys(P.changed()).sort(),["pcb.grid","schematic.grid","schematic.orientation","schematic.sheetSize"]);
 const usualPages = ["general","schematic","pcb","routing","appearance","keyboard","extensions","library"];
 const pageIds = () => P.pages().map(p => p.id);
 assert.deepEqual(pageIds(), usualPages);
-const labs = AtriumLabs;
+const labs = WaffleLabs;
 const optIns = {"butter.visualHistory":true, "butter.numericFields":true};
 store.set(P.STORE,JSON.stringify({format:P.FORMAT,version:P.VERSION,values:optIns}));
 P.reload();
@@ -117,7 +117,7 @@ assert.equal(labs.butterEnabled("visualHistory"), true);
 assert.equal(labs.butterEnabled("numericFields"), true);
 assert.deepEqual(JSON.parse(P.exportJSON()).values, optIns);
 P.reset();
-// A graduated Butter feature (AtriumPrefs.GRADUATED) is on by default in prefs and labs alike.
+// A graduated Butter feature (WafflePrefs.GRADUATED) is on by default in prefs and labs alike.
 // A stored false still turns it off; Reset brings the default back. Beta features stay off.
 assert.deepEqual(P.GRADUATED, ["links", "query", "tables", "slides", "datasheets"]);
 assert.ok(Object.isFrozen(P.GRADUATED));
@@ -152,7 +152,7 @@ assert.ok(P.pages().some(p=>p.id==="demo"));page.dispose();assert.ok(!P.pages().
 // Lazy-loaded and small.
 const size=require("node:fs").readFileSync(require("../support/app-source-paths.cjs").appFile("prefs.js")).length;
 // Raised from 40,000 on 2026-11-19 after four features added settings. New feature pages should
-// self-register from their own lazy module with AtriumPrefs.registerPage (as camera.js does) rather than grow prefs.js.
+// self-register from their own lazy module with WafflePrefs.registerPage (as camera.js does) rather than grow prefs.js.
 // 50,500 on 2026-11-19: the extend() hook that lets prefs-storage.js add tools' own keys to export and reset.
 // 51,000 on 2026-11-20: Schematic › General › Single "\" negation (a row on an existing page; the redraw lives in sch-appearance.js).
 // The Settings sidebar, responsive page picker and per-setting reset share the same lazy Preferences module.

@@ -8,7 +8,7 @@
 const assert = require("node:assert/strict");
 for (const m of ["model", "connectivity", "parts", "library-panel", "footprint-wizard", "starter-library", "impedance", "stackup", "viastack", "polygon-pour", "rules",
   "rigid-flex", "flex-drc", "fab-presets", "fab-presets/jlcpcb", "fab-profiles", "messages", "erc", "sch-objects", "sch-place", "templates"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const T = AtriumTemplates, R = AtriumRules, E = AtriumERC, S = AtriumStackup, RF = AtriumRigidFlex, SP = AtriumSchPlace, SO = AtriumSchObjects, A = Atrium;
+const T = WaffleTemplates, R = WaffleRules, E = WaffleERC, S = WaffleStackup, RF = WaffleRigidFlex, SP = WaffleSchPlace, SO = WaffleSchObjects, A = Waffle;
 const defsOf = p => new Map(p.library.map(d => [d.id, d]));
 const problems = p => E.run(p).messages.filter(m => m.class !== "Info");
 
@@ -82,7 +82,7 @@ const run = async () => {
   assert.deepEqual(SP.power(), {text: "+3V3", style: "bar"});
 
   // ---- No ERC on unused pins: a fresh MCU sheet goes from dozens of messages to none.
-  const lib = [...AtriumParts.catalogue, ...AtriumStarterLibrary.defs()], p = A.project("MCU", lib), sch = p.documents[0], defs = defsOf(p);
+  const lib = [...WaffleParts.catalogue, ...WaffleStarterLibrary.defs()], p = A.project("MCU", lib), sch = p.documents[0], defs = defsOf(p);
   const place = (def, ref, x, y) => { const i = {id: A.id(), kind: "part", def, ref, value: "", link: "l-" + ref, x, y, angle: 0, pinNets: {}}; sch.items.push(i); return i; };
   const u1 = place("starter-mcu-qfp48", "U1", 100, 100), c1 = place("starter-c-0402", "C1", 40, 40);
   // C1 pin 1 wired to U1's first VDD: those two pins are used and keep no marker.
@@ -100,8 +100,8 @@ const run = async () => {
   assert.deepEqual(problems(p), []);
   // The fallback without erc.js agrees on a simple sheet.
   const q = A.project("Q", lib), qs = q.documents[0]; qs.items.push({id: "r", kind: "part", def: "starter-r-0603", ref: "R1", value: "", x: 0, y: 0, angle: 0, pinNets: {}});
-  const keepE = globalThis.AtriumERC; globalThis.AtriumERC = null;
-  try { assert.equal(SP.unusedPins(qs, defsOf(q)).length, 2); } finally { globalThis.AtriumERC = keepE; }
+  const keepE = globalThis.WaffleERC; globalThis.WaffleERC = null;
+  try { assert.equal(SP.unusedPins(qs, defsOf(q)).length, 2); } finally { globalThis.WaffleERC = keepE; }
   // The editor command: one undo step on the selection, a message, nothing when there is nothing to do.
   const msgs = [], edits = [];
   const host = {doc: () => sch, defs: () => defs, selection: () => [], info: m => msgs.push(m), edit: fn => { edits.push(1); fn(); }};

@@ -8,7 +8,7 @@
 const assert = require("node:assert/strict");
 globalThis.CFB = require("../../app/vendor/cfb.min.js");
 for (const m of ["model", "source-file", "pcb-import", "altium-rules", "io", "spatial", "connectivity", "pcb-appearance", "dfm", "zip", "fab-outputs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium;
+const A = Waffle;
 const block = b => { const n = Buffer.alloc(4); n.writeUInt32LE(b.length, 0); return Buffer.concat([n, b]); };
 const props = s => block(Buffer.from(s + "\0", "latin1"));
 const MM = n => Math.round(n / .00000254);
@@ -32,7 +32,7 @@ const records = [
   pad({name: "6", x: 5, w: 1.2, h: .6, mode: 1, alt: {0: 40, 31: 20}, stack: {mid: [1, .5], bottom: [1.1, .55]}}),
   pad({name: "7", x: 6, mode: 2, alt: {0: 60}})                                 // full stack: top shape kept
 ];
-const doc = AtriumPCB.read("Pads.PcbDoc", new Map([["board6/data", props("|RECORD=Board")], ["pads6/data", Buffer.concat(records)]]), null).documents[0];
+const doc = WafflePCB.read("Pads.PcbDoc", new Map([["board6/data", props("|RECORD=Board")], ["pads6/data", Buffer.concat(records)]]), null).documents[0];
 const byName = n => doc.items.find(i => i.kind === "pad" && i.number === n);
 {
   const p1 = byName("1"), p2 = byName("2"), p3 = byName("3"), p4 = byName("4"), p5 = byName("5"), p6 = byName("6"), p7 = byName("7");
@@ -48,14 +48,14 @@ const byName = n => doc.items.find(i => i.kind === "pad" && i.number === n);
   assert.deepEqual([p6.padStack.Bottom.shape, p6.padStack.Bottom.roundrectRadiusRatio], ["roundrect", .1]);
   assert.deepEqual([p7.shape, p7.roundrectRadiusRatio], ["roundrect", .3]);
   // The displayed land on each layer takes that layer's radius.
-  assert.equal(AtriumPCBAppearance.displayPad(p6, "Bottom").roundrectRadiusRatio, .1);
-  assert.equal(AtriumPCBAppearance.displayPad(p6, "Top").roundrectRadiusRatio, .2);
+  assert.equal(WafflePCBAppearance.displayPad(p6, "Bottom").roundrectRadiusRatio, .1);
+  assert.equal(WafflePCBAppearance.displayPad(p6, "Top").roundrectRadiusRatio, .2);
 }
 {
   // The same record in a PcbLib footprint.
   const lib = new Map([["library/data", props("|HEADER=PCB 6.0 Binary Library File")], ["QFN/header", Buffer.alloc(4)],
     ["QFN/parameters", props("|PATTERN=QFN")], ["QFN/data", Buffer.concat([block(Buffer.from([3, ...Buffer.from("QFN")])), pad({name: "1", alt: {0: 50}})])]]);
-  const out = AtriumPCB.read("Lab.PcbLib", lib, null);
+  const out = WafflePCB.read("Lab.PcbLib", lib, null);
   const fp = (out.library || []).map(x => x.footprint).find(f => f?.pads?.length);
   assert.ok(fp, "the footprint was read");
   assert.deepEqual([fp.pads[0].shape, fp.pads[0].roundrectRadiusRatio], ["roundrect", .25]);
@@ -64,7 +64,7 @@ const byName = n => doc.items.find(i => i.kind === "pad" && i.number === n);
   // Gerber: the copper flash is a rounded rectangle with the imported radius (0.25 x 0.3 mm = 0.075 mm).
   const p = byName("1"), project = A.project("Pads", []);
   doc.outline = [[-1, -1], [8, -1], [8, 1], [-1, 1]]; project.documents = [doc];
-  const built = AtriumFabOutputs.build(project, doc.id, {origin: "absolute"});
+  const built = WaffleFabOutputs.build(project, doc.id, {origin: "absolute"});
   const g = require("./gerber-compare.cjs").parseGerber(built.files.find(f => f.name.endsWith(".GTL")).content);
   const flash = g.flashes.find(f => Math.abs(f.x - p.x) < 1e-5 && Math.abs(f.y - p.y) < 1e-5);
   assert.ok(flash, "pad 1 is flashed");

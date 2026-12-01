@@ -19,7 +19,7 @@ const efficiencyOff = require("../support/efficiency-off.cjs");
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.locator("#doc-name",{hasText:"Sensor board"}).waitFor();
     await page.evaluate(async () => {
-      await AtriumLazy.need(["AtriumSpatialMotion", "AtriumMessages", "AtriumDocTabs", "AtriumProjectTree"]);
+      await WaffleLazy.need(["WaffleSpatialMotion", "WaffleMessages", "WaffleDocTabs", "WaffleProjectTree"]);
       window.motionCalls = [];
       const animate = Element.prototype.animate;
       Element.prototype.animate = function(frames, options) {
@@ -74,16 +74,16 @@ const efficiencyOff = require("../support/efficiency-off.cjs");
       "keyboard close changes the tab strip without motion");
 
     await tabs.nth(0).click();
-    await page.evaluate(id => AtriumVSKeys.show(id),ids[1]);
+    await page.evaluate(id => WaffleVSKeys.show(id),ids[1]);
     await page.waitForFunction(id => getComputedStyle(document.querySelector(`#document-tabs>[data-tab="${id}"]`)).opacity === "1",ids[1]);
     const remove = await page.evaluate(async id => {
       motionCalls.length = 0;
-      const changed = await AtriumDocTabs.run(AtriumNavHost,"close",{id,pane:null});
+      const changed = await WaffleDocTabs.run(WaffleNavHost,"close",{id,pane:null});
       const ghost = document.querySelector(`body>.ui-spatial-ghost[data-tab="${id}"][inert][aria-hidden=true]`);
       if (!ghost) return {changed,trace:motionCalls};
       ghost.getAnimations()[0].currentTime = 60;
       const before = Number(getComputedStyle(ghost).opacity);
-      AtriumVSKeys.show(id);
+      WaffleVSKeys.show(id);
       const reopen = motionCalls.find(r => r.key === id && !r.ghost && r.ms === 150);
       return {changed,trace:motionCalls,before,after:Number(reopen?.frames[0].opacity),removed:!ghost.isConnected};
     },ids[1]);
@@ -91,7 +91,7 @@ const efficiencyOff = require("../support/efficiency-off.cjs");
     assert.ok(remove.removed && remove.trace.some(r => r.ghost && r.ms === 150),JSON.stringify(remove));
     assert.ok(remove.before > 0 && remove.before < 1 && Math.abs(remove.before - remove.after) < .002,JSON.stringify(remove));
     const added = await page.evaluate(() => {
-      const host = AtriumNavHost, doc = Atrium.sheet("drawing", "Spatial test drawing");
+      const host = WaffleNavHost, doc = Waffle.sheet("drawing", "Spatial test drawing");
       motionCalls.length = 0;
       host.edit(() => host.project().documents.unshift(doc), "Add drawing");
       return {id:doc.id, trace:motionCalls.slice()};
@@ -101,24 +101,24 @@ const efficiencyOff = require("../support/efficiency-off.cjs");
     assert.ok(added.trace.some(r => r.key !== added.id && r.projectRow && r.ms === 180 && r.frames[0].transform), JSON.stringify(added));
 
     await page.evaluate(async id => {
-      await AtriumLazy.need("AtriumSplitTabs");
-      AtriumNavHost.openSplit("right",id);
+      await WaffleLazy.need("WaffleSplitTabs");
+      WaffleNavHost.openSplit("right",id);
     },ids[1]);
     const paneTabs = page.locator('.pane-tabs[data-pane="0"] > .pane-tab');
     await paneTabs.nth(1).waitFor();
     const paneOrder = await paneTabs.evaluateAll(all => all.map(t => t.dataset.tab));
     const paneEdge = (await paneTabs.nth(1).boundingBox()).width - 5;
     await paneTabs.nth(0).dragTo(paneTabs.nth(1), {targetPosition:{x:paneEdge,y:10}});
-    const paneGroups = await page.evaluate(() => AtriumSplitTabs.groups);
+    const paneGroups = await page.evaluate(() => WaffleSplitTabs.groups);
     assert.deepEqual(paneGroups[0].slice(0,2), [paneOrder[1],paneOrder[0]], "trusted split drop saved the new tab order");
-    await page.evaluate(() => AtriumNavHost.act("split-close"));
+    await page.evaluate(() => WaffleNavHost.act("split-close"));
 
     const msg = name => ({class:"Warning",document:"Nested board",text:name});
     await page.evaluate(async entries => {
-      AtriumMessages.show(null,{group:"Workbench test",messages:entries});
-      AtriumMessages.show(null,{group:"Other test",messages:[{class:"Info",text:"Stable row"}]});
+      WaffleMessages.show(null,{group:"Workbench test",messages:entries});
+      WaffleMessages.show(null,{group:"Other test",messages:[{class:"Info",text:"Stable row"}]});
       // The table's sortable header (a narrow side dock shows Messages as a list, sorted from its ⋯ menu).
-      (await AtriumLazy.need("AtriumDock")).moveTo("messages",{area:"bottom",mode:"end"});
+      (await WaffleLazy.need("WaffleDock")).moveTo("messages",{area:"bottom",mode:"end"});
       await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
       motionCalls.length=0;
     },["Beta","Alpha"].map(msg));
@@ -132,14 +132,14 @@ const efficiencyOff = require("../support/efficiency-off.cjs");
     const changed = await page.evaluate(entries => {
       const stable = [...document.querySelectorAll(".msg-grid tbody tr[data-motion-key]")]
         .find(row => row.textContent.includes("Beta")).dataset.motionKey;
-      AtriumMessages.update("Workbench test",entries);
+      WaffleMessages.update("Workbench test",entries);
       const rows = [...document.querySelectorAll(".msg-grid table:not(.ui-spatial-ghost) tbody tr[data-motion-key]")];
       return {trace:motionCalls.splice(0), stable:rows.find(row => row.textContent.includes("Beta")).dataset.motionKey === stable};
     },["Beta","Gamma"].map(msg));
     assert.equal(changed.stable,true);
     assert.ok(changed.trace.some(r => r.ghost && r.ms === 180) && changed.trace.some(r => r.key && r.ms === 180),JSON.stringify(changed));
     const backgroundCalls = await page.evaluate(entry => {
-      AtriumMessages.update("Workbench test",[entry],{animate:false});
+      WaffleMessages.update("Workbench test",[entry],{animate:false});
       return motionCalls.filter(r => r.key || r.ghost).length;
     },msg("Live DRC update"));
     assert.equal(backgroundCalls,0);
@@ -153,12 +153,12 @@ const efficiencyOff = require("../support/efficiency-off.cjs");
       const reduced = await page.evaluate(mode => {
         if (mode === "off") document.documentElement.dataset.motion = mode;
         else delete document.documentElement.dataset.motion;
-        const motion = AtriumSpatialMotion;
+        const motion = WaffleSpatialMotion;
         const t = document.querySelector("#document-tabs>.document-tab[data-tab]:not([hidden])");
         motionCalls.length=0;
         motion.lift(t);
-        AtriumMessages.update("Other test", [{class:"Info",text:mode}]);
-        return {enabled:AtriumMotionUI.enabled(),moves:AtriumMotionUI.moves(),
+        WaffleMessages.update("Other test", [{class:"Info",text:mode}]);
+        return {enabled:WaffleMotionUI.enabled(),moves:WaffleMotionUI.moves(),
           calls:motionCalls.filter(r => r.key || r.ghost).map(r => r.frames),
           lift:t.classList.contains("ui-drag-lift")};
       },mode);

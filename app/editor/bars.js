@@ -1,16 +1,16 @@
 "use strict";
 // Customisable bars (docs/design/customisable-bars.md). Phase 1 registers the Active Bar only.
-// Lazy, in the AtriumActiveBarMenu bundle: active-bar.js loads it when a kind has a stored bar or a
+// Lazy, in the WaffleActiveBarMenu bundle: active-bar.js loads it when a kind has a stored bar or a
 // remembered flyout face, when the bar overflows, on a right-click on the bar, or on the first flyout.
 //
-//   "workbench.bars" (AtriumPrefs)  {version:1, active:{<kind>:[item…]}}, only the kinds the user
+//   "workbench.bars" (WafflePrefs)  {version:1, active:{<kind>:[item…]}}, only the kinds the user
 //       changed. An item is a command id, a "power:<net>" key (the palette's and key map's own key for
 //       Place › Power Port › <net>), "|" (a separator) or {face, more:[id…]} (a button and its flyout).
 //       At most 24 items per bar and 16 per flyout. Unknown ids are kept and not drawn; a malformed
 //       value draws the default. Settings export, import and Restore Defaults carry it as any preference.
 //       "seen":{<kind>:[id…]} lists the extension buttons a customised bar has already met: a new one is
 //       added once at the end, and one the user removed stays removed.
-//   "workbench.barFaces" (AtriumPrefs, beside the bars: the Toolbars page's Restore Defaults, Reset all,
+//   "workbench.barFaces" (WafflePrefs, beside the bars: the Toolbars page's Restore Defaults, Reset all,
 //       export and import carry it as any preference) {<kind>:{<slot>:face}}: the last flyout choice per
 //       button (sticky flyouts), separate from the bars, so a choice is not an edit to a bar. A face is a
 //       command id, or {id, label, icon, group} for an entry a module provides (the notebook's Widgets);
@@ -19,10 +19,10 @@
 // The default is the static #tools markup, read once; a bar equal to it is not stored. A stored bar is
 // drawn with the same DOM: the markup's own buttons are moved, not copied, so the editor's pressed
 // states, the tutorial and drawing.js keep finding them by [data-action].
-globalThis.AtriumBars = (() => {
+globalThis.WaffleBars = (() => {
   const G = globalThis, D = G.document, PREF = "workbench.bars", FACES = "workbench.barFaces", SEP = "|", VERSION = 1;
   const LIMITS = Object.freeze({bar:24, flyout:16}), KINDS = Object.freeze(["schematic", "pcb", "drawing"]);
-  const t = G.AtriumI18n?.define?.({
+  const t = G.WaffleI18n?.define?.({
     "bars.more_tools": "More tools",
     "bars.customise": "Customise Active Bar…",
     "bars.power_port": "{net} power port",
@@ -100,16 +100,16 @@ globalThis.AtriumBars = (() => {
   if (!D) return Object.freeze(model);
 
   // ------------------------------------------------------------------ storage
-  const K = () => G.AtriumKeymap, C = () => G.AtriumNavCommon, M = () => G.AtriumActiveBarMenu;
+  const K = () => G.WaffleKeymap, C = () => G.WaffleNavCommon, M = () => G.WaffleActiveBarMenu;
   const kind = () => D.body.dataset.kind || "schematic";
-  const stored = () => { try { return normalize(G.AtriumPref?.get(PREF)); } catch { return null; } };
+  const stored = () => { try { return normalize(G.WafflePref?.get(PREF)); } catch { return null; } };
   const listFor = k => stored()?.active[k] ?? null;
-  function faces() { try { return cleanFaces(G.AtriumPref?.get(FACES)); } catch { return {}; } }
+  function faces() { try { return cleanFaces(G.WafflePref?.get(FACES)); } catch { return {}; } }
   // A preference written as the bars are: an empty value removes it.
   function store(key, value) {
-    const P = G.AtriumPrefs;
-    if (!value) { if (P) P.reset([key]); else G.AtriumPref?.set(key, null); }
-    else (P || G.AtriumPref)?.set(key, value);
+    const P = G.WafflePrefs;
+    if (!value) { if (P) P.reset([key]); else G.WafflePref?.set(key, null); }
+    else (P || G.WafflePref)?.set(key, value);
   }
   const writeFaces = value => store(FACES, Object.keys(value).length ? value : null);
   function write(value) { store(PREF, value); render(); }
@@ -179,7 +179,7 @@ globalThis.AtriumBars = (() => {
     const c = command(id);
     return !!c && (!c.whenTest || ever(c.whenTest, k));
   }
-  const groundNet = net => (G.AtriumSchPlace?.powerStyleFor?.(net) ?? (/^(GND|VSS|0V|AGND|DGND|PGND|EARTH)/i.test(net) ? "gnd" : "bar")) !== "bar";
+  const groundNet = net => (G.WaffleSchPlace?.powerStyleFor?.(net) ?? (/^(GND|VSS|0V|AGND|DGND|PGND|EARTH)/i.test(net) ? "gnd" : "bar")) !== "bar";
   // The name of an id in a flyout or a list: a built-in group's wording, the menu's, the command's.
   function name(id, k) {
     if (id.startsWith("power:")) return id.slice(6);
@@ -198,7 +198,7 @@ globalThis.AtriumBars = (() => {
   // ------------------------------------------------------------------ command icons
   // The registry's `icon` for built-in commands comes from what Waffle already draws: first a chrome
   // control's sprite (the quick-access and status-bar buttons: Undo, Zoom In…), then the palette's own
-  // action icons (AtriumPaletteView.actionIcons) where the symbol is named for the action (Fit, Grid,
+  // action icons (WafflePaletteView.actionIcons) where the symbol is named for the action (Fit, Grid,
   // Delete, Rotate). A symbol keeps one meaning: Paste is not drawn as Zoom In's plus.
   let table = null, tableLoad = null;
   function pairIcons() {
@@ -220,8 +220,8 @@ globalThis.AtriumBars = (() => {
   }
   // Load the palette's table only when a button to draw has no icon yet (or the Toolbars page asks).
   function loadIcons() {
-    const L = G.AtriumLazy;
-    return tableLoad ??= L.need("AtriumPalette").then(P => P.actionIcons()).then(icons => { table = icons; }, () => { table = {}; })
+    const L = G.WaffleLazy;
+    return tableLoad ??= L.need("WafflePalette").then(P => P.actionIcons()).then(icons => { table = icons; }, () => { table = {}; })
       .then(() => pairIcons());
   }
   function needIcons(ids) {
@@ -336,9 +336,9 @@ globalThis.AtriumBars = (() => {
     }
     // An extension button this customised bar has never met joins its end, once.
     if (list && !Array.isArray(given)) {
-      const fresh = newcomers(G.AtriumPref?.get(PREF), k, extIds(k));
+      const fresh = newcomers(G.WafflePref?.get(PREF), k, extIds(k));
       if (fresh.length) queueMicrotask(() => {
-        const was = G.AtriumPref?.get(PREF), now = listFor(k), add = newcomers(was, k, extIds(k));
+        const was = G.WafflePref?.get(PREF), now = listFor(k), add = newcomers(was, k, extIds(k));
         if (!now || !add.length) return;
         // A write that changes nothing (a full bar) is skipped: it would only draw again and come back here.
         const next = put(was, k, [...now, ...add].slice(0, LIMITS.bar), defaultList(k), extIds(k));
@@ -358,9 +358,9 @@ globalThis.AtriumBars = (() => {
     watcher?.takeRecords();
     rendering = false;
     drawn = Array.isArray(given) ? "" : state(k);
-    G.AtriumActiveBar?.titles();
+    G.WaffleActiveBar?.titles();
     // New buttons take the editor's state now (pressed tool, Undo disabled, the tools it names), not at its next action.
-    if (changed) G.AtriumNavHost?.syncTools?.();
+    if (changed) G.WaffleNavHost?.syncTools?.();
     fit();
     // The icons arrive later: a newer drawing (another kind, an edit) supersedes this one; otherwise
     // draw what is current then, not the kind this pass began on.
@@ -409,12 +409,12 @@ globalThis.AtriumBars = (() => {
 
   // ------------------------------------------------------------------ flyouts
   // Rows for a button's flyout, or null for a built-in group (GROUPS, drawings). A promise for a
-  // group a module provides: the notebook's Widgets (AtriumWidgetCatalogue.toolGroups).
+  // group a module provides: the notebook's Widgets (WaffleWidgetCatalogue.toolGroups).
   async function provided(key, k) {
     if (k !== "schematic") return [];
-    const L = G.AtriumLazy;
-    await L.need(["AtriumPalette", "AtriumWidgetCatalogue"]);
-    const rows = await G.AtriumWidgetCatalogue.toolGroups?.[key]?.() || [];
+    const L = G.WaffleLazy;
+    await L.need(["WafflePalette", "WaffleWidgetCatalogue"]);
+    const rows = await G.WaffleWidgetCatalogue.toolGroups?.[key]?.() || [];
     for (const r of rows) known.set(r.id, {label:r.label, icon:r.icon || "", group:key});
     return rows;
   }
@@ -443,9 +443,9 @@ globalThis.AtriumBars = (() => {
   // ------------------------------------------------------------------ running a button
   // Buttons the bar builds run like the palette runs a command; the markup's buttons keep the editor's path.
   async function run(id, button) {
-    const host = G.AtriumNavHost;
+    const host = G.WaffleNavHost;
     try {
-      if (id === "bar-overflow") return G.AtriumActiveBar.open(button);
+      if (id === "bar-overflow") return G.WaffleActiveBar.open(button);
       if (id.startsWith("power:")) {
         const m = [...D.querySelectorAll(".menubar [data-power-net]")].find(b => b.dataset.powerNet === id.slice(6));
         if (m) return m.click();
@@ -461,25 +461,25 @@ globalThis.AtriumBars = (() => {
         return await row.run();
       }
       // A macro with parameters asks for them in its own Run… dialog; one without runs at once.
-      const macro = G.AtriumMacros?.forCommand?.(id);
-      // (AtriumIntelUI is loaded whenever macros are on: it owns the Macros view.)
-      if (macro?.parameters?.length && G.AtriumIntelUI) return await (await G.AtriumIntelUI.view("macros")).run(macro);
+      const macro = G.WaffleMacros?.forCommand?.(id);
+      // (WaffleIntelUI is loaded whenever macros are on: it owns the Macros view.)
+      if (macro?.parameters?.length && G.WaffleIntelUI) return await (await G.WaffleIntelUI.view("macros")).run(macro);
       const c = command(id);
       if (c?.run) return await c.run(c.param);
       if (host) host.executeKey(c ? c.action : id, c?.param);
     } catch (e) { host?.info?.(e.message); }
   }
   function customise() {
-    return G.AtriumLazy.need("AtriumPrefs").then(P => P.open("toolbars"), e => G.AtriumNavHost?.info?.(e.message));
+    return G.WaffleLazy.need("WafflePrefs").then(P => P.open("toolbars"), e => G.WaffleNavHost?.info?.(e.message));
   }
   // The bar's context menu on empty space.
   function menu() {
-    G.AtriumLazy.need("AtriumContextMenu").then(CM => CM.dropdown(bar, [{label:t("bars.customise"), enabled:true, run:customise}]), () => {});
+    G.WaffleLazy.need("WaffleContextMenu").then(CM => CM.dropdown(bar, [{label:t("bars.customise"), enabled:true, run:customise}]), () => {});
   }
 
   // ------------------------------------------------------------------ editing (the Toolbars page)
   const extIds = k => extNodes().filter(n => allows(n.dataset.when || "", k)).map(idOf);
-  function setList(k, list) { write(put(G.AtriumPref?.get(PREF), k, list, defaultList(k), extIds(k))); }
+  function setList(k, list) { write(put(G.WafflePref?.get(PREF), k, list, defaultList(k), extIds(k))); }
   function reset(k) {
     if (k) { setList(k, null); const all = faces(); delete all[k]; writeFaces(all); }
     else { writeFaces({}); write(null); }
@@ -518,13 +518,13 @@ globalThis.AtriumBars = (() => {
     new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(fit); }).observe(bar.parentElement || bar);
     // workbench.bars and workbench.barFaces.
     const prefs = P => P?.on?.("workbench.bar", () => later());
-    if (G.AtriumPrefs) prefs(G.AtriumPrefs); else G.AtriumLazy?.need?.("AtriumPrefs").then(prefs, () => {});
+    if (G.WafflePrefs) prefs(G.WafflePrefs); else G.WaffleLazy?.need?.("WafflePrefs").then(prefs, () => {});
     // View › Customise Active Bar… (a built-in command; lazy.js loads this module for it).
-    G.AtriumNavCommon?.ready?.(h => h.registerAction?.("customise-active-bar", customise));
+    G.WaffleNavCommon?.ready?.(h => h.registerAction?.("customise-active-bar", customise));
     pairIcons();
     queueMicrotask(fit);
   }
   return Object.freeze({...model, sync, render, fit, flyout, choose, run, menu, customise, effective, defaultList, listFor, setList, reset, clearFaces,
     faces:k => k ? faces()[k] || {} : faces(), flyoutOf, info, drawable, name, kinds:() => KINDS.slice(), loadIcons, PREF, FACES});
 })();
-if (typeof module !== "undefined") module.exports = globalThis.AtriumBars;
+if (typeof module !== "undefined") module.exports = globalThis.WaffleBars;

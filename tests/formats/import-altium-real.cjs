@@ -14,16 +14,16 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), path = re
 globalThis.CFB = require("../../app/vendor/cfb.min.js");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "polygon-pour", "import-link", "source-file", "sch-import",
   "altium-rules", "pcb-pours", "pcb-import", "io", "connectivity", "rules", "drc", "pcb-edit"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
-const A = Atrium, DIR = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
+const A = Waffle, DIR = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
 const FILES = ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"];
 const bytes = name => new Uint8Array(fs.readFileSync(path.join(DIR, name)));
 
 // ---------------------------------------------------------------- import (as File › Import › Altium)
-const read = FILES.map(name => ({name, r: AtriumIO.read(name, bytes(name))}));
+const read = FILES.map(name => ({name, r: WaffleIO.read(name, bytes(name))}));
 const manifest = read.find(x => x.r.manifest)?.r.manifest;
 const p = A.project("PiDP-11 I/O Expander"); p.documents = []; p.library = []; p.importNotes = [];
 for (const {r} of read) { p.documents.push(...(r.documents || [])); p.library.push(...(r.library || [])); p.importNotes.push(...(r.notes || [])); }
-if (globalThis.AtriumImportLink) AtriumImportLink.reconcile(p, p.documents);
+if (globalThis.WaffleImportLink) WaffleImportLink.reconcile(p, p.documents);
 A.validate(p);
 const defs = new Map(p.library.map(d => [d.id, d]));
 const sch = p.documents.find(d => d.kind === "schematic"), pcb = p.documents.find(d => d.kind === "pcb");
@@ -68,12 +68,12 @@ function boardReport(d) {
 const notes = [...new Set(p.importNotes)].sort();
 // Connectivity with the imported pours (their stored fill, linked on first inspection) and without them.
 function unrouted(d) {
-  const c = AtriumConnectivity.inspect(d, defs);
+  const c = WaffleConnectivity.inspect(d, defs);
   return {airwires: c.airwires.length, shorts: c.shorts.length, nets: c.nets.filter(n => n.missing).map(n => n.name + ":" + n.missing).sort()};
 }
 const bare = A.clone(pcb); delete bare.pcbDrawing; delete bare.sourcePourSignature; bare.items = bare.items.filter(i => i.kind !== "polygon");
-assert.ok(AtriumPolygonPour.adopt(pcb,defs,{project:p},false));
-const connectivity = {withoutPours: unrouted(bare).airwires, state: AtriumPolygonPour.state(pcb, defs), ...unrouted(pcb),
+assert.ok(WafflePolygonPour.adopt(pcb,defs,{project:p},false));
+const connectivity = {withoutPours: unrouted(bare).airwires, state: WafflePolygonPour.state(pcb, defs), ...unrouted(pcb),
   links: pcb.pcbDrawing.pours.map(r => r.links.length)};
 const report = {
   manifest: manifest ? manifest.paths.slice().sort() : null,
@@ -207,14 +207,14 @@ for (const pad of stacked) {
   assert.equal(seen.size, expected.size, "every free source object was imported once");
   assert.deepEqual(imported, tally, "locked and unlocked objects of each source kind");
   // The editor's own test for a lock (move, delete and the Properties switch all ask it).
-  const ids = pcb.items.map(i => i.id), locked = AtriumPCBEdit.lockedIn(pcb, ids);
+  const ids = pcb.items.map(i => i.id), locked = WafflePCBEdit.lockedIn(pcb, ids);
   assert.equal(locked.length, 107);
   assert.deepEqual(new Set(locked.map(i => i.sourceRecord)), new Set([...expected].filter(([, value]) => value).map(([key]) => key)));
-  assert.equal(AtriumPCBEdit.lockPlan(pcb, ids, true).ids.length, 218, "Lock would change only the unlocked objects");
+  assert.equal(WafflePCBEdit.lockPlan(pcb, ids, true).ids.length, 218, "Lock would change only the unlocked objects");
   // The board is stamped as imported with its locks, so the Altium copy can tell an unlock from an earlier
   // import (source-copy.js). Read as an earlier import was, it has neither the locks nor the stamp.
   assert.equal(pcb.sourceLockVersion, 1);
-  const earlier = AtriumPCB.read("PiDP11IOExpander.PcbDoc", AtriumIO.streams(bytes("PiDP11IOExpander.PcbDoc")), null, {locks: false}).documents[0];
+  const earlier = WafflePCB.read("PiDP11IOExpander.PcbDoc", WaffleIO.streams(bytes("PiDP11IOExpander.PcbDoc")), null, {locks: false}).documents[0];
   assert.ok(!Object.hasOwn(earlier, "sourceLockVersion") && earlier.items.length === pcb.items.length && earlier.items.every(i => !Object.hasOwn(i, "locked")));
   // Union membership the same way: the 18 silkscreen regions of Altium's union 8 (UnionNames "Unions") share one unionId, the
   // editor's union (pcb-edit.js), and the board is stamped. Read as an earlier import was, there is neither.
@@ -223,8 +223,8 @@ for (const pad of stacked) {
   assert.equal(pcb.sourceUnionVersion, 1);
   assert.deepEqual([...unions.values()].map(m => [m.length, new Set(m.map(i => i.kind + " " + i.layer + " " + i.sourceRecord.split("#")[0]))].map(x => x instanceof Set ? [...x] : x)),
     [[18, ["graphic Silk regions6/data"]]]);
-  assert.equal(AtriumPCBEdit.mates(pcb, unions.values().next().value[0]).length, 18, "clicking one member selects the whole union");
-  const before = AtriumPCB.read("PiDP11IOExpander.PcbDoc", AtriumIO.streams(bytes("PiDP11IOExpander.PcbDoc")), null, {unions: false}).documents[0];
+  assert.equal(WafflePCBEdit.mates(pcb, unions.values().next().value[0]).length, 18, "clicking one member selects the whole union");
+  const before = WafflePCB.read("PiDP11IOExpander.PcbDoc", WaffleIO.streams(bytes("PiDP11IOExpander.PcbDoc")), null, {unions: false}).documents[0];
   assert.ok(!Object.hasOwn(before, "sourceUnionVersion") && before.items.every(i => !Object.hasOwn(i, "unionId")));
   assert.deepEqual(before.items.map(i => i.sourceRecord), pcb.items.map(i => i.sourceRecord));
   // A footprint and a part's designator and comment strings have no lock of their own: counted in the notes.
@@ -244,20 +244,20 @@ assert.ok(unmatched.length <= 2, "board parts without a schematic part: " + unma
 const pours = pcb.items.filter(i => i.kind === "polygon").sort((a, b) => a.pourIndex - b.pourIndex);
 assert.deepEqual(pours.map(q => [q.name, q.layer, q.net, q.pourIndex, q.pourOverSameNet, q.removeDeadCopper]),
   [["GND_TOP", "Top", "GND", 0, false, true], ["GND_BOTTOM", "Bottom", "GND", 1, false, true]]);
-assert.ok(pours.every(q => AtriumPolygonPour.validate(q) && Math.abs(q.islandAreaThreshold - 1.6129) < 1e-4 && Math.abs(q.minPrimLength - .0762) < 1e-9));
-assert.deepEqual(AtriumPolygonPour.stale(pcb, defs), [], "the stored fill is current for the imported board");
+assert.ok(pours.every(q => WafflePolygonPour.validate(q) && Math.abs(q.islandAreaThreshold - 1.6129) < 1e-4 && Math.abs(q.minPrimLength - .0762) < 1e-9));
+assert.deepEqual(WafflePolygonPour.stale(pcb, defs), [], "the stored fill is current for the imported board");
 // The two connections left are stub tracks lying wholly inside a pad's drill hole: drilled away, so
 // Waffle's connectivity (unlike Altium's) does not count them as touching the pad.
-for (const a of AtriumConnectivity.inspect(pcb, defs).airwires) {
+for (const a of WaffleConnectivity.inspect(pcb, defs).airwires) {
   const ends = [[a.fromId, a.fromLabel], [a.toId, a.toLabel]], pad = ends.find(([id]) => pcb.items.find(i => i.id === id)?.kind === "part");
   const t = pcb.items.find(i => i.id === ends.find(e => e !== pad)[0]), part = pcb.items.find(i => i.id === pad[0]), ref = pad[1].split(".");
   const land = defs.get(part.def).footprint.pads.find(q => q.number === ref[1]), c = A.world([land.x, land.y], part);
   assert.ok(t.kind === "track" && t.points.every(q => Math.hypot(q[0] - c[0], q[1] - c[1]) + t.width / 2 < land.drill / 2), a.net + ": stub inside the drill of " + pad[1]);
 }
 // A repour regenerates the fill with Waffle's engine and keeps the same connectivity.
-const repoured = A.clone(pcb), result = AtriumPolygonPour.apply(repoured, defs);
+const repoured = A.clone(pcb), result = WafflePolygonPour.apply(repoured, defs);
 assert.ok(result.regions.length > 0 && repoured.pcbDrawing.pours.every(r => r.polygon != null));
-assert.equal(AtriumConnectivity.inspect(repoured, defs).airwires.length, 2);
+assert.equal(WaffleConnectivity.inspect(repoured, defs).airwires.length, 2);
 // ... and the same copper: repoured under the board's own rules, each pour matches the fill Altium
 // stored, but for tessellation slivers (tests/formats/pour-oracle.cjs explains the measures).
 {

@@ -1,17 +1,17 @@
 "use strict";
 // Admit canvas shortcuts immediately. The geometry and menus load on the first gesture.
-AtriumNavCommon.ready(host => {
-  const C = AtriumNavCommon;
+WaffleNavCommon.ready(host => {
+  const C = WaffleNavCommon;
   C.menuItem("tools", "cross-probe", "Cross Probe", {after:"drc", separator:true});
   C.menuItem("tools", "cross-select", "Cross Select Mode", {after:"cross-probe", checkable:true});
   const enabled = C.crossSelectEnabled();
   C.setChecked("cross-select", enabled);
   const onCanvas = e => e.target?.tagName === "CANVAS" && !!e.target.closest?.("#editor-panes");
-  const load = () => AtriumLazy.need("AtriumCrossProbe");
+  const load = () => WaffleLazy.need("WaffleCrossProbe");
   const failed = error => host.info(error.message);
   function use(hit, run, valid = () => true) {
     const owner = host.doc();
-    const probe = globalThis.AtriumCrossProbe;
+    const probe = globalThis.WaffleCrossProbe;
     if (probe) { run(probe); return; }
     load().then(X => {
       if (host.doc() === owner && (!hit?.doc || host.docById(hit.doc.id) === hit.doc) && valid()) run(X);
@@ -31,7 +31,7 @@ AtriumNavCommon.ready(host => {
   document.addEventListener("pointerdown", e => {
     alt = onCanvas(e) && e.altKey && e.button === 0 ? {x:e.clientX, y:e.clientY, c:e.target} : null;
     menuRequest++;
-    globalThis.AtriumCrossProbe?.closeMenuIfOutside(e.target);
+    globalThis.WaffleCrossProbe?.closeMenuIfOutside(e.target);
   }, true);
   document.addEventListener("pointerup", e => {
     const a = alt; alt = null;
@@ -47,7 +47,7 @@ AtriumNavCommon.ready(host => {
     const {clientX, clientY, target: returnFocus} = e, request = ++menuRequest;
     const hit = host.hit(returnFocus, clientX, clientY);
     if (hit?.item && !host.selection().includes(hit.item.id) && hit.doc.id === host.currentId())
-      host.select([hit.item.id], null, {afterMenu:!!globalThis.AtriumCrossProbe && !!globalThis.AtriumContextMenu});
+      host.select([hit.item.id], null, {afterMenu:!!globalThis.WaffleCrossProbe && !!globalThis.WaffleContextMenu});
     use(hit, X => X.openMenu(clientX, clientY, {
       target: hit?.item ? X.targetAt(hit.doc, host.defs(), hit.item, hit.point) : null,
       returnFocus, hit, clientX, clientY, pointer:true

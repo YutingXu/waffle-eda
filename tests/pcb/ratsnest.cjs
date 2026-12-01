@@ -6,17 +6,17 @@ require("../../app/core/spatial.js");
 require("../../app/pcb/pcb-appearance.js");
 require("../../app/canvas/canvas.js");
 
-const actualInspect=AtriumConnectivity.inspect;
+const actualInspect=WaffleConnectivity.inspect;
 let inspections=0;
-AtriumConnectivity.inspect=(doc,defs)=>{inspections++;return actualInspect(doc,defs);};
+WaffleConnectivity.inspect=(doc,defs)=>{inspections++;return actualInspect(doc,defs);};
 const strokes=[];
 let path=[];
 const ctx=new Proxy({
   beginPath(){path=[];},moveTo(x,y){path.push(["M",x,y]);},lineTo(x,y){path.push(["L",x,y]);},
-  stroke(){if(this.strokeStyle===AtriumPCBAppearance.system.connection)strokes.push(path.slice());}
+  stroke(){if(this.strokeStyle===WafflePCBAppearance.system.connection)strokes.push(path.slice());}
 },{get(obj,key){return obj[key]??(()=>{});}});
 const canvas={getContext:()=>ctx,getBoundingClientRect:()=>({width:690,height:450})};
-const view=AtriumCanvas.create(canvas),defs=new Map(),doc=Atrium.sheet("pcb","Unrouted example");
+const view=WaffleCanvas.create(canvas),defs=new Map(),doc=Waffle.sheet("pcb","Unrouted example");
 const pad=(id,net,x,y)=>({id,kind:"pad",net,x,y,w:1,h:1,layer:"Top",shape:"round"});
 doc.items.push(pad("a1","A",0,0),pad("a2","A",10,0),pad("b1","B",0,3),pad("b2","B",10,3));
 view.fit(doc,defs);
@@ -32,7 +32,7 @@ assert.equal(render({transientGeometry:true}).length,0);assert.equal(inspections
 assert.equal(render().length,1);assert.equal(inspections,2);
 assert.deepEqual(view.boardConnectivity(doc,defs).airwires.map(w=>w.net),["B"]);
 doc.items=doc.items.slice(0,2);assert.equal(render().length,0);assert.equal(inspections,3);
-const large=Atrium.sheet("pcb","Dense ratsnest");
+const large=Waffle.sheet("pcb","Dense ratsnest");
 large.items=Array.from({length:200},(_,j)=>pad("n"+j,"N",j*3,0));
 let largeInspections=inspections;view.fit(large,defs);view.render(large,defs,{grid:false,showUnrouted:true});
 view.zoom(50);strokes.length=0;view.render(large,defs,{grid:false,showUnrouted:true});

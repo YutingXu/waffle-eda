@@ -1,4 +1,4 @@
-/* Polygon Pour properties dialog (AtriumPolygonPour.open). Builds on the
+/* Polygon Pour properties dialog (WafflePolygonPour.open). Builds on the
    .work-dialog base in workflows.css and the theme variables in style.css. */
 .polygon-pour-dialog {--ui-dialog-width:min(860px,var(--dialog-avail-w));--ui-dialog-max-height:min(88vh,800px);--ui-dialog-padding:0;display:flex;flex-direction:column;overflow:hidden;}
 .polygon-pour-dialog:not([open]) {display:none;}

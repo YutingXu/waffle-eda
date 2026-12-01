@@ -65,47 +65,47 @@ module.exports = async function gerberTools(browser) {
   try {
     await page.goto(APP_URL);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
-    await page.waitForFunction(() => !document.querySelector("dialog.sp-dialog[open]") && !!globalThis.AtriumNavHost?.doc?.());
+    await page.waitForFunction(() => !document.querySelector("dialog.sp-dialog[open]") && !!globalThis.WaffleNavHost?.doc?.());
 
     // 1. Verify lazy loading: zero Gerber & GPU modules eager on startup
     const eager = await page.evaluate(() => ({
-      parser: !!globalThis.AtriumGerberParser,
-      viewer: !!globalThis.AtriumGerberViewer,
-      overlay: !!globalThis.AtriumGerberOverlay,
-      diff: !!globalThis.AtriumGerberDiff,
-      gpu: !!globalThis.AtriumCanvasGPU
+      parser: !!globalThis.WaffleGerberParser,
+      viewer: !!globalThis.WaffleGerberViewer,
+      overlay: !!globalThis.WaffleGerberOverlay,
+      diff: !!globalThis.WaffleGerberDiff,
+      gpu: !!globalThis.WaffleCanvasGPU
     }));
     assert.deepEqual(eager, {parser: false, viewer: false, overlay: false, diff: false, gpu: false}, "all Gerber and GPU modules stay lazy until requested");
 
     // Switch to PCB document in demo project
     await page.evaluate(() => {
-      const pcb = AtriumNavHost.project().documents.find(d => d.kind === "pcb");
-      AtriumNavHost.selectDocument(pcb.id);
+      const pcb = WaffleNavHost.project().documents.find(d => d.kind === "pcb");
+      WaffleNavHost.selectDocument(pcb.id);
     });
-    await page.waitForFunction(() => AtriumNavHost.doc()?.kind === "pcb");
+    await page.waitForFunction(() => WaffleNavHost.doc()?.kind === "pcb");
 
     // 2. Standalone Gerber Viewer via synthetic ZIP archive (GPU when WebGL2 available + 2D toggle)
     await page.evaluate(async ([topGbr, drlTxt]) => {
-      await AtriumLazy.need(["AtriumZip", "AtriumGerberViewer"]);
-      const zip = AtriumZip.create([
+      await WaffleLazy.need(["WaffleZip", "WaffleGerberViewer"]);
+      const zip = WaffleZip.create([
         {name: "Board_Top.GTL", data: topGbr},
         {name: "Board_Plated.TXT", data: drlTxt}
       ]);
-      await AtriumGerberViewer.open({zip, name: "SyntheticCAM.zip", title: "Synthetic CAM"});
+      await WaffleGerberViewer.open({zip, name: "SyntheticCAM.zip", title: "Synthetic CAM"});
     }, [TOP_COPPER_GBR, DRILL_TXT]);
 
     await page.locator(".gv-root").waitFor();
-    await page.waitForFunction(() => (globalThis.AtriumGerberViewer?.current?.()?.layers?.() || []).length === 2);
+    await page.waitForFunction(() => (globalThis.WaffleGerberViewer?.current?.()?.layers?.() || []).length === 2);
 
     const hasWebGL2 = await page.evaluate(() => {
       if (typeof WebGL2RenderingContext !== "function") return false;
       const c = document.createElement("canvas");
       return !!c.getContext("webgl2");
     });
-    const autoGpu = await page.evaluate(() => !!AtriumCanvasGPUPref?.decision?.(true)?.use);
+    const autoGpu = await page.evaluate(() => !!WaffleCanvasGPUPref?.decision?.(true)?.use);
 
     const readViewerLpc = () => page.evaluate(() => {
-      const v = AtriumGerberViewer.current();
+      const v = WaffleGerberViewer.current();
       const c = v.composite(), ctx = c.getContext("2d");
       const dpr = window.devicePixelRatio || 1;
       const sDark = v.view.worldToScreen([1.5, 1.5]);
@@ -123,7 +123,7 @@ module.exports = async function gerberTools(browser) {
       assert.notDeepEqual(lpcGpu.pxDark.slice(0, 3), lpcGpu.bg.slice(0, 3), "GPU LPD region renders foreground pixels");
       assert.deepEqual(lpcGpu.pxClear.slice(0, 3), lpcGpu.bg.slice(0, 3), "GPU LPC clear flash punches background cutout inside dark region");
     } else if (hasWebGL2) {
-      await page.evaluate(() => AtriumCanvasGPU.enable(true));
+      await page.evaluate(() => WaffleCanvasGPU.enable(true));
       await page.waitForTimeout(80);
       const lpcGpu = await readViewerLpc();
       assert.equal(lpcGpu.renderer, "gpu", "Gerber Viewer switches to GPU renderer when WebGL2 is enabled");
@@ -131,35 +131,35 @@ module.exports = async function gerberTools(browser) {
       assert.deepEqual(lpcGpu.pxClear.slice(0, 3), lpcGpu.bg.slice(0, 3), "GPU LPC clear flash punches background cutout inside dark region");
     }
 
-    // Switch cleanly to 2D via AtriumCanvasGPU.enable(false) and verify 2D fallback parity
-    await page.evaluate(() => AtriumCanvasGPU.enable(false));
+    // Switch cleanly to 2D via WaffleCanvasGPU.enable(false) and verify 2D fallback parity
+    await page.evaluate(() => WaffleCanvasGPU.enable(false));
     await page.waitForTimeout(80);
     const lpc2d = await readViewerLpc();
-    assert.equal(lpc2d.renderer, "2d", "Gerber Viewer switches cleanly to 2D via AtriumCanvasGPU.enable(false)");
+    assert.equal(lpc2d.renderer, "2d", "Gerber Viewer switches cleanly to 2D via WaffleCanvasGPU.enable(false)");
     assert.notDeepEqual(lpc2d.pxDark.slice(0, 3), lpc2d.bg.slice(0, 3), "2D fallback LPD region renders foreground pixels");
     assert.deepEqual(lpc2d.pxClear.slice(0, 3), lpc2d.bg.slice(0, 3), "2D fallback LPC clear flash punches background cutout inside dark region");
 
     // Restore preference / GPU mode
-    await page.evaluate(() => AtriumCanvasGPU.enable(null));
+    await page.evaluate(() => WaffleCanvasGPU.enable(null));
     await page.waitForTimeout(80);
     if (autoGpu) {
-      assert.equal(await page.evaluate(() => AtriumGerberViewer.current().renderer()), "gpu", "Gerber Viewer switches back to GPU via AtriumCanvasGPU.enable(null)");
+      assert.equal(await page.evaluate(() => WaffleGerberViewer.current().renderer()), "gpu", "Gerber Viewer switches back to GPU via WaffleCanvasGPU.enable(null)");
     } else if (hasWebGL2) {
-      await page.evaluate(() => AtriumCanvasGPU.enable(true));
+      await page.evaluate(() => WaffleCanvasGPU.enable(true));
       await page.waitForTimeout(80);
     }
 
-    // Verify GPU multi-ring macro (%AM code 6 Moire) + hairline circle + AtriumCanvasGPU.reset() recovery
+    // Verify GPU multi-ring macro (%AM code 6 Moire) + hairline circle + WaffleCanvasGPU.reset() recovery
     if (autoGpu || hasWebGL2) {
-      await page.evaluate(() => AtriumCanvasGPU.reset());
+      await page.evaluate(() => WaffleCanvasGPU.reset());
       await page.waitForTimeout(80);
       const afterReset = await readViewerLpc();
-      assert.equal(afterReset.renderer, "gpu", "Gerber Viewer restores GPU surface after AtriumCanvasGPU.reset()");
+      assert.equal(afterReset.renderer, "gpu", "Gerber Viewer restores GPU surface after WaffleCanvasGPU.reset()");
       assert.notDeepEqual(afterReset.pxDark.slice(0, 3), afterReset.bg.slice(0, 3), "post-reset GPU LPD region renders foreground pixels");
       assert.deepEqual(afterReset.pxClear.slice(0, 3), afterReset.bg.slice(0, 3), "post-reset GPU LPC clear flash punches cutout");
 
       const macroCheck = await page.evaluate(async () => {
-        const v = AtriumGerberViewer.current();
+        const v = WaffleGerberViewer.current();
         const moireGbr = [
           "%FSLAX36Y36*%", "%MOMM*%", "%LPD*%",
           "%AMMOIRE6*6,0,0,6,0.6,0.8,2,0,0,0*%",
@@ -192,28 +192,28 @@ module.exports = async function gerberTools(browser) {
       assert.deepEqual(macroCheck.centerHole, macroCheck.bg, "Moire center hole stays background in GPU");
       assert.notDeepEqual(macroCheck.hairline, macroCheck.bg, "Subpixel hairline circle remains visible in GPU");
 
-      // Context restore + AtriumCanvasGPU.reset() before draw must recover cleanly without null.ownerDocument throw
+      // Context restore + WaffleCanvasGPU.reset() before draw must recover cleanly without null.ownerDocument throw
       const restoreResetOk = await page.evaluate(async () => {
-        const v = AtriumGerberViewer.current();
+        const v = WaffleGerberViewer.current();
         const glEl = v.canvas.parentElement?.querySelector(".atrium-gpu-board");
         if (!glEl) return {ok: false, reason: "missing .atrium-gpu-board"};
         glEl.dispatchEvent(new Event("webglcontextlost", {cancelable: true}));
         glEl.dispatchEvent(new Event("webglcontextrestored"));
-        AtriumCanvasGPU.reset();
+        WaffleCanvasGPU.reset();
         const c = v.composite();
         return {ok: !!c && v.renderer() === "gpu", w: c?.width || 0};
       });
-      assert.ok(restoreResetOk.ok && restoreResetOk.w > 0, "context restore followed by AtriumCanvasGPU.reset() recovers cleanly");
+      assert.ok(restoreResetOk.ok && restoreResetOk.w > 0, "context restore followed by WaffleCanvasGPU.reset() recovers cleanly");
 
       // Bounded LRU cache eviction in glCamCaches frees old GPU buffers when budget is exceeded
       const cacheEvicted = await page.evaluate(async () => {
-        const v = AtriumGerberViewer.current();
+        const v = WaffleGerberViewer.current();
         const proto = WebGL2RenderingContext.prototype;
         const origDelete = proto.deleteBuffer;
         let deleted = 0;
         proto.deleteBuffer = function(...args) { deleted++; return origDelete.apply(this, args); };
-        const prevBudget = globalThis.__atriumCamCacheMB;
-        globalThis.__atriumCamCacheMB = 0.002; // 2 KiB cap to force LRU eviction across loads
+        const prevBudget = globalThis.__waffleCamCacheMB;
+        globalThis.__waffleCamCacheMB = 0.002; // 2 KiB cap to force LRU eviction across loads
         try {
           const makePoly = off => {
             const lines = ["%FSLAX36Y36*%", "%MOMM*%", "%LPD*%"];
@@ -232,8 +232,8 @@ module.exports = async function gerberTools(browser) {
           return {evicted: deleted > delBefore};
         } finally {
           proto.deleteBuffer = origDelete;
-          if (prevBudget === undefined) delete globalThis.__atriumCamCacheMB;
-          else globalThis.__atriumCamCacheMB = prevBudget;
+          if (prevBudget === undefined) delete globalThis.__waffleCamCacheMB;
+          else globalThis.__waffleCamCacheMB = prevBudget;
         }
       });
       assert.ok(cacheEvicted.evicted, "glCamCaches LRU eviction deletes old GPU buffers under budget pressure");
@@ -249,7 +249,7 @@ module.exports = async function gerberTools(browser) {
         const origCreateProgram = WebGL2RenderingContext.prototype.createProgram;
         WebGL2RenderingContext.prototype.createProgram = () => { throw Error("simulated shader failure"); };
         try {
-          const surf = AtriumCanvasGPU.createCamSurface(cv);
+          const surf = WaffleCanvasGPU.createCamSurface(cv);
           const ok = surf.render([{visible: true, shapes: [{k: "circle", x: 0, y: 0, r: 1, dark: true}], color: "#fff", opacity: 1}], {cx: 0, cy: 0, scale: 10, dpr: 1});
           const orphans = host.querySelectorAll(".atrium-gpu-board").length;
           surf.dispose();
@@ -257,7 +257,7 @@ module.exports = async function gerberTools(browser) {
         } finally {
           WebGL2RenderingContext.prototype.createProgram = origCreateProgram;
           host.remove();
-          AtriumCanvasGPU.enable(ag ? null : true);
+          WaffleCanvasGPU.enable(ag ? null : true);
         }
       }, autoGpu);
       assert.equal(initFallbackOk.ok, false, "initSurfGl failure returns false for clean 2D fallback");
@@ -265,15 +265,15 @@ module.exports = async function gerberTools(browser) {
 
       // Reload original ZIP so click-to-inspect & measure checks below see the 2-layer ZIP
       await page.evaluate(async ([topGbr, drlTxt]) => {
-        const zip = AtriumZip.create([{name: "Board_Top.GTL", data: topGbr}, {name: "Board_Plated.TXT", data: drlTxt}]);
-        await AtriumGerberViewer.current().loadFiles([{name: "SyntheticCAM.zip", data: zip}]);
+        const zip = WaffleZip.create([{name: "Board_Top.GTL", data: topGbr}, {name: "Board_Plated.TXT", data: drlTxt}]);
+        await WaffleGerberViewer.current().loadFiles([{name: "SyntheticCAM.zip", data: zip}]);
       }, [TOP_COPPER_GBR, DRILL_TXT]);
-      await page.waitForFunction(() => (AtriumGerberViewer.current()?.layers() || []).length === 2);
+      await page.waitForFunction(() => (WaffleGerberViewer.current()?.layers() || []).length === 2);
     }
 
     // Click to inspect X2 flash at (15, 5) via direct pointer click on canvas
     const x2Screen = await page.evaluate(() => {
-      const v = AtriumGerberViewer.current();
+      const v = WaffleGerberViewer.current();
       const r = v.canvas.getBoundingClientRect();
       const [sx, sy] = v.view.worldToScreen([15, 5]);
       return [r.left + sx, r.top + sy];
@@ -287,7 +287,7 @@ module.exports = async function gerberTools(browser) {
     // Measure tool: click two points (0,0) and (3,4) -> Dist 5.000 mm
     await page.locator(".gv-head").getByRole("button", {name: /Measure/i}).click();
     const mPts = await page.evaluate(() => {
-      const v = AtriumGerberViewer.current();
+      const v = WaffleGerberViewer.current();
       const r = v.canvas.getBoundingClientRect();
       const p1 = v.view.worldToScreen([0, 0]);
       const p2 = v.view.worldToScreen([3, 4]);
@@ -299,19 +299,19 @@ module.exports = async function gerberTools(browser) {
     assert.match(measureText, /Dist \d+\.\d+ mm/, "measure HUD prints distance readout");
 
     // Close Viewer tab
-    await page.evaluate(() => AtriumGerberViewer.close());
+    await page.evaluate(() => WaffleGerberViewer.close());
 
     // 3. Live Gerber-over-PCB Overlay (GPU + 2D, datum alignment, Mismatch XOR + nudge)
     await page.evaluate(async () => {
-      const ov = await AtriumLazy.need("AtriumGerberOverlay");
+      const ov = await WaffleLazy.need("WaffleGerberOverlay");
       await ov.open({fromPcb: true});
     });
     await page.locator(".go-panel").waitFor();
     await page.waitForTimeout(120);
 
     const ovState = await page.evaluate(() => ({
-      active: AtriumGerberOverlay.state().active,
-      layers: AtriumGerberOverlay.state().layers.length,
+      active: WaffleGerberOverlay.state().active,
+      layers: WaffleGerberOverlay.state().layers.length,
       menuChecked: document.querySelector('[data-action="gerber-overlay"]')?.dataset.checked
     }));
     assert.equal(ovState.active, true, "overlay activated");
@@ -320,7 +320,7 @@ module.exports = async function gerberTools(browser) {
 
     const sampleOverlayStage = () => page.evaluate(() => new Promise(resolve => {
       const finish = () => {
-        const gpu = globalThis.AtriumCanvasGPU;
+        const gpu = globalThis.WaffleCanvasGPU;
         const comp = gpu?.status?.()?.renderer === "gpu" ? gpu.composite() : null;
         const canvases = comp ? [comp] : [...(document.getElementById("canvas-stage")?.querySelectorAll("canvas") || [])];
         let hash = 0, redCount = 0, nonZeroAlpha = false;
@@ -334,10 +334,10 @@ module.exports = async function gerberTools(browser) {
             if (d[i + 3] > 0) nonZeroAlpha = true;
           }
         }
-        resolve({hash, redCount, nonZeroAlpha, renderer: gpu?.status?.()?.renderer || "2d", activeGpuOverlay: !!gpu?.hasActiveCamOverlay?.(AtriumNavHost.doc())});
+        resolve({hash, redCount, nonZeroAlpha, renderer: gpu?.status?.()?.renderer || "2d", activeGpuOverlay: !!gpu?.hasActiveCamOverlay?.(WaffleNavHost.doc())});
       };
-      const off = AtriumNavHost.on?.("frame", () => { off?.(); finish(); });
-      AtriumNavHost.redraw?.();
+      const off = WaffleNavHost.on?.("frame", () => { off?.(); finish(); });
+      WaffleNavHost.redraw?.();
       if (!off) requestAnimationFrame(finish);
     }));
 
@@ -347,44 +347,44 @@ module.exports = async function gerberTools(browser) {
     const xorAligned = await sampleOverlayStage();
     if (autoGpu || hasWebGL2) {
       assert.equal(xorAligned.renderer, "gpu", "Live Gerber Overlay uses GPU renderer when WebGL2 is enabled");
-      assert.equal(xorAligned.activeGpuOverlay, true, "AtriumCanvasGPU reports active CAM overlay");
+      assert.equal(xorAligned.activeGpuOverlay, true, "WaffleCanvasGPU reports active CAM overlay");
     }
     await page.evaluate(() => {
       const dxInput = document.querySelector(".go-panel input[aria-label='Datum X offset']");
       dxInput.value = "1.5";
       dxInput.dispatchEvent(new Event("change", {bubbles: true}));
     });
-    assert.equal(await page.evaluate(() => AtriumGerberOverlay.state().dx), 1.5);
+    assert.equal(await page.evaluate(() => WaffleGerberOverlay.state().dx), 1.5);
     await page.waitForTimeout(120);
     const xorNudged = await sampleOverlayStage();
     assert.notEqual(xorNudged.hash, xorAligned.hash, "nudging dx in Mismatch mode changes XOR difference pixels against anchored PCB");
     assert.ok(xorNudged.redCount > xorAligned.redCount || xorNudged.redCount > 0, "nudging dx produces visible Gerber-only mismatch pixels");
 
     // Verify 2D fallback mode for overlay too
-    await page.evaluate(() => AtriumCanvasGPU.enable(false));
+    await page.evaluate(() => WaffleCanvasGPU.enable(false));
     await page.waitForTimeout(80);
     const xor2d = await sampleOverlayStage();
-    assert.equal(xor2d.renderer, "2d", "Overlay falls back cleanly to 2D via AtriumCanvasGPU.enable(false)");
+    assert.equal(xor2d.renderer, "2d", "Overlay falls back cleanly to 2D via WaffleCanvasGPU.enable(false)");
     assert.ok(xor2d.nonZeroAlpha, "2D fallback overlay renders visible artwork");
 
     // Restore GPU mode
-    await page.evaluate(([ag, hw]) => AtriumCanvasGPU.enable(ag ? null : hw ? true : null), [autoGpu, hasWebGL2]);
+    await page.evaluate(([ag, hw]) => WaffleCanvasGPU.enable(ag ? null : hw ? true : null), [autoGpu, hasWebGL2]);
     await page.waitForTimeout(80);
 
     await page.locator(".go-panel").getByRole("button", {name: "Auto-Align"}).click();
-    assert.ok(Math.abs(await page.evaluate(() => AtriumGerberOverlay.state().dx)) < 0.05, "Auto-Align recenters offset back onto board outline");
+    assert.ok(Math.abs(await page.evaluate(() => WaffleGerberOverlay.state().dx)) < 0.05, "Auto-Align recenters offset back onto board outline");
 
     // Verify Tint mode renders cleanly in GPU mode and projected panel docs stay excluded like 2D
     await page.locator(".go-panel").getByRole("button", {name: "Tint"}).click();
     await page.waitForTimeout(80);
     const overlayRendered = await sampleOverlayStage();
     assert.ok(overlayRendered.nonZeroAlpha, "PCB canvas renders Gerber overlay artwork");
-    const panelExcluded = await page.evaluate(() => AtriumCanvasGPU.hasActiveCamOverlay({id: "panel-1:view", kind: "pcb", panelView: "panel-1"}));
+    const panelExcluded = await page.evaluate(() => WaffleCanvasGPU.hasActiveCamOverlay({id: "panel-1:view", kind: "pcb", panelView: "panel-1"}));
     assert.equal(panelExcluded, false, "projected panel documents do not receive GPU Gerber Overlay");
     await page.locator(".go-panel button.ui-close").click();
 
     // 4. Release / Output Jobs "Inspect in Viewer..." action
-    await page.evaluate(() => AtriumNavHost.act("output-jobs"));
+    await page.evaluate(() => WaffleNavHost.act("output-jobs"));
     const relDlg = page.locator("dialog.rel-dialog[open]");
     await relDlg.waitFor();
     // Click Gerber / Fabrication output row and run Preview
@@ -394,15 +394,15 @@ module.exports = async function gerberTools(browser) {
     await page.locator("dialog.rel-dialog[open] .rel-insp-files button", {hasText: "Inspect in Viewer…"}).waitFor({timeout: 8000});
     await page.locator("dialog.rel-dialog[open] .rel-insp-files button", {hasText: "Inspect in Viewer…"}).click();
     await page.locator(".gv-root").waitFor();
-    await page.waitForFunction(() => (AtriumGerberViewer.current()?.layers()?.length || 0) > 0, null, {timeout: 8000});
-    assert.ok((await page.evaluate(() => AtriumGerberViewer.current()?.layers()?.length || 0)) > 0, "Release 'Inspect in Viewer…' opens generated CAM layers");
-    await page.evaluate(() => AtriumGerberViewer.close());
+    await page.waitForFunction(() => (WaffleGerberViewer.current()?.layers()?.length || 0) > 0, null, {timeout: 8000});
+    assert.ok((await page.evaluate(() => WaffleGerberViewer.current()?.layers()?.length || 0)) > 0, "Release 'Inspect in Viewer…' opens generated CAM layers");
+    await page.evaluate(() => WaffleGerberViewer.close());
 
     // 5. Gerber Visual Diff (Gerber vs PCB reference, all 5 modes in GPU + 2D, Hausdorff + clickable defect cluster)
     await page.evaluate(async () => {
-      const fab = await AtriumLazy.need("AtriumFabOutputs");
-      const df = await AtriumLazy.need("AtriumGerberDiff");
-      const pkg = fab.build(AtriumNavHost.project(), AtriumNavHost.doc());
+      const fab = await WaffleLazy.need("WaffleFabOutputs");
+      const df = await WaffleLazy.need("WaffleGerberDiff");
+      const pkg = fab.build(WaffleNavHost.project(), WaffleNavHost.doc());
       const top = pkg.files.find(f => /\.GTL$/i.test(f.name));
       // Append an extra 2mm pad far away at (45, 45) to create a clean discrete discrepancy cluster
       const modTop = top.content.replace("M02*", "D10*\nX45000000Y45000000D03*\nM02*");
@@ -414,13 +414,13 @@ module.exports = async function gerberTools(browser) {
     });
     await page.locator(".gd-root").waitFor();
     await page.waitForFunction(() => {
-      const d = AtriumGerberDiff.current();
+      const d = WaffleGerberDiff.current();
       const p = d?.state?.()?.pairs?.[0];
       return !!(p && p.result && !p.computing);
     }, null, {timeout: 8000});
 
     if (autoGpu || hasWebGL2) {
-      assert.equal(await page.evaluate(() => AtriumGerberDiff.current().renderer()), "gpu", "Gerber Visual Diff uses GPU renderer when WebGL2 is enabled");
+      assert.equal(await page.evaluate(() => WaffleGerberDiff.current().renderer()), "gpu", "Gerber Visual Diff uses GPU renderer when WebGL2 is enabled");
     }
 
     const diffMetrics = await page.locator(".gd-metrics").textContent();
@@ -433,7 +433,7 @@ module.exports = async function gerberTools(browser) {
       await page.waitForTimeout(80);
       if (label !== "XOR Diff") {
         const beforeState = await page.evaluate(() => {
-          const d = AtriumGerberDiff.current();
+          const d = WaffleGerberDiff.current();
           const c = d.composite("before"), ctx = c.getContext("2d");
           const cs = getComputedStyle(d.canvasBefore);
           const data = ctx.getImageData(0, 0, Math.min(c.width, 500), Math.min(c.height, 500)).data;
@@ -448,7 +448,7 @@ module.exports = async function gerberTools(browser) {
         assert.ok(beforeState.nonEmpty > 0, `Baseline A renders pixels in ${label}`);
       } else {
         const xorState = await page.evaluate(() => {
-          const d = AtriumGerberDiff.current();
+          const d = WaffleGerberDiff.current();
           const c = d.composite("after"), ctx = c.getContext("2d");
           const data = ctx.getImageData(0, 0, c.width, c.height).data;
           let nonEmpty = 0;
@@ -463,28 +463,28 @@ module.exports = async function gerberTools(browser) {
     }
 
     // Restore preference before closing
-    await page.evaluate(() => AtriumCanvasGPU.enable(null));
+    await page.evaluate(() => WaffleCanvasGPU.enable(null));
 
     // Click first discrepancy cluster and verify synchronized cameras fly near it
-    const camBefore = await page.evaluate(() => AtriumGerberDiff.current().viewB.camera());
+    const camBefore = await page.evaluate(() => WaffleGerberDiff.current().viewB.camera());
     await page.locator(".gd-root .dv-list .ui-row").first().click();
     await page.waitForTimeout(250);
     const camAfter = await page.evaluate(() => ({
-      a: AtriumGerberDiff.current().viewA.camera(),
-      b: AtriumGerberDiff.current().viewB.camera()
+      a: WaffleGerberDiff.current().viewA.camera(),
+      b: WaffleGerberDiff.current().viewB.camera()
     }));
     assert.notDeepEqual(camAfter.b.cx, camBefore.cx, "clicking cluster flies camera to discrepancy");
     assert.ok(Math.abs(camAfter.a.cx - camAfter.b.cx) < 1e-6 && Math.abs(camAfter.a.cy - camAfter.b.cy) < 1e-6, "viewA and viewB cameras remain synchronized");
 
     // 6. Lifecycle check: replacing project resets active PCB Overlay cleanly
     await page.evaluate(async () => {
-      await AtriumGerberDiff.close();
-      await AtriumGerberOverlay.open({fromPcb: true});
-      const p2 = AtriumParts.example();
-      await AtriumNavHost.replaceProject(p2, {force: true, dirty: false});
+      await WaffleGerberDiff.close();
+      await WaffleGerberOverlay.open({fromPcb: true});
+      const p2 = WaffleParts.example();
+      await WaffleNavHost.replaceProject(p2, {force: true, dirty: false});
     });
-    await page.waitForFunction(() => AtriumGerberOverlay.state().active === false);
-    assert.equal(await page.evaluate(() => AtriumGerberOverlay.state().layers.length), 0, "replacing project resets Gerber overlay layers");
+    await page.waitForFunction(() => WaffleGerberOverlay.state().active === false);
+    assert.equal(await page.evaluate(() => WaffleGerberOverlay.state().layers.length), 0, "replacing project resets Gerber overlay layers");
 
     assert.deepEqual(errors, [], "zero pageerrors across Viewer, Overlay, Release, and Visual Diff");
     console.log("PASS browser-gerber-tools: lazy startup, Viewer (GPU+2D/ZIP/LPC/X2/Measure), PCB Overlay (GPU+2D/nudge/Auto-Align/XOR), Release Inspect, Diff (GPU 5 modes/Hausdorff/cluster fly)");

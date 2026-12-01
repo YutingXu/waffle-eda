@@ -1,13 +1,13 @@
 "use strict";
 // Board cutouts everywhere: connectivity, DRC edge clearance, polygon pours, the
-// interactive router, the autorouter and fanout keep out of AtriumBoardShape.holes;
+// interactive router, the autorouter and fanout keep out of WaffleBoardShape.holes;
 // Altium ISBOARDCUTOUT regions import as cutouts; drill and pick-and-place follow doc.origin.
 const assert = require("node:assert/strict");
 globalThis.CFB = require("../../app/vendor/cfb.min.js");
 for (const m of ["model", "parts", "board-shape", "board-shape-editing", "spatial", "pcb-appearance", "pcb-pours", "connectivity", "altium-rules", "rules", "polygon-pour", "router", "autorouter",
   "fanout", "pcb-import", "zip", "fab-outputs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
-const A = Atrium, S = AtriumBoardShape, C = AtriumConnectivity, R = AtriumRules, P = AtriumPolygonPour;
+const A = Waffle, S = WaffleBoardShape, C = WaffleConnectivity, R = WaffleRules, P = WafflePolygonPour;
 const defs = new Map();
 const outline = [[0, 0], [40, 0], [40, 30], [0, 30]], hole = [[15, 10], [25, 10], [25, 20], [15, 20]];
 function board(items = []) {
@@ -48,7 +48,7 @@ const track = (id, net, ...points) => ({id, kind: "track", layer: "Top", net, wi
   // Without a Board Outline Clearance rule (the default) nothing changes.
   assert.equal(R.drc(doc, defs, rules, {types: ["boardOutlineClearance"]}).total, 0);
   assert.ok(R.types.boardOutlineClearance && R.checkedTypes.includes("boardOutlineClearance"));
-  rules.list.push({id: "edge-1", type: "boardOutlineClearance", name: "BoardOutlineClearance", comment: "", enabled: true, priority: 1, scope: AtriumDesignQueryRecord.selector("all"), gap: .5});
+  rules.list.push({id: "edge-1", type: "boardOutlineClearance", name: "BoardOutlineClearance", comment: "", enabled: true, priority: 1, scope: WaffleDesignQueryRecord.selector("all"), gap: .5});
   R.validate(rules);
   const res = R.drc(doc, defs, rules, {types: ["boardOutlineClearance"]});
   const by = id => res.violations.find(v => v.id === id);
@@ -90,7 +90,7 @@ const track = (id, net, ...points) => ({id, kind: "track", layer: "Top", net, wi
   const importRule = scope => R.replaceWithSource(R.migrate(R.create()), [record(scope)], doc).set;
   const native = R.migrate(R.create());
   native.list.push({id:"native-edge",type:edgeType,name:"Native edge",enabled:true,priority:1,
-    scope:AtriumDesignQueryRecord.selector("all"),gap:.25});
+    scope:WaffleDesignQueryRecord.selector("all"),gap:.25});
   assert.deepEqual(run(native).violations.map(v=>v.id), ["copper"]);
   const rules = importRule();
   assert.equal(rules.list.find(r=>r.type===edgeType).includeOverlay, true);
@@ -103,9 +103,9 @@ const track = (id, net, ...points) => ({id, kind: "track", layer: "Top", net, wi
   assert.match(result.violations.find(v=>v.id==="cutout").title, /Board cutout/);
   const slots = result.violations.filter(v=>v.id==="owner");
   assert.deepEqual(slots.map(v=>v.subject.legendPrimitive).sort(), ["shape:0","shape:1"]);
-  assert.equal(new Set(slots.map(v=>AtriumChecks.fromDRC(v,doc).key)).size, 2);
-  AtriumDRCWaivers.add(doc,slots[0]);
-  assert.equal(AtriumDRCWaivers.split(doc,slots).waived.length, 1);
+  assert.equal(new Set(slots.map(v=>WaffleChecks.fromDRC(v,doc).key)).size, 2);
+  WaffleDRCWaivers.add(doc,slots[0]);
+  assert.equal(WaffleDRCWaivers.split(doc,slots).waived.length, 1);
   assert.deepEqual(run(importRule("IsTrack And OnLayer('Top Overlay')")).violations.map(v=>v.id).sort(), ["cutout","top"]);
   assert.deepEqual(run(importRule("OnLayer('Top Layer')")).violations.map(v=>v.id), ["copper"]);
   const textOnly = run(importRule("IsText And OnLayer('Top Overlay')"), true);
@@ -150,7 +150,7 @@ const track = (id, net, ...points) => ({id, kind: "track", layer: "Top", net, wi
 
 // ---- router: cutouts are outside the board ---------------------------------------------------------
 {
-  const RC = AtriumRouter.core || AtriumRouter;
+  const RC = WaffleRouter.core || WaffleRouter;
   const W = RC.buildWorld(board(), defs);
   assert.equal(RC.insideOutline(W, 5, 5), true);
   assert.equal(RC.insideOutline(W, 20, 15), false, "inside the cutout is off the board");
@@ -161,8 +161,8 @@ const track = (id, net, ...points) => ({id, kind: "track", layer: "Top", net, wi
 {
   const doc = board([pad("a", "N", 10, 15), pad("b", "N", 30, 15)]);
   doc.layers = undefined;
-  const plan = AtriumAutorouter.routeBoard(doc, defs, {});
-  AtriumAutorouter.apply(doc, plan);
+  const plan = WaffleAutorouter.routeBoard(doc, defs, {});
+  WaffleAutorouter.apply(doc, plan);
   const routed = doc.items.filter(i => i.kind === "track" && i.net === "N");
   assert.ok(routed.length, "routed");
   for (const t of routed) for (let k = 1; k < t.points.length; k++) {
@@ -187,7 +187,7 @@ const track = (id, net, ...points) => ({id, kind: "track", layer: "Top", net, wi
   const perimeter = "VX0=0mm|VY0=0mm|VX1=40mm|VY1=0mm|VX2=40mm|VY2=-30mm|VX3=0mm|VY3=-30mm";
   const streams = new Map([["board6/data", props(perimeter)], ["nets6/data", props("NAME=GND")],
     ["regions6/data", Buffer.concat([region(hole, "|ISBOARDCUTOUT=TRUE"), region([[1, 1], [2, 1], [2, 2]], "")])]]);
-  const doc = AtriumPCB.read("Cut.PcbDoc", streams, null, {}).documents[0];
+  const doc = WafflePCB.read("Cut.PcbDoc", streams, null, {}).documents[0];
   assert.ok(doc.boardShape, "a board shape carries the cutout");
   const holes = S.holes(doc);
   assert.equal(holes.length, 1, "only the ISBOARDCUTOUT region is a cutout");
@@ -198,7 +198,7 @@ const track = (id, net, ...points) => ({id, kind: "track", layer: "Top", net, wi
 
 // ---- drill and pick-and-place follow doc.origin --------------------------------------------------------------
 {
-  const project = AtriumParts.example(), doc = project.documents[1], F = AtriumFabOutputs, date = new Date("2026-01-01T00:00:00Z");
+  const project = WaffleParts.example(), doc = project.documents[1], F = WaffleFabOutputs, date = new Date("2026-01-01T00:00:00Z");
   const via = doc.items.find(i => i.kind === "via"), r1 = doc.items.find(i => i.ref === "R1");
   const drillHit = files => {
     const text = files.find(f => /\.TXT$/.test(f.name) && /T\d+C/.test(f.content)).content;

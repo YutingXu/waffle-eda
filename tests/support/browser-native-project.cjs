@@ -7,13 +7,13 @@ for (const name of ["model", "source-file", "design-query-record", "format-2-cod
   require(require("./app-source-paths.cjs").appFile(name + ".js"));
 
 async function projectZIP(project, options) {
-  const stored = AtriumFormat2Model.fromEditor(project, options);
-  const files = new Map(stored.files.map(({path,file}) => [path,AtriumFormat2.serialize(file)]));
+  const stored = WaffleFormat2Model.fromEditor(project, options);
+  const files = new Map(stored.files.map(({path,file}) => [path,WaffleFormat2.serialize(file)]));
   for (const {path,bytes} of [...stored.assets,...stored.models]) files.set(path,bytes);
-  files.set(AtriumImportSidecars.IGNORE, AtriumImportSidecars.ignoreText);
+  files.set(WaffleImportSidecars.IGNORE, WaffleImportSidecars.ignoreText);
   const read = path => files.get(path);
-  const verified = await AtriumProjectArchive.verifyClosure({manifestPath:stored.manifestPath,read});
-  const {name,bytes} = await AtriumProjectArchive.archive({...verified,read});
+  const verified = await WaffleProjectArchive.verifyClosure({manifestPath:stored.manifestPath,read});
+  const {name,bytes} = await WaffleProjectArchive.archive({...verified,read});
   return {name,mimeType:"application/zip",buffer:Buffer.from(bytes)};
 }
 
@@ -37,10 +37,10 @@ async function saveFirstProjectZIP(page) {
 }
 
 async function readProjectZIP(bytes) {
-  const archive = AtriumProjectArchive.zipDirectory(bytes), projects = await archive.projects();
+  const archive = WaffleProjectArchive.zipDirectory(bytes), projects = await archive.projects();
   assert.equal(projects.length,1,"the download contains one Format 2 project");
-  const {manifest,files} = await AtriumProjectArchive.extract(archive,projects[0],AtriumProjectArchive.verifyClosure);
-  return {manifest:AtriumFormat2Model.parse(files.get(manifest)),files};
+  const {manifest,files} = await WaffleProjectArchive.extract(archive,projects[0],WaffleProjectArchive.verifyClosure);
+  return {manifest:WaffleFormat2Model.parse(files.get(manifest)),files};
 }
 
 module.exports = {projectZIP,openProjectZIP,saveFirstProjectZIP,readProjectZIP};

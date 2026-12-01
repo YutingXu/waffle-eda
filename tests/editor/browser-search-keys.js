@@ -27,8 +27,8 @@ module.exports = async function searchKeys(browser) {
     assert.equal(await page.locator(".nav-command-centre").count(), 0, "the app bar has no Search field");
     const palette = page.locator("#palette"), input = palette.getByRole("combobox"), activeTab = palette.locator('.nav-palette-scopes [aria-pressed="true"]');
     for (const kind of ["pcb", "schematic"]) {
-      await page.evaluate(k => {const d = AtriumNavHost.project().documents.find(x => x.kind === k); return AtriumNavHost.selectDocument(d.id);}, kind);
-      await page.waitForFunction(k => AtriumNavHost.doc().kind === k, kind);
+      await page.evaluate(k => {const d = WaffleNavHost.project().documents.find(x => x.kind === k); return WaffleNavHost.selectDocument(d.id);}, kind);
+      await page.waitForFunction(k => WaffleNavHost.doc().kind === k, kind);
       for (const [key, filter] of KEYS) {
         await page.locator("canvas#canvas").focus();
         await page.keyboard.press(key);
@@ -55,8 +55,8 @@ module.exports = async function searchKeys(browser) {
       await palette.waitFor({state: "hidden"});
 
       const jumped = await page.evaluate(async () => {
-        const host = AtriumNavHost;
-        const hit = AtriumPalette.entries("@").find(row =>
+        const host = WaffleNavHost;
+        const hit = WafflePalette.entries("@").find(row =>
           row.target?.type === "part" && row.target.docId === host.currentId());
         if (!hit) throw Error("The demo has no component in the current document.");
         host.select([]);
@@ -68,7 +68,7 @@ module.exports = async function searchKeys(browser) {
 
       // Every visible or menu hint matches the binding in effect.
       const mismatches = await page.evaluate(k => {
-        const K = AtriumKeymap, out = [], state = {kind: k, tool: "select", canvas: true, selected: true, selectionCount: 2};
+        const K = WaffleKeymap, out = [], state = {kind: k, tool: "select", canvas: true, selected: true, selectionCount: 2};
         const owns = (id, action) => id === action || K.command?.(id)?.action === action;
         const check = (node, action, shown, how) => {
           const want = K.hintKey(action, k);

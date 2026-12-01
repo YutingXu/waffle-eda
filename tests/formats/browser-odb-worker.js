@@ -13,14 +13,14 @@ async function probe(browser) {
     await page.addScriptTag({path:path.join(__dirname,"../pcb/dense-board.js")});
     await page.evaluate(async () => {
       const G = globalThis;
-      await G.AtriumLazy.need("AtriumTranslatorClient");
-      const {d,defs} = G.makeAtriumBenchmarkBoard();
-      const project = G.Atrium.project("ODB dense export",[...defs.values()]);
+      await G.WaffleLazy.need("WaffleTranslatorClient");
+      const {d,defs} = G.makeWaffleBenchmarkBoard();
+      const project = G.Waffle.project("ODB dense export",[...defs.values()]);
       project.documents = [d];
-      const exportOdb = () => G.AtriumTranslatorClient.export("odb",project,{documentId:d.id,date:"2026-11-22T12:00:00Z"});
+      const exportOdb = () => G.WaffleTranslatorClient.export("odb",project,{documentId:d.id,date:"2026-11-22T12:00:00Z"});
       const refused = await exportOdb().catch(error => error.code);
       if (refused !== "butter_disabled") throw Error("ODB++ export starts before opt-in");
-      G.AtriumPrefs.set("butter.odb",true);
+      G.WafflePrefs.set("butter.odb",true);
       G.odbDense = () => {
         const started = performance.now(), frames = [], longTasks = [];
         let pending = true, keyMs = null;
@@ -81,7 +81,7 @@ async function releaseProbe(browser) {
     await page.clock.setFixedTime(new Date(date));
     await page.goto(pathToFileURL(path.join(__dirname,"../../app/index.html")).href);
     await page.getByRole("button",{name:"Try the Demo",exact:true}).click();
-    await page.waitForFunction(()=>AtriumNavHost.project().name==="Sensor interface" && !AtriumStartPage.isOpen());
+    await page.waitForFunction(()=>WaffleNavHost.project().name==="Sensor interface" && !WaffleStartPage.isOpen());
     const file = page.locator('.menubar [data-menu="file"]');
     const release = page.getByRole("dialog",{name:"Release",exact:true});
     const jobs = release.getByRole("combobox",{name:"Job set"});
@@ -93,7 +93,7 @@ async function releaseProbe(browser) {
     await open();
     assert.equal(await jobs.locator("option").filter({hasText:preset}).count(),0);
     await release.getByRole("button",{name:"Close",exact:true}).click();
-    await page.evaluate(()=>AtriumPrefs.set("butter.odb",true));
+    await page.evaluate(()=>WafflePrefs.set("butter.odb",true));
     await open();
     await jobs.selectOption({label:preset});
     const card = release.locator('article[data-kind="odb"]');

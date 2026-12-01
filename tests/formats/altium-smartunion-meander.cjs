@@ -10,8 +10,8 @@ for (const m of [
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 }
 
-const A = globalThis.Atrium;
-const L = globalThis.AtriumLength;
+const A = globalThis.Waffle;
+const L = globalThis.WaffleLength;
 const UNIT = 0.00000254; // mm per Altium tick
 const ticks = mm => Math.round(mm / UNIT);
 const close = (a, b, eps = 1e-4, msg = "") => assert.ok(Math.abs(a - b) <= eps, (msg ? msg + ": " : "") + a + " vs " + b);
@@ -171,7 +171,7 @@ function buildFixture() {
 const {streams, bytes} = buildFixture();
 
 // 1. Import maps SmartUnion accordions into doc.lengthTuning.meanders
-const imported = AtriumIO.read("AccordionFixture.PcbDoc", bytes);
+const imported = WaffleIO.read("AccordionFixture.PcbDoc", bytes);
 assert.equal(imported.documents.length, 1);
 const doc = imported.documents[0];
 const defs = new Map(imported.library.map(d => [d.id, d]));
@@ -214,7 +214,7 @@ assert.ok(doc.notes.some(n => /Omitted 1 unsupported SmartUnion record/.test(n))
 
 // Selection and status helpers
 assert.equal(L.meanderOfSelection(doc, mSingle.source.itemIds), mSingle.id);
-assert.equal(AtriumPCBEdit.mates(doc, doc.items.find(i => i.id === mSingle.source.itemIds[0])).length, 7);
+assert.equal(WafflePCBEdit.mates(doc, doc.items.find(i => i.id === mSingle.source.itemIds[0])).length, 7);
 assert.deepEqual(L.meanderStatus(doc, defs).map(s => s.stale), [false, false]);
 
 // Validate in Waffle model
@@ -223,7 +223,7 @@ proj.documents = [doc];
 assert.doesNotThrow(() => A.validate(JSON.parse(JSON.stringify(proj))));
 
 // 2. unions:false / smartUnions:false keeps legacy import clean
-const legacyDoc = AtriumPCB.read("AccordionFixture.PcbDoc", streams, null, {unions: false}).documents[0];
+const legacyDoc = WafflePCB.read("AccordionFixture.PcbDoc", streams, null, {unions: false}).documents[0];
 assert.equal(legacyDoc.sourceMeanderVersion, undefined);
 assert.equal(L.meanders(legacyDoc).length, 0);
 
@@ -231,33 +231,33 @@ assert.equal(L.meanders(legacyDoc).length, 0);
 // 3a. Editing an unrelated free track works and preserves imported SmartUnions
 const freeBefore = doc.items.find(i => i.net === "FREE" && i.kind === "track");
 const freeAfter = {...JSON.parse(JSON.stringify(freeBefore)), width: 0.35};
-const freePatch = AtriumPCBPatch.plan(streams, [{before: freeBefore, after: freeAfter}], {beforeDoc: doc, afterDoc: doc});
+const freePatch = WafflePCBPatch.plan(streams, [{before: freeBefore, after: freeAfter}], {beforeDoc: doc, afterDoc: doc});
 assert.deepEqual(freePatch.records, [freeBefore.sourceRecord]);
 const patchedStreams = new Map([...streams, ...freePatch.replacements]);
-const reopened = AtriumPCB.read("AccordionFixture.PcbDoc", patchedStreams, null).documents[0];
+const reopened = WafflePCB.read("AccordionFixture.PcbDoc", patchedStreams, null).documents[0];
 close(reopened.items.find(i => i.net === "FREE" && i.kind === "track").width, 0.35, 1e-4);
 assert.equal(L.meanders(reopened).length, 2);
 
 // 3b. Source copy round-trip passes for unedited & unrelated-free-track edit, and refuses union/meander mutations
-const srcCopyUnedited = AtriumSourceCopy.prepare(doc, imported.library, bytes);
+const srcCopyUnedited = WaffleSourceCopy.prepare(doc, imported.library, bytes);
 assert.deepEqual(srcCopyUnedited.records, []);
 const docWithFreeEdit = JSON.parse(JSON.stringify(doc));
 docWithFreeEdit.items.find(i => i.net === "FREE" && i.kind === "track").width = 0.35;
-const srcCopyFree = AtriumSourceCopy.prepare(docWithFreeEdit, imported.library, bytes);
+const srcCopyFree = WaffleSourceCopy.prepare(docWithFreeEdit, imported.library, bytes);
 assert.deepEqual(srcCopyFree.records, [freeBefore.sourceRecord]);
 
 // 3c. Mutating a SmartUnion member track, removing it, or breaking unionId is cleanly refused by pcb-patch.js
 const unionTrack = doc.items.find(i => i.id === mSingle.source.itemIds[0]);
 assert.throws(
-  () => AtriumPCBPatch.plan(streams, [{before: unionTrack, after: {...JSON.parse(JSON.stringify(unionTrack)), width: 0.25}}], {beforeDoc: doc, afterDoc: doc}),
+  () => WafflePCBPatch.plan(streams, [{before: unionTrack, after: {...JSON.parse(JSON.stringify(unionTrack)), width: 0.25}}], {beforeDoc: doc, afterDoc: doc}),
   /Polygon, keepout and union tracks require editing in Altium/
 );
 assert.throws(
-  () => AtriumPCBPatch.plan(streams, [], {beforeDoc: doc, afterDoc: doc, removals: [unionTrack]}),
+  () => WafflePCBPatch.plan(streams, [], {beforeDoc: doc, afterDoc: doc, removals: [unionTrack]}),
   /smartunions\/data.*cannot be renumbered|Removing a member of an Altium union requires editing in Altium/
 );
 assert.throws(
-  () => AtriumPCBPatch.plan(streams, [{before: unionTrack, after: {...JSON.parse(JSON.stringify(unionTrack)), unionId: undefined}}], {beforeDoc: doc, afterDoc: doc}),
+  () => WafflePCBPatch.plan(streams, [{before: unionTrack, after: {...JSON.parse(JSON.stringify(unionTrack)), unionId: undefined}}], {beforeDoc: doc, afterDoc: doc}),
   /Members of a SmartUnion require editing in Altium|Removing a source object from its union requires editing in Altium/
 );
 
@@ -277,7 +277,7 @@ assert.equal(L.meanderStatus(workDoc, defs).find(s => s.id === mSingle.id).stale
 assert.equal(L.meanderById(workDoc, mSingle.id).source.origin, "waffle");
 
 // Source-copy refuses saving retuned meander (removed Altium union + changed lengthTuning) back to Altium binary
-assert.throws(() => AtriumSourceCopy.prepare(workDoc, imported.library, bytes), /smartunions\/data.*cannot be renumbered|lengthTuning field changed|Removing a member of an Altium union/);
+assert.throws(() => WaffleSourceCopy.prepare(workDoc, imported.library, bytes), /smartunions\/data.*cannot be renumbered|lengthTuning field changed|Removing a member of an Altium union/);
 
 // Retune diff-pair SmartUnion accordion
 const pairRetune = L.retune(workDoc, defs, [mPair.id], {target: 25, amplitude: 1.5});
@@ -380,8 +380,8 @@ function makeMockUi(buttonHandlers, recordedTexts = []) {
     actions: (...btns) => { const d = mkEl(); d.append(...btns); return d; }
   };
 }
-const prevNavCommon = globalThis.AtriumNavCommon;
-globalThis.AtriumNavCommon = {el: (_t, text, cls) => ({style: {}, className: cls || "", textContent: text || "", append() {}})};
+const prevNavCommon = globalThis.WaffleNavCommon;
+globalThis.WaffleNavCommon = {el: (_t, text, cls) => ({style: {}, className: cls || "", textContent: text || "", append() {}})};
 try {
   {
     const handlers = {};
@@ -432,8 +432,8 @@ try {
     assert.ok(Array.isArray(selectedArg) && inspDoc.items.some(i => i.id === selectedArg[0]));
   }
 } finally {
-  if (prevNavCommon === undefined) delete globalThis.AtriumNavCommon;
-  else globalThis.AtriumNavCommon = prevNavCommon;
+  if (prevNavCommon === undefined) delete globalThis.WaffleNavCommon;
+  else globalThis.WaffleNavCommon = prevNavCommon;
 }
 
 // 7. Regression: Real Altium UNIONTYPE=4 (MITTERRADIUSRATIO, PINPAIR TARGETLENGTH != copper length, TOLERANCE=500mil) & UNIONTYPE=2 GND Via Stitching rejection
@@ -478,7 +478,7 @@ try {
     ["smartunions/header", countHeader(2)],
   ]);
   const realBytes = buildCfb(realStreams);
-  const realImp = AtriumIO.read("SensorHubLike.PcbDoc", realBytes);
+  const realImp = WaffleIO.read("SensorHubLike.PcbDoc", realBytes);
   const realDoc = realImp.documents[0];
   const realDefs = new Map(realImp.library.map(d => [d.id, d]));
 
@@ -510,14 +510,14 @@ try {
   // Format-2 boundary (translator-provenance + baseCache): imported SmartUnion itemIds/trackIds rebind to UUIDv7,
   // repeated altium-source-copy exports stay byte-identical across separate imports hitting baseCache, and retune works.
   require("../e2e/modules.cjs").load(require("node:path").resolve(__dirname, "../.."));
-  const T = globalThis.AtriumTranslators, P = globalThis.AtriumTranslatorProvenance;
+  const T = globalThis.WaffleTranslators, P = globalThis.WaffleTranslatorProvenance;
   const f2One = T.import([{name: "SensorHubLike.PcbDoc", bytes: realBytes}], {translator: "altium"});
   const f2Doc = f2One.model.documents.find(d => d.kind === "pcb");
   const f2Defs = new Map(f2One.model.library.map(d => [d.id, d]));
   const f2ItemIds = new Set(f2Doc.items.map(i => i.id));
   const f2Meander = L.meanders(f2Doc)[0];
   assert.ok(f2Meander?.source?.itemIds?.length > 0);
-  assert.ok(f2Meander.source.itemIds.every(id => f2ItemIds.has(id) && AtriumUUID.isV7(id)),
+  assert.ok(f2Meander.source.itemIds.every(id => f2ItemIds.has(id) && WaffleUUID.isV7(id)),
     "Format-2 provenance must rebind meander.source.itemIds to UUIDv7 doc items");
   assert.equal(L.meanderStatus(f2Doc, f2Defs)[0].stale, false, "Format-2 imported meander stays non-stale");
   const f2Copy1 = T.export("altium-source-copy", f2One.model, {
@@ -567,11 +567,11 @@ try {
   const adoptedDoc = wSep.documents[0];
   const adoptedM = adoptedDoc.lengthTuning.meanders.find(m => m.id === "m-waffle");
   assert.ok(adoptedM);
-  assert.ok(AtriumUUID.isV7(adoptedM.source.trackId) && adoptedDoc.items.some(i => i.id === adoptedM.source.trackId));
-  assert.ok(AtriumUUID.isV7(adoptedM.source.partnerTrackId) && adoptedDoc.items.some(i => i.id === adoptedM.source.partnerTrackId));
+  assert.ok(WaffleUUID.isV7(adoptedM.source.trackId) && adoptedDoc.items.some(i => i.id === adoptedM.source.trackId));
+  assert.ok(WaffleUUID.isV7(adoptedM.source.partnerTrackId) && adoptedDoc.items.some(i => i.id === adoptedM.source.partnerTrackId));
 
   // Deleting an unrelated free track BEFORE a SmartUnion shifts tracks6/data indices (plan.renamed);
-  // both Format-1 AtriumSourceCopy and Format-2 altium-source-copy preserve SmartUnion alignment cleanly.
+  // both Format-1 WaffleSourceCopy and Format-2 altium-source-copy preserve SmartUnion alignment cleanly.
   {
     const sTracks = [
       makeTrack(0, 20, 15, 20, 0.2, 1, 0),
@@ -595,11 +595,11 @@ try {
       ].join("|"))],
       ["smartunions/header", countHeader(1)]
     ]));
-    const f1Imp = AtriumIO.read("Shifted.PcbDoc", shiftedBytes);
+    const f1Imp = WaffleIO.read("Shifted.PcbDoc", shiftedBytes);
     const f1Doc = JSON.parse(JSON.stringify(f1Imp.documents[0]));
     f1Doc.items = f1Doc.items.filter(i => i.net !== "FREE");
-    const f1Copy = AtriumSourceCopy.prepare(f1Doc, f1Imp.library, shiftedBytes);
-    const f1Re = AtriumIO.read("Shifted-edited.PcbDoc", f1Copy.bytes);
+    const f1Copy = WaffleSourceCopy.prepare(f1Doc, f1Imp.library, shiftedBytes);
+    const f1Re = WaffleIO.read("Shifted-edited.PcbDoc", f1Copy.bytes);
     assert.ok(!f1Re.documents[0].items.some(i => i.net === "FREE"));
     assert.equal(L.meanderStatus(f1Re.documents[0], new Map(f1Re.library.map(d => [d.id, d])))[0].stale, false);
 

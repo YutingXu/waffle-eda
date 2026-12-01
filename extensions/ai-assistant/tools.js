@@ -1,4 +1,4 @@
-// AI Assistant: the tools the model may call. Each one maps onto AtriumAPI v1 and, where
+// AI Assistant: the tools the model may call. Each one maps onto WaffleAPI v1 and, where
 // the MCP server (mcp/server.py, mcp/automation.py) has the same tool, uses its name and
 // arguments. Reads return compact JSON. Edits never apply here: they become proposals the
 // user opens with "Review proposal", which goes through the editor's guarded review dialog.

@@ -1,7 +1,7 @@
 "use strict";
 if (typeof require === "function") {
-  if (!globalThis.AtriumPCBAppearance) require("./pcb-appearance.js");
-  if (!globalThis.AtriumStackup) require("./stackup.js");
+  if (!globalThis.WafflePCBAppearance) require("./pcb-appearance.js");
+  if (!globalThis.WaffleStackup) require("./stackup.js");
 }
 // Via stacks (padstacks) and via templates.
 //
@@ -28,13 +28,13 @@ if (typeof require === "function") {
 //   template   id of the via template the via was made from.
 //
 // HDI build-up (optional): doc.hdi = {version:1, top, bottom, anyLayer?, skip?, stacking?, microvia?}
-// drives AtriumViaStack.hdi: lamination stages, span validity, the build-up's drill pairs, the
+// drives WaffleViaStack.hdi: lamination stages, span validity, the build-up's drill pairs, the
 // router's via choice (stacked microvia chains), the Layer Pairs / HDI Vias DRC and fab notes.
 //
 // Templates live on the board (doc.viaTemplates) or the project (project.viaTemplates):
 //   {version:1, list:[template...], defaults:{via:id|null, diffPair:id|null, netClasses:{Class:id}}}
 // A template holds the stack fields above plus {id, name, comment?}.
-globalThis.AtriumViaStack = (() => {
+globalThis.WaffleViaStack = (() => {
   const EPS = 1e-9, MICRO_DRILL = 0.15, BACKDRILL_OVERSIZE = 0.2;
   const plain = o => o !== null && typeof o === "object" && !Array.isArray(o);
   const finite = v => typeof v === "number" && Number.isFinite(v);
@@ -57,25 +57,25 @@ globalThis.AtriumViaStack = (() => {
   const ipcOf = v => IPC[v?.ipc4761] || IPC.none;
 
   // ---------------------------------------------------------------- layers
-  const copperIndex = key => globalThis.AtriumPCBAppearance.index(key);
+  const copperIndex = key => globalThis.WafflePCBAppearance.index(key);
   const isCopper = k => copperIndex(k) >= 0;
   const byIndex = (a, b) => copperIndex(a) - copperIndex(b);
   // Keep the legacy default for incomplete via edits. Physical consumers use
   // the strict span against the actual layer stack.
   function spanOf(via) {
-    const indices = globalThis.AtriumPCBAppearance.copperSpan(via);
+    const indices = globalThis.WafflePCBAppearance.copperSpan(via);
     if (!indices || via?.fromLayer == null && via?.toLayer == null) return ["Top", "Bottom"];
     return indices[0] === copperIndex(via.fromLayer) ? [via.fromLayer, via.toLayer] : [via.toLayer, via.fromLayer];
   }
   const inSpan = (via, layer) => {
-    const i = copperIndex(layer), [a,b] = globalThis.AtriumPCBAppearance.copperSpan(via) || [0,127];
+    const i = copperIndex(layer), [a,b] = globalThis.WafflePCBAppearance.copperSpan(via) || [0,127];
     return a <= i && i <= b;
   };
-  // Copper keys of a board: AtriumStackup when available, else what the via names.
+  // Copper keys of a board: WaffleStackup when available, else what the via names.
   function keysOf(source, via, defs) {
     if (Array.isArray(source)) return source.filter(isCopper).sort(byIndex);
-    if (source?.kind === "pcb" && globalThis.AtriumStackup) {
-      try {return AtriumStackup.copperLayers(source, defs);} catch {/* fall through */}
+    if (source?.kind === "pcb" && globalThis.WaffleStackup) {
+      try {return WaffleStackup.copperLayers(source, defs);} catch {/* fall through */}
     }
     if (source?.layers && Array.isArray(source.layers)) {
       const keys = source.layers.filter(l => l.key && isCopper(l.key)).map(l => l.key);
@@ -196,8 +196,8 @@ globalThis.AtriumViaStack = (() => {
     if (back && c !== true) c = false;
     if (c === null && typeof o.tentDefault === "boolean") c = o.tentDefault;
     let expansion = finite(via.maskExpansion) ? via.maskExpansion : finite(o.expansion) ? o.expansion : null;
-    if (expansion == null && (o.rules || o.board) && globalThis.AtriumRules) {
-      try {expansion = AtriumRules.expansion(o.board || {kind:"pcb", items:[]}, "solder", via, {rules:o.rules, project:o.project, layer:side === "top" ? "Top" : "Bottom"});}
+    if (expansion == null && (o.rules || o.board) && globalThis.WaffleRules) {
+      try {expansion = WaffleRules.expansion(o.board || {kind:"pcb", items:[]}, "solder", via, {rules:o.rules, project:o.project, layer:side === "top" ? "Top" : "Bottom"});}
       catch {expansion = null;}
     }
     if (expansion == null) expansion = 0.1016;
@@ -243,9 +243,9 @@ globalThis.AtriumViaStack = (() => {
   }
 
   // ---------------------------------------------------------------- physical geometry
-  // Z positions from AtriumStackup, top surface = 0.
+  // Z positions from WaffleStackup, top surface = 0.
   function physical(source, defs) {
-    const S = globalThis.AtriumStackup;
+    const S = globalThis.WaffleStackup;
     let stack = null;
     try {stack = source?.kind === "pcb" && S ? S.get(source, defs) : source?.layers ? source : null;} catch {stack = null;}
     if (!stack) stack = S.build(["Signal", "Signal"]);
@@ -289,8 +289,8 @@ globalThis.AtriumViaStack = (() => {
     const missing = [via.fromLayer, via.toLayer].filter(k => k != null && !keys.includes(k));
     for (const k of missing) say("error", "span", "Layer " + k + " is not in the layer stack.");
     let ringMin = finite(opt.annularRing) ? opt.annularRing : null;
-    if (ringMin == null && globalThis.AtriumRules && (opt.rules || board)) {
-      try {ringMin = AtriumRules.query(board || {kind:"pcb", items:[]}, "annularRing", {net:via.net || "", layer:"Multi"}, {rules:opt.rules, project:opt.project})?.min ?? null;} catch {ringMin = null;}
+    if (ringMin == null && globalThis.WaffleRules && (opt.rules || board)) {
+      try {ringMin = WaffleRules.query(board || {kind:"pcb", items:[]}, "annularRing", {net:via.net || "", layer:"Multi"}, {rules:opt.rules, project:opt.project})?.min ?? null;} catch {ringMin = null;}
     }
     if (ringMin == null && finite(profile?.annularRing)) ringMin = profile.annularRing;
     const rings = [];
@@ -418,7 +418,7 @@ globalThis.AtriumViaStack = (() => {
   // Presses: one for a multilayer core (more than two copper layers), one per build-up step.
   const laminations = (c, list) => !c ? 1 : (list[0].layers > 2 ? 1 : 0) + Math.max(c.top, c.bottom);
   function definedPairs(doc, defs) {
-    const S = globalThis.AtriumStackup, set = new Set();
+    const S = globalThis.WaffleStackup, set = new Set();
     let stack = null;
     try {stack = S?.stored ? S.stored(doc) : null;} catch {stack = null;}
     for (const p of stack?.drillPairs || []) set.add(p.from + "|" + p.to);
@@ -474,7 +474,7 @@ globalThis.AtriumViaStack = (() => {
   // Stores the recommended pairs as the layer stack's drill pairs (keeps other defined pairs
   // the build-up allows). Call inside an undo step. Returns the stored list.
   function applyPairs(doc, defs, o = {}) {
-    const S = globalThis.AtriumStackup;
+    const S = globalThis.WaffleStackup;
     if (!S) throw Error("The layer stack module is not loaded.");
     S.guard?.(doc);
     const c = hdiConfig(doc, defs), stack = JSON.parse(JSON.stringify(S.get(doc, defs))), pairs = definedPairs(doc, defs);
@@ -547,7 +547,7 @@ globalThis.AtriumViaStack = (() => {
   }
   // SMD pads on the outer layers: [{id, ref, number, at, w, h, angle, shape, layer, net}].
   function smdPads(doc, defs) {
-    const A = globalThis.Atrium, out = [];
+    const A = globalThis.Waffle, out = [];
     const layerOf = (parent, p) => p.layer || (p.drill > 0 ? "Multi" : parent?.layer || "Top");
     const push = (p, parent) => {
       if (p.drill > 0 || !(p.w > 0 && p.h > 0)) return;
@@ -753,7 +753,7 @@ globalThis.AtriumViaStack = (() => {
   // ---------------------------------------------------------------- templates
   const FIELDS = ["diameter", "drill", "stackMode", "padStack", "shape", "fromLayer", "toLayer", "microvia", "tent", "maskExpansion", "ipc4761", "ipcSides", "viaInPad", "backdrill"];
   const copy = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
-  const newId = () => globalThis.Atrium.id();
+  const newId = () => globalThis.Waffle.id();
   const BUILTIN = Object.freeze([
     {id:"stock-030-015-tented", name:"0.3/0.15 Tented", diameter:.3, drill:.15, ipc4761:"I", ipcSides:"both", tent:{top:true, bottom:true}, comment:"Small signal via, mask over both sides."},
     {id:"stock-045-020-through", name:"0.45/0.2 Through", diameter:.45, drill:.2, comment:"General through via; mask follows the output setting."},
@@ -886,10 +886,10 @@ globalThis.AtriumViaStack = (() => {
   function defaultFor(doc, o = {}) {
     const lib = library(doc), project = o.project, pick = id => id ? find(doc, id, project) : null;
     const net = o.net || "";
-    if (net && globalThis.AtriumRules) {
+    if (net && globalThis.WaffleRules) {
       try {
-        if (lib.defaults.diffPair && (o.role === "diffPair" || AtriumRules.diffPairs(doc, {project}).some(p => p.positive === net || p.negative === net))) return pick(lib.defaults.diffPair);
-        const classes = AtriumRules.netClasses(doc, {project});
+        if (lib.defaults.diffPair && (o.role === "diffPair" || WaffleRules.diffPairs(doc, {project}).some(p => p.positive === net || p.negative === net))) return pick(lib.defaults.diffPair);
+        const classes = WaffleRules.netClasses(doc, {project});
         for (const [cls, members] of Object.entries(classes)) if (lib.defaults.netClasses[cls] && members.includes(net)) return pick(lib.defaults.netClasses[cls]);
       } catch {/* rules unavailable: fall back to the board default */}
     } else if (o.role === "diffPair" && lib.defaults.diffPair) return pick(lib.defaults.diffPair);
@@ -901,7 +901,7 @@ globalThis.AtriumViaStack = (() => {
     const via = {id:o.id, kind:"via", x:o.x, y:o.y, diameter:.84, drill:.4, layer:"Multi", net:o.net || ""};
     const t = defaultFor(doc, {net:via.net, project:opt.project, role:opt.role});
     if (t) applyTemplate(via,t);
-    const resolver=globalThis.AtriumRules?.resolver?.(doc,{project:opt.project,defs:opt.defs});
+    const resolver=globalThis.WaffleRules?.resolver?.(doc,{project:opt.project,defs:opt.defs});
     if (!resolver) return via;
     const at = [via.x,via.y], span = spanOf(via).map(copperIndex).sort((a,b) => a-b);
     const limits = resolver.viaLimits(via.net,via,at,span);
@@ -912,12 +912,12 @@ globalThis.AtriumViaStack = (() => {
       }
       return via;
     }
-    const size=AtriumRules.sizeVia([limits],via,t?via:null);
+    const size=WaffleRules.sizeVia([limits],via,t?via:null);
     if (!size.legal) throw Error("The selected via diameter and drill do not meet the board's design rules.");
     via.diameter = size.diameter; via.drill = size.drill;
     const final = resolver.viaLimits(via.net,via,at,span);
     const land = via.stackMode ? minDiameter(via,keysOf(doc,via,opt.defs)) : via.diameter;
-    if (!globalThis.Atrium.viaSize([final],via,true).legal || (land-via.drill)/2 < final.ring-EPS)
+    if (!globalThis.Waffle.viaSize([final],via,true).legal || (land-via.drill)/2 < final.ring-EPS)
       throw Error("The selected via does not meet the design rules on every layer of its span.");
     return via;
   }
@@ -1144,7 +1144,7 @@ globalThis.AtriumViaStack = (() => {
   const maskWord = m => m.diameter === 0 && m.source === "inner" ? "none" : m.open === null ? "per output" : m.open ? "open" : "tented";
 
   // ---------------------------------------------------------------- dialogs
-  function el(tag, text, cls, attrs) { return AtriumNavCommon.elWithAttributes(tag, text, cls, attrs); }
+  function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
   function button(text, act, cls, title) {const b = el("button", text, cls); if (!b.classList.contains("ui-segment")) b.classList.add("ui-button"); b.type = "button"; b.onclick = act; if (title) b.title = title; return b;}
   function selectOf(options, value, label) {
     const s = el("select", null, "ui-field", {"aria-label":label});
@@ -1152,7 +1152,7 @@ globalThis.AtriumViaStack = (() => {
     s.value = value; return s;
   }
   function unitsFor(ctx) {
-    const U = globalThis.Atrium?.units, unit = U ? U.normal(ctx.project?.units) : "mm";
+    const U = globalThis.Waffle?.units, unit = U ? U.normal(ctx.project?.units) : "mm";
     return {unit, show:mm => U ? String(U.value(mm, unit)) : String(round(mm)), parse:t => U ? U.parse(t, unit) : Number(t),
       fmt:mm => U ? U.format(mm, unit, unit === "mil" ? 1 : 3) : round(mm) + "mm"};
   }
@@ -1406,7 +1406,7 @@ globalThis.AtriumViaStack = (() => {
     body.classList.add("ui-dialog-body");
     d.append(head, tplRow, body, actions);
     d.addEventListener("close", () => d.remove(), {once:true});
-    document.body.append(d); globalThis.AtriumShell?.adoptDialog?.(d, {defaultAction: false}); d.showModal();
+    document.body.append(d); globalThis.WaffleShell?.adoptDialog?.(d, {defaultAction: false}); d.showModal();
     return d;
   }
 
@@ -1441,7 +1441,7 @@ globalThis.AtriumViaStack = (() => {
     const left = el("div", null, "vs-nav"), findWrap = el("div", null, "vs-tree-find"), tree = el("div", null, "ui-list vs-tree", {role:"tree", "aria-label":"Via templates"});
     const search = el("input", null, "ui-field", {type:"search", placeholder:"Filter templates…", "aria-label":"Filter via templates"});
     const countNode = el("span", "", "ui-search-count");
-    const searchWrap = globalThis.AtriumUI?.searchField ? globalThis.AtriumUI.searchField(search, {cls:"vs-search", type:true, accessory:countNode}) : search;
+    const searchWrap = globalThis.WaffleUI?.searchField ? globalThis.WaffleUI.searchField(search, {cls:"vs-search", type:true, accessory:countNode}) : search;
     const setSearchCount = text => {
       if (searchWrap.setCount) searchWrap.setCount(text);
       else {
@@ -1463,7 +1463,7 @@ globalThis.AtriumViaStack = (() => {
       if (e.button !== 0) return;
       e.preventDefault(); splitter.classList.add("is-dragging");
       const startX = e.clientX, startW = left.getBoundingClientRect().width || navW;
-      globalThis.AtriumPointerDrag?.follow(splitter, e, {move: ev => applyW(startW + (ev.clientX - startX)), end: () => splitter.classList.remove("is-dragging")});
+      globalThis.WafflePointerDrag?.follow(splitter, e, {move: ev => applyW(startW + (ev.clientX - startX)), end: () => splitter.classList.remove("is-dragging")});
     });
     splitter.addEventListener("dblclick", () => applyW(244));
     splitter.addEventListener("keydown", e => {
@@ -1613,7 +1613,7 @@ globalThis.AtriumViaStack = (() => {
       addRow("Via tool", lib.defaults.via, v => {lib.defaults.via = v;});
       addRow("Differential pairs", lib.defaults.diffPair, v => {lib.defaults.diffPair = v;});
       let classes = [];
-      try {classes = Object.keys(globalThis.AtriumRules?.netClasses(doc, {project:ctx.project}) || {});} catch {classes = [];}
+      try {classes = Object.keys(globalThis.WaffleRules?.netClasses(doc, {project:ctx.project}) || {});} catch {classes = [];}
       for (const c of classes) addRow("Net class " + c, lib.defaults.netClasses[c], v => {if (v) lib.defaults.netClasses[c] = v; else delete lib.defaults.netClasses[c];});
       sec.append(h, rows);
       wrap.append(sec);
@@ -1661,11 +1661,11 @@ globalThis.AtriumViaStack = (() => {
     const actions = el("div", null, "work-actions ui-dialog-actions");
     const save = button("Save", () => {try {commit(); ctx.info?.("Via templates saved"); d.close();} catch (e) {ctx.info?.(e.message);}});
     save.dataset.variant = "primary";
-    actions.append(applyBtn, el("span", null, "vs-spacer"), button("Close", async () => {if (dirty && globalThis.AtriumShell?.confirm && !await globalThis.AtriumShell.confirm("Discard template changes?", {title: "Discard changes", confirmLabel: "Discard", danger: true})) return; d.close();}), save);
+    actions.append(applyBtn, el("span", null, "vs-spacer"), button("Close", async () => {if (dirty && globalThis.WaffleShell?.confirm && !await globalThis.WaffleShell.confirm("Discard template changes?", {title: "Discard changes", confirmLabel: "Discard", danger: true})) return; d.close();}), save);
     d.append(head, body, actions);
     d.addEventListener("close", () => d.remove(), {once:true});
     document.body.append(d);
-    paintList(); paintDetail(); globalThis.AtriumShell?.adoptDialog?.(d, {defaultAction: false}); d.showModal();
+    paintList(); paintDetail(); globalThis.WaffleShell?.adoptDialog?.(d, {defaultAction: false}); d.showModal();
     return d;
   }
   // File helpers: the host's exportFile / pickFile when the editor passes them.

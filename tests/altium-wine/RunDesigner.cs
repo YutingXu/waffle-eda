@@ -95,7 +95,7 @@ class RunDesigner
             return Fail("Expected executable, script command, report path and timeout.");
         int timeout = int.Parse(args[3]);
         bool first;
-        using (var guard = new Mutex(false, @"Local\AtriumAltiumSmoke", out first))
+        using (var guard = new Mutex(false, @"Local\WaffleAltiumSmoke", out first))
         {
             if (!first) return Fail("Another Designer check is running.");
             List<uint> editors = EditorProcesses(Path.GetFileName(args[0]));

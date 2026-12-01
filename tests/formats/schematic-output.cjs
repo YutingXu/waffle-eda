@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 for (const m of ["model","parts","sch-objects","sch-appearance","schematic-output","hierarchy","sexpr","import-kicad","kicad-export","kicad-schematic","sch-import","zip","altium-export"]) require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const S = AtriumSchematicOutput, A = Atrium, K = AtriumKiCadSchematic, X = AtriumAltiumExport;
+const S = WaffleSchematicOutput, A = Waffle, K = WaffleKiCadSchematic, X = WaffleAltiumExport;
 const project = A.project("Page sizes",[]), doc = project.documents[0];
 doc.sheet = {infinite:true};
 doc.items = [
@@ -10,7 +10,7 @@ doc.items = [
   {id:"net",kind:"wire",points:[[-380,-90],[50,-90]]}
 ];
 const defs = new Map(), children = (n,k) => n.filter(t => Array.isArray(t) && t[0]===k);
-const paper = s => children(AtriumSexpr.parse(s),"paper")[0].slice(1);
+const paper = s => children(WaffleSexpr.parse(s),"paper")[0].slice(1);
 const record = line => Object.fromEntries(line.split("|").slice(1).map(s => s.split("=")));
 const schRecords = r => r.content.split(/\r?\n/).map(record);
 const mm = (r,k) => Number(r[k]||0)*.254+Number(r[k+"_FRAC"]||0)*.00000254;
@@ -39,7 +39,7 @@ doc.sheet={size:"A3",orientation:"portrait"}; doc.sourceName="control.kicad_sch"
 assert.deepEqual(paper(K.exportSheet(project,doc).content),["A3","portrait"]);
 const fixed = schRecords(X.exportSchematic(project,doc)).find(r=>r.RECORD==="31");
 assert(Math.abs(mm(fixed,"CUSTOMX")-297)<.00001 && Math.abs(mm(fixed,"CUSTOMY")-420)<.00001);
-const read = p => AtriumImportFormats.readSet([{name:"Imported.kicad_sch",bytes:new TextEncoder().encode('(kicad_sch (version 20250114) (generator "test") (uuid 00000000-0000-4000-8000-000000000001) (paper '+p+') (lib_symbols))')}])[0].documents[0];
+const read = p => WaffleImportFormats.readSet([{name:"Imported.kicad_sch",bytes:new TextEncoder().encode('(kicad_sch (version 20250114) (generator "test") (uuid 00000000-0000-4000-8000-000000000001) (paper '+p+') (lib_symbols))')}])[0].documents[0];
 for (const [expr,w,h] of [['"A5"',210,148],['"A3" portrait',297,420],['"User" 400.125 101.25',400.125,101.25]]) {
   const imported=read(expr), p=S.page(imported,defs,"kicad");
   assert.deepEqual([p.width,p.height,p.left,p.top],[w,h,0,0]);
@@ -55,12 +55,12 @@ assert.equal(S.measure({...A.sheet("schematic","Old source"),sourceName:"old.kic
   pr.documents=[root,child];
   root.items=[{id:"child",kind:"sheetsymbol",sheet:child.id,name:"Sensor",x:0,y:0,w:24,h:16,entries:[]}];
   child.items=[{id:"power",kind:"power",x:0,y:0,text:"GND",style:"gnd"}];
-  const files = AtriumKiCad.exportProject(pr).files, rootFile=AtriumSexpr.parse(files.find(f=>f.name==="Instrument.kicad_sch").content);
+  const files = WaffleKiCad.exportProject(pr).files, rootFile=WaffleSexpr.parse(files.find(f=>f.name==="Instrument.kicad_sch").content);
   const placed=children(rootFile,"sheet")[0], rootId=children(rootFile,"uuid")[0][1], symbolId=children(placed,"uuid")[0][1];
   const contexts=e=>children(children(e,"instances")[0],"project")[0];
   const parent=contexts(placed); assert.equal(parent[1],"Instrument");
   assert.equal(children(parent,"path")[0][1],"/"+rootId);
-  const childFile=AtriumSexpr.parse(files.find(f=>f.name==="Sensor.kicad_sch").content);
+  const childFile=WaffleSexpr.parse(files.find(f=>f.name==="Sensor.kicad_sch").content);
   const pins=contexts(children(childFile,"symbol")[0]); assert.equal(pins[1],"Instrument");
   assert.equal(children(pins,"path")[0][1],"/"+rootId+"/"+symbolId);
 }

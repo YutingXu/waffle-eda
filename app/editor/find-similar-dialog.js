@@ -1,18 +1,18 @@
 "use strict";
 // One Find Similar Objects dialog for sheets and boards. Each editor supplies its
-// fields, defaults and select/cross-probe commit. Match rows use AtriumUIKit.select
-// and the dialog opens through AtriumUI.openDialog.
-globalThis.AtriumFindSimilarDialog = (() => {
+// fields, defaults and select/cross-probe commit. Match rows use WaffleUIKit.select
+// and the dialog opens through WaffleUI.openDialog.
+globalThis.WaffleFindSimilarDialog = (() => {
   const MATCH = [["same", "Same"], ["different", "Different"], ["any", "Any"]];
 
   function open(ctx, spec) {
     const item = spec.item();
     if (!item) {
-      const key = globalThis.AtriumKeymap?.hintFor("find-similar", spec.kind());
+      const key = globalThis.WaffleKeymap?.hintFor("find-similar", spec.kind());
       ctx.info("Select an object, then Find Similar Objects" + (key ? " (" + key + ")" : "") + ".");
       return null;
     }
-    const K = globalThis.AtriumUIKit, U = globalThis.AtriumUI;
+    const K = globalThis.WaffleUIKit, U = globalThis.WaffleUI;
     if (!K?.select || !U?.openDialog) {
       ctx.info("Find Similar Objects is unavailable in this build.");
       return null;

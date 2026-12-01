@@ -1,9 +1,9 @@
 "use strict";
 // Net name intent (docs/design/net-intent.md): what a net name says. Pure, memoised, deterministic; name evidence
 // only, so readings are at most "likely". read(name) → frozen {name, core, scope, role, level, explain[], …};
-// pairs(nets, existing?, {min?}) as AtriumRules.detectDiffPairs; orient, polarity, voltage, isGround, isRail,
+// pairs(nets, existing?, {min?}) as WaffleRules.detectDiffPairs; orient, polarity, voltage, isGround, isRail,
 // isSupply, isClock, isHighSpeed, explain. Roles: docs/design/net-intent.md §3.3, §15.
-globalThis.AtriumNetIntent=(()=>{
+globalThis.WaffleNetIntent=(()=>{
   const W=s=>new Set(s.split(" "));
   // "v:K1,K2 v2:K3" → Map(K → v), first wins
   const M=s=>{const m=new Map();for(const g of s.split(" ")){const [v,ks]=g.split(":");for(const k of ks.split(","))if(!m.has(k))m.set(k,v);}return m;};
@@ -215,4 +215,4 @@ globalThis.AtriumNetIntent=(()=>{
     isGround:n=>role(n)==="ground",isRail:n=>role(n)==="rail",isSupply:n=>/^(?:rail|ground)$/.test(role(n)),
     isClock:n=>!!read(n).clock,isHighSpeed:n=>!!read(n).highSpeed});
 })();
-if(typeof module!=="undefined")module.exports=globalThis.AtriumNetIntent;
+if(typeof module!=="undefined")module.exports=globalThis.WaffleNetIntent;

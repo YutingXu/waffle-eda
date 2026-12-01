@@ -1,6 +1,6 @@
 "use strict";
 // Waivers (docs/design/unified-rules-and-checks.md §2.5): one model for the problems a reviewer has
-// accepted, in both editors. Lazy (app/lazy.js "AtriumWaivers"); drc-waivers.js keeps its API as an
+// accepted, in both editors. Lazy (app/lazy.js "WaffleWaivers"); drc-waivers.js keeps its API as an
 // alias over this one.
 //
 // Identity. A waiver is keyed by the violation key (checks.js keyOf: check, rule name, object IDs and
@@ -31,13 +31,13 @@
 //   match(project, violations)               {active, waived: [{violation, waiver}], stale: [record], states}
 //   state(record, project, violation?)       "holds" | "stale" | "unused"
 //   holdsFor(violation)  canWaive(violation)  signature(item)  diff(before, after)
-globalThis.AtriumWaivers = (() => {
-  const G = globalThis, K = () => G.AtriumChecks;
+globalThis.WaffleWaivers = (() => {
+  const G = globalThis, K = () => G.WaffleChecks;
   const HOLDS = Object.freeze(["while-not-worse", "until-changed", "always"]), STORE_VERSION = 1, MAX = 5000, NOTE = 500;
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const str = v => typeof v === "string";
   const stamp = () => new Date().toISOString().slice(0, 19) + "Z";
-  const newId = () => G.Atrium.id();
+  const newId = () => G.Waffle.id();
   // What DRC reads of a board object (drc-waivers.js FIELDS), and what ERC reads of a schematic one
   // (not its position: a moved symbol keeps its waiver).
   const PCB_FIELDS = ["kind", "x", "y", "angle", "points", "width", "diameter", "drill", "w", "h", "shape", "layer", "fromLayer", "toLayer", "net", "pinNets", "def",
@@ -204,7 +204,7 @@ globalThis.AtriumWaivers = (() => {
     if (!v) throw Error("This problem cannot be waived.");
     const holds = HOLDS.includes(o.holds) ? o.holds : holdsFor(v), note = String(o.note || "").slice(0, NOTE), date = o.date || stamp();
     if (v.source === "insights") {
-      const I = G.AtriumInsights;
+      const I = G.WaffleInsights;
       if (!I?.dismiss) throw Error("Design Insights are not loaded.");
       return {id: I.dismiss(project, v.raw, {note, date: date.slice(0, 10)}), store: "insights"};
     }

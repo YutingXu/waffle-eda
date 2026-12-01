@@ -12,7 +12,7 @@ async function openSketch(page) {
   const dialog=page.locator("dialog[open]").filter({has:page.locator('[role="listbox"]')}).last();
   await dialog.locator("input").first().fill("Sketch");
   await dialog.getByRole("option",{name:/Sketch/i}).first().click();await dialog.waitFor({state:"hidden"});
-  await page.waitForFunction(()=>AtriumNavHost.tool()==="sketch");
+  await page.waitForFunction(()=>WaffleNavHost.tool()==="sketch");
 }
 async function input(page,cdp,type) {
   let last,x0,y0;
@@ -23,7 +23,7 @@ async function input(page,cdp,type) {
     }
     last=p;const x=Math.round((x0+p[0])*10)/10,y=Math.round((y0+p[1])*10)/10;
     if(phase==="start"){
-      await page.waitForFunction(({x,y})=>document.elementFromPoint(x,y)===AtriumNavHost.canvas(),{x,y},{timeout:9000});
+      await page.waitForFunction(({x,y})=>document.elementFromPoint(x,y)===WaffleNavHost.canvas(),{x,y},{timeout:9000});
       if(type==="pen")await cdp.send("Input.dispatchMouseEvent",{type:"mouseMoved",x,y,button:"none",buttons:0,pointerType:type,force:0});
     }
     if(type==="mouse"){
@@ -46,10 +46,10 @@ async function input(page,cdp,type) {
   }
   return {event,trace};
 }
-const records=page=>page.evaluate(()=>AtriumNavHost.doc().items.filter(i=>i.ink).map(i=>({id:i.id,ink:i.ink,points:AtriumMarkup.points(i)})));
+const records=page=>page.evaluate(()=>WaffleNavHost.doc().items.filter(i=>i.ink).map(i=>({id:i.id,ink:i.ink,points:WaffleMarkup.points(i)})));
 const snapped=(page,kind)=>page.waitForFunction(k=>document.querySelector("#status").textContent.startsWith(k+" snapped."),kind,{timeout:3000}).catch(async error=>{
   const detail=await page.evaluate(async()=>({status:document.querySelector("#status").textContent,visibility:document.visibilityState,
-    tool:AtriumNavHost.tool(),scale:AtriumNavHost.view().camera().scale,inputs:window.shapeInputs,diagnostics:await globalThis.AtriumDiagnostics?.entries?.()}));
+    tool:WaffleNavHost.tool(),scale:WaffleNavHost.view().camera().scale,inputs:window.shapeInputs,diagnostics:await globalThis.WaffleDiagnostics?.entries?.()}));
   throw Error(kind+" was not previewed: "+JSON.stringify(detail),{cause:error});
 });
 const main=()=>require("../support/standalone-chromium.cjs")(
@@ -67,7 +67,7 @@ const main=()=>require("../support/standalone-chromium.cjs")(
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.locator("#doc-name",{hasText:"Sensor board"}).waitFor();
     await page.evaluate(async()=>{
-      const h=AtriumNavHost,p=Atrium.project("Sketch hold"),d=Atrium.sheet("schematic","Shape sheet");p.documents=[d];
+      const h=WaffleNavHost,p=Waffle.project("Sketch hold"),d=Waffle.sheet("schematic","Shape sheet");p.documents=[d];
       await h.replaceProject(p,{force:true,copy:true,dirty:false});h.selectDocument(d.id);
       window.shapeInputs=[];
       document.addEventListener("waffle-sketch-input",e=>{if(e.detail.phase==="start")shapeInputs.push(e.detail.pointerType);});
@@ -77,7 +77,7 @@ const main=()=>require("../support/standalone-chromium.cjs")(
     const cold=await input(page,cdp,"mouse");
     await cold.trace(line);await cold.event("end");await page.clock.runFor(670);
     assert.ok((await records(page)).at(-1).points.length>2);
-    assert.equal(await page.evaluate(()=>typeof globalThis.AtriumSketchShapes),"undefined","idle and ordinary freehand never load the shape fitter");
+    assert.equal(await page.evaluate(()=>typeof globalThis.WaffleSketchShapes),"undefined","idle and ordinary freehand never load the shape fitter");
     try{
       const before=(await records(page)).length;
       await cold.trace(line);
@@ -123,22 +123,22 @@ const main=()=>require("../support/standalone-chromium.cjs")(
     await visible.evaluate(box=>box.click());await mouse.event("end");assert.equal((await records(page)).length,before,"hiding Notes cancels the held stroke");
     await visible.check();
     await mouse.trace(line);await snapped(page,"Line");
-    await page.evaluate(()=>AtriumNavHost.canvas().dispatchEvent(new MouseEvent("dblclick",{bubbles:true,cancelable:true})));
+    await page.evaluate(()=>WaffleNavHost.canvas().dispatchEvent(new MouseEvent("dblclick",{bubbles:true,cancelable:true})));
     await mouse.event("end");assert.equal((await records(page)).length,before,"double-click cancels just the active stroke");
     await mouse.trace(line);
     await page.evaluate(()=>{const d=document;Object.defineProperty(d,"hidden",{value:true,configurable:true});d.dispatchEvent(new Event("visibilitychange"));delete d.hidden;});
     await page.clock.runFor(670);await mouse.event("end");assert.equal((await records(page)).length,before,"backgrounding cancels the timer");
-    await mouse.trace(line);await snapped(page,"Line");await page.evaluate(()=>AtriumNavHost.act("undo"));
+    await mouse.trace(line);await snapped(page,"Line");await page.evaluate(()=>WaffleNavHost.act("undo"));
     const undone=await records(page);await mouse.event("end");assert.equal(undone.length,before-1);assert.deepEqual(await records(page),undone);
-    await page.evaluate(()=>AtriumNavHost.act("redo"));assert.equal((await records(page)).length,before);
-    if(!await page.evaluate(()=>AtriumNavHost.tool()==="sketch"))await openSketch(page);
+    await page.evaluate(()=>WaffleNavHost.act("redo"));assert.equal((await records(page)).length,before);
+    if(!await page.evaluate(()=>WaffleNavHost.tool()==="sketch"))await openSketch(page);
     await mouse.trace(line);await snapped(page,"Line");await mouse.event("end");
-    const saved=(await records(page)).at(-1);await page.evaluate(()=>AtriumNavHost.act("undo"));
-    assert.ok(!(await records(page)).some(i=>i.id===saved.id));await page.evaluate(()=>AtriumNavHost.act("redo"));
+    const saved=(await records(page)).at(-1);await page.evaluate(()=>WaffleNavHost.act("undo"));
+    assert.ok(!(await records(page)).some(i=>i.id===saved.id));await page.evaluate(()=>WaffleNavHost.act("redo"));
     assert.deepEqual((await records(page)).find(i=>i.id===saved.id),saved);
     const output=await page.evaluate(async()=>{
-      await AtriumLazy.need("AtriumPrint");const h=AtriumNavHost,p=h.project(),d=h.doc();
-      const plan=includeNotes=>AtriumPrint.build(p,{documents:[d.id],includeNotes}).pages.flatMap(pg=>pg.list);
+      await WaffleLazy.need("WafflePrint");const h=WaffleNavHost,p=h.project(),d=h.doc();
+      const plan=includeNotes=>WafflePrint.build(p,{documents:[d.id],includeNotes}).pages.flatMap(pg=>pg.list);
       const ink=ops=>ops.filter(op=>op.k==="p"&&Math.abs(op.a-.28)<.002);
       const printed=ink(plan(true)),hidden=ink(plan(false));
       return {printed:printed.length,hidden:hidden.length,types:[...new Set(shapeInputs)],trusted:[...trustedSketchInputs]};

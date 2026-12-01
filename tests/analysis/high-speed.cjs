@@ -6,13 +6,13 @@
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "connectivity", "stackup", "impedance", "rigid-flex", "query", "net-intent", "signals", "rules", "timing-vision", "length-tuning", "si",
   "xsignals", "topology", "parallel-segment", "return-path", "dfa", "constraints"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, R = AtriumRules, L = AtriumLength, X = AtriumXSignals, T = AtriumTopology, S = AtriumStackup;
-const Scopes = AtriumDesignQueryRecord, scope = Scopes.selector;
+const A = Waffle, R = WaffleRules, L = WaffleLength, X = WaffleXSignals, T = WaffleTopology, S = WaffleStackup;
+const Scopes = WaffleDesignQueryRecord, scope = Scopes.selector;
 const close = (a, b, eps, msg) => assert.ok(Math.abs(a - b) <= eps, (msg || "") + " " + a + " vs " + b);
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
 // A board in a project: rule writers (the xSignals wizard) store into the project rule book (project-rules.js).
-const inProject = b => { const p = {name: "HS", library: [], documents: [b]}; AtriumSignals.attach(p); return p; };
+const inProject = b => { const p = {name: "HS", library: [], documents: [b]}; WaffleSignals.attach(p); return p; };
 
 const ic = {id: "ic", name: "IC", footprint: {shapes: [], pads: Array.from({length: 8}, (_, i) => ({number: String(i + 1), x: 0, y: 3 * i, w: .6, h: .6, shape: "rect"}))}};
 const r2 = {id: "r2", name: "R", footprint: {shapes: [], pads: [{number: "1", x: -.5, y: 0, w: .5, h: .6, shape: "rect"}, {number: "2", x: .5, y: 0, w: .5, h: .6, shape: "rect"}]}};
@@ -107,7 +107,7 @@ test("xSignals wizard: DDR4 byte lane, address/command, pairs and rules", () => 
   assert.equal(X.classify("MEM_DQ[17]").lane, 2); assert.equal(X.classify("DM1").role, "dm"); assert.equal(X.classify("CK_C").role, "clk");
   assert.equal(X.classify("BA1").role, "acc"); assert.equal(X.classify("CKE0").role, "acc");
   // Query functions match every net the xSignal runs through.
-  const Q = AtriumQuery, ctx = Q.context({library: [], documents: [b]}, b, {defs});
+  const Q = WaffleQuery, ctx = Q.context({library: [], documents: [b]}, b, {defs});
   const hit = text => b.items.filter(i => i.kind === "track" && Q.matcher(text, ctx)(i)).map(i => i.net).sort();
   assert.deepEqual(hit("InxSignal('DQ0')"), ["DQ0", "DQ0_R"]);
   assert.deepEqual(hit("InxSignalClass('DDR4_BYTE0')"), ["DQ0", "DQ0_R", "DQ1", "DQ2", "DQ3"]);
@@ -125,13 +125,13 @@ test("DRC: rules scoped to xSignals check xSignal delay and length", () => {
   R.store(b, proj, set);
   let indexes = 0;
   const used = new Set();
-  globalThis.AtriumLength = {...L,
+  globalThis.WaffleLength = {...L,
     routingIndex(...args) {indexes++; return L.routingIndex(...args);},
     xSignalLength(doc, defs, path, options) {used.add(options.routingIndex); return L.xSignalLength(doc,defs,path,options);},
     evaluateGroup(doc, defs, group, options) {used.add(options.routingIndex); return L.evaluateGroup(doc,defs,group,options);}
   };
   let out;
-  try {out = R.drc(b, defs, R.stored(b, proj));} finally {globalThis.AtriumLength = L;}
+  try {out = R.drc(b, defs, R.stored(b, proj));} finally {globalThis.WaffleLength = L;}
   assert.equal(indexes, 1);
   assert.equal(used.size, 1);
   assert.equal([...used][0]?.board, b, "individual and matched paths share the board index");
@@ -142,7 +142,7 @@ test("DRC: rules scoped to xSignals check xSignal delay and length", () => {
   assert.ok(out.notes.some(n => /not routed end to end/.test(n)), "unrouted DQS/A members are noted");
   // The Length Manager shows one group per xSignal rule, measured per xSignal.
   // Length Manager reads the effective native rule plan to add xSignal rule groups.
-  assert.equal(typeof R.compiled, "function", "AtriumRules.compiled is exported");
+  assert.equal(typeof R.compiled, "function", "WaffleRules.compiled is exported");
   assert.ok(L.groups(b, defs).some(x => x.key === "rule:" + R.stored(b, proj).list.find(r => r.name === "DDR4_BYTE0_Match").id && x.members.every(m => m.kind === "xsignal")), "xSignal rule group in groups()");
   const g = L.evaluate(b, defs).find(x => x.name === "DDR4_BYTE0_Match");
   assert.ok(g && g.members.every(m => m.kind === "xsignal") && g.basis === "delay");
@@ -225,14 +225,14 @@ test("Return Path rule: splits, voids and a stitching via fix", () => {
   const miss = rv.find(x => x.kind === "missing-via");
   assert.ok(miss && miss.fix && miss.fix.net === "GND", JSON.stringify(rv));
   assert.ok(Math.hypot(miss.fix.at[0] - 20, miss.fix.at[1] - 10) <= 1, "within the rule distance");
-  AtriumReturnPath.apply(c, miss.fix);
+  WaffleReturnPath.apply(c, miss.fix);
   assert.equal(R.drc(c, defs, c.rules).violations.filter(x => x.type === "returnPath" && x.kind === "missing-via").length, 0, "the fix clears it");
 });
 
 test("Constraint Manager: xSignals tab with series paths, groups and topology", () => {
   const b = ddr(), project = {library: [ic, r2, pad1], documents: [b]};
   R.store(b, project, ruleSet([rule("matchedLengths", "BYTE0", {tolerance: .1, scope: scope("netclass", "BYTE0")})], {netClasses: {BYTE0: ["DQ0", "DQ0_R", "DQ1", "DQ2", "DQ3"]}}));
-  const CM = AtriumConstraints, M = CM.model(project, b, defs);
+  const CM = WaffleConstraints, M = CM.model(project, b, defs);
   const rows = M.rows("xsignals");
   assert.deepEqual(rows.map(r => r.name), ["DQ0"], "the series path is listed automatically");
   const m = M.metrics("xsignals", rows[0]); m.heavy();

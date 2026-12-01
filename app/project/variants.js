@@ -11,7 +11,7 @@
 //           | {params: {Name: "text" | null}}     // parameter overrides (null removes one)
 //   An entry may combine alternate and params; fitted:false wins over an alternate.
 //   The base design is "no variant": a part's existing DNP state (item.dnp, DNP or
-//   Fitted parameters and comment marks, with AtriumBOM's rules when loaded) is the
+//   Fitted parameters and comment marks, with WaffleBOM's rules when loaded) is the
 //   base not-fitted state, and a variant inherits it unless its entry says otherwise.
 //
 // DOM-free API (outputs, automation, tests):
@@ -27,16 +27,16 @@
 //
 // Output job sets (project.outputJobs): an output's options may carry `variant` with the same
 // meaning (id or name; null or "" for the base design; absent for the active variant). Pass it to
-// forOutput(project, options.variant) before generating, or to AtriumBOM.collect / report as
+// forOutput(project, options.variant) before generating, or to WaffleBOM.collect / report as
 // settings.variant. BOM views (project.bomViews) may also store `variant`.
-globalThis.AtriumVariants = (() => {
+globalThis.WaffleVariants = (() => {
   const LIMIT = {variants: 64, name: 80, description: 1000, parts: 100000, params: 200, key: 300, text: 1000};
   const obj = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const str = v => typeof v === "string";
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   const clean = v => String(v ?? "").replace(/\s+/g, " ").trim();
   const sameName = (a, b) => clean(a).toUpperCase() === clean(b).toUpperCase();
-  const newId = () => globalThis.Atrium?.id?.() || "v" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const newId = () => globalThis.Waffle?.id?.() || "v" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const keyOf = item => item.link || item.id;
 
   // ------------------------------------------------------------ validation
@@ -50,7 +50,7 @@ globalThis.AtriumVariants = (() => {
       if (p[k] !== null && !str(p[k]) || str(p[k]) && p[k].length > LIMIT.text) bad(where + " parameter " + k + " must be text or null.");
     }
   }
-  // Forward compatibility: in a project from a newer minor format (AtriumCompat marks project.variants
+  // Forward compatibility: in a project from a newer minor format (WaffleCompat marks project.variants
   // with this symbol while it validates such a file; setParts reads project.atriumCompat), fields this
   // build doesn't know are kept as they are instead of refused. In this format they are still invalid.
   const NEWER = Symbol.for("atrium.compat.newer");
@@ -126,9 +126,9 @@ globalThis.AtriumVariants = (() => {
   }
   const truthy = v => /^(1|y|yes|true|t|x|on)$/i.test(clean(v));
   const falsy = v => /^(0|n|no|false|f|off|none)$/i.test(clean(v));
-  // Base not-fitted state. AtriumBOM holds the full rules (parameter spellings, comment marks).
+  // Base not-fitted state. WaffleBOM holds the full rules (parameter spellings, comment marks).
   function baseDnp(item, def) {
-    const B = globalThis.AtriumBOM;
+    const B = globalThis.WaffleBOM;
     if (B?.isDnp) return B.isDnp(item, def);
     if (item?.dnp === false) return false;
     if (item?.dnp === true || item?.doNotPopulate === true || item?.populate === false || item?.fitted === false) return true;
@@ -140,7 +140,7 @@ globalThis.AtriumVariants = (() => {
     return /^(dnp|dni|dnf)$/i.test(clean(item?.value));
   }
   const paramsOf = (...sources) => {
-    const values = new Map(), {paramKey, FIELD_KEYS} = globalThis.Atrium.partParameters;
+    const values = new Map(), {paramKey, FIELD_KEYS} = globalThis.Waffle.partParameters;
     for (const s of sources) if (obj(s)) for (const [k, v] of Object.entries(s)) {
       const normalized = paramKey(k);
       const field = Object.keys(FIELD_KEYS).find(f => FIELD_KEYS[f].test(normalized));
@@ -165,7 +165,7 @@ globalThis.AtriumVariants = (() => {
   function appliedParameters(project, defs) {
     const v = project.variantApplied && find(project, project.variantApplied.id);
     if (!v) return null;
-    const {parameters, fallbackParameters} = globalThis.Atrium.partParameters;
+    const {parameters, fallbackParameters} = globalThis.Waffle.partParameters;
     return (item, def, fallback) => {
       const e = entryOf(v, keyOf(item)), alt = e?.fitted === false ? null : e?.alternate;
       if (!alt && !e?.params) return fallbackParameters(parameters(item, def), fallback);
@@ -179,7 +179,7 @@ globalThis.AtriumVariants = (() => {
   function appliedDescription(project, defs) {
     const v = project?.variantApplied && find(project, project.variantApplied.id);
     if (!v) return null;
-    const {parameters, clean} = globalThis.Atrium.partParameters;
+    const {parameters, clean} = globalThis.Waffle.partParameters;
     return (item, params) => {
       const e = entryOf(v, keyOf(item));
       const alternate = e?.fitted !== false && e?.alternate?.def && defs.get(e.alternate.def);
@@ -417,7 +417,7 @@ globalThis.AtriumVariants = (() => {
   // ------------------------------------------------------------ canvas overlay
   // Not-fitted parts of one document as world boxes, drawn faded with a hairline cross.
   function notFittedBoxes(project, doc, variant) {
-    const r = resolve(project, variant), A = globalThis.Atrium, defs = new Map((project.library || []).map(d => [d.id, d])), out = [];
+    const r = resolve(project, variant), A = globalThis.Waffle, defs = new Map((project.library || []).map(d => [d.id, d])), out = [];
     if (!A) return out;
     for (const item of doc.items || []) {
       if (item.kind !== "part" || r[keyOf(item)]?.fitted !== false) continue;
@@ -434,7 +434,7 @@ globalThis.AtriumVariants = (() => {
   // the face follows every theme. The cross stays one screen pixel wide at every zoom.
   const NOT_FITTED = Object.freeze({veil: .3, cross: .45, width: 1.25});
   function canvasInk(kind) {
-    const pcb = kind === "pcb", hex = String((pcb ? globalThis.AtriumPCBAppearance?.system?.board : globalThis.AtriumSchAppearance?.paper) || (pcb ? "#000000" : "#fffcf8"));
+    const pcb = kind === "pcb", hex = String((pcb ? globalThis.WafflePCBAppearance?.system?.board : globalThis.WaffleSchAppearance?.paper) || (pcb ? "#000000" : "#fffcf8"));
     const m = /^#([0-9a-f]{6})$/i.exec(hex), n = m ? parseInt(m[1], 16) : 0;
     const light = .2126 * (n >> 16 & 255) + .7152 * (n >> 8 & 255) + .0722 * (n & 255) > 140;
     return {veil: hex, cross: light ? "#000000" : "#ffffff"};
@@ -456,7 +456,7 @@ globalThis.AtriumVariants = (() => {
 
   // ------------------------------------------------------------ UI
   const hasDOM = () => typeof document !== "undefined" && !!document.createElement;
-  function el(tag, text, cls) { return AtriumNavCommon.el(tag, text, cls); }
+  function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
   function btn(text, fn, cls) {
     const b = el("button", text, cls); b.type = "button";
     b.classList.add("ui-button"); b.dataset.size = "lg";
@@ -472,7 +472,7 @@ globalThis.AtriumVariants = (() => {
     return {live, edit, info: m => (ctx?.info || host?.info)?.(m)};
   }
   function activate(c, id) {
-    (globalThis.AtriumRevisions?.allow || (f => f()))(() => c.edit(() => setActive(c.live(), id))); // viewing a variant is not a design edit
+    (globalThis.WaffleRevisions?.allow || (f => f()))(() => c.edit(() => setActive(c.live(), id))); // viewing a variant is not a design edit
     const v = find(c.live(), id);
     c.info("Active variant: " + (v ? v.name : "base design (no variations)"));
     syncSwitcher(true);
@@ -563,14 +563,14 @@ globalThis.AtriumVariants = (() => {
 
     const search = el("input", null, "ui-field");
     search.type = "search"; search.placeholder = "Filter designators…"; search.setAttribute("aria-label", "Filter designators");
-    const searchWrap = globalThis.AtriumUI?.searchField ? AtriumUI.searchField(search, {cls: "vr-search"}) : search;
-    globalThis.AtriumUIKit?.adoptSearch?.(search);
+    const searchWrap = globalThis.WaffleUI?.searchField ? WaffleUI.searchField(search, {cls: "vr-search"}) : search;
+    globalThis.WaffleUIKit?.adoptSearch?.(search);
     const modChip = el("button", "Modified 0", "ui-chip"); modChip.type = "button"; modChip.setAttribute("aria-pressed", "false");
     modChip.onclick = () => { state.modOnly = !state.modOnly; state.selRows.clear(); paint_(); };
     const makeActiveBtn = btn("Make active", () => { activate(c, state.selectedId); paint_(); });
     const actionsBtn = btn("Actions", null);
     actionsBtn.classList.add("action-menu-button");
-    globalThis.AtriumNavCommon?.actionMenu?.(actionsBtn, () => {
+    globalThis.WaffleNavCommon?.actionMenu?.(actionsBtn, () => {
       const p = c.live(), v = state.selectedId ? find(p, state.selectedId) : null;
       if (!v) return [];
       const isAct = p.activeVariant === v.id;
@@ -624,7 +624,7 @@ globalThis.AtriumVariants = (() => {
     let model = {rows: [], variants: [], resolvedBase: {}, resolvedById: new Map(), shown: []};
     function run(fn, after) {
       status.textContent = "";
-      if (globalThis.AtriumRevisions?.locked?.(c.live())) { status.textContent = AtriumRevisions.message(c.live()); return false; }
+      if (globalThis.WaffleRevisions?.locked?.(c.live())) { status.textContent = WaffleRevisions.message(c.live()); return false; }
       let msg = "";
       try { c.edit(() => { msg = fn(c.live()) || ""; }); } catch (e) { status.textContent = e.message || String(e); return false; }
       status.textContent = msg; paint_(); host?.invalidate?.(); syncSwitcher(true);
@@ -993,7 +993,7 @@ globalThis.AtriumVariants = (() => {
     d.oncancel = e => { if (state.panel) { e.preventDefault(); panel.hidden = true; panel.replaceChildren(); state.panel = null; } };
     d.onclose = () => d.remove();
     document.body.append(d);
-    globalThis.AtriumShell.adoptDialog(d, {title: heading, body: split, actions: footEnd, order: "provided", defaultAction: false});
+    globalThis.WaffleShell.adoptDialog(d, {title: heading, body: split, actions: footEnd, order: "provided", defaultAction: false});
     d.showModal();
     paint_();
     return d;
@@ -1055,7 +1055,7 @@ globalThis.AtriumVariants = (() => {
   function install(h) {
     host = h;
     h.registerAction?.("variants", () => { try { open({}); } catch (e) { h.info?.(e.message); } });
-    globalThis.AtriumNavCommon?.menuItem?.("project", "variants", "Variants…", {after: "compare"});
+    globalThis.WaffleNavCommon?.menuItem?.("project", "variants", "Variants…", {after: "compare"});
     if (hasDOM()) installSwitcher();
     h.on?.("change", () => syncSwitcher(false));
     let cache = {project: null, key: "", boxes: []};
@@ -1074,7 +1074,7 @@ globalThis.AtriumVariants = (() => {
       return {overlay: (ctx, v) => paint(ctx, boxes, v.scale, doc.kind)};
     });
   }
-  globalThis.AtriumNavCommon?.ready?.(install);
+  globalThis.WaffleNavCommon?.ready?.(install);
 
   return Object.freeze({validate, list, find, current, resolve, apply, forOutput, appliedParameters, appliedDescription, includer, compare, rows, keyOf, baseDnp,
     create, duplicate, rename, remove, setActive, setParts, parseParams, formatParams, notFittedBoxes, paint, open, LIMIT});

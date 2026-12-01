@@ -9,7 +9,7 @@ const {appFileFrom} = require("../support/app-source-paths.cjs");
 const {nativeRoundTrip} = require(resolve(app,"../tests/support/native-cad.cjs"));
 const source = readFileSync(resolve(app,"translator-worker-modules.js"),"utf8");
 new Function(source)();
-for (const file of [...AtriumTranslatorWorkerModules["polygon-pour"], "viastack.js", "rooms.js", "dfa.js", "undo-store.js", "live-pour-client.js", "diagnostics.js",
+for (const file of [...WaffleTranslatorWorkerModules["polygon-pour"], "viastack.js", "rooms.js", "dfa.js", "undo-store.js", "live-pour-client.js", "diagnostics.js",
   "zip.js", "fab-outputs.js"])
   require(appFileFrom(app,file));
 
@@ -24,11 +24,11 @@ const bootstrap = `
   importScripts("live-pour-worker.js");
   parentPort.on("message", data => globalThis.onmessage({data}));
 `;
-const G = globalThis, P = AtriumPolygonPour, U = AtriumUndoStore;
+const G = globalThis, P = WafflePolygonPour, U = WaffleUndoStore;
 G.document = {baseURI:"https://waffle.test/app/index.html"};
 G.Worker = Worker;
 let workers = 0, holdResult = false, held = null, releaseHeld = null, requests = 0, crashNext = false;
-G.AtriumWorkerPool = {script(name) {
+G.WaffleWorkerPool = {script(name) {
   assert.equal(name, "workers/live-pour-worker.js");
   workers++;
   const w = new Worker(bootstrap, {eval:true, workerData:app});
@@ -66,7 +66,7 @@ async function until(predicate, label) {
   assert.ok(predicate(), label);
 }
 const rect = (x, y, X, Y) => [[x,y],[X,y],[X,Y],[x,Y]];
-const project = Atrium.project("Live pour worker");
+const project = Waffle.project("Live pour worker");
 const board = project.documents.find(d => d.kind === "pcb");
 const defs = new Map(project.library.map(d => [d.id, d]));
 const track = {id:"track",kind:"track",layer:"Top",net:"SIG",width:.2,points:[[3,5],[30,5]]};
@@ -75,7 +75,7 @@ board.items.push(track, {id:"anchor",kind:"via",layer:"Multi",net:"GND",x:5,y:10
 board.items.push(P.make(rect(1,1,39,29), {id:"top",net:"GND",layer:"Top"}));
 board.items.push(P.make(rect(3,2,36,24), {id:"second",net:"SIG",layer:"Top",pourIndex:1}));
 board.items.push(P.make(rect(1,1,39,29), {id:"bottom",net:"GND",layer:"Bottom"}));
-AtriumSignals.attach(project);
+WaffleSignals.attach(project);
 P.apply(board, defs, {project,reuse:false});
 
 let activeDoc = board;
@@ -123,14 +123,14 @@ function previewCopper(regions, polygon, x, y) {
 }
 function exact(label, fabrication) {
   const copy = JSON.parse(JSON.stringify(project)), expected = copy.documents.find(d => d.kind === "pcb");
-  AtriumSignals.attach(copy);
+  WaffleSignals.attach(copy);
   P.apply(expected, defs, {project:copy,reuse:false});
   assert.deepEqual(board.pcbDrawing.pours, expected.pcbDrawing.pours, label);
   assert.deepEqual(board.pcbDrawing.pourSignatures, expected.pcbDrawing.pourSignatures, label + " signatures");
   assert.deepEqual(P.stale(board,defs,{project}), [], label + " freshness");
   if (fabrication) {
     assert.equal(board.sourcePourSignature, expected.sourcePourSignature, label + " saved board stamp");
-    const copper = (p, d) => AtriumFabOutputs.build(p, d, {date:new Date("2025-01-01T00:00:00Z")}).files
+    const copper = (p, d) => WaffleFabOutputs.build(p, d, {date:new Date("2025-01-01T00:00:00Z")}).files
       .filter(file => /\.(GTL|GBL)$/.test(file.name)).map(file => file.content);
     const reference = copper(copy, expected);
     assert.equal(reference.length, 2, label + " plots both outer layers");
@@ -145,7 +145,7 @@ async function settle(label, fabrication) {
 }
 
 async function main() {
-  const recording = AtriumDiagnostics.startPerformance();
+  const recording = WaffleDiagnostics.startPerformance();
   P.live.setMode("live");P.live.attach(host);
   assert.equal(workers,0,"Attaching does not start the worker");
   move(6);
@@ -266,13 +266,13 @@ async function main() {
     await settle("preview withdrawn by a tile reset");
   }
 
-  const scope = AtriumQueryExchange.fromClassic("InRoom('Wide')").scope;
-  const normal = AtriumDesignQueryRecord.selector("all");
+  const scope = WaffleQueryExchange.fromClassic("InRoom('Wide')").scope;
+  const normal = WaffleDesignQueryRecord.selector("all");
   const beforeScoped = requests;
   host.edit(() => {
     board.rooms = [{id:"wide",name:"Wide",points:rect(10,8,25,18)}];
-    AtriumProjectRules.edit(project, book => {
-      const base = book.list.find(r => r.type === "clearance" && AtriumDesignQueryRecord.isAll(r.scope));
+    WaffleProjectRules.edit(project, book => {
+      const base = book.list.find(r => r.type === "clearance" && WaffleDesignQueryRecord.isAll(r.scope));
       base.priority = 2;
       book.list.push({...base,id:"room-clearance",name:"Wide room",gap:.9,priority:1,scope,scope2:normal});
     });
@@ -297,7 +297,7 @@ async function main() {
 
   P.live.useWorker(true);
   crashNext = true;
-  host.edit(() => AtriumProjectRules.edit(project, book => {
+  host.edit(() => WaffleProjectRules.edit(project, book => {
     book.list = book.list.filter(r => r.id !== "room-clearance");
   }));
   move(12.5);
@@ -311,7 +311,7 @@ async function main() {
   assert.deepEqual(saved.pcbDrawing.pours.map(r => r.data),board.pcbDrawing.pours.map(r => r.data));
   assert.deepEqual(messages,[]);
   recording.stop();
-  const rows = AtriumDiagnostics.performanceSnapshot().rows;
+  const rows = WaffleDiagnostics.performanceSnapshot().rows;
   const counts = operation => rows.find(row => row.component === "pours" && row.operation === operation).counts;
   const remote = counts("request");
   assert.ok(remote.ready === remote.completed && remote.completed >= 3, "accepted worker replies terminate once");
@@ -326,31 +326,31 @@ async function dormantScope() {
   U.reset();
   for (const name of ["format-2-closure","import-sidecars","project-archive","browser-project","folder-project-engine","folder-project"])
     require(appFileFrom(app,name+".js"));
-  const root = Atrium.project("Hydrate linked copper sources");
+  const root = Waffle.project("Hydrate linked copper sources");
   const pcb = root.documents.find(d => d.kind==="pcb"), sheet = root.documents.find(d => d.kind==="schematic");
-  const unrelated= Atrium.sheet("pcb","Unrelated Board");
+  const unrelated= Waffle.sheet("pcb","Unrelated Board");
   root.documents.push(unrelated);
   pcb.outline=rect(0,0,40,30);
   pcb.items.push({...track,id:"tagged-track",net:"FOREIGN",points:[[3,5],[30,5]]},
     P.make(rect(1,1,39,29),{id:"checked-fill",removeDeadCopper:false,net:"GND",layer:"Top"}));
   sheet.items.push({id:"tag-author",kind:"netlabel",x:0,y:0,text:"FOREIGN",tags:["Wide"]});
-  AtriumProjectRules.edit(root, book => {
-    const Q=AtriumDesignQueryRecord, base=book.list.find(r=>r.type==="clearance"&&Q.isAll(r.scope));
+  WaffleProjectRules.edit(root, book => {
+    const Q=WaffleDesignQueryRecord, base=book.list.find(r=>r.type==="clearance"&&Q.isAll(r.scope));
     base.priority=2;
     book.list.push({...base,id:"net-tag-clearance",name:"Tagged Clearance",gap:1.5,priority:1,
       scope:Q.create("track in tag Wide"),scope2:Q.selector("all")});
   });
-  AtriumSignals.attach(root);
+  WaffleSignals.attach(root);
   P.apply(pcb,new Map(),{project:root,reuse:false});
-  const codec=AtriumFormat2, records=AtriumFormat2Model.fromEditor(root,{entryDocument:pcb.id});
+  const codec=WaffleFormat2, records=WaffleFormat2Model.fromEditor(root,{entryDocument:pcb.id});
   const paths=new Map(records.files.map(({path,file})=>[path,codec.serialize(file)]));
-  const storage=AtriumBrowserProject.create(records.manifestPath,paths), reads=[];
+  const storage=WaffleBrowserProject.create(records.manifestPath,paths), reads=[];
   const native={...storage.host,folderRead(request) {
     reads.push(...request.paths);
     return storage.host.folderRead(request);
   }};
-  const engine=AtriumFolderProjectEngine.create();
-  const session=await AtriumFolderProject.open(storage,{host:native,workerFactory:()=>({
+  const engine=WaffleFolderProjectEngine.create();
+  const session=await WaffleFolderProject.open(storage,{host:native,workerFactory:()=>({
     run:(op,message,read,readBatch)=>engine.run({op,...message,read,readBatch}),close(){}
   })});
   try {
@@ -378,12 +378,12 @@ async function dormantScope() {
     try {
       const path=session.getDocumentRef(d.id).path;
       const {files:[file]}=await native.folderRead({grant:storage.grant,lease,paths:[path]});
-      savedBoard=AtriumFormat2Model.document(codec.parse(file.bytes));
+      savedBoard=WaffleFormat2Model.document(codec.parse(file.bytes));
     } finally {await native.folderRelease({grant:storage.grant,lease});}
     assert.equal(savedBoard.items[0].points[0][1],6,"the normal save persists the authored track edit");
     assert.deepEqual(savedBoard.pcbDrawing.pours.map(r=>r.data),oldCopper.map(r=>r.data));
     const inspected={...root,documents:root.documents.map(row=>row===pcb?savedBoard:row)};
-    AtriumSignals.attach(inspected);
+    WaffleSignals.attach(inspected);
     assert.deepEqual(P.stale(savedBoard,map,{project:inspected}),["checked-fill"],"a reopen cannot certify incomplete copper");
     assert.equal((await P.settle(d,map,{project:liveProject})).state,"current","the explicit output preflight hydrates the relevant source");
     assert.equal(session.ownerReady(sheet.id),true);
@@ -400,7 +400,7 @@ async function dormantScope() {
 async function interruptedRefill(mode) {
   P.live.reset();
   U.reset();
-  const project = Atrium.project("Interrupted dependency solve"), doc = project.documents.find(d => d.kind === "pcb");
+  const project = Waffle.project("Interrupted dependency solve"), doc = project.documents.find(d => d.kind === "pcb");
   const defs = new Map(), wanted = ["early", "direct", "tail"], seen = [], persisted = [];
   const add = (id, net, i, ...bounds) => P.make(rect(...bounds), {
     id, net, layer:"Top", pourIndex:i, removeDeadCopper:false, connectStyle:"relief", reliefAirGap:.12, clearance:.23
@@ -409,7 +409,7 @@ async function interruptedRefill(mode) {
   doc.items = [{id:"land",kind:"pad",net:"GROUND",layer:"Top",shape:"rect",x:41.7,y:19,w:2.6,h:2.6},
     add("early","GROUND",0,2,2,42,34),add("direct","SUPPLY",1,15,8,58,31),
     add("tail","CONTROL",2,43.3,4,69,33),add("independent","ISOLATED",3,75,4,89,33)];
-  AtriumSignals.attach(project);
+  WaffleSignals.attach(project);
   P.apply(doc,defs,{project,reuse:false});
   const retained = doc.pcbDrawing.pours, listeners = new Map();
   const outline = () => doc.items.find(i => i.id === "early");
@@ -420,14 +420,14 @@ async function interruptedRefill(mode) {
     on:(event,fn) => listeners.set(event,fn),
     derive(fn, options) {
       fn();
-      seen.push(globalThis.AtriumPourMarker.read(doc.pcbDrawing));
+      seen.push(globalThis.WafflePourMarker.read(doc.pcbDrawing));
       if (options?.persistDerived) persisted.push(seen.at(-1));
       change("pours");
     }
   };
-  const previousPower = G.AtriumPower;
+  const previousPower = G.WafflePower;
   let visible = true, onVisibility;
-  if (mode === "occluded") G.AtriumPower = {
+  if (mode === "occluded") G.WafflePower = {
     visible:() => visible, onChange(fn) { onVisibility = fn; return () => { onVisibility = null; }; }
   };
   U.mark(project);
@@ -435,7 +435,7 @@ async function interruptedRefill(mode) {
   P.live.attach(H);
   P.live.useWorker(true);
   const setTimeoutOriginal = globalThis.setTimeout;
-  const recording = AtriumDiagnostics.startPerformance();
+  const recording = WaffleDiagnostics.startPerformance();
   let fireTimeout;
   try {
     // Capture the production watchdog and fire it after retaining the worker reply.
@@ -455,7 +455,7 @@ async function interruptedRefill(mode) {
     } else if (mode === "manual") P.live.setMode("manual");
     else {visible = false;onVisibility({visible});}
     await save;
-    const rows = AtriumDiagnostics.performanceSnapshot().rows;
+    const rows = WaffleDiagnostics.performanceSnapshot().rows;
     const counts = rows.find(row => row.component === "pours" && row.operation === "request").counts;
     assert.equal(counts.started, 1);
     assert.equal(counts.ready, 0, "the held worker reply has not reached the client");
@@ -497,7 +497,7 @@ async function interruptedRefill(mode) {
     late();
     assert.equal(rev,beforeLate,"an obsolete reply cannot publish after recovery");
     assert.deepEqual(doc.pcbDrawing.pours,P.repourAll(doc,defs,{project,reuse:false}).regions);
-    assert.equal(globalThis.AtriumPourMarker.read(doc.pcbDrawing),undefined);
+    assert.equal(globalThis.WafflePourMarker.read(doc.pcbDrawing),undefined);
     assert.deepEqual(persisted,[wanted],"ordinary live copper stays derived");
     console.log("interrupted worker ("+mode+"): pending Save records stale dependencies and recovery refills exactly");
   } finally {
@@ -506,23 +506,23 @@ async function interruptedRefill(mode) {
     held = null;
     holdResult = false;
     P.live.reset();
-    if (mode === "occluded") G.AtriumPower = previousPower;
+    if (mode === "occluded") G.WafflePower = previousPower;
   }
 }
 async function rejectedResult() {
-  const saved = G.AtriumWorkerPool, capture = AtriumDiagnostics.startPerformance();
+  const saved = G.WaffleWorkerPool, capture = WaffleDiagnostics.startPerformance();
   const transport = {postMessage(data) {
     if (data.type === "refill") queueMicrotask(() => transport.onmessage({data:{id:data.id,type:"result",error:"invalid pour"}}));
   }, terminate() {}};
-  G.AtriumWorkerPool = {script:() => transport};
-  const client = AtriumLivePourClient.create();
+  G.WaffleWorkerPool = {script:() => transport};
+  const client = WaffleLivePourClient.create();
   try {
     await assert.rejects(client.refill(board,defs,project,U,new Map(),{},()=>true),/invalid pour/);
-    const {counts} = AtriumDiagnostics.performanceSnapshot().rows.find(row=>row.component==="pours"&&row.operation==="request");
+    const {counts} = WaffleDiagnostics.performanceSnapshot().rows.find(row=>row.component==="pours"&&row.operation==="request");
     assert.deepEqual([counts.started,counts.ready,counts.failed],[1,0,1],"a rejected worker reply publishes no ready result");
   } finally {
     client.close();
-    G.AtriumWorkerPool = saved;
+    G.WaffleWorkerPool = saved;
     capture.stop();
   }
 }
@@ -530,9 +530,9 @@ async function rejectedResult() {
 async function drcCopperDelta() {
   require(resolve(app,"drc-worker-source.js"));
   require(appFileFrom(app,"drc-pours.js"));
-  const p = Atrium.project("Stored copper"), doc = p.documents.find(d => d.kind === "pcb");
-  const defs = new Map(p.library.map(d => [d.id,d])), book = doc.rules = AtriumRules.defaults();
-  const region = (id,points) => AtriumPCBPours.region([points],"Top","GND",{polygon:id});
+  const p = Waffle.project("Stored copper"), doc = p.documents.find(d => d.kind === "pcb");
+  const defs = new Map(p.library.map(d => [d.id,d])), book = doc.rules = WaffleRules.defaults();
+  const region = (id,points) => WafflePCBPours.region([points],"Top","GND",{polygon:id});
   const kept = region("right",rect(25,2,30,8)), old = region("left",rect(2,8,15,12));
   doc.outline = rect(0,0,40,20);
   const signal = {...track,points:[[3,5],[16,5]]};
@@ -545,15 +545,15 @@ async function drcCopperDelta() {
     globalThis.postMessage = msg => parentPort.postMessage(msg);
     new Function("require","module",workerData)();
     parentPort.on("message",data => globalThis.onmessage({data}));
-  `, {eval:true,workerData:AtriumDRCWorkerSource});
+  `, {eval:true,workerData:WaffleDRCWorkerSource});
   const port = {postMessage(data) {wire.push(data);worker.postMessage(data);},terminate:() => worker.terminate()};
   worker.on("message",data => port.onmessage?.({data}));
   worker.on("error",error => port.onerror?.(error));
-  const client = AtriumLivePourClient.create(() => port);
+  const client = WaffleLivePourClient.create(() => port);
   async function check() {
     const version = U.documentVersions(doc,p,true);
     const r = await client.check(doc,defs,p,U,() => true,{operation:"online",version,outer:version.outer,preferences:{},checkPours:true});
-    assert.deepEqual(r.pours,AtriumDRCPours.verify(doc,defs,book,{project:p}).violations);
+    assert.deepEqual(r.pours,WaffleDRCPours.verify(doc,defs,book,{project:p}).violations);
     return r.pours.some(v => v.otherId === signal.id);
   }
   try {

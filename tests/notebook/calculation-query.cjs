@@ -4,25 +4,25 @@ for (const file of ["model","parts","sch-objects","hierarchy","undo-store","note
   "calculators","calculation-helpers","calculation-records","calculation-graph","calculation-design","calculation-checks",
   "calculation-actions","calculations","query-fields"]) require(require("../support/app-source-paths.cjs").appFile(file+".js"));
 
-const C=AtriumCalculations, core=AtriumCalculationCore, F=AtriumQueryFields;
+const C=WaffleCalculations, core=WaffleCalculationCore, F=WaffleQueryFields;
 const defs=[
   {id:"led",prefix:"D",generic:{family:"led"}},{id:"diode",prefix:"D",generic:{family:"diode"}},
   {id:"res",prefix:"R",generic:{family:"resistor"},parameters:{Ripple:{id:"ripple",value:"1",unit:"mV"}}}
 ].map(def=>({...def,name:def.id,symbol:{pins:[],shapes:[]}}));
-const project=Atrium.project("Shared quantities",defs), doc=project.documents[0];
+const project=Waffle.project("Shared quantities",defs), doc=project.documents[0];
 doc.id="sheet";
 const part=(id,def,ref,extra={})=>({kind:"part",id,def,ref,x:0,y:0,...extra});
 const resistor=part("r1","res","R1",{value:"1k",parameters:{Power:"150m",TCR:"25",Ripple:"250"}});
 doc.items.push(part("lamp1","led","D1"),part("lamp2","led","D2"),part("diode","diode","D3"),resistor);
 const source="LEDs = count(LED) * 20 mA";
-const block=AtriumCalculationRecords.backing({id:"bias",x:0,y:0,source,
+const block=WaffleCalculationRecords.backing({id:"bias",x:0,y:0,source,
   assertions:[{id:"must-fit",source:"assert count(LED) = 2 ea",bindings:[]}]});
 doc.items.push(block);
 const lazy=[];
-globalThis.AtriumLazy={modules:()=>["AtriumDesignQuery"],need(name) {
-  lazy.push(name); assert.equal(name,"AtriumDesignQuery");
+globalThis.WaffleLazy={modules:()=>["WaffleDesignQuery"],need(name) {
+  lazy.push(name); assert.equal(name,"WaffleDesignQuery");
   require("../../app/checks/design-query.js");
-  return Promise.resolve(AtriumDesignQuery);
+  return Promise.resolve(WaffleDesignQuery);
 }};
 const opts={documentId:doc.id,revision:"s1"};
 const answer=(text,o={},rev=opts.revision)=>C.answer({queryId:"test",documentId:doc.id,text,projectRevision:rev},{project,...o});
@@ -35,11 +35,11 @@ async function main() {
   assert.equal((await answer("R1.Ripple")).display,"250 mV");
   assert.equal((await answer("R1.Power * 2")).display,"300 mW");
   assert.deepEqual(lazy,[]);
-  assert.equal(globalThis.AtriumDesignQuery,undefined);
+  assert.equal(globalThis.WaffleDesignQuery,undefined);
 
   const unchanged=JSON.stringify(project);
   const first=await C.evaluate(project,{...opts,blockId:block.id});
-  assert.deepEqual(lazy,["AtriumDesignQuery"]);
+  assert.deepEqual(lazy,["WaffleDesignQuery"]);
   assert.equal(first.records[0].result.display,"40 mA"); assert.equal(first.records[0].assertions[0].status,"pass");
   assert.deepEqual(C.evaluateSnapshot(project,opts).records,first.records);
   const invoice=await answer("count(LED)"), qty=F.describe(project,{kind:"bom",field:"qty"});
@@ -49,10 +49,10 @@ async function main() {
   const declared=F.describe(project,{kind:"resistor",field:"power"});
   const constant=F.adapt("250m",declared).quantity;
   assert.equal(constant.display,"250 mW"); assert.equal(core.compareNominal(constant,core.evaluate("0.25 W")),0);
-  const query=AtriumDesignQuery.compile("resistor where power < 250m",AtriumDesignQuery.context(project,doc));
+  const query=WaffleDesignQuery.compile("resistor where power < 250m",WaffleDesignQuery.context(project,doc));
   assert.equal(query.ok,true); assert.equal(query.plan.matches(resistor),true);
   const mismatch="resistor where power < 250mA";
-  assert.deepEqual(AtriumDesignQuery.compile(mismatch,AtriumDesignQuery.context(project,doc)).diagnostics[0].span,
+  assert.deepEqual(WaffleDesignQuery.compile(mismatch,WaffleDesignQuery.context(project,doc)).diagnostics[0].span,
     [mismatch.indexOf("250"),mismatch.length]);
   const bad="count("+mismatch+")";
   assert.deepEqual((await answer(bad)).span,[bad.indexOf("250"),bad.length-1]);
@@ -61,7 +61,7 @@ async function main() {
   const reads=[];
   const exact=await C.evaluate(project,{...opts,blockId:block.id,countQuery:(selector,ctx)=>{
     reads.push([selector,ctx.documentId,ctx.revision]);
-    return AtriumDesignQuery.count(selector,ctx);
+    return WaffleDesignQuery.count(selector,ctx);
   }});
   assert.deepEqual(reads,[["LED",doc.id,opts.revision]]);
   assert.equal(exact.records[0].assertions[0].status,"pass");

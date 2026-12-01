@@ -20,7 +20,7 @@ module.exports = async function uiKit(browser) {
     try {
       await page.goto(appURL, {waitUntil:"domcontentloaded"});
       const analysisTable = await page.evaluate(async () => {
-        const kit = await AtriumLazy.need("AtriumUIKit");
+        const kit = await WaffleLazy.need("WaffleUIKit");
         const table = kit.analysisTable(["Net", "Limit"], [], () => { throw Error("No row renderer for an empty table."); },
           {tableClass:"analysis-table", empty:"No results."}).querySelector("table");
         return {columns:[...table.tHead.rows[0].cells].map(cell => [cell.textContent, cell.scope]),
@@ -29,7 +29,7 @@ module.exports = async function uiKit(browser) {
       assert.deepEqual(analysisTable,{columns:[["Net","col"],["Limit","col"]],empty:[2,"No results."]});
       const ownership = await page.evaluate(theme => {
         document.documentElement.dataset.theme = theme;
-        const {el, elementIn, elWithAttributes} = AtriumNavCommon;
+        const {el, elementIn, elWithAttributes} = WaffleNavCommon;
         const body = el("label", "Project name", "ui-field-row");
         const input = elWithAttributes("input", null, "ui-field", {"data-empty":null}, {omitNull:true});
         input.value = "Schematic";
@@ -39,7 +39,7 @@ module.exports = async function uiKit(browser) {
           {label:"Cancel", variant:"quiet"},
           {label:"Save", primary:true, size:"lg", run:d => { d.dataset.attempted = "true"; return false; }}
         ];
-        window.kit = AtriumShell.dialog({title:"Project options", body:[body], actions, sheet:true});
+        window.kit = WaffleShell.dialog({title:"Project options", body:[body], actions, sheet:true});
         const other = document.implementation.createHTMLDocument();
         const literal = elementIn(other, "span", "<b>Title</b>", "warning");
         return {other:literal.ownerDocument===other, html:literal.innerHTML, attached:literal.isConnected, absent:!input.hasAttribute("data-empty")};
@@ -89,7 +89,7 @@ module.exports = async function uiKit(browser) {
 
       await page.evaluate(() => {
         const actions = [{label:"Delete", variant:"danger", default:false}, {label:"Cancel"}];
-        window.kit = AtriumShell.dialog({title:"Confirm removal", actions});
+        window.kit = WaffleShell.dialog({title:"Confirm removal", actions});
       });
       const confirm = page.getByRole("dialog", {name:"Confirm removal"});
       assert.ok(await focused(confirm.getByRole("button", {name:"Cancel"})));
@@ -98,7 +98,7 @@ module.exports = async function uiKit(browser) {
       if (platform === "MacIntel") {
         await page.locator('dialog.sp-dialog[open] [data-start-action="demo"]').click();
         await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
-        await page.evaluate(() => { AtriumNavHost.act("rule-sets"); });
+        await page.evaluate(() => { WaffleNavHost.act("rule-sets"); });
         const rules = page.locator("dialog.rset-dialog[open]");
         await rules.getByRole("textbox", {name:"Rule set name"}).fill("Board rule fixture");
         await rules.getByRole("button", {name:"New", exact:true}).click();
@@ -134,10 +134,10 @@ module.exports = async function uiKit(browser) {
       tabs.forEach(tab => tab.onclick = () => tabs.forEach(item => item.setAttribute("aria-selected", String(item === tab))));
       d.querySelector("form").onsubmit = event => { event.preventDefault(); d.close("submitted"); };
       window.kit = d;
-      AtriumShell.openDialog(d, {actions:d.querySelector("footer"), onClose:() => {window.formDisposed=!d.isConnected;}});
+      WaffleShell.openDialog(d, {actions:d.querySelector("footer"), onClose:() => {window.formDisposed=!d.isConnected;}});
     });
     const engineering = await page.evaluate(async () => {
-      const K = await AtriumLazy.need("AtriumUIKit"), values = [];
+      const K = await WaffleLazy.need("WaffleUIKit"), values = [];
       const input = K.nullableNumber(null, value => values.push(value), {label:"Thermal rise", min:0});
       const row = K.analysisField("Thermal rise", input, "°C rise", "");
       window.kit.append(row);
@@ -195,7 +195,7 @@ module.exports = async function uiKit(browser) {
         details.innerHTML = '<h2>Details</h2><button type="button">Close</button>';
         const close = details.querySelector("button");
         close.onclick = () => details.close();
-        AtriumShell.openDialog(details, {initialFocus:close, onClose:() => {window.detailClosures++;}});
+        WaffleShell.openDialog(details, {initialFocus:close, onClose:() => {window.detailClosures++;}});
       };
       d.append(opener);
     });
@@ -244,7 +244,7 @@ function checkNativeActionButtons() {
   for (const file of retired) {
     const source = fs.readFileSync(path.join(root, file), "utf8");
     assert.equal(/\bfunction button\s*\(/.test(source), false, file + " restored a local button factory");
-    assert.equal(source.includes("AtriumUI.nativeButton"), true, file);
+    assert.equal(source.includes("WaffleUI.nativeButton"), true, file);
   }
   assert.match(fs.readFileSync(path.join(root, "app/formats/release-ui.js"), "utf8"), /ariaLabel: title/);
   assert.match(fs.readFileSync(path.join(root, "app/pcb/stackup.js"), "utf8"), /ariaLabel: title/);
@@ -299,17 +299,17 @@ function checkNativeActionButtons() {
   }
   const kept = doc.createElement("button");
   kept.textContent = "Keep"; kept.className = "already"; kept.type = "button";
-  assert.equal(AtriumUI.button(kept, "quiet", "sm"), kept);
+  assert.equal(WaffleUI.button(kept, "quiet", "sm"), kept);
   assert.equal(kept.dataset.variant, "quiet");
   assert.equal(kept.dataset.size, "sm");
   assert.equal(kept.classList.contains("ui-button"), true);
   const adoptedTab = doc.createElement("button");
   adoptedTab.className = "ui-tab"; adoptedTab.type = "button";
-  AtriumUI.button(adoptedTab);
+  WaffleUI.button(adoptedTab);
   assert.equal(adoptedTab.classList.contains("ui-button"), true, "adopt-only keeps ui-button on a tab");
   let primaryClicks = 0, dangerClicks = 0;
-  const primary = AtriumUI.nativeButton("Save", () => { primaryClicks += 1; }, "is-primary", "Save board");
-  const danger = AtriumUI.nativeButton("Delete", () => { dangerClicks += 1; }, "vs-danger", "Delete item");
+  const primary = WaffleUI.nativeButton("Save", () => { primaryClicks += 1; }, "is-primary", "Save board");
+  const danger = WaffleUI.nativeButton("Delete", () => { dangerClicks += 1; }, "vs-danger", "Delete item");
   primary.focus();
   assert.equal(doc.activeElement, primary);
   danger.focus();
@@ -339,19 +339,19 @@ function checkNativeActionButtons() {
   assert.equal(keyActivates(generic, "Enter"), false);
   assert.equal(keyActivates(generic, " "), false);
   assert.notEqual(roleOf(generic), roleOf(primary));
-  const tab = AtriumUI.nativeButton("Views", () => {}, "pdn-tab ui-tab");
-  const segment = AtriumUI.nativeButton("A", () => {}, "ui-segment");
+  const tab = WaffleUI.nativeButton("Views", () => {}, "pdn-tab ui-tab");
+  const segment = WaffleUI.nativeButton("A", () => {}, "ui-segment");
   assert.equal(tab.classList.contains("ui-button"), false);
   assert.equal(segment.classList.contains("ui-button"), false);
   assert.equal(tab.type, "button");
-  const apply = AtriumUI.nativeButton("Apply profile", () => {}, "fp-go");
+  const apply = WaffleUI.nativeButton("Apply profile", () => {}, "fp-go");
   assert.equal(apply.dataset.variant, "primary");
   assert.equal(apply.classList.contains("ui-button"), true);
-  const named = AtriumUI.nativeButton("Release", () => {}, "is-primary", "Run pre-flight, then make the versioned release package", {ariaLabel: "Run pre-flight, then make the versioned release package"});
+  const named = WaffleUI.nativeButton("Release", () => {}, "is-primary", "Run pre-flight, then make the versioned release package", {ariaLabel: "Run pre-flight, then make the versioned release package"});
   assert.equal(nameOf(named), "Run pre-flight, then make the versioned release package");
   assert.equal(named.dataset.variant, "primary");
   let kitClicks = 0, blocked = 0;
-  const kitButton = AtriumUIKit.button("Pause", {variant: "secondary", size: "sm", title: "Pause run", pressed: false, run() { kitClicks += 1; }});
+  const kitButton = WaffleUIKit.button("Pause", {variant: "secondary", size: "sm", title: "Pause run", pressed: false, run() { kitClicks += 1; }});
   assert.equal(kitButton.type, "button");
   assert.equal(kitButton.dataset.variant, "secondary");
   assert.equal(kitButton.dataset.size, "sm");
@@ -360,7 +360,7 @@ function checkNativeActionButtons() {
   assert.equal(nameOf(kitButton), "Pause");
   kitButton.click();
   assert.equal(kitClicks, 1);
-  const disabled = AtriumUIKit.button("Delete", {variant: "danger", disabled: true, pressed: true, run() { blocked += 1; }});
+  const disabled = WaffleUIKit.button("Delete", {variant: "danger", disabled: true, pressed: true, run() { blocked += 1; }});
   assert.equal(disabled.getAttribute("aria-pressed"), "true");
   assert.equal(keyActivates(disabled, "Enter"), false);
   assert.equal(keyActivates(disabled, " "), false);

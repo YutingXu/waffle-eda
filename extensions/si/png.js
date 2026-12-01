@@ -1,5 +1,5 @@
 "use strict";
-// AtriumSIPng: draws a waveform plot into an RGB raster and encodes it as PNG, inside the extension
+// WaffleSIPng: draws a waveform plot into an RGB raster and encodes it as PNG, inside the extension
 // worker (no canvas, no DOM). Lines are drawn with a 1-2 px brush, text with a built-in 5×7 font.
 // PNG: filter 1 (Sub) per row, then DEFLATE with fixed Huffman codes and run-length matches
 // (distance 1 and 3), which suits flat plot images; CRC-32 and Adler-32 as RFC 1950/1951/2083.
@@ -170,5 +170,5 @@
 
   const api = {version: "1.0.0", draw, encode, png, deflate, crc32, FONT};
   if (typeof module === "object" && module && module.exports) module.exports = api;
-  if (typeof globalThis === "object" && globalThis) globalThis.AtriumSIPng = api;
+  if (typeof globalThis === "object" && globalThis) globalThis.WaffleSIPng = api;
 })();

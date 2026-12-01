@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 for (const name of ["design-query-record","calculation-intent","calculation-core","note-fields","query-fields","design-query-parser",
   "design-query-geometry","design-query-context","design-query-index","design-query"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
-const Q = AtriumDesignQuery, R = AtriumDesignQueryRecord;
+const Q = WaffleDesignQuery, R = WaffleDesignQueryRecord;
 const board = {id:"b",kind:"pcb",name:"Power",items:[
   {id:"r1",kind:"part",ref:"R1",generic:{family:"resistor"},value:"680"},
   {id:"c1",kind:"part",ref:"C1",generic:{family:"capacitor"},value:"680"},
@@ -122,7 +122,7 @@ async function indexing() {
     {ids:new Set(changed.map(r=>r.id)),items:new Map(changed.map(r=>[r.id,r]))}};
   const ctx=Q.context(pr,doc,{store}),p=ok("track where width < 0.3 mm",ctx).plan;
   async function run(plan,opts={}) {
-    const index=await AtriumDesignQueryIndex.documentIndex(pr,doc,ctx,plan,{project:pr,revision:seq,store});
+    const index=await WaffleDesignQueryIndex.documentIndex(pr,doc,ctx,plan,{project:pr,revision:seq,store});
     return plan.run(index,{...opts,revision:seq});
   }
   assert.deepEqual((await run(p)).rows.map(r=>r.id),["t1","t2"]);
@@ -177,15 +177,15 @@ async function repeatedPadNumbers() {
   ]};
   const project={id:"with-two-lands",documents:[doc],library:[anchor,probe]},defs=new Map(project.library.map(d=>[d.id,d]));
   const options={project,documentId:doc.id,defs,revision:1},ctx=Q.context(project,doc,options);
-  const filterPads=AtriumQuery.run(project,doc,"IsPad",options).subs;
+  const filterPads=WaffleQuery.run(project,doc,"IsPad",options).subs;
   assert.deepEqual(filterPads.map(p=>[p.id,p.padIndex]),[["tp/1",0],["tp/1/1",1]]);
   for(const layer of ["on layer Top ","on layer Bottom ",""]) {
     const source="pad "+layer+"near U3 within 0.1 mm",plan=ok(source,ctx).plan;
-    const index=await AtriumDesignQueryIndex.documentIndex(project,doc,ctx,plan,options);
+    const index=await WaffleDesignQueryIndex.documentIndex(project,doc,ctx,plan,options);
     const rows=(await plan.run(index)).rows.map(r=>r.id);
     assert.deepEqual(rows,["tp/1/1"]);
     assert.equal((await Q.count(source,options)).count,1);
-    const filtered=globalThis.AtriumQueryExchange ? AtriumQuery.run(project,doc,source,options).subs :
+    const filtered=globalThis.WaffleQueryExchange ? WaffleQuery.run(project,doc,source,options).subs :
       filterPads.filter(p=>plan.matches({...p,kind:"pad",ownerId:p.part.id}));
     assert.deepEqual(filtered.map(p=>p.id),rows);
   }
@@ -226,10 +226,10 @@ async function coreSecurityAndFieldsRegressions() {
     assert.strictEqual(plan.matches(protoBoard.items[0]),false);
   }
   const padPart = {id:"ppart",kind:"part",ref:"U9",def:"ic",pinNets:{"1":"VCC"}};
-  const term = AtriumDesignQueryContext.terminalSubjects({docId:"pb",docKind:"pcb",item:padPart,definition:icDef,component:"U9"});
+  const term = WaffleDesignQueryContext.terminalSubjects({docId:"pb",docKind:"pcb",item:padPart,definition:icDef,component:"U9"});
   assert.equal(term[0].net,"VCC");
   const protoPinDef = {id:"icp",footprint:{pads:[{id:"pt",number:"toString",x:0,y:0,w:1,h:1}]}};
-  const protoTerm = AtriumDesignQueryContext.terminalSubjects({docId:"pb",docKind:"pcb",item:{id:"px",kind:"part",ref:"UX",def:"icp",pinNets:{"1":"GND"}},definition:protoPinDef,component:"UX"});
+  const protoTerm = WaffleDesignQueryContext.terminalSubjects({docId:"pb",docKind:"pcb",item:{id:"px",kind:"part",ref:"UX",def:"icp",pinNets:{"1":"GND"}},definition:protoPinDef,component:"UX"});
   assert.equal(protoTerm[0].net,undefined);
 
   // P0-2: Field-authority checks across canonical aliases, relations, kind=net, and target.id anchors.
@@ -304,7 +304,7 @@ async function coreSecurityAndFieldsRegressions() {
   assert.equal(ok('part where ref = "U1"',pCtx).plan.matches(protoBoard.items[4]),true);
   assert.strictEqual(ok("track where hole = 0 mm",pCtx).plan.test(protoBoard.items[0]),null);
   assert.strictEqual(ok("via where length = 0 mm",pCtx).plan.test(protoBoard.items[2]),null);
-  const padRow = AtriumDesignQueryContext.terminalSubjects({docId:"pb",docKind:"pcb",item:protoBoard.items[4],definition:icDef,component:"U1"})[0];
+  const padRow = WaffleDesignQueryContext.terminalSubjects({docId:"pb",docKind:"pcb",item:protoBoard.items[4],definition:icDef,component:"U1"})[0];
   assert.equal(ok("pad where not throughHole and smd",pCtx).plan.matches(padRow),true);
   assert.equal(ok("pad where width = 1.2 mm and height = 0.8 mm",pCtx).plan.matches(padRow),true);
   assert.equal(ok('pad where ref = "U1"',pCtx).plan.matches(padRow),true);
@@ -341,9 +341,9 @@ async function coreSecurityAndFieldsRegressions() {
   assert.equal(projPart.fields.value,"LM358");
   assert.equal(projPart.fields.Manufacturer,"Yageo");
 
-  // P1-1: Exponential ReDoS fix in AtriumNoteFields.resolve (parse).
+  // P1-1: Exponential ReDoS fix in WaffleNoteFields.resolve (parse).
   const t0 = performance.now();
-  const redos = AtriumNoteFields.resolve(protoProject,protoBoard,"net '" + "\\\\".repeat(30) + "x");
+  const redos = WaffleNoteFields.resolve(protoProject,protoBoard,"net '" + "\\\\".repeat(30) + "x");
   assert.ok(performance.now() - t0 < 50);
   assert.equal(redos.field,"value");
 
@@ -366,37 +366,37 @@ async function coreSecurityAndFieldsRegressions() {
   assert.equal(ciRule.plan.matches(protoBoard.items[0]),true);
 
   // P1-4: documentIndex without options.
-  const noOptsIndex = await AtriumDesignQueryIndex.documentIndex(protoProject,protoBoard,pCtx,ok("track",pCtx).plan);
-  assert.equal(noOptsIndex.lookup(AtriumDesignQueryIndex.idOf({docId:"pb",id:"t1"})).id,"t1");
+  const noOptsIndex = await WaffleDesignQueryIndex.documentIndex(protoProject,protoBoard,pCtx,ok("track",pCtx).plan);
+  assert.equal(noOptsIndex.lookup(WaffleDesignQueryIndex.idOf({docId:"pb",id:"t1"})).id,"t1");
 
-  // P0-5 & P1-3: prepare loads AtriumRules even when AtriumDFA is already defined; nativeInput covers all parser kinds.
+  // P0-5 & P1-3: prepare loads WaffleRules even when WaffleDFA is already defined; nativeInput covers all parser kinds.
   require(require("../support/app-source-paths.cjs").appFile("checks/query-exchange.js"));
   for (const k of ["inductor","led","hole","layer","offsheet","powerport","graphic","room","tag","note","footprint","widget"]) {
-    assert.equal(AtriumQueryExchange.nativeInput(k + " where name = \"x\""),true,k);
+    assert.equal(WaffleQueryExchange.nativeInput(k + " where name = \"x\""),true,k);
   }
   // Without the parser loaded (the import-rules path), singular and plural kinds still read as native.
-  const savedParser = globalThis.AtriumDesignQueryParser;
-  delete globalThis.AtriumDesignQueryParser;
+  const savedParser = globalThis.WaffleDesignQueryParser;
+  delete globalThis.WaffleDesignQueryParser;
   try {
-    for (const k of savedParser.kinds) assert.equal(AtriumQueryExchange.nativeInput(k + " where name = \"x\""),true,k);
-    for (const k of ["components","tracks","busentries","sheets"]) assert.equal(AtriumQueryExchange.nativeInput(k + " where name = \"x\""),true,k);
-    assert.equal(AtriumQueryExchange.nativeInput("InNet('GND')"),false);
-  } finally { globalThis.AtriumDesignQueryParser = savedParser; }
-  const savedRules = globalThis.AtriumRules, savedDFA = globalThis.AtriumDFA, savedLazy = globalThis.AtriumLazy;
+    for (const k of savedParser.kinds) assert.equal(WaffleQueryExchange.nativeInput(k + " where name = \"x\""),true,k);
+    for (const k of ["components","tracks","busentries","sheets"]) assert.equal(WaffleQueryExchange.nativeInput(k + " where name = \"x\""),true,k);
+    assert.equal(WaffleQueryExchange.nativeInput("InNet('GND')"),false);
+  } finally { globalThis.WaffleDesignQueryParser = savedParser; }
+  const savedRules = globalThis.WaffleRules, savedDFA = globalThis.WaffleDFA, savedLazy = globalThis.WaffleLazy;
   const loadedModules = [];
-  globalThis.AtriumDFA = {outlineEvidence:()=>({}),record:()=>null};
-  delete globalThis.AtriumRules;
-  globalThis.AtriumLazy = {async need(name){ loadedModules.push(name); if (name === "AtriumRules") globalThis.AtriumRules = savedRules; }};
+  globalThis.WaffleDFA = {outlineEvidence:()=>({}),record:()=>null};
+  delete globalThis.WaffleRules;
+  globalThis.WaffleLazy = {async need(name){ loadedModules.push(name); if (name === "WaffleRules") globalThis.WaffleRules = savedRules; }};
   try {
     await Q.prepare("pad near U1 within 1 mm",{project:protoProject,doc:protoBoard,
       geometry:{prepareNear:()=>({ok:true,bounds:[0,0,1,1],matches:()=>true})}});
     assert.deepEqual(loadedModules,[]);
     await Q.prepare("pad near U1 within 1 mm",Q.context(protoProject,protoBoard));
-    assert.ok(loadedModules.includes("AtriumRules"));
+    assert.ok(loadedModules.includes("WaffleRules"));
   } finally {
-    if (savedRules !== undefined) globalThis.AtriumRules = savedRules; else delete globalThis.AtriumRules;
-    if (savedDFA !== undefined) globalThis.AtriumDFA = savedDFA; else delete globalThis.AtriumDFA;
-    if (savedLazy !== undefined) globalThis.AtriumLazy = savedLazy; else delete globalThis.AtriumLazy;
+    if (savedRules !== undefined) globalThis.WaffleRules = savedRules; else delete globalThis.WaffleRules;
+    if (savedDFA !== undefined) globalThis.WaffleDFA = savedDFA; else delete globalThis.WaffleDFA;
+    if (savedLazy !== undefined) globalThis.WaffleLazy = savedLazy; else delete globalThis.WaffleLazy;
   }
 }
 read().catch(e=>{ console.error(e);process.exitCode=1;});

@@ -1,6 +1,6 @@
 "use strict";
 // STEP (ISO 10303-21) component models for the 3D view: a bounded reader and tessellator,
-// run in a worker. Loaded lazily (AtriumLazy "AtriumSTEPImport") by the 3D view and the
+// run in a worker. Loaded lazily (WaffleLazy "WaffleSTEPImport") by the 3D view and the
 // footprint editor; the STEP export copies embedded models verbatim (step-export.js).
 //
 // STEP is untrusted input. The reader caps the text size, the entity count, the nesting depth
@@ -21,16 +21,16 @@
 // drawn as their boundary polygon, triangulated on its best-fit plane; the result counts them.
 // When nothing can be tessellated the caller falls back to the model's bounding box.
 //
-//   AtriumSTEPImport.LIMITS
-//   AtriumSTEPImport.tessellate(text, opts)  -> result (synchronous, this thread)
-//   AtriumSTEPImport.load(text, opts)        -> Promise<result> (worker when possible, cached)
-//   AtriumSTEPImport.cached(text)            -> result or null
-//   AtriumSTEPImport.ensure(text)            -> result (synchronous, cached; for DRC)
-//   AtriumSTEPImport.summary(result)         -> one line for the UI
+//   WaffleSTEPImport.LIMITS
+//   WaffleSTEPImport.tessellate(text, opts)  -> result (synchronous, this thread)
+//   WaffleSTEPImport.load(text, opts)        -> Promise<result> (worker when possible, cached)
+//   WaffleSTEPImport.cached(text)            -> result or null
+//   WaffleSTEPImport.ensure(text)            -> result (synchronous, cached; for DRC)
+//   WaffleSTEPImport.summary(result)         -> one line for the UI
 // result: {parts:[{color:[r,g,b], positions, normals, indices}], bbox:[x0,y0,z0,x1,y1,z1] (mm),
 //          stats:{entities, solids, faces, planar, cylindrical, faceted, approximated, skipped, triangles, ms},
 //          notes:[...]}
-globalThis.AtriumSTEPImport = (() => {
+globalThis.WaffleSTEPImport = (() => {
   // The core is self-contained (no outer references) so it can be sent to a worker as text.
   function STEPCore() {
     const LIMITS = {bytes: 32 * 1048576, entities: 400000, depth: 32, refDepth: 24, faces: 60000, loopPoints: 20000, curvePoints: 256, triangles: 1500000};
@@ -834,7 +834,7 @@ globalThis.AtriumSTEPImport = (() => {
       const src = '"use strict";const C=(' + STEPCore.toString() + ')();\n' +
         'onmessage=e=>{const {id,text,opts}=e.data;try{const r=C.tessellate(text,opts),tr=[];for(const p of r.parts)tr.push(p.positions.buffer,p.normals.buffer,p.indices.buffer);postMessage({id,result:r},tr);}catch(err){postMessage({id,error:String(err&&err.message||err)});}};';
       // The pool keeps the script URL alive while WebKit is still loading it.
-      const w = (globalThis.AtriumWorkerPool && AtriumWorkerPool.blobWorker(src));
+      const w = (globalThis.WaffleWorkerPool && WaffleWorkerPool.blobWorker(src));
       if (!w) { unavailable = !workerStarted; return null; }
       workerStarted = true;
       w.onmessage = ({data}) => {
@@ -944,7 +944,7 @@ globalThis.AtriumSTEPImport = (() => {
     try {
       if (typeof Worker !== "function" || typeof DecompressionStream !== "function" || !globalThis.URL?.createObjectURL) return null;
       const src = '"use strict";onmessage=(' + assetReader.toString() + ')((' + STEPCore.toString() + ')(),' + decodeAsset.toString() + ');';
-      return (globalThis.AtriumWorkerPool && AtriumWorkerPool.blobWorker(src)) || null;
+      return (globalThis.WaffleWorkerPool && WaffleWorkerPool.blobWorker(src)) || null;
     } catch { return null; }
   }
   /** @param {any[]} assets @param {{signal?: AbortSignal, readModel?: (asset:any) => Promise<Uint8Array>}} options @param {(asset:any, result:any) => void} receive */
@@ -975,7 +975,7 @@ globalThis.AtriumSTEPImport = (() => {
           if (signal?.aborted) throw abort();
           let result;
           try { result = core.tessellate(bytes ? await decodeAsset({bytes}, core.LIMITS.bytes)
-            : a.stepText || globalThis.AtriumImportFormats.stepText(a)); }
+            : a.stepText || globalThis.WaffleImportFormats.stepText(a)); }
           catch (e) { result = failure(e.message); }
           at++; receive(a, rememberAsset(a, result)); continue;
         }

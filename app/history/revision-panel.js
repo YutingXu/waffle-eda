@@ -1,8 +1,8 @@
 "use strict";
 
-globalThis.AtriumRevisionPanel = (() => {
+globalThis.WaffleRevisionPanel = (() => {
   const limit=40;
-  function el(tag,text,cls){ return AtriumNavCommon.el(tag, text, cls); }
+  function el(tag,text,cls){ return WaffleNavCommon.el(tag, text, cls); }
   function button(label,fn,cls){
     const node=el("button",label,cls);
     node.type="button";node.onclick=fn;node.classList.add("ui-button");node.dataset.size="lg";
@@ -11,12 +11,12 @@ globalThis.AtriumRevisionPanel = (() => {
   function named(node,label){node.setAttribute("aria-label",label);return node;}
   function select(label){return named(el("select", null, "ui-field"),label);}
   function open(ctx){
-    const review=AtriumRevisionReview;
+    const review=WaffleRevisionReview;
     const dialog=named(el("dialog",null,"work-dialog ui-dialog revision-dialog"),"Change table");
     const title=el("h2","Change table"),status=el("p",null,"rev-status");
     status.setAttribute("role","status");
     const header=el("header",null,"rev-header"),heading=el("div"),done=button("Done",()=>dialog.close(),"rev-done");
-    /* diff-ui */let lastPair=null;const visual=button("Visual diff",()=>{if(!lastPair)return;const p=lastPair;dialog.close();globalThis.AtriumLazy?.need("AtriumDiffView").then(V=>V.start({project:p.before,label:p.from},{project:p.after,label:p.to,working:p.working}),e=>ctx.info?.(e.message));},"rev-visual");visual.hidden=true;visual.title="Show these changes on the canvas: side by side, overlay, swipe or blink";
+    /* diff-ui */let lastPair=null;const visual=button("Visual diff",()=>{if(!lastPair)return;const p=lastPair;dialog.close();globalThis.WaffleLazy?.need("WaffleDiffView").then(V=>V.start({project:p.before,label:p.from},{project:p.after,label:p.to,working:p.working}),e=>ctx.info?.(e.message));},"rev-visual");visual.hidden=true;visual.title="Show these changes on the canvas: side by side, overlay, swipe or blink";
     heading.append(title,status);header.append(heading,visual,done);
     const sources=el("div",null,"rev-sources");
     const controls=el("div",null,"rev-controls"),area=select("Revision area"),change=select("Change type");
@@ -24,7 +24,7 @@ globalThis.AtriumRevisionPanel = (() => {
     search.type="search";search.placeholder="Find a designator, net or value";
     // The library search field (ui/components.css): magnifier, match count, and the kit's clear button on focus.
     const finder=el("div",null,"ui-search rev-search"),found=el("span",null,"ui-search-count");
-    finder.append(AtriumNavCommon.icon("search"),search,found);
+    finder.append(WaffleNavCommon.icon("search"),search,found);
     controls.append(finder,area,change);
     const body=el("div",null,"rev-split"),left=el("div",null,"rev-nav");
     const list=named(el("div",null,"ui-list rev-list"),"Changed objects");
@@ -37,9 +37,9 @@ globalThis.AtriumRevisionPanel = (() => {
     let fromName="",toName="Working design",workingTarget=true,token=0,filterToken=0,timer;
     let busy=false;
     async function readRevision(spec){
-      const H=globalThis.AtriumNavHost;
-      if(!globalThis.AtriumGit)await AtriumLazy.need("AtriumGitPicker");
-      return AtriumGit.readSpec(spec,H);
+      const H=globalThis.WaffleNavHost;
+      if(!globalThis.WaffleGit)await WaffleLazy.need("WaffleGitPicker");
+      return WaffleGit.readSpec(spec,H);
     }
     const git=button("Compare with HEAD",()=>load(async(active,begin)=>{
       begin("Reading Git HEAD…");
@@ -56,9 +56,9 @@ globalThis.AtriumRevisionPanel = (() => {
       return {before:before.project,from:before.label,after:after.project,to:after.label,working:true};
     }));
     async function pickRevisions(){
-      await AtriumLazy.need("AtriumGitPicker");
-      const r=await AtriumGitPicker.pickPair({title:"Compare revisions",after:{type:"working"}});if(!r)return;
-      const GIT=globalThis.AtriumGit,H=globalThis.AtriumNavHost;
+      await WaffleLazy.need("WaffleGitPicker");
+      const r=await WaffleGitPicker.pickPair({title:"Compare revisions",after:{type:"working"}});if(!r)return;
+      const GIT=globalThis.WaffleGit,H=globalThis.WaffleNavHost;
       return load(async(active,begin)=>{
         begin("Reading "+GIT.specLabel(r.before)+"…");
         let b=await GIT.readSpec(r.before,H);if(!b||!active())return null;
@@ -68,9 +68,9 @@ globalThis.AtriumRevisionPanel = (() => {
       });
     }
     const commits=button("Git history…",()=>pickRevisions().catch(e=>{status.textContent=e.message;}));
-    git.hidden=commits.hidden=!globalThis.AtriumHost?.folderGitGrant;
+    git.hidden=commits.hidden=!globalThis.WaffleHost?.folderGitGrant;
     sources.append(git,commits,pick);
-    // The engine's summary (AtriumDiff): severity counts, the leading changes in words (pins that
+    // The engine's summary (WaffleDiff): severity counts, the leading changes in words (pins that
     // moved between nets first) and Markdown / HTML / JSON reports. Text only; no design markup.
     const overview=named(el("section",null,"rev-overview"),"Change summary");overview.hidden=true;
     let semantic=null;
@@ -84,8 +84,8 @@ globalThis.AtriumRevisionPanel = (() => {
       if(typeof ctx.exportFile==="function"&&!s.identical){
         const bar=el("div",null,"rev-export"),o={title:"Design changes",from:fromName,to:toName};
         const save=(label,name,make)=>button(label,()=>Promise.resolve().then(()=>ctx.exportFile(name,make())).catch(e=>{status.textContent=e.message;}));
-        bar.append(save("Export Markdown","design-changes.md",()=>AtriumDiff.toMarkdown(semantic,o)),save("Export HTML","design-changes.html",()=>AtriumDiff.toHTML(semantic,o)),
-          save("Export JSON","design-changes.json",()=>JSON.stringify(AtriumDiff.toJSON(semantic,o),null,2)+"\n"));
+        bar.append(save("Export Markdown","design-changes.md",()=>WaffleDiff.toMarkdown(semantic,o)),save("Export HTML","design-changes.html",()=>WaffleDiff.toHTML(semantic,o)),
+          save("Export JSON","design-changes.json",()=>JSON.stringify(WaffleDiff.toJSON(semantic,o),null,2)+"\n"));
         overview.append(bar);
       }
       overview.hidden=false;
@@ -112,9 +112,9 @@ globalThis.AtriumRevisionPanel = (() => {
         if(!input||!active())return;
         status.textContent="Comparing "+input.from+"…";
         await new Promise(resolve=>setTimeout(resolve,0));if(!active())return;
-        if(input.working && globalThis.AtriumImportReports)input.before=await AtriumImportReports.comparison(input.before);
+        if(input.working && globalThis.WaffleImportReports)input.before=await WaffleImportReports.comparison(input.before);
         if(!active())return;
-        const engine=globalThis.AtriumDiff;
+        const engine=globalThis.WaffleDiff;
         const diff=engine?await engine.compareAsync(input.before,input.after,{},active):null;if(!active())return;
         const report=await review.compareAsync(input.before,input.after,active,{match:!!engine,matching:diff?.matching});if(!report||!active())return;
         fromName=input.from;toName=input.to;workingTarget=input.working;lastPair=input;visual.hidden=false;
@@ -146,7 +146,7 @@ globalThis.AtriumRevisionPanel = (() => {
       area.value=change.value="";
     }
     function present(row){
-      return AtriumRevisionPresent.row(result,row);
+      return WaffleRevisionPresent.row(result,row);
     }
     function drawDetail(row,view){
       detail.replaceChildren();
@@ -155,7 +155,7 @@ globalThis.AtriumRevisionPanel = (() => {
       head.append(description);
       if(workingTarget && row.locate)head.append(button("Locate",()=>{dialog.close();ctx.select(row.locate);}));
       detail.append(head);
-      const graphic=globalThis.AtriumRevisionGeometry?.preview(result,row);
+      const graphic=globalThis.WaffleRevisionGeometry?.preview(result,row);
       if(graphic)detail.append(graphic);
       const table=el("table",null,"ui-table rev-values"),thead=el("thead"),tr=el("tr");
       for(const label of ["Field","Before","After"]){const cell=el("th",label);cell.scope="col";tr.append(cell);}
@@ -232,7 +232,7 @@ globalThis.AtriumRevisionPanel = (() => {
     area.onchange=change.onchange=filter;
     search.oninput=()=>{++filterToken;clearTimeout(timer);timer=setTimeout(filter,90);};
     dialog.onclose=()=>{token++;clearReport();dialog.remove();};
-    globalThis.AtriumShell.adoptDialog(dialog,{title,body,initialFocus:()=>git.hidden?pick:git});
+    globalThis.WaffleShell.adoptDialog(dialog,{title,body,initialFocus:()=>git.hidden?pick:git});
     document.body.append(dialog);dialog.showModal();
   }
   return {open};

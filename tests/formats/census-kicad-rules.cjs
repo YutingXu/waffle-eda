@@ -11,7 +11,7 @@ const {references} = require("../e2e/census-report.cjs");
 
 const FIXTURES = Object.fromEntries(Census.FIXTURES.map(f => [f.id, f.files.map(p => ({name: path.basename(p), bytes: new Uint8Array(fs.readFileSync(path.join(root, p)))}))]));
 const entriesOf = Object.fromEntries(Object.entries(FIXTURES).map(([id, files]) => [id, Census.census(files)]));
-const imported = Object.fromEntries(Object.entries(FIXTURES).map(([id, files]) => [id, AtriumTranslators.import(files, {name: id, source_rules: "use"})]));
+const imported = Object.fromEntries(Object.entries(FIXTURES).map(([id, files]) => [id, WaffleTranslators.import(files, {name: id, source_rules: "use"})]));
 const rowsOf = (id, result, customEntries) => new Map(Census.account(customEntries || entriesOf[id], result).map(r => [r.id, r]));
 const clone = v => JSON.parse(JSON.stringify(v));
 

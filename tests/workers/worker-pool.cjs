@@ -13,8 +13,8 @@ globalThis.Worker = class Worker {
 };
 require("../../app/workers/worker-pool.js");
 require("../../app/checks/diagnostics.js");
-const W = AtriumWorkerPool;
-const diagnostics = AtriumDiagnostics;
+const W = WaffleWorkerPool;
+const diagnostics = WaffleDiagnostics;
 const performanceRow = (component, operation) =>
   diagnostics.performanceSnapshot().rows.find(r => r.component === component && r.operation === operation);
 function answer({worker, packet} = inbox.shift()) {
@@ -89,9 +89,9 @@ globalThis.__testDone = (async () => {
   // this thread), the next job gets a fresh worker, and the hang is logged and told once.
   W.setCap(0);
   const logged = [], told = [];
-  globalThis.AtriumDiagnostics = {get performance() { return diagnostics.performance; },
+  globalThis.WaffleDiagnostics = {get performance() { return diagnostics.performance; },
     record: (kind, type) => logged.push(kind + ":" + type)};
-  globalThis.AtriumNavHost = {info: m => told.push(m)};
+  globalThis.WaffleNavHost = {info: m => told.push(m)};
   let localRuns = 0;
   const dog = W.create("hang-test", () => "", {size: 1, watchdogMs: 40, local: x => { localRuns++; return x; }});
   assert.equal(W.WATCHDOG_MS > 0, true, "pools have a watchdog by default");
@@ -176,12 +176,12 @@ globalThis.__testDone = (async () => {
   const excerpt = JSON.stringify(diagnostics.performanceSnapshot({shareable:true}));
   assert.ok(!excerpt.includes("test-private-pool") && !excerpt.includes("pour-solve-2") && !excerpt.includes("packed"));
   recording.stop();
-  delete globalThis.AtriumDiagnostics; delete globalThis.AtriumNavHost;
+  delete globalThis.WaffleDiagnostics; delete globalThis.WaffleNavHost;
 
   // Real solver entry: blob construction rejects, the file worker is the fallback, cancel
   // rejects, and the object URL stays until 30000 ms. A successful sibling releases too.
   const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
-  const saved = {Worker: globalThis.Worker, Blob: globalThis.Blob, URL: globalThis.URL, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout, document: globalThis.document, land: globalThis.AtriumLandContours};
+  const saved = {Worker: globalThis.Worker, Blob: globalThis.Blob, URL: globalThis.URL, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout, document: globalThis.document, land: globalThis.WaffleLandContours};
   const pending = [], created = [], live = new Set(), launched = [];
   let timerId = 1;
   function resetLifetime() { pending.length = 0; created.length = 0; live.clear(); launched.length = 0; }
@@ -205,7 +205,7 @@ globalThis.__testDone = (async () => {
     globalThis.setTimeout = (fn, ms) => { const id = timerId++; pending.push({id, fn, ms: Number(ms)}); return id; };
     globalThis.clearTimeout = id => { const index = pending.findIndex(item => item.id === id); if (index >= 0) pending.splice(index, 1); };
     globalThis.document = {baseURI: "https://synthetic.invalid/app/index.html", currentScript: {src: ""}};
-    if (!globalThis.AtriumLandContours) globalThis.AtriumLandContours = {outline() { return []; }};
+    if (!globalThis.WaffleLandContours) globalThis.WaffleLandContours = {outline() { return []; }};
     const installWorker = failBlob => { globalThis.Worker = class Worker {
       constructor(url) { this.url = String(url); this.terminated = false; if (failBlob && this.url.startsWith("blob:")) throw new Error("worker construction rejected"); launched.push(this); }
       postMessage() {}
@@ -251,17 +251,17 @@ globalThis.__testDone = (async () => {
       vm.runInThisContext(fs.readFileSync(filename, "utf8"), {filename});
     };
     load("../../app/analysis/electrical-material.js");
-    await rejected("https://synthetic.invalid/app/analysis/pdn.js", () => load("../../app/analysis/pdn.js"), () => AtriumPDN.run({meta: {}}), "https://synthetic.invalid/app/workers/pdn-worker.js", "No copper layers.");
-    await rejected("https://synthetic.invalid/app/analysis/thermal.js", () => load("../../app/analysis/thermal.js"), () => AtriumThermal.run({meta: {}}), "https://synthetic.invalid/app/workers/thermal-worker.js", "Nothing to solve.");
-    await rejected("https://synthetic.invalid/app/analysis/field-solver.js", () => load("../../app/analysis/field-solver.js"), () => AtriumFieldSolver.async({structure: "microstrip", w: .3, h: .2, er: 4.3}), "https://synthetic.invalid/app/workers/field-solver-worker.js");
+    await rejected("https://synthetic.invalid/app/analysis/pdn.js", () => load("../../app/analysis/pdn.js"), () => WafflePDN.run({meta: {}}), "https://synthetic.invalid/app/workers/pdn-worker.js", "No copper layers.");
+    await rejected("https://synthetic.invalid/app/analysis/thermal.js", () => load("../../app/analysis/thermal.js"), () => WaffleThermal.run({meta: {}}), "https://synthetic.invalid/app/workers/thermal-worker.js", "Nothing to solve.");
+    await rejected("https://synthetic.invalid/app/analysis/field-solver.js", () => load("../../app/analysis/field-solver.js"), () => WaffleFieldSolver.async({structure: "microstrip", w: .3, h: .2, er: 4.3}), "https://synthetic.invalid/app/workers/field-solver-worker.js");
     resetLifetime(); installWorker(false);
-    const ok = AtriumPDN.run({meta: {}});
+    const ok = WafflePDN.run({meta: {}});
     assert.ok(launched.at(-1).url.startsWith("blob:solver/"), "successful construction returns the blob worker");
-    assert.match(created.at(-1).text, /AtriumPDNServe\(self, AtriumPDNCore\(\)\)/);
+    assert.match(created.at(-1).text, /WafflePDNServe\(self, WafflePDNCore\(\)\)/);
     bootSolver(launched.at(-1).url, created.at(-1).text, "No copper layers.");
     assert.equal(live.size, 1); flush(30000); assert.equal(live.size, 0, "success releases the same blob URL");
     const stopped = ok.promise.then(() => false, () => true); ok.cancel(); assert.equal(await stopped, true);
-    const thermal = AtriumThermal.run({meta: {}});
+    const thermal = WaffleThermal.run({meta: {}});
     bootSolver(launched.at(-1).url, created.at(-1).text, "Nothing to solve.");
     const cancelled = assert.rejects(thermal.promise, /Cancelled\./); thermal.cancel(); await cancelled;
     resetLifetime(); installWorker(true);
@@ -272,7 +272,7 @@ globalThis.__testDone = (async () => {
     globalThis.Worker = saved.Worker; globalThis.Blob = saved.Blob; globalThis.URL = saved.URL;
     globalThis.setTimeout = saved.setTimeout; globalThis.clearTimeout = saved.clearTimeout;
     if (saved.document === undefined) delete globalThis.document; else globalThis.document = saved.document;
-    if (saved.land === undefined) delete globalThis.AtriumLandContours; else globalThis.AtriumLandContours = saved.land;
+    if (saved.land === undefined) delete globalThis.WaffleLandContours; else globalThis.WaffleLandContours = saved.land;
   }
   console.log("worker-pool: warm cap, kernel upgrade, cancellation, local fallback and hang watchdog OK");
 })().catch(e => { console.error(e); process.exitCode = 1; });

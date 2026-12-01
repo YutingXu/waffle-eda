@@ -1,6 +1,6 @@
 // AI Assistant: a first-party extension. Chat with Claude, ChatGPT or a local model about
 // the open design. It runs in the extension sandbox like any other extension: it reads the
-// design only through AtriumAPI, reaches only the provider hosts the user has switched on
+// design only through WaffleAPI, reaches only the provider hosts the user has switched on
 // (network:<host>), and every change it suggests is a proposal the user reviews.
 "use strict";
 const agent = require("./agent.js");

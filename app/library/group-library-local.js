@@ -2,8 +2,8 @@
 // Local group copies are independent of the active project. Store immutable records once.
 // The head and its approval share a transaction. A second window that got there first causes
 // the operation to be retried on its new head, including the stale-review check.
-globalThis.AtriumGroupLocal = (() => {
-  const Core = () => globalThis.AtriumGroupLibrary;
+globalThis.WaffleGroupLocal = (() => {
+  const Core = () => globalThis.WaffleGroupLibrary;
   const MARK = "atrium.group-library.v1", copies = new Map(), sources = new Map(), listeners = new Set();
   let database, ready, channel, signingKey, localKey, queue = Promise.resolve();
   const notify = (id, added, from, installed = true) => {
@@ -59,7 +59,7 @@ globalThis.AtriumGroupLocal = (() => {
     }
     // Local work can continue in a webview without persistent CryptoKeys. Neither these
     // records nor their descendants can enter a bundle, a Git checkout or live sync.
-    localKey ||= storedIdentity("local", () => ({id: "local-" + globalThis.Atrium.id(), localOnly: true}))
+    localKey ||= storedIdentity("local", () => ({id: "local-" + globalThis.Waffle.id(), localOnly: true}))
       .catch(e => { localKey = null; throw e; });
     return {...await localKey, name};
   }

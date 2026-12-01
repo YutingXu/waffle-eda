@@ -79,7 +79,7 @@ async function open(page, surface, profile) {
   await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
   const kind = surface.kind;
   await page.evaluate(async kind => {
-    const host = AtriumNavHost;
+    const host = WaffleNavHost;
     if (host.doc().kind !== kind) {
       // The demo opens on its board; its other tab is the schematic.
       [...document.querySelectorAll(".document-tab")].find(t => !t.matches("[aria-selected=true]"))?.click();
@@ -89,8 +89,8 @@ async function open(page, surface, profile) {
   await page.evaluate(() => { document.activeElement?.blur?.(); });
   if (surface.action) {
     await page.evaluate(async action => {
-      await AtriumLazy.need(AtriumLazy.forAction(action, AtriumNavHost.doc().kind) || []);
-      await AtriumNavHost.act(action);
+      await WaffleLazy.need(WaffleLazy.forAction(action, WaffleNavHost.doc().kind) || []);
+      await WaffleNavHost.act(action);
     }, surface.action);
   }
   await settle(page);
@@ -101,8 +101,8 @@ async function open(page, surface, profile) {
   if (surface.action === "output-jobs") {
     await page.locator('dialog.rel-dialog[open] #rel-tab-outputs[aria-selected="true"]').waitFor();
     // The Sensor board has two acid-trap findings, and its Problems button remains visible below Release.
-    const label = await page.evaluate(() => AtriumI18n.t("checks.status.open", {
-      summary: AtriumI18n.t("checks.status.many", {count:2})
+    const label = await page.evaluate(() => WaffleI18n.t("checks.status.open", {
+      summary: WaffleI18n.t("checks.status.many", {count:2})
     }));
     await page.locator('#status-problems[aria-busy="false"]').and(page.getByLabel(label, {exact:true})).waitFor();
   }

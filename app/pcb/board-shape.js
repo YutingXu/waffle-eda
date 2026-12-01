@@ -1,10 +1,10 @@
 "use strict";
 // Shape construction, editing and SVG export. The browser demands this file
 // after the core; direct CommonJS callers still load the full board-shape API.
-if (!globalThis.AtriumBoardShape && typeof require === "function") require("./board-shape-core.js");
+if (!globalThis.WaffleBoardShape && typeof require === "function") require("./board-shape-core.js");
 
-globalThis.AtriumBoardShapeAuthoring = (() => {
-  const S = globalThis.AtriumBoardShape;
+globalThis.WaffleBoardShapeAuthoring = (() => {
+  const S = globalThis.WaffleBoardShape;
   const {TOL, roundPoint:P, roundScalar:r6, validPoint:pt, line, arc, angleOf, sweep,
     ends, head, tail, splitArc, arcPoints, orient, mapCutoutRegions, flattenContour,
     fresh, signature, validate, bounds, area, perimeter, polyArea} = S;
@@ -217,7 +217,7 @@ globalThis.AtriumBoardShapeAuthoring = (() => {
     if (!shape) return null;
     const b = bounds(shape);
     return {width: b[2] - b[0], height: b[3] - b[1], area: area(shape), perimeter: perimeter(shape), cutouts: (shape.cutouts || []).length,
-      arcs: [shape.contour, ...(shape.cutouts || [])].reduce((s, c) => s + c.filter(g => g.kind === "arc").length, 0), rect: globalThis.AtriumBoardShapeEditing?.analyze(shape) ?? null, bounds: b};
+      arcs: [shape.contour, ...(shape.cutouts || [])].reduce((s, c) => s + c.filter(g => g.kind === "arc").length, 0), rect: globalThis.WaffleBoardShapeEditing?.analyze(shape) ?? null, bounds: b};
   }
 
   // SVG path with exact arcs (Y down, like the model).
@@ -242,4 +242,4 @@ globalThis.AtriumBoardShapeAuthoring = (() => {
     apply, clear, CORNERS, rect, circle:circleShape, originPoint, setOrigin, describe, svgPath
   };
 })();
-Object.assign(globalThis.AtriumBoardShape, globalThis.AtriumBoardShapeAuthoring);
+Object.assign(globalThis.WaffleBoardShape, globalThis.WaffleBoardShapeAuthoring);

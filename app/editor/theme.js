@@ -5,7 +5,7 @@
 // <html>; theme.css holds the token blocks. Load this file in <head>, after the
 // stylesheets, so the saved theme is applied before the first paint. Every DOM access
 // is guarded: headless hosts (JavaScriptCore, no document) get the pure functions.
-globalThis.AtriumTheme = (() => {
+globalThis.WaffleTheme = (() => {
   const STORE = "atrium.theme", FORMAT = 1;
   const doc = globalThis.document;
   const root = doc?.documentElement || null;
@@ -125,7 +125,7 @@ globalThis.AtriumTheme = (() => {
     danger:"#b3261e",warning:"#7a4f00",info:"#1d4f91","danger-fill":"#b3261e","on-danger":"#ffffff",
     "msg-fatal":"#a1160d","msg-error":"#b3261e","erc-none":"#cfe5cf","erc-warning":"#f0dca8","erc-error":"#f1c8b0","erc-fatal":"#efbcbc"
   };
-  // Canvas palettes per theme. PCB keys are AtriumPCBAppearance system colours; only
+  // Canvas palettes per theme. PCB keys are WafflePCBAppearance system colours; only
   // the keys listed differ from its Altium defaults. Copper colours never change.
   const SCH_STANDARD = {workspace:"#a3a3a3",paper:"#fffcf8",grid:"#e6e3dc"};
   const PRESETS = Object.freeze({
@@ -399,8 +399,8 @@ globalThis.AtriumTheme = (() => {
   function needLibrary() {
     const id = effectivePreset();
     if (library || PRESETS[id] || entries.has(id) || !dom) return;
-    const L = globalThis.AtriumLazy; if (!L?.need) return;
-    library = L.need("AtriumThemes").then(() => apply("resolve"), () => { library = null; });
+    const L = globalThis.WaffleLazy; if (!L?.need) return;
+    library = L.need("WaffleThemes").then(() => apply("resolve"), () => { library = null; });
   }
 
   function load() {
@@ -418,7 +418,7 @@ globalThis.AtriumTheme = (() => {
   }
   const effectivePreset = (s = settings) => s.followSystem ? (systemPrefersLight() ? s.systemLight : s.systemDark) : s.preset;
 
-  const accentFor = (s,id) => s.accent || (PRESETS[id] && globalThis.__atriumHostAccent);
+  const accentFor = (s,id) => s.accent || (PRESETS[id] && globalThis.__waffleHostAccent);
   function inlineTokens(s = settings) {
     const id = effectivePreset(s), out = {}, e = entryOf(id);
     if (e) { Object.assign(out, e.tokens); for (const [k, v] of Object.entries(e.syntax)) out["syn-" + k] = v; }
@@ -442,7 +442,7 @@ globalThis.AtriumTheme = (() => {
     for (const k of Object.keys(all)) if (k.startsWith("syn-")) delete all[k];
     return all;
   }
-  // Canvas colours for "pcb" (AtriumPCBAppearance system keys) or "sch"
+  // Canvas colours for "pcb" (WafflePCBAppearance system keys) or "sch"
   // ({workspace, paper, grid}).
   function canvasPalette(kind, s = settings) {
     const id = effectivePreset(s), c = s.canvas || DEFAULTS.canvas, e = c.follow ? entryOf(id) : null;
@@ -495,8 +495,8 @@ globalThis.AtriumTheme = (() => {
     } catch {}
   }
   function applyCanvas() {
-    try { globalThis.AtriumPCBAppearance?.setThemeBase?.(canvasPalette("pcb")); } catch {}
-    try { globalThis.AtriumSchAppearance?.setTheme?.(canvasPalette("sch")); } catch {}
+    try { globalThis.WafflePCBAppearance?.setThemeBase?.(canvasPalette("pcb")); } catch {}
+    try { globalThis.WaffleSchAppearance?.setTheme?.(canvasPalette("sch")); } catch {}
   }
   function emit(reason) {
     const detail = {reason, preset:effectivePreset(), settings:get()};
@@ -513,8 +513,8 @@ globalThis.AtriumTheme = (() => {
       paintedTheme = key;
       applyRoot(); applyCanvas(); saveCache(); syncControls(); emit(reason); needLibrary();
     };
-    if (reason !== "apply" && globalThis.AtriumMotion?.crossFade)
-      globalThis.AtriumMotion.crossFade(run,{from:paintedTheme,to:key,animate:settings.motion !== "off"});
+    if (reason !== "apply" && globalThis.WaffleMotion?.crossFade)
+      globalThis.WaffleMotion.crossFade(run,{from:paintedTheme,to:key,animate:settings.motion !== "off"});
     else run();
   }
 
@@ -571,22 +571,22 @@ globalThis.AtriumTheme = (() => {
   // ------------------------------------------------------------------ UI
   // The Appearance page, the theme picker (Ctrl/⌘+K Ctrl/⌘+T) and the theme editor are lazy
   // (theme-picker.js, theme-editor.js); these shims load them on first use.
-  const lazyUI = name => { const L = globalThis.AtriumLazy; return globalThis[name] ? Promise.resolve(globalThis[name]) : L?.need ? L.need(name) : Promise.reject(Error("The appearance settings are not available.")); };
-  function syncControls() { syncMenus(); try { globalThis.AtriumThemePicker?.sync?.(); } catch {} }
+  const lazyUI = name => { const L = globalThis.WaffleLazy; return globalThis[name] ? Promise.resolve(globalThis[name]) : L?.need ? L.need(name) : Promise.reject(Error("The appearance settings are not available.")); };
+  function syncControls() { syncMenus(); try { globalThis.WaffleThemePicker?.sync?.(); } catch {} }
   // The Appearance page for the Preferences dialog (prefs.js): filled once the gallery has loaded.
   function appearancePage() {
     if (!dom || !doc.body) return null;
     const page = doc.createElement("div"); page.className = "thp-page";
-    lazyUI("AtriumThemePicker").then(G => G.appearancePage(page), e => { page.textContent = e.message; });
+    lazyUI("WaffleThemePicker").then(G => G.appearancePage(page), e => { page.textContent = e.message; });
     return page;
   }
-  const say = e => globalThis.AtriumNavHost?.info?.(e.message);
+  const say = e => globalThis.WaffleNavHost?.info?.(e.message);
   function open(page = "appearance") {
     if (!dom || !doc.body) return null;
-    return lazyUI("AtriumPrefs").then(P => P.open(page)).catch(say);
+    return lazyUI("WafflePrefs").then(P => P.open(page)).catch(say);
   }
   // Built-in library themes by id: the theme library selects them (it loads on first use).
-  function useLibrary(id) { lazyUI("AtriumThemes").then(L => L.select(id), say); }
+  function useLibrary(id) { lazyUI("WaffleThemes").then(L => L.select(id), say); }
 
   // Menu entries (View → theme presets, File → Preferences…).
   // They are added here so index.html stays untouched; each is added once.
@@ -619,7 +619,7 @@ globalThis.AtriumTheme = (() => {
   }
   const themeName = id => PRESETS[id]?.label || LIBRARY[id]?.[1] || entries.get(id)?.name || "Custom theme";
   function registerCommands() {
-    const km = globalThis.AtriumKeymap;
+    const km = globalThis.WaffleKeymap;
     if (!km?.registerCommand) return;
     const add = spec => { try { if (!km.command?.(spec.id)) km.registerCommand(spec); } catch {} };
     add({id:"theme-toggle", title:"Toggle light/dark theme", category:"View", run:ACTIONS["theme-toggle"]});
@@ -657,14 +657,14 @@ globalThis.AtriumTheme = (() => {
   });
 })();
 
-// AtriumPref: preference reads and writes for eagerly loaded modules (autosave, editor,
+// WafflePref: preference reads and writes for eagerly loaded modules (autosave, editor,
 // schematic placement, router) before prefs.js, which loads lazily, has arrived. Once it has,
-// both calls go through AtriumPrefs (validation, change events). Before then a read takes the
+// both calls go through WafflePrefs (validation, change events). Before then a read takes the
 // stored "atrium.prefs" value or `fallback`, and a write updates that store directly; a store
 // created this way is marked so prefs.js still runs its one-time migration of older keys.
-// envelope() is that stored object for AtriumPrefs.load. legacyValue() is a value from it for
+// envelope() is that stored object for WafflePrefs.load. legacyValue() is a value from it for
 // readers that run before the Preferences module has loaded.
-globalThis.AtriumPref = (() => {
+globalThis.WafflePref = (() => {
   const STORE = "atrium.prefs", FORMAT = "atrium-prefs";
   const ls = () => { try { return globalThis.localStorage || null; } catch { return null; } };
   function envelope(storage = ls()) {
@@ -680,12 +680,12 @@ globalThis.AtriumPref = (() => {
     return values[key];
   }
   function get(key, fallback) {
-    const P = globalThis.AtriumPrefs;
+    const P = globalThis.WafflePrefs;
     const v = P ? P.get(key) : raw()?.values?.[key];
     return v === undefined ? fallback : v;
   }
   function set(key, value) {
-    const P = globalThis.AtriumPrefs;
+    const P = globalThis.WafflePrefs;
     if (P) { try { return P.set(key, value); } catch { return get(key); } }
     try {
       const o = raw() || {format:FORMAT, version:1, values:{}, migrate:true};
@@ -695,4 +695,4 @@ globalThis.AtriumPref = (() => {
   }
   return Object.freeze({get, set, envelope, legacyValue});
 })();
-if (typeof module !== "undefined") module.exports = globalThis.AtriumPref;
+if (typeof module !== "undefined") module.exports = globalThis.WafflePref;

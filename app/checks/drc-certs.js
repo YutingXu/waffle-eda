@@ -19,17 +19,17 @@
 // A rule edit needs no geometry while the stored distances are exact and the new reach stays in the
 // band: the new verdict is L against the new gap, per stored pair (setRules).
 //
-// Results are AtriumRules.drc's Clearance results for copper pairs, one for one: the same rule per
+// Results are WaffleRules.drc's Clearance results for copper pairs, one for one: the same rule per
 // pair (clearanceRule), the same gap (clearanceGap), the same distance and location (pieceGap, measured in
 // the orientation the batch DRC visits the pair: board order), one result per object pair (the
 // closest), net ties skipped. Not covered (the caller runs them): keep-outs, stale teardrops and the
 // hole cells of the clearance matrix (supports() is false for rule sets with hole cells).
 //
-// The store is built from one extraction of the board (AtriumRules.kit), then edits re-extract only
+// The store is built from one extraction of the board (WaffleRules.kit), then edits re-extract only
 // the changed items.
-globalThis.AtriumDRCCerts = (() => {
+globalThis.WaffleDRCCerts = (() => {
   const VERSION = 1;
-  const K = () => globalThis.AtriumRules.kit, AR = () => globalThis.AtriumRules;
+  const K = () => globalThis.WaffleRules.kit, AR = () => globalThis.WaffleRules;
   const EXACT = 1, DEAD = 2;
   class Grow {
     constructor(T, n = 1024) {this.T = T; this.a = new T(n); this.n = 0;}
@@ -93,7 +93,7 @@ globalThis.AtriumDRCCerts = (() => {
     const stats = {narrow: 0, boxOnly: 0, requeries: 0, advanced: 0, rechecked: 0, arithmetic: 0, resolved: 0};
     let out = null; // cached violations()
     // Net ties (net-ties.js): copper a tie joins is not checked; re-read when a tie part changes.
-    const NT = () => globalThis.AtriumNetTies;
+    const NT = () => globalThis.WaffleNetTies;
     let ties = NT()?.drcTies?.(doc, defs) || null;
     const tiePart = i => !!i && !!NT()?.isTiePart?.(i, defs);
     // ---- uniform grid over feature boxes (local broad phase)
@@ -311,7 +311,7 @@ globalThis.AtriumDRCCerts = (() => {
       const s = Math.max(sample[Math.floor(sample.length * .75)] || 0, drcReach, .05), c = v => Math.floor(v / s);
       return f => {const b = feats[f].box; return (c(b[2]) - c(b[0]) + 1) * (c(b[3]) - c(b[1]) + 1) > 4096;};
     }
-    // Violations in AtriumRules.drc's shape: pairs whose exact distance is below the gap, the closest per
+    // Violations in WaffleRules.drc's shape: pairs whose exact distance is below the gap, the closest per
     // object pair, measured in board order.
     function violations() {
       if (out) return out;
@@ -360,7 +360,7 @@ globalThis.AtriumDRCCerts = (() => {
       const out = new Array(list.length);
       for (let n = 0; n < list.length; n++) {
         const {p, i, j, d, at} = list[n], a = feats[i], b = feats[j], r = CR[PR.a[p]];
-        // AtriumRules.drc's fields, in its order.
+        // WaffleRules.drc's fields, in its order.
         const o = {type: r.type, ruleId: r.id, ruleName: r.name, source: r.label || r.name};
         if (ruleSets) o.ruleSet = ruleSetOf(r);
         o.id = a.id; o.otherId = b.id; o.title = a.label + " ↔ " + b.label; o.actual = d; o.required = PG.a[p]; o.limit = "min"; o.at = at; o.otherAt = at;
@@ -371,7 +371,7 @@ globalThis.AtriumDRCCerts = (() => {
     }
     // The rest of a Clearance result under the store's current rules: keep-outs (the first Clearance rule)
     // and stale teardrops (the rule for their net and layer) keep their geometry; the rule they are
-    // reported under is resolved again as AtriumRules.drc does. null for anything else (hole cells).
+    // reported under is resolved again as WaffleRules.drc does. null for anything else (hole cells).
     function relabel(list) {
       if (!CR.length) return [];
       let byId = null;

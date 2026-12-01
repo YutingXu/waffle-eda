@@ -1,8 +1,8 @@
 "use strict";
 // Search the shared worker's project snapshot. Only previews cross the bridge
 // while typing; the worker keeps complete matches for a subsequent Replace.
-globalThis.AtriumFindWorker = (() => {
-  const F = globalThis.AtriumFindReplace;
+globalThis.WaffleFindWorker = (() => {
+  const F = globalThis.WaffleFindReplace;
   const check = signal => {
     if (signal?.aborted) throw Object.assign(Error("Search cancelled."), {name:"AbortError"});
   };

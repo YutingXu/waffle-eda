@@ -1,6 +1,6 @@
 "use strict";
 // Pure projections used by rule subjects, the Filter and the native query index.
-globalThis.AtriumDesignQueryContext = (() => {
+globalThis.WaffleDesignQueryContext = (() => {
   const G = globalThis;
   const own = (o,k) => o != null && Object.prototype.hasOwnProperty.call(o,k);
   const folded = value => String(value ?? "").trim().toLowerCase();
@@ -76,7 +76,7 @@ globalThis.AtriumDesignQueryContext = (() => {
   const prefixFamilies = {__proto__:null,r:"resistor",c:"capacitor",l:"inductor"};
   const signalField = key => signalFields.has(folded(key));
   function instance(project, doc, instanceId) {
-    const hierarchy = G.AtriumHierarchy;
+    const hierarchy = G.WaffleHierarchy;
     const tree = hierarchy?.instancesCached?.(project) ?? hierarchy?.instances(project);
     return tree?.instances.find(i => i.id === instanceId && i.doc.id === doc?.id);
   }
@@ -101,7 +101,7 @@ globalThis.AtriumDesignQueryContext = (() => {
     }
     return kind(item);
   }
-  const terminalId = (owner,pin,number,occurrence) => G.Atrium.terminalId(owner,pin,number,occurrence);
+  const terminalId = (owner,pin,number,occurrence) => G.Waffle.terminalId(owner,pin,number,occurrence);
   function subject(doc, item, context, kind = placedKind(doc, item)) {
     const row = {docId:doc.id, docKind:doc.kind, instanceId:context.instanceId,
       item, definition:context.defs.get(item.def), id:item.id, kind};
@@ -111,9 +111,9 @@ globalThis.AtriumDesignQueryContext = (() => {
   }
   function terminalSubjects(part) {
     const {item, definition, docKind} = part;
-    if (!definition || !G.Atrium?.pins) return [];
+    if (!definition || !G.Waffle?.pins) return [];
     const board = docKind === "pcb", rows = [], counts = new Map();
-    const pins = G.Atrium.pins(item, definition, docKind);
+    const pins = G.Waffle.pins(item, definition, docKind);
     for (let slot = 0; slot < pins.length; slot++) {
       const pin = pins[slot];
       if (pin.hidden && !board) continue;
@@ -223,7 +223,7 @@ globalThis.AtriumDesignQueryContext = (() => {
         if (!["track","arc","wire","bus","line"].includes(k) && !(k === "graphic" && !item.fill)) return undefined;
         const arc = item.arc && typeof item.arc === "object" ? item.arc : null;
         if (arc && Number.isFinite(arc.r) && Number.isFinite(arc.start) && Number.isFinite(arc.end)) {
-          if (G.Atrium?.pathLength && Array.isArray(item.points) && item.points.length >= 2) return G.Atrium.pathLength(item);
+          if (G.Waffle?.pathLength && Array.isArray(item.points) && item.points.length >= 2) return G.Waffle.pathLength(item);
           const d = (arc.ccw ? arc.end - arc.start : arc.start - arc.end) % 360;
           const sweep = (arc.ccw ? 1 : -1) * (d === 0 ? 360 : d < 0 ? d + 360 : d);
           return arc.r * Math.abs(sweep) * Math.PI / 180;
@@ -233,7 +233,7 @@ globalThis.AtriumDesignQueryContext = (() => {
           return item.r * Math.abs(sweep) * Math.PI / 180;
         }
         if (Array.isArray(item.points) && item.points.length >= 2) {
-          if (G.Atrium?.pathLength) return G.Atrium.pathLength(item);
+          if (G.Waffle?.pathLength) return G.Waffle.pathLength(item);
           let total = 0;
           for (let i = 1; i < item.points.length; i++) total += Math.hypot(item.points[i][0] - item.points[i - 1][0], item.points[i][1] - item.points[i - 1][1]);
           if (item.closed) total += Math.hypot(item.points[0][0] - item.points.at(-1)[0], item.points[0][1] - item.points.at(-1)[1]);
@@ -283,32 +283,32 @@ globalThis.AtriumDesignQueryContext = (() => {
       if (["netlabel","power","port","offsheet"].includes(item.kind)) return item.text ?? item.name ?? fallback;
       if (row.kind !== "pin" && item.kind !== "wire") return fallback;
       if (schematicNets === undefined) {
-        schematicNets = occurrence ? G.AtriumHierarchy?.compileCached?.(project,{defs,publish:false})?.byInstance.get(occurrence.id) : null;
-        schematicNets ??= G.Atrium?.sheetNets?.(project,doc,defs) ?? null;
+        schematicNets = occurrence ? G.WaffleHierarchy?.compileCached?.(project,{defs,publish:false})?.byInstance.get(occurrence.id) : null;
+        schematicNets ??= G.Waffle?.sheetNets?.(project,doc,defs) ?? null;
       }
       return (row.kind === "pin" ? schematicNets?.byPin.get(row.ownerId+"/"+row.pin) : schematicNets?.byWire.get(item.id)) ?? fallback;
     }
     function classMembers(name) {
       const members = signalEnv()?.classes?.get(name);
       if (members != null || !board) return members;
-      netClasses ??= G.AtriumRules?.netClasses?.(board,{project}) ?? board.rules?.netClasses ?? {};
+      netClasses ??= G.WaffleRules?.netClasses?.(board,{project}) ?? board.rules?.netClasses ?? {};
       return own(netClasses,name) ? netClasses[name] : undefined;
     }
     function geometryFor() {
       if (geometry===undefined && canReadDoc(doc?.id) && doc?.kind==="pcb") {
-        const api=G.AtriumDesignQueryGeometry;
+        const api=G.WaffleDesignQueryGeometry;
         const scoped = authority?.canReadItem ? {...opts,allows:ref => canReadItem(ref.ownerId ?? ref.objectId ?? ref.itemId ?? ref.part?.id ?? ref.parent?.id ?? ref.id,ref.docId ?? doc.id) &&
           (opts.allows?.(ref) ?? true)} : opts;
         geometry=project && api?.context ? api.context(project,doc,scoped) : api?.create?.({doc,defs,
           revision:typeof opts.revision==="function" ? opts.revision : ()=>opts.revision,
-          occurrence:opts.instanceId,allows:opts.allows,journal:opts.store || G.AtriumUndoStore});
+          occurrence:opts.instanceId,allows:opts.allows,journal:opts.store || G.WaffleUndoStore});
       }
       return geometry;
     }
-    const signalEnv = () => signals === undefined ? (signals = G.AtriumSignals?.scopeEnv?.(board, project) || null) : signals;
+    const signalEnv = () => signals === undefined ? (signals = G.WaffleSignals?.scopeEnv?.(board, project) || null) : signals;
     function pathGroups() {
       if (paths) return paths;
-      const store = G.AtriumSignals?.xsView?.(board,project) || board?.lengthTuning || {};
+      const store = G.WaffleSignals?.xsView?.(board,project) || board?.lengthTuning || {};
       const components = new Map((board?.items || []).filter(i => i.kind === "part").map(i => [i.ref,i]));
       const nets = new Map(), classes = new Map(Object.entries(store.xSignalClasses || {}).map(([k,v])=>[k,new Set(v)]));
       for (const x of store.xSignals || []) {
@@ -396,13 +396,13 @@ globalThis.AtriumDesignQueryContext = (() => {
         if (role === "room") {
           if (row.room === name || row.rooms?.includes(name)) return true;
           const room = (doc?.rooms || []).find(r => r.name === name || r.id === target.id);
-          if (!room || !G.AtriumRooms?.inside) return false;
+          if (!room || !G.WaffleRooms?.inside) return false;
           const b = row.box, points = b ? [[b[0],b[1]],[b[2],b[1]],[b[2],b[3]],[b[0],b[3]]] : [row.at || [row.x,row.y]];
-          return points.every(p => p.every(Number.isFinite) && G.AtriumRooms.inside(room,p));
+          return points.every(p => p.every(Number.isFinite) && G.WaffleRooms.inside(room,p));
         }
         const s = board && signalEnv();
         if (role === "componentclass") {
-          componentClasses ||= G.AtriumComponentClasses?.map?.(board,project) || new Map();
+          componentClasses ||= G.WaffleComponentClasses?.map?.(board,project) || new Map();
           return componentClasses.get(name)?.has(ref) ?? (name === "All Components" && !!ref);
         }
         if (role === "netclass") {
@@ -431,7 +431,7 @@ globalThis.AtriumDesignQueryContext = (() => {
     function describeField(k, key) {
       if (!canReadDoc(doc?.id) || !canReadField(key)) return {type:"unavailable",diagnostic:{code:"denied",message:"The requested field is unavailable."}};
       return call(opts.describeField,[k,key],() => {
-        const name = folded(key), shared = G.AtriumQueryFields?.describe?.(project,{kind:k,field:key,partType:k,doc,
+        const name = folded(key), shared = G.WaffleQueryFields?.describe?.(project,{kind:k,field:key,partType:k,doc,
           definitionId:opts.definitionId,definitions:opts.definitions || (opts.authority ? undefined : project?.library)});
         if (shared && !["undeclared","unknown"].includes(shared.type)) return shared;
         if (name === "sheet") return {type:"reference",key, family:"sheet"};
@@ -463,14 +463,14 @@ globalThis.AtriumDesignQueryContext = (() => {
         if(typeof n==="number" && Number.isFinite(n))return n;
       }
       if (!options?.rawText && declaration?.id==="length" && kind(row)==="net" && row.length==null) {
-        if (!board || !G.AtriumLength?.netLength) return null;
-        const measurement=G.AtriumLength.netLength(board,defs,row.net || row.name,{project,revision:opts.revision});
+        if (!board || !G.WaffleLength?.netLength) return null;
+        const measurement=G.WaffleLength.netLength(board,defs,row.net || row.name,{project,revision:opts.revision});
         return measurement && !measurement.unrouted && Number.isFinite(measurement.length) ? {value:measurement.length,unit:"mm"} : null;
       }
       const numeric = options?.rawText || ["quantity","polymorphic","undeclared","number"].includes(declaration?.type);
-      if (numeric && G.AtriumQueryFields?.fieldValue) {
+      if (numeric && G.WaffleQueryFields?.fieldValue) {
         const part = row.part || row.item || row, definition = row.definition || defs.get(part.def);
-        const out = G.AtriumQueryFields.fieldValue({...row,item:part,definition,partType:family(row,defs),project,doc},key,declaration,options);
+        const out = G.WaffleQueryFields.fieldValue({...row,item:part,definition,partType:family(row,defs),project,doc},key,declaration,options);
         if (out !== undefined) return out;
       }
       const direct = raw(row,key,doc,defs);
@@ -485,10 +485,10 @@ globalThis.AtriumDesignQueryContext = (() => {
       if (binding && (!target || target.detached || target.needsRebind || target.projectId && target.projectId!==project?.id))
         return {diagnostic:{code:"broken-reference",message:"Rebind the deleted scalar input.",span}};
       const scoped=authority && project ? {...project,documents:docs.filter(d=>canReadDoc(d.id))} : project;
-      const r=scoped && G.AtriumNoteFields?.resolve(scoped,doc,name,target,{instanceId:opts.instanceId,describeField:G.AtriumQueryFields?.describe});
+      const r=scoped && G.WaffleNoteFields?.resolve(scoped,doc,name,target,{instanceId:opts.instanceId,describeField:G.WaffleQueryFields?.describe});
       if(!r || r.broken || r.raw==null) return {diagnostic:{code:r?.code==="ambiguous" ? "ambiguous-reference" : "broken-reference",message:"The referenced design field is unavailable.",span}};
       const unit=r.declaration?.unit || r.authoredUnit || r.defaultUnit;
-      const quantity=G.AtriumCalculationCore.parseBoundValue(r.raw,{unit:unit || "",fieldUnit:unit || undefined,sourceId:r.sourceId});
+      const quantity=G.WaffleCalculationCore.parseBoundValue(r.raw,{unit:unit || "",fieldUnit:unit || undefined,sourceId:r.sourceId});
       return quantity.ok ? {quantity,target:r.binding,id:r.sourceId} : {diagnostic:{...quantity.diagnostic,span}};
     }
     function posting(term) {

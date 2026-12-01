@@ -1,10 +1,10 @@
 "use strict";
 // Palette indexing needs only titles and aliases. Load the editors and scene on preview or placement.
-globalThis.AtriumWidgetCatalogue=(()=>{
+globalThis.WaffleWidgetCatalogue=(()=>{
   const G=globalThis,types=Object.freeze({todo:"To-do list",table:"Table","pin-map":"Pin-map table","power-budget":"Power budget",bode:"Bode plot",calculator:"Calculator",link:"Link card"});
   const todoAliases=Object.freeze(["todo-list","checklist-widget"]);
-  if (!G.AtriumWidgetFallback && typeof require === "function") require("./widget-fallback.js");
-  const {chars,withinBytes,fallbackOK}=G.AtriumWidgetFallback;
+  if (!G.WaffleWidgetFallback && typeof require === "function") require("./widget-fallback.js");
+  const {chars,withinBytes,fallbackOK}=G.WaffleWidgetFallback;
   const limits = Object.freeze({rows:256,columns:16,chars,size:400,points:512,state:65536});
   const object = x => !!x && typeof x === "object" && !Array.isArray(x);
   const safeKey = k => /^[a-zA-Z_][a-zA-Z0-9_-]{0,47}$/.test(k) && !["constructor","prototype","__proto__"].includes(k);
@@ -32,7 +32,7 @@ globalThis.AtriumWidgetCatalogue=(()=>{
     const {type,state:s,fallback} = i.widget;
     if (type==="table" && s?.tableVersion===1) {
       if (!fallbackOK(fallback)) return false;
-      try { return !!G.AtriumTableData?.[cacheTable?"validateView":"validate"](s); } catch { return false; }
+      try { return !!G.WaffleTableData?.[cacheTable?"validateView":"validate"](s); } catch { return false; }
     }
     if (!identifier(type) || !stateOK(s) || !fallbackOK(fallback)) return false;
     if (!Object.hasOwn(types,type)) return /^ext\.[a-zA-Z0-9][a-zA-Z0-9._-]{0,122}$/.test(type);
@@ -58,25 +58,25 @@ globalThis.AtriumWidgetCatalogue=(()=>{
   const keyFor = id => "c_" + id.replace(/-/g,"");
   function paint(ctx,item,options,request) {
     const print=options.purpose==="print" || options.widgetViews;
-    const painter=print ? G.AtriumSheetWidgets : G.AtriumSheetWidgetRuntime;
+    const painter=print ? G.WaffleSheetWidgets : G.WaffleSheetWidgetRuntime;
     if (!print && (!options.purpose || options.purpose==="screen")) {
-      if (!G.AtriumMarkup && item.widget.type==="todo" && item.widget.state?.rows?.some(row=>row.threadId)) {
-        request("AtriumReviewNotes");
+      if (!G.WaffleMarkup && item.widget.type==="todo" && item.widget.state?.rows?.some(row=>row.threadId)) {
+        request("WaffleReviewNotes");
         return true;
       }
-      if (!painter) request("AtriumSheetWidgetRuntime");
+      if (!painter) request("WaffleSheetWidgetRuntime");
     }
     return painter?.paint(ctx,item,options) || false;
   }
   let installed=null;
   function attach() {
-    if (!G.AtriumPalette || installed===G.AtriumPalette) return;
-    installed=G.AtriumPalette;
+    if (!G.WafflePalette || installed===G.WafflePalette) return;
+    installed=G.WafflePalette;
     installed.registerProvider("sheet-widgets",ctx=>{
       if (ctx?.kind!=="schematic" || ctx.surface) return [];
-      const list=[...Object.entries(types).map(([type,title])=>({type,title})),...(G.AtriumExtensionWidgetDeclarations?.entries() || [])];
+      const list=[...Object.entries(types).map(([type,title])=>({type,title})),...(G.WaffleExtensionWidgetDeclarations?.entries() || [])];
       return list.map(({type,title})=>{
-        const entry=async()=>{const mod=G.AtriumSheetWidgetRuntime || await G.AtriumLazy.need("AtriumSheetWidgetRuntime");
+        const entry=async()=>{const mod=G.WaffleSheetWidgetRuntime || await G.WaffleLazy.need("WaffleSheetWidgetRuntime");
           const result=mod.entries(ctx).find(e=>e.key==="widget:"+type);
           if (!result) throw Error("Widget unavailable.");return result;};
         return {key:"widget:"+type,kind:"insert",label:title,detail:"Sheet widget",group:"Widgets",keywords:"notebook widget "+type,
@@ -84,9 +84,9 @@ globalThis.AtriumWidgetCatalogue=(()=>{
       });
     });
   }
-  // Flyouts the notebook provides to the Active Bar, as AtriumDrawing.toolGroups does for drawings:
+  // Flyouts the notebook provides to the Active Bar, as WaffleDrawing.toolGroups does for drawings:
   // Widgets is the "/" palette's Notes and Widgets insert rows (sheet widgets and extension widgets).
-  const toolGroups=Object.freeze({widgets:()=>{attach();return G.AtriumPalette?.toolGroup?.(["Notes","Widgets"]) || [];}});
+  const toolGroups=Object.freeze({widgets:()=>{attach();return G.WafflePalette?.toolGroup?.(["Notes","Widgets"]) || [];}});
   if (typeof window!=="undefined") window.addEventListener("waffle-palette-ready",attach);
   attach();return Object.freeze({types,limits,todoAliases,keyFor,isWidget,valid,validCell,stateOK,withinBytes,fallbackOK,paint,attach,calculatorPresets,toolGroups});
 })();

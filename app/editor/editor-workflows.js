@@ -1,24 +1,24 @@
 "use strict";
 
 // Board and project workflow dialogs resolve their tools only after a menu or keyboard command requests them.
-globalThis.AtriumEditorWorkflows = (() => {
+globalThis.WaffleEditorWorkflows = (() => {
   // The module each workflow action opens (workflow() below).
-  const WORKFLOW_NEEDS={compare:"AtriumRevisionReview",connectivity:"AtriumDesignReview",export:"AtriumDesignReview",symbols:"AtriumSymbols",blocks:"AtriumBlocks",
-    eco:"AtriumECO","eco-reverse":"AtriumECO",rules:"AtriumRules","import-rules":"AtriumRules",bom:"AtriumBOM",annotate:"AtriumAnnotate","fab-outputs":"AtriumFabOutputs",fab:"AtriumFabOutputs",
-    print:"AtriumPrint","export-pdf":"AtriumPrint","output-jobs":"AtriumOutputJobs",step:"AtriumSTEP",logo:"AtriumLogo",stackup:"AtriumStackup","import-stackup":"AtriumAltiumStackup",viaStack:"AtriumViaStack",
-    viaTemplates:"AtriumViaStack",fabProfiles:"AtriumFabProfiles","rule-sets":"AtriumRuleSets","via-stubs":"AtriumViaStubs",compile:"AtriumERC",erc:"AtriumERC",
-    messages:"AtriumMessages",length:"AtriumLength",mcp:"AtriumAI",autoroute:"AtriumAutorouter","autoroute-all":"AtriumAutorouter","autoroute-net":"AtriumAutorouter",
-    "autoroute-connection":"AtriumAutorouter","autoroute-component":"AtriumAutorouter","autoroute-area":"AtriumAutorouter",fanout:"AtriumAutorouter",
-    "library-panel":"AtriumLibrary","library-place":"AtriumLibrary","library-sources":"AtriumLibrary","footprint-wizard":"AtriumLibrary","footprint-editor":"AtriumLibrary","symbol-editor":"AtriumLibrary",
-    "edit-footprint":"AtriumLibrary","edit-symbol":"AtriumLibrary","component-new":"AtriumLibrary","symbol-wizard":"AtriumSymbolWizard"};
+  const WORKFLOW_NEEDS={compare:"WaffleRevisionReview",connectivity:"WaffleDesignReview",export:"WaffleDesignReview",symbols:"WaffleSymbols",blocks:"WaffleBlocks",
+    eco:"WaffleECO","eco-reverse":"WaffleECO",rules:"WaffleRules","import-rules":"WaffleRules",bom:"WaffleBOM",annotate:"WaffleAnnotate","fab-outputs":"WaffleFabOutputs",fab:"WaffleFabOutputs",
+    print:"WafflePrint","export-pdf":"WafflePrint","output-jobs":"WaffleOutputJobs",step:"WaffleSTEP",logo:"WaffleLogo",stackup:"WaffleStackup","import-stackup":"WaffleAltiumStackup",viaStack:"WaffleViaStack",
+    viaTemplates:"WaffleViaStack",fabProfiles:"WaffleFabProfiles","rule-sets":"WaffleRuleSets","via-stubs":"WaffleViaStubs",compile:"WaffleERC",erc:"WaffleERC",
+    messages:"WaffleMessages",length:"WaffleLength",mcp:"WaffleAI",autoroute:"WaffleAutorouter","autoroute-all":"WaffleAutorouter","autoroute-net":"WaffleAutorouter",
+    "autoroute-connection":"WaffleAutorouter","autoroute-component":"WaffleAutorouter","autoroute-area":"WaffleAutorouter",fanout:"WaffleAutorouter",
+    "library-panel":"WaffleLibrary","library-place":"WaffleLibrary","library-sources":"WaffleLibrary","footprint-wizard":"WaffleLibrary","footprint-editor":"WaffleLibrary","symbol-editor":"WaffleLibrary",
+    "edit-footprint":"WaffleLibrary","edit-symbol":"WaffleLibrary","component-new":"WaffleLibrary","symbol-wizard":"WaffleSymbolWizard"};
   const boardShapeTabs={"board-shape":"define","board-dimensions":"dims","board-wizard":"wizard","import-dxf":"import","export-dxf":"export"};
   const boardActions=new Set(["step","blocks","connectivity","stackup","import-stackup","import-rules","logo","viaStack","viaTemplates","fabProfiles","rule-sets","via-stubs","length","autoroute","autoroute-all","autoroute-net","autoroute-connection","autoroute-component","autoroute-area","fanout"]);
   async function importStackup(ctx,file){
     try{
       const picked=file||await ctx.pickFile?.([".stackup"]);
       if(!picked)return;
-      const parser=globalThis.AtriumAltiumStackup||await globalThis.AtriumLazy?.need("AtriumAltiumStackup");
-      const stackUI=globalThis.AtriumStackup||await globalThis.AtriumLazy?.need("AtriumStackup");
+      const parser=globalThis.WaffleAltiumStackup||await globalThis.WaffleLazy?.need("WaffleAltiumStackup");
+      const stackUI=globalThis.WaffleStackup||await globalThis.WaffleLazy?.need("WaffleStackup");
       if(!parser||!stackUI){ctx.info?.("Altium stackup import is unavailable in this build.");return;}
       const data=typeof picked.arrayBuffer==="function"?new Uint8Array(await picked.arrayBuffer()):picked.bytes instanceof Uint8Array?picked.bytes:typeof picked.text==="function"?await picked.text():picked.data||picked.content||"";
       stackUI.open({...ctx,importStackup:parser.parse(data)});
@@ -28,15 +28,15 @@ globalThis.AtriumEditorWorkflows = (() => {
     try{
       const picked=file||await ctx.pickFile?.([".rul"]);
       if(!picked)return;
-      const rulesUI=globalThis.AtriumRules||await globalThis.AtriumLazy?.need("AtriumRules");
+      const rulesUI=globalThis.WaffleRules||await globalThis.WaffleLazy?.need("WaffleRules");
       if(!rulesUI){ctx.info?.("Design rules editor is unavailable in this build.");return;}
       rulesUI.open({...ctx,importRulesFile:picked});
     }catch(error){ctx.info?.(error?.message||String(error));}
   }
   async function checkDRC(ctx) {
-    const host = globalThis.AtriumNavHost, d = ctx?.doc, project = ctx?.project;
-    const current = () => !host || globalThis.AtriumNavHost === host && host.doc() === d && host.project() === project;
-    const L = globalThis.AtriumLazy, M = () => globalThis.AtriumMessages;
+    const host = globalThis.WaffleNavHost, d = ctx?.doc, project = ctx?.project;
+    const current = () => !host || globalThis.WaffleNavHost === host && host.doc() === d && host.project() === project;
+    const L = globalThis.WaffleLazy, M = () => globalThis.WaffleMessages;
     const status = text => {
       if (!current()) return;
       ctx?.info?.(text);
@@ -44,13 +44,13 @@ globalThis.AtriumEditorWorkflows = (() => {
         rerun:host && (() => host.act("drc"))});
     };
     if (!host) {
-      try {if (!M()) await L?.need("AtriumMessages");} catch { /* status can still use the caller */ }
+      try {if (!M()) await L?.need("WaffleMessages");} catch { /* status can still use the caller */ }
       status("Open a board in the editor to run Design Rule Check.");
       return null;
     }
     ctx.info?.("Checking…");
     try {
-      if (!M()) await L?.need("AtriumMessages");
+      if (!M()) await L?.need("WaffleMessages");
       if (!current()) return null;
       const names = L?.forAction("drc", d?.kind);
       if (names && !L.has(names)) {
@@ -58,15 +58,15 @@ globalThis.AtriumEditorWorkflows = (() => {
         await L.need(names);
       }
       if (!current()) return null;
-      if (!globalThis.AtriumDRCView) throw Error("Design Rule Check is unavailable.");
-      return await AtriumDRCView.run(ctx);
+      if (!globalThis.WaffleDRCView) throw Error("Design Rule Check is unavailable.");
+      return await WaffleDRCView.run(ctx);
     } catch (error) {status("Could not run Design Rule Check. " + error.message); return null;}
   }
   function open(a,{selectBoard,retry,context,info}){
     if (a === "drc") return selectBoard() ? checkDRC(context()) : null;
     const shapeTab=boardShapeTabs[a];
-    if(shapeTab && globalThis.AtriumBoardShape && !selectBoard())return;
-    const mod=shapeTab?globalThis.AtriumBoardShape&&{open:c=>AtriumBoardShape.open(c,{tab:shapeTab})}:{compare:globalThis.AtriumRevisionReview,connectivity:globalThis.AtriumDesignReview&&{open:AtriumDesignReview.connectivity},export:globalThis.AtriumDesignReview&&{open:AtriumDesignReview.exportDesign},symbols:globalThis.AtriumSymbols,blocks:globalThis.AtriumBlocks,eco:globalThis.AtriumECO,...(globalThis.AtriumECO?.workflows||{}),rules:globalThis.AtriumRules,"import-rules":globalThis.AtriumRules&&{open:c=>importRules(c)},bom:globalThis.AtriumBOM,annotate:globalThis.AtriumAnnotate,"fab-outputs":globalThis.AtriumFabOutputs,print:globalThis.AtriumPrint&&{open:c=>AtriumPrint.open(c,{mode:"print"})},"export-pdf":globalThis.AtriumPrint&&{open:c=>AtriumPrint.open(c,{mode:"pdf"})},fab:globalThis.AtriumFabOutputs,"output-jobs":globalThis.AtriumOutputJobs,step:globalThis.AtriumSTEP,logo:globalThis.AtriumLogo,stackup:globalThis.AtriumStackup,"import-stackup":globalThis.AtriumAltiumStackup&&globalThis.AtriumStackup&&{open:c=>importStackup(c)},viaStack:globalThis.AtriumViaStack,viaTemplates:globalThis.AtriumViaStack&&{open:AtriumViaStack.templatesDialog},fabProfiles:globalThis.AtriumFabProfiles,"rule-sets":globalThis.AtriumRuleSets,"via-stubs":globalThis.AtriumViaStubs,compile:globalThis.AtriumERC,erc:globalThis.AtriumERC&&{open:AtriumERC.options},messages:globalThis.AtriumMessages&&{open:c=>AtriumMessages.isOpen?.()?AtriumMessages.close():AtriumMessages.open(c)/* integ-msg */},length:globalThis.AtriumLength,...(globalThis.AtriumAutorouter?.workflows||{}),mcp:globalThis.AtriumAI,...(globalThis.AtriumLibrary?.workflows||{}),...(globalThis.AtriumSymbolWizard?.workflows||{}),"component-new":globalThis.AtriumLibrary?.openSymbolEditor&&{open:c=>AtriumLibrary.openSymbolEditor(c,null)}}[a];
+    if(shapeTab && globalThis.WaffleBoardShape && !selectBoard())return;
+    const mod=shapeTab?globalThis.WaffleBoardShape&&{open:c=>WaffleBoardShape.open(c,{tab:shapeTab})}:{compare:globalThis.WaffleRevisionReview,connectivity:globalThis.WaffleDesignReview&&{open:WaffleDesignReview.connectivity},export:globalThis.WaffleDesignReview&&{open:WaffleDesignReview.exportDesign},symbols:globalThis.WaffleSymbols,blocks:globalThis.WaffleBlocks,eco:globalThis.WaffleECO,...(globalThis.WaffleECO?.workflows||{}),rules:globalThis.WaffleRules,"import-rules":globalThis.WaffleRules&&{open:c=>importRules(c)},bom:globalThis.WaffleBOM,annotate:globalThis.WaffleAnnotate,"fab-outputs":globalThis.WaffleFabOutputs,print:globalThis.WafflePrint&&{open:c=>WafflePrint.open(c,{mode:"print"})},"export-pdf":globalThis.WafflePrint&&{open:c=>WafflePrint.open(c,{mode:"pdf"})},fab:globalThis.WaffleFabOutputs,"output-jobs":globalThis.WaffleOutputJobs,step:globalThis.WaffleSTEP,logo:globalThis.WaffleLogo,stackup:globalThis.WaffleStackup,"import-stackup":globalThis.WaffleAltiumStackup&&globalThis.WaffleStackup&&{open:c=>importStackup(c)},viaStack:globalThis.WaffleViaStack,viaTemplates:globalThis.WaffleViaStack&&{open:WaffleViaStack.templatesDialog},fabProfiles:globalThis.WaffleFabProfiles,"rule-sets":globalThis.WaffleRuleSets,"via-stubs":globalThis.WaffleViaStubs,compile:globalThis.WaffleERC,erc:globalThis.WaffleERC&&{open:WaffleERC.options},messages:globalThis.WaffleMessages&&{open:c=>WaffleMessages.isOpen?.()?WaffleMessages.close():WaffleMessages.open(c)/* integ-msg */},length:globalThis.WaffleLength,...(globalThis.WaffleAutorouter?.workflows||{}),mcp:globalThis.WaffleAI,...(globalThis.WaffleLibrary?.workflows||{}),...(globalThis.WaffleSymbolWizard?.workflows||{}),"component-new":globalThis.WaffleLibrary?.openSymbolEditor&&{open:c=>WaffleLibrary.openSymbolEditor(c,null)}}[a];
     if(!mod){
       if(!shapeTab && retry(WORKFLOW_NEEDS[a]))return;
       info("This feature is unavailable in this build.");return;

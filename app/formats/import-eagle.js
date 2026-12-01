@@ -4,8 +4,8 @@
 // counter-clockwise angles; Waffle is Y down with clockwise angles, so a point
 // (x, y) becomes (x, -y) and an angle a becomes -a. A rotation "MR90" mirrors
 // about the Y axis before rotating; mirrored board elements sit on the bottom.
-globalThis.AtriumEagleImport = (() => {
-  const A = Atrium, F = () => AtriumImportFormats, G = () => AtriumImportFormats.geom;
+globalThis.WaffleEagleImport = (() => {
+  const A = Waffle, F = () => WaffleImportFormats, G = () => WaffleImportFormats.geom;
   const r4 = v => Math.round(v * 1e4) / 1e4 + 0;
   const n360 = a => ((a % 360) + 360) % 360;
   const norm = a => { const v = n360(a); return v > 180 ? v - 360 : v; };
@@ -310,7 +310,7 @@ globalThis.AtriumEagleImport = (() => {
     if (!angleKept && rotOf(a.rot).angle) out.push(REASON_SCH.rot);
     return out.filter(Boolean).join(" ") || undefined;
   }
-  // Pin function: dot is an inversion bubble, clk a clock wedge (drawn by Atrium.pinArt).
+  // Pin function: dot is an inversion bubble, clk a clock wedge (drawn by Waffle.pinArt).
   const PIN_FUNCTION = {dot: {inverted: true}, clk: {clock: true}, dotclk: {inverted: true, clock: true}};
   function symbolGeometry(sym, mirror, pinNumber, notes, morePads = () => [], evidence, always = false) {
     const mx = mirror ? -1 : 1, map = p => [r4(mx * p[0]), r4(-p[1])], shapes = [], pins = [], fields = {};
@@ -734,7 +734,7 @@ globalThis.AtriumEagleImport = (() => {
       const rot = rotOf(a.rot), angle = r4(norm(rot.mirror ? rot.angle : -rot.angle)), x = r4(num(a.x)), y = r4(-num(a.y));
       const ref = String(a.name || "U?");
       const item = {id: A.id(), kind: "part", def: "", ref, value: a.value || "", x, y, angle, layer: rot.mirror ? "Bottom" : "Top", link: "eagle-" + ref, pinNets: {}};
-      // A locked element is a locked part: the editor's lock (AtriumPCBEdit.isLocked), as Altium imports it.
+      // A locked element is a locked part: the editor's lock (WafflePCBEdit.isLocked), as Altium imports it.
       if (yesno(a.locked)) item.locked = true;
       if (a.populate === "no") item.dnp = true;
       const labels = new Map();
@@ -906,7 +906,7 @@ globalThis.AtriumEagleImport = (() => {
     if (ruleSet) notes.add("The Eagle design rule set name " + JSON.stringify(ruleSet.slice(0, 80)) + " is not kept");
     const layers = String(dr.layerSetup || "");
     if (layers) notes.add("Eagle layer setup " + layers + " imported as " + (2 + inner.length) + " copper layers; set the stack thicknesses in Layer Stack Manager");
-    // Pour the signal polygons on first inspection (AtriumPolygonPour.adopt), so they count for connectivity.
+    // Pour the signal polygons on first inspection (WafflePolygonPour.adopt), so they count for connectivity.
     if (doc.items.some(i => i.kind === "polygon" && i.net)) doc.pcbDrawing = {annotations: {}, ...doc.pcbDrawing, sourceFill: "pour"};
     doc.notes = notes.list();
     return {documents: [doc], library: defs.list, notes: doc.notes.slice()};
@@ -916,7 +916,7 @@ globalThis.AtriumEagleImport = (() => {
     const notes = F().notebook(), defs = F().definitions(), lbr = path(root, "eagle", "drawing", "library");
     if (!lbr) throw Error("This Eagle file contains no library.");
     const vector = vectorAlways(root);
-    const sha256 = options.sha256 || (bytes instanceof Uint8Array ? globalThis.AtriumSourceFile?.sha256?.(bytes) : null) || null;
+    const sha256 = options.sha256 || (bytes instanceof Uint8Array ? globalThis.WaffleSourceFile?.sha256?.(bytes) : null) || null;
     const sourceOf = entry => ({kind: "eagle-lbr", file: name, ...(sha256 ? {sha256} : {}), entry: String(entry || "")});
     const packages = new Map(kids(kid(lbr, "packages"), "package").map(p => [p.attrs.name, p]));
     const symbols = new Map(kids(kid(lbr, "symbols"), "symbol").map(s => [s.attrs.name, s]));
@@ -987,7 +987,7 @@ globalThis.AtriumEagleImport = (() => {
         }
       }
       if (familyEntries.length > 1) {
-        if (globalThis.AtriumComponentFamilies?.create) AtriumComponentFamilies.create(outOwner, dsName, familyEntries);
+        if (globalThis.WaffleComponentFamilies?.create) WaffleComponentFamilies.create(outOwner, dsName, familyEntries);
         else rawFamilies.push({id: A.id(), name: dsName, members: familyEntries});
       }
     });

@@ -4,12 +4,12 @@
 // electrical type, length, orientation, hidden, inverted and clock; the body is drawn
 // with rectangles, lines, arcs, circles and text. Multi-part symbols (gates A, B, …) and
 // an alternate De Morgan view use the pin.part / shape.part / shape.alt extension that
-// AtriumLibrary documents. The Pins tab is a spreadsheet with CSV/TSV paste and a
+// WaffleLibrary documents. The Pins tab is a spreadsheet with CSV/TSV paste and a
 // "generate from pin list" quick-create.
 //
-// Headless helpers: AtriumSymbolEditor.arcPoints(x, y, r, start, end), filterGate(symbol, part, alt).
-globalThis.AtriumSymbolEditor = (() => {
-  const A = globalThis.Atrium;
+// Headless helpers: WaffleSymbolEditor.arcPoints(x, y, r, start, end), filterGate(symbol, part, alt).
+globalThis.WaffleSymbolEditor = (() => {
+  const A = globalThis.Waffle;
   const r6 = v => Math.round(v * 1e6) / 1e6 + 0;
   const clone = v => JSON.parse(JSON.stringify(v));
   const G = 2.54;
@@ -21,7 +21,7 @@ globalThis.AtriumSymbolEditor = (() => {
     for (let i = 0; i <= n; i++) { const a = (start + sweep * i / n) * Math.PI / 180; pts.push([r6(x + r * Math.cos(a)), r6(y + r * Math.sin(a))]); }
     return pts;
   }
-  // The gate/view filter the canvas applies to placed parts (Atrium.gate), for previews.
+  // The gate/view filter the canvas applies to placed parts (Waffle.gate), for previews.
   function filterGate(symbol, part = 1, alt = false) {
     if (!symbol || !((symbol.parts || 1) > 1 || symbol.alternate)) return symbol;
     const inGate = x => !(x.part > 0) || x.part === part, inView = x => x.alt == null || !!x.alt === !!alt;
@@ -30,8 +30,8 @@ globalThis.AtriumSymbolEditor = (() => {
   const gateName = g => g > 0 ? String.fromCharCode(64 + g) : "All";
 
   function open(ctx = {}) {
-    const L = AtriumLibrary, ui = L.ui, el = ui.el;
-    if (!globalThis.AtriumCatalogue) globalThis.AtriumLazy?.need?.("AtriumCatalogue")?.catch?.(() => {}); // unique "Use footprint of" choices
+    const L = WaffleLibrary, ui = L.ui, el = ui.el;
+    if (!globalThis.WaffleCatalogue) globalThis.WaffleLazy?.need?.("WaffleCatalogue")?.catch?.(() => {}); // unique "Use footprint of" choices
     const source = ctx.def ? clone(ctx.def) : {id: A.id(), name: L.uniqueName({library: ctx.library || []}, "New component"), prefix: "U", value: "", category: "Project components"};
     // Edit on a part whose editor tab is open shows that tab, and builds no second editor.
     const tabId = "symbol-editor:" + source.id, openTab = ui.showOpenTab(tabId, !!ctx.asTab);
@@ -39,7 +39,7 @@ globalThis.AtriumSymbolEditor = (() => {
     const model = source.symbol ? L.symbolModel(source.symbol) : {pins: [], shapes: [{kind: "path", style: "body", closed: true, fill: true, points: [[-5.08, -5.08], [5.08, -5.08], [5.08, 5.08], [-5.08, 5.08]]}], parts: 1, alternate: false};
     const meta = {name: source.name, prefix: source.prefix || "U", value: source.value || "", description: source.description || "", parameters: {...(source.parameters || {})}};
     const dlg = ui.editorSurface("Symbol Editor", "se-dialog", {tabId, icon: "schematic", hostTab: !!ctx.asTab}), title = dlg.heading.querySelector("h2");
-    const shortcutText = text => AtriumNavCommon.shortcutParts(text, {enter:"Enter", escape:"Escape", rotate:"Space"});
+    const shortcutText = text => WaffleNavCommon.shortcutParts(text, {enter:"Enter", escape:"Escape", rotate:"Space"});
     let tool = "select", gate = 1, alt = false, selection = {pins: new Set(), shapes: new Set()}, pointer = [0, 0], screenPointer = null, drag = null, drawing = null;
     let template = {number: "1", name: "", electrical: 4, length: 2 * G, orientation: "left"}, tab = "props";
     const undo = [], redo = [];
@@ -111,7 +111,7 @@ globalThis.AtriumSymbolEditor = (() => {
     }});
 
     // ---------------- geometry
-    const freeTouch = () => globalThis.AtriumCanvasInput?.ignoreSnap() || globalThis.AtriumTouchPrecision?.free(canvas);
+    const freeTouch = () => globalThis.WaffleCanvasInput?.ignoreSnap() || globalThis.WaffleTouchPrecision?.free(canvas);
     const snapG = q => freeTouch() ? q.map(r6) : [r6(A.snap(q[0], G / 2 >= .5 && tool !== "pin" && !(drag?.pins) ? G / 2 : G)), r6(A.snap(q[1], G / 2 >= .5 && tool !== "pin" && !(drag?.pins) ? G / 2 : G))];
     const pinBase = p => { const d = DIR[p.orientation] || [-1, 0], l = p.length ?? 2 * G; return [p.x - d[0] * l, p.y - d[1] * l]; };
     function hit(q) {
@@ -167,7 +167,7 @@ globalThis.AtriumSymbolEditor = (() => {
 
     // ---------------- tools and pointer
     function setTool(id) {
-      globalThis.AtriumCamera.stopWheel(stage.view);
+      globalThis.WaffleCamera.stopWheel(stage.view);
       if (drawing?.kind === "line" && drawing.points.length > 1) finishDrawing();
       tool = id; drawing = null;
       if (id === "pin") template.number = nextPinNumber();
@@ -182,7 +182,7 @@ globalThis.AtriumSymbolEditor = (() => {
       const nums = model.pins.map(p => String(p.number)), ints = nums.filter(n => /^\d+$/.test(n)).map(Number);
       if (!nums.length) return "1";
       if (ints.length === nums.length) return String(Math.max(...ints) + 1);
-      let n = AtriumFootprintEditor.incrementNumber(nums.at(-1)); const used = new Set(nums); while (used.has(n)) n = AtriumFootprintEditor.incrementNumber(n); return n;
+      let n = WaffleFootprintEditor.incrementNumber(nums.at(-1)); const used = new Set(nums); while (used.has(n)) n = WaffleFootprintEditor.incrementNumber(n); return n;
     }
     const localPoint = e => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
     canvas.addEventListener("pointermove", e => {
@@ -223,15 +223,15 @@ globalThis.AtriumSymbolEditor = (() => {
           else if (!selection[key].has(h.index)) { clearSel(); selection[key].add(h.index); }
           drag = {move: true, copy, start: pointer, before: state(), pins: selection.pins.size > 0, origin: {pins: [...selection.pins].map(i => [i, model.pins[i].x, model.pins[i].y]), shapes: [...selection.shapes].map(i => [i, clone(model.shapes[i])])}};
         } else { if (!e.shiftKey) clearSel(); drag = {marquee: true, from: pointer, to: pointer}; }
-        if(!globalThis.AtriumCanvasInput?.isReplay(e))canvas.setPointerCapture?.(e.pointerId); renderSide(); stage.render(); return;
+        if(!globalThis.WaffleCanvasInput?.isReplay(e))canvas.setPointerCapture?.(e.pointerId); renderSide(); stage.render(); return;
       }
       placeAt(at, e);
     });
     function placeAt(at, e) {
       if (tool === "pin") {
         change(() => { model.pins.push({...clone(template), nativeId:A.id(), nativeIdOwner:source.id, x: at[0], y: at[1], ...(model.parts > 1 ? {part: gate} : {})}); });
-        template.number = AtriumFootprintEditor.incrementNumber(template.number);
-        if (/\d+$/.test(template.name)) template.name = AtriumFootprintEditor.incrementNumber(template.name);
+        template.number = WaffleFootprintEditor.incrementNumber(template.number);
+        if (/\d+$/.test(template.name)) template.name = WaffleFootprintEditor.incrementNumber(template.name);
         hint.replaceChildren("Placed. Next pin " + template.number + ".", ...shortcutText(" Press {escape} to stop placing pins."));
         renderSide(); return;
       }
@@ -350,11 +350,11 @@ globalThis.AtriumSymbolEditor = (() => {
       const fpS = section(pane, "Footprint");
       const fps = footprintChoices(ctx.library || []);
       field(fpS, "Use footprint of", "", v => { const d = fps.find(x => x.id === v); if (d) change(() => { source.footprint = clone(d.footprint); }); }, {values: [["", source.footprint ? "Keep " + (source.footprint.name || "current") : "— none —"], ...fps.map(d => [d.id, d.label])]});
-      // The current footprint, drawn by the board renderer (AtriumCanvas.preview).
-      if (source.footprint && globalThis.AtriumCanvas?.preview) {
+      // The current footprint, drawn by the board renderer (WaffleCanvas.preview).
+      if (source.footprint && globalThis.WaffleCanvas?.preview) {
         const c = el("canvas", null, "se-fp-preview"); c.setAttribute("role", "img"); c.setAttribute("aria-label", "Footprint " + (source.footprint.name || "") + ", " + (source.footprint.pads || []).length + " pads");
         fpS.append(c, el("p", (source.footprint.name || "Footprint") + " · " + ((n => n + (n === 1 ? " pad" : " pads"))((source.footprint.pads || []).filter(p => !p.thermalVia).length)), "fe-note"));
-        requestAnimationFrame(() => { if (c.isConnected) try { AtriumCanvas.preview(c, {footprint: source.footprint}, "pcb"); } catch {} });
+        requestAnimationFrame(() => { if (c.isConnected) try { WaffleCanvas.preview(c, {footprint: source.footprint}, "pcb"); } catch {} });
       }
       const pm = section(pane, "Parameters");
       for (const [k, v] of Object.entries(meta.parameters)) { const r = el("div", null, "fe-pair se-param"); pm.append(r); field(r, "Name", k, nk => change(() => { const val = meta.parameters[k]; delete meta.parameters[k]; if (String(nk).trim()) meta.parameters[String(nk).trim()] = val; })); field(r, "Value", v, nv => change(() => { meta.parameters[k] = nv; })); }
@@ -363,7 +363,7 @@ globalThis.AtriumSymbolEditor = (() => {
     // "Use footprint of" choices: one entry per distinct footprint (name and pad geometry), built-in
     // duplicates of starter parts left out, sorted by name; a shared name gets its pad count or part name.
     function footprintChoices(library) {
-      const C = globalThis.AtriumCatalogue, ids = new Set(library.map(d => d.id));
+      const C = globalThis.WaffleCatalogue, ids = new Set(library.map(d => d.id));
       let defs = library.filter(d => d.footprint && !d.mirrorOf && d.id !== source.id && !(C && C.hidden(d, ids)));
       if (C) defs = C.uniqueFootprints(defs);
       else { const seen = new Set(); defs = defs.filter(d => { const k = (d.footprint.name || d.name) + "|" + JSON.stringify((d.footprint.pads || []).map(A.terminalGeometry)); if (seen.has(k)) return false; seen.add(k); return true; }); }
@@ -391,8 +391,8 @@ globalThis.AtriumSymbolEditor = (() => {
         for (const [k] of cols) {
           const td = el("td");
           if (!k) {
-            const b = globalThis.AtriumUIKit
-              ? AtriumUIKit.iconButton("minus", "Delete pin " + p.number, {size: "sm", run: () => change(() => { model.pins.splice(i, 1); clearSel(); })})
+            const b = globalThis.WaffleUIKit
+              ? WaffleUIKit.iconButton("minus", "Delete pin " + p.number, {size: "sm", run: () => change(() => { model.pins.splice(i, 1); clearSel(); })})
               : ui.button("−", () => change(() => { model.pins.splice(i, 1); clearSel(); }), null, "quiet");
             if (!b.getAttribute("aria-label")) b.setAttribute("aria-label", "Delete pin " + p.number);
             td.append(b);
@@ -431,7 +431,7 @@ globalThis.AtriumSymbolEditor = (() => {
       const acts = el("div", null, "se-table-actions"); box.append(acts);
       acts.append(ui.button("Generate symbol", () => { const rows = L.pinsFromTable(ta.value); if (!rows.length) { parsed.textContent = "Paste at least one pin."; return; } change(() => generate(rows)); stage.fit(); }, "lib-primary"),
         ui.button("Update pins by number", () => { const rows = L.pinsFromTable(ta.value); change(() => applyRows(rows, 0, true)); }, "lib-mini"));
-      acts.append(ui.button("Symbol Wizard…", () => { globalThis.AtriumLazy?.need("AtriumSymbolWizard").then(W => W.open({...ctx, library: ctx.library || [], text: ta.value, name: meta.name, prefix: meta.prefix, apply: m => { change(() => { model.pins = m.pins; model.shapes = m.shapes; model.parts = m.parts; model.alternate = false; gate = 1; clearSel(); }); stage.fit(); }}), e => { hint.textContent = e.message; }); }, "lib-mini")); // symwiz: open the wizard on this table
+      acts.append(ui.button("Symbol Wizard…", () => { globalThis.WaffleLazy?.need("WaffleSymbolWizard").then(W => W.open({...ctx, library: ctx.library || [], text: ta.value, name: meta.name, prefix: meta.prefix, apply: m => { change(() => { model.pins = m.pins; model.shapes = m.shapes; model.parts = m.parts; model.alternate = false; gate = 1; clearSel(); }); stage.fit(); }}), e => { hint.textContent = e.message; }); }, "lib-mini")); // symwiz: open the wizard on this table
       box.append(el("p", "Generate lays the pins out around a fresh body: power on top, ground at the bottom, inputs left, outputs right, buses together in order. Update keeps positions and changes names and types of matching numbers, adding new pins below.", "fe-note"));
     }
     function applyRows(rows, at, byNumber) {
@@ -460,7 +460,7 @@ globalThis.AtriumSymbolEditor = (() => {
     }
     function renderChecks() {
       checks.replaceChildren();
-      const k = globalThis.AtriumUIKit;
+      const k = globalThis.WaffleUIKit;
       const d = {...source, ...meta, symbol: built().symbol}, v = L.validateDef(d);
       const off = model.pins.filter(p => Math.abs(p.x / G - Math.round(p.x / G)) > 1e-6 || Math.abs(p.y / G - Math.round(p.y / G)) > 1e-6);
       const summary = v.errors.length ? v.errors.length + " error(s)" : v.warnings.length || off.length ? (v.warnings.length + (off.length ? 1 : 0)) + " warning(s)" : "All clear";

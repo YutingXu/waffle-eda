@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
 // Drawings (Project › Add New Drawing…): fabrication and assembly drawings kept live against
 // the board, in the manner of a draftsman document. A drawing is a project document of kind
 // "drawing" that holds sheets with placed views. Views store only references and placement;
@@ -30,11 +30,11 @@ if (!globalThis.AtriumGeometry && typeof require === "function") require("../cor
 //   summary(project, docOrRef)                          -> sheets, views (boxes), dimension values
 //   pages(project, doc, {date, color}) / build(project, {documents, paper, date}) / exportPDF(...)
 //   normalize(raw) / validate(raw)                       the stored form
-globalThis.AtriumDrawing = (() => {
+globalThis.WaffleDrawing = (() => {
   const VERSION = 1;
-  const V = () => globalThis.AtriumDrawingViews;
-  const A = () => globalThis.Atrium;
-  const PDF = () => globalThis.AtriumPDF;
+  const V = () => globalThis.WaffleDrawingViews;
+  const A = () => globalThis.Waffle;
+  const PDF = () => globalThis.WafflePDF;
   const MM = 72 / 25.4;
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const fin = v => typeof v === "number" && Number.isFinite(v);
@@ -42,7 +42,7 @@ globalThis.AtriumDrawing = (() => {
   const fail = m => { throw Error(m); };
   const r4 = v => Math.round(v * 1e4) / 1e4 + 0;
   const clamp = (v, lo, hi, d) => fin(+v) && v !== null && v !== "" ? Math.min(hi, Math.max(lo, +v)) : d;
-  const newId = () => globalThis.Atrium?.id?.() || "d" + Math.random().toString(36).slice(2, 11);
+  const newId = () => globalThis.Waffle?.id?.() || "d" + Math.random().toString(36).slice(2, 11);
   const VIEW_TYPES = Object.freeze(["board", "assembly", "isometric", "drill-table", "layer-stack", "bom", "notes", "revisions", "section", "detail"]);
   const VIEW_LABELS = Object.freeze({board: "Board fabrication view", assembly: "Assembly view", isometric: "3D isometric view", "drill-table": "Drill table",
     "layer-stack": "Layer stack table", bom: "Bill of materials", notes: "Notes", revisions: "Revision table", section: "Section view", detail: "Detail view"});
@@ -352,7 +352,7 @@ globalThis.AtriumDrawing = (() => {
         if (bottom) { const bv = {id: newId(), sheet: sh.id, type: "assembly", side: "Bottom", x: tb[2] + 14, y: m + 14, scale, options: {designators: true, pads: true}}; D.views.push(bv); tb = [tb[0], tb[1], boxOf(bv)[2], Math.max(tb[3], boxOf(bv)[3])]; }
         const bom = {id: newId(), sheet: sh.id, type: "bom", x: tb[2] + 14, y: m + 12, scale: .8, options: {rows: 30}};
         D.views.push(bom);
-        if (globalThis.AtriumSTEP) {
+        if (globalThis.WaffleSTEP) {
           const iso = {id: newId(), sheet: sh.id, type: "isometric", x: m + 12, y: tb[3] + 10, scale: 1, options: {}};
           const ib = boxOf(iso), room = [aw * .45, z.h - m - (tb[3] + 10) - 12];
           const k = Math.max(.1, Math.min(4, room[0] / Math.max(1, ib[2] - ib[0]), room[1] / Math.max(1, ib[3] - ib[1] - 7)));
@@ -681,11 +681,11 @@ globalThis.AtriumDrawing = (() => {
   }
   // Paper smaller than the sheet: tile each sheet over pages of that paper at 1:1.
   const PAPER = {A4: [210, 297], A3: [297, 420], A2: [420, 594], Letter: [215.9, 279.4], Tabloid: [279.4, 431.8]};
-  // paper: a name (A4, A3, A2, Letter, Tabloid, or any AtriumPrint paper) or [width, height] in mm.
+  // paper: a name (A4, A3, A2, Letter, Tabloid, or any WafflePrint paper) or [width, height] in mm.
   // o.orientation: "landscape" | "portrait" | "auto" (follow the sheet); o.margin in mm (default 8).
   // The Print dialog (print.js) tiles drawing sheets through this too, so print and export agree.
   function tile(page, paper, notes, o = {}) {
-    const P = PDF(), dims = Array.isArray(paper) ? paper : PAPER[paper] || globalThis.AtriumPrint?.PAPER?.[paper] || fail("Unknown paper " + paper + ".");
+    const P = PDF(), dims = Array.isArray(paper) ? paper : PAPER[paper] || globalThis.WafflePrint?.PAPER?.[paper] || fail("Unknown paper " + paper + ".");
     const [a, b] = dims, land = o.orientation === "landscape" ? true : o.orientation === "portrait" ? false : page.w >= page.h;
     const W = (land ? Math.max(a, b) : Math.min(a, b)) * MM, H = (land ? Math.min(a, b) : Math.max(a, b)) * MM, m = (fin(o.margin) ? Math.max(0, Math.min(50, o.margin)) : 8) * MM, ar = [m, m, W - m, H - m];
     if (page.w <= W + .5 && page.h <= H + .5) return [page];
@@ -726,7 +726,7 @@ globalThis.AtriumDrawing = (() => {
 
   // ================================================================== editor UI
   const hasDOM = () => typeof document !== "undefined" && !!document.createElement;
-  let H = null;                       // AtriumNavHost
+  let H = null;                       // WaffleNavHost
   const cache = {sigs: new Map(), geo: new Map(), iso: new Map()};
   const state = {sel: null, tool: null, pending: null, hover: null, drag: null, docId: null, flash: null};
   const GAP = 24, ORIGIN = -12.7;     // sheets side by side; sheet 1 sits where the editor draws its sheet
@@ -760,13 +760,13 @@ globalThis.AtriumDrawing = (() => {
     return accent;
   }
   function screenEnv(scale) {
-    const S = globalThis.AtriumSchAppearance;
+    const S = globalThis.WaffleSchAppearance;
     return {paper: S?.paper || "#ffffff", ink: "#000000", muted: "#4a4a4a", faint: "#c9c9c4", dim: "#000000", dnp: "#c0281e", px: 1 / (scale || 1), sel: accentColor()};
   }
   function paintScreen(c, doc, env0) {
     if (!V()) return;
     const D = drawingData(doc);
-    const canvas = env0.canvas, perf = globalThis.AtriumDiagnostics?.performance, opts = env0.options;
+    const canvas = env0.canvas, perf = globalThis.WaffleDiagnostics?.performance, opts = env0.options;
     const span = perf && canvas?.isConnected && opts && !opts.print && ("reuseBase" in opts || opts.editorPane)
       ? perf.begin("drawing", "draw") : null;
     let ctx;
@@ -786,7 +786,7 @@ globalThis.AtriumDrawing = (() => {
       if (span && !failed) {
         span.ready();
         span.end(!D.sheets.length || canvas.inert || canvas.closest?.("[hidden], [inert]") ||
-          globalThis.AtriumPower?.visible?.() === false || globalThis.document?.visibilityState === "hidden" ? "completed" : "visible");
+          globalThis.WafflePower?.visible?.() === false || globalThis.document?.visibilityState === "hidden" ? "completed" : "visible");
       } else if (failed) span?.end("failed");
     } catch (error) { span?.end("failed"); throw error; }
   }
@@ -826,7 +826,7 @@ globalThis.AtriumDrawing = (() => {
       if (l && l.sheet === sheet.id) { c.setLineDash([]); const h = 6 * px; for (const q of l.points) c.fillRect(q[0] - h / 2, q[1] - h / 2, h, h); }
     }
     c.setLineDash([]);
-    // A placed object settles in: a ring that fades (AtriumMotion; nothing under Animations: Off).
+    // A placed object settles in: a ring that fades (WaffleMotion; nothing under Animations: Off).
     const f = state.flash;
     if (f && sheetOfObject(D, f.kind, f.id) === sheet.id) {
       const b = objectBox(ctx, f.kind, f.id), grow = (1 - f.a) * 2.5;
@@ -887,7 +887,7 @@ globalThis.AtriumDrawing = (() => {
     return q;
   }
   function flash(kind, id) {
-    const M = globalThis.AtriumMotion;
+    const M = globalThis.WaffleMotion;
     state.flash = null;
     if (!M?.animate || !M.enabled?.() || !id) return;
     const f = state.flash = {kind, id, a: 1};
@@ -895,7 +895,7 @@ globalThis.AtriumDrawing = (() => {
   }
 
   // ---------------------------------------------------------------- hit testing
-  const segDist = globalThis.AtriumGeometry.pointSegmentDistance;
+  const segDist = globalThis.WaffleGeometry.pointSegmentDistance;
   function hitTest(ctx, sheet, p, tol) {
     const D = ctx.drawing;
     for (const t of [...D.texts].reverse()) { if (t.sheet !== sheet.id) continue; const b = V().textBox(t); if (p[0] >= b[0] - tol && p[0] <= b[2] + tol && p[1] >= b[1] - tol && p[1] <= b[3] + tol) return {kind: "text", id: t.id}; }
@@ -1226,10 +1226,10 @@ globalThis.AtriumDrawing = (() => {
   }
 
   // ---------------------------------------------------------------- dialogs
-  function el(tag, txt, cls) { return AtriumNavCommon.el(tag, txt, cls); }
+  function el(tag, txt, cls) { return WaffleNavCommon.el(tag, txt, cls); }
   function button(txt, fn, cls) {
     const b = el("button", txt, cls); b.type = "button"; b.onclick = fn;
-    return globalThis.AtriumUI?.button(b, cls === "drawing-remove" ? "danger" : "secondary") ?? b;
+    return globalThis.WaffleUI?.button(b, cls === "drawing-remove" ? "danger" : "secondary") ?? b;
   }
   // A library warning notice (.ui-notice): a status dot and the message, on the warning tint.
   function notice(text) { const n = el("div", null, "ui-notice drawing-warning"), body = el("div", text, "ui-notice-text"), dot = el("span", null, "ui-dot"); n.dataset.tone = dot.dataset.tone = "warning"; n.append(dot, body); return n; }
@@ -1244,7 +1244,7 @@ globalThis.AtriumDrawing = (() => {
     }
     const m = / \(([^()]{1,4})\)$/.exec(label), l = el("label", null, "ui-prop-row");
     control.classList.add("ui-field");
-    l.append(el("span", m ? label.slice(0, m.index) : label), m ? AtriumNavCommon.measure(control, m[1]) : control); return l;
+    l.append(el("span", m ? label.slice(0, m.index) : label), m ? WaffleNavCommon.measure(control, m[1]) : control); return l;
   }
   function modal(title, build, onOk, okText = "Add") {
     const d = el("dialog", null, "work-dialog drawing-dialog"); d.setAttribute("aria-label", title);
@@ -1259,7 +1259,7 @@ globalThis.AtriumDrawing = (() => {
     form.onsubmit = ev => { ev.preventDefault(); try { onOk(get()); d.close(); } catch (e) { status.textContent = e.message || String(e); } };
     d.addEventListener("close", () => d.remove());
     const initialFocus = form.querySelector("textarea, input, select");
-    globalThis.AtriumShell?.adoptDialog?.(d, {title:d.firstElementChild, body:form, actions, initialFocus});
+    globalThis.WaffleShell?.adoptDialog?.(d, {title:d.firstElementChild, body:form, actions, initialFocus});
     document.body.append(d); d.showModal(); initialFocus?.focus();
     return d;
   }
@@ -1283,7 +1283,7 @@ globalThis.AtriumDrawing = (() => {
     });
   }
   function fitTo(doc) {
-    const b = fitBox(doc), N = globalThis.AtriumNavCommon, c = H?.canvas?.(), v = H?.view?.();
+    const b = fitBox(doc), N = globalThis.WaffleNavCommon, c = H?.canvas?.(), v = H?.view?.();
     if (!b || !N?.cameraFor || !c || !v) return;
     v.restoreCamera(N.cameraFor(b, c.clientWidth || 800, c.clientHeight || 600, v.camera(), {margin: .06}));
     H.redraw();
@@ -1343,7 +1343,7 @@ globalThis.AtriumDrawing = (() => {
     "drawing-dim-linear": [["drawing-dim-linear", "Linear Dimension"], ["drawing-dim-radial", "Radial Dimension"], ["drawing-dim-ordinate", "Ordinate Dimension"]],
     "drawing-text": [["drawing-text", "Text"], ["drawing-line", "Line"]]
   };
-  const tr = globalThis.AtriumI18n?.define?.({"drawing.kind": "Drawing"});
+  const tr = globalThis.WaffleI18n?.define?.({"drawing.kind": "Drawing"});
   const kindWord = () => { try { return tr ? tr("drawing.kind") : "Drawing"; } catch { return "Drawing"; } };
   let shellBusy = false, lastKind = [0, 0];
   function shell() {
@@ -1564,7 +1564,7 @@ globalThis.AtriumDrawing = (() => {
 
   // ---------------------------------------------------------------- install
   function install() {
-    const N = globalThis.AtriumNavCommon;
+    const N = globalThis.WaffleNavCommon;
     N?.menuItem?.("place", "drawing-view", "Drawing View…", {scope: "drawing"});
     N?.menuItem?.("place", "drawing-section", "Section View", {scope: "drawing", after: "drawing-view"});
     N?.menuItem?.("place", "drawing-detail", "Detail View", {scope: "drawing", after: "drawing-section"});

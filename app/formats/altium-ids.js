@@ -18,7 +18,7 @@
 //   isDurable(id)         -> true for an "au-" id as the importer made it (no copy suffix)
 //   distinct(results)     -> results, where a document whose ids an earlier one already uses (two
 //                            files of one name in different folders) has all its ids re-derived
-globalThis.AtriumAltiumIds = (() => {
+globalThis.WaffleAltiumIds = (() => {
   // cyrb53: a 53-bit string hash, written in base 36 (11 characters).
   function hash(s) {
     let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
@@ -76,7 +76,7 @@ globalThis.AtriumAltiumIds = (() => {
     return out;
   }
   const isDurable = id => typeof id === "string" && /^au-[0-9a-z]{11}$/.test(id);
-  // Results of AtriumIO.read in file order: a document whose ids collide with an earlier result's
+  // Results of WaffleIO.read in file order: a document whose ids collide with an earlier result's
   // (same file name) gets every id of its result re-derived, "#2", "#3"…, wherever it is referenced.
   function distinct(results) {
     const seen = new Set();

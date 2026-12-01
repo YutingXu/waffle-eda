@@ -1,10 +1,10 @@
 "use strict";
 
 // Build and focus a tool group only after its first explicit opening gesture (active-bar.js).
-// A group comes from GROUPS, from a drawing (AtriumDrawing.toolGroups) or from AtriumBars (bars.js):
+// A group comes from GROUPS, from a drawing (WaffleDrawing.toolGroups) or from WaffleBars (bars.js):
 // a user's own group, the "⋯" overflow, or a provided group such as the notebook's Widgets.
 // Choosing an item runs it and makes it the button's face (sticky flyouts, bars.js).
-globalThis.AtriumActiveBarMenu = (() => {
+globalThis.WaffleActiveBarMenu = (() => {
   // Rows in each tool group: [action, label, scope?]
   const GROUPS = {
     select:[["select", "Select"], ["pan", "Pan"], ["move-object", "Move Object"], ["select-all", "Select All"], ["deselect", "Deselect All"]],
@@ -21,12 +21,12 @@ globalThis.AtriumActiveBarMenu = (() => {
   const kind = () => D.body.dataset.kind || "schematic";
   // The rows of a built-in group for a document kind: [{id, label}].
   function rows(key, k) {
-    const group = GROUPS[key] || (k === "drawing" && G.AtriumDrawing?.toolGroups?.[key]);
+    const group = GROUPS[key] || (k === "drawing" && G.WaffleDrawing?.toolGroups?.[key]);
     return group ? group.filter(([, , scope]) => !scope || scope === k).map(([id, label]) => ({id, label})) : null;
   }
   function close(refocus = true, instant = false) {
     if (!fly) return;
-    const f = fly, surface = G.AtriumSurfaceMotion;
+    const f = fly, surface = G.WaffleSurfaceMotion;
     fly = null;
     if (surface && f.isConnected) surface.popover(f, false, {instant, done:() => f.remove()});
     else f.remove();
@@ -42,21 +42,21 @@ globalThis.AtriumActiveBarMenu = (() => {
     const menu = fly = D.createElement("div"), k = kind();
     menu.id = "active-bar-flyout";
     owner = button; button.setAttribute("aria-expanded", "true"); button.setAttribute("aria-controls", menu.id);
-    const list = G.AtriumBars?.flyout(button, k) ?? rows(button.dataset.toolGroup, k);
+    const list = G.WaffleBars?.flyout(button, k) ?? rows(button.dataset.toolGroup, k);
     Promise.resolve(list).then(items => {
       if (fly !== menu) return;
-      if (!items?.length || !button.isConnected || !button.getClientRects().length || G.AtriumPower?.visible?.() === false) {close(false); return;}
+      if (!items?.length || !button.isConnected || !button.getClientRects().length || G.WafflePower?.visible?.() === false) {close(false); return;}
       show(menu, button, items, k, switching);
-    }, e => { if (fly === menu) { close(false); G.AtriumNavHost?.info(e.message); } });
+    }, e => { if (fly === menu) { close(false); G.WaffleNavHost?.info(e.message); } });
     return menu;
   }
   function run(row) {
     if (row.run) return row.run();
-    if (G.AtriumNavHost) AtriumNavHost.executeKey(row.id); else G.dispatchEvent(new CustomEvent("atrium-command", {detail:row.id}));
+    if (G.WaffleNavHost) WaffleNavHost.executeKey(row.id); else G.dispatchEvent(new CustomEvent("atrium-command", {detail:row.id}));
   }
   function show(fly, button, list, kind, switching) {
-    const C = G.AtriumNavCommon, K = G.AtriumKeymap;
-    fly.className = "nav-menu nav-flyout"; G.AtriumWorkbench?.wholePixels(fly);
+    const C = G.WaffleNavCommon, K = G.WaffleKeymap;
+    fly.className = "nav-menu nav-flyout"; G.WaffleWorkbench?.wholePixels(fly);
     fly.setAttribute("role", "menu");
     fly.setAttribute("aria-label", (button.getAttribute("aria-label") || "Tools") + " tools");
     const items = [];
@@ -72,7 +72,7 @@ globalThis.AtriumActiveBarMenu = (() => {
       }
       b.onclick = () => {
         close();
-        try { run(row); } finally { G.AtriumBars?.choose(button, row, kind); }
+        try { run(row); } finally { G.WaffleBars?.choose(button, row, kind); }
       };
       fly.append(b); items.push(b);
     }
@@ -87,15 +87,15 @@ globalThis.AtriumActiveBarMenu = (() => {
     fly.addEventListener("focusout", e => {if (fly.isConnected && !fly.contains(e.relatedTarget)) close(false);});
     fly.addEventListener("mousedown", e => e.preventDefault());
     (D.getElementById("workbench") || D.body).append(fly);
-    G.AtriumLayer?.watch?.(fly, button, () => { if (fly.isConnected) close(false, true); });
+    G.WaffleLayer?.watch?.(fly, button, () => { if (fly.isConnected) close(false, true); });
     const r = button.getBoundingClientRect(), f = fly.getBoundingClientRect(), up = innerHeight - f.height - 4;
     fly.style.left = Math.max(4, Math.min(r.left, innerWidth - f.width - 4)) + "px";
     // Under the button, or raised to fit; a menu taller than the window hangs from the button and
-    // scrolls, as the other long menus do (AtriumContextMenu.fitMenu, lazy).
+    // scrolls, as the other long menus do (WaffleContextMenu.fitMenu, lazy).
     fly.style.top = (up < 4 ? r.bottom + 4 : Math.min(r.bottom + 4, up)) + "px";
-    const CM = G.AtriumContextMenu;
-    if (CM) CM.fitMenu(fly); else G.AtriumLazy?.need("AtriumContextMenu").then(m => { if (fly.isConnected) m.fitMenu(fly); }, () => {});
-    G.AtriumSurfaceMotion?.popover(fly, true, {instant:switching});
+    const CM = G.WaffleContextMenu;
+    if (CM) CM.fitMenu(fly); else G.WaffleLazy?.need("WaffleContextMenu").then(m => { if (fly.isConnected) m.fitMenu(fly); }, () => {});
+    G.WaffleSurfaceMotion?.popover(fly, true, {instant:switching});
     items[0]?.focus();
   }
   // A flyout closes when a click or focus lands elsewhere, or when its button goes away (a kind

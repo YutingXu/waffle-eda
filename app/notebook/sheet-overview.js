@@ -1,10 +1,10 @@
 "use strict";
 // A read-only document view. Hidden tabs only remember that the project changed.
-globalThis.AtriumSheetOverview = (() => {
-  const G = globalThis, id = "sheet-overview", V = G.AtriumDocViews, M = G.AtriumSheetOverviewModel;
+globalThis.WaffleSheetOverview = (() => {
+  const G = globalThis, id = "sheet-overview", V = G.WaffleDocViews, M = G.WaffleSheetOverviewModel;
   const pageSize = 12, svgNS = "http://www.w3.org/2000/svg";
   const arrows = new Set(["ArrowUp","ArrowDown","ArrowLeft","ArrowRight","Home","End"]);
-  const t = G.AtriumI18n.define({
+  const t = G.WaffleI18n.define({
     "overview.title":"Sheet Overview",
     "overview.diagram":"Sheet diagram",
     "overview.keyboard":"Use the arrow keys to move between sheets and Enter to open a sheet. Tab moves to the connections.",
@@ -32,7 +32,7 @@ globalThis.AtriumSheetOverview = (() => {
     "overview.channelCount":"{count} channels"
   });
 
-  function el(tag, cls, value) { return AtriumNavCommon.classedElement(document, tag, cls, value); }
+  function el(tag, cls, value) { return WaffleNavCommon.classedElement(document, tag, cls, value); }
   function svg(tag, attrs = {}) {
     const n = document.createElementNS(svgNS, tag);
     for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
@@ -62,7 +62,7 @@ globalThis.AtriumSheetOverview = (() => {
     const words = el("span", "sheet-overview-node-words");
     words.append(label);
     if (detail) words.append(el("small", null, detail));
-    b.append(G.AtriumNavCommon.icon("schematic"), words);
+    b.append(G.WaffleNavCommon.icon("schematic"), words);
     if (repeats > 1) b.append(el("span", "sheet-overview-repeat", "×" + repeats));
     if (host.currentId() === node.doc.id) b.setAttribute("aria-current", "true");
     return b;
@@ -118,11 +118,11 @@ globalThis.AtriumSheetOverview = (() => {
     search.type = "search";
     search.placeholder = t("overview.filter");
     search.setAttribute("aria-label", search.placeholder);
-    const searchWrap = G.AtriumUI?.searchField ? G.AtriumUI.searchField(search, {cls: "sheet-overview-search"}) : search;
+    const searchWrap = G.WaffleUI?.searchField ? G.WaffleUI.searchField(search, {cls: "sheet-overview-search"}) : search;
     const list = el("ul", "sheet-overview-list"), empty = el("p", "ui-empty sheet-overview-empty"), footer = el("div", "sheet-overview-pages");
     const previous = button("sheet-overview-prev ui-button", t("overview.previous")), next = button("sheet-overview-next ui-button", t("overview.next"));
     previous.title = t("overview.previous"); next.title = t("overview.next");
-    previous.append(G.AtriumNavCommon.icon("chevron")); next.append(G.AtriumNavCommon.icon("chevron"));
+    previous.append(G.WaffleNavCommon.icon("chevron")); next.append(G.WaffleNavCommon.icon("chevron"));
     const range = el("span"); range.setAttribute("role", "status");
     footer.append(previous, range, next);
     aside.append(heading, searchWrap, list, empty, footer);
@@ -134,8 +134,8 @@ globalThis.AtriumSheetOverview = (() => {
 
     function jumpSheet(node) {
       V.hide(id);
-      G.AtriumCamera.jump(node.doc.id, () => {
-        G.AtriumConnectionPreview.activateInstance(node.doc.id, node.instances.length === 1 ? node.instances[0].id : null);
+      G.WaffleCamera.jump(node.doc.id, () => {
+        G.WaffleConnectionPreview.activateInstance(node.doc.id, node.instances.length === 1 ? node.instances[0].id : null);
         h.canvas()?.focus({preventScroll:true});
       });
     }
@@ -144,7 +144,7 @@ globalThis.AtriumSheetOverview = (() => {
     }
     function jumpLink(link) {
       V.hide(id);
-      G.AtriumConnectionPreview.jump(target(link));
+      G.WaffleConnectionPreview.jump(target(link));
     }
     function emphasize(link, on) {
       for (const n of wireEls.get(link) || []) n.classList.toggle("is-emphasized", on);
@@ -320,10 +320,10 @@ globalThis.AtriumSheetOverview = (() => {
       if (dirty) {
         dirty = false;
         try {
-          const next = G.AtriumHierarchy.compileCached(h.project(), {defs:h.defs()});
+          const next = G.WaffleHierarchy.compileCached(h.project(), {defs:h.defs()});
           if (next !== compiled || wasIncomplete !== incomplete) {
             const focused = nodeButtons.get(chosen) === document.activeElement, old = chosen?.instances[0].id;
-            data = M.build(next, G.AtriumSheetConnections.index(next).nets); compiled = next;
+            data = M.build(next, G.WaffleSheetConnections.index(next).nets); compiled = next;
             projectName.textContent = h.project().name;
             count.textContent = t(incomplete ? (data.sheetCount === 1 ? "overview.loaded.one" : "overview.loaded.many") :
               (data.sheetCount === 1 ? "overview.sheet.one" : "overview.sheet.many"), {count:data.sheetCount});
@@ -381,6 +381,6 @@ globalThis.AtriumSheetOverview = (() => {
     let close = () => {};
     V.open(id, {title:t("overview.title"), icon:"schematic", onClose:() => close(), mount:box => {close = mount(box, host);}});
   }
-  G.AtriumNavCommon.ready(h => h.registerAction(id, () => open(h)));
+  G.WaffleNavCommon.ready(h => h.registerAction(id, () => open(h)));
   return Object.freeze({open});
 })();

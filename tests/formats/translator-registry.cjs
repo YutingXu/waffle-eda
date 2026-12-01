@@ -5,7 +5,7 @@ require("../../app/translator-table.js");
 require("../../app/formats/translator-registry.js");
 require("../../app/formats/translators.js");
 
-const R = AtriumTranslatorRegistry, table = JSON.parse(fs.readFileSync(path.join(app,"translators.json"),"utf8"));
+const R = WaffleTranslatorRegistry, table = JSON.parse(fs.readFileSync(path.join(app,"translators.json"),"utf8"));
 assert.deepEqual(R.list(),table);
 for (const direction of ["import","export"]) {
   const capable = table.filter(row => row[direction]), extensions = [...new Set(capable.flatMap(row => row.extensions))];
@@ -22,7 +22,7 @@ assert.equal(R.get("legacy"),null);
 assert.equal(R.forName("Project.atrium"),null);
 assert.ok(!R.extensions().includes(".atrium"));
 assert.ok(R.isProject("Project.waffle") && R.isProject("Project.zip") && !R.isProject("Project.atrium"));
-assert.throws(()=>AtriumTranslators.export("legacy",{}),/legacy has no export translator/);
+assert.throws(()=>WaffleTranslators.export("legacy",{}),/legacy has no export translator/);
 assert.equal(detect("renamed.xml",fixture("import/demo-eagle.brd")),"eagle");
 assert.equal(detect("renamed.brd",fixture("import/demo.kicad_pcb")),"kicad");
 assert.equal(detect("board geometry",fixture("import/root.kicad_sch")),"kicad");
@@ -39,7 +39,7 @@ assert.ok(R.isLibrary("parts.KICAD_SYM") && R.isProject("power.PrjPcb"));
 assert.equal(R.get("odb").import,false);
 assert.equal(R.get("odb").export,true);
 assert.equal(R.forName("film.gbr"),null);
-assert.throws(()=>AtriumTranslators.export("odb",{}),/Enable ODB\+\+ output in Experimental features/);
-assert.throws(()=>AtriumTranslators.import([{name:"empty.odb",bytes:new Uint8Array()}]),
+assert.throws(()=>WaffleTranslators.export("odb",{}),/Enable ODB\+\+ output in Experimental features/);
+assert.throws(()=>WaffleTranslators.import([{name:"empty.odb",bytes:new Uint8Array()}]),
   {message:R.get("odb").label + " has no import translator."});
 console.log("PASS shared translator discovery, content signatures, filters and unsupported directions");

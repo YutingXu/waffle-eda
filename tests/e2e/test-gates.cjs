@@ -1,6 +1,6 @@
 "use strict";
 // Focused self-test for the PR B E2E gating checks:
-//   1. outputs.ipc2581 (AtriumIPC2581.build + check)
+//   1. outputs.ipc2581 (WaffleIPC2581.build + check)
 //   2. outputs.gerber-x2 (GerberCheck.check(..., {x2: true}))
 //   3. bomCheck (row/total quantities, DNI rows, and MPNs)
 //   4. tests/e2e/run.py worse() and summarise() regression bounds on known-failures.json, the FIXED
@@ -17,7 +17,7 @@ const P = require("./pipeline.cjs");
 
 // 1. outputs.ipc2581
 {
-  const model = AtriumParts.example();
+  const model = WaffleParts.example();
   const board = P.boardOf(model);
   const ok = P.ipc2581Check(model, board);
   assert.equal(ok.ok, true);
@@ -27,14 +27,14 @@ const P = require("./pipeline.cjs");
   assert.ok(ok.result.metric.bytes > 0);
   assert.equal(ok.result.metric.errors, 0);
 
-  const empty = P.ipc2581Check(model, board, {}, {build: () => ({content: ""}), check: AtriumIPC2581.check});
+  const empty = P.ipc2581Check(model, board, {}, {build: () => ({content: ""}), check: WaffleIPC2581.check});
   assert.equal(empty.ok, false);
   assert.equal(empty.result.pass, false);
   assert.equal(empty.result.gating, true);
 
   const corrupt = P.ipc2581Check(model, board, {}, {
     build: () => ({content: "<IPC-2581 revision=\"B\" xmlns=\"http://webstds.ipc.org/2581\"><Bogus/></IPC-2581>"}),
-    check: AtriumIPC2581.check,
+    check: WaffleIPC2581.check,
   });
   assert.equal(corrupt.ok, false);
   assert.equal(corrupt.result.pass, false);
@@ -43,9 +43,9 @@ const P = require("./pipeline.cjs");
 
 // 2. outputs.gerber-x2
 {
-  const model = AtriumParts.example();
+  const model = WaffleParts.example();
   const board = P.boardOf(model);
-  const fab = AtriumFabOutputs.build(model, board.id, {date: new Date("2025-01-01T12:00:00Z"), origin: "auto"});
+  const fab = WaffleFabOutputs.build(model, board.id, {date: new Date("2025-01-01T12:00:00Z"), origin: "auto"});
   const ok = P.gerberX2Check(fab);
   assert.equal(ok.id, "outputs.gerber-x2");
   assert.equal(ok.gating, true);

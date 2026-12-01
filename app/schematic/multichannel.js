@@ -28,12 +28,12 @@
 // other rooms of the same sheet (Altium's Copy Room Formats), as one edit.
 // sheetParts(), ercParts() and netlist() give ECO, ERC, BOM and the netlist the expanded
 // channels. Everything except the dialogs is DOM-free and runs headless.
-globalThis.AtriumMultichannel = (() => {
-  const A = () => globalThis.Atrium, H = () => globalThis.AtriumHierarchy, R = () => globalThis.AtriumRooms;
+globalThis.WaffleMultichannel = (() => {
+  const A = () => globalThis.Waffle, H = () => globalThis.WaffleHierarchy, R = () => globalThis.WaffleRooms;
   const NAMING = {suffix:"Designator then channel (R1_CH1)", index:"Channel index then number (R101, R201)", custom:"Custom template"};
   const natural = new Intl.Collator("en", {numeric:true}).compare;
   const isPart = i => i.kind === "part";
-  const plural = (n, one, many = one + "s") => globalThis.AtriumI18n?.plural?.(n, one, many) ?? n + " " + (n === 1 ? one : many);
+  const plural = (n, one, many = one + "s") => globalThis.WaffleI18n?.plural?.(n, one, many) ?? n + " " + (n === 1 ? one : many);
 
   // ------------------------------------------------------------------ settings
   function settings(project) {
@@ -81,7 +81,7 @@ globalThis.AtriumMultichannel = (() => {
     const tokens = {ref, prefix:m[1], num, num0, gate:m[3], ch:inst.channelLabel || "", path:inst.suffix.slice(1), n:String(n), alpha:alpha(n)};
     return cfg.template.replace(/\{(\w+)\}/g, (x, k) => tokens[k] ?? x);
   }
-  // Called by AtriumHierarchy.instances on its preorder instance list (parents first).
+  // Called by WaffleHierarchy.instances on its preorder instance list (parents first).
   function decorate(project, insts) {
     if (!Array.isArray(insts) || insts.mcDecorated) return insts;
     const cfg = settings(project), byDoc = new Map();
@@ -152,7 +152,7 @@ globalThis.AtriumMultichannel = (() => {
     if (!hasChannels(all)) return null;
     return sheets.flatMap(s => (sheetParts(project, s, {instances:all}) || s.items.filter(isPart)).map(i => ({i, doc:s})));
   }
-  // JSON netlist over every channel (the format of AtriumAPI's netlist, plus channel).
+  // JSON netlist over every channel (the format of WaffleAPI's netlist, plus channel).
   function netlist(project, defs = new Map(project.library.map(d => [d.id, d]))) {
     if (!H() || !hasChannels(instances(project).instances)) return null;
     const hier = H().compile(project, {defs}), insts = decorate(project, hier.instances);
@@ -520,7 +520,7 @@ globalThis.AtriumMultichannel = (() => {
 
   // ------------------------------------------------------------------ dialogs
   let HOST = null;
-  function el(tag, text, cls) { return AtriumNavCommon.el(tag, text, cls); }
+  function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
   function button(parent, text, fn, primary) {const b = el("button", text); b.type = "button"; b.onclick = fn; if (primary) b.classList.add("is-primary"); parent.append(b); return b;}
   // The dialogs' stylesheet loads with the first dialog, not at startup.
   function stylesheet() {
@@ -541,7 +541,7 @@ globalThis.AtriumMultichannel = (() => {
   }
   const boardOf = () => {
     const h = HOST, p = h.project(), d = h.doc();
-    return d.kind === "pcb" ? d : globalThis.Atrium?.preferredDocument?.(p, "pcb", h.currentId?.()) || p.documents.find(x => x.kind === "pcb") || null;
+    return d.kind === "pcb" ? d : globalThis.Waffle?.preferredDocument?.(p, "pcb", h.currentId?.()) || p.documents.find(x => x.kind === "pcb") || null;
   };
   function runSync() {
     const h = HOST, p = h.project(), board = boardOf();
@@ -605,7 +605,7 @@ globalThis.AtriumMultichannel = (() => {
       const plan = runSync(); if (plan) {status.textContent = syncSummary(plan) + (plan.issues.length ? " " + plan.issues.slice(0, 3).join(" ") : ""); paint();}
     }, true);
     d.append(actions);
-    globalThis.AtriumShell?.adoptDialog?.(d, {title:d.firstElementChild, body:[form,preview,table,status], actions});
+    globalThis.WaffleShell?.adoptDialog?.(d, {title:d.firstElementChild, body:[form,preview,table,status], actions});
     paint(); d.showModal();
   }
   function openReplicate() {
@@ -661,7 +661,7 @@ globalThis.AtriumMultichannel = (() => {
       show(p, true); h.info(replicateSummary(p));
     }, true);
     d.append(actions);
-    globalThis.AtriumShell?.adoptDialog?.(d, {title:d.firstElementChild, body:[form,targetsBox,opts,report], actions});
+    globalThis.WaffleShell?.adoptDialog?.(d, {title:d.firstElementChild, body:[form,targetsBox,opts,report], actions});
     targets(); d.showModal();
   }
   const ACTIONS = {"multichannel":() => openManager(), "mc-sync":() => runSync(), "room-replicate":() => openReplicate()};
@@ -671,19 +671,19 @@ globalThis.AtriumMultichannel = (() => {
     for (const [a, f] of Object.entries(ACTIONS)) host.registerAction(a, () => {try {f();} catch (e) {host.info(e.message);}});
     if (installed) return;
     installed = true;
-    const NC = globalThis.AtriumNavCommon;
+    const NC = globalThis.WaffleNavCommon;
     if (NC?.menuItem) {
       NC.menuItem("project", "multichannel", "Multichannel…", {after:"blocks"});
       NC.menuItem("design", "mc-sync", "Update Board from Channels", {separator:true});
       NC.menuItem("design", "room-replicate", "Rooms: Copy Room Formats…", {after:"mc-sync", scope:"pcb"});
     }
-    const K = globalThis.AtriumKeymap;
+    const K = globalThis.WaffleKeymap;
     if (K?.registerCommand) for (const [id, title, cat, key, when] of [["multichannel", "Multichannel…", "Project", null, ""],
       ["mc-sync", "Update board from channels", "Design", "D M U", ""], ["room-replicate", "Copy room formats (replicate layout)…", "Design", "D M C", "pcb"]])
       try {K.registerCommand({id:"multichannel:" + id, title, category:cat, when, action:id, defaultKeys:key ? [key] : []});} catch {}
   }
-  const boot = () => globalThis.AtriumNavCommon?.ready?.(install);
-  if (globalThis.AtriumNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once:true});
+  const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
+  if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once:true});
 
   return {NAMING, settings, validate, store, designator, decorate, instances, channels, chLink, baseLink, virtual, sheetParts, ercParts, netlist,
     ecoRooms, syncPlan, applySync, renameChannels, syncSummary, replicatePlan, applyReplicate, replicateSummary, replicateIssues, install};

@@ -1,7 +1,7 @@
 "use strict";
-if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
 // Bound extension responses and present them in the palette only after the user opens it.
-globalThis.AtriumExtensionPaletteView = Object.freeze({
+globalThis.WaffleExtensionPaletteView = Object.freeze({
   create({records,host,palette,evaluateMath,id,plain,bounded}) {
     const starts = new Map();
     const generations = new WeakMap();
@@ -16,7 +16,7 @@ globalThis.AtriumExtensionPaletteView = Object.freeze({
     const list = (v, n, map) => Array.isArray(v) ? v.slice(0, n).map(map).filter(Boolean) : [];
     function image(value) {
       if (value?.kind !== "png") return null;
-      const data = globalThis.AtriumBase64.pngDataUri(value.data, {maxLength: 88000, maxSide: 512});
+      const data = globalThis.WaffleBase64.pngDataUri(value.data, {maxLength: 88000, maxSide: 512});
       return data ? {kind: "png", data, alt: text(value.alt)} : null;
     }
     function itemModel(v) {

@@ -5,9 +5,9 @@ const {menu} = require("./browser.cjs");
 
 async function print(page) {
   const built = await page.evaluate(async () => {
-    await AtriumLazy.need(["AtriumPrint", "AtriumOutputJobs"]);
-    const h = AtriumNavHost, p = h.project(), d = h.doc(), print = AtriumPrint;
-    const box = AtriumSchAppearance.drawingBounds(d, h.defs());
+    await WaffleLazy.need(["WafflePrint", "WaffleOutputJobs"]);
+    const h = WaffleNavHost, p = h.project(), d = h.doc(), print = WafflePrint;
+    const box = WaffleSchAppearance.drawingBounds(d, h.defs());
     const scale = Math.max(.4, 345 / Math.max(box[2] - box[0], box[3] - box[1]));
     const options = {documents: [d.id], paper: "A4", infiniteScale: scale};
     const pdfPages = bytes => {
@@ -19,7 +19,7 @@ async function print(page) {
     const checks = cases.map(infiniteLayout => {
       const each = {...options, infiniteLayout};
       const r = print.build(p, each);
-      const o = AtriumOutputJobs.run(p, {name: "QA schematic PDF", folder: "qa", outputs: [{kind: "pdf", options: each}]});
+      const o = WaffleOutputJobs.run(p, {name: "QA schematic PDF", folder: "qa", outputs: [{kind: "pdf", options: each}]});
       const file = o.files.find(f => f.name.endsWith(".pdf"));
       return {pages: r.pages.length, pdf: pdfPages(r.bytes()), output: file ? pdfPages(file.data) : 0,
         overlap: r.notes.some(n => /6 mm overlap/.test(n))
@@ -57,32 +57,32 @@ async function print(page) {
 
 async function exportDrawing(page, oversized) {
   const result = await page.evaluate(async oversized => {
-    await AtriumLazy.need(["AtriumAltiumExport", "AtriumKiCad", "AtriumSexpr", "AtriumFrameConversion", "AtriumTranslatorClient"]);
-    const h = AtriumNavHost, p = h.project(), d = h.doc(), S = AtriumSchematicOutput;
-    const box = Atrium.bounds(d.items.flatMap(i => Atrium.itemPoints(i, h.defs().get(i.def), d.kind)));
-    const k = AtriumKiCadSchematic.exportSheet(p, d.id);
-    const [kind, width, height] = AtriumSexpr.one(AtriumSexpr.parse(k.content), "paper").slice(1);
-    const a = AtriumAltiumExport.exportSchematic(p, d.id);
+    await WaffleLazy.need(["WaffleAltiumExport", "WaffleKiCad", "WaffleSexpr", "WaffleFrameConversion", "WaffleTranslatorClient"]);
+    const h = WaffleNavHost, p = h.project(), d = h.doc(), S = WaffleSchematicOutput;
+    const box = Waffle.bounds(d.items.flatMap(i => Waffle.itemPoints(i, h.defs().get(i.def), d.kind)));
+    const k = WaffleKiCadSchematic.exportSheet(p, d.id);
+    const [kind, width, height] = WaffleSexpr.one(WaffleSexpr.parse(k.content), "paper").slice(1);
+    const a = WaffleAltiumExport.exportSchematic(p, d.id);
     const drawing = a.content.split(/\r?\n/).find(line => line.includes("|RECORD=31|"));
     const fields = Object.fromEntries(drawing.split("|").slice(1).map(field => field.split("=")));
     const covers = (width, height, maximum) =>
       width <= maximum && height <= maximum && width >= box[2] - box[0] - .001 && height >= box[3] - box[1] - .001;
     let split = null;
     if (oversized) {
-      const test = Atrium.project("Oversized public export check", []);
+      const test = Waffle.project("Oversized public export check", []);
       const doc = test.documents[0];
       doc.sheet = {infinite: true, titleBlock: "none"};
       for (const [k, x] of [10, 4200].entries()) {
-        doc.items.push(AtriumSchObjects.make("frame", [x - 3, 7], {text: "Export frame " + (k + 1), w: 40, h: 24}),
-          {id: Atrium.id(), kind: "wire", points: [[x, 12], [x + 11, 12]]},
-          {id: Atrium.id(), kind: "netlabel", text: "SOURCE_" + (k + 1), x, y: 12});
+        doc.items.push(WaffleSchObjects.make("frame", [x - 3, 7], {text: "Export frame " + (k + 1), w: 40, h: 24}),
+          {id: Waffle.id(), kind: "wire", points: [[x, 12], [x + 11, 12]]},
+          {id: Waffle.id(), kind: "netlabel", text: "SOURCE_" + (k + 1), x, y: 12});
       }
       split = await Promise.all(["altium", "kicad"].map(async format => {
         let asks = false;
         const options = {scope:"document",documentId:doc.id};
-        try { await AtriumTranslatorClient.export(format,test,options); } catch (error) { asks = /one sheet per frame/i.test(error.message); }
+        try { await WaffleTranslatorClient.export(format,test,options); } catch (error) { asks = /one sheet per frame/i.test(error.message); }
         const original = JSON.stringify(test);
-        const result = await AtriumTranslatorClient.export(format,test,{...options,pageMode:"frames"});
+        const result = await WaffleTranslatorClient.export(format,test,{...options,pageMode:"frames"});
         return {asks, children: result.files.filter(f => /\.(SchDoc|kicad_sch)$/i.test(f.name)).length - 1,
           unchanged: JSON.stringify(test) === original, report: result.report.notes.some(n => /one sheet per frame/i.test(n))};
       }));

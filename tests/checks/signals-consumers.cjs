@@ -4,7 +4,7 @@
 // declared stages reach the router and the length manager; legacy name pairs stay suggestions.
 const assert = require("node:assert/strict");
 for (const f of ["model", "net-intent", "query", "stackup", "rules", "signals", "timing-vision", "xsignals", "length-tuning", "router", "diffpair"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
-const S = AtriumSignals, DP = AtriumDiffPair, L = AtriumLength, X = AtriumXSignals;
+const S = WaffleSignals, DP = WaffleDiffPair, L = WaffleLength, X = WaffleXSignals;
 const part = (ref, pinNets, extra = {}) => ({id: "p-" + ref, kind: "part", ref, def: "d", value: "", x: 0, y: 0, pinNets, ...extra});
 const ic = (ref, nets) => part(ref, Object.fromEntries(nets.map((n, i) => [String(i + 1), n])));
 function setup() {

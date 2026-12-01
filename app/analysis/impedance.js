@@ -41,7 +41,7 @@
 // models above (includes edge current crowding; smooth copper unless
 // `rough` gives an rms roughness, Hammerstad-Jensen factor); dielectric loss
 // from Df (Pozar 3.198, 3.30). Treat them as estimates (+/-20 %).
-globalThis.AtriumImpedance = (() => {
+globalThis.WaffleImpedance = (() => {
   const PI = Math.PI, ETA0 = 376.730313, C0 = 299.792458 /* mm/ns */, MU0 = 4e-7 * PI, SIGMA_CU = 5.8e7;
   const PS_PER_MM = 1000 / C0;
   const finite = Number.isFinite;
@@ -457,7 +457,7 @@ globalThis.AtriumImpedance = (() => {
   // The one εeff and delay (ps/mm) fallback, for a layer whose stack-up cannot be solved (no stack,
   // no reference plane): the quasi-static microstrip model above for an outer layer (w over h, default
   // 0.15 mm over 0.2 mm, 35 µm copper), εr itself for an inner layer; εr defaults to 4.2, as span()
-  // does with no dielectric. AtriumStackup.delay uses it, so length-tuning, timing-vision, the
+  // does with no dielectric. WaffleStackup.delay uses it, so length-tuning, timing-vision, the
   // Constraint Manager and via-fence give the same delay for the same layer.
   function delayFallback({outer = true, w = 0.15, h = 0.2, t = 0.035, er = 4.2} = {}) {
     const ee = outer ? microstrip(w > 0 ? w : 0.15, h > 0 ? h : 0.2, t >= 0 ? t : 0.035, er >= 1 ? er : 4.2).ee : er >= 1 ? er : 4.2;

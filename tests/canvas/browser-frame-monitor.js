@@ -12,14 +12,14 @@ module.exports = async function frameMonitor(browser, screenshot) {
   page.setDefaultTimeout(6000);
   try {
     await page.clock.install();
-    // Measure the sampler before AtriumIdle wraps the clock. Canvas draws are
+    // Measure the sampler before WaffleIdle wraps the clock. Canvas draws are
     // counted separately by observing the editor's real view rather than the HUD.
     await page.addInitScript(() => {
       const raf = window.requestAnimationFrame.bind(window), caf = window.cancelAnimationFrame.bind(window);
       const pending = new Set(), work = {callbacks: 0, draws: 0, journalMarks: 0, pending};
       window.__frameMonitorWork = work;
       let undoStore;
-      Object.defineProperty(window, "AtriumUndoStore", {
+      Object.defineProperty(window, "WaffleUndoStore", {
         configurable: true,
         get: () => undoStore,
         set(store) {
@@ -48,12 +48,12 @@ module.exports = async function frameMonitor(browser, screenshot) {
       return {callbacks, draws, pending: pending.size, traced: Boolean(globalThis.__waffleFrameTrace)};
     });
     await page.evaluate(() => {
-      const view = AtriumNavHost.view(), render = view.render;
+      const view = WaffleNavHost.view(), render = view.render;
       view.render = (...args) => { window.__frameMonitorWork.draws++; return render(...args); };
     });
     const {callbacks, pending, traced} = await work();
     assert.deepEqual({callbacks, pending, traced}, {callbacks: 0, pending: 0, traced: false});
-    assert.equal(await page.evaluate(() => AtriumDiagnostics.performance), null, "starting the editor does not start a performance capture");
+    assert.equal(await page.evaluate(() => WaffleDiagnostics.performance), null, "starting the editor does not start a performance capture");
 
     const toggle = page.locator('[data-action="frame-monitor"]');
     const hud = page.locator("#frame-monitor");
@@ -64,22 +64,22 @@ module.exports = async function frameMonitor(browser, screenshot) {
       await page.keyboard.press("ArrowDown");
       assert.equal(await toggle.evaluate(node => node === document.activeElement), true, "keyboard can reach the Help submenu toggle");
     };
-    await page.evaluate(() => AtriumLazy.need("AtriumUndoStore").then(() => undefined));
+    await page.evaluate(() => WaffleLazy.need("WaffleUndoStore").then(() => undefined));
     // Opening the demo initializes its Undo shadow on idle and advances the library version.
-    await page.waitForFunction(() => AtriumUndoStore.stats().shadow > 0);
+    await page.waitForFunction(() => WaffleUndoStore.stats().shadow > 0);
     assert.deepEqual(requests, [], "the monitor stays cold during ordinary startup");
-    assert.equal(await page.evaluate(() => !!globalThis.AtriumPerformanceDiagnostics), false, "the recorder also stays cold");
+    assert.equal(await page.evaluate(() => !!globalThis.WafflePerformanceDiagnostics), false, "the recorder also stays cold");
     await openMenu();
     const editState = () => page.evaluate(() => {
-      const {history, future} = AtriumNavHost.undoSteps();
-      return {marks: window.__frameMonitorWork.journalMarks, version: AtriumUndoStore.libraryVersion(),
-        undo: history.length, redo: future.length, revision: AtriumNavHost.revision(), dirty: AtriumNavHost.isDirty()};
+      const {history, future} = WaffleNavHost.undoSteps();
+      return {marks: window.__frameMonitorWork.journalMarks, version: WaffleUndoStore.libraryVersion(),
+        undo: history.length, redo: future.length, revision: WaffleNavHost.revision(), dirty: WaffleNavHost.isDirty()};
     });
     const beforeOpen = await editState();
     await page.keyboard.press("Enter");
     await hud.waitFor();
     assert.deepEqual(await editState(), beforeOpen, "opening the Frame Monitor leaves the edit journal untouched");
-    assert.equal(await page.evaluate(() => AtriumDiagnostics.performanceSnapshot().recording), true);
+    assert.equal(await page.evaluate(() => WaffleDiagnostics.performanceSnapshot().recording), true);
     assert.equal(await toggle.getAttribute("aria-checked"), "true");
     assert.equal(await hud.getByRole("button", {name: "Close", exact: true}).evaluate(node => node === document.activeElement), true);
     assert.equal(await page.locator("dialog:modal").count(), 0, "the canvas stays usable");
@@ -100,7 +100,7 @@ module.exports = async function frameMonitor(browser, screenshot) {
 
     // A completed background operation appears through a shared QA lease while the clock is parked.
     const parkedFrame = await page.evaluate(() => {
-      const D = AtriumDiagnostics;
+      const D = WaffleDiagnostics;
       const probe = window.__frameMonitorWork;
       probe.qa = D.startPerformance();
       probe.span = D.performance.queue("routing", "compute");
@@ -114,15 +114,15 @@ module.exports = async function frameMonitor(browser, screenshot) {
     const operation = hud.locator(".ui-prop-row", {hasText: "Routing · Compute"});
     await operation.waitFor();
     const columns = await page.evaluate(() => {
-      const row = AtriumDiagnostics.performanceSnapshot().rows.find(row => row.component === "routing" && row.operation === "compute");
-      const format = new Intl.NumberFormat(AtriumI18n.locale(), {maximumFractionDigits: 1});
+      const row = WaffleDiagnostics.performanceSnapshot().rows.find(row => row.component === "routing" && row.operation === "compute");
+      const format = new Intl.NumberFormat(WaffleI18n.locale(), {maximumFractionDigits: 1});
       return [row.queueP95, row.runP95, row.endToEndP95].map(value => format.format(value)).join(" / ");
     });
     await page.waitForFunction(expected => document.querySelector("#frame-monitor .ui-section")
       ?.textContent.includes(expected), columns);
     assert.equal(await operation.locator(".ui-prop-value").textContent(), columns);
     assert.equal(await hud.getAttribute("data-state"), "idle", "operation updates preserve the legacy sampled frame window");
-    assert.deepEqual(await page.evaluate(() => AtriumDiagnostics.performanceSnapshot().frame), parkedFrame,
+    assert.deepEqual(await page.evaluate(() => WaffleDiagnostics.performanceSnapshot().frame), parkedFrame,
       "a passive activity refresh does not add a frame sample");
 
     // Actual editor work wakes the monitor and updates its rows.
@@ -135,12 +135,12 @@ module.exports = async function frameMonitor(browser, screenshot) {
       return /ms p95/.test(row?.textContent) && draws > parked.draws && callbacks > parked.callbacks;
     }, parked);
     const samples = await page.evaluate(async () => {
-      const recover = await AtriumLazy.need("AtriumRecover");
-      const D = AtriumDiagnostics, exact = D.performanceSnapshot().frame;
+      const recover = await WaffleLazy.need("WaffleRecover");
+      const D = WaffleDiagnostics, exact = D.performanceSnapshot().frame;
       const shared = D.performanceSnapshot({shareable: true});
       const row = [...document.querySelectorAll("#frame-monitor .ui-prop-row")]
         .find(node => node.firstElementChild.textContent === "Canvas draw CPU");
-      const format = new Intl.NumberFormat(AtriumI18n.locale(), {maximumFractionDigits: 1});
+      const format = new Intl.NumberFormat(WaffleI18n.locale(), {maximumFractionDigits: 1});
       const shown = row.lastElementChild.textContent;
       const report = JSON.parse(await recover.report()).performance;
       return {exact, shown, formatted: format.format(exact.drawCpuP95) + " ms p95", shared, report};
@@ -154,8 +154,8 @@ module.exports = async function frameMonitor(browser, screenshot) {
     ], Object.values(samples.shared.frame), "the five legacy report aliases come from the shared frame");
     if (screenshot) await page.screenshot({path: screenshot});
     const previousFrame = await page.evaluate(() => {
-      const frame = AtriumDiagnostics.performanceSnapshot().frame;
-      AtriumPower.host({occluded: true});
+      const frame = WaffleDiagnostics.performanceSnapshot().frame;
+      WafflePower.host({occluded: true});
       return frame;
     });
     await page.waitForFunction(() => document.querySelector("#frame-monitor").dataset.state === "paused");
@@ -164,19 +164,19 @@ module.exports = async function frameMonitor(browser, screenshot) {
     assert.equal(hidden.traced, false);
     await page.clock.runFor(300);
     assert.deepEqual(await work(), hidden, "a hidden window schedules no sampler callbacks or redraws");
-    assert.deepEqual(await page.evaluate(() => AtriumDiagnostics.performanceSnapshot().frame), previousFrame,
+    assert.deepEqual(await page.evaluate(() => WaffleDiagnostics.performanceSnapshot().frame), previousFrame,
       "hiding preserves the last sampled frame while QA is recording");
 
     const resumed = await page.evaluate(() => {
-      AtriumPower.host({occluded: false});
-      const D = AtriumDiagnostics, panel = document.querySelector("#frame-monitor");
+      WafflePower.host({occluded: false});
+      const D = WaffleDiagnostics, panel = document.querySelector("#frame-monitor");
       return {state: panel.dataset.state, exact: D.performanceSnapshot().frame,
         shared: D.performanceSnapshot({shareable: true}).frame};
     });
     assert.deepEqual(resumed, {state: "measuring", exact: undefined, shared: undefined},
       "a fresh visible sampling window must start without stale metrics in either projection");
     await page.mouse.wheel(0, 120);
-    await page.waitForFunction(() => Number.isFinite(AtriumDiagnostics.performanceSnapshot().frame?.drawCpuP95));
+    await page.waitForFunction(() => Number.isFinite(WaffleDiagnostics.performanceSnapshot().frame?.drawCpuP95));
     await hud.getByRole("button", {name: "Close", exact: true}).press("Escape");
     await hud.waitFor({state: "detached"});
     assert.equal(await toggle.getAttribute("aria-checked"), "false");
@@ -184,7 +184,7 @@ module.exports = async function frameMonitor(browser, screenshot) {
     assert.equal(closed.pending, 0);
     assert.equal(closed.traced, false);
     const afterClose = await page.evaluate(() => {
-      const D = AtriumDiagnostics, retained = D.performanceSnapshot();
+      const D = WaffleDiagnostics, retained = D.performanceSnapshot();
       D.performance.begin("routing", "compute").end();
       window.__frameMonitorWork.qa.stop();
       const stopped = D.performance === null, keptFrame = D.performanceSnapshot().frame;
@@ -214,7 +214,7 @@ module.exports = async function frameMonitor(browser, screenshot) {
     assert.deepEqual(await editState(), beforeToggle, "reopening and closing the monitor preserve the edit journal");
     assert.equal(requests.length, 1, "reopening reuses the lazily loaded monitor");
 
-    await page.evaluate(() => AtriumI18n.setLocale("en-XA"));
+    await page.evaluate(() => WaffleI18n.setLocale("en-XA"));
     await openMenu();
     assert.notEqual(await toggle.textContent(), "Frame Monitor", "the Help command is translated");
     await page.keyboard.press("Enter");
@@ -224,7 +224,7 @@ module.exports = async function frameMonitor(browser, screenshot) {
     await hud.getByRole("button").press("Escape");
     await hud.waitFor({state: "detached"});
     const rollback = await page.evaluate(() => {
-      const host = AtriumNavHost, title = host.doc().name;
+      const host = WaffleNavHost, title = host.doc().name;
       const failure = new Error("rollback witness");
       host.registerAction("frame-monitor-test-edit", () => {
         host.doc().name = "Partial board edit";

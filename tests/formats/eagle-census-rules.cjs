@@ -9,7 +9,7 @@ require("../e2e/modules.cjs").load(root);
 const Census = require("../e2e/census-eagle.cjs");
 
 const FIXTURES = Object.fromEntries(Census.FIXTURES.map(f => [f.id, f.files.map(p => ({name: path.basename(p), bytes: new Uint8Array(fs.readFileSync(path.join(root, p)))}))]));
-const imported = Object.fromEntries(Object.entries(FIXTURES).map(([id, files]) => [id, AtriumTranslators.import(files, {name: id, source_rules: "use"})]));
+const imported = Object.fromEntries(Object.entries(FIXTURES).map(([id, files]) => [id, WaffleTranslators.import(files, {name: id, source_rules: "use"})]));
 const rowsOf = (id, result) => new Map(Census.account(Census.census(FIXTURES[id]), result, FIXTURES[id]).map(r => [r.id, r]));
 const clone = v => JSON.parse(JSON.stringify(v));
 

@@ -83,7 +83,7 @@ async function checkButtonHover(page, theme, failures) {
       const rest = await buttonFace(button);
       await button.hover();
       const hover = await buttonFace(button);
-      const ratio = await page.evaluate(([a, b]) => AtriumTheme.color.contrast(a, b), [rest.fill, hover.fill]);
+      const ratio = await page.evaluate(([a, b]) => WaffleTheme.color.contrast(a, b), [rest.fill, hover.fill]);
       const label = theme + " " + name;
       if ([...rest.durations, ...hover.durations].some(time => time !== "0.113s"))
         failures.push(label + " hover and press must use --motion-instant (" + hover.durations.join(", ") + ")");
@@ -99,9 +99,9 @@ async function checkButtonHover(page, theme, failures) {
           failures.push(label + " border changed on press");
         if (pressed.durations.some(time => time !== "0.113s"))
           failures.push(label + " press must use --motion-instant");
-        if (await page.evaluate(({fill, ink}) => AtriumTheme.color.contrast(fill, ink) < 4.5, pressed))
+        if (await page.evaluate(({fill, ink}) => WaffleTheme.color.contrast(fill, ink) < 4.5, pressed))
           failures.push(label + " pressed label does not meet 4.5:1 contrast");
-        if (name === "Pressed" && await page.evaluate(([a, b]) => AtriumTheme.color.contrast(a, b), [rest.fill, pressed.fill]) <= ratio)
+        if (name === "Pressed" && await page.evaluate(([a, b]) => WaffleTheme.color.contrast(a, b), [rest.fill, pressed.fill]) <= ratio)
           failures.push(label + " press must deepen the selected button's fill");
       }
     }
@@ -133,14 +133,14 @@ async function checkCustomButtonHover(browser, failures) {
     await open(page, profile);
     for (const [preset, accent, name] of [["light", "#000000", "Primary"], ["dark", "#ffd900", "Primary"], ["dark", "#ffd900", "Pressed"]]) {
       await page.mouse.move(4, 4);
-      await page.evaluate(([preset, accent]) => AtriumTheme.set({preset, accent}, {persist:false}), [preset, accent]);
+      await page.evaluate(([preset, accent]) => WaffleTheme.set({preset, accent}, {persist:false}), [preset, accent]);
       const button = page.locator("#ui-button").getByRole("button", {name, exact:true});
       const rest = await buttonFace(button);
       await button.hover();
       const hover = await buttonFace(button);
       const [step, readability] = await page.evaluate(([rest, hover]) => [
-        AtriumTheme.color.contrast(rest.fill, hover.fill),
-        AtriumTheme.color.contrast(hover.ink, hover.fill)
+        WaffleTheme.color.contrast(rest.fill, hover.fill),
+        WaffleTheme.color.contrast(hover.ink, hover.fill)
       ], [rest, hover]);
       const label = preset + " " + accent + " " + name;
       if (step < 1.12) failures.push(label + " hover fill changes by only " + step.toFixed(2) + ":1");
@@ -148,7 +148,7 @@ async function checkCustomButtonHover(browser, failures) {
       const pressed = await pressedFace(page, button);
       if (pressed.fill === hover.fill || pressed.fill === rest.fill)
         failures.push(label + " needs a distinct pressed fill");
-      if (await page.evaluate(({fill, ink}) => AtriumTheme.color.contrast(fill, ink) < 4.5, pressed))
+      if (await page.evaluate(({fill, ink}) => WaffleTheme.color.contrast(fill, ink) < 4.5, pressed))
         failures.push(label + " pressed label does not meet 4.5:1 contrast");
     }
   } finally {
@@ -166,7 +166,7 @@ async function checkToggleMotion(browser, failures) {
   await efficiencyOff(page);
   try {
     await open(page, profile);
-    await page.evaluate(() => AtriumLazy.need("AtriumMotionUI"));
+    await page.evaluate(() => WaffleLazy.need("WaffleMotionUI"));
     await page.evaluate(() => {
       // A computed inset() keeps calc(100% - Npx) for the right edge; % is of the clipped box's width.
       const inset = (css, width) => {

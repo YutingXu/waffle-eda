@@ -7,7 +7,7 @@ function harness() {
   const afterFrame = [], idleCalls = new Map();
   let visible = true, id = 0, paintRequests = 0, now = 0;
   const deadline = {timeRemaining: () => 8};
-  const pipeline = AtriumEditPipeline.create({
+  const pipeline = WaffleEditPipeline.create({
     afterFrame(callback) {paintRequests++; afterFrame.push(callback);},
     idle(callback) {idleCalls.set(++id, callback); return id;},
     cancel: handle => idleCalls.delete(handle)
@@ -27,7 +27,7 @@ function harness() {
 // or the frame consuming the job first must never dispatch it twice.
 {
   const frames = [], turns = [], ran = [];
-  const p = AtriumEditPipeline.create({afterFrame: fn => frames.push(fn)}, () => true, fn => turns.push(fn));
+  const p = WaffleEditPipeline.create({afterFrame: fn => frames.push(fn)}, () => true, fn => turns.push(fn));
   const worker = label => p.stage("pours", "viewport", () => ran.push(label), {short:true, dispatchWorker:true});
   worker("obsolete");
   p.supersede();
@@ -170,7 +170,7 @@ for (const [contactTime, projectionTime, firstTurn, secondTurn] of [
 }
 
 {
-  const h = harness(), p = h.pipeline, U = AtriumUndoStore;
+  const h = harness(), p = h.pipeline, U = WaffleUndoStore;
   const doc = {id:"board", items:[{id:"first", x:0}, {id:"second", x:0}]};
   const project = {documents:[doc]};
   U.mark(project);
@@ -232,7 +232,7 @@ for (const [contactTime, projectionTime, firstTurn, secondTurn] of [
 
 {
   require("../../app/checks/diagnostics.js");
-  const diagnostics = globalThis.AtriumDiagnostics, capture = diagnostics.startPerformance();
+  const diagnostics = globalThis.WaffleDiagnostics, capture = diagnostics.startPerformance();
   const h = harness(), p = h.pipeline, called = [];
   const cancel = p.stage("pours", "private-board", () => assert.fail("cancelled callback ran"));
   cancel.cancel();

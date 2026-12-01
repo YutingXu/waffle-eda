@@ -14,8 +14,8 @@ require("../../app/pcb/timing-vision.js");
 require("../../app/pcb/length-tuning.js");
 require("../../app/checks/dfa.js");
 require("../../app/checks/constraints.js");
-const T = globalThis.AtriumTiming, L = globalThis.AtriumLength, R = globalThis.AtriumRules, A = globalThis.Atrium, CM = globalThis.AtriumConstraints;
-const selectScope = AtriumDesignQueryRecord.selector;
+const T = globalThis.WaffleTiming, L = globalThis.WaffleLength, R = globalThis.WaffleRules, A = globalThis.Waffle, CM = globalThis.WaffleConstraints;
+const selectScope = WaffleDesignQueryRecord.selector;
 const close = (a, b, eps, msg) => assert.ok(Math.abs(a - b) <= eps, (msg || "") + " " + a + " vs " + b);
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -65,8 +65,8 @@ test("net delay follows the layer mix and counts vias with the via model", () =>
   close(t.delay, want, 0.05, "delay");
   close(T.netDelay(b, defs, "S"), t.delay, 1e-9);
   // Without the length engine the fallback agrees on the same simple net.
-  const save = globalThis.AtriumLength; globalThis.AtriumLength = undefined;
-  try { close(T.netTiming(b, defs, "S").delay, want, .3, "fallback"); } finally { globalThis.AtriumLength = save; }
+  const save = globalThis.WaffleLength; globalThis.WaffleLength = undefined;
+  try { close(T.netTiming(b, defs, "S").delay, want, .3, "fallback"); } finally { globalThis.WaffleLength = save; }
   // speed and lengthFor invert each other.
   const target = t.delay + 30, len = T.lengthFor(b, defs, "S", target);
   close(t.length + (target - t.delay) / T.speedOf(b, defs, "S"), len, 1e-9);
@@ -213,8 +213,8 @@ test("Constraint Manager: delay min/max columns, delay matches DRC", () => {
 
 test("concrete net scopes agree in DRC, Timing Vision, the tuner and the Constraint Manager", () => {
   const b = board([...line("A", 0, 20), ...line("B", 3, 30), ...line("C", 6, 25)]);
-  const project = AtriumSignals.attach({documents: [b], library: [...defs.values()]});
-  const query = AtriumDesignQueryRecord.create;
+  const project = WaffleSignals.attach({documents: [b], library: [...defs.values()]});
+  const query = WaffleDesignQueryRecord.create;
   R.store(b, project, rules([
     rule("length", "Run", {min: 24, max: 26, scope: query('net where name = "A"')}),
     rule("delay", "Clock", {min: 230, max: 240, scope: query('net where name = "B" and length > 25 mm')})

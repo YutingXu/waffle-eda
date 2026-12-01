@@ -4,8 +4,8 @@
 const assert = require("node:assert/strict");
 for (const file of ["model", "parts", "board-shape", "sch-objects", "hierarchy", "waivers", "net-intent", "signals", "diff", "project-history-summary"])
   require(require("../support/app-source-paths.cjs").appFile(file + ".js"));
-const S = AtriumHistorySummary, A = Atrium;
-const old = AtriumParts.example();
+const S = WaffleHistorySummary, A = Waffle;
+const old = WaffleParts.example();
 const fresh = A.clone(old), pcb = fresh.documents[1], sheet = fresh.documents[0];
 sheet.items[0].value = "Replacement";
 for (const [i, x] of [0, 100].entries()) {
@@ -14,7 +14,7 @@ for (const [i, x] of [0, 100].entries()) {
 }
 const text = p => JSON.stringify(p);
 const r = S.fromProjects(old, fresh);
-assert.deepEqual(r.counts, AtriumDiff.compare(old, fresh).summary.bySeverity);
+assert.deepEqual(r.counts, WaffleDiff.compare(old, fresh).summary.bySeverity);
 assert.match(r.text, /2 tracks rerouted/);
 assert.match(r.text, /Replacement/);
 const firstOnly = S.fromProjects(old, fresh, 0);
@@ -35,7 +35,7 @@ assert.ok(library.regions.some(x => x.kind === "pcb" && x.before.changed !== x.a
 assert.deepEqual(S.fromProjects(old, old), S.unchanged());
 assert.ok(S.fromProjects(null, old).regions.every(x => !x.before && x.after));
 assert.ok(S.fromProjects(old, null).regions.every(x => x.before && !x.after));
-const report = (header, before, after) => JSON.parse(AtriumProjectHistoryReport(text(header), before, after));
+const report = (header, before, after) => JSON.parse(WaffleProjectHistoryReport(text(header), before, after));
 const manifest = {before: "a", after: "b", nativeFolder: true};
 assert.deepEqual(report(manifest, text(old), text(fresh)), r);
 assert.match(report(manifest, text(old), text(old)).text, /Saved files changed/);
@@ -61,8 +61,8 @@ console.log("PASS design counts, representative geometry, ordered blob pairs, ab
   for (const n of [1, 2]) board.items.push({kind: "part", id: "sw" + n, def: "switch", ref: "SW" + n, value: "MX", x: 10*n, y: 0, angle: 0, layer: "Top", link: "switch" + n, pinNets: {}});
   const moved = A.clone(base);
   moved.library[0].footprint.shapes.reverse();
-  assert.equal(AtriumDiff.compare(base, moved).summary.total, 0);
-  assert.ok(AtriumDiff.compare(base, moved, {ignoreOrder:false}).summary.total);
+  assert.equal(WaffleDiff.compare(base, moved).summary.total, 0);
+  assert.ok(WaffleDiff.compare(base, moved, {ignoreOrder:false}).summary.total);
   const variant = A.clone(moved.library[0]);
   variant.id = "angled";
   variant.footprint.shapes.find(s=>s.kind==="text").angle = 90;
@@ -92,7 +92,7 @@ console.log("PASS design counts, representative geometry, ordered blob pairs, ab
   for (const duplicate of [false, true]) {
     const before = design(["a", "b"], duplicate), after = A.clone(before);
     after.documents[1].items.forEach((i, k) => { i.id = "new"+k; i.points = i.points.map(([x,y])=>[x+45,y]); i.net = "CHANGED"; });
-    const c = AtriumDiff.compare(before, after).changes;
+    const c = WaffleDiff.compare(before, after).changes;
     assert.equal(c.filter(x=>x.kind === "track.moved").length, duplicate ? 0 : 2);
     assert.equal(c.filter(x=>x.kind === "track.added").length, duplicate ? 2 : 0);
     assert.equal(c.filter(x=>x.kind === "track.removed").length, duplicate ? 2 : 0);
@@ -121,7 +121,7 @@ console.log("PASS design counts, representative geometry, ordered blob pairs, ab
     assert.equal(tile.after.changed.split("M").length-1,2);
     assert.notEqual(tile.before.changed,tile.after.changed);
   }
-  const a = A.clone(base), d = a.documents[1], B = AtriumBoardShape;
+  const a = A.clone(base), d = a.documents[1], B = WaffleBoardShape;
   d.outline = [[0,0],[80,0],[80,40],[0,40]];
   d.boardShape = B.fromPolygon(d.outline);
   const b = A.clone(a);

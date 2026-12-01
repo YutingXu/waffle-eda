@@ -8,7 +8,7 @@
 // mirrored) from R12 to R2018. Output segments use the board-shape format in
 // the file's units with Y flipped to the model's Y-down axis; segments(...)
 // scales them to millimetres.
-globalThis.AtriumDXF = (() => {
+globalThis.WaffleDXF = (() => {
   const D2R = Math.PI / 180;
   // $INSUNITS codes in millimetres.
   const INSUNITS = {1: 25.4, 2: 304.8, 3: 1609344, 4: 1, 5: 10, 6: 1000, 7: 1e6, 8: 2.54e-5, 9: .0254, 10: 914.4, 11: 1e-7, 12: 1e-6, 13: 1e-3, 14: 100, 15: 1e4, 16: 1e5};
@@ -59,7 +59,7 @@ globalThis.AtriumDXF = (() => {
         const axis = ([u, v]) => [m[0] * u + m[2] * v, -m[1] * u - m[3] * v];
         const edge = {kind: "ellipseArc", center: [x, -y], start: g.start, sweep: ellipse ? g.sweep : sweepOf(g),
           cosineAxis: axis(ellipse ? g.cosineAxis : [g.r, 0]), sineAxis: axis(ellipse ? g.sineAxis : [0, g.r])};
-        const points = AtriumGeometryCurves.flatten([edge], tol);
+        const points = WaffleGeometryCurves.flatten([edge], tol);
         if (points.length > 4097) throw new RangeError("A DXF curve exceeds the 4,096 segment limit at the requested tolerance.");
         out.push(...polyline(points.map(([x, y]) => [x, -y]), false));
       }
@@ -415,7 +415,7 @@ globalThis.AtriumDXF = (() => {
     };
   }
   function boundsOf(entities, layers) {
-    const S = globalThis.AtriumBoardShape, b = [Infinity, Infinity, -Infinity, -Infinity];
+    const S = globalThis.WaffleBoardShape, b = [Infinity, Infinity, -Infinity, -Infinity];
     for (const e of entities) if (!layers || layers.has(e.layer)) S.contourBounds(e.segs, b);
     return b[0] === Infinity ? null : b;
   }
@@ -432,7 +432,7 @@ globalThis.AtriumDXF = (() => {
   }
   // Entities of the chosen layers as model polylines (for graphics import).
   function polylines(result, opt = {}) {
-    const S = globalThis.AtriumBoardShape, k = opt.mm ?? result.units.mm, off = opt.offset || [0, 0], layers = opt.layers ? new Set(opt.layers) : null;
+    const S = globalThis.WaffleBoardShape, k = opt.mm ?? result.units.mm, off = opt.offset || [0, 0], layers = opt.layers ? new Set(opt.layers) : null;
     const out = [];
     for (const e of result.entities) {
       if (layers && !layers.has(e.layer)) continue;
@@ -464,7 +464,7 @@ globalThis.AtriumDXF = (() => {
 
   // ---------------------------------------------------------------------------
   // SVG preview: one path per layer, arcs as SVG arcs, capped segment count.
-  const previewPath = (segs, f) => globalThis.AtriumBoardShape.svgPath(segs, f);
+  const previewPath = (segs, f) => globalThis.WaffleBoardShape.svgPath(segs, f);
   function preview(result, opt = {}) {
     const layers = opt.layers ? new Set(opt.layers) : null, max = opt.maxSegments || 40000, byLayer = new Map();
     let used = 0, truncated = false;
@@ -485,7 +485,7 @@ globalThis.AtriumDXF = (() => {
   // entities: [{layer, segs:[model segments], closed}] in model mm (Y down).
   // opt: {units:"mm"|"in", origin:[x,y] model point mapped to (0,0), mode:"polyline"|"primitives"}
   function write(entities, opt = {}) {
-    const S = globalThis.AtriumBoardShape, k = opt.units === "in" ? 25.4 : opt.units === "mil" ? .0254 : 1;
+    const S = globalThis.WaffleBoardShape, k = opt.units === "in" ? 25.4 : opt.units === "mil" ? .0254 : 1;
     const o = opt.origin || [0, 0], mode = opt.mode || "polyline", digits = k === 1 ? 6 : 8;
     const fx = v => String(+((v - o[0]) / k).toFixed(digits) + 0), fy = v => String(+((o[1] - v) / k).toFixed(digits) + 0), fr = v => String(+(v / k).toFixed(digits));
     const fa = v => String(+n360(v).toFixed(9));
@@ -554,7 +554,7 @@ globalThis.AtriumDXF = (() => {
 
   // ---------------------------------------------------------------------------
   // Board export: outline (exact arcs) plus chosen layers and drill holes.
-  function shapeLayerOf(item, s) { return globalThis.AtriumPCBAppearance?.shapeLayer?.(item, s) || s.layer || item.layer || "Top"; }
+  function shapeLayerOf(item, s) { return globalThis.WafflePCBAppearance?.shapeLayer?.(item, s) || s.layer || item.layer || "Top"; }
   function layersOf(doc, defs) {
     const counts = new Map(), add = l => counts.set(l, (counts.get(l) || 0) + 1);
     for (const i of doc.items) {
@@ -564,14 +564,14 @@ globalThis.AtriumDXF = (() => {
     return [...counts].map(([name, count]) => ({name, count})).sort((a, b) => a.name.localeCompare(b.name));
   }
   function exportBoard(doc, defs, opt = {}) {
-    const S = globalThis.AtriumBoardShape, A = globalThis.Atrium, entities = [], chosen = new Set(opt.layers || []);
+    const S = globalThis.WaffleBoardShape, A = globalThis.Waffle, entities = [], chosen = new Set(opt.layers || []);
     const shape = S.current(doc);
     if (opt.outline !== false && shape) {
       const L8 = opt.outlineLayer || "BOARD_OUTLINE";
       for (const contour of S.profileContours(shape)) entities.push({layer:L8, segs:contour, closed:true});
       opt.sourceEntity?.("Board profile", doc.id + "/outline", "kept");
     }
-    for (const i of (globalThis.AtriumPCBDraw ? AtriumPCBDraw.forExport(doc, {units: opt.units === "mil" ? "mil" : "mm"}) : doc).items) {
+    for (const i of (globalThis.WafflePCBDraw ? WafflePCBDraw.forExport(doc, {units: opt.units === "mil" ? "mil" : "mm"}) : doc).items) {
       if (Array.isArray(i.points) && i.points.length >= 2 && chosen.has(i.layer || "Top")) {
         const arc = A.pathArc(i);
         entities.push({layer: i.layer || "Top", segs: arc ? [arc] : S.polySegments(i.points, !!i.closed, {fitArcs: true}), closed: !!i.closed});

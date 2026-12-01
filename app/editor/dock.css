@@ -50,7 +50,7 @@
 /* Tabs keep their full labels: those that do not fit leave the strip (dock.js fitTabs) for the ⋯ menu at its end. */
 .dock-tab-wrap.dock-tab-hidden {display:none}
 .dock-tab-wrap.dock-tab-squeezed {flex:0 1 auto;min-width:0}
-/* Over the whole-pixel minimum AtriumWholePixels sets without calc-size() (WebKit), so the squeezed tab still shrinks. */
+/* Over the whole-pixel minimum WaffleWholePixels sets without calc-size() (WebKit), so the squeezed tab still shrinks. */
 .dock-tab-wrap.dock-tab-squeezed > .dock-tab {min-inline-size:0 !important}
 .dock-tab-overflow {display:flex;align-items:center;flex:none;margin-inline-start:auto;padding-inline:var(--s-4)}
 .dock-tab-more {display:inline-flex;align-items:center;justify-content:center;inline-size:var(--ctl-h);block-size:var(--ctl-h);padding:0;color:var(--icon-ink)}

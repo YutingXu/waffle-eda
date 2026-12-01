@@ -91,10 +91,10 @@ class ProjectArchive(unittest.TestCase):
             with zipfile.ZipFile(zipped,"w",zipfile.ZIP_DEFLATED) as z:
                 for row in rows:z.writestr("Board/"+row["path"],row["data"])
             script="""for(const n of ['core/model','project/source-file','formats/format-2-codec','formats/format-2-units','formats/format-2-values','formats/format-2-model','formats/format-2-closure','formats/import-sidecars','core/zip','project/project-archive'])require('./app/'+n+'.js');
-(async()=>{const z=AtriumProjectArchive.zipDirectory(require('fs').readFileSync(process.argv[1])); const p=await z.projects();
-const x=await AtriumProjectArchive.extract(z,p[0],AtriumProjectArchive.verifyClosure);
-const read=path=>x.files.get(path),closure=await AtriumProjectArchive.verifyClosure({manifestPath:x.manifest,read});
-const saved=await AtriumProjectArchive.archive({...closure,read});require('fs').writeFileSync(process.argv[2],saved.bytes);
+(async()=>{const z=WaffleProjectArchive.zipDirectory(require('fs').readFileSync(process.argv[1])); const p=await z.projects();
+const x=await WaffleProjectArchive.extract(z,p[0],WaffleProjectArchive.verifyClosure);
+const read=path=>x.files.get(path),closure=await WaffleProjectArchive.verifyClosure({manifestPath:x.manifest,read});
+const saved=await WaffleProjectArchive.archive({...closure,read});require('fs').writeFileSync(process.argv[2],saved.bytes);
 process.stdout.write(x.version)})().catch(e=>{console.error(e);process.exit(1)})"""
             outgoing=tmp/"from-waffle.zip"
             result=subprocess.run(["node","-e",script,str(zipped),str(outgoing)],cwd=NATIVE.parent,check=True,capture_output=True)

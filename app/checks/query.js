@@ -1,9 +1,9 @@
 "use strict";
 // @ts-ignore CommonJS entry point. Browser and worker loaders declare these files.
 if (typeof module!=="undefined" && typeof require==="function") {
-  if (!globalThis.AtriumGeometry) require("../core/geometry.js");
-  if (!globalThis.AtriumQueryExchange) require("./query-exchange.js");
-  if (!globalThis.AtriumDesignQuery) require("./design-query.js");
+  if (!globalThis.WaffleGeometry) require("../core/geometry.js");
+  if (!globalThis.WaffleQueryExchange) require("./query-exchange.js");
+  if (!globalThis.WaffleDesignQuery) require("./design-query.js");
 }
 // Query language and the Filter panel (Panels › Filter, F12), in the spirit of Altium's
 // query expressions. A hand-written tokenizer and recursive-descent parser build a small
@@ -41,27 +41,27 @@ if (typeof module!=="undefined" && typeof require==="function") {
 // hostile expression fails fast with a QueryError and never hangs the editor or the server.
 //
 // Headless API (pure, DOM-free):
-//   AtriumQuery.parse(text)                      -> AST (throws QueryError {message, at})
-//   AtriumQuery.valid(text)                      -> boolean
-//   AtriumQuery.check(text)                      -> {ok, error?, at?, normalized?}
-//   AtriumQuery.run(project, doc, text, o)       -> {ids, subs:[{id, part, pin}], count, truncated}
-//   AtriumQuery.matcher(text, ctx)               -> object -> boolean (design objects)
-//   AtriumQuery.ruleMatcher(text, env)           -> rule object {net, span, layer, component} -> boolean
-//   AtriumQuery.fromItem(doc, item)              -> a query that matches objects like this one
-//   AtriumQuery.headless(project, args)          -> MCP `query` result
-// UI: AtriumQuery.toggle(), apply(text, modes), applyIds(docId, ids, subs, modes), clear().
-globalThis.AtriumQuery = (() => {
-  const A = () => globalThis.Atrium;
-  const D = globalThis.AtriumDesignQueryContext, I = globalThis.AtriumDesignQueryIndex;
-  const X = globalThis.AtriumQueryExchange, Q = globalThis.AtriumDesignQuery;
-  const {QueryError,tokenize,parse,print,quote,names:NAMES,limits} = globalThis.AtriumQueryExchange.reader;
+//   WaffleQuery.parse(text)                      -> AST (throws QueryError {message, at})
+//   WaffleQuery.valid(text)                      -> boolean
+//   WaffleQuery.check(text)                      -> {ok, error?, at?, normalized?}
+//   WaffleQuery.run(project, doc, text, o)       -> {ids, subs:[{id, part, pin}], count, truncated}
+//   WaffleQuery.matcher(text, ctx)               -> object -> boolean (design objects)
+//   WaffleQuery.ruleMatcher(text, env)           -> rule object {net, span, layer, component} -> boolean
+//   WaffleQuery.fromItem(doc, item)              -> a query that matches objects like this one
+//   WaffleQuery.headless(project, args)          -> MCP `query` result
+// UI: WaffleQuery.toggle(), apply(text, modes), applyIds(docId, ids, subs, modes), clear().
+globalThis.WaffleQuery = (() => {
+  const A = () => globalThis.Waffle;
+  const D = globalThis.WaffleDesignQueryContext, I = globalThis.WaffleDesignQueryIndex;
+  const X = globalThis.WaffleQueryExchange, Q = globalThis.WaffleDesignQuery;
+  const {QueryError,tokenize,parse,print,quote,names:NAMES,limits} = globalThis.WaffleQueryExchange.reader;
   const {length:MAX_LENGTH,tokens:MAX_TOKENS,depth:MAX_DEPTH}=limits;
   const MAX_STEPS=4e7, MAX_RESULTS=250000;
   // ------------------------------------------------------------------ xSignals (hs-xsignals)
   // The board's xSignals [{name, from, to, nets?}] and xSignal classes {class: [names]} (signals.js xsView).
   // Index: byName lower(name) -> Set(lower(net)); classes lower(class) -> Set(lower(name)); classNets.
   function xsIndex(doc) {
-    const t = doc && globalThis.AtriumSignals?.xsView ? AtriumSignals.xsView(doc) : null, byName = new Map(), classes = new Map(), classNets = new Map();
+    const t = doc && globalThis.WaffleSignals?.xsView ? WaffleSignals.xsView(doc) : null, byName = new Map(), classes = new Map(), classNets = new Map();
     if (!t) return {byName, classes, classNets};
     const parts = new Map();
     for (const i of doc.items || []) if (i.kind === "part" && i.ref) parts.set(i.ref, i);
@@ -82,7 +82,7 @@ globalThis.AtriumQuery = (() => {
     try {
       const result=checked(text,queryContext(text,c));
       if (!result.ok) {const d=result.diagnostics[0];return {...result,error:d.message,at:d.span[0]};}
-      return {...result,normalized:globalThis.AtriumQueryExchange.nativeInput(text) ? text : print(parse(text))};
+      return {...result,normalized:globalThis.WaffleQueryExchange.nativeInput(text) ? text : print(parse(text))};
     } catch(e) {if (e instanceof QueryError) return {ok:false,error:e.message,at:e.at,diagnostics:[{message:e.message,span:[e.at,e.at]}]};throw e;}
   }
   const valid=text=>check(text).ok;
@@ -119,7 +119,7 @@ globalThis.AtriumQuery = (() => {
     if (name === "Top") return 0; if (name === "Bottom") return 127;
     const m = /^Inner (\d{1,3})$/.exec(name || ""); return m && +m[1] >= 1 && +m[1] <= 126 ? +m[1] : null;
   }
-  const displayName = l => {try {return globalThis.AtriumPCBAppearance?.name?.(l) || l;} catch {return l;}};
+  const displayName = l => {try {return globalThis.WafflePCBAppearance?.name?.(l) || l;} catch {return l;}};
   // Does an object on `own` (with an optional copper span) sit on the layer the query names?
   function layerMatches(own, span, want) {
     const key = layerKey(want), wl = lower(want), kl = lower(key);
@@ -129,7 +129,7 @@ globalThis.AtriumQuery = (() => {
   }
   const same = (a, b) => a != null && b != null && lower(a) === lower(b);
   const ALL_NETS = "all nets", ALL_COMPONENTS = "all components";
-  const insidePoly = globalThis.AtriumGeometry.inRing;
+  const insidePoly = globalThis.WaffleGeometry.inRing;
   const roomNamed = (rooms, name) => (Array.isArray(rooms) ? rooms : []).find(r => same(r.name, name) && Array.isArray(r.points) && r.points.length > 2) || null;
   // Altium layer groups: signal (any copper), mid (inner copper), outside (top or bottom), multi-layer.
   function layerGroup(group, layer, span) {
@@ -179,7 +179,7 @@ globalThis.AtriumQuery = (() => {
   function context(project, doc, o = {}) {
     const defs = o.defs || new Map((project?.library || []).map(d => [d.id, d]));
     // No revision given with the editor's defs map (it is kept across item edits): the editor's revision.
-    const host = globalThis.AtriumNavHost, key = o.revision ?? (o.defs && o.defs === host?.defs?.() ? "nav:" + host.revision?.() : null);
+    const host = globalThis.WaffleNavHost, key = o.revision ?? (o.defs && o.defs === host?.defs?.() ? "nav:" + host.revision?.() : null);
     let c = contexts.get(doc);
     if (c && c.items === doc.items && c.length === doc.items.length && c.revision === key && c.defs === defs && c.project === project) return c;
     c = {doc, defs, project, items:doc.items, length:doc.items.length, revision:key, kind:doc.kind};
@@ -190,7 +190,7 @@ globalThis.AtriumQuery = (() => {
       if (sigEnv !== undefined) return sigEnv;
       sigEnv = null;
       const b = boardOf();
-      try { if (b && project?.signals) sigEnv = globalThis.AtriumSignals?.scopeEnv?.(b, project, {defs}) || null; } catch { sigEnv = null; }
+      try { if (b && project?.signals) sigEnv = globalThis.WaffleSignals?.scopeEnv?.(b, project, {defs}) || null; } catch { sigEnv = null; }
       return sigEnv;
     };
     c.xs = () => c.signals()?.xs || (c.xsCache ??= xsIndex(boardOf() || doc));
@@ -198,13 +198,13 @@ globalThis.AtriumQuery = (() => {
       if (netMap !== undefined) return netMap;
       netMap = null;
       if (doc.kind !== "schematic") return netMap;
-      try {netMap = globalThis.AtriumHierarchy && project ? AtriumHierarchy.sheetNets(project, doc, defs) : A().connectivity(doc, defs);} catch {netMap = null;}
+      try {netMap = globalThis.WaffleHierarchy && project ? WaffleHierarchy.sheetNets(project, doc, defs) : A().connectivity(doc, defs);} catch {netMap = null;}
       return netMap;
     };
     const rulesOf = () => {
       const board = doc.kind === "pcb" ? doc : project?.documents?.find(d => d.kind === "pcb");
       if (!board) return null;
-      try {if (globalThis.AtriumRules?.netClasses) return {netClasses:AtriumRules.netClasses(board, {project}), raw:AtriumRules.stored(board, project)};} catch {}
+      try {if (globalThis.WaffleRules?.netClasses) return {netClasses:WaffleRules.netClasses(board, {project}), raw:WaffleRules.stored(board, project)};} catch {}
       return {netClasses:{}, raw:null};
     };
     c.netClass = name => {
@@ -232,7 +232,7 @@ globalThis.AtriumQuery = (() => {
     c.componentClass = name => {
       if (ccMap === undefined) {
         ccMap = new Map();
-        const CC = globalThis.AtriumComponentClasses, board = doc.kind === "pcb" ? doc : null;
+        const CC = globalThis.WaffleComponentClasses, board = doc.kind === "pcb" ? doc : null;
         if (CC && board) try {for (const [k, v] of CC.map(board, project)) ccMap.set(lower(k), new Set([...v].map(lower)));} catch {}
         // A schematic has no component classes of its own: use the board's, by designator.
         if (CC && !board) {const b = project?.documents?.find(d => d.kind === "pcb"); if (b) try {for (const [k, v] of CC.map(b, project)) ccMap.set(lower(k), new Set([...v].map(lower)));} catch {}}
@@ -290,7 +290,7 @@ globalThis.AtriumQuery = (() => {
     function pointsOf(o) {
       if (o.sub) return o.at ? [o.at] : [];
       if (Array.isArray(o.points) && o.points.length) return o.points;
-      if (o.kind === "part") {const b = globalThis.AtriumNavCommon?.itemBox?.(c.doc, c.defs, o); if (b && b.every(Number.isFinite)) return [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];}
+      if (o.kind === "part") {const b = globalThis.WaffleNavCommon?.itemBox?.(c.doc, c.defs, o); if (b && b.every(Number.isFinite)) return [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];}
       return Number.isFinite(o.x) && Number.isFinite(o.y) ? [[o.x, o.y]] : [];
     }
     const padsOf = part => {const d = c.defs.get(part.def); return (c.kind === "pcb" ? d?.footprint?.pads : d?.symbol?.pins || d?.pins) || [];};
@@ -414,7 +414,7 @@ globalThis.AtriumQuery = (() => {
   // Only the shared native plan evaluates expressions. These callbacks project the editor's
   // component sub-pins, layer spans and membership stores onto its typed subject interface.
   function planContext(c, env) {
-    const X=globalThis.AtriumQueryExchange, design=globalThis.AtriumDesignQuery;
+    const X=globalThis.WaffleQueryExchange, design=globalThis.WaffleDesignQuery;
     if (!X || !design) throw new QueryError("The design query compiler is unavailable.");
     const binder=c ? itemBinder(c) : ruleBinder(env), getters=new Map(), memberships=new Map();
     for (const [key,field] of Object.entries(X.fields)) {
@@ -467,11 +467,11 @@ globalThis.AtriumQuery = (() => {
     return cost;
   }
   function checked(text,ctx) {
-    const lowered=globalThis.AtriumQueryExchange?.fromClassic(text,{layer:layerKey});
+    const lowered=globalThis.WaffleQueryExchange?.fromClassic(text,{layer:layerKey});
     if (!lowered) throw new QueryError("The Filter expression reader is unavailable.");
     if (!lowered.ok) return lowered;
-    const result=globalThis.AtriumDesignQuery.compile(lowered.scope,ctx);
-    return {...globalThis.AtriumQueryExchange.translateResult(result,lowered.map),scope:lowered.scope,sourceMap:lowered.map};
+    const result=globalThis.WaffleDesignQuery.compile(lowered.scope,ctx);
+    return {...globalThis.WaffleQueryExchange.translateResult(result,lowered.map),scope:lowered.scope,sourceMap:lowered.map};
   }
   function matcher(text,c,o={}) {
     const ctx=queryContext(text,c), result=checked(text,ctx);
@@ -495,7 +495,7 @@ globalThis.AtriumQuery = (() => {
     const f=item=>test(item.sub ? item : subject(item));
     f.test=test;
     f.net=row=>native ? ctx.netName(row) : netOf(c,row);
-    f.missing=()=>missing;f.subject=subject;f.result=result;f.unknown=()=>unknown;f.budget=budget;f.normalized=globalThis.AtriumQueryExchange.nativeInput(text) ? text : print(parse(text));
+    f.missing=()=>missing;f.subject=subject;f.result=result;f.unknown=()=>unknown;f.budget=budget;f.normalized=globalThis.WaffleQueryExchange.nativeInput(text) ? text : print(parse(text));
     f.diagnostics=result.diagnostics;return f;
   }
   function ruleMatcher(text,env={}) {
@@ -530,7 +530,7 @@ globalThis.AtriumQuery = (() => {
       else {if(ids.length>=MAX_RESULTS){truncated=true;break;}ids.push(row.id);}
     }
     let suggestions=[];
-    if (o.suggestions && !truncated && !f.missing() && !ids.length && !subs.length && globalThis.AtriumDesignQuery.caseSuggestions) {
+    if (o.suggestions && !truncated && !f.missing() && !ids.length && !subs.length && globalThis.WaffleDesignQuery.caseSuggestions) {
       // Only revisit the same authorized active document after its exact search completes.
       // The common plan verifies alternative spellings against the other conditions.
       function* rows() {
@@ -539,11 +539,11 @@ globalThis.AtriumQuery = (() => {
           yield row;
         }
       }
-      const alternatives=globalThis.AtriumDesignQuery.caseSuggestions(f.result.plan,rows());
+      const alternatives=globalThis.WaffleDesignQuery.caseSuggestions(f.result.plan,rows());
       if (!truncated) suggestions=suggestionsOf(text,f.result.sourceMap,alternatives);
     }
     const missing=f.missing();
-    const diagnostics=missing ? [...f.diagnostics,{...missing,span:globalThis.AtriumQueryExchange.originalSpan(f.result.sourceMap,missing.span)}] : f.diagnostics;
+    const diagnostics=missing ? [...f.diagnostics,{...missing,span:globalThis.WaffleQueryExchange.originalSpan(f.result.sourceMap,missing.span)}] : f.diagnostics;
     return {ids,subs,count:ids.length+subs.length,kind:f.result.plan.kind,truncated,complete:!truncated && !missing,steps:f.budget.steps,
       normalized:f.normalized,diagnostics,unknown:f.unknown(),suggestions};
   }
@@ -699,7 +699,7 @@ globalThis.AtriumQuery = (() => {
     }
   }
   function colours(kind) {
-    const PCB = globalThis.AtriumPCBAppearance?.system, SCH = globalThis.AtriumSchAppearance;
+    const PCB = globalThis.WafflePCBAppearance?.system, SCH = globalThis.WaffleSchAppearance;
     const base = String(kind === "pcb" ? PCB?.workspace || "#1e1e1e" : SCH?.workspace || "#f4f4f2");
     // Dim towards black on dark canvases and towards white on light ones.
     const m = /^#([0-9a-f]{6})$/i.exec(base), v = m ? parseInt(m[1], 16) : 0x1e1e1e;
@@ -714,7 +714,7 @@ globalThis.AtriumQuery = (() => {
     if (docId !== host.currentId() && !o.inOther) host.selectDocument(docId);
     const defs = host.defs();
     const byId = ids.length === 1 && !host.drag?.()?.before
-      ? globalThis.AtriumUndoStore?.documentItems?.(doc, host.project?.())?.byId : null;
+      ? globalThis.WaffleUndoStore?.documentItems?.(doc, host.project?.())?.byId : null;
     const shapes = shapesOf(doc, defs, ids, subs, undefined, byId);
     const c = colours(doc.kind);
     applied = (m.mask || m.highlight) && (ids.length || subs.length || o.scope) ? {docId, ids:new Set(ids), subs, modes:{...m}, shapes,
@@ -748,8 +748,8 @@ globalThis.AtriumQuery = (() => {
     try {
       const r=await runIndexed(project,doc,text,{defs:host.defs(),revision,signal:controller.signal,isCurrent,
         timeLimit:o.timeLimit ?? 3000,suggestions:o.suggestions});
-      if(r.kind==="net" && r.count && !globalThis.AtriumCrossProbe && isCurrent())
-        await globalThis.AtriumLazy.need("AtriumCrossProbe");
+      if(r.kind==="net" && r.count && !globalThis.WaffleCrossProbe && isCurrent())
+        await globalThis.WaffleLazy.need("WaffleCrossProbe");
       if(!isCurrent())return null;
       if(r.ok && (r.complete || r.count))applyResult(doc,text,r,m,o,started);
       return r;
@@ -760,7 +760,7 @@ globalThis.AtriumQuery = (() => {
     }
   }
   function applyResult(doc,text,r,m,o,started) {
-    const nets = r.kind==="net" && globalThis.AtriumCrossProbe?.netObjectsBatch(doc,host.defs(),
+    const nets = r.kind==="net" && globalThis.WaffleCrossProbe?.netObjectsBatch(doc,host.defs(),
       r.ids.map(id=>id.slice(4)),{terminals:true});
     const members = nets ? [...nets.values()] : null;
     applyIds(doc.id,members ? [...new Set(members.flatMap(row=>row.ids))] : r.ids,
@@ -801,7 +801,7 @@ globalThis.AtriumQuery = (() => {
   }
 
   // ------------------------------------------------------------------ Filter panel
-  const el = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
+  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   const button = (text, fn, cls, title) => {const b = el("button", text, cls); b.type = "button"; b.onclick = fn; if (title) b.title = title; return b;};
   function insert(text) {
     const box = ui.input, s = box.selectionStart ?? box.value.length, e = box.selectionEnd ?? s;
@@ -831,8 +831,8 @@ globalThis.AtriumQuery = (() => {
       else {const c = context(host.project(), d, {defs, revision:host.revision()}); for (const n of c.schNets()?.nets || []) if (n.name) out.add(n.name); for (const i of d.items) if (i.kind === "netlabel" && i.text) out.add(i.text);}
     } else if (kind === "component") {for (const i of d.items) if (i.kind === "part" && i.ref) out.add(i.ref);}
     else if (kind === "layer") {for (const l of host.copperLayers?.() || []) out.add(l); for (const i of d.items) if (i.layer) out.add(i.layer);}
-    else if (kind === "netclass") {const board = d.kind === "pcb" ? d : host.project().documents.find(x => x.kind === "pcb"); try {for (const k of Object.keys(globalThis.AtriumRules?.netClasses?.(board, {project:host.project()}) || board?.rules?.netClasses || {})) out.add(k);} catch {}}
-    else if (kind === "componentclass") {const board = d.kind === "pcb" ? d : host.project().documents.find(x => x.kind === "pcb"); try {if (board && globalThis.AtriumComponentClasses) for (const k of AtriumComponentClasses.map(board, host.project()).keys()) out.add(k);} catch {}}
+    else if (kind === "netclass") {const board = d.kind === "pcb" ? d : host.project().documents.find(x => x.kind === "pcb"); try {for (const k of Object.keys(globalThis.WaffleRules?.netClasses?.(board, {project:host.project()}) || board?.rules?.netClasses || {})) out.add(k);} catch {}}
+    else if (kind === "componentclass") {const board = d.kind === "pcb" ? d : host.project().documents.find(x => x.kind === "pcb"); try {if (board && globalThis.WaffleComponentClasses) for (const k of WaffleComponentClasses.map(board, host.project()).keys()) out.add(k);} catch {}}
     return [...out].sort((a, b) => String(a).localeCompare(String(b), undefined, {numeric:true})).slice(0, 5000);
   }
   function paintLists() {
@@ -866,7 +866,7 @@ globalThis.AtriumQuery = (() => {
         ui.fieldHints?.update(r);return;}
       validate();
       if (modes.select && r.complete && !r.subs.length && r.ids.length <= 200)
-        globalThis.AtriumMacros?.recordCurrent("butter.query.search",
+        globalThis.WaffleMacros?.recordCurrent("butter.query.search",
           {source:r.source, documentId:doc.id, limit:200}, {complete:true, count:r.ids.length}, "read", true);
       ui.count.textContent=r.truncated && !r.count ? "Stopped early" :
         r.count+" matched"+(r.unknown ? " · "+r.unknown+" unavailable" : "")+(r.truncated ? " · stopped early" : "");
@@ -917,14 +917,14 @@ globalThis.AtriumQuery = (() => {
     const favSel = el("select", null, "ui-field"); favSel.dataset.size = "sm"; favSel.setAttribute("aria-label", "Favourite queries");
     for (const s of [historySel, favSel]) s.onchange = () => {if (s.value) {input.value = s.value; validate(); run_();} s.value = "";};
     lists.append(historySel, favSel);
-    const help = el("p", null, "query-help"), C = globalThis.AtriumNavCommon, K = globalThis.AtriumKeymap;
+    const help = el("p", null, "query-help"), C = globalThis.WaffleNavCommon, K = globalThis.WaffleKeymap;
     C.shortcutTitle(applyBtn, "Apply the query", "Enter");
     function refreshShortcuts() {
       const key = K?.hintKey("query-clear", host.doc().kind);
       C.shortcutTitle(clearBtn, "Clear the filter", key);
       help.replaceChildren("Examples: IsVia And HoleSize > 0.3mm · InNet('GND') · Comment Like '10k*' · Not OnLayer('Top'). ",
-        AtriumShortcut.render("Enter", {variant:"inline"}), " applies, ", AtriumShortcut.render("Escape", {variant:"inline"}));
-      if (key) help.append(" or ", AtriumShortcut.render(key, {variant:"inline"}));
+        WaffleShortcut.render("Enter", {variant:"inline"}), " applies, ", WaffleShortcut.render("Escape", {variant:"inline"}));
+      if (key) help.append(" or ", WaffleShortcut.render(key, {variant:"inline"}));
       help.append(" clears.");
     }
     refreshShortcuts(); K?.onChange(refreshShortcuts); host.on("document", refreshShortcuts);
@@ -932,14 +932,14 @@ globalThis.AtriumQuery = (() => {
     nav.append(panel);
     ui = {input, error, count, star, history:historySel, favs:favSel, which, what, fillWhich};
     const attachHints=()=>{
-      if (!ui.fieldHints && globalThis.AtriumQueryFieldUI) {
-        ui.fieldHints=AtriumQueryFieldUI.attach(input,{project:()=>host.project(),host,changed:validate,
+      if (!ui.fieldHints && globalThis.WaffleQueryFieldUI) {
+        ui.fieldHints=WaffleQueryFieldUI.attach(input,{project:()=>host.project(),host,changed:validate,
           context:()=>({kind:ui.compilation?.plan?.kind || "object"}),result:()=>ui.compilation});
         if (ui.compilation) ui.fieldHints.update(ui.compilation,{kind:ui.compilation.plan?.kind || "object"});
       }
     };
-    if (globalThis.AtriumQueryFieldUI) attachHints();
-    else globalThis.AtriumLazy?.need("AtriumQueryFieldUI").then(attachHints).catch(()=>{});
+    if (globalThis.WaffleQueryFieldUI) attachHints();
+    else globalThis.WaffleLazy?.need("WaffleQueryFieldUI").then(attachHints).catch(()=>{});
     paintLists();
     return true;
   }
@@ -949,8 +949,8 @@ globalThis.AtriumQuery = (() => {
     if (!on) stopApply();
     panel.hidden = !on;
     document.body.classList.remove("hide-left");
-    globalThis.AtriumNavCommon?.setChecked("query-panel", on);
-    if (on) {ui.fillWhich(); ui.input.focus({preventScroll:true}); host?.info("Filter panel: type a query and press " + (globalThis.AtriumKeymap?.display("Enter") || "Enter"));}
+    globalThis.WaffleNavCommon?.setChecked("query-panel", on);
+    if (on) {ui.fillWhich(); ui.input.focus({preventScroll:true}); host?.info("Filter panel: type a query and press " + (globalThis.WaffleKeymap?.display("Enter") || "Enter"));}
     else host?.canvas()?.focus();
   }
   function attach(h) {
@@ -973,7 +973,7 @@ globalThis.AtriumQuery = (() => {
     });
     host.on("document", () => {stopApply();if(ui)ui.published=null;if(ui && panel && !panel.hidden){ui.fillWhich();validate();}});
   }
-  if (typeof document !== "undefined") globalThis.AtriumNavCommon?.ready(attach);
+  if (typeof document !== "undefined") globalThis.WaffleNavCommon?.ready(attach);
 
   return Object.freeze({QueryError, tokenize, parse, print, check, valid, glob, layerKey, run, runIndexed, matcher:(text, ctx) => matcher(text, ctx), context, ruleMatcher, fromItem,
     headless, shapesOf, names:NAMES, limits:{length:MAX_LENGTH, tokens:MAX_TOKENS, depth:MAX_DEPTH, steps:MAX_STEPS},
@@ -996,7 +996,7 @@ globalThis.AtriumQuery = (() => {
     const status = document.createElement("small"); status.className = "rules-query-status"; status.setAttribute("role", "status");
     row.append(box, status);
     const native=()=>rule[key]?.languageVersion!=null;
-    const custom=()=>native() ? !globalThis.AtriumDesignQueryRecord?.toSelector(rule[key]) : rule[key]?.kind==="query";
+    const custom=()=>native() ? !globalThis.WaffleDesignQueryRecord?.toSelector(rule[key]) : rule[key]?.kind==="query";
     const source=()=>native() ? rule[key].source : rule[key]?.value || "";
     const sync=()=>{const show=kind.value==="query";box.hidden=!show;status.hidden=!show;if(show){value.hidden=true;box.value=source();}};
     if (custom()) kind.value="query";
@@ -1010,11 +1010,11 @@ globalThis.AtriumQuery = (() => {
     function validity(message) {status.textContent=message;box.setCustomValidity(message);box.toggleAttribute("aria-invalid",!!message);}
     box.oninput=async()=>{
       const requested=++epoch, original=rule[key], raw=box.value, published=()=>requested===epoch && raw===box.value && kind.value==="query" && box.isConnected;
-      const lowered=globalThis.AtriumQueryExchange.fromClassic(raw,{layer:layerKey});
+      const lowered=globalThis.WaffleQueryExchange.fromClassic(raw,{layer:layerKey});
       if(!lowered.ok){validity(lowered.diagnostics[0].message);return;}
       if(lowered.scope.source===original?.source){validity("");return;}
       validity("Checking the rule scope…");
-      const ctx=queryContext(raw,doc ? context(project,doc,{defs}) : null), design=globalThis.AtriumDesignQuery;
+      const ctx=queryContext(raw,doc ? context(project,doc,{defs}) : null), design=globalThis.WaffleDesignQuery;
       const prepared=await design.prepare(lowered.scope,ctx);
       if(!published())return;
       if(!prepared.ok){validity(prepared.diagnostics[0]?.message || Q.unavailable());return;}

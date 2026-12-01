@@ -6,8 +6,8 @@ if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "spatial", "pcb-appearance", "pcb-pours", "polygon-pour", "stackup", "connectivity", "altium-rules", "rules", "viastack", "fab-presets", "fab-presets/jlcpcb", "fab-profiles", "rule-sets", "rule-groups",
   "z-clearance", "drc", "router", "board-shape", "via-fence", "impedance", "rigid-flex", "si", "return-path", "related-parts"])
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Atrium, R = AtriumRules, G = AtriumRuleGroups, RS = AtriumRuleSets, Z = AtriumZClearance, S = AtriumStackup;
-const scope = AtriumDesignQueryRecord.selector;
+const A = Waffle, R = WaffleRules, G = WaffleRuleGroups, RS = WaffleRuleSets, Z = WaffleZClearance, S = WaffleStackup;
+const scope = WaffleDesignQueryRecord.selector;
 
 // ---------------------------------------------------------------- board rule sets
 const track = (id, net, points, layer = "Top", width = .2) => ({kind: "track", id, net, points, width, layer});
@@ -62,7 +62,7 @@ const clearanceOf = out => out.violations.filter(v => v.type === "clearance");
   G.edit(doc, project, r => G.duplicate(r, "Tight", "Tight B"));
   const copy = cur().list.filter(r => r.set === "Tight B");
   assert.equal(copy.length, 1);
-  assert.ok(AtriumUUID.isV7(copy[0].id));
+  assert.ok(WaffleUUID.isV7(copy[0].id));
   assert.notEqual(copy[0].id, tightId);
   assert.equal(copy[0].name, "Tight clearance (Tight B)");
   assert.equal(G.list(cur()).find(s => s.name === "Tight B").enabled, false);
@@ -117,7 +117,7 @@ const clearanceOf = out => out.violations.filter(v => v.type === "clearance");
   A.validate(JSON.parse(JSON.stringify(p)));
   const {nativeRoundTrip} = require("../support/native-cad.cjs");
   assert.deepEqual(nativeRoundTrip(p).rules, p.rules);
-  const html = AtriumDRC.report(R.drc(doc, new Map(), cur()), {board: "Board", rules: cur()});
+  const html = WaffleDRC.report(R.drc(doc, new Map(), cur()), {board: "Board", rules: cur()});
   assert.match(html, /Default › /);
 
   // A reusable preset creates its own live rule. The durable rule keeps both
@@ -127,7 +127,7 @@ const clearanceOf = out => out.violations.filter(v => v.type === "clearance");
   RS.save(presetProject, RS.importText(text)[0]);
   RS.activate(presetProject, presetBoard, "Tight");
   const applied = R.stored(presetBoard, presetProject).list[0];
-  assert.ok(AtriumUUID.isV7(applied.id));
+  assert.ok(WaffleUUID.isV7(applied.id));
   assert.notEqual(applied.id, tightId);
   assert.deepEqual(applied, {...file.rules.list[0], id:applied.id, presetKey:`ruleset-${tightId}-`});
   const reopened = nativeRoundTrip(presetProject), reopenedBoard = reopened.documents.find(d => d.id === presetBoard.id);
@@ -160,7 +160,7 @@ const clearanceOf = out => out.violations.filter(v => v.type === "clearance");
   const zr = (props = {}) => ({id: "z", type: "zClearance", name: "ZAxis", comment: "", enabled: true, priority: 1, scope: scope("all"), gap: .1, adjacentOnly: true, ...props});
   const rulesWith = r => { const c = R.create(); c.list.push(r); R.validate(c); return c; };
   // A GND pour on Inner 1 from x 0..10 with a hole at 4..6; signal tracks on Top over it, beside it and over the hole.
-  const pour = AtriumPCBPours.region([[[0, 0], [10, 0], [10, 10], [0, 10]], [[4, 4], [6, 4], [6, 6], [4, 6]]], "Inner 1", "GND", {polygon: "poly1"});
+  const pour = WafflePCBPours.region([[[0, 0], [10, 0], [10, 10], [0, 10]], [[4, 4], [6, 4], [6, 6], [4, 6]]], "Inner 1", "GND", {polygon: "poly1"});
   const b = rules => ({kind: "pcb", name: "Z", stackup: st, rules, notes: [], outline: [[-5, -5], [25, -5], [25, 15], [-5, 15]],
     pcbDrawing: {pours: [pour]},
     items: [track("over", "S1", [[1, 2], [3, 2]], "Top", .1), track("near", "S2", [[10.08, 2], [12, 2]], "Top", .1), track("far", "S3", [[15, 2], [18, 2]], "Top", .1),
@@ -186,7 +186,7 @@ const clearanceOf = out => out.violations.filter(v => v.type === "clearance");
 
 // ---------------------------------------------------------------- via fences along pour and region edges
 {
-  const F = AtriumViaFence;
+  const F = WaffleViaFence;
   const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
   const rules = {format: "atrium-rules", version: 2, units: "mm", list: [
     {id: "c", type: "clearance", name: "Clearance", enabled: true, priority: 1, scope: scope("all"), scope2: scope("all"), gap: .2},
@@ -219,7 +219,7 @@ const clearanceOf = out => out.violations.filter(v => v.type === "clearance");
   const rp = F.plan(b, new Map(), {kind: "edge", source: {regionId: "rg"}, params: {pitch: 1.5, rows: 1}});
   assert.ok(rp.add.length >= 20 && rp.add.every(v => inside(region.points, v.x, v.y)), "region fence " + rp.add.length);
   // Poured copper edges: the stored pour of the polygon, its island and its hole.
-  b.pcbDrawing = {pours: [AtriumPCBPours.region([rect(12, 10, 32, 20), rect(20, 13, 24, 17)], "Top", "GND", {polygon: "pg"})]};
+  b.pcbDrawing = {pours: [WafflePCBPours.region([rect(12, 10, 32, 20), rect(20, 13, 24, 17)], "Top", "GND", {polygon: "pg"})]};
   const pp = F.plan(b, new Map(), {kind: "edge", source: {polygonId: "pg", poured: true}, params: {pitch: 1.5, rows: 1}});
   assert.ok(pp.add.some(v => v.x > 19 && v.x < 25 && v.y > 12 && v.y < 18), "a ring around the hole");
   assert.ok(!pp.add.some(v => v.x > 20 && v.x < 24 && v.y > 13 && v.y < 17), "none inside the hole");
@@ -229,7 +229,7 @@ const clearanceOf = out => out.violations.filter(v => v.type === "clearance");
 
 // ---------------------------------------------------------------- tabbed routing on arc traces
 {
-  const RT = AtriumRouter, arc = [];
+  const RT = WaffleRouter, arc = [];
   for (let k = 0; k <= 90; k++) { const a = Math.PI * k / 90; arc.push([10 + 4 * Math.cos(a), 10 - 4 * Math.sin(a)]); }
   const b = {kind: "pcb", items: [{id: "arc", kind: "track", arc: true, points: arc, width: .2, layer: "Top", net: "S"}]};
   for (const side of ["left", "right"]) {
@@ -250,7 +250,7 @@ const clearanceOf = out => out.violations.filter(v => v.type === "clearance");
 
 // ---------------------------------------------------------------- return path through stacked and staggered HDI vias
 {
-  const SI = AtriumSI;
+  const SI = WaffleSI;
   const via = (id, net, x, y, from, to) => ({id, kind: "via", net, x, y, diameter: .3, drill: .1, layer: "Multi", fromLayer: from, toLayer: to});
   const plane = (id, net, layer) => ({id, kind: "polygon", net, layer, points: [[0, 0], [60, 0], [60, 40], [0, 40]]});
   const stack = {version: 1, layers: S.build(["Signal", "Plane", "Signal", "Signal", "Plane", "Signal"]).layers};
@@ -284,7 +284,7 @@ const clearanceOf = out => out.violations.filter(v => v.type === "clearance");
 
 // ---------------------------------------------------------------- related components
 {
-  const RP = AtriumRelated, p = AtriumParts.example(), lib = p.library, [a, b] = lib;
+  const RP = WaffleRelated, p = WaffleParts.example(), lib = p.library, [a, b] = lib;
   RP.add(p, a.id, {kind: "alternate", def: b.id, note: "same footprint"});
   RP.add(p, a.id, {kind: "associated", mpn: "M2x6", manufacturer: "Würth", qty: 2});
   assert.deepEqual(RP.list(p, a.id).map(e => e.kind), ["alternate", "associated"]);

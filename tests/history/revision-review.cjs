@@ -2,20 +2,20 @@
 const assert=require("node:assert/strict");
 const {performance}=require("node:perf_hooks");
 for(const m of ["model","parts","rules","altium-rules","blocks","revision-review"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const A=Atrium,R=AtriumRevisionReview;
-const orig=AtriumParts.example(),p=A.clone(orig),[sch,pcb]=p.documents;
+const A=Waffle,R=WaffleRevisionReview;
+const orig=WaffleParts.example(),p=A.clone(orig),[sch,pcb]=p.documents;
 const [oldSch,oldBoard]=orig.documents;
 const defs=new Map(orig.library.map(d=>[d.id,d]));
-const block=AtriumBlocks.capture(oldBoard,defs,[-10,-10],[50,50],"Input stage");
+const block=WaffleBlocks.capture(oldBoard,defs,[-10,-10],[50,50],"Input stage");
 block.id="fixed-block";p.layoutBlocks=[A.clone(block)];orig.layoutBlocks=[A.clone(block)];
 // The project rule book (project.rules, app/checks/project-rules.js): the board's rules are the book's.
-orig.rules=A.clone(AtriumProjectRules.book(orig));p.rules=A.clone(orig.rules);
+orig.rules=A.clone(WaffleProjectRules.book(orig));p.rules=A.clone(orig.rules);
 const raw="RULEKIND=Width|NAME=Power width|UNIQUEID=MYRULEID|ENABLED=TRUE|SCOPE1EXPRESSION=InNet('VIN')|MINLIMIT=10mil";
 oldBoard.sourceRules=[raw];pcb.sourceRules=[raw];
 assert.equal(R.compare(orig,p).rows.length,0);
 const saved=JSON.parse(JSON.stringify(orig,(_,v)=>typeof v==="number"?A.projectNumber(v):v));
 assert.equal(R.compare(saved,orig).rows.length,0,"saving preserves the meaning of every coordinate");
-assert.throws(()=>R.compare(orig,AtriumParts.example()),/share no document IDs/);
+assert.throws(()=>R.compare(orig,WaffleParts.example()),/share no document IDs/);
 assert.throws(()=>R.compare({},p),/Invalid Waffle editor model/);
 const part=pcb.items.find(i=>i.ref==="R1"),track=pcb.items.find(i=>i.kind==="track"),via=pcb.items.find(i=>i.kind==="via");
 part.ref="R47";part.x+=2;part.y-=1;part.angle+=90;part.pinNets["1"]="POWER_NEW";
@@ -89,8 +89,8 @@ assert.throws(()=>R.compare(shared,duplicate),/Invalid Waffle editor model/);
 console.log("PASS revision lineage, stable identity, cross-document moves, PCB geometry, pin nets, libraries, layout blocks, board and source rules, removed items, collection order, search and read-only comparison");
 async function benchmarks(){
   if(!process.argv.includes("--benchmark"))return;
-  require("../pcb/dense-board.js");const {d:doc}=makeAtriumBenchmarkBoard();
-  const dense=A.project("Dense",AtriumParts.catalogue);dense.documents=[doc];const after=A.clone(dense);
+  require("../pcb/dense-board.js");const {d:doc}=makeWaffleBenchmarkBoard();
+  const dense=A.project("Dense",WaffleParts.catalogue);dense.documents=[doc];const after=A.clone(dense);
   const track=after.documents[0].items.find(i=>i.kind==="track");track.width=.91;
   const t=performance.now(),list=R.compare(dense,after);assert.equal(list.rows.length,1);console.log(`${doc.items.length} objects compared in ${(performance.now()-t).toFixed(1)} ms.`);
   for(const item of after.documents[0].items)item.net=item.id===track.id?"SPECIAL_RAIL":"UPDATED_RAIL";
@@ -124,22 +124,22 @@ async function gitFixture(){
   globalThis.CFB=require("../../app/vendor/cfb.min.js");
   for(const name of ["source-file","board-shape","altium-ids","pcb-import","io","sexpr","zip","vendor/zipjs-deflate","format-2-models","import-sidecars","format-2-closure"])require(require("../support/app-source-paths.cjs").appFile(name+".js"));
   const source=arg>=0?path.join(process.argv[arg+1],"qfsae-0.PcbDoc"):path.join(__dirname,"../fixtures/altium/pidp11-io-expander/PiDP11IOExpander.PcbDoc");
-  const parsed=AtriumIO.read(path.basename(source),new Uint8Array(fs.readFileSync(source)));
+  const parsed=WaffleIO.read(path.basename(source),new Uint8Array(fs.readFileSync(source)));
   const before=A.project("Review board",parsed.library);before.documents=parsed.documents;const after=A.clone(before);
   const board=after.documents[0],track=board.items.find(i=>i.kind==="track"),part=board.items.find(i=>i.kind==="part");
-  track.width+=.2;part.x+=1.5;part.pinNets["1"]="TEST_SUPPLY";after.rules=A.clone(AtriumProjectRules.book(after));
+  track.width+=.2;part.x+=1.5;part.pinNets["1"]="TEST_SUPPLY";after.rules=A.clone(WaffleProjectRules.book(after));
   const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"waffle-review-")),manifest="Review board.waffle";
   const git=(...args)=>cp.execFileSync("git",["-c","user.name=Waffle test","-c","user.email=review@example.invalid","-c","commit.gpgsign=false","-c","core.hooksPath="+os.devNull,...args],{cwd:tmp,maxBuffer:32*1024*1024});
   function writeProject(project){
-    const stored=AtriumFormat2Model.fromEditor(project,{projectId:"review-fixture",manifestPath:manifest});
-    const files=[...stored.files.map(r=>[r.path,AtriumFormat2.serialize(r.file)]),...[...stored.models,...stored.assets].map(r=>[r.path,r.bytes])];
+    const stored=WaffleFormat2Model.fromEditor(project,{projectId:"review-fixture",manifestPath:manifest});
+    const files=[...stored.files.map(r=>[r.path,WaffleFormat2.serialize(r.file)]),...[...stored.models,...stored.assets].map(r=>[r.path,r.bytes])];
     for(const [name,bytes] of files){
       const file=path.join(tmp,name);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,bytes);
     }
   }
   async function readProject(read){
-    const root=AtriumFormat2Model.parse(read(manifest),{kind:"project"});
-    await AtriumFormat2Closure.verify(root,read);
+    const root=WaffleFormat2Model.parse(read(manifest),{kind:"project"});
+    await WaffleFormat2Closure.verify(root,read);
     return projectFromRecords(root,read,{nativeAssets:true});
   }
   try{

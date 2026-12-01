@@ -11,12 +11,12 @@ const timers = new Map(), jobs = new Map(), listeners = new Map(), powerFns = ne
 let serial = 0, efficient = false;
 globalThis.setTimeout = (fn, delay) => { const id = ++serial; timers.set(id, {fn, delay}); return id; };
 globalThis.clearTimeout = id => timers.delete(id);
-globalThis.AtriumPower = {visible: () => true, efficient: () => efficient, onChange: fn => { powerFns.add(fn); return () => powerFns.delete(fn); }};
+globalThis.WafflePower = {visible: () => true, efficient: () => efficient, onChange: fn => { powerFns.add(fn); return () => powerFns.delete(fn); }};
 const board = {kind: "pcb", id: "b", name: "Board", outline: [[-15, -15], [15, -15], [15, 15], [-15, 15]], items: [
   {kind: "track", id: "t", net: "B", width: .2, layer: "Top", points: [[-5, 0], [5, 0]]}]};
 const project = {format: "atrium", name: "Owed", library: [], documents: [board]};
 // The editor host the checks attach to (its stageEdit queue is run by hand below).
-globalThis.AtriumNavHost = {project: () => project, doc: () => board, panes: () => [{docId: board.id}], docById: id => project.documents.find(d => d.id === id),
+globalThis.WaffleNavHost = {project: () => project, doc: () => board, panes: () => [{docId: board.id}], docById: id => project.documents.find(d => d.id === id),
   defs: () => new Map(), invalidate() {}, invalidateDocument() {}, registerAction() {}, addRenderer() {}, units: () => "mm", info() {},
   on(name, fn) { if (!listeners.has(name)) listeners.set(name, []); listeners.get(name).push(fn); },
   stageEdit(phase, key, fn) { const job = {phase, key, fn}; jobs.set(key, job); return {cancel() { if (jobs.get(key) === job) jobs.delete(key); }}; }};
@@ -24,13 +24,13 @@ const P = require("../support/app-source-paths.cjs");
 for (const m of ["model", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "pcb-appearance", "pcb-pours", "altium-rules",
   "pcb-draw", "component-classes", "rules", "signals", "viastack", "polygon-pour", "net-ties", "connectivity", "messages", "erc", "drc", "undo-store",
   "insights", "insights-pcb", "insights-sch", "diagnostics", "checks"]) require(P.appFile(m + ".js"));
-const U = AtriumUndoStore, I = AtriumInsights;
+const U = WaffleUndoStore, I = WaffleInsights;
 // A heavy check of its own: tracks thinner than .15 mm.
 I.register({id: "testHeavyOwed", kind: "pcb", severity: "tip", title: "Thin", why: "test", scope: "net", heavy: true,
   run: (ctx, scope) => ctx.doc.items.filter(i => i.kind === "track" && i.width < .15 && (!scope || scope.nets.has(i.net)))
     .map(i => ({objects: [i.id], at: i.points[0], net: i.net, message: "thin " + i.id, sig: "thin"}))});
 for (const m of ["canvas-hover", "problem-marks", "insights-ui"]) require(P.appFile(m + ".js"));
-const UI = AtriumInsightsUI;
+const UI = WaffleInsightsUI;
 const emit = name => { for (const f of listeners.get(name) || []) f(); };
 const power = () => { for (const f of powerFns) f({visible: true, efficient}); };
 // Every timer but the Efficiency-mode heavy pass's (8 s), and every queued slice.

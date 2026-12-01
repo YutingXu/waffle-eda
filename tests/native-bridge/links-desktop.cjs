@@ -6,7 +6,7 @@ for (const name of ["uuid-v7","model","link-record","design-query-record","calcu
   "format-2-closure","folder-project-engine","folder-project","undo-store","proposal","butter","butter-links",
   "camera","saved-views","slides","butter-slides"])
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-const {Atrium:A,AtriumLinks:L,AtriumLinksDesktop:D,AtriumFormat2Model:M} = globalThis;
+const {Waffle:A,WaffleLinks:L,WaffleLinksDesktop:D,WaffleFormat2Model:M} = globalThis;
 const data = name => fs.readFileSync(__dirname + "/../fixtures/butter-acceptance/links/" + name);
 const saved = data("Link Board.waffle");
 const project = M.manifest(M.parse(saved)).project;
@@ -19,8 +19,8 @@ let enabled = true, copy = null, focused = 0, savedLookup = 0;
 const closed = [], released = [], status = [];
 const windowProject = {grant:"chosen",manifest:"Link Board.waffle"};
 const recentPath = {path:"/registered/Link Board.waffle"};
-globalThis.AtriumPrefs = {get:key => key === "butter.links" && enabled};
-globalThis.AtriumHost = {
+globalThis.WafflePrefs = {get:key => key === "butter.links" && enabled};
+globalThis.WaffleHost = {
   linkRecentProjects: id => {
     assert.equal(id,project.id);
     savedLookup++;
@@ -45,7 +45,7 @@ globalThis.AtriumHost = {
   folderRelease: async ({grant,lease}) => {assert.equal(lease,"pinned:" + grant); released.push(grant);},
   folderClose: async ({grant}) => {closed.push(grant);}
 };
-globalThis.AtriumNavHost = {
+globalThis.WaffleNavHost = {
   project:() => current,
   folderProject:()=>null,
   currentId:() => board.id,
@@ -78,7 +78,7 @@ Object.defineProperty(globalThis,"navigator",{configurable:true,value:{clipboard
   assert.equal(picked,1);
   candidate = windowProject;
   const changed = M.createManifest(unrelated);
-  granted = AtriumFormat2.serialize(changed);
+  granted = WaffleFormat2.serialize(changed);
   assert.equal((await D.follow(L.parse(uri))).status,"project-mismatch");
   assert.deepEqual(released,["chosen"]);
   assert.deepEqual(closed,["chosen"]);
@@ -109,7 +109,7 @@ Object.defineProperty(globalThis,"navigator",{configurable:true,value:{clipboard
 })().catch(error => {console.error(error); process.exitCode = 1;});
 
 async function lazyFolderLinks() {
-  const F = AtriumFormat2, C = AtriumFolderProject;
+  const F = WaffleFormat2, C = WaffleFolderProject;
   const design = A.project("Hydrated backlinks", []);
   const [sheet, pcb] = design.documents;
   const part = {id:A.id(),kind:"part",ref:"U2",def:A.id(),x:4,y:8,angle:0};
@@ -133,7 +133,7 @@ async function lazyFolderLinks() {
   const boardWith = next => M.createDocument({...pcb,items:[next,{id:wire.id,kind:"track",net:"Rail",layer:"Top",width:.2,points:[[3,4],[7,4]]}]});
   files.set(boardPath,F.serialize(boardWith(note)));
 
-  const engine = AtriumFolderProjectEngine.create(), openedPaths = [];
+  const engine = WaffleFolderProjectEngine.create(), openedPaths = [];
   const session = await C.open({grant:"links-test",manifest:built.manifestPath},{
     workerFactory:() => ({run:(op,args,read,readBatch)=>engine.run({op,...args,read,readBatch}),close(){}}),
     host:{
@@ -146,25 +146,25 @@ async function lazyFolderLinks() {
       folderRelease:async () => {}
     }
   });
-  const U = AtriumUndoStore, B = AtriumButter, live = session.project;
+  const U = WaffleUndoStore, B = WaffleButter, live = session.project;
   let active = sheet.id, geometry, focusCount = 0;
   U.reset(live);
   U.mark(live);
-  globalThis.AtriumNavHost = {
+  globalThis.WaffleNavHost = {
     project:() => live, folderProject:() => session, documentRefs:() => session.documents(),
     docById:id => session.loadedDocument(id), requireProjectClosure:opts => session.requireClosure(opts),
     editInProgress:() => false, revision:() => 1, currentId:() => active, selectDocument:async id => {await session.ensureDocument(id); active = id;},
     doc:() => session.loadedDocument(active), defs:() => new Map(live.library.map(def=>[def.id,def])),
     select(){}, zoomTo:box => {geometry = box;}, canvas:() => ({focus(){focusCount++;}}), info(){}
   };
-  globalThis.AtriumPrefs.get = key => ["butter.links","butter.slides"].includes(key);
+  globalThis.WafflePrefs.get = key => ["butter.links","butter.slides"].includes(key);
   const invoke = (feature, id, args, mode = "read") => {
     const spec = require("../../app/automation/descriptors/" + feature + ".json").commands.find(row=>row.id===id);
     return B.invoke(feature,spec,args,{project:live,scope:live,source:"editor",mode,allowWrite:mode==="write",documentId:active,
-      isCurrent:() => globalThis.AtriumNavHost.project() === live},
+      isCurrent:() => globalThis.WaffleNavHost.project() === live},
       receipt => receipt);
   };
-  globalThis.AtriumButterEditor = {apply:(command,args) => {
+  globalThis.WaffleButterEditor = {apply:(command,args) => {
     assert.equal(command,"butter.slides.apply");
     return invoke("slides","apply",args,"write");
   }};
@@ -219,7 +219,7 @@ async function lazyFolderLinks() {
 }
 
 async function graphLifecycle() {
-  const U = AtriumUndoStore, B = AtriumButter;
+  const U = WaffleUndoStore, B = WaffleButter;
   const original = A.project("Backlink cache lifecycle", []), [sheet, board] = original.documents;
   const target = objectId => ({projectId:original.id,objectId});
   const address = target(sheet.id), url = L.format(address);
@@ -230,7 +230,7 @@ async function graphLifecycle() {
   board.items.push(neighbour);
   const listeners = new Map();
   let project = original, revision = 0;
-  globalThis.AtriumNavHost = {
+  globalThis.WaffleNavHost = {
     project:() => project, folderProject:() => null, revision:() => revision,
     currentId:() => sheet.id, selectDocument() {}, doc:() => sheet, info() {},
     on(event, fn) {listeners.set(event,fn); return () => listeners.delete(event);}
@@ -335,9 +335,9 @@ async function datasheetPages() {
   const page = n => ({projectId:design.id, objectId:sheetId, fragment:"datasheet:page=" + n});
   const opened = [], messages = [];
   let datasheets = true, readable = true;
-  globalThis.AtriumNavHost = {project:() => design, folderProject:() => null, info:text => messages.push(text)};
-  globalThis.AtriumPrefs.get = key => key === "butter.links" || key === "butter.datasheets" && datasheets;
-  globalThis.AtriumDatasheetReader = {openLink:async args => { opened.push(args); return readable; }};
+  globalThis.WaffleNavHost = {project:() => design, folderProject:() => null, info:text => messages.push(text)};
+  globalThis.WafflePrefs.get = key => key === "butter.links" || key === "butter.datasheets" && datasheets;
+  globalThis.WaffleDatasheetReader = {openLink:async args => { opened.push(args); return readable; }};
   try {
     assert.equal((await D.follow(page(3))).status, "found");
     assert.deepEqual(opened, [{id:sheetId, page:3}]);
@@ -352,6 +352,6 @@ async function datasheetPages() {
     assert.equal((await D.follow(page(2))).status, "found");
     assert.equal(opened.length, 3);
   } finally {
-    delete globalThis.AtriumDatasheetReader;
+    delete globalThis.WaffleDatasheetReader;
   }
 }

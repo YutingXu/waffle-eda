@@ -5,7 +5,7 @@
 const assert=require("node:assert/strict");
 for(const m of ["model","spatial","pcb-appearance","pcb-pours","altium-rules","rules","polygon-pour"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 if(!globalThis.performance)globalThis.performance=require("node:perf_hooks").performance;
-const PP=AtriumPolygonPour,R=AtriumRules;
+const PP=WafflePolygonPour,R=WaffleRules;
 const rect=(x0,y0,x1,y1)=>[[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
 const near=(a,b,eps,msg)=>assert.ok(Math.abs(a-b)<=eps,msg+": "+a+" vs "+b);
 function pip(x,y,r){let ins=false;const n=r.length>>1;for(let i=0,j=n-1;i<n;j=i++){const x1=r[2*j],y1=r[2*j+1],x2=r[2*i],y2=r[2*i+1];if((y1>y)!==(y2>y)&&x<x1+(y-y1)*(x2-x1)/(y2-y1))ins=!ins;}return ins;}
@@ -87,9 +87,9 @@ const gndItems=[part("c2","C2","C_0402",20,20,{"1":"VDD","2":"GND"}),part("u2","
 {
   const rules=R.create();
   assert.equal(R.query({rules},"polygonConnect",{net:"GND"}).style,"polygon","the default rule defers to the polygon");
-  rules.list.unshift({id:"pc-c2",type:"polygonConnect",name:"C2Direct",comment:"",enabled:true,priority:1,scope:AtriumDesignQueryRecord.create('pad where component.designator = "C2" and pin.number = "2"'),
+  rules.list.unshift({id:"pc-c2",type:"polygonConnect",name:"C2Direct",comment:"",enabled:true,priority:1,scope:WaffleDesignQueryRecord.create('pad where component.designator = "C2" and pin.number = "2"'),
     style:"direct",conductorWidth:.2,entries:4,angle:90,airGap:.2,minEntries:2,powerWidth:.5,tempRise:10,kinds:{}});
-  rules.list.unshift({id:"pc-gnd",type:"polygonConnect",name:"GndRelief",comment:"",enabled:true,priority:1,scope:AtriumDesignQueryRecord.selector("net","GND"),
+  rules.list.unshift({id:"pc-gnd",type:"polygonConnect",name:"GndRelief",comment:"",enabled:true,priority:1,scope:WaffleDesignQueryRecord.selector("net","GND"),
     style:"relief",conductorWidth:.3,entries:2,angle:45,airGap:.3,minEntries:1,powerWidth:.5,tempRise:10,kinds:{via:{style:"direct"},th:{entries:4,airGap:.4}}});
   const set=R.normalize(rules);R.validate(JSON.parse(JSON.stringify(set)));
   assert.equal(set.list.find(r=>r.id==="pc-gnd").priority,1);

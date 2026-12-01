@@ -4,8 +4,8 @@ require("../../app/core/model.js");
 require("../../app/library/parts.js");
 require("../../app/formats/sch-import.js");
 require("../../app/library/symbols.js");
-const A=globalThis.Atrium, S=globalThis.AtriumSymbols;
-const project=AtriumParts.example();
+const A=globalThis.Waffle, S=globalThis.WaffleSymbols;
+const project=WaffleParts.example();
 const original=structuredClone(project);
 function terminals(p){
   const defs=new Map(p.library.map(d=>[d.id,d]));
@@ -37,7 +37,7 @@ const ascii=[
   "|RECORD=34|OwnerIndex=1|Text=R17","|RECORD=41|OwnerIndex=1|Name=Value|Text=4.7k",
   "|RECORD=27|LocationCount=2|X1=91|Y1=110|X2=100|Y2=110"
 ].join("\n");
-const actual=AtriumSCH.read("test.SchDoc",null,ascii);
+const actual=WaffleSCH.read("test.SchDoc",null,ascii);
 const doc=actual.documents[0],part=doc.items.find(i=>i.kind==="part"),def=actual.library[0];
 project.documents.push(doc);project.library.push(def);
 const oldPins=A.pins(part,def,"schematic"),oldWire=structuredClone(doc.items.find(i=>i.kind==="wire"));
@@ -48,7 +48,7 @@ assert.deepEqual(doc.items.find(i=>i.kind==="wire"),oldWire);
 assert.deepEqual(def.symbol.shapes[0].points[0],[def.symbol.pins[0].x,def.symbol.pins[0].y]);
 assert.deepEqual(def.symbol.shapes[1].points.at(-1),[def.symbol.pins[1].x,def.symbol.pins[1].y]);
 assert.equal(part.value,"4.7k");assert.equal(part.ref,"R17");
-const future=AtriumSCH.read("other.SchDoc",null,ascii).library[0];
+const future=WaffleSCH.read("other.SchDoc",null,ascii).library[0];
 project.library.push(future);
 assert.equal(S.applyPreferences(project).changed,1);
 assert.deepEqual(future.symbol.shapes,def.symbol.shapes);

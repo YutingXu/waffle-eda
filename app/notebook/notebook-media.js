@@ -1,19 +1,19 @@
 "use strict";
-if (!globalThis.AtriumBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
 // Coordinate native and worker codecs. Encoded originals always come from a selected
 // File or the current folder reader. Display data is disposable and lives outside the model.
-globalThis.AtriumNotebookMedia = (()=>{
-  const G=globalThis, F=G.AtriumNotebookImageFormat;
+globalThis.WaffleNotebookMedia = (()=>{
+  const G=globalThis, F=G.WaffleNotebookImageFormat;
   let pool;
   const abortError=()=>new DOMException("Cancelled","AbortError");
   const checkSignal=s=>{if(s?.aborted)throw abortError();};
-  const to64=bytes=>G.AtriumBase64.encode(bytes);
-  const from64=s=>G.AtriumBase64.decode(s);
+  const to64=bytes=>G.WaffleBase64.encode(bytes);
+  const from64=s=>G.WaffleBase64.decode(s);
   function mediaPool() {
     if(!pool) {
       const root=new URL("./",document.baseURI).href;
       const source=()=>'"use strict";self.notebookPackageRoot='+JSON.stringify(root)+';importScripts(new URL("workers/notebook-media-worker.js",self.notebookPackageRoot).href);';
-      pool=G.AtriumWorkerPool.get("Notebook images",source,{watchdogMs:20000,crash:"fail",local:()=>{throw Error("This host requires a background media codec.");}});
+      pool=G.WaffleWorkerPool.get("Notebook images",source,{watchdogMs:20000,crash:"fail",local:()=>{throw Error("This host requires a background media codec.");}});
     }
     return pool;
   }
@@ -29,7 +29,7 @@ globalThis.AtriumNotebookMedia = (()=>{
     const type=F.sniff(bytes);
     if(mediaType&&mediaType!==type&&!(type==="image/heic"&&mediaType==="image/heif"))throw Error("Media type does not match the selected file.");
     if(type==="application/pdf")return {mediaType:type};
-    if((type==="image/heic"||type==="image/heif")&&G.AtriumHost?.notebookMedia){
+    if((type==="image/heic"||type==="image/heif")&&G.WaffleHost?.notebookMedia){
       try {
         const result=await native("info",bytes,{mediaType:type},signal);
         if(result?.extent)return {mediaType:type,extent:F.checkedExtent(...result.extent)};
@@ -39,8 +39,8 @@ globalThis.AtriumNotebookMedia = (()=>{
   }
   async function native(op,bytes,args,signal) {
     checkSignal(signal);
-    if(!G.AtriumHost?.notebookMedia)return null;
-    const result=await G.AtriumHost.notebookMedia({op,...args,data:to64(bytes)});
+    if(!G.WaffleHost?.notebookMedia)return null;
+    const result=await G.WaffleHost.notebookMedia({op,...args,data:to64(bytes)});
     checkSignal(signal);return result;
   }
   function drawSurface(w,h,rgba) {
@@ -58,7 +58,7 @@ globalThis.AtriumNotebookMedia = (()=>{
     try {out=await worker("decode",bytes,ref,pixels,purpose,signal);}
     catch(e){
       checkSignal(signal);
-      if(!G.AtriumHost?.notebookMedia||ref.mediaType==="image/svg+xml"||!/(codec|worker|background|unsupported HEIF item properties)/i.test(e.message))throw e;
+      if(!G.WaffleHost?.notebookMedia||ref.mediaType==="image/svg+xml"||!/(codec|worker|background|unsupported HEIF item properties)/i.test(e.message))throw e;
       const n=await native("decode",bytes,{mediaType:ref.mediaType,sha256:ref.sha256,side:pixels,png:purpose==="cache"||purpose==="foreign"},signal);
       if(!n?.rgba)throw Error("This host cannot decode "+ref.mediaType+".");
       const rgba=from64(n.rgba);
@@ -75,7 +75,7 @@ globalThis.AtriumNotebookMedia = (()=>{
     if(bytes.length>128*1048576||F.sniff(bytes)!=="application/pdf")throw Error("Unsupported PDF input.");
     let reader;
     try {
-      const engine=await G.AtriumLazy.need("AtriumDatasheets");
+      const engine=await G.WaffleLazy.need("WaffleDatasheets");
       reader=await engine.createReaderFromBytes(bytes,{signal});
       const {pages}=await reader.info();
       let crop;
@@ -87,7 +87,7 @@ globalThis.AtriumNotebookMedia = (()=>{
     } catch (error) {
       reader?.close();
       checkSignal(signal);
-      if (!G.AtriumHost?.notebookMedia) throw error;
+      if (!G.WaffleHost?.notebookMedia) throw error;
       const result=await native("pdfInfo",bytes,{},signal);
       if (!result?.pages) throw Error("This host has no available PDF reader.");
       return {pages:result.pages,close:()=>{},render:async(page,region,side)=>{

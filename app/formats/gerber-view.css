@@ -1,5 +1,5 @@
 /* Gerber/Excellon Viewer, PCB Gerber Overlay & Visual Diff layout.
-   Reuses AtriumUIKit controls and history/diff-view.css tokens strictly. */
+   Reuses WaffleUIKit controls and history/diff-view.css tokens strictly. */
 
 .gv-root {
   flex: 1 1 auto;

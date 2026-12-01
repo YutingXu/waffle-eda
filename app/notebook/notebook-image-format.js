@@ -1,6 +1,6 @@
 "use strict";
 // Bounded format sniffing before codec allocation. No renderer receives original SVG markup.
-globalThis.AtriumNotebookImageFormat = (() => {
+globalThis.WaffleNotebookImageFormat = (() => {
   const MAX_PIXELS=120000000, MAX_SIDE=100000, MAX_BYTES=256*1048576, SVG_NS="http://www.w3.org/2000/svg";
   const bytes = raw=>raw instanceof Uint8Array?raw:new Uint8Array(raw);
   const tag=(b,p,n)=>String.fromCharCode(...b.subarray(p,p+n));
@@ -152,7 +152,7 @@ globalThis.AtriumNotebookImageFormat = (() => {
   }
   function safeSVG(raw) {
     if(raw.length>2*1048576)throw Error("SVG exceeds the safe drawing limit.");
-    const root=globalThis.AtriumXML.parse(new TextDecoder("utf-8",{fatal:true}).decode(raw),{limits:{bytes:2*1048576,depth:24,elements:4000,attributes:32,text:120000}});
+    const root=globalThis.WaffleXML.parse(new TextDecoder("utf-8",{fatal:true}).decode(raw),{limits:{bytes:2*1048576,depth:24,elements:4000,attributes:32,text:120000}});
     if(root.local!=="svg"||root.ns!==SVG_NS)throw Error("Invalid SVG root.");
     const vb=root.attrs.viewBox?numbers(root.attrs.viewBox):null;
     let w=dimensions(root.attrs.width),h=dimensions(root.attrs.height);

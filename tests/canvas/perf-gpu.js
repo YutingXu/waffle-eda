@@ -11,9 +11,9 @@
 //   memory: GPU buffer bytes, JS heap (Chrome).
 //   pixels: the composited GPU frame against the 2D frame at fit and zoomed (channels differing by
 //     more than 8 and 48 levels, mean absolute difference), with the images for inspection.
-globalThis.atriumGpuBench = async function (o = {}) {
+globalThis.waffleGpuBench = async function (o = {}) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  const H = () => AtriumNavHost, cv = () => H().canvas(), GPU = () => globalThis.AtriumCanvasGPU;
+  const H = () => WaffleNavHost, cv = () => H().canvas(), GPU = () => globalThis.WaffleCanvasGPU;
   const act = a => window.dispatchEvent(new CustomEvent("atrium-command", {detail: a}));
   HTMLCanvasElement.prototype.setPointerCapture = function () {}; HTMLCanvasElement.prototype.releasePointerCapture = function () {};
   const pct = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); return +s[Math.min(s.length - 1, Math.floor(p * (s.length - 1)))].toFixed(2); };
@@ -21,10 +21,10 @@ globalThis.atriumGpuBench = async function (o = {}) {
     const d = t.slice(1).map((v, i) => v - t[i]).sort((a, b) => a - b); done(+(1000 / d[d.length >> 1]).toFixed(1)); } }; requestAnimationFrame(tick); setTimeout(() => done(null), 4000); });
   const interval = refreshHz ? 1000 / refreshHz : 16.7;
 
-  await AtriumLazy.need("AtriumRules"); await AtriumLazy.need("AtriumPCBDraw"); await AtriumLazy.need("AtriumCanvasFast"); await AtriumLazy.need("AtriumCanvasGPU");
-  if (o.undo !== false) await AtriumLazy.need("AtriumUndoStore");
-  const PP = AtriumPolygonPour, p = Atrium.project("Dense", AtriumParts.catalogue), old = p.documents.find(x => x.kind === "pcb");
-  const {d} = makeAtriumBenchmarkBoard(); p.documents = p.documents.map(x => x === old ? d : x);
+  await WaffleLazy.need("WaffleRules"); await WaffleLazy.need("WafflePCBDraw"); await WaffleLazy.need("WaffleCanvasFast"); await WaffleLazy.need("WaffleCanvasGPU");
+  if (o.undo !== false) await WaffleLazy.need("WaffleUndoStore");
+  const PP = WafflePolygonPour, p = Waffle.project("Dense", WaffleParts.catalogue), old = p.documents.find(x => x.kind === "pcb");
+  const {d} = makeWaffleBenchmarkBoard(); p.documents = p.documents.map(x => x === old ? d : x);
   let k = 0;
   for (const i of d.items) { if (i.kind === "part") i.pinNets = {"1": "N" + (k % 64), "2": "N" + ((k + 1) % 64)}; else if (i.kind !== "track") i.net = "N" + (k % 64); k++; }
   const rect = (a, b, c, e) => [[a, b], [c, b], [c, e], [a, e]];
@@ -35,7 +35,7 @@ globalThis.atriumGpuBench = async function (o = {}) {
   H().edit(() => PP.apply(H().doc(), H().defs(), {project: H().project()}));
   act("fit"); await wait(2500);
   for (let n = 0; n < 200 && PP.live.busy; n++) await wait(50);
-  globalThis.AtriumDRCMarkers?.setVisible?.(false, H());
+  globalThis.WaffleDRCMarkers?.setVisible?.(false, H());
   document.documentElement.setAttribute("data-motion", "off");
   const pours = H().doc().pcbDrawing?.pours || [];
   const pourVerts = pours.reduce((a, r) => a + (r.count || 0), 0);

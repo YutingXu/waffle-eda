@@ -4,7 +4,7 @@ for (const name of ["model","sch-objects","hierarchy","board-shape","board-shape
   "altium-rules","altium-ids","pcb-draw","component-classes","query","rules","project-rules","pcb-pours","pcb-import","stackup","source-file","sexpr",
   "import-eagle","import-link","io","import-rules","translator-table","translator-registry","translator-provenance","translator-adapters",
   "translators","messages","net-ties","erc","export-eagle","translator-exports"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
-const A = Atrium, T = AtriumTranslators, E = AtriumEagleExport, S = AtriumBoardShape, encoder = new TextEncoder();
+const A = Waffle, T = WaffleTranslators, E = WaffleEagleExport, S = WaffleBoardShape, encoder = new TextEncoder();
 const root = path.join(__dirname,"../fixtures/import");
 const file = (name,text) => ({name,bytes:encoder.encode(text)});
 const data = name => fs.readFileSync(path.join(root,name),"utf8");
@@ -62,7 +62,7 @@ assert.deepEqual(exchange.files,out.files);
 assert.equal(exchange.report.translator,"eagle");
 assert.equal(exchange.report.kinds.find(row=>row.kind === "frame").dropped,1);
 {
-  const Q = AtriumDesignQueryRecord, ruled = A.clone(state);
+  const Q = WaffleDesignQueryRecord, ruled = A.clone(state);
   const base = ruled.rules.list.find(r=>r.type === "clearance" && Q.toSelector(r.scope)?.kind === "all");
   const pair = {...base,id:"used-typed-rule",scope:Q.selector("net","SIG"),scope2:Q.selector("net","GND"),gap:.55};
   ruled.rules.keys = {...ruled.rules.keys,ruleSets:[{name:"Dormant",enabled:false}]};
@@ -88,11 +88,11 @@ assert.notDeepEqual(records(read,outSheet,"wire"),records(before,before.document
 assert.deepEqual(S.bounds(S.current(outBoard)).map(v=>+v.toFixed(3)),S.bounds(S.current(layout)).map(v=>+v.toFixed(3)));
 assert.equal(S.current(outBoard).cutouts.length,1);
 assert.ok(S.current(outBoard).contour.some(s=>s.kind==="arc"));
-assert.deepEqual(AtriumRules.stored(outBoard,read).defaults,AtriumRules.stored(layout,state).defaults);
-assert.deepEqual(AtriumRules.stored(outBoard,read).nets,AtriumRules.stored(layout,state).nets);
+assert.deepEqual(WaffleRules.stored(outBoard,read).defaults,WaffleRules.stored(layout,state).defaults);
+assert.deepEqual(WaffleRules.stored(outBoard,read).nets,WaffleRules.stored(layout,state).nets);
 {
   for (const name of ["format-2-codec","format-2-units","format-2-values","format-2-model"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
-  const M = AtriumFormat2Model, F = AtriumFormat2;
+  const M = WaffleFormat2Model, F = WaffleFormat2;
   const imported = importPair([file("Saved.brd",board),file("Other.brd",board)]);
   const edited = imported.model, first = edited.documents.find(d=>d.kind === "pcb");
   const owns = rule=>rule.boards?.includes(first.id);
@@ -113,7 +113,7 @@ assert.deepEqual(AtriumRules.stored(outBoard,read).nets,AtriumRules.stored(layou
     if (["schematic","pcb"].includes(loaded.header.kind)) reopened.documents.push(M.document(loaded));
   }
   const restored = reopened.rules.list.find(r=>r.id === width.id);
-  assert.ok(AtriumUUID.isV7(restored.id));
+  assert.ok(WaffleUUID.isV7(restored.id));
   assert.deepEqual(restored.origin,width.origin,"the native save retains the stock template identity");
   assert.equal(restored.max,.45);
   const exported = write(reopened,saved.provenance,{scope:"document",documentId:first.id});
@@ -124,11 +124,11 @@ assert.deepEqual(AtriumRules.stored(outBoard,read).nets,AtriumRules.stored(layou
   const other = reopened.documents.find(d=>d.kind === "pcb" && d.id !== first.id);
   assert.ok(!write(reopened,saved.provenance,{scope:"document",documentId:other.id}).rows.some(r=>r.kind === "Design rule"));
   const roundTrip = importPair(exported.files.map(f=>file(f.name,f.text))).model;
-  const roundTripWidth = roundTrip.rules.list.find(r=>r.type === "width" && AtriumDesignQueryRecord.isAll(r.scope));
+  const roundTripWidth = roundTrip.rules.list.find(r=>r.type === "width" && WaffleDesignQueryRecord.isAll(r.scope));
   assert.equal(roundTripWidth.min,.31);
   assert.equal(roundTripWidth.max,null);
 }
-const xml = AtriumEagleImport.parseXML(out.files[0].text);
+const xml = WaffleEagleImport.parseXML(out.files[0].text);
 const sheetItems = node=>node.children.flatMap(child=>[child,...sheetItems(child)]);
 const all = sheetItems(xml);
 assert.ok(all.some(row=>row.name === "pinref") && all.some(row=>row.name === "connect"));
@@ -200,9 +200,9 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
   assert.doesNotMatch(brd(board),/locked=/,"an unlocked part is written without a lock");
 }
 // Pad details the model holds: a roundrect corner with no ratio of its own is the model's default
-// (Atrium.padCornerRatio), an SMD's mask opening is on its own side (a bottom tent on a top pad
+// (Waffle.padCornerRatio), an SMD's mask opening is on its own side (a bottom tent on a top pad
 // leaves it open), a through pad is tented only on both sides, and a full stack is reported.
-// Keep-outs go to the EAGLE restrict layer that blocks what they block (Atrium.keepoutBlocks).
+// Keep-outs go to the EAGLE restrict layer that blocks what they block (Waffle.keepoutBlocks).
 {
   const free = A.project("Pads"), board = free.documents.find(d=>d.kind === "pcb");
   free.library.push({id:"fp",name:"FP",footprint:{name:"FP",shapes:[],pads:[
@@ -262,7 +262,7 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
   assert.deepEqual(of(back,"polygon",i=>({layer:i.layer,cutout:!!i.cutout,net:i.net,points:i.points})),of(board,"polygon",i=>({layer:i.layer,cutout:!!i.cutout,net:i.net,points:i.points})),"pours and the cutout");
   const via = i => ({x:i.x,y:i.y,diameter:i.diameter,drill:i.drill,stackMode:i.stackMode,padStack:i.padStack,shape:i.shape,tent:i.tent});
   assert.deepEqual(of(back,"via",via),of(board,"via",via),"via lands, shapes and tenting");
-  const track = i => ({layer:i.layer,net:i.net,width:i.width,arc:i.arc ? {c:i.arc.c,r:i.arc.r,sweep:Atrium.arcSweep(i.arc)} : null,ends:[i.points[0],i.points.at(-1)]});
+  const track = i => ({layer:i.layer,net:i.net,width:i.width,arc:i.arc ? {c:i.arc.c,r:i.arc.r,sweep:Waffle.arcSweep(i.arc)} : null,ends:[i.points[0],i.points.at(-1)]});
   assert.deepEqual(of(back,"track",track),of(board,"track",track),"tracks and arcs");
   const defsOf = model => new Map(model.library.map(d=>[d.id,d]));
   const parts = (model,doc) => Object.fromEntries(doc.items.filter(i=>i.kind === "part").map(i=>[i.ref,{dnp:!!i.dnp,locked:!!i.locked,
@@ -309,8 +309,8 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
     {id:"u2-bot-fb",kind:"part",def:"dual",ref:"U2",value:"OP2",x:30,y:10,angle:90,layer:"Bottom",refAt:[1,2],valueAt:[-1,-2],pinNets:{}}
   );
   const exp = write(p,undefined,{scope:"project"});
-  const schXml = AtriumEagleImport.parseXML(exp.files.find(f=>f.name.endsWith(".sch")).text);
-  const brdXml = AtriumEagleImport.parseXML(exp.files.find(f=>f.name.endsWith(".brd")).text);
+  const schXml = WaffleEagleImport.parseXML(exp.files.find(f=>f.name.endsWith(".sch")).text);
+  const brdXml = WaffleEagleImport.parseXML(exp.files.find(f=>f.name.endsWith(".brd")).text);
   const allOf = (node,name) => node.children.flatMap(c=>[...(c.name===name?[c]:[]),...allOf(c,name)]);
   const symByName = name => allOf(schXml,"symbol").find(s=>s.attrs.name===name);
   const vccSyms = allOf(schXml,"symbol").filter(s=>s.attrs.name.startsWith("VCC-supply"));
@@ -373,7 +373,7 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
       ...(gndOnGate1 ? [{id:"gnd",kind:"power",text:"GND",style:"gnd",x:20,y:10},{id:"w-gnd",kind:"wire",points:[[20,5.08],[20,10]]}] : []));
     assert.equal(A.connectivity(sDoc,new Map(p.library.map(d=>[d.id,d]))).byPin.get("u1-b/5"),"VCC");
     const out = write(p,undefined,{scope:"project"}), text = out.files.find(f=>f.name.endsWith(".sch")).text;
-    const xml = AtriumEagleImport.parseXML(text);
+    const xml = WaffleEagleImport.parseXML(text);
     const allOf = (node,name) => node.children.flatMap(c=>[...(c.name===name?[c]:[]),...allOf(c,name)]);
     const net = name => allOf(xml,"net").find(n=>n.attrs.name===name);
     const instAt = gate => allOf(xml,"instance").find(n=>n.attrs.part==="U1" && n.attrs.gate===gate);

@@ -1,15 +1,15 @@
 "use strict";
-if (!globalThis.AtriumGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
 // SI-lite in-design analysis (Tools › Signal Integrity…), after Allegro Sigrity Aurora:
 // per-segment impedance, reference-plane continuity, return-path vias, a parallel-run
 // crosstalk estimate and differential-pair phase/coupling, as a table, a per-net impedance
 // profile plot and canvas overlays. The core (everything above "dialog") is DOM-free.
 //
 // Models and stated accuracy
-//  * Impedance: AtriumImpedance (closed-form quasi-TEM, field-solver checked; see impedance.js:
+//  * Impedance: WaffleImpedance (closed-form quasi-TEM, field-solver checked; see impedance.js:
 //    microstrip 0.2 %, symmetric stripline 0.5 %, offset stripline 2-5 %, coupled stripline
 //    0.6 %, coupled microstrip about 1.2 %). Geometry per piece of track: its width, its layer,
-//    the substack of the rigid-flex region it runs through (AtriumRigidFlex.piecesAlong) and
+//    the substack of the rigid-flex region it runs through (WaffleRigidFlex.piecesAlong) and
 //    the reference planes actually under it. A net with an impedance profile (Width or
 //    Differential Pairs Routing rule) uses the profile's references, etch and coplanar gap.
 //    Where the nominal reference has a void, the next copper layer outward that does have
@@ -44,23 +44,23 @@ if (!globalThis.AtriumGeometry && typeof require === "function") require("../cor
 //    length minus N's running length at the nearest point of N.
 //
 // API (DOM-free):
-//   AtriumSI.context(doc, defs, {project, revision, ...options}) -> ctx (cached per revision)
-//   AtriumSI.analyzeNet(ctx | doc, net, options?) -> net result (segments, pieces, profile,
+//   WaffleSI.context(doc, defs, {project, revision, ...options}) -> ctx (cached per revision)
+//   WaffleSI.analyzeNet(ctx | doc, net, options?) -> net result (segments, pieces, profile,
 //       events, returns, crosstalk, diff)
-//   AtriumSI.analyze(doc, defs, options) -> board result (nets, events, returns, crosstalk,
-//       pairs, violations, stats); AtriumSI.steps(...) is the same as a generator (yields per net)
-//   AtriumSI.kb(geom, w, s) / AtriumSI.crosstalk({kb, kf, length, v, rise}) / broadside(...)
-//   AtriumSI.headless(args, host) (MCP si_analysis); AtriumSI.open(ctx) (dialog)
+//   WaffleSI.analyze(doc, defs, options) -> board result (nets, events, returns, crosstalk,
+//       pairs, violations, stats); WaffleSI.steps(...) is the same as a generator (yields per net)
+//   WaffleSI.kb(geom, w, s) / WaffleSI.crosstalk({kb, kf, length, v, rise}) / broadside(...)
+//   WaffleSI.headless(args, host) (MCP si_analysis); WaffleSI.open(ctx) (dialog)
 // Options: target (default 50 Ω) and diffTarget (100 Ω) with tolerance (10 %) for nets
 //   without a profile; rise (ns, 0.5); returnRadius (1 mm); capRadius (5 mm); maxGap
 //   (crosstalk search, edge gap mm; default 4 h clamped to 0.25..2 mm); maxCrosstalk (5 %);
 //   antipad (1.0 mm beyond a via land); includePower (power/ground nets are skipped by default).
-globalThis.AtriumSI = (() => {
+globalThis.WaffleSI = (() => {
   const EPS = 1e-9, C0 = 299.792458 /* mm/ns */, SIN_PAR = Math.sin(10 * Math.PI / 180);
   const COPPER = /^(Top|Bottom|Inner (?:[1-9]\d?|1[01]\d|12[0-6]))$/;
   // net-intent.js (isSupply) when loaded; this regex is the fallback for one release (docs/design/net-intent.md §15).
   const POWER_RE = /^(?:[ADPS]?GND\w*|GND\w*|VSS\w*|VCC\w*|VDD\w*|VEE\w*|VBUS\w*|VBAT\w*|VIN\w*|PWR\w*|[+-]?\d+V\d*\w*|[+-]?\d+(?:\.\d+)?V\w*|P\d+V\d*\w*|\+\w+)$/i;
-  const POWER = {test: n => { const N = globalThis.AtriumNetIntent; return N?.isSupply ? N.isSupply(String(n ?? "")) : POWER_RE.test(n); }};
+  const POWER = {test: n => { const N = globalThis.WaffleNetIntent; return N?.isSupply ? N.isSupply(String(n ?? "")) : POWER_RE.test(n); }};
   const DEFAULTS = Object.freeze({target: 50, diffTarget: 100, tolerance: 10, rise: .5, returnRadius: 1, capRadius: 5, maxGap: null, maxCrosstalk: 5, antipad: 1, minVoid: .05});
   const now = () => globalThis.performance?.now?.() ?? Date.now();
   const r4 = v => Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 + 0 : v;
@@ -68,18 +68,18 @@ globalThis.AtriumSI = (() => {
   const dist = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
   const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
   const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
-  const I = () => globalThis.AtriumImpedance || fail("The impedance solver (impedance.js) is not loaded.");
-  const S = () => globalThis.AtriumStackup || fail("The layer stack (stackup.js) is not loaded.");
+  const I = () => globalThis.WaffleImpedance || fail("The impedance solver (impedance.js) is not loaded.");
+  const S = () => globalThis.WaffleStackup || fail("The layer stack (stackup.js) is not loaded.");
   function fail(m) { throw Error(m); }
   function segDist(p, a, b) {
     const dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy;
     const t = l ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l)) : 0;
     return {d: Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy), t};
   }
-  const inside = globalThis.AtriumGeometry.inRing;
+  const inside = globalThis.WaffleGeometry.inRing;
 
   // ------------------------------------------------------------------ crosstalk models
-  // Coupling coefficients of an edge-coupled geometry (AtriumImpedance geometry) at width w
+  // Coupling coefficients of an edge-coupled geometry (WaffleImpedance geometry) at width w
   // and edge gap s: {kc: Cm/C, kl: Lm/L, kb, kf (per unit v: Cm/C − Lm/L), eeff, z0}.
   function kb(geom, w, s) {
     const r = I().solve({...geom, w, s: Math.max(s, 1e-3)});
@@ -108,7 +108,7 @@ globalThis.AtriumSI = (() => {
   // Reference copper of one layer: regions with rings (flat Float64Arrays, even-odd), edges
   // bucketed into horizontal bands for point and segment queries.
   function copperIndex(doc, defs, key, type, notes) {
-    const regs = [], Pours = globalThis.AtriumPCBPours;
+    const regs = [], Pours = globalThis.WafflePCBPours;
     const pours = (doc.pcbDrawing?.pours || []).filter(r => r.layer === key);
     const poured = new Set(pours.map(r => r.polygon).filter(v => v != null)), pourNets = new Set(pours.filter(r => r.polygon == null).map(r => r.net || ""));
     const flat = pts => { const a = new Float64Array(pts.length * 2); pts.forEach((p, i) => { a[2 * i] = +p[0]; a[2 * i + 1] = +p[1]; }); return a; };
@@ -190,7 +190,7 @@ globalThis.AtriumSI = (() => {
     const sig = options.revision != null ? "r" + options.revision : null;
     const cached = sig && contexts.get(doc);
     if (cached && cached.sig === sig && cached.project === options.project) { cached.opts = {...DEFAULTS, ...clean(options)}; return cached; }
-    const span = globalThis.AtriumDiagnostics?.performance?.begin("analysis", "build");
+    const span = globalThis.WaffleDiagnostics?.performance?.begin("analysis", "build");
     return span ? span.run(buildContext, doc, defs, options, sig) : buildContext(doc, defs, options, sig);
   }
   function buildContext(doc, defs, options, sig) {
@@ -202,16 +202,16 @@ globalThis.AtriumSI = (() => {
     { let z = 0; for (const l of stack.layers) { if (l.key && St.isCopper(l)) zOf.set(l.key, {z, t: l.thickness}); z += l.thickness || 0; } }
     const subs = new Map(St.substacks(stack).map(s => [s.id, s]));
     let regions = null;
-    try { const R = globalThis.AtriumRigidFlex?.regionsResolved?.(doc, defs); if (R?.split) regions = R; } catch { regions = null; }
+    try { const R = globalThis.WaffleRigidFlex?.regionsResolved?.(doc, defs); if (R?.split) regions = R; } catch { regions = null; }
     let q = null, pairs = [];
-    try { q = globalThis.AtriumRules?.resolver?.(doc, {project: options.project}) || null; } catch { q = null; }
-    try { pairs = globalThis.AtriumRules?.diffPairs?.(doc, {project: options.project}) || []; } catch { pairs = []; }
+    try { q = globalThis.WaffleRules?.resolver?.(doc, {project: options.project}) || null; } catch { q = null; }
+    try { pairs = globalThis.WaffleRules?.diffPairs?.(doc, {project: options.project}) || []; } catch { pairs = []; }
     const pairOf = new Map();
     for (const p of pairs) if (p.positive && p.negative) { pairOf.set(p.positive, {name: p.name, role: "P", mate: p.negative}); pairOf.set(p.negative, {name: p.name, role: "N", mate: p.positive}); }
     // Board objects: segments per net, vias, plated holes and capacitors.
     const segs = [], byNet = new Map(), vias = [], holes = [], caps = [];
     const spanOf = (a, b) => { const i = order.get(a), j = order.get(b); return i == null || j == null ? [0, keys.length - 1] : [Math.min(i, j), Math.max(i, j)]; };
-    const A = globalThis.Atrium;
+    const A = globalThis.Waffle;
     for (const i of doc.items || []) {
       if (i.kind === "track" && COPPER.test(i.layer || "Top") && Array.isArray(i.points) && !i.fill && !i.keepout && order.has(i.layer || "Top")) {
         const net = i.net || "";
@@ -263,7 +263,7 @@ globalThis.AtriumSI = (() => {
     const copper = new Map();
     const layer = key => { if (!copper.has(key)) copper.set(key, copperIndex(doc, defs, key, typeOf.get(key), notes)); return copper.get(key); };
     // A Supply Nets rule explicitly declares a voltage for SI. Never infer a board power rail from it.
-    const hasSupplies = globalThis.AtriumRules?.stored(doc,options.project)?.list?.some(r=>r.type==="supplyNets"&&r.enabled);
+    const hasSupplies = globalThis.WaffleRules?.stored(doc,options.project)?.list?.some(r=>r.type==="supplyNets"&&r.enabled);
     const supply = net => hasSupplies ? memo(ctx,"supply/"+net,()=>q?.("supplyNets",{net})??null) : null;
     const ctx = {sig, project: options.project, doc, defs, supply, stack, keys, order, typeOf, zOf, subs, regions, q, pairs, pairOf, segs, byNet, vias, holes, caps,
       near, holesNear, layer, notes, cache: new Map(), nets: new Map(), opts: {...DEFAULTS, ...clean(options)}, built: now() - t0};
@@ -322,7 +322,7 @@ globalThis.AtriumSI = (() => {
   function regionPieces(ctx, s) {
     if (!ctx.regions) return [{a: s.a, b: s.b, stack: null}];
     let p = null;
-    try { p = globalThis.AtriumRigidFlex.piecesAlong(ctx.doc, [s.a, s.b], ctx.defs); } catch { p = null; }
+    try { p = globalThis.WaffleRigidFlex.piecesAlong(ctx.doc, [s.a, s.b], ctx.defs); } catch { p = null; }
     return p?.length ? p.map(x => ({a: x.a, b: x.b, stack: x.stack === "main" ? null : x.stack})) : [{a: s.a, b: s.b, stack: null}];
   }
   // Split a nominal piece where the centre-line fallback changes on either side.
@@ -694,7 +694,7 @@ globalThis.AtriumSI = (() => {
 
   // ------------------------------------------------------------------ net and board
   function analyzeNet(ctxOrDoc, net, options = {}) {
-    const span = globalThis.AtriumDiagnostics?.performance?.begin("analysis", "check");
+    const span = globalThis.WaffleDiagnostics?.performance?.begin("analysis", "check");
     return span ? span.run(screenNet, ctxOrDoc, net, options) : screenNet(ctxOrDoc, net, options);
   }
   function screenNet(ctxOrDoc, net, options = {}) {
@@ -838,7 +838,7 @@ globalThis.AtriumSI = (() => {
     let nets = rep.nets;
     if (a.failing_only) nets = nets.filter(n => n.status !== "ok");
     const page = host.page || ((items) => ({items}));
-    return {document_id: doc.id, units: "mm", models: {impedance: "AtriumImpedance closed-form quasi-TEM (field-solver checked)", crosstalk: "estimate: Kb = (Cm/C + Lm/L)/4, NEXT = Kb·min(1, 2Lc/(v·Tr)); FEXT = Lc/(2v·Tr)·|Cm/C − Lm/L|"},
+    return {document_id: doc.id, units: "mm", models: {impedance: "WaffleImpedance closed-form quasi-TEM (field-solver checked)", crosstalk: "estimate: Kb = (Cm/C + Lm/L)/4, NEXT = Kb·min(1, 2Lc/(v·Tr)); FEXT = Lc/(2v·Tr)·|Cm/C − Lm/L|"},
       options: rep.options, stats: rep.stats, notes: rep.notes,
       summary: {nets: rep.nets.length, failing: rep.nets.filter(n => n.status === "fail").length, warnings: rep.nets.filter(n => n.status === "warn").length,
         reference_events: rep.events.length, return_path_issues: rep.returns.filter(r => r.status !== "ok").length, crosstalk_flags: rep.crosstalk.filter(x => x.status !== "ok").length},
@@ -890,8 +890,8 @@ globalThis.AtriumSI = (() => {
 
   // ------------------------------------------------------------------ dialog
   let H = null, last = null, modes = new Set(["impedance", "reference", "return"]), focusNet = null, job = 0, dlg = null;
-  function el(tag, text, cls, attrs) { return AtriumNavCommon.elWithAttributes(tag, text, cls, attrs); }
-  const button = (text, act, cls, title) => globalThis.AtriumUI.nativeButton(text, act, cls, title);
+  function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
+  const button = (text, act, cls, title) => globalThis.WaffleUI.nativeButton(text, act, cls, title);
   const PREF = "waffle.si.options";
   function loadPrefs() { try { return JSON.parse(globalThis.localStorage?.getItem(PREF) || "{}") || {}; } catch { return {}; } }
   function savePrefs(o) { try { globalThis.localStorage?.setItem(PREF, JSON.stringify(o)); } catch { /* private mode */ } }
@@ -931,7 +931,7 @@ globalThis.AtriumSI = (() => {
     }
     dlg?.close();
     const prefs = {...loadPrefs()};
-    const U = globalThis.Atrium?.units, unit = U ? U.normal(host.project()?.units) : "mm";
+    const U = globalThis.Waffle?.units, unit = U ? U.normal(host.project()?.units) : "mm";
     const fmt = mm => mm == null ? "—" : U ? U.format(mm, unit, unit === "mil" ? 1 : 3) : r4(mm) + " mm";
     const d = el("dialog", null, "work-dialog ui-dialog ui-split-dialog si-dialog", {"aria-labelledby": "si-heading"});
     dlg = d;
@@ -943,7 +943,7 @@ globalThis.AtriumSI = (() => {
     const headMain = el("div", null, "ui-split-head-main"); headMain.append(title, statusBadge, summary);
 
     const dockBtn = el("button", null, "ui-icon-button", {type: "button", "aria-label": "Dock Signal Integrity to side", "aria-pressed": "false", title: "Dock to side"});
-    dockBtn.append(AtriumNavCommon.icon("right"));
+    dockBtn.append(WaffleNavCommon.icon("right"));
     dockBtn.onclick = () => {
       const docked = d.dataset.docked === "true";
       if (docked) delete d.dataset.docked; else d.dataset.docked = "true";
@@ -996,7 +996,7 @@ globalThis.AtriumSI = (() => {
     function refreshTargetBadges() {
       targetsInfo.replaceChildren(el("span", "Impedance targets", "si-bar-label"));
       let profs = [];
-      try { profs = globalThis.AtriumStackup?.impedanceProfiles?.(host.doc(), host.defs()) || []; } catch { profs = []; }
+      try { profs = globalThis.WaffleStackup?.impedanceProfiles?.(host.doc(), host.defs()) || []; } catch { profs = []; }
       if (profs.length) {
         for (const p of profs.slice(0, 6)) {
           const b = el("span", (p.name || (p.target + " Ω")) + (p.target ? " · " + p.target + " Ω" : ""), "ui-badge");
@@ -1060,7 +1060,7 @@ globalThis.AtriumSI = (() => {
     const footStart = el("div", null, "ui-split-foot-start");
     const footEnd = el("div", null, "ui-split-foot-end work-actions");
     const toMessages = button("Send to Messages", () => {
-      const M = globalThis.AtriumMessages;
+      const M = globalThis.WaffleMessages;
       if (!M || !last) { host.info("Messages are not available."); return; }
       M.set("SI", last.violations.map(v => ({class: v.severity, source: "SI", text: v.title + ": " + v.detail, document: host.project().documents.find(x => x.id === last.document_id)?.name || "", objectId: v.id, point: v.at})));
       M.show?.(host.messageContext?.());
@@ -1143,7 +1143,7 @@ globalThis.AtriumSI = (() => {
         ew.append(eb); return ew;
       }
       const labels = cols.map(c => Array.isArray(c) ? c[0] : c);
-      const wrap = AtriumUIKit.analysisTable(labels, rows.slice(0, 2000), row => {
+      const wrap = WaffleUIKit.analysisTable(labels, rows.slice(0, 2000), row => {
         const tr = el("tr", null, "si-row si-" + (row.status || "ok"), row.selected ? {"aria-selected": "true"} : null); tr.tabIndex = 0;
         for (const v of row.cells) tr.append(v instanceof HTMLElement ? v : el("td", v == null ? "—" : String(v)));
         tr.onclick = () => onRow(row);
@@ -1262,7 +1262,7 @@ globalThis.AtriumSI = (() => {
       if (tab === "nets") mainPane.append(el("p", "* Fallback target (no Layer Stack impedance profile assigned to this net's rule).", "si-hint"));
       paintDetail(R);
     }
-    globalThis.AtriumShell.adoptDialog(d, {title, body: [workspace], actions: footEnd, modeless: true, order: "provided", defaultAction: false});
+    globalThis.WaffleShell.adoptDialog(d, {title, body: [workspace], actions: footEnd, modeless: true, order: "provided", defaultAction: false});
     document.body.append(d); d.show(); paint();
     const sel = selectedNet();
     if (sel) quick(sel); else run();
@@ -1277,7 +1277,7 @@ globalThis.AtriumSI = (() => {
       return {overlay: (g, info) => draw(g, last, modes, {scale: info.scale, focus: focusNet})};
     });
   }
-  if (typeof document !== "undefined" && globalThis.AtriumNavCommon?.ready) AtriumNavCommon.ready(install);
+  if (typeof document !== "undefined" && globalThis.WaffleNavCommon?.ready) WaffleNavCommon.ready(install);
 
   return Object.freeze({DEFAULTS, context, analyzeNet, analyze, steps, summarize, violations, walk, kb, broadside, crosstalk, copperIndex, draw, headless, open, install,
     state: () => ({result: last, open: !!dlg?.open, modes: [...modes], focus: focusNet})});

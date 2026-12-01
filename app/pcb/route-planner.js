@@ -19,7 +19,7 @@
 //   6. Unrouted connections with a reason (the router's, else "not reached in the time limit").
 // Every result is a reviewable proposal: the MCP tool turns the working copy into an
 // .waffle-ai file, the editor and the AI Assistant show it in the review dialog.
-globalThis.AtriumRoutePlanner = (() => {
+globalThis.WaffleRoutePlanner = (() => {
   const now = () => globalThis.performance?.now?.() ?? Date.now();
   const fail = m => { throw Error(m); };
   const round = (v, d = 3) => (Number.isFinite(v) ? Math.round(v * 10 ** d) / 10 ** d + 0 : v);
@@ -30,18 +30,18 @@ globalThis.AtriumRoutePlanner = (() => {
   const GROUPS = [["power", "Power and ground"], ["diffpair", "Differential pairs"], ["critical", "Critical"], ["other", "Other signals"]];
   const LIMITS = {timeMs: 30000, maxTimeMs: 600000};
 
-  const ruleSet = (doc, project) => globalThis.AtriumRules?.stored?.(doc, project) ?? null;
+  const ruleSet = (doc, project) => globalThis.WaffleRules?.stored?.(doc, project) ?? null;
   function classes(doc, project) {
     // The rule engine's views (signals.js when the project has a signals store), else the stored keys.
-    const R = globalThis.AtriumRules;
+    const R = globalThis.WaffleRules;
     if (R?.netClasses && R?.diffPairs) try { return {netClasses: R.netClasses(doc, {project}) || {}, diffPairs: R.diffPairs(doc, {project}) || []}; } catch { /* stored keys */ }
     const set = ruleSet(doc, project) || {};
     return {netClasses: set.netClasses || {}, diffPairs: Array.isArray(set.diffPairs) ? set.diffPairs : []};
   }
   function isPowerNet(n) {
-    const P = globalThis.AtriumAutoplace;
+    const P = globalThis.WaffleAutoplace;
     if (P) return P.isPower(n) || P.isGround(n);
-    return !!globalThis.AtriumAutorouter?.POWER?.test?.(n);
+    return !!globalThis.WaffleAutorouter?.POWER?.test?.(n);
   }
   /** Group nets into priority groups. Returns {power, diffpair, critical, other, classOf}. */
   function classify(nets, doc, project, o = {}) {
@@ -61,7 +61,7 @@ globalThis.AtriumRoutePlanner = (() => {
     return out;
   }
   function fanoutCandidates(doc, defs, airwires, layers, force) {
-    const F = globalThis.AtriumFanout;
+    const F = globalThis.WaffleFanout;
     if (!F || force === false) return [];
     const want = new Set();
     for (const a of airwires) { want.add(a.fromId); want.add(a.toId); }
@@ -78,7 +78,7 @@ globalThis.AtriumRoutePlanner = (() => {
     return out;
   }
   function scopeAirwires(doc, defs, nets) {
-    const C = globalThis.AtriumConnectivity || fail("Connectivity is unavailable in this build.");
+    const C = globalThis.WaffleConnectivity || fail("Connectivity is unavailable in this build.");
     const all = C.inspect(doc, defs).airwires;
     return nets ? all.filter(a => nets.has(a.net)) : all;
   }
@@ -87,7 +87,7 @@ globalThis.AtriumRoutePlanner = (() => {
   // via next to the first): keep the earlier one and move the other's track ends onto it.
   function mergeVias(doc, keepIds, project) {
     let gap = 0.254;
-    try { const r = globalThis.AtriumRules?.query?.(doc, "holeToHole", {project}); if (Number.isFinite(r?.gap)) gap = r.gap; } catch { /* default */ }
+    try { const r = globalThis.WaffleRules?.query?.(doc, "holeToHole", {project}); if (Number.isFinite(r?.gap)) gap = r.gap; } catch { /* default */ }
     const vias = doc.items.filter(i => i.kind === "via" && !keepIds.has(i.id) && i.net), gone = new Set();
     let merged = 0;
     for (let i = 0; i < vias.length; i++) {
@@ -112,7 +112,7 @@ globalThis.AtriumRoutePlanner = (() => {
    * timeLimitMs, fanout (true | false | undefined = auto), critical: [net], completion}.
    */
   function run(doc, defs, o = {}) {
-    const t0 = now(), AR = globalThis.AtriumAutorouter || fail("The autorouter is unavailable in this build.");
+    const t0 = now(), AR = globalThis.WaffleAutorouter || fail("The autorouter is unavailable in this build.");
     if (!doc || doc.kind !== "pcb") fail("Choose a PCB layout to route.");
     const {netClasses} = classes(doc, o.project);
     let nets = null;
@@ -133,8 +133,8 @@ globalThis.AtriumRoutePlanner = (() => {
     const startIds = new Set(doc.items.map(i => i.id));
     // Fanout.
     const fan = fanoutCandidates(doc, defs, before, layers.length, o.fanout);
-    if (fan.length && globalThis.AtriumFanout) {
-      const plan = AtriumFanout.plan(doc, defs, {project: o.project, components: fan.map(f => f.id)});
+    if (fan.length && globalThis.WaffleFanout) {
+      const plan = WaffleFanout.plan(doc, defs, {project: o.project, components: fan.map(f => f.id)});
       AR.apply(doc, plan);
       report.fanout = {components: fan.length, kinds: [...new Set(fan.map(f => f.kind))], tracks: plan.add.filter(i => i.kind === "track").length, vias: plan.add.filter(i => i.kind === "via").length};
     }

@@ -1,8 +1,8 @@
 "use strict";
 // Field declarations are independent of query syntax. The notebook owns unit parsing,
 // conversion, uncertainty and scalar semantics. Only a bound/compared field can supply units.
-globalThis.AtriumQueryFields=(()=>{
-  const G=globalThis, core=()=>G.AtriumCalculationCore;
+globalThis.WaffleQueryFields=(()=>{
+  const G=globalThis, core=()=>G.WaffleCalculationCore;
   const own=(o,k)=>o!=null && Object.hasOwn(o,k);
   const lower=s=>String(s ?? "").trim().toLowerCase();
   const unsafe=new Set(["__proto__","prototype","constructor"]);
@@ -29,7 +29,7 @@ globalThis.AtriumQueryFields=(()=>{
   for(const id of ["kind","name","text","comment","description","designator","footprint","side","polarity","pin.number","signal.name","net.name","layer.name","sheet.name","component.designator","packageClass"])
     add(id,"text",null,id,id==="designator"?["designator","ref"]:[id]);
   const unitInfo=u=>core()?.units(u==="m"?"metre":u);
-  const family=(item,def)=>G.AtriumNoteFields?.partType?.(item || {},def) || lower(item?.partType);
+  const family=(item,def)=>G.WaffleNoteFields?.partType?.(item || {},def) || lower(item?.partType);
   const issue=(code,message,span=[0,0],owner)=>({code,message,span,...(owner?{owner}: {})});
   const failed=(code,message,span,owner)=>({ok:false,diagnostic:issue(code,message,span,owner)});
   function parameters(source) {
@@ -180,7 +180,7 @@ globalThis.AtriumQueryFields=(()=>{
     if(!entity)throw Error("The parameter owner is unavailable.");
     const previous=parameter(entity.parameters,owner.name,owner.parameterId);
     if(owner.parameterId && !previous)throw Error("The declared parameter is unavailable.");
-    const id=previous?.id || G.Atrium.id(),name=previous?.name || owner.name;
+    const id=previous?.id || G.Waffle.id(),name=previous?.name || owner.name;
     const meta=previous?.row && typeof previous.row==="object"?previous.row:{value:previous?.value};
     if(Array.isArray(entity.parameters)) {
       const next={...meta,name,id,unit};entity.parameters=previous?entity.parameters.map(r=>r===previous.row?next:r):[...entity.parameters,next];

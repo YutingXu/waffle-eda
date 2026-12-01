@@ -5,14 +5,14 @@
 //
 // It opens a file chooser limited to Altium Designer® files (.PrjPcb, .SchDoc, .PcbDoc, .SchLib,
 // .PcbLib; binary or ASCII) and hands the chosen files to the same import path as File › Open
-// (editor importFiles → AtriumIO / the import worker → import report). Native open resolves a
+// (editor importFiles → WaffleIO / the import worker → import report). Native open resolves a
 // project's referenced documents. Browsers can request the containing folder.
 //
-// In the native hosts the system open panel already lists every supported format (AtriumHost.open),
+// In the native hosts the system open panel already lists every supported format (WaffleHost.open),
 // so the action shows it with a hint; in a browser it uses its own <input type=file> with an
 // Altium-only accept list, so the panel opens in the right place for an Altium user.
-globalThis.AtriumAltiumBridge = (() => {
-  const registry = globalThis.AtriumTranslatorRegistry;
+globalThis.WaffleAltiumBridge = (() => {
+  const registry = globalThis.WaffleTranslatorRegistry;
   const descriptor = registry.get("altium");
   const EXTENSIONS = [...descriptor.extensions, ...(descriptor.companions || []).flatMap(id => registry.get(id).extensions)];
   const isAltium = name => registry.forName(name)?.id === descriptor.id;
@@ -31,9 +31,9 @@ globalThis.AtriumAltiumBridge = (() => {
     host?.openFiles?.(keep);
   }
   function choose() {
-    if (globalThis.AtriumHost?.open) {
+    if (globalThis.WaffleHost?.open) {
       host?.info?.(HINT);
-      AtriumHost.open(EXTENSIONS).then(hand, e => host?.info?.(e.message));
+      WaffleHost.open(EXTENSIONS).then(hand, e => host?.info?.(e.message));
       return;
     }
     const doc = globalThis.document;
@@ -52,6 +52,6 @@ globalThis.AtriumAltiumBridge = (() => {
     host = h;
     h.registerAction("import-altium", choose);
   }
-  globalThis.AtriumNavCommon?.ready?.(attach);
+  globalThis.WaffleNavCommon?.ready?.(attach);
   return Object.freeze({EXTENSIONS, isAltium, split, choose, attach});
 })();

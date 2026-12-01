@@ -6,25 +6,25 @@ require("../tests/pcb/dense-board.js");
 const sample=(values,p)=>+values.slice().sort((a,b)=>a-b)[Math.min(values.length-1,Math.ceil(values.length*p)-1)].toFixed(3);
 const summary=times=>({p50:sample(times,.5),p95:sample(times,.95)});
 function project() {
-  const p=Atrium.project("Query density",AtriumParts.catalogue),{d}=makeAtriumBenchmarkBoard();
+  const p=Waffle.project("Query density",WaffleParts.catalogue),{d}=makeWaffleBenchmarkBoard();
   p.documents=p.documents.map(v=>v.kind==="pcb"?d:v);
   for(const [i,row] of d.items.entries()) {
     if(row.kind==="part")row.pinNets={1:"N"+(i%64),2:"N"+((i+1)%64)};
     else if(row.kind!=="track")row.net="N"+(i%64);
   }
-  for(let i=0;i<60;i++)p.documents.push(Atrium.sheet("schematic","Sheet "+(i+2)));
+  for(let i=0;i<60;i++)p.documents.push(Waffle.sheet("schematic","Sheet "+(i+2)));
   return {p,d};
 }
 function harness() {
   const {p,d}=project();let seq=1,edit=null;
   const store={documentVersions:()=>({seq}),recordedChanges:()=>({ids:new Set([edit.id]),items:new Map([[edit.id,edit]])})};
-  const ctx=AtriumDesignQuery.context(p,d,{store});
+  const ctx=WaffleDesignQuery.context(p,d,{store});
   const sources=['part where designator = "R1"','track on layer Top and width < 0.23 mm'];
   async function run(source) {
     const start=performance.now();
-    const checked=AtriumDesignQuery.compile(source,ctx);
+    const checked=WaffleDesignQuery.compile(source,ctx);
     assert.ok(checked.ok,JSON.stringify(checked.diagnostics));
-    const ix=await AtriumDesignQueryIndex.documentIndex(p,d,ctx,checked.plan,{store,revision:seq});
+    const ix=await WaffleDesignQueryIndex.documentIndex(p,d,ctx,checked.plan,{store,revision:seq});
     let first;
     const result=await checked.plan.run(ix,{limit:1,onPage:()=>{first??=performance.now();}});
     assert.ok(result.complete);assert.ok(first!=null);
@@ -60,7 +60,7 @@ async function main() {
   const note={id:"unrelated-note",kind:"note",color:"blue"};h.d.items.push(note);h.touch(note);
   const unrelated=await h.run(local);
   assert.equal(changed.checked,1);assert.equal(unrelated.checked,0);
-  const countStart=performance.now(),aggregate=await AtriumDesignQuery.count('part where designator = "R1"',{project:h.p,revision:h.seq(),store:{documentVersions:()=>({seq:h.seq()})}});
+  const countStart=performance.now(),aggregate=await WaffleDesignQuery.count('part where designator = "R1"',{project:h.p,revision:h.seq(),store:{documentVersions:()=>({seq:h.seq()})}});
   assert.equal(aggregate.count,1);
   report.delta={widthRows:changed.checked,noteRows:unrelated.checked};
   report.projectCount={documents:h.p.documents.length,count:aggregate.count,ms:+(performance.now()-countStart).toFixed(3)};

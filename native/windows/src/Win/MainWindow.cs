@@ -355,13 +355,13 @@ namespace Waffle.Windows
 
             core.SetVirtualHostNameToFolderMapping(Policy.VirtualHost, Path.Combine(root, "app"), CoreWebView2HostResourceAccessKind.Deny);
             if (Native.GetSystemPowerStatus(out var status)) power.StatusFlag(status.SystemStatusFlag);
-            var bridge = "if(window.top===window){window.__waffleLaunchSettle=true;window.__atriumHostAccent=" + Json.Write(SystemAccent()) +
-                         ";window.__atriumPowerState=" + power.State() + ";}\n" +
+            var bridge = "if(window.top===window){window.__waffleLaunchSettle=true;window.__waffleHostAccent=" + Json.Write(SystemAccent()) +
+                         ";window.__wafflePowerState=" + power.State() + ";}\n" +
                          File.ReadAllText(Path.Combine(root, "bridge.js"), Encoding.UTF8);
             if (OpeningDetached)
                 bridge = "if(window.top===window)window.__waffleWorkspaceLaunch=true;\n" + bridge;
             if (openingAtStartup || OpeningDetached)
-                bridge = "if(window.top===window)window.__atriumOpeningProject=true;\n" + bridge;
+                bridge = "if(window.top===window)window.__waffleOpeningProject=true;\n" + bridge;
             if (captionScript != null)
             {
                 lastCaptionState = CaptionState();

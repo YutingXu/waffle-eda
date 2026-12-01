@@ -88,7 +88,7 @@ async function openEditor(browser, profileName, webkit = false) {
   await page.goto(pathToFileURL(appFile("index.html")).href);
   await page.locator("dialog.sp-dialog[open]").getByRole("button", {name: "Continue to editor", exact: true}).click();
   await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, P.theme);
-  await page.waitForFunction(() => globalThis.AtriumExtensions?.attached);
+  await page.waitForFunction(() => globalThis.WaffleExtensions?.attached);
   return {context, page};
 }
 
@@ -97,8 +97,8 @@ async function verifyProfile(browser, profileName) {
   try {
     // 1. Cold inactive waffle.pptx + File › Export + Quick Search contributions.
     const cold = await page.evaluate(() => ({
-      info: AtriumExtensions.list().find(e => e.id === "waffle.pptx"),
-      workerRunning: AtriumExtensions.workers.some(w => w.members.includes("waffle.pptx")),
+      info: WaffleExtensions.list().find(e => e.id === "waffle.pptx"),
+      workerRunning: WaffleExtensions.workers.some(w => w.members.includes("waffle.pptx")),
       menuItem: !!document.querySelector('#sub-file-export [data-extension="waffle.pptx"]')
     }));
     assert.equal(cold.info?.enabled, true);
@@ -107,7 +107,7 @@ async function verifyProfile(browser, profileName) {
     assert.equal(cold.menuItem, true, "File > Export has Slides (PowerPoint)…");
 
     // Quick Search finds contributed command while worker stays cold.
-    await page.evaluate(() => AtriumNavHost.act("search"));
+    await page.evaluate(() => WaffleNavHost.act("search"));
     const palette = page.locator('dialog[open]:has([role="combobox"])').first();
     await palette.waitFor();
     const searchInput = palette.locator('[role="combobox"]').first();
@@ -115,7 +115,7 @@ async function verifyProfile(browser, profileName) {
     await palette.getByText(/Export Slides as PowerPoint/).first().waitFor();
     await page.keyboard.press("Escape");
     await palette.waitFor({state: "hidden"});
-    assert.equal(await page.evaluate(() => AtriumExtensions.workers.some(w => w.members.includes("waffle.pptx"))), false);
+    assert.equal(await page.evaluate(() => WaffleExtensions.workers.some(w => w.members.includes("waffle.pptx"))), false);
 
     // 2. Load multi-slide project, enable butter.slides, open Views › Slides.
     await S.slidesProject(page);
@@ -126,14 +126,14 @@ async function verifyProfile(browser, profileName) {
 
     // Ensure mixed aspects (16:9 and 4:3) and multiline speaker notes with XML special chars.
     await page.evaluate(async () => {
-      const list = AtriumNavHost.project().slides;
-      await AtriumButterEditor.apply("butter.slides.update", {
+      const list = WaffleNavHost.project().slides;
+      await WaffleButterEditor.apply("butter.slides.update", {
         id: list[0].id,
         aspect: "16:9",
         notes: "Slide 1 notes & <details>\nSecond line"
       });
       if (list[1]) {
-        await AtriumButterEditor.apply("butter.slides.update", {
+        await WaffleButterEditor.apply("butter.slides.update", {
           id: list[1].id,
           aspect: "4:3"
         });
@@ -160,7 +160,7 @@ async function verifyProfile(browser, profileName) {
     assert.equal(await exportBtn.getAttribute("aria-expanded"), "false");
 
     // 4. Disabled extension state shows disabled item + Enable PowerPoint Export… -> opens Manager.
-    await page.evaluate(() => AtriumExtensions.setEnabled("waffle.pptx", false));
+    await page.evaluate(() => WaffleExtensions.setEnabled("waffle.pptx", false));
     await press(exportBtn);
     await menu.waitFor();
     const disabledPptx = menu.getByRole("menuitem", {name: "Export PowerPoint (.pptx)…", exact: true});
@@ -171,7 +171,7 @@ async function verifyProfile(browser, profileName) {
     await manager.waitFor();
     await manager.getByRole("button", {name: "Close", exact: true}).click();
     await manager.waitFor({state: "hidden"});
-    await page.evaluate(() => AtriumExtensions.setEnabled("waffle.pptx", true));
+    await page.evaluate(() => WaffleExtensions.setEnabled("waffle.pptx", true));
 
     // 5. Real multi-slide sandboxed export -> progress row, #ext-status, toast, valid .pptx bytes.
     if (profileName === "light") {
@@ -225,17 +225,17 @@ async function verifyProfile(browser, profileName) {
       // 6. A slide whose source is broken leaves a gap, as in the PDF export: the deck is still
       // exported, that slide says it could not be exported, and the panel reports the gap.
       await page.evaluate(async () => {
-        const s0 = AtriumNavHost.project().slides[0];
-        await AtriumButterEditor.apply("butter.slides.update", {
+        const s0 = WaffleNavHost.project().slides[0];
+        await WaffleButterEditor.apply("butter.slides.update", {
           id: s0.id,
           source: {kind: "frame", documentId: s0.source.documentId, frameId: "missing-frame-id"}
         });
       }).catch(() => {});
       await page.evaluate(() => {
         // Simulate a removed frame in the active schematic so slides.render fails cleanly.
-        const d = AtriumNavHost.project().documents[0];
+        const d = WaffleNavHost.project().documents[0];
         const f = d.items.find(i => i.kind === "textframe" && i.role === "frame");
-        AtriumNavHost.edit(() => d.items.splice(d.items.indexOf(f), 1), "Delete frame", new Set([f.id]));
+        WaffleNavHost.edit(() => d.items.splice(d.items.indexOf(f), 1), "Delete frame", new Set([f.id]));
       });
       await press(exportBtn);
       await menu.waitFor();
@@ -252,15 +252,15 @@ async function verifyProfile(browser, profileName) {
       const gapNotice = pane.locator('.ui-notice[data-tone="warning"]', {hasText: "Exported with gaps."});
       await gapNotice.waitFor();
       assert.match(await gapNotice.textContent(), /not exported/);
-      await page.evaluate(() => AtriumNavHost.act("undo"));
+      await page.evaluate(() => WaffleNavHost.act("undo"));
 
       // 7. Empty deck behavior.
       await page.evaluate(async () => {
-        for (const s of [...AtriumNavHost.project().slides]) await AtriumButterEditor.apply("butter.slides.remove", {id: s.id});
+        for (const s of [...WaffleNavHost.project().slides]) await WaffleButterEditor.apply("butter.slides.remove", {id: s.id});
       });
       await pane.locator(".ui-empty", {hasText: "No slides"}).waitFor();
       assert.equal(await exportBtn.isDisabled(), true);
-      const emptyRes = await page.evaluate(() => AtriumExtensions.execute("pptx.exportSlides"));
+      const emptyRes = await page.evaluate(() => WaffleExtensions.execute("pptx.exportSlides"));
       assert.deepEqual(emptyRes, {exported: false, cancelled: false});
       await page.waitForFunction(() => (document.getElementById("status")?.textContent || "").includes("Add at least one slide"));
     }

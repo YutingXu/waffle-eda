@@ -14,15 +14,15 @@ const root = process.argv[2] || resolve(__dirname, "../../.."), app = resolve(ro
 const SEED = +(process.argv[3] || 1), STEPS = +(process.argv[4] || 80);
 const {appFileFrom} = require(resolve(root, "tests/support/app-source-paths.cjs"));
 new Function(readFileSync(resolve(app, "translator-worker-modules.js"), "utf8"))();
-for (const file of [...AtriumTranslatorWorkerModules["polygon-pour"], "viastack.js", "rooms.js", "undo-store.js", "live-pour-client.js", "diagnostics.js"])
+for (const file of [...WaffleTranslatorWorkerModules["polygon-pour"], "viastack.js", "rooms.js", "undo-store.js", "live-pour-client.js", "diagnostics.js"])
   require(appFileFrom(app, file));
 require(resolve(app, "drc-worker-source.js"));
-{const before = AtriumDRCWorkerSource; AtriumDRCWorkerSource = AtriumDRCWorkerSource.replace("pours:copper?.violations,", "pours:copper?.violations,pourMode:copper?.mode,"); if (before === AtriumDRCWorkerSource) throw Error("patch failed");
- if (process.env.WHY) AtriumDRCWorkerSource = AtriumDRCWorkerSource.replace("const copper = same ? P().copperChange?.(st.pours, all) : null;", "const copper = same ? P().copperChange?.(st.pours, all) : null; if (!same && st && !st.cold) console.log('POURFULL', JSON.stringify({doc:st.doc===doc,key:o.key!=null&&st.key===o.key,rules:st.rulesSig===rulesSig,poly:st.polySig===polySig,reach:st.reach===reach,planes:st.planes===planeIds.size>0,ids:ids instanceof Set,local:local(C)})); if (same && !copper) console.log('NOCHANGE');");}
-if (process.env.STACK) AtriumDRCWorkerSource = AtriumDRCWorkerSource.replace("error:String(error?.message || error)", "error:String(error?.stack || error)");
+{const before = WaffleDRCWorkerSource; WaffleDRCWorkerSource = WaffleDRCWorkerSource.replace("pours:copper?.violations,", "pours:copper?.violations,pourMode:copper?.mode,"); if (before === WaffleDRCWorkerSource) throw Error("patch failed");
+ if (process.env.WHY) WaffleDRCWorkerSource = WaffleDRCWorkerSource.replace("const copper = same ? P().copperChange?.(st.pours, all) : null;", "const copper = same ? P().copperChange?.(st.pours, all) : null; if (!same && st && !st.cold) console.log('POURFULL', JSON.stringify({doc:st.doc===doc,key:o.key!=null&&st.key===o.key,rules:st.rulesSig===rulesSig,poly:st.polySig===polySig,reach:st.reach===reach,planes:st.planes===planeIds.size>0,ids:ids instanceof Set,local:local(C)})); if (same && !copper) console.log('NOCHANGE');");}
+if (process.env.STACK) WaffleDRCWorkerSource = WaffleDRCWorkerSource.replace("error:String(error?.message || error)", "error:String(error?.stack || error)");
 const sent = [];
 require(appFileFrom(app, "drc-pours.js"));
-const G = globalThis, P = AtriumPolygonPour, U = AtriumUndoStore, R = AtriumRules;
+const G = globalThis, P = WafflePolygonPour, U = WaffleUndoStore, R = WaffleRules;
 G.document = {baseURI: "https://waffle.test/app/index.html"};
 const workers = [];
 function port() {
@@ -31,7 +31,7 @@ function port() {
     globalThis.postMessage = msg => parentPort.postMessage(msg);
     new Function("require","module",workerData)();
     parentPort.on("message",data => globalThis.onmessage({data}));
-  `, {eval: true, workerData: AtriumDRCWorkerSource});
+  `, {eval: true, workerData: WaffleDRCWorkerSource});
   workers.push(worker);
   const p = {postMessage(data) {sent.push(data.type); worker.postMessage(data);}, terminate: () => worker.terminate()};
   worker.on("message", data => p.onmessage?.({data}));
@@ -41,7 +41,7 @@ function port() {
 let seed = SEED;
 const rnd = () => (seed = (Math.imul(seed, 1103515245) + 12345 >>> 0) % 2147483648) / 2147483648;
 const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
-const p = Atrium.project("Diff"), doc = p.documents.find(d => d.kind === "pcb");
+const p = Waffle.project("Diff"), doc = p.documents.find(d => d.kind === "pcb");
 const defs = new Map(p.library.map(d => [d.id, d]));
 doc.outline = rect(0, 0, 40, 30);
 const NETS = ["GND", "SIG", "A", "B", "C"];
@@ -52,11 +52,11 @@ const newVia = () => ({id: "v" + uid++, kind: "via", layer: "Multi", net: NETS[M
 const BENCH = process.env.BOARD === "bench";
 if (BENCH) {
   require(appFileFrom(app, "parts.js")); require(resolve(root, "tests/pcb/dense-board.js"));
-  const {d: bench, defs: bdefs} = makeAtriumBenchmarkBoard(14);
+  const {d: bench, defs: bdefs} = makeWaffleBenchmarkBoard(14);
   for (const [id, def] of bdefs) if (!defs.has(id)) {defs.set(id, def); p.library.push(def);}
   let k = 0;
   for (const i of bench.items) {if (i.kind === "part") i.pinNets = {"1": NETS[k % 5], "2": NETS[(k + 1) % 5]}; else i.net = NETS[k % 5]; i.x != null && (i.x += 2); i.y != null && (i.y += 2); if (i.points) i.points = i.points.map(q => [q[0] + 2, q[1] + 2]); k++; doc.items.push(i);}
-  const tie = AtriumParts.catalogue.find(x => x.id === "std-nettie-2"); if (tie && !defs.has(tie.id)) {defs.set(tie.id, tie); p.library.push(tie);}
+  const tie = WaffleParts.catalogue.find(x => x.id === "std-nettie-2"); if (tie && !defs.has(tie.id)) {defs.set(tie.id, tie); p.library.push(tie);}
   doc.items.push({id: "nt", kind: "part", def: "std-nettie-2", ref: "NT1", x: 20, y: 20, angle: 0, layer: "Top", pinNets: {1: "A", 2: "B"}});
   for (let n = 0; n < 2; n++) doc.items.push({id: "ko" + n, kind: "track", layer: "Top", net: "", width: .3, keepout: true, points: [[8 + n * 15, 3], [8 + n * 15, 27]]});
 } else {
@@ -67,12 +67,12 @@ doc.items.push(P.make(rect(1, 1, 39, 29), {id: "top", net: "GND", layer: "Top"})
 doc.items.push(P.make(rect(3, 2, 20, 24), {id: "second", net: "SIG", layer: "Top", pourIndex: 1}));
 doc.items.push(P.make(rect(1, 1, 39, 29), {id: "bottom", net: "GND", layer: "Bottom"}));
 const MODE = process.env.MODE || "";
-AtriumSignals.attach(p);
-const PR = AtriumProjectRules;
+WaffleSignals.attach(p);
+const PR = WaffleProjectRules;
 const editRules = fn => {const b = structuredClone(PR.book(p)); fn(b); p.rules = b;};
 editRules(b => {b.list.find(r => r.type === "clearance").gap = .3;
   if (process.env.SCOPED) {
-    const Q = AtriumDesignQueryRecord, base = b.list.find(r => r.type === "clearance");
+    const Q = WaffleDesignQueryRecord, base = b.list.find(r => r.type === "clearance");
     const ref = (doc.items.find(i => i.kind === "part" && i.ref) || {}).ref || "R1";
     b.list.push({...structuredClone(base), id: "cl-comp", name: "CompClearance", priority: 0, scope: Q.selector("component", ref), scope2: Q.selector("all"), gap: .45});
     b.list.push({...structuredClone(base), id: "cl-class", name: "ClassClearance", priority: 0, scope: Q.selector("componentclass", "All Components"), scope2: Q.selector("all"), gap: .35});
@@ -88,7 +88,7 @@ U.reset(); U.mark(p);
 const edit = fn => {U.checkpoint(H, F, U.mark(p)); fn(); U.record(p);};
 const key = v => JSON.stringify(Object.keys(v).sort().filter(k => !["detail"].includes(k)).map(k => [k, v[k]]));
 const list = l => (l || []).filter(v => v.type !== "short").map(key).sort();
-const persistent = AtriumLivePourClient.create(port);
+const persistent = WaffleLivePourClient.create(port);
 async function run(client) {
   const version = U.documentVersions(doc, p, true);
   const outer = [version.floor, version.outer, version.project, version.parameters, version.library].join("/");
@@ -101,7 +101,7 @@ function compare(label, inc, full) {
   const drop = l => stale || process.env.NOPC ? (l || []).filter(v => v.type !== "polygonConnect") : l;
   const a = list(drop(inc.violations)), b = list(drop(full.violations));
   const pa = list(inc.pours), pb = list(full.pours);
-  const ref = list(AtriumDRCPours.verify(doc, defs, current(), {project: p}).violations);
+  const ref = list(WaffleDRCPours.verify(doc, defs, current(), {project: p}).violations);
   const diff = (x, y) => ({missing: y.filter(k => !x.includes(k)).slice(0, 3), extra: x.filter(k => !y.includes(k)).slice(0, 3)});
   if (a.join("\n") !== b.join("\n")) throw Error(label + ": online violations differ " + JSON.stringify(diff(a, b)));
   const ordered = l => (l || []).map(key).join("\n");
@@ -112,14 +112,14 @@ function compare(label, inc, full) {
 }
 (async () => {
   try {
-    {const first = await run(persistent); const fresh0 = AtriumLivePourClient.create(port); let f0; try {f0 = await run(fresh0);} finally {fresh0.close();} compare("initial", first, f0);
+    {const first = await run(persistent); const fresh0 = WaffleLivePourClient.create(port); let f0; try {f0 = await run(fresh0);} finally {fresh0.close();} compare("initial", first, f0);
      if (process.env.DBG) console.log("initial", first.mode, list(first.violations).length);}
     const log = globalThis.historyLog = [];
     // Each step: the persistent worker's incremental result against a fresh worker's full check.
     const checked = async label => {
       sent.length = 0;
       const r = await run(persistent), wire = sent.includes("reset") ? "snapshot" : "delta";
-      const fresh = AtriumLivePourClient.create(port);
+      const fresh = WaffleLivePourClient.create(port);
       let full;
       try {full = await run(fresh);} finally {fresh.close();}
       compare(label, r, full);
@@ -196,7 +196,7 @@ function compare(label, inc, full) {
       const wire = sent.includes("reset") ? "snapshot" : "delta";
       const pm = "pour:" + (inc.pourMode || "-") + "/" + wire;
       modes[what.split(" ")[0] + ":" + inc.mode + ":" + pm] = (modes[what.split(" ")[0] + ":" + inc.mode + ":" + pm] || 0) + 1;
-      const fresh = AtriumLivePourClient.create(port);
+      const fresh = WaffleLivePourClient.create(port);
       let full;
       try {full = await run(fresh);} finally {fresh.close();}
       compare("step " + n + " (" + what + ", mode " + inc.mode + ")\n  history: " + log.slice(-6).join(", "), inc, full);

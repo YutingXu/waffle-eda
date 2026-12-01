@@ -1,8 +1,8 @@
 "use strict";
-globalThis.AtriumForeignDraftUI = (() => {
+globalThis.WaffleForeignDraftUI = (() => {
   const G=globalThis;
-  const AtriumI18n=G.AtriumI18n || {define:e=>(key,args)=>e[key].replace(/\{(\w+)\}/g,(s,k)=>args?.[k]??s)};
-  const t=AtriumI18n.define({
+  const WaffleI18n=G.WaffleI18n || {define:e=>(key,args)=>e[key].replace(/\{(\w+)\}/g,(s,k)=>args?.[k]??s)};
+  const t=WaffleI18n.define({
     "foreignDraft.status":"Not saved yet (imported from {format})",
     "foreignDraft.close":"Close {name}?",
     "foreignDraft.recover":"Recover imported projects",
@@ -36,7 +36,7 @@ globalThis.AtriumForeignDraftUI = (() => {
         if(key==="save") b.autofocus=true;
         actions.append(b);
       }
-      AtriumShell.adoptDialog(d,{title:d.firstElementChild,body:detail,actions,initialFocus:actions.querySelector("[autofocus]")});
+      WaffleShell.adoptDialog(d,{title:d.firstElementChild,body:detail,actions,initialFocus:actions.querySelector("[autofocus]")});
       d.addEventListener("close",()=>resolve(decision),{once:true}); document.body.append(d); d.showModal();
     });
   }
@@ -50,8 +50,8 @@ globalThis.AtriumForeignDraftUI = (() => {
         try { await fn(); } catch(e) { host.info?.(e.message); let error=row.querySelector("[role=alert]"); if(!error){error=el("p");error.setAttribute("role","alert");row.append(error);}error.textContent=e.message; }
         finally { for(const b of buttons)b.disabled=false; }
       };
-      row.append(button("restore",()=>busy(async()=>{if(await G.AtriumForeignDrafts.restore(head,host))modal.close();})),
-        button("discard",()=>busy(async()=>{await G.AtriumForeignDrafts.discard(head);row.remove();afterDiscard?.();})));
+      row.append(button("restore",()=>busy(async()=>{if(await G.WaffleForeignDrafts.restore(head,host))modal.close();})),
+        button("discard",()=>busy(async()=>{await G.WaffleForeignDrafts.discard(head);row.remove();afterDiscard?.();})));
       container.append(row);
     }
   }
@@ -60,7 +60,7 @@ globalThis.AtriumForeignDraftUI = (() => {
     d.append(body,foot);
     append(heads,body,d,host,()=>{if(!body.childElementCount)d.close();});
     const keep=button("keep",()=>d.close());foot.append(keep);
-    AtriumShell.adoptDialog(d,{title:d.firstElementChild,body,actions:foot,initialFocus:keep});
+    WaffleShell.adoptDialog(d,{title:d.firstElementChild,body,actions:foot,initialFocus:keep});
     document.body.append(d);d.showModal();return d;
   }
   return Object.freeze({status,closeChoice,append,prompt});

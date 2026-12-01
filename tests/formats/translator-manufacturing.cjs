@@ -8,10 +8,10 @@ for (const m of ["model","parts","spatial","net-intent","signals","altium-rules"
   "vendor/zipjs-deflate","panel","odb-eda","odb",
   "sexpr","step-import","step-export","ipc2581","dxf","mcad-xml","mcad","mcad-idx","mcad-idf","mcad-step","source-file",
   "translator-table","translator-registry","translator-provenance","translator-manufacturing","translators"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const T = AtriumTranslators, GC = require("./gerber-compare.cjs");
-const date = "2026-06-15T12:00:00.000Z", p = AtriumParts.example(), doc = p.documents.find(d => d.kind === "pcb");
+const T = WaffleTranslators, GC = require("./gerber-compare.cjs");
+const date = "2026-06-15T12:00:00.000Z", p = WaffleParts.example(), doc = p.documents.find(d => d.kind === "pcb");
 const original = JSON.stringify(p), opts = {documentId:doc.id, date, fileStem:"Sensor board"};
-const direct = AtriumFabOutputs.build(p, doc, {...opts, date:new Date(date)});
+const direct = WaffleFabOutputs.build(p, doc, {...opts, date:new Date(date)});
 const fab = T.export("fabrication", p, opts);
 assert.deepEqual(fab.files, direct.files.map(f => ({name:f.name, text:f.content})));
 assert.equal(fab.details.stem, opts.fileStem);
@@ -30,25 +30,25 @@ const dr = T.export("excellon", p, opts);
 assert.ok(dr.files.length);
 assert.ok(dr.files.every(f => GC.parseExcellon(f.text).hits.length > 0));
 assert.deepEqual(dr.files.map(f => f.name), fab.details.files.filter(f => f.kind === "drill").map(f => f.name));
-const ipc = T.export("ipc2581", p, opts), checked = AtriumIPC2581.check(ipc.files[0].text);
+const ipc = T.export("ipc2581", p, opts), checked = WaffleIPC2581.check(ipc.files[0].text);
 assert.ok(checked.ok);
 assert.equal(checked.counts.byLayer.TOP.pads, topFilm.flashes.length);
 assert.equal(checked.counts.holes, dr.details.files.reduce((sum,f) => sum + f.stats.hits, 0));
 const step = T.export("step", p, {documentId:doc.id, date});
-assert.equal(step.files[0].text, AtriumSTEP.build(p, doc, {format:"step", timestamp:date.slice(0,19)}).data);
+assert.equal(step.files[0].text, WaffleSTEP.build(p, doc, {format:"step", timestamp:date.slice(0,19)}).data);
 assert.equal(step.details.stats.parts, row(step, "Component body").approximated);
 const glb = T.export("glb", p, {documentId:doc.id, date});
 assert.equal(Buffer.from(glb.files[0].bytes.subarray(0,4)).toString(), "glTF");
-assert.deepEqual(glb.files[0].bytes, AtriumSTEP.build(p, doc, {format:"glb"}).data);
+assert.deepEqual(glb.files[0].bytes, WaffleSTEP.build(p, doc, {format:"glb"}).data);
 assert.equal(JSON.stringify(p), original);
 const file = (name, data) => ({name, bytes:typeof data === "string" ? new TextEncoder().encode(data) : Uint8Array.from(data)});
 const tray = file("tray.step", fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.step")));
 require("../../app/checks/diagnostics.js");
-const capture = AtriumDiagnostics.startPerformance();
+const capture = WaffleDiagnostics.startPerformance();
 const incoming = T.import([tray]);
 assert.deepEqual(T.exportSession()("fabrication", p, opts),fab);
 capture.stop();
-assert.deepEqual(AtriumDiagnostics.performanceSnapshot().rows.map(({component,operation,counts})=>[component,operation,counts.completed]),
+assert.deepEqual(WaffleDiagnostics.performanceSnapshot().rows.map(({component,operation,counts})=>[component,operation,counts.completed]),
   [["import","load",1],["export","build",1],["manufacturing","compute",1]], "one translator build includes one BOM collection");
 assert.equal(incoming.model.documents.length, 0);
 assert.deepEqual(incoming.provenance.files[0].bytes, tray.bytes);
@@ -70,7 +70,7 @@ for (const id of ["idx","idf"]) {
   assert.equal(back.provenance.mechanical.design.parts.length, r.details.stats.parts);
   assert.ok(back.provenance.mechanical.design.board.outline.length > 2);
 }
-const blank = Atrium.project("Missing outline"), blankBefore = JSON.stringify(blank);
+const blank = Waffle.project("Missing outline"), blankBefore = JSON.stringify(blank);
 for (const id of ["idx","idf"])
   assert.throws(() => T.export(id,blank,{date,captureBaseline:true}),
     {code:"mcad-outline-required",message:"Define a closed board outline before exporting to MCAD."});
@@ -86,9 +86,9 @@ assert.ok(gm.model.documents[0].items.length > 0);
 assert.ok(gm.report.kinds.some(r => r.dropped));
 assert.ok(gm.model.documents[0].items.every(i => i.kind === "graphic" && i.layer === "Mechanical 1"));
 const profile = T.import([dxFile], {translator:"dxf", mode:"outline", layers:["BOARD_OUTLINE"]});
-assert.ok(AtriumBoardShape.fresh(profile.model.documents[0]));
-for (const id of ["gerber","excellon","ipc2581","odb"]) assert.equal(AtriumTranslatorRegistry.get(id).import, false);
-assert.equal(AtriumTranslatorRegistry.get("odb").export, true);
+assert.ok(WaffleBoardShape.fresh(profile.model.documents[0]));
+for (const id of ["gerber","excellon","ipc2581","odb"]) assert.equal(WaffleTranslatorRegistry.get(id).import, false);
+assert.equal(WaffleTranslatorRegistry.get("odb").export, true);
 assert.throws(() => T.export("odb",p,opts),/Enable ODB\+\+ output in Experimental features/);
 const odb = T.export("odb",p,{...opts,odbEnabled:true});
 assert.match(odb.files[0].name,/\.tgz$/);
@@ -98,7 +98,7 @@ assert.throws(() => T.export("gerber",p,{documentId:"missing"}), /PCB/);
 // One manufacturing session shares only the physical model and provenance
 // trace. Each writer still emits its own report, independent of previous writers.
 {
-  const F = AtriumFabOutputs, P = AtriumTranslatorProvenance;
+  const F = WaffleFabOutputs, P = WaffleTranslatorProvenance;
   const rows = [
     ["fabrication",{include:["gerber","drill","drillmap","drillreport"]}],
     ["fabrication",{include:["pnp"],pnp:true}],
@@ -108,8 +108,8 @@ assert.throws(() => T.export("gerber",p,{documentId:"missing"}), /PCB/);
   const generate = (send, project = p) => rows.map(([id,options])=>send(id,project,{...opts,...options}));
   const expected = generate(T.export);
   let analyses=0, projections=0, groups=0;
-  globalThis.AtriumTranslatorProvenance={...P,toLegacy(...a){projections++;return P.toLegacy(...a);}};
-  globalThis.AtriumFabOutputs={...F,analyse(...a) {
+  globalThis.WaffleTranslatorProvenance={...P,toLegacy(...a){projections++;return P.toLegacy(...a);}};
+  globalThis.WaffleFabOutputs={...F,analyse(...a) {
     analyses++;
     const model=F.analyse(...a), pairs=model.getDrillPairs;
     model.getDrillPairs=()=>{groups++;return pairs();};
@@ -131,21 +131,21 @@ assert.throws(() => T.export("gerber",p,{documentId:"missing"}), /PCB/);
     assert.equal(analyses,10,"source and film options have their own analysis");
     assert.equal(projections,8,"film options share only the source projection");
 
-    const isolated=Atrium.clone(p), v=AtriumVariants.create(isolated,{name:"Assembly alternate"});
-    AtriumVariants.setActive(isolated,v.id);
+    const isolated=Waffle.clone(p), v=WaffleVariants.create(isolated,{name:"Assembly alternate"});
+    WaffleVariants.setActive(isolated,v.id);
     for (const variant of [null,undefined,v.name]) {
       const options={...opts,variant,odbEnabled:true};
       assert.deepEqual(send("odb",isolated,options),T.export("odb",isolated,options));
     }
     assert.equal(analyses,15,"base and active remain distinct while the active ID and name share");
-  } finally {globalThis.AtriumFabOutputs=F;globalThis.AtriumTranslatorProvenance=P;}
+  } finally {globalThis.WaffleFabOutputs=F;globalThis.WaffleTranslatorProvenance=P;}
 }
 
 // The flattened panel and its source references can be shared by independently
 // configured exports. Compare the complete responses with a fresh export.
 {
-  const project = Atrium.clone(p), board = project.documents.find(d => d.kind === "pcb");
-  const part = board.items.find(i => i.kind === "part"), V = AtriumVariants;
+  const project = Waffle.clone(p), board = project.documents.find(d => d.kind === "pcb");
+  const part = board.items.find(i => i.kind === "part"), V = WaffleVariants;
   const variant = V.create(project,{name:"Unfitted panel assembly"});
   const fitted = V.create(project,{name:"Fitted panel assembly"});
   V.setParts(project,variant.id,[V.keyOf(part)],{fitted:false});
@@ -155,8 +155,8 @@ assert.throws(() => T.export("gerber",p,{documentId:"missing"}), /PCB/);
   board.items.push(
     {id:"shared-id",kind:"track",layer:"Top",net:"ARC",width:.25,points:[[5,4],[4,3]],arc:{kind:"arc",c:[4,4],r:1,start:0,end:90,ccw:true}},
     {id:"shared-id",kind:"pad",layer:"Multi",x:14,y:6,w:2,h:1,angle:27,shape:"rect",drill:.6,slotLength:1.1,plated:false});
-  const panel = AtriumPanel.create(project,{board:board.id,rows:1,cols:2,alternate:"cols"});
-  const other = AtriumPanel.create(project,{board:board.id,rows:1,cols:1,name:"Single board panel"});
+  const panel = WafflePanel.create(project,{board:board.id,rows:1,cols:2,alternate:"cols"});
+  const other = WafflePanel.create(project,{board:board.id,rows:1,cols:1,name:"Single board panel"});
   project.documents.push(panel,other);
   const settings = {...opts,documentId:board.id,panelId:panel.id};
   const rows = [
@@ -169,17 +169,17 @@ assert.throws(() => T.export("gerber",p,{documentId:"missing"}), /PCB/);
   const before = JSON.stringify(project), send = T.exportSession();
   const run = (translate, [id, extra], snapshot = project) => translate(id,snapshot,{...settings,...extra});
   const expected = rows.map(r=>run(T.export,r));
-  const P = AtriumPanel, F = AtriumFabOutputs, source = AtriumTranslatorProvenance;
+  const P = WafflePanel, F = WaffleFabOutputs, source = WaffleTranslatorProvenance;
   let flattened = 0, repeats = 0, projections = 0, layouts = 0, boards = 0;
-  globalThis.AtriumPanel = {...P,
+  globalThis.WafflePanel = {...P,
     analyse(project,panel,options,prepared) {
       if (options.odbRepeat) repeats++; else flattened++;
       return P.analyse(project,panel,options,prepared);
     },
     prepare(...args) { layouts++; return P.prepare(...args); }
   };
-  globalThis.AtriumFabOutputs = {...F, analyse(...args) { boards++; return F.analyse(...args); }};
-  globalThis.AtriumTranslatorProvenance = {...source,toLegacy(...args) {
+  globalThis.WaffleFabOutputs = {...F, analyse(...args) { boards++; return F.analyse(...args); }};
+  globalThis.WaffleTranslatorProvenance = {...source,toLegacy(...args) {
     projections++;
     return source.toLegacy(...args);
   }};
@@ -191,17 +191,17 @@ assert.throws(() => T.export("gerber",p,{documentId:"missing"}), /PCB/);
     assert.deepEqual(backwards,[expected[4], ...expected.slice(0,4), expected[5]]);
     assert.deepEqual([flattened,repeats,projections,layouts,boards],[2,2,2,2,2],"A new job starts fresh and can prepare either panel representation first");
   } finally {
-    globalThis.AtriumPanel = P;
-    globalThis.AtriumFabOutputs = F;
-    globalThis.AtriumTranslatorProvenance = source;
+    globalThis.WafflePanel = P;
+    globalThis.WaffleFabOutputs = F;
+    globalThis.WaffleTranslatorProvenance = source;
   }
   const [films,pnp] = expected;
   const panelCopper = GC.parseGerber(films.files.find(f=>f.name.endsWith(".GTL")).text);
   assert.equal(panelCopper.draws.filter(row => row.arc && Math.abs(row.width - .25) < 1e-9).length, 2, "Both panels retain the true track arc");
   assert.ok(films.files.some(f=>f.name.endsWith(".TXT") && GC.parseExcellon(f.text).slots.length === 2), "Both panels retain the routed slot");
   const revision = {kind:"snapshot", projectId:project.id, rootId:panel.id, generation:"mixed-provenance"};
-  const view = AtriumResolvedGeometry.read({kind:"snapshot", project, root:panel, revision});
-  const [track, pad] = board.items.filter(i => i.id === "shared-id"), identify = AtriumGeometryReceipts.itemOwner;
+  const view = WaffleResolvedGeometry.read({kind:"snapshot", project, root:panel, revision});
+  const [track, pad] = board.items.filter(i => i.id === "shared-id"), identify = WaffleGeometryReceipts.itemOwner;
   for (const path of [["0,0"], ["0,1"]]) {
     const trace = identify(view, track, board.id, path), slot = identify(view, pad, board.id, path);
     assert.ok(trace.ambiguous && slot.ambiguous);
@@ -231,7 +231,7 @@ assert.throws(() => T.export("gerber",p,{documentId:"missing"}), /PCB/);
   assert.throws(()=>run(send,["fabrication",variantOptions]),/There is no assembly variant/);
   const smaller = check("fabrication",{include:["pnp"],pnpStyle:"jlc",panelId:other.id});
   assert.equal(smaller.details.files[0].stats.components,pnp.details.files[0].stats.components / 2);
-  const inline = Atrium.clone(panel), inlineOptions = {panelId:inline,include:["pnp"]};
+  const inline = Waffle.clone(panel), inlineOptions = {panelId:inline,include:["pnp"]};
   const two = check("fabrication",inlineOptions);
   inline.panel.cols = 1;
   assert.equal(check("fabrication",inlineOptions).details.files[0].stats.components,two.details.files[0].stats.components / 2);
@@ -243,11 +243,11 @@ assert.throws(() => T.export("gerber",p,{documentId:"missing"}), /PCB/);
   const oldLegend = legend(check("gerber",{provenance:imported}));
   imported.fields[0].values.sourceRecord = records[1];
   assert.notEqual(legend(check("gerber",{provenance:imported})),oldLegend,"A mutable source record moves the plotted designator");
-  const changed = Atrium.clone(project);
+  const changed = Waffle.clone(project);
   changed.documents.find(d=>d.id===board.id).items.find(i=>i.id==="shared-id").width *= 2;
   const editedFilm = check("gerber",{},changed);
   assert.notDeepEqual(editedFilm.files.find(f=>f.name.endsWith(".GTL")),films.files.find(f=>f.name.endsWith(".GTL")));
-  const rotated = Atrium.clone(project);
+  const rotated = Waffle.clone(project);
   rotated.documents.find(d=>d.id===panel.id).panel.cells["0,1"] = {rotation:0};
   assert.notDeepEqual(check("fabrication",rows[1][1],rotated).files,pnp.files);
   assert.notDeepEqual(check("odb",rows[4][1],rotated).files,expected[4].files);
@@ -265,18 +265,18 @@ for (const m of ["sch-objects","hierarchy","altium-ids","pdf-fonts","altium-type
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const folder = path.join(__dirname, "../fixtures/altium/pidp11-io-expander"), originalFilm = ext =>
   fs.readFileSync(path.join(folder, "altium-outputs-reva", "PiDP11IOExpander." + ext), "utf8");
-const pin = Atrium.project("PiDP-11 I/O Expander");
+const pin = Waffle.project("PiDP-11 I/O Expander");
 pin.documents = []; pin.library = [];
 for (const name of ["PCB-PiDP11IOExpander.PrjPcb","PiDP11IOExpander.SchDoc","PiDP11IOExpander.PcbDoc"]) {
-  const r = AtriumIO.read(name, new Uint8Array(fs.readFileSync(path.join(folder, name))));
+  const r = WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(folder, name))));
   pin.documents.push(...(r.documents || [])); pin.library.push(...(r.library || []));
   if (r.manifest?.parameters) pin.parameters = {...r.manifest.parameters};
 }
-AtriumImportLink.reconcile(pin, pin.documents);
+WaffleImportLink.reconcile(pin, pin.documents);
 const pcb = pin.documents.find(d => d.kind === "pcb");
-AtriumImportRules.apply(pcb, pin, new Map(pin.library.map(d => [d.id, d])));
-const legacy = AtriumFabOutputs.build(pin, pcb.id, {date:new Date(date), fileStem:pcb.name});
-const provenance = {version:1, files:[]}, clean = AtriumTranslatorProvenance.separate(pin, provenance);
+WaffleImportRules.apply(pcb, pin, new Map(pin.library.map(d => [d.id, d])));
+const legacy = WaffleFabOutputs.build(pin, pcb.id, {date:new Date(date), fileStem:pcb.name});
+const provenance = {version:1, files:[]}, clean = WaffleTranslatorProvenance.separate(pin, provenance);
 const translated = T.export("fabrication", clean, {documentId:pcb.id, date, fileStem:pcb.name, provenance});
 assert.deepEqual(translated.files, legacy.files.map(f => ({name:f.name, text:f.content})));
 const tolerance = .000255;
@@ -296,29 +296,29 @@ console.log("PiDP-11: " + translated.files.length + " identical files and " + ho
 // A retained Altium signal store is a real input to scoped clearances. Export
 // the verified source island, then move copper and require a new fill.
 {
-  const A = Atrium, P = AtriumPolygonPour, F = AtriumFabOutputs, model = A.project("Stored source copper");
+  const A = Waffle, P = WafflePolygonPour, F = WaffleFabOutputs, model = A.project("Stored source copper");
   const board = model.documents.find(d => d.kind === "pcb");
   board.outline = [[0,0],[20,0],[20,20],[0,20]];
   board.sourceClasses = ["RECORD=Class|KIND=0|NAME=Power|M0=GND"];
-  const rules = AtriumRules.create(), scoped = rules.list.find(rule => rule.type === "clearance");
+  const rules = WaffleRules.create(), scoped = rules.list.find(rule => rule.type === "clearance");
   scoped.scope = {languageVersion:1,source:'object in class "Power" and width < 0.25 mm'};
-  AtriumRules.store(board,model,rules);
-  assert.ok(P.needsScopeTrace(AtriumRules.stored(board,model)),"The project rule book applies the scoped clearance");
+  WaffleRules.store(board,model,rules);
+  assert.ok(P.needsScopeTrace(WaffleRules.stored(board,model)),"The project rule book applies the scoped clearance");
   const zone = P.make([[1,1],[18,1],[18,18],[1,18]],{layer:"Top",net:"GND",removeDeadCopper:false});
   const track = {id:A.id(),kind:"track",layer:"Top",net:"SIGNAL",width:.2,points:[[4,5],[10,5]]};
   board.items = [zone,track];
-  model.signals = A.clone(AtriumSignals.fromLegacy(model));
-  const island = AtriumPCBPours.region([[[2,2],[9,2],[9,4],[2,4]]],"Top","GND",{source:"altium",polygon:zone.id,links:[]});
+  model.signals = A.clone(WaffleSignals.fromLegacy(model));
+  const island = WafflePCBPours.region([[[2,2],[9,2],[9,4],[2,4]]],"Top","GND",{source:"altium",polygon:zone.id,links:[]});
   board.pcbDrawing = {annotations:{},sourceFill:true,pours:[island]};
-  AtriumPCBPours.storeSignature(board,new Map(),model);
+  WafflePCBPours.storeSignature(board,new Map(),model);
   P.adoptSourceCopper(model);
   assert.equal(F.analyse(model,board.id).copper.state,"current");
   const options = {documentId:board.id,date,origin:"absolute",include:["gerber"]};
   const gerber = project => project.files.find(f => f.name.endsWith(".GTL")).text;
   const current = gerber(T.export("fabrication",model,options));
   const source = {version:1,files:[],generatedSignals:A.clone(model.signals)};
-  const native = AtriumTranslatorProvenance.separate(model,source);
-  assert.equal(AtriumTranslatorProvenance.toLegacy(native,source).signals,undefined,"Legacy design projection is unchanged");
+  const native = WaffleTranslatorProvenance.separate(model,source);
+  assert.equal(WaffleTranslatorProvenance.toLegacy(native,source).signals,undefined,"Legacy design projection is unchanged");
   assert.equal(gerber(T.export("fabrication",native,{...options,provenance:source})),current,"Untouched scoped source fill survives the manufacturing projection");
   const saved = JSON.stringify(board.pcbDrawing);
   track.points[0][0] += 1;
@@ -340,9 +340,9 @@ const jobs = {name:"Manufacturing checks", folder:"", board:doc.id, outputs:[
   {kind:"assembly", options:{bottom:false}}, {kind:"step", options:{components:false}},
   {kind:"kicad", options:{sheets:true}}
 ]};
-const hashes = r => r.files.map(f => [f.name, AtriumOutputJobs.sha256(f.data)]);
+const hashes = r => r.files.map(f => [f.name, WaffleOutputJobs.sha256(f.data)]);
 function compareJob(project, set) {
-  const old = AtriumOutputJobs.run(project, set, {date}), call = AtriumOutputJobs.run(project, set, {date, translate:T.export});
+  const old = WaffleOutputJobs.run(project, set, {date}), call = WaffleOutputJobs.run(project, set, {date, translate:T.export});
   assert.equal(old.report.ok, true, JSON.stringify(old.report.failed));
   assert.equal(call.report.ok, true, JSON.stringify(call.report.outputs.map(r => [r.kind, r.message])));
   assert.deepEqual(hashes(call), hashes(old), set.name);
@@ -355,10 +355,10 @@ const sheetOutput = boardRun.old.files.find(f => f.name === "KiCad/Analog front 
 assert.ok(sheetOutput, "The saved job includes the KiCad schematic");
 const sheetText = new TextDecoder().decode(sheetOutput.data);
 assert.equal(sheetText.match(/\(paper [^\n]+\)/)?.[0], '(paper "User" 292.1 193.04)', "The native job uses the fixture's page layout");
-const connectorBlock = sheetText.split("\n").find(line => line.includes(`(uuid ${AtriumKiCad.symbolUuid(sheet, connector)})`));
+const connectorBlock = sheetText.split("\n").find(line => line.includes(`(uuid ${WaffleKiCad.symbolUuid(sheet, connector)})`));
 assert.ok(connectorBlock?.includes("(at 91.44 91.44 0)"), "The KiCad job preserves J1's identity at its page-relative position");
-const panelProject = structuredClone(p), panel = AtriumPanel.create(panelProject, {board:doc.id});
-panel.panel = AtriumPanel.normalize({...panel.panel, rows:1, cols:2});
+const panelProject = structuredClone(p), panel = WafflePanel.create(panelProject, {board:doc.id});
+panel.panel = WafflePanel.normalize({...panel.panel, rows:1, cols:2});
 panelProject.documents.push(panel);
 const panelRun = compareJob(panelProject, {...jobs, name:"Two-board panel", panel:panel.id, outputs:[
   {kind:"gerber", options:{profileOnly:true}}, {kind:"step", options:{components:false}}, {kind:"ipc2581"}, {kind:"pnp"}
@@ -384,10 +384,10 @@ assert.ok(row(slots, "Drilled hole").references.some(r => r.status === "approxim
 const base = T.export("idx", mc, {date, captureBaseline:true});
 assert.ok(base.details.baseline.seq === 1 && Object.keys(base.details.baseline.objects).length > 1);
 const placed = structuredClone(mc), boardForChanges = placed.documents.find(d => d.kind === "pcb");
-AtriumMCAD.store(boardForChanges).baseline = base.details.baseline;
+WaffleMCAD.store(boardForChanges).baseline = base.details.baseline;
 boardForChanges.items.find(i => i.kind === "part").x += 1;
 const changes = T.export("idx", placed, {date, captureBaseline:true, mode:"changes"});
-assert.deepEqual([changes.details.stats.changed,changes.details.baseline.seq,AtriumMCAD.peek(boardForChanges).baseline.seq],[1,2,1]);
+assert.deepEqual([changes.details.stats.changed,changes.details.baseline.seq,WaffleMCAD.peek(boardForChanges).baseline.seq],[1,2,1]);
 
 // This exercises the same static HTTP worker and self-contained desktop worker as the live client.
 // The established worker harness gives the guest JS a browser worker global with no CommonJS access.
@@ -395,7 +395,7 @@ async function workerBindings() {
   const {Worker} = require("node:worker_threads");
   require("../../app/worker-source.js");
   require("../../app/formats/release.js");
-  for (const source of [undefined, AtriumImportWorkerSource]) {
+  for (const source of [undefined, WaffleImportWorkerSource]) {
     const worker = new Worker(path.join(__dirname, "../workers/import-worker.cjs"), {workerData:{source}});
     let id = 0;
     try {
@@ -424,20 +424,20 @@ async function workerBindings() {
       assert.equal(received.provenance.mechanical.mesh.stats.triangles, mesh.stats.triangles);
       // Exercise the desktop Release page's actual interceptor and cache using the worker above.
       globalThis.document = {};
-      globalThis.AtriumLazy = {need: async name => { assert.equal(name,"AtriumTranslatorClient"); return client; }};
-      const cache = AtriumRelease.createCache(), group = {files:[]};
-      const release = await AtriumRelease.generate(p, jobs, {date, cache, provenance:[group]});
+      globalThis.WaffleLazy = {need: async name => { assert.equal(name,"WaffleTranslatorClient"); return client; }};
+      const cache = WaffleRelease.createCache(), group = {files:[]};
+      const release = await WaffleRelease.generate(p, jobs, {date, cache, provenance:[group]});
       assert.ok(release.report.ok, JSON.stringify(release.report.outputs.map(r => [r.kind,r.message])));
       assert.deepEqual(hashes(release), hashes(boardRun.old));
       assert.equal(release.stats.worker, jobs.outputs.length);
       assert.ok(release.report.outputs.every(r => r.translationReports.length));
-      const onceMore = await AtriumRelease.generate(p, jobs, {date, cache, provenance:[group]});
+      const onceMore = await WaffleRelease.generate(p, jobs, {date, cache, provenance:[group]});
       assert.equal(onceMore.stats.cached, jobs.outputs.length);
-      const otherImport = await AtriumRelease.generate(p, jobs, {date, cache, provenance:[{files:[]}]});
+      const otherImport = await WaffleRelease.generate(p, jobs, {date, cache, provenance:[{files:[]}]});
       assert.equal(otherImport.stats.cached, 0);
       console.log((source ? "Embedded" : "Static") + " isolated worker matches all 14 fabrication files, mesh and " + jobs.outputs.length + " desktop release rows.");
     } finally {
-      delete globalThis.document; delete globalThis.AtriumLazy;
+      delete globalThis.document; delete globalThis.WaffleLazy;
       await worker.terminate();
     }
   }

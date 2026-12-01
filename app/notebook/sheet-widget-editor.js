@@ -1,32 +1,32 @@
 "use strict";
-globalThis.AtriumSheetWidgetEditor=(()=>{
-  const G=globalThis,W=G.AtriumSheetWidgets;
+globalThis.WaffleSheetWidgetEditor=(()=>{
+  const G=globalThis,W=G.WaffleSheetWidgets;
   let session=null;
-  const tablesEnabled=()=>G.AtriumPrefs?.get("butter.tables")===true;
-  const el=(name,t,cl)=>AtriumNavCommon.el(name, t, cl);
+  const tablesEnabled=()=>G.WafflePrefs?.get("butter.tables")===true;
+  const el=(name,t,cl)=>WaffleNavCommon.el(name, t, cl);
   const button=(t,fn)=>{const b=el("button",t,"ui-button");b.type="button";b.addEventListener("click",fn);return b;};
-  const id=()=>G.Atrium.id();
+  const id=()=>G.Waffle.id();
   function input(parent,label,value,fn,{type="text",options,max=2048,numeric}={}) {
     const l=el("label",null,"sw-field"),caption=el("span",label);caption.id="sw-label-"+id();l.append(caption);
     const e=el(options?"select":"input",null,"ui-field");e.setAttribute("aria-labelledby",caption.id);
     if (options) for (const [v,t] of options) e.append(new Option(t,v));
     else {e.type=type;e.maxLength=max;if(type==="number")e.step="any";}
-    if(numeric)G.AtriumLazy?.numericField?.(e,numeric);
+    if(numeric)G.WaffleLazy?.numericField?.(e,numeric);
     e.value=value ?? "";e.onchange=()=>fn(e.value,e);l.append(e);parent.append(l);return e;
   }
   const find=(h,docId,itemId)=>h.project().documents.find(d=>d.id===docId)?.items.find(i=>i.id===itemId);
-  function open(itemId,h=G.AtriumNavHost) {
+  function open(itemId,h=G.WaffleNavHost) {
     const project=h.project(),doc=h.doc(),found=find(h,doc.id,itemId);
     if (!W.isWidget(found)) return false;
     session?.close();
     if(found.widget.type==="table" && found.widget.state.tableVersion===1){
       if(!tablesEnabled())return false;
       const enter=editor=>{if(h.project()===project && h.doc().id===doc.id && find(h,doc.id,itemId))editor.open(h,doc.id,itemId);};
-      if(G.AtriumTableEditor)enter(G.AtriumTableEditor);else G.AtriumLazy.need("AtriumTableEditor").then(enter);
+      if(G.WaffleTableEditor)enter(G.WaffleTableEditor);else G.WaffleLazy.need("WaffleTableEditor").then(enter);
       return true;
     }
     const dlg=el("dialog",null,"work-dialog sw-editor"),body=el("div",null,"sw-body"),status=el("p",null,"sw-status");
-    const head=el("header"), actions=el("div"), done=button("Done",async()=>{const ui=G.AtriumNumericFields;if(!ui?.pending(dlg) || await ui.flush(dlg))dlg.close();});
+    const head=el("header"), actions=el("div"), done=button("Done",async()=>{const ui=G.WaffleNumericFields;if(!ui?.pending(dlg) || await ui.flush(dlg))dlg.close();});
     done.classList.add("is-primary");actions.append(done);head.append(el("h2",W.types[found.widget.type] || found.text),actions);
     dlg.setAttribute("aria-label",head.firstChild.textContent);status.setAttribute("role","status");dlg.append(head,body,status);document.body.append(dlg);
     const get=()=>h.project()===project && find(h,doc.id,itemId);
@@ -38,7 +38,7 @@ globalThis.AtriumSheetWidgetEditor=(()=>{
       if(!detached && !frame)frame=requestAnimationFrame(()=>{
         frame=0;const active=document.activeElement;
         const editing=body.contains(active) && (active?.waffleNumeric || active?.tagName==="INPUT" || active?.tagName==="TEXTAREA");
-        if(!detached && !G.AtriumNumericFields?.pending(body) && (authored || !editing))render();
+        if(!detached && !G.WaffleNumericFields?.pending(body) && (authored || !editing))render();
         authored=false;
       });
     };
@@ -46,7 +46,7 @@ globalThis.AtriumSheetWidgetEditor=(()=>{
       const item=get();if(!item){dlg.close();return;}
       try {
         const previous=JSON.stringify(item.widget.state), next=JSON.parse(previous);fn(next);
-        if (JSON.stringify(next)===previous && !G.AtriumNumericFields?.editingBinding()) return;
+        if (JSON.stringify(next)===previous && !G.WaffleNumericFields?.editingBinding()) return;
         if (!W.valid({...item,widget:{...item.widget,state:next}})) throw Error("This value falls outside the widget’s allowed bounds.");
         if(!rebuild)selfWriting++;
         try{h.edit(()=>{const live=get();if(!live)throw Error("Widget unavailable.");live.widget.state=next;} ,label,[item]);}
@@ -76,10 +76,10 @@ globalThis.AtriumSheetWidgetEditor=(()=>{
       if(v.kind==="literal")input(form,"Text",v.text,t=>replace({kind:"literal",text:t}));
       if(v.kind==="field") {
         const field=input(form,"Field",v.expression,expression=>{
-          const f=G.AtriumNoteFields?.resolve(project,doc,expression);replace({kind:"field",expression,...(f?.binding?{binding:f.binding}:{})});
+          const f=G.WaffleNoteFields?.resolve(project,doc,expression);replace({kind:"field",expression,...(f?.binding?{binding:f.binding}:{})});
         });
         const list=el("datalist");list.id="sw-complete-"+id();field.setAttribute("list",list.id);form.append(list);
-        field.oninput=()=>{list.replaceChildren();for(const c of (G.AtriumNoteFields?.complete(project,doc,field.value)||[]).slice(0,24))list.append(new Option(c.label,c.expression));};
+        field.oninput=()=>{list.replaceChildren();for(const c of (G.WaffleNoteFields?.complete(project,doc,field.value)||[]).slice(0,24))list.append(new Option(c.label,c.expression));};
       }
       if(v.kind==="calculation"){
         input(form,"Calculation sheet",v.documentId,documentId=>replace({...v,documentId},true),{options:project.documents.filter(d=>d.kind==="schematic").map(d=>[d.id,d.name])});
@@ -99,7 +99,7 @@ globalThis.AtriumSheetWidgetEditor=(()=>{
         const assigneeInput=input(box,"Assignee",r.assignee,v=>prop("assignee",v),{max:128});
         input(box,"Due",r.due,v=>prop("due",v),{type:"date"});
         const linkSelect=links(box,r.link,v=>prop("link",v));
-        const detachItem=G.AtriumMentions?.attachInput?.(itemInput,{host:h,project:()=>project,doc:()=>doc,onPick:picked=>{
+        const detachItem=G.WaffleMentions?.attachInput?.(itemInput,{host:h,project:()=>project,doc:()=>doc,onPick:picked=>{
           const refTarget=picked?.target || picked?.binding || picked;
           const nextLink=refTarget?.docId && refTarget?.itemId ? {docId:refTarget.docId,itemId:refTarget.itemId} : null;
           write("Edit checklist row",n=>{
@@ -114,9 +114,9 @@ globalThis.AtriumSheetWidgetEditor=(()=>{
           }
         }});
         if(detachItem)mentionCleanups.push(detachItem);
-        const detachAssignee=G.AtriumMentions?.attachInput?.(assigneeInput,{host:h,project:()=>project,doc:()=>doc,kinds:["person"],onPick:()=>prop("assignee",assigneeInput.value)});
+        const detachAssignee=G.WaffleMentions?.attachInput?.(assigneeInput,{host:h,project:()=>project,doc:()=>doc,kinds:["person"],onPick:()=>prop("assignee",assigneeInput.value)});
         if(detachAssignee)mentionCleanups.push(detachAssignee);
-        G.AtriumReviewNotes?.links(box,{project,doc,item,row:r,input,closeDialog:close,refresh:schedule,edit(fn){
+        G.WaffleReviewNotes?.links(box,{project,doc,item,row:r,input,closeDialog:close,refresh:schedule,edit(fn){
           const live=get(),target=live?.widget.state.rows.find(v=>v.id===r.id);
           if(!target)throw Error("Checklist row unavailable.");
           h.edit(()=>fn(target),"Link Review thread");
@@ -151,10 +151,10 @@ globalThis.AtriumSheetWidgetEditor=(()=>{
       else if(type==="table"){
         if(tablesEnabled())body.append(button("Upgrade to full table",async()=>{
           try{
-            const editor=await G.AtriumLazy.need("AtriumTableEditor"),live=get();
+            const editor=await G.WaffleLazy.need("WaffleTableEditor"),live=get();
             if(!tablesEnabled() || !live || h.doc().id!==doc.id || h.folderProject?.()?.canEdit?.(doc.id)===false)return;
-            await G.AtriumLazy.need("AtriumButterEditor");
-            await G.AtriumButterEditor.apply("butter.tables.upgrade",{documentId:doc.id,itemId});
+            await G.WaffleLazy.need("WaffleButterEditor");
+            await G.WaffleButterEditor.apply("butter.tables.upgrade",{documentId:doc.id,itemId});
             close();editor.open(h,doc.id,itemId);
           }catch(error){status.textContent=error.message;}
         }));table(s);
@@ -164,9 +164,9 @@ globalThis.AtriumSheetWidgetEditor=(()=>{
         const choices=[["","Choose a part"]];for(const d of project.documents.filter(d=>d.kind==="schematic"))for(const i of d.items.filter(i=>i.kind==="part"))choices.push([JSON.stringify([d.id,i.id]),d.name+" · "+i.ref]);
         input(body,"Part",s.part?JSON.stringify([s.part.docId,s.part.itemId]):"",v=>{const ref=v?JSON.parse(v):null;put("part",ref?{docId:ref[0],itemId:ref[1]}:null,true);},{options:choices});
       } else if(type==="calculator"){
-        const presets=G.AtriumWidgetCatalogue.calculatorPresets;
+        const presets=G.WaffleWidgetCatalogue.calculatorPresets;
         input(body,"Calculator",s.calculator,v=>write("Change calculator",n=>{Object.keys(n).forEach(k=>delete n[k]);n.calculator=v;},true),{options:presets});
-        const spec=G.AtriumCalc?.list().find(c=>c.id===s.calculator);
+        const spec=G.WaffleCalc?.list().find(c=>c.id===s.calculator);
         for(const f of spec?.inputs || []){if(f.key==="l")continue;input(body,f.label+(f.unit?" ("+f.unit+")":""),s[f.key] ?? f.default,v=>put(f.key,+v,true),{type:"number",numeric:{unit:f.unit || "",min:f.min,max:f.max,host:h,project,
             target:{scope:"item",documentId:doc.id,itemId,path:["widget","state",f.key]}}});}
       } else if(type==="bode"){
@@ -177,11 +177,11 @@ globalThis.AtriumSheetWidgetEditor=(()=>{
         const go=button("Open link",async()=>{try{await W.openURL(get().widget.state.url);}catch(e){status.textContent=e.message;}});go.disabled=!W.safeURL(s.url);body.append(go);
       }
       const result=el("div",null,"sw-result");result.setAttribute("aria-live","polite");body.append(result);
-      const revision=h.revision(),ctx={host:h,revision,defs:h.defs(),dark:document.documentElement.dataset.theme==="dark"},runtime=G.AtriumSheetWidgetRuntime;
+      const revision=h.revision(),ctx={host:h,revision,defs:h.defs(),dark:document.documentElement.dataset.theme==="dark"},runtime=G.WaffleSheetWidgetRuntime;
       const prepared=type.startsWith("ext.") && runtime.preparedView(project,doc,item,revision);
       Promise.resolve(prepared || runtime.prepare(project,doc,item,ctx)).then(view=>{
         if(!result.isConnected || revision!==h.revision())return;
-        if(!view){setTimeout(()=>{if(result.isConnected)schedule();},G.AtriumExtensionWidgets.limits.interval);return;}
+        if(!view){setTimeout(()=>{if(result.isConnected)schedule();},G.WaffleExtensionWidgets.limits.interval);return;}
         if(type.startsWith("ext."))for(const r of view.rows){
           const label=r.cells.map(c=>c.text).join(" · ");if(!r.action){result.append(el("p",label));continue;}
           const send=async(event,action)=>{
@@ -200,10 +200,10 @@ globalThis.AtriumSheetWidgetEditor=(()=>{
     const offChange=h.on?.("change",schedule);
     const off=h.on?.("document",()=>{if(h.project()!==project || h.doc().id!==doc.id)close();});
     function cleanup(){detached=true;cancelAnimationFrame(frame);clearMentions();offChange?.();off?.();dlg.remove();if(session?.dialog===dlg)session=null;}
-    globalThis.AtriumShell?.adoptDialog?.(dlg, {title:head.firstElementChild, body:[body,status], actions, defaultAction:false});
+    globalThis.WaffleShell?.adoptDialog?.(dlg, {title:head.firstElementChild, body:[body,status], actions, defaultAction:false});
     dlg.addEventListener("close",cleanup,{once:true});session={dialog:dlg,close};dlg.showModal();render();
-    Promise.all(["AtriumCalc","AtriumNoteFields","AtriumReviewComments","AtriumReviewNotes","AtriumMentions"].filter(n=>G.AtriumLazy.modules().includes(n) && !G[n] &&
-      (found.widget.type==="calculator"?n==="AtriumCalc":found.widget.type==="todo"?["AtriumReviewComments","AtriumReviewNotes","AtriumMentions"].includes(n):n==="AtriumNoteFields")).map(n=>G.AtriumLazy.need(n))).then(schedule);
+    Promise.all(["WaffleCalc","WaffleNoteFields","WaffleReviewComments","WaffleReviewNotes","WaffleMentions"].filter(n=>G.WaffleLazy.modules().includes(n) && !G[n] &&
+      (found.widget.type==="calculator"?n==="WaffleCalc":found.widget.type==="todo"?["WaffleReviewComments","WaffleReviewNotes","WaffleMentions"].includes(n):n==="WaffleNoteFields")).map(n=>G.WaffleLazy.need(n))).then(schedule);
     return true;
   }
   return Object.freeze({open});

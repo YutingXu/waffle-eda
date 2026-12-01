@@ -109,9 +109,9 @@ async function openFixture(browser, profile) {
     };
   }, profile.platform);
   await page.goto(pathToFileURL(path.join(root, "app/index.html")).href);
-  await page.waitForFunction(() => globalThis.AtriumTheme && globalThis.AtriumNavHost);
+  await page.waitForFunction(() => globalThis.WaffleTheme && globalThis.WaffleNavHost);
   await page.evaluate(profile => {
-    AtriumTheme.set({preset:profile.theme, followSystem:false, motion:"reduce"});
+    WaffleTheme.set({preset:profile.theme, followSystem:false, motion:"reduce"});
   }, profile);
   assert.equal(await page.locator("html").getAttribute("data-theme"), profile.theme);
   assert.equal(await page.evaluate(() => matchMedia("(pointer: coarse)").matches), profile.touch);
@@ -127,7 +127,7 @@ function demoButton(page) {
 async function ensureStartPage(page) {
   if (await page.locator("dialog.sp-dialog[open]").isVisible()) return;
   await page.evaluate(async () => {
-    const start = await AtriumLazy.need("AtriumStartPage");
+    const start = await WaffleLazy.need("WaffleStartPage");
     if (!start.isOpen()) start.open();
   });
   await page.locator("dialog.sp-dialog[open]").waitFor();
@@ -141,11 +141,11 @@ async function demo(page) {
 
 async function readyPreferences(page) {
   await page.evaluate(async () => {
-    await AtriumLazy.need("AtriumPrefs");
-    const names = ["AtriumRoutingPrefs", "AtriumRouteSuggest", "AtriumChecks", "AtriumInsightsUI", "AtriumCanvasGPUPref",
-      "AtriumCamera", "AtriumClipHistory", "AtriumHistoryPanel", "AtriumExtensionDev", "AtriumExternalTools", "AtriumCollabPresence"];
-    for (const name of names) if (AtriumLazy.modules().includes(name)) await AtriumLazy.need(name);
-    AtriumPrefs.open();
+    await WaffleLazy.need("WafflePrefs");
+    const names = ["WaffleRoutingPrefs", "WaffleRouteSuggest", "WaffleChecks", "WaffleInsightsUI", "WaffleCanvasGPUPref",
+      "WaffleCamera", "WaffleClipHistory", "WaffleHistoryPanel", "WaffleExtensionDev", "WaffleExternalTools", "WaffleCollabPresence"];
+    for (const name of names) if (WaffleLazy.modules().includes(name)) await WaffleLazy.need(name);
+    WafflePrefs.open();
   });
   await page.locator(".prf-dialog[open]").waitFor();
 }
@@ -159,13 +159,13 @@ async function preferences(page, session, profile, report, save) {
   const builtIn = ["general", "schematic", "pcb", "routing", "checks", "insights", "appearance", "display", "mouse", "keyboard",
     "toolbars", "extensions", "library", "collaboration"];
   for (const state of ["default"]) {
-    const pages = await page.evaluate(() => AtriumPrefs.pages());
+    const pages = await page.evaluate(() => WafflePrefs.pages());
     for (const entry of pages) {
       const repeat = seen.has(entry.id);
       if (repeat) continue;
       const button = dialog.getByRole("button", {name:entry.title, exact:true}).first();
       if (await button.isVisible()) await button.click();
-      else await page.evaluate(id => { AtriumPrefs.open(id); }, entry.id);
+      else await page.evaluate(id => { WafflePrefs.open(id); }, entry.id);
       await scope.locator(".prf-page-body").waitFor();
       if (entry.id === "keyboard") await page.waitForFunction(() => !/Loading search preferences/.test(document.querySelector(".prf-page-body")?.textContent));
       if (entry.id === "appearance") await scope.locator(".thp-group").first().waitFor();
@@ -210,7 +210,7 @@ async function preferences(page, session, profile, report, save) {
 }
 
 async function appearanceSystemFields(page, session, scope, report) {
-  await page.evaluate(() => { AtriumPrefs.open("appearance"); });
+  await page.evaluate(() => { WafflePrefs.open("appearance"); });
   const follow = scope.getByRole("switch", {name:/^Follow the operating system/});
   const themes = scope.locator(".thp-follow");
   await follow.waitFor();
@@ -296,7 +296,7 @@ async function preferenceMutationControls(page, session, dialog, scope, report) 
   await number.press("ControlOrMeta+a");
   await page.keyboard.type(String(original + 2));
   await number.press("Enter");
-  assert.equal(await page.evaluate(() => AtriumPrefs.get("general.autosaveMinutes")), original + 2);
+  assert.equal(await page.evaluate(() => WafflePrefs.get("general.autosaveMinutes")), original + 2);
   const before = new Set((await snapshotSurfaces(page)).map(surface => surface.id));
   await scope.getByRole("button", {name:"Restore Defaults…", exact:true}).click();
   const warning = page.getByRole("dialog", {name:"Restore defaults for General?", exact:true});
@@ -306,7 +306,7 @@ async function preferenceMutationControls(page, session, dialog, scope, report) 
   assert.equal(Number(await number.inputValue()), original + 2, "Cancelling Restore Defaults preserves the edited value.");
   await scope.getByRole("button", {name:"Restore Defaults…", exact:true}).click();
   await warning.getByRole("button", {name:"Restore Defaults", exact:true}).click();
-  await page.waitForFunction(expected => AtriumPrefs.get("general.autosaveMinutes") === expected, original);
+  await page.waitForFunction(expected => WafflePrefs.get("general.autosaveMinutes") === expected, original);
   assert.equal(Number(await number.inputValue()), original, "Confirming Restore Defaults restores the page's value.");
   const beforeReset = new Set((await snapshotSurfaces(page)).map(surface => surface.id));
   await scope.getByRole("button", {name:"Reset all settings…", exact:true}).click();
@@ -335,10 +335,10 @@ async function narrowPreferences(page, session, dialog, scope, report) {
   let expanded = 0;
   try {
     await page.setViewportSize({width:390,height:844});
-    await page.evaluate(locale => AtriumI18n.setLocale(locale), locale);
+    await page.evaluate(locale => WaffleI18n.setLocale(locale), locale);
     assert.equal(await page.evaluate(() => document.documentElement.lang), locale);
     for (const id of ["general", "keyboard", "insights"]) {
-      await page.evaluate(id => { AtriumPrefs.open(id); }, id);
+      await page.evaluate(id => { WafflePrefs.open(id); }, id);
       await scope.locator(".prf-page-title:visible").waitFor();
       assert.equal(await scope.getAttribute("data-shown"), id);
       expanded += await scope.locator(".prf-page-title,.prf-label,.prf-help").evaluateAll(nodes =>
@@ -370,7 +370,7 @@ async function narrowPreferences(page, session, dialog, scope, report) {
     assert.ok(windowBox.x >= 0 && windowBox.x + windowBox.width <= 390.5, "The narrowed Preferences dialog stays inside the viewport.");
     assert.ok(expanded > 0, "The shipped pseudo-locale visibly expands real text in the narrow form.");
   } finally {
-    await page.evaluate(() => AtriumI18n.setLocale("en"));
+    await page.evaluate(() => WaffleI18n.setLocale("en"));
     await page.setViewportSize(size);
   }
 }
@@ -449,8 +449,8 @@ async function shortcuts(page, session, profile, report) {
     await ensureStartPage(page);
     await demoButton(page).waitFor();
     await page.evaluate(chord => {
-      AtriumKeymap.setBindings("command-palette", []);
-      AtriumKeymap.setBindings("new", [chord]);
+      WaffleKeymap.setBindings("command-palette", []);
+      WaffleKeymap.setBindings("new", [chord]);
     }, profile.chord);
     const home = page.locator(".sp-dialog[open] [data-start-action=new]");
     samples.push(await renderedShortcut(home.locator(shortcut), "Start page"));
@@ -475,8 +475,8 @@ async function shortcuts(page, session, profile, report) {
   }
   await demo(page);
   await page.evaluate(chord => {
-    AtriumKeymap.setBindings("new", []);
-    AtriumKeymap.setBindings("save", [chord]);
+    WaffleKeymap.setBindings("new", []);
+    WaffleKeymap.setBindings("save", [chord]);
   }, profile.chord);
 
   await page.locator('.work-menu[data-menu="file"] > summary').press("ArrowDown");
@@ -507,7 +507,7 @@ async function shortcuts(page, session, profile, report) {
   await page.keyboard.press("Escape");
 
   // The reference is another real surface using the keycap variant of the tooltip.
-  await page.evaluate(() => AtriumNavHost.act("shortcuts"));
+  await page.evaluate(() => WaffleNavHost.act("shortcuts"));
   const reference = page.getByRole("dialog", {name:"Keyboard shortcuts", exact:true});
   const saveDescription = reference.locator("dt").filter({hasText:/^Save(?: project)?$/i}).first();
   await saveDescription.scrollIntoViewIfNeeded();
@@ -517,7 +517,7 @@ async function shortcuts(page, session, profile, report) {
   await reference.getByRole("button", {name:"Close keyboard shortcuts", exact:true}).click();
   await reference.waitFor({state:"hidden"});
 
-  await page.evaluate(() => AtriumNavHost.act("keyboard-shortcuts"));
+  await page.evaluate(() => WaffleNavHost.act("keyboard-shortcuts"));
   const editor = page.getByRole("dialog", {name:"Keyboard shortcuts editor"});
   await editor.waitFor();
   const row = editor.locator('[data-command="save"]');
@@ -555,7 +555,7 @@ async function shortcuts(page, session, profile, report) {
     report.controls.push(await G.shiftsByPixel(column, "X", position, `shortcut ${name} column`));
   }
 
-  await page.evaluate(chord => AtriumKeymap.setBindings("save", [chord + " F7"]), profile.chord);
+  await page.evaluate(chord => WaffleKeymap.setBindings("save", [chord + " F7"]), profile.chord);
   const sequence = await renderedShortcut(row.locator(shortcut).first(), "Keyboard shortcut sequence");
   assert.equal(sequence.steps.length, 2, "a two-chord binding renders two steps");
   const distance = (sample) => sample.steps[1].left - sample.steps[0].right;
@@ -574,7 +574,7 @@ async function actions(page, kind) {
       .filter(node => (dialogCommand(node.textContent) || node.getAttribute("aria-haspopup") === "dialog") &&
         (!node.dataset.scope || node.dataset.scope === kind))
       .map(node => node.dataset.action);
-    const commands = AtriumKeymap.commands().filter(command => dialogCommand(command.title) &&
+    const commands = WaffleKeymap.commands().filter(command => dialogCommand(command.title) &&
       (!command.whenTest || command.whenTest(state, true))).map(command => command.action || command.id);
     const related = {
       pcb:["board-shape", "view-config", "polygon-pour", "swap-optimise", "pdn-analysis", "thermal-map", "si-analysis",
@@ -627,7 +627,7 @@ async function auditDialogs(page, session, report, action, context, original) {
           observer.observe(results,{childList:true, subtree:true});
           let off = () => {};
           try {
-            off = AtriumPalette.registerProvider("geometry-probe", () => [{key:"insert:geometry-probe", kind:"insert", label:"Geometry probe item", boost:1000, run:()=>{}}]);
+            off = WafflePalette.registerProvider("geometry-probe", () => [{key:"insert:geometry-probe", kind:"insert", label:"Geometry probe item", boost:1000, run:()=>{}}]);
             await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
             records.push(...observer.takeRecords());
             return {before, after:input.placeholder,
@@ -714,7 +714,7 @@ async function probeDialog(page, session, report, action, context, open, require
       if (opened || required) await dismiss(page);
       else await page.evaluate(() => {
         for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
-        if (AtriumNavHost.tool?.() !== "select") AtriumNavHost.act("select");
+        if (WaffleNavHost.tool?.() !== "select") WaffleNavHost.act("select");
       });
     }
   }
@@ -722,10 +722,10 @@ async function probeDialog(page, session, report, action, context, open, require
 
 async function prepareDialogProject(page) {
   await page.evaluate(async () => {
-    await AtriumLazy.need(["AtriumDrawing", "AtriumPanel"]);
-    const host = AtriumNavHost, project = structuredClone(host.project());
+    await WaffleLazy.need(["WaffleDrawing", "WafflePanel"]);
+    const host = WaffleNavHost, project = structuredClone(host.project());
     const board = project.documents.find(document => document.kind === "pcb");
-    project.documents.push(AtriumDrawing.create(project, {board:board.id, preset:"blank"}), AtriumPanel.create(project, {board:board.id}));
+    project.documents.push(WaffleDrawing.create(project, {board:board.id, preset:"blank"}), WafflePanel.create(project, {board:board.id}));
     globalThis.geometryDemoProject = structuredClone(project);
     await host.replaceProject(project, {force:true, dirty:false});
   });
@@ -736,7 +736,7 @@ async function dialogs(page, session, report, options, replay, save) {
   const contexts = options.fixturesOnly ? [] : options.context ? [options.context] : ["pcb", "schematic", "drawing", "panel"];
   for (const [index, kind] of contexts.entries()) {
     await page.evaluate(async ({index,kind}) => {
-      const host = AtriumNavHost;
+      const host = WaffleNavHost;
       if (index) await host.replaceProject(structuredClone(globalThis.geometryDemoProject), {force:true, dirty:false});
       const document = host.project().documents.find(d => d.kind === kind);
       if (!document) throw Error(`The project fixture has no ${kind} document.`);
@@ -753,13 +753,13 @@ async function dialogs(page, session, report, options, replay, save) {
     await save();
     for (const action of catalogue) {
       await probeDialog(page, session, report, action, kind, () => page.evaluate(async ({action,kind}) => {
-        const dependencies = AtriumLazy.forAction(action, kind);
-        if (dependencies) await AtriumLazy.need(dependencies);
-        if (action === "sch-calculation" && globalThis.AtriumCalculationActions &&
-            !AtriumCalculationActions.writable(AtriumNavHost.project(),AtriumNavHost.doc(),AtriumNavHost)) {
+        const dependencies = WaffleLazy.forAction(action, kind);
+        if (dependencies) await WaffleLazy.need(dependencies);
+        if (action === "sch-calculation" && globalThis.WaffleCalculationActions &&
+            !WaffleCalculationActions.writable(WaffleNavHost.project(),WaffleNavHost.doc(),WaffleNavHost)) {
           return {unavailable:"Place calculation requires a writable schematic. The notebook fixture covers the legal path."};
         }
-        AtriumNavHost.act(action);
+        WaffleNavHost.act(action);
       }, {action,kind}));
       progress.attempted.push(action);
       if (progress.attempted.length % 5 === 0) await save();
@@ -767,7 +767,7 @@ async function dialogs(page, session, report, options, replay, save) {
     await save();
   }
   if (options.actionCount == null) {
-    if (contexts.length) await page.evaluate(() => AtriumNavHost.replaceProject(structuredClone(globalThis.geometryDemoProject), {force:true, dirty:false}));
+    if (contexts.length) await page.evaluate(() => WaffleNavHost.replaceProject(structuredClone(globalThis.geometryDemoProject), {force:true, dirty:false}));
     await dialogFixtures(page, session, report, "core", save);
   }
 }

@@ -2,14 +2,14 @@
 const assert=require("node:assert/strict");
 require("../../app/canvas/canvas-input.js");
 require("../../app/editor/editor-motion.js");
-const input=AtriumCanvasInput;
+const input=WaffleCanvasInput;
 globalThis.window=globalThis;
 class EventData {
   constructor(type,opts={}){this.type=type;Object.assign(this,opts);this.defaultPrevented=false;}
   preventDefault(){this.defaultPrevented=true;}
 }
 globalThis.CustomEvent=globalThis.PointerEvent=EventData;
-globalThis.AtriumCamera={cfg:{"camera.momentum":true,"camera.rotate":false},animate:()=>true,takeCamera(){}};
+globalThis.WaffleCamera={cfg:{"camera.momentum":true,"camera.rotate":false},animate:()=>true,takeCamera(){}};
 function testSurface(){
   let now=0,serial=0,draws=0;const jobs=new Map(),events=[],history=[];
   const job=(fn,delay)=>{const id=++serial;jobs.set(id,{fn,t:now+delay});return id;};
@@ -94,13 +94,13 @@ for(const ordering of ["legacy","pointer-first","touch-first"]){
 }
 {
   // A hold released in place opens the context menu at the first contact; nothing opens at the timer.
-  const t=testSurface(),menus=[];globalThis.AtriumContextMenu={open:(h,x,y,o)=>menus.push({x,y,o})};
+  const t=testSurface(),menus=[];globalThis.WaffleContextMenu={open:(h,x,y,o)=>menus.push({x,y,o})};
   t.send("pointerdown",6,40,28);t.cam.x=100;t.cam.scale=2;t.advance(460);
   assert.equal(menus.length,0,"the hold opens nothing while the finger is down");
   assert.equal(t.events.filter(e=>e.type==="waffle-insert-request"||e.type==="waffle-canvas-hold").length,0);
   t.send("pointermove",6,44,30);t.send("pointerup",6,44,30);t.advance(1);
   assert.deepEqual(menus.map(m=>[m.x,m.y]),[[40,28]],"the menu opens where the finger first pressed");
-  delete globalThis.AtriumContextMenu;
+  delete globalThis.WaffleContextMenu;
 }
 {
   // A hold then a drag picks up: an empty-space press replays as a press at the first contact (box select).

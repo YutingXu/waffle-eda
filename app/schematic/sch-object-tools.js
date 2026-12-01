@@ -4,8 +4,8 @@
 // Sheet Connector, Sheet Symbol / Entry, Bus, Bus Entry, No ERC, Text, Text Frame, Note, Line,
 // Rectangle, Arc, Polygon, Image) and the hierarchy commands. Lazy: sch-objects.js forwards
 // command(), click(), preview(), finish(), rotate() and cancel() here once it has loaded.
-globalThis.AtriumSchObjectTools = (() => {
-  const A = Atrium, S = AtriumSchObjects;
+globalThis.WaffleSchObjectTools = (() => {
+  const A = Waffle, S = WaffleSchObjects;
   const {POWER, COMMANDS, make, layoutEntries, portsOf, fitSymbol, busEntryEnd, syncEntries} = S;
   const {el, button} = S.toolHost;
   let state = null, ctx = null;
@@ -13,8 +13,8 @@ globalThis.AtriumSchObjectTools = (() => {
   function withForms(show) {
     const request = ++formRequest, owner = ctx, doc = owner.doc();
     const run = forms => show(forms, {...owner, el, button});
-    if (globalThis.AtriumSchObjectForms) return run(globalThis.AtriumSchObjectForms);
-    return globalThis.AtriumLazy?.need("AtriumSchObjectForms").then(forms => {
+    if (globalThis.WaffleSchObjectForms) return run(globalThis.WaffleSchObjectForms);
+    return globalThis.WaffleLazy?.need("WaffleSchObjectForms").then(forms => {
       if (request === formRequest && owner.doc() === doc) return run(forms);
       return null;
     });
@@ -30,13 +30,13 @@ globalThis.AtriumSchObjectTools = (() => {
     ctx.draw();
   }
   async function editNotebookObject(owner, item) {
-    const doc = owner.doc(), project = owner.project(), lazy = globalThis.AtriumLazy;
+    const doc = owner.doc(), project = owner.project(), lazy = globalThis.WaffleLazy;
     /** @type {[string, (ui: any, live: any) => any]} */
-    const tasks = item.kind==="image" && item.asset ? ["AtriumNotebookImageUI",(ui,live)=>ui.edit(live)] :
-      item.widget ? ["AtriumSheetWidgetEditor",(ui,live)=>ui.open(live.id)] :
-      item.calculation ? ["AtriumCalculationSheet",(ui,live)=>ui.compose(globalThis.AtriumNavHost,live)] :
-      item.richText ? ["AtriumRichText",(ui,live)=>ui.edit(live)] :
-      ["AtriumMathEditor",(ui,live)=>ui.open({context:{host:owner,docId:doc.id},itemId:live.id})];
+    const tasks = item.kind==="image" && item.asset ? ["WaffleNotebookImageUI",(ui,live)=>ui.edit(live)] :
+      item.widget ? ["WaffleSheetWidgetEditor",(ui,live)=>ui.open(live.id)] :
+      item.calculation ? ["WaffleCalculationSheet",(ui,live)=>ui.compose(globalThis.WaffleNavHost,live)] :
+      item.richText ? ["WaffleRichText",(ui,live)=>ui.edit(live)] :
+      ["WaffleMathEditor",(ui,live)=>ui.open({context:{host:owner,docId:doc.id},itemId:live.id})];
     const [module,open] = tasks, ui = await lazy.need(module);
     if (owner.doc() !== doc || owner.project() !== project) return;
     const live = doc.items.find(row=>row.id===item.id);
@@ -51,12 +51,12 @@ globalThis.AtriumSchObjectTools = (() => {
       // Repeat placement (sch-place.js): no dialog. The tool stays armed after each click;
       // Tab on the cursor edits the net, name and style (with power presets).
       case "sch-power": {
-        const r = globalThis.AtriumSchPlace?.power?.() || {text:"GND", style:"gnd"};
+        const r = globalThis.WaffleSchPlace?.power?.() || {text:"GND", style:"gnd"};
         begin("power", {text:r.text, style:Object.hasOwn(POWER, r.style) ? r.style : "gnd", ...(r.styleChosen ? {styleChosen:true} : {})}, "Click to place " + r.text + ". Tab edits the net and style;");
         return;
       }
       case "sch-port": case "sch-offsheet": {
-        const port = a === "sch-port", text = globalThis.AtriumSchPlace?.lastName?.(port ? "port" : "offsheet") || (port ? "PORT1" : "NET1");
+        const port = a === "sch-port", text = globalThis.WaffleSchPlace?.lastName?.(port ? "port" : "offsheet") || (port ? "PORT1" : "NET1");
         begin(port ? "port" : "offsheet", {text, io:"unspecified"}, "Click to place " + text + ". Tab edits the name and I/O type;");
         return;
       }
@@ -76,11 +76,11 @@ globalThis.AtriumSchObjectTools = (() => {
       case "sch-rect": begin("rect", {}, "Click the first corner, then the opposite corner."); return;
       case "sch-arc": begin("arc", {}, "Click the arc centre, then its start, then its end."); return;
       case "sch-image": {
-        const host=globalThis.AtriumNavHost;
+        const host=globalThis.WaffleNavHost;
         if (host?.folderProject?.()) {
-          const scope=globalThis.AtriumNotebookImageDrop.capture(host);
+          const scope=globalThis.WaffleNotebookImageDrop.capture(host);
           try {
-            const ui=await AtriumLazy.need("AtriumNotebookImageUI");
+            const ui=await WaffleLazy.need("WaffleNotebookImageUI");
             return scope.current()&&await ui.insert({host,signal:scope.signal});
           } finally {scope.close();}
         }
@@ -94,7 +94,7 @@ globalThis.AtriumSchObjectTools = (() => {
         return;
       }
       case "sch-hierarchy-up": {
-        const H = globalThis.AtriumHierarchy, parent = target?.parent || H?.parentOf(project, doc.id);
+        const H = globalThis.WaffleHierarchy, parent = target?.parent || H?.parentOf(project, doc.id);
         if (!parent) {c.info("This sheet is at the top of the hierarchy."); return;}
         c.selectDocument(parent.doc.id); c.choose?.(parent.symbol.id, true);
         const port = target?.port;
@@ -180,7 +180,7 @@ globalThis.AtriumSchObjectTools = (() => {
     switch (s.mode) {
       case "power": {
         const item = push(make("power", p, {...o, direction:s.direction}));
-        const macros = globalThis.AtriumMacros;
+        const macros = globalThis.WaffleMacros;
         if (macros && doc.items.includes(item)) {
           const defs = ctx.defs(), matches = [];
           for (const part of doc.items) if (part.kind === "part") {
@@ -194,10 +194,10 @@ globalThis.AtriumSchObjectTools = (() => {
           }
         }
         s.last = o;
-        globalThis.AtriumSchPlace?.placed(s.mode, o);
+        globalThis.WaffleSchPlace?.placed(s.mode, o);
         break;
       }
-      case "port": case "offsheet": push(make(s.mode, p, {...o, angle:s.angle})); globalThis.AtriumSchPlace?.placed(s.mode, o); ctx.info(o.text + " next. Tab edits; Escape or right-click ends."); break;
+      case "port": case "offsheet": push(make(s.mode, p, {...o, angle:s.angle})); globalThis.WaffleSchPlace?.placed(s.mode, o); ctx.info(o.text + " next. Tab edits; Escape or right-click ends."); break;
       case "busentry": {const f = fitEntry(p, s.angle); push(make("busentry", f.at, {angle:f.angle})); break;}
       case "noerc": push(make("noerc", p)); break;
       case "text": push({id:A.id(), kind:"label", x:p[0], y:p[1], text:o.text, ...(s.angle ? {angle:s.angle} : {})}); break;

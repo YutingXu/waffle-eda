@@ -2,13 +2,13 @@
 
 // Synchronous inside a worker / isolated headless process. The browser client sends data-only
 // requests. No open document, DOM or host bridge is consulted by this dispatcher.
-globalThis.AtriumTranslators = (() => {
-  const R = globalThis.AtriumTranslatorRegistry;
+globalThis.WaffleTranslators = (() => {
+  const R = globalThis.WaffleTranslatorRegistry;
   const limits = R.limits;
   const providers = Object.freeze({
-    design: {global: "AtriumTranslatorAdapters", script: "formats/translator-adapters.js"},
-    exchange: {global: "AtriumTranslatorExports", script: "formats/translator-exports.js"},
-    manufacturing: {global: "AtriumTranslatorManufacturing", script: "formats/translator-manufacturing.js"}
+    design: {global: "WaffleTranslatorAdapters", script: "formats/translator-adapters.js"},
+    exchange: {global: "WaffleTranslatorExports", script: "formats/translator-exports.js"},
+    manufacturing: {global: "WaffleTranslatorManufacturing", script: "formats/translator-manufacturing.js"}
   });
   // notApplicable: source bookkeeping with no Waffle meaning (an Altium pin UniqueID, a container record, the
   // duplicate copy of a part imported where it is placed). The original file keeps it; it is not a loss.
@@ -22,7 +22,7 @@ globalThis.AtriumTranslators = (() => {
   }
   function load(descriptor, direction) {
     const module = providers[descriptor.adapter[direction]];
-    globalThis.AtriumLoadTranslator?.(descriptor, direction, module.script);
+    globalThis.WaffleLoadTranslator?.(descriptor, direction, module.script);
     return globalThis[module.global];
   }
   function adapter(descriptor, direction) {
@@ -221,7 +221,7 @@ globalThis.AtriumTranslators = (() => {
     return {files, report: sink.report(options.referencePage), ...(result.details != null ? {details: result.details} : {})};
   }
   function measured(component, operation, options, work) {
-    const timing = globalThis.AtriumDiagnostics?.performance?.begin(component, operation);
+    const timing = globalThis.WaffleDiagnostics?.performance?.begin(component, operation);
     if (!timing) return work();
     let outcome = "failed";
     try {

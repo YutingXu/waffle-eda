@@ -1,11 +1,11 @@
 "use strict";
-// AtriumUIKit: small builders for the UI library (docs/ui-library.md). Each returns plain DOM that
+// WaffleUIKit: small builders for the UI library (docs/ui-library.md). Each returns plain DOM that
 // carries the library classes from ui/controls.css and ui/components.css, so a feature never writes
-// its own control CSS. Lazy: `await AtriumLazy.need("AtriumUIKit")`. Static markup may use the same
+// its own control CSS. Lazy: `await WaffleLazy.need("WaffleUIKit")`. Static markup may use the same
 // classes directly; the builders add the roles, states and keyboard behaviour that go with them.
-// Dialogs stay with AtriumShell.dialog, dropdowns with a native <select> (AtriumSelectPopup opens
-// it), menus with AtriumContextMenu, shortcuts with AtriumShortcut and toasts with AtriumToast.
-globalThis.AtriumUIKit = (() => {
+// Dialogs stay with WaffleShell.dialog, dropdowns with a native <select> (WaffleSelectPopup opens
+// it), menus with WaffleContextMenu, shortcuts with WaffleShortcut and toasts with WaffleToast.
+globalThis.WaffleUIKit = (() => {
   const doc = globalThis.document;
   /** @param {string} tag @param {string} [cls] @param {string|null} [text] */
   function el(tag, cls, text) {
@@ -26,7 +26,7 @@ globalThis.AtriumUIKit = (() => {
 
   /** A text button. variant: "secondary" (default), "primary", "quiet" or "danger"; size "sm", "md" or "lg". */
   function button(label, {variant = "secondary", size, run, title, pressed, disabled} = {}) {
-    return globalThis.AtriumUI.nativeButton(label, null, null, title, {variant, size, run, pressed, disabled});
+    return globalThis.WaffleUI.nativeButton(label, null, null, title, {variant, size, run, pressed, disabled});
   }
   /** A square icon-only button. The label is its accessible name and tooltip. */
   function iconButton(name, label, {size, run, pressed, disabled} = {}) {
@@ -116,7 +116,7 @@ globalThis.AtriumUIKit = (() => {
   let stepperUnits = 0;
   function stepNumeric(input, direction) {
     if (input.disabled || input.readOnly) return;
-    const editing = input.type !== "number", N = globalThis.AtriumNumericFields;
+    const editing = input.type !== "number", N = globalThis.WaffleNumericFields;
     if (editing && N?.draft?.(input) && !Number.isFinite(Number(input.value))) {
       N.commitField(input).then(ok => { if (ok && input.isConnected) stepNumeric(input, direction); });
       return;
@@ -180,7 +180,7 @@ globalThis.AtriumUIKit = (() => {
     }
     box.append(value);
     const buttons = [[-1, "minus", "Decrease"], [1, "plus", "Increase"]].map(([direction, iconName, action]) => {
-      const b = globalThis.AtriumUI.nativeButton(null, () => stepNumeric(input, direction),
+      const b = globalThis.WaffleUI.nativeButton(null, () => stepNumeric(input, direction),
         ("ui-stepper-button " + buttonClass).trim(), null, {
           variant: "quiet",
           ariaLabel: name ? action + " " + name : action,
@@ -213,7 +213,7 @@ globalThis.AtriumUIKit = (() => {
       const direction = ({"+": 1, "-": -1, ArrowUp: 1, ArrowDown: -1})[event.key];
       const operator = event.key === "+" || event.key === "-";
       const allowsNegative = input.min === "" || Number(input.min) < 0;
-      if (!direction || operator && globalThis.AtriumNumericFields?.draft?.(input) ||
+      if (!direction || operator && globalThis.WaffleNumericFields?.draft?.(input) ||
         event.key === "-" && allowsNegative) return;
       event.preventDefault(); stepNumeric(input, direction);
     });
@@ -237,7 +237,7 @@ globalThis.AtriumUIKit = (() => {
     if (unit) row.append(el("span", "ui-tool-unit", unit));
     return row;
   }
-  /** A dropdown: a native single-line <select>; AtriumSelectPopup opens its list. */
+  /** A dropdown: a native single-line <select>; WaffleSelectPopup opens its list. */
   function select(options, {value, label, onChange, disabled, native} = {}) {
     const s = /** @type {HTMLSelectElement} */ (el("select", native ? null : "ui-field"));
     for (const o of options) {
@@ -673,7 +673,7 @@ globalThis.AtriumUIKit = (() => {
       event.preventDefault(); s.classList.add("is-dragging");
       let last = event[along];
       // The drag ends with its capture (released, cancelled or taken), never on a later hover.
-      globalThis.AtriumPointerDrag.follow(s, event, {move: e => { const d = e[along] - last; last = e[along]; if (d) onResize?.(d); },
+      globalThis.WafflePointerDrag.follow(s, event, {move: e => { const d = e[along] - last; last = e[along]; if (d) onResize?.(d); },
         end: () => s.classList.remove("is-dragging")});
     });
     s.addEventListener("keydown", event => {
@@ -748,7 +748,7 @@ globalThis.AtriumUIKit = (() => {
         row.classList.remove("ui-drag-lift"); line.remove(); if (denied) dropState(denied, null);
         if (ev?.type === "pointerup" && ok && to !== from) focusAt(onMove(from, to), to);
       };
-      const stop = globalThis.AtriumPointerDrag.follow(handle, e, {move, end});
+      const stop = globalThis.WafflePointerDrag.follow(handle, e, {move, end});
       const escape = ev => { if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); stop(); } };
       doc.addEventListener("keydown", escape, true);
     });
@@ -791,7 +791,7 @@ globalThis.AtriumUIKit = (() => {
   // Segmented controls slide the raised face from the old choice to the new one, for every .ui-segmented
   // (built here or in feature markup). The pointer or key that starts a change records the old choice; the
   // click or change that follows slides a ::before thumb between them, then the new segment's own face takes
-  // over. AtriumMotionUI decides whether travel is allowed (Reduced, Off, efficiency, keyboard intent).
+  // over. WaffleMotionUI decides whether travel is allowed (Reduced, Off, efficiency, keyboard intent).
   // The high-contrast themes keep outlined segments and never slide.
   const SEGMENT_ON = ".ui-segment:is([aria-pressed=true],[aria-checked=true],:has(input:checked))";
   const segmentOn = g => [...g.children].find(n => n.matches?.(SEGMENT_ON)) || null;
@@ -810,7 +810,7 @@ globalThis.AtriumUIKit = (() => {
     segmentFrom.delete(g);
     const root = doc.documentElement;
     if (!from || !to || !from.isConnected || root.matches("[data-theme=hc],[data-theme-id=hc-light]") ||
-      !globalThis.AtriumMotionUI?.moves?.(event)) return;
+      !globalThis.WaffleMotionUI?.moves?.(event)) return;
     const toBg = segFill(to);
     const box = g.getBoundingClientRect(), a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
     const place = r => { g.style.setProperty("--ui-thumb-x", (r.left - box.left - g.clientLeft) + "px"); g.style.setProperty("--ui-thumb-w", r.width + "px"); };
@@ -828,7 +828,7 @@ globalThis.AtriumUIKit = (() => {
   doc?.addEventListener?.("keydown", segmentPrime, true);
   doc?.addEventListener?.("click", segmentSlide);
   doc?.addEventListener?.("change", segmentSlide);
-  globalThis.AtriumLazy?.need?.("AtriumMotionUI")?.catch?.(() => {});
+  globalThis.WaffleLazy?.need?.("WaffleMotionUI")?.catch?.(() => {});
 
   return {el, icon, button, iconButton, closeButton, chip, chips, badge, count, dot, field, stepper, adoptStepper, nullableNumber, analysisField, select, switchRow, checkbox, slider, colorWell, radioGroup,
     segmented, tabs, search, adoptSearch, section, propRow, settingGroup, settingRow, row, list, analysisTable, toolbar, notice, empty, progress, spinner, statusLine, thumb, pager, steps, diff,

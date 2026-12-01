@@ -13,7 +13,7 @@
 //   installer. Rolling back is documented in docs/upgrading.md.
 //
 // The loader requests startup() on a version change or when an opted-in daily check is due.
-globalThis.AtriumUpdate = (() => {
+globalThis.WaffleUpdate = (() => {
   const G = globalThis;
   const APP_VERSION = "0.8.3";             // app/about.js VERSION (tests/update-check.cjs keeps them equal)
   // Ed25519 public key that signs release manifests: 64 hex digits from
@@ -29,9 +29,9 @@ globalThis.AtriumUpdate = (() => {
   // i18n (docs/translating.md): static text is extracted from this file ("update"); built text goes
   // through t(). The stub keeps English where i18n.js is absent (tests/update-check.cjs).
   // "\u0029" is ")" after a placeholder: scripts/i18n-extract.py ends a define() table at the first "})".
-  const AtriumI18n = G.AtriumI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s), scope() {}};
-  AtriumI18n.scope(".update-dialog, .update-notes", ["update"]);
-  const t = AtriumI18n.define({
+  const WaffleI18n = G.WaffleI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s), scope() {}};
+  WaffleI18n.scope(".update-dialog, .update-notes", ["update"]);
+  const t = WaffleI18n.define({
     "update.opens": "Projects saved with Waffle {app} (format {format}\u0029 open in Waffle {first} and later.",
     "update.other_format": "Waffle {app} saves projects in format {format}. This build uses format {installed}.",
     "update.api_ok": "Extensions using apiVersion {api} still work.",
@@ -181,7 +181,7 @@ globalThis.AtriumUpdate = (() => {
   }
 
   // ---- compatibility notes ------------------------------------------------------------------------------------
-  function api() { return G.AtriumAPI?.VERSION ?? 1; }
+  function api() { return G.WaffleAPI?.VERSION ?? 1; }
   function format() { return FORMATS.at(-1)[0]; }
   // For this build, or for the release a manifest describes.
   function notes(manifest = null) {
@@ -214,7 +214,7 @@ globalThis.AtriumUpdate = (() => {
     if (bytes.length !== asset.size) throw Error(asset.name + " has the wrong size, so it was discarded.");
     const digest = G.crypto?.subtle && !o.noSubtle ? Array.from(new Uint8Array(await G.crypto.subtle.digest("SHA-256", bytes)), b => b.toString(16).padStart(2, "0")).join("") : sha256(bytes);
     if (digest !== asset.sha256) throw Error(asset.name + " does not match the signed checksum, so it was discarded.");
-    const save = o.save || ((name, data) => G.AtriumIO.exportFile(name, data));
+    const save = o.save || ((name, data) => G.WaffleIO.exportFile(name, data));
     const saved = await save(asset.name, bytes);
     return {saved: saved !== false, how: HOW[asset.platform] || HOW.source};
   }
@@ -226,7 +226,7 @@ globalThis.AtriumUpdate = (() => {
     return {format: FORMAT, version: VERSION};
   }
   function writeState(s, o) { try { storage(o)?.setItem(STORE, JSON.stringify({...s, format: FORMAT, version: VERSION})); } catch {} }
-  const enabled = () => (G.AtriumPref || G.AtriumPrefs)?.get?.(PREF) === true;
+  const enabled = () => (G.WafflePref || G.WafflePrefs)?.get?.(PREF) === true;
 
   // ---- startup: What's New after an update, then the daily check when enabled ----------------------------------------
   let started = false;
@@ -251,15 +251,15 @@ globalThis.AtriumUpdate = (() => {
       try {
         const r = await check(o);
         out.result = r;
-        if (r.status === "available") { writeState({...readState(o), latest: r.manifest.app}, o); G.AtriumNavHost?.info?.(t("update.available_status", {version: r.manifest.app})); }
+        if (r.status === "available") { writeState({...readState(o), latest: r.manifest.app}, o); G.WaffleNavHost?.info?.(t("update.available_status", {version: r.manifest.app})); }
       } catch (e) { out.error = e.message; }
     }
     return out;
   }
 
   // ---- UI --------------------------------------------------------------------------------------------------------------
-  const el = (tag, text, cls) => AtriumNavCommon.elementIn(G.document, tag, text, cls);
-  const visible = d => d.visibilityState !== "hidden" && G.AtriumPower?.visible?.() !== false;
+  const el = (tag, text, cls) => WaffleNavCommon.elementIn(G.document, tag, text, cls);
+  const visible = d => d.visibilityState !== "hidden" && G.WafflePower?.visible?.() !== false;
   async function waitForNotes(d, pending) {
     while (pending()) {
       if (!visible(d)) {
@@ -268,7 +268,7 @@ globalThis.AtriumUpdate = (() => {
             if (!visible(d)) return;
             d.removeEventListener("visibilitychange", wake); off?.(); resolve();
           };
-          const off = G.AtriumPower?.onChange?.(wake);
+          const off = G.WafflePower?.onChange?.(wake);
           d.addEventListener("visibilitychange", wake);
         });
       } else {
@@ -284,19 +284,19 @@ globalThis.AtriumUpdate = (() => {
       const doc = G.document;
       if (!doc || !await waitForNotes(doc, pending)) return;
       // Home may still be loading. Give it the first dialog even when the version check wins the race.
-      const mode = (G.AtriumPref || G.AtriumPrefs)?.get?.("general.startPage") || "auto";
-      if (mode !== "never" && !G.__atriumOpeningProject && (mode !== "auto" || G.AtriumNavHost?.isStarter?.() !== false) && !doc.querySelector("dialog.sp-dialog")) {
-        const home = G.AtriumStartPage || await G.AtriumLazy?.need?.("AtriumStartPage");
+      const mode = (G.WafflePref || G.WafflePrefs)?.get?.("general.startPage") || "auto";
+      if (mode !== "never" && !G.__waffleOpeningProject && (mode !== "auto" || G.WaffleNavHost?.isStarter?.() !== false) && !doc.querySelector("dialog.sp-dialog")) {
+        const home = G.WaffleStartPage || await G.WaffleLazy?.need?.("WaffleStartPage");
         if (!await waitForNotes(doc, pending)) return;
         if (visible(doc) && pending() && !doc.querySelector("dialog.sp-dialog")) await home?.launch?.();
         if (!await waitForNotes(doc, pending)) return;
       }
-      const W = G.AtriumWhatsNew || await G.AtriumLazy?.need?.("AtriumWhatsNew");
+      const W = G.WaffleWhatsNew || await G.WaffleLazy?.need?.("WaffleWhatsNew");
       if (!W) return;
       do { if (!await waitForNotes(doc, pending)) return; }
       while (!visible(doc) || doc.querySelector("dialog[open]"));
       if (!pending()) return;
-      const d = W.open(G.AtriumNavHost);
+      const d = W.open(G.WaffleNavHost);
       const list = d?.querySelector?.(".whats-new-list");
       if (!d?.open || !list) return;
       const box = el("div", null, "update-notes");
@@ -308,7 +308,7 @@ globalThis.AtriumUpdate = (() => {
     } catch {}
   }
   function open(host) {
-    const S = G.AtriumShell;
+    const S = G.WaffleShell;
     if (!S?.dialog) { host?.info?.(t("update.version_notes", {version: APP_VERSION, notes: notes().join(" ")})); return null; }
     const toggle = el("input", null, "ui-checkbox"); toggle.type = "checkbox"; toggle.checked = enabled(); toggle.id = "update-check-auto";
     const label = el("label", "Check for updates once a day (contacts github.com)", "ui-checkbox-row"); label.prepend(toggle);
@@ -316,7 +316,7 @@ globalThis.AtriumUpdate = (() => {
     const result = el("div", null, "update-result");
     const now = el("button", "Check Now"); now.type = "button"; now.disabled = !toggle.checked;
     now.title = "Turn on update checks first. Nothing is sent until you do.";
-    toggle.onchange = () => { G.AtriumPrefs?.set?.(PREF, toggle.checked); now.disabled = !toggle.checked; };
+    toggle.onchange = () => { G.WafflePrefs?.set?.(PREF, toggle.checked); now.disabled = !toggle.checked; };
     const here = el("div", null, "update-here");
     here.append(el("p", t("update.here", {version: APP_VERSION, format: format(), api: api()})));
     for (const n of notes()) here.append(el("p", n, "side-note"));
@@ -336,7 +336,7 @@ globalThis.AtriumUpdate = (() => {
           const b = el("button", t("update.download", {file: a.name, size: Math.max(1, Math.round(a.size / 1048576))})); b.type = "button";
           b.onclick = async () => {
             b.disabled = true; status.textContent = t("update.downloading", {file: a.name});
-            try { const d = await download(a); status.textContent = d.saved ? t("update.saved", {how: G.AtriumI18n?.text?.(d.how, "update") ?? d.how}) : "Download cancelled."; }
+            try { const d = await download(a); status.textContent = d.saved ? t("update.saved", {how: G.WaffleI18n?.text?.(d.how, "update") ?? d.how}) : "Download cancelled."; }
             catch (e) { status.textContent = e.message; }
             finally { b.disabled = false; }
           };
@@ -348,10 +348,10 @@ globalThis.AtriumUpdate = (() => {
     };
     if (!PUBLIC_KEY) status.textContent = "This build has no release signing key, so it can\u2019t check for updates. Your version and its compatibility are shown above.";
     return S.dialog({title: "Check for Updates", className: "update-dialog", body: [here, label, now, status, result], actions: [
-      {label: "What’s New", run: () => { G.AtriumLazy?.need?.("AtriumWhatsNew").then(W => W.open(host)).catch(() => {}); }},
+      {label: "What’s New", run: () => { G.WaffleLazy?.need?.("WaffleWhatsNew").then(W => W.open(host)).catch(() => {}); }},
       {label: "Close", primary: true}]}); // i18n-ignore: common button
   }
-  G.AtriumNavCommon?.ready?.(host => host.registerAction("check-updates", () => open(host)));
+  G.WaffleNavCommon?.ready?.(host => host.registerAction("check-updates", () => open(host)));
   return Object.freeze({APP_VERSION, PUBLIC_KEY, MANIFEST_URL, STORE, PREF, FORMATS, compare, sha256, sha512, verify, parseManifest, check, notes, download,
     platform, startup, open});
 })();
