@@ -1,11 +1,12 @@
 {
-  "comment": "Tool-set arms for run.py and proxy.py. allow and deny take exact tool names or fnmatch globs (allow defaults to every tool); describe replaces a tool's description; server_flags are passed to mcp/server.py.",
+  "comment": "Tool-set arms for run.py and proxy.py. allow and deny take exact tool names or fnmatch globs (allow defaults to every tool); a run_command alias or pipeline step of a hidden tool is hidden too (delete is delete_items); describe replaces a tool's description; server_flags are passed to mcp/server.py.",
   "arms": {
     "full": {},
     "query-first": {
       "allow": [
         "query",
         "run_command",
+        "delete_items",
         "list_commands",
         "project_summary",
         "list_components",
