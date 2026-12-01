@@ -87,7 +87,7 @@ case $step in
     run "plain Git and Waffle document merges" python3 tests/formats/format-2-document-merge.py
     run "tests/project/mcp-source-save.py" python3 tests/project/mcp-source-save.py
     run "native/tests/import_save_exports.py" python3 native/tests/import_save_exports.py
-    for test_path in tests/history/mcp_diff.py tests/history/mcp_review.py tests/formats/mcad-mcp.py tests/automation/mcp-authoring.py tests/checks/query-where-mcp.py tests/checks/query-tool-mcp.py tests/automation/mcp-signals.py tests/pcb/mcp-bus-route.py tests/library/mcp-generic-parts.py tests/library/mcp-symbol-wizard.py tests/formats/altium-fab-parity-mcp.py tests/project/collab-relay.py tests/project/security-git.py tests/automation/security-proposals.py tests/maintenance/types-model.py tests/analysis/si-ngspice.py; do run "tests/${test_path##*/}" python3 "$test_path"; done ;;
+    for test_path in tests/history/mcp_diff.py tests/history/mcp_review.py tests/formats/mcad-mcp.py tests/automation/mcp-authoring.py tests/checks/query-where-mcp.py tests/checks/query-tool-mcp.py tests/automation/mcp-ab.py tests/automation/mcp-signals.py tests/pcb/mcp-bus-route.py tests/library/mcp-generic-parts.py tests/library/mcp-symbol-wizard.py tests/formats/altium-fab-parity-mcp.py tests/project/collab-relay.py tests/project/security-git.py tests/automation/security-proposals.py tests/maintenance/types-model.py tests/analysis/si-ngspice.py; do run "tests/${test_path##*/}" python3 "$test_path"; done ;;
   static)
     if [ -d .git ]; then
       run "tracked source roots" python3 -B scripts/check-source-roots.py

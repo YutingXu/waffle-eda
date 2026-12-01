@@ -1,0 +1,18 @@
+{
+  "comment": "Tool-set arms for run.py and proxy.py. allow and deny take exact tool names or fnmatch globs (allow defaults to every tool); describe replaces a tool's description; server_flags are passed to mcp/server.py.",
+  "arms": {
+    "full": {},
+    "query-first": {
+      "allow": [
+        "run_command",
+        "list_commands",
+        "project_summary",
+        "list_components",
+        "inspect_component",
+        "inspect_item",
+        "check",
+        "render"
+      ]
+    }
+  }
+}

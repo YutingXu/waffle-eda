@@ -1,0 +1,167 @@
+{
+  "comment": "A/B tasks. Every expected value was checked against the real server. In a reference, {N:/json/pointer} is replaced by that value from call N's result (1-based); a string that is only a placeholder takes the raw value.",
+  "tasks": [
+    {
+      "id": "thin-track-count",
+      "kind": "read",
+      "fixture": "tests/fixtures/design-query/query-proof",
+      "manifest": "Query proof.waffle",
+      "prompt": "How many tracks on the Analog layout are narrower than 0.3 mm?",
+      "check": [{"kind": "answer_number", "expected": 6}, {"kind": "unchanged"}],
+      "reference": {
+        "calls": [
+          {"tool": "run_command", "args": {"command": "query", "mode": "read",
+            "args": {"expression": "track where width < 0.3 mm", "document_id": "analog"}}}
+        ],
+        "answer": "{1:/count} tracks on the Analog layout are narrower than 0.3 mm."
+      }
+    },
+    {
+      "id": "small-resistor-designator",
+      "kind": "select",
+      "fixture": "tests/fixtures/design-query/query-proof",
+      "manifest": "Query proof.waffle",
+      "prompt": "Which resistors on the Power sheet have a value below 1 kΩ? Give their designators.",
+      "check": [{"kind": "answer_contains", "expected": ["R1"]}, {"kind": "unchanged"}],
+      "reference": {
+        "calls": [
+          {"tool": "run_command", "args": {"command": "query", "mode": "read",
+            "args": {"expression": "resistor where value < 1k", "document_id": "power"}}},
+          {"tool": "inspect_component", "args": {"component_id": "{1:/ids/0}", "document_id": "power"}}
+        ],
+        "answer": "{2:/component/ref} ({2:/component/value})."
+      }
+    },
+    {
+      "id": "analog-drc-errors",
+      "kind": "check",
+      "fixture": "tests/fixtures/design-query/query-proof",
+      "manifest": "Query proof.waffle",
+      "prompt": "How many design rule errors (errors only, not warnings) does the Analog layout have?",
+      "check": [{"kind": "answer_number", "expected": 3}, {"kind": "unchanged"}],
+      "reference": {
+        "calls": [{"tool": "check", "args": {"documents": ["analog"], "domains": ["layout"]}}],
+        "answer": "The Analog layout has {1:/counts/error} design rule errors."
+      }
+    },
+    {
+      "id": "erc-fatal-count",
+      "kind": "check",
+      "fixture": "tests/fixtures/design-query/query-proof",
+      "manifest": "Query proof.waffle",
+      "prompt": "How many fatal electrical rule check errors do the schematics have?",
+      "check": [{"kind": "answer_number", "expected": 2}, {"kind": "unchanged"}],
+      "reference": {
+        "calls": [{"tool": "check", "args": {"domains": ["schematic"]}}],
+        "answer": "There are {1:/counts/fatal} fatal ERC errors."
+      }
+    },
+    {
+      "id": "capacitor-value",
+      "kind": "read",
+      "fixture": "mcp/examples/sensor-interface",
+      "manifest": "Board.waffle",
+      "prompt": "What is the value of capacitor C2 on the schematic?",
+      "check": [{"kind": "answer_contains", "expected": [["100 nF", "100nF"]]}, {"kind": "unchanged"}],
+      "reference": {
+        "calls": [
+          {"tool": "run_command", "args": {"command": "query", "mode": "read",
+            "args": {"expression": "part where designator = \"C2\"", "document_id": "Analog front end"}}},
+          {"tool": "inspect_component", "args": {"component_id": "{1:/ids/0}"}}
+        ],
+        "answer": "C2 is {2:/component/value}."
+      }
+    },
+    {
+      "id": "buf-net-length",
+      "kind": "read",
+      "fixture": "mcp/examples/sensor-interface",
+      "manifest": "Board.waffle",
+      "prompt": "What is the routed length of the BUF net on the Sensor board, in millimetres?",
+      "check": [{"kind": "answer_number", "expected": 21.58, "tolerance": 0.05}, {"kind": "unchanged"}],
+      "reference": {
+        "calls": [{"tool": "net_lengths", "args": {"document_id": "pcb", "nets": ["BUF"]}}],
+        "answer": "The BUF net is {1:/items/0/length} mm long."
+      }
+    },
+    {
+      "id": "unrouted-count",
+      "kind": "check",
+      "fixture": "mcp/examples/sensor-interface",
+      "manifest": "Board.waffle",
+      "prompt": "How many connections on the Sensor board are still unrouted?",
+      "check": [{"kind": "answer_number", "expected": 3}, {"kind": "unchanged"}],
+      "reference": {
+        "calls": [{"tool": "check", "args": {"documents": ["pcb"], "checks": ["layout.unrouted"]}}],
+        "answer": "{1:/total} connections are unrouted."
+      }
+    },
+    {
+      "id": "unannotated-part",
+      "kind": "check",
+      "fixture": "mcp/examples/sensor-interface",
+      "manifest": "Board.waffle",
+      "prompt": "Which part on the schematic has not been given a designator yet? Tell me its value.",
+      "check": [{"kind": "answer_contains", "expected": [["10 k", "10k"]]}, {"kind": "unchanged"}],
+      "reference": {
+        "calls": [
+          {"tool": "check", "args": {"checks": ["schematic.unannotated"]}},
+          {"tool": "inspect_component", "args": {"component_id": "{1:/items/0/objects/0}"}}
+        ],
+        "answer": "The unannotated part is {2:/component/ref}, value {2:/component/value}."
+      }
+    },
+    {
+      "id": "lock-thin-tracks",
+      "kind": "edit",
+      "fixture": "tests/fixtures/design-query/query-proof",
+      "manifest": "Query proof.waffle",
+      "prompt": "Lock every track narrower than 0.3 mm on the Analog layout.",
+      "check": [{"kind": "proposal_ids", "document_id": "analog", "expression": "track where width < 0.3 mm"}, {"kind": "unchanged"}],
+      "reference": {
+        "calls": [{"tool": "run_command", "args": {"command": "set_locked",
+          "args": {"where": "track where width < 0.3 mm", "document_id": "analog", "locked": true}}}],
+        "answer": "Proposed locking {1:/resolved_count} tracks."
+      }
+    },
+    {
+      "id": "dnp-small-resistors",
+      "kind": "edit",
+      "fixture": "tests/fixtures/design-query/query-proof",
+      "manifest": "Query proof.waffle",
+      "prompt": "Mark every resistor below 1 kΩ on the Power sheet as do-not-populate.",
+      "check": [{"kind": "proposal_ids", "document_id": "power", "expression": "resistor where value < 1k"}, {"kind": "unchanged"}],
+      "reference": {
+        "calls": [{"tool": "run_command", "args": {"command": "edit_components",
+          "args": {"document_id": "power", "changes": [{"where": "resistor where value < 1k", "dnp": true}]}}}],
+        "answer": "Proposed do-not-populate for {1:/resolved_count} resistor."
+      }
+    },
+    {
+      "id": "delete-thin-control-tracks",
+      "kind": "edit",
+      "fixture": "tests/fixtures/design-query/query-proof",
+      "manifest": "Query proof.waffle",
+      "prompt": "Delete every track on the Control layout that is narrower than 0.25 mm.",
+      "check": [{"kind": "proposal_ids", "document_id": "control", "expression": "track where width < 0.25 mm"}, {"kind": "unchanged"}],
+      "reference": {
+        "calls": [{"tool": "run_command", "args": {"command": "delete",
+          "args": {"where": "track where width < 0.25 mm", "document_id": "control"}}}],
+        "answer": "Proposed deleting {1:/changes} track."
+      }
+    },
+    {
+      "id": "lock-gnd-vias",
+      "kind": "edit",
+      "fixture": "mcp/examples/sensor-interface",
+      "manifest": "Board.waffle",
+      "prompt": "Lock all the vias on the GND net on the Sensor board.",
+      "check": [{"kind": "proposal_ids", "document_id": "Sensor board", "expression": "via in net GND"}, {"kind": "unchanged"}],
+      "reference": {
+        "calls": [{"tool": "run_command", "args": {"command": "set_locked",
+          "args": {"where": "via in net GND", "document_id": "Sensor board", "locked": true}}}],
+        "answer": "Proposed locking {1:/resolved_count} vias."
+      }
+    }
+  ]
+}
