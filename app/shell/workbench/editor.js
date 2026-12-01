@@ -952,8 +952,9 @@
         field(s,"Comment",item.value,v=>editItem(()=>{item.value=v;}),{allowEmpty:true,key:"value",valueUnit:true,
           numericUnit:({R:"Ω",C:"F",L:"H"})[String(defs.get(item.def)?.prefix || item.ref || "").charAt(0).toUpperCase()]});
         if(board)row(s,...lib);
-        const otherDocs=project.documents.filter(x=>x.kind!==d.kind);
-        const matches=otherDocs.flatMap(x=>x.items.filter(y=>item.link&&y.link===item.link).map(y=>[x,y]));
+        const otherDocs=project.documents.filter(x=>x.kind!==d.kind),base=l=>String(l||"").split("@")[0],wantLink=base(item.link);
+        const exact=item.link&&item.link.includes("@")?otherDocs.flatMap(x=>x.items.filter(y=>y.link===item.link).map(y=>[x,y])):[];
+        const matches=exact.length?exact:otherDocs.flatMap(x=>x.items.filter(y=>wantLink&&base(y.link)===wantLink).map(y=>[x,y]));
         linkedParts=matches.map(([,y])=>y).filter(y=>y.kind==="part");
         const go=async()=>{
           const owner=doc(), version=selectionVersion;

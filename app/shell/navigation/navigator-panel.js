@@ -515,7 +515,7 @@ globalThis.WaffleNavigatorPanel = (() => {
         if (r.net) host.setHighlight(r.net, compiled ? WaffleCrossProbe.compiledNetMembers(compiled) : null);
         activateInstance(doc, r.instanceId, r.net);
         if (b && m.zoom) host.zoomTo(b.box);
-        counterpart(r.docId, {kind:"pin", ref:part.ref, link:part.link, pin:r.pin, docId:r.docId});
+        counterpart(r.docId, {kind:"pin", ref:part.ref, link:part.link, pin:r.pin, docId:r.docId, instanceId:r.instanceId});
         host.info("Navigator: pin " + r.label + (r.net ? " · net " + r.net : ""));
       });
       return;

@@ -38,18 +38,47 @@ globalThis.WaffleSplitFollow = (() => {
   const paired = (a, b) => !!a && !!b && a !== b && (a === "pcb" || a === "schematic") && (b === "pcb" || b === "schematic");
 
   // ---------------------------------------------------------------- counterpart (pure)
-  function partKeys(doc, ids) {
-    const want = ids ? new Set(ids) : null, links = new Set(), refs = new Set();
+  function partKeys(doc, ids, channels) {
+    const XP = X(), want = ids ? new Set(ids) : null, links = new Set(), refs = new Set(), unlinkedRefs = new Set();
+    const isSchChannel = doc.kind === "schematic" && channels?.byDoc?.has(doc.id);
+    const canStripPcb = doc.kind === "pcb" && channels && !channels.byDoc.size && !channels.known;
     for (const i of doc.items) {
       if (i.kind !== "part" || (want && !want.has(i.id))) continue;
       if (i.link) links.add(base(i.link));
-      if (i.ref && !/[?*]/.test(i.ref)) refs.add(upper(i.ref));
+      if (i.ref && !/[?*]/.test(i.ref)) {
+        const r = upper(i.ref);
+        refs.add(r);
+        if (!i.link) unlinkedRefs.add(r);
+        if (isSchChannel && XP?.channelRefsFor) {
+          for (const cr of XP.channelRefsFor(channels, doc, i)) {
+            refs.add(cr);
+            if (!i.link) unlinkedRefs.add(cr);
+          }
+        } else if (canStripPcb && XP?.stripChannelSuffix) {
+          const stripped = XP.stripChannelSuffix(r, channels.suffixes);
+          if (stripped !== r) {refs.add(stripped); if (!i.link) unlinkedRefs.add(stripped);}
+        }
+      }
     }
-    return {links, refs};
+    return {links, refs, unlinkedRefs};
   }
-  function score(doc, keys) {
+  function score(doc, keys, channels) {
+    const XP = X(), isSchChannel = doc.kind === "schematic" && channels?.byDoc?.has(doc.id);
+    const canStripPcb = doc.kind === "pcb" && channels && !channels.byDoc.size && !channels.known;
     let n = 0;
-    for (const i of doc.items) if (i.kind === "part" && (i.link && keys.links.has(base(i.link)) || i.ref && keys.refs.has(upper(i.ref)))) n++;
+    for (const i of doc.items) {
+      if (i.kind !== "part") continue;
+      if (i.link && keys.links.has(base(i.link))) {n++; continue;}
+      const refSet = i.link ? keys.unlinkedRefs : keys.refs;
+      if (!i.ref || !refSet.size) continue;
+      const r = upper(i.ref);
+      if (refSet.has(r)) {n++; continue;}
+      if (isSchChannel && XP?.channelRefsFor && XP.channelRefsFor(channels, doc, i).some(cr => refSet.has(cr))) {n++; continue;}
+      if (canStripPcb && XP?.stripChannelSuffix) {
+        const stripped = XP.stripChannelSuffix(r, channels.suffixes);
+        if (stripped !== r && refSet.has(stripped)) n++;
+      }
+    }
     return n;
   }
   function counterpartFor(project, defs, docId, ids = []) {
@@ -58,28 +87,33 @@ globalThis.WaffleSplitFollow = (() => {
     const kind = otherKind(from.kind), docs = project.documents.filter(d => d.kind === kind);
     if (!docs.length) return null;
     if (docs.length === 1) return docs[0].id;
+    const XP = X(), channels = XP?.projectChannels?.(project) || null;
     // 1. The document holding the selected parts (most matches wins).
-    const sel = ids?.length ? partKeys(from, ids) : null;
+    const sel = ids?.length ? partKeys(from, ids, channels) : null;
     if (sel && (sel.links.size || sel.refs.size)) {
       let best = null, bestN = 0;
-      for (const d of docs) {const n = score(d, sel); if (n > bestN) {best = d; bestN = n;}}
+      for (const d of docs) {const n = score(d, sel, channels); if (n > bestN) {best = d; bestN = n;}}
       if (best) return best.id;
     }
     // 2. A selected wire, track or net: the first document carrying that net.
-    const XP = X();
     if (XP && ids?.length) {
       const set = new Set(ids);
       for (const i of from.items) {
         if (!set.has(i.id) || i.kind === "part") continue;
         const net = XP.netOf(from, defs, i);
-        if (net) for (const d of docs) if (XP.netObjects(d, defs, net).box) return d.id;
+        if (!net) continue;
+        const candidates = XP.netCandidates ? XP.netCandidates(project, defs, from, net) : [net];
+        for (const d of docs) {
+          const batch = XP.netObjectsBatch?.(d, defs, candidates, {project});
+          if (batch ? candidates.some(c => batch.get(c)?.box) : XP.netObjects(d, defs, net).box) return d.id;
+        }
       }
     }
     // 3. A schematic's board: the one with most of the sheet's parts; a board's sheet: the first schematic.
     if (kind === "pcb") {
-      const all = partKeys(from, null);
+      const all = partKeys(from, null, channels);
       let best = null, bestN = 0;
-      for (const d of docs) {const n = score(d, all); if (n > bestN) {best = d; bestN = n;}}
+      for (const d of docs) {const n = score(d, all, channels); if (n > bestN) {best = d; bestN = n;}}
       if (best) return best.id;
       return (G.Waffle?.preferredDocument?.(project, "pcb", null) || docs[0]).id;
     }
@@ -126,9 +160,13 @@ globalThis.WaffleSplitFollow = (() => {
       }
     }
     if (highlight) {
+      const candidates = XP.netCandidates ? XP.netCandidates(project, defs, from, highlight) : [highlight];
       for (const d of docs) {
-        const found = XP.netObjects(d, defs, highlight);
-        if (found.box) return {docId: d.id, ids: found.ids, box: found.box, label: "net " + highlight, kind: "net", net: highlight};
+        const batch = XP.netObjectsBatch?.(d, defs, candidates, {project});
+        for (const net of candidates) {
+          const found = batch ? batch.get(net) : XP.netObjects(d, defs, net);
+          if (found?.box) return {docId: d.id, ids: found.ids, box: found.box, label: "net " + net, kind: "net", net};
+        }
       }
     }
     return null;

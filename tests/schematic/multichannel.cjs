@@ -232,5 +232,246 @@ assert.throws(() => RM.validate([{id:"a", name:"x", points:[[0, 0], [1, 1]]}]));
 assert.throws(() => RM.validate([{id:"a", name:"x", points:[[0, 0], [1, 0], [1, 1]]}, {id:"a", name:"y", points:[[0, 0], [1, 0], [1, 1]]}]));
 if (integrated) assert.throws(() => A.validate({...world.p, documents:world.p.documents.map(d => d.kind === "schematic" ? {...d, rooms:[]} : d)}));
 
+// 10. Cross-probe and cross-select across multichannel designs (links, channel suffixes, index/custom naming, named channels, and power/port/offsheet nets).
+{
+  const appFile = require("../support/app-source-paths.cjs").appFile;
+  for (const m of ["nav-common", "crossprobe"]) require(appFile(m + ".js"));
+  const X = WaffleCrossProbe;
+
+  // Synced 4-channel project with links and rooms.
+  const {p, top, child, board, defs} = fourChannels();
+  M.applySync(p, M.syncPlan(p, board.id, defs));
+  const r1Sch = byRef(child, "R1");
+  const r1Board = [1, 2, 3, 4].map(k => byRef(board, "R1_CH" + k));
+  assert.deepEqual(X.resolve(p, defs, child.id, X.targetAt(child, defs, r1Sch, null)).ids, [r1Board[0].id]);
+  const ch3Inst = M.instances(p).instances.find(i => i.doc === child && i.suffix === "_CH3");
+  assert.deepEqual(X.resolve(p, defs, child.id, {...X.targetAt(child, defs, r1Sch, null), instanceId:ch3Inst.id}).ids, [r1Board[2].id]);
+  for (const bp of r1Board) {
+    assert.deepEqual(X.resolve(p, defs, board.id, X.targetAt(board, defs, bp, null)).ids, [r1Sch.id]);
+  }
+  assert.deepEqual(X.mirror(p, defs, child.id, [r1Sch.id], board.id).sort(), r1Board.map(b => b.id).sort());
+  assert.deepEqual(X.mirror(p, defs, board.id, [r1Board[2].id], child.id), [r1Sch.id]);
+
+  // Pin cross-probe between channel footprint pad and schematic part pin.
+  const pad1 = A.pins(r1Board[1], defs.get(r1Board[1].def), "pcb")[0];
+  const fromPad = X.resolve(p, defs, board.id, X.targetAt(board, defs, r1Board[1], pad1.at));
+  assert.deepEqual(fromPad.ids, [r1Sch.id]);
+  assert.equal(fromPad.label, "R1-" + pad1.number);
+  const pin1 = A.pins(r1Sch, defs.get(r1Sch.def), "schematic")[0];
+  const ch2Inst = M.instances(p).instances.find(i => i.doc === child && i.suffix === "_CH2");
+  const fromPin = X.resolve(p, defs, child.id, {...X.targetAt(child, defs, r1Sch, pin1.at), instanceId:ch2Inst.id});
+  assert.deepEqual(fromPin.ids, [r1Board[1].id]);
+  assert.equal(fromPin.label, "R1_CH2-" + pin1.number);
+
+  // Unlinked channel footprints across suffix, index and custom naming schemes.
+  const clearLinks = () => {
+    for (const bp of parts(board)) {delete bp.link; delete bp.sourceLink;}
+    delete r1Sch.link;
+  };
+  const restoreLinks = () => {
+    r1Sch.link = "link-R1";
+    M.instances(p).instances.filter(i => i.doc === child).forEach((inst, idx) => {
+      r1Board[idx].link = "link-R1@" + inst.id;
+      r1Board[idx].sourceLink = "link-R1";
+    });
+  };
+  clearLinks();
+  assert.deepEqual(X.resolve(p, defs, child.id, X.targetAt(child, defs, r1Sch, null)).ids, [r1Board[0].id]);
+  assert.deepEqual(X.resolve(p, defs, board.id, X.targetAt(board, defs, r1Board[3], null)).ids, [r1Sch.id]);
+  assert.deepEqual(X.mirror(p, defs, child.id, [r1Sch.id], board.id).sort(), r1Board.map(b => b.id).sort());
+  assert.deepEqual(X.mirror(p, defs, board.id, [r1Board[1].id], child.id), [r1Sch.id]);
+
+  p.multichannel = {naming:"index"};
+  r1Board.forEach((bp, idx) => {bp.ref = "R" + (idx + 1) + "01";});
+  const r201 = byRef(board, "R201");
+  assert.ok(r201);
+  assert.deepEqual(X.resolve(p, defs, board.id, X.targetAt(board, defs, r201, null)).ids, [r1Sch.id]);
+  assert.deepEqual(X.mirror(p, defs, child.id, [r1Sch.id], board.id).sort(),
+    [1, 2, 3, 4].map(k => byRef(board, "R" + k + "01").id).sort());
+
+  p.multichannel = {naming:"custom", template:"{prefix}{num}{alpha}"};
+  r1Board.forEach((bp, idx) => {bp.ref = "R1" + ["A", "B", "C", "D"][idx];});
+  const r1C = byRef(board, "R1C");
+  assert.ok(r1C);
+  assert.deepEqual(X.resolve(p, defs, board.id, X.targetAt(board, defs, r1C, null)).ids, [r1Sch.id]);
+  assert.deepEqual(X.mirror(p, defs, child.id, [r1Sch.id], board.id).sort(),
+    ["A", "B", "C", "D"].map(a => byRef(board, "R1" + a).id).sort());
+
+  // Non-channel root sheet parts do not match channel footprints by suffix stripping.
+  top.items.push({id:"top-r1", kind:"part", def:r1Sch.def, ref:"R1", x:0, y:0});
+  delete p.multichannel;
+  r1Board.forEach((bp, idx) => {bp.ref = "R1_CH" + (idx + 1);});
+  assert.equal(X.resolve(p, defs, top.id, X.targetAt(top, defs, top.items.at(-1), null)), null);
+  assert.deepEqual(X.mirror(p, defs, top.id, ["top-r1"], board.id), []);
+  restoreLinks();
+
+  // Named channels (two sheet symbols pointing at one sheet: U_Left, U_Right).
+  const q = WaffleParts.example(), qc = q.documents[0], qb = q.documents[1], qt = A.sheet("schematic", "Top");
+  q.documents.unshift(qt);
+  qt.items.push(S.make("sheetsymbol", [0, 0], {name:"U_Left", sheet:qc.id}), S.make("sheetsymbol", [40, 0], {name:"U_Right", sheet:qc.id}));
+  const qdefs = new Map(q.library.map(d => [d.id, d]));
+  M.applySync(q, M.syncPlan(q, qb.id, qdefs));
+  for (const bp of parts(qb)) {delete bp.link; delete bp.sourceLink;}
+  const qr1 = byRef(qc, "R1"); delete qr1.link;
+  const qLeft = byRef(qb, "R1_U_Left"), qRight = byRef(qb, "R1_U_Right");
+  assert.deepEqual(X.resolve(q, qdefs, qb.id, X.targetAt(qb, qdefs, qRight, null)).ids, [qr1.id]);
+  assert.deepEqual(X.mirror(q, qdefs, qc.id, [qr1.id], qb.id).sort(), [qLeft.id, qRight.id].sort());
+
+  // Power port, port and off-sheet connector net lookup and cross-select on the multichannel sheet.
+  const pwr = child.items.find(i => i.kind === "power") || (() => {
+    const item = {...S.make("power", [0, 0], {text:"GND", style:"gnd"}), id:"mc-gnd"};
+    child.items.push(item);
+    return item;
+  })();
+  const port = {...S.make("port", [5, 0], {text:"GND", io:"input"}), id:"mc-port"};
+  const off = {...S.make("offsheet", [10, 0], {text:"GND", io:"output"}), id:"mc-off"};
+  child.items.push(port, off);
+  for (const item of [pwr, port, off]) {
+    assert.equal(X.netOf(child, defs, item), "GND");
+    const res = X.resolve(p, defs, child.id, X.targetAt(child, defs, item, null));
+    assert.equal(res.docId, board.id);
+    assert.equal(res.net, "GND");
+    assert.ok(res.ids.length > 0);
+  }
+  const gndIds = X.mirror(p, defs, child.id, [pwr.id], board.id);
+  assert.ok(gndIds.length > 0 && gndIds.every(id => board.items.find(i => i.id === id).net === "GND"));
+
+  // Channel-local nets (VIN <-> VIN_CH1..4): resolve, mirror, netObjects, and schematicNets across occurrences.
+  M.applyReplicate(p, M.replicatePlan(p, board.id, defs, {reference:"CH1"}), defs);
+  const vinLabel = child.items.find(i => i.kind === "netlabel" && i.text === "VIN");
+  const vinWire = child.items.find(i => i.kind === "wire" && X.netOf(child, defs, i) === "VIN");
+  assert.ok(vinLabel && vinWire);
+  const vinRes1 = X.resolve(p, defs, child.id, X.targetAt(child, defs, vinWire, null));
+  assert.equal(vinRes1.docId, board.id);
+  assert.equal(vinRes1.net, "VIN_CH1");
+  const vinRes3 = X.resolve(p, defs, child.id, {...X.targetAt(child, defs, vinLabel, null), instanceId:ch3Inst.id});
+  assert.equal(vinRes3.docId, board.id);
+  assert.equal(vinRes3.net, "VIN_CH3");
+  const vinCh2Track = board.items.find(i => i.kind === "track" && i.net === "VIN_CH2");
+  assert.ok(vinCh2Track);
+  const backVin = X.resolve(p, defs, board.id, X.targetAt(board, defs, vinCh2Track, null));
+  assert.equal(backVin.docId, child.id);
+  assert.equal(backVin.net, "VIN_CH2");
+  assert.ok(backVin.ids.includes(vinWire.id) && backVin.ids.includes(vinLabel.id));
+  const mirroredBoardVin = X.mirror(p, defs, child.id, [vinWire.id], board.id);
+  for (const k of [1, 2, 3, 4]) {
+    const tr = board.items.find(i => i.kind === "track" && i.net === "VIN_CH" + k);
+    assert.ok(tr && mirroredBoardVin.includes(tr.id), "mirrors VIN to VIN_CH" + k);
+  }
+  assert.deepEqual(X.mirror(p, defs, board.id, [vinCh2Track.id], child.id).sort(), [vinWire.id, vinLabel.id].sort());
+  const occVin3 = X.netObjects(child, defs, "VIN_CH3", ch3Inst.id, p);
+  assert.deepEqual(occVin3.ids.sort(), [vinWire.id, vinLabel.id].sort());
+  assert.deepEqual(X.netObjects(child, defs, "VIN", ch3Inst.id, p).ids, [], "occurrence query does not match raw uncompiled text");
+  assert.equal(X.schematicNets(child, defs, {project:p, instanceId:ch3Inst.id}).byWire.get(vinWire.id), "VIN_CH3");
+  assert.equal(X.schematicNets(child, defs).byWire.get(vinWire.id), "VIN", "2-arg schematicNets stays sheet-local");
+  // Bus items are excluded from compiled scalar netObjects, while i.net fallback still works when text is absent.
+  const busPort = {...S.make("port", [30, 0], {text:"D[0..7]", io:"bidirectional"}), id:"mc-bus-port"};
+  const fallbackLabel = {id:"mc-fallback-label", kind:"netlabel", text:"", net:"FALLBACK_NET", x:40, y:0};
+  child.items.push(busPort, fallbackLabel);
+  assert.deepEqual(X.netObjects(child, defs, "D[0..7]", ch3Inst.id, p).ids, []);
+  assert.deepEqual(X.netObjects(child, defs, "FALLBACK_NET", ch3Inst.id, p).ids, ["mc-fallback-label"]);
+  child.items.splice(child.items.indexOf(busPort), 2);
+
+  // Hierarchical renamed nets (sub-sheet port OUT_A <-> parent M1_OUT <-> board track M1_OUT).
+  {
+    const hp = A.project("Hier crossprobe", [A.clone(WaffleParts.catalogue.find(d => d.id === "std-r"))]);
+    const htop = hp.documents[0], hpcb = hp.documents[1], hsub = A.sheet("schematic", "Sub");
+    hp.documents.splice(1, 0, hsub);
+    htop.name = "Top";
+    const rDef = hp.library[0], hdefs = new Map([[rDef.id, rDef]]);
+    const rSub = {id:"h-r1", kind:"part", def:rDef.id, ref:"R1", link:"link-h-r1", x:0, y:0};
+    const rPin = A.pins(rSub, rDef, "schematic")[0];
+    const subWire = {id:"h-sub-wire", kind:"wire", points:[rPin.at, [rPin.at[0] + 10, rPin.at[1]]]};
+    const subPort = {...S.make("port", [rPin.at[0] + 10, rPin.at[1]], {text:"OUT_A", io:"output"}), id:"h-sub-port"};
+    hsub.items.push(rSub, subWire, subPort);
+    const sym = {...S.make("sheetsymbol", [20, 0], {name:"U_Sub", sheet:hsub.id,
+      entries:[{id:"e-out", name:"OUT_A", side:"left", offset:5.08, io:"output"}]}), id:"h-sym"};
+    const ep = S.entryPoint(sym, sym.entries[0]);
+    const topWire = {id:"h-top-wire", kind:"wire", points:[ep, [ep[0] - 10, ep[1]]]};
+    const topLabel = {id:"h-top-label", kind:"netlabel", text:"M1_OUT", x:ep[0] - 10, y:ep[1]};
+    htop.items.push(sym, topWire, topLabel);
+    const bPart = {id:"h-pcb-r1", kind:"part", def:rDef.id, ref:"R1", link:"link-h-r1", x:0, y:0, pinNets:{"1":"M1_OUT"}};
+    const bTrack = {id:"h-pcb-track", kind:"track", net:"M1_OUT", layer:"Top", width:.2, points:[[0, 0], [5, 0]]};
+    hpcb.items.push(bPart, bTrack);
+    hp.erc = {scope:"hierarchical"};
+
+    const subInst = H.instances(hp).instances.find(i => i.doc === hsub);
+    assert.deepEqual(X.netObjects(hsub, hdefs, "M1_OUT", subInst.id, hp).ids.sort(), ["h-sub-port", "h-sub-wire"]);
+    assert.deepEqual(X.netObjects(hsub, hdefs, "OUT_A", subInst.id, hp).ids, []);
+    const toBoard = X.resolve(hp, hdefs, hsub.id, X.targetAt(hsub, hdefs, subPort, null));
+    assert.equal(toBoard.docId, hpcb.id);
+    assert.equal(toBoard.net, "M1_OUT");
+    assert.deepEqual(toBoard.ids, ["h-pcb-track"]);
+    const toSch = X.resolve(hp, hdefs, hpcb.id, X.targetAt(hpcb, hdefs, bTrack, null));
+    assert.equal(toSch.net, "M1_OUT");
+    assert.ok(toSch.ids.length > 0);
+    assert.deepEqual(X.mirror(hp, hdefs, hsub.id, [subWire.id], hpcb.id), ["h-pcb-track"]);
+    assert.deepEqual(X.mirror(hp, hdefs, hsub.id, [subPort.id], htop.id).sort(), ["h-top-label", "h-top-wire"]);
+    assert.deepEqual(X.mirror(hp, hdefs, hpcb.id, [bTrack.id], hsub.id).sort(), ["h-sub-port", "h-sub-wire"]);
+  }
+
+  // Flat project with WaffleHierarchy loaded: _CH1 must NOT be regex-stripped.
+  {
+    const fp = A.project("Flat with CH suffix", [A.clone(WaffleParts.catalogue.find(d => d.id === "std-r"))]);
+    const [fsch, fpcb] = fp.documents, fdefs = new Map(fp.library.map(d => [d.id, d]));
+    const sr = {id:"flat-sr", kind:"part", def:fp.library[0].id, ref:"R1", x:0, y:0};
+    const br = {id:"flat-br", kind:"part", def:fp.library[0].id, ref:"R1_CH1", x:0, y:0};
+    fsch.items.push(sr); fpcb.items.push(br);
+    assert.equal(X.resolve(fp, fdefs, fsch.id, X.targetAt(fsch, fdefs, sr, null)), null);
+    assert.equal(X.resolve(fp, fdefs, fpcb.id, X.targetAt(fpcb, fdefs, br, null)), null);
+    assert.deepEqual(X.mirror(fp, fdefs, fsch.id, [sr.id], fpcb.id), []);
+    assert.deepEqual(X.mirror(fp, fdefs, fpcb.id, [br.id], fsch.id), []);
+  }
+
+  // Conflicting non-empty links in findPart must not false-match by ref.
+  {
+    const cp = A.project("Conflicting links", [A.clone(WaffleParts.catalogue.find(d => d.id === "std-r"))]);
+    const [csch, cpcb] = cp.documents, cdefs = new Map(cp.library.map(d => [d.id, d]));
+    const sr = {id:"conf-sr", kind:"part", def:cp.library[0].id, ref:"R1", link:"link-a", x:0, y:0};
+    const br = {id:"conf-br", kind:"part", def:cp.library[0].id, ref:"R1", link:"link-b", x:0, y:0};
+    csch.items.push(sr); cpcb.items.push(br);
+    assert.equal(X.resolve(cp, cdefs, csch.id, X.targetAt(csch, cdefs, sr, null)), null);
+    assert.equal(X.resolve(cp, cdefs, cpcb.id, X.targetAt(cpcb, cdefs, br, null)), null);
+  }
+
+  // Exact @instanceId match in mirror stops after byExactLink without merging byBaseLink.
+  {
+    const ep = A.project("Exact mirror", [A.clone(WaffleParts.catalogue.find(d => d.id === "std-r"))]);
+    const [esch, epcb] = ep.documents, edefs = new Map(ep.library.map(d => [d.id, d]));
+    const sr = {id:"ex-sr", kind:"part", def:ep.library[0].id, ref:"R1_CH2", link:"link-r@inst2", x:0, y:0};
+    const b1 = {id:"ex-b1", kind:"part", def:ep.library[0].id, ref:"R1_CH1", link:"link-r@inst1", x:0, y:0};
+    const b2 = {id:"ex-b2", kind:"part", def:ep.library[0].id, ref:"R1_CH2", link:"link-r@inst2", x:10, y:0};
+    esch.items.push(sr); epcb.items.push(b1, b2);
+    assert.deepEqual(X.mirror(ep, edefs, esch.id, [sr.id], epcb.id), ["ex-b2"]);
+  }
+
+  // Inspector partLinks resolves multichannel @instanceId counterparts when c.linked is omitted.
+  {
+    const mkEl = (tag, text) => ({tag, text: text ?? "", children: [], attrs: {}, append(...xs) { this.children.push(...xs); }, setAttribute(k, v) { this.attrs[k] = v; }});
+    const oldDoc = globalThis.document, oldURL = globalThis.URL;
+    globalThis.document = oldDoc || {createElementNS: () => mkEl("svg")};
+    if (!oldURL) globalThis.URL = function (raw) {
+      const m = /^(https?:)\/\/([^/?#]+)(.*)$/i.exec(raw);
+      if (!m) throw new Error("bad url");
+      return {protocol: m[1].toLowerCase(), hostname: m[2], host: m[2], username: "", password: "", href: raw};
+    };
+    try {
+      require(appFile("sch-object-inspector.js"));
+      const lp = A.project("Inspector links", [A.clone(WaffleParts.catalogue.find(d => d.id === "std-r"))]);
+      const [lsch, lpcb] = lp.documents, ldefs = new Map(lp.library.map(d => [d.id, d]));
+      const sp = {id:"insp-sp", kind:"part", def:lp.library[0].id, ref:"R1", link:"link-insp", x:0, y:0, parameters:{Datasheet:"https://example.com/r.pdf"}};
+      const bp = {id:"insp-bp", kind:"part", def:lp.library[0].id, ref:"R1_CH1", link:"link-insp@inst1", x:0, y:0};
+      lsch.items.push(sp); lpcb.items.push(bp);
+      const panel = mkEl("div");
+      WaffleSchObjectInspector.partParameters(panel, bp, ldefs.get(bp.def), {project: () => lp, doc: () => lpcb, defs: () => ldefs}, {el: mkEl});
+      const walk = n => [n, ...(n.children || []).flatMap(walk)];
+      assert.ok(walk(panel).some(n => (n.href || n.attrs?.href) === "https://example.com/r.pdf"), "PCB multichannel part reads schematic web link via base link");
+    } finally {
+      globalThis.document = oldDoc;
+      globalThis.URL = oldURL;
+    }
+  }
+}
+
 console.log("Multichannel tests passed" + (integrated ? "" : " (module checks only; integration patch not applied)") +
   ": channels and naming, per-channel nets, ERC/BOM/ECO/netlist, board sync and rooms, Room Definition DRC, Copy Room Formats, room moves, annotation.");
