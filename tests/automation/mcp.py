@@ -1090,6 +1090,14 @@ class HeadlessToolTests(HeadlessFixture):
         checked = self.tool("footprint_wizard", {"action": "batch", "csv": "family,preset,density\nqfp,LQFP-32 7×7 0.8,B\nnope,,B\n"})
         self.assertEqual((checked["ok"], checked["failed"]), (1, 1))
         self.tool("footprint_wizard", {"action": "generate"}, error=True)
+        # A preset that is not the family's is refused; it used to fall back to the first one (sop + SOIC-8 gave SOIC-16).
+        for name in ("footprint_wizard", "create_footprint"):
+            self.assertIn("use family gullwing", self.tool(name, {"action": "generate", "family": "sop", "preset": "SOIC-8"} if name == "footprint_wizard" else {"family": "sop", "preset": "SOIC-8"}, error=True))
+        self.assertIn("sop presets", self.tool("footprint_wizard", {"action": "generate", "family": "sop", "preset": "nonsense-xyz"}, error=True))
+        self.assertEqual(self.tool("footprint_wizard", {"action": "generate", "family": "sop"})["ipc_name"], "SOIC127P600X175-16N")
+        wrong = self.tool("create_footprint", {"batch": "family,preset\nsop,SOIC-8\ngullwing,SOIC-8\n"})
+        self.assertEqual((wrong["added"], wrong["failed"]), (1, 1))
+        self.assertIn("use family gullwing", wrong["batch"][0]["error"])
         # Round-off: KiCad's convention reproduces KiCad's R_0402_1005Metric land (0.54 × 0.64 at ±0.51).
         r0402 = self.tool("footprint_wizard", {"action": "generate", "family": "chip", "preset": "0402", "round_off": "kicad"})
         self.assertEqual((r0402["round_off"], r0402["land"]["length"], r0402["land"]["centre"], r0402["X"]), ("kicad", 0.54, 0.51, 0.64))
