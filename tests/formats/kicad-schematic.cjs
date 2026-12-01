@@ -190,6 +190,27 @@ try{
     ldo.symbol.pins.find(p=>p.number==="2").electrical=2;
     const rt2=verify(imported,imported.documents[0],dir);
     assert.deepEqual(pinTypes(rt2),{"1":"power_in","2":"output","3":"power_out"},"edited pin electrical overrides source power_out");
+    // Symbol editor (#222): a type the user writes drops the import-only power_out hint, even when it
+    // folds to the same Waffle type 7; a name-only edit keeps it. Each edit mirrors the editor's own
+    // calls: symbolModel, then the pins-table paste / type dropdown, then buildSymbol.
+    require(require("../support/app-source-paths.cjs").appFile("library-panel.js"));
+    const L=WaffleLibrary;
+    const edited=fn=>{
+      const project=WaffleKiCadImport.readSheet("reg.kicad_sch",src),def=project.library.find(d=>d.symbol?.pins?.length===3),model=L.symbolModel(def.symbol);
+      fn(model.pins);def.symbol=L.buildSymbol(model).symbol;
+      return pinTypes(verify(project,project.documents[0],dir));
+    };
+    // Paste "2 VDD power in / 3 EN input" from row 2: positional applyRows retypes pins 2 and 3 in place.
+    assert.deepEqual(edited(pins=>L.pinsFromTable("2\tVDD\tpower in\n3\tEN\tinput").forEach((r,k)=>{const p=pins[1+k];Object.assign(p,{number:r.number,name:r.name},r.hidden?{hidden:true}:{});L.setPinElectrical(p,r.electrical);})),
+      {"1":"power_in","2":"power_in","3":"input"},"pasted rows retype the pins");
+    // "Update pins by number" with the same rows.
+    assert.deepEqual(edited(pins=>{for(const r of L.pinsFromTable("2\tVDD\tpower in")){const p=pins.find(q=>q.number===r.number);p.name=r.name;L.setPinElectrical(p,r.electrical);}}),
+      {"1":"power_in","2":"power_in","3":"power_out"},"update by number retypes the pin");
+    // Type dropdown Power → Output → Power.
+    assert.deepEqual(edited(pins=>{const p=pins.find(q=>q.number==="2");L.setPinElectrical(p,2);L.setPinElectrical(p,7);}),
+      {"1":"power_in","2":"power_in","3":"power_out"},"a type round trip in the dropdown drops the hint");
+    // Renaming only keeps the source type.
+    assert.deepEqual(edited(pins=>{pins.find(q=>q.number==="2").name="VOUT";}),{"1":"power_in","2":"power_out","3":"power_out"},"a name-only edit keeps power_out");
   }
   const fx=process.argv.indexOf("--fixtures");
   if(fx>=0){
