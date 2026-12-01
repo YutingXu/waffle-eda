@@ -14,6 +14,7 @@
 // The caller loads the app modules (modules.cjs) before requiring this file.
 
 const C = require("../formats/gerber-compare.cjs");
+const GerberCheck = require("../formats/gerber-check.cjs");
 const Films = require("../altium-fidelity/films.cjs");
 const AltiumOracle = require("./altium-oracle.cjs");
 const KicadOracle = require("./kicad-oracle.cjs");
@@ -353,7 +354,7 @@ function generate(model, fixture, layers) {
   const F = AtriumFabOutputs, board = boardOf(model);
   const fab = F.build(model, board.id, {date:DATE, origin:fixture.origin || "auto", layers, pnp:true, drillDrawing:false,
     ...(fixture.drillOrigin && F.drillOriginFor ? {drillOrigin:fixture.drillOrigin} : {})});
-  const bom = AtriumBOM.report(model, {titleBlock:false, columns:["designator", "quantity"], now:DATE.toISOString()});
+  const bom = AtriumBOM.report(model, {titleBlock:false, columns:["designator", "quantity", "mpn"], now:DATE.toISOString()});
   const netlist = AtriumNetlist.protel(AtriumNetlist.extract(model, {source:"pcb", board:board.id}), {name:model.name, date:DATE.toISOString()});
   return {fab, bom, bomCsv:AtriumBOM.csv(bom), netlist};
 }
@@ -486,7 +487,7 @@ function pnpCheck(gen, referenceText) {
     [...bad, ...missing.map(r => "missing " + r), ...extra.map(r => "extra " + r)]);
 }
 
-// BOM: every designator the shipped BOM lists, and nothing else.
+// BOM: every populated designator the shipped BOM lists, its quantity, and MPN where present.
 function expandRefs(text) {
   const out = [];
   for (const part of String(text).split(/\s*[,;]\s*|\s+/)) {
@@ -496,17 +497,112 @@ function expandRefs(text) {
   }
   return out;
 }
+// Shipped BOM headers vary by tool and template ("Qty.", "Quantity", "Manufacturer Part Number 1",
+// "Manufacturer_Part_Number", "MPN"): compare them lower-cased, with punctuation, underscores and
+// runs of whitespace folded to one space and a trailing index ("... 1") dropped.
+function bomHeader(cell) {
+  return String(cell ?? "").toLowerCase().replace(/[\s_.,:;#/\\()[\]-]+/g, " ").trim().replace(/\s+\d+$/, "");
+}
+const BOM_QTY = new Set(["qty", "quantity", "qnty", "count"]);
+const BOM_MPN = new Set(["mpn", "manufacturer part number", "manufacturer part no", "manufacturer part", "manufacturer pn",
+  "mfr part number", "mfr part no", "mfr part", "mfr pn", "mfg part number", "mfg part no", "mfg part", "mfg pn"]);
+const BOM_DNP = new Set(["dnp", "dni", "dnf", "do not populate", "do not fit", "fitted", "populate", "populated"]);
 function bomCheck(gen, referenceRows) {
   if (!referenceRows) return check("bom", true, {reason:"no shipped BOM"}, [], false);
   const head = referenceRows.findIndex(r => r.some(c => /designator|reference/i.test(c)));
   const col = referenceRows[head]?.findIndex(c => /designator|reference/i.test(c));
   if (head < 0 || col < 0) return check("bom", false, {reason:"the shipped BOM has no designator column"}, [], false);
-  const want = new Set(referenceRows.slice(head + 1).flatMap(r => expandRefs(r[col] || "")));
+  const header = referenceRows[head].map(bomHeader);
+  const qtyCol = header.findIndex(c => BOM_QTY.has(c));
+  const mpnCol = header.findIndex(c => BOM_MPN.has(c));
+  const dnpCol = header.findIndex(c => BOM_DNP.has(c));
+  const dnpHeaderNeg = dnpCol >= 0 && /^(fitted|populate|populated)$/.test(header[dnpCol]);
+  const isUnpopulated = (cell, qty) => {
+    if (qty === 0) return true;
+    if (dnpCol < 0) return false;
+    const v = String(cell ?? "").trim().toLowerCase();
+    if (!v) return false;
+    return dnpHeaderNeg ? /^(0|n|no|false|f|dnp|dni|dnf|not\s*fitted)$/.test(v)
+      : /^(1|y|yes|true|t|x|dnp|dni|dnf|do\s*not\s*(?:populate|fit))$/.test(v);
+  };
+  const normMpn = s => {
+    const t = String(s ?? "").trim().replace(/\s+/g, " ").toUpperCase();
+    return /^(|-|N\/A|NA|NONE|\[NOPARAM\])$/.test(t) ? "" : t;
+  };
+  const want = new Set(), wantQty = new Map(), wantMpn = new Map(), qtyErrors = [];
+  let refTotalQty = 0;
+  for (const r of referenceRows.slice(head + 1)) {
+    const refs = expandRefs(r[col] || "");
+    if (!refs.length) continue;
+    const rawQty = qtyCol >= 0 ? String(r[qtyCol] ?? "").trim() : "";
+    const hasNumericQty = qtyCol >= 0 && /^\d+$/.test(rawQty);
+    const statedQty = hasNumericQty ? +rawQty : refs.length;
+    if (isUnpopulated(dnpCol >= 0 ? r[dnpCol] : "", hasNumericQty ? +rawQty : null)) continue;
+    if (qtyCol >= 0 && rawQty !== "" && !hasNumericQty) {
+      if (/^(dnp|dni|dnf|no\s*pop|not\s*fitted|do\s*not\s*(?:populate|fit))$/i.test(rawQty)) continue;
+      qtyErrors.push(refs.join(",") + ": invalid shipped BOM quantity " + JSON.stringify(rawQty));
+    } else if (hasNumericQty && statedQty !== refs.length) {
+      qtyErrors.push(refs.join(",") + ": shipped BOM row quantity " + statedQty + " != " + refs.length + " designators");
+    }
+    refTotalQty += statedQty;
+    const perRefQty = statedQty / refs.length;
+    const mpn = mpnCol >= 0 ? normMpn(r[mpnCol]) : "";
+    for (const d of refs) {
+      want.add(d);
+      wantQty.set(d, (wantQty.get(d) || 0) + perRefQty);
+      if (mpn && !wantMpn.has(d)) wantMpn.set(d, mpn);
+    }
+  }
   const col2 = gen.bom.columns.findIndex(c => c.key === "designator");
-  const have = new Set(gen.bom.rows.flatMap(r => expandRefs(r[col2] || "")));
+  const qtyCol2 = gen.bom.columns.findIndex(c => c.key === "quantity");
+  const mpnCol2 = gen.bom.columns.findIndex(c => c.key === "mpn");
+  if (col2 < 0) return check("bom", false, {reason:"the generated BOM has no designator column"}, ["generated BOM is missing the designator column"]);
+  if (qtyCol2 < 0) qtyErrors.push("generated BOM is missing the quantity column");
+  const have = new Set(), haveQty = new Map(), haveMpn = new Map();
+  let genTotalQty = 0;
+  for (const r of gen.bom.rows) {
+    const refs = expandRefs(r[col2] || "");
+    if (!refs.length) continue;
+    const rowQty = qtyCol2 >= 0 && Number.isFinite(+r[qtyCol2]) ? +r[qtyCol2] : refs.length;
+    if (qtyCol2 >= 0 && rowQty !== refs.length)
+      qtyErrors.push(refs.join(",") + ": generated BOM row quantity " + rowQty + " != " + refs.length + " designators");
+    genTotalQty += rowQty;
+    const perRefQty = rowQty / refs.length;
+    const mpn = mpnCol2 >= 0 ? normMpn(r[mpnCol2]) : "";
+    for (const d of refs) {
+      have.add(d);
+      haveQty.set(d, (haveQty.get(d) || 0) + perRefQty);
+      if (mpn) haveMpn.set(d, mpn);
+    }
+  }
   const missing = [...want].filter(r => !have.has(r)), extra = [...have].filter(r => !want.has(r));
-  return check("bom", !missing.length && !extra.length, {reference:want.size, generated:have.size, missing:missing.length, extra:extra.length},
-    [...missing.map(r => "missing " + r), ...extra.map(r => "extra " + r)]);
+  for (const d of want) {
+    if (!have.has(d)) continue;
+    const rq = wantQty.get(d), hq = haveQty.get(d);
+    if (Math.abs(rq - hq) > 1e-6) qtyErrors.push(d + ": quantity " + hq + " != shipped " + rq);
+  }
+  if (refTotalQty !== genTotalQty && !qtyErrors.length)
+    qtyErrors.push("total quantity " + genTotalQty + " != shipped " + refTotalQty);
+  const mpnErrors = [];
+  if (wantMpn.size > 0 && mpnCol2 < 0) {
+    mpnErrors.push("generated BOM is missing the mpn column");
+  } else if (mpnCol >= 0 && mpnCol2 >= 0) {
+    for (const [d, expectedMpn] of wantMpn) {
+      if (!have.has(d)) continue;
+      const actualMpn = haveMpn.get(d) || "";
+      if (actualMpn !== expectedMpn) mpnErrors.push(d + ": MPN " + (actualMpn || "(empty)") + " != shipped " + expectedMpn);
+    }
+  }
+  const wrong = qtyErrors.length + mpnErrors.length;
+  const metric = {reference:want.size, generated:have.size, referenceQty:refTotalQty, generatedQty:genTotalQty,
+    missing:missing.length, extra:extra.length, qtyMismatch:qtyErrors.length, mpnMismatch:mpnErrors.length, wrong};
+  const notes = [];
+  if (qtyCol < 0 && mpnCol < 0) {
+    metric.note = "the shipped BOM has no quantity or MPN column; only designators were compared";
+    notes.push(metric.note + " (headers: " + referenceRows[head].map(c => JSON.stringify(String(c ?? ""))).join(", ").slice(0, 160) + ")");
+  }
+  return check("bom", !missing.length && !extra.length && !wrong && refTotalQty === genTotalQty, metric,
+    [...notes, ...missing.map(r => "missing " + r), ...extra.map(r => "extra " + r), ...qtyErrors, ...mpnErrors]);
 }
 
 // ------------------------------------------------------------------ render stage
@@ -683,6 +779,39 @@ function nativeRoundTrip(imported, sources, fixture, layers, first, gunzip, mode
   ];
 }
 
+function ipc2581Check(model, board, fixture = {}, ipcMod = globalThis.AtriumIPC2581) {
+  try {
+    if (!ipcMod?.build || !ipcMod?.check) return {ok:false, status:"missing AtriumIPC2581", result:check("outputs.ipc2581", false, {bytes:0, errors:1, warnings:0}, ["AtriumIPC2581.build/check unavailable"])};
+    const built = ipcMod.build(model, board, {date:DATE, origin:fixture.origin || "auto"});
+    const content = typeof built?.content === "string" ? built.content : "";
+    const chk = content.length > 0 ? ipcMod.check(content) : {ok:false, errors:["empty IPC-2581 output"], warnings:[]};
+    const errors = Array.isArray(chk?.errors) ? chk.errors : [];
+    const warnings = Array.isArray(chk?.warnings) ? chk.warnings : [];
+    const ok = content.length > 0 && Boolean(chk?.ok) && errors.length === 0;
+    return {
+      ok,
+      status: ok ? "ok" : (errors[0] || "invalid IPC-2581 output"),
+      result: check("outputs.ipc2581", ok, {bytes:content.length, errors:errors.length, warnings:warnings.length, ...(built?.stats || {})}, errors)
+    };
+  } catch (e) {
+    const msg = String(e?.message || e);
+    return {ok:false, status:msg, result:check("outputs.ipc2581", false, {bytes:0, errors:1, warnings:0}, [msg])};
+  }
+}
+
+function gerberX2Check(fab) {
+  const gerberFiles = (fab?.files || []).filter(f => f.kind === "gerber");
+  const issues = [];
+  let errors = 0;  // every defect, not only the (capped) listed messages, so the bound can see growth
+  for (const f of gerberFiles) {
+    const r = GerberCheck.check(f.content, {x2:true});
+    errors += r.total;
+    for (const issue of r.issues) issues.push(f.name + ": " + issue);
+  }
+  return check("outputs.gerber-x2", gerberFiles.length > 0 && errors === 0,
+    {files:gerberFiles.length, errors}, issues);
+}
+
 // ------------------------------------------------------------------ project runner
 // spec: {fixture, translator:"altium"|"kicad", sources:[{name, bytes}], references:{gerbers:[{key, layer, text}],
 //        drills:[text], pnp:text, bomRows:[[...]]}, mutate?:fn(model)}
@@ -736,9 +865,11 @@ function run(spec) {
   let gen;
   stage("outputs", () => {
     gen = generate(model, fixture, layers);
-    const ipc = (() => { try { return AtriumIPC2581?.export ? !!AtriumIPC2581.export(model, {documentId:board.id}) : null; } catch (e) { return String(e.message || e); } })();
+    const ipc = ipc2581Check(model, board, fixture);
     results.push(check("outputs.generated", gen.fab.files.some(f => f.kind === "gerber") && gen.fab.files.some(f => f.kind === "drill") && gen.fab.files.some(f => f.kind === "pnp"),
-      {files:gen.fab.files.length, gerbers:gen.fab.files.filter(f => f.kind === "gerber").length, bomLines:gen.bom.lineCount, ipc2581:ipc === true ? "ok" : ipc}));
+      {files:gen.fab.files.length, gerbers:gen.fab.files.filter(f => f.kind === "gerber").length, bomLines:gen.bom.lineCount, ipc2581:ipc.status}));
+    results.push(ipc.result);
+    results.push(gerberX2Check(gen.fab));
     const ours = protelGroups(gen.netlist), theirs = waffleBoardNets(model);
     const n = compareNets(theirs, ours);
     results.push(check("outputs.netlist", !n.missing.length && !n.extra.length, {groups:n.groups, missing:n.missing.length, extra:n.extra.length},
@@ -819,7 +950,7 @@ const MUTATIONS = {
   },
 };
 // Checks a mutation made red, or (for a check already failing) measurably worse.
-const WORSE = ["xorMm2", "missing", "extra", "wrong", "wrongSize", "netMismatch", "changed", "rewritten", "missingMm2", "addedMm2"];
+const WORSE = ["xorMm2", "missing", "extra", "wrong", "wrongSize", "netMismatch", "changed", "rewritten", "missingMm2", "addedMm2", "errors"];
 function newlyRed(clean, mutated) {
   const before = new Map(clean.results.map(r => [r.id, r]));
   return mutated.results.filter(r => {
@@ -850,4 +981,4 @@ function applySourceMutation(name, readText) {
 function altiumModelChecks(src, model) { return primitiveChecks(altiumCopper(src), waffleCopper(model)); }
 
 module.exports = {oracleBoard, sourceChecks, waffleCopper, generate, check, match, describe, mod, boardOf,
-  newlyRed, altiumModelChecks, SOURCE_MUTATIONS, applySourceMutation, _native:{save:nativeSave, open:nativeOpen}, run, verdict, MUTATIONS, TOL, face, placementTable, protelGroups, expandRefs, compareNets};
+  newlyRed, altiumModelChecks, SOURCE_MUTATIONS, applySourceMutation, _native:{save:nativeSave, open:nativeOpen}, run, verdict, MUTATIONS, TOL, face, placementTable, protelGroups, expandRefs, compareNets, bomCheck, bomHeader, ipc2581Check, gerberX2Check};

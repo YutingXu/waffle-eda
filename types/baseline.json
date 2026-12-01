@@ -407,7 +407,7 @@
       "why": "Items built as plain objects (kind widens to string) and a {} record filled later."
     },
     "app/formats/sch-import.js": {
-      "TS2345": 10,
+      "TS2345": 8,
       "why": "Point helpers destructure [x, y] (inferred as a 2-tuple, callers pass number[]) and parts extended after creation (refAt, schPaint...)."
     },
     "app/formats/sch-patch.js": {

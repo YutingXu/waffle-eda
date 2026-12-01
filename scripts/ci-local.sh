@@ -10,7 +10,8 @@
 #            1. Import-to-output pipeline: tests/e2e/run.py --fetch --mutations (pinned Altium and KiCad
 #               corpora fetched outside the checkout; import -> model vs an independent reader -> outputs vs
 #               the original tool's files -> render -> native round trip; known failures in
-#               tests/e2e/known-failures.json). Fast tier: tests/integration/e2e-fidelity.cjs.
+#               tests/e2e/known-failures.json; self-test tests/e2e/test-gates.cjs). Offline fast tier:
+#               tests/integration/e2e-fidelity.cjs (vendored PiDP-11); run.py --tier fast is PiDP-11 from the cache.
 #            2. Pour oracle: tests/formats/pour-oracle.cjs --require-corpus (repours PiDP-11 and the fetched
 #               corpora against the copper fills stored by the source tools). Fast tier omits --require-corpus.
 #            3. Edit round-trip: tests/e2e/edit-flow.py --mutations (fast tier by default on the vendored KiCad,
@@ -18,11 +19,12 @@
 #               copy -> independent readers -> outputs; known defects in tests/e2e/edit-known-failures.json).
 #               Full tier (--tier full --fetch) runs the same corpora and is not gated yet.
 #            4. Source census: tests/e2e/census.cjs (fast tier by default on vendored KiCad, Altium, and Eagle
-#               files; --tier full adds cached corpora; fails on any field neither held nor reported; known
+#               boards and KiCad and Altium schematics; --tier full adds cached corpora; fails on any field neither held nor reported; known
 #               losses in tests/e2e/census-known-failures.json).
 #            5. Equivalency mutation self-test: --mutations in run.py / edit-flow.py (run in equiv);
 #               census rule suites (tests/formats/census-altium-rules.cjs, eagle-census-rules.cjs,
-#               census-kicad-rules.cjs) run under the JS unit suites (scripts/test-jsc.sh / node).
+#               census-kicad-rules.cjs, census-kicad-sch-rules.cjs, census-altium-sch-rules.cjs) run under
+#               the JS unit suites (scripts/test-jsc.sh / node).
 #            WAFFLE_E2E_PRIVATE=/folder adds a local private corpus (never printed or committed).
 #   mcp      tests/automation/mcp.py, mcp_runner.py, headless-parity.py, eco-e2e.py
 #            and the feature MCP suites (diff, review, MCAD, authoring, bus route, generic parts, symbol wizard, fab parity, collab relay, Git security, model types, ngspice)
@@ -82,6 +84,8 @@ e2e_full() {
     [[ -x $node ]] || PREFIX=${node:h:h} sh scripts/ci/install-node.sh >&2 || return 1
   fi
   local rc=0
+  # The gates' own self-test (also in node tests/run.cjs): checks, BOM header aliases, limit bounds.
+  $node tests/e2e/test-gates.cjs || rc=$?
   python3 tests/e2e/run.py --node $node --fetch --mutations || rc=$?
   # Repour the fetched boards against the fill their tools stored (tests/formats/pour-oracle.cjs).
   $node tests/formats/pour-oracle.cjs --require-corpus || rc=$?
