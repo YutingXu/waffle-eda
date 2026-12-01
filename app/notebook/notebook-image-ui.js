@@ -183,7 +183,7 @@ globalThis.AtriumNotebookImageUI = (() => {
       place(staged,session);placed=true;return true;
     } finally {if(staged&&!placed)await session.releaseAsset?.({assetToken:staged.assetToken});}
   }
-  async function insertIntoSheet({host=G.AtriumNavHost,point,file,camera=false,source,dropToken,signal,approved,beforeCommit}={}) {
+  async function insertIntoSheet({host=G.AtriumNavHost,point,file,camera=false,source,dropToken,signal,approved,beforeCommit,clipSelection}={}) {
     const doc=host.doc(),session=host.folderProject?.(),temps=[],operation=new AbortController();
     const cancel=()=>operation.abort(),originalSignal=signal;
     const watch=()=>{if(host.doc()!==doc||host.folderProject?.()!==session)cancel();};
@@ -200,7 +200,9 @@ globalThis.AtriumNotebookImageUI = (() => {
       const meta=await Media.info(read.bytes,picked.assetRef.mediaType,signal);
       let asset=picked,extent=meta.extent,clip;
       if(meta.mediaType==="application/pdf"){
-        const region=await pickerPDF(read.bytes,picked.name,signal);
+        const region=clipSelection && Number.isInteger(clipSelection.page) && clipSelection.page>=1 && Images.regionOK(clipSelection.region)
+          ? {page:clipSelection.page,region:clipSelection.region.slice()}
+          : await pickerPDF(read.bytes,picked.name,signal);
         if(!region)return false;
         check();
         asset=await G.AtriumHost.notebookClip({grant:session.grant,ownerId:doc.id,assetRef:picked.assetRef,assetToken:picked.assetToken,...region,side:1600});
@@ -245,7 +247,16 @@ globalThis.AtriumNotebookImageUI = (() => {
     const controls=element("div",null,"notebook-image-actions");f.body.append(controls);
     controls.append(button("Reset crop",()=>region.set(Images.FULL)),button("Remove last mark",()=>{marks.pop();region.paint();}));
     if(row.clip)controls.append(button("Open source page "+row.clip.page,async()=>{
-      try {const src=await session.readAsset({ownerId:doc.id,assetRef:row.clip.source,purpose:"source-page"});await pickerPDF(src.bytes,row.clip.name,null,row.clip,true);}
+      try {
+        const src=await session.readAsset({ownerId:doc.id,assetRef:row.clip.source,purpose:"source-page"});
+        if(G.AtriumPrefs?.get("butter.datasheets")===true){
+          const reader=await G.AtriumLazy.need("AtriumDatasheetReader");
+          f.finish(null);
+          await reader.openSourceClip({source:{...row.clip.source},name:row.clip.name,page:row.clip.page,region:row.clip.region?.slice(),bytes:new Uint8Array(src.bytes)});
+          return;
+        }
+        await pickerPDF(src.bytes,row.clip.name,null,row.clip,true);
+      }
       catch(e){f.msg.textContent="Source datasheet unavailable. "+e.message;}
     }));
     let preview;

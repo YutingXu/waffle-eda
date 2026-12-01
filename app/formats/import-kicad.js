@@ -1000,7 +1000,7 @@ globalThis.AtriumKiCadImport = (() => {
           continue;
         }
         const pinTag = parts > 1 && unit > 0 ? {part: unit} : {};
-        pins.push({x: hx, y: hy, number, name: pinName === "~" ? "" : pinName, hidden: isHidden, electrical: Object.hasOwn(ELECTRICAL, k[1]) ? ELECTRICAL[k[1]] : 7, ...pinTag});
+        pins.push({x: hx, y: hy, number, name: pinName === "~" ? "" : pinName, hidden: isHidden, electrical: Object.hasOwn(ELECTRICAL, k[1]) ? ELECTRICAL[k[1]] : 4, ...pinTag});
         if (audit) {
           const reason = !Object.hasOwn(ELECTRICAL, k[1]) || ["power_in", "power_out", "free", "no_connect"].includes(k[1]) || k[2] !== "line" ?
             "KiCad pin type or pin-end artwork is simplified in the native symbol." : undefined;

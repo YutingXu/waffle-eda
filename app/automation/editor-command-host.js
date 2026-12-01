@@ -16,8 +16,113 @@
     L.register("AtriumIntelUI", {scripts:["editor/workspace-tools.js"], css:["editor/workspace-tools.css"], deps:["AtriumQueryPresentation"]});
     L.need("AtriumIntelUI").then(ui => G.AtriumNavCommon?.ready(() => ui.install(feature)), error => G.AtriumNavHost?.info(error.message));
   }
+  let datasheetInspectorObserver = null, datasheetHostListener = false;
+  function syncDatasheets(on) {
+    datasheetInspectorObserver?.disconnect(); datasheetInspectorObserver = null;
+    const menu = G.document?.querySelector("#sub-window-panels .submenu-items");
+    const existingItem = menu?.querySelector('[data-dock-target="datasheet"]');
+    const inspector = G.document?.getElementById("inspector");
+    if (!on) {
+      existingItem?.remove();
+      inspector?.querySelector("[data-butter-datasheet]")?.remove();
+      if (G.AtriumDock?.register) {
+        if (G.AtriumDock.panels?.().some(p => p.id === "datasheet"))
+          G.AtriumDock.register({id:"datasheet", title:"Datasheet", area:"right", action:null});
+      } else if (Array.isArray(G.AtriumDockPending)) {
+        G.AtriumDockPending = G.AtriumDockPending.filter(s => s?.id !== "datasheet");
+      }
+      return;
+    }
+    G.AtriumNavCommon?.ready?.(host => {
+      if (!enabled("datasheets")) return;
+      const items = G.document?.querySelector("#sub-window-panels .submenu-items");
+      if (items && !items.querySelector('[data-dock-target="datasheet"]')) {
+        const btn = G.AtriumNavCommon.elWithAttributes("button", "Datasheet", null, {
+          type:"button", role:"menuitem", "data-action":"butter.datasheets.reader", "data-dock-target":"datasheet", "data-checkable":"true"
+        });
+        items.append(btn);
+      }
+      // Opting out leaves the panel registered with action:null, so opting in always (re)registers it with its
+      // action; otherwise Window › Panels › Datasheet would do nothing. Dock registration merges by id.
+      const spec = {id:"datasheet", title:"Datasheet", area:"right", action:"butter.datasheets.reader"};
+      if (G.AtriumDock?.register) G.AtriumDock.register(spec);
+      else if (!(G.AtriumDockPending ||= []).some(s => s?.id === "datasheet")) G.AtriumDockPending.push(spec);
+      const placeRow = () => {
+        const insp = G.document?.getElementById("inspector");
+        if (!insp) return;
+        if (!enabled("datasheets")) { insp.querySelector("[data-butter-datasheet]")?.remove(); return; }
+        const sel = host.selection?.() || [], d = host.doc?.(), p = host.project?.();
+        const item = sel.length === 1 ? d?.items?.find(i => i.id === sel[0] && i.kind === "part") : null;
+        if (!item) { insp.querySelector("[data-butter-datasheet]")?.remove(); return; }
+        const sec = insp.querySelector(":scope > .inspect-section:not(.pcb-edit-filter-section)");
+        const target = sec?.querySelector(":scope > .ui-collapse > .ui-collapse-content") || sec;
+        if (!target) return;
+        const link = Object.values(p?.links || {}).find(l => (l.source?.objectId === item.def || l.source?.objectId === item.id) &&
+          (l.label === "Datasheet" || l.target?.kind === "datasheet"));
+        const ref = link ? (p?.datasheets || []).find(r => r.id === link.target?.objectId) : null;
+        const page = link ? Number(/page=(\d+)/.exec(link.target?.fragment || "")?.[1] || 1) : 1;
+        const sig = [item.id, ref?.id || "", page].join(":");
+        const cur = target.querySelector(":scope > [data-butter-datasheet]");
+        if (cur?.dataset.butterDatasheet === sig) return;
+        insp.querySelector("[data-butter-datasheet]")?.remove();
+        const label = ref ? (ref.title || "Datasheet") + (page > 1 ? " · p. " + page : "") : "Assign…";
+        const tip = ref ? "Open " + (ref.title || "datasheet") + " in Datasheet Reader" : "Open Datasheet Reader to link a datasheet";
+        const btn = G.AtriumUI.nativeButton(label, () => {
+          L.need("AtriumDatasheetReader").then(r => ref ? r.openLink({id:ref.id, page}) : r.openForSelection()).catch(e => host.info?.(e.message));
+        }, "", "", {variant:"quiet", size:"sm"});
+        btn.dataset.tooltip = tip;
+        const row = G.AtriumNavCommon.appendPropertyRow(target, "Datasheet", null, btn);
+        row.dataset.clip = "";
+        row.dataset.butterDatasheet = sig;
+      };
+      if (inspector) {
+        datasheetInspectorObserver = new MutationObserver(placeRow);
+        datasheetInspectorObserver.observe(inspector, {childList:true});
+        placeRow();
+      }
+      if (!datasheetHostListener) {
+        datasheetHostListener = true;
+        host.on?.("change", placeRow);
+      }
+    });
+  }
+
+  function syncViewsPanel() {
+    const on = enabled("slides") || enabled("savedViews"), label = enabled("savedViews") ? "Views" : "Slides";
+    if (typeof document !== "undefined") {
+      const menu = document.querySelector("#sub-window-panels .submenu-items");
+      if (menu) {
+        let item = menu.querySelector('[data-dock-target="views"]');
+        if (!on) item?.remove();
+        else {
+          if (!item) {
+            item = document.createElement("button");
+            item.type = "button";
+            item.setAttribute("role", "menuitemcheckbox");
+            item.dataset.action = "views-panel";
+            item.dataset.dockTarget = "views";
+            item.dataset.checkable = "true";
+            item.setAttribute("aria-checked", "false");
+            item.dataset.checked = "false";
+            menu.append(item);
+          }
+          delete item.dataset.label;
+          item.textContent = label;
+        }
+      }
+    }
+    const spec = {id: "views", title: label, area: "right", action: on ? "views-panel" : null};
+    if (G.AtriumDock?.register) {
+      if (on || G.AtriumDock.panels().some(p => p.id === "views")) G.AtriumDock.register(spec);
+    } else {
+      if (Array.isArray(G.AtriumDockPending)) G.AtriumDockPending = G.AtriumDockPending.filter(s => s?.id !== "views");
+      if (on) (G.AtriumDockPending ||= []).push(spec);
+    }
+  }
   function sync(feature) {
     intelSurfaces(feature);
+    if (feature === "slides" || feature === "savedViews") syncViewsPanel();
+    if (feature === "datasheets") syncDatasheets(enabled(feature));
     for (const handle of commands.get(feature) ?? []) handle.dispose();
     commands.delete(feature);
     if (!enabled(feature) || !Object.hasOwn(G.AtriumButterCatalog, feature)) return;
@@ -28,7 +133,8 @@
     for (const spec of descriptor.commands) {
       if (!B.eligible(spec, "editor")) continue;
       const id = key(feature) + "." + spec.id;
-      handles.push(G.AtriumKeymap.registerCommand({id, action:id, title:spec.title, category:descriptor.title, run() {
+      handles.push(G.AtriumKeymap.registerCommand({id, action:id, title:spec.title, category:descriptor.title,
+        palette:!B.argumentSchema(spec).required?.length, run() {
         if (!enabled(feature)) return;
         const host = G.AtriumNavHost;
         if (B.argumentSchema(spec).required?.length) {host?.info("This command requires arguments."); return;}
@@ -56,15 +162,15 @@
   };
   function surfaces({feature, title, editorActions}, handles) {
     if (!editorActions?.length) return;
-    L.register("AtriumDocsFamily", {scripts:["project/docs-family.js"], css:["project/docs-family.css"], deps:["AtriumHistoryArtwork"]});
-    L.register("AtriumViewsPanel", {scripts:["project/views-panel.js"], deps:["AtriumDocsFamily"]});
-    L.register("AtriumDatasheetReader", {scripts:["notebook/datasheet-reader.js"], deps:["AtriumDocsFamily","AtriumDatasheets"]});
+    L.register("AtriumViewsPanel", {scripts:["project/views-panel.js"], deps:["AtriumDocsFamily", "AtriumUIKit"]}, ["views-panel"]);
     for (const action of editorActions) {
       const id = key(feature) + "." + action.id, handle = editorActionHandlers[id];
       if (!handle) unsupported("No editor handler for " + id + ".");
-      handles.push(G.AtriumKeymap.registerCommand({id, action:id, title:action.title, category:title, run() {
+      const run = () => {
         if (enabled(feature)) L.need(action.module).then(handle).catch(error => G.AtriumNavHost?.info(error.message));
-      }}));
+      };
+      G.AtriumNavCommon?.ready?.(host => host.registerAction?.(id, run));
+      handles.push(G.AtriumKeymap.registerCommand({id, action:id, title:action.title, category:title, run}));
     }
   }
 

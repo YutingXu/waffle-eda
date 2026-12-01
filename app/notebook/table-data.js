@@ -262,7 +262,36 @@ globalThis.AtriumTableData = (() => {
       const v=r["c_"+c.id.replace(/-/g,"")];
       if(v)next.cells.push({id:cellId(r.id,c.id),rowId:r.id,columnId:c.id,content:copy(v)});
     }
-    return {...item,widget:{...item.widget,state:validate(next)}};
+    return {...item,widget:{...item.widget,state:validate(next),fallback:fallback(item.text)}};
+  }
+  // An older Waffle that cannot draw a full table shows widget.fallback. It names the table and
+  // never copies cell text, so one cell edit still saves one record and cannot go stale.
+  const fallbackNote="Open this sheet in a newer Waffle to see the table's cells.";
+  const fallback=title=>({type:"text",text:(title && title!=="Table" ? title.split("\n")[0].slice(0,512)+": " : "")+fallbackNote});
+  // The authored text of the first rows and columns, for the read-only view drawn while Tables is
+  // turned off. Nothing is evaluated: a formula shows its source and a field its expression.
+  function plainText(c) {
+    switch(c?.kind){
+      case "literal": return c.text;
+      case "formula": return c.source;
+      case "field": return "{"+c.expression+"}";
+      case "math": return "$"+c.tex+"$";
+      case "link": return c.label;
+      case "image": return c.alt??"";
+      case "rich": return c.richText.blocks.map(block=>block.runs.map(run=>run.type==="field"?"{"+run.expression+"}":
+        run.type==="math"?"$"+run.tex+"$":run.text||"").join("")).join(" ");
+      default: return "";
+    }
+  }
+  function preview(s,rowLimit=32,columnLimit=16) {
+    const out=[];
+    for(const row of s.rows.slice(0,rowLimit)){
+      const cells=s.columns.slice(0,columnLimit).map(column=>plainText(get(s,row.id,column.id)?.content).replace(/\s+/g," ").slice(0,256));
+      while(cells.length && !cells.at(-1))cells.pop();
+      out.push(cells);
+    }
+    while(out.length && !out.at(-1).length)out.pop();
+    return out;
   }
   function get(s,rowId,columnId){return s.cells[index(s).cells.get(position(rowId,columnId))];}
   function assertEditable(s,rowId,columnId,allowCovered=false) {
@@ -511,7 +540,7 @@ globalThis.AtriumTableData = (() => {
     else delete project.numericExpressions;
   }
   if(G.AtriumNumericFields?.registerTargetResolver)registerNumericFields(G.AtriumNumericFields);
-  return Object.freeze({feature,version,limits,is,isItem,create,upgrade,validate,validateNativeCells,index,axisIndex,get,change,cellId,savedQueryScope,
+  return Object.freeze({feature,version,limits,is,isItem,create,upgrade,fallback,preview,validate,validateNativeCells,index,axisIndex,get,change,cellId,savedQueryScope,
     letters,label,range,merged,join,split,target,resolveTarget,readTarget,writeTarget,contentOK,styleOK,refOK,batch,axis,compareTables,presentationRows,equal,
     changedFrom,changedCells,recentCellEdit,cellTransition,cellUndoScope,replayCell,contentKinds,assertEditable,validateView,registerNumericFields,clearReplacedNumericTargets});
 })();

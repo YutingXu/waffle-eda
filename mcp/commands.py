@@ -49,7 +49,8 @@ for _name, _spec in {
     "legacy-command-contract": _mod("automation/legacy-command-contract", optional=False),
     "commands-headless": _mod("automation/commands-headless", "model", "legacy-command-contract", optional=False),
     "checks": _mod("checks/checks", "model", "waivers"),  # unified checks: check, waive, waivers
-    "checks-cross": _mod("checks/checks-cross", "checks", "eco", "signals"),  # cross-domain checks (check)
+    "eco-findings": _mod("checks/eco-findings"),  # Update PCB changes as cross.sync findings (checks-cross)
+    "checks-cross": _mod("checks/checks-cross", "checks", "eco", "eco-findings", "signals"),  # cross-domain checks (check)
     "symbol-wizard": _mod("library/symbol-wizard", "library"),
     "generic-parts": _mod("library/generic-parts", "model", "library", "footprint-wizard"),  # generic parts (place/edit/list_generic_parts)
     "connector-gen": _mod("library/connector-gen", "generic-parts"),
@@ -344,7 +345,7 @@ COVERAGE = {
     "fab": (T, "generate_fabrication"), "fab-outputs": (T, "generate_fabrication"), "output-jobs": (T, "run_output_job"), "step": (T, "export_step"),
     "print": (T, "export_pdf"), "export-pdf": (T, "export_pdf"), "export": (T, "export_kicad"), "export-altium": (T, "export_altium"),
     "preferences": I(PREF), "preferences-page": I(PREF), "customise-active-bar": I(PREF),
-    "query-panel": (C, "query"), "query-clear": I(VIEW + " A filter mask is editor view state; query returns the matches."),
+    "query-panel": (C, "query"), "design-query-panel": I(VIEW + " Run Design Query searches, counts, saved groups and rule applicability via run_command butter.query.*."), "query-clear": I(VIEW + " A filter mask is editor view state; query returns the matches."),
     "sheet-overview": I("Read-only diagram of schematic hierarchy and connections. Headless net connections are available through read_netlist."),
     "navigator-panel": I(VIEW + " Navigator: list_nets, list_components and query."), "layer-sets": I(VIEW + " Layer visibility is view state; render takes layers."),
     "constraints": (T, "constraints"), "xsignal-wizard": (T, "xsignals"), "signals-panel": (T, "signals"), "export-settings": I(PREF), "import-settings": I(PREF), "import-vscode-theme": I(VIEW), "import-vscode-keybindings": I(PREF),
@@ -548,6 +549,8 @@ COVERAGE.update({"quick-open": I(NAV + " Quick open searches documents, recent f
 # Butter commands, which are not in COMMANDS: run_command offers them only when the server starts with --enable-butter savedViews / slides.
 BUTTER_LIST = "acts on the row focused in the Views panel; headless, with --enable-butter %s, run_command %s takes %s."
 COVERAGE.update({
+    "views-panel": I(VIEW + " Window › Panels › Views (or Slides) opens the Saved views and Slides panel; headless, run_command "
+                   "butter.slides.list and (with --enable-butter savedViews) butter.savedViews.list return their contents."),
     "views-rename": I(BUTTER_LIST % ("savedViews", "butter.savedViews.rename", "the view id and the new name")),
     "views-remove": I(BUTTER_LIST % ("savedViews", "butter.savedViews.remove", "one view id per call")),
     "views-copy-link": I("copies the focused saved view's waffle:// link to the system clipboard; headless, with --enable-butter savedViews, "

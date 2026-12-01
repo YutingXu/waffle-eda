@@ -76,14 +76,14 @@ const drain = it => {for (;;) {const r = it.next(); if (r.done) return r.value;}
   let n = 0;
   for (const i of doc.items) if (i.kind !== "part") i.net = "N" + (n++ % 400); else i.pinNets = {"1": "N" + (n % 400), "2": "N" + ((n + 1) % 400)};
   const base = X.migrate(R.defaults()), gaps = [.21, .19, .2, .22, .15, .2];
-  const resolver = AtriumResolvedGeometry;
-  let snapshots = 0;
-  globalThis.AtriumResolvedGeometry = {...resolver,read(source) {
-    snapshots++;
-    return resolver.read(source);
+  const receipts = AtriumGeometryReceipts;
+  let scans = 0;
+  globalThis.AtriumGeometryReceipts = {...receipts,boardItemBounds(...args) {
+    scans++;
+    return receipts.boardItemBounds(...args);
   }};
   const timed = (E, label) => {
-    const before = snapshots;
+    const before = scans;
     let at = 1, rules = base;
     E.update(doc, defs, rules, {from: null, to: at, ids: null, items: null, outer: "o", pours: 0});
     let built = 0;
@@ -95,7 +95,7 @@ const drain = it => {for (;;) {const r = it.next(); if (r.done) return r.value;}
       if (label === "store") assert.equal(r.mode, "rules");
       if (g === .22) same(r.violations, doc, defs, rules, E.types(), label + " gap " + g);
     }
-    assert.equal(snapshots,before+1,"rule-only edits keep the initial physical bounds");
+    assert.equal(scans,before+1,"rule-only edits keep the initial physical bounds");
     ms.sort((a, b) => a - b);
     return {median: ms[ms.length >> 1], max: ms[ms.length - 1], built};
   };
@@ -106,7 +106,7 @@ const drain = it => {for (;;) {const r = it.next(); if (r.done) return r.value;}
     before = timed(V.online(), "full");
     after = timed(V.online(), "store");
   } finally {
-    globalThis.AtriumResolvedGeometry = resolver;
+    globalThis.AtriumGeometryReceipts = receipts;
   }
   // (A full check reports at most 5,000 results per rule; the store reports them all, so the comparison
   // above is at a gap with fewer.)

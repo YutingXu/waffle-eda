@@ -2,15 +2,16 @@
 // AtriumPrefs: one versioned preferences object, migration from older keys, change events,
 // import/export without secrets, and sheet defaults.
 const assert=require("node:assert/strict");
+const {appFile}=require("../support/app-source-paths.cjs");
 const store=new Map(),storage={getItem:k=>store.has(k)?store.get(k):null,setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k)};
 Object.defineProperty(globalThis,"localStorage",{value:storage,configurable:true,writable:true});
 // An older install: object snap settings in their own key.
 store.set("atrium.snap.v1",JSON.stringify({grid:true,objects:false,radius:12,pads:true}));
-require("../../app/core/model.js");
-require("../../app/editor/labs.js");
-require("../../app/editor/prefs.js");
+require(appFile("model.js"));
+require(appFile("labs.js"));
+require(appFile("prefs.js"));
 const P=AtriumPrefs;
-require("../../app/checks/diagnostics.js");
+require(appFile("diagnostics.js"));
 const D=AtriumDiagnostics;
 assert.equal(D.performance,null);
 const lease=D.startPerformance(), telemetry=()=>D.performanceSnapshot().rows;
@@ -118,33 +119,38 @@ assert.deepEqual(JSON.parse(P.exportJSON()).values, optIns);
 P.reset();
 // A graduated Butter feature (AtriumPrefs.GRADUATED) is on by default in prefs and labs alike.
 // A stored false still turns it off; Reset brings the default back. Beta features stay off.
-assert.deepEqual(P.GRADUATED, ["links"]);
+assert.deepEqual(P.GRADUATED, ["links", "query", "tables", "slides", "datasheets"]);
 assert.ok(Object.isFrozen(P.GRADUATED));
 assert.equal(P.get("butter.links"), true);
 assert.equal(labs.butterEnabled("links"), true);
-assert.equal(P.get("butter.query"), false);
-assert.equal(labs.butterEnabled("query"), false);
-const graduatedEvents = [], offGraduated = P.on("butter.links", event => graduatedEvents.push(event.value));
-P.set("butter.links", true);
-assert.equal(JSON.parse(store.get(P.STORE) ?? "{\"values\":{}}").values["butter.links"], undefined, "the default is not stored");
-P.set("butter.links", false);
-assert.equal(P.get("butter.links"), false);
-assert.equal(labs.butterEnabled("links"), false);
-assert.equal(JSON.parse(store.get(P.STORE)).values["butter.links"], false);
-P.reload();
-assert.equal(P.get("butter.links"), false, "an explicit off switch survives a reload");
-P.reset(["butter.links"]);
-assert.equal(P.get("butter.links"), true);
-assert.deepEqual(graduatedEvents, [false, true]);
-offGraduated();
-store.set(P.STORE, JSON.stringify({format:P.FORMAT, version:P.VERSION, values:{"butter.links":"false"}}));
-P.reload();
-assert.equal(P.get("butter.links"), true, "only a stored boolean false turns a graduated feature off");
-P.reset();
+assert.equal(P.get("butter.query"), true);
+assert.equal(labs.butterEnabled("query"), true);
+assert.equal(P.get("butter.macros"), false);
+assert.equal(labs.butterEnabled("macros"), false);
+for (const feature of P.GRADUATED) {
+  const key = "butter." + feature;
+  const graduatedEvents = [], offGraduated = P.on(key, event => graduatedEvents.push(event.value));
+  P.set(key, true);
+  assert.equal(JSON.parse(store.get(P.STORE) ?? "{\"values\":{}}").values[key], undefined, "the default is not stored");
+  P.set(key, false);
+  assert.equal(P.get(key), false);
+  assert.equal(labs.butterEnabled(feature), false);
+  assert.equal(JSON.parse(store.get(P.STORE)).values[key], false);
+  P.reload();
+  assert.equal(P.get(key), false, "an explicit off switch survives a reload");
+  P.reset([key]);
+  assert.equal(P.get(key), true);
+  assert.deepEqual(graduatedEvents, [false, true]);
+  offGraduated();
+  store.set(P.STORE, JSON.stringify({format:P.FORMAT, version:P.VERSION, values:{[key]:"false"}}));
+  P.reload();
+  assert.equal(P.get(key), true, "only a stored boolean false turns a graduated feature off");
+  P.reset();
+}
 const page=P.registerPage({id:"demo",title:"Demo",order:50,render(){}});
 assert.ok(P.pages().some(p=>p.id==="demo"));page.dispose();assert.ok(!P.pages().some(p=>p.id==="demo"));
 // Lazy-loaded and small.
-const size=require("node:fs").readFileSync(require("node:path").join(__dirname,"../..","app","editor","prefs.js")).length;
+const size=require("node:fs").readFileSync(require("../support/app-source-paths.cjs").appFile("prefs.js")).length;
 // Raised from 40,000 on 2026-11-19 after four features added settings. New feature pages should
 // self-register from their own lazy module with AtriumPrefs.registerPage (as camera.js does) rather than grow prefs.js.
 // 50,500 on 2026-11-19: the extend() hook that lets prefs-storage.js add tools' own keys to export and reset.

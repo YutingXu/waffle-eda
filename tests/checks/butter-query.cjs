@@ -202,7 +202,100 @@ async function main() {
   await editedParity();
   ruleParity();
   await narrowPartitions();
+  await securityAndWorkerRegressions(live);
   console.log("Butter query plan, streaming, authorization, Undo journal, applicability and native records passed");
+}
+
+async function securityAndWorkerRegressions(live) {
+  // P0-2: Field-only grants in QueryService never skip net/relation checks and never block allowed fields.
+  const denyNet = {canReadField:f => f !== "net"};
+  const denyLayer = {canReadField:f => f !== "layer"};
+  for (const src of ["net",'track where net.name = "Rail"',"track where hasNet",'track in net "Rail"','track in class "HighSpeed"',
+      "track where paired",'track where signal.name = "Rail"','track where polarity = "+"',"track where width < rule(MinWidth)"]) {
+    const res = await Q.search(src,{...live(),authority:denyNet});
+    assert.equal(res.status,"denied",src + " -> " + JSON.stringify(res));
+    assert.doesNotMatch(JSON.stringify(res),/Rail|Signal/);
+  }
+  for (const src of ['track where side = "Top"',"track where signalLayer","track where width < rule(MinWidth)"]) {
+    assert.equal((await Q.search(src,{...live(),authority:denyLayer})).status,"denied",src);
+    assert.equal((await Q.search(src,{...live(),authority:{canReadField:f => f !== "layer.name"}})).status,"denied",src);
+  }
+  assert.equal((await Q.search("track where width < rule(MinWidth)",{...live(),authority:{fields:new Set(["width"])}})).status,"denied");
+  assert.equal((await Q.search("net",{...live(),authority:{canReadField:f => f !== "net.name"}})).status,"denied");
+  const allowedWidth = await Q.search("track where width < 1 mm",{...live(),authority:denyNet});
+  assert.equal(allowedWidth.status,"complete");
+  assert.ok(allowedWidth.count > 0);
+  const anchorItem = board.items.find(i => i.kind === "part" && i.ref === "U3");
+  const denyAnchor = await Q.search(copper,{...live(),authority:{canReadItem:id => id !== anchorItem.id}});
+  assert.equal(denyAnchor.complete,false);
+  assert.equal(denyAnchor.diagnostic.code,"broken-reference");
+  let allowAnchor = true;
+  const anchorAuth = {version:1,canReadItem:id => allowAnchor || id !== anchorItem.id};
+  const anchorCtx = AtriumDesignQuery.context(project,board,{authority:anchorAuth,revision:get(board)});
+  const anchorPlan = (await AtriumDesignQuery.prepare(copper,anchorCtx)).plan;
+  assert.equal(anchorPlan.authorized(),true);
+  allowAnchor = false;
+  assert.equal(anchorPlan.authorized(),false);
+
+  // P0-2: AtriumTableQuery.author validates ctx.canReadField and relation permissions at author time.
+  const appFile = require("../support/app-source-paths.cjs").appFile;
+  for (const m of ["notebook/table-data.js","notebook/table-query.js","checks/design-query-worker.js"]) require(appFile(m));
+  let colSeq = 0;
+  const tableState = AtriumTableData.create(1,2,() => "c" + (++colSeq));
+  const [c1,c2] = tableState.columns.map(c => c.id);
+  const deniedCol = await AtriumTableQuery.author(tableState,{project,documentId:board.id,source:"track",
+    fields:[{field:"net.name",columnId:c1},{field:"width",columnId:c2}],authority:denyNet});
+  assert.equal(deniedCol.ok,false);
+  assert.equal(deniedCol.diagnostics[0].code,"denied");
+  const deniedRel = await AtriumTableQuery.author(tableState,{project,documentId:board.id,source:'track in net "Rail"',
+    fields:[{field:"width",columnId:c2}],authority:denyNet});
+  assert.equal(deniedRel.ok,false);
+  assert.equal(deniedRel.diagnostics[0].code,"denied");
+  for (const field of ["paired","signal.name","polarity"]) {
+    const deniedSigCol = await AtriumTableQuery.author(tableState,{project,documentId:board.id,source:"track",
+      fields:[{field,columnId:c1}],authority:denyNet});
+    assert.equal(deniedSigCol.ok,false,field);
+    assert.equal(deniedSigCol.diagnostics[0].code,"denied",field);
+    const deniedSigPred = await AtriumTableQuery.author(tableState,{project,documentId:board.id,
+      source:field === "paired" ? "track where paired" : "track where " + field + ' = "X"',
+      fields:[{field:"width",columnId:c2}],authority:denyNet});
+    assert.equal(deniedSigPred.ok,false,field);
+    assert.equal(deniedSigPred.diagnostics[0].code,"denied",field);
+  }
+  const authoredSigTable = await AtriumTableQuery.author(tableState,{project,documentId:board.id,source:"track",
+    fields:[{field:"signal.name",columnId:c1}]});
+  assert.equal(authoredSigTable.ok,true);
+  const refreshedDenied = await AtriumTableQuery.refresh({...tableState,query:authoredSigTable.query},{project,revision:99,authority:denyNet});
+  assert.equal(refreshedDenied.complete,false);
+  assert.equal(refreshedDenied.diagnostic.code,"denied");
+
+  // P1-2: Design query worker null-prefix, missing args, missing store.documentIndex, and null record.name safety.
+  const fieldsNullPrefix = await AtriumDesignQueryWorker.run("query-fields",{kind:"track",prefix:null},{project});
+  assert.ok(fieldsNullPrefix.options.length > 0);
+  const fieldsNoArgs = await AtriumDesignQueryWorker.run("query-fields",undefined,{project});
+  assert.ok(Array.isArray(fieldsNoArgs.options));
+  const selNoStore = await AtriumDesignQueryWorker.run("query-selection",{query:"track",documentId:board.id},{project,generation:1});
+  assert.equal(selNoStore.status,"complete");
+  const savedProject = {...project,savedQueries:[{id:"sq-unnamed",name:undefined,scope:{documentId:board.id},query:rc("track")}]};
+  const savedRes = await AtriumDesignQueryWorker.run("query-saved",{},{project:savedProject,generation:1});
+  assert.equal(savedRes.status,"complete");
+  assert.equal(savedRes.records[0].duplicateName,false);
+
+  // P1-5: applicability with omitted documentId picks the matching domain regardless of document order.
+  const schFirst = {...project,documents:[power,board]};
+  const drcPreview = Q.applicability("two-nets",{project:schFirst,enabled:true});
+  assert.equal(drcPreview.complete,true,JSON.stringify(drcPreview));
+  assert.equal(drcPreview.domain,"drc");
+  assert.equal(drcPreview.documentId,board.id);
+  const pcbFirst = {...project,documents:[board,power]};
+  const ercPreview = Q.applicability("low-ohms",{project:pcbFirst,enabled:true});
+  assert.equal(ercPreview.complete,true,JSON.stringify(ercPreview));
+  assert.equal(ercPreview.domain,"erc");
+  assert.equal(ercPreview.documentId,power.id);
+
+  // P1-4: ERC handles omitted project.library.
+  const noLib = {id:"nolib",documents:[{id:"s1",kind:"schematic",name:"S1",items:[]}]};
+  assert.ok(Array.isArray(AtriumERC.run(noLib,{calculationSnapshot:null}).messages));
 }
 
 async function narrowPartitions() {

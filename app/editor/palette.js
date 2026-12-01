@@ -304,7 +304,7 @@ globalThis.AtriumPalette = (() => {
     const KM = globalThis.AtriumKeymap, menus = menuActions(), out = [], seen = new Set();
     const state = {kind:k, tool:"select", interactive:false, selected:true, selectionCount:1, canvas:true, __assume:true};
     for (const cmd of KM?.commands?.() || []) {
-      if (/^(?:power|menu):/.test(cmd.id) || globalThis.AtriumExtensionPalette?.shortcutId?.(cmd.id) === cmd.id || HIDDEN.has(cmd.id) || HIDDEN.has(cmd.action) || cmd.category === "Cursor") continue;
+      if (/^(?:power|menu):/.test(cmd.id) || globalThis.AtriumExtensionPalette?.shortcutId?.(cmd.id) === cmd.id || HIDDEN.has(cmd.id) || HIDDEN.has(cmd.action) || cmd.category === "Cursor" || cmd.palette === false) continue;
       if (cmd.whenTest && !cmd.whenTest(state, true)) continue;
       const m = menus.get(cmd.action);
       // Keys that only act inside a routing or tuning session stay out of the palette.
@@ -1222,7 +1222,10 @@ globalThis.AtriumPalette = (() => {
     query.sourceVersion = indexChanges;
     const timing = globalThis.AtriumDiagnostics?.performance?.begin("search", "search");
     const narrow = entryScope();
-    const isEmptyBrowse = !q && !mode && !narrow && session.mode === "search" && !session.surface;
+    // Opened at a dangling wire end, inside a note or on a net, the ranked list leads with what fits that spot
+    // (Port, Net Label, a note block…); Recent and Suggested are for a search opened with no such context.
+    const pointed = session.dangling || session.notebook || session.net;
+    const isEmptyBrowse = !q && !mode && !narrow && session.mode === "search" && !session.surface && !pointed;
     let next;
     try {
       if (isEmptyBrowse) next = emptyBrowse();

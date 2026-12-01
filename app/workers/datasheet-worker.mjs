@@ -1,4 +1,4 @@
-import {openDocument, pageAspect, pageTable, pageText, renderPage, search} from "../notebook/datasheet-document.mjs";
+import {documentOutline, openDocument, pageMetrics, pageTable, pageText, renderPage, search} from "../notebook/datasheet-document.mjs";
 
 const documents = new Map(), requests = new Map();
 
@@ -15,7 +15,8 @@ async function run(message,signal) {
     if (documents.size>=4) throw Error("Close a datasheet before opening another.");
     const pdf = await openDocument(bytes,{signal});
     documents.set(key,pdf);
-    return {pages:pdf.numPages,aspect:await pageAspect(pdf,1,signal)};
+    const metrics = await pageMetrics(pdf,1,signal);
+    return {pages:pdf.numPages,aspect:metrics?.aspect ?? null,pageWidthPt:metrics?.widthPt ?? null,pageHeightPt:metrics?.heightPt ?? null};
   }
   const pdf = documents.get(key);
   if (!pdf) throw Error("The datasheet reader has closed.");
@@ -24,6 +25,7 @@ async function run(message,signal) {
     await pdf.destroy();
     return {};
   }
+  if (op === "outline") return documentOutline(pdf,signal);
   if (op === "visible") {
     const {pages,side} = message;
     if (!Array.isArray(pages) || pages.length>6 || new Set(pages).size!==pages.length)

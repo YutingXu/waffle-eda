@@ -8,10 +8,18 @@ globalThis.AtriumDRC = (() => {
   // AtriumDRC.run(board, defs, rules?, options?) — same as AtriumRules.drc.
   const run=(doc,defs,rules,options)=>R().drc(doc,defs,rules,options);
 
+  // The modules an editor-thread check of these rules needs: the rule query compiler and the
+  // optional rule modules (AtriumRules.modulesFor). Undefined when everything is loaded. An optional
+  // module that fails to load is not asked for again: its rules are checked without it and the
+  // result notes the missing module, so a check never waits on it twice.
+  const unavailable = new Set();
   function prepare(rules) {
     const lazy = globalThis.AtriumLazy;
-    if (!globalThis.AtriumDesignQuery && lazy?.needsRuleQuery?.(rules, "pcb"))
-      return lazy.need("AtriumDesignQuery");
+    if (!lazy?.need) return;
+    const query = !globalThis.AtriumDesignQuery && lazy.needsRuleQuery?.(rules, "pcb") ? lazy.need("AtriumDesignQuery") : null;
+    const optional = (R()?.modulesFor?.(rules) || []).filter(name => !unavailable.has(name)).map(name =>
+      lazy.need(name).then(() => {if (!globalThis[name]) unavailable.add(name);}, () => {unavailable.add(name);}));
+    if (query || optional.length) return Promise.all([query, ...optional]);
   }
 
   function batch(doc, defs, rules, options) {

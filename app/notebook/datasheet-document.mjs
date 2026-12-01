@@ -79,7 +79,14 @@ export async function openDocument(input,{signal}={}) {
     const pdf = await loading.promise;
     check(signal);
     if (pdf.numPages<1 || pdf.numPages>PAGE_LIMIT) throw Error("Unsupported number of datasheet pages.");
-    return Object.freeze({numPages:pdf.numPages,getPage:page=>pdf.getPage(page),destroy:()=>loading.destroy()});
+    return Object.freeze({
+      numPages:pdf.numPages,
+      getPage:page=>pdf.getPage(page),
+      getOutline:()=>pdf.getOutline(),
+      getDestination:id=>pdf.getDestination(id),
+      getPageIndex:ref=>pdf.getPageIndex(ref),
+      destroy:()=>loading.destroy()
+    });
   } catch (error) {
     await loading.destroy().catch(()=>{});
     check(signal);
@@ -103,15 +110,81 @@ function viewportFor(page,scale=1) {
   return viewport;
 }
 
-export async function pageAspect(pdf, page, signal) {
+export async function pageMetrics(pdf, page, signal) {
   try {
     const {width, height} = viewportFor(await pageAt(pdf, page, signal));
-    return height / width;
+    return {aspect: height / width, widthPt: width, heightPt: height};
   } catch {
     check(signal);
     // An unreadable first page should not prevent access to the other pages.
     return null;
   }
+}
+
+export async function pageAspect(pdf, page, signal) {
+  return (await pageMetrics(pdf, page, signal))?.aspect ?? null;
+}
+
+const OUTLINE_NODES = 2000, OUTLINE_DEPTH = 16;
+
+export async function documentOutline(pdf, signal) {
+  check(signal);
+  const raw = typeof pdf.getOutline === "function" ? await pdf.getOutline() : null;
+  check(signal);
+  if (!Array.isArray(raw) || !raw.length) return {items:[], truncated:false};
+  const destCache = new Map();
+  let count = 0, truncated = false;
+
+  async function resolvePage(dest) {
+    if (!dest) return null;
+    try {
+      let resolved = dest;
+      if (typeof dest === "string") {
+        if (destCache.has(dest)) return destCache.get(dest);
+        resolved = typeof pdf.getDestination === "function" ? await pdf.getDestination(dest) : null;
+        check(signal);
+      }
+      if (!Array.isArray(resolved) || !resolved.length) {
+        if (typeof dest === "string") destCache.set(dest, null);
+        return null;
+      }
+      const ref = resolved[0];
+      let index = null;
+      if (Number.isInteger(ref)) index = ref;
+      else if (ref && typeof ref === "object" && typeof pdf.getPageIndex === "function") {
+        index = await pdf.getPageIndex(ref);
+        check(signal);
+      }
+      const page = Number.isInteger(index) && index >= 0 && index < pdf.numPages ? index + 1 : null;
+      if (typeof dest === "string") destCache.set(dest, page);
+      return page;
+    } catch {
+      check(signal);
+      return null;
+    }
+  }
+
+  async function walk(nodes, depth) {
+    if (depth >= OUTLINE_DEPTH) {
+      if (nodes.length) truncated = true;
+      return [];
+    }
+    const items = [];
+    for (const node of nodes) {
+      check(signal);
+      if (count >= OUTLINE_NODES) { truncated = true; break; }
+      count++;
+      const title = String(node?.title || "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 255) || "Untitled";
+      // Resolve only internal destinations; external URLs are never followed.
+      const page = node?.dest ? await resolvePage(node.dest) : null;
+      const children = Array.isArray(node?.items) && node.items.length ? await walk(node.items, depth + 1) : [];
+      items.push({title, page, items:children});
+    }
+    return items;
+  }
+
+  const items = await walk(raw, 0);
+  return {items, truncated};
 }
 
 async function encodePixels(context,width,height) {
@@ -304,8 +377,18 @@ async function searchText(pdf, page, signal) {
   if (entry) cache.pages.delete(page);
   else {
     const {fields,partial} = await pageText(pdf,page,{signal});
-    const text = fields.map(field=>field.text).join(" "), folded = text.toLowerCase();
-    entry = {text,folded,partial,size:text.length+folded.length};
+    const parts = [], ranges = [];
+    let cursor = 0;
+    for (let i = 0; i < fields.length; i++) {
+      const f = fields[i];
+      if (i > 0) cursor += 1;
+      const start = cursor, end = start + f.text.length;
+      parts.push(f.text);
+      ranges.push({start, end, box: f.box});
+      cursor = end;
+    }
+    const text = parts.join(" "), folded = text.toLowerCase();
+    entry = {text,folded,ranges,partial,size:text.length+folded.length+ranges.length*32};
     if (entry.size > SEARCH_TEXT) return entry;
     cache.size -= cache.pages.get(page)?.size || 0;
     cache.pages.delete(page);
@@ -320,19 +403,54 @@ async function searchText(pdf, page, signal) {
   return entry;
 }
 
-export async function search(pdf,{query,start=1,maxPages=16,limit=64},signal) {
+function matchRects(ranges, matchStart, matchEnd) {
+  if (!ranges?.length) return [];
+  let low = 0, high = ranges.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (ranges[mid].end <= matchStart) low = mid + 1;
+    else high = mid;
+  }
+  const rects = [];
+  for (let i = low; i < ranges.length && ranges[i].start < matchEnd; i++) {
+    const r = ranges[i], len = Math.max(1, r.end - r.start);
+    const f0 = Math.max(0, (matchStart - r.start) / len), f1 = Math.min(1, (matchEnd - r.start) / len);
+    const [l, t, ri, b] = r.box;
+    const rl = Math.max(0, Math.min(1000000, Math.round(l + (ri - l) * f0)));
+    const rr = Math.max(rl, Math.min(1000000, Math.round(l + (ri - l) * f1)));
+    rects.push([rl, t, rr, b]);
+  }
+  return rects;
+}
+
+// Paging is lossless: when `limit` stops a scan part-way through a page, `nextPage` stays on that
+// page and `nextOffset` counts the matches on it that were already returned, so the next call
+// with {start:nextPage, offset:nextOffset} resumes exactly where this one stopped.
+export async function search(pdf,{query,start=1,offset=0,maxPages=16,limit=64},signal) {
   if (typeof query !== "string" || !query.trim() || query.length>200 ||
       !Number.isSafeInteger(start) || start<1 || start>pdf.numPages ||
+      !Number.isSafeInteger(offset) || offset<0 || offset>1000000 ||
       !Number.isSafeInteger(maxPages) || maxPages<1 || maxPages>64 ||
       !Number.isSafeInteger(limit) || limit<1 || limit>200) throw Error("Invalid datasheet search.");
   const needle = query.trim().toLowerCase(), matches = [];
-  let page = start, partial = false;
-  for (; page <= pdf.numPages && page < start+maxPages && matches.length<limit; page++) {
+  let page = start, partial = false, nextOffset = 0;
+  for (; page <= pdf.numPages && page < start+maxPages; page++) {
     check(signal);
-    const {text,folded,partial: incomplete} = await searchText(pdf,page,signal);
+    const {text,folded,ranges,partial: incomplete} = await searchText(pdf,page,signal);
     partial ||= incomplete;
-    const at = folded.indexOf(needle);
-    if (at>=0) matches.push({page,excerpt:text.slice(Math.max(0,at-48),at+needle.length+48)});
+    let from = 0, seen = 0;
+    const skip = page === start ? offset : 0;
+    for (;;) {
+      const at = folded.indexOf(needle, from);
+      if (at < 0) break;
+      if (matches.length >= limit) { nextOffset = seen; break; }
+      from = at + Math.max(1, needle.length);
+      if (seen++ < skip) continue;
+      const end = at + needle.length;
+      matches.push({page, excerpt:text.slice(Math.max(0,at-48),end+48), rects:matchRects(ranges,at,end)});
+    }
+    if (nextOffset) break;
+    if (matches.length >= limit) { page++; break; }
   }
-  return {pages:pdf.numPages,matches,partial,nextPage:page<=pdf.numPages ? page : null};
+  return {pages:pdf.numPages,matches,partial,nextPage:page<=pdf.numPages ? page : null,nextOffset};
 }

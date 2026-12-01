@@ -20,7 +20,7 @@ globalThis.AtriumSyncStatus = (() => {
   const A = () => globalThis.Atrium;
   const HINT_KEY = "atrium.hint.ecoClusters";
   let H = null, btn = null, last = null, checked = null, busy = false, pending = false, state = {board: null, count: 0, forward: 0, reverse: 0, conflicts: 0, ignored: 0, checked: false};
-  let generation = 0, timer = 0, cancelIdle = null, cancelSlice = null;
+  let generation = 0, timer = 0, cancelIdle = null, cancelSlice = null, comparison = null;
   let labels = [], drag = null, card = null;
   const hasDOM = () => typeof document !== "undefined" && !!document.createElement;
   const el = (tag, text, cls) => AtriumNavCommon.el(tag, text, cls);
@@ -173,6 +173,7 @@ globalThis.AtriumSyncStatus = (() => {
     generation++; clearTimeout(timer); timer = 0;
     cancelIdle?.(); cancelIdle = null;
     cancelSlice?.(); cancelSlice = null;
+    comparison?.abort(); comparison = null;
   }
   function queue(delay) {
     if (!H || !pending || busy || timer || cancelIdle || !visible()) return;
@@ -235,21 +236,35 @@ globalThis.AtriumSyncStatus = (() => {
         rememberInputs(project, board, version, sheets);
         return state;
       }
-      const E = globalThis.AtriumECO || await globalThis.AtriumLazy?.need?.("AtriumECO");
-      if (!E) return state;
+      const started = Date.now();
+      let result, summary;
+      if (H === globalThis.AtriumNavHost && typeof Worker === "function") {
+        const controller = comparison = new AbortController();
+        try {
+          const W = globalThis.AtriumDesignWorker || await globalThis.AtriumLazy?.need?.("AtriumDesignWorker");
+          if (!current()) { pending = true; return state; }
+          result = W && await W.run(H, "eco-compare", {boardId:board.id, summaryOnly:true}, {signal:controller.signal, isCurrent:current});
+        } catch (error) {
+          if (error?.name === "AbortError") { pending = true; return state; }
+        } finally { if (comparison === controller) comparison = null; }
+        if (result?.error) throw Error(result.error);
+        summary = result?.status;
+      }
       if (!current()) { pending = true; return state; }
-      // Unknown or deferred journal state calls for a fresh plan, without forcing an undo-recording pass.
-      const source = version ? project : {...project, library: project.library.map(freshSymbol)};
-      // layout false: the status counts the changes; where new parts would go is not needed.
-      const started = Date.now(), opts = {board: board.id, scope: "*", direction: "pcb", layout: false};
-      const p = E.planAsync ? await E.planAsync(source, opts, current) : E.plan(source, opts);
-      if (!p || !current()) { pending = true; return state; }
-      const reviews = p.review?.pending || 0;
-      const sel = p.changes.filter(c => c.selected || c.conflict);
-      state = {board: board.id, boardName: board.name, count: sel.length + reviews, reviews, forward: sel.filter(c => c.use !== "reverse" && !c.conflict).length,
-        reverse: sel.filter(c => c.use === "reverse").length, conflicts: sel.filter(c => c.conflict).length, ignored: p.changes.filter(c => c.ignored).length,
-        extras: p.issues.filter(i => /has no schematic component/.test(i)).length, checked: true, ms: Date.now() - started};
-      const usesPositions = !!board.sync?.locations && (reviews > 0 || p.matches?.some(m => m.confidence < 1) || p.changes.some(c => c.action === "addComponent"));
+      if (!summary) {
+        const E = globalThis.AtriumECO || await globalThis.AtriumLazy?.need?.("AtriumECO");
+        if (!E) return state;
+        if (!current()) { pending = true; return state; }
+        // Fresh definitions are needed if the journal has not yet recorded the edit.
+        const source = version ? project : {...project, library: project.library.map(freshSymbol)};
+        const opts = {board:board.id, scope:"*", direction:"pcb", layout:false};
+        const plan = E.planAsync ? await E.planAsync(source, opts, current) : E.plan(source, opts);
+        if (!plan || !current()) { pending = true; return state; }
+        summary = E.comparisonSummary(plan);
+      }
+      const {positionEvidence, ...counts} = summary;
+      state = {board:board.id, boardName:board.name, ...counts, checked:true, ms:Date.now() - started};
+      const usesPositions = !!board.sync?.locations && positionEvidence;
       last = print === null ? null : {project, print, positions, usesPositions};
       rememberInputs(project, board, version, sheets);
     } catch {
@@ -291,6 +306,7 @@ globalThis.AtriumSyncStatus = (() => {
     const changed = delay => { if (!visible() || pending || busy || !stillChecked()) schedule(delay); };
     host.on("change", () => changed(900));
     host.on("document", () => changed(300));
+    host.on("folder-owner", () => { last = checked = null; schedule(300); });
     host.on("replace", () => { last = checked = groupCache = labelDoc = drag = null; labels = []; schedule(300); });
     let wasVisible = visible();
     const visibility = () => {

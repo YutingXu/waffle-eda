@@ -1,6 +1,6 @@
 # One query language for Waffle
 
-**Approved with amendments for Apricot.** Apricot ships the shared compiler and uses it for native 2.0 rule scopes. The existing Filter presents its familiar spelling and translates it in memory. Butter adds the cross-editor interfaces and saved smart groups described below. The first published native rule representation is the same one later tools consume.
+**Graduated.** Apricot ships the shared compiler and uses it for native 2.0 rule scopes; the existing Filter presents its familiar spelling and translates it in memory. Design Query (the **Window › Panels › Query** dock panel, saved smart groups, rule applicability preview, and `butter.query.*` in MCP/CLI) is out of beta and on by default in every workspace (`--enable-butter query` is a no-op; set `"butter.query": false` in profile settings to opt out). Under `--read-only`, MCP exposes the six read commands (`plan`, `search`, `count`, `list-saved`, `get-saved`, `rule-applicability`) and refuses `save-query` and `delete-saved`.
 
 ## What a query selects
 

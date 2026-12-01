@@ -188,6 +188,49 @@ test("incremental: the journal patches a board part and skips a sheet's non-elec
   } finally { globalThis.AtriumUndoStore = undefined; }
 });
 
+test("netless board edits preserve the merged facts with a complete journal", () => {
+  const D = design([{def:"two",ref:"R1",nets:["+48V","GND"]}]);
+  require(require("../support/app-source-paths.cjs").appFile("undo-store.js"));
+  const U = globalThis.AtriumUndoStore;
+  const track = {id:"loose",kind:"track",layer:"Top",width:.2,points:[[2,2],[10,2]]};
+  const project = D.p, board = D.pcb;
+  const edit = fn => { U.mark(project); fn(); U.touch(project); U.sync(project); };
+  const counts = F => [...F.names].map(([net, entry]) => [net, entry.n, entry.board]).sort();
+  const current = () => {
+    const F = X.facts(project);
+    assert.deepEqual(counts(F), counts(X.facts(structuredClone(project))));
+    return F;
+  };
+  U.reset(); U.touch(project); U.sync(project);
+  try {
+    const first = current();
+    edit(() => board.items.push(track));
+    assert.equal(current(), first, "a pasted netless track leaves the project facts valid");
+    edit(() => { track.id = "renamed-loose"; track.points = [[4,2],[12,2]]; });
+    assert.equal(current(), first, "renaming or moving a netless track leaves the project facts valid");
+    edit(() => { track.net = "SENSE"; });
+    const connected = current();
+    assert.notEqual(connected, first);
+    assert.equal(connected.names.get("SENSE").board, 1);
+    edit(() => { track.id = "renamed-connected"; });
+    const renamed = current();
+    assert.notEqual(renamed, connected);
+    assert.equal(renamed.names.get("SENSE").board, 1, "a netted ID change removes the old contribution");
+    edit(() => { delete track.net; });
+    const cleared = current();
+    assert.ok(!cleared.names.has("SENSE"));
+    edit(() => { board.items.pop(); });
+    assert.equal(current(), cleared, "removing a netless track leaves the project facts valid");
+    edit(() => { track.net = "FEEDBACK"; board.items.push(track); });
+    assert.equal(current().names.get("FEEDBACK").board, 1);
+    edit(() => { board.items.pop(); });
+    assert.ok(!current().names.has("FEEDBACK"), "removing a netted track removes its fact");
+    const recorded = current();
+    globalThis.AtriumUndoStore = {...U, changed: () => ({ids:null})};
+    assert.notEqual(current(), recorded, "an unavailable change journal rebuilds the facts");
+  } finally { U.reset(); globalThis.AtriumUndoStore = undefined; }
+});
+
 test("MCP: conventions and completion read as the Naming view does", () => {
   const D = design([], {labels: ["3V3", "1V8", "2V5", "1V2", "5V0", "USB_DP"]});
   const H = {project: () => D.p};

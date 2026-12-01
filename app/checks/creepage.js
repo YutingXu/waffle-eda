@@ -241,12 +241,20 @@ globalThis.AtriumCreepage = (() => {
   }
   const vMemo = new WeakMap();
   let lastMax = 0;
+  function observeVoltage(v) {
+    if (v) lastMax = Math.max(lastMax, Math.abs(v.dc || 0) + (v.ac || 0));
+    return v;
+  }
+  function namedVoltage(base, power) {
+    return base && {...base, level: power && (base.ground || Number.isFinite(base.dc)) ? "strong" : "likely",
+      basis: t(power ? "creepage.by.port" : "creepage.by.name")};
+  }
   function voltages(project, board, defs) {
     const Xi = X(), F = Xi.facts(project || {documents: [board], library: []}, defs), conv = Xi.conventions(project, F).effective;
     let M = null;
     try { M = board && G.AtriumSignals?.model?.(project, board) || null; } catch { M = null; }
-    const key = project || board, old = key && vMemo.get(key);
-    if (old && old.board === board && old.F === F && old.conv === conv && old.M === M) return old.out;
+    const key = project || board, old = key && vMemo.get(key), locale = G.AtriumI18n?.locale?.();
+    if (old && old.board === board && old.F === F && old.conv === conv && old.M === M && old.locale === locale) return old.out;
     defs ||= F.defs;
     const read = n => Xi.classify(n, conv);
     let pins = null, sources = null, barriers = null;
@@ -292,23 +300,49 @@ globalThis.AtriumCreepage = (() => {
             else { cache.set(net, null); return null; }
           }
         }
-        if (!v && base) v = {...base, level: e?.power && (base.ground || Number.isFinite(base.dc)) ? "strong" : "likely", basis: e?.power ? t("creepage.by.port") : t("creepage.by.name")};
+        v ||= namedVoltage(base, e?.power);
       }
       cache.set(net, v || null);
-      if (v) lastMax = Math.max(lastMax, Math.abs(v.dc || 0) + (v.ac || 0));
-      return v || null;
+      return observeVoltage(v || null);
     }
-    const out = {of, read, F, regulators, barriers: () => barriers ||= barriersOf(F, read, defs)};
-    if (key) vMemo.set(key, {board, F, conv, M, out});
+    const barrierParts = () => barriers ||= barriersOf(F, read, defs);
+    let evidence;
+    function prepareEvidence() {
+      if (evidence) return evidence;
+      const regs = regulators(), values = new Map(), names = [];
+      // All sources of evidence for a net beyond its spelling. A net missing
+      // from these sources (for example an authored footprint shape) can still
+      // be classified locally by name using the same conventions.
+      const nets = new Set(F.names.keys());
+      for (const keys of [F.pins.keys(), F.boardPins.keys(), M?.byNet.keys() || [], Object.keys(M?.store.nets || {})])
+        for (const net of keys) nets.add(net);
+      for (const net of nets) {
+        const value = of(net);
+        if (value || regs.has(net)) values.set(net, value);
+        if (value && F.names.has(net)) names.push(net);
+      }
+      return evidence = {values, names, conv, stamp: regulatorStamp(regs),
+        barriers: barrierParts().map(({ref, domains, grounds, creepage, clearance}) => ({ref, domains, grounds, creepage, clearance}))};
+    }
+    const out = {of, read, F, regulators, names: () => F.names.keys(), barriers: barrierParts, evidence: prepareEvidence};
+    if (key) vMemo.set(key, {board, F, conv, M, locale, out});
     return out;
+  }
+  function voltageModel(evidence) {
+    return {names: () => evidence.names, barriers: () => evidence.barriers,
+      of: net => !net ? null : observeVoltage(evidence.values.has(net) ? evidence.values.get(net) :
+        namedVoltage(fromReading(X().classify(net, evidence.conv)), false))};
   }
   // A regulator edit can change the result far beyond its own copper (or on a different
   // document). Only this check loses its area-scan shortcut when that evidence changes.
-  function voltageStamp(project, board, defs) {
-    const V = voltages(project, board, defs), sources = [...V.regulators()]
+  function regulatorStamp(regulators) {
+    const sources = [...regulators]
       .filter(([, e]) => e)
       .map(([net, e]) => JSON.stringify([net, e.voltage, e.level, e.basis, e.returnNet, e.domain, e.isolated]));
     return sources.sort().join("\n");
+  }
+  function voltageStamp(project, board, defs, opts = {}) {
+    return opts.creepageEvidence?.stamp ?? regulatorStamp(voltages(project, board, defs).regulators());
   }
 
   // ------------------------------------------------------------------ pairs
@@ -576,7 +610,7 @@ globalThis.AtriumCreepage = (() => {
     const t0 = now(), K = R()?.kit, out = [];
     if (!K || doc?.kind !== "pcb") return {findings: out, stats: {pairs: 0, features: 0}, note: K ? null : t("creepage.note.module")};
     const project = projectFor(doc, o.project), board = project?.documents?.find(d => d.id === doc.id) || doc;
-    const V = voltages(project, board, defs), mode = o.mode || "hint";
+    const V = o.voltageModel ?? voltages(project, board, defs), mode = o.mode || "hint";
     let C = o.C || null;
     if (!C) { try { C = K.compile(K.migrate(R().stored?.(board, project) ?? null), {doc: board, project}); } catch { C = null; } }
     const rules = C?.byType?.creepage || [], base = settingsOf(rules[0]);
@@ -720,14 +754,14 @@ globalThis.AtriumCreepage = (() => {
   function reach(rule) { const s = settingsOf(rule), v = {dc: Math.max(lastMax, s.threshold)}; return reachOf([v], [v], [s]); }
   // The hint's partner window on a board: the reach over every net with a voltage (memoised on the facts).
   const reachMemo = new WeakMap();
-  function hintReach(project, board, defs) {
-    const V = voltages(project, board, defs), old = reachMemo.get(V);
+  function hintReach(project, board, V) {
+    const old = reachMemo.get(V);
     let rules = [];
     try { rules = (R()?.stored?.(board, project)?.list || []).filter(r => r.type === "creepage" && r.enabled !== false); } catch { rules = []; }
     const sig = JSON.stringify(rules);
     if (old && old.sig === sig) return old.reach;
     const vs = [];
-    for (const n of V.F.names.keys()) { const v = V.of(n); if (v) vs.push(v); }
+    for (const n of V.names()) { const v = V.of(n); if (v) vs.push(v); }
     const base = settingsOf(rules[0]), highs = vs.filter(v => v.mains || volts(v) * 2 + EPS >= base.threshold || v.iso);
     const out = highs.length ? reachOf(highs, vs, rules.length ? rules : [base], V.barriers()) : 0;
     reachMemo.set(V, {sig, reach: out});
@@ -761,9 +795,12 @@ globalThis.AtriumCreepage = (() => {
   const REACH = .5;
   function hint(ctx, scope) {
     const doc = ctx.doc, defs = ctx.defs;
+    const prepared = ctx.opts.creepageEvidence;
     let o = {project: ctx.project, mode: "hint"};
+    if (prepared) o.voltageModel = voltageModel(prepared);
     if (scope?.boxes) {
-      const project = projectFor(doc, ctx.project), board = project?.documents?.find(d => d.id === doc.id) || doc, r = hintReach(project, board, defs);
+      const project = projectFor(doc, ctx.project), board = project?.documents?.find(d => d.id === doc.id) || doc;
+      const r = hintReach(project, board, o.voltageModel ?? voltages(project, board, defs));
       if (!r) return [];
       const items = ctx.itemsIn(scope.boxes.map(b => ctx.grow(b, r / 2))), partners = ctx.itemsIn(scope.boxes.map(b => ctx.grow(b, r * 1.5 + 1)));
       if (!items.length) return [];

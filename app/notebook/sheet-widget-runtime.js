@@ -59,7 +59,7 @@ globalThis.AtriumSheetWidgetRuntime = (() => {
     const external=type.startsWith("ext.");
     if (type==="table" && item.widget.state.tableVersion===1) {
       if (G.AtriumPrefs && G.AtriumPrefs.get("butter.tables") !== true) return W.storedFallback(item);
-      await optional("AtriumTableVisual");
+      await Promise.all([optional("AtriumTableVisual"), optional("AtriumTableData")]);
       if(item.widget.state.query) {
         const api=await optional("AtriumTableQuery"),prior=item.widget.state,host=ctx.host,revision=ctx.revision;
         const here=()=>!host || host.project()===project && host.revision()===revision && doc.items.includes(item) && item.widget.state===prior;
@@ -76,10 +76,10 @@ globalThis.AtriumSheetWidgetRuntime = (() => {
           item={...item,widget:{...item.widget,state:result.state}};
         }
       }
-      const kinds=G.AtriumTableData.contentKinds(item.widget.state);
-      if(kinds.has("math"))await optional("AtriumMath");
-      if(kinds.has("rich"))await optional("AtriumRichText");
-      if(kinds.has("image"))await optional("AtriumNotebookImages");
+      const kinds=G.AtriumTableData?.contentKinds?.(item.widget.state);
+      if(kinds?.has("math"))await optional("AtriumMath");
+      if(kinds?.has("rich"))await optional("AtriumRichText");
+      if(kinds?.has("image"))await optional("AtriumNotebookImages");
     }
     if (external && !G.AtriumExtensionWidgetDeclarations) await optional("AtriumExtensions");
     if (type==="calculator") await optional("AtriumCalc");
@@ -88,8 +88,8 @@ globalThis.AtriumSheetWidgetRuntime = (() => {
       if (item.widget.state.rows.some(r=>r.threadId)) await optional("AtriumReviewComments");
     }
     const fullTable=type==="table" && item.widget.state.tableVersion===1;
-    const kinds=fullTable ? G.AtriumTableData.contentKinds(item.widget.state) : null;
-    const inputs=fullTable && !kinds.has("field") && !kinds.has("calculation") ? [] : calculationInputs(item).filter(Boolean);
+    const kinds=fullTable ? G.AtriumTableData?.contentKinds?.(item.widget.state) : null;
+    const inputs=fullTable && !kinds?.has("field") && !kinds?.has("calculation") ? [] : calculationInputs(item).filter(Boolean);
     if (inputs.some(r=>r.kind==="field")) await Promise.all([!ctx.fields && optional("AtriumNoteFields"), !G.AtriumMentions && optional("AtriumMentions")].filter(Boolean));
     if (inputs.some(r=>r.kind==="calculation") && !ctx.calculation && !ctx.calculationRecords && !ctx.evaluations && ctx.revision!=null) {
       const calc=await optional("AtriumCalculations"),seen=new Map();
@@ -193,14 +193,26 @@ globalThis.AtriumSheetWidgetRuntime = (() => {
     const available=[...Object.entries(W.types).map(([type,title])=>({type,title})),...(G.AtriumExtensionWidgetDeclarations?.entries() || [])];
     return available.map(({type,title})=>({key:"widget:"+type,kind:"insert",label:title,detail:"Sheet widget",group:"Widgets",keywords:"notebook widget "+type,
       ...(type==="todo"?{inline:G.AtriumWidgetCatalogue.todoAliases}:{}),preview:async r=>{
-        const w=type.startsWith("ext.")?(await optional("AtriumExtensionWidgets")).make(type,[0,0]):W.make(type,[0,0],{argument:r.argument || "",part:partIn(ctx)});
+        const directTable=type==="table" && G.AtriumPrefs?.get("butter.tables")===true;
+        const [ext,T]=await Promise.all([
+          type.startsWith("ext.")?optional("AtriumExtensionWidgets"):null,
+          directTable?Promise.all([optional("AtriumTableData"),optional("AtriumTableVisual")]).then(([data])=>data):null
+        ]);
+        let w=ext?ext.make(type,[0,0]):W.make(type,[0,0],{argument:r.argument || "",part:partIn(ctx)});
+        if (T) w=T.upgrade(w);
         return {kind:"widget",title,scene:W.view(ctx.host.project(),ctx.host.doc(),w,{defs:ctx.host.defs(),revision:ctx.host.revision()})};
       },run:async r=>{
         const c=r.context,h=c.host,d=h.doc(),project=h.project();
-        const ext=type.startsWith("ext.") ? await optional("AtriumExtensionWidgets") : null;
+        const directTable=type==="table" && G.AtriumPrefs?.get("butter.tables")===true;
+        const [ext,T]=await Promise.all([
+          type.startsWith("ext.")?optional("AtriumExtensionWidgets"):null,
+          directTable?optional("AtriumTableData"):null
+        ]);
         if (h.project()!==project || h.doc()!==d || d.id!==c.docId || d.kind!=="schematic" || c.surface || r.signal?.aborted)
           throw Error("The sheet changed. Open the palette again.");
-        const at=h.snapAt?.(c.point) || c.point,i=ext?ext.make(type,at):W.make(type,at,{argument:r.argument || "",part:partIn(c)});
+        const at=h.snapAt?.(c.point) || c.point;
+        let i=ext?ext.make(type,at):W.make(type,at,{argument:r.argument || "",part:partIn(c)});
+        if (T) i=T.upgrade(i);
         h.edit(()=>d.items.push(i),"Place "+title,[i]);h.setTool("select");h.select([i.id]);h.canvas()?.focus();return i;
       }}));
   }

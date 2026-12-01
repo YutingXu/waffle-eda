@@ -172,8 +172,18 @@ def main():
         assert partial["status"] == "partial" and partial["lowerBound"] == 2 and "count" not in partial, partial
         erc = invoke("rule-applicability", dict(id="low-ohms", documentId="power"))
         assert erc["domain"] == "erc" and erc["winners"]["rows"][0]["id"] == "r-small", erc
+        erc_omitted = invoke("rule-applicability", dict(id="low-ohms"))
+        assert erc_omitted["domain"] == "erc" and erc_omitted["documentId"] == "power" and erc_omitted == erc, erc_omitted
         paired = invoke("rule-applicability", dict(id="two-nets", documentId="analog"))
         assert paired["domain"] == "drc" and paired["pairs"]["count"] == 1, paired
+        paired_omitted = invoke("rule-applicability", dict(id="two-nets"))
+        assert paired_omitted["domain"] == "drc" and paired_omitted["documentId"] == "analog" and paired_omitted == paired, paired_omitted
+        quoted_sheet = invoke("search", dict(source='part where sheet = "Power"', documentId="power",
+                                             fields=["sheet.name", "ref", "locked"]))
+        assert quoted_sheet["count"] >= 1 and quoted_sheet["rows"][0]["fields"]["sheet.name"] == "Power", quoted_sheet
+        quoted_layer = invoke("search", dict(source='track where layer = "Top"', documentId="analog",
+                                             fields=["layer.name", "side", "length"]))
+        assert quoted_layer["count"] >= 1 and quoted_layer["rows"][0]["fields"]["layer.name"] == "Top", quoted_layer
         assert authored_files(folder) == original
         saved = invoke("save-query", {"source": expression, "name": "Thin Rails",
                         "scope": {"documentId": "analog"}, "columns": ["width"]}, mode="write")

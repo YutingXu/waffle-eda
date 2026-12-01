@@ -86,7 +86,14 @@ globalThis.AtriumInsightsUI = (() => {
   const efficient = () => { try { return !!G.AtriumPower?.efficient?.(); } catch { return false; } };
   const S = () => G.AtriumChecks?.scheduler;
   const workerSchematic = d => d?.kind === "schematic" && doc && G.AtriumNavHost === host;
+  const workerCreepage = d => d?.kind === "pcb" && doc && G.AtriumNavHost === host && d.items.length &&
+    E().enabledChecks(d.kind).some(check => check.id === "creepage");
   const stateFor = id => workerResults.get(id) || engine.state(id);
+  const localeOf = () => G.AtriumI18n?.locale?.() || "en";
+  function workerLanguage() {
+    const locale = localeOf(), messages = locale === "en" ? null : G.AtriumI18n?.catalogue?.(locale);
+    return {locale, catalogue: messages && Object.fromEntries(Object.entries(messages).filter(([k]) => /^(insights|intent|creepage)\./.test(k)))};
+  }
   // o.now: no debounce; o.force: a pass even without an edit; o.heavy: the heavy checks too in Efficiency mode.
   function schedule(o = {}) { if (host && enabled) S()?.plan?.("insights", o); }
   // A document's journal stamp includes the sheets when an enabled check reads schematic evidence.
@@ -148,14 +155,12 @@ globalThis.AtriumInsightsUI = (() => {
       opts.checks = active.filter(c => !c.restoreFix).map(c => c.id);
       // Blank sheets have nothing for the worker's checks to find, so a new project starts no design worker.
       if (supported.length && project.documents.some(s => s.kind === "schematic" && s.items?.length)) {
-        const controller = new AbortController(), locale = G.AtriumI18n?.locale?.() || "en";
-        const messages = locale === "en" ? null : G.AtriumI18n?.catalogue?.(locale);
-        const catalogue = messages && Object.fromEntries(Object.entries(messages).filter(([k]) => /^(insights|intent)\./.test(k)));
+        const controller = new AbortController();
         const options = {checks:supported.map(c => c.id), sensitivity:pref("insights.sensitivity", "normal"),
           settings:Object.fromEntries(supported.map(c => [c.id,E().settingsFor(c)])),
           force:opts.force, skipHeavy:opts.skipHeavy, allSignals:opts.allSignals};
         try {
-          background = yield G.AtriumDesignWorker.run(host, "schematic-insights", {docId:d.id, locale, catalogue, options},
+          background = yield G.AtriumDesignWorker.run(host, "schematic-insights", {docId:d.id, ...workerLanguage(), options},
             {signal:controller.signal, isCurrent});
         } catch (error) {
           if (error?.name !== "AbortError") throw error;
@@ -165,6 +170,23 @@ globalThis.AtriumInsightsUI = (() => {
         while (host.drag?.()?.before) yield S().WAIT;
         if (!isCurrent()) return;
       }
+    } else if (workerCreepage(d)) {
+      while (host.drag?.()?.before) yield S().WAIT;
+      const controller = new AbortController(), language = workerLanguage();
+      try {
+        opts.creepageEvidence = yield G.AtriumDesignWorker.run(host, "pcb-creepage-evidence", {docId:d.id, ...language},
+          {signal:controller.signal, isCurrent});
+      } catch (error) {
+        if (error?.name === "AbortError") {
+          if (isCurrent()) queueMicrotask(() => schedule({now:true}));
+          return;
+        }
+        // The local check is also the fallback when a worker cannot start.
+      } finally {controller.abort();}
+      yield S().WAIT;
+      while (host.drag?.()?.before) yield S().WAIT;
+      if (!isCurrent()) return;
+      if (language.locale !== localeOf()) { queueMicrotask(() => schedule({now:true})); return; }
     }
     let local, seq;
     if (!remote || opts.checks.length) {
@@ -677,7 +699,7 @@ globalThis.AtriumInsightsUI = (() => {
     h.on("replace", () => {
       S()?.cancel?.("insights"); engine.reset(); seqs.clear(); shown.clear(); stamps.clear(); workerResults.clear(); closeCard();
     });
-    h.on("folder-owner", () => {if (workerSchematic(h.doc())) schedule();});
+    h.on("folder-owner", () => {const d = h.doc(); if (workerSchematic(d) || workerCreepage(d)) schedule();});
     client(h);
     if (doc) {
       C()?.menuItem?.("tools", "insights-panel", "List Design Insights", {after: "drc-prev"});

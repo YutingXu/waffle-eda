@@ -12,15 +12,17 @@ globalThis.AtriumQueryService = (() => {
   const member = (set, id) => !set || (set.has?.(id) ?? set.includes?.(id));
   const textKey = key => typeof key === "string" && key.length > 0 && key.length <= 512 && !key.includes("\0");
   const readDoc = (a,id) => member(a?.documentIds,id) && (a?.canReadDocument?.(id) ?? true);
-  const readField = (a,key) => member(a?.fields ?? a?.allowedFields,key) && (a?.canReadField?.(key) ?? true);
+  const readField = (a,key) => G.AtriumDesignQueryContext.fieldAllowed(a,key);
   const denial = () => failure("denied","The requested design scope is unavailable.");
   function failure(code,message,span = [0,0]) {
     const status = ["disabled","denied","cancelled","stale","missing","budget"].includes(code) ? code : "error";
     return {status,complete:false,diagnostic:{code,message,span}};
   }
-  function diagnosed(diagnostic) {
+  function diagnosed(diagnostic, hints) {
     if (diagnostic.code === "denied") return denial();
-    return failure(diagnostic.code || "query",diagnostic.message,diagnostic.span);
+    const out = failure(diagnostic.code || "query",diagnostic.message,diagnostic.span);
+    if (hints?.length) out.hints = copy(hints);
+    return out;
   }
   function request(options, write = false) {
     const {project,authority,signal} = options;
@@ -29,7 +31,7 @@ globalThis.AtriumQueryService = (() => {
     let defs;
     function check() {
       if (!(typeof options.enabled === "function" ? options.enabled() : options.enabled === true))
-        return failure("disabled","Enable butter.query to use this query service.");
+        return failure("disabled","Design queries are turned off in this profile's settings.");
       if (!project || authority?.revoked || authority?.readProject === false ||
           authority?.projectId && authority.projectId !== project.id || stamp(authority) !== version ||
           write && (authority?.writeProject === false || project.atriumCompat?.readOnly)) return denial();
@@ -100,7 +102,17 @@ globalThis.AtriumQueryService = (() => {
   }
   function privateDependency(compiled, options, fields,doc) {
     const a = options.authority;
-    if (!a || !(a.documentIds || a.canReadDocument || a.canReadItem)) return false;
+    if (!a) return false;
+    const netAllowed = readField(a,"net") && readField(a,"net.name");
+    if (compiled.kind === "net" && !netAllowed) return true;
+    if (fields?.some(f => !readField(a,f)) ||
+        compiled.dependencies.some(dep => dep.startsWith("field:") && !readField(a,dep.slice(6)))) return true;
+    if (!netAllowed && (fields?.some(G.AtriumDesignQueryContext.signalField) ||
+        compiled.dependencies.some(dep => /^(?:derived:signals|field:(?:signal|paired|polarity)|relation:(?:net|netclass|signal|diffpair|diffpairclass|xsignal|xsignalclass|tag)$)/.test(dep))))
+      return true;
+    if (compiled.dependencies.some(dep => dep.startsWith("rule:")) &&
+        (!readField(a,"net") || !readField(a,"layer") || !readField(a,"component"))) return true;
+    if (!(a.documentIds || a.canReadDocument || a.canReadItem)) return false;
     // Connectivity, signal classes and winning physical rules can aggregate
     // inputs from other owners. A partial grant cannot use that derived data.
     const schematicNet = field => doc.kind === "schematic" && /^(?:net|net\.name|hasnet)$/i.test(field);
@@ -113,7 +125,7 @@ globalThis.AtriumQueryService = (() => {
     const ready = await Q.prepare(query,context);
     const bad = options.check();
     if (bad) return bad;
-    if (!ready.ok) return diagnosed(ready.diagnostics[0]);
+    if (!ready.ok) return diagnosed(ready.diagnostics[0], ready.hints);
     if (privateDependency(ready.plan,options,selected.fields,doc) || !ready.plan.authorized()) return denial();
     return {context,compiled:ready.plan,hints:ready.hints};
   }
@@ -168,7 +180,10 @@ globalThis.AtriumQueryService = (() => {
     let prepared;
     if (opts.onPrepared) {
       const ready = await prepareDocuments(selected,options,work);
-      if (!ready.prepared) return ready;
+      if (!ready.prepared) {
+        if (ready.hints?.length) opts.onPrepared(copyPacket(ready.hints));
+        return ready;
+      }
       prepared = ready.prepared;
       const bad = options.check();
       if (bad) return bad;
@@ -334,10 +349,27 @@ globalThis.AtriumQueryService = (() => {
         project.documents.some(doc => !readDoc(authority,doc.id)))) return denial();
     const limit = opts.limit ?? 100;
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) return failure("limit","Choose a preview limit from 1 to 200.");
-    const doc = project.documents.find(d => d.id === documentId) ?? (!documentId && project.documents.find(d => d.kind === "pcb" || d.kind === "schematic"));
+    const docs = project.documents || [], defs = new Map((project.library || []).map(d => [d.id,d]));
+    let doc = documentId != null ? docs.find(d => d.id === documentId) : null, DRC = null;
+    if (documentId == null) {
+      const ercRule = (project.rules?.list || []).find(r => r.id === id && P?.isErc(r.type));
+      if (ercRule) {
+        const sheets = docs.filter(d => d.kind === "schematic");
+        doc = (ercRule.sheets?.length && sheets.find(d => ercRule.sheets.includes(d.id))) ||
+          sheets[0] || (ercRule.type === "ercBoardMismatch" ? docs.find(d => d.kind === "pcb") : null);
+        if (!doc && docs.some(d => d.kind === "pcb" || d.kind === "schematic"))
+          return failure("document","Choose a document in the rule's check domain.");
+      } else {
+        for (const candidate of docs) if (candidate.kind === "pcb" && Array.isArray(candidate.items)) {
+          const compiled = Rules?.compiled(candidate,{project,defs});
+          if (compiled?.set.list.some(r => r.id === id)) { doc = candidate; DRC = compiled; break; }
+          if (!doc) { doc = candidate; DRC = compiled; }
+        }
+        doc ??= docs.find(d => d.kind === "pcb" || d.kind === "schematic");
+      }
+    }
     if (!doc || !Array.isArray(doc.items)) return failure("document","Choose an available design document.");
-    const defs = new Map(project.library.map(d => [d.id,d]));
-    const DRC = doc.kind === "pcb" ? Rules?.compiled(doc,{project,defs}) : null;
+    if (!DRC && doc.kind === "pcb") DRC = Rules?.compiled(doc,{project,defs});
     const stored = DRC?.set.list.find(r => r.id === id) ?? (project.rules?.list || []).find(r => r.id === id && P?.isErc(r.type));
     if (!stored) return failure("missing","The requested rule is unavailable.");
     const erc = P?.isErc(stored.type), domain = erc ? "erc" : "drc";

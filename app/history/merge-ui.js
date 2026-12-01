@@ -77,7 +77,12 @@ globalThis.AtriumMergeUI = (() => {
     const boards = project.documents.filter(d => d.kind === "pcb");
     const needed = ["AtriumRules", "AtriumERC"];
     if (boards.length) needed.push("AtriumConnectivity");
-    try { if (L) await L.need(needed); } catch { return out; }
+    try {
+      if (L) await L.need(needed);
+      // The optional modules the boards' rules are checked with (AtriumRules.modulesFor).
+      const rules = boards.flatMap(doc => G.AtriumRules?.modulesFor?.(G.AtriumRules.stored(doc, project) || G.AtriumRules.defaults()) || []);
+      if (L && rules.length) await L.need([...new Set(rules)]);
+    } catch { return out; }
     const defs = new Map((project.library || []).map(d => [d.id, d]));
     try {
       if (G.AtriumRules?.drc) {
