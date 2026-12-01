@@ -25,6 +25,7 @@ globalThis.WaffleRoutingPrefs = function renderRoutingPrefs(c, {row, group, el})
   row(s, "routing.cornerGlyph", "Corner style at the head", "Preview corner style and arc radius while routing.");
   const d = group(c, "Dynamic re-route on drag");
   row(d, "routing.dragReroute", "Re-route attached tracks while dragging parts", "Off stretches track ends.", {options: [["on", "On"], ["shift", "On with Shift"], ["off", "Off"]], keywords: "drag move component part reroute re-route rubber band dynamic follow"});
+  row(d, "routing.dragTrack", "Dragging a track segment", "Slide keeps the track connected and moves the segment sideways; Move moves the whole track.", {options: [["slide", "Slide"], ["move", "Move"]], keywords: "drag slide segment track move push"});
   row(d, "routing.dragRerouteCap", "Live re-route limit", "Route connections beyond this limit when you drop.", {unit: "connections", step: 1, keywords: "cap limit performance connections"});
   row(d, "routing.dragRerouteDepth", "Re-route depth", "Reach back to this distance or the first via or branch.", {unit: "mm", step: .1, keywords: "depth distance anchor"});
   r.append(el("p", "prf-note", "Shoved and glossed copper eases into place and new vias drop in with a ring when Appearance › Animations is Full (or System, unless the system asks for reduced motion). Reduced keeps only the fades (halo, conflict, settle flash); Off shows every change at once."));

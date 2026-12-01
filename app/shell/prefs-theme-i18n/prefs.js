@@ -37,7 +37,7 @@ globalThis.WafflePrefs = (() => {
     "routing.spaceCyclesCorner": false, "routing.padEntry": "centre", "routing.snapLabels": true, "routing.cornerGlyph": true,
     "routing.cornerStyle": "last", "routing.conflictMode": "last", "routing.glossEffort": "weak", "routing.pushVias": true,
     "routing.neckDown": true, "routing.jitterTolerance": 100,
-    "routing.dragReroute": "on", "routing.dragRerouteCap": 32, "routing.dragRerouteDepth": 2,
+    "routing.dragReroute": "on", "routing.dragRerouteCap": 32, "routing.dragRerouteDepth": 2, "routing.dragTrack": "slide",
     "checks.courtyard": false, "library.starterInNewProjects": true, "general.layoutByKind": false, "keyboard.peekCheatsheet": false
   });
   // Butter features ("butter.<feature>") start off. A feature graduates by joining this list:
@@ -46,7 +46,7 @@ globalThis.WafflePrefs = (() => {
   const GRADUATED = Object.freeze(["links", "query", "tables", "slides", "datasheets", "drop"]);
   const CHOICES = {"general.units": ["mm", "mil"], "general.startPage": ["auto", "always", "never"], "schematic.orientation": ["landscape", "portrait"],
     "schematic.titleBlock": ["standard", "ansi", "none"], "schematic.afterUpdatePcb": ["show", "stay"],
-    "pcb.importRules": ["ask", "use", "keep"], "pcb.livePours": ["live", "manual"], "pcb.livePourDrag": ["live", "drop"], "routing.padEntry": ["centre", "edge", "any"], "routing.dragReroute": ["on", "off", "shift"],
+    "pcb.importRules": ["ask", "use", "keep"], "pcb.livePours": ["live", "manual"], "pcb.livePourDrag": ["live", "drop"], "routing.padEntry": ["centre", "edge", "any"], "routing.dragReroute": ["on", "off", "shift"], "routing.dragTrack": ["slide", "move"],
     "routing.cornerStyle": ["last", "45", "45arc", "90", "90arc", "any"],
     "routing.conflictMode": ["last", "walkaround", "hug", "push", "stop", "ignore"],
     "routing.glossEffort": ["weak", "strong", "off"]};
@@ -202,7 +202,7 @@ globalThis.WafflePrefs = (() => {
     "pcb.livePours": ["packages/pcb-pours/polygon-pour.js"], "pcb.livePourDrag": ["packages/pcb-pours/polygon-pour.js"],
     "routing.spaceCyclesCorner": ["packages/pcb-routing/route-feel.js"], "routing.padEntry": ["packages/pcb-routing/route-feel.js"], "routing.snapLabels": ["packages/pcb-routing/route-feel.js"], "routing.cornerGlyph": ["packages/pcb-routing/route-feel.js"],
     "routing.cornerStyle": ["packages/pcb-routing/route-feel.js"], "routing.conflictMode": ["packages/pcb-routing/route-feel.js"], "routing.glossEffort": ["packages/pcb-routing/route-feel.js"], "routing.pushVias": ["packages/pcb-routing/route-feel.js"], "routing.neckDown": ["packages/pcb-routing/route-feel.js"], "routing.jitterTolerance": ["packages/pcb-routing/route-feel.js"],
-    "routing.dragReroute": ["packages/pcb-routing/drag-reroute.js"], "routing.dragRerouteCap": ["packages/pcb-routing/drag-reroute.js"], "routing.dragRerouteDepth": ["packages/pcb-routing/drag-reroute.js"],
+    "routing.dragReroute": ["packages/pcb-routing/drag-reroute.js"], "routing.dragRerouteCap": ["packages/pcb-routing/drag-reroute.js"], "routing.dragRerouteDepth": ["packages/pcb-routing/drag-reroute.js"], "routing.dragTrack": ["shell/workbench/editor.js"],
     "checks.courtyard": ["packages/drc/rules.js"], "library.starterInNewProjects": ["shell/workbench/start-page.js"], "general.layoutByKind": ["shell/workbench/dock.js"], "keyboard.peekCheatsheet": ["packages/onboarding-compat/vscode-keys.js"]
   });
   // Auto-junctions: a junction where a new wire ends on the inside of another wire, or another
