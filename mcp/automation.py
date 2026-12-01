@@ -260,10 +260,10 @@ class Automation:
               "mode": {"enum":["plan", "write"] if self.allow_write else ["plan"]},
               "proposal_sha256": dict(SHA, description="SHA-256 of the exact proposal file reviewed."),
               "source_sha256": SHA, **page}, ["file"], "edit")
-        tool("run_erc", "Compile the schematics and run the electrical rules check. Messages are grouped by class (Fatal, Error, Warning, Info) with counts per check.",
+        tool("run_erc", "Compile the schematics and run the electrical rules check. Messages are grouped by class (Fatal, Error, Warning, Info) with counts per check." + UNTRUSTED_NOTE,
              {"document_id": DOC, "classes": {"type": "array", "items": {"enum": ERC_CLASSES}, "minItems": 1, "uniqueItems": True},
               "checks": NAMES, "limit": {"type": "integer", "minimum": 0, "maximum": 500, "description": "Messages listed per class (default 50)."}})
-        tool("run_drc", "Run the design rule check on a PCB. Page violations with locations in mm. Filter by rule type, rule name or rule ID.",
+        tool("run_drc", "Run the design rule check on a PCB. Page violations with locations in mm. Filter by rule type, rule name or rule ID." + UNTRUSTED_NOTE,
              dict(document_id=DOC, rules={"type": "array", "items": STRING, "minItems": 1, "maxItems": 100},
                   all_checks={"type": "boolean", "description": "Run every enabled native check, ignoring an adopted Altium batch selection. Explicit rule filters also bypass the selection."},
                   max_per_rule={"type": "integer", "minimum": 1, "maximum": 100000},
@@ -273,7 +273,7 @@ class Automation:
              "marked waived and leaves them out of total and the rule counts.",
              dict(document_id=DOC, **page))
         tool("via_stub_report", "Via stubs from the layer stack: per via, the copper layers it connects to, the unused barrel above and below them in mm, "
-             "back-drill settings and whether a back-drill is recommended (Max Via Stub Length rule, else max_stub, default 0.25 mm).",
+             "back-drill settings and whether a back-drill is recommended (Max Via Stub Length rule, else max_stub, default 0.25 mm)." + UNTRUSTED_NOTE,
              dict(document_id=DOC, max_stub={"type": "number", "minimum": 0, "maximum": 10}, only_flagged=BOOL, nets=NAMES, **page))
         tool("pdn_analyze", "PDN Analyzer (Tools > PDN Analyzer): DC voltage drop and current density of power nets. A 2D sheet model: each copper layer is R = rho(T)/t from the stack-up, an adaptive quadtree grid of bilinear elements, tracks under three cells wide as exact 1D resistors, via barrels rho*dz/(pi*(d+t)*t); source pins held at the net voltage, loads draw their current, the return net solved the same way. Per load: supply and return voltage and the drop against max_drop_pct; peak current density per layer with its location; via currents against via_current or IPC-2221. Uses the setups saved with the board (doc.pdn) unless setups is given; net alone guesses a setup (source connector or regulator, other ICs 0.1 A). Read-only.",
              dict(document_id=DOC, net=STRING, setups={"type": "array", "minItems": 1, "maxItems": 8, "items": {"type": "object", "additionalProperties": False, "required": ["net"], "properties": {
@@ -1584,13 +1584,13 @@ class Automation:
     # ------------------------------------------------------------ read tools
     def tool_run_erc(self, a):
         # query: scoped ERC rules of the project rule book (InComponentClass(...), InNet(...)).
-        return dict(self.js("erc", a, modules=("erc", "query", "component-classes"))[0], file_revision=self.server.digest)
+        return dict(self.js("erc", a, modules=("erc", "query", "component-classes"))[0], file_revision=self.server.digest, untrusted_design_text=True)
 
     DRC_MODULES = ("connectivity", "stackup", "pcb-appearance", "board-shape", "viastack", "via-stubs", "rule-sets",
                    "dfa", "drc", "drc-pours", "polygon-pour", "si", "ipc2152")
 
     def tool_run_drc(self, a):
-        return dict(self.js("drc", a, modules=(*self.DRC_MODULES, "drc-waivers", "drc-fixes"))[0], file_revision=self.server.digest)
+        return dict(self.js("drc", a, modules=(*self.DRC_MODULES, "drc-waivers", "drc-fixes"))[0], file_revision=self.server.digest, untrusted_design_text=True)
 
     def tool_drc_waivers(self, a):
         result = self.js("drc_waivers", a, modules=("drc-waivers",))[0]
@@ -1600,7 +1600,7 @@ class Automation:
         return dict(result, untrusted_design_text={"waivers": marked}, file_revision=self.server.digest)
 
     def tool_via_stub_report(self, a):
-        return dict(self.js("via_stubs", a, modules=("stackup", "viastack", "rules", "via-stubs"))[0], file_revision=self.server.digest)
+        return dict(self.js("via_stubs", a, modules=("stackup", "viastack", "rules", "via-stubs"))[0], file_revision=self.server.digest, untrusted_design_text=True)
 
     def tool_pdn_analyze(self, a):
         return dict(self.js("pdn_analyze", a, modules=("stackup", "pcb-pours", "pdn"))[0], file_revision=self.server.digest)

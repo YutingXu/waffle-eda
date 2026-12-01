@@ -678,7 +678,7 @@ def list_commands(automation, a):
             out.append({"command": n, "kind": spec["kind"], "description": spec["title"],
                         "feature": feature["feature"], "schema": spec["contract"]["schema"], "actions": [n]})
         elif n in ALIASES:
-            out.append({"command": n, "kind": "alias", "tool": ALIASES[n], "schema": schema(n, automation), "actions": sorted(actions.get(ALIASES[n], []))})
+            out.append({"command": n, "kind": "alias", "tool": ALIASES[n], "tool_kind": automation.tools[ALIASES[n]][3], "schema": schema(n, automation), "actions": sorted(actions.get(ALIASES[n], []))})
         else:
             s = COMMANDS[n]
             out.append({"command": n, "kind": s["kind"], "description": s["description"], "schema": schema(n, automation), "actions": sorted(actions.get(n, []))})
