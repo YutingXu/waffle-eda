@@ -122,7 +122,7 @@ globalThis.WaffleKiCadSchematic = (() => {
     if (project.documents.filter(d=>d.kind==="schematic"&&d.items.length).length>1)
       report(hierarchical?"Only the selected sheet is exported. Export each child sheet too; sheet symbols name them as <sheet>.kicad_sch.":
         "Only the selected sheet is exported. Sheet hierarchy and cross-sheet connections require reconstruction.");
-    const isChild = !!project.documents.some(d=>d.kind==="schematic"&&d.items.some(i=>i.kind==="sheetsymbol"&&i.sheet===doc.id));
+    const isChild = !!project.documents.some(d=>d.kind==="schematic"&&d.id!==doc.id&&d.items.some(i=>i.kind==="sheetsymbol"&&i.sheet===doc.id));
     let powerCount = 0, nets;
     const pinNet = (part,pin) => (nets ??= A.connectivity(doc,defs)).byPin.get(part.id+"/"+pin.number);
     const inView = (def,part,unit,pin) => !(def.symbol.parts>1&&pin.part>0&&pin.part!==unit)&&!(def.symbol.alternate&&pin.alt!=null&&!!pin.alt!==!!part.alt);
@@ -264,7 +264,7 @@ globalThis.WaffleKiCadSchematic = (() => {
         objects.push("("+kind+" "+q(i.text)+" (shape "+shape+") "+pos(p,angle)+" "+effects(1.27,angle===180||angle===270?"right":"left")+" "+stamp(i.id)+")");
         counts.labels++;
       }else if(i.kind==="sheetsymbol"){
-        const at=page([i.x,i.y]),child=project.documents.find(d=>d.id===i.sheet);
+        const at=page([i.x,i.y]),child=A.childSheet(project,doc,i);
         const file=(child?(observer?.fileStem?.(child)||K.nameFor(child.name,"")):String(i.file||"sheet").replace(/\.[^.]*$/,""))+".kicad_sch";
         const pins=(i.entries||[]).map(e=>{
           const pt=anchor(page(globalThis.WaffleSchObjects?WaffleSchObjects.entryPoint(i,e):[i.x,i.y+e.offset]));

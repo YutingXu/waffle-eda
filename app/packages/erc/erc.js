@@ -411,7 +411,7 @@ globalThis.WaffleERC = (() => {
       // Altium multi-part components share one designator: the parts come from
       // one library reference and their visible pins do not overlap.
       const ds = group.map(p => defs.get(p.i.def));
-      if (ds[0]?.symbol?.parts > 1 && group.every(p => p.i.def === group[0].i.def)) {
+      if ((A.unitCount(ds[0]) || 1) > 1 && group.every(p => p.i.def === group[0].i.def)) {
         const seen = new Map();
         for (const p of group) {
           const u = p.i.unit || p.i.part || 1;
@@ -431,10 +431,10 @@ globalThis.WaffleERC = (() => {
     }
 
     for (const group of byRef.values()) {
-      const d = defs.get(group[0].i.def);
-      if (!(d?.symbol?.parts > 1) || !group.every(p => p.i.def === d.id)) continue;
+      const d = defs.get(group[0].i.def), count = A.unitCount(d) || 1;
+      if (!(count > 1) || !group.every(p => p.i.def === d.id)) continue;
       const used = new Set(group.map(p => p.i.unit || p.i.part || 1));
-      for (let g = 1; g <= d.symbol.parts; g++) {
+      for (let g = 1; g <= count; g++) {
         const own = (d.symbol.pins || []).filter(x => x.part === g);
         if (!used.has(g) && own.length && own.every(x => pinType(x) === PWR))
           report("missingPowerGate", group[0].doc, "Power gate " + (g <= 26 ? String.fromCharCode(64 + g) : g) + " of " + group[0].i.ref + " is not placed; pins " + own.map(x => x.number).join(", ") + " are unconnected", group[0].i, undefined, {sig:"gate:" + g});

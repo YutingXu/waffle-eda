@@ -20,17 +20,13 @@ globalThis.WaffleAnnotate=(()=>{
   const natural=new Intl.Collator("en",{numeric:true,sensitivity:"base"});
   const upper=s=>String(s??"").trim().toUpperCase();
   const pending=ref=>!String(ref??"").trim()||String(ref).includes("?");
-  const unitOf=item=>Number.isInteger(item.unit)&&item.unit>0?item.unit:null;
+  const unitOf=item=>A.unitOf(item);
+  const unitCountOf=def=>A.unitCount(def);
   const unitLetter=u=>u?(u<=26?String.fromCharCode(64+u):"#"+u):"";
 
   // Designator prefix: the existing ref without its sheet suffix, digits and "?",
   // falling back to the library definition's default prefix.
-  function prefixOf(ref,def,suffix=""){
-    let r=String(ref??"").trim();
-    if(suffix&&r.toUpperCase().endsWith(suffix.toUpperCase()))r=r.slice(0,r.length-suffix.length);
-    const lead=r.match(/^[^\d?]+/)?.[0]?.trim();
-    return lead||String(def?.prefix||"").replace(/[\d?]/g,"").trim()||"U";
-  }
+  const prefixOf=(ref,def,suffix="")=>A.designatorPrefix(ref,def,suffix);
 
   // The same page rectangle and reference zones the schematic renderer draws.
   function pageBounds(doc){
@@ -113,8 +109,9 @@ globalThis.WaffleAnnotate=(()=>{
         const inScope=cfg.enabled&&(cfg.scope==="all"||(cfg.scope==="only-selected")===selected.has(item.id));
         const locked=lock===undefined?item.designatorLocked===true:!!lock;
         const proposed=lookup(options.proposed,item.id);
-        const e={id:item.id,item,def:item.def,unitCount:Number.isInteger(def?.unitCount)?def.unitCount:def?.symbol?.parts>1?def.symbol.parts:null,defn:def,
-          sheet:sheet.id,sheetName:sheet.name,cfg,current:item.ref,unit:unitOf(item)||unitOf({unit:item.part})||(def?.symbol?.parts>1?1:null),autoUnit:!unitOf(item)&&!unitOf({unit:item.part})&&def?.symbol?.parts>1,locked,listed:inScope,
+        const count=unitCountOf(def),u=unitOf(item);
+        const e={id:item.id,item,def:item.def,unitCount:count,defn:def,
+          sheet:sheet.id,sheetName:sheet.name,cfg,current:item.ref,unit:u||(count>1?1:null),autoUnit:!u&&count>1,locked,listed:inScope,
           active:inScope&&!locked,x:at[0],y:at[1],col:zone.column(at[0]),row:zone.row(at[1])};
         e.proposed=e.active&&typeof proposed==="string"?proposed:item.ref;
         entries.push(e);
@@ -139,32 +136,26 @@ globalThis.WaffleAnnotate=(()=>{
     if(action==="update"||action==="annotate"){
       // Every numbered designator outside the run, and every proposal already
       // numbered inside it, is reserved across all sheets.
-      const used=new Map(),packages=new Map(),counters=new Map();
-      const reserve=(ref,e,fresh=false)=>{
-        const key=upper(ref);if(!used.has(key))used.set(key,[]);used.get(key).push(e);
-        if(e.unit){
-          if(!packages.has(key))packages.set(key,{ref,def:e.def,units:new Set(),sheets:new Set(),fresh,count:e.unitCount,open:true});
-          const p=packages.get(key);p.units.add(e.unit);p.sheets.add(e.sheet);
-        }else if(packages.has(key))packages.get(key).open=false;
-      };
-      for(const e of all){const ref=e.active?e.proposed:e.current;if(!pending(ref))reserve(ref,e);}
-      for(const p of packages.values())if((used.get(upper(p.ref))||[]).length!==p.units.size)p.open=false;
+      const tracker=A.packageTracker(),counters=new Map();
+      for(const e of all){const ref=e.active?e.proposed:e.current;if(!pending(ref))tracker.reserve(ref,e);}
+      tracker.finalize();
       for(const e of active){
         if(!pending(e.proposed))continue;
         const prefix=prefixOf(e.proposed||e.current,e.defn,e.cfg.suffix),suffix=e.cfg.suffix;
         if(e.unit){
           // A gate placed without a chosen unit takes the package's first free gate (U1A, then U1B…).
-          const free=p=>{if(!p.units.has(e.unit))return e.unit;if(e.autoUnit&&p.count)for(let u=1;u<=p.count;u++)if(!p.units.has(u))return u;return 0;};
-          const room=p=>p.open&&p.def===e.def&&free(p)&&(!p.count||p.units.size<p.count)&&
-            upper(prefixOf(p.ref,e.defn,suffix))===upper(prefix)&&
-            (p.fresh||e.autoUnit&&matching==="none"?p.sheets.has(e.sheet):matching==="project"||(matching==="sheet"&&p.sheets.has(e.sheet)));
-          const fit=[...packages.values()].filter(room).sort((a,b)=>Number(b.fresh)-Number(a.fresh)||natural.compare(a.ref,b.ref))[0];
-          if(fit){const u=free(fit);if(u!==e.unit){e.unit=u;e.unitChanged=true;}e.proposed=fit.ref;reserve(fit.ref,e);continue;}
+          const fit=tracker.findFit(e,{match:p=>upper(prefixOf(p.ref,e.defn,suffix))===upper(prefix)&&
+            (matching==="project"||((p.fresh||matching==="sheet")&&p.sheets.has(e.sheet)))});
+          if(fit){
+            if(fit.unit!==e.unit||e.autoUnit){e.unit=fit.unit;e.unitChanged=true;}
+            if(fit.pkg.part?.link&&fit.pkg.part.link!==e.item.link)e.link=fit.pkg.part.link;
+            e.proposed=fit.pkg.ref;tracker.reserve(fit.pkg.ref,e);continue;
+          }
         }
         const start=e.cfg.startIndex||1,key=upper(prefix)+"\u0000"+upper(suffix)+"\u0000"+start;
         let n=counters.get(key)||start;
-        while(used.has(upper(prefix+n+suffix)))n++;
-        e.proposed=prefix+n+suffix;counters.set(key,n+1);reserve(e.proposed,e,true);
+        while(tracker.used.has(upper(prefix+n+suffix)))n++;
+        e.proposed=prefix+n+suffix;counters.set(key,n+1);tracker.reserve(e.proposed,e,true);
       }
     }
 
@@ -182,7 +173,7 @@ globalThis.WaffleAnnotate=(()=>{
     const unresolved=listed.filter(e=>e.active&&pending(e.proposed)).length;
     if(unresolved)issues.add(unresolved+" designator"+(unresolved===1?" is":"s are")+" not annotated yet.");
     const rows=listed.map(e=>({id:e.id,sheet:e.sheet,sheetName:e.sheetName,current:e.current,proposed:e.proposed,
-      unit:e.unit,unitChanged:!!e.unitChanged,display:(e.active?e.proposed:e.current)+(e.unitCount>1&&!pending(e.active?e.proposed:e.current)?unitLetter(e.unit):""),locked:e.locked,changed:e.active&&(e.proposed!==e.current||!!e.unitChanged),duplicate:!!e.duplicate,
+      unit:e.unit,unitChanged:!!e.unitChanged,...(e.link?{link:e.link}:{}),display:(e.active?e.proposed:e.current)+(e.unitCount>1&&!pending(e.active?e.proposed:e.current)?unitLetter(e.unit):""),locked:e.locked,changed:e.active&&(e.proposed!==e.current||!!e.unitChanged||!!e.link),duplicate:!!e.duplicate,
       location:[e.x,e.y],zone:[e.col,e.row]}));
     const proposed={};for(const e of active)proposed[e.id]=e.proposed;
     return {rows,changes:rows.filter(r=>r.changed),proposed,issues:[...issues],duplicates,
@@ -338,7 +329,7 @@ globalThis.WaffleAnnotate=(()=>{
       }
     };
     const execute=()=>{
-      for(const c of result.changes){const it=items.get(c.id);it.ref=c.proposed;if(c.unitChanged){it.unit=c.unit;delete it.part;}}
+      for(const c of result.changes){const it=items.get(c.id);it.ref=c.proposed;if(c.unitChanged){it.unit=c.unit;delete it.part;}if(c.link)it.link=c.link;}
       for(const [i,lock] of lockChanges){if(lock)i.designatorLocked=true;else delete i.designatorLocked;}
       for(const r of board.rows)boardParts.get(r.targetId).ref=r.after;
       if(options.boards)globalThis.WaffleMultichannel?.renameChannels(project,options.boards);
@@ -399,7 +390,8 @@ globalThis.WaffleAnnotate=(()=>{
     orderRow.append(orderPick,orderPic);orderBox.append(orderRow);
 
     // Matching options.
-    const multi=sheets.some(s=>s.items.some(i=>i.kind==="part"&&unitOf(i)));
+    const defs=new Map(project.library.map(d=>[d.id,d]));
+    const multi=sheets.some(s=>s.items.some(i=>i.kind==="part"&&(unitOf(i)||(unitCountOf(defs.get(i.def))||1)>1)));
     const matchBox=node("div",null,"ann-group");matchBox.append(node("h3","Matching Options"));
     const matchSelect=node("select");matchSelect.setAttribute("aria-label","Matching options");
     for(const m of MATCHING)matchSelect.add(new Option(m.label,m.key));

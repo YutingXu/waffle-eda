@@ -243,7 +243,7 @@ globalThis.WaffleECO = (() => {
         // with a gate on a compared sheet are compared.
         if(!annotated(p.ref)){if(!scoped)continue;issues.add(sheet.name+" / "+(p.ref||"(no designator)")+" is not annotated. Annotate the schematics before updating the board.");continue;}
         let key=up(p.ref);
-        const g=graphs.get(sheet.id),multi=defs.get(p.def)?.symbol?.parts>1;
+        const g=graphs.get(sheet.id),multi=(A.unitCount(defs.get(p.def))||1)>1;
         let c=comps.get(key);
         if(c&&(!multi||c.def!==p.def||c.gates.some(x=>unitOf(x.p)===unitOf(p)))){
           issues.add("Duplicate schematic designator "+p.ref+".");duplicateRefs.add(key);
@@ -964,7 +964,7 @@ globalThis.WaffleECO = (() => {
       for(const p of sch.values())if(annotated(refs.get(p.id)))groupInto(owners,refs.get(p.id),p);
       for(const c of ecoPlan.changes)if(c.action==="ref"&&chosen.has(c.id)&&fwd(c)){
         const list=owners.get(up(c.after))||[];
-        if(list.length>1&&!(libDef(env,list[0].def)?.symbol?.parts>1&&list.every(p=>p.def===list[0].def)&&new Set(list.map(unitOf)).size===list.length))dup.add(c.id);
+        if(list.length>1&&!((A.unitCount(libDef(env,list[0].def))||1)>1&&list.every(p=>p.def===list[0].def)&&new Set(list.map(unitOf)).size===list.length))dup.add(c.id);
       }
     }else{
       const refs=new Map(),gone=new Set();

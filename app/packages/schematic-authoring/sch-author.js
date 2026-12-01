@@ -58,7 +58,7 @@ globalThis.WaffleSchAuthor = (() => {
     if (!def.symbol) fail(def.name + " has no schematic symbol.");
     if (!num(a.x) || !num(a.y)) fail("Give the position as x and y in mm.");
     const parts = p.documents.flatMap(d => d.kind === "schematic" ? d.items.filter(i => i.kind === "part") : []);
-    const gates = def.symbol.parts > 1 ? def.symbol.parts : 1;
+    const gates = A.unitCount(def) || 1;
     let ref = a.designator != null ? String(a.designator).trim() : "", unit = a.unit ?? null;
     if (ref && /\s/.test(ref)) fail("A designator cannot contain spaces.");
     // "U1B" for a multi-gate part is gate B of U1, as the sheet shows it (Waffle.gateLabel).
@@ -80,8 +80,17 @@ globalThis.WaffleSchAuthor = (() => {
         if (used.has(unit)) fail("Gate " + unit + " of " + ref + " is already placed.");
         package_ = same[0];
       }
-    } else ref = A.nextRef(p, def.prefix || "U");
+    } else {
+      const prefix = A.designatorPrefix(ref, def);
+      const fit = gates > 1 ? A.packageTracker(p).findFit({def: def.id, unit: unit || 1, autoUnit: unit == null}, {
+        preferSheet: doc.id,
+        match: pkg => A.designatorPrefix(pkg.ref, def).toUpperCase() === prefix.toUpperCase()
+      }) : null;
+      if (fit) { ref = fit.pkg.ref; unit = fit.unit; package_ = fit.pkg.part; }
+      else ref = A.nextRef(p, prefix);
+    }
     if (unit != null && (!Number.isInteger(unit) || unit < 1 || unit > gates)) fail(def.name + " has " + gates + " gate" + (gates === 1 ? "" : "s") + ".");
+    if (gates > 1 && unit == null) unit = 1;
     const at = snapPt(doc, a.x, a.y, a.snap);
     const item = A.instantiate(p, def, at, angleOf(a.rotation));
     item.ref = ref;

@@ -56,27 +56,76 @@ globalThis.WaffleSchPlace = (() => {
   let part = {def:null, ref:"", value:null, mirror:false};
   function beginPart(def) {part = {def:def?.id || null, ref:"", value:null, mirror:false};}
   const sameDef = def => part.def === (def?.id || null);
-  function previewRef(def, project) {
-    const used = refsIn(project);
-    if (part.ref) return prefs().autoIncrement ? nextFree(part.ref, used, prefs().step) : part.ref;
-    const prefix = def?.prefix || "U";
-    return prefs().autoIncrement ? (globalThis.Waffle?.nextRef ? Waffle.nextRef(project, prefix) : nextFree(prefix + "1", used)) : prefix + "?";
+  const projectTracker = project => Waffle.packageTracker(project);
+  function parseGateRef(raw, count) {
+    const s = String(raw || "").trim();
+    if (count > 1) {
+      const m = /^(.*\d)([A-Za-z])$/.exec(s);
+      if (m) {
+        const u = m[2].toUpperCase().charCodeAt(0) - 64;
+        if (u >= 1 && u <= count) return {ref:m[1], unit:u, explicit:true};
+      }
+    }
+    return {ref:s, unit:count > 1 ? 1 : null, explicit:false};
   }
-  function ghostPart(def, project) {
+  function planPart(def, project, doc = null) {
+    const count = Waffle.unitCount(def), multi = count > 1;
+    const prefix = Waffle.designatorPrefix("", def), auto = prefs().autoIncrement;
+    if (!auto) {
+      if (!part.ref) return {ref:prefix + "?", unit:null, packagePart:null, hasMore:false};
+      if (part.ref.includes("?")) return {ref:part.ref, unit:null, packagePart:null, hasMore:false};
+      const parsed = parseGateRef(part.ref, count);
+      const pkg = multi ? projectTracker(project).packages.get(parsed.ref.trim().toUpperCase()) : null;
+      return {ref:parsed.ref, unit:parsed.unit, packagePart:pkg && pkg.def === def.id ? pkg.part : null, hasMore:false};
+    }
+    if (part.ref && part.ref.includes("?")) return {ref:part.ref, unit:null, packagePart:null, hasMore:false};
+    const tracker = projectTracker(project), usedKeys = new Set(tracker.used.keys()), step = prefs().step;
+    if (part.ref) {
+      const parsed = parseGateRef(part.ref, count);
+      if (multi) {
+        const key = parsed.ref.trim().toUpperCase(), pkg = tracker.packages.get(key);
+        if (pkg && pkg.open && pkg.def === def.id) {
+          const u = tracker.freeUnit(pkg, parsed.unit, !parsed.explicit);
+          if (u) return {ref:pkg.ref, unit:u, packagePart:pkg.part, hasMore:pkg.units.size + 1 < count};
+        }
+        const ref = !usedKeys.has(key) ? parsed.ref : nextFree(parsed.ref, usedKeys, step);
+        return {ref, unit:parsed.unit, packagePart:null, hasMore:true};
+      }
+      return {ref:nextFree(part.ref, usedKeys, step), unit:null, packagePart:null, hasMore:false};
+    }
+    if (multi) {
+      const fit = tracker.findFit({def:def.id, unit:1, autoUnit:true}, {
+        preferSheet:doc?.id || null,
+        match:p => Waffle.designatorPrefix(p.ref, def).toUpperCase() === prefix.toUpperCase()
+      });
+      if (fit) return {ref:fit.pkg.ref, unit:fit.unit, packagePart:fit.pkg.part, hasMore:fit.pkg.units.size + 1 < count};
+    }
+    return {ref:nextFree(prefix + "1", usedKeys, 1), unit:multi ? 1 : null, packagePart:null, hasMore:multi};
+  }
+  function ghostPart(def, project, doc = null) {
     if (!sameDef(def)) beginPart(def);
-    const out = {ref:previewRef(def, project), mirror:part.mirror};
-    if (part.value != null) out.value = part.value;
+    const plan = planPart(def, project, doc);
+    const out = {ref:plan.ref, mirror:part.mirror};
+    if (plan.unit != null) out.unit = plan.unit;
+    const val = part.value != null ? part.value : plan.packagePart?.value;
+    if (val != null) out.value = val;
     return out;
   }
-  function decorate(item, def, project) {
+  function decorate(item, def, project, doc = null) {
     if (!sameDef(def)) beginPart(def);
-    item.ref = previewRef(def, project);
+    const plan = planPart(def, project, doc);
+    item.ref = plan.ref;
+    if (plan.unit != null) {item.unit = plan.unit; delete item.part;}
+    else delete item.unit;
     if (part.value != null) item.value = part.value;
+    else if (plan.packagePart?.value != null) item.value = plan.packagePart.value;
+    if (plan.packagePart?.link) item.link = plan.packagePart.link;
     // Generic parts (generic-parts-ui.js): the per-part ratings and description go with the value.
     if (part.parameters) item.parameters = JSON.parse(JSON.stringify(part.parameters));
     if (part.mirror) item.mirror = true;
-    // The next copy continues from this one (R10 -> R11) once a designator was typed.
-    if (part.ref) part.ref = prefs().autoIncrement ? increment(item.ref, prefs().step) : item.ref;
+    // The next copy continues from this one (R10 -> R11) once a designator was typed,
+    // or completes remaining gates of a multi-part package before stepping.
+    if (part.ref && prefs().autoIncrement) part.ref = plan.hasMore ? item.ref : increment(item.ref, prefs().step);
     return item;
   }
   // The popover's template: {ref, value, mirror}; ref "" means the next free designator.
@@ -414,7 +463,7 @@ globalThis.WaffleSchPlace = (() => {
       case "part": {
         const def = ctx.pending(); if (!sameDef(def)) beginPart(def);
         title = "Component · " + (def?.name || "");
-        text("Designator", part.ref, v => {part.ref = v.trim();}, ghostPart(def, ctx.project()).ref);
+        text("Designator", part.ref, v => {part.ref = v.trim();}, ghostPart(def, ctx.project(), ctx.doc?.()).ref);
         text("Comment", part.value ?? def?.value ?? def?.name ?? "", v => {part.value = v;});
         check("Mirrored", part.mirror, v => {part.mirror = v;});
         break;

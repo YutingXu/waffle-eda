@@ -330,4 +330,147 @@ for (const [side, axis] of [["top", "x"], ["bottom", "x"], ["left", "x"], ["righ
       count + "-pin mirror " + axis + " keeps all pin nets isolated");
   }
 }
+// 10. Interactive multi-part package completion (ghostPart, decorate, sheet preference, collisions, templates).
+{
+  const dual = {
+    id:"dual-opamp", name:"Dual OpAmp", prefix:"U", value:"LM358",
+    symbol:{parts:2, pins:[
+      {number:"1", name:"OUTA", x:5.08, y:0, part:1}, {number:"2", name:"INA-", x:-5.08, y:-2.54, part:1},
+      {number:"7", name:"OUTB", x:5.08, y:0, part:2}, {number:"6", name:"INB-", x:-5.08, y:-2.54, part:2}
+    ], shapes:[]}
+  };
+  const fp = {name:"FP", pads:[{number:"1", x:0, y:0, w:1, h:1, shape:"rect"}], shapes:[]};
+  const quad = {
+    id:"quad-gate", name:"Quad Gate", prefix:"U", value:"74HC00",
+    symbol:{parts:4, pins:[{number:"1", name:"A", x:-5.08, y:0, part:1}, {number:"4", name:"B", x:-5.08, y:0, part:2},
+      {number:"9", name:"C", x:-5.08, y:0, part:3}, {number:"12", name:"D", x:-5.08, y:0, part:4}], shapes:[]},
+    footprint:fp
+  };
+  const otherU = {id:"mcu", name:"MCU", prefix:"U", value:"STM32", symbol:{pins:[{number:"1", name:"VDD", x:0, y:0}], shapes:[]}, footprint:fp};
+  const {p, sch} = blank();
+  p.library.push(dual, quad, otherU);
+  P.setPrefs({autoIncrement:true, step:1});
+
+  // 10a. Sequential clicks complete U1A -> U1B -> U2A, sharing link and value within each package.
+  P.beginPart(dual);
+  const g1 = P.ghostPart(dual, p, sch);
+  assert.deepEqual([g1.ref, g1.unit, A.gateLabel({...g1, def:dual.id}, dual).ref], ["U1", 1, "U1A"]);
+  const u1a = P.decorate(A.instantiate(p, dual, [10, 10]), dual, p, sch); sch.items.push(u1a);
+  const g2 = P.ghostPart(dual, p, sch);
+  assert.deepEqual([g2.ref, g2.unit, A.gateLabel({...g2, def:dual.id}, dual).ref], ["U1", 2, "U1B"]);
+  const u1b = P.decorate(A.instantiate(p, dual, [30, 10]), dual, p, sch); sch.items.push(u1b);
+  assert.equal(u1b.link, u1a.link, "completed gate shares package link");
+  assert.equal(u1b.value, u1a.value, "completed gate keeps package comment");
+  const g3 = P.ghostPart(dual, p, sch);
+  assert.deepEqual([g3.ref, g3.unit, A.gateLabel({...g3, def:dual.id}, dual).ref], ["U2", 1, "U2A"], "full U1 is skipped");
+  const u2a = P.decorate(A.instantiate(p, dual, [50, 10]), dual, p, sch); sch.items.push(u2a);
+  assert.notEqual(u2a.link, u1a.link, "new package gets a new component link");
+
+  // 10b. Single-part components still increment normally without setting unit.
+  P.beginPart(R);
+  const r1 = P.decorate(A.instantiate(p, R, [0, 30]), R, p, sch); sch.items.push(r1);
+  const r2 = P.decorate(A.instantiate(p, R, [10, 30]), R, p, sch); sch.items.push(r2);
+  assert.deepEqual([r1.ref, r1.unit, r2.ref, r2.unit], ["R1", undefined, "R2", undefined]);
+
+  // 10c. Skips incompatible / colliding / PCB-only refs, and completes gaps in multi-gate packages.
+  const {p:p2, sch:s2} = blank();
+  const s3 = A.sheet("schematic", "Sheet2"), pcb = A.sheet("pcb", "Board");
+  p2.documents.push(s3, pcb);
+  p2.library.push(dual, quad, otherU);
+  // U1 is another definition; U2 has a duplicate-unit collision; U3 is PCB-only;
+  // U4 has units 1 and 3 on Sheet1 (unit 2 free); U5 has unit 1 on Sheet2.
+  s2.items.push(
+    {id:A.id(), kind:"part", def:otherU.id, ref:"U1", value:"STM32", link:"l-u1", x:0, y:0, angle:0, pinNets:{}},
+    {id:A.id(), kind:"part", def:quad.id, ref:"U2", unit:1, value:"74HC00", link:"l-u2", x:10, y:0, angle:0, pinNets:{}},
+    {id:A.id(), kind:"part", def:quad.id, ref:"U2", unit:1, value:"74HC00", link:"l-u2", x:20, y:0, angle:0, pinNets:{}},
+    {id:A.id(), kind:"part", def:quad.id, ref:"U4", unit:1, value:"74HC00-custom", link:"l-u4", x:30, y:0, angle:0, pinNets:{}},
+    {id:A.id(), kind:"part", def:quad.id, ref:"U4", unit:3, value:"74HC00-custom", link:"l-u4", x:40, y:0, angle:0, pinNets:{}}
+  );
+  s3.items.push({id:A.id(), kind:"part", def:quad.id, ref:"U5", unit:1, value:"74HC00", link:"l-u5", x:0, y:0, angle:0, pinNets:{}});
+  pcb.items.push(
+    {id:A.id(), kind:"part", def:otherU.id, ref:"U3", value:"STM32", link:"l-u3", x:0, y:0, angle:0, pinNets:{}},
+    {id:A.id(), kind:"part", def:quad.id, ref:"U4", value:"74HC00-custom", link:"l-u4", x:10, y:0, angle:0, pinNets:{}}
+  );
+  P.beginPart(quad);
+  // On Sheet1: prefers U4 (same sheet) and fills missing unit 2, even though U4 is on PCB.
+  const q4b = P.decorate(A.instantiate(p2, quad, [50, 0]), quad, p2, s2); s2.items.push(q4b);
+  assert.deepEqual([q4b.ref, q4b.unit, q4b.link, q4b.value], ["U4", 2, "l-u4", "74HC00-custom"]);
+  // Next on Sheet1: U4 now has {1,2,3}, so fills U4D (unit 4).
+  const q4d = P.decorate(A.instantiate(p2, quad, [60, 0]), quad, p2, s2); s2.items.push(q4d);
+  assert.deepEqual([q4d.ref, q4d.unit], ["U4", 4]);
+  // Next: U4 is full; completes U5 on Sheet2 with unit 2 (skipping U1/U2/U3).
+  const q5b = P.decorate(A.instantiate(p2, quad, [70, 0]), quad, p2, s2); s2.items.push(q5b);
+  assert.deepEqual([q5b.ref, q5b.unit, q5b.link], ["U5", 2, "l-u5"]);
+  // Completing an existing part placed without explicit item.unit (unit defaults to 1).
+  s2.items.push({id:A.id(), kind:"part", def:dual.id, ref:"U6", value:"LM358", link:"l-u6", x:0, y:20, angle:0, pinNets:{}});
+  P.beginPart(dual);
+  const d6b = P.decorate(A.instantiate(p2, dual, [20, 20]), dual, p2, s2); s2.items.push(d6b);
+  assert.deepEqual([d6b.ref, d6b.unit, d6b.link], ["U6", 2, "l-u6"]);
+  // Now U6 is full and U1..U6 are taken: next dual op-amp allocates U7A.
+  const d7a = P.decorate(A.instantiate(p2, dual, [40, 20]), dual, p2, s2); s2.items.push(d7a);
+  assert.deepEqual([d7a.ref, d7a.unit], ["U7", 1]);
+
+  // 10d. Typed template designator (e.g. U10 / U10B) completes the package before stepping to U11.
+  P.beginPart(dual); P.setTemplate({ref:"U10"});
+  const t1 = P.decorate(A.instantiate(p2, dual, [0, 40]), dual, p2, s2); s2.items.push(t1);
+  const t2 = P.decorate(A.instantiate(p2, dual, [20, 40]), dual, p2, s2); s2.items.push(t2);
+  const t3 = P.decorate(A.instantiate(p2, dual, [40, 40]), dual, p2, s2); s2.items.push(t3);
+  assert.deepEqual([[t1.ref, t1.unit], [t2.ref, t2.unit], [t3.ref, t3.unit]], [["U10", 1], ["U10", 2], ["U11", 1]]);
+  P.beginPart(dual); P.setTemplate({ref:"U20B"});
+  const e1 = P.decorate(A.instantiate(p2, dual, [0, 60]), dual, p2, s2); s2.items.push(e1);
+  const e2 = P.decorate(A.instantiate(p2, dual, [20, 60]), dual, p2, s2); s2.items.push(e2);
+  assert.deepEqual([[e1.ref, e1.unit], [e2.ref, e2.unit]], [["U20", 2], ["U20", 1]]);
+
+  // 10e. Auto-increment off leaves ref as U? and unit unset for later annotation,
+  // and keeps an explicit template like "U10B" unchanged across placements.
+  P.setPrefs({autoIncrement:false});
+  P.beginPart(dual);
+  const offG = P.ghostPart(dual, p2, s2);
+  assert.equal(offG.ref, "U?"); assert.equal(offG.unit, undefined);
+  const offP = P.decorate(A.instantiate(p2, dual, [60, 60]), dual, p2, s2);
+  assert.equal(offP.ref, "U?"); assert.equal(offP.unit, undefined);
+  P.beginPart(dual); P.setTemplate({ref:"U10B"});
+  const k1 = P.decorate(A.instantiate(p2, dual, [70, 60]), dual, p2, s2);
+  const gAfter = P.ghostPart(dual, p2, s2);
+  const k2 = P.decorate(A.instantiate(p2, dual, [80, 60]), dual, p2, s2);
+  assert.deepEqual([[k1.ref, k1.unit], [gAfter.ref, gAfter.unit], [k2.ref, k2.unit]], [["U10", 2], ["U10", 2], ["U10", 2]]);
+  P.setPrefs({autoIncrement:true});
+  A.validate(A.clone(p2));
+
+  // 10f. Model completeGate fallback and design-drop-service multi-part drop completion.
+  const p3 = A.project("DropGates", WaffleParts.catalogue), [sDrop] = p3.documents;
+  p3.library.push(dual);
+  const dg1 = A.completeGate(p3, A.instantiate(p3, dual, [0, 0]), dual, sDrop);
+  sDrop.items.push(dg1);
+  assert.deepEqual([dg1.ref, dg1.unit], ["U1", 1]);
+  const dg2 = A.completeGate(p3, A.instantiate(p3, dual, [20, 0]), dual, sDrop);
+  sDrop.items.push(dg2);
+  assert.deepEqual([dg2.ref, dg2.unit, dg2.link], ["U1", 2, dg1.link]);
+
+  const savedButter = globalThis.WaffleButter, savedSchPlace = globalThis.WaffleSchPlace;
+  const routes = {};
+  globalThis.WaffleButter = {register(ns, map) { routes[ns] = map; }};
+  try {
+    require(require("../support/app-source-paths.cjs").appFile("design-drop-service.js"));
+    const p4 = A.project("DropSvc", WaffleParts.catalogue), [sSvc] = p4.documents;
+    p4.library.push(dual);
+    // Without WaffleSchPlace loaded: uses Waffle.packageTracker via completeGate.
+    delete globalThis.WaffleSchPlace;
+    const r1 = routes.drop["place-library"]({documentId:sSvc.id, definitionId:dual.id, x:0, y:0}, {project:p4});
+    sSvc.items.push(r1.ops[0].value);
+    const r2 = routes.drop["place-library"]({documentId:sSvc.id, definitionId:dual.id, x:10, y:0}, {project:p4});
+    sSvc.items.push(r2.ops[0].value);
+    assert.deepEqual([sSvc.items[0].ref, sSvc.items[0].unit, sSvc.items[1].ref, sSvc.items[1].unit, sSvc.items[1].link],
+      ["U1", 1, "U1", 2, sSvc.items[0].link]);
+    // With WaffleSchPlace loaded: delegates to decorate and starts U2A.
+    globalThis.WaffleSchPlace = savedSchPlace;
+    const r3 = routes.drop["place-library"]({documentId:sSvc.id, definitionId:dual.id, x:20, y:0}, {project:p4});
+    sSvc.items.push(r3.ops[0].value);
+    assert.deepEqual([sSvc.items[2].ref, sSvc.items[2].unit], ["U2", 1]);
+    A.validate(A.clone(p4));
+  } finally {
+    globalThis.WaffleSchPlace = savedSchPlace;
+    if (savedButter === undefined) delete globalThis.WaffleButter; else globalThis.WaffleButter = savedButter;
+  }
+}
 console.log("PASS sch-place: auto-increment, repeat placement, mirror X/Y with connected wires");

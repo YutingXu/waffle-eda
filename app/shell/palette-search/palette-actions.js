@@ -91,7 +91,7 @@ globalThis.WafflePaletteActions = (() => {
       else {def = model().clone(def); project.library.push(def);}
       const part = model().instantiate(project, def, at);
       if (placement) {
-        placement.beginPart(def); placement.decorate(part, def, project);
+        placement.beginPart(def); placement.decorate(part, def, project, doc);
       }
       if (value != null) part.value = value;
       if (request.part?.parameters) part.parameters = model().clone(request.part.parameters);

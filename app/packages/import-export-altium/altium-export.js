@@ -317,7 +317,7 @@ globalThis.WaffleAltiumExport = (() => {
       } else if (i.kind === "noerc") {
         push([["RECORD", 22], ...at("LOCATION", [i.x, i.y]), ["COLOR", 255], ["ISACTIVE", "T"]]); counts.graphics++;
       } else if (i.kind === "sheetsymbol") {
-        const child = project.documents.find(d => d.id === i.sheet), file = child ? fileName(child.name, ".SchDoc") : String(i.file || "Sheet.SchDoc");
+        const child = Atr.childSheet(project, doc, i), file = child ? fileName(child.name, ".SchDoc") : String(i.file || "Sheet.SchDoc");
         const owner = push([["RECORD", 15], ...at("LOCATION", [i.x, i.y]), ...dxp("XSIZE", i.w), ...dxp("YSIZE", i.h), ["COLOR", 128], ["AREACOLOR", 8454016], ["ISSOLID", "T"], ["UNIQUEID", uniqueId(i.id)]]);
         for (const e of i.entries || []) {
           const off = (e.offset || 0) / 2.54, whole = Math.trunc(off);

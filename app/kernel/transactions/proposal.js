@@ -193,7 +193,7 @@ globalThis.WaffleProposal = (() => {
   }
   // Fields that decide a part's designator and gate, per target, as the designator check reads them.
   const PART_KEYS = new Set(["kind", "ref", "unit", "part", "def", "link"]), GATE_KEYS = new Set(["kind", "unit", "part", "def"]);
-  const DOC_KEYS = new Set(["kind"]), LIB_KEYS = new Set(["symbol"]);
+  const DOC_KEYS = new Set(["kind"]), LIB_KEYS = new Set(["symbol", "unitCount"]);
   // `owner` as the chosen set operations leave it, for the fields in `keys` (a shallow view).
   function finalView(owner, ops, keys) {
     if (!owner || !ops?.some(op => keys.has(op.path[0]))) return owner;
@@ -207,7 +207,7 @@ globalThis.WaffleProposal = (() => {
     return view;
   }
   const unannotated = ref => typeof ref !== "string" || !ref.trim() || ref.includes("?");
-  const gateCount = def => Number.isInteger(def?.symbol?.parts) && def.symbol.parts > 1 ? def.symbol.parts : 1;
+  const gateCount = def => globalThis.Waffle?.unitCount?.(def) || (Number.isInteger(def?.symbol?.parts) && def.symbol.parts > 1 ? def.symbol.parts : 1);
   const gateOf = i => i.unit || i.part || 1; // as Waffle.gate reads it
   const inRange = (u, n) => Number.isInteger(u) && u >= 1 && u <= n;
   // Designators as ERC and the schematic author judge them, on the project the proposal leaves:

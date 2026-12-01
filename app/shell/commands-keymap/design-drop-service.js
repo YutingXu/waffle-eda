@@ -19,6 +19,10 @@
     if (!["schematic","pcb"].includes(doc.kind) || !G.Waffle.geometries(def, doc.kind))
       fail("unsupported_target", "Choose a component with a symbol or footprint for this editor.");
     const item = G.Waffle.instantiate(project,def,[args.x,args.y]);
+    if (doc.kind === "schematic") {
+      if (G.WaffleSchPlace) { G.WaffleSchPlace.beginPart(def); G.WaffleSchPlace.decorate(item,def,project,doc); }
+      else G.Waffle.completeGate(project,item,def,doc);
+    }
     return {result:{documentId:doc.id, definitionId:def.id, objectId:item.id, reference:item.ref},
       ops:[{op:"add", target:"item", document:doc.id, value:item, after_id:doc.items.at(-1)?.id ?? null}]};
   }

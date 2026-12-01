@@ -67,6 +67,10 @@ globalThis.WaffleDropEditor = (() => {
       const def = library ? G.WaffleLibrary.addFromLibrary(library,definition,project) : definition;
       if (!A.geometries(def,doc.kind)) throw Error("This component has no symbol or footprint for this editor.");
       instance = A.instantiate(project,def,point.map(value=>A.snap(value,doc.grid)));
+      if (doc.kind === "schematic") {
+        if (G.WaffleSchPlace) { G.WaffleSchPlace.beginPart(def); G.WaffleSchPlace.decorate(instance,def,project,doc); }
+        else A.completeGate(project,instance,def,doc);
+      }
       doc.items.push(instance);
     },"Place library component",undefined,{documents:[doc.id],items:[]});
     if (accepted && host.doc()===doc && doc.items.includes(instance)) host.select([instance.id]);
