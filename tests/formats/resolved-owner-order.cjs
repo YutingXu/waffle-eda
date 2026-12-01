@@ -131,6 +131,24 @@ try {
   at = versions();
   edit(() => { board.lengthTuning = {version:1, groups:[{name:"Bus", members:["SIGNAL"]}], targets:{}}; });
   assert.equal(versions().meanders, at.meanders, "replacing a store that holds groups is not a meander record");
+  // Adding or removing meanders on a store that already holds groups counts as meander records alone.
+  at = versions();
+  edit(() => { board.lengthTuning.meanders = [meander("m3", left.id)]; });
+  assert.equal(versions().outer - at.outer, versions().meanders - at.meanders, "adding meanders to a populated store counts as meander records");
+  at = versions();
+  edit(() => { delete board.lengthTuning.meanders; });
+  assert.equal(versions().outer - at.outer, versions().meanders - at.meanders, "deleting meanders counts as meander records");
+  // A meander-only edit (e.g. keepCopper) on a board with pours whose copper has not yet been read
+  // must keep that lazy copper current rather than marking it superseded.
+  edit(() => {
+    board.items.push(WafflePolygonPour.make([[1,1], [11,1], [11,11], [1,11]], {id:"gnd", net:"GND", layer:"Bottom", removeDeadCopper:false}));
+    WafflePolygonPour.apply(board, new Map(), {project});
+    board.lengthTuning.meanders = [meander("m4", left.id)];
+  });
+  const afterUnlink = edit(() => { delete board.lengthTuning.meanders; });
+  assert.ok(afterUnlink.owner(boardKey).features.some(f => f.key.role === "pour"),
+    "a meander-only edit keeps unread pour copper current");
+  snapshotsAgree(afterUnlink);
   console.log("PASS authored geometry order, identity and preview overlays through append, insertion, tuning and history");
 } finally {
   U.reset();

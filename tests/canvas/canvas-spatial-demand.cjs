@@ -222,6 +222,11 @@ try {
   WaffleCanvas.edited(false);
   assert.deepEqual(pane.query(board, defs, all), board.items);
   assert.notEqual(pane.internals().cache, scene, "a group edit is not a meander record");
+  const grouped = pane.internals().cache;
+  board.lengthTuning.meanders = [...board.lengthTuning.meanders, {id:"m3",kind:"single",source:{trackId:"tuned"}}];
+  WaffleCanvas.edited(false);
+  assert.deepEqual(pane.query(board, defs, all), board.items);
+  assert.equal(pane.internals().cache, grouped, "a meander edit on a populated store keeps the scene");
 }
 
 // Compare unjournaled edits and Undo with a new exact canvas while idle preparation is held.

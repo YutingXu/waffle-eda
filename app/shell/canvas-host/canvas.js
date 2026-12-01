@@ -993,7 +993,7 @@ globalThis.WaffleCanvas = (() => {
         let c=0;
         for(const n in v){
           const x=v[n];
-          if(n==="meanders" || n==="version" || n==="groups"&&Array.isArray(x)&&!x.length || n==="targets"&&x&&typeof x==="object"&&!Object.keys(x).length)continue;
+          if(n==="meanders" || n==="version" || n==="groups"&&Array.isArray(x)&&!x.length || n==="targets"&&x&&typeof x==="object"&&!Array.isArray(x)&&!Object.keys(x).length)continue;
           c++;h=hashInto(hashInto(h,n,2),x,2);
         }
         if(c)h=Math.imul(hashInto(h,k,0)^c,FNV);
