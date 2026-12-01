@@ -4,6 +4,7 @@
     "full": {},
     "query-first": {
       "allow": [
+        "query",
         "run_command",
         "list_commands",
         "project_summary",
