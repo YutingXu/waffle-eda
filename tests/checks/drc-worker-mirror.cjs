@@ -121,10 +121,19 @@ async function client() {
     reply(workers[1]); await p;
     keep = false;
     assert.ok(fire(30000)); assert.equal(workers[1].terminated, 1, "an idle worker nobody keeps is retired");
-    // A worker that cannot start is reported as unavailable, for the editor-thread path.
-    const none = WaffleLivePourClient.create(() => null);
-    await assert.rejects(none.check(doc, new Map(), project, {}, () => true, {operation:"online"}), e => e.unavailable === true);
-    console.log("client: superseded and cancelled checks keep the worker, kept worker survives idle, hung worker times out, unavailable worker reported");
+    // A worker that cannot start is reported as unavailable, and the same client's next check starts one.
+    let blocked = true;
+    const before = workers.length, later = WaffleLivePourClient.create(() => blocked ? null : factory());
+    const retry = () => later.check(doc, new Map(), project, {}, () => true, {operation:"online"});
+    await assert.rejects(retry(), e => e.unavailable === true);
+    await assert.rejects(retry(), e => e.unavailable === true);
+    assert.equal(workers.length, before);
+    blocked = false;
+    p = retry(); await flush();
+    assert.equal(workers.length, before + 1, "the next check starts the worker");
+    assert.ok(workers.at(-1).posted.some(m => m.type === "reset"), "a worker started on retry receives the whole board");
+    reply(workers.at(-1)); await p;
+    console.log("client: superseded and cancelled checks keep the worker, kept worker survives idle, hung worker times out, unavailable worker reported and retried");
   } finally {G.setTimeout = realSet; G.clearTimeout = realClear;}
 }
 

@@ -185,9 +185,10 @@ globalThis.WaffleDRCView = (() => {
     const s = JSON.parse(globalThis.localStorage?.getItem("atrium-online-drc") || "null");
     if (s) {enabled = s.enabled !== false; if (s.budget > 0) budget = s.budget;}
   } catch {}
-  // A page whose board worker cannot start checks on the editor thread, as headless callers do.
-  let workerless = false;
-  const hosted = () => typeof window !== "undefined" && !!window.document && !workerless;
+  // A page checks in its board worker and nowhere else: when the worker cannot start, the check is
+  // reported as unavailable and the next request tries to start it again. Headless callers (the CLI,
+  // MCP, Node) have no page and use the engine in their own thread.
+  const hosted = () => typeof window !== "undefined" && !!window.document;
   // Each board's worker mirror outlives check jobs and check-state resets. It stays warm while
   // Online DRC is on and the board is visible; otherwise its idle timer retires it.
   let sessions = new Map();
@@ -207,12 +208,6 @@ globalThis.WaffleDRCView = (() => {
   // applies the edits queued behind it, so its mirror stays current.
   function stopJob(d, state = checks.get(d)) {
     if (state?.job) {state.job = null; sessions.get(d)?.worker?.cancel();}
-  }
-  function useEditorThread() {
-    if (workerless) return;
-    workerless = true;
-    closeSessions(); checks = new WeakMap();
-    pourClient();
   }
   // Both commands use this board's journal-backed mirror. A newer command cancels the
   // older request; a late reply cannot publish to a replacement board.
@@ -397,7 +392,7 @@ globalThis.WaffleDRCView = (() => {
     const L = globalThis.WaffleLazy;
     const later = (wait, resume) => Promise.resolve(wait).then(() => active() ? resume() : finish(), finish);
     const options = {checkMode:ctx.checkMode, project};
-    // The editor-thread engine needs the rule modules the worker carries.
+    // The headless engine needs the rule modules the worker carries.
     const editorModules = () => ["WaffleViaStubs","WaffleDRCFixes"].filter(n => !globalThis[n] && L?.modules?.().includes(n));
     function complete() {
       if (!active()) return finish();
@@ -408,12 +403,8 @@ globalThis.WaffleDRCView = (() => {
       const versionAtStart = stamp(d), state = stateFor(d), v = boardVersion(d);
       if (hosted()) {
         request.cancel = () => stopJob(d, state);
-        return workerCheck(d,"batch",{checkMode:ctx.checkMode,seedOnline:enabled},active).then(publishResult, e => {
-          if (!e.unavailable) return finish(e.cancelled ? null : e);
-          useEditorThread();
-          const modules = editorModules();
-          return modules.length ? later(L.need(modules), complete) : complete();
-        });
+        return workerCheck(d,"batch",{checkMode:ctx.checkMode,seedOnline:enabled},active).then(publishResult,
+          e => finish(e.cancelled ? null : e));
       }
       const rules = rulesOf(d, project), api = globalThis.WaffleDRC, prepared = api.prepare(rules);
       if (prepared) return later(prepared, complete);
@@ -536,7 +527,7 @@ globalThis.WaffleDRCView = (() => {
   }
   // Poured copper against the Clearance rules (drc-pours.js), lazily in idle slices after a refill or
   // a rule change, in short steps (drc-pours.js). Outputs verify it again before they are made.
-  // The board worker checks it with the online rules; the editor thread checks it on its own.
+  // The board worker checks it with the online rules; a headless caller checks it on its own.
   function pourClient() {
     S()?.client?.({id:"pour-drc", key:d => "pour-drc:" + d.id, phase:() => "idle", unrecorded:"sync",
       delay:() => globalThis.WafflePower?.efficient?.() ? 2000 : 300,
@@ -652,8 +643,7 @@ globalThis.WaffleDRCView = (() => {
         if (checked.wantsStore) S()?.plan?.("drc-certs");
         return checked;
       }, e => {
-        if (e.unavailable) {useEditorThread(); schedule();}
-        else if (!e.cancelled) reportFailure(e);
+        if (!e.cancelled) reportFailure(e);
         else if (checks.get(d) === state && enabled && !homeOpen() && visibleBoards().includes(d) && needsCheck(d)) schedule();
         return null;
       });
@@ -826,8 +816,7 @@ globalThis.WaffleDRCView = (() => {
         const findings = on ? (await workerCheck(d,"extra",{extra:type},still)).findings : [];
         if (still()) apply(d,findings);
       }).catch(error => {
-        if (error.unavailable) {useEditorThread(); apply(d); schedule();}
-        else if (!error.cancelled && still()) unavailable(d,error);
+        if (!error.cancelled && still()) unavailable(d,error);
       });
     }
     host.invalidate?.();
