@@ -377,6 +377,7 @@ globalThis.WaffleRooms = (() => {
     if (!ids.length) {H.info((kept.length === 1 ? "Room " + kept[0].name + " is" : "These rooms are") + " locked: unlock with Design › Rooms › Lock / Unlock Rooms first."); return;}
     let gone = [];
     H.edit(() => {gone = remove(doc, ids);});
+    if (!gone.length) return;
     H.info("Deleted room" + (gone.length === 1 ? " " + gone[0].name : "s " + gone.map(r => r.name).join(", ")) + (kept.length ? " · locked, kept: " + kept.map(r => r.name).join(", ") : "") + ".");
     H.redraw();
   }
