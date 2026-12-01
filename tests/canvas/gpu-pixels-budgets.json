@@ -563,7 +563,7 @@
   },
   "demo.kicad_pcb.close.highlight": {
    "interiorPx": 6,
-   "edgeMean": 0.54,
+   "edgeMean": 0.79,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -758,7 +758,7 @@
   },
   "demo.kicad_pcb.fit.opacity": {
    "interiorPx": 6,
-   "edgeMean": 0.76,
+   "edgeMean": 1.05,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -1226,7 +1226,7 @@
   },
   "dense.fit.opacity": {
    "interiorPx": 6,
-   "edgeMean": 4.65,
+   "edgeMean": 5.45,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -1278,8 +1278,8 @@
   },
   "dense.zoomed.base": {
    "interiorPx": 6,
-   "edgeMean": 4.99,
-   "solidPx": 6,
+   "edgeMean": 6.84,
+   "solidPx": 34,
    "c_hole": 6,
    "c_sel": 6,
    "c_top": 6,
@@ -1291,8 +1291,8 @@
   },
   "dense.zoomed.contrast": {
    "interiorPx": 6,
-   "edgeMean": 4.47,
-   "solidPx": 6,
+   "edgeMean": 6.84,
+   "solidPx": 34,
    "c_hole": 6,
    "c_sel": 6,
    "c_top": 6,
@@ -1317,8 +1317,8 @@
   },
   "dense.zoomed.flipped": {
    "interiorPx": 6,
-   "edgeMean": 4.41,
-   "solidPx": 6,
+   "edgeMean": 6.78,
+   "solidPx": 38,
    "c_hole": 6,
    "c_sel": 6,
    "c_top": 6,
@@ -1330,8 +1330,8 @@
   },
   "dense.zoomed.handles": {
    "interiorPx": 6,
-   "edgeMean": 4.42,
-   "solidPx": 6,
+   "edgeMean": 6.84,
+   "solidPx": 34,
    "c_hole": 6,
    "c_sel": 6,
    "c_top": 6,
@@ -1343,8 +1343,8 @@
   },
   "dense.zoomed.highlight": {
    "interiorPx": 6,
-   "edgeMean": 5.44,
-   "solidPx": 6,
+   "edgeMean": 8.63,
+   "solidPx": 51,
    "c_hole": 6,
    "c_sel": 6,
    "c_top": 6,
@@ -1356,8 +1356,8 @@
   },
   "dense.zoomed.light": {
    "interiorPx": 6,
-   "edgeMean": 4.42,
-   "solidPx": 6,
+   "edgeMean": 6.84,
+   "solidPx": 34,
    "c_hole": 6,
    "c_sel": 6,
    "c_top": 6,
@@ -1370,7 +1370,7 @@
   "dense.zoomed.netColors": {
    "interiorPx": 6,
    "edgeMean": 5.55,
-   "solidPx": 6,
+   "solidPx": 32,
    "c_hole": 6,
    "c_sel": 6,
    "c_top": 6,
@@ -1382,8 +1382,8 @@
   },
   "dense.zoomed.opacity": {
    "interiorPx": 6,
-   "edgeMean": 3.63,
-   "solidPx": 6,
+   "edgeMean": 6.05,
+   "solidPx": 28,
    "c_hole": 6,
    "c_sel": 6,
    "c_top": 6,
@@ -1395,7 +1395,7 @@
   },
   "dense.zoomed.planning": {
    "interiorPx": 6,
-   "edgeMean": 3.69,
+   "edgeMean": 5.38,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -1408,8 +1408,8 @@
   },
   "dense.zoomed.selection": {
    "interiorPx": 6,
-   "edgeMean": 4.43,
-   "solidPx": 7,
+   "edgeMean": 6.85,
+   "solidPx": 34,
    "c_hole": 6,
    "c_sel": 6,
    "c_top": 6,
