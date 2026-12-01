@@ -2749,7 +2749,7 @@
   },
   "demo.kicad_pcb.fit.handles": {
    "interiorPx": 6,
-   "edgeMean": 0.84,
+   "edgeMean": 1.11,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -3386,7 +3386,7 @@
   },
   "dense.zoomed.highlight": {
    "interiorPx": 6,
-   "edgeMean": 3.71,
+   "edgeMean": 5.07,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,

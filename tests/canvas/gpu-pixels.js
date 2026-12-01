@@ -273,7 +273,7 @@ function probeGpuStrokes(GPU, PCB, doc) {
 
 globalThis.waffleGpuPixels = async function (o = {}) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  const lifecycle = {contextLost, powerVisibility, memoryCap, viewportResources, hidden, parked, splitPane, layoutResize, gridCapacity, emptyTextBands, padCaptionBounds, emptyBandPan, panStripUpload, drcMarkerPan, earlySettle, zoomOutGesture, zoomOutMemory, zoomOutFailure, terminalOverlay, pourCoverageBounds, pourCoverageLod};
+  const lifecycle = {contextLost, powerVisibility, memoryCap, viewportResources, hidden, parked, splitPane, layoutResize, gridCapacity, emptyTextBands, padCaptionBounds, emptyBandPan, partLettering, panStripUpload, drcMarkerPan, earlySettle, zoomOutGesture, zoomOutMemory, zoomOutFailure, terminalOverlay, pourCoverageBounds, pourCoverageLod};
   const selected = o.robustness && new Set(o.robustness);
   if (selected) for (const name of selected) {
     if (!Object.hasOwn(lifecycle,name)) throw new Error("Unknown GPU robustness check: " + name);
@@ -1395,17 +1395,17 @@ globalThis.waffleGpuPixels = async function (o = {}) {
     // Keep this diagnostic's repeated readbacks on one Canvas2D raster backend.
     canvas.getContext("2d",{willReadFrequently:true});
     const board = Waffle.sheet("pcb", "Ordered text bands"), view = WaffleCanvas.create(canvas), I = view.internals();
-    const part = {id:"band-part",kind:"part",def:"band-footprint",layer:"Top",x:0,y:0,showRef:false};
+    // Text objects use the text bands. A part's own lettering is retained geometry (partLettering below).
     const track = {id:"band-track",kind:"track",layer:"Top",width:.4,points:[[-4,4],[4,4]]};
-    const visible = {kind:"text",layer:"Top",x:0,y:0,text:"Occupied",size:1.2,width:.13};
-    const moved = {kind:"text",layer:"Mechanical 15",x:35,y:-2,text:"Refill",size:1.3,width:.16,angle:37,align:"center"};
+    const visible = {id:"band-text",kind:"label",layer:"Top",x:0,y:0,text:"Occupied",size:1.2,width:.13};
+    const moved = {id:"band-moved",kind:"label",layer:"Mechanical 15",x:35,y:-2,text:"Refill",size:1.3,width:.16,angle:37,align:"center"};
     const hairline = {id:"band-stroke",kind:"graphic",layer:"Mechanical 15",keepout:true,width:.06,
       points:[[9.02,-4],[9.02,2]]};
     const opts = {editorPane:true,noReuse:true,grid:false,origin:false,showUnrouted:false,netNames:false};
-    const defs = x => new Map([[part.def,{footprint:{shapes:[visible,{...moved,x}],pads:[]}}]]);
-    board.items = [track,part];
+    const defs = new Map(), items = (x, stroke) => [track,visible,{...moved,x},...(stroke ? [hairline] : [])];
+    board.items = items(35);
     view.restoreCamera({cx:0,cy:0,scale:18,referenceScale:18});
-    view.render(board,defs(35),{...opts,hidden:new Set(["Top","Mechanical 15"])});
+    view.render(board,defs,{...opts,hidden:new Set(["Top","Mechanical 15"])});
     const gl = canvas.previousElementSibling?.getContext("webgl2");
     if (!gl) { view.dispose(); stage.remove(); failLifecycle("emptyTextBands", "no GPU drawing context"); return; }
     const upload = gl.texSubImage2D, ctx2d = canvas.getContext("2d");
@@ -1426,15 +1426,15 @@ globalThis.waffleGpuPixels = async function (o = {}) {
     };
     const paint = (x, stroke=false) => {
       uploads = [];
-      board.items = stroke ? [track,part,hairline] : [track,part];
+      board.items = items(x,stroke);
       view.invalidate();
-      view.render(board,defs(x),opts);
+      view.render(board,defs,opts);
       return {uploads,bands:uploads.map(row => row.ink),pixels:GPU().composite(I)?.toDataURL()};
     };
     try {
       const empty = paint(35), occupied = paint(1), edgeText = paint(9.02), edgeStroke = paint(35,true), cleared = paint(35);
       const withText = GPU().stats(I).gpuBytes;
-      board.items = [track]; view.invalidate(); view.render(board,defs(35),opts);
+      board.items = [track]; view.invalidate(); view.render(board,defs,opts);
       const released = withText - GPU().stats(I).gpuBytes;
       const restored = paint(35);
       const cases = {empty,occupied,edgeText,edgeStroke,cleared}, ref = document.createElement("canvas"), dpr = I.cam()[6];
@@ -1443,7 +1443,8 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       ctx.setTransform(k,0,0,k,ref.width/2,ref.height/2);
       WafflePCBDraw.drawKeepout(ctx,hairline,{scale:view.scale(),ink:"#ff0000"});
       const ink = ctx.getImageData(ref.width-2,0,2,ref.height).data.some((value,index) => index%4===3 && value!==0);
-      const emptyBands = readsImageData ? "true" : "false,true";
+      // A text object outside the view plans no band, so only the occupied one is sent.
+      const emptyBands = "true";
       const croppedText = occupied.uploads.some(row => row.cropped && row.ink);
       const croppedEdge = edgeText.uploads.some(({rect:[x,,w],cropped,ink}) => cropped && ink && x+w === canvas.width);
       if (!ink || !Object.values(cases).every(row => row.pixels && row.uploads.every(upload => upload.valid)) ||
@@ -1663,6 +1664,52 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       failLifecycle("emptyBandPan", JSON.stringify({frames:result.frames,allocations:result.allocations,
         readbacks:result.readbacks,clears:result.clears,refilled:result.refilled,restored:result.restored,clearedInk:result.clearedInk,jumpBytes:result.jumpBytes,jumpMatches:result.jumpMatches}));
     else okLifecycle("emptyBandPan", "blank strips need no writes, entering ink refills the band, and a pan clears old ink before it wraps");
+  }
+
+  // A part's footprint text and designator are retained geometry: a pan that brings them into view
+  // uploads no text band, shows them in the moving frame, and hides a label too small to read.
+  async function partLettering() {
+    const key = "partLettering";
+    await WaffleLazy.need("WafflePCBText");
+    const canvas = document.createElement("canvas");
+    canvas.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;width:324px;height:240px";
+    document.body.append(canvas);
+    const view = WaffleCanvas.create(canvas), I = view.internals(), board = Waffle.sheet("pcb", "Part lettering");
+    const part = {id:"lettered",kind:"part",def:"lettered-footprint",layer:"Top",x:30,y:0,ref:"R12"};
+    const defs = new Map([[part.def,{footprint:{shapes:[{kind:"text",layer:"Top",x:0,y:2,text:"Value",size:1.2,width:.13}],pads:[]}}]]);
+    board.items = [{id:"lettered-track",kind:"track",layer:"Top",width:.4,points:[[-4,4],[4,4]]},part];
+    const opts = {editorPane:true,grid:false,origin:false,showUnrouted:false,netNames:false};
+    const frame = () => GPU().composite(I)?.toDataURL();
+    const exact = (camera, hidden) => {
+      view.restoreCamera(camera); view.render(board,defs,{...opts,noReuse:true,...(hidden ? {hidden:new Set(hidden)} : {})});
+      return frame();
+    };
+    try {
+      const start = {cx:0,cy:0,scale:18,referenceScale:18};
+      exact(start);
+      const gl = canvas.previousElementSibling?.getContext("webgl2");
+      if (!gl) throw Error("no GPU drawing context");
+      const upload = gl.texSubImage2D;
+      let textures = 0;
+      gl.texSubImage2D = function (...args) {
+        if (args.at(-1) === canvas || args.at(-1) instanceof ImageData) textures++;
+        return upload.apply(this,args);
+      };
+      let moving, bytes;
+      try {
+        view.pan(-540,0); view.moving(); view.render(board,defs,opts);
+        moving = frame(); bytes = GPU().resourceCounters(I).textUpload;
+      } finally { gl.texSubImage2D = upload; }
+      const at = view.camera(), settled = exact(at);
+      const shown = settled !== exact(at,["Silk"]) && settled !== exact(at,["Top"]);
+      // The 0.68 mm designator is 2 px tall here, under its 2.4 px limit. The 1.2 mm footprint text still shows.
+      const far = {...at,scale:3,referenceScale:3}, small = exact(far);
+      const hiddenSmall = small === exact(far,["Silk"]) && small !== exact(far,["Top"]);
+      out.partLettering = {textures,bytes,retained:!!moving && moving === settled,shown,hiddenSmall};
+      if (textures || bytes || !moving || moving !== settled || !shown || !hiddenSmall) failLifecycle(key,JSON.stringify(out.partLettering));
+      else okLifecycle(key,"a pan to a part's text uploads no texture, matches the settled frame, and hides an unreadable designator");
+    } catch (error) { failLifecycle(key,String(error?.message || error)); }
+    finally { view.dispose(); canvas.remove(); }
   }
 
   async function drcMarkerPan() {
@@ -2139,11 +2186,11 @@ function gpuEmptyBandPan(GPU) {
   document.body.append(canvas);
   canvas.getContext("2d", {willReadFrequently:true});
   const view = WaffleCanvas.create(canvas), I = view.internals(), board = Waffle.sheet("pcb", "Empty band during pan");
-  const part = {id:"pan-part",kind:"part",def:"pan-footprint",layer:"Top",x:0,y:0,showRef:false};
-  const visible = {kind:"text",layer:"Top",x:0,y:0,text:"A",size:1.2,width:.13};
-  const outside = {kind:"text",layer:"Mechanical 15",x:35,y:-2,text:"Refill",size:1.3,width:.16,angle:37,align:"center"};
-  const defs = new Map([[part.def,{footprint:{shapes:[visible,outside],pads:[]}}]]);
-  board.items = [{id:"pan-track",kind:"track",layer:"Top",width:.4,points:[[-4,4],[4,4]]},part];
+  // Text objects: a part's own lettering is retained geometry and never enters a band.
+  const visible = {id:"pan-text",kind:"label",layer:"Top",x:0,y:0,text:"A",size:1.2,width:.13};
+  const outside = {id:"pan-outside",kind:"label",layer:"Mechanical 15",x:35,y:-2,text:"Refill",size:1.3,width:.16,angle:37,align:"center"};
+  const defs = new Map();
+  board.items = [{id:"pan-track",kind:"track",layer:"Top",width:.4,points:[[-4,4],[4,4]]},visible,outside];
   const opts = {editorPane:true,grid:false,origin:false,showUnrouted:false,netNames:false};
   function pan(dx) { view.pan(dx,0); view.moving(); view.render(board,defs,opts); }
 

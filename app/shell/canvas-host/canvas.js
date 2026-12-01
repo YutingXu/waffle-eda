@@ -660,10 +660,12 @@ globalThis.WaffleCanvas = (() => {
       const def=getDef(defs,i,doc),fp=def?.footprint;
       if(!fp)continue;
       let shown=false;
+      // A renderer that keeps this part's lettering as geometry draws it in its layer pass (canvas-gpu.js).
+      const retained=!!opts.gpuText?.(i);
       const groups=batched && !skip && !batches.special(i,batched,opts,scale)?batches.groups(batched,scale,opts):PCB.footprintLayers(i,fp);
       for(const group of groups){
         if(!PCB.visible(group.layer,null,opts))continue;
-        if(!opts.gpu || group.shapes.some(s=>s.kind==="text"||s.cutout||s.keepout))bucket(group.layer)?.parts.push(i,group);
+        if(!opts.gpu || group.shapes.some(s=>s.kind==="text"?!retained:s.cutout||s.keepout))bucket(group.layer)?.parts.push(i,group);
         if(selectedParts)shown=shown || group.shapes.length>0 || group.pads.some(p=>PCB.visible(group.layer,p,opts));
       }
       if(names){
@@ -671,7 +673,8 @@ globalThis.WaffleCanvas = (() => {
           if(!names.has(layer) && PCB.visible(layer,i,opts))names.add(layer);
       }else for(const row of PCB.partText(doc,i,def)){
         if(!PCB.visible(row.text.layer,i,opts))continue;
-        bucket(row.text.layer).labels.push(i,row);shown=true;
+        if(!retained)bucket(row.text.layer).labels.push(i,row);
+        shown=true;
       }
       if(selectedParts && shown && !opts.skipPartBoxes && chosen(i,opts))selectedParts.push(i);
     }
@@ -719,10 +722,10 @@ globalThis.WaffleCanvas = (() => {
       fade(1);
       if(lod)batches.draw(ctx,lod,pass.layer,LOD_CATS_PARTS,scale,opts,fade,see);
       for(let n=0;n<pass.parts.length;n+=2){
-        const i=pass.parts[n],group=pass.parts[n+1],selected=chosen(i,opts);
+        const i=pass.parts[n],group=pass.parts[n+1],selected=chosen(i,opts),retained=!!opts.gpuText?.(i);
         ctx.save();ctx.translate(i.x,i.y);ctx.rotate(A.rad(i.angle||0));if(i.mirror)ctx.scale(-1,1);
         for(const s of group.shapes){
-          if(opts.hideRegionGuides&&s.cutout || opts.gpu && s.kind!=="text"&&!s.cutout&&!s.keepout)continue;
+          if(opts.hideRegionGuides&&s.cutout || opts.gpu && s.kind!=="text"&&!s.cutout&&!s.keepout || retained&&s.kind==="text")continue;
           const lit=opts.highlight && s.net===opts.highlight,ink=PCB.ink(pass.layer,s,opts,selected||lit);
           const shape=footprintText(s,i,doc);
           // One visible glyph proves this band contains ink. Keep drawing its remaining glyphs.
@@ -763,6 +766,37 @@ globalThis.WaffleCanvas = (() => {
     }
     opts.recordLayer?.(null);base=outer;fade(1);
     for(const i of selectedParts)boardSelectionBox(ctx,partBox(i,getDef(defs,i,doc).footprint),scale);
+  }
+  // One part's lettering as world-space strokes and filled rings, for a renderer that keeps it as geometry.
+  // It follows drawBoard's footprint text and label passes: minScale is the scale (CSS px per mm) above which
+  // the glyphs show, and preview the box that stands in for footprint text at or below it. Null while the
+  // text module or a font is still loading: drawBoard then draws the part's text itself.
+  function partVectorText(i,def,doc){
+    const fp=def?.footprint;
+    if(!T || !fp)return null;
+    const out=[];
+    let pending=false;
+    const add=(layer,net,minPx,size,ink,place)=>{
+      pending||=ink.pending;
+      const world=place?points=>points.map(place):points=>points;
+      out.push({layer,net,minScale:size>0?minPx/size:0,strokes:ink.strokes.map(s=>({width:s.width,points:world(s.points)})),
+        regions:ink.regions.map(world),preview:ink.preview&&world(ink.preview)});
+    };
+    const {at}=PCB.footprintPlacement(i);
+    for(const group of PCB.footprintLayers(i,fp))for(const s of group.shapes){
+      if(s.kind!=="text")continue;
+      const shape=footprintText(s,i,doc);
+      if(!shape.text)continue;
+      const framed=i.mirror || s.upright;
+      add(group.layer,s.net,3,shape.size || .75,
+        T.toPrimitives(shape,framed?{frame:i,layer:group.layer,preview:true}:{layer:group.layer,preview:true}),framed?null:at);
+    }
+    for(const row of PCB.partText(doc,i,def)){
+      const text=boardText(row.text,doc);
+      if(!text.text)continue;
+      add(row.text.layer,null,row.kind==="designator"?2.4:3.3,row.text.size,T.toPrimitives(text,{}),null);
+    }
+    return pending?null:out;
   }
   function drawingOrder(item) {
     if(globalThis.WaffleMarkup?.kind(item))return 5;
@@ -2364,7 +2398,7 @@ globalThis.WaffleCanvas = (() => {
   }
   // Cropped schematic previews share the editor's exact artwork and culling bounds.
   const schematicArtwork = {box:objectBox, order:drawingOrder, draw:drawItem, prepare:syncPaintGeometry};
-  return {create,preview,resizeBacking,webKitGTK,referencePositions,partBox,partTextDistance,boardText,schematicArtwork,artBounds,needsBoardBatches,canContact,routingLayers,tint,eachGridLine,edited(libraryPossible=true){
+  return {create,preview,resizeBacking,webKitGTK,referencePositions,partBox,partTextDistance,boardText,partVectorText,schematicArtwork,artBounds,needsBoardBatches,canContact,routingLayers,tint,eachGridLine,edited(libraryPossible=true){
     editEpoch++;
     if(libraryPossible && globalThis.WaffleUndoStore?.unrecorded?.())pendingGeometry++;
   }};

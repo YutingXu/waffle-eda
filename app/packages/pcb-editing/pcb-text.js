@@ -580,7 +580,7 @@ globalThis.WafflePCBText = (() => {
   // Primitives in model coordinates. The parent frame places footprint text
   // and the layer sets auto-mirroring. Writers with their own cut-ins can
   // request polygons with separate holes instead of bridged regions.
-  /** @typedef {{layer?: string, frame?: {x: number, y: number, angle?: number}}} PrimitivePlacement */
+  /** @typedef {{layer?: string, frame?: {x: number, y: number, angle?: number}, preview?: boolean}} PrimitivePlacement */
   /** @typedef {{strokes: {points: number[][], width: number}[], unsupported: number, fallback: string | null, width: number}} PrimitiveStrokes */
   /** @typedef {PrimitiveStrokes & {regions: number[][][]}} BridgedPrimitives */
   /** @typedef {PrimitiveStrokes & {polygons: {outer: number[][], holes: number[][][]}[]}} PolygonPrimitives */
@@ -613,6 +613,12 @@ globalThis.WafflePCBText = (() => {
     const place = q => world(q, f);
     const strokes = l.strokes.map(s => ({points: s.points.map(place), width: s.width ?? l.width}));
     const metadata = {unsupported: l.unsupported, fallback: l.fallback, width: l.width};
+    if (l.pending) metadata.pending = true;
+    if (o.preview) {
+      // The box draw() paints in place of unreadably small glyphs.
+      const b = recordedBounds(item, o.layer, true) || l.box;
+      metadata.preview = rect(b[0], b[1], b[2], b[3]).map(place);
+    }
     const bridge = poly => globalThis.WaffleVectorize.bridge(poly).map(place);
     if (o.keepHoles) {
       const polygons = l.polygons.map(poly => {

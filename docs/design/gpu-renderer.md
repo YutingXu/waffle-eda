@@ -128,7 +128,12 @@ WebGPU when WebKitGTK ships it, or if GPU compute becomes useful, for example:
 
 ### Text layer
 
-canvas.js's `drawBoard` of the objects the 2D engine keeps (parts for their text, labels, keepouts, dimensions) is
+A part's lettering (footprint text, designator and value labels) is retained geometry in its layer's buffers
+([Static geometry](#static-geometry-per-layer-instance-buffers)). The rest of this section covers what the 2D
+engine still paints: text objects, pad captions, keepouts, dimensions, every layer drawn below full opacity, and
+part lettering while its font module is still loading.
+
+canvas.js's `drawBoard` of the objects the 2D engine keeps (labels, keepouts, dimensions) is
 drawn on the view's own 2D canvas, copied into a texture (`texSubImage2D` from the canvas) and composited by the GPU
 in layer order. A layer painted above everything (the active layer in dim and single-layer modes, or an active
 non-copper layer) has its text on the top 2D layer instead, and the text of other layers is in the textures under it.
@@ -140,8 +145,8 @@ non-copper layer) has its text on the top 2D layer instead, and the text of othe
   through-hole copper (connection lines stay above all). The bands needed come from a scan of the text objects'
   layers (`textLayers`); the last band also takes any layer the scan missed. In Board Planning a band above every
   pass carries the tints and the pad text under them.
-- **Selection.** A selected part's reference and footprint text use the selection colour in their layer bands.
-  The top canvas paints its selection rectangle after the copper. In a stable opaque view, selecting or deselecting
+- **Selection.** A selected part's reference and footprint text use the selection colour in their layer, through
+  the instance state. The top canvas paints its selection rectangle after the copper. In a stable opaque view, selecting or deselecting
   text updates the texture rectangle covered by the affected objects. The pixel test compares these updates
   byte-for-byte with a fresh GPU render and checks that the scene geometry stays cached.
 
@@ -161,8 +166,8 @@ non-copper layer) has its text on the top 2D layer instead, and the text of othe
   can show a retained frame and sharpen its text in cancellable row slices. A final task prepares copper coverage
   before the exact composite. The half-scale raster becomes eligible after 250 ms at rest. On the original
   four-layer WKWebView workload, slicing reduced the frame that ended a zoom from about 37 ms to 2 ms.
-- **Glyph rendering.** Designators and pad captions can use system glyphs, whose coverage depends on the native
-  canvas. PCB stroke-font labels and footprint text use vector paths.
+- **Glyph rendering.** Pad captions use system glyphs, whose coverage depends on the native canvas. PCB text
+  objects use vector paths.
 
 ### Top 2D layer
 
@@ -174,8 +179,9 @@ fence, guides, DRC markers and caller overlays, route feel, marquee, measure, pa
 
 ### Static geometry: per-layer instance buffers
 
-Each layer has six buffers: item triangles, segments and blobs, and the same three for parts. Within a pass, part
-geometry draws after item geometry, as in `drawBoard`.
+Each layer has eight buffers: item triangles, segments and blobs, the same three for parts, and triangles and
+segments for part lettering. Within a pass, part geometry draws after item geometry, as in `drawBoard`, and
+lettering after both.
 
 - **Segments** (8 floats an instance): `ax, ay, bx, by, width, minimum width in CSS px, kind, butt`.
   - Tracks, graphics, footprint line art, the board edge and connection lines all use this.
@@ -201,6 +207,21 @@ geometry draws after item geometry, as in `drawBoard`.
     pad-hole colour, then the drill edge for a non-plated hole.
 - **Triangles** (3 floats a vertex): filled footprint bodies (in the board colour, as `drawShape` does) and filled
   graphics. These are small simple polygons, ear-clipped once.
+- **Part lettering.** `WaffleCanvas.partVectorText` returns a part's footprint text and its designator and value
+  labels as the strokes and filled rings `WafflePCBText` lays out, in board coordinates. Strokes become round
+  segments with a 0.8 px minimum width and fills become triangles, owned by the part, so a move, a selection
+  or an edit updates them with the rest of its geometry and a camera move uploads nothing.
+  - Each instance carries the scale at which canvas.js starts to draw that text (2.4 px for a designator, 3.3 px
+    for other labels, 3 px for footprint text). The vertex shader drops it at or below that scale, and a layer
+    whose lettering is all unreadable submits no draw.
+  - Footprint text has a second, faint rectangle that shows only at or below that scale, as `WafflePCBText.draw`
+    paints.
+  - The analytic coverage of these strokes differs slightly from Canvas's on glyphs a few pixels tall.
+  - On the 78,237-item Marble board, a viewport-length pan at 25.5 px/mm in WKWebView on an Apple M6 took a
+    median 32 to 38 ms before and 9 to 14 ms after with every layer opaque, and 36 to 38 ms before and 14 to
+    18 ms after with the bottom layer at half opacity (24 pans a process, several processes per build). The
+    2D engine had spent 21 to 25 ms of each pan stroking 136 labels. The scene holds 296,209 instances
+    against 147,393, building it took 125 ms against 77 ms, and tracked GPU memory fell from 119 MB to 85 MB.
 
 ### Colour, order and opacity are uniforms
 
@@ -626,7 +647,7 @@ Every case is within its budget in both, two runs in a row; robustness checks pa
 | Origin marker above copper | Done (GPU, under copper) |
 | Track joint double-blend below opacity 1 | Done (union pass); overlapping tracks differ, §5.4 |
 | Selected objects' layering | Done (drawn once in their layer, track handles too; pad, via and part boxes above) |
-| Text | Kept on the 2D engine, cached, in bands between GPU passes (§2) |
+| Text | Part lettering is retained geometry. Text objects, pad captions and dimensions stay on the 2D engine, cached, in bands between GPU passes (§2) |
 
 ## 8. What remains
 

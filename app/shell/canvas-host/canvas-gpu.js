@@ -7,8 +7,9 @@
 //   Two canvases. A WebGL2 canvas sits under the 2D canvas (same size, pointer-events off). It draws the
 //     workspace, the line grid, the board area and edge, the origin marker and board-shape handles, poured
 //     copper (with live pour tile patches), tracks, free pads and vias (pad and via stacks, blind and buried
-//     ring colours), custom pads, footprint pads and line art, filled graphics and moving connection lines.
-//     The 2D engine rasterizes text, pad captions, keepouts and dimensions in their actual copper or
+//     ring colours), custom pads, footprint pads and line art, part lettering (footprint text, designator
+//     and value labels), filled graphics and moving connection lines.
+//     The 2D engine rasterizes text objects, pad captions, keepouts and dimensions in their actual copper or
 //     artwork pass. Visible layers with translucent overlaps use the same ordered drawing primitives.
 //     The GPU composites those textures between its layer draws. Settled connection lines, selection
 //     controls and tool previews use the transparent top canvas.
@@ -127,6 +128,9 @@ globalThis.WaffleCanvasGPU = (() => {
   const CLIP = "uniform vec4 u_cam;uniform vec2 u_res;uniform float u_scale;\n" +
     "vec4 clip(vec2 w){vec2 d=vec2(u_cam.w*(w.x-u_cam.x),w.y-u_cam.y)*u_cam.z+u_res*.5;return vec4(d.x/u_res.x*2.-1.,1.-d.y/u_res.y*2.,0.,1.);}\n";
   const KIND = "uniform vec4 u_kinds;float kindAlpha(float k){int i=int(k+.5);return i==1?u_kinds.y:i==2?u_kinds.z:i==3?u_kinds.w:u_kinds.x;}\n";
+  // Vector text (TEXT_KIND + s in the kind slot) is drawn above s CSS px per mm, as canvas.js skips unreadable
+  // lettering; a negated value marks the faint box that stands in for it at or below that scale.
+  const TEXT_KIND = 16;
   // i_st = (state, net colour index): state -1 hidden, 0 normal, 1 selected or lit; index 0 = no net colour.
   function segmentShader(arcs = false) {
     return [HEAD + CLIP + `
@@ -156,9 +160,10 @@ void main(){
   float hw=.5*max(i_w.x,i_w.y*mm/u_scale), m=1.5/u_cam.z, e=hw+m;
   bool far=(gl_VertexID&1)==1; float side=(gl_VertexID&2)==2?1.:-1.;
   float along=i_w.w>.5?(far?len+m:-m):(far?len+e:-e);
-  v_uv=vec2(along,side*e); v_len=len; v_hw=hw; v_st=i_st.x; v_kind=i_w.z; v_butt=i_w.w; v_tint=i_st.y;
+  bool text=i_w.z>=${TEXT_KIND}.;
+  v_uv=vec2(along,side*e); v_len=len; v_hw=hw; v_st=i_st.x; v_kind=text?0.:i_w.z; v_butt=i_w.w; v_tint=i_st.y;
   v_axis=max(abs(t.x),abs(t.y));
-  gl_Position=i_st.x<-.5?vec4(2.,2.,2.,1.):clip(a+t*along+n*side*e);
+  gl_Position=i_st.x<-.5||text&&u_scale<=i_w.z-${TEXT_KIND}.?vec4(2.,2.,2.,1.):clip(a+t*along+n*side*e);
 }`, HEAD + KIND + `
 in vec2 v_uv; flat in float v_len, v_hw, v_st, v_kind, v_butt, v_tint, v_axis;
 ${arcs ? "flat in vec4 v_arc;" : ""}
@@ -273,10 +278,14 @@ void main(){
 }`],
     tri: [HEAD + CLIP + `
 layout(location=0) in vec4 a_p; layout(location=1) in vec2 a_st;
-flat out float v_k, v_st, v_kind;
-void main(){v_k=a_p.z;v_kind=a_p.w;v_st=a_st.x;gl_Position=a_st.x<-.5?vec4(2.,2.,2.,1.):clip(a_p.xy);}`, HEAD + KIND + `
-flat in float v_k, v_st, v_kind; uniform vec3 u_color, u_sel, u_board; uniform float u_alpha; out vec4 o;
-void main(){float a=u_alpha*kindAlpha(v_kind);o=vec4((v_k>.5?u_board:v_st>.5?u_sel:u_color)*a,a);}`],
+flat out float v_k, v_st, v_kind, v_fade;
+void main(){
+  float k=a_p.w, t=abs(k)-${TEXT_KIND}.; bool text=t>=0., box=text&&k<0.;
+  v_k=a_p.z;v_kind=text?0.:k;v_st=a_st.x;v_fade=box?.4:1.;
+  gl_Position=a_st.x<-.5||text&&(u_scale<=t)!=box?vec4(2.,2.,2.,1.):clip(a_p.xy);
+}`, HEAD + KIND + `
+flat in float v_k, v_st, v_kind, v_fade; uniform vec3 u_color, u_sel, u_board; uniform float u_alpha; out vec4 o;
+void main(){float a=u_alpha*v_fade*kindAlpha(v_kind);o=vec4((v_k>.5?u_board:v_st>.5?u_sel:u_color)*a,a);}`],
     fan: [HEAD + CLIP + `
 layout(location=0) in vec2 a_p; void main(){gl_Position=clip(a_p);}`, HEAD + `
 uniform vec4 u_rgba; out vec4 o; void main(){o=u_rgba;}`],
@@ -442,6 +451,8 @@ void main(){
 
   // ------------------------------------------------------------------ scene: objects to instances
   const ITEMS = ["tri", "seg", "blob", "viaMarks"], PARTS = ["ptri", "pseg", "pblob"];
+  // A part's vector text (footprint text, designator and value labels), drawn after its layer's other geometry.
+  const TEXT = ["xtri", "xseg"];
   // Objects the 2D canvas keeps (text, keepouts, dimensions).
   const twoD = i => i.kind === "label" || i.kind === "netlabel" || i.kind === "part" || i.dimension || (i.keepout === true && i.points);
   const marked = i => i.kind === "via" && (i.ipc4761 || i.backdrill);
@@ -453,12 +464,15 @@ void main(){
     {documentId:c.panel?.root.id??c.doc.id,instancePath:[],kind:"item",id};
   const projectedId = (c,owner) => c.panel ? G.WafflePanel.projectedItem(c.panel,owner) :
     owner.kind==="item" && owner.documentId===c.doc.id && !owner.instancePath.length ? owner.id : undefined;
+  // Lettering depends on modules that can load after the first scene.
+  const textModules = () => [G.WafflePCBText, G.WafflePCBTextRich, G.WaffleDesignators];
   function scene(c, geometry) {
     return {id: ++nextScene, cache: c, rev: c.rev, lib: c.lib, defs: c.defs, geometry, geometryRevision: geometry?.revision,
       geometryProvider: G.WaffleResolvedGeometry, layers: new Map(), recs: new Map(), nets: new Map([["", 0]]), netNames: [""],
       prints: mode === "prints" ? new Map(c.prints) : null, edge: buffer("seg"), air: buffer("seg", 2), airRes: null,
       outline: null, docSig: null, stKey: null, stSel: null, fresh: [], two: null, byId: c.byId, built: 0, active: "Top", dep: new Map(), awaitingMarks: null, maxPad: 0,
-      textRev: c.rev, padRev: c.rev, stackDisplay: G.WaffleViaStack?.display, stackEpoch:0, textItems: new Set(), reorder: new Set(), pending: null};
+      textRev: c.rev, padRev: c.rev, stackDisplay: G.WaffleViaStack?.display, stackEpoch:0, textItems: new Set(), reorder: new Set(), pending: null,
+      vectorText: new Set(), textModules: textModules()};
   }
   // A layer bucket; Multi objects with a layer span (blind and buried vias) get a bucket per span, so their
   // visibility and dim ink follow the span (PCB.onLayer with the object) and their ring shows both colours.
@@ -468,14 +482,15 @@ void main(){
     if (!l) {
       const rep = span === layer ? null : {fromLayer: item.fromLayer, toLayer: item.toLayer};
       l = {layer, rep, blind: !!rep && PCB.partialSpan(rep),
-        tri: buffer("tri"), seg: buffer("seg", 1), blob: buffer("blob"), viaMarks: buffer("blob"), ptri: buffer("tri"), pseg: buffer("seg"), pblob: buffer("blob")};
-      for (const name of [...ITEMS, ...PARTS]) l[name].geometry = true;
+        tri: buffer("tri"), seg: buffer("seg", 1), blob: buffer("blob"), viaMarks: buffer("blob"), ptri: buffer("tri"), pseg: buffer("seg"), pblob: buffer("blob"),
+        xtri: buffer("tri"), xseg: buffer("seg")};
+      for (const name of [...ITEMS, ...PARTS, ...TEXT]) l[name].geometry = true;
       S.layers.set(span, l);
     }
     return l;
   }
   const netOf = (S, n) => { if (!n) return 0; let v = S.nets.get(n); if (v == null) { v = S.nets.size; S.nets.set(n, v); S.netNames.push(n); } return v; };
-  function* bufs(S) { for (const l of S.layers.values()) { for (const k of ITEMS) yield l[k]; for (const k of PARTS) yield l[k]; } yield S.edge; yield S.air; }
+  function* bufs(S) { for (const l of S.layers.values()) { for (const k of ITEMS) yield l[k]; for (const k of PARTS) yield l[k]; for (const k of TEXT) yield l[k]; } yield S.edge; yield S.air; }
 
   // The ring a filled shape triangulates. An exact region's cutouts stay open, as in the 2D
   // even-odd fill: each hole joins the ring by a slit to the first edge to its right.
@@ -582,7 +597,7 @@ void main(){
     const id = p => p;
     let dep = false;
     if (i.kind === "part") {
-      const fp = PCB.readDefinition(S.defs,i.def,S.cache.doc)?.footprint;
+      const def = PCB.readDefinition(S.defs,i.def,S.cache.doc), fp = def?.footprint;
       if (!fp) return out;
       const {angle:a,at:tf,mirror} = PCB.footprintPlacement(i);
       for (const group of PCB.footprintLayers(i, fp)) {
@@ -606,6 +621,22 @@ void main(){
           if (stacked(p)) dep = true;
           const local=rad(p.angle);
           pad(l, true, p, p.x, p.y, local, a + (mirror ? -local : local), 3, netOf(S, PCB.padNet(p,i)), tf, mirror);
+        }
+      }
+      // Lettering stays resident with the part. A font that is still loading leaves it to the text bands.
+      const lettering = G.WaffleCanvas?.partVectorText?.(i, def, S.cache.doc);
+      if (lettering) {
+        S.vectorText.add(i.id);
+        for (const t of lettering) {
+          const l = L(S, t.layer), net = netOf(S, t.net), kind = TEXT_KIND + t.minScale;
+          if (!(t.minScale >= l.xseg.textFrom)) l.xseg.textFrom = l.xtri.textFrom = t.minScale;
+          for (const stroke of t.strokes) {
+            const pts = stroke.points;
+            if (pts.length === 1) put(l.xseg, [pts[0][0], pts[0][1], pts[0][0], pts[0][1], stroke.width, .8, kind, 0], net);
+            else segs(l.xseg, pts, false, stroke.width, .8, kind, net, id);
+          }
+          for (const ring of t.regions) if (ring.length > 2) fill(l.xtri, ring, false, kind, net, id);
+          if (t.preview) { l.xtri.textBoxes = true; fill(l.xtri, t.preview, false, -kind, net, id); }
         }
       }
     } else if (twoD(i)) {
@@ -667,7 +698,7 @@ void main(){
   }
   function kill(S, id) {
     const r = S.recs.get(id);
-    S.dep.delete(id); S.awaitingMarks?.delete(id);
+    S.dep.delete(id); S.awaitingMarks?.delete(id); S.vectorText.delete(id);
     if (!r) return;
     for (const [b, s, n] of r) {
       for (let k = s; k < s + n; k++) {
@@ -771,6 +802,13 @@ void main(){
     }
     const providerChanged = S.geometryProvider !== G.WaffleResolvedGeometry ||
       !!c.panel && c.panel.revision!==S.geometryRevision;
+    const modules = textModules();
+    if (modules.some((m, k) => m !== S.textModules[k])) {
+      // A lettering module arrived: the parts' text moves between the text bands and the retained geometry.
+      S.textModules = modules; S.textRev = c.rev;
+      for (const item of S.textItems) if (item.kind === "part" && c.byId.get(item.id) === item) replace(S, item);
+      reorder(S);
+    }
     if (S.rev === c.rev && S.active === active && !stackChanged && !providerChanged && S.transient === transient) return S;
     const t = now();
     let n = 0, ink = null;
@@ -1933,11 +1971,13 @@ void main(){
     return plan.bandOrders;
   }
   // The layers drawBoard paints text-layer objects on: their own layer for labels, keepouts and dimensions; for parts,
-  // the footprint layers with text, the overlay (designator) and the source labels' layers.
-  function textLayers(doc, defs, items) {
+  // the footprint layers with text, the overlay (designator) and the source labels' layers. A part whose
+  // lettering is retained geometry (retained: their ids) needs no band for it.
+  function textLayers(doc, defs, items, retained) {
     const out = new Set();
     for (const i of items) {
       if (i.kind !== "part") { out.add(boardLayer(i)); continue; }
+      if (retained?.has(i.id)) continue;
       const def = PCB.readDefinition(defs,i.def,doc);
       if (!def?.footprint) continue;
       for (const g of PCB.footprintLayers(i, def.footprint)) if (g.shapes.some(x => x.kind === "text")) out.add(g.layer);
@@ -2290,6 +2330,10 @@ void main(){
       tris(l.ptri, ink, base);
       if (base < 1) unionSegs(l.pseg, ink, base, {}); else segs(l.pseg, ink, base);
       blobs(l.pblob, ink, base, l);
+      // Lettering below its smallest readable size submits nothing (its boxes aside).
+      const readable = scale > l.xseg.textFrom;
+      if (readable || l.xtri.textBoxes) tris(l.xtri, ink, base);
+      if (readable) { if (base < 1) unionSegs(l.xseg, ink, base, {}); else segs(l.xseg, ink, base); }
     });
     textUpTo(Infinity);
     if (showWires && moving) {
@@ -2547,13 +2591,13 @@ void main(){
       !prior && verifiedFloor != null && verifiedFloor === cached?.verifiedFloor && verifiedLibrary === cached.verifiedLibrary;
     let textLayersInView;
     if (sameVersion && cached.store === store && cached.doc === doc && cached.defs === defs &&
-        cached.items === V.items && cached.labelLayer === labelLayer) {
+        cached.items === V.items && cached.labelLayer === labelLayer && cached.modules === S.textModules) {
       textLayersInView = cached.layers;
     } else {
       if (owner) owner.layerScan = null;
-      textLayersInView = textLayers(doc, defs, V.items);
+      textLayersInView = textLayers(doc, defs, V.items, S.vectorText);
       if (owner && (version || verifiedFloor != null)) owner.layerScan = {version, verifiedFloor, verifiedLibrary,
-        store, doc, defs, items: V.items, labelLayer, layers: textLayersInView};
+        store, doc, defs, items: V.items, labelLayer, modules: S.textModules, layers: textLayersInView};
     }
     const textOrders = [...textLayersInView].filter(l => !(V.top && l === V.active));
     const orderedBands = new Set(Array.from(exact, nextOf));
@@ -2600,7 +2644,7 @@ void main(){
     while (bands.length > need.length) { gl.deleteTexture(bands.pop().tex); st.checkMemory = true; }
     if (T.w !== W || T.h !== H) { releaseTextBands(st, T); bands.length = 0; T.w = W; T.h = H; }
     const g = T.ctx, o = I.worldToScreen([0, 0]);
-    const textOptions = {...o3, skipPartBoxes: true, gpu: i => !twoD(i)};
+    const textOptions = {...o3, skipPartBoxes: true, gpu: i => !twoD(i), gpuText: i => !!S.vectorText?.has(i.id)};
     const freshRows = !!job || fresh && !planning;
     let prepared;
     if ((freshRows || !area && !local && need.length > 1) && !exact.size && I.collectBoardLayers &&
@@ -3023,7 +3067,7 @@ void main(){
       const t = now(); drew = true;
       const gone = V.items ? null : new Set(goneIds(opts));
       const items = V.items || I.query(doc, defs, viewport).filter(i => twoD(i) && !gone.has(i.id));
-      I.drawBoard(ctx, items, doc, defs, scale, {...V.o2, layerMode: "single", skipPartBoxes: true, gpu: i => !twoD(i)}, null, viewport, null);
+      I.drawBoard(ctx, items, doc, defs, scale, {...V.o2, layerMode: "single", skipPartBoxes: true, gpu: i => !twoD(i), gpuText: i => !!S.vectorText?.has(i.id)}, null, viewport, null);
       st.stats.acc.board += now() - t;
     }
     // Selection boxes above the layered geometry. Text and track handles stay with their layers.
