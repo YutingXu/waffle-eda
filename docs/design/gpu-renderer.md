@@ -128,10 +128,11 @@ WebGPU when WebKitGTK ships it, or if GPU compute becomes useful, for example:
 
 ### Text layer
 
-A part's lettering (footprint text, designator and value labels) and pad captions are retained geometry in
-their layer's buffers ([Static geometry](#static-geometry-per-layer-instance-buffers)). The rest of this section
-covers what the 2D engine still paints: text objects, keepouts, dimensions, every layer drawn below full
-opacity, and part lettering while its font module is still loading.
+Lettering (text objects, footprint text, designator and value labels) and pad captions are retained geometry
+in their layer's buffers ([Static geometry](#static-geometry-per-layer-instance-buffers)). The rest of this
+section covers what the 2D engine still paints: keepouts, dimensions, every layer drawn below full opacity, and
+lettering while its font module is still loading. A view with none of these plans no text texture, and its idle
+job after a gesture goes straight to pour coverage.
 
 canvas.js's `drawBoard` of the objects the 2D engine keeps (labels, keepouts, dimensions) is
 drawn on the view's own 2D canvas, copied into a texture (`texSubImage2D` from the canvas) and composited by the GPU
@@ -224,10 +225,11 @@ triangles and segments for part lettering. Within a pass, part geometry draws af
     2D engine's captions in the text bands.
   - **Look.** The glyphs follow the font's true outline. macOS thickens small system text, so small captions
     are slightly thinner than the 2D engine's.
-- **Part lettering.** `WaffleCanvas.partVectorText` returns a part's footprint text and its designator and value
-  labels as the strokes and filled rings `WafflePCBText` lays out, in board coordinates. Strokes become round
-  segments with a 0.8 px minimum width and fills become triangles, owned by the part, so a move, a selection
-  or an edit updates them with the rest of its geometry and a camera move uploads nothing.
+- **Lettering.** `WaffleCanvas.partVectorText` returns a part's footprint text and its designator and value
+  labels, and `itemVectorText` a text object's, as the strokes and filled rings `WafflePCBText` lays out, in
+  board coordinates. Strokes become round segments with a 0.8 px minimum width and fills become triangles,
+  owned by the part or the text object, so a move, a selection or an edit updates them with the rest of its
+  geometry and a camera move uploads nothing. A selected text object's box is drawn on the top layer.
   - Each instance carries the scale at which canvas.js starts to draw that text (2.4 px for a designator, 3.3 px
     for other labels, 3 px for footprint text). The vertex shader drops it at or below that scale, and a layer
     whose lettering is all unreadable submits no draw.
@@ -235,10 +237,11 @@ triangles and segments for part lettering. Within a pass, part geometry draws af
     paints.
   - The analytic coverage of these strokes differs slightly from Canvas's on glyphs a few pixels tall.
   - On the 78,237-item Marble board, a viewport-length pan at 25.5 px/mm in WKWebView on an Apple M6 took a
-    median 32 to 38 ms before and 9 to 14 ms after with every layer opaque, and 36 to 38 ms before and 14 to
-    18 ms after with the bottom layer at half opacity (24 pans a process, several processes per build). The
-    2D engine had spent 21 to 25 ms of each pan stroking 136 labels. The scene holds 296,209 instances
-    against 147,393, building it took 125 ms against 77 ms, and tracked GPU memory fell from 119 MB to 85 MB.
+    median 31 to 38 ms with the 2D engine painting lettering and captions, of which 21 to 25 ms was stroking
+    136 labels. With lettering and captions retained it takes 0 to 1 ms with every layer opaque and uploads
+    nothing, and 8 to 9 ms with the bottom layer at half opacity (24 pans a process, two processes). The
+    scene holds 400,502 instances against 147,393, building it took about 100 to 125 ms against 77 ms in an
+    idle callback, and tracked GPU memory fell from 119 MB to 52 MB.
 
 ### Colour, order and opacity are uniforms
 
@@ -664,7 +667,7 @@ Every case is within its budget in both, two runs in a row; robustness checks pa
 | Origin marker above copper | Done (GPU, under copper) |
 | Track joint double-blend below opacity 1 | Done (union pass); overlapping tracks differ, §5.4 |
 | Selected objects' layering | Done (drawn once in their layer, track handles too; pad, via and part boxes above) |
-| Text | Part lettering and pad captions are retained geometry. Text objects and dimensions stay on the 2D engine, cached, in bands between GPU passes (§2) |
+| Text | Lettering (text objects and part text) and pad captions are retained geometry. Dimensions and keepouts stay on the 2D engine, cached, in bands between GPU passes (§2) |
 
 ## 8. What remains
 

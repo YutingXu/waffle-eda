@@ -273,7 +273,7 @@ function probeGpuStrokes(GPU, PCB, doc) {
 
 globalThis.waffleGpuPixels = async function (o = {}) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  const lifecycle = {contextLost, powerVisibility, memoryCap, viewportResources, hidden, parked, splitPane, layoutResize, gridCapacity, emptyTextBands, padCaptionBounds, padCaptions, emptyBandPan, partLettering, panStripUpload, drcMarkerPan, earlySettle, zoomOutGesture, zoomOutMemory, zoomOutFailure, terminalOverlay, pourCoverageBounds, pourCoverageLod};
+  const lifecycle = {contextLost, powerVisibility, memoryCap, viewportResources, hidden, parked, splitPane, layoutResize, gridCapacity, emptyTextBands, padCaptionBounds, padCaptions, emptyBandPan, partLettering, textObjects, panStripUpload, drcMarkerPan, earlySettle, zoomOutGesture, zoomOutMemory, zoomOutFailure, terminalOverlay, pourCoverageBounds, pourCoverageLod};
   const selected = o.robustness && new Set(o.robustness);
   if (selected) for (const name of selected) {
     if (!Object.hasOwn(lifecycle,name)) throw new Error("Unknown GPU robustness check: " + name);
@@ -653,7 +653,9 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       const diff = differentBytes(actual, fresh);
       results[name] = {differentBytes: diff, builds: retained.builds - builds, upload: retained.frameUpload, textUpload: retained.textUpload, dead: retained.dead};
       if (before) results[name].visualChange = differentBytes(before, actual);
-      const localText = !before || results[name].visualChange > 0 && retained.textUpload > 0 && retained.textUpload < actual.length;
+      // Selecting retained lettering uploads its instance states. Text the 2D engine keeps uploads its rectangle.
+      const localText = !before || results[name].visualChange > 0 &&
+        (retained.textUpload ? retained.textUpload < actual.length : retained.frameUpload > 0 && retained.frameUpload < 4096);
       if (diff || builds !== retained.builds || !localText) out.failures.push("retained edit " + name + ": " + JSON.stringify(results[name]));
       return actual;
     };
@@ -1395,7 +1397,11 @@ globalThis.waffleGpuPixels = async function (o = {}) {
     // Keep this diagnostic's repeated readbacks on one Canvas2D raster backend.
     canvas.getContext("2d",{willReadFrequently:true});
     const board = Waffle.sheet("pcb", "Ordered text bands"), view = WaffleCanvas.create(canvas), I = view.internals();
-    // Text objects use the text bands. A part's own lettering is retained geometry (partLettering below).
+    // Lettering is retained geometry (partLettering below). These bands are what the 2D engine uses for
+    // text while its font modules load: the fault keeps this view's text there.
+    const priorFault = globalThis.__waffleGpuFault;
+    globalThis.__waffleGpuFault = "text2D";
+    const restoreFault = () => { if (priorFault === undefined) delete globalThis.__waffleGpuFault; else globalThis.__waffleGpuFault = priorFault; };
     const track = {id:"band-track",kind:"track",layer:"Top",width:.4,points:[[-4,4],[4,4]]};
     const visible = {id:"band-text",kind:"label",layer:"Top",x:0,y:0,text:"Occupied",size:1.2,width:.13};
     const moved = {id:"band-moved",kind:"label",layer:"Mechanical 15",x:35,y:-2,text:"Refill",size:1.3,width:.16,angle:37,align:"center"};
@@ -1407,7 +1413,7 @@ globalThis.waffleGpuPixels = async function (o = {}) {
     view.restoreCamera({cx:0,cy:0,scale:18,referenceScale:18});
     view.render(board,defs,{...opts,hidden:new Set(["Top","Mechanical 15"])});
     const gl = canvas.previousElementSibling?.getContext("webgl2");
-    if (!gl) { view.dispose(); stage.remove(); failLifecycle("emptyTextBands", "no GPU drawing context"); return; }
+    if (!gl) { view.dispose(); stage.remove(); restoreFault(); failLifecycle("emptyTextBands", "no GPU drawing context"); return; }
     const upload = gl.texSubImage2D, ctx2d = canvas.getContext("2d");
     let uploads = [];
     gl.texSubImage2D = function (...args) {
@@ -1457,7 +1463,7 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       else okLifecycle("emptyTextBands", "edge ink restored, deleting the final artwork released its textures, restoring it matched");
     } finally {
       gl.texSubImage2D = upload;
-      view.dispose(); stage.remove();
+      view.dispose(); stage.remove(); restoreFault();
     }
   }
 
@@ -1789,6 +1795,44 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       out.partLettering = {textures,bytes,retained:!!moving && moving === settled,shown,hiddenSmall};
       if (textures || bytes || !moving || moving !== settled || !shown || !hiddenSmall) failLifecycle(key,JSON.stringify(out.partLettering));
       else okLifecycle(key,"a pan to a part's text uploads no texture, matches the settled frame, and hides an unreadable designator");
+    } catch (error) { failLifecycle(key,String(error?.message || error)); }
+    finally { view.dispose(); canvas.remove(); }
+  }
+
+  // A text object is retained like a part's lettering: no texture when a pan reaches it, the selection
+  // colour and box when selected, and its faint stand-in box when too small to read.
+  async function textObjects() {
+    const key = "textObjects";
+    await WaffleLazy.need("WafflePCBText");
+    const canvas = document.createElement("canvas");
+    canvas.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;width:324px;height:240px";
+    document.body.append(canvas);
+    const view = WaffleCanvas.create(canvas), I = view.internals(), board = Waffle.sheet("pcb", "Text objects"), defs = new Map();
+    board.items = [{id:"note-track",kind:"track",layer:"Top",width:.4,points:[[-4,4],[4,4]]},
+      {id:"note",kind:"label",layer:"Silk",x:30,y:0,text:"NOTE",size:1.2,width:.13}];
+    const opts = {editorPane:true,grid:false,origin:false,showUnrouted:false,netNames:false};
+    const frame = () => GPU().composite(I)?.toDataURL();
+    const exact = (camera, extra) => { view.restoreCamera(camera); view.render(board,defs,{...opts,noReuse:true,...extra}); return frame(); };
+    try {
+      exact({cx:0,cy:0,scale:18,referenceScale:18});
+      const gl = canvas.previousElementSibling?.getContext("webgl2");
+      if (!gl) throw Error("no GPU drawing context");
+      const upload = gl.texSubImage2D;
+      let textures = 0, moving;
+      gl.texSubImage2D = function (...args) {
+        if (args.at(-1) === canvas || args.at(-1) instanceof ImageData) textures++;
+        return upload.apply(this,args);
+      };
+      try { view.pan(-540,0); view.moving(); view.render(board,defs,opts); moving = frame(); }
+      finally { gl.texSubImage2D = upload; }
+      const at = view.camera(), settled = exact(at), hidden = {hidden:new Set(["Silk"])};
+      const shown = settled !== exact(at,hidden);
+      const selected = exact(at,{selected:"note"}) !== settled;
+      // 1.2 mm at 2 px/mm is under the 3 px limit: the faint box stands in for the glyphs.
+      const far = {...at,scale:2,referenceScale:2}, boxed = exact(far) !== exact(far,hidden);
+      out.textObjects = {textures,retained:!!moving && moving === settled,shown,selected,boxed};
+      if (textures || !moving || moving !== settled || !shown || !selected || !boxed) failLifecycle(key,JSON.stringify(out.textObjects));
+      else okLifecycle(key,"a pan to a text object uploads no texture and matches the settled frame; selection and the small-text box show");
     } catch (error) { failLifecycle(key,String(error?.message || error)); }
     finally { view.dispose(); canvas.remove(); }
   }
@@ -2267,7 +2311,9 @@ function gpuEmptyBandPan(GPU) {
   document.body.append(canvas);
   canvas.getContext("2d", {willReadFrequently:true});
   const view = WaffleCanvas.create(canvas), I = view.internals(), board = Waffle.sheet("pcb", "Empty band during pan");
-  // Text objects: a part's own lettering is retained geometry and never enters a band.
+  // The 2D engine's text bands, which hold text while its font modules load (fault text2D).
+  const priorFault = globalThis.__waffleGpuFault;
+  globalThis.__waffleGpuFault = "text2D";
   const visible = {id:"pan-text",kind:"label",layer:"Top",x:0,y:0,text:"A",size:1.2,width:.13};
   const outside = {id:"pan-outside",kind:"label",layer:"Mechanical 15",x:35,y:-2,text:"Refill",size:1.3,width:.16,angle:37,align:"center"};
   const defs = new Map();
@@ -2321,7 +2367,10 @@ function gpuEmptyBandPan(GPU) {
         return {...result,refilled,restored,clearedInk,beforeRefill,afterRefill,jumpBytes,jumpMatches,validJump};
       } finally { gl.clearBufferfv = clear; }
     } finally { gl.texStorage2D = texStorage; gl.texSubImage2D = texUpload; }
-  } finally { view.dispose(); canvas.remove(); }
+  } finally {
+    view.dispose(); canvas.remove();
+    if (priorFault === undefined) delete globalThis.__waffleGpuFault; else globalThis.__waffleGpuFault = priorFault;
+  }
 }
 
 // Wheel motion ends before the exact-camera timer. A repaint in that window
@@ -2380,6 +2429,9 @@ function gpuEarlySettle(GPU) {
 // area at once and scales it, so an 8x zoom out needs about one build per halving of the scale.
 // mode "cap": a memory cap with room for the exact frame but not for wider bands. "throw": the build fails.
 function gpuZoomOutGesture(GPU, mode = "") {
+  // Wider layers are text bands: keep this view's text with the 2D engine (fault text2D).
+  const priorFault = globalThis.__waffleGpuFault;
+  globalThis.__waffleGpuFault = "text2D";
   const canvas = document.createElement("canvas");
   canvas.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;width:320px;height:200px";
   document.body.append(canvas);
@@ -2431,6 +2483,7 @@ function gpuZoomOutGesture(GPU, mode = "") {
       exactInk, unmatched:+(unmatched / ((w - 2) * (h - 2))).toFixed(4)};
   } finally {
     view.dispose(); canvas.remove();
+    if (priorFault === undefined) delete globalThis.__waffleGpuFault; else globalThis.__waffleGpuFault = priorFault;
   }
 }
 

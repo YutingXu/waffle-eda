@@ -7,9 +7,9 @@
 //   Two canvases. A WebGL2 canvas sits under the 2D canvas (same size, pointer-events off). It draws the
 //     workspace, the line grid, the board area and edge, the origin marker and board-shape handles, poured
 //     copper (with live pour tile patches), tracks, free pads and vias (pad and via stacks, blind and buried
-//     ring colours), custom pads, footprint pads and line art, pad captions, part lettering (footprint
-//     text, designator and value labels), filled graphics and moving connection lines.
-//     The 2D engine rasterizes text objects, keepouts and dimensions in their actual copper or
+//     ring colours), custom pads, footprint pads and line art, pad captions, lettering (text objects,
+//     footprint text, designator and value labels), filled graphics and moving connection lines.
+//     The 2D engine rasterizes keepouts and dimensions in their actual copper or
 //     artwork pass. Visible layers with translucent overlaps use the same ordered drawing primitives.
 //     The GPU composites those textures between its layer draws. Settled connection lines, selection
 //     controls and tool previews use the transparent top canvas.
@@ -594,7 +594,7 @@ void main(){
 
   // ------------------------------------------------------------------ scene: objects to instances
   const ITEMS = ["tri", "seg", "blob", "viaMarks"], PARTS = ["ptri", "pseg", "pblob"];
-  // A part's vector text (footprint text, designator and value labels), drawn after its layer's other geometry.
+  // Vector text (text objects, footprint text, designator and value labels), drawn after its layer's other geometry.
   const TEXT = ["xtri", "xseg"];
   // Pad captions (number and net name), drawn after the layer's lands and under its lettering.
   const CAPTIONS = ["cap"];
@@ -619,7 +619,7 @@ void main(){
       prints: mode === "prints" ? new Map(c.prints) : null, edge: buffer("seg"), air: buffer("seg", 2), airRes: null,
       outline: null, docSig: null, stKey: null, stSel: null, fresh: [], two: null, byId: c.byId, built: 0, active: "Top", dep: new Map(), awaitingMarks: null, maxPad: 0,
       textRev: c.rev, padRev: c.rev, stackDisplay: G.WaffleViaStack?.display, stackEpoch:0, textItems: new Set(), reorder: new Set(), pending: null,
-      vectorText: new Set(), plainParts: new Set(), textModules: textModules(),
+      vectorText: new Set(), plainParts: new Set(), textBoxes: new Map(), textModules: textModules(),
       // Captions are glyph instances where the page can rasterize the caption font, else the 2D engine's.
       // (Fault "captions2D" keeps them there, for the tests of that path.)
       captions: !fault("captions2D") && !!glyphCell(600, "0"), captionNets};
@@ -747,6 +747,21 @@ void main(){
       put(parts ? l.pblob : l.blob, [...tf([x, y]), w / 2, h / 2, angle, code, code === 2 ? g.r : g.t, kind, drill, holeKind, 0, npth], net);
     };
     const id = p => p;
+    // Lettering (WaffleCanvas.partVectorText, itemVectorText) as segments and triangles in its layers' text buffers.
+    const letters = lettering => {
+      S.vectorText.add(i.id);
+      for (const t of lettering) {
+        const l = L(S, t.layer), net = netOf(S, t.net), kind = TEXT_KIND + t.minScale;
+        if (!(t.minScale >= l.xseg.textFrom)) l.xseg.textFrom = l.xtri.textFrom = t.minScale;
+        for (const stroke of t.strokes) {
+          const pts = stroke.points;
+          if (pts.length === 1) put(l.xseg, [pts[0][0], pts[0][1], pts[0][0], pts[0][1], stroke.width, .8, kind, 0], net);
+          else segs(l.xseg, pts, false, stroke.width, .8, kind, net, id);
+        }
+        for (const ring of t.regions) if (ring.length > 2) fill(l.xtri, ring, false, kind, net, id);
+        if (t.preview) { l.xtri.textBoxes = true; fill(l.xtri, t.preview, false, -kind, net, id); }
+      }
+    };
     // After the lands, so an object's slots stay in a few runs.
     const captions = parent => {
       for (let n = 0; n < captioned.length; n += 4) {
@@ -785,24 +800,19 @@ void main(){
       }
       captions(i);
       // Lettering stays resident with the part. A font that is still loading leaves it to the text bands.
-      const lettering = G.WaffleCanvas?.partVectorText?.(i, def, S.cache.doc);
+      const lettering = fault("text2D") ? null : G.WaffleCanvas?.partVectorText?.(i, def, S.cache.doc);
       if (lettering) {
-        S.vectorText.add(i.id);
+        letters(lettering);
         // With its lettering here, only a part's cutouts and keepouts are left for the 2D engine.
         if (!PCB.footprintLayers(i, fp).some(group => group.shapes.some(shape => shape.cutout || shape.keepout))) S.plainParts.add(i.id);
-        for (const t of lettering) {
-          const l = L(S, t.layer), net = netOf(S, t.net), kind = TEXT_KIND + t.minScale;
-          if (!(t.minScale >= l.xseg.textFrom)) l.xseg.textFrom = l.xtri.textFrom = t.minScale;
-          for (const stroke of t.strokes) {
-            const pts = stroke.points;
-            if (pts.length === 1) put(l.xseg, [pts[0][0], pts[0][1], pts[0][0], pts[0][1], stroke.width, .8, kind, 0], net);
-            else segs(l.xseg, pts, false, stroke.width, .8, kind, net, id);
-          }
-          for (const ring of t.regions) if (ring.length > 2) fill(l.xtri, ring, false, kind, net, id);
-          if (t.preview) { l.xtri.textBoxes = true; fill(l.xtri, t.preview, false, -kind, net, id); }
-        }
       }
     } else if (twoD(i)) {
+      // A text object's lettering is retained like a part's. Its selection box goes on the overlay.
+      const lettering = i.kind === "label" && !fault("text2D") ? G.WaffleCanvas?.itemVectorText?.(i, S.cache.doc) : null;
+      if (lettering) {
+        letters(lettering); S.plainParts.add(i.id);
+        if (lettering[0]?.box) S.textBoxes.set(i.id, lettering[0].box);
+      }
       return out;
     } else if (i.kind === "track" && geometry) {
       const owner = geometry.owner(sourceOwner(S.cache,i.id));
@@ -862,7 +872,7 @@ void main(){
   }
   function kill(S, id) {
     const r = S.recs.get(id);
-    S.dep.delete(id); S.awaitingMarks?.delete(id); S.vectorText.delete(id); S.plainParts.delete(id);
+    S.dep.delete(id); S.awaitingMarks?.delete(id); S.vectorText.delete(id); S.plainParts.delete(id); S.textBoxes.delete(id);
     if (!r) return;
     for (const [b, s, n] of r) {
       for (let k = s; k < s + n; k++) {
@@ -973,7 +983,7 @@ void main(){
     if (modules.some((m, k) => m !== S.textModules[k])) {
       // A lettering module arrived: the parts' text moves between the text bands and the retained geometry.
       S.textModules = modules; S.textRev = c.rev;
-      for (const item of S.textItems) if (item.kind === "part" && c.byId.get(item.id) === item) replace(S, item);
+      for (const item of S.textItems) if ((item.kind === "part" || item.kind === "label") && c.byId.get(item.id) === item) replace(S, item);
       reorder(S);
     }
     if (S.rev === c.rev && S.active === active && !stackChanged && !providerChanged && S.transient === transient) return S;
@@ -2145,8 +2155,8 @@ void main(){
   function textLayers(doc, defs, items, retained) {
     const out = new Set();
     for (const i of items) {
-      if (i.kind !== "part") { out.add(boardLayer(i)); continue; }
       if (retained?.has(i.id)) continue;
+      if (i.kind !== "part") { out.add(boardLayer(i)); continue; }
       const def = PCB.readDefinition(defs,i.def,doc);
       if (!def?.footprint) continue;
       for (const g of PCB.footprintLayers(i, def.footprint)) if (g.shapes.some(x => x.kind === "text")) out.add(g.layer);
@@ -2833,7 +2843,7 @@ void main(){
     while (bands.length > need.length) { gl.deleteTexture(bands.pop().tex); st.checkMemory = true; }
     if (T.w !== W || T.h !== H) { releaseTextBands(st, T); bands.length = 0; T.w = W; T.h = H; }
     const g = T.ctx, o = I.worldToScreen([0, 0]);
-    const textOptions = {...o3, skipPartBoxes: true, gpu: i => !twoD(i), gpuText: i => !!S.vectorText?.has(i.id)};
+    const textOptions = {...o3, skipPartBoxes: true, gpu: i => !twoD(i) || i.kind === "label" && !!S.vectorText?.has(i.id), gpuText: i => !!S.vectorText?.has(i.id)};
     const freshRows = !!job || fresh && !planning;
     let prepared;
     if ((freshRows || !area && !local && need.length > 1) && !exact.size && I.collectBoardLayers &&
@@ -3208,10 +3218,12 @@ void main(){
         }
       }
       job.estimate = phase === 1 ? 1 : h && job.y < H ? Math.max(.25, ms * Math.min(job.rows, H - job.y) / h) : SLICE_MS;
+      // A view with no text for the 2D engine still prepares its pour coverage before the exact frame.
+      if (!T && own && !done1 && phase > 1 && !job.empty) { job.empty = true; job.y = H; queue(); return; }
       if (T && (job.y < H || own && !done1)) { queue(); return; }
       st[name] = null;
       if (own && job.detached) { job.T.canvas = target; job.T.ctx = keep; }
-      try { done(T ? job.T : null, job.V, foreground); }
+      try { done(T && !job.empty ? job.T : null, job.V, foreground); }
       finally { releaseCanvas(job, "copy"); }
       if (!memory(I, st, doc)) repaint(I);
       else queueDriverMemoryProbe(I, st, doc);
@@ -3256,7 +3268,7 @@ void main(){
       const t = now(); drew = true;
       const gone = V.items ? null : new Set(goneIds(opts));
       const items = V.items || I.query(doc, defs, viewport).filter(i => twoD(i) && !gone.has(i.id));
-      I.drawBoard(ctx, items, doc, defs, scale, {...V.o2, layerMode: "single", skipPartBoxes: true, gpu: i => !twoD(i), gpuText: i => !!S.vectorText?.has(i.id)}, null, viewport, null);
+      I.drawBoard(ctx, items, doc, defs, scale, {...V.o2, layerMode: "single", skipPartBoxes: true, gpu: i => !twoD(i) || i.kind === "label" && !!S.vectorText?.has(i.id), gpuText: i => !!S.vectorText?.has(i.id)}, null, viewport, null);
       st.stats.acc.board += now() - t;
     }
     // Selection boxes above the layered geometry. Text and track handles stay with their layers.
@@ -3267,9 +3279,11 @@ void main(){
       for (const id of chosen) {
         const i = byId.get(id);
         if (i?.kind === "part") { parts.push(i); continue; }
-        if (!i || twoD(i) || !PCB.visible(boardLayer(i), i, opts)) continue;
-        if (i.kind === "via" || i.kind === "pad") {
-          const b = G.Waffle.bounds(G.Waffle.itemPoints(i, null, "pcb")), pad = 2 / scale;
+        // On an ordered 2D layer the text and its box are painted in the band.
+        const lettered = i && !text?.exact?.has(boardLayer(i)) && S.textBoxes?.get(id);
+        if (!i || twoD(i) && !lettered || !PCB.visible(boardLayer(i), i, opts)) continue;
+        if (lettered || i.kind === "via" || i.kind === "pad") {
+          const b = lettered || G.Waffle.bounds(G.Waffle.itemPoints(i, null, "pcb")), pad = 2 / scale;
           if (!b) continue;
           drew = true;
           ctx.save(); ctx.globalAlpha *= .7; ctx.strokeStyle = PCB.system.selection; ctx.lineWidth = 1 / scale;
@@ -3890,7 +3904,7 @@ void main(){
           }
           // A deadline can expire during input. Wait for a real idle interval.
           if (deadline?.didTimeout) { queue(); return; }
-          try { const s = state(I, choice); if (s) update(s, I.sync(doc, defs), opts.layer || "Top", !!opts.transientGeometry); } catch {}
+          try { const s = state(I, choice); if (s) update(s, I.sync(doc, defs), opts.layer || "Top", !!opts.transientGeometry, opts.netNames !== false); } catch {}
           repaint(I);
         };
         queue();

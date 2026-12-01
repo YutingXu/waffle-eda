@@ -798,6 +798,17 @@ globalThis.WaffleCanvas = (() => {
     }
     return pending?null:out;
   }
+  // A text object's lettering in the same form, with the box its selection outlines. Null while the text
+  // module or a font is still loading.
+  function itemVectorText(i,doc){
+    if(!T || i.kind!=="label")return null;
+    const text=boardText(i,doc), layer=boardLayer(i);
+    if(!text.text)return [];
+    const ink=T.toPrimitives(text,{layer,preview:true});
+    if(ink.pending)return null;
+    const size=text.size>0?text.size:.75;
+    return [{layer,net:i.net,minScale:3/size,strokes:ink.strokes,regions:ink.regions,preview:ink.preview,box:T.hitBox(text)}];
+  }
   function drawingOrder(item) {
     if(globalThis.WaffleMarkup?.kind(item))return 5;
     if(item.kind==="sheetsymbol"||item.kind==="textframe"||item.kind==="image")return 0;
@@ -2398,7 +2409,7 @@ globalThis.WaffleCanvas = (() => {
   }
   // Cropped schematic previews share the editor's exact artwork and culling bounds.
   const schematicArtwork = {box:objectBox, order:drawingOrder, draw:drawItem, prepare:syncPaintGeometry};
-  return {create,preview,resizeBacking,webKitGTK,referencePositions,partBox,partTextDistance,boardText,partVectorText,monoFont,lightInk:light,schematicArtwork,artBounds,needsBoardBatches,canContact,routingLayers,tint,eachGridLine,edited(libraryPossible=true){
+  return {create,preview,resizeBacking,webKitGTK,referencePositions,partBox,partTextDistance,boardText,partVectorText,itemVectorText,monoFont,lightInk:light,schematicArtwork,artBounds,needsBoardBatches,canContact,routingLayers,tint,eachGridLine,edited(libraryPossible=true){
     editEpoch++;
     if(libraryPossible && globalThis.WaffleUndoStore?.unrecorded?.())pendingGeometry++;
   }};

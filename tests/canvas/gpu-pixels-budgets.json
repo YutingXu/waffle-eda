@@ -2697,7 +2697,7 @@
   },
   "demo.kicad_pcb.fit.base": {
    "interiorPx": 6,
-   "edgeMean": 0.47,
+   "edgeMean": 0.68,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2736,7 +2736,7 @@
   },
   "demo.kicad_pcb.fit.flipped": {
    "interiorPx": 6,
-   "edgeMean": 0.47,
+   "edgeMean": 0.68,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2762,7 +2762,7 @@
   },
   "demo.kicad_pcb.fit.highlight": {
    "interiorPx": 6,
-   "edgeMean": 0.47,
+   "edgeMean": 0.69,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2775,7 +2775,7 @@
   },
   "demo.kicad_pcb.fit.light": {
    "interiorPx": 6,
-   "edgeMean": 0.47,
+   "edgeMean": 0.7,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
