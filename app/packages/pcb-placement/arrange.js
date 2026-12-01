@@ -88,13 +88,14 @@ globalThis.WaffleArrange = (() => {
     const t0 = now();
     if (!doc || doc.kind !== "pcb") throw Error("Open a board layout to arrange components.");
     const D = defsOf(defs, o.project), gap = Number.isFinite(o.gap) ? Math.max(0, o.gap) : 0.5;
-    // o.polygon (a room) takes the board outline's place, without its cutouts.
+    // o.polygon (a room) is a further limit: inside it and inside the board, clear of the board's cutouts.
     const poly = Array.isArray(o.polygon) && o.polygon.length >= 3 ? o.polygon.map(p => [+p[0], +p[1]]) : null;
-    const outline = poly || outlineOf(doc), rect = !poly && Array.isArray(o.region) ? [Math.min(o.region[0], o.region[2]), Math.min(o.region[1], o.region[3]), Math.max(o.region[0], o.region[2]), Math.max(o.region[1], o.region[3])] : null;
-    if (!rect && !outline) throw Error("Set the board shape first (Design › Board Shape), or use Arrange Within Rectangle.");
+    const outline = outlineOf(doc), rect = !poly && Array.isArray(o.region) ? [Math.min(o.region[0], o.region[2]), Math.min(o.region[1], o.region[3]), Math.max(o.region[0], o.region[2]), Math.max(o.region[1], o.region[3])] : null;
+    if (!rect && !poly && !outline) throw Error("Set the board shape first (Design › Board Shape), or use Arrange Within Rectangle.");
     if (rect && (rect[2] - rect[0] < 0.5 || rect[3] - rect[1] < 0.5)) throw Error("The rectangle is too small.");
+    // margin: from the room's edge (default 0) or the board's (default 0.5, also the board edge's margin in a room).
     const margin = Number.isFinite(o.margin) ? Math.max(0, o.margin) : rect || poly ? 0 : 0.5;
-    const region = rect || bbox(outline);
+    const region = rect || bbox(poly || outline);
     const want = new Set(o.ids || unplaced(doc, D));
     const parts = doc.items.filter(i => i.kind === "part" && want.has(i.id) && i.locked !== true && D.get(i.def)?.footprint);
     const locked = doc.items.filter(i => i.kind === "part" && want.has(i.id) && i.locked === true).map(i => i.id);
@@ -106,7 +107,7 @@ globalThis.WaffleArrange = (() => {
     const blocked = new Uint8Array(nx * ny), cx = i => region[0] + (i + 0.5) * step, cy = j => region[1] + (j + 0.5) * step;
     // Board mode: cells outside the board, too near its edge, or in a cutout. A rectangle may lie
     // anywhere (a staging area beside the board, as in Altium), so only footprints block it.
-    const cuts = rect || poly ? [] : cutoutsOf(doc), edge = margin + step * 0.71;
+    const cuts = rect ? [] : cutoutsOf(doc), edge = margin + step * 0.71;
     // Scanline fill (even-odd) per row: O(rows × edges), then a band along each edge.
     const scan = (poly, inside) => {
       for (let j = 0; j < ny; j++) {
@@ -133,7 +134,8 @@ globalThis.WaffleArrange = (() => {
         for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (nearSegment([cx(i), cy(j)], a, b) < d) blocked[j * nx + i] = 1;
       }
     };
-    if (outline && !rect) { scan(outline, true); band(outline, edge); }
+    if (outline && !rect) { scan(outline, true); band(outline, poly ? 0.5 + step * 0.71 : edge); }
+    if (poly) { scan(poly, true); band(poly, edge); }
     for (const c of cuts) if (Array.isArray(c) && c.length >= 3) { scan(c, false); band(c, step * 0.71); }
     const mark = (b, grow) => {
       const i0 = Math.max(0, Math.floor((b[0] - grow - region[0]) / step)), i1 = Math.min(nx - 1, Math.ceil((b[2] + grow - region[0]) / step) - 1);
@@ -275,20 +277,20 @@ globalThis.WaffleArrange = (() => {
       if (!ids.length) { ctx.info("Nothing to arrange: every component is already inside the board. Select components to rearrange them."); return null; }
       return run({region: "board"}, "inside the board");
     }
-    // Arrange Within Room: the room of the selected components, else the room clicked; its members
-    // are packed inside its polygon.
+    // Arrange Within Room: the selection's room, else the room clicked (WaffleRooms.roomFor); its contents
+    // are packed inside its polygon and the board.
     if (action === "arrange-room") {
       const R = globalThis.WaffleRooms;
       if (!R?.list(doc).length) { ctx.info("This board has no rooms. Place one with Design › Rooms › Place Rectangular Room."); return null; }
-      let room = chosen.map(id => R.roomOf(doc, doc.items.find(i => i.id === id))).find(Boolean) || null;
+      let room = R.roomFor(doc, {selection: chosen});
       if (!room) {
         if (!ctx.pickPoint) { ctx.info("Arrange Within Room needs the board canvas."); return null; }
-        const p = await ctx.pickPoint("Arrange Within Room: click inside a room.");
+        const p = await ctx.pickPoint("Arrange Within Room: click inside a room. Escape cancels.");
         if (!p) return null;
-        room = R.roomAt(doc, p);
+        room = R.roomFor(doc, {point: p});
       }
-      if (!room) { ctx.info("Click inside a room."); return null; }
-      const members = R.members(doc, room).map(i => i.id);
+      if (!room) { ctx.info("No room there."); return null; }
+      const members = R.contents(doc, room).map(i => i.id);
       if (!members.length) { ctx.info("Room " + room.name + " has no components."); return null; }
       return run({polygon: room.points}, "inside room " + room.name, members);
     }
