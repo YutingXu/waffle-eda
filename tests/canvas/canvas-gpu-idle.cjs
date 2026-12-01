@@ -1052,16 +1052,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
   const ordinary=slice();
   assert.ok(ordinary.includes("front") && ordinary.includes("back"),"ordinary slices paint their visible glyphs");
   assert.equal(allScans,0,"ordinary slices do not filter the unused full viewport");
-  // Net-coloured tracks that share a copper layer with a filled graphic make it an ordered layer.
-  layers.get("Top").tri.n=1; opts.netColors=new Map([["VCC","#ffaa11"]]);
-  const copper=slice();
-  assert.equal(allScans,1,"an ordered copper layer still filters its full candidate list");
-  assert.ok(copper.includes("near copper") && !copper.includes("far copper"),"ordered copper uses the current row bounds");
-  near.points=far.points;
-  scene.cache.boxes.set(near,scene.cache.boxes.get(far));
-  assert.equal(slice().includes("near copper"),false,"the next slice reads edits from the current bounds");
 
-  layers.get("Top").tri.n=0; delete opts.netColors;
   const pad={kind:"pad",x:0,y:0,w:2,h:2,number:"caption",net:"VCC",layer:"Multi"};
   V.padDetails=true; V.all=[...items,pad];
   I.query=()=>[pad];
@@ -1651,61 +1642,6 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
     paint(st,first,.5,flip,dpr,6/dpr);
     assert.deepEqual(reads,[[0,0,W,H]],"an unknown previous texture requires a full read");
     assert.deepEqual(st.text.bands[0].tex,scratch,"the fallback clears every previous texel");
-  }
-  // A real ordered Bottom layer requires batch fallback. An independent Silk
-  // band can still crop its authored label and erase a moved or hidden inscription.
-  {
-    const U=WaffleUndoStore, project=Waffle.project("Independent LOD bands");
-    const silk={...label,x:-4}, bottom={...label,id:"bottom-label",layer:"Bottom",x:0,y:3};
-    const track={id:"track",kind:"track",layer:"Bottom",points:[[-4,0],[4,0]],width:.3};
-    const items=doc.items=[silk,bottom,track], history=[], future=[], st=state();
-    project.documents=[doc];
-    // Net-coloured tracks that share a copper layer with a filled graphic make it an ordered layer.
-    const netColors=new Map([["signal","#ffaa11"]]);
-    const ordered=scene=>{ const l=L(scene,"Bottom"); l.seg.n=l.tri.n=1; L(scene,"Top"); };
-    try {
-      ordered(st.scene);
-      const show=(hidden)=>paint(st,items,0,true,1.25,6,hidden,true,{netColors});
-      const render=()=>{reads.length=0;show();return Array.from(st.text.bands,b=>b.tex);};
-      const initial=render();
-      assert.ok(view.internals().cache.lod.info.has(track),"the Bottom copper uses the real batched path");
-      assert.deepEqual(Array.from(st.text.exact),["Bottom"]);
-      assert.equal(initial.length,2);
-      assert.deepEqual(reads[0],[0,0,W,H],"the ordered LOD band still uploads its full backing");
-      assert.ok(reads.length===2 && reads[1][2]*reads[1][3]<W*H/4,
-        "a separate glyph band remains tightly bounded under ordered copper LOD");
-      assert.ok(initial[0].some(Boolean) && initial[1].some(Boolean),"both real layers produce ink");
-      const original=initial[1].slice();
-      U.reset(project);
-      U.checkpoint(history,future,U.mark(project),"Move Silk label");
-      silk.x=4; U.record(project,{doc,items:[silk]}); st.scene.rev++; st.scene.textRev++;
-      const moved=render()[1];
-      assert.ok(moved.some(Boolean) && moved.some((v,i)=>v!==original[i]),"the edit paints at the new position");
-      assert.ok(original.some((v,i)=>v && !moved[i]),"the old ink is cleared");
-      U.jump(history,future,U.mark(project),-1); st.scene.rev++; st.scene.textRev++;
-      assert.deepEqual(render()[1],original,"Undo restores all original glyph pixels and clears the edited location");
-      const band=st.text.bands[1];
-      band.tex[0]=1; band.inkRect=undefined;
-      silk.x=-4.1; st.scene.rev++; st.scene.textRev++;
-      assert.equal(render()[1][0],0,"unknown prior contents are cleared");
-      assert.deepEqual(reads[1],[0,0,W,H],"unknown prior ink still requires a complete transfer");
-      show(new Set(["Silk"]));
-      assert.ok(!st.text.bands[1]?.tex?.some(Boolean),"the hidden label no longer contributes pixels");
-      assert.ok(st.text.bands[0].tex.some(Boolean),"the ordered layer remains visible");
-
-      const recording=state(), recorded=[], clipped=[];
-      ordered(recording.scene);
-      reads.length=0;
-      paint(recording,items,0,true,1.25,6,undefined,true,{
-        netColors, recordLayer:layer=>recorded.push(layer), clipLayer:layer=>{clipped.push(layer); return null;}
-      });
-      assert.equal(recorded.filter(layer=>layer==="Bottom").length,2,"custom record hooks retain the original LOD visits");
-      assert.deepEqual(clipped,recorded.filter(Boolean),"custom clipping hooks see those same visits");
-      assert.deepEqual(reads,[[0,0,W,H],[0,0,W,H]],"custom hooks retain the conservative LOD upload");
-    } finally {
-      view.internals().lodForce=undefined;
-      U.reset();
-    }
   }
   console.log("WebKit text crops preserve old/new glyph pixels and fall back for native captions and mixed label/path records");
 }

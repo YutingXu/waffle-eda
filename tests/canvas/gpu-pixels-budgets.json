@@ -10,7 +10,7 @@
    "dense.fit.netColors": {
     "width": 879,
     "height": 697,
-    "tiles": "811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc583d74550d84f830f0cb9d56194f6f0b07108472b7af096b2575ec856aa5ee528c654b3153b6c31d74c4b31ef7556bbad811c9dc5811c9dc5530b6f54537fe5588935196bbaf0ef26807977fe1cef88737a95962ba2b78b3c658eebb6b2a27052d7aab981b7bef43e811c9dc5811c9dc537c69cdc9190607251a346d09115b62e0dcdb57e522643eec65d6fcd07bec62c20a204d00c99197b6ee2eab9214b4b99811c9dc5811c9dc5db76dd16b40cd0f0eab71034ceababe94d21d9df03bd83a666f62433eddd44bbe72e5ad45a8ffbd19b6982b4883d8805811c9dc5811c9dc5ab91255631b2223faee3bf612c349682be3988513bac53da70b57001db69c5a71ebec897e45fd504b96b6d1049c817bf811c9dc5811c9dc55fdbf210103d82f15d5462df9764d3dbed3e8408f5e55353eeb799a9b86bbef06b086383c7f22bc06056378e41687edf811c9dc5811c9dc5b14f1ccb3f935c143313e93ad4ad92cbc0688f2fdd903a77b02bff9efe3341d7a4551d0b702aad21e9b28a3053941da1811c9dc5811c9dc5e2042145c583617f974144771b4b09edeaefbac081f2d60c21996a40eec00ebee11525832e0c7c1c5e02979bb140cf7d811c9dc5811c9dc5afbdc3311f147e86132b9eb33d62ba272415ca93511f2297ab7e15183ff68c3aa89b668cfa981c0dc878bd670cb82fa3811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5"
+    "tiles": "811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc507d2c5010bd1bd2ea37f5d6b6cf7bdfca3ff24dd34c2356165a5973077c4b119a545ee757d5633359a98ef272b343d53811c9dc5811c9dc53d0bb0c37813b54abc9ceaaf289c652fd97b809e02b9fd0c7921f9f9ff3a433d815bea2267bb9ea360be9d90e4b4fe7d811c9dc5811c9dc59569a41c2ddef64f3f7cfc7f710505f3e85d89bb0f031c32c5d88a216d99794c9b3620edc9ff45eed4fb2096d05a5e5e811c9dc5811c9dc50defca46146b2b5a8eef4e2e5bb9ee1e7e5b4ed8915dd2d03fbd82b5ff34055f486a5c7e7da1ad91fa4eadf612b1374f811c9dc5811c9dc53690c69a5ad625a1d7d3d0bd11688326beaaed3116d767ae95186ef637d50f9d06e0c85c2c432ea31433ce458fef2a80811c9dc5811c9dc52d826f75107b189dbb83911bcc6fd2cda7b81f156ef9e097293b5ca16a67c571c204bc27c27cfff49ea04f75e4d035ab811c9dc5811c9dc5667a6d408009874d494e0259dbae1e12d7ae8aad651300369fe0024ea42ac8a8c1ea2bf6f38e4369d91187bbe7a1b3d3811c9dc5811c9dc58e4b244cdb038c0a6eec374830506bbb03febb67dd10c274e6dc40a31e1a5f4b5eeb83b0b11cdfde64aad2a15f687689811c9dc5811c9dc5d84e30196d6833459fb737f6d7e47a37bddfb1c896a4e6cb54105b26aa4ffdcfc68b61e7638135f2aba19350d4015f2c811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5"
    }
   },
   "webkit": {
@@ -22,7 +22,7 @@
    "dense.fit.netColors": {
     "width": 842,
     "height": 742,
-    "tiles": "811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc594cecdd82eb7c571dc926a1abea585ea4ee3070f7fe23756ed2ebae41830503236c2f7c7cd141bde65279347811c9dc5811c9dc5811c9dc5499084b970996fbcff661eb0dda034430526cfdec59eea1d7895e29f70860b385d4a3bea3fe6304c0ac84717811c9dc5811c9dc5811c9dc5c9d91b889b172b4d7ba4f074a636e021b127f435574aff1a7d946724badd8c14110a5065952e12997c208c28811c9dc5811c9dc5811c9dc5429a6464c4b6b339cbbdedf4b437e4f67b60bba2ac945b5b864ab94be488c5b77bdf82348d09fda922e83b66811c9dc5811c9dc5811c9dc5533f90830ae7fc9e9dc82bfbba8b7fd30a02c813811c894736c6bbe66052dd2cef81d81c53780aab2bd50b21811c9dc5811c9dc5811c9dc57cc4930fdafe4058fb6fca802d32ced0b1eb7ea7ae779a2ea9534b392dffd3a25cdee69b0fb14b6c8fe1d81d811c9dc5811c9dc5811c9dc57222fe237f31df0e7d8cef6bf4889f4ea259577f38aa4eefd4f0508396acbf29b05ae2f744825eb03d1f0ec5811c9dc5811c9dc5811c9dc5d0c37b399db4cfa349ef796149fd5669b67f374f638dc28e3c4e0797e1941963530528a6d8237753be33440b811c9dc5811c9dc5811c9dc59e32e1f4712cecd05f1ea443b7110b1bb5e5f8e0083fbc7b5ac0f0a4417b2b83ea31f5f4ce79d83447c356fb811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5"
+    "tiles": "811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5622b4a2784e4b92ba9c2ad82553cb3b7284c68216a3700d492a099678349c87ff5d428bc5fea1178d41609ac811c9dc5811c9dc5811c9dc560da9fbe473c0edbbf55503a5a5d521a6b389809c25917514be791760e67b73c0f5df57b45fb1aaa8ee074a9811c9dc5811c9dc5811c9dc51c3923f59e1f36eae5745304e71fd1d2d41bc5617b619b3d360c98f69be80a99c5ec0776901bcda3ad91ebfb811c9dc5811c9dc5811c9dc5a1b1125a88746038fbf2f2220139cd7bd8becb3d1bca74b8af9817e5c972f4b8b4dee6b9d35698f87bf3dc76811c9dc5811c9dc5811c9dc58f8775edada12ebd2810441b0c8804a2eb297bb0c1bcc01c798df00528e8758c74acd94468c332dba4d89169811c9dc5811c9dc5811c9dc5fc47bab0edbd49a94104d6b251cd51d7090afa3349c207b0ee046cd98d4158a8639928fb9c6359c5e6aa2a2a811c9dc5811c9dc5811c9dc5131241f67fb5208064cfce6c8b7249b40f7f752f985cb5a45592cf75a26f612c07ad24a30d666a03f940d6d8811c9dc5811c9dc5811c9dc5c4bb7d883e7f23c4872d2b09d911ee63954b8e563a4dd31932441f1233bba300a9ce83004f0e65fd87c0b6ec811c9dc5811c9dc5811c9dc58d354ab1eb58ce7f5dd803a41813b7a690a58c8f13ebf5e5d6c97d1e717feb436b882c04845323f35935e156811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5811c9dc5"
    }
   }
  },
@@ -30,7 +30,7 @@
  "chrome": {
   "PiDP11IOExpander.PcbDoc.close.base": {
    "interiorPx": 6,
-   "edgeMean": 2.27,
+   "edgeMean": 3.59,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -43,7 +43,7 @@
   },
   "PiDP11IOExpander.PcbDoc.close.contrast": {
    "interiorPx": 6,
-   "edgeMean": 2.27,
+   "edgeMean": 3.59,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -56,7 +56,7 @@
   },
   "PiDP11IOExpander.PcbDoc.close.dim": {
    "interiorPx": 6,
-   "edgeMean": 1.96,
+   "edgeMean": 3.27,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -69,7 +69,7 @@
   },
   "PiDP11IOExpander.PcbDoc.close.flipped": {
    "interiorPx": 6,
-   "edgeMean": 2.29,
+   "edgeMean": 3.69,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -82,7 +82,7 @@
   },
   "PiDP11IOExpander.PcbDoc.close.handles": {
    "interiorPx": 6,
-   "edgeMean": 2.27,
+   "edgeMean": 3.59,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -95,7 +95,7 @@
   },
   "PiDP11IOExpander.PcbDoc.close.highlight": {
    "interiorPx": 6,
-   "edgeMean": 1.79,
+   "edgeMean": 3.11,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -108,7 +108,7 @@
   },
   "PiDP11IOExpander.PcbDoc.close.light": {
    "interiorPx": 6,
-   "edgeMean": 2.27,
+   "edgeMean": 3.59,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -121,7 +121,7 @@
   },
   "PiDP11IOExpander.PcbDoc.close.netColors": {
    "interiorPx": 78,
-   "edgeMean": 2.36,
+   "edgeMean": 3.6,
    "solidPx": 132,
    "c_hole": 6,
    "c_sel": 6,
@@ -133,21 +133,21 @@
    "c_other": 69
   },
   "PiDP11IOExpander.PcbDoc.close.opacity": {
-   "interiorPx": 94,
-   "edgeMean": 2.08,
-   "solidPx": 280,
+   "interiorPx": 372,
+   "edgeMean": 3.55,
+   "solidPx": 898,
    "c_hole": 6,
    "c_sel": 6,
-   "c_top": 9,
+   "c_top": 38,
    "c_bottom": 6,
    "c_inner": 6,
    "c_silk": 6,
    "c_conn": 6,
-   "c_other": 91
+   "c_other": 339
   },
   "PiDP11IOExpander.PcbDoc.close.planning": {
    "interiorPx": 6,
-   "edgeMean": 2.16,
+   "edgeMean": 3.1,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -160,7 +160,7 @@
   },
   "PiDP11IOExpander.PcbDoc.close.selection": {
    "interiorPx": 6,
-   "edgeMean": 2.35,
+   "edgeMean": 3.59,
    "solidPx": 24,
    "c_hole": 6,
    "c_sel": 6,
@@ -342,7 +342,7 @@
   },
   "PiDP11IOExpander.PcbDoc.zoomed.base": {
    "interiorPx": 6,
-   "edgeMean": 2.33,
+   "edgeMean": 3.41,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -355,7 +355,7 @@
   },
   "PiDP11IOExpander.PcbDoc.zoomed.contrast": {
    "interiorPx": 6,
-   "edgeMean": 2.33,
+   "edgeMean": 3.41,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -368,7 +368,7 @@
   },
   "PiDP11IOExpander.PcbDoc.zoomed.dim": {
    "interiorPx": 6,
-   "edgeMean": 1.87,
+   "edgeMean": 2.93,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -381,7 +381,7 @@
   },
   "PiDP11IOExpander.PcbDoc.zoomed.flipped": {
    "interiorPx": 6,
-   "edgeMean": 2.36,
+   "edgeMean": 3.46,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -394,7 +394,7 @@
   },
   "PiDP11IOExpander.PcbDoc.zoomed.handles": {
    "interiorPx": 6,
-   "edgeMean": 2.33,
+   "edgeMean": 3.41,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -407,7 +407,7 @@
   },
   "PiDP11IOExpander.PcbDoc.zoomed.highlight": {
    "interiorPx": 6,
-   "edgeMean": 2.04,
+   "edgeMean": 2.85,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -420,7 +420,7 @@
   },
   "PiDP11IOExpander.PcbDoc.zoomed.light": {
    "interiorPx": 6,
-   "edgeMean": 2.33,
+   "edgeMean": 3.41,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -433,7 +433,7 @@
   },
   "PiDP11IOExpander.PcbDoc.zoomed.netColors": {
    "interiorPx": 6,
-   "edgeMean": 2.32,
+   "edgeMean": 3.42,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -446,7 +446,7 @@
   },
   "PiDP11IOExpander.PcbDoc.zoomed.opacity": {
    "interiorPx": 129,
-   "edgeMean": 1.96,
+   "edgeMean": 3.16,
    "solidPx": 374,
    "c_hole": 6,
    "c_sel": 6,
@@ -459,7 +459,7 @@
   },
   "PiDP11IOExpander.PcbDoc.zoomed.planning": {
    "interiorPx": 6,
-   "edgeMean": 2.2,
+   "edgeMean": 2.99,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -472,7 +472,7 @@
   },
   "PiDP11IOExpander.PcbDoc.zoomed.selection": {
    "interiorPx": 6,
-   "edgeMean": 2.34,
+   "edgeMean": 3.44,
    "solidPx": 9,
    "c_hole": 6,
    "c_sel": 6,
@@ -498,7 +498,7 @@
   },
   "demo.kicad_pcb.close.base": {
    "interiorPx": 6,
-   "edgeMean": 0.59,
+   "edgeMean": 2.53,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -511,7 +511,7 @@
   },
   "demo.kicad_pcb.close.contrast": {
    "interiorPx": 6,
-   "edgeMean": 0.61,
+   "edgeMean": 2.53,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -524,7 +524,7 @@
   },
   "demo.kicad_pcb.close.dim": {
    "interiorPx": 6,
-   "edgeMean": 0.38,
+   "edgeMean": 1.92,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -537,7 +537,7 @@
   },
   "demo.kicad_pcb.close.flipped": {
    "interiorPx": 6,
-   "edgeMean": 0.6,
+   "edgeMean": 2.53,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -550,7 +550,7 @@
   },
   "demo.kicad_pcb.close.handles": {
    "interiorPx": 6,
-   "edgeMean": 0.59,
+   "edgeMean": 2.53,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -563,7 +563,7 @@
   },
   "demo.kicad_pcb.close.highlight": {
    "interiorPx": 6,
-   "edgeMean": 0.79,
+   "edgeMean": 2.69,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -576,7 +576,7 @@
   },
   "demo.kicad_pcb.close.light": {
    "interiorPx": 6,
-   "edgeMean": 0.59,
+   "edgeMean": 2.53,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -589,7 +589,7 @@
   },
   "demo.kicad_pcb.close.netColors": {
    "interiorPx": 6,
-   "edgeMean": 0.57,
+   "edgeMean": 2.5,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -602,7 +602,7 @@
   },
   "demo.kicad_pcb.close.opacity": {
    "interiorPx": 6,
-   "edgeMean": 0.46,
+   "edgeMean": 1.05,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -615,7 +615,7 @@
   },
   "demo.kicad_pcb.close.planning": {
    "interiorPx": 6,
-   "edgeMean": 1.33,
+   "edgeMean": 2.5,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -628,7 +628,7 @@
   },
   "demo.kicad_pcb.close.selection": {
    "interiorPx": 6,
-   "edgeMean": 0.68,
+   "edgeMean": 2.38,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -654,7 +654,7 @@
   },
   "demo.kicad_pcb.fit.base": {
    "interiorPx": 6,
-   "edgeMean": 1.68,
+   "edgeMean": 2.12,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -680,7 +680,7 @@
   },
   "demo.kicad_pcb.fit.dim": {
    "interiorPx": 6,
-   "edgeMean": 1.06,
+   "edgeMean": 1.61,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -693,7 +693,7 @@
   },
   "demo.kicad_pcb.fit.flipped": {
    "interiorPx": 6,
-   "edgeMean": 1.67,
+   "edgeMean": 2.11,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -719,7 +719,7 @@
   },
   "demo.kicad_pcb.fit.highlight": {
    "interiorPx": 6,
-   "edgeMean": 1.69,
+   "edgeMean": 2.17,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -732,7 +732,7 @@
   },
   "demo.kicad_pcb.fit.light": {
    "interiorPx": 6,
-   "edgeMean": 1.6,
+   "edgeMean": 2.12,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -758,7 +758,7 @@
   },
   "demo.kicad_pcb.fit.opacity": {
    "interiorPx": 6,
-   "edgeMean": 1.05,
+   "edgeMean": 1.41,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -771,7 +771,7 @@
   },
   "demo.kicad_pcb.fit.planning": {
    "interiorPx": 6,
-   "edgeMean": 1.47,
+   "edgeMean": 1.79,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -784,7 +784,7 @@
   },
   "demo.kicad_pcb.fit.selection": {
    "interiorPx": 6,
-   "edgeMean": 1.68,
+   "edgeMean": 2.11,
    "solidPx": 13,
    "c_hole": 6,
    "c_sel": 6,
@@ -810,7 +810,7 @@
   },
   "demo.kicad_pcb.zoomed.base": {
    "interiorPx": 6,
-   "edgeMean": 0.62,
+   "edgeMean": 1.25,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -823,7 +823,7 @@
   },
   "demo.kicad_pcb.zoomed.contrast": {
    "interiorPx": 6,
-   "edgeMean": 0.62,
+   "edgeMean": 1.25,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -836,7 +836,7 @@
   },
   "demo.kicad_pcb.zoomed.dim": {
    "interiorPx": 6,
-   "edgeMean": 0.36,
+   "edgeMean": 0.84,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -849,7 +849,7 @@
   },
   "demo.kicad_pcb.zoomed.flipped": {
    "interiorPx": 6,
-   "edgeMean": 0.62,
+   "edgeMean": 1.27,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -862,7 +862,7 @@
   },
   "demo.kicad_pcb.zoomed.handles": {
    "interiorPx": 6,
-   "edgeMean": 0.62,
+   "edgeMean": 1.25,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -875,7 +875,7 @@
   },
   "demo.kicad_pcb.zoomed.highlight": {
    "interiorPx": 6,
-   "edgeMean": 0.62,
+   "edgeMean": 1.32,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -888,7 +888,7 @@
   },
   "demo.kicad_pcb.zoomed.light": {
    "interiorPx": 6,
-   "edgeMean": 0.62,
+   "edgeMean": 1.25,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -901,7 +901,7 @@
   },
   "demo.kicad_pcb.zoomed.netColors": {
    "interiorPx": 6,
-   "edgeMean": 0.62,
+   "edgeMean": 1.24,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -914,7 +914,7 @@
   },
   "demo.kicad_pcb.zoomed.opacity": {
    "interiorPx": 61,
-   "edgeMean": 0.47,
+   "edgeMean": 0.7,
    "solidPx": 97,
    "c_hole": 6,
    "c_sel": 6,
@@ -927,7 +927,7 @@
   },
   "demo.kicad_pcb.zoomed.planning": {
    "interiorPx": 6,
-   "edgeMean": 1.31,
+   "edgeMean": 1.61,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -940,7 +940,7 @@
   },
   "demo.kicad_pcb.zoomed.selection": {
    "interiorPx": 63,
-   "edgeMean": 0.73,
+   "edgeMean": 1.24,
    "solidPx": 42,
    "c_hole": 6,
    "c_sel": 6,
@@ -965,12 +965,12 @@
    "c_other": 6
   },
   "dense.close.base": {
-   "interiorPx": 14,
-   "edgeMean": 2.71,
+   "interiorPx": 24,
+   "edgeMean": 3.34,
    "solidPx": 20,
    "c_hole": 6,
    "c_sel": 6,
-   "c_top": 14,
+   "c_top": 24,
    "c_bottom": 6,
    "c_inner": 6,
    "c_silk": 6,
@@ -978,12 +978,12 @@
    "c_other": 6
   },
   "dense.close.contrast": {
-   "interiorPx": 14,
-   "edgeMean": 2.68,
+   "interiorPx": 24,
+   "edgeMean": 3.33,
    "solidPx": 20,
    "c_hole": 6,
    "c_sel": 6,
-   "c_top": 14,
+   "c_top": 24,
    "c_bottom": 6,
    "c_inner": 6,
    "c_silk": 6,
@@ -991,12 +991,12 @@
    "c_other": 6
   },
   "dense.close.dim": {
-   "interiorPx": 14,
+   "interiorPx": 24,
    "edgeMean": 2.59,
    "solidPx": 20,
    "c_hole": 6,
    "c_sel": 6,
-   "c_top": 14,
+   "c_top": 24,
    "c_bottom": 6,
    "c_inner": 6,
    "c_silk": 6,
@@ -1004,12 +1004,12 @@
    "c_other": 6
   },
   "dense.close.flipped": {
-   "interiorPx": 13,
-   "edgeMean": 2.68,
+   "interiorPx": 24,
+   "edgeMean": 3.33,
    "solidPx": 20,
    "c_hole": 6,
    "c_sel": 6,
-   "c_top": 13,
+   "c_top": 24,
    "c_bottom": 6,
    "c_inner": 6,
    "c_silk": 6,
@@ -1017,12 +1017,12 @@
    "c_other": 6
   },
   "dense.close.handles": {
-   "interiorPx": 14,
-   "edgeMean": 2.71,
+   "interiorPx": 24,
+   "edgeMean": 3.34,
    "solidPx": 20,
    "c_hole": 6,
    "c_sel": 6,
-   "c_top": 14,
+   "c_top": 24,
    "c_bottom": 6,
    "c_inner": 6,
    "c_silk": 6,
@@ -1030,12 +1030,12 @@
    "c_other": 6
   },
   "dense.close.highlight": {
-   "interiorPx": 18,
-   "edgeMean": 2.83,
-   "solidPx": 7,
+   "interiorPx": 32,
+   "edgeMean": 3.85,
+   "solidPx": 19,
    "c_hole": 6,
    "c_sel": 6,
-   "c_top": 18,
+   "c_top": 32,
    "c_bottom": 6,
    "c_inner": 6,
    "c_silk": 6,
@@ -1043,12 +1043,12 @@
    "c_other": 6
   },
   "dense.close.light": {
-   "interiorPx": 14,
-   "edgeMean": 2.71,
+   "interiorPx": 24,
+   "edgeMean": 3.34,
    "solidPx": 20,
    "c_hole": 6,
    "c_sel": 6,
-   "c_top": 14,
+   "c_top": 24,
    "c_bottom": 6,
    "c_inner": 6,
    "c_silk": 6,
@@ -1056,12 +1056,12 @@
    "c_other": 6
   },
   "dense.close.netColors": {
-   "interiorPx": 14,
+   "interiorPx": 24,
    "edgeMean": 2.88,
    "solidPx": 20,
    "c_hole": 6,
    "c_sel": 6,
-   "c_top": 14,
+   "c_top": 24,
    "c_bottom": 6,
    "c_inner": 6,
    "c_silk": 6,
@@ -1069,12 +1069,12 @@
    "c_other": 6
   },
   "dense.close.opacity": {
-   "interiorPx": 14,
-   "edgeMean": 2.36,
+   "interiorPx": 24,
+   "edgeMean": 3.0,
    "solidPx": 20,
    "c_hole": 6,
    "c_sel": 6,
-   "c_top": 14,
+   "c_top": 24,
    "c_bottom": 6,
    "c_inner": 6,
    "c_silk": 6,
@@ -1082,8 +1082,8 @@
    "c_other": 6
   },
   "dense.close.planning": {
-   "interiorPx": 13,
-   "edgeMean": 2.56,
+   "interiorPx": 22,
+   "edgeMean": 2.99,
    "solidPx": 21,
    "c_hole": 6,
    "c_sel": 6,
@@ -1092,15 +1092,15 @@
    "c_inner": 6,
    "c_silk": 6,
    "c_conn": 6,
-   "c_other": 13
+   "c_other": 22
   },
   "dense.close.selection": {
-   "interiorPx": 14,
-   "edgeMean": 2.74,
+   "interiorPx": 24,
+   "edgeMean": 3.34,
    "solidPx": 20,
    "c_hole": 6,
    "c_sel": 6,
-   "c_top": 14,
+   "c_top": 24,
    "c_bottom": 6,
    "c_inner": 6,
    "c_silk": 6,
@@ -1369,7 +1369,7 @@
   },
   "dense.zoomed.netColors": {
    "interiorPx": 6,
-   "edgeMean": 5.55,
+   "edgeMean": 6.93,
    "solidPx": 32,
    "c_hole": 6,
    "c_sel": 6,
@@ -1499,7 +1499,7 @@
   },
   "pours.close.highlight": {
    "interiorPx": 6,
-   "edgeMean": 1.08,
+   "edgeMean": 1.79,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -1811,7 +1811,7 @@
   },
   "pours.zoomed.highlight": {
    "interiorPx": 6,
-   "edgeMean": 2.5,
+   "edgeMean": 3.27,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -1876,7 +1876,7 @@
   },
   "pours.zoomed.pourDrag": {
    "interiorPx": 6,
-   "edgeMean": 2.48,
+   "edgeMean": 3.4,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2073,7 +2073,7 @@
  "webkit": {
   "PiDP11IOExpander.PcbDoc.close.base": {
    "interiorPx": 6,
-   "edgeMean": 1.88,
+   "edgeMean": 3.0,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2086,7 +2086,7 @@
   },
   "PiDP11IOExpander.PcbDoc.close.contrast": {
    "interiorPx": 6,
-   "edgeMean": 1.88,
+   "edgeMean": 3.0,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2099,7 +2099,7 @@
   },
   "PiDP11IOExpander.PcbDoc.close.dim": {
    "interiorPx": 6,
-   "edgeMean": 1.58,
+   "edgeMean": 2.53,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2112,7 +2112,7 @@
   },
   "PiDP11IOExpander.PcbDoc.close.flipped": {
    "interiorPx": 6,
-   "edgeMean": 1.92,
+   "edgeMean": 3.06,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2125,7 +2125,7 @@
   },
   "PiDP11IOExpander.PcbDoc.close.handles": {
    "interiorPx": 6,
-   "edgeMean": 1.88,
+   "edgeMean": 3.0,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2138,7 +2138,7 @@
   },
   "PiDP11IOExpander.PcbDoc.close.highlight": {
    "interiorPx": 6,
-   "edgeMean": 1.5,
+   "edgeMean": 2.49,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2151,7 +2151,7 @@
   },
   "PiDP11IOExpander.PcbDoc.close.light": {
    "interiorPx": 6,
-   "edgeMean": 1.88,
+   "edgeMean": 3.0,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2164,7 +2164,7 @@
   },
   "PiDP11IOExpander.PcbDoc.close.netColors": {
    "interiorPx": 110,
-   "edgeMean": 1.99,
+   "edgeMean": 3.0,
    "solidPx": 192,
    "c_hole": 6,
    "c_sel": 6,
@@ -2176,21 +2176,21 @@
    "c_other": 99
   },
   "PiDP11IOExpander.PcbDoc.close.opacity": {
-   "interiorPx": 138,
-   "edgeMean": 1.72,
-   "solidPx": 408,
+   "interiorPx": 274,
+   "edgeMean": 2.9,
+   "solidPx": 692,
    "c_hole": 6,
    "c_sel": 6,
-   "c_top": 14,
+   "c_top": 26,
    "c_bottom": 6,
    "c_inner": 6,
    "c_silk": 6,
    "c_conn": 6,
-   "c_other": 129
+   "c_other": 254
   },
   "PiDP11IOExpander.PcbDoc.close.planning": {
    "interiorPx": 6,
-   "edgeMean": 1.62,
+   "edgeMean": 2.45,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2203,7 +2203,7 @@
   },
   "PiDP11IOExpander.PcbDoc.close.selection": {
    "interiorPx": 6,
-   "edgeMean": 1.92,
+   "edgeMean": 2.93,
    "solidPx": 31,
    "c_hole": 6,
    "c_sel": 6,
@@ -2488,8 +2488,8 @@
    "c_other": 6
   },
   "PiDP11IOExpander.PcbDoc.zoomed.opacity": {
-   "interiorPx": 98,
-   "edgeMean": 1.59,
+   "interiorPx": 145,
+   "edgeMean": 2.12,
    "solidPx": 301,
    "c_hole": 6,
    "c_sel": 6,
@@ -2498,7 +2498,7 @@
    "c_inner": 6,
    "c_silk": 6,
    "c_conn": 6,
-   "c_other": 93
+   "c_other": 138
   },
   "PiDP11IOExpander.PcbDoc.zoomed.planning": {
    "interiorPx": 6,
@@ -2541,7 +2541,7 @@
   },
   "demo.kicad_pcb.close.base": {
    "interiorPx": 6,
-   "edgeMean": 0.51,
+   "edgeMean": 1.74,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2554,7 +2554,7 @@
   },
   "demo.kicad_pcb.close.contrast": {
    "interiorPx": 6,
-   "edgeMean": 0.51,
+   "edgeMean": 1.74,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2567,7 +2567,7 @@
   },
   "demo.kicad_pcb.close.dim": {
    "interiorPx": 6,
-   "edgeMean": 0.47,
+   "edgeMean": 1.61,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2580,7 +2580,7 @@
   },
   "demo.kicad_pcb.close.flipped": {
    "interiorPx": 6,
-   "edgeMean": 0.5,
+   "edgeMean": 1.82,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2593,7 +2593,7 @@
   },
   "demo.kicad_pcb.close.handles": {
    "interiorPx": 6,
-   "edgeMean": 0.51,
+   "edgeMean": 1.74,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2606,7 +2606,7 @@
   },
   "demo.kicad_pcb.close.highlight": {
    "interiorPx": 6,
-   "edgeMean": 0.51,
+   "edgeMean": 1.86,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2619,7 +2619,7 @@
   },
   "demo.kicad_pcb.close.light": {
    "interiorPx": 6,
-   "edgeMean": 0.51,
+   "edgeMean": 1.74,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2632,7 +2632,7 @@
   },
   "demo.kicad_pcb.close.netColors": {
    "interiorPx": 6,
-   "edgeMean": 0.51,
+   "edgeMean": 1.71,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2645,7 +2645,7 @@
   },
   "demo.kicad_pcb.close.opacity": {
    "interiorPx": 6,
-   "edgeMean": 0.4,
+   "edgeMean": 0.79,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2658,7 +2658,7 @@
   },
   "demo.kicad_pcb.close.planning": {
    "interiorPx": 6,
-   "edgeMean": 1.23,
+   "edgeMean": 2.03,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2671,7 +2671,7 @@
   },
   "demo.kicad_pcb.close.selection": {
    "interiorPx": 6,
-   "edgeMean": 0.59,
+   "edgeMean": 1.67,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2710,7 +2710,7 @@
   },
   "demo.kicad_pcb.fit.contrast": {
    "interiorPx": 6,
-   "edgeMean": 0.35,
+   "edgeMean": 0.58,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2723,7 +2723,7 @@
   },
   "demo.kicad_pcb.fit.dim": {
    "interiorPx": 6,
-   "edgeMean": 0.39,
+   "edgeMean": 0.6,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2736,7 +2736,7 @@
   },
   "demo.kicad_pcb.fit.flipped": {
    "interiorPx": 6,
-   "edgeMean": 0.68,
+   "edgeMean": 0.91,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2762,7 +2762,7 @@
   },
   "demo.kicad_pcb.fit.highlight": {
    "interiorPx": 6,
-   "edgeMean": 0.69,
+   "edgeMean": 0.92,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2788,7 +2788,7 @@
   },
   "demo.kicad_pcb.fit.netColors": {
    "interiorPx": 6,
-   "edgeMean": 0.49,
+   "edgeMean": 0.88,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2801,7 +2801,7 @@
   },
   "demo.kicad_pcb.fit.opacity": {
    "interiorPx": 6,
-   "edgeMean": 0.43,
+   "edgeMean": 0.71,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2814,7 +2814,7 @@
   },
   "demo.kicad_pcb.fit.planning": {
    "interiorPx": 6,
-   "edgeMean": 0.79,
+   "edgeMean": 1.12,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2827,7 +2827,7 @@
   },
   "demo.kicad_pcb.fit.selection": {
    "interiorPx": 6,
-   "edgeMean": 0.54,
+   "edgeMean": 0.9,
    "solidPx": 18,
    "c_hole": 6,
    "c_sel": 6,
@@ -2853,7 +2853,7 @@
   },
   "demo.kicad_pcb.zoomed.base": {
    "interiorPx": 6,
-   "edgeMean": 0.55,
+   "edgeMean": 0.95,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2866,7 +2866,7 @@
   },
   "demo.kicad_pcb.zoomed.contrast": {
    "interiorPx": 6,
-   "edgeMean": 0.55,
+   "edgeMean": 0.95,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2879,7 +2879,7 @@
   },
   "demo.kicad_pcb.zoomed.dim": {
    "interiorPx": 6,
-   "edgeMean": 0.49,
+   "edgeMean": 0.84,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2892,7 +2892,7 @@
   },
   "demo.kicad_pcb.zoomed.flipped": {
    "interiorPx": 6,
-   "edgeMean": 0.54,
+   "edgeMean": 0.95,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2905,7 +2905,7 @@
   },
   "demo.kicad_pcb.zoomed.handles": {
    "interiorPx": 6,
-   "edgeMean": 0.55,
+   "edgeMean": 0.95,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2918,7 +2918,7 @@
   },
   "demo.kicad_pcb.zoomed.highlight": {
    "interiorPx": 6,
-   "edgeMean": 0.55,
+   "edgeMean": 1.02,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2931,7 +2931,7 @@
   },
   "demo.kicad_pcb.zoomed.light": {
    "interiorPx": 6,
-   "edgeMean": 0.55,
+   "edgeMean": 0.95,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2944,7 +2944,7 @@
   },
   "demo.kicad_pcb.zoomed.netColors": {
    "interiorPx": 6,
-   "edgeMean": 0.55,
+   "edgeMean": 0.94,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -2983,7 +2983,7 @@
   },
   "demo.kicad_pcb.zoomed.selection": {
    "interiorPx": 64,
-   "edgeMean": 0.63,
+   "edgeMean": 0.95,
    "solidPx": 36,
    "c_hole": 6,
    "c_sel": 6,
@@ -3074,7 +3074,7 @@
   },
   "dense.close.highlight": {
    "interiorPx": 22,
-   "edgeMean": 2.19,
+   "edgeMean": 2.81,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -3477,7 +3477,7 @@
   },
   "pours.close.base": {
    "interiorPx": 6,
-   "edgeMean": 0.61,
+   "edgeMean": 1.32,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -3490,7 +3490,7 @@
   },
   "pours.close.contrast": {
    "interiorPx": 6,
-   "edgeMean": 0.35,
+   "edgeMean": 0.7,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -3503,7 +3503,7 @@
   },
   "pours.close.dim": {
    "interiorPx": 6,
-   "edgeMean": 0.55,
+   "edgeMean": 1.23,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -3516,7 +3516,7 @@
   },
   "pours.close.flipped": {
    "interiorPx": 6,
-   "edgeMean": 0.84,
+   "edgeMean": 1.36,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -3529,7 +3529,7 @@
   },
   "pours.close.handles": {
    "interiorPx": 6,
-   "edgeMean": 0.61,
+   "edgeMean": 1.32,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -3542,7 +3542,7 @@
   },
   "pours.close.highlight": {
    "interiorPx": 6,
-   "edgeMean": 0.9,
+   "edgeMean": 1.47,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -3555,7 +3555,7 @@
   },
   "pours.close.light": {
    "interiorPx": 6,
-   "edgeMean": 0.83,
+   "edgeMean": 1.33,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -3568,7 +3568,7 @@
   },
   "pours.close.netColors": {
    "interiorPx": 6,
-   "edgeMean": 0.61,
+   "edgeMean": 1.31,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -3581,7 +3581,7 @@
   },
   "pours.close.opacity": {
    "interiorPx": 6,
-   "edgeMean": 0.6,
+   "edgeMean": 1.27,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -3594,7 +3594,7 @@
   },
   "pours.close.planning": {
    "interiorPx": 6,
-   "edgeMean": 0.57,
+   "edgeMean": 1.17,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -3607,7 +3607,7 @@
   },
   "pours.close.selection": {
    "interiorPx": 6,
-   "edgeMean": 0.68,
+   "edgeMean": 1.28,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -3893,7 +3893,7 @@
   },
   "pours.zoomed.opacity": {
    "interiorPx": 6,
-   "edgeMean": 1.35,
+   "edgeMean": 1.67,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,
@@ -3919,7 +3919,7 @@
   },
   "pours.zoomed.pourDrag": {
    "interiorPx": 6,
-   "edgeMean": 1.78,
+   "edgeMean": 2.53,
    "solidPx": 6,
    "c_hole": 6,
    "c_sel": 6,

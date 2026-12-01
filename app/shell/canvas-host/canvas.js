@@ -769,15 +769,14 @@ globalThis.WaffleCanvas = (() => {
   }
   // One part's lettering as world-space strokes and filled rings, for a renderer that keeps it as geometry.
   // It follows drawBoard's footprint text and label passes: minScale is the scale (CSS px per mm) above which
-  // the glyphs show, and preview the box that stands in for footprint text at or below it. Null while the
-  // text module or a font is still loading: drawBoard then draws the part's text itself.
+  // the glyphs show, and preview the box that stands in for footprint text at or below it. Null until the
+  // text module has loaded. Text whose font module (pcb-text-rich.js) is still loading comes in the stroke
+  // font, as drawBoard draws it meanwhile; the renderer asks again when that module arrives.
   function partVectorText(i,def,doc){
     const fp=def?.footprint;
     if(!T || !fp)return null;
     const out=[];
-    let pending=false;
     const add=(layer,net,minPx,size,ink,place)=>{
-      pending||=ink.pending;
       const world=place?points=>points.map(place):points=>points;
       out.push({layer,net,minScale:size>0?minPx/size:0,strokes:ink.strokes.map(s=>({width:s.width,points:world(s.points)})),
         regions:ink.regions.map(world),preview:ink.preview&&world(ink.preview)});
@@ -796,16 +795,15 @@ globalThis.WaffleCanvas = (() => {
       if(!text.text)continue;
       add(row.text.layer,null,row.kind==="designator"?2.4:3.3,row.text.size,T.toPrimitives(text,{}),null);
     }
-    return pending?null:out;
+    return out;
   }
-  // A text object's lettering in the same form, with the box its selection outlines. Null while the text
-  // module or a font is still loading.
+  // A text object's lettering in the same form, with the box its selection outlines. Null until the text
+  // module has loaded.
   function itemVectorText(i,doc){
     if(!T || i.kind!=="label")return null;
     const text=boardText(i,doc), layer=boardLayer(i);
     if(!text.text)return [];
     const ink=T.toPrimitives(text,{layer,preview:true});
-    if(ink.pending)return null;
     const size=text.size>0?text.size:.75;
     return [{layer,net:i.net,minScale:3/size,strokes:ink.strokes,regions:ink.regions,preview:ink.preview,box:T.hitBox(text)}];
   }

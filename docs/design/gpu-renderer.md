@@ -131,11 +131,21 @@ WebGPU when WebKitGTK ships it, or if GPU compute becomes useful, for example:
 
 Lettering (text objects, footprint text, designator and value labels) and pad captions are retained geometry
 in their layer's buffers ([Static geometry](#static-geometry-per-layer-instance-buffers)). The rest of this
-section covers what the 2D engine still paints: a copper layer where net-coloured tracks share it with a filled
-graphic, a layer with a pad caption that later copper covers, Board Planning's tints, and lettering, keepouts
-and dimensions while the module that lays them out is still loading. A layer below full opacity
-is not among them: it draws from its retained geometry ([Additions for parity](#additions-for-parity)). A view with none of these plans no text texture, and its idle
-job after a gesture goes straight to pour coverage.
+section describes the text textures the 2D engine used to paint for them. In the app nothing plans one any
+more, and a view's idle job after a gesture goes straight to pour coverage:
+
+- A layer below full opacity, and net-coloured tracks over filled graphics, draw from retained geometry
+  ([Additions for parity](#additions-for-parity)).
+- A pad caption under a later pad of its footprint hides the covered glyphs (below).
+- Board Planning's tints, bend lines and labels are painted on the top 2D layer, over every GPU pass and under
+  the connection lines, as canvas.js orders them.
+- A board with lettering, keepouts or dimensions waits for the modules that lay them out
+  (`WafflePCBText`, `WafflePCBDraw`): until they have loaded the 2D renderer keeps the view, and the GPU
+  renderer takes over on the frame after they arrive. Text whose font module is still loading is retained in
+  the stroke font, as canvas.js draws it meanwhile, and lettered again when that module arrives.
+
+The texture path is still reachable through the test switches (`text2D`, `guides2D`, `captions2D`) and on a page
+that cannot rasterize caption glyphs. It is due for removal.
 
 canvas.js's `drawBoard` of the objects the 2D engine keeps is
 drawn on the view's own 2D canvas, copied into a texture (`texSubImage2D` from the canvas) and composited by the GPU
@@ -222,8 +232,11 @@ after item geometry, as in `drawBoard`, then guides, then captions, then letteri
     shows between, and the vertex shader picks. The caption stays upright and unmirrored on a flipped board.
   - **Ink.** Dark letters on a light land, otherwise the pad text colour, read each frame from the layer's
     ink, the via ink and the selection colour.
-  - **Order.** A caption that later copper of its own layer covers still makes that layer an ordered 2D layer
-    (`coveredPadDetails`), where `drawBoard` paints the captions.
+  - **Order.** Canvas paints a footprint's pads in turn, each land then its caption, so a later pad covers an
+    earlier caption. Here every caption follows every land, so at build time each glyph is tested against the
+    later lands of its footprint that can reach it, and a covered glyph is hidden (separately for the board
+    as drawn and flipped, since the caption mirrors). A glyph is hidden whole, where Canvas would leave a
+    sliver. Captions of two separate objects that overlap on one layer both draw.
   - **Changes.** Showing or hiding net names rebuilds the scene. A page that cannot rasterize glyphs keeps the
     2D engine's captions in the text bands.
   - **Look.** The glyphs follow the font's true outline. macOS thickens small system text, so small captions
@@ -244,8 +257,8 @@ after item geometry, as in `drawBoard`, then guides, then captions, then letteri
 - **Dimensions.** A dimension's lines, arrowheads and value (`WafflePCBDraw.dimensionGeometry`, the value in
   `WafflePCBText` strokes) go in its layer's lettering buffers: lines at least one pixel wide, the value shown
   above 2.5 px tall. Changing the display units letters the values again.
-- **Until the modules load.** Keepouts, cutouts and dimensions stay with the 2D engine until `WafflePCBDraw`
-  has loaded, and move over when it arrives, as lettering does with its font.
+- **Until the modules load.** The 2D renderer keeps a board with keepouts, cutouts or dimensions until
+  `WafflePCBDraw` has loaded ([Text layer](#text-layer)).
 - **Lettering.** `WaffleCanvas.partVectorText` returns a part's footprint text and its designator and value
   labels, and `itemVectorText` a text object's, as the strokes and filled rings `WafflePCBText` lays out, in
   board coordinates. Strokes become round segments with a 0.8 px minimum width and fills become triangles,
@@ -651,10 +664,11 @@ Every case is within its budget in both, two runs in a row; robustness checks pa
 2. **Hairlines.** Connection lines are one CSS pixel. Skia draws them lighter (hairline coverage); CoreGraphics
    strokes all connection lines as one path, so nearly coincident lines cover a pixel once. The GPU blends each line.
    MAX-blending them was tried and was worse in both engines. This is the `c_conn` budget at fit (WebKit 336 px).
-3. **Copper overlaps.** Mixed filled graphics with net-coloured tracks use ordered layer composition. Settled
-   pours under translucent tracks on such a layer share the same coverage pass. A layer below full opacity
-   draws from retained geometry: two overlapping tracks blend once, where Canvas blends them twice. Live patches and animated
-   reveals use their GPU draw. Pad numbers and net names use their pad's layer.
+3. **Copper overlaps.** Where net-coloured tracks share a copper layer with filled graphics, the fills and the
+   track segments draw in document order, in runs: a fill covers the tracks before it and lies under the ones
+   after, as Canvas paints one object at a time. A layer below full opacity draws from retained geometry: two
+   overlapping tracks blend once, where Canvas blends them twice, so a joint of two translucent tracks shows
+   no brighter dot. Pad numbers and net names use their pad's layer.
 4. **Selection.** Track handles paint after their own track, so later artwork can cover them. A selected part's
    text keeps its layer order and its selection rectangle draws over the board geometry.
 

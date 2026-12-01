@@ -284,6 +284,9 @@ globalThis.waffleGpuPixels = async function (o = {}) {
   const act = a => window.dispatchEvent(new CustomEvent("atrium-command", {detail: a}));
   const settle = async ms => { await wait(ms); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); };
   const budget = {over8: 40, over48: 6, solidPx: 100, ...(o.budget || {})};
+  // The GPU renderer leaves a board with lettering, keep-outs or dimensions to the 2D renderer until the
+  // modules that lay them out have loaded. The checks draw frames at once: load them first.
+  await WaffleLazy.need(["WafflePCBText","WafflePCBDraw"]);
   globalThis.confirm = () => true;
   let startup = null;
   const startupPower = globalThis.WafflePower;
@@ -788,7 +791,8 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       H().edit(()=>H().doc().items.push(capLabel));
     }
     globalThis.__waffleGpuCapMB = 1; GPU().reset(); H().redraw();
-    await until(() => /GPU memory/.test(GPU().status().reason));
+    // The renderer is rebuilt in an idle interval, which a full run's queued work can delay by several seconds.
+    await until(() => /GPU memory/.test(GPU().status().reason), 400);
     const capped = GPU().status();
     delete globalThis.__waffleGpuCapMB; GPU().reset(); H().redraw(); await settle(60); await ready();
     if (capped.renderer !== "2d" || !/GPU memory/.test(capped.reason)) failLifecycle("memoryCap", JSON.stringify(capped));
@@ -1321,32 +1325,24 @@ globalThis.waffleGpuPixels = async function (o = {}) {
         return [-13+(n%6)*5+offset+shift+.45*Math.cos(a),-9+Math.floor(n/6)*4+.65*Math.sin(a)];
       }))],"Top","GND");
     board.outline = rect(-21,-16,42,32);
-    const track = {id:"lod-ordered-track",kind:"track",layer:"Top",width:.4,points:[[-16,0],[16,0]]};
-    // A layer is ordered (painted by the 2D engine, its pours with it under translucent tracks) when
-    // net-coloured tracks share it with a filled graphic.
-    const fill = {id:"lod-ordered-fill",kind:"graphic",layer:"Top",fill:true,closed:true,points:rect(-20,13,2,2)};
-    const netColors = new Map([["GND","#22ccff"]]);
-    board.items = [track];
+    board.items = [{id:"lod-track",kind:"track",layer:"Top",width:.4,points:[[-16,0],[16,0]]}];
     board.sourcePourSignature = P.signature(board,defs);
     const rows = out.pourCoverageLod = {};
     let region;
     try {
-      for (const ordered of [false,true]) {
-        PCB.setOpacity("track",ordered?.5:1);
-        board.items = ordered ? [track,fill] : [track];
+      {
         lod.enabled = true;
-        const shift = ordered ? .03 : 0;
+        const shift = 0;
         region = shape(0,shift);
         board.pcbDrawing = {annotations:{},pours:[region]};
         board.sourcePourSignature = P.signature(board,defs);
         view.invalidate();
         const paint = deviceScale => {
           view.restoreCamera({cx:0,cy:0,scale:deviceScale/dpr,referenceScale:deviceScale/dpr});
-          view.render(board,defs,{editorPane:true,noReuse:true,grid:false,origin:false,netNames:false,showUnrouted:false,
-            ...(ordered ? {netColors} : null)});
+          view.render(board,defs,{editorPane:true,noReuse:true,grid:false,origin:false,netNames:false,showUnrouted:false});
           const work=GPU().resourceCounters(I), image=GPU().composite(I);
           if (!work || !image) throw Error("no coverage display-detail frame");
-          return {bytes:ordered?work.textUpload:work.coverageUpload,
+          return {bytes:work.coverageUpload,
             pixels:image.getContext("2d").getImageData(0,0,image.width,image.height).data};
         };
         const high=paint(26), firstVersion=lod.version;
@@ -1373,7 +1369,7 @@ globalThis.waffleGpuPixels = async function (o = {}) {
         const restored=paint(26);
         Object.assign(region,moved); view.invalidate();
         const redone=paint(26);
-        const report = rows[ordered?"ordered":"mask"] = {
+        const report = rows.mask = {
           initial:high.bytes, highAgain:highAgain.bytes, highDelta:differentBytes(high.pixels,highAgain.pixels),
           upgraded:upgraded.bytes, lowDelta:differentBytes(low.pixels,upgraded.pixels), repeated:repeated.bytes,
           disabled:disabled.bytes, enabledAgain:enabledAgain.bytes,
@@ -1387,7 +1383,7 @@ globalThis.waffleGpuPixels = async function (o = {}) {
         P.release([region],[]);
       }
       if (!out.failures.some(f=>f.includes("pourCoverageLod")))
-        okLifecycle("pourCoverageLod","only applicable display detail invalidates coverage and ordered copper");
+        okLifecycle("pourCoverageLod","only applicable display detail invalidates coverage");
     } finally {
       if (region) P.release([region],[]);
       lod.enabled=enabled; PCB.setOpacity("track",opacity);
@@ -1589,6 +1585,12 @@ globalThis.waffleGpuPixels = async function (o = {}) {
     const defs = new Map(board.items.slice(0,2).map(item => [item.def,{footprint:{shapes:[],pads:[
       {number:Object.keys(item.pinNets)[0],layer:"Top",shape:"rect",x:0,y:0,w:4.6,h:3.1,angle:21}
     ]}}]));
+    // A later pad of the same footprint covers part of an earlier land's caption.
+    board.items.push({id:"stacked",kind:"part",def:"stacked",layer:"Top",x:9,y:6,angle:0,showRef:false,showValue:false,pinNets:{}});
+    defs.set("stacked",{footprint:{shapes:[],pads:[
+      {number:"Big9",layer:"Top",shape:"rect",x:0,y:0,w:5.2,h:3.4},
+      {number:"7",layer:"Top",shape:"rect",x:1.05,y:0,w:1.5,h:1.7}
+    ]}});
     const rest = {editorPane:true,noReuse:true,grid:false,origin:false,showUnrouted:false,layer:"Top"};
     const stages = [], make = () => {
       const stage = document.createElement("div"), canvas = document.createElement("canvas");
@@ -1639,8 +1641,17 @@ globalThis.waffleGpuPixels = async function (o = {}) {
         const placed = rows.every(row => row.ink > 40 && row.referenceInk > 40 && row.apart < row.referenceInk * .6);
         // Hiding net names lays the same pads out again, with larger numbers and no via caption.
         const relaid = [1,4].every(n => strong(frames[n],frames[n+1]) > 40);
-        if (textures || !hidden || !placed || !relaid) failLifecycle(name,JSON.stringify(out.padCaptions));
-        else okLifecycle(name,"glyph captions upload no texture, sit where the 2D captions do on a normal and a flipped board, and hide with a small land");
+        // The covered glyphs of "Big9" are gone, as on the 2D engine's frame, on both sides of the board.
+        const covered = [false,true].map(flipped => {
+          const pose = {cx:9,cy:6,flipped}, opts = {netNames:false};
+          const shown = frame(glyph,pose,undefined,opts), bare = frame(glyph,pose,"padText",opts), reference = frame(painted,pose,"captions2D",opts);
+          return {flipped,ink:strong(shown,bare),referenceInk:strong(reference,bare),apart:strong(shown,reference)};
+        });
+        out.padCaptions.covered = covered;
+        // Wrongly drawn, the two covered glyphs put this ratio at about .7.
+        const under = covered.every(row => row.ink > 40 && row.apart < row.referenceInk * .45);
+        if (textures || !hidden || !placed || !relaid || !under) failLifecycle(name,JSON.stringify(out.padCaptions));
+        else okLifecycle(name,"glyph captions upload no texture, sit where the 2D captions do on a normal and a flipped board, hide under a later pad and with a small land");
       } finally { gl.texSubImage2D = upload; }
     } catch (error) { failLifecycle(name,String(error?.message || error)); }
     finally {

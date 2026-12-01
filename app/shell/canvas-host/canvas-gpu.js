@@ -330,7 +330,8 @@ void main(){
 }`],
     // A pad caption's glyph, one cell of the distance-field atlas (glyphCell): pad centre, the cell's top-left
     // from it (mm, y down, never mirrored) | mm per atlas pixel, the scales it shows between, 1 on a via |
-    // the cell's atlas origin. The caption stays upright and unmirrored on a flipped board, as padText draws it.
+    // the cell's atlas origin, its covered mask. The caption stays upright and unmirrored on a flipped board, as
+    // padText draws it.
     glyph: [HEAD + CLIP + `
 layout(location=0) in vec4 i_a; layout(location=1) in vec4 i_b; layout(location=2) in vec4 i_c; layout(location=3) in vec2 i_st;
 uniform vec2 u_cell, u_atlas; uniform float u_spread;
@@ -338,7 +339,9 @@ out vec2 v_uv; flat out float v_k, v_st, v_via;
 void main(){
   vec2 c=vec2((gl_VertexID&1)==1?1.:0.,(gl_VertexID&2)==2?1.:0.), local=i_a.zw+c*u_cell*i_b.x;
   v_uv=(i_c.xy+c*u_cell)/u_atlas; v_k=2.*u_spread*i_b.x*u_cam.z; v_st=i_st.x; v_via=i_b.w;
-  bool hidden=i_st.x<-.5||u_scale<=i_b.y||u_scale>=i_b.z;
+  // i_c.z: 1 covered by later copper on the board as drawn, 2 on a flipped board (the caption mirrors), 3 on both.
+  bool covered=u_cam.w>0.?mod(i_c.z,2.)>.5:i_c.z>1.5;
+  bool hidden=i_st.x<-.5||u_scale<=i_b.y||u_scale>=i_b.z||covered;
   gl_Position=hidden?vec4(2.,2.,2.,1.):clip(i_a.xy+vec2(u_cam.w*local.x,local.y));
 }`, HEAD + `
 in vec2 v_uv; flat in float v_k, v_st, v_via; uniform sampler2D u_tex; uniform vec3 u_ink, u_inkLit, u_inkVia; uniform vec2 u_alpha; out vec4 o;
@@ -594,9 +597,10 @@ void main(){
   }
   // One pad's caption as glyph instances, with canvas.js padText's two layouts and the scales (CSS px per mm)
   // each shows between: net over number once both reach 6 px, else one line from 5 px, and nothing until the
-  // land is over PCB.padCaptionMinPx. nets: net names are shown. Returns rows of 12 floats, or null if a glyph
-  // cannot be made.
-  function captionGlyphs(p, parent, g, nets) {
+  // land is over PCB.padCaptionMinPx. nets: net names are shown. covered(x0, y0, x1, y1): the mask of a glyph
+  // whose ink box, from the land's centre in the caption's own upright axes, lies under later copper (see the
+  // glyph shader). Returns rows of 12 floats, or null if a glyph cannot be made.
+  function captionGlyphs(p, parent, g, nets, covered) {
     if (g.holeOnly || !(g.min > 0)) return [];
     const number = parent ? String(p.number ?? "") : "", net = nets ? String(PCB.padNet(p, parent) || "") : "";
     if (!number && !(net && (!(g.drill > 0) || !parent && p.kind === "via"))) return [];
@@ -611,7 +615,8 @@ void main(){
       const k = size / C.em;
       let x = -width * size / 2;
       for (const cell of cells) {
-        out.push([at[0], at[1], x + cell.adv * size / 2 - C.w / 2 * k, baseline - C.base * k, k, lo, hi, via, cell.u, cell.v, 0, 0]);
+        const mask = covered ? covered(x, baseline - .78 * size, x + cell.adv * size, baseline + .2 * size) : 0;
+        out.push([at[0], at[1], x + cell.adv * size / 2 - C.w / 2 * k, baseline - C.base * k, k, lo, hi, via, cell.u, cell.v, mask, 0]);
         x += cell.adv * size;
       }
       return true;
@@ -662,17 +667,30 @@ void main(){
   // Keep-outs, cutouts and dimensions are retained geometry once WafflePCBDraw, which defines their look, has
   // loaded. (Faults "guides2D" and "text2D" keep them with the 2D engine, for the tests of that path: "text2D"
   // stands for a page whose lettering and drawing modules have not loaded.)
-  const retainGuides = () => !fault("guides2D") && !fault("text2D") && !!G.WafflePCBDraw;
-  // A dimension's lines, arrowheads and value (WafflePCBDraw.drawDimension) as lettering rows; null while its
-  // value needs the 2D engine's font.
+  const forced2D = () => fault("guides2D") || fault("text2D");
+  const retainGuides = () => !forced2D() && !!G.WafflePCBDraw;
+  // Lettering, keep-outs and dimensions are laid out by modules that load on demand. While a board has objects
+  // waiting for one, the 2D renderer keeps the view: nothing here stands in for them.
+  let moduleRequest = null;
+  function awaitingModules(I, S) {
+    if (!S?.unretained?.size) return false;
+    const lazy = G.WaffleLazy, names = ["WafflePCBText", "WafflePCBDraw"].filter(name => !G[name]);
+    if (!lazy?.need || !names.length) return false;
+    moduleRequest ||= lazy.need(names).then(() => { moduleRequest = null; refresh(); }, error => {
+      moduleRequest = null; failed = true; failReason = "the board's text and drawing modules did not load: " + (error?.message || error);
+      refresh();
+    });
+    return true;
+  }
+  // A dimension's lines, arrowheads and value (WafflePCBDraw.drawDimension) as lettering rows. A value with no
+  // stroke glyphs is left out.
   function dimensionLettering(i) {
     const g = G.WafflePCBDraw.dimensionGeometry(i, {units: displayUnits()}), layer = boardLayer(i), width = i.width || .1;
     const rows = [{layer, net: "", minScale: 0, strokes: g.lines.map(points => ({points, width, minPx: 1})), regions: g.arrows}];
     if (g.text) {
       const size = g.text.size, strokes = G.WafflePCBText?.strokeText?.(g.text.label, g.text.at, g.text.angle, size, "center")?.strokes;
-      if (!strokes?.length) return null;
       // Shown above 2.5 px tall.
-      rows.push({layer, net: "", minScale: size > 0 ? 2.5 / size : 0, strokes: strokes.map(points => ({points, width: size * .12, minPx: 1})), regions: []});
+      if (strokes?.length) rows.push({layer, net: "", minScale: size > 0 ? 2.5 / size : 0, strokes: strokes.map(points => ({points, width: size * .12, minPx: 1})), regions: []});
     }
     return rows;
   }
@@ -683,7 +701,7 @@ void main(){
       outline: null, docSig: null, stKey: null, stSel: null, fresh: [], two: null, byId: c.byId, built: 0, active: "Top", dep: new Map(), awaitingMarks: null, maxPad: 0,
       textRev: c.rev, padRev: c.rev, stackDisplay: G.WaffleViaStack?.display, stackEpoch:0, textItems: new Set(), reorder: new Set(), pending: null,
       vectorText: new Set(), plainParts: new Set(), textBoxes: new Map(), textModules: textModules(),
-      guides: retainGuides(), units: displayUnits(),
+      guides: retainGuides(), units: displayUnits(), unretained: new Set(),
       // Captions are glyph instances where the page can rasterize the caption font, else the 2D engine's.
       // (Fault "captions2D" keeps them there, for the tests of that path.)
       captions: !fault("captions2D") && !!glyphCell(600, "0"), captionNets};
@@ -756,6 +774,34 @@ void main(){
     return [x, y, angle, half, r, width, kind, -1];
   }
 
+  // For each pad of a footprint layer, the later pads whose lands can overlap it (their boxes in the
+  // footprint's axes do): Map(index, [later indices]), or null when no two pads overlap. Kept per pad list.
+  const laterPadCache = new WeakMap();
+  function laterPads(pads) {
+    if (pads.length < 2) return null;
+    if (laterPadCache.has(pads)) return laterPadCache.get(pads);
+    const boxes = pads.map(p => {
+      const w = p.w || p.diameter || 0, h = p.h || p.diameter || 0;
+      // A stack or a custom shape has no single box here: let it reach every pad.
+      if (p.padStack || p.poly || !(w > 0 && h > 0)) return [-Infinity, -Infinity, Infinity, Infinity];
+      const t = rad(p.angle), c = Math.abs(Math.cos(t)), sn = Math.abs(Math.sin(t)), hx = (w * c + h * sn) / 2, hy = (w * sn + h * c) / 2;
+      return [p.x - hx, p.y - hy, p.x + hx, p.y + hy];
+    });
+    const byLeft = boxes.map((_, k) => k).sort((a, b) => boxes[a][0] - boxes[b][0]);
+    let out = null;
+    for (let m = 0; m < byLeft.length; m++) {
+      const a = byLeft[m], A = boxes[a];
+      for (let n = m + 1; n < byLeft.length; n++) {
+        const b = byLeft[n], B = boxes[b];
+        if (B[0] > A[2]) break;
+        if (B[1] > A[3] || B[3] < A[1]) continue;
+        const first = Math.min(a, b), list = (out ||= new Map()).get(first);
+        if (list) list.push(Math.max(a, b)); else out.set(first, [Math.max(a, b)]);
+      }
+    }
+    laterPadCache.set(pads, out);
+    return out;
+  }
   // One object's instances; returns the slots it took ([buffer, first, count] triples).
   function emit(S, i, previous, geometry = S.geometry) {
     const out = [], active = S.active;
@@ -787,10 +833,10 @@ void main(){
     };
     // drawPad: land (shape), then the drill in the via-hole or pad-hole colour, then a non-plated hole's edge.
     const captioned = [];
-    const pad = (l, parts, p0, x, y, local, angle, kind, net, tf, mirror = false) => {
+    const pad = (l, parts, p0, x, y, local, angle, kind, net, tf, mirror = false, over = null) => {
       const g = PCB.padGeometry(p0, active, l.layer);
       if (!g) return;
-      if (S.captions) captioned.push(l, p0, g, net);
+      if (S.captions) captioned.push(l, p0, g, net, over);
       const {w, h, shape, min:m} = g;
       let drill = g.drill > 0 ? g.drill / 2 : 0;
       const npth = g.holeOnly ? 1 : 0;
@@ -854,9 +900,18 @@ void main(){
       }
     };
     // After the lands, so an object's slots stay in a few runs.
+    // Canvas paints a footprint's pads in order, each land then its caption, so a later pad of the same layer
+    // covers an earlier caption. Here every caption follows every land: a glyph under a later land is hidden.
     const captions = parent => {
-      for (let n = 0; n < captioned.length; n += 4) {
-        const rows = captionGlyphs(captioned[n + 1], parent, captioned[n + 2], S.captionNets);
+      for (let n = 0; n < captioned.length; n += 5) {
+        const g = captioned[n + 2], over = captioned[n + 4];
+        let covered = null;
+        if (over?.length) {
+          const [cx, cy] = G.WaffleResolvedLand.place(g, parent).at;
+          const under = (x0, y0, x1, y1) => over.some(q => q[0] < x1 && q[2] > x0 && q[1] < y1 && q[3] > y0);
+          covered = (x0, y0, x1, y1) => (under(cx + x0, cy + y0, cx + x1, cy + y1) ? 1 : 0) + (under(cx - x1, cy + y0, cx - x0, cy + y1) ? 2 : 0);
+        }
+        const rows = captionGlyphs(captioned[n + 1], parent, g, S.captionNets, covered);
         if (!rows) { S.captions = false; return; }
         for (const row of rows) put(captioned[n].cap, row, captioned[n + 3]);
       }
@@ -890,32 +945,45 @@ void main(){
             if (w !== null) segs(l.pseg, s.points, s.closed, w, .9, 0, net, tf);
           }
         }
-        for (const p of group.pads) {
+        const later = S.captions ? laterPads(group.pads) : null;
+        for (const [k, p] of group.pads.entries()) {
           if (stacked(p)) dep = true;
           const local=rad(p.angle);
-          pad(l, true, p, p.x, p.y, local, a + (mirror ? -local : local), 3, netOf(S, PCB.padNet(p,i)), tf, mirror);
+          // The board boxes of the later lands that can reach this one.
+          const over = later?.get(k)?.map(n => {
+            const g = PCB.padGeometry(group.pads[n], active, l.layer);
+            if (!g) return null;
+            const at = tf([g.x, g.y]), turn = a + (mirror ? -1 : 1) * rad(g.angle), c = Math.abs(Math.cos(turn)), sn = Math.abs(Math.sin(turn));
+            const hx = (g.w * c + g.h * sn) / 2, hy = (g.w * sn + g.h * c) / 2;
+            return [at[0] - hx, at[1] - hy, at[0] + hx, at[1] + hy];
+          }).filter(Boolean);
+          pad(l, true, p, p.x, p.y, local, a + (mirror ? -local : local), 3, netOf(S, PCB.padNet(p,i)), tf, mirror, over);
         }
       }
       captions(i);
       // Lettering stays resident with the part. A font that is still loading leaves it to the text bands.
       const lettering = fault("text2D") ? null : G.WaffleCanvas?.partVectorText?.(i, def, S.cache.doc);
+      const guided = () => PCB.footprintLayers(i, fp).some(group => group.shapes.some(shape => shape.cutout || shape.keepout));
+      // What a missing module leaves out (render waits for it; the switches of the 2D paths do not count).
+      if (!forced2D() && (!lettering || !S.guides && guided())) S.unretained.add(i.id);
       if (lettering) {
         letters(lettering);
         // With its lettering here, only cutouts and keepouts that are not retained are left for the 2D engine.
-        if (S.guides || !PCB.footprintLayers(i, fp).some(group => group.shapes.some(shape => shape.cutout || shape.keepout))) S.plainParts.add(i.id);
+        if (S.guides || !guided()) S.plainParts.add(i.id);
       }
     } else if (twoD(i)) {
       // drawItem: a keep-out, else a dimension. Both are retained whole.
+      if (i.kind !== "label" && i.kind !== "netlabel" && !S.guides && !forced2D()) S.unretained.add(i.id);
       if (i.kind !== "label" && i.kind !== "netlabel" && S.guides) {
         if (i.keepout === true && i.points) { keepout(L(S, boardLayer(i)), i, netOf(S, i.net), id); S.vectorText.add(i.id); S.plainParts.add(i.id); }
         else if (i.dimension) {
-          const rows = dimensionLettering(i);
-          if (rows) { letters(rows); S.plainParts.add(i.id); }
+          letters(dimensionLettering(i)); S.plainParts.add(i.id);
         }
         return out;
       }
       // A text object's lettering is retained like a part's. Its selection box goes on the overlay.
       const lettering = i.kind === "label" && !fault("text2D") ? G.WaffleCanvas?.itemVectorText?.(i, S.cache.doc) : null;
+      if (i.kind === "label" && !lettering && !forced2D()) S.unretained.add(i.id);
       if (lettering) {
         letters(lettering); S.plainParts.add(i.id);
         if (lettering[0]?.box) S.textBoxes.set(i.id, lettering[0].box);
@@ -979,7 +1047,7 @@ void main(){
   }
   function kill(S, id) {
     const r = S.recs.get(id);
-    S.dep.delete(id); S.awaitingMarks?.delete(id); S.vectorText.delete(id); S.plainParts.delete(id); S.textBoxes.delete(id);
+    S.dep.delete(id); S.awaitingMarks?.delete(id); S.vectorText.delete(id); S.plainParts.delete(id); S.textBoxes.delete(id); S.unretained?.delete(id);
     if (!r) return;
     for (const [b, s, n] of r) {
       for (let k = s; k < s + n; k++) {
@@ -1020,6 +1088,34 @@ void main(){
       }
     }
     S.reorder.clear(); S.stKey = null; S.fresh.length = 0;
+  }
+  // Where a layer's fills draw among its segments, both in document order: [{at, first, end}], the fill
+  // vertices first..end before segment slot at. A shape's own outline follows its fill.
+  function fillOrder(S, l) {
+    const tri = l.tri, seg = l.seg, key = [S.rev, tri.n, seg.n, tri.dead, seg.dead].join("|");
+    if (l.fillOrder?.key === key) return l.fillOrder.runs;
+    if (S.itemOrder?.rev !== S.rev) S.itemOrder = {rev: S.rev, of: new Map(S.cache.all.map((item, n) => [item, n]))};
+    const of = S.itemOrder.of, runs = [];
+    let s = 0, owner = null, rank = 0;
+    for (let v = 0; v < tri.n;) {
+      const o = tri.own[v];
+      if (!o) { v++; continue; }
+      let e = v + 1;
+      while (e < tri.n && tri.own[e] === o) e++;
+      const at = of.get(o) ?? Infinity;
+      for (; s < seg.n; s++) {
+        const q = seg.own[s];
+        if (!q) continue;
+        if (q !== owner) { owner = q; rank = of.get(q) ?? Infinity; }
+        if (rank >= at) break;
+      }
+      const last = runs[runs.length - 1];
+      // Slots between two fills of one run are dead: they draw nothing.
+      if (last && last.at === s) last.end = e; else runs.push({at: s, first: v, end: e});
+      v = e;
+    }
+    l.fillOrder = {key, runs};
+    return runs;
   }
   // Several input events can arrive before the next paint or while a split is inactive.
   function mergeBounds(a, b) {
@@ -2462,12 +2558,12 @@ void main(){
       gl.uniform2f(u.u_alpha, alpha * kinds.pad, alpha * kinds.via);
       geometry(b);
     };
-    const tris = (b, color, alpha) => {
-      if (!b.n) return;
+    const tris = (b, color, alpha, first = 0, end = b.n) => {
+      if (end <= first) return;
       bytes += upload(st, b);
       const u = use(P.tri);
       v3(u.u_color, color); gl.uniform1f(u.u_alpha, alpha);
-      geometry(b);
+      geometry(b, first, end);
     };
     // Segments under an opacity below 1: their union (MAX blending into a texture) composited once, so a
     // track's joints are not blended twice (a Canvas stroke covers each pixel once).
@@ -2642,24 +2738,30 @@ void main(){
       if (!l) { handles(chosen, base); return; }
       // Net colours only where the 2D view shows them: not on dimmed layers.
       const tintOn = !(lm === "dim" && !PCB.onLayer(layer, active, l.rep));
-      tris(l.tri, ink, base);
-      if (base * Math.min(1, kinds.track) < 1) {
-        unionSegs(l.seg, ink, base, {tint: tintOn});
-        handles(chosen, base);
-      } else if (chosen) {
-        const stops = chosen.map(item => {
-          let end = l.seg.n;
-          for (const [buffer, first, count] of S.recs.get(item.id) || []) if (buffer === l.seg) end = first + count;
-          return {item, end};
-        }).sort((a, b) => a.end - b.end);
-        let first = 0;
-        for (const stop of stops) {
-          segs(l.seg, ink, base, {tint: tintOn, first, end: stop.end});
-          handles([stop.item], base);
-          first = stop.end;
-        }
-        segs(l.seg, ink, base, {tint: tintOn, first});
-      } else segs(l.seg, ink, base, {tint: tintOn});
+      // The layer's fills and lines. What draws between runs of its segments, by the segment slot it precedes:
+      // a selected track's handles after that track and, where net-coloured tracks share a copper layer with
+      // filled graphics, each fill in document order (Canvas paints one object at a time, so a fill covers the
+      // tracks before it and lies under the ones after).
+      const translucent = base * Math.min(1, kinds.track) < 1, between = [];
+      const fills = tint.byNet && tintOn && l.tri.n && l.seg.n && PCB.index(layer) >= 0 ? fillOrder(S, l) : null;
+      // A union pass covers the whole view: a translucent layer orders at most a few fills.
+      if (fills && !(translucent && fills.length > 8)) for (const f of fills) between.push({at: f.at, draw: () => tris(l.tri, ink, base, f.first, f.end)});
+      else tris(l.tri, ink, base);
+      if (chosen && !translucent) for (const item of chosen) {
+        let end = l.seg.n;
+        for (const [buffer, first, count] of S.recs.get(item.id) || []) if (buffer === l.seg) end = first + count;
+        between.push({at: end, draw: () => handles([item], base)});
+      }
+      between.sort((a, b) => a.at - b.at);
+      const lines = (first, end) => {
+        if (end <= first) return;
+        if (translucent) unionSegs(l.seg, ink, base, {tint: tintOn, first, end});
+        else segs(l.seg, ink, base, {tint: tintOn, first, end});
+      };
+      let drawn = 0;
+      for (const step of between) { lines(drawn, step.at); step.draw(); drawn = Math.max(drawn, step.at); }
+      lines(drawn, l.seg.n);
+      if (translucent) handles(chosen, base);
       blobs(l.blob, ink, base, l);
       if (opts.viaMarks !== false) blobs(l.viaMarks, ink, base);
       tris(l.ptri, ink, base);
@@ -2747,7 +2849,8 @@ void main(){
     const viewport = [Math.min(x0, x1) - e, -height / 2 / scale + cy - e, Math.max(x0, x1) + e, height / 2 / scale + cy + e];
     const S = st.scene, c = S.cache, B = c.bounds;
     const whole = B && viewport[0] <= B[0] && viewport[1] <= B[1] && viewport[2] >= B[2] && viewport[3] >= B[3];
-    const padDetails = S.maxPad * scale > PCB.padCaptionMinPx && typeof I.padText === "function" && !fault("padText");
+    // Glyph captions are retained: only the 2D engine's captions need the view's pads.
+    const padDetails = !S.captions && S.maxPad * scale > PCB.padCaptionMinPx && typeof I.padText === "function" && !fault("padText");
     let items, all = null;
     if (whole && !padDetails) {
       if (!S.two) S.two = c.all.filter(twoD);
@@ -2827,14 +2930,11 @@ void main(){
     let sig = "";
     for (const k in PCB.system) sig += PCB.system[k];
     for (const l of ["Silk", "Bottom silk", "Top", "Bottom", "Mechanical", "Keepout", ...S.layers.keys()]) sig += PCB.color(l);
-    const planning = !!(G.WaffleStackup?.isPlanning?.() && G.WaffleRigidFlex);
-    // Canvas composites one stroked or filled object at a time. Keep that order when net-coloured tracks
-    // can overlap a filled graphic on the same copper layer. A layer below full opacity is not ordered: it
-    // draws from its retained geometry, its lines blended once (draw: unionSegs).
-    const netColours = opts.netColors?.size && !fault("netColor");
+    // Board Planning's tints are on the top layer (overlayWorld).
+    const planning = false;
+    // Layers the 2D engine paints whole, in its own order: only one with a pad caption that later copper
+    // covers (below). Net-coloured tracks over fills and layers below full opacity draw from retained geometry.
     const exact = new Set();
-    for (const l of S.layers.values()) if (PCB.visible(l.layer, l.rep, opts) &&
-      netColours && PCB.index(l.layer) >= 0 && l.seg.n && l.tri.n) exact.add(l.layer);
     let details = null;
     if (V.padDetails && V.all) {
       const key = [S.rev, S.stackEpoch, ...cam, V.active, opts.layerMode, opts.netNames, ...(opts.hidden || []), ...(goneIds(opts) || [])].join("|");
@@ -3436,6 +3536,12 @@ void main(){
         drew = true;
         I.drawBoard(ctx, parts, doc, defs, scale, {...V.o2, partBoxesOnly: true}, null, viewport, null);
       }
+    }
+    // Board Planning (key 1): region tints, bend lines and their labels over every layer and under the
+    // connection lines, as canvas.js paints them.
+    if (G.WaffleStackup?.isPlanning?.() && G.WaffleRigidFlex && !fault("planning")) {
+      drew = true;
+      G.WaffleRigidFlex.drawPlanning(ctx, doc, {scale, dpr: cam[6], worldToScreen: I.worldToScreen, selected: opts.planning?.region, line: opts.planning?.line}, defs);
     }
     // A zoom gesture scales this world-sized part; the screen-sized top layer is drawn again for each camera.
     if (strip) return;
@@ -4071,6 +4177,7 @@ void main(){
       if (backing > cap) return rejectMemory(I, st, doc, memoryLimit(backing, cap), "viewport");
       if (!place(I, st, width, height, !!gesture)) return rejectMemory(I, st, doc, "the GPU could not allocate the viewport backing", "driver");
       update(st, c, active, transient, opts.netNames !== false);
+      if (awaitingModules(I, st.scene)) { hide(I, st); return false; }
       const mayReuseViewport = !opts.noReuse && (gesture || st.settling ||
         opts.reuseBase && st.textJob && st.textJob.at === cam.join());
       if (!memory(I, st, doc, !mayReuseViewport)) return false;
