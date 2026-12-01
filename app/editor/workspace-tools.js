@@ -308,7 +308,8 @@ globalThis.AtriumIntelUI = (() => {
     const inspector = D.getElementById("inspector");
     if (!enabled("links") || !inspector) { inspector?.querySelector(":scope > .intel-links")?.remove(); return; }
     const place = () => {
-      if (!enabled("links") || inspector.querySelector(":scope > .intel-links")) return;
+      // An inspector the editor has not built (a closed dock, or before the first native paint) stays empty.
+      if (!enabled("links") || !inspector.childElementCount || inspector.querySelector(":scope > .intel-links")) return;
       view("links").then(ui => ui.inspect(inspector)).catch(error => G.console?.warn?.(error));
     };
     inspectorObserver = new MutationObserver(place);

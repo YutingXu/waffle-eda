@@ -136,6 +136,19 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
       throw Error("The board never settled after " + label + ": the live repour stayed busy or the revision kept changing. " + error.message);
     });
   }
+  // The DRC marker a press at a board point would land on, once Online DRC has answered for this
+  // revision. A current marker takes the press (drc-view.js opens the Violation inspector) and the
+  // copper under it stays where it is, so the person can only drag what no marker covers.
+  async function markerUnder(page, at, label) {
+    await page.waitForFunction(() => !globalThis.AtriumDRCView?.enabled() || AtriumDRCView.status() === null, null, {timeout: 30000}).catch(error => {
+      throw Error("Online DRC never answered after " + label + ". " + error.message);
+    });
+    const [x, y] = await screen(page, at);
+    return page.evaluate(({x, y}) => {
+      const h = AtriumNavHost, v = globalThis.AtriumDRCView?.markerAt(h.panes().find(p => p.active), x, y);
+      return v ? {type: v.type, at: v.at} : null;
+    }, {x, y});
+  }
   // Every file the page has written: browser downloads and save-picker writes.
   const writes = async (page, downloads) => downloads.length + (await page.evaluate(() => saveback.saves.length));
   const status = page => page.locator("#status").innerText();
@@ -198,6 +211,11 @@ module.exports = async function saveBackJourney(browser, {screenshotDir} = {}) {
     assert.ok(tracksAfterR1.some(t => t.net === "SIG" && t.layer === "Top" &&
       [t.points[0], t.points.at(-1)].some(pt => near(pt[0], r1Pad1[0], 1e-3) && near(pt[1], r1Pad1[1], 1e-3))),
       "the Top SIG track follows R1 pad 1 to " + JSON.stringify(r1Pad1));
+    // The imported zone fill sits too close to this via, so Online DRC puts a pour-clearance marker on
+    // it until the repour that follows R1's move refills the zone. The person drags the via once that
+    // marker is gone; a press while it is shown opens the Violation inspector instead.
+    await settle(k, "the drag of R1");
+    assert.equal(await markerUnder(k, [placed.via.x, placed.via.y], "the repour"), null, "the repour clears the DRC marker on the via");
     await drag(k, [placed.via.x, placed.via.y], [placed.via.x + 1, placed.via.y]);
     const via = await item(k, placed.via.id);
     assert.ok(near(via.x, placed.via.x + 1, .3) && near(via.y, placed.via.y, .3), "the via follows the pointer: " + JSON.stringify(via));

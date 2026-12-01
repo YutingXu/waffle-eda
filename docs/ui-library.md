@@ -400,6 +400,7 @@ The macOS app draws the page under a transparent title bar. The window controls 
 
 - `--window-caption-height` is the height of that band (0 in a browser). Only title-bar rows draw in it: the app bar and `.ui-fullwindow-bar`. Their content starts after `--macos-caption-inset` and ends before `--windows-caption-right-inset`.
 - **The blank caption** is the app bar's `[data-caption-drag]` spacer. It moves the window on both platforms; keep it in the app bar's leading row.
+- **A mode that hides the app bar** (the slide and saved-view presentation, `project/docs-family.css`) hides it only where there is no title bar. In the native apps the app bar stays as a blank title-bar row, `--window-caption-height` tall, with only the blank caption in it.
 - **Full-window surfaces** (the component gallery) use `.ui-fullwindow` for the surface and `.ui-fullwindow-bar` for its top bar. The bar takes the app bar's caption insets and height. Use it instead of `position:fixed; inset:0`. Set `--ui-bar-inset` and `--ui-bar-height` if the bar's own padding or height differs from a toolbar's.
 - **Everything else pinned to the top** (banners, floating panels, notices) starts at `var(--window-safe-top)`, which is below the title bar and the app bar. Modal dialogs use `--dialog-safe-top`.
 - **Script-placed popovers** (menus, hover cards, tooltips, select lists, floating panels) clamp their top edge to `--window-caption-height` plus their margin, never to 0.

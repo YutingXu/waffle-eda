@@ -7279,7 +7279,7 @@ globalThis.AtriumPolygonPour=(()=>{
     globalThis.AtriumPCBPours.paintHook=paintPatch;
     globalThis.AtriumPCBPours.displayHook={version:tileView,damage:tileViewDamage};
   }catch{/* frozen */}
-  function tileReset(){tiles.state=null;tiles.patches.clear();bumpTiles(null);tiles.busy=false;tiles.again=false;tiles.full=false;tiles.quick=false;tiles.only=null;tiles.recorded=null;tiles.building=null;tiles.warm=null;tiles.fullTimer=0;tiles.hold=false;tiles.settle=null;releaseAfterTiles();}
+  function tileReset(){tiles.state=null;tiles.patches.clear();bumpTiles(null);tiles.busy=false;tiles.again=false;tiles.full=false;tiles.quick=false;tiles.only=null;tiles.recorded=null;tiles.building=null;tiles.warm=null;tiles.fullTimer=0;tiles.hold=false;tiles.settle=null;tiles.staged=null;releaseAfterTiles();}
   // ---- the fast path: diff, tile worker, patch
   function tilePref(){
     if(tiles.pref)return tiles.pref;
@@ -7399,6 +7399,7 @@ globalThis.AtriumPolygonPour=(()=>{
       previous.previewRevision=null;bumpTiles(tiles.patches.values());
     }
     const preview=current=>{
+      tiles.staged=null;
       if(!current()||H!==live.host||!liveEnabled())return;
       const doc=H.doc?.(),project=H.project?.(),st=tiles.state,J=journalOf();
       if(!st)return;
@@ -7418,7 +7419,8 @@ globalThis.AtriumPolygonPour=(()=>{
       tiles.recorded={st,changes,outer:st.outer,current,mirror:true,structural};
       if(tiles.busy)tiles.again=true;else tileRun();
     };
-    if(H.stageEdit)H.stageEdit("pours","live-pour-tiles",preview,{short:true,dispatchWorker:!!(previous?.eligible&&tiles.worker&&!tiles.busy)});
+    // Online DRC gives way to this preview (tiles.previewing): its worker reply costs editor time too.
+    if(H.stageEdit)tiles.staged=H.stageEdit("pours","live-pour-tiles",preview,{short:true,dispatchWorker:!!(previous?.eligible&&tiles.worker&&!tiles.busy)});
     else preview(()=>true);
   }
   function scheduleTileEdit(H){
@@ -7914,6 +7916,8 @@ globalThis.AtriumPolygonPour=(()=>{
     tiles:Object.freeze({engine:(core)=>PourTiles(core||CORE,offsetRing),spec:tileSpec,pack:packJob,build:(doc,defs,o={})=>{const g=tileBuildSteps(doc,defs,o);let r=g.next();while(!r.done)r=g.next();return r.value;},
       diff:tileDiff,message:tileMessage,displayPours,dragVisible,paint:paintPatch,rebuild:tileRebuild,schedule:tileSchedule,
       get version(){return tiles.version;},get corrections(){return tiles.corrections||0;},get state(){return tiles.state;},get last(){return tiles.last;},get history(){return tiles.history||[];},get patches(){return tiles.patches;},get busy(){return tiles.busy||!!tiles.building||!!tiles.quick||!!tiles.full;},get pending(){return tiles.busy||!!tiles.quick||!!tiles.only;},
+      // A tile preview of the last edit is staged, or holds the rules phase until its patch paints.
+      get previewing(){return !!(tiles.state&&tiles.staged?.current?.()||tiles.releaseRules);},
       setPref(v){tiles.pref=v==="drop"||v==="off"||v==="always"?v:"live";if(tiles.pref!=="always")try{globalThis.AtriumPrefs?.set?.("pcb.livePourDrag",tiles.pref);}catch{/* not stored */}return tiles.pref;},
       useWorker(v){tiles.useWorker=v;},enable(v){tiles.off=!v;if(!v){live.deferred=false;forgetTilePreview();}},reset:tileReset}),
     displayPours,noteView,poolSize(n){POOL_SIZE.n=Math.max(0,Math.floor(+n||0));return POOL_SIZE.n||POOL_WORKERS;},

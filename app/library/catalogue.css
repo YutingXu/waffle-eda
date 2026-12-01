@@ -79,6 +79,8 @@
 .cat-pv-pins table {width:100%;border-collapse:collapse;margin-block-start:4px;text-align:start}
 .cat-pv-pins :is(th,td) {border-bottom:1px solid var(--line);padding:2px 4px;text-align:start;overflow-wrap:anywhere}
 .cat-pv-pins th {white-space:nowrap}
+/* A long pin name wraps inside the narrow preview instead of widening it. */
+.cat-pv-pins td {white-space:normal}
 /* Library panel detail: pictures only, shorter */
 .lib-detail .cat-pv {margin:4px 0 6px}
 .lib-detail .cat-pv-pics canvas {height:84px}

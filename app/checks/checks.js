@@ -41,6 +41,8 @@
 //     manual: only queue(id, doc) runs it (an edit neither re-plans nor abandons it); a task that
 //     yields scheduler.WAIT ends its slice early (polygon-pour.js: a pour solve without a worker).
 //     An iterator that yields a promise resumes when its background result is ready.
+//     dispatch(phase): start in a microtask after the edit, ahead of its frame (a request to a worker);
+//     yields(doc): not this time, the task keeps its place in the edit pipeline's phase.
 //   scheduler.plan(id?, o)   scheduler.cancel(id?)   scheduler.stats()
 //
 // Live ERC (§2.3 step 5): the schematic checks re-run after the edit frame through
@@ -600,11 +602,18 @@ globalThis.AtriumChecks = (() => {
         }
         queue(c, d, "idle", more); // the rest in the next idle slice (the same task)
       };
-      if (c.dispatch?.(phase)) {
-        queueMicrotask(() => run());
-      } else if (host.stageEdit) {
+      const stage = () => {
         const ticket = host.stageEdit(phase, key, (current, dl) => { if (current()) run(dl); });
         task.cancel = () => ticket?.cancel?.();
+      };
+      if (c.dispatch?.(phase)) {
+        // Every listener of the edit has staged its work by now: a client that gives way runs in its phase.
+        queueMicrotask(() => {
+          if (host.stageEdit && c.tasks.get(key) === task && task.token === token && c.yields?.(d)) stage();
+          else run();
+        });
+      } else if (host.stageEdit) {
+        stage();
       } else if (G.AtriumIdle) {
         const id = G.AtriumIdle.idle(run, {timeout: phase === "idle" ? 3000 : 1000});
         task.cancel = () => G.AtriumIdle.cancel(id);

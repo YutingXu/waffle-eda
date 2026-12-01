@@ -226,6 +226,9 @@ module.exports = async function shortcutLabels(browser) {
       const shortcut = units.locator(".ui-shortcut");
       const unitBinding = await page.evaluate(() => AtriumKeymap.hintKey("toggle-units",AtriumNavHost.doc().kind));
       assert.equal(unitBinding,"Q","the stock canvas action binds Q");
+      // Measure settled caps: when the sheet opens with its transition, it is scaled for about 240 ms.
+      await preferences.evaluate(dialog => Promise.allSettled(dialog.getAnimations({subtree:true})
+        .filter(animation => Number.isFinite(animation.effect?.getComputedTiming().endTime)).map(animation => animation.finished)));
       await assertCaps(shortcut,unitBinding,16,"inline-keycap");
       assert.deepEqual(await units.evaluate(node=>[...node.childNodes].filter(child=>child.nodeType===Node.TEXT_NODE)
         .map(child=>child.textContent)),["Press "," on the canvas to switch units."]);

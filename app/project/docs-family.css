@@ -1,9 +1,15 @@
 /* Placement for the documents family (docs-family.js, views-panel.js, datasheet-reader.js). Faces come
    from the UI library; this file only places and sizes them. */
 
-/* Presentation mode: the canvas takes the window; the floating bar rests at the bottom centre. */
+/* Presentation mode: the canvas takes the window; the floating bar rests at the bottom centre. Where the
+   window's title bar lies over the page (docs/ui-library.md, Window safe area) the app bar stays as the
+   blank title-bar row, --window-caption-height tall with only its caption spacer: the canvas starts below
+   the window controls and the window still moves. */
 :root[data-presenting] #workbench {--sidebar:0px;--properties:0px}
-:root[data-presenting] :is(.appbar,#navigator,#properties,#dock-bottom,.dock-float,body > .statusbar,#document-tabs,.editor-tabbar,.pane-tabs,.active-bar,.layer-bar) {display:none}
+:root[data-presenting] :is(#navigator,#properties,#dock-bottom,.dock-float,body > .statusbar,#document-tabs,.editor-tabbar,.pane-tabs,.active-bar,.layer-bar) {display:none}
+:root[data-presenting]:not([data-atrium-native-titlebar]) .appbar,
+:root[data-presenting] .appbar :is(.brand,.menubar,#collab-people,.appbar-actions) {display:none}
+:root[data-presenting][data-atrium-native-titlebar] .appbar {min-block-size:var(--window-caption-height)}
 .docs-stage-bar {position:fixed;inset-inline:0;inset-block-end:var(--s-24);z-index:var(--z-float);inline-size:max-content;max-inline-size:calc(100vw - 2 * var(--s-16));margin-inline:auto}
 .docs-notes {position:fixed;inset-inline:0;inset-block-end:calc(var(--s-24) + var(--ctl-h) + var(--s-16));z-index:var(--z-float);
   box-sizing:border-box;inline-size:min(520px,calc(100vw - 2 * var(--s-16)));max-block-size:40vh;margin-inline:auto;padding:var(--s-8) var(--s-12);overflow:auto;overscroll-behavior:contain}

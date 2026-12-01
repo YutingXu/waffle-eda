@@ -201,8 +201,13 @@ async function findReplaceReopening(page) {
 
 async function contextSelectNet(page) {
   await toKind(page, "pcb");
-  const fixture = await page.evaluate(() => {
+  const fixture = await page.evaluate(async () => {
     const h = AtriumNavHost, doc = h.doc(), canvas = h.canvas(), rect = canvas.getBoundingClientRect();
+    // The test tracks are stubs, so the DRC worker marks them as antennae, sometimes before the right
+    // click lands, and a marker under the pointer opens its own menu. This check is about the track's menu.
+    await AtriumLazy.need("AtriumDRCMarkers");
+    const markersVisible = AtriumDRCMarkers.visible();
+    AtriumDRCMarkers.setVisible(false, h);
     const points = [];
     for (let y = 90; y < rect.height - 60 && points.length < 3; y += 75) {
       for (let x = 48; x < rect.width - 55 && points.length < 3; x += 90) {
@@ -219,7 +224,7 @@ async function contextSelectNet(page) {
     h.select(tracks.slice(0,2).map(item => item.id));
     const [x,y] = points[1], at = [rect.left+x,rect.top+y];
     if (h.hit(canvas,...at)?.item?.id !== tracks[1].id) throw Error("Expected the clicked track on "+gnd);
-    return {at, before, ids:tracks.map(item => item.id)};
+    return {at, before, markersVisible, ids:tracks.map(item => item.id)};
   });
   try {
     await page.mouse.click(...fixture.at, {button:"right"});
@@ -229,10 +234,11 @@ async function contextSelectNet(page) {
     const selection = await page.evaluate(() => Array.from(AtriumNavHost.selection()));
     assert.deepEqual(selection.sort(), fixture.ids.slice(1).sort(), "Select Net expands the clicked GND track");
   } finally {
-    await page.evaluate(({before,ids}) => {
+    await page.evaluate(({before,ids,markersVisible}) => {
       const h=AtriumNavHost;
       h.edit(() => {h.doc().items=h.doc().items.filter(item=>!ids.includes(item.id));});
       h.select(before);
+      AtriumDRCMarkers.setVisible(markersVisible, h);
     }, fixture);
   }
 }

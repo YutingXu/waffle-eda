@@ -177,7 +177,8 @@ function fieldResults(items) {
     if (item.palette) {
       const {fontSize, systemFont, transparent, border, gap, headerInset, center, iconCenter, hitEdges, touch} = item.palette;
       const checks = [
-        ["text size", fontSize, 20],
+        // Quick Search (#154): the query is --fs-14 on a 40 px row (48 px on touch, --palette-query-height).
+        ["text size", fontSize, 14],
         ["system font", systemFont, 1],
         ["transparent editor", transparent, 1],
         ["borderless editor", border, 0],
@@ -186,7 +187,7 @@ function fieldResults(items) {
         ["search element gap", gap, 8],
         ["optical icon center", iconCenter, center],
         ["rendered text line center", item.text?.y + item.text?.height / 2, center],
-        ["editor hit area", item.height, touch ? 48 : 42],
+        ["editor hit area", item.height, touch ? 48 : 40],
       ];
       if (touch) checks.push(["touchable editor edges", hitEdges, 1]);
       metrics.push(...checks.map(([kind, actual, expected]) => ({kind:`palette ${kind}`, label:item.name, actual, expected})));

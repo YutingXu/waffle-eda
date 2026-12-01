@@ -68,7 +68,13 @@ async function headers(browser) {
     const seen = new Map();
     for (const action of actions) {
       await page.evaluate(a => AtriumNavHost.act(a), action);
-      await page.waitForFunction(a => AtriumLazy.has(AtriumLazy.forAction(a, AtriumNavHost.doc().kind) || []), action);
+      // The editor runs a lazy action after its modules load, so wait for the panel the action opens, not only its code.
+      await page.waitForFunction(a => {
+        if (!AtriumLazy.has(AtriumLazy.forAction(a, AtriumNavHost.doc().kind) || [])) return false;
+        const id = AtriumDock.KNOWN.find(k => k.action === a)?.id;
+        const panel = id && document.querySelector('[data-dock-panel="' + id + '"]');
+        return !id || !!panel?.getClientRects().length && !panel.classList.contains("dock-inactive");
+      }, action);
       for (const g of await page.evaluate(headerGeometry)) seen.set(g.panel + " · " + g.button, g);
     }
     const panels = new Set([...seen.values()].map(g => g.panel));
@@ -127,7 +133,8 @@ async function scrollbars(browser) {
   const classic = await type.launch({headless:true, ignoreDefaultArgs:["--hide-scrollbars"],
     ...(at > 0 ? {executablePath:process.argv[at + 1]} : {channel:"chrome"})});
   try {
-    const {page, errors} = await boot(classic, {width:1400, height:1000});
+    // Tall enough for a via's Properties with the Links section, on by default since #103.
+    const {page, errors} = await boot(classic, {width:1400, height:1200});
     const fieldWidth = () => page.evaluate(() => document.querySelector("#inspector .ui-prop-row .ui-field")?.getBoundingClientRect().width);
     const overflowing = () => page.evaluate(() => { const i = document.getElementById("inspector"); return i.scrollHeight > i.clientHeight; });
     await page.evaluate(() => { const h = AtriumNavHost; h.select([h.doc().items.find(i => i.kind === "via").id]); });

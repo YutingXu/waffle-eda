@@ -3,7 +3,7 @@
 globalThis.AtriumRoutingPrefs = function renderRoutingPrefs(c, {row, group, el}) {
   const r = group(c, "Interactive routing");
   row(r, "routing.cornerStyle", "Starting corner style", "Last used remembers corner changes for this session.", {options: [["last", "Last used"], ["45", "45°"], ["45arc", "Rounded 45°"], ["90", "90°"], ["90arc", "Rounded 90°"], ["any", "Any angle"]]});
-  row(r, "routing.conflictMode", "Starting conflict mode", "Last used remembers Shift+R mode changes for this session.", {options: [["last", "Last used"], ["walkaround", "Walkaround"], ["hug", "Hug and push"], ["push", "Push"], ["stop", "Stop at first obstacle"], ["ignore", "Ignore obstacles"]]});
+  const conflictMode = row(r, "routing.conflictMode", "Starting conflict mode", "Last used remembers conflict mode changes for this session.", {options: [["last", "Last used"], ["walkaround", "Walkaround"], ["hug", "Hug and push"], ["push", "Push"], ["stop", "Stop at first obstacle"], ["ignore", "Ignore obstacles"]]});
   row(r, "routing.glossEffort", "Gloss on finish", "Weak tidies jogs while keeping your clicks; Strong straightens the whole track.", {options: [["weak", "Weak (keep clicks)"], ["strong", "Strong"], ["off", "Off"]]});
   row(r, "routing.pushVias", "Push vias", "Allow Push and Hug modes to move existing vias out of the way.");
   row(r, "routing.neckDown", "Neck down at pads", "Use the rule’s minimum track width to enter a tight pad.");
@@ -11,8 +11,12 @@ globalThis.AtriumRoutingPrefs = function renderRoutingPrefs(c, {row, group, el})
   const k = group(c, "Keys while routing");
   const cornerKeys = row(k, "routing.spaceCyclesCorner", "Space cycles corner style", "Swap the flip and cycle keys.", {keywords:"spacebar shift space corner style bend flip"});
   const t = AtriumI18n.define({
+    "prefs.routing.conflict_help": "Last used remembers {cycle} mode changes for this session.",
     "prefs.routing.key_help": "Default: {flip} flips, {cycle} cycles."
   });
+  // A key in running prose is drawn by the shortcut component, never typed out (docs/ui-library.md, Keycaps and shortcuts).
+  conflictMode.closest(".prf-row").querySelector(".prf-help").replaceChildren(
+    ...AtriumNavCommon.shortcutParts(t("prefs.routing.conflict_help"), {cycle:"Shift+R"}));
   cornerKeys.closest(".prf-row").querySelector(".prf-help").replaceChildren(
     ...AtriumNavCommon.shortcutParts(t("prefs.routing.key_help"), {flip:"Space", cycle:"Shift+Space"}));
   const s = group(c, "Snapping and feedback");
