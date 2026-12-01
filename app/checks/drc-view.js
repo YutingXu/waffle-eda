@@ -10,7 +10,8 @@
 //
 // Online DRC (Tools → Online DRC, on by default) rechecks the objects an edit touched and
 // their neighbours. The check scheduler sends committed edits to the board worker before
-// the next paint. An edit or project replacement supersedes an older result.
+// the next paint, or after the edit's live pour preview painted when there is one. An edit or
+// project replacement supersedes an older result.
 // Every visible board's result is published to the check store (Problems, F8, MCP check).
 //
 // Headless API (pure):
@@ -112,6 +113,7 @@ globalThis.AtriumDRCView = (() => {
       markerPublications.set(id, publication);
     else markerPublications.delete(id);
     publish(d);
+    offerFixes(shown.get(id));
     if (replacesBatch && host.doc() === d) {
       const inspector = globalThis.AtriumDRCInspector, inspected = inspector?.current();
       if (inspected && inspected === focused) {
@@ -121,6 +123,14 @@ globalThis.AtriumDRCView = (() => {
         else inspector.close();
       }
     }
+  }
+  // The board worker evaluates the rules, so the editor thread no longer loads drc-fixes.js to check.
+  // Its other half offers the fixes (the Fix button of a Messages row, the hover card), so it is loaded
+  // here, without holding up the check, once there is a finding to fix.
+  function offerFixes(list) {
+    const L = globalThis.AtriumLazy;
+    if (!list.length || globalThis.AtriumDRCFixes || !hosted() || !L?.modules?.().includes("AtriumDRCFixes")) return;
+    L.need("AtriumDRCFixes").catch(() => {});
   }
   // The check store (checks.js): this board's active and waived online results, and the net-wide
   // ones from the last batch run. Conversion to the shared violation shape is lazy there.
@@ -418,7 +428,13 @@ globalThis.AtriumDRCView = (() => {
       } catch (error) {return finish(error);}
       function publishResult(checked) {
         const {result,seeded,wantsStore} = checked;
-        if (!active() || versionAtStart !== stamp(d)) return finish();
+        if (!active()) return finish();
+        // The authored board is unchanged, but its journal versions moved while the check ran (a just-opened
+        // project settles its journal floor and library once): that result is stale, so check again.
+        if (versionAtStart !== stamp(d)) {
+          request.retries = (request.retries || 0) + 1;
+          return request.retries > 2 ? finish() : complete();
+        }
         const [list, pours] = adopt(d, checked, [[checked.list, checked.serials], [checked.pours, checked.pourSerials]]);
         manual = null;
         last = {doc:d, result, stamp:versionAtStart, options};
@@ -496,6 +512,9 @@ globalThis.AtriumDRCView = (() => {
     S()?.client?.({id:"drc", key:d => "online-drc:" + d.id, unrecorded:"sync",
       // A cold board waits for idle. A committed journal edit can reach the worker before the next paint.
       dispatch:phase => hosted() && phase === "rules" && !globalThis.AtriumUndoStore?.unrecorded?.(),
+      // The edit's live pour preview goes first. Receiving a check reply (a copy of every finding, then the
+      // markers) takes editor time, so the request leaves in the rules phase, after the tile patch painted.
+      yields:() => !!globalThis.AtriumPolygonPour?.tiles?.previewing,
       phase:d => (hosted() ? stateFor(d).onlineAt : stateFor(d).engine.at()) == null ? "idle" : "rules",
       delay:() => globalThis.AtriumPower?.efficient?.() ? (globalThis.AtriumPower.delay?.(150) ?? 300) : 0,
       enabled:() => enabled, docs:() => visibleBoards(), due:d => needsCheck(d),

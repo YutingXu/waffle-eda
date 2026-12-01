@@ -87,12 +87,27 @@ function cases(page) {
         return canvas?.getContext("2d").getImageData(0, 0, 1, 1).data[3] === 255;
       });
     }},
-    {name:"Review the original page of a saved clipping", async open() {
+    // With Datasheets on (the default since #207) "Open source page" closes the image editor and shows the page
+    // in the docked Datasheet reader, which is not a dialog (tests/notebook/browser-butter-datasheets-ui.js covers
+    // it). A user who opted out of Datasheets still gets this read-only page dialog, so it is measured in that state.
+    {name:"Review the original page of a saved clipping with Datasheets off", async open() {
       const editor = await itemEditor("pdf-clip", "Edit image…", "Edit image");
-      await editor.getByRole("button", {name:"Open source page 1", exact:true}).click();
-      const dialog = page.getByRole("dialog", {name:"Datasheet.pdf", exact:true});
-      await dialog.locator("button:enabled").filter({hasText:/^Done$/}).waitFor();
-      assert.equal(await dialog.getByRole("spinbutton", {name:"Page", exact:true}).inputValue(), "1");
+      const source = editor.getByRole("button", {name:"Open source page 1", exact:true});
+      await source.waitFor();
+      const datasheets = await page.evaluate(() => {
+        const before = AtriumPrefs.get("butter.datasheets");
+        AtriumPrefs.set("butter.datasheets", false);
+        return before;
+      });
+      try {
+        await source.click();
+        const dialog = page.getByRole("dialog", {name:"Datasheet.pdf", exact:true});
+        await dialog.locator("button:enabled").filter({hasText:/^Done$/}).waitFor();
+        assert.equal(await dialog.getByRole("spinbutton", {name:"Page", exact:true}).inputValue(), "1");
+      } finally {
+        // The handler has read the preference by now; the fixtures that follow use the reader.
+        await page.evaluate(value => AtriumPrefs.set("butter.datasheets", value), datasheets);
+      }
     }},
     {name:"Configure a sheet symbol for placement on the saved schematic", async open() {
       await run("sch-sheet-symbol");

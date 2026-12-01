@@ -9,12 +9,20 @@ async function openRules(page){
   await item.getByRole("menuitem",{name:"Rules…",exact:true}).click();
 }
 // A narrow Messages dock (the right dock) folds its header actions into ⋯ More actions (messages.js).
+// The header refits whenever its content changes (check results arrive from the background workers), so
+// the route seen can fold away before the press lands: then the other route is taken.
 async function messageAction(page,label){
   const panel=page.locator(".msg-panel").filter({has:page.locator(".msg-extra > button",{hasText:label})});
-  const inline=panel.locator(".msg-extra > button",{hasText:label});
-  if(await inline.isVisible())return inline.click();
-  await panel.getByRole("button",{name:"More actions",exact:true}).click();
-  await page.getByRole("menuitem",{name:label,exact:true}).click();
+  const inline=panel.locator(".msg-extra > button",{hasText:label}), deadline=Date.now()+15000;
+  for(;;){
+    try{
+      if(await inline.isVisible())return await inline.click({timeout:1500});
+      await panel.getByRole("button",{name:"More actions",exact:true}).click({timeout:1500});
+      return await page.getByRole("menuitem",{name:label,exact:true}).click({timeout:1500});
+    }catch(error){
+      if(error.name!=="TimeoutError" || Date.now()>deadline)throw error;
+    }
+  }
 }
 async function stepHistory(page,redo=false){
   const primary=await page.evaluate(()=>AtriumKeymap.mac?"Meta":"Control");

@@ -34,7 +34,6 @@ for _name, _spec in {
     "sch-similar": _mod("schematic/sch-similar", "model", "sch-objects"),
     "find-replace": _mod("editor/find-replace", "model"),
     "teardrops": _mod("pcb/teardrops", "model", "rules", "router"),
-    "via-fence": _mod("pcb/via-fence", "geometry", "model", "rules", "router", "stackup", "board-shape", "polygon-pour"),
     "designator-place": _mod("pcb/designator-place", "model", "rules"),
     "designator-plan": _mod("pcb/designator-plan", "geometry", "designator-place"),
     "component-swap": _mod("library/component-swap", "model"),
@@ -237,7 +236,8 @@ COMMANDS = {
                      dict(SEL, action={"enum": ["add", "remove"]}, style={"enum": ["curved", "line"]}, length=MM(1, 400, description="% of the anchor size."),
                           width=MM(1, 400, description="% of the anchor size."), pads=BOOL, vias=BOOL, tjunctions=BOOL, clearance=BOOL), ["action"]),
     "via_fence": cmd("Via fencing and stitching: place a fence (path, edge, area, return), regenerate or remove fences, or list their status.", "edit",
-                     ("via-fence",),
+                     # board_runner's "via-fence" entry is the light one DRC loads; placing a fence also needs these.
+                     ("via-fence", "model", "router", "board-shape", "polygon-pour"),
                      dict(SEL, action={"enum": ["place", "regenerate", "remove", "status"]}, kind={"enum": ["path", "edge", "area", "return"]},
                           name=S(200), net=S(description="Stitch net (default: the ground net)."), source=FENCE_SOURCE, params=FENCE_PARAMS,
                           fence_ids={"type": "array", "items": S(), "maxItems": 1000, "uniqueItems": True}, stale_only=BOOL, repour=BOOL), ["action"]),

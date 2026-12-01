@@ -167,7 +167,8 @@ module.exports = async function libraryFamilies(browser) {
     const expectedSave = await page.evaluate(() => ({visual: AtriumKeymap.display("Mod+S"), spoken: AtriumKeymap.display("Mod+S", true)}));
     assert.equal(await save.getAttribute("aria-description"), expectedSave.spoken);
     const saveKey = footprintEditor.locator(".fe-keys kbd").first();
-    assert.equal(await saveKey.locator('[aria-hidden="true"]').textContent(), expectedSave.visual);
+    // Off macOS the keys are separate caps ("Ctrl" "S"): their text has no "+" between them.
+    assert.equal(await saveKey.locator('[aria-hidden="true"]').textContent(), expectedSave.visual.replaceAll("+", ""));
     await footprintEditor.getByRole("button", {name: "Cancel", exact: true}).press("Space");
     await footprintEditor.waitFor({state: "hidden"});
 

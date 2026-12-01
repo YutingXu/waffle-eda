@@ -70,7 +70,7 @@ globalThis.AtriumTheme = (() => {
     "caption-ink":"#4a4a4a","tab-ink":"#4d4d4d","split-ink":"#555555","on-accent":"#ffffff","on-accent-2":"#ffffff",
     "on-primary":"#ffffff","accent-btn-ink":"#ffffff",
     "icon-folder":"#4e6074","icon-sch":"#2f5f99","icon-pcb":"#2e8540","error-ink":"#b42318",
-    "diff-changed":"#1f5fa8","diff-added":"#1a7f37","diff-removed":"#b0461d","ok-ink":"#17772f","ok-line":"#8cc79a",
+    "diff-changed":"#1f5fa8","diff-added":"#1a7f37","diff-removed":"#b0461d","ok-ink":"#156b2a","ok-line":"#8cc79a",
     "warn-line":"#d9a75a","bad-ink":"#b0461d","bad-line":"#e2a58a",
     "err-mark":"#c4281c","warn-mark":"#b07a12","ok-mark":"#2e8540","warn-ink":"#8a5a00","sel-sub-ink":"#2b3a4d","badge-line":"#0b0b0b66","conflict-line":"#b8731d","km-warn":"#9a5b00",
     "shadow-sm":"#00000024","shadow-md":"#00000030","shadow-lg":"#00000040",backdrop:"#00000040","shadow-drawer":"#00000030",

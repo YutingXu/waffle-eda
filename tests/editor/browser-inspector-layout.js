@@ -37,7 +37,7 @@ async function inspectorControls(page, {touch = false} = {}) {
   });
   assert.equal(fixture.board, "Sensor board");
   await classes.getByLabel("New class name").fill("Fixture members");
-  await classes.getByRole("button", {name:"Add class", exact:true}).click();
+  await classes.getByRole("button", {name:"New", exact:true}).click();
   assert.match(await classes.getByRole("status").textContent(), /1 selected components/);
   await classes.getByRole("button", {name:"Done", exact:true}).click();
   await page.evaluate(({included, excluded}) => AtriumNavHost.select([included, excluded]), fixture);
@@ -119,7 +119,9 @@ async function inspectorControls(page, {touch = false} = {}) {
   }
 
   await page.evaluate(() => AtriumNavHost.act("component-classes"));
-  const reference = classes.getByRole("button", {name:"Add class", exact:true});
+  // The dialog's footer holds an ordinary secondary Button. "New" beside the class-name field is
+  // not one: the library sizes a manager side-foot Button to the field height.
+  const reference = classes.getByRole("button", {name:"Design Rules…", exact:true});
   await reference.waitFor();
   // Compare settled faces: the sheet's opening transition scales it for a moment.
   await classes.evaluate(dialog => Promise.allSettled(dialog.getAnimations({subtree:true}).map(animation => animation.finished)));

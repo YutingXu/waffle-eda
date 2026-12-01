@@ -224,6 +224,48 @@ async function main() {
   await settle("redo", true);
   assert.equal(height(),11);
 
+  // Online DRC asks tiles.previewing before it sends an edit to its worker (drc-view.js yields):
+  // true from the staged tile preview until its patch has painted.
+  await P.tiles.rebuild();
+  await until(() => P.tiles.state && !P.tiles.busy, "the display tiles are ready again");
+  assert.equal(P.tiles.previewing,false,"a settled board announces no preview");
+  {
+    // As the edit pipeline: a ticket stays current after its job ran, until a newer one replaces it.
+    const staged = new Map();
+    let holds = 0;
+    host.stageEdit = (phase, key, fn) => {
+      const job = {phase, current:() => staged.get(key) === job, run:() => fn(job.current), cancel() {}};
+      staged.set(key,job);
+      return job;
+    };
+    host.holdEditFrom = phase => {
+      assert.equal(phase,"rules");
+      holds++;
+      let held = true;
+      return () => {if (held) {held = false; holds--;}};
+    };
+    try {
+      move(11.2);
+      assert.equal(staged.get("live-pour-tiles")?.phase,"pours","the edit stages its tile preview");
+      assert.equal(P.tiles.previewing,true,"a staged tile preview is announced");
+      staged.get("live-pour-tiles").run();
+      assert.equal(holds,1,"the preview holds the rules phase for its patch");
+      assert.equal(P.tiles.previewing,true,"and stays announced while it holds that phase");
+      await until(() => !holds && P.displayPours(board).some(r => r.patch), "the patch paints and releases the rules phase");
+      assert.equal(P.tiles.previewing,false,"a preview that ran and painted is over");
+      staged.get("exact-pour").run();
+      await settle("staged preview");
+      move(11.3);
+      assert.equal(P.tiles.previewing,true,"the next edit stages a preview again");
+      P.tiles.reset();
+      assert.equal(P.tiles.previewing,false,"a tile reset withdraws it");
+      staged.get("exact-pour").run();
+    } finally {
+      delete host.stageEdit; delete host.holdEditFrom;
+    }
+    await settle("preview withdrawn by a tile reset");
+  }
+
   const scope = AtriumQueryExchange.fromClassic("InRoom('Wide')").scope;
   const normal = AtriumDesignQueryRecord.selector("all");
   const beforeScoped = requests;

@@ -42,8 +42,10 @@
 .nav-palette-item[aria-selected=true]>.icon {color:var(--accent-text)}
 .nav-palette-item-copy {display:flex;flex:1;flex-direction:column;gap:var(--palette-row-gap,1px);min-width:0;line-height:var(--lh-tight)}
 .nav-palette-label,.nav-palette-detail,.nav-palette-source {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.nav-palette-label {font-size:var(--fs-13);font-weight:var(--fw-medium)}
+/* Both lines of a result take whole-pixel line boxes, so every row and the list stay on the pixel grid. */
+.nav-palette-label {font-size:var(--fs-13);font-weight:var(--fw-medium);line-height:round(up,calc(var(--fs-13) * var(--lh-tight)),1px)}
 .nav-palette-detail,.nav-palette-source {color:var(--muted);font-size:var(--fs-11)}
+.nav-palette-detail {line-height:round(up,calc(var(--fs-11) * var(--lh-tight)),1px)}
 .nav-palette-source {flex:none;max-width:24%}
 .nav-palette-label mark {background:none;color:inherit;font-weight:700}
 .nav-palette-keys {flex:none;display:flex;align-items:center;gap:var(--s-4)}

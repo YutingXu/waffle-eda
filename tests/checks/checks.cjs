@@ -530,4 +530,59 @@ test("Efficiency mode: the delayed heavy pass continues across slices, runs only
   }
 });
 
+test("a dispatching client starts in a microtask after the edit, unless it gives way to staged edit work", () => {
+  const board = {kind: "pcb", id: "b", name: "Board", items: []};
+  const project = {value: {format: "atrium", name: "Dispatch", library: [], documents: [board]}}, panes = {value: [board]};
+  const realMicrotask = globalThis.queueMicrotask, microtasks = [], asked = [];
+  const flush = () => { for (const fn of microtasks.splice(0)) fn(); };
+  let starts = 0;
+  try {
+    U.reset(); K.scheduler.reset(); K.clear(); timers.clear(); jobs.clear();
+    K.scheduler.attach(harness(project, panes));
+    globalThis.queueMicrotask = fn => { microtasks.push(fn); };
+    // A request to a worker: one start per pass, nothing left to slice.
+    const client = extra => K.scheduler.client({id: "sender", key: d => "sender:" + d.id, phase: () => "rules", docs: () => [board], due: () => true,
+      dispatch: phase => phase === "rules", start: () => { starts++; return null; }, ...extra});
+    // Without yields, and when it declines, the client starts in the microtask and never enters the pipeline.
+    for (const [label, extra] of [["no yields", {}], ["yields declines", {yields: d => { asked.push(d); return false; }}]]) {
+      client(extra);
+      const before = starts;
+      K.scheduler.plan("sender");
+      assert.equal(starts, before, label + ": nothing starts inside the edit");
+      assert.equal(microtasks.length, 1, label + ": one microtask is queued");
+      flush();
+      assert.equal(starts, before + 1, label + ": the client starts in the microtask");
+      assert.ok(!jobs.has("sender:b"), label + ": nothing is staged in the edit pipeline");
+      assert.ok(!K.scheduler.pending("sender", board), label + ": the pass is complete");
+    }
+    assert.deepEqual(asked, [board], "yields is asked once, in the microtask, about the document");
+    // A client that gives way is staged in its own phase and waits there.
+    client({yields: () => true});
+    const before = starts;
+    K.scheduler.plan("sender");
+    assert.ok(!jobs.has("sender:b"), "listeners that run later in the same edit still stage their work first");
+    flush();
+    assert.equal(starts, before, "a client that gives way does not start in the microtask");
+    assert.equal(jobs.get("sender:b")?.phase, "rules", "it is staged in its own phase");
+    assert.ok(K.scheduler.pending("sender", board), "its pass is still owed");
+    timersOut();
+    assert.equal(starts, before, "it waits until the pipeline releases that phase");
+    assert.deepEqual(drain(), ["rules:sender:b"]);
+    assert.equal(starts, before + 1, "it starts once when its phase runs");
+    assert.ok(!K.scheduler.pending("sender", board) && !jobs.size, "the pass is complete");
+    // A newer edit before the microtask: the superseded pass neither starts nor stays staged.
+    K.scheduler.plan("sender"); K.scheduler.plan("sender");
+    assert.equal(microtasks.length, 2);
+    flush();
+    assert.equal(starts, before + 1, "the superseded microtask starts nothing");
+    assert.equal(jobs.size, 1, "only the newest pass is staged");
+    K.scheduler.cancel("sender");
+    assert.ok(!jobs.size && !K.scheduler.pending("sender", board), "cancelling the client withdraws its staged job");
+    assert.equal(starts, before + 1);
+  } finally {
+    if (realMicrotask) globalThis.queueMicrotask = realMicrotask; else delete globalThis.queueMicrotask;
+    K.scheduler.reset(); U.reset(); globalThis.setTimeout = setTimer; globalThis.clearTimeout = clearTimer; delete globalThis.AtriumPower;
+  }
+});
+
 console.log(passed + " checks tests passed");

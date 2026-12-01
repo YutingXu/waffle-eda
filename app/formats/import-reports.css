@@ -7,10 +7,11 @@
 .import-report-actions > .ui-button {max-inline-size:100%}
 
 .import-report section {margin:0 0 var(--s-12)}
-.import-report table {width:100%;table-layout:fixed;min-inline-size:44em;border-collapse:collapse;font-size:var(--fs-12)}
+/* The count columns hold their longest heading ("Approximated") in every platform's UI font. */
+.import-report table {width:100%;table-layout:fixed;min-inline-size:50em;border-collapse:collapse;font-size:var(--fs-12)}
 .import-report-col-kind {width:22%}
 .import-report-col-count {width:18%}
-.import-report table.import-report-has-inapplicable {min-inline-size:52em}
+.import-report table.import-report-has-inapplicable {min-inline-size:60em}
 .import-report-has-inapplicable .import-report-col-kind {width:20%}
 .import-report-has-inapplicable .import-report-col-count {width:15%}
 .import-report-inapplicable {color:var(--muted)}

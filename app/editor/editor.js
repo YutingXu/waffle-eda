@@ -890,7 +890,8 @@
     inspectorStamp=overview&&globalThis.AtriumUndoStore?.trackOverview?.(d,project,inspectorStamp,
       [defs,unit(),globalThis.AtriumBoardShape,globalThis.AtriumComponentClasses,globalThis.AtriumRooms,
         pcbEdit,JSON.stringify(globalThis.AtriumPCBEdit?.filters?.pcb)],
-      reuseOverview&&!panel.querySelector("details[open]"));
+      // The Links section joins the built panel on its own and reads no board geometry: open, it holds nothing back.
+      reuseOverview&&!panel.querySelector("details[open]:not(.intel-links)"));
     if(inspectorStamp?.keep)return;
     const focused=document.activeElement,filter=panel.contains(focused)&&focused.getAttribute("data-selection-kind");
     inspectBody(panel);gitBlameLine();if(selected&&selectedIds.size===1&&!pcb())globalThis.AtriumConnectionPreview?.properties(panel,d,active());

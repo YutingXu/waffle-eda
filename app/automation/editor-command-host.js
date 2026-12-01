@@ -69,7 +69,7 @@
         const tip = ref ? "Open " + (ref.title || "datasheet") + " in Datasheet Reader" : "Open Datasheet Reader to link a datasheet";
         const btn = G.AtriumUI.nativeButton(label, () => {
           L.need("AtriumDatasheetReader").then(r => ref ? r.openLink({id:ref.id, page}) : r.openForSelection()).catch(e => host.info?.(e.message));
-        }, "", "", {variant:"quiet", size:"sm"});
+        }, "", "", {size:"sm"});
         btn.dataset.tooltip = tip;
         const row = G.AtriumNavCommon.appendPropertyRow(target, "Datasheet", null, btn);
         row.dataset.clip = "";

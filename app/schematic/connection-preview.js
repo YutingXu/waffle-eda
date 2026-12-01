@@ -40,6 +40,9 @@ globalThis.AtriumConnectionPreview = (() => {
       updateLists();
       return prepared;
     }).catch(error=>{
+      // The worker also cancels when the journal commits a record without an editor revision (a camera or
+      // browsing record). Nothing else announces that, so a request that is still wanted starts again.
+      if (error?.name==="AbortError" && isCurrent()) {preparation=null; return prepare(explicit);}
       if (explicit && isCurrent() && error?.name!=="AbortError") host.info(error.message || String(error));
       return null;
     }).finally(()=>{if (preparation===request) preparation=null;});

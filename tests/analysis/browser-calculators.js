@@ -138,6 +138,9 @@ module.exports = async function calculators(browser) {
     const initial = await page.evaluate(()=>AtriumNavHost.undoSteps().history.length);
     await drill.fill("0.31mm"); await panel.getByRole("button",{name:"Apply",exact:true}).click();
     const viaDrill = id => AtriumNavHost.doc().items.find(i=>i.id===id).drill;
+    // A press that leaves a number still evaluating is held until the value commits, then replayed
+    // (lazy.js leavingInput), so Apply can land after the click returns.
+    await page.waitForFunction(([id,drill]) => AtriumNavHost.doc().items.find(i=>i.id===id).drill === drill,[via.id,.31]);
     assert.equal(await page.evaluate(viaDrill,via.id),.31);
     assert.equal(await page.evaluate(()=>AtriumNavHost.undoSteps().history.length),initial+1);
     await page.evaluate(()=>AtriumNavHost.act("undo")); assert.equal(await page.evaluate(viaDrill,via.id),via.drill);
@@ -272,6 +275,8 @@ module.exports = async function calculators(browser) {
     const dividerBase=await design(), divSteps=await steps();
     assert.ok(await apply.isVisible(),await panel.innerText());
     await apply.click();
+    // As for the via drill: the typed output voltage commits first, then the held press applies.
+    await page.waitForFunction(n => AtriumNavHost.undoSteps().history.length > n,divSteps);
     assert.equal(await steps(),divSteps+1);
     assert.notDeepEqual((await design()).documents[0].items,dividerBase.documents[0].items);
     await action("undo"); assert.deepEqual(await design(),dividerBase);

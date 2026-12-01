@@ -443,7 +443,17 @@ globalThis.AtriumSchObjects = (() => {
     }
     return lines;
   }
-  function redrawWhenLoaded(name, redraw = () => globalThis.AtriumNavHost?.redraw?.()) {
+  // A sheet that keeps its painted layer (a dense sheet, a slow paint) still shows the fallback drawn
+  // before the module arrived: the open sheets are painted afresh, not from that layer.
+  function repaintSheets() {
+    const host = globalThis.AtriumNavHost;
+    let open = false;
+    for (const {docId} of host?.panes?.() || []) {
+      if (host.docById(docId)?.kind === "schematic") { host.invalidateDocument(docId,true); open = true; }
+    }
+    if (!open) host?.redraw?.();
+  }
+  function redrawWhenLoaded(name, redraw = repaintSheets) {
     const lazy = globalThis.AtriumLazy;
     if (lazy && !lazy.pending(name)) lazy.need(name).then(redraw).catch(() => {});
   }
@@ -453,12 +463,7 @@ globalThis.AtriumSchObjects = (() => {
     if (!lazy || widgetLoads.has(name)) return;
     widgetLoads.add(name);
     // Another surface may have started this load. Both open sheets can still have fallback artwork.
-    lazy.need(name).then(() => {
-      const host = globalThis.AtriumNavHost;
-      for (const {docId} of host?.panes?.() || []) {
-        if (host.docById(docId)?.kind === "schematic") host.invalidateDocument(docId,true);
-      }
-    }).catch(() => {}).finally(() => widgetLoads.delete(name));
+    lazy.need(name).then(repaintSheets).catch(() => {}).finally(() => widgetLoads.delete(name));
   }
   // o: {scale, selected, lit, select, schBox(bounds)}
   function draw(ctx, i, o) {

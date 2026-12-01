@@ -3,8 +3,8 @@
 // Properties) gives the same result. A datasheet page link keeps its page, brings a Datasheet tab that
 // sits behind Properties to the front, and a reader without a size goes to the page once it has one.
 // A saved query opens in Query from the palette row as it does from Open Waffle Link…. Properties rows do not
-// focus the canvas; the palette row does. At launch, the links module cannot load before the Butter editor
-// module has registered the reader and Query.
+// focus the canvas; the palette row does. At launch, the links module cannot load before the reader and Query
+// are registered: the reader always is, and the Butter editor module registers Query.
 // node tests/project/browser-links-open.cjs
 const assert = require("node:assert/strict");
 const H = require("../automation/butter-intel-ui-shared.cjs");
@@ -16,7 +16,12 @@ async function walk(browser, profile) {
   page.setDefaultTimeout(10000);
   const links = page.locator("#inspector .intel-links");
   const reader = page.locator(".panel-datasheet");
-  const position = reader.locator(".docs-foot .ui-pager-position");
+  // The pager is an editable page box followed by "/ total" (the datasheet reader, since 0.8.3).
+  const pager = reader.locator(".docs-foot .ui-pager");
+  const atPage = async n => {
+    await page.waitForFunction(n => document.querySelector(".panel-datasheet .docs-foot .ui-pager-input")?.value === String(n), n);
+    assert.equal(await pager.locator(".ui-pager-position").textContent(), "/ 6");
+  };
   const shown = () => page.evaluate(() => {
     const panel = document.querySelector(".panel-datasheet"), pages = panel?.querySelector(".docs-pages");
     return !!panel && !panel.hidden && panel.getClientRects().length > 0 && pages.clientHeight > 0;
@@ -53,7 +58,7 @@ async function walk(browser, profile) {
     }, {source, url:pageLink(3)});
     await links.locator(".ui-row", {hasText:"Pinout page"}).click();
     assert.equal(await settled(), 3, "the stored link keeps its page");
-    await position.filter({hasText:"3 of 6"}).waitFor();
+    await atPage(3);
 
     // Datasheet open behind Properties: following a link brings it to the front at the linked page.
     await page.evaluate(() => AtriumDock.reveal("properties"));
@@ -62,7 +67,7 @@ async function walk(browser, profile) {
     await palette(pageLink(5));
     assert.equal(await shown(), true, "the Datasheet tab comes to the front");
     assert.equal(await settled(), 5, "the reader opens the linked page, not the last one");
-    await position.filter({hasText:"5 of 6"}).waitFor();
+    await atPage(5);
 
     // A reader with no size goes to the page once it has a layout.
     await page.evaluate(() => { document.querySelector(".panel-datasheet .docs-pages").style.display = "none"; });
@@ -72,7 +77,7 @@ async function walk(browser, profile) {
     assert.equal(await page.evaluate(() => AtriumDatasheetReader.current().page), 2, "no page is chosen from a zero-size view");
     await page.evaluate(() => { document.querySelector(".panel-datasheet .docs-pages").style.display = ""; });
     assert.equal(await settled(), 2, "the reader goes to the page once it has a size");
-    await position.filter({hasText:"2 of 6"}).waitFor();
+    await atPage(2);
     assert.ok(await page.evaluate(() => {
       const pages = document.querySelector(".panel-datasheet .docs-pages").getBoundingClientRect();
       const two = document.querySelector('.panel-datasheet .docs-page[data-page="2"]').getBoundingClientRect();
@@ -137,11 +142,12 @@ async function walk(browser, profile) {
   } finally { await page.close(); }
 }
 
-// Cold start: links-desktop.js needs AtriumDatasheetReader and AtriumIntelUI, which editor-command-host.js
-// (AtriumButterEditor) registers when it runs. prefs.js inserts that script at launch, before anything can
-// ask for AtriumLinksDesktop, and lazy scripts run in insertion order. Holding editor-command-host.js back,
-// as a slow load would, AtriumLinksDesktop stays unloaded, so a link arriving at launch (an operating-system
-// link, a note link) cannot reach either need() before both names are registered.
+// Cold start: links-desktop.js needs AtriumDatasheetReader and AtriumIntelUI. The reader is in lazy.js's own
+// table since Datasheets graduated (0.8.3), so it is registered from the first moment. editor-command-host.js
+// (AtriumButterEditor) registers AtriumIntelUI when it runs. prefs.js inserts that script at launch, before
+// anything can ask for AtriumLinksDesktop, and lazy scripts run in insertion order. Holding
+// editor-command-host.js back, as a slow load would, AtriumLinksDesktop stays unloaded, so a link arriving at
+// launch (an operating-system link, a note link) cannot reach either need() before both names are registered.
 async function coldStart(browser) {
   let release;
   const held = new Promise(resolve => { release = resolve; });
@@ -162,7 +168,8 @@ async function coldStart(browser) {
       const early = await Promise.race([coldLinks, new Promise(resolve => setTimeout(() => resolve("pending"), 800))]);
       return {early, registered:["AtriumDatasheetReader", "AtriumIntelUI"].filter(name => AtriumLazy.modules().includes(name))};
     });
-    assert.deepEqual(before, {early:"pending", registered:[]}, "AtriumLinksDesktop waits behind editor-command-host.js");
+    assert.deepEqual(before, {early:"pending", registered:["AtriumDatasheetReader"]},
+      "AtriumLinksDesktop waits behind editor-command-host.js, which registers Query; the reader is registered already");
     release();
     assert.deepEqual(await page.evaluate(() => coldLinks), {butterEditor:true, registered:["AtriumDatasheetReader", "AtriumIntelUI"]},
       "both names are registered by the time AtriumLinksDesktop has loaded");
