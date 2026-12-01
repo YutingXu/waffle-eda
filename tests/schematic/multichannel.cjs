@@ -279,6 +279,44 @@ var world = fourChannels();
   RM.remove(board, [b.id]);
   acts["room-delete"]();
   assert.ok(!("rooms" in board), "deleting the last room drops doc.rooms");
+  board.rooms = [{id:"c", name:"CH1", points:sq, channel:"top/ch1"}]; sel.length = 0; sel.push("u1");
+  acts["room-delete"]();
+  assert.match(msgs.at(-1), /Deleted room CH1 · Update Board from Channels adds channel rooms back/);
+}
+
+// 11. One definition of a room's parts and of the room a selection means (contents, roomFor), and the
+// checks on a hand-made room's class or channel.
+{
+  const part = (id, x, y) => ({id, kind:"part", ref:id.toUpperCase(), def:"d", x, y, angle:0});
+  const board = {...A.sheet("pcb", "Contents"), items:[part("a1", 2, 2), part("a2", 8, 8), part("b1", 50, 50), part("x1", 4, 4)]};
+  const loose = {id:"A", name:"A", points:[[0, 0], [10, 0], [10, 10], [0, 10]]};
+  const bound = {id:"B", name:"B", points:[[40, 40], [60, 40], [60, 60], [40, 60]], members:["x1", "a9"]};
+  board.rooms = [loose, bound];
+  assert.deepEqual(RM.contents(board, loose).map(p => p.id), ["a1", "a2", "x1"], "an unbound room holds the parts inside it");
+  assert.deepEqual(RM.contents(board, bound).map(p => p.id), ["x1"], "a bound room: its member outside it, not the non-member inside");
+  assert.equal(RM.members(board, loose).length, 0, "members stays the binding");
+  assert.equal(RM.roomFor(board, {selection:["x1"]}).id, "B", "membership wins over position");
+  assert.equal(RM.roomFor(board, {selection:["a1"]}).id, "A", "else the room around the part's origin");
+  assert.equal(RM.roomFor(board, {point:[55, 45]}).id, "B");
+  assert.equal(RM.roomFor(board, {selection:[], point:[30, 30]}), null);
+  // A class or channel the project lacks is refused when its module can tell.
+  globalThis.WaffleComponentClasses = {names:() => ["Power"], map:() => new Map([["Power", new Set()]])};
+  try {
+    assert.throws(() => RM.add(board, {points:loose.points, componentClass:"Nope"}), /no component class Nope/);
+    assert.equal(RM.add(board, {points:loose.points, componentClass:"Power", members:["a1"]}).componentClass, "Power", "members and a class together");
+  } finally {delete globalThis.WaffleComponentClasses;}
+}
+// 12. A hand-made room bound to a channel takes the channel's sheet, so Copy Room Formats sees it.
+if (integrated) {
+  const {p, board, defs} = fourChannels();
+  M.applySync(p, M.syncPlan(p, board.id, defs));
+  const ch1 = RM.list(board).find(r => r.name === "CH1");
+  RM.remove(board, [ch1.id]);
+  assert.throws(() => RM.add(board, {points:ch1.points, channel:"nochannel", project:p}), /no channel nochannel/);
+  const hand = RM.add(board, {points:ch1.points, channel:ch1.channel, name:"Hand", project:p});
+  assert.equal(hand.sheet, ch1.sheet, "the sheet as channel sync gives it");
+  const plan = M.replicatePlan(p, board.id, defs, {reference:"CH2"});
+  assert.ok(plan.rooms.some(r => r.room === hand.id && r.placed > 0), "Copy Room Formats targets the hand-made channel room");
 }
 
 // 9. Validation of stored rooms.

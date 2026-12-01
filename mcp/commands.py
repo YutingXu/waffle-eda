@@ -271,7 +271,7 @@ COMMANDS = {
     "room": cmd("Rooms (Design › Rooms): add a room from points, bound to the given components (ids or designators), a component_class or a channel, "
                 "else to the components whose origin is inside (empty: none); delete rooms; set_points to reshape one (locked rooms are refused); "
                 "or arrange to pack a room's components inside its outline (Arrange Within Room).",
-                "edit", ("rooms", "pcb-draw", "arrange"),
+                "edit", ("rooms", "pcb-draw", "arrange", "component-classes", "multichannel"),
                 dict(SEL, action={"enum": ["add", "delete", "set_points", "arrange"]}, room_id=S(), room_ids=IDS, name=S(200, minLength=1), gap=MM(0, 100),
                      points={"type": "array", "items": {"type": "array", "items": {"type": "number", "minimum": -100000, "maximum": 100000}, "minItems": 2, "maxItems": 2},
                              "minItems": 3, "maxItems": 4096, "description": "Outline vertices [[x, y], ...] in mm; it must not cross itself."},

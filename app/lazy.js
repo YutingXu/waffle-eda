@@ -221,7 +221,7 @@ globalThis.WaffleLazy = (() => {
     WafflePourPreview: {scripts: ["packages/pcb-pours/pour-preview.js"]},
     // Rooms (multichannel boards): drawn by the editor, checked by DRC, created by ECO. Its menu
     // items and keys are stubbed below until it loads.
-    WaffleRooms: {scripts: ["packages/pcb-editing/rooms.js"], deps: ["WaffleMultichannel"]},
+    WaffleRooms: {scripts: ["packages/pcb-editing/rooms.js"], deps: ["WaffleMultichannel", "WaffleComponentClasses"]}, // membership: channels and classes
     // Multichannel designs (repeated sheets; multichannel.js): channel designators, scopes and
     // the board sync. Loaded before a hierarchical project is opened (validatorsFor) and when a
     // sheet symbol appears (watchProject); its menu items and keys are stubbed below.
@@ -395,8 +395,7 @@ globalThis.WaffleLazy = (() => {
     "pcb-line", "pcb-arc-center", "pcb-arc-edge", "pcb-arc-3pt", "pcb-dim-linear", "pcb-dim-aligned", "pcb-dim-radial", "pcb-dim-angular",
     "measure-primitives", "measure-selected", "polygon-pour");
   on(["WafflePCBDraw","WaffleBoardShapeEditing"], "board-edit-vertices");
-  on(["WafflePCBDraw","WaffleRooms","WaffleComponentClasses"], "room-rect", "room-poly");
-  on(["WafflePCBDraw","WaffleRooms"], "room-edit-vertices");
+  on(["WafflePCBDraw","WaffleRooms"], "room-rect", "room-poly", "room-edit-vertices");
   on(["WaffleAnnotate"], "annotate");
   on(["WafflePrint"], "print", "export-pdf");
   on(["WaffleCalculationSheet"], "sch-calculation");

@@ -240,8 +240,7 @@ const board = () => { const p = WaffleParts.example(); return {p, d: p.documents
   assert.equal(KM.resolve("P D L", sch), "sch-line"); assert.equal(KM.resolve("R", pcb), "prefix", "R is the Altium Reports prefix (rotation is on Space)");
   assert.deepEqual(KM.conflicts(), []);
   for (const a of D.ACTIONS) {
-    const needed = a === "board-edit-vertices" ? ["WafflePCBDraw","WaffleBoardShapeEditing"] : a === "room-edit-vertices" ? ["WafflePCBDraw","WaffleRooms"]
-      : /^room-/.test(a) ? ["WafflePCBDraw","WaffleRooms","WaffleComponentClasses"] : ["WafflePCBDraw"];
+    const needed = a === "board-edit-vertices" ? ["WafflePCBDraw","WaffleBoardShapeEditing"] : /^room-/.test(a) ? ["WafflePCBDraw","WaffleRooms"] : ["WafflePCBDraw"];
     assert.deepEqual(WaffleLazy.forAction(a, "pcb"), needed, a + " loads its modules");
   }
   assert.deepEqual(WaffleLazy.forAction("pcb-pad", "schematic"), ["WafflePCBDraw"], "a schematic action switches to the board after loading");
@@ -470,40 +469,46 @@ if (pending.length) console.log("PENDING shared-file patches (draw-review-fixes.
   assert.equal(mechRegion.net, undefined);
 }
 
-// Rooms: Place Rectangular / Polygonal Room (each binding) and room vertex editing, driven through the
-// canvas listeners of a fresh module instance; each edit is one undo step.
-{
+// Rooms: Place Rectangular / Polygonal Room (each binding), room vertex editing, and the room picks of
+// Delete / Move Room and Edit Room Vertices, driven through the canvas listeners of fresh module instances.
+// The host's pickPoint behaves as the editor's: a tool change resolves it with null.
+(async () => {
   const {appFile} = require("../support/app-source-paths.cjs");
-  require(appFile("rooms.js"));
-  const RM = WaffleRooms, file = appFile("pcb-draw.js"), saved = {window: globalThis.window, document: globalThis.document, D: globalThis.WafflePCBDraw};
+  const saved = {window: globalThis.window, document: globalThis.document, D: globalThis.WafflePCBDraw};
   const listeners = {}, msgs = [], undo = [];
   globalThis.window = {addEventListener: (t, fn) => { (listeners[t] ||= []).push(fn); }};
   globalThis.document = {querySelector: () => null, body: {}, documentElement: {}};
-  delete require.cache[require.resolve(file)]; require(file);
-  const RD = globalThis.WafflePCBDraw, acts = {};
+  const file = appFile("pcb-draw.js");
+  require(appFile("rooms.js")); delete require.cache[require.resolve(file)]; require(file);
+  const RM = WaffleRooms, RD = globalThis.WafflePCBDraw, acts = {};
   const part = (id, x, y) => ({id, kind: "part", ref: id.toUpperCase(), def: "d", x, y, angle: 0});
   const d = {...A.sheet("pcb", "Rooms"), items: [part("u1", 2, 2), part("u2", 8, 3), part("u3", 30, 30)]};
-  let tool = "select", sel = [];
+  let tool = "select", sel = [], ptr = [0, 0], pick = null;
+  const settle = () => new Promise(r => setImmediate(r));
   const canvas = {focus() {}, setPointerCapture() {}, style: {}, getBoundingClientRect: () => ({left: 0, top: 0})};
   const host = {doc: () => d, project: () => ({documents: [d], library: []}), defs: () => new Map(), selection: () => sel, currentId: () => d.id,
-    activeLayer: () => "Top", copperLayers: () => ["Top", "Bottom"], hiddenLayers: () => new Set(), tool: () => tool, setTool: t => { tool = t; },
-    pointer: () => [0, 0], snapAt: q => q, units: () => "mm", info: m => msgs.push(m), redraw() {}, inspect() {}, canvas: () => canvas,
+    activeLayer: () => "Top", copperLayers: () => ["Top", "Bottom"], hiddenLayers: () => new Set(), tool: () => tool,
+    setTool: t => { tool = t; if (pick) { const r = pick; pick = null; r(null); } },
+    pickPoint: () => new Promise(r => { host.setTool("pick-point"); pick = r; }),
+    pointer: () => ptr, snapAt: q => q, units: () => "mm", info: m => msgs.push(m), redraw() {}, inspect() {}, canvas: () => canvas,
     view: () => ({scale: () => 10, worldToScreen: q => [q[0] * 10, q[1] * 10], screenToWorld: q => [q[0] / 10, q[1] / 10]}),
     edit: fn => { undo.push(JSON.stringify(d.rooms ?? null)); fn(); }, registerAction: (a, fn) => { acts[a] = fn; }, addRenderer() {}, on() {}};
+  const pickAt = async (x, y) => { ptr = [x, y]; const r = pick; pick = null; tool = "select"; r([x, y]); await settle(); };
   const ev = (x, y, o = {}) => ({target: canvas, button: 0, clientX: x * 10, clientY: y * 10, pointerType: "mouse", altKey: false, preventDefault() {}, stopImmediatePropagation() {}, ...o});
   const fire = (t, e) => { for (const fn of listeners[t] || []) fn(e); };
   const clickAt = (x, y) => { fire("pointerdown", ev(x, y)); fire("pointerup", ev(x, y)); };
   const drag = (a, b) => { fire("pointerdown", ev(...a)); fire("pointermove", ev(...b)); fire("pointerup", ev(...b)); };
   const key = k => fire("keydown", {key: k, code: k, target: canvas, preventDefault() {}, stopImmediatePropagation() {}});
   try {
-    RD.install(host);
+    RD.install(host); RM.install(host);
     // Rectangle, nothing selected: the parts whose origin is inside become members.
     acts["room-rect"](); clickAt(0, 0); clickAt(10, 10);
     assert.equal(RM.list(d).length, 1); assert.deepEqual([...d.rooms[0].members].sort(), ["u1", "u2"]); assert.match(msgs.at(-1), /Room Room placed with 2 components/);
     key("Escape");
-    // Rectangle with a selection: the selected parts, whatever is inside.
-    sel = ["u3"]; acts["room-rect"](); sel = []; clickAt(0, 0); clickAt(5, 5);
-    assert.deepEqual(d.rooms[1].members, ["u3"]); key("Escape");
+    // The selection at tool start binds the first room only; the next one takes the parts inside it.
+    sel = ["u3"]; acts["room-rect"](); sel = []; clickAt(0, 0); clickAt(5, 5); clickAt(0, 0); clickAt(10, 10);
+    assert.deepEqual(d.rooms[1].members, ["u3"]); assert.deepEqual([...d.rooms[2].members].sort(), ["u1", "u2"]); key("Escape");
+    d.rooms.splice(2, 1); undo.pop();
     // Polygon on empty board space: an empty room; then one bound to a class through the Bind to choice.
     acts["room-poly"](); for (const p of [[40, 40], [50, 40], [50, 50], [40, 40]]) clickAt(...p);
     assert.equal(RM.list(d).length, 3); assert.ok(!d.rooms[2].members, "nothing inside: an empty room");
@@ -511,15 +516,28 @@ if (pending.length) console.log("PENDING shared-file patches (draw-review-fixes.
     RD.prefs.room.bind = "class:Power"; clickAt(60, 60); clickAt(70, 60); clickAt(70, 70); key("Enter");
     assert.equal(d.rooms[3].componentClass, "Power"); RD.prefs.room.bind = ""; key("Escape");
     assert.equal(undo.length, 4, "one undo step per room");
-
-    // Vertex editing on room A (0,0)-(10,10).
-    const A0 = d.rooms[0], before = JSON.stringify(A0.points);
     d.rooms.splice(1, 3); undo.length = 0;
-    acts["room-edit-vertices"](); assert.equal(RD.session.def.kind, "room");
-    clickAt(5, 5); assert.equal(RD.session.room, A0.id, "a click inside picks the room");
+    const A0 = d.rooms[0], before = JSON.stringify(A0.points);
+
+    // Delete Room with nothing selected waits for a pick; starting Place Fill cancels it, so the click
+    // inside the room places the fill and deletes nothing (review finding: the armed pick was sticky).
+    acts["room-delete"](); assert.equal(tool, "pick-point");
+    acts["pcb-fill"](); await settle(); clickAt(2, 2); clickAt(4, 4);
+    assert.equal(RM.list(d).length, 1, "the room survives"); assert.ok(d.items.some(i => i.kind === "graphic" && i.fillRect), "the fill is placed");
+    key("Escape"); key("Escape"); d.items = d.items.filter(i => i.kind === "part"); undo.length = 0;
+    // Move Room: pick a room, it follows the pointer, a second pick places it; one undo step.
+    acts["room-move"](); await pickAt(5, 5); fire("pointermove", ev(8, 5)); await pickAt(8, 5);
+    assert.deepEqual(RM.bbox(A0.points), [3, 0, 13, 10]); assert.equal(undo.length, 1); assert.deepEqual([d.items[0].x, d.items[0].y], [5, 2]);
+    d.rooms = JSON.parse(undo.pop()).map(r => Object.assign(A0, r)); d.items[0].x = 2; d.items[1].x = 8;
+    acts["room-move"](); host.setTool("select"); await settle(); assert.equal(pick, null);
+    assert.equal(JSON.stringify(A0.points), before, "a cancelled Move Room moves nothing");
+
+    // Vertex editing on room A (0,0)-(10,10): nothing selected, so the room is picked through pickPoint.
+    acts["room-edit-vertices"](); assert.equal(tool, "pick-point"); await pickAt(5, 5);
+    assert.equal(RD.session.def.kind, "room"); assert.equal(RD.session.room, A0.id, "the pick chooses the room");
     drag([10, 10], [12, 14]);                                         // move a vertex
     assert.deepEqual(A0.points[2], [12, 14]); assert.equal(undo.length, 1);
-    d.rooms = JSON.parse(undo.pop()).map((r, k) => k ? r : Object.assign(A0, r)); assert.equal(JSON.stringify(A0.points), before, "undo restores the shape");
+    d.rooms = JSON.parse(undo.pop()).map(r => Object.assign(A0, r)); assert.equal(JSON.stringify(A0.points), before, "undo restores the shape");
     drag([5, 0], [5, -3]);                                            // a midpoint inserts a vertex
     assert.equal(A0.points.length, 5); assert.deepEqual(A0.points[1], [5, -3]);
     fire("pointermove", ev(5, -3)); key("Delete");                    // delete the hovered vertex
@@ -527,8 +545,10 @@ if (pending.length) console.log("PENDING shared-file patches (draw-review-fixes.
     drag([0, 10], [20, 0]);                                           // crossing the outline is refused
     assert.match(msgs.at(-1), /cross itself. Nothing changed/); assert.equal(undo.length, 2); assert.equal(JSON.stringify(A0.points), before);
     assert.throws(() => RD.deleteVertex([[0, 0], [1, 0], [1, 1]], 0), /three vertices/);
-    A0.locked = true; key("Escape"); clickAt(5, 5); assert.match(msgs.at(-1), /locked/); assert.equal(RD.session.room, null, "a locked room cannot be edited");
     key("Escape"); assert.equal(RD.session, null);
+    // A selected member chooses its room directly; a locked room is refused.
+    A0.locked = true; sel = ["u1"]; acts["room-edit-vertices"](); await settle();
+    assert.match(msgs.at(-1), /Room Room is locked/); assert.equal(RD.session, null); sel = [];
     // The DOM-free path: the shared vertex ops on room.points through WaffleRooms.setPoints.
     delete A0.locked;
     assert.throws(() => RM.setPoints(d, A0, RD.moveVertex(A0.points, 0, [5, 15])), /cross itself/);
@@ -537,6 +557,5 @@ if (pending.length) console.log("PENDING shared-file patches (draw-review-fixes.
     for (const k of ["window", "document"]) if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k];
     delete globalThis.WaffleComponentClasses; globalThis.WafflePCBDraw = saved.D;
   }
-}
-
-console.log("PASS pcb-draw: plans, arcs, dimensions, measurement, keep-outs, vertex edits, rooms, keys");
+  console.log("PASS pcb-draw: plans, arcs, dimensions, measurement, keep-outs, vertex edits, rooms, keys");
+})().catch(e => { console.error(e); process.exit(1); });

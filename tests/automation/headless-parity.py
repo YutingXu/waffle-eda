@@ -174,6 +174,9 @@ class Smoke(unittest.TestCase):
                                     "items": [{"id": "smoke-port", "kind": "port", "text": "SDA", "io": "input", "x": 10, "y": 10}]})
         design["documents"].append({"id": "smoke-extra", "kind": "schematic", "name": "Extra", "grid": 1.27, "outline": [], "notes": [], "items": []})
         sheet["items"].append({"id": "smoke-sheet", "kind": "sheetsymbol", "x": 20, "y": 20, "w": 20, "h": 15, "name": "Child", "sheet": "smoke-child", "entries": []})
+        # A room around R1 and C1, so room arrange has work.
+        board = next(d for d in design["documents"] if d["kind"] == "pcb")
+        board["rooms"] = [{"id": "smoke-room", "name": "Smoke", "points": [[6, 4], [16, 4], [16, 18], [6, 18]], "members": ["b-R1", "b-C1"]}]
         template = tempfile.TemporaryDirectory(prefix="waffle-headless-parity-")
         cls.addClassCleanup(template.cleanup)
         cls.template = Path(template.name)
@@ -252,9 +255,9 @@ class Smoke(unittest.TestCase):
             ("diffpair_retrace", {"document_id": P, "ids": T[:1]}, "plan", False),
             ("route_tabs", {"document_id": P, "ids": T[:1]}, "plan", False),
             ("rooms_fit", {"document_id": P}, "plan", True),
-            ("rooms_lock", {"document_id": P, "locked": True}, "plan", False),  # no rooms in the sample
+            ("rooms_lock", {"document_id": P, "locked": True}, "plan", True),
             ("room", {"document_id": P, "action": "add", "name": "Sense", "points": [[0, 0], [30, 0], [30, 20], [0, 20]]}, "plan", True),
-            ("room", {"document_id": P, "action": "arrange", "room_id": "Sense"}, "plan", False),  # no rooms in the sample
+            ("room", {"document_id": P, "action": "arrange", "room_id": "Smoke"}, "plan", True),
             ("swap_components", {"document_id": P, "designators": ["R1", "R2"]}, "plan", True),
             ("swap_footprint", {"document_id": P, "designators": ["R1"]}, "plan", True),
             ("export_dxf", {"document_id": P, "layers": ["Silk"]}, None, True),
@@ -341,6 +344,14 @@ class Smoke(unittest.TestCase):
         self.assertNotIn(result["ref"], {item.get("ref") for item in board["items"]})
         self.assertNotIn(result["id"], {item["id"] for item in board["items"]})
         self.assertEqual(authored_files(self.dir), self.fixture)
+
+    def test_room_arrange_packs_the_room(self):
+        r = self.cli("run_command", {"command": "room", "mode": "plan", "args": {"document_id": self.pcb, "action": "arrange", "room_id": "Smoke"}})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        result = json.loads(r.stdout)
+        self.assertEqual(result["moved"], 2, result)
+        for move in result["untrusted_design_text"]["moves"]:  # design-derived text is fenced by the server
+            self.assertTrue(6 <= move["to"][0] <= 16 and 4 <= move["to"][1] <= 18, move)
 
     def test_write_needs_allow_write_and_is_atomic(self):
         args = {"command": "set_grid", "mode": "write", "args": {"document_id": self.pcb, "grid": 0.5}}

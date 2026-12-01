@@ -77,10 +77,10 @@ globalThis.WaffleRooms = (() => {
     return best;
   }
   // room.componentClass: the parts of a component class (component-classes.js; room classes left out).
+  const projectOf = doc => globalThis.WaffleSignals?.projectOf?.(doc) ?? globalThis.WaffleNavHost?.project?.();
   function classMembers(doc, room) {
     if (!room.componentClass) return null;
-    const project = globalThis.WaffleSignals?.projectOf?.(doc) ?? globalThis.WaffleNavHost?.project?.();
-    return globalThis.WaffleComponentClasses?.map(doc, project, {rooms:false}).get(room.componentClass);
+    return globalThis.WaffleComponentClasses?.map(doc, projectOf(doc), {rooms:false}).get(room.componentClass);
   }
   function roomOf(doc, part) {
     const ch = channelOf(doc, part);
@@ -90,6 +90,19 @@ globalThis.WaffleRooms = (() => {
   function members(doc, room, refs = classMembers(doc, room)) {
     const ids = room.members ? new Set(room.members) : null;
     return doc.items.filter(i => i.kind === "part" && ((room.channel && channelOf(doc, i) === room.channel) || ids?.has(i.id) || refs?.has(i.ref)));
+  }
+  // A room's binding: a channel, listed members or a component class. An unbound room holds what lies in it.
+  const bound = room => !!(room.channel || room.members?.length || room.componentClass);
+  // The parts a room tool acts on (Arrange Within Room, Auto Route / Un-Route Room): the members of a
+  // bound room, else the parts whose origin lies inside it. members() stays the binding (DRC, autoplace).
+  function contents(doc, room) {return bound(room) ? members(doc, room) : partsInside(doc, room.points);}
+  // The room a selection or a click means: the room a selected part belongs to, else the room whose shape
+  // holds a selected object's origin, else the room under the point.
+  function roomFor(doc, {selection = [], point = null} = {}) {
+    const sel = new Set(selection), chosen = doc.items.filter(i => sel.has(i.id));
+    for (const i of chosen) if (i.kind === "part") {const r = roomOf(doc, i); if (r) return r;}
+    for (const i of chosen) {const at = Number.isFinite(i.x) ? [i.x, i.y] : i.points?.[0]; const r = at && roomAt(doc, at); if (r) return r;}
+    return point ? roomAt(doc, point) : null;
   }
   // ECO "Create a room per sheet" (eco.js): rooms around the footprints it just added. The
   // footprints of a multichannel sheet are packed into one block per channel, each with its
@@ -119,13 +132,21 @@ globalThis.WaffleRooms = (() => {
   const cleanShape = points => (globalThis.WafflePCBDraw?.cleanPoints?.(points) || points).map(p => [p[0], p[1]]);
   // Parts whose origin lies inside an outline.
   const partsInside = (doc, points) => doc.items.filter(i => i.kind === "part" && inside(points, [i.x, i.y]));
-  // Hand-drawn rooms (Place Rectangular / Polygonal Room, MCP room add). One binding: members (part ids),
-  // componentClass or channel. With none, the parts whose origin lies inside become members; members:[]
-  // (or no part inside) makes an empty room. Call inside the editor's edit() for undo.
-  function add(doc, {points, name, members, componentClass, channel, color} = {}) {
+  // Hand-drawn rooms (Place Rectangular / Polygonal Room, MCP room add). Bindings: members (part ids),
+  // componentClass and/or channel (membership is their union). With none, the parts whose origin lies inside
+  // become members; members:[] (or no part inside) makes an empty room. An unknown class or channel is refused
+  // when component-classes.js / multichannel.js can tell; a channel room takes its sheet as channel sync
+  // gives it, so Copy Room Formats sees it. Call inside the editor's edit() for undo.
+  function add(doc, {points, name, members, componentClass, channel, color, project = projectOf(doc)} = {}) {
     const bad = shapeProblem(points); if (bad) throw Error(bad);
+    const CC = globalThis.WaffleComponentClasses, M = globalThis.WaffleMultichannel;
+    let classes = null; if (componentClass && CC?.names) try {classes = CC.names(doc, project, {rooms:false});} catch {/* cannot tell */}
+    if (classes && !classes.includes(componentClass)) throw Error("This board has no component class " + componentClass + ".");
+    let chans = null; if (channel && project && M?.channels) try {chans = M.channels(project);} catch {/* no hierarchy */}
+    const ch = chans?.find(c => c.id === channel);
+    if (chans && !ch) throw Error("The project has no channel " + channel + ".");
     if (members == null && !componentClass && !channel) members = partsInside(doc, points).map(p => p.id);
-    const room = make({name:uniqueName(doc, String(name || "Room").slice(0, 200)), points:cleanShape(points), members:members?.length ? members : null, componentClass, channel, color});
+    const room = make({name:uniqueName(doc, String(name || "Room").slice(0, 200)), points:cleanShape(points), members:members?.length ? members : null, componentClass, channel, sheet:ch?.sheet, color});
     (doc.rooms ||= []).push(room);
     return room;
   }
@@ -137,9 +158,10 @@ globalThis.WaffleRooms = (() => {
   }
   // Delete rooms by id (their components and copper stay); the board drops doc.rooms with its last room.
   function remove(doc, ids) {
-    const want = new Set(ids), rooms = list(doc), gone = rooms.filter(r => want.has(r.id));
-    for (let k = rooms.length - 1; k >= 0; k--) if (want.has(rooms[k].id)) rooms.splice(k, 1);
-    if (gone.length && !rooms.length) delete doc.rooms;
+    // A new list, not a splice: the undo history may share the old array with the step before.
+    const want = new Set(ids), gone = list(doc).filter(r => want.has(r.id)), kept = list(doc).filter(r => !want.has(r.id));
+    if (!gone.length) return gone;
+    if (kept.length) doc.rooms = kept; else delete doc.rooms;
     return gone;
   }
   // Footprint extent of a part (pads and outline shapes) in board coordinates.
@@ -237,7 +259,7 @@ globalThis.WaffleRooms = (() => {
   }
 
   // ------------------------------------------------------------------ editor
-  let H = null, shown = true, drag = null, mode = false;
+  let H = null, shown = true, drag = null;
   const isPcb = () => H?.doc?.()?.kind === "pcb";
   function roomAt(doc, p) {
     // Smallest room under the point wins, so nested rooms stay reachable.
@@ -305,14 +327,13 @@ globalThis.WaffleRooms = (() => {
     return null;
   }
   const swallow = e => {e.preventDefault(); e.stopImmediatePropagation();};
+  // A drag on a room's name tab (Select tool) moves the room.
   function onDown(e) {
-    if (!H || e.button !== 0 || e.target !== H.canvas?.() || !isPcb()) return;
-    const tool = H.tool?.();
-    const room = mode ? (shown && tabAt(e)) || roomAt(H.doc(), worldOf(e)) : shown && tool === "select" ? tabAt(e) : null;
-    if (!room) {if (mode) {swallow(e); H.info("Click inside a room to " + mode + " it. Esc cancels.");} return;}
+    if (!H || e.button !== 0 || e.target !== H.canvas?.() || !isPcb() || drag) return;
+    const room = shown && H.tool?.() === "select" ? tabAt(e) : null;
+    if (!room) return;
     if (room.locked) {swallow(e); H.info("Room " + room.name + " is locked."); return;}
     swallow(e);
-    if (mode === "delete") {mode = false; deleteRooms([room]); return;}
     const at = H.snapAt ? H.snapAt(worldOf(e)) : worldOf(e);
     drag = {room:room.id, start:at, delta:[0, 0], moved:false};
     try {H.canvas().setPointerCapture(e.pointerId);} catch {}
@@ -320,16 +341,20 @@ globalThis.WaffleRooms = (() => {
     H.redraw();
   }
   function onMove(e) {
-    if (!drag) return;
+    if (!drag || drag.follow && H.tool?.() !== "pick-point") return;
     const p = H.snapAt ? H.snapAt(worldOf(e)) : worldOf(e);
     drag.delta = [p[0] - drag.start[0], p[1] - drag.start[1]];
     drag.moved = Math.hypot(...drag.delta) > EPS;
-    swallow(e); H.redraw();
+    if (!drag.follow) swallow(e);
+    H.redraw();
   }
   function onUp(e) {
-    if (!drag) return;
+    if (!drag || drag.follow) return;
     swallow(e);
-    const d = drag; drag = null; mode = false;
+    const d = drag; drag = null;
+    finishMove(d);
+  }
+  function finishMove(d) {
     const doc = H.doc(), room = list(doc).find(r => r.id === d.room);
     if (!room || !d.moved) {H.info("Room not moved."); H.redraw(); return;}
     const plan = movePlan(doc, room, d.delta[0], d.delta[1]);
@@ -337,9 +362,32 @@ globalThis.WaffleRooms = (() => {
     H.info("Moved room " + room.name + " with " + plan.parts.length + " component" + (plan.parts.length === 1 ? "" : "s") + " and " + plan.copper.length + " copper object" + (plan.copper.length === 1 ? "" : "s") +
       (plan.skipped.length ? " · locked, left in place: " + plan.skipped.join(", ") : "") + ".");
   }
+  // Esc cancels a tab drag; picks (pickRoom, Move Room's destination) are the editor's pickPoint, which
+  // Esc, a tool change, another command and a document switch all cancel.
   function onKey(e) {
-    if (e.key !== "Escape" || !(drag || mode)) return;
-    drag = null; swallow(e); H.info(mode === "delete" ? "Delete Room cancelled." : "Room move cancelled."); mode = false; H.redraw();
+    if (e.key !== "Escape" || !drag || drag.follow) return;
+    drag = null; swallow(e); H.info("Room move cancelled."); H.redraw();
+  }
+  // One room pick for the room commands: the editor's pickPoint, then the room under the pointer.
+  async function pickRoom(doc, what) {
+    shown = true; H.redraw();
+    const p = await H.pickPoint(what + ": click inside a room. Escape cancels.");
+    if (!p || H.doc() !== doc) return null;
+    const room = roomFor(doc, {point:H.pointer?.() || p});
+    if (!room) H.info("No room there.");
+    return room;
+  }
+  // Move Room: pick a room, it follows the pointer, a second click places it (as in Altium).
+  async function moveRoom(doc) {
+    const room = await pickRoom(doc, "Move Room"); if (!room) return;
+    if (room.locked) {H.info("Room " + room.name + " is locked."); return;}
+    const start = H.pointer?.() || bbox(room.points).slice(0, 2);
+    drag = {room:room.id, start:H.snapAt ? H.snapAt(start) : start, delta:[0, 0], moved:false, follow:true};
+    const to = await H.pickPoint("Moving room " + room.name + ": click to place it; its components and copper move with it. Escape cancels.");
+    const d = drag; drag = null;
+    if (!to || !d || H.doc() !== doc) {H.info("Room move cancelled."); H.redraw(); return;}
+    d.delta = [to[0] - d.start[0], to[1] - d.start[1]]; d.moved = Math.hypot(...d.delta) > EPS;
+    finishMove(d);
   }
   function needBoard() {
     if (isPcb()) return true;
@@ -352,7 +400,7 @@ globalThis.WaffleRooms = (() => {
     const doc = H.doc(), rooms = list(doc);
     if (a === "rooms-show") {shown = !shown; globalThis.WaffleNavCommon?.setChecked?.("rooms-show", shown); H.info(shown ? "Rooms shown." : "Rooms hidden."); H.redraw(); return;}
     if (!rooms.length) {H.info("This board has no rooms. Place one with Design › Rooms › Place Rectangular Room, or use Design › Update Board from Channels for channel rooms."); return;}
-    if (a === "room-move") {mode = "move"; shown = true; H.info("Click inside a room and drag it; its components and copper move with it. Esc cancels."); H.redraw(); return;}
+    if (a === "room-move") return moveRoom(doc);
     if (a === "rooms-fit") {
       const sel = new Set(H.selection()), picked = rooms.filter(r => members(doc, r).some(p => sel.has(p.id))).map(r => r.id);
       const plan = fitPlan(doc, H.defs(), globalThis.WaffleMultichannel?.settings?.(H.project()).margin ?? 1, picked.length ? picked : null);
@@ -365,11 +413,14 @@ globalThis.WaffleRooms = (() => {
       H.edit(() => {for (const r of target) {if (lock) r.locked = true; else delete r.locked;}});
       H.info((lock ? "Locked " : "Unlocked ") + target.length + " room" + (target.length === 1 ? "" : "s") + "."); return;
     }
-    if (a === "room-delete") {
-      const sel = new Set(H.selection()), picked = rooms.filter(r => members(doc, r).some(p => sel.has(p.id)));
-      if (picked.length) {deleteRooms(picked); return;}
-      mode = "delete"; shown = true; H.info("Click inside a room or on its name to delete it. Esc cancels."); H.redraw(); return;
-    }
+    if (a === "room-delete") return deleteCommand(doc);
+  }
+  // Delete Room: the rooms of the selected objects (roomFor each), else the room clicked next.
+  async function deleteCommand(doc) {
+    const picked = [...new Set(H.selection().map(id => roomFor(doc, {selection:[id]})).filter(Boolean))];
+    if (picked.length) {deleteRooms(picked); return;}
+    const room = await pickRoom(doc, "Delete Room");
+    if (room) deleteRooms([room]);
   }
   // Delete Room: the rooms go, their components and copper stay. One undo step; locked rooms are kept.
   function deleteRooms(target) {
@@ -378,7 +429,8 @@ globalThis.WaffleRooms = (() => {
     let gone = [];
     H.edit(() => {gone = remove(doc, ids);});
     if (!gone.length) return;
-    H.info("Deleted room" + (gone.length === 1 ? " " + gone[0].name : "s " + gone.map(r => r.name).join(", ")) + (kept.length ? " · locked, kept: " + kept.map(r => r.name).join(", ") : "") + ".");
+    H.info("Deleted room" + (gone.length === 1 ? " " + gone[0].name : "s " + gone.map(r => r.name).join(", ")) + (kept.length ? " · locked, kept: " + kept.map(r => r.name).join(", ") : "") +
+      (gone.some(r => r.channel) ? " · Update Board from Channels adds channel rooms back" : "") + ".");
     H.redraw();
   }
   const ACTIONS = ["room-move", "rooms-fit", "rooms-lock", "rooms-show", "room-delete"];
@@ -389,7 +441,7 @@ globalThis.WaffleRooms = (() => {
     if (installed) return;
     installed = true;
     host.addRenderer(render);
-    host.on("document", () => {drag = null; mode = false;});
+    host.on("document", () => {drag = null;});
     const NC = globalThis.WaffleNavCommon;
     if (NC?.menuItem) {
       NC.menuItem("design", "room-move", "Rooms: Move Room", {scope:"pcb"});
@@ -413,6 +465,6 @@ globalThis.WaffleRooms = (() => {
   const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
   if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once:true});
 
-  return {validate, list, make, rectPoints, bbox, origin, inside, channelOf, roomOf, members, ecoRoom, uniqueName, shapeProblem, partsInside, add, setPoints, remove, partPoints, itemPoints, within, copperIn, around,
+  return {validate, list, make, rectPoints, bbox, origin, inside, channelOf, roomOf, members, contents, roomFor, ecoRoom, uniqueName, shapeProblem, partsInside, add, setPoints, remove, partPoints, itemPoints, within, copperIn, around,
     fitPlan, applyFit, movePlan, applyMove, repour, check, drc, roomAt, install, ensureRuleType};
 })();

@@ -545,7 +545,7 @@ globalThis.WaffleCommandsHeadless = (() => {
       if (a.action === "add") {
         if (!a.points) fail("Give the room's points.");
         const bound = a.ids || a.designators ? targets(doc, a).filter(id => doc.items.some(i => i.id === id && i.kind === "part")) : a.empty ? [] : undefined;
-        const room = Ro.add(doc, {points: a.points, name: a.name, members: bound, componentClass: a.component_class, channel: a.channel});
+        const room = Ro.add(doc, {points: a.points, name: a.name, members: bound, componentClass: a.component_class, channel: a.channel, project: p});
         return {document_id: doc.id, room: row(room)};
       }
       if (a.action === "delete") {
@@ -554,7 +554,7 @@ globalThis.WaffleCommandsHeadless = (() => {
         return {document_id: doc.id, deleted: Ro.remove(doc, rooms.map(r => r.id)).map(r => r.id)};
       }
       if (a.action === "arrange") {
-        const AR = need("WaffleArrange", "packages/pcb-placement/arrange.js"), room = pick(a.room_id || fail("Give room_id.")), ids = Ro.members(doc, room).map(i => i.id);
+        const AR = need("WaffleArrange", "packages/pcb-placement/arrange.js"), room = pick(a.room_id || fail("Give room_id.")), ids = Ro.contents(doc, room).map(i => i.id);
         if (!ids.length) fail("Room " + room.name + " has no components.");
         const r = AR.arrange(doc, defsOf(p), {ids, polygon: room.points, gap: a.gap, project: p});
         return {document_id: doc.id, room: room.id, moved: r.moved, failed: r.failed, locked: r.locked, moves: r.moves.slice(0, 200).map(m => ({id: m.id, ref: m.ref, to: m.to.map(v => round(v))}))};

@@ -973,9 +973,10 @@ globalThis.WafflePCBDraw = (() => {
     const R = globalThis.WaffleRooms, d = H.doc(), bind = roomBindings(s).some(([v]) => v && v === prefs.room.bind) ? prefs.room.bind : "";
     const spec = bind.startsWith("class:") ? {componentClass: bind.slice(6)} : bind.startsWith("channel:") ? {channel: bind.slice(8)} : s.members?.length ? {members: s.members} : {};
     let room = null;
-    try { H.edit(() => { room = R.add(d, {points: pts, ...spec}); }); }
+    try { H.edit(() => { room = R.add(d, {points: pts, ...spec, project: H.project()}); }); }
     catch (err) { H.info(err.message); return; }
     if (!room) return;
+    s.members = [];  // the selection binds the first room only; later ones take the parts inside them
     const n = R.members(d, room).length;
     H.info("Room " + room.name + " placed with " + n + " component" + (n === 1 ? "" : "s") + (room.componentClass ? " of class " + room.componentClass : room.channel ? " of its channel" : "") + ". " + prompt(s));
   }
@@ -1106,7 +1107,6 @@ globalThis.WafflePCBDraw = (() => {
       const k = s.def.kind;
       if (k === "line" && s.pts.length >= 2) { finishLine(s); return true; }
       if (k === "poly" && s.pts.length >= 3 && !s.kept) { closePoly(s); if (s.pts.length) s.kept = true; return true; }
-      if (k === "room" && s.room) { s.room = null; hover = null; vdrag = null; H.info(prompt(s)); H.redraw(); return true; }
       s.kept = false;
       if (s.pts.length || s.first) { s.pts = []; s.refs = []; s.first = null; s.circle = null; H.info("Cancelled. " + prompt(s)); H.redraw(); return true; }
       if (result) result = null;
@@ -1680,7 +1680,26 @@ globalThis.WafflePCBDraw = (() => {
   }
 
   // ---------- actions
+  // Edit Room Vertices: the selected objects' room (WaffleRooms.roomFor), else the room clicked through the
+  // editor's pickPoint (cancelled by Esc, a tool change or another command).
+  async function editRoom() {
+    if (!ensureBoard()) return;
+    const R = globalThis.WaffleRooms, d = H.doc();
+    if (!R) { H.info("Rooms are unavailable in this build."); return; }
+    if (!R.list(d).length) { H.info("This board has no rooms. Place one with Design › Rooms › Place Rectangular Room."); return; }
+    let room = R.roomFor(d, {selection: H.selection?.() || []});
+    if (!room) {
+      const p = await H.pickPoint("Edit Room Vertices: click inside a room. Escape cancels.");
+      if (!p || H.doc() !== d) return;
+      room = R.roomFor(d, {point: H.pointer?.() || p});
+      if (!room) { H.info("No room there."); return; }
+    }
+    if (room.locked) { H.info("Room " + room.name + " is locked."); return; }
+    start("room-edit-vertices", {room: room.id});
+    if (session) H.info("Editing room " + room.name + ". " + prompt(session));
+  }
   function run(a) {
+    if (a === "room-edit-vertices") { editRoom(); return; }
     if (a === "polygon-pour") { if (!ensureBoard()) return; start("pcb-polygon", {pourBase: pourBase()}); return; }
     if (a === "measure-selected") {
       if (!ensureBoard()) return;
