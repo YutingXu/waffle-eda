@@ -263,7 +263,6 @@ globalThis.WaffleLibraryView = (() => {
       const def = entry.def;
       tr.className = "lib-ws-row";
       tr.dataset.def = def.id;
-      tr.draggable = false;
       tr.setAttribute("aria-selected", String(S.selected === def.id));
       const cIcons = el("td", "lib-ws-col-icons");
       cIcons.append(ROWS().presenceIcons(def));
@@ -293,17 +292,6 @@ globalThis.WaffleLibraryView = (() => {
         onSelect: d => select(d.id),
         placeEntry, currentKind, info: m => ctx.info?.(m)
       }));
-      tr.addEventListener("dragstart", e => {
-        const lib = S.lib, drop = G.WaffleDropEditor;
-        drop?.offer(e, {kind: "library-part", id: def.id}, lib ? async signal => {
-          const full = def.stub ? await G.WaffleLibrarySources.load(lib, def.id) : def;
-          return signal.aborted ? null : {lib, def: full};
-        } : null);
-        e.dataTransfer.effectAllowed = "copy";
-        select(def.id);
-        G.WaffleSpatialMotion?.lift?.(tr);
-      });
-      tr.addEventListener("dragend", () => G.WaffleSpatialMotion?.settle?.(tr));
     }, {rowHeight: 24, overscan: 12});
 
     // Keep row i in view below the sticky header (WaffleWindowedTable's scrollTo leaves room for one row only).

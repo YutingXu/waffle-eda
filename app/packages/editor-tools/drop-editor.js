@@ -143,23 +143,16 @@ globalThis.WaffleDropEditor = (() => {
     }
     const library = await G.WaffleDesignReader.readLibrary(readable,{signal,check});
     const candidates = library.defs.filter(def=>G.Waffle.geometries(def,doc.kind));
-    if (candidates.length === 1) return editPlan(()=>place(host,doc,point,candidates[0],library));
-    if (library.defs.length) {
-      return {apply:({signal,commit,check})=>host.openFiles([readable],{drop:true,signal,beforeCommit:commit,current:check})};
-    }
-    throw Error("The library has no component for this editor.");
+    if (candidates.length !== 1) throw Error(candidates.length ? "Open the library and drag a single component onto the canvas." :
+      "The library has no component for this editor.");
+    return editPlan(()=>place(host,doc,point,candidates[0],library));
   }
 
   function destination(event,host,attachments,kinds) {
     const datasheets = G.WafflePrefs?.get("butter.datasheets") === true;
     if (datasheets && kinds.length === 1 && kinds[0] === "pdf" && event.target?.closest?.(".panel-datasheet"))
       return {target:{kind:"reader"},hit:null,datasheets};
-    const {clientX,clientY} = event;
-    let canvas = host.canvas();
-    if (event.target !== canvas && event.target?.tagName === "CANVAS" && event.target.closest?.("#editor-panes")) {
-      canvas = host.canvasAt?.(clientX,clientY,true) || canvas;
-    }
-    const doc = host.doc();
+    const {clientX,clientY} = event, doc = host.doc(), canvas = host.canvas();
     const hit = event.target === canvas && canvas && host.hit(canvas,clientX,clientY);
     if (!hit || hit.doc !== doc) {
       if (datasheets && kinds.length === 1 && kinds[0] === "pdf")
@@ -184,8 +177,15 @@ globalThis.WaffleDropEditor = (() => {
     return {target:{kind:"workspace"},hit};
   }
 
+  const opensNormally = file => {
+    try {return ["design","library"].includes(D.fileMetadata({name:file?.name},true).kind);} catch {return false;}
+  };
+
   async function handle(event,host,attachments,{load,signal}={}) {
     if (!enabled() || !event.isTrusted || !event.files.length) return false;
+    // A drop on an inactive split pane activates it first, so the drop scope below is that pane's.
+    if (event.target !== host.canvas() && event.target?.tagName === "CANVAS" && event.target.closest?.("#editor-panes"))
+      host.canvasAt?.(event.clientX,event.clientY,true);
     const doc = host.doc(), project = host.project(), revision = host.revision(), canvas=host.canvas();
     const live = () => host.doc() === doc && host.project() === project && host.revision() === revision && host.canvas() === canvas;
     let kinds, files = event.files;
@@ -207,6 +207,8 @@ globalThis.WaffleDropEditor = (() => {
         else host.info(message);
         return true;
       }
+      // An oversized design or library (a large .IntLib) still opens through the ordinary Open path.
+      if (error.code === "resource_limit" && files.every(opensNormally)) return false;
       report(host,error);
       return true;
     }

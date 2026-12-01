@@ -406,8 +406,7 @@
     const names = list.map(f => typeof f === "string" ? f : f?.name).filter(Boolean);
     if (!names.length) return;
     const report = ui => {
-      if (accepted > 0 && ui?.summary) ui.summary({total:accepted + names.length, accepted, unsupported:names});
-      else if (ui?.unsupported) ui.unsupported(names);
+      if (ui?.unsupported) ui.unsupported(names, Number(accepted) || 0);
       else globalThis.WaffleNavHost?.info?.("Waffle cannot open " + names[0] + ".");
     };
     if (globalThis.WaffleDropUI) report(globalThis.WaffleDropUI);

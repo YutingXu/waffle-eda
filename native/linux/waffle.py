@@ -3174,18 +3174,25 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             return pdf_drop
         return None
 
+    # GTK names uri-list files only once their data is requested at drop time, so only a raw
+    # PDF, whose kind is known, gets a hover preview. GTK repeats drag-motion while the pointer
+    # rests; only a move is forwarded.
+    hover_at = [None]
+
     def drag_motion(view, context, _x, _y, timestamp):
         target = drop_target(context)
         if not target:
             return False
-        if butter_drop_enabled:
-            meta = [{"name": "Dropped.pdf", "mime": "application/pdf", "directory": False}] if target == pdf_drop else [{"name": "", "mime": "", "directory": False}]
+        if butter_drop_enabled and target == pdf_drop and hover_at[0] != (_x, _y):
+            hover_at[0] = (_x, _y)
+            meta = [{"name": "Dropped.pdf", "mime": "application/pdf", "directory": False}]
             drop_script(view, "window.__waffleNativeDropHover?.(...v);",
                         ["over", _x / max(1, view.get_allocated_width()), _y / max(1, view.get_allocated_height()), meta])
         Gdk.drag_status(context, Gdk.DragAction.COPY, timestamp)
         return True
 
     def drag_leave(view, _context, _timestamp):
+        hover_at[0] = None
         if butter_drop_enabled:
             drop_script(view, "window.__waffleNativeDropHover?.(...v);", ["leave", 0, 0, []])
 

@@ -201,9 +201,16 @@ globalThis.WaffleDropUI = (() => {
     say(p.text, {tone:p.state === "denied" ? "warning" : null});
   }
 
-  function unsupported(files) {
+  // A refused drop. With `accepted` files the host already opened itself, show the counts
+  // without arming `mixed`, which only a renderer transfer's settle() clears.
+  function unsupported(files, accepted = 0) {
     const list = Array.isArray(files) ? files : [];
     const names = list.map(f => typeof f === "string" ? f : f?.name).filter(Boolean);
+    if (accepted > 0 && names.length) {
+      light(null);
+      nativeDenied = null;
+      return counts({total:accepted + names.length, accepted, unsupported:names});
+    }
     const D = G.WaffleDrop;
     const message = names.length === 1 && D?.unsupportedReason ? D.unsupportedReason(names[0])
       : names.length ? "Waffle cannot open " + names.slice(0, 2).join(", ") + (names.length > 2 ? "…" : "") + "."

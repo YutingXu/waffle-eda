@@ -215,7 +215,8 @@ final class EditorWebView: WKWebView {
     var offerTypedDrop: ((Double, Double, DropSource, [URL]) -> Void)?
     var hoverDrop: ((String, Double, Double, [[String:Any]]) -> Void)?
     var reportUnsupportedDrop: (([String], Int) -> Void)?
-    private var lastHoverTime: TimeInterval = 0
+    private var hoverCache: (sequence: Int, meta: [[String:Any]]?)?
+    private var dropCache: (sequence: Int, urls: [URL]?)?
     private var lastHoverPoint: NSPoint = .zero
     private let promiseQueue: OperationQueue = {
         let queue = OperationQueue()
@@ -427,9 +428,13 @@ final class EditorWebView: WKWebView {
         return translators.accepts(url) || ProjectFileType.projectName(url)
     }
 
+    // AppKit sends drag updates continuously; the dragged items and their checks (folder manifests
+    // included) stay the same for one drag session, so they are worked out once per session.
     private func fileDrop(_ sender: NSDraggingInfo) -> [URL]? {
-        guard let urls = droppedURLs(sender) else { return nil }
-        return urls.filter(acceptsFileDrop)
+        if let cache = dropCache, cache.sequence == sender.draggingSequenceNumber { return cache.urls }
+        let urls = droppedURLs(sender).map { $0.filter(acceptsFileDrop) }
+        dropCache = (sender.draggingSequenceNumber, urls)
+        return urls
     }
 
     private func dragMetadata(_ sender: NSDraggingInfo) -> [[String:Any]]? {
@@ -458,16 +463,16 @@ final class EditorWebView: WKWebView {
     private func notifyHover(_ phase: String, _ sender: NSDraggingInfo?) {
         guard butterDropEnabled, let hover = hoverDrop else { return }
         if phase == "leave" {
-            lastHoverTime = 0
+            hoverCache = nil
             hover("leave", 0, 0, [])
             return
         }
-        guard let sender = sender, let meta = dragMetadata(sender), !meta.isEmpty else { return }
+        guard let sender = sender else { return }
+        let sequence = sender.draggingSequenceNumber
+        if hoverCache?.sequence != sequence { hoverCache = (sequence, dragMetadata(sender)) }
+        guard let meta = hoverCache?.meta, !meta.isEmpty else { return }
         let point = convert(sender.draggingLocation, from: nil)
-        let now = ProcessInfo.processInfo.systemUptime
-        if phase == "over", now - lastHoverTime < 0.032,
-           hypot(point.x - lastHoverPoint.x, point.y - lastHoverPoint.y) < 4 { return }
-        lastHoverTime = now
+        if phase == "over", hypot(point.x - lastHoverPoint.x, point.y - lastHoverPoint.y) < 4 { return }
         lastHoverPoint = point
         hover(phase, point.x / max(1, bounds.width), (bounds.maxY - point.y) / max(1, bounds.height), meta)
     }
