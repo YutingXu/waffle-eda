@@ -1,7 +1,7 @@
 "use strict";
 // Arrange Within Board / Rectangle (app/pcb/arrange.js) and the ECO option that runs it.
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/pcb/arrange.js");
 const R = WaffleArrange;
 const box = (w, h, pads) => ({pads: pads.map(([x, y], n) => ({number: String(n + 1), x, y, w: .6, h: .6, shape: "rect"})), shapes: [],

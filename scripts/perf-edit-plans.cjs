@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict");
 const path = require("node:path"), {performance} = require("node:perf_hooks");
 const root = path.resolve(__dirname, ".."), app = path.resolve(process.argv[2] || path.join(root, "app"));
-for (const file of ["core/model", "library/parts", "core/spatial", "automation/proposal", "core/atrium-api"]) require(path.join(app, file + ".js"));
+for (const file of ["kernel/model/model", "library/parts", "kernel/model/spatial", "kernel/transactions/proposal", "kernel/runtime/atrium-api"]) require(path.join(app, file + ".js"));
 const tools = require(path.join(app, "../extensions/ai-assistant/tools.js"));
 require(path.join(root, "tests/pcb/dense-board.js"));
 const median = values => values.sort((a,b) => a-b)[Math.floor(values.length/2)];

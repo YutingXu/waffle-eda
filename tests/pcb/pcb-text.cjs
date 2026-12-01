@@ -129,7 +129,7 @@ for(const [text,at,angle,size,align,mirror] of [["R12",[10,20],0,1,"left",false]
 // ---- Placed project text preserves its authored film geometry through Undo/Redo.
 {
   const {parseGerber}=require("../formats/gerber-compare.cjs");
-  require("../../app/history/undo-store.js");
+  require("../../app/kernel/transactions/undo-store.js");
   const undo=WaffleUndoStore, history=[], future=[];
   const label={kind:"text",text:".Build",x:2,y:1,style:"silk",justify:"bottom-left",size:1.2,width:.2};
   const def={id:"label",footprint:{name:"Marking",pads:[],shapes:[label]}};

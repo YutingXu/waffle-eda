@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
-require("../../app/history/undo-store.js");
+require("../../app/kernel/model/model.js");
+require("../../app/kernel/transactions/undo-store.js");
 
 const A = Waffle, U = WaffleUndoStore;
 const project = A.project("Dense document items"), board = project.documents.find(d => d.kind === "pcb");

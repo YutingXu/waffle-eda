@@ -2,7 +2,7 @@
 // Annotate Schematics: ordering, incremental/reset/duplicate handling, locks,
 // sheet options, multi-unit packages and back-annotation to the linked board.
 const assert=require("node:assert/strict");
-require("../../app/core/model.js");require("../../app/library/parts.js");require("../../app/schematic/eco.js");require("../../app/notebook/annotate.js");
+require("../../app/kernel/model/model.js");require("../../app/library/parts.js");require("../../app/schematic/eco.js");require("../../app/notebook/annotate.js");
 const A=Waffle,N=WaffleAnnotate,E=WaffleECO;
 const parts=d=>d.items.filter(i=>i.kind==="part");
 const byRef=(d,ref)=>parts(d).find(i=>i.ref===ref);

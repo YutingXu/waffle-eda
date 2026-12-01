@@ -1,7 +1,7 @@
 "use strict";
 // Lasso selection (app/editor/lasso.js): fully-inside test for concave outlines, the selection filter, and Shift/Ctrl modes.
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/shared/geometry-graphics/geometry.js");
 require("../../app/editor/lasso.js");
 const L = globalThis.WaffleLasso;

@@ -4,7 +4,7 @@
 // handling, isolated native folders, restore / open as copy and recent projects.
 // Runs under Node and under JavaScriptCore (scripts/test-jsc.sh autosave). No DOM is needed.
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/project/autosave.js");
 const AS = globalThis.WaffleAutosave, {KEEP, MAX_PER_SLOT} = AS.constants;
 const MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR;

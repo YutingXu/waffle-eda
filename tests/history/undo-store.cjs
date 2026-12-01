@@ -1,5 +1,5 @@
 "use strict";
-// Undo store (app/history/undo-store.js): per-object deltas with undo and redo applied in place.
+// Undo store (app/kernel/transactions/undo-store.js): per-object deltas with undo and redo applied in place.
 // Exact round trips over every kind of change (in-place edits, inserts, deletes, reorders, key
 // order, documents, project replacement), randomised edit/undo/redo sequences checked against
 // whole-project snapshots, object identity kept, derived changes, multi-step jumps, branches,
@@ -8,7 +8,7 @@
 const assert = require("node:assert/strict");
 let budgetMB = 64;
 globalThis.WafflePref = {get: (k, d) => k === "history.undoBudgetMB" ? budgetMB : d};
-require(globalThis.UNDO_STORE_PATH || "../../app/history/undo-store.js");
+require(globalThis.UNDO_STORE_PATH || "../../app/kernel/transactions/undo-store.js");
 const U = WaffleUndoStore;
 const json = x => JSON.stringify(x);
 const clock = () => globalThis.performance?.now?.() ?? Date.now();
@@ -450,7 +450,7 @@ const B = p => p.documents.find(d => d.id === "b1"), I = p => B(p).items;
 // A grid edit records an exact cell delta. General item edits keep the full
 // fallback, including a second scope touching that same table by ID.
 {
-  require("../../app/project/source-file.js");require("../../app/notebook/table-data.js");
+  require("../../app/kernel/format2/source-file.js");require("../../app/kernel/records/table-data.js");
   const T=WaffleTableData,history=[],future=[];
   let serial=0,state=T.create(70,2,()=>"axis-"+(++serial));
   state=T.batch(state,state.rows.flatMap(row=>state.columns.map(column=>({

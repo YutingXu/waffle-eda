@@ -2,7 +2,7 @@
 // Native read-only query compiler. Headless modules are resolved on the first real query.
 // @ts-ignore CommonJS entry point. Browser and worker loaders declare these files.
 if (typeof module !== "undefined" && typeof require === "function") {
-  for (const name of ["checks/design-query-record","notebook/calculation-intent","notebook/calculation-core","notebook/note-fields","checks/query-fields",
+  for (const name of ["kernel/records/design-query-record","notebook/calculation-intent","notebook/calculation-core","kernel/records/note-fields","checks/query-fields",
     "checks/design-query-parser","checks/design-query-geometry","checks/design-query-context","checks/design-query-index"]) require("../" + name + ".js");
 }
 globalThis.WaffleDesignQuery = (() => {

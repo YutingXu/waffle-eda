@@ -31,10 +31,10 @@ def corpus_digest():
 
 
 def folder_state():
-    codec = (ROOT / "app/formats/format-2-codec.js").read_text()
-    model = (ROOT / "app/formats/format-2-model.js").read_text()
-    query_record = (ROOT / "app/checks/design-query-record.js").read_text()
-    upgrades = (ROOT / "app/formats/format-2-upgrades.js").read_text()
+    codec = (ROOT / "app/kernel/format2/format-2-codec.js").read_text()
+    model = (ROOT / "app/kernel/format2/format-2-model.js").read_text()
+    query_record = (ROOT / "app/kernel/records/design-query-record.js").read_text()
+    upgrades = (ROOT / "app/kernel/format2/format-2-upgrades.js").read_text()
     version = re.search(r'const FORMAT = "(\d+\.\d+)"', codec)
     if not version:
         raise SystemExit("The native codec must declare its current FORMAT.")

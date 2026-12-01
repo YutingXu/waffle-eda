@@ -3,8 +3,8 @@
 // Same editor-side consumers and deterministic 100-sheet project on both revisions.
 const path = require("node:path");
 const root = path.resolve(process.argv[2] || path.join(__dirname, ".."));
-for (const mod of ["core/model","library/parts","core/spatial","schematic/sch-objects","project/hierarchy","schematic/multichannel","pcb/rooms","checks/rules","checks/project-rules","checks/erc",
-  "library/component-match","schematic/eco","checks/insights","checks/insights-sch","editor/nav-common","editor/crossprobe","history/undo-store"]) require(path.join(root,"app",mod+".js"));
+for (const mod of ["kernel/model/model","library/parts","kernel/model/spatial","schematic/sch-objects","kernel/model/hierarchy","schematic/multichannel","pcb/rooms","checks/rules","kernel/records/project-rules","checks/erc",
+  "library/component-match","schematic/eco","checks/insights","checks/insights-sch","editor/nav-common","editor/crossprobe","kernel/transactions/undo-store"]) require(path.join(root,"app",mod+".js"));
 require(path.join(root,"tests/schematic/sch-bench-project.js"));
 if (!global.gc) throw Error("Run Node with --expose-gc to measure retained memory.");
 const {project,stats} = makeAtriumSchBenchProject({sheets:100});

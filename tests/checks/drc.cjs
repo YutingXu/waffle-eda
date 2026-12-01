@@ -1,7 +1,7 @@
 "use strict";
 // Design rule check engine (WaffleRules.drc) and the DRC report (WaffleDRC.report).
 const assert=require("node:assert/strict");
-require("../../app/core/model.js");require("../../app/pcb/pcb-appearance.js");require("../../app/checks/connectivity.js");require("../../app/shared/geometry-graphics/geometry.js");
+require("../../app/kernel/model/model.js");require("../../app/pcb/pcb-appearance.js");require("../../app/checks/connectivity.js");require("../../app/shared/geometry-graphics/geometry.js");
 const geometry = globalThis.WaffleGeometry;
 let distanceCalls = null;
 globalThis.WaffleGeometry = {...geometry,closestSegments(...points) {
@@ -119,7 +119,7 @@ close(of(out,"holeToHole")[0].actual,.2);
 }
 
 {
-  require("../../app/pcb/board-shape-core.js");
+  require("../../app/kernel/geometry/board-shape-core.js");
   const outer=[[0,0],[10,0],[10,10],[0,10]], hole=[[8,2],[2,2],[2,8],[8,8]];
   const contour=points=>points.map((a,i)=>({kind:"line",a,b:points[(i+1)%points.length]}));
   const fill={id:"fill",kind:"graphic",net:"A",layer:"Top",fill:true,points:outer,

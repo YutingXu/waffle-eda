@@ -4,7 +4,7 @@
 // action's name for generic edits, explicit labels), and that a label costs only what changed.
 // Runs under Node and JavaScriptCore (scripts/test-jsc.sh history-panel).
 const assert = require("node:assert/strict");
-require(globalThis.UNDO_STORE_PATH || "../../app/history/undo-store.js");
+require(globalThis.UNDO_STORE_PATH || "../../app/kernel/transactions/undo-store.js");
 require("../../app/history/history-panel.js");
 const U = WaffleUndoStore, P = WaffleHistoryPanel;
 

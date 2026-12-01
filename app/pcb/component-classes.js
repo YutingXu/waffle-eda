@@ -174,7 +174,7 @@ globalThis.WaffleComponentClasses = (() => {
     const book = project?.rules;
     if (hasClassScopes(project)) {
       // @ts-ignore CommonJS consumers can request component classes independently of the rule editor.
-      if (!globalThis.WaffleProjectRules && typeof require === "function") for (const name of ["checks/rules","checks/project-rules"]) require("../"+name+".js");
+      if (!globalThis.WaffleProjectRules && typeof require === "function") for (const name of ["checks/rules","kernel/records/project-rules"]) require("../"+name+".js");
       const P = globalThis.WaffleProjectRules;
       if (!P) throw Error("Load design rules before renaming a class used by the project.");
       const updated = new Map();

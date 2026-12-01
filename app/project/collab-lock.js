@@ -443,7 +443,7 @@ globalThis.WaffleCollabLock = (() => {
   // The UI (badges, bars, dialogs, live sessions) and the live-session engines load on demand.
   if (G.WaffleLazy?.register && !G.WaffleLazy.modules?.().includes("WaffleCollabPresence")) {
     G.WaffleLazy.register("WaffleCollabPresence", {scripts: ["project/collab-presence.js"], css: ["project/collab.css"], deps: ["WaffleCollabLock"]});
-    G.WaffleLazy.register("WaffleCollabCRDT", {scripts: ["project/collab-crdt.js"]});
+    G.WaffleLazy.register("WaffleCollabCRDT", {scripts: ["kernel/collab/collab-crdt.js"]});
     G.WaffleLazy.register("WaffleCollabTransport", {scripts: ["project/collab-transport.js"]});
     G.WaffleLazy.register("WaffleCollabCursors", {scripts: ["project/collab-cursors.js"]});
     G.WaffleLazy.register("WaffleCollabObjectMotion", {scripts: ["project/collab-object-motion.js"]});

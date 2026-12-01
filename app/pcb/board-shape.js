@@ -1,7 +1,7 @@
 "use strict";
 // Shape construction, editing and SVG export. The browser demands this file
 // after the core; direct CommonJS callers still load the full board-shape API.
-if (!globalThis.WaffleBoardShape && typeof require === "function") require("./board-shape-core.js");
+if (!globalThis.WaffleBoardShape && typeof require === "function") require("../kernel/geometry/board-shape-core.js");
 
 globalThis.WaffleBoardShapeAuthoring = (() => {
   const S = globalThis.WaffleBoardShape;

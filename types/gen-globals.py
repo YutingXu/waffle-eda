@@ -252,7 +252,7 @@ def main():
         have = declared()
         globals_found = scan_globals()
         if not any(name == "Waffle" for name, _, _, _ in globals_found):
-            sys.exit("gen-globals: could not find the core JavaScript namespace in app/core/model.js")
+            sys.exit("gen-globals: could not find the core JavaScript namespace in app/kernel/model/model.js")
         missing = sorted({(n, b) for n, b, _, _ in globals_found if n not in have})
         for n, b in missing:
             print(f'types/globals.d.ts lacks app/{b}\'s global; add:  declare var {n}: WaffleGen<"{n}">;')

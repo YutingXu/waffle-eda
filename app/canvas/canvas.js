@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleBoardShape && typeof require === "function") require("../pcb/board-shape-core.js");
+if (!globalThis.WaffleBoardShape && typeof require === "function") require("../kernel/geometry/board-shape-core.js");
 
 globalThis.WaffleCanvas = (() => {
   const A = Waffle, PCB = WafflePCBAppearance, SCH=globalThis.WaffleSchAppearance;

@@ -7,8 +7,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const [product, original, destination] = process.argv.slice(2);
 
-for (const module of ["shared/encoding-crypto/uuid-v7", "core/model", "project/source-file", "formats/translator-provenance",
-  "formats/format-2-codec", "formats/format-2-units", "formats/format-2-values", "formats/format-2-model"]) {
+for (const module of ["shared/encoding-crypto/uuid-v7", "kernel/model/model", "kernel/format2/source-file", "formats/translator-provenance",
+  "kernel/format2/format-2-codec", "kernel/format2/format-2-units", "kernel/format2/format-2-values", "kernel/format2/format-2-model"]) {
   require(path.join(product, "app", module + ".js"));
 }
 const M = globalThis.WaffleFormat2Model, F = globalThis.WaffleFormat2, U = globalThis.WaffleUUID;

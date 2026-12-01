@@ -9,7 +9,7 @@ const store=new Map();
 const storage={getItem:k=>store.has(k)?store.get(k):null,setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k),
   key:i=>[...store.keys()][i]??null,get length(){return store.size;}};
 Object.defineProperty(globalThis,"localStorage",{value:storage,configurable:true,writable:true});
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/editor/prefs.js");
 require("../../app/editor/prefs-storage.js");
 const P=WafflePrefs,S=WafflePrefsStorage;

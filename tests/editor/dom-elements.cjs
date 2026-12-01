@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 
 // These modules also load in headless tools which supply neither a document nor UI.
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/formats/bom.js");
 require("../../app/history/diff-props.js");
 assert.equal(globalThis.document, undefined);

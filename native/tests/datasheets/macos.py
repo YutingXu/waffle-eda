@@ -14,8 +14,8 @@ def main():
         stage = Path(tmp)
         for source, name in (
             ('shared/encoding-crypto/sha256.js', 'sha256.js'),
-            ('project/source-file.js', 'source-file.js'),
-            ('notebook/datasheet-record.js', 'datasheet-record.js'),
+            ('kernel/format2/source-file.js', 'source-file.js'),
+            ('kernel/records/datasheet-record.js', 'datasheet-record.js'),
             ('notebook/datasheets.js', 'datasheets.js'),
             ('datasheet-worker-source.js', 'datasheet-worker-source.js'),
         ):

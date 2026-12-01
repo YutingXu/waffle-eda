@@ -1099,8 +1099,8 @@ globalThis.WaffleDiff = (() => {
     if (!plain(d)) return d ?? null;
     const out = {};
     if (!globalThis.WafflePourMarker && (Object.hasOwn(d,"pourUnverified") || Object.hasOwn(d,"wafflePourUnverified"))) {
-      if (typeof require === "function") require("../pcb/pour-marker.js");
-      else if (typeof importScripts === "function") importScripts("../pcb/pour-marker.js");
+      if (typeof require === "function") require("../kernel/geometry/pour-marker.js");
+      else if (typeof importScripts === "function") importScripts("../kernel/geometry/pour-marker.js");
     }
     const marker = globalThis.WafflePourMarker?.key(d);
     for (const k of Object.keys(d)) if (k !== marker && !POUR_DERIVED.has(k)) out[k] = d[k];
@@ -1119,8 +1119,8 @@ globalThis.WaffleDiff = (() => {
     const hasNotes=IA.notes.size || IB.notes.size;
     if(hasNotes && !globalThis.WaffleNotebook) {
       // @ts-ignore The synchronous engine also runs in Node and in a dedicated worker.
-      if(typeof require==="function") {require("../notebook/note-fields.js");require("../notebook/notebook.js");}
-      else if(typeof importScripts==="function") importScripts("../notebook/note-fields.js","../notebook/notebook.js");
+      if(typeof require==="function") {require("../kernel/records/note-fields.js");require("../kernel/records/notebook.js");}
+      else if(typeof importScripts==="function") importScripts("../kernel/records/note-fields.js","../kernel/records/notebook.js");
     }
     const notebook=hasNotes && globalThis.WaffleNotebook;
     const noteA=notebook && notebook.prepare(before,opts?.notebookBefore),noteB=notebook && notebook.prepare(after,opts?.notebookAfter);

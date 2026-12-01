@@ -3,7 +3,7 @@
 // clearance gap, around an obstacle, and verified with independent geometry (not the router's own checks).
 const assert = require("node:assert/strict");
 const {pointSeg, segSeg} = require("../support/segment-distance.cjs");
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/pcb/router.js");
 require("../../app/pcb/multi-route.js");
 const R = WaffleRouter, M = WaffleMultiRoute;

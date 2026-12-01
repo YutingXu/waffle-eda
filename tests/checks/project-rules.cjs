@@ -1,5 +1,5 @@
 "use strict";
-// Project rules (app/checks/project-rules.js): project.rules is the one
+// Project rules (app/kernel/records/project-rules.js): project.rules is the one
 // rule store, for the schematic and the layout. Covered: the default book; each board's view (memoised, what
 // WaffleRules.stored returns); per-board scoping through setBoard and imports (absorb); ERC settings from the
 // ERC rules, a scoped ERC rule kept out of them; validation; a newer book version set aside and restored; a

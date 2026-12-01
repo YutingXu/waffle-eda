@@ -49,7 +49,7 @@ test("dangling contacts follow the placed land through preview, commit and Undo"
   const {F4,F5,mirroredLandPoint,mirroredTopRow}=require("../support/a1-geometry.cjs");
   require("../../app/pcb/stackup.js");
   require("../../app/pcb/viastack.js");
-  require("../../app/history/undo-store.js");
+  require("../../app/kernel/transactions/undo-store.js");
   const A=Waffle, U=WaffleUndoStore, history=[], future=[];
   const d=board([]), row={...mirroredTopRow,shape:"ellipse",w:F5.w,h:F5.h};
   d.stackup=WaffleStackup.build(Array(4).fill("Signal"));

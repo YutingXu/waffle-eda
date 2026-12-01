@@ -81,9 +81,9 @@ def coverage(project, pdf, identity, definition):
 def verify_portable(project, digest, original):
     code = r'''
 const fs = require("node:fs/promises"), path = require("node:path"), assert = require("node:assert/strict");
-for (const name of ["core/model","project/source-file","shared/parsers/sexpr","project/revisions",
-  "formats/format-2-codec","formats/format-2-units","formats/format-2-values","formats/format-2-model",
-  "formats/format-2-closure","formats/import-sidecars","shared/encoding-crypto/zip","project/project-archive"]) {
+for (const name of ["kernel/model/model","kernel/format2/source-file","shared/parsers/sexpr","project/revisions",
+  "kernel/format2/format-2-codec","kernel/format2/format-2-units","kernel/format2/format-2-values","kernel/format2/format-2-model",
+  "kernel/format2/format-2-closure","formats/import-sidecars","shared/encoding-crypto/zip","project/project-archive"]) {
   require("./app/"+name+".js");
 }
 (async () => {

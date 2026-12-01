@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
-require("../../app/core/model.js");require("../../app/formats/sch-import.js");require("../../app/formats/sch-patch.js");
+require("../../app/kernel/model/model.js");require("../../app/formats/sch-import.js");require("../../app/formats/sch-patch.js");
 globalThis.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");require("../../app/formats/io.js");
 const raw=(line,flags=0)=>{const text=Buffer.isBuffer(line)?line:Buffer.from(line+"\0","latin1"),header=Buffer.alloc(4);header.writeUInt32LE(flags*0x1000000+text.length);return Buffer.concat([header,text]);};
 const makeHeader=()=>raw("|HEADER=Protel for Windows - Schematic Capture Binary File Version 5.0");

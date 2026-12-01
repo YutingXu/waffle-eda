@@ -207,10 +207,10 @@ for (let n = 0; n < 4000; n++) churn.remove("k" + n);
 assert.ok(churn.stats().stale < 2001, "compacted");
 assert.equal(churn.search("part 4999")[0].rec.key, "k4999");
 
-// Board net classes (signal model net tags, app/core/signals.js) have independent targets and follow rename,
+// Board net classes (signal model net tags, app/kernel/model/signals.js) have independent targets and follow rename,
 // deletion and undo.
 {
-  require("../../app/checks/net-intent.js");require("../../app/core/signals.js");require("../../app/checks/rules.js");require("../../app/history/undo-store.js");
+  require("../../app/checks/net-intent.js");require("../../app/kernel/model/signals.js");require("../../app/checks/rules.js");require("../../app/kernel/transactions/undo-store.js");
   const U = WaffleUndoStore, SG = WaffleSignals, name = "Review traces", renamed = "Review inputs";
   const left = Waffle.sheet("pcb", "Driver"), right = Waffle.sheet("pcb", "Receiver");
   const p = {documents: [left, right], library: []}, defs = new Map(), index = S.create();

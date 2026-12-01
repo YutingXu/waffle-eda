@@ -5,10 +5,10 @@
 const assert = require("node:assert/strict");
 const {F4,F5,mirroredLandPoint,mirroredTopRow,landContacts}=require("../support/a1-geometry.cjs");
 const {segSeg:segDist} = require("../support/segment-distance.cjs");
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/library/parts.js");
 require("../../app/checks/net-intent.js");
-require("../../app/core/signals.js");
+require("../../app/kernel/model/signals.js");
 require("../../app/pcb/length-tuning.js");
 const L = globalThis.WaffleLength, A = globalThis.Waffle;
 const bench = (globalThis.process?.argv || []).includes("--bench");

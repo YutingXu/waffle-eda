@@ -6,9 +6,9 @@
 // that tries to apply without approval, to flood the canvas and to reach the DOM.
 // Extension code runs in a separate realm (tests/extensions/extension-realm.js), joined to the host only by JSON.
 const assert=require("node:assert/strict");
-require("../../app/core/model.js");require("../../app/library/parts.js");require("../../app/core/spatial.js");require("../../app/checks/altium-rules.js");
-require("../../app/checks/rules.js");require("../../app/checks/connectivity.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/editor/keymap.js");require("../../app/automation/proposal.js");
-require("../../app/history/diff-props.js");require("../../app/core/atrium-api.js");require("../../app/workers/extension-host-worker.js");require("../../app/extension-host/extensions.js");
+require("../../app/kernel/model/model.js");require("../../app/library/parts.js");require("../../app/kernel/model/spatial.js");require("../../app/checks/altium-rules.js");
+require("../../app/checks/rules.js");require("../../app/checks/connectivity.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/editor/keymap.js");require("../../app/kernel/transactions/proposal.js");
+require("../../app/history/diff-props.js");require("../../app/kernel/runtime/atrium-api.js");require("../../app/kernel/runtime/extension-host-worker.js");require("../../app/extension-host/extensions.js");
 require("../../app/extensions/manifests.js");require("../../app/native-bridge/external-tools.js");
 const {realmWorker}=require("./extension-realm.js");
 const X=WaffleExtensions;

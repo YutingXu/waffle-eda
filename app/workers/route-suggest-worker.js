@@ -13,7 +13,7 @@ globalThis.WaffleRouteSuggestWorker = (() => {
   function load() {
     if (loaded) return;
     importScripts("../workers/design-query-worker-modules.js");
-    importScripts("../shared/encoding-crypto/uuid-v7.js", "../core/model.js", "../pcb/resolved-geometry-curves.js", "../pcb/pcb-appearance.js", "../pcb/land-contours.js", "../pcb/stackup.js", "../pcb/viastack.js", "../checks/altium-rules.js", "../shared/geometry-graphics/geometry.js", "../pcb/pcb-draw.js", "../pcb/component-classes.js", "../checks/net-intent.js",
+    importScripts("../shared/encoding-crypto/uuid-v7.js", "../kernel/model/model.js", "../kernel/geometry/resolved-geometry-curves.js", "../pcb/pcb-appearance.js", "../kernel/geometry/land-contours.js", "../pcb/stackup.js", "../pcb/viastack.js", "../checks/altium-rules.js", "../shared/geometry-graphics/geometry.js", "../pcb/pcb-draw.js", "../pcb/component-classes.js", "../checks/net-intent.js",
       ...globalThis.WaffleDesignQueryWorkerModules.map(([, file]) => file),
       "../checks/rules.js", "../pcb/router.js", "../pcb/route-suggest-engine.js");
     loaded = true;

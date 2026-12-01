@@ -5,9 +5,9 @@ const path = require("node:path");
 const {existsSync} = require("node:fs");
 const app = path.resolve(process.env.APP || path.join(__dirname, "../app"));
 // An explicit A/B checkout may still use the original flat application layout.
-const modules = process.env.APP && !existsSync(path.join(app, "core/model.js"))
+const modules = process.env.APP && !existsSync(path.join(app, "kernel/model/model.js"))
   ? ["model", "parts", "router"]
-  : ["core/model", "library/parts", "pcb/router"];
+  : ["kernel/model/model", "library/parts", "pcb/router"];
 for (const module of modules) require(path.join(app, module + ".js"));
 require("../tests/pcb/dense-board.js");
 

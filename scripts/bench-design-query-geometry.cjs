@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const quick = process.argv.includes("--quick");
 const root = path.resolve(__dirname,"..");
-for (const name of ["core/model","library/parts","core/spatial","pcb/board-shape","pcb/viastack","checks/rules","checks/dfa","history/undo-store","checks/design-query-geometry"])
+for (const name of ["kernel/model/model","library/parts","kernel/model/spatial","pcb/board-shape","pcb/viastack","checks/rules","checks/dfa","kernel/transactions/undo-store","checks/design-query-geometry"])
   require(path.join(root,"app",name+".js"));
 require(path.join(root,"app/checks/design-query.js"));
 require(path.join(root,"tests/pcb/dense-board.js"));

@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict");
 const {audit} = require("../support/placed-route-clearance.cjs");
 const {segSeg} = require("../support/segment-distance.cjs");
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/library/parts.js");
 require("../../app/pcb/router.js");
 require("../../app/pcb/diffpair.js");

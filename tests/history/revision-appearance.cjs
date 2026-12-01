@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/history/revision-review.js");
 require("../../app/history/revision-present.js");
 require("../../mcp/board-runner.js");

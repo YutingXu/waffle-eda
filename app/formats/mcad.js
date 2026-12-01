@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleGeometryMaterial && typeof require === "function") require("../pcb/geometry-material.js");
+if (!globalThis.WaffleGeometryMaterial && typeof require === "function") require("../kernel/geometry/geometry-material.js");
 // ECAD-MCAD exchange core (docs/mcad.md): the board as MCAD sees it, the IDX
 // identity map, the inbox of incoming proposals and how an accepted proposal changes the board.
 // DOM-free; the formats live in mcad-idx.js (IDX / EDMD), mcad-idf.js (IDF 3.0) and mcad-step.js

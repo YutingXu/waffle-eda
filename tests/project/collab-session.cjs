@@ -21,9 +21,9 @@ window.HTMLCanvasElement.prototype.getContext = () => ({measureText: () => ({act
 const intervals = [];
 const realInterval = setInterval;
 globalThis.setInterval = (fn, ms) => { intervals.push(ms); return realInterval(fn, ms); };
-require("../../app/core/model.js");
-require("../../app/formats/format-2-codec.js");
-require("../../app/project/collab-crdt.js");
+require("../../app/kernel/model/model.js");
+require("../../app/kernel/format2/format-2-codec.js");
+require("../../app/kernel/collab/collab-crdt.js");
 const A = globalThis.Waffle, C = globalThis.WaffleCollabCRDT;
 
 // ---- a minimal editor host -------------------------------------------------------------------------
@@ -338,7 +338,7 @@ const edit = fn => { fn(project); for (const f of listeners.get("change") || [])
   assert.equal(await lanInvite({addresses: []}), "ws://127.0.0.1:48765");
   globalThis.WaffleCollabTransport.invitation = invitation;
   // Exercise the real Undo journal, publication timer and soft-lock reconciliation together.
-  require("../../app/history/undo-store.js");
+  require("../../app/kernel/transactions/undo-store.js");
   const store = globalThis.WaffleUndoStore, originalDerive = host.derive, derives = [];
   host.derive = (fn, {touched} = {}) => { fn(); derives.push(touched); store.record(project, touched); };
   project = clone(base); project.documents[0].items.push({id: "joint", kind: "junction", x: 1, y: 2});
@@ -453,8 +453,8 @@ const edit = fn => { fn(project); for (const f of listeners.get("change") || [])
   globalThis.WaffleLazy = {async need(names) {
     for (const name of names) if (validators[name]) require(require("../support/app-source-paths.cjs").appFile(validators[name] + ".js"));
   }};
-  require("../../app/project/source-file.js");
-  require("../../app/notebook/widget-fallback.js");
+  require("../../app/kernel/format2/source-file.js");
+  require("../../app/kernel/records/widget-fallback.js");
   project = clone(base);
   await Live.start("local", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456");
   wire.onState("open", {peers: 1});

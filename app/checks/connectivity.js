@@ -1,6 +1,6 @@
 "use strict";
 if (!globalThis.WaffleResolvedLand && typeof require === "function") require("../pcb/pcb-appearance.js");
-if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../pcb/resolved-geometry-curves.js");
+if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../kernel/geometry/resolved-geometry-curves.js");
 
 globalThis.WaffleConnectivity = (() => {
   const A=Waffle, EPS=1e-6; // one nanometre, in model millimetres
@@ -344,7 +344,7 @@ globalThis.WaffleConnectivity = (() => {
     function graphic(s,parent,slot){
       if(index(s.layer)<0&&s.layer!=="Multi")return;
       if(s.keepout===true||s.cutout)return; // a keep-out on one copper layer is a rule, not copper (pcb-draw.js)
-      if(s.regionShape&&!globalThis.WaffleBoardShape&&typeof require==="function")require("../pcb/board-shape-core.js");
+      if(s.regionShape&&!globalThis.WaffleBoardShape&&typeof require==="function")require("../kernel/geometry/board-shape-core.js");
       const C=WaffleGeometryCurves;
       let accepted=false;
       C.artworkInk(s,s.width||0,(ink,part)=>{

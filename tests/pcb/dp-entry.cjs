@@ -4,7 +4,7 @@
 // within the max uncoupled length, instead of stopping "Blocked".
 const assert = require("node:assert/strict");
 const {segSeg} = require("../support/segment-distance.cjs");
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/pcb/router.js");
 require("../../app/pcb/diffpair.js");
 const DP = globalThis.WaffleDiffPair;

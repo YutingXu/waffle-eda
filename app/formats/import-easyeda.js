@@ -12,7 +12,7 @@
 // (["DOCTYPE","PCB",...], ["LINE",...]); an .epro project is a ZIP of them with
 // SYMBOL/*.esym and FOOTPRINT/*.efoo libraries. Pro boards use mil with Y up.
 // Pro support covers the record types listed in readPro and is less complete.
-if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../pcb/resolved-geometry-curves.js");
+if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../kernel/geometry/resolved-geometry-curves.js");
 globalThis.WaffleEasyEDAImport = (() => {
   const A = Waffle, F = () => WaffleImportFormats, G = () => WaffleImportFormats.geom;
   const U = .254, MIL = .0254;

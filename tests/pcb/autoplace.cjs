@@ -2,7 +2,7 @@
 // Auto placement proposals (app/pcb/autoplace.js). Run with Node 18+ (node tests/pcb/autoplace.cjs)
 // or JavaScriptCore (scripts/test-jsc.sh autoplace).
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/library/parts.js");
 require("../../app/checks/connectivity.js");
 require("../../app/checks/rules.js");
@@ -14,8 +14,8 @@ require("../../app/pcb/fanout.js");
 require("../../app/pcb/autoplace.js");
 require("../../app/pcb/route-planner.js");
 require("../../app/pcb/plane-planner.js");
-require("../../app/automation/proposal.js");
-require("../../app/core/atrium-api.js");
+require("../../app/kernel/transactions/proposal.js");
+require("../../app/kernel/runtime/atrium-api.js");
 const A = globalThis.Waffle, P = globalThis.WaffleAutoplace, D = globalThis.WaffleDFA;
 const {checkThroughput} = require("../analysis/timing-check.js");
 

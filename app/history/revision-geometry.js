@@ -1,6 +1,6 @@
 "use strict";
-if (!globalThis.WaffleLandContours && typeof require === "function") require("../pcb/land-contours.js");
-if (!globalThis.WaffleBoardShape && typeof require === "function") require("../pcb/board-shape-core.js");
+if (!globalThis.WaffleLandContours && typeof require === "function") require("../kernel/geometry/land-contours.js");
+if (!globalThis.WaffleBoardShape && typeof require === "function") require("../kernel/geometry/board-shape-core.js");
 
 // Project only the selected object into design coordinates, using the workbench's
 // placement transform. Both revisions share a viewBox so distances remain comparable.

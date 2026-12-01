@@ -402,7 +402,7 @@ globalThis.WaffleExtensions = (() => {
     if (globalThis.WaffleExtensionHostWorker || !doc) return Promise.resolve();
     return new Promise((resolve, reject) => {
       const s = doc.createElement("script");
-      s.src = new URL("workers/extension-host-worker.js", scriptBase).href;
+      s.src = new URL("kernel/runtime/extension-host-worker.js", scriptBase).href;
       s.onload = () => resolve(); s.onerror = () => reject(Error("Could not load the extension host runtime."));
       doc.head.append(s);
     });

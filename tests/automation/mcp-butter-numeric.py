@@ -64,7 +64,7 @@ class NumericMCP(unittest.TestCase):
         self.assertFalse(response.get("isError"), result)
         return result
 
-    @unittest.skipUnless((ROOT / "app/notebook/table-data.js").is_file(), "Needs the combined Task 42 and 53 sources.")
+    @unittest.skipUnless((ROOT / "app/kernel/records/table-data.js").is_file(), "Needs the combined Task 42 and 53 sources.")
     def test_numeric_only_session_reads_and_writes_native_table_cell(self):
         folder = self.root / "paired"
         folder.mkdir()

@@ -1,7 +1,7 @@
 "use strict";
 // Three-link gloss, interactive pattern controls and length/delay agreement after commit.
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/library/parts.js");
 require("../../app/analysis/impedance.js");
 require("../../app/pcb/stackup.js");

@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
-require("../../app/core/model.js");require("../../app/library/parts.js");require("../../app/checks/connectivity.js");
+require("../../app/kernel/model/model.js");require("../../app/library/parts.js");require("../../app/checks/connectivity.js");
 const A=Waffle,C=WaffleConnectivity,defs=new Map();
 const track=(id,net,points,layer="Top",width=.2)=>({id,kind:"track",net,points,layer,width});
 const pad=(id,net,x,y,w=1,h=w,angle=0,shape="round",layer="Top",drill=0)=>({id,kind:"pad",number:"1",net,x,y,w,h,angle,shape,layer,drill});
@@ -151,7 +151,7 @@ function independentFootprintFeatures() {
   result=C.inspect(d,lib);assert.equal(once(result,"A").missing,1);assert.equal(result.shorts.length,0);
 }
 function compoundCopperRegions() {
-  require("../../app/pcb/board-shape-core.js");
+  require("../../app/kernel/geometry/board-shape-core.js");
   const outer=[[0,0],[10,0],[10,10],[0,10]],hole=[[8,2],[2,2],[2,8],[8,8]];
   const slit=[[0,0],[10,0],[10,2],...hole,hole[0],[10,2],[10,10],[0,10]];
   const contour=points=>points.map((a,i)=>({kind:"line",a,b:points[(i+1)%points.length]}));

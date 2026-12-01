@@ -1183,7 +1183,7 @@ def main():
 
 
 class PowerSaver:
-    """Efficiency mode's signal for one editor page (app/core/power.js): lowPower is true in the
+    """Efficiency mode's signal for one editor page (app/kernel/runtime/power.js): lowPower is true in the
     Power Saver power mode. GLib's GPowerProfileMonitor (2.70 and later) follows power-profiles-daemon's
     "power-saver" profile (net.hadess.PowerProfiles, or the portal in a sandbox). Without it (an older
     GLib) nothing is reported and Automatic stays off. Running on battery alone is not a signal."""

@@ -169,7 +169,7 @@ globalThis.WaffleTableData = (() => {
       case "link": return short(v.label,2048) && (typeof v.url==="string" && /^(?:https?:\/\/|mailto:)/i.test(v.url) && short(v.url,4096) ||
         obj(v.target) && idOK(v.target.documentId) && idOK(v.target.itemId));
       case "rich": {
-        if (!G.WaffleNotebook && typeof importScripts==="function") importScripts("../notebook/notebook.js");
+        if (!G.WaffleNotebook && typeof importScripts==="function") importScripts("./notebook.js");
         if (!G.WaffleNotebook && typeof require==="function") require("./notebook.js");
         return !!G.WaffleNotebook?.validate(v.richText);
       }

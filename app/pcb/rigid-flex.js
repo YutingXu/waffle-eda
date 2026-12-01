@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleLandContours && typeof require === "function") require("./land-contours.js");
+if (!globalThis.WaffleLandContours && typeof require === "function") require("../kernel/geometry/land-contours.js");
 
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
 

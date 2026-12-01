@@ -10,7 +10,7 @@ const store = new Map(), storage = {getItem:k => store.has(k) ? store.get(k) : n
 Object.defineProperty(globalThis, "localStorage", {value:storage, configurable:true, writable:true});
 const app = path.join(__dirname, "../../app"), read = f => fs.readFileSync(require("../support/app-source-paths.cjs").appFileFrom(app, f), "utf8");
 
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/editor/theme.js");
 
 // ---- WafflePref before prefs.js has loaded -----------------------------------------------------------

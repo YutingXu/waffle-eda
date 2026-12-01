@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict");
-require("../../app/core/model.js");require("../../app/library/parts.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/formats/bom.js");require("../../app/formats/bom-optimiser.js");
+require("../../app/kernel/model/model.js");require("../../app/library/parts.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/formats/bom.js");require("../../app/formats/bom-optimiser.js");
 const A=Waffle,B=WaffleBOM,O=WaffleBOMOptimiser;
 
 // ------------------------------------------------------------ value parsing

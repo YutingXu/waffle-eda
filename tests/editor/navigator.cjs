@@ -41,7 +41,7 @@ function panelModel(){
 panelModel();
 
 function panelCompilation(){
-  require("../../app/history/undo-store.js");
+  require("../../app/kernel/transactions/undo-store.js");
   const A=Waffle,N=WaffleNavigatorPanel,H=WaffleHierarchy,U=WaffleUndoStore;
   const p=A.project("Navigator test",[A.clone(WaffleParts.catalogue.find(d=>d.id==="std-r"))]);
   const [top]=p.documents,child=A.sheet("schematic","Sensor"),[def]=p.library;

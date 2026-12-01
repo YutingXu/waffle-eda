@@ -54,7 +54,7 @@ assert.equal(raw.value(wide.rows[0].id,output).value,1);
 }
 
 {
-  require("../../app/history/undo-store.js");
+  require("../../app/kernel/transactions/undo-store.js");
   const U=WaffleUndoStore,board=Waffle.sheet("pcb","Board"),part=doc.items[0],history=[],future=[];
   const track={id:"track",kind:"track",width:.2,x1:0,y1:0,x2:3,y2:0,layer:"F.Cu"};
   board.items=[track];p.documents.push(board);

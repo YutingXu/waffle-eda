@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 require("../../app/editor/edit-pipeline.js");
-require("../../app/history/undo-store.js");
+require("../../app/kernel/transactions/undo-store.js");
 
 function harness() {
   const afterFrame = [], idleCalls = new Map();

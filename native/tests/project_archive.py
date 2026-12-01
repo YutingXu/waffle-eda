@@ -90,7 +90,7 @@ class ProjectArchive(unittest.TestCase):
             zipped=tmp/"fixture.zip"
             with zipfile.ZipFile(zipped,"w",zipfile.ZIP_DEFLATED) as z:
                 for row in rows:z.writestr("Board/"+row["path"],row["data"])
-            script="""for(const n of ['core/model','project/source-file','formats/format-2-codec','formats/format-2-units','formats/format-2-values','formats/format-2-model','formats/format-2-closure','formats/import-sidecars','shared/encoding-crypto/zip','project/project-archive'])require('./app/'+n+'.js');
+            script="""for(const n of ['kernel/model/model','kernel/format2/source-file','kernel/format2/format-2-codec','kernel/format2/format-2-units','kernel/format2/format-2-values','kernel/format2/format-2-model','kernel/format2/format-2-closure','formats/import-sidecars','shared/encoding-crypto/zip','project/project-archive'])require('./app/'+n+'.js');
 (async()=>{const z=WaffleProjectArchive.zipDirectory(require('fs').readFileSync(process.argv[1])); const p=await z.projects();
 const x=await WaffleProjectArchive.extract(z,p[0],WaffleProjectArchive.verifyClosure);
 const read=path=>x.files.get(path),closure=await WaffleProjectArchive.verifyClosure({manifestPath:x.manifest,read});

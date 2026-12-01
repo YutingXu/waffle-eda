@@ -1,10 +1,10 @@
 "use strict";
-if (!globalThis.WaffleBase64 && typeof require === "function") require("../shared/encoding-crypto/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../../shared/encoding-crypto/base64.js");
 // Project members project to the editor's existing typed model. Filesystem grants belong to callers.
 globalThis.WaffleFormat2Model = (() => {
   const G = globalThis, F = G.WaffleFormat2, V = G.WaffleFormat2Values, U = G.WaffleFormat2Units;
-  if (!G.WafflePourMarker && typeof require === "function") require("../pcb/pour-marker.js");
-  if (!G.WafflePourMarker && typeof importScripts === "function") importScripts("../pcb/pour-marker.js");
+  if (!G.WafflePourMarker && typeof require === "function") require("../geometry/pour-marker.js");
+  if (!G.WafflePourMarker && typeof importScripts === "function") importScripts("../geometry/pour-marker.js");
   const FORMAT = F.FORMAT, EDITOR_FORMAT = "1.5";
   const DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
   const ITEM_KINDS = new Set(["part", "wire", "track", "graphic", "label", "netlabel", "junction", "via", "pad",
@@ -13,8 +13,8 @@ globalThis.WaffleFormat2Model = (() => {
   const TABLE_ROWS = ["notebookTable","tableRow","tableColumn","tableCell","tableMerge"];
   const tableItem = item => item?.kind === "textframe" && item.widget?.type === "table" && item.widget.state?.tableVersion === 1;
   function tableFormat() {
-    if (!G.WaffleTableFormat && typeof importScripts === "function") importScripts("../notebook/table-data.js","../notebook/table-format.js");
-    if (!G.WaffleTableFormat && typeof require === "function") { require("../notebook/table-data.js"); require("../notebook/table-format.js"); }
+    if (!G.WaffleTableFormat && typeof importScripts === "function") importScripts("../records/table-data.js","../records/table-format.js");
+    if (!G.WaffleTableFormat && typeof require === "function") { require("../records/table-data.js"); require("../records/table-format.js"); }
     if (!G.WaffleTableFormat) fail("Load the notebook.table.v1 table reader.");
     return G.WaffleTableFormat;
   }
@@ -52,9 +52,9 @@ globalThis.WaffleFormat2Model = (() => {
 
   const LINK_MAPS = [["links", "link"], ["linkAnchors", "linkAnchor"]];
   function linkValue(kind, value, id, reading = false) {
-    if (!G.WaffleLinkRecord && typeof importScripts === "function") importScripts("../project/link-record.js");
+    if (!G.WaffleLinkRecord && typeof importScripts === "function") importScripts("../records/link-record.js");
     // @ts-ignore CommonJS readers use the same record contract as the worker.
-    if (!G.WaffleLinkRecord && typeof require === "function") require("../project/link-record.js");
+    if (!G.WaffleLinkRecord && typeof require === "function") require("../records/link-record.js");
     const L = G.WaffleLinkRecord;
     if (!object(value) || value.id !== id) fail("Invalid native " + kind + " identity.");
     let record = value;
@@ -161,9 +161,9 @@ globalThis.WaffleFormat2Model = (() => {
   const validOrder = value => typeof value === "string" && /^[0-9A-Za-z]*[1-9A-Za-z]$/.test(value);
   const ordered = (a, b) => F.compare(a.order ?? "", b.order ?? "") || F.compare(a.id, b.id);
   function uuidAllocator() {
-    if (!G.WaffleUUID && typeof importScripts === "function") importScripts("../shared/encoding-crypto/uuid-v7.js");
+    if (!G.WaffleUUID && typeof importScripts === "function") importScripts("../../shared/encoding-crypto/uuid-v7.js");
     // @ts-ignore CommonJS callers load the same allocator as the editor and worker.
-    if (!G.WaffleUUID && typeof require === "function") require("../shared/encoding-crypto/uuid-v7.js");
+    if (!G.WaffleUUID && typeof require === "function") require("../../shared/encoding-crypto/uuid-v7.js");
     return G.WaffleUUID;
   }
   const newRecordId = () => uuidAllocator().next();
@@ -239,7 +239,7 @@ globalThis.WaffleFormat2Model = (() => {
   function legacyZlib(text) {
     const bytes = base64(text);
     if (G.WaffleFormat2Models?.inflateLegacy) return G.WaffleFormat2Models.inflateLegacy(bytes);
-    if (!G.WaffleImportFormats && typeof importScripts === "function") importScripts("../shared/parsers/sexpr.js");
+    if (!G.WaffleImportFormats && typeof importScripts === "function") importScripts("../../shared/parsers/sexpr.js");
     if (!G.WaffleImportFormats || bytes.length < 6 || (bytes[0] & 15) !== 8 ||
         (bytes[0] * 256 + bytes[1]) % 31 !== 0 || (bytes[1] & 32) !== 0) fail("Invalid legacy compressed STEP payload.");
     const raw = G.WaffleImportFormats.inflate(bytes.subarray(2, -4), 0, 32 * 1024 * 1024);
@@ -258,7 +258,7 @@ globalThis.WaffleFormat2Model = (() => {
     const declared = data[1].toLowerCase().replace("image/jpg", "image/jpeg");
     let info;
     if (!G.WaffleNotebookImageFormat && typeof importScripts === "function") {
-      try { importScripts("../notebook/notebook-image-format.js"); } catch { /* This runtime can preserve an uninspected original. */ }
+      try { importScripts("../../notebook/notebook-image-format.js"); } catch { /* This runtime can preserve an uninspected original. */ }
     }
     try { info = G.WaffleNotebookImageFormat?.info(raw); } catch { /* Keep the raw legacy payload with unavailable extent. */ }
     const mediaType = IMAGE_MEDIA.has(info?.mediaType) ? info.mediaType : declared;
@@ -1002,9 +1002,9 @@ globalThis.WaffleFormat2Model = (() => {
     ["datasheets", "datasheetRef"], ["datasheetAnnotations", "datasheetAnnotation"]];
   const optionalProjectField = name => [...PROJECT_LISTS,...LINK_MAPS].some(([key,kind]) => key === name && F.isOptionalManifestKind(kind));
   function queryRecords() {
-    if (!G.WaffleDesignQueryRecord && typeof importScripts === "function") importScripts("../checks/design-query-record.js");
+    if (!G.WaffleDesignQueryRecord && typeof importScripts === "function") importScripts("../records/design-query-record.js");
     // @ts-ignore Standalone CommonJS format tests use the same light validator.
-    if (!G.WaffleDesignQueryRecord && typeof require === "function") require("../checks/design-query-record.js");
+    if (!G.WaffleDesignQueryRecord && typeof require === "function") require("../records/design-query-record.js");
     return G.WaffleDesignQueryRecord;
   }
   function savedQuery(value, id, {reading = false, previous} = {}) {
@@ -1015,9 +1015,9 @@ globalThis.WaffleFormat2Model = (() => {
   }
   const datasheetKind = kind => kind === "datasheetRef" || kind === "datasheetAnnotation";
   function datasheetValue(kind, row, id, reading = false) {
-    if (!G.WaffleDatasheetRecord && typeof importScripts === "function") importScripts("../notebook/datasheet-record.js");
+    if (!G.WaffleDatasheetRecord && typeof importScripts === "function") importScripts("../records/datasheet-record.js");
     // @ts-ignore Standalone CommonJS format tests use the same light validator.
-    if (!G.WaffleDatasheetRecord && typeof require === "function") require("../notebook/datasheet-record.js");
+    if (!G.WaffleDatasheetRecord && typeof require === "function") require("../records/datasheet-record.js");
     if (!object(row) || !queryRecords().savedId(id) || !reading && row.id !== id)
       fail("Invalid native " + kind + " identity.");
     const payload = reading ? row : fields(row, new Set(["id"])), data = G.WaffleDatasheetRecord;
@@ -1090,9 +1090,9 @@ globalThis.WaffleFormat2Model = (() => {
     if (!object(rule) || typeof rule.type !== "string") invalid("type");
     const two = twoScopeRules.has(rule.type);
     if ((two || !newer) && Object.hasOwn(rule, "scope2") !== two) invalid("scope2");
-    if (!G.WaffleDesignQueryRecord && typeof importScripts === "function") importScripts("../checks/design-query-record.js");
+    if (!G.WaffleDesignQueryRecord && typeof importScripts === "function") importScripts("../records/design-query-record.js");
     // @ts-ignore: CommonJS tests and tools can also load the record on first use.
-    if (!G.WaffleDesignQueryRecord && typeof require === "function") require("../checks/design-query-record.js");
+    if (!G.WaffleDesignQueryRecord && typeof require === "function") require("../records/design-query-record.js");
     const value = convert(fields(rule, scopeFields)), Q = queryRecords();
     for (const key of two || Object.hasOwn(rule, "scope2") ? ["scope", "scope2"] : ["scope"]) {
       const scope = rule[key];
@@ -1367,7 +1367,7 @@ globalThis.WaffleFormat2Model = (() => {
   }
   function copperEngine() {
     if (!G.WafflePolygonPour && typeof importScripts === "function") {
-      if (!G.WaffleTranslatorWorkerModules) importScripts("../translator-worker-modules.js");
+      if (!G.WaffleTranslatorWorkerModules) importScripts("../../translator-worker-modules.js");
       importScripts(...G.WaffleTranslatorWorkerModules["polygon-pour"].map(path => "../" + path));
     }
     if (!G.WafflePolygonPour) fail("Load the copper geometry verifier before saving a filled polygon.");

@@ -11,7 +11,7 @@ docs/upgrading.md). Uses only the Python standard library and the openssl comman
         [--notes "First line" --notes "Second line"] FILE...
       List each release file with its SHA-256 and size. The platform comes from the file name
       (macOS, windows, .deb). The format and extension API versions come from the native project codec and
-      app/core/atrium-api.js, so the manifest states what the release reads and writes.
+      app/kernel/runtime/atrium-api.js, so the manifest states what the release reads and writes.
       Pass downloadable files only. Use --notes for the text the updater should show.
 
   scripts/release-manifest.py sign --key <private.pem> waffle-release.json
@@ -61,9 +61,9 @@ def platform_of(name):
 
 
 def versions():
-    codec = (ROOT / "app" / "formats/format-2-codec.js").read_text(encoding="utf-8")
+    codec = (ROOT / "app" / "kernel/format2/format-2-codec.js").read_text(encoding="utf-8")
     fmt = re.search(r'^  const FORMAT = "(\d+\.\d+)";$', codec, re.M).group(1)
-    api = int(re.search(r"VERSION\s*[:=]\s*(\d+)", (ROOT / "app" / "core/atrium-api.js").read_text()).group(1))
+    api = int(re.search(r"VERSION\s*[:=]\s*(\d+)", (ROOT / "app" / "kernel/runtime/atrium-api.js").read_text()).group(1))
     return fmt, api
 
 

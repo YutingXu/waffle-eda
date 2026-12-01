@@ -4,9 +4,9 @@
 // through the board's violations with a fly-to, headless (no DOM).
 // Node: node tests/checks/drc-inspector.cjs   JSC: scripts/test-jsc.sh drc-inspector
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/editor/nav-common.js");
-require("../../app/core/spatial.js");
+require("../../app/kernel/model/spatial.js");
 require("../../app/checks/connectivity.js");
 require("../../app/checks/rules.js");
 require("../../app/checks/drc.js");

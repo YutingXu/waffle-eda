@@ -132,7 +132,7 @@ A proposal is a JSON file named `<project>-<tool>-<random>.waffle-ai` beside the
   - `{"op": "add", "target": "item", "document", "after_id", "value"}`. Documents and library entries are added the same way.
   - `{"op": "remove", "target": ..., "id", "before"}`
 
-  Every operation is guarded by the value it replaces. `WaffleProposal.apply` (`app/automation/proposal.js`, no DOM, shared with the editor's Review proposal dialog) checks every guard before changing anything, and refuses a proposal whose objects changed since it was drafted. It can also apply a selected subset. Applying a proposal to the saved project gives the same bytes as `"mode": "write"`.
+  Every operation is guarded by the value it replaces. `WaffleProposal.apply` (`app/kernel/transactions/proposal.js`, no DOM, shared with the editor's Review proposal dialog) checks every guard before changing anything, and refuses a proposal whose objects changed since it was drafted. It can also apply a selected subset. Applying a proposal to the saved project gives the same bytes as `"mode": "write"`.
 
 ### Review and apply a saved proposal from a client
 
@@ -364,6 +364,6 @@ Loading the project and the modules takes about 35 ms. Most of the first check i
 
 ## Files and runtimes
 
-`server.py` handles MCP and the CLI. `automation.py` holds the tools above. `board_runner.py` drives the JavaScript engine, and `headless.js` is its dispatcher, with the text and base64 functions JavaScriptCore lacks. `app/automation/proposal.js` computes, checks and applies proposals (the editor loads the same file), and `svg-canvas.js` is the recording canvas used by `render`. The runner loads the editor's scripts from the sibling `app/` directory in both source and packaged installations.
+`server.py` handles MCP and the CLI. `automation.py` holds the tools above. `board_runner.py` drives the JavaScript engine, and `headless.js` is its dispatcher, with the text and base64 functions JavaScriptCore lacks. `app/kernel/transactions/proposal.js` computes, checks and applies proposals (the editor loads the same file), and `svg-canvas.js` is the recording canvas used by `render`. The runner loads the editor's scripts from the sibling `app/` directory in both source and packaged installations.
 
 macOS uses the built-in JavaScriptCore framework, and a watchdog stops scripts that exceed their time limit. Linux uses JavaScriptCoreGTK (6.0, 4.1 or 4.0), or Node.js 18+ on `PATH`; under Node, scripts run in a separate process and V8 context. Modules that a build does not include, such as the router, report that the tool is not available.

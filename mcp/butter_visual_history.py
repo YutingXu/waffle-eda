@@ -8,7 +8,7 @@ def module(name, *requires):
 
 
 MODULES = {
-    "butter-history-undo": module("history/undo-store"),
+    "butter-history-undo": module("kernel/transactions/undo-store"),
     "butter-history-edits": module("history/history-edits"),
     "butter-history-list": module("history/history-panel", "butter-history-undo"),
     "butter-history-visual": module("history/visual-history"),

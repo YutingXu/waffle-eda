@@ -111,7 +111,7 @@ def native_registry():
               "var LOAD = f => vm.runInThisContext(fs.readFileSync(f, 'utf8'), {filename:f});\n"
               "var PRINT = s => process.stdout.write(s + '\\n');\n")
     source = prefix + "var APP = " + json.dumps(str(ROOT / "app")) + ";\n" + """
-      for (const file of ["formats/format-2-codec", "formats/format-2-units", "formats/format-2-values", "formats/format-2-model"]) {
+      for (const file of ["kernel/format2/format-2-codec", "kernel/format2/format-2-units", "kernel/format2/format-2-values", "kernel/format2/format-2-model"]) {
         LOAD(APP + "/" + file + ".js");
       }
       const F = globalThis.WaffleFormat2, M = globalThis.WaffleFormat2Model;
@@ -326,7 +326,7 @@ def item_shapes():
     }
     label = {**text, "size": PNM, "layer": STRING, "justify": STRING, "mirrored": BOOL,
              "autoName": obj({"part": ID, "pin": STRING, "style": STRING}, ["part", "pin", "style"])}
-    # Signal and tag directive fields (app/core/signals.js directives), with the older netClass and diffPair.
+    # Signal and tag directive fields (app/kernel/model/signals.js directives), with the older netClass and diffPair.
     directive = {"signal": TEXT, "polarity": INT, "tags": seq(STRING), "netClass": TEXT, "diffPair": TEXT}
     letter = {**text, "io": STRING, "width": PNM, "net": TEXT, **directive}
     sheet_entry = obj({"id": ID, "name": TEXT, "io": STRING, "side": STRING, "offset": NM},

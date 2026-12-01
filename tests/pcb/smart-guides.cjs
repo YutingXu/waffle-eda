@@ -3,7 +3,7 @@
 // Node:  node tests/pcb/smart-guides.cjs [--bench]
 // JSC:   jsc shim.js -- tests/pcb/smart-guides.cjs [--bench]
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/library/parts.js");
 require("../../app/pcb/smart-guides.js");
 const G = globalThis.WaffleGuides, A = globalThis.Waffle;

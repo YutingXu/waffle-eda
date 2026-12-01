@@ -1,6 +1,6 @@
 "use strict";
 
-if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("./resolved-geometry-curves.js");
+if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../kernel/geometry/resolved-geometry-curves.js");
 
 // The 2D board view uses copper, overlay and drill colors by layer. These
 // display preferences never alter the design geometry or the source document.

@@ -155,7 +155,7 @@ globalThis.__testDone = (async () => {
     q => { delete q.revisionStore; },
     q => { q.revisionStore[q.revisions[0].root] = 5; },
   ]) { const q = A.clone(p); bad(q); assert.throws(() => RV.validate(q), /Board revisions/); }
-  const integrated = String(A.validationSteps || A.validate).includes("WaffleRevisions") || /WaffleRevisions/.test(require("node:fs").readFileSync(__dirname + "/../../app/core/model.js", "utf8"));
+  const integrated = String(A.validationSteps || A.validate).includes("WaffleRevisions") || /WaffleRevisions/.test(require("node:fs").readFileSync(__dirname + "/../../app/kernel/model/model.js", "utf8"));
   if (integrated) { const q = A.clone(p); q.revisions[0].status = "frozen"; assert.throws(() => A.validate(q), /Board revisions|Invalid Waffle editor model/); }
 
   // Independent native revision files retain their original placements after later edits.

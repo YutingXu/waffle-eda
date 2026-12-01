@@ -15,7 +15,7 @@ globalThis.WaffleFolderProject = (() => {
   function workerIO(copperSource = "") {
     const source = !globalThis.WaffleHost && globalThis.WaffleFolderProjectWorkerSource;
     const workerBlob = source ? URL.createObjectURL(new Blob([copperSource,source],{type:"text/javascript"})) : null;
-    const worker = workerBlob ? new Worker(workerBlob) : globalThis.WaffleWorkerPool.script("workers/folder-project-worker.js");
+    const worker = workerBlob ? new Worker(workerBlob) : globalThis.WaffleWorkerPool.script("kernel/format2/folder-project-worker.js");
     const requests = new Map();
     let seq = 0, failed;
     function stop(error) {

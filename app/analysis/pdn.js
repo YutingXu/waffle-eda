@@ -1,6 +1,6 @@
 "use strict";
 if (!globalThis.WaffleElectricalMaterial && typeof require === "function") require("../shared/engineering-constants/electrical-material.js");
-if (!globalThis.WaffleLandContours && typeof require === "function") require("../pcb/land-contours.js");
+if (!globalThis.WaffleLandContours && typeof require === "function") require("../kernel/geometry/land-contours.js");
 if (!globalThis.WaffleWorkerPool && typeof require === "function") require("../workers/worker-pool.js");
 // PDN Analyzer (Tools › PDN Analyzer…): DC voltage drop and current density on power nets.
 //

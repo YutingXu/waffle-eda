@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict");
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/library/parts.js");
 require("../../app/schematic/blocks.js");
 const A=Waffle, B=WaffleBlocks;

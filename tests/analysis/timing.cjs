@@ -4,7 +4,7 @@
 // Manager delay columns, the status map Timing Vision colours tracks with, and the HUD.
 // Node: node tests/analysis/timing.cjs   JSC: scripts/test-jsc.sh timing
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/library/parts.js");
 require("../../app/checks/connectivity.js");
 require("../../app/pcb/stackup.js");

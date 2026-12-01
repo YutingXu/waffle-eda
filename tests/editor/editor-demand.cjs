@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/schematic/sch-objects.js");
 require("../../app/editor/editor-demand.js");
 

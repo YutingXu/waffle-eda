@@ -45,7 +45,7 @@ const td = new TextDecoder(), te = new TextEncoder();
       parentPort.on("message",data => globalThis.onmessage({data}));
     `,{eval:true,workerData:{entry:path.join(__dirname,"../../app",name)}});
     const browser = {postMessage(message,...args){
-      if(name==="workers/folder-project-worker.js" && message.op==="plan"){
+      if(name==="kernel/format2/folder-project-worker.js" && message.op==="plan"){
         sentPlans.push(message.changes.map(({id,put,tableCells})=>({id,owners:put.length,cells:tableCells?.length??0})));
         if(rejectTableProof && message.changes.some(change=>change.tableCells?.length)){
           rejectTableProof=false;
@@ -59,7 +59,7 @@ const td = new TextDecoder(), te = new TextEncoder();
     return browser;
   }
   globalThis.WaffleWorkerPool = {...workerPool,
-    script(name) {return name === "workers/folder-project-worker.js" ? startWorker(name) : workerPool.script(name);},
+    script(name) {return name === "kernel/format2/folder-project-worker.js" ? startWorker(name) : workerPool.script(name);},
     get(name, ...args) {
       // Run the calculation graph directly in the LinkeDOM harness. Folder saves still use a worker.
       return name === "calculations" ? {run:async task => WaffleCalculationGraph.task(task)} : workerPool.get(name,...args);

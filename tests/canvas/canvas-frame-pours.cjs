@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
-require("../../app/core/spatial.js");
+require("../../app/kernel/model/model.js");
+require("../../app/kernel/model/spatial.js");
 require("../../app/pcb/pcb-appearance.js");
 require("../../app/canvas/canvas.js");
 require("../../app/canvas/pcb-net-labels.js");

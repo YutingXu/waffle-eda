@@ -2,8 +2,8 @@
 // An intentional incomplete hint proves that this realm actually enabled strict verification.
 // The browser runner loads model and undo-store first. Node and the JSC shim load them here.
 if (typeof require === "function") {
-  require("../app/core/model.js");
-  require("../app/history/undo-store.js");
+  require("../app/kernel/model/model.js");
+  require("../app/kernel/transactions/undo-store.js");
 }
 (() => {
   const store = globalThis.WaffleUndoStore, project = Waffle.project("Verification probe");

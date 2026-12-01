@@ -1,7 +1,7 @@
 "use strict";
-if (!globalThis.WaffleLandContours && typeof require === "function") require("../pcb/land-contours.js");
+if (!globalThis.WaffleLandContours && typeof require === "function") require("../kernel/geometry/land-contours.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
-if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../pcb/resolved-geometry-curves.js");
+if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../kernel/geometry/resolved-geometry-curves.js");
 // Design rules for PCB layouts: the stored rule set, the rule engine shared by
 // the Rules and Constraints Editor, the Design Rule Check panel (drc.js) and the
 // MCP board runner, a query API for routers and exporters, and the editor dialog.
@@ -1408,7 +1408,7 @@ globalThis.WaffleRules = (() => {
       const base={...subject,obj,label:(i.teardrop?"Teardrop":kind==="fill"?"Copper fill":"Copper region")+" ("+spanName(sp)+")"+(net?" "+net:""),region:true};
       if(!net){geo.unassigned++;if(!physical)return;}
       const r=Math.max(0,(i.width||0)/2);
-      if(i.regionShape&&!globalThis.WaffleBoardShape&&typeof require==="function")require("../pcb/board-shape-core.js");
+      if(i.regionShape&&!globalThis.WaffleBoardShape&&typeof require==="function")require("../kernel/geometry/board-shape-core.js");
       const S=globalThis.WaffleBoardShape,exact=i.regionShape&&S?.regionOf(i);
       if(exact?.cutouts?.length){
         const project=loop=>{
@@ -3615,4 +3615,4 @@ globalThis.WaffleRules = (() => {
 // (signals.js) holds its classes and pairs; the browser loads them with this (lazy.js WaffleRules), CommonJS
 // loaders (tests, tools) load them here.
 // @ts-ignore: CommonJS only
-if(typeof module!=="undefined"&&typeof require==="function")for(const [g,f] of [["WaffleDesignQueryRecord","./design-query-record.js"],["WaffleNetIntent","./net-intent.js"],["WaffleSignals","../core/signals.js"],["WaffleProjectRules","./project-rules.js"]])if(!globalThis[g])require(f);
+if(typeof module!=="undefined"&&typeof require==="function")for(const [g,f] of [["WaffleDesignQueryRecord","../kernel/records/design-query-record.js"],["WaffleNetIntent","./net-intent.js"],["WaffleSignals","../kernel/model/signals.js"],["WaffleProjectRules","../kernel/records/project-rules.js"]])if(!globalThis[g])require(f);

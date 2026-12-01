@@ -1,7 +1,7 @@
 "use strict";
 
 // Altium PCB coordinates increase upward. Waffle uses screen-oriented millimetres.
-if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../pcb/resolved-geometry-curves.js");
+if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../kernel/geometry/resolved-geometry-curves.js");
 if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../shared/parsers/altium-records.js"); else if (typeof require === "function") require("../shared/parsers/altium-records.js"); }
 globalThis.WafflePCB = (() => {
   const A = Waffle;

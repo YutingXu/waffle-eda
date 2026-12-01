@@ -4,7 +4,7 @@
 // independent geometry checker, not the engine's own.
 const assert = require("node:assert/strict");
 const {segSeg} = require("../support/segment-distance.cjs");
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/library/parts.js");
 require("../../app/pcb/router.js");
 require("../../app/pcb/diffpair.js");
@@ -276,7 +276,7 @@ test("an unresolved via span still guards the interactive route", () => {
 test("the live router preserves variable via lands when it shoves the owner", () => {
   require("../../app/pcb/stackup.js");
   require("../../app/pcb/viastack.js");
-  require("../../app/history/undo-store.js");
+  require("../../app/kernel/transactions/undo-store.js");
   const via={id:"layered-via",kind:"via",x:0,y:0,layer:"Multi",net:"OTHER",diameter:1.2,drill:.28,
     fromLayer:"Top",toLayer:"Inner 2",stackMode:"full",padStack:{Top:{diameter:1.2,shape:"rect"},"Inner 1":{diameter:.4},"Inner 2":{diameter:0}}};
   const board={kind:"pcb",id:"via-board",name:"Via board",items:[via],stackup:WaffleStackup.build(Array(4).fill("Signal"))};

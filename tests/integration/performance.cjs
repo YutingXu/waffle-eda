@@ -1,12 +1,12 @@
 "use strict";
 const assert=require("node:assert/strict");
 const {performance}=require("node:perf_hooks");
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/library/parts.js");
-require("../../app/core/spatial.js");
+require("../../app/kernel/model/spatial.js");
 require("../../app/pcb/pcb-appearance.js");
 require("../../app/canvas/canvas.js");
-require("../../app/history/undo-store.js");
+require("../../app/kernel/transactions/undo-store.js");
 const A=Waffle, spatial=WaffleSpatial;
 const argv=new Set(process.argv.slice(2));
 function viewport(){

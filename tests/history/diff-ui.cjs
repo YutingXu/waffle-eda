@@ -180,7 +180,7 @@ pcb.items.find(i => i.kind === "label").text = "REV B";                   // cos
   assert.ok(files.indexOf("history/diff.js") < files.indexOf("history/diff-model.js") && files.indexOf("history/diff-model.js") < files.indexOf("history/diff-view.js"), "the engine loads first");
   assert.ok(!fs.existsSync(path.join(APP, "diff-core.js")) && !files.includes("diff-core.js"), "one diff engine");
   // Signals compare as models in the page, the worker, MCP and VS Code alike (never as a raw project field in one of them).
-  assert.ok(files.indexOf("core/signals.js") >= 0 && files.indexOf("core/signals.js") < files.indexOf("history/diff.js"), "signals.js loads with the engine");
+  assert.ok(files.indexOf("kernel/model/signals.js") >= 0 && files.indexOf("kernel/model/signals.js") < files.indexOf("history/diff.js"), "signals.js loads with the engine");
   assert.match(fs.readFileSync(path.join(APP, "workers/diff-worker.js"), "utf8"), /importScripts\([^)]*"\.\.\/core\/signals\.js"[^)]*"\.\.\/history\/diff\.js"\)/, "the worker compares signals too");
   assert.match(fs.readFileSync(path.join(__dirname, "../../mcp/commands.py"), "utf8"), /"diff": _mod\("history\/diff",[^)]*"signals"\)/, "and MCP diff_designs");
   assert.equal(typeof WaffleDiff.warm, "function", "the view warms the worker while it paints");

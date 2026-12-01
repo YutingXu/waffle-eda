@@ -176,7 +176,7 @@ test("waived board violations are neither problems nor counted, and are listed o
 
 test("the status and Problems share an incremental report across documents, sources and waivers", () => {
   K.clear();
-  require("../../app/checks/waivers.js");
+  require("../../app/kernel/records/waivers.js");
   const W = WaffleWaivers, p = A.project("Two boards");
   const first = p.documents.find(doc => doc.kind === "pcb"), other = A.sheet("pcb", "Other board");
   p.documents.push(other);

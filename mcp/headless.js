@@ -1712,7 +1712,7 @@ globalThis.WaffleHeadless = (() => {
     const E = need("WaffleSIEngine", "extensions/si/engine.js"), IB = need("WaffleIBIS", "extensions/si/ibis.js"), FS = need("WaffleFieldSolver", "analysis/field-solver.js");
     const p = project(), doc = board(p, a.document_id);
     if (typeof a.net !== "string" || !a.net) fail("si_simulate needs a net.");
-    const api = need("WaffleAPI", "core/atrium-api.js").headless(p, {documentId: doc.id, extension: {id: "mcp.si", permissions: {"read:project": true}}});
+    const api = need("WaffleAPI", "kernel/runtime/atrium-api.js").headless(p, {documentId: doc.id, extension: {id: "mcp.si", permissions: {"read:project": true}}});
     const call = (m, args) => { const v = api.call(m, args, false); if (v && typeof v.then === "function") fail(m + " needs a module this build did not load."); return v; };
     const crosstalk = a.crosstalk !== false, gap = Math.min(5, Math.max(0.05, Number(a.gap_mm) || 0.5));
     const first = call("simulation.channel", [a.net, {doc: doc.id, neighbours: crosstalk ? gap + 0.3 : 0}]), recs = [first];

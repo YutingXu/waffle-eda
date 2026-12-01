@@ -8,7 +8,7 @@ const [oldSch,oldBoard]=orig.documents;
 const defs=new Map(orig.library.map(d=>[d.id,d]));
 const block=WaffleBlocks.capture(oldBoard,defs,[-10,-10],[50,50],"Input stage");
 block.id="fixed-block";p.layoutBlocks=[A.clone(block)];orig.layoutBlocks=[A.clone(block)];
-// The project rule book (project.rules, app/checks/project-rules.js): the board's rules are the book's.
+// The project rule book (project.rules, app/kernel/records/project-rules.js): the board's rules are the book's.
 orig.rules=A.clone(WaffleProjectRules.book(orig));p.rules=A.clone(orig.rules);
 const raw="RULEKIND=Width|NAME=Power width|UNIQUEID=MYRULEID|ENABLED=TRUE|SCOPE1EXPRESSION=InNet('VIN')|MINLIMIT=10mil";
 oldBoard.sourceRules=[raw];pcb.sourceRules=[raw];

@@ -4,9 +4,9 @@
 // online DRC (drc-view.js) to re-check only the edited region.
 // Node: node tests/checks/drc-markers.cjs   JSC: scripts/test-jsc.sh drc-markers
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/editor/nav-common.js");
-require("../../app/core/spatial.js");
+require("../../app/kernel/model/spatial.js");
 require("../../app/checks/connectivity.js");
 require("../../app/checks/rules.js");
 require("../../app/checks/drc.js");
@@ -81,7 +81,7 @@ test("layer visibility and the selection filter", () => {
 });
 
 test("marker rows follow journal edits, library changes, object identity and mutable violation lists", () => {
-  require("../../app/history/undo-store.js");
+  require("../../app/kernel/transactions/undo-store.js");
   const U = globalThis.WaffleUndoStore, def = A.clone(r2), lib = new Map([[def.id, def]]);
   const b = board([part("p", "R1", 10, 0, {}), via("v", "A", 2, 2)]);
   const project = {library: [def], documents: [b]};
@@ -744,7 +744,7 @@ test("fly to a violation: WaffleCamera when present, else a jump with at least 4
 });
 
 test("online DRC from the undo store's change journal equals re-signing and a full check, over random edits", () => {
-  require("../../app/history/undo-store.js");
+  require("../../app/kernel/transactions/undo-store.js");
   const U = globalThis.WaffleUndoStore;
   let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, pickOf = a => a[Math.floor(rnd() * a.length)];
   const items = [];

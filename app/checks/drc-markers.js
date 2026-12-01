@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleLandContours && typeof require === "function") require("../pcb/land-contours.js");
+if (!globalThis.WaffleLandContours && typeof require === "function") require("../kernel/geometry/land-contours.js");
 // DRC violation markers on the board (loaded by drc-view.js).
 //
 // Quiet, click-driven feedback (Altium's hover pop-up over the board is what users found

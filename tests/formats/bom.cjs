@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict");
-require("../../app/core/model.js");require("../../app/library/parts.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/formats/bom.js");
+require("../../app/kernel/model/model.js");require("../../app/library/parts.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/formats/bom.js");
 const A=Waffle,B=WaffleBOM;
 
 // The displayed view must give the same answers before, during and after idle indexing.

@@ -213,9 +213,9 @@ globalThis.WaffleHierarchy = (() => {
     return true;
   }
   function allRuleObjects(scope) {
-    if (!globalThis.WaffleDesignQueryRecord && typeof importScripts === "function") importScripts("../checks/design-query-record.js");
+    if (!globalThis.WaffleDesignQueryRecord && typeof importScripts === "function") importScripts("../records/design-query-record.js");
     // @ts-ignore Standalone CommonJS callers need just the scope record when a rule is present.
-    if (!globalThis.WaffleDesignQueryRecord && typeof require === "function") require("../checks/design-query-record.js");
+    if (!globalThis.WaffleDesignQueryRecord && typeof require === "function") require("../records/design-query-record.js");
     return globalThis.WaffleDesignQueryRecord.isAll(scope);
   }
   function scopeRule(book) {

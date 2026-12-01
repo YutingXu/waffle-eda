@@ -5,7 +5,7 @@
 // and an SVG renderer) are exported for tests/pcb/fanout.cjs.
 const assert = require("node:assert/strict");
 const {pointSeg, segSeg} = require("../support/segment-distance.cjs");
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/library/parts.js");
 require("../../app/checks/connectivity.js");
 require("../../app/checks/rules.js");

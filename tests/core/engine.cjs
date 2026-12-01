@@ -17,7 +17,7 @@ require(asset || "../../app/engine-core.js");
 const wasm = globalThis.WaffleEngine?.available ? globalThis.WaffleEngine : null;
 if (asset || mode === "wasm") assert.ok(wasm, "The Wasm module must instantiate: " + globalThis.WaffleEngine?.failure);
 if (mode === "js") assert.equal(globalThis.WaffleEngine.available, false, "ATRIUM_ENGINE=js never loads the module");
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/library/parts.js");
 require("../../app/checks/connectivity.js");
 let seed = 0xbead;

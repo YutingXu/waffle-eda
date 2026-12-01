@@ -2,8 +2,8 @@
 
 if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb/pcb-appearance.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
-if (!globalThis.WaffleMaskOpenings && typeof require === "function") require("../pcb/mask-openings.js");
-if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../pcb/resolved-geometry-curves.js");
+if (!globalThis.WaffleMaskOpenings && typeof require === "function") require("../kernel/geometry/mask-openings.js");
+if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../kernel/geometry/resolved-geometry-curves.js");
 if (!globalThis.WafflePCBText && typeof require === "function") require("../pcb/pcb-text.js");
 // DFM Check (Tools › DFM Check, and the DFM gate of File › Release…), driven by a fab preset's limits
 // (fab-presets.js). Results go to the Messages panel with zoom-to and a suggested fix.

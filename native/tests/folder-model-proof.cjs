@@ -3,9 +3,9 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const {Worker} = require("node:worker_threads");
 const filesPath = path.join(__dirname,"../../app");
-for (const source of ["core/model","project/source-file","formats/format-2-codec","formats/format-2-units",
-  "formats/format-2-values","formats/format-2-model","formats/format-2-closure","shared/parsers/sexpr",
-  "shared/encoding-crypto/zip","shared/encoding-crypto/vendor/zipjs-deflate","formats/format-2-models","project/folder-project"])
+for (const source of ["kernel/model/model","kernel/format2/source-file","kernel/format2/format-2-codec","kernel/format2/format-2-units",
+  "kernel/format2/format-2-values","kernel/format2/format-2-model","kernel/format2/format-2-closure","shared/parsers/sexpr",
+  "shared/encoding-crypto/zip","shared/encoding-crypto/vendor/zipjs-deflate","kernel/format2/format-2-models","project/folder-project"])
   require(path.join(filesPath,source+".js"));
 
 function workerScript(name) {

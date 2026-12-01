@@ -86,7 +86,7 @@ SOURCES = [
     ("app/editor/update-check.js", "update", r'\bError\(\s*' + STR + r'\s*\)'),
     ("app/extension-host/extension-dev.js", "prefs", "literals"),
     # energy: Preferences › Energy (power.js registers the page).
-    ("app/core/power.js", "prefs", r'(?:api\.el\("(?:label|small)", "prf-(?:label|help)", |api\.group\(c, |\["(?:auto|always|off)", |textContent = efficient\(\) \? |: )' + STR),
+    ("app/kernel/runtime/power.js", "prefs", r'(?:api\.el\("(?:label|small)", "prf-(?:label|help)", |api\.group\(c, |\["(?:auto|always|off)", |textContent = efficient\(\) \? |: )' + STR),
     ("app/extension-host/extension-dev.js", "prefs", r'\bError\(\s*' + STR + r'\s*\)'),
     # menus/i18n pass: themes (picker, editor, library names, presets) and VS Code keys.
     ("app/editor/theme-picker.js", "themes", "literals"),

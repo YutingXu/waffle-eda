@@ -3,9 +3,9 @@
 // courtyard is found by the track tools (round 3, bug 2), and view.resized() maps with the new
 // canvas size at once, keeping the world point at the centre (Messages dock, round-2 bug 9).
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/checks/connectivity.js");
-require("../../app/core/spatial.js");
+require("../../app/kernel/model/spatial.js");
 require("../../app/pcb/pcb-appearance.js");
 require("../../app/canvas/canvas.js");
 const ctx = new Proxy({}, {get(o, k) { return o[k] ?? (() => ({width: 0})); }, set(o, k, v) { o[k] = v; return true; }});

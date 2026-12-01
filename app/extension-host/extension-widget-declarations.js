@@ -2,7 +2,7 @@
 // Validate and index declarations without loading widget rendering or starting an extension.
 globalThis.WaffleExtensionWidgetDeclarations = (() => {
   const G=globalThis, owners=new Map(), definitions=new Map();
-  if (!G.WaffleWidgetFallback && typeof require === "function") require("../notebook/widget-fallback.js");
+  if (!G.WaffleWidgetFallback && typeof require === "function") require("../kernel/records/widget-fallback.js");
   const {withinBytes,fallbackOK}=G.WaffleWidgetFallback;
   const limits=Object.freeze({types:16,properties:24,inputs:16,rows:48,cells:8,points:256,bytes:32768,interval:250,timeout:160});
   const key=s=>typeof s==="string" && /^[A-Za-z_][A-Za-z0-9_-]{0,39}$/.test(s) && !["constructor","prototype","__proto__"].includes(s);

@@ -2,7 +2,7 @@
 // Compile Project / ERC and the Messages panel data model. Runs under Node
 // (node tests/checks/erc.cjs) and under JavaScriptCore with a small require shim.
 const assert = require("node:assert/strict");
-require("../../app/core/model.js"); require("../../app/library/parts.js"); require("../../app/checks/erc.js"); require("../../app/editor/messages.js");
+require("../../app/kernel/model/model.js"); require("../../app/library/parts.js"); require("../../app/checks/erc.js"); require("../../app/editor/messages.js");
 // ERC settings are the ERC rules of the project rule book (project-rules.js, with the rules engine).
 for (const m of ["component-classes", "altium-rules", "pcb-draw", "net-intent", "signals", "rules", "project-rules"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const ercRules = p => (p.rules?.list || []).filter(r => WaffleProjectRules.isErc(r.type));

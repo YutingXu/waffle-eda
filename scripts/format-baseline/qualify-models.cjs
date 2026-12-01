@@ -6,7 +6,7 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), path = re
 const {createHash} = require("node:crypto"), {spawnSync} = require("node:child_process"), {gunzipSync} = require("node:zlib");
 const [directory, encoder, baselineInputs] = process.argv.slice(2);
 if (!directory || !encoder || !baselineInputs) throw Error("Supply the frozen snapshot directory, stock gzip reference executable, and pinned input TSV.");
-for (const name of ["shared/encoding-crypto/zip", "project/source-file", "shared/parsers/sexpr", "shared/encoding-crypto/vendor/zipjs-deflate", "formats/format-2-models"]) require("../../app/" + name + ".js");
+for (const name of ["shared/encoding-crypto/zip", "kernel/format2/source-file", "shared/parsers/sexpr", "shared/encoding-crypto/vendor/zipjs-deflate", "kernel/format2/format-2-models"]) require("../../app/" + name + ".js");
 const digest = data => createHash("sha256").update(data).digest("hex");
 const rows = fs.readFileSync(baselineInputs, "utf8").trimEnd().split(/\r?\n/);
 const columns = rows.shift().split("\t");

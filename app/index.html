@@ -227,10 +227,10 @@
 
 <!-- Feature modules (importers, dialogs, routers, outputs, extensions…) are not listed here:
      lazy.js loads each on first use. Its registry (WaffleLazy) names their scripts and CSS. -->
-<script src="core/idle.js"></script>
+<script src="kernel/runtime/idle.js"></script>
 <script src="editor/edit-pipeline.js"></script>
-<script src="core/power.js"></script>
-<script src="checks/rule-scope-demand.js"></script>
+<script src="kernel/runtime/power.js"></script>
+<script src="kernel/records/rule-scope-demand.js"></script>
 <script src="lazy.js"></script>
 <script>/* dock */WaffleLazy.register("WaffleDock",{scripts:["editor/dock.js"],css:["editor/dock.css"],deps:["WaffleMotionUI"]},["move-panel","zen-mode","layout-save","layout-manage","layout-default","layout-schematic","layout-pcb","layout-review","layout-auto","focus-part-next","focus-part-prev"]);{const b=document.body.classList,go=()=>WaffleLazy.need("WaffleDock").then(()=>b.remove("dock-pending"),()=>b.remove("dock-pending"));if(b.contains("dock-pending")){go();setTimeout(()=>b.remove("dock-pending"),1500);}}</script>
 <script>WaffleLazy.register("WaffleWhatsNew",{scripts:["editor/whats-new.js"]},["whats-new"]);</script>
@@ -243,16 +243,16 @@
 <script>/* aiplace */WaffleLazy.register("WaffleAutoplace",{scripts:["pcb/autoplace.js","pcb/route-planner.js","pcb/plane-planner.js"],deps:["WaffleDFA","WaffleRooms","WaffleAutorouter","WafflePolygonPour","WaffleStackup","WafflePCBDraw"]},["autoplace-proposal","plan-power-planes"]);</script>
 <script src="shared/geometry-graphics/path-record.js"></script>
 <script src="shared/encoding-crypto/uuid-v7.js"></script>
-<script src="core/model.js"></script>
-<script src="checks/net-ties.js"></script>
+<script src="kernel/model/model.js"></script>
+<script src="kernel/model/net-ties.js"></script>
 <script src="library/parts.js"></script>
 <script src="formats/io-browser.js"></script>
-<script src="core/spatial.js"></script>
+<script src="kernel/model/spatial.js"></script>
 <script src="schematic/sch-appearance.js"></script>
 <script src="schematic/sch-objects.js"></script>
-<script src="project/hierarchy.js"></script>
+<script src="kernel/model/hierarchy.js"></script>
 <script src="pcb/pcb-appearance.js"></script>
-<script src="pcb/board-shape-core.js"></script>
+<script src="kernel/geometry/board-shape-core.js"></script>
 <script src="canvas/canvas.js"></script>
 <script src="ui/pointer-drag.js"></script>
 <script src="ui/shortcut.js"></script>

@@ -212,7 +212,7 @@ for (const c of corpus) {
 
 // ------------------------------------------------------------------ rules, stack-up and the DRC delta
 {
-  // The project rule book (project.rules, app/checks/project-rules.js): a rule edit and a book setting.
+  // The project rule book (project.rules, app/kernel/records/project-rules.js): a rule edit and a book setting.
   const a = base(); a.rules = clone(WaffleProjectRules.book(a));
   const b = clone(a);
   b.rules.list.find(x => x.type === "clearance").gap = 0.25;

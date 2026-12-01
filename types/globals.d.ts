@@ -421,12 +421,12 @@ declare var WaffleElectricalMaterial: WaffleGen<"WaffleElectricalMaterial">; // 
 declare var WaffleFindSimilarDialog: WaffleGen<"WaffleFindSimilarDialog">; // app/editor/find-similar-dialog.js
 declare var WaffleFindWorker: WaffleGen<"WaffleFindWorker">; // app/editor/find-worker.js
 declare var WaffleFrameMonitor: WaffleGen<"WaffleFrameMonitor">; // app/canvas/frame-monitor.js
-declare var WaffleGeometryCurves: WaffleGen<"WaffleGeometryCurves">; // app/pcb/resolved-geometry-curves.js
-declare var WaffleGeometryMaterial: WaffleGen<"WaffleGeometryMaterial">; // app/pcb/geometry-material.js
+declare var WaffleGeometryCurves: WaffleGen<"WaffleGeometryCurves">; // app/kernel/geometry/resolved-geometry-curves.js
+declare var WaffleGeometryMaterial: WaffleGen<"WaffleGeometryMaterial">; // app/kernel/geometry/geometry-material.js
 declare var WaffleHistoryEntry: WaffleGen<"WaffleHistoryEntry">; // app/history/history-entry.js
 declare var WaffleHistoryView: WaffleGen<"WaffleHistoryView">; // app/history/history-view.js
 declare var WaffleIntelUI: WaffleGen<"WaffleIntelUI">; // app/editor/workspace-tools.js
-declare var WaffleLandContours: WaffleGen<"WaffleLandContours">; // app/pcb/land-contours.js
+declare var WaffleLandContours: WaffleGen<"WaffleLandContours">; // app/kernel/geometry/land-contours.js
 declare var WaffleLayer: WaffleGen<"WaffleLayer">; // app/ui/owner-layer.js
 declare var WaffleLeaveProject: WaffleGen<"WaffleLeaveProject">; // app/project/leave-project.js
 declare var WaffleLegacyCommandContract: WaffleGen<"WaffleLegacyCommandContract">; // app/automation/legacy-command-contract.js
@@ -453,7 +453,7 @@ declare var WaffleQueryPresentation: WaffleGen<"WaffleQueryPresentation">; // ap
 declare var WaffleQueryService: WaffleGen<"WaffleQueryService">; // app/butter-query-service.js
 declare var WaffleQueryUI: WaffleGen<"WaffleQueryUI">; // app/checks/query-ui.js
 declare var WaffleResolvedLand: WaffleGen<"WaffleResolvedLand">; // app/pcb/pcb-appearance.js
-declare var WaffleRuleScopeDemand: WaffleGen<"WaffleRuleScopeDemand">; // app/checks/rule-scope-demand.js
+declare var WaffleRuleScopeDemand: WaffleGen<"WaffleRuleScopeDemand">; // app/kernel/records/rule-scope-demand.js
 declare var WaffleSavedViews: WaffleGen<"WaffleSavedViews">; // app/saved-views.js
 declare var WaffleSchematicWire: WaffleGen<"WaffleSchematicWire">; // app/schematic/schematic-wire.js
 declare var WaffleSchematicWorker: WaffleGen<"WaffleSchematicWorker">; // app/schematic/schematic-worker.js
@@ -733,7 +733,7 @@ declare var WaffleLoadTranslator: WaffleGen<"WaffleLoadTranslator">; // app/impo
 declare var WaffleLogo: WaffleGen<"WaffleLogo">; // app/logo-creator.js
 declare var WaffleMacros: WaffleGen<"WaffleMacros">; // app/butter-macros.js
 declare var WaffleMarkup: WaffleGen<"WaffleMarkup">; // app/review-notes-model.js
-declare var WaffleMaskOpenings: WaffleGen<"WaffleMaskOpenings">; // app/pcb/mask-openings.js
+declare var WaffleMaskOpenings: WaffleGen<"WaffleMaskOpenings">; // app/kernel/geometry/mask-openings.js
 declare var WaffleMath: WaffleGen<"WaffleMath">; // app/math.js
 declare var WaffleMathEditor: WaffleGen<"WaffleMathEditor">; // app/math-editor.js
 declare var WaffleMathFont: WaffleGen<"WaffleMathFont">; // app/math-font.js
@@ -755,19 +755,19 @@ declare var WaffleMultiRoute: WaffleGen<"WaffleMultiRoute">; // app/multi-route.
 declare var WaffleNaming: WaffleGen<"WaffleNaming">; // app/naming.js
 declare var WaffleNavCommon: WaffleGen<"WaffleNavCommon">; // app/nav-common.js
 declare var WaffleNavHost: WaffleGen<"WaffleNavHost">; // app/editor.js
-type WaffleResolvedGeometryAPI = import("../app/pcb/resolved-geometry").ResolvedBoardGeometry | undefined;
+type WaffleResolvedGeometryAPI = import("../app/kernel/geometry/resolved-geometry").ResolvedBoardGeometry | undefined;
 // Installed when the lazy editor, worker or headless geometry dependency is loaded.
 declare var WaffleResolvedGeometry: WaffleResolvedGeometryAPI;
 declare var WaffleGeometryReceipts: {
   requiresRuleQuery(project: Project, root: PcbDocument | PanelDocument): boolean;
-  itemOwner(view: import("../app/pcb/resolved-geometry").GeometryView, item: Item, documentId: string,
-    instancePath?: readonly string[]): {owner: import("../app/pcb/resolved-geometry").Owner; ambiguous: boolean} | null;
-  itemArtwork(view: import("../app/pcb/resolved-geometry").GeometryView, item: Item, documentId: string):
-    {features: readonly import("../app/pcb/resolved-geometry").Feature[]; ambiguous: boolean};
+  itemOwner(view: import("../app/kernel/geometry/resolved-geometry").GeometryView, item: Item, documentId: string,
+    instancePath?: readonly string[]): {owner: import("../app/kernel/geometry/resolved-geometry").Owner; ambiguous: boolean} | null;
+  itemArtwork(view: import("../app/kernel/geometry/resolved-geometry").GeometryView, item: Item, documentId: string):
+    {features: readonly import("../app/kernel/geometry/resolved-geometry").Feature[]; ambiguous: boolean};
   boardItemBounds(project: Project, doc: PcbDocument, defs: Map<string, Definition>):
-    ((item: Item) => import("../app/pcb/resolved-geometry").Bounds | null) | null;
-  ownerBounds(view: import("../app/pcb/resolved-geometry").GeometryView,
-    owner: import("../app/pcb/resolved-geometry").Owner): import("../app/pcb/resolved-geometry").Bounds | null;
+    ((item: Item) => import("../app/kernel/geometry/resolved-geometry").Bounds | null) | null;
+  ownerBounds(view: import("../app/kernel/geometry/resolved-geometry").GeometryView,
+    owner: import("../app/kernel/geometry/resolved-geometry").Owner): import("../app/kernel/geometry/resolved-geometry").Bounds | null;
 } | undefined;
 declare var WaffleNavigator: WaffleGen<"WaffleNavigator">; // app/navigator.js
 declare var WaffleNavigatorPanel: WaffleGen<"WaffleNavigatorPanel">; // app/navigator-panel.js

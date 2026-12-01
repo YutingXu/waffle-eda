@@ -3,7 +3,7 @@
 // selected manifest grants document and library paths to this read-only viewer.
 const fs = require("node:fs");
 const path = require("node:path");
-const modules = ["shared/encoding-crypto/base64.js", "shared/encoding-crypto/sha256.js", "project/source-file.js", "formats/format-2-codec.js", "formats/format-2-units.js", "formats/format-2-values.js", "formats/format-2-model.js"];
+const modules = ["shared/encoding-crypto/base64.js", "shared/encoding-crypto/sha256.js", "kernel/format2/source-file.js", "kernel/format2/format-2-codec.js", "kernel/format2/format-2-units.js", "kernel/format2/format-2-values.js", "kernel/format2/format-2-model.js"];
 const kinds = {".waffle": "project", ".wsch": "schematic", ".wpcb": "pcb", ".wdraw": "drawing", ".wpanel": "panel", ".wlib": "library", ".wblock": "block"};
 // Match the native folder hosts' per-file and per-batch read limits.
 const oneFile = 256 * 1024 * 1024, totalSize = 2 * oneFile;

@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleGeometryMaterial && typeof require === "function") require("../pcb/geometry-material.js");
+if (!globalThis.WaffleGeometryMaterial && typeof require === "function") require("../kernel/geometry/geometry-material.js");
 // 3D export of the PCB assembly: STEP (ISO 10303-21, AP214 AUTOMOTIVE_DESIGN)
 // for MCAD, and a triangle mesh for the 3D view. No geometry kernel: the
 // board and every generated body is a prism (closed loops of lines and true
@@ -34,7 +34,7 @@ if (!globalThis.WaffleGeometryMaterial && typeof require === "function") require
 // strip becomes a polyhedral solid of planar faces whose chords follow the bend cylinder
 // (opts.foldStep degrees per segment, default 7.5). Components ride the fold at their origin.
 // Holes, cutouts and copper inside a bend zone are omitted with a note.
-if (!globalThis.WaffleBoardShape && typeof require === "function") require("../pcb/board-shape-core.js");
+if (!globalThis.WaffleBoardShape && typeof require === "function") require("../kernel/geometry/board-shape-core.js");
 if (!globalThis.WaffleSTEPImport && typeof require === "function") require("./step-import.js");
 globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, direction: xdir, bounds: boxXform}) {
   const VERSION = "1.0";

@@ -6,14 +6,14 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-CURVES = "app/pcb/resolved-geometry-curves.js"
-MODEL = "app/core/model.js"
+CURVES = "app/kernel/geometry/resolved-geometry-curves.js"
+MODEL = "app/kernel/model/model.js"
 FAB = "app/formats/fab-outputs.js"
 KICAD = "app/formats/import-kicad.js"
 APPEARANCE = "app/pcb/pcb-appearance.js"
 CONNECTIVITY = "app/checks/connectivity.js"
 G02 = {
-    "app/pcb/resolved-geometry.js": [(("graphic",), "region(toLines(shape.points,true))")],
+    "app/kernel/geometry/resolved-geometry.js": [(("graphic",), "region(toLines(shape.points,true))")],
     "app/checks/rules.js": [(("legendInk",), "elsefill(points);"), (("extract","silk"), "Math.PI/12")],
     "app/formats/fab-outputs.js": [(("analyse", "graphic"), "if(s.fill&&pts.length>=3)")],
     "app/pcb/pcb-draw.js": [(("graphicFeatures",), "filled=!!i.fill&&pts.length>2")],
@@ -23,7 +23,7 @@ G02 = {
 }
 G03 = {
     "app/checks/rules.js": "legendArcPoints",
-    "app/core/model.js": "",
+    "app/kernel/model/model.js": "",
     "app/formats/dxf.js": "arcSamples",
     "app/formats/fab-outputs.js": "",
     "app/formats/import-easyeda.js": "",
@@ -33,7 +33,7 @@ G03 = {
     "app/formats/pcb-import.js": "",
     "app/shared/parsers/sexpr.js": "arcPoints",
     "app/formats/step-export.js": "arcSteps",
-    "app/pcb/board-shape-core.js": "",
+    "app/kernel/geometry/board-shape-core.js": "",
     "app/pcb/board-shape-editing.js": "",
     "app/pcb/pcb-draw.js": "arcPoints",
     "app/pcb/polygon-pour.js": "circleTemplate",
@@ -76,11 +76,11 @@ REVIEW_CALLERS = {
     MCAD_PANEL: ("review",),
     HISTORY_PANEL: ("compare", "reviewRestore"),
 }
-FILM = "app/pcb/mask-openings.js"
+FILM = "app/kernel/geometry/mask-openings.js"
 DELEGATES = {
     "G05": {CONNECTIVITY: (("builder",), "padPlanes"), "app/pcb/pcb-draw.js": (("padFeatures",), "padPlanes"),
             "app/checks/dfm.js": (("itemFeatures",), "padPlanes"),
-            "app/pcb/land-contours.js": (("placedCopper",), "padPlanes"),
+            "app/kernel/geometry/land-contours.js": (("placedCopper",), "padPlanes"),
             "app/pcb/length-tuning.js": (("padRecord",), "padPlanes"),
             "app/pcb/router.js": (("addItem",), "padPlanes"),
             "app/pcb/autorouter.js": (("eachCopper", "pad"), "padPlanes"),
@@ -143,7 +143,7 @@ ADAPTERS = {
     "M2STEP": {**adapter_sites("WaffleGeometry.inFlatRing(", r"\bfunction\s+(?:inPoly|segDist|boxXform)\b|\bconst x(?:form|dir)\s*=|const P = a => \[c\[0\] \+ r \* Math\.cos", "app/formats/step-export.js"), **adapter_sites("WaffleGeometry.affine3D", r"\bfunction boxXform\b|\bconst x(?:form|dir)\s*=|\bget boxXform\b|for \(let c = 0; c < 8;", "app/canvas/view3d.js app/canvas/collision-3d.js"), **adapter_sites("C.hull(b)", r"\bconst hull = \[\]|hull\.push\(M\[0\]", "app/formats/mcad-step.js")},
     "M2Panel": adapter_sites("WaffleGeometry.segmentDistance(", r"\bfunction\s+(?:polyArea|inPoly|cross|b64)\b|const\s+(?:segDist|segSeg|POUR_UNIT)\s*=", "app/pcb/panel.js"),
     "M2IPC": adapter_sites('shapeLoop(outer, "Polygon")', r'xy\(outer\[0\]\.a\)|outer\.map\(edge\s*=>', "app/formats/ipc2581.js"),
-    "M2Bounds": {**adapter_sites("C.edgeBounds(", r"\bfunction edgeBounds\b|\bconst mapArea\b", "app/pcb/resolved-geometry.js"), **adapter_sites("placeArea(ink.aperture", r"\bfunction (?:edgeBounds|placedArea|inside)\b|let winding = 0;", "app/pcb/geometry-material.js")},
+    "M2Bounds": {**adapter_sites("C.edgeBounds(", r"\bfunction edgeBounds\b|\bconst mapArea\b", "app/kernel/geometry/resolved-geometry.js"), **adapter_sites("placeArea(ink.aperture", r"\bfunction (?:edgeBounds|placedArea|inside)\b|let winding = 0;", "app/kernel/geometry/geometry-material.js")},
     "M2ODB": adapter_sites("orient(e.a,e.b,b.a)", r"\bconst turn=\(a,b,c\)=>", "app/formats/odb.js"),
     "M2STEPFaces": {**adapter_sites("triangulateFace(rings)", r"\bfunction earcut\b|if \(left >= 3\)", "app/formats/step-import.js"), **adapter_sites("{triangulate, TriangulationError} = reader", r"\bfunction triangulate\b", "app/formats/step-export.js")},
     "M2Path": adapter_sites(".pathPoints(", r"\bcurves\.flatten\(\[curves\.arcEdge\(|\binsidePolygon\s*\(", "app/canvas/canvas-gpu.js app/checks/connectivity.js app/checks/dfm.js app/checks/rules.js app/pcb/autorouter.js app/pcb/router.js"),
@@ -364,8 +364,8 @@ ADAPTERS.update({
         """app/library/library-import-altium.js app/library/library-import-kicad.js app/library/library-panel.js
            app/library/library-store.js app/library/symbol-wizard.js"""),
     "LA05": {
-        **adapter_sites(".rebaseTarget(", r'\binstanceIds\?\.forTarget\?\.\(',"app/notebook/notebook.js"),
-        **adapter_sites(".rebaseTarget(", r'\binstances\.forTarget\(',"app/notebook/calculation-records.js"),
+        **adapter_sites(".rebaseTarget(", r'\binstanceIds\?\.forTarget\?\.\(',"app/kernel/records/notebook.js"),
+        **adapter_sites(".rebaseTarget(", r'\binstances\.forTarget\(',"app/kernel/records/calculation-records.js"),
         **adapter_sites(".rebaseTarget(", r'\binstances\?\.forTarget\?\.\(',"app/notebook/sheet-widgets.js"),
     },
     "ED03": adapter_sites(".hits(", r'\bout\.length\s*<\s*limit.*?\bv\.hit\(',
@@ -395,7 +395,7 @@ ADAPTERS.update({
     "CR02": {
         **adapter_sites("WaffleBase64", r'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\+/|\bfunction\s+(?:toBase64|fromBase64)\s*\(',
             "app/extension-host/extensions.js app/native-bridge/external-tools.js app/history/diff.js app/notebook/datasheet-commands.js app/notebook/math-font.js app/notebook/notebook-fonts.js"
-            " app/shared/pdf-fonts/pdf-fonts.js app/shared/parsers/sexpr.js app/formats/format-2-model.js app/pcb/pcb-pours.js app/notebook/notebook-media.js"),
+            " app/shared/pdf-fonts/pdf-fonts.js app/shared/parsers/sexpr.js app/kernel/format2/format-2-model.js app/pcb/pcb-pours.js app/notebook/notebook-media.js"),
         **adapter_sites("WaffleBase64.pngDataUri", r'0x49484452|IHDR',
             "app/editor/palette-view.js app/editor/start-page.js app/extension-host/extension-palette-view.js"),
     },
@@ -432,7 +432,7 @@ ENFORCED["G03"] = (
     "app/formats/pcb-import.js",
     "app/shared/parsers/sexpr.js",
     "app/formats/step-export.js",
-    "app/pcb/board-shape-core.js",
+    "app/kernel/geometry/board-shape-core.js",
     "app/pcb/board-shape-editing.js",
     "app/pcb/pcb-draw.js",
     "app/pcb/polygon-pour.js",

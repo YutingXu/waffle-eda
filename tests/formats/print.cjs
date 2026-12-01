@@ -12,7 +12,7 @@ const date = new Date(Date.UTC(2026, 10, 18));
 // Sheet and drawing frames both depend on project parameters. Check the live
 // render against a freshly loaded project for an edit, undo and redo.
 {
-  require("../../app/history/undo-store.js");require("../../app/formats/drawing-views.js");
+  require("../../app/kernel/transactions/undo-store.js");require("../../app/formats/drawing-views.js");
   const u=WaffleUndoStore,p=Waffle.project("Title blocks",[]),history=[],future=[];
   p.parameters={CompanyName:"Atlas Devices"};
   const sch=p.documents[0];sch.sheet={size:"ANSI A",titleBlock:"ansi"};

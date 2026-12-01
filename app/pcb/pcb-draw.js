@@ -20,7 +20,7 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../sha
 //   keepout   graphic on layer "Keepout" (all layers), or on one copper layer with keepout:true
 //   line/arc  {kind:"graphic", layer, points, width}; arc holds exact circular geometry in Board Shape coordinates
 //   dimension {kind:"graphic", layer, points:[defining points], width, dimension:{type, ...}}
-if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("./resolved-geometry-curves.js");
+if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../kernel/geometry/resolved-geometry-curves.js");
 globalThis.WafflePCBDraw = (() => {
   const A = () => globalThis.Waffle;
   const D2R = Math.PI / 180, EPS = 1e-9;

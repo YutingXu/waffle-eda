@@ -2,7 +2,7 @@
 // Navigation and verification modules, headless: command palette search, cross-probe
 // resolution, Nets panel summary, PCB List bulk edit, online DRC, shortcut contexts.
 const assert=require("node:assert/strict");
-require("../../app/core/model.js");require("../../app/library/parts.js");require("../../app/formats/import-link.js");require("../../app/checks/connectivity.js");
+require("../../app/kernel/model/model.js");require("../../app/library/parts.js");require("../../app/formats/import-link.js");require("../../app/checks/connectivity.js");
 require("../../app/checks/rules.js");require("../../app/checks/drc.js");require("../../app/editor/keymap.js");require("../../app/pcb/length-tuning.js");
 require("../../app/editor/keymap-editor.js");
 require("../../app/editor/nav-common.js");require("../../app/editor/palette.js");require("../../app/editor/crossprobe.js");
@@ -188,7 +188,7 @@ if(KM.describeWhen){
 
 // The navigation consumers share net geometry during a committed editor revision.
 {
-  require("../../app/history/undo-store.js");
+  require("../../app/kernel/transactions/undo-store.js");
   const U=WaffleUndoStore, p=A.project("Net navigation",[{id:"driver",footprint:{pads:[
     {number:"1",x:0,y:0,w:1,h:1}, {number:"2",x:2,y:0,w:1,h:1,net:"Pad fallback"}
   ]}}]);

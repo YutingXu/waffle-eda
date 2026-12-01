@@ -6,7 +6,7 @@ const {chromium}=require("playwright-core");
   const browser=await chromium.launch({headless:true,...(process.env.CHROME?{executablePath:process.env.CHROME}:{channel:"chrome"})});
   try {
     const test=await browser.newPage();
-    for(const file of ["app/shared/encoding-crypto/uuid-v7.js","app/core/model.js","app/history/undo-store.js","scripts/undo-verify-fault.js"])
+    for(const file of ["app/shared/encoding-crypto/uuid-v7.js","app/kernel/model/model.js","app/kernel/transactions/undo-store.js","scripts/undo-verify-fault.js"])
       await test.addScriptTag({path:path.resolve(file)});
     assert.equal(await test.evaluate(()=>globalThis.undoVerificationProved),true);
     await test.close();

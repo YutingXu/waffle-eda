@@ -1,6 +1,6 @@
 "use strict";
 globalThis.Waffle = (() => {
-  if (!globalThis.WaffleUUID && typeof require === "function") require("../shared/encoding-crypto/uuid-v7.js");
+  if (!globalThis.WaffleUUID && typeof require === "function") require("../../shared/encoding-crypto/uuid-v7.js");
   let allocateId = globalThis.WaffleUUID.next;
   const id = () => allocateId();
   // An original source file need not identify every object. While reading an immutable

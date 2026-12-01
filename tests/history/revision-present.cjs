@@ -18,7 +18,7 @@ const drillVia=board.items.filter(i=>i.kind==="via")[1];delete oldBoard.items.fi
 const removed=oldSheet.items.find(i=>i.ref==="J1");
 sheet.items=sheet.items.filter(i=>i.id!==removed.id);
 const newVia={kind:"via",id:"new-via",x:2,y:-1.6,net:"CLK",diameter:.62,drill:.3,layer:"Multi"};board.items.push(newVia);
-// The project rule book (project.rules, app/checks/project-rules.js): a clearance edit and a rule for CLK.
+// The project rule book (project.rules, app/kernel/records/project-rules.js): a clearance edit and a rule for CLK.
 base.rules=Waffle.clone(WaffleProjectRules.book(base));current.rules=Waffle.clone(base.rules);current.rules.list.find(r=>r.type==="clearance").gap=.3;
 current.rules.list.push({...Waffle.clone(current.rules.list.find(r=>r.type==="width")),id:"width-clk",name:"Width_CLK",scope:WaffleDesignQueryRecord.selector("net","CLK"),min:.36,preferred:.36,max:.36});
 const raw="RULEKIND=Width|NAME=Power width|UNIQUEID=R100|MINLIMIT=10mil";oldBoard.sourceRules=[raw];board.sourceRules=[raw.replace("10mil","12mil")];

@@ -2,7 +2,7 @@
 // One short-lived worker per active scan. The page can terminate it without waiting for a large
 // file to parse. The editor page owns the index transaction.
 (() => {
-  importScripts("../shared/encoding-crypto/base64.js", "../shared/encoding-crypto/uuid-v7.js", "../core/model.js", "../library/parts.js", "../library/component-families.js", "../library/library-pairing.js", "../shared/encoding-crypto/sha256.js", "../library/library-store.js", "../library/library-panel.js", "../pcb/resolved-geometry-curves.js", "../pcb/board-shape-core.js", "../pcb/board-shape.js",
+  importScripts("../shared/encoding-crypto/base64.js", "../shared/encoding-crypto/uuid-v7.js", "../kernel/model/model.js", "../library/parts.js", "../library/component-families.js", "../library/library-pairing.js", "../shared/encoding-crypto/sha256.js", "../library/library-store.js", "../library/library-panel.js", "../kernel/geometry/resolved-geometry-curves.js", "../kernel/geometry/board-shape-core.js", "../pcb/board-shape.js",
     "../shared/parsers/sexpr.js", "../formats/import-kicad.js", "../library/library-import-kicad.js", "../library/catalogue.js", "../library/library-sources.js");
   const pending = new Map();
   let next = 0;
@@ -13,7 +13,7 @@
   });
   const loadAltium = () => {
     importScripts("../shared/encoding-crypto/vendor/cfb.min.js", "../shared/parsers/altium-ids.js", "../formats/sch-import.js", "../checks/altium-rules.js", "../pcb/pcb-pours.js", "../formats/pcb-import.js",
-      "../project/source-file.js", "../formats/io.js", "../library/library-import-altium.js");
+      "../kernel/format2/source-file.js", "../formats/io.js", "../library/library-import-altium.js");
   };
   const loadEagle = () => { importScripts("../formats/import-eagle.js"); };
   function providerOf(config) {

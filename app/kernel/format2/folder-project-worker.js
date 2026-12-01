@@ -1,5 +1,5 @@
 "use strict";
-importScripts("../shared/encoding-crypto/base64.js", "../shared/encoding-crypto/sha256.js", "../project/source-file.js", "../shared/encoding-crypto/uuid-v7.js", "../pcb/pour-marker.js", "../formats/format-2-codec.js", "../formats/format-2-upgrades.js", "../formats/format-2-units.js", "../formats/format-2-values.js", "../project/link-record.js", "../formats/format-2-model.js", "../project/folder-project-engine.js");
+importScripts("../../shared/encoding-crypto/base64.js", "../../shared/encoding-crypto/sha256.js", "./source-file.js", "../../shared/encoding-crypto/uuid-v7.js", "../geometry/pour-marker.js", "./format-2-codec.js", "./format-2-upgrades.js", "./format-2-units.js", "./format-2-values.js", "../records/link-record.js", "./format-2-model.js", "./folder-project-engine.js");
 const session = globalThis.WaffleFolderProjectEngine.create();
 const reads = new Map();
 let nextRead = 0;

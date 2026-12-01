@@ -347,7 +347,7 @@ assert.equal(S.preset(4).layers.find(l=>l.key==="Inner 1").name,"GND");
 // A derived stack follows the journal: a board without inner layers stays two layers while edits
 // use none, and grows (then shrinks) as soon as an edit uses one.
 {
-  require("../../app/history/undo-store.js");
+  require("../../app/kernel/transactions/undo-store.js");
   const U=WaffleUndoStore,project=A.project("Derived"),doc=board();project.documents.push(doc);
   const t={id:"t",kind:"track",layer:"Top",width:.2,points:[[0,0],[1,0]]};doc.items.push(t,{id:"v",kind:"via",x:2,y:2,layer:"Multi"});
   U.reset();U.record(project);

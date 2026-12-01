@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 for (const m of ["model","nav-common","spatial","connectivity","rules","drc","checks","drc-view","checks/problem-marks","drc-markers","drc-certs","waivers",
   "drc-waivers","undo-store","pcb-appearance","stackup","viastack","board-shape","pcb-pours","polygon-pour","stroke-font","vectorize",
-  "pcb-text-rich","pcb-text","pcb-draw","pcb/mask-openings","pcb/resolved-geometry-curves","pcb/geometry-material","pcb/resolved-geometry"])
+  "pcb-text-rich","pcb-text","pcb-draw","kernel/geometry/mask-openings","kernel/geometry/resolved-geometry-curves","kernel/geometry/geometry-material","kernel/geometry/resolved-geometry"])
   require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const V = globalThis.WaffleDRCView, U = globalThis.WaffleUndoStore, rules = globalThis.WaffleRules;
 const setTimer = globalThis.setTimeout, clearTimer = globalThis.clearTimeout;

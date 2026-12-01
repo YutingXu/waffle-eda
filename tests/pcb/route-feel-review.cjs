@@ -12,7 +12,7 @@ const rafQueue = [], micro = [];
 globalThis.requestAnimationFrame = cb => { rafQueue.push(cb); return rafQueue.length; };
 globalThis.queueMicrotask = cb => { micro.push(cb); };
 globalThis.setTimeout = (cb, ms) => { micro.push(cb); return 1; };
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/pcb/route-feel.js");
 const F = globalThis.WaffleRouteFeel;
 let failed = 0;

@@ -2,7 +2,7 @@
 // Vectoriser: marching-squares tracing, holes, simplification, colour layers,
 // feature checks, rasterisers, keyhole bridging and a 2000 x 2000 benchmark.
 const assert=require("node:assert/strict");
-require("../../app/core/model.js");require("../../app/shared/geometry-graphics/vectorize.js");require("../../app/editor/logo-creator.js");
+require("../../app/kernel/model/model.js");require("../../app/shared/geometry-graphics/vectorize.js");require("../../app/editor/logo-creator.js");
 const V=WaffleVectorize,L=WaffleLogo;
 const now=()=>typeof performance!=="undefined"?performance.now():Date.now();
 

@@ -9,9 +9,9 @@ const {existsSync} = require("node:fs");
 const app = nodePath.resolve(process.env.APP || nodePath.join(__dirname, "../app"));
 const trials = +(process.argv[2] || 30);
 // An explicit A/B checkout may still use the original flat application layout.
-const modules = process.env.APP && !existsSync(nodePath.join(app, "core/model.js"))
+const modules = process.env.APP && !existsSync(nodePath.join(app, "kernel/model/model.js"))
   ? ["model.js", "parts.js", "router.js", "diffpair.js"]
-  : ["core/model.js", "library/parts.js", "pcb/router.js", "pcb/diffpair.js"];
+  : ["kernel/model/model.js", "library/parts.js", "pcb/router.js", "pcb/diffpair.js"];
 for (const module of modules) require(nodePath.join(app, module));
 require("../tests/pcb/dense-board.js");
 const R = globalThis.WaffleRouter, DP = globalThis.WaffleDiffPair;

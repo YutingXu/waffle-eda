@@ -11,7 +11,7 @@ const prepared = spawnSync(python, ["-B", path.join(__dirname, "../scripts/prepa
 if (prepared.error) throw prepared.error;
 if (prepared.status !== 0) process.exit(prepared.status ?? 1);
 
-require("../app/core/model.js");
+require("../app/kernel/model/model.js");
 require("../app/library/parts.js");
 const {nativeRoundTrip}=require("./support/native-cad.cjs");
 const A = globalThis.Waffle;

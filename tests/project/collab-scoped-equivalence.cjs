@@ -1,5 +1,5 @@
 "use strict";
-// Differential test of the live session's scoped paths (app/project/collab-crdt.js) against the
+// Differential test of the live session's scoped paths (app/kernel/collab/collab-crdt.js) against the
 // complete ones they replace, seeded and reproducible:
 //   * receive side: a replica that brings its view up to date for the touched objects only
 //     (refresh, Waffle.validate's scoped mode) and patches its editor with the scoped plan,
@@ -21,10 +21,10 @@
 //     author's replica and editor agree before every edit (seed 276 once found them apart).
 //   node tests/project/collab-scoped-equivalence.cjs [--seeds 1-200] [--steps 160] [--verbose]
 const assert = require("node:assert/strict");
-require("../../app/core/model.js");
-require("../../app/formats/format-2-codec.js");
-require("../../app/history/undo-store.js");
-require("../../app/project/collab-crdt.js");
+require("../../app/kernel/model/model.js");
+require("../../app/kernel/format2/format-2-codec.js");
+require("../../app/kernel/transactions/undo-store.js");
+require("../../app/kernel/collab/collab-crdt.js");
 const A = globalThis.Waffle, C = globalThis.WaffleCollabCRDT, U = globalThis.WaffleUndoStore;
 
 const argv = process.argv.slice(2), arg = (name, d) => { const i = argv.indexOf("--" + name); return i >= 0 ? argv[i + 1] : d; };

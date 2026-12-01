@@ -201,7 +201,7 @@ try {
 } finally { globalThis.WaffleIdle = previousIdle; }
 
 // Compare unjournaled edits and Undo with a new exact canvas while idle preparation is held.
-require("../../app/history/undo-store.js");
+require("../../app/kernel/transactions/undo-store.js");
 {
   const U = WaffleUndoStore, previous = globalThis.WaffleIdle, jobs = new Map();
   let id = 0;

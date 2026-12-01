@@ -9,7 +9,7 @@ const bytes = fs.readFileSync(process.argv[2]);
 const source = require("../tests/altium-fidelity/fixtures.json").projects.find(p => p.id === "garganturam");
 assert.equal(crypto.createHash("sha256").update(bytes).digest("hex"), source.assets.find(a => a.path.endsWith("MainBoard_6_layers.PcbDoc")).sha256);
 globalThis.CFB = require(path.join(app, "shared/encoding-crypto/vendor/cfb.min.js"));
-for (const m of ["core/model","library/parts","checks/connectivity","pcb/stackup","checks/altium-rules","pcb/rooms","pcb/component-classes","checks/query","checks/net-intent","core/signals","checks/rules","pcb/pcb-draw","pcb/board-shape","schematic/sch-objects","project/hierarchy","pcb/polygon-pour","formats/import-link","project/source-file","formats/sch-import","pcb/pcb-pours","formats/pcb-import","formats/io","history/undo-store","analysis/impedance","pcb/timing-vision","pcb/xsignals","pcb/topology","pcb/length-tuning"]) require(path.join(app, m+".js"));
+for (const m of ["kernel/model/model","library/parts","checks/connectivity","pcb/stackup","checks/altium-rules","pcb/rooms","pcb/component-classes","checks/query","checks/net-intent","kernel/model/signals","checks/rules","pcb/pcb-draw","pcb/board-shape","schematic/sch-objects","kernel/model/hierarchy","pcb/polygon-pour","formats/import-link","kernel/format2/source-file","formats/sch-import","pcb/pcb-pours","formats/pcb-import","formats/io","kernel/transactions/undo-store","analysis/impedance","pcb/timing-vision","pcb/xsignals","pcb/topology","pcb/length-tuning"]) require(path.join(app, m+".js"));
 let region;
 const hook = "    return m;\n  }\n  // Exact edge-to-centreline distance";
 let router = fs.readFileSync(path.join(app,"pcb/router.js"),"utf8");

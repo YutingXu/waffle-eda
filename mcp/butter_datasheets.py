@@ -13,8 +13,8 @@ import tempfile
 from board_runner import APP
 
 MODULES = {
-    "datasheet-record": (APP / "notebook/datasheet-record.js", (), False),
-    "link-record": (APP / "project/link-record.js", (), False),
+    "datasheet-record": (APP / "kernel/records/datasheet-record.js", (), False),
+    "link-record": (APP / "kernel/records/link-record.js", (), False),
 }
 LIMIT = 128 << 20
 CACHE_LIMIT = 512 << 20

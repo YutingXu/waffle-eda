@@ -190,7 +190,7 @@ function nativeFilmNoop() {
     let next = 0;
     return G.WaffleFormat2.serialize(G.WaffleFormat2Model.createDocument(board, {allocate: () => "film-noop-" + (++next)}));
   };
-  const before = nativeBytes(), resolver = require("../../app/pcb/resolved-geometry.js");
+  const before = nativeBytes(), resolver = require("../../app/kernel/geometry/resolved-geometry.js");
   let views = 0;
   G.WaffleResolvedGeometry = {...resolver, read(...args) { views++; return resolver.read(...args); }};
   try {

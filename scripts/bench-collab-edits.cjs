@@ -3,7 +3,7 @@
 // WAFFLE_BENCH_ROOT may select a second checkout for an identical before/after run.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 const root = process.env.WAFFLE_BENCH_ROOT || path.resolve(__dirname, "..");
-for (const name of ["core/model", "library/parts", "history/undo-store", "project/collab-crdt"]) require(path.join(root, "app", name + ".js"));
+for (const name of ["kernel/model/model", "library/parts", "kernel/transactions/undo-store", "kernel/collab/collab-crdt"]) require(path.join(root, "app", name + ".js"));
 const A = Waffle, C = WaffleCollabCRDT, U = WaffleUndoStore;
 function load() {
   if (process.argv[2]) return A.validate(JSON.parse(fs.readFileSync(process.argv[2], "utf8")));

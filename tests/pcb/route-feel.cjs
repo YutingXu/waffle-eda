@@ -6,7 +6,7 @@ let T = 0;
 globalThis.performance = {now: () => T};
 let motion = null;   // data-motion on <html>
 globalThis.document = {documentElement: {getAttribute: k => k === "data-motion" ? motion : null}, getElementById: () => null};
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/pcb/route-feel.js");
 const F = globalThis.WaffleRouteFeel, A = globalThis.Waffle;
 let failed = 0;

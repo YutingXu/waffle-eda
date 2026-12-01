@@ -29,7 +29,7 @@ const defs = new Map(library.map(d => [d.id, d]));
 const part = (ref, def, x, y, pinNets, extra = {}) => ({id: id("u"), kind: "part", def, ref, value: ref, x, y, angle: 0, pinNets, ...extra});
 function board(items, extra = {}) { const d = A.sheet("pcb", "Board"); d.outline = rect(0, 0, 60, 40); d.stackup = stack4(); d.items.push(...items); return Object.assign(d, extra); }
 // A board's rules in these cases (doc.rules here) are the project's: the rule book (project.rules,
-// app/checks/project-rules.js), and differential pairs signals (project.signals).
+// app/kernel/records/project-rules.js), and differential pairs signals (project.signals).
 const project = (...documents) => {
   const p = {format: "atrium", version: 1, formatVersion: "1.4", name: "Insights", library, documents};
   const b = documents.find(d => d.kind === "pcb" && d.rules);

@@ -4,9 +4,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const {F2,F4} = require("../support/a1-geometry.cjs");
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/pcb/pcb-appearance.js");
-require("../../app/pcb/resolved-geometry-curves.js");
+require("../../app/kernel/geometry/resolved-geometry-curves.js");
 
 
 const board = {id: "board", kind: "pcb"};
@@ -341,7 +341,7 @@ console.log("F2 ordinary and batched Canvas and cold and committed GPU keep the 
 console.log("GPU region fills keep their cutouts open");
 
 {
-  require("../../app/history/undo-store.js");
+  require("../../app/kernel/transactions/undo-store.js");
   const U=WaffleUndoStore, project=Waffle.project("Mutable analytic tracks");
   const doc=project.documents.find(d=>d.kind==="pcb");
   const straight=(id,x)=>({id,kind:"track",layer:"Top",net:"guard",width:.8,points:[[x,-5],[x,5]]});
@@ -3482,7 +3482,7 @@ done.catch(error => { console.error(error); process.exitCode = 1; });
   // A cold board owner need not decode unrelated copper to report the
   // invalidation. Drive the real resolver with the committed Undo journal.
   require("../support/3d-geometry.cjs");
-  require("../../app/history/undo-store.js");
+  require("../../app/kernel/transactions/undo-store.js");
   const A = Waffle, R = WaffleResolvedGeometry, U = WaffleUndoStore, P = WafflePCBPours;
   const project = A.project("Stored copper damage");
   const doc = project.documents.find(d => d.kind === "pcb");

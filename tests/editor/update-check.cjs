@@ -6,7 +6,7 @@
 // not trust; its private key was discarded).
 // Run: scripts/test-jsc.sh update-check   (or node tests/editor/update-check.cjs)
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-require("../../app/formats/format-2-codec.js"); require("../../app/editor/update-check.js");
+require("../../app/kernel/format2/format-2-codec.js"); require("../../app/editor/update-check.js");
 const U = WaffleUpdate, REL = path.join(__dirname, "../fixtures/compat/release");
 const bytes = name => new Uint8Array(fs.readFileSync(path.join(REL, name)));
 const FEED = "https://github.com/example/waffle/releases/latest/download/waffle-release.json";

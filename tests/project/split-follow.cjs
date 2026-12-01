@@ -3,7 +3,7 @@
 // target, the in-view test and camera clamp, the eased camera (full, reduced, off) and Follow end to end
 // against a fake two-pane editor host. The active pane never moves and never takes focus.
 const assert=require("node:assert/strict");
-require("../../app/core/model.js");require("../../app/library/parts.js");require("../../app/formats/import-link.js");require("../../app/checks/connectivity.js");
+require("../../app/kernel/model/model.js");require("../../app/library/parts.js");require("../../app/formats/import-link.js");require("../../app/checks/connectivity.js");
 require("../../app/editor/nav-common.js");require("../../app/editor/crossprobe.js");require("../../app/editor/editor-motion.js");require("../../app/project/split-follow.js");
 const A=Waffle,C=WaffleNavCommon,X=WaffleCrossProbe,F=WaffleSplitFollow,M=WaffleMotion;
 const clone=o=>JSON.parse(JSON.stringify(o));

@@ -8,7 +8,7 @@
 //  - locale en-US and time zone UTC. Without them Chromium follows the host's language settings
 //    (en-GB on one Mac, en-US in CI) and the TZ environment variable.
 //  - mains power: navigator.getBattery reports a charging battery. On a laptop running on battery,
-//    Automatic Efficiency mode (app/core/power.js) otherwise sets <html data-efficient> and turns
+//    Automatic Efficiency mode (app/kernel/runtime/power.js) otherwise sets <html data-efficient> and turns
 //    motion, coasting and decorative transitions off. A suite that covers battery or Efficiency mode
 //    sets general.efficiency, or redefines navigator.getBattery in its own init script (it runs later).
 // Playwright already pins the colour scheme (light), reduced motion (no-preference), forced colours

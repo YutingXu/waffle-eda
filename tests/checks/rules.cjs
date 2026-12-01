@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict");
-require("../../app/core/model.js");
-require("../../app/checks/design-query-record.js");
+require("../../app/kernel/model/model.js");
+require("../../app/kernel/records/design-query-record.js");
 require("../../app/checks/rules.js");
 const R=WaffleRules, rules=R.defaults(), defs=new Map();
 const scope=WaffleDesignQueryRecord.selector;

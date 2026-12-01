@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const { loadDOM } = require("../integration/integration.cjs");
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/library/parts.js");
 require("../../app/history/revision-review.js");
 require("../../app/history/revision-geometry.js");

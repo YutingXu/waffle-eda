@@ -1,12 +1,12 @@
 "use strict";
 
 if (!globalThis.WaffleResolvedLand && typeof require === "function") require("./pcb-appearance.js");
-if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("./resolved-geometry-curves.js");
+if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../kernel/geometry/resolved-geometry-curves.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
 if (!globalThis.WafflePCBPours && typeof require === "function") require("./pcb-pours.js");
-if (!globalThis.WaffleRuleScopeDemand && typeof require === "function") require("../checks/rule-scope-demand.js");
-if (!globalThis.WafflePourMarker && typeof require === "function") require("./pour-marker.js");
-if (!globalThis.WafflePourMarker && typeof importScripts === "function") importScripts("../pcb/pour-marker.js");
+if (!globalThis.WaffleRuleScopeDemand && typeof require === "function") require("../kernel/records/rule-scope-demand.js");
+if (!globalThis.WafflePourMarker && typeof require === "function") require("../kernel/geometry/pour-marker.js");
+if (!globalThis.WafflePourMarker && typeof importScripts === "function") importScripts("../kernel/geometry/pour-marker.js");
 
 // Altium-style polygon pours. A polygon is an editable board item; pouring it
 // produces copper regions in the WafflePCBPours format (one outline plus its

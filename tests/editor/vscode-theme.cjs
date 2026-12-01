@@ -6,7 +6,7 @@
 const assert = require("node:assert/strict");
 const store = new Map(), storage = {getItem:k => store.has(k) ? store.get(k) : null, setItem:(k, v) => store.set(k, String(v)), removeItem:k => store.delete(k)};
 Object.defineProperty(globalThis, "localStorage", {value:storage, configurable:true, writable:true});
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/editor/theme.js");
 require("../../app/pcb/pcb-appearance.js");
 require("../../app/editor/keymap.js");

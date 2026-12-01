@@ -3,7 +3,7 @@
 // skew and uncoupled length, walkaround and push as a unit, layer changes.
 const assert = require("node:assert/strict");
 const {pointSeg, segSeg} = require("../support/segment-distance.cjs");
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/pcb/router.js");
 require("../../app/pcb/diffpair.js");
 const DP = globalThis.WaffleDiffPair, R = globalThis.WaffleRouter;

@@ -1,7 +1,7 @@
 "use strict";
 // Command line (app/editor/command-bar.js): Allegro-style typed coordinates and Done / Oops / Cancel semantics.
 const assert=require("node:assert/strict");
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/editor/command-bar.js");
 const B=globalThis.WaffleCommandBar;
 

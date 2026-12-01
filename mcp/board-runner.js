@@ -95,7 +95,7 @@ globalThis.WaffleBoardReport = function(requestText, committed, saved) {
 if(typeof module!=="undefined" && typeof require==="function" && require.main===module){
   try{
     if(Number(process.versions.node.split(".")[0])<18)throw Error("Node.js 18 or later is required.");
-    require("../app/core/model.js");require("../app/pcb/pcb-draw.js");require("../app/checks/altium-rules.js");require("../app/checks/net-intent.js");require("../app/checks/rules.js");require("../app/checks/project-rules.js");require("../app/core/signals.js");require("../app/schematic/blocks.js");
+    require("../app/kernel/model/model.js");require("../app/pcb/pcb-draw.js");require("../app/checks/altium-rules.js");require("../app/checks/net-intent.js");require("../app/checks/rules.js");require("../app/kernel/records/project-rules.js");require("../app/kernel/model/signals.js");require("../app/schematic/blocks.js");
     require("../app/checks/connectivity.js");require("../app/history/revision-review.js");
     const fs = require("node:fs");
     const {readFrame, writeExact} = require("./pipe-frames.js");

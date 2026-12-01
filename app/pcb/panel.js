@@ -1,6 +1,6 @@
 "use strict";
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
-if (!globalThis.WaffleBoardShape && typeof require === "function") require("./board-shape-core.js");
+if (!globalThis.WaffleBoardShape && typeof require === "function") require("../kernel/geometry/board-shape-core.js");
 // Panelization (Tools › Panelize…): a panel document that places boards in an
 // embedded array, in the manner of Altium's embedded board arrays and EasyEDA's
 // panel editor. The panel stores references and parameters only; every view,

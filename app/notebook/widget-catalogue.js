@@ -3,7 +3,7 @@
 globalThis.WaffleWidgetCatalogue=(()=>{
   const G=globalThis,types=Object.freeze({todo:"To-do list",table:"Table","pin-map":"Pin-map table","power-budget":"Power budget",bode:"Bode plot",calculator:"Calculator",link:"Link card"});
   const todoAliases=Object.freeze(["todo-list","checklist-widget"]);
-  if (!G.WaffleWidgetFallback && typeof require === "function") require("./widget-fallback.js");
+  if (!G.WaffleWidgetFallback && typeof require === "function") require("../kernel/records/widget-fallback.js");
   const {chars,withinBytes,fallbackOK}=G.WaffleWidgetFallback;
   const limits = Object.freeze({rows:256,columns:16,chars,size:400,points:512,state:65536});
   const object = x => !!x && typeof x === "object" && !Array.isArray(x);

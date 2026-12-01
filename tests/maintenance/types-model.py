@@ -2,7 +2,7 @@
 """types/model.d.ts agrees with the project validator and the generated JSON schema.
 
 Checks, with no TypeScript needed:
-  * the item kinds: ItemKind in model.d.ts, allowedItems in app/core/model.js and the schema's item
+  * the item kinds: ItemKind in model.d.ts, allowedItems in app/kernel/model/model.js and the schema's item
     "kind" enum are the same set, and every kind has exactly one interface in the Item union;
   * the document kinds: DocumentKind, model.js's document check and the schema's enum;
   * the path kinds (stored as `points`): PathItemKind, model.js and the schema;
@@ -20,7 +20,7 @@ import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 DTS = open(os.path.join(ROOT, "types", "model.d.ts"), encoding="utf-8").read()
-MODEL = open(os.path.join(ROOT, "app/core/model.js"), encoding="utf-8").read()
+MODEL = open(os.path.join(ROOT, "app/kernel/model/model.js"), encoding="utf-8").read()
 SCH = open(os.path.join(ROOT, "app/schematic/sch-objects.js"), encoding="utf-8").read()
 SCHEMA = json.load(open(os.path.join(ROOT, "integrations", "vscode", "schema", "waffle.schema.json"), encoding="utf-8"))
 failures = []

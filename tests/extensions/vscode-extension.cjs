@@ -3,7 +3,7 @@
 // change reports under Node and JSC. Node also exercises the physical folder boundary.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-require("../../app/core/model.js"); require("../../app/library/parts.js"); require("../../app/schematic/sch-objects.js");
+require("../../app/kernel/model/model.js"); require("../../app/library/parts.js"); require("../../app/schematic/sch-objects.js");
 const J = require("../../integrations/vscode/lib/jsonpos.js");
 const V = require("../../integrations/vscode/lib/validate.js");
 const P = require("../../integrations/vscode/lib/problems.js");

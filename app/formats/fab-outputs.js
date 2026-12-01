@@ -1,7 +1,7 @@
 "use strict";
 if (!globalThis.WafflePCBText && typeof require === "function") require("../pcb/pcb-text.js");
-if (!globalThis.WaffleGeometryMaterial && typeof require === "function") require("../pcb/geometry-material.js");
-if (!globalThis.WaffleMaskOpenings && typeof require === "function") require("../pcb/mask-openings.js");
+if (!globalThis.WaffleGeometryMaterial && typeof require === "function") require("../kernel/geometry/geometry-material.js");
+if (!globalThis.WaffleMaskOpenings && typeof require === "function") require("../kernel/geometry/mask-openings.js");
 
 // Fabrication and assembly outputs modelled on Altium's Output Job: Gerber
 // RS-274X with X2 attributes, Excellon NC drill, pick and place CSV and
@@ -612,7 +612,7 @@ globalThis.WaffleFabOutputs = (() => {
     let geometry;
     const physicalFeatures = item => {
       if (!geometry) {
-        const R = globalThis.WaffleResolvedGeometry || require("../pcb/resolved-geometry.js");
+        const R = globalThis.WaffleResolvedGeometry || require("../kernel/geometry/resolved-geometry.js");
         const revision = {projectId: project.id, rootId: doc.id, kind: "snapshot", generation: "fabrication"};
         const source = project.documents.includes(doc) ? project : {...project, documents: [...project.documents.filter(d => d.id !== doc.id), doc]};
         geometry = R.read({kind: "snapshot", project: source, root: doc, revision});

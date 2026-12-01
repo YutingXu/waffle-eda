@@ -1,7 +1,7 @@
 "use strict";
 // Altium chord helpers (app/editor/altium-keys.js), headless: Un-Route scopes and the net highlight mask.
 const assert=require("node:assert/strict");
-require("../../app/core/model.js");require("../../app/library/parts.js");require("../../app/formats/import-link.js");require("../../app/checks/connectivity.js");
+require("../../app/kernel/model/model.js");require("../../app/library/parts.js");require("../../app/formats/import-link.js");require("../../app/checks/connectivity.js");
 require("../../app/editor/nav-common.js");require("../../app/editor/crossprobe.js");require("../../app/editor/altium-keys.js");
 const K=WaffleAltiumKeys;
 

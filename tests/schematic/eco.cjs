@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict");
 const {now,checkThroughput}=require("../analysis/timing-check.js");
-require("../../app/core/model.js");require("../../app/library/parts.js");require("../../app/schematic/sch-objects.js");require("../../app/checks/altium-rules.js");require("../../app/checks/net-intent.js");require("../../app/core/signals.js");require("../../app/checks/rules.js");require("../../app/pcb/pcb-appearance.js");require("../../app/pcb/pcb-edit.js");require("../../app/schematic/eco.js");require("../../app/schematic/sch-author.js");
+require("../../app/kernel/model/model.js");require("../../app/library/parts.js");require("../../app/schematic/sch-objects.js");require("../../app/checks/altium-rules.js");require("../../app/checks/net-intent.js");require("../../app/kernel/model/signals.js");require("../../app/checks/rules.js");require("../../app/pcb/pcb-appearance.js");require("../../app/pcb/pcb-edit.js");require("../../app/schematic/eco.js");require("../../app/schematic/sch-author.js");
 const A=Waffle,E=WaffleECO;
 assert.equal(E.serialize({z:["b","a"],a:{k:1,b:3}}),E.serialize({a:{b:3,k:1},z:["b","a"]}));
 assert.deepEqual(JSON.parse(E.serialize({z:["b","a"]})).z,["b","a"]);

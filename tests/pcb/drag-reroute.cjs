@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const {audit} = require("../support/placed-route-clearance.cjs");
 const {pointSeg} = require("../support/segment-distance.cjs");
 const {publicPiDP} = require("../support/public-pidp.cjs");
-require("../../app/core/model.js");
+require("../../app/kernel/model/model.js");
 require("../../app/library/parts.js");
 require("../../app/checks/connectivity.js");
 require("../../app/checks/rules.js");
