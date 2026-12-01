@@ -759,6 +759,59 @@ test("commit removes redundant chains of pieces and vias, and keeps branched or 
   assert.deepEqual(removed(viaLoop), ["b1", "t1", "t2", "v1", "v2"], "a loop through vias and the bottom layer");
   assert.deepEqual(removed([...viaLoop, track("b2", [[7, 4], [7, 8]], "Bottom")]), [], "a third track on a via keeps the chain");
   assert.deepEqual(removed([...viaLoop, {id:"mid", kind:"pad", x:5, y:4, w:.5, h:.5, shape:"round", layer:"Bottom", net:"SIG"}]), [], "a pad inside the chain keeps it");
+  // A stitching via that feeds a same-net pour (its outline; shelved too) keeps its chain.
+  const viaChain = [track("o1", [[0, 0], [0, 4], [5, 4]]), via("v", 5, 4), track("o2", [[5, 4], [10, 4], [10, 0]])];
+  const pour = extra => ({id:"pour", kind:"polygon", net:"SIG", layer:"Bottom", points:[[2, 2], [8, 2], [8, 8], [2, 8]], closed:true, ...extra});
+  assert.deepEqual(removed(viaChain), ["o1", "o2", "v"]);
+  assert.deepEqual(removed([...viaChain, pour()]), [], "the via feeds the Bottom pour");
+  assert.deepEqual(removed([...viaChain, pour({shelved:true})]), [], "a shelved pour counts");
+  assert.deepEqual(removed([...viaChain, pour({net:"GND"})]), ["o1", "o2", "v"], "another net's pour does not");
+  // Teardrops, locked vias, meanders and differential pairs keep the chain.
+  const tear = {id:"td", kind:"graphic", points:[[5, 4], [4.2, 4.25], [4.2, 3.75]], closed:true, fill:true, width:0, layer:"Top", net:"SIG", teardrop:true, groupId:"teardrop:v"};
+  assert.deepEqual(removed([...viaChain, tear]), [], "a teardrop on the via");
+  assert.deepEqual(removed([viaChain[0], {...viaChain[1], locked:true}, viaChain[2]]), [], "a locked via");
+  assert.deepEqual(removed([track("o1", [[0, 0], [0, 4], [5, 4]], "Top", {groupId:"meander:m1"}), track("o2", [[5, 4], [10, 4], [10, 0]])]), [], "a meander");
+  const pairBoard = {kind:"pcb", items:[{...pads[0], net:"CLK_P"}, {...pads[1], net:"CLK_P"}, {...track("o1", [[0, 0], [0, 4], [5, 4]]), net:"CLK_P"}, {...track("o2", [[5, 4], [10, 4], [10, 0]]), net:"CLK_P"},
+    {...pads[0], id:"n", x:0, y:-3, net:"CLK_N"}]};
+  assert.ok(R.pairTracks(pairBoard, ["o1"]).length, "the fixture is a pair");
+  const ps = R.begin(pairBoard, new Map(), {net:"CLK_P", layer:"Top", start:[0, 0]}); ps.move([10, 0]); ps.click();
+  assert.deepEqual(ps.commit().remove, [], "a differential pair net");
+});
+
+test("loop removal leaves rings that existed before the route", () => {
+  const track = (id, points) => ({id, kind:"track", points, width:.25, layer:"Top", net:"GND"});
+  const removed = (items, path) => {
+    const s = R.begin({kind:"pcb", items, outline:[[-5, -5], [25, -5], [25, 25], [-5, 25]]}, new Map(), {net:"GND", layer:"Top", start:path[0]});
+    for (const p of path.slice(1)) { s.move(p); s.click(); }
+    return s.commit().remove.sort();
+  };
+  const ring = [track("r1", [[0, 0], [10, 0]]), track("r2", [[10, 0], [10, 10]]), track("r3", [[10, 10], [0, 10]]), track("r4", [[0, 10], [0, 0]])];
+  const stub = [{id:"g", kind:"pad", x:-3, y:0, w:1, h:1, shape:"round", layer:"Top", net:"GND"}, track("s", [[-3, 0], [0, 0]])];
+  assert.deepEqual(removed([...ring, ...stub], [[0, 0], [10, 0]]), ["r1"], "over one side: only that side");
+  assert.deepEqual(removed([...ring, ...stub], [[0, 0], [10, 10]]), [], "across the ring: nothing");
+  const split = [track("r1a", [[0, 0], [5, 0]]), track("r1b", [[5, 0], [10, 0]]), ...ring.slice(1)];
+  assert.deepEqual(removed([...split, ...stub], [[0, 0], [10, 0]]), ["r1a", "r1b"], "a side of two pieces");
+  assert.deepEqual(removed([...split, ...stub], [[0, 0], [10, 10]]), [], "across a ring with a split side");
+  const eight = [...ring, track("e1", [[10, 10], [20, 10]]), track("e2", [[20, 10], [20, 20]]), track("e3", [[20, 20], [10, 20]]), track("e4", [[10, 20], [10, 10]])];
+  assert.deepEqual(removed([...eight, ...stub], [[0, 0], [10, 0]]), ["r1"], "figure eight, over one side");
+  assert.deepEqual(removed([...eight, ...stub], [[0, 0], [10, 10]]), [], "figure eight, across one loop");
+  assert.deepEqual(removed([...eight, ...stub], [[10, 10], [20, 20]]), [], "figure eight, across the other loop");
+});
+
+test("loop removal reads staggered via parts of the new route", () => {
+  const board = {kind:"pcb", items:[
+    {id:"a", kind:"pad", x:0, y:0, w:1, h:1, shape:"round", layer:"Top", net:"SIG"},
+    {id:"o1", kind:"track", points:[[0, 0], [0, 4], [6, 4], [6, 1]], width:.25, layer:"Top", net:"SIG"},
+    {id:"o2", kind:"track", points:[[6, 1], [8, 1]], width:.25, layer:"Top", net:"SIG"}
+  ]};
+  const W = R.world(board, new Map()), id = W.netIds.get("SIG");
+  const added = [{kind:"track", layer:"Top", points:[[0, 0], [4, 0]]}];
+  // The chain ends at (8, 1): only the staggered part placed there touches it.
+  const staggered = [{x:4, y:0, diameter:.6, lo:0, hi:127, parts:[{fromLayer:"Top", toLayer:"Inner 1"}, {x:8, y:1, fromLayer:"Inner 1", toLayer:"Bottom", extra:{diameter:.4}}]}];
+  assert.deepEqual(R.core.loops(W, id, added, new Set(), [{x:4, y:0, diameter:.6, lo:0, hi:127}]), []);
+  assert.deepEqual(R.core.loops(W, id, added, new Set(), staggered), []);
+  const top = [{x:4, y:0, diameter:.6, lo:0, hi:127, parts:[{fromLayer:"Top", toLayer:"Inner 1"}, {x:8, y:1, fromLayer:"Top", toLayer:"Bottom"}]}];
+  assert.deepEqual(R.core.loops(W, id, added, new Set(), top).sort(), ["o1", "o2"]);
 });
 
 test("gloss merges end-to-end tracks, removes redundant vertices and straightens wiggles", () => {

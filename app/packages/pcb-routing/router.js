@@ -2140,15 +2140,22 @@ globalThis.WaffleRouter = (() => {
     }
     return true;
   }
-  // Same-net copper made redundant by the new route: a chain of tracks, joined end to end (exactly two
-  // tracks meet, nothing else) or through vias that join exactly two tracks and no pad, whose two ends
-  // both touch the route or one of its vias (`vias`: {x, y, diameter, lo, hi}). The chain's tracks and
-  // interior vias are removed. A pad, a branch, or locked or shoved (`skip`) copper inside keeps it.
+  // Same-net copper made redundant by the new route. A single track whose two ends lie on the route is
+  // removed. So is a chain of tracks, joined end to end (exactly two tracks meet, nothing else) or through
+  // vias that join exactly two tracks and no pad, whose two ends both touch the route or one of its vias
+  // (`vias`: session via records, staggered `parts` included), with its interior vias, unless the chain
+  // was already part of a closed loop (other copper joins its ends: rings stay), a same-net pour
+  // outline overlaps it, it carries a length-tuning meander, or the net is in a differential pair.
+  // A pad, a branch, or locked or shoved (`skip`) copper inside a chain keeps it.
   function loops(W, netId, added, skip, vias = []) {
     if (netId < 0 || !added.length) return [];
     const out = [];
-    const onRoute = (p, li) => added.some(t => layerIndex(t.layer) === li && t.points.some((q, i) => i && pt2(p[0], p[1], t.points[i - 1][0], t.points[i - 1][1], q[0], q[1]) < 1e-10)) ||
-      vias.some(v => v.lo <= li && li <= v.hi && Math.hypot(p[0] - v.x, p[1] - v.y) <= v.diameter / 2 + 1e-6);
+    const routeVias = vias.flatMap(v => (v.parts || [v]).map(q => {
+      const iv = q.fromLayer && q.toLayer ? copperInterval(q.fromLayer, q.toLayer) : null, own = iv && iv[0] >= 0;
+      return {x:finite(q.x) ? q.x : v.x, y:finite(q.y) ? q.y : v.y, r:(q.extra?.diameter ?? v.diameter) / 2, lo:own ? iv[0] : v.lo, hi:own ? iv[1] : v.hi};
+    }));
+    const onLine = (p, li) => added.some(t => layerIndex(t.layer) === li && t.points.some((q, i) => i && pt2(p[0], p[1], t.points[i - 1][0], t.points[i - 1][1], q[0], q[1]) < 1e-10));
+    const onRoute = (p, li) => onLine(p, li) || routeVias.some(v => v.lo <= li && li <= v.hi && Math.hypot(p[0] - v.x, p[1] - v.y) <= v.r + 1e-6);
     // Same-net owners whose copper comes within r of p on layers lo..hi.
     const near = (p, r, lo, hi) => {
       const m = candidates(W, p[0], p[1], p[0], p[1], r + 1e-4, lo, hi), list = Array.from(W.qb.subarray(0, m)), found = [];
@@ -2171,12 +2178,14 @@ globalThis.WaffleRouter = (() => {
       return false;
     };
     const usable = o => W.owners[o].kind === "track" && W.owners[o].item.points?.length >= 2 && free(o) && !branched(o);
+    // The single-track rule: both ends on the route's own tracks.
+    const single = o => { const [a, b] = endsOf(o), li = layerIndex(W.owners[o].item.layer); return onLine(a, li) && onLine(b, li) && dist(a, b) > 1e-6; };
     // Follows the chain from track o's end e to the route (drag-reroute.js chainFrom, through vias too).
-    // Returns the end point reached on the route, or null.
+    // Returns the end reached on the route ({p, li}), or null.
     function walkTo(o, e, pieces, via) {
       for (let guard = 0; guard < 256; guard++) {
         const li = layerIndex(W.owners[o].item.layer), p = endsOf(o)[e];
-        if (onRoute(p, li)) return p;
+        if (onRoute(p, li)) return {p, li};
         const cs = near(p, 0, li, li).filter(k => k !== o), v = cs.find(k => W.owners[k].kind === "via");
         let next, at = p, r = 0;
         if (v != null) {
@@ -2195,7 +2204,52 @@ globalThis.WaffleRouter = (() => {
       }
       return null;
     }
-    const seen = new Set();
+    // Do features f and g touch? (A capsule against anything; two polygons are not compared.)
+    const touch = (f, g) => W.kind[g] === 0 ? fdist(W, f, W.ax[g], W.ay[g], W.bx[g], W.by[g]) <= W.r[g] + 1e-4
+      : W.kind[f] === 0 && fdist(W, g, W.ax[f], W.ay[f], W.bx[f], W.by[f]) <= W.r[f] + 1e-4;
+    // True when same-net copper other than `drop` already joins chain end a to end b: the chain was part of
+    // a loop before this route. Too much copper to tell counts as joined.
+    function joinedWithout(a, b, drop) {
+      const goal = new Set(near(b.p, 0, b.li, b.li).filter(k => !drop.has(k)));
+      const queue = near(a.p, 0, a.li, a.li).filter(k => !drop.has(k)), met = new Set(queue);
+      for (let qi = 0; qi < queue.length; qi++) {
+        const o = queue[qi], rec = W.owners[o];
+        if (goal.has(o) || qi > 4096) return true;
+        for (let f = rec.first; f < rec.first + rec.count; f++) {
+          if (W.dead[f]) continue;
+          const cx = (W.x0[f] + W.x1[f]) / 2, cy = (W.y0[f] + W.y1[f]) / 2, rad = Math.hypot(W.x1[f] - W.x0[f], W.y1[f] - W.y0[f]) / 2;
+          const m = candidates(W, cx, cy, cx, cy, rad + 1e-4, W.lo[f], W.hi[f]), list = Array.from(W.qb.subarray(0, m));
+          for (const g of list) {
+            const o2 = W.own[g];
+            if (o2 < 0 || met.has(o2) || drop.has(o2) || W.net[g] !== netId || !touch(f, g)) continue;
+            met.add(o2); queue.push(o2);
+          }
+        }
+      }
+      return false;
+    }
+    // Same-net pour outlines: polygon items, shelved ones too (the router world has no pours; fills can be stale).
+    let pours = null;
+    const pourList = () => pours ??= (W.board?.items || []).filter(i => i.kind === "polygon" && !i.cutout && i.net && i.net === W.netName(netId) && i.points?.length >= 3)
+      .map(i => ({ring:i.points, li:i.layer === "Multi" ? -1 : layerIndex(i.layer), multi:i.layer === "Multi"})).filter(q => q.multi || q.li >= 0);
+    const edgeHit = (a, b, ring) => ring.some((q, i) => { const r = ring[(i + 1) % ring.length]; return segSeg2(a[0], a[1], b[0], b[1], q[0], q[1], r[0], r[1]) < 1e-12; });
+    const poured = o => {
+      const rec = W.owners[o], it = rec.item;
+      if (rec.kind === "via") {
+        const lo = rec.viaSpan?.[0] ?? W.lo[rec.first], hi = rec.viaSpan?.[1] ?? W.hi[rec.first];
+        return pourList().some(q => (q.multi || q.li >= lo && q.li <= hi) && inRingAt(it.x, it.y, q.ring));
+      }
+      const li = layerIndex(it.layer), list = pourList().filter(q => q.multi || q.li === li);
+      return list.some(q => it.points.some((p, k) => inRingAt(p[0], p[1], q.ring) || k && edgeHit(it.points[k - 1], p, q.ring)));
+    };
+    // Length-tuning meanders (length-tuning.js tags their tracks, or lists them on the board).
+    const tuned = o => {
+      const it = W.owners[o].item, L = globalThis.WaffleLength;
+      if (typeof it.groupId === "string" && it.groupId.startsWith("meander:")) return true;
+      if (L?.meanderOfItem) { try { return !!L.meanderOfItem(W.board, it); } catch { return true; } }
+      return (W.board?.lengthTuning?.meanders || []).some(d => d.source?.trackId === it.id || d.source?.partnerTrackId === it.id || d.source?.itemIds?.includes?.(it.id));
+    };
+    const pairNet = !!pairsOf(W)?.has(netId), seen = new Set();
     for (const t of added) {
       const li = layerIndex(t.layer);
       for (let i = 1; i < t.points.length; i++) {
@@ -2204,9 +2258,13 @@ globalThis.WaffleRouter = (() => {
         for (const f of list) {
           const o = W.own[f]; if (o < 0 || seen.has(o) || W.net[f] !== netId) continue; seen.add(o);
           if (!usable(o)) continue;
-          const pieces = [o], via = [], p0 = walkTo(o, 0, pieces, via), p1 = p0 && walkTo(o, 1, pieces, via);
+          if (single(o)) { out.push(W.owners[o].id); continue; }
+          const pieces = [o], via = [], e0 = walkTo(o, 0, pieces, via), e1 = e0 && walkTo(o, 1, pieces, via), chain = [...pieces, ...via];
           for (const k of pieces) seen.add(k);
-          if (p1 && dist(p0, p1) > 1e-6) for (const k of [...pieces, ...via]) out.push(W.owners[k].id);
+          // Otherwise only the single-track rule applies, piece by piece (as before chains).
+          if (e1 && dist(e0.p, e1.p) > 1e-6 && !pairNet && !chain.some(k => poured(k) || W.owners[k].kind === "track" && tuned(k)) &&
+              !joinedWithout(e0, e1, new Set(chain))) for (const k of chain) out.push(W.owners[k].id);
+          else for (const k of pieces) if (single(k)) out.push(W.owners[k].id);
         }
       }
     }
@@ -2959,7 +3017,7 @@ globalThis.WaffleRouter = (() => {
   }
 
   const core = {routeHeap, viaFitsSpan,layerIndex, layerName, rulesFor, worldFor, buildWorld, makeContext, walkaround, optimize, shove, connector, fillet, simplify, pathLength,
-    pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, crossesCopper, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear, boundaries, insideOutline, isOctilinear, round6, trackPoints, NONET, MODES, CORNERS, MODE_NAMES, CORNER_NAMES, shovedModify};
+    pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, crossesCopper, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear, boundaries, insideOutline, isOctilinear, round6, trackPoints, NONET, MODES, CORNERS, MODE_NAMES, CORNER_NAMES, shovedModify, loops};
   return Object.freeze({begin, route, gloss, retrace, pairTracks, presets, apply, invalidate, updateWorld, world:worldFor, takeDragWorld, check, copperLayers, dragSession, tabs,
     modes:MODES.slice(), corners:CORNERS.slice(), modeNames:MODE_NAMES, cornerNames:CORNER_NAMES, dragStatusNames:DRAG_STATUS, core});
 })();
