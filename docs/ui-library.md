@@ -458,7 +458,7 @@ Print and report previews share `.ui-page-art`. Page tiles keep their lighter pa
 ![Pagers](ui-library/pager.png)
 
 - **Use** (proposed component, 2026-11-23) wherever the user steps through an ordered set: PDF pages, search matches, slides, saved views in a presentation and history steps. It is the one stepping control, so these surfaces behave alike.
-- **Markup** `.ui-pager[role=group]` containing a previous `.ui-icon-button`, `output.ui-pager-position` ("3 of 12") and a next `.ui-icon-button`. `K.pager({index, count, unit, label, onStep})` returns the group with `.set(index, count, text)`; `onStep(delta)` gets ±1, or ±Infinity for Home and End.
+- **Markup** `.ui-pager[role=group]` containing a previous `.ui-icon-button`, `output.ui-pager-position` ("3 of 12") and a next `.ui-icon-button`. `K.pager({index, count, unit, label, onStep, onJump, editable})` returns the group with `.set(index, count, text)`; `onStep(delta)` gets ±1, or ±Infinity for Home and End. Passing `editable: true` sets `data-editable` and renders `<input class="ui-field ui-pager-input" type="number">` before `/ N`, validating `1..count`, setting `aria-invalid` while out of range, jumping via `onJump(index)` (0-based) on `Enter` or valid blur, and reverting on invalid blur or `Escape`.
 - **States** both ends disable their button; `data-state="end"` inks the position on the last item; no items shows "–" with both buttons disabled. ←/→ and Page Up/Page Down step while focus is in the group (mirrored in RTL).
 - **Tokens** `--muted`, `--fs-11`, tabular figures; the buttons are small icon buttons.
 

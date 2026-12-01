@@ -33,6 +33,15 @@ const T=AtriumTableData,Q=AtriumTableQuery,M=AtriumFormat2Model,F=AtriumFormat2;
   assert.equal(blocked.complete,false);assert.equal(blocked.diagnostic.code,"denied");assert.equal(Object.hasOwn(blocked,"state"),false);
   const restricted=await Q.refresh(reopened,{project:p,authority:{canReadItem:id=>id!=="first"},revision:3});
   assert.equal(restricted.complete,false);assert.equal(restricted.diagnostic.code,"denied");assert.equal(Object.hasOwn(restricted,"state"),false);
+  const denyNet={canReadField:f=>f!=="net"};
+  for(const [qsrc,col] of [["track where paired","width"],["track","paired"],["track","signal.name"],["track","polarity"],["track where width < rule(MinWidth)","width"]]) {
+    const deniedAuthor=await Q.author(reopened,{project:p,documentId:src.id,source:qsrc,fields:[{field:col,columnId:name}],authority:denyNet});
+    assert.equal(deniedAuthor.ok,false,qsrc+":"+col);assert.equal(deniedAuthor.diagnostics[0].code,"denied",qsrc+":"+col);
+  }
+  const sigColAuthored=await Q.author(reopened,{project:p,documentId:src.id,source:"part",fields:[{field:"signal.name",columnId:name}]});
+  assert.equal(sigColAuthored.ok,true);
+  const sigRefreshedDenied=await Q.refresh({...reopened,query:sigColAuthored.query},{project:p,authority:denyNet,revision:3});
+  assert.equal(sigRefreshedDenied.complete,false);assert.equal(sigRefreshedDenied.diagnostic.code,"denied");
   const clean=Q.clearRemoved(reopened);assert.equal(clean.rows.length,2);assert(!clean.rows.some(r=>r.id===second.id));
   src.items.push({id:"second",kind:"part",ref:"R8",x:12,y:0});
   const back=await Q.refresh(reopened,{project:p,revision:4});assert.equal(back.removed,0);assert.equal(back.state.rows.find(r=>r.object.itemId==="second").id,second.id);

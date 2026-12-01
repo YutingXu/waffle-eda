@@ -12,7 +12,7 @@
 globalThis.AtriumLayerSets = (() => {
   const MAX_SETS = 32, MAX_NAME = 60;
   const BUILTIN = [["all", "All Layers"], ["signal", "Signal Layers"], ["plane", "Plane Layers"], ["nonsignal", "Non-Signal Layers"], ["mech", "Mechanical Layers"]];
-  const STANDARD = ["Silk", "Bottom silk", "Top mask", "Bottom mask", "Top paste", "Bottom paste", "Mechanical", "Multi"];
+  const STANDARD = ["Silk", "Bottom silk", "Top mask", "Bottom mask", "Top paste", "Bottom paste", "Mechanical", "Keepout", "Multi"];
   const isMech = k => /mech|keep-?out|outline|dimension|assembly|courtyard|fab/i.test(k);
   const validName = s => typeof s === "string" && !!s.trim() && s === s.trim() && s.length <= MAX_NAME && !/[\u0000-\u001f]/.test(s);
   function validate(list) {

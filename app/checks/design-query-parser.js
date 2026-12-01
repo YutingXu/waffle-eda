@@ -44,7 +44,7 @@ globalThis.AtriumDesignQueryParser = (() => {
           const t = tokens[i];
           if (t.kind === "end") return i;
           if(afterRelation && !depth && i>at && (word(i)==="near" || word(i)==="on" && word(i+1)==="layer" ||
-              word(i)==="in" && Object.hasOwn(families,word(i+1))))return i;
+              word(i)==="in" && (Object.hasOwn(families,word(i+1)) || word(i+1)==="differential" && word(i+2)==="pair")))return i;
           if (!depth && (t.value === ")" || ["and","or"].includes(word(i)) || stopAtCompare && comparison(i))) return i;
           if (t.value === "(") { if (++depth > 40) expected("Query nesting exceeds 40 levels.",t); }
           else if (t.value === ")") depth--;
@@ -119,7 +119,9 @@ globalThis.AtriumDesignQueryParser = (() => {
       }
       function conjunction(depth) {
         const args = [unary(depth)];
-        while (is("and") || relationAhead() && ["relation","near"].includes(args.at(-1).type)) {
+        // Adjacent relations chain with an implied "and"; a "not" covers only the relation it precedes.
+        const chained = n => ["relation","near"].includes(n.type) || n.type === "not" && chained(n.arg);
+        while (is("and") || relationAhead() && chained(args.at(-1))) {
           if (is("and")) at++;
           args.push(unary(depth));
         }

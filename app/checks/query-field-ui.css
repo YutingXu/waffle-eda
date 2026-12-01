@@ -1,5 +1,8 @@
-.query-field-assist, .query-field-declaration { display: flex; align-items: center; flex-wrap: wrap; gap: .4em; }
+.query-field-assist { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-4); }
 .query-field-assist[hidden] { display: none; }
-.query-field-ghost { color: var(--muted); font-size: .9em; }
-.query-field-assist button, .query-field-declaration button { font: inherit; color: var(--ink); }
-.query-field-assist button:focus-visible, .query-field-declaration :focus-visible { outline: 2px solid var(--focus); }
+.panel-query > .query-field-assist { margin: var(--s-4) var(--s-6) 0; }
+.query-field-assist-actions { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--s-4); }
+.query-field-ghost { color: var(--muted); font-size: var(--fs-11); }
+.query-field-declaration { position: fixed; z-index: var(--z-popover); display: grid; gap: var(--s-6); inline-size: min(260px, calc(100vw - var(--s-16))); box-sizing: border-box; padding: var(--s-8) var(--s-12); }
+.query-field-declaration-status[hidden] { display: none; }
+.query-field-declaration-actions { display: flex; justify-content: flex-end; gap: var(--s-4); }

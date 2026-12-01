@@ -295,7 +295,7 @@ globalThis.AtriumResolvedGeometry = (() => {
     return Object.fromEntries(Object.keys(metadata).filter(key => key === "pcbDrawing" || Object.hasOwn(copy, key))
       .map(key => [key, key === "pcbDrawing" ? next : copy[key]]));
   }
-  function sourceBoard(project, doc, binding, transform, instancePath, panelProfile) {
+  function boardGeometry(project, doc, binding, transform, instancePath, panelProfile) {
     const {defs, defaults} = binding, {items, ...metadata} = doc;
     // Detached input is already owned by this binding. Live revisions still
     // copy any data whose source may be changed by a later edit.
@@ -303,12 +303,16 @@ globalThis.AtriumResolvedGeometry = (() => {
     const layers = immutable(material().layers(doc, project));
     const substrateTop = layers.find(layer => layer.kind === "dielectric" && layer.z)?.z[1];
     const boreCopper = new Map(layers.filter(layer => layer.kind === "copper").map(layer => [layer.name, layer.z]));
+    return {doc: source, project, defs, defaults, layers, transform, substrateTop, boreCopper,
+      landRules: module("AtriumMaskOpenings").rulesForView(doc, project),
+      documentId: panelProfile ? binding.root.id : doc.id, instancePath: Object.freeze(instancePath), panelProfile};
+  }
+  function sourceBoard(project, doc, binding, transform, instancePath, panelProfile) {
+    const geometry = boardGeometry(project, doc, binding, transform, instancePath, panelProfile);
+    const {doc:source, defs} = geometry;
     // The editor's own definition index for the editor's project: the copper report is then the one
     // online DRC and the live refill read (inspectCopper keeps one per revision and definition index).
     const host = !binding.detached && G.AtriumNavHost?.project?.() === project ? G.AtriumNavHost : null;
-    const geometry = {doc: source, project, defs, defaults, layers, transform, substrateTop, boreCopper,
-      landRules: module("AtriumMaskOpenings").rulesForView(doc, project),
-      documentId: panelProfile ? binding.root.id : doc.id, instancePath: Object.freeze(instancePath), panelProfile};
     const inspect = () => module("AtriumPolygonPour").inspectCopper(doc, host?.defs?.() ?? defs, {project});
     const U = G.AtriumUndoStore, at = !binding.detached && source.pcbDrawing?.pours?.length ? U?.documentVersions?.(doc, project, true) : null;
     if (!at) return Object.assign(geometry, currentCopper(binding.outputRegions ? {state:"current", regions:binding.outputRegions} :
@@ -371,13 +375,24 @@ globalThis.AtriumResolvedGeometry = (() => {
       yield group.board;
     }
   }
-  function indexRows(groups) {
-    const rows = new Map();
-    for (const row of orderedRows(groups)) rows.set(ownerKey(row.owner), row);
-    return rows;
+  function lookupOwner(binding, key) {
+    let group;
+    if (binding.root.kind === "pcb") {
+      if (key.documentId !== binding.root.id || !Array.isArray(key.instancePath) || key.instancePath.length) return;
+      group = binding.groups.values().next().value;
+    } else group = binding.groups.get(occurrenceKey(key));
+    return key.kind === "item" ? group?.rows.get(key.id) : key.kind === "board" ? group?.board : undefined;
+  }
+  // Preview overlays iterate serialized owner keys and look owners up by key object. The
+  // committed view reads the same per-occurrence rows directly and keeps their authored order.
+  function keyedRows(binding) {
+    return {
+      owner: key => lookupOwner(binding, key),
+      *[Symbol.iterator]() { for (const row of orderedRows(binding.groups)) yield [ownerKey(row.owner), row]; }
+    };
   }
   function cold(binding, plan) {
-    const groups = new Map(), rows = binding.detached ? null : new Map();
+    const groups = new Map();
     for (const input of plan) {
       const {doc, realDoc = doc, instancePath, transform, panelProfile} = input;
       const geometry = sourceBoard(binding.project, doc, binding, transform, instancePath, panelProfile);
@@ -393,12 +408,9 @@ globalThis.AtriumResolvedGeometry = (() => {
         }
         const row = rowFor(geometry, item, binding.detached);
         indexItem(group, row);
-        rows?.set(ownerKey(row.owner), row);
       }
-      rows?.set(ownerKey(board.owner), board);
       groups.set(occurrence, group);
     }
-    binding.rows = rows;
     binding.groups = groups;
     binding.activePlan = plan;
     binding.layers = immutable([...new Map([...groups.values()].flatMap(g => g.geometry.layers.map(l => [l.name, l]))).values()]);
@@ -428,7 +440,16 @@ globalThis.AtriumResolvedGeometry = (() => {
   }
   function allRowsChanged(before, after) {
     const changes = new Map();
-    for (const key of new Set([...before.keys(), ...after.keys()])) remember(changes, before.get(key), after.get(key));
+    for (const [occurrence, prior] of before) {
+      const next = after.get(occurrence);
+      for (const [id, row] of prior.rows) remember(changes, row, next?.rows.get(id));
+      remember(changes, prior.board, next?.board);
+    }
+    for (const [occurrence, next] of after) {
+      const prior = before.get(occurrence);
+      for (const [id, row] of next.rows) if (!prior?.rows.has(id)) remember(changes, undefined, row);
+      if (!prior) remember(changes, undefined, next.board);
+    }
     return changes;
   }
   function journalChanges(history, index) {
@@ -455,9 +476,9 @@ globalThis.AtriumResolvedGeometry = (() => {
       return !old || old.outer !== v.outer || old.project !== v.project || old.parameters !== v.parameters;
     });
     if (broadChange) {
-      const old = binding.rows;
+      const old = binding.groups;
       cold(binding, plan);
-      return allRowsChanged(old, binding.rows);
+      return allRowsChanged(old, binding.groups);
     }
     const deltas = [];
     for (const group of binding.groups.values()) {
@@ -475,9 +496,9 @@ globalThis.AtriumResolvedGeometry = (() => {
         return ["kind", "layer", "fromLayer", "toLayer", "def"].some(key => a?.[key] !== b?.[key]);
       }) || v?.pours !== old?.pours || definitionChanges?.size && [...definitionChanges].some(id => group.byDefinition.has(id));
       if (mayChangeLayers && JSON.stringify(material().layers(input.doc, binding.project)) !== JSON.stringify(group.geometry.layers)) {
-        const oldRows = binding.rows;
+        const old = binding.groups;
         cold(binding, plan);
-        return allRowsChanged(oldRows, binding.rows);
+        return allRowsChanged(old, binding.groups);
       }
       deltas.push({group, delta});
     }
@@ -492,14 +513,12 @@ globalThis.AtriumResolvedGeometry = (() => {
         nextBoard.prior = group.board.result ? group.board : group.board.prior;
         remember(changed, group.board, nextBoard);
         group.board = nextBoard;
-        binding.rows.set(ownerKey(nextBoard.owner), nextBoard);
       }
       if (definitionChanges?.size) {
         group.geometry = {...group.geometry, defs: binding.defs};
         for (const id of definitionChanges) for (const itemId of group.byDefinition.get(id) || []) {
           const before = rows.get(itemId), after = rowFor(group.geometry, before.item);
           rows.set(itemId, after);
-          binding.rows.set(ownerKey(after.owner), after);
           remember(changed, before, after);
         }
       }
@@ -508,15 +527,12 @@ globalThis.AtriumResolvedGeometry = (() => {
       for (const id of change.ids) {
         const before = group.rows.get(id), item = change.items.get(id);
         if (before) {
-          const key = ownerKey(before.owner);
           group.byDefinition.get(before.item.def)?.delete(id);
           if (!item) {
             remember(changed, before, undefined);
-            binding.rows.delete(key);
             group.rows.delete(id);
           } else {
             const row = rowFor(group.geometry, item);
-            binding.rows.set(key, row);
             indexItem(group, row);
             if (samePolygonGeometry(before.item, row.item)) row.result = before.result;
             else remember(changed, before, row);
@@ -537,11 +553,6 @@ globalThis.AtriumResolvedGeometry = (() => {
         // still owns membership. Only the order index needs to follow the document.
         group.rows = new Map(group.doc.items.map(item => [item.id, group.rows.get(item.id)]));
       }
-      if (append.length || reorder) binding.reorder = true;
-    }
-    if (binding.reorder) {
-      binding.rows = indexRows(binding.groups);
-      binding.reorder = false;
     }
     return changed;
   }
@@ -682,14 +693,9 @@ globalThis.AtriumResolvedGeometry = (() => {
     return true;
   }
 
-  function makeView(binding, token, assertCurrent, getRows, changes) {
-    const loneBoard = binding.detached && binding.root.kind === "pcb" ? binding.groups.values().next().value : null;
-    const lookup = binding.detached ? key => {
-      const group = loneBoard ? (key.documentId === loneBoard.doc.id && key.instancePath.length === 0 ? loneBoard : null)
-        : binding.groups.get(occurrenceKey(key));
-      return key.kind === "item" ? group?.rows.get(key.id) : key.kind === "board" ? group?.board : undefined;
-    } : key => getRows().get(ownerKey(key));
-    const rows = binding.detached ? () => orderedRows(binding.groups) : () => getRows().values();
+  function makeView(binding, token, assertCurrent, changes, overlay) {
+    const lookup = overlay ? key => overlay.owner(key) : key => lookupOwner(binding, key);
+    const rows = overlay ? () => overlay.values() : () => orderedRows(binding.groups);
     const deltas = new WeakMap();
     const iterable = build => ({
       [Symbol.iterator]() {
@@ -751,7 +757,7 @@ globalThis.AtriumResolvedGeometry = (() => {
         return immutable(material().layerArea(artwork, drill, layer, stage, bounds, z, binding));
       }
     });
-    views.set(view, {binding, token, getRows, lookup, assertCurrent, drillDiagnostics});
+    views.set(view, {binding, token, rows: overlay || keyedRows(binding), lookup, assertCurrent, drillDiagnostics});
     return view;
   }
   // Output options produce parallel views of the same committed inputs. Compare
@@ -765,9 +771,9 @@ globalThis.AtriumResolvedGeometry = (() => {
     const paste = ["pasteExpansion", "overrideExpansions"].some(altered);
     const owners = [], layers = new Set(), bounds = new Map();
     const relevant = feature => mask && feature.key.role === "mask" || paste && feature.key.role === "paste";
-    for (const [key, current] of binding.rows) {
+    for (const current of orderedRows(binding.groups)) {
       if (!["part", "pad", "via"].includes(current.item?.kind)) continue;
-      const before = old.rows.get(key), a = resolved(before), b = resolved(current);
+      const before = lookupOwner(old, current.owner), a = resolved(before), b = resolved(current);
       const left = a.value.features.filter(relevant), right = b.value.features.filter(relevant);
       const treatment = mask && JSON.stringify(a.value.bores.map(bore => bore.treatment)) !==
         JSON.stringify(b.value.bores.map(bore => bore.treatment));
@@ -821,7 +827,7 @@ globalThis.AtriumResolvedGeometry = (() => {
       cold(binding, pathPlan(binding));
       delete binding.inputProject;
       const token = binding.token = revision(binding, "snapshot");
-      return binding.view = makeView(binding, token, () => {}, () => binding.rows ??= indexRows(binding.groups), () => ({kind: "cold"}));
+      return binding.view = makeView(binding, token, () => {}, () => ({kind: "cold"}));
     }
     if (kind !== "editor") throw TypeError("Invalid geometry source");
     let roots = bindings.get(project);
@@ -860,7 +866,7 @@ globalThis.AtriumResolvedGeometry = (() => {
       const v = stamp(project, root, binding.sources);
       if (binding.token !== token || !v || !same(next.key, v.key)) throw stale();
     };
-    binding.view = makeView(binding, token, assertCurrent, () => binding.rows, since => {
+    binding.view = makeView(binding, token, assertCurrent, since => {
       const index = binding.history.findIndex(entry => entry.previous === since);
       return index < 0 ? filmChanges(binding, since) : journalChanges(binding.history, index);
     });
@@ -869,11 +875,11 @@ globalThis.AtriumResolvedGeometry = (() => {
 
   function overlayRows(base, entries) {
     return {
-      get(key) { return entries.has(key) ? entries.get(key) : base.get(key); },
+      owner(key) { const k = ownerKey(key); return entries.has(k) ? entries.get(k) : base.owner(key); },
       *[Symbol.iterator]() {
         const appended = new Map(entries);
         for (const [key, row] of base) {
-          const current = this.get(key);
+          const current = entries.has(key) ? entries.get(key) : row;
           appended.delete(key);
           if (current) yield [key, current];
         }
@@ -887,7 +893,9 @@ globalThis.AtriumResolvedGeometry = (() => {
     if (!parent) throw TypeError("Unknown resolved geometry view");
     parent.assertCurrent();
     const {binding: original} = parent, binding = {...original, detached: false};
-    const beforeRows = parent.getRows(), replace = new Map(), definitions = new Set();
+    // replace: owner key -> preview row (undefined removes it); owners: the same keys' owner objects.
+    const beforeRows = parent.rows, replace = new Map(), owners = new Map(), definitions = new Set();
+    const put = (key, owner, row) => { replace.set(key, row); owners.set(key, owner); };
     let fromRows = beforeRows;
     for (const edit of edits) {
       if (edit.kind !== "definition") continue;
@@ -908,33 +916,33 @@ globalThis.AtriumResolvedGeometry = (() => {
         binding.root = incoming;
         binding.project = boardProject;
         cold(binding, pathPlan(binding));
-        fromRows = binding.rows;
-        for (const [key] of beforeRows) replace.set(key, fromRows.get(key));
-        for (const [key, row] of fromRows) replace.set(key, row);
+        fromRows = keyedRows(binding);
+        for (const [key, row] of beforeRows) put(key, row.owner, undefined);
+        for (const [key, row] of fromRows) put(key, row.owner, row);
       } else {
         const {input} = group, layers = binding.layers;
         const stage = {...binding, project: boardProject};
         cold(stage, [{...input, doc: incoming}]);
         const replacement = stage.groups.get(occurrence);
-        for (const row of [group.board, ...group.rows.values()]) replace.set(ownerKey(row.owner), undefined);
-        for (const [key, row] of stage.rows) replace.set(key, row);
+        for (const row of [group.board, ...group.rows.values()]) put(ownerKey(row.owner), row.owner, undefined);
+        for (const [key, row] of keyedRows(stage)) put(key, row.owner, row);
         binding.groups = new Map(binding.groups).set(occurrence, replacement);
         binding.layers = layers;
       }
     }
     const rows = overlayRows(fromRows, replace);
     if (definitions.size) for (const [key, row] of rows) if (definitions.has(row.item?.def))
-      replace.set(key, rowFor({...row.geometry, defs: binding.defs}, row.item));
+      put(key, row.owner, rowFor({...row.geometry, defs: binding.defs}, row.item));
     for (const edit of edits) {
       if (edit.kind !== "item") continue;
       const group = binding.groups.get(occurrenceKey(edit.owner));
       if (!group || edit.owner.kind !== "item" || edit.value && edit.value.id !== edit.owner.id)
         throw TypeError("Invalid preview item owner");
-      replace.set(ownerKey(edit.owner), edit.value ? rowFor({...group.geometry, defs: binding.defs}, edit.value) : undefined);
+      put(ownerKey(edit.owner), edit.owner, edit.value ? rowFor({...group.geometry, defs: binding.defs}, edit.value) : undefined);
     }
     const changed = [];
     for (const [key, row] of replace) {
-      const before = beforeRows.get(key);
+      const before = beforeRows.owner(owners.get(key));
       if (before) changed.push(before);
       if (row) changed.push(row);
     }
@@ -943,7 +951,7 @@ globalThis.AtriumResolvedGeometry = (() => {
       parent.assertCurrent();
       if (original.preview !== ticket) throw stale();
     };
-    return makeView(binding, token, assertCurrent, () => rows, since => since === parent.token ? dirty(changed) : {kind: "cold"});
+    return makeView(binding, token, assertCurrent, since => since === parent.token ? dirty(changed) : {kind: "cold"}, rows);
   }
 
   function requiresRuleQuery(project, root) {
@@ -987,6 +995,13 @@ globalThis.AtriumResolvedGeometry = (() => {
       if (!detached || !row || row.item.kind !== "track" && row.item.kind !== "graphic")
         throw TypeError("Expected detached track or graphic artwork");
       return {features:resolved(row, true), ambiguous};
+    },
+    // A synchronous PCB scan can consume each owner's physical bounds immediately. Use the same
+    // resolver as a revisioned view, releasing each owner's artwork after its bounds are read.
+    boardItemBounds(project, doc, defs) {
+      if (liveDrag(project) || requiresRuleQuery(project,doc)) return null;
+      const geometry = boardGeometry(project,doc,{detached:true,defs,defaults:defaultsOf()},null,[],false);
+      return item => resolved(rowFor(geometry,item)).bounds;
     },
     ownerBounds(view, owner) {
       const state = views.get(view);

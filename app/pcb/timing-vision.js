@@ -326,8 +326,10 @@ globalThis.AtriumTiming = (() => {
   const judge = (rec, value) => value < rec.min - EPS ? "short" : value > rec.max + EPS ? "long" : "ok";
 
   // ------------------------------------------------------------------ DRC (rules.js)
-  function drc(doc, defs, {R, active, flag, notes}) {
-    const nets = boardNets(doc), timing = new Map(), t = n => { let v = timing.get(n); if (!v) timing.set(n, v = netTiming(doc, defs, n)); return v; };
+  function drc(doc, defs, {R, active, flag, notes, routingIndex}) {
+    const options = {routingIndex:routingIndex ?? L()?.routingIndex?.(doc, defs)};
+    const nets = options.routingIndex ? [...options.routingIndex.groups.keys()].sort() : boardNets(doc);
+    const timing = new Map(), t = n => {if (!timing.has(n)) timing.set(n, netTiming(doc, defs, n, options)); return timing.get(n);};
     const fmt = v => v.toFixed(1) + " ps";
     const pairOf = n => R.pairOfNet?.get(n)?.name;
     if (active("delay")) for (const net of nets) {

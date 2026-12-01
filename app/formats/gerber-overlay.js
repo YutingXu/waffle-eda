@@ -604,7 +604,13 @@ globalThis.AtriumGerberOverlay = (() => {
 
   function toggle() {
     if (!state.layers.length) {
-      return void open({ showPanel: true });
+      // Building the layers from the board takes a moment; say so, then say what was drawn.
+      const host = hostRef || G.AtriumNavHost, hasBoard = !!activeDocAndProject().doc;
+      if (hasBoard) host?.info?.("Loading Gerber overlay…");
+      return void open({ showPanel: true }).then(() => {
+        if (state.layers.length) host?.info?.("Gerber overlay: " + state.layers.length + " layers generated from this board.");
+        else if (hasBoard) host?.info?.("This board has no Gerber layers to overlay.");
+      }, error => host?.info?.("Gerber overlay failed: " + (error?.message || error)));
     }
     if (state.panelOpen && state.active) {
       setActive(false);

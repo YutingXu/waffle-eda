@@ -145,6 +145,9 @@ globalThis.AtriumDropEditor = (() => {
   }
 
   function destination(event,host,attachments,kinds) {
+    const datasheets = G.AtriumPrefs?.get("butter.datasheets") === true;
+    if (datasheets && kinds.length === 1 && kinds[0] === "pdf" && event.target?.closest?.(".panel-datasheet"))
+      return {target:{kind:"reader"},hit:null,datasheets};
     const {clientX,clientY} = event, doc = host.doc(), canvas = host.canvas();
     const hit = event.target === canvas && canvas && host.hit(canvas,clientX,clientY);
     if (!hit || hit.doc !== doc) return {target:{kind:"workspace"}};
@@ -152,7 +155,7 @@ globalThis.AtriumDropEditor = (() => {
     if (kinds.every(kind=>kind === "library") && editable && ["pcb","schematic"].includes(doc.kind))
       return {target:{kind:doc.kind === "pcb" ? "board" : "sheet",point:hit.point},hit};
     if (kinds.length === 1 && editable) {
-      const [kind] = kinds, item = hit.item, datasheets = G.AtriumPrefs?.get("butter.datasheets") === true;
+      const [kind] = kinds, item = hit.item;
       if (kind === "step" && doc.kind === "pcb" && item?.kind === "part" && host.defs().get(item.def)?.footprint)
         return {target:{kind:"part",id:item.id},hit};
       if (kind === "csv" && doc.kind === "schematic" && item?.widget?.type === "table")
@@ -190,13 +193,21 @@ globalThis.AtriumDropEditor = (() => {
       const ui = await L.need("AtriumNotebookImageUI");
       return {apply:({signal,commit})=>ui.insert({host,file:files[0],point:hit.point,signal,approved:inputs[0],beforeCommit:commit})};
     };
+    const openDatasheet = async args => {
+      const service = await L.need("AtriumDatasheets"), {bytes,name} = args.inputs[0];
+      return {apply:async({signal,commit})=>{
+        const ref = await service.referenceBytes({host,bytes:new Uint8Array(bytes),name,signal,current:live,beforeCommit:commit});
+        if (ref?.id) {
+          const reader = await L.need("AtriumDatasheetReader");
+          await reader.show(ref.id, 1);
+        }
+        return ref;
+      }};
+    };
     const receiver = D.createReceiver({enabled,current:live,delegate:["open-design","place-library"],load,handlers:{
       "open-design":()=>({apply:({signal,commit,check})=>host.openFiles(files,{drop:true,signal,beforeCommit:commit,current:check})}),
-      "insert-pdf":async args=>{
-        if (!datasheets) return media(args);
-        const service = await L.need("AtriumDatasheets"), {bytes,name} = args.inputs[0];
-        return {apply:({signal,commit})=>service.referenceBytes({host,bytes,name,signal,current:live,beforeCommit:commit})};
-      },
+      "insert-pdf":async args=>datasheets ? openDatasheet(args) : media(args),
+      "open-pdf":openDatasheet,
       "insert-image":media,
       "place-library":({signal,check})=>prepareLibrary(host,doc,hit.point,files[0],signal,check,load),
       "attach-model":({inputs,signal})=>prepareModel(host,hit,inputs[0],signal),

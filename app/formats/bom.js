@@ -96,6 +96,25 @@ globalThis.AtriumBOM = (() => {
   }
   const FIELD_LABEL = {mpn: "Manufacturer Part Number", manufacturer: "Manufacturer", supplier: "Supplier", supplierPn: "Supplier Part Number", description: "Description"};
   const querySources = new WeakMap();
+  const previousMismatchOrder = Symbol("previousMismatchOrder");
+  function reuseMismatchOrder(rows, previous) {
+    if (rows.length < 2 || rows.length !== previous?.length) return null;
+    const byKind = new Map();
+    for (const row of rows) {
+      let group = byKind.get(row.kind);
+      if (!group) { group = new Map(); byKind.set(row.kind, group); }
+      if (group.has(row.ref)) return null;
+      group.set(row.ref, row);
+    }
+    const ordered = [];
+    for (const old of previous) {
+      const group = byKind.get(old.kind), row = group?.get(old.ref);
+      if (!row) return null;
+      ordered.push(row);
+      group.set(old.ref, null);
+    }
+    return ordered;
+  }
   const ownDescription = item => {
     const p = item?.parameters;
     if (!p || typeof p !== "object") return "";
@@ -225,7 +244,7 @@ globalThis.AtriumBOM = (() => {
     const unannotated = included.filter(e => !e.ref || e.ref.includes("?")).length;
     if (unannotated) notes.push(unannotated + " component" + (unannotated === 1 ? " is" : "s are") + " not annotated.");
     // Differences between the schematic and the board, matched by designator.
-    const mismatches = [];
+    let mismatches = [];
     if (board && sheets.length) {
       const physical = e => !["Not in BOM", "Power or virtual symbol", "No footprint"].includes(classify(e));
       const left = new Map(), right = new Map();
@@ -242,7 +261,11 @@ globalThis.AtriumBOM = (() => {
         if (sf && !sameText(sf, b.footprint)) add("footprint", {...s, footprint: sf}, b);
       }
       for (const [ref, b] of right) if (!left.has(ref)) add("board-only", null, b);
-      mismatches.sort((a, b) => naturalCompare(a.ref, b.ref) || a.kind.localeCompare(b.kind));
+      // An unchanged set of unique (ref, kind) keys already has the right order.
+      // Use fresh rows for their values and sort normally when the keys change or tie.
+      const ordered = reuseMismatchOrder(mismatches, options[previousMismatchOrder]);
+      if (ordered) mismatches = ordered;
+      else mismatches.sort((a, b) => naturalCompare(a.ref, b.ref) || a.kind.localeCompare(b.kind));
     }
     const paramNames = new Set();
     for (const e of included) for (const k of Object.keys(e.params)) if (!reserved.has(k)) paramNames.add(k);
@@ -1113,7 +1136,8 @@ globalThis.AtriumBOM = (() => {
     }
     function recollect(layoutChanged = false) {
       if (!d.open) return;
-      const next = collect(live(), {source: state.source, board: state.board, variant: state.variant});
+      const next = collect(live(), {source: state.source, board: state.board, variant: state.variant,
+        [previousMismatchOrder]: collected?.mismatches});
       const before = collected?.params;
       layoutChanged ||= !state.columns.length || before?.length !== next.params.length || next.params.some((name, i) => name !== before[i]);
       collected = next;

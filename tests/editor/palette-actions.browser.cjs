@@ -54,7 +54,11 @@ async function check(browser, root) {
     const match = await page.waitForFunction(([label, detail]) => {
       const all = [...document.querySelectorAll("#palette[open] [role=option]")];
       const exact = all.filter(row => row.querySelector(".nav-palette-label")?.textContent === label && (!detail || row.querySelector(".nav-palette-detail")?.textContent.includes(detail)));
-      const preferred = exact.find(row => row.closest('[role=group]')?.firstElementChild?.textContent === "Insert");
+      // Quick Search lists a menu command (Place › Note) beside the insert row of the same name; the insert row,
+      // the one with options, is the one whose detail is not a menu's name.
+      const menus = new Set([...document.querySelectorAll(".work-menu > summary")].map(node => node.textContent.trim()));
+      const preferred = exact.find(row => row.closest('[role=group]')?.firstElementChild?.textContent === "Insert") ||
+        exact.find(row => !menus.has(row.querySelector(".nav-palette-detail")?.textContent.trim()));
       const selected = preferred || exact[0]; return selected ? selected.dataset.i : null;
     }, [label, detail]);
     const index = Number(await match.jsonValue());
@@ -396,7 +400,8 @@ async function checkTouch(browser, root) {
     await input.fill("/res 10k");
     const resistor = dialog.getByRole("option").filter({hasText:"Resistor · 10 kΩ"}).first();
     await resistor.tap();
-    if (await dialog.isVisible()) await dialog.getByRole("button",{name:"Insert",exact:true}).tap();
+    // The footer's Insert button; Quick Search also has an Insert scope tab of the same name.
+    if (await dialog.isVisible()) await dialog.locator(".nav-palette-commands").getByRole("button",{name:"Insert",exact:true}).tap();
     await page.waitForFunction(() => AtriumNavHost.doc().items.length === 1);
     const placed = await page.evaluate(() => AtriumNavHost.doc().items[0]);
     assert.deepEqual([placed.x,placed.y],await page.evaluate(() => globalThis.frozenInsertionPoint));

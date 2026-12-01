@@ -52,7 +52,7 @@ globalThis.AtriumEditorWorkflows = (() => {
     try {
       if (!M()) await L?.need("AtriumMessages");
       if (!current()) return null;
-      const names = L?.forAction("drc", d?.kind)?.filter(n => n !== "AtriumDRCMarkers");
+      const names = L?.forAction("drc", d?.kind);
       if (names && !L.has(names)) {
         status("Checking…");
         await L.need(names);
