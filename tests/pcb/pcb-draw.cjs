@@ -240,7 +240,8 @@ const board = () => { const p = WaffleParts.example(); return {p, d: p.documents
   assert.equal(KM.resolve("P D L", sch), "sch-line"); assert.equal(KM.resolve("R", pcb), "prefix", "R is the Altium Reports prefix (rotation is on Space)");
   assert.deepEqual(KM.conflicts(), []);
   for (const a of D.ACTIONS) {
-    const needed = a === "board-edit-vertices" ? ["WafflePCBDraw","WaffleBoardShapeEditing"] : ["WafflePCBDraw"];
+    const needed = a === "board-edit-vertices" ? ["WafflePCBDraw","WaffleBoardShapeEditing"] : a === "room-edit-vertices" ? ["WafflePCBDraw","WaffleRooms"]
+      : /^room-/.test(a) ? ["WafflePCBDraw","WaffleRooms","WaffleComponentClasses"] : ["WafflePCBDraw"];
     assert.deepEqual(WaffleLazy.forAction(a, "pcb"), needed, a + " loads its modules");
   }
   assert.deepEqual(WaffleLazy.forAction("pcb-pad", "schematic"), ["WafflePCBDraw"], "a schematic action switches to the board after loading");
@@ -469,4 +470,73 @@ if (pending.length) console.log("PENDING shared-file patches (draw-review-fixes.
   assert.equal(mechRegion.net, undefined);
 }
 
-console.log("PASS pcb-draw: plans, arcs, dimensions, measurement, keep-outs, vertex edits, keys");
+// Rooms: Place Rectangular / Polygonal Room (each binding) and room vertex editing, driven through the
+// canvas listeners of a fresh module instance; each edit is one undo step.
+{
+  const {appFile} = require("../support/app-source-paths.cjs");
+  require(appFile("rooms.js"));
+  const RM = WaffleRooms, file = appFile("pcb-draw.js"), saved = {window: globalThis.window, document: globalThis.document, D: globalThis.WafflePCBDraw};
+  const listeners = {}, msgs = [], undo = [];
+  globalThis.window = {addEventListener: (t, fn) => { (listeners[t] ||= []).push(fn); }};
+  globalThis.document = {querySelector: () => null, body: {}, documentElement: {}};
+  delete require.cache[require.resolve(file)]; require(file);
+  const RD = globalThis.WafflePCBDraw, acts = {};
+  const part = (id, x, y) => ({id, kind: "part", ref: id.toUpperCase(), def: "d", x, y, angle: 0});
+  const d = {...A.sheet("pcb", "Rooms"), items: [part("u1", 2, 2), part("u2", 8, 3), part("u3", 30, 30)]};
+  let tool = "select", sel = [];
+  const canvas = {focus() {}, setPointerCapture() {}, style: {}, getBoundingClientRect: () => ({left: 0, top: 0})};
+  const host = {doc: () => d, project: () => ({documents: [d], library: []}), defs: () => new Map(), selection: () => sel, currentId: () => d.id,
+    activeLayer: () => "Top", copperLayers: () => ["Top", "Bottom"], hiddenLayers: () => new Set(), tool: () => tool, setTool: t => { tool = t; },
+    pointer: () => [0, 0], snapAt: q => q, units: () => "mm", info: m => msgs.push(m), redraw() {}, inspect() {}, canvas: () => canvas,
+    view: () => ({scale: () => 10, worldToScreen: q => [q[0] * 10, q[1] * 10], screenToWorld: q => [q[0] / 10, q[1] / 10]}),
+    edit: fn => { undo.push(JSON.stringify(d.rooms ?? null)); fn(); }, registerAction: (a, fn) => { acts[a] = fn; }, addRenderer() {}, on() {}};
+  const ev = (x, y, o = {}) => ({target: canvas, button: 0, clientX: x * 10, clientY: y * 10, pointerType: "mouse", altKey: false, preventDefault() {}, stopImmediatePropagation() {}, ...o});
+  const fire = (t, e) => { for (const fn of listeners[t] || []) fn(e); };
+  const clickAt = (x, y) => { fire("pointerdown", ev(x, y)); fire("pointerup", ev(x, y)); };
+  const drag = (a, b) => { fire("pointerdown", ev(...a)); fire("pointermove", ev(...b)); fire("pointerup", ev(...b)); };
+  const key = k => fire("keydown", {key: k, code: k, target: canvas, preventDefault() {}, stopImmediatePropagation() {}});
+  try {
+    RD.install(host);
+    // Rectangle, nothing selected: the parts whose origin is inside become members.
+    acts["room-rect"](); clickAt(0, 0); clickAt(10, 10);
+    assert.equal(RM.list(d).length, 1); assert.deepEqual([...d.rooms[0].members].sort(), ["u1", "u2"]); assert.match(msgs.at(-1), /Room Room placed with 2 components/);
+    key("Escape");
+    // Rectangle with a selection: the selected parts, whatever is inside.
+    sel = ["u3"]; acts["room-rect"](); sel = []; clickAt(0, 0); clickAt(5, 5);
+    assert.deepEqual(d.rooms[1].members, ["u3"]); key("Escape");
+    // Polygon on empty board space: an empty room; then one bound to a class through the Bind to choice.
+    acts["room-poly"](); for (const p of [[40, 40], [50, 40], [50, 50], [40, 40]]) clickAt(...p);
+    assert.equal(RM.list(d).length, 3); assert.ok(!d.rooms[2].members, "nothing inside: an empty room");
+    globalThis.WaffleComponentClasses = {names: () => ["Power"], map: () => new Map([["Power", new Set()]])};
+    RD.prefs.room.bind = "class:Power"; clickAt(60, 60); clickAt(70, 60); clickAt(70, 70); key("Enter");
+    assert.equal(d.rooms[3].componentClass, "Power"); RD.prefs.room.bind = ""; key("Escape");
+    assert.equal(undo.length, 4, "one undo step per room");
+
+    // Vertex editing on room A (0,0)-(10,10).
+    const A0 = d.rooms[0], before = JSON.stringify(A0.points);
+    d.rooms.splice(1, 3); undo.length = 0;
+    acts["room-edit-vertices"](); assert.equal(RD.session.def.kind, "room");
+    clickAt(5, 5); assert.equal(RD.session.room, A0.id, "a click inside picks the room");
+    drag([10, 10], [12, 14]);                                         // move a vertex
+    assert.deepEqual(A0.points[2], [12, 14]); assert.equal(undo.length, 1);
+    d.rooms = JSON.parse(undo.pop()).map((r, k) => k ? r : Object.assign(A0, r)); assert.equal(JSON.stringify(A0.points), before, "undo restores the shape");
+    drag([5, 0], [5, -3]);                                            // a midpoint inserts a vertex
+    assert.equal(A0.points.length, 5); assert.deepEqual(A0.points[1], [5, -3]);
+    fire("pointermove", ev(5, -3)); key("Delete");                    // delete the hovered vertex
+    assert.equal(A0.points.length, 4); assert.equal(undo.length, 2);
+    drag([0, 10], [20, 0]);                                           // crossing the outline is refused
+    assert.match(msgs.at(-1), /cross itself. Nothing changed/); assert.equal(undo.length, 2); assert.equal(JSON.stringify(A0.points), before);
+    assert.throws(() => RD.deleteVertex([[0, 0], [1, 0], [1, 1]], 0), /three vertices/);
+    A0.locked = true; key("Escape"); clickAt(5, 5); assert.match(msgs.at(-1), /locked/); assert.equal(RD.session.room, null, "a locked room cannot be edited");
+    key("Escape"); assert.equal(RD.session, null);
+    // The DOM-free path: the shared vertex ops on room.points through WaffleRooms.setPoints.
+    delete A0.locked;
+    assert.throws(() => RM.setPoints(d, A0, RD.moveVertex(A0.points, 0, [5, 15])), /cross itself/);
+    RM.setPoints(d, A0, RD.insertVertex(A0.points, 0, [5, -1])); assert.equal(A0.points.length, 5);
+  } finally {
+    for (const k of ["window", "document"]) if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k];
+    delete globalThis.WaffleComponentClasses; globalThis.WafflePCBDraw = saved.D;
+  }
+}
+
+console.log("PASS pcb-draw: plans, arcs, dimensions, measurement, keep-outs, vertex edits, rooms, keys");

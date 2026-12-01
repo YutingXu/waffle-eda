@@ -6874,6 +6874,25 @@
    "target": "room"
   },
   {
+   "action": "room-edit-vertices",
+   "commands": [
+    "room-edit-vertices"
+   ],
+   "labels": [
+    "Edit Room Vertices",
+    "Edit room shape vertices"
+   ],
+   "menus": [
+    "design"
+   ],
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "command",
+   "target": "room"
+  },
+  {
    "action": "room-move",
    "commands": [
     "rooms:room-move"
@@ -6891,6 +6910,44 @@
    ],
    "status": "tool",
    "target": "move_component"
+  },
+  {
+   "action": "room-poly",
+   "commands": [
+    "room-poly"
+   ],
+   "labels": [
+    "Place Polygonal Room",
+    "Place polygonal room"
+   ],
+   "menus": [
+    "design"
+   ],
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "command",
+   "target": "room"
+  },
+  {
+   "action": "room-rect",
+   "commands": [
+    "room-rect"
+   ],
+   "labels": [
+    "Place Rectangular Room",
+    "Place rectangular room"
+   ],
+   "menus": [
+    "design"
+   ],
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "command",
+   "target": "room"
   },
   {
    "action": "room-replicate",
@@ -10623,11 +10680,11 @@
   "via_fence"
  ],
  "summary": {
-  "command": 123,
-  "headless": 283,
+  "command": 126,
+  "headless": 286,
   "interactive": 319,
   "missing": 0,
   "tool": 160,
-  "total": 602
+  "total": 605
  }
 }

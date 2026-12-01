@@ -430,7 +430,7 @@ COVERAGE = {
     "board-edit-vertices": (T, "set_board_outline"), "viaTemplates": (T, "stackup_propose"), "viaStack": (T, "stackup_propose"),
     "fabProfiles": (C, "activate_rule_set"), "rule-sets": (C, "activate_rule_set"), "mc-sync": (T, "replicate_layout"),
     "room-replicate": (T, "replicate_layout"), "room-move": (T, "move_component"), "rooms-fit": (C, "rooms_fit"), "rooms-lock": (C, "rooms_lock"),
-    "rooms-show": I(VIEW), "room-delete": (C, "room"),
+    "rooms-show": I(VIEW), "room-delete": (C, "room"), "room-rect": (C, "room"), "room-poly": (C, "room"), "room-edit-vertices": (C, "room"),
     "component-classes": (C, "component_classes"), "dynamic-connector": (C, "dynamic_symbol"), "dynamic-connector-pins": (C, "dynamic_symbol"),
     # tools
     "dfa-live": I(VIEW + " Spacing checks run with run_drc."),
