@@ -12,8 +12,8 @@ module.exports=async function welcomeOpen(browser){
   // Surface motion holds a dialog's close event until its exit animation ends, and the Start Page
   // and Help walkthrough tear down in their close handlers. Checks that depend on a close wait for
   // that event; checks that expect no close wait for every dialog's motion to finish.
-  const armClose=dialog=>dialog.evaluate(d=>{globalThis.__dialogClosed=new Promise(r=>d.addEventListener("close",r,{once:true}));});
-  const closed=()=>page.evaluate(()=>globalThis.__dialogClosed);
+  const armClose=dialog=>dialog.evaluate(d=>{globalThis.__dialogClosed=false;d.addEventListener("close",()=>{globalThis.__dialogClosed=true;},{once:true});});
+  const closed=()=>page.waitForFunction(()=>globalThis.__dialogClosed===true,null,{timeout:3000});
   const dialogsSettled=()=>page.evaluate(async()=>{
     await Promise.all([...document.querySelectorAll("dialog")].flatMap(d=>d.getAnimations()).map(a=>a.finished.catch(()=>{})));
     await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));

@@ -46,7 +46,7 @@ built-in theme.
 | Info | `--info` | **new** |
 | Destructive fill | `--danger-fill` + `--on-danger` | **new**; solid red buttons and counts |
 | Selection | `--selection`, `--selection-ink`, `--sel-bar` | list selection plus an accent bar |
-| Tints | `--tint-danger`, `--tint-warning`, `--tint-success`, `--tint-info`, `--tint-accent` | `color-mix` fills behind status text: 10 % (accent 12 %) in Light, 16 % (18 %) elsewhere |
+| Tints | `--tint-danger`, `--tint-warning`, `--tint-success`, `--tint-info`, `--tint-accent`, `--tint-insight` | `color-mix` fills behind status text: 10 % (accent 12 %) in Light and the light-family themes (Haze, Vellum, High Contrast Light, user light themes), 16 % (18 %) in Dark, High Contrast and Classic |
 | Focus | `--focus`, `--focus-w`, `--focus-ring` | 2 px ring, inset where space is tight. The design canvas never gets a ring: Tab focus shows a 2 px rule along the pane's top edge. Rings show only after keyboard navigation (`html[data-focus-nav=keys]`, set by `shell.js`), not after a click or a shortcut that moves focus; see [Native behaviour](#native-behaviour) |
 
 ### Scales
