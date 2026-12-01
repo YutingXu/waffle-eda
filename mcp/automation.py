@@ -1697,7 +1697,7 @@ class Automation:
         return self.edited("apply_fab_preset", dict(a, mode=mode), result)
 
     def tool_dfm_check(self, a):
-        return dict(self.js("dfm_check", a, modules=("dfm",))[0], file_revision=self.server.digest)
+        return dict(self.js("dfm_check", a, modules=("dfm", "panel"))[0], file_revision=self.server.digest)
 
     # Design Insights (app/insights*.js): read-only advice; messages and names come from the design.
     def tool_list_notebook(self, a):
@@ -1842,7 +1842,7 @@ class Automation:
         return dict(result, untrusted_design_text=True, file_revision=self.server.digest)
 
     # Unified checks (app/shell/problems-diagnostics/checks.js): check (read), waive and waivers (edits: a proposal or a write).
-    CHECK_MODULES = (*DRC_MODULES, "drc-fixes", "erc", "dfm", "insights", "insights-intent", "checks", "checks-cross")
+    CHECK_MODULES = (*DRC_MODULES, "drc-fixes", "erc", "dfm", "panel", "insights", "insights-intent", "checks", "checks-cross")
 
     def tool_check(self, a):
         result = self.js("check", a, modules=self.CHECK_MODULES)[0]
