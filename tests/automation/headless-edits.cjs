@@ -25,6 +25,17 @@ const A = Waffle, H = WaffleCommandsHeadless;
   assert.deepEqual(pcb.items.map(item => item.id), ["existing", "added"]);
 }
 
+// add_items makes an internal plane pour (no Altium source plane) with its pullback; only on an inner layer.
+{
+  const project = A.project("Plane");
+  const pcb = project.documents.find(doc => doc.kind === "pcb");
+  const plane = {kind: "polygon", points: [[0, 0], [20, 0], [20, 10]], layer: "Inner 1", net: "GND", boardClearance: .5, powerPlane: {}};
+  const [id] = H.run(project, "add_items", {document_id: pcb.id, items: [plane]}).added;
+  assert.deepEqual(pcb.items.find(i => i.id === id).powerPlane, {});
+  assert.throws(() => H.run(project, "add_items", {document_id: pcb.id, items: [{...plane, layer: "Top"}]}));
+  assert.throws(() => H.run(project, "add_items", {document_id: pcb.id, items: [{...plane, powerPlane: {sourceLayer: "MID1"}}]}));
+}
+
 // Exact IDs win over a name on an earlier document.
 {
   const project = A.project("Document lookup");
