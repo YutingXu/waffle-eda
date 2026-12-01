@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WafflePDN && typeof require === "function") require("../pdn/pdn.js");
+if (!globalThis.WaffleCopperSolver && typeof require === "function") require("../../shared/geometry-graphics/copper-solver.js");
 // IPC-2152 conductor current capacity: the chart curve fits, the Brooks & Adam closed forms, IPC-2221
 // for comparison, plated-via capacity, and the "Current Capacity" design rule and check
 // (Tools › Thermal › Current Capacity Check, Design › Rules › Current Capacity, MCP current_capacity_check).
@@ -108,11 +108,11 @@ globalThis.WaffleIPC2152 = (() => {
     width: (I, dT, thMil, internal) => { const k = baCoeff(internal, thMil); return Math.pow(dT / (k.K * Math.pow(I, k.a) * Math.pow(thMil, k.c)), 1 / k.b); },
     current: (wMil, dT, thMil, internal) => { const k = baCoeff(internal, thMil); return Math.pow(dT / (k.K * Math.pow(wMil, k.b) * Math.pow(thMil, k.c)), 1 / k.a); }
   });
-  // mil² current lives on WafflePDN. Area and rise keep using that same k.
-  const kOf = internal => globalThis.WafflePDN.ipc2221K(internal);
+  // mil² current lives on WaffleCopperSolver. Area and rise keep using that same k.
+  const kOf = internal => globalThis.WaffleCopperSolver.ipc2221K(internal);
   const ipc2221 = Object.freeze({
     area: (I, dT, internal) => Math.pow(I / (kOf(internal) * Math.pow(dT, 0.44)), 1 / 0.725),
-    current: (aMil2, dT, internal) => globalThis.WafflePDN.ipc2221Current(aMil2, dT, internal),
+    current: (aMil2, dT, internal) => globalThis.WaffleCopperSolver.ipc2221Current(aMil2, dT, internal),
     rise: (aMil2, I, internal) => Math.pow(I / (kOf(internal) * Math.pow(aMil2, 0.725)), 1 / 0.44)
   });
 
@@ -153,7 +153,7 @@ globalThis.WaffleIPC2152 = (() => {
     for (const m of Object.keys(METHODS)) { try { out[m] = conductor({...o, method: m}); } catch (e) { out[m] = {error: e.message}; } }
     return out;
   }
-  const barrelArea = (drill, plating) => globalThis.WafflePDN.core.platedBarrelArea(drill, plating);
+  const barrelArea = (drill, plating) => globalThis.WaffleCopperSolver.core.platedBarrelArea(drill, plating);
   // o: {drill (mm), plating (mm), current?, rise?, method}: capacity at the rise and/or the rise at the current.
   function via(o) {
     const d = +o.drill > 0 ? +o.drill : .3, t = +o.plating > 0 ? +o.plating : .025, A = barrelArea(d, t), aMil = A / (MIL * MIL);

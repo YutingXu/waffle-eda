@@ -124,8 +124,9 @@ def adapter_sites(owner, retired, paths):
 
 
 SOLVER_LISTENER = r"\bWaffleThermalServe\b|\.\s*on(?:message|error)\s*="
+COPPER_SOLVER = "app/shared/geometry-graphics/copper-solver.js"
 PDN = "app/packages/pdn/pdn.js"
-ADAPTER_OWNERS = {("BR01", PDN): ("WafflePDNServe", "WaffleSolverClient")}
+ADAPTER_OWNERS = {("BR01", COPPER_SOLVER): ("WaffleSolverServe", "WaffleSolverClient")}
 ADAPTER_OWNERS["LA04", "app/packages/tables/table-visual.js"] = ("projectedCell",)
 
 LIBRARY_PANEL = "app/packages/library/library-panel.js"
@@ -178,10 +179,11 @@ ADAPTERS = {
         r"""\.indexOf\s*\(\s*["']<["']|\b(?:duplicate attribute|unterminated start tag)\b""",
         "app/packages/fab-outputs/ipc2581.js"),
     "BR01": {
-        **adapter_sites("WaffleSolverClient(j, options", SOLVER_LISTENER, PDN),
-        **adapter_sites("runSolver(", SOLVER_LISTENER, "app/packages/thermal/thermal.js"),
-        **adapter_sites("WafflePDNServe(self, WaffleThermalCore", SOLVER_LISTENER, "app/packages/thermal/thermal-worker.js"),
-        **adapter_sites("WafflePDNServe(self, WaffleThermalCore", r"\bWaffleThermalServe\b", "tests/workers/worker-start-probe.js"),
+        **adapter_sites("WaffleSolverServe(", SOLVER_LISTENER, COPPER_SOLVER),
+        **adapter_sites("runSolver(", SOLVER_LISTENER, f"{PDN} app/packages/thermal/thermal.js"),
+        **adapter_sites("WaffleSolverServe(self, WafflePDNCore", SOLVER_LISTENER, "app/packages/pdn/pdn-worker.js"),
+        **adapter_sites("WaffleSolverServe(self, WaffleThermalCore", SOLVER_LISTENER, "app/packages/thermal/thermal-worker.js"),
+        **adapter_sites("WaffleSolverServe(self, WaffleThermalCore", r"\bWaffleThermalServe\b", "tests/workers/worker-start-probe.js"),
     },
     "MH04": adapter_sites("hoverStatus(", r"(?<![\w-])(?:status-drc-hover|drc-hovering)(?![\w-])",
         "app/packages/drc/drc-markers.js app/packages/schematic-authoring/sch-markers.js"),
@@ -374,7 +376,7 @@ ADAPTERS.update({
         "app/shell/workbench/editor.js"),
     "LA09": {
         **adapter_sites("WaffleElectricalMaterial", r'\b1\.7241e-[58]\b|\bALPHA\s*=\s*0\.00393\b',
-            "app/packages/calculators/calculators.js app/packages/pdn/pdn.js app/packages/thermal/thermal.js"),
+            "app/packages/calculators/calculators.js app/shared/geometry-graphics/copper-solver.js app/packages/pdn/pdn.js app/packages/thermal/thermal.js"),
     },
     "LA07": {
         **adapter_sites(".platedBarrelArea(", r'\bPI\s*\*\s*\(drill\s*\+\s*plating', "app/packages/thermal/ipc2152.js"),
@@ -924,13 +926,13 @@ def controls():
          r"function findRecords(text) { return text.search(/\bDATA\s*;/); }"),
         ("XF03", "app/packages/fab-outputs/ipc2581.js", 'return xml.parse(String(text), {profile:"ipc"});',
          'function nextTag(text, i) { return text.indexOf("<", i); }'),
-        ("BR01", PDN, "function WafflePDNServe(scope) { scope.onmessage = receive; } "
+        ("BR01", COPPER_SOLVER, "function WaffleSolverServe(scope) { scope.onmessage = receive; } "
          "function WaffleSolverClient(worker) { worker.onerror = fail; } "
-         "function run(j, options) { return WaffleSolverClient(j, options, {makeWorker}); }",
+         "runSolver: WaffleSolverClient;",
          "function runLocally(worker) { worker.onmessage = receive; }"),
-        ("BR01", "app/packages/thermal/thermal.js", "return WafflePDN.runSolver(j, options, {transfers(plain) { return plain.q.map(a => a.buffer); }});",
+        ("BR01", "app/packages/thermal/thermal.js", "return WaffleCopperSolver.runSolver(j, options, {transfers(plain) { return plain.q.map(a => a.buffer); }});",
          "function useLocalWorker(active) { active.onerror = fail; }"),
-        ("BR01", "app/packages/thermal/thermal-worker.js", "WafflePDNServe(self, WaffleThermalCore(WafflePDNCore()));",
+        ("BR01", "app/packages/thermal/thermal-worker.js", "WaffleSolverServe(self, WaffleThermalCore(WaffleCopperRasterCore()));",
          "function WaffleThermalServe(scope) { scope.onmessage = receive; }"),
         ("MH04", "app/packages/drc/drc-markers.js", 'P.hoverStatus("drc", busy(host) ? null : statusText(item, "mm"));',
          'function writeStatus(text) { document.querySelector(".status-drc-hover").textContent = text; }'),

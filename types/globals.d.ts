@@ -551,6 +551,7 @@ declare var WaffleConnectivityLive: WaffleGen<"WaffleConnectivityLive">; // app/
 declare var WaffleConnectorGen: WaffleGen<"WaffleConnectorGen">; // app/connector-gen.js
 declare var WaffleConstraints: WaffleGen<"WaffleConstraints">; // app/constraints.js
 declare var WaffleContextMenu: WaffleGen<"WaffleContextMenu">; // app/context-menu.js
+declare var WaffleCopperSolver: WaffleGen<"WaffleCopperSolver">; // app/shared/geometry-graphics/copper-solver.js
 declare var WaffleCreepage: WaffleGen<"WaffleCreepage">; // app/creepage.js
 declare var WaffleCrossProbe: WaffleGen<"WaffleCrossProbe">; // app/crossprobe.js
 declare var WaffleDesignatorPlan: WaffleGen<"WaffleDesignatorPlan">; // app/designator-plan.js
@@ -1042,8 +1043,10 @@ declare var CFB: {
 declare function importScripts(...urls: string[]): void;
 /** Solver workers: function declarations the worker scripts load with importScripts (field-solver.js, pdn.js). */
 declare function WaffleFieldSolverServe(scope: any, api: any): void;
-declare function WafflePDNCore(): any;
-declare function WafflePDNServe(scope: any, core: any): void;
+declare function WaffleCopperRasterCore(): any;
+declare function WaffleSolverServe(scope: any, core: any): void;
+declare function WaffleSolverClient(job: any, options: any, adapt: any): { promise: Promise<any>; cancel: () => void };
+declare function WafflePDNCore(cu?: any): any;
 /** JavaScriptCore's shell clock (tests under scripts/test-jsc.sh), in seconds. */
 declare function preciseTime(): number;
 

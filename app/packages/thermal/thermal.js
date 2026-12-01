@@ -1,4 +1,7 @@
 "use strict";
+if (!globalThis.WaffleCopperSolver && typeof require === "function") require("../../shared/geometry-graphics/copper-solver.js");
+// Pad and via lands, and the PDN's own losses, still come from the PDN module.
+if (!globalThis.WafflePDN && typeof require === "function") require("../pdn/pdn.js");
 // Temperature Rise Map (Tools › Thermal › Temperature Rise Map…): a steady-state estimate of the
 // board's temperature rise above ambient, per copper layer, from component power and the PDN
 // Analyzer's I²R losses. It is a SIMPLE MODEL: read "Model" and "Not modelled" before using a number.
@@ -231,9 +234,9 @@ globalThis.WaffleThermal = (() => {
   const r2 = v => fin(v) ? Math.round(v * 100) / 100 + 0 : v;
   const r4 = v => fin(v) ? Math.round(v * 1e4) / 1e4 + 0 : v;
   const own = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
-  const pdnCore = () => globalThis.WafflePDN?.core || (globalThis.WafflePDNCore ? WafflePDNCore() : null);
+  const pdnCore = () => globalThis.WaffleCopperSolver?.core || (globalThis.WaffleCopperRasterCore ? WaffleCopperRasterCore() : null);
   let coreInst = null;
-  const core = () => coreInst || (coreInst = WaffleThermalCore(pdnCore() || (() => { throw Error("The thermal solver needs the PDN Analyzer module (pdn.js)."); })()));
+  const core = () => coreInst || (coreInst = WaffleThermalCore(pdnCore() || (() => { throw Error("The thermal solver needs the shared copper solver module (copper-solver.js)."); })()));
 
   // ---------------------------------------------------------------- setup (doc.thermal)
   function normSink(s, i) {
@@ -278,7 +281,7 @@ globalThis.WaffleThermal = (() => {
     let list = null;
     try { list = S?.get ? S.get(doc, defs).layers : null; } catch { list = null; }
     if (!list) {
-      const cu = (globalThis.WafflePDN?.copperStack?.(doc, defs)) || [{key: "Top", t: .035}, {key: "Bottom", t: .035}];
+      const cu = (globalThis.WaffleCopperSolver?.copperStack?.(doc, defs)) || [{key: "Top", t: .035}, {key: "Bottom", t: .035}];
       list = [];
       cu.forEach((l, i) => { if (i) list.push({type: "Dielectric", material: "FR-4", thickness: 1.5 / (cu.length - 1)}); list.push({type: "Signal", key: l.key, thickness: l.t}); });
     }
@@ -463,8 +466,8 @@ globalThis.WaffleThermal = (() => {
   }
   // PDN result -> I²R per thermal cell; scaled so the total equals the PDN's power. Returns W.
   function depositPDN(res, q, G, index, doc, defs) {
-    const P = globalThis.WafflePDN, rho = res.rho ?? P?.rhoAt?.(res.meta?.temperature ?? 25) ?? globalThis.WaffleElectricalMaterial.RHO20;
-    const cu = P?.copperStack ? P.copperStack(doc, defs) : [];
+    const P = globalThis.WafflePDN, CS = globalThis.WaffleCopperSolver, rho = res.rho ?? P?.rhoAt?.(res.meta?.temperature ?? 25) ?? globalThis.WaffleElectricalMaterial.RHO20;
+    const cu = CS?.copperStack ? CS.copperStack(doc, defs) : [];
     const tOf = k => cu.find(l => l.key === k)?.t || .035;
     const tmp = new Map(), {x0, y0, nx, ny, h} = G;
     const at = (l, x, y, w) => {
@@ -502,11 +505,11 @@ globalThis.WaffleThermal = (() => {
   try { scriptURL = globalThis.document?.currentScript?.src || null; } catch { scriptURL = null; }
   let workerBroken = false;
   function makeWorker() {
-    const pdn = globalThis.WafflePDN;
-    if (workerBroken || typeof Worker !== "function" || !pdn) return null;
+    const cs = globalThis.WaffleCopperSolver;
+    if (workerBroken || typeof Worker !== "function" || !cs) return null;
     try {
       if (typeof Blob === "function" && typeof URL?.createObjectURL === "function") {
-        const src = '"use strict";\n' + pdn.coreFactory.toString() + "\n" + WaffleThermalCore.toString() + "\n" + pdn.serve.toString() + "\nWafflePDNServe(self, WaffleThermalCore(WafflePDNCore()));\n";
+        const src = '"use strict";\n' + cs.coreFactory.toString() + "\n" + WaffleThermalCore.toString() + "\n" + cs.serve.toString() + "\nWaffleSolverServe(self, WaffleThermalCore(WaffleCopperRasterCore()));\n";
         const worker = WaffleWorkerPool.blobWorker(src);
         if (worker) return worker;
       }
@@ -516,7 +519,7 @@ globalThis.WaffleThermal = (() => {
   }
   // Off the UI thread: {promise, cancel}. Without a worker, one solve after the current frame.
   function run(j, options) {
-    return globalThis.WafflePDN.runSolver(j, options, {
+    return globalThis.WaffleCopperSolver.runSolver(j, options, {
       compute: (job, onProgress) => core().compute(job, onProgress),
       makeWorker, markBroken() { workerBroken = true; },
       transfers(plain) { return plain.q.map(a => a.buffer); },
@@ -628,8 +631,8 @@ globalThis.WaffleThermal = (() => {
   const RAMP_LIGHT = [[253, 236, 222], [252, 214, 186], [249, 186, 145], [244, 155, 103], [235, 122, 65], [216, 92, 36], [184, 69, 22], [147, 52, 15], [110, 38, 10]];
   const RAMP_DARK = [[70, 30, 12], [104, 42, 14], [140, 55, 17], [178, 70, 22], [214, 92, 36], [236, 124, 66], [246, 160, 110], [251, 197, 160], [254, 230, 210]];
   // Same interpolation and legend as PDN. A missing dark argument stays on the dark theme; a provided falsy value selects light.
-  const lightRamp = globalThis.WafflePDN.paletteRamp(RAMP_LIGHT);
-  const darkRamp = globalThis.WafflePDN.paletteRamp(RAMP_DARK);
+  const lightRamp = globalThis.WaffleCopperSolver.paletteRamp(RAMP_LIGHT);
+  const darkRamp = globalThis.WaffleCopperSolver.paletteRamp(RAMP_DARK);
   const palette = (dark = true) => dark ? darkRamp : lightRamp;
   const ramp = (t, dark) => palette(dark).ramp(t);
   const rgb = (t, dark) => palette(dark).rgb(t);

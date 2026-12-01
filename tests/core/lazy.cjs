@@ -70,6 +70,10 @@ assert.equal(L.forAction("select", "pcb"), null);
 // Design Review's Board connectivity dialog reads the solver's result (ctx.connections), so it loads the solver.
 assert.ok(L.files("WaffleDesignReview").includes("packages/connectivity/connectivity.js"), "Design Review loads the connectivity solver");
 
+// The temperature map takes pad and via lands from the PDN module, and both it and the current
+// capacity check add the PDN's own currents, so each loads it.
+for (const m of ["WaffleThermal", "WaffleIPC2152"]) assert.ok(L.files(m).includes("packages/pdn/pdn.js"), m + " loads the PDN module");
+
 // Eager modules must not capture a lazy global when they load (it would stay undefined).
 const lazyGlobals = new Set(L.modules().concat(["WaffleDiffPair", "WaffleFanout", "WaffleAPI", "WaffleScripting", "WaffleBOMOptimiser", "WaffleSCH", "WafflePCB", "WaffleSourceFile", "CFB"]));
 // These reads match the pattern but run inside a function body or are refreshed after load.
