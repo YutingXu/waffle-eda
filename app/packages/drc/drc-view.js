@@ -145,8 +145,26 @@ globalThis.WaffleDRCView = (() => {
       byNumber.set(numbers[k], kept);
       return kept;
     }));
-    identities.set(d, {worker:checked.worker, byNumber});
+    identities.set(d, {worker:checked.worker, mark:checked.mark, byNumber});
     return out;
+  }
+  // An online reply leaves out the findings of the reply the request named (have), which the editor
+  // still holds by number: put them back, so every reader sees whole lists. Null when they are not
+  // the ones held (the caller then asks for every finding).
+  function whole(d, checked, have) {
+    if (!checked.partial) return checked;
+    const held = identities.get(d);
+    if (!held || have == null || held.mark !== have || held.worker !== checked.worker) return null;
+    let complete = true;
+    const fill = (fresh, numbers) => {
+      if (!fresh || !numbers) return fresh;
+      let k = 0;
+      const list = Array.from(numbers, n => held.byNumber.get(n) ?? fresh[k++]);
+      if (k !== fresh.length || list.includes(undefined)) complete = false;
+      return list;
+    };
+    const violations = fill(checked.violations, checked.serials), pours = fill(checked.pours, checked.pourSerials);
+    return complete ? {...checked, violations, pours, partial:false} : null;
   }
   function clearPublished(id) {
     for (const source of ["drc", "drc-waived", "drc-net"]) globalThis.WaffleChecks?.clear?.(id, source);
@@ -227,8 +245,10 @@ globalThis.WaffleDRCView = (() => {
         ...(d.drcWaivers?.length ? ["WaffleDRCWaivers"] : [])].filter(name => !globalThis[name]);
       if (modules.length) await WaffleLazy.need(modules);
       const version = boardVersion(d), session = sessionFor(d);
-      return WaffleLivePourClient.check(d,host.defs(),project,still,
-        {operation,version,outer:boardOuter(version,key),budget,keep:session.keep,...options},session);
+      const ask = have => WaffleLivePourClient.check(d,host.defs(),project,still,
+        {operation,version,outer:boardOuter(version,key),budget,keep:session.keep,have,...options},session);
+      const have = operation === "online" ? identities.get(d)?.mark : undefined, checked = await ask(have);
+      return whole(d, checked, have) ?? ask();
     };
     return job.promise = run().finally(() => {if (state.job === job) state.job = null;});
   }

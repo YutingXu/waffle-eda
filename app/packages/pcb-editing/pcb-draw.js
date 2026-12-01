@@ -403,6 +403,52 @@ globalThis.WafflePCBDraw = (() => {
     const u = unit([best.pb[0] - best.pa[0], best.pb[1] - best.pa[1]]);
     return {d, pa: P([best.pa[0] + u[0] * (a.r || 0), best.pa[1] + u[1] * (a.r || 0)]), pb: P([best.pb[0] - u[0] * (b.r || 0), best.pb[1] - u[1] * (b.r || 0)])};
   }
+  // Edges by position, for a feature with many of them: query(box) returns the edges whose own box
+  // meets the box, in their original order.
+  function edgeGrid(edges) {
+    const n = edges.length, boxes = new Float64Array(4 * n);
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, finite = true;
+    for (let k = 0; k < n; k++) {
+      const [p, q] = edges[k], a = Math.min(p[0], q[0]), b = Math.min(p[1], q[1]), c = Math.max(p[0], q[0]), d = Math.max(p[1], q[1]);
+      boxes[4 * k] = a; boxes[4 * k + 1] = b; boxes[4 * k + 2] = c; boxes[4 * k + 3] = d;
+      if (!Number.isFinite(a + b + c + d)) finite = false;
+      if (a < x0) x0 = a; if (b < y0) y0 = b; if (c > x1) x1 = c; if (d > y1) y1 = d;
+    }
+    const side = Math.max(1, Math.min(1024, Math.ceil(Math.sqrt(n)))), cw = (x1 - x0) / side, ch = (y1 - y0) / side;
+    // Coordinates the grid cannot step through (non-finite, or no extent) leave every edge in the scan.
+    if (!finite || !(cw > 0) || !(ch > 0) || !Number.isFinite(cw) || !Number.isFinite(ch)) return {query: () => edges};
+    const cx = v => Math.max(0, Math.min(side - 1, Math.floor((v - x0) / cw))), cy = v => Math.max(0, Math.min(side - 1, Math.floor((v - y0) / ch)));
+    const cells = new Map(), wide = [];
+    for (let k = 0; k < n; k++) {
+      const i0 = cx(boxes[4 * k]), j0 = cy(boxes[4 * k + 1]), i1 = cx(boxes[4 * k + 2]), j1 = cy(boxes[4 * k + 3]);
+      if (!(i0 <= i1 && j0 <= j1) || (i1 - i0 + 1) * (j1 - j0 + 1) > 64) { wide.push(k); continue; }
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const key = j * side + i; let c = cells.get(key);
+        if (!c) cells.set(key, c = []);
+        c.push(k);
+      }
+    }
+    const seen = new Uint32Array(n);
+    let stamp = 0;
+    function query(q) {
+      if (!(q[0] <= q[2] && q[1] <= q[3]) || !Number.isFinite(q[0] + q[1] + q[2] + q[3])) return edges;
+      if (++stamp === 0xffffffff) { seen.fill(0); stamp = 1; }
+      const hits = [], take = k => {
+        if (seen[k] === stamp) return;
+        seen[k] = stamp;
+        if (boxes[4 * k] <= q[2] && boxes[4 * k + 2] >= q[0] && boxes[4 * k + 1] <= q[3] && boxes[4 * k + 3] >= q[1]) hits.push(k);
+      };
+      if (q[2] >= x0 && q[0] <= x1 && q[3] >= y0 && q[1] <= y1) {
+        const i0 = cx(q[0]), j0 = cy(q[1]), i1 = cx(q[2]), j1 = cy(q[3]);
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const c = cells.get(j * side + i); if (c) for (const k of c) take(k); }
+      }
+      for (const k of wide) take(k);
+      if (hits.length === n) return edges;
+      hits.sort((a, b) => a - b);
+      return hits.map(k => edges[k]);
+    }
+    return {query};
+  }
   function featureBox(f) {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const p of f.pts) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); }
@@ -539,6 +585,18 @@ globalThis.WafflePCBDraw = (() => {
       globalThis.WaffleSpatial?.create(keeps, x => x.box);
     const bounds = f => f.box ??= featureBox(f);
     const edges = f => f.edges ??= segmentsOf(f);
+    // A poured region has thousands of edges and most keep-outs are nowhere near most of them. Only an
+    // edge within touching distance of the keep-out can decide a hit, and when there is a hit the closest
+    // pair is among those edges, in the same order: the answer is featureGap's for every touching pair.
+    const touching = (f, x) => {
+      const all = edges(f);
+      if (all.length < 64) return featureGap(f, x.f, edges);
+      const m = (f.r || 0) + 1e-3, near = (f.edgeGrid ??= edgeGrid(all)).query([x.box[0] - m, x.box[1] - m, x.box[2] + m, x.box[3] + m]);
+      if (near.length === all.length) return featureGap(f, x.f, edges);
+      if (near.length) return featureGap(f, x.f, g => g === f ? near : edges(g));
+      const inner = within(x.f.pts[0], f) ? x.f.pts[0] : within(f.pts[0], x.f) ? f.pts[0] : null;
+      return inner && {d: 0, pa: inner, pb: inner, overlap: true};
+    };
     const out = [], cap = o.limit ?? 500;
     for (const i of doc.items) {
       if (isKeepout(i) || i.dimension || !["track", "via", "pad", "part", "graphic", "polygon"].includes(i.kind)) continue;
@@ -563,7 +621,7 @@ globalThis.WafflePCBDraw = (() => {
           if (!A().keepoutBlocks(x.k,f.restriction || restriction) || !layersMeet(f.layers, x.layers)) continue;
           const b = bounds(f);
           if (b[0] > x.box[2] || b[2] < x.box[0] || b[1] > x.box[3] || b[3] < x.box[1]) continue;
-          const g = featureGap(f, x.f, edges); if (g.d <= 1e-6) { hit = g; break; }
+          const g = touching(f, x); if (g && g.d <= 1e-6) { hit = g; break; }
         }
         if (!hit) continue;
         const what = i.kind === "part" ? (i.ref || "Component") + " pad" : i.kind === "polygon" ? "Poured copper" : LABEL[i.kind] || i.kind;

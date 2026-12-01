@@ -155,6 +155,7 @@ async function warmWorker(page) {
         const reply = e => {
           if (e.data.type !== "result" || e.data.id !== data.id) return;
           call.mode = e.data.result?.mode;
+          call.partial = e.data.result?.partial; call.sent = e.data.result?.violations?.length; call.all = e.data.result?.serials?.length;
           this.removeEventListener("message", reply);
         };
         this.addEventListener("message", reply);
@@ -239,6 +240,9 @@ async function warmWorker(page) {
     assert.ok(online.length >= 8 && online.every(c => c.incremental), "every online check used the mirror");
     assert.ok(online.every(c => c.mode == null || c.mode === "incremental" || c.mode === "none"),
       "every completed online check was incremental: " + JSON.stringify(online));
+    // A reply leaves out the findings the editor holds from the reply it named.
+    const partial = online.filter(c => c.partial);
+    assert.ok(partial.length >= 4 && partial.some(c => c.all > 0 && c.sent < c.all), "online replies carry only new findings: " + JSON.stringify(online));
   } finally {await page.evaluate(() => warm.restore());}
 }
 

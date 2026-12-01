@@ -393,8 +393,16 @@ globalThis.WaffleDRCOnline = (() => {
         state = null;return local;
       }
       const compiled = batchOptions?.compiled ?? R().compiled(doc,{rules,defs,project});
-      const index = indexBoard(doc, boundsOf(doc,defs,project,geometry), !!geometry || batchOptions?.ordered);
-      state = {rulesSig:JSON.stringify(rules), rulesObj:rules, lib:defs, compiled, ...dependencies(doc, defs, rules, {outer,library,pours,project}),
+      const deps = dependencies(doc, defs, rules, {outer,library,pours,project});
+      // An engine that already follows this board at this journal position holds its item extents, and
+      // the spatial index over them: a Manual DRC of a checked board keeps both instead of resolving
+      // every object again. Poured polygons follow their copper (repoured), as after a refill.
+      const held = state && !geometry && batchOptions?.ordered && state.doc === doc && state.boxes && !state.sigs && !state.revision &&
+        at != null && state.at === at && state.floor === floor && state.geometry === deps.geometry && state.defs === deps.defs &&
+        !state.pending?.length ? state.boxes : null;
+      if (held) repoured(doc, held);
+      const index = held ? {sigs:null, boxes:held} : indexBoard(doc, boundsOf(doc,defs,project,geometry), !!geometry || batchOptions?.ordered);
+      state = {rulesSig:JSON.stringify(rules), rulesObj:rules, lib:defs, compiled, ...deps,
         ...index, violations:local, at, revision:geometry?.revision, floor, certs:null, print:outerPrint(doc,project)};
       return state.violations;
     }
