@@ -158,6 +158,23 @@ const vertices=t=>[...t.matchAll(/X(-?\d+)Y(-?\d+)D0[12]/g)].map(m=>[+m[1]/1e6,+
   // Overrides equal to the separation change nothing.
   const same=P.layout(p,{...d,panel:{...d.panel,cuts:{"x:0":"mousebite"},separation:"mousebite"}}),plainG=P.layout(p,{...d,panel:{...d.panel,cuts:undefined}});
   assert.equal(JSON.stringify({...same,params:null}),JSON.stringify({...plainG,params:null}));
+  // The effective cut of a gap is cuts[key] ?? separation: every gap scored through cuts is the V-score panel, every
+  // gap routed through cuts the mouse-bite panel, file for file.
+  const gaps={"x:0":1,"x:1":1,"y:0":1,"y:1":1,"rail:top":1,"rail:bottom":1,"rail:left":1,"rail:right":1},rails4={top:true,bottom:true,left:true,right:true,width:5};
+  const files=o=>{const p=WaffleParts.example();rectangular(boardOf(p));const pd=P.create(p,{board:boardOf(p).id,rows:3,cols:3,rails:rails4,...o});pd.id="pn";p.documents.push(pd);
+    return Object.fromEntries(P.build(p,pd,{date}).files.map(f=>[f.name,text(f.content)]));};
+  for(const [cut,other] of [["vscore","mousebite"],["mousebite","vscore"]]){
+    const viaCuts=files({separation:other,cuts:Object.fromEntries(Object.keys(gaps).map(k=>[k,cut]))}),plainFiles=files({separation:cut});
+    assert.deepEqual(Object.keys(viaCuts),Object.keys(plainFiles));
+    for(const k of Object.keys(plainFiles))assert.equal(viaCuts[k],plainFiles[k],cut+" through cuts: "+k);
+  }
+  const scoredDesc=Object.entries(files({cuts:Object.fromEntries(Object.keys(gaps).map(k=>[k,"vscore"]))})).find(([k])=>/-Panel\.txt$/.test(k))[1];
+  assert.match(scoredDesc,/Separation: V-score \(lines/);
+  {
+    const q=withPanel({rows:2,cols:2,rails:rails4,cuts:Object.fromEntries(["x:0","y:0","rail:top","rail:bottom","rail:left","rail:right"].map(k=>[k,"vscore"]))});rectangular(q.b);
+    assert.equal(q.d.panel.spacing,0,"boards abut by default when every gap is scored");
+    assert.match(P.orderNotes(q.p,q.d,{date}).text,/mm, V-score, 5 mm rails/);
+  }
   // A scored gap beside a board that is not rectangular is refused (the sample board has chamfered corners).
   const q=withPanel({rows:2,cols:2,cuts:{"y:0":"vscore"}});
   const e=P.check(q.p,q.d).items.find(i=>i.code==="vscore-shape");

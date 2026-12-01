@@ -72,6 +72,13 @@ globalThis.WafflePanel = (() => {
   const KNOWN = new Set(["version", "board", "rows", "cols", "spacing", "spacingY", "rotation", "alternate", "separation", "rails", "tabs", "fiducials", "tooling",
     "text", "cells", "fabProfile", "thieving", "mill", "preset", "cuts"]);
   const GAP_KEY = /^(?:(x|y):(0|[1-9]\d*)|rail:(top|bottom|left|right))$/;
+  // The gaps of a panel ("x:n" between columns, "y:n" between rows, "rail:<side>" to each rail) and
+  // the effective cut of one: cuts[key] ?? separation. Layout, checks and notes all derive from these.
+  const gapKeysOf = P => [...Array.from({length: P.cols - 1}, (_, n) => "x:" + n), ...Array.from({length: P.rows - 1}, (_, n) => "y:" + n),
+    ...(P.rails.width > 0 ? ["left", "right", "top", "bottom"].filter(s => P.rails[s]).map(s => "rail:" + s) : [])];
+  const cutOf = (P, key) => (key != null && P.cuts?.[key]) || P.separation;
+  // Every gap V-scored (a panel without gaps: its separation).
+  const allScored = P => { const keys = gapKeysOf(P); return keys.length ? keys.every(k => cutOf(P, k) === "vscore") : P.separation === "vscore"; };
 
   // Presets: a fab-ready starting point in one click. Each sets the separation, frame and features;
   // rows and columns only where the name says so. Applying one keeps the board, the cells and the name.
@@ -107,21 +114,20 @@ globalThis.WafflePanel = (() => {
     // A separation or alternation a newer Waffle wrote is kept as written (drawn as mouse-bites / not alternated).
     const other = v => typeof v === "string" && v.length <= 32 && /^[a-z][\w-]*$/.test(v);
     out.separation = p.separation === "vscore" ? "vscore" : p.separation !== "mousebite" && other(p.separation) ? p.separation : "mousebite";
-    out.spacing = r4(clamp(p.spacing, 0, 50, out.separation === "vscore" ? 0 : d.spacing));
+    const cuts = {}, r = plain(p.rails) ? p.rails : {};
+    for (const [k, v] of Object.entries(plain(p.cuts) ? p.cuts : {})) {
+      const m = GAP_KEY.exec(k);
+      if (m && !(m[1] && +m[2] >= (m[1] === "x" ? out.cols : out.rows) - 1) && (v === "vscore" || v === "mousebite" || other(v))) cuts[k] = v;
+    }
+    const rails = {top: r.top ?? d.rails.top, bottom: r.bottom ?? d.rails.bottom, left: r.left ?? d.rails.left, right: r.right ?? d.rails.right, width: r4(clamp(r.width, 0, 50, d.rails.width))};
+    for (const k of ["top", "bottom", "left", "right"]) rails[k] = rails[k] === true;
+    // Boards abut by default when every gap is V-scored.
+    out.spacing = r4(clamp(p.spacing, 0, 50, allScored({...out, rails, cuts}) ? 0 : d.spacing));
     if (p.spacingY != null && fin(+p.spacingY)) { const y = r4(clamp(p.spacingY, 0, 50, out.spacing)); if (y !== out.spacing) out.spacingY = y; }
     out.rotation = quarter(p.rotation);
-    if (plain(p.cuts)) {
-      const cuts = {};
-      for (const [k, v] of Object.entries(p.cuts)) {
-        const m = GAP_KEY.exec(k);
-        if (m && !(m[1] && +m[2] >= (m[1] === "x" ? out.cols : out.rows) - 1) && (v === "vscore" || v === "mousebite" || other(v))) cuts[k] = v;
-      }
-      if (Object.keys(cuts).length) out.cuts = cuts;
-    }
+    if (Object.keys(cuts).length) out.cuts = cuts;
     if ((ALTERNATE.includes(p.alternate) || other(p.alternate)) && p.alternate !== "none") out.alternate = p.alternate;
-    const r = plain(p.rails) ? p.rails : {};
-    out.rails = {top: r.top ?? d.rails.top, bottom: r.bottom ?? d.rails.bottom, left: r.left ?? d.rails.left, right: r.right ?? d.rails.right, width: r4(clamp(r.width, 0, 50, d.rails.width))};
-    for (const k of ["top", "bottom", "left", "right"]) out.rails[k] = out.rails[k] === true;
+    out.rails = rails;
     const t = plain(p.tabs) ? p.tabs : {};
     out.tabs = {width: r4(clamp(t.width, .3, 50, d.tabs.width)), perEdge: Math.round(clamp(t.perEdge, 0, 12, d.tabs.perEdge)),
       hole: r4(clamp(t.hole, 0, 3, d.tabs.hole)), pitch: r4(clamp(t.pitch, .1, 10, d.tabs.pitch)), offset: r4(clamp(t.offset, -2, 2, d.tabs.offset))};
@@ -393,7 +399,7 @@ globalThis.WafflePanel = (() => {
       return infos.get(id);
     };
     if (!info(P.board)) warnings.push("The panel's board is not in the project.");
-    const vs = P.separation === "vscore", gx = P.spacing, gy = P.spacingY ?? P.spacing, g = Math.min(gx, gy);
+    const vs = allScored(P), gx = P.spacing, gy = P.spacingY ?? P.spacing, g = Math.min(gx, gy);
     const rgx = vs ? 0 : Math.max(gx, 0), rgy = vs ? 0 : Math.max(gy, 0), rg = Math.min(rgx, rgy);
     const turn180 = (r, c) => (P.alternate === "rows" && r % 2 === 1) || (P.alternate === "cols" && c % 2 === 1) || (P.alternate === "both" && (r + c) % 2 === 1) ? 180 : 0;
     const cells = [];
@@ -409,13 +415,14 @@ globalThis.WafflePanel = (() => {
     for (const x of cells) { colW[x.c] = Math.max(colW[x.c], x.w); rowH[x.r] = Math.max(rowH[x.r], x.h); }
     const R = P.rails, rw = R.width > 0 ? R.width : 0;
     const has = s => R[s] && rw > 0;
-    // Separation per gap (P.cuts, else P.separation). The gap a board side faces: "x:n", "y:n", "rail:<side>" or null (the panel edge).
-    const scored = key => ((key != null && P.cuts?.[key]) || P.separation) === "vscore";
-    const gapKeys = [...colW.slice(1).map((_, n) => "x:" + n), ...rowH.slice(1).map((_, n) => "y:" + n), ...SIDES.filter(has).map(s => "rail:" + s)];
+    // The effective cut of each gap (cutOf). The gap a board side faces: "x:n", "y:n", "rail:<side>" or null (the panel
+    // edge, scored only when every gap is). vs: every gap scored.
+    const scored = key => cutOf(P, key) === "vscore";
+    const gapKeys = gapKeysOf(P);
     const kinds = gapKeys.length ? gapKeys.map(scored) : [vs], anyV = kinds.includes(true), anyRouted = kinds.includes(false), mixed = anyV && anyRouted;
     const face = (i, side) => side === "left" ? (i.col > 0 ? "x:" + (i.col - 1) : has("left") ? "rail:left" : null) : side === "right" ? (i.col < P.cols - 1 ? "x:" + i.col : has("right") ? "rail:right" : null)
       : side === "top" ? (i.row > 0 ? "y:" + (i.row - 1) : has("top") ? "rail:top" : null) : i.row < P.rows - 1 ? "y:" + i.row : has("bottom") ? "rail:bottom" : null;
-    const vEdge = (i, side, key = face(i, side)) => key == null ? vs && !anyRouted : scored(key);
+    const vEdge = (i, side, key = face(i, side)) => key == null ? vs : scored(key);
     // A V-score gap is 0 wide beside routed gaps; a panel scored throughout keeps its spacing (two lines per gap).
     const width = key => key[0] === "r" ? (scored(key) ? 0 : Math.max(key === "rail:left" || key === "rail:right" ? gx : gy, 0)) : mixed && scored(key) ? 0 : key[0] === "x" ? gx : gy;
     const ox = has("left") ? rw + width("rail:left") : 0, oy = has("top") ? rw + width("rail:top") : 0;
@@ -569,7 +576,21 @@ globalThis.WafflePanel = (() => {
       cutouts.push(WaffleBoardShape.placeContour(c, i.T, i.rotation, i.mirror));
     return {params: P, W, H, instances, rails, tabs, bites, fiducials, tooling, texts, vlines, skipped, warnings, errors, thieving,
       profile: {outer: traced.outer, holes: traced.holes, cutouts, segs}, vscore: vs, spacing: g, spacingX: gx, spacingY: gy, railGap: rg, colX, rowY, colW, rowH,
-      gaps: gapKeys.map(key => ({key, cut: scored(key) ? "vscore" : "mousebite", width: width(key)})), scored: anyV, routed: anyRouted, mixed};
+      gaps: gapKeys.map(key => ({key, cut: scored(key) ? "vscore" : "mousebite", width: width(key)})), scored: anyV, routed: anyRouted, mixed,
+      edgeCut: (i, side) => vEdge(i, side) ? "vscore" : "mousebite"};
+  }
+  // How each side of a board's outline box (board coordinates: top is min Y) is separated in a panel,
+  // over every instance of the board: {top, right, bottom, left} → ["vscore"] | ["mousebite"] | both.
+  function boardEdges(project, ref, boardId) {
+    const G = layout(project, panelOf(project, ref)), out = {top: new Set(), right: new Set(), bottom: new Set(), left: new Set()};
+    for (const i of G.instances) if (i.board.id === boardId) {
+      const b = i.info.box, mid = {top: [(b[0] + b[2]) / 2, b[1]], right: [b[2], (b[1] + b[3]) / 2], bottom: [(b[0] + b[2]) / 2, b[3]], left: [b[0], (b[1] + b[3]) / 2]};
+      for (const [side, m] of Object.entries(mid)) {
+        const q = i.T(m), d = {left: Math.abs(q[0] - i.box[0]), right: Math.abs(q[0] - i.box[2]), top: Math.abs(q[1] - i.box[1]), bottom: Math.abs(q[1] - i.box[3])};
+        out[side].add(G.edgeCut(i, SIDES.reduce((x, y) => d[y] < d[x] ? y : x)));
+      }
+    }
+    return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, [...v]]));
   }
   // "x:0" -> "gap between columns 1 and 2" (1-based, as the dialog and the notes count).
   const gapName = key => { const m = GAP_KEY.exec(key); return !m ? key : m[3] ? "gap to the " + m[3] + " rail" : "gap between " + (m[1] === "x" ? "columns " : "rows ") + (+m[2] + 1) + " and " + (+m[2] + 2); };
@@ -826,7 +847,7 @@ globalThis.WafflePanel = (() => {
   }
   function describe(G, name) {
     const P = G.params, L = ["Panel " + name, "Size: " + r4(G.W) + " x " + r4(G.H) + " mm", "Array: " + P.rows + " rows x " + P.cols + " columns, " + G.instances.length + " boards",
-      "Separation: " + (G.mixed ? "V-score and " : "") + (G.vscore && !G.mixed ? "V-score (lines on Mechanical 2 / GM2)" : "tab routing with mouse bites (" + G.tabs.length + " tabs, " + G.bites.length + " NPTH holes " + P.tabs.hole + " mm at " + P.tabs.pitch + " mm pitch)"),
+      "Separation: " + (G.mixed ? "V-score and " : "") + (!G.routed ? "V-score (lines on Mechanical 2 / GM2)" : "tab routing with mouse bites (" + G.tabs.length + " tabs, " + G.bites.length + " NPTH holes " + P.tabs.hole + " mm at " + P.tabs.pitch + " mm pitch)"),
       ...(G.mixed ? ["  V-score (lines on Mechanical 2 / GM2): " + gapList(G, "vscore"), "  Tab routing: " + gapList(G, "mousebite")] : []),
       "Board spacing: " + (G.spacingX === G.spacingY ? G.spacingX + " mm" : G.spacingX + " mm between columns, " + G.spacingY + " mm between rows") +
         (P.alternate ? "; every other " + (P.alternate === "both" ? "cell" : P.alternate === "rows" ? "row" : "column") + " turned 180 deg" : ""),
@@ -1420,7 +1441,7 @@ globalThis.WafflePanel = (() => {
     L.push("Board size:          " + f.size[0] + " x " + f.size[1] + " mm");
     if (panel) {
       const G = layout(project, panel, model.defs, options), P = G.params;
-      L.push("Delivery:            panel by customer, " + P.rows + " x " + P.cols + " (" + G.instances.length + " boards), " + r4(G.W) + " x " + r4(G.H) + " mm, " + (G.mixed ? "V-score and tab routing with mouse bites" : G.vscore ? "V-score" : "tab routing with mouse bites") +
+      L.push("Delivery:            panel by customer, " + P.rows + " x " + P.cols + " (" + G.instances.length + " boards), " + r4(G.W) + " x " + r4(G.H) + " mm, " + (G.mixed ? "V-score and tab routing with mouse bites" : !G.routed ? "V-score" : "tab routing with mouse bites") +
         (G.rails.length ? ", " + P.rails.width + " mm rails (" + G.rails.map(r => r.side).join(", ") + ")" : ", no rails") + (G.fiducials.length ? ", fiducials" : "") + (G.tooling.length ? ", tooling holes" : ""));
       if (G.mixed) L.push("V-scored gaps:       " + gapList(G, "vscore"), "Routed gaps:         " + gapList(G, "mousebite") + " (tabs with mouse bites)");
     } else L.push("Delivery:            single boards");
@@ -1518,5 +1539,5 @@ globalThis.WafflePanel = (() => {
   if (hasDOM()) install();
 
   return Object.freeze({VERSION, DEFAULTS, GENERIC, APPROX, VCUT, PRESETS, THIEVING, applyPreset, fillet, features, drawing, fitArray, headless, report, normalize, validate, create, layout, trace, prepare, analyse, build, describe, flatten, resolvedPlacement, definitionsFor, projectionOf, projectedItem, projectedChanges, bindGeometry, view, step,
-    check, orderNotes, facts, profileFor, open, inspect, panelOf, panelBoards: boardsOf, panelBom, expandRefs, routed, boardProblems});
+    check, orderNotes, facts, profileFor, open, inspect, panelOf, boardEdges, panelBoards: boardsOf, panelBom, expandRefs, routed, boardProblems});
 })();
