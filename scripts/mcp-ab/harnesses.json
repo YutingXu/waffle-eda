@@ -9,15 +9,15 @@
       "output": {"format": "json", "answer": "/result", "usage": {"turns": "/num_turns"}}
     },
     "claude": {
-      "verified": false,
-      "note": "Assumes claude -p --output-format json prints one object with result, num_turns, usage and total_cost_usd, and that --allowedTools mcp__waffle plus --disallowedTools keeps the agent on the waffle server.",
+      "verified": true,
+      "note": "Checked against Claude Code 2.1.330 (72 trials, 2026-12-01): -p with --output-format json prints one object with result, is_error, num_turns, usage and total_cost_usd; --allowedTools mcp__waffle with --strict-mcp-config keeps the agent on the waffle server.",
       "argv": ["claude", "-p", "{prompt}", "--mcp-config", "{mcp_config}", "--strict-mcp-config", "--output-format", "json",
                "--max-turns", "{max_turns}", "--allowedTools", "mcp__waffle",
                "--disallowedTools", "Bash,Edit,Write,Read,Glob,Grep,NotebookEdit,WebFetch,WebSearch,Task"],
       "mcp_config": {"path": "mcp.json", "content": {"mcpServers": {"waffle": {"type": "stdio", "command": "{proxy_command}", "args": "{proxy_args}"}}}},
       "output": {"format": "json", "answer": "/result", "error": "/is_error",
                  "usage": {"input_tokens": "/usage/input_tokens", "output_tokens": "/usage/output_tokens",
-                           "cache_read_tokens": "/usage/cache_read_input_tokens", "cost_usd": "/total_cost_usd", "turns": "/num_turns"}}
+                           "cache_read_tokens": "/usage/cache_read_input_tokens", "cache_write_tokens": "/usage/cache_creation_input_tokens", "cost_usd": "/total_cost_usd", "turns": "/num_turns"}}
     },
     "gemini": {
       "verified": false,

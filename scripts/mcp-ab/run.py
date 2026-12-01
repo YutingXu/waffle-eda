@@ -175,6 +175,7 @@ def run_trial(name, spec, arm, task, repeat, options, checker):
         status = "timeout"
     record.update(wall_s=round(time.monotonic() - started, 2), harness_exit=proc.returncode)
     (trial / "harness-stderr.txt").write_text(stderr or "", encoding="utf-8")
+    (trial / "harness-stdout.txt").write_text(stdout or "", encoding="utf-8")  # the harness's own record: model, turns, usage
     try:
         output = json.loads(stdout)
     except ValueError:
@@ -221,7 +222,7 @@ def summarise(records, out):
         "harness", "arm", "pass", "calls", "tools", "list B", "result B", "errors", "wall s", "tokens"))
     for (harness, arm), rows in groups.items():
         passed = sum(r["status"] == "pass" for r in rows)
-        tokens = mid([sum(r["usage"].get(k) or 0 for k in ("input_tokens", "output_tokens")) or None for r in rows])
+        tokens = mid([sum(v for k, v in r["usage"].items() if k.endswith("_tokens") and v) or None for r in rows])
         print("%-10s %-14s %7s %6s %8s %7s %9s %6d %7s %9s" % (
             harness, arm, "%d/%d" % (passed, len(rows)), show(mid([r["calls"] for r in rows])),
             show(mid([r["tool_list_count"] for r in rows])), show(mid([r["tool_list_bytes"] for r in rows])),
