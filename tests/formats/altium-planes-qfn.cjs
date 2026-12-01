@@ -36,5 +36,18 @@ const area = xy => { let a = 0; for (let i = 0; i < xy.length; i += 2) { const j
       assert.ok(Math.abs(area(rings[outer]) / area(stored[outer]) - 1) < .02, r.layer + " outline area at " + k + " px/mm");
     }
   }
+  // The layer's pullback (PLANE1PULLBACK) becomes the plane's board edge clearance. The split plane's
+  // outline already stands 0.5 mm inside the board edge, so the clearance cuts nothing more.
+  {
+    const pulled = WafflePCB.read("PlanesQfn.PcbDoc", null, text.replace("|LAYER39NEXT=32|", "|LAYER39NEXT=32|PLANE1PULLBACK=0.5mm|")).documents[0];
+    const back = pulled.items.find(i => i.powerPlane);
+    assert.equal(plane.boardClearance || 0, 0); assert.equal(back.boardClearance, .5);
+    P.apply(pulled, defs, {project});
+    const rings = b => b.pcbDrawing.pours.filter(r => r.polygon === b.items.find(i => i.powerPlane).id).map(r => L.contours(r).map(x => Array.from(x)));
+    // Same rings, vertex for vertex, within the edge obstacle's 20 nm safety margin.
+    const after = rings(pulled), before = rings(board);
+    assert.deepEqual(after.map(r => r.map(x => x.length)), before.map(r => r.map(x => x.length)));
+    assert.ok(after.every((r, i) => r.every((x, j) => x.every((v, k) => Math.abs(v - before[i][j][k]) < 1e-4))), "the pullback is not applied twice");
+  }
   console.log("PASS 4-layer Altium board: inner pour and split plane, rounded QFN pads, inner copper whole at every display level");
 })().catch(e => { console.error(e); process.exit(1); });

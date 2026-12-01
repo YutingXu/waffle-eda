@@ -663,6 +663,7 @@ globalThis.WaffleAltiumExport = (() => {
       const id = idOf(key), next = k < chain.length - 1 ? idOf(chain[k + 1]) : 0, layer = copper.find(l => l.key === key);
       board.push(["LAYER" + id + "NAME", text(layer?.name || (key === "Top" ? "Top Layer" : key === "Bottom" ? "Bottom Layer" : "Mid-Layer " + key.slice(6)))], ["LAYER" + id + "NEXT", next],
         ["LAYER" + id + "PREV", k ? idOf(chain[k - 1]) : 0], ["LAYER" + id + "MECHENABLED", "TRUE"], ["LAYER" + id + "COPTHICK", mil(layer?.thickness || .035)]);
+      if (planes.has(key)) board.push([planes.get(key) + "PULLBACK", mil(Math.max(0, ...planePours.filter(i => i.layer === key).map(i => +i.boardClearance || 0)))]);
       if (next) {
         const list = stack?.layers || [], a = list.indexOf(layer), b = list.findIndex(l => l.key === chain[k + 1]);
         const diel = a >= 0 && b > a ? list.slice(a + 1, b).filter(l => l.type === "Dielectric") : [];

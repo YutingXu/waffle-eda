@@ -477,3 +477,24 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.ok(zeroOut.content.split("\r\n").filter(l => /^\|RECORD=2\|/.test(l)).every(l => !l.includes("SWAPIDPIN=")), "re-export of SWAPIDPIN=0 omits SWAPIDPIN");
   console.log("PASS Altium SWAPIDPIN export and swapGroup import round trip");
 }
+
+// ------------------------------------------------------------------ plane pours made in Waffle
+// A plane pour with no Altium source plane exports as an internal plane on the next free PLANE<n>,
+// its board edge clearance as that plane's pullback; the import reads both back.
+{
+  const project = WaffleParts.example(), board = project.documents.find(d => d.kind === "pcb"), PP = WafflePolygonPour;
+  board.items.push(PP.make(board.outline.map(p => [...p]), {id: "native", net: "GND", layer: "Inner 1", boardClearance: .508, powerPlane: {}}));
+  board.items.push(PP.make(board.outline.map(p => [...p]), {id: "source", net: "VDD", layer: "Inner 2", powerPlane: {sourceLayer: "PLANE1"}}));
+  A.validate(project);
+  const out = X.exportBoard(project, board), fields = out.content.split("\r\n").find(l => l.startsWith("|RECORD=Board|"));
+  assert.match(fields, /\|LAYER40NAME=[^|]*\|LAYER40NEXT=39\|LAYER40PREV=1\|/, "the native plane takes the free PLANE2, ahead of PLANE1 in the stack");
+  assert.match(fields, /\|PLANE2PULLBACK=20mil\|/, "its edge clearance is the plane's pullback");
+  assert.match(fields, /\|PLANE1PULLBACK=0mil\|/, "the source plane keeps its number");
+  const polys = out.content.split("\r\n").filter(l => l.startsWith("|RECORD=Polygon|"));
+  assert.ok(polys.some(l => /\|LAYER=PLANE2\|POLYGONTYPE=Split Plane\|/.test(l)) && polys.some(l => /\|LAYER=PLANE1\|POLYGONTYPE=Split Plane\|/.test(l)), "both pours are split planes");
+  const {project: p2} = reimport(X.exportProject(project)), b2 = p2.documents.find(d => d.kind === "pcb");
+  const planes = b2.items.filter(i => i.powerPlane).map(i => [i.layer, i.net, i.powerPlane.sourceLayer, +(i.boardClearance || 0).toFixed(4)]).sort();
+  assert.deepEqual(planes, [["Inner 1", "GND", "PLANE2", .508], ["Inner 2", "VDD", "PLANE1", 0]], "the planes, their numbers and pullbacks come back");
+  assert.deepEqual(b2.stackup.layers.filter(l => /Signal|Plane/.test(l.type)).map(l => l.type), ["Signal", "Plane", "Plane", "Signal"]);
+  console.log("PASS Altium export of plane pours made in Waffle: free plane number and pullback round trip");
+}
