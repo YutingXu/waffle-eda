@@ -321,7 +321,9 @@ globalThis.WaffleFanout = (() => {
     const viaInPad = options.viaInPad ?? !!hdi;
     const micro = options.microvia !== false && hdi && hdi.top >= 1 && ctx.layers.length > 2 ? {diameter: hdi.microvia.diameter, drill: hdi.microvia.drill, from: ctx.layers[0], to: ctx.layers[1], ipc: hdi.microvia.ipc4761} : null;
     // Hole-to-hole gap between drilled holes (any net).
-    const h2h = (r => r?.gap)(ctx.rules.query("holeToHole", {})) ?? (ctx.rules.available ? 0.254 : 0);
+    const h2hRule = ctx.rules.query("holeToHole", {}) || {};
+    const h2h = h2hRule.gap ?? (ctx.rules.available ? 0.254 : 0);
+    const allowStacked = h2hRule.allowStackedMicrovias !== false;
     const holes = [];
     for (const i of doc.items) {
       if (i.kind === "via" && i.drill > 0) holes.push([i.x, i.y, i.drill / 2]);
@@ -341,8 +343,19 @@ globalThis.WaffleFanout = (() => {
     // HDI microvia chains (WaffleViaStack.hdi.chain): Top to `layer` through laser spans only.
     const HH = globalThis.WaffleViaStack?.hdi;
     const hdiRule = ctx.rules.query("hdiVias", {}) || {};
-    const maxStacked = Number.isInteger(hdiRule.maxStacked) ? hdiRule.maxStacked : 2, stagger = Number.isFinite(hdiRule.minStagger) && hdiRule.minStagger > 0 ? hdiRule.minStagger : 0.25;
-    const stackingOK = n => hdi?.stacking !== "staggered" && n <= maxStacked;
+    const maxStacked = Number.isInteger(hdiRule.maxStacked) ? hdiRule.maxStacked : 2;
+    const minStagger = Number.isFinite(hdiRule.minStagger) && hdiRule.minStagger > 0 ? hdiRule.minStagger : 0.25;
+    const stagger = Math.max(minStagger, micro && h2h > 0 ? h2h + micro.drill : 0);
+    const stackingOK = n => hdi?.stacking !== "staggered" && allowStacked && n <= maxStacked;
+    const stepPoint = (origin, d, target) => {
+      let s = target;
+      for (let k = 0; k < 4; k++) {
+        const q = [r7(origin[0] + d[0] * s), r7(origin[1] + d[1] * s)];
+        if (Math.hypot(q[0] - origin[0], q[1] - origin[1]) >= target) return q;
+        s += 2e-7;
+      }
+      return [r7(origin[0] + d[0] * s), r7(origin[1] + d[1] * s)];
+    };
     function microChain(layer) {
       if (!hdi || !micro || !HH?.chain || layer === ctx.layers[0]) return null;
       try { const list = HH.chain(doc, ctx.layers[0], layer, defs, {config: hdi}); return list?.length && list.every(sp => sp.laser) ? list : null; } catch { return null; }
@@ -350,8 +363,8 @@ globalThis.WaffleFanout = (() => {
     // Places a microvia chain from pad p: vias at `at` (stacked) or stepping `dir` by the stagger
     // pitch, joined by short tracks on the shared layers; all or nothing.
     function placeChain(p, list, at, dir, {inPad, stacked, comp}) {
-      const st = ctx.style(p.net), keys = hdi.keys, items = [], checks = [];
-      const pts = list.map((_, i) => stacked ? at : [at[0] + dir[0] * stagger * i, at[1] + dir[1] * stagger * i]);
+      const st = ctx.style(p.net), keys = hdi.keys, items = [], checks = [], pts = [];
+      for (let i = 0; i < list.length; i++) pts.push(i === 0 ? [r7(at[0]), r7(at[1])] : stacked ? pts[0] : stepPoint(pts[i - 1], dir, stagger));
       if (!inPad) { const T = {k: 1, c: [...p.at, ...pts[0]], r: st.w / 2}; checks.push([T, ctx.bit.get(p.layer)]); items.push({kind: "track", points: [p.at, pts[0]], width: st.w, layer: p.layer}); }
       list.forEach((sp, i) => {
         const from = keys[sp.lo], to = keys[sp.hi], vlm = spanMaskOf(from, to);
@@ -359,12 +372,20 @@ globalThis.WaffleFanout = (() => {
         items.push({kind: "via", x: pts[i][0], y: pts[i][1], diameter: micro.diameter, drill: micro.drill, fromLayer: from, toLayer: to, microvia: true, ...(micro.ipc && micro.ipc !== "none" ? {ipc4761: micro.ipc} : {}), ...(inPad && i === 0 ? {viaInPad: true} : {})});
         if (i > 0 && !stacked) { const lay = keys[list[i - 1].hi], T = {k: 1, c: [...pts[i - 1], ...pts[i]], r: st.w / 2}; checks.push([T, ctx.bit.get(lay)]); items.push({kind: "track", points: [pts[i - 1], pts[i]], width: st.w, layer: lay}); }
       });
-      for (const [S, lm, via] of checks) { if (!lm || !ctx.clear(S, p.net, lm)) return false; if (via && !holeOK(S.c[0], S.c[1], micro.drill)) return false; }
+      const chainHoles = [];
+      for (const [S, lm, via] of checks) {
+        if (!lm || !ctx.clear(S, p.net, lm)) return false;
+        if (via) {
+          if (!holeOK(S.c[0], S.c[1], micro.drill)) return false;
+          if (!stacked && !chainHoles.every(h => Math.hypot(h[0] - S.c[0], h[1] - S.c[1]) >= micro.drill + h2h - EPS)) return false;
+          chainHoles.push(S.c);
+        }
+      }
       if (items.some(it => it.kind === "via" && !ctx.rules.permitsVia(p.net,it,[it.x,it.y],[AU.copperIndex(it.fromLayer),AU.copperIndex(it.toLayer)].sort((a,b)=>a-b)))) return false;
       checks.forEach(([S, lm]) => ctx.add(S, p.net, lm));
       for (const it of items) {
         const item = {id: At.id(), ...it, net: p.net};
-        if (it.kind === "via") { item.x = r7(it.x); item.y = r7(it.y); holes.push([it.x, it.y, micro.drill / 2]); report.vias++; report.microvias++; if (item.viaInPad) report.viaInPad++; }
+        if (it.kind === "via") { item.x = r7(it.x); item.y = r7(it.y); holes.push([item.x, item.y, micro.drill / 2]); report.vias++; report.microvias++; if (item.viaInPad) report.viaInPad++; }
         else { item.points = it.points.map(q => [r7(q[0]), r7(q[1])]); report.tracks++; }
         add.push(item);
       }

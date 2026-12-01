@@ -1023,6 +1023,107 @@ test("headless sessions keep diagonal-first elbows and strong gloss", () => {
   }
 });
 
+test("staggered HDI switchLayer offsets microvias, avoids obstacles, bridges intermediate copper, and supports back/toggle", () => {
+  require("../../app/packages/pcb-stackup/stackup.js");
+  require("../../app/packages/pcb-stackup/viastack.js");
+  require("../../app/packages/drc/rules.js");
+  require("../../app/packages/connectivity/connectivity.js");
+  const stack = WaffleStackup.preset("8");
+  let dk = 0;
+  for (const l of stack.layers) if (l.type === "Dielectric") { dk++; if (dk <= 2 || dk >= 6) { l.thickness = .075; l.dielectric = "Prepreg"; } }
+  const hdiBoard = (extraItems = []) => ({
+    kind:"pcb", name:"Stagger", id:"sb", outline:[[0, 0], [40, 0], [40, 30], [0, 30]],
+    stackup:{version:1, layers:stack.layers, drillPairs:[{from:"Top", to:"Inner 1"}, {from:"Inner 1", to:"Inner 2"}]},
+    hdi:{version:1, top:2, bottom:2, stacking:"staggered", microvia:{diameter:.25, drill:.1, ipc4761:"VII"}},
+    items:[
+      {id:"p0", kind:"pad", x:5, y:5, w:.5, h:.5, shape:"round", layer:"Top", net:"SIG"},
+      ...extraItems
+    ]
+  });
+  // Obstacle blocks the direct +x stagger position on Inner 2, forcing an angled/sideways stagger.
+  const bObs = hdiBoard([{id:"obs", kind:"track", points:[[8.35, 3], [8.35, 7]], width:.2, layer:"Inner 2", net:"OTHER"}]);
+  const s = R.begin(bObs, new Map(), {net:"SIG", layer:"Top", start:[5, 5], mode:"walkaround", rules:{clearance:.15}});
+  s.move([8, 5]); s.click();
+  const sw = s.switchLayer("Inner 2");
+  assert.ok(sw.ok, sw.message);
+  // Toggling back to Top before moving away removes both staggered vias and the Inner 1 bridge track.
+  const backSw = s.switchLayer("Top");
+  assert.ok(backSw.ok && backSw.removed, backSw.message);
+  assert.equal(s.move([8, 5]).vias.length, 0);
+  // Re-switch, preview, and commit.
+  assert.ok(s.switchLayer("Inner 2").ok);
+  const preview = s.move([12, 8]);
+  assert.equal(preview.vias.length, 2, "preview exposes both staggered microvias");
+  assert.ok(Math.hypot(preview.vias[1].x - preview.vias[0].x, preview.vias[1].y - preview.vias[0].y) >= 0.25 - 1e-6);
+  s.click();
+  const plan = s.commit();
+  const vias = plan.add.filter(i => i.kind === "via");
+  const bridge = plan.add.find(i => i.kind === "track" && i.layer === "Inner 1");
+  assert.equal(vias.length, 2);
+  assert.ok(vias[0].x !== vias[1].x || vias[0].y !== vias[1].y, "avoids obstacle by staggering off +x");
+  assert.ok(bridge, "connecting copper track on Inner 1");
+  assert.deepEqual(bridge.points, [[vias[0].x, vias[0].y], [vias[1].x, vias[1].y]]);
+  // Clearance audit on Inner 2 against OTHER track.
+  const a = audit([bObs.items[1], ...plan.add.filter(i => i.layer === "Inner 2" || (i.kind === "via" && (i.fromLayer === "Inner 2" || i.toLayer === "Inner 2")))], 0.15);
+  assert.ok(a.worst >= -1e-6, "staggered via clears Inner 2 obstacle: " + a.worst);
+  // Connectivity from Top pad through staggered microvias and Inner 1 bridge to Inner 2 pad has 0 airwires and 0 shorts.
+  const bConn = hdiBoard([{id:"p1", kind:"pad", x:12, y:8, w:.5, h:.5, shape:"round", layer:"Inner 2", net:"SIG"}, bObs.items[1]]);
+  bConn.items.push(...plan.add);
+  const conn = WaffleConnectivity.inspect(bConn, new Map());
+  assert.equal(conn.airwires.length, 0, "staggered HDI route is fully connected");
+  assert.equal(conn.shorts.length, 0, "staggered HDI route has no shorts");
+
+  // s.back() undoes the entire staggered layer change cleanly.
+  const sUndo = R.begin(hdiBoard(), new Map(), {net:"SIG", layer:"Top", start:[5, 5], mode:"walkaround"});
+  sUndo.move([8, 5]); sUndo.click();
+  assert.ok(sUndo.switchLayer("Inner 2").ok);
+  assert.equal(sUndo.back(), true);
+  assert.equal(sUndo.state.layer, "Top");
+  assert.equal(sUndo.commit().add.filter(i => i.kind === "via").length, 0);
+});
+
+test("staggered HDI switchLayer avoids existing route vias, checks linkLayer rules, and addVia checks all staggered parts", () => {
+  require("../../app/packages/pcb-stackup/stackup.js");
+  require("../../app/packages/pcb-stackup/viastack.js");
+  require("../../app/packages/drc/rules.js");
+  const stack = WaffleStackup.preset("8");
+  let dk = 0;
+  for (const l of stack.layers) if (l.type === "Dielectric") { dk++; if (dk <= 2 || dk >= 6) { l.thickness = .075; l.dielectric = "Prepreg"; } }
+  const makeBoard = (extraRules = []) => ({
+    kind:"pcb", name:"StaggerEdge", id:"se", outline:[[0, 0], [40, 0], [40, 30], [0, 30]],
+    stackup:{version:1, layers:stack.layers, drillPairs:[{from:"Top", to:"Inner 1"}, {from:"Inner 1", to:"Inner 2"}]},
+    hdi:{version:1, top:2, bottom:2, stacking:"staggered", microvia:{diameter:.25, drill:.1, ipc4761:"VII"}},
+    rules:{version:3, list:[...extraRules]},
+    items:[{id:"p0", kind:"pad", x:5, y:5, w:.5, h:.5, shape:"round", layer:"Top", net:"SIG"}]
+  });
+  // First staggered Top -> Inner 2 drops parts at [8, 5] and [8.25, 5] (minStagger 0.25).
+  const s = R.begin(makeBoard(), new Map(), {net:"SIG", layer:"Top", start:[5, 5], mode:"walkaround"});
+  s.move([8, 5]); s.click();
+  assert.ok(s.switchLayer("Inner 2").ok);
+  const v1 = s.move([8.25, 5]).vias;
+  assert.equal(v1.length, 2);
+  // addVia right over the second staggered part (not at v1[0]) must fail viaTooClose.
+  assert.equal(s.addVia().ok, false, "addVia checks staggered parts, not only first part [o.x, o.y]");
+  // Move away slightly on Inner 2 and switch back to Top: dir[0] (+x? or backward) avoids earlier vias cleanly or takes back.
+  s.move([8.25, 5.3]); s.click();
+  const swBack = s.switchLayer("Top");
+  assert.ok(swBack.ok, swBack.message);
+
+  // When Inner 1 is excluded by RoutingLayers, placeSpan refuses to emit an Inner 1 bridge track.
+  require("../../app/kernel/records/design-query-record.js");
+  if (!globalThis.WaffleRules) {
+    const p = require.resolve("../../app/packages/drc/rules.js");
+    delete require.cache[p];
+    require(p);
+  }
+  const denied = makeBoard([{id:"rl", type:"routingLayers", enabled:true, scope:WaffleDesignQueryRecord.selector("all"), excluded:["Inner 1"]}]);
+  const sd = R.begin(denied, new Map(), {net:"SIG", layer:"Top", start:[5, 5], mode:"walkaround"});
+  sd.move([8, 5]); sd.click();
+  const swDenied = sd.switchLayer("Inner 2");
+  assert.equal(swDenied.ok, false, "refuses staggered bridge when linkLayer Inner 1 is denied");
+  assert.match(swDenied.message, /Inner 1/);
+});
+
 let failed = 0;
 for (const c of cases) {
   try { c.run(); console.log("PASS " + c.name); }

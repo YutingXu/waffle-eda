@@ -413,6 +413,58 @@ test("impedance-profile rule values (min/preferred/max per layer) bound auto-shr
   } finally { globalThis.WaffleRules = saved; }
 });
 
+test("staggered HDI diff-pair switchLayer resolves staggered microvias, bridge tracks, back/undo, and full DRC", () => {
+  for (const m of ["parts", "pcb-appearance", "stackup", "viastack", "component-classes", "query", "rules", "connectivity", "hdi"]) {
+    require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  }
+  const p = Waffle.project("DPHDI", WaffleParts.catalogue), board = p.documents.find(d => d.kind === "pcb");
+  board.outline = [[0, -10], [40, -10], [40, 20], [0, 20]];
+  const stack = WaffleStackup.preset("8");
+  let dk = 0;
+  for (const l of stack.layers) if (l.type === "Dielectric") { dk++; if (dk <= 2 || dk >= 6) { l.thickness = .075; l.dielectric = "Prepreg"; } }
+  board.stackup = {version: 1, layers: stack.layers, drillPairs: []};
+  WaffleHDI.apply(board, new Map(), {config: {top: 2, bottom: 2, stacking: "staggered", microvia: {diameter: .25, drill: .1, ipc4761: "VII"}}}, p);
+  board.diffPairs = [{name: "USB", positive: "USB_P", negative: "USB_N"}];
+  board.items.push(
+    {id: "pp", kind: "pad", x: 5, y: 4.6, w: .4, h: .4, shape: "round", layer: "Top", net: "USB_P"},
+    {id: "pn", kind: "pad", x: 5, y: 5.4, w: .4, h: .4, shape: "round", layer: "Top", net: "USB_N"},
+    {id: "ep", kind: "pad", x: 25, y: 4.6, w: .4, h: .4, shape: "round", layer: "Inner 2", net: "USB_P"},
+    {id: "en", kind: "pad", x: 25, y: 5.4, w: .4, h: .4, shape: "round", layer: "Inner 2", net: "USB_N"}
+  );
+  const s = DP.begin(board, new Map(), {net: "USB_P", layer: "Top", start: [5, 4.6], gap: .2, width: .15, project: p});
+  s.move([12, 5]); assert.ok(s.click().anchored);
+  const sw = s.switchLayer("Inner 2");
+  assert.ok(sw.ok, sw.message);
+  // Undo removes all staggered vias and Inner 1 bridge legs cleanly.
+  assert.equal(s.back(), true);
+  assert.equal(s.state.layer, "Top");
+  assert.equal(s.move([12, 5]).vias.length, 0);
+
+  assert.ok(s.switchLayer("Inner 2").ok);
+  const pre = s.move([20, 5]);
+  assert.equal(pre.vias.length, 4, "preview expands both staggered microvia chains");
+  assert.ok(pre.preview.some(t => t.layer === "Inner 1"), "preview includes Inner 1 bridge tracks");
+  const fin = s.move([25, 4.6]);
+  assert.ok(fin.reached, "reaches Inner 2 destination pads");
+  s.click();
+  const plan = s.commit();
+  const vias = plan.add.filter(i => i.kind === "via");
+  const bridges = plan.add.filter(i => i.kind === "track" && i.layer === "Inner 1");
+  assert.equal(vias.length, 4);
+  assert.equal(bridges.length, 2);
+  assert.ok(vias.every(v => v.microvia && v.diameter === .25 && v.drill === .1 && v.ipc4761 === "VII"));
+  for (const net of ["USB_P", "USB_N"]) {
+    const nv = vias.filter(v => v.net === net);
+    assert.deepEqual(nv.map(v => v.fromLayer + "-" + v.toLayer), ["Top-Inner 1", "Inner 1-Inner 2"]);
+    assert.ok(Math.hypot(nv[1].x - nv[0].x, nv[1].y - nv[0].y) >= 0.354 - 1e-6);
+  }
+  const after = {...board, items: [...board.items, ...plan.add]};
+  const drc = WaffleRules.drc(after, new Map(), WaffleRules.effective(after, p), {project: p, types: ["layerPairs", "hdiVias", "holeToHole", "clearance", "viaStyle", "annularRing", "diffPairsRouting"]});
+  assert.deepEqual(drc.violations, [], JSON.stringify(drc.violations));
+  const conn = WaffleConnectivity.inspect(after, new Map());
+  assert.equal(conn.airwires.length, 0); assert.equal(conn.shorts.length, 0);
+});
+
 let failed = 0;
 for (const c of cases) {
   try { c.run(); console.log("PASS " + c.name); }

@@ -367,18 +367,18 @@ globalThis.WaffleRouteSuggestEngine = (() => {
       }
     }
     // Via spans (HDI aware) per layer pair, and which grid layers each must clear.
-    const spanOf = new Map();
+    const spanOf = new Map(), hints = C.hdiRuleHints(rules, net, defs, o);
     const spanFor = (a, b) => {
       const k = a * 64 + b; if (spanOf.has(k)) return spanOf.get(k);
-      const sp = C.viaSpan(board, layers[a], layers[b]);
+      const sp = C.viaSpan(board, layers[a], layers[b], hints);
       const inSpan = layers.map(l => { const li = C.layerIndex(l); return li >= sp.lo && li <= sp.hi; });
       const n = inSpan.filter(Boolean).length;
       const v = {sp, inSpan, n};
       spanOf.set(k, v); return v;
     };
     const viaOK = (a, b, cell) => {
-      if (!viaRule.legal) return false;
       const s = spanFor(a, b), N = G.N;
+      if (!viaRule.legal && !C.viaFitsSpan(rules, net, via, q.from, s.sp)) return false;
       for (let l = 0; l < G.L; l++) if (s.inSpan[l] && !G.viaFree[l * N + cell]) return false;
       return true;
     };
@@ -402,12 +402,33 @@ globalThis.WaffleRouteSuggestEngine = (() => {
     // A search result becomes an alternative: legs, vias, corner optimisation, exact audit.
     const finish = (res, kind, label) => {
       if (!res) return null;
-      const N = G.N, legs = [], vias = [];
+      const N = G.N, legs = [], vout = [];
       let cur = null;
-      for (const s of res.states) {
-        const l = (s / N) | 0, cell = s - l * N, p = [G.x0 + (cell % G.nx) * pitch, G.y0 + Math.floor(cell / G.nx) * pitch];
+      for (let si = 0; si < res.states.length; si++) {
+        const s = res.states[si], l = (s / N) | 0, cell = s - l * N, p = [G.x0 + (cell % G.nx) * pitch, G.y0 + Math.floor(cell / G.nx) * pitch];
         if (!cur || cur.l !== l) {
-          if (cur) { const at = cur.points[cur.points.length - 1]; vias.push({at, a: cur.l, b: l}); cur = {l, points: [at]}; }
+          if (cur) {
+            const at = legs.length === 1 && cur.points.length === 1 ? q.from : cur.points[cur.points.length - 1];
+            const sp = spanFor(cur.l, l).sp;
+            let nextP = null;
+            for (let k = si; k < res.states.length; k++) {
+              const nl = (res.states[k] / N) | 0;
+              if (nl !== l) break;
+              const ncell = res.states[k] - nl * N, np = [G.x0 + (ncell % G.nx) * pitch, G.y0 + Math.floor(ncell / G.nx) * pitch];
+              if (dist(np, at) > 1e-6) nextP = np;
+              if (nextP && dist(nextP, at) >= (sp.staggerPitch || 0) - 1e-6) break;
+            }
+            if (!nextP && si === res.states.length - 1) nextP = q.to;
+            const prevP = cur.points.length >= 2 ? cur.points[cur.points.length - 2] : (legs.length === 1 && dist(at, q.from) > 1e-6 ? q.from : null);
+            const dirHint = nextP && dist(nextP, at) > 1e-6 ? [nextP[0] - at[0], nextP[1] - at[1]] : prevP ? [at[0] - prevP[0], at[1] - prevP[1]] : [1, 0];
+            const placed = C.placeSpan(W, rules, netId, net, via, at, sp, dirHint, {ignore: false, width: widths[l], widthOverride: false, existingVias: vout, corner, nextLayer: layers[l]});
+            if (!placed.ok) { auditMiss = placed.legalSize ? "via placement" : "via rules"; return null; }
+            cur.points[cur.points.length - 1] = placed.pos;
+            vout.push({x: placed.pos[0], y: placed.pos[1], diameter: via.diameter, drill: via.drill, ...(sp.fromLayer ? {fromLayer: sp.fromLayer, toLayer: sp.toLayer} : {}),
+              ...(placed.parts ? {parts: placed.parts} : sp.parts ? {parts: sp.parts} : {}), ...(sp.extra ? {extra: sp.extra} : {})});
+            for (const lk of placed.links) legs.push({layer: lk.layer, width: lk.width, points: lk.points, bridge: true});
+            cur = {l, points: [placed.end]};
+          }
           else cur = {l, points: [p]};
           legs.push(cur); continue;
         }
@@ -415,27 +436,33 @@ globalThis.WaffleRouteSuggestEngine = (() => {
       }
       const base = C.baseCorner(corner);
       // Exact terminals.
-      const first = legs[0], last = legs[legs.length - 1];
-      first.points[0] = [q.from[0], q.from[1]];
-      if (first === last && first.points.length <= 2) first.points = C.connector([q.from[0], q.from[1]], [q.to[0], q.to[1]], base, false);
+      const mainLegs = legs.filter(l => !l.bridge), firstMain = mainLegs[0], lastMain = mainLegs[mainLegs.length - 1];
+      firstMain.points[0] = [q.from[0], q.from[1]];
+      if (firstMain === lastMain && firstMain.points.length <= 2) firstMain.points = C.connector([q.from[0], q.from[1]], [q.to[0], q.to[1]], base, false);
       else {
-        if (first.points.length > 1) first.points = [...C.connector(first.points[0], first.points[Math.min(1, first.points.length - 1)], base, false), ...first.points.slice(2)];
-        const n = last.points.length;
-        last.points = n > 1 ? [...last.points.slice(0, n - 1), ...C.connector(last.points[n - 2], [q.to[0], q.to[1]], base, false).slice(1)] : [...last.points, [q.to[0], q.to[1]]];
+        if (firstMain.points.length > 1) firstMain.points = [...C.connector(firstMain.points[0], firstMain.points[Math.min(1, firstMain.points.length - 1)], base, false), ...firstMain.points.slice(2)];
+        const n = lastMain.points.length;
+        lastMain.points = n > 1 ? [...lastMain.points.slice(0, n - 1), ...C.connector(lastMain.points[n - 2], [q.to[0], q.to[1]], base, false).slice(1)] : C.connector(lastMain.points[0], [q.to[0], q.to[1]], base, false);
       }
       // Straight terminal runs (exactly checked cells) when a corner-style joint would not clear.
       const straight = legs.map(l => l.points.slice());
       straight[0][0] = [q.from[0], q.from[1]];
-      { const L = straight[straight.length - 1]; L[L.length - 1] = [q.to[0], q.to[1]]; }
+      { const L = straight[straight.length - 1]; if (L.length > 1) L[L.length - 1] = [q.to[0], q.to[1]]; else if (dist(L[0], q.to) > 1e-6) L.push([q.to[0], q.to[1]]); }
       const out = [];
       for (const [li, leg] of legs.entries()) {
         let pts = C.simplify(leg.points);
         if (pts.length < 2) continue;
+        if (leg.bridge) {
+          const bctx = C.makeContext(W, rules, {layer: leg.layer, hw: leg.width / 2, net: netId, netName: net, base, dirs: 8});
+          if (!legClear(W, bctx, G, pts)) { auditMiss = "bridge on " + leg.layer; return null; }
+          out.push({layer: leg.layer, width: leg.width, points: pts, bridge: true});
+          continue;
+        }
         const ctx = G.ctxs[leg.l];
         ctx.deadline = Math.min(deadline, now() + 12);
         // The audit sees the geometry exactly as it will be stored (rounded to 1 nm).
         // Terminals are given (pad centres, a live route's anchor) and stay exact; interior points round.
-        const first = li === 0, last = li === legs.length - 1;
+        const first = leg === firstMain, last = leg === lastMain;
         const r6 = q2 => q2.map((p, i) => (first && i === 0) || (last && i === q2.length - 1) ? [p[0], p[1]] : [C.round6(p[0]), C.round6(p[1])]), raw = r6(pts);
         pts = r6(C.optimize(ctx, pts, base, 300));
         const ex = G.exact[leg.l];
@@ -443,14 +470,6 @@ globalThis.WaffleRouteSuggestEngine = (() => {
         out.push({layer: layers[leg.l], l: leg.l, width: widths[leg.l], points: pts});
       }
       if (!out.length) return null;
-      const vout = [];
-      for (const v of vias) {
-        const sp = spanFor(v.a, v.b).sp;
-        v.at = [C.round6(v.at[0]), C.round6(v.at[1])];
-        if (!C.viaFitsSpan(rules,net,via,v.at,sp) || !C.viaClear(W, rules, netId, net, v.at, via.diameter / 2, sp.lo, sp.hi, false)) return null;
-        vout.push({x: C.round6(v.at[0]), y: C.round6(v.at[1]), diameter: via.diameter, drill: via.drill, ...(sp.fromLayer ? {fromLayer: sp.fromLayer, toLayer: sp.toLayer} : {}),
-          ...(sp.parts ? {parts: sp.parts} : {}), ...(sp.extra ? {extra: sp.extra} : {})});
-      }
       return describe({kind, label, legs: out, vias: vout, modify: [], corner});
     };
     const describe = alt => {
@@ -646,9 +665,9 @@ globalThis.WaffleRouteSuggestEngine = (() => {
   // ------------------------------------------------------------------ plans and partial accept
   // Accept points along the suggestion: every bend and via, in route order.
   function steps(alt) {
-    const out = [];
-    alt.legs.filter(l => !l.net).forEach((leg, li) => {
-      for (let i = 1; i < leg.points.length; i++) out.push({leg: li, vertex: i, at: leg.points[i], via: i === leg.points.length - 1 && li < alt.legs.filter(l => !l.net).length - 1});
+    const out = [], own = alt.legs.filter(l => !l.net && !l.bridge);
+    own.forEach((leg, li) => {
+      for (let i = 1; i < leg.points.length; i++) out.push({leg: li, vertex: i, at: leg.points[i], via: i === leg.points.length - 1 && li < own.length - 1});
     });
     return out;
   }
@@ -656,13 +675,15 @@ globalThis.WaffleRouteSuggestEngine = (() => {
   function prefix(alt, k) {
     const st = steps(alt);
     if (k >= st.length - 1) return {head: alt, rest: null};
-    const s = st[k], own = alt.legs.filter(l => !l.net);
-    const legs = own.slice(0, s.leg).map(l => ({...l})), cut = own[s.leg];
+    const s = st[k], own = alt.legs.filter(l => !l.net && !l.bridge), cut = own[s.leg], idx = alt.legs.indexOf(cut);
+    const legs = alt.legs.slice(0, idx).filter(l => !l.net).map(l => ({...l}));
     legs.push({...cut, points: cut.points.slice(0, s.vertex + 1)});
+    let afterIdx = idx + 1;
+    if (s.via) while (afterIdx < alt.legs.length && alt.legs[afterIdx].bridge) legs.push({...alt.legs[afterIdx++]});
     const vias = alt.vias.slice(0, s.leg + (s.via ? 1 : 0));
     const restLegs = [];
     if (!s.via) restLegs.push({...cut, points: cut.points.slice(s.vertex)});
-    restLegs.push(...own.slice(s.leg + 1));
+    restLegs.push(...alt.legs.slice(afterIdx).filter(l => !l.net).map(l => ({...l})));
     const rest = {...alt, legs: restLegs, vias: alt.vias.slice(vias.length), modify: []};
     return {head: {...alt, legs, vias, modify: alt.modify}, rest};
   }
@@ -670,16 +691,8 @@ globalThis.WaffleRouteSuggestEngine = (() => {
     const R = RT(), idOf = o.makeId || (() => globalThis.Waffle?.id?.() || "s" + Math.random().toString(36).slice(2));
     const add = [];
     for (const l of alt.legs) if (l.points.length > 1) add.push({id: idOf(), kind: "track", points: l.points.map(p => [p[0], p[1]]), width: l.width, layer: l.layer, net: l.net || o.net || alt.net || ""});
-    for (const v of alt.vias) add.push(...R.core && R.core.viaSpan ? viaItems(v, idOf, o.net || alt.net || "") : []);
+    for (const v of alt.vias) add.push(...R.core && R.core.viaItems ? R.core.viaItems(v, idOf, o.net || alt.net || "") : []);
     return {add, remove: [], modify: (alt.modify || []).map(m => ({...m})), length: alt.length};
-  }
-  function viaItems(v, idOf, net) {
-    return (v.parts || [v]).map(p => {
-      const via = {id: idOf(), kind: "via", x: v.x, y: v.y, diameter: v.diameter, drill: v.drill, layer: "Multi", net};
-      if (p.fromLayer) { via.fromLayer = p.fromLayer; via.toLayer = p.toLayer; }
-      if (p.extra) Object.assign(via, p.extra);
-      return via;
-    });
   }
   // Exact audit of a plan against a world (accept-time check on the main thread's own world).
   function validate(board, defs, alt, o = {}) {
@@ -698,8 +711,14 @@ globalThis.WaffleRouteSuggestEngine = (() => {
     }
     for (const v of alt.vias) {
       const lo = v.fromLayer ? Math.min(C.layerIndex(v.fromLayer), C.layerIndex(v.toLayer)) : 0, hi = v.fromLayer ? Math.max(C.layerIndex(v.fromLayer), C.layerIndex(v.toLayer)) : 127;
-      if (!C.viaFitsSpan(rules,net,v,[v.x,v.y],{...v,lo,hi})) return {ok:false,reason:"The suggested via no longer meets its diameter, drill and annular ring rules."};
-      if (!C.viaClear(W, rules, netId, net, [v.x, v.y], v.diameter / 2, lo, hi, false)) return {ok: false, reason: "A via would violate a clearance."};
+      const span = {...v, lo, hi};
+      if (!C.viaFitsSpan(rules, net, v, [v.x, v.y], span)) return {ok: false, reason: "The suggested via no longer meets its diameter, drill and annular ring rules."};
+      for (const p of v.parts || [v]) {
+        const px = finite(p.x) ? p.x : v.x, py = finite(p.y) ? p.y : v.y;
+        const [plo, phi] = C.partInterval(p, span);
+        const pd = p.extra?.diameter ?? v.diameter;
+        if (!C.viaClear(W, rules, netId, net, [px, py], pd / 2, plo, phi, false)) return {ok: false, reason: "A via would violate a clearance."};
+      }
     }
     return {ok: true};
   }

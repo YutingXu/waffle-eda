@@ -342,6 +342,50 @@ test("habits learn from hand-routed plans: layers, directions, corners, vias, pa
   assert.match(lines, /Learned from 1 route/); assert.match(lines, /Top 100%/);
 });
 
+test("staggered HDI route suggestions emit staggered microvias + Inner 1 bridge tracks and pass DRC", () => {
+  require(require("../support/app-source-paths.cjs").appFile("hdi.js"));
+  const p = A.project("SuggestHDI", WaffleParts.catalogue), d = p.documents.find(x => x.kind === "pcb");
+  d.outline = [[0, 0], [30, 0], [30, 20], [0, 20]];
+  const stack = WaffleStackup.preset("8");
+  let dk = 0;
+  for (const l of stack.layers) if (l.type === "Dielectric") { dk++; if (dk <= 2 || dk >= 6) { l.thickness = .075; l.dielectric = "Prepreg"; } }
+  d.stackup = {version: 1, layers: stack.layers, drillPairs: []};
+  WaffleHDI.apply(d, new Map(), {config: {top: 2, bottom: 2, stacking: "staggered", microvia: {diameter: .25, drill: .1, ipc4761: "VII"}}}, p);
+  d.items.push(
+    {id: "pa", kind: "pad", x: 5, y: 10, w: .5, h: .5, shape: "round", layer: "Top", net: "HSIG"},
+    {id: "pb", kind: "pad", x: 20, y: 10, w: .5, h: .5, shape: "round", layer: "Inner 2", net: "HSIG"},
+    {id: "wall", kind: "track", points: [[12, 1], [12, 19]], width: .3, layer: "Top", net: "GND"}
+  );
+  const r = E.suggest(d, new Map(), {net: "HSIG", from: [5, 10], to: [20, 10], fromLayer: "Top", toLayer: "Inner 2", layers: ["Top", "Inner 2"]}, {project: p});
+  assert.ok(r.ok && r.alternatives.length, r.reason);
+  const alt = r.alternatives[0];
+  assert.ok(alt.viaCount >= 2, "staggered microvia chain expands viaCount");
+  assert.ok(alt.vias[0].parts && alt.vias[0].parts.length === 2, "via carries resolved staggered parts");
+  assert.ok(alt.legs.some(l => l.layer === "Inner 1" && l.bridge), "includes Inner 1 bridge track");
+  assert.equal(E.validate(d, new Map(), {...alt, net: "HSIG"}, {net: "HSIG", project: p}).ok, true);
+
+  // Partial accept at the via step preserves the Inner 1 bridge track in head and keeps rest on Inner 2.
+  const viaStep = E.steps(alt).findIndex(s => s.via);
+  assert.ok(viaStep >= 0);
+  const {head, rest} = E.prefix(alt, viaStep);
+  assert.ok(head.legs.some(l => l.layer === "Inner 1" && l.bridge), "partial accept includes bridge track");
+  assert.ok(rest.legs.every(l => l.layer === "Inner 2"));
+
+  const plan = E.toPlan(alt, {net: "HSIG"});
+  const vias = plan.add.filter(i => i.kind === "via");
+  const bridge = plan.add.find(i => i.kind === "track" && i.layer === "Inner 1");
+  assert.equal(vias.length, 2);
+  assert.ok(Math.hypot(vias[1].x - vias[0].x, vias[1].y - vias[0].y) >= 0.354 - 1e-6);
+  assert.ok(bridge && Math.hypot(bridge.points[0][0] - vias[0].x, bridge.points[0][1] - vias[0].y) < 1e-6);
+  assert.ok(Math.hypot(bridge.points[1][0] - vias[1].x, bridge.points[1][1] - vias[1].y) < 1e-6);
+
+  const after = {...d, items: [...d.items, ...plan.add]};
+  const drc = WaffleRules.drc(after, new Map(), WaffleRules.effective(after, p), {project: p, types: ["layerPairs", "hdiVias", "holeToHole", "clearance", "viaStyle", "annularRing"]});
+  assert.deepEqual(drc.violations, [], JSON.stringify(drc.violations));
+  const conn = WaffleConnectivity.inspect(after, new Map());
+  assert.equal(conn.airwires.length, 0); assert.equal(conn.shorts.length, 0);
+});
+
 globalThis.__testDone = (async () => {
   for (const [name, fn] of tests) {
     try { await fn(); console.log("ok   " + name); }

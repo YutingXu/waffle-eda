@@ -108,6 +108,183 @@ const uvia = (id, x, y, from, to, extra = {}) => via(id, x, y, {diameter: .25, d
   assert.deepEqual(RT.core.viaSpan(plain, "Top", "Inner 2"), {lo: 0, hi: 127});
 }
 
+// ---- Router: staggered HDI microvias and DRC pass -------------------------------------
+{
+  const {b, p, defs} = hdiBoard();
+  X.apply(b, defs, {config: {...b.hdi, stacking: "staggered"}}, p);
+  const sp = H.routeSpan(b, "Top", "Inner 2", defs, {project: p});
+  assert.equal(sp.staggered, true);
+  assert.ok(sp.staggerPitch >= 0.354 - 1e-6, "respects minStagger (0.25) and holeToHole (0.254 + 0.1)");
+  assert.deepEqual(sp.parts.map(q => [q.fromLayer, q.toLayer, q.stagger, q.linkLayer]), [
+    ["Top", "Inner 1", 0, undefined],
+    ["Inner 1", "Inner 2", 1, "Inner 1"]
+  ]);
+  const spRev = H.routeSpan(b, "Inner 2", "Top", defs, {project: p});
+  assert.deepEqual(spRev.parts.map(q => [q.fromLayer, q.toLayer, q.stagger, q.linkLayer]), [
+    ["Inner 1", "Inner 2", 0, undefined],
+    ["Top", "Inner 1", 1, "Inner 1"]
+  ]);
+
+  b.items.push(
+    {id: "start", kind: "pad", x: 5, y: 5, w: .5, h: .5, shape: "round", layer: "Top", net: "SIG"},
+    {id: "end", kind: "pad", x: 11, y: 5, w: .5, h: .5, shape: "round", layer: "Inner 2", net: "SIG"}
+  );
+  const s = RT.begin(b, defs, {net: "SIG", layer: "Top", start: [5, 5], mode: "walkaround", project: p});
+  s.move([8, 5]); s.click();
+  const sw = s.switchLayer("Inner 2");
+  assert.ok(sw.ok, sw.message);
+  s.move([11, 5]); s.click();
+  const plan = s.commit();
+  const vias = plan.add.filter(i => i.kind === "via");
+  const tracks = plan.add.filter(i => i.kind === "track");
+  assert.deepEqual(vias.map(v => v.fromLayer + "-" + v.toLayer), ["Top-Inner 1", "Inner 1-Inner 2"]);
+  assert.equal(vias[0].x, 8); assert.equal(vias[0].y, 5);
+  assert.ok(vias[1].x > 8.35 && Math.abs(vias[1].y - 5) < 1e-6, "offsets forward along +x direction of travel");
+  assert.ok(Math.hypot(vias[1].x - vias[0].x, vias[1].y - vias[0].y) >= 0.354 - 1e-6);
+  const bridge = tracks.find(t => t.layer === "Inner 1");
+  assert.ok(bridge, "inserts connecting copper track on intermediate layer Inner 1");
+  assert.deepEqual(bridge.points, [[vias[0].x, vias[0].y], [vias[1].x, vias[1].y]]);
+  const inner2 = tracks.find(t => t.layer === "Inner 2");
+  assert.ok(inner2 && Math.hypot(inner2.points[0][0] - vias[1].x, inner2.points[0][1] - vias[1].y) < 1e-6, "Inner 2 leg continues from second staggered microvia");
+  const boardWithRoute = {...b, items: [...b.items, ...plan.add]};
+  const drc = R.drc(boardWithRoute, defs, R.effective(boardWithRoute, p), {project: p, types: ["layerPairs", "hdiVias", "holeToHole", "clearance", "viaStyle", "annularRing"]});
+  assert.deepEqual(drc.violations, [], JSON.stringify(drc.violations));
+
+  // Diagonal 45° route with custom minStagger: 0.3 (checks round6 diagonal distance).
+  const set = R.effective(b, p);
+  set.list.find(r => r.type === "hdiVias").minStagger = 0.5;
+  R.store(b, p, set);
+  const sd = RT.begin(b, defs, {net: "SIG2", layer: "Top", start: [5, 10], mode: "walkaround", project: p});
+  sd.move([8, 13]); sd.click();
+  assert.ok(sd.switchLayer("Inner 2").ok);
+  sd.move([10, 15]); sd.click();
+  const dPlan = sd.commit();
+  const dVias = dPlan.add.filter(i => i.kind === "via");
+  assert.ok(Math.hypot(dVias[1].x - dVias[0].x, dVias[1].y - dVias[0].y) >= 0.5 - 1e-9, "respects custom minStagger on 45 deg diagonal");
+  const dBoard = {...b, items: [...b.items, ...dPlan.add]};
+  const dDrc = R.drc(dBoard, defs, R.effective(dBoard, p), {project: p, types: ["layerPairs", "hdiVias", "holeToHole", "clearance"]});
+  assert.deepEqual(dDrc.violations, [], JSON.stringify(dDrc.violations));
+
+  // Grid route (WaffleRouter.route): obstacle on Top forces layer change to Inner 2 (even without Inner 1 in layers).
+  const {b: gb, p: gp, defs: gdefs} = hdiBoard();
+  X.apply(gb, gdefs, {config: {...gb.hdi, stacking: "staggered"}}, gp);
+  gb.items.push(
+    {id: "gstart", kind: "pad", x: 5, y: 10, w: .5, h: .5, shape: "round", layer: "Top", net: "GSIG"},
+    {id: "gend", kind: "pad", x: 15, y: 10, w: .5, h: .5, shape: "round", layer: "Inner 2", net: "GSIG"},
+    {id: "gwall", kind: "track", points: [[10, 0], [10, 30]], width: .4, layer: "Top", net: "GOTHER"}
+  );
+  const gr = RT.route(gb, gdefs, {net: "GSIG", from: [5, 10], to: [15, 10], layers: ["Top", "Inner 2"], project: gp});
+  assert.ok(gr.ok, gr.status);
+  const gVias = gr.plan.add.filter(i => i.kind === "via");
+  const gBridge = gr.plan.add.find(i => i.kind === "track" && i.layer === "Inner 1");
+  assert.equal(gVias.length, 2);
+  assert.ok(Math.hypot(gVias[1].x - gVias[0].x, gVias[1].y - gVias[0].y) >= 0.354 - 1e-6);
+  assert.ok(gBridge, "grid route emits intermediate Inner 1 bridge track");
+  assert.deepEqual(gBridge.points, [[gVias[0].x, gVias[0].y], [gVias[1].x, gVias[1].y]]);
+  const gBoard = {...gb, items: [...gb.items, ...gr.plan.add]};
+  const gDrc = R.drc(gBoard, gdefs, R.effective(gBoard, gp), {project: gp, types: ["layerPairs", "hdiVias", "holeToHole", "clearance"]});
+  assert.deepEqual(gDrc.violations, [], JSON.stringify(gDrc.violations));
+
+  // 3+4+3 stacked with maxStacked: 2 staggers only when stack limit is exceeded; allowStackedMicrovias: false staggers.
+  const b3 = {kind: "pcb", items: [], stackup: S.build(Array(10).fill("Signal")), hdi: {top: 3, bottom: 3, microvia: {diameter: .25, drill: .1, ipc4761: "VII"}}};
+  const sp3 = H.routeSpan(b3, "Top", "Inner 3", defs, {maxStacked: 2, minStagger: 0.25, holeGap: 0.254, rulesResolved: true});
+  assert.equal(sp3.staggered, true);
+  assert.deepEqual(sp3.parts.map(q => [q.fromLayer, q.toLayer, q.stagger, q.linkLayer]), [
+    ["Top", "Inner 1", 0, undefined],
+    ["Inner 1", "Inner 2", 0, undefined],
+    ["Inner 2", "Inner 3", 1, "Inner 2"]
+  ]);
+  const spNoStack = H.routeSpan(b3, "Top", "Inner 2", defs, {allowStacked: false, minStagger: 0.25, holeGap: 0.254, rulesResolved: true});
+  assert.equal(spNoStack.staggered, true);
+  assert.deepEqual(spNoStack.parts.map(q => q.stagger), [0, 1]);
+
+  // 3+ microvia chain on 3+4+3 staggered build-up (Top -> Inner 3) + full DRC + connectivity.
+  {
+    const p3 = A.project("HDI3", WaffleParts.catalogue), b3r = p3.documents.find(d => d.kind === "pcb");
+    b3r.outline = [[0, 0], [50, 0], [50, 30], [0, 30]];
+    const st3 = S.build(Array(10).fill("Signal"));
+    let dk3 = 0;
+    for (const l of st3.layers) if (l.type === "Dielectric") { dk3++; if (dk3 <= 3 || dk3 >= 7) { l.thickness = .075; l.dielectric = "Prepreg"; } }
+    b3r.stackup = {version: 1, layers: st3.layers, drillPairs: []};
+    X.apply(b3r, defs, {config: {top: 3, bottom: 3, stacking: "staggered", microvia: {diameter: .25, drill: .1, ipc4761: "VII"}}}, p3);
+    b3r.items.push(
+      {id: "s3a", kind: "pad", x: 5, y: 10, w: .5, h: .5, shape: "round", layer: "Top", net: "SIG3"},
+      {id: "s3b", kind: "pad", x: 15, y: 10, w: .5, h: .5, shape: "round", layer: "Inner 3", net: "SIG3"}
+    );
+    const s3 = RT.begin(b3r, defs, {net: "SIG3", layer: "Top", start: [5, 10], mode: "walkaround", project: p3});
+    s3.move([8, 10]); s3.click();
+    assert.ok(s3.switchLayer("Inner 3").ok);
+    s3.move([15, 10]); s3.click();
+    const plan3 = s3.commit();
+    const vias3 = plan3.add.filter(i => i.kind === "via");
+    const bridges3 = plan3.add.filter(i => i.kind === "track" && (i.layer === "Inner 1" || i.layer === "Inner 2"));
+    assert.deepEqual(vias3.map(v => v.fromLayer + "-" + v.toLayer), ["Top-Inner 1", "Inner 1-Inner 2", "Inner 2-Inner 3"]);
+    assert.equal(bridges3.length, 2, "two intermediate bridge tracks on Inner 1 and Inner 2");
+    const board3 = {...b3r, items: [...b3r.items, ...plan3.add]};
+    const drc3 = R.drc(board3, defs, R.effective(board3, p3), {project: p3, types: ["layerPairs", "hdiVias", "holeToHole", "clearance", "viaStyle", "annularRing"]});
+    assert.deepEqual(drc3.violations, [], JSON.stringify(drc3.violations));
+    require("../../app/packages/connectivity/connectivity.js");
+    const conn3 = WaffleConnectivity.inspect(board3, defs);
+    assert.equal(conn3.airwires.length, 0); assert.equal(conn3.shorts.length, 0);
+  }
+
+  // Mixed microvia + core buried via chain (4+2+4: Inner 2 -> Inner 3 -> Inner 4 -> Inner 4-Inner 5 core).
+  {
+    const pm = A.project("HDIMix", WaffleParts.catalogue), bm = pm.documents.find(d => d.kind === "pcb");
+    const mdefs = new Map(pm.library.map(d => [d.id, d]));
+    bm.outline = [[0, 0], [50, 0], [50, 30], [0, 30]];
+    const stm = S.build(Array(10).fill("Signal"));
+    let dkm = 0;
+    for (const l of stm.layers) if (l.type === "Dielectric") { dkm++; if (dkm <= 4 || dkm >= 6) { l.thickness = .075; l.dielectric = "Prepreg"; } }
+    bm.stackup = {version: 1, layers: stm.layers, drillPairs: [{from: "Inner 2", to: "Inner 3"}, {from: "Inner 3", to: "Inner 4"}, {from: "Inner 4", to: "Inner 5"}]};
+    X.apply(bm, mdefs, {config: {top: 4, bottom: 4, stacking: "staggered", microvia: {diameter: .35, drill: .12, ipc4761: "VII"}}}, pm);
+    bm.stackup.drillPairs = [{from: "Inner 2", to: "Inner 3"}, {from: "Inner 3", to: "Inner 4"}, {from: "Inner 4", to: "Inner 5"}];
+    bm.items.push(
+      {id: "ma", kind: "pad", x: 5, y: 12, w: .5, h: .5, shape: "round", layer: "Inner 2", net: "MIX"},
+      {id: "mb", kind: "pad", x: 15, y: 12, w: .5, h: .5, shape: "round", layer: "Inner 5", net: "MIX"}
+    );
+    const sm = RT.begin(bm, mdefs, {net: "MIX", layer: "Inner 2", start: [5, 12], mode: "walkaround", viaStyle: {diameter: .6, drill: .3}, project: pm});
+    sm.move([8, 12]); sm.click();
+    assert.ok(sm.switchLayer("Inner 5").ok);
+    sm.move([15, 12]); sm.click();
+    const mPlan = sm.commit();
+    const mVias = mPlan.add.filter(i => i.kind === "via");
+    assert.deepEqual(mVias.map(v => v.fromLayer + "-" + v.toLayer), ["Inner 2-Inner 3", "Inner 3-Inner 4", "Inner 4-Inner 5"]);
+    assert.ok(mVias[0].microvia && mVias[1].microvia && !mVias[2].microvia);
+    assert.ok(Math.hypot(mVias[1].x - mVias[0].x, mVias[1].y - mVias[0].y) >= 0.374 - 1e-6);
+    assert.equal(mVias[2].x, mVias[1].x); assert.equal(mVias[2].y, mVias[1].y);
+    const mBoard = {...bm, items: [...bm.items, ...mPlan.add]};
+    const mDrc = R.drc(mBoard, mdefs, R.effective(mBoard, pm), {project: pm, types: ["layerPairs", "hdiVias", "holeToHole", "clearance", "viaStyle", "annularRing"]});
+    assert.deepEqual(mDrc.violations, [], JSON.stringify(mDrc.violations));
+    const mConn = WaffleConnectivity.inspect(mBoard, mdefs);
+    assert.equal(mConn.airwires.length, 0); assert.equal(mConn.shorts.length, 0);
+  }
+
+  // switchLayer staggered backoff and corner: "90" orthogonal stagger.
+  {
+    const {b: b90, p: p90, defs: d90} = hdiBoard();
+    X.apply(b90, d90, {config: {...b90.hdi, stacking: "staggered"}}, p90);
+    b90.items.push(
+      {id: "p90a", kind: "pad", x: 5, y: 10, w: .5, h: .5, shape: "round", layer: "Top", net: "S90"},
+      {id: "p90b", kind: "pad", x: 14, y: 14, w: .5, h: .5, shape: "round", layer: "Inner 2", net: "S90"},
+      // Block direct +x and +y at [8, 10] on Inner 2 so backoff along the Top leg is forced.
+      {id: "blk", kind: "pad", x: 8, y: 10, w: 0.9, h: 0.9, shape: "rect", layer: "Inner 2", net: "OTHER"}
+    );
+    const s90 = RT.begin(b90, d90, {net: "S90", layer: "Top", start: [5, 10], mode: "walkaround", corner: "90", project: p90});
+    s90.move([8, 10]); s90.click();
+    const sw90 = s90.switchLayer("Inner 2");
+    assert.ok(sw90.ok && sw90.moved > 0, "backs off along Top leg when staggered sites at cursor end are blocked");
+    s90.move([14, 14]); s90.click();
+    const plan90 = s90.commit();
+    const v90 = plan90.add.filter(i => i.kind === "via");
+    assert.equal(v90.length, 2);
+    assert.ok(Math.abs(v90[0].x - v90[1].x) < 1e-6 || Math.abs(v90[0].y - v90[1].y) < 1e-6, "corner 90 keeps stagger orthogonal");
+    const board90 = {...b90, items: [...b90.items, ...plan90.add]};
+    const drc90 = R.drc(board90, d90, R.effective(board90, p90), {project: p90, types: ["layerPairs", "hdiVias", "holeToHole", "clearance"]});
+    assert.deepEqual(drc90.violations, [], JSON.stringify(drc90.violations));
+  }
+}
+
 // ---- DRC: Layer Pairs and HDI Vias ---------------------------------------------------
 function drcBoard() {
   const t = hdiBoard(), {b} = t;
