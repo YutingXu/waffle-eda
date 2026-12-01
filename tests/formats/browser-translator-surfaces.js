@@ -8,6 +8,7 @@ const {createHash} = require("node:crypto");
 require("../../app/shared/parsers/sexpr.js");
 require("../../app/shared/encoding-crypto/zip.js");
 const {pathToFileURL} = require("node:url");
+const {openDocument} = require("../support/open-document.cjs");
 
 const app = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
 const fixtures = path.join(__dirname, "../fixtures");
@@ -159,8 +160,8 @@ async function checkTabs(browser) {
     }
     await page.evaluate(()=>WaffleI18n.setLocale("en"));
     await checkOriginalCommands(page);
-    const boardId = await page.evaluate(() => WaffleNavHost.currentId());
-    await page.locator('#document-tabs [data-tab="'+boardId+'"]').click();
+    // The import shows only its report: the board opens from the Projects panel.
+    const boardId = await openDocument(page, await page.evaluate(() => WaffleNavHost.currentId()));
     await page.locator('[data-menu="file"] > summary').click();
     await page.getByRole("menuitem",{name:"Fabrication Outputs…"}).click();
     const fab=page.getByRole("dialog",{name:"Fabrication outputs"});
@@ -190,7 +191,7 @@ async function checkTabs(browser) {
     const ids = await page.evaluate(() => [WaffleNavHost.currentId(), WaffleNavHost.project().documents.find(d=>d.kind==="pcb").id]);
     assert.notEqual(ids[0],boardId);
     await firstTab.focus(); await page.keyboard.press("Delete");
-    await page.locator('#document-tabs [data-tab="'+boardId+'"]').click();
+    await openDocument(page, boardId);
     await page.locator('[data-menu="reports"] > summary').click();
     await page.getByRole("menuitem",{name:"Import Report",exact:true}).click();
     assert.equal(await firstTab.getAttribute("aria-selected"),"true");
@@ -210,7 +211,7 @@ async function checkCoveredBoard(browser) {
     const initialGeometryDemand = await page.evaluate(() => WaffleNavHost.canvasGeometryRoots().length);
     const id = await page.evaluate(() => WaffleNavHost.doc().id);
     const tab = page.getByRole("tab",{name:/Import Report.*demo.kicad_pcb/});
-    await page.locator('#document-tabs [data-tab="'+id+'"]').click();
+    await openDocument(page, id);
     const gpu = await page.evaluate(async id => {
       const h = WaffleNavHost;
       await WaffleLazy.need(["WaffleCanvasGPU","WaffleDRCView","WaffleInsightsUI"]);

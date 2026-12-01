@@ -6,6 +6,7 @@ const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 const {projectZIP,openProjectZIP} = require("../support/browser-native-project.cjs");
 const {showPanel} = require("../support/window-panels.cjs");
+const {openDocument} = require("../support/open-document.cjs");
 
 async function firstCanvas(browser, replace) {
   const page = await browser.newPage({viewport:{width:1400,height:960}}), errors = [];
@@ -62,7 +63,8 @@ async function firstCanvas(browser, replace) {
       assert.deepEqual(covered.camera,before,"the deferred starter fit cannot change an opened project");
       assert.equal(covered.paints,0,"a paint requested under the Import Report never reaches the canvas");
       assert.equal(covered.rendererRequested,false,"the covered board keeps the GPU renderer cold");
-      await page.locator('#document-tabs [data-tab="'+covered.doc+'"]').click();
+      // The import shows only its report: the board under it opens from the Projects panel.
+      await openDocument(page,covered.doc);
     }else{
       assert.equal(await page.evaluate(()=>firstCanvas.paints.length),0,"the occluded canvas does not paint");
       await page.evaluate(()=>WafflePower.host({occluded:false}));

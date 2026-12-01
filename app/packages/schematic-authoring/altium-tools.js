@@ -323,7 +323,7 @@ globalThis.WaffleAltiumTools = (() => {
   function moveProperties() {
     const g = host.drag?.();
     if (!g || g.kind !== "move") return;
-    document.body.classList.remove("hide-right");
+    globalThis.WaffleWorkbench?.revealPanel?.("properties");
     host.select(host.selection(), g.item?.id);
     const field = [...document.querySelectorAll("#inspector input:not([type=hidden]):not([type=checkbox]):not([disabled]):not([readonly]),#inspector select:not([disabled])")]
       .find(n => !n.closest(".pcb-edit-filter-section"));

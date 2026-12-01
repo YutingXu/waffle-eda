@@ -24,13 +24,18 @@
 /* Menu choices share the highlighted row; a trigger may supply its own indicator. */
 .action-menu-button:where(:not([data-menu-indicator=custom]))::after {content:"";display:inline-block;margin-inline-start:var(--s-6);vertical-align:middle;border-inline:3px solid transparent;border-top:4px solid currentColor}
 :is(.nav-menu-item,.menu-items button,.ui-menu-buttons > button,.ui-menu-picks button,.ui-chrome-action-compact) {border-radius:var(--r-sm)}
-:is(.nav-menu-item,.menu-items button,.ui-menu-item):is(:hover:not(:disabled),:focus-visible),
-:is(.ui-menu-picks,#library-list) button:is(:hover,:focus-visible,.selected),
+/* One active item: hover lights a row only when it is the focused item or its menu does not hold focus
+   (a menu opened by the mouse), so a key-opened menu never shows a second highlight under the pointer.
+   dialog.js moves focus to the item under a moving pointer. A pick list tracks a selection the same way:
+   hover lights only the chosen row, or any row while nothing is chosen. */
+:is(.nav-menu-item,.menu-items button,.ui-menu-item):is(:hover:not(:disabled):where(:focus,:not([role=menu]:focus-within *)),:focus-visible),
+:is(.ui-menu-picks,#library-list) button:is(:hover:where(:focus,.selected,[aria-selected=true],:not(:is(.ui-menu-picks,#library-list):is(:focus-within,:has(.selected,[aria-selected=true])) *)),:focus-visible,.selected),
 .ui-menu-buttons > button:hover {background:var(--selection);color:var(--ui-menu-active-ink,var(--selection-ink))}
 .ui-menu-buttons {--ui-menu-active-ink:var(--ink)}
+:is(.ui-menu-picks,#library-list) {--ui-row-hover:transparent} /* the pointer moves the choice; rows draw no second hover tint */
 .menu-items button:focus-visible,:is(.ui-menu-picks,#library-list) button:focus-visible {outline-color:var(--selection-ink)}
 :is(.nav-menu-item,.ui-menu-item):hover:not(:disabled),:is(.nav-menu-item,.ui-menu-item):focus-visible {outline:none}
-:is(.nav-menu-item,.menu-items button):is(:hover:not(:disabled),:focus-visible) > .ui-shortcut {--shortcut-ink:var(--sel-sub-ink)}
+:is(.nav-menu-item,.menu-items button):is(:hover:not(:disabled):where(:focus,:not([role=menu]:focus-within *)),:focus-visible) > .ui-shortcut {--shortcut-ink:var(--sel-sub-ink)}
 
 /* ---- Close button: the shared close icon (16 px, 1.6 stroke, currentColor) ---------------------
    The "×" text stays in the DOM for assistive technology; only its glyph is hidden. Flex, not grid: in a
@@ -467,8 +472,15 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 .ui-tab-overflow::before {content:"";position:absolute;inset-block:0;inset-inline-end:100%;z-index:1;inline-size:var(--ui-tab-fade,var(--s-24));
   background:linear-gradient(to left,var(--app),transparent);pointer-events:none;visibility:hidden}
 .ui-tab-overflow[data-fade]::before {visibility:visible}
-.ui-editor-tab-strip[data-tab-strip=dock] {position:relative;height:calc(30px + var(--d-bar));overflow:hidden;background:var(--tab-bg);box-shadow:var(--chrome-rule-bottom) var(--divider)}
-.ui-editor-tab-strip:where([data-tab-strip=dock]).editor-chrome-tabs {height:var(--chrome-tab-height);box-shadow:none;background:linear-gradient(var(--divider),var(--divider)) bottom/100% 1px no-repeat var(--surface)}
+/* A counted overflow button (approved 2026-12-01): the tabs a strip has no room for, as the » icon and how many there
+   are. It opens their list through the shared dropdown; choosing one brings it to the front. K.overflowButton(count). */
+:is(.ui-overflow-button):is(button) {display:inline-flex;align-items:center;justify-content:center;gap:var(--s-2);padding-inline:var(--s-4);
+  inline-size:auto;inline-size:calc-size(max-content, round(up,size,1px))}
+:is(.ui-overflow-button)[hidden] {display:none}
+:is(.ui-overflow-button) > .ui-overflow-n {font:var(--fw-medium) var(--fs-11)/1 var(--font-ui);font-variant-numeric:tabular-nums}
+/* Dock strips: one face for every group, docked or floating, on any side (approved 2026-12-01): the document strip's
+   height on the panel surface, with a hairline under the tabs. */
+.ui-editor-tab-strip[data-tab-strip=dock] {position:relative;height:var(--chrome-tab-height);overflow:hidden;background:linear-gradient(var(--divider),var(--divider)) bottom/100% 1px no-repeat var(--surface)}
 .ui-document-tab[aria-selected=true] {background:var(--panel-head);color:var(--ink-bright)}
 .ui-document-tab:hover:not([aria-selected=true]) {background:var(--tab-hover);color:var(--tab-hover-ink)}
 /* ---- Toolbar ----------------------------------------------------------------------------------- */
