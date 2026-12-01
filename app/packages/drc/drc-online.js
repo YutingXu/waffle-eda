@@ -240,7 +240,9 @@ globalThis.WaffleDRCOnline = (() => {
       const deps = dependencies(doc, defs, rules, hint), geometry = hint?.geometry;
       let bounds;
       const physical = () => bounds === undefined ? (bounds = boundsOf(doc,defs,hint?.project,geometry)) : bounds;
-      const rebuild = why => full(doc, defs, rules, rulesSig, t0, why, at, deps, hint, physical());
+      // A whole-board pass ends in a new state. The old one (its findings, item extents, the spatial index
+      // over them and the certificate store) is let go first, so the pass never holds two boards' worth.
+      const rebuild = why => {const extents = physical(); state = null; return full(doc, defs, rules, rulesSig, t0, why, at, deps, hint, extents);};
       const known = !!hint?.ids && hint.from != null && state?.at === hint.from;
       // A first check made before the journal knew the project (a board just opened) signed the board's
       // content; when the content is still the same, the journal's versions take over (the first edit

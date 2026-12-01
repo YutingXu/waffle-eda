@@ -246,6 +246,79 @@ async function warmWorker(page) {
   } finally {await page.evaluate(() => warm.restore());}
 }
 
+// A record that only changes stored length-tuning meanders does not repeat the whole-board pass, once
+// the journal counts such records (documentVersions().meanders, simulated here). Any other change
+// outside the items still does.
+async function meanderRecords(page) {
+  await page.evaluate(async () => {
+    const h = WaffleNavHost, A = Waffle, U = WaffleUndoStore, p = A.project("Meanders", []);
+    const track = (id, net, y) => ({id,kind:"track",layer:"Top",net,width:.2,points:[[0,y],[10,y]]});
+    p.documents = [{...A.sheet("pcb","Meander board"),id:"meander-board",outline:[[-2,-2],[12,-2],[12,12],[-2,12]],
+      items:[track("a","A",0),track("b","B",.05),track("c","C",9)]}];
+    const log = window.meander = {modes:[], ignoring:false, hidden:0, seen:null};
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (data, ...rest) {
+      if (data?.type === "drc" && data.operation === "online") {
+        const reply = e => {
+          if (e.data.type !== "result" || e.data.id !== data.id) return;
+          log.modes.push(e.data.result?.mode);
+          this.removeEventListener("message", reply);
+        };
+        this.addEventListener("message", reply);
+      }
+      return post.call(this, data, ...rest);
+    };
+    // The journal as it will be: while a tuning commit is applied, its records outside the items count as meander records.
+    globalThis.WaffleUndoStore = {...U, documentVersions(doc, ...rest) {
+      const v = U.documentVersions(doc, ...rest);
+      if (!v || doc.id !== "meander-board") return v;
+      if (log.seen != null && log.ignoring) log.hidden += v.outer - log.seen;
+      log.seen = v.outer;
+      return {...v, meanders:log.hidden};
+    }};
+    log.restore = () => {Worker.prototype.postMessage = post; globalThis.WaffleUndoStore = U;};
+    await h.replaceProject(p,{force:true,dirty:false});
+    U.sync(h.project());
+    await WaffleDRCView.run();
+  });
+  const settled = () => page.waitForFunction(() => WaffleDRCView.status() === null);
+  const step = async edit => {
+    const before = await page.evaluate(() => meander.modes.length);
+    await page.evaluate(edit);
+    await page.waitForFunction(n => meander.modes.length > n, before);
+    await settled();
+    return page.evaluate(n => meander.modes.slice(n), before);
+  };
+  try {
+    await settled();
+    // A tuning commit: the meander record and the retuned track, in one edit.
+    const tuned = await step(() => {
+      const h = WaffleNavHost, board = h.doc();
+      meander.ignoring = true;
+      h.edit(() => {
+        board.lengthTuning = {version:1, groups:[], targets:{}, meanders:[{id:"m1", kind:"single", net:"C", source:{trackId:"c"}}]};
+        board.items.find(i => i.id === "c").points = [[0,9],[5,9.4],[10,9]];
+      });
+    });
+    const hidden = await page.evaluate(() => {meander.ignoring = false; return meander.hidden;});
+    assert.ok(hidden > 0, "the commit wrote a record outside the items");
+    assert.ok(tuned.length && tuned.every(mode => mode === "incremental" || mode === "none"), "a tuning commit is checked incrementally: " + JSON.stringify(tuned));
+    // The same kind of record without the journal's count, and a change rules do read: both check the whole board.
+    const uncounted = await step(() => {
+      const h = WaffleNavHost, board = h.doc();
+      h.edit(() => {board.lengthTuning = {...board.lengthTuning, meanders:[...board.lengthTuning.meanders, {id:"m2", kind:"single", net:"C"}]};
+        board.items.find(i => i.id === "c").points = [[0,9],[10,9]];});
+    });
+    assert.ok(uncounted.includes("full"), "an uncounted record outside the items repeats the whole-board pass: " + JSON.stringify(uncounted));
+    const outline = await step(() => {
+      const h = WaffleNavHost, board = h.doc();
+      h.edit(() => {board.outline = [[-2,-2],[12,-2],[12,12.5],[-2,12.5]];});
+    });
+    assert.ok(outline.includes("full"), "an outline edit repeats the whole-board pass: " + JSON.stringify(outline));
+    assert.ok(await page.evaluate(() => WaffleDRCView.violations("meander-board").some(v => v.type === "clearance")), "the findings are still published");
+  } finally {await page.evaluate(() => meander.restore());}
+}
+
 // The first Manual DRC after opening a board, before anything recorded the journal.
 async function freshManual(page) {
   const r = await page.evaluate(async () => {
@@ -547,6 +620,7 @@ async function run(browser) {
     await supersedeRunningBatch(page);
     await incrementalWorker(page);
     await warmWorker(page);
+    await meanderRecords(page);
     await freshManual(page);
     await hudAfterManual(page);
     await supersededManualOffline(page);
