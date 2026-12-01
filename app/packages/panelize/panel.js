@@ -23,6 +23,11 @@ if (!globalThis.WaffleBoardShape && typeof require === "function") require("../.
 //     thieving?        {enabled, pattern:"dots"|"hatch", size, pitch, clearance}: copper on the rails
 //     mill?            {radius}: routing-bit radius; inside corners of the routed profile are filleted
 //     preset?          id of the preset the panel started from (PRESETS), informational
+//     Optional (added 2026-12-01, still version 1):
+//     cuts?            {"x:<n>"|"y:<n>"|"rail:<side>": "vscore"|"mousebite"}: the separation of one gap, between
+//                      columns n and n+1, rows n and n+1, or the array and a rail; other gaps use `separation`.
+//                      A V-score line crosses the whole panel, so a gap is a whole row or column gap. On a panel
+//                      with both kinds a V-score gap is 0 wide and its boards are routed as one piece.
 //   Keys this build does not know are kept as they are (a newer Waffle's fields round-trip).
 // Rows count from the top of the panel, columns from the left (0-based in cells).
 //
@@ -65,7 +70,8 @@ globalThis.WafflePanel = (() => {
   const THIEVING = Object.freeze({enabled: false, pattern: "dots", size: 1, pitch: 2, clearance: 1});
   const ALTERNATE = ["none", "rows", "cols", "both"];
   const KNOWN = new Set(["version", "board", "rows", "cols", "spacing", "spacingY", "rotation", "alternate", "separation", "rails", "tabs", "fiducials", "tooling",
-    "text", "cells", "fabProfile", "thieving", "mill", "preset"]);
+    "text", "cells", "fabProfile", "thieving", "mill", "preset", "cuts"]);
+  const GAP_KEY = /^(?:(x|y):(0|[1-9]\d*)|rail:(top|bottom|left|right))$/;
 
   // Presets: a fab-ready starting point in one click. Each sets the separation, frame and features;
   // rows and columns only where the name says so. Applying one keeps the board, the cells and the name.
@@ -104,6 +110,14 @@ globalThis.WafflePanel = (() => {
     out.spacing = r4(clamp(p.spacing, 0, 50, out.separation === "vscore" ? 0 : d.spacing));
     if (p.spacingY != null && fin(+p.spacingY)) { const y = r4(clamp(p.spacingY, 0, 50, out.spacing)); if (y !== out.spacing) out.spacingY = y; }
     out.rotation = quarter(p.rotation);
+    if (plain(p.cuts)) {
+      const cuts = {};
+      for (const [k, v] of Object.entries(p.cuts)) {
+        const m = GAP_KEY.exec(k);
+        if (m && !(m[1] && +m[2] >= (m[1] === "x" ? out.cols : out.rows) - 1) && (v === "vscore" || v === "mousebite" || other(v))) cuts[k] = v;
+      }
+      if (Object.keys(cuts).length) out.cuts = cuts;
+    }
     if ((ALTERNATE.includes(p.alternate) || other(p.alternate)) && p.alternate !== "none") out.alternate = p.alternate;
     const r = plain(p.rails) ? p.rails : {};
     out.rails = {top: r.top ?? d.rails.top, bottom: r.bottom ?? d.rails.bottom, left: r.left ?? d.rails.left, right: r.right ?? d.rails.right, width: r4(clamp(r.width, 0, 50, d.rails.width))};
@@ -185,6 +199,12 @@ globalThis.WafflePanel = (() => {
     for (const k of ["rails", "tabs", "fiducials", "tooling", "text", "cells", "thieving", "mill"]) if (raw[k] != null && !plain(raw[k])) fail("Panel " + k + " must be an object.");
     if (raw.spacingY != null && !fin(raw.spacingY)) fail("Panel spacingY must be a number.");
     if (raw.alternate != null && !ALTERNATE.includes(raw.alternate) && !(lenient && typeof raw.alternate === "string")) fail("Panel alternate must be none, rows, cols or both.");
+    if (raw.cuts != null && !plain(raw.cuts)) fail("Panel cuts must be an object.");
+    for (const [k, v] of Object.entries(raw.cuts || {})) {
+      const m = GAP_KEY.exec(k), n = m?.[1] && raw[m[1] === "x" ? "cols" : "rows"];
+      if (!lenient && (!m || fin(n) && +m[2] >= n - 1)) fail("Panel cuts: " + k + " is not a gap of this array. Use x:<n> (between columns n and n+1), y:<n> (between rows n and n+1) or rail:<side>, counting from 0.");
+      if (!["mousebite", "vscore"].includes(v) && !(lenient && typeof v === "string")) fail("Panel cuts must be mousebite or vscore.");
+    }
     if (raw.tabs?.manual != null && !plain(raw.tabs.manual)) fail("Panel tabs.manual must be an object.");
     for (const k of ["rails", "tabs", "fiducials", "tooling", "text", "thieving", "mill"]) if (raw[k]) for (const v of Object.values(raw[k])) if (typeof v === "number" && !Number.isFinite(v)) fail("Panel " + k + " has an invalid number.");
     return raw;
@@ -389,13 +409,22 @@ globalThis.WafflePanel = (() => {
     for (const x of cells) { colW[x.c] = Math.max(colW[x.c], x.w); rowH[x.r] = Math.max(rowH[x.r], x.h); }
     const R = P.rails, rw = R.width > 0 ? R.width : 0;
     const has = s => R[s] && rw > 0;
-    const ox = has("left") ? rw + rgx : 0, oy = has("top") ? rw + rgy : 0;
+    // Separation per gap (P.cuts, else P.separation). The gap a board side faces: "x:n", "y:n", "rail:<side>" or null (the panel edge).
+    const scored = key => ((key != null && P.cuts?.[key]) || P.separation) === "vscore";
+    const gapKeys = [...colW.slice(1).map((_, n) => "x:" + n), ...rowH.slice(1).map((_, n) => "y:" + n), ...SIDES.filter(has).map(s => "rail:" + s)];
+    const kinds = gapKeys.length ? gapKeys.map(scored) : [vs], anyV = kinds.includes(true), anyRouted = kinds.includes(false), mixed = anyV && anyRouted;
+    const face = (i, side) => side === "left" ? (i.col > 0 ? "x:" + (i.col - 1) : has("left") ? "rail:left" : null) : side === "right" ? (i.col < P.cols - 1 ? "x:" + i.col : has("right") ? "rail:right" : null)
+      : side === "top" ? (i.row > 0 ? "y:" + (i.row - 1) : has("top") ? "rail:top" : null) : i.row < P.rows - 1 ? "y:" + i.row : has("bottom") ? "rail:bottom" : null;
+    const vEdge = (i, side, key = face(i, side)) => key == null ? vs && !anyRouted : scored(key);
+    // A V-score gap is 0 wide beside routed gaps; a panel scored throughout keeps its spacing (two lines per gap).
+    const width = key => key[0] === "r" ? (scored(key) ? 0 : Math.max(key === "rail:left" || key === "rail:right" ? gx : gy, 0)) : mixed && scored(key) ? 0 : key[0] === "x" ? gx : gy;
+    const ox = has("left") ? rw + width("rail:left") : 0, oy = has("top") ? rw + width("rail:top") : 0;
     const colX = [], rowY = [];
-    let acc = ox; for (let c = 0; c < P.cols; c++) { colX[c] = acc; acc += colW[c] + (c < P.cols - 1 ? gx : 0); }
+    let acc = ox; for (let c = 0; c < P.cols; c++) { colX[c] = acc; acc += colW[c] + (c < P.cols - 1 ? width("x:" + c) : 0); }
     const boardsRight = acc;
-    acc = oy; for (let r = 0; r < P.rows; r++) { rowY[r] = acc; acc += rowH[r] + (r < P.rows - 1 ? gy : 0); }
+    acc = oy; for (let r = 0; r < P.rows; r++) { rowY[r] = acc; acc += rowH[r] + (r < P.rows - 1 ? width("y:" + r) : 0); }
     const boardsBottom = acc;
-    const W = r6(boardsRight + (has("right") ? rgx + rw : 0)), H = r6(boardsBottom + (has("bottom") ? rgy + rw : 0));
+    const W = r6(boardsRight + (has("right") ? width("rail:right") + rw : 0)), H = r6(boardsBottom + (has("bottom") ? width("rail:bottom") + rw : 0));
     const instances = cells.map((x, k) => {
       const box = [colX[x.c], rowY[x.r], colX[x.c] + x.w, rowY[x.r] + x.h].map(r6);
       const center = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2], bc = x.b.center, rot = x.rot;
@@ -408,12 +437,17 @@ globalThis.WafflePanel = (() => {
       return {index:k+1, row:x.r, col:x.c, instancePath:[x.r+","+x.c], board:x.b.board, info:x.b, rotation:rot, mirror, box, T:at, transform, poly:x.b.poly.map(at)};
     });
     const errors = [], blocking = (code, message) => errors.push({code, message});
+    // Boards beside a V-score gap, with the gaps.
+    const scoredBy = new Map();
+    for (const i of instances) for (const side of SIDES) if (vEdge(i, side)) { if (!scoredBy.has(i.info)) scoredBy.set(i.info, new Set()); scoredBy.get(i.info).add(face(i, side)); }
     for (const b of new Set(instances.map(i => i.info))) {
       if (!b.outline) warnings.push(b.board.name + " has no board outline; its extents were used.");
-      else if (!b.rect && vs) blocking("vscore-shape", b.board.name + " is not rectangular; V-score cuts straight lines through the whole panel and cannot follow its outline. Use tab routing.");
+      else if (!b.rect && scoredBy.has(b)) blocking("vscore-shape", b.board.name + " is not rectangular; V-score cuts straight lines through the whole panel and cannot follow its outline" +
+        (mixed ? " (it borders the V-score " + [...scoredBy.get(b)].map(gapName).join(", ") + ")" : "") + ". Use tab routing.");
     }
     const usedCols = new Set(instances.map(i => i.col)), usedRows = new Set(instances.map(i => i.row));
-    if (!vs && ((gx <= 0 && usedCols.size > 1) || (gy <= 0 && usedRows.size > 1))) blocking("route-gap-zero", "Tab routing needs space between the boards for the router; set a spacing (1.6 mm or more) or use V-score.");
+    const routedSplit = (used, axis) => [...used].some(c => [...used].some(d => d > c && Array.from({length: d - c}, (_, k) => axis + ":" + (c + k)).some(key => !scored(key))));
+    if (anyRouted && ((gx <= 0 && routedSplit(usedCols, "x")) || (gy <= 0 && routedSplit(usedRows, "y")))) blocking("route-gap-zero", "Tab routing needs space between the boards for the router; set a spacing (1.6 mm or more) or use V-score.");
     const rails = [];
     if (has("top")) rails.push({side: "top", rect: [0, 0, W, rw]});
     if (has("bottom")) rails.push({side: "bottom", rect: [0, r6(H - rw), W, H]});
@@ -423,13 +457,14 @@ globalThis.WafflePanel = (() => {
     // Tabs and mouse bites (tab routing only).
     const tabs = [], bites = [], skipped = [];
     const manual = P.tabs.manual || {};
-    if (!vs && (P.tabs.perEdge > 0 || Object.keys(manual).length) && (gx > 0 || gy > 0)) {
+    if (anyRouted && (P.tabs.perEdge > 0 || Object.keys(manual).length) && (gx > 0 || gy > 0)) {
       const targets = [...instances.map(i => ({rect: i.box, inst: i})), ...rails.map(r => ({rect: r.rect, rail: r.side}))];
       const tw = P.tabs.width;
       for (const inst of instances) for (const side of SIDES) {
+        if (vEdge(inst, side)) continue;
         const [x0, y0, x1, y1] = inst.box, horiz = side === "top" || side === "bottom";
         const len = horiz ? x1 - x0 : y1 - y0, key = inst.row + "," + inst.col + ":" + side, set = manual[key];
-        const gap = horiz ? gy : gx, rgap = horiz ? rgy : rgx;
+        const gap = horiz ? gy : gx, rgap = has(side) ? width("rail:" + side) : horiz ? rgy : rgx;
         if (!(gap > 0) && !(rgap > 0)) continue;
         let fracs;
         if (set) fracs = set.map(f => len > tw ? Math.min(1 - tw / 2 / len, Math.max(tw / 2 / len, f)) : .5);
@@ -474,17 +509,17 @@ globalThis.WafflePanel = (() => {
         }
       }
     }
-    // V-score lines across the whole panel at every board edge inside it.
-    const vlines = [];
-    if (vs) {
+    // V-score lines across the whole panel at every board edge inside it that faces a V-score gap.
+    const vlines = [], EDGES = [["left", "x", 0], ["right", "x", 2], ["top", "y", 1], ["bottom", "y", 3]];
+    if (anyV) {
       const xs = new Set(), ys = new Set();
-      for (const i of instances) { xs.add(i.box[0]); xs.add(i.box[2]); ys.add(i.box[1]); ys.add(i.box[3]); }
+      for (const i of instances) for (const [side, axis, k] of EDGES) if (vEdge(i, side)) (axis === "x" ? xs : ys).add(i.box[k]);
       // A line is cut across the whole panel, so it must not cross any board.
       const clear = (k, v) => instances.every(i => !(i.box[k] < v - 1e-6 && i.box[k + 2] > v + 1e-6));
       for (const x of [...xs].sort((a, b) => a - b)) if (x > 1e-6 && x < W - 1e-6 && clear(0, x)) vlines.push({axis: "x", at: x, a: [x, 0], b: [x, H]});
       for (const y of [...ys].sort((a, b) => a - b)) if (y > 1e-6 && y < H - 1e-6 && clear(1, y)) vlines.push({axis: "y", at: y, a: [0, y], b: [W, y]});
       const cut = new Set(vlines.map(l => l.axis + r6(l.at)));
-      for (const i of instances) for (const [axis, v, lim] of [["x", i.box[0], W], ["x", i.box[2], W], ["y", i.box[1], H], ["y", i.box[3], H]])
+      for (const i of instances) for (const [axis, v, lim] of EDGES.filter(([side]) => vEdge(i, side)).map(([, axis, k]) => [axis, i.box[k], axis === "x" ? W : H]))
         if (v > 1e-6 && v < lim - 1e-6 && !cut.has(axis + r6(v))) {
           blocking("vscore-misaligned", "Board " + i.index + " (" + i.board.name + ") has an edge that no V-score line can reach without cutting another board. Give every board in a row the same height and every board in a column the same width, or use tab routing.");
           break;
@@ -519,9 +554,11 @@ globalThis.WafflePanel = (() => {
     }
     const thieving = thief(P, rails, fiducials, tooling, texts, vlines);
     // Routed profile.
-    const traced = vs ? trace([[0, 0, W, H]]) : routed([...rails.map(r => r.rect), ...tabs.map(t => t.rect)], instances.map(i => i.poly));
+    // Boards beside a V-score gap abut and route as one piece (their boxes join the rectangles).
+    const joined = mixed ? instances.filter(i => SIDES.some(side => vEdge(i, side))) : [];
+    const traced = !anyRouted ? trace([[0, 0, W, H]]) : routed([...rails.map(r => r.rect), ...tabs.map(t => t.rect), ...joined.map(i => i.box)], instances.filter(i => !joined.includes(i)).map(i => i.poly));
     let segs = null;
-    if (!vs && P.mill?.radius > 0) {
+    if (anyRouted && P.mill?.radius > 0) {
       const f = [...traced.outer, ...traced.holes].map(l => fillet(l, P.mill.radius));
       traced.outer = f.slice(0, traced.outer.length).map(x => x.points); traced.holes = f.slice(traced.outer.length).map(x => x.points);
       segs = {outer: f.slice(0, traced.outer.length).map(x => x.segs), holes: f.slice(traced.outer.length).map(x => x.segs)};
@@ -531,8 +568,12 @@ globalThis.WafflePanel = (() => {
     for (const i of instances) for (const c of i.info.cutouts)
       cutouts.push(WaffleBoardShape.placeContour(c, i.T, i.rotation, i.mirror));
     return {params: P, W, H, instances, rails, tabs, bites, fiducials, tooling, texts, vlines, skipped, warnings, errors, thieving,
-      profile: {outer: traced.outer, holes: traced.holes, cutouts, segs}, vscore: vs, spacing: g, spacingX: gx, spacingY: gy, railGap: rg, colX, rowY, colW, rowH};
+      profile: {outer: traced.outer, holes: traced.holes, cutouts, segs}, vscore: vs, spacing: g, spacingX: gx, spacingY: gy, railGap: rg, colX, rowY, colW, rowH,
+      gaps: gapKeys.map(key => ({key, cut: scored(key) ? "vscore" : "mousebite", width: width(key)})), scored: anyV, routed: anyRouted, mixed};
   }
+  // "x:0" -> "gap between columns 1 and 2" (1-based, as the dialog and the notes count).
+  const gapName = key => { const m = GAP_KEY.exec(key); return !m ? key : m[3] ? "gap to the " + m[3] + " rail" : "gap between " + (m[1] === "x" ? "columns " : "rows ") + (+m[2] + 1) + " and " + (+m[2] + 2); };
+  const gapList = (G, cut) => G.gaps.filter(g => g.cut === cut).map(g => gapName(g.key).replace(/^gap /, "")).join(", ");
   // ------------------------------------------------------------------ routing-bit fillets
   // Inside corners of the routed profile (material corners over 180°: outer-loop concave vertices
   // and routed-channel corners) cannot be cut sharp by a bit of radius r; fillet them so the Gerber
@@ -785,7 +826,8 @@ globalThis.WafflePanel = (() => {
   }
   function describe(G, name) {
     const P = G.params, L = ["Panel " + name, "Size: " + r4(G.W) + " x " + r4(G.H) + " mm", "Array: " + P.rows + " rows x " + P.cols + " columns, " + G.instances.length + " boards",
-      "Separation: " + (G.vscore ? "V-score (lines on Mechanical 2 / GM2)" : "tab routing with mouse bites (" + G.tabs.length + " tabs, " + G.bites.length + " NPTH holes " + P.tabs.hole + " mm at " + P.tabs.pitch + " mm pitch)"),
+      "Separation: " + (G.mixed ? "V-score and " : "") + (G.vscore && !G.mixed ? "V-score (lines on Mechanical 2 / GM2)" : "tab routing with mouse bites (" + G.tabs.length + " tabs, " + G.bites.length + " NPTH holes " + P.tabs.hole + " mm at " + P.tabs.pitch + " mm pitch)"),
+      ...(G.mixed ? ["  V-score (lines on Mechanical 2 / GM2): " + gapList(G, "vscore"), "  Tab routing: " + gapList(G, "mousebite")] : []),
       "Board spacing: " + (G.spacingX === G.spacingY ? G.spacingX + " mm" : G.spacingX + " mm between columns, " + G.spacingY + " mm between rows") +
         (P.alternate ? "; every other " + (P.alternate === "both" ? "cell" : P.alternate === "rows" ? "row" : "column") + " turned 180 deg" : ""),
       ...(P.mill ? ["Routing: inside corners filleted for a " + r4(P.mill.radius * 2) + " mm bit"] : []), "Rails: " + (G.rails.map(r => r.side).join(", ") || "none") + (G.rails.length ? " (" + P.rails.width + " mm)" : ""),
@@ -873,7 +915,7 @@ globalThis.WafflePanel = (() => {
   // ------------------------------------------------------------------ headless (run_command panel_report / panel_setup)
   // panel_report: read-only summary, check and output list. panel_setup: create or change a panel
   // (preset, params, fill), changing `project` in place; the MCP server turns that into a proposal.
-  const PARAM_KEYS = {rows: "rows", cols: "cols", spacing: "spacing", spacing_y: "spacingY", rotation: "rotation", alternate: "alternate", separation: "separation",
+  const PARAM_KEYS = {rows: "rows", cols: "cols", spacing: "spacing", spacing_y: "spacingY", rotation: "rotation", alternate: "alternate", separation: "separation", cuts: "cuts",
     rails: "rails", tabs: "tabs", fiducials: "fiducials", tooling: "tooling", text: "text", thieving: "thieving", mill: "mill", cells: "cells", fab_profile: "fabProfile"};
   function report(project, doc, options = {}) {
     const G = layout(project, doc, null, options), c = check(project, doc, options), pt = p => [r4(p[0]), r4(G.H - p[1])];
@@ -882,6 +924,7 @@ globalThis.WafflePanel = (() => {
     catch (e) { blocked = e.message; }
     return {panel_id: doc.id, name: doc.name, preset: G.params.preset || null, board: boardById(project, G.params.board)?.name || null, boards: G.instances.length,
       board_names: [...new Set(G.instances.map(i => i.board.name))], size: [r4(G.W), r4(G.H)], separation: G.params.separation, spacing: [r4(G.spacingX), r4(G.spacingY)],
+      ...(G.params.cuts && {gaps: G.gaps.map(g => ({gap: g.key, cut: g.cut, width: r4(g.width)}))}),
       tabs: G.tabs.length, mouse_bites: G.bites.length, vscore_lines: G.vlines.map(l => ({axis: l.axis, at: r4(l.axis === "x" ? l.at : G.H - l.at)})),
       fiducials: G.fiducials.length, tooling_holes: G.tooling.length, thieving: G.thieving.dots.length + G.thieving.hatch.length, mill_radius: G.params.mill?.radius || 0,
       instances: G.instances.map(i => ({index: i.index, board: i.board.name, row: i.row + 1, col: i.col + 1, rotation: i.rotation, ...(i.mirror && {mirror:true}), center: pt([(i.box[0] + i.box[2]) / 2, (i.box[1] + i.box[3]) / 2])})),
@@ -913,6 +956,7 @@ globalThis.WafflePanel = (() => {
     if (a.preset) next = applyPreset(next, a.preset);
     const q = a.params || {};
     for (const [k, key] of Object.entries(PARAM_KEYS)) if (q[k] !== undefined) next[key] = plain(q[k]) && plain(next[key]) && k !== "cells" ? {...next[key], ...q[k]} : q[k];
+    if (q.cuts) { next.cuts = Object.fromEntries(Object.entries(next.cuts).filter(([, v]) => v != null)); validate({board: "", rows: next.rows, cols: next.cols, cuts: next.cuts}); }
     if (q.cells) next.cells = Object.fromEntries(Object.entries(q.cells).map(([k, v]) => { const m = /^(\d+),(\d+)$/.exec(k); return m ? [(+m[1] - 1) + "," + (+m[2] - 1), v] : [k, v]; }));
     doc.panel = normalize(next);
     if (Array.isArray(a.fill)) { const f = fitArray(project, doc, a.fill); if (!f.count) fail("Not even one board fits " + a.fill.join(" x ") + " mm with these rails and spacing."); doc.panel = normalize({...doc.panel, rows: f.rows, cols: f.cols, rotation: f.rotation}); }
@@ -1243,15 +1287,18 @@ globalThis.WafflePanel = (() => {
     const [mw, mh] = rules.maxPanel || [Infinity, Infinity];
     if (Math.max(G.W, G.H) > Math.max(mw, mh) + 1e-6 || Math.min(G.W, G.H) > Math.min(mw, mh) + 1e-6)
       add("error", "panel-size", "The panel is " + r4(G.W) + " x " + r4(G.H) + " mm, larger than " + mw + " x " + mh + " mm for " + name + ".");
-    if (G.vscore) {
+    if (G.scored) {
       const [vw, vh] = rules.vScoreMinPanel || [0, 0];
       if (Math.min(G.W, G.H) < Math.min(vw, vh) - 1e-6 || Math.max(G.W, G.H) < Math.max(vw, vh) - 1e-6)
         add("error", "vscore-panel-size", "V-score panels need at least " + vw + " x " + vh + " mm (" + name + "); this panel is " + r4(G.W) + " x " + r4(G.H) + " mm. Add rails or boards, or use tab routing.");
       const sorted = {x: G.vlines.filter(l => l.axis === "x").map(l => l.at), y: G.vlines.filter(l => l.axis === "y").map(l => l.at)};
       for (const k of ["x", "y"]) for (let i = 1; i < sorted[k].length; i++) if (sorted[k][i] - sorted[k][i - 1] < rules.vScoreLineGap - 1e-6)
         add("warning", "vscore-gap", "Parallel V-score lines " + r4(sorted[k][i] - sorted[k][i - 1]) + " mm apart; " + name + " wants at least " + rules.vScoreLineGap + " mm. Use 0 spacing or at least " + rules.vScoreLineGap + " mm.");
-    } else {
-      if (G.spacing < rules.routeGap - 1e-6) add("warning", "route-gap", "Board spacing " + G.spacing + " mm is below the " + rules.routeGap + " mm routing gap for " + name + ".");
+    }
+    // Routed gaps: all of them, or (with V-score gaps beside them) the ones that are routed.
+    const routedWidths = G.mixed ? [...new Set(G.gaps.filter(g => g.cut !== "vscore").map(g => g.width))] : [G.spacing];
+    if (G.routed) {
+      if (Math.min(...routedWidths) < rules.routeGap - 1e-6) add("warning", "route-gap", "Board spacing " + Math.min(...routedWidths) + " mm is below the " + rules.routeGap + " mm routing gap for " + name + ".");
       if ((P.tabs.perEdge > 0 || P.tabs.manual) && !G.tabs.length) add("error", "no-tabs", "No tab could be placed: check the spacing and the rails.");
       if (P.tabs.hole > 0) {
         const web = P.tabs.pitch - P.tabs.hole;
@@ -1261,8 +1308,8 @@ globalThis.WafflePanel = (() => {
       } else if (G.tabs.length) add("info", "solid-tabs", "Tabs have no mouse-bite holes: boards must be cut out.");
       for (const s of G.skipped) add("warning", "tab-fit", "Board " + s.index + " " + s.side + " edge: " + s.reason + ".");
     }
-    if (P.mill && !G.vscore) {
-      const gaps = [G.spacingX, G.spacingY].filter(v => v > 0), min = gaps.length ? Math.min(...gaps) : 0;
+    if (P.mill && G.routed) {
+      const gaps = (G.mixed ? routedWidths : [G.spacingX, G.spacingY]).filter(v => v > 0), min = gaps.length ? Math.min(...gaps) : 0;
       if (min && P.mill.radius * 2 > min + 1e-6) add("error", "mill-gap", "A " + r4(P.mill.radius * 2) + " mm routing bit does not fit the " + r4(min) + " mm gap between boards. Widen the spacing or lower the mill radius.");
     }
     partChecks(project, G, defs, rules, name, add);
@@ -1373,8 +1420,9 @@ globalThis.WafflePanel = (() => {
     L.push("Board size:          " + f.size[0] + " x " + f.size[1] + " mm");
     if (panel) {
       const G = layout(project, panel, model.defs, options), P = G.params;
-      L.push("Delivery:            panel by customer, " + P.rows + " x " + P.cols + " (" + G.instances.length + " boards), " + r4(G.W) + " x " + r4(G.H) + " mm, " + (G.vscore ? "V-score" : "tab routing with mouse bites") +
+      L.push("Delivery:            panel by customer, " + P.rows + " x " + P.cols + " (" + G.instances.length + " boards), " + r4(G.W) + " x " + r4(G.H) + " mm, " + (G.mixed ? "V-score and tab routing with mouse bites" : G.vscore ? "V-score" : "tab routing with mouse bites") +
         (G.rails.length ? ", " + P.rails.width + " mm rails (" + G.rails.map(r => r.side).join(", ") + ")" : ", no rails") + (G.fiducials.length ? ", fiducials" : "") + (G.tooling.length ? ", tooling holes" : ""));
+      if (G.mixed) L.push("V-scored gaps:       " + gapList(G, "vscore"), "Routed gaps:         " + gapList(G, "mousebite") + " (tabs with mouse bites)");
     } else L.push("Delivery:            single boards");
     L.push("Thickness:           " + (f.thickness ? f.thickness + " mm (stack-up)" : "1.6 mm assumed (no stored stack-up)"));
     L.push("Outer copper:        " + (f.outerCopperOz ? f.outerCopperOz + " oz (stack-up)" : "1 oz assumed (no stored stack-up)"));

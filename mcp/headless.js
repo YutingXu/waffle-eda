@@ -442,7 +442,7 @@ globalThis.WaffleHeadless = (() => {
   // generate leaves the panel's fabrication plan in S.fab for fab_file.
   function panelOptions(a) {
     const o = {};
-    for (const k of ["rows", "cols", "spacing", "rotation", "separation", "cells"]) if (a[k] !== undefined) o[k] = a[k];
+    for (const k of ["rows", "cols", "spacing", "rotation", "separation", "cells", "cuts"]) if (a[k] !== undefined) o[k] = a[k];
     if (a.fab_profile !== undefined) o.fabProfile = a.fab_profile;
     if (a.rails !== undefined) o.rails = a.rails;
     const tabs = {}; for (const [k, v] of [["tab_width", "width"], ["tabs_per_edge", "perEdge"], ["hole", "hole"], ["pitch", "pitch"], ["hole_offset", "offset"]]) if (a[k] !== undefined) tabs[v] = a[k];
@@ -455,6 +455,7 @@ globalThis.WaffleHeadless = (() => {
   function panelize(a) {
     const PN = need("WafflePanel", "packages/panelize/panel.js"), apply = a.mode === "proposal" || a.mode === "write", p = apply ? mutable() : JSON.parse(JSON.stringify(project()));
     const opts = panelOptions(a), date = dateOf(a.date);
+    if (a.cuts) { const cur = a.panel_id != null ? PN.normalize(PN.panelOf(p, a.panel_id).panel) : PN.DEFAULTS; PN.validate({board: "", rows: opts.rows ?? cur.rows, cols: opts.cols ?? cur.cols, cuts: a.cuts}); }
     let doc;
     if (a.panel_id != null) {
       doc = PN.panelOf(p, a.panel_id);

@@ -557,6 +557,9 @@ class Automation:
                   pitch={"type": "number", "minimum": 0.1, "maximum": 10}, hole_offset={"type": "number", "minimum": -2, "maximum": 2},
                   fiducials=BOOL, tooling=BOOL, text=BOOL, revision={"type": "string", "maxLength": 40},
                   cells={"type": "object", "maxProperties": 900, "description": "Per-cell overrides keyed \"row,col\" (0-based): {board, rotation, skip}."},
+                  cuts={"type": "object", "maxProperties": 64, "additionalProperties": {"enum": ["vscore", "mousebite"]},
+                        "description": "Separation of single gaps keyed \"x:n\" (between columns n and n+1, 0-based), \"y:n\" (rows) or \"rail:top|bottom|left|right\"; "
+                                       "other gaps use separation. V-score gaps beside routed ones are 0 wide."},
                   fab_profile={"type": "string", "maxLength": 80, "description": "Fab profile ID for the panel check (default: the board's, else jlcpcb-2l)."},
                   generate=BOOL, output_dir=OUTPUT, date=DATE,
                   mode=dict(plan_mode, description="plan (default) reports the panel without writing anything. " + mode["description"]),

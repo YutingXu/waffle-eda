@@ -1908,6 +1908,12 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertGreater(vs["vscore_lines"], 0)
         self.assertIn("vscore-shape", [i["code"] for i in vs["check"]])
         self.assertIn("not rectangular", self.tool("panelize", {"rows": 2, "cols": 2, "separation": "vscore", "generate": True, "output_dir": "vpanel"}, error=True))
+        # One scored row gap beside routed column gaps.
+        mixed = self.tool("panelize", {"rows": 2, "cols": 2, "cuts": {"y:0": "vscore"}})
+        self.assertEqual(mixed["panel"]["cuts"], {"y:0": "vscore"})
+        self.assertEqual(mixed["vscore_lines"], 1)
+        self.assertIn("borders the V-score gap between rows 1 and 2", " ".join(i["message"] for i in mixed["check"]))
+        self.assertIn("not a gap", self.tool("panelize", {"rows": 2, "cols": 2, "cuts": {"x:1": "vscore"}}, error=True))
         proposed = self.tool("panelize", {"rows": 2, "cols": 2, "mode": "proposal"})
         self.assertEqual(len(self.proposals()), 1)
         self.assertTrue(proposed["panel_id"])
