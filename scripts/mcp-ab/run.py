@@ -2,7 +2,7 @@
 """Run MCP tool-set A/B trials and summarise which tools the tasks needed (issue #239 section 5).
 
     python3 -B scripts/mcp-ab/run.py --harness scripted --arms full,query-first
-        [--tasks id,id] [--repeats N] [--out DIR] [--timeout SECONDS] [--max-turns N]
+        [--tasks id,id] [--repeats N] [--out DIR] [--timeout SECONDS] [--max-turns N] [--extra "ARGS"]
         [--arms-file F] [--tasks-file F] [--harnesses-file F]
 
 For each harness x arm x task x repeat it copies the task's fixture to a fresh folder, writes the harness's
@@ -14,7 +14,9 @@ use in successful trials; and the tools an arm exposes that no successful trial 
 
 Data: arms.json (tool sets), tasks.json (prompts, checks, reference calls), harnesses.json (how to launch
 each harness). The scripted harness replays references offline; a harness whose program is not on PATH
-is reported as skipped. Check kinds: answer_number (a whole number token, optional tolerance),
+is reported as skipped, and one that reports an error before the model produced anything (not signed in,
+no network) as an error, outside the pass rate. --extra appends arguments to a model harness's command,
+for example --extra "--model NAME". Check kinds: answer_number (a whole number token, optional tolerance),
 answer_contains (each entry a string or a list of alternatives, case-insensitive), proposal_ids (exactly
 one .waffle-ai beside the copy, whose op ids equal a query run on a pristine copy) and unchanged (authored
 files byte-identical to the fixture).
@@ -159,7 +161,7 @@ def run_trial(name, spec, arm, task, repeat, options, checker):
     config.parent.mkdir(parents=True, exist_ok=True)
     config.write_text(json.dumps(fill(spec["mcp_config"]["content"], values), indent=2), encoding="utf-8")
     values["mcp_config"] = str(config)
-    argv = [str(a) for a in fill(spec["argv"], values)]
+    argv = [str(a) for a in fill(spec["argv"], values)] + (options.extra if "{prompt}" in spec["argv"] else [])
     env = dict(os.environ, **{k: str(v) for k, v in fill(spec.get("env", {}), values).items()})
     started = time.monotonic()
     proc = subprocess.Popen(argv, cwd=workdir, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -186,7 +188,11 @@ def run_trial(name, spec, arm, task, repeat, options, checker):
         ok, detail = checker.run(task, check, answer, project)
         checks.append({"kind": check["kind"], "ok": ok, "detail": detail})
     record["checks"] = checks
-    record["status"] = status or ("pass" if all(c["ok"] for c in checks) else "fail")
+    # A harness that failed before its model answered (not signed in, no network) says nothing about the arm.
+    broken = "error" in spec["output"] and pointer(output, spec["output"]["error"]) and not usage.get("output_tokens") and not record["calls"]
+    record["status"] = status or ("error" if broken else "pass" if all(c["ok"] for c in checks) else "fail")
+    if broken:
+        record["reason"] = "harness error: " + (answer[:120] or "no output")
     record["dir"] = str(trial)
     return record
 
@@ -202,10 +208,10 @@ def show(value, digits=1):
 
 def summarise(records, out):
     print("\nresults: %s" % (out / "results.jsonl"))
-    skipped = Counter(r["reason"] for r in records if r["status"] == "skipped")
-    for reason, count in skipped.items():
-        print("skipped %d trial(s): %s" % (count, reason))
-    ran = [r for r in records if r["status"] != "skipped"]
+    skipped = Counter((r["status"], r["reason"]) for r in records if r["status"] in ("skipped", "error"))
+    for (status, reason), count in skipped.items():
+        print("%s %d trial(s): %s" % (status, count, reason))
+    ran = [r for r in records if r["status"] not in ("skipped", "error")]
     groups = {}
     for r in ran:
         groups.setdefault((r["harness"], r["arm"]), []).append(r)
@@ -249,11 +255,12 @@ def main():
     parser.add_argument("--out", type=Path, help="Output folder (default: a new temporary folder).")
     parser.add_argument("--timeout", type=float, default=600, help="Seconds per trial.")
     parser.add_argument("--max-turns", type=int, default=30)
+    parser.add_argument("--extra", default="", help="Arguments appended to a model harness's command, split on spaces.")
     parser.add_argument("--arms-file", type=Path, default=HERE / "arms.json")
     parser.add_argument("--tasks-file", type=Path, default=HERE / "tasks.json")
     parser.add_argument("--harnesses-file", type=Path, default=HERE / "harnesses.json")
     options = parser.parse_args()
-    options.arms_file = options.arms_file.resolve()
+    options.arms_file, options.extra = options.arms_file.resolve(), options.extra.split()
     harnesses, arms, tasks = load(options.harnesses_file, "harnesses"), load(options.arms_file, "arms"), load(options.tasks_file, "tasks")
     names, arm_names = options.harness.split(","), options.arms.split(",")
     chosen = options.tasks.split(",") if options.tasks else [t["id"] for t in tasks]
@@ -275,7 +282,7 @@ def main():
                         results.write(json.dumps(record, ensure_ascii=False) + "\n")
                         results.flush()
                         records.append(record)
-                        if record["status"] != "skipped":
+                        if record["status"] not in ("skipped", "error"):
                             print("  %-9s %-12s %-28s %s" % (name, arm, task["id"], record["status"]), flush=True)
     summarise(records, options.out)
 
