@@ -414,7 +414,7 @@ globalThis.WaffleERC = (() => {
       if ((A.unitCount(ds[0]) || 1) > 1 && group.every(p => p.i.def === group[0].i.def)) {
         const seen = new Map();
         for (const p of group) {
-          const u = p.i.unit || p.i.part || 1;
+          const u = A.unitOf(p.i) || 1;
           if (seen.has(u)) report("duplicateGate", p.doc, "Gate " + (u <= 26 ? String.fromCharCode(64 + u) : u) + " of " + p.i.ref + " is placed more than once", p.i, undefined, {sig:"gate:" + u});
           else seen.set(u, p);
         }
@@ -433,7 +433,7 @@ globalThis.WaffleERC = (() => {
     for (const group of byRef.values()) {
       const d = defs.get(group[0].i.def), count = A.unitCount(d) || 1;
       if (!(count > 1) || !group.every(p => p.i.def === d.id)) continue;
-      const used = new Set(group.map(p => p.i.unit || p.i.part || 1));
+      const used = new Set(group.map(p => A.unitOf(p.i) || 1));
       for (let g = 1; g <= count; g++) {
         const own = (d.symbol.pins || []).filter(x => x.part === g);
         if (!used.has(g) && own.length && own.every(x => pinType(x) === PWR))

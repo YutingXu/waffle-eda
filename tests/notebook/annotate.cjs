@@ -223,5 +223,34 @@ function grid(){
   tr.finalize();
   assert.equal(tr.findFit({def:"missing-def",unit:2,autoUnit:true}),null);
   assert.equal(tr.findFit({def:"std-r",unit:2,autoUnit:true}),null);
+
+  // Pin Altium "Complete Existing Packages" matching modes ("none", "sheet", "project")
+  // using symbol.parts=2 (no def.unitCount):
+  // - "none": existing U1A + unplaced U? -> U1A, U2A (does not complete existing packages)
+  // - "sheet": existing U1A + same-sheet U? -> U1A, U1B; cross-sheet U? -> U2A
+  // - "project": existing U1A + cross-sheet U? -> U1A, U1B; two fresh cross-sheet U? -> U1A, U1B
+  const mkPartsProj=()=>{
+    const pr=A.project("SymParts",WaffleParts.catalogue),[a]=pr.documents,b=A.sheet("schematic","Sheet2");
+    pr.documents.push(b);
+    pr.library.find(d=>d.id==="std-opamp").symbol.parts=2;
+    return {pr,a,b};
+  };
+  {
+    const {pr,a}=mkPartsProj();
+    a.items.push(
+      {id:"p1",kind:"part",def:"std-opamp",ref:"U1",unit:1,value:"",x:10,y:20,angle:0,refAt:[0,0],pinNets:{}},
+      {id:"p2",kind:"part",def:"std-opamp",ref:"U?",value:"",x:30,y:20,angle:0,refAt:[0,0],pinNets:{}}
+    );
+    assert.deepEqual(N.plan(pr,{matching:"none",order:"across-down"}).rows.map(r=>r.display),["U1A","U2A"]);
+    assert.deepEqual(N.plan(pr,{matching:"sheet",order:"across-down"}).rows.map(r=>r.display),["U1A","U1B"]);
+  }
+  {
+    const {pr,a,b}=mkPartsProj();
+    a.items.push({id:"p1",kind:"part",def:"std-opamp",ref:"U?",value:"",x:10,y:20,angle:0,refAt:[0,0],pinNets:{}});
+    b.items.push({id:"p2",kind:"part",def:"std-opamp",ref:"U?",value:"",x:10,y:20,angle:0,refAt:[0,0],pinNets:{}});
+    assert.deepEqual(N.plan(pr,{matching:"none",order:"across-down"}).rows.map(r=>r.display),["U1A","U2A"]);
+    assert.deepEqual(N.plan(pr,{matching:"sheet",order:"across-down"}).rows.map(r=>r.display),["U1A","U2A"]);
+    assert.deepEqual(N.plan(pr,{matching:"project",order:"across-down"}).rows.map(r=>r.display),["U1A","U1B"]);
+  }
 }
 console.log("annotate tests passed");

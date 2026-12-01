@@ -378,7 +378,7 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
   assert.deepEqual(E.preview(p,"*",pcb.id).issues,[]);
   void sch;
 }
-// Multi-unit via def.unitCount and omitted designator auto-completion in sch-author + ECO.
+// Multi-unit via def.unitCount: omitted designator starts a new package; explicit unit or gate designator joins.
 {
   const p=A.project("UnitCountAuthor",WaffleParts.catalogue),[sch,pcb]=p.documents;
   p.library.push({id:"uc-dual",name:"UCDual",prefix:"U",value:"LM358",unitCount:2,
@@ -387,10 +387,10 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
   const g1=W.placePart(p,{def:"uc-dual",x:0,y:0});
   assert.deepEqual([g1.ref,g1.unit],["U1",1]);
   const g2=W.placePart(p,{def:"uc-dual",x:20.32,y:0});
-  assert.deepEqual([g2.ref,g2.unit,g2.link],["U1",2,g1.link],"omitted designator auto-completes open package");
-  const g3=W.placePart(p,{def:"uc-dual",x:40.64,y:0});
-  assert.deepEqual([g3.ref,g3.unit],["U2",1]);
-  assert.notEqual(g3.link,g1.link);
+  assert.deepEqual([g2.ref,g2.unit],["U2",1],"omitted designator without unit allocates a fresh package");
+  assert.notEqual(g2.link,g1.link);
+  const g1b=W.placePart(p,{def:"uc-dual",x:40.64,y:0,unit:2});
+  assert.deepEqual([g1b.ref,g1b.unit,g1b.link],["U1",2,g1.link],"explicit unit joins open package on the same sheet");
   const plan=E.plan(p,{board:pcb.id});
   assert.equal(byAction(plan,"addComponent").length,2,"ECO merges U1 gates via unitCount");
   E.execute(p,plan);

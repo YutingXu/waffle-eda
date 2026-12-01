@@ -208,7 +208,7 @@ globalThis.WaffleProposal = (() => {
   }
   const unannotated = ref => typeof ref !== "string" || !ref.trim() || ref.includes("?");
   const gateCount = def => globalThis.Waffle?.unitCount?.(def) || (Number.isInteger(def?.symbol?.parts) && def.symbol.parts > 1 ? def.symbol.parts : 1);
-  const gateOf = i => i.unit || i.part || 1; // as Waffle.gate reads it
+  const gateOf = i => globalThis.Waffle?.unitOf?.(i) ?? (i.unit == null && i.part == null ? 1 : (i.unit ?? i.part)); // as Waffle.gate reads it
   const inRange = (u, n) => Number.isInteger(u) && u >= 1 && u <= n;
   // Designators as ERC and the schematic author judge them, on the project the proposal leaves:
   // every schematic sheet shares one set of designators and each other document has its own,

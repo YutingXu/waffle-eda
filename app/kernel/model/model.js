@@ -408,6 +408,17 @@ globalThis.Waffle = (() => {
     const u = unitOf(item) || sourceUnit || 1;
     return {...item, ref: item.ref + (u <= 26 ? String.fromCharCode(64 + u) : "#" + u)};
   }
+  function parseGateRef(raw, count) {
+    const s = String(raw ?? "").trim(), n = typeof count === "number" ? count : (unitCount(count) || 1);
+    if (n > 1) {
+      const m = /^(.*\d)([A-Za-z])$/.exec(s);
+      if (m) {
+        const letter = m[2].toUpperCase(), u = letter.charCodeAt(0) - 64;
+        return {ref:m[1], unit:u, explicit:true, letter, outOfRange:u < 1 || u > n};
+      }
+    }
+    return {ref:s, unit:n > 1 ? 1 : null, explicit:false, letter:"", outOfRange:false};
+  }
   function padsForPin(def, pinNum) {
     const k = String(pinNum ?? "");
     if (!k) return [];
@@ -719,25 +730,6 @@ globalThis.Waffle = (() => {
       }
     }
     return {used, packages, reserve, finalize, freeUnit, findFit};
-  }
-  function completeGate(proj, item, def, doc = null) {
-    if (!((unitCount(def) || 1) > 1)) return item;
-    const prefix = designatorPrefix("", def);
-    const fit = packageTracker(proj).findFit({def:def.id, unit:1, autoUnit:true}, {
-      preferSheet:doc?.id || null,
-      match:p => designatorPrefix(p.ref, def).toUpperCase() === prefix.toUpperCase()
-    });
-    if (fit) {
-      item.ref = fit.pkg.ref;
-      item.unit = fit.unit;
-      delete item.part;
-      if (fit.pkg.part?.value != null) item.value = fit.pkg.part.value;
-      if (fit.pkg.part?.link) item.link = fit.pkg.part.link;
-    } else {
-      item.unit = 1;
-      delete item.part;
-    }
-    return item;
   }
   function nextRef(proj, prefix) {
     const used = new Set(proj.documents.flatMap(d=>d.items.filter(i=>i.kind==="part").map(i=>i.ref)));
@@ -1593,5 +1585,5 @@ globalThis.Waffle = (() => {
     do{step=steps.next();}while(!step.done);
     return step.value;
   }
-  return {gate,gateLabel,unitOf,unitCount,designatorPrefix,packageTracker,completeGate,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,childSheet,pristineImportPlaceholder,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireTaps,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,AUTO_NET_NAME,isAutoNetName};
+  return {gate,gateLabel,parseGateRef,unitOf,unitCount,designatorPrefix,packageTracker,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,transformArc,pathArc,pathLength,pinArt,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,preferredDocument,childSheet,pristineImportPlaceholder,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireTaps,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,AUTO_NET_NAME,isAutoNetName};
 })();

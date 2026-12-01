@@ -56,7 +56,7 @@ globalThis.WaffleSchObjectForms = (() => {
       {key:"newName", label:"New sheet name", value:"Sheet " + (project.documents.filter(d => d.kind === "schematic").length + 1)}
     ], {note:"Use Repeat(CH,1,4) as the designator for a multi-channel symbol. Entries are created from the child sheet's ports."});
     if (!r) return;
-    let child = project.documents.find(d => d.id === r.sheet);
+    let child = A.childSheet(project, doc, {sheet:r.sheet});
     if (r.sheet === "*new" || !child) {
       child = A.sheet("schematic", r.newName || "Sheet");
       c.edit(() => c.project().documents.push(child));
