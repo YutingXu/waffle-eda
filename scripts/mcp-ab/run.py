@@ -7,19 +7,24 @@
 
 For each harness x arm x task x repeat it copies the task's fixture to a fresh folder, writes the harness's
 MCP config pointing at scripts/mcp-ab/proxy.py for that copy and arm, runs the harness with a timeout,
-checks the outcome and appends one JSON line to <out>/results.jsonl (default out: a new temporary folder).
-Then it prints, per arm: success rate, median tool calls, the served tool list size (the arm's fixed
-context cost), median result bytes, error calls, median wall time and harness-reported tokens; per-tool
-use in successful trials; and the tools an arm exposes that no successful trial used (removal candidates).
+checks the outcome and appends one JSON line to <out>/results.jsonl (default out: a new temporary folder;
+an --out that already has results is refused). Then it prints, per arm: success rate, median tool calls,
+the served tool list size (the arm's fixed context cost), median result bytes, error calls, median wall
+time, harness-reported tokens (without cache reads) and cost; per-tool use in successful trials; and the
+tools an arm exposes that no successful trial used, directly or through a run_command alias (removal candidates).
 
 Data: arms.json (tool sets), tasks.json (prompts, checks, reference calls), harnesses.json (how to launch
 each harness). The scripted harness replays references offline; a harness whose program is not on PATH
-is reported as skipped, and one that reports an error before the model produced anything (not signed in,
-no network) as an error, outside the pass rate. --extra appends arguments to a model harness's command,
-for example --extra "--model NAME". Check kinds: answer_number (a whole number token, optional tolerance),
-answer_contains (each entry a string or a list of alternatives, case-insensitive), proposal_ids (exactly
-one .waffle-ai beside the copy, whose op ids equal a query run on a pristine copy) and unchanged (authored
-files byte-identical to the fixture).
+is reported as skipped, and one that crashed (no JSON, non-zero exit, no tool call) or reported an error
+before the model produced anything (not signed in, no network) as an error, outside the pass rate. --extra
+appends arguments to a model harness's command, for example --extra "--model NAME".
+A task with an "answer" form asks for a final line "ANSWER: <form>"; answer checks read only the last such
+line. Check kinds: answer_number (exactly one number, optional tolerance), answer_set (the tokens split on
+commas, semicolons, "and" and spaces equal expected, case-insensitive), answer_quantity (one value with an
+optional SI prefix and unit equals expected, relative tolerance default 1e-6), proposal (the ops of every
+.waffle-ai in the copy: their ids equal a query run on a pristine copy and each op has the task's "change"
+keys) and unchanged (authored files byte-identical to the fixture). A task without a proposal check also
+gets no_proposal (no .waffle-ai in the copy).
 """
 import argparse
 from collections import Counter
@@ -43,28 +48,47 @@ sys.path.insert(0, str(ROOT / "tests" / "support"))
 from native_sample import authored_files  # noqa: E402
 
 FIELD = re.compile(r"\{(\w+)\}")
-NUMBER = re.compile(r"(?<![\w.\-/])\d+(?:\.\d+)?(?!\d|\.\d)")
+ANSWER = re.compile(r"^[\s*`_]*answer[\s*`_]*:[\s*`_]*(.*?)[\s*`_]*$", re.I | re.M)
+NUMBER = re.compile(r"(?<![\w.,])\d+(?:[.,]\d+)?")
 WORDS = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen "
          "eighteen nineteen twenty").split()
 WORD = re.compile(r"\b(%s)\b" % "|".join(WORDS), re.I)
+QUANTITY = re.compile(r"(\d+(?:[   ]\d{3})*(?:[.,]\d+)?)\s*([pnuµμmkKMG]?)(\d*)\s*([^\W\d_]*)\.?")
+PREFIX = {"": 1, "p": 1e-12, "n": 1e-9, "u": 1e-6, "µ": 1e-6, "μ": 1e-6, "m": 1e-3, "k": 1e3, "K": 1e3, "M": 1e6, "G": 1e9}
 
 
 def load(path, key):
     return json.loads(Path(path).read_text(encoding="utf-8"))[key]
 
 
-def fill(value, values):
-    """Replace {name} placeholders; a string that is only a placeholder takes the raw value."""
+def fill(value, values, pattern=FIELD):
+    """Replace placeholders: {name} from a dict, or any pattern through a function of the match. A string that
+    is only a placeholder takes the raw value; an unknown {name} stays as written."""
+    lookup = values if callable(values) else lambda m: values.get(m.group(1), m.group(0))
     if isinstance(value, dict):
-        return {k: fill(v, values) for k, v in value.items()}
+        return {k: fill(v, lookup, pattern) for k, v in value.items()}
     if isinstance(value, list):
-        return [fill(v, values) for v in value]
+        return [fill(v, lookup, pattern) for v in value]
     if not isinstance(value, str):
         return value
-    whole = FIELD.fullmatch(value)
-    if whole and whole.group(1) in values:
-        return values[whole.group(1)]
-    return FIELD.sub(lambda m: str(values[m.group(1)]) if m.group(1) in values else m.group(0), value)
+    whole = pattern.fullmatch(value)
+    return lookup(whole) if whole else pattern.sub(lambda m: str(lookup(m)), value)
+
+
+def stated(answer):
+    """The text after the last line that starts with ANSWER: (markdown emphasis tolerated), or None."""
+    found = ANSWER.findall(answer or "")
+    return found[-1] if found else None
+
+
+def quantity(text):
+    """(value in base units, unit or "") for one value such as 100 nF, 0.1uF, 10 000 Ω, 4k7, 10k; None otherwise."""
+    m = QUANTITY.fullmatch(text.strip())
+    if not m or m.group(3) and not (m.group(2) and m.group(1).isdigit()):  # 4k7 only
+        return None
+    number, prefix, infix, unit = m.groups()
+    number = float(re.sub(r"\s", "", number).replace(",", ".") + ("." + infix if infix else ""))
+    return number * PREFIX[prefix], "ohm" if re.fullmatch(r"ohms?|[ΩΩ]", unit, re.I) else unit.lower()
 
 
 def pointer(document, path):
@@ -110,22 +134,33 @@ class Checker:
 
     def run(self, task, spec, answer, project):
         kind = spec["kind"]
+        text = stated(answer) if kind.startswith("answer_") else ""
+        if text is None:
+            return False, "no ANSWER line"
         if kind == "answer_number":
-            # An agent may write a small count as a word ("Six of the 7 tracks").
-            found = [float(n) for n in NUMBER.findall(answer or "")] + [float(WORDS.index(w.lower())) for w in WORD.findall(answer or "")]
-            ok = any(abs(n - spec["expected"]) <= spec.get("tolerance", 0) for n in found)
-            return ok, "expected %s in the answer" % spec["expected"]
-        if kind == "answer_contains":
-            text = (answer or "").casefold()
-            missing = [e for e in spec["expected"] if not any(a.casefold() in text for a in ([e] if isinstance(e, str) else e))]
-            return not missing, "missing %s" % missing if missing else "all present"
-        if kind == "proposal_ids":
-            proposals = sorted(project.glob("*.waffle-ai"))
-            if len(proposals) != 1:
-                return False, "%d proposal files, expected 1" % len(proposals)
-            ops = json.loads(proposals[0].read_text(encoding="utf-8")).get("ops", [])
+            # An agent may write a small count as a word ("Six").
+            found = [float(n.replace(",", ".")) for n in NUMBER.findall(text)] + [float(WORDS.index(w.lower())) for w in WORD.findall(text)]
+            if len(found) != 1:
+                return False, "%d numbers in %r, expected one" % (len(found), text[:80])
+            return abs(found[0] - spec["expected"]) <= spec.get("tolerance", 0), "%s, expected %s" % (show(found[0], 4), spec["expected"])
+        if kind == "answer_set":
+            got = {t.strip(".()").casefold() for t in re.split(r"[,;\s]+|\band\b", text, flags=re.I)} - {""}
+            return got == {e.casefold() for e in spec["expected"]}, "%s, expected %s" % (sorted(got), spec["expected"])
+        if kind == "answer_quantity":
+            got, want = quantity(text), quantity(spec["expected"])
+            ok = bool(got) and abs(got[0] - want[0]) <= spec.get("tolerance", 1e-6) * abs(want[0]) and not (got[1] and want[1] and got[1] != want[1])
+            return ok, "%r, expected %s" % (text[:80], spec["expected"]) if got else "could not read one value from %r" % text[:80]
+        if kind in ("proposal", "no_proposal"):
+            files = sorted(project.rglob("*.waffle-ai"))
+            if kind == "no_proposal":
+                return not files, "%d proposal files" % len(files)
+            ops = [op for path in files for op in json.loads(path.read_text(encoding="utf-8")).get("ops", [])]
+            if not ops:
+                return False, "no proposal ops"
             got, want = {op.get("id") for op in ops}, self.expected_ids(task, spec)
-            return got == want, "%d op ids, %d expected, %d in common" % (len(got), len(want), len(got & want))
+            other = [op for op in ops if any(op.get(k) != v for k, v in spec["change"].items())]
+            return got == want and not other, "%d op ids, %d expected, %d in common; %d of %d ops are not %s" % (
+                len(got), len(want), len(got & want), len(other), len(ops), json.dumps(spec["change"]))
         if kind == "unchanged":
             ok = authored_files(project) == self.fixture_files(task)
             return ok, "authored files unchanged" if ok else "authored files changed"
@@ -137,7 +172,8 @@ def read_log(path):
     calls = [e for e in events if e["event"] == "call"]
     lists = [e for e in events if e["event"] == "tools_list"]
     used = Counter(e["tool"] + (":" + e["command"] if e.get("command") else "") for e in calls)
-    return {"calls": len(calls), "tools": dict(used), "arg_bytes": sum(e["arg_bytes"] for e in calls),
+    return {"calls": len(calls), "tools": dict(used), "targets": dict(Counter(e["target"] for e in calls if e.get("target"))),
+            "unmatched": lists[-1].get("unmatched", []) if lists else [], "arg_bytes": sum(e["arg_bytes"] for e in calls),
             "result_bytes": sum(e["result_bytes"] for e in calls), "error_calls": sum(e["is_error"] for e in calls),
             "error_codes": sorted({e["error_code"] for e in calls if e.get("error_code")}),
             "refused": sum(bool(e.get("refused")) for e in calls),
@@ -157,7 +193,8 @@ def run_trial(name, spec, arm, task, repeat, options, checker):
     workdir.mkdir(parents=True)
     log, task_file = trial / "proxy.jsonl", trial / "task.json"
     task_file.write_text(json.dumps(task, ensure_ascii=False), encoding="utf-8")
-    values = {"python": sys.executable, "here": str(HERE), "prompt": task["prompt"], "workdir": str(workdir),
+    prompt = task["prompt"] + (" Finish with a final line \"ANSWER: \" followed by %s." % task["answer"] if "answer" in task else "")
+    values = {"python": sys.executable, "here": str(HERE), "prompt": prompt, "workdir": str(workdir),
               "max_turns": options.max_turns, "task_file": str(task_file), "proxy_command": sys.executable,
               "proxy_args": ["-B", str(HERE / "proxy.py"), "--project", str(project / task["manifest"]),
                              "--arm", arm, "--arms", str(options.arms_file), "--log", str(log)]}
@@ -181,22 +218,29 @@ def run_trial(name, spec, arm, task, repeat, options, checker):
     (trial / "harness-stderr.txt").write_text(stderr or "", encoding="utf-8")
     (trial / "harness-stdout.txt").write_text(stdout or "", encoding="utf-8")  # the harness's own record: model, turns, usage
     try:
-        output = json.loads(stdout)
+        output, parsed = json.loads(stdout), True
     except ValueError:
-        output = {}
-    answer = pointer(output, spec["output"]["answer"])
+        output, parsed = {}, False
+    get = lambda name: pointer(output, spec["output"][name]) if name in spec["output"] else None  # noqa: E731
+    answer = get("answer")
     answer = answer if isinstance(answer, str) else ""
     usage = {k: pointer(output, p) for k, p in spec["output"].get("usage", {}).items()}
     record.update(answer=answer[:1000], usage={k: v for k, v in usage.items() if v is not None}, **read_log(log))
+    reported, kind = get("error"), get("error_kind")
+    if kind is not None and (reported or str(kind).startswith("error")):
+        record["harness_error"] = kind
     checks = []
-    for check in task["check"]:
+    for check in task["check"] + ([] if any(c["kind"] == "proposal" for c in task["check"]) else [{"kind": "no_proposal"}]):
         ok, detail = checker.run(task, check, answer, project)
         checks.append({"kind": check["kind"], "ok": ok, "detail": detail})
     record["checks"] = checks
-    # A harness that failed before its model answered (not signed in, no network) says nothing about the arm.
-    broken = "error" in spec["output"] and pointer(output, spec["output"]["error"]) and not usage.get("output_tokens") and not record["calls"]
-    record["status"] = status or ("error" if broken else "pass" if all(c["ok"] for c in checks) else "fail")
-    if broken:
+    # A harness that crashed, or failed before its model answered (not signed in, no network), says nothing about the arm.
+    crashed = not parsed and proc.returncode and not record["calls"]
+    broken = reported and not usage.get("output_tokens") and not record["calls"]
+    record["status"] = status or ("error" if crashed or broken else "pass" if all(c["ok"] for c in checks) else "fail")
+    if crashed:
+        record["reason"] = "harness crashed: " + next((line for line in (stderr or "").splitlines() if line.strip()), "no output")[:120]
+    elif broken:
         record["reason"] = "harness error: " + (answer[:120] or "no output")
     record["dir"] = str(trial)
     return record
@@ -222,33 +266,41 @@ def summarise(records, out):
         groups.setdefault((r["harness"], r["arm"]), []).append(r)
     if not groups:
         return
-    print("\n%-10s %-14s %7s %6s %8s %7s %9s %6s %7s %9s" % (
-        "harness", "arm", "pass", "calls", "tools", "list B", "result B", "errors", "wall s", "tokens"))
+    for arm in dict.fromkeys(arm for _, arm in groups):
+        unmatched = sorted({p for r in ran if r["arm"] == arm for p in r.get("unmatched", [])})
+        if unmatched:
+            print("warning: arm %s has allow/deny patterns that match no served tool: %s" % (arm, ", ".join(unmatched)))
+    print("\n%-10s %-14s %7s %6s %8s %7s %9s %6s %9s %7s %9s %7s" % (
+        "harness", "arm", "pass", "calls", "tools", "list B", "result B", "errors", "err/trial", "wall s", "tokens", "cost"))
     for (harness, arm), rows in groups.items():
         passed = sum(r["status"] == "pass" for r in rows)
-        tokens = mid([sum(v for k, v in r["usage"].items() if k.endswith("_tokens") and v) or None for r in rows])
-        print("%-10s %-14s %7s %6s %8s %7s %9s %6d %7s %9s" % (
+        tokens = mid([sum(v for k, v in r["usage"].items() if k.endswith("_tokens") and "cache_read" not in k and v) or None for r in rows])
+        costs = [r["usage"]["cost_usd"] for r in rows if isinstance(r["usage"].get("cost_usd"), (int, float))]
+        errors = sum(r["error_calls"] for r in rows)
+        print("%-10s %-14s %7s %6s %8s %7s %9s %6d %9.2f %7s %9s %7s" % (
             harness, arm, "%d/%d" % (passed, len(rows)), show(mid([r["calls"] for r in rows])),
             show(mid([r["tool_list_count"] for r in rows])), show(mid([r["tool_list_bytes"] for r in rows])),
-            show(mid([r["result_bytes"] for r in rows])), sum(r["error_calls"] for r in rows),
-            show(mid([r["wall_s"] for r in rows])), show(tokens)))
+            show(mid([r["result_bytes"] for r in rows])), errors, errors / len(rows),
+            show(mid([r["wall_s"] for r in rows])), show(tokens), "%.3f" % sum(costs) if costs else "-"))
     for (harness, arm), rows in groups.items():
         good = [r for r in rows if r["status"] == "pass"]
-        used = Counter()
+        used, targets = Counter(), set()
         for r in good:
             used.update(r["tools"])
+            targets.update(r.get("targets", {}))
         print("\n%s / %s, tool use in %d successful trials:" % (harness, arm, len(good)))
         print(textwrap.fill(", ".join("%s %d" % kv for kv in sorted(used.items(), key=lambda kv: (-kv[1], kv[0]))) or "none",
                             100, initial_indent="  ", subsequent_indent="  "))
         exposed = sorted({name for r in rows for name in r["exposed"]})
-        unused = [name for name in exposed if not any(key == name or key.startswith(name + ":") for key in used)]
+        unused = [name for name in exposed if name not in targets and not any(key == name or key.startswith(name + ":") for key in used)]
         print("  exposed but unused (%d of %d):" % (len(unused), len(exposed)))
         print(textwrap.fill(", ".join(unused) or "none", 100, initial_indent="    ", subsequent_indent="    "))
         for r in rows:
             if r["status"] != "pass":
                 failed = "; ".join("%s: %s" % (c["kind"], c["detail"]) for c in r.get("checks", []) if not c["ok"])
-                print("  %s %s #%d: %s. answer: %s" % (r["status"].upper(), r["task"], r["repeat"], failed or r["status"],
-                                                      (r.get("answer") or "")[:160].replace("\n", " ")))
+                print("  %s %s #%d: %s%s. answer: %s" % (r["status"].upper(), r["task"], r["repeat"], failed or r["status"],
+                                                        " [harness: %s]" % r["harness_error"] if "harness_error" in r else "",
+                                                        (r.get("answer") or "")[:160].replace("\n", " ")))
 
 
 def main():
@@ -274,11 +326,13 @@ def main():
     if unknown:
         parser.error("unknown harness, arm or task: " + ", ".join(unknown))
     options.out = (options.out or Path(tempfile.mkdtemp(prefix="mcp-ab-"))).resolve()
+    if (options.out / "results.jsonl").is_file() and (options.out / "results.jsonl").stat().st_size:
+        parser.error("%s already has results.jsonl; choose a new --out" % options.out)
     options.out.mkdir(parents=True, exist_ok=True)
     print("mcp-ab: writing %s" % options.out)
     checker = Checker(Path(tempfile.mkdtemp(prefix="checker-", dir=options.out)))
     records = []
-    with open(options.out / "results.jsonl", "a", encoding="utf-8") as results:
+    with open(options.out / "results.jsonl", "w", encoding="utf-8") as results:
         for name in names:
             for arm in arm_names:
                 for task in [t for t in tasks if t["id"] in chosen]:

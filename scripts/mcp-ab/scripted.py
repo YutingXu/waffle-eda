@@ -19,29 +19,18 @@ from unittest import TestCase
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "support"))
 from mcp_stdio import Client, close_stdio  # noqa: E402
+from run import fill, pointer  # noqa: E402
 
 PLACEHOLDER = re.compile(r"\{(\d+):(/[^{}]*)\}")
 
 
-def pointer(document, path):
-    for part in path.split("/")[1:]:
-        part = part.replace("~1", "/").replace("~0", "~")
-        document = document[int(part)] if isinstance(document, list) else document[part]
-    return document
-
-
 def substitute(value, results):
-    if isinstance(value, dict):
-        return {k: substitute(v, results) for k, v in value.items()}
-    if isinstance(value, list):
-        return [substitute(v, results) for v in value]
-    if not isinstance(value, str):
-        return value
-    lookup = lambda m: pointer(results[int(m.group(1)) - 1], m.group(2))  # noqa: E731
-    whole = PLACEHOLDER.fullmatch(value)
-    if whole:
-        return lookup(whole)
-    return PLACEHOLDER.sub(lambda m: str(lookup(m)), value)
+    def lookup(m):
+        found = pointer(results[int(m.group(1)) - 1], m.group(2))
+        if found is None:
+            raise KeyError(m.group(0))
+        return found
+    return fill(value, lookup, PLACEHOLDER)
 
 
 class Session(Client, TestCase):
