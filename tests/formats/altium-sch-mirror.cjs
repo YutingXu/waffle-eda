@@ -1,0 +1,174 @@
+"use strict";
+// Mirrored Altium schematic components (app/formats/sch-import.js).
+//
+// A SchDoc stores a placed component's pins and graphics where they are drawn on the sheet, with
+// ORIENTATION and ISMIRRORED beside them. The import keeps ISMIRRORED as part.mirror and undoes both
+// the turn and the mirror to share the component's library geometry, so:
+//   1. every pin and graphic lands where the file draws it (checked against the file's own records
+//      and against the independent reader in tests/e2e/sch-oracle.cjs);
+//   2. a mirrored and an unmirrored placement of one symbol share one definition;
+//   3. an arc keeps its ends and its sweep through the mirror;
+//   4. the Altium writer's ORIENTATION and ISMIRRORED read back as the same frame;
+//   5. on a real sheet, Altium turns a symbol and then mirrors it (pins land on the designer's wires
+//      and a mirrored transistor shares the unmirrored one's symbol only in that order).
+const assert = require("node:assert/strict"), path = require("node:path");
+globalThis.CFB = require("../../app/vendor/cfb.min.js");
+for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "query", "viastack", "rooms", "component-classes", "pcb-pours", "polygon-pour",
+  "net-intent", "signals", "rules", "project-rules", "import-rules", "pcb-text-rich", "pcb-text", "pcb-draw", "zip", "import-link", "source-file", "sch-import", "altium-rules", "pcb-import", "sexpr", "io", "altium-export"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+const S = require(path.join(__dirname, "../e2e/sch-oracle.cjs"));
+const A = Atrium;
+const near = (a, b, tol = 1e-6) => Math.abs(a - b) <= tol;
+const nearP = (p, q, tol = 1e-6) => near(p[0], q[0], tol) && near(p[1], q[1], tol);
+const mil10 = v => v * 0.254;                   // Altium's 10 mil unit in millimetres
+const sheet = (x, y) => [mil10(x), -mil10(y)];  // an Altium point (Y up) on Waffle's sheet (Y down)
+
+// One symbol in its own frame (Altium units, Y up, relative to the component's location): two pins
+// (body end, direction 0 right / 1 up / 2 left / 3 down, length), a polyline and a quarter arc.
+const PINS = [{n:"1", at:[10, 0], dir:0, len:10}, {n:"2", at:[5, 10], dir:1, len:10}];
+const LINE = [[0, 0], [8, 4]];
+const ARC = {c:[4, 0], r:3, start:0, end:90};
+const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+// Altium's frame for ORIENTATION o and ISMIRRORED: o counter-clockwise quarter turns, then a left-to-right
+// mirror on the sheet. Section 5 shows that order on a real sheet.
+const frame = (o, m) => ([a, b]) => { let p = [a, b]; for (let k = 0; k < o; k++) p = [-p[1], p[0]]; return m ? [-p[0], p[1]] : p; };
+// The Waffle angle that frame becomes: Waffle reflects local X before it turns, so a mirror reverses the turn.
+const waffleAngle = (o, m) => (m ? o : (4 - o) % 4) * 90;
+const dirIndex = v => DIRS.findIndex(d => near(d[0], v[0]) && near(d[1], v[1]));
+
+function component(idx, ref, x, y, o, m) {
+  const f = frame(o, m), at = p => { const q = f(p); return [x + q[0], y + q[1]]; };
+  const rows = ["|RECORD=1|LIBREFERENCE=Flag|PARTCOUNT=2|DISPLAYMODECOUNT=1|OWNERPARTID=-1|CURRENTPARTID=1|LOCATION.X=" + x + "|LOCATION.Y=" + y +
+    (o ? "|ORIENTATION=" + o : "") + (m ? "|ISMIRRORED=T" : "")];
+  for (const p of PINS) {
+    const [px, py] = at(p.at), dir = dirIndex(f(DIRS[p.dir]));
+    rows.push("|RECORD=2|OWNERINDEX=" + idx + "|OWNERPARTID=1|OWNERPARTDISPLAYMODE=0|ELECTRICAL=4|PINCONGLOMERATE=" + dir + "|PINLENGTH=" + p.len +
+      "|LOCATION.X=" + px + "|LOCATION.Y=" + py + "|NAME=P" + p.n + "|DESIGNATOR=" + p.n);
+  }
+  const [a, b] = LINE.map(at);
+  rows.push("|RECORD=6|OWNERINDEX=" + idx + "|OWNERPARTID=1|LOCATIONCOUNT=2|X1=" + a[0] + "|Y1=" + a[1] + "|X2=" + b[0] + "|Y2=" + b[1]);
+  // The arc's ends move with the frame; a mirror reverses its counter-clockwise sweep.
+  const c = at(ARC.c), ends = [ARC.start, ARC.end].map(t => f([Math.cos(t * Math.PI / 180), Math.sin(t * Math.PI / 180)]));
+  const ang = v => ((Math.atan2(v[1], v[0]) * 180 / Math.PI) % 360 + 360) % 360;
+  const [s, e] = m ? [ang(ends[1]), ang(ends[0])] : [ang(ends[0]), ang(ends[1])];
+  rows.push("|RECORD=12|OWNERINDEX=" + idx + "|OWNERPARTID=1|LOCATION.X=" + c[0] + "|LOCATION.Y=" + c[1] + "|RADIUS=" + ARC.r + "|STARTANGLE=" + s + "|ENDANGLE=" + e);
+  rows.push("|RECORD=34|OWNERINDEX=" + idx + "|OWNERPARTID=-1|LOCATION.X=" + x + "|LOCATION.Y=" + (y + 15) + "|NAME=Designator|TEXT=" + ref);
+  // Where the file draws each pin's connection end and the arc's ends, on Waffle's sheet.
+  const ends2 = PINS.map(p => { const [bx, by] = at(p.at), d = f(DIRS[p.dir]); return {n:p.n, at:sheet(bx + p.len * d[0], by + p.len * d[1])}; });
+  const arcEnds = [ARC.start, ARC.end].map(t => { const q = at([ARC.c[0] + ARC.r * Math.cos(t * Math.PI / 180), ARC.c[1] + ARC.r * Math.sin(t * Math.PI / 180)]); return sheet(q[0], q[1]); });
+  return {rows, ref, pins:ends2, arcEnds, line:[a, b].map(q => sheet(q[0], q[1])), o, m};
+}
+
+function document(specs) {
+  const rows = ["|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0|WEIGHT=4", "|RECORD=31|FONTIDCOUNT=1|SIZE1=10|FONTNAME1=Arial"], placed = [];
+  for (const [ref, x, y, o, m] of specs) {
+    const c = component(rows.length - 1, ref, x, y, o, m);
+    rows.push(...c.rows); placed.push(c);
+  }
+  return {text:rows.join("\r\n"), placed};
+}
+
+const SPECS = [["U1", 100, 100, 0, false], ["U2", 300, 100, 0, true], ["U3", 500, 100, 1, true], ["U4", 700, 100, 2, true], ["U5", 900, 100, 3, false],
+  ["U6", 1100, 100, 3, true]];
+const {text, placed} = document(SPECS);
+const read = AtriumSCH.read("Mirror.SchDoc", null, text), doc = read.documents[0], defs = new Map(read.library.map(d => [d.id, d]));
+const partOf = ref => doc.items.find(i => i.kind === "part" && i.ref === ref);
+
+// 1. The mirror is kept, the turn is ORIENTATION's, and every pin, line and arc lands where the file draws it.
+for (const c of placed) {
+  const it = partOf(c.ref), def = defs.get(it.def);
+  assert.equal(!!it.mirror, c.m, c.ref + " keeps ISMIRRORED as part.mirror");
+  assert.equal(it.angle, waffleAngle(c.o, c.m), c.ref + " turns as ORIENTATION and ISMIRRORED say");
+  for (const p of c.pins) {
+    const pin = def.symbol.pins.find(q => q.number === p.n);
+    assert.ok(nearP(A.world([pin.x, pin.y], it), p.at), c.ref + "." + p.n + " lands at " + p.at + ", not " + A.world([pin.x, pin.y], it));
+  }
+  const line = def.symbol.shapes.find(s => s.kind === "path" && s.points.length === 2 && !s.arc && s.points.every(q => !def.symbol.pins.some(pin => nearP(q, [pin.x, pin.y]))));
+  assert.ok(line && c.line.every(q => line.points.some(l => nearP(A.world(l, it), q))), c.ref + " draws its polyline where the file does");
+  const arc = def.symbol.shapes.find(s => s.arc);
+  const local = t => [arc.arc.x + arc.arc.r * Math.cos(t * Math.PI / 180), arc.arc.y + arc.arc.r * Math.sin(t * Math.PI / 180)];
+  const drawn = [arc.arc.start, arc.arc.end].map(t => A.world(local(t), it));
+  assert.ok(c.arcEnds.every(q => drawn.some(d => nearP(d, q, 1e-5))), c.ref + " arc ends land at the file's: " + JSON.stringify({drawn, file:c.arcEnds}));
+  assert.ok(near(arc.arc.end - arc.arc.start, 90, 1e-6), c.ref + " arc keeps its 90 degree sweep");
+  // The sampled arc runs through the file's arc: its middle sample is at 45 degrees on the circle.
+  const mid = A.world(arc.points[Math.floor(arc.points.length / 2)], it), centre = sheet(...frame(c.o, c.m)(ARC.c).map((v, k) => v + SPECS.find(s => s[0] === c.ref)[1 + k]));
+  assert.ok(near(Math.hypot(mid[0] - centre[0], mid[1] - centre[1]), mil10(ARC.r), 1e-5), c.ref + " arc samples stay on the circle");
+}
+// 2. Mirrored placements (U2 at ORIENTATION 0, U3 at 1, U6 at 3) and an unmirrored one (U1) of one
+// symbol share its definition: the mirror and the turn are undone in Altium's order.
+for (const ref of ["U2", "U3", "U6"]) assert.equal(partOf(ref).def, partOf("U1").def, ref + ": the mirror and the turn are undone before the symbol is shared");
+
+// 3. The independent reader (tests/e2e/sch-oracle.cjs) sees the same pins in the file and in the model.
+{
+  const want = S.readAltiumSch([{name:"Mirror.SchDoc", bytes:new TextEncoder().encode(text)}]);
+  const project = A.project("Mirror"); project.documents = read.documents; project.library = read.library;
+  const got = S.readWaffleSch(project);
+  const cmp = S.compareSchematics(want, got, {checkSwapGroup:false, tolMm:1e-4});
+  assert.equal(cmp.pins.compared, SPECS.length * PINS.length);
+  assert.deepEqual([cmp.pins.missing, cmp.pins.wrongPos, cmp.components.missing, cmp.components.duplicate], [[], [], [], []]);
+}
+
+// 4. The Altium writer's ORIENTATION and ISMIRRORED read back as the same frame, with the same pins on each part.
+{
+  const project = A.project("Mirror"); project.documents = read.documents; project.library = read.library;
+  const out = AtriumAltiumExport.exportSchematic(project, doc);
+  const back = AtriumSCH.read("Back.SchDoc", null, out.content), backDefs = new Map(back.library.map(d => [d.id, d]));
+  for (const c of placed) {
+    const a = partOf(c.ref), b = back.documents[0].items.find(i => i.kind === "part" && i.ref === c.ref);
+    assert.equal(!!b.mirror, c.m, c.ref + " writes and reads its mirror");
+    assert.equal(b.angle, a.angle, c.ref + " writes and reads its angle");
+    // The writer may move the whole sheet onto its page; each pin keeps its place on its part.
+    for (const p of c.pins) {
+      const pin = backDefs.get(b.def).symbol.pins.find(q => q.number === p.n), w = A.world([pin.x, pin.y], b);
+      assert.ok(nearP([w[0] - b.x, w[1] - b.y], [p.at[0] - a.x, p.at[1] - a.y], 1e-4), c.ref + "." + p.n + " round-trips: " + w + " on a part at " + [b.x, b.y]);
+    }
+  }
+}
+// 5. A real sheet: the SS8050 transistors Q1 (ORIENTATION 3) and Q2 (ORIENTATION 1, ISMIRRORED=T) of
+// the ESP32-C3 Haptic Motor Controller (github.com/HDwayne/esp32c3-haptic-motor-controller at b4e8dbe,
+// ESP32-C3_V1.SchDoc records 327-379, CERN-OHL-P-2.0, Dwayne Herzberg), with the wires that end on their
+// pins, verbatim apart from dropped cosmetic fields. Q2 is Q1 flipped top to bottom: turn by
+// ORIENTATION, then mirror left to right. Mirroring first would turn Q2 upside down instead, with its
+// collector and emitter off their wires. Q3 is the same part at ORIENTATION 3 mirrored, built by
+// that rule from Q1 (no permissively licensed sheet in reach has one), with wires on its pin ends.
+{
+  const comp = (i, x, y, extra) => "|RECORD=1|LIBREFERENCE=SS8050-G|PARTCOUNT=2|OWNERPARTID=-1|LOCATION.X=" + x + "|LOCATION.Y=" + y + extra + "|CURRENTPARTID=1";
+  const pin = (i, conglomerate, x, y, name, number) => "|RECORD=2|OWNERINDEX=" + i + "|OWNERPARTID=1|ELECTRICAL=4|PINCONGLOMERATE=" + conglomerate +
+    "|PINLENGTH=20|LOCATION.X=" + x + "|LOCATION.Y=" + y + "|NAME=" + name + "|DESIGNATOR=" + number;
+  const line = (i, a, b) => "|RECORD=13|OWNERINDEX=" + i + "|OWNERPARTID=1|LOCATION.X=" + a[0] + "|LOCATION.Y=" + a[1] + "|CORNER.X=" + b[0] + "|CORNER.Y=" + b[1] + "|LINEWIDTH=1";
+  const wire = pts => "|RECORD=27|LINEWIDTH=1|LOCATIONCOUNT=" + pts.length + pts.map((p, k) => "|X" + (k + 1) + "=" + p[0] + "|Y" + (k + 1) + "=" + p[1]).join("");
+  const des = (i, x, y, ref) => "|RECORD=34|OWNERINDEX=" + i + "|OWNERPARTID=-1|LOCATION.X=" + x + "|LOCATION.Y=" + y + "|TEXT=" + ref + "|NAME=Designator";
+  const Q1 = [[190, 720, 170, 720], [171, 716, 170, 710], [174, 714, 170, 710], [171, 716, 174, 714], [185, 720, 190, 710], [175, 720, 170, 710],
+    [180, 720, 180, 723], [190, 710, 193, 710], [170, 710, 167, 710]];
+  const Q2 = [[190, 670, 170, 670], [171, 674, 170, 680], [174, 676, 170, 680], [171, 674, 174, 676], [185, 670, 190, 680], [175, 670, 170, 680],
+    [180, 670, 180, 667], [190, 680, 193, 680], [170, 680, 167, 680]];
+  const rows = ["|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0|WEIGHT=4", "|RECORD=31|FONTIDCOUNT=1|SIZE1=10|FONTNAME1=Arial"];
+  const add = r => rows.push(r) - 2;  // the record's index after the header
+  let i = add(comp(0, 180, 740, "|ORIENTATION=3"));
+  add(pin(i, 49, 180, 720, "B", 1)); add(pin(i, 48, 190, 710, "C", 3)); add(pin(i, 50, 170, 710, "E", 2));
+  for (const l of Q1) add(line(i, l.slice(0, 2), l.slice(2))); add(des(i, 160, 700, "Q1"));
+  i = add(comp(0, 180, 650, "|ISMIRRORED=T|ORIENTATION=1"));
+  add(pin(i, 51, 180, 670, "B", 1)); add(pin(i, 48, 190, 680, "C", 3)); add(pin(i, 50, 170, 680, "E", 2));
+  for (const l of Q2) add(line(i, l.slice(0, 2), l.slice(2))); add(des(i, 160, 690, "Q2"));
+  // Q3: Q1's records reflected left to right about its location, moved to (400, 740).
+  const q3 = ([x, y]) => [400 - (x - 180), y];
+  i = add(comp(0, 400, 740, "|ISMIRRORED=T|ORIENTATION=3"));
+  add(pin(i, 49, ...q3([180, 720]), "B", 1)); add(pin(i, 50, ...q3([190, 710]), "C", 3)); add(pin(i, 48, ...q3([170, 710]), "E", 2));
+  for (const l of Q1) add(line(i, q3(l.slice(0, 2)), q3(l.slice(2)))); add(des(i, 420, 700, "Q3"));
+  const wires = [[[160, 650], [180, 650]], [[160, 740], [180, 740]], [[210, 710], [260, 710]], [[210, 680], [260, 680]], [[150, 680], [90, 680], [90, 740]],
+    [[110, 650], [110, 710], [150, 710]], [[400, 740], [400, 760]], [[370, 710], [350, 710]], [[430, 710], [450, 710]]];
+  for (const w of wires) add(wire(w));
+  const sheetRead = AtriumSCH.read("Haptic.SchDoc", null, rows.join("\r\n")), items = sheetRead.documents[0].items, lib = new Map(sheetRead.library.map(d => [d.id, d]));
+  const q = ref => items.find(it => it.kind === "part" && it.ref === ref);
+  assert.deepEqual(["Q1", "Q2", "Q3"].map(ref => [!!q(ref).mirror, q(ref).angle]), [[false, 90], [true, 90], [true, 270]]);
+  assert.equal(q("Q2").def, q("Q1").def, "Q2 is Q1's symbol turned and then mirrored");
+  assert.equal(q("Q3").def, q("Q1").def, "so is Q3");
+  const ends = wires.flatMap(w => [w[0], w.at(-1)]).map(([x, y]) => sheet(x, y));
+  for (const ref of ["Q1", "Q2", "Q3"]) for (const p of lib.get(q(ref).def).symbol.pins) {
+    const at = A.world([p.x, p.y], q(ref));
+    assert.ok(ends.some(e => nearP(e, at)), ref + "." + p.number + " ends on a wire the designer drew: " + at);
+  }
+  // In the other order (mirror, then turn: angle 270) Q2's collector and emitter leave their wires.
+  const wrongOrder = {...q("Q2"), angle:270}, pins = lib.get(q("Q2").def).symbol.pins;
+  assert.deepEqual(pins.filter(p => ends.some(e => nearP(e, A.world([p.x, p.y], wrongOrder)))).map(p => p.number), ["1"]);
+}
+console.log("PASS mirrored Altium components keep part.mirror, their pins, lines and arcs, and one shared symbol");

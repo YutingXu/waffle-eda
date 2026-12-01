@@ -21,7 +21,7 @@
 // "<token> <uuid> #<position>" below its parent), computed here from the file itself. A dropped
 // record reports everything below it. An approximated record reports a field only when its reason
 // names that field (a written REASON pattern below, or the field's own name in the reason text).
-const {parse, circle} = require("./kicad-oracle.cjs");
+const {parse, circle, unescape} = require("./kicad-oracle.cjs");
 const {references} = require("./census-report.cjs");
 
 const FIXTURES = [
@@ -168,8 +168,6 @@ function census(files) {
 
 // ------------------------------------------------------------------ the imported model
 
-const ESC = {dblquote:'"', quote:"'", lt:"<", gt:">", backslash:"\\", slash:"/", bar:"|", comma:",", colon:":", space:" ", dollar:"$", tab:"\t", return:"\n", brace:"{"};
-const unescape = s => String(s ?? "").replace(/\{(dblquote|quote|lt|gt|backslash|slash|bar|comma|colon|space|dollar|tab|return|brace)\}/g, (_, k) => ESC[k]);
 const N = v => Number(Array.isArray(v) ? v[0] : v);
 const near = (a, b, tol = 1e-3) => Number.isFinite(+a) && Number.isFinite(+b) && Math.abs(a - b) <= tol;
 const same = (p, q, tol = 1e-3) => !!p && !!q && near(p[0], q[0], tol) && near(p[1], q[1], tol);

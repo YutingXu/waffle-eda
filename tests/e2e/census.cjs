@@ -48,7 +48,7 @@ require("./modules.cjs").load(root);
   if (got.map(r => r.object + "=" + r.id).join(" ") !== "a#0=x a#1=p a#2=q a#3=r b=s") throw Error("census-report.cjs no longer unpacks grouped report references.");
 }
 
-const FORMATS = ["kicad", "altium", "eagle"];
+const FORMATS = ["kicad", "altium", "eagle", "kicad-sch", "altium-sch"];
 const args = process.argv.slice(2), flag = (name, def = null) => { const i = args.indexOf(name); return i < 0 ? def : args.splice(i, 2)[1]; };
 const tier = flag("--tier", "fast");
 if (tier !== "fast" && tier !== "full") { console.error("Unknown --tier: " + tier); process.exit(2); }
