@@ -93,7 +93,7 @@ function recorder(keep) {
     createImageData(w, h) { return {data:new Uint8ClampedArray(4 * w * h), width:w, height:h}; },
     isPointInPath() { return false; },
   };
-  // Path2D objects: app/core/path-record.js keeps each path's commands (it wraps Path2D for printing).
+  // Path2D objects: app/shared/geometry-graphics/path-record.js keeps each path's commands (it wraps Path2D for printing).
   function withPath(p, use) {
     const rec = globalThis.WafflePathRecord, ops = rec?.REC.get(p);
     if (!ops) return;

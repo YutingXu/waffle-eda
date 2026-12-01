@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../shared/encoding-crypto/base64.js");
 // Private to this WebView profile. A native grant's stable directory identity scopes independent
 // copies of a design. Each editor has its own key and can retire only the version it reviewed.
 globalThis.WaffleFolderDrafts = (() => {

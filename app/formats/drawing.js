@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
 // Drawings (Project › Add New Drawing…): fabrication and assembly drawings kept live against
 // the board, in the manner of a draftsman document. A drawing is a project document of kind
 // "drawing" that holds sheets with placed views. Views store only references and placement;

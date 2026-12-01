@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const zlib = require("node:zlib");
 const {appFile} = require("../support/app-source-paths.cjs");
 
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const m of [
   "base64", "uuid-v7", "model", "parts", "sch-objects", "hierarchy",
   "board-shape", "board-shape-sources", "net-intent", "signals", "altium-rules",
@@ -27,7 +27,7 @@ for (const m of [
 }
 // Fallback explicit loads for directory paths used directly by board_runner
 for (const rel of [
-  "vendor/zipjs-deflate.js",
+  "shared/encoding-crypto/vendor/zipjs-deflate.js",
   "checks/net-ties.js",
   "checks/drc-pours.js",
   "pcb/polygon-pour.js",

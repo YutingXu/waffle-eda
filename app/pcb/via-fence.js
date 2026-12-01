@@ -1,6 +1,6 @@
 "use strict";
 
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
 // Via fencing and stitching (Altium "Advanced Via Fencing", plus more).
 //
 //   Fence     rows of stitch-net vias along tracks, a whole net or class, or a

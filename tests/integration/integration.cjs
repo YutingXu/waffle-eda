@@ -160,7 +160,7 @@ async function setup({demo=true,coldScripts=[]}={}) {
     if(loaded.has(src))return;
     loaded.add(src);
     const file=path.join(app,src);
-    if(src==="vendor/cfb.min.js")globalThis.CFB=require(file);
+    if(src==="shared/encoding-crypto/vendor/cfb.min.js")globalThis.CFB=require(file);
     // Supply this capability only to the translator. Other modules keep their
     // existing LinkeDOM host environment.
     else if(src==="workers/import-worker-client.js")vm.compileFunction(fs.readFileSync(file,"utf8"),["Worker"],{filename:file})(ImportWorker);

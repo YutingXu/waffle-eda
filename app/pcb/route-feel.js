@@ -1,6 +1,6 @@
 "use strict";
 if (!globalThis.WafflePref && typeof require === "function") require("../editor/theme.js");
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
 // WaffleRouteFeel: the feel of interactive routing. Loads with WaffleRouter (lazy.js), so it
 // costs nothing at startup. The router (router.js, diffpair.js) computes geometry; this module
 // decides where the head goes (snapping with hysteresis) and how changes look (motion).

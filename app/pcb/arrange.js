@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
 // Arrange Within Board / Arrange Within Rectangle (Tools › Component Placement), as in Altium.
 // A simple, fast packer: it puts the chosen footprints inside the board outline (or a picked
 // rectangle) without overlapping each other or the footprints already there. It is not the

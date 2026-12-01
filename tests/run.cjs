@@ -140,7 +140,7 @@ async function main(){
   if(!process.exitCode) console.log(cases.length+" checks passed");
 }
 
-globalThis.CFB = require("../app/vendor/cfb.min.js");
+globalThis.CFB = require("../app/shared/encoding-crypto/vendor/cfb.min.js");
 require("../app/formats/sch-import.js"); require("../app/formats/pcb-import.js"); require("../app/formats/io.js");
 
 test("the file opener accepts Altium ASCII schematics and rejects unrelated documents", () => {

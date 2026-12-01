@@ -5,8 +5,8 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const os = require("node:os");
 const {createHash} = require("node:crypto");
-require("../../app/formats/sexpr.js");
-require("../../app/core/zip.js");
+require("../../app/shared/parsers/sexpr.js");
+require("../../app/shared/encoding-crypto/zip.js");
 const {pathToFileURL} = require("node:url");
 
 const app = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;

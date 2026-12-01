@@ -2,7 +2,7 @@
 // DejaVu Sans 2.35 (Book), subset for PDF output: Latin, Latin-1, Latin Extended-A, Greek,
 // basic Cyrillic, punctuation, super/subscripts, currency, letterlike symbols (Ω ℃), arrows,
 // mathematical operators (± ≤ ≥ ×), technical symbols (⌀) and geometric shapes. Hinting,
-// layout tables and glyph names removed (fontTools pyftsubset). Font license: app/vendor/DEJAVU-LICENSE
+// layout tables and glyph names removed (fontTools pyftsubset). Font license: app/shared/pdf-fonts/vendor/DEJAVU-LICENSE
 // (Bitstream Vera license; DejaVu changes are public domain). pdf-fonts.js embeds the glyphs a
 // PDF uses, as a subset, so text stays text: selectable, searchable and Unicode.
 // SHA-256 of the TrueType bytes: 1c265dd6d42160966eda1627f38e4c7ed33f0add6681b51d64fef622a5c3f697

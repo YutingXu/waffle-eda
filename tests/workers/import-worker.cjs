@@ -26,7 +26,7 @@ if (!isMainThread) {
   port.start();
   vm.runInContext(workerData.source ?? fileText("import-worker.js"),w,{filename:"import-worker.js"});
 } else {
-  globalThis.CFB = require("../../app/vendor/cfb.min.js");
+  globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
   for(const module of ["model","design-query-record","signals","source-file","altium-ids","altium-rules","pcb-pours","pcb-import","sch-import","pcb-patch","sch-patch","source-copy","io","translator-table","translator-registry","panel","import-sidecars"])require(require("../support/app-source-paths.cjs").appFile(module+".js"));
 
   const workers = [];

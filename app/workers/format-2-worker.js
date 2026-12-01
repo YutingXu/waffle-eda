@@ -28,7 +28,7 @@ globalThis.WaffleFormat2Worker = (() => {
     }
     function models() {
       if (!G.WaffleFormat2Models && typeof importScripts === "function") {
-        importScripts("../core/zip.js", "../formats/sexpr.js", "../vendor/zipjs-deflate.js", "../formats/format-2-models.js");
+        importScripts("../shared/encoding-crypto/zip.js", "../shared/parsers/sexpr.js", "../shared/encoding-crypto/vendor/zipjs-deflate.js", "../formats/format-2-models.js");
       }
       if (!G.WaffleFormat2Models) throw Error("The model compression codec is unavailable.");
       return G.WaffleFormat2Models;
@@ -107,7 +107,7 @@ globalThis.WaffleFormat2Worker = (() => {
 
 if (typeof importScripts === "function" && typeof document === "undefined") {
   if (!globalThis.WaffleFormat2) {
-    importScripts("../core/base64.js", "../core/sha256.js", "../project/source-file.js", "../core/uuid-v7.js", "../formats/format-2-codec.js", "../formats/format-2-units.js", "../formats/format-2-values.js", "../project/link-record.js", "../formats/format-2-model.js");
+    importScripts("../shared/encoding-crypto/base64.js", "../shared/encoding-crypto/sha256.js", "../project/source-file.js", "../shared/encoding-crypto/uuid-v7.js", "../formats/format-2-codec.js", "../formats/format-2-units.js", "../formats/format-2-values.js", "../project/link-record.js", "../formats/format-2-model.js");
   }
   globalThis.WaffleFormat2Worker.listen();
 }

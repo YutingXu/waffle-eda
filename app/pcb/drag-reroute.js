@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
 // Dynamic re-route on component drag (lazy: loads with WaffleRouter).
 //
 // While parts (or a selection of parts, vias and pads) are dragged, every routed track attached to a

@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../shared/encoding-crypto/base64.js");
 
 // Commands are data-only. Byte capabilities enter through admitted editor inputs
 // or the bound MCP workspace adapter, outside public command arguments.

@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
 // Designator placement optimiser (WaffleDesignatorPlan), loaded on first use: the engine
 // behind WaffleDesignators.plan() and relayout() in designator-place.js, which keeps the
 // model, label geometry and drawing.

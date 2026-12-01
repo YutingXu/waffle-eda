@@ -3,7 +3,7 @@
 // fitted and wrapped columns, page numbers and the automatic orientation, and the BOM and Messages
 // reports that use it.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "pcb-text", "path-record", "pdf", "vendor/dejavu-sans", "pdf-fonts", "print", "print-report"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "parts", "pcb-text", "path-record", "pdf", "shared/pdf-fonts/vendor/dejavu-sans", "pdf-fonts", "print", "print-report"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const R = WafflePrintReport, MM = 72 / 25.4;
 const date = new Date(Date.UTC(2026, 10, 22));
 const texts = page => page.list.filter(op => op.k === "t").map(op => op.u ?? op.s ?? "");

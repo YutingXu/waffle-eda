@@ -1,7 +1,7 @@
 "use strict";
 // @ts-ignore CommonJS entry point; native and browser hosts declare this dependency in their loaders.
-if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../shared/encoding-crypto/base64.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
 // @ts-ignore CommonJS entry point; native and browser hosts declare this dependency in their loaders.
 if (!globalThis.WaffleComponentMatch && typeof require === "function") require("../library/component-match.js");
 // @ts-ignore CommonJS consumers use the same perimeter validator as the browser and worker.

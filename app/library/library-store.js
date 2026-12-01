@@ -1,6 +1,6 @@
 "use strict";
 
-if (!globalThis.WaffleSHA256 && typeof require === "function") require("../core/sha256.js");
+if (!globalThis.WaffleSHA256 && typeof require === "function") require("../shared/encoding-crypto/sha256.js");
 if (!globalThis.WaffleLibraryPairing && typeof require === "function") require("./library-pairing.js");
 // Library store: content hashes, readable revisions, the project's 3D model blob table, library
 // health checks and the per-component record layer used by the shared group library.

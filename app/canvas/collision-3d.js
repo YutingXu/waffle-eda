@@ -1,6 +1,6 @@
 "use strict";
 
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
 // 3D component clearance (the componentClearance rule, Altium's Component Clearance) and the
 // 3D view's collision highlight. Loaded lazily (WaffleLazy "WaffleCollision3D") by DRC and the
 // 3D view; needs WaffleSTEP (bodies and placements) and, for rigid-flex, WaffleFlexFold.

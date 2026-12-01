@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../shared/encoding-crypto/base64.js");
 // WaffleCollabTransport: end-to-end encrypted messaging for live sessions (docs/collaboration.md).
 // Lazy; loaded only when the user starts or joins a live session.
 //

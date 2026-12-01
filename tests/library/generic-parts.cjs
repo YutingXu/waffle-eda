@@ -12,7 +12,7 @@
 // 9. the MCP entry point (headless).
 // Fixtures: synthetic, built here. Golden refresh: GENERIC_GOLDEN=emit prints the file to stdout.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const m of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "query", "viastack", "rooms", "component-classes", "pcb-pours", "polygon-pour",
   "rules", "pcb-text-rich", "pcb-text", "pcb-draw", "pcb-appearance", "zip", "import-link", "source-file", "sch-import", "altium-rules", "pcb-import", "io",
   "library-panel", "footprint-wizard", "footprint-packages", "dynamic-symbol", "bom", "fab-outputs", "kicad-export", "kicad-schematic", "sexpr", "import-kicad", "altium-export",

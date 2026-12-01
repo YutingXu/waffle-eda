@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../shared/encoding-crypto/base64.js");
 // A folder window's saved canonical owners live here, in the worker. Rendering receives only a
 // projection. A save stages an immutable next cursor and installs it only at native durable ack.
 globalThis.WaffleFolderProjectEngine = (() => {
@@ -460,7 +460,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
     }
     async function archiveSaved({record,read,readBatch,strictModels,snapshotId}) {
       if (!globalThis.WaffleProjectArchive && typeof importScripts === "function")
-        importScripts("../formats/import-sidecars.js","../formats/format-2-closure.js","../core/zip.js","../project/project-archive.js");
+        importScripts("../formats/import-sidecars.js","../formats/format-2-closure.js","../shared/encoding-crypto/zip.js","../project/project-archive.js");
       const archive = globalThis.WaffleProjectArchive, side = globalThis.WaffleImportSidecars;
       const {path:manifestPath} = record;
       let refs;
@@ -691,8 +691,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
   }
   function loadModelCodec(encode = true) {
     if (typeof importScripts === "function") {
-      if (!globalThis.WaffleFormat2Models) importScripts("../core/zip.js", "../formats/sexpr.js", "../formats/format-2-models.js");
-      if (encode && !globalThis.WaffleZipDeflate) importScripts("../vendor/zipjs-deflate.js");
+      if (!globalThis.WaffleFormat2Models) importScripts("../shared/encoding-crypto/zip.js", "../shared/parsers/sexpr.js", "../formats/format-2-models.js");
+      if (encode && !globalThis.WaffleZipDeflate) importScripts("../shared/encoding-crypto/vendor/zipjs-deflate.js");
     }
     if (!globalThis.WaffleFormat2Models) throw Error("The native 3D model codec is unavailable.");
     return globalThis.WaffleFormat2Models;

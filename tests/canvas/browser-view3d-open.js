@@ -632,7 +632,7 @@ function boardSubstrate() {
 
 function folderFixture() {
   require("../support/altium-folder.cjs");
-  globalThis.CFB = require("../../app/vendor/cfb.min.js");
+  globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
   for (const name of ["model", "parts", "board-shape", "altium-ids", "altium-rules", "pcb-import", "io"])
     require(require("../support/app-source-paths.cjs").appFile(name));
   const name = "PiDP11IOExpander.PcbDoc";

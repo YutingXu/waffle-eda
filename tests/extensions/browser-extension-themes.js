@@ -5,7 +5,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
-require("../../app/core/zip.js");
+require("../../app/shared/encoding-crypto/zip.js");
 
 module.exports = async function extensionThemes(browser, appURL = pathToFileURL(path.join(__dirname, "../../app/index.html")).href) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "waffle-extension-themes-"));

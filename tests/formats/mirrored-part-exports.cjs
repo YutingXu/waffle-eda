@@ -6,7 +6,7 @@
 // text anchor (pcb-appearance.js placeText). Each check runs with the part at 0°, 30° and 90°.
 // At 0° the part has a pad at local x = +4 placed at x = 20 and mirrored, so its copper is at x = 16.
 const assert = require("node:assert/strict");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const n of ["model", "parts", "sch-objects", "hierarchy", "spatial", "board-shape", "board-shape-editing", "board-shape-sources",
   "net-intent", "signals", "altium-rules", "pcb-draw", "component-classes", "query", "rules", "project-rules", "pcb-pours", "pcb-appearance", "stackup",

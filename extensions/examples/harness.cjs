@@ -42,7 +42,7 @@ const BOOT = CODEC + `(function(){
 
 function setup() {
   if (ready) return ready;
-  for (const f of ["core/model.js", "library/parts.js", "core/spatial.js", "checks/altium-rules.js", "checks/rules.js", "checks/connectivity.js", "core/zip.js", "editor/keymap.js", "automation/proposal.js",
+  for (const f of ["core/model.js", "library/parts.js", "core/spatial.js", "checks/altium-rules.js", "checks/rules.js", "checks/connectivity.js", "shared/encoding-crypto/zip.js", "editor/keymap.js", "automation/proposal.js",
     "editor/messages.js", "core/atrium-api.js", "workers/extension-host-worker.js", "extension-host/extensions.js", "automation/scripting.js", "extensions/manifests.js"]) require(APP + f);
   const {__enc, __dec} = new Function(CODEC + ";return {__enc,__dec};")();
   const X = globalThis.WaffleExtensions, A = globalThis.Waffle;

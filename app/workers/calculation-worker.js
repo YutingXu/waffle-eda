@@ -8,7 +8,7 @@
   self.onmessage = ({data}) => {
     try {
       if (data.task.operation !== "parse" && !globalThis.WaffleCalculationHelpers) {
-        load(["notebook/preferred-values.js", "notebook/calculation-helpers.js"]);
+        load(["shared/engineering-constants/preferred-values.js", "notebook/calculation-helpers.js"]);
       }
       self.postMessage({id: data.id, result: WaffleCalculationGraph.task(data.task)});
     } catch (error) {

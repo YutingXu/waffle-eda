@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../formats/altium-records.js"); else if (typeof require === "function") require("./altium-records.js"); }
+if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../shared/parsers/altium-records.js"); else if (typeof require === "function") require("../shared/parsers/altium-records.js"); }
 globalThis.WaffleSCH = (() => {
   const A = Waffle;
   const legacy = new TextDecoder("windows-1252");

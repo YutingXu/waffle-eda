@@ -1,6 +1,6 @@
 "use strict";
 
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
 // Route Suggestions engine: "autocomplete for copper". Given a connection (two terminals of one
 // net) it returns a few legal completions, best first, each with its metrics and the reasons it
 // looks the way it does. Pure model code (no DOM): route-suggest-worker.js runs it off the main

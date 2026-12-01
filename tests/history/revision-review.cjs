@@ -121,8 +121,8 @@ async function gitFixture(){
   if(arg<0&&!process.argv.includes("--git"))return;
   const fs=require("node:fs"),path=require("node:path"),cp=require("node:child_process"),os=require("node:os");
   const {projectFromRecords}=require("../support/native-cad.cjs");
-  globalThis.CFB=require("../../app/vendor/cfb.min.js");
-  for(const name of ["source-file","board-shape","altium-ids","pcb-import","io","sexpr","zip","vendor/zipjs-deflate","format-2-models","import-sidecars","format-2-closure"])require(require("../support/app-source-paths.cjs").appFile(name+".js"));
+  globalThis.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
+  for(const name of ["source-file","board-shape","altium-ids","pcb-import","io","sexpr","zip","shared/encoding-crypto/vendor/zipjs-deflate","format-2-models","import-sidecars","format-2-closure"])require(require("../support/app-source-paths.cjs").appFile(name+".js"));
   const source=arg>=0?path.join(process.argv[arg+1],"qfsae-0.PcbDoc"):path.join(__dirname,"../fixtures/altium/pidp11-io-expander/PiDP11IOExpander.PcbDoc");
   const parsed=WaffleIO.read(path.basename(source),new Uint8Array(fs.readFileSync(source)));
   const before=A.project("Review board",parsed.library);before.documents=parsed.documents;const after=A.clone(before);

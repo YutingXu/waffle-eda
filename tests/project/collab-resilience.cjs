@@ -23,7 +23,7 @@
 const assert = require("node:assert/strict");
 const vm = require("node:vm"), fs = require("node:fs"), path = require("node:path");
 const root = path.resolve(__dirname, "../..");
-const FILES = ["app/core/uuid-v7.js", "app/core/model.js", "app/formats/format-2-codec.js", "app/project/collab-crdt.js", "app/editor/nav-common.js"];
+const FILES = ["app/shared/encoding-crypto/uuid-v7.js", "app/core/model.js", "app/formats/format-2-codec.js", "app/project/collab-crdt.js", "app/editor/nav-common.js"];
 const code = Object.fromEntries([...FILES, "app/history/undo-store.js", "app/project/collab-presence.js"].map(f => [f, fs.readFileSync(path.join(root, f), "utf8")]));
 const tick = () => new Promise(r => setImmediate(r));
 const paint = () => new Promise(r => setTimeout(r, 60));   // the bar repaints 30 ms after a change
@@ -166,7 +166,7 @@ function fixture(vias = 0, o = {}) {
       {id: "hv", kind: "via", x: 1, y: 1, diameter: .5}]});
   return A.validate(p);
 }
-require("../../app/core/uuid-v7.js"); require("../../app/core/model.js");
+require("../../app/shared/encoding-crypto/uuid-v7.js"); require("../../app/core/model.js");
 const clone = v => JSON.parse(JSON.stringify(v));
 const kvCount = e => e.project.documents.find(d => d.id === "doc-pcb").items.filter(i => /^kv/.test(i.id)).length;
 const deleteKv = (e, n) => e.edit(p => { const d = p.documents.find(x => x.id === "doc-pcb"); let k = 0; d.items = d.items.filter(i => !(/^kv/.test(i.id) && k++ < n)); });

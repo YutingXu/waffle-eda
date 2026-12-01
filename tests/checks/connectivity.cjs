@@ -168,7 +168,7 @@ separatedLayers();copperContacts();unassignedAndGeometry();ratTree();independent
 console.log("PCB connectivity tests passed: geometry, layer spans, drill holes, physical shorts, pad nets and stable ratsnest.");
 const root=process.argv[process.argv.indexOf("--fixtures")+1];
 if(process.argv.includes("--fixtures")){
-  global.CFB=require("../../app/vendor/cfb.min.js");require("../../app/formats/pcb-import.js");require("../../app/formats/io.js");
+  global.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");require("../../app/formats/pcb-import.js");require("../../app/formats/io.js");
   const result=WaffleIO.read("PDP_V3.PcbDoc",fs.readFileSync(path.join(root,"qfsae-0.PcbDoc")));
   const start=performance.now(),r=C.inspect(result.documents[0],new Map(result.library.map(d=>[d.id,d]))),ms=performance.now()-start;
   assert.equal(r.nets.length,42);assert.equal(r.nets.reduce((s,n)=>s+n.vias,0),53);assert.equal(r.nets.reduce((s,n)=>s+n.missing,0),r.airwires.length);

@@ -1,7 +1,7 @@
 "use strict";
 
 if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb/pcb-appearance.js");
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
 if (!globalThis.WaffleMaskOpenings && typeof require === "function") require("../pcb/mask-openings.js");
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../pcb/resolved-geometry-curves.js");
 if (!globalThis.WafflePCBText && typeof require === "function") require("../pcb/pcb-text.js");

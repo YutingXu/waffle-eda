@@ -4,7 +4,7 @@ const assert=require("node:assert/strict");
 const crypto=require("node:crypto");
 const fs=require("node:fs");
 const path=require("node:path");
-globalThis.CFB=require("../../app/vendor/cfb.min.js");
+globalThis.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for(const module of ["model","source-file","sch-import","altium-rules","pcb-pours","pcb-import","pcb-edit","sch-patch","pcb-patch","source-copy","io","eco","blocks","symbols"])require(require("../support/app-source-paths.cjs").appFile(module));
 
 const {reopenAltium}=require("../support/altium-folder.cjs");

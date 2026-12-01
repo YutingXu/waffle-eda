@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
 // SI-lite in-design analysis (Tools › Signal Integrity…), after Allegro Sigrity Aurora:
 // per-segment impedance, reference-plane continuity, return-path vias, a parallel-run
 // crosstalk estimate and differential-pair phase/coupling, as a table, a per-net impedance

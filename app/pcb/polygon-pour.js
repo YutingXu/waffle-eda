@@ -2,7 +2,7 @@
 
 if (!globalThis.WaffleResolvedLand && typeof require === "function") require("./pcb-appearance.js");
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("./resolved-geometry-curves.js");
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
 if (!globalThis.WafflePCBPours && typeof require === "function") require("./pcb-pours.js");
 if (!globalThis.WaffleRuleScopeDemand && typeof require === "function") require("../checks/rule-scope-demand.js");
 if (!globalThis.WafflePourMarker && typeof require === "function") require("./pour-marker.js");

@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../shared/encoding-crypto/base64.js");
 // Bound extension responses and present them in the palette only after the user opens it.
 globalThis.WaffleExtensionPaletteView = Object.freeze({
   create({records,host,palette,evaluateMath,id,plain,bounded}) {

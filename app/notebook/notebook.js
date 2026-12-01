@@ -73,9 +73,9 @@ globalThis.WaffleNotebook = (() => {
   function isNote(i) {return !!i && (!!hinted(i) || !!provider(i)[0]);}
   const modules=[
     {name:"WaffleCalculations",has:i=>i.kind==="calculation" || i.kind==="textframe" && !!i.calculation,
-      files:["notebook/preferred-values","notebook/calculation-intent","notebook/calculation-helpers","notebook/calculation-core","notebook/calculation-records","notebook/calculation-design","notebook/calculation-graph","notebook/calculation-checks","notebook/calculation-actions","notebook/calculations"]},
+      files:["shared/engineering-constants/preferred-values","notebook/calculation-intent","notebook/calculation-helpers","notebook/calculation-core","notebook/calculation-records","notebook/calculation-design","notebook/calculation-graph","notebook/calculation-checks","notebook/calculation-actions","notebook/calculations"]},
     {name:"WaffleTableVisual",has:i=>i.widget?.type==="table" && i.widget.state?.tableVersion===1,files:["project/source-file","notebook/table-data","notebook/calculation-intent","notebook/calculation-core","notebook/calculation-graph","notebook/calculation-design","notebook/widget-fallback","notebook/widget-catalogue","notebook/sheet-widgets","notebook/table-exchange","notebook/table-formulas","notebook/table-visual"]},
-    {name:"WaffleSheetWidgets",has:i=>i.kind==="textframe" && !!i.widget,files:["notebook/preferred-values","analysis/calculators","notebook/widget-fallback","notebook/widget-catalogue","notebook/sheet-widgets","extension-host/extension-widget-declarations","extension-host/extension-widgets"]},
+    {name:"WaffleSheetWidgets",has:i=>i.kind==="textframe" && !!i.widget,files:["shared/engineering-constants/preferred-values","analysis/calculators","notebook/widget-fallback","notebook/widget-catalogue","notebook/sheet-widgets","extension-host/extension-widget-declarations","extension-host/extension-widgets"]},
     {name:"WaffleMarkup",has:i=>i.kind==="textframe" && (i.sticky || i.callout || i.ink),
       files:["history/review-comments","notebook/sch-note-ink","notebook/sch-note-leader","notebook/sch-note-layer","history/review-notes-model"]}
   ];

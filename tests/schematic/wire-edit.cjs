@@ -90,7 +90,7 @@ const start=[0,0],finish=[12,0],tap=[4,0];
 }
 const flag=process.argv.indexOf("--fixtures");
 if(flag>=0){
-  globalThis.CFB=require("../../app/vendor/cfb.min.js");
+  globalThis.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
   for(const m of ["source-file","sch-import","sch-patch","source-copy","io"])require(require("../support/app-source-paths.cjs").appFile(m));
   const name="Level.Shifter.SchDoc",bytes=fs.readFileSync(path.join(process.argv[flag+1],name));
   const {documents:[sheet],library}=WaffleIO.read(name,bytes),lib=new Map(library.map(d=>[d.id,d]));

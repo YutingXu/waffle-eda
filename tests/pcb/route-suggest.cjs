@@ -5,7 +5,7 @@
 // The evaluation against human routing is tests/pcb/route-suggest-eval.cjs (thresholds there).
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path");
-globalThis.CFB ??= (() => { try { return require("../../app/vendor/cfb.min.js"); } catch { return undefined; } })();
+globalThis.CFB ??= (() => { try { return require("../../app/shared/encoding-crypto/vendor/cfb.min.js"); } catch { return undefined; } })();
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "viastack", "pcb-pours", "import-link", "connectivity", "net-ties", "rules", "router", "keymap"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 for (const f of ["sexpr", "altium-rules", "source-file", "sch-import", "pcb-import", "io"]) { try { require(require("../support/app-source-paths.cjs").appFile(f + ".js")); } catch { /* importer optional */ } }
 require("../../app/pcb/route-suggest-engine.js"); require("../../app/pcb/route-habits.js"); require("../../app/pcb/route-suggest.js");

@@ -10,7 +10,7 @@ Object.defineProperty(globalThis, "crypto", {configurable: true, value: {
 // read across all strategies so CPU contention cannot change geometry; measure wall time separately.
 function resetClock() { tick = 0; id = 0x10000000; }
 Object.defineProperty(globalThis, "performance", {configurable: true, value: {now: () => ++tick / 64}});
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const name of ["model", "parts", "sch-objects", "hierarchy", "net-intent", "signals", "altium-rules",
   "component-classes", "query", "pcb-draw", "rules", "project-rules", "board-shape", "stackup", "pcb-appearance", "pcb-pours",
   "net-ties", "connectivity", "polygon-pour", "drc-pours", "sexpr", "import-eagle", "source-file", "altium-ids",

@@ -19,7 +19,7 @@ function projectFromRecords(manifest, read, options = {}) {
 }
 function storedProject(read) {
   const modelText = ref => {
-    for (const name of ["sexpr", "zip", "vendor/zipjs-deflate", "format-2-models"]) require(require("./app-source-paths.cjs").appFile(name + ".js"));
+    for (const name of ["sexpr", "zip", "shared/encoding-crypto/vendor/zipjs-deflate", "format-2-models"]) require(require("./app-source-paths.cjs").appFile(name + ".js"));
     return new TextDecoder().decode(WaffleFormat2Models.decode(read(M.modelPath(ref)), ref));
   };
   return {nativeAssets:true, modelText};
@@ -30,7 +30,7 @@ function nativeRecords(name) {
   return {read, manifest:M.parse(read("Project.waffle"))};
 }
 function encodeEditor(input) {
-  for(const name of ["sexpr","zip","vendor/zipjs-deflate","format-2-models"]) require(require("./app-source-paths.cjs").appFile(name+".js"));
+  for(const name of ["sexpr","zip","shared/encoding-crypto/vendor/zipjs-deflate","format-2-models"]) require(require("./app-source-paths.cjs").appFile(name+".js"));
   const project=input.model ?? input;
   if(!globalThis.WafflePolygonPour && project.documents.some(d=>d.pcbDrawing?.sourceFill || d.pcbDrawing?.pourSignatures)) {
     require("../../app/translator-worker-modules.js");
@@ -67,7 +67,7 @@ function nativeCAD(name, revision) {
   return project;
 }
 function nativeImported(project, originals, priorProvenance) {
-  for(const module of ["sexpr","zip","vendor/zipjs-deflate","format-2-models","translator-provenance","import-sidecars"]) require(require("./app-source-paths.cjs").appFile(module+".js"));
+  for(const module of ["sexpr","zip","shared/encoding-crypto/vendor/zipjs-deflate","format-2-models","translator-provenance","import-sidecars"]) require(require("./app-source-paths.cjs").appFile(module+".js"));
   const documents=project.documents.map(d=>d.id), names=project.documents.map(d=>d.name);
   const provenance={version:1,...priorProvenance,files:originals.map(f=>({...f,sha256:F.sha256(f.bytes)}))};
   const model=priorProvenance ? project : WaffleTranslatorProvenance.separate(Waffle.clone(project),provenance);

@@ -28,7 +28,7 @@ class BrowserWorker {
 }
 globalThis.Worker = BrowserWorker;
 globalThis.location = {href: "file:///application/index.html"};
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const mod of ["model", "parts", "altium-ids", "source-file", "altium-rules", "pcb-pours", "sch-import", "pcb-import",
   "io", "translator-table", "translator-registry", "import-worker-client", "board-shape", "board-shape-sources", "sexpr", "import-kicad", "import-eagle", "import-easyeda", "library-import-kicad",
   "library-import-altium", "import-link", "rules", "design-reader", "zip", "kicad-models", "step-import"]) require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));

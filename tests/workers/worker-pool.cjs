@@ -250,7 +250,7 @@ globalThis.__testDone = (async () => {
       loaded.add(filename);
       vm.runInThisContext(fs.readFileSync(filename, "utf8"), {filename});
     };
-    load("../../app/analysis/electrical-material.js");
+    load("../../app/shared/engineering-constants/electrical-material.js");
     await rejected("https://synthetic.invalid/app/analysis/pdn.js", () => load("../../app/analysis/pdn.js"), () => WafflePDN.run({meta: {}}), "https://synthetic.invalid/app/workers/pdn-worker.js", "No copper layers.");
     await rejected("https://synthetic.invalid/app/analysis/thermal.js", () => load("../../app/analysis/thermal.js"), () => WaffleThermal.run({meta: {}}), "https://synthetic.invalid/app/workers/thermal-worker.js", "Nothing to solve.");
     await rejected("https://synthetic.invalid/app/analysis/field-solver.js", () => load("../../app/analysis/field-solver.js"), () => WaffleFieldSolver.async({structure: "microstrip", w: .3, h: .2, er: 4.3}), "https://synthetic.invalid/app/workers/field-solver-worker.js");

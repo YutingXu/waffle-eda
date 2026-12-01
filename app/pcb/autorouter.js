@@ -1,7 +1,7 @@
 "use strict";
 if (!globalThis.WaffleResolvedLand && typeof require === "function") require("./pcb-appearance.js");
 
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("./resolved-geometry-curves.js");
 // Autorouter: a multi-layer fine-grid router with negotiated-congestion rip-up
 // and reroute (PathFinder), short-connection, completion, straighten, 45° recorner

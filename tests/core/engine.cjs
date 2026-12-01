@@ -86,7 +86,7 @@ if (wasm) {
 }
 
 if (fixtures) {
-  global.CFB = require("../../app/vendor/cfb.min.js");
+  global.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
   require("../../app/formats/pcb-import.js");
   require("../../app/formats/io.js");
   const file = "qfsae-0.PcbDoc";

@@ -13,7 +13,7 @@ const mode = globalThis.ATRIUM_ENGINE ?? process.env.ATRIUM_ENGINE;
 require("../../app/engine-core.js");
 const engine = WaffleEngine;
 if (mode === "wasm") assert.ok(engine.available, "Rust/WebAssembly kernels: " + engine.failure);
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "viastack", "pcb-appearance", "pcb-pours", "polygon-pour",
   "component-classes", "query", "net-ties", "connectivity", "altium-rules", "rules", "signals", "import-link", "source-file", "sch-import", "pcb-import", "io",
   "sexpr", "import-kicad", "import-eagle", "import-easyeda"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));

@@ -1,7 +1,7 @@
 "use strict";
 if (!globalThis.WaffleLandContours && typeof require === "function") require("../pcb/land-contours.js");
 
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
 // Design Insights: advice about choices that are valid but not ideal (a narrow neck in a pour, a
 // high-speed track crossing a split in its reference plane, a decoupling capacitor far from its
 // pin, a likely typo in a net name ...), the way an IDE hints at code. Insights are not

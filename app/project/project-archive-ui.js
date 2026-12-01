@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../shared/encoding-crypto/base64.js");
 globalThis.WaffleProjectArchiveUI = (() => {
   const G=globalThis, S=G.WaffleImportSidecars, Z=G.WaffleProjectArchive, R=G.WaffleImportReports;
   const utf8=new TextEncoder(), decode=new TextDecoder("utf-8",{fatal:true});

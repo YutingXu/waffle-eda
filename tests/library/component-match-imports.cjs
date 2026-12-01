@@ -5,7 +5,7 @@
 const args = process.argv.slice(2), dirs = args.filter(a => a !== "--ledger" && a !== "--parity");
 if (dirs.length === 2) {
   const fs=require("node:fs"),path=require("node:path"),assert=require("node:assert/strict");
-  globalThis.CFB=require("../../app/vendor/cfb.min.js");
+  globalThis.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
   for (const f of ["model","parts","sch-objects","hierarchy","multichannel","board-shape","stackup","polygon-pour","import-link","source-file",
     "altium-ids","sch-import","altium-rules","pcb-pours","pcb-import","io","import-worker-client","diff","eco"]) require(require("../support/app-source-paths.cjs").appFile(f+".js"));
   function read(dir) {

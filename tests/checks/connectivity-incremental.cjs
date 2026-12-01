@@ -9,7 +9,7 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), path = re
 const {appFile} = require("../support/app-source-paths.cjs");
 const {F2} = require("../support/a1-geometry.cjs");
 let serial = 0;
-globalThis.CFB = require(appFile("vendor/cfb.min.js"));
+globalThis.CFB = require(appFile("shared/encoding-crypto/vendor/cfb.min.js"));
 for (const f of ["model", "parts", "net-ties", "sch-objects", "hierarchy", "board-shape", "stackup", "viastack", "polygon-pour", "component-classes", "query",
   "import-link", "source-file", "sch-import", "altium-rules", "pcb-pours", "pcb-import", "io", "engine-core", "connectivity", "connectivity-live", "undo-store", "rules", "router", "autorouter"]) require(appFile(f + ".js"));
 require("../pcb/dense-board.js");

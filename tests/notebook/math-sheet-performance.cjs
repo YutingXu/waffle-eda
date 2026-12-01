@@ -5,7 +5,7 @@ const fs = require("node:fs"),
   assert = require("node:assert/strict");
 const root = path.resolve(process.argv[2] || path.join(__dirname, "../.."));
 const {appFileFrom} = require("../support/app-source-paths.cjs");
-for (const n of ["model", "vendor/stix-two-math", "math-font", "math-tex", "math", "path-record", "pdf", "print"])
+for (const n of ["model", "shared/pdf-fonts/vendor/stix-two-math", "math-font", "math-tex", "math", "path-record", "pdf", "print"])
   require(appFileFrom(path.join(root, "app"), n + ".js"));
 const rows = fs
   .readFileSync(path.join(__dirname, "../fixtures/math/electronics.tsv"), "utf8")

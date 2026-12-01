@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
 // Pour clearance verification: poured copper against the
 // Clearance rules. The pour engine offsets every obstacle by the polygon's own clearance, and DRC's
 // Clearance check does not read poured copper, so a polygon whose `clearance` is below the rule, or a

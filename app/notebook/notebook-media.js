@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../shared/encoding-crypto/base64.js");
 // Coordinate native and worker codecs. Encoded originals always come from a selected
 // File or the current folder reader. Display data is disposable and lives outside the model.
 globalThis.WaffleNotebookMedia = (()=>{

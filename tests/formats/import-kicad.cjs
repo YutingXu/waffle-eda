@@ -1,5 +1,5 @@
 "use strict";
-// KiCad 6–9 import (app/formats/import-kicad.js, app/formats/sexpr.js).
+// KiCad 6–9 import (app/formats/import-kicad.js, app/shared/parsers/sexpr.js).
 // 1. Round trip: the built-in example project -> kicad-export.js / kicad-schematic.js ->
 //    import -> compare pad, track, via, outline and pin-net geometry with the original.
 // 2. Hand-written KiCad 8 fixtures in tests/fixtures/import (synthetic, written for this
@@ -697,7 +697,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
 // layers decide its copper, mask opening and paste; solder mask and paste margins resolve pad,
 // then footprint, then board; oval drills are slots in the drill file.
 {
-  require("../../app/pcb/pcb-appearance.js"); require("../../app/core/zip.js"); require("../../app/formats/fab-outputs.js");
+  require("../../app/pcb/pcb-appearance.js"); require("../../app/shared/encoding-crypto/zip.js"); require("../../app/formats/fab-outputs.js");
   const C = require("./gerber-compare.cjs");
   const boardText = (version, fpMask) => `(kicad_pcb (version ${version}) (generator "pcbnew")
  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (35 "F.Paste" user) (36 "B.Paste" user) (39 "F.Mask" user) (40 "B.Mask" user) (44 "Edge.Cuts" user))
@@ -764,7 +764,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
 {
   require("../../app/formats/import-eagle.js"); require("../../app/formats/import-easyeda.js");
   for (const f of ["io", "altium-rules", "pcb-pours", "sch-import", "pcb-import", "rooms", "multichannel"]) { try { require(require("../support/app-source-paths.cjs").appFile(f + ".js")); } catch { /* optional */ } }
-  try { const cfb = require("../../app/vendor/cfb.min.js"); globalThis.CFB ??= cfb?.read ? cfb : globalThis.CFB; } catch { /* optional */ }
+  try { const cfb = require("../../app/shared/encoding-crypto/vendor/cfb.min.js"); globalThis.CFB ??= cfb?.read ? cfb : globalThis.CFB; } catch { /* optional */ }
   const rv = n => path.join(__dirname, "../fixtures/import/review", n);
   const bin = n => new Uint8Array(fs.readFileSync(rv(n)));
   const txt = n => fs.readFileSync(rv(n), "utf8");

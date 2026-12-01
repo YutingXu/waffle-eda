@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const [product, original, destination] = process.argv.slice(2);
 
-for (const module of ["core/uuid-v7", "core/model", "project/source-file", "formats/translator-provenance",
+for (const module of ["shared/encoding-crypto/uuid-v7", "core/model", "project/source-file", "formats/translator-provenance",
   "formats/format-2-codec", "formats/format-2-units", "formats/format-2-values", "formats/format-2-model"]) {
   require(path.join(product, "app", module + ".js"));
 }

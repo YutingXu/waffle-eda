@@ -1,7 +1,7 @@
 "use strict";
 
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
-globalThis.CFB=require("../../app/vendor/cfb.min.js");
+globalThis.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for(const m of ["model","eco","source-file","io","pcb-pours","altium-rules","pcb-import","pcb-patch","source-copy","pcb-appearance","spatial","canvas","connectivity","kicad-export"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const unit=.00000254,defs=new Map(),args=key=>process.argv.includes(key)?process.argv[process.argv.indexOf(key)+1]:null;
 function props(text){

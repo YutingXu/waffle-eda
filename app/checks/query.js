@@ -1,7 +1,7 @@
 "use strict";
 // @ts-ignore CommonJS entry point. Browser and worker loaders declare these files.
 if (typeof module!=="undefined" && typeof require==="function") {
-  if (!globalThis.WaffleGeometry) require("../core/geometry.js");
+  if (!globalThis.WaffleGeometry) require("../shared/geometry-graphics/geometry.js");
   if (!globalThis.WaffleQueryExchange) require("./query-exchange.js");
   if (!globalThis.WaffleDesignQuery) require("./design-query.js");
 }

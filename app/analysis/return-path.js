@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
 // Return Path rule: reference plane continuity under high-speed tracks, as DRC violations that
 // are navigable on the board, each with a suggested fix. The analysis is si.js (WaffleSI):
 // copper on the reference layers under the centre line and both edges of every track piece, and

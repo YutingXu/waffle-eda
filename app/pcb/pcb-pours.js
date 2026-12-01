@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../shared/encoding-crypto/base64.js");
 
 // Regions6 stores the already tessellated result of the last Altium pour.
 // Its holes and disconnected islands are actual artwork; polygon boundaries

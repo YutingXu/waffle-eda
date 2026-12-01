@@ -1,7 +1,7 @@
 "use strict";
-if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../encoding-crypto/base64.js");
 // WafflePDFFonts: embedded Unicode fonts for WafflePDF. Loads after pdf.js (lazy module
-// WafflePDFFonts) and registers the vendored DejaVu Sans subset (vendor/dejavu-sans.js) with
+// WafflePDFFonts) and registers the vendored DejaVu Sans subset (shared/pdf-fonts/vendor/dejavu-sans.js) with
 // WafflePDF.useFont, so every PDF the app writes keeps its text as real, selectable, searchable
 // Unicode text in one embedded TrueType font, instead of the standard 14 fonts (WinAnsi only)
 // with stroke-drawn fallbacks.

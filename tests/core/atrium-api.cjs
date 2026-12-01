@@ -3,7 +3,7 @@
 // and under JavaScriptCore with a CommonJS shim.
 const assert=require("node:assert/strict");
 require("../../app/core/model.js");require("../../app/library/parts.js");require("../../app/core/spatial.js");require("../../app/checks/altium-rules.js");
-require("../../app/checks/rules.js");require("../../app/checks/connectivity.js");require("../../app/core/zip.js");require("../../app/formats/bom.js");require("../../app/pcb/length-tuning.js");
+require("../../app/checks/rules.js");require("../../app/checks/connectivity.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/formats/bom.js");require("../../app/pcb/length-tuning.js");
 require("../../app/automation/proposal.js");require("../../app/core/atrium-api.js");require("../../app/automation/scripting.js");
 const A=Waffle,API=WaffleAPI,S=WaffleScripting;
 const base=WaffleParts.example(),board=base.documents.find(d=>d.kind==="pcb"),sheet=base.documents.find(d=>d.kind==="schematic");

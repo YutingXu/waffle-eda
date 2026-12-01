@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
 // WaffleDrawingViews: geometry and painting for drawing documents (drawing.js). DOM-free:
 // the same code paints a sheet on the editor canvas (sheet millimetres in world space) and
 // into WafflePDF's recording context for vector PDF, so the screen and the PDF agree.

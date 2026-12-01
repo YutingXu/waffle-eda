@@ -3,8 +3,8 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path");
 const {pathToFileURL}=require("node:url"),{execFileSync}=require("node:child_process");
 const {appFile}=require("../support/app-source-paths.cjs");
-for(const file of ["core/model.js","library/parts.js","core/zip.js","schematic/sch-objects.js","project/hierarchy.js","lazy.js"]) require(appFile(file));
-globalThis.CFB=require(appFile("vendor/cfb.min.js"));
+for(const file of ["core/model.js","library/parts.js","shared/encoding-crypto/zip.js","schematic/sch-objects.js","project/hierarchy.js","lazy.js"]) require(appFile(file));
+globalThis.CFB=require(appFile("shared/encoding-crypto/vendor/cfb.min.js"));
 for(const file of WaffleLazy.files(["WaffleImportLink","WaffleSourceFile","WaffleBoardShapeSources","WaffleDesignQuery","WaffleRuleLint","WaffleNetlistText"])) require(appFile(file));
 for(const file of ["formats/sch-import.js","formats/pcb-import.js","formats/io.js"]) require(appFile(file));
 require("../pcb/dense-board.js");

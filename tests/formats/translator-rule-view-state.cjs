@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict"), fs=require("node:fs"), path=require("node:path");
-globalThis.CFB=require("../../app/vendor/cfb.min.js");
+globalThis.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for(const m of ["model","board-shape","board-shape-sources","stackup","query","altium-rules","net-intent","signals","rules","project-rules","pcb-pours","pcb-import","io","import-rules","translator-provenance","import-reports"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 
 (async()=>{

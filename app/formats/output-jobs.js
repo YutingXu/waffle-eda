@@ -55,8 +55,8 @@
 // asynchronous outputs (PDF), cancellation (opts.signal) and opts.intercept, a hook
 // release.js uses to serve an output from its cache or a worker.
 if (!globalThis.WaffleSHA256) {
-  if (typeof importScripts === "function") importScripts("../core/sha256.js");
-  else if (typeof require === "function") require("../core/sha256.js");
+  if (typeof importScripts === "function") importScripts("../shared/encoding-crypto/sha256.js");
+  else if (typeof require === "function") require("../shared/encoding-crypto/sha256.js");
 }
 globalThis.WaffleOutputJobs = (() => {
   const VERSION = 2, MAX_SETS = 100, MAX_OUTPUTS = 64;

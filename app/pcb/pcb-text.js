@@ -1,6 +1,6 @@
 "use strict";
 if (!globalThis.WafflePCBAppearance && typeof require === "function") require("./pcb-appearance.js");
-if (!globalThis.WaffleStrokeFont && typeof require === "function") require("../canvas/stroke-font.js");
+if (!globalThis.WaffleStrokeFont && typeof require === "function") require("../shared/geometry-graphics/stroke-font.js");
 
 // PCB text, modelled on Altium's String object. One layout engine feeds the
 // canvas, Gerber (fab-outputs) and KiCad export, so what is drawn is what is
@@ -182,7 +182,7 @@ globalThis.WafflePCBText = (() => {
   const supported = ch => !!baseGlyph(ch);
 
   // Vladimir Uryvaev's CC0 NewStroke, Basic Latin U+0020 through U+007D.
-  // Source URL, checksum and extraction instructions: vendor/KICAD-NEWSTROKE-CC0.txt.
+  // Source URL, checksum and extraction instructions: shared/geometry-graphics/vendor/KICAD-NEWSTROKE-CC0.txt.
   // Keep the encoded subset in this lazy PCB text module and decode each glyph on first use.
   const kiCadStrokes = [
     "JZ", "MWRYSZR[QZRYR[ RRSQGRFSGRSRF", "JZNFNJ RVFVJ", "H]LM[M RRDL_ RYVJV RS_YD", "H\\LZO[T[VZWYXWXUWSVRTQPPNOMNLLLJMHNGPFUFXG RRCR^",

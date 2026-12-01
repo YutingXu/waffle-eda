@@ -5,7 +5,7 @@ self.onmessage=async ({data:{id,task}})=>{
   try {
     const bytes=new Uint8Array(task.bytes);
     const F=globalThis.WaffleNotebookImageFormat, type=F.sniff(bytes);
-    if(type==="image/svg+xml"&&!globalThis.WaffleXML)importScripts(new URL("formats/mcad-xml.js",self.notebookPackageRoot).href);
+    if(type==="image/svg+xml"&&!globalThis.WaffleXML)importScripts(new URL("shared/parsers/mcad-xml.js",self.notebookPackageRoot).href);
     if(type!==task.mediaType && !(type==="image/heic"&&task.mediaType==="image/heif"))throw Error("Media type does not match the selected bytes.");
     if(task.hash && self.crypto?.subtle) {
       const hash=new Uint8Array(await crypto.subtle.digest("SHA-256",bytes));

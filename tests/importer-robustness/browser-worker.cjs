@@ -15,7 +15,7 @@ globalThis.importScripts = (...names) => {
   for (const name of names) {
     const file = path.resolve(path.dirname(worker), name);
     const mod = require(file);
-    if (file === path.join(app, "vendor/cfb.min.js")) globalThis.CFB = mod;
+    if (file === path.join(app, "shared/encoding-crypto/vendor/cfb.min.js")) globalThis.CFB = mod;
   }
 };
 globalThis.postMessage = msg => parentPort.postMessage(msg);

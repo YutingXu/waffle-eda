@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 const {nativeRoundTrip} = require("../support/native-cad.cjs");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const name of ["model", "source-file", "pcb-import", "io", "pcb-appearance", "pcb-draw", "fab-outputs", "altium-export", "output-jobs"]) {
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 }

@@ -3,7 +3,7 @@
 // back-annotation through the reverse ECO, and the net/pin optimiser.
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
-globalThis.CFB = require(appFile("vendor/cfb.min.js"));
+globalThis.CFB = require(appFile("shared/encoding-crypto/vendor/cfb.min.js"));
 for (const m of ["model", "connectivity", "parts", "library-panel", "footprint-wizard", "starter-library", "sch-objects", "altium-rules", "rules", "pcb-edit", "eco", "sch-author", "pin-swap", "altium-records", "sch-import", "altium-export"]) require(appFile(m + ".js"));
 const A = Waffle, E = WaffleECO, W = WaffleSchAuthor, PS = WafflePinSwap;
 const cases = [];

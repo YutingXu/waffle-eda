@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../shared/encoding-crypto/base64.js");
 // Project members project to the editor's existing typed model. Filesystem grants belong to callers.
 globalThis.WaffleFormat2Model = (() => {
   const G = globalThis, F = G.WaffleFormat2, V = G.WaffleFormat2Values, U = G.WaffleFormat2Units;
@@ -161,9 +161,9 @@ globalThis.WaffleFormat2Model = (() => {
   const validOrder = value => typeof value === "string" && /^[0-9A-Za-z]*[1-9A-Za-z]$/.test(value);
   const ordered = (a, b) => F.compare(a.order ?? "", b.order ?? "") || F.compare(a.id, b.id);
   function uuidAllocator() {
-    if (!G.WaffleUUID && typeof importScripts === "function") importScripts("../core/uuid-v7.js");
+    if (!G.WaffleUUID && typeof importScripts === "function") importScripts("../shared/encoding-crypto/uuid-v7.js");
     // @ts-ignore CommonJS callers load the same allocator as the editor and worker.
-    if (!G.WaffleUUID && typeof require === "function") require("../core/uuid-v7.js");
+    if (!G.WaffleUUID && typeof require === "function") require("../shared/encoding-crypto/uuid-v7.js");
     return G.WaffleUUID;
   }
   const newRecordId = () => uuidAllocator().next();
@@ -239,7 +239,7 @@ globalThis.WaffleFormat2Model = (() => {
   function legacyZlib(text) {
     const bytes = base64(text);
     if (G.WaffleFormat2Models?.inflateLegacy) return G.WaffleFormat2Models.inflateLegacy(bytes);
-    if (!G.WaffleImportFormats && typeof importScripts === "function") importScripts("../formats/sexpr.js");
+    if (!G.WaffleImportFormats && typeof importScripts === "function") importScripts("../shared/parsers/sexpr.js");
     if (!G.WaffleImportFormats || bytes.length < 6 || (bytes[0] & 15) !== 8 ||
         (bytes[0] * 256 + bytes[1]) % 31 !== 0 || (bytes[1] & 32) !== 0) fail("Invalid legacy compressed STEP payload.");
     const raw = G.WaffleImportFormats.inflate(bytes.subarray(2, -4), 0, 32 * 1024 * 1024);

@@ -2,7 +2,7 @@
 // Layer Stack Manager model: defaults, presets, edits, blocked removal, drill
 // pairs, Altium import and the delay from WaffleImpedance.
 const assert=require("node:assert/strict");
-globalThis.CFB=require("../../app/vendor/cfb.min.js");
+globalThis.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for(const m of ["model","altium-rules","pcb-import","impedance","stackup","undo-store"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const S=WaffleStackup,A=Waffle;
 const close=(a,b,eps=1e-6,m)=>assert.ok(Math.abs(a-b)<=eps,(m?m+": ":"")+a+" differs from "+b);

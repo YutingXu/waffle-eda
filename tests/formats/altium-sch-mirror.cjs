@@ -12,7 +12,7 @@
 //   5. on a real sheet, Altium turns a symbol and then mirrors it (pins land on the designer's wires
 //      and a mirrored transistor shares the unmirrored one's symbol only in that order).
 const assert = require("node:assert/strict"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "query", "viastack", "rooms", "component-classes", "pcb-pours", "polygon-pour",
   "net-intent", "signals", "rules", "project-rules", "import-rules", "pcb-text-rich", "pcb-text", "pcb-draw", "zip", "import-link", "source-file", "sch-import", "altium-rules", "pcb-import", "sexpr", "io", "altium-export"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const S = require(path.join(__dirname, "../e2e/sch-oracle.cjs"));

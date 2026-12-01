@@ -22,7 +22,7 @@
 // Run: scripts/test-jsc.sh altium-fab-parity    (or node tests/formats/altium-fab-parity.cjs)
 //      jsc tests/jsc-shim.js -- $PWD/tests/altium-fab-parity.cjs --print   for the per-layer table.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 // The modules the editor has loaded when File › Fabrication Outputs runs on an imported board.
 for (const f of ["model", "parts", "spatial", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "impedance", "pcb-pours", "pcb-appearance", "zip", "vectorize",

@@ -241,8 +241,8 @@
 <script>/* constraints */WaffleLazy.register("WaffleConstraints",{scripts:["checks/constraints.js"],css:["ui/spreadsheet.css","checks/constraints.css"],deps:["WaffleRules","WaffleImpedance","WaffleLength","WaffleDFA","WaffleWindowedTable"]},["constraints"]);</script>
 <script>/* calc */WaffleLazy.register("WaffleCalc",{scripts:["library/generic-parts.js","analysis/calculator-context.js","analysis/calculators.js","analysis/calculator-panel.js"],css:["analysis/calculators.css"],deps:["WafflePreferredValues","WaffleStackup","WaffleImpedance","WaffleIPC2152","WaffleProposal","WaffleRevisions","WaffleRigidFlex","WaffleElectricalMaterial"]},["calculators"]);WaffleLazy.register("WafflePourManager",{scripts:["pcb/pour-manager.js"],css:["pcb/pour-manager.css"],deps:["WafflePolygonPour"]},["pour-manager"]);</script>
 <script>/* aiplace */WaffleLazy.register("WaffleAutoplace",{scripts:["pcb/autoplace.js","pcb/route-planner.js","pcb/plane-planner.js"],deps:["WaffleDFA","WaffleRooms","WaffleAutorouter","WafflePolygonPour","WaffleStackup","WafflePCBDraw"]},["autoplace-proposal","plan-power-planes"]);</script>
-<script src="core/path-record.js"></script>
-<script src="core/uuid-v7.js"></script>
+<script src="shared/geometry-graphics/path-record.js"></script>
+<script src="shared/encoding-crypto/uuid-v7.js"></script>
 <script src="core/model.js"></script>
 <script src="checks/net-ties.js"></script>
 <script src="library/parts.js"></script>

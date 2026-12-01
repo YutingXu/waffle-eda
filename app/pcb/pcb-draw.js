@@ -2,7 +2,7 @@
 
 if (!globalThis.WafflePCBText && typeof require === "function") require("./pcb-text.js");
 if (!globalThis.WaffleResolvedLand && typeof require === "function") require("./pcb-appearance.js");
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
 // PCB place and draw tools (Altium's Place menu on boards): free Pad (P P), Fill (P F),
 // Solid Region (P R), Keepouts (P K T/A/F/R), Line (P L), Arcs (P A centre, P E edge,
 // P N three-point), Dimensions (P D L/G/R/A), Polygon Pour by vertices (P G), polygon and

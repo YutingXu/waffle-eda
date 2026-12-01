@@ -2983,7 +2983,7 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   sliceVM.atob = atob;
   sliceVM.btoa = btoa;
   sliceVM.WaffleIdle.idle = run => task(() => run({timeRemaining:()=>6}), time + .25);
-  vm.runInContext(fs.readFileSync(appFile("core/base64.js"),"utf8"),sliceVM);
+  vm.runInContext(fs.readFileSync(appFile("shared/encoding-crypto/base64.js"),"utf8"),sliceVM);
   vm.runInContext(fs.readFileSync(appFile("pcb/pcb-pours.js"),"utf8"),sliceVM);
   const pours = sliceVM.WafflePCBPours;
   // A ring of its own per case: the pour engine builds a level at once for runs another region already has it for.

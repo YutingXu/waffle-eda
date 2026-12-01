@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../formats/altium-records.js"); else if (typeof require === "function") require("./altium-records.js"); }
+if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../shared/parsers/altium-records.js"); else if (typeof require === "function") require("../shared/parsers/altium-records.js"); }
 
 // The importer records the original Altium stream and ordinal on each item. Only
 // supported coordinates, dimensions and net/layer fields are rewritten. Unknown

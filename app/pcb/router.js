@@ -2,7 +2,7 @@
 if (!globalThis.WaffleLandContours && typeof require === "function") require("./land-contours.js");
 if (!globalThis.WaffleResolvedLand && typeof require === "function") require("./pcb-appearance.js");
 
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("./resolved-geometry-curves.js");
 // Interactive and headless copper router. Pure model code: no DOM, no globals
 // other than WaffleRouter. Coordinates are millimetres, as in the model.

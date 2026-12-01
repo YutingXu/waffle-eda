@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
-globalThis.CFB=require("../../app/vendor/cfb.min.js");
+globalThis.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for(const name of ["model","parts","board-shape","stackup","pcb-pours","polygon-pour","pcb-appearance","pcb-text-rich","pcb-text","designator-place","pcb-edit",
   "source-file","altium-ids","pcb-import","eco","io","altium-export","source-copy","pcb-patch"])require(require("../support/app-source-paths.cjs").appFile(name+".js"));
 const {reopenAltium} = require("../support/altium-folder.cjs");

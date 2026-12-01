@@ -1,6 +1,6 @@
 "use strict";
 
-if (!globalThis.WaffleSHA256 && typeof require === "function") require("../core/sha256.js");
+if (!globalThis.WaffleSHA256 && typeof require === "function") require("../shared/encoding-crypto/sha256.js");
 
 // MS-CFB versions 3 and 4. Keep the original directory, storage identities,
 // timestamps and unreferenced bytes. Growth appends sectors rather than reusing

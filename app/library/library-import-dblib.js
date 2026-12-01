@@ -1,7 +1,7 @@
 "use strict";
 if (!globalThis.WaffleLibraryPairing && typeof require === "function") require("./library-pairing.js");
 if (!globalThis.WaffleReleasePreview && typeof require === "function") require("../formats/release-preview.js");
-if (!globalThis.WaffleXML && typeof require === "function") require("../formats/mcad-xml.js");
+if (!globalThis.WaffleXML && typeof require === "function") require("../shared/parsers/mcad-xml.js");
 
 // Altium Database Library (.DbLib / .SVNDbLib) CSV/XLSX migration wizard.
 // Parses INI field mappings, reads CSV (WaffleReleasePreview.csvRows) and XLSX

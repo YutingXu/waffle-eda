@@ -31,7 +31,7 @@ G03 = {
     "app/formats/mcad-idf.js": "",
     "app/formats/mcad-idx.js": "",
     "app/formats/pcb-import.js": "",
-    "app/formats/sexpr.js": "arcPoints",
+    "app/shared/parsers/sexpr.js": "arcPoints",
     "app/formats/step-export.js": "arcSteps",
     "app/pcb/board-shape-core.js": "",
     "app/pcb/board-shape-editing.js": "",
@@ -395,7 +395,7 @@ ADAPTERS.update({
     "CR02": {
         **adapter_sites("WaffleBase64", r'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\+/|\bfunction\s+(?:toBase64|fromBase64)\s*\(',
             "app/extension-host/extensions.js app/native-bridge/external-tools.js app/history/diff.js app/notebook/datasheet-commands.js app/notebook/math-font.js app/notebook/notebook-fonts.js"
-            " app/formats/pdf-fonts.js app/formats/sexpr.js app/formats/format-2-model.js app/pcb/pcb-pours.js app/notebook/notebook-media.js"),
+            " app/shared/pdf-fonts/pdf-fonts.js app/shared/parsers/sexpr.js app/formats/format-2-model.js app/pcb/pcb-pours.js app/notebook/notebook-media.js"),
         **adapter_sites("WaffleBase64.pngDataUri", r'0x49484452|IHDR',
             "app/editor/palette-view.js app/editor/start-page.js app/extension-host/extension-palette-view.js"),
     },
@@ -430,7 +430,7 @@ ENFORCED["G03"] = (
     "app/formats/mcad-idf.js",
     "app/formats/mcad-idx.js",
     "app/formats/pcb-import.js",
-    "app/formats/sexpr.js",
+    "app/shared/parsers/sexpr.js",
     "app/formats/step-export.js",
     "app/pcb/board-shape-core.js",
     "app/pcb/board-shape-editing.js",

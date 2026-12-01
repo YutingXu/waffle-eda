@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
-require("../../app/core/uuid-v7.js");
+require("../../app/shared/encoding-crypto/uuid-v7.js");
 require("../../app/core/model.js");
 require("../../app/history/undo-store.js");
 require("../../app/history/history-edits.js");

@@ -1,6 +1,6 @@
 "use strict";
 
-if (!globalThis.WaffleSHA256 && typeof require === "function") require("../core/sha256.js");
+if (!globalThis.WaffleSHA256 && typeof require === "function") require("../shared/encoding-crypto/sha256.js");
 // Board revisions: named, frozen snapshots of the design (A, B, C… with date, notes and status)
 // stored content-addressed inside the project, and the read-only lock on a released revision.
 // DOM-free: the editor (revisions-ui.js), the MCP run_command commands and tests use it.

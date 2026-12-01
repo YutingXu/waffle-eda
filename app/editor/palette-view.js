@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../shared/encoding-crypto/base64.js");
 // The view for the shared Command Centre and Insert palette. Search, ranking,
 // placement, and extension dispatch belong to palette.js and its providers.
 globalThis.WafflePaletteView = (() => {

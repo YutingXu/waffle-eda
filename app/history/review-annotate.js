@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
 // Annotate mode: point at a schematic or board object and comment on it, the way a web page
 // inspector picks elements. Entered from the Active Bar's Comment tool, Project › Annotate Mode,
 // the palette ("Annotate"), C M, or right-click › Add Comment (which opens the composer at once).

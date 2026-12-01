@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleSHA256 && typeof require === "function") require("../core/sha256.js");
+if (!globalThis.WaffleSHA256 && typeof require === "function") require("../shared/encoding-crypto/sha256.js");
 // Browse Extensions: reads a Waffle extension index (docs/extension-registry.md), shows each
 // extension's permissions before anything is downloaded, verifies the package's SHA-256
 // against the index, and installs through WaffleExtensions.install, which shows the usual

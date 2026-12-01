@@ -158,7 +158,7 @@ if(process.argv.includes("--numeric-peer")){
 }
 
 {
-  require("../../app/notebook/preferred-values.js");
+  require("../../app/shared/engineering-constants/preferred-values.js");
   require("../../app/notebook/calculation-helpers.js");
   let table=T.create(4,5,()=>String(++id));
   const [first,,third,fourth]=table.rows.map(row=>row.id),[result,,,,seriesColumn]=table.columns.map(col=>col.id);

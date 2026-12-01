@@ -23,8 +23,8 @@ globalThis.WaffleCalc = (() => {
   const K_CU = 385;              // W/(m·K), copper thermal conductivity
   const fail = m => { throw Error(m); };
 
-  if (!globalThis.WafflePreferredValues && typeof require === "function") require("../notebook/preferred-values.js");
-  if (!globalThis.WaffleElectricalMaterial && typeof require === "function") require("./electrical-material.js");
+  if (!globalThis.WafflePreferredValues && typeof require === "function") require("../shared/engineering-constants/preferred-values.js");
+  if (!globalThis.WaffleElectricalMaterial && typeof require === "function") require("../shared/engineering-constants/electrical-material.js");
   const {eseries, nearest, range, SERIES} = globalThis.WafflePreferredValues;
   const near2 = (x, name) => { const n = nearest(x, name).value, s = eseries(name), d = Math.floor(Math.log10(n)), m = Math.pow(10, d), k = s.findIndex(v => Math.abs(v * m - n) < 1e-9 * n);
     const up = k < 0 ? n : +(k + 1 < s.length ? s[k + 1] * m : 10 * m).toPrecision(3), dn = k < 0 ? n : +(k > 0 ? s[k - 1] * m : s.at(-1) * m / 10).toPrecision(3);

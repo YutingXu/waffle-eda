@@ -14,7 +14,7 @@
 // BOMDOC_ONLY and asserted to be absent from Waffle's BOM.
 // Run: node tests/formats/bom-altium-report.cjs   (or scripts/test-jsc.sh bom-altium-report)
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "polygon-pour", "altium-ids", "import-link", "source-file", "sch-import",

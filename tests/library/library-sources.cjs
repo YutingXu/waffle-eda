@@ -7,7 +7,7 @@
 // folder; saving into a writable folder; a fuzz pass over malformed input.
 // Fixtures: tests/fixtures/kicad (hand-written, no KiCad library files).
 const assert = require("node:assert/strict"), fs = require("node:fs");
-for (const m of ["vendor/cfb.min", "model", "parts", "sch-objects", "sch-import", "altium-rules", "pcb-pours", "pcb-import", "source-file", "io", "library-import-altium",
+for (const m of ["shared/encoding-crypto/vendor/cfb.min", "model", "parts", "sch-objects", "sch-import", "altium-rules", "pcb-pours", "pcb-import", "source-file", "io", "library-import-altium",
   "sexpr", "import-kicad", "catalogue", "component-families", "library-store", "library-panel", "library-import-kicad", "library-sources", "zip"]) require(require("../support/app-source-paths.cjs").appFile(m));
 const A = Waffle, K = WaffleLibraryImportKiCad, S = WaffleLibrarySources, L = WaffleLibrary;
 const {appFile} = require("../support/app-source-paths.cjs");

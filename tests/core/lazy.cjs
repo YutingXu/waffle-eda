@@ -125,8 +125,8 @@ for (const n of ["WaffleRouter", "WaffleDRC", "WafflePCBDraw", "WaffleFabOutputs
 
 // Lightweight pass 3: printing, variants, multichannel and the board shape dialog are lazy; the
 // Path2D recorder stays eager so cached paths print.
-assert.ok(eager.includes("core/path-record.js") && eager.indexOf("core/path-record.js") < eager.indexOf("canvas/canvas.js"), "the Path2D recorder runs before any drawing");
-for (const f of ["formats/pdf.js", "formats/print.js", "project/variants.js", "schematic/multichannel.js", "pcb/board-shape-ui.js", "formats/board-shape-sources.js"]) assert.ok(L.files().includes(f) && !eager.includes(f), f + " is lazy");
+assert.ok(eager.includes("shared/geometry-graphics/path-record.js") && eager.indexOf("shared/geometry-graphics/path-record.js") < eager.indexOf("canvas/canvas.js"), "the Path2D recorder runs before any drawing");
+for (const f of ["shared/pdf-fonts/pdf.js", "formats/print.js", "project/variants.js", "schematic/multichannel.js", "pcb/board-shape-ui.js", "formats/board-shape-sources.js"]) assert.ok(L.files().includes(f) && !eager.includes(f), f + " is lazy");
 assert.ok(eager.includes("pcb/board-shape-core.js"), "board shape rendering and validation stay eager");
 assert.ok(L.files().includes("pcb/board-shape.js") && !eager.includes("pcb/board-shape.js"), "board shape authoring is lazy");
 const curves = "pcb/resolved-geometry-curves.js";
@@ -149,7 +149,7 @@ assert.deepEqual(L.validatorsFor({multichannel: {}}), ["WaffleMultichannel"]);
 assert.deepEqual(L.validatorsFor({documents: [{kind: "schematic", items: [{kind: "sheetsymbol"}]}]}), ["WaffleMultichannel"], "hierarchical projects get channel designators");
 assert.deepEqual(L.validatorsFor({documents: [{kind: "schematic", items: [{kind: "part"}]}]}), []);
 { // PCB text and net names are demanded before the first nonempty board. Rich lettering adds vectorization.
-  for (const f of ["canvas/stroke-font.js", "pcb/pcb-text.js", "canvas/vectorize.js", "pcb/pcb-text-rich.js", "canvas/pcb-net-labels.js"])
+  for (const f of ["shared/geometry-graphics/stroke-font.js", "pcb/pcb-text.js", "shared/geometry-graphics/vectorize.js", "pcb/pcb-text-rich.js", "canvas/pcb-net-labels.js"])
     assert.ok(L.files().includes(f) && !eager.includes(f), f + " is lazy");
   const base = "WafflePCBText", nets = "WafflePCBNetLabels", rich = "WafflePCBTextRich", board = items => ({documents: [{kind: "pcb", items}]});
   const boardReaders = ["WaffleRules", "WaffleGeometryCurves", "WaffleConnectivity"];
@@ -160,11 +160,11 @@ assert.deepEqual(L.validatorsFor({documents: [{kind: "schematic", items: [{kind:
   assert.deepEqual(L.validatorsFor({documents: [{kind: "pcb", items: [], pcbDrawing: {annotations: {"components6/data#0": [{field: "ref", font: "barcode"}]}}}]}), [...boardReaders, rich]);
   assert.deepEqual(L.validatorsFor({library: [{footprint: {shapes: [{kind: "text", font: "truetype"}]}}]}), [rich], "footprint text");
   const order = L.files();
-  assert.ok(order.indexOf("canvas/stroke-font.js") < order.indexOf("pcb/pcb-text.js") && order.indexOf("canvas/stroke-font.js") < order.indexOf("formats/fab-outputs.js"));
-  for (const consumer of ["pcb/pcb-draw.js", "pcb/pcb-text-rich.js", "library/catalogue.js", "library/footprint-editor.js", "formats/pdf.js"])
+  assert.ok(order.indexOf("shared/geometry-graphics/stroke-font.js") < order.indexOf("pcb/pcb-text.js") && order.indexOf("shared/geometry-graphics/stroke-font.js") < order.indexOf("formats/fab-outputs.js"));
+  for (const consumer of ["pcb/pcb-draw.js", "pcb/pcb-text-rich.js", "library/catalogue.js", "library/footprint-editor.js", "shared/pdf-fonts/pdf.js"])
     assert.ok(order.indexOf("pcb/pcb-text.js") < order.indexOf(consumer), consumer + " loads after the stroke renderer");
-  assert.ok(order.indexOf("canvas/vectorize.js") < order.indexOf("pcb/pcb-text-rich.js") && order.indexOf("pcb/pcb-text-rich.js") < order.indexOf("formats/fab-outputs.js"));
-  assert.ok(order.indexOf("canvas/vectorize.js") < order.indexOf("editor/logo-creator.js"), "the Logo Creator traces with vectorize.js");
+  assert.ok(order.indexOf("shared/geometry-graphics/vectorize.js") < order.indexOf("pcb/pcb-text-rich.js") && order.indexOf("pcb/pcb-text-rich.js") < order.indexOf("formats/fab-outputs.js"));
+  assert.ok(order.indexOf("shared/geometry-graphics/vectorize.js") < order.indexOf("editor/logo-creator.js"), "the Logo Creator traces with vectorize.js");
 }
 // Schematic objects draw eagerly; placing them (sch-object-tools.js) loads on the first Place command.
 assert.ok(eager.includes("schematic/sch-objects.js") && L.files().includes("schematic/sch-object-tools.js") && !eager.includes("schematic/sch-object-tools.js"));
@@ -172,7 +172,7 @@ assert.ok(eager.includes("schematic/sch-objects.js") && L.files().includes("sche
   const order = L.files();
   for (const f of ["formats/bom.js", "formats/fab-outputs.js", "formats/step-export.js", "analysis/stress.js"]) assert.ok(order.indexOf("project/variants.js") < order.indexOf(f), f + " loads after variants.js");
   for (const f of ["schematic/eco.js", "checks/erc.js", "formats/bom.js", "pcb/rooms.js", "notebook/annotate.js", "core/atrium-api.js"]) assert.ok(order.indexOf("schematic/multichannel.js") < order.indexOf(f), f + " loads after multichannel.js");
-  assert.ok(order.indexOf("formats/pdf.js") < order.indexOf("formats/print.js"));
+  assert.ok(order.indexOf("shared/pdf-fonts/pdf.js") < order.indexOf("formats/print.js"));
   // output-jobs.js is registered in index.html: it needs the writer and variants too.
   assert.ok(/WaffleOutputJobs"[^)]*"WaffleVariants","WafflePDF"/.test(html), "output jobs load variants and the PDF writer");
 }
@@ -197,12 +197,12 @@ async function main() {
   }
   const motionProviders = new Set(["ui/surface-motion.js", "editor/editor-motion.js", "automation/command-broker.js",
     "automation/command-catalog.js", "editor/motion-service.js"]);
-  const defines = {"core/zip.js": "WaffleZip", "core/base64.js": "WaffleBase64", "formats/bom.js": "WaffleBOM", "formats/bom-optimiser.js": "WaffleBOMOptimiser", "pcb/router.js": "WaffleRouter", "core/geometry.js": "WaffleGeometry", "pcb/land-contours.js": "WaffleLandContours", [curves]: "WaffleGeometryCurves",
+  const defines = {"shared/encoding-crypto/zip.js": "WaffleZip", "shared/encoding-crypto/base64.js": "WaffleBase64", "formats/bom.js": "WaffleBOM", "formats/bom-optimiser.js": "WaffleBOMOptimiser", "pcb/router.js": "WaffleRouter", "shared/geometry-graphics/geometry.js": "WaffleGeometry", "pcb/land-contours.js": "WaffleLandContours", [curves]: "WaffleGeometryCurves",
     "checks/connectivity.js": "WaffleConnectivity",
-    "formats/altium-records.js": "WaffleAltiumRecords", "checks/altium-rules.js": "WaffleAltiumRules", "checks/design-query-record.js":"WaffleDesignQueryRecord", "pcb/designator-place.js": "WaffleDesignators",
+    "shared/parsers/altium-records.js": "WaffleAltiumRecords", "checks/altium-rules.js": "WaffleAltiumRules", "checks/design-query-record.js":"WaffleDesignQueryRecord", "pcb/designator-place.js": "WaffleDesignators",
     "pcb/diffpair.js": "WaffleDiffPair", "pcb/route-feel.js": "WaffleRouteFeel", "pcb/teardrops.js": "WaffleTeardrops", "analysis/impedance.js": "WaffleImpedance", "checks/drc.js": "WaffleDRC",
-    "canvas/stroke-font.js": "WaffleStrokeFont", "pcb/pcb-pours.js": "WafflePCBPours", "pcb/pour-marker.js": "WafflePourMarker",
-    "canvas/vectorize.js": "WaffleVectorize", "pcb/pcb-text-rich.js": "WafflePCBTextRich", "pcb/mask-openings.js": "WaffleMaskOpenings",
+    "shared/geometry-graphics/stroke-font.js": "WaffleStrokeFont", "pcb/pcb-pours.js": "WafflePCBPours", "pcb/pour-marker.js": "WafflePourMarker",
+    "shared/geometry-graphics/vectorize.js": "WaffleVectorize", "pcb/pcb-text-rich.js": "WafflePCBTextRich", "pcb/mask-openings.js": "WaffleMaskOpenings",
     "pcb/stackup.js": "WaffleStackup", "pcb/viastack.js": "WaffleViaStack", "pcb/polygon-pour.js": "WafflePolygonPour", "checks/rules.js": "WaffleRules", "pcb/rooms.js": "WaffleRooms", "pcb/component-classes.js": "WaffleComponentClasses", "pcb/pcb-draw.js": "WafflePCBDraw", "pcb/pcb-text.js": "WafflePCBText", "checks/z-clearance.js": "WaffleZClearance", "pcb/rigid-flex.js": "WaffleRigidFlex", "checks/flex-drc.js": "WaffleFlexDRC", "canvas/flex-fold.js": "WaffleFlexFold",
     "project/variants.js": "WaffleVariants", "schematic/multichannel.js": "WaffleMultichannel", "checks/query.js": "WaffleQuery", "checks/net-intent.js": "WaffleNetIntent", "checks/net-intent-index.js": "WaffleNetIntentIndex", "core/signals.js": "WaffleSignals", "project/doc-views.js": "WaffleDocViews",
     "ui/motion.js": "WaffleMotionUI", "ui/spatial-motion.js": "WaffleSpatialMotion"};
@@ -242,7 +242,7 @@ async function main() {
   variantSheet.onload();
   const [bom] = await Promise.all([a, b]);
   assert.equal(bom.from, "formats/bom.js");
-  assert.deepEqual(appended, ["core/zip.js", "project/variants.js", "project/variants.css", "schematic/multichannel.js", "formats/bom.js", "formats/bom-optimiser.js", "ui/spreadsheet.css", "formats/bom.css", "formats/bom-optimiser.css"], "deps first, each file once, with CSS");
+  assert.deepEqual(appended, ["shared/encoding-crypto/zip.js", "project/variants.js", "project/variants.css", "schematic/multichannel.js", "formats/bom.js", "formats/bom-optimiser.js", "ui/spreadsheet.css", "formats/bom.css", "formats/bom-optimiser.css"], "deps first, each file once, with CSS");
   assert.equal(L.pending("WaffleBOM"), false);
   assert.equal(L.has(["WaffleBOM", "WaffleZip"]), true);
   const bomLoad = loadCounts();
@@ -287,7 +287,7 @@ async function main() {
   globalThis.WaffleRouter = {eager: true};
   const [t, dp] = await L.need(["WaffleTeardrops", "WaffleDiffPair"]);
   assert.equal(t.from, "pcb/teardrops.js"); assert.equal(dp.from, "pcb/diffpair.js");
-  assert.deepEqual(appended, [curves, "pcb/land-contours.js", "core/geometry.js", "ui/motion.js", "ui/spatial-motion.js", "ui/spatial-motion.css", "project/doc-views.js", "project/doc-views.css", "checks/net-intent.js", "checks/net-intent-index.js", "core/signals.js", "formats/altium-records.js", "checks/altium-rules.js", "checks/design-query-record.js", "analysis/impedance.js", "pcb/stackup.js", "pcb/stackup.css", "pcb/viastack.js", "pcb/viastack.css", "core/base64.js", "pcb/pcb-pours.js", "pcb/pour-marker.js", "pcb/polygon-pour.js", "pcb/polygon-pour.css", "pcb/rooms.js", "pcb/component-classes.js", "checks/rules.js", "checks/project-rules.js", "checks/drc-pours.js", "checks/creepage.js", "checks/rules-editor.css", "pcb/diffpair.js", "pcb/route-feel.js", "pcb/drag-reroute.js", "pcb/route-feel.css", "pcb/teardrops.js"],
+  assert.deepEqual(appended, [curves, "pcb/land-contours.js", "shared/geometry-graphics/geometry.js", "ui/motion.js", "ui/spatial-motion.js", "ui/spatial-motion.css", "project/doc-views.js", "project/doc-views.css", "checks/net-intent.js", "checks/net-intent-index.js", "core/signals.js", "shared/parsers/altium-records.js", "checks/altium-rules.js", "checks/design-query-record.js", "analysis/impedance.js", "pcb/stackup.js", "pcb/stackup.css", "pcb/viastack.js", "pcb/viastack.css", "shared/encoding-crypto/base64.js", "pcb/pcb-pours.js", "pcb/pour-marker.js", "pcb/polygon-pour.js", "pcb/polygon-pour.css", "pcb/rooms.js", "pcb/component-classes.js", "checks/rules.js", "checks/project-rules.js", "checks/drc-pours.js", "checks/creepage.js", "checks/rules-editor.css", "pcb/diffpair.js", "pcb/route-feel.js", "pcb/drag-reroute.js", "pcb/route-feel.css", "pcb/teardrops.js"],
     "the board core loads first; router.js was present, so only diffpair.js and route-feel.js load");
   assert.equal(globalThis.WafflePourMarker.from, "pcb/pour-marker.js");
   assert.equal(globalThis.WaffleRouter.eager, true);

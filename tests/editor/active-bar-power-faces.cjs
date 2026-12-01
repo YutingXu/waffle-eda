@@ -5,7 +5,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const {appFile} = require("../support/app-source-paths.cjs");
-globalThis.CFB = require(appFile("vendor/cfb.min.js"));
+globalThis.CFB = require(appFile("shared/encoding-crypto/vendor/cfb.min.js"));
 for (const file of ["model", "parts", "sch-import", "io", "source-file", "spatial", "pcb-appearance", "sch-appearance", "canvas", "sch-objects"]) require(appFile(file + ".js"));
 
 // A context that keeps every stroked polyline in sheet millimetres.

@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const name of ["model", "parts", "spatial", "connectivity", "pcb-pours", "pcb-appearance", "board-shape", "pcb-draw", "pcb-edit",
   "source-file", "altium-ids", "eco", "pcb-import", "io", "altium-export", "pcb-patch", "source-copy", "dxf", "stackup", "zip", "polygon-pour",
   "fab-outputs", "ipc2581", "canvas", "path-record", "pdf", "print"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));

@@ -34,7 +34,7 @@
 // API (DOM-free): WaffleStress.check(project, options) -> {rows, nets, variant, notes, stats};
 //   netVoltage(name) / parseValue(text, kind) / derate(...); headless(args, host) (MCP stress_check).
 globalThis.WaffleStress = (() => {
-  if (!globalThis.WaffleElectricalMaterial && typeof require === "function") require("./electrical-material.js");
+  if (!globalThis.WaffleElectricalMaterial && typeof require === "function") require("../shared/engineering-constants/electrical-material.js");
   const DEFAULTS = Object.freeze({ambient: 25, resistorMargin: 50, supplyMargin: 0, worstCase: true,
     derating: Object.freeze({class2: 50, class1: 80, tantalum: 50, electrolytic: 80, film: 70, other: 80}), knee: 70, tmax: 155});
   const PACKAGE_POWER = [["2512", 1], ["2010", .75], ["1218", 1], ["1210", .5], ["1206", .25], ["0805", .125], ["0603", .1], ["0402", .0625], ["0201", .05], ["01005", .03125]];

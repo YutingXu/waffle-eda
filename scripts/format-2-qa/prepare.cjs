@@ -16,13 +16,13 @@ function put(relative, bytes) {
   fs.writeFileSync(destination, bytes, {flag:"wx"});
 }
 try {
-  for (const mod of ["core/model", "compat", "pcb/pcb-appearance", "formats/io", "project/source-file", "project/revisions", "formats/sexpr",
+  for (const mod of ["core/model", "compat", "pcb/pcb-appearance", "formats/io", "project/source-file", "project/revisions", "shared/parsers/sexpr",
                      "core/signals", "formats/translator-provenance", "formats/format-2-codec", "formats/format-2-units", "formats/format-2-values", "formats/format-2-model"]) {
     require(path.resolve(product, "app", mod + ".js"));
   }
   const modelCodec = path.resolve(product, "app", "formats/format-2-models.js");
   if (fs.existsSync(modelCodec)) {
-    for (const mod of ["core/zip", "vendor/zipjs-deflate", "formats/format-2-models"]) require(path.resolve(product, "app", mod + ".js"));
+    for (const mod of ["shared/encoding-crypto/zip", "shared/encoding-crypto/vendor/zipjs-deflate", "formats/format-2-models"]) require(path.resolve(product, "app", mod + ".js"));
   }
   const frozen = fs.readFileSync(snapshot);
   const input = WaffleIO.read("project.waffle", frozen).project;

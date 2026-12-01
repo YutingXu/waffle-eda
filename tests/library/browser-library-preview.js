@@ -9,7 +9,7 @@ module.exports = async function libraryPreview(browser) {
     await page.setContent('<main id="properties"></main><dialog><input id="library-search"><div id="library-list"></div></dialog>' +
       '<style>#library-list,.lib-list{max-height:400px;overflow:auto}.cat-pv-pics canvas{width:90px;height:58px}</style>');
     for (const file of [
-      "core/uuid-v7.js", "core/model.js", "library/parts.js", "library/component-families.js", "library/library-pairing.js", "pcb/pcb-appearance.js",
+      "shared/encoding-crypto/uuid-v7.js", "core/model.js", "library/parts.js", "library/component-families.js", "library/library-pairing.js", "pcb/pcb-appearance.js",
       "canvas/canvas.js", "library/catalogue.js", "editor/keymap.js", "ui/dialog.js", "ui/kit.js", "editor/nav-common.js", "history/undo-store.js",
       "library/library-ui.js", "library/library-panel.js",
     ]) {

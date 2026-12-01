@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
-globalThis.CFB=require("../../app/vendor/cfb.min.js");
+globalThis.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 // View Configuration overrides persist in localStorage; isolate the test from any real store.
 const store=new Map(),storage={getItem:k=>store.has(k)?store.get(k):null,setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k)};
 Object.defineProperty(globalThis,"localStorage",{value:storage,configurable:true,writable:true});
@@ -151,7 +151,7 @@ console.log("PASS 2D layer palette; active copper and footprint draw order; exac
 {
   // Independently constructed Texts6 and Components6 records. A centred designator on a
   // rotated part and a right-anchored free label have deliberately distinct legacy origins.
-  require("../../app/canvas/vectorize.js");require("../../app/pcb/pcb-text-rich.js");require("../../app/pcb/pcb-text.js");
+  require("../../app/shared/geometry-graphics/vectorize.js");require("../../app/pcb/pcb-text-rich.js");require("../../app/pcb/pcb-text.js");
   const block = b => { const length=Buffer.alloc(4);length.writeUInt32LE(b.length,0);return Buffer.concat([length,b]); };
   const props = s => block(Buffer.from(s+"\0","latin1"));
   function textRecord(text,owner,anchor,x,y,options={}) {
@@ -277,7 +277,7 @@ console.log("PASS 2D layer palette; active copper and footprint draw order; exac
   // An older board stores writing origins and font programs, before glyph
   // banks/justification. Use the shipped open font to construct an independent
   // source, including a mirrored, rotated glyph with a descender.
-  for(const m of ["sexpr","path-record","pdf","vendor/dejavu-sans","pdf-fonts","altium-typefaces"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+  for(const m of ["sexpr","path-record","pdf","shared/pdf-fonts/vendor/dejavu-sans","pdf-fonts","altium-typefaces"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
   const font=WafflePDFFonts.font(),packed=WafflePDF.deflate(font.bytes);
   const fontName=s=>block(Buffer.from(s+"\0","utf16le"));
   const embedded=Buffer.concat([fontName("Test typeface"),fontName("Test typeface"),fontName("Regular"),Buffer.from([0,0,1]),block(packed)]);

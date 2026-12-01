@@ -13,7 +13,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="waffle-wk-datasheets-") as tmp:
         stage = Path(tmp)
         for source, name in (
-            ('core/sha256.js', 'sha256.js'),
+            ('shared/encoding-crypto/sha256.js', 'sha256.js'),
             ('project/source-file.js', 'source-file.js'),
             ('notebook/datasheet-record.js', 'datasheet-record.js'),
             ('notebook/datasheets.js', 'datasheets.js'),

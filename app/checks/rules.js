@@ -1,6 +1,6 @@
 "use strict";
 if (!globalThis.WaffleLandContours && typeof require === "function") require("../pcb/land-contours.js");
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../pcb/resolved-geometry-curves.js");
 // Design rules for PCB layouts: the stored rule set, the rule engine shared by
 // the Rules and Constraints Editor, the Design Rule Check panel (drc.js) and the

@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleImportFormats && typeof require === "function") require("./sexpr.js");
+if (!globalThis.WaffleImportFormats && typeof require === "function") require("../shared/parsers/sexpr.js");
 // IDX (ProSTEP iViP EDMD, the "Incremental Design Exchange" XML of PSI 5) for ECAD-MCAD collaboration
 // with SolidWorks, Creo, NX, Fusion and Altium's MCAD CoDesigner. Written from public knowledge of
 // the EDMD 3.0 schemas (IDX 3.0 / 4.0 "simplified" representation, geometryType on items); see

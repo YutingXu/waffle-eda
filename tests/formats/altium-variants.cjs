@@ -4,7 +4,7 @@
 // Kind=0/1/2 + ParamVariation + =Param resolution, Format-2 persistence, BOM parity,
 // assemble()/adoptIdentities() wiring, and .PrjPcb export -> re-import round-trip.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of [

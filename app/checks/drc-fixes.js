@@ -1,6 +1,6 @@
 "use strict";
 if (!globalThis.WaffleLandContours && typeof require === "function") require("../pcb/land-contours.js");
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
 // Suggested DRC fixes (KiCad 10 style) and two extra checks.
 //
 // For common violations the Violation inspector (drc-inspector.js; click a marker) lists the

@@ -11,7 +11,7 @@
 // Run: scripts/test-jsc.sh import-altium-real   (or node tests/formats/import-altium-real.cjs)
 //      add --print to print the current report (to refresh the snapshot after a deliberate change).
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "polygon-pour", "import-link", "source-file", "sch-import",
   "altium-rules", "pcb-pours", "pcb-import", "io", "connectivity", "rules", "drc", "pcb-edit"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const A = Waffle, DIR = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");

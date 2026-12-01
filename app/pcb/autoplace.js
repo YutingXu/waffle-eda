@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
 // Auto placement proposals (Allegro X AI style generative placement, but deterministic).
 //
 // propose(project, doc, defs, options) places footprints inside the board outline and

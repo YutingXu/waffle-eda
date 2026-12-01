@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../shared/encoding-crypto/base64.js");
 // WaffleExternalTools: programs the user installed (LTspice, ngspice, ...) that connector extensions
 // run through the run:external permission, VS Code style (like an interpreter path):
 //

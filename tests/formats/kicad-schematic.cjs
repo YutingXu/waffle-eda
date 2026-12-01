@@ -162,7 +162,7 @@ try{
   }
   const fx=process.argv.indexOf("--fixtures");
   if(fx>=0){
-    global.CFB=require("../../app/vendor/cfb.min.js");require("../../app/formats/sch-import.js");require("../../app/formats/io.js");
+    global.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");require("../../app/formats/sch-import.js");require("../../app/formats/io.js");
     const name="Level.Shifter.SchDoc",real=WaffleIO.read(name,fs.readFileSync(path.join(process.argv[fx+1],name)));
     const result=verify(real,real.documents[0],dir).out;
     assert.deepEqual([result.counts.symbols,result.counts.pins,result.counts.wires,result.counts.junctions,result.counts.labels],[5,20,34,7,13]);

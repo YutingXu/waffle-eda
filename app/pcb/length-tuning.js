@@ -1,7 +1,7 @@
 "use strict";
 if (!globalThis.WaffleResolvedLand && typeof require === "function") require("./pcb-appearance.js");
 
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
 // Length tuning and matched-length management.
 //
 //   Engine    netLength / lengths / xSignalLength: routed pad-to-pad length from the

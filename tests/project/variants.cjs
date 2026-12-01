@@ -4,7 +4,7 @@
 // the integration checks at the end run only when model.js / step-export.js / fab-outputs.js
 // carry the variants hooks.
 const assert=require("node:assert/strict");
-require("../../app/core/model.js");require("../../app/library/parts.js");require("../../app/core/zip.js");require("../../app/formats/bom.js");require("../../app/project/variants.js");
+require("../../app/core/model.js");require("../../app/library/parts.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/formats/bom.js");require("../../app/project/variants.js");
 const A=Waffle,B=WaffleBOM,V=WaffleVariants;
 
 const base=WaffleParts.example(),[sch,brd]=base.documents;

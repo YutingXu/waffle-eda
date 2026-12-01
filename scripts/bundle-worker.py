@@ -14,19 +14,19 @@ from board_runner import resolve
 
 # The headless runner supplies the dependency order for the same serializers and readers.
 # These optional accelerators and PDF display assets have JS/data-only paths in a worker.
-OMIT = {"engine-core.js", "vendor/dejavu-sans.js", "formats/pdf.js", "core/path-record.js"}
+OMIT = {"engine-core.js", "shared/pdf-fonts/vendor/dejavu-sans.js", "shared/pdf-fonts/pdf.js", "shared/geometry-graphics/path-record.js"}
 FRAMEWORK = ("translator-table.js", "formats/translator-registry.js", "translator-worker-modules.js", "formats/translators.js")
 ADAPTERS = ("formats/translator-provenance.js", "formats/translator-adapters.js", "formats/translator-exports.js", "formats/translator-manufacturing.js")
 NATIVE_OPEN = (".waffle", ".wpcb", ".wsch", ".wlib", ".wdraw", ".wpanel")
 FOLDER_WORKER = (
-    "core/base64.js", "core/sha256.js", "project/source-file.js", "core/uuid-v7.js", "pcb/pour-marker.js", "formats/format-2-codec.js", "formats/format-2-upgrades.js", "formats/format-2-units.js", "formats/format-2-values.js", "project/link-record.js", "formats/format-2-model.js",
+    "shared/encoding-crypto/base64.js", "shared/encoding-crypto/sha256.js", "project/source-file.js", "shared/encoding-crypto/uuid-v7.js", "pcb/pour-marker.js", "formats/format-2-codec.js", "formats/format-2-upgrades.js", "formats/format-2-units.js", "formats/format-2-values.js", "project/link-record.js", "formats/format-2-model.js",
     "project/folder-project-engine.js", "formats/format-2-closure.js", "formats/import-sidecars.js", "formats/format-2-models.js", "checks/design-query-record.js", "notebook/datasheet-record.js",
     "notebook/notebook-image-format.js", "notebook/notebook.js", "notebook/table-data.js", "notebook/table-format.js",
-    "project/revisions.js", "formats/translator-provenance.js", "core/zip.js", "project/project-archive.js", "formats/sexpr.js", "vendor/zipjs-deflate.js",
+    "project/revisions.js", "formats/translator-provenance.js", "shared/encoding-crypto/zip.js", "project/project-archive.js", "shared/parsers/sexpr.js", "shared/encoding-crypto/vendor/zipjs-deflate.js",
 )
 
 
-CALCULATIONS = ("notebook/calculation-intent.js", "notebook/calculation-core.js", "notebook/preferred-values.js", "notebook/calculation-helpers.js", "notebook/calculation-graph.js", "workers/calculation-worker.js")
+CALCULATIONS = ("notebook/calculation-intent.js", "notebook/calculation-core.js", "shared/engineering-constants/preferred-values.js", "notebook/calculation-helpers.js", "notebook/calculation-graph.js", "workers/calculation-worker.js")
 
 def encoded(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
@@ -37,7 +37,7 @@ def packaged(scripts, generated=None):
     functions = []
     for name in scripts:
         source = generated[name] if name in generated else (APP / name).read_text(encoding="utf-8")
-        if name == "vendor/cfb.min.js":
+        if name == "shared/encoding-crypto/vendor/cfb.min.js":
             source += "\nglobalThis.CFB = CFB;\n"  # The classic vendor script declares a global var.
         functions.append(encoded(name) + ": function () {\n" + source + "\n}")
     return ",\n".join(functions)

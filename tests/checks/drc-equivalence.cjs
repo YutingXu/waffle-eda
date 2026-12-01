@@ -14,7 +14,7 @@ let serial = 0, schematicImport = false;
 require(appFile("uuid-v7.js"));
 WaffleUUID.next = () => (schematicImport ? "10000000" : "00000000") +
   "-0000-4000-8000-" + (++serial).toString(16).padStart(12, "0");
-globalThis.CFB = require(appFile("vendor/cfb.min.js"));
+globalThis.CFB = require(appFile("shared/encoding-crypto/vendor/cfb.min.js"));
 for (const f of ["model", "parts", "pcb-appearance", "net-ties", "sch-objects", "hierarchy", "board-shape", "stackup", "viastack", "polygon-pour", "component-classes", "query",
   "import-link", "source-file", "sch-import", "altium-rules", "pcb-pours", "pcb-import", "io", "engine-core", "connectivity", "rules", "impedance", "dfa", "drc"]) require(appFile(f + ".js"));
 require("../pcb/dense-board.js");

@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../shared/encoding-crypto/base64.js");
 
 // Reads the pinned STIX Two Math TrueType font. GIDs stay identical for canvas, SVG and PDF.
 // Positions returned by glyph(), constants(), variants() and kern() use em units. SVG paths

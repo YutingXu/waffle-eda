@@ -20,7 +20,7 @@ for (const name of [
   "kicad-export",
   "kicad-schematic",
   "altium-export",
-  "vendor/stix-two-math",
+  "shared/pdf-fonts/vendor/stix-two-math",
   "math-font",
   "math-tex",
   "math",

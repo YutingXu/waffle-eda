@@ -1,6 +1,6 @@
 "use strict";
-if (!globalThis.WaffleSHA256 && typeof require === "function") require("../core/sha256.js");
-if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleSHA256 && typeof require === "function") require("../shared/encoding-crypto/sha256.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../shared/encoding-crypto/base64.js");
 // Extension host for Waffle (main thread): registry, lazy activation, the worker
 // pools that run extension code, declarative UI contributions and the Extensions
 // manager. Startup reads the built-in and installed manifests for their contributions.

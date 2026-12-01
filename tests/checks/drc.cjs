@@ -1,7 +1,7 @@
 "use strict";
 // Design rule check engine (WaffleRules.drc) and the DRC report (WaffleDRC.report).
 const assert=require("node:assert/strict");
-require("../../app/core/model.js");require("../../app/pcb/pcb-appearance.js");require("../../app/checks/connectivity.js");require("../../app/core/geometry.js");
+require("../../app/core/model.js");require("../../app/pcb/pcb-appearance.js");require("../../app/checks/connectivity.js");require("../../app/shared/geometry-graphics/geometry.js");
 const geometry = globalThis.WaffleGeometry;
 let distanceCalls = null;
 globalThis.WaffleGeometry = {...geometry,closestSegments(...points) {

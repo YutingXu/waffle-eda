@@ -146,7 +146,7 @@
     for (const file of pending) loaded.add(file);
   }
   function loadModel() {
-    load("core/uuid-v7.js","core/model.js","checks/design-query-record.js",
+    load("shared/encoding-crypto/uuid-v7.js","core/model.js","checks/design-query-record.js",
       "schematic/sch-objects.js","project/hierarchy.js","schematic/multichannel.js");
   }
   function loadCompiler() {
@@ -155,7 +155,7 @@
   }
   function loadRules() {
     loadModel();loadCompiler();
-    load("core/spatial.js","core/geometry.js","formats/altium-records.js","checks/altium-rules.js","pcb/component-classes.js",
+    load("core/spatial.js","shared/geometry-graphics/geometry.js","shared/parsers/altium-records.js","checks/altium-rules.js","pcb/component-classes.js",
       "pcb/pcb-appearance.js","pcb/land-contours.js",
       "pcb/board-shape-core.js","pcb/stackup.js","pcb/viastack.js","pcb/resolved-geometry-curves.js",
       "checks/net-intent.js","core/signals.js","checks/connectivity.js","pcb/rooms.js",
@@ -180,7 +180,7 @@
     }
     if (operation==="pcb-creepage-evidence") {
       loadModel();
-      load("editor/i18n-core.js","core/geometry.js","formats/altium-records.js","checks/altium-rules.js",
+      load("editor/i18n-core.js","shared/geometry-graphics/geometry.js","shared/parsers/altium-records.js","checks/altium-rules.js",
         "core/signals.js","checks/net-intent.js","checks/net-intent-index.js","checks/creepage.js");
       return {run:creepageEvidence};
     }
@@ -193,7 +193,7 @@
         load("notebook/calculation-intent.js","notebook/calculation-core.js","notebook/note-fields.js","checks/query-fields.js");
       } else {
         loadRules();
-        load("core/sha256.js","project/source-file.js","formats/format-2-codec.js","pcb/length-tuning.js",
+        load("shared/encoding-crypto/sha256.js","project/source-file.js","formats/format-2-codec.js","pcb/length-tuning.js",
           "checks/query-presentation.js","checks/query-service.js");
         if (operation==="query-selection") load("editor/nav-common.js","editor/crossprobe.js");
       }
@@ -206,7 +206,7 @@
       else if (operation==="schematic-nets") load("editor/nets-panel.js");
       else if (operation==="schematic-connections") load("schematic/sheet-connections.js");
       else if (operation==="schematic-insights") {
-        load("editor/i18n-core.js","core/geometry.js","pcb/pcb-appearance.js","pcb/land-contours.js","core/signals.js",
+        load("editor/i18n-core.js","shared/geometry-graphics/geometry.js","pcb/pcb-appearance.js","pcb/land-contours.js","core/signals.js",
           "checks/net-intent.js","checks/net-intent-index.js","checks/erc.js","library/placeholder-parts.js",
           "checks/insights.js","checks/insights-sch.js","checks/insights-intent.js");
       }

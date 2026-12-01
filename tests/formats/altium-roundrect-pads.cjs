@@ -6,7 +6,7 @@
 // PcbLib, per layer in a top-middle-bottom stack, and in DFM geometry and Gerber.
 // Synthetic records only.
 const assert = require("node:assert/strict");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const m of ["model", "source-file", "pcb-import", "altium-rules", "io", "spatial", "connectivity", "pcb-appearance", "dfm", "zip", "fab-outputs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle;
 const block = b => { const n = Buffer.alloc(4); n.writeUInt32LE(b.length, 0); return Buffer.concat([n, b]); };

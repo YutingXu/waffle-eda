@@ -1,6 +1,6 @@
 "use strict";
 
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
 // Altium chords that need a tool of their own (lazy: lazy.js loads it on first use).
 //
 //   S T                  Select Touching Line: click two points; everything the line crosses is selected.

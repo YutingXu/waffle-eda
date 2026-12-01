@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../encoding-crypto/base64.js");
 // Shared infrastructure for the KiCad, Eagle and EasyEDA importers.
 //
 // WaffleSexpr parses S-expression text (KiCad 6–9 .kicad_sch/.kicad_pcb) into
@@ -289,7 +289,7 @@ globalThis.WaffleImportFormats = (() => {
   // Retain the importer's two-degree floor and per-command point budget.
   function projectArc(c, r, start, sweep, tol = 0.005) {
     if (!(Number.isFinite(r) && Number.isFinite(start) && Number.isFinite(sweep))) return [P(c), P(c)];
-    if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../pcb/resolved-geometry-curves.js");
+    if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../../pcb/resolved-geometry-curves.js");
     const edge = {kind: "arc", center: c, radius: Math.abs(r), start: -start + (r < 0 ? 180 : 0), sweep: -sweep};
     const points = r ? WaffleGeometryCurves.project([edge], tol, {minSegments: 2, maxSegments: 720, minStep: 2, maxStep: r > tol ? 360 : 45}) : [c];
     if (points.length === 1) points.push(points[0], points[0]);

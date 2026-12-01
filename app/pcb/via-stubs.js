@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
 // Back-drill and via-stub report (Tools › Via Stub Report…), after Allegro's
 // backdrill analysis. A via's plated barrel that runs past the last copper
 // layer it connects to is a stub: an open-ended transmission line that

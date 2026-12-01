@@ -1,7 +1,7 @@
 "use strict";
 if (!globalThis.WaffleLandContours && typeof require === "function") require("./land-contours.js");
 
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../core/geometry.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../shared/geometry-graphics/geometry.js");
 
 // Rigid-flex: board regions, bend lines, the Board Planning view, the
 // rigid-flex design rule checks and fabrication layers. The stack model

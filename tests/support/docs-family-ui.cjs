@@ -3,7 +3,7 @@
 const fs = require("node:fs"), fsp = require("node:fs/promises"), path = require("node:path");
 const {pathToFileURL} = require("node:url");
 const APP = path.join(__dirname, "../../app");
-require(path.join(APP, "core/zip.js"));
+require(path.join(APP, "shared/encoding-crypto/zip.js"));
 require(path.join(APP, "formats/import-sidecars.js"));
 const FIXTURES = path.join(__dirname, "../fixtures/butter-acceptance");
 

@@ -473,7 +473,7 @@ globalThis.WaffleIPC2581 = (() => {
   // element and attribute names and the line of each "<".
   if (!globalThis.WaffleXML && typeof require === "function") {
     // @ts-ignore: CommonJS side-effect load of a classic script.
-    require("./mcad-xml.js");
+    require("../shared/parsers/mcad-xml.js");
   }
   function parse(text) {
     const xml = globalThis.WaffleXML;

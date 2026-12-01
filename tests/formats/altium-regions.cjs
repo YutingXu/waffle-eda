@@ -2,7 +2,7 @@
 // Altium saves editable region outlines and the last tessellation in parallel streams.
 // Exercise the binary reader, footprint transforms, pour solver, film and ASCII re-import.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const name of ["model","board-shape","board-shape-sources","altium-ids","pcb-pours","pcb-import","io","pcb-appearance","spatial","stackup",
   "polygon-pour","pcb-draw","pcb-text","rules","zip","fab-outputs","altium-export","ipc2581"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
 const A=Waffle, B=WaffleBoardShape, U=.00000254, none=65535;

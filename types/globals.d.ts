@@ -400,7 +400,7 @@ declare var Waffle: WaffleModelAPI; // app/model.js (hand-typed above)
 declare var WaffleAIProviders: WaffleGen<"WaffleAIProviders">; // app/butter-ai.js
 declare var WaffleAIProvidersDesktop: WaffleGen<"WaffleAIProvidersDesktop">; // app/ai-provider-desktop.js
 declare var WaffleAIProvidersMCP: WaffleGen<"WaffleAIProvidersMCP">; // app/ai-provider-mcp.js
-declare var WaffleAltiumRecords: WaffleGen<"WaffleAltiumRecords">; // app/formats/altium-records.js
+declare var WaffleAltiumRecords: WaffleGen<"WaffleAltiumRecords">; // app/shared/parsers/altium-records.js
 declare var WaffleAskUI: WaffleGen<"WaffleAskUI">; // app/automation/ai-ui.js
 declare var WaffleBars: WaffleGen<"WaffleBars">; // app/editor/bars.js
 declare var WaffleCanvasHover: WaffleGen<"WaffleCanvasHover">; // app/canvas/canvas-hover.js
@@ -417,7 +417,7 @@ declare var WaffleDrop: WaffleGen<"WaffleDrop">; // app/drop-receiver.js
 declare var WaffleDropData: WaffleGen<"WaffleDropData">; // app/drop-data.js
 declare var WaffleDropEditor: WaffleGen<"WaffleDropEditor">; // app/drop-editor.js
 declare var WaffleDropUI: WaffleGen<"WaffleDropUI">; // app/editor/drop-ui.js
-declare var WaffleElectricalMaterial: WaffleGen<"WaffleElectricalMaterial">; // app/analysis/electrical-material.js
+declare var WaffleElectricalMaterial: WaffleGen<"WaffleElectricalMaterial">; // app/shared/engineering-constants/electrical-material.js
 declare var WaffleFindSimilarDialog: WaffleGen<"WaffleFindSimilarDialog">; // app/editor/find-similar-dialog.js
 declare var WaffleFindWorker: WaffleGen<"WaffleFindWorker">; // app/editor/find-worker.js
 declare var WaffleFrameMonitor: WaffleGen<"WaffleFrameMonitor">; // app/canvas/frame-monitor.js
@@ -1030,7 +1030,7 @@ declare var WaffleZip: WaffleGen<"WaffleZip">; // app/zip.js
 
 // ------------------------------------------------------------------ other globals the app uses
 
-/** SheetJS cfb (app/vendor/cfb.min.js, loaded with WaffleImport): reads OLE compound files. */
+/** SheetJS cfb (app/shared/encoding-crypto/vendor/cfb.min.js, loaded with WaffleImport): reads OLE compound files. */
 declare var CFB: {
   read(data: Uint8Array | ArrayLike<number> | string, options?: {type?: string}): {
     FullPaths: string[];

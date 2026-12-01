@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict");
 const fs=require("node:fs"), path=require("node:path"), crypto=require("node:crypto");
-const CFB=require("../../app/vendor/cfb.min.js");
+const CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 require("../../app/project/source-file.js");
 const {open,sha256}=WaffleSourceFile, FREE=0xffffffff, END=0xfffffffe;
 const bytes=(n,seed)=>Uint8Array.from({length:n},(_,i)=>(i*17+seed)%251);

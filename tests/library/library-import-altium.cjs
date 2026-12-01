@@ -4,7 +4,7 @@
 // and draft state; ambiguous, unmatched and unused entries and pin/pad mismatches are reported; a
 // re-import of the same files is nothing new. Fixtures: tests/fixtures/library (ASCII SchLib/PcbLib).
 const assert = require("node:assert/strict"), fs = require("node:fs");
-for (const m of ["vendor/cfb.min", "model", "parts", "sch-import", "altium-rules", "pcb-pours", "pcb-import", "source-file", "io", "library-import-altium", "library-store", "library-panel"]) require(require("../support/app-source-paths.cjs").appFile(m));
+for (const m of ["shared/encoding-crypto/vendor/cfb.min", "model", "parts", "sch-import", "altium-rules", "pcb-pours", "pcb-import", "source-file", "io", "library-import-altium", "library-store", "library-panel"]) require(require("../support/app-source-paths.cjs").appFile(m));
 const A = Waffle, P = WaffleLibraryImportAltium, S = WaffleLibraryStore;
 const dir = __dirname + "/../fixtures/library/";
 const read = names => names.map(n => { const bytes = new Uint8Array(fs.readFileSync(dir + n)); return {name: n, sha256: WaffleSourceFile.sha256(bytes), library: WaffleIO.read(n, bytes).library}; });

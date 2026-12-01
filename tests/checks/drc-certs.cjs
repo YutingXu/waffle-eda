@@ -11,7 +11,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path"), fs = require("node:fs");
 const {appFile} = require("../support/app-source-paths.cjs");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
-globalThis.CFB = require(appFile("vendor/cfb.min.js"));
+globalThis.CFB = require(appFile("shared/encoding-crypto/vendor/cfb.min.js"));
 for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "viastack", "polygon-pour", "component-classes", "query",
   "import-link", "source-file", "sch-import", "altium-rules", "pcb-pours", "pcb-import", "io", "connectivity", "net-intent", "signals", "rules", "import-rules", "drc-certs"]) require(appFile(m + ".js"));
 require("../pcb/dense-board.js");

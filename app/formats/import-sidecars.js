@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../shared/encoding-crypto/base64.js");
 // A source set retains the translator's file order, report, object bindings and exact bytes.
 // Only verified original payloads have a content-addressed name. Each independent import has
 // its own stable index, so two imports of the same files can refer to different native IDs.

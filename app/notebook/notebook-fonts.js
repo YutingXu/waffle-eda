@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleBase64 && typeof require === "function") require("../core/base64.js");
+if (!globalThis.WaffleBase64 && typeof require === "function") require("../shared/encoding-crypto/base64.js");
 globalThis.WaffleNotebookFonts = (() => {
   const data=globalThis.WaffleNotebookFontData;
   const names={sans:"Waffle Note Sans",serif:"Waffle Note Serif",mono:"Waffle Note Mono",hand:"Waffle Note Hand"};

@@ -156,7 +156,7 @@ globalThis.WaffleImportLink=(()=>{
   function applyVariants(project,manifest,fidelity,fileName){
     if(!project||!Array.isArray(manifest?.variants)||!manifest.variants.length)return {variants:0,matched:0,unmatched:0,notes:[]};
     // @ts-ignore: CommonJS (tests, tools); the browser/worker loads it first
-    if(!globalThis.WaffleAltiumIds&&typeof require==="function")require("./altium-ids.js");
+    if(!globalThis.WaffleAltiumIds&&typeof require==="function")require("../shared/parsers/altium-ids.js");
     const Ids=globalThis.WaffleAltiumIds,defs=new Map((project.library||[]).map(d=>[d.id,d]));
     const bySourceId=new Map(),byRef=new Map(),itemsByKey=new Map();
     for(const doc of project.documents||[]){

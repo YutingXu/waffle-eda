@@ -3,7 +3,7 @@
 // geometry or proprietary source names are emitted.
 const fs = require("node:fs"), path = require("node:path"), os = require("node:os"), crypto = require("node:crypto");
 const assert = require("node:assert/strict");
-globalThis.CFB = require("../../app/vendor/cfb.min.js");
+globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const m of ["model", "source-file", "altium-ids", "pcb-pours", "pcb-import", "sexpr", "io", "board-shape", "step-import", "step-export", "undo-store", "view3d"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const corpus = require("./fixtures.json").projects, requested = process.argv[2], root = process.argv[3] || path.join(os.homedir(), ".cache/waffle/altium-fidelity");
 require("../support/3d-geometry.cjs");
