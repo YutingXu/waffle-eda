@@ -221,6 +221,23 @@ globalThis.WaffleIntelUI = (() => {
     return ui.open(options);
   }
   function registerPalette() {
+    const S = G.WaffleSlots;
+    if (S?.register) {
+      if (!S.providers("palette.search").some(p => p.id === "waffle.palette.intel")) {
+        S.register({
+          id: "waffle.palette.intel",
+          slot: "palette.search",
+          packageId: "waffle.palette",
+          name: "Assist",
+          standard: true,
+          impl: {
+            open(input, emit, ctx) { emit(paletteRows(ctx?.request?.query ?? input?.query)); },
+          },
+        });
+      }
+      registerPalette.done = G.WafflePalette || true;
+      return;
+    }
     const P = G.WafflePalette;
     if (!P?.registerProvider || registerPalette.done === P) return;
     registerPalette.done = P;

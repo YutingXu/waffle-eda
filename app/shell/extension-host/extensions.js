@@ -15,6 +15,9 @@ if (!globalThis.WaffleBase64 && typeof require === "function") require("../../sh
 // Messages from a worker are bound to the worker's own channel: ids inside messages
 // are never trusted.
 globalThis.WaffleExtensions = (() => {
+  if (!globalThis.WaffleSlots && typeof importScripts !== "function" && typeof require === "function") {
+    require("../../kernel/slots/slot-registry.js");
+  }
   const doc = globalThis.document?.createElement ? globalThis.document : null;
   const paletteKeys = ["insertItems","paletteCommands","searchProviders","mathFunctions"];
   const paletteDeclared = c => paletteKeys.some(k => c?.[k] !== undefined);
@@ -207,6 +210,29 @@ globalThis.WaffleExtensions = (() => {
     if (has("run:external") && !(c.externalTools || []).length) fail("run:external needs contributes.externalTools naming the programs it runs.");
     if (((c.commands || []).length || Object.keys(c.menus || {}).length || (c.keybindings || []).length) && !has("ui:command")) fail("commands, menus and keybindings need the ui:command permission.");
     if ((c.panels || []).length && !has("ui:panel")) fail("panels need the ui:panel permission.");
+    if (c.slots != null) {
+      if (!Array.isArray(c.slots) || c.slots.length > 16) fail("contributes.slots must be a list of at most 16 entries.");
+      const cat = globalThis.WaffleSlotCatalogue;
+      const cmdIds = new Set((c.commands || []).map(x => x?.command).filter(Boolean));
+      const allowedShapes = new Set(["declaration", "job", "view", "stream"]);
+      for (const s of c.slots) {
+        if (!s || typeof s !== "object" || Array.isArray(s) || typeof s.slot !== "string" || !s.slot) fail("each contributed slot needs a slot id.");
+        if (s.id != null && (typeof s.id !== "string" || !s.id || s.id.length > 80 || !/^[\w.:-]+$/.test(s.id))) fail("contributed slot id must be 1 to 80 safe characters.");
+        if (s.name != null && (typeof s.name !== "string" || !s.name.trim() || s.name.length > 80)) fail("contributed slot name must be at most 80 characters.");
+        const spec = cat?.get?.(s.slot);
+        if (cat && !spec) fail("unknown slot " + s.slot + ".");
+        if (spec?.status === "proposed") fail("proposed slot " + s.slot + " cannot be targeted by an extension.");
+        if (spec) {
+          if (!allowedShapes.has(spec.shape)) fail("contributed slot shape " + spec.shape + " is not supported by extension manifests.");
+          for (const req of spec.permissions) if (!has(req)) fail("slot " + s.slot + " requires permission " + req + ".");
+          if (spec.shape === "declaration") {
+            if (!s.data || typeof s.data !== "object") fail("declaration slot " + s.slot + " needs a data object.");
+          } else {
+            if (typeof s.command !== "string" || !cmdIds.has(s.command)) fail("slot " + s.slot + " must name a command declared in contributes.commands.");
+          }
+        }
+      }
+    }
     if (m.builtin != null && (m.builtin !== true || !opts.builtin)) fail("only extensions bundled with Waffle may declare builtin.");
     if (m.enabledByDefault != null && typeof m.enabledByDefault !== "boolean") fail("enabledByDefault must be true or false.");
     if (m.worker != null && !["shared", "dedicated"].includes(m.worker)) fail("worker must be shared or dedicated.");
@@ -273,7 +299,7 @@ globalThis.WaffleExtensions = (() => {
   const changed = new Set();  // repaint scheduling for the manager
   function record(manifest, origin, enabled) {
     return {id: manifest.id, manifest, origin, enabled, status: enabled ? "inactive" : "disabled", errors: [], logs: [], strikes: 0,
-      activation: null, core: null, statusItems: new Map(), panels: new Map(), menuItems: [], keymap: [], subs: new Set(), storage: null,
+      activation: null, core: null, statusItems: new Map(), panels: new Map(), menuItems: [], keymap: [], slotHandles: [], subs: new Set(), storage: null,
       perms: {}, modal: false, dialogs: new Set(), dismissals: [], rate: {at: 0, calls: 0, logs: 0}};
   }
   function recordOf(manifest, origin, enabled) { const e = record(manifest, origin, enabled); syncPerms(e); return e; }
@@ -1043,6 +1069,7 @@ globalThis.WaffleExtensions = (() => {
       if (e.aiPermissions !== undefined && e.aiPermissions !== signature) invalidateAI(e);
       e.aiPermissions = signature;
     }
+    if (registry && e.enabled && e.status !== "blocked") syncContributedSlots(e);
   }
   const hostsOf = e => { const g = grantOf(e); return (e.manifest.permissions || []).filter(p => WaffleAPI.isNetworkPermission(p) && g?.perms?.[p] === true).map(p => p.slice(8)).sort(); };
   function setGrant(e, perm, value) {
@@ -1401,6 +1428,30 @@ globalThis.WaffleExtensions = (() => {
     return Promise.all([...exts.values()].filter(e=>notebookDeclared(e.manifest.contributes))
       .map(e=>admitNotebook(e).catch(error=>log(e,"error",error.message))));
   }
+  function syncContributedSlots(e) {
+    for (const h of e.slotHandles.splice(0)) { try { h.dispose(); } catch {} }
+    const slots = globalThis.WaffleSlots, cat = globalThis.WaffleSlotCatalogue;
+    const c = e.manifest.contributes || {};
+    if (!slots?.register || !cat || !Array.isArray(c.slots)) return;
+    const granted = Object.keys(e.perms || {}).filter(p => e.perms[p] === true);
+    for (const s of c.slots) {
+      try {
+        const spec = cat.get(s.slot);
+        if (!spec || spec.status === "proposed") continue;
+        if (!["declaration", "job", "view", "stream"].includes(spec.shape)) continue;
+        if (spec.permissions.some(req => e.perms?.[req] !== true)) continue;
+        const meta = ctx => ({slot: ctx.slot, packageId: ctx.packageId, providerId: ctx.providerId, standard: ctx.standard});
+        let impl;
+        if (spec.shape === "declaration") impl = s.data;
+        else if (spec.shape === "job") impl = {run: (input, ctx) => execute(s.command, input, meta(ctx))};
+        else if (spec.shape === "view") impl = {render: (input, ctx) => execute(s.command, input, meta(ctx))};
+        else if (spec.shape === "stream") impl = {open: (input, emit, ctx) => Promise.resolve(execute(s.command, input, meta(ctx))).then(rows => { if (Array.isArray(rows)) for (const r of rows) emit(r); })};
+        if (!impl) continue;
+        const id = e.id + ":" + (s.id || s.slot);
+        e.slotHandles.push(slots.register({id, slot: s.slot, packageId: e.id, name: s.name || e.manifest.name, standard: false, permissions: granted, impl}));
+      } catch (err) { log(e, "warn", "Slot " + s.slot + ": " + err.message); }
+    }
+  }
   function registerContributions(e) {
     const c = e.manifest.contributes || {};
     if (notebookDeclared(c)) admitNotebook(e).catch(error=>log(e,"error",error.message));
@@ -1423,6 +1474,7 @@ globalThis.WaffleExtensions = (() => {
       } catch (err) { log(e, "warn", "Keyboard shortcut for " + cmd.command + ": " + err.message); }
     }
     installKeys();
+    syncContributedSlots(e);
   }
   // Themes are data: the files are read from the trusted package, parsed as JSON and validated by the theme
   // library (colours only); the extension's code never runs for them.
@@ -1448,10 +1500,12 @@ globalThis.WaffleExtensions = (() => {
     try { globalThis.WaffleThemes?.unregisterExtension(e.id); globalThis.WaffleThemePicker?.refresh?.(); } catch {}
     for (const [id, c] of [...registry.commands]) if (c.owner === e.id) registry.commands.delete(id);
     for (const item of e.menuItems.splice(0)) item.node?.remove();
-    for (const panel of e.panels.values()) { panel.root?.remove(); panel.menuNode?.remove(); }
+    for (const panel of e.panels.values()) { try { panel.slotHandle?.dispose?.(); } catch {} panel.root?.remove(); panel.menuNode?.remove(); }
     e.panels.clear(); kindWatchers.delete(e.id);
     for (const h of e.keymap.splice(0)) { try { h.dispose(); } catch {} }
+    for (const h of e.slotHandles.splice(0)) { try { h.dispose(); } catch {} }
     installKeys();
+    syncContributedSlots(e);
   }
 
   // Keybindings: one capture listener exists only while some extension declares keys.
@@ -1763,13 +1817,14 @@ globalThis.WaffleExtensions = (() => {
     const dialog = panel.location === "dialog";
     const root = dialog ? el("dialog", null, "work-dialog ext-dialog") : el("section", null, "ext-panel");
     const head = el("header", null, "ext-panel-head"), body = el("div", null, "ext-panel-body"), title = el("h2", panel.title);
-    head.append(title, button(null, () => ui.show(e, panel.id, false), "ui-icon-button ext-close"));
+    const closePanel = () => { if (e.panels?.has?.(panel.id)) ui.show(e, panel.id, false); else root.close(); };
+    head.append(title, button(null, closePanel, "ui-icon-button ext-close"));
     head.lastChild.setAttribute("aria-label", "Close " + panel.title); head.lastChild.append(iconNode("close"));
     root.append(head, body); root.hidden = !dialog; root.dataset.extension = e.id;
     if (panel.tall && !dialog) root.classList.add("is-tall");
     if (dialog) globalThis.WaffleShell?.adoptDialog(root, {title, body, modeless:true});
     (dialog ? doc.body : doc.getElementById("properties") || doc.body).append(root);
-    if (dialog) root.addEventListener("close", () => { if (!root.open && panel.open) ui.show(e, panel.id, false); });
+    if (dialog) root.addEventListener("close", () => { if (!root.open && panel.open) { if (e.panels?.has?.(panel.id)) ui.show(e, panel.id, false); else { panel.open = false; root.remove(); } } });
     panel.root = root; panel.body = body;
     return root;
   }
@@ -1850,12 +1905,50 @@ globalThis.WaffleExtensions = (() => {
       e.statusItems.set(id, n);
       return true;
     },
+    ensureStandardPanelProvider() {
+      const S = globalThis.WaffleSlots;
+      if (!S?.register || !S?.providers) return;
+      if (S.providers("tool.panel").some(p => p.id === "waffle.panels.declarative")) return;
+      S.register({
+        id: "waffle.panels.declarative",
+        slot: "tool.panel",
+        packageId: "waffle.panels",
+        name: "Waffle Panels",
+        standard: true,
+        priority: 0,
+        impl: {
+          render(input) { return input?.view ?? input; },
+          onEvent(event) {
+            return event?.command ? (run(event.command, ...(event.args || [])), {dispatched: event.command}) : null;
+          },
+        },
+      });
+    },
     panel(e, id, o = {}, contributed = false) {
       if (!contributed && !(e.manifest.contributes?.panels || []).some(p => p.id === id)) throw Error("Declare panel " + id + " under contributes.panels.");
       const existing = e.panels.get(id);
       if (existing) return true;
-      const panel = {id, title: String(o.title || id), location: o.location === "dialog" ? "dialog" : "right", tall: o.tall === true, open: false, view: null};
+      const panel = {id, title: String(o.title || id), location: o.location === "dialog" ? "dialog" : "right", tall: o.tall === true, open: false, view: null, slotId: null, slotHandle: null};
       e.panels.set(id, panel);
+      const S = globalThis.WaffleSlots;
+      const manifestPerms = e.manifest.permissions || [];
+      if (S?.register && manifestPerms.includes("ui:panel")) {
+        ui.ensureStandardPanelProvider();
+        const slotId = e.id + ":" + id;
+        const pkgId = /^[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)+$/i.test(e.id) ? e.id : "ext." + e.id;
+        if (!S.providers("tool.panel").some(p => p.id === slotId)) {
+          panel.slotHandle = S.register({
+            id: slotId,
+            slot: "tool.panel",
+            packageId: pkgId,
+            name: panel.title,
+            standard: false,
+            permissions: manifestPerms,
+            impl: {render: input => input?.view ?? panel.view},
+          });
+        }
+        panel.slotId = slotId;
+      }
       const host2 = menuHost("panels");
       if (host2) {
         const b = button(panel.title, () => { closeMenus(); toggle(e, id); }, "ext-menuitem");
@@ -1864,11 +1957,26 @@ globalThis.WaffleExtensions = (() => {
       return true;
     },
     render(e, id, view) {
-      const size = sizeOf(view);
-      if (size > LIMITS.viewChars) throw Error("The panel view is too large; page long lists.");
       const panel = e.panels.get(id);
       if (!panel) throw Error("Unknown panel " + id + ".");
-      panel.view = view;
+      const S = globalThis.WaffleSlots;
+      if (!S?.renderSync) throw Error("WaffleSlots is unavailable for tool.panel.");
+      ui.ensureStandardPanelProvider();
+      const useOwn = !S.safeMode() && panel.slotId && S.providers("tool.panel").some(p => p.id === panel.slotId);
+      let rendered;
+      try {
+        rendered = S.renderSync(
+          "tool.panel",
+          {panelId: id, view},
+          {...(useOwn ? {providerId: panel.slotId} : {}), budgets: {maxPayloadBytes: LIMITS.viewChars}}
+        );
+      } catch (err) {
+        if (err?.code === "slot_budget_payload" && /exceeds/.test(err.message)) {
+          throw Error("The panel view is too large; page long lists.");
+        }
+        throw err;
+      }
+      panel.view = rendered.view;
       if (panel.open && doc) { panelRoot(e, panel); paintPanel(e, panel); }
       return true;
     },
@@ -2561,7 +2669,7 @@ globalThis.WaffleExtensions = (() => {
   }
   // Kill switch: stop every extension and script now. Safe mode keeps them stopped.
   function stopAll(reason = "Stopped by the user.") { activationEpoch++; scriptEpoch++; for (const p of [...pools.values()]) { p.search?.cancel(); stop(p, reason, "cancelled"); } }
-  function setSafeMode(on) { ls.set(SAFE_MODE, !!on); globalThis.WaffleExtensionPalette?.invalidate(); if (on) stopAll("Extensions paused."); for (const e of exts.values()) touch(e); }
+  function setSafeMode(on) { ls.set(SAFE_MODE, !!on); globalThis.WaffleSlots?.setSafeMode?.(!!on); globalThis.WaffleExtensionPalette?.invalidate(); if (on) stopAll("Extensions paused."); for (const e of exts.values()) touch(e); }
   // Stop every worker and timer (page unload, tests).
   function shutdown() { for (const p of [...pools.values()]) clearTimeout(p.idle); stopAll("The extension host shut down."); clearTimeout(sweepTimer); }
   function stopScripts() { scriptEpoch++; for (const p of [...pools.values()]) if (p.key.startsWith("script:") && p.worker) stop(p, "Stopped by the user.", "cancelled"); }
@@ -2753,9 +2861,47 @@ globalThis.WaffleExtensions = (() => {
     render(); d.showModal();
   }
 
+  const slotPanels = new Map();
+  async function openSlotPanel(providerId, input = {}) {
+    const S = globalThis.WaffleSlots;
+    if (!S?.render) throw Error("WaffleSlots is unavailable for tool.panel.");
+    ui.ensureStandardPanelProvider();
+    const res = await S.render("tool.panel", input, {providerId});
+    if (!doc) return res;
+    const p = S.providers("tool.panel").find(x => x.id === res.providerId);
+    const e = exts.get(res.packageId);
+    if (e && res.providerId.startsWith(e.id + ":")) {
+      const panelId = res.providerId.slice(e.id.length + 1);
+      if (e.panels.has(panelId)) {
+        const panel = e.panels.get(panelId);
+        panel.view = res.view;
+        ui.show(e, panelId, true);
+        return res;
+      }
+    }
+    const owner = e || {id: res.packageId, manifest: {name: p?.name || res.packageId, permissions: ["ui:panel"]}, perms: {}, logs: []};
+    let panel = slotPanels.get(res.providerId);
+    if (!panel || !panel.root?.isConnected) {
+      panel = {id: res.providerId, title: p?.name || "Panel", location: "dialog", tall: false, open: true, view: res.view, root: null, body: null};
+      const root = panelRoot(owner, panel);
+      root.addEventListener("close", () => {
+        if (slotPanels.get(res.providerId) === panel) slotPanels.delete(res.providerId);
+      }, {once: true});
+      slotPanels.set(res.providerId, panel);
+    } else {
+      panel.view = res.view;
+      panel.open = true;
+    }
+    paintPanel(owner, panel, true);
+    if (!panel.root.open) panel.root.show();
+    return res;
+  }
+
+  ui.ensureStandardPanelProvider();
+
   const api = Object.freeze({
     attach, notify, execute, activate, deactivate, install, uninstall, setEnabled, reload, trust, addToProject, readyNotebook,
-    openManager, runScript, stopScripts, shutdown, stats, stopAll, setSafeMode, pauseAll, get safeMode() { return safeMode(); },
+    openManager, openSlotPanel, runScript, stopScripts, shutdown, stats, stopAll, setSafeMode, pauseAll, get safeMode() { return safeMode(); },
     installDev, unloadDev, get developerMode() { return developerMode(); },
     grant: (id, perm, value) => { const e = exts.get(id); if (!e) throw Error("Unknown extension " + id + "."); return setGrant(e, perm, value); },
     permissions: id => { const e = exts.get(id); return e ? {declared: [...(e.manifest.permissions || [])], live: {...e.perms}, network: hostsOf(e)} : null; }, validateManifest, packageFromFiles, readZip, parseKey,

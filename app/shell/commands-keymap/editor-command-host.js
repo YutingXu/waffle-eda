@@ -13,7 +13,7 @@
   const intel = new Set(["ai", "query", "macros", "links"]);
   function intelSurfaces(feature) {
     if (!intel.has(feature) || !enabled(feature) && !G.WaffleIntelUI) return;
-    L.register("WaffleIntelUI", {scripts:["shell/workbench/workspace-tools.js"], css:["shell/workbench/workspace-tools.css"], deps:["WaffleQueryPresentation"]});
+    L.register("WaffleIntelUI", {scripts:["shell/workbench/workspace-tools.js"], css:["shell/workbench/workspace-tools.css"], deps:["WaffleQueryPresentation", "WaffleSlots"]});
     L.need("WaffleIntelUI").then(ui => G.WaffleNavCommon?.ready(() => ui.install(feature)), error => G.WaffleNavHost?.info(error.message));
   }
   let datasheetInspectorObserver = null, datasheetHostListener = false;

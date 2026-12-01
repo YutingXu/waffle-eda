@@ -5,7 +5,7 @@ globalThis.WaffleExtensionPalette = (() => {
   if (!globalThis.WaffleExtensionPaletteDeclarations && typeof require === "function") require("./extension-palette-declarations.js");
   const {id,plain,bounded,keys,declared,validate} = globalThis.WaffleExtensionPaletteDeclarations;
   const records = new Map(), mathListeners = new Set(), shortcuts = new Map(), surfacePrefixes = new WeakMap();
-  let host, palette, views, loading, mathStamp = "";
+  let host, palette, views, loading, slotHandle, mathStamp = "";
 
   function makeViews(module) {
     return module.create({records,host:()=>host,palette,evaluateMath,id,plain,bounded});
@@ -30,21 +30,42 @@ globalThis.WaffleExtensionPalette = (() => {
   }
   function connect() {
     const p = globalThis.WafflePalette;
-    if (!host || !p?.registerProvider) return;
-    if (p !== palette) {
-      palette=p;
-      p.registerProvider("extensions", {
-        label:"Extensions",
+    const S = globalThis.WaffleSlots;
+    if (!host) return;
+    if (S?.register && !S.providers("palette.search").some(x => x.id === "waffle.palette.extensions")) {
+      slotHandle = S.register({
+        id: "waffle.palette.extensions",
+        slot: "palette.search",
+        packageId: "waffle.palette",
+        name: "Extensions",
+        standard: true,
+        impl: {
+          async open(input, emit, ctx) {
+            const req = ctx?.request || {query: input?.query || "", signal: ctx?.signal};
+            if (req.signal?.aborted) return;
+            const renderer = await demandViews();
+            if (!req.signal?.aborted) return renderer?.stream(req, emit);
+          },
+        },
+      });
+    }
+    if (p?.registerProvider && p !== palette) {
+      palette = p;
+      const spec = {
+        label: "Extensions",
         entries(ctx) {
           demandViews();
           return views?.entries(ctx) || [];
         },
-        async stream(request, emit) {
+      };
+      if (!S?.register || typeof p.index !== "function") {
+        spec.stream = async (request, emit) => {
           if (request.signal?.aborted) return;
-          const renderer=await demandViews();
-          if (!request.signal?.aborted) return renderer?.stream(request,emit);
-        }
-      });
+          const renderer = await demandViews();
+          if (!request.signal?.aborted) return renderer?.stream(request, emit);
+        };
+      }
+      p.registerProvider("extensions", spec);
     }
     demandViews();
   }

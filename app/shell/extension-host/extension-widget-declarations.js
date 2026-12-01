@@ -3,6 +3,10 @@
 globalThis.WaffleExtensionWidgetDeclarations = (() => {
   const G=globalThis, owners=new Map(), definitions=new Map();
   if (!G.WaffleWidgetFallback && typeof require === "function") require("../../kernel/records/widget-fallback.js");
+  if (!G.WaffleSlots && typeof importScripts !== "function" && typeof require === "function") require("../../kernel/slots/slot-registry.js");
+  const resolveWidgets = async () => G.WaffleExtensionWidgets
+    || (G.WaffleLazy?.need ? await G.WaffleLazy.need("WaffleExtensionWidgets")
+      : (typeof require === "function" ? require("./extension-widgets.js") : null));
   const {withinBytes,fallbackOK}=G.WaffleWidgetFallback;
   const limits=Object.freeze({types:16,properties:24,inputs:16,rows:48,cells:8,points:256,bytes:32768,interval:250,timeout:160});
   const key=s=>typeof s==="string" && /^[A-Za-z_][A-Za-z0-9_-]{0,39}$/.test(s) && !["constructor","prototype","__proto__"].includes(s);
@@ -107,17 +111,44 @@ globalThis.WaffleExtensionWidgetDeclarations = (() => {
     const rec=owners.get(owner);
     if (!rec) return;
     owners.delete(owner);
+    for (const h of rec.handles || []) { try { h.dispose(); } catch {} }
     for (const k of rec.ids) definitions.delete(k);
     G.WafflePalette?.invalidateProvider?.("sheet-widgets");
     G.WaffleSheetWidgetRuntime?.invalidate?.();
   }
   function install(record,bridge) {
     remove(record.id);
-    const rec={record,bridge,ids:[]};
+    const rec={record,bridge,ids:[],handles:[]};
+    const S = G.WaffleSlots;
     for (const spec of validate(record.manifest)) {
       const type="ext."+record.id+"."+spec.id;
       if (definitions.has(type)) throw Error("Widget ID is already in use.");
       rec.ids.push(type);definitions.set(type,{type,spec,rec});
+      if (S?.register && !S.providers("notebook.widget").some(p => p.id === type)) {
+        rec.handles.push(S.register({
+          id: type,
+          slot: "notebook.widget",
+          packageId: record.id,
+          name: spec.name,
+          standard: false,
+          priority: 10,
+          permissions: record.manifest.permissions || [],
+          impl: {
+            async render(_input, ctx) {
+              const ext = await resolveWidgets();
+              if (!ext?.allowed(type)) return G.WaffleSheetWidgets.storedFallback(ctx.item);
+              const result = await ext.request(ctx.project, ctx.doc, ctx.item, ctx.viewContext);
+              if (!result) return null;
+              return G.WaffleSheetWidgets.view(ctx.project, ctx.doc, ctx.item, {...ctx.viewContext, extension: () => result.view});
+            },
+            async onEvent(event, _state, ctx) {
+              const ext = await resolveWidgets();
+              const result = await ext?.request(ctx.project, ctx.doc, ctx.item, ctx.viewContext, event);
+              return result?.state || null;
+            },
+          },
+        }));
+      }
     }
     owners.set(record.id,rec);
     G.WafflePalette?.invalidateProvider?.("sheet-widgets");

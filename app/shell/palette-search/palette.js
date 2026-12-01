@@ -6,6 +6,9 @@
 // render from the current index immediately. Late sources append within that query.
 // Recent choices use stable keys and the existing local search.usage preference.
 globalThis.WafflePalette = (() => {
+  if (!globalThis.WaffleSlots && typeof importScripts !== "function" && typeof require === "function") {
+    require("../../kernel/slots/slot-registry.js");
+  }
   const C = globalThis.WaffleNavCommon;
   const t = globalThis.WaffleI18n?.define({
     "palette.calculating":"Calculating…",
@@ -421,7 +424,7 @@ globalThis.WafflePalette = (() => {
     if (!ui) {
       const lazy = globalThis.WaffleLazy;
       if (lazy?.register && !lazy.modules().includes("WaffleIntelUI"))
-        lazy.register("WaffleIntelUI", {scripts:["shell/workbench/workspace-tools.js"], css:["shell/workbench/workspace-tools.css"], deps:["WaffleQueryPresentation"]});
+        lazy.register("WaffleIntelUI", {scripts:["shell/workbench/workspace-tools.js"], css:["shell/workbench/workspace-tools.css"], deps:["WaffleQueryPresentation", "WaffleSlots"]});
       ui = await lazy?.need?.("WaffleIntelUI");
     }
     if (!ui || host.project() !== p || guard && !guard()) return;
@@ -488,13 +491,33 @@ globalThis.WafflePalette = (() => {
     return sources && sourceNames[r.kind] || section(r);
   }
   const legacyGroup = {command:"Commands", document:"Documents", component:"Components", pin:"Pins and pads", net:"Nets", netclass:"Nets", port:"Ports and labels", library:"Library", file:"Files", setting:"Settings", help:"Help"};
+  const streamHandles = new Map();
+  const slotSlug = s => String(s || "provider").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "provider";
   function registerProvider(id, provider) {
     if (!id || !provider) throw Error("A palette provider needs an ID and a source.");
     const record = typeof provider === "function" ? {entries:provider} : provider;
     providers.set(id, record);
+    if (typeof record.stream === "function" && globalThis.WaffleSlots?.register) {
+      try { streamHandles.get(id)?.dispose?.(); } catch {}
+      const slotId = id === "extensions" ? "waffle.palette.extensions" : id === "intel" ? "waffle.palette.intel" : "palette." + id;
+      const isStd = id === "extensions" || id === "intel";
+      const pkg = isStd ? "waffle.palette" : "acme.palette." + slotSlug(id);
+      if (!globalThis.WaffleSlots.providers("palette.search").some(p => p.id === slotId)) {
+        streamHandles.set(id, globalThis.WaffleSlots.register({
+          id: slotId,
+          slot: "palette.search",
+          packageId: pkg,
+          name: record.label || id,
+          standard: isStd,
+          impl: {open(_input, emitFn, ctx) { return record.stream(ctx.request, emitFn); }},
+        }));
+      }
+    }
     invalidateProvider(id);
     return () => {
       if (providers.get(id) !== record) return;
+      try { streamHandles.get(id)?.dispose?.(); } catch {}
+      streamHandles.delete(id);
       providers.delete(id); invalidateProvider(id);
     };
   }
@@ -1086,17 +1109,20 @@ globalThis.WafflePalette = (() => {
     results.total = Math.max(results.length,next.total,results.total); results.ms = next.ms;
   }
   function stream(q) {
+    const S = globalThis.WaffleSlots;
+    if (!S?.open) return;
     const request = requestOf(), captured = query;
     const valid = () => query === captured && !request.signal.aborted;
     const pending = [];
-    function emit(id,batch) {
+    function emit(id, batch, fallbackLabel) {
       if (!valid() || !Array.isArray(batch)) return;
-      const n = captured.counts.get(id) || 0;
+      const providerKey = id === "waffle.palette.extensions" || id === "palette.extensions" ? "extensions" : id;
+      const n = captured.counts.get(providerKey) || 0;
       if (n >= 32 || captured.received >= 96) return;
       const rows = batch.slice(0,Math.min(32-n,96-captured.received)).filter(e => e && typeof e.key === "string" && typeof e.label === "string");
-      captured.received += rows.length; captured.counts.set(id,n + rows.length);
+      captured.received += rows.length; captured.counts.set(providerKey, n + rows.length);
       if (!rows.length) return;
-      pending.push({id,rows});
+      pending.push({id:providerKey, fallbackLabel, rows});
       if (captured.frame) return;
       captured.frame = requestAnimationFrame(() => {
         captured.frame = 0; if (!valid()) return;
@@ -1110,27 +1136,37 @@ globalThis.WafflePalette = (() => {
           // Remote sources can match fields that the host deliberately never receives.
           const rankedKeys = new Set(matched.map(e => e.key));
           const omitted = entries.filter(e => !rankedKeys.has(e.key)).sort((a,b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
-          for (const e of [...matched,...omitted]) appendRows([e],String(e.source || providers.get(part.id)?.label || "Extensions"),part.id);
+          for (const e of [...matched,...omitted]) appendRows([e],String(e.source || part.fallbackLabel || providers.get(part.id)?.label || "Extensions"),part.id);
         }
         render();
       });
     }
-    for (const [id,provider] of providers) if (provider.stream) {
-      let timing;
-      const cancel = () => timing.end("cancelled");
+    const safe = S.safeMode();
+    for (const p of S.providers("palette.search")) {
+      if (safe && !p.standard) continue;
+      let timing, handle = null;
+      const onAbort = () => {
+        try { handle?.cancel?.(); } catch {}
+        timing?.end("cancelled");
+      };
       const finish = outcome => {
-        if (!timing) return;
-        request.signal.removeEventListener("abort",cancel);
-        timing.end(valid() ? outcome : "cancelled");
+        request.signal.removeEventListener("abort", onAbort);
+        timing?.end(valid() ? outcome : "cancelled");
       };
       Promise.resolve().then(() => {
-        if (!valid()) return;
+        if (!valid()) return null;
         timing = globalThis.WaffleDiagnostics?.performance?.begin("search", "request");
-        if (timing) request.signal.addEventListener("abort",cancel,{once:true});
-        return provider.stream(request,batch => emit(id,batch));
+        request.signal.addEventListener("abort", onAbort, {once:true});
+        handle = S.open(
+          "palette.search",
+          {query: q, mode: request.mode || ""},
+          batch => emit(p.id, Array.isArray(batch) ? batch : [batch], p.name),
+          {providerId: p.id, context: {request}}
+        );
+        return handle.done;
       }).then(batch => {
         try {
-          if (Array.isArray(batch)) emit(id,batch);
+          if (Array.isArray(batch)) emit(p.id, batch, p.name);
           finish("completed");
         } catch (error) {
           finish("failed");

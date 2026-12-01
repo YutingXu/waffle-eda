@@ -4,6 +4,7 @@ if (!globalThis.WaffleResolvedLand && typeof require === "function") require("..
 
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../../kernel/geometry/resolved-geometry-curves.js");
+if (!globalThis.WaffleSlots && typeof importScripts !== "function" && typeof require === "function") require("../../kernel/slots/slot-registry.js");
 // Interactive and headless copper router. Pure model code: no DOM, no globals
 // other than WaffleRouter. Coordinates are millimetres, as in the model.
 //
@@ -2852,6 +2853,35 @@ globalThis.WaffleRouter = (() => {
 
   const core = {routeHeap, viaFitsSpan,layerIndex, layerName, rulesFor, worldFor, buildWorld, makeContext, walkaround, optimize, shove, connector, fillet, simplify, pathLength,
     pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, crossesCopper, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear, boundaries, insideOutline, isOctilinear, round6, trackPoints, NONET, MODES, CORNERS, MODE_NAMES, CORNER_NAMES};
-  return Object.freeze({begin, route, gloss, retrace, presets, apply, invalidate, updateWorld, world:worldFor, takeDragWorld, check, copperLayers, dragSession, tabs,
+  function ensureSlot() {
+    if (typeof importScripts !== "function" && globalThis.WaffleSlots?.register) {
+      if (!globalThis.WaffleSlots.providers("pcb.route").some(p => p.id === "waffle.pcb-routing")) {
+        globalThis.WaffleSlots.register({
+          id: "waffle.pcb-routing",
+          slot: "pcb.route",
+          packageId: "waffle.pcb-routing",
+          name: "Waffle Interactive Router",
+          standard: true,
+          priority: 0,
+          impl: {
+            start(initialState, ctx) {
+              const opts = {...(ctx?.options || {}), ...(initialState?.options || {})};
+              if (initialState?.tool === "route-diffpair") {
+                if (!globalThis.WaffleDiffPair) throw Error("Differential pair routing is unavailable in this build.");
+                return globalThis.WaffleDiffPair.begin(ctx.board, ctx.defs, opts);
+              }
+              return begin(ctx.board, ctx.defs, opts);
+            },
+            move(point, ctx) { return ctx.session.move(point); },
+            key(event, ctx) { return typeof ctx.session?.key === "function" ? ctx.session.key(event) : undefined; },
+            commit(ctx) { return ctx.session.commit(); },
+            cancel(ctx) { return ctx.session.cancel(); },
+          },
+        });
+      }
+    }
+  }
+  ensureSlot();
+  return Object.freeze({begin, route, gloss, retrace, presets, apply, invalidate, updateWorld, world:worldFor, takeDragWorld, check, copperLayers, dragSession, tabs, ensureSlot,
     modes:MODES.slice(), corners:CORNERS.slice(), modeNames:MODE_NAMES, cornerNames:CORNER_NAMES, dragStatusNames:DRAG_STATUS, core});
 })();

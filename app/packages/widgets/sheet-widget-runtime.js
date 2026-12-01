@@ -2,6 +2,29 @@
 // Paint only a prepared view. Solver, field and extension work starts outside the canvas frame.
 globalThis.WaffleSheetWidgetRuntime = (() => {
   const G=globalThis,W=G.WaffleSheetWidgets;
+  if (!G.WaffleSlots && typeof importScripts !== "function" && typeof require === "function") {
+    require("../../kernel/slots/slot-registry.js");
+  }
+  function ensureStandardWidgetProvider() {
+    const S = G.WaffleSlots;
+    if (!S?.register || !S?.providers) return;
+    if (S.providers("notebook.widget").some(p => p.id === "waffle.widgets.standard")) return;
+    S.register({
+      id: "waffle.widgets.standard",
+      slot: "notebook.widget",
+      packageId: "waffle.widgets",
+      name: "Standard Sheet Widgets",
+      standard: true,
+      priority: 0,
+      impl: {
+        render(_input, ctx) {
+          return W.view(ctx.project, ctx.doc, ctx.item, ctx.viewContext);
+        },
+        onEvent() { return null; },
+      },
+    });
+  }
+  ensureStandardWidgetProvider();
   const tableInputs=new WeakMap(), interactions=new WeakMap();
   let projects=new WeakMap(), colours=null;
   const optional=name=>G[name]?Promise.resolve(G[name]):G.WaffleLazy?.modules().includes(name)?G.WaffleLazy.need(name):Promise.resolve(null);
@@ -103,15 +126,25 @@ globalThis.WaffleSheetWidgetRuntime = (() => {
       try {const plot=await sweep(project,item,ctx);ctx.bode=()=>plot;if (!plot) ctx.bodeStatus="No AC trace for this probe";}
       catch(e) {ctx.bodeStatus=e.message;}
     }
-    if (external && !ctx.extension && G.WaffleExtensionWidgetDeclarations?.allowed(type)) {
-      const ext=await optional("WaffleExtensionWidgets");
-      if (ext?.allowed(type)) {
-        const result=await ext.request(project,doc,item,ctx);
-        if (!result) return null;
-        ctx.extension=()=>result.view;
+    const S = G.WaffleSlots;
+    if (!S?.render) throw Error("WaffleSlots is unavailable for notebook.widget.");
+    ensureStandardWidgetProvider();
+    let providerId;
+    if (!S.safeMode()) {
+      const list = S.providers("notebook.widget");
+      if (external && !ctx.extension && G.WaffleExtensionWidgetDeclarations?.allowed(type) && list.some(p => p.id === type)) {
+        providerId = type;
+      } else if (!external && list.some(p => p.id === type)) {
+        providerId = type;
       }
     }
-    return W.view(project,doc,item,ctx);
+    if (external && !providerId) providerId = "waffle.widgets.standard";
+    const rendered = await S.render(
+      "notebook.widget",
+      {type, state: item.widget.state, size: [item.w, item.h]},
+      {...(providerId ? {providerId} : {}), context: {project, doc, item, viewContext: ctx}}
+    );
+    return rendered.view;
   }
   function preparedView(project,doc,item,revision) {
     if (item.widget.type.startsWith("ext.") && !G.WaffleExtensionWidgetDeclarations?.allowed(item.widget.type)) return null;
@@ -134,13 +167,22 @@ globalThis.WaffleSheetWidgetRuntime = (() => {
       const active=()=>current(host,project,revision) &&
         host.doc()===doc && doc.items.includes(item);
       if(!active())return false;
-      const ext=await optional("WaffleExtensionWidgets");
-      if(!active())return false;
+      const S = G.WaffleSlots;
+      if (!S?.dispatchViewEvent) throw Error("WaffleSlots is unavailable for notebook.widget.");
+      ensureStandardWidgetProvider();
+      const safe = S.safeMode();
+      if (item.widget.type?.startsWith("ext.") && (safe || !G.WaffleExtensionWidgetDeclarations?.allowed(item.widget.type))) return false;
+      const match = S.providers("notebook.widget").find(p => p.id === item.widget.type && (!safe || p.standard));
       const ctx={host,revision,dark:document.documentElement.dataset.theme==="dark"};
-      const result=await ext?.request(project,doc,item,ctx,event);
-      if (!result?.state || !active()) return false;
-      if (JSON.stringify(result.state)===JSON.stringify(item.widget.state)) return false;
-      const accepted=host.edit(()=>{item.widget.state=result.state;},"Update "+(item.text || "widget").split("\n")[0],[item]);
+      const nextState = await S.dispatchViewEvent(
+        "notebook.widget",
+        event,
+        item.widget.state,
+        {...(match ? {providerId: match.id} : {}), context: {project, doc, item, viewContext: ctx}}
+      );
+      if (!nextState || !active()) return false;
+      if (JSON.stringify(nextState)===JSON.stringify(item.widget.state)) return false;
+      const accepted=host.edit(()=>{item.widget.state=nextState;},"Update "+(item.text || "widget").split("\n")[0],[item]);
       if(accepted===false)return false;
       queue.revision=host.revision();
       return true;

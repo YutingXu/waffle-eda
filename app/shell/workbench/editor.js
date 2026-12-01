@@ -317,7 +317,7 @@
     return tool==="select"?SF()?.pick(view,d,defs,p,{...lineOpts(),selectable:i=>selectable(i)}):null;
   }
   const routing=()=>tool==="route"||tool==="route-diffpair";
-  const useRouter=()=>pcb()&&routing()&&!!globalThis.WaffleRouter;
+  const useRouter=()=>pcb()&&routing()&&(!!globalThis.WaffleRouter||!!globalThis.WaffleSlots?.active?.("pcb.route"));
   let movingObject=null,keyboardPoint=false,routeStops=[],routeMode="",reverseBend=false,shortcutStatus="",wireAtCursor=false;
   const doc=()=>docById(current)||project.documents[0];
   const active=()=>selected==null?undefined:doc().items.find(i=>i.id===selected);
@@ -607,7 +607,7 @@
   function renderActive(trace){let route=chain;
     const renderedPane=trace&&activePane;
     updateTuning(pointer);
-    if(routeSession&&pointer&&pcb()&&pointer!==routePointer){routePointer=pointer;try{routePreview=routeSession.move(snapAt(pointer));routeStatus();}catch(e){info(e.message);}}
+    if(routeSession&&pointer&&pcb()&&pointer!==routePointer){routePointer=pointer;try{routePreview=routeSession.move(snapAt(pointer));routeStatus();}catch(e){if(e?.code==="slot_budget_frame"){routeSession=null;routePreview=null;}info(e?.message||String(e));}}
     if(chain.length&&pointer)route=[...chain,...routePath(chain.at(-1),snapAt(pointer)).slice(1)];
     const ghost=tool==="label"&&!pcb()&&pointer&&globalThis.WaffleSchPlace?WaffleSchPlace.labelGhost(snapAt(pointer)):tool==="sch-place"&&pointer?globalThis.WaffleSchObjects?.preview(snapAt(pointer)):movingObject&&pointer?moveProjection(snapAt(pointer)):pending&&pointer?{kind:"part",id:"preview",def:pending.id,ref:focusedPart?.ref||pending.prefix+"?",value:pending.value||"",x:snapAt(pointer)[0],y:snapAt(pointer)[1],angle:ghostAngle,...(!pcb()&&!focusedPart&&globalThis.WaffleSchPlace?WaffleSchPlace.ghostPart(pending,project):{})}:null;
     const measureTo=measureEnd||(tool==="measure"&&measureStart&&pointer?snapAt(pointer):null);
@@ -1376,16 +1376,39 @@
   }
   // Interactive routing on boards. First click starts a session on the net under the cursor;
   // each click anchors, Ctrl+click auto-completes, Escape or right-click commits as one undo step.
+  function beginRouteSession(routeTool, board, defsObj, opts){
+    const S = globalThis.WaffleSlots;
+    if(!S?.beginGesture) throw Error("WaffleSlots is unavailable for pcb.route.");
+    const g = S.beginGesture(
+      "pcb.route",
+      {tool: routeTool, net: opts.net, layer: opts.layer, start: opts.start},
+      {context: {board, defs: defsObj, options: opts}}
+    );
+    const session = {
+      move: pt => g.move(pt),
+      commit: () => g.commit().result,
+      cancel: () => g.cancel(),
+      key: ev => g.key(ev),
+      click: (...a) => g.hasAction("click") ? g.action("click", ...a) : {done: false},
+      get state() { return g.state || {}; },
+      get overBudgetFrames() { return g.overBudgetFrames; },
+    };
+    for(const fn of ["back","switchLayer","addVia","complete","cycleMode","cycleCorner",
+      "toggleBend","toggleAutoShrink","cycleTransition","nextWidth","nextVia","setWidth","setVia",
+      "setArcRadius","setMode","setCorner","setTransition","setAutoShrink","presets"]){
+      if(g.hasAction(fn)) session[fn] = (...a) => g.action(fn, ...a);
+    }
+    return session;
+  }
   function routerClick(p){
     if(!routeSession){
-      const at=routeStart(p),o={net:at.net,layer,start:at.point,revision,project,...routePrefs,...WaffleRouteFeel.routeOptions(routePrefs.corner,routePrefs.mode)};
+      const at=routeStart(p),o={net:at.net,layer,start:at.point,revision,project,...routePrefs,...(globalThis.WaffleRouteFeel?WaffleRouteFeel.routeOptions(routePrefs.corner,routePrefs.mode):{})};
       if(routeFromNet&&!routeFromNet.includes(at.net)){info("Choose a pad or track of "+routeFromNet.join(" or ")+".");return;}
       if(routeCornerOverride)o.corner=routeCornerOverride;
       if(routeModeOverride)o.mode=routeModeOverride;
       if(routeWidthSet)o.width=routeWidth;
       try{
-        if(tool==="route-diffpair"){if(!globalThis.WaffleDiffPair)throw Error("Differential pair routing is unavailable in this build.");routeSession=WaffleDiffPair.begin(doc(),defs,o);}
-        else routeSession=WaffleRouter.begin(doc(),defs,o);
+        routeSession=beginRouteSession(tool,doc(),defs,o);
       }catch(e){routeSession=null;info(e.message);return;}
       routeCornerOverride=null;routeModeOverride=null;routePreview=routeSession.move(p);routeStatus();draw();return;
     }
@@ -1394,23 +1417,33 @@
     if(r?.done)finishRoute();else{routeStatus();draw();}
   }
   // Altium starts a route from the pad or track under the cursor (route-feel.js start).
-  function routeStart(p){return WaffleRouteFeel.start(p,{netAt,pointer,opts:lineOpts(),view,doc:doc(),defs});}
+  function routeStart(p){return globalThis.WaffleRouteFeel?WaffleRouteFeel.start(p,{netAt,pointer,opts:lineOpts(),view,doc:doc(),defs}):{net:"",point:p};}
+  function applyRoutePlan(board,plan,touched){
+    if(globalThis.WaffleRouter?.apply){WaffleRouter.apply(board,plan,touched);return;}
+    const rm=new Set(plan.remove||[]),mod=new Map((plan.modify||[]).map(m=>[m.id,m]));
+    if(rm.size)board.items=board.items.filter(i=>!rm.has(i.id));
+    if(mod.size)board.items=board.items.map(i=>mod.has(i.id)?{...i,...mod.get(i.id)}:i);
+    if(plan.add?.length)board.items.push(...plan.add);
+  }
   function finishRoute(){
     const s=routeSession;if(!s)return;const pre=routePreview;routeSession=null;routePreview=null;
     const st=s.state||{};if(st.mode)routePrefs.mode=st.mode;if(st.corner)routePrefs.corner=st.corner;
     const plan=s.commit();
     if(plan&&(plan.add?.length||plan.modify?.length||plan.remove?.length)){
       const touched=[];
-      if(!edit(()=>WaffleRouter.apply(doc(),plan,touched),undefined,touched))return;
+      if(!edit(()=>applyRoutePlan(doc(),plan,touched),undefined,touched))return;
       globalThis.WaffleRouteFeel?.committed(plan,pre);
       info((tool==="route-diffpair"?"Differential pair placed":"Track placed")+(plan.length?" · "+len(plan.length):""));
     }
     else draw();
   }
   function routerLayer(v){
-    const r=routeSession.switchLayer(v);
-    if(!r?.ok){info(r?.message||"Can't change layer here.");syncTools();return;}
-    layer=v;routePointer=null;info(r.message||"Layer "+v);syncTools();inspect();draw();
+    if(routeSession.switchLayer){
+      const r=routeSession.switchLayer(v);
+      if(!r?.ok){info(r?.message||"Can't change layer here.");syncTools();return;}
+      layer=v;routePointer=null;info(r.message||"Layer "+v);syncTools();inspect();draw();return;
+    }
+    layer=v;routePointer=null;info("Layer "+v);syncTools();inspect();draw();
   }
   function routeStatus(){if(routePreview&&globalThis.WaffleRouteFeel)info(WaffleRouteFeel.status(routePreview,len));}
   // Track tools pick tracks only (view.hit kinds), so a track running inside a footprint's
@@ -1439,7 +1472,7 @@
   }
   function prewarmRouter(){if(useRouter()){
     globalThis.WaffleLazy?.need?.("WaffleRouteSuggest").catch(()=>{});
-    if(!globalThis.WafflePower?.efficient?.())try{WaffleRouter.world(doc(),defs,{revision,project});}catch{}
+    if(!globalThis.WafflePower?.efficient?.()&&globalThis.WaffleRouter?.world)try{WaffleRouter.world(doc(),defs,{revision,project});}catch{}
   }}
   // Arm the real tool immediately. Only its first anchor is retained if the JS is still loading.
   function armRouter(){
@@ -1464,13 +1497,13 @@
   }
   function cycleConflict(step){
     if(!useRouter())return;
-    const ms=WaffleRouter.modes;
-    if(routeSession){routeSession.cycleMode(step);routePrefs.mode=routeSession.state?.mode;routePointer=null;}
+    const ms=globalThis.WaffleRouter?.modes||["walkaround","push","hug","stop","ignore"];
+    if(routeSession){routeSession.cycleMode?.(step);routePrefs.mode=routeSession.state?.mode??routePrefs.mode;routePointer=null;}
     else {
-      const cur=routeModeOverride||WaffleRouteFeel.routeOptions(routePrefs.corner,routePrefs.mode).mode||ms[0];
+      const cur=routeModeOverride||(globalThis.WaffleRouteFeel?WaffleRouteFeel.routeOptions(routePrefs.corner,routePrefs.mode).mode:null)||ms[0];
       routeModeOverride=routePrefs.mode=ms[(ms.indexOf(cur)+step+ms.length)%ms.length];
     }
-    info(WaffleRouter.modeNames?.[routePrefs.mode]||routePrefs.mode);draw();
+    info(globalThis.WaffleRouter?.modeNames?.[routePrefs.mode]||routePrefs.mode);draw();
   }
   let webPicker;
   async function openWebFiles(input){
@@ -2430,15 +2463,15 @@
       case "view-planning":if(!pcb())return;if(in3D(activePane))Waffle3D.close(activePane.stage);if(globalThis.WaffleStackup?.setPlanning){if(WaffleStackup.setPlanning(true)===false)info("Rigid-flex support is not loaded.");else{info("Board planning mode: regions and bend lines");draw();}}else info("Board planning mode arrives with rigid-flex support.");return;
       case "view-config":if(pcb()&&globalThis.WaffleViewConfig)WaffleViewConfig.toggle(viewConfigCtx);return;
       case "pan-hold":space=true;return;
-      case "route-bend":if(routeSession){routeSession.toggleBend();routePointer=null;draw();return;}reverseBend=!reverseBend;draw();return;
+      case "route-bend":if(routeSession){routeSession.toggleBend?.();routePointer=null;draw();return;}reverseBend=!reverseBend;draw();return;
       case "route-mode":{
-        if(useRouter()){const cs=WaffleRouter.corners;
-          if(routeSession){routeSession.cycleCorner(1);routePrefs.corner=routeSession.state?.corner;routePointer=null;}
+        if(useRouter()){const cs=globalThis.WaffleRouter?.corners||["45","45arc","90","90arc","any"];
+          if(routeSession){routeSession.cycleCorner?.(1);routePrefs.corner=routeSession.state?.corner??routePrefs.corner;routePointer=null;}
           else {
-            const corner=routeCornerOverride||WaffleRouteFeel.routeOptions(routePrefs.corner).corner||cs[0];
+            const corner=routeCornerOverride||(globalThis.WaffleRouteFeel?WaffleRouteFeel.routeOptions(routePrefs.corner).corner:null)||cs[0];
             routeCornerOverride=routePrefs.corner=cs[(cs.indexOf(corner)+1)%cs.length];
           }
-          info(WaffleRouter.cornerNames?.[routePrefs.corner]||routePrefs.corner);draw();return;}
+          info(globalThis.WaffleRouter?.cornerNames?.[routePrefs.corner]||routePrefs.corner);draw();return;}
         const modes=pcb()?["45","90","free"]:["90","45","free"];
         routeMode=modes[(modes.indexOf(routeMode||modes[0])+1)%modes.length];
         info(routeMode==="free"?"Free-angle routing":routeMode+"° routing");draw();return;}
@@ -2455,7 +2488,7 @@
       case "route-via-size":if(routeSession?.nextVia){routeSession.nextVia(param===-1?-1:1);routePointer=null;draw();}return;
       case "route-arc":if(routeSession&&globalThis.WaffleRouteFeel){info(WaffleRouteFeel.arcKey(routeSession,param));routePointer=null;draw();}return;
       case "route-back":
-        if(routeSession){if(!routeSession.back()){routeSession.cancel();routeSession=null;routePreview=null;}routePointer=null;const bl=routeSession?.state?.layer;if(bl&&bl!==layer){layer=bl;syncTools();inspect();}draw();return;}
+        if(routeSession){if(!routeSession.back?.()){routeSession.cancel();routeSession=null;routePreview=null;}routePointer=null;const bl=routeSession?.state?.layer;if(bl&&bl!==layer){layer=bl;syncTools();inspect();}draw();return;}
         if(routeStops.length){routeStops.pop();chain.length=routeStops.at(-1)||0;if(!chain.length)routeNet="";draw();}return;
       case "cursor-step":{
         pointer=pointerHere().map((v,n)=>A.snap(v+(n||!view.flipped?.()?1:-1)*param[n]*doc().grid,doc().grid));keyboardPoint=true;
