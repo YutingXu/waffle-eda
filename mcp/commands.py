@@ -124,7 +124,7 @@ COMMANDS = {
     "make_array": cmd("Make Row / Column at Pitch: place objects pitch apart along x or y.", "edit", ("smart-guides",),
                       dict(SEL, axis={"enum": ["x", "y"]}, pitch={"type": "number", "minimum": -1000, "maximum": 1000},
                            ref={"enum": ["origin", "center"]}, align=BOOL, include_locked=LOCKED), ["axis", "pitch"]),
-    "rotate": cmd("Rotate components about their origin (default 90 degrees counterclockwise; negative is clockwise).", "edit", ("pcb-edit",),
+    "rotate": cmd("Rotate components about their origin (default 90 degrees counterclockwise; negative is clockwise).", "edit", ("pcb-edit", "teardrops"),
                   dict(SEL, angle={"type": "number", "minimum": -360, "maximum": 360}, include_locked=LOCKED)),
     "mirror": cmd("Mirror schematic objects horizontally (x) or vertically (y); wires stay on the moved pins.", "edit", ("sch-place",),
                   dict(SEL, axis={"enum": ["x", "y"]}, pivot={"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}), ["axis"]),
@@ -153,7 +153,7 @@ COMMANDS = {
     "sync_sheet_entries": cmd("Synchronize Sheet Entries and Ports of a sheet symbol with its child sheet's ports.", "edit", (),
                               dict(document_id=DOC, id=S()), ["id"]),
     "edit_components": cmd("Edit one or more placed components (ref, value, x, y, angle, mirror, layer, link, dnp, parameters, refAt, valueAt). Refuses locked parts unless include_locked is true.",
-                           "edit", ("pcb-edit",),
+                           "edit", ("pcb-edit", "teardrops"),
                            dict(document_id=DOC, include_locked=LOCKED, changes={
                                "type": "array", "minItems": 1, "maxItems": 500,
                                "items": {
