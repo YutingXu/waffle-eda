@@ -754,12 +754,40 @@ globalThis.WaffleDiffPair = (() => {
         const q = [a[0] + u[0] * Math.max(0, pitch / 2 - half()), a[1] + u[1] * Math.max(0, pitch / 2 - half())];
         const vP = [q[0] + n[0] * l.side * pitch / 2, q[1] + n[1] * l.side * pitch / 2], vN = [q[0] - n[0] * l.side * pitch / 2, q[1] - n[1] * l.side * pitch / 2];
         const pOpts = {ignore:st.mode === "ignore", width:st.width, corner:st.corner, existingVias:st.vias, nextLayer:next};
-        const placedP = C.placeSpan(W, rules, idP, P, v, vP, spanP, u, pOpts);
-        const viaP = placedP.ok ? [{x:placedP.pos[0], y:placedP.pos[1], diameter:v.diameter, drill:v.drill, lo:spanP.lo, hi:spanP.hi, ...(placedP.parts ? {parts:placedP.parts} : {})}] : [];
-        const placedN = C.placeSpan(W, rules, idN, N, v, vN, spanN, u, {...pOpts, existingVias:[...st.vias, ...viaP]});
-        if (!placedP.ok || !placedN.ok || !C.spansClear(rules, [{net:P, span:spanP, placed:placedP}, {net:N, span:spanN, placed:placedN}], v, {ignore:st.mode === "ignore"})) {
-          if (st.undo.length > undoBefore) api.back();
-          return {ok:false, message:"No room for the pair's vias here."};
+        let placedP, placedN;
+        if (spanP.staggered || spanN.staggered) {
+          const dirs = C.staggerDirs(u, st.corner);
+          const pList = spanP.staggered ? dirs.map(d => C.placeSpan(W, rules, idP, P, v, vP, spanP, u, {...pOpts, dirs:[d]})) : [C.placeSpan(W, rules, idP, P, v, vP, spanP, u, pOpts)];
+          const nList = spanN.staggered ? dirs.map(d => C.placeSpan(W, rules, idN, N, v, vN, spanN, u, {...pOpts, dirs:[d]})) : [C.placeSpan(W, rules, idN, N, v, vN, spanN, u, pOpts)];
+          const pairFits = (pp, pn) => pp?.ok && pn?.ok && C.spansClear(rules, [{net:P, span:spanP, placed:pp}, {net:N, span:spanN, placed:pn}], v, {ignore:st.mode === "ignore"});
+          // Prefer placing both staggered vias in the same direction (zero skew, symmetric geometry).
+          if (spanP.staggered && spanN.staggered) {
+            for (let i = 0; i < dirs.length && !placedP; i++) if (pairFits(pList[i], nList[i])) { placedP = pList[i]; placedN = nList[i]; }
+            if (!placedP) {
+              const asym = [];
+              for (let i = 0; i < dirs.length; i++) if (pList[i]?.ok) for (let j = 0; j < dirs.length; j++) if (i !== j && nList[j]?.ok) {
+                const dot = dirs[i][0] * dirs[j][0] + dirs[i][1] * dirs[j][1];
+                asym.push([i, j, -dot, i + j]);
+              }
+              asym.sort((a, b) => a[2] - b[2] || a[3] - b[3]);
+              for (const [i, j] of asym) if (pairFits(pList[i], nList[j])) { placedP = pList[i]; placedN = nList[j]; break; }
+            }
+          } else {
+            for (let i = 0; i < pList.length && !placedP; i++) for (let j = 0; j < nList.length && !placedP; j++)
+              if (pairFits(pList[i], nList[j])) { placedP = pList[i]; placedN = nList[j]; }
+          }
+          if (!placedP) {
+            if (st.undo.length > undoBefore) api.back();
+            return {ok:false, message:"No room for the pair's vias here."};
+          }
+        } else {
+          placedP = C.placeSpan(W, rules, idP, P, v, vP, spanP, u, pOpts);
+          const viaP = placedP.ok ? [{x:placedP.pos[0], y:placedP.pos[1], diameter:v.diameter, drill:v.drill, lo:spanP.lo, hi:spanP.hi, ...(placedP.parts ? {parts:placedP.parts} : {})}] : [];
+          placedN = C.placeSpan(W, rules, idN, N, v, vN, spanN, u, {...pOpts, existingVias:[...st.vias, ...viaP]});
+          if (!placedP.ok || !placedN.ok || !C.spansClear(rules, [{net:P, span:spanP, placed:placedP}, {net:N, span:spanN, placed:placedN}], v, {ignore:st.mode === "ignore"})) {
+            if (st.undo.length > undoBefore) api.back();
+            return {ok:false, message:"No room for the pair's vias here."};
+          }
         }
         pushUndo(l);
         // The coupled section runs on to the via pair; each trace ends on its via.

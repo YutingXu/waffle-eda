@@ -463,6 +463,25 @@ test("staggered HDI diff-pair switchLayer resolves staggered microvias, bridge t
   assert.deepEqual(drc.violations, [], JSON.stringify(drc.violations));
   const conn = WaffleConnectivity.inspect(after, new Map());
   assert.equal(conn.airwires.length, 0); assert.equal(conn.shorts.length, 0);
+
+  // Joint symmetric stagger: an obstacle pad near P's +x stagger site causes BOTH P and N to step in the same clear direction (zero skew).
+  const bObs = {...board, items: [
+    ...board.items,
+    {id: "obs-p", kind: "pad", x: 12.6, y: 4.7, w: .35, h: .35, shape: "round", layer: "Inner 2", net: "OTHER"}
+  ]};
+  const sObs = DP.begin(bObs, new Map(), {net: "USB_P", layer: "Top", start: [5, 4.6], gap: .2, width: .15, project: p});
+  sObs.move([12, 5]); assert.ok(sObs.click().anchored);
+  const swObs = sObs.switchLayer("Inner 2");
+  assert.ok(swObs.ok, "joint stagger finds symmetric clear direction: " + swObs.message);
+  const obsPlan = sObs.commit();
+  const obsVias = obsPlan.add.filter(i => i.kind === "via");
+  const pv = obsVias.filter(v => v.net === "USB_P"), nv = obsVias.filter(v => v.net === "USB_N");
+  assert.equal(pv.length, 2); assert.equal(nv.length, 2);
+  const dpVec = [pv[1].x - pv[0].x, pv[1].y - pv[0].y], dnVec = [nv[1].x - nv[0].x, nv[1].y - nv[0].y];
+  assert.ok(Math.hypot(dpVec[0] - dnVec[0], dpVec[1] - dnVec[1]) < 1e-4, "P and N stagger symmetrically in the same direction: " + JSON.stringify([dpVec, dnVec]));
+  const obsAfter = {...bObs, items: [...bObs.items, ...obsPlan.add]};
+  const obsDrc = WaffleRules.drc(obsAfter, new Map(), WaffleRules.effective(obsAfter, p), {project: p, types: ["layerPairs", "hdiVias", "holeToHole", "clearance"]});
+  assert.deepEqual(obsDrc.violations, [], JSON.stringify(obsDrc.violations));
 });
 
 let failed = 0;

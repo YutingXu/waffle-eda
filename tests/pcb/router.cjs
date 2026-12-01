@@ -1122,6 +1122,50 @@ test("staggered HDI switchLayer avoids existing route vias, checks linkLayer rul
   const swDenied = sd.switchLayer("Inner 2");
   assert.equal(swDenied.ok, false, "refuses staggered bridge when linkLayer Inner 1 is denied");
   assert.match(swDenied.message, /Inner 1/);
+
+  // Repro: Top (5,10)->(8,10), switch to Inner 2, run to (8,11.5) and back to (8,10.65), switch to Top.
+  // Staggered part must respect hole-to-hole spacing against the route's own earlier vias (0 holeToHole DRC).
+  const bH2H = makeBoard([{id:"h2h", name:"H2H", type:"holeToHole", enabled:true, scope:WaffleDesignQueryRecord.selector("all"), gap:0.254}]);
+  bH2H.items = [{id:"p0", kind:"pad", x:5, y:10, w:.5, h:.5, shape:"round", layer:"Top", net:"SIG"}];
+  const sH2H = R.begin(bH2H, new Map(), {net:"SIG", layer:"Top", start:[5, 10], mode:"walkaround"});
+  sH2H.move([8, 10]); sH2H.click();
+  assert.ok(sH2H.switchLayer("Inner 2").ok);
+  sH2H.move([8, 11.5]); sH2H.click();
+  sH2H.move([8, 10.65]); sH2H.click();
+  const swBackTop = sH2H.switchLayer("Top");
+  assert.ok(swBackTop.ok, swBackTop.message);
+  sH2H.move([12, 10.65]); sH2H.click();
+  const h2hPlan = sH2H.commit();
+  const h2hAfter = {...bH2H, items:[...bH2H.items, ...h2hPlan.add]};
+  const h2hDrc = WaffleRules.drc(h2hAfter, new Map(), WaffleRules.effective(h2hAfter), {types:["holeToHole", "hdiVias"]});
+  assert.deepEqual(h2hDrc.violations, [], "0 holeToHole/hdiVias violations: " + JSON.stringify(h2hDrc.violations));
+
+  // Pre-existing same-net board via near the forward stagger site forces a clear stagger direction.
+  const bSameNet = makeBoard([{id:"h2h", name:"H2H", type:"holeToHole", enabled:true, scope:WaffleDesignQueryRecord.selector("all"), gap:0.254}]);
+  bSameNet.items = [
+    {id:"p0", kind:"pad", x:5, y:10, w:.5, h:.5, shape:"round", layer:"Top", net:"SIG"},
+    {id:"v-exist", kind:"via", x:8.354, y:10, diameter:.25, drill:.1, fromLayer:"Inner 1", toLayer:"Inner 2", microvia:true, ipc4761:"VII", layer:"Multi", net:"SIG"}
+  ];
+  const sSameNet = R.begin(bSameNet, new Map(), {net:"SIG", layer:"Top", start:[5, 10], mode:"walkaround"});
+  sSameNet.move([8, 10]); sSameNet.click();
+  assert.ok(sSameNet.switchLayer("Inner 2").ok);
+  const snAfter = {...bSameNet, items:[...bSameNet.items, ...sSameNet.commit().add]};
+  const snDrc = WaffleRules.drc(snAfter, new Map(), WaffleRules.effective(snAfter), {types:["holeToHole"]});
+  assert.deepEqual(snDrc.violations, [], "stagger avoids same-net board via hole-to-hole: " + JSON.stringify(snDrc.violations));
+
+  // Non-HDI 4-layer board: too-close via refuses immediately instead of backing off along the leg.
+  const b4 = {
+    kind:"pcb", name:"NonHDI4", id:"nh4", outline:[[-5, -10], [30, -10], [30, 10], [-5, 10]],
+    stackup:{version:1, layers:WaffleStackup.preset("4").layers, drillPairs:[]},
+    items:[{id:"p0", kind:"pad", x:0, y:0, w:1, h:1, shape:"round", layer:"Top", net:"SIG"}]
+  };
+  const s4 = R.begin(b4, new Map(), {net:"SIG", layer:"Top", start:[0, 0], mode:"walkaround"});
+  s4.move([5, 0]); s4.click();
+  assert.ok(s4.switchLayer("Bottom").ok);
+  s4.move([5.4, 0]); s4.click();
+  const sw4 = s4.switchLayer("Inner 1");
+  assert.equal(sw4.ok, false, "non-HDI board refuses via too close to previous route via");
+  assert.match(sw4.message, /Too close to another via/);
 });
 
 let failed = 0;

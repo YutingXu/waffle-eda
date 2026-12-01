@@ -378,7 +378,7 @@ globalThis.WaffleRouteSuggestEngine = (() => {
     };
     const viaOK = (a, b, cell) => {
       const s = spanFor(a, b), N = G.N;
-      if (!viaRule.legal && !C.viaFitsSpan(rules, net, via, q.from, s.sp)) return false;
+      if (!viaRule.legal && (!C.viaFitsSpan(rules, net, via, q.from, s.sp) || (q.pair && !C.viaFitsSpan(rules, q.pair.partner, via, q.from, s.sp)))) return false;
       for (let l = 0; l < G.L; l++) if (s.inSpan[l] && !G.viaFree[l * N + cell]) return false;
       return true;
     };
@@ -423,6 +423,7 @@ globalThis.WaffleRouteSuggestEngine = (() => {
             const dirHint = nextP && dist(nextP, at) > 1e-6 ? [nextP[0] - at[0], nextP[1] - at[1]] : prevP ? [at[0] - prevP[0], at[1] - prevP[1]] : [1, 0];
             const placed = C.placeSpan(W, rules, netId, net, via, at, sp, dirHint, {ignore: false, width: widths[l], widthOverride: false, existingVias: vout, corner, nextLayer: layers[l]});
             if (!placed.ok) { auditMiss = placed.legalSize ? "via placement" : "via rules"; return null; }
+            if (q.pair && !C.viaFitsSpan(rules, q.pair.partner, via, placed.pos, {...sp, ...(placed.parts ? {parts: placed.parts} : {})})) { auditMiss = "via rules"; return null; }
             cur.points[cur.points.length - 1] = placed.pos;
             vout.push({x: placed.pos[0], y: placed.pos[1], diameter: via.diameter, drill: via.drill, ...(sp.fromLayer ? {fromLayer: sp.fromLayer, toLayer: sp.toLayer} : {}),
               ...(placed.parts ? {parts: placed.parts} : sp.parts ? {parts: sp.parts} : {}), ...(sp.extra ? {extra: sp.extra} : {})});

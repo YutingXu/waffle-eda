@@ -386,6 +386,21 @@ test("staggered HDI route suggestions emit staggered microvias + Inner 1 bridge 
   assert.equal(conn.airwires.length, 0); assert.equal(conn.shorts.length, 0);
 });
 
+test("pair suggestions reject via transitions that violate partner-net via rules", () => {
+  const d = A.sheet("pcb", "PairViaRule"); d.outline = [[0, 0], [40, 0], [40, 30], [0, 30]];
+  const pad = (id, x, y, net, layer) => ({id, kind: "pad", x, y, w: 0.5, h: 0.5, shape: "rect", layer, net});
+  d.items.push(
+    pad("p1", 5, 14.6, "D_P", "Top"), pad("n1", 5, 15.4, "D_N", "Top"),
+    pad("p2", 35, 14.6, "D_P", "Bottom"), pad("n2", 35, 15.4, "D_N", "Bottom")
+  );
+  // Make default via illegal for partner D_N (requiring hole >= 2 mm, larger than default 0.6 mm diameter).
+  const rs = WaffleRules.create();
+  rs.list.unshift({id: "dn-via", name: "DN Via", type: "viaStyle", enabled: true, priority: 1, scope: WaffleDesignQueryRecord.create('via in net "D_N"'), holeMin: 2.0, holePreferred: 2.0, holeMax: 2.5, diameterMin: 2.6, diameterPreferred: 2.6, diameterMax: 3.0});
+  d.rules = WaffleRules.normalize(rs);
+  const r = E.suggest(d, new Map(), {net: "D_P", from: [5, 14.6], to: [35, 14.6], fromLayer: "Top", toLayer: "Bottom", pair: {partner: "D_N", from2: [5, 15.4], to2: [35, 15.4], gap: 0.3, width: 0.2}});
+  assert.equal(r.ok, false, "should refuse when partner net via fails viaFitsSpan");
+});
+
 globalThis.__testDone = (async () => {
   for (const [name, fn] of tests) {
     try { await fn(); console.log("ok   " + name); }

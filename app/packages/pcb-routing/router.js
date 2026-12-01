@@ -1959,8 +1959,8 @@ globalThis.WaffleRouter = (() => {
         const pts = leg.points;
         const dirFor = (list, q) => list.length >= 2 ? [q[0] - list[list.length - 2][0], q[1] - list[list.length - 2][1]]
           : st.cursor && dist(st.cursor, q) > 1e-6 ? [st.cursor[0] - q[0], st.cursor[1] - q[1]] : [1, 0];
-        const existingVias = back ? st.vias.slice(0, -1) : st.vias;
-        const placeOpts = {ignore:st.mode === "ignore", width:st.width, widthOverride:st.widthOverride, corner:st.corner, existingVias, nextLayer:next};
+        const placeOpts = {ignore:st.mode === "ignore", width:st.width, widthOverride:st.widthOverride, corner:st.corner,
+          ...(span.staggered ? {existingVias:st.vias, nextLayer:next} : {})};
         // Back off along the anchored leg until the via (and any staggered steps) clears every layer it spans.
         let pos = at, cut = null, placed = placeSpan(W, rules, netId, net, v, at, span, dirFor(pts, at), placeOpts);
         let legalSize = placed.legalSize, deniedLayer = placed.deniedLayer, deniedLinkLayer = placed.deniedLinkLayer, tooClose = placed.tooClose;
@@ -1999,7 +1999,8 @@ globalThis.WaffleRouter = (() => {
         }
         const end = placed.end;
         if (!rules.allowsLayer(net, next, end)) { restoreState(saved); return {ok:false, message:layerDenial(next)}; }
-        if (viaTooClose(st.vias, checkParts, v.diameter)) { restoreState(saved); return {ok:false, message:"Too close to another via of this route."}; }
+        const hGap = holeGapFor(rules, net), bVias = st.mode === "ignore" ? null : sameNetBoardVias(W, net);
+        if (viaTooClose(st.vias, checkParts, v.diameter, {baseDrill:v.drill, holeGap:hGap, span, boardVias:bVias})) { restoreState(saved); return {ok:false, message:"Too close to another via of this route."}; }
         if (cut) leg.points = cut;
         const moved = dist(at, pos);
         st.undo.push({legs:st.legs.length, points:leg.points.length, anchors:(leg.anchors || []).length, vias:st.vias.length, base:new Map(st.base), width:leg.width, layer:leg.layer, bend:st.bend});
@@ -2191,14 +2192,45 @@ globalThis.WaffleRouter = (() => {
     if (base === "any" && len > 1e-9 && sorted.every(d => d[0] * u[0] + d[1] * u[1] < 1 - 1e-6)) sorted.unshift(u);
     return sorted;
   }
-  function viaTooClose(existing, parts, baseDia) {
-    if (!existing?.length) return false;
+  function holeGapFor(rules, net) {
+    const hh = rules.ask?.(["holeToHole"], {net});
+    return finite(hh?.gap) && hh.gap >= 0 ? hh.gap : 0;
+  }
+  function sameNetBoardVias(W, net) {
+    const items = W?.board?.items;
+    if (!items?.length) return null;
+    const out = [];
+    for (const i of items) {
+      if (i.kind !== "via" || !(i.drill > 0) || (i.net || "") !== (net || "")) continue;
+      const a = layerIndex(i.fromLayer ?? "Top"), b = layerIndex(i.toLayer ?? "Bottom");
+      out.push({x:i.x, y:i.y, drill:i.drill, lo:Math.min(a, b), hi:Math.max(a, b)});
+    }
+    return out.length ? out : null;
+  }
+  function viaTooClose(existing, parts, baseDia, opt = {}) {
+    const baseDrill = opt.baseDrill || 0, holeGap = opt.holeGap || 0, span = opt.span || null, boardVias = opt.boardVias || null;
+    if (!existing?.length && !(holeGap > 0 && boardVias?.length)) return false;
     for (const rp of parts) {
-      const rx = rp.x, ry = rp.y, rd = rp.extra?.diameter ?? baseDia;
-      for (const o of existing) for (const op of o.parts || [o]) {
-        const ox = finite(op.x) ? op.x : o.x, oy = finite(op.y) ? op.y : o.y;
-        const od = op.extra?.diameter ?? o.diameter;
-        if (Math.hypot(rx - ox, ry - oy) < Math.max(od, rd)) return true;
+      const rx = rp.x, ry = rp.y, rd = rp.extra?.diameter ?? baseDia, rdl = rp.extra?.drill ?? baseDrill;
+      const [rlo, rhi] = span ? partInterval(rp, span) : [rp.lo ?? 0, rp.hi ?? 127];
+      if (existing?.length) {
+        for (const o of existing) for (const op of o.parts || [o]) {
+          const ox = finite(op.x) ? op.x : o.x, oy = finite(op.y) ? op.y : o.y;
+          const od = op.extra?.diameter ?? o.diameter, odl = op.extra?.drill ?? o.drill ?? 0;
+          const d = Math.hypot(rx - ox, ry - oy);
+          if (d < Math.max(od, rd)) return true;
+          if (holeGap > 0) {
+            const [olo, ohi] = partInterval(op, o);
+            if (rlo <= ohi && olo <= rhi && d < holeGap + (rdl + odl) / 2 - 1e-9) return true;
+          }
+        }
+      }
+      if (holeGap > 0 && boardVias?.length) {
+        for (const bv of boardVias) {
+          if (rlo > bv.hi || bv.lo > rhi) continue;
+          const d = Math.hypot(rx - bv.x, ry - bv.y);
+          if (d < holeGap + (rdl + bv.drill) / 2 - 1e-9) return true;
+        }
       }
     }
     return false;
@@ -2260,6 +2292,8 @@ globalThis.WaffleRouter = (() => {
   // (or the closest clear octilinear direction) with connecting intermediate-layer copper segments.
   function placeSpan(W, rules, netId, net, v, at, span, dirHint, opt = {}) {
     const q0 = [round6(at[0]), round6(at[1])];
+    const holeGap = holeGapFor(rules, net);
+    const boardVias = !opt.ignore && holeGap > 0 && (span.staggered || opt.existingVias != null) ? sameNetBoardVias(W, net) : null;
     if (!span.staggered) {
       if (!viaFitsSpan(rules, net, v, q0, span)) return {ok:false, legalSize:false};
       if (!opt.ignore) {
@@ -2270,14 +2304,13 @@ globalThis.WaffleRouter = (() => {
       }
       if (opt.nextLayer && !rules.allowsLayer(net, opt.nextLayer, q0)) return {ok:false, legalSize:true, deniedLayer:true};
       const checkParts = (span.parts || [span]).map(p => ({...p, x:q0[0], y:q0[1]}));
-      if (viaTooClose(opt.existingVias, checkParts, v.diameter)) return {ok:false, legalSize:true, tooClose:true};
+      if (viaTooClose(opt.existingVias, checkParts, v.diameter, {baseDrill:v.drill, holeGap, span, boardVias})) return {ok:false, legalSize:true, tooClose:true};
       return {ok:true, legalSize:true, pos:q0, end:q0, parts:span.parts, links:[]};
     }
-    const hh = rules.ask?.(["holeToHole"], {net}), hv = rules.ask?.(["hdiVias"], {net});
+    const hv = rules.ask?.(["hdiVias"], {net});
     const minStagger = finite(hv?.minStagger) && hv.minStagger > 0 ? hv.minStagger : 0.25;
-    const holeGap = finite(hh?.gap) && hh.gap >= 0 ? hh.gap : 0;
     const basePitch = Math.max(span.staggerPitch || 0, minStagger);
-    const dirs = staggerDirs(dirHint, opt.corner);
+    const dirs = opt.dirs || staggerDirs(dirHint, opt.corner);
     let anyLegalSize = false, anyClear = false, deniedLayer = false, deniedLinkLayer = null, anyLinkDenied = false;
     for (const dir of dirs) {
       const resolved = [], links = [];
@@ -2329,7 +2362,7 @@ globalThis.WaffleRouter = (() => {
       }
       anyClear = true;
       if (opt.nextLayer && !rules.allowsLayer(net, opt.nextLayer, curPos)) { deniedLayer = true; continue; }
-      if (viaTooClose(opt.existingVias, resolved, v.diameter)) continue;
+      if (viaTooClose(opt.existingVias, resolved, v.diameter, {baseDrill:v.drill, holeGap, span, boardVias})) continue;
       return {ok:true, legalSize:true, pos:q0, end:curPos, parts:resolved, links};
     }
     return {ok:false, legalSize:anyLegalSize, deniedLayer:(anyClear || anyLinkDenied) && deniedLayer, ...(deniedLinkLayer ? {deniedLinkLayer} : {}), tooClose:anyClear && !deniedLayer};
@@ -2597,17 +2630,24 @@ globalThis.WaffleRouter = (() => {
           if (!placed.ok) return {ok:false, status:placed.legalSize ? "No room for via placement." : "No legal via dimensions at this layer change."};
           vias.push({x:placed.pos[0], y:placed.pos[1], diameter:via.diameter, drill:via.drill, ...sp.fromLayer ? {fromLayer:sp.fromLayer, toLayer:sp.toLayer} : {}, ...(placed.parts ? {parts:placed.parts} : sp.parts ? {parts:sp.parts} : {}), ...sp.extra ? {extra:sp.extra} : {}});
           for (const lk of placed.links) legs.push(lk);
-          cur = {l, points:[placed.end]}; legs.push(cur);
+          cur = {l, points:[placed.end], ...(sp.staggered && dist(placed.end, q) > 1e-6 ? {staggerFrom:q, staggerDist:dist(placed.end, q)} : {})}; legs.push(cur);
         }
         else { cur = {l, points:[p]}; legs.push(cur); }
         continue;
+      }
+      // After a staggered layer change, drop intermediate grid cells behind or within one pitch of the
+      // stagger origin when the leg continues further, so it does not backtrack to the pre-stagger cell.
+      if (cur.staggerFrom && cur.points.length === 1 && si + 1 < states.length && Math.floor(states[si + 1] / N) === l) {
+        const dp = dist(p, cur.staggerFrom);
+        if (dp < cur.staggerDist - 1e-6 || dp < pitch - 1e-6) continue;
       }
       cur.points.push(p);
     }
     // Exact terminals replace the snapped cell centres.
     const base = baseCorner(o.corner || "45");
-    const first = legs[0], last = legs[legs.length - 1];
-    if (first.points.length === 1 && legs.length === 1) first.points = connector([from[0], from[1]], [to[0], to[1]], base, false);
+    const mainLegs = legs.filter(l => !l.fixed);
+    const first = mainLegs[0], last = mainLegs[mainLegs.length - 1];
+    if (first.points.length === 1 && mainLegs.length === 1) first.points = connector([from[0], from[1]], [to[0], to[1]], base, false);
     else {
       first.points = [...connector([from[0], from[1]], first.points[1] || first.points[0], base, false), ...first.points.slice(2)];
       const n = last.points.length;
@@ -2616,19 +2656,21 @@ globalThis.WaffleRouter = (() => {
     const out = [];
     for (const leg of legs) {
       if (simplify(leg.points).length < 2) continue;
-      if (leg.fixed) { out.push({layer:leg.layer, points:simplify(leg.points), width:leg.width}); continue; }
+      if (leg.fixed) { out.push({layer:leg.layer, points:simplify(leg.points), width:leg.width, fixed:true}); continue; }
       const c = ctxs[leg.l]; c.deadline = now() + 30;
       let pts = simplify(leg.points);
       pts = optimize(c, pts, base, 400);
       out.push({layer:layers[leg.l], points:pts});
     }
-    // Validate exactly.
+    // Validate exactly: only the route's first exit from `from` and final entry to `to` may graze terminal pads.
+    const outMain = out.filter(l => !l.fixed), firstOut = outMain[0], lastOut = outMain[outMain.length - 1];
     for (const leg of out) {
       const idx = layers.indexOf(leg.layer);
       const c = idx >= 0 ? ctxs[idx] : makeContext(W, rules, {layer:leg.layer, hw:(leg.width ?? width) / 2, net:netId, netName:net, base, dirs:8});
       const hit = pathHit(c, leg.points, true);
-      if (hit && !(hit.seg === 0 || hit.seg === leg.points.length - 2)) return {ok:false, status:"violation", legs:out};
+      if (hit && !((leg === firstOut && hit.seg === 0) || (leg === lastOut && hit.seg === leg.points.length - 2))) return {ok:false, status:"violation", legs:out};
     }
+    for (const leg of out) delete leg.fixed;
     return {ok:true, legs:out, vias, width, expanded, pitch};
   }
 
@@ -3082,7 +3124,7 @@ globalThis.WaffleRouter = (() => {
 
   const core = {routeHeap, viaFitsSpan, layerIndex, layerName, rulesFor, worldFor, buildWorld, makeContext, walkaround, optimize, shove, connector, fillet, simplify, pathLength,
     pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, crossesCopper, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear,
-    hdiRuleHints, placeSpan, viaItems, partInterval, viaTooClose, previewVias, spansClear,
+    hdiRuleHints, staggerDirs, placeSpan, viaItems, partInterval, viaTooClose, previewVias, spansClear,
     boundaries, insideOutline, isOctilinear, round6, trackPoints, NONET, MODES, CORNERS, MODE_NAMES, CORNER_NAMES};
   return Object.freeze({begin, route, gloss, retrace, presets, apply, invalidate, updateWorld, world:worldFor, takeDragWorld, check, copperLayers, dragSession, tabs,
     modes:MODES.slice(), corners:CORNERS.slice(), modeNames:MODE_NAMES, cornerNames:CORNER_NAMES, dragStatusNames:DRAG_STATUS, core});

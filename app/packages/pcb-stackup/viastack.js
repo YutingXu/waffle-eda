@@ -583,7 +583,6 @@ globalThis.WaffleViaStack = (() => {
       const out = {};
       if (s.lo > 0 || s.hi < last) {out.fromLayer = keys[s.lo]; out.toLayer = keys[s.hi];}
       if (s.laser) out.extra = {diameter:c.microvia.diameter, drill:c.microvia.drill, microvia:true, ...(c.microvia.ipc4761 !== "none" ? {ipc4761:c.microvia.ipc4761} : {})};
-      else if (list.some(x => x.laser)) out.extra = {microvia:false};
       return out;
     };
     const lo = Math.min(...list.map(s => s.lo)), hi = Math.max(...list.map(s => s.hi));

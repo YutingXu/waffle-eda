@@ -250,7 +250,9 @@ const uvia = (id, x, y, from, to, extra = {}) => via(id, x, y, {diameter: .25, d
     const mPlan = sm.commit();
     const mVias = mPlan.add.filter(i => i.kind === "via");
     assert.deepEqual(mVias.map(v => v.fromLayer + "-" + v.toLayer), ["Inner 2-Inner 3", "Inner 3-Inner 4", "Inner 4-Inner 5"]);
-    assert.ok(mVias[0].microvia && mVias[1].microvia && !mVias[2].microvia);
+    assert.ok(mVias[0].microvia && mVias[1].microvia && !mVias[2].microvia && !("microvia" in mVias[2]));
+    const mixSpan = H.routeSpan(bm, "Inner 2", "Inner 5", mdefs);
+    assert.equal(mixSpan.parts[2].extra, undefined, "mechanical part of mixed chain keeps clean saved fields");
     assert.ok(Math.hypot(mVias[1].x - mVias[0].x, mVias[1].y - mVias[0].y) >= 0.374 - 1e-6);
     assert.equal(mVias[2].x, mVias[1].x); assert.equal(mVias[2].y, mVias[1].y);
     const mBoard = {...bm, items: [...bm.items, ...mPlan.add]};
