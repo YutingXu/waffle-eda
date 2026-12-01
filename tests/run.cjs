@@ -119,6 +119,12 @@ test("diagonal routing has one diagonal and one orthogonal leg in every quadrant
   }
 });
 
+test("Format Equivalency gates: IPC-2581, Gerber X2, BOM and known-failure limits (tests/e2e/test-gates.cjs)", () => {
+  const r = spawnSync(process.execPath, [path.join(__dirname, "e2e/test-gates.cjs")], {encoding: "utf8", env: {...process.env, WAFFLE_PYTHON: python}});
+  if (r.error) throw r.error;
+  assert.equal(r.status, 0, (r.stderr || r.stdout).trim().split("\n").slice(-12).join("\n"));
+});
+
 function sourceFixture(file,sha) {
   const bytes = fs.readFileSync(path.join(fixtures,file));
   const found = crypto.createHash("sha1").update("blob "+bytes.length+"\0").update(bytes).digest("hex");

@@ -111,6 +111,20 @@ function readObjects(text) {
   assert.equal(free.attrs[".P"], undefined, "a free pad has no designator");
 }
 
+// ---- Unnumbered pads: .C only, never .P with an empty pin (spec 2024.05 §5.6.14) ----
+{
+  const p = AtriumParts.example(), pcb = p.documents[1];
+  const part = pcb.items.find(i => i.kind === "part" && i.ref && p.library.find(d => d.id === i.def)?.footprint?.pads?.length);
+  const def = p.library.find(d => d.id === part.def), first = def.footprint.pads[0];
+  for (const number of ["", "  "]) def.footprint.pads.push({...first, id: "tab" + def.footprint.pads.length, number, x: first.x + 4 + def.footprint.pads.length});
+  const out = F.build(p, pcb, {date});
+  allPass(out, "unnumbered pads");
+  for (const f of plotted(out)) assert.doesNotMatch(f.content, /%TO\.P,[^,*%]*,(?:,[^*%]*)?\*%|%TO\.P,[^,*%]*\*%/, f.name + " has a .P without a pin");
+  const g = readObjects(file(out, ".GTL")), mine = g.flashes.filter(f => f.attrs[".C"]?.[0] === part.ref);
+  assert.equal(mine.filter(f => !f.attrs[".P"]).length, 2, "both unnumbered pads carry .C and no .P");
+  assert.ok(mine.filter(f => f.attrs[".P"]).every(f => f.attrs[".P"][1]), "numbered pads keep their pin");
+}
+
 // ---- FileFunction from the layer stack: stored 6-layer, derived, rigid-flex -------
 {
   const p = A.project("Six", AtriumParts.catalogue), pcb = p.documents.find(d => d.kind === "pcb");
