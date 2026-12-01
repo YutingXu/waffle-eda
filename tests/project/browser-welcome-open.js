@@ -9,6 +9,15 @@ module.exports=async function welcomeOpen(browser){
   const errors=[];page.on("pageerror",e=>errors.push(e.message));
   const welcome=()=>page.evaluate(()=>!!document.querySelector("dialog.sp-dialog[open]"));
   const action=name=>page.locator(`dialog.sp-dialog[open] [data-start-action="${name}"]`);
+  // Surface motion holds a dialog's close event until its exit animation ends, and the Start Page
+  // and Help walkthrough tear down in their close handlers. Checks that depend on a close wait for
+  // that event; checks that expect no close wait for every dialog's motion to finish.
+  const armClose=dialog=>dialog.evaluate(d=>{globalThis.__dialogClosed=new Promise(r=>d.addEventListener("close",r,{once:true}));});
+  const closed=()=>page.evaluate(()=>globalThis.__dialogClosed);
+  const dialogsSettled=()=>page.evaluate(async()=>{
+    await Promise.all([...document.querySelectorAll("dialog")].flatMap(d=>d.getAnimations()).map(a=>a.finished.catch(()=>{})));
+    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+  });
   try{
     await page.goto(pathToFileURL(path.join(__dirname,"../../app/index.html")).href);
     await action("import").waitFor();
@@ -82,11 +91,24 @@ module.exports=async function welcomeOpen(browser){
     await finish.waitFor();
     assert.equal(await setup.getByRole("navigation", {name:"Start",exact:true}).count(), 0,
       "Help opens setup without project navigation");
+    // Count the settings listeners the walkthrough registers, so closing it can be checked to
+    // release every one of them.
+    await page.evaluate(() => {
+      const prefs = globalThis.__realPrefs = WafflePrefs, live = globalThis.__walkthroughListeners = new Set();
+      globalThis.WafflePrefs = Object.freeze({...prefs, on(...args) {
+        const off = prefs.on(...args);
+        if (!/onboarding-compat\/welcome\.js/.test(new Error().stack)) return off;
+        const token = {}; live.add(token);
+        return () => { live.delete(token); return off(); };
+      }});
+    });
     await page.evaluate(() => WaffleNavHost.act("start-page"));
+    await armClose(setup);
     await action("customise").click();
     const startSetup = page.locator("dialog.sp-dialog[open] .wl-panel");
     await startSetup.waitFor({timeout:3000});
-    await setup.waitFor({state:"hidden"});
+    await closed();
+    assert.equal(await page.locator(".wl-panel").count(), 1, "closing the Help walkthrough keeps the Start Page panel");
     assert.equal(await startSetup.locator(".wl-head:focus").count(), 1, "setup focus follows the Start Page");
     await startSetup.getByRole("button", {name:"Finish setup",exact:true}).click();
     await startSetup.waitFor({state:"detached"});
@@ -95,25 +117,31 @@ module.exports=async function welcomeOpen(browser){
     // Overlap order 2: Start Page walkthrough open -> Help / native menu bar Customise Waffle.
     await action("customise").click();
     await startSetup.waitFor({timeout:3000});
+    await armClose(page.locator("dialog.sp-dialog[open]"));
     await page.evaluate(() => WaffleNavHost.act("customise-waffle"));
     await setup.waitFor({state:"visible", timeout:3000});
-    await page.locator("dialog.sp-dialog[open]").waitFor({state:"detached"});
-    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await closed();
     assert.equal(await welcome(), false, "opening Customise Waffle from Help closes Start Page");
     assert.equal(await page.locator("dialog[open]").count(), 1, "only the Help walkthrough dialog stays open");
     assert.equal(await page.locator(".wl-panel").count(), 1, "only one walkthrough panel stays mounted");
     assert.equal(await setup.locator(".wl-head:focus").count(), 1, "focus moves to the Help walkthrough after Start closes");
+    assert.equal(await page.evaluate(() => __walkthroughListeners.size), 1, "only the Help walkthrough keeps a settings listener");
 
     // Overlap order 3: Help walkthrough already open -> Help / native menu bar Customise Waffle again.
     await setup.getByRole("button", {name:"Finish setup",exact:true}).focus();
+    await setup.evaluate(d => { globalThis.__helpDialog = d; d.addEventListener("close", () => { d.__closedAgain = true; }, {once:true}); });
     await page.evaluate(() => WaffleNavHost.act("customise-waffle"));
-    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await dialogsSettled();
+    assert.equal(await page.evaluate(() => __helpDialog.open && !__helpDialog.__closedAgain), true, "re-invoking Customise Waffle reuses the open dialog");
     assert.equal(await page.locator("dialog[open]").count(), 1, "re-invoking Customise Waffle keeps a single open dialog");
     assert.equal(await page.locator(".wl-panel").count(), 1, "re-invoking Customise Waffle keeps a single mounted panel");
     assert.equal(await setup.locator(".wl-head:focus").count(), 1, "re-invoking Customise Waffle returns focus to the step heading");
+    await armClose(setup);
     await setup.getByRole("button", {name:"Finish setup",exact:true}).click();
-    await setup.waitFor({state:"hidden"});
+    await closed();
     assert.equal(await page.evaluate(() => WaffleWelcome.isMounted()), false, "closing the Help walkthrough cleans up its panel");
+    assert.equal(await page.evaluate(() => __walkthroughListeners.size), 0, "closing the walkthrough releases its settings listeners");
+    await page.evaluate(() => { globalThis.WafflePrefs = __realPrefs; });
     assert.equal(await welcome(),false,"closing setup returns to the project");
     assert.equal(await page.evaluate(() => WaffleNavHost.currentId()), documentId);
     assert.deepEqual(errors,[]);
