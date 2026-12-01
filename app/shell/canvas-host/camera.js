@@ -384,7 +384,7 @@ globalThis.WaffleCamera = (() => {
   }
 
   // ---------------------------------------------------------------- saved views
-  const VIEWS = "atrium.camera.views.v1";
+  const VIEWS = "waffle.camera.views.v1";
   function readViews() { try { const o = JSON.parse(globalThis.localStorage?.getItem(VIEWS) || "{}"); return o && typeof o === "object" ? o : {}; } catch { return {}; } }
   function writeViews(o) { try { globalThis.localStorage?.setItem(VIEWS, JSON.stringify(o)); } catch {} }
   const finite = c => c && [c.cx, c.cy, c.scale].every(Number.isFinite) && c.scale > 0;

@@ -157,7 +157,7 @@ globalThis.WaffleGroupSync = (() => {
     const salt = invite?.salt || T.newSalt(), key = invite?.roomKey || T.newRoomKey();
     let token;
     if (host) try {
-      const h = JSON.parse(G.localStorage?.getItem("atrium.collab.hostToken") || "null");
+      const h = JSON.parse(G.localStorage?.getItem("waffle.collab.hostToken") || "null");
       if (h?.relay === relay && typeof h.token === "string") token = h.token;
     } catch { /* no host invitation */ }
     let t, closed = false;

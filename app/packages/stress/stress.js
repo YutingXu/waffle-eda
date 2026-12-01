@@ -312,7 +312,7 @@ globalThis.WaffleStress = (() => {
   let H = null, dlg = null;
   function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
   const button = (text, act, cls, title) => globalThis.WaffleUI.nativeButton(text, act, cls, title);
-  const PREF = "atrium.stress.options";
+  const PREF = "waffle.stress.options";
   const loadPrefs = () => { try { return JSON.parse(globalThis.localStorage?.getItem(PREF) || "{}") || {}; } catch { return {}; } };
   const savePrefs = o => { try { globalThis.localStorage?.setItem(PREF, JSON.stringify(o)); } catch { /* private mode */ } };
   const fmtNum = (v, unit) => {

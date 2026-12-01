@@ -16,7 +16,7 @@
 // A part stores mirroring as `mirror: true` (a flip of the symbol's local X before its
 // rotation), which model.js honours in Waffle.world(), so pins, wires and nets follow.
 globalThis.WaffleSchPlace = (() => {
-  const KEY = "atrium-sch-place";
+  const KEY = "waffle-sch-place";
   let memory = {};
   function readPrefs() {
     try {const raw = globalThis.localStorage?.getItem(KEY); if (raw) return JSON.parse(raw) || {};} catch {}

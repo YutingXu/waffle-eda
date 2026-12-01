@@ -16,11 +16,11 @@ globalThis.WaffleCalculatorPanel = (() => {
   let current = "track_width", manual = {}, edits = {}, pinned = false, held, live, shown, manualPick = false;
   let formKey, formTarget, outputKey, boardRead, reviewed;
   try {
-    const prefs = JSON.parse(localStorage.getItem("atrium-calculators") || "{}");
+    const prefs = JSON.parse(localStorage.getItem("waffle-calculators") || "{}");
     if (specs.has(prefs.current)) current = prefs.current;
     if (prefs.values && typeof prefs.values === "object") manual = prefs.values;
   } catch { /* Optional workspace preferences. */ }
-  function save() { try { localStorage.setItem("atrium-calculators",JSON.stringify({current,values:manual})); } catch {} }
+  function save() { try { localStorage.setItem("waffle-calculators",JSON.stringify({current,values:manual})); } catch {} }
   function el(tag, text, cls, attrs = {}) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
   function notice(cls,tone,text,actions) {
     const n = el("div",null,"ui-notice " + cls,{"data-tone":tone});

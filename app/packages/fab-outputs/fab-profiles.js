@@ -11,10 +11,10 @@
 // pages and common practice at the time of writing, are rounded, and change
 // without notice. Always check the fab's current capabilities before ordering.
 //
-// User profiles are kept in localStorage ("atrium.fabProfiles.v1") and move
+// User profiles are kept in localStorage ("waffle.fabProfiles.v1") and move
 // between machines as .waffle-fab files: {format:"atrium-fab", version:1, profiles:[...]}.
 globalThis.WaffleFabProfiles = (() => {
-  const EPS = 1e-9, STORE = "atrium.fabProfiles.v1", DASH = " – ";
+  const EPS = 1e-9, STORE = "waffle.fabProfiles.v1", DASH = " – ";
   const plain = o => o !== null && typeof o === "object" && !Array.isArray(o);
   const finite = v => typeof v === "number" && Number.isFinite(v);
   const round = v => Math.round(v * 1e6) / 1e6 + 0;

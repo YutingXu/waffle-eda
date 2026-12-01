@@ -84,8 +84,9 @@ function walk(root) {
 function inventoryFrom(root) {
   const resolved = path.resolve(root || app);
   if (inventories.has(resolved)) return inventories.get(resolved);
-  const injected = resolved === app && globalThis.ATRIUM_APP_SOURCE_INVENTORY;
-  const built = injected ? new Map(globalThis.ATRIUM_APP_SOURCE_INVENTORY) : walk(resolved);
+  const rawInventory = globalThis.WAFFLE_APP_SOURCE_INVENTORY || globalThis.ATRIUM_APP_SOURCE_INVENTORY;
+  const injected = resolved === app && rawInventory;
+  const built = injected ? new Map(rawInventory) : walk(resolved);
   inventories.set(resolved, built);
   return built;
 }

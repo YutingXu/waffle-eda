@@ -182,7 +182,7 @@ globalThis.WaffleDRCView = (() => {
   const markerPublications = new Map(); // Render rows stay stable until the next publication.
   let hover = null;
   try {
-    const s = JSON.parse(globalThis.localStorage?.getItem("atrium-online-drc") || "null");
+    const s = JSON.parse(globalThis.localStorage?.getItem("waffle-online-drc") || "null");
     if (s) {enabled = s.enabled !== false; if (s.budget > 0) budget = s.budget;}
   } catch {}
   // A page whose board worker cannot start checks on the editor thread, as headless callers do.
@@ -345,7 +345,7 @@ globalThis.WaffleDRCView = (() => {
       s.extra?.F !== extrasFor(d) || s.waivers !== globalThis.WaffleDRCWaivers ||
       s.polygons !== globalThis.WafflePolygonPour || s.paths !== globalThis.WaffleReturnPath;
   }
-  function save() {try {globalThis.localStorage?.setItem("atrium-online-drc", JSON.stringify({enabled, budget}));} catch {}}
+  function save() {try {globalThis.localStorage?.setItem("waffle-online-drc", JSON.stringify({enabled, budget}));} catch {}}
 
   const checkingText = "Checking…";
   // A manual run can wait for scope data and derived copper. Only the latest

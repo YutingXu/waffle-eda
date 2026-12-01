@@ -362,7 +362,7 @@ globalThis.WaffleCrossProbe = (() => {
   }
   function setCrossSelect(on) {
     crossSelect = !!on;
-    try {globalThis.localStorage?.setItem("atrium-cross-select", crossSelect ? "1" : "0");} catch {}
+    try {globalThis.localStorage?.setItem("waffle-cross-select", crossSelect ? "1" : "0");} catch {}
     C.setChecked("cross-select", crossSelect);
     if (!crossSelect) {overrides.clear(); host?.invalidate();} else selectionChanged();
     host?.info(crossSelect ? "Cross Select Mode on: selections mirror between schematic and board." : "Cross Select Mode off.");

@@ -430,7 +430,7 @@ globalThis.WaffleVSCode = (() => {
     return {...r, id};
   }
   // Imported themes are listed in the dialog for switching back (names and source, 8 at most).
-  const RECENT = "atrium.vscode-themes";
+  const RECENT = "waffle.vscode-themes";
   function recent() { try { const v = JSON.parse(globalThis.localStorage?.getItem(RECENT) || "[]"); return Array.isArray(v) ? v.filter(x => x && typeof x.name === "string" && typeof x.json === "string") : []; } catch { return []; } }
   function remember(name, input) {
     if (EXAMPLES.some(e => e.name === name)) return;

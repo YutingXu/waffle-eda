@@ -19,7 +19,7 @@
 // Strings live in one table (STRINGS) and go through t(): WaffleI18n.t when it exists.
 globalThis.WaffleTutorial = (() => {
   const A = () => globalThis.Waffle;
-  const KEY = "atrium.tutorial.v1";   // start-page.js reads the same key for its Resume link
+  const KEY = "waffle.tutorial.v1";   // start-page.js reads the same key for its Resume link
 
   // ------------------------------------------------------------------ strings
   const STRINGS = {

@@ -1153,13 +1153,13 @@ globalThis.WaffleECO = (() => {
   const memoKey=(b,dir)=>b+"\u0000"+dir;
   function loadMemo(k){
     if(remembered.has(k))return remembered.get(k);
-    let s=new Set();try{s=new Set(JSON.parse(localStorage.getItem("atrium-eco-unticked:"+k)||"[]"));}catch{}
+    let s=new Set();try{s=new Set(JSON.parse(localStorage.getItem("waffle-eco-unticked:"+k)||"[]"));}catch{}
     remembered.set(k,s);return s;
   }
-  function saveMemo(k,s){remembered.set(k,s);try{localStorage.setItem("atrium-eco-unticked:"+k,JSON.stringify([...s].slice(-2000)));}catch{}}
+  function saveMemo(k,s){remembered.set(k,s);try{localStorage.setItem("waffle-eco-unticked:"+k,JSON.stringify([...s].slice(-2000)));}catch{}}
   // Dialog defaults remembered per user: "rooms" (a room per sheet), "arrange" (pack new parts inside the board).
-  const pref=(k,d)=>{try{const v=localStorage.getItem("atrium.eco."+k);return v==null?d:v==="1";}catch{return d;}};
-  const setPref=(k,v)=>{try{localStorage.setItem("atrium.eco."+k,v?"1":"0");}catch{}};
+  const pref=(k,d)=>{try{const v=localStorage.getItem("waffle.eco."+k);return v==null?d:v==="1";}catch{return d;}};
+  const setPref=(k,v)=>{try{localStorage.setItem("waffle.eco."+k,v?"1":"0");}catch{}};
   // "schematic.afterUpdatePcb": "show" (switch to the board and fit it) or "stay".
   function afterUpdate(){
     const k="schematic.afterUpdatePcb",P=globalThis.WafflePrefs;
@@ -1522,7 +1522,7 @@ globalThis.WaffleECO = (() => {
       const [rl,rb]=check("Create a room per sheet",roomsBox.checked);rb.disabled=!roomsAvailable;rb.onchange=()=>{roomsBox.checked=rb.checked;setPref("rooms",rb.checked);compare();};
       const [al,ab]=check("Arrange new parts inside the board",arrangeBox.checked);ab.onchange=()=>{arrangeBox.checked=ab.checked;setPref("arrange",ab.checked);};
       const hintWrap=node("div",null,"eco-set-actions");
-      hintWrap.append(button("Show the Grouping Hint Again",()=>{try{localStorage.removeItem("atrium.hint.ecoClusters");}catch{}say("The hint shows after the next update that adds parts.");},null,null,"secondary"));
+      hintWrap.append(button("Show the Grouping Hint Again",()=>{try{localStorage.removeItem("waffle.hint.ecoClusters");}catch{}say("The hint shows after the next update that adds parts.");},null,null,"secondary"));
       s2.append(rl,al,hintWrap);
       const base=baseOf(b),n=base?Object.keys(base).length:0;
       const s3=sec("Sync history",n?"Waffle remembers the last values both sides agreed on for "+n+" part"+(n===1?"":"s")+". It uses them to tell schematic edits from board edits and to spot conflicts.":"Nothing yet. After the first Execute, Waffle remembers the values both sides agreed on, to tell schematic edits from board edits.");

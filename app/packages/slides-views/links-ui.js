@@ -58,10 +58,15 @@ globalThis.WaffleLinksUI = (() => {
     inspector.querySelector(":scope > .intel-links")?.remove();
     inspector.append(details);
     const done = (...nodes) => { if (token !== version || !details.isConnected) return; body.append(...nodes.filter(Boolean)); body.removeAttribute("aria-busy"); };
-    if (!G.WaffleLinksDesktop) await G.WaffleLazy.need("WaffleLinksDesktop");
     if (selection.length > 1) return done(K.empty({text:"Select one object to see its links."}));
+    if (!G.WaffleLinkRecord) await G.WaffleLazy.need("WaffleLinkRecord");
     if (!id(project.id)) return done(K.empty({text:"Save the project to give its objects link addresses."}));
     if (subject && !id(subject)) return done(K.empty({text:"This object has no saved identity yet. It gets one when the project is saved."}));
+    if (!subject && Object.keys(project.links ?? {}).length === 0) {
+      return done(K.section("Links in this project", {quiet:true, level:4, actions:[K.count(0)]},
+        K.empty({text:"No stored links yet. Select an object and choose Add link."})));
+    }
+    if (!G.WaffleLinksDesktop) await G.WaffleLazy.need("WaffleLinksDesktop");
     try {
       if (subject) {
         const actions = [K.button("Copy link", {variant:"quiet", size:"sm", run:() => apply("copy-link", {objectId:subject}).catch(error => h.info(error.message))}),

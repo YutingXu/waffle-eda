@@ -2594,10 +2594,10 @@ globalThis.WaffleRules = (() => {
   function initialUnit(ctx){
     const u=typeof ctx?.units==="function"?ctx.units():ctx?.units??ctx?.project?.units;
     if(u==="mil"||u==="mm")return u;
-    try{const s=localStorage.getItem("atrium.rules.units");if(s==="mil"||s==="mm")return s;}catch{/* storage unavailable */}
+    try{const s=localStorage.getItem("waffle.rules.units");if(s==="mil"||s==="mm")return s;}catch{/* storage unavailable */}
     return "mm";
   }
-  function rememberUnit(u){try{localStorage.setItem("atrium.rules.units",u);}catch{/* storage unavailable */}}
+  function rememberUnit(u){try{localStorage.setItem("waffle.rules.units",u);}catch{/* storage unavailable */}}
   function unitToggle(get,set){
     const box=el("div",null,"rules-units ui-segmented");box.setAttribute("role","group");box.setAttribute("aria-label","Display units");
     const buttons=["mm","mil"].map(u=>button(u,()=>{set(u);paint();},"ui-segment"));
@@ -2683,7 +2683,7 @@ globalThis.WaffleRules = (() => {
     const maxTreeW=()=>Math.min(460,Math.max(180,Math.round((body.clientWidth||880)*0.45)));
     const clampTreeW=w=>Math.round(Math.max(180,Math.min(maxTreeW(),w)));
     let treeW=DEFAULT_TREE_W;
-    try{const saved=Number(localStorage.getItem("atrium.rules.treeWidth"));if(Number.isFinite(saved)&&saved>=180)treeW=clampTreeW(saved);}catch{/* storage unavailable */}
+    try{const saved=Number(localStorage.getItem("waffle.rules.treeWidth"));if(Number.isFinite(saved)&&saved>=180)treeW=clampTreeW(saved);}catch{/* storage unavailable */}
     const applyTreeW=w=>{treeW=clampTreeW(w);body.style.setProperty("--rules-tree-w",treeW+"px");splitter.setAttribute("aria-valuemin","180");splitter.setAttribute("aria-valuemax",String(maxTreeW()));splitter.setAttribute("aria-valuenow",String(treeW));};
     applyTreeW(treeW);
     splitter.addEventListener("pointerdown",e=>{
@@ -2692,10 +2692,10 @@ globalThis.WaffleRules = (() => {
       const startX=e.clientX,startW=nav.getBoundingClientRect().width||treeW;
       globalThis.WafflePointerDrag?.follow(splitter,e,{
         move:ev=>applyTreeW(startW+(ev.clientX-startX)),
-        end:()=>{splitter.classList.remove("is-dragging");try{localStorage.setItem("atrium.rules.treeWidth",String(treeW));}catch{}}
+        end:()=>{splitter.classList.remove("is-dragging");try{localStorage.setItem("waffle.rules.treeWidth",String(treeW));}catch{}}
       });
     });
-    splitter.addEventListener("dblclick",()=>{applyTreeW(DEFAULT_TREE_W);try{localStorage.setItem("atrium.rules.treeWidth",String(DEFAULT_TREE_W));}catch{}});
+    splitter.addEventListener("dblclick",()=>{applyTreeW(DEFAULT_TREE_W);try{localStorage.setItem("waffle.rules.treeWidth",String(DEFAULT_TREE_W));}catch{}});
     splitter.addEventListener("keydown",e=>{
       const step=e.shiftKey?32:16;
       if(e.key==="ArrowLeft"){e.preventDefault();applyTreeW(treeW-step);}
@@ -2703,7 +2703,7 @@ globalThis.WaffleRules = (() => {
       else if(e.key==="Home"){e.preventDefault();applyTreeW(180);}
       else if(e.key==="End"){e.preventDefault();applyTreeW(maxTreeW());}
       else return;
-      try{localStorage.setItem("atrium.rules.treeWidth",String(treeW));}catch{}
+      try{localStorage.setItem("waffle.rules.treeWidth",String(treeW));}catch{}
     });
     body.append(nav,splitter,pane);
     const feedback=el("p",null,"rules-feedback"),status=el("p",null,"rules-status"),footer=el("div",null,"work-actions ui-dialog-actions rules-footer");

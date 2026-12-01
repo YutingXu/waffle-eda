@@ -5,7 +5,7 @@
 // width outside the Width rule and never overrides the Routing Corners rule; every suggestion is
 // audited exactly after the habits have weighed it.
 //
-// Privacy: the profile lives in this browser's local storage, per user ("atrium.routing.habits")
+// Privacy: the profile lives in this browser's local storage, per user ("waffle.routing.habits")
 // or per project ("atrium.routing.habits@<project name>"). It is never written into the project
 // file unless exported, and never sent anywhere. Preferences › Route Suggestions shows it, resets
 // it and turns learning off (routing.habits).
@@ -22,7 +22,7 @@
 //   fanout                     {out, in} vias placed away from / towards the part's centre
 //   spacing                    {samples, extra} mean clearance beyond the rule (from the audit)
 globalThis.WaffleRouteHabits = (() => {
-  const FORMAT = "atrium-routing-habits", VERSION = 1, KEY = "atrium.routing.habits";
+  const FORMAT = "atrium-routing-habits", VERSION = 1, KEY = "waffle.routing.habits";
   const finite = v => typeof v === "number" && Number.isFinite(v);
   const r3 = v => Math.round(v * 1000) / 1000;
   const storage = (() => { try { return globalThis.localStorage || null; } catch { return null; } })();

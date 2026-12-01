@@ -10,7 +10,7 @@
 // Plain 1…9 stay free: 1, 2 and 3 are Altium's board planning, 2D and 3D view keys, and 2, 3 and 4
 // are routing keys. Memories hold object IDs per document and persist in this browser (bounded).
 globalThis.WaffleSelectionMemory = (() => {
-  const STORE = "atrium.selmem.v1", SLOTS = 9, MAX_IDS = 20000, MAX_DOCS = 64, TAP_MS = 400;
+  const STORE = "waffle.selmem.v1", SLOTS = 9, MAX_IDS = 20000, MAX_DOCS = 64, TAP_MS = 400;
   const host = () => globalThis.WaffleNavHost;
   let mem = load(), panel = null, lastTap = null;
 

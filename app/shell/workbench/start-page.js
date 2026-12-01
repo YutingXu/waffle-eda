@@ -40,10 +40,10 @@ globalThis.WaffleStartPage = (() => {
   const RETURNING = ["blank", "2l-100x80-jlc", "4l-impedance", "rigid-flex"];
   // Saved tutorial progress (the key tutorial.js writes), so the link can offer to resume.
   function tutorialProgress() {
-    try { const v = JSON.parse(globalThis.localStorage?.getItem("atrium.tutorial.v1") || "null"); return v?.v === 1 ? v : null; } catch { return null; }
+    try { const v = JSON.parse(globalThis.localStorage?.getItem("waffle.tutorial.v1") || "null"); return v?.v === 1 ? v : null; } catch { return null; }
   }
   // The walkthrough's saved state (welcome.js); none yet means it has never been shown.
-  const WELCOME = "atrium.welcome.v1";
+  const WELCOME = "waffle.welcome.v1";
   function welcomeState() {
     try { const s = JSON.parse(globalThis.localStorage?.getItem(WELCOME) || "null"); return s?.v === 1 ? s : null; } catch { return null; }
   }

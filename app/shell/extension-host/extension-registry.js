@@ -13,7 +13,7 @@ if (!globalThis.WaffleSHA256 && typeof require === "function") require("../../sh
 // It does not touch the extension sandbox: installed code runs exactly like any other
 // user-installed extension (own worker, CSP default-src 'none', permission grants).
 globalThis.WaffleExtensionRegistry = (() => {
-  const CONFIG = "atrium.extensions.registry", PROVENANCE = "atrium.extensions.registry.installed";
+  const CONFIG = "waffle.extensions.registry", PROVENANCE = "waffle.extensions.registry.installed";
   const FORMAT = "atrium-extension-index", VERSION = 1;
   const MAX_INDEX = 4e6, MAX_PACKAGE = 32e6, MAX_ENTRIES = 5000, MAX_PERMISSIONS = 32;
   const ID = /^[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)+$/i, SEMVER = /^\d+\.\d+\.\d+([-+][\w.-]+)?$/, HEX64 = /^[0-9a-f]{64}$/;

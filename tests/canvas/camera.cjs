@@ -95,7 +95,7 @@ const nativeEvent = (timeStamp, deltaY, options={}) => ({isTrusted:true, timeSta
   C.setPref("mouse.zoomAt", "pointer"); C.setPref("mouse.wheel", "zoom");
   assert.equal(C.setPref("mouse.zoomSpeed", 9), 3, "speed is clamped"); C.setPref("mouse.zoomSpeed", 1);
   assert.equal(C.setPref("mouse.wheel", "bogus"), "zoom");
-  assert.equal(JSON.parse(store.get("atrium.prefs")).values["mouse.zoomSpeed"], 1, "stored with the other preferences");
+  assert.equal(JSON.parse(store.get("waffle.prefs")).values["mouse.zoomSpeed"], 1, "stored with the other preferences");
 }
 
 // ---- wheel glide -------------------------------------------------------------------------------
@@ -579,7 +579,7 @@ const nativeEvent = (timeStamp, deltaY, options={}) => ({isTrusted:true, timeSta
   doc.items.pop(); selection = []; M.recall(1); assert.deepEqual(selection, ["v1", "v2"], "deleted objects drop out");
   M.recall(2); assert.match(info, /is empty/);
   selection = []; M.store(1, false); assert.deepEqual(M.slot("b", 1), [], "storing nothing clears");
-  selection = ["v1"]; M.store(4, false); assert.deepEqual(JSON.parse(store.get("atrium.selmem.v1")), {b: {4: ["v1"]}}, "persisted");
+  selection = ["v1"]; M.store(4, false); assert.deepEqual(JSON.parse(store.get("waffle.selmem.v1")), {b: {4: ["v1"]}}, "persisted");
   delete globalThis.WaffleNavHost;
 }
 

@@ -17,8 +17,9 @@ fi
 suite_paths=$(python3 -B "$root/tests/support/suite-paths.py" jsc "${names[@]}") || exit 2
 test_paths=("${(@f)suite_paths}")
 fail=0
-# ATRIUM_ENGINE=js|wasm forces the JS fallbacks or the Rust/WebAssembly kernels (app/engine-core.js).
-engine=(); [[ ${ATRIUM_ENGINE:-} == (js|wasm) ]] && engine=(-e "globalThis.ATRIUM_ENGINE=\"$ATRIUM_ENGINE\"")
+# WAFFLE_ENGINE=js|wasm (or legacy ATRIUM_ENGINE) forces the JS fallbacks or the Rust/WebAssembly kernels (app/engine-core.js).
+engine_mode=${WAFFLE_ENGINE:-${ATRIUM_ENGINE:-}}
+engine=(); [[ $engine_mode == (js|wasm) ]] && engine=(-e "globalThis.WAFFLE_ENGINE=\"$engine_mode\"")
 # Walk the checkout once in Node and hand the same sorted basename inventory to every
 # JavaScriptCore suite. The shim can read this named file. It still refuses to
 # enumerate a real directory, including app/.
@@ -32,7 +33,7 @@ if [[ -f "$resolver" && -d "$root/app" ]]; then
     const rows = [...inventoryFrom()].sort((left, right) => left[0] < right[0] ? -1 : left[0] > right[0] ? 1 : 0);
     process.stdout.write(JSON.stringify(rows));
   ' "$resolver" >"$app_inventory" || exit 2
-  inventory_prelude=(-e "globalThis.ATRIUM_APP_SOURCE_INVENTORY_FILE=\"$app_inventory\"")
+  inventory_prelude=(-e "globalThis.WAFFLE_APP_SOURCE_INVENTORY_FILE=\"$app_inventory\"")
 fi
 for test_path in $test_paths; do
   n=${test_path:t:r}

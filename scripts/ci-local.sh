@@ -80,7 +80,7 @@ e2e_full() {
   local node=${NODE:-} ver
   if [[ -z $node ]]; then
     ver=$(sed -n 's/^NODE_VERSION=//p' scripts/ci/install-node.sh)
-    node=${ATRIUM_CI_CACHE:-$HOME/.cache/atrium-ci}/node-$ver/bin/node
+    node=${WAFFLE_CI_CACHE:-${ATRIUM_CI_CACHE:-$HOME/.cache/atrium-ci}}/node-$ver/bin/node
     [[ -x $node ]] || PREFIX=${node:h:h} sh scripts/ci/install-node.sh >&2 || return 1
   fi
   local rc=0
@@ -107,7 +107,7 @@ gpu_harness() {
   native/tests/macos-harness/gpu-pixels.sh $scratch/gpu-pixels   # app bundle: ~/Library/Caches (not /tmp or /var)
 }
 gpu_pour_lod() {
-  local node_bin=${NODE:-${commands[node]:-}} cache=${ATRIUM_CI_CACHE:-$HOME/.cache/atrium-ci} version lock_hash
+  local node_bin=${NODE:-${commands[node]:-}} cache=${WAFFLE_CI_CACHE:-${ATRIUM_CI_CACHE:-$HOME/.cache/atrium-ci}} version lock_hash
   local -a args
   [[ -n $gh ]] && args+=(--require-hardware)
   if [[ -z $node_bin ]]; then

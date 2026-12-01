@@ -87,7 +87,7 @@ def main():
             home.get_by_role("button", name="Customise Waffle…", exact=True).click()
             page.wait_for_selector(".wl-panel .wl-step", timeout=10000)
             check(not home.locator(".sp-templates").is_visible(), "the walkthrough takes the templates' place")
-            before = page.evaluate("({theme: JSON.stringify(WaffleTheme.get()), prefs: localStorage.getItem('atrium.prefs'), keys: WaffleKeymap.preset()})")
+            before = page.evaluate("({theme: JSON.stringify(WaffleTheme.get()), prefs: localStorage.getItem('waffle.prefs'), keys: WaffleKeymap.preset()})")
             check(before["prefs"] is None and before["keys"] == "altium", "nothing is applied before a choice")
             check(page.get_attribute('.wl-step[data-step="from"] .wl-head', "aria-expanded") == "true", "the first step is open")
             page.wait_for_timeout(400)
@@ -108,7 +108,7 @@ def main():
             shot(page, "03-theme-dark")
             page.click('.wl-step[data-step="units"] .wl-head')
             page.click('.wl-step[data-step="units"] label.wl-option:has(input[value="mm"])')
-            state = page.evaluate("JSON.parse(localStorage.getItem('atrium.welcome.v1'))")
+            state = page.evaluate("JSON.parse(localStorage.getItem('waffle.welcome.v1'))")
             check(all(state["done"].get(k) for k in ("from", "theme", "units")) and state["from"] == "altium", "state persisted: from, theme and units done")
             check(page.inner_text(".wl-count").startswith("3 of"), "progress shows 3 done")
             # A click on a one-decision step's choice opens the next step and scrolls it into view.

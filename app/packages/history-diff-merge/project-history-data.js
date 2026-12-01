@@ -7,14 +7,20 @@ globalThis.WaffleProjectHistoryData = (() => {
   const memory = new Map();
   let database, repository;
   function db() {
-    if (!database) database = new Promise(resolve => {
+    if (!database) database = (async () => {
       try {
-        const request = indexedDB.open("atrium-project-history", 1);
-        request.onupgradeneeded = () => request.result.createObjectStore("summaries");
-        request.onerror = request.onblocked = () => resolve(null);
-        request.onsuccess = () => resolve(request.result);
-      } catch { resolve(null); }
-    });
+        const up = (_e, req) => { const d = req.result; if (!d.objectStoreNames.contains("summaries")) d.createObjectStore("summaries"); };
+        if (globalThis.WaffleStorageMigrate?.migrateIDB) {
+          return await globalThis.WaffleStorageMigrate.migrateIDB("atrium-project-history", "waffle-project-history", 1, up);
+        }
+        return await new Promise(resolve => {
+          const request = indexedDB.open("waffle-project-history", 1);
+          request.onupgradeneeded = () => request.result.createObjectStore("summaries");
+          request.onerror = request.onblocked = () => resolve(null);
+          request.onsuccess = () => resolve(request.result);
+        });
+      } catch { return null; }
+    })();
     return database;
   }
   async function cached(key) {

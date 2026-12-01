@@ -642,11 +642,12 @@ JSC_HELPER = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/Curre
 def jsc_cli_path():
     """The system `jsc` helper when the jsc-cli engine should run board calls, else None.
 
-    ATRIUM_MCP_ENGINE=inprocess keeps every call in the server's own JavaScriptCore context;
-    ATRIUM_JSC_CLI names another jsc binary."""
-    if os.environ.get("ATRIUM_MCP_ENGINE", "").strip().lower() in ("inprocess", "in-process", "jsc", "node"):
+    WAFFLE_MCP_ENGINE=inprocess (or legacy ATRIUM_MCP_ENGINE) keeps every call in the server's own JavaScriptCore context;
+    WAFFLE_JSC_CLI (or legacy ATRIUM_JSC_CLI) names another jsc binary."""
+    engine = (os.environ.get("WAFFLE_MCP_ENGINE") or os.environ.get("ATRIUM_MCP_ENGINE") or "").strip()
+    if engine.lower() in ("inprocess", "in-process", "jsc", "node"):
         return None
-    path = os.environ.get("ATRIUM_JSC_CLI") or (JSC_HELPER if sys.platform == "darwin" else None)
+    path = os.environ.get("WAFFLE_JSC_CLI") or os.environ.get("ATRIUM_JSC_CLI") or (JSC_HELPER if sys.platform == "darwin" else None)
     return path if path and os.path.isfile(path) and os.access(path, os.X_OK) else None
 
 
@@ -777,7 +778,7 @@ def safe_which(name):
 
 class BoardRunner:
     def __init__(self, backend=None):
-        env_engine = os.environ.get("ATRIUM_MCP_ENGINE", "").strip().lower()
+        env_engine = (os.environ.get("WAFFLE_MCP_ENGINE") or os.environ.get("ATRIUM_MCP_ENGINE") or "").strip().lower()
         want_node_only = backend == "node" or (backend is None and env_engine == "node")
         want_jsc_only = backend == "jsc" or (backend is None and env_engine in ("inprocess", "in-process", "jsc"))
         lib = load_jsc() if not want_node_only else None
@@ -1023,13 +1024,15 @@ class BoardRunner:
         # Scripts only run where they are both isolated and stoppable. A JavaScriptCore build without the
         # execution watchdog could spin until the wall-clock kill, and node:vm is not a security boundary
         # (it can reach `process`), so both need an explicit opt-in.
-        if self.jsc and not hasattr(self.lib, "JSContextGroupSetExecutionTimeLimit") and os.environ.get("ATRIUM_ALLOW_UNLIMITED_SCRIPTS") != "1":
+        allow_unlimited = os.environ.get("WAFFLE_ALLOW_UNLIMITED_SCRIPTS") or os.environ.get("ATRIUM_ALLOW_UNLIMITED_SCRIPTS")
+        if self.jsc and not hasattr(self.lib, "JSContextGroupSetExecutionTimeLimit") and allow_unlimited != "1":
             raise ValueError("Scripts are disabled: this JavaScriptCore has no execution time limit. "
-                             "Set ATRIUM_ALLOW_UNLIMITED_SCRIPTS=1 to run them anyway.")
-        if not self.jsc and os.environ.get("ATRIUM_ALLOW_NODE_SCRIPTS") != "1":
+                             "Set WAFFLE_ALLOW_UNLIMITED_SCRIPTS=1 (or ATRIUM_ALLOW_UNLIMITED_SCRIPTS=1) to run them anyway.")
+        allow_node = os.environ.get("WAFFLE_ALLOW_NODE_SCRIPTS") or os.environ.get("ATRIUM_ALLOW_NODE_SCRIPTS")
+        if not self.jsc and allow_node != "1":
             raise ValueError("Scripts are disabled under Node, whose vm module is not a sandbox. Install "
                              "JavaScriptCore (macOS has it; on Linux, libjavascriptcoregtk), or set "
-                             "ATRIUM_ALLOW_NODE_SCRIPTS=1 if you trust every project and script you run.")
+                             "WAFFLE_ALLOW_NODE_SCRIPTS=1 (or ATRIUM_ALLOW_NODE_SCRIPTS=1) if you trust every project and script you run.")
         if self.jsc:
             request = json.dumps(dict(header, modules=list(modules), timeoutS=float(timeout)), ensure_ascii=True,
                                  separators=(",", ":")).encode("utf-8")

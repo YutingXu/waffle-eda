@@ -4,12 +4,15 @@
 var __shimArgs=typeof scriptArgs!=="undefined"?Array.from(scriptArgs):typeof arguments!=="undefined"?Array.from(arguments):[];
 (function(){
   const G=globalThis;
-  G.ATRIUM_DEV=true; // dev-only checks (idle.js: idle callbacks that overrun their slice)
+  G.WAFFLE_DEV=true; // dev-only checks (idle.js: idle callbacks that overrun their slice)
   const argv=__shimArgs;
   // Node writes one sorted basename inventory before jsc starts. Reading that named
   // file keeps directory enumeration out of this shim.
-  if (typeof G.ATRIUM_APP_SOURCE_INVENTORY_FILE === "string" && G.ATRIUM_APP_SOURCE_INVENTORY_FILE)
-    G.ATRIUM_APP_SOURCE_INVENTORY = JSON.parse(readFile(G.ATRIUM_APP_SOURCE_INVENTORY_FILE));
+  const inventoryFile = typeof G.WAFFLE_APP_SOURCE_INVENTORY_FILE === "string" && G.WAFFLE_APP_SOURCE_INVENTORY_FILE
+    ? G.WAFFLE_APP_SOURCE_INVENTORY_FILE
+    : G.ATRIUM_APP_SOURCE_INVENTORY_FILE;
+  if (typeof inventoryFile === "string" && inventoryFile)
+    G.WAFFLE_APP_SOURCE_INVENTORY = JSON.parse(readFile(inventoryFile));
   // The bare test shell has no Web Crypto. Production headless hosts supply OS entropy.
   G.__waffleUUIDSeed ??= Array.from({length:20}, () => Math.floor(Math.random()*16).toString(16)).join("");
   // ---- text codecs ----

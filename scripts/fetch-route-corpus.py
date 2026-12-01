@@ -24,7 +24,7 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "tests" / "route-corpus" / "manifest.json"
-CACHE = Path(os.environ.get("ATRIUM_CORPUS") or Path.home() / ".cache" / "atrium-corpus")
+CACHE = Path(os.environ.get("WAFFLE_CORPUS") or os.environ.get("ATRIUM_CORPUS") or Path.home() / ".cache" / "atrium-corpus")
 UA = "Mozilla/5.0 (compatible; corpus-fetch)"
 LIMIT = 64 * 1024 * 1024
 

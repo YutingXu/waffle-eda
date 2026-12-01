@@ -27,7 +27,7 @@ globalThis.WaffleDiffView = (() => {
   // A severity filter's dot: electrical in danger, layout in warning, cosmetic in info.
   const SEV_TONE = {electrical: "danger", layout: "warning", cosmetic: "info"};
   const GLYPH = {added: "+", removed: "−", moved: "→", modified: "~", properties: "i"};
-  const RECENT_KEY = "atrium.diff.recent.v1", PREF_KEY = "atrium.diff.prefs.v1";
+  const RECENT_KEY = "waffle.diff.recent.v1", PREF_KEY = "waffle.diff.prefs.v1";
   const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   const btn = (text, fn, cls, label) => { const b = el("button", text, cls); b.type = "button";
     // Severity and change-type filters are library chips; the other small actions are library buttons.

@@ -6,7 +6,18 @@
 // stylesheets, so the saved theme is applied before the first paint. Every DOM access
 // is guarded: headless hosts (JavaScriptCore, no document) get the pure functions.
 globalThis.WaffleTheme = (() => {
-  const STORE = "atrium.theme", FORMAT = 1;
+  const STORE = "waffle.theme", LEGACY_STORE = "atrium.theme", FORMAT = 1;
+  const copyLegacy = (s, oldKey, newKey) => {
+    if (globalThis.WaffleStorageMigrate?.migrateKey) return globalThis.WaffleStorageMigrate.migrateKey(s, oldKey, newKey);
+    try {
+      if (!s || s.getItem(newKey) !== null) return false;
+      const v = s.getItem(oldKey);
+      if (v === null) return false;
+      s.setItem(newKey, v);
+      if (s.getItem(newKey) !== v) { try { s.removeItem?.(newKey); } catch {} return false; }
+      return true;
+    } catch { return false; }
+  };
   const doc = globalThis.document;
   const root = doc?.documentElement || null;
   const dom = !!(root && typeof doc.createElement === "function");
@@ -145,7 +156,7 @@ globalThis.WaffleTheme = (() => {
   // themes ("ext:<extension>/<id>") and the user's own ("user:<id>"). theme-library.js resolves a
   // theme into a full token set plus canvas palettes and registers it here; the ones the settings
   // name are cached in CACHE so the saved theme paints before the first frame (no flash).
-  const CACHE = "atrium.theme.cache";
+  const CACHE = "waffle.theme.cache", LEGACY_CACHE = "atrium.theme.cache";
   const LIBRARY = Object.freeze({ember:["dark","Ember"],fjord:["dark","Fjord"],obsidian:["dark","Obsidian"],clearview:["dark","Clearview"],
     soldermask:["dark","Soldermask"],haze:["light","Haze"],vellum:["light","Vellum"],"hc-light":["light","High Contrast Light"]});
   const OTHER_ID = /^(user|ext):[\w.:/-]{1,120}$/;
@@ -385,6 +396,7 @@ globalThis.WaffleTheme = (() => {
     return entries.get(id) || null;
   }
   function loadCache() {
+    copyLegacy(storage, LEGACY_CACHE, CACHE);
     try { const o = JSON.parse(storage?.getItem(CACHE) || "{}"); if (plain(o)) for (const [id, e] of Object.entries(o)) if (isThemeId(id) && !PRESETS[id]) { const c = cleanEntry(e); if (c) entries.set(id, c); } } catch {}
   }
   function saveCache() {
@@ -405,6 +417,7 @@ globalThis.WaffleTheme = (() => {
 
   function load() {
     loadCache();
+    copyLegacy(storage, LEGACY_STORE, STORE);
     let raw = null;
     try { raw = storage?.getItem(STORE); } catch {}
     if (!raw) { settings = clone(DEFAULTS); return; }
@@ -665,14 +678,26 @@ globalThis.WaffleTheme = (() => {
 // envelope() is that stored object for WafflePrefs.load. legacyValue() is a value from it for
 // readers that run before the Preferences module has loaded.
 globalThis.WafflePref = (() => {
-  const STORE = "atrium.prefs", FORMAT = "atrium-prefs";
+  const STORE = "waffle.prefs", LEGACY_STORE = "atrium.prefs", FORMAT = "waffle-prefs", LEGACY_FORMAT = "atrium-prefs";
   const ls = () => { try { return globalThis.localStorage || null; } catch { return null; } };
+  const copyLegacy = (storage, oldKey, newKey) => {
+    if (globalThis.WaffleStorageMigrate?.migrateKey) return globalThis.WaffleStorageMigrate.migrateKey(storage, oldKey, newKey);
+    try {
+      if (!storage || storage.getItem(newKey) !== null) return false;
+      const v = storage.getItem(oldKey);
+      if (v === null) return false;
+      storage.setItem(newKey, v);
+      if (storage.getItem(newKey) !== v) { try { storage.removeItem?.(newKey); } catch {} return false; }
+      return true;
+    } catch { return false; }
+  };
   function envelope(storage = ls()) {
+    copyLegacy(storage, LEGACY_STORE, STORE);
     try { return JSON.parse(storage?.getItem(STORE) || "null"); } catch { return null; }
   }
   function raw() {
     const o = envelope();
-    return o?.format === FORMAT && o.values && typeof o.values === "object" ? o : null;
+    return (o?.format === FORMAT || o?.format === LEGACY_FORMAT) && o.values && typeof o.values === "object" ? o : null;
   }
   function legacyValue(key, storage) {
     const values = envelope(storage)?.values;

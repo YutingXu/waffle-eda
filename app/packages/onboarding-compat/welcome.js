@@ -15,11 +15,11 @@
 //   WaffleWelcome.skip(id)           WaffleWelcome.close()   WaffleWelcome.reset()
 //   WaffleWelcome.mount(container, startPage) / unmount()    the panel (DOM only)
 //
-// State: "atrium.welcome.v1" in localStorage (registered as per-viewer state in prefs-storage.js,
+// State: "waffle.welcome.v1" in localStorage (registered as per-viewer state in prefs-storage.js,
 // so Reset all settings clears it and an export leaves it out). The default fab preset for new
 // projects is the preference "start.fabPreset" (File › New and the start page's blank project apply it; start-page.js withFab).
 globalThis.WaffleWelcome = (() => {
-  const G = globalThis, doc = G.document, STORE = "atrium.welcome.v1";
+  const G = globalThis, doc = G.document, STORE = "waffle.welcome.v1";
   const ls = () => { try { return G.localStorage || null; } catch { return null; } };
   const obj = o => (o && typeof o === "object" && !Array.isArray(o) ? {...o} : {});
   const str = v => (typeof v === "string" ? v : "");

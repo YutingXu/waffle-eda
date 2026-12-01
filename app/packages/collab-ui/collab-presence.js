@@ -38,7 +38,7 @@ globalThis.WaffleCollabPresence = (() => {
   const PREF_NAME = "collab.displayName", PREF_ON = "collab.locking", PREF_LIVE = "collab.realtime", PREF_RELAY = "collab.relay", PREF_PATH = "collab.path";
   // A private relay's host invitation holds a token: a secret, so it stays out of Preferences (which
   // export and import) under its own key (security review N5).
-  const HOST_TOKEN = "atrium.collab.hostToken";
+  const HOST_TOKEN = "waffle.collab.hostToken";
   // Shared on this network (lanStart: {port, addresses, primary?}): the address an invitation names.
   // The host's primary address (its default-route Wi-Fi or Ethernet) when it gives one, else the most
   // likely home or office network: IPv4 before IPv6, 192.168/16, 10/8, then 172.16/12 with 172.17/16

@@ -263,9 +263,9 @@ async function pointerDrag(browser) {
       // The comparison's change-list width is saved on release.
       await openCompare(p);
       const sash = await reach(p, "section.dv .dv-side-sash");
-      const savedBefore = await p.evaluate(() => JSON.parse(localStorage.getItem("atrium.diff.prefs.v1") || "{}").sideW ?? null);
+      const savedBefore = await p.evaluate(() => JSON.parse(localStorage.getItem("waffle.diff.prefs.v1") || "{}").sideW ?? null);
       await press(p, cdp, kind, sash, [-50, 0]);
-      const saved = await p.evaluate(() => ({width:WaffleDiffView.session().sideW, saved:JSON.parse(localStorage.getItem("atrium.diff.prefs.v1") || "{}").sideW}));
+      const saved = await p.evaluate(() => ({width:WaffleDiffView.session().sideW, saved:JSON.parse(localStorage.getItem("waffle.diff.prefs.v1") || "{}").sideW}));
       assert.notEqual(saved.saved, savedBefore, kind + ": the change list's new width is saved on release");
       assert.equal(saved.saved, saved.width, kind + ": the saved width is the one shown");
       await p.evaluate(() => WaffleDiffView.close());

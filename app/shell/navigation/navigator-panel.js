@@ -207,7 +207,7 @@ globalThis.WaffleNavigatorPanel = (() => {
   let projectLoad, modelOwner, unfilteredRows, cancelRefresh, pendingProbe, viewRequest, probeRequest;
   let filteredQuery = "", workerActiveId, workerFirstMatch;
   const cache = new Map(), expanded = new Set(), collapsed = new Set();
-  const MODES_KEY = "atrium.navigator.modes.v1";
+  const MODES_KEY = "waffle.navigator.modes.v1";
   let modes = {zoom:true, select:true, mask:false};
   try {modes = {...modes, ...JSON.parse(globalThis.localStorage?.getItem(MODES_KEY) || "{}")};} catch {}
   const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);

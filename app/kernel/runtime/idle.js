@@ -11,11 +11,12 @@
 // none is requested; then up to SLICE ms of them run. A frame requested STALE ms ago that has not run
 // means the page draws no frames (hidden, occluded) and does not count. `timeout` (default 2000 ms)
 // bounds the wait, as for requestIdleCallback.
-// Dev guard (globalThis.ATRIUM_DEV, set by the test shim and the harness): a callback that runs over
+// Dev guard (globalThis.WAFFLE_DEV ?? globalThis.ATRIUM_DEV, set by the test shim and the harness): a callback that runs over
 // SLOW × SLICE ms is reported with console.warn and in WaffleIdle.slow ([{ms, owner}], the caller's
 // frame) so work that ignores timeRemaining() shows up in tests.
 globalThis.WaffleIdle = (() => {
   const G = globalThis, QUIET = 50, SLICE = 50, STALE = 100;
+  const devFlag = () => G.WAFFLE_DEV ?? G.ATRIUM_DEV;
   const now = () => G.performance?.now?.() ?? Date.now();
   const raf = G.requestAnimationFrame, caf = G.cancelAnimationFrame;
   // Diagnostics watch the frame clock without counting as editor work in the WebKit idle fallback.
@@ -24,7 +25,7 @@ globalThis.WaffleIdle = (() => {
   const SLOW = 3, slow = [];
   const owner = fn => { const s = String(new Error().stack || "").split("\n").map(l => l.trim()).filter(l => l && !/idle\.js|\[native code\]|^Error|^(at )?(owner|timed|idle)\b/.test(l)); return (s[0] || "") + " " + (fn.name || String(fn).slice(0, 80).replace(/\s+/g, " ")); };
   const guard = (fn, ms, who) => { if (ms <= SLOW * SLICE) return; const o = who || owner(fn); if (slow.length >= 50) slow.shift(); slow.push({ms: Math.round(ms), owner: o}); G.console?.warn?.("WaffleIdle: callback ran " + Math.round(ms) + " ms (slice " + SLICE + " ms): " + o); };
-  const timed = fn => { if (!G.ATRIUM_DEV) return fn; const who = owner(fn); return d => { const t = now(); try { return fn(d); } finally { guard(fn, now() - t, who); } }; };
+  const timed = fn => { if (!devFlag()) return fn; const who = owner(fn); return d => { const t = now(); try { return fn(d); } finally { guard(fn, now() - t, who); } }; };
   if (typeof G.requestIdleCallback === "function") {
     let measured;
     function idle(fn, o) {
@@ -69,7 +70,7 @@ globalThis.WaffleIdle = (() => {
         if (e.span) e.span.run(() => e.fn(deadline));
         else e.fn(deadline);
       } catch (err) { G.console?.error?.(err); }
-      if (G.ATRIUM_DEV) guard(e.fn, now() - start, e.who);
+      if (devFlag()) guard(e.fn, now() - start, e.who);
       if (!quiet() || now() - t >= SLICE) break;   // a frame was asked for, input arrived, or the slice is used
     }
     arm();
@@ -83,7 +84,7 @@ globalThis.WaffleIdle = (() => {
   function idle(fn, o) {
     const id = ++seq;
     const span = G.WaffleDiagnostics?.performance?.queue("idle", "idle");
-    queue.set(id, {fn, due: now() + (o?.timeout ?? 2000), who: G.ATRIUM_DEV ? owner(fn) : "", span});
+    queue.set(id, {fn, due: now() + (o?.timeout ?? 2000), who: devFlag() ? owner(fn) : "", span});
     arm();
     return id;
   }

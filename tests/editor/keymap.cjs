@@ -448,7 +448,7 @@ KM.resetAll();assert.deepEqual(KM.conflicts(),[]);
 // ------------------------------------------------------------ persistence, import and export
 const store=memory();KM.useStorage(store);
 KM.setPreset("kicad");KM.addBinding("swap-components","Alt+W");KM.removeBinding("measure",0);
-const saved=JSON.parse(store.getItem("atrium-keymap-v1"));
+const saved=JSON.parse(store.getItem("waffle-keymap-v1"));
 assert.equal(saved.preset,"kicad");assert.deepEqual(saved.bindings["swap-components"],[{key:"Alt+S"},{key:"Mod+Alt+S"},{key:"Alt+W"}]);
 assert.deepEqual(saved.bindings.measure,[]);
 KM.useStorage(memory());assert.equal(KM.preset(),"altium");assert.equal(KM.resolve("Alt+W",pcb),null);

@@ -25,22 +25,22 @@ globalThis.WafflePrefsStorage = (() => {
   const ls = () => { try { return G.localStorage || null; } catch { return null; } };
   const KEYS = new Map();
   const add = (kind, keys) => { for (const k of keys) KEYS.set(k, kind); };
-  add("setting", ["atrium.autorouter.engine", "atrium-bom-v1", "atrium-swap-v1", "atrium-constraints-v1", "atrium.diff.prefs.v1",
-    "atrium.navigator.modes.v1", "atrium.query.modes.v1", "atrium.selectionFilter.v2", "atrium.snap.v1", "waffle.si.options", "atrium.stress.options",
-    "atrium-sch-place", "atrium-3d-v1", "atrium-cross-select", "atrium-drc-markers", "atrium-online-drc", "atrium.eco.", "atrium-net-colours",
-    "atrium.print.v1", "atrium.rules.units", "atrium-timing-vision", "atrium-annotate-v1", "atrium.script.timeout",
-    "atrium.print.report.v1", "atrium.footprintWizard.roundOff", "waffle.notes.brush"]);
-  add("state", ["atrium.busRoute.hint", "atrium.routing.spaceHint", "atrium.hint.ecoClusters", "atrium-split-follow-hint-v1", "atrium.diff.recent.v1",
-    "atrium-palette-recent", "atrium.query.history.v1", "atrium.query.favourites.v1", "atrium.vscode-themes", "atrium.git.seen.v2", "atrium.genericParts.v1",
-    "atrium.comments.v1", "atrium.routing.habits", "atrium.tutorial.v1", "atrium.welcome.v1", "atrium.script.draft", "atrium.script.height", "atrium.script.history",
-    "atrium-calculators", "atrium.update", "atrium.selectionFilter.v1", "atrium-eco-unticked:", "atrium.bom.dismissed:", "atrium.rules.treeWidth",
+  add("setting", ["waffle.autorouter.engine", "waffle-bom-v1", "waffle-swap-v1", "waffle-constraints-v1", "waffle.diff.prefs.v1",
+    "waffle.navigator.modes.v1", "waffle.query.modes.v1", "waffle.selectionFilter.v2", "waffle.snap.v1", "waffle.si.options", "waffle.stress.options",
+    "waffle-sch-place", "waffle-3d-v1", "waffle-cross-select", "waffle-drc-markers", "waffle-online-drc", "waffle.eco.", "waffle-net-colours",
+    "waffle.print.v1", "waffle.rules.units", "waffle-timing-vision", "waffle-annotate-v1", "waffle.script.timeout",
+    "waffle.print.report.v1", "waffle.footprintWizard.roundOff", "waffle.notes.brush"]);
+  add("state", ["waffle.busRoute.hint", "waffle.routing.spaceHint", "waffle.hint.ecoClusters", "waffle-split-follow-hint-v1", "waffle.diff.recent.v1",
+    "waffle-palette-recent", "waffle.query.history.v1", "waffle.query.favourites.v1", "waffle.vscode-themes", "waffle.git.seen.v2", "waffle.genericParts.v1",
+    "waffle.comments.v1", "waffle.routing.habits", "waffle.tutorial.v1", "waffle.welcome.v1", "waffle.script.draft", "waffle.script.height", "waffle.script.history",
+    "waffle-calculators", "waffle.update", "waffle.selectionFilter.v1", "waffle-eco-unticked:", "waffle.bom.dismissed:", "waffle.rules.treeWidth",
     // Exported with the panel layout by prefs.js; Reset all clears them here.
-    "atrium.collapsed-sections", "atrium.collapsed-panels", "atrium.pcbView.v1",
+    "waffle.collapsed-sections", "waffle.collapsed-panels", "waffle.pcbView.v1",
     // Review notes: which note kinds each sheet shows or hides.
     "waffle.notes.sheet."]);
 
   // Reset also removes the old Last Opened history, which used local project paths as keys.
-  add("state", ["atrium.git.seen.v1"]);
+  add("state", ["waffle.git.seen.v1", "atrium.git.seen.v1"]);
 
   function register(key, kind = "state") {
     if (typeof key !== "string" || !/^(?:atrium|waffle)/.test(key) || (kind !== "setting" && kind !== "state")) throw Error('register(key, "setting" | "state") needs a key that starts with "atrium" or "waffle".');
@@ -71,8 +71,10 @@ globalThis.WafflePrefsStorage = (() => {
     let n = 0;
     if (!data || typeof data !== "object" || Array.isArray(data)) return [];
     for (const [k, v] of Object.entries(data)) {
-      if (typeof v !== "string" || kind(k) !== "setting") { skipped.push(k); continue; }
-      try { s.setItem(k, v); n++; } catch { skipped.push(k); }
+      const m = /^atrium([.\-])(.+)$/.exec(k);
+      const target = kind(k) === "setting" ? k : (m ? "waffle" + m[1] + m[2] : k);
+      if (typeof v !== "string" || kind(target) !== "setting") { skipped.push(k); continue; }
+      try { s.setItem(target, v); n++; } catch { skipped.push(k); }
     }
     return n ? ["tool settings (each tool picks them up when it next opens)"] : [];
   }

@@ -851,7 +851,7 @@ globalThis.WaffleBOM = (() => {
   // columns, multi-key sort, grouping with expandable lines, per-column
   // filters, inline editing as single undo steps, a solutions pane and named
   // views stored in the project.
-  const STORE = "atrium-bom-v1";
+  const STORE = "waffle-bom-v1";
   function loadPrefs() {
     try { const v = JSON.parse(globalThis.localStorage?.getItem(STORE) || "null"); return v && typeof v === "object" ? v : {}; }
     catch { return {}; }

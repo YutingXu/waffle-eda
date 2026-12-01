@@ -46,7 +46,7 @@ globalThis.WafflePalette = (() => {
     "palette.show_on_board":"Show on Board",
     "palette.place":"Place"
   }) || (k => k);
-  const RECENT_KEY = "atrium-palette-recent", RECENT_MAX = 12, LIMIT = 60;
+  const RECENT_KEY = "waffle-palette-recent", RECENT_MAX = 12, LIMIT = 60;
   let calculationAvailable = false;
   // Session keys and internal actions that make no sense out of context.
   const HIDDEN = new Set(["pan-hold", "keep-routing", "prefix-cancel", "escape", "place-at-pointer", "select-at-pointer", "tool-properties", "length-key", "cursor-step", "nudge", "zoom-at", "context-menu"]);
@@ -1434,9 +1434,9 @@ globalThis.WafflePalette = (() => {
       globalThis.addEventListener?.("waffle-library-sources",() => {indexChanges++; requestIndex();});
     }
     const setups = [
-      ["atrium.library-folders.v1","WaffleLibrarySourcesUI",() => globalThis.WaffleLibrarySources],
-      ["atrium.group-library.v1","WaffleGroupLibraryUI",() => globalThis.WaffleGroupLocal],
-      ["atrium.libraries.v1","WaffleLibrary",() => null]
+      ["waffle.library-folders.v1","WaffleLibrarySourcesUI",() => globalThis.WaffleLibrarySources],
+      ["waffle.group-library.v1","WaffleGroupLibraryUI",() => globalThis.WaffleGroupLocal],
+      ["waffle.libraries.v1","WaffleLibrary",() => null]
     ];
     for (const [key,name,source] of setups) {
       observeLibrary(source());

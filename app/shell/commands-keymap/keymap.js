@@ -525,11 +525,24 @@ globalThis.WaffleKeymap = (() => {
   }
 
   // ---------------------------------------------------------------- state
-  const STORE="atrium-keymap-v1";
+  const STORE="waffle-keymap-v1";
+  const LEGACY_STORE="atrium-keymap-v1";
   let storage=null;try{storage=globalThis.localStorage||null;}catch{}
   let presetName="altium",user=new Map(),compiled=null,bindingRevision=0;
   const listeners=new Set();
+  function copyLegacy(){
+    if(!storage)return;
+    if(globalThis.WaffleStorageMigrate?.migrateKey){globalThis.WaffleStorageMigrate.migrateKey(storage,LEGACY_STORE,STORE);return;}
+    try{
+      if(storage.getItem(STORE)!==null)return;
+      const legacy=storage.getItem(LEGACY_STORE);
+      if(legacy===null)return;
+      storage.setItem(STORE,legacy);
+      if(storage.getItem(STORE)!==legacy)storage.removeItem?.(STORE);
+    }catch{}
+  }
   function load(){
+    copyLegacy();
     try{const raw=storage?.getItem(STORE);if(raw)applyData(JSON.parse(raw),false);}catch{}
   }
   function save(){try{storage?.setItem(STORE,JSON.stringify(data()));}catch{}}

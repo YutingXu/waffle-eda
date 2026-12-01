@@ -56,8 +56,9 @@ def tools(edit, page):
 
 
 def _cache_dir():
-    if os.environ.get("ATRIUM_LIBRARY_CACHE"):
-        return Path(os.environ["ATRIUM_LIBRARY_CACHE"])
+    cache_env = os.environ.get("WAFFLE_LIBRARY_CACHE") or os.environ.get("ATRIUM_LIBRARY_CACHE")
+    if cache_env:
+        return Path(cache_env)
     if sys.platform == "darwin":
         base = Path.home() / "Library" / "Caches" / "Waffle"
     elif os.name == "nt":
@@ -69,7 +70,8 @@ def _cache_dir():
 
 def _configured():
     out = []
-    for p in (os.environ.get("ATRIUM_LIBRARY_FOLDERS") or "").split(os.pathsep):
+    folders_env = os.environ.get("WAFFLE_LIBRARY_FOLDERS") or os.environ.get("ATRIUM_LIBRARY_FOLDERS") or ""
+    for p in folders_env.split(os.pathsep):
         if p.strip():
             path = Path(p.strip()).expanduser().resolve()
             if path.is_dir():

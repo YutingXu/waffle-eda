@@ -73,7 +73,7 @@ assert.equal(P.efficient(), false); assert.ok(!attrs.has("data-efficient"));
 assert.deepEqual([...P.modes], ["auto", "always", "off"]); assert.equal(P.key, "general.efficiency");
 assert.equal(P.setMode("always"), "always");
 assert.equal(P.efficient(), true);
-assert.equal(JSON.parse(store.get("atrium.prefs")).values["general.efficiency"], "always");
+assert.equal(JSON.parse(store.get("waffle.prefs")).values["general.efficiency"], "always");
 fire(winListeners, "atrium-power", {detail: {battery: true}});
 assert.equal(P.efficient(), true, "Always, on battery or not");
 fire(winListeners, "atrium-power", {detail: {lowPower: true}});

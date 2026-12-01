@@ -13,7 +13,7 @@ globalThis.WaffleI18nCore = (() => {
   const RTL = /^(ar|fa|he|iw|ur|ps|sd|ug|yi|dv)(-|$)/i;
   const english = Object.create(null), cats = Object.create(null), listeners = new Set(), warned = new Set(), cache = new Map();
   let active = "en", reverse = null, loading = Promise.resolve();
-  let dev = false; try { dev = g.localStorage?.getItem("atrium.dev") === "1"; } catch {}
+  let dev = false; try { dev = g.localStorage?.getItem("waffle.dev") === "1"; } catch {}
   const miss = k => { if (dev && !warned.has(active + k)) { warned.add(active + k); g.console?.warn?.("[i18n] " + active + " has no " + k); } };
 
   // A preference ("system", "en", "de"…) -> an available locale id.

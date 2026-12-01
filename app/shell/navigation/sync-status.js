@@ -18,7 +18,7 @@
 //   WaffleSyncStatus.clusters(doc, defs) -> [{name, ids, box}] groups still outside the outline
 globalThis.WaffleSyncStatus = (() => {
   const A = () => globalThis.Waffle;
-  const HINT_KEY = "atrium.hint.ecoClusters";
+  const HINT_KEY = "waffle.hint.ecoClusters";
   let H = null, btn = null, last = null, checked = null, busy = false, pending = false, state = {board: null, count: 0, forward: 0, reverse: 0, conflicts: 0, ignored: 0, checked: false};
   let generation = 0, timer = 0, cancelIdle = null, cancelSlice = null, comparison = null;
   let labels = [], drag = null, card = null;

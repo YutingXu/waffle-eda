@@ -4,8 +4,8 @@
 # The inventory exits 1 on any failure. CI filters known failures with scripts/ci/check-results.py node LOG.
 # Usage: scripts/ci/node-suites.sh [name ...]   Env: NODE_TEST_TIMEOUT seconds per suite (default 300)
 #        SKIP="name ..." suites to leave out (integration-browser runs in the browser image).
-#        ATRIUM_TEST_FIXTURES=/directory for the three UI suites using external Altium files.
-fixture_dir=${ATRIUM_TEST_FIXTURES:-}
+#        WAFFLE_TEST_FIXTURES=/directory (or ATRIUM_TEST_FIXTURES) for the three UI suites using external Altium files.
+fixture_dir=${WAFFLE_TEST_FIXTURES:-${ATRIUM_TEST_FIXTURES:-}}
 case $fixture_dir in ""|/*) ;; *) fixture_dir="$PWD/$fixture_dir" ;; esac
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$root" || exit 2

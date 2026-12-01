@@ -41,8 +41,8 @@ globalThis.WaffleDRCMarkers = (() => {
   const LISTED = new Set(["courtyard"]);
   const listedOut = (v, focused) => LISTED.has(v.type) && v !== focused;
   let visible = true;
-  try { const s = JSON.parse(globalThis.localStorage?.getItem("atrium-drc-markers") || "null"); if (s) visible = s.visible !== false; } catch { /* storage unavailable */ }
-  const save = () => { try { globalThis.localStorage?.setItem("atrium-drc-markers", JSON.stringify({visible})); } catch { /* storage unavailable */ } };
+  try { const s = JSON.parse(globalThis.localStorage?.getItem("waffle-drc-markers") || "null"); if (s) visible = s.visible !== false; } catch { /* storage unavailable */ }
+  const save = () => { try { globalThis.localStorage?.setItem("waffle-drc-markers", JSON.stringify({visible})); } catch { /* storage unavailable */ } };
 
   // ------------------------------------------------------------------ geometry
   const glyph = v => v.otherId && v.otherId !== v.id || PAIRED.has(v.type) ? "x" : "o";

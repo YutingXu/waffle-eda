@@ -369,8 +369,8 @@ globalThis.WaffleAnnotate=(()=>{
     root.append(svg("circle",{cx:pts[0][0],cy:pts[0][1],r:2.6,class:"ann-start"}));
     return root;
   }
-  const remember={get(){try{return JSON.parse(localStorage.getItem("atrium-annotate-v1")||"{}")||{};}catch{return {};}},
-    set(v){try{localStorage.setItem("atrium-annotate-v1",JSON.stringify(v));}catch{}}};
+  const remember={get(){try{return JSON.parse(localStorage.getItem("waffle-annotate-v1")||"{}")||{};}catch{return {};}},
+    set(v){try{localStorage.setItem("waffle-annotate-v1",JSON.stringify(v));}catch{}}};
 
   function open(ctx){
     const project=ctx.project,sheets=project.documents.filter(d=>d.kind==="schematic"),boards=project.documents.filter(d=>d.kind==="pcb");

@@ -282,8 +282,8 @@ ADAPTERS.update({
     "CQ06": adapter_sites("ui.probe(", r'\b(?:resolveLocal|activateInstance)\s*\(', "app/shell/palette-search/palette.js"),
     "HS01": {
         **adapter_sites(".envelope(storage)", r'JSON\.parse\(storage\?\.getItem\(STORE\)', "app/shell/prefs-theme-i18n/prefs.js"),
-        **adapter_sites("?.legacyValue?.(", r"""localStorage\?\.getItem\(["']atrium\.prefs["']""", "app/packages/pcb-routing/route-feel.js"),
-        **adapter_sites(".legacyValue(key, storage)", r"""storage\?\.getItem\(["']atrium\.prefs["']""", "app/packages/editor-tools/clip-history.js"),
+        **adapter_sites("?.legacyValue?.(", r"""localStorage\?\.getItem\(["'](?:atrium|waffle)\.prefs["']""", "app/packages/pcb-routing/route-feel.js"),
+        **adapter_sites(".legacyValue(key, storage)", r"""storage\?\.getItem\(["'](?:atrium|waffle)\.prefs["']""", "app/packages/editor-tools/clip-history.js"),
     },
     "MH01": {
         **adapter_sites("I.exposedPanStrips(", r'vx\s*\+\s*W|\bconst top\s*=\s*ay\s*>\s*0\s*\?\s*ay',

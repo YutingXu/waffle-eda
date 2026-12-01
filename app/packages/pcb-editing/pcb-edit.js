@@ -245,11 +245,11 @@ globalThis.WafflePCBEdit = (() => {
       default: return "other";
     }
   }
-  const FILTER_KEY = "atrium.selectionFilter.v2";
+  const FILTER_KEY = "waffle.selectionFilter.v2";
   const filters = {pcb: Object.fromEntries(KINDS.map(([k]) => [k, true])), schematic: Object.fromEntries(SCH_KINDS.map(([k]) => [k, true]))};
   const filter = filters.pcb;
   try {
-    const saved = JSON.parse(globalThis.localStorage?.getItem(FILTER_KEY) || "null") || {pcb: JSON.parse(globalThis.localStorage?.getItem("atrium.selectionFilter.v1") || "null")};
+    const saved = JSON.parse(globalThis.localStorage?.getItem(FILTER_KEY) || "null") || {pcb: JSON.parse(globalThis.localStorage?.getItem("waffle.selectionFilter.v1") || "null")};
     for (const kind of ["pcb", "schematic"]) for (const k in filters[kind]) if (typeof saved?.[kind]?.[k] === "boolean") filters[kind][k] = saved[kind][k];
   } catch {}
   function setFilter(k, v, docKind = "pcb") { const f = filters[docKind]; if (!f || !Object.hasOwn(f, k)) return; f[k] = !!v; try { globalThis.localStorage?.setItem(FILTER_KEY, JSON.stringify(filters)); } catch {} }
@@ -395,7 +395,7 @@ globalThis.WafflePCBEdit = (() => {
   }
 
   // ------------------------------------------------------------------ object snap
-  const SNAP_KEY = "atrium.snap.v1";
+  const SNAP_KEY = "waffle.snap.v1";
   const SNAP_PREFERENCES = {grid:"pcb.snapGrid", objects:"pcb.snapObjects", radius:"pcb.snapRadius"};
   const snapPrefs = {grid: true, objects: true, radius: 8, pads: true, vias: true, tracks: true, outline: true};
   try { const s = JSON.parse(globalThis.localStorage?.getItem(SNAP_KEY) || "null"); if (s) for (const k of Object.keys(snapPrefs)) if (typeof s[k] === typeof snapPrefs[k]) snapPrefs[k] = s[k]; } catch {}

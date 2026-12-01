@@ -1462,7 +1462,7 @@ globalThis.WafflePrint = (() => {
 
   // ------------------------------------------------------------ dialog
   let remembered = null;
-  try { remembered = JSON.parse(localStorage.getItem("atrium.print.v1") || "null"); } catch {}
+  try { remembered = JSON.parse(localStorage.getItem("waffle.print.v1") || "null"); } catch {}
   function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
   function dialogControls(dialog, changed) {
     const body = el("div", null, "print-body"), form = el("div", null, "print-form");
@@ -1568,7 +1568,7 @@ globalThis.WafflePrint = (() => {
     const activeOptions = options;
     function changed() {
       revision++; preview?.abort(); clearTimeout(timer); timer = setTimeout(refresh, 160);
-      try { const {documents, ...keep} = options(); void documents; localStorage.setItem("atrium.print.v1", JSON.stringify(keep)); remembered = keep; } catch {}
+      try { const {documents, ...keep} = options(); void documents; localStorage.setItem("waffle.print.v1", JSON.stringify(keep)); remembered = keep; } catch {}
     }
     async function refresh() {
       const ticket=++revision, selected=activeOptions();

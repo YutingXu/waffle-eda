@@ -37,7 +37,7 @@ globalThis.WaffleRouteFeel = (() => {
   const doc = () => globalThis.document || null;
   const host = () => globalThis.WaffleNavHost || null;
   const CORNER_NAMES = {"45":"45°", "45arc":"45° with arc", "90":"90°", "90arc":"90° with arc", any:"Any angle"};
-  const SPACE_HINT_KEY = "atrium.routing.spaceHint";
+  const SPACE_HINT_KEY = "waffle.routing.spaceHint";
 
   // ---------------------------------------------------------------- preferences and motion
   const PREF_DEFAULTS = {"routing.spaceCyclesCorner": false, "routing.padEntry": "centre", "routing.snapLabels": true, "routing.cornerGlyph": true,

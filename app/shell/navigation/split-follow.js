@@ -25,7 +25,7 @@
 globalThis.WaffleSplitFollow = (() => {
   const G = globalThis;
   const X = () => G.WaffleCrossProbe, N = () => G.WaffleNavCommon, M = () => G.WaffleMotion;
-  const KEY = "atrium-split-follow-v1", HINT = "atrium-split-follow-hint-v1";
+  const KEY = "waffle-split-follow-v1", HINT = "waffle-split-follow-hint-v1";
   const DEBOUNCE = 140;
   // Smallest world span (mm) a Follow camera shows on the canvas's shorter side: one 0402 never fills the pane.
   const MIN_SPAN = {pcb: 12, schematic: 60};

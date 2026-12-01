@@ -3,7 +3,7 @@
 globalThis.WaffleAIProvidersDesktop = (() => {
   const G = globalThis;
   const need = name => G.WaffleLazy.need(name);
-  const key = (id, name) => "atrium.ai.project." + id + "." + name;
+  const key = (id, name) => "waffle.ai.project." + id + "." + name;
   const volatile = new Map(), generations = new Map(), requests = new WeakMap();
   const policyListeners = new Set();
   let labGeneration = 0;
@@ -12,7 +12,7 @@ globalThis.WaffleAIProvidersDesktop = (() => {
     for (const check of policyListeners) check();
   };
   G.addEventListener?.("storage", ({key:changed}) => {
-    if (changed?.startsWith("atrium.ai.project.")) {
+    if (changed?.startsWith("waffle.ai.project.")) {
       volatile.delete(changed);
       if (changed.endsWith(".policy")) bump(changed);
     } else if (changed === null) {

@@ -14,21 +14,21 @@ require("../../app/kernel/model/model.js");
 require("../../app/shell/prefs-theme-i18n/theme.js");
 
 // ---- WafflePref before prefs.js has loaded -----------------------------------------------------------
-store.set("atrium.snap.v1", JSON.stringify({objects:false}));
-store.set("atrium-sch-place", JSON.stringify({autoIncrement:false, step:2}));
+store.set("waffle.snap.v1", JSON.stringify({objects:false}));
+store.set("waffle-sch-place", JSON.stringify({autoIncrement:false, step:2}));
 assert.equal(WafflePref.get("pcb.smartGuides", true), true, "nothing stored: the fallback");
 WafflePref.set("pcb.smartGuides", false);
 assert.equal(WafflePref.get("pcb.smartGuides", true), false);
-assert.equal(JSON.parse(store.get("atrium.prefs")).migrate, true, "a store written early still migrates");
+assert.equal(JSON.parse(store.get("waffle.prefs")).migrate, true, "a store written early still migrates");
 
 require("../../app/shell/prefs-theme-i18n/prefs.js");
 const P = WafflePrefs;
 assert.equal(P.get("pcb.smartGuides"), false, "the early write survives");
 assert.equal(P.get("pcb.snapObjects"), false, "and the old snap key still migrated");
-assert.equal(JSON.parse(store.get("atrium.prefs")).migrate, undefined);
+assert.equal(JSON.parse(store.get("waffle.prefs")).migrate, undefined);
 // Schematic placement's own key: auto-increment moves into prefs, the step stays.
 assert.equal(P.get("general.autoIncrement"), false);
-assert.deepEqual(JSON.parse(store.get("atrium-sch-place")), {step:2});
+assert.deepEqual(JSON.parse(store.get("waffle-sch-place")), {step:2});
 P.reload();
 assert.equal(P.get("general.autoIncrement"), false, "migrates once");
 assert.equal(WafflePref.get("general.autoIncrement", true), false, "WafflePref reads through WafflePrefs once loaded");
@@ -236,8 +236,8 @@ async function checkAutosave() {
   P.set("general.units", "mil");
   WaffleTheme.set({preset:"light", accent:"#2bb3a3"});
   WaffleKeymap.setBindings("save", ["Mod+Alt+9"]);
-  store.set("atrium.collapsed-panels", JSON.stringify(["Projects"]));
-  store.set("atrium.pcbView.v1", JSON.stringify({colors:{Top:"#ff2200"}, system:{}, opacity:{}, apiKey:"x", note:"sk-abcdef"}));
+  store.set("waffle.collapsed-panels", JSON.stringify(["Projects"]));
+  store.set("waffle.pcbView.v1", JSON.stringify({colors:{Top:"#ff2200"}, system:{}, opacity:{}, apiKey:"x", note:"sk-abcdef"}));
   const text = P.exportSettings(), b = JSON.parse(text);
   assert.equal(b.format, "atrium-settings");
   assert.equal(b.prefs["general.units"], "mil");
@@ -247,13 +247,13 @@ async function checkAutosave() {
   assert.equal(b.layout.pcbView.colors.Top, "#ff2200");
   assert.ok(!/apiKey|sk-abc/.test(text), "no secrets in the bundle");
   // Fresh machine: import everything.
-  P.reset(); WaffleTheme.reset(); WaffleKeymap.resetAll(); store.delete("atrium.collapsed-panels");
+  P.reset(); WaffleTheme.reset(); WaffleKeymap.resetAll(); store.delete("waffle.collapsed-panels");
   const r = P.importSettings(JSON.stringify({...b, prefs:{...b.prefs, "ai.token":"t"}, extra:{password:"p"}}));
   assert.deepEqual(r.applied, ["preferences", "appearance", "key map", "panel layout"]);
   assert.ok(r.skipped.some(s => /token/.test(s)), "secret-looking keys are dropped on import");
   assert.equal(P.get("general.units"), "mil"); assert.equal(WaffleTheme.get().preset, "light");
   assert.deepEqual(WaffleKeymap.bindingsFor("save").map(x => x.key), ["Mod+Alt+9"]);
-  assert.equal(store.get("atrium.collapsed-panels"), '["Projects"]');
+  assert.equal(store.get("waffle.collapsed-panels"), '["Projects"]');
   assert.throws(() => P.importSettings('{"format":"atrium-prefs"}'), /not a Waffle settings file/);
   assert.throws(() => P.importSettings('{"format":"atrium-settings","version":9}'), /newer/);
   assert.equal(P.scrub({tokens:{a:"#fff"}}).tokens.a, "#fff", "theme tokens are not secrets");

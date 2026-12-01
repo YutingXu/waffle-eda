@@ -298,7 +298,7 @@ globalThis.WaffleNavCommon = (() => {
 
   // Read the saved Cross Select mode before Cross Probe loads, so the first menu shows it.
   function crossSelectEnabled() {
-    try { return globalThis.localStorage?.getItem("atrium-cross-select") === "1"; }
+    try { return globalThis.localStorage?.getItem("waffle-cross-select") === "1"; }
     catch { return false; }
   }
   return {crossSelectEnabled, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, appendSwitchRow, measure, icon, button, actionButton, actionMenu, shortcutTitle, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,

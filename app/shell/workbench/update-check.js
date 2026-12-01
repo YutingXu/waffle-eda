@@ -22,7 +22,7 @@ globalThis.WaffleUpdate = (() => {
   // Filled by release packaging from the repository that publishes the signed assets.
   const RELEASE_REPOSITORY = "";
   const MANIFEST_URL = RELEASE_REPOSITORY ? "https://github.com/" + RELEASE_REPOSITORY + "/releases/latest/download/waffle-release.json" : "";
-  const STORE = "atrium.update", FORMAT = "atrium-update", VERSION = 1, PREF = "general.updateCheck", DAY = 864e5;
+  const STORE = "waffle.update", FORMAT = "atrium-update", VERSION = 1, PREF = "general.updateCheck", DAY = 864e5;
   // First supported release for each native project format, in chronological order.
   const FORMATS = [["2.0", "0.7.0"]];
   const ROLLBACK = "docs/upgrading.md, “Rolling back”";

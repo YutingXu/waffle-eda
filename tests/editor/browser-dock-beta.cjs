@@ -288,7 +288,7 @@ async function dockBeta(browser) {
     assert.ok(cached.reused && cached.ms < 12,"returning to the board painted its cached base cheaply: " + JSON.stringify(paints));
 
     const savedWidth = w => page.waitForFunction(w =>
-      JSON.parse(localStorage.getItem("atrium.prefs"))?.values?.["workbench.layout"]?.sizes?.left === w,w);
+      JSON.parse(localStorage.getItem("waffle.prefs"))?.values?.["workbench.layout"]?.sizes?.left === w,w);
     // Each resized frame fills its pane at its own size and reuses the board layer: no full paint.
     const live = (state, what) => {
       assert.notEqual(state.position,"absolute",what + ": the canvas is not pinned");

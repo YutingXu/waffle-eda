@@ -2,7 +2,7 @@
 // Local mappings for KiCad's portable STEP references. Directory grants and cached model text
 // stay on this device; neither the chosen path nor its grant is written into a project.
 globalThis.WaffleKiCadModels = (() => {
-  const KEY = "atrium.kicad-model-folders.v1", VARIABLE = /^KICAD[0-9]*_3DMODEL_DIR$/, DEFAULT = "*", MAX_BYTES = 32 << 20;
+  const KEY = "waffle.kicad-model-folders.v1", VARIABLE = /^KICAD[0-9]*_3DMODEL_DIR$/, DEFAULT = "*", MAX_BYTES = 32 << 20;
   const local = () => {
     try {
       const saved = JSON.parse(globalThis.localStorage?.getItem(KEY) || "{}");

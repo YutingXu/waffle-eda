@@ -826,7 +826,7 @@ globalThis.WaffleStackup = (() => {
     select.append(o);
     return o;
   }
-  const SIDE_MIN = 260, SIDE_MAX = 440, SIDE_DEFAULT = 320, SIDE_KEY = "atrium-stk-side-w";
+  const SIDE_MIN = 260, SIDE_MAX = 440, SIDE_DEFAULT = 320, SIDE_KEY = "waffle-stk-side-w";
   function loadSideW() {
     try { const v = Number(globalThis.localStorage?.getItem(SIDE_KEY)); return Number.isFinite(v) && v >= SIDE_MIN && v <= SIDE_MAX ? v : SIDE_DEFAULT; } catch { return SIDE_DEFAULT; }
   }

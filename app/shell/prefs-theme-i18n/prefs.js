@@ -20,7 +20,20 @@
 // includes it under "appearance".
 if (!globalThis.WafflePref && typeof require === "function") require("./theme.js");
 globalThis.WafflePrefs = (() => {
-  const STORE = "atrium.prefs", FORMAT = "atrium-prefs", VERSION = 1, SCH_PLACE = "atrium-sch-place";
+  const STORE = "waffle.prefs", FORMAT = "waffle-prefs", LEGACY_FORMAT = "atrium-prefs", VERSION = 1;
+  const SCH_PLACE = "waffle-sch-place", LEGACY_SCH_PLACE = "atrium-sch-place";
+  const SNAP_KEY = "waffle.snap.v1", LEGACY_SNAP_KEY = "atrium.snap.v1";
+  const copyLegacy = (oldKey, newKey) => {
+    if (globalThis.WaffleStorageMigrate?.migrateKey) return globalThis.WaffleStorageMigrate.migrateKey(storage, oldKey, newKey);
+    try {
+      if (!storage || storage.getItem(newKey) !== null) return false;
+      const v = storage.getItem(oldKey);
+      if (v === null) return false;
+      storage.setItem(newKey, v);
+      if (storage.getItem(newKey) !== v) { try { storage.removeItem?.(newKey); } catch {} return false; }
+      return true;
+    } catch { return false; }
+  };
   const SECRET = /(api.?key|token|secret|password|passwd|credential|auth(?!or))/i; // "author" is not a secret
   // Security-relevant switches (security review F8): an imported file never turns these on by itself.
   // They are held, listed with unticked boxes, and applied only when the user ticks them.
@@ -114,7 +127,7 @@ globalThis.WafflePrefs = (() => {
   function migrate() {
     const out = {};
     try {
-      const snap = JSON.parse(storage?.getItem("atrium.snap.v1") || "null");
+      const snap = JSON.parse(storage?.getItem(SNAP_KEY) || storage?.getItem(LEGACY_SNAP_KEY) || "null");
       if (snap && typeof snap === "object") {
         if (typeof snap.grid === "boolean") out["pcb.snapGrid"] = snap.grid;
         if (typeof snap.objects === "boolean") out["pcb.snapObjects"] = snap.objects;
@@ -125,15 +138,16 @@ globalThis.WafflePrefs = (() => {
   }
   function load() {
     const raw = globalThis.WafflePref.envelope(storage);
-    const own = raw?.format === FORMAT && raw.values && typeof raw.values === "object";
+    const own = (raw?.format === FORMAT || raw?.format === LEGACY_FORMAT) && raw.values && typeof raw.values === "object";
     // A store WafflePref (theme.js) wrote before this file loaded still takes the migration.
     const input = own ? (raw.migrate ? {...migrate(), ...raw.values} : raw.values) : raw ? {} : migrate();
     values = {}; foreign = {};
     for (const [k, v] of Object.entries(input)) try { if (SECRET.test(k)) continue; const c = clean(k, v); if (!(k in DEFAULTS) || JSON.stringify(c) !== JSON.stringify(DEFAULTS[k])) values[k] = c; } catch { if (own) foreign[k] = v; }
-    // Schematic placement kept auto-increment in its own key ("atrium-sch-place"); it moves here
+    // Schematic placement kept auto-increment in its own key ("waffle-sch-place"); it moves here
     // once (the key keeps the increment step).
     let moved = false;
     try {
+      copyLegacy(LEGACY_SCH_PLACE, SCH_PLACE);
       const sp = JSON.parse(storage?.getItem(SCH_PLACE) || "null");
       if (sp && typeof sp.autoIncrement === "boolean") {
         if (!("general.autoIncrement" in values) && sp.autoIncrement !== DEFAULTS["general.autoIncrement"]) values["general.autoIncrement"] = sp.autoIncrement;
@@ -151,7 +165,7 @@ globalThis.WafflePrefs = (() => {
   function importJSON(text, {allow = []} = {}) {
     let data;
     try { data = typeof text === "string" ? JSON.parse(text) : text; } catch { throw Error("This file is not valid JSON."); }
-    if (!data || data.format !== FORMAT || typeof data.values !== "object") throw Error("This is not a Waffle preferences file.");
+    if (!data || (data.format !== FORMAT && data.format !== LEGACY_FORMAT) || typeof data.values !== "object") throw Error("This is not a Waffle preferences file.");
     if (data.version > VERSION) throw Error("These preferences come from a newer Waffle.");
     const skipped = [], held = [];
     for (const [k, v] of Object.entries(data.values)) { if (SECRET.test(k)) { skipped.push(k); continue; } if (heldBack(k, v, allow)) { held.push(k); continue; } try { set(k, v); } catch { skipped.push(k); } }
@@ -465,8 +479,8 @@ globalThis.WafflePrefs = (() => {
   // One file with preferences, appearance, key map and panel layout. Nothing that looks like a
   // credential is written or read: keys named like one are dropped at every depth, and so are
   // string values shaped like common API keys.
-  const BUNDLE = "atrium-settings";
-  const LAYOUT = {collapsedSections: "atrium.collapsed-sections", collapsedPanels: "atrium.collapsed-panels", pcbView: "atrium.pcbView.v1"};
+  const BUNDLE = "atrium-settings", WAFFLE_BUNDLE = "waffle-settings";
+  const LAYOUT = {collapsedSections: "waffle.collapsed-sections", collapsedPanels: "waffle.collapsed-panels", pcbView: "waffle.pcbView.v1"};
   const extras = new Map();   // extend(): tools' own keys (prefs-storage.js)
   function extend(name, extra) {
     const fresh = !extras.has(name);
@@ -502,8 +516,8 @@ globalThis.WafflePrefs = (() => {
     let data;
     try { data = typeof text === "string" ? JSON.parse(text) : text; } catch { throw Error("This file is not valid JSON."); }
     // A preferences-only file (waffle-preferences.json, from older versions) imports too.
-    if (data?.format === FORMAT && data.values && typeof data.values === "object") { const r = importJSON(data, {allow}); return {applied: ["preferences"], skipped: r.skipped, notes: [], held: r.held}; }
-    if (!data || data.format !== BUNDLE) throw Error("This is not a Waffle settings file.");
+    if ((data?.format === FORMAT || data?.format === LEGACY_FORMAT) && data.values && typeof data.values === "object") { const r = importJSON(data, {allow}); return {applied: ["preferences"], skipped: r.skipped, notes: [], held: r.held}; }
+    if (!data || (data.format !== BUNDLE && data.format !== WAFFLE_BUNDLE)) throw Error("This is not a Waffle settings file.");
     if (data.version > 1) throw Error("These settings come from a newer Waffle.");
     const dropped = []; data = scrub(data, "", dropped);
     const applied = [], skipped = dropped.slice(), notes = [], held = [];

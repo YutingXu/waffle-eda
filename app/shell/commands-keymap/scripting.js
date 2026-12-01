@@ -170,7 +170,7 @@ return parts.length + " rows";`}
   ];
 
   // ------------------------------------------------------------------- console
-  const DRAFT = "atrium.script.draft", HISTORY = "atrium.script.history", SAVED = "atrium.scripts.v1", HEIGHT = "atrium.script.height";
+  const DRAFT = "waffle.script.draft", HISTORY = "waffle.script.history", SAVED = "waffle.scripts.v1", HEIGHT = "waffle.script.height";
   const ls = {
     get(k, f) { try { const v = globalThis.localStorage?.getItem(k); return v == null ? f : JSON.parse(v); } catch { return f; } },
     set(k, v) { try { globalThis.localStorage?.setItem(k, JSON.stringify(v)); } catch {} }
@@ -199,9 +199,9 @@ return parts.length + " rows";`}
     const scripts = el("select", null, "ui-field"); scripts.setAttribute("aria-label", "Saved scripts");
     scripts.onchange = () => { const v = scripts.value; scripts.value = ""; openSaved(v); };
     const saveB = button("Save…", () => saveDialog(), "ui-button", "Save this script");
-    const timeout = el("input"); timeout.type = "number"; timeout.min = "1"; timeout.max = "600"; timeout.value = String(ls.get("atrium.script.timeout", 5));
+    const timeout = el("input"); timeout.type = "number"; timeout.min = "1"; timeout.max = "600"; timeout.value = String(ls.get("waffle.script.timeout", 5));
     timeout.className = "script-timeout ui-field"; timeout.title = "Time limit in seconds"; timeout.setAttribute("aria-label", "Time limit in seconds");
-    timeout.onchange = () => ls.set("atrium.script.timeout", Math.max(1, Math.min(600, Number(timeout.value) || 5)));
+    timeout.onchange = () => ls.set("waffle.script.timeout", Math.max(1, Math.min(600, Number(timeout.value) || 5)));
     const clearB = button("Clear", () => output.replaceChildren(), "ui-button", "Clear output");
     const closeB = button("×", () => toggle(false), "ui-close script-close", "Close scripting console");
     const spacer = el("span", null, "ui-toolbar-spacer script-spacer");

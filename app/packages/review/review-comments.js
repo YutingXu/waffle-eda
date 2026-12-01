@@ -474,7 +474,7 @@ globalThis.WaffleReviewComments = (() => {
   if (typeof document === "undefined" || !document.createElement) return Object.freeze(api);
 
   // ------------------------------------------------------------------ panel
-  const PREF_AUTHOR = "review.author", PREF_NAME = "collab.displayName", FILTER_KEY = "atrium.comments.v1";
+  const PREF_AUTHOR = "review.author", PREF_NAME = "collab.displayName", FILTER_KEY = "waffle.comments.v1";
   let host = null, panel = null, ui = null, selected = null, visible = true, filter = {status: "open", scope: "doc", query: ""};
   let changeTimer = 0, filterFrame = 0;
   try { Object.assign(filter, JSON.parse(localStorage.getItem(FILTER_KEY) || "{}")); } catch {}
@@ -496,13 +496,13 @@ globalThis.WaffleReviewComments = (() => {
     let v = "";
     try {
       const P = globalThis.WafflePref;
-      v = line(P?.get?.(PREF_NAME, "") || "", MAX_AUTHOR) || P?.get?.(PREF_AUTHOR, "") || localStorage.getItem("atrium." + PREF_AUTHOR) || "";
+      v = line(P?.get?.(PREF_NAME, "") || "", MAX_AUTHOR) || P?.get?.(PREF_AUTHOR, "") || localStorage.getItem("waffle." + PREF_AUTHOR) || "";
     } catch {}
     return line(v, MAX_AUTHOR) || "Reviewer";
   }
   function setAuthor(v) {
     const s = line(v, MAX_AUTHOR);
-    try { if (globalThis.WafflePref?.set) WafflePref.set(PREF_AUTHOR, s); else localStorage.setItem("atrium." + PREF_AUTHOR, s); } catch {}
+    try { if (globalThis.WafflePref?.set) WafflePref.set(PREF_AUTHOR, s); else localStorage.setItem("waffle." + PREF_AUTHOR, s); } catch {}
   }
   // Comment text into a node: plain text runs and mention spans/buttons, textContent only.
   function textNode(text, cls, doc) {

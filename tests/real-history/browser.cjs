@@ -175,7 +175,7 @@ async function main() {
       if (key in measured[i]) assert.deepEqual(value,measured[i][key],"Browser source row "+measured[i].index+" field "+key);
     }
     metrics.cache=await page.evaluate(async()=>{
-      const db=await new Promise((yes,no)=>{const r=indexedDB.open("atrium-project-history",1);r.onsuccess=()=>yes(r.result);r.onerror=()=>no(r.error);});
+      const db=await new Promise((yes,no)=>{const r=indexedDB.open("waffle-project-history",1);r.onsuccess=()=>yes(r.result);r.onerror=()=>no(r.error);});
       if (!db.objectStoreNames.contains("summaries")) return {entries:0,encodedBytes:0};
       return new Promise((yes,no)=>{
         let entries=0,bytes=0;

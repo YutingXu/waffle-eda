@@ -7,7 +7,7 @@ if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("
 // Defaults follow Altium Designer's 2D color scheme; a user's overrides from
 // View Configuration (Ctrl+L) are kept per browser in localStorage.
 globalThis.WafflePCBAppearance = (() => {
-  const STORE="atrium.pcbView.v1";
+  const STORE="waffle.pcbView.v1";
   // Altium Designer default 2D layer colors.
   const defaultColors=Object.freeze({
     Top:"#ff0000", Bottom:"#0000ff", Silk:"#ffff00", "Bottom silk":"#808000",

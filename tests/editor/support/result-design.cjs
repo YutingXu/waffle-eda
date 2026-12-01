@@ -91,7 +91,7 @@ async function bom({page,repeat,measure,workload}) {
       for(const d of h.project().documents) for(const p of d.items) if(p.kind==="part") p.value="Batch "+Math.floor(index++/2);
       doc.items.push(...parts,...adjacent);
       v=V.create(h.project(),{name:"Eight fitted"});V.setParts(h.project(),v.id,parts.slice(0,4).map(V.keyOf),{fitted:false});},"Add assembly variant");
-    localStorage.setItem("atrium-bom-v1",JSON.stringify({groupBy:["comment"],columns:["comment","designator","quantity"]}));
+    localStorage.setItem("waffle-bom-v1",JSON.stringify({groupBy:["comment"],columns:["comment","designator","quantity"]}));
     const collected=B.collect(h.project(),{source:"schematic",variant:""});
     const groups=B.build(collected,{groupBy:["comment"]}).length;
     const fitted=collected.parts.length;

@@ -1180,13 +1180,16 @@ class Automation:
                 "export": 180, "folder_project": 180, "extension": 120}
 
     def limits(self, op):
-        def env(name, default, top):
+        def env(primary, legacy, default, top):
+            raw = os.environ.get(primary)
+            if raw is None or raw == "":
+                raw = os.environ.get(legacy, default)
             try:
-                return max(1, min(top, float(os.environ.get(name, default))))
+                return max(1, min(top, float(raw)))
             except ValueError:
                 return default
-        base = env("ATRIUM_MCP_TIMEOUT_S", 60, 600)
-        return min(600, max(base, self.SLOW_OPS.get(op, 0))), int(env("ATRIUM_MCP_MEMORY_MB", 2048, 16384)) << 20
+        base = env("WAFFLE_MCP_TIMEOUT_S", "ATRIUM_MCP_TIMEOUT_S", 60, 600)
+        return min(600, max(base, self.SLOW_OPS.get(op, 0))), int(env("WAFFLE_MCP_MEMORY_MB", "ATRIUM_MCP_MEMORY_MB", 2048, 16384)) << 20
 
     def js(self, op, args=None, body=None, modules=()):
         timeout, memory = self.limits(op)

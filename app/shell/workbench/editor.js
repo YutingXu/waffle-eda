@@ -60,7 +60,7 @@
     globalThis.WaffleCamera?.takeCamera?.(p.view);
     p.view.pausePaint?.();
   }
-  const splitKey="atrium-split-v1";
+  const splitKey="waffle-split-v1";
   let homeFit=null,openFit=null;
   // A pane whose size changed with nothing else (a dock or split sash, the window, a panel shown or hidden)
   // draws a retained frame: the view keeps its centre, so the renderers move the pixels they hold, paint
@@ -2832,7 +2832,7 @@
   // Installed extensions can declare startup activation or a command available on Home.
   // Built-in editor commands attach when the workbench is entered.
   let installedExtensions=false;
-  try{installedExtensions=JSON.parse(localStorage.getItem("atrium.extensions.v1")||"[]").some(row=>row?.enabled!==false);}catch{}
+  try{installedExtensions=JSON.parse(localStorage.getItem("waffle.extensions.v1")||"[]").some(row=>row?.enabled!==false);}catch{}
   if(extensionHost&&installedExtensions)WaffleLazy.need("WaffleExtensions").then(attachExtensions,e=>info(e.message));
   globalThis.WaffleWorkbench?.onOpen?.(()=>syncChecks());
 })();

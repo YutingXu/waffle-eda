@@ -735,7 +735,7 @@ globalThis.WaffleConstraints = (() => {
   }
 
   // ------------------------------------------------------------------ UI
-  const STORE = "atrium-constraints-v1";
+  const STORE = "waffle-constraints-v1";
   const loadPrefs = () => { try { const v = JSON.parse(globalThis.localStorage?.getItem(STORE) || "null"); return plain(v) ? v : {}; } catch { return {}; } };
   const savePrefs = v => { try { globalThis.localStorage?.setItem(STORE, JSON.stringify(v)); } catch { /* private window */ } };
   let openDialog = null;

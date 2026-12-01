@@ -430,7 +430,7 @@ globalThis.WaffleThemes = (() => {
   }
 
   // ------------------------------------------------------------------ user and extension themes
-  const USER = "atrium.themes.user";
+  const USER = "waffle.themes.user";
   const store = () => { try { return globalThis.localStorage || null; } catch { return null; } };
   function loadUser() {
     let rows = [];

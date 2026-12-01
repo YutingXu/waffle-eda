@@ -738,7 +738,7 @@ globalThis.WaffleGitPicker = (() => {
       intro: "Before is the branch you compare against, After the branch with the changes. With the merge base on, you see only what After changed since it branched off (git diff A…B)."});
   }
   // "What changed since I last opened": the commit HEAD was at when this project was last opened here.
-  const SEEN_KEY = "atrium.git.seen.v2";
+  const SEEN_KEY = "waffle.git.seen.v2";
   const store = {get() { try { return JSON.parse(localStorage.getItem(SEEN_KEY) || "{}") || {}; } catch { return {}; } },
     set(v) { try { localStorage.setItem(SEEN_KEY, JSON.stringify(v)); } catch { /* private mode */ } }};
   let lastSeen = null, conflictNote = null, observed = null;

@@ -35,14 +35,14 @@ globalThis.WaffleGroupLibraryUI = (() => {
   const project = ctx => ctx.currentProject ? ctx.currentProject() : ctx.project;
   function displayName(name) {
     if (member === undefined) {
-      try { member = JSON.parse(localStorage.getItem("atrium.group-member.v1"))?.name; } catch { /* first use */ }
+      try { member = JSON.parse(localStorage.getItem("waffle.group-member.v1"))?.name; } catch { /* first use */ }
       member ||= "";
     }
     if (name !== undefined) {
       name = String(name).trim();
       if (!name) throw Error("Enter your display name for the revision history.");
       member = name;
-      try { localStorage.setItem("atrium.group-member.v1", JSON.stringify({name})); } catch { /* the key is in IndexedDB */ }
+      try { localStorage.setItem("waffle.group-member.v1", JSON.stringify({name})); } catch { /* the key is in IndexedDB */ }
     }
     return member;
   }

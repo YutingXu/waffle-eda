@@ -33,12 +33,13 @@
   <link rel="stylesheet" href="shell/workbench/context-menu.css">
   <link rel="stylesheet" href="shell/workbench/polish.css">
   <script src="shell/problems-diagnostics/diagnostics.js"></script>
+  <script src="shell/prefs-theme-i18n/storage-migrate.js"></script>
   <script src="shell/prefs-theme-i18n/theme.js"></script>
   <script src="shell/prefs-theme-i18n/labs.js"></script>
   <script src="shell/prefs-theme-i18n/i18n.js"></script>
 </head>
 <body>
-<script>/* dock: the saved workspace layout's sizes and collapsed side bars before first paint; dock.js (lazy) does the rest */try{const v=JSON.parse(localStorage.getItem("atrium.prefs")||"null")?.values?.["workbench.layout"];if(v){const s=v.sizes||{},r=document.documentElement.style,b=document.body.classList,n=x=>Math.max(0,Math.round(+x)||0);if(s.left)r.setProperty("--sidebar","min("+n(s.left)+"px,45vw)");if(s.right)r.setProperty("--properties","min("+n(s.right)+"px,45vw)");if(s.bottom)r.setProperty("--dock-bottom-h","min("+n(s.bottom)+"px,70vh)");if(v.hide&&v.hide.left)b.add("hide-left");if(v.hide&&v.hide.right)b.add("hide-right");if(v.custom)b.add("dock-pending");}}catch{}</script>
+<script>/* dock: the saved workspace layout's sizes and collapsed side bars before first paint; dock.js (lazy) does the rest */try{const v=JSON.parse(localStorage.getItem("waffle.prefs")||localStorage.getItem("atrium.prefs")||"null")?.values?.["workbench.layout"];if(v){const s=v.sizes||{},r=document.documentElement.style,b=document.body.classList,n=x=>Math.max(0,Math.round(+x)||0);if(s.left)r.setProperty("--sidebar","min("+n(s.left)+"px,45vw)");if(s.right)r.setProperty("--properties","min("+n(s.right)+"px,45vw)");if(s.bottom)r.setProperty("--dock-bottom-h","min("+n(s.bottom)+"px,70vh)");if(v.hide&&v.hide.left)b.add("hide-left");if(v.hide&&v.hide.right)b.add("hide-right");if(v.custom)b.add("dock-pending");}}catch{}</script>
 <svg class="icon-bank" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
   <symbol id="i-project" viewBox="0 0 24 24"><path d="m4 8.44l7.91-4.44L20 8.44v7.11l-8.09 4.44L4 15.56zM4.27 8.53l7.64 4.44 7.82-4.44M12 12.89v6.67"/></symbol>
   <symbol id="i-open" viewBox="0 0 24 24"><path d="M3.37 17.28V6.24a1.44 1.44 0 0 1 1.44-1.44h4.8l2.5 2.88H18.73a1.44 1.44 0 0 1 1.44 1.44v.96"/><path d="M4.33 18.44L6.73 11.04h14.41l-2.11 6.82a1.92 1.92 0 0 1-1.82 1.34H5.29a.96 .96 0 0 1-.96-.77Z"/></symbol>

@@ -7,7 +7,7 @@
 globalThis.WaffleGenericPartsUI = (() => {
   const GP = () => globalThis.WaffleGenericParts, CG = () => globalThis.WaffleConnectorGen, L = () => globalThis.WaffleLibrary;
   const H = () => globalThis.WaffleNavHost;
-  const KEY = "atrium.genericParts.v1";
+  const KEY = "waffle.genericParts.v1";
   const FAMILY_ACTIONS = ["resistor", "capacitor", "polarised", "electrolytic", "inductor", "ferrite", "diode", "led", "crystal", "fuse", "testpoint", "jumper"];
 
   // ------------------------------------------------------------------ remembered choices (per viewer)

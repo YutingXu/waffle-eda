@@ -12,7 +12,7 @@
 //
 // Storage. An entry keeps the copy once, as the "Waffle-Selection/1" JSON the clipboard wrote
 // (data); it is decoded (and so validated again) only when it is recopied, pasted or drawn.
-// Pinned entries are saved per user in localStorage ("atrium.clipboard.v1"), never in the
+// Pinned entries are saved per user in localStorage ("waffle.clipboard.v1"), never in the
 // project; the rest of the history lives for the session, or also across restarts when the
 // "clipboard.keepHistory" preference is on. Saved entries are untrusted when read back: shape
 // and size checks here, the full selection validator when one is used, textContent only.
@@ -20,7 +20,7 @@
 // at most BUDGET characters of copy data in all; thumbnails are drawn lazily, one visible entry per animation frame,
 //  by the editor's own canvas renderer, and cached as small bitmaps.
 globalThis.WaffleClipHistory = (() => {
-  const STORE = "atrium.clipboard.v1", FORMAT = "atrium-clip-history", VERSION = 1;
+  const STORE = "waffle.clipboard.v1", FORMAT = "atrium-clip-history", VERSION = 1;
   const PREF_SIZE = "clipboard.historySize", PREF_KEEP = "clipboard.keepHistory";
   const SIZE = {initial: 20, min: 1, max: 100};
   const ENTRY_MAX = 16 * 1024 * 1024 + 512, BUDGET = 48 * 1024 * 1024; // characters of copy data
@@ -356,7 +356,22 @@ globalThis.WaffleClipHistory = (() => {
     return {mediaBytes:Number.isSafeInteger(raw.mediaBytes)&&raw.mediaBytes>0?raw.mediaBytes:0,id: raw.id, data: raw.data, kind: raw.kind, source: str(raw.source, 120), time, name: str(raw.name, 80), auto: str(raw.auto, 80) || describe(counts, 2),
       counts, pinned: raw.pinned === true, cut: false, thumb: null};
   }
+  function copyLegacy() {
+    if (!storage) return;
+    if (globalThis.WaffleStorageMigrate?.migrateKey) {
+      globalThis.WaffleStorageMigrate.migrateKey(storage, "atrium.clipboard.v1", STORE);
+      return;
+    }
+    try {
+      if (storage.getItem(STORE) !== null) return;
+      const legacy = storage.getItem("atrium.clipboard.v1");
+      if (legacy === null) return;
+      storage.setItem(STORE, legacy);
+      if (storage.getItem(STORE) !== legacy) storage.removeItem?.(STORE);
+    } catch {}
+  }
   function restore() {
+    copyLegacy();
     let raw = null;
     try { raw = JSON.parse(storage?.getItem(STORE) || "null"); } catch {}
     if (raw?.format !== FORMAT || raw.version !== VERSION || !Array.isArray(raw.entries)) return 0;

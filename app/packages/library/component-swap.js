@@ -279,7 +279,7 @@ globalThis.WaffleSwap = (() => {
   }
 
   // ------------------------------------------------------------ editor entry points
-  const PREFS="atrium-swap-v1";
+  const PREFS="waffle-swap-v1";
   let prefs={anchor:"centroid",text:false};
   try{const raw=globalThis.localStorage?.getItem(PREFS);if(raw)prefs={...prefs,...JSON.parse(raw)};}catch{}
   function setOptions(next){prefs={...prefs,...next};try{globalThis.localStorage?.setItem(PREFS,JSON.stringify(prefs));}catch{}return {...prefs};}

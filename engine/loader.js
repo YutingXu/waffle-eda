@@ -1,14 +1,14 @@
 // Included in app/engine-core.js. Each payload is a local classic script so file:// webviews
 // and headless engines use the same bytes without fetch, eval, or an external service.
 (function loadWaffleEngine(kernel) {
-  const G = globalThis, setting = name => G[name] ?? G.process?.env?.[name];
-  const mode = ["js", "wasm"].includes(setting("ATRIUM_ENGINE")) ? setting("ATRIUM_ENGINE") : "auto";
+  const G = globalThis, setting = name => G["WAFFLE_" + name] ?? G["ATRIUM_" + name] ?? G.process?.env?.["WAFFLE_" + name] ?? G.process?.env?.["ATRIUM_" + name];
+  const forced = setting("ENGINE"), mode = ["js", "wasm"].includes(forced) ? forced : "auto";
   const files = {mvp: "engine-mvp.js", simd128: "engine-simd128.js"};
   const candidates = [];
   if (mode !== "js" && typeof WebAssembly === "object" && typeof WebAssembly.Module === "function") {
     // i8x16.splat and i8x16.popcnt in a minimal v128 function.
     try {
-      if (!["0", "off"].includes(setting("ATRIUM_ENGINE_SIMD")) &&
+      if (!["0", "off"].includes(setting("ENGINE_SIMD")) &&
           WebAssembly.validate(Uint8Array.of(0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,253,98,11))) candidates.push("simd128");
     } catch { /* an older runtime can still use MVP */ }
     candidates.push("mvp");

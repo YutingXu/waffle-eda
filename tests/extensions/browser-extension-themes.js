@@ -30,7 +30,7 @@ module.exports = async function extensionThemes(browser, appURL = pathToFileURL(
     }
     async function storedPackage(id) {
       return page.evaluate(id => new Promise((resolve, reject) => {
-        const open = indexedDB.open("atrium-extensions", 1);
+        const open = indexedDB.open("waffle-extensions", 1);
         open.onerror = () => reject(open.error);
         open.onsuccess = () => {
           const db = open.result, tx = db.transaction("packages");

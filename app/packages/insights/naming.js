@@ -284,7 +284,7 @@ globalThis.WaffleNaming = (() => {
     if (!st.groupLoaded) {
       st.groupLoaded = true;
       let used = !!G.WaffleGroupLocal;
-      try { used ||= !!G.localStorage?.getItem("atrium.group-library.v1"); } catch { /* storage unavailable */ }
+      try { used ||= !!G.localStorage?.getItem("waffle.group-library.v1"); } catch { /* storage unavailable */ }
       if (used) groupUI().then(u => u.restore()).then(() => { if (root.isConnected && !root.hidden) render(root, host); }).catch(() => {});
     }
 

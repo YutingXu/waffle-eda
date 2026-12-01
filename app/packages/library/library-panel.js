@@ -1180,7 +1180,7 @@ globalThis.WaffleLibrary = (() => {
   }
   // Library sources (Settings → Library sources): kept per browser. Each holds the file
   // name or host path and a cached copy of its defs, since a page cannot re-read a path.
-  const SOURCES = "atrium.libraries.v1";
+  const SOURCES = "waffle.libraries.v1";
   let sourceText, sourceList = [];
   const parseSources = raw => { const v = JSON.parse(raw); return Array.isArray(v) ? v.filter(l => isObj(l) && Array.isArray(l.defs)) : []; };
   const originals = new WeakMap();
@@ -1547,12 +1547,12 @@ globalThis.WaffleLibrary = (() => {
   }
   // Group libraries kept on this computer, restored when the dock or the Library tab first shows (fn: before restore).
   function restoreGroups(fn) {
-    try { if (globalThis.localStorage?.getItem("atrium.group-library.v1")) groupUI(u => { fn?.(); return u.restore(); }); } catch { /* opened explicitly when storage is unavailable */ }
+    try { if (globalThis.localStorage?.getItem("waffle.group-library.v1")) groupUI(u => { fn?.(); return u.restore(); }); } catch { /* opened explicitly when storage is unavailable */ }
   }
   // Folder libraries and KiCad import (library-sources.js, library-sources-ui.js): loaded on first use, or at
   // panel start when folders are registered (onlyIfUsed).
   function folderUI(fn, onlyIfUsed = false) {
-    if (onlyIfUsed) { let used = false; try { used = (globalThis.localStorage?.getItem("atrium.library-folders.v1") || "[]") !== "[]"; } catch { /* storage blocked */ } if (!used) return; }
+    if (onlyIfUsed) { let used = false; try { used = (globalThis.localStorage?.getItem("waffle.library-folders.v1") || "[]") !== "[]"; } catch { /* storage blocked */ } if (!used) return; }
     const go = () => {
       // Scans and removals re-render the panel (it defers while hidden).
       if (panel && !panel.folderSub) panel.folderSub = globalThis.WaffleLibrarySources.onChange((kind, id) =>

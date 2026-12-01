@@ -768,7 +768,7 @@ globalThis.WaffleFootprintWizard = (() => {
       b.onclick = () => { spec.density = k; sync(); recompute(true); }; levels.append(b);
     }
     // Round-off (house style), kept with the spec (fp.wizard) and remembered for the next wizard run.
-    const ROUND_KEY = "atrium.footprintWizard.roundOff", roundSel = el("select");
+    const ROUND_KEY = "waffle.footprintWizard.roundOff", roundSel = el("select");
     roundSel.setAttribute("aria-label", "Round-off"); roundSel.title = "Round-off of the land dimensions Z, G and X";
     for (const [v, t] of [["0.05", "Round 0.05 (IPC)"], ["0.025", "Round 0.025"], ["0.01", "Round 0.01"], ["kicad", "Round as KiCad"]]) roundSel.add(new Option(t, v));
     if (spec.roundOff == null) { try { const v = globalThis.localStorage?.getItem(ROUND_KEY); if (v) spec.roundOff = v === "kicad" ? v : +v; } catch { /* storage unavailable */ } }

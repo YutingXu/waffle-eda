@@ -36,7 +36,7 @@ assert.equal(P.get("pcb.snapObjects"),false);
 assert.equal(P.get("pcb.snapRadius"),12);
 assert.equal(P.get("pcb.snapGrid"),true,"defaults are not stored");
 const saved=JSON.parse(store.get(P.STORE));
-assert.equal(saved.format,"atrium-prefs");assert.equal(saved.version,1);
+assert.equal(saved.format,"waffle-prefs");assert.equal(saved.version,1);
 assert.deepEqual(saved.values,{"pcb.snapObjects":false,"pcb.snapRadius":12});
 assert.ok(store.has("atrium.snap.v1"));
 // Migration runs once: a stored prefs object wins over the old key.
@@ -81,7 +81,7 @@ P.set("bom.lastView","Grouped");assert.equal(P.get("bom.lastView"),"Grouped");
 assert.throws(()=>P.set("ai.apiKey","sk-123"),/secrets/);
 assert.throws(()=>P.set("suppliers.token","x"),/secrets/);
 const text=P.exportJSON(),data=JSON.parse(text);
-assert.equal(data.format,"atrium-prefs");assert.equal(data.values["general.units"],"mil");
+assert.equal(data.format,"waffle-prefs");assert.equal(data.values["general.units"],"mil");
 assert.doesNotMatch(text,/apiKey|sk-/i);
 assert.doesNotMatch(JSON.stringify(JSON.parse(text).values),/token/i);
 store.set(P.STORE,JSON.stringify({format:"atrium-prefs",version:1,values:{"general.units":"mil","ai.apiKey":"leak"}}));P.reload();
@@ -158,5 +158,6 @@ const size=require("node:fs").readFileSync(require("../support/app-source-paths.
 // The Settings sidebar, responsive page picker and per-setting reset share the same lazy Preferences module.
 // 57,500 on 2026-11-29: the list of Butter features out of beta (GRADUATED), which get() and startup read before any lazy module loads.
 // 58,000 on 2026-11-30: Routing › Interactive routing defaults (conflictMode, glossEffort, pushVias) in DEFAULTS, CHOICES and READERS.
-assert.ok(size<58000,"prefs.js "+size+" bytes");
+// 61,000 on 2026-12-01: temporary legacy `atrium.*` / `atrium-prefs` / `atrium-settings` copy-verify migration (retained for one release).
+assert.ok(size<61000,"prefs.js "+size+" bytes");
 console.log("SHIM-OK prefs");

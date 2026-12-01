@@ -3,8 +3,8 @@
 // Node and JavaScriptCore unit tests load the source directly. The browser loads the recorder on demand.
 if (typeof require === "function" && typeof module === "object") require("./performance-diagnostics.js");
 globalThis.WaffleDiagnostics = (() => {
-  const G = globalThis, MAX = 32, DAY = 86400000, KEY = "atrium-diagnostics-counts-v2";
-  const RESET_KEY = "atrium-diagnostics-clear-v2", LEGACY_KEY = "atrium-diagnostics-v1", UNDATED_KEY = "atrium-diagnostics-counts-v1";
+  const G = globalThis, MAX = 32, DAY = 86400000, KEY = "waffle-diagnostics-counts-v2";
+  const RESET_KEY = "waffle-diagnostics-clear-v2", LEGACY_KEY = "atrium-diagnostics-v1", UNDATED_KEY = "atrium-diagnostics-counts-v1";
   const emptyCounts = {javascriptErrors: 0, unhandledRejections: 0, scriptLoadFailures: 0, autosaveFailures: 0,
     workerFailures: 0, workerTimeouts: 0};
   const workerKinds = new Map([["worker", "workerFailures"], ["hang", "workerTimeouts"]]);

@@ -1980,7 +1980,7 @@ globalThis.WaffleAutorouter = (() => {
 
   // Engine choice (Route › Auto Route dialog, MCP "engine"). v1 stays the default until v2 wins
   // every benchmark (tests/autorouter-bench.cjs).
-  const ENGINE_KEY = "atrium.autorouter.engine", DEFAULT_ENGINE = "v1";
+  const ENGINE_KEY = "waffle.autorouter.engine", DEFAULT_ENGINE = "v1";
   function engineDefault() { try { const v = localStorage.getItem(ENGINE_KEY); if (v === "v1" || v === "v2") return v; } catch { /* storage optional */ } return DEFAULT_ENGINE; }
   const V2_PASSES = ["Fanout v2 (escape layers, via-in-pad on HDI, plane vias)", "Criticality order (pairs, length groups, short first)", "Short connections",
     "Main (negotiated rip-up and reroute, hole-to-hole aware)", "Completion", "Via minimisation", "Straighten, recorner, 45° pad entries", "Clearance verify",

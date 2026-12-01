@@ -106,7 +106,7 @@ async function shellInputs(page, measure) {
 async function bomInputs(page, measure) {
   // An ungrouped BOM gives each schematic part its own line. This setting
   // belongs to this isolated browser context.
-  await page.evaluate(() => localStorage.setItem("atrium-bom-v1", JSON.stringify({groupBy:[]})));
+  await page.evaluate(() => localStorage.setItem("waffle-bom-v1", JSON.stringify({groupBy:[]})));
   const reports = page.locator('.menubar [data-menu="reports"]');
   await reports.locator(":scope > summary").click();
   await measure("bom-open", () => reports.locator('[data-action="bom"]').click());

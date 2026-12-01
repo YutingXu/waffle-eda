@@ -5,11 +5,11 @@
 //   - × (or a middle click, or Delete on a focused tab) closes the tab; closing a pane's last tab closes the pane;
 //   - the × at the end of a strip closes that pane; Mod+K ←/→ move focus to the previous / next pane, F6 / Shift+F6 cycle.
 // The global document strip hides while split and comes back when the split closes. Per-pane tab lists
-// live in sessionStorage next to the split itself (editor.js "atrium-split-v1").
+// live in sessionStorage next to the split itself (editor.js "waffle-split-v1").
 //
 // Pure helpers (headless): WaffleSplitTabs.plan(groups, docIds, shown, activeIndex) -> groups
 globalThis.WaffleSplitTabs = (() => {
-  const KEY = "atrium-split-tabs-v1", MIME = "application/x-atrium-document", PANE = "application/x-atrium-pane", VIEW = "application/x-atrium-document-view";
+  const KEY = "waffle-split-tabs-v1", MIME = "application/x-atrium-document", PANE = "application/x-atrium-pane", VIEW = "application/x-atrium-document-view";
   let host = null, groups = null, strips = [];
   const closed = new Set(); // tabs closed while split; shown again when a pane shows the document
   const D = () => globalThis.document;

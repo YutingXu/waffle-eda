@@ -954,6 +954,7 @@ declare var WaffleStarterLibrary: WaffleGen<"WaffleStarterLibrary">; // app/star
 declare var WaffleStartPage: WaffleGen<"WaffleStartPage">; // app/start-page.js
 declare var WaffleSTEP: WaffleGen<"WaffleSTEP">; // app/step-export.js
 declare var WaffleSTEPImport: WaffleGen<"WaffleSTEPImport">; // app/step-import.js
+declare var WaffleStorageMigrate: WaffleGen<"WaffleStorageMigrate">; // app/shell/prefs-theme-i18n/storage-migrate.js
 declare var WaffleStress: WaffleGen<"WaffleStress">; // app/stress.js
 declare var WaffleStrokeFont: WaffleGen<"WaffleStrokeFont">; // app/stroke-font.js
 declare var WaffleSupportPlace: WaffleGen<"WaffleSupportPlace">; // app/support-placement.js

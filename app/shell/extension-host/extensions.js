@@ -40,8 +40,8 @@ globalThis.WaffleExtensions = (() => {
     require("./extension-widget-declarations.js");
   }
   const scriptBase = doc?.currentScript?.src ? new URL("../", doc.currentScript.src).href : globalThis.location?.href || "";
-  const INDEX_KEY = "atrium.extensions.v1", STORE = "atrium.ext.storage.", SETTINGS = "atrium.ext.settings.", TRUST = "atrium.ext.trust.v1";
-  const GRANTS = "atrium.ext.grants.v1", SAFE_MODE = "atrium.ext.safe-mode";
+  const INDEX_KEY = "waffle.extensions.v1", STORE = "waffle.ext.storage.", SETTINGS = "waffle.ext.settings.", TRUST = "waffle.ext.trust.v1";
+  const GRANTS = "waffle.ext.grants.v1", SAFE_MODE = "waffle.ext.safe-mode";
   // How a permission reaches the design or the computer, shown as a chip next to it.
   const permissionKind = p => p === "read:project" || p === "read:motion" ? ["Reads", "info"] : p === "propose:edits" ? ["You review", "success"]
     : p === "write:edits" ? ["Changes", "warning"] : p === "run:external" ? ["Runs programs", "danger"] : WaffleAPI.isNetworkPermission(p) ? ["Network", "warning"]
@@ -50,7 +50,7 @@ globalThis.WaffleExtensions = (() => {
   // exportBytes: a binary files.export payload (bytes, not text) may exceed messageChars up to this.
   const LIMITS = {callsPerSecond: 2000, logsPerSecond: 50, messageChars: 16e6, exportBytes: 128e6, batchMessages: 5000, viewChars: 1e6, slowMs: 1000};
   const MENUS = ["file", "edit", "view", "project", "place", "tools", "reports", "help", "panels", "activeBar"];
-  const LONG_TIMEOUT = 600000, MAX_PACKAGE = 32e6, BUILTIN_STATE = "atrium.ext.builtin-state";
+  const LONG_TIMEOUT = 600000, MAX_PACKAGE = 32e6, BUILTIN_STATE = "waffle.ext.builtin-state";
   const DEFAULT_TIMEOUT = 5000, ACTIVATE_TIMEOUT = 5000, MAX_TIMEOUT = 120000;
   // Background CPU: a worker beats every second with its busy time. Outside a running
   // command (or while it waits for the user) it may use half a core over 10 s, and it
@@ -223,14 +223,20 @@ globalThis.WaffleExtensions = (() => {
   let dbPromise = null;
   function db() {
     if (!globalThis.indexedDB) return Promise.resolve(null);
-    return dbPromise ??= new Promise(resolve => {
+    return dbPromise ??= (async () => {
       try {
-        const r = indexedDB.open("atrium-extensions", 1);
-        r.onupgradeneeded = () => r.result.createObjectStore("packages");
-        r.onsuccess = () => resolve(r.result);
-        r.onerror = r.onblocked = () => resolve(null);
-      } catch { resolve(null); }
-    });
+        const up = (_e, req) => { const d = req.result; if (!d.objectStoreNames.contains("packages")) d.createObjectStore("packages"); };
+        if (globalThis.WaffleStorageMigrate?.migrateIDB) {
+          return await globalThis.WaffleStorageMigrate.migrateIDB("atrium-extensions", "waffle-extensions", 1, up);
+        }
+        return await new Promise(resolve => {
+          const r = indexedDB.open("waffle-extensions", 1);
+          r.onupgradeneeded = () => r.result.createObjectStore("packages");
+          r.onsuccess = () => resolve(r.result);
+          r.onerror = r.onblocked = () => resolve(null);
+        });
+      } catch { return null; }
+    })();
   }
   async function idb(mode, fn) {
     const d = await db();
@@ -246,14 +252,14 @@ globalThis.WaffleExtensions = (() => {
   const code = {
     async put(id, files) {
       memoryCode.set(id, files);
-      if (await idb("readwrite", s => s.put(files, id)) === undefined) ls.set("atrium.ext.code." + id, files);
+      if (await idb("readwrite", s => s.put(files, id)) === undefined) ls.set("waffle.ext.code." + id, files);
     },
     async get(id) {
       if (memoryCode.has(id)) return memoryCode.get(id);
-      const files = await idb("readonly", s => s.get(id)) || ls.get("atrium.ext.code." + id, null);
+      const files = await idb("readonly", s => s.get(id)) || ls.get("waffle.ext.code." + id, null);
       return files;
     },
-    async delete(id) { memoryCode.delete(id); await idb("readwrite", s => s.delete(id)); ls.del("atrium.ext.code." + id); }
+    async delete(id) { memoryCode.delete(id); await idb("readwrite", s => s.delete(id)); ls.del("waffle.ext.code." + id); }
   };
 
   // --------------------------------------------------------------------- state

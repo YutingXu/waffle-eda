@@ -382,7 +382,7 @@ globalThis.WaffleAskUI = (() => {
     const h = host();
     for (const event of ["selection", "document", "replace"]) h.on?.(event, () => { if (event === "replace") state = null; if (panel.open) event === "replace" ? refresh() : render(); });
     G.WafflePrefs?.on?.("butter.ai", () => refresh());
-    for (const key of ["storage"]) G.addEventListener?.(key, event => { if (String(event.key).startsWith("atrium.ai.project.")) refresh(); });
+    for (const key of ["storage"]) G.addEventListener?.(key, event => { if (String(event.key).startsWith("waffle.ai.project.")) refresh(); });
   }
   async function open({prompt} = {}) {
     if (!panel) build();

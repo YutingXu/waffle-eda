@@ -645,7 +645,7 @@ globalThis.WaffleQuery = (() => {
   // One applied filter at a time: {docId, ids:Set, subs, modes, shapes, text}.
   let host = null, applied = null, maskCanvas = null, maskKey = null, panel = null, ui = null, rerun = 0, applyController;
   function stopApply() {applyController?.abort();applyController=undefined;}
-  const MODES_KEY = "atrium.query.modes.v1", HISTORY_KEY = "atrium.query.history.v1", FAV_KEY = "atrium.query.favourites.v1";
+  const MODES_KEY = "waffle.query.modes.v1", HISTORY_KEY = "waffle.query.history.v1", FAV_KEY = "waffle.query.favourites.v1";
   const store = {
     get(k, d) {try {const v = JSON.parse(globalThis.localStorage?.getItem(k) || "null"); return v ?? d;} catch {return d;}},
     set(k, v) {try {globalThis.localStorage?.setItem(k, JSON.stringify(v));} catch {}}

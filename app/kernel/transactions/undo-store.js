@@ -127,7 +127,7 @@ globalThis.WaffleUndoStore = (() => {
   // the sync in progress. vs: verification counters.
   let scope = null, only = null, editing = 0;
   const vs = {scoped: 0, full: 0, missed: 0, verified: 0, mismatch: 0, tableCells:0, tableSnapshots:0};
-  const strict = () => G.ATRIUM_UNDO_VERIFY ?? G.process?.env?.ATRIUM_UNDO_VERIFY ?? G.WafflePref?.get?.("history.verifyHints", false);
+  const strict = () => G.WAFFLE_UNDO_VERIFY ?? G.ATRIUM_UNDO_VERIFY ?? G.process?.env?.WAFFLE_UNDO_VERIFY ?? G.process?.env?.ATRIUM_UNDO_VERIFY ?? G.WafflePref?.get?.("history.verifyHints", false);
   function addScope(hint) {
     scope ??= {docs: new Map(), library: false, tableCells:new Map()};
     for (const h of Array.isArray(hint) ? hint : [hint]) {

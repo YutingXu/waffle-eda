@@ -90,11 +90,11 @@ globalThis.WaffleNetsPanel = (() => {
   }
 
   let host = null, override = true;
-  try {override = globalThis.localStorage?.getItem("atrium-net-colours") !== "0";} catch {}
+  try {override = globalThis.localStorage?.getItem("waffle-net-colours") !== "0";} catch {}
   const colors = d => d?.netColors && typeof d.netColors === "object" ? d.netColors : {};
   function setOverride(on) {
     override = !!on;
-    try {globalThis.localStorage?.setItem("atrium-net-colours", override ? "1" : "0");} catch {}
+    try {globalThis.localStorage?.setItem("waffle-net-colours", override ? "1" : "0");} catch {}
     C.setChecked("net-colours", override);
     globalThis.WaffleNetsTable?.syncOverride(override);
     host?.invalidate();

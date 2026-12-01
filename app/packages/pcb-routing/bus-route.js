@@ -1464,7 +1464,7 @@ globalThis.WaffleBusRoute = (() => {
 
   // ---------------------------------------------------------------- editor
   let host = null, lastNets = null, tunePreview = null, offRenderer = null, hintShown = false;
-  const HINT_KEY = "atrium.busRoute.hint";
+  const HINT_KEY = "waffle.busRoute.hint";
   function busShortcut(action) {
     const K = globalThis.WaffleKeymap, id = "bus:" + action;
     const state = {kind: host.doc().kind, tool: host.tool(), canvas: true, interactive: true,

@@ -14,7 +14,7 @@ globalThis.WaffleKeymapEditor = (() => {
   const TOOL_WORDS={select:"Select",route:"Route",via:"Via",place:"Place",pan:"Pan",label:"Label",measure:"Measure","move-object":"Move"};
   // Lists that run their own keymap commands (registerCommand `focus`).
   const FOCUS_WORDS={library:"in the Library list",views:"in the Saved views list",slides:"in the Slides strip"};
-  const RAIL_MIN=148,RAIL_MAX=300,RAIL_DEFAULT=184,RAIL_KEY="atrium-km-rail-w";
+  const RAIL_MIN=148,RAIL_MAX=300,RAIL_DEFAULT=184,RAIL_KEY="waffle-km-rail-w";
   function describeTerm(t){
     t=t.trim();if(WHEN_WORDS[t])return WHEN_WORDS[t];
     let m=/^tool\s*(==|!=)\s*['"]?([\w-]+)['"]?$/.exec(t);

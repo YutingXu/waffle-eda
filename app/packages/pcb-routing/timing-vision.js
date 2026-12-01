@@ -377,10 +377,10 @@ globalThis.WaffleTiming = (() => {
   // ------------------------------------------------------------------ UI
   let host = null, always = false, live = true, hud = null, lastPointer = null, hoverNet = null, raf = 0;
   try {
-    const s = JSON.parse(globalThis.localStorage?.getItem("atrium-timing-vision") || "null");
+    const s = JSON.parse(globalThis.localStorage?.getItem("waffle-timing-vision") || "null");
     if (s) { always = !!s.always; live = s.live !== false; }
   } catch { /* storage unavailable */ }
-  const save = () => { try { globalThis.localStorage?.setItem("atrium-timing-vision", JSON.stringify({always, live})); } catch { /* storage unavailable */ } };
+  const save = () => { try { globalThis.localStorage?.setItem("waffle-timing-vision", JSON.stringify({always, live})); } catch { /* storage unavailable */ } };
   const TOOLS = new Set(["route", "route-diffpair", "length-tune", "length-tune-pair", "length-tune-skew", "length-tune-phase"]);
   const busy = () => !!host && TOOLS.has(host.tool?.());
   const on = () => always || live && busy();

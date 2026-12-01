@@ -4,31 +4,35 @@
 // the operation to be retried on its new head, including the stale-review check.
 globalThis.WaffleGroupLocal = (() => {
   const Core = () => globalThis.WaffleGroupLibrary;
-  const MARK = "atrium.group-library.v1", copies = new Map(), sources = new Map(), listeners = new Set();
+  const MARK = "waffle.group-library.v1", copies = new Map(), sources = new Map(), listeners = new Set();
   let database, ready, channel, signingKey, localKey, queue = Promise.resolve();
   const notify = (id, added, from, installed = true) => {
     for (const fn of listeners) try { fn(id, added, from, installed); } catch (e) { globalThis.console?.warn?.(e.message); }
   };
   const onChange = fn => { listeners.add(fn); return () => listeners.delete(fn); };
   function openDB() {
-    if (!database) database = new Promise((resolve, reject) => {
-      if (!globalThis.indexedDB) { reject(Error("Local group libraries need browser storage.")); return; }
-      const r = indexedDB.open("atrium-group-libraries", 2);
-      r.onupgradeneeded = event => {
+    if (!database) database = (async () => {
+      if (!globalThis.indexedDB) throw Error("Local group libraries need browser storage.");
+      const up = (event, r) => {
+        const d = r.result;
         if (event.oldVersion < 1) {
-          r.result.createObjectStore("groups", {keyPath: "id"});
-          r.result.createObjectStore("records", {keyPath: ["group", "key"]}).createIndex("group", "group");
+          if (!d.objectStoreNames.contains("groups")) d.createObjectStore("groups", {keyPath: "id"});
+          if (!d.objectStoreNames.contains("records")) d.createObjectStore("records", {keyPath: ["group", "key"]}).createIndex("group", "group");
         }
-        r.result.createObjectStore("identity");
+        if (!d.objectStoreNames.contains("identity")) d.createObjectStore("identity");
       };
-      r.onsuccess = () => {
-        const db = r.result;
-        db.onversionchange = () => { db.close(); database = null; };
-        resolve(db);
-      };
-      r.onblocked = () => reject(Error("Close older Waffle windows and reopen the group library to upgrade its storage."));
-      r.onerror = () => reject(r.error);
-    }).catch(error => { database = null; throw error; });
+      const db = globalThis.WaffleStorageMigrate?.migrateIDB
+        ? await globalThis.WaffleStorageMigrate.migrateIDB("atrium-group-libraries", "waffle-group-libraries", 2, up)
+        : await new Promise((resolve, reject) => {
+          const r = indexedDB.open("waffle-group-libraries", 2);
+          r.onupgradeneeded = event => up(event, r);
+          r.onsuccess = () => resolve(r.result);
+          r.onblocked = () => reject(Error("Close older Waffle windows and reopen the group library to upgrade its storage."));
+          r.onerror = () => reject(r.error);
+        });
+      db.onversionchange = () => { db.close(); database = null; };
+      return db;
+    })().catch(error => { database = null; throw error; });
     return database;
   }
   const query = request => new Promise((resolve, reject) => {
@@ -95,7 +99,7 @@ globalThis.WaffleGroupLocal = (() => {
     if (!ready) ready = (async () => {
       const db = await openDB();
       if (typeof BroadcastChannel === "function") {
-        channel = new BroadcastChannel("atrium-group-libraries-v1");
+        channel = new BroadcastChannel("waffle-group-libraries-v1");
         channel.onmessage = e => {
           const id = e.data;
           if (typeof id === "string") restore().then(() => serial(async () => {

@@ -222,7 +222,7 @@ globalThis.WafflePrintReport = (() => {
   // ------------------------------------------------------------ dialog
   // The same dialog as File › Print… (print.js classes): page settings and a preview on the left and
   // right, Close / Export PDF… / Print… below. Mod+P in it prints.
-  const STORE = "atrium.print.report.v1";
+  const STORE = "waffle.print.report.v1";
   function remembered() { try { return JSON.parse(localStorage.getItem(STORE) || "null") || {}; } catch { return {}; } }
   function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
   function open(ctx = {}, how = {}) {

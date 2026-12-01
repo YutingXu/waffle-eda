@@ -742,7 +742,7 @@ globalThis.WaffleLazy = (() => {
     return Promise.all(closure(wanted).map(n => {
       if (n !== "WaffleEngine") return load(n,measure);
       return load(n,measure).then(e => e.loadBrowser?.()).catch(error => {
-        if (wanted.length === 1 || globalThis.ATRIUM_ENGINE === "wasm") throw error;
+        if (wanted.length === 1 || (globalThis.WAFFLE_ENGINE ?? globalThis.ATRIUM_ENGINE) === "wasm") throw error;
         engineMissing = true; // Board commands can still run their JS kernels if the bridge itself is missing.
       });
     })).then(() => {
@@ -959,12 +959,12 @@ globalThis.WaffleLazy = (() => {
     try {
       const store = globalThis.localStorage;
       let saved;
-      try { saved = JSON.parse(store?.getItem("atrium.update") || "null"); } catch {saved = null;}
+      try { saved = JSON.parse(store?.getItem("waffle.update") || "null"); } catch {saved = null;}
       if (saved?.format === "atrium-update" && saved.version > 1) return false;
       const state = saved?.format === "atrium-update" ? saved : {format: "atrium-update", version: 1};
       if (!state.lastVersion) {
         state.lastVersion = version;
-        store?.setItem("atrium.update", JSON.stringify(state));
+        store?.setItem("waffle.update", JSON.stringify(state));
       }
       if (state.lastVersion !== version) return true;
       const optedIn = (globalThis.WafflePrefs || globalThis.WafflePref)?.get("general.updateCheck") === true;

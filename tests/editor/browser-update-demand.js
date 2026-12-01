@@ -35,7 +35,7 @@ async function scenario(browser, {state, values = {}, covered = false}, fn) {
       assert.deepEqual(requests, [], label);
       assert.deepEqual(remote, [], label);
     };
-    const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem("atrium.update")));
+    const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem("waffle.update")));
     const report = await fn({page, requests, remote, ready, cold, stored});
     assert.deepEqual(errors, []);
     return report;
@@ -132,7 +132,7 @@ module.exports = async function updateDemand(browser) {
     await cold("an opted-in due check waits while the window is covered");
     assert.deepEqual(await stored(), overdue);
     await page.evaluate(() => WafflePower.host({occluded: false}));
-    await page.waitForFunction(last => JSON.parse(localStorage.getItem("atrium.update"))?.lastCheck > last, overdue.lastCheck);
+    await page.waitForFunction(last => JSON.parse(localStorage.getItem("waffle.update"))?.lastCheck > last, overdue.lastCheck);
     assert.equal(requests.length, 1, "showing the window admits the due check once");
   });
   console.log("PASS browser update demand, deferred upgrade notes, Efficiency Help command and covered daily check");

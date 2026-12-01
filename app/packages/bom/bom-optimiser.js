@@ -989,7 +989,7 @@ globalThis.WaffleBOMOptimiser = (() => {
   }
 
   // ------------------------------------------------------------- settings
-  const SETTINGS_KEY = "atrium.suppliers", CACHE_KEY = "atrium.suppliers.cache";
+  const SETTINGS_KEY = "waffle.suppliers", CACHE_KEY = "waffle.suppliers.cache";
   const DEFAULT_SETTINGS = {version: 1, providers: {}, quantity: 10, jlc: {enabled: false, extendedFee: 3}, sessionCache: true};
   function loadSettings(storage = globalThis.localStorage) {
     let v = null;
@@ -1337,7 +1337,7 @@ globalThis.WaffleBOMOptimiser = (() => {
   }
   // Dismissed hints, per project, in this viewer's localStorage (WafflePrefsStorage "state";
   // never in the project file). `project` is the project's path, else its name.
-  const DISMISS_PREFIX = "atrium.bom.dismissed:", DISMISS_MAX = 500;
+  const DISMISS_PREFIX = "waffle.bom.dismissed:", DISMISS_MAX = 500;
   function dismissals(project, storage = globalThis.localStorage) {
     const key = DISMISS_PREFIX + hash(String(project || "untitled"));
     let set = new Set();

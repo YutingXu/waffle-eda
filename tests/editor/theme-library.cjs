@@ -124,7 +124,7 @@ T.set({preset:"dark"});
 const uid = L.saveUser({"atrium-theme":1, name:"My Theme", type:"light", extends:"haze", colors:{accent:"#7a3a9a"}});
 assert.equal(uid, "user:my-theme");
 assert.equal(L.saveUser({"atrium-theme":1, name:"My Theme", type:"light"}), "user:my-theme-2", "names stay unique");
-assert.ok(JSON.parse(store.get("atrium.themes.user")).some(r => r.id === uid), "saved");
+assert.ok(JSON.parse(store.get("waffle.themes.user")).some(r => r.id === uid), "saved");
 assert.throws(() => L.saveUser({"atrium-theme":1, name:"Bad", type:"dark", colors:{panel:"red"}}), /hex/);
 const flat = L.document(uid);
 assert.equal(Object.keys(flat.colors).length, T.TOKENS.filter(k => /^#/.test(L.resolved(uid).tokens[k])).length, "export is self-contained");

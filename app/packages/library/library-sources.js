@@ -795,7 +795,7 @@ globalThis.WaffleLibrarySources = (() => {
 
   // ------------------------------------------------------------------ registry (browser and desktop)
   // Kept in this browser profile: only {id, name, kind, root, writable}, never component data.
-  const KEY = "atrium.library-folders.v1";
+  const KEY = "waffle.library-folders.v1";
   const state = {libraries: new Map(), providers: new Map(), indexes: new Map(), listeners: new Set(), jobs: new Map()};
   const liveLibraries = new WeakMap();
   function folders() {
@@ -834,17 +834,20 @@ globalThis.WaffleLibrarySources = (() => {
   // IndexedDB: the index cache, granted folder handles and downloaded archives (outside every repository).
   const db = (() => {
     let open = null;
-    const connect = () => open ||= new Promise((resolve, reject) => {
-      if (!globalThis.indexedDB) { reject(Error("IndexedDB is unavailable.")); return; }
-      const r = indexedDB.open("atrium-library-sources", 1);
-      r.onupgradeneeded = () => { for (const s of ["index", "handles", "archives"]) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s); };
-      r.onsuccess = () => {
-        const db = r.result;
-        db.onversionchange = () => { db.close(); open = null; };
-        resolve(db);
-      };
-      r.onerror = () => reject(r.error);
-    });
+    const connect = () => open ||= (async () => {
+      if (!globalThis.indexedDB) throw Error("IndexedDB is unavailable.");
+      const up = (_e, r) => { for (const s of ["index", "handles", "archives"]) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s); };
+      const db = globalThis.WaffleStorageMigrate?.migrateIDB
+        ? await globalThis.WaffleStorageMigrate.migrateIDB("atrium-library-sources", "waffle-library-sources", 1, up)
+        : await new Promise((resolve, reject) => {
+          const r = indexedDB.open("waffle-library-sources", 1);
+          r.onupgradeneeded = () => up(null, r);
+          r.onsuccess = () => resolve(r.result);
+          r.onerror = () => reject(r.error);
+        });
+      db.onversionchange = () => { db.close(); open = null; };
+      return db;
+    })();
     const run = (store, mode, fn) => connect().then(d => new Promise((resolve, reject) => { const tx = d.transaction(store, mode), q = fn(tx.objectStore(store)); tx.oncomplete = () => resolve(q?.result); tx.onabort = () => reject(tx.error); }));
     // A single transaction publishes the new head and only the changed file rows. The old
     // single-value index remains readable and is replaced on the next successful scan.

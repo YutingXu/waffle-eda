@@ -42,9 +42,10 @@ function load(files, extra = {}) {
   const local = storage({"atrium.prefs": JSON.stringify(stored)}), {WafflePrefs: P} = load(["theme.js", "prefs.js"], {localStorage: local});
   assert.equal(P.get("general.units"), "mm", "an unknown choice falls back to the default");
   P.set("pcb.grid", 0.127);
-  same(JSON.parse(local.getItem("atrium.prefs")).values, {"general.units": "um", "pcb.grid": 0.127, "future.flag": true}, "saving another key keeps it unchanged");
+  same(JSON.parse(local.getItem("waffle.prefs")).values, {"general.units": "um", "pcb.grid": 0.127, "future.flag": true}, "saving another key keeps it unchanged");
   P.set("general.units", "mil");
-  assert.equal(JSON.parse(local.getItem("atrium.prefs")).values["general.units"], "mil", "until this build sets that key");
+  assert.equal(JSON.parse(local.getItem("waffle.prefs")).values["general.units"], "mil", "until this build sets that key");
+  assert.equal(JSON.parse(local.getItem("atrium.prefs")).values["general.units"], "um", "legacy atrium.prefs stays intact");
 }
 
 // ---- settings bundle: File › Export Settings… (atrium-settings 1), and a newer one ------------------------
@@ -79,7 +80,7 @@ function load(files, extra = {}) {
   const local = storage(), state = {kind: "schematic", canvas: true, tool: "select"};
   const fresh = () => load(["keymap.js"], {localStorage: local}).WaffleKeymap;
   const keymap = fresh(), importKeys = save => keymap.importJSON({format: "atrium-keys", version: 1, bindings: {save}});
-  const stored = () => JSON.parse(local.getItem("atrium-keymap-v1")).bindings;
+  const stored = () => JSON.parse(local.getItem("waffle-keymap-v1")).bindings;
   same(importKeys(["Ctrl+NotAKey"]), ["save: Unknown key “NotAKey”."]);
   assert.equal(Object.hasOwn(stored(), "save"), false, "invalid-only import omits the override");
   assert.equal(fresh().resolve("Mod+S", state), "save");
@@ -115,7 +116,7 @@ function load(files, extra = {}) {
   assert.equal(old.v, 1, "an unversioned layout is upgraded to version 1"); assert.equal(old.name, "Old");
 }
 
-// ---- clipboard history: localStorage atrium.clipboard.v1 --------------------------------------------------------
+// ---- clipboard history: localStorage atrium.clipboard.v1 -> waffle.clipboard.v1 -----------------------------
 {
   // The key carries the version, so a newer Waffle's history (another key) is never overwritten.
   const local = storage({"atrium.clipboard.v1": fixture("clip-history-v1.json"), "atrium.clipboard.v2": "{\"from\":\"a newer Waffle\"}"});
@@ -126,7 +127,8 @@ function load(files, extra = {}) {
   assert.equal(H.restore(), 1, "a pinned version 1 entry is restored");
   assert.equal(H.list()[0].id, "c1");
   H.save();
-  assert.equal(JSON.parse(local.getItem("atrium.clipboard.v1")).version, 1);
+  assert.equal(JSON.parse(local.getItem("waffle.clipboard.v1")).version, 1);
+  assert.equal(JSON.parse(local.getItem("atrium.clipboard.v1")).version, 1, "legacy atrium.clipboard.v1 stays intact");
   assert.equal(local.getItem("atrium.clipboard.v2"), "{\"from\":\"a newer Waffle\"}", "another version's store is untouched");
 }
 

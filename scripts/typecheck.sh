@@ -12,12 +12,12 @@
 #                                              (npm ci, integrity-checked), with Node from PATH or a
 #                                              pinned, SHA-checked Node (scripts/ci/install-node.sh)
 #                                              under ~/.cache/atrium-ci/node-<version>.
-# Env: ATRIUM_CI_CACHE (default ~/.cache/atrium-ci).
+# Env: WAFFLE_CI_CACHE / ATRIUM_CI_CACHE (default ~/.cache/atrium-ci).
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 python3 -B scripts/prepare-assets.py || exit 2
-cache=${ATRIUM_CI_CACHE:-$HOME/.cache/atrium-ci}
+cache=${WAFFLE_CI_CACHE:-${ATRIUM_CI_CACHE:-$HOME/.cache/atrium-ci}}
 
 find_node() {
   if command -v node >/dev/null 2>&1; then command -v node; return; fi
