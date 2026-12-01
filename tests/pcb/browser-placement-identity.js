@@ -277,6 +277,14 @@ async function objectHistory(browser, portable, blockName) {
 
     await withSource(duplicateFile, duplicateText, async (page, queries) => {
       assert.deepEqual((await snapshot(page)).parts.map(part => part.sourceId), [partId, partId]);
+      // The first selection in a bound file has Properties ask once whether Git tracks it (one sourceLog
+      // read, blame.js inRepository). Let that answer land, so the queries below are Object History's own.
+      await page.evaluate(() => {
+        const host = AtriumNavHost, item = host.doc().items.find(item => item.ref === "R5");
+        host.select([item.id], item.id);
+      });
+      await page.locator("#inspector .blame-show").waitFor();
+      assert.deepEqual(queries, ["sourceLog"], "Properties asks the repository once");
       const duplicate = await history(page, "R5", queries);
       assert.match(duplicate.status, /history is ambiguous/i);
       assert.deepEqual(duplicate.subjects, []);

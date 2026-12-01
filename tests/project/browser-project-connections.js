@@ -141,14 +141,19 @@ module.exports = async function projectConnections(browser) {
     // imported effective mode until a designer explicitly opts back into Automatic.
     const dir = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
     const source = ["PCB-PiDP11IOExpander.PrjPcb","PiDP11IOExpander.SchDoc","PiDP11IOExpander.PcbDoc"].map(name => path.join(dir,name));
-    async function fresh() {
+    async function fresh(values) {
       const p = await browser.newPage();
       p.on("pageerror", e => errors.push(e.message));
+      if (values) await p.addInitScript(values => localStorage.setItem("atrium.prefs",
+        JSON.stringify({format:"atrium-prefs",version:1,values})), values);
       await p.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
       await p.getByRole("button", {name:"Continue to editor", exact:true}).click();
       return p;
     }
-    const cold = await fresh();
+    // In the default profile, Properties › Links loads the design-query record's module with its
+    // engine. This page turns Links off to isolate the project-connections path: the record loads
+    // only when a rule scope needs it.
+    const cold = await fresh({"butter.links":false});
     try {
       assert.equal(await cold.evaluate(() => !!globalThis.AtriumDesignQueryRecord), false);
       const initial = await cold.evaluate(async () => {

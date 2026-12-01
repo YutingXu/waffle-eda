@@ -120,12 +120,15 @@ globalThis.AtriumDatasheetReader = (() => {
     pages.addEventListener("wheel", onWheelZoom, {passive: false});
     pages.addEventListener("pointerdown", onPagesPointerDown);
     panel.addEventListener("keydown", onPanelKeyDown);
-    new ResizeObserver(() => {
+    const resized = new ResizeObserver(() => {
       // Hidden by close or by another dock tab coming to the front: drop an armed snip with it.
       if (!panel.getClientRects().length) cancelSnip();
       syncNarrow();
       if (open_) { relayout(); if (open_.pending && sized()) goTo(open_.pending); else schedule(); }
-    }).observe(panel);
+    });
+    // The panel for the dock's width and a hidden tab. The page view too: it can gain a size while the
+    // panel keeps its own, and a page that waits for a size (goTo) is shown then.
+    resized.observe(panel); resized.observe(pages);
     host.on?.("change", () => { if (!panel.hidden && !open_) paint(); });
   }
 

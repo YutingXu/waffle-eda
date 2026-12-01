@@ -3,8 +3,8 @@
 // Properties) gives the same result. A datasheet page link keeps its page, brings a Datasheet tab that
 // sits behind Properties to the front, and a reader without a size goes to the page once it has one.
 // A saved query opens in Query from the palette row as it does from Open Waffle Link…. Properties rows do not
-// focus the canvas; the palette row does. At launch, the links module cannot load before the Butter editor
-// module has registered the reader and Query.
+// focus the canvas; the palette row does. At launch, the links module cannot load before the reader and Query
+// are registered: the reader always is, and the Butter editor module registers Query.
 // node tests/project/browser-links-open.cjs
 const assert = require("node:assert/strict");
 const H = require("../automation/butter-intel-ui-shared.cjs");
@@ -142,11 +142,12 @@ async function walk(browser, profile) {
   } finally { await page.close(); }
 }
 
-// Cold start: links-desktop.js needs AtriumDatasheetReader and AtriumIntelUI, which editor-command-host.js
-// (AtriumButterEditor) registers when it runs. prefs.js inserts that script at launch, before anything can
-// ask for AtriumLinksDesktop, and lazy scripts run in insertion order. Holding editor-command-host.js back,
-// as a slow load would, AtriumLinksDesktop stays unloaded, so a link arriving at launch (an operating-system
-// link, a note link) cannot reach either need() before both names are registered.
+// Cold start: links-desktop.js needs AtriumDatasheetReader and AtriumIntelUI. The reader is in lazy.js's own
+// table since Datasheets graduated (0.8.3), so it is registered from the first moment. editor-command-host.js
+// (AtriumButterEditor) registers AtriumIntelUI when it runs. prefs.js inserts that script at launch, before
+// anything can ask for AtriumLinksDesktop, and lazy scripts run in insertion order. Holding
+// editor-command-host.js back, as a slow load would, AtriumLinksDesktop stays unloaded, so a link arriving at
+// launch (an operating-system link, a note link) cannot reach either need() before both names are registered.
 async function coldStart(browser) {
   let release;
   const held = new Promise(resolve => { release = resolve; });
@@ -167,7 +168,8 @@ async function coldStart(browser) {
       const early = await Promise.race([coldLinks, new Promise(resolve => setTimeout(() => resolve("pending"), 800))]);
       return {early, registered:["AtriumDatasheetReader", "AtriumIntelUI"].filter(name => AtriumLazy.modules().includes(name))};
     });
-    assert.deepEqual(before, {early:"pending", registered:[]}, "AtriumLinksDesktop waits behind editor-command-host.js");
+    assert.deepEqual(before, {early:"pending", registered:["AtriumDatasheetReader"]},
+      "AtriumLinksDesktop waits behind editor-command-host.js, which registers Query; the reader is registered already");
     release();
     assert.deepEqual(await page.evaluate(() => coldLinks), {butterEditor:true, registered:["AtriumDatasheetReader", "AtriumIntelUI"]},
       "both names are registered by the time AtriumLinksDesktop has loaded");
