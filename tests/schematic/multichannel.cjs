@@ -297,6 +297,21 @@ if (integrated) assert.throws(() => A.validate({...world.p, documents:world.p.do
   assert.deepEqual(X.mirror(p, defs, child.id, [r1Sch.id], board.id).sort(),
     ["A", "B", "C", "D"].map(a => byRef(board, "R1" + a).id).sort());
 
+  // Unlinked design with a root-sheet R1 AND board R1: channel-sheet R1 resolves and mirrors to channel footprints before bare R1.
+  {
+    const rootBoardR1 = {id:"root-pcb-r1", kind:"part", def:r1Sch.def, ref:"R1", x:50, y:50};
+    top.items.push({id:"top-r1-unlinked", kind:"part", def:r1Sch.def, ref:"R1", x:0, y:0});
+    board.items.push(rootBoardR1);
+    delete p.multichannel;
+    r1Board.forEach((bp, idx) => {bp.ref = "R1_CH" + (idx + 1);});
+    const chanHit = X.resolve(p, defs, child.id, X.targetAt(child, defs, r1Sch, null));
+    assert.equal(chanHit.ids[0], byRef(board, "R1_CH1").id, "channel R1 prefers R1_CH1 over root board R1");
+    assert.deepEqual(X.mirror(p, defs, child.id, [r1Sch.id], board.id).sort(),
+      r1Board.map(bp => bp.id).sort(), "channel R1 mirrors to R1_CH1..4 without root board R1");
+    assert.deepEqual(X.mirror(p, defs, top.id, ["top-r1-unlinked"], board.id), ["root-pcb-r1"], "root R1 mirrors to root board R1");
+    board.items.pop();
+    top.items.pop();
+  }
   // Non-channel root sheet parts do not match channel footprints by suffix stripping.
   top.items.push({id:"top-r1", kind:"part", def:r1Sch.def, ref:"R1", x:0, y:0});
   delete p.multichannel;
@@ -408,6 +423,64 @@ if (integrated) assert.throws(() => A.validate({...world.p, documents:world.p.do
     assert.deepEqual(X.mirror(hp, hdefs, hsub.id, [subWire.id], hpcb.id), ["h-pcb-track"]);
     assert.deepEqual(X.mirror(hp, hdefs, hsub.id, [subPort.id], htop.id).sort(), ["h-top-label", "h-top-wire"]);
     assert.deepEqual(X.mirror(hp, hdefs, hpcb.id, [bTrack.id], hsub.id).sort(), ["h-sub-port", "h-sub-wire"]);
+    // With a host attached, sheet-local netObjects(doc, defs, localNet) still returns sheet-local objects.
+    const makeHost = (proj, ds, curDoc, instId = undefined) => {
+      const state = {doc: curDoc, sel: [], lit: null, members: null};
+      const pane = {active: true, docId: curDoc.id, canvas: {clientWidth:800, clientHeight:600}, view: {camera: () => ({cx:0, cy:0, scale:1}), restoreCamera() {}}};
+      return {
+        state,
+        project: () => proj, defs: () => ds, doc: () => state.doc, currentId: () => state.doc.id,
+        docById: id => proj.documents.find(d => d.id === id),
+        instanceId: () => instId,
+        panes: () => { pane.docId = state.doc.id; return [pane]; },
+        showInOther: () => false,
+        selectDocument(id) { state.doc = proj.documents.find(d => d.id === id); },
+        select(ids) { state.sel = ids; },
+        setHighlight(net, members) { state.lit = net; state.members = members || null; },
+        highlight: () => state.lit || "",
+        redraw() {}, invalidate() {}, info() {}, drag: () => null, revision: () => 0,
+        registerAction() {}, on() {}, addRenderer() {}
+      };
+    };
+    const hHost = makeHost(hp, hdefs, hsub);
+    X.attach(hHost);
+    assert.deepEqual(X.netObjects(hsub, hdefs, "OUT_A").ids.sort(), ["h-sub-port", "h-sub-wire"], "sheet-local netObjects works with host attached on hierarchical child");
+    const mcHost = makeHost(p, defs, child, ch3Inst.id);
+    X.attach(mcHost);
+    assert.deepEqual(X.netObjects(child, defs, "VIN").ids.sort(), [vinLabel.id, vinWire.id].sort(), "sheet-local netObjects works with host attached on multichannel sheet");
+    // Probing from CH3 fills in the active occurrence so R1 and VIN land on CH3, not CH1.
+    assert.equal(X.probe(X.targetAt(child, defs, r1Sch, null)), true);
+    assert.deepEqual(mcHost.state.sel, [byRef(board, "R1_CH3").id], "probe() from CH3 selects R1_CH3");
+    mcHost.selectDocument(child.id);
+    assert.equal(X.probe(X.targetAt(child, defs, vinWire, null)), true);
+    assert.equal(mcHost.state.lit, "VIN_CH3", "probe() net from CH3 highlights VIN_CH3");
+    assert.ok(mcHost.state.members instanceof Map && mcHost.state.members.has(child.id), "go() passes compiledNetMembers to setHighlight");
+    // Probing board track VIN_CH2 back to schematic passes compiledNetMembers so schematic dims only non-members.
+    mcHost.selectDocument(board.id);
+    assert.equal(X.probe(X.targetAt(board, defs, vinCh2Track, null)), true);
+    assert.equal(mcHost.state.doc.id, child.id);
+    assert.equal(mcHost.state.lit, "VIN_CH2");
+    assert.ok(mcHost.state.members instanceof Map && mcHost.state.members.has(child.id));
+    X.attach({project: () => null, registerAction() {}, on() {}, addRenderer() {}});
+  }
+
+  // Linked part-only mirror skips hierarchy compilation and channel expansion.
+  {
+    const origCompile = H.compile, origCompileCached = H.compileCached, origInstances = H.instances, origInstancesCached = H.instancesCached;
+    let calls = 0;
+    H.compile = (...a) => { calls++; return origCompile(...a); };
+    if (origCompileCached) H.compileCached = (...a) => { calls++; return origCompileCached(...a); };
+    H.instances = (...a) => { calls++; return origInstances(...a); };
+    if (origInstancesCached) H.instancesCached = (...a) => { calls++; return origInstancesCached(...a); };
+    try {
+      assert.deepEqual(X.mirror(p, defs, child.id, [r1Sch.id], board.id).sort(), r1Board.map(bp => bp.id).sort());
+      assert.equal(calls, 0, "part-only linked mirror avoids hierarchy compile and instances");
+    } finally {
+      H.compile = origCompile;
+      if (origCompileCached) H.compileCached = origCompileCached;
+      H.instances = origInstances;
+      if (origInstancesCached) H.instancesCached = origInstancesCached;
+    }
   }
 
   // Flat project with WaffleHierarchy loaded: _CH1 must NOT be regex-stripped.
@@ -423,15 +496,15 @@ if (integrated) assert.throws(() => A.validate({...world.p, documents:world.p.do
     assert.deepEqual(X.mirror(fp, fdefs, fpcb.id, [br.id], fsch.id), []);
   }
 
-  // Conflicting non-empty links in findPart must not false-match by ref.
+  // Mismatched non-empty links still fall back to ref matching (imported / relinked designs).
   {
-    const cp = A.project("Conflicting links", [A.clone(WaffleParts.catalogue.find(d => d.id === "std-r"))]);
+    const cp = A.project("Mismatched links", [A.clone(WaffleParts.catalogue.find(d => d.id === "std-r"))]);
     const [csch, cpcb] = cp.documents, cdefs = new Map(cp.library.map(d => [d.id, d]));
     const sr = {id:"conf-sr", kind:"part", def:cp.library[0].id, ref:"R1", link:"link-a", x:0, y:0};
     const br = {id:"conf-br", kind:"part", def:cp.library[0].id, ref:"R1", link:"link-b", x:0, y:0};
     csch.items.push(sr); cpcb.items.push(br);
-    assert.equal(X.resolve(cp, cdefs, csch.id, X.targetAt(csch, cdefs, sr, null)), null);
-    assert.equal(X.resolve(cp, cdefs, cpcb.id, X.targetAt(cpcb, cdefs, br, null)), null);
+    assert.deepEqual(X.resolve(cp, cdefs, csch.id, X.targetAt(csch, cdefs, sr, null)).ids, ["conf-br"]);
+    assert.deepEqual(X.resolve(cp, cdefs, cpcb.id, X.targetAt(cpcb, cdefs, br, null)).ids, ["conf-sr"]);
   }
 
   // Exact @instanceId match in mirror stops after byExactLink without merging byBaseLink.

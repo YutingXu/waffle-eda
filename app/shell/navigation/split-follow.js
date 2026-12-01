@@ -39,7 +39,7 @@ globalThis.WaffleSplitFollow = (() => {
 
   // ---------------------------------------------------------------- counterpart (pure)
   function partKeys(doc, ids, channels) {
-    const XP = X(), want = ids ? new Set(ids) : null, links = new Set(), refs = new Set(), unlinkedRefs = new Set();
+    const XP = X(), want = ids ? new Set(ids) : null, links = new Set(), refs = new Set();
     const isSchChannel = doc.kind === "schematic" && channels?.byDoc?.has(doc.id);
     const canStripPcb = doc.kind === "pcb" && channels && !channels.byDoc.size && !channels.known;
     for (const i of doc.items) {
@@ -48,19 +48,15 @@ globalThis.WaffleSplitFollow = (() => {
       if (i.ref && !/[?*]/.test(i.ref)) {
         const r = upper(i.ref);
         refs.add(r);
-        if (!i.link) unlinkedRefs.add(r);
         if (isSchChannel && XP?.channelRefsFor) {
-          for (const cr of XP.channelRefsFor(channels, doc, i)) {
-            refs.add(cr);
-            if (!i.link) unlinkedRefs.add(cr);
-          }
+          for (const cr of XP.channelRefsFor(channels, doc, i)) refs.add(cr);
         } else if (canStripPcb && XP?.stripChannelSuffix) {
           const stripped = XP.stripChannelSuffix(r, channels.suffixes);
-          if (stripped !== r) {refs.add(stripped); if (!i.link) unlinkedRefs.add(stripped);}
+          if (stripped !== r) refs.add(stripped);
         }
       }
     }
-    return {links, refs, unlinkedRefs};
+    return {links, refs};
   }
   function score(doc, keys, channels) {
     const XP = X(), isSchChannel = doc.kind === "schematic" && channels?.byDoc?.has(doc.id);
@@ -69,14 +65,13 @@ globalThis.WaffleSplitFollow = (() => {
     for (const i of doc.items) {
       if (i.kind !== "part") continue;
       if (i.link && keys.links.has(base(i.link))) {n++; continue;}
-      const refSet = i.link ? keys.unlinkedRefs : keys.refs;
-      if (!i.ref || !refSet.size) continue;
+      if (!i.ref || !keys.refs.size) continue;
       const r = upper(i.ref);
-      if (refSet.has(r)) {n++; continue;}
-      if (isSchChannel && XP?.channelRefsFor && XP.channelRefsFor(channels, doc, i).some(cr => refSet.has(cr))) {n++; continue;}
+      if (keys.refs.has(r)) {n++; continue;}
+      if (isSchChannel && XP?.channelRefsFor && XP.channelRefsFor(channels, doc, i).some(cr => keys.refs.has(cr))) {n++; continue;}
       if (canStripPcb && XP?.stripChannelSuffix) {
         const stripped = XP.stripChannelSuffix(r, channels.suffixes);
-        if (stripped !== r && refSet.has(stripped)) n++;
+        if (stripped !== r && keys.refs.has(stripped)) n++;
       }
     }
     return n;

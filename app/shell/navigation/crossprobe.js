@@ -233,28 +233,31 @@ globalThis.WaffleCrossProbe = (() => {
     if (bLink) for (const d of docs) {const p = d.items.find(i => i.kind === "part" && partLink(i) === bLink); if (p) return {doc:d, part:p};}
     const ref = cleanRef(t.ref);
     if (!ref) return null;
-    const canRefMatch = tp => !bLink || !partLink(tp);
-    for (const d of docs) {const p = d.items.find(i => i.kind === "part" && canRefMatch(i) && cleanRef(i.ref) === ref); if (p) return {doc:d, part:p};}
     const channels = projectChannels(project);
     if (from.kind === "schematic") {
       const fromPart = t.partId ? from.items.find(i => i.id === t.partId) : null;
       if (channels.byDoc.has(from.id)) {
         const wanted = channelRefsFor(channels, from, fromPart || {ref:t.ref}, t.instanceId);
         const sfx = docSuffixes(channels, from.id);
-        for (const r of wanted) for (const d of docs) {const p = d.items.find(i => i.kind === "part" && canRefMatch(i) && cleanRef(i.ref) === r); if (p) return {doc:d, part:p};}
-        for (const d of docs) {const p = d.items.find(i => i.kind === "part" && canRefMatch(i) && stripChannelSuffix(cleanRef(i.ref), sfx) === ref); if (p) return {doc:d, part:p};}
-      } else if (!channels.byDoc.size && !channels.known) {
-        for (const d of docs) {const p = d.items.find(i => i.kind === "part" && canRefMatch(i) && stripChannelSuffix(cleanRef(i.ref), channels.suffixes) === ref); if (p) return {doc:d, part:p};}
+        for (const r of wanted) for (const d of docs) {const p = d.items.find(i => i.kind === "part" && cleanRef(i.ref) === r); if (p) return {doc:d, part:p};}
+        for (const d of docs) {const p = d.items.find(i => i.kind === "part" && stripChannelSuffix(cleanRef(i.ref), sfx) === ref); if (p) return {doc:d, part:p};}
+        for (const d of docs) {const p = d.items.find(i => i.kind === "part" && cleanRef(i.ref) === ref); if (p) return {doc:d, part:p};}
+      } else {
+        for (const d of docs) {const p = d.items.find(i => i.kind === "part" && cleanRef(i.ref) === ref); if (p) return {doc:d, part:p};}
+        if (!channels.byDoc.size && !channels.known) {
+          for (const d of docs) {const p = d.items.find(i => i.kind === "part" && stripChannelSuffix(cleanRef(i.ref), channels.suffixes) === ref); if (p) return {doc:d, part:p};}
+        }
       }
     } else {
+      for (const d of docs) {const p = d.items.find(i => i.kind === "part" && cleanRef(i.ref) === ref); if (p) return {doc:d, part:p};}
       for (const d of docs) {
         if (channels.byDoc.has(d.id)) {
           const sfx = docSuffixes(channels, d.id), stripped = stripChannelSuffix(ref, sfx);
-          const p = d.items.find(i => i.kind === "part" && canRefMatch(i) && (channelRefsFor(channels, d, i).includes(ref) || stripped !== ref && cleanRef(i.ref) === stripped));
+          const p = d.items.find(i => i.kind === "part" && (channelRefsFor(channels, d, i).includes(ref) || stripped !== ref && cleanRef(i.ref) === stripped));
           if (p) return {doc:d, part:p};
         } else if (!channels.byDoc.size && !channels.known) {
           const stripped = stripChannelSuffix(ref, channels.suffixes);
-          if (stripped !== ref) {const p = d.items.find(i => i.kind === "part" && canRefMatch(i) && cleanRef(i.ref) === stripped); if (p) return {doc:d, part:p};}
+          if (stripped !== ref) {const p = d.items.find(i => i.kind === "part" && cleanRef(i.ref) === stripped); if (p) return {doc:d, part:p};}
         }
       }
     }
@@ -278,7 +281,7 @@ globalThis.WaffleCrossProbe = (() => {
     return docs;
   }
   // Selectable objects and pin bounds have different rules from electrical connectivity.
-  function collectNetObjects(doc, defs, rows, {instanceId=undefined,terminals=false,idsOnly=false,project=host?.project?.()}) {
+  function collectNetObjects(doc, defs, rows, {instanceId=undefined,terminals=false,idsOnly=false,project=undefined,compiled:useCompiled=false}) {
     const single = rows.size === 1, [name,only] = rows.entries().next().value;
     const forNet = net => single ? (net === name ? only : null) : rows.get(net);
     const addItem = (row,item) => {row.ids.push(item.id); if (!idsOnly) row.box = C.union(row.box,C.itemBox(doc,defs,item));};
@@ -311,7 +314,9 @@ globalThis.WaffleCrossProbe = (() => {
           addPartPins(i,[pin=>i.pinNets?.[pin.number] ?? pin.net],pin=>Math.max(pin.w || 0,pin.h || 0,.4)/2);
       }
     } else {
-      const compiled = project ? compiledProjectNets(project, defs) : null;
+      const wantCompiled = !!(project || useCompiled || instanceId);
+      const compileProj = project ?? (wantCompiled ? host?.project?.() : null);
+      const compiled = wantCompiled && compileProj ? compiledProjectNets(compileProj, defs) : null;
       const occ = instanceId && compiled?.byInstance?.get(instanceId);
       let graphs;
       if (occ?.instance?.doc?.id === doc.id) {
@@ -324,7 +329,7 @@ globalThis.WaffleCrossProbe = (() => {
             return {byWire:m?.byWire, byPin:m?.byPin, itemNets:compiledItemNets(compiled, inst.id)};
           });
         } else {
-          const n = A().sheetNets(project,doc,defs,host);
+          const n = A().sheetNets(project ?? host?.project?.(),doc,defs,host);
           graphs = [{byWire:n.byWire, byPin:n.byPin, itemNets:null}];
         }
       }
@@ -373,7 +378,7 @@ globalThis.WaffleCrossProbe = (() => {
   }
   function netObjectsBatch(doc,defs,nets,options = {}) {
     const result = new Map(), missing = new Map();
-    const saved = options.instanceId || options.terminals || options.idsOnly || (options.project && options.project !== host?.project?.()) ? null : rememberedNets(doc,defs);
+    const saved = options.instanceId || options.terminals || options.idsOnly || options.project || options.compiled ? null : rememberedNets(doc,defs);
     for (const net of nets) {
       if (result.has(net)) continue;
       const old = saved?.get(net);
@@ -472,9 +477,15 @@ globalThis.WaffleCrossProbe = (() => {
     const from = project.documents.find(d => d.id === fromDocId), to = project.documents.find(d => d.id === toDocId);
     if (!from || !to || from === to || !ids.length) return [];
     const want = new Set(ids), fromParts = [], nets = new Set();
-    const compiled = from.kind === "schematic" ? compiledProjectNets(project, defs) : null;
-    const occs = compiled?.instances?.filter(inst => inst.doc.id === from.id);
+    let compiled, occs;
+    const ensureCompiled = () => {
+      if (compiled !== undefined) return;
+      compiled = from.kind === "schematic" ? compiledProjectNets(project, defs) : null;
+      occs = compiled?.instances?.filter(inst => inst.doc.id === from.id);
+    };
     const addCompiledItemNets = item => {
+      if (from.kind !== "schematic") return false;
+      ensureCompiled();
       if (!occs?.length) return false;
       let added = false;
       const addFromWire = w => {
@@ -502,49 +513,64 @@ globalThis.WaffleCrossProbe = (() => {
     const out = [];
     if (fromParts.length) {
       const byExactLink = new Map(), byBaseLink = new Map(), byRef = new Map();
-      const channels = projectChannels(project);
-      const fromChannel = from.kind === "schematic" && channels.byDoc.has(from.id);
-      const toChannel = to.kind === "schematic" && channels.byDoc.has(to.id);
-      const fromSfx = fromChannel ? docSuffixes(channels, from.id) : channels.suffixes;
-      const toSfx = toChannel ? docSuffixes(channels, to.id) : channels.suffixes;
-      const byExpandedRef = toChannel ? new Map() : null;
-      const byStrippedToRef = fromChannel && to.kind === "pcb" || (!channels.byDoc.size && !channels.known) ? new Map() : null;
+      const toParts = [];
       for (const i of to.items) {
         if (i.kind !== "part") continue;
+        toParts.push(i);
         if (i.link) addToBucket(byExactLink, i.link, i);
         addToBucket(byBaseLink, partLink(i), i);
         const r = cleanRef(i.ref);
-        if (!r) continue;
-        addToBucket(byRef, r, i);
-        if (byExpandedRef) for (const cr of channelRefsFor(channels, to, i)) addToBucket(byExpandedRef, cr, i);
-        if (byStrippedToRef) {
-          const base = stripChannelSuffix(r, fromSfx);
-          if (base !== r) addToBucket(byStrippedToRef, base, i);
-        }
+        if (r) addToBucket(byRef, r, i);
       }
+      const unmatched = [];
       for (const fp of fromParts) {
         let matched = false;
         const fBase = partLink(fp);
         if (fp.link) for (const tp of byExactLink.get(fp.link) || []) {out.push(tp.id); matched = true;}
         if (!matched && fBase) for (const tp of byBaseLink.get(fBase) || []) {out.push(tp.id); matched = true;}
-        if (matched) continue;
-        const fRef = cleanRef(fp.ref);
-        if (!fRef) continue;
-        const canRefMatch = tp => !fBase || !partLink(tp);
-        let exactRefHit = false;
-        for (const tp of byRef.get(fRef) || []) if (canRefMatch(tp)) {out.push(tp.id); exactRefHit = true;}
-        if (fromChannel && to.kind === "pcb") {
-          for (const cr of channelRefsFor(channels, from, fp))
-            for (const tp of byRef.get(cr) || []) if (canRefMatch(tp)) out.push(tp.id);
-          for (const tp of byStrippedToRef?.get(fRef) || []) if (canRefMatch(tp)) out.push(tp.id);
-        } else if (from.kind === "pcb" && toChannel) {
-          for (const tp of byExpandedRef?.get(fRef) || []) if (canRefMatch(tp)) out.push(tp.id);
-          const stripped = stripChannelSuffix(fRef, toSfx);
-          if (stripped !== fRef) for (const tp of byRef.get(stripped) || []) if (canRefMatch(tp)) out.push(tp.id);
-        } else if (!channels.byDoc.size && !channels.known && !exactRefHit) {
-          for (const tp of byStrippedToRef?.get(fRef) || []) if (canRefMatch(tp)) out.push(tp.id);
-          const stripped = stripChannelSuffix(fRef, channels.suffixes);
-          if (stripped !== fRef) for (const tp of byRef.get(stripped) || []) if (canRefMatch(tp)) out.push(tp.id);
+        if (!matched) unmatched.push(fp);
+      }
+      if (unmatched.length) {
+        const channels = projectChannels(project);
+        const fromChannel = from.kind === "schematic" && channels.byDoc.has(from.id);
+        const toChannel = to.kind === "schematic" && channels.byDoc.has(to.id);
+        const fromSfx = fromChannel ? docSuffixes(channels, from.id) : channels.suffixes;
+        const toSfx = toChannel ? docSuffixes(channels, to.id) : channels.suffixes;
+        const byExpandedRef = toChannel ? new Map() : null;
+        const byStrippedToRef = fromChannel && to.kind === "pcb" || (!channels.byDoc.size && !channels.known) ? new Map() : null;
+        if (byExpandedRef || byStrippedToRef) {
+          for (const i of toParts) {
+            const r = cleanRef(i.ref);
+            if (!r) continue;
+            if (byExpandedRef) for (const cr of channelRefsFor(channels, to, i)) addToBucket(byExpandedRef, cr, i);
+            if (byStrippedToRef) {
+              const base = stripChannelSuffix(r, fromSfx);
+              if (base !== r) addToBucket(byStrippedToRef, base, i);
+            }
+          }
+        }
+        for (const fp of unmatched) {
+          const fRef = cleanRef(fp.ref);
+          if (!fRef) continue;
+          if (fromChannel && to.kind === "pcb") {
+            let chanHit = false;
+            for (const cr of channelRefsFor(channels, from, fp))
+              for (const tp of byRef.get(cr) || []) {out.push(tp.id); chanHit = true;}
+            for (const tp of byStrippedToRef?.get(fRef) || []) {out.push(tp.id); chanHit = true;}
+            if (!chanHit) for (const tp of byRef.get(fRef) || []) out.push(tp.id);
+          } else {
+            let exactRefHit = false;
+            for (const tp of byRef.get(fRef) || []) {out.push(tp.id); exactRefHit = true;}
+            if (from.kind === "pcb" && toChannel) {
+              for (const tp of byExpandedRef?.get(fRef) || []) out.push(tp.id);
+              const stripped = stripChannelSuffix(fRef, toSfx);
+              if (stripped !== fRef) for (const tp of byRef.get(stripped) || []) out.push(tp.id);
+            } else if (!channels.byDoc.size && !channels.known && !exactRefHit) {
+              for (const tp of byStrippedToRef?.get(fRef) || []) out.push(tp.id);
+              const stripped = stripChannelSuffix(fRef, channels.suffixes);
+              if (stripped !== fRef) for (const tp of byRef.get(stripped) || []) out.push(tp.id);
+            }
+          }
         }
       }
     }
@@ -574,7 +600,10 @@ globalThis.WaffleCrossProbe = (() => {
     if (!host || !res) return false;
     if (globalThis.WaffleProjectWindowClient?.routeProbe(res, keyboard)) return true;
     const panes = host.panes(), active = panes.find(p => p.active), other = panes.find(p => !p.active);
-    if (res.net) host.setHighlight(res.net);
+    if (res.net) {
+      const compiled = compiledProjectNets(host.project(), host.defs())?.nets?.find(n => n.name === res.net);
+      host.setHighlight(res.net, compiled ? compiledNetMembers(compiled) : null);
+    }
     if (active && active.docId === res.docId) {
       host.select(res.ids);zoomPane(active, res.box, false, keyboard);host.redraw();
     } else if (other && host.showInOther(res.docId)) {
@@ -592,28 +621,30 @@ globalThis.WaffleCrossProbe = (() => {
     if (!host) return false;
     const request = probeRequest = {};
     if (!target) {host.info("Select a component, pin or net to cross-probe."); return false;}
-    if (globalThis.WaffleProjectWindowClient?.probeHere(target, keyboard)) return true;
     const p = host.project(), fromId = target.docId || host.currentId();
     const from = host.docById?.(fromId), active = host.currentId(), revision = host.revision?.();
+    const activeInstance = !target.instanceId && from?.kind === "schematic" && C?.paletteInstance ? C.paletteInstance(host, fromId) : null;
+    const probeTarget = activeInstance ? {...target, instanceId:activeInstance} : target;
+    if (globalThis.WaffleProjectWindowClient?.probeHere(probeTarget, keyboard)) return true;
     const current = () => probeRequest === request && host.project() === p && host.docById?.(fromId) === from &&
       host.currentId() === active && host.revision?.() === revision;
     const fallback = () => {
-      const res = resolve(p, host.defs(), fromId, target);
+      const res = resolve(p, host.defs(), fromId, probeTarget);
       if (!res) {
-        const what = target.kind === "net" ? "Net " + target.net : (target.ref || "This component") + (target.kind === "pin" ? "-" + target.pin : "");
+        const what = probeTarget.kind === "net" ? "Net " + probeTarget.net : (probeTarget.ref || "This component") + (probeTarget.kind === "pin" ? "-" + probeTarget.pin : "");
         host.info(what + " has no match in the " + otherLabel(from?.kind) + ".");
         return false;
       }
       return go(res,keyboard);
     };
-    if (target.kind === "net" && from?.kind === "pcb" && globalThis.document?.createElement) {
+    if (probeTarget.kind === "net" && from?.kind === "pcb" && globalThis.document?.createElement) {
       const preview = globalThis.WaffleConnectionPreview;
       if (preview || globalThis.WaffleLazy) {
         Promise.resolve(preview || globalThis.WaffleLazy.need("WaffleConnectionPreview")).then(async api => {
           if (!current()) return;
           const schematic = host.panes().find(pane => host.docById(pane.docId)?.kind === "schematic");
-          const targets = await api.connectionsFor(target.net, schematic?.docId);
-          if (targets && current() && !api.probe(targets,target.net,keyboard)) fallback();
+          const targets = await api.connectionsFor(probeTarget.net, schematic?.docId);
+          if (targets && current() && !api.probe(targets,probeTarget.net,keyboard)) fallback();
         }).catch(error => {if (current()) host.info(error.message || String(error));});
         return true;
       }

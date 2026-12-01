@@ -276,11 +276,11 @@ assert.equal(X.pinNet(project.documents[1], preview, placed, "preview"), "", "a 
   assert.deepEqual(X.resolve(mcProj, mdefs, pcb.id, X.targetAt(pcb, mdefs, pcb.items.at(-1), null)).ids, ["sr2"]);
   assert.equal(X.resolve(mcProj, mdefs, pcb.id, X.targetAt(pcb, mdefs, pcb.items[7], null)), null, "plain non-channel room name is not treated as a channel suffix");
 
-  // Conflicting non-empty links in findPart do not false-match by designator; exact @instanceId match in mirror stops after byExactLink.
+  // Mismatched non-empty links still fall back to ref matching; exact @instanceId match in mirror stops after byExactLink.
   sch.items.push({id:"sr-conf", kind:"part", def:"res", ref:"R99", link:"link-a", x:60, y:0});
   pcb.items.push({id:"pr-conf", kind:"part", def:"res", ref:"R99", link:"link-b", x:100, y:0});
-  assert.equal(X.resolve(mcProj, mdefs, sch.id, X.targetAt(sch, mdefs, sch.items.at(-1), null)), null);
-  assert.equal(X.resolve(mcProj, mdefs, pcb.id, X.targetAt(pcb, mdefs, pcb.items.at(-1), null)), null);
+  assert.deepEqual(X.resolve(mcProj, mdefs, sch.id, X.targetAt(sch, mdefs, sch.items.at(-1), null)).ids, ["pr-conf"]);
+  assert.deepEqual(X.resolve(mcProj, mdefs, pcb.id, X.targetAt(pcb, mdefs, pcb.items.at(-1), null)).ids, ["sr-conf"]);
   assert.deepEqual(X.mirror(mcProj, mdefs, pcb.id, ["pr1-c2"], pcb.id), []); // same doc is no-op
   const otherBoard = {id:"mc-pcb-2", kind:"pcb", name:"Board2", items:[
     {id:"p2-c1", kind:"part", def:"res", ref:"R1_CH1", link:"link-r1@inst1", x:0, y:0},

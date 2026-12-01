@@ -91,7 +91,7 @@ globalThis.WaffleSchObjectInspector = (() => {
   const linkable = i => globalThis.WaffleSchObjects.linkable(i);
   function partLinks(panel, part, def, c, {el}) {
     const defs = c.defs?.(), other = [];
-    const baseLink = l => String(l || "").split("@")[0], wantLink = baseLink(part.link);
+    const baseLink = l => globalThis.WaffleMultichannel?.baseLink ? WaffleMultichannel.baseLink(l) : String(l || "").split("@")[0], wantLink = baseLink(part.link);
     const linked = Array.isArray(c.linked) ? c.linked : !wantLink ? [] :
       (c.project()?.documents || []).flatMap(d => d === c.doc() ? [] : d.items.filter(i => i.kind === "part" && (part.link.includes("@") && i.link?.includes("@") ? i.link === part.link : baseLink(i.link) === wantLink)));
     for (const i of linked) other.push(i.parameters, defs?.get(i.def)?.parameters);
