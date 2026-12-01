@@ -142,13 +142,13 @@ COMMANDS = {
                      "label {kind:'label', x, y, text, layer?, size?, width?, angle?, justify?, mirrored?} (size=height, width=stroke); "
                      "graphic {kind:'graphic', points:[[x,y],...] or arc:{kind:'arc',...}, layer?, width?, fill?, closed?, keepout?, keepoutRestrictions?}; "
                      "polygon {kind:'polygon', points:[[x,y],...], layer, net?, name?, priority?, connectStyle?, viaConnectStyle?, pourOverSameNet?, clearance?, fillMode? ('solid'|'hatched'|'outline'), keepout?, keepoutRestrictions?, "
-                     "boardClearance? (board edge clearance; an internal plane's pullback), powerPlane? ({} makes an internal plane on an inner layer; "
+                     "boardClearance? (board edge clearance; an internal plane's pullback), powerPlane? ({} makes an internal plane on an inner layer of stack type Plane, numbered for its layer; "
                      "pad?, via?: its reliefs {expansion, airGap, width, entries})}; "
                      "part {kind:'part', def, x, y, ref, value, angle?, layer?, pinNets?, link?, refAt?, valueAt?, boardLabels?, model3d?}; "
                      "wire {kind:'wire', points:[[x,y],...]}; junction {kind:'junction', x, y}; "
                      "netlabel {kind:'netlabel', x, y, text, angle?, size?}; power {kind:'power', x, y, text, style?, direction?}; "
                      "port {kind:'port', x, y, text, io?, angle?}. Canonical layers: Top, Bottom, Inner 1, Silk, Bottom silk, Keepout, Multi.",
-                     "edit", (),
+                     "edit", ("polygon-pour",),
                      dict(document_id=DOC, items={"type": "array", "minItems": 1, "maxItems": 500, "items": {
                          "type": "object", "required": ["kind"], "maxProperties": 64, "properties": {"kind": {"enum": sorted(set(ITEM_KINDS))}, "id": S()}}}),
                      ["items"]),

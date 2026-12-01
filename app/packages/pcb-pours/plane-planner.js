@@ -192,8 +192,13 @@ globalThis.WafflePlanePlanner = (() => {
     const pick = o.select ? new Set(o.select) : null, ids = [];
     for (const a of planned.assignments) {
       if (a.exists || (pick && !pick.has(a.index))) continue;
-      // On a Plane-type layer the pour is an internal plane (antipads and thermals from the drill).
-      const plane = a.kind === "plane" && /^Inner /.test(a.layer) ? {powerPlane: {}} : {};
+      // On a Plane-type layer the pour is an internal plane (antipads and thermals from the drill),
+      // numbered by the pour engine for its layer.
+      let plane = {};
+      if (a.kind === "plane" && /^Inner /.test(a.layer)) {
+        const source = PP.planeSource(doc, a.layer) || fail("All 16 internal plane numbers are used by other layers, so " + a.layer + " cannot hold an internal plane.");
+        plane = {powerPlane: {sourceLayer: source}};
+      }
       const item = PP.make(a.points.map(p => p.slice()), {layer: a.layer, net: a.net, name: (a.region === "local" ? "Split " : "Plane ") + a.net + " " + a.layer, pourIndex: a.pourIndex, ...plane});
       doc.items.push(item);
       ids.push(item.id);

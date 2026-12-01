@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of ["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "stackup", "viastack", "hdi",
-  "find-replace", "legacy-command-contract", "commands-headless"])
+  "find-replace", "legacy-command-contract", "commands-headless", "spatial", "pcb-appearance", "pcb-pours", "polygon-pour"])
   require(appFile(name + ".js"));
 const A = Waffle, H = WaffleCommandsHeadless;
 
@@ -25,14 +25,18 @@ const A = Waffle, H = WaffleCommandsHeadless;
   assert.deepEqual(pcb.items.map(item => item.id), ["existing", "added"]);
 }
 
-// add_items makes an internal plane pour (no Altium source plane) with its pullback; only on an inner layer.
+// add_items makes an internal plane pour with its pullback on a Plane-type inner layer, numbered for
+// its layer by the pour engine; it refuses one on any other layer.
 {
   const project = A.project("Plane");
   const pcb = project.documents.find(doc => doc.kind === "pcb");
+  pcb.stackup = WaffleStackup.preset(6);
   const plane = {kind: "polygon", points: [[0, 0], [20, 0], [20, 10]], layer: "Inner 1", net: "GND", boardClearance: .5, powerPlane: {}};
-  const [id] = H.run(project, "add_items", {document_id: pcb.id, items: [plane]}).added;
-  assert.deepEqual(pcb.items.find(i => i.id === id).powerPlane, {});
-  assert.throws(() => H.run(project, "add_items", {document_id: pcb.id, items: [{...plane, layer: "Top"}]}));
+  const added = H.run(project, "add_items", {document_id: pcb.id, items: [plane, {...plane, net: "VCC", layer: "Inner 4"}, {...plane, net: "GND2"}]}).added;
+  assert.deepEqual(added.map(id => pcb.items.find(i => i.id === id).powerPlane.sourceLayer), ["PLANE1", "PLANE2", "PLANE1"]);
+  assert.equal(pcb.items.find(i => i.id === added[0]).boardClearance, .5);
+  for (const layer of ["Top", "Inner 2"])
+    assert.throws(() => H.run(project, "add_items", {document_id: pcb.id, items: [{...plane, layer}]}), /layer stack type is Plane/);
   assert.throws(() => H.run(project, "add_items", {document_id: pcb.id, items: [{...plane, powerPlane: {sourceLayer: "MID1"}}]}));
 }
 

@@ -109,6 +109,7 @@ interface PcbPadFabrication {
   pasteExpansion?: number;
 }
 interface PcbPlaneRelief { expansion: number; airGap: number; width: number; entries: 2 | 4; }
+/** An internal plane. sourceLayer: its internal plane number (PLANE1-16), one per layer, set by the Altium import or by Waffle when it makes the plane. */
 interface PcbPowerPlane { sourceLayer: string; pad?: PcbPlaneRelief; via?: PcbPlaneRelief; }
 type PcbSourceTextJustification = "top-left" | "middle-left" | "bottom-left" | "top-center" | "center"
   | "bottom-center" | "top-right" | "middle-right" | "bottom-right";

@@ -108,9 +108,12 @@ test("plane plan: Plane-type layers get plane pours, other layers positive pours
   for (const a of p.assignments) {
     const pour = d.items.find(i => i.kind === "polygon" && i.layer === a.layer && i.net === a.net && i.pourIndex === a.pourIndex);
     assert.equal(a.kind, type[a.layer] === "Plane" ? "plane" : "pour");
-    if (a.kind === "plane") assert.deepEqual(pour.powerPlane, {}, a.layer + " " + a.net + " is a plane pour");
+    if (a.kind === "plane") assert.deepEqual(pour.powerPlane, {sourceLayer: WafflePolygonPour.planeSource(d, a.layer)}, a.layer + " " + a.net + " is a plane pour");
     else assert.equal(pour.powerPlane, undefined, a.layer + " " + a.net + " stays a positive pour");
   }
+  const numbers = new Map(d.items.filter(i => i.powerPlane).map(i => [i.layer, i.powerPlane.sourceLayer]));
+  assert.equal(new Set(numbers.values()).size, numbers.size, "one internal plane number per layer: " + JSON.stringify([...numbers]));
+  assert.ok(d.items.filter(i => i.powerPlane).every(i => numbers.get(i.layer) === i.powerPlane.sourceLayer), "a layer's plane pours share its number");
   assert.ok(d.pcbDrawing.pours.some(r => r.layer === "Inner 1"), "the plane pours were poured");
   assert.deepEqual(Object.keys(PL.summary(p).assignments[0]).sort(), ["current_a", "exists", "index", "kind", "layer", "pour_index", "region", "track_width_mm", "vertices"], "propose_planes keeps its fields");
 });

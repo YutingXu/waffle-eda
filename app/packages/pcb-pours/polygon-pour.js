@@ -110,7 +110,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(item.connectStyle!=null&&!STYLES.includes(item.connectStyle))bad("connectStyle");
     if(item.viaConnectStyle!=null&&!STYLES.includes(item.viaConnectStyle))bad("viaConnectStyle");
     if(item.powerPlane){
-      if(typeof item.powerPlane!=="object"||item.powerPlane.sourceLayer!=null&&!/^PLANE(?:[1-9]|1[0-6])$/.test(item.powerPlane.sourceLayer)||!/^Inner /.test(item.layer))bad("power plane");
+      if(!/^PLANE(?:[1-9]|1[0-6])$/.test(item.powerPlane.sourceLayer)||!/^Inner /.test(item.layer))bad("power plane");
       for(const g of [item.powerPlane.pad,item.powerPlane.via])if(g&&(![g.expansion,g.airGap,g.width].every(n=>finite(n)&&n>=0&&n<=1000)||![2,4].includes(g.entries)))bad("plane relief");
     }
     if(item.connectOverrides!=null){
@@ -127,6 +127,41 @@ globalThis.WafflePolygonPour=(()=>{
     if(item.hatchAngle!=null&&![0,45,90].includes(item.hatchAngle))bad("hatchAngle");
     if(item.pourIndex!=null&&!finite(item.pourIndex))bad("pourIndex");
     return item;
+  }
+  // Internal planes. A plane pour (powerPlane) sits on a Plane-type inner layer of the stack and
+  // carries the layer's internal plane number (sourceLayer, PLANE1-16: from the Altium import, or
+  // given here when Waffle makes the plane), one number per layer.
+  const PLANE_ID=/^PLANE(?:[1-9]|1[0-6])$/;
+  // planeLayer(doc, layer, defs?): the layer is a Plane-type inner layer of the board's stack.
+  function planeLayer(doc,layer,defs){
+    if(!/^Inner /.test(layer||""))return false;
+    let stack=null;try{stack=globalThis.WaffleStackup?.get?.(doc,defs)||null;}catch{/* the stored stack below */}
+    const cu=((stack||doc?.stackup)?.layers||[]).filter(l=>l?.type==="Signal"||l?.type==="Plane");
+    return cu.some((l,i)=>(l.key||(i===0?"Top":i===cu.length-1?"Bottom":"Inner "+i))===layer&&l.type==="Plane");
+  }
+  // planeSource(doc, layer, except?): the number the layer's plane pours use, else the lowest one
+  // no other layer's plane pours use, else null (all 16 taken). except: pour ids left out.
+  function planeSource(doc,layer,except){
+    const skip=new Set([].concat(except??[])),used=new Set();
+    for(const p of doc?.items||[]){
+      const s=p.kind==="polygon"&&!skip.has(p.id)&&p.powerPlane?.sourceLayer;
+      if(!PLANE_ID.test(s||""))continue;
+      if(p.layer===layer)return s;
+      used.add(s);
+    }
+    for(let n=1;n<=16;n++)if(!used.has("PLANE"+n))return "PLANE"+n;
+    return null;
+  }
+  const planesFull=layer=>Error("All 16 internal plane numbers are used by other layers, so "+layer+" cannot hold an internal plane.");
+  // planeOnLayer(doc, item, layer, defs?): the item's powerPlane once it moves to `layer`, numbered
+  // for that layer; undefined when it is no plane or the layer is no plane layer (it pours as a
+  // positive pour there). Throws when all 16 numbers are taken.
+  function planeOnLayer(doc,item,layer,defs){
+    const g=item?.powerPlane;if(!g)return undefined;
+    if(layer===item.layer&&PLANE_ID.test(g.sourceLayer||""))return g;
+    if(!planeLayer(doc,layer,defs))return undefined;
+    const s=planeSource(doc,layer,item.id);if(!s)throw planesFull(layer);
+    return {...g,sourceLayer:s};
   }
 
   // ------------------------------------------------------- exact overlay
@@ -7778,15 +7813,17 @@ globalThis.WafflePolygonPour=(()=>{
     const orderRow=number("pourIndex","Pour order","");
     const pourOverRow=choice("pourOverSameNet","Pour over",[["true","All same-net objects"],["false","Don't pour over same net"]]);
     const deadCopperRow=check("removeDeadCopper","Remove dead copper");
-    // Internal plane (powerPlane), on an inner layer only: antipads and thermals start at the drill.
-    // A plane with reliefs of its own (pad, via; Altium's) uses them at 45°, so the relief rows show
-    // and edit those and the angle row hides; without them it uses the rows' pour reliefs.
+    // Internal plane (powerPlane), on a Plane-type inner layer (or the layer an imported plane is on):
+    // antipads and thermals start at the drill. A plane with reliefs of its own (pad, via; Altium's)
+    // uses them at 45°, so the relief rows show and edit those and the angle row hides; without them
+    // it uses the rows' pour reliefs.
     const planeRow=check("powerPlane","Internal plane"),RELIEF={reliefEntries:"entries",reliefConductorWidth:"width",reliefAirGap:"airGap"};
-    const planeGroup=S.powerPlane?.pad||S.powerPlane?.via||null,inner=()=>/^Inner /.test(fields.get("layer").input.value);
+    const planeGroup=S.powerPlane?.pad||S.powerPlane?.via||null;
+    const planeOK=()=>{const l=fields.get("layer").input.value;return !!S.powerPlane&&l===S.layer||planeLayer(doc,l,defs);};
     let planeShown=false;
     const syncPlane=()=>{
-      planeRow.hidden=!inner();
-      const show=!!planeGroup&&inner()&&fields.get("powerPlane").input.checked;
+      const ok=planeOK();planeRow.hidden=!ok;
+      const show=!!planeGroup&&ok&&fields.get("powerPlane").input.checked;
       if(show!==planeShown)for(const [k,g] of Object.entries(RELIEF)){const f=fields.get(k),v=show?planeGroup[g]:S[k];f.input.value=f.kind==="length"?fmt(v):String(v);}
       planeShown=show;angleRow.hidden=show;
     };
@@ -7837,15 +7874,17 @@ globalThis.WafflePolygonPour=(()=>{
           out[key]=v;
         }
       }
-      // A plane keeps what it had (source plane, reliefs); relief rows that show its own reliefs and
-      // were changed set them for pads and vias, and the pour's reliefs stay as they were.
-      if(out.powerPlane&&inner()){
-        const plane={...S.powerPlane};
+      // A plane keeps what it had (its number on the same layer, its reliefs); a new plane or a new
+      // layer takes the layer's number. A relief row that shows the plane's own reliefs and was
+      // changed sets that one value for pads and vias; the pour's reliefs stay as they were.
+      if(out.powerPlane&&planeOK()){
+        let plane=S.powerPlane||{};
+        if(out.layer!==S.layer||!PLANE_ID.test(plane.sourceLayer||"")){const s=planeSource(doc,out.layer,base.id);if(!s)throw planesFull(out.layer);plane={...plane,sourceLayer:s};}
         if(planeShown){
-          const g={};for(const [k,n] of Object.entries(RELIEF)){g[n]=out[k];out[k]=S[k];}
+          const changed={};
+          for(const [k,n] of Object.entries(RELIEF)){const v=out[k];out[k]=S[k];if(n==="entries"?v!==planeGroup.entries:Math.abs(v-parse(fmt(planeGroup[n])))>1e-9)changed[n]=v;}
           out.reliefAngle=S.reliefAngle;
-          if(Object.entries(g).some(([n,v])=>n==="entries"?v!==planeGroup.entries:Math.abs(v-parse(fmt(planeGroup[n])))>1e-9))
-            for(const k of ["pad","via"])plane[k]={expansion:(plane[k]||planeGroup).expansion||0,...g};
+          if(Object.keys(changed).length){plane={...plane};for(const k of ["pad","via"])plane[k]={...(plane[k]||planeGroup),...changed};}
         }
         out.powerPlane=plane;
       }else out.powerPlane=undefined;
@@ -7939,7 +7978,7 @@ globalThis.WafflePolygonPour=(()=>{
     open({...base, outline: doc.outline.map(p => [...p])});
   }
 
-  return Object.freeze({DEFAULTS,command,make,validate,settings,outline:outlineOf,failures,refills,pour,repourAll,repourParallel,pourDependencies,repour,apply,stale,current,state,inspectCopper,ownerState,contactRegions,strip,place,affected,stateOf,displayState,verifying,queryPending,queryReady,outputCopper,settle,
+  return Object.freeze({DEFAULTS,command,make,validate,planeLayer,planeSource,planeOnLayer,settings,outline:outlineOf,failures,refills,pour,repourAll,repourParallel,pourDependencies,repour,apply,stale,current,state,inspectCopper,ownerState,contactRegions,strip,place,affected,stateOf,displayState,verifying,queryPending,queryReady,outputCopper,settle,
     tiles:Object.freeze({engine:(core)=>PourTiles(core||CORE,offsetRing),spec:tileSpec,pack:packJob,build:(doc,defs,o={})=>{const g=tileBuildSteps(doc,defs,o);let r=g.next();while(!r.done)r=g.next();return r.value;},
       diff:tileDiff,message:tileMessage,displayPours,dragVisible,paint:paintPatch,rebuild:tileRebuild,schedule:tileSchedule,
       get version(){return tiles.version;},get corrections(){return tiles.corrections||0;},get state(){return tiles.state;},get last(){return tiles.last;},get history(){return tiles.history||[];},get patches(){return tiles.patches;},get busy(){return tiles.busy||!!tiles.building||!!tiles.quick||!!tiles.full;},get pending(){return tiles.busy||!!tiles.quick||!!tiles.only;},
