@@ -71,8 +71,8 @@ REFS = {"type": "array", "items": S(64), "minItems": 1, "maxItems": 5000, "uniqu
 # A where selector: one Design Query Language expression (docs/query-language.md) in place of ids.
 # app/packages/query/query.js targets() resolves it; the result pins what it chose as resolved_ids.
 WHERE = S(2000, minLength=1, description="Design query selecting the objects instead of ids, for example "
-          "track where width < 0.2 mm, part where value = \"10k\" or via in net GND. It must select at least one whole object in one document "
-          "(document_id, else the default document); the result lists resolved_ids. Run with mode plan first to see what it selects.")
+          "track where width < 0.2 mm, part where value = \"10k\" or via in net GND. It must select at least one whole object in the document "
+          "named by document_id, which it requires; the result lists resolved_ids. Run with mode plan first to see what it selects.")
 EXPECT = {"type": "integer", "minimum": 1, "maximum": 5000, "description": "With where: refuse unless it selects exactly this many objects."}
 WHERE_MODULES = ("query", "dfa", "viastack")  # as the query command: the Filter's measurement providers
 SEL = {"document_id": DOC, "ids": IDS, "designators": REFS, "where": WHERE, "expect_count": EXPECT}

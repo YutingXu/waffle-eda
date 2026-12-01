@@ -2551,6 +2551,7 @@ class Automation:
         if "where" in a:
             modules += __import__("commands").WHERE_MODULES
         if mode == "plan":  # delete_items: what would be removed, on a copy; nothing is kept
+            self.revision_gate(name, a)
             return dict(self.js(op, dict(self.args(a), plan=True), modules=modules)[0], mode="plan", file_revision=self.server.digest)
         result = self.js(op, self.args(a), modules=modules)[0]
         return self.edited(name, dict(a, mode=mode), result)

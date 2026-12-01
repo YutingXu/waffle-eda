@@ -41,19 +41,19 @@ globalThis.WaffleCommandsHeadless = (() => {
   }
   // One run() at a time: the project a `where` is evaluated in, and what it resolved to.
   let active = null;
+  const UNUSED_COUNT = "expect_count applies to a where query.";
   const picked = a => !!(a.ids || a.designators || a.where != null);
   // A `where` selector: the query package (query.js targets) owns its meaning and its refusals.
-  function where(doc, a, min = 1, defaulted = a.document_id == null) {
-    if (a.ids || a.designators) fail("Give where, or ids and designators, not both.");
-    const hit = need("WaffleQuery", "packages/query/query.js").targets(active.project, doc, a.where, {expect: a.expect_count, defaulted});
+  // It selects in a named document: without ids, a default document would differ from command to command.
+  function where(doc, a, min = 1, named = a.document_id != null, picked = !!(a.ids || a.designators)) {
+    const hit = need("WaffleQuery", "packages/query/query.js").targets(active.project, doc, a.where, {expect: a.expect_count, named, picked});
     if (hit.count < min) fail("The where query selects " + hit.count + " object" + (hit.count === 1 ? "" : "s") + " in " + doc.name + "; this command needs at least " + min + ".");
-    active.resolved.push({where: hit.where, document_id: doc.id, ids: hit.ids});
+    active.resolved.push(hit);
     return hit.ids;
   }
   // The explicit selection: ids and designators, all of which must exist, or one where query.
   function targets(doc, a, {required = true, min = 1} = {}) {
     if (a.where != null) return where(doc, a, min);
-    if (a.expect_count != null) fail("expect_count applies to a where query.");
     const out = new Set(), byId = new Set(doc.items.map(i => i.id));
     for (const id of a.ids || []) { if (!byId.has(id)) fail("Document " + doc.name + " has no object " + id + "."); out.add(id); }
     for (const ref of a.designators || []) {
@@ -310,9 +310,8 @@ globalThis.WaffleCommandsHeadless = (() => {
       const editKeys = ["ref", "value", "x", "y", "angle", "mirror", "layer", "link", "dnp", "parameters", "refAt", "valueAt"];
       // Every where is resolved against the design as it was read, before the first change applies.
       const selected = a.changes.map(c => {
-        if (c?.where == null) return null;
-        if (c.component_id != null || c.designator != null) fail("Give where, or component_id or designator, not both.");
-        return new Set(where(fallbackDoc, c, 1, !scopedDoc));
+        if (c?.where == null) return c?.expect_count != null ? fail(UNUSED_COUNT) : null;
+        return new Set(where(fallbackDoc, c, 1, !!scopedDoc, c.component_id != null || c.designator != null));
       });
       for (let idx = 0; idx < a.changes.length; idx++) {
         const c = a.changes[idx];
@@ -635,14 +634,15 @@ globalThis.WaffleCommandsHeadless = (() => {
     if (!project || !Array.isArray(project.documents)) fail("Load the project first.");
     // A released (or obsolete) working revision is read-only: only the revision operations and the active-variant switch edit it.
     if (operation === "edit" && !allowsLockedRevision.includes(name) && globalThis.WaffleRevisions?.locked(project)) fail(WaffleRevisions.message(project));
+    if (args?.expect_count != null && args.where == null) fail(UNUSED_COUNT);
     const outer = active;
     active = {project, resolved: []};
     try {
       const result = COMMANDS[name].run(project, args || {});
+      // A selector the command did not read would leave it acting on more than the query chose.
+      if (args?.where != null && !active.resolved.length) fail("These arguments do not use a selection, so the where query would be ignored. Nothing was changed.");
       if (!active.resolved.length || Array.isArray(result)) return result;
-      // What each where resolved to, in the order the command asked: ids are identities, the text is the caller's.
-      const ids = [...new Set(active.resolved.flatMap(r => r.ids))];
-      return {...result, resolved_ids: ids, resolved_count: ids.length, where: active.resolved.map(r => ({document_id: r.document_id, where: r.where, count: r.ids.length}))};
+      return {...result, ...WaffleQuery.resolved(active.resolved)};
     } finally { active = outer; }
   }
   return Object.freeze({run, kind, names: () => Object.keys(COMMANDS)});

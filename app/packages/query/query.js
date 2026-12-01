@@ -49,7 +49,8 @@ if (typeof module!=="undefined" && typeof require==="function") {
 //   WaffleQuery.ruleMatcher(text, env)           -> rule object {net, span, layer, component} -> boolean
 //   WaffleQuery.fromItem(doc, item)              -> a query that matches objects like this one
 //   WaffleQuery.headless(project, args)          -> MCP `query` result
-//   WaffleQuery.targets(project, doc, where, o)  -> {where, ids, count} for an edit, or throws
+//   WaffleQuery.targets(project, doc, where, o)  -> {where, document_id, ids, count} for an edit, or throws
+//   WaffleQuery.resolved(hits)                   -> {resolved_ids, resolved_count, where} for a command result
 // UI: WaffleQuery.toggle(), apply(text, modes), applyIds(docId, ids, subs, modes), clear().
 globalThis.WaffleQuery = (() => {
   const A = () => globalThis.Waffle;
@@ -598,8 +599,15 @@ globalThis.WaffleQuery = (() => {
   const MAX_TARGETS=5000;
   function targets(project, doc, where, o = {}) {
     const text=String(where ?? "").trim(), refuse=m=>{throw Error("The where query "+m);};
+    if (o.picked) throw Error("Give where, or ids and designators, not both.");
+    if (o.named === false) throw Error("Name the document the where query selects in: pass document_id.");
     if (doc.kind === "panel") refuse("needs a schematic or PCB document.");
-    if (!X.nativeInput(text)) refuse('must be in the Design Query Language, for example track where width < 0.2 mm or part where value = "10k".');
+    if (!text) refuse("is empty.");
+    if (!X.nativeInput(text)) {
+      const head=/^[A-Za-z]+/.exec(text)?.[0];
+      refuse(head && X.nativeInput(head) ? 'has an error after "'+head+'": continue with where, in, on layer or near, for example '+head+" where locked."
+        : 'must be in the Design Query Language, for example track where width < 0.2 mm or part where value = "10k".');
+    }
     let r;
     try {r=run(project,doc,text,{maxSteps:o.maxSteps || MAX_STEPS,suggestions:true});}
     catch (e) {if (e instanceof QueryError) refuse("has an error"+(e.at >= 0 ? " at character "+(e.at+1) : "")+": "+e.message); throw e;}
@@ -610,9 +618,14 @@ globalThis.WaffleQuery = (() => {
     if (n > MAX_TARGETS) refuse("selects "+n+" objects; a command takes at most "+MAX_TARGETS+". Narrow the query.");
     if (o.expect != null && n !== o.expect) refuse("selects "+n+" object"+(n === 1 ? "" : "s")+" in "+doc.name+", not the expected "+o.expect+". Nothing was changed.");
     if (!n) refuse("selects no objects in "+doc.name+"."+(r.suggestions[0] ? " Did you mean "+r.suggestions[0].replacement+"?" :
-      r.unknown ? " "+r.unknown+" candidate"+(r.unknown === 1 ? " has" : "s have")+" no value for a field it tests: check the field names." :
-      o.defaulted ? " No document_id was given, so this is the default document: pass document_id to select in another." : ""));
-    return {where:text,ids:r.ids,count:n,kind:r.kind,unknown:r.unknown};
+      r.unknown ? " "+r.unknown+" candidate"+(r.unknown === 1 ? " has" : "s have")+" no value for a field it tests: check the field names." : ""));
+    return {where:text,document_id:doc.id,ids:r.ids,count:n,kind:r.kind,unknown:r.unknown};
+  }
+  // What a command's where selectors resolved to, for its result: ids are identities, the text is the caller's.
+  function resolved(hits) {
+    const ids=[...new Set(hits.flatMap(h=>h.ids))];
+    return {resolved_ids:ids,resolved_count:ids.length,
+      where:hits.map(h=>({document_id:h.document_id,where:h.where,count:h.count,...(h.unknown ? {unknown:h.unknown} : {})}))};
   }
 
   // ------------------------------------------------------------------ headless (MCP)
@@ -1001,7 +1014,7 @@ globalThis.WaffleQuery = (() => {
   if (typeof document !== "undefined") globalThis.WaffleNavCommon?.ready(attach);
 
   return Object.freeze({QueryError, tokenize, parse, print, check, valid, glob, layerKey, run, runIndexed, matcher:(text, ctx) => matcher(text, ctx), context, ruleMatcher, fromItem,
-    headless, targets, shapesOf, names:NAMES, limits:{length:MAX_LENGTH, tokens:MAX_TOKENS, depth:MAX_DEPTH, steps:MAX_STEPS},
+    headless, targets, resolved, shapesOf, names:NAMES, limits:{length:MAX_LENGTH, tokens:MAX_TOKENS, depth:MAX_DEPTH, steps:MAX_STEPS},
     // UI
     toggle, apply, applyIndexed, applyIds, clear, attach, applied:() => applied ? {docId:applied.docId, ids:[...applied.ids], modes:{...applied.modes},
       text:applied.text, ...(applied.scope && {scope:applied.scope})} : null,
