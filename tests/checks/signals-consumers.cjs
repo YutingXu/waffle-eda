@@ -40,4 +40,33 @@ function setup() {
   assert.equal(L.matchLength(b, null, "DQ0", {revision: 2}).xSignal, undefined, "the store override applies to length too");
   assert.deepEqual(X.discover(b, null, "U3", ["J2"]), []);
 }
+{
+  // xsignals.js fallback across() matches signals.js when WaffleSignals is absent.
+  const rn8Mech = {id: "rn8m", footprint: {pads: [
+    ...[1, 2, 3, 4, 5, 6, 7, 8].map(n => ({number: String(n)})),
+    {number: ""}, {number: "MP1"}, {number: "EP"}, {number: "9", holeOnly: true},
+  ]}};
+  const cmc4 = {id: "cmc4", footprint: {pads: [1, 2, 3, 4].map(n => ({number: String(n)}))}};
+  const defs = new Map([["rn8m", rn8Mech], ["cmc4", cmc4]]);
+  const b = {id: "b2", kind: "pcb", name: "B2", grid: 1, outline: [], notes: [], items: [
+    ic("U1", ["A2", "S1", "B_IN", "P1", "Q1"]),
+    part("RN1", {"2": "A2", "3": "A3", "6": "B3", "7": "B2"}, {def: "rn8m"}),
+    part("RN2", {"1": "S1", "2": "S2"}),
+    part("RN3", {"1": "GND", "2": "B_IN", "7": "B_OUT", "8": "C8"}, {def: "rn8m"}),
+    part("L1", {"1": "P1", "2": "P2"}, {def: "cmc4", parameters: {SeriesPins: "1-2,3-4"}}),
+    part("L2", {"1": "Q1", "2": "Q2"}, {def: "cmc4"}),
+    ic("U2", ["B2", "S2", "B_OUT", "P2", "Q2"]),
+  ]};
+  const savedSignals = globalThis.WaffleSignals;
+  try {
+    globalThis.WaffleSignals = undefined;
+    const found = X.discover(b, defs, "U1", ["U2"]);
+    assert.deepEqual(found.map(x => [x.from.pin, x.to.pin, x.through.join()]), [
+      ["1", "1", "RN1"],
+      ["4", "4", "L1"],
+    ], "fallback across() handles partial RN with extra pads and SeriesPins, rejects sparse RN, bussed RN, and >2-pad L2");
+  } finally {
+    globalThis.WaffleSignals = savedSignals;
+  }
+}
 console.log("signals-consumers ok");

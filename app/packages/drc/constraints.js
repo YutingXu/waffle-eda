@@ -265,7 +265,7 @@ globalThis.WaffleConstraints = (() => {
       for (const x of X?.list?.(doc) || []) { out.push(row(x, "xSignal")); for (const n of x.nets || []) seen.add(n); }
       if (L?.seriesXSignal) for (const n of netNames()) {
         if (seen.has(n)) continue;
-        let a = null; try { a = L.seriesXSignal(doc, n, {revision: M.revision}); } catch { a = null; }
+        let a = null; try { a = L.seriesXSignal(doc, n, {defs: M.defs, revision: M.revision}); } catch { a = null; }
         if (!a) continue;
         for (const m of a.nets) seen.add(m);
         out.push(row(a, "Series (auto)"));

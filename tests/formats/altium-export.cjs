@@ -477,3 +477,22 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.ok(zeroOut.content.split("\r\n").filter(l => /^\|RECORD=2\|/.test(l)).every(l => !l.includes("SWAPIDPIN=")), "re-export of SWAPIDPIN=0 omits SWAPIDPIN");
   console.log("PASS Altium SWAPIDPIN export and swapGroup import round trip");
 }
+
+// xSignal pinPairFields passes def and project.signals to WaffleSignals.series (SeriesPins / store.series).
+{
+  const ic = {id: "xs-ic", name: "IC", prefix: "U", symbol: {pins: [{number: "1", name: "P1", at: [0, 0]}]}, footprint: {pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}]}};
+  const choke = {id: "xs-choke", name: "Choke", prefix: "L", parameters: {SeriesPins: "1-2,3-4"},
+    symbol: {pins: [1, 2, 3, 4].map(n => ({number: String(n), name: "P" + n, at: [0, n * 2.54]}))},
+    footprint: {pads: [1, 2, 3, 4].map(n => ({number: String(n), x: n * 2, y: 0, w: .8, h: .8, shape: "rect", layer: "Top"}))}};
+  const p = A.project("xSignalSeriesPins", [ic, choke]);
+  const board = p.documents.find(d => d.kind === "pcb");
+  board.items.push(
+    {id: "u1", kind: "part", def: ic.id, ref: "U1", x: 5, y: 10, pinNets: {"1": "NET_A"}},
+    {id: "l1", kind: "part", def: choke.id, ref: "L1", x: 15, y: 10, pinNets: {"1": "OTHER_1", "2": "OTHER_2", "3": "NET_A", "4": "NET_B"}},
+    {id: "u2", kind: "part", def: ic.id, ref: "U2", x: 25, y: 10, pinNets: {"1": "NET_B"}}
+  );
+  WaffleSignals.applyClasses(p, board, {xSignals: [{name: "XS_CH34", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}, through: ["L1"]}]});
+  const out = X.exportBoard(p, board);
+  assert.match(out.content, /PINPAIRNAME0=XS_CH34\|[^\r\n]*PINPAIRPINS0=U1-1,L1-3,L1-4,U2-1/, "exports paired SeriesPins 3-4 for NET_A -> NET_B");
+  console.log("PASS Altium xSignal export passes def and project.signals to WaffleSignals.series");
+}

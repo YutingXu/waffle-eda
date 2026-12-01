@@ -31,7 +31,7 @@ globalThis.WaffleXSignals = (() => {
   // Rails and grounds: net-intent.js (isSupply) when loaded, else this regex (one release).
   const POWER_RE = /^(?:[ADPS]?GND\w*|GND\w*|VSS\w*|VCC\w*|VDD\w*|VEE\w*|VBUS\w*|VBAT\w*|VIN\w*|VREF\w*|VTT\w*|VPP\w*|PWR\w*|[+-]?\d+V\d*\w*|[+-]?\d+(?:\.\d+)?V\w*|P\d+V\d*\w*|\+\w+)$/i;
   const POWER = {test: n => { const N = globalThis.WaffleNetIntent; return N?.isSupply ? N.isSupply(n) : POWER_RE.test(n); }};
-  const SERIES = /^(R|L|FB|C|RN|RA|RP|RR|Z)\d/i, NETWORK = /^(RN|RA|RP|RR)\d/i;
+  const SERIES = /^(R|C|L|FB|JP|NT|Z)\d/i, NETWORK = /^(RN|RA|RP|RR)\d/i;
   const classScope = name => globalThis.WaffleDesignQueryRecord.selector("xsignalclass", name);
   const natural = (a, b) => String(a).localeCompare(String(b), undefined, {numeric: true, sensitivity: "base"});
 
@@ -110,18 +110,59 @@ globalThis.WaffleXSignals = (() => {
     }
     return m;
   }
+  function seriesPinsParam(part, def) {
+    for (const src of [part?.parameters, def?.parameters]) if (src && typeof src === "object") {
+      for (const [k, v] of Object.entries(src)) if (k.toLowerCase().replace(/[\s_-]/g, "") === "seriespins" && typeof v !== "object") return String(v);
+    }
+    return null;
+  }
+  function signalPadNums(def) {
+    const pads = def?.footprint?.pads;
+    if (!Array.isArray(pads) || !pads.length) return null;
+    const nums = new Set();
+    for (const q of pads) {
+      if (!q || q.holeOnly || (q.drill > 0 && q.plated === false)) continue;
+      const s = String(q.number ?? "").trim();
+      if (/^[1-9]\d*$/.test(s)) nums.add(+s);
+    }
+    return nums;
+  }
   // The pin across a series element: two-pin parts, or a resistor-network element (i ↔ N+1−i).
   // signals.js decides when loaded (one definition of a series part: designators, resistor networks,
   // the SeriesPins parameter and the store's overrides); the rule below is its fallback.
   function across(part, pin, store, defs) {
+    const def = (defs?.get ? defs.get(part.def) : defs?.[part.def]) || null, key = String(pin);
     const S = globalThis.WaffleSignals;
-    if (S?.series) { for (const [a, b] of S.series(part, defs?.get ? defs.get(part.def) : defs?.[part.def] || null, store)) { if (a === String(pin)) return b; if (b === String(pin)) return a; } return null; }
-    const pins = Object.keys(part.pinNets || {}).filter(k => part.pinNets[k]);
-    if (pins.length === 2 && SERIES.test(part.ref)) return pins.find(k => k !== String(pin)) ?? null;
-    if (NETWORK.test(part.ref)) {
-      const all = Object.keys(part.pinNets || {}).map(Number).filter(Number.isFinite), n = all.length ? Math.max(...all) : 0, i = +pin;
-      if (n >= 4 && n % 2 === 0 && Number.isFinite(i)) { const j = String(n + 1 - i); return part.pinNets[j] ? j : null; }
+    if (S?.series) { for (const [a, b] of S.series(part, def, store)) { if (a === key) return b; if (b === key) return a; } return null; }
+    if (store?.series && Object.prototype.hasOwnProperty.call(store.series, part.id)) {
+      const ov = store.series[part.id];
+      if (!Array.isArray(ov)) return null;
+      for (const [a, b] of ov) { if (String(a) === key) return String(b); if (String(b) === key) return String(a); }
+      return null;
     }
+    const param = seriesPinsParam(part, def);
+    if (param != null) {
+      for (const m of param.matchAll(/([A-Za-z0-9]+)\s*[-:]\s*([A-Za-z0-9]+)/g)) {
+        if (m[1] === key) return m[2];
+        if (m[2] === key) return m[1];
+      }
+      return null;
+    }
+    const fpNums = signalPadNums(def);
+    if (NETWORK.test(part.ref || "")) {
+      const nums = fpNums?.size ? [...fpNums] : Object.keys(part.pinNets || {}).filter(k => part.pinNets[k] && /^[1-9]\d*$/.test(String(k).trim())).map(Number);
+      const n = nums.length ? Math.max(nums.length, ...nums) : 0;
+      const ps = key.trim();
+      if (!/^[1-9]\d*$/.test(ps)) return null;
+      const i = +ps;
+      if (n < 4 || n % 2 !== 0 || i < 1 || i > n) return null;
+      const p1 = part.pinNets?.["1"], pn = part.pinNets?.[String(n)];
+      if ((p1 && POWER.test(p1)) || (pn && POWER.test(pn))) return null;
+      const j = String(n + 1 - i);
+      return part.pinNets?.[j] ? j : null;
+    }
+    const pins = Object.keys(part.pinNets || {}).filter(k => part.pinNets[k]);
+    if (pins.length === 2 && SERIES.test(part.ref || "") && !(fpNums?.size > 2)) return pins.find(k => k !== key) ?? null;
     return null;
   }
   // Every path from each signal pin of `fromRef` to a pin of a `to` part, crossing at most `depth`

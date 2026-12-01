@@ -553,14 +553,17 @@ globalThis.WaffleAltiumExport = (() => {
     let list = [];
     try { list = S ? S.model(project, doc).xSignals() : []; } catch { list = []; }
     if (!list.length) return [];
+    const defs = new Map((project.library || []).map(d => [d.id, d]));
     const parts = new Map(doc.items.filter(i => i.kind === "part" && i.ref).map(i => [i.ref, i])), out = [["PINPAIRCOUNT", String(list.length)]];
     const pads = x => {
       const path = [x.from.ref + "-" + x.from.pin];
       let net = parts.get(x.from.ref)?.pinNets?.[x.from.pin];
       for (const ref of x.through || []) {
-        const part = parts.get(ref), pins = Object.keys(part?.pinNets || {}).filter(k => part.pinNets[k]);
-        const pairs = S?.series ? S.series(part) : pins.length === 2 ? [pins] : [];
-        const pr = pairs.find(([a, b]) => part.pinNets[a] === net || part.pinNets[b] === net) || pairs[0];
+        const part = parts.get(ref);
+        if (!part) continue;
+        const pins = Object.keys(part.pinNets || {}).filter(k => part.pinNets[k]);
+        const pairs = S?.series ? S.series(part, defs.get(part.def), project?.signals) : pins.length === 2 ? [pins] : [];
+        const pr = pairs.find(([a, b]) => part.pinNets[a] === net || part.pinNets[b] === net);
         if (!pr) continue;
         const [a, b] = part.pinNets[pr[0]] === net ? pr : [pr[1], pr[0]];
         path.push(ref + "-" + a, ref + "-" + b); net = part.pinNets[b];

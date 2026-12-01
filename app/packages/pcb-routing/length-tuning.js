@@ -702,11 +702,24 @@ globalThis.WaffleLength = (() => {
   // xSignals are the signal model's (signals.js); this is the board's view of them (shared, read only).
   const xsList = board => globalThis.WaffleSignals?.xsView?.(board).xSignals || [];
   function xSignals(board) { return xsList(board).map(x => ({...x})); }
-  const SERIES = /^(R|L|FB|C|RN|RP|J?P)\d/i;
   function partsByRef(board) {
     const m = new Map(); for (const i of board.items || []) if (i.kind === "part" && i.ref) m.set(i.ref, i); return m;
   }
-  // Pad-to-pad path that may cross series parts (two pads on different nets).
+  function seriesPinAcross(part, pin, sigStore, defs, allowed) {
+    const other = seriesOther(part, pin, sigStore, defs);
+    if (other != null) return other;
+    if (!allowed || NETWORK_PART.test(part.ref || "")) return null;
+    const def = defOf(defs, part.def) || null;
+    if (sigStore?.series && Object.prototype.hasOwnProperty.call(sigStore.series, part.id)) return null;
+    if (seriesPinsParam(part, def) != null) return null;
+    if (signalPadNums(def)?.size > 2) return null;
+    const fp = def?.footprint;
+    const padsOf = (fp?.pads || []).filter(q => part.pinNets?.[q.number]);
+    if (padsOf.length !== 2) return null;
+    const mate = padsOf.find(q => String(q.number) !== String(pin));
+    return mate ? String(mate.number) : null;
+  }
+  // Pad-to-pad path that may cross series parts (two pads on different nets, or paired pins on a multi-pad network/choke).
   // xs: {name, from:{ref,pin}, to:{ref,pin}, through?:[refs]}.
   function xSignalLength(board, defs, xs, opts = {}) {
     const s = ensure(board, defs, opts), viasOn = opts.vias !== false, dieOn = opts.die !== false;
@@ -715,15 +728,17 @@ globalThis.WaffleLength = (() => {
     if (!from || !to) return fail("Missing component");
     const startNet = from.pinNets?.[xs.from.pin], endNet = to.pinNets?.[xs.to.pin];
     if (!startNet || !endNet) return fail("Unassigned pin");
+    const sigStore = (opts.project || globalThis.WaffleSignals?.projectOf?.(board))?.signals || null;
     const allowed = xs.through ? new Set(xs.through) : null;
-    const best = new Map(); // net -> {pad, dist, prev}
+    const best = new Map(); // net\0ref\0pin -> cur
     const queue = [{net: startNet, pad: {ref: from.ref, pin: xs.from.pin}, d: 0, chain: [], parts: []}];
     let result = null, guard = 0;
     while (queue.length && guard++ < 64) {
       queue.sort((a, b) => a.d - b.d);
       const cur = queue.shift();
-      if (best.has(cur.net)) continue;
-      best.set(cur.net, cur);
+      const visitKey = cur.net + "\0" + cur.pad.ref + "\0" + String(cur.pad.pin);
+      if (best.has(visitKey)) continue;
+      best.set(visitKey, cur);
       const g = graphOf(s, cur.net); if (!g) continue;
       const src = findPad(g, cur.pad); if (src < 0) continue;
       const sp = shortest(g, g.padNode[src], viasOn);
@@ -736,12 +751,14 @@ globalThis.WaffleLength = (() => {
       for (let p = 0; p < g.pads.length; p++) {
         const pad = g.pads[p]; if (p === src || !pad.ref || sp.dist[g.padNode[p]] === Infinity) continue;
         const part = parts.get(pad.ref); if (!part || part === from && cur.chain.length === 0 && pad.number === String(xs.from.pin)) continue;
-        if (allowed ? !allowed.has(pad.ref) : !SERIES.test(pad.ref)) continue;
-        const fp = defOf(defs, part.def)?.footprint, padsOf = (fp?.pads || []).filter(q => part.pinNets?.[q.number]);
-        if (padsOf.length !== 2) continue;
-        const other = padsOf.find(q => String(q.number) !== pad.number), net = part.pinNets[other.number];
-        if (!net || net === cur.net || best.has(net)) continue;
-        queue.push({net, pad: {ref: part.ref, pin: other.number}, d: cur.d + sp.dist[g.padNode[p]],
+        if (allowed && !allowed.has(pad.ref)) continue;
+        const otherPin = seriesPinAcross(part, pad.number, sigStore, defs, allowed);
+        if (otherPin == null) continue;
+        const net = part.pinNets?.[otherPin];
+        if (!net || net === cur.net || net === startNet || cur.chain.some(c => c.net === net)) continue;
+        const nextKey = net + "\0" + part.ref + "\0" + otherPin;
+        if (best.has(nextKey)) continue;
+        queue.push({net, pad: {ref: part.ref, pin: otherPin}, d: cur.d + sp.dist[g.padNode[p]],
           chain: [...cur.chain, {net: cur.net, src, dst: p}], parts: [...cur.parts, part.ref]});
       }
     }
@@ -773,7 +790,7 @@ globalThis.WaffleLength = (() => {
       die = (pa?.die || 0) + (pz?.die || 0);
       delay += (pa ? pa.dieDelay ?? pa.die * s.stack.viaFactor : 0) + (pz ? pz.dieDelay ?? pz.die * s.stack.viaFactor : 0);
     }
-    return {name: xs.name, length: track + via + die + series, track, via, die, series, delay, layers, transitions, nets, through: result.cur.parts, unrouted: false};
+    return {name: xs.name, length: track + via + die + series, track, via, die, series, delay, layers, transitions, nets, through: [...new Set(result.cur.parts)], unrouted: false};
   }
   // ------------------------------------------------------------------ series terminations (automatic xSignals)
   // A net matched for length or delay that runs point to point into a two-pin series part (a
@@ -781,7 +798,8 @@ globalThis.WaffleLength = (() => {
   // also point to point is measured source pin → part → load pin, as an xSignal, without having
   // to define one. Stored xSignals (xsignals.js) take precedence. board.lengthTuning.autoXSignals
   // = false turns this off.
-  const SERIES_PART = /^(R|C|L|FB|JP|NT|Z|RN|RA|RP|RR)\d/i;
+  const SERIES_PART = /^(R|C|L|FB|JP|NT|Z)\d/i;
+  const NETWORK_PART = /^(RN|RA|RP|RR)\d/i;
   // Rails and grounds: net-intent.js when loaded (isSupply), else this regex (one release).
   const POWER_RE = /^(?:[ADPS]?GND\w*|GND\w*|VSS\w*|VCC\w*|VDD\w*|VEE\w*|VBUS\w*|VBAT\w*|VIN\w*|VREF\w*|VTT\w*|VPP\w*|PWR\w*|[+-]?\d+V\d*\w*|[+-]?\d+(?:\.\d+)?V\w*|P\d+V\d*\w*|\+\w+)$/i;
   const POWER_NET = {test: n => { const N = globalThis.WaffleNetIntent; return N?.isSupply ? N.isSupply(n) : POWER_RE.test(n); }};
@@ -797,23 +815,69 @@ globalThis.WaffleLength = (() => {
     pinCache.set(board, {items: board.items, n: (board.items || []).length, rev, map});
     return map;
   }
-  // The pin across a series part. signals.js decides when loaded (designator, resistor networks, the
-  // SeriesPins parameter and the store's series overrides); the rule below is its fallback.
-  function seriesOther(part, pin, store, defs) {
-    const S = globalThis.WaffleSignals;
-    if (S?.series) { const pp = S.series(part, defs?.get ? defs.get(part.def) : defs?.[part.def] || null, store); for (const [a, b] of pp) { if (a === String(pin)) return b; if (b === String(pin)) return a; } return null; }
-    if (!SERIES_PART.test(part.ref)) return null;
-    const pins = Object.keys(part.pinNets || {}).filter(k => part.pinNets[k]);
-    if (pins.length === 2) return pins.find(k => k !== String(pin)) ?? null;
-    if (/^(RN|RA|RP|RR)\d/i.test(part.ref)) {
-      const all = Object.keys(part.pinNets || {}).map(Number).filter(Number.isFinite), n = all.length ? Math.max(...all) : 0, i = +pin;
-      if (n >= 4 && n % 2 === 0 && Number.isFinite(i)) { const j = String(n + 1 - i); return part.pinNets[j] ? j : null; }
+  function seriesPinsParam(part, def) {
+    for (const src of [part?.parameters, def?.parameters]) if (src && typeof src === "object") {
+      for (const [k, v] of Object.entries(src)) if (k.toLowerCase().replace(/[\s_-]/g, "") === "seriespins" && typeof v !== "object") return String(v);
     }
     return null;
   }
+  function signalPadNums(def) {
+    const pads = def?.footprint?.pads;
+    if (!Array.isArray(pads) || !pads.length) return null;
+    const nums = new Set();
+    for (const q of pads) {
+      if (!q || q.holeOnly || (q.drill > 0 && q.plated === false)) continue;
+      const s = String(q.number ?? "").trim();
+      if (/^[1-9]\d*$/.test(s)) nums.add(+s);
+    }
+    return nums;
+  }
+  function networkOther(part, pin, def) {
+    const fpNums = signalPadNums(def);
+    const nums = fpNums?.size ? [...fpNums] : Object.keys(part.pinNets || {}).filter(k => part.pinNets[k] && /^[1-9]\d*$/.test(String(k).trim())).map(Number);
+    const n = nums.length ? Math.max(nums.length, ...nums) : 0;
+    const ps = String(pin ?? "").trim();
+    if (!/^[1-9]\d*$/.test(ps)) return null;
+    const i = +ps;
+    if (n < 4 || n % 2 !== 0 || i < 1 || i > n) return null;
+    const p1 = part.pinNets?.["1"], pn = part.pinNets?.[String(n)];
+    if ((p1 && POWER_NET.test(p1)) || (pn && POWER_NET.test(pn))) return null;
+    const j = String(n + 1 - i);
+    return part.pinNets?.[j] ? j : null;
+  }
+  // The pin across a series part. signals.js decides when loaded (designator, resistor networks, the
+  // SeriesPins parameter and the store's series overrides); the rule below is its fallback.
+  function seriesOther(part, pin, store, defs) {
+    const def = defOf(defs, part.def) || null, key = String(pin);
+    const S = globalThis.WaffleSignals;
+    if (S?.series) {
+      const pp = S.series(part, def, store);
+      for (const [a, b] of pp) { if (a === key) return b; if (b === key) return a; }
+      return null;
+    }
+    if (store?.series && Object.prototype.hasOwnProperty.call(store.series, part.id)) {
+      const ov = store.series[part.id];
+      if (!Array.isArray(ov)) return null;
+      for (const [a, b] of ov) { if (String(a) === key) return String(b); if (String(b) === key) return String(a); }
+      return null;
+    }
+    const explicitParam = seriesPinsParam(part, def);
+    if (explicitParam != null) {
+      for (const m of explicitParam.matchAll(/([A-Za-z0-9]+)\s*[-:]\s*([A-Za-z0-9]+)/g)) {
+        if (m[1] === key) return m[2];
+        if (m[2] === key) return m[1];
+      }
+      return null;
+    }
+    if (NETWORK_PART.test(part.ref || "")) return networkOther(part, key, def);
+    if (!SERIES_PART.test(part.ref || "")) return null;
+    if (signalPadNums(def)?.size > 2) return null;
+    const pins = Object.keys(part.pinNets || {}).filter(k => part.pinNets[k]);
+    return pins.length === 2 ? (pins.find(k => k !== key) ?? null) : null;
+  }
   // The automatic xSignal through `net`, or null: {name, from, to, through, nets, auto:true}.
   function seriesXSignal(board, net, o = {}) {
-    const sigStore = globalThis.WaffleSignals?.projectOf?.(board)?.signals || null;
+    const sigStore = (o.project || globalThis.WaffleSignals?.projectOf?.(board))?.signals || null;
     if (store(board)?.autoXSignals === false || !net || POWER_NET.test(net)) return null;
     const getPins = o.routingIndex ? o.routingIndex.pinsFor : n => pinsOfNets(board, o.revision).get(n), own = getPins(net);
     if (!own || own.length !== 2) return null;
@@ -2382,8 +2446,9 @@ globalThis.WaffleLength = (() => {
     const pairs = diffPairList(board), pairOf = new Map();
     for (const p of pairs) { pairOf.set(p.positive, p); pairOf.set(p.negative, p); }
     // A net through a series part is matched as its automatic xSignal (source → part → load).
+    const xsOpts = opts.defs ? opts : {...opts, defs};
     const memberOf = net => {
-      const x = opts.xSignals === false ? null : seriesXSignal(board, net, opts);
+      const x = opts.xSignals === false ? null : seriesXSignal(board, net, xsOpts);
       if (x) return {name: net, kind: "xsignal", xs: x, nets: [net, ...x.nets.filter(n => n !== net)], pair: pairOf.get(net)?.name, auto: true};
       return {name: net, kind: "net", nets: [net], pair: pairOf.get(net)?.name};
     };
