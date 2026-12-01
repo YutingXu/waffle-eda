@@ -1,6 +1,6 @@
 # Waffle EDA 0.8.3 · Butter
 
-Butter 0.8.3 makes large boards faster and lighter, adds a Gerber viewer, Quick Search and notes on schematics, redesigns most of the larger dialogs, and keeps and writes back more of an Altium, KiCad or Eagle project. It opens and saves the same native format 2.0 projects as 0.8.0 to 0.8.2.
+Butter 0.8.3 makes large boards faster and lighter, adds a Gerber viewer, Quick Search and notes on schematics, brings Design Query, tables, slides and the datasheet reader out of beta, redesigns most of the larger dialogs, and keeps and writes back more of an Altium, KiCad or Eagle project. It opens and saves the same native format 2.0 projects as 0.8.0 to 0.8.2.
 
 ## Install
 
@@ -14,7 +14,11 @@ Compare your download’s SHA-256 with the checksum supplied beside it.
 
 - **Poured copper follows the edit.** Moving a track or part next to a pour repaints only where copper changed, and the exact refill stays local to the edit. On the 25,600-object pours benchmark the longest pause after an edit, Undo or Redo fell from 400–900 ms to under 50 ms. Autosave and Undo store the changed outlines, not the whole island.
 - **Drawing a dense board after an edit** is faster. In our measurements on a 78,000-object board, a trace-width change and its Undo drew in about 100–200 ms instead of 1.1–1.9 s.
+- **Polygon refill.** Refilling the largest ground zone of a 71,760-object board took 70 s and now takes about 3 s on a 20-core machine, and the extra memory at its peak fell from 3.8 GiB to about 330 MiB.
 - **Checks follow the change, not the board.** Online DRC, pour clearance and Design Insights re-check what an edit touched. Insights no longer wakes the processor while nothing changes.
+- **DRC runs in the background.** Manual and Online DRC no longer hold the editor while they run. On the same 71,760-object board a full manual check fell from 174 s to about 9 s, and an Online DRC result arrives about a second after an edit instead of 1.5–9 s. With Online DRC off, a manual check skips the preparation only Online DRC needs.
+- **Routing and typing on large designs.** Committing a four-track shove on a 360,000-object board fell from about 470 ms to 260 ms. Typing in a filter while checks run no longer waits for them (18 ms instead of about 1.1 s at the 95th percentile), and a net rename on a dense design settles in about 0.8 s instead of 2.4 s.
+- **Linux.** The first long pan across a populated board takes about 90 ms instead of 400 ms.
 - **Memory.** Closing a project now releases it: on a 71,760-object board the editor went from about 700 MiB back to about 60 MiB after Close Project, where before it kept almost all of it. The same board uses about 110 MiB less while open.
 - **Search and lists.** The BOM and Navigator filter on each keystroke instead of waiting for a pause, and Git history search in the desktop app answers in about 50 ms instead of 230 ms.
 
@@ -38,6 +42,13 @@ Compare your download’s SHA-256 with the checksum supplied beside it.
 - **@mentions.** Type `@` in a note, a review comment or a to-do to mention a part, net, pin, sheet, saved view or person. A mention of a part follows it when it is re-annotated, and a mention in a comment is a button that jumps to the object.
 - **Minimap sections.** On a large schematic sheet the minimap groups the circuit into sections; hover one to see it, click to zoom to it.
 
+## Tables, slides and datasheets
+
+- **Out of beta.** Full tables, Slides with Presentation Mode, and the PDF datasheet reader are on for everyone. To turn one off, set `"butter.tables"`, `"butter.slides"` or `"butter.datasheets"` to `false` in your settings.
+- **Tables.** Placing a Table from Quick Search or the Active Bar creates a full table. Existing simple tables keep **Upgrade to full table**.
+- **PowerPoint export.** **File › Export › Slides (PowerPoint)…** and the Slides panel's **Export…** menu write the project's slides as a `.pptx` deck with editable titles, speaker notes and links back to the design.
+- **Datasheet reader.** Page box, zoom and drag to pan, a Pages and Outline rail, Find with a match list, and Snip with Copy, Save PNG and Place on sheet. Open it from **Window › Panels › Datasheet**, a part's datasheet row, or by dropping a PDF on it.
+
 ## Customise the Active Bar
 
 - **Toolbars** is a new page in Preferences: reorder, group, add by search and remove the buttons of the Active Bar for schematics and boards, with Restore Defaults. Open it from **View › Customise Active Bar…**, the command palette or the bar's context menu.
@@ -50,6 +61,13 @@ Compare your download’s SHA-256 with the checksum supplied beside it.
 - **Links to Waffle** is out of beta and on for everyone. Git commit references in Properties › Links and datasheet page links now open.
 - **Design Query** is out of beta and on by default (**Window › Panels › Query**, saved smart groups, rule scope preview, inline unit declarations, and `butter.query.*` commands via MCP/CLI). Set `"butter.query": false` in profile settings to turn it off.
 - **Live sessions** send and apply only what changed, so a shared edit on a large board no longer re-checks the whole project. A stalled connection is noticed within seconds and retried, and a guest keeps its own edits until the host has them. Same-network sessions use one protocol on macOS and Linux; Windows cannot host one yet.
+
+## Routing and drawing on the board
+
+- **Interactive routing pushes less.** Before shoving a track, the router tries the opposite bend and a path along the obstacle's clearance edge, and it pushes only when that costs less than going round.
+- **Routing feel.** 45° routing starts with the straight leg and continues in the direction of the last segment, a route can start or end in the middle of a same-net track, and a wide trace necks down to leave a fine-pitch pad.
+- **Preferences › Interactive routing** gains the conflict mode, how much a finished route is tidied, and whether vias may be pushed.
+- **Non-copper layers.** Clicking a layer tab such as Mechanical 1, Keepout or Silk makes it the current layer, and Place Line, Arc, Fill, Solid Region and String draw on it. Keepout is in the default layer tabs.
 
 ## Redesigned dialogs
 
@@ -64,7 +82,7 @@ These were rebuilt on shared layouts, most with a live preview of the open board
 ## Imports, libraries and save-back
 
 - **Locks.** Locked components, primitives and polygons are imported from Altium, and locks are imported from KiCad and Eagle. KiCad save-back writes them.
-- **Altium.** Union membership is kept, and renamed designators keep their layout.
+- **Altium.** Union membership is kept, and renamed designators keep their layout. Pin swap groups are imported and written back.
 - **KiCad save-back.** Saved zone fills follow pour arcs, arcs are written as arcs and pads in their own records. A board imported from a single `.kicad_pcb` now saves straight back to a `.kicad_pcb`.
 - **Altium variants.** Assembly variants in a `.PrjPcb` are imported and exported, so parts not fitted in a variant are left out of that variant's BOM.
 - **Altium stackup and rules files.** The Layer Stack Manager imports `.stackup` files, and `.RUL` width and differential-pair rules link to the matching impedance profile.
@@ -77,6 +95,9 @@ These were rebuilt on shared layouts, most with a live preview of the open board
 - **Inspection without writing.** The MCP server gains read-only tools for the board, its items, single items and library definitions, and its connection instructions now describe units, coordinates and layer names.
 - **Authoring.** Placing parts, adding wires and editing components accept more of what the editor stores, `document_id` is optional and accepts a name, and tool arguments are validated with a message naming the property.
 - **Large boards.** Headless translation of a large design runs on Node by default with a memory watchdog.
+- **Extensions.** `list_extensions` shows each command's arguments and examples, the calculators refuse unknown kinds and inputs, and SPICE warns when the first line of a netlist looks like a directive or a part and would be read as the title.
+- **Smaller additions.** `add_wire` takes a width, `list_notebook` shows the live text of trusted extension widgets, an empty project is reported as empty, and datasheet search can resume from the middle of a page.
+- **Features out of beta** (Design Query, tables, slides, datasheets) are always on in the MCP server; a read-only session offers only their read commands.
 
 ## Interface
 
@@ -103,6 +124,9 @@ These were rebuilt on shared layouts, most with a live preview of the open board
 - **Keyboard menus.** `Shift+F10` and the Menu key open the context menus of saved views and slides.
 - **Fabrication outputs.** IPC-2581 polygons and cutouts always close, ODB++ accepts outlines with microscopic self-crossings and edge notches, unnumbered thermal pads and footprint vias are written correctly to ODB++ and IPC-2581, Gerber arcs start on the grid, and KiCad export reports a rule bound it cannot store instead of failing.
 - **Macros.** A recorded track-width change applies to the tracks that were selected when it was made.
+- **Online DRC and keep-outs.** Moving a keep-out over poured copper now reports the copper under it, and a refill that clears the copper clears the finding.
+- **Exports to other tools.** Power pins are written as power inputs to KiCad schematics and as power pins to EasyEDA, EasyEDA exports the pins of every unit of a multi-unit part and no longer writes a keep-out as copper, and Eagle exports draw supply symbols the right way up, keep mirrored and bottom-side text readable, and connect a shared power pin once.
+- **Design Query.** `not` covers only the condition that follows it, distance to a region with cutouts is measured to its filled area, and a query can read only the fields it was granted.
 
 ## Changed behaviour
 
@@ -112,6 +136,9 @@ These were rebuilt on shared layouts, most with a live preview of the open board
 - **Quick Search** replaces the three separate View menu items; their shortcuts are unchanged.
 - **Save on an imported Altium or single-file KiCad board** now writes the source format (see Imports, libraries and save-back).
 - **Via Templates** calls the built-in set Standard Library; it was Stock.
+- **Layer tabs.** Clicking a non-copper layer tab makes it the current layer; it used to show or hide the layer. Show and Hide are in the tab's context menu.
+- **45° routing** starts with the straight leg by default.
+- **Slides panel.** **Export PDF…** is now inside the **Export…** menu.
 - **Pre-release project files.** Single-file projects from pre-release builds (native format 1.x, `.atrium`) were already refused; they no longer get their own message, and the file pickers no longer offer `.atrium`.
 
 ## Known issues
