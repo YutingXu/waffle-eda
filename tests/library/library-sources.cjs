@@ -1,5 +1,5 @@
 "use strict";
-// Folder libraries and KiCad library import (app/library/library-sources.js, app/library/library-import-kicad.js):
+// Folder libraries and KiCad library import (app/packages/library/library-sources.js, app/packages/import-export-kicad/library-import-kicad.js):
 // KiCad symbols paired with the footprints their Footprint field names, inside the chosen files only;
 // derived symbols across a KiCad 10 .kicad_symdir; 3D model references; File › Open of library files;
 // the incremental folder index (an edit re-reads only that file; a touched file with the same content is
@@ -379,7 +379,7 @@ const run = async () => {
       const src = fs.readFileSync(appFile(f), "utf8");
       assert.ok(!/\beval\s*\(|new Function\s*\(/.test(src), f + " has no eval");
     }
-    const ui = fs.readFileSync(__dirname + "/../../app/library/library-sources-ui.js", "utf8");
+    const ui = fs.readFileSync(__dirname + "/../../app/packages/library/library-sources-ui.js", "utf8");
     assert.match(ui, /credentials: "omit", referrerPolicy: "no-referrer"/, "downloads send no cookies or referrer");
     assert.ok(!/headers\s*:/.test(ui), "downloads add no custom headers");
     console.log("PASS readers have no eval; the KiCad download sends no credentials, referrer or custom headers");

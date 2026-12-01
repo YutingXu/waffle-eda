@@ -1,5 +1,5 @@
 "use strict";
-// DRC violation markers (app/checks/drc-markers.js): glyphs, severity shapes, highlighted shapes, layer
+// DRC violation markers (app/packages/drc/drc-markers.js): glyphs, severity shapes, highlighted shapes, layer
 // visibility and the selection filter, the status-bar line, tooltips, zoom-to and fly-to, drawing, and the spatial pick used by
 // online DRC (drc-view.js) to re-check only the edited region.
 // Node: node tests/checks/drc-markers.cjs   JSC: scripts/test-jsc.sh drc-markers
@@ -7,12 +7,12 @@ const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
 require("../../app/shell/workbench/nav-common.js");
 require("../../app/kernel/model/spatial.js");
-require("../../app/checks/connectivity.js");
-require("../../app/checks/rules.js");
-require("../../app/checks/drc.js");
-require("../../app/checks/drc-view.js");
+require("../../app/packages/connectivity/connectivity.js");
+require("../../app/packages/drc/rules.js");
+require("../../app/packages/drc/drc.js");
+require("../../app/packages/drc/drc-view.js");
 require("../../app/shell/problems-diagnostics/problem-marks.js");
-require("../../app/checks/drc-markers.js");
+require("../../app/packages/drc/drc-markers.js");
 require("../support/drc-geometry.cjs");
 const M = globalThis.WaffleDRCMarkers, R = globalThis.WaffleRules, V = globalThis.WaffleDRCView, A = globalThis.Waffle;
 let passed = 0;
@@ -836,7 +836,7 @@ test("ERC and DRC share one status slot; empty space clears only the owning sour
     addEventListener() {},
   };
   try {
-    require("../../app/schematic/sch-markers.js");
+    require("../../app/packages/schematic-authoring/sch-markers.js");
     const slot = () => globalThis.document.querySelector(".status-drc-hover");
     let leaveSheet; globalThis.WaffleSchMarkers.attach({addRenderer() {}, invalidate() {}, on(ev, fn) { if (ev === "document") leaveSheet = fn; }});
     globalThis.WaffleProblemMarks.hoverStatus("erc", ERC);

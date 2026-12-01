@@ -15,7 +15,7 @@ WORKERS = (
     "translator-table.js", "translator-worker-modules.js", "worker-source.js",
     "folder-copper-worker-source.js", "folder-project-worker-source.js", "calculation-worker-source.js",
 )
-FAB_PRESET = "fab-presets/jlcpcb.js"
+FAB_PRESET = "packages/fab-outputs/presets/jlcpcb.js"
 GUIDE = "getting-started-guide.js"
 LEGACY_COMMAND_CONTRACT = "automation/legacy-command-contract.js"
 FIDELITY_MANIFEST = "tests/e2e/modules.cjs"

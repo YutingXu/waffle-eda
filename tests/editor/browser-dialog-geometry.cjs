@@ -26,7 +26,7 @@ const platformPanels = [
   {platform:"Windows", source:"native/windows/src/Win/MainWindow.cs", flow:"System file/directory pickers"},
   {platform:"Windows", source:"native/windows/src/Win/Dialogs.cs", flow:"Native confirmation and recovery dialogs"},
 ].map(panel => ({...panel, status:"native-only", evidence:"OS-owned panel, outside Chromium app markup"}));
-const macNetworkWorkflow = {source:"app/project/collab-presence.js", action:"Explain macOS local network permission before starting",
+const macNetworkWorkflow = {source:"app/packages/collab-ui/collab-presence.js", action:"Explain macOS local network permission before starting",
   platform:"MacIntel", unavailableOn:"Win32",
   reason:"explainLocalNetwork() returns immediately unless navigator.platform identifies a Mac. The subsequent system permission is owned by macOS."};
 

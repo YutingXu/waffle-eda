@@ -1,5 +1,5 @@
 "use strict";
-// Incremental connectivity (app/checks/connectivity-live.js, through connectivity.js inspect()): after every local edit, inspect() on the same
+// Incremental connectivity (app/packages/connectivity/connectivity-live.js, through connectivity.js inspect()): after every local edit, inspect() on the same
 // document (cached entities, contact graph, pour state and per-net airwires) equals the full pass
 // inspectFull(): nets, shorts (including which contact names each short), airwires, excluded and
 // unassigned. Edits move, add, delete and re-net copper, move parts, change a footprint in place,

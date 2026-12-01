@@ -81,6 +81,6 @@ fromProject.footprint.pads[0].number="project edit";
 assert.notEqual(templates[0].footprint.pads[0].number,"project edit");
 assert.notEqual(S.defs()[0].footprint.pads[0].number,"project edit");
 // The source stays small: footprints are generated, not stored.
-const size=fs.readFileSync(path.join(__dirname,"../../app/library/starter-library.js")).length;
+const size=fs.readFileSync(path.join(__dirname,"../../app/packages/library/starter-library.js")).length;
 assert.ok(size<30000,"starter-library.js is "+size+" bytes");
 console.log("SHIM-OK starter-library ("+defs.length+" parts, "+JSON.stringify(defs).length+" bytes generated)");

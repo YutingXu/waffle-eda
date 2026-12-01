@@ -61,17 +61,17 @@ globalThis.atriumWorkerProbe = (() => {
     ["release-worker.js", "file", async () => {
       await needRelease();
       const globals = ["WaffleFabPresets", "WaffleFabPresetsJLCPCB", "WaffleFabProfiles", "WaffleSHA256", "WaffleOutputJobs"];
-      const r = await answer(fileWorker("workers/release-worker.js"), w => w.postMessage({type: "init", globals: [...globals].reverse()}));
+      const r = await answer(fileWorker("packages/fab-outputs/release-worker.js"), w => w.postMessage({type: "init", globals: [...globals].reverse()}));
       return {...r, ok: r.ok && r.detail === JSON.stringify({type: "ready", globals})};
     }],
-    ["diff-worker.js", "file", async () => { await L().need("WaffleDiff"); return answer(fileWorker("workers/diff-worker.js"), w => w.postMessage({before: {documents: []}, after: {documents: []}, opts: {validate: false}})); }],
+    ["diff-worker.js", "file", async () => { await L().need("WaffleDiff"); return answer(fileWorker("packages/history-diff-merge/diff-worker.js"), w => w.postMessage({before: {documents: []}, after: {documents: []}, opts: {validate: false}})); }],
     ["design-worker.js", "file", async () => findInDesign(fileWorker("shell/loader-workers/design-worker.js"))],
-    ["route-suggest-worker.js", "file", async () => { await L().need("WaffleRouteSuggest"); return answer(fileWorker("workers/route-suggest-worker.js"), w => w.postMessage({type: "ping"}), 15000); }],
-    ["import-worker.js (file fallback)", "file", async () => answer(fileWorker("workers/import-worker.js"))],
-    ["pdn-worker.js (file fallback)", "file", async () => answer(fileWorker("workers/pdn-worker.js"))],
-    ["thermal-worker.js (file fallback)", "file", async () => answer(fileWorker("workers/thermal-worker.js"), w => w.postMessage({type: "solve", id: 1, job: null}))],
-    ["autorouter-worker.js (file fallback)", "file", async () => answer(fileWorker("workers/autorouter-worker.js"), w => w.postMessage({type: "route", id: 1, job: null}))],
-    ["field-solver-worker.js (file fallback)", "file", async () => answer(fileWorker("workers/field-solver-worker.js"), w => w.postMessage({type: "solve", id: 1, geom: null}))],
+    ["route-suggest-worker.js", "file", async () => { await L().need("WaffleRouteSuggest"); return answer(fileWorker("packages/pcb-routing/route-suggest-worker.js"), w => w.postMessage({type: "ping"}), 15000); }],
+    ["import-worker.js (file fallback)", "file", async () => answer(fileWorker("packages/translator-worker/import-worker.js"))],
+    ["pdn-worker.js (file fallback)", "file", async () => answer(fileWorker("packages/pdn/pdn-worker.js"))],
+    ["thermal-worker.js (file fallback)", "file", async () => answer(fileWorker("packages/thermal/thermal-worker.js"), w => w.postMessage({type: "solve", id: 1, job: null}))],
+    ["autorouter-worker.js (file fallback)", "file", async () => answer(fileWorker("packages/pcb-autorouter/autorouter-worker.js"), w => w.postMessage({type: "route", id: 1, job: null}))],
+    ["field-solver-worker.js (file fallback)", "file", async () => answer(fileWorker("packages/impedance/field-solver-worker.js"), w => w.postMessage({type: "solve", id: 1, geom: null}))],
     // Blob workers built from in-page source, constructed as their modules construct them.
     ["design (bundled design-worker-source.js)", "blob", async () => {
       await L().need("WaffleDesignWorkerSource");
@@ -137,12 +137,12 @@ globalThis.atriumWorkerProbe = (() => {
   async function pageTranslator(jobs, fault) {
     L().register("WaffleTranslatorWorkerModules", {scripts: ["translator-worker-modules.js"]});
     await L().need("WaffleTranslatorWorkerModules");
-    L().register("WaffleTranslatorExports", {scripts: ["formats/translator-exports.js"]});
-    L().register("WaffleTranslatorManufacturing", {scripts: ["formats/translator-manufacturing.js"]});
+    L().register("WaffleTranslatorExports", {scripts: ["packages/translator-worker/translator-exports.js"]});
+    L().register("WaffleTranslatorManufacturing", {scripts: ["packages/translator-worker/translator-manufacturing.js"]});
     const translators = new Set(jobs.flatMap(job => WaffleOutputJobs.translatorNeeds(job)));
     const modules = [...translators].flatMap(id => WaffleTranslatorRegistry.get(id).modules.export);
     const scripts = [...new Set(modules.flatMap(root => WaffleTranslatorWorkerModules[root]))];
-    L().register("WaffleTranslators", {scripts: [...scripts, "formats/translators.js"], deps: ["WaffleTranslatorRegistry", "WaffleTranslatorProvenance"]});
+    L().register("WaffleTranslators", {scripts: [...scripts, "packages/translator-worker/translators.js"], deps: ["WaffleTranslatorRegistry", "WaffleTranslatorProvenance"]});
     await L().need(["WaffleTranslators", "WaffleTranslatorExports", "WaffleTranslatorManufacturing"]);
     return {exportSession() {
       const translate = WaffleTranslators.exportSession();

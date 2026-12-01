@@ -3,8 +3,8 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
 require("../../app/kernel/model/model.js");
-require("../../app/history/revision-review.js");
-require("../../app/history/revision-present.js");
+require("../../app/packages/review/revision-review.js");
+require("../../app/packages/review/revision-present.js");
 require("../../mcp/board-runner.js");
 
 const project = Waffle.project("Receiver");

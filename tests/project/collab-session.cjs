@@ -1,5 +1,5 @@
 "use strict";
-// Live-session trust rules in app/project/collab-presence.js, driven through its real message handling with
+// Live-session trust rules in app/packages/collab-ui/collab-presence.js, driven through its real message handling with
 // LinkeDOM, the real CRDT and a scripted transport (the transport's own identity checks are in
 // tests/project/collab-transport.cjs). A guest that joined from an invitation naming its host:
 //   * applies a live edit only when every operation is the verified sender's own;
@@ -67,7 +67,7 @@ globalThis.WaffleCollabTransport = {
     return {peer: ME, room: "r", state: "open", rtc: true, send(kind, body) { sent.push({kind, body}); return Promise.resolve(); }, paths: () => new Map(), close() {}};
   }
 };
-require("../../app/project/collab-presence.js");
+require("../../app/packages/collab-ui/collab-presence.js");
 const Live = globalThis.WaffleCollabLive;
 const tick = () => new Promise(r => setTimeout(r, 0));
 const say = (kind, body, from) => wire.onMessage(kind, body, from, {host: from === HOST});
@@ -156,7 +156,7 @@ const edit = fn => { fn(project); for (const f of listeners.get("change") || [])
   // History › Open privately asks before it leaves the session; Cancel keeps everything.
   const jumps = [];
   host.historyGo = (n, tip) => jumps.push([n, tip]);
-  require("../../app/history/history-panel.js");
+  require("../../app/packages/history-diff-merge/history-panel.js");
   const dialogFor = () => [...document.querySelectorAll("dialog[open]")].find(d => d.textContent.includes("Leave the live session?"));
   globalThis.WaffleHistoryPanel.openPrivately("tip-1", "Branch A");
   const cancel = [...dialogFor().querySelectorAll("button")].find(b => b.textContent === "Cancel");

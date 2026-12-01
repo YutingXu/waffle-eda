@@ -141,7 +141,7 @@ globalThis.WafflePalette = (() => {
     L?.register?.("WaffleSearchData", {scripts:["search-data.js"]});
     L?.register?.("WaffleSearchIndex", {scripts:["shell/palette-search/search-index.js"]});
     L?.register?.("WafflePaletteView", {scripts:["shell/palette-search/palette-view.js"], css:["shell/palette-search/search.css"], deps:["WaffleBase64"]});
-    L?.register?.("WafflePaletteActions", {scripts:["library/generic-parts.js","shell/palette-search/palette-actions.js"]});
+    L?.register?.("WafflePaletteActions", {scripts:["packages/library/generic-parts.js","shell/palette-search/palette-actions.js"]});
   } catch {}
   // ------------------------------------------------------------------ search
   // entries: [{key, label, detail, hint, kind, run, keywords?, hay?, lower?}] — hay/lower/kw are filled lazily.

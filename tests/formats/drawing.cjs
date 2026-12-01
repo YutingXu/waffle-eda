@@ -1,5 +1,5 @@
 "use strict";
-// Drawing documents (app/formats/drawing.js, app/formats/drawing-views.js): the stored form and model validation,
+// Drawing documents (app/packages/drawings/drawing.js, app/packages/drawings/drawing-views.js): the stored form and model validation,
 // the starting layout, live views and dimensions (they follow board edits), operations, title
 // block parameters, and vector PDF output with an embedded Unicode font (structure, page size,
 // path counts), tiling at 1:1, Smart PDF and output jobs. Section and detail views, break lines,

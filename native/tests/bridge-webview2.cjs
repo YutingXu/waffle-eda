@@ -209,7 +209,7 @@ async function notebookDrops() {
   const ui = {dropCaptured(grant, token, x, y, {signal}) { placed.push({grant, token, x, y, signal}); }};
   context.WaffleLazy = {need(name) {
     if (name === "WaffleNotebookNativeInput") {
-      inputLoads++; vm.runInNewContext(appSource("notebook/notebook-native-input.js"),context);
+      inputLoads++; vm.runInNewContext(appSource("packages/notebook-authoring/notebook-native-input.js"),context);
       return Promise.resolve(context.WaffleNotebookNativeInput);
     }
     assert.equal(name,"WaffleNotebookImageUI");
@@ -274,7 +274,7 @@ async function typedDrops() {
   context.WaffleLazy={
     register(name, spec) {
       assert.equal(name,"WaffleDropUI");
-      assert.deepEqual([...spec.scripts],["editor/drop-ui.js"]);
+      assert.deepEqual([...spec.scripts],["packages/editor-tools/drop-ui.js"]);
       dropUIRegistered=true;
     },
     async need(name) {
@@ -287,7 +287,7 @@ async function typedDrops() {
     }
   };
   context.WaffleDropData={table(_item,bytes){return {state:new TextDecoder().decode(bytes)};}};
-  for (const name of ["shell/project-io-staging/drop-receiver.js","editor/drop-editor.js"]) vm.runInNewContext(appSource(name),context);
+  for (const name of ["shell/project-io-staging/drop-receiver.js","packages/editor-tools/drop-editor.js"]) vm.runInNewContext(appSource(name),context);
   const tick=()=>new Promise(resolve=>setImmediate(resolve));
   const last=action=>calls.findLast(row=>row.action===action);
   function offer(token) {

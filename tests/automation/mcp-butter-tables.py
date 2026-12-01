@@ -164,7 +164,7 @@ class TablesMCP(Client, unittest.TestCase):
             return {**response, **response.get("untrusted_design_text", {})}
         return response
 
-    @unittest.skipUnless((ROOT / "app/checks/query-service.js").is_file(),"Build with the shared saved query service.")
+    @unittest.skipUnless((ROOT / "app/packages/query/query-service.js").is_file(),"Build with the shared saved query service.")
     def test_existing_saved_query_and_full_table_share_the_native_project(self):
         self.start(query=True)
 

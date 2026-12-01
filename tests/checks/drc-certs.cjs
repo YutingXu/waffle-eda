@@ -1,5 +1,5 @@
 "use strict";
-// Margin certificates for copper Clearance (app/checks/drc-certs.js): after
+// Margin certificates for copper Clearance (app/packages/drc/drc-certs.js): after
 // every random edit the store's results equal WaffleRules.drc's copper-pair Clearance results, field
 // for field (rule, objects, title, distance, location). Edits: small and large moves, part rotations,
 // width, net, pin net and layer changes, deletes, re-adds (at the end and back in place), a reorder,

@@ -191,19 +191,19 @@ globalThis.WafflePrefs = (() => {
   // Where each preference is read. tests/prefs-wiring.cjs checks every key a page shows is listed
   // here and that each file named reads that key; "prefs.js" readers are checked by behaviour.
   const READERS = Object.freeze({
-    "general.units": ["shell/workbench/editor.js", "project/templates.js"], "general.autosave": ["shell/project-io-staging/autosave.js", "shell/project-io-staging/folder-drafts.js"], "general.autosaveMinutes": ["shell/project-io-staging/folder-drafts.js"],
-    "general.autoIncrement": ["schematic/sch-place.js", "shell/workbench/editor.js"], "general.startPage": ["shell/prefs-theme-i18n/prefs.js"], "general.language": ["shell/prefs-theme-i18n/i18n.js"],
-    "schematic.grid": ["shell/prefs-theme-i18n/prefs.js", "project/templates.js"], "schematic.autoJunctions": ["shell/prefs-theme-i18n/prefs.js"], "schematic.hopOvers": ["shell/prefs-theme-i18n/prefs.js", "shell/workbench/editor.js"],
-    "schematic.sheetSize": ["shell/prefs-theme-i18n/prefs.js", "project/templates.js"], "schematic.orientation": ["shell/prefs-theme-i18n/prefs.js", "project/templates.js"], "schematic.titleBlock": ["shell/prefs-theme-i18n/prefs.js", "project/templates.js"],
-    "schematic.afterUpdatePcb": ["schematic/eco.js"], "schematic.singleNegation": ["schematic/sch-appearance.js"],
-    "pcb.grid": ["shell/prefs-theme-i18n/prefs.js", "project/templates.js"], "pcb.snapGrid": ["shell/prefs-theme-i18n/prefs.js"], "pcb.snapObjects": ["shell/prefs-theme-i18n/prefs.js", "pcb/pcb-edit.js"], "pcb.snapRadius": ["shell/prefs-theme-i18n/prefs.js"],
+    "general.units": ["shell/workbench/editor.js", "packages/editor-tools/templates.js"], "general.autosave": ["shell/project-io-staging/autosave.js", "shell/project-io-staging/folder-drafts.js"], "general.autosaveMinutes": ["shell/project-io-staging/folder-drafts.js"],
+    "general.autoIncrement": ["packages/schematic-authoring/sch-place.js", "shell/workbench/editor.js"], "general.startPage": ["shell/prefs-theme-i18n/prefs.js"], "general.language": ["shell/prefs-theme-i18n/i18n.js"],
+    "schematic.grid": ["shell/prefs-theme-i18n/prefs.js", "packages/editor-tools/templates.js"], "schematic.autoJunctions": ["shell/prefs-theme-i18n/prefs.js"], "schematic.hopOvers": ["shell/prefs-theme-i18n/prefs.js", "shell/workbench/editor.js"],
+    "schematic.sheetSize": ["shell/prefs-theme-i18n/prefs.js", "packages/editor-tools/templates.js"], "schematic.orientation": ["shell/prefs-theme-i18n/prefs.js", "packages/editor-tools/templates.js"], "schematic.titleBlock": ["shell/prefs-theme-i18n/prefs.js", "packages/editor-tools/templates.js"],
+    "schematic.afterUpdatePcb": ["packages/eco-netlist/eco.js"], "schematic.singleNegation": ["packages/schematic-authoring/sch-appearance.js"],
+    "pcb.grid": ["shell/prefs-theme-i18n/prefs.js", "packages/editor-tools/templates.js"], "pcb.snapGrid": ["shell/prefs-theme-i18n/prefs.js"], "pcb.snapObjects": ["shell/prefs-theme-i18n/prefs.js", "packages/pcb-editing/pcb-edit.js"], "pcb.snapRadius": ["shell/prefs-theme-i18n/prefs.js"],
     "pcb.rerouteOnDrag": ["shell/workbench/editor.js"], "pcb.smartGuides": ["shell/workbench/editor.js"], "pcb.hud": ["shell/workbench/editor.js"], "pcb.showRatsnest": ["shell/workbench/editor.js"], "pcb.designatorsFollow": ["shell/workbench/editor.js"],
-    "pcb.trackWidth": ["pcb/router.js", "shell/workbench/editor.js"], "pcb.viaDiameter": ["pcb/router.js"], "pcb.viaDrill": ["pcb/router.js"], "pcb.importRules": ["formats/import-rules.js"],
-    "pcb.livePours": ["pcb/polygon-pour.js"], "pcb.livePourDrag": ["pcb/polygon-pour.js"],
-    "routing.spaceCyclesCorner": ["pcb/route-feel.js"], "routing.padEntry": ["pcb/route-feel.js"], "routing.snapLabels": ["pcb/route-feel.js"], "routing.cornerGlyph": ["pcb/route-feel.js"],
-    "routing.cornerStyle": ["pcb/route-feel.js"], "routing.conflictMode": ["pcb/route-feel.js"], "routing.glossEffort": ["pcb/route-feel.js"], "routing.pushVias": ["pcb/route-feel.js"], "routing.neckDown": ["pcb/route-feel.js"], "routing.jitterTolerance": ["pcb/route-feel.js"],
-    "routing.dragReroute": ["pcb/drag-reroute.js"], "routing.dragRerouteCap": ["pcb/drag-reroute.js"], "routing.dragRerouteDepth": ["pcb/drag-reroute.js"],
-    "checks.courtyard": ["checks/rules.js"], "library.starterInNewProjects": ["shell/workbench/start-page.js"], "general.layoutByKind": ["shell/workbench/dock.js"], "keyboard.peekCheatsheet": ["editor/vscode-keys.js"]
+    "pcb.trackWidth": ["packages/pcb-routing/router.js", "shell/workbench/editor.js"], "pcb.viaDiameter": ["packages/pcb-routing/router.js"], "pcb.viaDrill": ["packages/pcb-routing/router.js"], "pcb.importRules": ["packages/translator-worker/import-rules.js"],
+    "pcb.livePours": ["packages/pcb-pours/polygon-pour.js"], "pcb.livePourDrag": ["packages/pcb-pours/polygon-pour.js"],
+    "routing.spaceCyclesCorner": ["packages/pcb-routing/route-feel.js"], "routing.padEntry": ["packages/pcb-routing/route-feel.js"], "routing.snapLabels": ["packages/pcb-routing/route-feel.js"], "routing.cornerGlyph": ["packages/pcb-routing/route-feel.js"],
+    "routing.cornerStyle": ["packages/pcb-routing/route-feel.js"], "routing.conflictMode": ["packages/pcb-routing/route-feel.js"], "routing.glossEffort": ["packages/pcb-routing/route-feel.js"], "routing.pushVias": ["packages/pcb-routing/route-feel.js"], "routing.neckDown": ["packages/pcb-routing/route-feel.js"], "routing.jitterTolerance": ["packages/pcb-routing/route-feel.js"],
+    "routing.dragReroute": ["packages/pcb-routing/drag-reroute.js"], "routing.dragRerouteCap": ["packages/pcb-routing/drag-reroute.js"], "routing.dragRerouteDepth": ["packages/pcb-routing/drag-reroute.js"],
+    "checks.courtyard": ["packages/drc/rules.js"], "library.starterInNewProjects": ["shell/workbench/start-page.js"], "general.layoutByKind": ["shell/workbench/dock.js"], "keyboard.peekCheatsheet": ["packages/onboarding-compat/vscode-keys.js"]
   });
   // Auto-junctions: a junction where a new wire ends on the inside of another wire, or another
   // wire ends on the inside of the new one (a T), as Altium places them. Returns the junctions added.
@@ -801,7 +801,7 @@ globalThis.WafflePrefs = (() => {
   const bootButter = () => globalThis.WaffleLazy?.need("WaffleButterEditor").catch(error => globalThis.console?.warn?.(error));
   on("butter.", ({value}) => {if (value === true) bootButter();});
   if ([...Object.keys(values), ...GRADUATED.map(feature => "butter." + feature)].some(key => key.startsWith("butter.") && get(key) === true)) bootButter();
-  try { const L = globalThis.WaffleLazy; L.register("WaffleVSCode", {scripts: ["editor/vscode-theme.js"]}); L.register("WafflePrefsStorage", {scripts: ["shell/prefs-theme-i18n/prefs-storage.js"]}); L.need("WafflePrefsStorage").catch(() => {}); } catch {}
+  try { const L = globalThis.WaffleLazy; L.register("WaffleVSCode", {scripts: ["packages/onboarding-compat/vscode-theme.js"]}); L.register("WafflePrefsStorage", {scripts: ["shell/prefs-theme-i18n/prefs-storage.js"]}); L.need("WafflePrefsStorage").catch(() => {}); } catch {}
   if (doc) {
     const ready = () => {
       const h = host();

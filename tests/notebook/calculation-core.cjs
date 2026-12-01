@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
-require("../../app/notebook/calculation-intent.js");
-require("../../app/notebook/calculation-core.js");
+require("../../app/packages/calculations/calculation-intent.js");
+require("../../app/packages/calculations/calculation-core.js");
 const core = globalThis.WaffleCalculationCore;
 const intent = globalThis.WaffleCalculationIntent;
 function valid(source, options) {

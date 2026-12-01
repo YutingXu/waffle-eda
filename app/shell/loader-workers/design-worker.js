@@ -147,19 +147,19 @@
   }
   function loadModel() {
     load("shared/encoding-crypto/uuid-v7.js","kernel/model/model.js","kernel/records/design-query-record.js",
-      "schematic/sch-objects.js","kernel/model/hierarchy.js","schematic/multichannel.js");
+      "packages/schematic-authoring/sch-objects.js","kernel/model/hierarchy.js","packages/schematic-authoring/multichannel.js");
   }
   function loadCompiler() {
-    load("workers/design-query-worker-modules.js");
+    load("packages/query/design-query-worker-modules.js");
     load(...G.WaffleDesignQueryWorkerModules.map(([,file])=>file.slice(3)));
   }
   function loadRules() {
     loadModel();loadCompiler();
-    load("kernel/model/spatial.js","shared/geometry-graphics/geometry.js","shared/parsers/altium-records.js","checks/altium-rules.js","pcb/component-classes.js",
-      "pcb/pcb-appearance.js","kernel/geometry/land-contours.js",
-      "kernel/geometry/board-shape-core.js","pcb/stackup.js","pcb/viastack.js","kernel/geometry/resolved-geometry-curves.js",
-      "checks/net-intent.js","kernel/model/signals.js","checks/connectivity.js","pcb/rooms.js",
-      "checks/rules.js","kernel/records/project-rules.js","checks/dfa.js");
+    load("kernel/model/spatial.js","shared/geometry-graphics/geometry.js","shared/parsers/altium-records.js","packages/drc/altium-rules.js","packages/pcb-editing/component-classes.js",
+      "packages/pcb-editing/pcb-appearance.js","kernel/geometry/land-contours.js",
+      "kernel/geometry/board-shape-core.js","packages/pcb-stackup/stackup.js","packages/pcb-stackup/viastack.js","kernel/geometry/resolved-geometry-curves.js",
+      "packages/insights/net-intent.js","kernel/model/signals.js","packages/connectivity/connectivity.js","packages/pcb-editing/rooms.js",
+      "packages/drc/rules.js","kernel/records/project-rules.js","packages/dfm-dfa/dfa.js");
   }
   async function creepageEvidence(_operation, {docId, locale, catalogue}, {project,signal}) {
     const board=documents.get(docId)?.doc;
@@ -175,49 +175,49 @@
   function handler(operation,args) {
     if (operation==="eco-compare") {
       loadModel();
-      load("checks/net-intent.js","kernel/model/signals.js","library/component-match.js","schematic/eco.js","checks/eco-findings.js","schematic/eco-worker.js");
+      load("packages/insights/net-intent.js","kernel/model/signals.js","packages/library/component-match.js","packages/eco-netlist/eco.js","packages/eco-netlist/eco-findings.js","packages/eco-netlist/eco-worker.js");
       return G.WaffleECOWorker;
     }
     if (operation==="pcb-creepage-evidence") {
       loadModel();
-      load("shell/prefs-theme-i18n/i18n-core.js","shared/geometry-graphics/geometry.js","shared/parsers/altium-records.js","checks/altium-rules.js",
-        "kernel/model/signals.js","checks/net-intent.js","checks/net-intent-index.js","checks/creepage.js");
+      load("shell/prefs-theme-i18n/i18n-core.js","shared/geometry-graphics/geometry.js","shared/parsers/altium-records.js","packages/drc/altium-rules.js",
+        "kernel/model/signals.js","packages/insights/net-intent.js","packages/insights/net-intent-index.js","packages/drc/creepage.js");
       return {run:creepageEvidence};
     }
     if (operation.startsWith("find-")) {
-      load("editor/find-replace.js","editor/find-worker.js");
+      load("packages/editor-tools/find-replace.js","packages/editor-tools/find-worker.js");
       return G.WaffleFindWorker;
     }
     if (operation.startsWith("query-")) {
       if (operation==="query-fields") {
-        load("notebook/calculation-intent.js","notebook/calculation-core.js","kernel/records/note-fields.js","checks/query-fields.js");
+        load("packages/calculations/calculation-intent.js","packages/calculations/calculation-core.js","kernel/records/note-fields.js","packages/query/query-fields.js");
       } else {
         loadRules();
-        load("shared/encoding-crypto/sha256.js","kernel/format2/source-file.js","kernel/format2/format-2-codec.js","pcb/length-tuning.js",
-          "checks/query-presentation.js","checks/query-service.js");
+        load("shared/encoding-crypto/sha256.js","kernel/format2/source-file.js","kernel/format2/format-2-codec.js","packages/pcb-routing/length-tuning.js",
+          "packages/query/query-presentation.js","packages/query/query-service.js");
         if (operation==="query-selection") load("shell/workbench/nav-common.js","shell/navigation/crossprobe.js");
       }
-      load("checks/design-query-worker.js");
+      load("packages/query/design-query-worker.js");
       return G.WaffleDesignQueryWorker;
     }
     if (operation.startsWith("schematic-")) {
       loadModel();
       if (operation==="schematic-navigator") load("shell/navigation/navigator-panel.js");
       else if (operation==="schematic-nets") load("shell/navigation/nets-panel.js");
-      else if (operation==="schematic-connections") load("schematic/sheet-connections.js");
+      else if (operation==="schematic-connections") load("packages/schematic-authoring/sheet-connections.js");
       else if (operation==="schematic-insights") {
-        load("shell/prefs-theme-i18n/i18n-core.js","shared/geometry-graphics/geometry.js","pcb/pcb-appearance.js","kernel/geometry/land-contours.js","kernel/model/signals.js",
-          "checks/net-intent.js","checks/net-intent-index.js","checks/erc.js","library/placeholder-parts.js",
-          "checks/insights.js","checks/insights-sch.js","checks/insights-intent.js");
+        load("shell/prefs-theme-i18n/i18n-core.js","shared/geometry-graphics/geometry.js","packages/pcb-editing/pcb-appearance.js","kernel/geometry/land-contours.js","kernel/model/signals.js",
+          "packages/insights/net-intent.js","packages/insights/net-intent-index.js","packages/erc/erc.js","packages/library/placeholder-parts.js",
+          "packages/insights/insights.js","packages/insights/insights-sch.js","packages/insights/insights-intent.js");
       }
       else if (operation==="schematic-live") {
-        load("schematic/schematic-wire.js");
+        load("packages/schematic-authoring/schematic-wire.js");
         if (args.check) {
           loadRules();
-          load("kernel/records/calculation-records.js","notebook/calculation-checks.js","checks/erc.js");
+          load("kernel/records/calculation-records.js","packages/calculations/calculation-checks.js","packages/erc/erc.js");
         }
       }
-      load("schematic/schematic-worker.js");
+      load("packages/schematic-authoring/schematic-worker.js");
       return G.WaffleSchematicWorker;
     }
     throw Error("Unknown design worker operation.");

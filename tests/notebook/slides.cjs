@@ -5,7 +5,7 @@ const fs = require("node:fs"), path = require("node:path");
 for (const mod of ["uuid-v7","model","source-file","format-2-codec","format-2-units","format-2-values",
   "design-query-record","format-2-model","link-record","sch-objects","saved-views","slides","butter","proposal","undo-store"])
   require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
-require("../../app/notebook/slide-commands.js");
+require("../../app/packages/slides-views/slide-commands.js");
 const {WaffleFormat2:F,WaffleFormat2Model:M,WaffleSlides:S,WaffleSavedViews:V,WaffleButter:B,WaffleProposal:P,WaffleUndoStore:U} = globalThis;
 const fixture = path.join(__dirname, "../fixtures/butter-acceptance/slides");
 const spec = Object.fromEntries(require("../../app/shell/commands-keymap/descriptors/slides.json").commands.map(value => [value.id, value]));

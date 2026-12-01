@@ -633,7 +633,7 @@ class LibraryFolders:
         return True
 
 
-# ---- collab-locks (docs/collaboration.md, app/project/collab-lock.js) -----------------------------
+# ---- collab-locks (docs/collaboration.md, app/packages/collab-ui/collab-lock.js) -----------------------------
 # Document lock and presence sidecars beside the open project: "<name>.waffle.<key>.waffle-lock",
 # key 1-64 letters, digits, "-" or "_" starting with a letter or digit. The only names written,
 # always in the project's own folder, never through a final symlink. The host fills in a random

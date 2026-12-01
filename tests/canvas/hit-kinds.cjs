@@ -4,9 +4,9 @@
 // canvas size at once, keeping the world point at the centre (Messages dock, round-2 bug 9).
 const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
-require("../../app/checks/connectivity.js");
+require("../../app/packages/connectivity/connectivity.js");
 require("../../app/kernel/model/spatial.js");
-require("../../app/pcb/pcb-appearance.js");
+require("../../app/packages/pcb-editing/pcb-appearance.js");
 require("../../app/shell/canvas-host/canvas.js");
 const ctx = new Proxy({}, {get(o, k) { return o[k] ?? (() => ({width: 0})); }, set(o, k, v) { o[k] = v; return true; }});
 let size = {width: 800, height: 600};
@@ -201,7 +201,7 @@ for (const p of [[-2, -1], [-1, 0], [1, 0], [5, 0]]) assert.equal(view.hit(doc, 
 }
 
 // A mil dimension is picked with the millimetre leader
-require("../../app/pcb/pcb-draw.js");
+require("../../app/packages/pcb-editing/pcb-draw.js");
 {
   let displayUnits = "mil";
   WafflePCBDraw.install({
@@ -242,8 +242,8 @@ require("../../app/pcb/pcb-draw.js");
 }
 
 // Hop-over arcs fall out of the pick once zoomed
-require("../../app/schematic/sch-appearance.js");
-require("../../app/schematic/sch-objects.js");
+require("../../app/packages/schematic-authoring/sch-appearance.js");
+require("../../app/packages/schematic-authoring/sch-objects.js");
 {
   const doc = Waffle.sheet("schematic", "Hop");
   doc.hopOvers = true;

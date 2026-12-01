@@ -552,7 +552,7 @@ async function retry(browser, server) {
     });
 
     const coldHistory = historyScript.failures();
-    const failed = page.waitForEvent("requestfailed", {predicate:request => request.url().endsWith("/history/history-view.js")});
+    const failed = page.waitForEvent("requestfailed", {predicate:request => request.url().endsWith("/packages/history-diff-merge/history-view.js")});
     await page.evaluate(() => WaffleNavHost.act("file-history"));
     await failed;
     assert.equal(historyScript.failures(), coldHistory + 1, "File History demanded the blocked module");

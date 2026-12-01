@@ -1,10 +1,10 @@
 "use strict";
 const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
-require("../../app/schematic/sch-objects.js");
+require("../../app/packages/schematic-authoring/sch-objects.js");
 require("../../app/shell/workbench/nav-common.js");
 require("../../app/shell/navigation/crossprobe.js");
-require("../../app/editor/altium-keys.js");
+require("../../app/packages/onboarding-compat/altium-keys.js");
 require("../../app/kernel/transactions/undo-store.js");
 
 const A = Waffle, X = WaffleCrossProbe, K = WaffleAltiumKeys, U = WaffleUndoStore;

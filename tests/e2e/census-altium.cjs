@@ -416,7 +416,7 @@ const WHY = {
   teardropDialog:"The last settings of Altium's Teardrops dialog. The teardrops it made are primitives on the board and are compared as such.",
   padViaLibrary:"The board's link to Altium's pad and via template library (<Local> for templates kept in the document), and its cache of those templates. Every pad and via holds its own sizes, which are compared.",
 };
-// Import notes that name what the importer leaves behind (app/formats/pcb-import.js).
+// Import notes that name what the importer leaves behind (app/packages/import-export-altium/pcb-import.js).
 const NOTE = {
   mechKind:/^Mechanical layer kinds are not kept: (.*)\.$/, mechPair:/^Mechanical layer pairs are not kept: (.*?)\. Flipping/,
   stack:/^The layer stack comes from the board's layer table\. Altium's Layer Stack Manager data is not imported/,
@@ -690,7 +690,7 @@ const RULE_FIELDS = {
   VIASTYLE:H(v => /^Through Hole$/i.test(v) || "via style " + v),
   TOPOLOGY:H((v, e, o) => String(o.obj.topology).toLowerCase() === String(v).toLowerCase() || "topology"),
   // MatchedLengths comparison groups. The importer keeps such a rule only when its scope selects xSignals alone
-  // (app/checks/rules.js): Waffle's rule then compares the xSignals, and the pair and other-net groups have nothing to add.
+  // (app/packages/drc/rules.js): Waffle's rule then compares the xSignals, and the pair and other-net groups have nothing to add.
   CHECKXSIGNALS:H((v, e) => (xSignalsOnly(e) ? truthy(v) || "xSignals left out of the comparison" : "comparison groups the Waffle rule cannot express")),
   CHECKDIFFPAIRVSDIFFPAIR:H((v, e) => (xSignalsOnly(e) ? {outside:WHY.xsGroups} : "comparison groups the Waffle rule cannot express")),
   CHECKOTHERS:H((v, e) => (xSignalsOnly(e) ? {outside:WHY.xsGroups} : "comparison groups the Waffle rule cannot express")),

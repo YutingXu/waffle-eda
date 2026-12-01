@@ -1,5 +1,5 @@
 "use strict";
-// Intent insights (app/checks/insights-intent.js): each check finds its case and
+// Intent insights (app/packages/insights/insights-intent.js): each check finds its case and
 // stays quiet on a false-positive set (designs where it must not fire); messages say the basis; fixes are one
 // edit that clears the insight; the checks join the one check registry as schematic.hint.* / layout.hint.*.
 // Run: node tests/checks/insights-intent.cjs   (or scripts/test-jsc.sh insights-intent)

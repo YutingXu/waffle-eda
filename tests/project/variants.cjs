@@ -1,10 +1,10 @@
 "use strict";
-// Assembly variants (app/project/variants.js) and the outputs that follow them.
+// Assembly variants (app/packages/editor-tools/variants.js) and the outputs that follow them.
 // Run against the repository or a copy with the variants integration patches applied:
 // the integration checks at the end run only when model.js / step-export.js / fab-outputs.js
 // carry the variants hooks.
 const assert=require("node:assert/strict");
-require("../../app/kernel/model/model.js");require("../../app/library/parts.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/formats/bom.js");require("../../app/project/variants.js");
+require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/packages/bom/bom.js");require("../../app/packages/editor-tools/variants.js");
 const A=Waffle,B=WaffleBOM,V=WaffleVariants;
 
 const base=WaffleParts.example(),[sch,brd]=base.documents;
@@ -189,7 +189,7 @@ if(integrated){
   const broken=A.clone(p);broken.variants[0].parts.x={fitted:"no"};
   assert.throws(()=>A.validate(broken));
   const notList=A.clone(p);notList.variants={};assert.throws(()=>A.validate(notList));
-  require("../../app/pcb/pcb-appearance.js");require("../../app/pcb/pcb-pours.js");require("../../app/pcb/stackup.js");require("../../app/formats/fab-outputs.js");
+  require("../../app/packages/pcb-editing/pcb-appearance.js");require("../../app/packages/pcb-pours/pcb-pours.js");require("../../app/packages/pcb-stackup/stackup.js");require("../../app/packages/fab-outputs/fab-outputs.js");
   const F=WaffleFabOutputs,boardId=p.documents[1].id;
   let m=F.analyse(p,boardId);
   assert.ok([...m.dnp].some(i=>i.ref==="U1"),"PnP follows the active variant");
@@ -200,7 +200,7 @@ if(integrated){
   const plan=F.plan(F.analyse(p,boardId),{date:new Date(0)}),asm=plan.files.find(f=>f.kind==="assembly");
   const svg=F.generate(F.analyse(p,boardId),plan,asm).content;
   assert.ok(svg.includes("Variant Lite edition")&&svg.includes("#d0281e"),"assembly drawing: variant title and crosses");
-  require("../../app/formats/step-export.js");
+  require("../../app/packages/mcad-dxf/step-export.js");
   const S=WaffleSTEP;
   const names=o=>S.model(p,boardId,o).parts.map(x=>x.ref);
   assert.ok(!names().includes("U1")&&names().includes("R1"),"STEP leaves out not-fitted parts of the active variant");

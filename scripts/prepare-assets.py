@@ -19,7 +19,7 @@ APP_ASSETS = (
     "app/engine-core.js", "app/engine-mvp.js", "app/engine-simd128.js",
     "app/extension-template.js", "app/fab-presets/*.js", "app/search-data.js",
     "app/getting-started-guide.js", "app/automation/command-catalog.js", "app/automation/legacy-command-contract.js",
-    "app/vendor/notebook-fonts/faces.js",
+    "app/packages/notebook-authoring/notebook-fonts/faces.js",
 )
 DEPLOYMENT_ASSETS = ("deploy/collab-server/launch-script.sh", "deploy/collab-server/waffle-setup.sh")
 TEST_ASSETS = ("tests/e2e/modules.cjs",)

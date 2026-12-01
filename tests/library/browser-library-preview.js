@@ -9,9 +9,9 @@ module.exports = async function libraryPreview(browser) {
     await page.setContent('<main id="properties"></main><dialog><input id="library-search"><div id="library-list"></div></dialog>' +
       '<style>#library-list,.lib-list{max-height:400px;overflow:auto}.cat-pv-pics canvas{width:90px;height:58px}</style>');
     for (const file of [
-      "shared/encoding-crypto/uuid-v7.js", "kernel/model/model.js", "library/parts.js", "library/component-families.js", "library/library-pairing.js", "pcb/pcb-appearance.js",
-      "shell/canvas-host/canvas.js", "library/catalogue.js", "shell/commands-keymap/keymap.js", "shell/ui/dialog.js", "shell/ui/kit.js", "shell/workbench/nav-common.js", "kernel/transactions/undo-store.js",
-      "library/library-ui.js", "library/library-panel.js",
+      "shared/encoding-crypto/uuid-v7.js", "kernel/model/model.js", "packages/library/parts.js", "packages/library/component-families.js", "packages/library/library-pairing.js", "packages/pcb-editing/pcb-appearance.js",
+      "shell/canvas-host/canvas.js", "packages/library/catalogue.js", "shell/commands-keymap/keymap.js", "shell/ui/dialog.js", "shell/ui/kit.js", "shell/workbench/nav-common.js", "kernel/transactions/undo-store.js",
+      "packages/library/library-ui.js", "packages/library/library-panel.js",
     ]) {
       await page.addScriptTag({path: path.join(__dirname, "../../app", file)});
     }

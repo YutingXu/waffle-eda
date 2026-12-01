@@ -439,7 +439,7 @@ const done = (async () => {
   assert.ok(nodes < 2000, nodes + " nodes with the coverage report");
   void sim;
 
-  // A real placeholder (app/library/placeholder-parts.js through generic-parts.js, not a synthetic def): the
+  // A real placeholder (app/packages/library/placeholder-parts.js through generic-parts.js, not a synthetic def): the
   // extension reads its pin functions from the JSON netlist and orders the op-amp template's
   // nodes by them; the netlist names the placeholder as the model's source.
   for (const m of ["component-families", "library-store", "library-panel", "footprint-wizard", "symbol-wizard", "generic-parts", "placeholder-parts"]) require(appFile(m + ".js"));

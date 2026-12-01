@@ -29,7 +29,7 @@ CHECK = textwrap.dedent(
       assert.equal(real.appFileFrom(base, "motion.js"), path.join(base, "shell/workbench/editor-motion.js"));
       assert.notEqual(real.appFileFrom(base, "motion.js"), path.join(base, table.get("motion.js")));
       assert.equal(real.appFileFrom(base, "butter-catalog.js"), path.join(base, "automation/command-catalog.js"));
-      assert.equal(real.appFileFrom(base, "butter-ai-ui"), path.join(base, "automation/ai-ui.js"));
+      assert.equal(real.appFileFrom(base, "butter-ai-ui"), path.join(base, "packages/ai-assistant/ai-ui.js"));
       assert.equal(real.appFileFrom(base, "butter-intel-ui.css"), path.join(base, "shell/workbench/workspace-tools.css"));
       assert.equal(real.appFileFrom(base, "vendor", "cfb.min.js"), path.join(base, "shared/encoding-crypto/vendor/cfb.min.js"));
       assert.equal(real.appFileFrom(base, "ui", "motion.js"), path.join(base, "shell/ui/motion.js"));
@@ -68,12 +68,12 @@ CHECK = textwrap.dedent(
     assert.equal(prepared.appFileFrom(bases[0], "butter-catalog.js"), path.join(bases[0], "automation/command-catalog.js"));
     assert.equal(prepared.appFileFrom(bases[0], "motion.js"), path.join(bases[0], "shell/workbench/editor-motion.js"));
 
-    const mutatedSource = source.replace(JSON.stringify("automation/ai-ui.js"), JSON.stringify("butter-ai-ui.js"));
+    const mutatedSource = source.replace(JSON.stringify("packages/ai-assistant/ai-ui.js"), JSON.stringify("butter-ai-ui.js"));
     assert.notEqual(mutatedSource, source);
     const mutant = load(mutatedSource, path.dirname(modulePath));
     const actual = mutant.appFileFrom(bases[0], "butter-ai-ui.js");
     assert.equal(actual, path.join(bases[0], "butter-ai-ui.js"));
-    assert.notEqual(actual, path.join(bases[0], "automation/ai-ui.js"));
+    assert.notEqual(actual, path.join(bases[0], "packages/ai-assistant/ai-ui.js"));
     console.log("app source paths: aliases, two roots, clean and prepared trees, collision, alias mutant");
     """
 )

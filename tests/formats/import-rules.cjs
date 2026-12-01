@@ -1,4 +1,4 @@
-// Imported board rules (app/formats/import-rules.js): an imported Altium board is checked against its own
+// Imported board rules (app/packages/translator-worker/import-rules.js): an imported Altium board is checked against its own
 // rules once the user accepts them ("Use the board's rules", the pcb.importRules preference or MCP
 // import_design source_rules:"use"). The real fixture showed 111 markers under Waffle's defaults
 // (52 Clearance + 59 Routing Via Style; the via hits went when DRC got a 10 nm size tolerance for
@@ -334,7 +334,7 @@ for(const side of [1,2]){
 
 // A physical drill with zero copper participates in explicit drill checks, even when its selection outline is larger.
 {
-  require("../../app/pcb/viastack.js");
+  require("../../app/packages/pcb-stackup/viastack.js");
   const board=A.sheet("pcb","Drills"),rules=R.create();
   board.items=[{id:"np",kind:"pad",x:0,y:0,w:4,h:4,drill:1,layer:"Multi",net:"A",holeOnly:true,plated:false},
     {id:"land",kind:"pad",x:.7,y:0,w:.5,h:.5,drill:0,shape:"round",layer:"Top",net:"B"},

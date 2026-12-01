@@ -4,7 +4,7 @@ from automation import ToolError
 
 
 MODULES = {
-    "ai-provider-mcp": (APP / "automation/ai-provider-mcp.js", ("links",), False),
+    "ai-provider-mcp": (APP / "packages/ai-assistant/ai-provider-mcp.js", ("links",), False),
 }
 CAP = 16
 

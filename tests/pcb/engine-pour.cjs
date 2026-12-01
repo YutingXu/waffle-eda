@@ -37,7 +37,7 @@ async function testTrappedEngineMemory(root) {
     0,97,115,109,1,0,0,0,1,4,1,96,0,0,2,13,1,1,101,6,109,101,109,111,114,121,2,0,0,
     3,2,1,0,7,8,1,4,116,114,97,112,0,0,10,5,1,3,0,0,11
   ));
-  require(file("app/pcb/polygon-pour.js"));
+  require(file("app/packages/pcb-pours/polygon-pour.js"));
   const core = WafflePolygonPour._internal.core;
   const task = {shapes:[{cls:0,ring:Int32Array.of(0,0,20,0,20,20,0,20),sign:1,tags:null}],
     K:6,hasBoard:false,anchors:[],removeDead:false,minArea:0,minSize:0};

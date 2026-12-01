@@ -2,10 +2,10 @@
 if (typeof require === "function") {
   if (!globalThis.WaffleGeometryCurves) require("./resolved-geometry-curves.js");
   if (!globalThis.WaffleBoardShape) require("./board-shape-core.js");
-  if (!globalThis.WaffleStackup) require("../../pcb/stackup.js");
-  if (!globalThis.WaffleViaStack) require("../../pcb/viastack.js");
+  if (!globalThis.WaffleStackup) require("../../packages/pcb-stackup/stackup.js");
+  if (!globalThis.WaffleViaStack) require("../../packages/pcb-stackup/viastack.js");
   if (!globalThis.WaffleSpatial) require("../model/spatial.js");
-  if (!globalThis.WafflePolygonPour) require("../../pcb/polygon-pour.js");
+  if (!globalThis.WafflePolygonPour) require("../../packages/pcb-pours/polygon-pour.js");
 }
 
 globalThis.WaffleGeometryMaterial = (() => {

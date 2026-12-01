@@ -1,5 +1,5 @@
 "use strict";
-// Net name intent (app/checks/net-intent.js): the golden corpus (tests/fixtures/net-intent/corpus.json), regression
+// Net name intent (app/packages/insights/net-intent.js): the golden corpus (tests/fixtures/net-intent/corpus.json), regression
 // cases for the pair, rail, ground and voltage bugs covered by the
 // WaffleRules.detectDiffPairs contract, ECO directive orientation, properties (partner round trip, case and
 // separator stability), memoisation and determinism, and the cost of a cold read of 20k names.
@@ -7,7 +7,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-require("../../app/checks/net-intent.js");
+require("../../app/packages/insights/net-intent.js");
 const N = globalThis.WaffleNetIntent;
 const corpus = require("../fixtures/net-intent/corpus.json");
 const now = () => globalThis.performance?.now?.() ?? Date.now();
@@ -124,8 +124,8 @@ assert.match(N.explain("RST_N"), /active low/);
 assert.equal(N.read(42).name, "42");
 
 // ---------------------------------------------------------------- size and cost
-const src = fs.readFileSync(path.join(__dirname, "../../app/checks/net-intent.js"), "utf8"), bytes = unescape(encodeURIComponent(src)).length;
-assert.ok(bytes <= 17000, "app/checks/net-intent.js is " + bytes + " bytes (target 14 KB, guard 17 KB)");
+const src = fs.readFileSync(path.join(__dirname, "../../app/packages/insights/net-intent.js"), "utf8"), bytes = unescape(encodeURIComponent(src)).length;
+assert.ok(bytes <= 17000, "app/packages/insights/net-intent.js is " + bytes + " bytes (target 14 KB, guard 17 KB)");
 const stems = ["USB", "PCIE_TX", "DDR_DQ", "VCC", "GND", "CLK", "SPI1_CS", "I2C2_SDA", "ADC_IN", "LED", "MOTOR", "3V3", "nRST", "CAN"], suffixes = ["", "_P", "_N", "+", "-", "_EN", "_PG", "_t", "_c", "#"];
 const names = [];
 for (let i = 0; names.length < 20000; i++) names.push(stems[i % stems.length] + "_" + Math.floor(i / 140) + suffixes[Math.floor(i / stems.length) % suffixes.length]);

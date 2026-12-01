@@ -1,7 +1,7 @@
 "use strict";
 // Reads frozen native snapshots and their SHA-256 receipts. Reports only totals.
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),crypto=require("node:crypto");
-for(const name of ["kernel/model/model","schematic/sch-appearance","schematic/sch-objects","kernel/model/spatial","pcb/pcb-appearance","shell/canvas-host/canvas","shell/workbench/edit-selection","kernel/transactions/undo-store","kernel/model/hierarchy","shell/canvas-host/minimap"])
+for(const name of ["kernel/model/model","packages/schematic-authoring/sch-appearance","packages/schematic-authoring/sch-objects","kernel/model/spatial","packages/pcb-editing/pcb-appearance","shell/canvas-host/canvas","shell/workbench/edit-selection","kernel/transactions/undo-store","kernel/model/hierarchy","shell/canvas-host/minimap"])
   require("../app/"+name+".js");
 const directory=process.argv[2]; if(!directory)throw Error("Pass the frozen native snapshot directory.");
 const names=fs.readdirSync(directory).filter(n=>n.endsWith(".waffle")).sort();

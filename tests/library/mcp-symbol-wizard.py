@@ -1,4 +1,4 @@
-"""MCP create_symbol_from_table (Symbol Wizard, app/library/symbol-wizard.js) through the stdio server.
+"""MCP create_symbol_from_table (Symbol Wizard, app/packages/library/symbol-wizard.js) through the stdio server.
 
 A proposal by default; mode write only with --allow-write; the pin table is untrusted text and
 its names come back under untrusted_design_text. Run: python3 tests/library/mcp-symbol-wizard.py

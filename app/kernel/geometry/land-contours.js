@@ -1,6 +1,6 @@
 "use strict";
 
-if (!globalThis.WaffleResolvedLand && typeof require === "function") require("../../pcb/pcb-appearance.js");
+if (!globalThis.WaffleResolvedLand && typeof require === "function") require("../../packages/pcb-editing/pcb-appearance.js");
 
 // Exact physical aperture and process offsets, loaded for measurement and output.
 globalThis.WaffleLandContours=(()=>{

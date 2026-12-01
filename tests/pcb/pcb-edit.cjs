@@ -1,5 +1,5 @@
 "use strict";
-// PCB editing tools (app/pcb/pcb-edit.js, app/pcb/teardrops.js): flip to the bottom side through
+// PCB editing tools (app/packages/pcb-editing/pcb-edit.js, app/packages/pcb-editing/teardrops.js): flip to the bottom side through
 // Gerber, PnP, connectivity and DRC; lock and unions; multi-object editing; Find Similar
 // and the selection filter; object snap and HUD (with per-move benchmarks); teardrops;
 // the flipped board camera (canvas.js, once integrated).

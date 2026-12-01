@@ -1,19 +1,19 @@
 "use strict";
-// Auto placement proposals (app/pcb/autoplace.js). Run with Node 18+ (node tests/pcb/autoplace.cjs)
+// Auto placement proposals (app/packages/pcb-placement/autoplace.js). Run with Node 18+ (node tests/pcb/autoplace.cjs)
 // or JavaScriptCore (scripts/test-jsc.sh autoplace).
 const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
-require("../../app/library/parts.js");
-require("../../app/checks/connectivity.js");
-require("../../app/checks/rules.js");
-require("../../app/checks/dfa.js");
-require("../../app/pcb/rooms.js");
-require("../../app/pcb/pcb-appearance.js");
-require("../../app/pcb/autorouter.js");
-require("../../app/pcb/fanout.js");
-require("../../app/pcb/autoplace.js");
-require("../../app/pcb/route-planner.js");
-require("../../app/pcb/plane-planner.js");
+require("../../app/packages/library/parts.js");
+require("../../app/packages/connectivity/connectivity.js");
+require("../../app/packages/drc/rules.js");
+require("../../app/packages/dfm-dfa/dfa.js");
+require("../../app/packages/pcb-editing/rooms.js");
+require("../../app/packages/pcb-editing/pcb-appearance.js");
+require("../../app/packages/pcb-autorouter/autorouter.js");
+require("../../app/packages/pcb-autorouter/fanout.js");
+require("../../app/packages/pcb-placement/autoplace.js");
+require("../../app/packages/pcb-routing/route-planner.js");
+require("../../app/packages/pcb-pours/plane-planner.js");
 require("../../app/kernel/transactions/proposal.js");
 require("../../app/kernel/runtime/atrium-api.js");
 const A = globalThis.Waffle, P = globalThis.WaffleAutoplace, D = globalThis.WaffleDFA;

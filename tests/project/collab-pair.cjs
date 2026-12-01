@@ -1,14 +1,14 @@
 "use strict";
-// Pairing codes (app/project/collab-pair.js), Node part: the code format (compressed, whitespace-tolerant,
+// Pairing codes (app/packages/collab-ui/collab-pair.js), Node part: the code format (compressed, whitespace-tolerant,
 // damaged codes refused), and the host's in-window relay (hub) carrying the real transport
-// (app/project/collab-transport.js) over data-channel stand-ins: joins, end-to-end messages between the host
+// (app/packages/collab-ui/collab-transport.js) over data-channel stand-ins: joins, end-to-end messages between the host
 // and guests and between guests, large bodies in pieces, a wrong key refused, leaving.
 // The round trip in two Chrome windows, through the real Share dialog, is tests/project/collab-pair-browser.cjs.
 const assert = require("node:assert/strict");
 const {webcrypto} = require("node:crypto");
 Object.defineProperty(globalThis, "crypto", {value: webcrypto, configurable: true});
-require("../../app/project/collab-transport.js");
-require("../../app/project/collab-pair.js");
+require("../../app/packages/collab-ui/collab-transport.js");
+require("../../app/packages/collab-ui/collab-pair.js");
 const T = globalThis.WaffleCollabTransport, P = globalThis.WaffleCollabPair;
 const tick = (ms = 0) => new Promise(r => setTimeout(r, ms));
 async function until(test, what, ms = 5000) {

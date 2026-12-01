@@ -1,6 +1,6 @@
 "use strict";
 // Live sessions on bad networks, end to end in plain Node: two (or three) real session modules
-// (app/project/collab-presence.js with the real CRDT), each in its own V8 context with a minimal DOM,
+// (app/packages/collab-ui/collab-presence.js with the real CRDT), each in its own V8 context with a minimal DOM,
 // joined by a scripted network that can drop an editor, lose what is in flight, and bring it back.
 // The transport's own resilience (stalled sockets, retries, data channels outliving the relay) is in
 // tests/project/collab-transport.cjs; this suite checks what the session does with it:
@@ -24,7 +24,7 @@ const assert = require("node:assert/strict");
 const vm = require("node:vm"), fs = require("node:fs"), path = require("node:path");
 const root = path.resolve(__dirname, "../..");
 const FILES = ["app/shared/encoding-crypto/uuid-v7.js", "app/kernel/model/model.js", "app/kernel/format2/format-2-codec.js", "app/kernel/collab/collab-crdt.js", "app/shell/workbench/nav-common.js"];
-const code = Object.fromEntries([...FILES, "app/kernel/transactions/undo-store.js", "app/project/collab-presence.js"].map(f => [f, fs.readFileSync(path.join(root, f), "utf8")]));
+const code = Object.fromEntries([...FILES, "app/kernel/transactions/undo-store.js", "app/packages/collab-ui/collab-presence.js"].map(f => [f, fs.readFileSync(path.join(root, f), "utf8")]));
 const tick = () => new Promise(r => setImmediate(r));
 const paint = () => new Promise(r => setTimeout(r, 60));   // the bar repaints 30 ms after a change
 async function until(test, what, n = 400) { for (let i = 0; i < n; i++) { if (test()) return; await tick(); await new Promise(r => setTimeout(r, 2)); } throw Error("timed out: " + what); }
@@ -134,7 +134,7 @@ function editor(net, name, project, o = {}) {
     WaffleCollabObjectMotion: {create: () => ({change() {}, cancel() {}, localChange() {}, clear() {}, stop() {}}), limits: {items: 32, points: 2048}},
     WaffleCollabTransport: net.transport(name)
   });
-  vm.runInContext(code["app/project/collab-presence.js"], ctx, {filename: "app/project/collab-presence.js"});
+  vm.runInContext(code["app/packages/collab-ui/collab-presence.js"], ctx, {filename: "app/packages/collab-ui/collab-presence.js"});
   const e = {name, id, ctx, up: true, notes, acts, counts, area, Live: ctx.WaffleCollabLive, parse: vm.runInContext("JSON.parse", ctx),
     get project() { return current; }, set project(p) { current = p; },
     session: () => ctx.WaffleCollabLive.session(),

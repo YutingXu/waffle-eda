@@ -4,7 +4,7 @@ from board_runner import APP
 MODULES = {
     "drop-receiver": (APP / "shell/project-io-staging/drop-receiver.js", (), False),
     "drop-data": (APP / "shell/project-io-staging/drop-data.js", (), False),
-    "step-io": (APP / "formats/io.js", (), False),
+    "step-io": (APP / "packages/import-export-altium/io.js", (), False),
 }
 
 def invoke(automation, local_id, args, mode, run):

@@ -4,7 +4,7 @@
 // the host's own window joining its listener and a guest joining a host by address both come here.
 // Only ws:// to loopback or a private address (a .local name must resolve to one), text messages,
 // a few sockets per page, all closed when the page goes. The page sees the socket shape of
-// app/project/collab-pair.js socketClass: open, message, drain (bytes sent) and close events.
+// app/packages/collab-ui/collab-pair.js socketClass: open, message, drain (bytes sent) and close events.
 using System;
 using System.Collections.Generic;
 using System.IO;

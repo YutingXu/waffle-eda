@@ -1,6 +1,6 @@
 "use strict";
 // Design Insights in Efficiency mode, with the real check scheduler (app/shell/problems-diagnostics/checks.js) and the real
-// Insights client (app/checks/insights-ui.js): an edit's pass skips the heavy checks, which are then owed
+// Insights client (app/packages/insights/insights-ui.js): an edit's pass skips the heavy checks, which are then owed
 // (the Insights engine's state, not the journal stamp) and run by a delayed heavy pass. Turning
 // Efficiency off before that pass replans and cancels its timer; the owed checks must still run, and
 // once nothing is owed no timer stays armed (no idle wake-ups).

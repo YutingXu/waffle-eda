@@ -5,8 +5,8 @@
 const assert = require("node:assert/strict");
 const {segSeg} = require("../support/segment-distance.cjs");
 require("../../app/kernel/model/model.js");
-require("../../app/pcb/router.js");
-require("../../app/pcb/diffpair.js");
+require("../../app/packages/pcb-routing/router.js");
+require("../../app/packages/pcb-routing/diffpair.js");
 const DP = globalThis.WaffleDiffPair;
 const cases = [];
 const test = (name, run) => cases.push({name, run});

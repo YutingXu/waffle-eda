@@ -3,10 +3,10 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path");
 const {pathToFileURL}=require("node:url"),{execFileSync}=require("node:child_process");
 const {appFile}=require("../support/app-source-paths.cjs");
-for(const file of ["kernel/model/model.js","library/parts.js","shared/encoding-crypto/zip.js","schematic/sch-objects.js","kernel/model/hierarchy.js","lazy.js"]) require(appFile(file));
+for(const file of ["kernel/model/model.js","packages/library/parts.js","shared/encoding-crypto/zip.js","packages/schematic-authoring/sch-objects.js","kernel/model/hierarchy.js","lazy.js"]) require(appFile(file));
 globalThis.CFB=require(appFile("shared/encoding-crypto/vendor/cfb.min.js"));
 for(const file of WaffleLazy.files(["WaffleImportLink","WaffleSourceFile","WaffleBoardShapeSources","WaffleDesignQuery","WaffleRuleLint","WaffleNetlistText"])) require(appFile(file));
-for(const file of ["formats/sch-import.js","formats/pcb-import.js","formats/io.js"]) require(appFile(file));
+for(const file of ["packages/import-export-altium/sch-import.js","packages/import-export-altium/pcb-import.js","packages/import-export-altium/io.js"]) require(appFile(file));
 require("../pcb/dense-board.js");
 const root=path.resolve(__dirname,"../.."), at=process.argv.indexOf("--screenshots"),screens=at>=0&&process.argv[at+1];
 function fixtures() {

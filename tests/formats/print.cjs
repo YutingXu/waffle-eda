@@ -1,5 +1,5 @@
 "use strict";
-// Printing and PDF (app/formats/print.js): the recording context, page planning, layer
+// Printing and PDF (app/packages/fab-outputs/print.js): the recording context, page planning, layer
 // sets, colour modes, Smart PDF links and bookmarks, and WafflePDF.export.
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "spatial", "connectivity", "pcb-appearance", "pcb-pours", "stackup", "sch-appearance", "sch-objects", "hierarchy",
@@ -12,7 +12,7 @@ const date = new Date(Date.UTC(2026, 10, 18));
 // Sheet and drawing frames both depend on project parameters. Check the live
 // render against a freshly loaded project for an edit, undo and redo.
 {
-  require("../../app/kernel/transactions/undo-store.js");require("../../app/formats/drawing-views.js");
+  require("../../app/kernel/transactions/undo-store.js");require("../../app/packages/drawings/drawing-views.js");
   const u=WaffleUndoStore,p=Waffle.project("Title blocks",[]),history=[],future=[];
   p.parameters={CompanyName:"Atlas Devices"};
   const sch=p.documents[0];sch.sheet={size:"ANSI A",titleBlock:"ansi"};

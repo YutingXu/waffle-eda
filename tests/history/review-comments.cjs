@@ -173,7 +173,7 @@ assert.deepEqual(C.pinsFor(project(), project().documents[0], defs), []);
     Object.assign(globalThis.WaffleNavCommon, {ready: f => { attached = f; }, setChecked() {}});
     load("shell/ui/dialog.js");
     globalThis.__pwned = 0;
-    load("history/review-comments.js");
+    load("packages/review/review-comments.js");
     const UI = globalThis.WaffleReviewComments;
     attached(host);
     UI.toggle(true);
@@ -196,7 +196,7 @@ assert.deepEqual(C.pinsFor(project(), project().documents[0], defs), []);
     // With WaffleMentions loaded: resolved design @mentions render as <button class="ui-mention rc-mention">
     // via textContent + JS .onclick only, while hostile @admin remains an inert <span>.
     load("kernel/records/note-fields.js");
-    load("notebook/mentions.js");
+    load("packages/notebook-authoring/mentions.js");
     const r1Item = hp.documents[0].items.find(i => i.kind === "part");
     const tLive = C.add(hp, {doc: "board-1", anchor: {kind: "part", id: r1Item.id, at: [5, 5], label: r1Item.ref}, text: "Inspect @" + r1Item.ref + " and @admin", author: "Reviewer"});
     const jumped = [];

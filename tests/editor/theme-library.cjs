@@ -8,8 +8,8 @@ const store = new Map(), storage = {getItem:k => store.has(k) ? store.get(k) : n
 Object.defineProperty(globalThis, "localStorage", {value:storage, configurable:true, writable:true});
 require("../../app/kernel/model/model.js");
 require("../../app/shell/prefs-theme-i18n/theme.js");
-require("../../app/pcb/pcb-appearance.js");
-require("../../app/schematic/sch-appearance.js");
+require("../../app/packages/pcb-editing/pcb-appearance.js");
+require("../../app/packages/schematic-authoring/sch-appearance.js");
 require("../../app/shell/prefs-theme-i18n/theme-library.js");
 const T = WaffleTheme, L = WaffleThemes, C = T.color, PCB = WafflePCBAppearance;
 T.useStorage(storage);

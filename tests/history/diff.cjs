@@ -1,5 +1,5 @@
 "use strict";
-// The design-diff engine (app/history/diff.js, WaffleDiff): the paired-design corpus with golden change
+// The design-diff engine (app/packages/history-diff-merge/diff.js, WaffleDiff): the paired-design corpus with golden change
 // sets (tests/fixtures/diff/corpus.json, built by make-corpus.py), matching when ids differ
 // (re-import, a KiCad round trip), connectivity semantics, noise rules, rules / DRC deltas,
 // reports with hostile design text, the incremental session, the adapters that call the engine

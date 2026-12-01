@@ -284,7 +284,7 @@ async function main() {
 
   // Explicit checkpoints (history-panel.js, lazy) wait for an in-flight autosave, even within the
   // same millisecond, and "before shared restore" stays pinned past ordinary retention.
-  require("../../app/history/history-panel.js");
+  require("../../app/packages/history-diff-merge/history-panel.js");
   const HP = globalThis.WaffleHistoryPanel;
   {
     const idb = fakeIDB(), a = AS.create({indexedDB: idb, localStorage: fakeStorage(), now, schedule: cb => cb()});

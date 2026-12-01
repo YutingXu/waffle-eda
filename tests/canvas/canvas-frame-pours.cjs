@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
 require("../../app/kernel/model/spatial.js");
-require("../../app/pcb/pcb-appearance.js");
+require("../../app/packages/pcb-editing/pcb-appearance.js");
 require("../../app/shell/canvas-host/canvas.js");
 require("../../app/shell/canvas-host/pcb-net-labels.js");
 

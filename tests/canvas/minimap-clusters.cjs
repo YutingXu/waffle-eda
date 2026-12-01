@@ -1,5 +1,5 @@
 "use strict";
-// Headless unit tests for WaffleSchClusters (app/schematic/sch-clusters.js).
+// Headless unit tests for WaffleSchClusters (app/packages/schematic-authoring/sch-clusters.js).
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 

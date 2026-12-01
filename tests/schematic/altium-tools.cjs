@@ -1,7 +1,7 @@
 "use strict";
-// Altium selection, align and room tools (app/schematic/altium-tools.js), headless.
+// Altium selection, align and room tools (app/packages/schematic-authoring/altium-tools.js), headless.
 const assert=require("node:assert/strict");
-require("../../app/kernel/model/model.js");require("../../app/library/parts.js");require("../../app/shell/workbench/nav-common.js");require("../../app/pcb/smart-guides.js");require("../../app/schematic/altium-tools.js");
+require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/shell/workbench/nav-common.js");require("../../app/packages/pcb-editing/smart-guides.js");require("../../app/packages/schematic-authoring/altium-tools.js");
 const T=WaffleAltiumTools,defs=new Map();
 const pad=(id,x,y=0,net="N")=>({id,kind:"pad",x,y,w:1,h:1,net,layer:"Top"});
 const track=(id,pts,layer="Top",net="N")=>({id,kind:"track",points:pts,width:.25,layer,net});

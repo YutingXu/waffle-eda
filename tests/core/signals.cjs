@@ -3,7 +3,7 @@
 // class keys and xSignals as signals and tags (applyClasses, fromLegacy), adoption and class edits.
 const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
-require("../../app/checks/rules.js");
+require("../../app/packages/drc/rules.js");
 require("../../app/kernel/model/signals.js");
 const S = WaffleSignals;
 let uid = 0;

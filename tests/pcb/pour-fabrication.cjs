@@ -160,7 +160,7 @@ function importedFilms() {
   checkExact(changedSettings, "new zone clearance before first inspection");
   const applied = WaffleImportRules.apply(d, p, defs(p));
   assert.equal(applied.kept, 2); assert.equal(applied.repoured, 0);
-  require("../../app/formats/translator-precision.js");
+  require("../../app/packages/translator-worker/translator-precision.js");
   const before=films(p), {project:saved,provenance}=nativeImported(p,originals);
   const groups=WaffleImportSidecars.manufacturingProvenance([provenance],pcb(saved).id);
   const after=films(saved,groups);

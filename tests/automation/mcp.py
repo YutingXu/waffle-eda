@@ -2261,7 +2261,7 @@ process.stdout.write(JSON.stringify({report, match, targetId}));
         self.assertEqual(reference_report(cli_import), reference_report(imported))
 
     def test_import_design_pairs_schlib_and_pcblib(self):
-        # SchLib + PcbLib together: complete components (app/library/library-import-altium.js), drafts with provenance.
+        # SchLib + PcbLib together: complete components (app/packages/import-export-altium/library-import-altium.js), drafts with provenance.
         fixtures = Path(__file__).resolve().parents[1] / "fixtures" / "library"
         names = ["Lab.SchLib", "Lab.PcbLib"]
         for name in names:

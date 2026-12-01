@@ -94,7 +94,7 @@ assert.equal(WafflePref.get("general.autoIncrement", true), false, "WafflePref r
 
 // ---- schematic placement reads general.autoIncrement ---------------------------------------------------------
 {
-  require("../../app/schematic/sch-place.js");
+  require("../../app/packages/schematic-authoring/sch-place.js");
   const S = WaffleSchPlace;
   assert.equal(S.prefs().autoIncrement, false); assert.equal(S.prefs().step, 2);
   assert.equal(S.toggleAutoIncrement(), true);
@@ -218,7 +218,7 @@ async function checkAutosave() {
 
 // ---- router defaults ---------------------------------------------------------------------------------------
 {
-  require("../../app/pcb/router.js");
+  require("../../app/packages/pcb-routing/router.js");
   const board = {id:"b", kind:"pcb", name:"B", grid:.1, outline:[[0, 0], [20, 0], [20, 20], [0, 20]], items:[]};
   P.set("pcb.trackWidth", .33); P.set("pcb.viaDiameter", .7); P.set("pcb.viaDrill", .35);
   const pr = WaffleRouter.presets(board, "N1");

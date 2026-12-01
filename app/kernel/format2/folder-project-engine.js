@@ -460,7 +460,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
     }
     async function archiveSaved({record,read,readBatch,strictModels,snapshotId}) {
       if (!globalThis.WaffleProjectArchive && typeof importScripts === "function")
-        importScripts("../../formats/import-sidecars.js","./format-2-closure.js","../../shared/encoding-crypto/zip.js","../../shell/project-io-staging/project-archive.js");
+        importScripts("../../packages/translator-worker/import-sidecars.js","./format-2-closure.js","../../shared/encoding-crypto/zip.js","../../shell/project-io-staging/project-archive.js");
       const archive = globalThis.WaffleProjectArchive, side = globalThis.WaffleImportSidecars;
       const {path:manifestPath} = record;
       let refs;
@@ -490,7 +490,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
       if (full) {
         const owners = new Map();
         if (!globalThis.WaffleFormat2Closure && typeof importScripts === "function")
-          importScripts("../../formats/import-sidecars.js","./format-2-closure.js");
+          importScripts("../../packages/translator-worker/import-sidecars.js","./format-2-closure.js");
         const verify = globalThis.WaffleFormat2Closure.verify;
         const checked = await verify(manifest.file,async (path,ref) => bytesOf(await read(path,ref)),{
           accelerateDigests:true,
@@ -655,8 +655,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
         case "archiveSaved": return archiveSaved(m);
         case "copy": return copyPlan(m);
         case "convert": {
-          if (m.project.revisions?.length && typeof importScripts === "function") importScripts("../../project/revisions.js");
-          if (typeof importScripts === "function" && !globalThis.WaffleTranslatorProvenance) importScripts("../../formats/translator-provenance.js");
+          if (m.project.revisions?.length && typeof importScripts === "function") importScripts("../../packages/history-diff-merge/revisions.js");
+          if (typeof importScripts === "function" && !globalThis.WaffleTranslatorProvenance) importScripts("../../packages/translator-worker/translator-provenance.js");
           const modelCodec = loadModelCodec(), source = m.provenance ? {model:m.project,provenance:m.provenance} : m.project;
           conversion = model.fromEditor(source,{
             manifestPath:m.manifest,entryDocument:m.entryDocument,encodeModel:m.deferModelEncoding ? false : modelCodec.encode

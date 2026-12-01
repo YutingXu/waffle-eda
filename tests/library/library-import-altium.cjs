@@ -1,5 +1,5 @@
 "use strict";
-// Altium SchLib + PcbLib pairs into complete components (app/library/library-import-altium.js): symbols join the
+// Altium SchLib + PcbLib pairs into complete components (app/packages/import-export-altium/library-import-altium.js): symbols join the
 // footprint their PCB model names inside the selected files only, with provenance (file, SHA-256, entry)
 // and draft state; ambiguous, unmatched and unused entries and pin/pad mismatches are reported; a
 // re-import of the same files is nothing new. Fixtures: tests/fixtures/library (ASCII SchLib/PcbLib).

@@ -38,7 +38,7 @@ const q = R.query(board([]), "clearance", {net:"A", net2:"B"}, {rules:matrix});
 assert.equal(q.gap, .2); assert.equal(q.routeGap, .3); assert.equal(q.maxGap, .4); assert.deepEqual(q.objects, rule.objects);
 assert.equal(R.query(board([]), "clearance", {net:"A", net2:"B"}, {rules:plain}).routeGap, .2);
 // The interactive router (router.js) keeps the routing gap; its upper bound includes every cell.
-try {require("../../app/pcb/router.js");} catch {/* router.js is optional for these checks */}
+try {require("../../app/packages/pcb-routing/router.js");} catch {/* router.js is optional for these checks */}
 if (globalThis.WaffleRouter?.core?.rulesFor || globalThis.WaffleRouter?.rulesFor) {
   const rf = WaffleRouter.core?.rulesFor || WaffleRouter.rulesFor, api = rf({kind:"pcb", items:[], rules:matrix});
   assert.equal(api.clearance("A", "B", "Top"), .3); assert.equal(api.maxClearance(), .4);
@@ -71,7 +71,7 @@ assert.equal(cl(R.drc(board([pad("h1", "A", 0, 0, 1.6, 1.6, 1)]), defs, withRule
   const zero = withRules(c => {clearance(c).gap = 0;});
   const zeroMatrix = withRules(c => Object.assign(clearance(c),
     {gap:0, objects:{"track-track":0, "track-hole":0, "track-poly":0}}));
-  require("../../app/pcb/pcb-draw.js");
+  require("../../app/packages/pcb-editing/pcb-draw.js");
   const doc = board([...tracks, npth[0],
     track("unassigned", "", [[0, 3], [5, 3]]),
     {id:"stale", kind:"graphic", teardrop:true, teardropTrack:"removed", net:"A",

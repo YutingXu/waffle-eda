@@ -13,8 +13,8 @@ module.exports = async function datasheets(browser) {
   const entry = path.join(stage,"reader.html");
   const probe = await readFile(path.join(__dirname,"../support/datasheet-probe.js"),"utf8");
   await writeFile(entry, '<!doctype html><meta charset="utf-8"><base href="'+app+
-    '"><script src="datasheet-worker-source.js"></script><script src="kernel/records/datasheet-record.js"></script><script src="notebook/datasheets.js"></script>'+
-    '<script src="notebook/notebook-image-format.js"></script><script src="notebook/notebook-media.js"></script>'+
+    '"><script src="datasheet-worker-source.js"></script><script src="kernel/records/datasheet-record.js"></script><script src="packages/datasheets/datasheets.js"></script>'+
+    '<script src="packages/notebook-authoring/notebook-image-format.js"></script><script src="packages/notebook-authoring/notebook-media.js"></script>'+
     '<script>globalThis.WaffleLazy={need:async name=>window[name]};\n'+probe+'</script>');
   const page = await browser.newPage(), errors = [];
   page.on("pageerror",error=>errors.push(error.message));

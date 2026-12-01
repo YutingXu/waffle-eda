@@ -28,38 +28,38 @@ def _mod(name, *deps, optional=True):
 
 
 for _name, _spec in {
-    "smart-guides": _mod("pcb/smart-guides", "model"),
-    "sch-place": _mod("schematic/sch-place", "model", "sch-objects"),
-    "pcb-edit": _mod("pcb/pcb-edit", "model", "rules", "pcb-appearance"),
-    "sch-similar": _mod("schematic/sch-similar", "model", "sch-objects"),
-    "find-replace": _mod("editor/find-replace", "model"),
-    "teardrops": _mod("pcb/teardrops", "model", "rules", "router"),
-    "designator-place": _mod("pcb/designator-place", "model", "rules"),
-    "designator-plan": _mod("pcb/designator-plan", "geometry", "designator-place"),
-    "component-swap": _mod("library/component-swap", "model"),
-    "diffpair": _mod("pcb/diffpair", "router", "rules"),
-    "impedance": _mod("analysis/impedance"),
-    "calculators": _mod("analysis/calculators", "preferred-values", "stackup", "impedance", "ipc2152", "generic-parts"),
-    "autoplace": _mod("pcb/autoplace", "model", "rules", "dfa", "rooms", "connectivity", "pcb-appearance", "pcb-draw", "board-shape"),
-    "route-planner": _mod("pcb/route-planner", "autoplace", "autorouter", "fanout"),
-    "plane-planner": _mod("pcb/plane-planner", "autoplace", "stackup", "impedance", "calculators", "polygon-pour", "autorouter"),
-    "dynamic-symbol": _mod("schematic/dynamic-symbol", "model", "library", "footprint-wizard"),
-    "query": _mod("checks/query", "geometry", "model", "hierarchy", "component-classes"),
+    "smart-guides": _mod("packages/pcb-editing/smart-guides", "model"),
+    "sch-place": _mod("packages/schematic-authoring/sch-place", "model", "sch-objects"),
+    "pcb-edit": _mod("packages/pcb-editing/pcb-edit", "model", "rules", "pcb-appearance"),
+    "sch-similar": _mod("packages/schematic-authoring/sch-similar", "model", "sch-objects"),
+    "find-replace": _mod("packages/editor-tools/find-replace", "model"),
+    "teardrops": _mod("packages/pcb-editing/teardrops", "model", "rules", "router"),
+    "designator-place": _mod("packages/pcb-placement/designator-place", "model", "rules"),
+    "designator-plan": _mod("packages/pcb-placement/designator-plan", "geometry", "designator-place"),
+    "component-swap": _mod("packages/library/component-swap", "model"),
+    "diffpair": _mod("packages/pcb-routing/diffpair", "router", "rules"),
+    "impedance": _mod("packages/impedance/impedance"),
+    "calculators": _mod("packages/calculators/calculators", "preferred-values", "stackup", "impedance", "ipc2152", "generic-parts"),
+    "autoplace": _mod("packages/pcb-placement/autoplace", "model", "rules", "dfa", "rooms", "connectivity", "pcb-appearance", "pcb-draw", "board-shape"),
+    "route-planner": _mod("packages/pcb-routing/route-planner", "autoplace", "autorouter", "fanout"),
+    "plane-planner": _mod("packages/pcb-pours/plane-planner", "autoplace", "stackup", "impedance", "calculators", "polygon-pour", "autorouter"),
+    "dynamic-symbol": _mod("packages/schematic-authoring/dynamic-symbol", "model", "library", "footprint-wizard"),
+    "query": _mod("packages/query/query", "geometry", "model", "hierarchy", "component-classes"),
     "legacy-command-contract": _mod("automation/legacy-command-contract", optional=False),
     "commands-headless": _mod("shell/commands-keymap/commands-headless", "model", "legacy-command-contract", optional=False),
     "checks": _mod("shell/problems-diagnostics/checks", "model", "waivers"),  # unified checks: check, waive, waivers
-    "eco-findings": _mod("checks/eco-findings"),  # Update PCB changes as cross.sync findings (checks-cross)
+    "eco-findings": _mod("packages/eco-netlist/eco-findings"),  # Update PCB changes as cross.sync findings (checks-cross)
     "checks-cross": _mod("shell/problems-diagnostics/checks-cross", "checks", "eco", "eco-findings", "signals"),  # cross-domain checks (check)
-    "symbol-wizard": _mod("library/symbol-wizard", "library"),
-    "generic-parts": _mod("library/generic-parts", "model", "library", "footprint-wizard"),  # generic parts (place/edit/list_generic_parts)
-    "connector-gen": _mod("library/connector-gen", "generic-parts"),
-    "placeholder-parts": _mod("library/placeholder-parts", "generic-parts", "symbol-wizard"),  # placeholders (library-management §14)
-    "hdi": _mod("pcb/hdi", "stackup", "viastack", "rules"),  # hdi-mcp
-    "support-placement": _mod("editor/support-placement", "model", "connectivity", "pcb-edit"),  # sync-placement
-    "revisions": _mod("project/revisions", "model", "variants", "sha256", optional=False),  # board revisions: loaded with every command (read-only gate)
-    "diff": _mod("history/diff", "base64", "geometry", "model", "sch-objects", "hierarchy", "component-match", "waivers", "net-intent", "signals"),
-    "rule-groups": _mod("checks/rule-groups", "model", "rules", "rule-sets"),  # parity-coming-soon: board rule sets
-    "related-parts": _mod("library/related-parts", "model"),  # parity-coming-soon: related components
+    "symbol-wizard": _mod("packages/library/symbol-wizard", "library"),
+    "generic-parts": _mod("packages/library/generic-parts", "model", "library", "footprint-wizard"),  # generic parts (place/edit/list_generic_parts)
+    "connector-gen": _mod("packages/library/connector-gen", "generic-parts"),
+    "placeholder-parts": _mod("packages/library/placeholder-parts", "generic-parts", "symbol-wizard"),  # placeholders (library-management §14)
+    "hdi": _mod("packages/pcb-stackup/hdi", "stackup", "viastack", "rules"),  # hdi-mcp
+    "support-placement": _mod("packages/pcb-placement/support-placement", "model", "connectivity", "pcb-edit"),  # sync-placement
+    "revisions": _mod("packages/history-diff-merge/revisions", "model", "variants", "sha256", optional=False),  # board revisions: loaded with every command (read-only gate)
+    "diff": _mod("packages/history-diff-merge/diff", "base64", "geometry", "model", "sch-objects", "hierarchy", "component-match", "waivers", "net-intent", "signals"),
+    "rule-groups": _mod("packages/drc/rule-groups", "model", "rules", "rule-sets"),  # parity-coming-soon: board rule sets
+    "related-parts": _mod("packages/library/related-parts", "model"),  # parity-coming-soon: related components
 }.items():
     MODULES.setdefault(_name, _spec)
 
@@ -183,7 +183,7 @@ COMMANDS = {
     "list_variants": cmd("List assembly variants and the active one.", "read", (), {}),
     "set_variant": cmd("Switch the active assembly variant (null: the base design).", "edit", (),
                        dict(variant={"type": ["string", "null"], "maxLength": 300}), ["variant"], allows_locked_revision=True),
-    # board revisions and assembly variants (app/project/revisions.js)
+    # board revisions and assembly variants (app/packages/history-diff-merge/revisions.js)
     "list_revisions": cmd("List board revisions: the working revision (letter, status Draft/Released/Obsolete, notes, read-only), the frozen revisions "
                           "(Rev A, B... with date, status, notes, checks and stored size), the store size and the next letter.", "read", (), {}),
     "variant_bom": cmd("Bill of materials of an assembly variant (omitted: the active variant; null or \"\": the base design), optionally of a frozen "
@@ -396,7 +396,7 @@ COVERAGE = {
     "sch-power": (T, "add_power_port"), "via": I(PLACE_TOOL), "polygon-pour": I(PLACE_TOOL + " Pour with pour_polygons."), "via-fence": (C, "via_fence"),
     "logo": I("needs a picked image file; logos are graphics, so add_items covers the result."),
     # route
-    # Route Suggestions (app/pcb/route-suggest.js): suggest_route returns the ghost and its alternatives as plans; the keys pick and accept them live.
+    # Route Suggestions (app/packages/pcb-routing/route-suggest.js): suggest_route returns the ghost and its alternatives as plans; the keys pick and accept them live.
     "route-suggest-accept": (T, "suggest_route"), "route-suggest-next": (T, "suggest_route"), "route-suggest-prev": (T, "suggest_route"), "route-suggest-word": (T, "suggest_route"),
     "route-suggest-dismiss": I(CURSOR), "route-suggest-toggle": I(PREF), "route-habits": I(PREF + " The learned routing habits stay in the browser's local storage, never in the project."),
     "route-diffpair": I(LIVE_ROUTE), "length-tune": (C, "length_tune"), "length-tune-pair": (C, "length_tune"), "length-tune-skew": (C, "length_tune"),
@@ -408,7 +408,7 @@ COVERAGE = {
     # design
     "library-panel": (T, "list_library"), "library-workspace": (T, "list_library"), "library-sources": (T, "list_library"), "related-components": (C, "related_components"), "symbol-editor": (T, "create_symbol"), "edit-symbol": (T, "create_symbol"),
     "footprint-editor": (T, "create_footprint"), "edit-footprint": (T, "create_footprint"), "footprint-wizard": (T, "create_footprint"),
-    # Keys of the focused Library list (lazy.js LIST_COMMANDS; app/library/library-ui.js listCommand).
+    # Keys of the focused Library list (lazy.js LIST_COMMANDS; app/packages/library/library-ui.js listCommand).
     "library-edit-symbol": (T, "create_symbol"), "library-edit-footprint": (T, "create_footprint"),
     "library-duplicate": I("copies the component focused in the Library list into a new project-library definition. No headless tool duplicates a definition; "
                            "create_symbol and create_footprint build one (footprint_def_id copies a footprint)."),
@@ -431,7 +431,7 @@ COVERAGE = {
     "drc-next": I(VIEW + " Violations and their locations come from run_drc."), "drc-prev": I(VIEW + " Violations and their locations come from run_drc."),
     "insights-panel": (T, "list_insights"), "insights-next": I(VIEW + " Insights and their locations come from list_insights."),
     "insights-prev": I(VIEW + " Insights and their locations come from list_insights."), "insights-markers": I(VIEW + " list_insights returns the same insights."),
-    "close": I("closes the Insights card open over the canvas (app/checks/insights-ui.js). " + VIEW),
+    "close": I("closes the Insights card open over the canvas (app/packages/insights/insights-ui.js). " + VIEW),
     "lasso-select": (C, "select"),
     "pin-swap": I("interactive two-click pad picking with a live airwire preview; headless pad nets sync with update_pcb, whose schematic direction back-annotates pin and gate swaps."),
     "gate-swap": I("interactive two-click gate picking with a live airwire preview; headless pad nets sync with update_pcb, whose schematic direction back-annotates gate swaps."),
@@ -464,7 +464,7 @@ COVERAGE = {
     # keyboard-only
     "select": I(CURSOR), "select-at-pointer": I(CURSOR), "place-at-pointer": I(CURSOR), "cursor-step": I(CURSOR), "tool-properties": I(CURSOR),
     "keep-routing": I(LIVE_ROUTE), "start-wire": (T, "add_wire"),
-    # Altium chords (app/editor/altium-keys.js, app/shell/workbench/editor.js)
+    # Altium chords (app/packages/onboarding-compat/altium-keys.js, app/shell/workbench/editor.js)
     "layer-next": I(VIEW + " The current layer is editor state; headless tools take a layer."), "layer-prev": I(VIEW + " The current layer is editor state; headless tools take a layer."),
     "layer-signal-next": I(VIEW + " The current layer is editor state; headless tools take a layer."),
     "route-width-pick": I(LIVE_ROUTE), "route-via-pick": I(LIVE_ROUTE),
@@ -473,7 +473,7 @@ COVERAGE = {
     "net-click": I(VIEW + " render highlight draws a net."), "highlight-filter-clear": I(VIEW + " A filter mask and net highlight are editor view state."),
     "select-net-pick": (C, "select"), "board-properties": I("opens the Properties panel on a double-clicked object; headless edits use run_command."),
     "unroute-all": (T, "delete_items"), "unroute-connection": (T, "delete_items"), "unroute-component": (T, "delete_items"), "unroute-room": (T, "delete_items"),
-    # Altium chords part 2 (app/schematic/altium-tools.js), split-pane tabs (app/shell/navigation/split-tabs.js), Design › Simulate (app/analysis/sim-menu.js)
+    # Altium chords part 2 (app/packages/schematic-authoring/altium-tools.js), split-pane tabs (app/shell/navigation/split-tabs.js), Design › Simulate (app/packages/spice/sim-menu.js)
     "select-touching": (C, "select"), "select-connection": (C, "select"), "select-physical": (C, "select"),
     "align-dialog": (T, "move_component"), "spacing-h-more": (T, "move_component"), "spacing-h-less": (T, "move_component"),
     "spacing-v-more": (T, "move_component"), "spacing-v-less": (T, "move_component"), "autoroute-room": (T, "autoroute"),
@@ -496,7 +496,7 @@ COVERAGE.update({
     "collab-ask": I("Asks the peer who holds the active document’s lock for permission to edit."),
     "collab-release": I("Releases the active document’s lock held by this editor session."),
 })
-# Design review comments (app/history/review-comments.js, app/history/review-diff.js; mcp/review.py).
+# Design review comments (app/packages/review/review-comments.js, app/history/review-diff.js; mcp/review.py).
 COVERAGE.update({"git-commit": (T, "git_commit"), "project-history": (T, "project_history"), "file-history": I("lists the commits that changed the project file; headless: git log on the project path (read-only)."),
                  "object-history": I("semantic blame of the selected object from Git history; headless: git log -p on the project file, one object per line."),
                  "merge-conflicts": I("resolves a conflicted merge in the editor; headless merging is the Git merge driver: native/git_head.py --merge-driver (WaffleMerge3)."),
@@ -520,24 +520,24 @@ COVERAGE.update({"comments-panel": (T, "list_comments"), "comment-add": (T, "add
                  "gerber-viewer": I(VIEW + " Displays Gerber/Excellon CAM layers interactively; fabrication packages are generated by generate_fabrication and checked via WaffleGerberParser."),
                  "gerber-overlay": I(VIEW + " Live Gerber-over-PCB overlay is editor viewport state; generate_fabrication produces the matching CAM outputs."),
                  "gerber-diff": I(VIEW + " Visual Gerber/Excellon diff runs in the interactive viewer; headless comparisons use diff_designs and WaffleGerberParser.compareLayer.")})
-# Netlists and Interactive Multi-Routing (app/schematic/netlist.js, app/pcb/multi-route.js; mcp/authoring.py).
-# Symbol Wizard (app/library/symbol-wizard.js): a symbol from a datasheet pin table.
+# Netlists and Interactive Multi-Routing (app/packages/eco-netlist/netlist.js, app/packages/pcb-routing/multi-route.js; mcp/authoring.py).
+# Symbol Wizard (app/packages/library/symbol-wizard.js): a symbol from a datasheet pin table.
 COVERAGE.update({"symbol-wizard": (T, "create_symbol_from_table")})
-# Generic parts and parametric connectors (app/library/generic-parts.js, app/library/connector-gen.js).
+# Generic parts and parametric connectors (app/packages/library/generic-parts.js, app/packages/library/connector-gen.js).
 COVERAGE.update({**{"generic-" + f: (T, "place_generic_part") for f in "resistor capacitor polarised electrolytic inductor ferrite diode led crystal fuse testpoint jumper part connector".split()},
                  "generic-bind": (T, "edit_generic_part"), "dynamic-connector-finalise": (C, "dynamic_symbol"), "dynamic-connector-add-part": (C, "dynamic_symbol"),
-                 "generic-placeholder": (T, "place_generic_part"), "placeholder-resolve": (T, "edit_generic_part")})  # placeholders (app/library/placeholder-parts.js)
+                 "generic-placeholder": (T, "place_generic_part"), "placeholder-resolve": (T, "edit_generic_part")})  # placeholders (app/packages/library/placeholder-parts.js)
 COVERAGE.update(__import__("mcad").COVERAGE)  # ECAD-MCAD: File › Import / Export, the MCAD panel (mcad.py)
 COVERAGE.update({"netlist-view": (T, "read_netlist"), "import-netlist": (T, "import_netlist"), "export-netlist-kicad": (T, "export_netlist"), "export-netlist-protel": (T, "export_netlist"),
                  "export-netlist-csv": (T, "export_netlist"), "route-multi": (T, "route_bus")})
-# Interactive Bus Routing (app/pcb/bus-route.js; mcp/authoring.py route_bus).
+# Interactive Bus Routing (app/packages/pcb-routing/bus-route.js; mcp/authoring.py route_bus).
 COVERAGE.update({"route-bus": (T, "route_bus"), "bus-tune-group": (C, "length_tune"),
                  "bus-key": I("keys inside a live bus-routing session (neck, via pattern, reverse); route_bus takes order, via_pattern and layer_changes."),
                  "bus-neck": I("a key inside a live bus-routing session; route_bus neck-down is part of its route."),
                  "bus-via-pattern": I("a key inside a live bus-routing session; route_bus takes via_pattern and layer_changes[].pattern."),
                  "bus-reverse": I("a key inside a live bus-routing session; route_bus takes order."),
                  "bus-reroute": (T, "route_bus")})
-# VS Code keys (app/editor/vscode-keys.js): workbench navigation, no design change.
+# VS Code keys (app/packages/onboarding-compat/vscode-keys.js): workbench navigation, no design change.
 # Allegro-like and Modern (Mac) presets (docs/keymap-modern-mac.md): Done / Cancel, the command line, document tabs.
 COVERAGE.update({"escape-done": I(CURSOR), "escape-cancel": I(CURSOR), "command-bar": I(CURSOR + " Typed coordinates (x X Y, ix, iy) are the editor's keyboard cursor; headless tools take coordinates."),
                  **{"doc-tab-%d" % n: I(NAV) for n in range(1, 10)}})
@@ -545,7 +545,7 @@ COVERAGE.update({"quick-open": I(NAV + " Quick open searches documents, recent f
                  "doc-next": I(NAV), "doc-prev": I(NAV), "close-document": I(NAV + " Closing hides the tab; the document stays in the project."),
                  "reopen-document": I(NAV), "focus-projects": I(VIEW), "cheatsheet": I(VIEW + " The key map is per-user; docs/shortcuts.md lists it."),
                  "rename-object": I("focuses the Designator, label Text or Net field in Properties; headless designators come from annotate and nets from add_net_label.")})
-# Keys of the focused Saved views and Slides lists (lazy.js LIST_COMMANDS; app/project/views-panel.js). The panel runs the optional
+# Keys of the focused Saved views and Slides lists (lazy.js LIST_COMMANDS; app/packages/slides-views/views-panel.js). The panel runs the optional
 # Butter commands, which are not in COMMANDS: run_command offers them only when the server starts with --enable-butter savedViews / slides.
 BUTTER_LIST = "acts on the row focused in the Views panel; headless, with --enable-butter %s, run_command %s takes %s."
 COVERAGE.update({
@@ -575,9 +575,9 @@ PATTERNS = [(re.compile(r"^route-(arc|autoshrink|back|bend|conflict|layer-next|l
             (re.compile(r"^theme-"), I(VIEW)),
             # Camera and mouse (app/shell/canvas-host/camera.js, minimap.js): pans, saved views, view history, last alert.
             (re.compile(r"^(camera-(pan|store|recall)-|view-(back|forward)$|jump-alert$|minimap$)"), I(VIEW + " The camera, saved views and history are per-user view state; render takes a region.")),
-            # Selection memory (app/editor/selection-memory.js): stored selections are editor state; select takes IDs.
+            # Selection memory (app/packages/editor-tools/selection-memory.js): stored selections are editor state; select takes IDs.
             (re.compile(r"^(selmem-(store|add|recall)-|selection-memory$)"), I(CURSOR))]
-# Panelisation v2 (app/pcb/panel.js headless): presets, the new panel fields and a read-only report.
+# Panelisation v2 (app/packages/panelize/panel.js headless): presets, the new panel fields and a read-only report.
 _PANEL_MM = lambda lo, hi: {"type": "number", "minimum": lo, "maximum": hi}  # noqa: E731
 _PANEL_SIDE = {"type": "object", "additionalProperties": False, "properties": {"top": BOOL, "bottom": BOOL, "left": BOOL, "right": BOOL, "width": _PANEL_MM(0, 50)}}
 _PANEL_PARAMS = {"type": "object", "additionalProperties": False, "description": "Panel parameters (mm), merged over the preset and the current panel.", "properties": {
@@ -597,7 +597,7 @@ _PANEL_PARAMS = {"type": "object", "additionalProperties": False, "description":
     "cells": {"type": "object", "maxProperties": 900, "description": "{\"row,col\" (1-based): {board, rotation, skip}}",
               "additionalProperties": {"type": "object", "additionalProperties": False, "properties": {"board": S(), "rotation": {"enum": [0, 90, 180, 270]}, "skip": BOOL}}},
     "fab_profile": S(80)}}
-_PANEL_PRESETS = ["jlc-vscore-2x2", "mousebite-5mm-rails", "frame-mousebite", "assembly-frame", "proto-pair"]  # app/pcb/panel.js PRESETS
+_PANEL_PRESETS = ["jlc-vscore-2x2", "mousebite-5mm-rails", "frame-mousebite", "assembly-frame", "proto-pair"]  # app/packages/panelize/panel.js PRESETS
 COMMANDS.update({
     "panel_report": cmd("Read-only panel report: size, boards and their positions, tabs, mouse bites, V-score lines, the approximate panel check "
                         "(tabs on components or edge connectors, V-score through components, overhangs, gaps, fab limits) and the output files. "

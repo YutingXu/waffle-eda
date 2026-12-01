@@ -1,8 +1,8 @@
 "use strict";
-// Command line (app/editor/command-bar.js): Allegro-style typed coordinates and Done / Oops / Cancel semantics.
+// Command line (app/packages/editor-tools/command-bar.js): Allegro-style typed coordinates and Done / Oops / Cancel semantics.
 const assert=require("node:assert/strict");
 require("../../app/kernel/model/model.js");
-require("../../app/editor/command-bar.js");
+require("../../app/packages/editor-tools/command-bar.js");
 const B=globalThis.WaffleCommandBar;
 
 // Parsing: x X Y, bare X Y, ix, iy, ixy, units, Allegro command words, errors.

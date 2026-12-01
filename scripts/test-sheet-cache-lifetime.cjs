@@ -2,7 +2,7 @@
 // node --expose-gc scripts/test-sheet-cache-lifetime.cjs
 // Retain a working project and its live ERC cache, then check that old compiled nets can die.
 const assert = require("node:assert/strict");
-for (const mod of ["kernel/model/model", "library/parts", "schematic/sch-objects", "kernel/model/hierarchy", "schematic/multichannel", "checks/rules", "kernel/records/project-rules", "checks/erc", "kernel/transactions/undo-store"])
+for (const mod of ["kernel/model/model", "packages/library/parts", "packages/schematic-authoring/sch-objects", "kernel/model/hierarchy", "packages/schematic-authoring/multichannel", "packages/drc/rules", "kernel/records/project-rules", "packages/erc/erc", "kernel/transactions/undo-store"])
   require("../app/" + mod + ".js");
 require("../tests/schematic/sch-bench-project.js");
 if (!global.gc) throw Error("Run this check with node --expose-gc.");

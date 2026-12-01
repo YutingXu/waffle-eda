@@ -44,7 +44,7 @@
    ],
    "sources": [
     "index.html",
-    "formats/drawing.js registerAction"
+    "packages/drawings/drawing.js registerAction"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -140,7 +140,7 @@
    ],
    "sources": [
     "index.html",
-    "schematic/altium-tools.js registerAction",
+    "packages/schematic-authoring/altium-tools.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -323,7 +323,7 @@
    ],
    "sources": [
     "index.html",
-    "pcb/autoplace.js registerAction",
+    "packages/pcb-placement/autoplace.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -438,7 +438,7 @@
    ],
    "sources": [
     "index.html",
-    "schematic/altium-tools.js registerAction",
+    "packages/schematic-authoring/altium-tools.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -504,7 +504,7 @@
    "menus": [],
    "reason": "opens the Properties panel on a double-clicked object; headless edits use run_command.",
    "sources": [
-    "editor/altium-keys.js registerAction"
+    "packages/onboarding-compat/altium-keys.js registerAction"
    ],
    "status": "interactive"
   },
@@ -568,7 +568,7 @@
    "menus": [],
    "reason": "a key inside a live bus-routing session; route_bus neck-down is part of its route.",
    "sources": [
-    "pcb/bus-route.js"
+    "packages/pcb-routing/bus-route.js"
    ],
    "status": "interactive"
   },
@@ -582,7 +582,7 @@
    ],
    "menus": [],
    "sources": [
-    "pcb/bus-route.js"
+    "packages/pcb-routing/bus-route.js"
    ],
    "status": "tool",
    "target": "route_bus"
@@ -598,7 +598,7 @@
    "menus": [],
    "reason": "a key inside a live bus-routing session; route_bus takes order.",
    "sources": [
-    "pcb/bus-route.js"
+    "packages/pcb-routing/bus-route.js"
    ],
    "status": "interactive"
   },
@@ -616,8 +616,8 @@
    ],
    "sources": [
     "index.html",
-    "pcb/bus-route.js registerAction",
-    "pcb/bus-route.js"
+    "packages/pcb-routing/bus-route.js registerAction",
+    "packages/pcb-routing/bus-route.js"
    ],
    "status": "command",
    "target": "length_tune"
@@ -633,7 +633,7 @@
    "menus": [],
    "reason": "a key inside a live bus-routing session; route_bus takes via_pattern and layer_changes[].pattern.",
    "sources": [
-    "pcb/bus-route.js"
+    "packages/pcb-routing/bus-route.js"
    ],
    "status": "interactive"
   },
@@ -652,7 +652,7 @@
    ],
    "sources": [
     "index.html",
-    "analysis/calculator-panel.js registerAction",
+    "packages/calculators/calculator-panel.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -1155,7 +1155,7 @@
    ],
    "sources": [
     "index.html",
-    "history/git-picker.js registerAction",
+    "packages/history-diff-merge/git-picker.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -1223,7 +1223,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The clipboard history is per-user editor state, never in the project; headless copies use duplicate.",
    "sources": [
     "index.html",
-    "history/clip-history.js registerAction",
+    "packages/editor-tools/clip-history.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -1243,7 +1243,7 @@
    "reason": "pastes an earlier copy from the per-user clipboard history; covered by duplicate and add_items.",
    "sources": [
     "index.html",
-    "history/clip-history.js registerAction",
+    "packages/editor-tools/clip-history.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -1253,9 +1253,9 @@
    "commands": [],
    "labels": [],
    "menus": [],
-   "reason": "closes the Insights card open over the canvas (app/checks/insights-ui.js). view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "reason": "closes the Insights card open over the canvas (app/packages/insights/insights-ui.js). view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
-    "checks/insights-ui.js button"
+    "packages/insights/insights-ui.js button"
    ],
    "status": "interactive"
   },
@@ -1372,8 +1372,8 @@
    ],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. Typed coordinates (x X Y, ix, iy) are the editor's keyboard cursor; headless tools take coordinates.",
    "sources": [
-    "editor/command-bar.js menuItem",
-    "editor/command-bar.js registerAction",
+    "packages/editor-tools/command-bar.js menuItem",
+    "packages/editor-tools/command-bar.js registerAction",
     "shell/commands-keymap/keymap-presets.js menuItem",
     "shell/commands-keymap/keymap-presets.js"
    ],
@@ -1408,7 +1408,7 @@
    ],
    "sources": [
     "index.html",
-    "history/review-comments.js registerAction",
+    "packages/review/review-comments.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -1428,7 +1428,7 @@
    ],
    "sources": [
     "index.html",
-    "history/review-comments.js registerAction",
+    "packages/review/review-comments.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -1450,7 +1450,7 @@
    ],
    "sources": [
     "index.html",
-    "history/review-annotate.js registerAction",
+    "packages/review/review-annotate.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -1470,7 +1470,7 @@
    ],
    "sources": [
     "index.html",
-    "history/review-comments.js registerAction",
+    "packages/review/review-comments.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -1492,7 +1492,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Comment pins are an editor overlay; list_comments returns their locations.",
    "sources": [
     "index.html",
-    "history/review-comments.js registerAction",
+    "packages/review/review-comments.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -1530,7 +1530,7 @@
    ],
    "sources": [
     "index.html",
-    "history/git-picker.js registerAction",
+    "packages/history-diff-merge/git-picker.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -1569,8 +1569,8 @@
     "design"
    ],
    "sources": [
-    "pcb/component-classes.js menuItem",
-    "pcb/component-classes.js registerAction",
+    "packages/pcb-editing/component-classes.js menuItem",
+    "packages/pcb-editing/component-classes.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
@@ -1587,7 +1587,7 @@
    ],
    "sources": [
     "index.html",
-    "analysis/stress.js registerAction"
+    "packages/stress/stress.js registerAction"
    ],
    "status": "tool",
    "target": "stress_check"
@@ -1642,7 +1642,7 @@
    ],
    "sources": [
     "index.html",
-    "checks/constraints.js registerAction"
+    "packages/drc/constraints.js registerAction"
    ],
    "status": "tool",
    "target": "constraints"
@@ -1798,7 +1798,7 @@
    "reason": "per-user editor preference stored in the browser; no design change.",
    "sources": [
     "index.html",
-    "editor/welcome.js registerAction"
+    "packages/onboarding-compat/welcome.js registerAction"
    ],
    "status": "interactive"
   },
@@ -1869,7 +1869,7 @@
    ],
    "menus": [],
    "sources": [
-    "editor/altium-keys.js registerAction",
+    "packages/onboarding-compat/altium-keys.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -1960,8 +1960,8 @@
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Spacing checks run with run_drc.",
    "sources": [
-    "checks/dfa.js menuItem",
-    "checks/dfa.js registerAction"
+    "packages/dfm-dfa/dfa.js menuItem",
+    "packages/dfm-dfa/dfa.js registerAction"
    ],
    "status": "interactive"
   },
@@ -1976,7 +1976,7 @@
    ],
    "sources": [
     "index.html",
-    "checks/dfm.js registerAction"
+    "packages/dfm-dfa/dfm.js registerAction"
    ],
    "status": "tool",
    "target": "dfm_check"
@@ -1994,7 +1994,7 @@
    ],
    "sources": [
     "index.html",
-    "history/diff-view.js registerAction",
+    "packages/history-diff-merge/diff-view.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -2010,7 +2010,7 @@
    ],
    "menus": [],
    "sources": [
-    "history/diff-view.js registerAction",
+    "packages/history-diff-merge/diff-view.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -2286,7 +2286,7 @@
    ],
    "menus": [],
    "sources": [
-    "editor/altium-keys.js registerAction",
+    "packages/onboarding-compat/altium-keys.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -2321,7 +2321,7 @@
     "place"
    ],
    "sources": [
-    "formats/drawing.js menuItem"
+    "packages/drawings/drawing.js menuItem"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2339,7 +2339,7 @@
    ],
    "sources": [
     "index.html",
-    "formats/drawing.js menuItem"
+    "packages/drawings/drawing.js menuItem"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2354,7 +2354,7 @@
     "place"
    ],
    "sources": [
-    "formats/drawing.js menuItem"
+    "packages/drawings/drawing.js menuItem"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2372,7 +2372,7 @@
    ],
    "sources": [
     "index.html",
-    "formats/drawing.js menuItem"
+    "packages/drawings/drawing.js menuItem"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2387,7 +2387,7 @@
     "place"
    ],
    "sources": [
-    "formats/drawing.js menuItem"
+    "packages/drawings/drawing.js menuItem"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2402,7 +2402,7 @@
     "place"
    ],
    "sources": [
-    "formats/drawing.js menuItem"
+    "packages/drawings/drawing.js menuItem"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2419,7 +2419,7 @@
    ],
    "sources": [
     "index.html",
-    "formats/drawing.js menuItem"
+    "packages/drawings/drawing.js menuItem"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2434,7 +2434,7 @@
     "place"
    ],
    "sources": [
-    "formats/drawing.js menuItem"
+    "packages/drawings/drawing.js menuItem"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2449,8 +2449,8 @@
     "place"
    ],
    "sources": [
-    "formats/drawing.js menuItem",
-    "formats/drawing.js registerAction"
+    "packages/drawings/drawing.js menuItem",
+    "packages/drawings/drawing.js registerAction"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2468,8 +2468,8 @@
    ],
    "sources": [
     "index.html",
-    "formats/drawing.js menuItem",
-    "formats/drawing.js registerAction"
+    "packages/drawings/drawing.js menuItem",
+    "packages/drawings/drawing.js registerAction"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2486,7 +2486,7 @@
    ],
    "sources": [
     "index.html",
-    "formats/drawing.js menuItem"
+    "packages/drawings/drawing.js menuItem"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2504,8 +2504,8 @@
    ],
    "sources": [
     "index.html",
-    "formats/drawing.js menuItem",
-    "formats/drawing.js registerAction"
+    "packages/drawings/drawing.js menuItem",
+    "packages/drawings/drawing.js registerAction"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2543,8 +2543,8 @@
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Checks run with run_drc.",
    "sources": [
-    "checks/drc-view.js menuItem",
-    "checks/drc-view.js registerAction",
+    "packages/drc/drc-view.js menuItem",
+    "packages/drc/drc-view.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -2594,7 +2594,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Violations and their locations come from run_drc.",
    "sources": [
     "index.html",
-    "checks/drc-markers.js registerAction"
+    "packages/drc/drc-markers.js registerAction"
    ],
    "status": "interactive"
   },
@@ -2612,8 +2612,8 @@
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Violations and their locations come from run_drc.",
    "sources": [
-    "checks/drc-inspector.js registerAction",
-    "checks/drc-view.js menuItem",
+    "packages/drc/drc-inspector.js registerAction",
+    "packages/drc/drc-view.js menuItem",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -2631,8 +2631,8 @@
    ],
    "reason": "per-user editor preference stored in the browser; no design change. Checks run with run_drc.",
    "sources": [
-    "checks/drc-view.js menuItem",
-    "checks/drc-view.js registerAction",
+    "packages/drc/drc-view.js menuItem",
+    "packages/drc/drc-view.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -2651,8 +2651,8 @@
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Violations and their locations come from run_drc.",
    "sources": [
-    "checks/drc-inspector.js registerAction",
-    "checks/drc-view.js menuItem",
+    "packages/drc/drc-inspector.js registerAction",
+    "packages/drc/drc-view.js menuItem",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -2678,8 +2678,8 @@
     "tools"
    ],
    "sources": [
-    "checks/drc-view.js menuItem",
-    "checks/drc-view.js registerAction"
+    "packages/drc/drc-view.js menuItem",
+    "packages/drc/drc-view.js registerAction"
    ],
    "status": "tool",
    "target": "drc_waivers"
@@ -2712,8 +2712,8 @@
     "place"
    ],
    "sources": [
-    "schematic/dynamic-symbol.js menuItem",
-    "schematic/dynamic-symbol.js registerAction"
+    "packages/schematic-authoring/dynamic-symbol.js menuItem",
+    "packages/schematic-authoring/dynamic-symbol.js registerAction"
    ],
    "status": "command",
    "target": "dynamic_symbol"
@@ -2729,7 +2729,7 @@
    ],
    "sources": [
     "index.html",
-    "library/generic-parts-ui.js registerAction"
+    "packages/library/generic-parts-ui.js registerAction"
    ],
    "status": "command",
    "target": "dynamic_symbol"
@@ -2745,7 +2745,7 @@
    ],
    "sources": [
     "index.html",
-    "library/generic-parts-ui.js registerAction"
+    "packages/library/generic-parts-ui.js registerAction"
    ],
    "status": "command",
    "target": "dynamic_symbol"
@@ -2760,8 +2760,8 @@
     "design"
    ],
    "sources": [
-    "schematic/dynamic-symbol.js menuItem",
-    "schematic/dynamic-symbol.js registerAction"
+    "packages/schematic-authoring/dynamic-symbol.js menuItem",
+    "packages/schematic-authoring/dynamic-symbol.js registerAction"
    ],
    "status": "command",
    "target": "dynamic_symbol"
@@ -2850,7 +2850,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/command-bar.js registerAction",
+    "packages/editor-tools/command-bar.js registerAction",
     "shell/commands-keymap/keymap-presets.js"
    ],
    "status": "interactive"
@@ -2866,7 +2866,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/command-bar.js registerAction",
+    "packages/editor-tools/command-bar.js registerAction",
     "shell/commands-keymap/keymap-presets.js"
    ],
    "status": "interactive"
@@ -2904,8 +2904,8 @@
    ],
    "sources": [
     "index.html",
-    "formats/altium-export.js registerAction",
-    "formats/altium-project-export.js registerAction",
+    "packages/import-export-altium/altium-export.js registerAction",
+    "packages/import-export-altium/altium-project-export.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -2997,7 +2997,7 @@
    ],
    "sources": [
     "index.html",
-    "schematic/netlist.js registerAction"
+    "packages/eco-netlist/netlist.js registerAction"
    ],
    "status": "tool",
    "target": "export_netlist"
@@ -3013,7 +3013,7 @@
    ],
    "sources": [
     "index.html",
-    "schematic/netlist.js registerAction"
+    "packages/eco-netlist/netlist.js registerAction"
    ],
    "status": "tool",
    "target": "export_netlist"
@@ -3029,7 +3029,7 @@
    ],
    "sources": [
     "index.html",
-    "schematic/netlist.js registerAction"
+    "packages/eco-netlist/netlist.js registerAction"
    ],
    "status": "tool",
    "target": "export_netlist"
@@ -3117,7 +3117,7 @@
    ],
    "sources": [
     "index.html",
-    "formats/fab-presets.js registerAction"
+    "packages/fab-outputs/fab-presets.js registerAction"
    ],
    "status": "tool",
    "target": "apply_fab_preset"
@@ -3260,7 +3260,7 @@
    "reason": "lists the commits that changed the project file; headless: git log on the project path (read-only).",
    "sources": [
     "index.html",
-    "history/history-entry.js registerAction",
+    "packages/history-diff-merge/history-entry.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -3298,7 +3298,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/find-replace.js registerAction",
+    "packages/editor-tools/find-replace.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
@@ -3337,7 +3337,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/find-replace.js registerAction",
+    "packages/editor-tools/find-replace.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
@@ -3614,7 +3614,7 @@
    "reason": "interactive two-click gate picking with a live airwire preview; headless pad nets sync with update_pcb, whose schematic direction back-annotates gate swaps.",
    "sources": [
     "index.html",
-    "pcb/pin-swap.js registerAction",
+    "packages/pcb-editing/pin-swap.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -3630,7 +3630,7 @@
    ],
    "sources": [
     "index.html",
-    "library/generic-parts-ui.js registerAction"
+    "packages/library/generic-parts-ui.js registerAction"
    ],
    "status": "tool",
    "target": "edit_generic_part"
@@ -3661,7 +3661,7 @@
    ],
    "sources": [
     "index.html",
-    "library/generic-parts-ui.js registerAction"
+    "packages/library/generic-parts-ui.js registerAction"
    ],
    "status": "tool",
    "target": "place_generic_part"
@@ -3797,7 +3797,7 @@
    ],
    "sources": [
     "index.html",
-    "library/generic-parts-ui.js registerAction"
+    "packages/library/generic-parts-ui.js registerAction"
    ],
    "status": "tool",
    "target": "place_generic_part"
@@ -3813,7 +3813,7 @@
    ],
    "sources": [
     "index.html",
-    "library/placeholder-ui.js registerAction"
+    "packages/library/placeholder-ui.js registerAction"
    ],
    "status": "tool",
    "target": "place_generic_part"
@@ -3877,7 +3877,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Visual Gerber/Excellon diff runs in the interactive viewer; headless comparisons use diff_designs and WaffleGerberParser.compareLayer.",
    "sources": [
     "index.html",
-    "formats/gerber-diff.js registerAction",
+    "packages/fab-outputs/gerber-diff.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -3897,7 +3897,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Live Gerber-over-PCB overlay is editor viewport state; generate_fabrication produces the matching CAM outputs.",
    "sources": [
     "index.html",
-    "formats/gerber-overlay.js registerAction",
+    "packages/fab-outputs/gerber-overlay.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -3918,7 +3918,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Displays Gerber/Excellon CAM layers interactively; fabrication packages are generated by generate_fabrication and checked via WaffleGerberParser.",
    "sources": [
     "index.html",
-    "formats/gerber-view.js registerAction",
+    "packages/fab-outputs/gerber-view.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -3934,7 +3934,7 @@
    ],
    "sources": [
     "index.html",
-    "history/git-picker.js registerAction"
+    "packages/history-diff-merge/git-picker.js registerAction"
    ],
    "status": "tool",
    "target": "git_commit"
@@ -3954,7 +3954,7 @@
    "reason": "registers the merge driver in this repository at the user's request; headless: native/git_head.py --install-merge-driver <repo>.",
    "sources": [
     "index.html",
-    "history/git-picker.js registerAction",
+    "packages/history-diff-merge/git-picker.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -4084,7 +4084,7 @@
    ],
    "sources": [
     "index.html",
-    "pcb/hdi.js registerAction"
+    "packages/pcb-stackup/hdi.js registerAction"
    ],
    "status": "command",
    "target": "hdi_setup"
@@ -4096,7 +4096,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). A filter mask and net highlight are editor view state.",
    "sources": [
-    "editor/altium-keys.js registerAction"
+    "packages/onboarding-compat/altium-keys.js registerAction"
    ],
    "status": "interactive"
   },
@@ -4127,7 +4127,7 @@
    "menus": [],
    "reason": "Combines the open design, undo steps and local snapshots with Git commits. Headless project_history reads the committed history.",
    "sources": [
-    "history/history-entry.js button",
+    "packages/history-diff-merge/history-entry.js button",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -4147,7 +4147,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The undo history and local history are editor session state, never in the project; headless revisions use compare_git_head.",
    "sources": [
     "index.html",
-    "history/history-panel.js registerAction",
+    "packages/history-diff-merge/history-panel.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -4159,8 +4159,8 @@
    "menus": [],
    "reason": "Opens the working design and its unsaved edits and undo steps. Headless compare_git_head compares the saved design to Git HEAD.",
    "sources": [
-    "history/history-entry.js registerAction",
-    "history/history-entry.js button"
+    "packages/history-diff-merge/history-entry.js registerAction",
+    "packages/history-diff-merge/history-entry.js button"
    ],
    "status": "interactive"
   },
@@ -4197,7 +4197,7 @@
    ],
    "sources": [
     "index.html",
-    "formats/altium-bridge.js registerAction",
+    "packages/import-export-altium/altium-bridge.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -4259,7 +4259,7 @@
    ],
    "sources": [
     "index.html",
-    "schematic/netlist.js registerAction"
+    "packages/eco-netlist/netlist.js registerAction"
    ],
    "status": "tool",
    "target": "import_netlist"
@@ -4424,8 +4424,8 @@
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). list_insights returns the same insights.",
    "sources": [
-    "checks/insights-ui.js menuItem",
-    "checks/insights-ui.js registerAction",
+    "packages/insights/insights-ui.js menuItem",
+    "packages/insights/insights-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -4444,8 +4444,8 @@
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Insights and their locations come from list_insights.",
    "sources": [
-    "checks/insights-ui.js menuItem",
-    "checks/insights-ui.js registerAction",
+    "packages/insights/insights-ui.js menuItem",
+    "packages/insights/insights-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -4463,8 +4463,8 @@
     "tools"
    ],
    "sources": [
-    "checks/insights-ui.js menuItem",
-    "checks/insights-ui.js registerAction",
+    "packages/insights/insights-ui.js menuItem",
+    "packages/insights/insights-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -4484,8 +4484,8 @@
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Insights and their locations come from list_insights.",
    "sources": [
-    "checks/insights-ui.js menuItem",
-    "checks/insights-ui.js registerAction",
+    "packages/insights/insights-ui.js menuItem",
+    "packages/insights/insights-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -4603,7 +4603,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/lasso.js registerAction",
+    "packages/editor-tools/lasso.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
@@ -4659,8 +4659,8 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The current layer is editor state; headless tools take a layer.",
    "sources": [
-    "editor/altium-keys.js registerAction",
-    "schematic/altium-tools.js registerAction",
+    "packages/onboarding-compat/altium-keys.js registerAction",
+    "packages/schematic-authoring/altium-tools.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -4676,8 +4676,8 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The current layer is editor state; headless tools take a layer.",
    "sources": [
-    "editor/altium-keys.js registerAction",
-    "schematic/altium-tools.js registerAction",
+    "packages/onboarding-compat/altium-keys.js registerAction",
+    "packages/schematic-authoring/altium-tools.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -4697,7 +4697,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Layer visibility is view state; render takes layers.",
    "sources": [
     "index.html",
-    "pcb/layer-sets.js registerAction",
+    "packages/pcb-editing/layer-sets.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -4713,7 +4713,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The current layer is editor state; headless tools take a layer.",
    "sources": [
-    "editor/altium-keys.js registerAction",
+    "packages/onboarding-compat/altium-keys.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -5129,9 +5129,9 @@
    ],
    "sources": [
     "index.html",
-    "library/library-panel.js registerAction",
-    "library/library-workspace.js registerAction",
-    "library/library-panel.js"
+    "packages/library/library-panel.js registerAction",
+    "packages/library/library-workspace.js registerAction",
+    "packages/library/library-panel.js"
    ],
    "status": "tool",
    "target": "list_library"
@@ -5240,7 +5240,7 @@
     "design"
    ],
    "sources": [
-    "schematic/multichannel.js menuItem",
+    "packages/schematic-authoring/multichannel.js menuItem",
     "lazy.js"
    ],
    "status": "tool",
@@ -5257,7 +5257,7 @@
    ],
    "sources": [
     "index.html",
-    "formats/mcad-panel.js registerAction"
+    "packages/mcad-dxf/mcad-panel.js registerAction"
    ],
    "status": "tool",
    "target": "mcad_status"
@@ -5355,7 +5355,7 @@
    "reason": "resolves a conflicted merge in the editor; headless merging is the Git merge driver: native/git_head.py --merge-driver (WaffleMerge3).",
    "sources": [
     "index.html",
-    "history/merge-ui.js registerAction",
+    "packages/history-diff-merge/merge-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -5375,7 +5375,7 @@
    "reason": "three-way merge of chosen files in the editor; headless: native/git_head.py --merge-driver base ours theirs.",
    "sources": [
     "index.html",
-    "history/merge-ui.js registerAction",
+    "packages/history-diff-merge/merge-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -5467,7 +5467,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "schematic/altium-tools.js registerAction",
+    "packages/schematic-authoring/altium-tools.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -5517,7 +5517,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "schematic/altium-tools.js registerAction",
+    "packages/schematic-authoring/altium-tools.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -5532,7 +5532,7 @@
    ],
    "menus": [],
    "sources": [
-    "editor/altium-keys.js registerAction",
+    "packages/onboarding-compat/altium-keys.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -5550,7 +5550,7 @@
     "project"
    ],
    "sources": [
-    "schematic/multichannel.js menuItem",
+    "packages/schematic-authoring/multichannel.js menuItem",
     "lazy.js"
    ],
    "status": "tool",
@@ -5583,7 +5583,7 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). render highlight draws a net.",
    "sources": [
-    "editor/altium-keys.js registerAction"
+    "packages/onboarding-compat/altium-keys.js registerAction"
    ],
    "status": "interactive"
   },
@@ -5634,7 +5634,7 @@
    ],
    "sources": [
     "index.html",
-    "schematic/netlist-view.js registerAction"
+    "packages/eco-netlist/netlist-view.js registerAction"
    ],
    "status": "tool",
    "target": "read_netlist"
@@ -5833,8 +5833,8 @@
    ],
    "sources": [
     "index.html",
-    "pcb/panel.js menuItem",
-    "pcb/panel.js registerAction"
+    "packages/panelize/panel.js menuItem",
+    "packages/panelize/panel.js registerAction"
    ],
    "status": "tool",
    "target": "panelize"
@@ -5871,7 +5871,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/paste-special.js registerAction",
+    "packages/editor-tools/paste-special.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
@@ -5891,7 +5891,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/paste-special.js registerAction",
+    "packages/editor-tools/paste-special.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
@@ -6160,8 +6160,8 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Objects: select and list_components.",
    "sources": [
     "index.html",
-    "pcb/pcb-list.js menuItem",
-    "pcb/pcb-list.js registerAction",
+    "packages/pcb-editing/pcb-list.js menuItem",
+    "packages/pcb-editing/pcb-list.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -6218,7 +6218,7 @@
    ],
    "sources": [
     "index.html",
-    "analysis/pdn-view.js registerAction",
+    "packages/pdn/pdn-view.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -6258,7 +6258,7 @@
    "reason": "interactive two-click pad picking with a live airwire preview; headless pad nets sync with update_pcb, whose schematic direction back-annotates pin and gate swaps.",
    "sources": [
     "index.html",
-    "pcb/pin-swap.js registerAction",
+    "packages/pcb-editing/pin-swap.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -6290,7 +6290,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/support-placement.js registerAction"
+    "packages/pcb-placement/support-placement.js registerAction"
    ],
    "status": "tool",
    "target": "place_support_components"
@@ -6306,7 +6306,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/support-placement.js registerAction"
+    "packages/pcb-placement/support-placement.js registerAction"
    ],
    "status": "tool",
    "target": "place_support_components"
@@ -6322,7 +6322,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/support-placement.js registerAction"
+    "packages/pcb-placement/support-placement.js registerAction"
    ],
    "status": "tool",
    "target": "place_support_components"
@@ -6338,7 +6338,7 @@
    ],
    "sources": [
     "index.html",
-    "library/placeholder-ui.js registerAction"
+    "packages/library/placeholder-ui.js registerAction"
    ],
    "status": "tool",
    "target": "edit_generic_part"
@@ -6357,7 +6357,7 @@
    ],
    "sources": [
     "index.html",
-    "pcb/autoplace.js registerAction",
+    "packages/pcb-placement/autoplace.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -6393,8 +6393,8 @@
    ],
    "reason": "per-user editor preference stored in the browser; no design change. Headless edits repour with pour_polygons.",
    "sources": [
-    "pcb/polygon-pour.js menuItem",
-    "pcb/polygon-pour.js registerAction"
+    "packages/pcb-pours/polygon-pour.js menuItem",
+    "packages/pcb-pours/polygon-pour.js registerAction"
    ],
    "status": "interactive"
   },
@@ -6414,7 +6414,7 @@
    ],
    "sources": [
     "index.html",
-    "pcb/pour-manager.js registerAction",
+    "packages/pcb-pours/pour-manager.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -6509,8 +6509,8 @@
    "menus": [],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). A filter mask is editor view state; query returns the matches.",
    "sources": [
-    "checks/query.js registerAction",
-    "editor/altium-keys.js button",
+    "packages/query/query.js registerAction",
+    "packages/onboarding-compat/altium-keys.js button",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -6529,7 +6529,7 @@
    ],
    "sources": [
     "index.html",
-    "checks/query.js registerAction",
+    "packages/query/query.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
@@ -6615,7 +6615,7 @@
    ],
    "sources": [
     "index.html",
-    "library/related-parts.js registerAction"
+    "packages/library/related-parts.js registerAction"
    ],
    "status": "command",
    "target": "related_components"
@@ -6653,7 +6653,7 @@
    ],
    "reason": "focuses the Designator, label Text or Net field in Properties; headless designators come from annotate and nets from add_net_label.",
    "sources": [
-    "editor/vscode-keys.js menuItem",
+    "packages/onboarding-compat/vscode-keys.js menuItem",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -6706,8 +6706,8 @@
     "tools"
    ],
    "sources": [
-    "pcb/polygon-pour.js menuItem",
-    "pcb/polygon-pour.js registerAction"
+    "packages/pcb-pours/polygon-pour.js menuItem",
+    "packages/pcb-pours/polygon-pour.js registerAction"
    ],
    "status": "tool",
    "target": "pour_polygons"
@@ -6737,7 +6737,7 @@
    ],
    "sources": [
     "index.html",
-    "history/git-picker.js registerAction",
+    "packages/history-diff-merge/git-picker.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -6755,7 +6755,7 @@
    "reason": "opens the on-sheet review editor. list_notebook reads its notes and bound checklist entries.",
    "sources": [
     "index.html",
-    "history/review-notes.js registerAction"
+    "packages/review/review-notes.js registerAction"
    ],
    "status": "interactive"
   },
@@ -6773,7 +6773,7 @@
    ],
    "sources": [
     "index.html",
-    "project/revisions-ui.js registerAction",
+    "packages/history-diff-merge/revisions-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
@@ -6793,7 +6793,7 @@
    ],
    "sources": [
     "index.html",
-    "project/revisions-ui.js registerAction",
+    "packages/history-diff-merge/revisions-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
@@ -6813,7 +6813,7 @@
    ],
    "sources": [
     "index.html",
-    "project/revisions-ui.js registerAction",
+    "packages/history-diff-merge/revisions-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
@@ -6833,7 +6833,7 @@
    ],
    "sources": [
     "index.html",
-    "project/revisions-ui.js registerAction",
+    "packages/history-diff-merge/revisions-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
@@ -6852,7 +6852,7 @@
     "design"
    ],
    "sources": [
-    "pcb/rooms.js menuItem",
+    "packages/pcb-editing/rooms.js menuItem",
     "lazy.js"
    ],
    "status": "tool",
@@ -6871,7 +6871,7 @@
     "design"
    ],
    "sources": [
-    "schematic/multichannel.js menuItem",
+    "packages/schematic-authoring/multichannel.js menuItem",
     "lazy.js"
    ],
    "status": "tool",
@@ -6890,7 +6890,7 @@
     "design"
    ],
    "sources": [
-    "pcb/rooms.js menuItem",
+    "packages/pcb-editing/rooms.js menuItem",
     "lazy.js"
    ],
    "status": "command",
@@ -6909,7 +6909,7 @@
     "design"
    ],
    "sources": [
-    "pcb/rooms.js menuItem",
+    "packages/pcb-editing/rooms.js menuItem",
     "lazy.js"
    ],
    "status": "command",
@@ -6929,7 +6929,7 @@
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
-    "pcb/rooms.js menuItem",
+    "packages/pcb-editing/rooms.js menuItem",
     "lazy.js"
    ],
    "status": "interactive"
@@ -7090,7 +7090,7 @@
    ],
    "sources": [
     "index.html",
-    "pcb/bus-route.js registerAction",
+    "packages/pcb-routing/bus-route.js registerAction",
     "lazy.js"
    ],
    "status": "tool",
@@ -7145,10 +7145,10 @@
    ],
    "reason": "per-user editor preference stored in the browser; no design change. The learned routing habits stay in the browser's local storage, never in the project.",
    "sources": [
-    "pcb/route-suggest.js menuItem",
-    "pcb/route-suggest.js registerAction",
-    "pcb/route-suggest.js registerCommand",
-    "pcb/route-suggest.js"
+    "packages/pcb-routing/route-suggest.js menuItem",
+    "packages/pcb-routing/route-suggest.js registerAction",
+    "packages/pcb-routing/route-suggest.js registerCommand",
+    "packages/pcb-routing/route-suggest.js"
    ],
    "status": "interactive"
   },
@@ -7210,9 +7210,9 @@
    ],
    "menus": [],
    "sources": [
-    "pcb/route-suggest.js registerAction",
-    "pcb/route-suggest.js registerCommand",
-    "pcb/route-suggest.js"
+    "packages/pcb-routing/route-suggest.js registerAction",
+    "packages/pcb-routing/route-suggest.js registerCommand",
+    "packages/pcb-routing/route-suggest.js"
    ],
    "status": "tool",
    "target": "suggest_route"
@@ -7228,9 +7228,9 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "pcb/route-suggest.js registerAction",
-    "pcb/route-suggest.js registerCommand",
-    "pcb/route-suggest.js"
+    "packages/pcb-routing/route-suggest.js registerAction",
+    "packages/pcb-routing/route-suggest.js registerCommand",
+    "packages/pcb-routing/route-suggest.js"
    ],
    "status": "interactive"
   },
@@ -7244,9 +7244,9 @@
    ],
    "menus": [],
    "sources": [
-    "pcb/route-suggest.js registerAction",
-    "pcb/route-suggest.js registerCommand",
-    "pcb/route-suggest.js"
+    "packages/pcb-routing/route-suggest.js registerAction",
+    "packages/pcb-routing/route-suggest.js registerCommand",
+    "packages/pcb-routing/route-suggest.js"
    ],
    "status": "tool",
    "target": "suggest_route"
@@ -7261,9 +7261,9 @@
    ],
    "menus": [],
    "sources": [
-    "pcb/route-suggest.js registerAction",
-    "pcb/route-suggest.js registerCommand",
-    "pcb/route-suggest.js"
+    "packages/pcb-routing/route-suggest.js registerAction",
+    "packages/pcb-routing/route-suggest.js registerCommand",
+    "packages/pcb-routing/route-suggest.js"
    ],
    "status": "tool",
    "target": "suggest_route"
@@ -7282,10 +7282,10 @@
    ],
    "reason": "per-user editor preference stored in the browser; no design change.",
    "sources": [
-    "pcb/route-suggest.js menuItem",
-    "pcb/route-suggest.js registerAction",
-    "pcb/route-suggest.js registerCommand",
-    "pcb/route-suggest.js"
+    "packages/pcb-routing/route-suggest.js menuItem",
+    "packages/pcb-routing/route-suggest.js registerAction",
+    "packages/pcb-routing/route-suggest.js registerCommand",
+    "packages/pcb-routing/route-suggest.js"
    ],
    "status": "interactive"
   },
@@ -7299,9 +7299,9 @@
    ],
    "menus": [],
    "sources": [
-    "pcb/route-suggest.js registerAction",
-    "pcb/route-suggest.js registerCommand",
-    "pcb/route-suggest.js"
+    "packages/pcb-routing/route-suggest.js registerAction",
+    "packages/pcb-routing/route-suggest.js registerCommand",
+    "packages/pcb-routing/route-suggest.js"
    ],
    "status": "tool",
    "target": "suggest_route"
@@ -7387,7 +7387,7 @@
    "menus": [],
    "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
    "sources": [
-    "editor/altium-keys.js registerAction",
+    "packages/onboarding-compat/altium-keys.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -7439,7 +7439,7 @@
    "menus": [],
    "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
    "sources": [
-    "editor/altium-keys.js registerAction",
+    "packages/onboarding-compat/altium-keys.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -7458,7 +7458,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/paste-special.js registerAction",
+    "packages/editor-tools/paste-special.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
@@ -7509,7 +7509,7 @@
    ],
    "sources": [
     "index.html",
-    "analysis/thermal-view.js registerAction"
+    "packages/thermal/thermal-view.js registerAction"
    ],
    "status": "tool",
    "target": "current_capacity_check"
@@ -7619,7 +7619,7 @@
    "reason": "per-user editor preference stored in the browser; no design change.",
    "sources": [
     "index.html",
-    "schematic/sch-place.js registerAction",
+    "packages/schematic-authoring/sch-place.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -8151,7 +8151,7 @@
    ],
    "sources": [
     "index.html",
-    "schematic/altium-tools.js registerAction",
+    "packages/schematic-authoring/altium-tools.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
@@ -8167,7 +8167,7 @@
    ],
    "menus": [],
    "sources": [
-    "editor/altium-keys.js registerAction",
+    "packages/onboarding-compat/altium-keys.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
@@ -8199,7 +8199,7 @@
    "labels": [],
    "menus": [],
    "sources": [
-    "editor/altium-keys.js registerAction"
+    "packages/onboarding-compat/altium-keys.js registerAction"
    ],
    "status": "command",
    "target": "select"
@@ -8214,7 +8214,7 @@
    ],
    "menus": [],
    "sources": [
-    "editor/altium-keys.js registerAction",
+    "packages/onboarding-compat/altium-keys.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
@@ -8234,7 +8234,7 @@
    ],
    "sources": [
     "index.html",
-    "schematic/altium-tools.js registerAction",
+    "packages/schematic-authoring/altium-tools.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
@@ -8254,7 +8254,7 @@
    ],
    "sources": [
     "index.html",
-    "schematic/altium-tools.js registerAction",
+    "packages/schematic-authoring/altium-tools.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
@@ -8275,7 +8275,7 @@
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
     "index.html",
-    "editor/selection-memory.js registerAction",
+    "packages/editor-tools/selection-memory.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -8287,7 +8287,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/selection-memory.js registerAction"
+    "packages/editor-tools/selection-memory.js registerAction"
    ],
    "status": "interactive"
   },
@@ -8433,7 +8433,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/selection-memory.js registerAction"
+    "packages/editor-tools/selection-memory.js registerAction"
    ],
    "status": "interactive"
   },
@@ -8579,7 +8579,7 @@
    "menus": [],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "editor/selection-memory.js registerAction"
+    "packages/editor-tools/selection-memory.js registerAction"
    ],
    "status": "interactive"
   },
@@ -8782,7 +8782,7 @@
    ],
    "sources": [
     "index.html",
-    "analysis/si.js registerAction"
+    "packages/si/si.js registerAction"
    ],
    "status": "tool",
    "target": "si_analysis"
@@ -8801,7 +8801,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/signals-panel.js registerAction",
+    "packages/editor-tools/signals-panel.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -8822,7 +8822,7 @@
    "reason": "opens the SPICE Simulation extension panel; headless simulation is the extension's own spice.simulate command.",
    "sources": [
     "index.html",
-    "analysis/sim-menu.js registerAction",
+    "packages/spice/sim-menu.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -8842,7 +8842,7 @@
    "reason": "runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command.",
    "sources": [
     "index.html",
-    "analysis/sim-menu.js registerAction",
+    "packages/spice/sim-menu.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -8862,7 +8862,7 @@
    "reason": "runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command.",
    "sources": [
     "index.html",
-    "analysis/sim-menu.js registerAction",
+    "packages/spice/sim-menu.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -8882,7 +8882,7 @@
    "reason": "runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command.",
    "sources": [
     "index.html",
-    "analysis/sim-menu.js registerAction",
+    "packages/spice/sim-menu.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -8902,7 +8902,7 @@
    "reason": "runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command.",
    "sources": [
     "index.html",
-    "analysis/sim-menu.js registerAction",
+    "packages/spice/sim-menu.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -9038,7 +9038,7 @@
    ],
    "sources": [
     "index.html",
-    "schematic/altium-tools.js registerAction",
+    "packages/schematic-authoring/altium-tools.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -9058,7 +9058,7 @@
    ],
    "sources": [
     "index.html",
-    "schematic/altium-tools.js registerAction",
+    "packages/schematic-authoring/altium-tools.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -9078,7 +9078,7 @@
    ],
    "sources": [
     "index.html",
-    "schematic/altium-tools.js registerAction",
+    "packages/schematic-authoring/altium-tools.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -9098,7 +9098,7 @@
    ],
    "sources": [
     "index.html",
-    "schematic/altium-tools.js registerAction",
+    "packages/schematic-authoring/altium-tools.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -9392,7 +9392,7 @@
    "reason": "reviewable proposal dialog previewed on the live board; headless pad nets sync with update_pcb in either direction.",
    "sources": [
     "index.html",
-    "pcb/pin-swap.js registerAction",
+    "packages/pcb-editing/pin-swap.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -9520,7 +9520,7 @@
    ],
    "sources": [
     "index.html",
-    "schematic/eco.js registerAction"
+    "packages/eco-netlist/eco.js registerAction"
    ],
    "status": "tool",
    "target": "update_pcb"
@@ -9711,7 +9711,7 @@
    ],
    "sources": [
     "index.html",
-    "analysis/thermal-view.js registerAction"
+    "packages/thermal/thermal-view.js registerAction"
    ],
    "status": "tool",
    "target": "current_capacity_check"
@@ -9727,7 +9727,7 @@
    ],
    "sources": [
     "index.html",
-    "analysis/thermal-view.js registerAction"
+    "packages/thermal/thermal-view.js registerAction"
    ],
    "status": "tool",
    "target": "thermal_map"
@@ -9744,7 +9744,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Lengths, delays and targets come from the constraints tool and run_drc.",
    "sources": [
     "index.html",
-    "pcb/timing-vision.js registerAction"
+    "packages/pcb-routing/timing-vision.js registerAction"
    ],
    "status": "interactive"
   },
@@ -9759,8 +9759,8 @@
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Lengths, delays and targets come from the constraints tool and run_drc.",
    "sources": [
-    "pcb/timing-vision.js menuItem",
-    "pcb/timing-vision.js registerAction"
+    "packages/pcb-routing/timing-vision.js menuItem",
+    "packages/pcb-routing/timing-vision.js registerAction"
    ],
    "status": "interactive"
   },
@@ -9852,7 +9852,7 @@
    "reason": "an interactive walkthrough in the editor UI; each step it teaches is a tool here: place_part, add_wire, add_power_port, annotate, run_erc, update_pcb, set_board_outline, move_component, route, autoroute, pour_polygons, run_drc, generate_fabrication.",
    "sources": [
     "index.html",
-    "editor/tutorial.js registerAction",
+    "packages/onboarding-compat/tutorial.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -9982,7 +9982,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/altium-keys.js registerAction",
+    "packages/onboarding-compat/altium-keys.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -10002,7 +10002,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/altium-keys.js registerAction",
+    "packages/onboarding-compat/altium-keys.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -10022,7 +10022,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/altium-keys.js registerAction",
+    "packages/onboarding-compat/altium-keys.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -10042,7 +10042,7 @@
    ],
    "sources": [
     "index.html",
-    "editor/altium-keys.js registerAction",
+    "packages/onboarding-compat/altium-keys.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -10077,8 +10077,8 @@
     "project"
    ],
    "sources": [
-    "project/variants.js menuItem",
-    "project/variants.js registerAction"
+    "packages/editor-tools/variants.js menuItem",
+    "packages/editor-tools/variants.js registerAction"
    ],
    "status": "command",
    "target": "set_variant"
@@ -10337,7 +10337,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Window \u203a Panels \u203a Views (or Slides) opens the Saved views and Slides panel; headless, run_command butter.slides.list and (with --enable-butter savedViews) butter.savedViews.list return their contents.",
    "sources": [
     "shell/commands-keymap/editor-command-host.js button",
-    "project/views-panel.js registerAction"
+    "packages/slides-views/views-panel.js registerAction"
    ],
    "status": "interactive"
   },
@@ -10402,7 +10402,7 @@
    ],
    "sources": [
     "index.html",
-    "pcb/xsignals.js registerAction"
+    "packages/pcb-routing/xsignals.js registerAction"
    ],
    "status": "tool",
    "target": "xsignals"
@@ -10418,8 +10418,8 @@
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Z-axis violations are reported by run_drc.",
    "sources": [
-    "checks/z-clearance.js menuItem",
-    "checks/z-clearance.js registerAction"
+    "packages/drc/z-clearance.js menuItem",
+    "packages/drc/z-clearance.js registerAction"
    ],
    "status": "interactive"
   },

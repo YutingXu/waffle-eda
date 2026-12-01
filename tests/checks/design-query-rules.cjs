@@ -159,7 +159,7 @@ const negative=R.compiled(board,{project:p,rules:workingBook,defs});
 assert.deepEqual(["SIG","VDD","GND",undefined].filter(net=>negative.first("width",{net})),["SIG"]);
 
 const routed=R.netLengths;
-require("../../app/pcb/length-tuning.js");
+require("../../app/packages/pcb-routing/length-tuning.js");
 const lengthScope='net in class "Power" and length > 4 mm';
 const lengthRule={id:"r-length",name:"Long routed power net",type:"length",priority:1,enabled:true,scope:rec(lengthScope),min:6,max:null};
 const measured=R.drc(board,defs,{...board.rules,list:[lengthRule]},{project:p,types:["length"]});

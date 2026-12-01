@@ -1,5 +1,5 @@
 "use strict";
-// The diff worker's watchdog (app/history/diff.js inWorker, app/workers/diff-worker.js) is a silence timer, not a total
+// The diff worker's watchdog (app/packages/history-diff-merge/diff.js inWorker, app/packages/history-diff-merge/diff-worker.js) is a silence timer, not a total
 // time limit: the worker posts a {progress} heartbeat at least once a second while it compares, and each
 // heartbeat re-arms the 2-minute timer. A slow worker that keeps beating runs to its result (large
 // drc: true comparisons were killed at 2 minutes and redone in main-thread slices); a silent one is
@@ -13,7 +13,7 @@ const {nativeCAD} = require("../support/native-cad.cjs");
 for (const m of ["model", "parts", "sch-objects", "hierarchy", "altium-rules", "pcb-draw", "component-classes", "rules", "project-rules", "revision-review"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 // diff.js finds diff-worker.js beside its own script; the fake Worker stands in for it.
 globalThis.document = {currentScript: {src: "file:///atrium/app/history/diff.js"}};
-require("../../app/history/diff.js");
+require("../../app/packages/history-diff-merge/diff.js");
 delete globalThis.document;
 const D = WaffleDiff;
 const workers = [];
@@ -95,9 +95,9 @@ moved.x += 2;
   // 3. diff-worker.js itself beats while it compares: once a second, then the result (equal to compare()).
   const posts = [];
   globalThis.self = {postMessage: m => posts.push(m)};
-  const workerDir = path.dirname(require.resolve("../../app/workers/diff-worker.js"));
+  const workerDir = path.dirname(require.resolve("../../app/packages/history-diff-merge/diff-worker.js"));
   globalThis.importScripts = (...names) => { for (const n of names) require(path.resolve(workerDir, n)); };
-  require("../../app/workers/diff-worker.js");
+  require("../../app/packages/history-diff-merge/diff-worker.js");
   const now = Date.now;
   let t = now();
   Date.now = () => (t += 250);   // every step takes a quarter of a second

@@ -2,16 +2,16 @@
   "app/shell/canvas-host/artwork.css": [
     [".logo-swatch", "box-shadow", "inset 0 0 0 1px var(--shadow-md)"]
   ],
-  "app/pcb/autoplace.js": [
+  "app/packages/pcb-placement/autoplace.js": [
     ["JS stylesheet / .autoplace-swatch", "border-radius", "2px"],
     ["JS stylesheet / .autoplace-view svg", "background", "var(--canvas-bg,rgba(0,0,0,.04))"],
     ["JS stylesheet / .autoplace-view svg", "border", "1px solid var(--border,rgba(128,128,128,.3))"],
     ["JS stylesheet / .autoplace-view svg", "border-radius", "6px"]
   ],
-  "app/formats/bom-optimiser.css": [
+  "app/packages/bom/bom-optimiser.css": [
     [".bomopt-flash", "box-shadow", "0 0 0 2px var(--focus)"]
   ],
-  "app/formats/bom.css": [
+  "app/packages/bom/bom.css": [
     [".bom-column.drop-after", "box-shadow", "inset 0 -2px var(--focus)"],
     [".bom-column.drop-before", "box-shadow", "inset 0 2px var(--focus)"],
     [".bom-dialog .ui-sheet-grid tbody tr.bom-part td.bom-lead", "box-shadow", "inset -2px 0 var(--line-strong)"],
@@ -23,24 +23,24 @@
     [".bom-hint-mark::before", "border-radius", "1px"],
     [".bom-mark", "border-radius", "50%"]
   ],
-  "app/formats/bom.js": [
+  "app/packages/bom/bom.js": [
     ["<style> / body", "color", "#1d2321"],
     ["<style> / dl", "color", "#4b5552"],
     ["<style> / tbody tr:nth-child(even)", "background", "#f7f8f8"],
     ["<style> / th", "background", "#eceff0"],
     ["<style> / th,td", "border", "1px solid #c8cfcc"]
   ],
-  "app/schematic/connection-preview.css": [
+  "app/packages/schematic-authoring/connection-preview.css": [
     [".sheet-connection-flash", "box-shadow", "0 0 0 1px var(--focus-edge-light)"]
   ],
-  "app/checks/constraints.css": [
+  "app/packages/drc/constraints.css": [
     [".cm-colitem.drop-after", "box-shadow", "inset 0 -2px var(--focus)"],
     [".cm-colitem.drop-before", "box-shadow", "inset 0 2px var(--focus)"],
     [".cm-dialog .ui-sheet-grid th.drop-after", "box-shadow", "inset -2px 0 var(--focus)"],
     [".cm-dialog .ui-sheet-grid th.drop-before", "box-shadow", "inset 2px 0 var(--focus)"],
     [".cm-dialog .ui-sheet-grid th.editable", "box-shadow", "inset 0 2px var(--primary)"]
   ],
-  "app/formats/diff-export.js": [
+  "app/packages/history-diff-merge/diff-export.js": [
     ["JS stylesheet / .card", "border", "1px solid #8885"],
     ["JS stylesheet / .card", "border-radius", "6px"],
     ["JS stylesheet / .pair img,.none", "border", "1px solid #8886"],
@@ -52,7 +52,7 @@
     ["JS stylesheet / figcaption", "color", "#777"],
     ["JS stylesheet / th,td", "border-bottom", "1px solid #8884"]
   ],
-  "app/history/diff-view.css": [
+  "app/packages/history-diff-merge/diff-view.css": [
     [".dv-after .dv-caption", "box-shadow", "inset 3px 0 0 var(--success)"],
     [".dv-before .dv-caption", "box-shadow", "inset 3px 0 0 var(--danger)"],
     [".dv-doc[aria-current=\"true\"]", "box-shadow", "inset 2px 0 0 var(--sel-bar)"],
@@ -61,7 +61,7 @@
     [".dv-rev-before", "box-shadow", "inset 3px 0 0 var(--danger)"],
     [".dv-row.is-linked", "box-shadow", "inset -3px 0 0 var(--accent)"]
   ],
-  "app/history/diff.js": [
+  "app/packages/history-diff-merge/diff.js": [
     ["JS stylesheet / .card", "border-radius", "8px"],
     ["JS stylesheet / .sev", "border-radius", "9px"],
     ["JS stylesheet / :root", "--bg", "#fff"],
@@ -80,7 +80,7 @@
     ["JS stylesheet / @media (prefers-color-scheme:dark) / :root", "--muted", "#a3abb3"],
     ["JS stylesheet / figure", "border-radius", "8px"]
   ],
-  "app/checks/drc.js": [
+  "app/packages/drc/drc.js": [
     ["<style> / :root", "--bad", "#b42318"],
     ["<style> / :root", "--ink", "#1d2125"],
     ["<style> / :root", "--line", "#d6dadf"],
@@ -94,23 +94,23 @@
     ["<style> / @media (prefers-color-scheme:dark) / :root", "--paper", "#1f1f1f"],
     ["<style> / @media (prefers-color-scheme:dark) / :root", "--soft", "#2b2b2b"]
   ],
-  "app/schematic/eco.css": [
+  "app/packages/eco-netlist/eco.css": [
     [".eco-row.is-conflict td:first-child", "box-shadow", "inset 2px 0 0 var(--warning)"],
     [".eco-row.is-focus td:first-child", "box-shadow", "inset 2px 0 0 var(--accent)"]
   ],
-  "app/checks/erc.css": [
+  "app/packages/erc/erc.css": [
     [":root[data-focus-nav=keys] .msg-grid:focus-visible", "box-shadow", "inset 0 0 0 1px var(--focus)"]
   ],
   "app/shell/extension-host/extensions.css": [
     [".script-editor:focus-within", "box-shadow", "inset 0 0 0 1px var(--focus)"]
   ],
-  "app/checks/insights.css": [
+  "app/packages/insights/insights.css": [
     [".insight-mark", "border-radius", "1px"]
   ],
-  "app/library/library-panel.css": [
+  "app/packages/library/library-panel.css": [
     [":root[data-focus-nav=keys] .fe-canvas:focus-visible", "box-shadow", "inset 0 0 0 2px var(--accent)"]
   ],
-  "app/notebook/math-editor.css": [
+  "app/packages/notebook-authoring/math-editor.css": [
     [".math-source-area, .math-live-preview", "border-radius", "6px"],
     [".math-source-mark mark", "border-radius", "1px"]
   ],
@@ -126,20 +126,20 @@
   "app/shell/project-io-staging/output-jobs.js": [
     ["<style> / th,td", "border-bottom", "1px solid #8884"]
   ],
-  "app/project/revisions.css": [
+  "app/packages/history-diff-merge/revisions.css": [
     [":root[data-focus-nav=keys] .revisions-pick-list:focus-visible", "box-shadow", "0 0 0 2px var(--focus)"],
     [":root[data-focus-nav=keys] .revisions-table tbody tr:focus-visible", "box-shadow", "inset 2px 0 0 var(--focus)"]
   ],
-  "app/notebook/rich-text-editor.css": [
+  "app/packages/notebook-authoring/rich-text-editor.css": [
     [".rn-editor", "border-radius", "2px"]
   ],
-  "app/notebook/sheet-widgets.css": [
+  "app/packages/widgets/sheet-widgets.css": [
     [".sw-body fieldset", "border-radius", "5px"]
   ],
   "app/shell/navigation/split-view.css": [
     [".pane-caption i", "border-radius", "50%"]
   ],
-  "app/pcb/stackup.css": [
+  "app/packages/pcb-stackup/stackup.css": [
     [".stk-x-air", "fill", "#3f6b4a"],
     [".stk-x-diel", "fill", "#3f6b4a"],
     [".stk-x-mask", "fill", "#2f5f8a"],
@@ -155,7 +155,7 @@
   "app/style.css": [
     [".layer-dot", "box-shadow", "inset 0 0 0 1px var(--swatch-edge)"]
   ],
-  "app/library/symbol-wizard.css": [
+  "app/packages/library/symbol-wizard.css": [
     [".sw-grid tr.sw-error td:first-child", "box-shadow", "inset 3px 0 0 var(--error)"]
   ],
   "app/shell/prefs-theme-i18n/theme-ui.css": [
@@ -169,7 +169,7 @@
     [".thp-swatch", "border-radius", "50%"],
     [".thp-swatch:has(input:checked)", "box-shadow", "0 0 0 2px var(--ink)"]
   ],
-  "app/pcb/timing-vision.css": [
+  "app/packages/pcb-routing/timing-vision.css": [
     [".timing-hud-band", "background", "#2fbf7166"],
     [".timing-hud-band", "border-left", "1px solid #2fbf71"],
     [".timing-hud-band", "border-right", "1px solid #2fbf71"],
@@ -183,16 +183,16 @@
     [".touch-loupe", "border-radius", "50%"],
     [".touch-loupe i", "border-radius", "50%"]
   ],
-  "app/project/variants.css": [],
-  "app/pcb/viastack.css": [],
-  "app/canvas/view3d.css": [
+  "app/packages/editor-tools/variants.css": [],
+  "app/packages/pcb-stackup/viastack.css": [],
+  "app/packages/view3d/view3d.css": [
     [":root[data-focus-nav=keys] .v3d-canvas:focus-visible", "box-shadow", "inset 0 0 0 2px var(--focus)"]
   ],
-  "app/editor/vscode-theme.js": [
+  "app/packages/onboarding-compat/vscode-theme.js": [
     ["JS stylesheet / .vsc-pick[aria-pressed=true]", "box-shadow", "inset 0 -2px 0 var(--accent)"],
     ["JS stylesheet / .vsc-sw i", "border", "1px solid var(--swatch-line,#8888)"]
   ],
-  "app/editor/welcome.css": [
+  "app/packages/onboarding-compat/welcome.css": [
     [".wl-dot", "border-radius", "50%"],
     [".wl-mock-bar i", "border-radius", "2px"],
     [".wl-mock-pad", "border-radius", "2px"],

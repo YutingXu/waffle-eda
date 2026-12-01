@@ -22,7 +22,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = os.path.join(ROOT, "app")
 OUT = os.path.join(ROOT, "docs", "shortcuts.md")
 OUT_MODERN = os.path.join(ROOT, "docs", "keymap-modern-mac.md")
-EXTRA_MODULES = ["shell/commands-keymap/keymap-presets.js", "shell/commands-keymap/keymap-editor.js", "lazy.js", "shell/prefs-theme-i18n/theme.js", "shell/prefs-theme-i18n/prefs.js", "schematic/multichannel.js", "pcb/rooms.js", "library/library-panel.js", "pcb/bus-route.js", "pcb/route-suggest.js"]
+EXTRA_MODULES = ["shell/commands-keymap/keymap-presets.js", "shell/commands-keymap/keymap-editor.js", "lazy.js", "shell/prefs-theme-i18n/theme.js", "shell/prefs-theme-i18n/prefs.js", "packages/schematic-authoring/multichannel.js", "packages/pcb-editing/rooms.js", "packages/library/library-panel.js", "packages/pcb-routing/bus-route.js", "packages/pcb-routing/route-suggest.js"]
 
 HARNESS = r"""
 var APP = %(app)s, EXTRA = %(extra)s, FIXTURE = %(fixture)s;

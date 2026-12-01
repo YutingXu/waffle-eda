@@ -283,7 +283,7 @@ require("../../app/kernel/transactions/undo-store.js");
 }
 
 // An enabled ratsnest has no lines on unassigned copper. The inspector must still find real contacts.
-require("../../app/checks/connectivity.js");
+require("../../app/packages/connectivity/connectivity.js");
 const physical = WaffleConnectivity;
 let inspections = 0;
 globalThis.WaffleConnectivity = {...physical, inspect(...args) { inspections++; return physical.inspect(...args); }};
@@ -334,7 +334,7 @@ try {
 
 // The layer order drives retained 2D repaints and GPU compositing. Pin the
 // first visible encounter for tied ranks and compare it with full drawing.
-require("../../app/pcb/pcb-pours.js");
+require("../../app/packages/pcb-pours/pcb-pours.js");
 require("../../app/shell/canvas-host/canvas-board-batches.js");
 {
   const previousPath = globalThis.Path2D;

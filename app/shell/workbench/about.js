@@ -27,14 +27,14 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.`;
   const THIRD_PARTY = [
-    ["Mozilla PDF.js", "6.5.438", "Apache License 2.0", "app/vendor/pdfjs/LICENSE"],
+    ["Mozilla PDF.js", "6.5.438", "Apache License 2.0", "app/packages/datasheets/pdfjs/LICENSE"],
     ["SheetJS js-cfb", "1.2.2", "Apache License 2.0", "app/shared/encoding-crypto/vendor/CFB-LICENSE"],
     ["zip.js DEFLATE encoder", "2.7.73", "BSD 3-Clause", "app/shared/encoding-crypto/vendor/ZIPJS-DEFLATE-LICENSE"],
     ["Newstroke (KiCad PCB lettering subset)", "", "CC0 1.0 Universal", "app/shared/geometry-graphics/vendor/KICAD-NEWSTROKE-CC0.txt"],
-    ["Karla (notebook sans)", "2.004", "SIL Open Font License 1.1", "app/vendor/notebook-fonts/karla-OFL.txt"],
-    ["Neuton (notebook serif)", "1.560", "SIL Open Font License 1.1", "app/vendor/notebook-fonts/neuton-OFL.txt"],
-    ["Cutive Mono (notebook monospace)", "1.110", "SIL Open Font License 1.1", "app/vendor/notebook-fonts/cutivemono-OFL.txt"],
-    ["Kalam (notebook handwriting)", "2.001", "SIL Open Font License 1.1", "app/vendor/notebook-fonts/kalam-OFL.txt"],
+    ["Karla (notebook sans)", "2.004", "SIL Open Font License 1.1", "app/packages/notebook-authoring/notebook-fonts/karla-OFL.txt"],
+    ["Neuton (notebook serif)", "1.560", "SIL Open Font License 1.1", "app/packages/notebook-authoring/notebook-fonts/neuton-OFL.txt"],
+    ["Cutive Mono (notebook monospace)", "1.110", "SIL Open Font License 1.1", "app/packages/notebook-authoring/notebook-fonts/cutivemono-OFL.txt"],
+    ["Kalam (notebook handwriting)", "2.001", "SIL Open Font License 1.1", "app/packages/notebook-authoring/notebook-fonts/kalam-OFL.txt"],
     ["DejaVu Sans (subset, embedded in PDF output)", "2.35", "Bitstream Vera Fonts license; DejaVu changes public domain", "app/shared/pdf-fonts/vendor/DEJAVU-LICENSE"]
   ];
   const DISCLAIMER = [

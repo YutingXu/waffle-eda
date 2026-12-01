@@ -1,5 +1,5 @@
 "use strict";
-// Signals panel (app/editor/signals-panel.js): the headless view model (signals with legs, nets and crossed parts,
+// Signals panel (app/packages/editor-tools/signals-panel.js): the headless view model (signals with legs, nets and crossed parts,
 // tags, suggestions, issues; filtering) and the actions behind the toolbar, each one store edit: declare,
 // make differential, flip, tag, rename, split at a part, merge, remove, accept / decline a suggestion and
 // detach a schematic directive.

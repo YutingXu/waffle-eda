@@ -22,7 +22,7 @@ const findEngine = [
 
 async function search(page, cdp) {
   const intentProject = "worker-intent-project";
-  await rendererSourceProbes(cdp, "checks/net-intent-index.js", ["sheetFacts", "findRegulators"], intentProject);
+  await rendererSourceProbes(cdp, "packages/insights/net-intent-index.js", ["sheetFacts", "findRegulators"], intentProject);
   await page.addScriptTag({path:path.resolve(__dirname, "../schematic/sch-bench-project.js")});
   const {refs, revision, stats, intentDoc, jobsBeforeOpen} = await page.evaluate(async intentProject => {
     const h = WaffleNavHost;

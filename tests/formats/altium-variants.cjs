@@ -16,7 +16,7 @@ for (const name of [
   "variants", "zip", "bom", "sch-curves", "schematic-output", "altium-export",
   "polygon-pour", "format-2-codec", "format-2-units", "format-2-values", "format-2-model",
   "translator-table", "translator-registry", "translator-provenance", "translator-adapters", "translators",
-  "workers/import-worker-client"
+  "packages/translator-worker/import-worker-client"
 ]) require(appFile(name + ".js"));
 
 const A = Waffle, V = WaffleVariants, B = WaffleBOM, T = WaffleTranslators, X = WaffleAltiumExport;

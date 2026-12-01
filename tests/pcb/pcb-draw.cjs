@@ -1,5 +1,5 @@
 "use strict";
-// PCB place and draw tools (app/pcb/pcb-draw.js): item plans for pads, fills, regions, keep-outs,
+// PCB place and draw tools (app/packages/pcb-editing/pcb-draw.js): item plans for pads, fills, regions, keep-outs,
 // lines, arcs and dimensions; arc geometry; live and associative dimensions with export
 // primitives; Measure Primitives / Selected; keep-out violations and keep-outs as obstacles in
 // the router, autorouter and polygon pour; polygon vertex edits; key bindings and lazy loading.
@@ -244,7 +244,7 @@ const board = () => { const p = WaffleParts.example(); return {p, d: p.documents
     assert.deepEqual(WaffleLazy.forAction(a, "pcb"), needed, a + " loads its modules");
   }
   assert.deepEqual(WaffleLazy.forAction("pcb-pad", "schematic"), ["WafflePCBDraw"], "a schematic action switches to the board after loading");
-  assert.ok(WaffleLazy.files().includes("pcb/pcb-draw.js"));
+  assert.ok(WaffleLazy.files().includes("packages/pcb-editing/pcb-draw.js"));
 }
 
 // ---------------------------------------------------------------- review fixes

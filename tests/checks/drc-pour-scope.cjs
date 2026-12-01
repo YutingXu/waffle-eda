@@ -1,5 +1,5 @@
 "use strict";
-// A refill re-runs only the checks that read poured copper (app/checks/drc-view.js online): with a Polygon Connect rule in the rule set, a pour-only change used to
+// A refill re-runs only the checks that read poured copper (app/packages/drc/drc-view.js online): with a Polygon Connect rule in the rule set, a pour-only change used to
 // make online DRC re-run every check on the board (its copper dependency is the whole pours list). Now
 // only Polygon Connect, Return Path and Creepage Distance run again, and the result equals a full check.
 // Run: scripts/test-jsc.sh drc-pour-scope   (or node tests/checks/drc-pour-scope.cjs)

@@ -2,7 +2,7 @@
 // Design rule sets: starter sets from fab profiles, save/activate, JSON export and
 // import with a schema check, set names in DRC reports and model validation.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "stackup", "altium-rules", "net-intent", "signals", "rules", "viastack", "fab-presets", "fab-presets/jlcpcb", "fab-profiles", "rule-sets", "connectivity", "drc"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "parts", "stackup", "altium-rules", "net-intent", "signals", "rules", "viastack", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "rule-sets", "connectivity", "drc"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, RS = WaffleRuleSets, R = WaffleRules;
 
 // ---- starter sets ------------------------------------------------------------------------

@@ -4,8 +4,8 @@ const assert = require("node:assert/strict");
 
 // These modules also load in headless tools which supply neither a document nor UI.
 require("../../app/kernel/model/model.js");
-require("../../app/formats/bom.js");
-require("../../app/history/diff-props.js");
+require("../../app/packages/bom/bom.js");
+require("../../app/packages/history-diff-merge/diff-props.js");
 assert.equal(globalThis.document, undefined);
 assert.equal(globalThis.WaffleNavCommon, undefined);
 assert.equal(WaffleBOM.compress(["R1", "R2", "R3"]), "R1-R3");

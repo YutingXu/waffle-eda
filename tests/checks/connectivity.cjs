@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
-require("../../app/kernel/model/model.js");require("../../app/library/parts.js");require("../../app/checks/connectivity.js");
+require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/packages/connectivity/connectivity.js");
 const A=Waffle,C=WaffleConnectivity,defs=new Map();
 const track=(id,net,points,layer="Top",width=.2)=>({id,kind:"track",net,points,layer,width});
 const pad=(id,net,x,y,w=1,h=w,angle=0,shape="round",layer="Top",drill=0)=>({id,kind:"pad",number:"1",net,x,y,w,h,angle,shape,layer,drill});
@@ -19,7 +19,7 @@ const once=(r,name)=>r.nets.find(n=>n.name===name);
 }
 {
   // A back-drill removes the land and barrel beyond its stop layer (WaffleViaStack.padOn, as DRC clearance).
-  require("../../app/pcb/stackup.js");require("../../app/pcb/viastack.js");
+  require("../../app/packages/pcb-stackup/stackup.js");require("../../app/packages/pcb-stackup/viastack.js");
   const drilled=via("v","A",0,0,"Top","Bottom",.8,.3);drilled.backdrill={from:"bottom",toLayer:"Inner 1",stubMax:.2};
   const top=track("t","A",[[0,0],[2,0]]),bottom=track("b","A",[[0,0],[-2,0]],"Bottom");
   assert.equal(inspect([drilled,track("x","B",[[0,0],[2,0]],"Bottom")]).shorts.length,0,"no bottom land to short");
@@ -68,7 +68,7 @@ const once=(r,name)=>r.nets.find(n=>n.name===name);
   assert.equal(inspect([bare]).unassigned,1);
   assert.deepEqual(inspect([{...mh,layer:"Top"},across("v","VCC",2.5)]).shorts.map(s=>s.nets),[["GND","VCC"]],"a single-layer unplated land carries its net too");
 }
-require("../../app/checks/rules.js");
+require("../../app/packages/drc/rules.js");
 {
   const fp={id:"FP",footprint:{name:"Bridge",pads:[
     {number:"1",x:-2,y:0,w:1,h:1,shape:"rect",layer:"Top"},
@@ -131,7 +131,7 @@ function ratTree(){
   assert.equal(sparse.airwires.length,799);assert.equal(sparse.stats.candidates,0);assert.ok(sparse.airwires.every(w=>w.distance===3));
 }
 function defaultBoard() {
-  require("../../app/checks/rules.js");
+  require("../../app/packages/drc/rules.js");
   const p=WaffleParts.example(),d=p.documents.find(x=>x.kind==="pcb"),lib=new Map(p.library.map(x=>[x.id,x]));
   const result=C.inspect(d,lib);
   assert.equal(result.nets.length,6);
@@ -168,7 +168,7 @@ separatedLayers();copperContacts();unassignedAndGeometry();ratTree();independent
 console.log("PCB connectivity tests passed: geometry, layer spans, drill holes, physical shorts, pad nets and stable ratsnest.");
 const root=process.argv[process.argv.indexOf("--fixtures")+1];
 if(process.argv.includes("--fixtures")){
-  global.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");require("../../app/formats/pcb-import.js");require("../../app/formats/io.js");
+  global.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");require("../../app/packages/import-export-altium/pcb-import.js");require("../../app/packages/import-export-altium/io.js");
   const result=WaffleIO.read("PDP_V3.PcbDoc",fs.readFileSync(path.join(root,"qfsae-0.PcbDoc")));
   const start=performance.now(),r=C.inspect(result.documents[0],new Map(result.library.map(d=>[d.id,d]))),ms=performance.now()-start;
   assert.equal(r.nets.length,42);assert.equal(r.nets.reduce((s,n)=>s+n.vias,0),53);assert.equal(r.nets.reduce((s,n)=>s+n.missing,0),r.airwires.length);
@@ -192,7 +192,7 @@ if(process.argv.includes("--fixtures")){
   console.log("ok - shorts without airwires equal the full pass's ("+full.shorts.length+" shorts)");
 }
 { // An open stroke whose endpoints lie within CHAIN_TOL (0.01 mm) must remain open (no phantom closing edge).
-  require("../../app/pcb/pcb-draw.js");
+  require("../../app/packages/pcb-editing/pcb-draw.js");
   const cShape={id:"c-open",kind:"graphic",net:"A",layer:"Top",fill:false,closed:false,width:.002,points:[[0,0],[1,0],[1,.009],[0,.009]]};
   const p=pad("c-pad","B",0,.0045,.002,.002);
   assert.equal(inspect([cShape,p]).shorts.length,0,"open C-stroke does not short a pad inside its opening");

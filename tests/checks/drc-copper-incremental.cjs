@@ -1,6 +1,6 @@
 "use strict";
-// Online DRC and pour clearance after a refill, incremental against full (app/checks/drc-view.js
-// online(), app/checks/drc-pours.js session(), app/pcb/pcb-pours.js copperChange()). Seeded random
+// Online DRC and pour clearance after a refill, incremental against full (app/packages/drc/drc-view.js
+// online(), app/packages/drc/drc-pours.js session(), app/packages/pcb-pours/pcb-pours.js copperChange()). Seeded random
 // edit sequences on a netted board with poured polygons (tests/pcb/dense-board.js, two of the pours with
 // a clearance below the rule so their copper has findings) go through the undo store the way the editor
 // makes them: moves, adds, deletes, a paste, net and width changes, edits inside pours and next to their

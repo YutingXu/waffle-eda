@@ -8,7 +8,7 @@ const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const mem = new Map(); globalThis.localStorage ??= {getItem: k => mem.has(k) ? mem.get(k) : null, setItem: (k, v) => mem.set(k, String(v)), removeItem: k => mem.delete(k)};
 for (const m of ["model", "parts", "altium-rules", "rules", "connectivity", "drc", "messages", "erc", "spatial", "stackup", "pcb-pours", "pcb-appearance", "zip", "vectorize", "pcb-text-rich", "pcb-text",
-  "viastack", "board-shape", "rigid-flex", "polygon-pour", "bom", "fab-outputs", "fab-presets", "fab-presets/jlcpcb", "fab-profiles", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel", "output-jobs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "viastack", "board-shape", "rigid-flex", "polygon-pour", "bom", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel", "output-jobs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const {check} = require("./gerber-check.cjs");
 const A = Waffle, F = WaffleFabOutputs, S = WaffleStackup, date = new Date(2026, 10, 18, 10, 30, 0);
 const file = (out, suffix) => out.files.find(f => f.name.endsWith(suffix))?.content;

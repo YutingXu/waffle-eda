@@ -1,5 +1,5 @@
 "use strict";
-// Report printing (app/formats/print-report.js): tables laid out as PDF pages with repeated header rows,
+// Report printing (app/packages/fab-outputs/print-report.js): tables laid out as PDF pages with repeated header rows,
 // fitted and wrapped columns, page numbers and the automatic orientation, and the BOM and Messages
 // reports that use it.
 const assert = require("node:assert/strict");
@@ -100,7 +100,7 @@ const rows = Array.from({length: 240}, (_, i) => [i + 1, "10k", "Thick film resi
 
 // The BOM's printable report and Messages' report go through the same layout.
 {
-  require("../../app/project/variants.js"); require("../../app/schematic/multichannel.js"); require("../../app/formats/bom.js");
+  require("../../app/packages/editor-tools/variants.js"); require("../../app/packages/schematic-authoring/multichannel.js"); require("../../app/packages/bom/bom.js");
   const p = WaffleParts.example(), b = WaffleBOM.report(p, {now: date});
   const spec = WaffleBOM.printable(b);
   assert.equal(spec.name, WaffleBOM.fileName(p.name, "pdf"));

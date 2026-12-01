@@ -1,6 +1,6 @@
 "use strict";
 // The Rust/WebAssembly DRC broad phase (engine/src/pairs.rs, app/engine-core.js gridPairs) against
-// its JS loop: app/checks/rules.js pairs() visits the same pairs in the same order, on random boards and on
+// its JS loop: app/packages/drc/rules.js pairs() visits the same pairs in the same order, on random boards and on
 // hostile input (non-finite and huge coordinates, inverted and empty boxes, features covering the
 // board, hundreds of features in one cell). Then the DRC of the dense boards (every rule type) is
 // identical with and without the module; scripts/test-jsc.sh drc-equivalence checks the corpus digests.

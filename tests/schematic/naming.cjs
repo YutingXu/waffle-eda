@@ -1,5 +1,5 @@
 "use strict";
-// Naming (app/schematic/naming.js): one name in words (DOM-free); then, with LinkeDOM
+// Naming (app/packages/insights/naming.js): one name in words (DOM-free); then, with LinkeDOM
 // under Node, the Naming view (learned cards with Keep / Forget, the two choices, the project's words, never
 // lists and declined suggestions, Try a name), the Signals panel's Signals | Naming tabs and grouped
 // suggestions, and inline completion on a net name field (faint suggestion, Tab takes it, Escape and

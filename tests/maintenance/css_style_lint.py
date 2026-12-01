@@ -163,7 +163,7 @@ def canonical_tokens(path, decl):
             return True
         if decl.prop in SEVERITY_TOKENS and re.fullmatch(THEME_SELECTOR + r" :is\(\.msg-panel,\s*\.erc-options\)", selector):
             return True
-    if path == "app/checks/erc.css" and decl.prop in SEVERITY_TOKENS:
+    if path == "app/packages/erc/erc.css" and decl.prop in SEVERITY_TOKENS:
         return decl.context == (".msg-panel,.erc-options",)
     return path == "app/shell/extension-host/extensions.css" and decl.context == (":root",) and decl.prop in PLOT_TOKENS
 

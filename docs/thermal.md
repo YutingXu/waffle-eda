@@ -136,4 +136,4 @@ The map is a **simple steady-state model**. It shows where heat collects and how
 | same | JavaScriptCore | 0.67 s |
 | A real board (the 48–17 V buck converter, four layers), 117 k nodes | Chrome | 0.48 s |
 
-The conjugate-gradient loop accounts for about 95% of the measured solve time. It runs in JavaScript. [Thermal solver](../app/analysis/thermal.js)
+The conjugate-gradient loop accounts for about 95% of the measured solve time. It runs in JavaScript. [Thermal solver](../app/packages/thermal/thermal.js)

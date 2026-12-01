@@ -10,7 +10,7 @@ const hash = b => createHash("sha256").update(b).digest("hex");
 const td = new TextDecoder(), te = new TextEncoder();
 
 (async () => {
-  const {document,window} = await setup({demo:false,coldScripts:["checks/connectivity.js"]});
+  const {document,window} = await setup({demo:false,coldScripts:["packages/connectivity/connectivity.js"]});
   await WaffleLazy.need(["WaffleFormat2Closure","WaffleAI"]);
   const C = WaffleFormat2, M = WaffleFormat2Model, H = WaffleNavHost;
   const native = WaffleHost, writes = [], reads = [], acknowledgements = [], readGroups = [], closed = [];
@@ -65,7 +65,7 @@ const td = new TextDecoder(), te = new TextEncoder();
       return name === "calculations" ? {run:async task => WaffleCalculationGraph.task(task)} : workerPool.get(name,...args);
     }
   };
-  globalThis.Worker = function(){return startWorker("workers/import-worker.js");};
+  globalThis.Worker = function(){return startWorker("packages/translator-worker/import-worker.js");};
   Object.assign(native,{
     async open() { return [{name:manifest,folderProject:entry}]; },
     finishedOpening(ok) { acknowledgements.push(ok); },

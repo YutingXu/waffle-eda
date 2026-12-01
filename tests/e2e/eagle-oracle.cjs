@@ -2,7 +2,7 @@
 // Independent minimal reader for Eagle XML boards (.brd): the edit flow's oracle for a board saved
 // as Eagle, as kicad-oracle.cjs and altium-oracle.cjs are for theirs.
 //
-// It shares no code with app/formats/import-eagle.js. The XML reader, the placement of a package
+// It shares no code with app/packages/import-export-eagle-easyeda/import-eagle.js. The XML reader, the placement of a package
 // child, the copper layer stack and the restring and elongation rules are the census's own
 // (census-eagle.cjs), so a saved board is read the way the census reads a source. It reads only what
 // the suite compares: pad lands (at the size Eagle manufactures them), copper wires and arcs, vias,

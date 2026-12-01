@@ -5,7 +5,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const {F2,F4} = require("../support/a1-geometry.cjs");
 require("../../app/kernel/model/model.js");
-require("../../app/pcb/pcb-appearance.js");
+require("../../app/packages/pcb-editing/pcb-appearance.js");
 require("../../app/kernel/geometry/resolved-geometry-curves.js");
 
 
@@ -1331,7 +1331,7 @@ console.log("Large sibling pads preserve earlier/later order, unbounded pads, an
 
 // Keep the full pixel result when a band's new footprint is smaller or moves away.
 {
-  require("../../app/pcb/pcb-draw.js");
+  require("../../app/packages/pcb-editing/pcb-draw.js");
   const webKit=vm.createContext({WafflePCBAppearance,WaffleResolvedLand,WaffleSpatial,navigator:{userAgent:"AppleWebKit"}});
   vm.runInContext(gpuCode.replace(sceneExport,"{textLayer, L, render, damage, stats,"),webKit);
   const {textLayer,L}=webKit.WaffleCanvasGPU;
@@ -2984,7 +2984,7 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   sliceVM.btoa = btoa;
   sliceVM.WaffleIdle.idle = run => task(() => run({timeRemaining:()=>6}), time + .25);
   vm.runInContext(fs.readFileSync(appFile("shared/encoding-crypto/base64.js"),"utf8"),sliceVM);
-  vm.runInContext(fs.readFileSync(appFile("pcb/pcb-pours.js"),"utf8"),sliceVM);
+  vm.runInContext(fs.readFileSync(appFile("packages/pcb-pours/pcb-pours.js"),"utf8"),sliceVM);
   const pours = sliceVM.WafflePCBPours;
   // A ring of its own per case: the pour engine builds a level at once for runs another region already has it for.
   const ringOf = r => Array.from({length:1800},(_,n)=>[r*Math.cos(n*Math.PI/900),r*Math.sin(n*Math.PI/900)]);

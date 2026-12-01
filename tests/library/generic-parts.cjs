@@ -1,5 +1,5 @@
 "use strict";
-// Generic parts (app/library/generic-parts.js) and parametric connectors (app/library/connector-gen.js):
+// Generic parts (app/packages/library/generic-parts.js) and parametric connectors (app/packages/library/connector-gen.js):
 // 1. engineering-notation values and E-series hints;
 // 2. footprint and IPC goldens for representative packages (tests/goldens/generic-parts.json);
 // 3. deterministic definitions, shared per package, and identical Gerber / BOM / pick-and-place
@@ -90,7 +90,7 @@ const fpSummary = fp => JSON.parse(JSON.stringify({name: fp.name, height: fp.hei
     assert.equal(d.symbol.pins.length, c.rows === undefined ? (c.type === "box" ? 2 : 1) * c.cols : c.rows * c.cols);
   }
   // Generated silk clears every built-in fab preset's minimum line (DFM "Small silkscreen").
-  require("../../app/formats/fab-presets.js"); require("../../app/fab-presets/jlcpcb.js"); require("../../app/formats/fab-profiles.js");
+  require("../../app/packages/fab-outputs/fab-presets.js"); require("../../app/packages/fab-outputs/presets/jlcpcb.js"); require("../../app/packages/fab-outputs/fab-profiles.js");
   for (const f of WaffleFabProfiles.list().filter(f => f.builtin)) assert.ok(GP.SILK_W >= (f.silkWidth || 0), "silk width vs " + f.id);
   // silkWidth: raised from 0.12 to 0.18 mm on 2026-11-19 so new boards pass DFM on JLCPCB (0.153) and
   // Eurocircuits class 6 (0.17); the pad, courtyard and IPC goldens did not change.
@@ -293,7 +293,7 @@ function board() {
 }
 // ------------------------------------------------------------ placement: the definition only stays when a part uses it
 {
-  require("../../app/library/generic-parts-ui.js");
+  require("../../app/packages/library/generic-parts-ui.js");
   const sheet = A.sheet("schematic", "Sheet 1"), p = {format: "atrium", version: 1, name: "Place", units: "mm", library: [], documents: [sheet]};
   let tool = "select";
   const host = {project: () => p, doc: () => sheet, derive(fn) { fn(); }, info() {}, tool: () => tool, selectDocument() {}, placeDef() { tool = "place"; return true; }};
@@ -313,7 +313,7 @@ function board() {
 }
 // ------------------------------------------------------------ polarity marks and library health of every generator output
 {
-  require("../../app/library/library-store.js");
+  require("../../app/packages/library/library-store.js");
   const S = WaffleLibraryStore;
   // A polarised part's silk marks pad 1: mirroring the silk across the axis between pads 1 and 2 must not give it back.
   // The 0603 LED named pin 1 K with both ends drawn alike; tantalum chips (pin 1 +) had no mark either.

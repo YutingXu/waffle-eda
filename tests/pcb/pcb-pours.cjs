@@ -123,7 +123,7 @@ console.log("PASS stored island and hole geometry, rendering, visibility, viewpo
 {
   // An imported board first visited after the undo store was initialized. Adopting its
   // stored artwork precedes the next user edit, even when that edit is on another sheet.
-  require("../../app/pcb/polygon-pour.js"); require("../../app/kernel/transactions/undo-store.js");
+  require("../../app/packages/pcb-pours/polygon-pour.js"); require("../../app/kernel/transactions/undo-store.js");
   const board = imported(raw), sheet = Waffle.sheet("schematic", "Sheet");
   const label = {id: "note", kind: "label", x: 2, y: 3, text: "Before"};
   sheet.items.push(label);

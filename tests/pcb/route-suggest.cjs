@@ -1,5 +1,5 @@
 "use strict";
-// Route Suggestions (app/route-suggest*.js, app/pcb/route-habits.js): legality on fixtures, Tab accept as
+// Route Suggestions (app/route-suggest*.js, app/packages/pcb-routing/route-habits.js): legality on fixtures, Tab accept as
 // one undo step, cycling and partial accept, habits changing suggestions within the rules, reset,
 // the Tab key policy in the keymap, and the router's all-layer holes and edges.
 // The evaluation against human routing is tests/pcb/route-suggest-eval.cjs (thresholds there).
@@ -8,7 +8,7 @@ const fs = require("node:fs"), path = require("node:path");
 globalThis.CFB ??= (() => { try { return require("../../app/shared/encoding-crypto/vendor/cfb.min.js"); } catch { return undefined; } })();
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "viastack", "pcb-pours", "import-link", "connectivity", "net-ties", "rules", "router", "keymap"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 for (const f of ["sexpr", "altium-rules", "source-file", "sch-import", "pcb-import", "io"]) { try { require(require("../support/app-source-paths.cjs").appFile(f + ".js")); } catch { /* importer optional */ } }
-require("../../app/pcb/route-suggest-engine.js"); require("../../app/pcb/route-habits.js"); require("../../app/pcb/route-suggest.js");
+require("../../app/packages/pcb-routing/route-suggest-engine.js"); require("../../app/packages/pcb-routing/route-habits.js"); require("../../app/packages/pcb-routing/route-suggest.js");
 require("../../app/shell/problems-diagnostics/diagnostics.js");
 require("./autorouter-bench-boards.js");
 const H = require("./autorouter.cjs");

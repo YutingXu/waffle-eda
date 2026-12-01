@@ -122,15 +122,15 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `blocks` | Layout Blocks… | project | interactive only: layout block library dialog; block placement is scripted with run_script (WaffleAPI). |
 | `board-dimensions` | Edit Dimensions… | design | `set_board_outline` |
 | `board-edit-vertices` | Edit Outline Vertices | design | `set_board_outline` |
-| `board-properties` |  | editor/altium-keys.js registerAction | interactive only: opens the Properties panel on a double-clicked object; headless edits use run_command. |
+| `board-properties` |  | packages/onboarding-compat/altium-keys.js registerAction | interactive only: opens the Properties panel on a double-clicked object; headless edits use run_command. |
 | `board-shape` | Define from Selected Objects… | design | `set_board_outline` |
 | `board-wizard` | Board Wizard… | design | `set_board_outline` |
 | `bom` | Bill of Materials… | reports | `generate_bom` |
-| `bus-neck` | Bus routing: neck down / spread out | pcb/bus-route.js | interactive only: a key inside a live bus-routing session; route_bus neck-down is part of its route. |
-| `bus-reroute` | Re-route bus | pcb/bus-route.js | `route_bus` |
-| `bus-reverse` | Bus routing: reverse the member order | pcb/bus-route.js | interactive only: a key inside a live bus-routing session; route_bus takes order. |
+| `bus-neck` | Bus routing: neck down / spread out | packages/pcb-routing/bus-route.js | interactive only: a key inside a live bus-routing session; route_bus neck-down is part of its route. |
+| `bus-reroute` | Re-route bus | packages/pcb-routing/bus-route.js | `route_bus` |
+| `bus-reverse` | Bus routing: reverse the member order | packages/pcb-routing/bus-route.js | interactive only: a key inside a live bus-routing session; route_bus takes order. |
 | `bus-tune-group` | Tune Bus Group | route | `run_command` `length_tune` |
-| `bus-via-pattern` | Bus routing: cycle via array pattern (in-line, staggered) | pcb/bus-route.js | interactive only: a key inside a live bus-routing session; route_bus takes via_pattern and layer_changes[].pattern. |
+| `bus-via-pattern` | Bus routing: cycle via array pattern (in-line, staggered) | packages/pcb-routing/bus-route.js | interactive only: a key inside a live bus-routing session; route_bus takes via_pattern and layer_changes[].pattern. |
 | `calculators` | Calculators | tools, window | `calculate` |
 | `camera-pan-` |  | shell/canvas-host/camera.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region. |
 | `camera-pan-down` | Pan view down | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region. |
@@ -171,7 +171,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `check-updates` | Check for Updates… | help | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `clipboard-panel` | Clipboard | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The clipboard history is per-user editor state, never in the project; headless copies use duplicate. |
 | `clipboard-picker` | Clipboard History… | edit | interactive only: pastes an earlier copy from the per-user clipboard history; covered by duplicate and add_items. |
-| `close` |  | checks/insights-ui.js button | interactive only: closes the Insights card open over the canvas (app/checks/insights-ui.js). view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `close` |  | packages/insights/insights-ui.js button | interactive only: closes the Insights card open over the canvas (app/packages/insights/insights-ui.js). view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `close-document` | Close Document | window | interactive only: navigation between documents; headless tools take document_id. Closing hides the tab; the document stays in the project. |
 | `close-project` | Close Project | file | interactive only: the server binds one saved project (--project) for its lifetime; projects are closed in the editor. |
 | `collab-ask` | Ask to Edit Document | project | interactive only: Asks the peer who holds the active document’s lock for permission to edit. |
@@ -204,7 +204,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `cut` | Cut | edit | interactive only: system clipboard; covered by duplicate and delete_items. |
 | `delete` | Delete | edit | `delete_items` |
 | `delete-net-copper` | Net | route | `delete_items` |
-| `delete-pick` | Delete objects by clicking | editor/altium-keys.js registerAction | `delete_items` |
+| `delete-pick` | Delete objects by clicking | packages/onboarding-compat/altium-keys.js registerAction | `delete_items` |
 | `deselect` | Deselect all | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `design-query-panel` | Query | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Run Design Query searches, counts, saved groups and rule applicability via run_command butter.query.*. |
 | `designators-follow` | Designators Follow Moved Parts | tools | interactive only: per-user editor preference stored in the browser; no design change. |
@@ -212,7 +212,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `dfa-live` | Live DFA Spacing Check | tools | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Spacing checks run with run_drc. |
 | `dfm-check` | DFM Check | tools | `dfm_check` |
 | `diff-compare` | Compare… | project | `diff_designs` |
-| `diff-compare-with` | Compare with… | history/diff-view.js registerAction | `diff_designs` |
+| `diff-compare-with` | Compare with… | packages/history-diff-merge/diff-view.js registerAction | `diff_designs` |
 | `diffpair-gloss` | Smooth Pair Transitions | route | `run_command` `diffpair_gloss` |
 | `diffpair-retrace` | Retrace Differential Pair… | route | `run_command` `diffpair_retrace` |
 | `discard-import-data` | Discard Import Data… | project | interactive only: prompts for a retained source to discard from the current editor session and its Waffle folder. |
@@ -229,7 +229,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `doc-tab-7` | Go to document tab 7 | shell/commands-keymap/keymap-presets.js | interactive only: navigation between documents; headless tools take document_id. |
 | `doc-tab-8` | Go to document tab 8 | shell/commands-keymap/keymap-presets.js | interactive only: navigation between documents; headless tools take document_id. |
 | `doc-tab-9` | Go to the last document tab | shell/commands-keymap/keymap-presets.js | interactive only: navigation between documents; headless tools take document_id. |
-| `drag-object` | Drag object | editor/altium-keys.js registerAction | `move_component` |
+| `drag-object` | Drag object | packages/onboarding-compat/altium-keys.js registerAction | `move_component` |
 | `drag-reroute-toggle` | Re-Route on Component Drag | route | interactive only: per-user editor preference stored in the browser; no design change. |
 | `drawing-break` | Break Lines | place | `edit_drawing` |
 | `drawing-callout` | Note callout | toolbar, place | `edit_drawing` |
@@ -263,8 +263,8 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `eco-reverse` | Update Schematics from PCB… | design | `update_pcb` |
 | `erc` | Project Options (Error Reporting)… | project | `run_erc` |
 | `escape` | Cancel / end current stage | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
-| `escape-cancel` | Cancel the current command | editor/command-bar.js registerAction | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
-| `escape-done` | Done (end the current command) | editor/command-bar.js registerAction | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
+| `escape-cancel` | Cancel the current command | packages/editor-tools/command-bar.js registerAction | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
+| `escape-done` | Done (end the current command) | packages/editor-tools/command-bar.js registerAction | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `export` | Export Design… | file | `export_kicad` |
 | `export-altium` | Altium Project (ASCII, Preview)… | file | `export_altium` |
 | `export-dxf` | DXF… | file | `run_command` `export_dxf` |
@@ -336,11 +336,11 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `grid-next` | Next Snap Grid | view | `run_command` `set_grid` |
 | `grid-picker` | Choose Snap Grid… | view, toolbar | `run_command` `set_grid` |
 | `hdi-setup` | HDI Via Setup… | design | `run_command` `hdi_setup` |
-| `highlight-filter-clear` |  | editor/altium-keys.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). A filter mask and net highlight are editor view state. |
+| `highlight-filter-clear` |  | packages/onboarding-compat/altium-keys.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). A filter mask and net highlight are editor view state. |
 | `highlight-net` | Highlight net | shell/workbench/context-menu.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). render highlight draws a net. |
-| `history` | History | history/history-entry.js button | interactive only: Combines the open design, undo steps and local snapshots with Git commits. Headless project_history reads the committed history. |
+| `history` | History | packages/history-diff-merge/history-entry.js button | interactive only: Combines the open design, undo steps and local snapshots with Git commits. Headless project_history reads the committed history. |
 | `history-panel` | History | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The undo history and local history are editor session state, never in the project; headless revisions use compare_git_head. |
-| `history-working` |  | history/history-entry.js registerAction | interactive only: Opens the working design and its unsaved edits and undo steps. Headless compare_git_head compares the saved design to Git HEAD. |
+| `history-working` |  | packages/history-diff-merge/history-entry.js registerAction | interactive only: Opens the working design and its unsaved edits and undo steps. Headless compare_git_head compares the saved design to Git HEAD. |
 | `hud` | Heads-Up Display | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `import-altium` | Altium Project / Document… | file | `import_design` |
 | `import-dxf` | DXF… | file | `set_board_outline` |
@@ -368,10 +368,10 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `lasso-select` | Lasso Select | edit | `run_command` `select` |
 | `layer-controls` | Layer Controls | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `layer-mode` | Cycle Single-Layer Mode | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `layer-next` | Next layer | editor/altium-keys.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The current layer is editor state; headless tools take a layer. |
-| `layer-prev` | Previous layer | editor/altium-keys.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The current layer is editor state; headless tools take a layer. |
+| `layer-next` | Next layer | packages/onboarding-compat/altium-keys.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The current layer is editor state; headless tools take a layer. |
+| `layer-prev` | Previous layer | packages/onboarding-compat/altium-keys.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The current layer is editor state; headless tools take a layer. |
 | `layer-sets` | Layer Sets… | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Layer visibility is view state; render takes layers. |
-| `layer-signal-next` | Next signal layer | editor/altium-keys.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The current layer is editor state; headless tools take a layer. |
+| `layer-signal-next` | Next signal layer | packages/onboarding-compat/altium-keys.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The current layer is editor state; headless tools take a layer. |
 | `layout-auto` | Switch by Document Kind | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `layout-default` | Default | toolbar | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `layout-manage` | Manage… | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
@@ -411,14 +411,14 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `minimap` | Minimap | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). The camera, saved views and history are per-user view state; render takes a region. |
 | `mirror-x` | Mirror Horizontally | edit | `run_command` `mirror` |
 | `mirror-y` | Mirror Vertically | edit | `run_command` `mirror` |
-| `move-corner-mode` | Corner mode while moving | schematic/altium-tools.js registerAction | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
+| `move-corner-mode` | Corner mode while moving | packages/schematic-authoring/altium-tools.js registerAction | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `move-object` | Move object | shell/commands-keymap/keymap.js | `move_component` |
 | `move-panel` | Move Panel… | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `move-properties` | Properties of the moving object | schematic/altium-tools.js registerAction | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
-| `move-selection` | Move selection | editor/altium-keys.js registerAction | `move_component` |
+| `move-properties` | Properties of the moving object | packages/schematic-authoring/altium-tools.js registerAction | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
+| `move-selection` | Move selection | packages/onboarding-compat/altium-keys.js registerAction | `move_component` |
 | `multichannel` | Multichannel… | project | `replicate_layout` |
 | `navigator-panel` | Navigator | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Navigator: list_nets, list_components and query. |
-| `net-click` |  | editor/altium-keys.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). render highlight draws a net. |
+| `net-click` |  | packages/onboarding-compat/altium-keys.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). render highlight draws a net. |
 | `net-colours` | Net Colour Override | view | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `net-properties` | Net properties | shell/workbench/context-menu.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Nets: list_nets. |
 | `netlist-view` | Netlist | design | `read_netlist` |
@@ -468,7 +468,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `prefix-cancel` |  | shell/workbench/editor.js executeKey | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `print` | Print… | file | `export_pdf` |
 | `project-history` | Project History | project | `project_history` |
-| `query-clear` | Clear filter and net highlight | checks/query.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). A filter mask is editor view state; query returns the matches. |
+| `query-clear` | Clear filter and net highlight | packages/query/query.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). A filter mask is editor view state; query returns the matches. |
 | `query-panel` | Filter | window | `run_command` `query` |
 | `quick-open` | Quick open (documents and recent files)… | shell/commands-keymap/keymap.js | interactive only: navigation between documents; headless tools take document_id. Quick open searches documents, recent files and components; headless tools take document_id and list parts (list_components, find_parts). |
 | `quick-place` | Quick Place Component… | place | `place_part` |
@@ -507,20 +507,20 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `route-layer-next` | Next routing layer | shell/commands-keymap/keymap.js | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
 | `route-layer-prev` | Previous routing layer | shell/commands-keymap/keymap.js | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
 | `route-mode` | Cycle 90°, 45° and free-angle modes | shell/commands-keymap/keymap.js | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
-| `route-suggest-accept` | Accept route suggestion | pcb/route-suggest.js registerAction | `suggest_route` |
-| `route-suggest-dismiss` | Dismiss route suggestion | pcb/route-suggest.js registerAction | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
-| `route-suggest-next` | Next route suggestion | pcb/route-suggest.js registerAction | `suggest_route` |
-| `route-suggest-prev` | Previous route suggestion | pcb/route-suggest.js registerAction | `suggest_route` |
+| `route-suggest-accept` | Accept route suggestion | packages/pcb-routing/route-suggest.js registerAction | `suggest_route` |
+| `route-suggest-dismiss` | Dismiss route suggestion | packages/pcb-routing/route-suggest.js registerAction | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
+| `route-suggest-next` | Next route suggestion | packages/pcb-routing/route-suggest.js registerAction | `suggest_route` |
+| `route-suggest-prev` | Previous route suggestion | packages/pcb-routing/route-suggest.js registerAction | `suggest_route` |
 | `route-suggest-toggle` | Route Suggestions | route | interactive only: per-user editor preference stored in the browser; no design change. |
-| `route-suggest-word` | Accept route suggestion to the next bend or via | pcb/route-suggest.js registerAction | `suggest_route` |
+| `route-suggest-word` | Accept route suggestion to the next bend or via | packages/pcb-routing/route-suggest.js registerAction | `suggest_route` |
 | `route-tabs` | T Tabs | route | `run_command` `route_tabs` |
 | `route-tabs-trapezoid` | Trapezoid Tabs | route | `run_command` `route_tabs` |
 | `route-transition` | Cycle width/gap transitions (mitered, rounded, step) | shell/commands-keymap/keymap.js | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
 | `route-via` | Add via while routing | shell/commands-keymap/keymap.js | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
-| `route-via-pick` | Choose via size… | editor/altium-keys.js registerAction | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
+| `route-via-pick` | Choose via size… | packages/onboarding-compat/altium-keys.js registerAction | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
 | `route-via-size` | Next via size | shell/commands-keymap/keymap.js | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
 | `route-width` | Next track width | shell/commands-keymap/keymap.js | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
-| `route-width-pick` | Choose track width… | editor/altium-keys.js registerAction | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
+| `route-width-pick` | Choose track width… | packages/onboarding-compat/altium-keys.js registerAction | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
 | `rubber-stamp` | Rubber Stamp | edit | `run_command` `duplicate` |
 | `rule-sets` | Rule Sets… | design | `run_command` `activate_rule_set` |
 | `rules` | Rules… | design | `propose_rule_change` |
@@ -559,14 +559,14 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `select-all` | All | edit | `run_command` `select` |
 | `select-at-pointer` | Select at cursor | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `select-connection` | Connection | edit | `run_command` `select` |
-| `select-inside` | Select inside area | editor/altium-keys.js registerAction | `run_command` `select` |
+| `select-inside` | Select inside area | packages/onboarding-compat/altium-keys.js registerAction | `run_command` `select` |
 | `select-net` | Net | edit | `run_command` `select` |
-| `select-net-pick` |  | editor/altium-keys.js registerAction | `run_command` `select` |
-| `select-outside` | Select outside area | editor/altium-keys.js registerAction | `run_command` `select` |
+| `select-net-pick` |  | packages/onboarding-compat/altium-keys.js registerAction | `run_command` `select` |
+| `select-outside` | Select outside area | packages/onboarding-compat/altium-keys.js registerAction | `run_command` `select` |
 | `select-physical` | Physical Connection | edit | `run_command` `select` |
 | `select-touching` | Touching Line | edit | `run_command` `select` |
 | `selection-memory` | Selection Memory | window | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
-| `selmem-add-` |  | editor/selection-memory.js registerAction | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
+| `selmem-add-` |  | packages/editor-tools/selection-memory.js registerAction | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `selmem-add-1` | Add selection to memory 1 | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `selmem-add-2` | Add selection to memory 2 | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `selmem-add-3` | Add selection to memory 3 | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
@@ -576,7 +576,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `selmem-add-7` | Add selection to memory 7 | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `selmem-add-8` | Add selection to memory 8 | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `selmem-add-9` | Add selection to memory 9 | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
-| `selmem-recall-` |  | editor/selection-memory.js registerAction | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
+| `selmem-recall-` |  | packages/editor-tools/selection-memory.js registerAction | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `selmem-recall-1` | Recall selection memory 1 (twice: fly to it) | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `selmem-recall-2` | Recall selection memory 2 (twice: fly to it) | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `selmem-recall-3` | Recall selection memory 3 (twice: fly to it) | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
@@ -586,7 +586,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `selmem-recall-7` | Recall selection memory 7 (twice: fly to it) | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `selmem-recall-8` | Recall selection memory 8 (twice: fly to it) | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `selmem-recall-9` | Recall selection memory 9 (twice: fly to it) | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
-| `selmem-store-` |  | editor/selection-memory.js registerAction | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
+| `selmem-store-` |  | packages/editor-tools/selection-memory.js registerAction | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `selmem-store-1` | Store selection in memory 1 | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `selmem-store-2` | Store selection in memory 2 | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `selmem-store-3` | Store selection in memory 3 | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |

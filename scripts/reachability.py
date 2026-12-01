@@ -81,7 +81,7 @@ ALTIUM_KEYS = {"drc": "T D", "rules": "D R", "stackup": "D K", "eco": "D U", "co
                "unroute-component": "U U O", "unroute-room": "U U R", "align-left": "A L", "align-right": "A R", "align-top": "A T",
                "align-bottom": "A B", "align-hcenter": "A C", "align-vcenter": "A V", "distribute-h": "A D", "distribute-v": "A I", "align-grid": "A G",
                "layer-next": "+", "layer-prev": "-", "layer-signal-next": "*",
-               # Altium chords part 2 (app/schematic/altium-tools.js)
+               # Altium chords part 2 (app/packages/schematic-authoring/altium-tools.js)
                "select-touching": "S T", "select-connection": "S C", "select-physical": "S P", "align-dialog": "E G A", "autoroute-room": "U A M"}
 # "…" means a dialog follows (a <dialog>, a file picker, a save panel or the print dialog). These
 # actions open theirs only with a selection, a clipboard, a marker or a room, which the runtime scan

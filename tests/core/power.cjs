@@ -146,7 +146,7 @@ const m = seen.length; P.setMode("always"); assert.equal(seen.length, m, "off() 
 
 // ---- collaboration: the poll backs off while nothing changes and nobody else is here -------------
 (async () => {
-  require("../../app/project/collab-lock.js");
+  require("../../app/packages/collab-ui/collab-lock.js");
   const delays = [], st = globalThis.setTimeout, ct = globalThis.clearTimeout;
   let t = 1e6;
   const host = {list: async () => ({session: "me", machine: "m", now: t, locks: [], project: {size: 1, modified: 1, inode: 1}}),

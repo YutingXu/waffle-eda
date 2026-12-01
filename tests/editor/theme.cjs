@@ -6,8 +6,8 @@ const store=new Map(),storage={getItem:k=>store.has(k)?store.get(k):null,setItem
 Object.defineProperty(globalThis,"localStorage",{value:storage,configurable:true,writable:true});
 require("../../app/kernel/model/model.js");
 require("../../app/shell/prefs-theme-i18n/theme.js");
-require("../../app/pcb/pcb-appearance.js");
-require("../../app/schematic/sch-appearance.js");
+require("../../app/packages/pcb-editing/pcb-appearance.js");
+require("../../app/packages/schematic-authoring/sch-appearance.js");
 const T=WaffleTheme,C=T.color,PCB=WafflePCBAppearance,SCH=WaffleSchAppearance;
 const app=path.join(__dirname,"../../app");
 const read=f=>fs.readFileSync(require("../support/app-source-paths.cjs").appFileFrom(app, f),"utf8");

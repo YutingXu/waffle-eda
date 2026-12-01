@@ -1,5 +1,5 @@
 "use strict";
-// Online DRC and pour-only changes (app/checks/drc-view.js, app/kernel/transactions/undo-store.js outer()): a live pour's repour
+// Online DRC and pour-only changes (app/packages/drc/drc-view.js, app/kernel/transactions/undo-store.js outer()): a live pour's repour
 // changes no board item, so the whole-board extra checks (WaffleDRCFixes.online: net antennae, missing
 // courtyards) are not run again; a real edit, a library edit or a layer-name edit still re-checks.
 // Node: node tests/checks/drc-repour.cjs   JSC: scripts/test-jsc.sh drc-repour

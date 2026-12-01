@@ -1,8 +1,8 @@
 "use strict";
-// Arrange Within Board / Rectangle (app/pcb/arrange.js) and the ECO option that runs it.
+// Arrange Within Board / Rectangle (app/packages/pcb-placement/arrange.js) and the ECO option that runs it.
 const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
-require("../../app/pcb/arrange.js");
+require("../../app/packages/pcb-placement/arrange.js");
 const R = WaffleArrange;
 const box = (w, h, pads) => ({pads: pads.map(([x, y], n) => ({number: String(n + 1), x, y, w: .6, h: .6, shape: "rect"})), shapes: [],
   courtyard: [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]]});
@@ -99,7 +99,7 @@ const eco = read("eco.js");
 if (eco.includes("Arrange new components inside the board")) assert.ok(eco.includes("AR.arrange(bd,null,{project:proj(),ids,region:\"board\"})"));
 else console.log("eco.js arrange option not integrated yet");
 {
-  require("../../app/pcb/pcb-edit.js");
+  require("../../app/packages/pcb-editing/pcb-edit.js");
   const original = {id:"asymmetric",name:"Asymmetric",footprint:{pads:[{number:"1",x:4,y:0,w:1,h:1,shape:"rect",layer:"Top"}],shapes:[]}};
   const project = Waffle.project("Bottom arrange",[original]);
   const part = {id: "ub", kind: "part", def: original.id, ref: "UB", x: 10, y: 10, angle:30, pinNets: {}};

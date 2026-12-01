@@ -1,7 +1,7 @@
 "use strict";
 if (!globalThis.WaffleLandContours && typeof require === "function") require("./land-contours.js");
 
-if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../../pcb/pcb-appearance.js");
+if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../../packages/pcb-editing/pcb-appearance.js");
 
 // Solder-mask openings have a physical face and an authored policy. DFM and
 // plotters can settle that policy against different defaults.

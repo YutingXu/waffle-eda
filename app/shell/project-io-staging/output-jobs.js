@@ -923,7 +923,7 @@ globalThis.WaffleOutputJobs = (() => {
   // File › Release… (the "output-jobs" action) opens the Release page (release-ui.js), which
   // loads with release.js and release-preview.js on first use. Registered here so the eager
   // index.html stays the same size.
-  globalThis.WaffleLazy?.register?.("WaffleReleaseUI", {scripts: ["workers/design-query-worker-modules.js", "workers/release-worker-modules.js", "shell/project-io-staging/release.js", "shell/project-io-staging/release-preview.js", "shell/project-io-staging/release-ui.js"], deps: ["WaffleOutputJobs", "WaffleDFM", "WaffleWorkerPool"]}); // fab-presets: the DFM gate; worker-pool.js starts release-worker.js
+  globalThis.WaffleLazy?.register?.("WaffleReleaseUI", {scripts: ["packages/query/design-query-worker-modules.js", "packages/fab-outputs/release-worker-modules.js", "shell/project-io-staging/release.js", "shell/project-io-staging/release-preview.js", "shell/project-io-staging/release-ui.js"], deps: ["WaffleOutputJobs", "WaffleDFM", "WaffleWorkerPool"]}); // fab-presets: the DFM gate; worker-pool.js starts release-worker.js
   async function open(ctx, options) {
     const UI = globalThis.WaffleReleaseUI || (globalThis.WaffleLazy ? await WaffleLazy.need("WaffleReleaseUI") : null);
     if (!UI) { ctx?.info?.("The Release page is not available in this build."); return null; }

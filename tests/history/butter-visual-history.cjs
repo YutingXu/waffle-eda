@@ -118,7 +118,7 @@ write("session-close");
 assert.equal(JSON.stringify(p),input);
 
 async function crossDocumentPaste() {
-  require("../../app/notebook/clipboard-media.js");
+  require("../../app/packages/editor-tools/clipboard-media.js");
   const project=Waffle.project("Clipboard targets"), active=project.documents[0], target=Waffle.sheet("schematic","Another sheet");
   project.documents.push(target);
   const ref={mediaType:"image/png",byteLength:3,sha256:"a".repeat(64)}, bytes=new Uint8Array([2,3,5]);

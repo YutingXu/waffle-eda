@@ -29,21 +29,21 @@ for (const m of [
 for (const rel of [
   "shared/encoding-crypto/vendor/zipjs-deflate.js",
   "kernel/model/net-ties.js",
-  "checks/drc-pours.js",
-  "pcb/polygon-pour.js",
+  "packages/drc/drc-pours.js",
+  "packages/pcb-pours/polygon-pour.js",
   "kernel/geometry/board-shape-core.js",
-  "pcb/board-shape.js",
+  "packages/pcb-editing/board-shape.js",
   "kernel/geometry/resolved-geometry-curves.js",
   "kernel/geometry/resolved-geometry.js",
   "kernel/geometry/geometry-material.js",
   "kernel/geometry/land-contours.js",
   "kernel/geometry/mask-openings.js",
-  "pcb/viastack.js",
-  "formats/fab-outputs.js",
+  "packages/pcb-stackup/viastack.js",
+  "packages/fab-outputs/fab-outputs.js",
   "shell/project-io-staging/translator-registry.js",
-  "formats/translator-provenance.js",
-  "formats/translator-adapters.js",
-  "formats/translators.js"
+  "packages/translator-worker/translator-provenance.js",
+  "packages/translator-worker/translator-adapters.js",
+  "packages/translator-worker/translators.js"
 ]) {
   try { require("../../app/" + rel); } catch { /* already loaded */ }
 }

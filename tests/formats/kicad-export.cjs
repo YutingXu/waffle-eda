@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict"),crypto=require("node:crypto"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),cp=require("node:child_process");
-require("../../app/kernel/model/model.js");require("../../app/library/parts.js");require("../../app/formats/kicad-export.js");
+require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/packages/import-export-kicad/kicad-export.js");
 const A=Waffle,K=WaffleKiCad;
 function parse(text){
   const tokens=text.match(/\(|\)|"(?:\\.|[^"\\])*"|[^()\s]+/g),stack=[[]];
@@ -56,7 +56,7 @@ const csv=K.exportBOM(synthetic,b).content;assert.ok(csv.includes('"R""1","10k",
 }
 { // A stored fill too large for the curve engine to follow its arcs (resolved-geometry-curves.js MAX_POINTS) is still
   // saved: that ring keeps its stored vertices, and the report names the pour. Never a dropped fill.
-  require("../../app/kernel/geometry/resolved-geometry-curves.js");require("../../app/pcb/pcb-pours.js");
+  require("../../app/kernel/geometry/resolved-geometry-curves.js");require("../../app/packages/pcb-pours/pcb-pours.js");
   const p=A.project("Notched",WaffleParts.catalogue),d=p.documents[1],N=500,R=1,S=10,ring=[],arcs=[];
   d.outline=[[-1,-2],[2*N+1,-2],[2*N+1,8],[-1,8],[-1,-2]];
   // N semicircular notches of radius 1 along y=0, each stored as S chords over a true-arc run.

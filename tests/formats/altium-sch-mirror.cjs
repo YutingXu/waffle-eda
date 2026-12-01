@@ -1,5 +1,5 @@
 "use strict";
-// Mirrored Altium schematic components (app/formats/sch-import.js).
+// Mirrored Altium schematic components (app/packages/import-export-altium/sch-import.js).
 //
 // A SchDoc stores a placed component's pins and graphics where they are drawn on the sheet, with
 // ORIENTATION and ISMIRRORED beside them. The import keeps ISMIRRORED as part.mirror and undoes both

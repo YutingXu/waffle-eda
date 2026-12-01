@@ -1,11 +1,11 @@
 "use strict";
-// Interactive Multi-Routing (app/pcb/multi-route.js): a bus of four nets is routed together, parallel at the
+// Interactive Multi-Routing (app/packages/pcb-routing/multi-route.js): a bus of four nets is routed together, parallel at the
 // clearance gap, around an obstacle, and verified with independent geometry (not the router's own checks).
 const assert = require("node:assert/strict");
 const {pointSeg, segSeg} = require("../support/segment-distance.cjs");
 require("../../app/kernel/model/model.js");
-require("../../app/pcb/router.js");
-require("../../app/pcb/multi-route.js");
+require("../../app/packages/pcb-routing/router.js");
+require("../../app/packages/pcb-routing/multi-route.js");
 const R = WaffleRouter, M = WaffleMultiRoute;
 
 // Edge-to-edge gap between two tracks.

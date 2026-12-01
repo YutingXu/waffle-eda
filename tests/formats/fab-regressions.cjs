@@ -319,7 +319,7 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
   assert.equal(J.find(p,"Production").outputs[0].options.omitUnconnectedMidLayerPads,true);
 
   // A panel can add copper around a child and has a different contact graph.
-  require("../../app/pcb/panel.js");
+  require("../../app/packages/panelize/panel.js");
   const P = WafflePanel, panel = P.create(p,{board:pcb.id,rows:1,cols:2,gapX:4,gapY:4});
   p.documents.push(panel);
   const array = P.build(p,panel,opts), guarded = P.build(p,panel,selected);

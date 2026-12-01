@@ -2,7 +2,7 @@
 // File and object History can close their dialogs before the comparison viewer finishes loading.
 // Source completeness metadata and the original file's binding must survive that handoff.
 const assert = require("node:assert/strict");
-require("../../app/history/source-history.js");
+require("../../app/packages/history-diff-merge/source-history.js");
 async function checkNativeSourceGrant() {
   const calls = [];
   const window = {webkit: {messageHandlers: {atriumHost: {postMessage: text => calls.push(JSON.parse(text))}}}};

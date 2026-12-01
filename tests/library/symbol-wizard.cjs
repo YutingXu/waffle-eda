@@ -1,5 +1,5 @@
 "use strict";
-// Symbol Wizard (app/library/symbol-wizard.js): column detection for tab, CSV and PDF-text pin tables,
+// Symbol Wizard (app/packages/library/symbol-wizard.js): column detection for tab, CSV and PDF-text pin tables,
 // smart typing, active-low names, layouts (function, gates, package), validation, KiCad and
 // existing-symbol import and the headless MCP entry point. The three sample tables are
 // made-up parts written for Waffle in the style of an MCU, an op amp and an LDO datasheet.

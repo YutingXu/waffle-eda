@@ -84,7 +84,7 @@ async function credentialCancellation(manifest,provider) {
   await assert.rejects(X.askAI(id,{},() => true),error => error.code === "credential_unavailable");
   assert.equal(fetchCount,1);
 
-  require("../../app/automation/ai-provider-desktop.js");
+  require("../../app/packages/ai-assistant/ai-provider-desktop.js");
   const account = X.credentialAI(id,"configure");
   assert.ok(account);
   globalThis.WaffleHost.aiCredential = async (operation,selected) => {

@@ -1,5 +1,5 @@
 "use strict";
-// Creepage and clearance by voltage (app/checks/creepage.js): the encoded tables and
+// Creepage and clearance by voltage (app/packages/drc/creepage.js): the encoded tables and
 // their lookups, the working voltage per net with its basis, the layout hint (names, power ports, connectors;
 // a false-positive set where it must stay quiet), the Creepage Distance rule in DRC (confirmed voltages only,
 // the unified violation shape, the MCP check tool), slots and poured copper, the isolation barrier rating

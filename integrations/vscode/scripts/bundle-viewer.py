@@ -22,7 +22,7 @@ from board_runner import APP, resolve
 
 FORMAT_ROOTS = ("format-2-model", "table-format")
 VIEWER_ROOTS = ("board-shape", "sch-objects", "pcb-net-labels", "canvas")
-HISTORY_FILES = ("kernel/records/waivers.js", "checks/net-intent.js", "kernel/model/signals.js", "library/component-match.js", "kernel/geometry/pour-marker.js", "history/diff.js")
+HISTORY_FILES = ("kernel/records/waivers.js", "packages/insights/net-intent.js", "kernel/model/signals.js", "packages/library/component-match.js", "kernel/geometry/pour-marker.js", "packages/history-diff-merge/diff.js")
 REQUIRE = re.compile(r"\brequire\s*\(\s*(['\"])(\.{1,2}/[\w./-]+)\1\s*\)")
 OUT = EXT / "media" / "app"
 ORDER = OUT / "viewer-scripts.json"

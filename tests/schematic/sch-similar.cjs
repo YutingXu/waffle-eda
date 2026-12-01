@@ -1,4 +1,4 @@
-// Schematic Find Similar Objects (app/schematic/sch-similar.js): parts, pins, wires, net labels, ports and
+// Schematic Find Similar Objects (app/packages/schematic-authoring/sch-similar.js): parts, pins, wires, net labels, ports and
 // power ports, matched on library reference, comment, value, footprint, net and sheet; plus the
 // headless find_similar command on a schematic. Uses the shipped sample and the real Altium
 // fixture (tests/fixtures/altium/pidp11-io-expander, BSD-2-Clause; see its NOTICE).

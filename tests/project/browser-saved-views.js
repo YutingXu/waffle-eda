@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs/promises"), path = require("node:path");
 const {pathToFileURL} = require("node:url");
 require("../../app/shared/encoding-crypto/zip.js");
-require("../../app/formats/import-sidecars.js");
+require("../../app/packages/translator-worker/import-sidecars.js");
 
 const fixture = path.join(__dirname, "../fixtures/butter-acceptance/saved-views");
 async function entries(folder, prefix = "") {

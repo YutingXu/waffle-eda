@@ -1,5 +1,5 @@
 "use strict";
-// Constraint Manager (app/checks/constraints.js), review M3: an edit that lands on a disabled or
+// Constraint Manager (app/packages/drc/constraints.js), review M3: an edit that lands on a disabled or
 // lower-priority rule enables it and lifts it so the edited value applies, and says so.
 const assert=require("node:assert/strict");
 for(const m of ["model","parts","stackup","impedance","altium-rules","net-intent","signals","rules","length-tuning","dfa","constraints"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));

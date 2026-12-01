@@ -4,7 +4,7 @@ const fs = require("node:fs"), fsp = require("node:fs/promises"), path = require
 const {pathToFileURL} = require("node:url");
 const APP = path.join(__dirname, "../../app");
 require(path.join(APP, "shared/encoding-crypto/zip.js"));
-require(path.join(APP, "formats/import-sidecars.js"));
+require(path.join(APP, "packages/translator-worker/import-sidecars.js"));
 const FIXTURES = path.join(__dirname, "../fixtures/butter-acceptance");
 
 async function entries(folder, prefix = "") {

@@ -322,7 +322,7 @@ globalThis.WaffleRelease = (() => {
   const WORKER_KINDS = new Set([...FILE_WORKER_KINDS, "odb"]);
   const WORKER_GLOBALS = globalThis.WaffleReleaseWorkerModules;
   let workerUrl = null;
-  try { workerUrl = typeof document !== "undefined" && document.currentScript?.src ? new URL("../../workers/release-worker.js", document.currentScript.src).href : null; } catch { workerUrl = null; }
+  try { workerUrl = typeof document !== "undefined" && document.currentScript?.src ? new URL("../../packages/fab-outputs/release-worker.js", document.currentScript.src).href : null; } catch { workerUrl = null; }
   // A worker that does not report its scripts loaded in this long is given up (the page makes the outputs).
   const START_MS = 15000;
   // One worker per release run; it keeps the project and the fabrication model between outputs.

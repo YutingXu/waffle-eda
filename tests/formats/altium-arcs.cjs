@@ -229,9 +229,9 @@ for (const radius of [1, 25, 200, 5000]) {
   }
   point(from,[11+radius,17]); assert.ok(max <= .005, "maximum radial error in mm: " + max);
 }
-require("../../app/checks/altium-rules.js");
-require("../../app/formats/sch-import.js");
-require("../../app/formats/sch-patch.js");
+require("../../app/packages/drc/altium-rules.js");
+require("../../app/packages/import-export-altium/sch-import.js");
+require("../../app/packages/import-export-altium/sch-patch.js");
 {
   const R = WaffleAltiumRecords, messages = ["bad head", "bad payload"];
   const fields = text => Object.assign({}, R.properties(text, ...fields.mode));

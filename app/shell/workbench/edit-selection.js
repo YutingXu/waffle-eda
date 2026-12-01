@@ -22,7 +22,7 @@ globalThis.WaffleEditSelection = (() => {
   }
   function planner(){
     // @ts-ignore CommonJS loads the planner on first placement.
-    if(!globalThis.WafflePastePlan && typeof require==="function")require("../../editor/paste-plan.js");
+    if(!globalThis.WafflePastePlan && typeof require==="function")require("../../packages/editor-tools/paste-plan.js");
     return globalThis.WafflePastePlan;
   }
   function demand(clip) {

@@ -1,5 +1,5 @@
 "use strict";
-// Suggested DRC fixes (app/checks/drc-fixes.js): the net-antennae and missing-courtyard checks, and
+// Suggested DRC fixes (app/packages/drc/drc-fixes.js): the net-antennae and missing-courtyard checks, and
 // each fix verified by re-running the DRC on the previewed board.
 const assert = require("node:assert/strict");
 for (const m of ["model", "nav-common", "spatial", "connectivity", "pcb-appearance", "altium-rules", "rules", "drc", "pcb-edit", "drc-view", "problem-marks", "drc-markers", "drc-fixes"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
@@ -47,8 +47,8 @@ test("net antennae: a track ending on an unplated land of its net reaches it (la
 
 test("dangling contacts follow the placed land through preview, commit and Undo", () => {
   const {F4,F5,mirroredLandPoint,mirroredTopRow}=require("../support/a1-geometry.cjs");
-  require("../../app/pcb/stackup.js");
-  require("../../app/pcb/viastack.js");
+  require("../../app/packages/pcb-stackup/stackup.js");
+  require("../../app/packages/pcb-stackup/viastack.js");
   require("../../app/kernel/transactions/undo-store.js");
   const A=Waffle, U=WaffleUndoStore, history=[], future=[];
   const d=board([]), row={...mirroredTopRow,shape:"ellipse",w:F5.w,h:F5.h};

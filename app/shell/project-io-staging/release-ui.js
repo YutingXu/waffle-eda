@@ -20,7 +20,7 @@ globalThis.WaffleReleaseUI = (() => {
   // Kept for the session: the draft being edited, the preview cache and design snapshots per release.
   const memory = {draft: null, tab: "outputs", cache: null, snapshots: new Map(), overrides: [], notes: ""};
   // The ODB++ card's progress, problem, fidelity and receipt lines (butter.odb, release-odb.js).
-  globalThis.WaffleLazy?.register("WaffleODBCard", {scripts: ["formats/release-odb.js"], css: ["formats/release-odb.css"]});
+  globalThis.WaffleLazy?.register("WaffleODBCard", {scripts: ["packages/fab-outputs/release-odb.js"], css: ["packages/fab-outputs/release-odb.css"]});
   const odbCard = run => globalThis.WaffleLazy.need("WaffleODBCard").then(run, () => {});
   function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs, {omitNull:true}); }
   // A release state is a library badge (docs/ui-library.md › Badges); tone accent by default.

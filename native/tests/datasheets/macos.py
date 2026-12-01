@@ -16,7 +16,7 @@ def main():
             ('shared/encoding-crypto/sha256.js', 'sha256.js'),
             ('kernel/format2/source-file.js', 'source-file.js'),
             ('kernel/records/datasheet-record.js', 'datasheet-record.js'),
-            ('notebook/datasheets.js', 'datasheets.js'),
+            ('packages/datasheets/datasheets.js', 'datasheets.js'),
             ('datasheet-worker-source.js', 'datasheet-worker-source.js'),
         ):
             shutil.copyfile(ROOT / "app" / source, stage / name)

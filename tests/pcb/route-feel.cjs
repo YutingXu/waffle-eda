@@ -1,5 +1,5 @@
 "use strict";
-// Routing feel (app/pcb/route-feel.js): snapping with hysteresis, pad entry, the 45° ray, the Space key
+// Routing feel (app/packages/pcb-routing/route-feel.js): snapping with hysteresis, pad entry, the 45° ray, the Space key
 // policy, shove interpolation and release, glossing after commit, reduced motion.
 const assert = require("node:assert/strict");
 let T = 0;
@@ -7,7 +7,7 @@ globalThis.performance = {now: () => T};
 let motion = null;   // data-motion on <html>
 globalThis.document = {documentElement: {getAttribute: k => k === "data-motion" ? motion : null}, getElementById: () => null};
 require("../../app/kernel/model/model.js");
-require("../../app/pcb/route-feel.js");
+require("../../app/packages/pcb-routing/route-feel.js");
 const F = globalThis.WaffleRouteFeel, A = globalThis.Waffle;
 let failed = 0;
 const test = (name, run) => { try { run(); console.log("PASS " + name); } catch (e) { failed++; console.log("FAIL " + name + "\n  " + (e && e.message || e)); } };
@@ -176,7 +176,7 @@ test("motion levels: reduced keeps fades, off keeps nothing", () => {
 });
 
 // ---------------------------------------------------------------- router layer changes
-require("../../app/pcb/router.js");
+require("../../app/packages/pcb-routing/router.js");
 const RT = globalThis.WaffleRouter;
 const layerBoard = (extra = []) => ({kind: "pcb", items: [...extra], outline: [[-5, -5], [30, -5], [30, 10], [-5, 10]],
   layers: ["Top", "Bottom"], stackup: {layers: [{name: "Top", type: "signal"}, {name: "Bottom", type: "signal"}]}});

@@ -1,5 +1,5 @@
 "use strict";
-// Netlist export and import (app/schematic/netlist.js): KiCad, Protel and CSV round trips, import through a
+// Netlist export and import (app/packages/eco-netlist/netlist.js): KiCad, Protel and CSV round trips, import through a
 // placeholder sheet and the ECO into an empty board, starter-part matching and malformed input.
 const assert = require("node:assert/strict");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "altium-rules", "rules", "pcb-appearance", "pcb-edit", "eco", "library-panel", "footprint-wizard", "starter-library", "netlist"])

@@ -2,7 +2,7 @@
 // DFA spacing matrix: package types, matrix lookup, body/courtyard gaps, sides, the
 // dfaSpacing DRC rule, starter rule sets, live check and speed on a dense board.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "stackup", "altium-rules", "rules", "fab-presets", "fab-presets/jlcpcb", "fab-profiles", "rule-sets", "dfa"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "parts", "stackup", "altium-rules", "rules", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "rule-sets", "dfa"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, D = WaffleDFA, R = WaffleRules;
 const close = (a, b, m) => assert.ok(Math.abs(a - b) < 1e-6, (m || "") + " " + a + " differs from " + b);
 

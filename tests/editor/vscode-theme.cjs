@@ -1,5 +1,5 @@
 "use strict";
-// VS Code import (app/editor/vscode-theme.js): JSONC parsing, workbench colours onto Waffle tokens with
+// VS Code import (app/packages/onboarding-compat/vscode-theme.js): JSONC parsing, workbench colours onto Waffle tokens with
 // WCAG checks, the three built-in example themes, the optional syntax-colour canvas palette,
 // .vsix reading (stored entries), and keybindings.json import with conflict reporting.
 // Runs under Node and JavaScriptCore (scripts/test-jsc.sh vscode-theme).
@@ -8,9 +8,9 @@ const store = new Map(), storage = {getItem:k => store.has(k) ? store.get(k) : n
 Object.defineProperty(globalThis, "localStorage", {value:storage, configurable:true, writable:true});
 require("../../app/kernel/model/model.js");
 require("../../app/shell/prefs-theme-i18n/theme.js");
-require("../../app/pcb/pcb-appearance.js");
+require("../../app/packages/pcb-editing/pcb-appearance.js");
 require("../../app/shell/commands-keymap/keymap.js");
-require("../../app/editor/vscode-theme.js");
+require("../../app/packages/onboarding-compat/vscode-theme.js");
 const V = WaffleVSCode, T = WaffleTheme, K = WaffleKeymap, c = T.color;
 T.useStorage(storage); K.useStorage(storage);
 

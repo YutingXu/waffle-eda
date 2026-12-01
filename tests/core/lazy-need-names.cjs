@@ -463,9 +463,9 @@ const orders = L.modules().map(n => L.files([n]));
 // Names that resolve for a reason this check cannot see. Key: "caller file|name".
 const SAFE = {
   // collab-presence.js registers the pairing engine itself, in a loop at load.
-  "project/collab-presence.js|WaffleCollabPair": "registered by this file at load",
+  "packages/collab-ui/collab-presence.js|WaffleCollabPair": "registered by this file at load",
   // modules() first awaits WaffleOutputJobs, whose output-jobs.js registers WaffleReleaseUI.
-  "project/revisions-ui.js|WaffleReleaseUI": "registered by output-jobs.js, awaited first",
+  "packages/history-diff-merge/revisions-ui.js|WaffleReleaseUI": "registered by output-jobs.js, awaited first",
   // The palette's Library tab action first awaits WaffleLibrary, whose library-panel.js registers WaffleLibraryView.
   "shell/palette-search/palette.js|WaffleLibraryView": "registered by library-panel.js, awaited first",
   // "Move to New Window" is listed only once WaffleProjectWindowClient exists, and its file registers WaffleWindowsUI.

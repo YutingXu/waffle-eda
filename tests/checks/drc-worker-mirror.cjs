@@ -22,7 +22,7 @@ async function queue() {
     return {stopped:stopped()};
   }, forget() {}};
   try {
-    new Function(readFileSync(resolve(app, "workers/live-pour-worker.js"), "utf8"))();
+    new Function(readFileSync(resolve(app, "packages/pcb-pours/live-pour-worker.js"), "utf8"))();
     const send = data => G.onmessage({data});
     const row = (id, width = 1) => ({id, kind:"track", width});
     const drc = (id, from, o = {}) => send({type:"drc", id, operation:"online", incremental:true, from, ...o});
@@ -63,7 +63,7 @@ async function queue() {
 // The editor-side client, with a recorded worker and recorded timers.
 async function client() {
   const G = globalThis;
-  for (const file of ["workers/live-pour-client.js"]) new Function(readFileSync(resolve(app, file), "utf8"))();
+  for (const file of ["packages/pcb-pours/live-pour-client.js"]) new Function(readFileSync(resolve(app, file), "utf8"))();
   const timers = new Map(), realSet = G.setTimeout, realClear = G.clearTimeout;
   let n = 0;
   G.setTimeout = (fn, ms) => {timers.set(++n, {fn, ms}); return n;};

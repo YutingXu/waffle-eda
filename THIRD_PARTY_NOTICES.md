@@ -4,7 +4,7 @@ Waffle EDA ships the third-party software listed below. Each component keeps its
 
 | Component | Version | License | Where it is used | License text |
 |---|---|---|---|---|
-| [Mozilla PDF.js](https://github.com/mozilla/pdf.js/releases/tag/v6.5.438) | 6.5.438, original display and worker modules plus generated file-origin wrapping | Apache License 2.0 | Lazy, offline datasheet page previews, text and pin-table extraction, and static clips | `app/vendor/pdfjs/LICENSE` |
+| [Mozilla PDF.js](https://github.com/mozilla/pdf.js/releases/tag/v6.5.438) | 6.5.438, original display and worker modules plus generated file-origin wrapping | Apache License 2.0 | Lazy, offline datasheet page previews, text and pin-table extraction, and static clips | `app/packages/datasheets/pdfjs/LICENSE` |
 | SheetJS js-cfb | 1.2.2 | Apache License 2.0 | Reads and writes Compound File Binary containers for Altium `.SchDoc`/`.PcbDoc`/`.SchLib`/`.PcbLib` | `app/shared/encoding-crypto/vendor/CFB-LICENSE` |
 | zip.js DEFLATE encoder | 2.7.73 | BSD 3-Clause | Writes deterministic native model gzip files, using its JZlib-derived compressor with the stock zlib 1.2.12 block schedule | `app/shared/encoding-crypto/vendor/ZIPJS-DEFLATE-LICENSE` |
 | STIX Two Math, by The STIX Fonts Project Authors | [v2.13b171, commit 744a22a](https://github.com/stipub/stixfonts/blob/744a22a4dd626cd14d75728aef34fc8ad7c85db0/fonts/static_ttf/STIXTwoMath-Regular.ttf) | SIL Open Font License 1.1 | Equations use the original TrueType outlines and OpenType MATH tables. PDF embeds only the glyphs used. The bundled base64 decodes to the original 1,518,116 bytes, SHA-256 `49b22767985171bce579307b21d98f4d35012fa39e316acc4ffcab8644dfb69b`. | `app/shared/pdf-fonts/vendor/STIX-TWO-MATH-OFL.txt` |
@@ -13,14 +13,14 @@ Waffle EDA ships the third-party software listed below. Each component keeps its
 
 ## Notebook typefaces
 
-These static TrueType subsets use the SIL Open Font License 1.1. Each modified face has a Waffle Note family name. `python3 scripts/notebook-fonts.py --refresh` takes the original Google Fonts binaries from commit `06bfe0d62a98375cb09c942fa18e68bd32cff057`, instantiates the selected weights, subsets available Latin and engineering symbols, and stores the resulting licensed data in `app/vendor/notebook-fonts/faces.json`. Asset preparation wraps this data for offline canvas and PDF use.
+These static TrueType subsets use the SIL Open Font License 1.1. Each modified face has a Waffle Note family name. `python3 scripts/notebook-fonts.py --refresh` takes the original Google Fonts binaries from commit `06bfe0d62a98375cb09c942fa18e68bd32cff057`, instantiates the selected weights, subsets available Latin and engineering symbols, and stores the resulting licensed data in `app/packages/notebook-authoring/notebook-fonts/faces.json`. Asset preparation wraps this data for offline canvas and PDF use.
 
 | Notebook family | Original and version | Source at the pinned revision | License |
 | --- | --- | --- | --- |
-| Waffle Note Sans | Karla 2.004 | [Karla](https://github.com/google/fonts/tree/06bfe0d62a98375cb09c942fa18e68bd32cff057/ofl/karla) | [SIL OFL 1.1](app/vendor/notebook-fonts/karla-OFL.txt) |
-| Waffle Note Serif | Neuton 1.560 | [Neuton](https://github.com/google/fonts/tree/06bfe0d62a98375cb09c942fa18e68bd32cff057/ofl/neuton) | [SIL OFL 1.1](app/vendor/notebook-fonts/neuton-OFL.txt) |
-| Waffle Note Mono | Cutive Mono 1.110 | [Cutive Mono](https://github.com/google/fonts/tree/06bfe0d62a98375cb09c942fa18e68bd32cff057/ofl/cutivemono) | [SIL OFL 1.1](app/vendor/notebook-fonts/cutivemono-OFL.txt) |
-| Waffle Note Hand | Kalam 2.001 | [Kalam](https://github.com/google/fonts/tree/06bfe0d62a98375cb09c942fa18e68bd32cff057/ofl/kalam) | [SIL OFL 1.1](app/vendor/notebook-fonts/kalam-OFL.txt) |
+| Waffle Note Sans | Karla 2.004 | [Karla](https://github.com/google/fonts/tree/06bfe0d62a98375cb09c942fa18e68bd32cff057/ofl/karla) | [SIL OFL 1.1](app/packages/notebook-authoring/notebook-fonts/karla-OFL.txt) |
+| Waffle Note Serif | Neuton 1.560 | [Neuton](https://github.com/google/fonts/tree/06bfe0d62a98375cb09c942fa18e68bd32cff057/ofl/neuton) | [SIL OFL 1.1](app/packages/notebook-authoring/notebook-fonts/neuton-OFL.txt) |
+| Waffle Note Mono | Cutive Mono 1.110 | [Cutive Mono](https://github.com/google/fonts/tree/06bfe0d62a98375cb09c942fa18e68bd32cff057/ofl/cutivemono) | [SIL OFL 1.1](app/packages/notebook-authoring/notebook-fonts/cutivemono-OFL.txt) |
+| Waffle Note Hand | Kalam 2.001 | [Kalam](https://github.com/google/fonts/tree/06bfe0d62a98375cb09c942fa18e68bd32cff057/ofl/kalam) | [SIL OFL 1.1](app/packages/notebook-authoring/notebook-fonts/kalam-OFL.txt) |
 
 ## Test fixtures (source tree only, not in the app)
 Third-party design files used only by tests. The app packages never include them; the source archive (`scripts/package-release.py`) does, with each licence and `NOTICE` beside the files.

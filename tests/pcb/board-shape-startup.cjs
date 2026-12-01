@@ -106,8 +106,8 @@ async function shapeBeforeItsStyle() {
   fullContext.document = {
     createElement: () => ({}),
     head: {append(node) {
-      if (node.href === "pcb/board-shape.css") { sheet = node; return; }
-      if (node.src === "pcb/board-shape-ui.js") fullContext.WaffleBoardShapeUI = api;
+      if (node.href === "packages/pcb-editing/board-shape.css") { sheet = node; return; }
+      if (node.src === "packages/pcb-editing/board-shape-ui.js") fullContext.WaffleBoardShapeUI = api;
       else load(fullContext, [node.src]);
       node.onload();
     }}

@@ -60,7 +60,7 @@ def folder_problems(recorded, now):
     desktop = json.loads(declared.group(1)) if declared else []
     definitions = json.loads(NATIVE_SCHEMA.read_text())["$defs"]
     schema_version = definitions["version"]["default"]
-    binding = re.search(r'const FORMAT = "(\d+\.\d+)", HEADER_KIND = "([^"]+)"', (ROOT / "app/formats/import-sidecars.js").read_text())
+    binding = re.search(r'const FORMAT = "(\d+\.\d+)", HEADER_KIND = "([^"]+)"', (ROOT / "app/packages/translator-worker/import-sidecars.js").read_text())
     registered_kinds = definitions["header"]["properties"]["kind"]["enum"]
     if not binding or binding.group(1) != version or binding.group(2) not in registered_kinds:
         errors.append("The retained-source binding stamp and header kind must match the folder registry and schema.")

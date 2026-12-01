@@ -1,5 +1,5 @@
 "use strict";
-// Altium ASCII project export (app/formats/altium-export.js, PREVIEW). Waffle's own Altium importers
+// Altium ASCII project export (app/packages/import-export-altium/altium-export.js, PREVIEW). Waffle's own Altium importers
 // (sch-import.js, pcb-import.js, io.js) are the oracle: export, read the files back as an Altium
 // import, and compare parts, pins and net partitions on the sheet, and pads, nets, tracks, vias,
 // pours, outline and rules on the board.

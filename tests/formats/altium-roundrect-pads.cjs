@@ -1,5 +1,5 @@
 "use strict";
-// Altium rounded-rectangle pads (app/formats/pcb-import.js binaryObject): a Pads6 record keeps a compatibility
+// Altium rounded-rectangle pads (app/packages/import-export-altium/pcb-import.js binaryObject): a Pads6 record keeps a compatibility
 // shape (round, sometimes rectangle) in its main block; the extended size-and-shape block holds the real
 // shape per layer (alternate shape 9) and its corner radius in percent of half the shorter side. A QFN's
 // 0.85 x 0.3 mm pads must stay rounded rectangles with that radius (never obrounds), in a PcbDoc and a

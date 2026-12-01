@@ -120,8 +120,8 @@ def menu_findings(rel, text, html=False):
 
 TITLEBAR_OK = {
     ("app/shell/ui/components.css", ":is(.ui-fullwindow)"): "the full-window library part; its .ui-fullwindow-bar takes the caption insets",
-    ("app/formats/bom.css", ".bom-clip"): "an off-screen, transparent clipboard helper (left:-9999px)",
-    ("app/history/history-artwork.css", ".history-art-stage"): "an off-screen, hidden render stage (left:-10000px)",
+    ("app/packages/bom/bom.css", ".bom-clip"): "an off-screen, transparent clipboard helper (left:-9999px)",
+    ("app/packages/history-diff-merge/history-artwork.css", ".history-art-stage"): "an off-screen, hidden render stage (left:-10000px)",
     ("app/shell/navigation/view-config.css", ".vc-picker"): "a 1 px transparent anchor for the native colour picker",
     ("app/shell/workbench/dock.css", ".dock-ghost"): "drag feedback that a transform moves with the pointer",
     ("app/shell/navigation/split-view.css", ".split-drop"): "a drop preview that script sizes and places over the target pane",

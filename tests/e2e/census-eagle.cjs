@@ -3,7 +3,7 @@
 //
 // census() lists every object and every field an Eagle 6-9 file holds. It reads the bytes with
 // its own small XML tokenizer and requires no app code (census-report.cjs only unpacks the Import Report), so it cannot share a blind spot with
-// app/formats/import-eagle.js. A kind is the element's path below <drawing> (board/elements/element,
+// app/packages/import-export-eagle-easyeda/import-eagle.js. A kind is the element's path below <drawing> (board/elements/element,
 // schematic/sheets/sheet/nets/net/segment/wire); a field is an XML attribute, "#text" for the
 // element's text, or, for <designrules> and an autorouter <pass>, the name of one of its <param>s.
 // Pure grouping elements (<plain>, <signals>, <segment>...) hold nothing of their own and are not

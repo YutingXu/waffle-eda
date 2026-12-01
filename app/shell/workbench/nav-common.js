@@ -306,4 +306,4 @@ globalThis.WaffleNavCommon = (() => {
 })();
 globalThis.WaffleToast = {show:(t, o) => WaffleNavCommon.toast(t, o)};
 // The PCB List loads from its menu or rail button on first use.
-globalThis.WaffleLazy?.register?.("WafflePCBList", {scripts:["pcb/pcb-list.js"],deps:["WaffleWindowedTable"]}, ["pcb-list"]);
+globalThis.WaffleLazy?.register?.("WafflePCBList", {scripts:["packages/pcb-editing/pcb-list.js"],deps:["WaffleWindowedTable"]}, ["pcb-list"]);

@@ -4,7 +4,7 @@
 // folder/tab switch while either endpoint is still settling.
 const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
-require("../../app/schematic/sch-objects.js");
+require("../../app/packages/schematic-authoring/sch-objects.js");
 require("../../app/shell/palette-search/palette-actions.js");
 const actions = globalThis.WafflePaletteActions;
 

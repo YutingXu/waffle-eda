@@ -16,8 +16,8 @@ function put(relative, bytes) {
   fs.writeFileSync(destination, bytes, {flag:"wx"});
 }
 try {
-  for (const mod of ["kernel/model/model", "compat", "pcb/pcb-appearance", "formats/io", "kernel/format2/source-file", "project/revisions", "shared/parsers/sexpr",
-                     "kernel/model/signals", "formats/translator-provenance", "kernel/format2/format-2-codec", "kernel/format2/format-2-units", "kernel/format2/format-2-values", "kernel/format2/format-2-model"]) {
+  for (const mod of ["kernel/model/model", "compat", "packages/pcb-editing/pcb-appearance", "packages/import-export-altium/io", "kernel/format2/source-file", "packages/history-diff-merge/revisions", "shared/parsers/sexpr",
+                     "kernel/model/signals", "packages/translator-worker/translator-provenance", "kernel/format2/format-2-codec", "kernel/format2/format-2-units", "kernel/format2/format-2-values", "kernel/format2/format-2-model"]) {
     require(path.resolve(product, "app", mod + ".js"));
   }
   const modelCodec = path.resolve(product, "app", "kernel/format2/format-2-models.js");

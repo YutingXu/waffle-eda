@@ -56,7 +56,7 @@ STEP_TOOLS = ("run_output_job", "run_erc", "run_drc", "list_rules", "get_rule", 
               "create_footprint", "create_symbol", "validate_library_def", "update_parts_from_library")
 
 # Design authoring tools (sch-author.js, eco.js). Pipelines may use them as steps.
-# Footprint wizard families (app/library/footprint-wizard.js FAMILIES, with app/library/footprint-packages.js); tests/automation/mcp.py checks the list.
+# Footprint wizard families (app/packages/library/footprint-wizard.js FAMILIES, with app/packages/library/footprint-packages.js); tests/automation/mcp.py checks the list.
 FP_FAMILIES = ["chip", "melf", "sod", "sot23", "sot223", "gullwing", "nolead", "bga", "header", "dip", "smdheader", "chiparray", "molded", "capae", "sodfl",
                "sotfl", "sotx", "sot143", "sot89", "dpak", "jlead", "lcc", "qfp", "sop", "qfn", "qfn2row", "lga", "csp", "inductor", "xtal", "led", "tact",
                "buzzer", "testpad", "castellated", "axial", "radial", "to92", "to220", "tocan", "sip", "pga", "connector", "xtaltht", "fuseholder", "pingrid",
@@ -70,8 +70,8 @@ STEP_TOOLS = STEP_TOOLS + ("run_command",)  # headless-parity: editor commands (
 STEP_TOOLS = STEP_TOOLS + ("propose_placement", "propose_routing", "propose_planes")  # AI placement, routing, planes
 STEP_TOOLS = STEP_TOOLS + ("place_support_components",)  # sync-placement
 STEP_TOOLS = STEP_TOOLS + ("export_altium", "export_design")  # Registered translators
-STEP_TOOLS = STEP_TOOLS + ("create_symbol_from_table",)  # Symbol Wizard (app/library/symbol-wizard.js)
-STEP_TOOLS = STEP_TOOLS + ("place_generic_part", "edit_generic_part")  # generic parts (app/library/generic-parts.js)
+STEP_TOOLS = STEP_TOOLS + ("create_symbol_from_table",)  # Symbol Wizard (app/packages/library/symbol-wizard.js)
+STEP_TOOLS = STEP_TOOLS + ("place_generic_part", "edit_generic_part")  # generic parts (app/packages/library/generic-parts.js)
 STEP_TOOLS = STEP_TOOLS + ("find_parts", "add_library_part", "connect", "read_netlist", "validate_netlist", "export_netlist", "import_netlist", "multi_route", "route_bus")  # authoring v2, netlists, multi-route (authoring.py)
 STEP_TOOLS = STEP_TOOLS + ("dfm_check", "check", "list_insights", "constraints", "signals", "waivers", "mcad_status")  # inspection, checks, signals, mcad
 STEP_TOOLS = STEP_TOOLS + ("notebook_widgets", "list_extensions", "run_extension_command")  # notebook widgets & sandboxed extensions
@@ -948,7 +948,7 @@ class Automation:
                   power_pins={"enum": ["separate", "shared"]}, pitch={"enum": [2.54, 5.08], "description": "Pin spacing in mm (2.54 = 100 mil)."},
                   pin_length={"enum": [2.54, 5.08, 7.62]}, active_low={"enum": ["overbar", "altium", "keep"]}, smart_typing=BOOL, split_names=BOOL,
                   def_id={"type": "string", "maxLength": 256}, footprint_def_id={"type": "string", "maxLength": 256}, parameters=params, **edit), ["table"], "edit")
-        # Generic parts and parametric connectors (app/library/generic-parts.js, app/library/connector-gen.js).
+        # Generic parts and parametric connectors (app/packages/library/generic-parts.js, app/packages/library/connector-gen.js).
         gshape = dict(package={"type": "string", "maxLength": 64, "description": "Package, e.g. 0603, MiniMELF, SOD-123, Axial DIN0207, Radial D6.3 P2.5, Crystal 3225 (list_generic_parts family= lists them)."},
                       style={"enum": ["iec", "ansi"], "description": "Symbol style (default: the project's resistor symbol preference, else IEC)."},
                       subtype={"enum": ["rectifier", "schottky", "zener", "tvs"], "description": "Diode type."},
@@ -1024,9 +1024,9 @@ class Automation:
                   mode={"enum": ["read", "plan", "proposal", "write"] if self.allow_write else ["read", "plan", "proposal"]},
                   source_sha256=SHA), ["command"], "edit")
         T.extend(__import__("commands").tools(edit))  # headless-parity: run_command, list_commands
-        T.extend(__import__("diff_designs").tools(page))  # design diff: diff_designs (diff_designs.py, app/history/diff.js)
+        T.extend(__import__("diff_designs").tools(page))  # design diff: diff_designs (diff_designs.py, app/packages/history-diff-merge/diff.js)
         T.extend(__import__("review").tools(edit, page))  # review comments: list_comments, add_comment, resolve_comment (review.py)
-        T.extend(__import__("library_sources").tools(edit, page))  # library_sources, library_import (library_sources.py, app/library/library-sources.js)
+        T.extend(__import__("library_sources").tools(edit, page))  # library_sources, library_import (library_sources.py, app/packages/library/library-sources.js)
         __import__("authoring").tools(T, edit, author, page)  # authoring v2: find_parts, place_part, connect, netlists, multi_route
         __import__("mcad").tools(T, edit, page)  # ECAD-MCAD: mcad_status, import_mcad_changes, export_idx (mcad.py)
         return {name: (description, props, required, kind) for name, description, props, required, kind in T}
@@ -1270,7 +1270,7 @@ class Automation:
             return result
         return dict(result, **self.finish(tool, args, result))
 
-    # Board revisions (app/project/revisions.js): a released or obsolete working revision is read-only. Only
+    # Board revisions (app/packages/history-diff-merge/revisions.js): a released or obsolete working revision is read-only. Only
     # the revision operations and the active-variant switch may change it.
     def revision_gate(self, tool, args):
         if tool == "run_command" and __import__("commands").allows_locked_revision(args.get("command")):

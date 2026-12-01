@@ -2,8 +2,8 @@
 // WaffleAPI v1 and headless scripting. Runs in Node (node tests/core/atrium-api.cjs)
 // and under JavaScriptCore with a CommonJS shim.
 const assert=require("node:assert/strict");
-require("../../app/kernel/model/model.js");require("../../app/library/parts.js");require("../../app/kernel/model/spatial.js");require("../../app/checks/altium-rules.js");
-require("../../app/checks/rules.js");require("../../app/checks/connectivity.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/formats/bom.js");require("../../app/pcb/length-tuning.js");
+require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/kernel/model/spatial.js");require("../../app/packages/drc/altium-rules.js");
+require("../../app/packages/drc/rules.js");require("../../app/packages/connectivity/connectivity.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/packages/bom/bom.js");require("../../app/packages/pcb-routing/length-tuning.js");
 require("../../app/kernel/transactions/proposal.js");require("../../app/kernel/runtime/atrium-api.js");require("../../app/shell/commands-keymap/scripting.js");
 const A=Waffle,API=WaffleAPI,S=WaffleScripting;
 const base=WaffleParts.example(),board=base.documents.find(d=>d.kind==="pcb"),sheet=base.documents.find(d=>d.kind==="schematic");
@@ -98,7 +98,7 @@ assert.equal(api.items.get(sr1.id).x,sr1.x+2.54);
 // declining leaves the live project alone, and applying lists the move in the proposal and the
 // undo step, whose snapshot still has the port where it was.
 {
-  const had=globalThis.WaffleSchObjects;require("../../app/schematic/sch-objects.js");
+  const had=globalThis.WaffleSchObjects;require("../../app/packages/schematic-authoring/sch-objects.js");
   try{
     const scene=approve=>{
       const p=A.clone(base),d=p.documents.find(x=>x.id===sheet.id),defs=new Map(p.library.map(x=>[x.id,x]));

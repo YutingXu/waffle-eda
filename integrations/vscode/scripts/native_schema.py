@@ -130,7 +130,7 @@ def native_registry():
     if result.returncode:
         raise SystemExit("gen-schema: could not read native record kinds\n" + result.stderr)
     inventory = json.loads(result.stdout)
-    sidecars = (ROOT / "app/formats/import-sidecars.js").read_text(encoding="utf-8")
+    sidecars = (ROOT / "app/packages/translator-worker/import-sidecars.js").read_text(encoding="utf-8")
     header = re.search(r'\bHEADER_KIND\s*=\s*"([^"]+)"', sidecars)
     writer = sidecars.split("function* prepareSteps(", 1)[1].split("\n  async function prepare(", 1)[0]
     rows = sorted(set(re.findall(r'\{\s*kind\s*:\s*"([^"]+)"', writer)))
@@ -183,7 +183,7 @@ def geometry_defs():
     arc = obj({"kind": const("arc"), "c": POINT, "r": PNM, "start": integer(0, 359999999999),
                "sweep": {"allOf": [integer(-360000000000, 360000000000), {"not": const(0)}]}},
               ["kind", "c", "r", "start", "sweep"])
-    # Exact schematic curves beside a path's points (app/schematic/sch-curves.js), relative to the first point.
+    # Exact schematic curves beside a path's points (app/packages/schematic-authoring/sch-curves.js), relative to the first point.
     ellipse = obj({"a": POINT, "b": POINT, "sweep": {"allOf": [integer(-360000000000, 360000000000), {"not": const(0)}]}},
                   ["a", "b", "sweep"], description="Ellipse c + a·cos t + b·sin t, t from 0 to sweep; c is the first point minus a.")
     bezier = obj({"controlPoints": seq(POINT, minItems=4)}, ["controlPoints"],

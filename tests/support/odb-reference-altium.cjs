@@ -15,7 +15,7 @@ for (const [name,file] of modules) {
   if (name === "cfb") G.CFB = require(file);
   else require(file);
 }
-require(path.join(app, "formats/translator-manufacturing.js"));
+require(path.join(app, "packages/translator-worker/translator-manufacturing.js"));
 
 const sourceName = path.basename(source);
 const opened = G.WaffleTranslators.import([{name:sourceName,bytes:fs.readFileSync(source)}], {source_rules:"use"});

@@ -8,7 +8,7 @@
 globalThis.WaffleIntelUI = (() => {
   const G = globalThis, D = G.document, L = G.WaffleLazy;
   const FEATURES = {ai:"WaffleAskUI", query:"WaffleQueryUI", macros:"WaffleMacrosUI", links:"WaffleLinksUI"};
-  const SCRIPTS = {ai:"automation/ai-ui.js", query:"checks/query-ui.js", macros:"automation/macros-ui.js", links:"project/links-ui.js"};
+  const SCRIPTS = {ai:"packages/ai-assistant/ai-ui.js", query:"packages/query/query-ui.js", macros:"packages/macros/macros-ui.js", links:"packages/slides-views/links-ui.js"};
   for (const [feature, name] of Object.entries(FEATURES)) L.register(name, {scripts:[SCRIPTS[feature]], deps:["WaffleIntelUI", ...(feature === "query" ? ["WaffleUIKit"] : [])]}, feature === "query" ? ["design-query-panel"] : []);
   const enabled = feature => G.WaffleButter?.state(feature).enabled === true;
   const host = () => G.WaffleNavHost;

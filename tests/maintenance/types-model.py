@@ -7,7 +7,7 @@ Checks, with no TypeScript needed:
   * the document kinds: DocumentKind, model.js's document check and the schema's enum;
   * the path kinds (stored as `points`): PathItemKind, model.js and the schema;
   * required fields: for each item kind, what the schema requires is required in the d.ts, and
-    the d.ts requires nothing beyond the schema except what app/schematic/sch-objects.js validateItem
+    the d.ts requires nothing beyond the schema except what app/packages/schematic-authoring/sch-objects.js validateItem
     requires (the schema is a structural subset of the validators);
   * Project, Document, Definition, SymbolDef, FootprintDef, PinDef and PadDef required fields
     match the schema exactly.
@@ -21,7 +21,7 @@ import sys
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 DTS = open(os.path.join(ROOT, "types", "model.d.ts"), encoding="utf-8").read()
 MODEL = open(os.path.join(ROOT, "app/kernel/model/model.js"), encoding="utf-8").read()
-SCH = open(os.path.join(ROOT, "app/schematic/sch-objects.js"), encoding="utf-8").read()
+SCH = open(os.path.join(ROOT, "app/packages/schematic-authoring/sch-objects.js"), encoding="utf-8").read()
 SCHEMA = json.load(open(os.path.join(ROOT, "integrations", "vscode", "schema", "waffle.schema.json"), encoding="utf-8"))
 failures = []
 
@@ -122,7 +122,7 @@ def schema_required(kind):
     return out
 
 
-# What app/schematic/sch-objects.js validateItem requires beyond the schema; each needle must still be there.
+# What app/packages/schematic-authoring/sch-objects.js validateItem requires beyond the schema; each needle must still be there.
 SCH_REQUIRED = {
     "power": ({"text", "style", "direction"}, '!str(i.text) || !one(i.style, Object.hasOwn(POWER, i.style)) || !([0, 1, 2, 3].includes(i.direction)'),
     "port": ({"text", "io"}, '!str(i.text) || !one(i.io, IO.includes(i.io))'),
@@ -131,7 +131,7 @@ SCH_REQUIRED = {
     "image": ({"w", "h", "src"}, '!num(i.w) || !num(i.h) || !str(i.src)'),
 }
 for kind, (fields, needle) in SCH_REQUIRED.items():
-    check(needle in SCH, f"app/schematic/sch-objects.js validateItem no longer contains {needle!r}; update tests/maintenance/types-model.py")
+    check(needle in SCH, f"app/packages/schematic-authoring/sch-objects.js validateItem no longer contains {needle!r}; update tests/maintenance/types-model.py")
 offsheet = re.search(r'case "offsheet":(.*?)break;', SCH.split("function validateItem(", 1)[1], re.S)
 check(offsheet is not None and "!str(i.text)" in offsheet.group(1), "offsheet validation must require text")
 offsheet_schema = next(c["then"] for c in schema_item["allOf"] if c["if"]["properties"]["kind"].get("const") == "offsheet")

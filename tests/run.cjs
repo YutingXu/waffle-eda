@@ -12,7 +12,7 @@ if (prepared.error) throw prepared.error;
 if (prepared.status !== 0) process.exit(prepared.status ?? 1);
 
 require("../app/kernel/model/model.js");
-require("../app/library/parts.js");
+require("../app/packages/library/parts.js");
 const {nativeRoundTrip}=require("./support/native-cad.cjs");
 const A = globalThis.Waffle;
 const fixturesAt = process.argv.indexOf("--fixtures");
@@ -141,7 +141,7 @@ async function main(){
 }
 
 globalThis.CFB = require("../app/shared/encoding-crypto/vendor/cfb.min.js");
-require("../app/formats/sch-import.js"); require("../app/formats/pcb-import.js"); require("../app/formats/io.js");
+require("../app/packages/import-export-altium/sch-import.js"); require("../app/packages/import-export-altium/pcb-import.js"); require("../app/packages/import-export-altium/io.js");
 
 test("the file opener accepts Altium ASCII schematics and rejects unrelated documents", () => {
   const bytes = new TextEncoder().encode("|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0\r\n|RECORD=31\r\n|RECORD=27|LocationCount=2|X1=10|Y1=12|X2=20|Y2=12\r\n");

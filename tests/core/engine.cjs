@@ -18,8 +18,8 @@ const wasm = globalThis.WaffleEngine?.available ? globalThis.WaffleEngine : null
 if (asset || mode === "wasm") assert.ok(wasm, "The Wasm module must instantiate: " + globalThis.WaffleEngine?.failure);
 if (mode === "js") assert.equal(globalThis.WaffleEngine.available, false, "ATRIUM_ENGINE=js never loads the module");
 require("../../app/kernel/model/model.js");
-require("../../app/library/parts.js");
-require("../../app/checks/connectivity.js");
+require("../../app/packages/library/parts.js");
+require("../../app/packages/connectivity/connectivity.js");
 let seed = 0xbead;
 function random() {
   seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
@@ -87,8 +87,8 @@ if (wasm) {
 
 if (fixtures) {
   global.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
-  require("../../app/formats/pcb-import.js");
-  require("../../app/formats/io.js");
+  require("../../app/packages/import-export-altium/pcb-import.js");
+  require("../../app/packages/import-export-altium/io.js");
   const file = "qfsae-0.PcbDoc";
   const data = WaffleIO.read(file, fs.readFileSync(path.join(fixtures,file)));
   const result = parity(data.documents[0],new Map(data.library.map(d=>[d.id,d])));

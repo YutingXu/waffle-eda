@@ -28,7 +28,7 @@ assert.deepEqual(independent.provenance.identityBindings.map(row => row[0]), pro
 const repeated = T.import(design,{source_rules:"use",identityBindings:provenance.identityBindings});
 assert.deepEqual(owners(repeated.model), owners(model));
 assert.deepEqual(repeated.report.modelObjects, report.modelObjects);
-const compare = require("../../app/history/diff.js");
+const compare = require("../../app/packages/history-diff-merge/diff.js");
 const parts = model.documents.flatMap(d => d.items.filter(i => i.kind === "part"));
 const matched = compare.match(model, independent.model);
 assert.ok(parts.every(i => matched.items.has(i.id)), "independent imports compare their source-equivalent components");

@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
-require("../../app/kernel/model/model.js");require("../../app/formats/sch-import.js");require("../../app/formats/sch-patch.js");
-globalThis.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");require("../../app/formats/io.js");
+require("../../app/kernel/model/model.js");require("../../app/packages/import-export-altium/sch-import.js");require("../../app/packages/import-export-altium/sch-patch.js");
+globalThis.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");require("../../app/packages/import-export-altium/io.js");
 const raw=(line,flags=0)=>{const text=Buffer.isBuffer(line)?line:Buffer.from(line+"\0","latin1"),header=Buffer.alloc(4);header.writeUInt32LE(flags*0x1000000+text.length);return Buffer.concat([header,text]);};
 const makeHeader=()=>raw("|HEADER=Protel for Windows - Schematic Capture Binary File Version 5.0");
 function split(bytes){const b=Buffer.from(bytes),out=[];for(let n=0;n<b.length;){const size=b.readUInt32LE(n)&0xffffff;out.push(b.subarray(n,n+4+size));n+=4+size;}return out;}

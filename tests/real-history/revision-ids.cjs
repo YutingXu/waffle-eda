@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
 const {createHash} = require("node:crypto");
-const worker = require.resolve("../../app/workers/diff-worker.js");
+const worker = require.resolve("../../app/packages/history-diff-merge/diff-worker.js");
 globalThis.self = globalThis;
 globalThis.importScripts = (...names) => {
   for (const name of names) {

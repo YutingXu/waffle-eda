@@ -258,7 +258,7 @@ globalThis.WaffleFormat2Model = (() => {
     const declared = data[1].toLowerCase().replace("image/jpg", "image/jpeg");
     let info;
     if (!G.WaffleNotebookImageFormat && typeof importScripts === "function") {
-      try { importScripts("../../notebook/notebook-image-format.js"); } catch { /* This runtime can preserve an uninspected original. */ }
+      try { importScripts("../../packages/notebook-authoring/notebook-image-format.js"); } catch { /* This runtime can preserve an uninspected original. */ }
     }
     try { info = G.WaffleNotebookImageFormat?.info(raw); } catch { /* Keep the raw legacy payload with unavailable extent. */ }
     const mediaType = IMAGE_MEDIA.has(info?.mediaType) ? info.mediaType : declared;

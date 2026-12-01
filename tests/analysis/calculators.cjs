@@ -1,5 +1,5 @@
 "use strict";
-// WaffleCalc (app/analysis/calculators.js) against published examples and hand calculations.
+// WaffleCalc (app/packages/calculators/calculators.js) against published examples and hand calculations.
 const assert=require("node:assert/strict");
 globalThis.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for(const m of ["model","altium-rules","pcb-import","stackup","impedance","ipc2152","calculators"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));

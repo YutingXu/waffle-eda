@@ -52,7 +52,7 @@ globalThis.WaffleCommandsHeadless = (() => {
     locked_moved: plan.locked || []});
   function guided(fn) {
     return (p, a) => {
-      const G = need("WaffleGuides", "pcb/smart-guides.js"), doc = docOf(p, a), defs = defsOf(p);
+      const G = need("WaffleGuides", "packages/pcb-editing/smart-guides.js"), doc = docOf(p, a), defs = defsOf(p);
       const plan = fn(G, doc, defs, a);
       if (plan.locked?.length && !a.include_locked) fail("Locked objects would move: " + plan.locked.slice(0, 10).join(", ") + ". Pass include_locked or unlock them.");
       G.applyPlan(doc, defs, plan);
@@ -73,7 +73,7 @@ globalThis.WaffleCommandsHeadless = (() => {
 
   const COMMANDS = {
     // ---------------------------------------------------------------- selection (read)
-    query: {run: (p, a) => need("WaffleQuery", "checks/query.js").headless(p, a)},
+    query: {run: (p, a) => need("WaffleQuery", "packages/query/query.js").headless(p, a)},
     select: {run(p, a) {
       const doc = docOf(p, a), defs = defsOf(p), kinds = a.kinds ? new Set(a.kinds) : null;
       const q = a.query ? String(a.query).toUpperCase() : null, box = a.within;
@@ -97,7 +97,7 @@ globalThis.WaffleCommandsHeadless = (() => {
       const item = doc.items.find(i => i.id === a.id) || fail("Document " + doc.name + " has no object " + a.id + ".");
       if (doc.kind === "schematic") {
         // Schematic Find Similar (sch-similar.js): parts, pins (pin = a part's pin number), wires, labels, ports, power ports.
-        const S = need("WaffleSchSimilar", "schematic/sch-similar.js"), o = {pin: a.pin ?? null};
+        const S = need("WaffleSchSimilar", "packages/schematic-authoring/sch-similar.js"), o = {pin: a.pin ?? null};
         const props = S.props(p, doc, defs, item, o), keys = new Set(props.map(x => x.key));
         for (const k of Object.keys(a.criteria || {})) if (!keys.has(k)) fail("A " + (o.pin != null ? "pin" : item.kind) + " has no property " + k + " (choose from " + [...keys].join(", ") + ").");
         const hits = S.find(p, doc, defs, item, a.criteria || {}, {pin: o.pin, within: a.within_ids || null});
@@ -106,14 +106,14 @@ globalThis.WaffleCommandsHeadless = (() => {
           matches: hits.slice(0, 5000).map(h => ({document_id: h.doc, id: h.id, ...(h.pin != null ? {pin: h.pin} : {})}))};
       }
       if (a.pin != null) fail("pin applies to schematic parts only.");
-      const PE = need("WafflePCBEdit", "pcb/pcb-edit.js");
+      const PE = need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js");
       const props = PE.similarProps(doc, defs, item), keys = new Set(props.map(x => x.key));
       for (const k of Object.keys(a.criteria || {})) if (!keys.has(k)) fail("A " + item.kind + " has no property " + k + " (choose from " + [...keys].join(", ") + ").");
       const ids = PE.findSimilar(doc, defs, item, a.criteria || {}, {within: a.within_ids || null});
       return {document_id: doc.id, properties: props.map(x => ({key: x.key, label: x.label, value: x.value})), ids: ids.slice(0, 5000), total: ids.length};
     }},
     find_replace: {readWhen: a => a?.replacement == null, run(p, a) {
-      const F = need("WaffleFindReplace", "editor/find-replace.js");
+      const F = need("WaffleFindReplace", "packages/editor-tools/find-replace.js");
       if (a.regex && a.query.length > 200) fail("Regular expressions are limited to 200 characters.");
       const scope = a.scope || "project", doc = scope === "project" ? null : docOf(p, a);
       const o = {query: a.query, scope, docId: doc?.id, selection: a.ids, matchCase: !!a.match_case, wholeWord: !!a.whole_word, regex: !!a.regex, fields: a.fields};
@@ -147,24 +147,24 @@ globalThis.WaffleCommandsHeadless = (() => {
       return {document_id: doc.id, rotated, skipped, angle: step};
     }},
     mirror: {run(p, a) {
-      const S = need("WaffleSchPlace", "schematic/sch-place.js"), doc = docOf(p, a, "schematic");
+      const S = need("WaffleSchPlace", "packages/schematic-authoring/sch-place.js"), doc = docOf(p, a, "schematic");
       const n = S.mirrorItems(doc, defsOf(p), new Set(targets(doc, a)), a.axis, a.pivot || undefined);
       return {document_id: doc.id, mirrored: n, axis: a.axis};
     }},
     flip_side: {run(p, a) {
-      const PE = need("WafflePCBEdit", "pcb/pcb-edit.js"), doc = docOf(p, a, "pcb"), ids = targets(doc, a);
+      const PE = need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js"), doc = docOf(p, a, "pcb"), ids = targets(doc, a);
       const locked = doc.items.filter(i => ids.includes(i.id) && i.locked === true).map(i => i.id);
       if (locked.length && !a.include_locked) fail("Locked components would flip: " + locked.join(", ") + ".");
       const done = PE.flip(doc, p, ids, {});
       return {document_id: doc.id, flipped: done.map(i => ({id: i.id, ref: i.ref, side: i.layer || "Top"}))};
     }},
     set_locked: {run(p, a) {
-      const PE = need("WafflePCBEdit", "pcb/pcb-edit.js"), doc = docOf(p, a), plan = PE.lockPlan(doc, targets(doc, a), a.locked);
+      const PE = need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js"), doc = docOf(p, a), plan = PE.lockPlan(doc, targets(doc, a), a.locked);
       PE.applyLock(doc, plan);
       return {document_id: doc.id, changed: plan.ids, locked: a.locked};
     }},
     union: {run(p, a) {
-      const PE = need("WafflePCBEdit", "pcb/pcb-edit.js"), doc = docOf(p, a, "pcb");
+      const PE = need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js"), doc = docOf(p, a, "pcb");
       const plan = PE.unionPlan(doc, targets(doc, a), a.op, a.primary);
       if (!plan.set.length) fail(plan.message);
       PE.applyUnion(doc, plan);
@@ -280,7 +280,7 @@ globalThis.WaffleCommandsHeadless = (() => {
       return {document_id: doc.id, added: added.map(item => item.id)};
     }},
     sync_sheet_entries: {run(p, a) {
-      const S = need("WaffleSchObjects", "schematic/sch-objects.js"), doc = docOf(p, a, "schematic");
+      const S = need("WaffleSchObjects", "packages/schematic-authoring/sch-objects.js"), doc = docOf(p, a, "schematic");
       const s = doc.items.find(i => i.id === a.id && i.kind === "sheetsymbol") || fail("Choose a sheet symbol ID.");
       const child = p.documents.find(d => d.id === s.sheet) || fail("The child sheet of " + (s.name || s.id) + " is missing.");
       if (typeof S.syncEntries !== "function") fail("Sheet entry sync is not available in this build.");
@@ -424,38 +424,38 @@ globalThis.WaffleCommandsHeadless = (() => {
       return {before, name};
     }},
     list_variants: {run(p) {
-      const V = need("WaffleVariants", "project/variants.js");
+      const V = need("WaffleVariants", "packages/editor-tools/variants.js");
       return {active: V.find(p, p.activeVariant)?.name || null, variants: V.list(p).map(v => ({id: v.id, name: v.name, description: v.description || ""}))};
     }},
     set_variant: {run(p, a) {
-      const V = need("WaffleVariants", "project/variants.js"), before = V.find(p, p.activeVariant)?.name || null;
+      const V = need("WaffleVariants", "packages/editor-tools/variants.js"), before = V.find(p, p.activeVariant)?.name || null;
       if (a.variant != null && a.variant !== "" && !V.find(p, a.variant)) fail("The project has no variant " + a.variant + ".");
       const v = V.setActive(p, a.variant);
       return {before, active: v?.name || null};
     }},
     // Board revisions and variant edits (revisions.js; mcp/commands.py loads it with every command).
-    list_revisions: {run(p, a) { return need("WaffleRevisions", "project/revisions.js").headless("list_revisions", p, a); }},
-    variant_bom: {run(p, a) { return need("WaffleRevisions", "project/revisions.js").headless("variant_bom", p, a); }},
-    compare_revisions: {run(p, a) { return need("WaffleRevisions", "project/revisions.js").headless("compare_revisions", p, a); }},
-    new_revision: {run(p, a) { return need("WaffleRevisions", "project/revisions.js").headless("new_revision", p, a); }},
-    release_revision: {run(p, a) { return need("WaffleRevisions", "project/revisions.js").headless("release_revision", p, a); }},
-    set_revision_status: {run(p, a) { return need("WaffleRevisions", "project/revisions.js").headless("set_revision_status", p, a); }},
-    variant_edit: {run(p, a) { return need("WaffleRevisions", "project/revisions.js").headless("variant_edit", p, a); }},
-    related_components: {run(p, a) { return need("WaffleRelated", "library/related-parts.js").headless(p, a, docOf); }},
+    list_revisions: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("list_revisions", p, a); }},
+    variant_bom: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("variant_bom", p, a); }},
+    compare_revisions: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("compare_revisions", p, a); }},
+    new_revision: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("new_revision", p, a); }},
+    release_revision: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("release_revision", p, a); }},
+    set_revision_status: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("set_revision_status", p, a); }},
+    variant_edit: {run(p, a) { return need("WaffleRevisions", "packages/history-diff-merge/revisions.js").headless("variant_edit", p, a); }},
+    related_components: {run(p, a) { return need("WaffleRelated", "packages/library/related-parts.js").headless(p, a, docOf); }},
     board_rule_sets: {run(p, a) {
-      const G = need("WaffleRuleGroups", "checks/rule-groups.js"), doc = docOf(p, a, "pcb");
+      const G = need("WaffleRuleGroups", "packages/drc/rule-groups.js"), doc = docOf(p, a, "pcb");
       if (a.op === "import" && typeof a.text !== "string") fail("Give the rule set file contents as text.");
       return G.headless(p, doc, a);
     }},
     activate_rule_set: {run(p, a) {
-      const RS = need("WaffleRuleSets", "checks/rule-sets.js"), doc = docOf(p, a, "pcb");
+      const RS = need("WaffleRuleSets", "packages/drc/rule-sets.js"), doc = docOf(p, a, "pcb");
       const set = RS.activate(p, doc, a.name);
       return {document_id: doc.id, active: set.name, approximate: !!set.approximate, rules: globalThis.WaffleRules?.stored?.(doc, p)?.list?.length ?? null};
     }},
 
     // ---------------------------------------------------------------- PCB tools
     teardrops: {run(p, a) {
-      const T = need("WaffleTeardrops", "pcb/teardrops.js"), doc = docOf(p, a, "pcb"), defs = defsOf(p);
+      const T = need("WaffleTeardrops", "packages/pcb-editing/teardrops.js"), doc = docOf(p, a, "pcb"), defs = defsOf(p);
       const sel = a.ids || a.designators ? targets(doc, a) : null;
       const o = {scope: sel ? "selection" : "all", selection: sel || []};
       for (const k of ["style", "length", "width", "pads", "vias", "tjunctions", "clearance"]) if (a[k] !== undefined) o[k] = a[k];
@@ -465,7 +465,7 @@ globalThis.WaffleCommandsHeadless = (() => {
         skipped_reasons: (plan.skipped || []).slice(0, 50).map(s => ({at: s.at ? s.at.map(v => round(v)) : null, reason: s.reason || null}))};
     }},
     via_fence: {readWhen: a => a?.action === "status", run(p, a) {
-      const F = need("WaffleViaFence", "pcb/via-fence.js"), doc = docOf(p, a, "pcb"), defs = defsOf(p), opts = {project: p};
+      const F = need("WaffleViaFence", "packages/pcb-editing/via-fence.js"), doc = docOf(p, a, "pcb"), defs = defsOf(p), opts = {project: p};
       if (a.action === "status") return {document_id: doc.id, fences: F.status(doc, defs, opts)};
       let plan;
       if (a.action === "remove") plan = F.removePlan(doc, a.fence_ids);
@@ -482,14 +482,14 @@ globalThis.WaffleCommandsHeadless = (() => {
         stats: plan.stats ? {placed: plan.stats.placed, skipped: plan.stats.skipped, candidates: plan.stats.candidates, coverage: plan.stats.coverage, pitch: round(plan.stats.pitch)} : null};
     }},
     place_designators: {run(p, a) {
-      const D = need("WaffleDesignators", "pcb/designator-place.js"), doc = docOf(p, a, "pcb");
+      const D = need("WaffleDesignators", "packages/pcb-placement/designator-place.js"), doc = docOf(p, a, "pcb");
       const ids = a.ids || a.designators ? targets(doc, a).filter(id => doc.items.some(i => i.id === id && i.kind === "part")) : undefined;
       const r = D.plan(doc, defsOf(p), {ids, project: p});
       if (r.moves.length) D.apply(doc, r);
       return {document_id: doc.id, placed: r.moves.length, shrunk: r.shrunk.length, unplaced: r.unplaced};
     }},
     length_tune: {run(p, a) {
-      const L = need("WaffleLength", "pcb/length-tuning.js"), doc = docOf(p, a, "pcb"), defs = defsOf(p);
+      const L = need("WaffleLength", "packages/pcb-routing/length-tuning.js"), doc = docOf(p, a, "pcb"), defs = defsOf(p);
       const o = {};
       if (a.groups) o.keys = a.groups;
       if (a.phase) o.phase = {tolerance: a.tolerance ?? .025, distance: a.distance ?? 5};
@@ -500,13 +500,13 @@ globalThis.WaffleCommandsHeadless = (() => {
         phase: (r.phase || []).map(x => ({pair: x.pair ?? x.name ?? null, bumps: x.bumps, ok: !!x.ok}))};
     }},
     diffpair_gloss: {run(p, a) {
-      const D = need("WaffleDiffPair", "pcb/diffpair.js"), R = need("WaffleRouter", "pcb/router.js"), doc = docOf(p, a, "pcb");
+      const D = need("WaffleDiffPair", "packages/pcb-routing/diffpair.js"), R = need("WaffleRouter", "packages/pcb-routing/router.js"), doc = docOf(p, a, "pcb");
       const plan = D.gloss(doc, defsOf(p), {ids: targets(doc, a), transition: a.transition || "mitered", project: p});
       if (plan.modify.length || plan.add.length) R.apply(doc, plan);
       return {document_id: doc.id, modified: plan.modify.length, added: plan.add.length};
     }},
     diffpair_retrace: {run(p, a) {
-      const D = need("WaffleDiffPair", "pcb/diffpair.js"), R = need("WaffleRouter", "pcb/router.js"), doc = docOf(p, a, "pcb");
+      const D = need("WaffleDiffPair", "packages/pcb-routing/diffpair.js"), R = need("WaffleRouter", "packages/pcb-routing/router.js"), doc = docOf(p, a, "pcb");
       if (a.gap_mode === "custom" && !(a.gap > 0)) fail("Give a gap for gap_mode custom.");
       const plan = D.retrace(doc, defsOf(p), {ids: targets(doc, a), gapMode: a.gap_mode || "preferred", gap: a.gap, transition: a.transition || "mitered", project: p});
       if (!plan.ok) fail("Retrace refused: " + (plan.failed?.[0]?.reason || "clearance") + ".");
@@ -514,7 +514,7 @@ globalThis.WaffleCommandsHeadless = (() => {
       return {document_id: doc.id, runs: plan.runs, gap: round(plan.gap), modified: plan.modify.length, added: plan.add.length};
     }},
     route_tabs: {run(p, a) {
-      const R = need("WaffleRouter", "pcb/router.js"), doc = docOf(p, a, "pcb");
+      const R = need("WaffleRouter", "packages/pcb-routing/router.js"), doc = docOf(p, a, "pcb");
       if (typeof R.tabs !== "function") fail("Tabbed routing is not available in this build.");
       const o = {ids: targets(doc, a), shape: a.shape || "T", side: a.side, project: p};
       for (const [k, v] of [["pitch", a.pitch], ["tabWidth", a.tab_width], ["tabLength", a.tab_length]]) if (v > 0) o[k] = v;
@@ -523,27 +523,27 @@ globalThis.WaffleCommandsHeadless = (() => {
       return {document_id: doc.id, tabs: plan.tabs, added: plan.add.length, skipped: plan.skipped.length};
     }},
     rooms_fit: {run(p, a) {
-      const Ro = need("WaffleRooms", "pcb/rooms.js"), doc = docOf(p, a, "pcb");
+      const Ro = need("WaffleRooms", "packages/pcb-editing/rooms.js"), doc = docOf(p, a, "pcb");
       const plan = Ro.fitPlan(doc, defsOf(p), a.margin ?? 1, a.room_ids || null);
       Ro.applyFit(doc, plan);
       return {document_id: doc.id, fitted: plan.map(f => f.id)};
     }},
     rooms_lock: {run(p, a) {
-      const Ro = need("WaffleRooms", "pcb/rooms.js"), doc = docOf(p, a, "pcb"), want = a.room_ids ? new Set(a.room_ids) : null;
+      const Ro = need("WaffleRooms", "packages/pcb-editing/rooms.js"), doc = docOf(p, a, "pcb"), want = a.room_ids ? new Set(a.room_ids) : null;
       const rooms = Ro.list(doc).filter(r => !want || want.has(r.id) || want.has(r.name));
       if (!rooms.length) fail("This board has no matching rooms.");
       for (const r of rooms) if (a.locked) r.locked = true; else delete r.locked;
       return {document_id: doc.id, rooms: rooms.map(r => r.id), locked: a.locked};
     }},
     swap_components: {run(p, a) {
-      const S = need("WaffleSwap", "library/component-swap.js"), doc = docOf(p, a);
+      const S = need("WaffleSwap", "packages/library/component-swap.js"), doc = docOf(p, a);
       const plan = S.planSwap(doc, defsOf(p), targets(doc, a, {min: 2}), {anchor: a.anchor || "centroid", text: !!a.swap_text});
       if (!plan.ok) fail(plan.message);
       S.apply(p, plan);
       return {document_id: doc.id, message: plan.message, ops: plan.ops.length};
     }},
     swap_footprint: {run(p, a) {
-      const S = need("WaffleSwap", "library/component-swap.js"), doc = docOf(p, a, "pcb"), defs = defsOf(p), ids = targets(doc, a);
+      const S = need("WaffleSwap", "packages/library/component-swap.js"), doc = docOf(p, a, "pcb"), defs = defsOf(p), ids = targets(doc, a);
       const part = doc.items.find(i => i.id === ids[0] && i.kind === "part") || fail("Give a component.");
       const target = a.def_id || S.nextVariant(doc, defs, part.id, a.direction === "previous" ? -1 : 1);
       if (!target) fail("No other sizes of this footprint for " + part.ref + ". Pass def_id.");
@@ -555,20 +555,20 @@ globalThis.WaffleCommandsHeadless = (() => {
     }},
 
     // component classes and dynamic connectors (component-classes.js, dynamic-symbol.js)
-    list_component_classes: {run: (p, a) => need("WaffleComponentClasses", "pcb/component-classes.js").headless(p, {...a, op: "list"})},
-    component_classes: {run: (p, a) => need("WaffleComponentClasses", "pcb/component-classes.js").headless(p, a)},
-    list_dynamic_connectors: {run: (p, a) => need("WaffleDynamicSymbol", "schematic/dynamic-symbol.js").headless(p, {op: "list"})},
-    dynamic_symbol: {run: (p, a) => need("WaffleDynamicSymbol", "schematic/dynamic-symbol.js").headless(p, a)},
+    list_component_classes: {run: (p, a) => need("WaffleComponentClasses", "packages/pcb-editing/component-classes.js").headless(p, {...a, op: "list"})},
+    component_classes: {run: (p, a) => need("WaffleComponentClasses", "packages/pcb-editing/component-classes.js").headless(p, a)},
+    list_dynamic_connectors: {run: (p, a) => need("WaffleDynamicSymbol", "packages/schematic-authoring/dynamic-symbol.js").headless(p, {op: "list"})},
+    dynamic_symbol: {run: (p, a) => need("WaffleDynamicSymbol", "packages/schematic-authoring/dynamic-symbol.js").headless(p, a)},
 
     // ---------------------------------------------------------------- HDI build-up (viastack.js, hdi.js); hdi-mcp
     hdi_report: {run(p, a) {
-      const H = need("WaffleViaStack", "pcb/viastack.js").hdi, doc = docOf(p, a, "pcb"), defs = defsOf(p), c = H.config(doc, defs);
+      const H = need("WaffleViaStack", "packages/pcb-stackup/viastack.js").hdi, doc = docOf(p, a, "pcb"), defs = defsOf(p), c = H.config(doc, defs);
       return {document_id: doc.id, build_up: H.name(c) || null, laminations: c ? H.laminations(c, H.stages(doc, defs, c)) : 0,
         stages: H.stages(doc, defs, c).map(s => ({stage: s.index, kind: s.kind, from: s.from, to: s.to, added: s.added})),
         drill_pairs: H.recommendedPairs(doc, defs, c), notes: H.notes(doc, defs)};
     }},
     hdi_setup: {run(p, a) {
-      const X = need("WaffleHDI", "pcb/hdi.js"), doc = docOf(p, a, "pcb"), defs = defsOf(p), b = a.build_up;
+      const X = need("WaffleHDI", "packages/pcb-stackup/hdi.js"), doc = docOf(p, a, "pcb"), defs = defsOf(p), b = a.build_up;
       const config = b === "none" ? null : {top: b === "custom" ? a.top ?? 0 : Number(b) || 0, bottom: b === "custom" ? a.bottom ?? a.top ?? 0 : Number(b) || 0,
         anyLayer: b === "any", skip: a.skip, stacking: a.stacking, microvia: a.microvia};
       const H = globalThis.WaffleViaStack.hdi;
@@ -583,13 +583,13 @@ globalThis.WaffleCommandsHeadless = (() => {
     }},
 
     // ---------------------------------------------------------------- panelisation (panel.js headless)
-    panel_report: {run: (p, a) => need("WafflePanel", "pcb/panel.js").headless(p, {...a, op: "report"})},
-    panel_setup: {run: (p, a) => need("WafflePanel", "pcb/panel.js").headless(p, {...a, op: "setup"})},
+    panel_report: {run: (p, a) => need("WafflePanel", "packages/panelize/panel.js").headless(p, {...a, op: "report"})},
+    panel_setup: {run: (p, a) => need("WafflePanel", "packages/panelize/panel.js").headless(p, {...a, op: "setup"})},
 
     // ---------------------------------------------------------------- outputs (text body)
     export_dxf: {run(p, a) {
-      const X = need("WaffleDXF", "formats/dxf.js"), doc = docOf(p, a, "pcb");
-      need("WaffleBoardShapeAuthoring", "pcb/board-shape.js");
+      const X = need("WaffleDXF", "packages/mcad-dxf/dxf.js"), doc = docOf(p, a, "pcb");
+      need("WaffleBoardShapeAuthoring", "packages/pcb-editing/board-shape.js");
       const r = X.exportBoard(doc, defsOf(p), {layers: a.layers || [], units: a.units || "mm", outline: a.outline !== false, holes: !!a.holes,
         origin: a.origin || "absolute"});
       return [{document_id: doc.id, entities: r.entities, name: (doc.name || "board").replace(/[^\w.-]+/g, "_") + ".dxf"}, r.text];

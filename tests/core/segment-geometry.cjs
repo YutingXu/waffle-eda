@@ -2,9 +2,9 @@
 
 const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
-require("../../app/checks/connectivity.js");
-require("../../app/checks/rules.js");
-require("../../app/pcb/pcb-draw.js");
+require("../../app/packages/connectivity/connectivity.js");
+require("../../app/packages/drc/rules.js");
+require("../../app/packages/pcb-editing/pcb-draw.js");
 const {closestSegments, segmentDistance} = WaffleGeometry;
 
 assert.equal(WaffleRules.kit.closestSegments, closestSegments);

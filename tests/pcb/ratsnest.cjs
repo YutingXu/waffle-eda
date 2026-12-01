@@ -1,9 +1,9 @@
 "use strict";
 const assert=require("node:assert/strict");
 require("../../app/kernel/model/model.js");
-require("../../app/checks/connectivity.js");
+require("../../app/packages/connectivity/connectivity.js");
 require("../../app/kernel/model/spatial.js");
-require("../../app/pcb/pcb-appearance.js");
+require("../../app/packages/pcb-editing/pcb-appearance.js");
 require("../../app/shell/canvas-host/canvas.js");
 
 const actualInspect=WaffleConnectivity.inspect;

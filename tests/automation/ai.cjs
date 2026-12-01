@@ -8,10 +8,10 @@ const {spawnSync} = require("node:child_process");
 require("../../app/kernel/model/model.js");
 for (const name of ["source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "import-sidecars",
   "format-2-closure", "project-archive", "browser-project", "folder-project-engine", "folder-project"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-require("../../app/library/parts.js");
+require("../../app/packages/library/parts.js");
 require("../../app/kernel/transactions/proposal.js");
 require("../../app/kernel/runtime/atrium-api.js");
-require("../../app/automation/ai.js");
+require("../../app/packages/ai-assistant/ai.js");
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "waffle-ai-"));
 let session;

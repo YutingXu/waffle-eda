@@ -10,7 +10,7 @@ const globals={URL:{createObjectURL(blob){object=blob;return "blob:binary";},rev
   document:{body:{append(){}},createElement(){return anchor;}},setTimeout(fn,ms){cleaned=ms;}};
 async function test(){
   const page=vm.createContext(globals);
-  for(const script of ["shell/project-io-staging/io-browser.js","history/design-review.js"]){
+  for(const script of ["shell/project-io-staging/io-browser.js","packages/review/design-review.js"]){
     vm.runInContext(fs.readFileSync(path.join(__dirname,"../../app",script),"utf8"),page,{filename:script});
   }
   const io=globals.WaffleIO;

@@ -4,9 +4,9 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const quick = process.argv.includes("--quick");
 const root = path.resolve(__dirname,"..");
-for (const name of ["kernel/model/model","library/parts","kernel/model/spatial","pcb/board-shape","pcb/viastack","checks/rules","checks/dfa","kernel/transactions/undo-store","checks/design-query-geometry"])
+for (const name of ["kernel/model/model","packages/library/parts","kernel/model/spatial","packages/pcb-editing/board-shape","packages/pcb-stackup/viastack","packages/drc/rules","packages/dfm-dfa/dfa","kernel/transactions/undo-store","packages/query/design-query-geometry"])
   require(path.join(root,"app",name+".js"));
-require(path.join(root,"app/checks/design-query.js"));
+require(path.join(root,"app/packages/query/design-query.js"));
 require(path.join(root,"tests/pcb/dense-board.js"));
 
 const Q = WaffleDesignQuery, I = WaffleDesignQueryIndex, K = WaffleRules.kit, U = WaffleUndoStore;

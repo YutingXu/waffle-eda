@@ -1,5 +1,5 @@
 "use strict";
-// Semantic three-way merge (app/history/merge3.js): the Git merge driver and the merge view use it.
+// Semantic three-way merge (app/packages/history-diff-merge/merge3.js): the Git merge driver and the merge view use it.
 // Branch scenarios on the example project: different parts moved on each side (auto), the same part
 // moved on both (one conflict, resolvable as ours, theirs or both), a net renamed on one side and a
 // part added on the other (auto, and the new part follows the rename), comments, deletes against

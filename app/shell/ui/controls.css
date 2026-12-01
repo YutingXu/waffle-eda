@@ -273,9 +273,9 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
    cap height and padded back by the same amount on both sides: the box keeps its line-box size, and the row
    centres the caption's capitals exactly, in any font. Where text-box trimming is unavailable the row still
    centres the line box.
-   Some label layouts stack only in a narrow window: Multichannel (schematic/multichannel.css), the theme fields
-   (shell/prefs-theme-i18n/theme.css, shell/prefs-theme-i18n/prefs.css), the sheet widget editor (notebook/sheet-widgets.css) and the Rules form
-   (checks/rules-editor.css). Their own stylesheets trim the caption only while it is beside its field. Centring
+   Some label layouts stack only in a narrow window: Multichannel (packages/schematic-authoring/multichannel.css), the theme fields
+   (shell/prefs-theme-i18n/theme.css, shell/prefs-theme-i18n/prefs.css), the sheet widget editor (packages/widgets/sheet-widgets.css) and the Rules form
+   (packages/drc/rules-editor.css). Their own stylesheets trim the caption only while it is beside its field. Centring
    them stays here: in a one-column grid it moves nothing. */
 @supports (text-box: trim-both cap alphabetic) {
   :where(

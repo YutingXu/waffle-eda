@@ -5,7 +5,7 @@ for (const name of ["uuid-v7","model","source-file","format-2-codec","format-2-u
   "design-query-record","link-record","saved-views","parts","sch-objects","pcb-appearance","net-intent","signals","rules",
   "design-query","query","butter-query-service","proposal","butter","drawing"])
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-require("../../app/project/saved-view-commands.js");
+require("../../app/packages/slides-views/saved-view-commands.js");
 
 const {WaffleFormat2:F,WaffleFormat2Model:M,WaffleSavedViews:V,WaffleButter:B,WaffleProposal:P} = globalThis;
 const dir = path.join(__dirname,"../fixtures/butter-acceptance/saved-views"), read = name => fs.readFileSync(path.join(dir,name));

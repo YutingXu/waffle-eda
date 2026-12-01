@@ -1,7 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict"), os = require("node:os");
-for (const mod of ["kernel/model/model","library/parts","kernel/format2/source-file","kernel/format2/format-2-codec","checks/design-query","kernel/transactions/undo-store","schematic/sch-objects","kernel/model/hierarchy","schematic/multichannel","checks/query-service"])
+for (const mod of ["kernel/model/model","packages/library/parts","kernel/format2/source-file","kernel/format2/format-2-codec","packages/query/design-query","kernel/transactions/undo-store","packages/schematic-authoring/sch-objects","kernel/model/hierarchy","packages/schematic-authoring/multichannel","packages/query/query-service"])
   require("../app/"+mod+".js");
 require("../tests/pcb/dense-board.js");
 const Q = WaffleQueryService, U = WaffleUndoStore;

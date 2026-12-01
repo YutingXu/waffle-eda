@@ -6,9 +6,9 @@
 // that tries to apply without approval, to flood the canvas and to reach the DOM.
 // Extension code runs in a separate realm (tests/extensions/extension-realm.js), joined to the host only by JSON.
 const assert=require("node:assert/strict");
-require("../../app/kernel/model/model.js");require("../../app/library/parts.js");require("../../app/kernel/model/spatial.js");require("../../app/checks/altium-rules.js");
-require("../../app/checks/rules.js");require("../../app/checks/connectivity.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/shell/commands-keymap/keymap.js");require("../../app/kernel/transactions/proposal.js");
-require("../../app/history/diff-props.js");require("../../app/kernel/runtime/atrium-api.js");require("../../app/kernel/runtime/extension-host-worker.js");require("../../app/shell/extension-host/extensions.js");
+require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/kernel/model/spatial.js");require("../../app/packages/drc/altium-rules.js");
+require("../../app/packages/drc/rules.js");require("../../app/packages/connectivity/connectivity.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/shell/commands-keymap/keymap.js");require("../../app/kernel/transactions/proposal.js");
+require("../../app/packages/history-diff-merge/diff-props.js");require("../../app/kernel/runtime/atrium-api.js");require("../../app/kernel/runtime/extension-host-worker.js");require("../../app/shell/extension-host/extensions.js");
 require("../../app/extensions/manifests.js");require("../../app/shell/project-io-staging/external-tools.js");
 const {realmWorker}=require("./extension-realm.js");
 const X=WaffleExtensions;
@@ -251,7 +251,7 @@ const done=(async()=>{
   assert.equal(WaffleBuiltinExtensionManifests.some(e=>e.manifest.id===motionId),false);
   require("../../app/shell/workbench/editor-motion.js");
   require("../../app/shell/commands-keymap/command-broker.js");
-  require("../../app/editor/motion-service.js");
+  require("../../app/packages/editor-tools/motion-service.js");
   globalThis.WaffleButterCatalog={motion:require("../../app/shell/commands-keymap/descriptors/motion.json")};
   const {inspect}=WaffleMotionDiagnostics;
   let motionReads=0;

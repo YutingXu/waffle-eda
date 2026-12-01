@@ -18,17 +18,17 @@
   <link rel="stylesheet" href="shell/navigation/split-view.css">
   <link rel="stylesheet" href="shell/workbench/workflows.css">
   <link rel="stylesheet" href="shell/canvas-host/artwork.css">
-  <template id="lazy-style:checks/erc.css"></template>
-  <link rel="stylesheet" href="schematic/sch-objects.css">
-  <template id="lazy-style:pcb/stackup.css"></template>
-  <template id="lazy-style:pcb/board-shape.css"></template>
-  <template id="lazy-style:pcb/viastack.css"></template>
-  <template id="lazy-style:checks/rules-editor.css"></template>
-  <template id="lazy-style:pcb/polygon-pour.css"></template>
+  <template id="lazy-style:packages/erc/erc.css"></template>
+  <link rel="stylesheet" href="packages/schematic-authoring/sch-objects.css">
+  <template id="lazy-style:packages/pcb-stackup/stackup.css"></template>
+  <template id="lazy-style:packages/pcb-editing/board-shape.css"></template>
+  <template id="lazy-style:packages/pcb-stackup/viastack.css"></template>
+  <template id="lazy-style:packages/drc/rules-editor.css"></template>
+  <template id="lazy-style:packages/pcb-pours/polygon-pour.css"></template>
   <link rel="stylesheet" href="shell/commands-keymap/editor-keys.css">
-  <link rel="stylesheet" href="pcb/pcb-edit.css">
+  <link rel="stylesheet" href="packages/pcb-editing/pcb-edit.css">
   <link rel="stylesheet" href="shell/workbench/nav.css">
-  <template id="lazy-style:project/variants.css"></template>
+  <template id="lazy-style:packages/editor-tools/variants.css"></template>
   <link rel="stylesheet" href="shell/prefs-theme-i18n/theme.css">
   <link rel="stylesheet" href="shell/workbench/context-menu.css">
   <link rel="stylesheet" href="shell/workbench/polish.css">
@@ -234,24 +234,24 @@
 <script src="lazy.js"></script>
 <script>/* dock */WaffleLazy.register("WaffleDock",{scripts:["shell/workbench/dock.js"],css:["shell/workbench/dock.css"],deps:["WaffleMotionUI"]},["move-panel","zen-mode","layout-save","layout-manage","layout-default","layout-schematic","layout-pcb","layout-review","layout-auto","focus-part-next","focus-part-prev"]);{const b=document.body.classList,go=()=>WaffleLazy.need("WaffleDock").then(()=>b.remove("dock-pending"),()=>b.remove("dock-pending"));if(b.contains("dock-pending")){go();setTimeout(()=>b.remove("dock-pending"),1500);}}</script>
 <script>WaffleLazy.register("WaffleWhatsNew",{scripts:["shell/workbench/whats-new.js"]},["whats-new"]);</script>
-<script>/* start */WaffleLazy.register("WafflePrefsControls",{scripts:["shell/prefs-theme-i18n/prefs-controls.js"],deps:["WaffleUIKit"]});WaffleLazy.register("WafflePrefs",{scripts:["shell/prefs-theme-i18n/prefs-routing.js","shell/prefs-theme-i18n/prefs.js"],css:["shell/prefs-theme-i18n/prefs.css"],deps:["WaffleI18nCore"]},["start-page","preferences-page","import-settings","export-settings","import-vscode-theme","import-vscode-keybindings"]);WaffleLazy.register("WaffleTemplates",{scripts:["project/templates.js","formats/fab-presets-start.js"]});WaffleLazy.register("WaffleStartPage",{scripts:["shell/workbench/start-page.js"],css:["shell/workbench/start-page.css"],deps:["WafflePrefs","WaffleTemplates","WaffleBase64"]});WaffleLazy.register("WaffleStarterLibrary",{scripts:["library/starter-library.js"],deps:["WaffleLibrary"]});document.addEventListener("DOMContentLoaded",()=>WaffleLazy.need("WafflePrefs").catch(()=>{}),{once:true});</script>
+<script>/* start */WaffleLazy.register("WafflePrefsControls",{scripts:["shell/prefs-theme-i18n/prefs-controls.js"],deps:["WaffleUIKit"]});WaffleLazy.register("WafflePrefs",{scripts:["shell/prefs-theme-i18n/prefs-routing.js","shell/prefs-theme-i18n/prefs.js"],css:["shell/prefs-theme-i18n/prefs.css"],deps:["WaffleI18nCore"]},["start-page","preferences-page","import-settings","export-settings","import-vscode-theme","import-vscode-keybindings"]);WaffleLazy.register("WaffleTemplates",{scripts:["packages/editor-tools/templates.js","packages/fab-outputs/fab-presets-start.js"]});WaffleLazy.register("WaffleStartPage",{scripts:["shell/workbench/start-page.js"],css:["shell/workbench/start-page.css"],deps:["WafflePrefs","WaffleTemplates","WaffleBase64"]});WaffleLazy.register("WaffleStarterLibrary",{scripts:["packages/library/starter-library.js"],deps:["WaffleLibrary"]});document.addEventListener("DOMContentLoaded",()=>WaffleLazy.need("WafflePrefs").catch(()=>{}),{once:true});</script>
 <script>/* newfix: Place › Power Port › GND/VCC/+3V3/+5V sets the net, then the editor starts sch-power. */document.addEventListener("click",e=>{const b=e.target.closest?.("[data-power-net]");if(!b||!b.dataset.powerNet)return;const net=b.dataset.powerNet,set=P=>{try{P.placed("power",{text:net,style:P.powerStyleFor(net)||"bar"});}catch{}};if(globalThis.WaffleSchPlace)set(WaffleSchPlace);else WaffleLazy.need("WaffleSchPlace").then(set,()=>{});},true);</script>
-<script>/* schplace */WaffleLazy.register("WaffleSchPlace",{scripts:["schematic/sch-place.js"],css:["schematic/sch-place.css"]},["mirror-x","mirror-y","sch-auto-increment","sch-power","sch-port","sch-offsheet","label"]);WaffleLazy.register("WaffleFindReplace",{scripts:["editor/find-replace.js"],css:["schematic/sch-place.css"]},["find-replace","find-text"]);WaffleLazy.register("WafflePasteSpecial",{scripts:["editor/paste-special.js"],css:["schematic/sch-place.css"],deps:["WaffleSchPlace"]},["paste-special","paste-array","rubber-stamp"]);</script>
-<script>WaffleLazy.register("WaffleIPC2581",{scripts:["formats/ipc2581.js"],deps:["WaffleXML","WaffleFabOutputs"]});WaffleLazy.register("WaffleOutputJobs",{scripts:["shell/project-io-staging/output-jobs.js"],css:["shell/project-io-staging/output-jobs.css"],deps:["WaffleIPC2581","WaffleFabOutputs","WaffleVariants","WafflePDF","WaffleBOM","WaffleKiCad","WaffleDRC","WaffleERC","WaffleFabProfiles","WaffleZip","WaffleSTEP","WafflePanel","WaffleDRCWaivers","WaffleSHA256"]},["output-jobs"]);</script>
-<script>/* constraints */WaffleLazy.register("WaffleConstraints",{scripts:["checks/constraints.js"],css:["shell/ui/spreadsheet.css","checks/constraints.css"],deps:["WaffleRules","WaffleImpedance","WaffleLength","WaffleDFA","WaffleWindowedTable"]},["constraints"]);</script>
-<script>/* calc */WaffleLazy.register("WaffleCalc",{scripts:["library/generic-parts.js","analysis/calculator-context.js","analysis/calculators.js","analysis/calculator-panel.js"],css:["analysis/calculators.css"],deps:["WafflePreferredValues","WaffleStackup","WaffleImpedance","WaffleIPC2152","WaffleProposal","WaffleRevisions","WaffleRigidFlex","WaffleElectricalMaterial"]},["calculators"]);WaffleLazy.register("WafflePourManager",{scripts:["pcb/pour-manager.js"],css:["pcb/pour-manager.css"],deps:["WafflePolygonPour"]},["pour-manager"]);</script>
-<script>/* aiplace */WaffleLazy.register("WaffleAutoplace",{scripts:["pcb/autoplace.js","pcb/route-planner.js","pcb/plane-planner.js"],deps:["WaffleDFA","WaffleRooms","WaffleAutorouter","WafflePolygonPour","WaffleStackup","WafflePCBDraw"]},["autoplace-proposal","plan-power-planes"]);</script>
+<script>/* schplace */WaffleLazy.register("WaffleSchPlace",{scripts:["packages/schematic-authoring/sch-place.js"],css:["packages/schematic-authoring/sch-place.css"]},["mirror-x","mirror-y","sch-auto-increment","sch-power","sch-port","sch-offsheet","label"]);WaffleLazy.register("WaffleFindReplace",{scripts:["packages/editor-tools/find-replace.js"],css:["packages/schematic-authoring/sch-place.css"]},["find-replace","find-text"]);WaffleLazy.register("WafflePasteSpecial",{scripts:["packages/editor-tools/paste-special.js"],css:["packages/schematic-authoring/sch-place.css"],deps:["WaffleSchPlace"]},["paste-special","paste-array","rubber-stamp"]);</script>
+<script>WaffleLazy.register("WaffleIPC2581",{scripts:["packages/fab-outputs/ipc2581.js"],deps:["WaffleXML","WaffleFabOutputs"]});WaffleLazy.register("WaffleOutputJobs",{scripts:["shell/project-io-staging/output-jobs.js"],css:["shell/project-io-staging/output-jobs.css"],deps:["WaffleIPC2581","WaffleFabOutputs","WaffleVariants","WafflePDF","WaffleBOM","WaffleKiCad","WaffleDRC","WaffleERC","WaffleFabProfiles","WaffleZip","WaffleSTEP","WafflePanel","WaffleDRCWaivers","WaffleSHA256"]},["output-jobs"]);</script>
+<script>/* constraints */WaffleLazy.register("WaffleConstraints",{scripts:["packages/drc/constraints.js"],css:["shell/ui/spreadsheet.css","packages/drc/constraints.css"],deps:["WaffleRules","WaffleImpedance","WaffleLength","WaffleDFA","WaffleWindowedTable"]},["constraints"]);</script>
+<script>/* calc */WaffleLazy.register("WaffleCalc",{scripts:["packages/library/generic-parts.js","packages/calculators/calculator-context.js","packages/calculators/calculators.js","packages/calculators/calculator-panel.js"],css:["packages/calculators/calculators.css"],deps:["WafflePreferredValues","WaffleStackup","WaffleImpedance","WaffleIPC2152","WaffleProposal","WaffleRevisions","WaffleRigidFlex","WaffleElectricalMaterial"]},["calculators"]);WaffleLazy.register("WafflePourManager",{scripts:["packages/pcb-pours/pour-manager.js"],css:["packages/pcb-pours/pour-manager.css"],deps:["WafflePolygonPour"]},["pour-manager"]);</script>
+<script>/* aiplace */WaffleLazy.register("WaffleAutoplace",{scripts:["packages/pcb-placement/autoplace.js","packages/pcb-routing/route-planner.js","packages/pcb-pours/plane-planner.js"],deps:["WaffleDFA","WaffleRooms","WaffleAutorouter","WafflePolygonPour","WaffleStackup","WafflePCBDraw"]},["autoplace-proposal","plan-power-planes"]);</script>
 <script src="shared/geometry-graphics/path-record.js"></script>
 <script src="shared/encoding-crypto/uuid-v7.js"></script>
 <script src="kernel/model/model.js"></script>
 <script src="kernel/model/net-ties.js"></script>
-<script src="library/parts.js"></script>
+<script src="packages/library/parts.js"></script>
 <script src="shell/project-io-staging/io-browser.js"></script>
 <script src="kernel/model/spatial.js"></script>
-<script src="schematic/sch-appearance.js"></script>
-<script src="schematic/sch-objects.js"></script>
+<script src="packages/schematic-authoring/sch-appearance.js"></script>
+<script src="packages/schematic-authoring/sch-objects.js"></script>
 <script src="kernel/model/hierarchy.js"></script>
-<script src="pcb/pcb-appearance.js"></script>
+<script src="packages/pcb-editing/pcb-appearance.js"></script>
 <script src="kernel/geometry/board-shape-core.js"></script>
 <script src="shell/canvas-host/canvas.js"></script>
 <script src="shell/ui/pointer-drag.js"></script>

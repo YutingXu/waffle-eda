@@ -1,8 +1,8 @@
 "use strict";
 const assert=require("node:assert/strict");
 require("../../app/kernel/model/model.js");
-require("../../app/library/parts.js");
-require("../../app/library/component-swap.js");
+require("../../app/packages/library/parts.js");
+require("../../app/packages/library/component-swap.js");
 const A=Waffle,S=WaffleSwap;
 const fresh=()=>WaffleParts.example();
 const defsOf=p=>new Map(p.library.map(d=>[d.id,d]));

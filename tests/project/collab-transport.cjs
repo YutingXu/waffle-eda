@@ -1,5 +1,5 @@
 "use strict";
-// The live-session transport (app/project/collab-transport.js) with real Web Crypto, an in-process relay
+// The live-session transport (app/packages/collab-ui/collab-transport.js) with real Web Crypto, an in-process relay
 // that speaks the relay's protocol (collab/relay/waffle_relay.py) and an in-process WebRTC stand-in:
 //   * the relay queue's wire budget (pacing across the relay's rate window);
 //   * identity: a peer id is bound to its connection only by a signature, so nobody can speak as
@@ -12,7 +12,7 @@ const assert = require("node:assert/strict");
 const {webcrypto} = require("node:crypto");
 if (!webcrypto?.subtle) throw Error("This suite measures wire sizes using Web Crypto.");
 Object.defineProperty(globalThis, "crypto", {value: webcrypto, configurable: true});
-require("../../app/project/collab-transport.js");
+require("../../app/packages/collab-ui/collab-transport.js");
 const T = globalThis.WaffleCollabTransport;
 const realTimeout = setTimeout, realClear = clearTimeout;
 const tick = (ms = 0) => new Promise(r => realTimeout(r, ms));

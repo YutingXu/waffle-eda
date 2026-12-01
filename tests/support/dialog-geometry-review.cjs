@@ -134,7 +134,7 @@ function cases(page, profile = "light") {
         const head = document.head, append = head.append;
         head.append = function (...nodes) {
           for (const node of nodes) {
-            if (node instanceof HTMLScriptElement && node.src.endsWith("/history/diff-view.js")) {
+            if (node instanceof HTMLScriptElement && node.src.endsWith("/packages/history-diff-merge/diff-view.js")) {
               node.src = new URL("missing-diff-view.js", node.src).href;
             }
           }

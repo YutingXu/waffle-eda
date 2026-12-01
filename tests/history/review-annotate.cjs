@@ -149,7 +149,7 @@ Waffle.validate(p);
   globalThis.requestAnimationFrame = () => 1;
   globalThis.WaffleNavCommon = {...saved.NC, ready: () => {}, setChecked() {}, isMac: () => false};
   try {
-    vm.runInThisContext(fs.readFileSync(path.join(__dirname, "../../app/history/review-annotate.js"), "utf8"));
+    vm.runInThisContext(fs.readFileSync(path.join(__dirname, "../../app/packages/review/review-annotate.js"), "utf8"));
     const M = globalThis.WaffleReviewAnnotate;
     M.attach(host);
     const count = () => [...listeners.values()].reduce((n, s) => n + s.size, 0);

@@ -8,7 +8,7 @@ const kind = process.argv.includes("--sheet") ? "schematic" : "pcb";
 const input = process.argv.slice(2).find(arg => arg !== "--sheet");
 async function design() {
   if (input) return fs.readFile(input);
-  for (const file of ["app/kernel/model/model.js", "app/library/parts.js", "tests/pcb/dense-board.js"]) require(path.join(root, file));
+  for (const file of ["app/kernel/model/model.js", "app/packages/library/parts.js", "tests/pcb/dense-board.js"]) require(path.join(root, file));
   const p = Waffle.project("Dense", WaffleParts.catalogue);
   p.documents[1] = makeWaffleBenchmarkBoard().d;
   return JSON.stringify(p);

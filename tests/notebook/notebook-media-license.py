@@ -14,7 +14,7 @@ for name, digest in pinned.items():
     assert sha256((package / name).read_bytes()).hexdigest() == digest, name
 assert "Apache License" in (package / "LICENSE").read_text()
 notice = (root / "THIRD_PARTY_NOTICES.md").read_text()
-for phrase in ["6.5.438", "Apache", "app/vendor/pdfjs/LICENSE", "mozilla/pdf.js"]:
+for phrase in ["6.5.438", "Apache", "app/packages/datasheets/pdfjs/LICENSE", "mozilla/pdf.js"]:
     assert phrase in notice, phrase
 assert "pdfjs" in (root / "app/shell/workbench/about.js").read_text().lower()
 print("The three upstream PDF.js files and shipped credit match the reviewed Apache release.")

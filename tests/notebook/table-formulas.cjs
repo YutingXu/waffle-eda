@@ -130,7 +130,7 @@ unsubscribe();assert.equal(drops,1);delete globalThis.WaffleNumericFields;
 if(process.argv.includes("--numeric-peer")){
   const revision=process.argv[process.argv.indexOf("--numeric-peer")+1];
   assert.match(revision,/^[a-f0-9]{8,40}$/);
-  const source=require("node:child_process").execFileSync("git",["show",revision+":app/editor/numeric-fields.js"],{encoding:"utf8"});
+  const source=require("node:child_process").execFileSync("git",["show",revision+":app/packages/calculations/numeric-fields.js"],{encoding:"utf8"});
   require("node:vm").runInThisContext(source,{filename:"numeric-fields-"+revision+".js"});
   const peer=globalThis.WaffleNumericFields;
   owner.widget.state=T.change(s,r[3],c[3],{content:null});
@@ -159,7 +159,7 @@ if(process.argv.includes("--numeric-peer")){
 
 {
   require("../../app/shared/engineering-constants/preferred-values.js");
-  require("../../app/notebook/calculation-helpers.js");
+  require("../../app/packages/calculations/calculation-helpers.js");
   let table=T.create(4,5,()=>String(++id));
   const [first,,third,fourth]=table.rows.map(row=>row.id),[result,,,,seriesColumn]=table.columns.map(col=>col.id);
   table=T.batch(table,[{rowId:third,columnId:seriesColumn,content:{kind:"literal",text:"7"}},
