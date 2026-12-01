@@ -41,32 +41,33 @@ function setup() {
   assert.deepEqual(X.discover(b, null, "U3", ["J2"]), []);
 }
 {
-  // xsignals.js fallback across() matches signals.js when WaffleSignals is absent.
+  // xsignals.js discover() uses WaffleSignals.seriesAcross: partial RN with thermal/exposed pad,
+  // two-pad RN, 3-pad jumper wired 1-2, SeriesPins choke; rejects sparse 8-pad RN, bussed RN, and 4-connected-pin choke.
   const rn8Mech = {id: "rn8m", footprint: {pads: [
     ...[1, 2, 3, 4, 5, 6, 7, 8].map(n => ({number: String(n)})),
-    {number: ""}, {number: "MP1"}, {number: "EP"}, {number: "9", holeOnly: true},
+    {number: ""}, {number: "MP1"}, {number: "EP"}, {number: "9", thermal: true},
   ]}};
+  const rn2 = {id: "rn2", footprint: {pads: [{number: "1"}, {number: "2"}]}};
+  const jp3 = {id: "jp3", footprint: {pads: [{number: "1"}, {number: "2"}, {number: "3"}]}};
   const cmc4 = {id: "cmc4", footprint: {pads: [1, 2, 3, 4].map(n => ({number: String(n)}))}};
-  const defs = new Map([["rn8m", rn8Mech], ["cmc4", cmc4]]);
+  const defs = new Map([["rn8m", rn8Mech], ["rn2", rn2], ["jp3", jp3], ["cmc4", cmc4]]);
   const b = {id: "b2", kind: "pcb", name: "B2", grid: 1, outline: [], notes: [], items: [
-    ic("U1", ["A2", "S1", "B_IN", "P1", "Q1"]),
+    ic("U1", ["A2", "S1", "B_IN", "P1", "Q1", "R2A", "J1A"]),
     part("RN1", {"2": "A2", "3": "A3", "6": "B3", "7": "B2"}, {def: "rn8m"}),
-    part("RN2", {"1": "S1", "2": "S2"}),
+    part("RN2", {"1": "S1", "2": "S2"}, {def: "rn8m"}),
     part("RN3", {"1": "GND", "2": "B_IN", "7": "B_OUT", "8": "C8"}, {def: "rn8m"}),
-    part("L1", {"1": "P1", "2": "P2"}, {def: "cmc4", parameters: {SeriesPins: "1-2,3-4"}}),
-    part("L2", {"1": "Q1", "2": "Q2"}, {def: "cmc4"}),
-    ic("U2", ["B2", "S2", "B_OUT", "P2", "Q2"]),
+    part("RN4", {"1": "R2A", "2": "R2B"}, {def: "rn2"}),
+    part("JP1", {"1": "J1A", "2": "J1B"}, {def: "jp3"}),
+    part("L1", {"1": "P1", "2": "P2", "3": "P3", "4": "P4"}, {def: "cmc4", parameters: {SeriesPins: "1-2,3-4"}}),
+    part("L2", {"1": "Q1", "2": "Q2", "3": "Q3", "4": "Q4"}, {def: "cmc4"}),
+    ic("U2", ["B2", "S2", "B_OUT", "P2", "Q2", "R2B", "J1B"]),
   ]};
-  const savedSignals = globalThis.WaffleSignals;
-  try {
-    globalThis.WaffleSignals = undefined;
-    const found = X.discover(b, defs, "U1", ["U2"]);
-    assert.deepEqual(found.map(x => [x.from.pin, x.to.pin, x.through.join()]), [
-      ["1", "1", "RN1"],
-      ["4", "4", "L1"],
-    ], "fallback across() handles partial RN with extra pads and SeriesPins, rejects sparse RN, bussed RN, and >2-pad L2");
-  } finally {
-    globalThis.WaffleSignals = savedSignals;
-  }
+  const found = X.discover(b, defs, "U1", ["U2"]);
+  assert.deepEqual(found.map(x => [x.from.pin, x.to.pin, x.through.join()]), [
+    ["1", "1", "RN1"],
+    ["7", "7", "JP1"],
+    ["4", "4", "L1"],
+    ["6", "6", "RN4"],
+  ], "discover() shares WaffleSignals.seriesAcross rules across RN, 2-pad RN, 3-pad jumper, and 4-pin chokes");
 }
 console.log("signals-consumers ok");

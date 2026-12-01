@@ -558,15 +558,23 @@ globalThis.WaffleAltiumExport = (() => {
     const pads = x => {
       const path = [x.from.ref + "-" + x.from.pin];
       let net = parts.get(x.from.ref)?.pinNets?.[x.from.pin];
-      for (const ref of x.through || []) {
-        const part = parts.get(ref);
-        if (!part) continue;
-        const pins = Object.keys(part.pinNets || {}).filter(k => part.pinNets[k]);
-        const pairs = S?.series ? S.series(part, defs.get(part.def), project?.signals) : pins.length === 2 ? [pins] : [];
-        const pr = pairs.find(([a, b]) => part.pinNets[a] === net || part.pinNets[b] === net);
-        if (!pr) continue;
+      const remaining = [...(x.through || [])];
+      while (remaining.length && net) {
+        let picked = -1, pr = null;
+        for (let k = 0; k < remaining.length; k++) {
+          const part = parts.get(remaining[k]);
+          if (!part) continue;
+          const pairs = S?.seriesPairs
+            ? S.seriesPairs(part, defs.get(part.def), project?.signals, {through: true})
+            : (() => { const ps = Object.keys(part.pinNets || {}).filter(p => part.pinNets[p]); return ps.length === 2 ? [ps] : []; })();
+          const hit = pairs.find(([a, b]) => part.pinNets[a] === net || part.pinNets[b] === net);
+          if (hit) { picked = k; pr = hit; break; }
+        }
+        if (picked < 0) break;
+        const ref = remaining.splice(picked, 1)[0], part = parts.get(ref);
         const [a, b] = part.pinNets[pr[0]] === net ? pr : [pr[1], pr[0]];
-        path.push(ref + "-" + a, ref + "-" + b); net = part.pinNets[b];
+        path.push(ref + "-" + a, ref + "-" + b);
+        net = part.pinNets[b];
       }
       path.push(x.to.ref + "-" + x.to.pin);
       return path.join(",");

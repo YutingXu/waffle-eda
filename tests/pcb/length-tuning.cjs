@@ -274,7 +274,17 @@ test("series parts handle mechanical/thermal pads, partial RN, missing defs/Waff
   ]);
   assert.equal(L.seriesXSignal(oneSide, "A1", {defs: lib}), null);
 
-  // Sparse 2-pin RN without defs must never short pin 1 to pin 2 (both with and without WaffleSignals).
+  // Sparse 8-pad RN with defs does not short pin 1 to pin 2; two-pad RN1 / RP1 crosses as a two-pin part.
+  const rn2 = {id: "rn2", name: "RN2", prefix: "RN", footprint: {shapes: [], pads: [
+    {number: "1", x: -1, y: 0, w: .6, h: .5, shape: "rect"},
+    {number: "2", x: 1, y: 0, w: .6, h: .5, shape: "rect"},
+  ]}};
+  const jp3 = {id: "jp3", name: "JP3", prefix: "JP", footprint: {shapes: [], pads: [
+    {number: "1", x: -1, y: 0, w: .6, h: .5, shape: "rect"},
+    {number: "2", x: 1, y: 0, w: .6, h: .5, shape: "rect"},
+    {number: "3", x: 0, y: 2, w: .6, h: .5, shape: "rect"},
+  ]}};
+  const lib2 = new Map([...lib, [rn2.id, rn2], [jp3.id, jp3]]);
   const sparseRn = board([
     part("U1", "pad1", -9, -1.5, {"1": "S1"}),
     part("U2", "pad1", -9, -0.5, {"1": "S2"}),
@@ -282,16 +292,25 @@ test("series parts handle mechanical/thermal pads, partial RN, missing defs/Waff
     track("S1", "Top", [[-9, -1.5], [-1, -1.5]]),
     track("S2", "Top", [[-9, -0.5], [-1, -0.5]]),
   ]);
-  assert.equal(L.seriesXSignal(sparseRn, "S1"), null, "sparse 2-pin RN without defs");
-  const savedSignals = globalThis.WaffleSignals;
-  try {
-    globalThis.WaffleSignals = undefined;
-    assert.equal(L.seriesXSignal(sparseRn, "S1"), null, "sparse 2-pin RN without WaffleSignals or defs");
-    const xsFallback = L.seriesXSignal(partialBoard, "A2", {defs: lib});
-    assert.ok(xsFallback && xsFallback.nets.join() === "A2,B2", "networkOther fallback handles partial RN + thermal/mech pads");
-  } finally {
-    globalThis.WaffleSignals = savedSignals;
-  }
+  assert.equal(L.seriesXSignal(sparseRn, "S1", {defs: lib2}), null, "sparse 8-pad RN with defs does not short 1-2");
+  const twoPadRn = board([
+    part("U1", "pad1", -9, 0, {"1": "A"}),
+    part("U2", "pad1", 13, 0, {"1": "B"}),
+    part("RN1", "rn2", 0, 0, {"1": "A", "2": "B"}),
+    track("A", "Top", [[-9, 0], [-1, 0]]),
+    track("B", "Top", [[1, 0], [13, 0]]),
+  ]);
+  assert.deepEqual(L.seriesXSignal(twoPadRn, "A", {defs: lib2}).nets, ["A", "B"], "two-pad RN1 crosses automatically");
+  close(L.xSignalLength(twoPadRn, lib2, {name: "RN2_EX", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}, through: ["RN1"]}).length, 22, 1e-9);
+  const jumperBoard = board([
+    part("U1", "pad1", -9, 0, {"1": "A"}),
+    part("U2", "pad1", 13, 0, {"1": "B"}),
+    part("JP1", "jp3", 0, 0, {"1": "A", "2": "B"}),
+    track("A", "Top", [[-9, 0], [-1, 0]]),
+    track("B", "Top", [[1, 0], [13, 0]]),
+  ]);
+  assert.deepEqual(L.seriesXSignal(jumperBoard, "A", {defs: lib2}).nets, ["A", "B"], "3-pad solder jumper wired 1-2 crosses automatically");
+  close(L.xSignalLength(jumperBoard, lib2, {name: "JP3_EX", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}, through: ["JP1"]}).length, 22, 1e-9);
 
   // Sparse 2-pin choke L1 with SeriesPins + through must not short 1 <-> 2.
   const chokeSeriesPins = board([
@@ -315,11 +334,11 @@ test("series parts handle mechanical/thermal pads, partial RN, missing defs/Waff
   const projStore = {format: "atrium", version: 1, name: "P", library: [], documents: [chokeStore], signals: {version: 1, signals: [], tags: [], nets: {}, series: {[lStore.id]: [["3", "4"]]}}};
   assert.equal(L.xSignalLength(chokeStore, lib, {name: "OV_THROUGH", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}, through: ["L1"]}, {project: projStore}).unrouted, true);
 
-  // Sparse 2-pin 4-pad choke without SeriesPins or store.series + through must not short 1 <-> 2.
+  // 4-pad choke with 4 connected pins without SeriesPins or store.series + through must not short 1 <-> 2.
   const chokeNoMap = board([
     part("U1", "pad1", -6, -0.5, {"1": "P1"}),
     part("U2", "pad1", 6, -0.5, {"1": "P2"}),
-    part("L1", "cmc4", 0, 0, {"1": "P1", "2": "P2"}),
+    part("L1", "cmc4", 0, 0, {"1": "P1", "2": "P2", "3": "P3", "4": "P4"}),
     track("P1", "Top", [[-6, -0.5], [-1, -0.5]]),
     track("P2", "Top", [[1, -0.5], [6, -0.5]]),
   ]);

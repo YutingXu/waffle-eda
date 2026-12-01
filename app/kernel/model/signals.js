@@ -39,7 +39,7 @@ globalThis.WaffleSignals = (() => {
   const KINDS = ["single", "diff", "bus"];
   // MAX_FANOUT: a span never enters a net with more pins than this (a rail or bus the name did not reveal).
   const MAX_DEPTH = 3, MAX_LEG = 32, MAX_FANOUT = 8;
-  // Two-pin series parts and resistor networks: the union of xsignals.js and length-tuning.js before this module.
+  // Two-pin series parts (SERIES2) and resistor networks (NETWORK).
   const SERIES2 = /^(R|C|L|FB|JP|NT|Z)\d/i, NETWORK = /^(RN|RA|RP|RR)\d/i;
   const POWER = /^(?:[ADPS]?GND\w*|GND\w*|VSS\w*|VCC\w*|VDD\w*|VEE\w*|VBUS\w*|VBAT\w*|VIN\w*|VREF\w*|VTT\w*|VPP\w*|PWR\w*|[+-]?\d+V\d*\w*|[+-]?\d+(?:\.\d+)?V\w*|P\d+V\d*\w*|\+\w+)$/i;
   const supply = net => { const I = G.WaffleNetIntent; if (I?.isSupply) { try { return !!I.isSupply(net); } catch { /* fallback */ } } return POWER.test(net); };
@@ -160,17 +160,30 @@ globalThis.WaffleSignals = (() => {
     for (const m of String(text || "").matchAll(/([A-Za-z0-9]+)\s*[-:]\s*([A-Za-z0-9]+)/g)) out.push([m[1], m[2]]);
     return out;
   }
-  // Numbered positive-integer signal pads on a footprint (ignoring unnumbered, mechanical, or thermal pads).
+  // Numbered positive-integer signal pads on a footprint (ignoring unnumbered, mechanical, or thermal/exposed pads).
+  const NON_SIGNAL_ROLE = /^(thermal|exposed|mechanical)$/i;
+  const NON_SIGNAL_NAME = /^(EP|EPAD|THERMAL|EXPOSED|DAP|TAB)$/i;
   function signalPadNums(def) {
     const pads = def?.footprint?.pads;
     if (!Array.isArray(pads) || !pads.length) return null;
+    const symNames = def?.symbol?.pins?.length ? new Map(def.symbol.pins.map(p => [String(p.number ?? "").trim(), String(p.name ?? "").trim()])) : null;
     const nums = new Set();
     for (const q of pads) {
       if (!q || q.holeOnly || (q.drill > 0 && q.plated === false)) continue;
+      if (q.thermal || q.thermalVia || q.exposed || NON_SIGNAL_ROLE.test(String(q.role || ""))) continue;
+      if (q.name && NON_SIGNAL_NAME.test(String(q.name).trim())) continue;
       const s = String(q.number ?? "").trim();
-      if (/^[1-9]\d*$/.test(s)) nums.add(+s);
+      if (!/^[1-9]\d*$/.test(s)) continue;
+      const symName = symNames?.get(s);
+      if (symName && NON_SIGNAL_NAME.test(symName)) continue;
+      nums.add(+s);
     }
     return nums;
+  }
+  function networkPinCount(part, def, pins) {
+    const fpNums = signalPadNums(def);
+    const nums = fpNums?.size ? [...fpNums] : (pins || Object.keys(part.pinNets || {}).filter(k => part.pinNets[k])).filter(k => /^[1-9]\d*$/.test(String(k).trim())).map(Number);
+    return nums.length ? Math.max(nums.length, ...nums) : 0;
   }
   // Pin pairs a signal may cross on this part: [[a, b], ...], from the store override, the SeriesPins
   // parameter (part or library), or the designator heuristic.
@@ -181,22 +194,42 @@ globalThis.WaffleSignals = (() => {
     if (Array.isArray(o)) return o.map(p => [String(p[0]), String(p[1])]);
     const param = paramOf(part, def, "seriespins");
     if (param != null) return parsePins(param);
-    const ref = String(part.ref || ""), pins = Object.keys(part.pinNets || {}).filter(k => part.pinNets[k]);
-    const fpNums = signalPadNums(def);
-    if (NETWORK.test(ref)) {
-      const nums = fpNums?.size ? [...fpNums] : Object.keys(part.pinNets || {}).filter(k => part.pinNets[k] && /^[1-9]\d*$/.test(String(k).trim())).map(Number);
-      const n = nums.length ? Math.max(nums.length, ...nums) : 0, out = [];
+    const ref = String(part.ref || ""), isNet = NETWORK.test(ref);
+    if (!isNet && !SERIES2.test(ref)) return [];
+    const pins = Object.keys(part.pinNets || {}).filter(k => part.pinNets[k]);
+    if (isNet) {
+      const n = networkPinCount(part, def, pins);
+      // A two-pad RN/RA/RP/RR part (single resistor named RN1, two-pin RP rheostat) crosses as a two-pin part.
+      if (n === 2) return pins.length === 2 ? [[pins[0], pins[1]]] : [];
+      const out = [];
       // A bussed network (one common pin, SIP pull-ups) has no series pairs: pin 1 or pin n is common when it
       // is a rail or ground, or when the pin count is odd.
       const end = k => part.pinNets?.[String(k)];
       if (n % 2 || [end(1), end(n)].some(x => x && supply(x))) return [];
-      if (n >= 4 && n % 2 === 0) for (let i = 1; i <= n / 2; i++) if (part.pinNets?.[String(i)] && part.pinNets?.[String(n + 1 - i)]) out.push([String(i), String(n + 1 - i)]);
+      if (n >= 4) for (let i = 1; i <= n / 2; i++) if (part.pinNets?.[String(i)] && part.pinNets?.[String(n + 1 - i)]) out.push([String(i), String(n + 1 - i)]);
       return out;
     }
-    if (pins.length === 2 && SERIES2.test(ref) && !(fpNums?.size > 2)) return [[pins[0], pins[1]]];
+    if (pins.length === 2) return [[pins[0], pins[1]]];
     return [];
   }
   const across = (pairs, pin) => { for (const [a, b] of pairs) { if (a === pin) return b; if (b === pin) return a; } return null; };
+  // Shared pairing helper for spanAll, length-tuning, xsignals and Altium export.
+  // When `through` is true, honours an explicit through override on a part with two connected pins
+  // (Altium Dest Pin equivalent), while still respecting explicit SeriesPins / store.series / multi-pad networks.
+  function seriesPairs(part, def, store, {through = false} = {}) {
+    if (!part) return [];
+    const pairs = series(part, def, store);
+    if (pairs.length || !through) return pairs;
+    if (store?.series && own(store.series, part.id)) return [];
+    if (paramOf(part, def, "seriespins") != null) return [];
+    const pins = Object.keys(part.pinNets || {}).filter(k => part.pinNets[k]);
+    if (pins.length !== 2) return [];
+    if (NETWORK.test(part.ref || "") && networkPinCount(part, def, pins) >= 4) return [];
+    return [[pins[0], pins[1]]];
+  }
+  function seriesAcross(part, pin, def, store, opts) {
+    return across(seriesPairs(part, def, store, opts), String(pin));
+  }
 
   // ------------------------------------------------------------------ netlist index
   // parts: id -> part; pinsOf: net -> [{id, pin}]. Memoised per board on the undo store's item
@@ -285,11 +318,8 @@ globalThis.WaffleSignals = (() => {
       if (s.decl.span === false || d >= MAX_DEPTH || supply(net)) continue;
       for (const {id, pin} of I.pinsOf.get(net) || []) {
         if (s.exclude.has(id)) continue;
-        const part = I.parts.get(id), def = defOf(id); let pairs = series(part, def, store);
-        if (!pairs.length && s.through.has(id) && !NETWORK.test(part.ref || "") && paramOf(part, def, "seriespins") == null && !(store?.series && own(store.series, id)) && !(signalPadNums(def)?.size > 2)) {
-          const pins = Object.keys(part.pinNets || {}).filter(k => part.pinNets[k]);
-          if (pins.length === 2) pairs = [[pins[0], pins[1]]];
-        }
+        const part = I.parts.get(id), def = defOf(id);
+        const pairs = seriesPairs(part, def, store, {through: s.through.has(id)});
         const other = across(pairs, pin); if (other == null) continue;
         const next = part.pinNets?.[other];
         if (!next || next === net || supply(next)) continue;
@@ -961,7 +991,7 @@ globalThis.WaffleSignals = (() => {
     return n;
   }
 
-  return Object.freeze({VERSION, KINDS, validate, attach, projectOf, series, parsePins, model, scopeEnv, fromLegacy, toLegacy, canonicalLegacy, legacyOf, effective,
+  return Object.freeze({VERSION, KINDS, validate, attach, projectOf, series, seriesPairs, seriesAcross, parsePins, model, scopeEnv, fromLegacy, toLegacy, canonicalLegacy, legacyOf, effective,
     edit, applyClasses, xsView, renameNet, hash, exportName, supply, directives});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleSignals;

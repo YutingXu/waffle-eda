@@ -706,18 +706,7 @@ globalThis.WaffleLength = (() => {
     const m = new Map(); for (const i of board.items || []) if (i.kind === "part" && i.ref) m.set(i.ref, i); return m;
   }
   function seriesPinAcross(part, pin, sigStore, defs, allowed) {
-    const other = seriesOther(part, pin, sigStore, defs);
-    if (other != null) return other;
-    if (!allowed || NETWORK_PART.test(part.ref || "")) return null;
-    const def = defOf(defs, part.def) || null;
-    if (sigStore?.series && Object.prototype.hasOwnProperty.call(sigStore.series, part.id)) return null;
-    if (seriesPinsParam(part, def) != null) return null;
-    if (signalPadNums(def)?.size > 2) return null;
-    const fp = def?.footprint;
-    const padsOf = (fp?.pads || []).filter(q => part.pinNets?.[q.number]);
-    if (padsOf.length !== 2) return null;
-    const mate = padsOf.find(q => String(q.number) !== String(pin));
-    return mate ? String(mate.number) : null;
+    return seriesOther(part, pin, sigStore, defs, !!allowed);
   }
   // Pad-to-pad path that may cross series parts (two pads on different nets, or paired pins on a multi-pad network/choke).
   // xs: {name, from:{ref,pin}, to:{ref,pin}, through?:[refs]}.
@@ -799,7 +788,6 @@ globalThis.WaffleLength = (() => {
   // to define one. Stored xSignals (xsignals.js) take precedence. board.lengthTuning.autoXSignals
   // = false turns this off.
   const SERIES_PART = /^(R|C|L|FB|JP|NT|Z)\d/i;
-  const NETWORK_PART = /^(RN|RA|RP|RR)\d/i;
   // Rails and grounds: net-intent.js when loaded (isSupply), else this regex (one release).
   const POWER_RE = /^(?:[ADPS]?GND\w*|GND\w*|VSS\w*|VCC\w*|VDD\w*|VEE\w*|VBUS\w*|VBAT\w*|VIN\w*|VREF\w*|VTT\w*|VPP\w*|PWR\w*|[+-]?\d+V\d*\w*|[+-]?\d+(?:\.\d+)?V\w*|P\d+V\d*\w*|\+\w+)$/i;
   const POWER_NET = {test: n => { const N = globalThis.WaffleNetIntent; return N?.isSupply ? N.isSupply(n) : POWER_RE.test(n); }};
@@ -815,65 +803,14 @@ globalThis.WaffleLength = (() => {
     pinCache.set(board, {items: board.items, n: (board.items || []).length, rev, map});
     return map;
   }
-  function seriesPinsParam(part, def) {
-    for (const src of [part?.parameters, def?.parameters]) if (src && typeof src === "object") {
-      for (const [k, v] of Object.entries(src)) if (k.toLowerCase().replace(/[\s_-]/g, "") === "seriespins" && typeof v !== "object") return String(v);
-    }
-    return null;
-  }
-  function signalPadNums(def) {
-    const pads = def?.footprint?.pads;
-    if (!Array.isArray(pads) || !pads.length) return null;
-    const nums = new Set();
-    for (const q of pads) {
-      if (!q || q.holeOnly || (q.drill > 0 && q.plated === false)) continue;
-      const s = String(q.number ?? "").trim();
-      if (/^[1-9]\d*$/.test(s)) nums.add(+s);
-    }
-    return nums;
-  }
-  function networkOther(part, pin, def) {
-    const fpNums = signalPadNums(def);
-    const nums = fpNums?.size ? [...fpNums] : Object.keys(part.pinNets || {}).filter(k => part.pinNets[k] && /^[1-9]\d*$/.test(String(k).trim())).map(Number);
-    const n = nums.length ? Math.max(nums.length, ...nums) : 0;
-    const ps = String(pin ?? "").trim();
-    if (!/^[1-9]\d*$/.test(ps)) return null;
-    const i = +ps;
-    if (n < 4 || n % 2 !== 0 || i < 1 || i > n) return null;
-    const p1 = part.pinNets?.["1"], pn = part.pinNets?.[String(n)];
-    if ((p1 && POWER_NET.test(p1)) || (pn && POWER_NET.test(pn))) return null;
-    const j = String(n + 1 - i);
-    return part.pinNets?.[j] ? j : null;
-  }
-  // The pin across a series part. signals.js decides when loaded (designator, resistor networks, the
-  // SeriesPins parameter and the store's series overrides); the rule below is its fallback.
-  function seriesOther(part, pin, store, defs) {
+  // The pin across a series part. signals.js (WaffleSignals.seriesAcross) is the single source of truth;
+  // the two-pin check below is only for isolated unit tests that load length-tuning.js without signals.js.
+  function seriesOther(part, pin, store, defs, through = false) {
     const def = defOf(defs, part.def) || null, key = String(pin);
     const S = globalThis.WaffleSignals;
-    if (S?.series) {
-      const pp = S.series(part, def, store);
-      for (const [a, b] of pp) { if (a === key) return b; if (b === key) return a; }
-      return null;
-    }
-    if (store?.series && Object.prototype.hasOwnProperty.call(store.series, part.id)) {
-      const ov = store.series[part.id];
-      if (!Array.isArray(ov)) return null;
-      for (const [a, b] of ov) { if (String(a) === key) return String(b); if (String(b) === key) return String(a); }
-      return null;
-    }
-    const explicitParam = seriesPinsParam(part, def);
-    if (explicitParam != null) {
-      for (const m of explicitParam.matchAll(/([A-Za-z0-9]+)\s*[-:]\s*([A-Za-z0-9]+)/g)) {
-        if (m[1] === key) return m[2];
-        if (m[2] === key) return m[1];
-      }
-      return null;
-    }
-    if (NETWORK_PART.test(part.ref || "")) return networkOther(part, key, def);
-    if (!SERIES_PART.test(part.ref || "")) return null;
-    if (signalPadNums(def)?.size > 2) return null;
+    if (S?.seriesAcross) return S.seriesAcross(part, key, def, store, {through});
     const pins = Object.keys(part.pinNets || {}).filter(k => part.pinNets[k]);
-    return pins.length === 2 ? (pins.find(k => k !== key) ?? null) : null;
+    return pins.length === 2 && (through || SERIES_PART.test(part.ref || "")) ? (pins.find(k => k !== key) ?? null) : null;
   }
   // The automatic xSignal through `net`, or null: {name, from, to, through, nets, auto:true}.
   function seriesXSignal(board, net, o = {}) {

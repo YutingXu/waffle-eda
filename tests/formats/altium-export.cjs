@@ -494,5 +494,21 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   WaffleSignals.applyClasses(p, board, {xSignals: [{name: "XS_CH34", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}, through: ["L1"]}]});
   const out = X.exportBoard(p, board);
   assert.match(out.content, /PINPAIRNAME0=XS_CH34\|[^\r\n]*PINPAIRPINS0=U1-1,L1-3,L1-4,U2-1/, "exports paired SeriesPins 3-4 for NET_A -> NET_B");
-  console.log("PASS Altium xSignal export passes def and project.signals to WaffleSignals.series");
+
+  // Reversed through order [R5, R4] walks by net rather than dropping R5.
+  const r2 = {id: "xs-r2", name: "R2", prefix: "R",
+    symbol: {pins: [1, 2].map(n => ({number: String(n), name: String(n), at: [0, n * 2.54]}))},
+    footprint: {pads: [1, 2].map(n => ({number: String(n), x: n * 2, y: 0, w: .8, h: .8, shape: "rect", layer: "Top"}))}};
+  const p2 = A.project("xSignalReversedThrough", [ic, r2]);
+  const b2 = p2.documents.find(d => d.kind === "pcb");
+  b2.items.push(
+    {id: "u1", kind: "part", def: ic.id, ref: "U1", x: 5, y: 10, pinNets: {"1": "N1"}},
+    {id: "r4", kind: "part", def: r2.id, ref: "R4", x: 10, y: 10, pinNets: {"1": "N1", "2": "N2"}},
+    {id: "r5", kind: "part", def: r2.id, ref: "R5", x: 15, y: 10, pinNets: {"1": "N2", "2": "N3"}},
+    {id: "u2", kind: "part", def: ic.id, ref: "U2", x: 25, y: 10, pinNets: {"1": "N3"}}
+  );
+  WaffleSignals.applyClasses(p2, b2, {xSignals: [{name: "XS_REV", from: {ref: "U1", pin: "1"}, to: {ref: "U2", pin: "1"}, through: ["R5", "R4"]}]});
+  const out2 = X.exportBoard(p2, b2);
+  assert.match(out2.content, /PINPAIRNAME0=XS_REV\|[^\r\n]*PINPAIRPINS0=U1-1,R4-1,R4-2,R5-1,R5-2,U2-1/, "walks reversed through parts by net");
+  console.log("PASS Altium xSignal export passes def and project.signals to WaffleSignals.series and walks through by net");
 }
