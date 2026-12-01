@@ -1189,7 +1189,7 @@ globalThis.Waffle = (() => {
     }
     function plane(p){
       if(!obj(p.powerPlane)||typeof p.layer!=="string"||!/^Inner /.test(p.layer)||
-        !str(p.powerPlane.sourceLayer)||!/^PLANE(?:[1-9]|1[0-6])$/.test(p.powerPlane.sourceLayer))invalid();
+        p.powerPlane.sourceLayer!=null&&(!str(p.powerPlane.sourceLayer)||!/^PLANE(?:[1-9]|1[0-6])$/.test(p.powerPlane.sourceLayer)))invalid();
       for(const a of [p.powerPlane.pad,p.powerPlane.via])if(a!=null&&
         (!obj(a)||![a.expansion,a.airGap,a.width].every(n=>xy(n)&&n>=0&&n<=1000)||![2,4].includes(a.entries)))invalid();
     }

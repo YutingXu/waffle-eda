@@ -506,4 +506,24 @@ ok(!st.brokenRings&&!st.unresolved,"dense: clean arrangement");
     ok(edges.some(e=>e.every((v,i)=>v===expected[i])),"snap rounding preserves the exposed clearance segment");
   }
 }
+// A plane pour made in Waffle (no Altium source plane) fills exactly as an imported one with the
+// same settings: antipads from the drill, thermals from the barrel with the plane's own reliefs.
+{
+  const relief={expansion:.2,airGap:.25,width:.3,entries:4};
+  const fill=powerPlane=>{
+    const p=PP.make(rect(0,0,30,20),{id:"plane",net:"GND",layer:"Inner 1",clearance:.3,connectStyle:"relief",viaConnectStyle:"relief",powerPlane});
+    PP.validate(p);
+    return PP.pour(board([via(10,10,"GND",.8),via(20,10,"SIG",.8),p],rect(0,0,30,20)),null,p,{});
+  };
+  const native=fill({pad:relief,via:relief}),imported=fill({sourceLayer:"PLANE1",pad:relief,via:relief});
+  assert.deepEqual(native.map(r=>PP.rings(r).map(x=>Array.from(x))),imported.map(r=>PP.rings(r).map(x=>Array.from(x))),"a native plane fills as an imported one");
+  const pos=PP.make(rect(0,0,30,20),{net:"GND",layer:"Inner 1",clearance:.3,removeDeadCopper:false});
+  const positive=PP.pour(board([via(20,10,"SIG",.8),pos],rect(0,0,30,20)),null,pos,{});
+  ok(inRegions(20.5,10,native)&&!inRegions(20.4,10,native),"plane antipad: drill radius .15 + clearance .3 from the barrel");
+  ok(positive.length&&!inRegions(20.5,10,positive)&&inRegions(20.8,10,positive),"a positive pour clears the land instead");
+  ok(!inRegions(10.5,10,native),"plane thermal air gap round the barrel and its expansion");
+  ok(PP.validate(PP.make(rect(0,0,5,5),{layer:"Inner 2",powerPlane:{}})),"a plane pour needs no source plane");
+  assert.throws(()=>PP.validate(PP.make(rect(0,0,5,5),{layer:"Top",powerPlane:{}})),/power plane/,"a plane pour sits on an inner layer");
+  assert.throws(()=>PP.validate(PP.make(rect(0,0,5,5),{layer:"Inner 1",powerPlane:{sourceLayer:"MID1"}})),/power plane/,"a source plane is PLANE1-16");
+}
 console.log("polygon-pour: ok");

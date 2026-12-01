@@ -351,7 +351,7 @@ def item_shapes():
                         "width": NNM, "pour": BOOL, "planeVoid": BOOL, "powerPlane": obj({
                             "sourceLayer": STRING,
                             "pad": r("planeRelief"), "via": r("planeRelief"),
-                        }, ["sourceLayer"])}, ["points"]),
+                        })}, ["points"]),
         "label": with_fields(position, label, ["text"]),
         "netlabel": with_fields(position, {**label, "scope": STRING, **letter}, ["text"]),
         "junction": with_fields(position, {"net": TEXT}),

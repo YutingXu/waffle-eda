@@ -110,7 +110,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(item.connectStyle!=null&&!STYLES.includes(item.connectStyle))bad("connectStyle");
     if(item.viaConnectStyle!=null&&!STYLES.includes(item.viaConnectStyle))bad("viaConnectStyle");
     if(item.powerPlane){
-      if(!/^PLANE(?:[1-9]|1[0-6])$/.test(item.powerPlane.sourceLayer)||!/^Inner /.test(item.layer))bad("power plane");
+      if(typeof item.powerPlane!=="object"||item.powerPlane.sourceLayer!=null&&!/^PLANE(?:[1-9]|1[0-6])$/.test(item.powerPlane.sourceLayer)||!/^Inner /.test(item.layer))bad("power plane");
       for(const g of [item.powerPlane.pad,item.powerPlane.via])if(g&&(![g.expansion,g.airGap,g.width].every(n=>finite(n)&&n>=0&&n<=1000)||![2,4].includes(g.entries)))bad("plane relief");
     }
     if(item.connectOverrides!=null){

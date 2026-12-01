@@ -647,7 +647,17 @@ globalThis.WaffleAltiumExport = (() => {
     for (const l of copper) mark(l.key);
     const chain = ["Top", ...[...inner].sort((a, b) => a - b).filter(k => k <= 30).map(k => "Inner " + k), "Bottom"];
     if ([...inner].some(k => k > 30)) report("Inner layers beyond 30 have no Altium mid layer and were left out.");
-    const planes = new Map(doc.items.filter(i => i.kind === "polygon" && i.powerPlane).map(i => [i.layer, i.powerPlane.sourceLayer]));
+    // A layer with plane pours is an internal plane: the source PLANE<n>, or the next free one for
+    // a plane made in Waffle. Its pullback is the largest board edge clearance of its pours.
+    const planePours = doc.items.filter(i => i.kind === "polygon" && i.powerPlane);
+    const planes = new Map(planePours.filter(i => i.powerPlane.sourceLayer).map(i => [i.layer, i.powerPlane.sourceLayer]));
+    const unplaced = new Set();
+    for (const i of planePours) if (!planes.has(i.layer)) {
+      const used = new Set(planes.values()), free = Array.from({length:16}, (_, k) => "PLANE" + (k + 1)).find(n => !used.has(n));
+      if (free) planes.set(i.layer, free); else unplaced.add(i.layer);
+    }
+    if (unplaced.size) report("Altium has 16 internal planes: the plane pours on " + [...unplaced].join(", ") + " were left out.");
+    const planeOf = zone => zone.powerPlane ? planes.get(zone.layer) : undefined;
     const idOf = key => planes.has(key) ? 38 + Number(planes.get(key).slice(5)) : key === "Top" ? 1 : key === "Bottom" ? 32 : +key.slice(6) + 1;
     chain.forEach((key, k) => {
       const id = idOf(key), next = k < chain.length - 1 ? idOf(chain[k + 1]) : 0, layer = copper.find(l => l.key === key);
@@ -670,7 +680,7 @@ globalThis.WaffleAltiumExport = (() => {
     netNames.forEach((name, k) => { push([["RECORD", "Net"], ["ID", k], ["NAME", text(name)]]); counts.nets++; });
     // Primitives. owner: component ID or null.
     const ownerField = owner => owner == null ? [] : [["COMPONENT", owner]];
-    const zones = doc.items.filter(i => i.kind === "polygon" && !i.cutout && i.points?.length >= 3 && COPPER.test(i.layer || "") && (i.powerPlane?.sourceLayer || layerOf(i.layer)));
+    const zones = doc.items.filter(i => i.kind === "polygon" && !i.cutout && i.points?.length >= 3 && COPPER.test(i.layer || "") && (i.powerPlane ? planeOf(i) : layerOf(i.layer)));
     const zoneRecords = new Map(zones.map((p,n) => [p.id,n]));
     const pourParent = i => zoneRecords.has(i.sourcePour) ? [["POLYGON",zoneRecords.get(i.sourcePour)]] : [];
 
@@ -679,7 +689,7 @@ globalThis.WaffleAltiumExport = (() => {
     // AREATHRESHOLD in square 1/10000 mil (not square mil).
     const tick = MIL / 10000;
     for (const zone of observer ? observer.items(doc,zones,() => counts.polygons) : zones) {
-      const id = zoneRecords.get(zone.id), layer = zone.powerPlane?.sourceLayer || layerOf(zone.layer);
+      const id = zoneRecords.get(zone.id), layer = planeOf(zone) || layerOf(zone.layer);
       const exact = globalThis.WaffleBoardShape?.regionOf(zone)?.contour;
       const edges = exact ? exact.slice() : zone.points.map(a => ({kind:"line",a}));
       const first = edges[0].kind === "arc" ? Atr.arcPoint(edges[0],edges[0].start) : edges[0].a;
