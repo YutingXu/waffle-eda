@@ -169,9 +169,12 @@ assert.ok(!fresh.search("checklist").some(h => h.rec.kind === "notebook"), "conv
 const checklist = {id:"widget-list",kind:"textframe",text:"Superseded words",widget:{type:"todo",
   state:{rows:[{id:"task-a",text:"Verify transient",assignee:"Jasper",due:"2027-05-20",done:false}]},
   fallback:{type:"text",text:"Superseded words"}}};
-extra.items.push(checklist,{id:"older-note",kind:"textframe",text:"Legacy annotation",richText:{blocks:[null,{runs:{}}]}});
+const plainFrame = {id:"plain-tf",kind:"textframe",x:0,y:0,w:20,h:10,text:"Board revision note"};
+const schLabel = {id:"sch-label",kind:"label",x:10,y:20,text:"Calibration point"};
+extra.items.push(checklist,{id:"older-note",kind:"textframe",text:"Legacy annotation",richText:{blocks:[null,{runs:{}}]}} ,plainFrame,schLabel);
 S.runNow(fresh.sync(project,defs));
 assert.ok(fresh.search("legacy annotation").some(h => h.rec.target?.id === "older-note"),"an unreadable rich body keeps its plain fallback");
+assert.ok(fresh.search("calibration point").some(h => h.rec.key === "lbl:" + extra.id + ":" + schLabel.id && h.rec.detail === "Text · " + extra.name),"schematic label items are indexed as Text");
 const hasTask = term => fresh.search(term).some(h => h.rec.key === "note:" + extra.id + ":" + checklist.id);
 for (const term of ["transient","Jasper","2027-05-20","checklist"]) assert.ok(hasTask(term),"stored widget task indexed by " + term);
 assert.ok(!hasTask("superseded"),"stale print fallback does not resurrect a deleted task");
@@ -183,6 +186,9 @@ S.runNow(fresh.sync(project,defs));
 assert.ok(!hasTask("transient") && hasTask("checklist"),"removing the last task keeps the widget searchable");
 S.runNow(fresh.sync(project,defs,{notebook:false}));
 assert.ok(!hasTask("checklist"),"turning off Notebook removes the checklist from search");
+assert.ok(!fresh.search("superseded").some(h => h.rec.target?.id === checklist.id),"widget textframe is not indexed as a plain textframe when Notebook is off");
+assert.ok(fresh.search("board revision note").some(h => h.rec.key === "lbl:" + extra.id + ":" + plainFrame.id && h.rec.detail === "Text frame · " + extra.name),"plain textframe stays indexed when Notebook is off");
+assert.ok(fresh.search("calibration point").some(h => h.rec.key === "lbl:" + extra.id + ":" + schLabel.id),"schematic label stays indexed when Notebook is off");
 S.runNow(fresh.sync(project,defs));
 extra.name = "Power input";
 S.runNow(fresh.sync(project, defs));

@@ -119,6 +119,11 @@ const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({
   assert.ok(E.similarProps(d, defs, d.items.find(i => i.kind === "part")).some(p => p.key === "footprint"));
   // Selection filter.
   assert.equal(E.kindOf(gnd), "tracks"); assert.equal(E.kindOf({kind: "graphic", fill: true, layer: "Top"}), "regions"); assert.equal(E.kindOf({kind: "graphic", fill: true, fillRect: true, layer: "Mechanical"}), "fills"); assert.equal(E.kindOf({kind: "graphic", fill: true, layer: "Mechanical"}), "regions"); assert.equal(E.kindOf({kind: "track", layer: "Keep-Out"}), "keepouts"); assert.equal(E.kindOf({kind: "power"}, "schematic"), "power"); assert.equal(E.kindOf({kind: "wire"}, "schematic"), "wires"); assert.equal(E.kindOf({kind: "label"}), "text");
+  assert.equal(E.kindOf({kind: "label"}, "schematic"), "text");
+  assert.equal(E.kindOf({kind: "textframe"}, "schematic"), "text");
+  assert.equal(E.kindOf({kind: "textframe", note: true}, "schematic"), "text");
+  E.setFilter("text", false, "schematic"); assert.equal(E.allows({kind: "textframe"}, E.filters.schematic, "schematic"), false);
+  E.setFilter("text", true, "schematic"); assert.equal(E.allows({kind: "textframe"}, E.filters.schematic, "schematic"), true);
   E.setFilter("tracks", false); assert.equal(E.allows(gnd), false); E.setFilter("tracks", true); assert.equal(E.allows(gnd), true);
 }
 
@@ -594,5 +599,53 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
     {id: "tt", kind: "track", points: [[0, 0], [-4, 0]], width: .15, layer: "Top", net: "A"});
   const add = T.plan(d, new Map(), {}).add;
   assert.deepEqual(add.map(i => i.layer), ["Top"], "no teardrop on Bottom for a Top→Inner 1 via");
+}
+// 19. Selection inspector on schematics uses SCH_LABELS (label, graphic, imageMarkup) and skips PCB layer fields.
+{
+  const {appFile} = require("../support/app-source-paths.cjs");
+  require(appFile("packages/pcb-editing/pcb-selection-inspector.js"));
+  const makeEl = (tag, text, cls) => {
+    const attrs = new Map(), children = [];
+    return {
+      tag, textContent: text ?? "", className: cls || "", children, dataset: {},
+      classList: {add: c => {}},
+      setAttribute: (k, v) => attrs.set(k, v), getAttribute: k => attrs.get(k),
+      append: (...nodes) => children.push(...nodes),
+      add: opt => children.push(opt)
+    };
+  };
+  const savedHost = globalThis.WaffleNavHost, savedCommon = globalThis.WaffleNavCommon, savedOption = globalThis.Option;
+  const sections = [];
+  globalThis.Option = function (text, value) { return {text, value}; };
+  globalThis.WaffleNavHost = {ui: {section: (panel, title) => { const s = makeEl("section", title); sections.push(title); panel.append(s); return s; }}};
+  globalThis.WaffleNavCommon = {appendSwitchRow: (p, l) => { const r = makeEl("div", l); p.append(r); return r; }, measure: input => input};
+  try {
+    const doc = A.sheet("schematic", "S");
+    doc.items.push(
+      {id: "l1", kind: "label", x: 0, y: 0, text: "A"}, {id: "l2", kind: "label", x: 5, y: 0, text: "B"},
+      {id: "g1", kind: "graphic", points: [[0, 0], [1, 0]]}, {id: "g2", kind: "graphic", points: [[0, 1], [1, 1]]},
+      {id: "m1", kind: "imageMarkup", imageId: "img", shape: "box", at: [1, 1], to: [2, 2], width: 1, colour: "#000000"},
+      {id: "m2", kind: "imageMarkup", imageId: "img", shape: "box", at: [3, 3], to: [4, 4], width: 1, colour: "#000000"}
+    );
+    let sel = [];
+    const insp = WafflePCBSelectionInspector.install({
+      pcb: () => false, doc: () => doc, selection: () => sel, defs: () => new Map(), project: () => ({documents: [doc], library: []}),
+      unit: () => "mm", layers: () => { throw Error("schematic inspector must not request PCB layers"); },
+      select() {}, edit() {}, inspect() {}, info() {}
+    }, {el: makeEl, button: (t, fn, c) => makeEl("button", t, c), isBottom: () => false, LABELS: {}, plural: n => n, guardLocked: () => true, changeSnap() {}});
+    sel = ["l1", "g1", "m1"];
+    const mixed = makeEl("div"), sec = makeEl("section");
+    insp.inspectMulti(mixed, sec);
+    const chipTexts = sec.children[0].children.map(c => c.textContent);
+    assert.deepEqual(chipTexts, ["Texts (1)", "Graphics (1)", "Image annotations (1)"]);
+    for (const [ids, want] of [[["l1", "l2"], "Texts · 2"], [["g1", "g2"], "Graphics · 2"], [["m1", "m2"], "Image annotations · 2"]]) {
+      sel = ids;
+      const panel = makeEl("div");
+      assert.equal(insp.inspectMulti(panel, makeEl("section")), true);
+      assert.equal(sections.at(-1), want);
+    }
+  } finally {
+    globalThis.WaffleNavHost = savedHost; globalThis.WaffleNavCommon = savedCommon; globalThis.Option = savedOption;
+  }
 }
 console.log("PASS pcb-edit");

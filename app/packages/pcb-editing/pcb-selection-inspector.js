@@ -8,7 +8,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
   // Plural kind names for schematic objects (boards use pcb-edit's LABELS).
   const SCH_LABELS = {part: "Components", wire: "Wires", bus: "Buses", busentry: "Bus entries", netlabel: "Net labels", power: "Power ports",
     port: "Ports", offsheet: "Off sheet connectors", junction: "Junctions", sheetsymbol: "Sheet symbols", sheetentry: "Sheet entries",
-    text: "Texts", note: "Notes", textframe: "Text frames", noerc: "No ERC markers", line: "Lines", rect: "Rectangles", arc: "Arcs", polygon: "Polygons", image: "Images"};
+    label: "Texts", note: "Notes", textframe: "Text frames", noerc: "No ERC markers", graphic: "Graphics", line: "Lines", rect: "Rectangles", arc: "Arcs", polygon: "Polygons", image: "Images", imageMarkup: "Image annotations"};
   function install(ctx, {el, button, isBottom, LABELS, plural, guardLocked, changeSnap}) {
     const {isLocked, applyLock, lockPlan, applyFlip, flipPlan, unionOf, sharedFields, applyField, ruleCheck, VARIES, similarProps, findSimilar, snapPrefs} = globalThis.WafflePCBEdit;
     // ---------- Properties
@@ -217,7 +217,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
         if (chk.issues.length) ruleDialog(chk, () => apply(key, value), () => apply(key, value, chk.values)); else apply(key, value);
       };
       for (const f of info.fields) {
-        if (f.type === "side" && !ctx.pcb()) continue;
+        if (!ctx.pcb() && (f.type === "side" || f.type === "layer" || f.type === "anylayer")) continue;
         if (f.type === "bool") { lockToggle(s, info.items); continue; }
         const l = el("label", null, "ui-prop-row"), mixed = f.value === VARIES;
         let input, unit = "";

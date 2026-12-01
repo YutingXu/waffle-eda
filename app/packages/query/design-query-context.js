@@ -72,7 +72,7 @@ globalThis.WaffleDesignQueryContext = (() => {
     "package comment description component net layer.name sheet.name").split(" "));
   const booleans = new Set(["locked","plated","fitted","dnp","throughhole","smd","teardrop","keepout","hasnet","inpolygon"]);
   const signalFields = new Set(["signal.name","polarity","paired"]);
-  const kindAliases = {__proto__:null,component:"part",powerport:"power",label:"netlabel",poly:"polygon"};
+  const kindAliases = {__proto__:null,component:"part",powerport:"power",poly:"polygon"};
   const prefixFamilies = {__proto__:null,r:"resistor",c:"capacitor",l:"inductor"};
   const signalField = key => signalFields.has(folded(key));
   function instance(project, doc, instanceId) {

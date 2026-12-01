@@ -697,7 +697,8 @@ globalThis.WaffleSearchIndex = (() => {
     }
     ds.pinRows.get(partKey).signature = signature;
   }
-  const LABEL_KINDS = {port: "Port", netlabel: "Net label", power: "Power port", offsheet: "Off sheet connector", sheetsymbol: "Sheet symbol", text: "Text"};
+  const LABEL_KINDS = {port: "Port", netlabel: "Net label", power: "Power port", offsheet: "Off sheet connector", sheetsymbol: "Sheet symbol", label: "Text", textframe: "Text frame"};
+  const isPlainTextFrame = i => i.kind === "textframe" && !(i.richText || i.math || i.widget || i.calculation || i.sticky || i.callout || i.ink || i.sketch || i.reviewChecklist || i.notebook);
   function notebookText(item) {
     const widget=item.widget;
     if (widget?.type==="todo" && Array.isArray(widget.state?.rows)) {
@@ -801,7 +802,7 @@ globalThis.WaffleSearchIndex = (() => {
             seen.add(key);
             if (ds.fp.get(key) === fp) continue;
             ix.put({key,kind:"notebook",label,kw,detail:"Notebook · " + d.name,docId:d.id,target:{type:"item",docId:d.id,id:i.id}});
-          } else if (LABEL_KINDS[i.kind] && (i.text || i.name)) {
+          } else if (LABEL_KINDS[i.kind] && (i.kind !== "textframe" || isPlainTextFrame(i)) && (i.text || i.name)) {
             const text = i.text || i.name;
             if (i.kind === "netlabel" || i.kind === "power" || i.kind === "port" || i.kind === "offsheet") nets.add(text);
             key = "lbl:" + d.id + ":" + i.id; fp = i.kind + SEP + text;
