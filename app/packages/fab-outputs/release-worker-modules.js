@@ -18,7 +18,7 @@ globalThis.WaffleReleaseWorkerModules = Object.freeze((/** @type {[string, strin
   ["WaffleRigidFlex", "../pcb-stackup/rigid-flex.js"], ["WaffleFlexFold", "../view3d/flex-fold.js"],
   ["WaffleHDI", "../pcb-stackup/hdi.js"], ["WaffleSchObjects", "../schematic-authoring/sch-objects.js"], ["WaffleHierarchy", "../../kernel/model/hierarchy.js"],
   ["WaffleMultichannel", "../schematic-authoring/multichannel.js"], ["WaffleVariants", "../editor-tools/variants.js"], ["WaffleDesignators", "../pcb-placement/designator-place.js"],
-  ["WaffleZip", "../../shared/encoding-crypto/zip.js"], ["WaffleFabPresets", "./fab-presets.js"], ["WaffleFabPresetsJLCPCB", "../../fab-presets/jlcpcb.js"],
+  ["WaffleZip", "../../shared/encoding-crypto/zip.js"], ["WaffleSlotCatalogue", "../../kernel/slots/slot-catalogue.js"], ["WaffleSlots", "../../kernel/slots/slot-registry.js"], ["WaffleFabPresets", "./fab-presets.js"], ["WaffleFabPresetsJLCPCB", "./presets/jlcpcb.js"],
   ["WaffleFabProfiles", "./fab-profiles.js"], ["WaffleMaskOpenings", "../../kernel/geometry/mask-openings.js"],
   ["WaffleGeometryMaterial", "../../kernel/geometry/geometry-material.js"], ["WaffleResolvedGeometry", "../../kernel/geometry/resolved-geometry.js"],
   ["WaffleFabOutputs", "./fab-outputs.js"], ["WaffleBOM", "../bom/bom.js"],

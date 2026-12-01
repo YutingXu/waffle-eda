@@ -19,6 +19,8 @@ globalThis.WaffleLazy = (() => {
   // Global -> the files that define it, its stylesheets and the modules it needs first.
   // Files are listed in their original index.html order.
   const MODULES = {
+    WaffleSlotCatalogue: {scripts: ["kernel/slots/slot-catalogue.js"]},
+    WaffleSlots: {scripts: ["kernel/slots/slot-registry.js"], deps: ["WaffleSlotCatalogue"]},
     WaffleTouchPrecision: {scripts: ["shell/workbench/touch-precision.js"], css: ["shell/workbench/touch-precision.css"]},
     // The option list every single-line <select> opens (shell/ui/dialog.js routes presses and keys here).
     WaffleSelectPopup: {scripts: ["shell/ui/select-popup.js"], deps: ["WaffleLayer"]},

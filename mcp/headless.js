@@ -1800,7 +1800,24 @@ globalThis.WaffleHeadless = (() => {
     const {error}=numericJob;numericJob=null;
     return error ? {error} : {};
   };
+  function ensureHeadlessSlots() {
+    const Slots = globalThis.WaffleSlots;
+    if (!Slots?.configureHeadless || Slots.headlessConfig().enabled) return;
+    const g = globalThis;
+    let allow = g.__waffleHeadlessAllowlist;
+    if (!Array.isArray(allow) || !allow.length) {
+      const raw = g.WaffleStorageMigrate?.env?.("WAFFLE_MCP_SLOT_ALLOWLIST", "ATRIUM_MCP_SLOT_ALLOWLIST")
+        ?? g.WAFFLE_MCP_SLOT_ALLOWLIST ?? g.ATRIUM_MCP_SLOT_ALLOWLIST
+        ?? g.process?.env?.WAFFLE_MCP_SLOT_ALLOWLIST ?? g.process?.env?.ATRIUM_MCP_SLOT_ALLOWLIST;
+      allow = typeof raw === "string" && raw.trim()
+        ? raw.split(",").map(s => s.trim()).filter(Boolean)
+        : ["standard", "waffle.autorouter.v2"];
+    }
+    Slots.configureHeadless({enabled: true, allowlist: allow});
+  }
+
   return function WaffleHeadless(headerText, body, companion) {
+    ensureHeadlessSlots();
     const h = JSON.parse(headerText), fn = OPS[h.op] || fail("Unknown headless operation " + h.op + ".");
     const before=S.version, out = fn(h.args || {}, body, companion);
     const [head, raw] = Array.isArray(out) ? out : [out];

@@ -64,6 +64,8 @@ if (!isMainThread) {
       WaffleSourceCopy:{usedLibrary:WaffleSourceCopy.usedLibrary, prepare(...args){stats.sourceFallback++;return WaffleSourceCopy.prepare(...args);}},
       TextDecoder, location:{href:"file:///application/index.html"}, WaffleIO:{read(name,bytes){stats.fallback++;return WaffleIO.read(name,bytes);}}});
     if(bundle)vm.runInContext(fileText("worker-source.js"),page);
+    vm.runInContext(fileText("slot-catalogue.js"),page);
+    vm.runInContext(fileText("slot-registry.js"),page);
     vm.runInContext(fileText("translator-table.js"),page);
     vm.runInContext(fileText("translator-registry.js"),page);
     vm.runInContext(fileText("import-worker-client.js"),page);

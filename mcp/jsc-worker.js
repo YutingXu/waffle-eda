@@ -25,6 +25,7 @@
     try {
       request = JSON.parse(line);
       if (request.uuidSeed) globalThis.__waffleUUIDSeed = request.uuidSeed;
+      if (request.slotAllowlist) globalThis.__waffleHeadlessAllowlist = request.slotAllowlist;
       for (const file of request.modules) if (!loaded.has(file)) { load(file); loaded.add(file); }
       const fn = globalThis[request.entry];
       if (typeof fn !== "function") throw Error(request.entry + " is not available.");

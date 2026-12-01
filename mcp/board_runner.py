@@ -34,6 +34,8 @@ MODULES = {
     "diagnostic-failures": _app("shell/problems-diagnostics/diagnostics"),
     "diagnostics": _app("shell/problems-diagnostics/performance-diagnostics", "diagnostic-failures"),
     "motion": _app("shell/workbench/editor-motion"),
+    "slot-catalogue": _app("kernel/slots/slot-catalogue"),
+    "slots": _app("kernel/slots/slot-registry", "slot-catalogue"),
     "proposal": (APP / "kernel/transactions/proposal.js", (), False),
     "format-2-codec": _app("kernel/format2/format-2-codec", "source-file"),
     "format-2-units": _app("kernel/format2/format-2-units"),
@@ -444,6 +446,11 @@ class ToolLimit(ValueError):
     """An in-process call ran past its time or memory limit; its JavaScript state is discarded."""
 
 
+def _headless_allowlist():
+    raw = os.environ.get("WAFFLE_MCP_SLOT_ALLOWLIST") or os.environ.get("ATRIUM_MCP_SLOT_ALLOWLIST") or ""
+    return [s.strip() for s in raw.split(",") if s.strip()] or ["standard", "waffle.autorouter.v2"]
+
+
 class JavaScriptCore:
     """Call the public JSContext C API and pass project data as JS string arguments."""
     def __init__(self, lib, modules=("board-runner",)):
@@ -518,6 +525,9 @@ class JavaScriptCore:
                             if self.value_text(self.evaluate("WaffleEngine.available")) == "true":
                                 break
                     self.evaluate("WaffleEngine.finish()")
+                elif name == "slots":
+                    allowlist = _headless_allowlist()
+                    self.evaluate("WaffleSlots.configureHeadless(" + json.dumps({"enabled": True, "allowlist": allowlist}) + ")")
                 self.loaded.add(name)
 
     def string(self, ref):
@@ -725,6 +735,7 @@ class CliWorker:
             request = {"modules": files, "entry": entry, "parts": names[:-1], "out": out}
             if self.seq == 1:
                 request["uuidSeed"] = os.urandom(10).hex()
+                request["slotAllowlist"] = _headless_allowlist()
             line = json.dumps(request, ensure_ascii=True) + "\n"
             self.process.stdin.write(line.encode("ascii"))
             self.process.stdin.flush()

@@ -14,6 +14,15 @@ globalThis.WaffleReleaseWorker = (() => {
   const sessions = new Map();
   function init(msg) {
     const requested = new Set(Array.isArray(msg.globals) ? msg.globals : []), loaded = [];
+    const needSlots = requested.has("WaffleFabPresets") || requested.has("WaffleFabPresetsJLCPCB");
+    if (needSlots) {
+      for (const req of ["WaffleSlotCatalogue", "WaffleSlots"]) {
+        if (!globalThis[req]) {
+          const idx = modules.find(([name]) => name === req);
+          if (idx) { try { importScripts(idx[1]); } catch {} }
+        }
+      }
+    }
     for (const [name, file] of modules) {
       if (!requested.has(name)) continue;
       // The caller selects a declared global; the worker owns every script URL.

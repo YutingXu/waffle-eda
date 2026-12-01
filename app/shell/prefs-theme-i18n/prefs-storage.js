@@ -29,7 +29,7 @@ globalThis.WafflePrefsStorage = (() => {
     "waffle.navigator.modes.v1", "waffle.query.modes.v1", "waffle.selectionFilter.v2", "waffle.snap.v1", "waffle.si.options", "waffle.stress.options",
     "waffle-sch-place", "waffle-3d-v1", "waffle-cross-select", "waffle-drc-markers", "waffle-online-drc", "waffle.eco.", "waffle-net-colours",
     "waffle.print.v1", "waffle.rules.units", "waffle-timing-vision", "waffle-annotate-v1", "waffle.script.timeout",
-    "waffle.print.report.v1", "waffle.footprintWizard.roundOff", "waffle.notes.brush"]);
+    "waffle.print.report.v1", "waffle.footprintWizard.roundOff", "waffle.notes.brush", "waffle.slots.selection.v1"]);
   add("state", ["waffle.busRoute.hint", "waffle.routing.spaceHint", "waffle.hint.ecoClusters", "waffle-split-follow-hint-v1", "waffle.diff.recent.v1",
     "waffle-palette-recent", "waffle.query.history.v1", "waffle.query.favourites.v1", "waffle.vscode-themes", "waffle.git.seen.v2", "waffle.genericParts.v1",
     "waffle.comments.v1", "waffle.routing.habits", "waffle.tutorial.v1", "waffle.welcome.v1", "waffle.script.draft", "waffle.script.height", "waffle.script.history",

@@ -943,6 +943,8 @@ declare var WaffleSignals: WaffleGen<"WaffleSignals">; // app/signals.js
 declare var WaffleSignalsPanel: WaffleGen<"WaffleSignalsPanel">; // app/signals-panel.js
 declare var WaffleSimMenu: WaffleGen<"WaffleSimMenu">; // app/sim-menu.js
 declare var WaffleSketchShapes: WaffleGen<"WaffleSketchShapes">; // app/sketch-shapes.js
+declare var WaffleSlotCatalogue: WaffleGen<"WaffleSlotCatalogue">; // app/kernel/slots/slot-catalogue.js
+declare var WaffleSlots: WaffleGen<"WaffleSlots">; // app/kernel/slots/slot-registry.js
 declare var WaffleSourceCopy: WaffleGen<"WaffleSourceCopy">; // app/source-copy.js
 declare var WaffleSourceFile: WaffleGen<"WaffleSourceFile">; // app/source-file.js
 declare var WaffleSourceHistory: WaffleGen<"WaffleSourceHistory">; // app/source-history.js
