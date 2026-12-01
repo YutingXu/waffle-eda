@@ -111,7 +111,7 @@ COMMANDS = {
     # headless command needs the same body, courtyard and per-layer copper providers.
     "query": cmd("Objects matching a design query, such as track where width < 0.2 mm, part where value = \"10k\", via in net GND or pad on layer Top near U3 within 2 mm "
                  "(Design Query Language), or the Filter panel's spelling (IsTrack And OnLayer('Top') And Width < 0.2mm). Returns object IDs and component pads/pins. "
-                 "Edit commands take the same query as where.", "read", WHERE_MODULES,
+                 "Edit commands take the same query as where. To read fields of the matches, use the query tool.", "read", WHERE_MODULES,
                   dict(expression=S(2000, minLength=1), document_id=DOC, apply={"enum": ["none", "select", "zoom", "mask", "highlight"]}), ["expression"]),
     "find_similar": cmd("Find Similar Objects: objects of the same kind whose properties match (same/different/any) a reference object. "
                         "On schematics: parts, wires, net labels, ports and power ports (criteria such as libRef, value, footprint, net, sheet; "
@@ -662,8 +662,10 @@ def tools(edit):
          "Commands: " + ", ".join(names) + ". Edits finish as a proposal (default), a plan, or a write with --allow-write." + UNTRUSTED,
          {"command": {"enum": names}, "args": {"type": "object", "maxProperties": 64}, "mode": mode, "source_sha256": edit["source_sha256"]},
          ["command"], "edit"),
-        ("list_commands", "List the headless editor commands with their strict argument schemas, and which menu actions each covers.",
-         {"command": {"enum": names}}, [], "read"),
+        ("list_commands", "List the headless editor commands: without command, each command's name, kind, one-line description and argument "
+         "names (a * marks a required one); with command, that command's strict argument schema and the menu actions it covers.",
+         {"command": {"enum": names}, "detail": {"enum": ["names", "full"], "description": "Without command: names (default) or every full schema."}},
+         [], "read"),
     ]
 
 
@@ -677,9 +679,30 @@ def schema(name, automation):
     return {"type": "object", "properties": spec["props"], "required": spec["required"], "additionalProperties": False}
 
 
+def _brief(description, properties, required):
+    """One line an agent can choose a command from: the first sentence and the argument names."""
+    first = re.split(r"(?<=\.)\s(?![^()]*\))", description.strip(), 1)[0]
+    return {"description": first if len(first) <= 160 else first[:157] + "…",
+            "args": ", ".join(k + "*" if k in required else k for k in properties)}
+
+
 def list_commands(automation, a):
     butter = automation.butter_catalog()
     names = [a["command"]] if "command" in a else sorted(COMMANDS) + sorted(ALIASES) + sorted(butter)
+    if "command" not in a and a.get("detail", "names") == "names":
+        # Every full schema is far more than a client will load in one result: names first, one schema on request.
+        out = []
+        for n in names:
+            if n in butter:
+                spec = butter[n][1]
+                out.append(dict({"command": n, "kind": spec["kind"]}, **_brief(spec["title"], spec["properties"], spec["required"])))
+            elif n in ALIASES:
+                out.append({"command": n, "kind": "alias", "tool": ALIASES[n], "tool_kind": automation.tools[ALIASES[n]][3],
+                            "description": "The " + ALIASES[n] + " tool as a command."})
+            else:
+                c = COMMANDS[n]
+                out.append(dict({"command": n, "kind": c["kind"]}, **_brief(c["description"], c["props"], c["required"])))
+        return {"commands": out, "total": len(out), "note": "Pass command for one command's argument schema; * marks a required argument."}
     actions = {}
     for action, v in COVERAGE.items():
         if v[0] != "interactive":
