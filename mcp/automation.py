@@ -841,12 +841,12 @@ class Automation:
         tool("move_component", "Move or rotate a board footprint: x and y in mm (absolute) or dx and dy, rotation in degrees. Locked footprints are refused." + UNTRUSTED_NOTE,
              dict(document_id=DOC, component={"type": "string", "minLength": 1, "maxLength": 256, "description": "Designator or ID."},
                   x=NUMBER, y=NUMBER, dx=NUMBER, dy=NUMBER, rotation=NUMBER, **author), ["component"], "edit")
-        tool("delete_items", "Delete objects by ID, or components by designator. Designators need document_id, or all_documents to delete the schematic "
-             "symbol and the board footprint alike. Locked objects are refused." + UNTRUSTED_NOTE,
+        tool("delete_items", "Delete objects by ID, components by designator, or the objects a where query selects in document_id. Designators need "
+             "document_id, or all_documents to delete the schematic symbol and the board footprint alike. Locked objects are refused." + UNTRUSTED_NOTE,
              dict(document_id={"type": "string", "maxLength": 256, "description": "Document ID or name. Defaults to every document."},
                   ids={"type": "array", "items": {"type": "string", "maxLength": 256}, "minItems": 1, "maxItems": 5000, "uniqueItems": True},
                   designators={"type": "array", "items": {"type": "string", "maxLength": 64}, "minItems": 1, "maxItems": 5000, "uniqueItems": True},
-                  all_documents=BOOL, **author), (), "edit")
+                  where=__import__("commands").WHERE, expect_count=__import__("commands").EXPECT, all_documents=BOOL, **author), (), "edit")
         variants_arg = {"oneOf": [{"enum": ["active", "base", "all"]}, {"type": "array", "items": {"type": "string", "maxLength": 80}, "minItems": 1, "maxItems": 64, "uniqueItems": True}],
                         "description": "active (default: the project's active variant), base, all (one package per variant), or variant names."}
         tool("release", "Make a versioned release package from an output job set (File > Release... in Waffle): pre-flight checks (DRC with waivers, ERC, BOM "
@@ -2546,6 +2546,8 @@ class Automation:
         if mode == "write":
             self.check_source(dict(a, mode=mode))
         modules = ("sch-author", "board-shape") if name == "set_board_outline" else ("sch-author",)
+        if "where" in a:
+            modules += __import__("commands").WHERE_MODULES
         result = self.js(op, self.args(a), modules=modules)[0]
         return self.edited(name, dict(a, mode=mode), result)
 
@@ -2616,8 +2618,8 @@ class Automation:
         return self.authored("move_component", "move_component", a)
 
     def tool_delete_items(self, a):
-        if "ids" not in a and "designators" not in a:
-            raise ValueError("Give ids or designators.")
+        if "ids" not in a and "designators" not in a and "where" not in a:
+            raise ValueError("Give ids, designators or where.")
         return self.authored("delete_items", "delete_items", a)
 
     @staticmethod

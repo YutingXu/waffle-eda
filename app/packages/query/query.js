@@ -49,6 +49,7 @@ if (typeof module!=="undefined" && typeof require==="function") {
 //   WaffleQuery.ruleMatcher(text, env)           -> rule object {net, span, layer, component} -> boolean
 //   WaffleQuery.fromItem(doc, item)              -> a query that matches objects like this one
 //   WaffleQuery.headless(project, args)          -> MCP `query` result
+//   WaffleQuery.targets(project, doc, where, o)  -> {where, ids, count} for an edit, or throws
 // UI: WaffleQuery.toggle(), apply(text, modes), applyIds(docId, ids, subs, modes), clear().
 globalThis.WaffleQuery = (() => {
   const A = () => globalThis.Waffle;
@@ -590,6 +591,29 @@ globalThis.WaffleQuery = (() => {
     return parts.join(" And ") || "All";
   }
 
+  // ------------------------------------------------------------------ edit targeting (where)
+  // The objects one native query selects in one document, for commands that otherwise take ids.
+  // A search may be lenient. A selection that is about to be edited is exact or refused: an
+  // incomplete, oversized, empty or sub-object result never stands in for the intended objects.
+  const MAX_TARGETS=5000;
+  function targets(project, doc, where, o = {}) {
+    const text=String(where ?? "").trim(), refuse=m=>{throw Error("The where query "+m);};
+    if (doc.kind === "panel") refuse("needs a schematic or PCB document.");
+    if (!X.nativeInput(text)) refuse('must be in the Design Query Language, for example track where width < 0.2 mm or part where value = "10k".');
+    let r;
+    try {r=run(project,doc,text,{maxSteps:o.maxSteps || MAX_STEPS,suggestions:true});}
+    catch (e) {if (e instanceof QueryError) refuse("has an error"+(e.at >= 0 ? " at character "+(e.at+1) : "")+": "+e.message); throw e;}
+    if (r.kind === "net") refuse("selects nets, not objects. Select their copper instead, for example track in net GND.");
+    if (!r.complete) refuse("could not be evaluated completely"+(r.diagnostics[0]?.message ? ": "+r.diagnostics[0].message : r.truncated ? ": it selects too many objects." : "."));
+    if (r.subs.length) refuse("selects "+r.subs.length+" component pin"+(r.subs.length === 1 ? "" : "s")+" or pad"+(r.subs.length === 1 ? "" : "s")+". Commands act on whole objects: select the parts instead.");
+    const n=r.ids.length;
+    if (n > MAX_TARGETS) refuse("selects "+n+" objects; a command takes at most "+MAX_TARGETS+". Narrow the query.");
+    if (o.expect != null && n !== o.expect) refuse("selects "+n+" object"+(n === 1 ? "" : "s")+" in "+doc.name+", not the expected "+o.expect+". Nothing was changed.");
+    if (!n) refuse("selects no objects in "+doc.name+"."+(r.suggestions[0] ? " Did you mean "+r.suggestions[0].replacement+"?" :
+      r.unknown ? " "+r.unknown+" candidate"+(r.unknown === 1 ? " has" : "s have")+" no value for a field it tests: check the field names." : ""));
+    return {where:text,ids:r.ids,count:n,kind:r.kind,unknown:r.unknown};
+  }
+
   // ------------------------------------------------------------------ headless (MCP)
   function headless(project, a = {}) {
     const docs = project?.documents || [];
@@ -976,7 +1000,7 @@ globalThis.WaffleQuery = (() => {
   if (typeof document !== "undefined") globalThis.WaffleNavCommon?.ready(attach);
 
   return Object.freeze({QueryError, tokenize, parse, print, check, valid, glob, layerKey, run, runIndexed, matcher:(text, ctx) => matcher(text, ctx), context, ruleMatcher, fromItem,
-    headless, shapesOf, names:NAMES, limits:{length:MAX_LENGTH, tokens:MAX_TOKENS, depth:MAX_DEPTH, steps:MAX_STEPS},
+    headless, targets, shapesOf, names:NAMES, limits:{length:MAX_LENGTH, tokens:MAX_TOKENS, depth:MAX_DEPTH, steps:MAX_STEPS},
     // UI
     toggle, apply, applyIndexed, applyIds, clear, attach, applied:() => applied ? {docId:applied.docId, ids:[...applied.ids], modes:{...applied.modes},
       text:applied.text, ...(applied.scope && {scope:applied.scope})} : null,

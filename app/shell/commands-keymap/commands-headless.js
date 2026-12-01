@@ -15,7 +15,10 @@
 // (part references) in one document, `document_id` (default: the document that holds the
 // given `id` or first of `ids`, else the first document of the kind the command needs).
 // The editor's selection is replaced by these explicit lists; `select` and `find_similar`
-// return such lists.
+// return such lists. `where` gives a Design Query Language expression instead
+// (docs/query-language.md): the query package resolves it to ids once, before the command
+// runs, and the result reports them as `resolved_ids` so a plan or proposal pins what it
+// touched.
 globalThis.WaffleCommandsHeadless = (() => {
   const A = () => globalThis.Waffle;
   const fail = m => { throw Error(m); };
@@ -36,8 +39,21 @@ globalThis.WaffleCommandsHeadless = (() => {
     if (kind && d.kind !== kind) fail(kind === "pcb" ? "Choose a PCB document." : "Choose a schematic document.");
     return d;
   }
-  // The explicit selection: ids and designators, all of which must exist.
+  // One run() at a time: the project a `where` is evaluated in, and what it resolved to.
+  let active = null;
+  const picked = a => !!(a.ids || a.designators || a.where != null);
+  // A `where` selector: the query package (query.js targets) owns its meaning and its refusals.
+  function where(doc, a, min = 1) {
+    if (a.ids || a.designators) fail("Give where, or ids and designators, not both.");
+    const hit = need("WaffleQuery", "packages/query/query.js").targets(active.project, doc, a.where, {expect: a.expect_count});
+    if (hit.count < min) fail("The where query selects " + hit.count + " object" + (hit.count === 1 ? "" : "s") + " in " + doc.name + "; this command needs at least " + min + ".");
+    active.resolved.push({where: hit.where, document_id: doc.id, ids: hit.ids});
+    return hit.ids;
+  }
+  // The explicit selection: ids and designators, all of which must exist, or one where query.
   function targets(doc, a, {required = true, min = 1} = {}) {
+    if (a.where != null) return where(doc, a, min);
+    if (a.expect_count != null) fail("expect_count applies to a where query.");
     const out = new Set(), byId = new Set(doc.items.map(i => i.id));
     for (const id of a.ids || []) { if (!byId.has(id)) fail("Document " + doc.name + " has no object " + id + "."); out.add(id); }
     for (const ref of a.designators || []) {
@@ -292,6 +308,12 @@ globalThis.WaffleCommandsHeadless = (() => {
       const fallbackDoc = scopedDoc || docOf(p, a);
       const defs = defsOf(p), PE = globalThis.WafflePCBEdit, updated = [];
       const editKeys = ["ref", "value", "x", "y", "angle", "mirror", "layer", "link", "dnp", "parameters", "refAt", "valueAt"];
+      // Every where is resolved against the design as it was read, before the first change applies.
+      const selected = a.changes.map(c => {
+        if (c?.where == null) return null;
+        if (c.component_id != null || c.designator != null) fail("Give where, or component_id or designator, not both.");
+        return new Set(where(fallbackDoc, c));
+      });
       for (let idx = 0; idx < a.changes.length; idx++) {
         const c = a.changes[idx];
         if (!c || typeof c !== "object") fail("changes[" + idx + "] must be an object.");
@@ -308,8 +330,14 @@ globalThis.WaffleCommandsHeadless = (() => {
           const want = String(c.designator).toUpperCase();
           matches = targetDoc.items.filter(i => i.kind === "part" && String(i.ref).toUpperCase() === want);
           if (!matches.length) fail("Document " + targetDoc.name + " has no component " + c.designator + ".");
+        } else if (c.where != null) {
+          targetDoc = fallbackDoc;
+          matches = targetDoc.items.filter(i => selected[idx].has(i.id));
+          if (matches.some(i => i.kind !== "part")) fail("changes[" + idx + "]: the where query must select components, for example part where value = \"10k\".");
+          const single = ["ref", "x", "y"].filter(k => c[k] != null);
+          if (matches.length > 1 && single.length) fail("changes[" + idx + "]: " + single.join(", ") + " cannot be set on the " + matches.length + " components the where query selects.");
         } else {
-          fail("changes[" + idx + "] requires component_id or designator.");
+          fail("changes[" + idx + "] requires component_id, designator or where.");
         }
         for (const item of matches) {
           if (item.locked === true && !a.include_locked)
@@ -456,7 +484,7 @@ globalThis.WaffleCommandsHeadless = (() => {
     // ---------------------------------------------------------------- PCB tools
     teardrops: {run(p, a) {
       const T = need("WaffleTeardrops", "packages/pcb-editing/teardrops.js"), doc = docOf(p, a, "pcb"), defs = defsOf(p);
-      const sel = a.ids || a.designators ? targets(doc, a) : null;
+      const sel = picked(a) ? targets(doc, a) : null;
       const o = {scope: sel ? "selection" : "all", selection: sel || []};
       for (const k of ["style", "length", "width", "pads", "vias", "tjunctions", "clearance"]) if (a[k] !== undefined) o[k] = a[k];
       const plan = a.action === "remove" ? T.removePlan(doc, o) : T.plan(doc, defs, o);
@@ -473,7 +501,7 @@ globalThis.WaffleCommandsHeadless = (() => {
       else {
         if (!a.kind) fail("Give the fence kind: path, edge, area or return.");
         const source = {...(a.source || {})};
-        if (a.kind === "path" && !source.trackIds && !source.net && !source.netClass && !source.pair && (a.ids || a.designators)) source.trackIds = targets(doc, a);
+        if (a.kind === "path" && !source.trackIds && !source.net && !source.netClass && !source.pair && picked(a)) source.trackIds = targets(doc, a);
         plan = F.plan(doc, defs, {kind: a.kind, name: a.name, source, params: {...(a.params || {}), ...(a.net ? {net: a.net} : {})}}, opts);
       }
       F.applyPlan(doc, plan, {defs, project: p, repour: a.repour !== false});
@@ -483,7 +511,7 @@ globalThis.WaffleCommandsHeadless = (() => {
     }},
     place_designators: {run(p, a) {
       const D = need("WaffleDesignators", "packages/pcb-placement/designator-place.js"), doc = docOf(p, a, "pcb");
-      const ids = a.ids || a.designators ? targets(doc, a).filter(id => doc.items.some(i => i.id === id && i.kind === "part")) : undefined;
+      const ids = picked(a) ? targets(doc, a).filter(id => doc.items.some(i => i.id === id && i.kind === "part")) : undefined;
       const r = D.plan(doc, defsOf(p), {ids, project: p});
       if (r.moves.length) D.apply(doc, r);
       return {document_id: doc.id, placed: r.moves.length, shrunk: r.shrunk.length, unplaced: r.unplaced};
@@ -607,7 +635,15 @@ globalThis.WaffleCommandsHeadless = (() => {
     if (!project || !Array.isArray(project.documents)) fail("Load the project first.");
     // A released (or obsolete) working revision is read-only: only the revision operations and the active-variant switch edit it.
     if (operation === "edit" && !allowsLockedRevision.includes(name) && globalThis.WaffleRevisions?.locked(project)) fail(WaffleRevisions.message(project));
-    return COMMANDS[name].run(project, args || {});
+    const outer = active;
+    active = {project, resolved: []};
+    try {
+      const result = COMMANDS[name].run(project, args || {});
+      if (!active.resolved.length || Array.isArray(result)) return result;
+      // What each where resolved to, in the order the command asked: ids are identities, the text is the caller's.
+      const ids = [...new Set(active.resolved.flatMap(r => r.ids))];
+      return {...result, resolved_ids: ids, resolved_count: ids.length, where: active.resolved.map(r => ({document_id: r.document_id, where: r.where, count: r.ids.length}))};
+    } finally { active = outer; }
   }
   return Object.freeze({run, kind, names: () => Object.keys(COMMANDS)});
 })();

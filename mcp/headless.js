@@ -1060,7 +1060,7 @@ globalThis.WaffleHeadless = (() => {
   }
   const AUTHOR_OPS = {place_part: author("placePart", "place_part"), add_wire: author("addWire", "add_wire"), add_net_label: author("addNetLabel", "add_net_label"),
     add_power_port: author("addPowerPort", "add_power_port"), set_board_outline: author("setBoardOutline", "set_board_outline"),
-    move_component: author("moveComponent", "move_component"), delete_items: author("deleteItems", "delete_items", {document_id: "document"}), update_pcb: updatePcb};
+    move_component: author("moveComponent", "move_component"), delete_items: author("deleteItems", "delete_items", {document_id: "document", expect_count: "expectCount"}), update_pcb: updatePcb};
 
   // ---------------------------------------------------------------- editor commands (headless-parity)
   // WaffleCommandsHeadless (app/shell/commands-keymap/commands-headless.js) runs on a copy that replaces the working
