@@ -326,6 +326,34 @@ globalThis.WaffleRouter = (() => {
     }
     return simplify([a, c, b]);
   }
+  // Follow-me routing (begin: toggleFollow). The cursor's trail is decimated (Ramer-Douglas-Peucker: a
+  // vertex within tol of its chord goes, a direction change stays), then each stretch becomes a connector()
+  // in the corner style, the bend chosen to continue the previous stretch; loops are cut (unloop).
+  function decimate(pts, tol) {
+    const n = pts.length; if (n < 3) return pts.slice();
+    const keep = new Uint8Array(n), stack = [[0, n - 1]]; keep[0] = keep[n - 1] = 1;
+    while (stack.length) {
+      const [i, j] = stack.pop(); let best = -1, far = tol;
+      for (let k = i + 1; k < j; k++) { const d = Math.sqrt(pt2(pts[k][0], pts[k][1], pts[i][0], pts[i][1], pts[j][0], pts[j][1])); if (d > far) { far = d; best = k; } }
+      if (best > 0) { keep[best] = 1; stack.push([i, best], [best, j]); }
+    }
+    return pts.filter((_, k) => keep[k]);
+  }
+  function followPath(trail, base, bend) {
+    const out = [trail[0]];
+    let ux = 0, uy = 0;
+    const along = (piece, x, y) => { const p = piece[0], q = piece[1], L = dist(p, q) || 1; return ((q[0] - p[0]) * x + (q[1] - p[1]) * y) / L; };
+    for (let i = 1; i < trail.length; i++) {
+      const a = out[out.length - 1];
+      let piece = connector(a, trail[i], base, bend);
+      if (base !== "any" && (ux || uy)) { const alt = connector(a, trail[i], base, !bend); if (alt.length > 1 && piece.length > 1 && along(alt, ux, uy) > along(piece, ux, uy) + 1e-9) piece = alt; }
+      if (piece.length < 2) continue;
+      out.push(...piece.slice(1));
+      const p = piece[piece.length - 2], q = piece[piece.length - 1], L = dist(p, q) || 1; ux = (q[0] - p[0]) / L; uy = (q[1] - p[1]) / L;
+    }
+    return unloop(simplify(out));
+  }
+  const FOLLOW_MAX = 256;   // cursor trail points kept per anchor (older ones are decimated harder)
   // Rounds every interior corner with radius r (limited by the segment lengths).
   // `ok(points)` may veto an arc, which is then retried at half radius.
   function fillet(pts, R, ok, tol = 0.002) {
@@ -1094,7 +1122,7 @@ globalThis.WaffleRouter = (() => {
   // Full walkaround from a to b: three hull-walking policies, then smoothing.
   function walkaround(ctx, a, b, bend, opt = {}) {
     ctx.endExempt.clear();
-    const base = ctx.base, initial = connector(a, b, base, bend);
+    const base = ctx.base, initial = opt.path || connector(a, b, base, bend);
     if (!insideArea(ctx, b[0], b[1])) {
       const t = truncate(ctx, initial, false);
       return {path:t.path, ok:false, status:"blocked"};
@@ -1118,7 +1146,7 @@ globalThis.WaffleRouter = (() => {
         const saved = new Set(ctx.exempt), savedEnd = new Set(ctx.endExempt);
         // Swap the roles of the start and end exemptions for the reversed walk.
         ctx.exempt = savedEnd; ctx.endExempt = saved;
-        r = walk(prov, connector(b, a, base, !bnd), policy, iters);
+        r = walk(prov, opt.path ? opt.path.slice().reverse() : connector(b, a, base, !bnd), policy, iters);
         for (const f of ctx.exempt) savedEnd.add(f); for (const f of ctx.endExempt) saved.add(f);
         ctx.exempt = saved; ctx.endExempt = savedEnd;
         if (r.ok) r.path = r.path.slice().reverse();
@@ -1127,7 +1155,7 @@ globalThis.WaffleRouter = (() => {
         const key = r.path.map(q => q[0].toFixed(4) + "," + q[1].toFixed(4)).join(";");
         if (seen.has(key)) continue;
         seen.add(key);
-        r.path = optimize(ctx, r.path, base, optBudget, bnd);
+        r.path = optimize(ctx, r.path, base, optBudget, bnd, opt.slide);
         r.preOpt = true;
       }
       const len = r.ok ? pathLength(r.path) : Infinity;
@@ -1140,7 +1168,7 @@ globalThis.WaffleRouter = (() => {
     if (opt.clamp && !ok && best.endInside && !opt._clamped && best.blocked >= 0 && now() < ctx.deadline) {
       const q = projectOutsideHull(ctxHull(ctx, best.blocked), b);
       if (q && insideArea(ctx, q[0], q[1])) {
-        const cl = walkaround(ctx, a, q, bend, {...opt, _clamped:true, iterations:Math.min(iters, 24), budget:Math.min(opt.budget || 80, 32)});
+        const cl = walkaround(ctx, a, q, bend, {...opt, path:opt.path?.length > 1 ? simplify([...opt.path.slice(0, -1), ...connector(opt.path[opt.path.length - 2], q, base, bend).slice(1)]) : undefined, _clamped:true, iterations:Math.min(iters, 24), budget:Math.min(opt.budget || 80, 32)});
         if (cl.path.length > 1 && cl.status !== "violation") {
           const trunc = truncate(ctx, path, false).path;
           if (cl.ok || dist(cl.path[cl.path.length - 1], b) < dist(trunc[trunc.length - 1], b) - 1e-4) {
@@ -1149,11 +1177,11 @@ globalThis.WaffleRouter = (() => {
         }
       }
     }
-    if (ok) { if (!best.preOpt) path = optimize(ctx, path, base, opt.budget, bend); }
+    if (ok) { if (!best.preOpt) path = optimize(ctx, path, base, opt.budget, bend, opt.slide); }
     else {
       // A head that stops short is tidied too (its clear prefix), not left with hull-corner steps.
       const t = truncate(ctx, path, false);
-      path = t.path.length > 2 ? optimize(ctx, t.path, base, opt.budget, bend) : t.path;
+      path = t.path.length > 2 ? optimize(ctx, t.path, base, opt.budget, bend, opt.slide) : t.path;
     }
     // Exempt features (start / end inside a conservative hull) must still clear exactly.
     let status = ok ? "ok" : "blocked";
@@ -1638,7 +1666,9 @@ globalThis.WaffleRouter = (() => {
       halos:o.halos !== false, locked:new Set(o.locked || []),
       glossEffort:["weak", "strong", "off"].includes(o.glossEffort) ? o.glossEffort : o.interactive ? "weak" : "strong",
       pushVias:o.pushVias !== false,
-      neckDown:o.neckDown !== false, neckWidth:finite(o.neckWidth) && o.neckWidth > 0 ? o.neckWidth : null, necks:new Map()
+      neckDown:o.neckDown !== false, neckWidth:finite(o.neckWidth) && o.neckWidth > 0 ? o.neckWidth : null, necks:new Map(),
+      // Follow-me (toggleFollow, off at the start): the cursor trail since the last anchor (trail[0] is it).
+      follow:false, trail:null
     };
     st.legs[0].width = st.width;
     const netId = W.netIds.has(net) ? W.netIds.get(net) : net ? 1e9 : NONET;
@@ -1740,6 +1770,18 @@ globalThis.WaffleRouter = (() => {
     const slack = finite(o.sideSlack) ? Math.max(0, o.sideSlack) : SIDE_SLACK;
     const sticky = a => slack && st.side && st.sideAt === a ? {side:st.side, slack:slack * (st.width + context().clr[NONET + NET0])} : {};
     const keepSide = (a, r) => { if (r.ok && r.side) { st.side = r.side; st.sideAt = a; } };
+    // Follow-me: records cursor point p on the trail. Points closer than a step (twice the width, at least
+    // 0.25 mm) to the last one are dropped; the cursor back within 3/4 step of an earlier point cuts the trail
+    // back to it (backing up retracts the head). Past FOLLOW_MAX points the trail is decimated harder.
+    const followStep = () => Math.max(0.25, 2 * st.width);
+    function followTrail(p) {
+      const a = legEnd(), step = followStep();
+      if (!st.trail || st.trail[0] !== a) st.trail = [a];
+      const T = st.trail;
+      for (let k = 0; k < T.length - 1; k++) if (dist(T[k], p) < 0.75 * step) { T.length = k + 1; break; }
+      if (dist(T[T.length - 1], p) >= step) T.push([p[0], p[1]]);
+      for (let tol = step; st.trail.length > FOLLOW_MAX; tol *= 2) st.trail = decimate(st.trail, tol);
+    }
     function compute(p) {
       const span = globalThis.WaffleDiagnostics?.performance?.begin("routing", "compute");
       return span ? span.run(computeHead, p) : computeHead(p);
@@ -1751,11 +1793,15 @@ globalThis.WaffleRouter = (() => {
       const base = baseCorner(st.corner);
       const startNeck = st.mode !== "ignore" && st.mode !== "stop" ? neckDownStart(c, a, p) : null;
       const a2 = startNeck ? startNeck.at : a;
-      const direct = connector(a2, p, base, st.bend);
+      // Follow-me: the head is the decimated trail in the corner style, and every mode below handles it as it
+      // handles the direct connector (walkaround starts from it and only tidies small steps).
+      const trail = st.follow && st.trail && st.trail[0] === a ? [a2, ...st.trail.slice(1), p] : null;
+      const direct = trail ? followPath(decimate(trail, followStep() / 2), base, st.bend) : connector(a2, p, base, st.bend);
+      const follow = trail ? {path:direct, tryAlt:false, slide:(2 * st.width + c.maxClr) ** 2 * 2} : null;
       let path = direct, status = "ok", pushed = false, fallback = false;
       const lockBend = st.bendLockedAt === a;
       const altClear = () => {
-        if (base === "any" || lockBend) return null;
+        if (base === "any" || lockBend || trail) return null;
         const alt = connector(a2, p, base, !st.bend);
         return pathHit(c, alt, true) ? null : alt;
       };
@@ -1780,14 +1826,14 @@ globalThis.WaffleRouter = (() => {
           const alt = altClear();
           if (alt) path = alt;
           else if (tryPush(direct)) { pushed = true; status = "pushed"; }
-          else { const r = walkaround(c, a2, p, st.bend, {...sticky(a2), lockBend, clamp:true, tryAlt:!lockBend}); path = r.path; status = r.status; fallback = true; keepSide(a2, r); }
+          else { const r = walkaround(c, a2, p, st.bend, {...sticky(a2), lockBend, clamp:true, tryAlt:!lockBend, ...follow}); path = r.path; status = r.status; fallback = true; keepSide(a2, r); }
         }
       } else if (st.mode === "hug") {
         if (pathHit(c, direct, true)) {
           const alt = altClear();
           if (alt) path = alt;
           else {
-            const r = walkaround(c, a2, p, st.bend, {...sticky(a2), lockBend, clamp:true, tryAlt:!lockBend});
+            const r = walkaround(c, a2, p, st.bend, {...sticky(a2), lockBend, clamp:true, tryAlt:!lockBend, ...follow});
             path = r.path; status = r.status; keepSide(a2, r);
             // Grazing an obstacle's clearance halo slides along it rather than shoving. Once the
             // direct line crosses the obstacle's copper the cursor is past it, so that pushes.
@@ -1807,7 +1853,7 @@ globalThis.WaffleRouter = (() => {
         if (pathHit(c, direct, true)) {
           const alt = altClear();
           if (alt) path = alt;
-          else { const r = walkaround(c, a2, p, st.bend, {...sticky(a2), lockBend, clamp:true, tryAlt:!lockBend}); path = r.path; status = r.status; keepSide(a2, r); }
+          else { const r = walkaround(c, a2, p, st.bend, {...sticky(a2), lockBend, clamp:true, tryAlt:!lockBend, ...follow}); path = r.path; status = r.status; keepSide(a2, r); }
         }
       }
       // Corner arcs, vetoed per corner where they would cut into a clearance.
@@ -1820,7 +1866,7 @@ globalThis.WaffleRouter = (() => {
       const end = neck ? p : path[path.length - 1];
       const startOwners = new Set(), sAt = sameNetAt(W, netId, c.li, startNeck ? startNeck.path[0] : path[0], null); if (sAt) startOwners.add(sAt.owner);
       const reached = (path.length > 1 || neck || startNeck) && Math.hypot(end[0] - p[0], end[1] - p[1]) < 1e-6 ? sameNetAt(W, netId, c.li, end, startOwners) : null;
-      const r = {path, status, pushed, fallback, reached, neck, startNeck, ms:0, checks:c.checks};
+      const r = {path, status, pushed, fallback, reached, neck, startNeck, ms:0, checks:c.checks, ...trail ? {follow:true} : {}};
       r.ms = now() - t0;
       return r;
     }
@@ -1850,12 +1896,12 @@ globalThis.WaffleRouter = (() => {
         pushed:pushedItems, hidden, status:r ? r.status : "ok", reached:!!(r && r.reached), end:r && r.neck ? r.neck.path[r.neck.path.length - 1] : head[head.length - 1],
         length:length + startNeckLength + headLength + neckLength, headLength:startNeckLength + headLength + neckLength, neck:r && (r.neck?.width ?? r.startNeck?.width) || null, mode:st.mode, modeName:MODE_NAMES[st.mode], corner:st.corner, cornerName:CORNER_NAMES[st.corner],
         layer:leg.layer, width:st.width, via:{...st.via}, ms:r ? r.ms : 0,
-        halo:{points:haloPts, width:st.width + 2 * clr, layer:leg.layer}, boundaries:[], ...corridor ? {corridor:true} : {}};
+        halo:{points:haloPts, width:st.width + 2 * clr, layer:leg.layer}, boundaries:[], ...corridor ? {corridor:true} : {}, ...st.follow ? {follow:true} : {}};
       if (st.halos && st.cursor) out.boundaries = boundaries(c, out.end, Math.max(1.5, 8 * c.hw));
       return out;
     }
     const api = {
-      get state() { return {mode:st.mode, corner:st.corner, bend:st.bend, layer:st.legs[st.legs.length - 1].layer, width:st.width, via:{...st.via}, net, arcRadius:st.arcRadius, anchors:st.undo.length}; },
+      get state() { return {mode:st.mode, corner:st.corner, bend:st.bend, follow:st.follow, layer:st.legs[st.legs.length - 1].layer, width:st.width, via:{...st.via}, net, arcRadius:st.arcRadius, anchors:st.undo.length}; },
       // route-suggest: anchor — where the next copper starts (last anchored point, its layer) for Route Suggestions.
       anchor() { const l = st.legs[st.legs.length - 1], p = l.points[l.points.length - 1]; return {point:[p[0], p[1]], layer:l.layer, width:st.width, via:{...st.via}, anchors:st.undo.length, start:[st.legs[0].points[0][0], st.legs[0].points[0][1]]}; },
       move(p) {
@@ -1863,6 +1909,7 @@ globalThis.WaffleRouter = (() => {
         const m = st.memo;
         if (m && m.last === st.last && m.via === st.via && m.gen === W.scene.gen && st.cursor && st.cursor[0] === p[0] && st.cursor[1] === p[1]) return m.out;
         st.cursor = [p[0], p[1]];
+        if (st.follow) followTrail(st.cursor);
         st.last = compute(st.cursor);
         const out = result(st.last);
         st.memo = {last:st.last, via:st.via, gen:W.scene.gen, out};
@@ -1895,7 +1942,8 @@ globalThis.WaffleRouter = (() => {
           }
           const cur = st.legs[st.legs.length - 1]; cur.width = st.width;
           cur.points = simplify([...cur.points, ...r.path.slice(1)]);
-          (cur.anchors ||= [cur.points[0]]).push(r.path[r.path.length - 1]);
+          // A followed head keeps its corners through weak gloss: they count as anchors.
+          (cur.anchors ||= [cur.points[0]]).push(...r.follow ? r.path.slice(1, -1) : [], r.path[r.path.length - 1]);
         }
         if (neck) {
           const np = neck.path.map(q => [q[0], q[1]]);
@@ -2023,9 +2071,10 @@ globalThis.WaffleRouter = (() => {
             return {ok:true, anchored, done:true, reached, status:"ok"};
           }
         }
-        st.mode = "walkaround"; st.moveMs = opt.budgetMs || 60;
+        const saveFollow = st.follow;
+        st.mode = "walkaround"; st.moveMs = opt.budgetMs || 60; st.follow = false;
         let r = compute(target);
-        st.mode = saveMode; st.moveMs = saveMs;
+        st.mode = saveMode; st.moveMs = saveMs; st.follow = saveFollow;
         let path = r.status === "ok" && Math.hypot(r.path[r.path.length - 1][0] - target[0], r.path[r.path.length - 1][1] - target[1]) < 1e-6 ? r.path : null;
         if (!path || pathLength(path) > 1.25 * dist(from, target) + 2) {
           restoreScene();
@@ -2039,6 +2088,8 @@ globalThis.WaffleRouter = (() => {
       },
       cycleCorner(step = 1) { st.corner = CORNERS[(CORNERS.indexOf(st.corner) + CORNERS.length + step) % CORNERS.length]; st.last = null; return st.corner; },
       toggleBend() { st.bend = !st.bend; st.bendLockedAt = legEnd(); st.last = null; return st.bend; },
+      // Altium's Follow Mouse Trail (5): the head follows the cursor's path from the last anchor.
+      toggleFollow() { st.follow = !st.follow; st.trail = null; st.last = null; return st.follow; },
       // Altium Ctrl+Shift+G: cycles the gloss effort this route commits with (weak, strong, off).
       cycleGloss(step = 1) { const E = ["weak", "strong", "off"]; st.glossEffort = E[(E.indexOf(st.glossEffort) + E.length + step) % E.length]; return st.glossEffort; },
       cycleMode(step = 1) { st.mode = MODES[(MODES.indexOf(st.mode) + MODES.length + step) % MODES.length]; st.last = null; return st.mode; },
@@ -2098,7 +2149,7 @@ globalThis.WaffleRouter = (() => {
         let length = 0; for (const t of add) if (t.points) length += pathLength(t.points);
         return {add, remove, modify, length};
       },
-      cancel() { W.scene.reset(); st.last = null; st.legs.length = 1; st.legs[0].points.length = 1; if (st.legs[0].anchors) st.legs[0].anchors.length = 1; st.bendLockedAt = null; st.vias.length = 0; st.base = new Map(); st.undo.length = 0; },
+      cancel() { W.scene.reset(); st.last = null; st.trail = null; st.legs.length = 1; st.legs[0].points.length = 1; if (st.legs[0].anchors) st.legs[0].anchors.length = 1; st.bendLockedAt = null; st.vias.length = 0; st.base = new Map(); st.undo.length = 0; },
       world:W
     };
     if (o.cursor) api.move(o.cursor);

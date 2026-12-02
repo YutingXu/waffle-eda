@@ -7242,6 +7242,22 @@
    "status": "interactive"
   },
   {
+   "action": "route-follow",
+   "commands": [
+    "route-follow"
+   ],
+   "labels": [
+    "Toggle following the cursor's path while routing"
+   ],
+   "menus": [],
+   "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
+   "sources": [
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
+   ],
+   "status": "interactive"
+  },
+  {
    "action": "route-gloss",
    "commands": [
     "route-gloss"
@@ -10757,9 +10773,9 @@
  "summary": {
   "command": 128,
   "headless": 289,
-  "interactive": 320,
+  "interactive": 321,
   "missing": 0,
   "tool": 161,
-  "total": 609
+  "total": 610
  }
 }

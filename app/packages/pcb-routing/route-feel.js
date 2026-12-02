@@ -581,6 +581,12 @@ globalThis.WaffleRouteFeel = (() => {
     return {message: found.length > 1 && !found.includes(null) ? "The selection lies in more than one room. Select objects of one room." :
       "Select a room's components, or one closed shape or region, to route in."};
   }
+  // 5 while routing (Altium's Follow Mouse Trail): the head follows the path the cursor took rather than the
+  // shortest way to it. Per route; it starts off.
+  function followKey(session) {
+    if (!session?.toggleFollow) return session ? "Following the cursor applies to single-track routing." : "Start a route, then press 5 to follow the cursor.";
+    return session.toggleFollow() ? "Follow the cursor: on. The route follows the path you move along." : "Follow the cursor: off. The route takes the shortest way to the cursor.";
+  }
   // Timing Vision's live numbers while routing (timing-vision.js hands them over instead of a pop-up).
   function timing(m) {
     const t = !m ? "" : m.bar || !/no target/.test(m.lines?.[1] || "") ? m.lines?.[0] || "" : (m.lines?.[1] || "").replace(/ · no target$/, "");
@@ -594,6 +600,7 @@ globalThis.WaffleRouteFeel = (() => {
     const arc = /arc$/.test(r.corner || "") ? arcRadius() : null;
     const parts = [r.modeName, (r.cornerName || "") + (arc != null ? " R" + len(arc) : ""), r.width != null ? len(r.width) : "", r.layer, r.length != null ? "Length " + len(r.length) : ""];
     if (r.skew != null) parts.push("Skew " + len(r.skew) + (r.uncoupledOk === false ? " · uncoupled too long" : ""));
+    if (r.follow) parts.push("Following the cursor");
     if (r.corridor) parts.push("In corridor");
     if (r.status === "blocked") parts.push("Blocked"); else if (r.status === "violation") parts.push("Violation");
     if (r.notes?.length) parts.push(...r.notes);
@@ -962,6 +969,6 @@ globalThis.WaffleRouteFeel = (() => {
   // For tests and probes.
   function debug() { return {anims: S.anims.size, flashes: S.flashes.length, rings: S.rings.length, gloss: !!S.gloss, halo: S.halo.a, conflict: S.conflict.a, snap: {...S.snap}, glyph: {...S.glyph}, routing: S.routing, tip: S.tip && {...S.tip}}; }
 
-  return Object.freeze({snap, frame, paint, committed, spaceAction, status, start, routeOptions, editTracks, arcKey, glossKey, corridorOf, arcRadius, timing, motionOK, fadesOK, level, tokens, debug, pref, pairOffer: offer, declarePair,
+  return Object.freeze({snap, frame, paint, committed, spaceAction, status, start, routeOptions, editTracks, arcKey, glossKey, followKey, corridorOf, arcRadius, timing, motionOK, fadesOK, level, tokens, debug, pref, pairOffer: offer, declarePair,
     interpolate: (from, to, k) => mixPts(pairs(from, to), easeOut(k)), CORNER_NAMES, GLYPH_PATH});
 })();

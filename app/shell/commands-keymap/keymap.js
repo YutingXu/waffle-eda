@@ -245,6 +245,7 @@ globalThis.WaffleKeymap = (() => {
     ["keep-routing","Keep routing","Routing"],
     ["route-conflict","Cycle routing conflict mode","Routing",{when:"pcb"}],
     ["route-gloss-effort","Cycle gloss effort (weak, strong, off)","Routing",{when:"pcb"}],
+    ["route-follow","Toggle following the cursor's path while routing","Routing",{when:"pcb"}],
     ["route-layer-next","Next routing layer","Routing",{when:"pcb"}],["route-layer-prev","Previous routing layer","Routing",{when:"pcb"}],
     ["route-via","Add via while routing","Routing",{when:"pcb"}],
     ["route-width","Next track width","Routing",{when:"pcb",param:1}],["route-width-prev","Previous track width","Routing",{when:"pcb",action:"route-width",param:-1}],
@@ -449,6 +450,7 @@ globalThis.WaffleKeymap = (() => {
     ["+","layer-next","pcb"],["-","layer-prev","pcb"],["*","layer-signal-next","pcb"],["+","zoom-in","!pcb"],["-","zoom-out","!pcb"],
     ["Shift+W","route-width-pick","routing"],["Shift+V","route-via-pick","routing"],
     ["Mod+Shift+G","route-gloss-effort","routing"],
+    ["5","route-follow","routing"],
     ["Ctrl+H","select-net","pcb"],["Ctrl+H","find-replace","schematic"],["Mod+Shift+F","find-replace"],["Mod+D","duplicate"],
     // Edit: E D delete by clicking, E S select…, E M move….
     ["E D","delete-pick","!placing","Delete"],

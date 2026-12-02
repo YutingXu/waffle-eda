@@ -475,6 +475,7 @@
   "cmd.route-corridor.short": "Route in corridor",
   "cmd.route-diffpair": "Interactive differential pair routing",
   "cmd.route-diffpair.short": "Differential pair",
+  "cmd.route-follow": "Toggle following the cursor's path while routing",
   "cmd.route-gloss": "Gloss selected tracks",
   "cmd.route-gloss-effort": "Cycle gloss effort (weak, strong, off)",
   "cmd.route-layer-next": "Next routing layer",
