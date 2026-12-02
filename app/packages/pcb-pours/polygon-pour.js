@@ -1135,7 +1135,8 @@ globalThis.WafflePolygonPour=(()=>{
       const from=new Int32Array(nOld+1);
       for(let p=0;p<rows;p++)from[R[6*p]+1]++;
       for(let o=0;o<nOld;o++)from[o+1]+=from[o];
-      for(let p=0;p<rows;p++)if(hit[p]>=0&&toNew[R[6*p]]<0);else if(toNew[R[6*p]]<0)return null; // a changed shape's row outside the windows
+      // A changed shape's row outside the windows cannot be: its box is inside one.
+      for(let p=0;p<rows;p++)if(hit[p]<0&&toNew[R[6*p]]<0)return null;
       // 3. Each window's shapes, solved with the winding of the others at the window.
       const fresh=new Map(),pair=new Int32Array(2);let included=0,weight=0,total=0; // fresh: new shape -> rows [x1,y1,x2,y2,tag,edge,t] flat
       for(let i=0;i<nNew;i++)total+=shapes[i].ring.length;
