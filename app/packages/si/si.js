@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
+if (!globalThis.WaffleNetIntent && typeof require === "function") require("../insights/net-intent.js");
 // SI-lite in-design analysis (Tools › Signal Integrity…), after Allegro Sigrity Aurora:
 // per-segment impedance, reference-plane continuity, return-path vias, a parallel-run
 // crosstalk estimate and differential-pair phase/coupling, as a table, a per-net impedance
@@ -58,9 +59,7 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 globalThis.WaffleSI = (() => {
   const EPS = 1e-9, C0 = 299.792458 /* mm/ns */, SIN_PAR = Math.sin(10 * Math.PI / 180);
   const COPPER = /^(Top|Bottom|Inner (?:[1-9]\d?|1[01]\d|12[0-6]))$/;
-  // net-intent.js (isSupply) when loaded; this regex is the fallback for one release (docs/design/net-intent.md §15).
-  const POWER_RE = /^(?:[ADPS]?GND\w*|GND\w*|VSS\w*|VCC\w*|VDD\w*|VEE\w*|VBUS\w*|VBAT\w*|VIN\w*|PWR\w*|[+-]?\d+V\d*\w*|[+-]?\d+(?:\.\d+)?V\w*|P\d+V\d*\w*|\+\w+)$/i;
-  const POWER = {test: n => { const N = globalThis.WaffleNetIntent; return N?.isSupply ? N.isSupply(String(n ?? "")) : POWER_RE.test(n); }};
+  const POWER = {test: n => !!globalThis.WaffleNetIntent?.isSupply(String(n ?? ""))};
   const DEFAULTS = Object.freeze({target: 50, diffTarget: 100, tolerance: 10, rise: .5, returnRadius: 1, capRadius: 5, maxGap: null, maxCrosstalk: 5, antipad: 1, minVoid: .05});
   const now = () => globalThis.performance?.now?.() ?? Date.now();
   const r4 = v => Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 + 0 : v;
@@ -104,58 +103,13 @@ globalThis.WaffleSI = (() => {
     return {next, fext, lsat, saturated: length >= lsat};
   }
 
-  function collectBoardNets(doc) {
-    const nets = new Set();
-    for (const i of doc.items || []) {
-      if (i.net) nets.add(i.net);
-      if (i.kind === "part" && i.pinNets) for (const n of Object.values(i.pinNets)) if (n) nets.add(n);
-    }
-    for (const r of doc.pcbDrawing?.pours || []) if (r.net) nets.add(r.net);
-    return nets;
-  }
-  const GENERIC_PLANE_RE = /^(?:internal[\s_-]*)?plane(?:[\s_-]*\d*)?$/i;
-  function planeNetFromLabel(raw, getBoardNets) {
-    const name = String(raw || "").trim();
-    if (!name || GENERIC_PLANE_RE.test(name)) return null;
-    const nets = getBoardNets();
-    if (nets.has(name)) return name;
-    const m = /\(([^)]+)\)/.exec(name);
-    const inner = m ? m[1].trim() : "";
-    const stripped = name.replace(/(?:^|[_\-\s]+)plane(?=$|[_\-\s])/ig, " ").replace(/^[_\-\s]+|[_\-\s]+$/g, "").replace(/\s+/g, " ");
-    for (const c of [inner, stripped]) if (c && nets.has(c)) return c;
-    for (const c of [inner, stripped]) if (c && c !== name && !/\s/.test(c) && POWER.test(c)) return c;
-    if (!/\s/.test(name) && POWER.test(name)) return name;
-    return null;
-  }
-  function planeNetOf(doc, key, layerRec, getBoardNets, pours) {
-    const explicit = [layerRec?.net, layerRec?.planeNet, doc?.planeNets?.[key]].find(v => typeof v === "string" && v.trim());
-    if (explicit) return explicit.trim();
-    const primary = String(layerRec?.name || "").trim();
-    const fromPrimary = planeNetFromLabel(primary, getBoardNets);
-    if (fromPrimary) return fromPrimary;
-    const fallback = String(doc?.layerNames?.[key] || "").trim();
-    if (fallback && fallback !== primary) {
-      const fromFallback = planeNetFromLabel(fallback, getBoardNets);
-      if (fromFallback) return fromFallback;
-    }
-    if (pours?.length) {
-      const pourNets = [...new Set(pours.map(r => r.net).filter(Boolean))];
-      if (pourNets.length === 1) return pourNets[0];
-    }
-    return "(plane)";
-  }
-  function planeNet(doc, defs, key, layerRec, extra) {
-    const rec = layerRec ?? globalThis.WaffleStackup?.get?.(doc, defs)?.layers?.find(l => l.key === key);
-    const getBoardNets = extra?.getBoardNets ?? (() => collectBoardNets(doc));
-    const pours = extra?.pours ?? (doc?.pcbDrawing?.pours || []).filter(r => r.layer === key);
-    return planeNetOf(doc, key, rec, getBoardNets, pours);
-  }
+  const planeNet = (doc, defs, key, layerRec, extra) => S().planeNet(doc, defs, key, layerRec, extra);
 
   // ------------------------------------------------------------------ copper index
   // Reference copper of one layer: regions with rings (flat Float64Arrays, even-odd), edges
   // bucketed into horizontal bands for point and segment queries.
   function copperIndex(doc, defs, key, type, notes, extra) {
-    const regs = [], cutouts = [], Pours = globalThis.WafflePCBPours;
+    const St = S(), regs = [], cutouts = [], Pours = globalThis.WafflePCBPours;
     const pours = (doc.pcbDrawing?.pours || []).filter(r => r.layer === key);
     const poured = new Set(), pourNets = new Set();
     const flat = pts => { const a = new Float64Array(pts.length * 2); pts.forEach((p, i) => { a[2 * i] = +p[0]; a[2 * i + 1] = +p[1]; }); return a; };
@@ -165,24 +119,20 @@ globalThis.WaffleSI = (() => {
         if (r.polygon != null) poured.add(r.polygon); else pourNets.add(r.net || "");
       } catch { /* unreadable region */ }
     }
-    let assumed = 0, hasSuppressedPoly = false;
+    let assumed = 0;
     for (const i of doc.items || []) {
-      if (i.layer !== key) continue;
-      if (i.kind === "polygon" && !i.cutout && (i.shelved || i.keepout)) { hasSuppressedPoly = true; continue; }
-      if (!Array.isArray(i.points) || i.points.length < 3) continue;
+      if (i.layer !== key || !Array.isArray(i.points) || i.points.length < 3) continue;
       if (i.kind === "polygon") {
         if (i.cutout) { if (!i.shelved) cutouts.push(flat(i.points)); continue; }
-        if (poured.has(i.id) || pourNets.has(i.net || "")) continue;
+        if (i.shelved || i.keepout || poured.has(i.id) || pourNets.has(i.net || "")) continue;
         regs.push({net: i.net || "", rings: [flat(i.points)], source: "polygon"}); assumed++;
       } else if ((i.kind === "track" || i.kind === "graphic") && i.fill && i.closed !== false && !i.keepout) regs.push({net: i.net || "", rings: [flat(i.points)], source: "fill"});
     }
     if (assumed) notes?.add("Unpoured polygons on " + key + " are assumed solid; repour for exact voids.");
-    if (!regs.length && !hasSuppressedPoly && type === "Plane" && Array.isArray(doc.outline) && doc.outline.length > 2) {
-      const layerRec = extra?.layer ?? S().get(doc, defs).layers.find(l => l.key === key);
-      const getBoardNets = extra?.getBoardNets ?? (() => collectBoardNets(doc));
-      const net = planeNetOf(doc, key, layerRec, getBoardNets, pours);
+    if (!regs.length && type === "Plane" && Array.isArray(doc.outline) && doc.outline.length > 2) {
+      const net = St.planeNet(doc, defs, key, extra?.layer, {getBoardNets: extra?.getBoardNets, pours});
       regs.push({net, rings: [flat(doc.outline), ...cutouts], source: "plane"});
-      notes?.add(key + " is a Plane layer without copper objects: assumed a solid " + (net === "(plane)" ? "" : net + " ") + "plane.");
+      notes?.add(key + " is a Plane layer without copper objects: assumed a solid " + (St.isReferenceNet(net) ? net + " " : "") + "plane.");
     }
     let n = 0;
     for (const g of regs) for (const r of g.rings) n += r.length / 2;
@@ -321,7 +271,7 @@ globalThis.WaffleSI = (() => {
     }
     const copper = new Map();
     let boardNets = null;
-    const getBoardNets = () => (boardNets ??= collectBoardNets(doc));
+    const getBoardNets = () => (boardNets ??= St.boardNets(doc));
     const layer = key => { if (!copper.has(key)) copper.set(key, copperIndex(doc, defs, key, typeOf.get(key), notes, {layer: layerOf.get(key), getBoardNets})); return copper.get(key); };
     // A Supply Nets rule explicitly declares a voltage for SI. Never infer a board power rail from it.
     const hasSupplies = globalThis.WaffleRules?.stored(doc,options.project)?.list?.some(r=>r.type==="supplyNets"&&r.enabled);
@@ -616,9 +566,10 @@ globalThis.WaffleSI = (() => {
         if (!A.length || !B.length) { row.status = "warn"; row.kind = "no-reference"; out.push(row); continue; }
         if (A.some(a => B.some(b => a.layer === b.layer && a.net === b.net))) { row.kind = "shared"; out.push(row); continue; }
         // Same net on different layers: a stitching via spanning both, nearest within the radius.
+        const isRef = S().isReferenceNet;
         let best = null;
         for (const a of A) for (const b of B) {
-          if (a.net !== b.net || !a.net || a.net === "(plane)") continue;
+          if (a.net !== b.net || !isRef(a.net)) continue;
           const ia = ctx.order.get(a.layer), ib = ctx.order.get(b.layer), lo = Math.min(ia, ib), hi = Math.max(ia, ib);
           ctx.holesNear(v.at, o.returnRadius, h => {
             if (h.net !== a.net || h.span[0] > lo || h.span[1] < hi) return;
@@ -628,17 +579,19 @@ globalThis.WaffleSI = (() => {
         }
         // Partial-span return vias: a stacked or staggered chain of the reference net that joins both planes.
         if (!best) for (const a of A) for (const b of B) {
-          if (best || a.net !== b.net || !a.net || a.net === "(plane)") continue;
+          if (best || a.net !== b.net || !isRef(a.net)) continue;
           const ia = ctx.order.get(a.layer), ib = ctx.order.get(b.layer), c = refChain(ctx, v.at, o.returnRadius, a.net, Math.min(ia, ib), Math.max(ia, ib));
           if (c) best = {...c, net: a.net};
         }
         if (best) { row.kind = "via"; row.distance = r4(best.d); row.by = best.id; row.byAt = best.at; if (best.chain) row.byChain = best.chain; out.push(row); continue; }
-        const sameNet = A.some(a => B.some(b => a.net && a.net !== "(plane)" && a.net === b.net));
+        const sameNet = A.some(a => B.some(b => isRef(a.net) && a.net === b.net));
         if (sameNet) { row.status = "fail"; row.kind = "missing-via"; out.push(row); continue; }
+        const hasRealPair = A.some(a => isRef(a.net) && B.some(b => isRef(b.net)));
+        if (!hasRealPair) { row.status = "warn"; row.kind = "unassigned-plane"; out.push(row); continue; }
         // Different reference nets: a stitching capacitor between them nearby.
         let cap = null;
         for (const c of ctx.caps) for (const a of A) for (const b of B) {
-          if (!c.nets.has(a.net) || !c.nets.has(b.net)) continue;
+          if (!isRef(a.net) || !isRef(b.net) || !c.nets.has(a.net) || !c.nets.has(b.net)) continue;
           const d = dist(c.at, v.at);
           if (d <= o.capRadius + EPS && (!cap || d < cap.d)) cap = {d, id: c.id, ref: c.ref, at: c.at};
         }
@@ -867,7 +820,10 @@ globalThis.WaffleSI = (() => {
     }
     for (const e of rep.events) out.push({kind: "reference", severity: e.kind === "partial" ? "Warning" : "Error", net: e.net, id: e.id, at: e.at, title: "Reference plane " + e.net, detail: e.detail});
     for (const r of rep.returns) if (r.status !== "ok") out.push({kind: "return-path", severity: r.status === "fail" ? "Error" : "Warning", net: r.net, id: r.via, at: r.at, title: "Return path " + r.net,
-      detail: r.kind === "missing-via" ? "Layer change " + r.from + "→" + r.to + ": no stitching via within " + rep.options.returnRadius + " mm" : r.kind === "net-change" ? "Reference changes net at " + r.from + "→" + r.to + ": no stitching capacitor within " + rep.options.capRadius + " mm" : "No reference plane on one side of the layer change"});
+      detail: r.kind === "missing-via" ? "Layer change " + r.from + "→" + r.to + ": no stitching via within " + rep.options.returnRadius + " mm"
+        : r.kind === "net-change" ? "Reference changes net at " + r.from + "→" + r.to + ": no stitching capacitor within " + rep.options.capRadius + " mm"
+        : r.kind === "unassigned-plane" ? "Layer change " + r.from + "→" + r.to + ": reference plane net is unassigned; assign a board net to each plane layer"
+        : "No reference plane on one side of the layer change"});
     for (const x of rep.crosstalk) if (x.status !== "ok") out.push({kind: "crosstalk", severity: "Warning", net: x.victim, id: null, at: x.stretches[0]?.a || null, title: "Crosstalk " + x.victim + " ↔ " + x.aggressor,
       detail: "Estimated NEXT " + x.nextPct + " %, FEXT " + x.fextPct + " % over " + x.length + " mm (" + x.relation + " layer, min gap " + x.minGap + " mm)"});
     for (const p of rep.pairs) if (p.status === "fail") out.push({kind: "diff-pair", severity: "Warning", net: p.positive, id: null, at: p.runs[0]?.a || null, title: "Diff pair " + p.name,

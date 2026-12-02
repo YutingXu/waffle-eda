@@ -118,37 +118,39 @@ test("returnPlane: a high-speed track over a split, a void, and a layer change w
   assert.equal(run(near, "returnPlane").length, 0);
 });
 
-test("returnPlane and Return Path DRC never emit (plane) fixes or messages on unassigned Plane layers", () => {
+test("returnPlane and Return Path DRC give actionable advice on unassigned Plane layers", () => {
   const unassigned = board([track("CLK", "Top", [[5, 10], [20, 10]]), via("CLK", 20, 10), track("CLK", "Bottom", [[20, 10], [35, 10]])]);
   const insights = run(unassigned, "returnPlane");
-  assert.ok(insights.length > 0, "reports the return-path issue");
+  assert.ok(insights.length > 0, "reports the unassigned-plane issue");
   for (const x of insights) {
     assert.equal(x.fix ?? null, null, "no bogus (plane) via fix");
-    assert.ok(!x.message.includes("(plane)"), "no (plane) leak in message: " + x.message);
+    assert.ok(!x.message.includes("capacitor") && !x.message.includes("(plane)"), "actionable message: " + x.message);
   }
-  // Mixed assigned GND + unassigned Plane also omits (plane) from the message.
-  const mixed = board([track("CLK", "Top", [[5, 10], [20, 10]]), via("CLK", 20, 10), track("CLK", "Bottom", [[20, 10], [35, 10]])]);
+  // Mixed assigned GND + unassigned Plane also reports unassigned-plane without capacitor or (plane).
+  const mixed = board([via("GND", 50, 30), track("CLK", "Top", [[5, 10], [20, 10]]), via("CLK", 20, 10), track("CLK", "Bottom", [[20, 10], [35, 10]])]);
   mixed.stackup = {version: 1, layers: S.build(["Signal", "Plane", "Plane", "Signal"], [, "GND"]).layers};
   for (const x of run(mixed, "returnPlane")) {
     assert.equal(x.fix ?? null, null);
-    assert.ok(!x.message.includes("(plane)"), "no (plane) leak in mixed message: " + x.message);
+    assert.ok(!x.message.includes("capacitor") && !x.message.includes("(plane)"), "actionable mixed message: " + x.message);
   }
-  // Direct WaffleReturnPath.suggest and WaffleReturnPath.drc guards against "(plane)".
+  // Direct WaffleReturnPath.suggest and WaffleReturnPath.drc guards against UNASSIGNED_PLANE.
   const ctx = WaffleSI.context(unassigned, defs, {});
   const sv = unassigned.items.find(i => i.kind === "via");
   assert.equal(WaffleReturnPath.suggest(ctx, {via: sv.id, at: [20, 10], from: "Top", to: "Bottom",
-    refsFrom: [{layer: "Inner 1", net: "(plane)"}], refsTo: [{layer: "Inner 2", net: "(plane)"}]}), null);
+    refsFrom: [{layer: "Inner 1", net: S.UNASSIGNED_PLANE}], refsTo: [{layer: "Inner 2", net: S.UNASSIGNED_PLANE}]}), null);
   unassigned.rules = ruleSet([rule("returnPath", "RP", {voids: true, splits: true, layerChange: true, distance: 1, capDistance: 5, minVoid: .1})]);
   const drcOut = R.drc(unassigned, defs, unassigned.rules).violations.filter(v => v.type === "returnPath");
   assert.ok(drcOut.length > 0);
   for (const v of drcOut) {
-    assert.equal(v.kind !== "missing-via", true, "unassigned planes do not produce missing-via");
+    assert.equal(v.kind, "unassigned-plane", "unassigned planes report unassigned-plane");
+    assert.equal(v.severity, "warning");
     assert.equal(v.fix, undefined, "no (plane) fix on DRC violation");
-    assert.ok(!v.detail.includes("(plane)") && !v.title.includes("(plane)"), "no (plane) leak in DRC: " + v.detail);
+    assert.ok(!v.detail.includes("capacitor") && !v.detail.includes("(plane)") && !v.title.includes("(plane)"), "actionable DRC: " + v.detail);
   }
   mixed.rules = unassigned.rules;
   for (const v of R.drc(mixed, defs, mixed.rules).violations.filter(v => v.type === "returnPath")) {
-    assert.ok(!v.detail.includes("(plane)"), "no (plane) leak in mixed DRC: " + v.detail);
+    assert.equal(v.kind, "unassigned-plane");
+    assert.ok(!v.detail.includes("capacitor") && !v.detail.includes("(plane)"), "actionable mixed DRC: " + v.detail);
   }
 });
 

@@ -302,6 +302,50 @@ globalThis.WaffleStackup = (() => {
     return out;
   }
 
+  const UNASSIGNED_PLANE = "(plane)";
+  const GENERIC_PLANE_RE = /^(?:internal[\s_-]*)?plane(?:[\s_-]*\d*)?$/i;
+  const isReferenceNet = net => typeof net === "string" && net.length > 0 && net !== UNASSIGNED_PLANE;
+  function boardNets(doc) {
+    const nets = new Set();
+    for (const i of doc?.items || []) {
+      if (i.net) nets.add(i.net);
+      if (i.kind === "part" && i.pinNets) for (const n of Object.values(i.pinNets)) if (n) nets.add(n);
+    }
+    for (const r of doc?.pcbDrawing?.pours || []) if (r.net) nets.add(r.net);
+    return nets;
+  }
+  function planeNetFromLabel(raw, getBoardNets) {
+    const name = String(raw || "").trim();
+    if (!name || GENERIC_PLANE_RE.test(name)) return null;
+    const nets = getBoardNets();
+    if (nets.has(name)) return name;
+    const m = /\(([^)]+)\)/.exec(name);
+    const inner = m ? m[1].trim() : "";
+    const stripped = name.replace(/(?:^|[_\-\s]+)plane(?=$|[_\-\s])/ig, " ").replace(/^[_\-\s]+|[_\-\s]+$/g, "").replace(/\s+/g, " ");
+    for (const c of [inner, stripped]) if (c && nets.has(c)) return c;
+    return null;
+  }
+  // Net assigned to a negative Plane layer: matched from its stackup/board label against
+  // existing board nets, or from single-net poured regions on the layer; else UNASSIGNED_PLANE.
+  function planeNet(doc, defs, key, layerRec, extra) {
+    const rec = layerRec ?? get(doc, defs).layers.find(l => l.key === key);
+    const getBoardNets = extra?.getBoardNets ?? (() => boardNets(doc));
+    const primary = String(rec?.name || "").trim();
+    const fromPrimary = planeNetFromLabel(primary, getBoardNets);
+    if (fromPrimary) return fromPrimary;
+    const fallback = String(doc?.layerNames?.[key] || "").trim();
+    if (fallback && fallback !== primary) {
+      const fromFallback = planeNetFromLabel(fallback, getBoardNets);
+      if (fromFallback) return fromFallback;
+    }
+    const pours = extra?.pours ?? (doc?.pcbDrawing?.pours || []).filter(r => r.layer === key);
+    if (pours.length) {
+      const pourNets = [...new Set(pours.map(r => r.net).filter(Boolean))];
+      if (pourNets.length === 1) return pourNets[0];
+    }
+    return UNASSIGNED_PLANE;
+  }
+
   // ---- Reading a document ----
   const parts = doc => (doc?.items || []).filter(i => i.kind === "part");
   function footprints(doc, defs) {
@@ -2164,7 +2208,7 @@ globalThis.WaffleStackup = (() => {
     return d;
   }
 
-  return Object.freeze({VERSION, OZ, TYPES, PRESETS, guard, newerStack, copperIndex, keyAt, weight, isCopper, build, preset, blank, normalize, problems,
+  return Object.freeze({VERSION, OZ, TYPES, PRESETS, UNASSIGNED_PLANE, guard, newerStack, copperIndex, keyAt, weight, isCopper, isReferenceNet, boardNets, planeNet, build, preset, blank, normalize, problems,
     stored, derive, get, copperLayers, thickness, layerDepths, layerInfo, drillPairs, usage, describe, plan, apply, kicad, open,
     substacks, flexLayers, impedanceProfiles, profileValues, profileAlong, stackAt, signature, revision, touch, resolveProfileLayer, delay, pairDelay,
     fabLimits, SOLVER_POLICY, LEGACY_POLICY, DEFAULT_FAB,

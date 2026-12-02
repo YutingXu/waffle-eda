@@ -127,12 +127,13 @@ const defs = new Map();
 // ---- 3b. return-path stitching across negative Plane layers -------------------------------
 {
   const sig = [track("t1", "SIG", "Top", .2, [[5, 5], [20, 5]]), via("v1", "SIG", 20, 5), track("t2", "SIG", "Bottom", .2, [[20, 5], [35, 5]])];
+  const farPad = (id, net) => ({id, kind: "pad", layer: "Top", net, x: 55, y: 35, w: .8, h: .8, shape: "round"});
   const planeBoard = (layers, items) => ({kind: "pcb", id: "pb", name: "Planes", outline: [[0, 0], [60, 0], [60, 40], [0, 40]],
     stackup: {version: 1, layers}, items});
 
-  // Two negative Plane layers assigned to GND via layer name (no polygon items).
+  // Two negative Plane layers assigned to GND via layer name (when GND exists on the board).
   const gndPlanes = S.build(["Signal", "Plane", "Plane", "Signal"], [, "GND", "GND"]).layers;
-  let n = SI.analyzeNet(SI.context(planeBoard(gndPlanes, sig), defs, {}), "SIG");
+  let n = SI.analyzeNet(SI.context(planeBoard(gndPlanes, [...sig, farPad("gp", "GND")]), defs, {}), "SIG");
   assert.equal(n.returns.length, 1);
   assert.equal(n.returns[0].kind, "missing-via", "two GND negative planes without stitching via fail");
   assert.equal(n.returns[0].status, "fail");
@@ -145,10 +146,30 @@ const defs = new Map();
   n = SI.analyzeNet(SI.context(planeBoard(gndPlanes, [...sig, via("gv", "GND", 22, 5)]), defs, {returnRadius: 1}), "SIG");
   assert.equal(n.returns[0].kind, "missing-via", "via outside returnRadius is not accepted");
 
-  // Negative Plane layers assigned via explicit layer.net or parenthesized/Plane-suffixed names.
-  const explicitPlanes = S.build(["Signal", "Plane", "Plane", "Signal"], [, "Internal Layer L2 (GND)", "Plane B"]).layers;
-  explicitPlanes.filter(l => l.type === "Plane")[1].net = "GND";
-  n = SI.analyzeNet(SI.context(planeBoard(explicitPlanes, [...sig, via("gv", "GND", 20.5, 5)]), defs, {}), "SIG");
+  // Plane labels only resolve to nets that actually exist on the board (never invent floating nets).
+  {
+    const mk = (label, nets) => planeBoard(S.build(["Signal", "Plane", "Plane", "Signal"], [, label, label]).layers,
+      [...sig, ...nets.map((net, i) => farPad("fp" + i, net))]);
+    for (const [label, nets] of [
+      ["3V3 Plane", ["+3V3"]],
+      ["Ground Plane", ["GND"]],
+      ["DGND Plane", ["GND"]],
+      ["VCC/GND Plane", ["VCC", "GND"]],
+      ["GND", []]
+    ]) {
+      const b = mk(label, nets);
+      assert.equal(S.planeNet(b, defs, "Inner 1"), S.UNASSIGNED_PLANE, label + " with {" + nets.join(",") + "} stays unassigned");
+      const r = SI.analyzeNet(SI.context(b, defs, {}), "SIG").returns[0];
+      assert.equal(r.kind, "unassigned-plane", label + " emits unassigned-plane");
+      assert.equal(r.status, "warn");
+    }
+    const exact = mk("+3V3 Plane", ["+3V3"]);
+    assert.equal(S.planeNet(exact, defs, "Inner 1"), "+3V3", "stripped label matching board net resolves");
+  }
+
+  // Negative Plane layers assigned via parenthesized/Plane-suffixed names matching board nets.
+  const parenPlanes = S.build(["Signal", "Plane", "Plane", "Signal"], [, "Internal Layer L2 (GND)", "GND Plane"]).layers;
+  n = SI.analyzeNet(SI.context(planeBoard(parenPlanes, [...sig, via("gv", "GND", 20.5, 5)]), defs, {}), "SIG");
   assert.equal(n.returns[0].kind, "via"); assert.equal(n.returns[0].status, "ok");
 
   // Mixed positive pour (Signal layer) + negative Plane layer on GND.
@@ -162,7 +183,7 @@ const defs = new Map();
 
   // Negative plane on a non-reference net (VCC) is skipped for GND stitching and flagged as net-change.
   const gndVcc = S.build(["Signal", "Plane", "Plane", "Signal"], [, "GND", "VCC"]).layers;
-  n = SI.analyzeNet(SI.context(planeBoard(gndVcc, [...sig, via("gv", "GND", 20.5, 5)]), defs, {}), "SIG");
+  n = SI.analyzeNet(SI.context(planeBoard(gndVcc, [...sig, farPad("vp", "VCC"), via("gv", "GND", 20.5, 5)]), defs, {}), "SIG");
   assert.equal(n.returns[0].kind, "net-change", "GND via does not stitch GND plane to VCC negative plane");
   assert.equal(n.returns[0].status, "fail");
   const cap = {id: "c1", kind: "part", ref: "C9", def: "x", x: 22, y: 5, angle: 0, pinNets: {1: "GND", 2: "VCC"}};
@@ -171,25 +192,17 @@ const defs = new Map();
 
   // Two VCC negative planes skip a GND via (non-reference net) and report missing-via.
   const vccPlanes = S.build(["Signal", "Plane", "Plane", "Signal"], [, "VCC", "VCC"]).layers;
-  n = SI.analyzeNet(SI.context(planeBoard(vccPlanes, [...sig, via("gv", "GND", 20.5, 5)]), defs, {}), "SIG");
+  n = SI.analyzeNet(SI.context(planeBoard(vccPlanes, [...sig, farPad("vp", "VCC"), via("gv", "GND", 20.5, 5)]), defs, {}), "SIG");
   assert.equal(n.returns[0].kind, "missing-via", "non-reference GND via does not stitch VCC negative planes");
 
-  // Unassigned Plane layers (no net, generic names) do not emit missing-via or match a GND via.
+  // Unassigned Plane layers (no net, generic names) emit unassigned-plane warning (not missing-via or net-change).
   n = SI.analyzeNet(SI.context(board([...sig, via("gv", "GND", 20.5, 5)]), defs, {}), "SIG");
-  assert.equal(n.returns[0].kind, "net-change", "unassigned Plane layers do not emit missing-via");
-  assert.equal(n.returns[0].status, "fail");
-  assert.equal(SI.planeNet(board([]), defs, "Inner 1"), "(plane)");
+  assert.equal(n.returns[0].kind, "unassigned-plane", "unassigned Plane layers emit unassigned-plane");
+  assert.equal(n.returns[0].status, "warn");
+  assert.equal(SI.planeNet(board([]), defs, "Inner 1"), S.UNASSIGNED_PLANE);
 
-  // doc.planeNets, layerRec.planeNet, doc.layerNames (with generic layer names), and space/underscore/hyphen Plane labels.
+  // doc.layerNames (with generic layer names) and space/underscore/hyphen Plane labels.
   {
-    const bPlaneNets = planeBoard(S.build(["Signal", "Plane", "Plane", "Signal"]).layers, [...sig, via("gv", "GND", 20.5, 5)]);
-    bPlaneNets.planeNets = {"Inner 1": "GND", "Inner 2": "GND"};
-    assert.equal(SI.analyzeNet(SI.context(bPlaneNets, defs, {}), "SIG").returns[0].kind, "via");
-
-    const recLayers = S.build(["Signal", "Plane", "Plane", "Signal"]).layers;
-    for (const l of recLayers) if (l.type === "Plane") l.planeNet = "GND";
-    assert.equal(SI.analyzeNet(SI.context(planeBoard(recLayers, [...sig, via("gv", "GND", 20.5, 5)]), defs, {}), "SIG").returns[0].kind, "via");
-
     const bLayerNames = planeBoard(S.build(["Signal", "Plane", "Plane", "Signal"]).layers, [...sig, via("gv", "GND", 20.5, 5)]);
     bLayerNames.layerNames = {"Inner 1": "GND Plane", "Inner 2": "GND_Plane"};
     const rNames = SI.analyzeNet(SI.context(bLayerNames, defs, {}), "SIG").returns[0];
@@ -237,21 +250,25 @@ const defs = new Map();
     } finally { globalThis.WafflePCBPours = savedPours; }
   }
 
-  // Shelved / keepout-only polygons on a Plane layer do not fall back to solid outline.
+  // A single shelved or keepout polygon on a GND Plane layer does not remove the whole plane.
   {
     const shelvedDoc = planeBoard(gndPlanes, [
-      {...poly("sh1", "GND", "Inner 1", 0, 0, 60, 40), shelved: true},
-      track("t1", "SIG", "Top", .2, [[5, 5], [20, 5]])
+      farPad("gp", "GND"),
+      {...poly("sh1", "GND", "Inner 1", 0, 0, 10, 10), shelved: true},
+      ...sig
     ]);
     const sn = SI.analyzeNet(SI.context(shelvedDoc, defs, {}), "SIG");
-    assert.ok(sn.events.some(e => e.kind === "void" || e.kind === "no-reference"), "shelved polygon on Plane does not assume solid plane");
+    assert.equal(sn.events.some(e => e.kind === "no-reference"), false, "shelved polygon on GND Plane does not drop whole plane");
+    assert.equal(sn.returns[0].kind, "missing-via", "GND Plane still resolves despite shelved polygon");
 
     const keepoutDoc = planeBoard(gndPlanes, [
-      {...poly("ko1", "", "Inner 1", 0, 0, 60, 40), keepout: true},
-      track("t1", "SIG", "Top", .2, [[5, 5], [20, 5]])
+      farPad("gp", "GND"),
+      {...poly("ko1", "", "Inner 1", 0, 0, 10, 10), keepout: true},
+      ...sig
     ]);
     const kn = SI.analyzeNet(SI.context(keepoutDoc, defs, {}), "SIG");
-    assert.ok(kn.events.some(e => e.kind === "void" || e.kind === "no-reference"), "keepout-only polygon on Plane does not assume solid plane");
+    assert.equal(kn.events.some(e => e.kind === "no-reference"), false, "keepout polygon on GND Plane does not drop whole plane");
+    assert.equal(kn.returns[0].kind, "missing-via", "GND Plane still resolves despite keepout polygon");
   }
 
   // Poured negative powerPlane regions with antipads around the signal via.

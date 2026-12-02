@@ -206,20 +206,24 @@ globalThis.WaffleImpedanceChecks = (() => {
         if (na == null || nb == null) continue; // no copper there: the missing-reference check reports it
         const d = distance > 0 ? distance : 3 * Math.max(A.h, B.h);
         const from = A.t.layer, to = B.t.layer;
-        if (na && na !== "(plane)" && na === nb) {
+        const isRef = n => globalThis.WaffleStackup ? globalThis.WaffleStackup.isReferenceNet(n) : (typeof n === "string" && n.length > 0);
+        if (!isRef(na) || !isRef(nb)) {
+          const missing = [...(isRef(na) ? [] : [A.layer]), ...(isRef(nb) ? [] : [B.layer])];
+          out.push({check: "referenceChange", severity: "warning", id: via.id, net: via.net, layer: from, toLayer: to, at: via.at, need: "planeNet", referenceNets: [na, nb].filter(isRef), references: [A.layer, B.layer],
+            actual: null, required: null, limit: null,
+            message: via.net + " changes " + from + " → " + to + "; reference plane " + missing.join(" and ") + " has no assigned net. Assign a board net to the plane layer or pour a plane polygon to verify return-path stitching."});
+        } else if (na === nb) {
           const near = stitches.filter(s => s.net === na && s.covers(A.layer) && s.covers(B.layer)).map(s => dist(s.at, via.at)).sort((x, y) => x - y)[0];
           if (near != null && near <= d + EPS) continue;
           out.push({check: "referenceChange", severity: "error", id: via.id, net: via.net, layer: from, toLayer: to, at: via.at, need: "via", referenceNet: na, references: [A.layer, B.layer],
             actual: near != null ? r3(near) : null, required: r3(d), limit: "max",
             message: via.net + " changes " + from + " → " + to + " and its reference " + A.layer + " → " + B.layer + " with no " + na + " stitching via within " + r3(d) + " mm."});
         } else {
-          const realNets = [na, nb].filter(n => n && n !== "(plane)");
-          const near = na !== "(plane)" && nb !== "(plane)" ? caps.filter(c => c.nets.has(na) && c.nets.has(nb)).map(c => dist(c.at, via.at)).sort((x, y) => x - y)[0] : null;
+          const near = caps.filter(c => c.nets.has(na) && c.nets.has(nb)).map(c => dist(c.at, via.at)).sort((x, y) => x - y)[0];
           if (near != null && near <= capDistance + EPS) continue;
-          const desc = na === "(plane)" || nb === "(plane)" || !na || !nb ? "its reference (" + A.layer + " → " + B.layer + ") has an unassigned plane net" : "its reference changes net (" + na + " → " + nb + ")";
-          out.push({check: "referenceChange", severity: "error", id: via.id, net: via.net, layer: from, toLayer: to, at: via.at, need: "cap", referenceNets: realNets, references: [A.layer, B.layer],
+          out.push({check: "referenceChange", severity: "error", id: via.id, net: via.net, layer: from, toLayer: to, at: via.at, need: "cap", referenceNets: [na, nb], references: [A.layer, B.layer],
             actual: near != null ? r3(near) : null, required: capDistance, limit: "max",
-            message: via.net + " changes " + from + " → " + to + "; " + desc + " with no stitching capacitor within " + capDistance + " mm."});
+            message: via.net + " changes " + from + " → " + to + "; its reference changes net (" + na + " → " + nb + ") with no stitching capacitor within " + capDistance + " mm."});
         }
       }
     }
@@ -284,16 +288,7 @@ globalThis.WaffleImpedanceChecks = (() => {
       const stack = S.get(doc, defs), copper = stack.layers.filter(S.isCopper);
       const layerOf = new Map(copper.map(l => [l.key, l])), typeOf = new Map(copper.map(l => [l.key, l.type])), idx = new Map(), local = new Set();
       let boardNets = null;
-      const getBoardNets = () => {
-        if (boardNets) return boardNets;
-        boardNets = new Set();
-        for (const i of doc.items || []) {
-          if (i.net) boardNets.add(i.net);
-          if (i.kind === "part" && i.pinNets) for (const n of Object.values(i.pinNets)) if (n) boardNets.add(n);
-        }
-        for (const r of doc.pcbDrawing?.pours || []) if (r.net) boardNets.add(r.net);
-        return boardNets;
-      };
+      const getBoardNets = () => (boardNets ??= S.boardNets(doc));
       const layerIdx = k => { if (!idx.has(k)) idx.set(k, SI.copperIndex(doc, defs, k, typeOf.get(k), local, {layer: layerOf.get(k), getBoardNets})); return idx.get(k); };
       const copperAt = (k, x, y) => layerIdx(k).at(x, y) >= 0, refNet = (k, p) => { const L = layerIdx(k), r = L.at(p[0], p[1]); return r >= 0 ? L.net(r) : null; };
       const keys = stack.layers.filter(S.isCopper).map(l => l.key), order = new Map(keys.map((k, i) => [k, i]));

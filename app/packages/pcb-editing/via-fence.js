@@ -784,49 +784,14 @@ globalThis.WaffleViaFence = (() => {
   }
 
   // ---------------------------------------------------------------- return paths
-  const POWER_RE = /^(?:[ADPS]?GND\w*|GND\w*|VSS\w*|VCC\w*|VDD\w*|VEE\w*|VBUS\w*|VBAT\w*|VIN\w*|PWR\w*|[+-]?\d+V\d*\w*|[+-]?\d+(?:\.\d+)?V\w*|P\d+V\d*\w*|\+\w+)$/i;
-  const POWER = {test: n => { const N = globalThis.WaffleNetIntent; return N?.isSupply ? N.isSupply(String(n ?? "")) : POWER_RE.test(n); }};
-  const GENERIC_PLANE_RE = /^(?:internal[\s_-]*)?plane(?:[\s_-]*\d*)?$/i;
-  function planeNetFromLabel(raw, getBoardNets) {
-    const name = String(raw || "").trim();
-    if (!name || GENERIC_PLANE_RE.test(name)) return null;
-    const nets = getBoardNets();
-    if (nets.has(name)) return name;
-    const m = /\(([^)]+)\)/.exec(name);
-    const inner = m ? m[1].trim() : "";
-    const stripped = name.replace(/(?:^|[_\-\s]+)plane(?=$|[_\-\s])/ig, " ").replace(/^[_\-\s]+|[_\-\s]+$/g, "").replace(/\s+/g, " ");
-    for (const c of [inner, stripped]) if (c && nets.has(c)) return c;
-    for (const c of [inner, stripped]) if (c && c !== name && !/\s/.test(c) && POWER.test(c)) return c;
-    if (!/\s/.test(name) && POWER.test(name)) return name;
-    return null;
-  }
-  function planeNetFallback(board, key, layerRec, getBoardNets, pours) {
-    const explicit = [layerRec?.net, layerRec?.planeNet, board?.planeNets?.[key]].find(v => typeof v === "string" && v.trim());
-    if (explicit) return explicit.trim();
-    const primary = String(layerRec?.name || "").trim();
-    const fromPrimary = planeNetFromLabel(primary, getBoardNets);
-    if (fromPrimary) return fromPrimary;
-    const fallback = String(board?.layerNames?.[key] || "").trim();
-    if (fallback && fallback !== primary) {
-      const fromFallback = planeNetFromLabel(fallback, getBoardNets);
-      if (fromFallback) return fromFallback;
-    }
-    if (pours?.length) {
-      const pourNets = [...new Set(pours.map(r => r.net).filter(Boolean))];
-      if (pourNets.length === 1) return pourNets[0];
-    }
-    return "(plane)";
-  }
-  function viaSpan(v) {
-    if (!v.fromLayer && !v.toLayer) return [0, 127];
-    const i = layerIdx(v.fromLayer || "Top"), j = layerIdx(v.toLayer || "Bottom");
-    return i >= 0 && j >= 0 ? [Math.min(i, j), Math.max(i, j)] : [0, 127];
-  }
-  // Reference layers next to a copper layer: Plane layers whose net is in refNets,
-  // or layers holding poured copper (or unpoured plane polygons) of a reference net.
-  function referenceLayers(board, defs, refNets) {
-    const keys = copperKeys(board, defs), layerByKey = new Map();
-    try { const st = globalThis.WaffleStackup?.get?.(board, defs); for (const l of st?.layers || []) if (l.key) layerByKey.set(l.key, l); } catch { /* none */ }
+  // Reference layers next to a copper layer:
+  //   plane: any Plane layer (whatever its net) or a layer with poured copper of a reference net
+  //          — sharing one of these across all signal layers needs no stitching via.
+  //   ref:   layers matching refNets (poured copper of refNets, or a Plane layer resolved to refNets)
+  //          — used when stitching between different reference layers.
+  function referenceLayers(board, defs, refNets, keys) {
+    const S = globalThis.WaffleStackup, layerByKey = new Map();
+    try { const st = S?.get?.(board, defs); for (const l of st?.layers || []) if (l.key) layerByKey.set(l.key, l); } catch { /* none */ }
     const poursByLayer = new Map();
     for (const r of board.pcbDrawing?.pours || []) {
       if (!r?.layer) continue;
@@ -834,31 +799,34 @@ globalThis.WaffleViaFence = (() => {
       if (!list) poursByLayer.set(r.layer, list = []);
       list.push(r);
     }
-    const activePolysByLayer = new Map(), blockedPlaneLayers = new Set();
+    const planePolyNets = new Map();
     for (const i of board.items || []) {
-      if (i.kind !== "polygon" || !i.layer || i.cutout) continue;
-      if (i.shelved || i.keepout || !i.net) { blockedPlaneLayers.add(i.layer); continue; }
-      let s = activePolysByLayer.get(i.layer);
-      if (!s) activePolysByLayer.set(i.layer, s = new Set());
+      if (i.kind !== "polygon" || !i.layer || i.cutout || i.shelved || i.keepout || !i.net) continue;
+      if (layerByKey.get(i.layer)?.type !== "Plane") continue;
+      let s = planePolyNets.get(i.layer);
+      if (!s) planePolyNets.set(i.layer, s = new Set());
       s.add(i.net);
     }
     let boardNetSet = null;
-    const getBoardNets = () => (boardNetSet ??= new Set(boardNets(board, defs)));
+    const getBoardNets = () => (boardNetSet ??= S?.boardNets ? S.boardNets(board) : new Set(boardNets(board, defs)));
+    const isPlane = k => layerByKey.get(k)?.type === "Plane" || (poursByLayer.get(k) || []).some(r => refNets.has(r.net));
     const isRef = k => {
       const pours = poursByLayer.get(k) || [];
       if (pours.some(r => refNets.has(r.net))) return true;
-      const polyNets = activePolysByLayer.get(k);
-      if (polyNets) for (const n of polyNets) if (refNets.has(n)) return true;
       if (layerByKey.get(k)?.type !== "Plane") return false;
-      if (pours.length || polyNets?.size || blockedPlaneLayers.has(k)) return false;
-      const net = globalThis.WaffleSI?.planeNet
-        ? globalThis.WaffleSI.planeNet(board, defs, k, layerByKey.get(k), {getBoardNets, pours})
-        : planeNetFallback(board, k, layerByKey.get(k), getBoardNets, pours);
-      return !!net && net !== "(plane)" && refNets.has(net);
+      if (pours.length) return false;
+      const polyNets = planePolyNets.get(k);
+      if (polyNets?.size) { for (const n of polyNets) if (refNets.has(n)) return true; return false; }
+      const net = S?.planeNet?.(board, defs, k, layerByKey.get(k), {getBoardNets, pours});
+      return !!S?.isReferenceNet?.(net) && refNets.has(net);
     };
-    const map = new Map();
-    keys.forEach((k, i) => map.set(k, [keys[i - 1], keys[i + 1]].filter(x => x && isRef(x))));
-    return map;
+    const plane = new Map(), ref = new Map();
+    keys.forEach((k, i) => {
+      const adj = [keys[i - 1], keys[i + 1]].filter(Boolean);
+      plane.set(k, adj.filter(isPlane));
+      ref.set(k, adj.filter(isRef));
+    });
+    return {plane, ref};
   }
   function returnCandidates(board, defs, o, project) {
     const refNets = new Set(o.referenceNets?.length ? o.referenceNets : [o.net || defaultNet(board, defs, null, [])]);
@@ -866,11 +834,19 @@ globalThis.WaffleViaFence = (() => {
     const items = board.items || [];
     const tracksByNet = new Map();
     for (const t of items) if (t.kind === "track" && t.net && Array.isArray(t.points)) { let l = tracksByNet.get(t.net); if (!l) tracksByNet.set(t.net, l = []); l.push(t); }
-    const refs = referenceLayers(board, defs, refNets), out = [];
+    const keys = copperKeys(board, defs), order = new Map(keys.map((k, i) => [k, i]));
+    const idxOf = k => order.has(k) ? order.get(k) : layerIdx(k);
+    const fullSpan = [0, Math.max(keys.length - 1, 127)];
+    const spanOf = v => {
+      if (!v.fromLayer && !v.toLayer) return fullSpan;
+      const i = idxOf(v.fromLayer || keys[0] || "Top"), j = idxOf(v.toLayer || keys.at(-1) || "Bottom");
+      return i >= 0 && j >= 0 ? [Math.min(i, j), Math.max(i, j)] : fullSpan;
+    };
+    const {plane, ref} = referenceLayers(board, defs, refNets, keys), out = [];
     const refVias = grid(2);
     for (const v of items) if (v.kind === "via" && refNets.has(v.net) && (o.ignoreFence == null || fenceOfItem(v) !== o.ignoreFence)) {
       const e = refVias.add(v.x, v.y, (v.diameter || 0) / 2, v.id);
-      e.span = viaSpan(v);
+      e.span = spanOf(v);
     }
     for (const v of items) {
       if (v.kind !== "via" || !v.net || refNets.has(v.net) || !signalOk(v.net, v)) continue;
@@ -880,14 +856,14 @@ globalThis.WaffleViaFence = (() => {
         if (Math.hypot(a[0] - v.x, a[1] - v.y) <= r + hw || Math.hypot(b[0] - v.x, b[1] - v.y) <= r + hw) layers.add(t.layer);
       }
       if (layers.size < 2) continue;
-      const L = [...layers].sort((a, b) => layerIdx(a) - layerIdx(b));
-      // Same reference on every layer: no reference change.
-      const sets = L.map(k => refs.get(k) || []);
-      const common = sets[0].filter(k => sets.every(s => s.includes(k)));
-      if (sets.every(s => s.length) && common.length) continue;
-      const refLayers = [...new Set(sets.flat())];
-      const needIdx = (refLayers.length ? refLayers : L).map(layerIdx).filter(i => i >= 0);
-      const lo = needIdx.length ? Math.min(...needIdx) : 0, hi = needIdx.length ? Math.max(...needIdx) : 127;
+      const L = [...layers].sort((a, b) => idxOf(a) - idxOf(b));
+      // Same reference plane on every layer (whatever its net): no reference change.
+      const planeSets = L.map(k => plane.get(k) || []);
+      const common = planeSets[0].filter(k => planeSets.every(s => s.includes(k)));
+      if (planeSets.every(s => s.length) && common.length) continue;
+      const refLayers = [...new Set(L.flatMap(k => ref.get(k) || []))];
+      const needIdx = (refLayers.length ? refLayers : L).map(idxOf).filter(i => i >= 0);
+      const lo = needIdx.length ? Math.min(...needIdx) : fullSpan[0], hi = needIdx.length ? Math.max(...needIdx) : fullSpan[1];
       const near = refVias.nearest(v.x, v.y, Math.max(o.distance || 1, 0) + 5, e => e.span[0] <= lo && e.span[1] >= hi);
       out.push({via:v, layers:L, refLayers, nearest:near ? r6(near.d) : null, nearestId:near?.e.id || null, refNets:[...refNets]});
     }

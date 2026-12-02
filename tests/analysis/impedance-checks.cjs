@@ -78,19 +78,22 @@ const track = (id, width, points, o = {}) => ({id, net: "SIG", layer: "Top", wid
   assert.deepEqual(run(split, {caps: [{id: "C1", at: [7, 0], nets: new Set(["GND", "VCC"])}]}), [], "a stitching capacitor within 5 mm");
   assert.deepEqual(run(() => null), [], "no copper at the via: the missing-reference check reports it");
   assert.deepEqual(C.referenceChangeCheck({vias: [via], tracks: [top, {...bottom, layer: "Top"}], values, refNet: gnd}), [], "no layer change");
-  // Unassigned negative planes "(plane)" never emit need: "via" with referenceNet: "(plane)" or leak "(plane)".
-  const unassigned = run(k => k === "Inner 1" || k === "Inner 2" ? "(plane)" : null, {stitches: [{id: "s0", net: "(plane)", at: [5.2, 0], covers: () => true}]});
+  // Unassigned negative planes "(plane)" emit actionable need: "planeNet" warning (never "(plane)" or unfixable cap).
+  const unassigned = run(k => k === "Inner 1" || k === "Inner 2" ? S.UNASSIGNED_PLANE : null, {stitches: [{id: "s0", net: S.UNASSIGNED_PLANE, at: [5.2, 0], covers: () => true}]});
   assert.equal(unassigned.length, 1);
-  assert.equal(unassigned[0].need, "cap");
+  assert.equal(unassigned[0].need, "planeNet");
+  assert.equal(unassigned[0].severity, "warning");
   assert.deepEqual(unassigned[0].referenceNets, []);
-  assert.ok(!unassigned[0].message.includes("(plane)"), "no (plane) leak in message: " + unassigned[0].message);
-  const halfUnassigned = run(k => k === "Inner 1" ? "GND" : "(plane)");
+  assert.match(unassigned[0].message, /Assign a board net/);
+  assert.ok(!unassigned[0].message.includes("capacitor") && !unassigned[0].message.includes("(plane)"), "actionable message: " + unassigned[0].message);
+  const halfUnassigned = run(k => k === "Inner 1" ? "GND" : S.UNASSIGNED_PLANE);
   assert.equal(halfUnassigned.length, 1);
-  assert.equal(halfUnassigned[0].need, "cap");
+  assert.equal(halfUnassigned[0].need, "planeNet");
+  assert.equal(halfUnassigned[0].severity, "warning");
   assert.deepEqual(halfUnassigned[0].referenceNets, ["GND"]);
-  assert.ok(!halfUnassigned[0].message.includes("(plane)"), "no (plane) leak in half-assigned message: " + halfUnassigned[0].message);
+  assert.ok(!halfUnassigned[0].message.includes("capacitor") && !halfUnassigned[0].message.includes("(plane)"), "actionable half-assigned message: " + halfUnassigned[0].message);
 }
-// DRC adapter with Plane layers: passes layer & getBoardNets into SI.copperIndex and resolves layerNames.
+// DRC adapter with Plane layers: passes layer & getBoardNets into SI.copperIndex and resolves layerNames against board nets.
 {
   const b = A.sheet("pcb", "Board"), st = S.build(["Signal", "Plane", "Plane", "Signal"]);
   b.outline = [[0, 0], [40, 0], [40, 20], [0, 20]];
@@ -99,6 +102,7 @@ const track = (id, width, points, o = {}) => ({id, net: "SIG", layer: "Top", wid
     layers: {Top: {enabled: true, reference: [null, "Inner 1"]}, Bottom: {enabled: true, reference: ["Inner 2", null]}}}]};
   const vt = S.profileValues(b, "se50", "Top"), vb = S.profileValues(b, "se50", "Bottom");
   b.items.push(
+    {id: "gp", kind: "pad", layer: "Top", net: "GND", x: 2, y: 2, w: .8, h: .8, shape: "round"},
     {id: "t1", kind: "track", layer: "Top", net: "SIG", width: vt.width, points: [[2, 10], [20, 10]]},
     {id: "v1", kind: "via", net: "SIG", x: 20, y: 10, diameter: .6, drill: .3},
     {id: "t2", kind: "track", layer: "Bottom", net: "SIG", width: vb.width, points: [[20, 10], [36, 10]]});
@@ -108,13 +112,14 @@ const track = (id, width, points, o = {}) => ({id, net: "SIG", layer: "Top", wid
   b.items.push({id: "gv", kind: "via", net: "GND", x: 20.3, y: 10, diameter: .6, drill: .3});
   rc = R.drc(b, new Map(), rules).violations.filter(x => x.check === "referenceChange");
   assert.equal(rc.length, 0, "GND via stitches GND_Plane and GND Plane");
-  // Unassigned Plane layers in DRC never emit "(plane)".
+  // Unassigned Plane layers in DRC emit actionable planeNet warning and never emit "(plane)".
   delete b.layerNames;
   b.items = b.items.filter(i => i.id !== "gv");
   rc = R.drc(b, new Map(), rules).violations.filter(x => x.check === "referenceChange");
   assert.equal(rc.length, 1);
-  assert.equal(rc[0].need, "cap");
-  assert.ok(!rc[0].detail.includes("(plane)"), "no (plane) leak in DRC detail: " + rc[0].detail);
+  assert.equal(rc[0].need, "planeNet");
+  assert.equal(rc[0].severity, "warning");
+  assert.ok(!rc[0].detail.includes("capacitor") && !rc[0].detail.includes("(plane)"), "actionable DRC detail: " + rc[0].detail);
 }
 // Untargeted layer: once per net and layer.
 {
