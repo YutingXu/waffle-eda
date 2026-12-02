@@ -58,6 +58,8 @@ panel.append(K.section("Links", {actions:[K.iconButton("plus", "Add link", {run:
 
 Eager modules have only a few hundred bytes of startup headroom (`tests/maintenance/startup-budget.py`). They should use the classes directly or load the kit on first use.
 
+**Other documents.** A [tool surface](#tool-surface) can be torn off into its own window, which moves its live DOM into another document. Code that can run inside a tool creates nodes in that document and reads state from it: the builders that make nodes take a `doc` option (`K.field({…, doc})`, `K.iconButton(icon, label, {doc})`, `WaffleUI.nativeButton(text, run, cls, title, {doc})`, `WaffleShell.dialog({…, doc})`), and a tool gets its document and window from `ctx.doc()` and `ctx.win()`. Read `element.ownerDocument` at each use instead of keeping it, and test nodes with `nodeType`, not `instanceof`. `WaffleHostDocuments` lists the open documents and tells shared services when one is attached or detached.
+
 **States.** Use the native or ARIA state attributes: `disabled`, `aria-pressed`, `aria-selected`, `aria-current`, `aria-expanded`, `aria-invalid` and `data-state`. They carry both the appearance and the meaning. Do not add `is-active` or `is-selected` classes.
 
 **Tones.** `data-tone="info|success|warning|danger|accent"` works on badges, counts, dots, notices, status lines and steps. Leave it out for neutral.
@@ -555,10 +557,14 @@ Inline `@reference` chips for design objects (`<button type="button" class="ui-m
 
 ![Tool surfaces](ui-library/tool-surface.png)
 
-- **Use** `WaffleShell.openTool(spec)` for interactive, canvas-coupled CAD tools that float inside the viewport, dock into `WaffleDock` (`left`, `right`, `bottom`), or tear off into an OS utility window (`window`).
-- **Markup** `<section class="ui-tool-surface">` (with `container-type: inline-size; container-name: ui-tool`) containing `.ui-tool-head` (`.ui-tool-title`, `.ui-tool-badge`, `.ui-tool-head-actions`, `.ui-tool-controls` with Dock/Float, `#i-popout` and `.ui-close.ui-tool-close-btn`), `.ui-tool-content` and an optional `.ui-tool-foot`.
-- **Host attributes and container queries** `WaffleDock` stamps `data-dock-host="float|left|right|bottom|window"` and `data-dock-tabbed="true|false"` on the root. When `data-dock-tabbed="true"` or `data-dock-host="window"`, `.ui-tool-title` and `.ui-tool-close-btn` hide because the dock tab or OS title bar owns them. Responsive docked layouts use `@container ui-tool (max-width: 599px)` and `@container ui-tool (max-width: 419px)`.
-- **Tokens** `--surface`, `--ink`, `--head-ink`, `--panel-head`, `--divider`, `--s-*`, `--fs-12`, `--fw-semibold`.
+- **Use** `WaffleShell.openTool(spec)` for interactive, canvas-coupled CAD tools that float inside the viewport, dock into `WaffleDock` (`left`, `right`, `bottom`), or tear off into an OS utility window (`window`). The spec and the `ctx` a tool builds against are in [Tool surfaces and tear-off windows](design/tool-surface-and-tearoff.md).
+- **Markup** `<section class="ui-tool-surface">` (with `container-type: inline-size; container-name: ui-tool`) containing `.ui-tool-head` (`.ui-tool-title`, `.ui-tool-badge`, `.ui-tool-head-actions`, `.ui-tool-controls` with Dock/Float, `#i-popout`, a quiet **Dock back** button and `.ui-close.ui-tool-close-btn`), `.ui-tool-content` and an optional `.ui-tool-foot`. Do not build this markup by hand: `openTool` owns it, and the gallery shows the same code through `WaffleToolSurface.specimen(...)`. A tool that uses a split layout adds `ui-split-dialog` to the root through `spec.className`.
+- **Host attributes** `WaffleDock` stamps `data-dock-host="float|left|right|bottom|window"` and `data-dock-tabbed="true|false"` on the root. When `data-dock-tabbed="true"` or `data-dock-host="window"`, `.ui-tool-title` and `.ui-tool-close-btn` hide because the dock tab or OS title bar owns them. A floating header shows the tool's short title; only the OS window title adds the project and document.
+- **Container queries** Layout follows the surface's own width, never the viewport: `@container ui-tool (max-width: 719px)` stacks split workspaces and managers into one column, `(max-width: 599px)` tightens the header and content padding, and `(max-width: 419px)` tightens the footer. A tool's own stylesheet uses the same three widths. Canvas previews repaint from `spec.onResize`.
+- **States** floating (title, badge, Dock, Pop out, Close), docked in a tab (the tab carries the title and Close; the header keeps Float and Pop out), and torn off (the OS title bar carries the title and Close; the header shows **Dock back**). Escape closes a floating tool; in a docked tool it returns the keyboard to the editor.
+- **Behaviour** A tool is not modal, so the design changes under it. Read the document at each use, follow the host's `change`, `replace` and `document` events, and return `false` from `onReuse` when a second open is for another board so the surface rebuilds in place. Keys typed inside a tool stay in the tool. Opening another project closes every tool.
+- **Do** put the primary action in the footer and let the header's Close close the tool. **Don't** repaint the header or its controls in a feature stylesheet, add a second Close to the footer, or branch layout in script on where the tool is hosted.
+- **Tokens** `--surface`, `--ink`, `--head-ink`, `--panel-head`, `--divider`, `--line`, `--s-*`, `--fs-12`, `--fw-semibold`, `--ctl-h`, `--ctl-h-sm`, `--ctl-h-touch`, `--chrome-control-radius`, `--chrome-tab-height`.
 
 ## Composition guide
 

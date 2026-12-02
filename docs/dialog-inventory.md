@@ -2,7 +2,7 @@
 
 Each row names the source that owns the surface. Several workflow outcomes can use the same construction site. The **Sites** column counts code or markup locations, including the shared constructors.
 
-Modal forms can submit with Enter where the workflow supplies a default action. Modeless dialogs and anchored popovers keep the canvas available. Confirmations and action footers use the platform’s button order. Find and Replace and Panelize keep their commands grouped in workflow order. OS-owned alerts and file pickers keep their host layouts and keyboard conventions.
+Modal forms can submit with Enter where the workflow supplies a default action. Modeless dialogs and anchored popovers keep the canvas available. Confirmations and action footers use the platform’s button order. Find and Replace keeps its commands grouped in workflow order. OS-owned alerts and file pickers keep their host layouts and keyboard conventions.
 
 Design Rule Check results appear in the Messages dock. The Dock surface inventory covers that panel.
 
@@ -113,6 +113,21 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/onboarding-compat/vscode-keys.js | modal | 1 | Import VS Code keybindings |
 | app/packages/onboarding-compat/vscode-theme.js | modal | 1 | Import VS Code theme and Theme capabilities |
 | app/packages/pcb-routing/xsignals.js | modal | 1 | xSignals Wizard |
+
+## Tool surfaces
+
+Eight CAD tools open on the tool surface (`WaffleShell.openTool`) instead of a dialog. A tool floats, docks beside the editor or tears off into its own window, and stays open while the design changes. Each row is an `openTool` call. Panelize has two: the tool itself, and the request a Mirror window forwards to the Writer.
+
+| Source | Kind | Sites | Surface |
+| --- | --- | ---: | --- |
+| app/packages/eco-netlist/eco.js | tool | 1 | Update PCB from Schematics and Update Schematics from PCB |
+| app/packages/panelize/panel-ui.js | tool | 2 | Panelize |
+| app/packages/pcb-editing/board-shape-ui.js | tool | 1 | Board Shape |
+| app/packages/pcb-editing/component-classes.js | tool | 1 | Component Classes |
+| app/packages/pcb-editing/via-fence.js | tool | 1 | Via Fencing |
+| app/packages/pdn/pdn-view.js | tool | 1 | PDN Analyzer |
+| app/packages/si/si.js | tool | 1 | Signal Integrity |
+| app/packages/thermal/thermal-view.js | tool | 1 | Thermal Analysis |
 
 ## Shared shell workflows
 

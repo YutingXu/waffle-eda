@@ -43,8 +43,8 @@ Because Waffle supports both `butter.windows` (Writer + Mirror windows for one p
    - In web browsers, `window.open` target names are scoped with a per-tab `instanceId` (`waffle-tool:<instanceId>:<panelId>`) so two open Waffle tabs never hijack each other's popup.
 2. **Disambiguating Window Titles (`"<Tool> — <Project>"`)**
    - Dock tabs keep the short tool title (`"Via Fencing"`) so dock tab strips stay compact.
-   - Floating tool headers and torn-off OS utility windows automatically display `"<Title> — <Project>"` (and append `" · <Document>"` when a multi-window session distinguishes documents).
-   - `WaffleToolSurface` listens for project/document changes (`Save As`, rename, document switch) and updates both the tool header and `WaffleHost.toolWindow({ operation: "update", title })`.
+   - Floating tool headers show the short title too: the float sits inside its own project window. Torn-off OS utility windows display `"<Title> — <Project>"` (and append `" · <Document>"` when a multi-window session distinguishes documents).
+   - `WaffleToolSurface` listens for document switches and project replacement (not for every edit) and updates the OS window title through `WaffleHost.toolWindow({ operation: "update", title })`.
 3. **macOS `NSPanel` Deactivation Policy**
    - Torn-off `NSPanel` windows MUST set `hidesOnDeactivate = false` and `isFloatingPanel = false` so focusing a second Waffle instance, a datasheet viewer, or another app never makes torn-off CAD tools vanish.
 4. **Owner-Scoped Redock Hit-Testing**
@@ -55,9 +55,10 @@ Because Waffle supports both `butter.windows` (Writer + Mirror windows for one p
    - `WaffleDock`'s cross-window `prefChanged` handler ignores `workbench.toolSlots` so docking or tearing off a tool in Instance A never disrupts Instance B.
 6. **Multi-Document Tools in `butter.windows` (`requiresWriter: true`)**
    - Single-board tools (Board Shape, Via Fencing, Component Classes, SI, PDN, Thermal) run locally in a detached PCB Mirror window.
-   - Multi-document tools (**ECO** and **Panelize**) set `requiresWriter: true`. When invoked from a Mirror window, `WaffleToolSurface` forwards `{ kind: "tool-action", action, args }` to the Writer window via `WaffleProjectWindowClient.forward(...)`, focusing the Writer and opening the tool there; executing changes broadcasts `change` back to refresh the Mirror live.
+   - Multi-document tools (**ECO** and **Panelize**) set `requiresWriter: true`. When invoked from a Mirror window, `WaffleToolSurface` forwards `{ kind: "tool-action", action, args }` to the Writer window via `WaffleProjectWindowClient.forward(...)`, focusing the Writer and opening the tool there; executing changes broadcasts `change` back to refresh the Mirror live. The Writer accepts `eco`, `eco-reverse`, `sync-settings` and `panelize`. `args.docId` names the board or panel the Mirror shows, so the tool opens for that document and not for whatever the Writer has in front.
 7. **Unified Multi-Monitor Bounds Schema**
-   - Native tool window bounds use the same `{ display, left, top, width, height }` shape as `WaffleWindowWorkspace` (`app/shell/project-io-staging/window-workspace.js`), clamped to visible display rects (`NSScreen.screens`, `Screen.AllScreens`, `Gdk.Display`) so unplugged monitors never orphan windows off-screen.
+   - Native tool window bounds are `{ display?, x, y, w, h }` in CSS pixels (the hosts also accept `left`/`top`/`width`/`height`), clamped to visible display rects (`NSScreen.screens`, `Screen.AllScreens`, `Gdk.Display`) so unplugged monitors never orphan windows off-screen.
+   - The last window rectangle is kept in `workbench.toolSlots` (as the slot itself while the tool is in a window, and under `win` once it docks back), so **Pop out** reopens the window where it was.
 
 ---
 
@@ -70,7 +71,7 @@ Because Waffle supports both `butter.windows` (Writer + Mirror windows for one p
 ```js
 const handle = await WaffleShell.openTool({
   id: "via-fence",                    // stable WaffleDock panel ID
-  title: "Via Fencing",               // short title (tabs); float/OS window adds " — <Project>"
+  title: "Via Fencing",               // short title (tabs and floats); the OS window adds " — <Project>"
   scope: "pcb",                       // optional: "pcb" | "schematic" | "panel" | "any" | string[]
   defaultHost: "float",               // "float" | "right" | "left" | "bottom"
   defaultSize: { w: 760, h: 560 },    // initial floating / OS window size
@@ -81,18 +82,23 @@ const handle = await WaffleShell.openTool({
   requiresWriter: false,              // true for ECO & Panelize (forwards from Mirror to Writer)
   action: "via-fence",                // optional action ID (used when forwarding requiresWriter)
   args: null,                         // optional invocation options passed to onReuse(ctx, args)
+  className: "ui-split-dialog",       // optional extra classes on the surface root
+  footer: null,                       // optional footer node (or return { content, footer } from build)
   build(ctx) {
     // ctx.doc()                     -> current ownerDocument (main or torn-off OS window)
     // ctx.win()                     -> current ownerDocument.defaultView
-    // ctx.close()                   -> idempotent close
+    // ctx.close()                   -> idempotent close (deferred to the end of build when called inside it)
     // ctx.setTitle(str)             -> updates short title + formatted window title
     // ctx.setBadge(node)            -> live status pill in header (null clears)
     // ctx.setHeaderActions(nodes)   -> tool-specific header controls
+    // ctx.setFooterHidden(bool)     -> hide the footer for a view that has no actions
     // ctx.hostState()               -> { host, tabbed, width }
     return contentEl;                // Element or { content, footer }
   },
-  onReuse(ctx, args) {},              // called instead of creating a duplicate when already open
+  onReuse(ctx, args) {},              // the open instance's hook, called with a second open's args;
+                                      // return false to have the surface rebuild in place from that open's spec
   onHostChange(state) {},             // called when moving between float / dock / window
+  onResize({ width, height }) {},     // the surface changed size (dock sash, float or window resize)
   onClose() {},                       // cleanup: clear previews, cancel solvers, unbind listeners
 });
 
@@ -107,6 +113,17 @@ handle.detach(bounds);                // pop out into OS window (Phase 3/4)
 handle.close();                       // idempotent close & onClose()
 handle.hostState();
 ```
+
+### 1a. A tool lives while the design changes
+
+A dialog blocked the editor; a tool does not. These rules keep a tool honest about the design it shows.
+
+- **One instance, reused.** A second `openTool` for an open id never builds. The surface calls the **open instance's** `onReuse(ctx, args)` with the new call's `args` (a tool keeps its reuse state in variables that only `build` sets, so the hook of a spec that never built knows nothing). When the hook returns `false` (the second open is for another board, say), the surface calls the old `onClose`, clears the content, footer, badge and header actions, and builds the new spec into the same root. The tool stays where it is hosted: float, dock or OS window.
+- **Read the design at each use.** Undo, redo and a Mirror's forwarded edits can replace the project object. A tool looks its document up when it acts (`WaffleNavHost.currentProject()`), and follows the host's `change`, `replace` (`sameProject`) and `document` events to repaint or plan again. Via Fencing re-plans and moves to another board that comes to the front; Board Shape repaints the tabs that show the current outline; ECO marks its change list stale and holds **Validate** and **Execute** until **Re-compare**.
+- **Another project closes every tool.** On `replace` without `sameProject` the surface closes the tool; it was built for the old design. A spec may set `keepOnProjectReplace: true` if it rebinds itself.
+- **Keys stay in the tool.** The editor treats a key typed inside `.ui-tool-surface` as it treats one typed inside a dialog: Delete, arrow nudges, single-letter tool shortcuts and the design clipboard do not run. Undo and redo are forwarded from a torn-off window.
+- **Scope hides, it does not close.** A `scope: "pcb"` tool is hidden on a schematic and comes back with the board. Applying a layout while it is hidden keeps its place.
+- **Focus.** Closing a tool that held the focus returns the keyboard to the editor. Escape in a field of a floating tool leaves the field and keeps focus in the tool, so a second Escape closes it.
 
 ### 2. Extensions in `app/shell/workbench/dock.js` & `app/shell/workbench/dock.css`
 
@@ -134,15 +151,17 @@ handle.hostState();
   color: var(--ink);
 }
 /* Breakpoints driven by actual panel inline size:
- *   >= 600px  : wide floating / wide window 2-column layout
- *   420-599px : medium split / compact side layout
+ *   >= 720px  : wide floating / wide window 2-column layout
+ *   <= 719px  : split workspaces and managers stack into one column
+ *   <= 599px  : compact header and content padding
  *   <= 419px  : narrow docked sidebar layout
  */
+@container ui-tool (max-width: 719px) { ... }
 @container ui-tool (max-width: 599px) { ... }
 @container ui-tool (max-width: 419px) { ... }
 ```
 
-Note: Legacy analysis panel rules in `app/shell/ui/analysis-panels.css` (`.ui-tool-panel`, `.ui-tool-head`, `.ui-tool-body`, etc.) are scoped under `.ui-tool-panel` so they never collide with `.ui-tool-surface > .ui-tool-head` while PDN/Thermal are migrated.
+Note: `app/shell/ui/analysis-panels.css` keeps only the body pieces PDN and Thermal still use (`.ui-tool-status`, `.ui-tool-grid`, `.ui-tool-table`, the legend). The old `.ui-tool-panel` frame went with the migration, so nothing there competes with `.ui-tool-surface > .ui-tool-head`.
 
 ---
 
@@ -156,11 +175,14 @@ Shared UI subsystems (`dialog.js`, `kit.js`, `select-popup.js`, `tooltip.js`, `o
 
 None of `WKWebView` (`WKNavigationAction`), `WebView2` (`CoreWebView2NewWindowRequestedEventArgs`), or `WebKitGTK` (`WebKitNavigationAction`) expose `window.open`'s `targetName` parameter in their new-window callbacks. Instead, security uses a **per-parent single-use armed slot**:
 
-1. Renderer calls `await WaffleHost.toolWindow({ operation: "authorize", panelId, title, bounds: { display, left, top, width, height }, minSize: { width, height } })` -> native host arms a single-use, 2-second TTL slot on **that specific parent window instance**.
-2. Renderer immediately calls `window.open("about:blank", "waffle-tool:" + instanceId + ":" + panelId, features)`.
+1. Renderer calls `await WaffleHost.toolWindow({ operation: "authorize", panelId, title, targetName, bounds: { display?, x, y, w, h }, minSize: { w, h }, theme })` -> native host arms a single-use, 2-second TTL slot on **that specific parent window instance**. A `close` for the armed panel disarms the slot, so an abandoned request cannot be taken by a later `window.open`.
+2. Renderer immediately calls `window.open("about:blank", "waffle-tool:" + instanceId + ":" + panelId + ":" + nonce, features)`. The call runs after the host's reply, outside the click, so the hosts allow scripted windows (`javaScriptCanOpenWindowsAutomatically` on macOS, `javascript-can-open-windows-automatically` on Linux); the gate below is what admits a window.
 3. Native host rejects the popup unless: (a) the opener is the trusted main editor frame of that parent window, (b) the URL is `about:blank` (or empty `Uri` for `about:blank` on WebView2), and (c) an unexpired armed slot exists on that parent. The slot is consumed immediately, a clean `WKUserContentController` (on macOS, avoiding `bridge.js`/`launchSettleScript` re-injection) + locked-down navigation/UI delegate are attached so the child can never navigate away.
-4. Control operations: `"update"` (`title`, `minSize`), `"focus"`, `"close"`.
-5. Push events (routed only to the owning parent): `{ type: "toolWindow", event: { kind: "moved" | "dropped" | "closed", panelId, display?, left?, top?, width?, height?, screenX?, screenY?, dragging? } }`.
+4. Control operations: `"update"` (`title`, `minSize`, `theme`), `"focus"`, `"close"`. Each replies `true`, or `false` when the host has no such window.
+5. Push events (routed only to the owning parent): `{ type: "toolWindow", event: { kind: "moved" | "dropped" | "closed", panelId, clientX, clientY, bounds: { x, y, w, h } } }`.
+6. **A resize is not a drag.** Resizing from the left or top edge also changes a window's position. The hosts report `moved` and `dropped` only for a move that keeps the window's size, and the renderer ignores a gesture whose size changed, so releasing a resize over a dock never docks the tool. On Linux only a move made with the button held counts; the window manager's own placement does not.
+7. **A window that goes away without a `closed` event.** A host closes its tool windows itself when it hides the Writer window. The renderer notices on the next `focus` (the host answers `false`), or when the editor window regains focus and the child window is gone, and brings the tool back into the dock.
+8. **WebKitGTK frame names.** The `create` signal carries no frame name for `window.open`, so the Linux gate treats a missing name as unknown and refuses only a different, non-empty one. Linux cannot see which frame asked; the armed slot and the `about:blank` URI stand in for that check there.
 
 ---
 

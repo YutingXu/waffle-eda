@@ -69,7 +69,7 @@ case $step in
     run "Rust kernels: cargo test + reproducible engine-core.js" python3 scripts/build-engine.py --check ;;
   node)
     node --version
-    SKIP="integration-browser palette-actions.browser collab-pair-browser collab-remote-scope-browser browser-format-2-git browser-apricot-readonly browser-apricot-native-query browser-import-export-target browser-dialog-geometry browser-dialog-safe-area browser-titlebar-safe-area browser-surface-motion browser-workbench-spatial browser-dock-beta browser-links-open browser-pour-damage browser-active-bar browser-schematic-worker browser-board-connectivity-lazy browser-butter-ai-ui browser-butter-ai browser-butter-history browser-butter-links-ui browser-butter-macros-ui browser-butter-query-ui browser-library-drag browser-owner-layers browser-route-no-op browser-scripting-console browser-step-worker browser-ui-gallery browser-ui-snapshots browser-windows-caption browser-wire-finish butter-macros-browser math-sheet-performance ${NODE_SKIP:-}" scripts/ci/node-suites.sh > /work/node.log; cat /work/node.log
+    SKIP="integration-browser palette-actions.browser collab-pair-browser collab-remote-scope-browser browser-format-2-git browser-apricot-readonly browser-apricot-native-query browser-import-export-target browser-dialog-geometry browser-dialog-safe-area browser-titlebar-safe-area browser-surface-motion browser-workbench-spatial browser-dock-beta browser-links-open browser-pour-damage browser-active-bar browser-schematic-worker browser-board-connectivity-lazy browser-butter-ai-ui browser-butter-ai browser-butter-history browser-butter-links-ui browser-butter-macros-ui browser-butter-query-ui browser-library-drag browser-owner-layers browser-route-no-op browser-scripting-console browser-step-worker browser-tool-live-design browser-tool-surface browser-tool-window browser-ui-gallery browser-ui-snapshots browser-windows-caption browser-wire-finish butter-macros-browser math-sheet-performance ${NODE_SKIP:-}" scripts/ci/node-suites.sh > /work/node.log; cat /work/node.log
     run "node suites vs tests/known-failures.txt" python3 scripts/ci/check-results.py node /work/node.log ;;
   mcp)
     run "tests/automation/mcp.py" python3 tests/automation/mcp.py
@@ -117,7 +117,7 @@ case $step in
     run "waffle.py imports" python3 -c "import importlib.util as u; s=u.spec_from_file_location('waffle','native/linux/waffle.py'); m=u.module_from_spec(s); s.loader.exec_module(m); assert callable(m.main)"
     run "waffle.py --version" python3 native/linux/waffle.py --version
     run "standalone native member recovery" python3 native/tests/folder-transaction/linux-standalone.py
-    for t in git_head host_state project_journal source_copies external_tools lan_relay power_saver; do run "native/tests/$t.py" python3 native/tests/$t.py; done ;;
+    for t in git_head host_state project_journal source_copies external_tools lan_relay power_saver tool-window; do run "native/tests/$t.py" python3 native/tests/$t.py; done ;;
   webkitgtk)
     run "WebKitGTK web view smoke" xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/ci/webkitgtk-smoke.py
     run "GTK3 native editor startup" xvfb-run -a -s "-screen 0 1440x900x24" python3 native/tests/linux-harness/gdk-startup.py
@@ -184,6 +184,9 @@ case $step in
     run "Dialog, menu and popover motion in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/ui/browser-surface-motion.cjs
     run "Document tabs and workbench motion in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-workbench-spatial.cjs
     run "Docks, Messages columns, pane resizing and tab drop zones in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-dock-beta.cjs
+    run "Tool surfaces: dock, float, reuse and lifecycle in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/ui/browser-tool-surface.cjs
+    run "Tool windows: tear-off, dock-back and move events in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/ui/browser-tool-window.cjs
+    run "The eight CAD tools follow the live design in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/ui/browser-tool-live-design.cjs
     run "Shared surface focus and motion in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-motion-contract.js
     run "Keyboard project, export, Undo and tutorial motion in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-rare-motion.js
     run "Collaboration pairing and local-network consent in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/collab-pair-browser.cjs

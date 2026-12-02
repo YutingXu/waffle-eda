@@ -41,6 +41,9 @@ function inventory() {
 }
 
 function matchesSite(site, surface) {
+  // A tool surface is built by the shared WaffleToolSurface after an asynchronous load, so no
+  // stack frame names the tool's own openTool call. Its ID identifies it instead.
+  if (site.kind === "tool" || surface.kind === "tool") return site.kind === "tool" && surface.kind === "tool" && surface.tool === site.tool;
   if ((site.kind === "popover") !== (surface.kind === "popover")) return false;
   return surface.sites.some(frame => frame.source === site.source &&
     (site.template ? frame.template === site.template : frame.line === site.line));
@@ -87,7 +90,7 @@ async function openFixture(browser, profile) {
       if (["palette", "library-dialog"].includes(element.id)) sites.unshift({source:"app/index.html", template:element.id});
       const sources = [...new Set(sites.map(site => site.source))];
       const id = element.dataset.geometrySurface ||= String(++next);
-      log[id] = {id, kind, sources, sites};
+      log[id] = {id, kind, sources, sites, ...(kind === "tool" ? {tool:element.dataset.toolSurface} : {})};
     };
     const create = Document.prototype.createElement;
     Document.prototype.createElement = function (name, ...args) {
@@ -874,8 +877,11 @@ async function run(browser, options = {}) {
         report.timings[`fixture:${group}${macOnly ? ":macOS" : ""}`] = Math.round(performance.now() - start);
       }
     }
-    report.unreachedInventory = manifest.filter(site => !report.dialogs.some(dialog =>
-      dialog.sources.includes(site.source) && (dialog.kind === site.kind || ["library", "shell", "factory"].includes(site.kind))));
+    // A tool row is reached when one of its openTool sites is: the surface itself is built by shared code.
+    report.unreachedInventory = manifest.filter(site => site.kind === "tool"
+      ? !sites.some(tool => tool.kind === "tool" && tool.source === site.source && report.dialogs.some(surface => matchesSite(tool, surface)))
+      : !report.dialogs.some(dialog =>
+        dialog.sources.includes(site.source) && (dialog.kind === site.kind || ["library", "shell", "factory"].includes(site.kind))));
     report.unreachedSites = sites.filter(site => !report.dialogs.some(surface => matchesSite(site, surface)));
     await checkpointOutput();
   }
