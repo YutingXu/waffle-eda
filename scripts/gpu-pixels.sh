@@ -29,7 +29,7 @@ if [[ ! -x $chrome ]]; then
 fi
 # FAULTS: one fresh page per injected fault (app/shell/canvas-host/canvas-gpu.js fault()); each must fail the suite.
 if [[ -n ${FAULTS:-} ]]; then
-  list=(${(s:,:)FAULTS}); [[ $FAULTS == all ]] && list=(holes offset order padText netColor smallVias selection trackWidth pourPatch planning wireGeometry wireTintOrder)
+  list=(${(s:,:)FAULTS}); [[ $FAULTS == all ]] && list=(holes offset order padText netColor smallVias selection trackWidth pourPatch pourEdges planning wireGeometry wireTintOrder)
   missed=0; print "Fault injection in Chrome: each fault must fail the pixel test"
   for f in $list; do
     case $f in
