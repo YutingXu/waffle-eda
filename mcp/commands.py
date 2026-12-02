@@ -609,6 +609,9 @@ _PANEL_PARAMS = {"type": "object", "additionalProperties": False, "description":
     "mill": {"type": "object", "additionalProperties": False, "properties": {"radius": _PANEL_MM(0, 5)}},
     "cells": {"type": "object", "maxProperties": 900, "description": "{\"row,col\" (1-based): {board, rotation, skip}}",
               "additionalProperties": {"type": "object", "additionalProperties": False, "properties": {"board": S(), "rotation": {"enum": [0, 90, 180, 270]}, "skip": BOOL}}},
+    "cuts": {"type": "object", "maxProperties": 64, "description": "Separation of single gaps, merged over the panel's: {\"x:n\" (between columns n and n+1, 0-based), \"y:n\" (rows) or "
+             "\"rail:top|bottom|left|right\": \"vscore\" | \"mousebite\" | null (back to separation)}. V-score gaps beside routed ones are 0 wide.",
+             "additionalProperties": {"enum": ["vscore", "mousebite", None]}},
     "fab_profile": S(80)}}
 _PANEL_PRESETS = ["jlc-vscore-2x2", "mousebite-5mm-rails", "frame-mousebite", "assembly-frame", "proto-pair"]  # app/packages/panelize/panel.js PRESETS
 COMMANDS.update({

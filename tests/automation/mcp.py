@@ -1957,6 +1957,12 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertGreater(vs["vscore_lines"], 0)
         self.assertIn("vscore-shape", [i["code"] for i in vs["check"]])
         self.assertIn("not rectangular", self.tool("panelize", {"rows": 2, "cols": 2, "separation": "vscore", "generate": True, "output_dir": "vpanel"}, error=True))
+        # One scored row gap beside routed column gaps.
+        mixed = self.tool("panelize", {"rows": 2, "cols": 2, "cuts": {"y:0": "vscore"}})
+        self.assertEqual(mixed["panel"]["cuts"], {"y:0": "vscore"})
+        self.assertEqual(mixed["vscore_lines"], 1)
+        self.assertIn("borders the V-score gap between rows 1 and 2", " ".join(i["message"] for i in mixed["check"]))
+        self.assertIn("not a gap", self.tool("panelize", {"rows": 2, "cols": 2, "cuts": {"x:1": "vscore"}}, error=True))
         proposed = self.tool("panelize", {"rows": 2, "cols": 2, "mode": "proposal"})
         self.assertEqual(len(self.proposals()), 1)
         self.assertTrue(proposed["panel_id"])
@@ -2878,6 +2884,18 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
         # Clear cutouts cleanly.
         out3 = self.tool("set_board_outline", {"cutouts": [], "replace_cutouts": True, "mode": "write"})
         self.assertEqual(out3["cutouts"], 0)
+        # Corners alone keep the shape: one chamfer by its point, then fillets on the rest; arc corners are skipped.
+        out4 = self.tool("set_board_outline", {"corners": [{"style": "chamfer", "size": 2, "at": [50, 40]}], "mode": "write"})
+        self.assertEqual([c["at"] for c in out4["corners"]["applied"]], [[50, 40]])
+        self.assertEqual((out4["width"], out4["height"]), (50, 40))
+        out5 = self.tool("set_board_outline", {"corners": [{"style": "radius", "size": 3}], "mode": "write"})
+        self.assertEqual(len(out5["corners"]["applied"]), 5)
+        self.assertIn("already smooth", self.tool("set_board_outline", {"corners": [{"style": "radius", "size": 1}], "mode": "write"}, error=True))
+        # Vertex indices in one list all name the outline as given: vertices 0 and 2 of a rectangle are opposite corners.
+        self.tool("set_board_outline", {"rect": [0, 0, 50, 40], "mode": "write"})
+        out6 = self.tool("set_board_outline", {"corners": [{"style": "chamfer", "size": 2, "vertex": 0}, {"style": "chamfer", "size": 2, "vertex": 2}], "mode": "write"})
+        (x0, y0), (x2, y2) = [c["at"] for c in out6["corners"]["applied"]]
+        self.assertEqual((abs(x2 - x0), abs(y2 - y0)), (50, 40))
         # Reject unclosed contour ring and cutout outside outer bounds.
         self.assertIn("closed ring", self.tool("set_board_outline", {
             "contour": [{"kind": "line", "a": [0, 0], "b": [10, 0]}, {"kind": "line", "a": [10, 0], "b": [10, 10]}],
