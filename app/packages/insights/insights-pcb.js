@@ -414,12 +414,15 @@ globalThis.WaffleInsightsPCB = (() => {
       if (was.size !== now.size || [...was].some(l => !now.has(l))) return null;
       for (const b of refill.boxes) boxes.push(grow(b, 1e-3));
     }
-    // Polygons that had or have regions of their own: their copper is the regions', not the outline's.
-    let poured = null;
-    const isPoured = id => {
-      if (!poured) { poured = new Set(); for (const list of [refill?.before, stored]) for (const r of list || []) if (r.polygon != null) poured.add(r.polygon); }
-      return poured.has(id);
-    };
+    // A polygon with regions of its own is copper where its regions are; without any it is copper
+    // as drawn. One that went from the one to the other reads differently over its whole outline.
+    const withRegions = list => { const ids = new Set(); for (const r of list) if (r.polygon != null) ids.add(r.polygon); return ids; };
+    const pouredNow = withRegions(stored), pouredWas = refill ? withRegions(refill.before) : pouredNow;
+    if (refill) for (const id of new Set([...pouredWas, ...pouredNow])) {
+      if (pouredWas.has(id) === pouredNow.has(id)) continue;
+      const polygon = ctx.byId.get(id), box = polygon && ctx.boxOf(polygon);
+      if (box) boxes.push(box);
+    }
     const drawn = x => { const role = x?.kept?.returnPlane; return typeof role === "string" && role.includes(":") ? role : null; };
     const added = new Map(); // layer → drawn copper objects it gained (lost: negative)
     for (const e of change.edits) {
@@ -428,7 +431,7 @@ globalThis.WaffleInsightsPCB = (() => {
         if (role?.cap) { const [px, py] = role.cap; boxes.push([px - far, py - far, px + far, py + far]); }
         else if (!x?.box) continue;
         else if (role === "hole") boxes.push(grow(x.box, near));
-        else if (drawn(x) && (x.kind !== "polygon" || !isPoured(e.id))) boxes.push(x.box);
+        else if (drawn(x) && (x.kind !== "polygon" || !(x === e.was ? pouredWas : pouredNow).has(e.id))) boxes.push(x.box);
       }
       const a = drawn(e.was), b = drawn(e.now);
       if (a === b) continue;
@@ -438,7 +441,7 @@ globalThis.WaffleInsightsPCB = (() => {
     for (const [layer, n] of added) {
       if (stored.some(r => r.layer === layer)) continue; // the layer has poured copper either way
       let count = 0;
-      for (const i of ctx.doc.items) { const role = returnRemember(i, ctx.defs); if (typeof role === "string" && role.endsWith(":" + layer) && role.includes(":")) count++; }
+      for (const i of ctx.doc.items) { const role = returnRemember(i, ctx.defs); if (typeof role === "string" && role.endsWith(":" + layer)) count++; }
       if (!count !== !(count - n)) return null;
     }
     const nets = new Set();

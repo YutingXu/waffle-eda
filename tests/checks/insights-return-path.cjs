@@ -257,6 +257,37 @@ test("copper that is not a polygon's: the first region on a bare plane layer che
   same("last region gone", res, s.ed, doc);
 });
 
+test("a polygon that loses its regions is copper as drawn again, over its whole outline", () => {
+  const s = session(), doc = s.doc;
+  // Inner 1 in two polygons. A wide track of another net cuts the left one in two, and only its
+  // left island holds a GND via: the right island, under CLK2, is dead copper and is removed.
+  s.ed.edit(() => {
+    doc.items.find(i => i.id === "g1").points = rect(0, 0, 60, 40);
+    doc.items.find(i => i.id === "j1").pinNets = {"1": "AUX", "2": "AUX"}; // no GND hole in the right island
+    doc.items.push({id: "q", kind: "polygon", net: "GND", layer: "Inner 1", points: rect(62, 0, 84, 40), removeDeadCopper: false},
+      {id: "cut", kind: "track", net: "AUX", layer: "Inner 1", width: 1, points: [[30, -1], [30, 41]]},
+      {id: "gv", kind: "via", net: "GND", x: 3, y: 3, diameter: .6, drill: .3, layer: "Multi"});
+    for (const i of doc.items) if (i.kind === "polygon" && i.id !== "g1") i.removeDeadCopper = false;
+    PP.apply(doc, defs, {project: s.ed.project});
+  });
+  const mine = doc.pcbDrawing.pours.filter(r => r.polygon === "g1");
+  assert.ok(mine.length === 1 && Math.max(...Array.from(WafflePCBPours.contours(mine[0])[0]).filter((v, k) => !(k & 1))) < 30, "only the island with the via is left of g1");
+  let res = s.c.pass();
+  same("poured, one island removed", res, s.ed, doc);
+  assert.ok(about(res, "CLK2", /gap/).length > 0, "CLK2 runs over the removed island");
+  // The regions of g1 go (the polygon is unpoured): it counts as drawn, solid to x = 60. The
+  // copper that went lies left of x = 30, CLK2 at x = 34 is over the outline only.
+  s.ed.derive(() => { doc.pcbDrawing.pours = doc.pcbDrawing.pours.filter(r => r.polygon !== "g1"); });
+  res = s.c.pass();
+  assert.equal(res.mode, "incremental");
+  assert.equal(about(res, "CLK2", /gap/).length, 0, "the outline covers CLK2 again");
+  same("regions gone", res, s.ed, doc);
+  s.ed.derive(() => { doc.pcbDrawing.pours = doc.pcbDrawing.pours.concat(mine); });
+  res = s.c.pass();
+  assert.ok(about(res, "CLK2", /gap/).length > 0, "poured again: the island is gone again");
+  same("regions back", res, s.ed, doc);
+});
+
 test("Efficiency mode: a refill owes the return-path check to the next heavy pass", () => {
   const ed = editor(makeProject()), docOf = () => ed.project.documents[0], c = client(ed, docOf, true), doc = docOf();
   for (const i of doc.items) if (i.kind === "polygon") i.removeDeadCopper = false;
