@@ -4,13 +4,14 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
+const {openDocument} = require("../support/open-document.cjs");
 const {openProjectZIP,saveFirstProjectZIP,readProjectZIP} = require("../support/browser-native-project.cjs");
 require("../../app/shared/parsers/sexpr.js");
 require("../../app/kernel/format2/source-file.js");
 
 async function nativeTrackCopy(page, original) {
   const before = await fs.readFile(original), index = 131;
-  await page.locator('#document-tabs [data-kind="pcb"]').first().click();
+  await openDocument(page, {kind: "pcb"});
   await page.evaluate(() => WaffleLazy.need("WafflePolygonPour"));
   const sourceRules = await page.evaluate(() => WaffleImportReports.sourceDocument(WaffleNavHost.doc()).sourceRules);
   const target = await page.evaluate(index => {
@@ -92,7 +93,7 @@ async function nativeTrackCopy(page, original) {
     await reopened.goto(page.url());
     await openProjectZIP(reopened,saved);
     await reopened.waitForFunction(name=>WaffleNavHost.project().name===name && WaffleNavHost.folderProject()?.temporary,snapshot.manifest.header.name);
-    await reopened.locator('#document-tabs [data-kind="pcb"]').first().click();
+    await openDocument(reopened, {kind: "pcb"});
     const retained=await reopened.evaluate(async()=>{
       const h=WaffleNavHost, folder=h.folderProject(), pcb=h.doc();
       await folder.ensureImportReports();
@@ -182,7 +183,7 @@ module.exports = async function coldImport(browser) {
     console.log("PASS cold Home navigation and first Altium file-picker import with paired components and 41 source rules");
 
     const sheetId = await page.evaluate(() => WaffleNavHost.project().documents.find(d => d.kind==="schematic").id);
-    await page.locator('#document-tabs [data-tab="'+sheetId+'"]').click();
+    await openDocument(page, sheetId);
     await page.locator('details[data-menu="file"] > summary').click();
     await page.locator("#sub-file-export > .submenu-trigger").hover();
     await page.locator('[data-action="export"]').click();

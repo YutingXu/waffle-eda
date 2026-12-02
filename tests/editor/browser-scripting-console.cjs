@@ -26,6 +26,7 @@ async function consoleLayout(browser) {
     await editor.fill('return "Console fixture result";');
     await consolePanel.getByRole("button",{name:"Run script",exact:true}).click();
     await consolePanel.getByRole("log").getByText("Console fixture result",{exact:false}).waitFor();
+    await page.locator('[data-dock-tab="scripting"]').hover(); // the tab's × shows on hover (2026-12-01)
     await page.locator('[data-dock-close="scripting"]').click();
     await consolePanel.waitFor({state:"hidden"});
     console.log("PASS narrow Scripting Console keeps its toolbar, editor, and output usable");

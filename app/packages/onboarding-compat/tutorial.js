@@ -500,7 +500,7 @@ globalThis.WaffleTutorial = (() => {
     const body = el("div", "tut-body");
     card.append(body, live);
     card.addEventListener("keydown", e => { if (e.key === "Escape") { e.stopPropagation(); d.getElementById("canvas")?.focus(); } });
-    if (pane) { if (d.body.classList.contains("hide-right")) host.act?.("toggle-right"); pane.querySelector(".pane-heading")?.after(card) ?? pane.prepend(card); }
+    if (pane) { globalThis.WaffleWorkbench?.revealPanel?.("properties"); pane.querySelector(".pane-heading")?.after(card) ?? pane.prepend(card); }
     else d.body.append(card);
     let watched = null;
     const groups = {erc: "Compiler", drc: "DRC"};

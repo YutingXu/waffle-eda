@@ -64,8 +64,11 @@ async function main(){
   const windowMenu=get('.work-menu[data-menu="window"]');
   windowMenu.querySelector("summary").click();
   const hide=windowMenu.querySelector('[data-action="toggle-right"]');
-  hide.click();assert.ok(document.body.classList.contains("hide-right"));assert.equal(windowMenu.open,false);
-  windowMenu.querySelector("summary").click();hide.click();assert.ok(!document.body.classList.contains("hide-right"));
+  // Window › Panels › Properties closes Properties in front (every panel closes, 2026-12-01) and opens it again.
+  const properties=()=>get(".panel-properties");
+  hide.click();assert.equal(properties().hidden,true,"Properties closes");assert.equal(windowMenu.open,false);
+  windowMenu.querySelector("summary").click();hide.click();assert.equal(properties().hidden,false,"Properties opens again");
+  assert.ok(!document.body.classList.contains("hide-right"));
   // Split view: the board stays in the primary pane; the schematic opens beside it and takes focus.
   get(".split-button").click();
   assert.ok(get("#canvas-stage-2").contains(get("#canvas-2")));assert.ok(get("#canvas-stage-2").classList.contains("is-active"));

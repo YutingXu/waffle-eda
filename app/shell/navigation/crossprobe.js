@@ -421,7 +421,7 @@ globalThis.WaffleCrossProbe = (() => {
       add(label, () => host.act(id), {hint:hint(id), disabled:!sel.length});
     sep();
     add("Cross Select Mode", () => setCrossSelect(!crossSelect), {hint:crossSelect ? "On" : "Off"});
-    add("Properties", () => {if (document.body.classList.contains("hide-right")) host.act("toggle-right");}, {hint:hint("toggle-right")});
+    add("Properties", () => {globalThis.WaffleWorkbench?.revealPanel?.("properties");}, {hint:hint("toggle-right")});
     menu = C.el("div", null, "nav-menu"); globalThis.WaffleWorkbench?.wholePixels(menu); menu.setAttribute("role", "menu"); menu.setAttribute("aria-label", "Object actions");
     const items = [];
     for (const e of entries) {

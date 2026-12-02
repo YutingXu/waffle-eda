@@ -1,8 +1,8 @@
 "use strict";
 
 // Shell behaviour that sits outside the editor: collapsible Properties sections
-// and dock panels (remembered per title), and a brief cue when the status text
-// changes. Everything here is presentation-only; the editor never depends on it.
+// (remembered per title), and a brief cue when the status text changes. Dock panels
+// do not collapse: each is a dock tab (dock.js), and its header row no longer titles it. Everything here is presentation-only; the editor never depends on it.
 globalThis.WaffleShell = (() => {
   const doc = globalThis.document;
   if (!doc?.getElementById) return {};
@@ -17,9 +17,8 @@ globalThis.WaffleShell = (() => {
     },
     write(key, values) { try { globalThis.localStorage?.setItem(key, JSON.stringify([...values])); } catch {} }
   };
-  const SECTION_KEY = "atrium.collapsed-sections", PANEL_KEY = "atrium.collapsed-panels";
+  const SECTION_KEY = "atrium.collapsed-sections";
   const collapsedSections = new Set(store.read(SECTION_KEY, ["Selection Filter"]));
-  const collapsedPanels = new Set(store.read(PANEL_KEY));
   function collapseBody(container, heading) {
     const wrapper = doc.createElement("div"), content = doc.createElement("div");
     const focused = container.contains(doc.activeElement) && doc.activeElement;
@@ -118,23 +117,6 @@ globalThis.WaffleShell = (() => {
     decorateInspector();
   }
 
-  // Dock panels (Projects, Components) collapse from their title bars.
-  for (const panel of doc.querySelectorAll(".side-pane .panel")) {
-    const header = child(panel, n => n.classList?.contains("pane-heading"))[0];
-    const title = header?.querySelector("h2")?.textContent.trim();
-    if (!header || !title) continue;
-    const collapsed = collapsedPanels.has(title);
-    panel.classList.toggle("collapsed", collapsed);
-    const body = collapseBody(panel, header);
-    makeToggle(header.querySelector("h2"), title, collapsed, button => {
-      const now = !panel.classList.contains("collapsed");
-      panel.classList.toggle("collapsed", now);
-      body.inert = now;
-      button.setAttribute("aria-expanded", String(!now));
-      if (now) collapsedPanels.add(title); else collapsedPanels.delete(title);
-      store.write(PANEL_KEY, collapsedPanels);
-    });
-  }
   const animatedDetails = ".project-tree,.tree-folder,.inspector-disclosure";
   doc.addEventListener("toggle", event => {
     const details = event.target;

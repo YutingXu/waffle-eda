@@ -128,6 +128,41 @@ globalThis.WafflePolygonPour=(()=>{
     if(item.pourIndex!=null&&!finite(item.pourIndex))bad("pourIndex");
     return item;
   }
+  // Internal planes. A plane pour (powerPlane) sits on a Plane-type inner layer of the stack and
+  // carries the layer's internal plane number (sourceLayer, PLANE1-16: from the Altium import, or
+  // given here when Waffle makes the plane), one number per layer.
+  const PLANE_ID=/^PLANE(?:[1-9]|1[0-6])$/;
+  // planeLayer(doc, layer, defs?): the layer is a Plane-type inner layer of the board's stack.
+  function planeLayer(doc,layer,defs){
+    if(!/^Inner /.test(layer||""))return false;
+    let stack=null;try{stack=globalThis.WaffleStackup?.get?.(doc,defs)||null;}catch{/* the stored stack below */}
+    const cu=((stack||doc?.stackup)?.layers||[]).filter(l=>l?.type==="Signal"||l?.type==="Plane");
+    return cu.some((l,i)=>(l.key||(i===0?"Top":i===cu.length-1?"Bottom":"Inner "+i))===layer&&l.type==="Plane");
+  }
+  // planeSource(doc, layer, except?): the number the layer's plane pours use, else the lowest one
+  // no other layer's plane pours use, else null (all 16 taken). except: pour ids left out.
+  function planeSource(doc,layer,except){
+    const skip=new Set([].concat(except??[])),used=new Set();
+    for(const p of doc?.items||[]){
+      const s=p.kind==="polygon"&&!skip.has(p.id)&&p.powerPlane?.sourceLayer;
+      if(!PLANE_ID.test(s||""))continue;
+      if(p.layer===layer)return s;
+      used.add(s);
+    }
+    for(let n=1;n<=16;n++)if(!used.has("PLANE"+n))return "PLANE"+n;
+    return null;
+  }
+  const planesFull=layer=>Error("All 16 internal plane numbers are used by other layers, so "+layer+" cannot hold an internal plane.");
+  // planeOnLayer(doc, item, layer, defs?): the item's powerPlane once it moves to `layer`, numbered
+  // for that layer; undefined when it is no plane or the layer is no plane layer (it pours as a
+  // positive pour there). Throws when all 16 numbers are taken.
+  function planeOnLayer(doc,item,layer,defs){
+    const g=item?.powerPlane;if(!g)return undefined;
+    if(layer===item.layer&&PLANE_ID.test(g.sourceLayer||""))return g;
+    if(!planeLayer(doc,layer,defs))return undefined;
+    const s=planeSource(doc,layer,item.id);if(!s)throw planesFull(layer);
+    return {...g,sourceLayer:s};
+  }
 
   // ------------------------------------------------------- exact overlay
   // PourCore holds the exact integer overlay and the island post-processing.
@@ -7778,9 +7813,25 @@ globalThis.WafflePolygonPour=(()=>{
     const orderRow=number("pourIndex","Pour order","");
     const pourOverRow=choice("pourOverSameNet","Pour over",[["true","All same-net objects"],["false","Don't pour over same net"]]);
     const deadCopperRow=check("removeDeadCopper","Remove dead copper");
+    // Internal plane (powerPlane), on a Plane-type inner layer (or the layer an imported plane is on):
+    // antipads and thermals start at the drill. A plane with reliefs of its own (pad, via; Altium's)
+    // uses them at 45°, so the relief rows show and edit those and the angle row hides; without them
+    // it uses the rows' pour reliefs.
+    const planeRow=check("powerPlane","Internal plane"),RELIEF={reliefEntries:"entries",reliefConductorWidth:"width",reliefAirGap:"airGap"};
+    const planeGroup=S.powerPlane?.pad||S.powerPlane?.via||null;
+    const planeOK=()=>{const l=fields.get("layer").input.value;return !!S.powerPlane&&l===S.layer||planeLayer(doc,l,defs);};
+    let planeShown=false;
+    const syncPlane=()=>{
+      const ok=planeOK();planeRow.hidden=!ok;
+      const show=!!planeGroup&&ok&&fields.get("powerPlane").input.checked;
+      if(show!==planeShown)for(const [k,g] of Object.entries(RELIEF)){const f=fields.get(k),v=show?planeGroup[g]:S[k];f.input.value=f.kind==="length"?fmt(v):String(v);}
+      planeShown=show;angleRow.hidden=show;
+    };
     const padStyleRow=choice("connectStyle","Pads",[["auto","Auto (smart)"],["relief","Relief Connect"],["direct","Direct Connect"],["none","No Connect"]]);
     const viaStyleRow=choice("viaConnectStyle","Vias",[["auto","Auto (smart)"],["direct","Direct Connect"],["relief","Relief Connect"],["none","No Connect"]]);
-    fields.get("layer").input.addEventListener("change",()=>{const v=fields.get("layer").input.value;setLayerSwatch(v);layerLabel.textContent=appearance()?.name?.(v)||v;refresh();});
+    const angleRow=segChoice("reliefAngle","Angle",[[90,"90°"],[45,"45°"]],refresh);
+    fields.get("layer").input.addEventListener("change",()=>{const v=fields.get("layer").input.value;setLayerSwatch(v);layerLabel.textContent=appearance()?.name?.(v)||v;syncPlane();refresh();});
+    fields.get("powerPlane").input.addEventListener("change",()=>{syncPlane();refresh();});
     fields.get("net").input.addEventListener("change",()=>{const v=fields.get("net").input.value;netBadge.textContent=v||"No Net";if(v)netBadge.dataset.tone="accent";else delete netBadge.dataset.tone;refresh();});
     fields.get("pourIndex").input.addEventListener("input",()=>{orderSub.textContent="Order #"+(fields.get("pourIndex").input.value.trim()||"0");});
     for(const k of ["pourOverSameNet","removeDeadCopper","connectStyle","viaConnectStyle"])fields.get(k).input.addEventListener("change",refresh);
@@ -7791,7 +7842,7 @@ globalThis.WafflePolygonPour=(()=>{
           el("div",{class:"pp-preview-wrap"},preview,status),
           section("Properties",
             el("label",{class:"ui-prop-row pp-field"},el("span",{text:"Name"}),name),
-            layerRow,netRow,orderRow),
+            layerRow,planeRow,netRow,orderRow),
           section("Net Options",
             pourOverRow,
             deadCopperRow)),
@@ -7803,10 +7854,10 @@ globalThis.WafflePolygonPour=(()=>{
             hatchRows),
           section("Thermal Relief & Connections",
             pair(padStyleRow,viaStyleRow),
-            pair(segChoice("reliefEntries","Spokes",[[2,"2"],[4,"4"]],refresh),segChoice("reliefAngle","Angle",[[90,"90°"],[45,"45°"]],refresh)),
+            pair(segChoice("reliefEntries","Spokes",[[2,"2"],[4,"4"]],refresh),angleRow),
             pair(length("reliefConductorWidth","Spoke width"),length("reliefAirGap","Air gap")))),
         connectView));
-    syncFillMode();
+    syncFillMode();syncPlane();
     fields.get("pourOverSameNet").input.value=String(!!S.pourOverSameNet);
     function read(){
       const out={name:name.value.trim()};
@@ -7823,6 +7874,20 @@ globalThis.WafflePolygonPour=(()=>{
           out[key]=v;
         }
       }
+      // A plane keeps what it had (its number on the same layer, its reliefs); a new plane or a new
+      // layer takes the layer's number. A relief row that shows the plane's own reliefs and was
+      // changed sets that one value for pads and vias; the pour's reliefs stay as they were.
+      if(out.powerPlane&&planeOK()){
+        let plane=S.powerPlane||{};
+        if(out.layer!==S.layer||!PLANE_ID.test(plane.sourceLayer||"")){const s=planeSource(doc,out.layer,base.id);if(!s)throw planesFull(out.layer);plane={...plane,sourceLayer:s};}
+        if(planeShown){
+          const changed={};
+          for(const [k,n] of Object.entries(RELIEF)){const v=out[k];out[k]=S[k];if(n==="entries"?v!==planeGroup.entries:Math.abs(v-parse(fmt(planeGroup[n])))>1e-9)changed[n]=v;}
+          out.reliefAngle=S.reliefAngle;
+          if(Object.keys(changed).length){plane={...plane};for(const k of ["pad","via"])plane[k]={...(plane[k]||planeGroup),...changed};}
+        }
+        out.powerPlane=plane;
+      }else out.powerPlane=undefined;
       if(out.reliefConductorWidth<=0&&out.connectStyle==="relief")throw Error("Spoke width must be greater than zero.");
       if(out.arcApproximation<=0)throw Error("Arc approx. must be greater than zero.");
       if(out.clearance===null)out.clearance=undefined;
@@ -7837,6 +7902,7 @@ globalThis.WafflePolygonPour=(()=>{
       const p={...base,...values};if(values.clearance===undefined)delete p.clearance;
       if(values.connectOverrides===undefined)delete p.connectOverrides;
       if(values.neckWidth===undefined)delete p.neckWidth;
+      if(values.powerPlane===undefined)delete p.powerPlane;
       if(!values.name)delete p.name;
       return p;
     }
@@ -7912,7 +7978,7 @@ globalThis.WafflePolygonPour=(()=>{
     open({...base, outline: doc.outline.map(p => [...p])});
   }
 
-  return Object.freeze({DEFAULTS,command,make,validate,settings,outline:outlineOf,failures,refills,pour,repourAll,repourParallel,pourDependencies,repour,apply,stale,current,state,inspectCopper,ownerState,contactRegions,strip,place,affected,stateOf,displayState,verifying,queryPending,queryReady,outputCopper,settle,
+  return Object.freeze({DEFAULTS,command,make,validate,planeLayer,planeSource,planeOnLayer,settings,outline:outlineOf,failures,refills,pour,repourAll,repourParallel,pourDependencies,repour,apply,stale,current,state,inspectCopper,ownerState,contactRegions,strip,place,affected,stateOf,displayState,verifying,queryPending,queryReady,outputCopper,settle,
     tiles:Object.freeze({engine:(core)=>PourTiles(core||CORE,offsetRing),spec:tileSpec,pack:packJob,build:(doc,defs,o={})=>{const g=tileBuildSteps(doc,defs,o);let r=g.next();while(!r.done)r=g.next();return r.value;},
       diff:tileDiff,message:tileMessage,displayPours,dragVisible,paint:paintPatch,rebuild:tileRebuild,schedule:tileSchedule,
       get version(){return tiles.version;},get corrections(){return tiles.corrections||0;},get state(){return tiles.state;},get last(){return tiles.last;},get history(){return tiles.history||[];},get patches(){return tiles.patches;},get busy(){return tiles.busy||!!tiles.building||!!tiles.quick||!!tiles.full;},get pending(){return tiles.busy||!!tiles.quick||!!tiles.only;},

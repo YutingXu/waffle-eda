@@ -73,10 +73,18 @@ module.exports = async function touchPrecision(browser) {
     await key("shiftKey").tap();assert.deepEqual(await page.evaluate(()=>WaffleCanvasInput.modifiers()),{shiftKey:true,ctrlKey:false,altKey:false},"Shift button armed");await tap(two);
     assert.deepEqual((await page.evaluate(()=>WaffleNavHost.selection())).sort(),["one","two"]);
     assert.equal(await key("shiftKey").getAttribute("aria-pressed"),"false");
+    // With nothing armed the bar steps aside once the fingers rest, and on Escape. The next touch restores it.
+    const bar=()=>page.locator(".touch-modifiers:visible").count();
+    await page.clock.runFor(4100);assert.equal(await bar(),0,"idle bar steps aside");
+    await tap(one);assert.equal(await bar(),1,"a touch restores the bar");
+    await page.keyboard.press("Escape");assert.equal(await bar(),0,"Escape dismisses the bar");
+    await tap(one);assert.equal(await bar(),1);
+    await page.evaluate(()=>WaffleNavHost.select(["one","two"]));
     for(const k of ["shiftKey","ctrlKey","altKey","lock"]){
       const b=await key(k).boundingBox();assert.ok(b.width>=44&&b.height>=44);
     }
     await key("lock").tap();await key("ctrlKey").tap();await key("altKey").tap();
+    await page.clock.runFor(4100);assert.equal(await bar(),1,"an armed or locked bar stays");
     await page.evaluate(()=>WaffleTheme.set({preset:"light",followSystem:false,motion:"off"},{persist:false}));
     assert.equal(await page.evaluate(()=>!!globalThis.WafflePastePlan),false,"ordinary touch edits leave the paste planner cold");
     // Hold the real script insertion on file:// until both gestures have ended.

@@ -310,6 +310,21 @@
    "status": "interactive"
   },
   {
+   "action": "arrange-room",
+   "commands": [],
+   "labels": [
+    "Arrange Within Room"
+   ],
+   "menus": [
+    "tools"
+   ],
+   "sources": [
+    "index.html"
+   ],
+   "status": "command",
+   "target": "room"
+  },
+  {
    "action": "autoplace-proposal",
    "commands": [
     "autoplace-proposal"
@@ -6840,6 +6855,44 @@
    "target": "list_revisions"
   },
   {
+   "action": "room-delete",
+   "commands": [
+    "rooms:room-delete"
+   ],
+   "labels": [
+    "Rooms: Delete Room",
+    "Delete room"
+   ],
+   "menus": [
+    "design"
+   ],
+   "sources": [
+    "packages/pcb-editing/rooms.js menuItem",
+    "lazy.js"
+   ],
+   "status": "command",
+   "target": "room"
+  },
+  {
+   "action": "room-edit-vertices",
+   "commands": [
+    "room-edit-vertices"
+   ],
+   "labels": [
+    "Edit Room Vertices",
+    "Edit room shape vertices"
+   ],
+   "menus": [
+    "design"
+   ],
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "command",
+   "target": "room"
+  },
+  {
    "action": "room-move",
    "commands": [
     "rooms:room-move"
@@ -6857,6 +6910,44 @@
    ],
    "status": "tool",
    "target": "move_component"
+  },
+  {
+   "action": "room-poly",
+   "commands": [
+    "room-poly"
+   ],
+   "labels": [
+    "Place Polygonal Room",
+    "Place polygonal room"
+   ],
+   "menus": [
+    "design"
+   ],
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "command",
+   "target": "room"
+  },
+  {
+   "action": "room-rect",
+   "commands": [
+    "room-rect"
+   ],
+   "labels": [
+    "Place Rectangular Room",
+    "Place rectangular room"
+   ],
+   "menus": [
+    "design"
+   ],
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "command",
+   "target": "room"
   },
   {
    "action": "room-replicate",
@@ -10621,6 +10712,7 @@
   "release_revision",
   "rename_document",
   "rename_project",
+  "room",
   "rooms_fit",
   "rooms_lock",
   "rotate",
@@ -10644,11 +10736,11 @@
   "via_fence"
  ],
  "summary": {
-  "command": 123,
-  "headless": 283,
+  "command": 128,
+  "headless": 288,
   "interactive": 320,
   "missing": 0,
   "tool": 160,
-  "total": 603
+  "total": 608
  }
 }
