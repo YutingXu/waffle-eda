@@ -39,11 +39,15 @@ async function inspectorControls(page, {touch = false} = {}) {
   await classes.getByLabel("New class name").fill("Fixture members");
   await classes.getByRole("button", {name:"New", exact:true}).click();
   assert.match(await classes.getByRole("status").textContent(), /1 selected components/);
-  await classes.getByRole("button", {name:"Close Component Classes", exact:true}).click();
+  await page.locator('[data-dock-close="component-classes"]').click(); // a tool closes from its dock tab
   await page.evaluate(({included, excluded}) => WaffleNavHost.select([included, excluded]), fixture);
   const filterToggle = inspector.locator(".pcb-edit-filter-section .section-toggle");
   if (await filterToggle.getAttribute("aria-expanded") === "false") await filterToggle[touch ? "tap" : "click"]();
   await filter.waitFor();
+  // The section is still unfolding: its content scrolls as it grows, and a scroll outside an open
+  // option list closes the list. Let the unfolding finish before the field is pressed.
+  await filter.evaluate(node => Promise.all((node.closest(".inspect-section, details") || node.parentElement).getAnimations({subtree:true}).map(a => a.finished.catch(() => {}))));
+  await page.waitForFunction(() => { const c = document.querySelector("#inspector select[aria-label='Component class filter']")?.closest(".ui-collapse-content"); return !c || c.scrollTop === 0; });
 
   // A real pointer opens the app's own option list (shell/ui/select-popup.js) below the field; touch keeps
   // the platform picker. Escape closes either and returns focus to the field, where type-to-select works.
@@ -147,7 +151,7 @@ async function inspectorControls(page, {touch = false} = {}) {
       if (value) style.setProperty("--button-face", value); else style.removeProperty("--button-face");
     }, oldToken);
   }
-  await classes.getByRole("button", {name:"Close Component Classes", exact:true}).click();
+  await page.locator('[data-dock-close="component-classes"]').click(); // a tool closes from its dock tab
 }
 
 module.exports = async function inspectorLayout(browser) {
