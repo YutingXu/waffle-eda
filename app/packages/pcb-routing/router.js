@@ -2995,6 +2995,8 @@ globalThis.WaffleRouter = (() => {
         if (ow < 0 || ow === own || W.net[f] !== net || seen.has(ow) || fdist(W, f, A[0], A[1], B[0], B[1]) > 1e-4) continue;
         seen.add(ow);
         const rec = W.owners[ow], N = rec.kind === "track" && !rec.parent ? rec.item.points : null;
+        // Teardrops follow on their own: the editor's settle rebuilds them after the drop.
+        if (rec.item?.teardrop) continue;
         const on = p => pt2(p[0], p[1], A[0], A[1], B[0], B[1]) < 1e-8;
         if (!N || N.length < 2 || on(N[0]) === on(N[N.length - 1])) return refusedSlide("Other copper of this net (a via, pad or crossing track) joins the middle of this segment; it does not slide yet.", mode);
         if (!free(ow)) return refusedSlide("A locked or tuned track joins the middle of this segment; it does not slide.", mode);

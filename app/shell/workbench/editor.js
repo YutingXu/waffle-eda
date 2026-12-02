@@ -1861,7 +1861,8 @@
   function clearHighlight(){const had=!!highlight;if(had)setHighlight("");return had;}
   const isRerouteTarget=it=>it&&(it.kind==="part"||it.kind==="via"||it.kind==="pad");
   // A pointer drag on one track segment (that track alone selected, not on an end vertex) slides it
-  // (WaffleRouter.slideSession) when Preferences › Routing › Dragging a track says Slide; Alt held as the drag starts takes the other.
+  // (WaffleRouter.slideSession); Alt held as the drag starts moves it rigidly. Slide is the default until a
+  // preference is declared (a stored "routing.dragTrack" of "move" swaps the two).
   function slideDrag(d){
     const it=d.item,pts=it?.points||[],r=6/view.scale();
     if(d.sticky||it?.kind!=="track"||selectedIds.size!==1||!selectedIds.has(it.id)||pts.length<2||pts.slice(0,1).concat(pts.slice(-1)).some(p=>Math.hypot(p[0]-d.origin[0],p[1]-d.origin[1])<=Math.max(r,(it.width||0)/2)))return false;

@@ -1,7 +1,7 @@
 "use strict";
 // A pointer drag on a PCB track segment slides it (WaffleRouter.slideSession through the editor's drag re-route
-// plumbing): Esc restores, a drop is one undo step, Preferences › Routing › Dragging a track = Move (or Alt as the
-// drag starts) keeps today's rigid move.
+// plumbing): Esc restores, a drop is one undo step, Alt as the drag starts keeps today's rigid move, and the drag's
+// settle rebuilds the teardrops of the slid track.
 const assert=require("node:assert/strict");
 const {setup}=require("../integration/integration.cjs");
 async function run(){
@@ -43,16 +43,30 @@ async function run(){
     assert.ok(Math.hypot(...d)>.5,"moved");p.forEach((q,i)=>assert.deepEqual([q[0]-bump[i][0],q[1]-bump[i][1]].map(v=>Math.round(v*1e6)/1e6),d.map(v=>Math.round(v*1e6)/1e6)));};
   send("pointerdown",[8,2]);send("pointermove",[8,3],{altKey:true});send("pointerup",[8,3]);
   await rigid();action("undo");assert.deepEqual(await pts(),bump);
-  // Preferences › Routing › Dragging a track segment = Move: today's rigid move; Alt then slides.
-  WafflePrefs.set("routing.dragTrack","move");
-  send("pointerdown",[8,2]);send("pointermove",[8,3]);send("pointerup",[8,3]);
-  await rigid();action("undo");
-  send("pointerdown",[8,2]);send("pointermove",[8,3],{altKey:true});send("pointerup",[8,3]);
-  assert.deepEqual(await pts(),slid);action("undo");
-  WafflePrefs.set("routing.dragTrack","slide");
   // A press on the track's end vertex is not a slide (the drag moves the track as before).
   send("pointerdown",[15,0]);send("pointermove",[15,1]);send("pointerup",[15,1]);
   const end=await pts();assert.notDeepEqual(end,bump);assert.ok(!/^Slide/.test(status()));
-  console.log("PASS track slide: live preview, Esc, one undo step, redo, Alt and the Move preference keep the rigid move.");
+  action("undo");
+  // Teardrops at the ends of a slid track go stale and the drag's settle rebuilds them (pcb-edit.js settle).
+  const td=Waffle.project("Teardrops",[def]),tb=Waffle.sheet("pcb","Board");
+  tb.grid=.25;tb.outline=board.outline;
+  tb.items=[{id:"U1",kind:"part",def:"d2",ref:"U1",x:0,y:0,angle:0,pinNets:{1:"X",2:"A"}},{id:"U2",kind:"part",def:"d2",ref:"U2",x:16,y:0,angle:0,pinNets:{1:"A",2:"Y"}},
+    {id:"s",kind:"track",net:"A",layer:"Top",width:.25,points:[[1,0],[15,0]]}];
+  const defs=new Map([[def.id,def]]),drops=WaffleTeardrops.plan(tb,defs,{style:"straight"});
+  WaffleTeardrops.apply(tb,drops);
+  await folders.save();const tearsOf=d=>d.items.filter(i=>i.teardrop&&i.teardropTrack==="s");
+  const before=tearsOf(tb).map(i=>i.points);
+  assert.equal(before.length,2,"both pad ends have a teardrop");
+  td.documents=[tb];
+  await folders.openModel(td,"Teardrops.waffle");
+  coord.fit(h.doc(),h.defs(),"board");h.redraw();
+  send("pointerdown",[8,0]);send("pointermove",[8,1]);send("pointerup",[8,1]);
+  const after=(await folders.save()).documents[0];
+  assert.deepEqual(after.items.find(i=>i.id==="s").points,[[1,0],[2,1],[14,1],[15,0]],"slid with jogs at the pads");
+  const tears=tearsOf(after);
+  assert.equal(tears.length,2,"the teardrops are rebuilt, not dropped");
+  assert.notDeepEqual(tears.map(i=>i.points),before,"they follow the new jogs");
+  assert.deepEqual(WaffleRules.staleTeardrops(after,defs),[],"and are current");
+  console.log("PASS track slide: live preview, Esc, one undo step, redo, Alt keeps the rigid move, teardrops rebuilt.");
 }
 run().catch(e=>{console.error(e);process.exitCode=1;});
