@@ -276,6 +276,7 @@ globalThis.WaffleKeymap = (() => {
     ["route-tabs","Add T tabs (tabbed routing)","Routing",{when:"pcb"}],
     ["route-tabs-trapezoid","Add trapezoid tabs (tabbed routing)","Routing",{when:"pcb"}],
     ["drag-reroute-toggle","Toggle re-route on component drag","Routing",{when:"pcb"}],
+    ["route-corridor","Toggle routing inside a room or closed shape","Routing",{when:"pcb",short:"Route in corridor"}],
     ["place-at-pointer","Place at cursor","Cursor"],["select-at-pointer","Select at cursor","Cursor"],
     ["cursor-left","Step cursor left","Cursor",nudge("cursor-step",[-1,0],1)],["cursor-right","Step cursor right","Cursor",nudge("cursor-step",[1,0],1)],
     ["cursor-up","Step cursor up","Cursor",nudge("cursor-step",[0,-1],1)],["cursor-down","Step cursor down","Cursor",nudge("cursor-step",[0,1],1)],

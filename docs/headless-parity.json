@@ -7204,6 +7204,25 @@
    "status": "interactive"
   },
   {
+   "action": "route-corridor",
+   "commands": [
+    "route-corridor"
+   ],
+   "labels": [
+    "Route in Corridor",
+    "Toggle routing inside a room or closed shape"
+   ],
+   "menus": [
+    "route"
+   ],
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "tool",
+   "target": "route_connection"
+  },
+  {
    "action": "route-diffpair",
    "commands": [
     "route-diffpair"
@@ -10737,10 +10756,10 @@
  ],
  "summary": {
   "command": 128,
-  "headless": 288,
+  "headless": 289,
   "interactive": 320,
   "missing": 0,
-  "tool": 160,
-  "total": 608
+  "tool": 161,
+  "total": 609
  }
 }

@@ -638,6 +638,19 @@ globalThis.WaffleRouter = (() => {
     if (W.cutouts) for (const ring of W.cutouts) if (inRingAt(x, y, ring)) return false;
     return !W.outline || inRingAt(x, y, W.outline);
   }
+  // Route corridor (begin/route o.corridor): a closed polygon the routed copper stays inside. Its
+  // edges are walls of the routed layer in the scene: zero-clearance keep-out capsules that belong to
+  // no owner (own -1, net KEEPOUT), so the route's clearance queries, walkaround and the grid search
+  // treat them like a keep-out, while shove() lets other nets' copper cross them.
+  function corridorRing(v) {
+    if (!Array.isArray(v) || !v.every(p => Array.isArray(p) && finite(p[0]) && finite(p[1]))) return null;
+    const ring = v.map(p => [p[0], p[1]]);
+    if (ring.length > 3 && dist(ring[0], ring[ring.length - 1]) < 1e-9) ring.pop();
+    return ring.length >= 3 ? ring : null;
+  }
+  const inCorridor = (ring, x, y) => !ring || inRingAt(x, y, ring);
+  const insideArea = (ctx, x, y) => insideOutline(ctx.W, x, y) && inCorridor(ctx.corridor, x, y);
+  function corridorWalls(W, ring, lo, hi) { W.scene.addLine([...ring, ring[0]], 0, lo, hi, KEEPOUT); }
 
   // Candidate features along a swept segment on layers lo..hi. Fills W.qb; returns the count.
   /** @param {"track"|"via"} [target] Routed object tested against object-specific keepout restrictions. */
@@ -681,7 +694,7 @@ globalThis.WaffleRouter = (() => {
       let kept = 0;
       for (let i = 0; i < m; i++) {
         const f = qb[i];
-        if (W.net[f] !== KEEPOUT || globalThis.Waffle.keepoutBlocks(W.owners[W.own[f]].item, target)) qb[kept++] = f;
+        if (W.net[f] !== KEEPOUT || W.own[f] < 0 || globalThis.Waffle.keepoutBlocks(W.owners[W.own[f]].item, target)) qb[kept++] = f;
       }
       m = kept;
     }
@@ -760,7 +773,7 @@ globalThis.WaffleRouter = (() => {
   // A context fixes the routed copper: layer, half width, net(s) and clearances.
   function makeContext(W, rules, o) {
     const ctx = {W, rules, layer:o.layer, li:layerIndex(o.layer), hw:o.hw, net:o.net, net2:o.net2 ?? -99, netName:o.netName || "", net2Name:o.net2Name,
-      dirs:o.dirs || 8, base:o.base || "45", exempt:new Set(), endExempt:new Set(), hulls:new Map(), deadline:Infinity, checks:0};
+      dirs:o.dirs || 8, base:o.base || "45", exempt:new Set(), endExempt:new Set(), hulls:new Map(), deadline:Infinity, checks:0, corridor:o.corridor || null};
     const N = W.netNames.length, clr = new Float64Array(N + NET0);
     const pair = (other, layer) => {
       let v = rules.clearance(ctx.netName, other, layer);
@@ -1082,7 +1095,7 @@ globalThis.WaffleRouter = (() => {
   function walkaround(ctx, a, b, bend, opt = {}) {
     ctx.endExempt.clear();
     const base = ctx.base, initial = connector(a, b, base, bend);
-    if (!insideOutline(ctx.W, b[0], b[1])) {
+    if (!insideArea(ctx, b[0], b[1])) {
       const t = truncate(ctx, initial, false);
       return {path:t.path, ok:false, status:"blocked"};
     }
@@ -1126,7 +1139,7 @@ globalThis.WaffleRouter = (() => {
     let path = best.path, ok = best.ok;
     if (opt.clamp && !ok && best.endInside && !opt._clamped && best.blocked >= 0 && now() < ctx.deadline) {
       const q = projectOutsideHull(ctxHull(ctx, best.blocked), b);
-      if (q && insideOutline(ctx.W, q[0], q[1])) {
+      if (q && insideArea(ctx, q[0], q[1])) {
         const cl = walkaround(ctx, a, q, bend, {...opt, _clamped:true, iterations:Math.min(iters, 24), budget:Math.min(opt.budget || 80, 32)});
         if (cl.path.length > 1 && cl.status !== "violation") {
           const trunc = truncate(ctx, path, false).path;
@@ -1238,7 +1251,7 @@ globalThis.WaffleRouter = (() => {
         const a = v[i - 1], b = v[i], m = candidates(W, a[0], a[1], b[0], b[1], reach, li, li), qb = W.qb;
         for (let j = 0; j < m; j++) {
           const f = qb[j], o = W.own[f], n = W.net[f];
-          if (o === self || n >= 0 && n === net) continue;
+          if (o === self || n >= 0 && n === net || o < 0 && n === KEEPOUT) continue;
           if (o >= 0) { const rec = W.owners[o]; if (rec.movable && !sc.mods.has(o) && !locked?.has(rec.id)) continue; }
           if (fdist(W, f, a[0], a[1], b[0], b[1]) < hw + clrOf(net, n) - TOL) return false;
         }
@@ -1344,12 +1357,13 @@ globalThis.WaffleRouter = (() => {
         const m = candidates(W, a[0], a[1], b[0], b[1], reach, P.lo, P.hi, P.pts.length === 1 ? "via" : "track"), qb = W.qb;
         for (let j = 0; j < m; j++) {
           const f = qb[j], o = W.own[f], n = W.net[f];
-          if (o === P.owner) continue;
+          if (o === P.owner && n !== KEEPOUT) continue;
           if (n >= 0 && (n === P.net || n === P.net2)) continue;
           if (o >= 0 && W.ostamp[o] === W.ostampV) continue;
           const req = P.hw + clrOf(P.net, n);
           if (fdist(W, f, a[0], a[1], b[0], b[1]) >= req - TOL) continue;
-          if (o < 0) { if (P.owner >= 0) return fail("route", -1); continue; }
+          // Corridor walls (own -1, KEEPOUT) stop the route but not the copper it shoves.
+          if (o < 0) { if (n === KEEPOUT ? P.owner < 0 : P.owner >= 0) return fail(n === KEEPOUT ? "corridor" : "route", -1); continue; }
           W.ostamp[o] = W.ostampV; hitOwners.push(o);
         }
       }
@@ -1602,6 +1616,9 @@ globalThis.WaffleRouter = (() => {
     if (layerIndex(layer) < 0) throw Error("Choose a copper layer to route on.");
     const start = [o.start[0], o.start[1]];
     if (!rules.allowsLayer(net, layer, start)) throw Error(layerDenial(layer));
+    const corridor = o.corridor == null ? null : corridorRing(o.corridor);
+    if (o.corridor != null && !corridor) throw Error("A route corridor needs a closed shape of at least three points.");
+    if (corridor && !inRingAt(start[0], start[1], corridor)) throw Error("This route starts outside the route corridor. Start inside it, or clear the corridor.");
     const corner0 = rules.corners(net);
     const corner = CORNERS.includes(o.corner) ? o.corner : corner0.style || "45";
     const widthOverride = finite(o.width), viaOverride = finite(o.viaStyle?.diameter);
@@ -1630,16 +1647,18 @@ globalThis.WaffleRouter = (() => {
       const leg = st.legs[st.legs.length - 1];
       if (!ctx || ctx.layer !== leg.layer || ctx.hw !== st.width / 2 || ctx.base !== baseCorner(st.corner) || ctx.epoch !== W.hullEpoch) {
         const keep = ctx && ctx.layer === leg.layer ? ctx.exempt : null;
-        ctx = makeContext(W, rules, {layer:leg.layer, hw:st.width / 2, net:netId, netName:net, base:baseCorner(st.corner), dirs:{"45":8, "90":4, any:16}[baseCorner(st.corner)]});
+        ctx = makeContext(W, rules, {layer:leg.layer, hw:st.width / 2, net:netId, netName:net, base:baseCorner(st.corner), dirs:{"45":8, "90":4, any:16}[baseCorner(st.corner)], corridor});
         ctx.epoch = W.hullEpoch;
         if (keep) ctx.exempt = keep;
       }
       return ctx;
     }
-    // Rebuilds the scene: committed shoves and the anchored route on every layer.
-    function restoreScene() {
+    // Rebuilds the scene: committed shoves and the anchored route on every layer, and the corridor's
+    // walls on `layer` (the layer being routed, or the leg being glossed).
+    function restoreScene(layer = st.legs[st.legs.length - 1].layer) {
       const sc = W.scene; sc.reset();
       for (const [o, g] of st.base) sc.set(o, g);
+      if (corridor) { const li = layerIndex(layer); corridorWalls(W, corridor, li, li); }
     }
     const legEnd = () => { const l = st.legs[st.legs.length - 1]; return l.points[l.points.length - 1]; };
     // A layer change or via that does not fit leaves the session exactly as it was.
@@ -1668,7 +1687,7 @@ globalThis.WaffleRouter = (() => {
       if (!(w > 0 && w < st.width - 1e-9)) return null;
       const key = c.layer + "|" + w + "|" + c.base;
       let nc = st.necks.get(key);
-      if (!nc || nc.epoch !== W.hullEpoch) { nc = makeContext(W, rules, {layer:c.layer, hw:w / 2, net:netId, netName:net, base:c.base, dirs:c.dirs}); nc.epoch = W.hullEpoch; st.necks.set(key, nc); }
+      if (!nc || nc.epoch !== W.hullEpoch) { nc = makeContext(W, rules, {layer:c.layer, hw:w / 2, net:netId, netName:net, base:c.base, dirs:c.dirs, corridor}); nc.epoch = W.hullEpoch; st.necks.set(key, nc); }
       nc.exempt = new Set(); nc.deadline = Math.max(c.deadline, now() + 1); nc.checks = 0;
       const r = walkaround(nc, e, p, st.bend, {budget:24});
       const q = r.path[r.path.length - 1];
@@ -1689,7 +1708,7 @@ globalThis.WaffleRouter = (() => {
       if (!(w > 0 && w < st.width - 1e-9)) return null;
       const key = c.layer + "|" + w + "|" + c.base;
       let nc = st.necks.get(key);
-      if (!nc || nc.epoch !== W.hullEpoch) { nc = makeContext(W, rules, {layer:c.layer, hw:w / 2, net:netId, netName:net, base:c.base, dirs:c.dirs}); nc.epoch = W.hullEpoch; st.necks.set(key, nc); }
+      if (!nc || nc.epoch !== W.hullEpoch) { nc = makeContext(W, rules, {layer:c.layer, hw:w / 2, net:netId, netName:net, base:c.base, dirs:c.dirs, corridor}); nc.epoch = W.hullEpoch; st.necks.set(key, nc); }
       nc.exempt = new Set(); nc.deadline = Math.max(c.deadline, now() + 1); nc.checks = 0;
       if (segmentHit(nc, a[0], a[1], a[0], a[1], true) >= 0) return null;
       const nr = walkaround(nc, a, p, st.bend, {budget:24, iterations:24, lockBend:st.bendLockedAt === a});
@@ -1831,7 +1850,7 @@ globalThis.WaffleRouter = (() => {
         pushed:pushedItems, hidden, status:r ? r.status : "ok", reached:!!(r && r.reached), end:r && r.neck ? r.neck.path[r.neck.path.length - 1] : head[head.length - 1],
         length:length + startNeckLength + headLength + neckLength, headLength:startNeckLength + headLength + neckLength, neck:r && (r.neck?.width ?? r.startNeck?.width) || null, mode:st.mode, modeName:MODE_NAMES[st.mode], corner:st.corner, cornerName:CORNER_NAMES[st.corner],
         layer:leg.layer, width:st.width, via:{...st.via}, ms:r ? r.ms : 0,
-        halo:{points:haloPts, width:st.width + 2 * clr, layer:leg.layer}, boundaries:[]};
+        halo:{points:haloPts, width:st.width + 2 * clr, layer:leg.layer}, boundaries:[], ...corridor ? {corridor:true} : {}};
       if (st.halos && st.cursor) out.boundaries = boundaries(c, out.end, Math.max(1.5, 8 * c.hw));
       return out;
     }
@@ -2010,7 +2029,7 @@ globalThis.WaffleRouter = (() => {
         let path = r.status === "ok" && Math.hypot(r.path[r.path.length - 1][0] - target[0], r.path[r.path.length - 1][1] - target[1]) < 1e-6 ? r.path : null;
         if (!path || pathLength(path) > 1.25 * dist(from, target) + 2) {
           restoreScene();
-          const g = gridRoute(W, rules, {net, from, to:target, layers:[leg.layer], width:st.width, corner:st.corner, keepScene:true, budgetMs:opt.budgetMs || 150});
+          const g = gridRoute(W, rules, {net, from, to:target, layers:[leg.layer], width:st.width, corner:st.corner, keepScene:true, budgetMs:opt.budgetMs || 150, corridor});
           if (g.ok && g.legs.length === 1 && (!path || pathLength(g.legs[0].points) < pathLength(path))) path = g.legs[0].points;
         }
         if (!path) { st.last = null; return {ok:false, message:"No route to the target on " + leg.layer + "."}; }
@@ -2043,7 +2062,7 @@ globalThis.WaffleRouter = (() => {
           if (effort !== "off" && !hasArc(st.corner)) {
             const gctx = makeContext(W, rules, {layer:l.layer, hw:l.width / 2, net:netId, netName:net, base:baseCorner(st.corner), dirs:8});
             gctx.deadline = now() + 20;
-            restoreScene();
+            restoreScene(l.layer);
             const style = isOctilinear(pts) ? (baseCorner(st.corner) === "90" && isOrthogonal(pts) ? "90" : "45") : "any";
             if (effort === "strong") {
               pts = optimize(gctx, pts, style, 300, st.bend);
@@ -2374,7 +2393,15 @@ globalThis.WaffleRouter = (() => {
 
   function gridRoute(W, rules, o) {
     const span = globalThis.WaffleDiagnostics?.performance?.begin("routing", "build");
-    return span ? span.run(searchGrid, W, rules, o) : searchGrid(W, rules, o);
+    // A corridor: cells outside it are blocked (searchGrid) and its edges are walls on every searched
+    // layer, added here unless the caller's scene already holds them (keepScene) and dropped after.
+    const corridor = o.corridor == null ? null : corridorRing(o.corridor);
+    if (o.corridor != null && (!corridor || !inRingAt(o.from[0], o.from[1], corridor) || !inRingAt(o.to[0], o.to[1], corridor))) return {ok:false, status:corridor ? "outside the corridor" : "invalid corridor"};
+    if (corridor) o = {...o, corridor};
+    const walls = corridor && !o.keepScene;
+    if (walls) { W.scene.reset(); for (const l of o.layers) { const li = layerIndex(l); corridorWalls(W, corridor, li, li); } o = {...o, keepScene:true}; }
+    try { return span ? span.run(searchGrid, W, rules, o) : searchGrid(W, rules, o); }
+    finally { if (walls) W.scene.reset(); }
   }
   function searchGrid(W, rules, o) {
     if (!o.keepScene) W.scene.reset();
@@ -2409,7 +2436,7 @@ globalThis.WaffleRouter = (() => {
       }
     }
     for (let l = 0; l < L; l++) raster(ctxs[l], layerIndex(layers[l]), 0, blocked, l * N);
-    for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) if (!insideOutline(W, x0 + x * pitch, y0 + y * pitch)) for (let l = 0; l < L; l++) blocked[l * N + y * nx + x] = 1;
+    for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) if (!insideOutline(W, x0 + x * pitch, y0 + y * pitch) || !inCorridor(o.corridor, x0 + x * pitch, y0 + y * pitch)) for (let l = 0; l < L; l++) blocked[l * N + y * nx + x] = 1;
     let viaBlocked = null;
     if (L > 1 && via.legal) {
       viaBlocked = new Uint8Array(N);
