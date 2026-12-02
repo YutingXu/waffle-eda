@@ -920,8 +920,8 @@ globalThis.WaffleLazy = (() => {
       ["design", "dynamic-connector-pins", "Dynamic Connector Pins…", {after: "symbol-editor", scope: "schematic"}]],
     WaffleVariants: [["project", "variants", "Variants…", {after: "compare"}]],
     WaffleInsightsUI: [["tools", "insights-panel", "List Design Insights", {after: "drc-prev"}], ["tools", "insights-next", "Next Insight", {after: "insights-panel"}],
-      ["tools", "insights-prev", "Previous Insight", {after: "insights-next"}], ["view", "insights-markers", "Design Insights", {after: "minimap", checkable: true}]],
-    WaffleDRCView: [["tools", "drc-online", "Online DRC", {after: "drc", checkable: true, scope: "pcb"}], ["tools", "drc-clear", "Clear DRC Markers", {after: "drc-online"}],
+      ["tools", "insights-prev", "Previous Insight", {after: "insights-next"}], ["view", "insights-markers", "Design Insights", {after: "minimap", checkable: true, checked: true}]],
+    WaffleDRCView: [["tools", "drc-online", "Online DRC", {after: "drc", checkable: true, checked: true, scope: "pcb"}], ["tools", "drc-clear", "Clear DRC Markers", {after: "drc-online"}],
       ["tools", "drc-waivers", "DRC Waivers…", {after: "drc-clear", scope: "pcb"}], ["tools", "drc-next", "Next Violation", {after: "drc-waivers", scope: "pcb"}],
       ["tools", "drc-prev", "Previous Violation", {after: "drc-next", scope: "pcb"}]],
     WafflePalette: [["edit", "goto-object", "Jump to Object…", {after: "select-all"}],
@@ -929,7 +929,7 @@ globalThis.WaffleLazy = (() => {
     WaffleMultichannel: [["project", "multichannel", "Multichannel…", {after: "blocks"}], ["design", "mc-sync", "Update Board from Channels", {separator: true}],
       ["design", "room-replicate", "Rooms: Copy Room Formats…", {after: "mc-sync", scope: "pcb"}]],
     WaffleRooms: [["design", "room-move", "Rooms: Move Room", {scope: "pcb"}], ["design", "rooms-fit", "Rooms: Fit Rooms to Components", {after: "room-move", scope: "pcb"}],
-      ["design", "rooms-lock", "Rooms: Lock / Unlock Rooms", {after: "rooms-fit", scope: "pcb"}], ["design", "rooms-show", "Rooms: Show Rooms", {after: "rooms-lock", scope: "pcb", checkable: true}],
+      ["design", "rooms-lock", "Rooms: Lock / Unlock Rooms", {after: "rooms-fit", scope: "pcb"}], ["design", "rooms-show", "Rooms: Show Rooms", {after: "rooms-lock", scope: "pcb", checkable: true, checked: true}],
       ["design", "room-delete", "Rooms: Delete Room", {after: "rooms-show", scope: "pcb"}]]
   };
   function stubCommands() {

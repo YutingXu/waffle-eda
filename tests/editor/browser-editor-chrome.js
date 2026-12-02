@@ -553,6 +553,105 @@ async function menuScopeRefresh(page) {
   await added.evaluate(node=>node.remove());
 }
 
+async function menuCheckboxes(browser,url) {
+  const page = await browser.newPage({viewport:{width:1440,height:900},colorScheme:"light",reducedMotion:"reduce"});
+  const errors = [];
+  page.setDefaultTimeout(10000);
+  page.on("pageerror", error=>errors.push(error.message));
+  page.on("console", message=>{if (message.type()==="error") errors.push(message.text());});
+  try {
+    await page.goto(url);
+    await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
+    await page.waitForFunction(()=>WaffleNavHost.doc()?.kind==="pcb");
+    const cold = await page.evaluate(()=>{
+      const items = [...document.querySelectorAll(".menubar .menu-items [data-checkable]")];
+      return {
+        syncChecks: typeof WaffleNavHost.syncChecks === "function",
+        count: items.length,
+        badRole: items.filter(n=>n.getAttribute("role")!=="menuitemcheckbox").map(n=>n.dataset.action),
+        badChecked: items.filter(n=>!["true","false"].includes(n.getAttribute("aria-checked"))).map(n=>n.dataset.action),
+        badLabel: items.filter(n=>/\((?:on|off)\)$/.test(n.getAttribute("aria-label")||"")).map(n=>[n.dataset.action,n.getAttribute("aria-label")]),
+        badAria: items.filter(n=>n.hasAttribute("aria-pressed")||n.hasAttribute("aria-expanded")).map(n=>n.dataset.action),
+        unloaded: {
+          nets: !globalThis.WaffleNetsPanel,
+          drcMarkers: !globalThis.WaffleDRCMarkers,
+          timing: !globalThis.WaffleTimingVision,
+          gerber: !globalThis.WaffleGerberOverlay
+        }
+      };
+    });
+    assert.equal(cold.syncChecks, true, "WaffleNavHost exposes syncChecks");
+    assert.ok(cold.count >= 40, "expected all static and stubbed checkable menu items on cold start");
+    assert.deepEqual(cold.badRole, [], "every checkable menu item has role=menuitemcheckbox on cold start");
+    assert.deepEqual(cold.badChecked, [], "every checkable menu item has aria-checked true/false on cold start");
+    assert.deepEqual(cold.badLabel, [], "checkable menu items do not append (on)/(off) to aria-label");
+    assert.deepEqual(cold.badAria, [], "checkable menu items do not carry stray aria-pressed or aria-expanded");
+    assert.deepEqual(cold.unloaded, {nets:true,drcMarkers:true,timing:true,gerber:true}, "overlay modules start unloaded");
+
+    const openOverlays = async () => {
+      const view = page.locator('.menubar .work-menu[data-menu="view"]');
+      await view.locator(":scope > summary").click();
+      await page.locator("#sub-view-overlays > .submenu-trigger").hover();
+      const list = page.locator("#sub-view-overlays > .submenu-items");
+      await list.waitFor({state:"visible"});
+      return list;
+    };
+    const readItem = action => page.evaluate(action=>{
+      const n = document.querySelector(`#sub-view-overlays [data-action="${action}"]`);
+      return {
+        role: n.getAttribute("role"),
+        ariaChecked: n.getAttribute("aria-checked"),
+        dataChecked: n.getAttribute("data-checked"),
+        ariaLabel: n.getAttribute("aria-label"),
+        checkmark: getComputedStyle(n, "::before").content.includes("✓")
+      };
+    }, action);
+    const verifyToggle = async (action, firstExpected, secondExpected) => {
+      const list = await openOverlays();
+      const before = await readItem(action);
+      assert.equal(before.role, "menuitemcheckbox", action + " role before toggle");
+      assert.equal(before.ariaChecked, secondExpected, action + " cold aria-checked");
+      assert.equal(before.checkmark, secondExpected === "true", action + " cold checkmark");
+      await list.locator(`[data-action="${action}"]`).click();
+      await page.waitForFunction(({action, want})=>{
+        const n = document.querySelector(`#sub-view-overlays [data-action="${action}"]`);
+        return n?.getAttribute("aria-checked") === want && n?.getAttribute("data-checked") === want;
+      }, {action, want:firstExpected});
+      const list2 = await openOverlays();
+      const afterFirst = await readItem(action);
+      assert.deepEqual(afterFirst, {role:"menuitemcheckbox",ariaChecked:firstExpected,dataChecked:firstExpected,ariaLabel:null,checkmark:firstExpected==="true"},
+        action + " state after first lazy toggle");
+      await list2.locator(`[data-action="${action}"]`).click();
+      await page.waitForFunction(({action, want})=>{
+        const n = document.querySelector(`#sub-view-overlays [data-action="${action}"]`);
+        return n?.getAttribute("aria-checked") === want && n?.getAttribute("data-checked") === want;
+      }, {action, want:secondExpected});
+      await openOverlays();
+      const afterSecond = await readItem(action);
+      assert.deepEqual(afterSecond, {role:"menuitemcheckbox",ariaChecked:secondExpected,dataChecked:secondExpected,ariaLabel:null,checkmark:secondExpected==="true"},
+        action + " state after second toggle");
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Escape");
+    };
+
+    await verifyToggle("net-colours", "false", "true");
+    await verifyToggle("drc-markers", "false", "true");
+    await verifyToggle("timing-vision", "true", "false");
+    const liveItem = await page.evaluate(()=>{
+      const n = document.querySelector('#sub-view-overlays [data-action="timing-vision-live"]');
+      return n ? [n.getAttribute("role"), n.getAttribute("aria-checked"), n.getAttribute("data-checked"), n.getAttribute("aria-label")] : null;
+    });
+    assert.deepEqual(liveItem, ["menuitemcheckbox", "true", "true", null], "dynamically added checkable overlay item exposes checkbox ARIA state");
+    await verifyToggle("gerber-overlay", "true", "false");
+
+    // Verify syncChecks keeps aria-checked and data-checked aligned without drift.
+    await verifyToggle("unrouted", "false", "true");
+    assert.deepEqual(errors, [], "no page errors during checkable menu verification");
+  } finally {
+    await page.close();
+  }
+}
+
 async function preferences(page,touch) {
   const file = page.locator('.menubar .work-menu[data-menu="file"]');
   const action = touch ? "tap" : "click";
@@ -790,6 +889,7 @@ module.exports = async function editorChrome(browser,{report} = {}) {
       }
     }
   }
+  await menuCheckboxes(browser,url);
   if (report) await fs.writeFile(report,JSON.stringify({results,failures},null,2)+"\n");
   assert.equal(failures.length,0,failures.slice(0,25).join("\n"));
   console.log("PASS editor chrome in both themes and on touch for schematic and PCB at 1440×900 and 1280×800");
