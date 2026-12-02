@@ -576,9 +576,9 @@ globalThis.WaffleEagleImport = (() => {
       if (n && !spelled.has(n.toUpperCase())) spelled.set(n.toUpperCase(), n);
     // Eagle connects by pin reference, not by where things lie, so a wire (or supply) of another net can
     // touch an unwired power pin without joining it. Here that contact would join the two nets, so such a pin
-    // gets no join and the report names it. Shared pins are joined once per place: a power gate sits
+    // gets no join and the report names it. Shared pins are handled once per place: a power gate sits
     // on a gate of its part, and both name the same pins there.
-    const named = new Map(), joined = new Set();
+    const named = new Map(), seen = new Set();
     const touches = (doc, at, net) => {
       if (!named.has(doc)) named.set(doc, doc.items.flatMap(i => i.kind === "wire" && i.net && i.points.length > 1 ? i.points.slice(1).map((b, k) => [i.points[k], b, i.net]) :
         i.kind === "power" ? [[[i.x, i.y], [i.x, i.y], i.text]] : []));
@@ -587,14 +587,14 @@ globalThis.WaffleEagleImport = (() => {
     for (const {doc, inst, pin, at, net: label} of implicit) {
       if (!label) continue;
       const net = spelled.get(label.toUpperCase()) ?? label, place = doc.id + "\u001f" + A.pointKey(at) + "\u001f" + net;
-      if (joined.has(place)) continue;
+      if (seen.has(place)) continue;
+      seen.add(place);
       const other = touches(doc, at, net);
       if (other) {
         evidence?.use(inst, null, "Power pin " + pin + " is on no net, so Eagle joins it to " + net + ", but net " + other + " touches it there; the join would merge the two nets, so it is left out; review the connection.");
         notes.add("Unwired power pins that another net touches are not joined; the Import Report lists them for review");
         continue;
       }
-      joined.add(place);
       doc.items.push({id: A.id(), kind: "wire", points: [at, at.slice()], net, implicitNet: true});
       named.get(doc).push([at, at, net]);
       evidence?.produced(inst, doc, doc.items.length - 1);

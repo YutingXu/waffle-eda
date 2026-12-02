@@ -315,6 +315,38 @@ const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q
   console.log("PASS Eagle power pins: a pin touched by another net's wire is not joined and is reported; shared power pins join on every gate");
 }
 
+// An overlapped shared power pin (where power gate P sits on gate A) produces a single review row, not one per instance.
+{
+  const sch = `<?xml version="1.0"?><eagle version="9.6.2"><drawing><schematic><libraries><library name="L">
+    <packages><package name="DIP14">${[1, 2, 3, 4, 5, 6, 7, 14].map(n => `<pad name="${n}" x="${n}" y="0" drill="0.8"/>`).join("")}</package></packages>
+    <symbols>
+      <symbol name="NAND"><pin name="I1" x="-7.62" y="2.54" length="short" direction="in"/><pin name="I2" x="-7.62" y="-2.54" length="short" direction="in"/><pin name="O" x="7.62" y="0" length="short" direction="out" rot="R180"/></symbol>
+      <symbol name="PWRN"><pin name="VCC" x="0" y="7.62" length="short" direction="pwr" rot="R270"/><pin name="GND" x="0" y="-7.62" length="short" direction="pwr" rot="R90"/></symbol>
+    </symbols>
+    <devicesets>
+      <deviceset name="7400" prefix="IC"><gates><gate name="A" symbol="NAND" x="0" y="0"/><gate name="B" symbol="NAND" x="0" y="0"/><gate name="P" symbol="PWRN" x="0" y="0" addlevel="request"/></gates>
+        <devices><device name="N" package="DIP14"><connects><connect gate="A" pin="I1" pad="1"/><connect gate="A" pin="I2" pad="2"/><connect gate="A" pin="O" pad="3"/><connect gate="B" pin="I1" pad="4"/>
+          <connect gate="B" pin="I2" pad="5"/><connect gate="B" pin="O" pad="6"/><connect gate="P" pin="GND" pad="7"/><connect gate="P" pin="VCC" pad="14"/></connects></device></devices></deviceset>
+    </devicesets></library></libraries>
+    <parts><part name="IC1" library="L" deviceset="7400" device="N"/></parts>
+    <sheets><sheet><instances>
+      <instance part="IC1" gate="A" x="50.8" y="50.8"/><instance part="IC1" gate="P" x="50.8" y="50.8"/><instance part="IC1" gate="B" x="101.6" y="50.8"/>
+    </instances>
+      <nets><net name="BUS_A"><segment><wire x1="40.64" y1="58.42" x2="50.8" y2="58.42" width="0.1524" layer="91"/></segment></net></nets>
+    </sheet></sheets></schematic></drawing></eagle>`;
+  const rows = [];
+  const [r] = I.readSet([{name: "shared-power-overlap.sch", bytes: enc.encode(sch)}], {fidelity: {add: (kind, status, source, reason) => rows.push({kind, status, source, reason})}});
+  const [s] = r.documents, defs = new Map(r.library.map(d => [d.id, d])), c = A.connectivity(s, defs);
+  const touched = rows.filter(x => x.kind === "instance" && /touches/.test(x.reason || ""));
+  assert.equal(touched.length, 1, "an overlapped shared power pin emits one review row, not one for gate A and one for gate P");
+  assert.match(touched[0].reason, /Power pin VCC is on no net, so Eagle joins it to VCC, but net BUS_A touches it there/);
+  assert.ok(!s.items.some(i => i.implicitNet && i.net === "VCC" && nearP(i.points[0], [50.8, -58.42])), "overlapped shared VCC pin gets no implicit join");
+  const joins = s.items.filter(i => i.implicitNet);
+  assert.equal(joins.length, 3, "gate A GND and gate B VCC/GND still join");
+  assert.ok(!c.nets.some(n => n.conflict), "BUS_A is not merged into VCC");
+  console.log("PASS Eagle shared power pin overlap: single review row emitted");
+}
+
 assert.throws(() => I.read("lib.lbr", enc.encode('<?xml version="1.0"?><eagle><drawing><library/></drawing></eagle>')), /No supported documents/);
 const sampleLbr = I.read("sample.lbr", enc.encode('<?xml version="1.0"?><eagle><drawing><library><packages><package name="P1"><smd name="1" x="0" y="0" dx="1" dy="1" layer="1"/></package></packages><symbols><symbol name="S1"><pin name="A" x="0" y="0" length="short"/></symbol></symbols><devicesets><deviceset name="DEV1" prefix="U"><gates><gate name="G$1" symbol="S1" x="0" y="0"/></gates><devices><device name="" package="P1"><connects><connect gate="G$1" pin="A" pad="1"/></connects></device></devices></deviceset></devicesets></library></drawing></eagle>'));
 assert.equal(sampleLbr.library.length, 1);

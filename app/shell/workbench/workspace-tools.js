@@ -304,7 +304,7 @@ globalThis.WaffleIntelUI = (() => {
   // The Links section joins the Properties inspector after each rebuild while the flag is on.
   // At cold start with no selection, a collapsed disclosure stands in so the Links stack loads
   // only when the user expands it or selects an object.
-  let inspectorObserver = null, linksOpen = false;
+  let inspectorObserver = null, linksOpen = null;
   function inspectorWatch() {
     inspectorObserver?.disconnect(); inspectorObserver = null;
     const inspector = D.getElementById("inspector");
@@ -313,8 +313,10 @@ globalThis.WaffleIntelUI = (() => {
       // An inspector the editor has not built (a closed dock, or before the first native paint) stays empty.
       if (!enabled("links") || !inspector.childElementCount || inspector.querySelector(":scope > .intel-links")) return;
       const hasSelection = (host()?.selection?.()?.length ?? 0) > 0;
-      if (G.WaffleLinksUI || linksOpen || hasSelection) {
-        view("links").then(ui => ui.inspect(inspector)).catch(error => G.console?.warn?.(error));
+      if (G.WaffleLinksUI || linksOpen === true || hasSelection) {
+        const open = linksOpen === false ? false : undefined;
+        linksOpen = null;
+        view("links").then(ui => ui.inspect(inspector, open == null ? undefined : {open})).catch(error => G.console?.warn?.(error));
         return;
       }
       const details = D.createElement("details"), summary = D.createElement("summary"),
@@ -333,8 +335,8 @@ globalThis.WaffleIntelUI = (() => {
         body.setAttribute("aria-busy", "true");
         view("links").then(ui => {
           body.removeAttribute("aria-busy");
-          // Collapsed again while loading: the stand-in stays, and the next expand mounts the section.
-          if (details.isConnected && details.open) ui.inspect(inspector, {open:true});
+          // Mount in the stand-in's current state so collapsing while loading stays collapsed across rebuilds.
+          if (details.isConnected) { linksOpen = null; return ui.inspect(inspector, {open:details.open}); }
         }).catch(error => {
           body.removeAttribute("aria-busy");
           G.console?.warn?.(error);

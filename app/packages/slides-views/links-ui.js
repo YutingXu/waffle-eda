@@ -43,7 +43,7 @@ globalThis.WaffleLinksUI = (() => {
   let closed = false;
   async function inspect(inspector, {open} = {}) {
     if (!U.enabled("links")) return;
-    if (open === true) closed = false;
+    if (typeof open === "boolean") closed = !open;
     const h = host(), project = h.project(), selection = h.selection();
     const subject = selection.length === 1 ? selection[0] : null;
     const token = ++version;
@@ -58,17 +58,20 @@ globalThis.WaffleLinksUI = (() => {
       if (populated) return;
       populated = true;
       body.setAttribute("aria-busy", "true");
-      if (!G.WaffleLinksDesktop) await G.WaffleLazy.need("WaffleLinksDesktop");
-      if (selection.length > 1) return done(K.empty({text:"Select one object to see its links."}));
-      if (!id(project.id)) return done(K.empty({text:"Save the project to give its objects link addresses."}));
-      if (subject && !id(subject)) return done(K.empty({text:"This object has no saved identity yet. It gets one when the project is saved."}));
       try {
+        if (!G.WaffleLinksDesktop) await G.WaffleLazy.need("WaffleLinksDesktop");
+        if (selection.length > 1) return done(K.empty({text:"Select one object to see its links."}));
+        if (!id(project.id)) return done(K.empty({text:"Save the project to give its objects link addresses."}));
+        if (subject && !id(subject)) return done(K.empty({text:"This object has no saved identity yet. It gets one when the project is saved."}));
         if (subject) {
           const actions = [K.button("Copy link", {variant:"quiet", size:"sm", run:() => apply("copy-link", {objectId:subject}).catch(error => h.info(error.message))}),
             K.iconButton("plus", "Add link from this object…", {run:() => addLink(subject)})];
           done(await outgoing(project, subject, actions), await incoming(project, subject));
         } else done(await projectLinks(project));
-      } catch (error) { done(K.notice({tone:"danger", text:error.message})); }
+      } catch (error) {
+        populated = false;
+        done(K.notice({tone:"danger", text:error?.message ?? String(error)}));
+      }
     };
     details.addEventListener("toggle", () => {
       if (!details.isConnected) return;

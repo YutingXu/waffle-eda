@@ -687,23 +687,30 @@ globalThis.WaffleEagleExport = (() => {
     // comparing the net name with the pin name as they are written, less the pin's @n suffix, which EAGLE
     // neither shows nor joins on (import-eagle.js pinLabel); EAGLE ignores their case.
     const graphs = new Map(docs.map(doc=>[doc,WaffleERC.graph(doc,defs)]));
-    const partGroups = new Map();
+    const matches = new Map(), partSlots = new Map(), slotOf = new Map();
     for (const doc of docs) for (const item of doc.items) {
       if (item.kind !== "part") continue;
       const def = defs.get(item.def);
       if (!def?.symbol) continue;
-      const value = item.value ?? def.value ?? "", k = JSON.stringify([def.id,item.ref,value,!!item.alt]);
-      if (!partGroups.has(k)) partGroups.set(k,[]);
-      partGroups.get(k).push({doc,item,unit:item.unit || item.part || 1});
+      const match = packageFor(item,def,doc), unit = item.unit || item.part || 1;
+      matches.set(item,match);
+      if (!Number.isInteger(unit) || unit < 1 || unit > Math.max(1,def.symbol.parts || 1)) continue;
+      const value = item.value ?? def.value ?? "", k = JSON.stringify([def.id,match?.package?.name || "",item.ref,value,!!item.alt]);
+      const slots = partSlots.get(k) || [];
+      let slot = slots.find(s=>!s.units.has(unit));
+      if (!slot) { slot = {units:new Set(),items:[]}; slots.push(slot); partSlots.set(k,slots); }
+      slot.units.add(unit);
+      slot.items.push({doc,item,unit});
+      slotOf.set(item,slot);
     }
     const passiveFor = (item,def,pkg) => {
-      const value = item.value ?? def.value ?? "", group = partGroups.get(JSON.stringify([def.id,item.ref,value,!!item.alt])) || [];
+      const group = slotOf.get(item)?.items || [];
       const {units,shared} = layout(def,pkg,!!item.alt), out = new Set();
       const written = [...units.flatMap(view=>view.groups.map(g=>[g,false])),...shared.map(g=>[g,true])];
       for (const [{members,name},common] of written) for (const pin of members) {
         if (pin.electrical !== 7) continue;
         const placed = group.filter(g=>!pin.part || pin.part === g.unit);
-        if (!placed.length) continue;
+        if (!placed.length) { out.add(pin); continue; }
         // A pin reference is written only on a net the graph keeps, under that net's name.
         const nets = placed.map(g=>graphs.get(g.doc).byPin.get(g.item.id+"/"+pin.number));
         const on = net => net != null && net.toUpperCase() === name.replace(/@\d+$/,"").toUpperCase();
@@ -716,7 +723,8 @@ globalThis.WaffleEagleExport = (() => {
       if (item.kind !== "part") continue;
       const def = defs.get(item.def);
       if (!def?.symbol) {say(sink,doc,item,"dropped","The component has no schematic symbol geometry.");continue;}
-      const match = packageFor(item,def,doc), unit = item.unit || item.part || 1;
+      const match = matches.get(item), unit = item.unit || item.part || 1;
+      if (!slotOf.has(item)) {say(sink,doc,item,"dropped","The placed gate does not exist in its library definition.");continue;}
       const passive = passiveFor(item,def,match?.package);
       const value = item.value ?? def.value ?? "", chosen = device(def,match?.package,doc,!!item.alt,passive);
       const pins = chosen.pinMaps.get(unit);

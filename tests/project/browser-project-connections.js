@@ -211,7 +211,9 @@ module.exports = async function projectConnections(browser) {
       await keyed.keyboard.press("Enter");
       assert.equal(await keyed.evaluate(() => document.querySelector("#inspector .intel-links").open), false);
     } finally {await keyed.close();}
-    // Collapsing the stand-in before the Links stack arrives leaves it collapsed and not busy.
+    // Collapsing the stand-in before the Links stack arrives leaves it collapsed across inspector rebuilds
+    // with WaffleLinksDesktop unloaded; a WaffleLinksDesktop load failure clears aria-busy, renders a
+    // danger notice without an unhandled rejection, and allows retry on re-expand.
     const raced = await fresh();
     try {
       await raced.waitForFunction(() => document.activeElement?.id === "canvas");
@@ -224,8 +226,45 @@ module.exports = async function projectConnections(browser) {
         await WaffleIntelUI.view("links");
         await new Promise(resolve => setTimeout(resolve, 100));
         const section = document.querySelector("#inspector .intel-links");
-        return {cold, open:section.open, busy:!!section.querySelector("[aria-busy]")};
-      }), {cold:true, open:false, busy:false});
+        return {cold, open:section.open, busy:!!section.querySelector("[aria-busy]"), desktop:!!globalThis.WaffleLinksDesktop};
+      }), {cold:true, open:false, busy:false, desktop:false});
+      // Rebuilding the inspector with no selection (switching document tabs) keeps Links collapsed and unloaded.
+      await raced.locator('#document-tabs [data-kind="pcb"]').click();
+      await raced.locator("#inspector .intel-links").waitFor();
+      assert.deepEqual(await raced.evaluate(async () => {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        const section = document.querySelector("#inspector .intel-links");
+        return {open:section.open, busy:!!section.querySelector("[aria-busy]"), desktop:!!globalThis.WaffleLinksDesktop};
+      }), {open:false, busy:false, desktop:false});
+      // If WaffleLinksDesktop fails to load on expand, aria-busy clears, a danger notice appears, and re-expanding retries.
+      await raced.evaluate(() => {
+        const realLazy = globalThis.WaffleLazy;
+        let failed = false;
+        globalThis.WaffleLazy = {...realLazy, need(name) {
+          if (name === "WaffleLinksDesktop" && !failed) {
+            failed = true;
+            globalThis.WaffleLazy = realLazy;
+            return Promise.reject(Error("Links desktop unavailable"));
+          }
+          return realLazy.need(name);
+        }};
+      });
+      const summary = raced.locator("#inspector .intel-links > summary");
+      await summary.click();
+      await raced.locator('#inspector .intel-links .ui-notice[data-tone="danger"]', {hasText:"Links desktop unavailable"}).waitFor();
+      assert.deepEqual(await raced.evaluate(() => {
+        const section = document.querySelector("#inspector .intel-links");
+        return {open:section.open, busy:!!section.querySelector("[aria-busy]"), desktop:!!globalThis.WaffleLinksDesktop};
+      }), {open:true, busy:false, desktop:false});
+      // Collapse and re-expand to retry loading WaffleLinksDesktop.
+      await summary.click();
+      await raced.waitForFunction(() => !document.querySelector("#inspector .intel-links")?.open);
+      await summary.click();
+      await raced.waitForFunction(() => {
+        const section = document.querySelector("#inspector .intel-links");
+        return !!globalThis.WaffleLinksDesktop && !!section?.open && !section.querySelector("[aria-busy]") && !section.querySelector(".ui-notice");
+      });
+      assert.ok(await raced.locator("#inspector .intel-links .ui-empty, #inspector .intel-links .ui-section").count() > 0);
     } finally {await raced.close();}
     const imported = await fresh();
     let workingCopy, sheetId;

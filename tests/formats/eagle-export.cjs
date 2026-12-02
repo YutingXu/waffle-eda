@@ -483,5 +483,83 @@ assert.deepEqual(padExport.rows.filter(row=>row.kind === "pad").map(row=>[row.so
   const bare = build({...structuredClone(reg),id:"bare",footprint:null},[["u1","1","VCC"],["u2","1","1"]]);
   assert.equal(bare.dirsOf("U1")["1"],"pas","a pin written under its number is matched against that number");
   assert.equal(bare.dirsOf("U2")["1"],"pwr","a pin written under its number stays pwr on the net of that number");
+
+  // Unplaced gate with power pins: only gate 1 is placed, so gate 2's VCC/GND are disconnected in Waffle
+  // and must be demoted to passive so EAGLE does not join them to global nets.
+  {
+    const p = A.project("EagleUnplacedPowerGate"), sDoc = p.documents[0];
+    p.library.push({
+      id:"gated",name:"GATED",prefix:"U",value:"IC",
+      symbol:{parts:2,shapes:[],pins:[
+        {x:-5.08,y:0,number:"1",name:"IN",part:1,electrical:0},
+        {x:5.08,y:0,number:"2",name:"OUT",part:1,electrical:2},
+        {x:0,y:-5.08,number:"3",name:"VCC",part:2,electrical:7},
+        {x:0,y:5.08,number:"4",name:"GND",part:2,electrical:7}
+      ]},
+      footprint:{name:"SO4",pads:["1","2","3","4"].map((number,k)=>({number,x:k,y:0,w:.6,h:.6,shape:"rect",layer:"Top",drill:0})),shapes:[]}
+    });
+    sDoc.items.push({id:"u1-a",kind:"part",def:"gated",ref:"U1",value:"IC",unit:1,x:0,y:0,angle:0});
+    const out = write(p,undefined,{scope:"document",documentId:sDoc.id}), xml = WaffleEagleImport.parseXML(out.files[0].text);
+    const part = allOf(xml,"part").find(n=>n.attrs.name==="U1");
+    const set = allOf(xml,"deviceset").find(n=>n.attrs.name===part.attrs.deviceset);
+    const g2 = allOf(set,"gate").find(g=>g.attrs.name==="G$2");
+    const g2Sym = allOf(xml,"symbol").find(s=>s.attrs.name===g2.attrs.symbol);
+    assert.deepEqual(Object.fromEntries(allOf(g2Sym,"pin").map(n=>[n.attrs.name,n.attrs.direction])),{VCC:"pas",GND:"pas"},
+      "unplaced gate power pins export as passive so EAGLE does not silently join them");
+    assert.ok(out.rows.some(r=>r.source.object==="u1-a" && r.status==="approximated" && POWER.test(r.reason)));
+    const rtRows = [];
+    WaffleImportFormats.readSet([file("UnplacedGate.sch",out.files[0].text)],{fidelity:{add:(kind,status,source,reason)=>rtRows.push({kind,status,source,reason})}});
+    assert.ok(!rtRows.some(r=>/not placed/.test(r.reason || "")),"demoted unplaced gate triggers no EAGLE global-net join on import");
+  }
+
+  // Duplicate unannotated refs (U? -> U? and U?_2) partition into separate EAGLE parts before deciding
+  // which power pins stay pwr, so each part's wiring is evaluated on its own placed gates only.
+  {
+    const sharedDef = {
+      id:"dualu",name:"DUALU",prefix:"U",value:"OP2",
+      symbol:{parts:2,shapes:[],pins:[
+        {x:-5.08,y:0,number:"1",name:"IN1",part:1,electrical:0},
+        {x:-5.08,y:0,number:"2",name:"IN2",part:2,electrical:0},
+        {x:0,y:-5.08,number:"3",name:"VCC",part:0,electrical:7}
+      ]},
+      footprint:{name:"SO3",pads:["1","2","3"].map((number,k)=>({number,x:k,y:0,w:.6,h:.6,shape:"rect",layer:"Top",drill:0})),shapes:[]}
+    };
+    const runDup = secondNet => {
+      const p = A.project("EagleDupRef"), sDoc = p.documents[0];
+      p.library.push(structuredClone(sharedDef));
+      sDoc.items.push(
+        {id:"ua",kind:"part",def:"dualu",ref:"U?",value:"OP2",unit:1,x:0,y:0,angle:0},
+        {id:"ub",kind:"part",def:"dualu",ref:"U?",value:"OP2",unit:1,x:40,y:0,angle:0},
+        {id:"w1",kind:"wire",net:"VCC",points:[[0,-5.08],[0,-10.16]]},
+        ...(secondNet ? [{id:"w2",kind:"wire",net:secondNet,points:[[40,-5.08],[40,-10.16]]}] : []));
+      const out = write(p,undefined,{scope:"document",documentId:sDoc.id}), text = out.files[0].text, xml = WaffleEagleImport.parseXML(text);
+      const powerDir = ref => {
+        const part = allOf(xml,"part").find(n=>n.attrs.name===ref);
+        const set = allOf(xml,"deviceset").find(n=>n.attrs.name===part.attrs.deviceset);
+        const gate = allOf(set,"gate").find(g=>g.attrs.name==="P");
+        const sym = allOf(xml,"symbol").find(s=>s.attrs.name===gate.attrs.symbol);
+        return allOf(sym,"pin").find(n=>n.attrs.name==="VCC").attrs.direction;
+      };
+      return {out,text,powerDir};
+    };
+    // Case 1: U? #1 wires shared VCC to VCC; U? #2 leaves VCC unwired.
+    const unwired = runDup(null);
+    assert.equal(unwired.powerDir("U?"),"pwr","first U? keeps VCC as pwr");
+    assert.equal(unwired.powerDir("U?_2"),"pas","second U? (unwired VCC) demotes VCC to passive instead of shorting to VCC");
+    assert.ok(!unwired.out.rows.some(r=>r.source.object==="ua" && POWER.test(r.reason)),"first U? is not flagged");
+    const rtUnwired = importPair([file("DupUnwired.sch",unwired.text)]).model, rtUSch = rtUnwired.documents[0], rtUDefs = new Map(rtUnwired.library.map(d=>[d.id,d]));
+    const rtUC = A.connectivity(rtUSch,rtUDefs);
+    assert.equal(rtUC.byPin.get(rtUSch.items.find(i=>i.kind==="part" && i.ref==="U?").id+"/3"),"VCC");
+    assert.equal(rtUC.byPin.get(rtUSch.items.find(i=>i.kind==="part" && i.ref==="U?_2").id+"/3"),undefined,"second U? stays unwired on round trip");
+    // Case 2: U? #1 wires shared VCC to VCC; U? #2 wires shared VCC to +5V.
+    const diff = runDup("+5V");
+    assert.equal(diff.powerDir("U?"),"pwr","first U? is not wrongly demoted when second U? wires VCC to +5V");
+    assert.equal(diff.powerDir("U?_2"),"pas","second U? on +5V demotes VCC to passive");
+    assert.ok(!diff.out.rows.some(r=>r.source.object==="ua" && POWER.test(r.reason)),"first U? gets no power-pin warning");
+    const rtDiff = importPair([file("DupDiff.sch",diff.text)]).model, rtDSch = rtDiff.documents[0], rtDDefs = new Map(rtDiff.library.map(d=>[d.id,d]));
+    const rtDC = A.connectivity(rtDSch,rtDDefs);
+    assert.equal(rtDC.byPin.get(rtDSch.items.find(i=>i.kind==="part" && i.ref==="U?").id+"/3"),"VCC");
+    assert.equal(rtDC.byPin.get(rtDSch.items.find(i=>i.kind==="part" && i.ref==="U?_2").id+"/3"),"+5V");
+  }
 }
 console.log("PASS EAGLE XML pair and single-source export, live edits, net references, mirrored pads, outlines, classes, locks, lands, keep-outs and exact loss rows");
