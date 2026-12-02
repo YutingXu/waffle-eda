@@ -60,6 +60,60 @@ for(const id of ["light","hc","classic"]){
   assert.ok(C.contrast(t.accent,t.panel)>=3,id+" accent on panel");
 }
 
+// Composited tinted badges, counts, avatars and notices meet WCAG AA (4.5:1) over panel, chrome and
+// panel-head across all 12 built-in themes (4 CSS presets + 8 library themes) and all built-in accents.
+{
+  require("../../app/shell/prefs-theme-i18n/theme-library.js");
+  const L=globalThis.WaffleThemes;
+  const INSIGHT={};
+  for(const id of T.PRESET_IDS){
+    const block=id==="dark"?rootBlock:themeCss.slice(themeCss.indexOf(":root[data-theme="+id+"] {"),themeCss.indexOf("}",themeCss.indexOf(":root[data-theme="+id+"] {")));
+    const pick=k=>{const m=new RegExp("--"+k+":([^;]+);").exec(block);assert.ok(m,id+" defines --"+k);return m[1].trim();};
+    INSIGHT[id]={insight:pick("insight"),"insight-ink":pick("insight-ink")};
+  }
+  const checkAllTones=(id,tokens,base,family,hc)=>{
+    const alpha=L.TINT_ALPHA[family];
+    const t={...tokens,...INSIGHT[base]};
+    const tones=[
+      ["neutral",t.muted,hc?{solid:t.soft}:{tint:t.ink,a:alpha.neutral}],
+      ["success",t["ok-ink"],{tint:t["ok-ink"],a:alpha.status}],
+      ["warning",t.warning,{tint:t.warning,a:alpha.status}],
+      ["danger",t.danger,{tint:t.danger,a:alpha.status}],
+      ["info",t.info,{tint:t.info,a:alpha.status}],
+      ["accent",t["accent-text"],{tint:t.accent,a:alpha.accent}],
+      ["insight",t["insight-ink"],{tint:t.insight,a:alpha.status}],
+      ["notice-neutral",t.ink,hc?{solid:t.soft}:{tint:t.ink,a:alpha.neutral}],
+      ["notice-success",t.ink,{tint:t["ok-ink"],a:alpha.status}],
+      ["notice-warning",t.ink,{tint:t.warning,a:alpha.status}],
+      ["notice-danger",t.ink,{tint:t.danger,a:alpha.status}],
+      ["notice-info",t.ink,{tint:t.info,a:alpha.status}],
+      ["notice-accent",t.ink,{tint:t.accent,a:alpha.accent}],
+      ["avatar-neutral",t.ink,{solid:t.raised}],
+      ["count-danger-strong",t["on-danger"],{solid:t["danger-fill"]}]
+    ];
+    for(const [name,fg,spec] of tones)for(const surf of L.TINT_SURFACES){
+      const fill=spec.solid?C.hex(spec.solid):C.mix(t[surf],spec.tint,spec.a);
+      const r=C.contrast(fg,fill);
+      assert.ok(r>=4.5,`${id} ${name} on ${surf}: ${r.toFixed(2)}:1 (fg=${fg} fill=${fill})`);
+    }
+  };
+  for(const id of T.PRESET_IDS)checkAllTones(id,T.tokensFor({...T.DEFAULTS,preset:id,followSystem:false}),id,T.PRESETS[id].family,id==="hc");
+  for(const id of L.BUILTIN_IDS){
+    const r=L.resolved(id);
+    checkAllTones(id,r.tokens,r.base,r.family,r.type==="hc-dark"||r.type==="hc-light");
+  }
+  for(const id of T.PRESET_IDS){
+    const aa=L.TINT_ALPHA[T.PRESETS[id].family].accent;
+    for(const a of T.ACCENTS){
+      const t=T.tokensFor({...T.DEFAULTS,preset:id,accent:a.hex,followSystem:false});
+      for(const surf of L.TINT_SURFACES){
+        const fill=C.mix(t[surf],t.accent,aa),r=C.contrast(t["accent-text"],fill);
+        assert.ok(r>=4.5,`${id} accent ${a.id} on tint-accent/${surf}: ${r.toFixed(2)}:1`);
+      }
+    }
+  }
+}
+
 // Validation: known keys only, hex colours only.
 assert.equal(T.validate({}).ok,true);
 assert.equal(T.validate([]).ok,false);

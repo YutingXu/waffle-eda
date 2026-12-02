@@ -54,7 +54,7 @@ globalThis.WaffleTheme = (() => {
     "shadow-sm":"#0007","shadow-md":"#0009","shadow-lg":"#000b",backdrop:"#0008","shadow-drawer":"#000a",
     "swatch-edge":"#0006","preview-edge":"#0005","shadow-side":"#0004","shadow-vc":"rgba(0,0,0,.5)",
     "swatch-line":"rgba(255,255,255,.28)",
-    danger:"#f0706a",warning:"#f0c46a",info:"#75beff","danger-fill":"#c4281c","on-danger":"#ffffff"
+    danger:"#ffa29e",warning:"#f0c46a",info:"#7cc2ff","danger-fill":"#c4281c","on-danger":"#ffffff"
   };
   // A light UI after VS Code's Light+: white fields, pale grey chrome, dark ink.
   const LIGHT = {
@@ -72,11 +72,11 @@ globalThis.WaffleTheme = (() => {
     "icon-folder":"#4e6074","icon-sch":"#2f5f99","icon-pcb":"#2e8540","error-ink":"#b42318",
     "diff-changed":"#1f5fa8","diff-added":"#1a7f37","diff-removed":"#b0461d","ok-ink":"#156b2a","ok-line":"#8cc79a",
     "warn-line":"#d9a75a","bad-ink":"#b0461d","bad-line":"#e2a58a",
-    "err-mark":"#c4281c","warn-mark":"#b07a12","ok-mark":"#2e8540","warn-ink":"#8a5a00","sel-sub-ink":"#2b3a4d","badge-line":"#0b0b0b66","conflict-line":"#b8731d","km-warn":"#9a5b00",
+    "err-mark":"#c4281c","warn-mark":"#b07a12","ok-mark":"#2e8540","warn-ink":"#7f5200","sel-sub-ink":"#2b3a4d","badge-line":"#0b0b0b66","conflict-line":"#b8731d","km-warn":"#9a5b00",
     "shadow-sm":"#00000024","shadow-md":"#00000030","shadow-lg":"#00000040",backdrop:"#00000040","shadow-drawer":"#00000030",
     "swatch-edge":"#00000059","preview-edge":"#00000033","shadow-side":"#00000022","shadow-vc":"#0000002e",
     "swatch-line":"#0000004d",
-    danger:"#c4281c",warning:"#8a5a00",info:"#0b62b0","danger-fill":"#c4281c","on-danger":"#ffffff",
+    danger:"#b42318",warning:"#7f5200",info:"#0b62b0","danger-fill":"#c4281c","on-danger":"#ffffff",
     "msg-fatal":"#b3261e","msg-error":"#c4281c","erc-none":"#d3ead3","erc-warning":"#f6e2b3","erc-error":"#f6d0ba","erc-fatal":"#f4c4c4"
   };
   // High contrast on black: bright ink, cyan outlines, orange focus (VS Code HC).
@@ -106,7 +106,7 @@ globalThis.WaffleTheme = (() => {
   const CLASSIC = {
     app:"#c8c8c8",chrome:"#dadada",panel:"#e9e9e9","panel-head":"#c5cbd3",raised:"#c3c9d1",hover:"#d8dee6",field:"#ffffff",
     ink:"#000000",muted:"#363636",faint:"#4f4f4f",line:"#b2b2b2","line-strong":"#8c8c8c",soft:"#dddddd",
-    accent:"#104f95",selection:"#3c78b4","selection-ink":"#ffffff",focus:"#1f4f99",primary:"#2b5ea7",divider:"#a9a9a9",
+    accent:"#0f4a8c",selection:"#3c78b4","selection-ink":"#ffffff",focus:"#1f4f99",primary:"#2b5ea7",divider:"#a9a9a9",
     "menu-bg":"#f2f2f2","tab-bg":"#cdcdcd","tab-hover":"#dcdcdc","canvas-bg":"#000000","bar-bg":"#ecececf2",
     "bar-line":"#9a9a9a",pressed:"#c3c9d1","layer-on":"#f4f4f4","ls-bg":"#d0d0d0","ls-ink":"#9e1f17",
     button:"#e4e4e4","button-line":"#6b6b6b","button-hover":"#d6dce4","input-line":"#6a6a6a",rule:"#b4b4b4",
@@ -116,13 +116,13 @@ globalThis.WaffleTheme = (() => {
     "caption-ink":"#333333","tab-ink":"#2e2e2e","split-ink":"#3a3a3a","on-accent":"#ffffff","on-accent-2":"#ffffff",
     "on-primary":"#ffffff","accent-btn-ink":"#ffffff",
     "icon-folder":"#475566","icon-sch":"#28558c","icon-pcb":"#1f7a33","error-ink":"#a1260d",
-    "diff-changed":"#1d4f91","diff-added":"#1a6b2f","diff-removed":"#a13d12","ok-ink":"#185e28","ok-line":"#6fae7f",
+    "diff-changed":"#1d4f91","diff-added":"#1a6b2f","diff-removed":"#a13d12","ok-ink":"#165725","ok-line":"#6fae7f",
     "warn-line":"#c48a2c","bad-ink":"#a13d12","bad-line":"#d08a6a",
-    "err-mark":"#b3261e","warn-mark":"#9a6a10","ok-mark":"#1f7a33","warn-ink":"#704900","sel-sub-ink":"#ffffff","badge-line":"#ffffff99","conflict-line":"#a8691a","km-warn":"#8a5200",
+    "err-mark":"#b3261e","warn-mark":"#9a6a10","ok-mark":"#1f7a33","warn-ink":"#6a4500","sel-sub-ink":"#ffffff","badge-line":"#ffffff99","conflict-line":"#a8691a","km-warn":"#8a5200",
     "shadow-sm":"#00000033","shadow-md":"#00000040","shadow-lg":"#00000052",backdrop:"#00000047","shadow-drawer":"#00000040",
     "swatch-edge":"#00000066","preview-edge":"#00000040","shadow-side":"#00000030","shadow-vc":"#00000040",
     "swatch-line":"#00000059",
-    danger:"#b3261e",warning:"#7a4f00",info:"#1d4f91","danger-fill":"#b3261e","on-danger":"#ffffff",
+    danger:"#911f18",warning:"#6a4500",info:"#1b4b8a","danger-fill":"#b3261e","on-danger":"#ffffff",
     "msg-fatal":"#a1160d","msg-error":"#b3261e","erc-none":"#cfe5cf","erc-warning":"#f0dca8","erc-error":"#f1c8b0","erc-fatal":"#efbcbc"
   };
   // Canvas palettes per theme. PCB keys are WafflePCBAppearance system colours; only
@@ -219,9 +219,11 @@ globalThis.WaffleTheme = (() => {
   }
 
   const ACCENT_SURFACES = ["panel", "chrome", "menu-bg", "panel-head", "hover", "raised", "button-hover", "field", "pressed", "layer-on"];
-  function accentForSurfaces(color, palette, ratio) {
+  const TINT_SURFACES = ["panel", "chrome", "panel-head"];
+  function accentForSurfaces(color, palette, ratio, tintAlpha) {
     const dark = isDarkColor(palette.panel), away = dark ? "#ffffff" : "#000000";
     const backgrounds = ACCENT_SURFACES.map(key => palette[key]).filter(hex);
+    if (tintAlpha) for (const key of TINT_SURFACES) { const bg = hex(palette[key]); if (bg) backgrounds.push(mix(bg, color, tintAlpha)); }
     let ink = hex(color);
     for (let amount = .04; amount <= 1.0001 && backgrounds.some(bg => contrast(ink, bg) < ratio); amount += .04) {
       ink = mix(color, away, amount);
@@ -229,7 +231,8 @@ globalThis.WaffleTheme = (() => {
     return ink;
   }
   function accentRoles(palette) {
-    return {"accent-text":accentForSurfaces(palette.accent, palette, 4.5),
+    const dark = isDarkColor(palette.panel);
+    return {"accent-text":accentForSurfaces(palette.accent, palette, 4.5, dark ? .14 : .12),
       "accent-strong":ensureContrast(palette.accent, "#ffffff", 3)};
   }
   function buttonStateFill(fill, ink, amount) {

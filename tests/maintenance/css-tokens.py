@@ -81,10 +81,10 @@ COPPER = ["Top", "Bottom"] + ["Inner %d" % i for i in range(1, 7)]
 CVD_THEMES = {"clearview"}
 HARNESS = r"""
 LOAD(APP + "/shell/prefs-theme-i18n/theme.js"); LOAD(APP + "/shell/prefs-theme-i18n/theme-library.js");
-var T = globalThis.WaffleTheme, L = globalThis.WaffleThemes, out = {pairs: L.TEXT, presets: {}, themes: {}};
-T.PRESET_IDS.forEach(function (id) { out.presets[id] = T.tokensFor({...T.DEFAULTS, preset:id, followSystem:false}); });
+var T = globalThis.WaffleTheme, L = globalThis.WaffleThemes, out = {pairs: L.TEXT, tints: L.TINTS, tintSurfaces: L.TINT_SURFACES, tintAlpha: L.TINT_ALPHA, presets: {}, themes: {}};
+T.PRESET_IDS.forEach(function (id) { out.presets[id] = {tokens: T.tokensFor({...T.DEFAULTS, preset:id, followSystem:false}), family: T.PRESETS[id].family, hc: id === "hc"}; });
 L.BUILTIN_IDS.forEach(function (id) { var r = L.resolved(id), d = L.get(id).doc;
-  out.themes[id] = {tokens: r.tokens, layers: r.canvas.pcb.layers, board: r.canvas.pcb.system.board, ownLayers: !!(d.canvas && d.canvas.pcb && d.canvas.pcb.layers),
+  out.themes[id] = {tokens: r.tokens, family: r.family, hc: r.type === "hc-dark" || r.type === "hc-light", layers: r.canvas.pcb.layers, board: r.canvas.pcb.system.board, ownLayers: !!(d.canvas && d.canvas.pcb && d.canvas.pcb.layers),
     syntax: r.syntax, field: r.tokens.field, warnings: r.report.warnings}; });
 PRINT(JSON.stringify(out));
 """
@@ -152,13 +152,39 @@ def check_pairs(problems, where, tokens, pairs):
     return f"{where:11} text ≥ {worst[4.5]:.2f}:1  UI ≥ {worst[3]:.2f}:1"
 
 
+def mix_rgb(a, b, t):
+    return [round((x * (1 - t) + y * t) * 255) / 255 for x, y in zip(a, b)]
+
+
+def check_tints(problems, where, tokens, family, hc, tints, surfaces, alphas):
+    family_alpha = alphas["dark" if family == "dark" else "light"]
+    for fg, tint, role, need in tints:
+        for bg in surfaces:
+            missing = [k for k in (fg, tint, bg) if k not in tokens]
+            if missing:
+                problems.append(f"{where}: missing " + ", ".join(f"--{k}" for k in missing))
+                continue
+            back = opaque(tokens[bg], rgb(tokens["panel"]))
+            if role == "neutral" and hc:
+                fill = opaque(tokens["soft"], rgb(tokens["panel"]))
+                tname = "soft"
+            else:
+                fill = mix_rgb(back, opaque(tokens[tint], back), family_alpha[role])
+                tname = "button-face" if role == "neutral" else "tint-" + ("success" if tint == "ok-ink" else tint)
+            r = contrast(opaque(tokens[fg], fill), fill)
+            if r < need - 1e-9:
+                problems.append(f"{where}: --{fg} on --{tname} over --{bg} is {r:.2f}:1 (needs {need}:1)")
+
+
 def check_library(problems, report):
     data = library_themes()
-    for pid, t in data["presets"].items():
-        report.append(check_pairs(problems, pid, t, data["pairs"]))
+    for pid, entry in data["presets"].items():
+        report.append(check_pairs(problems, pid, entry["tokens"], data["pairs"]))
+        check_tints(problems, pid, entry["tokens"], entry["family"], entry["hc"], data["tints"], data["tintSurfaces"], data["tintAlpha"])
     for tid, th in data["themes"].items():
         t = th["tokens"]
         result = check_pairs(problems, tid, t, data["pairs"])
+        check_tints(problems, tid, t, th["family"], th["hc"], data["tints"], data["tintSurfaces"], data["tintAlpha"])
         for k, v in th["syntax"].items():
             if contrast(v, th["field"]) < 4.5 - 1e-9:
                 problems.append(f"theme-library {tid}: syntax {k} on --field is {contrast(v, th['field']):.2f}:1")

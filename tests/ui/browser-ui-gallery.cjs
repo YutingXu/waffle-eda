@@ -270,6 +270,41 @@ async function checkToggleMotion(browser, failures) {
   finally { await page.close(); }
 }
 
+async function checkTintedContrast(page, label, failures) {
+  const problems = await page.evaluate(() => {
+    const out = [], rootStyle = getComputedStyle(document.documentElement);
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const ctx = canvas.getContext("2d");
+    const composite = (bg, fg) => {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, 1, 1);
+      ctx.fillStyle = fg; ctx.fillRect(0, 0, 1, 1);
+      const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+      return "rgb(" + r + ", " + g + ", " + b + ")";
+    };
+    const groups = [
+      ["badge", "#ui-badge .ui-badge:not([data-outline])", n => "tone=" + (n.dataset.tone || "neutral")],
+      ["count", "#ui-badge .ui-count", n => "tone=" + (n.dataset.tone || "neutral") + ("strong" in n.dataset ? " strong" : "")],
+      ["avatar", "#ui-avatar .ui-avatar:not([data-state=away],[data-state=stale])", n => "hue=" + (n.dataset.hue ?? "neutral")],
+      ["notice", "#ui-notice .ui-notice", n => "tone=" + (n.dataset.tone || "neutral") + ("floating" in n.dataset ? " floating" : "")],
+    ];
+    for (const [kind, selector, describe] of groups) {
+      for (const node of document.querySelectorAll(selector)) {
+        const cs = getComputedStyle(node);
+        const surfaces = "floating" in node.dataset ? ["--panel"] : ["--panel", "--chrome", "--panel-head"];
+        for (const surf of surfaces) {
+          const fill = composite(rootStyle.getPropertyValue(surf).trim(), cs.backgroundColor);
+          const ratio = WaffleTheme.color.contrast(cs.color, fill);
+          if (ratio < 4.5) out.push(`${kind}[${describe(node)}] on ${surf}: ${ratio.toFixed(2)}:1 (color=${cs.color} fill=${fill})`);
+        }
+      }
+    }
+    return [...new Set(out)];
+  });
+  failures.push(...problems.map(m => label + ": " + m));
+}
+
 module.exports = async function gallery(browser) {
   const failures = [], styles = {}, out = opt("--out"), docs = opt("--docs");
   const families = documented();
@@ -288,6 +323,7 @@ module.exports = async function gallery(browser) {
         const missing = families.filter(f => !shown.includes(f)), extra = shown.filter(f => !families.includes(f));
         if (missing.length || extra.length) failures.push("gallery and docs/ui-library.md disagree: missing " + missing.join(",") + "; undocumented " + extra.join(","));
       }
+      await checkTintedContrast(page, profile.name, failures);
       // Native-behaviour policies on every specimen.
       const quirks = await page.evaluate(() => {
         const out = [];
@@ -367,6 +403,20 @@ module.exports = async function gallery(browser) {
           const dir = path.join(ROOT, "docs/ui-library");
           fs.mkdirSync(dir, {recursive:true});
           for (const f of shown) await page.locator("#ui-" + f).screenshot({path:path.join(dir, f + ".png")});
+        }
+      }
+      // Also verify badge, count, avatar and notice contrast across all remaining built-in themes.
+      if (profile.name === "dark") {
+        const extraThemes = await page.evaluate(async () => {
+          const L = await WaffleLazy.need("WaffleThemes");
+          return ["hc", "classic", ...L.BUILTIN_IDS];
+        });
+        for (const themeId of extraThemes) {
+          await page.evaluate(id => {
+            if (WaffleTheme.PRESETS[id]) WaffleTheme.set({preset: id, followSystem: false, accent: ""}, {persist: false});
+            else WaffleThemes.select(id, {persist: false});
+          }, themeId);
+          await checkTintedContrast(page, themeId, failures);
         }
       }
     } catch (error) { failures.push(profile.name + ": " + error.message.split("\n")[0]); }

@@ -75,6 +75,18 @@ assert.ok(child.report.warnings.some(w => /--muted on --panel/.test(w)), "and re
 assert.equal(child.tokens["icon-ink"], "#ff8800");
 assert.ok(L.resolve(ok({extends:"missing-theme"}).doc).report.warnings.length, "missing base theme is reported");
 
+// ---- composited tint-on-surface contrast validation: derived/palette tokens nudge to 4.5:1; explicit ones warn.
+{
+  // #f0706a passes on solid #303030 (~4.5:1) but misses 4.5:1 on its 12% tint over panel-head (#3b3b3b).
+  const derivedTint = L.resolve(ok({palette:{surface:"#303030", error:"#f0706a"}}).doc);
+  assert.notEqual(derivedTint.tokens.danger, "#f0706a", "derived danger nudges for tinted badges");
+  for (const c of derivedTint.report.contrast) assert.ok(c.ratio >= c.min - 1e-9, "derived tint --" + c.token + " on " + c.on + " (" + c.tint + ") " + c.ratio);
+  const explicitTint = L.resolve(ok({palette:{surface:"#303030"}, colors:{danger:"#f0706a"}}).doc);
+  assert.equal(explicitTint.tokens.danger, "#f0706a", "explicit danger is kept");
+  assert.ok(explicitTint.report.warnings.some(w => /--danger on --tint-danger over --panel-head/.test(w)), "explicit failing tinted badge is reported");
+  assert.ok(explicitTint.report.contrast.some(c => c.token === "danger" && c.tint === "tint-danger" && c.on === "panel-head" && c.ratio < 4.5));
+}
+
 // ---- selecting a library theme: inline tokens, base CSS block, canvas palettes, cache.
 L.select("ember");
 assert.equal(T.effectivePreset(), "ember");
