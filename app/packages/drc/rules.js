@@ -639,6 +639,13 @@ globalThis.WaffleRules = (() => {
     };
   }
   const PART_RELATIONS = new Set(["relation:componentclass","relation:xsignal","relation:xsignalclass","relation:signal","relation:tag"]);
+  // Scope relations by what they read (compile().members). A member relation tests a named set of
+  // nets or components; an own relation reads the object alone.
+  const MEMBER_RELATIONS = new Set(["netclass","diffpair","diffpairclass","signal","tag","xsignal","xsignalclass","componentclass"]);
+  const OWN_RELATIONS = new Set(["net","layer","component","pad","polygon"]);
+  const SIGNAL_FIELDS = new Set(["signal","signal.name","polarity","paired"]);
+  const OWN_FIELDS = new Set(["kind","layer","layer.name","net","net.name","component","component.designator","designator","ref","side","pin","pin.number",
+    "hole","holesize","holediameter","drill","throughhole","smd","hasnet","inpolygon","teardrop","locked","fitted","dnp","diameter","width","height","room"]);
   const needsMeasurement = plan => plan?.dependencies?.some(k=>k.startsWith("geometry:")||k.startsWith("rule:")||k==="field:length");
   // Ordinary optional fields may be absent. Only a measurement the evaluated
   // condition actually needed makes a check incomplete.
@@ -666,7 +673,8 @@ globalThis.WaffleRules = (() => {
     let clearanceReady=true;
     for (const type of ORDER) byType[type] = [];
     let lengths;
-    const plans = scopePlans(Q => Q.context(project, cx?.doc, {domain:"pcb", defs:cx?.defs,allowUnknown:true,
+    let queryContext;
+    const plans = scopePlans(Q => queryContext = Q.context(project, cx?.doc, {domain:"pcb", defs:cx?.defs,allowUnknown:true,
       // The public board-only rule API already has its document and library.
       // A project context supplies its own authority-partitioned geometry.
       geometry:!project && cx?.doc ? globalThis.WaffleDesignQueryGeometry?.create({doc:cx.doc,defs:cx.defs,journal:globalThis.WaffleUndoStore}) : undefined,
@@ -819,7 +827,83 @@ globalThis.WaffleRules = (() => {
       return recheckOf(rows,null);
     }
 
-    return {set,byType,first,viaStyle,either,pair,clearanceRule,clearanceReady,classes,pairs,pairOfNet,pairClasses,matcher,profiles,signals:env,dependencies,diagnostics,measurementIssues,recheckBoardItems,recheckFor};
+    // What the scopes of these rule types hold, as plain tables (kit.membership keeps and compares
+    // them). A scope names its sets through relations, and every membership relation is keyed by a
+    // net (class, pair, pair class, signal, tag, xSignal) or by a component designator (component
+    // class). net(name) and component(ref) give one mark per named set, read through the same
+    // context the scope was compiled in, so a set means here what it means to a rule. An object's
+    // own fields, kind, layer and pin are not in the tables: they change only when the object does.
+    //   always   a scope reads other objects (a distance, a measured length, a named object), so
+    //            no edit can be narrowed
+    //   outside  a scope reads a parameter or a sheet: only an edit of this board's items alone
+    //            can be narrowed
+    //   rooms    a scope names a room: the same, and a reshaped room is not an item edit
+    // A part edit can change which nets a set holds (a signal runs through series parts, and a class
+    // can follow a signal or a tag), so the table reads the net sets again after one.
+    function members(types){
+      const rows=[],seen=new Set();
+      const add=t=>{if(seen.has(t))return;seen.add(t);for(const r of byType[t]||[])rows.push(r);};
+      for(const t of types)add(t);
+      if(rows.some(r=>[r.scopePlan,r.scope2Plan].some(p=>p?.dependencies?.includes("rule:MinWidth"))))add("width");
+      const netSets=new Map(),componentSets=new Map(),scopes=[];
+      let always=false,outside=false,rooms=false,signalFields=false;
+      const leaf=(scope,n)=>{
+        const binding=scope.bindings?.find(b=>b.span[0]===n.nameSpan?.[0]&&b.span[1]===n.nameSpan?.[1]);
+        let target;
+        try{target=queryContext.resolveRef({family:n.family,name:n.name,span:n.nameSpan,binding})?.target;}catch{target=null;}
+        if(!target){always=true;return;}
+        const key=n.family+"\u0001"+(target.id??target.entityId??target.signalId??"")+"\u0001"+(target.name??n.name);
+        (n.family==="componentclass"?componentSets:netSets).set(key,{family:n.family,target});
+      };
+      for(const r of rows)for(const [scope,plan] of [[r.scope,r.scopePlan],[r.scope2,r.scope2Plan]]){
+        if(!plan||allScope(scope))continue;
+        scopes.push([r.type,scope]);
+        let signalRelation=false;
+        const walk=n=>{
+          if(!n||typeof n!=="object")return;
+          if(n.type==="relation"){
+            if(MEMBER_RELATIONS.has(n.family)){leaf(scope,n);signalRelation=true;}
+            else if(n.family==="room")rooms=true;
+            else if(n.family==="sheet")outside=true;
+            else if(!OWN_RELATIONS.has(n.family))always=true;
+          }
+          for(const a of n.args||[])walk(a);
+          walk(n.arg);
+        };
+        // A scope that only names a kind (keepout) has no condition to walk.
+        if(plan.ast)walk(plan.ast);else if((plan.dependencies||[]).some(k=>k.startsWith("relation:")))always=true;
+        for(const k of plan.dependencies||[]){
+          if(k.startsWith("kind:")||k.startsWith("relation:")||k.startsWith("reference:")||k.startsWith("rule:"))continue;
+          if(k==="derived:signals"){signalFields=true;continue;}
+          if(!k.startsWith("field:")){always=true;continue;}
+          const f=k.slice(6).toLowerCase();
+          if(f.includes("length"))always=true;
+          else if(SIGNAL_FIELDS.has(f)){if(f!=="signal"||!signalRelation)signalFields=true;}
+          else if(!OWN_FIELDS.has(f))outside=true;
+        }
+        // A named object (near "J1", a field of another object) is an anchor: recheckOf lists them.
+        if((plan.references||[]).some(ref=>ref.family==="scalar"))outside=true;
+      }
+      const {anchors,names}=recheckOf(rows,null);
+      const marks=(sets,row)=>{
+        let out="",any=false;
+        for(const {family,target} of sets.values()){const v=queryContext.relation(row,family,target)===true;any||=v;out+=v?"1":"0";}
+        return any?out:"";
+      };
+      const net=name=>{
+        const row={net:name};
+        let out=marks(netSets,row);
+        if(signalFields){
+          const v=["signal.name","polarity","paired"].map(k=>queryContext.fieldValue(row,k)??null);
+          if(v[0]!=null||v[1]!=null||v[2]===true)out+="|"+JSON.stringify(v);
+        }
+        return out;
+      };
+      return {signature:JSON.stringify(scopes),always,outside,rooms,anchors,names,
+        nets:netSets.size>0||signalFields,components:componentSets.size>0,net,component:ref=>marks(componentSets,{component:ref})};
+    }
+
+    return {set,byType,first,viaStyle,either,pair,clearanceRule,clearanceReady,classes,pairs,pairOfNet,pairClasses,matcher,profiles,signals:env,dependencies,diagnostics,measurementIssues,recheckBoardItems,recheckFor,members};
   }
 
   // ---------------------------------------------------------------- query API
@@ -3601,7 +3685,87 @@ globalThis.WaffleRules = (() => {
 
   // The DRC feature kit (as WaffleConnectivity.kit): feature extraction, the broad phase, exact gaps and
   // rule resolution, for checks outside drc() (drc-pours.js, the certificate store) without source patches.
-  const kit=Object.freeze({allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,EPS});
+  // Materialised rule scopes. A holder of a board (the editor, the pour worker, a check engine) keeps
+  // one table for the rule types it reads and calls update() once per change it handles, before it
+  // decides what to redo. The answer says which objects, beyond the edited ones, may have moved in
+  // or out of a rule's scope: those on the nets and components named, or every object (all, with
+  // why). It follows what the scopes hold, not the rules' values or order: a holder keys those itself.
+  //   table = kit.membership(["clearance","polygonConnect"])
+  //   {all, why, nets, components} = table.update(board, compiled, changes)
+  //     compiled  WaffleRules.compiled(board, …) for the board as it is now
+  //     changes   {ids, items} from the journal when only this board's items changed since the last
+  //               update (items: id → the live item, absent when removed); null when anything else
+  //               may have changed too (rules, classes, signals, rooms, library, other documents)
+  //   table.touches(answer, item)  whether an unedited item is among them
+  // The first update of a board, and one after its scoped rules changed, answers all. A scope that
+  // reads other objects (compile().members: always) answers all on every edit, as before this table.
+  function membership(types){
+    types=[...types];
+    let board=null,signature=null,nets=new Set(),components=new Set(),netMarks=new Map(),componentMarks=new Map(),rooms="";
+    const answer=(all,why)=>({all,...(why&&{why}),nets:new Set(),components:new Set()});
+    const collect=item=>{
+      if(!item)return;
+      if(item.net)nets.add(item.net);
+      if(item.kind==="part"){
+        if(item.ref)components.add(item.ref);
+        for(const n of Object.values(item.pinNets||{}))if(n)nets.add(n);
+      }
+    };
+    const refresh=(names,marks,read,out)=>{
+      for(const name of names){
+        const now=read(name),was=marks.get(name)||"";
+        if(now===was)continue;
+        if(now)marks.set(name,now);else marks.delete(name);
+        out?.add(name);
+      }
+    };
+    function update(doc,compiled,changes){
+      const m=compiled?.members?.(types);
+      if(!m){board=null;return answer(true,"rules");}
+      const roomsNow=m.rooms?JSON.stringify(doc.rooms??null):"";
+      if(doc!==board||m.signature!==signature){
+        const why=doc!==board?"first":"rules";
+        board=doc;signature=m.signature;rooms=roomsNow;
+        nets=new Set();components=new Set();netMarks=new Map();componentMarks=new Map();
+        for(const i of doc.items||[])collect(i);
+        if(m.nets)refresh(nets,netMarks,m.net);
+        if(m.components)refresh(components,componentMarks,m.component);
+        return answer(true,why);
+      }
+      const ids=changes?.ids,out=answer(false);
+      if(ids){
+        if(!ids.size)return out;
+        if(m.always)return answer(true,"reads other objects");
+        if(m.names.size)return answer(true,"named object");
+        let part=false;
+        const refs=[];
+        for(const id of ids){
+          if(m.anchors.has(id))return answer(true,"named object");
+          const item=changes.items?.get(id);
+          // A removed row no longer says what it was.
+          if(!item){part=true;continue;}
+          collect(item);
+          if(item.kind==="part"){part=true;if(item.ref)refs.push(item.ref);}
+        }
+        // A component's sets follow its own part, which is among the edited items.
+        if(m.components)refresh(refs,componentMarks,m.component);
+        if(m.nets&&part)refresh(nets,netMarks,m.net,out.nets);
+        return out;
+      }
+      for(const i of doc.items||[])collect(i);
+      if(m.nets)refresh(nets,netMarks,m.net,out.nets);
+      if(m.components)refresh(components,componentMarks,m.component,out.components);
+      const moved=roomsNow!==rooms;rooms=roomsNow;
+      if(m.always)return answer(true,"reads other objects");
+      if(m.outside)return answer(true,"reads outside the board");
+      if(moved)return answer(true,"rooms");
+      return out;
+    }
+    const touches=(a,item)=>!!a&&(a.all||!!item&&(a.nets.has(item.net)||item.kind==="part"&&(a.components.has(item.ref)||
+      a.nets.size>0&&Object.values(item.pinNets||{}).some(n=>a.nets.has(n)))));
+    return {update,touches};
+  }
+  const kit=Object.freeze({membership,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,EPS});
   return {kit,defaults,validate,setAside,check,open,rulesFor,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,normalize,effective,drc,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,
