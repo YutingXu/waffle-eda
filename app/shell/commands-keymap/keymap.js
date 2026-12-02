@@ -241,6 +241,7 @@ globalThis.WaffleKeymap = (() => {
     ["measure-primitives","Measure primitives (edge-to-edge clearance)","Reports",{when:"pcb",short:"Measure primitives"}],
     ["measure-selected","Measure selected objects","Reports",{when:"pcb"}],
     ["board-edit-vertices","Edit board shape vertices","Design",{when:"pcb",short:"Edit board shape"}],
+    ["room-rect","Place rectangular room","Design",{when:"pcb"}],["room-poly","Place polygonal room","Design",{when:"pcb"}],["room-edit-vertices","Edit room shape vertices","Design",{when:"pcb"}],
     ["keep-routing","Keep routing","Routing"],
     ["route-conflict","Cycle routing conflict mode","Routing",{when:"pcb"}],
     ["route-layer-next","Next routing layer","Routing",{when:"pcb"}],["route-layer-prev","Previous routing layer","Routing",{when:"pcb"}],

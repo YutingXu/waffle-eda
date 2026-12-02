@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of ["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "stackup", "viastack", "hdi",
-  "find-replace", "legacy-command-contract", "commands-headless", "spatial", "pcb-appearance", "pcb-pours", "polygon-pour"])
+  "find-replace", "rooms", "pcb-draw", "arrange", "legacy-command-contract", "commands-headless", "spatial", "pcb-appearance", "pcb-pours", "polygon-pour"])
   require(appFile(name + ".js"));
 const A = Waffle, H = WaffleCommandsHeadless;
 
@@ -129,6 +129,32 @@ async function sheetSyncRegression() {
   H.run(project, "delete_document", {document_id: panel.id});
   assert.throws(() => H.run(project, "delete_document", {document_id: pcb.id}), /drawing Drawing1/);
   H.run(project, "delete_document", {document_id: "drawing1"});
+}
+
+// room: add with each binding, set_points, delete; locked rooms and crossing outlines are refused.
+{
+  const project = A.project("Rooms");
+  const pcb = project.documents.find(doc => doc.kind === "pcb");
+  project.library.push({id: "d", name: "D", footprint: {pads: [], shapes: [], courtyard: [[-1, -1], [1, -1], [1, 1], [-1, 1]]}});
+  pcb.items.push({id: "u1", kind: "part", ref: "U1", def: "d", x: 2, y: 2}, {id: "u2", kind: "part", ref: "U2", def: "d", x: 50, y: 50});
+  const sq = [[0, 0], [10, 0], [10, 10], [0, 10]], run = args => H.run(project, "room", {document_id: pcb.id, ...args});
+  assert.deepEqual(run({action: "add", points: sq}).room.members, ["U1"], "no binding: the parts inside");
+  assert.deepEqual(run({action: "add", points: sq, designators: ["U2"], name: "Far"}).room.members, ["U2"]);
+  assert.equal(run({action: "add", points: sq, component_class: "Power"}).room.component_class, "Power");
+  assert.deepEqual(run({action: "add", points: sq, empty: true, name: "Blank"}).room.members, []);
+  assert.throws(() => run({action: "add", points: [[0, 0], [10, 10], [10, 0], [0, 10]]}), /cross itself/);
+  assert.deepEqual(run({action: "set_points", room_id: "Far", points: [[40, 40], [60, 40], [60, 60]]}).room.points, [[40, 40], [60, 40], [60, 60]]);
+  pcb.rooms.find(r => r.name === "Far").locked = true;
+  assert.throws(() => run({action: "delete", room_id: "Far"}), /locked/);
+  assert.throws(() => run({action: "set_points", room_id: "Far", points: sq}), /locked/);
+  assert.equal(run({action: "delete", room_ids: ["Room", "Blank"]}).deleted.length, 2);
+  assert.deepEqual(pcb.rooms.map(r => r.name), ["Far", "Room_2"]);
+  assert.throws(() => run({action: "delete", room_id: "nope"}), /no room nope/);
+  // arrange packs the room's components inside its outline (a locked room's components still move).
+  const far = run({action: "arrange", room_id: "Far"});
+  assert.equal(far.moved, 1); const u2 = pcb.items.find(i => i.id === "u2");
+  assert.ok(WaffleRooms.inside(pcb.rooms.find(r => r.name === "Far"), [u2.x, u2.y]), "U2 is inside room Far");
+  assert.throws(() => run({action: "arrange", room_id: "Room_2"}), /no components/);
 }
 
 sheetSyncRegression().then(() => console.log("headless edits: ok")).catch(error => {

@@ -1817,7 +1817,7 @@
       if(!globalThis.WaffleDesignators){info("This feature is unavailable in this build.");break;}
       if(!pcb()){info("Open a board layout first.");break;}
       WaffleDesignators.placeSelection(doc(),defs,{project,selection:selectedIds,edit,info});break;
-    case "arrange-board":case "arrange-rect":
+    case "arrange-room":case "arrange-board":case "arrange-rect":
       boardCommand(a,"WaffleArrange",(arrange,ctx)=>arrange.command(a,ctx).catch(e=>info(e.message)));break;
     case "designators-follow":designatorFollow=!designatorFollow;prefOut("pcb.designatorsFollow",designatorFollow);info(designatorFollow?"Designators follow moved and rotated parts.":"Designators stay where they are.");break;
     case "mirror-x":case "mirror-y":mirrorCommand(a);break;
