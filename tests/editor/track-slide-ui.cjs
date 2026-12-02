@@ -14,7 +14,9 @@ async function run(){
   board.grid=.25;board.outline=[[-6,-8],[22,-8],[22,10],[-6,10]];
   const bump=[[1,0],[3,0],[5,2],[11,2],[13,0],[15,0]];
   board.items=[{id:"U1",kind:"part",def:"d2",ref:"U1",x:0,y:0,angle:0,pinNets:{1:"X",2:"A"}},{id:"U2",kind:"part",def:"d2",ref:"U2",x:16,y:0,angle:0,pinNets:{1:"A",2:"Y"}},
-    {id:"t",kind:"track",net:"A",layer:"Top",width:.25,points:bump.map(p=>p.slice())}];
+    {id:"t",kind:"track",net:"A",layer:"Top",width:.25,points:bump.map(p=>p.slice())},
+    {id:"arc",kind:"track",net:"",layer:"Top",width:.25,arc:{kind:"arc",c:[8,-5],r:2,start:0,end:180,ccw:true},points:Waffle.arcProjection({kind:"arc",c:[8,-5],r:2,start:0,end:180,ccw:true})},
+    {id:"mech",kind:"track",net:"",layer:"Keepout",width:.2,points:[[18,-6],[18,-2],[20,-2]]}];
   project.documents=[board];
   await folders.openModel(project,"Slide.waffle");
   const h=WaffleNavHost,coord=h.view();
@@ -24,7 +26,7 @@ async function run(){
     Object.assign(e,{button:0,pointerId:1,clientX,clientY,...extra});canvas.dispatchEvent(e);
   }
   const key=k=>{const e=new window.Event("keydown",{bubbles:true,cancelable:true});Object.assign(e,{key:k,code:k});canvas.dispatchEvent(e);};
-  const pts=async()=>(await folders.save()).documents[0].items.find(i=>i.id==="t").points;
+  const pointsOf=async id=>(await folders.save()).documents[0].items.find(i=>i.id===id).points,pts=()=>pointsOf("t");
   const slid=[[1,0],[3,0],[6,3],[10,3],[13,0],[15,0]];
   // Drag, then Esc: the board is as before.
   send("pointerdown",[8,2]);send("pointermove",[8,3]);
@@ -47,6 +49,16 @@ async function run(){
   send("pointerdown",[15,0]);send("pointermove",[15,1]);send("pointerup",[15,1]);
   const end=await pts();assert.notDeepEqual(end,bump);assert.ok(!/^Slide/.test(status()));
   action("undo");
+  // A track the slide refuses (an arc) moves rigidly as before, with the reason shown; a non-copper track simply moves.
+  for(const [id,at,message] of [["arc",[8,-7],/^Arc tracks do not slide yet; moving the track\.$/],["mech",[18,-4],null]]){
+    const before=await pointsOf(id);
+    send("pointerdown",at);send("pointermove",[at[0]+1,at[1]]);
+    if(message)assert.match(status(),message);else assert.ok(!/Slide|slide/.test(status()),status());
+    send("pointerup",[at[0]+1,at[1]]);
+    const after=await pointsOf(id);
+    after.forEach((q,i)=>assert.deepEqual([q[0]-before[i][0],q[1]-before[i][1]].map(v=>Math.round(v*1e6)/1e6),[1,0],id+" moves rigidly"));
+    action("undo");assert.deepEqual(await pointsOf(id),before);
+  }
   // Teardrops at the ends of a slid track go stale and the drag's settle rebuilds them (pcb-edit.js settle).
   const td=Waffle.project("Teardrops",[def]),tb=Waffle.sheet("pcb","Board");
   tb.grid=.25;tb.outline=board.outline;
