@@ -421,8 +421,8 @@ globalThis.waffleGpuPixels = async function (o = {}) {
         if (d) { H().selectDocument(d.id); break; }
         await wait(50);
       }
-      // Import may already select the board underneath its report. Choose its actual tab.
-      if (cv().inert) document.querySelector('#document-tabs [data-tab="' + CSS.escape(H().currentId()) + '"]')?.click();
+      // An import shows only its report, which may cover the board already selected. Choose the board in Projects.
+      if (cv().inert) document.querySelector('#documents [data-doc="' + CSS.escape(H().currentId()) + '"]:not([data-port])')?.click();
       await wait(500);
       const c = cv(), r = c.getBoundingClientRect();
       return H().doc()?.kind === "pcb" && !c.inert && document.elementFromPoint(r.x+r.width/2,r.y+r.height/2) === c ? {} : null;

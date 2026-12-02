@@ -17,6 +17,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
+const {openDocument} = require("../support/open-document.cjs");
 
 const LONG_TASK = 100, FIRST_FRAME = 1000;
 
@@ -67,7 +68,8 @@ async function checkOpen(page, board) {
   await (await choose).setFiles([board.file]);
   await page.getByRole("article", {name: "Import fidelity report"}).waitFor({timeout: 120000});
   const id = await page.evaluate(() => WaffleNavHost.project().documents.find(d => d.kind === "pcb").id);
-  await page.locator('#document-tabs [data-tab="' + id + '"]').click();
+  // The import shows only its report: the board opens from the Projects panel.
+  await openDocument(page, id);
   await page.waitForFunction(id => {
     const host = WaffleNavHost, frame = host.view().internals();
     return host.currentId() === id && frame.frame()?.[0] === host.doc() && !frame.openingOverview();

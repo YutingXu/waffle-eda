@@ -213,6 +213,11 @@ final class EditorWebView: WKWebView {
     }
     var butterDropEnabled = false
     var offerTypedDrop: ((Double, Double, DropSource, [URL]) -> Void)?
+    var hoverDrop: ((String, Double, Double, [[String:Any]]) -> Void)?
+    var reportUnsupportedDrop: (([String], Int) -> Void)?
+    private var hoverCache: (sequence: Int, meta: [[String:Any]]?)?
+    private var dropCache: (sequence: Int, urls: [URL]?)?
+    private var lastHoverPoint: NSPoint = .zero
     private let promiseQueue: OperationQueue = {
         let queue = OperationQueue()
         queue.name = "org.waffle.file-promise"
@@ -221,11 +226,17 @@ final class EditorWebView: WKWebView {
     }()
     private static let mediaByExtension = [
         "png":"image/png", "jpg":"image/jpeg", "jpeg":"image/jpeg", "heif":"image/heif", "heic":"image/heic",
-        "webp":"image/webp", "svg":"image/svg+xml", "pdf":"application/pdf", "step":"model/step", "stp":"model/step",
+        "webp":"image/webp", "svg":"image/svg+xml", "gif":"image/gif", "bmp":"image/bmp",
+        "pdf":"application/pdf", "step":"model/step", "stp":"model/step",
         "csv":"text/csv", "wlib":"application/octet-stream", "atrlib":"application/octet-stream",
-        "schlib":"application/octet-stream", "pcblib":"application/octet-stream",
-        "kicad_sym":"application/octet-stream", "kicad_mod":"application/octet-stream"
+        "schlib":"application/octet-stream", "pcblib":"application/octet-stream", "intlib":"application/octet-stream",
+        "kicad_sym":"application/octet-stream", "kicad_mod":"application/octet-stream", "lbr":"application/octet-stream"
     ]
+    private static let gerberExtensions: Set<String> = {
+        var set: Set<String> = ["gbr","gtl","gbl","gto","gbo","gts","gbs","gtp","gbp","gko","gm1","gml","gd1","gd2","gp1","drl","xln","ncd"]
+        for layer in 1...30 { set.insert("g\(layer)") }
+        return set
+    }()
 
     // WebKit reports both a 40-pixel trackpad update and one physical detent as 40/120.
     // Remember the AppKit detents before WebKit dispatches its trusted DOM event. A busy WebContent
@@ -403,13 +414,67 @@ final class EditorWebView: WKWebView {
     override func rotate(with event: NSEvent) { inputLog.gesture("rotate"); super.rotate(with: event) }
     override func tabletProximity(with event: NSEvent) { inputLog.proximity(); super.tabletProximity(with: event) }
 
-    private func fileDrop(_ sender: NSDraggingInfo) -> [URL]? {
+    private func droppedURLs(_ sender: NSDraggingInfo) -> [URL]? {
         let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
         guard let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL], !urls.isEmpty else { return nil }
-        return urls.filter {
-            if ProjectFileType.documentName($0) { return (try? ProjectFileType.checkSelection($0)) != nil }
-            return translators.accepts($0) || ProjectFileType.projectName($0)
+        return urls
+    }
+
+    private func acceptsFileDrop(_ url: URL) -> Bool {
+        if Desktop.isFolder(url) {
+            return (try? FolderTransactions.selectedManifest(in: url)) != nil
         }
+        if ProjectFileType.documentName(url) { return (try? ProjectFileType.checkSelection(url)) != nil }
+        return translators.accepts(url) || ProjectFileType.projectName(url)
+    }
+
+    // AppKit sends drag updates continuously; the dragged items and their checks (folder manifests
+    // included) stay the same for one drag session, so they are worked out once per session.
+    private func fileDrop(_ sender: NSDraggingInfo) -> [URL]? {
+        if let cache = dropCache, cache.sequence == sender.draggingSequenceNumber { return cache.urls }
+        let urls = droppedURLs(sender).map { $0.filter(acceptsFileDrop) }
+        dropCache = (sender.draggingSequenceNumber, urls)
+        return urls
+    }
+
+    private func dragMetadata(_ sender: NSDraggingInfo) -> [[String:Any]]? {
+        if let urls = droppedURLs(sender) {
+            return urls.prefix(32).map { url in
+                let ext = url.pathExtension.lowercased()
+                let isDir = Desktop.isFolder(url)
+                let mime = isDir ? "" : (Self.mediaByExtension[ext] ?? "")
+                return ["name": url.lastPathComponent, "mime": mime, "directory": isDir]
+            }
+        }
+        let board = sender.draggingPasteboard
+        if let receivers = board.readObjects(forClasses:[NSFilePromiseReceiver.self], options:nil) as? [NSFilePromiseReceiver],
+           receivers.count == 1, let promise = receivers.first, promise.fileTypes.count == 1,
+           let kind = promise.fileTypes.first.flatMap({ UTType($0) }) {
+            let name = promise.fileNames.first ?? kind.preferredFilenameExtension.map { "Dropped." + $0 } ?? "Dropped"
+            let mime = Self.mediaByExtension[URL(fileURLWithPath:name).pathExtension.lowercased()] ?? kind.preferredMIMEType ?? ""
+            return [["name": name, "mime": mime, "directory": false]]
+        }
+        if board.types?.contains(.pdf) == true {
+            return [["name": "Dropped.pdf", "mime": "application/pdf", "directory": false]]
+        }
+        return nil
+    }
+
+    private func notifyHover(_ phase: String, _ sender: NSDraggingInfo?) {
+        guard butterDropEnabled, let hover = hoverDrop else { return }
+        if phase == "leave" {
+            hoverCache = nil
+            hover("leave", 0, 0, [])
+            return
+        }
+        guard let sender = sender else { return }
+        let sequence = sender.draggingSequenceNumber
+        if hoverCache?.sequence != sequence { hoverCache = (sequence, dragMetadata(sender)) }
+        guard let meta = hoverCache?.meta, !meta.isEmpty else { return }
+        let point = convert(sender.draggingLocation, from: nil)
+        if phase == "over", hypot(point.x - lastHoverPoint.x, point.y - lastHoverPoint.y) < 4 { return }
+        lastHoverPoint = point
+        hover(phase, point.x / max(1, bounds.width), (bounds.maxY - point.y) / max(1, bounds.height), meta)
     }
 
     private func dropSource(_ sender: NSDraggingInfo) -> DropSource? {
@@ -417,7 +482,9 @@ final class EditorWebView: WKWebView {
         let board = sender.draggingPasteboard
         let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
         if let urls = board.readObjects(forClasses: [NSURL.self], options: options) as? [URL], urls.count == 1,
-           let url = urls.first, let mime = Self.mediaByExtension[url.pathExtension.lowercased()],
+           let url = urls.first,
+           let mime = Self.mediaByExtension[url.pathExtension.lowercased()]
+               ?? (Self.gerberExtensions.contains(url.pathExtension.lowercased()) ? "application/octet-stream" : nil),
            let info = try? url.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey]), info.isRegularFile == true,
            let size = info.fileSize {
             return DropSource(file:["name":url.lastPathComponent,"mime":mime,"size":size]) { cancellation, done in
@@ -481,8 +548,10 @@ final class EditorWebView: WKWebView {
         func check() throws { if cancellation.isCancelled { throw CocoaError(.userCancelled) } }
         try check()
         let name = url.lastPathComponent
+        let ext = url.pathExtension.lowercased()
+        let resolvedMime = mediaByExtension[ext] ?? (gerberExtensions.contains(ext) ? "application/octet-stream" : nil)
         guard name.utf8.count <= 255, name.rangeOfCharacter(from:.controlCharacters) == nil,
-              let mime = mediaByExtension[url.pathExtension.lowercased()],
+              let mime = resolvedMime,
               promisedRoot == nil || mime == "application/pdf" || mime.hasPrefix("image/") else {
             throw HostFiles.failure("The selected drop is not a supported file.")
         }
@@ -518,15 +587,22 @@ final class EditorWebView: WKWebView {
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        notifyHover("enter", sender)
         if dropSource(sender) != nil { return .copy }
         guard let urls = fileDrop(sender) else { return super.draggingEntered(sender) }
         return !urls.isEmpty && sender.draggingSourceOperationMask.contains(.copy) ? .copy : []
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        notifyHover("over", sender)
         if dropSource(sender) != nil { return .copy }
         guard let urls = fileDrop(sender) else { return super.draggingUpdated(sender) }
         return !urls.isEmpty && sender.draggingSourceOperationMask.contains(.copy) ? .copy : []
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        notifyHover("leave", nil)
+        super.draggingExited(sender)
     }
 
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
@@ -536,14 +612,18 @@ final class EditorWebView: WKWebView {
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        notifyHover("leave", nil)
         if let source = dropSource(sender), let offer = offerTypedDrop {
             let point = convert(sender.draggingLocation,from:nil)
             offer(point.x/max(1,bounds.width),(bounds.maxY-point.y)/max(1,bounds.height),source,fileDrop(sender) ?? [])
             return true
         }
-        guard let urls = fileDrop(sender) else { return super.performDragOperation(sender) }
-        guard !urls.isEmpty, let open = openDroppedFiles else { return false }
-        open(urls)
+        guard let allURLs = droppedURLs(sender) else { return super.performDragOperation(sender) }
+        let accepted = allURLs.filter(acceptsFileDrop)
+        let unsupported = allURLs.filter { !acceptsFileDrop($0) }.map { $0.lastPathComponent }
+        if !unsupported.isEmpty { reportUnsupportedDrop?(unsupported, accepted.count) }
+        guard !accepted.isEmpty, let open = openDroppedFiles else { return false }
+        open(accepted)
         return true
     }
 
@@ -1054,6 +1134,16 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         let promises = NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
         view.registerForDraggedTypes(Array(Set(view.registeredDraggedTypes + [.fileURL,.pdf] + promises)))
         view.offerTypedDrop = { [weak self] in self?.offerTypedDrop($0,$1,source:$2,fallback:$3) }
+        view.hoverDrop = { [weak self] phase, x, y, files in
+            guard let self = self, self.initialPageReady, self.webProcessAvailable else { return }
+            self.web?.callAsyncJavaScript("window.__waffleNativeDropHover?.(phase,x,y,files);",
+                arguments:["phase":phase,"x":x,"y":y,"files":files],in:nil,in:.page,completionHandler:nil)
+        }
+        view.reportUnsupportedDrop = { [weak self] names, accepted in
+            guard let self = self, self.initialPageReady, self.webProcessAvailable else { return }
+            self.web?.callAsyncJavaScript("window.__waffleNativeDropUnsupported?.(files,accepted);",
+                arguments:["files":names,"accepted":accepted],in:nil,in:.page,completionHandler:nil)
+        }
         view.openDroppedFiles = { [weak self] in self?.queueDrop($0) }
         view.uiDelegate = self
         view.navigationDelegate = self

@@ -341,6 +341,9 @@ globalThis.WafflePCBEdit = (() => {
       if (key === "angle" && i.kind === "part") { const moved = A().transformPart(doc, i, defs.get(i.def), {angle: norm(value)}, undefined, {defs}); if (o.touched) for (const obj of moved) o.touched.add(obj); n++; continue; }
       if ((key === "diameter" && !(value > (i.drill || 0))) || (key === "drill" && !(value < i.diameter))) continue;
       if (key === "net" && !value) { delete i.net; n++; continue; }
+      // A plane pour takes its new layer's internal plane number, or turns positive off a plane layer.
+      const PP = key === "layer" && i.kind === "polygon" && i.powerPlane ? globalThis.WafflePolygonPour : null;
+      if (PP) { const plane = PP.planeOnLayer(doc, i, value, defs); if (plane) i.powerPlane = plane; else delete i.powerPlane; }
       i[key] = value; n++;
     }
     return n;
@@ -477,18 +480,25 @@ globalThis.WafflePCBEdit = (() => {
   /**
    * Run after an edit, inside the same undo step: regenerate mirrored definitions whose
    * original changed, and remove unlocked teardrops left stale by the edit (their track,
-   * pad or via was deleted, moved, flipped or changed net or layer). DRC reports locked
-   * stale teardrops. Returns {mirrors:[defs], teardrops:[ids]}.
+   * pad or via was deleted, moved, flipped or changed net or layer). A removed teardrop that
+   * remembers its settings (teardropStyle) is made again for the same track and anchor, with
+   * the same id, when WaffleTeardrops is loaded (WaffleTeardrops.rebuild). DRC reports locked
+   * stale teardrops. Returns {mirrors:[defs], teardrops:[ids removed or rebuilt], rebuilt:[ids]}.
    */
   function settle(doc, project, defs) {
-    const out = {mirrors: [], teardrops: []};
+    const out = {mirrors: [], teardrops: [], rebuilt: []};
     if (!project?.library) return out;
     const pcb = doc?.kind === "pcb";
     out.mirrors = refreshMirrors(project, pcb ? {inner: innerCount(doc, defs)} : {});
     if (pcb && globalThis.WaffleRules?.staleTeardrops) {
       const lookup = out.mirrors.length || !defs ? new Map(project.library.map(d => [d.id, d])) : defs;
-      const gone = new Set(WaffleRules.staleTeardrops(doc, lookup).filter(t => !t.locked).map(t => t.id));
-      if (gone.size) { doc.items = doc.items.filter(i => !gone.has(i.id)); out.teardrops = [...gone]; }
+      const gone = new Set(WaffleRules.staleTeardrops(doc, lookup).filter(t => !t.locked).map(t => t.id)), drops = [];
+      if (gone.size) { doc.items = doc.items.filter(i => !gone.has(i.id) || (i.teardropStyle && drops.push(i), false)); out.teardrops = [...gone]; }
+      const T = globalThis.WaffleTeardrops;
+      let add = [];
+      // A rebuild that fails leaves them removed, as before teardrops remembered their settings.
+      if (drops.length && T?.rebuild) try { add = T.rebuild(doc, lookup, drops, {project}).add; } catch { add = []; }
+      if (add.length) { doc.items.push(...add); out.rebuilt = add.map(i => i.id); }
     }
     return out;
   }
@@ -496,7 +506,8 @@ globalThis.WafflePCBEdit = (() => {
   function settleText(r) {
     const notes = [];
     if (r.mirrors.length) notes.push(plural(r.mirrors.length, "bottom-side footprint") + " updated to match the library (" + [...new Set(r.mirrors.map(d => d.footprint?.name || d.name))].slice(0, 4).join(", ") + ")");
-    if (r.teardrops.length) notes.push(plural(r.teardrops.length, "stale teardrop") + " removed");
+    const removed = r.teardrops.length - (r.rebuilt?.length || 0);
+    if (removed > 0) notes.push(plural(removed, "stale teardrop") + " removed");
     return notes.join("; ");
   }
   // A stand-in drag re-route session that leaves every track where it is.

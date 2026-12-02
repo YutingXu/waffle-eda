@@ -496,7 +496,7 @@
   };
   // revisions: a released revision is read-only. Direct edits (drags, placement) that checkpoint are
   // reverted at their change(); a project replaced meanwhile (Open) keeps its undo step.
-  var lockRevert=null,scopeCheckpoint=false;function checkpoint(state=snapshot(),label,targets=[current]){const mirror=mirrorWorkspace();if(mirror||targets.some(id=>folder()?.canEdit(id)===false||globalThis.WaffleCollabLock?.guard(id))||globalThis.WaffleRevisions?.guard?.(project,true)){lockRevert={state,label,project,mirror};return;}return checkpoint0(state,label);}
+  var lockRevert=null,scopeCheckpoint=false;function checkpoint(state=snapshot(),label,targets=[current],amend=false){const mirror=mirrorWorkspace();if(mirror||targets.some(id=>folder()?.canEdit(id)===false||globalThis.WaffleCollabLock?.guard(id))||globalThis.WaffleRevisions?.guard?.(project,true)){lockRevert={state,label,project,mirror};return;}if(!amend)return checkpoint0(state,label);}
   function checkpoint0(state,label){scopeCheckpoint=true;if(UNDO)return UNDO.checkpoint(history,future,state,label);globalThis.WaffleLazy?.need?.("WaffleUndoStore");history.push(state);let size=state.project.length;for(let i=history.length-2;i>=0;i--){size+=history[i].project.length;if(size>16000000||history.length-i>45){history.splice(0,i+1);break;}}future=[];}
   function resetHistory(verifiedProject=null){
     history=[];future=[];lockRevert=null;scopeCheckpoint=false;
@@ -1040,7 +1040,7 @@
           const angle=ghostAngle;
           for(const click of clicks){
             if(tool!=="place"||pending!==def)break;
-            ghostAngle=click.angle;clickTool(click.at);
+            ghostAngle=click.angle;clickTool(click.at,{amend:click.amend});
             if(click.once){if(tool==="place")setTool("select");return;}
           }
           if(tool==="place"&&pending===def){ghostAngle=angle;draw();}
@@ -1309,7 +1309,7 @@
     change();
     info(pcb()?"Track placed":"Wire placed");
   }
-  function clickTool(p){
+  function clickTool(p,opts){
     if(tool==="pick-point"){const r=pickResolve;pickResolve=null;setTool("select");r?.(p);return;}
     if(tool==="sch-place"){Promise.resolve(globalThis.WaffleSchObjects?.click(p)).catch(e=>info(e.message));return;}
     if(tool.startsWith?.("length-tune")){lengthClick(p);return;}
@@ -1345,7 +1345,7 @@
       if(plan.changed)edit(()=>plan.apply());info(plan.message);return;
     }
     if(pcb()&&(routing()||tool==="via")&&!layer){info("Show a copper layer to route or place a via.");return;}
-    if(tool==="place"&&pending){if(schPlacementClicks){schPlacementClicks.push({at:p,angle:ghostAngle});return;}if(focusedPart&&doc().items.some(i=>i.kind==="part"&&i.ref===focusedPart.ref)){info(focusedPart.ref+" already exists on this board.");return;}checkpoint();const part=A.instantiate(project,pending,p,ghostAngle,focusedPart),repeat=!pcb()&&!focusedPart&&globalThis.WaffleSchPlace;if(repeat)WaffleSchPlace.decorate(part,pending,project);
+    if(tool==="place"&&pending){if(schPlacementClicks){schPlacementClicks.push({at:p,angle:ghostAngle,amend:!!opts?.amend});return;}if(focusedPart&&doc().items.some(i=>i.kind==="part"&&i.ref===focusedPart.ref)){info(focusedPart.ref+" already exists on this board.");return;}checkpoint(undefined,undefined,undefined,!!opts?.amend);const part=A.instantiate(project,pending,p,ghostAngle,focusedPart),repeat=!pcb()&&!focusedPart&&globalThis.WaffleSchPlace;if(repeat)WaffleSchPlace.decorate(part,pending,project);
       if(pcb()&&focusedPart){const sd=project.documents.find(d=>d.items.includes(focusedPart));if(sd){const n=globalThis.WaffleHierarchy?WaffleHierarchy.sheetNets(project,sd,defs):A.connectivity(sd,defs);for(const pad of A.pins(part,pending,"pcb"))part.pinNets[pad.number]=n.byPin.get(focusedPart.id+"/"+pad.number)||"";}}
       doc().items.push(part);pcbEdit?.commitGhost(part);if(repeat){change();info(part.ref+" placed. Click to place "+WaffleSchPlace.ghostPart(pending,project).ref+"; Tab edits, Escape or right-click ends.");return;}resetTools();single(part.id);change();info(part.ref+" placed");}
     else if(routeArm)routeArm.anchor??={point:pointer||p,revision,layer};
@@ -1752,8 +1752,8 @@
     case "phase-tune-static":
       if(!globalThis.WaffleLength||!pcb()){info("Open a board layout to match pair phase.");break;}
       WaffleLength.matchPhase(doc(),defs,{rounding:lengthPrefs.rounding,edit,info});break;
-    case "diffpair-retrace":case "diffpair-gloss":case "route-tabs":case "route-tabs-trapezoid":
-      if(globalThis.WaffleRouteFeel)WaffleRouteFeel.editTracks(a,navHost,{trackHit,promptValue,len,transition:()=>routePrefs.transition});
+    case "diffpair-retrace":case "diffpair-gloss":case "route-tabs":case "route-tabs-trapezoid":case "route-gloss":case "route-retrace":
+      if(globalThis.WaffleRouteFeel)WaffleRouteFeel.editTracks(a,navHost,{trackHit,promptValue,len,transition:()=>routePrefs.transition,mode:()=>routePrefs.mode});
       else info("This feature is unavailable in this build.");break;
     case "drag-reroute-toggle":dragPrefs.enabled=!dragPrefs.enabled;prefOut("pcb.rerouteOnDrag",dragPrefs.enabled);info(dragPrefs.enabled?"Re-route on component drag: on (up to "+dragPrefs.maxConnections+" connections)":"Re-route on component drag: off");break;
     case "length-tune":case "length-tune-pair":case "length-tune-skew":case "length-tune-phase":
@@ -1817,7 +1817,7 @@
       if(!globalThis.WaffleDesignators){info("This feature is unavailable in this build.");break;}
       if(!pcb()){info("Open a board layout first.");break;}
       WaffleDesignators.placeSelection(doc(),defs,{project,selection:selectedIds,edit,info});break;
-    case "arrange-board":case "arrange-rect":
+    case "arrange-room":case "arrange-board":case "arrange-rect":
       boardCommand(a,"WaffleArrange",(arrange,ctx)=>arrange.command(a,ctx).catch(e=>info(e.message)));break;
     case "designators-follow":designatorFollow=!designatorFollow;prefOut("pcb.designatorsFollow",designatorFollow);info(designatorFollow?"Designators follow moved and rotated parts.":"Designators stay where they are.");break;
     case "mirror-x":case "mirror-y":mirrorCommand(a);break;
@@ -1832,7 +1832,11 @@
     case "split-right":case "split-down":openSplit(a==="split-down"?"down":"right");break;
     case "split-close":closeSplit();break;
     case "toggle-left":case "toggle-right":{
-      const side=a==="toggle-left"?"left":"right";document.body.classList.toggle("hide-"+side);
+      // Projects panel / Properties panel toggle their side bar. Unfolding it, a closed Projects or Properties opens
+      // too (dock.js), so the side bar never comes back without the panel the command names.
+      const side=a==="toggle-left"?"left":"right";
+      if(document.body.classList.contains("hide-"+side)&&globalThis.WaffleDock?.reopen?.(side==="left"?"projects":"properties"))break;
+      document.body.classList.toggle("hide-"+side);
       if(matchMedia("(max-width:620px)").matches&&!document.body.classList.contains("hide-"+side))document.body.classList.add("hide-"+(side==="left"?"right":"left"));
       revealInspector();syncTools();break;}
     default:if(navActions.has(a))navActions.get(a)();
@@ -2443,6 +2447,7 @@
         routeMode=modes[(modes.indexOf(routeMode||modes[0])+1)%modes.length];
         info(routeMode==="free"?"Free-angle routing":routeMode+"° routing");draw();return;}
       case "route-conflict":if(routeArm)routeArm.steps++;else cycleConflict(1);return;
+      case "route-gloss-effort":if(globalThis.WaffleRouteFeel){info(WaffleRouteFeel.glossKey(routeSession));draw();}return;
       case "route-layer-next":case "route-layer-prev":{
         if(!routeSession)return;const ls=currentLayers();if(ls.length<2)return;
         const k=ls.indexOf(layer),step=action==="route-layer-next"?1:-1;routerLayer(ls[(k+step+ls.length)%ls.length]);return;}
@@ -2467,7 +2472,7 @@
       case "select-at-pointer":choose(view.hit(doc(),defs,pointerHere(),lineOpts())?.id||null);return;
       case "tool-properties":{
         if(!pcb()&&globalThis.WaffleSchPlace?.popover(placeCtx()))return;
-        document.body.classList.remove("hide-right");syncTools();
+        globalThis.WaffleWorkbench?.revealPanel?.("properties");syncTools();
         const field=$("inspector").querySelector('[aria-label^="Width ("],[aria-label="Net"]');
         field?.focus();field?.select?.();return;}
       case "zoom-at":view.zoom(param,view.worldToScreen(pointerHere()));draw();return;
@@ -2627,6 +2632,8 @@
     if(p.documents.some(d=>d.kind==="pcb"))modules.push("WaffleConnectivity");
     if(!starterView)modules.push("WaffleProjectTree");
     if(p.documents.some(d=>d.items.some(i=>i.kind==="part")))modules.push("WaffleSchFields");
+    // pcb-edit.js settle rebuilds stale teardrops with WaffleTeardrops (and its router): load it with the board.
+    if(p.documents.some(d=>d.kind==="pcb"&&d.items.some(i=>i.teardropStyle)))modules.push("WaffleTeardrops");
     const install=()=>{installPCBEdit();installTabDrop();attachExtensions();};
     if(globalThis.WaffleLazy?.has(modules)){install();return Promise.resolve();}
     return WaffleLazy.need(modules).then(install);
@@ -2637,11 +2644,11 @@
     // activate it, so a library drag that merely crosses a pane leaves it alone; the release activates it.
     canvasAt(x,y,activate=false){const el=document.elementFromPoint(x,y),p=panes.find(p=>p.view&&p.canvas===el);if(!p||p!==activePane&&!activate)return null;if(p!==activePane)activatePane(p);return canvas;},
     // A library drag ends with one part where the pointer was released, then returns to Select.
-    placeAt(x,y){
+    placeAt(x,y,opts){
       if(tool!=="place"||!pending)return false;
       const p=snapAt(pointer=view.screenToWorld(screen({clientX:x,clientY:y})));
-      if(schPlacementClicks){schPlacementClicks.push({at:p,angle:ghostAngle,once:true});return true;}
-      clickTool(p);if(tool==="place")setTool("select");return true;
+      if(schPlacementClicks){schPlacementClicks.push({at:p,angle:ghostAngle,once:true,amend:!!opts?.amend});return true;}
+      clickTool(p,opts);if(tool==="place")setTool("select");return true;
     },
     canvasGeometryRoots:()=>panes.map(visibleBoardForPaint).filter(Boolean),
     hasBoardArtwork:d=>d?.kind==="panel"||d?.kind==="pcb"&&!!(d.items?.length||d.outline?.length||d.boardShape||d.pcbDrawing?.pours?.length),

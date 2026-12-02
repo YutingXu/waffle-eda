@@ -553,6 +553,15 @@ globalThis.WaffleRouteFeel = (() => {
     S.glyph = {corner: st.corner, t0: clock()};
     return "Arc radius " + fmt(r) + (r <= lo + 1e-9 && want < lo ? " (minimum)" : r >= ARC_MAX - 1e-9 && want > ARC_MAX ? " (maximum)" : "");
   }
+  // Ctrl+Shift+G while routing (Altium): cycles Gloss on finish (weak, strong, off) for the route in
+  // progress and in Preferences › Routing, which later routes and Gloss Selected follow.
+  const GLOSS_NAMES = {weak: "Weak (keep clicks)", strong: "Strong", off: "Off"};
+  function glossKey(session) {
+    const list = Object.keys(GLOSS_NAMES), cur = routeOptions().glossEffort;
+    const next = session?.cycleGloss ? session.cycleGloss(1) : list[(list.indexOf(cur) + 1) % list.length];
+    try { globalThis.WafflePref?.set?.("routing.glossEffort", next); } catch { /* storage */ }
+    return "Gloss on finish: " + GLOSS_NAMES[next];
+  }
   // Timing Vision's live numbers while routing (timing-vision.js hands them over instead of a pop-up).
   function timing(m) {
     const t = !m ? "" : m.bar || !/no target/.test(m.lines?.[1] || "") ? m.lines?.[0] || "" : (m.lines?.[1] || "").replace(/ · no target$/, "");
@@ -837,6 +846,10 @@ globalThis.WaffleRouteFeel = (() => {
     }, true);
   } catch { /* no DOM */ }
 
+  // Applies a plan as one undo step. False when the editor refused the edit (a read-only revision, a
+  // locked document): its guard has said why, so the caller reports nothing.
+  const applied = (host, doc, plan) => host.edit(() => WaffleRouter.apply(doc, plan)) !== false;
+
   // Post-route commands share the same first-use gate as the interactive router.
   function trackOptions(host) {
     return {ids: host.selection(), project: host.project(), revision: host.revision()};
@@ -851,21 +864,49 @@ globalThis.WaffleRouteFeel = (() => {
       const doc = host.doc();
       const plan = WaffleDiffPair.retrace(doc, host.defs(), {...trackOptions(host), gapMode: mode || "custom", gap, transition: ui.transition()});
       if (!plan.ok) {host.info("Retrace refused: " + (plan.failed[0]?.reason || "clearance")); return;}
-      if (plan.modify.length || plan.add.length) host.edit(() => WaffleRouter.apply(doc, plan));
+      if ((plan.modify.length || plan.add.length) && !applied(host, doc, plan)) return;
       host.info(plan.gapModeName + (plan.gap != null ? " " + ui.len(plan.gap) : "") + " · " + plan.runs + " coupled run" + (plan.runs === 1 ? "" : "s"));
+    } catch (error) {host.info(error.message);}
+  }
+
+  // Gloss Selected and Retrace Selected (Altium) for single-ended tracks: gloss at the Gloss on finish
+  // effort, retrace at the rule's preferred width in the current conflict mode. One undo step.
+  function singleTracks(action, host, ui, doc, selected) {
+    const R = globalThis.WaffleRouter, glossing = action === "route-gloss";
+    const ids = doc.items.filter(item => item.kind === "track" && selected.has(item.id)).map(item => item.id);
+    const paired = new Set(R.pairTracks(doc, ids)), own = ids.filter(id => !paired.has(id)), plural = n => n === 1 ? "" : "s";
+    const pairCommand = glossing ? "Smooth Pair Transitions" : "Retrace Differential Pair";
+    const note = paired.size ? " · " + paired.size + " pair track" + plural(paired.size) + " left to " + pairCommand : "";
+    if (!own.length) {host.info("Differential pair tracks: use Route › Differential Pairs › " + pairCommand + "."); return;}
+    const o = routeOptions(null, ui.mode?.());
+    try {
+      if (glossing) {
+        if (o.glossEffort === "off") {host.info("Gloss on finish is Off (Preferences › Routing): nothing to gloss." + note); return;}
+        const plan = R.gloss(doc, host.defs(), {...trackOptions(host), ids: own, effort: o.glossEffort});
+        if ((plan.modify.length || plan.remove.length) && !applied(host, doc, plan)) return;
+        host.info((plan.modify.length ? "Glossed " + plan.modify.length + " track" + plural(plan.modify.length) : "Nothing to gloss") +
+          (plan.remove.length ? " · merged " + plan.remove.length : "") + note);
+      } else {
+        const plan = R.retrace(doc, host.defs(), {...trackOptions(host), ids: own, mode: o.mode || "walkaround", pushVias: o.pushVias});
+        if (plan.modify.length && !applied(host, doc, plan)) return;
+        const changed = plan.modify.length - plan.pushed.length;
+        host.info("Retraced " + changed + " track" + plural(changed) + (plan.pushed.length ? " · pushed " + plan.pushed.length : "") +
+          (plan.failed.length ? " · " + plan.failed.length + " failed (" + (plan.refused[0]?.reason || "no room at the rule width") + ")" : "") + note);
+      }
     } catch (error) {host.info(error.message);}
   }
 
   function editTracks(action, host, ui) {
     const retracing = action === "diffpair-retrace", smoothing = action === "diffpair-gloss", doc = host.doc();
+    const single = action === "route-gloss" ? "gloss" : action === "route-retrace" ? "retrace" : "";
     if (doc.kind !== "pcb") {
-      host.info(retracing ? "Select tracks of a differential pair to retrace." : smoothing ? "Select tracks of a differential pair." : "Select the tracks to add tabs to.");
+      host.info(single ? "Select tracks to " + single + "." : retracing ? "Select tracks of a differential pair to retrace." : smoothing ? "Select tracks of a differential pair." : "Select the tracks to add tabs to.");
       return;
     }
     const selected = new Set(host.selection());
     if (!selected.size || !doc.items.some(item => item.kind === "track" && selected.has(item.id))) {
       // A track can sit inside a footprint's courtyard. Reuse the editor's track-only hit test.
-      const label = retracing ? "Click a track of the differential pair to retrace." : smoothing ? "Click a track of the differential pair to smooth." : "Click the track to add tabs to.";
+      const label = single ? "Click a track to " + single + "." : retracing ? "Click a track of the differential pair to retrace." : smoothing ? "Click a track of the differential pair to smooth." : "Click the track to add tabs to.";
       host.pickPoint(label).then(point => {
         if (!point || doc !== host.doc()) return;
         const track = ui.trackHit(host.pointer() || point);
@@ -875,6 +916,7 @@ globalThis.WaffleRouteFeel = (() => {
       });
       return;
     }
+    if (single) {singleTracks(action, host, ui, doc, selected); return;}
     if (retracing) {
       ui.promptValue("Retrace gap: min, max, preferred, current, or a gap such as 0.12mm", "preferred", text => retraceTracks(host, ui, text));
       return;
@@ -884,12 +926,12 @@ globalThis.WaffleRouteFeel = (() => {
         const transition = ui.transition() === "rounded" ? "rounded" : "mitered";
         const plan = WaffleDiffPair.gloss(doc, host.defs(), {...trackOptions(host), transition});
         const count = plan.modify.length + plan.add.length;
-        if (count) host.edit(() => WaffleRouter.apply(doc, plan));
+        if (count && !applied(host, doc, plan)) return;
         host.info(count ? "Smoothed " + count + " width or gap step" + (count === 1 ? "" : "s") : "No width or gap steps to smooth.");
       } else {
         const shape = action === "route-tabs" ? "T" : "trapezoid";
         const plan = WaffleRouter.tabs(doc, host.defs(), {...trackOptions(host), shape, side: "inner"});
-        if (plan.add.length) host.edit(() => WaffleRouter.apply(doc, plan));
+        if (plan.add.length && !applied(host, doc, plan)) return;
         host.info(plan.tabs + " " + shape + " tab" + (plan.tabs === 1 ? "" : "s") + " added" +
           (plan.skipped.length ? " · " + plan.skipped.length + " positions skipped" : "") +
           (plan.uncoupledAdded > 0 ? " · +" + ui.len(plan.uncoupledAdded) + " uncoupled" : ""));
@@ -900,6 +942,6 @@ globalThis.WaffleRouteFeel = (() => {
   // For tests and probes.
   function debug() { return {anims: S.anims.size, flashes: S.flashes.length, rings: S.rings.length, gloss: !!S.gloss, halo: S.halo.a, conflict: S.conflict.a, snap: {...S.snap}, glyph: {...S.glyph}, routing: S.routing, tip: S.tip && {...S.tip}}; }
 
-  return Object.freeze({snap, frame, paint, committed, spaceAction, status, start, routeOptions, editTracks, arcKey, arcRadius, timing, motionOK, fadesOK, level, tokens, debug, pref, pairOffer: offer, declarePair,
+  return Object.freeze({snap, frame, paint, committed, spaceAction, status, start, routeOptions, editTracks, arcKey, glossKey, arcRadius, timing, motionOK, fadesOK, level, tokens, debug, pref, pairOffer: offer, declarePair,
     interpolate: (from, to, k) => mixPts(pairs(from, to), easeOut(k)), CORNER_NAMES, GLYPH_PATH});
 })();

@@ -572,8 +572,21 @@ globalThis.WafflePCBText = (() => {
   }
   const positioned = (item, o) => o.frame || item.upright ? PCB.placeText(item, o.frame, o.layer) : item;
   const frameOf = item => ({x:item.x||0,y:item.y||0,angle:item.angle||0});
+  // The library part of a placed footprint, for part text that names a library parameter (A.partText).
+  const libraryIndex = new WeakMap();
+  function definitionOf(project, part) {
+    const library = project?.library, id = part?.def;
+    if (!Array.isArray(library) || id == null) return undefined;
+    let at = libraryIndex.get(library), k = at?.get(id);
+    if (library[k]?.id !== id) {
+      at = new Map(library.map((d, n) => [d?.id, n]));
+      libraryIndex.set(library, at);
+      k = at.get(id);
+    }
+    return library[k];
+  }
   function placedInscription(item, doc, project, placement) {
-    const frame = placement.frame, source = frame ? A().special(item, frame) : item;
+    const frame = placement.frame, source = frame ? A().special(item, frame, placement.def || definitionOf(project, frame)) : item;
     // Place the authored properties before attaching the inherited display value and saved lettering.
     return projectItem(withLetters(positioned(source, placement), doc), project);
   }
@@ -642,9 +655,10 @@ globalThis.WafflePCBText = (() => {
   }
   function collect({item,doc,project,defs,emit,diagnose}) {
     if(!item)return;
+    let partDef;
     function emitText(source, member, layer, role, frame, authoredDegrees=source.angle||0) {
       if(source.keepout || source.cutout || layer==="Drill drawing" && /^\.(?:legend|drilltable)$/i.test(String(source.text||"").trim()))return;
-      const text=placedInscription(source,doc,project,{frame,layer});
+      const text=placedInscription(source,doc,project,{frame,layer,def:frame&&partDef});
       if(!text.text)return;
       const ink=toPrimitives(text,{layer,keepHoles:true});
       const metadata={text:{content:text.text,origin:[text.x||0,text.y||0],authoredDegrees,
@@ -658,7 +672,7 @@ globalThis.WafflePCBText = (() => {
         {kind:"region",islands:[{outer:edges(poly.outer,true),holes:poly.holes.map(h=>edges(h,true))}]},metadata);
     }
     if(item.kind==="part"){
-      const def=PCB.readDefinition(defs,item.def,doc);
+      const def=partDef=PCB.readDefinition(defs,item.def,doc);
       if(!def?.footprint)return;
       for(const [i,shape] of (def.footprint.shapes||[]).entries())if(shape.kind==="text")
         emitText(shape,["shape",String(i)],PCB.shapeLayer(item,shape),"text",item);

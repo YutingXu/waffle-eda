@@ -456,7 +456,8 @@
   "rules_source": "defaults",
   "total": 4,
   "units": "mm",
-  "waived": 0
+  "waived": 0,
+  "untrusted_design_text": true
  },
  "run_erc": {
   "by_check": {
@@ -487,6 +488,7 @@
   },
   "passed": false,
   "sheets": 1,
-  "summary": "Compiled 1 schematic sheet: 1 error"
+  "summary": "Compiled 1 schematic sheet: 1 error",
+  "untrusted_design_text": true
  }
 }

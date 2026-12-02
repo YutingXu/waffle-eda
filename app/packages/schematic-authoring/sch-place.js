@@ -468,9 +468,7 @@ globalThis.WaffleSchPlace = (() => {
     const pane = document.getElementById("inspector");
     if (pane) {
       box.classList.add("sp-docked", "inspect-section"); box.setAttribute("role", "region");
-      const D = globalThis.WaffleDock, at = D?.locate?.(D.current?.(), "properties");
-      if (at && (at.group.active !== "properties" || document.body.classList.contains("hide-" + at.where))) D.toggle?.("properties");
-      else if (!at && document.body.classList.contains("hide-right")) globalThis.WaffleNavHost?.act?.("toggle-right");
+      globalThis.WaffleWorkbench?.revealPanel?.("properties");
       // Settle deferred Properties before adding the temporary placement controls.
       globalThis.WaffleNavHost?.revealInspector?.();
       pane.prepend(box); pane.scrollTop = 0;

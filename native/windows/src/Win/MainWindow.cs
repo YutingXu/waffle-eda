@@ -891,17 +891,71 @@ namespace Waffle.Windows
             return host.OfferTypedDrop(null,cancel=>DropData(source,content,NotebookInput.MaxBytes,length,cancel),x,y,name,length);
         }
 
+        List<object> DragHoverMetadata(DragEventArgs e)
+        {
+            var list = new List<object>();
+            var paths = e.Data?.GetData(DataFormats.FileDrop, false) as string[];
+            if (paths != null && paths.Length > 0)
+            {
+                int limit = Math.Min(paths.Length, 32);
+                for (int i = 0; i < limit; i++)
+                {
+                    var p = paths[i];
+                    bool isDir = Directory.Exists(p);
+                    var mime = isDir ? "" : (host.TypedDropMime(p) ?? "");
+                    list.Add(new Dictionary<string, object> { ["name"] = Path.GetFileName(p), ["mime"] = mime, ["directory"] = isDir });
+                }
+                return list;
+            }
+            if (PdfFormat(e) != null)
+                list.Add(new Dictionary<string, object> { ["name"] = "Dropped.pdf", ["mime"] = "application/pdf", ["directory"] = false });
+            return list;
+        }
+
+        // The dragged items stay the same for one drag: read their metadata once on enter, then post only moves.
+        List<object> hoverMeta;
+        Point hoverPoint;
+        void PostDragHover(string phase, DragEventArgs e)
+        {
+            if (!host.ButterDropEnabled) return;
+            var point = PointToClient(new Point(e.X, e.Y));
+            if (phase == "enter" || hoverMeta == null) hoverMeta = DragHoverMetadata(e);
+            else if (point == hoverPoint) return;
+            hoverPoint = point;
+            var meta = hoverMeta;
+            if (meta.Count == 0) return;
+            double x = point.X / (double)Math.Max(1, ClientSize.Width), y = point.Y / (double)Math.Max(1, ClientSize.Height);
+            host.NotifyDropHover(phase, x, y, meta);
+        }
+
         protected override void OnDragEnter(DragEventArgs e)
         {
             base.OnDragEnter(e);
+            PostDragHover("enter", e);
             e.Effect = (e.AllowedEffect & DragDropEffects.Copy) != 0 && (NotebookDropPath(e) != null || DroppedFiles(e).Count > 0 ||
                 host.ButterDropEnabled && (TypedDropPath(e) != null || PdfFormat(e) != null || HasOLEFormat(e,PromiseFormat()))) ? DragDropEffects.Copy : DragDropEffects.None;
+        }
+
+        protected override void OnDragOver(DragEventArgs e)
+        {
+            base.OnDragOver(e);
+            PostDragHover("over", e);
+        }
+
+        protected override void OnDragLeave(EventArgs e)
+        {
+            base.OnDragLeave(e);
+            hoverMeta = null;
+            host.NotifyDropHover("leave", 0, 0, new List<object>());
         }
 
         protected override void OnDragDrop(DragEventArgs e)
         {
             base.OnDragDrop(e);
+            hoverMeta = null;
+            host.NotifyDropHover("leave", 0, 0, new List<object>());
             if ((e.AllowedEffect & DragDropEffects.Copy) == 0) return;
+            var allPaths = e.Data?.GetData(DataFormats.FileDrop, false) as string[];
             var path = NotebookDropPath(e);
             var files = DroppedFiles(e);
             var point = PointToClient(new Point(e.X,e.Y));
@@ -912,6 +966,14 @@ namespace Waffle.Windows
                 {
                     Activate();
                     if (host.OfferNotebookDrop(path,x,y)) return;
+                }
+                if (allPaths != null && allPaths.Length > files.Count)
+                {
+                    var accepted = new HashSet<string>(files, StringComparer.OrdinalIgnoreCase);
+                    var unsupported = new List<object>();
+                    // A typed file (image, PDF, STEP, CSV…) the renderer declined here is usable elsewhere, so it is not reported.
+                    foreach (var p in allPaths) if (!accepted.Contains(p) && host.TypedDropMime(p) == null) unsupported.Add(Path.GetFileName(p));
+                    host.NotifyUnsupportedDrop(unsupported, files.Count);
                 }
                 host.DropDesignFiles(files);
             }

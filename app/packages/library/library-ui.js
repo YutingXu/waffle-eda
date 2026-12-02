@@ -73,7 +73,6 @@ globalThis.WaffleLibraryRows = (() => {
     if (o.extraClass) row.classList.add(o.extraClass);
     row.dataset.def = def.id;
     row.tabIndex = o.selected ? 0 : -1;
-    row.draggable = o.draggable !== undefined ? !!o.draggable : dropReceiver();
     if (o.variant) {
       row.dataset.packageChoice = "";
       row.querySelector(".ui-row-text")?.append(k.el("span", "visually-hidden", o.variant.context));
@@ -84,16 +83,6 @@ globalThis.WaffleLibraryRows = (() => {
     if (o.onPointerDown) row.addEventListener("pointerdown", e => o.onPointerDown(e, def, row));
     if (o.onFocus) row.addEventListener("focus", () => o.onFocus(def, row));
     if (o.onHover) row.addEventListener("pointermove", e => { if (e.pointerType !== "touch") o.onHover(def, row); });
-    if (o.onDragStart) {
-      row.addEventListener("dragstart", e => {
-        o.onDragStart(e, def, row);
-        globalThis.WaffleSpatialMotion?.lift?.(row);
-      });
-      row.addEventListener("dragend", () => {
-        o.onDragEnd?.(def, row);
-        globalThis.WaffleSpatialMotion?.settle?.(row);
-      });
-    }
     return row;
   }
 
@@ -112,12 +101,9 @@ globalThis.WaffleLibraryRows = (() => {
     return {inProject, lib: source || (inProject ? null : libs.find(l => api.sourceEntry(l, {id: def.id})) || null)};
   }
 
-  /** Whether the experimental system file-drop receiver is enabled (otherwise pointer drag places live). */
-  const dropReceiver = () => globalThis.WafflePrefs?.get("butter.drop") === true;
-
   /** Live pointer-driven drag-to-place onto the design canvas (Space rotates, X/Y mirror, release lands). */
   function startDragPlace(e, {def, lib, row, onSelect, placeEntry, currentKind, info}) {
-    if (e.button !== 0 || e.pointerType === "touch" || row.draggable) return;
+    if (e.button !== 0 || e.pointerType === "touch") return;
     const host = globalThis.WaffleNavHost, id = e.pointerId, start = [e.clientX, e.clientY];
     let lifted = false, placing = false, full = null, at = null, added = null;
     const onCanvas = ev => !!host?.canvas?.() && document.elementFromPoint(ev.clientX, ev.clientY) === host.canvas();
@@ -154,9 +140,9 @@ globalThis.WaffleLibraryRows = (() => {
       if (ev.pointerId !== id) return;
       end();
       if (placing && !host?.placing?.()) return abandon();
-      if (placing && onCanvas(ev)) return void host.placeAt(ev.clientX, ev.clientY);
+      if (placing && onCanvas(ev)) return void host.placeAt(ev.clientX, ev.clientY, {amend: added != null && host.revision() === added});
       abandon(); placing = false; added = null; at = [ev.clientX, ev.clientY];
-      if (begin(true) && host?.placing?.()) host.placeAt(ev.clientX, ev.clientY);
+      if (begin(true) && host?.placing?.()) host.placeAt(ev.clientX, ev.clientY, {amend: added != null && host.revision() === added});
     }
     function cancel(ev) { if (ev.pointerId === id) { end(); abandon(); } }
     function key(ev) { if (ev.key === "Escape" && !placing) end(); }
@@ -354,7 +340,7 @@ globalThis.WaffleLibraryRows = (() => {
     return true;
   }
 
-  return Object.freeze({presenceIcons, componentRow, groupRow, categoryTree, componentTree, visibleRows, handleTreeKey, dropReceiver, startDragPlace, place, revealSource, splitterValue});
+  return Object.freeze({presenceIcons, componentRow, groupRow, categoryTree, componentTree, visibleRows, handleTreeKey, startDragPlace, place, revealSource, splitterValue});
 })();
 
 // Shared parameter facet popover for the Library docked tab (Design A) and workspace (Design B).
@@ -1154,16 +1140,7 @@ globalThis.WaffleLibraryDockUI = (() => {
           def: d, lib: P.lib, row: nodeRow,
           onSelect: (dd, rr) => select(dd.id, rr),
           placeEntry, currentKind, info: m => P.ctx.info?.(m)
-        }),
-        onDragStart: (e, d, nodeRow) => {
-          const lib = P.lib, drop = globalThis.WaffleDropEditor;
-          drop?.offer(e, {kind: "library-part", id: d.id}, lib ? async signal => {
-            const full = d.stub ? await globalThis.WaffleLibrarySources.load(lib, d.id) : d;
-            return signal.aborted ? null : {lib, def: full};
-          } : null);
-          e.dataTransfer.effectAllowed = "copy";
-          select(d.id, nodeRow);
-        }
+        })
       });
       P.rows.set(def.id, {node: r, def, version, status, used, errors, variant, depth});
       return r;

@@ -12,13 +12,24 @@ globalThis.WaffleDrop = (() => {
     for (const [extension, mime] of entries) fileKinds.set(extension, {kind, mime});
   }
   files("design", ["waffle","wpcb","wsch","wdraw","wpanel","prjpcb","pcbdoc","schdoc",
-    "kicad_pro","kicad_pcb","kicad_sch","zip"].map(extension => [extension, "application/octet-stream"]));
-  files("library", ["wlib","atrlib","schlib","pcblib","kicad_sym","kicad_mod"].map(extension => [extension, "application/octet-stream"]));
+    "kicad_pro","kicad_pcb","kicad_sch","kicad_dru","sch","brd","json","epro","esch","epcb","eprj",
+    "dxf","emn","idf","emp","idx","xml","net","frp","stackup","rul","dblib","svndblib","xlsx","tsv",
+    "zip"].map(extension => [extension, "application/octet-stream"]));
+  files("library", ["wlib","atrlib","schlib","pcblib","intlib","kicad_sym","kicad_mod","lbr"]
+    .map(extension => [extension, "application/octet-stream"]));
   files("image", [["png","image/png"], ["jpg","image/jpeg"], ["jpeg","image/jpeg"], ["webp","image/webp"],
     ["heic","image/heic"], ["heif","image/heif"], ["svg","image/svg+xml"]]);
   files("pdf", [["pdf","application/pdf"]]);
   files("step", [["step","model/step"], ["stp","model/step"]]);
   files("csv", [["csv","text/csv"]]);
+  const gerberExtensions = new Set(["gbr","gtl","gbl","gto","gbo","gts","gbs","gtp","gbp","gko","gm1","gml",
+    "gd1","gd2","gp1","drl","xln","ncd",...Array.from({length:30},(_,i)=>"g"+(i+1))]);
+  const exportOnlyExtensions = Object.freeze({
+    pptx: "Waffle exports PowerPoint (.pptx) slides, but cannot open .pptx files.",
+    glb: "Waffle exports .glb 3D models, but cannot open .glb files.",
+    odb: "Waffle exports ODB++ (.odb) archives, but cannot open .odb files.",
+    tgz: "Waffle exports ODB++ (.tgz) archives, but cannot open .tgz files."
+  });
 
   const routes = {
     "open-design": {targets:["workspace"], kinds:["design","library"]},
@@ -264,5 +275,12 @@ globalThis.WaffleDrop = (() => {
     return Object.freeze({capture,inspect,apply,cancel});
   }
 
-  return Object.freeze({fileMetadata,readBytes,describe,routeFor,createReceiver,consumeMedia,routes,limits});
+  function unsupportedReason(name) {
+    const ext = suffix(String(name || ""));
+    if (ext && Object.hasOwn(exportOnlyExtensions, ext)) return exportOnlyExtensions[ext];
+    if (ext && gerberExtensions.has(ext)) return "Open Gerber Viewer (View \u203A Gerber Overlay) to drop ." + ext + " files.";
+    return ext ? "Waffle cannot open ." + ext + " files." : "Waffle cannot accept that type of file here.";
+  }
+
+  return Object.freeze({fileMetadata,readBytes,describe,routeFor,createReceiver,consumeMedia,unsupportedReason,gerberExtensions,routes,limits});
 })();

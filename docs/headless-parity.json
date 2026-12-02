@@ -310,6 +310,21 @@
    "status": "interactive"
   },
   {
+   "action": "arrange-room",
+   "commands": [],
+   "labels": [
+    "Arrange Within Room"
+   ],
+   "menus": [
+    "tools"
+   ],
+   "sources": [
+    "index.html"
+   ],
+   "status": "command",
+   "target": "room"
+  },
+  {
    "action": "autoplace-proposal",
    "commands": [
     "autoplace-proposal"
@@ -6840,6 +6855,44 @@
    "target": "list_revisions"
   },
   {
+   "action": "room-delete",
+   "commands": [
+    "rooms:room-delete"
+   ],
+   "labels": [
+    "Rooms: Delete Room",
+    "Delete room"
+   ],
+   "menus": [
+    "design"
+   ],
+   "sources": [
+    "packages/pcb-editing/rooms.js menuItem",
+    "lazy.js"
+   ],
+   "status": "command",
+   "target": "room"
+  },
+  {
+   "action": "room-edit-vertices",
+   "commands": [
+    "room-edit-vertices"
+   ],
+   "labels": [
+    "Edit Room Vertices",
+    "Edit room shape vertices"
+   ],
+   "menus": [
+    "design"
+   ],
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "command",
+   "target": "room"
+  },
+  {
    "action": "room-move",
    "commands": [
     "rooms:room-move"
@@ -6857,6 +6910,44 @@
    ],
    "status": "tool",
    "target": "move_component"
+  },
+  {
+   "action": "room-poly",
+   "commands": [
+    "room-poly"
+   ],
+   "labels": [
+    "Place Polygonal Room",
+    "Place polygonal room"
+   ],
+   "menus": [
+    "design"
+   ],
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "command",
+   "target": "room"
+  },
+  {
+   "action": "room-rect",
+   "commands": [
+    "room-rect"
+   ],
+   "labels": [
+    "Place Rectangular Room",
+    "Place rectangular room"
+   ],
+   "menus": [
+    "design"
+   ],
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "command",
+   "target": "room"
   },
   {
    "action": "room-replicate",
@@ -7132,6 +7223,41 @@
    "status": "interactive"
   },
   {
+   "action": "route-gloss",
+   "commands": [
+    "route-gloss"
+   ],
+   "labels": [
+    "Gloss Selected",
+    "Gloss selected tracks"
+   ],
+   "menus": [
+    "route"
+   ],
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "command",
+   "target": "route_gloss"
+  },
+  {
+   "action": "route-gloss-effort",
+   "commands": [
+    "route-gloss-effort"
+   ],
+   "labels": [
+    "Cycle gloss effort (weak, strong, off)"
+   ],
+   "menus": [],
+   "reason": "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands.",
+   "sources": [
+    "shell/commands-keymap/keymap.js",
+    "shell/workbench/editor.js executeKey"
+   ],
+   "status": "interactive"
+  },
+  {
    "action": "route-habits",
    "commands": [
     "route-habits"
@@ -7199,6 +7325,25 @@
     "shell/workbench/editor.js executeKey"
    ],
    "status": "interactive"
+  },
+  {
+   "action": "route-retrace",
+   "commands": [
+    "route-retrace"
+   ],
+   "labels": [
+    "Retrace Selected",
+    "Retrace selected tracks"
+   ],
+   "menus": [
+    "route"
+   ],
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "command",
+   "target": "route_retrace"
   },
   {
    "action": "route-suggest-accept",
@@ -10567,9 +10712,12 @@
   "release_revision",
   "rename_document",
   "rename_project",
+  "room",
   "rooms_fit",
   "rooms_lock",
   "rotate",
+  "route_gloss",
+  "route_retrace",
   "route_tabs",
   "select",
   "set_grid",
@@ -10588,11 +10736,11 @@
   "via_fence"
  ],
  "summary": {
-  "command": 121,
-  "headless": 281,
-  "interactive": 319,
+  "command": 128,
+  "headless": 288,
+  "interactive": 320,
   "missing": 0,
   "tool": 160,
-  "total": 600
+  "total": 608
  }
 }

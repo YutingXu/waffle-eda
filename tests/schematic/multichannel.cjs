@@ -5,7 +5,7 @@
 // Fixture: synthetic, built from the built-in example (WaffleParts.example) — the analog
 // front end sheet repeated four times by one sheet symbol, Repeat(CH,1,4).
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "sch-objects", "hierarchy", "rules", "messages", "erc", "eco", "bom", "annotate", "multichannel", "rooms"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "parts", "sch-objects", "hierarchy", "rules", "messages", "erc", "eco", "bom", "annotate", "multichannel", "rooms", "pcb-draw"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, S = WaffleSchObjects, H = WaffleHierarchy, M = WaffleMultichannel, RM = WaffleRooms;
 // The integration patch (multichannel-integration.py) wires these modules into the shared
 // files; without it only the module-level checks run.
@@ -225,6 +225,98 @@ var world = fourChannels();
   A.validate(p);
 }
 
+}
+
+// 10. Hand-drawn rooms: add with each binding, reshape and delete (model), and Delete Room on the canvas.
+{
+  const part = (id, x, y) => ({id, kind:"part", ref:id.toUpperCase(), def:"d", x, y, angle:0});
+  const board = {...A.sheet("pcb", "Rooms"), items:[part("u1", 2, 2), part("r1", 8, 8), part("c1", 50, 50)]};
+  const sq = [[0, 0], [10, 0], [10, 10], [0, 10]], bow = [[0, 0], [10, 10], [10, 0], [0, 10]];
+  const inside = RM.add(board, {points:sq});
+  assert.deepEqual([...inside.members].sort(), ["r1", "u1"], "no binding: the parts whose origin is inside");
+  assert.equal(inside.name, "Room");
+  const listed = RM.add(board, {points:sq, members:["c1"], name:"Room"});
+  assert.equal(listed.name, "Room_2", "names stay unique");
+  assert.deepEqual(RM.members(board, listed).map(p => p.id), ["c1"]);
+  const cls = RM.add(board, {points:sq, componentClass:"Power"});
+  assert.equal(cls.componentClass, "Power"); assert.ok(!cls.members, "a class room lists no members");
+  const chan = RM.add(board, {points:sq, channel:"top/ch1", name:"CH"});
+  assert.equal(chan.channel, "top/ch1"); assert.ok(!chan.members);
+  const empty = RM.add(board, {points:[[20, 20], [30, 20], [30, 30], [20, 30]]});
+  assert.ok(!empty.members && RM.members(board, empty).length === 0, "nothing inside: an empty room");
+  assert.ok(!RM.add(board, {points:sq, members:[]}).members, "members:[] asks for an empty room");
+  assert.throws(() => RM.add(board, {points:bow}), /cross itself/);
+  assert.throws(() => RM.add(board, {points:[[0, 0], [1, 1]]}), /three vertices/);
+  RM.validate(board.rooms);
+  // Reshape: an outline that crosses itself is refused and leaves the room as it was.
+  assert.throws(() => RM.setPoints(board, empty, bow), /cross itself/);
+  assert.deepEqual(empty.points, [[20, 20], [30, 20], [30, 30], [20, 30]]);
+  RM.setPoints(board, empty, [[20, 20], [40, 20], [40, 30], [20, 30]]);
+  assert.deepEqual(RM.bbox(empty.points), [20, 20, 40, 30]);
+  // Delete: only the rooms go; the last one takes doc.rooms with it.
+  assert.deepEqual(RM.remove(board, [listed.id, "nope"]).map(r => r.id), [listed.id]);
+  assert.equal(board.items.length, 3, "components stay");
+  RM.remove(board, RM.list(board).map(r => r.id));
+  assert.ok(!("rooms" in board), "no empty rooms list is stored");
+
+  // Delete Room through the editor action: the selected parts' rooms, one undo step; locked rooms refused.
+  const acts = {}, msgs = [], undo = [], sel = [];
+  const host = {registerAction:(a, f) => {acts[a] = f;}, addRenderer() {}, on() {}, doc:() => board, selection:() => sel, defs:() => new Map(), project:() => ({documents:[board]}),
+    tool:() => "select", redraw() {}, info:m => msgs.push(m), edit:fn => {undo.push(JSON.stringify(board.rooms ?? null)); fn();}};
+  RM.install(host);
+  acts["room-delete"]();
+  assert.match(msgs.at(-1), /no rooms/);
+  const a = RM.add(board, {points:sq, name:"A"}), b = RM.add(board, {points:[[20, 20], [30, 20], [30, 30], [20, 30]], name:"B"});
+  sel.push("u1"); a.locked = true;
+  acts["room-delete"]();
+  assert.match(msgs.at(-1), /Room A is locked/); assert.equal(undo.length, 0, "a locked room is not deleted");
+  delete a.locked;
+  acts["room-delete"]();
+  assert.equal(undo.length, 1); assert.deepEqual(RM.list(board).map(r => r.name), ["B"]); assert.match(msgs.at(-1), /Deleted room A/);
+  board.rooms = JSON.parse(undo.pop());
+  assert.deepEqual(RM.list(board).map(r => r.name), ["A", "B"], "undo restores the room");
+  sel.length = 0; sel.push("u1");
+  RM.remove(board, [b.id]);
+  acts["room-delete"]();
+  assert.ok(!("rooms" in board), "deleting the last room drops doc.rooms");
+  board.rooms = [{id:"c", name:"CH1", points:sq, channel:"top/ch1"}]; sel.length = 0; sel.push("u1");
+  acts["room-delete"]();
+  assert.match(msgs.at(-1), /Deleted room CH1 · Update Board from Channels adds channel rooms back/);
+}
+
+// 11. One definition of a room's parts and of the room a selection means (contents, roomFor), and the
+// checks on a hand-made room's class or channel.
+{
+  const part = (id, x, y) => ({id, kind:"part", ref:id.toUpperCase(), def:"d", x, y, angle:0});
+  const board = {...A.sheet("pcb", "Contents"), items:[part("a1", 2, 2), part("a2", 8, 8), part("b1", 50, 50), part("x1", 4, 4)]};
+  const loose = {id:"A", name:"A", points:[[0, 0], [10, 0], [10, 10], [0, 10]]};
+  const bound = {id:"B", name:"B", points:[[40, 40], [60, 40], [60, 60], [40, 60]], members:["x1", "a9"]};
+  board.rooms = [loose, bound];
+  assert.deepEqual(RM.contents(board, loose).map(p => p.id), ["a1", "a2", "x1"], "an unbound room holds the parts inside it");
+  assert.deepEqual(RM.contents(board, bound).map(p => p.id), ["x1"], "a bound room: its member outside it, not the non-member inside");
+  assert.equal(RM.members(board, loose).length, 0, "members stays the binding");
+  assert.equal(RM.roomFor(board, {selection:["x1"]}).id, "B", "membership wins over position");
+  assert.equal(RM.roomFor(board, {selection:["a1"]}).id, "A", "else the room around the part's origin");
+  assert.equal(RM.roomFor(board, {point:[55, 45]}).id, "B");
+  assert.equal(RM.roomFor(board, {selection:[], point:[30, 30]}), null);
+  // A class or channel the project lacks is refused when its module can tell.
+  globalThis.WaffleComponentClasses = {names:() => ["Power"], map:() => new Map([["Power", new Set()]])};
+  try {
+    assert.throws(() => RM.add(board, {points:loose.points, componentClass:"Nope"}), /no component class Nope/);
+    assert.equal(RM.add(board, {points:loose.points, componentClass:"Power", members:["a1"]}).componentClass, "Power", "members and a class together");
+  } finally {delete globalThis.WaffleComponentClasses;}
+}
+// 12. A hand-made room bound to a channel takes the channel's sheet, so Copy Room Formats sees it.
+if (integrated) {
+  const {p, board, defs} = fourChannels();
+  M.applySync(p, M.syncPlan(p, board.id, defs));
+  const ch1 = RM.list(board).find(r => r.name === "CH1");
+  RM.remove(board, [ch1.id]);
+  assert.throws(() => RM.add(board, {points:ch1.points, channel:"nochannel", project:p}), /no channel nochannel/);
+  const hand = RM.add(board, {points:ch1.points, channel:ch1.channel, name:"Hand", project:p});
+  assert.equal(hand.sheet, ch1.sheet, "the sheet as channel sync gives it");
+  const plan = M.replicatePlan(p, board.id, defs, {reference:"CH2"});
+  assert.ok(plan.rooms.some(r => r.room === hand.id && r.placed > 0), "Copy Room Formats targets the hand-made channel room");
 }
 
 // 9. Validation of stored rooms.

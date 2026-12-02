@@ -485,7 +485,7 @@ async function propertiesChrome(page) {
   // The wire-drag fixture uses an empty PCB. Start the selection filter with the
   // stock demo so it has both real board tracks and schematic wires to deselect.
   await page.evaluate(() => WaffleNavHost.replaceProject(WaffleParts.example(), {force:true, dirty:false}));
-  const tabs = page.locator("#properties .editor-chrome-tabs");
+  const tabs = page.locator("#properties .dock-tabs");
   const props = page.getByRole("tab", {name:"Properties",exact:true});
   const components = page.getByRole("tab", {name:"Components",exact:true});
   await props.click();

@@ -60,7 +60,7 @@ enum NotebookFolderMedia {
                     guard ["drop","paste","camera"].contains(request["origin"] as? String ?? ""),
                           let media=request["mediaType"] as? String,let text=request["data"] as? String,
                           !text.isEmpty,text.utf8.count<=179_000_000,let bytes=Data(base64Encoded:text),bytes.count<=maxBytes else {throw Fail("Invalid selected media transfer.")}
-                    try checkTransfer(bytes,media:media);install(bytes,media:media)
+                    try checkTransfer(bytes,media:media);install(bytes,media:media == "image/heif" ? "image/heic" : media)
                 } catch {fail(error)}
             }
             return
