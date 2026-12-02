@@ -436,37 +436,22 @@ globalThis.WaffleUIGallery = (() => {
           split.append(ctrl, stage);
           return split;
         })())),
-      family("tool-surface", "Tool surfaces", "Dockable and tearable CAD tools hosted in WaffleDock; container queries adapt layouts at <= 599 px and <= 419 px.",
+      family("tool-surface", "Tool surfaces", "Dockable and tearable CAD tools hosted in WaffleDock. Container queries adapt the layout at 719, 599 and 419 px of the tool's own width.",
         ...(() => {
-          const makeSurface = (host, tabbed, titleText, narrow) => {
-            const isWin = host === "window";
-            const s = k.el("section", "ui-tool-surface" + (narrow ? " ui-gallery-tool-narrow" : ""));
-            s.dataset.dockHost = host;
-            s.dataset.dockTabbed = String(tabbed);
-            const head = k.el("header", "ui-tool-head");
-            const h2 = k.el("h2", "ui-tool-title", titleText);
-            const badge = k.el("div", "ui-tool-badge"); badge.append(k.badge("28 vias", "success"));
-            const ctrls = k.el("div", "ui-tool-controls");
-            const dockBtn = k.iconButton(host === "float" ? "right" : "dview", host === "float" ? "Dock to side" : "Float panel", {size: "sm"});
-            dockBtn.hidden = isWin;
-            const redockBtn = k.button("Dock back", {variant: "quiet", size: "sm"});
-            redockBtn.hidden = !isWin;
-            const popBtn = k.iconButton("popout", "Pop out to window", {size: "sm"});
-            popBtn.hidden = isWin;
-            const close = k.closeButton(null, "Close"); close.classList.add("ui-tool-close-btn");
-            ctrls.append(dockBtn, redockBtn, popBtn, close);
-            head.append(h2, badge, ctrls);
-            const body = k.el("div", "ui-tool-content");
-            body.append(k.propRow("Pitch", k.field({type: "number", value: "1.2", unit: "mm", label: "Pitch"})));
-            const foot = k.el("footer", "ui-tool-foot");
-            foot.append(b("Place", {variant: "primary"}));
-            s.append(head, body, foot);
+          // The real component in each host state (WaffleToolSurface.specimen), not a copy of its DOM.
+          const T = globalThis.WaffleToolSurface;
+          const makeSurface = (id, host, tabbed, narrow) => {
+            const s = T.specimen({id: "gallery-" + id, title: "Via Fencing", host, tabbed,
+              badge: k.badge("28 vias", "success"),
+              content: k.propRow("Pitch", k.field({type: "number", value: "1.2", unit: "mm", label: "Pitch"})),
+              footer: b("Place", {variant: "primary"})});
+            if (narrow) s.classList.add("ui-gallery-tool-narrow");
             return s;
           };
           return [
-            specimen("Floating", makeSurface("float", false, "Via Fencing — Sensor board", false)),
-            specimen("Docked narrow", makeSurface("right", true, "Via Fencing", true)),
-            specimen("Torn-off window", makeSurface("window", false, "Via Fencing — Sensor board", false))
+            specimen("Floating", makeSurface("float", "float", false, false)),
+            specimen("Docked narrow", makeSurface("docked", "right", true, true)),
+            specimen("Torn-off window", makeSurface("window", "window", false, false))
           ];
         })()),
     ];

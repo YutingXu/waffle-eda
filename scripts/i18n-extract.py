@@ -76,6 +76,8 @@ SOURCES = [
     ("app/shell/workbench/editor.js", "status", r'u\.textContent=' + STR),
     ("app/shell/workbench/workbench.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
     ("app/shell/workbench/shell.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
+    # Tool surface chrome (WaffleShell.openTool): the dock, float, pop-out and dock-back controls.
+    ("app/shell/ui/tool-surface.js", "shell", r'\b(?:dock|float|popout|redock): ' + STR),
     # menus/i18n pass (2026-11-19): object context menus; status messages first so they land in "status".
     ("app/shell/workbench/context-menu.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
     ("app/shell/workbench/context-menu.js", "menu", "literals"),

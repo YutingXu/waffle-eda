@@ -19,6 +19,9 @@ globalThis.WaffleI18nDOM = (() => {
   const g = globalThis, I = g.WaffleI18n, doc = g.document;
   // Most specific first: the first scope that contains a node gives its namespaces.
   const SCOPES = [
+    // A tool surface's own header (Dock to side, Float panel, Pop out to window, Dock back) is shell
+    // text whatever namespace the tool's body uses, so it comes before every tool's own scope.
+    {selector: ".ui-tool-head", namespaces: ["shell"]},
     {selector: ".work-menu", namespaces: ["menu"]},
     {selector: ".palette-insert-launch", namespaces: ["shell"]},
     {selector: ".nav-palette", namespaces: ["category"]},
@@ -26,7 +29,7 @@ globalThis.WaffleI18nDOM = (() => {
     {selector: ".prf-dialog", namespaces: ["prefs"]},
     // Dialogs and panels of the preview wave (scripts/i18n-extract.py SOURCES: "preview polish").
     {selector: ".fps-dialog", namespaces: ["fab", "dfm"]},
-    {selector: '.ui-tool-panel[data-tool="thermal"], .ui-tool-surface[data-tool-surface="thermal"], [data-tool="thermal"]', namespaces: ["thermal"]},
+    {selector: '.ui-tool-surface[data-tool-surface="thermal"], [data-tool="thermal"]', namespaces: ["thermal"]},
     {selector: ".si-dialog, [data-extension=\"waffle.si\"]", namespaces: ["si"]},
     {selector: ".gp-dialog, .gp-bind, .gp-finalise, .gp-addpart", namespaces: ["generic"]},
     {selector: ".cmdbar", namespaces: ["cmdbar"]},
@@ -36,12 +39,18 @@ globalThis.WaffleI18nDOM = (() => {
     {selector: "#inspector", namespaces: ["props", "status"]},
     {selector: ".statusbar", namespaces: ["status", "shell"]},
     {selector: ".appbar, .pane-heading, .active-bar, .layer-bar, .editor-tabbar, .tree-folder > summary, .ui-toast, #library-dialog", namespaces: ["shell", "status"]},
+    // Tool surfaces (WaffleShell.openTool) took over from dialogs: their own chrome is "shell" text
+    // and their bodies keep the common words (Apply, Close…) the dialog scope gave them.
+    {selector: ".ui-tool-surface", namespaces: ["shell"]},
     {selector: "dialog", namespaces: []}
   ];
   const ATTRS = ["title", "data-tooltip", "data-tooltip-label", "data-tooltip-shortcut-suffix", "aria-label", "placeholder", "data-label", "label"];
   const SKIP = "script, style, canvas, textarea, code, pre, kbd, svg, [contenteditable], [translate=no], .no-i18n";
   const LETTER = /[A-Za-zÀ-ɏͰ-￿]/;
-  let target = "en", cat = null, maps = null, observer = null;
+  let target = "en", cat = null, maps = null, observing = false, offDocuments = null;
+  // One observer per host document: the editor's, and each torn-off tool window's.
+  const observers = new Map();
+  const documents = () => { const list = g.WaffleHostDocuments?.list?.(); return list?.length ? list : doc ? [doc] : []; };
   const back = new Map(), warned = new Set();
 
   function scopes() { return I.scopes().concat(SCOPES); }
@@ -144,24 +153,48 @@ globalThis.WaffleI18nDOM = (() => {
     if (root.nodeType !== 1 && root.nodeType !== 11) return;
     const each = el => { const ns = nsOf(el); if (ns) attrs(el, ns); };
     if (root.nodeType === 1) { if (root.closest(SKIP)) return; each(root); }
-    const w = doc.createTreeWalker(root, 5, {acceptNode: n => n.nodeType === 1 && n.matches(SKIP) ? 2 : 1});
+    const w = (root.ownerDocument || doc).createTreeWalker(root, 5, {acceptNode: n => n.nodeType === 1 && n.matches(SKIP) ? 2 : 1});
     for (let n = w.nextNode(); n; n = w.nextNode()) if (n.nodeType === 3) textNode(n); else each(n);
   }
-  function pass() {
-    const sel = scopes().map(s => s.selector).join(", "), roots = [...doc.querySelectorAll(sel)];
+  function passIn(d) {
+    if (!d?.body) return;
+    const sel = scopes().map(s => s.selector).join(", "), roots = [...d.querySelectorAll(sel)];
     for (const r of roots) if (!roots.some(o => o !== r && o.contains(r))) walk(r);
   }
-  function observe(on) {
-    if (!on) { observer?.disconnect(); observer = null; return; }
-    if (observer || typeof MutationObserver === "undefined" || !doc?.body) return;
-    observer = new MutationObserver(recs => {
+  function pass() { for (const d of documents()) passIn(d); }
+  function watch(d) {
+    const MO = d?.defaultView?.MutationObserver || g.MutationObserver;
+    if (!d?.body || observers.has(d) || typeof MO === "undefined") return;
+    const o = new MO(recs => {
       for (const r of recs) {
         if (r.type === "childList") { for (const n of r.addedNodes) walk(n); }
         else if (r.type === "characterData") textNode(r.target);
         else { const ns = nsOf(r.target); if (ns) attrs(r.target, ns); }
       }
     });
-    observer.observe(doc.body, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ATTRS});
+    o.observe(d.body, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ATTRS});
+    observers.set(d, o);
+  }
+  function unwatch(d) { observers.get(d)?.disconnect(); observers.delete(d); }
+  function observe(on) {
+    if (!on) {
+      observing = false;
+      offDocuments?.(); offDocuments = null;
+      for (const d of [...observers.keys()]) unwatch(d);
+      return;
+    }
+    if (observing) return;
+    observing = true;
+    // A tool torn off into its own window moves into another document: translate what is there
+    // and follow it, as in the editor's document. The registry replays the documents already open.
+    if (g.WaffleHostDocuments?.onDocument) {
+      let replay = true; // the documents already open were translated by the pass before this call
+      offDocuments = g.WaffleHostDocuments.onDocument(({type, doc: d}) => {
+        if (type === "detach") unwatch(d);
+        else if (observing) { if (!replay) passIn(d); watch(d); }
+      });
+      replay = false;
+    } else watch(doc);
   }
 
   // ------------------------------------------------------------------ commands
@@ -186,12 +219,12 @@ globalThis.WaffleI18nDOM = (() => {
     target = to; cat = to === "en" ? null : I.catalogue(to);
     // Translated text maps back to English: the previous locale's (to switch again) and this one's (idempotent passes, audit).
     for (const c of [old, cat]) if (c) for (const k in c) if (typeof c[k] === "string" && typeof en[k] === "string" && c[k] !== en[k] && !back.has(c[k])) back.set(c[k], en[k]);
-    if (doc?.body) pass();
+    pass();
     retitle();
     if (to === "en") { observe(false); I.setReverse(null); }
     else { observe(true); I.setReverse((s, ns) => translate(s, ns ? [].concat(ns) : null)); }
   }
-  function refresh() { if (doc?.body) { pass(); } }
+  function refresh() { pass(); }
   // Shell text with no English catalogue entry (needs the extract script or a t() call).
   function audit() {
     build();

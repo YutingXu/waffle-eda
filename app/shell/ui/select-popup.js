@@ -175,9 +175,14 @@ globalThis.WaffleSelectPopup = (() => {
     const scrolled = e => { if (!box.contains(e.target)) close(false); };
     const resized = () => close(false);
     const blurred = () => setTimeout(() => { if (list === box && !box.contains(d.activeElement)) close(false); });
+    // Work moved to another window (the editor, or a torn-off tool): this document keeps its
+    // activeElement while its window is inactive, so no focusout comes. Only one list is open at
+    // a time, and a stale one here would make the other window's selects fall back to the platform picker.
+    const left = () => close(false);
     d.addEventListener("pointerdown", away, true);
     d.addEventListener("scroll", scrolled, true);
     w.addEventListener("resize", resized);
+    w.addEventListener("blur", left);
     box.addEventListener("focusout", blurred);
     // A select that leaves (a key the list passes on rebuilt the inspector, a module arrived) takes its
     // list with it at once: the list kept focus, so no focusout or press would come (shell/ui/owner-layer.js).
@@ -186,6 +191,7 @@ globalThis.WaffleSelectPopup = (() => {
       d.removeEventListener("pointerdown", away, true);
       d.removeEventListener("scroll", scrolled, true);
       w.removeEventListener("resize", resized);
+      w.removeEventListener("blur", left);
     };
   }
   onDoc(({type, doc: d}) => {

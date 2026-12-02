@@ -13,9 +13,12 @@
   --button-face-pressed:color-mix(in srgb, var(--ink) 19%, transparent);
   --button-face-line:transparent;
 }
-/* Adopted buttons share a face with ordinary controls in older dialogs. */
+/* Adopted buttons share a face with ordinary controls in older dialogs. A tool surface adopts its
+   plain buttons the same way, but leaves the library controls that carry their own face (icon button,
+   close, row, chip) alone; the older dialogs keep the rule they always had. */
 :where(.ui-button,
-  :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog,.ui-tool-surface) button:not(.ui-tab,.ui-segment,.icon-button,.ui-icon-button,.ui-close,.ui-row,.ui-chip)):is(button,a) {
+  :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog) button:not(.ui-tab,.ui-segment,.icon-button),
+  .ui-tool-surface button:not(.ui-tab,.ui-segment,.icon-button,.ui-icon-button,.ui-close,.ui-row,.ui-chip)):is(button,a) {
   box-sizing:border-box;
   /* A button a feature lays out as flex keeps its icon and label on the button's centre line. */
   align-items:center;
@@ -30,7 +33,8 @@
   transition:background-color var(--motion-instant) linear,color var(--motion-instant) linear,border-color var(--motion-instant) linear;
 }
 :where(.ui-button,
-  :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog,.ui-tool-surface) button:not(.ui-tab,.ui-segment,.icon-button,.ui-icon-button,.ui-close,.ui-row,.ui-chip)):hover:not(:disabled) {
+  :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog) button:not(.ui-tab,.ui-segment,.icon-button),
+  .ui-tool-surface button:not(.ui-tab,.ui-segment,.icon-button,.ui-icon-button,.ui-close,.ui-row,.ui-chip)):hover:not(:disabled) {
   background:var(--ui-button-hover,var(--button-secondary-hover,var(--button-hover)));
 }
 :where(.ui-button:not([data-variant]),.ui-button:is([data-variant=secondary],[data-variant=primary],[data-variant=danger])):active:not(:disabled) {
@@ -43,7 +47,7 @@
   --ui-button-hover:var(--button-selected-hover,color-mix(in srgb, var(--selection), var(--focus-edge-dark) 12%));
   --ui-button-active:var(--button-selected-active,color-mix(in srgb, var(--selection), var(--focus-edge-dark) 24%));
 }
-:where(.ui-button, :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog,.ui-tool-surface) button:not(.ui-icon-button,.ui-close)):is(button,a):disabled {opacity:.45;cursor:default}
+:where(.ui-button, :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog,#library-dialog) button, .ui-tool-surface button:not(.ui-icon-button,.ui-close)):is(button,a):disabled {opacity:.45;cursor:default}
 :where(.ui-button[data-variant=primary], .message-dialog button[type=submit]:not([data-variant]),
   :is(.work-actions,.lib-actions,.dialog-actions) button.is-primary:not([data-variant]),
   .work-actions:not(:has(button:is(.is-primary,[data-variant]))) button:last-child) {

@@ -215,6 +215,95 @@ async function testToolSurface(browser) {
       return out;
     });
     assert.deepEqual(quirks, [], "zero browser quirks inside tool surface");
+
+    // 8. A second open reaches the live instance. Tools keep their reuse hook in variables that
+    //    only build() sets, so the hook of a spec that never built knows nothing: the surface
+    //    must call the open instance's hook with the new call's args.
+    const reuse = await page.evaluate(async () => {
+      const log = [];
+      const open = (name, args) => {
+        let onArgs = null; // set by build, as the migrated tools do
+        return WaffleShell.openTool({
+          id: "reuse-tool", title: "Reuse", scope: "any", args,
+          build(ctx) { onArgs = a => log.push(name + ":" + a.what); const d = ctx.doc().createElement("div"); d.className = "reuse-body"; d.textContent = name; return d; },
+          onReuse(ctx, a) { if (a?.rebuild) return false; onArgs?.(a); },
+          onClose() { log.push(name + ":closed"); },
+        });
+      };
+      const first = await open("first", {what: "open"});
+      const root = first.root;
+      const second = await open("second", {what: "again"});
+      const afterReuse = {log: log.slice(), same: second === first, body: root.querySelector(".reuse-body").textContent};
+      // A hook that returns false cannot adapt: the surface rebuilds in place from the new spec.
+      const hostBefore = root.dataset.dockHost;
+      const third = await open("third", {what: "x", rebuild: true});
+      const afterRebuild = {log: log.slice(), same: third === first, sameRoot: third.root === root, body: root.querySelector(".reuse-body").textContent,
+        bodies: root.querySelectorAll(".reuse-body").length, host: root.dataset.dockHost === hostBefore, open: first.isOpen()};
+      await open("fourth", {what: "live"});
+      const afterFourth = log.slice();
+      first.close();
+      return {afterReuse, afterRebuild, afterFourth, closed: log.slice()};
+    });
+    assert.deepEqual(reuse.afterReuse, {log: ["first:again"], same: true, body: "first"}, "a reopen calls the open instance's hook with the new args");
+    assert.deepEqual(reuse.afterRebuild, {log: ["first:again", "first:closed"], same: true, sameRoot: true, body: "third", bodies: 1, host: true, open: true},
+      "onReuse returning false rebuilds the content in place from the new spec");
+    assert.deepEqual(reuse.afterFourth, ["first:again", "first:closed", "third:live"], "after a rebuild the new instance owns the hook");
+    assert.deepEqual(reuse.closed, ["first:again", "first:closed", "third:live", "third:closed"], "each instance is closed exactly once");
+
+    // 9. A tool may close itself from its own build, and a build that throws still releases what it took.
+    const early = await page.evaluate(async () => {
+      const log = [];
+      const h = await WaffleShell.openTool({id: "early-tool", title: "Early", build(ctx) { ctx.close(); return ctx.doc().createElement("div"); }, onClose() { log.push("closed"); }});
+      let thrown = "";
+      try { await WaffleShell.openTool({id: "bad-tool", title: "Bad", build() { throw Error("no board"); }, onClose() { log.push("bad closed"); }}); }
+      catch (e) { thrown = e.message; }
+      return {log, open: h.isOpen(), listed: WaffleToolSurface.list().filter(id => id === "early-tool" || id === "bad-tool"), nodes: document.querySelectorAll('[data-tool-surface="early-tool"], [data-tool-surface="bad-tool"]').length, thrown};
+    });
+    assert.deepEqual(early, {log: ["closed", "bad closed"], open: false, listed: [], nodes: 0, thrown: "no board"}, "ctx.close() in build and a throwing build both close cleanly");
+
+    // 10. Keys typed in a tool stay in the tool: Delete on a tool button must not delete the board selection.
+    const keys = await page.evaluate(() => {
+      const H = WaffleNavHost, part = H.doc().items.find(i => i.kind === "part");
+      H.select([part.id]);
+      return {id: part.id, count: H.doc().items.length};
+    });
+    await page.locator('[data-tool-surface="test-tool"] .ui-tool-controls button').first().focus();
+    await page.keyboard.press("Delete");
+    await page.keyboard.press("Backspace");
+    await frames(2);
+    const afterKeys = await page.evaluate(id => ({count: WaffleNavHost.doc().items.length, still: WaffleNavHost.doc().items.some(i => i.id === id)}), keys.id);
+    assert.deepEqual(afterKeys, {count: keys.count, still: true}, "Delete and Backspace pressed inside a tool do not reach the editor");
+
+    // 11. A board tool hidden on a schematic keeps its place when a layout is applied there.
+    const scoped = await page.evaluate(async () => {
+      const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const H = WaffleNavHost, board = H.doc().id, sheet = H.project().documents.find(d => d.kind === "schematic").id;
+      const state = () => {
+        const root = document.querySelector('[data-tool-surface="test-tool"]');
+        return {where: WaffleDock.panels().find(p => p.id === "test-tool")?.where || null, managed: !!root?.closest(".dock-float, .dock-group"),
+          visible: !!root?.getClientRects().length, loose: !!root && ["navigator", "properties"].includes(root.parentElement?.id)};
+      };
+      H.selectDocument(sheet); await frame();
+      const onSheet = state();
+      WaffleDock.applyBuiltin("schematic"); await frame();
+      const afterLayout = state();
+      H.selectDocument(board); await frame();
+      const back = state();
+      return {onSheet, afterLayout, back};
+    });
+    assert.equal(scoped.onSheet.visible, false, "a board tool is hidden on a schematic");
+    assert.deepEqual({where: scoped.afterLayout.where, loose: scoped.afterLayout.loose}, {where: "float", loose: false}, "applying a layout keeps the hidden tool in the layout");
+    assert.deepEqual(scoped.back, {where: "float", managed: true, visible: true, loose: false}, "the tool is back in its float on the board");
+
+    // 12. Opening another project closes every tool: they were built for the old design.
+    const replaced = await page.evaluate(async () => {
+      const before = WaffleToolSurface.list();
+      await WaffleNavHost.replaceProject(Waffle.project("Other project", WaffleParts.catalogue), {force: true, dirty: false});
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      return {before, after: WaffleToolSurface.list(), nodes: document.querySelectorAll("[data-tool-surface]").length};
+    });
+    assert.ok(replaced.before.includes("test-tool"), "the tool was open before the project changed");
+    assert.deepEqual({after: replaced.after, nodes: replaced.nodes}, {after: [], nodes: 0}, "another project closes the open tools");
     assert.deepEqual(errors, [], "zero page errors");
     console.log("browser-tool-surface: ok");
   } finally {

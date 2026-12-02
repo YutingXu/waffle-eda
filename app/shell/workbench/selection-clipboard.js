@@ -56,7 +56,8 @@ globalThis.WaffleSelectionClipboard=(()=>{
   }
   function validTarget(target){
     // A dialog blocks the canvas clipboard; an editor tab's dialog (in a .doc-view) only while it has the focus.
-    if(document.querySelector("dialog[open]:not(.doc-view dialog)")||target?.closest?.(".doc-view"))return false;
+    // A tool surface is not modal, so it blocks the canvas clipboard only for keys typed inside it.
+    if(document.querySelector("dialog[open]:not(.doc-view dialog)")||target?.closest?.(".doc-view, .ui-tool-surface"))return false;
     if(target?.isContentEditable||target?.closest?.("input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=textbox],.ui-select-list,[role=listbox]"))return false;
     return !globalThis.window?.getSelection?.()?.toString();
   }

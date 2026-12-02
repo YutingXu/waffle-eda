@@ -30,7 +30,7 @@ globalThis.WaffleLazy = (() => {
     WaffleLayer: {scripts:["shell/ui/owner-layer.js"]},
     WaffleOverlayScroll: {scripts:["shell/ui/overlay-scroll.js"],deps:["WaffleLayer"]},
     WaffleTabOverflow: {scripts:["shell/ui/tab-overflow.js"]},
-    WaffleUIGallery: {scripts:["shell/ui/gallery.js"],css:["shell/ui/gallery.css","shell/ui/analysis-panels.css"],deps:["WaffleUIKit"]},
+    WaffleUIGallery: {scripts:["shell/ui/gallery.js"],css:["shell/ui/gallery.css","shell/ui/analysis-panels.css"],deps:["WaffleUIKit","WaffleToolSurface"]},
     WafflePlacement: {scripts:["packages/pcb-placement/placement.js"]},
     WafflePastePlan: {scripts:["packages/editor-tools/paste-plan.js"],deps:["WafflePlacement"]},
     WaffleNotebook: {scripts:["kernel/records/notebook.js"],deps:["WaffleNoteFields","WaffleLinkRecord","WaffleMentions"]},

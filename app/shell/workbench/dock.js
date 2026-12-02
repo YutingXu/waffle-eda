@@ -211,7 +211,9 @@ globalThis.WaffleDock = (() => {
     return Array.isArray(p.scope) ? p.scope.includes(kind) : p.scope === kind;
   }
   const inHostDoc = p => p.el.ownerDocument === D || (p.host === "window" && !!globalThis.WaffleHostDocuments?.has?.(p.el.ownerDocument));
-  const isOpen = p => !!p?.el && p.el.isConnected && inHostDoc(p) && (p.host === "window" || (!p.el.hidden && scopeMatches(p, kindSeen)));
+  // A scope hides a transient tool on the wrong document kind. For registered panels (Pour Manager)
+  // the scope only gates opening, as before: they stay open across document kinds.
+  const isOpen = p => !!p?.el && p.el.isConnected && inHostDoc(p) && (p.host === "window" || (!p.el.hidden && (!p.transient || scopeMatches(p, kindSeen))));
   const title = p => p.title || p.id;
 
   // ---- registration and adoption
@@ -711,11 +713,14 @@ globalThis.WaffleDock = (() => {
     const at = locate(L, id);
     if (!at) return;
     const slots = readToolSlots();
+    // The last OS window rectangle outlives a dock-back, so Pop out reopens the window where it was.
+    const prev = slots[id], win = prev?.where === "window" ? {x: prev.x, y: prev.y, w: prev.w, h: prev.h} : prev?.win;
     if (at.where === "float") {
       slots[id] = {where: "float", x: Math.round(at.group.x), y: Math.round(at.group.y), w: Math.round(at.group.w), h: Math.round(at.group.h)};
     } else {
       slots[id] = {where: at.where, group: at.index};
     }
+    if (win && Number.isFinite(win.x) && Number.isFinite(win.y)) slots[id].win = win;
     setPref(TOOL_SLOTS, slots);
   }
   function toolSlot(id) { return readToolSlots()[id] || null; }
@@ -838,7 +843,9 @@ globalThis.WaffleDock = (() => {
   }
   function setToolTitle(id, nextTitle) {
     const p = reg.get(id); if (!p) return;
-    p.title = nextTitle || id;
+    const next = nextTitle || id;
+    if (p.title === next) return;
+    p.title = next;
     render();
   }
   function setHostState(id, hostName, extra = {}) {
@@ -928,6 +935,8 @@ globalThis.WaffleDock = (() => {
   // Window › Panels: open a closed panel, bring one behind a tab to the front, or close the front one.
   function toggle(id) {
     const p = reg.get(id);
+    // A torn-off tool has no slot in the layout: bring its window forward.
+    if (p?.transient && p.host === "window") {globalThis.WaffleToolWindow?.focus?.(id); return;}
     if (!isOpen(p)) {openPanel(id); return;}
     const at = locate(L, id);
     if (!at) return;
@@ -945,8 +954,10 @@ globalThis.WaffleDock = (() => {
     applying = true;
     const preserved = [];
     if (L) {
+      // Every registered tool keeps its place, including one its scope hides on this document
+      // kind: dropping it from the layout would leave its node unmanaged in the side bar.
       for (const p of reg.values()) {
-        if (!p.transient || !isOpen(p) || p.host === "window") continue;
+        if (!p.transient || p.host === "window" || !p.el?.isConnected) continue;
         const at = locate(L, p.id);
         if (at) preserved.push({p, at});
       }
@@ -1579,8 +1590,10 @@ globalThis.WaffleDock = (() => {
     const id = node.dataset.dockPanel, p = reg.get(id);
     const floating = locate(L, id)?.where === "float";
     if (p?.transient && floating && t.matches("input, textarea")) {
+      // Leave the field but keep the keyboard in the tool, so the next Escape closes it.
       e.preventDefault(); e.stopPropagation();
-      t.blur();
+      node.tabIndex = -1;
+      node.focus({preventScroll: true});
       return;
     }
     const refocus = () => {
@@ -1616,7 +1629,10 @@ globalThis.WaffleDock = (() => {
     D.addEventListener("dblclick", e => {const s = e.target.closest?.(".dock-sash"); if (s) {e.preventDefault(); sashReset(s);}});
     D.addEventListener("keydown", e => {sashKey(e); floatKey(e);});
     D.addEventListener("keydown", tabKey, true);
-    D.body.addEventListener("keydown", panelEscape);
+    // On the document, after the handlers that were there first: an open menu or popup takes its
+    // own Escape (and prevents the default) before this closes the panel under it, and the
+    // editor's Escape has already run.
+    D.addEventListener("keydown", panelEscape);
     D.addEventListener("keydown", partKey, true);
     D.addEventListener("click", tabClick, true);
     D.addEventListener("focusin", e => {const p = panelAt(e.target); if (p) lastFocused = p.id;});

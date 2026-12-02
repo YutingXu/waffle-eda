@@ -15,11 +15,6 @@ globalThis.WaffleUIKit = (() => {
     if (doc) fn({type: "attach", doc, win: G.window || G});
     return () => {};
   };
-  const trackedObservers = new Set();
-  const trackObserver = (node, obs) => {
-    const ref = typeof WeakRef === "function" ? new WeakRef(node) : {deref: () => node};
-    trackedObservers.add({ref, obs});
-  };
   /** @param {string} tag @param {string} [cls] @param {string|null} [text] */
   function el(tag, cls, text, targetDoc = doc) {
     const n = targetDoc.createElement(tag);
@@ -234,12 +229,9 @@ globalThis.WaffleUIKit = (() => {
         });
       }
     }
-    const MO = G.MutationObserver;
-    if (typeof MO === "function") {
-      const obs = new MO(syncDisabled);
-      obs.observe(input, {attributes: true, attributeFilter: ["disabled", "readonly"]});
-      trackObserver(input, obs);
-    }
+    // The observer is referenced only from the node it observes, so it is collected with it, and it
+    // keeps observing after adoptNode moves the field into a torn-off window's document.
+    if (typeof G.MutationObserver === "function") new G.MutationObserver(syncDisabled).observe(input, {attributes: true, attributeFilter: ["disabled", "readonly"]});
     input.addEventListener("keydown", event => {
       if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing || input.disabled || input.readOnly) return;
       if (event.key === "Enter") { input.dispatchEvent(new (winOf(input)?.Event || Event)("change", {bubbles: true})); return; }
@@ -662,7 +654,7 @@ globalThis.WaffleUIKit = (() => {
         input.max = n > 0 ? String(n) : "1";
         input.disabled = !n;
         p.style.setProperty("--ui-pager-digits", Math.max(2, String(n || 1).length) + "ch");
-        if (doc.activeElement !== input) {
+        if ((docOf(input) || doc).activeElement !== input) {
           input.value = n ? String(i + 1) : "";
           input.removeAttribute("aria-invalid");
         }
@@ -755,11 +747,7 @@ globalThis.WaffleUIKit = (() => {
       if (all.length && !all.some(r => r.tabIndex === 0)) roving(all[0]);
     };
     prepare();
-    if (typeof G.MutationObserver === "function") {
-      const obs = new G.MutationObserver(prepare);
-      obs.observe(list, {childList: true});
-      trackObserver(list, obs);
-    }
+    if (typeof G.MutationObserver === "function") new G.MutationObserver(prepare).observe(list, {childList: true});
     list.addEventListener("focusin", e => { const r = /** @type {Element} */ (e.target).closest?.(".ui-row"); if (r?.parentElement === list) roving(r); });
     list.addEventListener("keydown", e => {
       const row = /** @type {HTMLElement} */ (e.target);
@@ -879,15 +867,6 @@ globalThis.WaffleUIKit = (() => {
     if (type === "detach") {
       docCleanups.get(d)?.();
       docCleanups.delete(d);
-      queueMicrotask(() => {
-        for (const item of [...trackedObservers]) {
-          const node = item.ref.deref();
-          if (!node || !node.isConnected || docOf(node) === d) {
-            item.obs.disconnect();
-            trackedObservers.delete(item);
-          }
-        }
-      });
       return;
     }
     if (docCleanups.has(d)) return;
