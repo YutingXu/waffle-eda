@@ -6,7 +6,8 @@
 //     A preview shows where it lands: the middle of a group makes it a tab there, the edge of a
 //     group splits it off as a new group, the edges of the editor dock it to that side, and
 //     anywhere else on the editor floats it. Escape cancels a drag.
-//   - Panels in one group are tabs (a tab strip appears once two are open). Sashes resize the
+//   - Panels in one group are tabs: every group has its tab strip, one tab or many, so each panel has its tab,
+//     its × and the ⋯ menu, and is dragged by its tab. A floating window's tab strip is its title bar. Sashes resize the
 //     side bars, the bottom area and the groups; a double click (or Enter) restores the default.
 //   - Window › Move Panel… does every docking move from the keyboard; F6 / Shift+F6 move focus
 //     through the parts (side-bar groups, editor panes, bottom groups, floating windows).
@@ -34,11 +35,12 @@ globalThis.WaffleDock = (() => {
   const AREAS = ["left", "right", "bottom"];
   const MIN = {left: 160, right: 180, bottom: 90, group: 64, floatW: 220, floatH: 140};
   const AREA_NAME = {left: "left side bar", right: "right side bar", bottom: "bottom panel", float: "a floating window"};
-  // Panels known by selector. core: always open (no close); scope: the document kind it needs.
+  // Panels known by selector. startup: in index.html and open at startup, with no module to open or close it
+  // (the dock hides it; the layout's "closed" list remembers that); scope: the document kind it needs.
   const KNOWN = [
-    {id: "projects", title: "Projects", match: ".panel-projects", area: "left", core: true},
-    {id: "components", title: "Components", match: ".panel-components", area: "right", core: true},
-    {id: "properties", title: "Properties", match: ".panel-properties", area: "right", core: true},
+    {id: "projects", title: "Projects", match: ".panel-projects", area: "left", startup: true},
+    {id: "components", title: "Components", match: ".panel-components", area: "right", startup: true},
+    {id: "properties", title: "Properties", match: ".panel-properties", area: "right", startup: true},
     {id: "messages", title: "Messages", match: ".msg-panel", area: "right", action: "messages"},
     {id: "pcb-list", title: "List", match: ".pl-panel", area: "right", action: "pcb-list"},
     {id: "navigator", title: "Navigator", match: ".panel-navp", area: "left", action: "navigator-panel"},
@@ -52,6 +54,7 @@ globalThis.WaffleDock = (() => {
     {id: "scripting", title: "Scripting Console", match: ".script-console", area: "right", action: "scripting-console"}
   ];
   const known = id => KNOWN.find(k => k.id === id);
+  const STARTUP = KNOWN.filter(k => k.startup).map(k => k.id);
 
   // ------------------------------------------------------------------ model (pure)
   const clone = x => JSON.parse(JSON.stringify(x));
@@ -74,7 +77,8 @@ globalThis.WaffleDock = (() => {
   function builtin(key) {const b = BUILTINS[key]; return b ? normalize({...clone(b), name: b.name}) : null;}
   const num = (v, lo, hi) => Number.isFinite(+v) && v !== null && v !== "" ? Math.min(hi, Math.max(lo, +v)) : null;
 
-  // A valid layout: every panel id once, no empty groups, sane sizes; the core panels always somewhere.
+  // A valid layout: every panel id once, no empty groups, sane sizes; the startup panels always somewhere
+  // (closed ones too: "closed" lists them, and they reopen where they were).
   function normalize(input) {
     const src = input && typeof input === "object" ? input : {};
     const out = {v: 1, name: typeof src.name === "string" ? src.name.slice(0, 80) : null, areas: {left: [], right: [], bottom: []}, floats: [], sizes: {}, hide: {}};
@@ -94,6 +98,7 @@ globalThis.WaffleDock = (() => {
     for (const a of AREAS) {const s = num(src.sizes?.[a], MIN[a], 4000); if (s != null) out.sizes[a] = Math.round(s);}
     for (const a of ["left", "right"]) if (src.hide?.[a]) out.hide[a] = true;
     if (Array.isArray(src.open)) out.open = src.open.filter(id => typeof id === "string").slice(0, 64);
+    if (Array.isArray(src.closed)) {const c = STARTUP.filter(id => src.closed.includes(id)); if (c.length) out.closed = c;}
     // The startup panels are never lost: put a missing one back where Default has it.
     if (!seen.has("projects")) out.areas.left.unshift({panels: ["projects"], active: "projects", size: null, auto: true});
     if (!seen.has("properties")) {const g = out.areas.right[0]; if (g) g.panels.unshift("properties"); else out.areas.right.push({panels: ["properties"], active: "properties", size: null});}
@@ -147,13 +152,15 @@ globalThis.WaffleDock = (() => {
   function activate(L, id) {const o = clone(L), at = locate(o, id); if (at) at.group.active = id; return normalize(o);}
   function restoreLayout(saved) {
     const layout = saved ? normalize(saved) : builtin("default");
-    // Only the stock layout bears the Default name after a move. Migrate its old
-    // tool positions without disturbing a saved layout, floating window or split.
-    if (saved?.name === "Default" && saved.custom === false) {
+    // Only a stock layout bears the Default name: a move, a sash or a float renames it. Migrate an older
+    // version's Default (its tools elsewhere, Components in a group of its own under Properties) to today's,
+    // and leave every layout the user arranged as it is.
+    if (saved?.name === "Default") {
       const group = locate(layout, "properties").group;
       for (const id of ["components", "library", "nets", "messages", "pcb-list", "scripting", "history", "clipboard", "calculators"]) {
         const at = locate(layout, id);
-        if ((!at && ["components", "library", "nets"].includes(id)) || (at && at.where !== "right" && at.where !== "float")) {
+        if ((!at && ["components", "library", "nets"].includes(id)) || (at && at.where !== "right" && at.where !== "float") ||
+          (id === "components" && at && at.where === "right" && at.group !== group)) {
           take(layout, id); group.panels.push(id);
         }
       }
@@ -161,10 +168,10 @@ globalThis.WaffleDock = (() => {
     }
     return layout;
   }
-  // Startup panels placed off Default (the eager snippet waits for this module).
+  // Startup panels placed off Default, or closed (the eager snippet hides the side bars until this module has them).
   function isCustom(L) {
     const p = locate(L, "projects"), c = locate(L, "components"), r = locate(L, "properties");
-    return !(p?.where === "left" && p.index === 0 && p.group.panels.length === 1 && r?.where === "right" && c?.group === r.group && r.group.active === "properties");
+    return !!L.closed?.length || !(p?.where === "left" && p.index === 0 && p.group.panels.length === 1 && r?.where === "right" && c?.group === r.group && r.group.active === "properties");
   }
 
   // ------------------------------------------------------------------ DOM
@@ -172,7 +179,7 @@ globalThis.WaffleDock = (() => {
   const live = !!(D && D.getElementById && D.getElementById("workbench"));
   if (!live) return {BUILTINS, KNOWN, MIN, builtin, normalize, locate, remove, move, place, activate, isCustom, restoreLayout, register() {}, current: () => null};
 
-  const reg = new Map(); // id -> {id, title, el, action, core, area, scope}
+  const reg = new Map(); // id -> {id, title, el, action, startup, area, scope}
   let L = null, host = null, queued = false, saveTimer = 0, drag = null, lastFocused = null, kindSeen = D.body.dataset.kind || "", applying = false, pendingInto = null;
   const pref = (k, fallback) => {try {const v = globalThis.WafflePref?.get(k); return v === undefined ? fallback : v;} catch {return fallback;}};
   const setPref = (k, v) => {try {globalThis.WafflePref?.set(k, v);} catch {}};
@@ -188,7 +195,7 @@ globalThis.WaffleDock = (() => {
     return b;
   };
   const areaEl = a => a === "left" ? D.getElementById("navigator") : a === "right" ? D.getElementById("properties") : a === "bottom" ? bottomEl() : null;
-  const isOpen = p => !!p?.el && p.el.isConnected && (p.core || !p.el.hidden);
+  const isOpen = p => !!p?.el && p.el.isConnected && !p.el.hidden;
   const title = p => p.title || p.id;
 
   // ---- registration and adoption
@@ -223,7 +230,7 @@ globalThis.WaffleDock = (() => {
     // A module usually builds its panel and opens it in one go: the new panel takes its group's tab.
     const fresh = !prev?.el;
     p.wasOpen = isOpen(p);
-    if (fresh && p.wasOpen && !p.core) opened(p);
+    if (fresh && p.wasOpen && !p.startup) opened(p);
     schedule();
     return p;
   }
@@ -275,11 +282,13 @@ globalThis.WaffleDock = (() => {
       tablist.setAttribute("role", "tablist");
       tabs.append(tablist, moreButton());
       const body = el("div", "dock-body");
-      g.append(tabs, body); watch(body); // Library inserts itself after Components, inside this body
+      // The outline's heading for the front panel, whose own heading the tab replaces (visually hidden).
+      const heading = el("h2", "visually-hidden dock-heading");
+      g.append(tabs, heading, body); watch(body); // Library inserts itself after Components, inside this body
     }
     return g;
   }
-  // The tab strip's last control, always there: the tabs that do not fit, then every panel.
+  // The tab strip's end: the counted overflow button (tabs with no room, shown only then) and ⋯ (every panel).
   function moreButton() {
     const wrap = el("span", "dock-tab-overflow"), b = el("button", "dock-tab-more ui-button");
     wrap.setAttribute("role", "presentation");
@@ -292,50 +301,98 @@ globalThis.WaffleDock = (() => {
     icon.setAttribute("class", "icon"); icon.setAttribute("viewBox", "0 0 24 24"); icon.setAttribute("aria-hidden", "true");
     dots.setAttribute("fill", "currentColor"); dots.setAttribute("stroke", "none");
     for (const cx of [5, 12, 19]) {const c = D.createElementNS(NS, "circle"); c.setAttribute("cx", cx); c.setAttribute("cy", 12); c.setAttribute("r", 1.7); dots.append(c);}
-    icon.append(dots); b.append(icon); wrap.append(b);
+    icon.append(dots); b.append(icon);
+    // The library's counted overflow button (K.overflowButton), built here: the dock loads before the kit.
+    const over = el("button", "dock-tab-hidden-button ui-icon-button ui-overflow-button"), chevrons = D.createElementNS(NS, "svg"), use = D.createElementNS(NS, "use");
+    over.type = "button"; over.dataset.size = "sm"; over.hidden = true;
+    over.setAttribute("aria-haspopup", "menu"); over.setAttribute("aria-expanded", "false");
+    chevrons.setAttribute("class", "icon"); chevrons.setAttribute("aria-hidden", "true"); use.setAttribute("href", "#i-chevrons"); chevrons.append(use);
+    over.append(chevrons, el("span", "ui-overflow-n"));
+    wrap.append(over, b); globalThis.WaffleWorkbench?.wholePixels(over); // on whole pixels, as the tabs are
     return wrap;
   }
-  // VS Code tabs: every tab keeps its full label. Those that do not fit leave the strip for the ⋯ menu, and
-  // the active tab always shows (in the last slot when it would fall off the end). Measured once per render
-  // or resize of the strip, never per frame.
+  function setOverflow(over, n) {
+    over.hidden = !n;
+    if (over.lastChild.textContent !== String(n)) over.lastChild.textContent = String(n);
+    const label = n + " more " + (n === 1 ? "tab" : "tabs");
+    if (over.getAttribute("aria-label") !== label) {over.setAttribute("aria-label", label); over.title = label;}
+  }
+  // Tabs that do not fit first shrink: their labels end in an ellipsis (the full name stays the tab's name and becomes
+  // its tooltip), each down to about eight characters (tabMin; or its own width, if less). Only when the strip cannot hold them at that width do
+  // the last ones leave it for the counted overflow button (», how many), which lists them; the active tab never
+  // leaves (it takes the last slot). Measured once per render or resize of the strip, never per frame, so neither
+  // hover nor the × changes a width.
+  // The shortest a shrunk tab gets: about eight characters of its label (dock.css --dock-tab-min, resolved in px).
+  const tabMin = tab => parseFloat(tab && getComputedStyle(tab).getPropertyValue("--dock-tab-min")) || 80;
+  // Shrunk widths for the tabs kept in a strip: each gives up room in proportion to how far it can shrink, on whole pixels.
+  function shrinkTo(tabs, natural, mins, budget) {
+    const sum = list => list.reduce((a, b) => a + b, 0), slack = sum(natural.map((w, i) => w - mins[i])), excess = Math.max(0, sum(natural) - budget);
+    const widths = natural.map((w, i) => slack ? Math.max(mins[i], Math.floor(w - (w - mins[i]) * Math.min(1, excess / slack))) : mins[i]);
+    for (let i = 0, spare = budget - sum(widths); spare > 0 && i < widths.length; i++) if (widths[i] < natural[i]) {widths[i]++; spare--;}
+    tabs.forEach((t, i) => t.style.setProperty("--dock-tab-w", widths[i] + "px"));
+  }
   function fitTabs(strip) {
     const wrap = strip.querySelector(":scope > .dock-tab-overflow");
     if (!wrap) return;
-    const tabs = [...strip.querySelectorAll(":scope > .dock-tab-wrap")];
-    for (const t of tabs) t.classList.remove("dock-tab-hidden", "dock-tab-squeezed");
+    const over = wrap.querySelector(".dock-tab-hidden-button"), tabs = [...strip.querySelectorAll(":scope > .dock-tab-wrap")];
+    for (const t of tabs) {t.classList.remove("dock-tab-hidden", "dock-tab-squeezed"); t.style.removeProperty("--dock-tab-w");}
+    strip.classList.remove("dock-tabs-shrink"); setOverflow(over, 0);
     if (strip.hidden || !tabs.length) return;
     // Whole pixels, rounded up as calc-size() (or WaffleWholePixels, without it) lays the tabs out.
-    const budget = strip.clientWidth - wrap.offsetWidth, widths = tabs.map(t => Math.ceil(t.getBoundingClientRect().width - .01));
+    const least = Math.ceil(tabMin(tabs[0].firstElementChild));
+    const natural = tabs.map(t => Math.ceil(t.getBoundingClientRect().width - .01)), mins = natural.map(w => Math.min(w, least));
+    const sum = list => list.reduce((a, b) => a + b, 0);
+    let budget = strip.clientWidth - wrap.offsetWidth;
     strip.scrollLeft = 0;
-    if (widths.reduce((a, b) => a + b, 0) <= budget) return;
-    const active = Math.max(0, tabs.findIndex(t => t.classList.contains("is-active")));
-    const keep = new Set();
-    let used = 0;
-    for (let i = 0; i < tabs.length && used + widths[i] <= budget; i++) {keep.add(i); used += widths[i];}
-    if (!keep.has(active)) {
-      for (const i of [...keep].reverse()) {if (used + widths[active] <= budget) break; keep.delete(i); used -= widths[i];}
-      keep.add(active);
-      if (used + widths[active] > budget) tabs[active].classList.add("dock-tab-squeezed"); // too narrow for even its label
+    if (sum(natural) > budget) {
+      strip.classList.add("dock-tabs-shrink");
+      let keep = tabs.map((t, i) => i);
+      if (sum(mins) > budget) {
+        setOverflow(over, 1); budget = strip.clientWidth - wrap.offsetWidth; // the button takes its room first
+        const active = Math.max(0, tabs.findIndex(t => t.classList.contains("is-active")));
+        const kept = new Set();
+        let used = 0;
+        for (let i = 0; i < tabs.length && used + mins[i] <= budget; i++) {kept.add(i); used += mins[i];}
+        if (!kept.has(active)) {
+          for (const i of [...kept].reverse()) {if (used + mins[active] <= budget) break; kept.delete(i); used -= mins[i];}
+          kept.add(active);
+          if (used + mins[active] > budget) {tabs[active].classList.add("dock-tab-squeezed"); mins[active] = Math.max(0, budget - used);} // too narrow for even its minimum
+        }
+        tabs.forEach((t, i) => t.classList.toggle("dock-tab-hidden", !kept.has(i)));
+        setOverflow(over, tabs.length - kept.size);
+        keep = [...kept].sort((a, b) => a - b);
+      }
+      shrinkTo(keep.map(i => tabs[i]), keep.map(i => natural[i]), keep.map(i => mins[i]), budget);
     }
-    tabs.forEach((t, i) => t.classList.toggle("dock-tab-hidden", !keep.has(i)));
+    // A label cut short shows its full name as the tab's tooltip.
+    for (const w of tabs) {
+      const t = w.firstElementChild, name = t?.querySelector(".dock-tab-label");
+      if (!name) continue;
+      const cut = !w.classList.contains("dock-tab-hidden") && name.scrollWidth > name.clientWidth + .5;
+      if (cut) t.dataset.tooltip = name.textContent; else delete t.dataset.tooltip;
+    }
   }
   // The tabs the strip has no room for, in strip order.
   function hiddenTabs(strip) {
     return [...strip.querySelectorAll(":scope > .dock-tab-wrap.dock-tab-hidden > [data-dock-tab]")];
   }
-  // The ⋯ menu: the hidden tabs, then every panel with a check on each open one. A closed panel opens as
-  // a tab of this group; an open one comes to the front where it is.
-  function overflowMenu(more) {
-    const strip = more.closest(".dock-tabs"), key = strip.parentElement.dataset.dockGroup || "";
-    const front = p => {if (!p) return; opened(p); render(); save(); focusPanel(p);};
-    const hiddenEntries = hiddenTabs(strip).map(t => ({label: t.textContent, enabled: true, run: () => front(reg.get(t.dataset.dockTab))}));
-    const panels = panelChoices().map(id => {
-      const p = reg.get(id), on = isOpen(p) && !!locate(L, id);
-      return {label: title(p || known(id)), checked: on, enabled: true, run: () => on ? front(p) : openInto(id, key)};
-    });
-    const entries = hiddenEntries.length ? [...hiddenEntries, "-", ...panels] : panels;
-    globalThis.WaffleLazy?.need?.("WaffleContextMenu").then(menu => {if (more.isConnected) menu.dropdown(more, entries, {host: host || globalThis.WaffleNavHost});},
+  const toFront = p => {if (!p) return; opened(p); render(); save(); focusPanel(p);};
+  function dropdown(button, entries) {
+    globalThis.WaffleLazy?.need?.("WaffleContextMenu").then(menu => {if (button.isConnected) menu.dropdown(button, entries, {host: host || globalThis.WaffleNavHost});},
       e => info(e.message));
+  }
+  // The counted overflow button's list: the tabs with no room, in strip order; choosing one brings it to the front.
+  function hiddenMenu(button) {
+    dropdown(button, hiddenTabs(button.closest(".dock-tabs")).map(t => ({label: title(reg.get(t.dataset.dockTab) || {id: t.dataset.dockTab}), enabled: true, run: () => toFront(reg.get(t.dataset.dockTab))})));
+  }
+  // The ⋯ menu: every panel, with a check on each open one. A closed panel opens as a tab of this group; an open one
+  // comes to the front where it is.
+  function overflowMenu(more) {
+    const key = more.closest(".dock-tabs").parentElement.dataset.dockGroup || "";
+    dropdown(more, panelChoices().map(id => {
+      const p = reg.get(id), on = isOpen(p) && !!locate(L, id);
+      return {label: title(p || known(id)), checked: on, enabled: true, run: () => on ? toFront(p) : openInto(id, key)};
+    }));
   }
   // Window › Panels' order with Projects first, then any other panel that can open (extensions).
   function panelChoices() {
@@ -350,13 +407,20 @@ globalThis.WaffleDock = (() => {
     openPanel(id);
   }
   const stripObserver = typeof ResizeObserver === "function" ? new ResizeObserver(entries => {for (const en of entries) fitTabs(en.target);}) : null;
+  // A tab is its panel's name, in a label that can end in an ellipsis when the strip shrinks its tabs.
+  function tabLabel(t, p) {
+    let name = t.querySelector(":scope > .dock-tab-label");
+    if (!name) {t.textContent = ""; name = el("span", "dock-tab-label ui-tab-label"); t.append(name);}
+    if (name.textContent !== title(p)) name.textContent = title(p);
+  }
+  // Every group with an open panel shows its strip, one tab or many, in one face (the library's dock strip): the tab
+  // names the panel and carries its × (over the label's end, taking no room), its drag and the ⋯ menu, so a lone panel
+  // works like one among others.
   function renderTabs(g, gr, openPanels, label) {
     const strip = g.firstElementChild;
-    const show = openPanels.length > 1 || openPanels.some(p => p.alwaysTab);
-    const chrome = openPanels.some(p => p.id === "properties" || p.id === "components");
+    const show = openPanels.length > 0;
     strip.hidden = !show;
     if (!strip.dataset.overflowWatched && stripObserver) {strip.dataset.overflowWatched = "1"; stripObserver.observe(strip);}
-    strip.classList.toggle("editor-chrome-tabs",chrome);
     const tablist = strip.firstElementChild;
     tablist.setAttribute("aria-label", label);
     // Each visible close button sits beside its tab. The tablist owns only tabs.
@@ -369,16 +433,16 @@ globalThis.WaffleDock = (() => {
     want.forEach((p, i) => {
       let w = strip.children[i + 1];
       if (!w || w.dataset.tabFor !== p.id) {
-        w = el("span", "dock-tab-wrap ui-tab-wrap"); w.dataset.tabFor = p.id; w.setAttribute("role", "presentation");
-        const t = el("button", "dock-tab ui-tab", title(p)); t.type = "button"; t.setAttribute("role", "tab"); t.dataset.dockTab = p.id; t.id = "dock-tab-" + slug(p.id);
+        w = el("span", "dock-tab-wrap ui-tab-wrap editor-chrome-tab"); w.dataset.tabFor = p.id; w.setAttribute("role", "presentation");
+        const t = el("button", "dock-tab ui-tab"); t.type = "button"; t.setAttribute("role", "tab"); t.dataset.dockTab = p.id; t.id = "dock-tab-" + slug(p.id);
         t.setAttribute("aria-controls", p.el.id);
         w.append(t); globalThis.WaffleWorkbench?.wholePixels(t); // the × and the next tab follow on whole pixels
-        if (!p.core) {t.setAttribute("aria-keyshortcuts", "Delete"); const x = el("button", "dock-tab-close ui-chrome-action ui-chrome-action-compact ui-dismiss-glyph", "×"); x.type = "button"; x.dataset.hover = "ink"; x.tabIndex = -1; x.dataset.dockClose = p.id; x.title = "Close " + title(p); x.setAttribute("aria-label", "Close " + title(p)); w.append(x);}
+        t.setAttribute("aria-keyshortcuts", "Delete");
+        const x = el("button", "dock-tab-close ui-tab-close ui-chrome-action ui-chrome-action-compact ui-dismiss-glyph", "×"); x.type = "button"; x.dataset.hover = "ink"; x.tabIndex = -1; x.dataset.dockClose = p.id; x.title = "Close " + title(p); x.setAttribute("aria-label", "Close " + title(p)); w.append(x);
         strip.insertBefore(w, strip.children[i + 1] || null);
       }
       const t = w.firstElementChild, on = p.id === gr.active;
-      w.classList.toggle("editor-chrome-tab",chrome);
-      if (t.textContent !== title(p)) t.textContent = title(p);
+      tabLabel(t, p);
       t.setAttribute("aria-selected", String(on)); t.tabIndex = on ? 0 : -1; w.classList.toggle("is-active", on);
       const close = w.querySelector(".dock-tab-close");
       if (close) {
@@ -426,30 +490,30 @@ globalThis.WaffleDock = (() => {
     const switched = previous && previous !== gr.active;
     const priorRect = switched && globalThis.WaffleMotionUI?.moves() && indicatorRect(strip);
     if (previous !== gr.active) g.dataset.activePanel = gr.active || "";
+    // Every docked panel is a tab panel named by its tab (dock.css hides a heading that only repeats it).
     for (const p of ps) {
-      const on = p.id === gr.active, tabbed = open.length > 1 || !!p.alwaysTab;
-      p.el.classList.toggle("dock-inactive", !on);
-      p.el.classList.toggle("dock-tabbed", tabbed);
-      if (tabbed && !p.el.hasAttribute("role")) {
-        p.el.dataset.dockRole = "1";
-        p.labelBeforeTab = p.el.getAttribute("aria-labelledby");
-        p.el.setAttribute("role", "tabpanel");
-      }
-      if (tabbed && p.el.dataset.dockRole) p.el.setAttribute("aria-labelledby", "dock-tab-" + slug(p.id));
-      if (!tabbed && p.el.dataset.dockRole) {
-        p.el.removeAttribute("role");
-        if (p.labelBeforeTab) p.el.setAttribute("aria-labelledby", p.labelBeforeTab); else p.el.removeAttribute("aria-labelledby");
-        delete p.el.dataset.dockRole;
-      }
-      if (!tabbed && !p.el.hasAttribute("aria-label") && !p.el.hasAttribute("aria-labelledby")) p.el.setAttribute("aria-label", title(p));
+      p.el.classList.toggle("dock-inactive", p.id !== gr.active);
+      p.el.classList.add("dock-tabbed");
+      if (!p.el.hasAttribute("role")) {p.el.dataset.dockRole = "1"; p.el.setAttribute("role", "tabpanel");}
+      if (p.el.dataset.dockRole) p.el.setAttribute("aria-labelledby", "dock-tab-" + slug(p.id));
     }
     renderTabs(g, gr, open, (where === "float" ? "Floating" : AREA_NAME[where].replace(/^./, c => c.toUpperCase())) + " tabs");
+    nameGroup(g, reg.get(gr.active));
     if (switched) animateTabChange(strip,priorRect);
     g.classList.toggle("dock-empty", !open.length);
     // Sized to its content only while a group below it shares the area: dock-fill (render(), the drop preview) wins in dock.css.
     g.classList.toggle("dock-auto", !!gr.auto && !gr.size);
     g.style.flex = gr.size ? "0 0 " + gr.size + "px" : "";
     return open.length;
+  }
+  // The group's hidden h2 names its front panel for the outline (dock.css hides the panel's own title), unless a
+  // heading of its own still shows (an extension panel that titles itself further down).
+  function nameGroup(g, p) {
+    const h = g.querySelector(":scope > .dock-heading"); if (!h) return;
+    const front = p && isOpen(p) ? p : null, label = front ? title(front) : "";
+    if (h.textContent !== label) h.textContent = label;
+    const own = front && [...front.el.querySelectorAll(":scope > :is(header,.pane-heading,.msg-head,.script-bar) h2")].some(n => n.checkVisibility?.() ?? !!n.getClientRects().length);
+    h.hidden = !front || !!own;
   }
   function sash(kind, extra) {
     const s = el("div", "dock-sash dock-sash-" + kind); s.setAttribute("role", "separator"); s.tabIndex = 0;
@@ -500,6 +564,9 @@ globalThis.WaffleDock = (() => {
       box.append(edge);
       const titles = vis.map(g => title(reg.get(L.areas[a][+g.dataset.dockGroup.split(":")[1]]?.active) || {id: ""})).filter(Boolean);
       if (a !== "bottom") D.body.classList.toggle("dock-empty-" + a, !visible);
+      // A side bar left with nothing open is also collapsed, so the commands that show it (Properties panel,
+      // F2, Show in Properties) reach toggle-right, which opens Properties again when it was closed.
+      if (a !== "bottom" && !visible && !D.body.classList.contains("hide-" + a)) collapse(a, true);
       else box.hidden = !visible;
       if (titles.length) box.setAttribute("aria-label", titles.join(", "));
     }
@@ -517,22 +584,22 @@ globalThis.WaffleDock = (() => {
     L.floats.forEach((f, i) => {
       const key = "float:" + i; keep.add(key);
       let w = D.querySelector('.dock-float[data-dock-float="' + key + '"]');
+      // The window's tab strip is its title bar: its empty space moves the window (arrows from the keyboard,
+      // Alt+arrows resize), and Dock sits before the ⋯ at its end.
       if (!w) {
         w = el("div", "dock-float"); w.dataset.dockFloat = key; w.setAttribute("role", "region");
-        const bar = el("div", "dock-float-bar"); bar.tabIndex = 0; bar.setAttribute("role", "group");
-        const name = el("span", "dock-float-title"), back = el("button", "dock-float-dock ui-chrome-action ui-chrome-action-compact", "Dock"); back.type = "button"; back.dataset.hover = "ink";
-        bar.append(name, back);
-        const g = groupNode(w, key, "dock-in-float");
-        w.append(bar, g); D.body.append(w);
+        const g = groupNode(w, key, "dock-in-float"), strip = g.firstElementChild;
+        strip.tabIndex = 0; strip.setAttribute("role", "group");
+        const back = el("button", "dock-float-dock ui-chrome-action ui-chrome-action-compact", "Dock"); back.type = "button"; back.dataset.hover = "ink";
+        strip.querySelector(":scope > .dock-tab-overflow > .dock-tab-more").before(back);
+        w.append(g); D.body.append(w);
         floatObserver?.observe(w);
       }
       const g = w.querySelector(":scope > .dock-group");
       const n = fillGroup(g, f, "float");
       const t = title(reg.get(f.active) || {id: "Panel"});
-      w.querySelector(".dock-float-title").textContent = t;
-      w.setAttribute("aria-label", t);
       const back = w.querySelector(".dock-float-dock"); back.title = "Dock " + t + " back to its side bar"; back.setAttribute("aria-label", back.title);
-      w.querySelector(".dock-float-bar").setAttribute("aria-label", t + " floating window: arrows move, Alt+arrows resize");
+      g.firstElementChild.setAttribute("aria-label", t + " floating window: arrows move, Alt+arrows resize");
       w.setAttribute("aria-label", t + " (floating)");
       w.hidden = !n;
       const vw = innerWidth || 1200, vh = innerHeight || 800, top = captionTop(), fw = Math.min(f.w, vw - 16), fh = Math.min(f.h, vh - 16 - top);
@@ -561,7 +628,9 @@ globalThis.WaffleDock = (() => {
     const o = clone(L);
     // A narrow window hides both side bars by itself: keep the collapsed state chosen at full width.
     if (!matchMedia("(max-width:620px)").matches) {o.hide = {}; for (const a of ["left", "right"]) if (D.body.classList.contains("hide-" + a)) o.hide[a] = true;}
-    delete o.open;
+    delete o.open; delete o.closed;
+    const closed = STARTUP.filter(id => reg.get(id)?.el && !isOpen(reg.get(id)));
+    if (closed.length) o.closed = closed;
     o.custom = isCustom(o);
     return o;
   }
@@ -587,11 +656,12 @@ globalThis.WaffleDock = (() => {
     return close;
   }
   function closePanel(id) {
-    const p = reg.get(id); if (!p || p.core || !isOpen(p)) return;
+    const p = reg.get(id); if (!p || !isOpen(p)) return;
     const current = D.activeElement, group = current?.closest(".dock-group");
     const back = current?.dataset.dockTab === id || current?.dataset.dockClose === id || p.el.contains(current);
-    const b = opener(p);
-    if (b) b.click(); else if (p.action) host?.act?.(p.action);
+    // A startup panel has no module: the dock hides it (a side bar left with nothing open folds away).
+    const b = !p.startup && opener(p);
+    if (p.startup) p.el.hidden = true; else if (b) b.click(); else if (p.action) host?.act?.(p.action);
     if (back) requestAnimationFrame(() => {
       if (isOpen(p) || (D.activeElement !== D.body && D.activeElement !== current)) return;
       if (!group?.getClientRects().length) {globalThis.WaffleShell?.focusEditor(); return;}
@@ -599,13 +669,38 @@ globalThis.WaffleDock = (() => {
       if (tab) tab.focus(); else globalThis.WaffleShell?.focusEditor();
     });
   }
-  // An open panel to the front (Place › Component).
-  function reveal(id) {const p = reg.get(id); if (!isOpen(p)) return false; opened(p); schedule(); save(); return true;}
+  // Show a panel (WaffleWorkbench.revealPanel, for every command that shows a panel: the Properties menu item, F2
+  // rename; Place › Component): a closed startup panel opens, its side bar unfolds and its tab comes to the front.
+  // Rendered at once, so the caller can focus a field in it. A module's panel opens through its module (which may
+  // call this while it opens), so a closed one is left closed and this returns false. {front: false} leaves the
+  // group's front tab as it is (the DRC inspector fills Properties while Messages, beside it, keeps the keyboard).
+  function reveal(id, {front = true} = {}) {
+    const p = reg.get(id);
+    if (p?.startup && !isOpen(p)) {
+      if (!front) p.wasOpen = true; // the hidden observer then leaves the front tab alone
+      openPanel(id);
+    }
+    if (!isOpen(p)) return false;
+    const at = locate(L, id);
+    if (front) opened(p);
+    else if ((at?.where === "left" || at?.where === "right") && D.body.classList.contains("hide-" + at.where)) collapse(at.where, false);
+    if (matchMedia("(max-width:620px)").matches && (at?.where === "left" || at?.where === "right")) {
+      collapse(at.where, false); collapse(at.where === "left" ? "right" : "left", true); // a narrow window shows one side bar
+    }
+    render(); save();
+    return true;
+  }
   function openPanel(id) {
     const p = reg.get(id) || known(id), kind = D.body.dataset.kind;
-    if (!p || p.core || isOpen(reg.get(id)) || !p.action || p.scope && p.scope !== kind) return;
+    if (!p || isOpen(reg.get(id))) return;
+    if (p.startup) {if (p.el) p.el.hidden = false; return;}
+    if (!p.action || p.scope && p.scope !== kind) return;
     host?.act?.(p.action);
   }
+  // Projects panel / Properties panel (toggle-left, toggle-right) unfolding their side bar: a closed startup panel opens too.
+  function reopen(id) {const p = reg.get(id); return !!p?.startup && !!p.el && !isOpen(p) && reveal(id);}
+  // A layout's closed startup panels close, and the others open (a built-in layout closes none).
+  function applyClosed(closed) {for (const id of STARTUP) {const p = reg.get(id); if (p?.el) p.el.hidden = !!closed?.includes(id);}}
   // Window › Panels: open a closed panel, bring one behind a tab to the front, or close the front one.
   function toggle(id) {
     const p = reg.get(id);
@@ -613,11 +708,8 @@ globalThis.WaffleDock = (() => {
     const at = locate(L, id);
     if (!at) return;
     const side = at.where === "left" || at.where === "right";
-    if (at.group.active === id && (!side || !D.body.classList.contains("hide-" + at.where))) {
-      if (!p.core) closePanel(id);
-      else if (side) collapse(at.where, true);
-      else focusPanel(p);
-    } else {
+    if (at.group.active === id && (!side || !D.body.classList.contains("hide-" + at.where))) closePanel(id);
+    else {
       opened(p);
       render();
       focusPanel(p);
@@ -633,9 +725,10 @@ globalThis.WaffleDock = (() => {
     if (name) L.name = name;
     const narrow = matchMedia("(max-width:620px)").matches;
     if (!narrow) for (const a of ["left", "right"]) collapse(a, !!want.hide[a]);
+    applyClosed(want.closed);
     if (Array.isArray(want.open)) {
       const keep = new Set(want.open);
-      for (const p of reg.values()) if (!p.core && isOpen(p) && !keep.has(p.id)) closePanel(p.id);
+      for (const p of reg.values()) if (!p.startup && isOpen(p) && !keep.has(p.id)) closePanel(p.id);
       for (const id of want.open) openPanel(id);
     }
     render(); save();
@@ -645,17 +738,17 @@ globalThis.WaffleDock = (() => {
   function named() {const n = pref(NAMED, {}); return n && typeof n === "object" && !Array.isArray(n) ? n : {};}
   function applyBuiltin(key) {const b = builtin(key); if (b) apply(b, {name: b.name});}
   function applyNamed(name) {const n = named()[name]; if (n) apply({...n, open: n.open || []}, {name}); else info("No layout named " + name + ".");}
-  function currentOpen() {return [...reg.values()].filter(p => !p.core && isOpen(p)).map(p => p.id);}
+  function currentOpen() {return [...reg.values()].filter(p => !p.startup && isOpen(p)).map(p => p.id);}
 
   // ---- menus
   function syncMenus() {
     const C = globalThis.WaffleNavCommon;
-    // Window › Panels: a check on each open panel (a core panel: when it is the one in front).
+    // Window › Panels: a check on each open panel.
     for (const b of D.querySelectorAll(".menu-items [data-dock-target]")) {
       const id = b.dataset.dockTarget, at = locate(L, id), p = reg.get(id);
       const allowed = id !== "design-query" || globalThis.WafflePrefs?.get?.("butter.query") !== false;
       b.hidden = !allowed; b.disabled = !allowed;
-      const on = allowed && !!at && isOpen(p) && (!p.core || at.group.active === id) && !D.body.classList.contains("hide-" + at.where);
+      const on = allowed && !!at && isOpen(p) && !D.body.classList.contains("hide-" + at.where);
       b.setAttribute("role", "menuitemcheckbox"); b.setAttribute("aria-checked", String(on)); b.dataset.checked = String(on);
     }
     for (const [key, action] of Object.entries(BUILTIN_ACTION)) for (const b of D.querySelectorAll('[data-action="' + action + '"]'))
@@ -1041,10 +1134,11 @@ globalThis.WaffleDock = (() => {
     save(); try {globalThis.dispatchEvent(new Event("resize"));} catch {}
   }
 
-  // ---- floating windows: drag the bar to move; arrows move, Alt+arrows resize; Dock returns the panel
+  // ---- floating windows: drag the tab strip's empty space to move; arrows move, Alt+arrows resize; Dock returns the panel
   function floatOf(n) {const w = n.closest?.(".dock-float"); return w ? {w, f: L.floats[+w.dataset.dockFloat.split(":")[1]]} : null;}
+  const FLOAT_BAR = ".dock-float > .dock-group > .dock-tabs";
   function floatDown(e) {
-    const bar = e.target.closest?.(".dock-float-bar"); if (!bar || e.button !== 0 || e.target.closest("button")) return;
+    const bar = e.target.closest?.(FLOAT_BAR); if (!bar || e.button !== 0 || e.target.closest("button, [data-dock-tab]")) return;
     const {w, f} = floatOf(bar) || {}; if (!f) return;
     e.preventDefault();
     const sx = e.clientX - f.x, sy = e.clientY - f.y;
@@ -1053,7 +1147,7 @@ globalThis.WaffleDock = (() => {
     globalThis.WafflePointerDrag.follow(bar, e, {move: follow, end: () => {L.name = null; save();}});
   }
   function floatKey(e) {
-    const bar = e.target.closest?.(".dock-float-bar"); if (!bar || e.target !== bar) return;
+    const bar = e.target.closest?.(FLOAT_BAR); if (!bar || e.target !== bar) return;
     const {f} = floatOf(bar) || {}; if (!f) return;
     const v = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]}[e.key]; if (!v) return;
     e.preventDefault(); e.stopPropagation();
@@ -1078,6 +1172,8 @@ globalThis.WaffleDock = (() => {
     if (x) {e.stopPropagation(); closePanel(x.dataset.dockClose); return;}
     const more = e.target.closest?.(".dock-tab-more");
     if (more) {e.stopPropagation(); overflowMenu(more); return;}
+    const hidden = e.target.closest?.(".dock-tab-hidden-button");
+    if (hidden) {e.stopPropagation(); hiddenMenu(hidden); return;}
     const back = e.target.closest?.(".dock-float-dock");
     if (back) {const {f} = floatOf(back) || {}; if (f) dockBack(f.active); return;}
     const t = e.target.closest?.("[data-dock-tab]");
@@ -1090,7 +1186,7 @@ globalThis.WaffleDock = (() => {
     const strip = t.closest(".dock-tabs"), list = [...strip.querySelectorAll("[data-dock-tab]")], at = list.indexOf(t);
     const go = {ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: list.length - 1}[e.key];
     if (go != null) {e.preventDefault(); e.stopPropagation(); const n = list[(go + list.length) % list.length]; L = activate(L, n.dataset.dockTab); render(); save(); D.getElementById(n.id)?.focus(); return;}
-    if (e.key === "Delete" && !reg.get(t.dataset.dockTab)?.core) {e.preventDefault(); e.stopPropagation(); closePanel(t.dataset.dockTab);}
+    if (e.key === "Delete") {e.preventDefault(); e.stopPropagation(); closePanel(t.dataset.dockTab);}
     else if (e.key === "Enter" || e.key === " ") {e.preventDefault(); e.stopPropagation(); focusPanel(reg.get(t.dataset.dockTab));}
   }
   // F6 inside panels whose own key handlers stop propagation (search boxes, grids).
@@ -1147,6 +1243,7 @@ globalThis.WaffleDock = (() => {
     watch(D.body); watch(D.getElementById("editor-area")); watch(bottomEl());
     for (const n of D.querySelectorAll("body > .msg-panel, body > .pl-panel, #editor-area > .script-console, body > .ext-panel")) adopt(n);
     for (const k of KNOWN) {const n = D.querySelector(k.match); if (n) adopt(n);}
+    applyClosed(L.closed);
     render();
     for (const a of AREAS) syncSash(a);
     D.addEventListener("pointerdown", e => {startDrag(e); sashDown(e); floatDown(e);}, true);
@@ -1181,6 +1278,6 @@ globalThis.WaffleDock = (() => {
 
   return {BUILTINS, KNOWN, MIN, builtin, normalize, locate, remove, move, place, activate, isCustom,
     register, adopt, apply, applyBuiltin, applyNamed, moveTo, focusPart, toggle, reveal, zen, render,
-    current: () => L && clone(L), panels: () => [...reg.values()].map(p => ({id: p.id, title: title(p), open: isOpen(p), core: !!p.core, where: locate(L, p.id)?.where || null})),
+    reopen, current: () => L && clone(L), panels: () => [...reg.values()].map(p => ({id: p.id, title: title(p), open: isOpen(p), startup: !!p.startup, where: locate(L, p.id)?.where || null})),
     hitTest: (x, y) => {const was = drag; drag = drag || {id: ""}; try {return hitTest(x, y);} finally {drag = was;}}};
 })();

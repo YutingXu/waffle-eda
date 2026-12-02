@@ -311,6 +311,8 @@ def schema(c):
                     "pinNets": {"type": "object", "additionalProperties": {"type": "string"}},
                     "groupId": {"type": "string"}, "channel": {"type": "string"}, "sourceLink": {"type": "string"},
                     "locked": {"type": "boolean"}, "teardrop": {"type": "boolean"},
+                    "teardropStyle": {"type": "object", "required": ["style", "length", "width"], "description": "Settings the teardrop was made with.",
+                        "properties": {"style": {"enum": ["curved", "straight"]}, "length": positive, "width": positive, "clearance": {"type": "boolean"}}},
                     "arc": arc, "regionShape": ref("pcbRegionShape"), **keepout,
                     "sourceTextBox": ref("pcbSourceTextBox"), "bodies3d": body_list, "powerPlane": ref("pcbPowerPlane"),
                     "boardLabels": {"type": "array", "items": ref("pcbBoardLabel")},

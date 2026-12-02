@@ -1832,7 +1832,11 @@
     case "split-right":case "split-down":openSplit(a==="split-down"?"down":"right");break;
     case "split-close":closeSplit();break;
     case "toggle-left":case "toggle-right":{
-      const side=a==="toggle-left"?"left":"right";document.body.classList.toggle("hide-"+side);
+      // Projects panel / Properties panel toggle their side bar. Unfolding it, a closed Projects or Properties opens
+      // too (dock.js), so the side bar never comes back without the panel the command names.
+      const side=a==="toggle-left"?"left":"right";
+      if(document.body.classList.contains("hide-"+side)&&globalThis.WaffleDock?.reopen?.(side==="left"?"projects":"properties"))break;
+      document.body.classList.toggle("hide-"+side);
       if(matchMedia("(max-width:620px)").matches&&!document.body.classList.contains("hide-"+side))document.body.classList.add("hide-"+(side==="left"?"right":"left"));
       revealInspector();syncTools();break;}
     default:if(navActions.has(a))navActions.get(a)();
@@ -2467,7 +2471,7 @@
       case "select-at-pointer":choose(view.hit(doc(),defs,pointerHere(),lineOpts())?.id||null);return;
       case "tool-properties":{
         if(!pcb()&&globalThis.WaffleSchPlace?.popover(placeCtx()))return;
-        document.body.classList.remove("hide-right");syncTools();
+        globalThis.WaffleWorkbench?.revealPanel?.("properties");syncTools();
         const field=$("inspector").querySelector('[aria-label^="Width ("],[aria-label="Net"]');
         field?.focus();field?.select?.();return;}
       case "zoom-at":view.zoom(param,view.worldToScreen(pointerHere()));draw();return;
@@ -2627,6 +2631,8 @@
     if(p.documents.some(d=>d.kind==="pcb"))modules.push("WaffleConnectivity");
     if(!starterView)modules.push("WaffleProjectTree");
     if(p.documents.some(d=>d.items.some(i=>i.kind==="part")))modules.push("WaffleSchFields");
+    // pcb-edit.js settle rebuilds stale teardrops with WaffleTeardrops (and its router): load it with the board.
+    if(p.documents.some(d=>d.kind==="pcb"&&d.items.some(i=>i.teardropStyle)))modules.push("WaffleTeardrops");
     const install=()=>{installPCBEdit();installTabDrop();attachExtensions();};
     if(globalThis.WaffleLazy?.has(modules)){install();return Promise.resolve();}
     return WaffleLazy.need(modules).then(install);

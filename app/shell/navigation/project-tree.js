@@ -285,6 +285,8 @@ globalThis.WaffleProjectTree = (() => {
       const project = host.project();
       const activated = () => {
         if (host.project() !== project || host.currentId() !== r.doc.id) return;
+        // Choosing a document opens it, also the one under a view such as the Import Report (doc-views.js).
+        globalThis.WaffleDocViews?.showCanvas();
         showCurrent(r.doc.id);
         if (r.inst) {
           const setInstance = preview => {

@@ -32,6 +32,7 @@ HEADLESS_TOOLS |= {"calculate"}
 HEADLESS_TOOLS |= {"panelize"}  # panelization
 HEADLESS_TOOLS |= {"edit_drawing", "export_drawing"}  # draftsman drawings
 HEADLESS_TOOLS |= {"run_command", "list_commands"}  # headless-parity
+HEADLESS_TOOLS |= {"query"}  # Design Query search and count as a tool
 
 HEADLESS_TOOLS |= {"via_stub_report", "list_rule_sets"}
 HEADLESS_TOOLS |= {"constraints"}
@@ -263,6 +264,8 @@ class MCPTests(Client, unittest.TestCase):
         fields = {"section":"fields", "key":row["key"], "limit":1}
         values = self.tool("compare_git_head", fields)
         self.assertEqual(values["items"], [{"label":"Net","before":"VIN","after":"VOUT"}])
+        for result in (changes, first, match, values):  # field values and names come from the design
+            self.assertIs(result["untrusted_design_text"], True)
         self.assertEqual(self.tool("compare_git_head",dict(fields,offset=values["next_offset"]))["items"],
                          [{"label":"Width","before":"0.2 mm","after":"0.6 mm"}])
         self.assertIsNone(self.tool("compare_git_head", {"status":"Removed"})["items"][0]["locate_id"])
@@ -1628,7 +1631,36 @@ class HeadlessToolTests(HeadlessFixture):
         inspection = {name for name, kind in graduated.items() if kind in ("read", "state")}
         self.assertEqual({name.split(".")[1] for name in inspection}, set(GRADUATED_BUTTER))
         self.assertLessEqual({"butter.tables.list", "butter.tables.describe", "butter.slides.list", "butter.slides.presenter"}, inspection)
-        self.assertEqual({c for c in cmd_enum if c not in PURE_READ_COMMANDS}, inspection)
+        read_aliases = {"drc", "erc", "via_stubs"}  # run_command aliases of run_drc, run_erc and via_stub_report
+        self.assertEqual({c for c in cmd_enum if c not in PURE_READ_COMMANDS}, inspection | read_aliases)
+        # An alias behaves as the tool it forwards to: aliases of read tools run (no mode, read or plan),
+        # aliases of edit and output tools stay refused and unadvertised.
+        from commands import ALIASES
+        self.assertEqual({n for n, t in ALIASES.items() if server.automation.tools[t][3] == "read"}, read_aliases)
+        targets = {alias: server.call(ALIASES[alias], {}) for alias in sorted(read_aliases)}
+        for mode in (None, "read", "plan"):
+            mode_arg = {"mode": mode} if mode else {}
+            for alias, direct in targets.items():
+                result = server.call("run_command", {"command": alias, **mode_arg})
+                self.assertEqual(set(result), set(direct) | {"command", "tool"}, (alias, mode))
+                self.assertIs(result["untrusted_design_text"], True, alias)
+            self.assertEqual(server.call("run_command", {"command": "drc", **mode_arg})["total"], targets["drc"]["total"], mode)
+        # Edit modes and stale-source checks stay refused for read aliases, as for the pure read commands.
+        for alias in sorted(read_aliases):
+            for extra, code in (({"mode": "proposal"}, "read_only"), ({"mode": "write"}, "write_not_allowed"),
+                                ({"source_sha256": "0" * 64}, "read_only")):
+                with self.assertRaises(ValueError) as denied:
+                    server.call("run_command", {"command": alias, **extra})
+                self.assertEqual(denied.exception.code, code, (alias, extra))
+        listed = {c["command"]: c for c in server.call("list_commands", {})["commands"] if c["kind"] == "alias"}
+        self.assertEqual({n for n, c in listed.items() if c["tool_kind"] == "read"}, read_aliases)
+        self.assertEqual({c["tool_kind"] for n, c in listed.items() if n not in read_aliases}, {"edit", "output"})
+        for alias in sorted(set(ALIASES) - read_aliases):
+            self.assertNotIn(alias, cmd_enum)
+            for mode_arg in ({}, {"mode": "read"}, {"mode": "plan"}):
+                with self.assertRaisesRegex(ValueError, "read-only") as denied:
+                    server.call("run_command", {"command": alias, **mode_arg})
+                self.assertEqual(denied.exception.code, "read_only", alias)
         for read_q in ("butter.query.plan", "butter.query.search", "butter.query.count",
                        "butter.query.list-saved", "butter.query.get-saved", "butter.query.rule-applicability"):
             self.assertIn(read_q, cmd_enum)
@@ -1678,6 +1710,23 @@ class HeadlessToolTests(HeadlessFixture):
             with self.assertRaisesRegex(ValueError, "read-only"):
                 server.call(name, args)
         self.assertEqual(self.proposals(), [])
+
+    def test_read_aliases_take_read_and_plan_modes_like_read_commands(self):
+        from server import Server
+        server = Server(self.path)
+        self.addCleanup(server.close)
+        drc_total = server.call("run_drc", {})["total"]
+        for mode in ("read", "plan"):
+            self.assertEqual(server.call("run_command", {"command": "drc", "mode": mode})["total"], drc_total, mode)
+            self.assertIn("classes", server.call("run_command", {"command": "erc", "mode": mode}))
+            self.assertIn("items", server.call("run_command", {"command": "via_stubs", "mode": mode}))
+        with self.assertRaisesRegex(ValueError, "does not take mode"):
+            server.call("run_command", {"command": "drc", "mode": "proposal"})
+        for alias, args in (("repour", {}), ("annotate", {"action": "update"})):
+            with self.assertRaisesRegex(ValueError, "Read mode is available only to read-only commands"):
+                server.call("run_command", {"command": alias, "args": args, "mode": "read"})
+        self.assertEqual(self.proposals(), [])
+        self.assertEqual(authored_files(self.dir), self.fixture)
 
     def test_write_refuses_a_file_changed_after_it_was_read(self):
         sys.path.insert(0, str(ROOT / "mcp"))
@@ -1908,6 +1957,12 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertGreater(vs["vscore_lines"], 0)
         self.assertIn("vscore-shape", [i["code"] for i in vs["check"]])
         self.assertIn("not rectangular", self.tool("panelize", {"rows": 2, "cols": 2, "separation": "vscore", "generate": True, "output_dir": "vpanel"}, error=True))
+        # One scored row gap beside routed column gaps.
+        mixed = self.tool("panelize", {"rows": 2, "cols": 2, "cuts": {"y:0": "vscore"}})
+        self.assertEqual(mixed["panel"]["cuts"], {"y:0": "vscore"})
+        self.assertEqual(mixed["vscore_lines"], 1)
+        self.assertIn("borders the V-score gap between rows 1 and 2", " ".join(i["message"] for i in mixed["check"]))
+        self.assertIn("not a gap", self.tool("panelize", {"rows": 2, "cols": 2, "cuts": {"x:1": "vscore"}}, error=True))
         proposed = self.tool("panelize", {"rows": 2, "cols": 2, "mode": "proposal"})
         self.assertEqual(len(self.proposals()), 1)
         self.assertTrue(proposed["panel_id"])
@@ -2623,8 +2678,40 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
 
         # inspect_board: omitted document_id, by ID, by name, and Format 2.0 scoped provenance + untrusted_design_text notes.
         listed_tools = {t["name"]: t for t in self.request("tools/list", {})["result"]["tools"]}
-        for tname in ("inspect_board", "list_items", "inspect_item", "inspect_library_def"):
-            self.assertIn("untrusted_design_text", listed_tools[tname]["description"])
+        for tname in ("inspect_board", "list_items", "inspect_item", "inspect_library_def",
+                      "project_summary", "list_components", "inspect_component", "list_nets",
+                      "board_connectivity", "check_board_rules", "list_source_rules", "compare_git_head",
+                      "run_drc", "run_erc", "via_stub_report"):
+            self.assertIn("untrusted_design_text", listed_tools[tname]["description"], tname)
+        # Every inspection result that carries design text (names, refs, values, net names, rule names) flags it
+        # with a top-level untrusted_design_text: true and keeps its existing fields where they were.
+        part = next(i for i in pcb["items"] if i["kind"] == "part")
+        paged = {"items", "total", "next_offset"}
+        board = {"document_id", "file_revision", "excluded", "unassigned"} | paged
+        flagged = {
+            ("project_summary", ()): {"name", "file_revision", "library_entries", "git", "rules", "documents"},
+            ("list_components", ()): paged,
+            ("list_nets", ()): paged,
+            ("inspect_component", ("component_id",)): {"document", "component", "definition"},
+            ("inspect_component", ("component_id", "document_id")): {"document", "component", "definition"},
+            ("board_connectivity", ()): board | {"section", "totals", "stats"},
+            ("check_board_rules", ()): board | {"rules_source"},
+            ("list_source_rules", ()): {"document_id", "file_revision", "source_rule_count", "minimum_units"} | paged,
+        }
+        optional = {"document_sha256", "version_pending", "opaque_documents", "format_diagnostics"}
+        for (tname, keys), fields in flagged.items():
+            result = self.tool(tname, {k: {"component_id": part["id"], "document_id": pcb["id"]}[k] for k in keys})
+            self.assertIs(result["untrusted_design_text"], True, tname)
+            self.assertEqual(set(result) - optional, fields | {"untrusted_design_text"}, tname)
+        component = self.tool("inspect_component", {"component_id": part["id"]})["component"]
+        self.assertEqual((component["id"], component["ref"], component["value"]), (part["id"], part["ref"], part["value"]))
+        # A read alias over stdio under --read-only runs as its tool and carries the same flag.
+        drc = self.tool("run_drc")
+        for mode_arg in ({}, {"mode": "read"}):
+            alias = self.tool("run_command", {"command": "drc", **mode_arg})
+            self.assertEqual((alias["command"], alias["tool"], alias["total"]), ("drc", "run_drc", drc["total"]))
+            self.assertEqual(set(alias), set(drc) | {"command", "tool"})
+            self.assertIs(alias["untrusted_design_text"], True)
         board_default = self.tool("inspect_board")
         self.assertEqual(board_default["document_id"], pcb["id"])
         self.assertIsNone(board_default["file_revision"])
@@ -2797,6 +2884,18 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
         # Clear cutouts cleanly.
         out3 = self.tool("set_board_outline", {"cutouts": [], "replace_cutouts": True, "mode": "write"})
         self.assertEqual(out3["cutouts"], 0)
+        # Corners alone keep the shape: one chamfer by its point, then fillets on the rest; arc corners are skipped.
+        out4 = self.tool("set_board_outline", {"corners": [{"style": "chamfer", "size": 2, "at": [50, 40]}], "mode": "write"})
+        self.assertEqual([c["at"] for c in out4["corners"]["applied"]], [[50, 40]])
+        self.assertEqual((out4["width"], out4["height"]), (50, 40))
+        out5 = self.tool("set_board_outline", {"corners": [{"style": "radius", "size": 3}], "mode": "write"})
+        self.assertEqual(len(out5["corners"]["applied"]), 5)
+        self.assertIn("already smooth", self.tool("set_board_outline", {"corners": [{"style": "radius", "size": 1}], "mode": "write"}, error=True))
+        # Vertex indices in one list all name the outline as given: vertices 0 and 2 of a rectangle are opposite corners.
+        self.tool("set_board_outline", {"rect": [0, 0, 50, 40], "mode": "write"})
+        out6 = self.tool("set_board_outline", {"corners": [{"style": "chamfer", "size": 2, "vertex": 0}, {"style": "chamfer", "size": 2, "vertex": 2}], "mode": "write"})
+        (x0, y0), (x2, y2) = [c["at"] for c in out6["corners"]["applied"]]
+        self.assertEqual((abs(x2 - x0), abs(y2 - y0)), (50, 40))
         # Reject unclosed contour ring and cutout outside outer bounds.
         self.assertIn("closed ring", self.tool("set_board_outline", {
             "contour": [{"kind": "line", "a": [0, 0], "b": [10, 0]}, {"kind": "line", "a": [10, 0], "b": [10, 10]}],

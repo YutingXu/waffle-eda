@@ -273,6 +273,26 @@ globalThis.WaffleCanvas = (() => {
   // Symbol text on a mirrored part: the mirrored anchor, readable glyphs (sch-place.js).
   function mirrorText(s){const flip=a=>Math.abs(Math.cos(A.rad(s.angle||0)))>.5?({left:"right",right:"left"})[a||"left"]||a:a;
     const out={...s,x:-s.x,align:flip(s.align)};if(s.schPaint)out.schPaint={...s.schPaint,align:flip(s.schPaint.align)};return out;}
+  // Where a part's symbol text is painted (drawPart, WaffleSchAppearance.shape and glyph): its glyph box
+  // in world, for each text shape drawn at this scale. A mirrored part draws its text unmirrored.
+  function symbolTextQuads(i,def,g,scale){
+    const out=[],frame={x:i.x,y:i.y,angle:i.angle||0},t=A.rad(frame.angle);
+    const turned={getTransform:()=>({a:Math.cos(t),b:Math.sin(t),c:-Math.sin(t),d:Math.cos(t)})};
+    for(const s0 of g?.shapes||[]){
+      if(s0.kind!=="text"||s0.schPaint?.pinNameFallback)continue;
+      const s=A.special(i.mirror?mirrorText(s0):s0,i,def);
+      const paint=s.schPaint||SCH.upright(turned,{family:"Times New Roman",size:s.size||1.5,angle:s.angle||0,align:s.align});
+      if(!s.text||(paint.size||1.5)*scale<2.4)continue;
+      out.push(SCH.textQuad(s.text,[s.x,s.y],paint).map(q=>A.world(q,frame)));
+    }
+    return out;
+  }
+  // Distance from p to a glyph box (zero inside).
+  function quadDistance(quad,p){
+    if(WaffleBoardShape.polyContains(quad,p))return 0;
+    let d=Infinity;for(let k=0;k<4;k++)d=Math.min(d,A.nearSegment(p,quad[k],quad[(k+1)%4]));
+    return d;
+  }
   function drawPart(ctx,i,def,kind,scale,opts,substrate,preview=false) {
     const g = A.gate ? A.gate(A.geometries(def,kind),i) : A.geometries(def,kind);
     if (!g) return;
@@ -283,11 +303,11 @@ globalThis.WaffleCanvas = (() => {
     for (const s0 of g.shapes || []) {
       if(opts.hideRegionGuides&&s0.cutout)continue;
       if (pcb && opts.hidden?.has(shapeLayer(i,s0))) continue;
-      // Library and catalogue previews: ".Designator" reads as the prefix ("R?"); other special strings are hidden.
-      if(preview && s0.kind==="text" && typeof s0.text==="string" && s0.text[0]==="." && s0.text!==".Designator")continue;
+      // Library and catalogue previews: ".Designator" reads as the prefix ("R?"); other special strings and part text (A.partText) are hidden.
+      if(preview && s0.kind==="text" && typeof s0.text==="string" && s0.text!==".Designator" && (s0.text[0]==="." || A.fieldReference(s0.text)))continue;
       const s1=preview && s0.kind==="text" && s0.text===".Designator"?{...s0,text:(def.prefix||"U")+"?"}:s0;
       const s=flipX&&s1.kind==="text"?mirrorText(s1):s1;if(s!==s1){ctx.save();ctx.scale(-1,1);}
-      if(!pcb && SCH)SCH.shape(ctx,A.special?A.special(s,i):s,scale,selected);
+      if(!pcb && SCH)SCH.shape(ctx,A.special(s,i,def),scale,selected);
       else drawShape(ctx,s,kind,scale,selected,substrate,undefined,pcb?shapeLayer(i,s):undefined);
       if(s!==s1)ctx.restore();
     }
@@ -378,8 +398,8 @@ globalThis.WaffleCanvas = (() => {
     const b=row.box||partTextBounds(row,doc);
     return Math.max(b[0]-p[0],p[0]-b[2],b[1]-p[1],p[1]-b[3],0);
   }
-  function footprintText(shape,part,doc){
-    return shape.kind==="text"?boardText(A.special(shape,part),doc):shape;
+  function footprintText(shape,part,doc,def){
+    return shape.kind==="text"?boardText(A.special(shape,part,def),doc):shape;
   }
   function textBox(i, pcb) {
     if(!pcb&&SCH)return SCH.labelBox(i);
@@ -459,7 +479,8 @@ globalThis.WaffleCanvas = (() => {
       let b=localBox(g),stroke=.25;
       for(const s of g.shapes||[]){
         if(s.kind==="text"){
-          if(/^\.(?:designator|comment)$/i.test(s.text) || pcb && T?.hasProjectText?.(s)){
+          // Part text (A.partText) differs per placed part, so each part measures its own.
+          if(A.fieldReference(s.text) || pcb && T?.hasProjectText?.(s)){
             if(!variableFootprintText.has(g))variableFootprintText.set(g,[]);
             variableFootprintText.get(g).push(s);
             continue;
@@ -499,7 +520,7 @@ globalThis.WaffleCanvas = (() => {
       const labels=pcb&&i.mirror?geom?.shapes:variableFootprintText.get(geom);
       for(const s of labels||[]){
         if(s.kind!=="text")continue;
-        const shape=pcb?footprintText(s,i,doc):A.special(s,i),at=A.world([s.x,s.y],i);
+        const shape=pcb?footprintText(s,i,doc,def):A.special(s,i,def),at=A.world([s.x,s.y],i);
         b=union(b,pcb&&T?T.paintBox(shape,{frame:i,layer:PCB.shapeLayer(i,s)}):discBox(...at,textHalo(shape.text,shape.schPaint?.size||shape.size||1.5)));
       }
       if(pcb){
@@ -724,7 +745,7 @@ globalThis.WaffleCanvas = (() => {
         for(const s of group.shapes){
           if(opts.hideRegionGuides&&s.cutout || opts.gpu && s.kind!=="text"&&!s.cutout&&!s.keepout)continue;
           const lit=opts.highlight && s.net===opts.highlight,ink=PCB.ink(pass.layer,s,opts,selected||lit);
-          const shape=footprintText(s,i,doc);
+          const shape=footprintText(s,i,doc,s.kind==="text"?getDef(defs,i,doc):undefined);
           // One visible glyph proves this band contains ink. Keep drawing its remaining glyphs.
           if(painted && painted(i,s.kind==="text"&&T?T.paintBox(shape,{frame:i,layer:pass.layer}):null))painted=null;
           if(s.kind==="text" && (i.mirror || T && s.upright)){
@@ -874,16 +895,22 @@ globalThis.WaffleCanvas = (() => {
         // An inscription can extend far past every pad and shape anchor.
         // The flipped PCB definition already carries side and mirror properties.
         for(const shape of filtered.shapes)if(shape.kind==="text"){
-          const distance=T.hitDistance(footprintText(shape,i,doc),p,{frame:i,layer:PCB.shapeLayer(i,shape)});
+          const distance=T.hitDistance(footprintText(shape,i,doc,def),p,{frame:i,layer:PCB.shapeLayer(i,shape)});
           if(distance<=tol)return distance;
         }
+      }
+      // Symbol text is hit where it is painted, as the part's own drawing, even far past the body.
+      const glyphs=doc.kind!=="pcb"&&SCH?.textQuad;
+      if(glyphs)for(const quad of symbolTextQuads(i,def,partGeom(def,doc.kind,i),scale)){
+        const distance=quadDistance(quad,p);
+        if(distance<=tol)return distance;
       }
       const box=localBox(filtered);
       const dist=Math.hypot(Math.max(box[0]-q[0],q[0]-box[2],0),Math.max(box[1]-q[1],q[1]-box[3],0));
       if(bodyVisible && (dist<=tol||doc.kind==="pcb"&&filtered.pads?.some(p=>p.padStack||p.poly))){
         let nearest=Infinity;
         for(const pad of filtered.pads || [])nearest=Math.min(nearest,distanceToPad(q,pad,opts.layer||"Top",layerOf(i,pad)));
-        for(const shape of filtered.shapes)if(doc.kind!=="pcb" || !T || shape.kind!=="text")nearest=Math.min(nearest,distanceToShape(q,shape));
+        for(const shape of filtered.shapes)if(shape.kind!=="text" || (doc.kind==="pcb"?!T:!glyphs))nearest=Math.min(nearest,distanceToShape(q,shape));
         for(const pin of filtered.pins || [])if(!pin.hidden)nearest=Math.min(nearest,gap(q,[pin.x,pin.y]));
         if(nearest<=tol)return nearest;
       }
@@ -898,6 +925,13 @@ globalThis.WaffleCanvas = (() => {
         return Infinity;
       }
       const pos=referencePositions(i,def,doc.kind,scale);
+      // Designator, Comment and visible parameters (sch-fields.js): the glyph boxes a press picks and
+      // hover outlines. A field is a weak hit, so anything drawn over it is picked first.
+      const F=globalThis.WaffleSchFields;
+      if(F?.list&&glyphs){
+        for(const f of F.list(i,def,pos))if((f.paint.size||2.032)*scale>=2.4&&quadDistance(F.quad(f),p)<=tol)return tol;
+        return Infinity;
+      }
       const labels=[[i.ref,i.refAt,pos.ref,pos.refSize,i.showRef],[i.value,i.valueAt,pos.value,pos.valSize,i.showValue]];
       for(const [name,offset,defaultAt,size,show] of labels) {
         const at=offset?A.world(offset,i):defaultAt;
@@ -980,13 +1014,26 @@ globalThis.WaffleCanvas = (() => {
   }
   // Poured copper and its signatures are left out: no item cache reads them, and hashing every
   // pour's encoded contours on each edit was slow. pourPrint() tracks them by identity instead.
+  // Stored meander records are left out too: the tracks a meander reshapes arrive as item
+  // changes, and no item cache, pour state or connectivity reads the records. A length-tuning
+  // store with nothing else in it hashes as no store, so the first meander rebuilds nothing.
   const POUR_KEYS=new Set(["pours","pourSignatures","pourSignatureVersion","importedPourSignature","sourceHatchSignature"]);
   function docPrint(doc){
     let h=0x811c9dc5;
     for(const k in doc){
       if(k==="items" || k==="sourcePourSignature")continue;
-      h=hashInto(h,k,0);
       const v=doc[k];
+      if(k==="lengthTuning" && v && typeof v==="object" && !Array.isArray(v)){
+        let c=0;
+        for(const n in v){
+          const x=v[n];
+          if(n==="meanders" || n==="version" || n==="groups"&&Array.isArray(x)&&!x.length || n==="targets"&&x&&typeof x==="object"&&!Array.isArray(x)&&!Object.keys(x).length)continue;
+          c++;h=hashInto(hashInto(h,n,2),x,2);
+        }
+        if(c)h=Math.imul(hashInto(h,k,0)^c,FNV);
+        continue;
+      }
+      h=hashInto(h,k,0);
       if(k==="pcbDrawing" && v && typeof v==="object" && !Array.isArray(v)){
         let c=0;for(const n in v)if(!POUR_KEYS.has(n)&&!globalThis.WafflePourMarker?.isKey(n)){c++;h=hashInto(hashInto(h,n,2),v[n],2);}
         h=Math.imul(h^c,FNV);
@@ -1070,7 +1117,8 @@ globalThis.WaffleCanvas = (() => {
       }
       if(item.kind==="label")add(item);
       if(item.kind==="part"){
-        for(const shape of variableFootprintText.get(getDef(defs,item,doc)?.footprint)||[])add(A.special(shape,item));
+        const def=getDef(defs,item,doc);
+        for(const shape of variableFootprintText.get(def?.footprint)||[])add(A.special(shape,item,def));
         if(T.hasProjectText({text:item.value}) || T.hasProjectText({text:item.ref}))
           for(const row of PCB.partText(doc,item,getDef(defs,item,doc)))if(row.kind==="annotation")add(row.text);
       }

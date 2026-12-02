@@ -201,7 +201,7 @@ class Smoke(unittest.TestCase):
         return r
 
     def test_cli_omits_editor_session_actions(self):
-        listing = self.cli("list_commands", {})
+        listing = self.cli("list_commands", {"detail": "full"})
         self.assertEqual(listing.returncode, 0, listing.stderr)
         editor_actions = {"collab-live", "collab-ask", "collab-release", "collab-status", "show-problems",
                           "components-panel", "input-diagnostics", "frame-monitor"}
@@ -280,7 +280,8 @@ class Smoke(unittest.TestCase):
             # aliases of existing tools
             ("repour", {}, "proposal", True), ("annotate", {"action": "update"}, "plan", True), ("drc", {"rules": ["width"]}, None, True),
             ("erc", {"limit": 5}, None, True), ("bom", {"formats": ["csv"], "output_dir": "smoke"}, None, True),
-            ("via_stubs", {}, None, True), ("delete", {"designators": ["R2"], "document_id": S}, "proposal", True),
+            ("via_stubs", {}, None, True), ("drc", {"rules": ["width"]}, "read", True), ("erc", {"limit": 5}, "plan", True),
+            ("via_stubs", {}, "read", True), ("delete", {"designators": ["R2"], "document_id": S}, "proposal", True),
         ]
 
     def test_every_command_runs_through_the_cli(self):

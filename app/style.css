@@ -217,16 +217,14 @@ h1,h2,h3,h4,p {margin:0}
 .panel-body {overflow:auto;min-height:0;padding:4px 0 6px}
 .pane-heading {display:flex;align-items:center;gap:6px;flex:none;height:calc(24px + var(--d-bar));padding:0 8px;background:var(--panel-head);box-shadow:var(--chrome-rule-bottom) var(--divider)}
 .pane-heading h2 {font-size:var(--fs-12);font-weight:600;color:var(--head-ink);min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-:is(#properties,.panel-properties,.panel-components) > .pane-heading {height:var(--chrome-tab-height);background:var(--surface)}
+:is(#properties,.panel-properties) > .pane-heading {height:var(--chrome-tab-height);background:var(--surface)}
 .panel-components.dock-tabbed {border-top:0}
-.panel-components > .pane-heading > .ui-button {--ui-control-height:var(--chrome-row-height)}
 .pane-scroll {min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;flex:1}
 
 /* Project tree */
 .panel-projects > .pane-heading {justify-content:space-between;height:var(--chrome-tab-height);background:var(--surface)}
-.panel-projects > .pane-heading h2 {font-weight:var(--fw-semibold)}
-.panel-projects .pane-heading .section-toggle {display:flex;block-size:var(--chrome-row-height);inline-size:calc-size(max-content, round(up,size,1px))}
-.panel-projects .pane-heading .section-toggle::before {content:none}
+/* Before the lazy dock titles Projects with its tab: the same weight, so nothing changes when the tab takes over. */
+.panel-projects > .pane-heading h2 {font-weight:var(--fw-medium)}
 .project-entry {
   position:relative;--project-action-size:var(--chrome-row-height);
   --project-title-gutter:calc((var(--project-action-size) - var(--chrome-row-height)) / 2);
@@ -450,11 +448,8 @@ body > .statusbar {order:2}
 #inspector :is(.inspect-section > h3,.inspect-section-heading > h3) > .section-toggle {min-block-size:var(--chrome-tab-height)}
 #inspector .section-toggle:hover {background:none}
 .section-toggle::before {flex:none}
-.pane-heading .section-toggle {font-size:var(--fs-12);font-weight:600}
 .inspect-section.collapsed > :not(h3,.inspect-section-heading,.ui-collapse) {display:none}
 .inspect-section.collapsed > :is(h3,.inspect-section-heading) {margin-bottom:0}
-.panel.collapsed {flex:0 0 auto}
-.panel.collapsed > :not(.pane-heading,.ui-collapse) {display:none}
 .ui-collapse {display:grid;grid-template-rows:1fr;min-block-size:0;opacity:1;
   transition:grid-template-rows calc(var(--motion-base) * var(--motion-move)) var(--ease-decelerate),opacity var(--motion-base) var(--ease-decelerate)}
 .ui-collapse-content {min-block-size:0;overflow:hidden}

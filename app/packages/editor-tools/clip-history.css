@@ -1,5 +1,4 @@
 /* Clipboard history (clip-history.js): the Clipboard panel and the Mod+Alt+V picker. Tokens only. */
-.clip-clear {margin-inline-start:auto}
 .clip-clear:hover:not(:disabled) {background:var(--hover)}
 .clip-clear:disabled {opacity:.5}
 .clip-item.is-other-kind .clip-thumb {opacity:.6}

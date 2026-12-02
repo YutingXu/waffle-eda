@@ -230,13 +230,17 @@ globalThis.WaffleResolvedGeometry = (() => {
   function defaultsOf(values = {}) {
     return Object.freeze(Object.fromEntries(filmFields.filter(k => values[k] !== undefined).map(k => [k, values[k]])));
   }
+  // Board fields outside the items that geometry can read. Stored meander records are counted
+  // apart by the Undo store and shape no ink, bore or placement.
+  const outside = v => v.outer - (v.meanders || 0);
+  const versionKey = v => [v.floor, v.items, outside(v), v.pours, v.project, v.parameters, v.library];
   function stamp(project, doc, sources) {
     const U = G.WaffleUndoStore;
     if (!U) return null;
     const docs = [doc, ...sources.filter(src => src !== doc)];
     const versions = docs.map(d => U.documentVersions(d, project, true) || U.verifiedDocumentVersions(d, project));
     if (versions.some(v => !v)) return null;
-    const key = versions.flatMap(v => [v.floor, v.items, v.outer, v.pours, v.project, v.parameters, v.library]);
+    const key = versions.flatMap(versionKey);
     return {versions: new Map(docs.map((d, i) => [d, versions[i]])), key};
   }
   function liveDrag(project) {
@@ -324,7 +328,7 @@ globalThis.WaffleResolvedGeometry = (() => {
     let held = null;
     const read = () => held ??= (() => {
       const v = U.documentVersions(doc, project, true);
-      if (!v || ["floor", "items", "outer", "pours", "project", "parameters", "library"].some(k => v[k] !== at[k]))
+      if (!v || !same(versionKey(v), versionKey(at)))
         return {copper: null, copperProblem: "superseded"};
       return currentCopper(inspect(), false);
     })();
@@ -424,7 +428,7 @@ globalThis.WaffleResolvedGeometry = (() => {
     linked.add(item.id);
   }
   function changedPlacement(doc, old, next) {
-    return !old || !next || old.floor !== next.floor || old.outer !== next.outer || old.project !== next.project ||
+    return !old || !next || old.floor !== next.floor || outside(old) !== outside(next) || old.project !== next.project ||
       (doc.kind === "pcb" && !doc.outline?.length && (old.items !== next.items || old.library !== next.library));
   }
   function samePolygonGeometry(before, after) {
@@ -473,7 +477,7 @@ globalThis.WaffleResolvedGeometry = (() => {
     }
     const broadChange = plan !== binding.activePlan || [...next.versions].some(([doc, v]) => {
       const old = previous.versions.get(doc);
-      return !old || old.outer !== v.outer || old.project !== v.project || old.parameters !== v.parameters;
+      return !old || outside(old) !== outside(v) || old.project !== v.project || old.parameters !== v.parameters;
     });
     if (broadChange) {
       const old = binding.groups;

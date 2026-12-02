@@ -160,11 +160,11 @@ async function pointerDrag(browser) {
     done(await stolen(page, "split-pane sash", ".split-sash", [-40, 0]));
     await page.evaluate(() => WaffleNavHost.act("split-toggle"));
 
-    // A floating window's title bar.
+    // A floating window's title bar: its tab strip (the empty space between the tab and Dock).
     const id = await page.evaluate(() => document.getElementById("inspector").closest("[data-dock-panel]").dataset.dockPanel);
     await page.evaluate(id => WaffleDock.moveTo(id, {area:"float", rect:{x:40, y:60, w:420, h:360}}), id);
     await page.waitForFunction(() => !!document.getElementById("inspector").closest(".dock-float"));
-    done(await stolen(page, "floating window bar", ".dock-float .dock-float-bar", [60, 40]));
+    done(await stolen(page, "floating window bar", ".dock-float > .dock-group > .dock-tabs", [60, 40], {where:"() => { const r = document.querySelector('.dock-float').getBoundingClientRect(); return Math.round(r.left) + ',' + Math.round(r.top); }"}));
     await page.evaluate(id => WaffleDock.moveTo(id, {area:"right", mode:"end"}), id);
 
     // The Messages column grip, and its height grip (drawn when Messages stands on its own).

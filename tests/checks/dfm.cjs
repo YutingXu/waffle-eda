@@ -158,6 +158,28 @@ assert.equal(BS.holes(board([], withCutout(.6))).length, 1, "the cutout is read"
   const mb = D.run(board(bad), new Map(), L, {checks: ["panel"], project: panel("mousebite")});
   assert.equal(mb.issues[0].level, "warning"); assert.ok(mb.notes.some(t => /tabs/.test(t)));
 }
+// 10b. panel with single gaps scored or routed (cuts): each board edge is judged by the gap it faces (WafflePanel.boardEdges).
+{
+  require(require("../support/app-source-paths.cjs").appFile("panel.js"));
+  const off = {top: false, bottom: false, left: false, right: false, width: 5};
+  const mixed = (b, o) => ({documents: [b, {id: "pn", kind: "panel", name: "Panel", items: [], panel: {version: 1, board: "b", tabs: {hole: .5}, spacing: 2, rails: off, ...o}}]});
+  const at = (b, o, limits = L) => D.run(b, new Map(), limits, {checks: ["panel"], project: mixed(b, o)}).issues;
+  // Row gap scored on a routed panel: copper 0.3 mm from the bottom edge is a V-score error, with or without a mouse-bite clearance.
+  const bottom = board([track("t", [[5, 39.6], [40, 39.6]], "A", .2)]), scored = {rows: 2, cols: 2, separation: "mousebite", cuts: {"y:0": "vscore"}};
+  for (const limits of [L, {...L, mouseBiteClearance: undefined}]) {
+    const i = at(bottom, scored, limits);
+    assert.equal(i.length, 1); assert.equal(i[0].level, "error"); assert.match(i[0].text, /0\.3 mm from the V-score line/);
+  }
+  // Column gap routed on a scored panel: the right edge needs the mouse-bite clearance (0.2 + 0.5 / 2), never the V-score one.
+  const right = d => board([track("t", [[50 - d - .1, 5], [50 - d - .1, 30]], "A", .2)]), routed = {rows: 1, cols: 2, separation: "vscore", cuts: {"x:0": "mousebite"}};
+  const near = at(right(.42), routed);
+  assert.equal(near.length, 1); assert.equal(near[0].level, "warning"); assert.match(near[0].text, /0\.42 mm from the mouse-bite edge.*minimum 0\.45/);
+  const closer = at(right(.3), routed);
+  assert.equal(closer.length, 1); assert.equal(closer[0].level, "warning"); assert.match(closer[0].text, /mouse-bite edge/);
+  // Its only gap routed, that panel is routed throughout; the 2 x 2 one scores only the row gap.
+  assert.deepEqual(WafflePanel.boardEdges(mixed(bottom, routed), "pn", "b"), {top: ["mousebite"], right: ["mousebite"], bottom: ["mousebite"], left: ["mousebite"]});
+  assert.deepEqual(WafflePanel.boardEdges(mixed(bottom, scored), "pn", "b"), {top: ["mousebite", "vscore"], right: ["mousebite"], bottom: ["vscore", "mousebite"], left: ["mousebite"]});
+}
 // 11. small text: 0.8 mm text (< 1.0); stroke thinner than 1:6.
 const label = (id, size, width) => ({id, kind: "label", layer: "Silk", text: "R1", x: 10, y: 10, size, ...(width ? {width} : {})});
 pair("text", [label("l", .8)], [label("l", 1.2, .2)]);
